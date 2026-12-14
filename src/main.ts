@@ -1182,10 +1182,28 @@ function frame(now: number) {
   if (canInteract()) cockpitControls.look(camera)
   if (freeze || now > hudTimer) {
     hud()
-    sound.update(p.throttle, p.speed, !modal && mode === 'flight')
     hudTimer = now + 75
   }
   world.update(camera, aircraftModel.root.position)
+  // The Super Cub's sound: engine, prop, wind, gear and stall warning, panned with the pilot's head.
+  const heard = (p as Plane & { input?: Controls }).input
+  sound.update({
+    power: p.throttle,
+    speed: p.speed,
+    run: !modal && mode !== 'home',
+    engine: !p.crash,
+    crash: !!p.crash,
+    ground: p.ground,
+    surface: runway(p.x, p.z) ? 'gravel' : 'rough',
+    brake: Math.max(heard?.brakeLeft ?? 0, heard?.brakeRight ?? 0),
+    touchdown: p.touchdown,
+    vy: p.vy,
+    pitch: p.pitch,
+    heading: p.heading,
+    inside: mode === 'flight' && cockpit,
+    listener: camera,
+    aircraft: aircraftModel.root,
+  })
   wildlife.update(freeze ? 0 : dt, camera, p, mode === 'walk')
   world.weather.update(
     camera,
@@ -1225,6 +1243,7 @@ function restore(s: Snapshot | null | undefined) {
   from = s.from
   practice = s.practice
   Object.assign(p, s.plane)
+  sound.settle({ power: p.throttle, speed: p.speed })
   Object.assign(cockpitControls.state, s.switches)
   setMode(s.mode)
   cockpit = s.cockpit

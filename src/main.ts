@@ -116,6 +116,13 @@ let mode: Mode = 'home',
 let lens = 84 // cockpit field of view in degrees; the mouse wheel changes it
 let spot = 1 // eased magnification, 1 to 1.3 while the binoculars are up: mostly a terrain lock, barely a zoom
 let binoculars = false // right stick click or Z raises and lowers them
+// A small center dot marks where you're looking: the only gameplay mark on screen.
+const dot =
+  document.getElementById('aim') ??
+  Object.assign(document.body.appendChild(document.createElement('div')), { id: 'aim' })
+dot.style.cssText =
+  'position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;' +
+  'background:rgba(255,248,230,0.75);box-shadow:0 0 0 1px rgba(0,0,0,0.35);pointer-events:none;z-index:2;'
 // A subtle dark vignette while the binoculars are up, like squinting through them.
 const glasses =
   document.getElementById('binoculars') ??
@@ -487,7 +494,9 @@ function pollController(dt: number) {
   if (mode === 'flight' && cockpit && pad.pressed(button.b)) toggleChart()
   if (pad.pressed(button.x)) return boardOrExit()
   if (pad.pressed(button.y)) {
-    if (mode === 'flight') changeView()
+    // First person only on the controller: Y stows or unclips the GPS. C on the keyboard keeps the chase view.
+    if (mode === 'flight' && cockpit) nav.toggleGps()
+    else if (mode === 'flight') changeView()
     else if (byWheel()) p.swap()
   }
 }
@@ -632,7 +641,9 @@ function lookDelta(dt: number) {
   const t = Math.min(1, (m - 0.1) / 0.88)
   edgeHeld = t > 0.97 ? edgeHeld + dt : 0
   const boost = 1 + 0.75 * smooth(0.18, 0.55, edgeHeld)
-  const rate = (lookRate * t ** 1.7) / m / spot
+  // Looking down at the panel eases the look speed down so controls are easy to pick out.
+  const panel = mode === 'flight' && cockpit ? 1 - 0.55 * smooth(-0.1, -0.45, tilt) : 1
+  const rate = (lookRate * panel * t ** 1.7) / m / spot
   return [x * rate * boost * dt, y * rate * dt]
 }
 // Binoculars work in the cockpit and on foot: right stick click or Z raises and lowers them.
@@ -907,6 +918,7 @@ function frame(now: number) {
   if (seated && !modal) nav.stick(dt, pad.down(button.leftStick))
   nav.update(modal ? 0 : dt, p, from, seated)
   if (!modal) moveHead(dt)
+  dot.style.display = mode !== 'home' && !modal ? 'block' : 'none'
   weatherDirector(now)
   if (mode !== 'home' && !modal) binocularStep(dt)
   if (mode !== 'home' && !modal) lookAround(dt)

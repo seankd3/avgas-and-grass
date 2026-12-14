@@ -10,6 +10,13 @@ export function createNavigation(aircraft: T.Group) {
   const pilot = group(root)
   const board = kneeboard(pilot)
   const draw = gps(root)
+  // The GPS unit is everything on the root except the pilot's kneeboard; it can be unclipped and stowed.
+  const unit = root.children.filter((c) => c !== pilot)
+  let stowed = false
+  function toggleGps() {
+    stowed = !stowed
+    for (const part of unit) part.visible = !stowed
+  }
   root.traverse(o => { o.castShadow = false })
   let raised = false, lift = 0, plotted = true, scope = false
   let waypoint = 0, origin = -1, job = -1, refresh = 0, held = 0
@@ -67,5 +74,5 @@ export function createNavigation(aircraft: T.Group) {
       refresh = 0.2
     }
   }
-  return { root, update, setJob, setWaypoint, nextWaypoint, page, plotCourse, toggleBoard, stick }
+  return { root, update, setJob, setWaypoint, nextWaypoint, page, plotCourse, toggleBoard, toggleGps, stick }
 }

@@ -25,7 +25,7 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     wxLight: { value: light },
   }
   let last = NaN, previous = NaN
-  function update(camera: T.Camera, seconds: number, shade: number, wetness: number, rain: number, snow: number) {
+  function update(camera: T.Camera, seconds: number, shade: number, wetness: number, rain: number, snow: number, visibility: number) {
     const y = clock.sun.y
     sky.update(y)
     const solar = uniforms.solar.value.copy(clock.sun)
@@ -56,7 +56,12 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
       sun.color.copy(sky.direct).multiplyScalar(1 / Math.max(0.001, sky.direct.r))
       sun.intensity = sky.direct.r * 4.4
     }
-    sun.intensity *= (1 - 0.94 * shade) * gain.value
+    // Below the deck a shorter optical range also removes the solar
+    // beam. Above it the local visibility and clear sky recover together.
+    const fog = 1 - smooth(140, 1350, visibility)
+    const cloud = 1 - (1 - shade) * (1 - fog)
+    const transmission = (1 - .48 * shade) * (1 - .39 * fog) * (1 - .24 * rain)
+    sun.intensity *= (1 - .985 * cloud) * gain.value
 
     // The fog/cloud shaders use a daylight palette. Convert that palette
     // to current incident radiance once, for sky, terrain and surfaces.
@@ -74,13 +79,17 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     light.b *= 1 - 0.31 * warm
     // Thick decks scatter the incident field towards neutral grey.
     const neutral = 0.28 * light.r + 0.56 * light.g + 0.16 * light.b
-    light.r = blend(light.r, neutral, 0.76 * shade)
-    light.b = blend(light.b, neutral, 0.76 * shade)
-    hemi.color.copy(blue).lerp(grey, shade).multiply(light)
+    light.r = blend(light.r, neutral, 0.76 * cloud)
+    light.b = blend(light.b, neutral, 0.76 * cloud)
+    // Use one incident field for shaded geometry, fixed reflection maps,
+    // weather and the radiance cube. Preserve the sky probe's clear-air
+    // values so exposure and transmission are applied only once.
+    light.multiplyScalar(transmission)
+    hemi.color.copy(blue).lerp(grey, cloud).multiply(light)
     hemi.groundColor.copy(soil).lerp(wet, wetness).lerp(grey, snow * 0.8).multiply(light)
-    hemi.intensity = blend(1.25, 1.49 - 0.69 * rain + 0.4 * snow, shade)
-    ground.copy(hemi.groundColor).multiplyScalar(0.44 / gain.value)
-    probe.update(clock.time, clock.sun, shade, ground, gain.value)
+    hemi.intensity = blend(1.25, 1.18 + 0.32 * snow, cloud)
+    ground.copy(hemi.groundColor).multiplyScalar(0.44 / (gain.value * transmission))
+    probe.update(clock.time, clock.sun, cloud, ground, gain.value * transmission)
   }
   function dispose() {
     probe.dispose()

@@ -266,12 +266,7 @@ export function materials() {
   seat.map = lining(true)
   const fabric = finish(0xb29972, 1)
   fabric.map = lining(false)
-  // Warm indirect light from the yellow undersides on the fabric and leather.
   fabric.envMapIntensity = 0.92
-  fabric.emissiveMap = fabric.map
-  fabric.emissive.setHex(0x2e1e09)
-  seat.emissiveMap = seat.map
-  seat.emissive.setHex(0x241207)
   fabric.roughnessMap = fabric.bumpMap = cloth
   fabric.bumpScale = 0.00025
   fabric.side = T.DoubleSide

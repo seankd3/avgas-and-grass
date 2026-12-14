@@ -31,7 +31,7 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
       places(camera.position)
       light(focus)
       trees.update(seconds, camera.position)
-      river(seconds)
+      river(seconds, camera.position, light.system)
     },
   }
 }

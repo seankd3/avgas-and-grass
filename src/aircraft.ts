@@ -6,6 +6,7 @@ import type { Readout } from './systems'
 import { ControlMotion } from './airframe/controls'
 import { CockpitControls } from './cockpit/interaction'
 import { cockpitInterior } from './cockpit/interior'
+import { cabinLighting } from './cockpit/lighting'
 import { materials } from './cockpit/materials'
 import { clamshell, hangDoors } from './airframe/door'
 import { exteriorFinishes } from './airframe/finish'
@@ -60,5 +61,5 @@ export function aircraft(scene: T.Scene) {
     instruments(p, motion)
     updateBatches()
   }
-  return { root, place, pose, cockpitControls, anchors, ...doors }
+  return { illuminate: cabinLighting(root, cabin.glass), root, place, pose, cockpitControls, anchors, ...doors }
 }

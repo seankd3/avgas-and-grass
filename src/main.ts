@@ -1391,6 +1391,7 @@ function frame(now: number) {
     freeze || sound.muted ? undefined : sound.bus('effects'),
   )
   effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated, mode === 'walk')
+  aircraftModel.illuminate(camera, world.weather, seated, systems.read.busPowered)
   timedRender()
   live?.afterRender()
   cpuMs += (performance.now() - frameStart - cpuMs) * 0.05

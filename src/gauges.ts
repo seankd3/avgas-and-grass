@@ -165,17 +165,8 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
   })
   const enamel = new T.MeshStandardMaterial({ color: 0xfff5d9, emissive: 0xaba58f })
   const orange = new T.MeshStandardMaterial({ color: 0xffa337, emissive: 0xf77a19 })
-  const reflection = canvas(256)
-  const skylight = reflection.createLinearGradient(45, 0, 110, 184)
-  skylight.addColorStop(0, '#cce4ffff')
-  skylight.addColorStop(0.38, '#aec8eb93')
-  skylight.addColorStop(0.39, '#b5d8ff16')
-  skylight.addColorStop(0.92, '#d7e7fc08')
-  skylight.addColorStop(1, '#ffdb911a')
-  reflection.fillStyle = skylight
-  reflection.fillRect(0, 0, 256, 256)
   const glass = new T.MeshStandardMaterial({
-    map: texture(reflection),
+    name: 'Instrument cover',
     envMap: m.metal.envMap,
     envMapIntensity: 0.65,
     roughness: 0.14,
@@ -183,6 +174,7 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
     opacity: 0.31,
     depthWrite: false,
   })
+  glass.defines = { ...glass.defines, USE_UV: '' }
   for (const [i, x] of centers.entries()) {
     rod(fixed, m.seal, [x, 0, 0], [x, 0, 0.006], 0.055, 0.054, 48)
     mesh(fixed, new T.TorusGeometry(0.0495, 0.0046, 7, 48), m.rim, x, 0, 0.008)

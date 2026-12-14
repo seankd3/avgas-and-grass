@@ -179,7 +179,7 @@ export function gps(parent: T.Group) {
     print.fillText(label, 280 + x * 4000, 392 - y * 4000, 110)
   }
   mesh(unit, new T.PlaneGeometry(0.14, 0.19),
-    new T.MeshBasicMaterial({ map: texture(print), alphaTest: 0.35 }), 0, 0, 0.0306)
+    new T.MeshStandardMaterial({ map: texture(print), alphaTest: 0.35, roughness: 0.91 }), 0, 0, 0.0306)
   const lcd = display()
   mesh(unit, new T.PlaneGeometry(0.116, 0.103),
     new T.MeshBasicMaterial({ map: lcd.map }), 0, 0.018, 0.0277)

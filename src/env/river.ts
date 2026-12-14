@@ -5,6 +5,9 @@ import { Reflector } from 'three/addons/objects/Reflector.js'
 import { channelGeometry } from './water/channel'
 import { vertexShader, fragmentShader } from './water/shader'
 import { gravel, waveSlopes } from './water/textures'
+import { crestSpray } from './water/spray'
+import { waterWind } from './water/wind'
+import type { Atmosphere } from '../weather/atmosphere'
 import { sunlight } from './weather'
 
 export function glacialRiver(
@@ -50,6 +53,9 @@ export function glacialRiver(
   material.uniforms.sun = { value: sunlight }
   material.uniforms.direct = { value: 1 }
   material.uniforms.time = { value: 0 }
+  const sea = waterWind()
+  Object.assign(material.uniforms, sea.uniforms)
+  const spray = crestSpray(scene, material)
   cascades(scene, field, material.uniforms.time)
   function dispose() {
     material.removeEventListener('dispose', dispose)
@@ -109,7 +115,11 @@ export function glacialRiver(
   }
   scene.children.forEach(child => attach(child))
   if (observeTiles) scene.addEventListener('childadded', added)
-  function update(time: number) {
+  function update(time: number, eye?: T.Vector3, weather?: Atmosphere) {
+    if (eye && weather) {
+      sea.update(time, eye, weather)
+      spray(eye, sea.wind.some(w => w.lengthSq() > 100))
+    }
     advance()
     material.uniforms.time.value = time
     if (sun) material.uniforms.direct.value = sun.intensity / clear

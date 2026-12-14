@@ -241,7 +241,7 @@ export function skyDome(
       .lerp(grey, overcast)
       .lerp(dark, c.rain)
       .lerp(white, Math.max(c.snow, c.mist ** 5))
-    lighting.update(camera, atmosphere.time, shade, atmosphere.wetness, rain, snow)
+    lighting.update(camera, atmosphere.time, shade, atmosphere.wetness, rain, snow, visibility)
     bound.update()
     uniforms.wxDeck.value.set(c.base, c.depth, c.cover, smooth(0.56, 0.91, c.cover))
     uniforms.wxHaze.value.set(Math.max(0, 2.3 / c.range - 0.00039), c.mist, atmosphere.wetness, overcast)
@@ -250,5 +250,5 @@ export function skyDome(
     viewVisibility.set(camera, debug ? 0 : visibility)
     return visibility
   }
-  return { sky, update }
+  return { sky, update, incident: uniforms.wxLight.value }
 }

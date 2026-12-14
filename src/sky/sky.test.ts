@@ -127,3 +127,32 @@ it('eases exposure when looking into the sun and adapts unlit forest cards witho
   }
   sky.material.dispose()
 })
+
+it('dims diffuse light and both kinds of reflections below a thick deck and restores them above', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const paint = new T.MeshStandardMaterial({ envMap: new T.Texture() })
+  scene.add(new T.Mesh(new T.BoxGeometry(), paint))
+  const hemi = scene.children.find(o => o instanceof T.HemisphereLight)!
+  system.clock.setTime(14)
+  function sample(preset: 'clear' | 'overcast' | 'rain' | 'freezingFog', y: number) {
+    system.set(preset, 0)
+    camera.position.y = y
+    system.update(camera)
+    return {
+      fill: hemi.intensity * hemi.color.g, direct: system.sun.intensity,
+      paint: paint.envMapIntensity, probe: scene.environmentIntensity,
+    }
+  }
+  const clear = sample('clear', 60)
+  const deck = sample('overcast', 60)
+  const fog = sample('freezingFog', 60)
+  const rain = sample('rain', 60)
+  const above = sample('overcast', 2400)
+  for (const k of ['fill', 'paint', 'probe', 'direct'] as const) {
+    expect(deck[k]).toBeLessThan(clear[k] * .75)
+    expect(above[k]).toBeCloseTo(clear[k])
+    expect(fog[k]).toBeLessThan(clear[k] * .5)
+    expect(rain[k]).toBeLessThan(clear[k] * .5)
+  }
+})

@@ -67,9 +67,12 @@ export function weather(scene: T.Scene, field: T.Texture) {
   const sun = new T.DirectionalLight(0xffdcaa, 4.1)
   const hemi = new T.HemisphereLight(0xc3deff, 0xc0a591, 1.45)
   scene.add(sun, sun.target, hemi)
-  const system = Object.assign(new Atmosphere(), {
+  const atmosphere = new Atmosphere()
+  const dome = skyDome(scene, field, sun, hemi, clock, atmosphere)
+  const system = Object.assign(atmosphere, {
     sun,
     clock,
+    incident: dome.incident,
     visibility: presets.clear.range,
     update(camera: T.Camera, cockpit?: T.Object3D, audio?: AudioNode) {
       system.visibility = dome.update(camera)
@@ -78,9 +81,8 @@ export function weather(scene: T.Scene, field: T.Texture) {
       sound.update(cockpit ? audio : undefined)
     },
   })
-  const dome = skyDome(scene, field, sun, hemi, clock, system)
   const drops = precipitation(scene, system)
-  const glass = windshield(field, system)
+  const glass = windshield(field, system, dome.incident)
   const sound = weatherAudio(system)
   // main disposes scene materials when live play replaces this world.
   dome.sky.material.addEventListener('dispose', () => {

@@ -29,13 +29,13 @@ function windows(source: T.BufferGeometry) {
   return panes
 }
 
-export function windshield(field: T.Texture, weather: Atmosphere) {
+export function windshield(field: T.Texture, weather: Atmosphere, incident = new T.Color()) {
   const wet = new T.Vector4(),
     flow = new T.Vector4()
   const material = new T.ShaderMaterial({
     ...weatherBlend,
     side: T.DoubleSide,
-    uniforms: { wet: { value: wet }, flow: { value: flow }, grain: { value: field } },
+    uniforms: { incident: { value: incident }, wet: { value: wet }, flow: { value: flow }, grain: { value: field } },
     vertexShader: `
       varying vec2 pane;
       varying vec3 local, face;
@@ -44,6 +44,7 @@ export function windshield(field: T.Texture, weather: Atmosphere) {
         gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
       }`,
     fragmentShader: `
+      uniform vec3 incident;
       uniform vec4 wet; // film, slush, airframe ice, condensation
       uniform vec4 flow; // clock, forward glass travel, ram air, side travel
       uniform sampler2D grain;
@@ -85,48 +86,57 @@ export function windshield(field: T.Texture, weather: Atmosphere) {
         vec4 fine=texture2D(grain,st*4.7);
         float edge=border+.21*(coarse.b-.5)+.085*(fine.b-.5);
         float water=wet.x+.48*wet.y;
-        // Gravity drains parked panes. In flight the streamlines diverge
-        // towards the posts and pass aft along both sides and the roof.
-        vec2 path=st;
-        if(side){
-          // Integrate gravity and ram air independently so the pattern
-          // keeps sliding continuously through taxi and takeoff.
-          path=vec2(st.y+.048*flow.x,st.x-flow.w);
-        }else{
-          path.x*=exp(-.78*ram*(st.y-.34));
-          path.y-=roof ? flow.w : flow.y;
-        }
-        path.x+=.013*(coarse.b-.5)+.003*(fine.b-.5);
-        float exposure=side ? .48 : roof ? .73 : 1.;
-        float strength=water*exposure;
-        vec3 drops=beads(st*(side ? 38. : 61.),speed,strength);
-        vec3 moving=beads(path*vec2(side ? 23. : 33.,25.-ram*11.),speed,strength);
-        vec2 run=path*vec2(3.8,.29);
-        float streams=texture2D(grain,run).b;
-        // Flow gathers into broken, tapering threads with a lit meniscus.
-        float gather=texture2D(grain,path*vec2(.91,.42)).b;
-        float width=(.008+.064*gather)*strength;
-        float ridge=abs(streams-.61);
-        float rivulet=(1.-smoothstep(width*.32,width+.012,ridge))*smoothstep(.46,.68,gather);
-        rivulet*=strength*(.2+.8*ram);
-        moving.y=clamp(moving.y+rivulet*max(moving.z,.22),0.,1.);
-        moving.x=mix(moving.x,smoothstep(.57,.64,streams),rivulet);
-        float packed=wet.y*(1.-smoothstep(.01,.23,edge))*(1.-.35*ram);
-        float slush=wet.y*smoothstep(.54,.76,streams+.38*(fine.b-.5));
         float crystals=texture2D(grain,st*vec2(7.,22.)+coarse.rg*.024).b;
         float iceEdge=edge+.16*(crystals-.5);
         float frost=sqrt(wet.z)*(1.-smoothstep(.01,.14+.51*wet.z,iceEdge))*(.45+crystals);
         float fog=wet.w*(1.-smoothstep(.01,.48,edge));
-        float crust=clamp(packed+slush+frost,0.,1.);
-        float opacity=.29*fog+.89*crust+.16*rivulet+.19*(drops.z+moving.z);
         vec3 tint=mix(vec3(.74,.85,.9),vec3(.98),fine.a);
-        float bead=max(drops.y,moving.y);
-        float light=drops.y>moving.y ? drops.x : moving.x;
-        tint=mix(tint,mix(vec3(.055,.095,.12),vec3(1.),light),bead);
-        gl_FragColor=vec4(tint,clamp(opacity+bead*.69,0.,.96));
+        float crust=frost, liquid=0.;
+        // Dry frost and condensation cover the full forward view but
+        // need none of the bead tracing or moving liquid textures.
+        if(water>.001){
+          // Gravity drains parked panes. In flight the streamlines diverge
+          // towards the posts and pass aft along both sides and the roof.
+          vec2 path=st;
+          if(side){
+            // Integrate gravity and ram air independently so the pattern
+            // keeps sliding continuously through taxi and takeoff.
+            path=vec2(st.y+.048*flow.x,st.x-flow.w);
+          }else{
+            path.x*=exp(-.78*ram*(st.y-.34));
+            path.y-=roof ? flow.w : flow.y;
+          }
+          path.x+=.013*(coarse.b-.5)+.003*(fine.b-.5);
+          float exposure=side ? .48 : roof ? .73 : 1.;
+          float strength=water*exposure;
+          vec3 drops=beads(st*(side ? 38. : 61.),speed,strength);
+          vec3 moving=beads(path*vec2(side ? 23. : 33.,25.-ram*11.),speed,strength);
+          vec2 run=path*vec2(3.8,.29);
+          float streams=texture2D(grain,run).b;
+          // Flow gathers into broken, tapering threads with a lit meniscus.
+          float gather=texture2D(grain,path*vec2(.91,.42)).b;
+          float width=(.008+.064*gather)*strength;
+          float ridge=abs(streams-.61);
+          float rivulet=(1.-smoothstep(width*.32,width+.012,ridge))*smoothstep(.46,.68,gather);
+          rivulet*=strength*(.2+.8*ram);
+          moving.y=clamp(moving.y+rivulet*max(moving.z,.22),0.,1.);
+          moving.x=mix(moving.x,smoothstep(.57,.64,streams),rivulet);
+          float packed=wet.y*(1.-smoothstep(.01,.23,edge))*(1.-.35*ram);
+          float slush=wet.y*smoothstep(.54,.76,streams+.38*(fine.b-.5));
+          crust+=packed+slush;
+          float bead=max(drops.y,moving.y);
+          float light=drops.y>moving.y ? drops.x : moving.x;
+          tint=mix(tint,mix(vec3(.055,.095,.12),vec3(1.),light),bead);
+          liquid=.16*rivulet+.19*(drops.z+moving.z)+bead*.69;
+        }
+        float opacity=.29*fog+.89*clamp(crust,0.,1.)+liquid;
+        // This layer blends after the world tone curve, in display space.
+        tint*=sqrt(clamp(incident,vec3(.0),vec3(1.)));
+        gl_FragColor=vec4(tint,clamp(opacity,0.,.96));
       }`,
   })
-  let aircraft: T.Object3D | undefined, pane: T.Mesh | undefined
+  let aircraft: T.Object3D | undefined
+  const panes: T.Mesh[] = []
   const opaque = new Map<T.Mesh, number>()
   let masked = false
   function mask(active: boolean) {
@@ -140,22 +150,25 @@ export function windshield(field: T.Texture, weather: Atmosphere) {
       mask(false)
       opaque.clear()
       aircraft = root
-      pane?.geometry.dispose()
-      pane?.removeFromParent()
-      pane = undefined
-      let glazing: T.Mesh | undefined
+      for (const pane of panes) {
+        pane.geometry.dispose()
+        pane.removeFromParent()
+      }
+      panes.length = 0
+      const glazing: T.Mesh[] = []
       root.traverse((o) => {
         if (!(o instanceof T.Mesh)) return
         const m = o.material
         if (!m.transparent) opaque.set(o, o.renderOrder)
         if (m instanceof T.MeshStandardMaterial && m.transparent && m.envMap && m.map && m.forceSinglePass) {
-          glazing = o
+          glazing.push(o)
         }
       })
-      if (glazing) {
-        pane = new T.Mesh(windows(glazing.geometry), material)
+      for (const sheet of glazing) {
+        const pane = new T.Mesh(windows(sheet.geometry), material)
+        panes.push(pane)
         pane.renderOrder = 7
-        glazing.add(pane)
+        sheet.add(pane)
       }
     }
     const dt = weather.time - last
@@ -164,6 +177,6 @@ export function windshield(field: T.Texture, weather: Atmosphere) {
     flow.set(weather.time, flow.y + dt * (0.49 * ram - 0.095), ram, flow.w + dt * ram * 0.58)
     wet.set(weather.film, weather.slush, weather.icing, weather.condensation)
     mask(!!root && (wet.lengthSq() > 0.00001 || weather.conditions.rain + weather.conditions.snow > 0.002))
-    if (pane) pane.visible = !!root && wet.lengthSq() > 0.00001
+    for (const pane of panes) pane.visible = !!root && wet.lengthSq() > 0.00001
   }
 }

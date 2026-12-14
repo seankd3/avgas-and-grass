@@ -55,3 +55,25 @@ it('draws wet panes and precipitation before the wing and restores the aircraft 
   expect(b.wing.renderOrder).toBe(1)
   expect(b.panes.children[0].visible).toBe(false)
 })
+
+it('ices both the fixed screen and a separately hinged window, excluding sight tubes', () => {
+  const w = new Atmosphere()
+  w.icing = 0.94
+  const glass = windshield(new T.Texture(), w)
+  const { root, panes } = cub()
+  const sash = cub()
+  root.add(sash.root)
+  glass(root)
+  for (const surface of [panes, sash.panes]) {
+    const frost = surface.children[0] as T.Mesh
+    expect(frost.visible).toBe(true)
+    expect(frost.geometry.index?.count).toBe(6)
+  }
+  sash.root.rotation.z = 1.2
+  glass(root)
+  expect(sash.panes.children).toHaveLength(1)
+  expect(sash.panes.children[0].parent).toBe(sash.panes)
+  glass()
+  expect(panes.children[0].visible).toBe(false)
+  expect(sash.panes.children[0].visible).toBe(false)
+})

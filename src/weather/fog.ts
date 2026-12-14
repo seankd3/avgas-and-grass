@@ -1,10 +1,10 @@
 import { cumulus } from './clouds'
 
-// Shared by the sky and every opaque fragment, in linear light. All distances
+// Shared by the sky and every world surface, in linear light. All distances
 // (including the final partial step against geometry) are in world metres.
 export const air = /* glsl */ `
   uniform sampler2D wxField;
-  uniform vec3 wxAir, wxSun;
+  uniform vec3 wxAir, wxSun, wxLight;
   uniform vec4 wxDeck; // base, thickness, cover, stratus weight
   uniform vec4 wxHaze; // extinction below cloud, mist, wet ground, overcast
   uniform vec2 wxDrift;
@@ -17,7 +17,8 @@ export const air = /* glsl */ `
     return clamp(vec2(min(t.x,t.y),max(t.x,t.y)),0.,limit);
   }
 
-  vec4 wxStratus(vec3 eye,vec3 d,vec2 span,float rim,float sunward,float limit){
+  vec4 wxStratus(vec3 eye,vec3 d,vec2 span,float rim,float sunward,float limit,out float path){
+    path=span.x;
     vec3 scatter=vec3(0.);
     float trans=1.;
     float thickness=wxDeck.y;
@@ -37,6 +38,10 @@ export const air = /* glsl */ `
       width*=1.21+.18*smoothstep(220.,1100.,start-span.x);
       float stride=end-start;
       float t=start+jitter*stride;
+      // Integrate visible distance too. Weighting the entire ray by its
+      // final transmittance lets a tiny residual expose kilometres of
+      // haze behind opaque cloud, outlining nearer objects against it.
+      path+=trans*stride;
       start=end;
       vec3 p=eye+d*t;
       float lod=log2(max(1.,stride*36./scale));
@@ -60,6 +65,7 @@ export const air = /* glsl */ `
       trans*=1.-opacity;
       if(trans<.006) break;
     }
+    if(trans>=.006) path+=trans*(limit-start);
     return vec4(scatter,trans);
   }
 
@@ -71,7 +77,9 @@ export const air = /* glsl */ `
     return exp(-.00015*wxHaze.w*distanceM*avg*exp(-cameraPosition.y/1200.));
   }
 
-  vec3 wxIntegrate(vec3 surface,vec3 d,float limit){
+  // RGB is incident radiance after scattering. Alpha is the fraction of
+  // surface light transmitted, independent of coverage or glass opacity.
+  vec4 wxIntegrate(vec3 surface,vec3 d,float limit){
     vec3 eye=cameraPosition-vec3(wxDrift.x,0.,wxDrift.y);
     float mu=max(0.,dot(d,wxSun));
     float sunward=pow(mu,5.);
@@ -81,9 +89,10 @@ export const air = /* glsl */ `
     // entire march to each fragment's depth imprints hidden ridgelines
     // into the foreground cloud. Clip only the last step at the surface.
     vec2 deck=wxInterval(base-1.8*rim,top+1.8*rim,d.y,17000.);
+    float path=limit;
     vec4 cloud=vec4(0.,0.,0.,1.);
     if(wxDeck.w>0. && min(limit,deck.y)>deck.x)
-      cloud=wxStratus(eye,d,deck,rim,sunward,limit);
+      cloud=wxStratus(eye,d,deck,rim,sunward,limit,path);
     if(wxDeck.w<1.){
       vec2 span=wxInterval(base,top,d.y,17000.);
       vec4 broken=vec4(0.,0.,0.,1.);
@@ -91,14 +100,31 @@ export const air = /* glsl */ `
         vec3 horizon=mix(vec3(.68,.72,.76),vec3(1.,.66,.37),.35+.65*mu);
         broken=marchClouds(d,span.x,span.y,mu,horizon,limit);
       }
+      path=mix(mix(span.x,limit,broken.a),path,wxDeck.w);
       cloud=mix(broken,cloud,wxDeck.w);
     }
     // Attenuate the background all the way to its surface, but only put
     // foreground haze between the observer and the visible cloud face.
     vec3 haze=wxAir*vec3(.75,.88,1.08)+vec3(.16,.115,.062)*sunward;
-    surface=mix(haze,surface,wxAerial(limit,d.y));
-    vec3 color=surface*cloud.a+mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));
-    float path=mix(deck.x,limit,cloud.a);
+    float aerial=wxAerial(limit,d.y);
+    vec3 scatter=haze*(1.-aerial)*cloud.a;
+    if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));
+    #ifndef WX_SKY
+      // Clear-air perspective used to be baked into land and water only.
+      // The sky table already includes this part of the light path.
+      float clearAir=exp(-limit*.000099*exp(-max(cameraPosition.y+d.y*limit,0.)*.00042));
+      vec3 clearTint=vec3(.157,.227,.323);
+      if(limit>4000.){
+        // Ease distant ridges into the dome before the outer tile cut.
+        vec3 horizon=mix(vec3(.68,.72,.76),vec3(1.,.66,.37),.35+.65*mu);
+        vec3 sky=mix(vec3(.036,.145,.34),vec3(.29,.54,.79),exp(-2.9*max(d.y,0.)));
+        vec3 air=mix(sky,horizon,exp(-7.2*max(d.y,0.)))+vec3(1.,.65,.32)*.34*pow(mu,7.);
+        clearTint=mix(clearTint,air,smoothstep(4000.,13000.,limit));
+        clearAir*=1.-smoothstep(12000.,15000.,limit);
+      }
+      scatter+=clearTint*(1.-clearAir)*aerial*cloud.a;
+      aerial*=clearAir;
+    #endif
     vec2 low=wxInterval(-80.,base+rim,d.y,path);
     float lowLen=low.y-low.x;
     float tau=0.;
@@ -114,6 +140,8 @@ export const air = /* glsl */ `
         tau+=(mist+shower)*stepM;
       }
     }
-    return mix(haze,color,exp(-tau));
+    float lowTrans=exp(-tau);
+    float trans=aerial*cloud.a*lowTrans;
+    return vec4(surface*trans+wxLight*mix(haze,scatter,lowTrans),trans);
   }
 `

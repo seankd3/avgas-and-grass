@@ -8,16 +8,27 @@ import { cloudVolume } from './clouds'
 import { air } from './fog'
 import type { Atmosphere } from './atmosphere'
 
+// Replacing a material on a retained mesh does not fire childadded. The
+// first weather update handles initial construction, swaps bind immediately.
+const active = new WeakMap<T.Scene, (o: T.Object3D) => void>()
+export function setSurfaceMaterial(mesh: T.Mesh, material: T.Material | T.Material[]) {
+  mesh.material = material
+  let root: T.Object3D = mesh
+  while (root.parent) root = root.parent
+  if (root instanceof T.Scene) active.get(root)?.(mesh)
+}
+
 // Use Three's final view-space vertex after skinning, instance transforms,
 // tree billboarding and terrain displacement. Projecting back as a vector
 // also works for the reflected view without subtracting large world offsets.
-function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>) {
+function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: boolean) {
   const bindings = new Map<T.Material, () => void>()
   const baked = new Map<T.MeshStandardMaterial, number>()
   function patch(m: T.Material, ground: boolean, water: boolean) {
     if (bindings.has(m)) return
-    const spray = m instanceof T.ShaderMaterial && m.fog && m.uniforms.field?.value === uniforms.wxField.value
-    if (!water && !spray && (m instanceof T.ShaderMaterial || !('fog' in m) || !m.fog)) return
+    // World ShaderMaterials opt in with fog, the final mvPosition and
+    // the tone mapping chunk. Screen copies and cockpit overlays stay local.
+    if (!water && (!('fog' in m) || !m.fog)) return
     // Foliage uses alpha for MSAA coverage, water for shoreline blending.
     // Writing it back to the canvas reveals bright outlines through fog.
     const blend = (m.alphaToCoverage || water) && !m.transparent
@@ -40,10 +51,11 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>) {
     }
     if (m instanceof T.MeshStandardMaterial && m.envMap) baked.set(m, m.envMapIntensity)
     const prepare = m.onBeforeCompile, getKey = m.customProgramCacheKey
-    const unlit = water || spray || (m instanceof T.PointsMaterial && m.alphaToCoverage) ||
+    const additive = m.blending === T.AdditiveBlending
+    const unlit = m instanceof T.ShaderMaterial || (m instanceof T.PointsMaterial && m.alphaToCoverage) ||
       (m instanceof T.MeshBasicMaterial && (m.vertexColors || m.alphaToCoverage))
     const key = getKey.call(m) + (ground ? '-wet-land' : water ? '-mist-water' : '-mist') +
-      (unlit ? '-sky-fill' : '')
+      (unlit ? '-sky-fill' : '') + (additive ? '-additive' : '') + (debug ? '-transmission' : '')
     m.customProgramCacheKey = () => key
     m.onBeforeCompile = function (shader, renderer) {
       prepare.call(this, shader, renderer)
@@ -53,15 +65,9 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>) {
         ? '(modelMatrix*vec4(position,1.)).xyz-cameraPosition'
         : '(vec4(mvPosition.xyz,0.)*viewMatrix).xyz'
       shader.vertexShader = vars + shader.vertexShader.replace(/}\s*$/, `wxRay=${ray}; }`)
-      // The landscape shader bakes daylight aerial perspective and puddle
-      // colour. Adapt just those contributions, preserving surface lighting.
-      if (ground && shader.vertexShader.includes('varying vec4 aerial')) {
-        shader.vertexShader = 'uniform vec3 wxLight;\n' + shader.vertexShader.replace(
-          /}\s*$/, 'aerial.rgb *= wxLight; }')
-        shader.fragmentShader = shader.fragmentShader.replace('pool*vec3(', 'pool*wxLight*vec3(')
-      }
-      // River reflections already carry the sky's radiance, but the bed,
-      // glint and suspended sediment use a fixed daylight palette.
+      // Puddles and river sediment use a fixed daylight palette.
+      if (ground) shader.fragmentShader = shader.fragmentShader.replace('pool*vec3(', 'pool*wxLight*vec3(')
+      // Reflections already carry the sky's radiance.
       if (water) {
         shader.fragmentShader = shader.fragmentShader.replace(
           'mix(body,sky,fresnel)', 'mix(body,sky/wxLight,fresnel)')
@@ -73,16 +79,20 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>) {
         : ''
       // The first few metres include the shifted cockpit and instruments.
       shader.fragmentShader =
-        vars + 'uniform vec3 wxLight;\n' + air +
+        vars + air +
         shader.fragmentShader
           .replace('#include <fog_fragment>', '')
           .replace('#include <tonemapping_fragment>', `
             ${wet}
             ${unlit ? 'gl_FragColor.rgb *= wxLight;' : ''}
             float wxDistance=length(wxRay);
+            ${debug ? 'gl_FragColor.rgb=vec3(1.);' : ''}
             if(wxDistance>4.){
-              vec3 fogged=wxIntegrate(gl_FragColor.rgb/wxLight,wxRay/wxDistance,wxDistance)*wxLight;
-              gl_FragColor.rgb=mix(gl_FragColor.rgb,fogged,smoothstep(4.,9.,wxDistance));
+              vec4 fogged=wxIntegrate(gl_FragColor.rgb,wxRay/wxDistance,wxDistance);
+              // Additive light has no background to replace. Adding the air
+              // again would turn the entire sprite into a luminous square.
+              vec3 result=${debug ? 'vec3(fogged.a)' : additive ? 'gl_FragColor.rgb*fogged.a' : 'fogged.rgb'};
+              gl_FragColor.rgb=mix(gl_FragColor.rgb,result,smoothstep(4.,9.,wxDistance));
             }
             #include <tonemapping_fragment>`)
     }
@@ -103,8 +113,8 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>) {
     m.addEventListener('dispose', restore)
   }
   function bind(o: T.Object3D) {
-    if (o instanceof T.Group) o.addEventListener('childadded', added)
-    if (!(o instanceof T.Mesh || o instanceof T.Points || o instanceof T.Line)) return
+    if (o instanceof T.Group || o instanceof T.Mesh) o.addEventListener('childadded', added)
+    if (!(o instanceof T.Mesh || o instanceof T.Points || o instanceof T.Line || o instanceof T.Sprite)) return
     const ground = !!o.geometry.getAttribute('biome')
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
       const water = m instanceof T.ShaderMaterial && (
@@ -117,11 +127,13 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>) {
   }
   const added = ({ child }: { child: T.Object3D }) => child?.traverse(bind)
   scene.traverse(bind)
+  active.set(scene, bind)
   scene.addEventListener('childadded', added)
   function update() {
     for (const [m, level] of baked) m.envMapIntensity = level * uniforms.wxLight.value.g
   }
   function dispose() {
+    active.delete(scene)
     scene.traverse((o) => o.removeEventListener('childadded', added))
     for (const restore of bindings.values()) restore()
   }
@@ -136,6 +148,7 @@ export function skyDome(
   clock: SkyClock,
   atmosphere: Atmosphere,
 ) {
+  const debug = new URLSearchParams(globalThis.location?.search).get('debug') === 'fog'
   const tint = new T.Color(0xa5bbcd)
   scene.background = tint
   const volume = cloudVolume()
@@ -155,6 +168,7 @@ export function skyDome(
     new T.SphereGeometry(14000, 32, 16),
     new T.ShaderMaterial({
       side: T.BackSide,
+      defines: { WX_SKY: 1 },
       depthWrite: false,
       uniforms,
       vertexShader: `
@@ -167,11 +181,11 @@ export function skyDome(
       fragmentShader:
         air + dome +
         `
-      uniform vec3 wxLight;
       void main(){
         vec3 d=normalize(ray);
         vec3 sky=radiance(d);
-        gl_FragColor=vec4(wxIntegrate(sky/wxLight,d,17000.)*wxLight,1.);
+        vec4 fogged=wxIntegrate(sky,d,17000.);
+        gl_FragColor=vec4(${debug ? 'vec3(fogged.a)' : 'fogged.rgb'},1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         gl_FragColor.rgb+=(grain(gl_FragCoord.yx)-.5)/255.;
@@ -195,7 +209,7 @@ export function skyDome(
   let bound: ReturnType<typeof surfaces> | undefined
   function update(camera: T.Camera) {
     if (!bound) {
-      bound = surfaces(scene, uniforms)
+      bound = surfaces(scene, uniforms, debug)
       sky.material.addEventListener('dispose', bound.dispose)
     }
     const c = atmosphere.conditions

@@ -35,26 +35,16 @@ export function terrain(
     shader.uniforms.bed = { value: bed }
     shader.uniforms.sunDir = { value: sunlight }
     const varyings =
-      'varying vec4 species; varying vec4 aerial; varying vec3 ground, up; varying vec4 land, strip;\n'
+      'varying vec4 species; varying vec3 ground, up; varying vec4 land, strip;\n'
     shader.vertexShader =
-      'uniform vec3 sunDir; attribute vec4 grove; attribute vec4 biome, airfield;\n' +
+      'attribute vec4 grove; attribute vec4 biome, airfield;\n' +
       varyings +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
         #include <begin_vertex>
         species = grove;
-        vec3 ray = position-cameraPosition;
-        float range = max(.01,length(ray));
-        ray /= range;
-        // Match the sky dome's warm sunward horizon and blue upper sky.
-        float mu = max(0.,dot(ray,sunDir));
-        vec3 horizon = mix(vec3(.68,.72,.76),vec3(1.,.66,.37),.35+.65*mu);
-        vec3 sky = mix(vec3(.036,.145,.34),vec3(.29,.54,.79),exp(-2.9*max(ray.y,0.)));
-        vec3 air = mix(sky,horizon,exp(-7.2*max(ray.y,0.)))+vec3(1.,.65,.32)*.34*pow(mu,7.);
-        float haze = 1.-exp(-range*.000099*exp(-max(position.y,0.)*.00042));
-        aerial = vec4(mix(vec3(.157,.227,.323),air,smoothstep(4000.,13000.,range)),
-                      max(haze,smoothstep(12000.,15000.,range)));
+        float range = distance(position,cameraPosition);
         float distant = smoothstep(830.,1650.,range);
         transformed.y += distant * biome.z * 10.;
         ground = position;
@@ -78,7 +68,7 @@ export function terrain(
         // The channel shades its own refracted bed. Keep writing depth, but
         // skip land, weather and lighting under the fully opaque water.
         if(ground.y + 10.*land.z < -.24){
-          gl_FragColor=vec4(mix(vec3(.15,.18,.17),aerial.rgb,aerial.a),1.);
+          gl_FragColor=vec4(.15,.18,.17,1.);
           return;
         }
         vec2 p = ground.xz;
@@ -260,7 +250,6 @@ export function terrain(
           float grazing = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
           outgoingLight += pool*vec3(.36,.49,.62)*(.09+.81*grazing*grazing*grazing);
         }
-        outgoingLight = mix(outgoingLight,aerial.rgb,aerial.a);
         #include <opaque_fragment>
       `,
         )

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { setSurfaceMaterial } from '../weather/sky'
 import { altitude, localPoint, random, type Strip } from '../land'
 import { batch } from '../wildlife/distance'
 import { silhouette } from '../wildlife/distance'
@@ -43,14 +44,14 @@ export function grass(scene: T.Scene) {
         }`,
       )
   }
-  for (const plot of plots) if (plot.material === original) plot.material = bent
+  for (const plot of plots) if (plot.material === original) setSurfaceMaterial(plot, bent)
   return {
     update(position: T.Vector3, aft: T.Vector3, power: number, time: number) {
       wash.set(position.x, position.z, power, time)
       direction.set(aft.x, aft.z)
     },
     dispose() {
-      for (const plot of plots) if (plot.material === bent) plot.material = original
+      for (const plot of plots) if (plot.material === bent) setSurfaceMaterial(plot, original)
       bent.dispose()
     },
   }

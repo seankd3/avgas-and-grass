@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { setSurfaceMaterial } from '../weather/sky'
 import { clamp, smooth } from '../land'
 import { propeller } from '../sim/gear'
 
@@ -19,6 +20,7 @@ export function rotation(root: T.Group) {
   if (!disc || !hub || !blades) return
   const original = disc.material
   const material = new T.ShaderMaterial({
+    fog: true,
     side: T.DoubleSide,
     forceSinglePass: true,
     transparent: true,
@@ -28,7 +30,8 @@ export function rotation(root: T.Group) {
       varying vec2 disk;
       void main(){
         disk = uv*2.-1.;
-        gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.);
+        vec4 mvPosition = modelViewMatrix*vec4(position,1.);
+        gl_Position = projectionMatrix*mvPosition;
       }`,
     fragmentShader: `
       varying vec2 disk;
@@ -50,7 +53,7 @@ export function rotation(root: T.Group) {
         #include <colorspace_fragment>
       }`,
   })
-  disc.material = material
+  setSurfaceMaterial(disc, material)
   let phase = hub.rotation.z
   function update(dt: number, rpm: number, seated: boolean, walking: boolean, starting: number) {
     if (walking) hub!.rotation.z -= (dt * rpm * Math.PI) / 30
@@ -68,7 +71,7 @@ export function rotation(root: T.Group) {
     blades!.visible = rpm < 455
   }
   function dispose() {
-    disc!.material = original
+    setSurfaceMaterial(disc!, original)
     material.dispose()
   }
   return { update, dispose }

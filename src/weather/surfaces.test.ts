@@ -1,5 +1,9 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
+import { shoulders } from '../env/shoulders'
+import { grass } from '../fx/brush'
+import { rotation } from '../fx/engine'
+import { propeller } from '../sim/gear'
 import { weather } from '../env/weather'
 
 it('binds each streamed surface material once and stops listening when the world is released', () => {
@@ -78,4 +82,61 @@ it('keeps the same world fog on both sides of the deck and preserves foliage cov
   }
   sky.material.dispose()
   expect(crowns.blending).toBe(T.NormalBlending)
+})
+
+function compile(material: T.Material, source: { vertexShader: string; fragmentShader: string }) {
+  const shader = {
+    vertexShader: source.vertexShader,
+    fragmentShader: source.fragmentShader,
+    uniforms: {},
+  } as T.WebGLProgramParametersWithUniforms
+  material.onBeforeCompile(shader, {} as T.WebGLRenderer)
+  return shader
+}
+
+it('keeps the wind and spinning disc inside the fog when effects restart on retained meshes', () => {
+  const scene = new T.Scene()
+  const { system } = weather(scene, new T.Texture())
+  shoulders(scene)
+  const plot = scene.children.find(o => o.renderOrder === 2) as T.Mesh
+  const root = new T.Group(), hub = new T.Group()
+  const disc: T.Mesh = new T.Mesh(new T.CircleGeometry(propeller.radius), new T.MeshBasicMaterial())
+  hub.add(new T.Group())
+  root.add(hub, disc)
+  scene.add(root)
+  const original = plot.material
+  const camera = new T.PerspectiveCamera()
+  system.set('freezingFog', 0)
+  for (let pass = 0; pass < 2; pass++) {
+    const blades = grass(scene)!, prop = rotation(root)!
+    system.update(camera)
+    const brush = compile(plot.material as T.Material, T.ShaderLib.basic)
+    const spinning = compile(disc.material as T.Material, disc.material as T.ShaderMaterial)
+    expect(brush.vertexShader).toContain('uniform vec4 wash')
+    expect(spinning.vertexShader).toContain('vec4 mvPosition')
+    expect(brush.uniforms.wxDeck).toBeDefined()
+    expect(spinning.uniforms.wxDeck).toBe(brush.uniforms.wxDeck)
+    for (const shader of [brush, spinning]) {
+      expect(shader.fragmentShader.match(/wxIntegrate\(gl_FragColor.rgb/g)).toHaveLength(1)
+    }
+    prop.dispose()
+    blades.dispose()
+    expect(plot.material).toBe(original)
+  }
+})
+
+it('attenuates additive light without adding a second copy of the air over the background', () => {
+  const scene = new T.Scene(), holder = new T.Mesh()
+  const { system } = weather(scene, new T.Texture())
+  scene.add(holder)
+  system.update(new T.PerspectiveCamera())
+  const lamp = new T.SpriteMaterial({ blending: T.AdditiveBlending })
+  const smoke = new T.SpriteMaterial()
+  holder.add(new T.Sprite(lamp), new T.Sprite(smoke))
+  const glow = compile(lamp, T.ShaderLib.sprite), plume = compile(smoke, T.ShaderLib.sprite)
+  expect(glow.uniforms.wxHaze).toBeDefined()
+  expect(glow.uniforms.wxHaze).toBe(plume.uniforms.wxHaze)
+  expect(lamp.customProgramCacheKey()).not.toBe(smoke.customProgramCacheKey())
+  expect(glow.fragmentShader).toContain('gl_FragColor.rgb*fogged.a')
+  expect(plume.fragmentShader).toContain('result=fogged.rgb')
 })

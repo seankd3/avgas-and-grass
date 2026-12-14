@@ -175,7 +175,6 @@ export const fragmentShader = /* glsl */ `
     }else{
       color = surface(eye/dist,dist,max(0.,depth),reach);
     }
-    color.rgb = mix(color.rgb,vec3(.50,.625,.749),1.-exp(-.00027*dist));
     gl_FragColor = color;
     #include <tonemapping_fragment>
     #include <colorspace_fragment>

@@ -121,6 +121,7 @@ export function particles(parent: T.Object3D, count: number, field: T.Texture) {
     parent,
     count,
     new T.ShaderMaterial({
+      fog: true,
       transparent: true,
       depthWrite: false,
       uniforms: { now: { value: 0 }, field: { value: field } },
@@ -139,27 +140,27 @@ export function particles(parent: T.Object3D, count: number, field: T.Texture) {
         vec3 p = birth.xyz + motion.xyz * (mist ? 1.-exp(-t) : t);
         if (!mist) p.y -= 4.905*t*t;
         float size = shape.x + shape.y * sqrt(age);
-        vec4 eye = modelViewMatrix * vec4(p,1.);
+        vec4 mvPosition = modelViewMatrix * vec4(p,1.);
         vec2 delta = position.xy*size;
         if (kind > 1.5) {
           vec2 v = (mat3(modelViewMatrix)*(motion.xyz-vec3(0.,9.81*t,0.))).xy;
           vec2 along = normalize(v+vec2(.0001,0.));
           delta = vec2(along.y,-along.x)*position.x*size + along*position.y*(size+.0045*length(v));
         }
-        eye.xy += delta;
+        mvPosition.xy += delta;
         uvFx = position.xy;
         float a = 6.283*seed + (seed-.5)*age*2.;
         sampleAt = vec2(seed,seed*7.) + .32*mat2(cos(a),sin(a),-sin(a),cos(a))*uvFx;
         // The canvas has MSAA and no sampleable depth. Intersect the eye
         // ray with the local land/water plane, in the same units as size.
-        vec3 ray = eye.xyz * mat3(modelViewMatrix);
+        vec3 ray = mvPosition.xyz * mat3(modelViewMatrix);
         float height = p.y - shape.w + dot(delta,vec2(modelViewMatrix[1]));
         float depthGap = height*length(ray)/max(.25*length(ray),abs(ray.y));
         clearance = depthGap / max(.015,size*.58);
         color = tint;
-        color.a *= (1.-smoothstep(.28,1.,age)) * smoothstep(.06,.24,-eye.z);
+        color.a *= (1.-smoothstep(.28,1.,age)) * smoothstep(.06,.24,-mvPosition.z);
         if (mist) color.a *= smoothstep(0.,.021,age);
-        gl_Position = projectionMatrix * eye;
+        gl_Position = projectionMatrix * mvPosition;
       }`,
       fragmentShader: /* glsl */ `
       uniform sampler2D field;

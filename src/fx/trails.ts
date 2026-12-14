@@ -17,6 +17,7 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
     scene,
     capacity,
     new T.ShaderMaterial({
+      fog: true,
       transparent: true,
       depthWrite: false,
       side: T.DoubleSide,
@@ -56,7 +57,8 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
         p += side * position.x * width;
         groundUV = p.xz;
         uvFx = position.xy;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p,1.);
+        vec4 mvPosition = modelViewMatrix * vec4(p,1.);
+        gl_Position = projectionMatrix * mvPosition;
       }`,
       fragmentShader: /* glsl */ `
       varying vec4 color;

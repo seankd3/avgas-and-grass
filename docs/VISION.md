@@ -4,12 +4,13 @@ Sean's direction from live play sessions. Newest first. Each line is something S
 
 ## 2026-12-13 live session
 
+- **No 2D gameplay UI.** Everything is physical and in the world, like My Summer Car: no HUD, no indicators. The instruments and the cockpit carry the information. The only screen UI is the developer UI: the crew radio and the update notices.
 - **Where engineering meets tough conditions.** An in-depth, detailed engineering game at AAA quality. In spirit it's like Stormworks or SimplePlanes, but much more advanced: everything is super detailed and customizable. You can build the logic, the structure, the materials and the flight controls, and the simulation is realistic.
 - **A full game.** A big, high-detail open world with more locations, more missions and a career.
 - **First person only.** The game is about being an adventure bush pilot: scary conditions, harsh weather, landing in the wilderness and having to deal with things like grizzly bears.
 - **Photorealistic.** Terrain, water, sky and the cockpit should look as real as possible. "The bar is much, much higher." The cockpit needs a full, super-realistic rebuild, not a touch-up.
 - **Realistic flight, not arcade.** The stick sets pitch and roll rates and the plane holds attitude when released (Sean: "a lot better"). Next: a realistic aerodynamic model, with trim on the D-pad and a trim indicator. Trim should move slowly.
-- **Themed UI.** The UI looks generic. It should feel like 1997 Alaska bush aviation.
+- **Themed UI.** The UI looked generic. Menus should feel like 1997 Alaska bush aviation, and in the long run the menus should become physical too.
 - **Seamless live development.** Changes land while playing with no refresh or interruption. Fullscreen stays on. Each change shows a notification.
 - **Models:** GPT-6.3 Astra for high-end modelling and visual work.
 - **Controls:** Sean plays with an Xbox controller. The keyboard's up arrow felt wrong.

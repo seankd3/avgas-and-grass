@@ -21,6 +21,9 @@ export type AudioState = Mixture & {
   speed: number // airspeed, m/s
   run?: boolean // false while paused or in menus: the airplane falls silent and time stops
   engine?: boolean // ignition on. Turning it on cranks and starts; off shuts down. Default on.
+  // The engine as the airplane's systems run it (src/systems). Given, the sound follows it
+  // instead of running its own start, idle and shutdown.
+  drive?: EngineOutput
   crash?: boolean // the prop hit something: the engine stops dead
   ground?: boolean // wheels on the ground
   surface?: 'gravel' | 'rough' | 'grass' // under the wheels: a strip is gravel, off it is rough
@@ -190,12 +193,14 @@ export class Sound {
 
     const air = Math.max(0, state.speed)
     const ground = state.ground ?? air < 1
-    const out = (this.engineOut = this.engine.step(dt, {
-      ...state,
-      on: state.engine ?? true,
-      throttle: clamp01(state.power),
-      airspeed: air,
-    }))
+    const out = (this.engineOut =
+      state.drive ??
+      this.engine.step(dt, {
+        ...state,
+        on: state.engine ?? true,
+        throttle: clamp01(state.power),
+        airspeed: air,
+      }))
 
     // Yaw rate from heading, for the prop's once-per-rev wobble.
     if (state.heading !== undefined && this.lastHeading !== undefined && dt > 0) {

@@ -2,6 +2,7 @@ import * as T from 'three'
 import { batchCasters } from './render/shadows'
 import { bake, group } from './shapes'
 import type { Plane } from './flight'
+import type { Readout } from './systems'
 import { ControlMotion } from './airframe/controls'
 import { CockpitControls } from './cockpit/interaction'
 import { cockpitInterior } from './cockpit/interior'
@@ -40,9 +41,9 @@ export function aircraft(scene: T.Scene) {
     root.position.set(p.x, p.y, p.z)
     root.rotation.set(p.pitch, -p.heading, -p.bank, 'YXZ')
   }
-  function pose(p: Plane, dt: number, flying: boolean, cockpit: boolean) {
+  function pose(p: Plane & { systems?: Readout }, dt: number, flying: boolean, cockpit: boolean) {
     place(p)
-    prop(dt, flying, cockpit, p.throttle)
+    prop(dt, flying ? (p.systems?.rpm ?? 0) : 0, cockpit)
     // A paused view still refreshes gauges and hardware.
     if (dt > 0) {
       motion.update(p, dt, flying, cockpitControls.state.flaps)

@@ -12,6 +12,8 @@ import { createWildlife } from './wildlife'
 import { collisions } from './collision'
 import { Xbox, button, controllers } from './gamepad'
 import { Sound } from './audio'
+import type { EngineOutput } from './audio/engine'
+import { configurations, createSystems, type Readout, type Start } from './systems'
 import type { Live } from './live'
 import { createCareer } from './career'
 
@@ -69,6 +71,11 @@ if (keepWorld && !keepAircraft && carried.aircraftModel) {
 const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane()
 const nav = createNavigation(aircraftModel.root)
+// Engine, fuel, electrics, pitot and exterior lights. The gauges read them off the plane.
+const systems = createSystems({ weather: world.weather, root: aircraftModel.root, scene })
+;(p as Plane & { systems?: Readout }).systems = systems.read
+// How flights begin: engine running, or cold and dark for the full start.
+let start: Start = 'running'
 const { cockpitControls } = aircraftModel
 cockpitControls.navigation(nav, toggleChart)
 cockpitControls.connectTrim((change) => {
@@ -193,6 +200,11 @@ if (live)
     heightFt: Math.round(Math.max(0, p.agl) * ft),
     verticalFtS: Math.round(p.vy * ft),
     powerPct: Math.round(p.throttle * 100),
+    rpm: Math.round(systems.rpm),
+    engine: systems.running ? 'running' : systems.read.cranking ? 'cranking' : 'stopped',
+    fuelL: [systems.read.fuelLeft, systems.read.fuelRight].map(Math.round),
+    batteryPct: Math.round(systems.read.battery * 100),
+    switches: { ...cockpitControls.state },
     headingDeg: Math.round((360 + ((p.heading / rad) % 360)) % 360),
     pitchDeg: Math.round(p.pitch / rad),
     bankDeg: Math.round(p.bank / rad),
@@ -300,12 +312,15 @@ function home() {
   from = 0
   setMode('home')
 }
-function launch(origin = 0, approach = false) {
+function launch(origin = 0, approach = false, how = start) {
   from = origin
   practice = approach
+  // A landing approach always begins with the engine running.
+  start = approach ? 'running' : how
   world.weather.resetAircraft()
   p.reset(from, practice)
-  Object.assign(cockpitControls.state, cockpitState())
+  Object.assign(cockpitControls.state, cockpitState(), configurations[start])
+  systems.reset(start, p)
   nav.setJob(from, p.destination)
   // The game is flown from the pilot's seat. C toggles chase view. Y stows the GPS.
   cockpit = true
@@ -387,6 +402,8 @@ function help() {
       ['Pause / restart', 'Esc / R', 'Menu → Restart'],
       ['Raise / lower chart', 'K', 'B'],
       ['Operate highlighted control', 'E / click', 'Click LS'],
+      ['Starter (key held on START)', 'Hold E on the key', 'Hold LS on the key'],
+      ['Prime one stroke', 'E to pull, E to push', 'Click LS twice'],
       ['Flaps down / up', 'Tap / hold E', 'Tap / hold LS'],
       ['Mixture / friction', 'Tap E', 'Hold LS + move ↑ / ↓'],
       ['GPS page', 'G', 'Click PAGE'],
@@ -410,6 +427,7 @@ function pause() {
       ['Resume', resume],
       ['Controls', help],
       ['Restart', () => launch(from, practice)],
+      ['Restart cold and dark', () => launch(from, false, 'cold')],
       ['Main menu', home],
     ],
   )
@@ -444,7 +462,8 @@ function finish() {
     nav.setJob(from, p.destination)
   }
 }
-$('start').onclick = () => launch()
+$('start').onclick = () => launch(0, false, 'running')
+$('cold').onclick = () => launch(0, false, 'cold')
 $('practice').onclick = () => launch(0, true)
 $('walk').onclick = startWalk
 $('pause').onclick = pause
@@ -654,6 +673,10 @@ function walkStep() {
 }
 function tick() {
   world.weather.advance(step, p)
+  // The engine keeps running, burning fuel and charging while the pilot is out of the plane.
+  systems.update(step, p, cockpitControls.state)
+  // Cabin heat blows warm air up the windshield and clears the fog on its inside.
+  world.weather.condensation *= 1 - systems.read.defrost * step * 0.4
   if (mode === 'walk') return walkStep()
   // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick.
   p.trim = clamp(
@@ -670,6 +693,8 @@ function tick() {
     roll: clamp(axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft') + pad.moveX, -1, 1),
     rudder: clamp(axis('KeyE', 'KeyQ') + Number(pad.down(button.rb)) - Number(pad.down(button.lb)), -1, 1),
     brake: keys.has('Space') || pad.brake,
+    engine: systems.power,
+    rpm: systems.rpm,
   }
   // Heel brakes: brake with rudder held brakes only that side's wheel, to pivot on it.
   const brakeSide = Math.sign(input.rudder)
@@ -1153,6 +1178,20 @@ let interpolate = false
 let last = performance.now(),
   lag = 0,
   hudTimer = 0
+// The sound follows the systems' engine: its rpm, firing, starter and warmth.
+function engineSound(): EngineOutput {
+  const r = systems.read
+  const turning = r.rpm > 0
+  return {
+    phase: r.running ? 'running' : r.cranking ? 'cranking' : turning ? 'stopping' : 'off',
+    rpm: r.rpm,
+    combustion: r.running ? clamp(0.22 + 0.78 * p.throttle) * (1 - 0.6 * clamp(r.carbIce * 5)) : 0,
+    rough: r.roughness,
+    starter: r.cranking ? 1 : 0,
+    warm: clamp((r.oilTemp - 15) / 50),
+    cooling: r.running ? 0 : 6 * clamp((r.cht - 40) / 160),
+  }
+}
 function frame(now: number) {
   const frameStart = performance.now()
   callbackDelayMs += (frameStart - now - callbackDelayMs) * 0.05
@@ -1187,6 +1226,7 @@ function frame(now: number) {
     }
   } else lag = 0
   aircraftModel.pose(p, modal ? 0 : dt, mode === 'flight', cockpit)
+  systems.pose()
   // Physics runs in fixed 120 Hz steps, and a frame can hold 2 or 4 of them. Draw the airplane
   // between its last two physics states so its motion on screen is even every frame.
   if (interpolate && mode === 'flight' && !modal) {
@@ -1217,7 +1257,7 @@ function frame(now: number) {
     power: p.throttle,
     speed: p.speed,
     run: !modal && mode !== 'home',
-    engine: !p.crash,
+    drive: engineSound(),
     crash: !!p.crash,
     ground: p.ground,
     surface: runway(p.x, p.z) ? 'gravel' : 'rough',
@@ -1253,6 +1293,8 @@ function snapshot() {
     paused: modal === 'pause' || modal === 'help',
     plane: { ...p },
     switches: { ...cockpitControls.state },
+    start,
+    systems: systems.snapshot(),
     eye: eye.toArray(),
     yaw,
     tilt,
@@ -1269,8 +1311,10 @@ function restore(s: Snapshot | null | undefined) {
   from = s.from
   practice = s.practice
   Object.assign(p, s.plane)
-  sound.settle({ power: p.throttle, speed: p.speed })
   Object.assign(cockpitControls.state, s.switches)
+  start = s.start ?? 'running'
+  if (s.systems) systems.restore(s.systems)
+  else systems.reset('running', p)
   setMode(s.mode)
   cockpit = s.cockpit
   usingPad = s.usingPad
@@ -1316,6 +1360,7 @@ if (live && import.meta.hot) {
     if (query) gl.deleteQuery(query)
     nav.root.removeFromParent()
     wildlife.dispose()
+    systems.dispose()
     release(nav.root)
     for (const remove of off) remove()
     const careerState = career.snapshot()

@@ -381,10 +381,12 @@ export function engine(body: T.Group, root: T.Group, m: Finishes) {
   })
   const disc = mesh(root, new T.CircleGeometry(propeller.radius, 64), blur, 0, 0.034, -2.101)
   disc.castShadow = false
-  return (dt: number, running: boolean, cockpit: boolean, throttle: number) => {
-    prop.visible = !running || (!cockpit && throttle < 0.4)
-    disc.visible = running
-    blur.opacity = cockpit ? 0.021 : 0.095
-    if (running) hub.rotation.z -= dt * (18 + throttle * 94)
+  // Cranking and idling, the blades turn at their real speed. Faster, they blur into the
+  // disc, turned slower than life so the frame rate never strobes them backwards.
+  return (dt: number, rpm: number, cockpit: boolean) => {
+    prop.visible = rpm < 900 || (!cockpit && rpm < 1300)
+    disc.visible = rpm > 500
+    blur.opacity = (cockpit ? 0.021 : 0.095) * Math.min(1, (rpm - 500) / 700)
+    hub.rotation.z -= dt * (rpm < 400 ? (rpm * Math.PI) / 30 : 41.9 + ((rpm - 400) / 2300) * 70)
   }
 }

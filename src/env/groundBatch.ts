@@ -13,6 +13,7 @@ import {
   waterWidth,
 } from '../land'
 import { canopy } from './canopy'
+import { scatterStone, talus } from './alpine/talus'
 
 export function groundBatch(left: number, top: number, size: number) {
   const rng = random(Math.imul(left, 49653) ^ Math.imul(top, 97441) ^ 941)
@@ -30,7 +31,10 @@ export function groundBatch(left: number, top: number, size: number) {
     positions.push(x, y, z)
     colors.push(color.r * value, color.g * value, color.b * value)
     uv.push(u, v)
+    return positions.length / 3 - 1
   }
+  const sink = { color, vertex, indices }
+  const stones = random(Math.imul(left, 2971) ^ Math.imul(top, 6113) ^ 389)
   function brush(x: number, y: number, z: number, h: number, tile: number) {
     const angle = rng() * Math.PI
     const radius = h * (0.48 + rng() * 0.53)
@@ -46,25 +50,6 @@ export function groundBatch(left: number, top: number, size: number) {
       vertex(x + dx + lean, y + h, z + dz, 1.18, u + 0.238, 0.489)
       vertex(x - dx + lean, y + h, z - dz, 1.65, u + 0.012, 0.489)
       indices.push(i, i + 1, i + 2, i, i + 2, i + 3)
-    }
-  }
-  // A broken, inclined crown above a buried skirt. Most of the volume
-  // sits in the bank. Small cobbles and larger outcrops use the same facets.
-  function rock(x: number, y: number, z: number, r: number) {
-    color.setHex(rng() < 0.53 ? 0x736456 : 0x686560).multiplyScalar(0.6 + rng() * 0.8)
-    const i = positions.length / 3,
-      angle = rng() * 6.28
-    vertex(x - 0.16 * r, y + 0.43 * r, z - 0.09 * r, 1.21)
-    for (let j = 0; j < 5; j++) {
-      const a = angle + j * 1.257,
-        dx = Math.cos(a),
-        dz = Math.sin(a)
-      const light = 0.67 - 0.29 * dx - 0.21 * dz
-      vertex(x + r * 0.72 * dx, y + r * (0.09 + 0.21 * rng()), z + r * 0.52 * dz, light)
-      vertex(x + r * dx, y - r * 0.42, z + r * 0.79 * dz, 0.15)
-      const b = i + 1 + j * 2,
-        c = i + 1 + ((j + 1) % 5) * 2
-      indices.push(i, b, c, b, c, c + 1, b, c + 1, b + 1)
     }
   }
   // Driftwood lodged along the wash line and occasional leaning sweepers.
@@ -127,6 +112,8 @@ export function groundBatch(left: number, top: number, size: number) {
       }
     }
   }
+  // Rock fall below cliffs and on bare shoulders, also above the brush line.
+  const fall = talus(left, top, size, sink)
   const candidates = Math.ceil((size * size) / 18)
   for (let k = 0; k < candidates; k++) {
     const x = left + rng() * size,
@@ -134,7 +121,8 @@ export function groundBatch(left: number, top: number, size: number) {
     const d = bank(x, z)
     if (d < 0 || apron(x, z) < 4 || pads.some((s) => stripDistance(s, x, z) < 8)) continue
     const y = altitude(x, z)
-    if (y < 0.08 || y > 575) continue
+    const high = y > 575
+    if (y < 0.08 || (high && !fall)) continue
     const patch = noise(x / 14 + 2, z / 19)
     if (d < 14 && y < 4) {
       if (d < 8 && rng() < 0.17 && !pads.some((s) => stripDistance(s, x, z) < 17)) {
@@ -160,19 +148,26 @@ export function groundBatch(left: number, top: number, size: number) {
       }
       if (patch + rng() > 0.63) {
         const radius = 0.26 + rng() ** 2 * (0.65 + patch * 1.22)
-        rock(x, y, z, radius)
+        scatterStone(sink, stones, x, z, radius, 'cobble')
         for (let j = 0; j < 2; j++) {
           const u = x + (rng() - 0.5) * 3,
             v = z + (rng() - 0.5) * 3
-          rock(u, altitude(u, v), v, radius * (0.13 + 0.4 * rng()))
+          scatterStone(sink, stones, u, v, radius * (0.13 + 0.4 * rng()), 'cobble')
         }
       }
       if (d < 3 + patch * 7) continue
     }
-    if (barren(x, z)) continue
+    // Above the brush line only the rock fall remains. It checks for ice
+    // itself, at the few sites it keeps.
+    const fallen = fall && d > 25 && !pads.some((s) => stripDistance(s, x, z) < 45)
+    if (high) {
+      if (fallen) fall(x, y, z)
+      continue
+    }
+    if (barren(x, z) || (fallen && fall(x, y, z))) continue
     const riparian = 1 - smooth(9, 35, d)
     const woods = canopy(x, z)
-    if (rng() < 0.028 && patch > 0.55) rock(x, y, z, 0.4 + rng() * 1.47)
+    if (rng() < 0.028 && patch > 0.55) scatterStone(sink, stones, x, z, 0.4 + rng() * 1.47, 'boulder')
     if (patch + rng() * 0.51 < 0.73 - 0.15 * riparian - 0.12 * woods) continue
     const willow = riparian > 0.31 && rng() < 0.68,
       dwarf = !willow && patch > 0.53

@@ -101,8 +101,7 @@ const collision = keepWorld ? carried.collision! : await collisions([...world.ob
 // freezingFog) holds it there. Changing this line blends to the new setting during play.
 const forecast: string = 'auto'
 const presets = ['clear', 'clear', 'overcast', 'drizzle', 'rain', 'snow', 'freezingFog'] as const
-// Freezing fog sits out of the rotation until the volumetric fog fix lands (its layer switches on and off).
-const rotation = presets.filter((x) => x !== 'freezingFog')
+const rotation = presets
 const sky = carried.sky ?? { preset: 'clear', next: 0 }
 if (forecast !== 'auto' && carried.forecast !== forecast) {
   world.weather.set(forecast as (typeof presets)[number], carried.forecast ? 20 : 0)

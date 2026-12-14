@@ -9,6 +9,8 @@ import { materials } from './cockpit/materials'
 import { wings, ribFinish } from './airframe/wing'
 import { empennage, fuselage } from './airframe/fuselage'
 import { engine } from './airframe/engine'
+import { batchMovingParts } from './airframe/batch'
+import { anchors } from './airframe/lights'
 import { gear } from './airframe/gear'
 
 export function aircraft(scene: T.Scene) {
@@ -19,9 +21,9 @@ export function aircraft(scene: T.Scene) {
   const motion = new ControlMotion()
   const wingsPose = wings(body, root, m, tape)
   fuselage(body, m)
-  const tailPose = empennage(body, root, m, tape)
+  const tail = empennage(body, root, m, tape)
   const prop = engine(body, root, m)
-  const tires = gear(body, root, m)
+  const tires = gear(body, root, m, tail.rudder)
   const cockpitControls = new CockpitControls()
   const instruments = cockpitInterior(root, body, m, cockpitControls)
   bake(body, true)
@@ -32,6 +34,7 @@ export function aircraft(scene: T.Scene) {
     if (o.material.transparent || o.geometry.attributes.position.count < 750) o.castShadow = false
   })
   batchCasters(body)
+  const updateBatches = batchMovingParts(root, body)
   function place(p: Plane) {
     // The flight model now places the airplane physically on its wheels, so no ground offset here.
     root.position.set(p.x, p.y, p.z)
@@ -39,15 +42,16 @@ export function aircraft(scene: T.Scene) {
   }
   function pose(p: Plane, dt: number, flying: boolean, cockpit: boolean) {
     place(p)
-    tires(p, cockpit)
     prop(dt, flying, cockpit, p.throttle)
     // A paused view still refreshes gauges and hardware.
     if (dt > 0) {
       motion.update(p, dt, flying, cockpitControls.state.flaps)
       wingsPose(motion)
-      tailPose(motion)
+      tail.pose(motion)
     }
+    tires(p, cockpit)
     instruments(p, flying, motion)
+    updateBatches()
   }
-  return { root, place, pose, cockpitControls }
+  return { root, place, pose, cockpitControls, anchors }
 }

@@ -4,16 +4,32 @@ import { canvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
 import { hinge, loft, sheet, type Point } from './skin'
 import type { ControlMotion } from './controls'
+import { anchors } from './lights'
 import { rad } from '../flight'
 
 const black = '#191b1c'
-function livery(m: Finishes, s: number) {
+function livery(m: Finishes, s: number, frames: number[][]) {
   const c = canvas(1024, 320),
     rng = random(784)
   c.fillStyle = '#fffdfa'
   c.fillRect(0, 0, 1024, 320)
   c.translate(180, 225)
   c.scale(190, -190)
+  // A soft dirt line under each taut stringer follows the taper, including
+  // the short bays where the bottom longeron turns up behind the cabin.
+  for (const f of [0.335, 0.697]) {
+    for (const [offset, width, color] of [
+      [-0.013, 0.025, '#81542814'],
+      [-0.005, 0.009, '#95683224'],
+      [0.003, 0.006, '#fffbd8'],
+    ] as const) {
+      c.beginPath()
+      for (const [z, , top, bottom] of frames) c.lineTo(z, bottom + (top - bottom) * f + offset)
+      c.lineWidth = width
+      c.strokeStyle = color
+      c.stroke()
+    }
+  }
   // A continuous hand-painted flash across the door and aft longerons.
   c.fillStyle = black
   c.fill(
@@ -46,7 +62,7 @@ function livery(m: Finishes, s: number) {
   }
   if (s > 0)
     for (let j = 0; j < 300; j++) {
-      c.fillStyle = j % 3 ? '#4f494187' : '#fffef7'
+      c.fillStyle = j % 3 ? '#4f494155' : '#fffef7'
       c.fillRect(rng() * 0.74 - 0.395, -0.344 + 0.12 * rng() ** 3, 0.006 + rng() * 0.055, 0.006)
     }
   for (const [x, y] of [
@@ -70,96 +86,166 @@ function livery(m: Finishes, s: number) {
 }
 
 export function fuselage(body: T.Group, m: Finishes) {
-  // z, half-width, sill, lower longeron. Aft decking runs from the skylight
-  // to the rudder post. Leave the cabin open between the two side skins.
+  // Each stringer has a narrow crown and a shallow hollow on either side.
+  // The heel wraps around the cockpit floor before rising to the tail post.
+  // z, half-width, sill/upper longeron, lower longeron, spine height
   const frames = [
-    [-0.92, 0.397, 0.327, -0.345],
-    [-0.46, 0.397, 0.327, -0.385],
-    [0.36, 0.397, 0.327, -0.375],
-    [0.86, 0.397, 0.346, -0.341],
-    [1.36, 0.353, 0.428, -0.29],
-    [2.24, 0.269, 0.392, -0.198],
-    [3.5, 0.15, 0.262, -0.071],
-    [4.085, 0.079, 0.185, -0.006],
-    [4.195, 0.018, 0.155, 0.002],
+    [-0.92, 0.403, 0.329, -0.369, 0.35],
+    [-0.46, 0.404, 0.327, -0.383, 0.327],
+    [0.36, 0.404, 0.327, -0.382, 0.327],
+    [0.84, 0.4, 0.346, -0.373, 1.017],
+    [1.08, 0.386, 0.384, -0.364, 0.916],
+    [1.36, 0.353, 0.428, -0.331, 0.791],
+    [1.84, 0.309, 0.413, -0.259, 0.644],
+    [2.24, 0.269, 0.392, -0.207, 0.551],
+    [2.86, 0.211, 0.337, -0.134, 0.439],
+    [3.5, 0.15, 0.262, -0.071, 0.329],
+    [4.085, 0.079, 0.185, -0.006, 0.207],
+    [4.195, 0.018, 0.155, 0.002, 0.16],
   ]
+  const profile = [
+    [0, -0.064],
+    [0.54, -0.047],
+    [0.83, -0.027],
+    [0.92, -0.012],
+    [0.96, 0],
+    [0.979, 0.019],
+    [0.987, 0.056],
+    [0.992, 0.16],
+    [1.004, 0.295],
+    [1.011, 0.325],
+    [1.013, 0.335],
+    [1.011, 0.35],
+    [1.008, 0.45],
+    [1.012, 0.6],
+    [1.02, 0.684],
+    [1.021, 0.697],
+    [1.019, 0.71],
+    [1.002, 0.88],
+    [1, 1],
+  ]
+  function skin(i: number, j: number, s: number): Point {
+    const [z, w, top, bottom] = frames[i],
+      [x, h] = profile[j]
+    return [s * w * x, bottom + (top - bottom) * h, z]
+  }
+  const oil = canvas(256, 1024),
+    rng = random(829)
+  oil.fillStyle = '#fcf2e3'
+  oil.fillRect(0, 0, 256, 1024)
+  for (let j = 0; j < 1700; j++) {
+    const y = rng() ** 2 * 990,
+      x = 128 + (rng() - 0.5) * rng() * 235
+    oil.fillStyle = j % 3 ? '#512f1916' : '#33210a23'
+    oil.fillRect(x, y, 0.4 + rng() * 2, rng() ** 6 * 190 + 1)
+  }
+  const belly = m.linen.clone()
+  belly.map = texture(oil)
   for (const s of [-1, 1]) {
-    const side = livery(m, s)
-    const profile = [
-      [0, -0.05],
-      [0.6, -0.037],
-      [0.92, 0],
-      [1, 0.12],
-      [1.014, 0.5],
-      [1, 1],
-    ]
-    loft(body, side, frames.length, profile.length, (i, j) => {
-      const [z, w, top, bottom] = frames[i],
-        [frac, f] = profile[j]
-      const y = bottom + (top - bottom) * f
-      return [s * w * frac, y, z, (180 + 190 * z) / 1024, (95 + 190 * y) / 320]
+    loft(body, m.yellow, 2, profile.length, (i, j) => {
+      const [x, y, z] = skin(0, j, s)
+      return [i * x, y, z - 0.0005, i, j / profile.length]
     })
-    // Top of the rear fuselage, including the raked triangular window.
-    const roof = [
-      [0.84, 0.397, 1.006, 0.346],
-      [1.36, 0.353, 0.791, 0.428],
-      [2.24, 0.269, 0.551, 0.392],
-      [3.5, 0.15, 0.329, 0.262],
-      [4.085, 0.079, 0.207, 0.185],
-      [4.195, 0.018, 0.16, 0.155],
+    const side = livery(m, s, frames)
+    side.roughness = 0.76
+    side.bumpScale = 0.00015
+    const uv = ([x, y, z]: Point): [number, number, number, number, number] => [
+      x,
+      y,
+      z,
+      (180 + 190 * z) / 1024,
+      (95 + 190 * y) / 320,
     ]
-    loft(body, m.linen, roof.length, 4, (i, j) => {
-      const [z, w, high, low] = roof[i]
-      return [
-        s * w * [0, 0.55, 0.88, 1][j],
-        high - (high - low) * [0, 0.053, 0.178, 0.31][j],
-        z,
-        z,
-        j / 4,
-      ]
+    loft(body, belly, frames.length, 5, (i, j) => {
+      const [x, y, z] = skin(i, j, s)
+      return [x, y, z, 0.5 + x, 1 - (z + 0.92) / 5.12]
     })
-    loft(body, side, roof.length - 1, 2, (i, j) => {
-      const [z, w, high, low] = roof[i + 1]
-      const y = j ? high - (high - low) * 0.31 : low
-      return [s * w, y, z, (180 + 190 * z) / 1024, (95 + 190 * y) / 320]
-    })
-    const corners: [Point, Point, Point, Point] = [
-      [s * 0.397, 0.346, 0.84],
-      [s * 0.353, 0.428, 1.36],
-      [s * 0.353, 0.678, 1.36],
-      [s * 0.397, 0.801, 0.84],
+    loft(body, side, frames.length, profile.length - 4, (i, j) => uv(skin(i, j + 4, s)))
+    // A continuous turtledeck ends at the tail post. The last glazing bay
+    // shares its edges with the roof and the sill, including the centre bow.
+    const deck = [
+      [0, 0],
+      [0.16, 0.013],
+      [0.42, 0.051],
+      [0.58, 0.077],
+      [0.595, 0.078],
+      [0.61, 0.084],
+      [0.82, 0.176],
+      [0.925, 0.242],
+      [1, 0.31],
     ]
-    sheet(body, m.glass, ...corners)
-    for (let i = 0; i < 4; i++) rod(body, m.yellow, corners[i], corners[(i + 1) % 4], 0.018)
-    for (const z of [-0.91, 0.85])
-      rod(body, m.yellow, [s * 0.397, -0.32, z], [s * 0.397, 0.329, z], 0.013)
-    rod(body, m.yellow, [s * 0.394, 0.32, -0.92], [s * 0.394, 0.327, 0.36], 0.018)
-    rod(body, m.yellow, [s * 0.394, 0.327, 0.36], [s * 0.395, 0.347, 0.86], 0.018)
-    for (let j = 0; j < 6; j++) {
-      const [z, w, top, bottom] = frames[j + 2],
-        [z1, w1, top1, bottom1] = frames[j + 3]
-      rod(
-        body,
-        m.linen,
-        [s * w * 1.014, (top + bottom) / 2, z],
-        [s * w1 * 1.014, (top1 + bottom1) / 2, z1],
-        0.0028,
-      )
+    function roof(i: number, j: number): Point {
+      const [z, w, low, , high] = frames[i],
+        [x, h] = deck[j]
+      return [s * w * x, high - (high - low) * h, z]
     }
+    const shoulder = (i: number) => roof(i, deck.length - 1)
+    const sill = (i: number) => skin(i, profile.length - 1, s)
+    loft(body, m.linen, frames.length - 3, deck.length, (i, j) => [
+      ...roof(i + 3, j),
+      frames[i + 3][0],
+      j / 9,
+    ])
+    loft(body, side, frames.length - 5, 2, (i, j) => uv(j ? shoulder(i + 5) : sill(i + 5)))
+    for (let i = 3; i < 5; i++) {
+      sheet(body, m.glass, sill(i), sill(i + 1), shoulder(i + 1), shoulder(i))
+      rod(body, m.yellow, sill(i), sill(i + 1), 0.014)
+      rod(body, m.yellow, shoulder(i), shoulder(i + 1), 0.014)
+    }
+    for (const i of [3, 5]) rod(body, m.yellow, sill(i), shoulder(i), 0.014)
+    // Fabric fillet over the rear bulkhead, under the skylight.
+    loft(body, m.yellow, 2, deck.length, (i, j) => {
+      const [x, y, z] = roof(3, j)
+      return [x, i ? y : 1.036, z, j / 9, i]
+    })
+    const x = s * 0.405
+    rod(body, m.yellow, [x, 0.328, -0.92], [x, 0.327, 0.36], 0.014)
+    rod(body, m.yellow, [x, 0.327, 0.36], sill(3), 0.014)
+    rod(body, m.yellow, [x, 0.329, -0.92], [x, 1.014, -0.563], 0.015)
+    rod(body, m.yellow, [x, 0.326, 0.36], [x, 1.014, 0.36], 0.013)
+    rod(body, m.yellow, [x, 1.014, -0.563], [x, 1.014, 0.84], 0.014)
+    for (const z of [-0.91, 0.84]) rod(body, m.yellow, [x, -0.317, z], [x, 0.329, z], 0.008)
+    for (const y of [0.38, 0.94])
+      rod(body, m.metal, [x, y, 0.36], [x + s * 0.015, y, 0.36], 0.004, 0.003, 6)
   }
   // Right clamshell door seam, piano hinge, grab handle and serrated step.
-  for (const z of [-0.46, 0.36]) {
-    rod(body, m.rim, [0.4, 0.317, z], [0.406, -0.31, z], 0.004)
+  for (const i of [1, 2]) {
+    const z = frames[i][0]
+    for (let j = 6; j < profile.length - 1; j++)
+      rod(body, m.rim, skin(i, j, 1), skin(i, j + 1, 1), 0.0012, 0.0012, 5)
     rod(body, m.metal, [0.404, -0.328, z], [0.565, -0.51, z], 0.014)
     for (const y of [0.99, -0.329])
       rod(body, m.metal, [0.405, y, z - 0.058], [0.405, y, z + 0.058], 0.013)
   }
-  box(body, m.rim, 0.402, -0.315, -0.05, 0.012, 0.009, 0.81)
+  rod(body, m.rim, [0.402, -0.322, -0.46], [0.402, -0.322, 0.36], 0.002)
+  for (let i = 0; i < 26; i++) {
+    const z = -0.46 + i * 0.0315
+    rod(
+      body,
+      i % 2 ? m.metal : m.yellow,
+      [0.405, -0.325, z],
+      [0.405, -0.325, z + 0.03],
+      0.005,
+      0.005,
+      7,
+    )
+  }
+  rod(body, m.rim, [0.409, 0.243, 0.246], [0.418, 0.243, 0.246], 0.025, 0.023, 16)
+  rod(body, m.yellow, [0.402, 0.12, 0.51], [0.459, 0.12, 0.51], 0.011)
+  rod(body, m.yellow, [0.459, 0.12, 0.51], [0.459, 0.277, 0.51], 0.011)
+  rod(body, m.yellow, [0.459, 0.277, 0.51], [0.402, 0.277, 0.51], 0.011)
   rod(body, m.metal, [0.41, 0.243, 0.246], [0.451, 0.243, 0.246], 0.016)
   rod(body, m.metal, [0.451, 0.243, 0.246], [0.449, 0.235, 0.111], 0.014, 0.01)
   box(body, m.rim, 0.564, -0.51, -0.05, 0.112, 0.026, 0.88)
   for (let i = 0; i < 30; i++)
     box(body, m.metal, 0.564, -0.493, -0.46 + 0.028 * i, 0.106, 0.007, 0.011)
+  // Insulated whip foot aft of the skylight and swept VOR dipoles.
+  rod(body, m.rim, [0, 0.802, 1.27], [0, 0.855, 1.27], 0.043, 0.025, 16)
+  rod(body, m.metal, [0, 0.853, 1.27], [0, 1.439, 1.48], 0.007, 0.002, 7)
+  for (const s of [-1, 1]) {
+    rod(body, m.rim, [0, 1.033, 4.08], [s * 0.064, 1.033, 4.08], 0.021)
+    rod(body, m.metal, [s * 0.064, 1.033, 4.08], [s * 0.56, 1.039, 4.344], 0.006, 0.0025, 7)
+  }
   for (const z of [2.77, 2.99]) rod(body, m.yellow, [-0.19, 0.018, z], [-0.313, 0.018, z], 0.012)
   rod(body, m.yellow, [-0.313, 0.018, 2.77], [-0.313, 0.018, 2.99], 0.012)
 }
@@ -183,12 +269,14 @@ function emblem(m: Finishes) {
   return new T.MeshStandardMaterial({ map: texture(c), alphaTest: 0.45, roughness: 0.8 })
 }
 
+export const rudderHorn = (side: number): Point => [side * 0.185, -0.036, 4.244]
+
 export function empennage(body: T.Group, root: T.Group, m: Finishes, tape: T.Material) {
   const rudder = group(root),
     stab = group(root),
     elevator = group(root)
   const wires: { anchor: T.Vector3; tip: T.Vector3; parent: T.Group; radius: number }[] = []
-  function cable(parent: T.Group, start: Point, end: Point, radius = 0.004) {
+  function cable(parent: T.Group, start: Point, end: Point, radius = 0.0021) {
     wires.push({ parent, anchor: new T.Vector3(...start), tip: new T.Vector3(...end), radius })
   }
   // Rounded, fabric-covered outlines in the yz and xz planes.
@@ -281,7 +369,10 @@ export function empennage(body: T.Group, root: T.Group, m: Finishes, tape: T.Mat
       rod(stab, m.metal, [s * x, 0.135, 3.992], [s * x, 0.135, 4.055], 0.012)
       rod(stab, m.metal, [s * x - 0.026, 0.135, 4.027], [s * x + 0.026, 0.135, 4.027], 0.014)
     }
+    rod(body, m.metal, [0, 0.818, 4.069], [s * 0.043, 0.818, 4.069], 0.016, 0.012, 8)
     for (const z of [3.72, 3.967]) {
+      rod(stab, m.metal, [s * 1.226, 0.104, z], [s * 1.226, 0.167, z], 0.014, 0.014, 8)
+      box(stab, m.metal, s * 1.226, 0.161, z, 0.049, 0.002, 0.031)
       cable(stab, [s * 0.014, 0.818, 4.069], [s * 1.226, 0.145, z])
       cable(stab, [s * 0.018, -0.063, 4.196], [s * 1.226, 0.122, z])
     }
@@ -292,7 +383,7 @@ export function empennage(body: T.Group, root: T.Group, m: Finishes, tape: T.Mat
     const guide: Point = [s * 0.198, 0.135 + s * 0.192, 3.01]
     sphere(body, m.rim, ...guide, 0.011, 0.013, 0.032)
     cable(elevator, guide, eye)
-    const horn: Point = [s * 0.185, -0.036, 4.244]
+    const horn = rudderHorn(s)
     for (const z of [4.241, 4.355]) rod(rudder, m.metal, [0, -0.036, z], horn, 0.012, 0.007)
     sphere(rudder, m.metal, ...horn, 0.013, 0.013, 0.013)
     cable(rudder, [s * 0.27, 0.005, 2.24], horn)
@@ -307,6 +398,9 @@ export function empennage(body: T.Group, root: T.Group, m: Finishes, tape: T.Mat
   }
   rod(rudder, m.metal, [0, 1.226, 4.364], [0, 1.257, 4.364], 0.036)
   sphere(rudder, m.red, 0, 1.263, 4.364, 0.031, 0.026, 0.031)
+
+  rod(rudder, m.metal, [0, 0.47, 4.64], [0, 0.47, 4.681], 0.031, 0.021, 12)
+  sphere(rudder, m.metal, ...anchors.tail.toArray(), 0.019, 0.019, 0.016)
 
   // The jackscrew moves the leading edge about the rear spar. Elevator
   // deflection is relative to that incidence, on the same transverse axis.
@@ -337,11 +431,12 @@ export function empennage(body: T.Group, root: T.Group, m: Finishes, tape: T.Mat
     cables.instanceMatrix.needsUpdate = true
   }
   rig()
-  return (motion: ControlMotion) => {
+  function pose(motion: ControlMotion) {
     const angle = -motion.trim * rad * (motion.trim > 0 ? 4 : 2.5)
     incidence(angle)
     pitch(angle - motion.pitch * rad * (motion.pitch > 0 ? 25 : 15))
     yaw(motion.rudder * rad * 25)
     rig()
   }
+  return { rudder, pose }
 }

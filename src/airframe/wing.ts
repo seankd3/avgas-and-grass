@@ -4,6 +4,7 @@ import { canvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
 import { hinge, loft } from './skin'
 import type { ControlMotion } from './controls'
+import { anchors } from './lights'
 import { rad } from '../flight'
 
 // One bay of doped fabric. Offset stitches are pressed through the pinked tape.
@@ -25,18 +26,27 @@ export function ribFinish(m: Finishes) {
     shade.addColorStop(at, col)
   c.fillStyle = shade
   c.fillRect(0, 0, 128, 768)
-  for (let y = 0; y < 768; y += 4) {
-    c.fillStyle = '#ffeac7'
-    c.fillRect(9, y, 2, 2)
-    c.fillRect(117, y, 2, 2)
-  }
-  for (let y = 14; y < 768; y += 32)
-    for (const x of [0, 128]) {
-      c.fillStyle = '#c49052'
-      c.fillRect(x - 4, y, 8, 3)
-      c.fillStyle = '#fff'
-      c.fillRect(x - 4, y, 8, 1.8)
+  const relief = canvas(128, 768)
+  relief.fillStyle = '#6f6f6f'
+  relief.fillRect(0, 0, 128, 768)
+  for (const x of [0, 128]) {
+    const sign = x ? -1 : 1
+    for (let y = 0; y < 768; y++) {
+      const tooth = 10 + Math.abs((y % 6) - 3)
+      relief.fillStyle = '#bcbcbc'
+      relief.fillRect(x, y, sign * tooth, 1)
+      c.fillStyle = '#edd6af'
+      c.fillRect(x + sign * tooth, y, sign, 1)
     }
+    for (let y = 14; y < 768; y += 32) {
+      relief.fillStyle = '#fff'
+      relief.fillRect(x, y, sign * 4, 2)
+      c.fillStyle = '#d9ab66'
+      c.fillRect(x, y, sign * 4, 3)
+      c.fillStyle = '#fffee9'
+      c.fillRect(x, y, sign * 4, 1.7)
+    }
+  }
   for (let i = 0; i < 4200; i++) {
     c.fillStyle = '#946a3822'
     c.fillRect(rng() * 128, rng() * 768, rng() * 2, 1)
@@ -44,8 +54,11 @@ export function ribFinish(m: Finishes) {
   const paint = m.linen.clone()
   paint.map = texture(c)
   paint.map.wrapS = paint.map.wrapT = T.RepeatWrapping
-  paint.bumpMap = paint.map
-  paint.bumpScale = 0.0017
+  paint.bumpMap = new T.CanvasTexture(relief.canvas)
+  paint.bumpMap.wrapS = paint.bumpMap.wrapT = T.RepeatWrapping
+  paint.bumpMap.anisotropy = 4
+  paint.bumpScale = 0.0011
+  paint.roughness = 0.84
   return paint
 }
 
@@ -105,8 +118,6 @@ function panel(
 }
 
 export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Material) {
-  const skin = m.linen.clone()
-  skin.color.setHex(0xf3a916)
   const moves: ((motion: ControlMotion) => void)[] = []
   for (const s of [-1, 1]) {
     const stations: number[] = []
@@ -138,17 +149,39 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
         rotate(rad * (flap ? degrees : -up * (up > 0 ? 20 : 16)))
       })
     }
-    for (const side of [-1, 1]) {
-      const mark = (x: number, t: number) => {
-        const { y, z } = section(x, t, side)
-        return [s * x, y + side * 0.002, z]
-      }
-      // Removable tank cover between spars.
-      for (const t of [0.195, 0.69]) rod(body, skin, mark(0.44, t), mark(1.62, t), 0.004)
-      for (const x of [0.44, 1.62])
-        for (let i = 4; i < 14; i++)
-          rod(body, skin, mark(x, i * 0.05), mark(x, (i + 1) * 0.05), 0.004)
+    // Rolled strips seal the curved wing root to the skylight. The removable
+    // tank panel rests on the ribs, with its screws following the local camber.
+    for (const side of [1, -1])
+      loft(body, m.yellow, 33, 6, (i, j) => {
+        const t = 0.5 - 0.5 * Math.cos((i * Math.PI) / 32)
+        const x = [0.354, 0.375, 0.395, 0.409, 0.429, 0.445][j]
+        const { y, z } = section(Math.max(x, 0.397), t, side)
+        const lip = [0.001, 0.006, 0.011, 0.01, 0.006, 0.001][j]
+        const base = 1.036 + side * 0.018
+        return [s * x, T.MathUtils.lerp(base, y, Math.min(1, j / 3)) + side * lip, z, t, j / 5]
+      })
+    function panelAt(i: number, j: number): [number, number, number] {
+      const x = 0.464 + (1.154 * i) / 18,
+        t = 0.195 + (0.495 * j) / 12
+      const { y, z } = section(x, t, 1)
+      return [s * x, y + 0.005, z]
     }
+    loft(body, m.yellow, 19, 13, (i, j) => [...panelAt(i, j), i / 18, j / 12])
+    for (const edge of [0, 1]) {
+      for (const spanwise of [true, false]) {
+        const count = spanwise ? 18 : 12
+        loft(body, m.yellow, count + 1, 2, (i, j) => {
+          const [x, y, z] = spanwise ? panelAt(i, 12 * edge) : panelAt(18 * edge, i)
+          return [x, y - j * 0.007, z, i / count, j]
+        })
+      }
+    }
+    for (let i = 0; i <= 18; i += 2)
+      for (let j = 0; j <= 12; j += 2) {
+        if (i > 0 && i < 18 && j > 0 && j < 12) continue
+        const [x, y, z] = panelAt(i, j)
+        rod(body, m.metal, [x, y - 0.002, z], [x, y + 0.001, z], 0.005, 0.004, 6)
+      }
     const cap = s * 1.13,
       { y, z } = section(1.13, 0.29, 1)
     rod(body, m.seal, [cap, y - 0.006, z], [cap, y + 0.008, z], 0.074, 0.07, 32)
@@ -157,7 +190,11 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
     rod(body, m.metal, [cap, y + 0.028, z], [cap, y + 0.097, z], 0.006)
     rod(body, m.metal, [cap, y + 0.097, z], [cap, y + 0.097, z - 0.045], 0.006)
     sphere(body, m.rim, s * 5.353, 1.135, -0.108, 0.043, 0.032, 0.079)
-    sphere(body, s === 1 ? 0x14885b : m.red, s * 5.377, 1.136, -0.126, 0.031, 0.026, 0.055)
+    const nav = s < 0 ? anchors.navLeft : anchors.navRight
+    const strobe = s < 0 ? anchors.strobeLeft : anchors.strobeRight
+    sphere(body, s === 1 ? 0x14885b : m.red, ...nav.toArray(), 0.024, 0.023, 0.053)
+    rod(body, m.rim, [s * 5.337, 1.136, -0.03], strobe.toArray(), 0.025, 0.022)
+    sphere(body, m.metal, ...strobe.toArray(), 0.02, 0.021, 0.026)
     // Streamlined lift struts, fork ends and triangulated jury struts.
     const joints: number[][] = []
     for (const t of [0.165, 0.68]) {
@@ -181,11 +218,13 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
     rod(body, m.yellow, joints[0], joints[1], 0.011)
     if (s < 0) {
       box(body, m.rim, -3.98, 1.111, -0.77, 0.38, 0.096, 0.029)
-      for (const x of [-3.9, -4.06]) {
+      for (const { x } of anchors.landingLamps) {
         sphere(body, m.metal, x, 1.114, -0.79, 0.065, 0.046, 0.019)
         mesh(body, new T.TorusGeometry(0.055, 0.004, 6, 24), m.seal, x, 1.114, -0.796).scale.y =
           0.82
       }
+      rod(body, m.rim, [-2.32, 1.04, -0.51], [-2.32, 0.966, -0.51], 0.032, 0.016)
+      rod(body, m.rim, [-2.32, 0.84, -0.918], [-2.32, 0.84, -0.926], 0.005)
       rod(body, m.metal, [-2.32, 1, -0.51], [-2.32, 0.84, -0.51], 0.009)
       rod(body, m.metal, [-2.32, 0.84, -0.51], [-2.32, 0.84, -0.92], 0.008)
     }

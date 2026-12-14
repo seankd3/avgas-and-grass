@@ -350,8 +350,12 @@ export async function onFoot(d: Deps) {
     }
     consider({ kind: 'door' }, fit.handle(), 0.16, 2.2, 'plane')
     if (fit.open > 0.8) {
-      consider({ kind: 'board' }, fit.doorway(), 0.32, 2.2, 'plane')
-      if (h && freeSlot(h.kind) >= 0) consider({ kind: 'stow' }, fit.cargoReach(), 0.38, 2.6, 'plane')
+      // Hands full, the whole doorway takes the load; empty-handed, it is the way in.
+      if (!h) consider({ kind: 'board' }, fit.doorway(), 0.32, 2.2, 'plane')
+      else if (freeSlot(h.kind) >= 0) {
+        consider({ kind: 'stow' }, fit.cargoReach(), 0.6, 2.8, 'plane')
+        consider({ kind: 'stow' }, fit.doorway(), 0.6, 2.8, 'plane')
+      }
     }
     if (h?.kind === 'jerrycan') {
       // The caps sit on top of the wing; reach up from beside the fuselage or a tire.

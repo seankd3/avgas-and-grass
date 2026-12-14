@@ -10,7 +10,7 @@ export const stick = {
   rate: 3.7, // rad/s at full deflection, about 210°/s on both axes
   dead: 0.1,
   outer: 0.97, // travel beyond this counts as full deflection
-  exponent: 1.6,
+  exponent: 2.2, // soft near the centre for fine aim; full rate is unchanged
   boost: 0.8, // extra rate once the stick has been held at its edge
   boostIn: [0.12, 0.45] as const, // seconds at the edge before the boost starts and is full
 }

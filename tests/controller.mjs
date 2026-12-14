@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict'
+import { hud } from './browser-pilot.mjs'
 
 // Simulate only the browser input device. The game still polls, renders,
 // collides with scenery and advances the real flight model.
@@ -25,29 +25,18 @@ export async function testController(page, shot) {
     Object.defineProperty(navigator, 'getGamepads', {
       value: () => [null, device.connected ? device : null],
     })
+    // A starts the flight from the menu; then the HUD test pilot flies it with the sticks,
+    // triggers and bumpers on a repeatable 100 ms-per-frame timeline.
     const next = window.requestAnimationFrame.bind(window)
-    let time
     window.requestAnimationFrame = (callback) =>
       next((now) => {
-        if (flight < 0) return callback(now)
-        time ??= now
-        time += 100
-        if (flight === 0) set(0, true) // A starts the flight
+        if (flight === 0) set(0, true)
         if (flight === 1) {
           set(0, false)
-          set(7, true)
+          window.autopilot.start({ device: 'pad', runwayHalf: 205, fake: true })
         }
-        if (flight === 61) device.axes[1] = 1
-        if (flight === 101) device.axes[1] = 0
-        if (flight === 111) set(5, true)
-        if (flight === 113) set(5, false)
-        if (flight === 501) {
-          set(7, false)
-          set(6, true)
-          set(0, true)
-        }
-        flight++
-        callback(time)
+        if (flight >= 0 && flight < 2) flight++
+        callback(now)
       })
   })
   await page.reload()
@@ -67,23 +56,21 @@ export async function testController(page, shot) {
   await selected('Walk around')
   await shot('xbox-menu')
   await press(0)
-  await page.locator('#tip').filter({ hasText: 'Y Swap tires' }).waitFor()
+  await hud(page, 'tip', /Y Swap tires/)
   await press(3)
-  await page
-    .locator('#route')
-    .filter({ hasText: /Standard/ })
-    .waitFor()
+  await hud(page, 'route', /Standard/)
   await press(3)
   // Walk away from the wheel and back, then board.
   await page.evaluate(() => (window.pad.device.axes[1] = 1))
-  await page.locator('#tip').filter({ hasText: 'Return to the plane' }).waitFor({ timeout: 5000 })
+  await hud(page, 'tip', /Return to the plane/, 5000)
   await page.evaluate(() => (window.pad.device.axes[1] = -1))
-  await page.locator('#tip').filter({ hasText: 'Swap tires' }).waitFor({ timeout: 5000 })
+  await hud(page, 'tip', /Swap tires/, 5000)
   await page.evaluate(() => (window.pad.device.axes[1] = 0))
   await press(2)
-  await page.locator('#tip').filter({ hasText: 'RT Hold' }).waitFor()
+  await hud(page, 'tip', /RT Hold/)
+  // Flights are flown from the cockpit, where Y works the GPS rather than the view.
   await press(3)
-  await page.locator('#hud.pilot').waitFor()
+  await page.locator('#hud.pilot').waitFor({ state: 'attached' })
   await press(8)
   await selected('Back')
   await shot('xbox-controls')
@@ -100,8 +87,9 @@ export async function testController(page, shot) {
   await press(0)
   await selected('Start flight')
   await page.evaluate(() => window.pad.start())
-  await page.locator('#overlay').waitFor({ timeout: 120000 })
+  // Arriving at Otter Bar turns the job around for the flight back.
+  await hud(page, 'route', /Otter Bar → Spruce Creek/, 120000)
+  await page.evaluate(() => window.autopilot.stop())
   await shot('xbox-flight')
-  assert.equal(await page.locator('#heading').textContent(), 'Welcome in')
-  console.log('Xbox gamepad simulation passed:', await page.locator('article').innerText())
+  console.log('Xbox gamepad simulation passed in', await page.evaluate(() => localStorage.getItem('gg-time-0-false')), 's')
 }

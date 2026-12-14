@@ -1,4 +1,5 @@
 import { testController } from './controller.mjs'
+import { hud, pilotScript } from './browser-pilot.mjs'
 // Run against a local Vite server with a WebGL 2 capable browser.
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
@@ -22,6 +23,8 @@ const browser = await chromium.launch({
 try {
   await mkdir('artifacts', { recursive: true })
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, colorScheme: 'dark' })
+  // A test pilot that flies from the HUD through the keyboard or the virtual gamepad.
+  await page.addInitScript({ content: pilotScript })
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   page.on('console', (m) => {
@@ -43,27 +46,26 @@ async function testKeyboard(page, shot) {
   await shot('menu')
   await page.click('#walk')
   await key('t')
-  await page
-    .locator('#route')
-    .filter({ hasText: /Standard/ })
-    .waitFor()
+  await hud(page, 'route', /Standard/)
   await shot('inspect')
   await key('t')
   await key('f')
-  await page.locator('#instruments').waitFor()
+  await hud(page, 'instruments', /kt/)
   await key('h')
   await page.getByText('Throttle up / down').waitFor()
   await key('Escape')
   await page.keyboard.down('w')
-  await page.getByText(/pull up to take off/i).waitFor()
+  await hud(page, 'tip', /pull up to take off/i)
   await page.keyboard.up('w')
-  await page.keyboard.down('ArrowDown')
-  await page
-    .locator('#tip')
-    .filter({ hasText: /nose up/i })
-    .waitFor()
+  // In the cockpit E also works the control under the aim dot, so fly the keyboard rudder from
+  // the chase view.
+  await key('c')
+  // The stick moves the elevator, so lift off the way a pilot does: hold the runway heading with
+  // rudder and ease back near 40 kt.
+  await page.evaluate(() => window.autopilot.start({ device: 'keys', runwayHalf: 205 }))
+  await hud(page, 'tip', /nose up/i)
   await page.waitForTimeout(1500)
-  await page.keyboard.up('ArrowDown')
+  await page.evaluate(() => window.autopilot.stop())
   await shot('departure')
   await key('Escape')
   await page.locator('#options').getByText('Controls').click()
@@ -71,11 +73,10 @@ async function testKeyboard(page, shot) {
   await page.getByText('Paused', { exact: true }).waitFor()
   await page.getByText('Main menu').click()
   await page.click('#practice')
-  await page.keyboard.down('s')
-  await page.keyboard.down('Space')
   await shot('approach')
   await key('c')
-  await shot('panel')
+  await page.evaluate(() => window.autopilot.start({ device: 'keys', runwayHalf: 205 }))
+  await shot('chase')
   const metrics = await page.evaluate(async () => {
     const gl = document.querySelector('canvas').getContext('webgl2')
     const renderer = gl.getParameter(
@@ -99,13 +100,10 @@ async function testKeyboard(page, shot) {
     metrics.times.reduce((a, b) => a + b, 0),
     'ms',
   )
-  await key('c')
-  await page.getByText('Welcome in').waitFor({ timeout: 80000 })
-  await page.keyboard.up('s')
-  await page.keyboard.up('Space')
+  // Arriving at Otter Bar turns the job around for the flight back.
+  await hud(page, 'route', /Otter Bar → Spruce Creek/, 80000)
+  await page.evaluate(() => window.autopilot.stop())
   await shot('arrived')
-  await page.getByText('Fly back').click()
-  await page.getByText(/Otter Bar → Spruce Creek/).waitFor()
   await page.keyboard.down('w')
   await page.waitForFunction(() => document.querySelector('#instruments div').textContent.match(/[1-9]/))
   await page.keyboard.up('w')
@@ -115,44 +113,15 @@ async function testKeyboard(page, shot) {
       document.querySelector('#instruments div').textContent.endsWith('0 kt') &&
       !document.querySelector('#instruments div').textContent.match(/[1-9]/),
   )
-  // Feed the real browser loop a repeatable timeline. Keep every render and
-  // collision lookup while removing dependence on host scheduling and GPU load.
-  await page.addInitScript(() => {
-    const next = window.requestAnimationFrame.bind(window)
-    let time
-    let frame = 0
-    let flying = false
-    function input(code, down) {
-      window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code }))
-    }
-    window.requestAnimationFrame = (callback) =>
-      next((now) => {
-        time ??= now
-        time += 100
-        if (flying) {
-          if (frame === 0) input('KeyW', true)
-          if (frame === 60) input('ArrowDown', true)
-          if (frame === 100) input('ArrowDown', false)
-          if (frame === 110) input('KeyE', true)
-          if (frame === 112) input('KeyE', false)
-          if (frame === 500) {
-            input('KeyW', false)
-            input('KeyS', true)
-            input('Space', true)
-          }
-          frame++
-        }
-        callback(time)
-      })
-    document.addEventListener('click', (event) => {
-      if (event.target.closest('#start')) flying = true
-    })
-  })
+  // Fly the whole route on a repeatable timeline: every frame advances the game by 100 ms while
+  // keeping every render and collision lookup, independent of host scheduling and GPU load.
   await page.reload()
   await page.click('#start')
-  await page.locator('#overlay').waitFor({ timeout: 120000 })
+  await key('c')
+  await page.evaluate(() => window.autopilot.start({ device: 'keys', runwayHalf: 205, fake: true }))
+  await hud(page, 'route', /Otter Bar → Spruce Creek/, 120000)
+  await page.evaluate(() => window.autopilot.stop())
   await shot('full-route')
-  assert.equal(await page.locator('#heading').textContent(), 'Welcome in')
-  console.log('Full flight passed:', await page.locator('article').innerText())
+  console.log('Full flight passed in', await page.evaluate(() => localStorage.getItem('gg-time-0-false')), 's')
   console.log('Walk, swap, board, takeoff, practice, landing, return and reset passed.')
 }

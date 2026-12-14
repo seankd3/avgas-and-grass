@@ -93,6 +93,17 @@ const career = createCareer(scene, {
   muted: () => sound.muted,
   // Hold radio lines while the crew radio is recording the player.
   quiet: () => !(live as unknown as { note?: unknown } | undefined)?.note,
+  // The weather the pilot is flying in: radio reports, fares and story scenes read it.
+  weather: () => {
+    const c = world.weather.conditions
+    return {
+      windKt: Math.hypot(c.wx, c.wz) * 1.944,
+      windFromDeg: ((Math.atan2(-c.wx, c.wz) * 180) / Math.PI + 360) % 360,
+      visibilityKm: c.range / 1000,
+      ceilingFt: c.base * 3.281,
+      temperatureC: c.temp,
+    }
+  },
 })
 career.attachCockpit(aircraftModel.root)
 if (carried.career) career.restore(carried.career)
@@ -117,6 +128,14 @@ function weatherDirector(now: number) {
   }
   sky.next = now + (180 + Math.random() * 300) * 1000
 }
+// Rescue and story calls bring their weather: snow moves in for a storm or the arctic front and
+// holds while the call plays out (game minutes run six to a real minute).
+career.on((e) => {
+  if (e.type !== 'weather' || forecast !== 'auto') return
+  sky.preset = 'snow'
+  sky.next = performance.now() + Math.max(300, e.inMinutes * 10) * 1000
+  world.weather.set('snow', e.cue === 'freeze' ? 240 : 150)
+})
 // Frees GPU memory and physics for a world or model that is being replaced.
 function release(root: T.Object3D, physics?: { dispose(): void }) {
   physics?.dispose()

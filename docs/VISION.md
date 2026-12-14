@@ -4,6 +4,7 @@ Sean's direction from live play sessions. Newest first. Each line is something S
 
 ## 2026-12-13 live session
 
+- **Where engineering meets tough conditions.** An in-depth, detailed engineering game at AAA quality. In spirit it's like Stormworks or SimplePlanes, but much more advanced: everything is super detailed and customizable. You can build the logic, the structure, the materials and the flight controls, and the simulation is realistic.
 - **A full game.** A big, high-detail open world with more locations, more missions and a career.
 - **First person only.** The game is about being an adventure bush pilot: scary conditions, harsh weather, landing in the wilderness and having to deal with things like grizzly bears.
 - **Photorealistic.** Terrain, water, sky and the cockpit should look as real as possible. "The bar is much, much higher." The cockpit needs a full, super-realistic rebuild, not a touch-up.

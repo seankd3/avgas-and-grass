@@ -200,12 +200,19 @@ export function terrain(
             if(land.z>0. || species.y>0.){
               float brush = max(0.,-species.x);
               float forestLOD = smoothstep(85.,720.,dist);
-              vec4 tips = texture2D(crowns,(p+6.*(rough.rg-.5))/215.);
-              vec4 clump = texture2D(crowns,(p.yx+18.*broad.rg)/577.);
+              // Smooth height fields keep the crown pattern from stretching into bands.
+              // Rotate the large stands off the crown grid, then undo the rotation
+              // on their normals. Both projections stay fixed to the world.
+              mat2 turn = mat2(.8,.6,-.6,.8);
+              vec2 drift = vec2(broad.b-.5,rough.b-.5);
+              vec2 tipsUV = p + vec2(36.,-7.)*drift + vec2(.19,-.13)*ground.y;
+              vec2 standUV = turn*p + vec2(-.27,.36)*ground.y + vec2(71.,43.)*drift.x;
+              vec4 tips = texture2D(crowns,tipsUV/215.);
+              vec4 clump = texture2D(crowns,standUV/577.);
               float height = tips.b+.42*clump.b;
               float cover = smoothstep(.04,.75,land.z+.22*(rough.b-.5));
               canopy = cover * smoothstep(20.,94.,dist) * (.7+.29*forestLOD);
-              crownNormal = (tips.rg-.5)*1.86 + (clump.gr-.5)*.74;
+              crownNormal = (tips.rg-.5)*1.86 + ((clump.rg-.5)*turn)*.74;
               float occlusion = 1.-.44*tips.a*(1.-tips.b)-.26*clump.a;
               moss = mix(moss,vec3(.046,.033,.026),species.y*.88);
               vec3 spruce = mix(vec3(.018,.036,.024),vec3(.067,.103,.049),rough.b);

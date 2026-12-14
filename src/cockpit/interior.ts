@@ -394,7 +394,7 @@ function glazing(fixed: T.Group, m: Finishes) {
     }
     rod(fixed, m.glass, [s * 0.327, 0.829, z], [s * 0.327, 0.978, z], 0.01)
     rod(fixed, m.metal, [s * 0.327, 0.829, z], [s * 0.327, 0.978, z], 0.0025)
-    rod(fixed, m.red, [s * 0.327, 0.832, z], [s * 0.327, 0.931, z], 0.0065)
+    // src/systems/sight.ts draws the fuel standing in each tube.
     rod(fixed, m.stitch, [s * 0.32, 0.834, z + 0.003], [s * 0.32, 0.972, z + 0.003], 0.0009)
     rod(fixed, m.seal, [s * 0.327, 0.93, z], [s * 0.327, 0.937, z], 0.008)
   }
@@ -431,8 +431,8 @@ export function cockpitInterior(
   glazing(fixed, m)
   mapPocket(fixed, m)
   const move = controls(root, fixed, m, interaction)
-  return (p: Plane, running: boolean, motion: ControlMotion) => {
-    instruments(p, running, motion.trim)
+  return (p: Plane, motion: ControlMotion) => {
+    instruments(p, motion.trim)
     feetAndStick(motion)
     move(motion)
     interaction.pose()

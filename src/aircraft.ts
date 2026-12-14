@@ -50,7 +50,7 @@ export function aircraft(scene: T.Scene) {
       tail.pose(motion)
     }
     tires(p, cockpit)
-    instruments(p, flying, motion)
+    instruments(p, motion)
     updateBatches()
   }
   return { root, place, pose, cockpitControls, anchors }

@@ -278,8 +278,8 @@ export function instrumentPanel(
       plunger.position.z = s[key] ? 0.038 : 0
     })
   }
-  return (p: Plane, running: boolean, trimPosition: number) => {
-    update(p, running, trimPosition)
+  return (p: Plane, trimPosition: number) => {
+    update(p, trimPosition)
     direction(p.heading)
   }
 }

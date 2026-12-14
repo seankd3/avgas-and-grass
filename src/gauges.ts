@@ -4,6 +4,7 @@ import { ft, kt, rad } from './flight'
 import { clamp } from './land'
 import { box, mesh, rod } from './shapes'
 import { canvas, texture, type Finishes } from './cockpit/materials'
+import type { Readout } from './systems'
 
 const ivory = '#fff4d3',
   green = '#54b684',
@@ -13,10 +14,12 @@ const turn = 2 * Math.PI
 const sweep = (f: number) => (f - 0.5) * 285 * rad
 const climb = (f: number) => -Math.PI / 2 + f * 160 * rad
 const oil = (f: number) => f * 126 * rad
+const amps = (f: number) => f * 60 * rad // center zero, ±30 A
 export const centers = [-0.236, -0.118, 0, 0.118, 0.236]
 
 // Each face occupies a 256 px tile. Scale marks and live hands share the same
 // angle functions, including zero at nine o'clock on the vertical speed dial.
+// The sixth tile is the small ammeter below the panel's centre.
 function faces() {
   const c = canvas(768, 512)
   c.textAlign = 'center'
@@ -48,7 +51,7 @@ function faces() {
       c.restore()
     }
   }
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 6; i++) {
     c.save()
     c.translate((i % 3) * 256 + 128, Math.floor(i / 3) * 256 + 128)
     const shade = c.createRadialGradient(0, 27, 42, 0, 8, 121)
@@ -104,7 +107,7 @@ function faces() {
       c.fillRect(-45, 24, 90, 23)
       print('0 8 6 4 2', 0, 36, 17, 82)
       print('HOURS', 0, 58, 11)
-    } else {
+    } else if (i === 4) {
       band(oil(-0.3), oil(0.27), green)
       band(oil(0.32), oil(0.42), red)
       band(Math.PI + oil(-0.34), Math.PI + oil(0.24), green)
@@ -123,6 +126,16 @@ function faces() {
       )
       print('OIL TEMP °F', 0, -34, 14)
       print('PRESS PSI', 0, 33, 14)
+    } else {
+      ticks(
+        12,
+        (j) => amps(j / 6 - 1),
+        (j) => (j === 6 ? '0' : j % 6 ? '' : String((j - 6) * 5)),
+        6,
+      )
+      print('−', -62, 18, 34)
+      print('+', 62, 18, 34)
+      print('AMPERES', 0, 38, 22, 150)
     }
     c.restore()
   }
@@ -206,18 +219,35 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
     box(fixed, orange, s * 0.018, y, 0.011, 0.02, 0.0025, 0.001)
     box(fixed, orange, s * 0.009, y - 0.002, 0.011, 0.002, 0.006, 0.001)
   }
+  // A small center-zero ammeter right of the gyro, as the electrical Super Cub carries.
+  const ax = 0.075,
+    ay = -0.112
+  rod(fixed, m.seal, [ax, ay, 0], [ax, ay, 0.005], 0.03, 0.029, 32)
+  mesh(fixed, new T.TorusGeometry(0.0262, 0.003, 8, 32), m.rim, ax, ay, 0.007)
+  const dial = new T.CircleGeometry(0.0245, 32)
+  const dialUv = dial.getAttribute('uv')
+  for (let k = 0; k < dialUv.count; k++) dialUv.setXY(k, (dialUv.getX(k) + 2) / 3, dialUv.getY(k) / 2)
+  mesh(fixed, dial, sheet, ax, ay, 0.0055)
+  mesh(fixed, new T.CircleGeometry(0.0245, 32), glass, ax, ay, 0.011)
+  const needle = new T.CylinderGeometry(0.0005, 0.0016, 0.026, 6)
+  needle.translate(0, 0.008, 0)
+  const ammeter = mesh(panel, needle, enamel, ax, ay, 0.008)
   const trim = box(panel, orange, 0.314, 0, 0.007, 0.017, 0.004, 0.004)
-  return (p: Plane, running: boolean, trimPosition: number) => {
+  // The engine gauges read src/systems, which main hangs on the plane as `systems`.
+  return (p: Plane & { systems?: Readout }, trimPosition: number) => {
+    const s = p.systems
     gyro.rotation.z = p.bank
     horizonMap.offset.y = 0.25 + clamp(p.pitch, -0.51, 0.51) * 0.47
-    airspeed.rotation.z = -sweep(clamp((p.speed * kt) / 140))
+    airspeed.rotation.z = -sweep(clamp(((s?.indicatedSpeed ?? 0) * kt) / 140))
     altitude.rotation.z = (-turn * Math.max(0, p.agl * ft)) / 1000
     thousands.rotation.z = altitude.rotation.z / 10
     vsi.rotation.z = -climb(clamp((p.vy * ft * 60) / 2000, -1, 1))
-    tach.rotation.z = -sweep(running ? (7 + 22 * p.throttle) / 30 : 0)
-    // Plane has no oil model. These approximate the two engine indications.
-    temp.rotation.z = -oil(running ? 0.09 + 0.18 * p.throttle : -0.5)
-    pressure.rotation.z = -Math.PI - oil(running ? 0.03 + 0.24 * p.throttle : -0.5)
+    tach.rotation.z = -sweep(clamp((s?.rpm ?? 0) / 3000))
+    // Oil temperature from 50 to 250 °F, pressure from 0 to 100 psi.
+    const fahrenheit = s ? s.oilTemp * 1.8 + 32 : 50
+    temp.rotation.z = -oil(clamp((fahrenheit - 150) / 200, -0.5, 0.5))
+    pressure.rotation.z = -Math.PI - oil(clamp((s?.oilPressure ?? 0) / 100) - 0.5)
+    ammeter.rotation.z = -amps(clamp((s?.ammeter ?? 0) / 30, -1.08, 1.08))
     trim.position.y = -0.008 + 0.028 * trimPosition
   }
 }

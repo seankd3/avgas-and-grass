@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { weatherBlend } from './glass'
 import { random } from '../land'
 import type { Atmosphere } from './atmosphere'
 
@@ -18,10 +19,8 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
     velocity = new T.Vector3()
   const relativeOrigin = new T.Vector3()
   const material = new T.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
+    ...weatherBlend,
     side: T.DoubleSide,
-    forceSinglePass: true,
     uniforms: {
       offset: { value: travel },
       relative: { value: velocity },
@@ -63,7 +62,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
   })
   const particles = new T.Mesh(geometry, material)
   particles.frustumCulled = false
-  particles.renderOrder = -3
+  particles.renderOrder = 6
   scene.add(particles)
   let last = -1
   return (camera: T.Camera) => {

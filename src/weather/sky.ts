@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { blend, smooth } from '../land'
+import { cloudVolume, cumulus } from './clouds'
 import type { Atmosphere } from './atmosphere'
 
 // Integrate extinction through a finite layer along the eye-to-surface ray.
@@ -128,12 +129,13 @@ export function skyDome(
     wxHaze: { value: new T.Vector4(0, atmosphere.conditions.mist, 0, 0) },
     wxDrift: { value: new T.Vector2() },
   }
+  const volume = cloudVolume()
   const sky = new T.Mesh(
     new T.SphereGeometry(14000, 32, 16),
     new T.ShaderMaterial({
       side: T.BackSide,
       depthWrite: false,
-      uniforms,
+      uniforms: { ...uniforms, wxVolume: { value: volume } },
       vertexShader: `
       varying vec3 ray;
       void main(){
@@ -143,6 +145,7 @@ export function skyDome(
       }`,
       fragmentShader:
         air +
+        cumulus +
         `
 
       varying vec3 ray;
@@ -153,42 +156,17 @@ export function skyDome(
         vec3 sky=mix(vec3(.036,.145,.34),vec3(.29,.54,.79),exp(-2.9*h));
         sky=mix(sky,horizon,exp(-7.2*h));
         sky+=vec3(1.,.65,.32)*(.34*pow(mu,7.)+.64*pow(mu,80.));
-        vec2 eye=cameraPosition.xz-wxDrift;
-        vec2 uv=eye*.000045+d.xz/(h+.046)*vec2(.084,.145);
-        float cirrus=texture2D(wxField,uv*vec2(.78,3.4)).b;
-        sky=mix(sky,vec3(.98,.85,.73),.29*smoothstep(.5,.77,cirrus)*smoothstep(.09,.3,h));
         sky+=vec3(1.,.77,.46)*(.8*pow(mu,800.)+2.*smoothstep(.999955,.999981,mu));
 
-        // Sample through world-space cloud slices, near to far. The upper
-        // slices narrow towards the top; offset density lights the sunward rim.
         float cover=wxDeck.z, shade=wxHaze.w;
-        vec3 scattered=vec3(0.);
-        float trans=1.;
         float y=cameraPosition.y;
         float slope=d.y<0.?min(d.y,-.018):max(d.y,.018);
         float first=(wxDeck.x-y)/slope, last=(wxDeck.x+wxDeck.y-y)/slope;
-        float nearT=max(0.,min(first,last)), farT=min(19500.,max(first,last));
+        float nearT=max(0.,min(first,last)), farT=min(15500.,max(first,last));
         if(farT>nearT && cover<.91){
-          for(int i=0;i<7;i++){
-            float t=mix(nearT,farT,(float(i)+.5)/7.);
-            float level=clamp((y+t*d.y-wxDeck.x)/wxDeck.y,0.,1.);
-            vec2 p=(eye+d.xz*t)*.000103+level*vec2(.012,.006);
-            float broad=texture2D(wxField,p).b;
-            float fine=texture2D(wxField,p*3.78+level*.044).b;
-            float n=broad+.41*(fine-.5);
-            float rim=texture2D(wxField,p+.015*wxSun.xz).b;
-            float fullness=n+cover*.85-.81-.23*level*level;
-            float a=smoothstep(-.06,.19,fullness)*.76;
-            float light=clamp(.49+2.8*(n-rim)+level*.52-fullness*.8,0.,1.);
-            vec3 base=mix(vec3(.36,.43,.53),wxAir*.42,shade);
-            vec3 lit=mix(vec3(1.27,1.01,.79),wxAir*1.25,shade);
-            vec3 cloud=mix(base,lit,light);
-            cloud+=vec3(1.,.73,.44)*pow(mu,13.)*(1.-a)*.84*(1.-shade);
-            scattered+=trans*a*mix(cloud,mix(horizon,wxAir,shade),smoothstep(3800.,19500.,t));
-            trans*=1.-a;
-          }
+          vec4 layerLight=marchClouds(d,nearT,farT,mu,horizon);
+          sky=mix(sky,sky*layerLight.a+layerLight.rgb,smoothstep(.026,.16,abs(d.y)));
         }
-        sky=mix(sky,sky*trans+scattered,smoothstep(.035,.24,abs(d.y)));
         float veil=max(wxDeck.w,shade*exp(-abs(d.y)*5.));
         veil=max(veil,smoothstep(.0006,.018,wxHaze.x)*.89);
         sky=mix(sky,wxAir,veil);
@@ -197,9 +175,11 @@ export function skyDome(
         gl_FragColor=vec4(sky,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        gl_FragColor.rgb+=(grain(gl_FragCoord.yx)-.5)/255.;
       }`,
     }),
   )
+  sky.material.addEventListener('dispose', () => volume.dispose())
   sky.frustumCulled = false
   sky.renderOrder = 5
   scene.add(sky)

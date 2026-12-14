@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { random } from '../land'
 import { barrel, lid, turned } from './hardware'
 import { rack, fuelLoad } from './gear'
 import { finish as f } from './materials'
@@ -31,13 +32,14 @@ function gable(
   wall: number,
   roof: number,
   tile: number = f.tin,
+  straight = false,
 ) {
   const half = width / 2,
     over = half + 0.36,
     pitch = Math.atan2(rise, half)
   // The sheet, fascia and ridge settle together between the gable walls.
   const bay = tile === f.tin
-  const sag = bay ? 0 : Math.min(0.17, depth * 0.016) * (0.72 + 0.28 * Math.sin(z))
+  const sag = bay || straight ? 0 : Math.min(0.17, depth * 0.016) * (0.72 + 0.28 * Math.sin(z))
   function sheet(color: number, y: number, dz: number, h: number, d: number, angle: number, id: number) {
     const geo = new T.BoxGeometry(depth + 1, h, d, 10)
     geo.rotateX(angle)
@@ -104,6 +106,79 @@ function gable(
     sheet(roof, eave - 0.15, side * over, 0.19, 0.1, 0, f.paint)
   }
   sheet(roof, eave + rise + 0.05, 0, 0.14, 0.32, 0, f.paint)
+  return { pitch, over, sag }
+}
+
+// Kept houses get true eaves and a painted fascia board whose shadow lies in
+// one straight line on the siding. Worn ones keep their settled sheets and
+// carry a few mismatched flashing patches where the edge has leaked.
+function eaves(
+  shell: Yard,
+  near: Yard,
+  x: number,
+  z: number,
+  depth: number,
+  eave: number,
+  rise: number,
+  width: number,
+  roof: { pitch: number; over: number; sag: number },
+  rng: () => number,
+) {
+  const { pitch, over, sag } = roof
+  const edge = eave - (rise * 0.36) / (width / 2)
+  if (!sag) {
+    for (const side of sides)
+      shell.box(cream, x, eave - 0.18, z + side * (over + 0.066), depth + 1.02, 0.24, 0.032, f.paint)
+    return
+  }
+  const sin = Math.sin(pitch),
+    cos = Math.cos(pitch)
+  const metals = [
+    [0xa9ada8, f.tin],
+    [0x8d918c, f.paint],
+    [0x8a5a3e, f.rust],
+    [0x2c2a29, f.tar],
+  ] as const
+  const count = 2 + Math.floor(rng() * 3)
+  for (let i = 0; i < count; i++) {
+    const side = rng() < 0.5 ? -1 : 1
+    const len = 0.45 + rng() * 1.05,
+      up = 0.3 + rng() * 0.4
+    const u = x + (rng() - 0.5) * (depth - len)
+    const t = (2 * (u - x)) / (depth + 1)
+    const y = edge - sag * (1 - t * t)
+    const [color, tile] = metals[Math.floor(rng() * metals.length)]
+    // Lie on the sheet with the lower edge at the eave, a little proud.
+    const lift = rng() < 0.35 ? (rng() - 0.5) * 0.06 : 0
+    const s = up / 2 - 0.02
+    const piece = near.box(
+      color,
+      u,
+      y + 0.0725 * cos + s * sin + 0.008,
+      z + side * (over + 0.0725 * sin - s * cos),
+      len,
+      0.006,
+      up,
+      tile,
+    )
+    piece.rotation.set(side * pitch, 0, lift)
+    // Bent down over the fascia to a drip below it, then a tar bead along the upper lap.
+    near.box(color, u, y - 0.045, z + side * (over + 0.057), len, 0.2, 0.006, tile).rotation.z = lift * 0.5
+    const bead = up - 0.03
+    near.box(
+      0x1d1b1a,
+      u,
+      y + 0.0725 * cos + bead * sin + 0.012,
+      z + side * (over + 0.0725 * sin - bead * cos),
+      len + 0.04,
+      0.008,
+      0.035,
+    ).rotation.x = side * pitch
+    for (let j = 0; j < Math.floor(len / 0.2); j++) {
+      const v = u - len / 2 + 0.1 + j * 0.2 + (rng() - 0.5) * 0.04
+      near.box(0x5d5f5c, v, y - 0.02, z + side * (over + 0.061), 0.013, 0.013, 0.004)
+    }
+  }
 }
 
 function windowFrame(
@@ -217,7 +292,11 @@ export function cabin(
     rise = width * (church ? 0.47 : 0.21)
   shell.box(0x49382d, x, floor - 0.1, z, depth + 0.2, 0.24, width + 0.2)
   shell.box(wall, x, (eave + floor) / 2, z, depth, eave - floor, width, log ? f.logs : f.ply)
-  gable(shell, x, z, depth, width, eave, rise, wall, roof, kind === 'shed' ? f.tar : f.roof)
+  // Clinic and church are kept trim. Elsewhere about half the roofs have settled.
+  const rng = random(Math.imul(Math.round(x * 7 + z * 13 + width * 3), 2654435761))
+  const kept = kind === 'clinic' || church || (kind !== 'shed' && rng() < 0.5)
+  const sheet = gable(shell, x, z, depth, width, eave, rise, wall, roof, kind === 'shed' ? f.tar : f.roof, kept)
+  if (kind !== 'shed') eaves(shell, near, x, z, depth, eave, rise, width, sheet, rng)
   shell.solid(x, z, depth, eave, width)
   shell.mud(x + 0.8, z, depth + 7, width + 6)
   shell.mud(front + 1.6, z, 7, 3.8)

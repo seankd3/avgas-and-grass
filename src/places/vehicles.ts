@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { random } from '../land'
 import { tarp } from './gear'
 import { finish as f } from './materials'
 import { black, cream, iron, red, sides, timber, Yard } from './yard'
@@ -43,6 +44,62 @@ function bedside(y: Yard, x: number, z: number, k: number, end: number, paint: n
   y.shape(paint, geo, x, 0, z, finish)
 }
 
+// Mud thrown by each tyre, as small ragged flakes standing just off the
+// lower side panel. Wet and dense around the lip of the arch, then a drier
+// fan that thins with height and distance behind the wheel.
+function spray(y: Yard, x: number, z: number, k: number, wheel: number, seed: number, amount: number) {
+  const rng = random(seed)
+  const wet: number[] = [],
+    dry: number[] = []
+  const cell = 0.028
+  for (let u = wheel - 1.62; u < wheel + 0.75; u += cell) {
+    if (u < -2.53 || u > 2.5 || (u > -0.4 && u < -0.33)) continue
+    for (let h = 0.52; h < 0.95; h += cell) {
+      const r = Math.hypot(u - wheel, h - 0.402)
+      if (r < 0.548) continue
+      const lift = (h - 0.52) / 0.43,
+        back = wheel - u
+      const rim = Math.max(0, 1 - (r - 0.548) / 0.2) ** 1.2
+      const fan = back > 0.25 ? 1.5 * Math.exp(-(back - 0.45) / 0.65) * (1 - lift) ** 1.1 : 0
+      const density = amount * Math.max(rim, Math.min(1, fan))
+      if (rng() > density) continue
+      const bottom = Math.max(0.513, 0.402 + Math.sqrt(Math.max(0, 0.51 ** 2 - (u - wheel) ** 2)))
+      const side = 0.988 + (0.018 * (h - bottom)) / (0.961 - bottom) + 0.007 + rng() * 0.003
+      const w = cell * (0.8 + rng() * 0.9),
+        t = cell * (0.6 + rng() * 0.8)
+      const a = u + (rng() - 0.5) * cell,
+        b = h + (rng() - 0.5) * cell
+      // Flakes stretch along the throw: back and slightly down from the tyre.
+      const lean = Math.atan2(h - 0.402, u - wheel) + Math.PI / 2
+      const cu = Math.cos(lean) * t,
+        ch = Math.sin(lean) * t
+      const quad = [
+        [b - ch, a - cu - w / 2],
+        [b - ch, a - cu + w / 2],
+        [b + ch, a + cu + w / 2],
+        [b + ch, a + cu - w / 2],
+      ]
+      const out = rim > fan * 0.7 || rng() < 0.3 ? wet : dry
+      for (const i of k === 1 ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3])
+        out.push(k * side, quad[i][0], quad[i][1])
+    }
+  }
+  for (const [color, coords] of [
+    [0x564736, wet],
+    [0x8d7e68, dry],
+  ] as const) {
+    if (!coords.length) continue
+    const geo = new T.BufferGeometry()
+    geo.setAttribute('position', new T.Float32BufferAttribute(coords, 3))
+    const uv = new Float32Array((coords.length / 3) * 2)
+    for (let i = 0; i < uv.length / 2; i++) uv.set([(coords[i * 3 + 2] + 2.6) / 5.2, coords[i * 3 + 1]], i * 2)
+    geo.setAttribute('uv', new T.BufferAttribute(uv, 2))
+    geo.setIndex(Array.from({ length: uv.length / 2 }, (_, i) => i))
+    geo.computeVertexNormals()
+    y.shape(color, geo, x, 0, z)
+  }
+}
+
 // 5.44 m long, 2.01 m across the body, 3.36 m wheelbase. Single cab,
 // open box, nose toward +Z. Both trucks use the same stampings.
 export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned = false) {
@@ -55,8 +112,12 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
   shell.box(paint, x, 0.842, z + 0.386, 1.89, 0.53, 1.44, finish)
   for (const k of sides) {
     shell.rod(iron, [x - 0.85, 0.401, z + k * 1.68], [x + 0.85, 0.401, z + k * 1.68], 0.085)
-    near.box(black, x + 0.834 * k, 0.362, z + 1.14, 0.287, 0.37, 0.052)
-    near.box(black, x + 0.834 * k, 0.362, z - 2.22, 0.287, 0.37, 0.052)
+    for (const flap of [1.14, -2.22]) {
+      near.box(black, x + 0.834 * k, 0.362, z + flap, 0.287, 0.37, 0.052)
+      // Packed mud on the face toward the tyre, thickest at the bottom.
+      near.box(0x3d3024, x + 0.834 * k, 0.27, z + flap + 0.029, 0.27, 0.19, 0.008)
+      near.box(0x6c5d4a, x + 0.834 * k, 0.398, z + flap + 0.029, 0.25, 0.07, 0.006)
+    }
     near.box(black, x + 0.72 * k, 0.837, z - 1.68, 0.167, 0.236, 1.02)
   }
   shell.box(iron, x, 0.867, z + 1.68, 1.38, 0.423, 1.1, f.paint)
@@ -121,7 +182,17 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
         ].map(([r, a]) => new T.Vector2(r, a)),
         28,
       )
+      // Settle the tread onto the gravel: a flat contact patch and a
+      // sidewall that bulges just above it.
+      const p = tire.attributes.position
+      for (let i = 0; i < p.count; i++) {
+        const load = Math.max(0, (-p.getX(i) - 0.3) / 0.101) ** 2
+        p.setXY(i, p.getX(i) - 0.017 * load, p.getY(i) * (1 + 0.075 * load))
+      }
+      tire.computeVertexNormals()
       shell.shape(0x242325, tire, x + k * 0.862, 0.411, wheel).rotation.z = Math.PI / 2
+      spray(near, x, z, k, 1.68 * end, Math.round(x * 31 + z * 17) + 5 * k + end, abandoned ? 0.55 : 0.9)
+      if (!abandoned) shell.mud(x + k * 0.86, wheel - 0.95, 0.62, 1.15)
       for (let i = 0; i < 32; i++) {
         const a = (i * Math.PI) / 16
         near.box(

@@ -173,6 +173,9 @@ vec3 skyTint=vec3(.48,.65,.86);
   day=smoothstep(.03,.73,max(skyTint.b,skyTint.r));
 #endif
 #ifdef USE_MAP
+  // Camera-relative derivatives keep their precision far from the origin.
+  vec3 stepX=dFdx(sight), stepY=dFdy(sight);
+  vec2 uvX=dFdx(vMapUv)*vec2(6.,4.)/.96, uvY=dFdy(vMapUv)*vec2(6.,4.)/.96;
   if(coat==${f.glass} || coat==${f.curtain} || coat==${f.bayGlass}){
     vec3 ray=normalize(sight), r=reflect(ray,face);
     float fresnel=pow(1.-abs(dot(ray,face)),4.);
@@ -208,7 +211,62 @@ vec3 skyTint=vec3(.48,.65,.86);
       room+=vec3(.106,.073,.046)*fold*cloth*day;
       room+=vec3(1.,.48,.146)*light*mix(.63,fold*.32,cloth)*(.48+.67*pane.y);
     }
-    outgoingLight=(room*(1.-fresnel)+sky*(.19+.68*fresnel))*(.84+.24*texture2D(wear,vec2(pos.x+pos.z,pos.y)).g);
+    float mirror=.19+.68*fresnel, through=1.-fresnel;
+    if(coat==${f.glass}){
+      // Vehicle glass is clear. Look into a cab behind the pane: a dash or
+      // door top just inside the lower edge, a seat, a headliner and the far
+      // side's glass with the day beyond it. Sun through this pane lights the
+      // seat and the dash cuts it off.
+      vec3 across=abs(face.y)>.97 ? vec3(1.,0.,0.) : normalize(cross(vec3(0.,1.,0.),face));
+      vec3 rise=cross(face,across);
+      vec2 size=vec2(dot(stepX,across)*uvX.x+dot(stepY,across)*uvY.x,
+        dot(stepX,rise)*uvX.y+dot(stepY,rise)*uvY.y)
+        /max(vec2(uvX.x*uvX.x+uvY.x*uvY.x,uvX.y*uvX.y+uvY.y*uvY.y),vec2(1e-12));
+      vec2 span=clamp(abs(size),vec2(.08),vec2(3.));
+      vec3 o=vec3(mix(pane,1.-pane,step(size,vec2(0.)))*span,0.);
+      vec3 v=vec3(dot(ray,across),dot(ray,rise),max(.06,-dot(ray,face)));
+      v.xy=mix(v.xy,vec2(1e-4),step(abs(v.xy),vec2(1e-4)));
+      const float depth=1.45, sill=-.03, dash=.55, low=-.45;
+      vec3 lo=vec3(-.25,low,0.), hi=vec3(span+vec2(.25,.1),depth);
+      vec3 wall=(mix(lo,hi,step(0.,v))-o)/v;
+      float t=min(wall.x,min(wall.y,wall.z));
+      vec3 n=t==wall.z ? vec3(0.,0.,-1.) : t==wall.x ? vec3(-sign(v.x),0.,0.) : vec3(0.,-sign(v.y),0.);
+      float top=v.y<0. ? (sill-o.y)/v.y : 1e3;
+      if(top*v.z<dash && top<t){ t=top; n=vec3(0.,1.,0.); }
+      vec3 p=o+v*t;
+      vec3 albedo=vec3(.085,.08,.074);
+      if(n.y>.5) albedo=p.y>sill-.01 ? vec3(.05,.047,.044) : vec3(.15,.1,.066);
+      if(n.y<-.5) albedo=vec3(.22,.21,.19);
+      float beyond=0.;
+      if(n.z<-.5){
+        vec2 q=min(p.xy-vec2(.1,.12),vec2(span.x-.1,span.y-.03)-p.xy);
+        beyond=smoothstep(-.012,.012,min(q.x,q.y));
+        if(p.y<.12) albedo=vec3(.14,.095,.064);
+      }
+      vec3 edge=min(p-lo,hi-p)+abs(n)*1e3;
+      float ao=.4+.6*smoothstep(0.,.45,min(edge.x,min(edge.y,edge.z)));
+      if(n.y>.5 && p.y<sill-.01) ao*=.35+.65*smoothstep(dash,dash+.45,p.z);
+      // Worn trim and clutter break up each interior plane.
+      vec4 grime=texture2D(wear,(p.xz+p.y)*1.7);
+      albedo*=.72+.56*grime.g;
+      vec3 cab=albedo*day*mix(vec3(.4,.37,.33),skyTint,.25)*(.5+.3*n.y)*ao;
+      #if NUM_DIR_LIGHTS > 0
+        vec3 toSun=(vec4(directionalLights[0].direction,0.)*viewMatrix).xyz;
+        vec3 s=vec3(dot(toSun,across),dot(toSun,rise),-dot(toSun,face));
+        if(s.z<-.02){
+          vec2 gate=p.xy-s.xy*p.z/s.z;
+          float open=smoothstep(-.03,.03,min(min(gate.x,span.x-gate.x),min(gate.y,span.y-gate.y)));
+          if(p.z>dash) open*=smoothstep(sill-.03,sill+.03,p.y+s.y*(dash-p.z)/s.z);
+          cab+=albedo*directionalLights[0].color*max(0.,dot(n,s))*open*.85;
+        }
+      #endif
+      vec3 outside=mix(vec3(.09,.083,.07)*day,skyTint*(.62-.25*max(0.,ray.y)),smoothstep(-.01,.06,ray.y));
+      vec3 tint=diffuseColor.rgb/max(1e-3,max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b)));
+      room=mix(cab,outside,beyond)*mix(vec3(1.),tint,.3);
+      mirror=.05+.9*pow(1.-abs(dot(ray,face)),5.);
+      through=1.-mirror;
+    }
+    outgoingLight=(room*through+sky*mirror)*(.84+.24*texture2D(wear,vec2(pos.x+pos.z,pos.y)).g);
     outgoingLight=mix(outgoingLight,vec3(.125,.108,.082)*day,dirty*.72);
     outgoingLight*=.43+.57*smoothstep(0.,.042,min(d.x,d.y));
   }

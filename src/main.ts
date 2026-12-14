@@ -739,10 +739,13 @@ function groundHit() {
           .flat()
           .some((m) => m && m.visible && !m.transparent && m.opacity >= 0.99 && m.colorWrite !== false),
     )
-  lockBlocker = solid
-    ? (picker.intersectObjects([aircraftModel.root, nav.root], true).find((h) => shown(h.object))?.object.name ||
-        'unnamed') + ''
-    : ''
+  if (solid) {
+    const hit = picker.intersectObjects([aircraftModel.root, nav.root], true).find((h) => shown(h.object))!
+    const chain: string[] = []
+    for (let o: T.Object3D | null = hit.object; o && chain.length < 5; o = o.parent) chain.push(o.name || o.type)
+    const m = [(hit.object as T.Mesh).material].flat()[0] as T.Material | undefined
+    lockBlocker = `${hit.distance.toFixed(2)}m ${m?.type}${m?.transparent ? ' transparent' : ''} ${chain.join('<')}`
+  } else lockBlocker = ''
   if (solid) return undefined
   return spotAlong(camera.position, ray)
 }

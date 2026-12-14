@@ -1,0 +1,111 @@
+// Places come from the world's landing strips. Each strip may name its type and surface; anything
+// missing is inferred from the name so the career works with whatever list the world provides.
+export type PlaceType = 'base' | 'town' | 'village' | 'mine' | 'lodge' | 'camp' | 'bar' | 'strip' | 'lake'
+export type Surface = 'paved' | 'gravel' | 'dirt' | 'grass' | 'tundra' | 'sand' | 'snow' | 'water'
+
+export interface StripLike {
+  name: string
+  x: number
+  z: number
+  y: number
+  length: number
+  width: number
+  type?: string
+  surface?: string
+  heading?: number // radians, 0 along -z like the airplane; strips without one run along z
+}
+
+export interface Place {
+  id: string
+  name: string
+  type: PlaceType
+  surface: Surface
+  x: number
+  y: number
+  z: number
+  length: number
+  width: number
+  heading: number
+  home: boolean
+  fuelPrice: number | null // dollars per liter of avgas, null where none is sold
+  clinic: boolean
+  post: boolean
+}
+
+const typeWords: [PlaceType, RegExp][] = [
+  ['town', /\b(town|airport|city|field)\b/i],
+  ['village', /\b(village|native|landing)\b/i],
+  ['mine', /\b(mine|mining|placer|claim|diggings)\b/i],
+  ['lodge', /\b(lodge|roadhouse|inn)\b/i],
+  ['camp', /\b(camp|cabin|homestead|fish)\b/i],
+  ['bar', /\b(bar|gravel|sandbar|beach)\b/i],
+  ['lake', /\b(lake|pond|lagoon)\b/i],
+  ['strip', /\b(strip|ridge|bench|flat|dome|knob|pass|creek)\b/i],
+]
+function placeType(text: string | undefined): PlaceType | undefined {
+  if (!text) return undefined
+  return typeWords.find(([, re]) => re.test(text))?.[0]
+}
+const surfaces: Surface[] = ['paved', 'gravel', 'dirt', 'grass', 'tundra', 'sand', 'snow', 'water']
+const defaultSurface: Record<PlaceType, Surface> = {
+  base: 'gravel', town: 'gravel', village: 'gravel', mine: 'dirt', lodge: 'grass', camp: 'tundra',
+  bar: 'gravel', strip: 'dirt', lake: 'water',
+}
+// 1997 avgas in dollars per liter: about $4 a gallon at the base, much more out in the bush.
+const fuelByType: Partial<Record<PlaceType, number>> = { base: 1.05, town: 1.12, village: 1.48, lodge: 1.72 }
+
+export const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+
+export function placesFrom(strips: readonly StripLike[]): Place[] {
+  return strips.map((s, i) => {
+    const home = i === 0
+    const type: PlaceType = home ? 'base' : (placeType(s.type) ?? placeType(s.name) ?? 'strip')
+    const given = s.surface?.toLowerCase()
+    const surface = surfaces.find((k) => given?.includes(k)) ?? defaultSurface[type]
+    return {
+      id: slug(s.name) || 'place-' + i,
+      name: s.name,
+      type,
+      surface,
+      x: s.x,
+      y: s.y,
+      z: s.z,
+      length: s.length,
+      width: s.width,
+      heading: s.heading ?? 0,
+      home,
+      fuelPrice: fuelByType[type] ?? null,
+      clinic: type === 'base' || type === 'town' || type === 'village',
+      post: type === 'base' || type === 'town' || type === 'village' || type === 'lodge',
+    }
+  })
+}
+
+// Distance from a point to the strip's rectangle, zero on the strip itself.
+export function stripDistance(p: Place, x: number, z: number) {
+  const dx = x - p.x,
+    dz = z - p.z
+  const c = Math.cos(p.heading),
+    s = Math.sin(p.heading)
+  const across = dx * c + dz * s,
+    along = -dx * s + dz * c
+  return Math.hypot(Math.max(0, Math.abs(across) - p.width / 2), Math.max(0, Math.abs(along) - p.length / 2))
+}
+export function placeAt(places: readonly Place[], x: number, z: number, margin = 30) {
+  let best: Place | undefined,
+    near = margin
+  for (const p of places) {
+    const d = stripDistance(p, x, z)
+    if (d <= near) [best, near] = [p, d]
+  }
+  return best
+}
+// A point beside the strip: `side` metres off its right edge, `along` metres from its centre.
+export function beside(p: Place, side: number, along: number) {
+  const c = Math.cos(p.heading),
+    s = Math.sin(p.heading)
+  const across = p.width / 2 + side
+  return { x: p.x + across * c - along * s, z: p.z + across * s + along * c }
+}
+export const usable = (p: Place) => p.surface !== 'water'
+export const distance = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z)

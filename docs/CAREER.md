@@ -1,0 +1,106 @@
+# Career and missions
+
+You run Spruce Creek Air Service with one Super Cub, N72AK, starting Monday 8 September 1997: moose season, the first hard freeze coming, and real darkness at night again. Routine paid work keeps the lights on. Radio calls for rescues and emergencies are the high points. Everything shows up in the world. There is no HUD.
+
+## The loop
+
+1. **Morning at the office.** At 06:00 a new set of work orders is pinned to the corkboard on the office porch (`src/career/office.ts`). Each slip is a carbon-copy work order: customer, route, load and weights, trips needed, deadline, weather minimums, pay and handwritten notes. Look at a slip and press **E** (on foot) or **B** (Xbox) to take it. You can carry up to three jobs.
+2. **Load.** The freight waits on the pad in front of the office, or at the origin strip, with a shipping tag on each item. With the airplane close, use an item to put it aboard. Passengers follow you to the airplane, and using the door boards them. The rear seat takes one passenger. Fuel cans and passengers never fly together. Bulk is limited by cabin volume, and the kneeboard's load sheet shows gross weight and CG in pencil. If you overload, it is marked HEAVY or CG!.
+3. **Fly.** The kneeboard on your right thigh lists each job with a mark per item: `[ ]` waiting, `[/]` aboard, `[X]` delivered. Dispatch, other traffic and the people you're working for talk on the radio.
+4. **Land and get out.** At the destination, use the airplane's door to unload. Anything set down within 80 m of the destination strip counts as delivered. When the last item is delivered, the job pays into the ledger and goes into the history that drives reputation.
+5. **Evening.** The counter on the porch has the logbook (flights, hours, landings, saves), the ledger, and a cash box holding banded stacks of bills. Hank's squawk sheet on the board lists the airplane's condition and the work due. Sign it to have the top item fixed, which costs money and time. The parts catalog sells upgrades. The RETURNS tray hands back a job you haven't loaded, at a reputation cost. The BACK AT 6 sign on the door means you turn in and sleep until morning or until the radio wakes you.
+
+## Routine work (`src/career/missions.ts`)
+
+Generated each day from the career seed, so the same career always sees the same board. Each template picks destinations from the world's strips by type (`village`, `mine`, `lodge`, `camp`, `bar`, `strip`, `town`), with a fallback to any usable non-base strip. With today's two strips it still works.
+
+| Job | Customer | Load | Notes |
+| --- | --- | --- | --- |
+| Bypass mail & parcels / outbound mail | U.S. Mail | 2–5 sacks, 9–23 kg | same-day 17:00 |
+| Store freight | Tanana Valley Trading | groceries, eggs (fragile) | 1–2 days |
+| Mining camp resupply | Caribou Bench Placer | parts crate, groceries, propane | sometimes urgent |
+| Moose hunter drop-off | Haskins Guide Service | hunter, duffel, rifle | books the pickup 3–6 days later, maybe with moose meat |
+| Silver salmon fisherman | Kettle River Lodge | angler, rods, cooler | pickup 1–2 days later |
+| Fuel cache | Caribou Bench Placer | 4–8 five-gallon avgas cans | hazmat |
+| Clinic supplies | Public Health Nursing | vaccine cooler, pharmacy | needs standing 30 |
+| Cabin outfit | private | lumber, barrel stove, roofing tin | to the shortest, roughest strip, several trips |
+| Moose meat haul | Haskins Guide Service | four quarters, 48–58 kg | backhaul to base, two trips |
+
+**Pricing** (`economy.ts`): block time at the 1997 Cub wet rate ($140/h), plus a per-kg freight rate and per-passenger fares, scaled up for urgency, short or rough strips, bad weather and your standing. Distances are figured at 12× world scale (`fareScale`) because the world is drawn small. Late delivery loses value until the customer gives up. Damage reduces pay. Urgent jobs fail at the deadline.
+
+**Costs:** avgas by the liter, at a price that depends on where you buy it ($1.05 at base, about $1.48 in a village, $1.72 at a lodge, none at a mine or gravel bar; 15% off where a place trusts you), hangar and hull insurance nightly, interest on a negative balance, repairs, a 100-hour inspection, the engine overhaul at TBO, and $3,800 salvage after an accident.
+
+## Scenario missions (`src/career/scenarios.ts`)
+
+Hand-authored and data-driven: who calls, which strips they play out at (resolved by type from the world's strips), what has to be carried or found, and **beats**. A beat is radio traffic or a change to the world that fires on a trigger: `call`, `accepted`, `loaded`, `takeoff`, `airborne:N` (minutes), `near:N` (metres from the target), `landed`, `found`, `unloaded` (each partial delivery), `remaining:N` (minutes to deadline), `delivered`, `failed`, optionally only `when: 'dark' | 'light'`. Effects: `storm` and `freeze` emit a weather cue, `flares` lights the destination strip with flare pots and truck headlights, and `camp` builds a fish camp with drying racks and a smoky fire.
+
+A call is live the moment it comes in. These are optional: if you never go, nothing is held against you, but the world remembers how it ended. Calls are scheduled deterministically per seed and day, within each scenario's hours, and only for pilots with enough standing.
+
+| Scenario | When | What you do | What the world remembers |
+| --- | --- | --- | --- |
+| **Antibiotics before the pass closes** | 19:30–01:30 | A village health aide has a six-year-old with pneumonia. Fly the Rocephin cooler and pediatric oxygen from the base counter before the snow closes the pass. At night the strip is lit by trucks. | The Evan boy pulled through, or the drug never arrived. The aide calls later to say thank you. |
+| **Overdue hunting party** | 08:00–15:00 | Troopers' helicopter is down. Search the drainage above a strip for smoke and an orange tarp, land on open ground, walk in, and fly both hunters out one at a time before dark. | Found and flown out, or a fifth night out. |
+| **Medevac from fish camp at dusk** | 17:00–19:30 | Joe Nicolai's wife cut her hand cleaning fish. Land on the camp's bar before it's too dark, board her, fly her to the clinic. | Ada flown out and smoked salmon sent down, or a long night at camp. |
+| **ELT on 121.5** | 09:00–17:00 | A Cub overturned on landing. Its ELT warbles on your radio, louder as you close in. Find the wreck, walk to the pilot, fly him home. | Sorensen home, or found by the Coast Guard at first light. |
+| **Race against freeze-up** | 07:00–11:00 | A trapper's winter outfit: stove, Blazo, dog food, traps, chainsaw. At least two loads to the farthest strip before the arctic front. | Elmer set for winter, or walking out to the last barge. |
+
+Search sites are chosen as flat, open ground 450–1500 m from a strip, away from trees (using the world's obstacle list), so a Cub can get in.
+
+**Consequences:** a rescue writes a memory (shown as a thank-you card pinned on the corkboard and in the logbook's save count), adds reputation with the customer and trust with the place, and later brings radio callbacks. Trust of 75 or more gets you fuel at 15% off at that place.
+
+## Radio (`radio.ts`, `chatter.ts`, `signal.ts`)
+
+- **Who hears it:** the headset in the cockpit, the base-station speaker on the office porch, or faintly by the airplane's open door. Urgent lines wait up to eight minutes until you can hear them, and other traffic is lost.
+- **Signal:** line of sight over the terrain out to a VHF radio horizon that grows with height, scaled to the world. Behind a ridge or on the ground far from base, static rises and words drop out into hiss. An unreadable urgent call is repeated later ("I say again…").
+- **Sound:** key-up click, band-passed static bed, crackle on weak signals, and a squelch tail. Speech synthesis can't be routed through Web Audio, so the radio colour comes from the noise around the voice and from clipped volume. The ELT is a real swept tone in Web Audio.
+- **Voices:** each character asks for a sex, accent, pitch and pace, and gets the closest voice the browser has. The characters are Marge at dispatch, Hank the mechanic, the health aide, the trooper sergeant, the guide, Joe at fish camp, Flight Service, the lodge, and three other pilots.
+- **Ambient traffic** between calls: area weather in proper format, position reports from other airplanes at named strips, pilots warning about the pass or moose on a strip, a lodge ordering Blazo and shotgun shells, Hank asking about a squawk.
+- **Sharing speech:** lines wait while `speechSynthesis` is speaking or pending, and while `quiet()` returns false (main.ts passes "the crew radio isn't recording"). They keep a short gap after any speech, so they never talk over the crew radio or the player.
+
+## Weight and the airplane (`loadsheet.ts`)
+
+PA-18-150 on tundra tires: empty 476 kg, max gross 794 kg (907 kg with the gross weight kit), pilot 82 kg, 136 L of fuel (189 L with tip tanks), CG limits +7.0 to +20.0 in. Stations: rear seat or cargo (125 kg, 0.42 m³), baggage (45 kg, 0.22 m³), belly pod (70 kg, 0.2 m³, upgrade). The load sheet reports gross, overweight and CG. `takeoffRoll` and `maxTakeoffKg` scale the Cub's ~61 m ground roll for weight, surface, density altitude, wind, engine health and VGs. Jobs out of short, high strips plan lighter loads.
+
+The airplane's condition is airframe, gear, tires and prop (0–1), plus engine hours since overhaul and hours since the last inspection. Hard touchdowns wear the gear and airframe and break fragile freight. A crash wrecks the prop and airframe and loses everything aboard.
+
+## Saves
+
+`localStorage['gg-career']` holds the whole `CareerState` with `version`. `save.ts` runs migrations in order (`migrations[n]` turns version n into n+1). Version 0 is the pre-career game, whose `gg-time-*` best times are imported into the logbook. Fields missing from a save default from a fresh career. An unreadable or future-version save is kept under `gg-career-unreadable-<time>`, and a new career starts. The game saves every 30 s and right after jobs settle and flights end. `snapshot()`/`restore()` carry state and queued radio lines across a live code swap.
+
+## API
+
+```ts
+import { createCareer } from './career'
+const career = createCareer(scene, {
+  strips, altitude,                 // places come from the strip list: name, type, surface, heading
+  obstacles: world.obstacles,       // keeps search sites out of the trees
+  storage: localStorage,
+  quiet: () => !crewRadioRecording, // hold radio lines while someone else needs speech
+  muted: () => sound.muted,
+  // optional: cargo (CargoPort from the on-foot system), fuel (FuelPort from the flight model),
+  // weather: () => ({ windKt, windFromDeg, visibilityKm, ceilingFt, temperatureC }), timeScale (6)
+})
+career.attachCockpit(aircraftModel.root)        // kneeboard (and pilot legs) + cargo door
+career.update(dt, { mode, plane: p, camera, eye })
+career.interact()                               // use key on foot; returns why not, or null
+career.notify({ type: 'cargo-loaded', id })     // also cargo-unloaded / cargo-moved / refueled
+career.on((event) => ...)                       // say, job, money, flight, weather cues, ...
+career.payload()                                // load sheet: grossKg, payloadKg, cg, overGrossKg
+career.condition()                              // airframe, gear, tires, prop, engine hours
+career.time()                                   // clock, date, dark, sunrise, sunset: for sky and weather
+career.snapshot() / career.restore(s) / career.save() / career.reset() / career.dispose()
+```
+
+**Integration points for the other teams:**
+
+- **On foot:** implement `CargoPort` (`spawn`, `move`, `remove`, `targets`, `update`), and report what the player does with `notify`. Until then, the built-in props handle carrying, loading through the door and passengers following you.
+- **Flight model:** read `payload().grossKg` and `cg` for performance, and `condition()` for wear. Supplying `fuel: FuelPort` makes the career charge for real fuel uplift. Without it, the career keeps its own tank gauge.
+- **Weather and sky:** drive the time of day from `career.time()`. Listen for `{ type: 'weather', cue: 'storm' | 'freeze', inMinutes }` to bring the weather in on cue. Pass `weather` back so reports and fares reflect it.
+- **Cockpit:** remove the career's pilot legs with `legs: false` once there is a pilot body.
+
+## Not done yet
+
+- Slips are only posted at the home base. Village trading-post boards would reuse `office.ts`.
+- The sky does not follow the career clock yet. Flares and the porch light come on with `career.time().dark`, but the sky stays lit until the weather team reads it.
+- Walking is leashed to 100 m from the airplane in main.ts, so search parties must be landed close to.
+- A "lean in to read" camera for the kneeboard belongs in main.ts's camera. For now, zoom (mouse wheel) or binoculars make it readable.

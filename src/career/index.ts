@@ -1,0 +1,477 @@
+// Career and missions for Gravel & Gasoline. One entry point for main.ts:
+//
+//   const career = createCareer(scene, { strips, altitude, storage: localStorage })
+//   career.attachCockpit(aircraftModel.root)
+//   each frame:  career.update(dt, { mode, plane: p, camera, eye })
+//   on the use key while on foot:  career.interact()
+//
+// Everything the player sees is in the world: slips on the office corkboard, the kneeboard in
+// the cockpit, the logbook and cash box on the counter, loads on the pad, and the radio.
+import * as T from 'three'
+import { callsign } from './cast'
+import { chatter, type Weather } from './chatter'
+import { clockText, dark, dateText, daylight, day, hour } from './clock'
+import { squawks, type Upgrade, upgrades, type Work } from './economy'
+import { kneeboard } from './kneeboard'
+import { cub, type Sheet } from './loadsheet'
+import { Career, type CareerEvent, type CareerState, type Sample } from './model'
+import { awayLayout, homeLayout, office } from './office'
+import { placeAt, placesFrom, type StripLike } from './places'
+import { builtinCargo, camp, flares, fuelStand, release, site, type CargoPort, type Target } from './props'
+import { Radio, type Ear, type Transmission } from './radio'
+import { mix, rng } from './rng'
+import * as saves from './save'
+import { scenario } from './scenarios'
+
+export type { CargoPort, Target } from './props'
+export type { CareerEvent } from './model'
+
+export interface FuelPort {
+  capacityL: number
+  level(): number
+  add(liters: number): number // returns what actually went in
+}
+export interface CareerDeps {
+  strips: readonly StripLike[]
+  altitude: (x: number, z: number) => number
+  storage?: Storage | null
+  seed?: number
+  timeScale?: number // game minutes per real minute; 6 by default
+  cargo?: CargoPort // the on-foot team's physical cargo; built-in props otherwise
+  fuel?: FuelPort // the flight model's tanks; the career keeps its own gauge otherwise
+  quiet?: () => boolean // false while the crew radio or the player is speaking
+  muted?: () => boolean
+  weather?: () => Weather
+  legs?: boolean // draw the pilot's legs under the kneeboard (default true)
+  obstacles?: readonly { x: number; z: number }[] // trees and buildings, so search sites land in the open
+}
+
+// Counts obstacles near a point from a coarse grid, for picking open ground.
+function crowding(list: readonly { x: number; z: number }[]) {
+  const cell = 60
+  const grid = new Map<string, { x: number; z: number }[]>()
+  for (const o of list) {
+    const k = Math.floor(o.x / cell) + ',' + Math.floor(o.z / cell)
+    grid.get(k)?.push(o) ?? grid.set(k, [o])
+  }
+  return (x: number, z: number, r: number) => {
+    let n = 0
+    const reach = Math.ceil(r / cell)
+    const cx = Math.floor(x / cell),
+      cz = Math.floor(z / cell)
+    for (let i = -reach; i <= reach; i++)
+      for (let j = -reach; j <= reach; j++)
+        for (const o of grid.get(cx + i + ',' + (cz + j)) ?? []) if (Math.hypot(o.x - x, o.z - z) < r) n++
+    return n
+  }
+}
+export interface PlaneState {
+  x: number
+  y: number
+  z: number
+  speed: number
+  ground: boolean
+  crash: string
+  touchdown: number
+  throttle: number
+  heading: number
+  agl: number
+}
+export interface WorldState {
+  mode: 'home' | 'flight' | 'walk'
+  plane: PlaneState
+  camera: T.Camera
+  eye?: T.Vector3 // the player's eye on foot
+}
+// External facts the career listens for.
+export type Notice =
+  | { type: 'cargo-loaded'; id: string }
+  | { type: 'cargo-unloaded'; id: string; x: number; z: number }
+  | { type: 'cargo-moved'; id: string; x: number; z: number }
+  | { type: 'refueled'; liters: number; place?: string }
+export interface Snapshot {
+  state: CareerState
+  radio: Transmission[]
+}
+
+export function createCareer(scene: T.Scene, deps: CareerDeps) {
+  const places = placesFrom(deps.strips)
+  const seed = deps.seed ?? 1997
+  const loaded = saves.load(deps.storage ?? undefined, seed)
+  const home = homeLayout(places[0])
+  const options = {
+    altitude: deps.altitude,
+    crowd: deps.obstacles ? crowding(deps.obstacles) : undefined,
+    pad: (p: (typeof places)[number], n: number) => (p.home ? home.pad(n) : awayLayout(p).pad(n)),
+  }
+  let model = new Career(places, loaded.state, options)
+  const timeScale = deps.timeScale ?? 6
+  const port = deps.cargo ?? builtinCargo(scene, deps.altitude)
+  const shack = office(scene, model.base, deps.altitude)
+  const stands = new T.Group()
+  stands.name = 'career-fuel'
+  scene.add(stands)
+  const fuelSpots = places
+    .filter((p) => p.fuelPrice !== null)
+    .map((p) => {
+      const spot = p.home ? home.fuel : awayLayout(p).fuel
+      return { place: p.id, spot, object: fuelStand(stands, model.fuelPrice(p.id)!, deps.altitude, spot) }
+    })
+  const radio = new Radio({ altitude: deps.altitude, quiet: deps.quiet, muted: deps.muted })
+  const listeners = new Set<(e: CareerEvent) => void>()
+  const sites = new Map<string, ReturnType<typeof site>>()
+  const effects = new Map<string, { update(dt: number): void; dispose(): void }>()
+  let pad: ReturnType<typeof kneeboard> | undefined
+  let door: T.Mesh | undefined
+  let plane: PlaneState | undefined
+  let hovered: Target | undefined
+  let chatterIn = 40
+  const heard = new Set<string>()
+  let dirty = { board: true, money: true, log: true, plane: true, memory: true, calendar: true, pad: true }
+  let saveIn = 0
+  let lastDay = -1
+
+  const fuelL = () => (deps.fuel ? deps.fuel.level() : model.state.fuelL)
+  const nameOf = (id: string) => model.place(id)?.name ?? id
+
+  function spawn(c: (typeof model.state.cargo)[string]) {
+    const job = model.activeJob(c.spec.job)?.job
+    port.spawn(c, job ? nameOf(job.to) : '', job?.serial ?? 0)
+  }
+  function effect(kind: string, jobId: string) {
+    const a = model.activeJob(jobId)
+    if (!a || effects.has(jobId + kind)) return
+    const p = model.place(kind === 'camp' ? a.job.from : a.job.to)
+    if (!p) return
+    if (kind === 'flares') effects.set(jobId + kind, flares(scene, p, deps.altitude))
+    if (kind === 'camp') effects.set(jobId + kind, camp(scene, p, deps.altitude))
+  }
+  function clearJob(jobId: string) {
+    sites.get(jobId)?.dispose()
+    sites.delete(jobId)
+    for (const [k, e] of effects) if (k.startsWith(jobId)) (e.dispose(), effects.delete(k))
+  }
+  // Put the world back the way the state says: loads, search sites, story effects already fired.
+  function sync() {
+    for (const c of Object.values(model.state.cargo)) if (!['waiting', 'lost', 'delivered'].includes(c.at)) spawn(c)
+    for (const a of model.state.active) {
+      if (a.job.search) {
+        const s = site(scene, a.job, deps.altitude)
+        if (a.found) s.found()
+        sites.set(a.job.id, s)
+      }
+      const beats = scenario(a.job.scenario)?.beats ?? []
+      for (const key of a.fired) {
+        const b = beats[Number(key.split('#')[1])]
+        for (const e of b?.effects ?? []) effect(e, a.job.id)
+      }
+    }
+  }
+
+  function handle(e: CareerEvent) {
+    switch (e.type) {
+      case 'say':
+        radio.say(e)
+        break
+      case 'spawn':
+        spawn(e.cargo)
+        break
+      case 'moved':
+        port.move(e.cargo)
+        dirty.pad = true
+        break
+      case 'remove':
+        port.remove(e.id)
+        dirty.pad = true
+        break
+      case 'site':
+        if (e.on && !sites.has(e.job.id)) sites.set(e.job.id, site(scene, e.job, deps.altitude))
+        if (!e.on) clearJob(e.job.id)
+        break
+      case 'effect':
+        effect(e.effect, e.job.id)
+        break
+      case 'job':
+        dirty.pad = dirty.board = true
+        if (e.status === 'found') sites.get(e.job.id)?.found()
+        if (e.status === 'delivered' || e.status === 'failed') dirty.memory = dirty.log = true
+        if (['delivered', 'failed', 'abandoned'].includes(e.status)) clearJob(e.job.id)
+        saveIn = Math.min(saveIn, 1)
+        break
+      case 'money':
+        dirty.money = true
+        break
+      case 'board':
+        dirty.board = true
+        break
+      case 'flight':
+        dirty.log = dirty.plane = true
+        if (e.what === 'stopped' || e.what === 'crash') saveIn = Math.min(saveIn, 1)
+        break
+    }
+    for (const l of listeners) l(e)
+  }
+  function drain() {
+    const list = model.events
+    model.events = []
+    for (const e of list) handle(e)
+  }
+
+  function weatherFactor() {
+    const w = deps.weather?.() ?? {}
+    const wind = w.windKt ?? 6,
+      vis = w.visibilityKm ?? 16
+    return 1 + Math.max(0, Math.min(1, (wind - 15) / 25)) * 0.3 + (vis < 5 ? 0.2 : 0)
+  }
+
+  function ear(world: WorldState): Ear {
+    const p = world.plane
+    if (world.mode === 'flight') return { kind: 'cockpit', at: { x: p.x, y: p.y, z: p.z } }
+    if (world.mode === 'walk' && world.eye) {
+      const at = { x: world.eye.x, y: world.eye.y, z: world.eye.z }
+      if (world.eye.distanceTo(shack.position) < 16) return { kind: 'office', at }
+      if (Math.hypot(world.eye.x - p.x, world.eye.z - p.z) < 7) return { kind: 'door', at: { x: p.x, y: p.y, z: p.z } }
+    }
+    return { kind: 'none' }
+  }
+
+  const ray = new T.Raycaster(),
+    center = new T.Vector2(0, 0)
+  function targets(): Target[] {
+    const list = [...shack.targets(), ...port.targets(), ...fuelSpots.map((f) => ({ object: f.object, kind: 'fuel' as const, id: f.place, reach: 2.6 }))]
+    if (door) list.push({ object: door, kind: 'door', id: 'door', reach: 3 })
+    return list
+  }
+  function look(world: WorldState) {
+    if (world.mode !== 'walk') return undefined
+    ray.setFromCamera(center, world.camera)
+    let best: Target | undefined,
+      near = Infinity
+    for (const t of targets()) {
+      const hit = ray.intersectObject(t.object, true)[0]
+      if (hit && hit.distance <= t.reach && hit.distance < near) [best, near] = [t, hit.distance]
+    }
+    return best
+  }
+
+  const nearPlane = (x: number, z: number, d: number) => !!plane && Math.hypot(plane.x - x, plane.z - z) < d
+  // The use key: take a slip, load or unload, call a passenger, fuel up, sign for work, turn in.
+  function interact(): string | null {
+    const t = hovered
+    if (!t) return null
+    let result: true | string = 'Nothing happens'
+    switch (t.kind) {
+      case 'slip':
+        result = model.accept(t.id)
+        break
+      case 'cargo': {
+        const c = model.state.cargo[t.id]
+        if (!c) break
+        if (c.spec.passenger && c.at !== 'following' && !nearPlane(c.x, c.z, 6)) result = model.follow(t.id) ? true : 'They stay put'
+        else if (nearPlane(c.x, c.z, 15)) result = model.load(t.id)
+        else result = 'Bring the airplane closer'
+        break
+      }
+      case 'door': {
+        if (!plane) break
+        const following = Object.values(model.state.cargo).find((c) => c.at === 'following' && nearPlane(c.x, c.z, 8))
+        if (following) {
+          result = model.load(following.spec.id)
+          break
+        }
+        const here = placeAt(places, plane.x, plane.z, 80)
+        const aboard = Object.values(model.state.cargo).filter((c) => c.at === 'aboard')
+        const next = aboard.find((c) => model.activeJob(c.spec.job)?.job.to === here?.id) ?? aboard[aboard.length - 1]
+        if (!next) {
+          result = 'The cabin is empty'
+          break
+        }
+        const n = aboard.length
+        const side = plane.heading + Math.PI / 2
+        const x = plane.x + Math.sin(side) * 2.4 + Math.cos(side) * (n % 3) * 0.7,
+          z = plane.z - Math.cos(side) * 2.4 + Math.sin(side) * (n % 3) * 0.7
+        result = model.unload(next.spec.id, x, z)
+        break
+      }
+      case 'fuel': {
+        const spot = fuelSpots.find((f) => f.place === t.id)!
+        if (!nearPlane(spot.spot.x, spot.spot.z, 16)) {
+          result = 'Taxi up to the drum first'
+          break
+        }
+        const want = (deps.fuel?.capacityL ?? model.fuelCapacity) - fuelL()
+        const got = deps.fuel ? deps.fuel.add(want) : want
+        result = model.refuel(got, t.id) > 0 ? true : 'Tanks are full'
+        dirty.pad = true
+        break
+      }
+      case 'squawk': {
+        const work: Work | undefined = squawks(model.state.plane)[0]
+        result = work && model.repair(work) ? true : 'Hank has nothing to do'
+        dirty.plane = dirty.calendar = true
+        break
+      }
+      case 'catalog': {
+        const next = (Object.keys(upgrades) as Upgrade[]).find((u) => !model.state.upgrades.includes(u))
+        result = next && model.money >= upgrades[next].price && model.buy(next) ? true : 'Not enough money'
+        dirty.pad = true
+        break
+      }
+      case 'tray': {
+        const a = [...model.state.active].reverse().find((x) => !x.job.optional && !model.cargoOf(x.job.id).some((c) => c.at === 'aboard' || c.at === 'delivered'))
+        if (a) {
+          model.abandon(a.job.id)
+          result = true
+        } else result = 'Nothing to hand back'
+        break
+      }
+      case 'rest':
+        model.rest()
+        dirty.calendar = true
+        result = true
+        break
+      case 'logbook':
+      case 'cash':
+        result = 'You read it'
+        break
+    }
+    drain()
+    return result === true ? null : result
+  }
+
+  function update(dt: number, world: WorldState) {
+    plane = world.plane
+    if (world.mode !== 'home') {
+      model.advance((dt * timeScale) / 60, weatherFactor())
+      const sample: Sample = { ...world.plane, mode: world.mode, eye: world.eye && { x: world.eye.x, z: world.eye.z } }
+      model.observe(sample, (dt * timeScale) / 60)
+    }
+    for (const m of port.update(dt, { eye: world.eye })) model.moved(m.id, m.x, m.z)
+    drain()
+    const next = look(world)
+    if (next !== hovered) {
+      hovered = next
+      shack.hover(next?.object)
+    }
+    for (const s of sites.values()) s.update(dt)
+    for (const e of effects.values()) e.update(dt)
+    // Radio: who can hear it, the ELT of an active search, and traffic between calls.
+    radio.ear = ear(world)
+    const elt = model.state.active.find((a) => a.job.search?.elt && !a.found)?.job.search
+    radio.beacon = elt ? { x: elt.x, z: elt.z, y: deps.altitude(elt.x, elt.z) + 1 } : null
+    radio.update()
+    if (radio.ear.kind === 'cockpit' && radio.idle) {
+      chatterIn -= dt
+      if (chatterIn < 0) {
+        const r = rng(mix(model.state.seed, 'chatter', Math.floor(model.state.minutes)))
+        chatterIn = 45 + r() * 70
+        const line = chatter(r, places, model.state.minutes, deps.weather?.() ?? {}, model.state.memory, squawks(model.state.plane).length > 0, heard)
+        if (line.once) heard.add(line.once)
+        const from = typeof line.from === 'object' ? line.from : line.from === 'base' ? { x: model.base.x, z: model.base.z } : 'sky'
+        radio.say({ speaker: line.speaker, text: line.text, from, urgent: false })
+      }
+    }
+    // Paper and props catch up with the state.
+    const today = day(model.state.minutes)
+    if (today !== lastDay) {
+      lastDay = today
+      dirty.calendar = true
+    }
+    if (dirty.board || dirty.money || dirty.log || dirty.plane || dirty.memory || dirty.calendar) {
+      shack.refresh(model, false, dirty)
+      if (dirty.board) shack.hover((hovered = undefined))
+    }
+    if (pad && (dirty.pad || dirty.money)) pad.refresh(model, fuelL())
+    dirty = { board: false, money: false, log: false, plane: false, memory: false, calendar: false, pad: false }
+    pad?.seated(world.mode === 'flight')
+    shack.update(model.state.minutes, dark(model.state.minutes))
+    saveIn -= dt
+    if (saveIn <= 0) {
+      saves.save(deps.storage ?? undefined, model.state)
+      saveIn = 30
+    }
+  }
+
+  model.advance(1 / 60, weatherFactor()) // posts the first board if it's past six
+  model.events = model.events.filter((e) => e.type !== 'say') // nothing replays on load
+  sync()
+  drain()
+
+  return {
+    model: () => model,
+    note: loaded.note,
+    obstacles: shack.obstacles,
+    // The kneeboard and the door the cargo goes through ride on the airplane.
+    attachCockpit(root: T.Object3D) {
+      pad?.dispose()
+      door?.removeFromParent()
+      pad = kneeboard(root, deps.legs ?? true)
+      pad.refresh(model, fuelL())
+      door = new T.Mesh(new T.BoxGeometry(0.4, 1.2, 1.4), new T.MeshBasicMaterial({ visible: false }))
+      door.position.set(0.55, 0.55, 0.15)
+      root.add(door)
+    },
+    update,
+    interact,
+    // What the player is looking at, for whoever wants to show it physically.
+    hovered: () => hovered && { kind: hovered.kind, id: hovered.id },
+    notify(n: Notice) {
+      if (n.type === 'cargo-loaded') model.load(n.id)
+      else if (n.type === 'cargo-unloaded') model.unload(n.id, n.x, n.z)
+      else if (n.type === 'cargo-moved') model.moved(n.id, n.x, n.z)
+      else if (n.type === 'refueled' && plane) {
+        const at = n.place ?? placeAt(places, plane.x, plane.z, 120)?.id
+        if (at) model.refuel(n.liters, at)
+      }
+      drain()
+    },
+    on(fn: (e: CareerEvent) => void) {
+      listeners.add(fn)
+      return () => listeners.delete(fn)
+    },
+    // For the flight model: what's aboard, total weight and balance.
+    payload(): Sheet & { totalKg: number } {
+      const s = model.sheet(fuelL())
+      return { ...s, totalKg: s.payloadKg }
+    },
+    condition: () => ({ ...model.state.plane }),
+    time() {
+      const m = model.state.minutes
+      return { minutes: m, day: day(m), hour: hour(m), clock: clockText(m), date: dateText(m), dark: dark(m), ...daylight(m) }
+    },
+    money: () => model.money,
+    snapshot(): Snapshot {
+      return { state: structuredClone(model.state), radio: radio.snapshot() }
+    },
+    restore(s: Snapshot) {
+      for (const c of Object.values(model.state.cargo)) port.remove(c.spec.id)
+      for (const id of [...sites.keys()]) clearJob(id)
+      for (const [k, e] of effects) (e.dispose(), effects.delete(k))
+      model = new Career(places, saves.migrate(structuredClone(s.state), seed), options)
+      radio.restore(s.radio)
+      sync()
+      dirty = { board: true, money: true, log: true, plane: true, memory: true, calendar: true, pad: true }
+    },
+    save: () => saves.save(deps.storage ?? undefined, model.state),
+    // Start over: a new career from a fresh seed.
+    reset(newSeed = Date.now() % 100000) {
+      deps.storage?.removeItem(saves.saveKey)
+      this.restore({ state: { ...saves.migrate({ version: 0, times: {} }, newSeed) }, radio: [] })
+    },
+    dispose() {
+      saves.save(deps.storage ?? undefined, model.state)
+      radio.dispose()
+      port.dispose()
+      shack.dispose()
+      release(stands)
+      for (const id of [...sites.keys()]) clearJob(id)
+      for (const e of effects.values()) e.dispose()
+      pad?.dispose()
+      door?.removeFromParent()
+      listeners.clear()
+    },
+    callsign,
+    fuelCapacity: () => deps.fuel?.capacityL ?? (model.kit.longRange ? cub.longRangeFuelL : cub.fuelL),
+  }
+}
+export type CareerApi = ReturnType<typeof createCareer>

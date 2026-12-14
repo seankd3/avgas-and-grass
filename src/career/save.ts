@@ -1,0 +1,91 @@
+// Versioned saves in localStorage. Each version bump adds a migration from the one before, so an
+// old save always loads. Anything unreadable is kept under a backup key rather than thrown away.
+import { freshState, type CareerState } from './model'
+import { startMinutes } from './clock'
+
+export const saveKey = 'gg-career'
+export const currentVersion = 1
+type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> & { key?(i: number): string | null; length?: number }
+
+// Version 0 is the game before the career: it kept only best times per route under gg-time-*.
+// Those carry into the new logbook as remarks so a returning player keeps their records.
+export interface Legacy {
+  version: 0
+  times: Record<string, number>
+}
+type AnySave = Legacy | CareerState
+
+const migrations: Record<number, (old: any, seed: number) => any> = {
+  0: (old: Legacy, seed: number): CareerState => {
+    const s = freshState(seed)
+    for (const [route, seconds] of Object.entries(old.times)) {
+      if (!Number.isFinite(seconds)) continue
+      const [from, practice] = route.split('-')
+      s.log.push({
+        out: startMinutes - 1440,
+        from: from === '0' ? 'Spruce Creek' : 'Otter Bar',
+        to: from === '0' ? 'Otter Bar' : 'Spruce Creek',
+        air: Math.round((seconds / 60) * 10) / 10,
+        landings: 1,
+        remarks: `Best time before the career${practice === 'true' ? ' (practice)' : ''}: ${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`,
+      })
+    }
+    return s
+  },
+}
+
+export function migrate(save: AnySave, seed: number): CareerState {
+  let s: any = save
+  if (typeof s.version !== 'number' || s.version > currentVersion) throw new Error('Unknown save version ' + s.version)
+  while (s.version < currentVersion) s = migrations[s.version](s, seed)
+  return validate(s)
+}
+
+function validate(s: CareerState): CareerState {
+  const fresh = freshState(s.seed ?? 1)
+  const ok =
+    Number.isFinite(s.minutes) && Array.isArray(s.ledger) && Array.isArray(s.active) && typeof s.cargo === 'object' && s.cargo
+  if (!ok) throw new Error('Save is missing required fields')
+  // Fields added within a version default from a fresh career.
+  return { ...fresh, ...s, plane: { ...fresh.plane, ...s.plane } }
+}
+
+function legacy(store: Store): Legacy | undefined {
+  if (!store.key || store.length === undefined) return
+  const times: Record<string, number> = {}
+  for (let i = 0; i < store.length; i++) {
+    const k = store.key(i)
+    if (!k?.startsWith('gg-time-')) continue
+    times[k.slice(8)] = Number(store.getItem(k))
+  }
+  return Object.keys(times).length ? { version: 0, times } : undefined
+}
+
+export function load(store: Store | undefined, seed: number): { state: CareerState; note: string } {
+  if (!store) return { state: freshState(seed), note: 'no storage' }
+  let raw: string | null = null
+  try {
+    raw = store.getItem(saveKey)
+    if (raw) return { state: migrate(JSON.parse(raw), seed), note: 'loaded' }
+    const old = legacy(store)
+    if (old) return { state: migrate(old, seed), note: 'imported best times' }
+  } catch (e) {
+    try {
+      if (raw) store.setItem(saveKey + '-unreadable-' + Date.now(), raw)
+    } catch {
+      /* storage full: nothing more to keep */
+    }
+    return { state: freshState(seed), note: 'unreadable save kept aside: ' + (e as Error).message }
+  }
+  return { state: freshState(seed), note: 'new career' }
+}
+
+export function save(store: Store | undefined, state: CareerState) {
+  if (!store) return false
+  try {
+    store.setItem(saveKey, JSON.stringify(state))
+    return true
+  } catch {
+    return false
+  }
+}

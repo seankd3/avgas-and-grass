@@ -1,169 +1,223 @@
 import * as T from 'three'
-import { box, mesh, rod } from './shapes'
-import { ft, kt, rad, type Plane } from './flight'
+import type { Plane } from './flight'
+import { ft, kt, rad } from './flight'
 import { clamp } from './land'
+import { box, mesh, rod } from './shapes'
 import { canvas, texture, type Finishes } from './cockpit/materials'
 
-const dials = [
-  { name: 'KNOTS', min: 0, max: 140, step: 20, value: (p: Plane) => p.speed * kt },
-  { name: 'ATTITUDE' },
-  { name: 'FT AGL', min: 0, max: 600, step: 100, value: (p: Plane) => p.agl * ft },
-  { name: 'HDG', min: 0, max: 360, step: 30, value: (p: Plane) => p.heading / rad },
-  { name: 'FT / SEC', min: -30, max: 30, step: 10, value: (p: Plane) => p.vy * ft },
-  { name: 'RPM ×100', min: 0, max: 30, step: 5, value: (p: Plane) => 7 + 22 * p.throttle },
-]
-export const centers = dials.map((_, i) => (i - 2.5) * 0.107)
-const sweep = 285 * rad
-const ivory = '#faf3db'
+const ivory = '#fff4d3',
+  green = '#54b684',
+  amber = '#eeb853',
+  red = '#ed4835'
+const turn = 2 * Math.PI
+const sweep = (f: number) => (f - 0.5) * 285 * rad
+const climb = (f: number) => -Math.PI / 2 + f * 160 * rad
+const oil = (f: number) => f * 126 * rad
+export const centers = [-0.236, -0.118, 0, 0.118, 0.236]
 
-function dialSheet() {
+// Each face occupies a 256 px tile. Scale marks and live hands share the same
+// angle functions, including zero at nine o'clock on the vertical speed dial.
+function faces() {
   const c = canvas(768, 512)
   c.textAlign = 'center'
   c.textBaseline = 'middle'
-  dials.forEach(({ name, min, max, step }, i) => {
-    if (min === undefined) return
-    c.save()
-    c.translate((i % 3) * 256 + 128, Math.floor(i / 3) * 256 + 128)
-    const face = c.createRadialGradient(0, 20, 45, 0, 5, 131)
-    face.addColorStop(0, '#202528')
-    face.addColorStop(0.85, '#111519')
-    face.addColorStop(1, '#020407')
-    c.fillStyle = face
-    c.fillRect(-128, -128, 256, 256)
-    const compass = name === 'HDG'
-    const angle = (f: number) => (compass ? f * Math.PI * 2 : (f - 0.5) * sweep)
-    const band = (lo: number, hi: number, color: string, r = 117) => {
-      c.beginPath()
-      c.arc(0, 0, r, angle(lo / max) - Math.PI / 2, angle(hi / max) - Math.PI / 2)
-      c.strokeStyle = color
-      c.lineWidth = 8
-      c.stroke()
-    }
-    if (name === 'KNOTS') {
-      band(42, 105, '#61b895')
-      band(105, 132, '#f9c354')
-      band(132, 140, '#ff4832')
-      band(36, 80, ivory, 107)
-    }
-    if (name === 'RPM ×100') {
-      band(21, 27, '#65b88c')
-      band(27, 30, '#f15b3b')
-    }
-    const divisions = ((max - min) / step) * 5
-    for (let j = 0; j <= divisions; j++) {
-      const a = angle(j / divisions)
+  function print(text: string, x: number, y: number, size: number, width = 110, color = ivory) {
+    c.fillStyle = color
+    c.font = 'bold ' + size + 'px sans-serif'
+    c.fillText(text, x, y, width)
+  }
+  function band(a: number, b: number, color: string, r = 114) {
+    c.beginPath()
+    c.arc(0, 0, r, a - Math.PI / 2, b - Math.PI / 2)
+    c.strokeStyle = color
+    c.lineWidth = 7
+    c.stroke()
+  }
+  function ticks(count: number, angle: (i: number) => number, label: (i: number) => string, major = 5) {
+    for (let i = 0; i <= count; i++) {
+      const a = angle(i)
       c.save()
       c.rotate(a)
       c.fillStyle = ivory
-      c.fillRect(-1.8, -116, 3.6, j % 5 === 0 ? 20 : 10)
-      if (j % 5 === 0) {
-        c.translate(0, -78)
+      c.fillRect(-1.55, -111, 3.1, i % major ? 9 : 20)
+      if (i % major === 0) {
+        c.translate(0, -74)
         c.rotate(-a)
-        c.font = 'bold 26px sans-serif'
-        const n = min + (j / 5) * step
-        const label = compass ? ('NESW'[(n % 360) / 90] ?? n / 10) : n
-        c.fillText(String(label), 0, 1, 49)
+        print(label(i), 0, 0, 24, 46)
       }
       c.restore()
     }
-    c.fillStyle = '#e2dfce'
-    c.font = 'bold 16px sans-serif'
-    c.fillText(name, 0, compass ? 36 : 44, compass ? 50 : 80)
-    if (name === 'FT / SEC') {
-      c.fillText('UP', 48, -8)
-      c.fillText('DN', -48, -8)
+  }
+  for (let i = 0; i < 5; i++) {
+    c.save()
+    c.translate((i % 3) * 256 + 128, Math.floor(i / 3) * 256 + 128)
+    const shade = c.createRadialGradient(0, 27, 42, 0, 8, 121)
+    shade.addColorStop(0, '#1d2021')
+    shade.addColorStop(0.82, '#131516')
+    shade.addColorStop(1, '#030506')
+    c.fillStyle = shade
+    c.fillRect(-128, -128, 256, 256)
+    if (i === 0) {
+      band(sweep(42 / 140), sweep(0.75), green)
+      band(sweep(0.75), sweep(132 / 140), amber)
+      band(sweep(132 / 140), sweep(0.96), red)
+      band(sweep(36 / 140), sweep(80 / 140), ivory, 96)
+      ticks(
+        70,
+        (j) => sweep(j / 70),
+        (j) => String(j * 2),
+        10,
+      )
+      print('AIRSPEED', 0, -32, 14)
+      print('KNOTS', 0, 35, 17)
+    } else if (i === 1) {
+      ticks(
+        49,
+        (j) => (turn * j) / 50,
+        (j) => String(j / 5),
+      )
+      print('ALT', 0, -34, 17)
+      print('FT AGL', 0, 33, 16)
+    } else if (i === 2) {
+      ticks(
+        40,
+        (j) => climb(j / 20 - 1),
+        (j) => String(Math.abs(j - 20)),
+      )
+      print('UP', -31, -21, 14)
+      print('DN', -31, 23, 14)
+      print('VERTICAL', 19, -27, 14, 82)
+      print('SPEED', 20, -12, 13, 54)
+      print('100 FT/MIN', 13, 32, 14, 79)
+    } else if (i === 3) {
+      band(sweep(0.7), sweep(0.9), green)
+      band(sweep(0.9), sweep(0.92), red)
+      ticks(
+        60,
+        (j) => sweep(j / 60),
+        (j) => String(j / 2),
+        10,
+      )
+      print('RPM', 0, -37, 19)
+      print('× 100', 0, -19, 14)
+      c.fillStyle = '#080a0b'
+      c.fillRect(-45, 24, 90, 23)
+      print('0 8 6 4 2', 0, 36, 17, 82)
+      print('HOURS', 0, 58, 11)
+    } else {
+      band(oil(-0.3), oil(0.27), green)
+      band(oil(0.32), oil(0.42), red)
+      band(Math.PI + oil(-0.34), Math.PI + oil(0.24), green)
+      band(Math.PI + oil(0.38), Math.PI + oil(0.46), red)
+      ticks(
+        20,
+        (j) => oil(j / 20 - 0.5),
+        (j) => String(50 + 10 * j),
+        10,
+      )
+      ticks(
+        20,
+        (j) => Math.PI + oil(j / 20 - 0.5),
+        (j) => String(j * 5),
+        10,
+      )
+      print('OIL TEMP °F', 0, -34, 14)
+      print('PRESS PSI', 0, 33, 14)
     }
     c.restore()
-  })
+  }
   return texture(c)
 }
-
-function attitude(parent: T.Group, x: number) {
-  const c = canvas(256, 512)
-  c.fillStyle = '#498ab5'
-  c.fillRect(0, 0, 256, 256)
-  c.fillStyle = '#945437'
-  c.fillRect(0, 256, 256, 256)
-  c.fillStyle = ivory
-  c.fillRect(0, 254, 256, 4)
-  for (let i = -6; i <= 6; i++) {
-    const w = i % 2 ? 29 : 64
-    c.fillRect(128 - w / 2, 255 + i * 21, w, 3)
-  }
-  const map = texture(c)
-  map.repeat.y = 0.5
-  const horizon = mesh(
-    parent,
-    new T.CircleGeometry(0.041, 48),
-    new T.MeshBasicMaterial({ map }),
-    x,
-    0,
-    0.004,
-  )
-  return (p: Plane) => {
-    horizon.rotation.z = p.bank
-    map.offset.y = 0.25 + clamp(p.pitch, -0.51, 0.51) * 0.47
-  }
-}
-
 export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
-  const sheet = new T.MeshBasicMaterial({ map: dialSheet() })
-  const enamel = new T.MeshBasicMaterial({ color: 0xfff4d7 })
-  const orange = new T.MeshBasicMaterial({ color: 0xffad35 })
-  const updateAttitude = attitude(panel, centers[1])
-  const lens = canvas(128)
-  const light = lens.createLinearGradient(40, 0, 85, 128)
-  light.addColorStop(0, '#aedbff5c')
-  light.addColorStop(0.42, '#c2dcf615')
-  light.addColorStop(0.43, '#dfffff00')
-  light.addColorStop(1, '#ffda930d')
-  lens.fillStyle = light
-  lens.fillRect(0, 0, 128, 128)
-  const glass = new T.MeshBasicMaterial({ map: texture(lens), transparent: true, depthWrite: false })
-  const pointer = new T.CylinderGeometry(0.00065, 0.0022, 0.047, 6)
-  pointer.translate(0, 0.0125, 0)
-  const indicators = dials.map(({ name, min, max, value }, i) => {
-    const x = centers[i]
-    rod(fixed, m.seal, [x, 0, 0], [x, 0, 0.003], 0.049, 0.048, 48)
-    mesh(fixed, new T.TorusGeometry(0.044, 0.004, 8, 48), m.rim, x, 0, 0.006)
-    mesh(fixed, new T.TorusGeometry(0.041, 0.00075, 6, 48), m.metal, x, 0, 0.008)
-    mesh(fixed, new T.CircleGeometry(0.041, 48), glass, x, 0, 0.009)
-    if (!value) {
-      for (const s of [-1, 1]) {
-        box(fixed, orange, x + s * 0.022, 0, 0.007, 0.024, 0.0025, 0.001)
-        box(fixed, orange, x + s * 0.01, -0.002, 0.007, 0.002, 0.006, 0.001)
-      }
-      for (let j = -3; j <= 3; j++) {
-        const a = j * 15 * rad
-        box(
-          fixed,
-          enamel,
-          x + 0.036 * Math.sin(a),
-          0.036 * Math.cos(a),
-          0.007,
-          0.0015,
-          j % 2 ? 0.003 : 0.006,
-          0.001,
-        ).rotation.z = -a
-      }
-      return updateAttitude
-    }
-    const face = new T.CircleGeometry(0.041, 48)
+  const map = faces()
+  const sheet = new T.MeshStandardMaterial({
+    map,
+    emissiveMap: map,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.48,
+    roughness: 0.83,
+  })
+  const enamel = new T.MeshStandardMaterial({ color: 0xfff5d9, emissive: 0xaba58f })
+  const orange = new T.MeshStandardMaterial({ color: 0xffa337, emissive: 0xf77a19 })
+  const glass = new T.MeshStandardMaterial({
+    envMap: m.metal.envMap,
+    envMapIntensity: 0.65,
+    roughness: 0.14,
+    transparent: true,
+    opacity: 0.096,
+    depthWrite: false,
+  })
+  for (const [i, x] of centers.entries()) {
+    rod(fixed, m.seal, [x, 0, 0], [x, 0, 0.006], 0.055, 0.054, 48)
+    mesh(fixed, new T.TorusGeometry(0.0495, 0.0046, 8, 48), m.rim, x, 0, 0.008)
+    mesh(fixed, new T.TorusGeometry(0.046, 0.0009, 6, 48), m.metal, x, 0, 0.011)
+    const face = new T.CircleGeometry(0.046, 48)
     const uv = face.getAttribute('uv')
     for (let k = 0; k < uv.count; k++)
       uv.setXY(k, (uv.getX(k) + (i % 3)) / 3, (uv.getY(k) + 1 - Math.floor(i / 3)) / 2)
-    mesh(fixed, face, sheet, x, 0, 0.004)
-    const needle = mesh(panel, pointer, enamel, x, 0, 0.006)
-    rod(fixed, m.rim, [x, 0, 0.005], [x, 0, 0.008], 0.005, 0.0045, 16)
-    rod(fixed, m.metal, [x, 0, 0.008], [x, 0, 0.0085], 0.002)
-    return (p: Plane) => {
-      needle.rotation.z =
-        name === 'HDG' ? -p.heading : (0.5 - clamp((value(p) - min) / (max - min))) * sweep
+    mesh(fixed, face, sheet, x, 0, 0.0065)
+    mesh(fixed, new T.CircleGeometry(0.046, 48), glass, x, 0, 0.013)
+    rod(fixed, m.rim, [x, 0, 0.007], [x, 0, 0.013], 0.0055, 0.005, 16)
+    rod(fixed, m.metal, [x, 0, 0.013], [x, 0, 0.014], 0.002)
+    if (i === 1 || i === 3) {
+      rod(fixed, m.rim, [x - 0.039, -0.036, 0.008], [x - 0.039, -0.036, 0.026], 0.006, 0.007)
+      rod(fixed, m.metal, [x - 0.039, -0.036, 0.026], [x - 0.039, -0.036, 0.027], 0.004)
     }
-  })
-  const trim = box(panel, orange, 0.343, 0, 0.006, 0.018, 0.004, 0.004)
-  return (p: Plane & { trim?: number }) => {
-    for (const update of indicators) update(p)
-    trim.position.y = 0.035 * clamp(p.trim ?? 0, -1, 1)
+  }
+  function hand(index: number, short = false) {
+    const g = new T.CylinderGeometry(0.00068, short ? 0.004 : 0.0025, short ? 0.034 : 0.048, 6)
+    g.translate(0, short ? 0.008 : 0.014, 0)
+    return mesh(panel, g, enamel, centers[index], 0, short ? 0.008 : 0.01)
+  }
+  const airspeed = hand(0),
+    altitude = hand(1),
+    thousands = hand(1, true),
+    vsi = hand(2),
+    tach = hand(3),
+    temp = hand(4),
+    pressure = hand(4)
+  // Retain the auxiliary gyro low on the panel. Its card turns inside the fixed index.
+  const c = canvas(256, 512)
+  c.fillStyle = '#346687'
+  c.fillRect(0, 0, 256, 256)
+  c.fillStyle = '#804730'
+  c.fillRect(0, 256, 256, 256)
+  c.fillStyle = ivory
+  c.fillRect(0, 254, 256, 4)
+  for (let i = -5; i <= 5; i++) {
+    const w = i % 2 ? 30 : 65
+    c.fillRect(128 - w / 2, 255 + i * 21, w, 3)
+  }
+  const horizonMap = texture(c)
+  horizonMap.repeat.y = 0.5
+  const y = -0.106
+  rod(fixed, m.seal, [0, y, 0], [0, y, 0.006], 0.044, 0.043, 36)
+  mesh(fixed, new T.TorusGeometry(0.039, 0.004, 8, 36), m.rim, 0, y, 0.009)
+  const gyro = mesh(
+    panel,
+    new T.CircleGeometry(0.035, 36),
+    new T.MeshStandardMaterial({ map: horizonMap, emissiveMap: horizonMap, emissive: 0xaaaaaa }),
+    0,
+    y,
+    0.008,
+  )
+  mesh(fixed, new T.CircleGeometry(0.036, 36), glass, 0, y, 0.013)
+  for (const s of [-1, 1]) {
+    box(fixed, orange, s * 0.018, y, 0.011, 0.02, 0.0025, 0.001)
+    box(fixed, orange, s * 0.009, y - 0.002, 0.011, 0.002, 0.006, 0.001)
+  }
+  const trim = box(panel, orange, 0.314, 0, 0.007, 0.017, 0.004, 0.004)
+  return (p: Plane, running: boolean) => {
+    gyro.rotation.z = p.bank
+    horizonMap.offset.y = 0.25 + clamp(p.pitch, -0.51, 0.51) * 0.47
+    airspeed.rotation.z = -sweep(clamp((p.speed * kt) / 140))
+    altitude.rotation.z = (-turn * Math.max(0, p.agl * ft)) / 1000
+    thousands.rotation.z = altitude.rotation.z / 10
+    vsi.rotation.z = -climb(clamp((p.vy * ft * 60) / 2000, -1, 1))
+    tach.rotation.z = -sweep(running ? (7 + 22 * p.throttle) / 30 : 0)
+    // Plane has no oil model. These approximate the two engine indications.
+    temp.rotation.z = -oil(running ? 0.09 + 0.18 * p.throttle : -0.5)
+    pressure.rotation.z = -Math.PI - oil(running ? 0.03 + 0.24 * p.throttle : -0.5)
+    trim.position.y = -0.008 + 0.028 * clamp(p.trim ?? 0, -1, 1)
   }
 }

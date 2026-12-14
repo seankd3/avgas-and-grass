@@ -1,41 +1,41 @@
 import * as T from 'three'
-import { bake, box, group, mesh, rod, sphere } from '../shapes'
+import { box, group, mesh, rod, sphere } from '../shapes'
 import { centers, gauges } from '../gauges'
 import { random } from '../land'
 import type { Plane } from '../flight'
 import { canvas, texture, type Finishes } from './materials'
 
-const width = 0.96
+const width = 0.78
 const top = 0.066
-const height = 0.324
+const height = 0.28
 const edge = [
-  [-0.48, -0.048],
-  [-0.465, -0.016],
-  [-0.398, 0.041],
-  [-0.36, 0.058],
-  [-0.31, top],
-  [0.31, top],
-  [0.36, 0.058],
-  [0.398, 0.041],
-  [0.465, -0.016],
-  [0.48, -0.048],
+  [-0.39, -0.058],
+  [-0.367, -0.005],
+  [-0.332, 0.039],
+  [-0.29, 0.058],
+  [-0.2, top],
+  [0.2, top],
+  [0.29, 0.058],
+  [0.332, 0.039],
+  [0.367, -0.005],
+  [0.39, -0.058],
 ]
 
 function fascia() {
-  const c = canvas(1024, 352)
+  const c = canvas(1024, 368)
   const rng = random(525)
   const scale = 1024 / width
   c.translate(512, top * scale)
   const shade = c.createLinearGradient(0, -70, 0, 270)
   shade.addColorStop(0, '#191d1e')
-  shade.addColorStop(0.12, '#6e706c')
-  shade.addColorStop(0.57, '#585954')
+  shade.addColorStop(0.12, '#454847')
+  shade.addColorStop(0.57, '#373a38')
   shade.addColorStop(1, '#292927')
   c.fillStyle = shade
-  c.fillRect(-512, -72, 1024, 352)
+  c.fillRect(-512, -88, 1024, 368)
   for (let i = 0; i < 47000; i++) {
     c.fillStyle = i % 2 ? '#ffffff19' : '#19100a39'
-    c.fillRect(rng() * 1024 - 512, rng() * 352 - 72, rng() * 2, 1)
+    c.fillRect(rng() * 1024 - 512, rng() * 368 - 72, rng() * 2, 1)
   }
   // Rubbed-through enamel and exposed aluminium around the folded edges.
   for (let i = 0; i < 720; i++) {
@@ -62,48 +62,43 @@ function fascia() {
   }
   for (const center of centers) {
     const x = center * scale
-    const ao = c.createRadialGradient(x, 4, 47, x, 4, 66)
+    const ao = c.createRadialGradient(x, 4, 58, x, 4, 86)
     ao.addColorStop(0, '#040606ef')
     ao.addColorStop(1, '#08070800')
     c.fillStyle = ao
-    c.fillRect(x - 66, -62, 132, 132)
+    c.fillRect(x - 86, -82, 172, 172)
   }
-  plate(-366, 0, 72, 'N72AK')
-  plate(-380, 32, 92, 'NO SMOKING', '#ff9c63')
-  plate(-389, 69, 85, 'THROTTLE')
-  plate(0, 90, 203, 'VFR ONLY   •   DAY / NIGHT')
-  plate(0, 115, 203, 'NO INTENTIONAL SPINS', '#ffc580')
-  plate(380, 64, 80, 'FUEL')
-  plate(364, -46, 46, 'TRIM')
-  c.fillStyle = '#141715'
-  c.fillRect(359, -37, 12, 77)
+  plate(-416, 10, 74, 'N72AK')
+  plate(-429, 41, 96, 'NO SMOKING', '#ffb675')
+  plate(-429, 93, 89, 'CARB HEAT')
+  plate(-97, 126, 70, 'VFR ONLY')
+  plate(97, 126, 70, 'NO SPINS', '#ffc580')
+  plate(428, 93, 88, 'MIXTURE')
+  plate(410, -35, 51, 'TRIM')
+  c.fillStyle = '#101412'
+  c.fillRect(405, -25, 15, 82)
   for (let j = -4; j <= 4; j++) {
     c.fillStyle = j ? '#f4eeda' : '#83ce87'
-    c.fillRect(373, j * 9, j % 2 ? 6 : 11, 2)
+    c.fillRect(425, j * 10 + 10, j % 2 ? 7 : 12, 2)
   }
-  c.font = 'bold 11px sans-serif'
-  c.fillText('UP', 395, -34)
-  c.fillText('DN', 395, 36)
-  c.fillText('L', 326, 117)
-  c.fillText('R', 432, 117)
-  c.fillText('BOTH', 380, 83)
-  c.fillStyle = '#ff724f'
-  c.fillText('OFF', 380, 169)
+  c.font = 'bold 12px sans-serif'
+  c.fillText('UP', 445, -12)
+  c.fillText('DN', 450, 46)
   for (const [i, label] of ['BATT', 'ALT', 'NAV', 'LAND', 'STROBE', 'PITOT'].entries())
-    plate((i < 3 ? i - 5 : i) * 55, 86, 53, label)
+    plate((i < 3 ? i - 5 : i) * 65, 103, 61, label)
   const geometry = new T.ShapeGeometry(
     new T.Shape(
-      [...edge, [0.48, top - height], [-0.48, top - height]].map(([x, y]) => new T.Vector2(x, y)),
+      [...edge, [0.39, top - height], [-0.39, top - height]].map(([x, y]) => new T.Vector2(x, y)),
     ),
   )
   const uv = geometry.getAttribute('uv')
   for (let i = 0; i < uv.count; i++)
-    uv.setXY(i, uv.getX(i) / width + 0.5, 1 - ((top - uv.getY(i)) * scale) / 352)
+    uv.setXY(i, uv.getX(i) / width + 0.5, 1 - ((top - uv.getY(i)) * scale) / 368)
   return { geometry, map: texture(c) }
 }
 
 function compass(parent: T.Group, fixed: T.Group, m: Finishes) {
-  const housing = group(fixed, 0.222, 0.553, -0.644)
+  const housing = group(fixed, 0.165, 0.557, -0.666)
   box(housing, m.seal, 0, -0.052, 0, 0.1, 0.02, 0.06)
   box(housing, m.rim, 0, -0.043, 0, 0.121, 0.01, 0.073)
   for (const x of [-0.052, 0.052]) rod(housing, m.metal, [x, -0.04, 0], [x, -0.036, 0], 0.004, 0.004, 6)
@@ -125,7 +120,11 @@ function compass(parent: T.Group, fixed: T.Group, m: Finishes) {
   const map = texture(c)
   map.wrapS = T.RepeatWrapping
   map.repeat.x = 0.12
-  const card = mesh(parent, new T.PlaneGeometry(0.069, 0.029), new T.MeshBasicMaterial({ map }))
+  const card = mesh(
+    parent,
+    new T.PlaneGeometry(0.069, 0.029),
+    new T.MeshStandardMaterial({ map, emissiveMap: map, emissive: 0xaaaaaa }),
+  )
   card.position.copy(housing.position)
   card.position.z += 0.044
   box(housing, m.red, 0, 0.013, 0.045, 0.002, 0.013, 0.002)
@@ -135,7 +134,7 @@ function compass(parent: T.Group, fixed: T.Group, m: Finishes) {
 }
 
 export function instrumentPanel(parent: T.Group, fixed: T.Group, m: Finishes) {
-  const panel = group(parent, 0, 0.456, -0.555)
+  const panel = group(parent, 0, 0.449, -0.565)
   panel.rotation.x = -0.39
   const front = group(fixed)
   front.position.copy(panel.position)
@@ -159,7 +158,7 @@ export function instrumentPanel(parent: T.Group, fixed: T.Group, m: Finishes) {
     box(front, m.seal, x, y, 0.0026, 0.006, 0.0013, 0.0006).rotation.z = x * 150 + y * 17
   }
   for (const x of centers)
-    for (const s of [-1, 1]) for (const t of [-1, 1]) screw(x + s * 0.041, t * 0.041)
+    for (const s of [-1, 1]) for (const t of [-1, 1]) screw(x + s * 0.046, t * 0.046)
   // Rolled coaming and a thin stitched welt follow the curved panel edge.
   const lip = new T.CatmullRomCurve3(edge.map(([x, y]) => new T.Vector3(x, y, 0.003)))
   mesh(front, new T.TubeGeometry(lip, 70, 0.009, 10), m.pad)
@@ -176,7 +175,7 @@ export function instrumentPanel(parent: T.Group, fixed: T.Group, m: Finishes) {
     indices: number[] = []
   for (let i = 0; i <= 70; i++) {
     const { x, y } = lip.getPoint(i / 70)
-    points.push(x, y, 0, x, 0.1 - x * x * 0.41, -0.323)
+    points.push(x, y, 0, x, 0.079 - x * x * 0.6, -0.332)
     uv.push(i / 70, 0, i / 70, 1)
     const a = 2 * i
     if (i) indices.push(a - 2, a, a + 1, a - 2, a + 1, a - 1)
@@ -187,39 +186,47 @@ export function instrumentPanel(parent: T.Group, fixed: T.Group, m: Finishes) {
   deck.computeVertexNormals()
   mesh(front, deck, m.pad)
   // A folded lower edge, circuit breaker bank and small friction collars.
-  box(front, m.rim, 0, -0.25, 0.004, 0.939, 0.012, 0.015)
-  box(front, m.seal, 0, -0.189, 0.003, 0.55, 0.05, 0.006)
+  box(front, m.rim, 0, -0.21, 0.004, 0.768, 0.012, 0.015)
+  box(front, m.seal, 0, -0.177, 0.003, 0.55, 0.05, 0.006)
   for (let i = -6; i <= 6; i++) {
     const x = i * 0.041
-    rod(front, m.metal, [x, -0.188, 0.006], [x, -0.188, 0.012], 0.011, 0.01, 6)
-    rod(front, m.rim, [x, -0.188, 0.012], [x, -0.188, 0.024], 0.007)
-    rod(front, m.stitch, [x, -0.188, 0.024], [x, -0.188, 0.025], 0.004)
+    rod(front, m.metal, [x, -0.176, 0.006], [x, -0.176, 0.012], 0.011, 0.01, 6)
+    rod(front, m.rim, [x, -0.176, 0.012], [x, -0.176, 0.024], 0.007)
+    rod(front, m.stitch, [x, -0.176, 0.024], [x, -0.176, 0.025], 0.004)
   }
   for (const i of [-5, -4, -3, 3, 4, 5]) {
-    const x = i * 0.0515
+    const x = i * 0.0495
     rod(front, m.rim, [x, -0.113, 0], [x, -0.113, 0.005], 0.013)
     rod(front, m.metal, [x, -0.113, 0.005], [x, -0.113, 0.011], 0.01, 0.009, 6)
     const y = i < -3 || i === 3 ? -0.096 : -0.13
     rod(front, m.metal, [x, -0.113, 0.01], [x, y, 0.033], 0.003, 0.004)
     sphere(front, i < -3 ? m.red : m.metal, x, y, 0.033, 0.005, 0.005, 0.006)
   }
-  rod(front, m.seal, [0.356, -0.111, 0], [0.356, -0.111, 0.009], 0.039, 0.038, 32)
-  rod(front, m.metal, [0.356, -0.111, 0.009], [0.356, -0.111, 0.023], 0.017)
-  box(front, m.red, 0.356, -0.102, 0.026, 0.014, 0.063, 0.013)
-  rod(front, m.metal, [-0.364, -0.112, 0], [-0.364, -0.112, 0.018], 0.026, 0.021, 16)
-  const grip = group(panel, -0.364, -0.112, 0)
-  rod(grip, m.metal, [0, 0, -0.056], [0, 0, 0], 0.008)
-  rod(grip, m.seal, [0, 0, 0], [0, 0, 0.036], 0.023, 0.029, 24)
-  rod(grip, m.stitch, [0, 0, 0.036], [0, 0, 0.037], 0.018)
-  for (let i = 0; i < 20; i++) {
-    const x = 0.028 * Math.cos((Math.PI * i) / 10),
-      y = 0.028 * Math.sin((Math.PI * i) / 10)
-    rod(grip, m.rim, [x * 0.8, y * 0.8, 0.003], [x, y, 0.035], 0.002, 0.002, 6)
+  for (const side of [-1, 1]) {
+    const x = side * 0.326,
+      y = -0.116
+    rod(front, m.metal, [x, y, 0], [x, y, 0.014], 0.022, 0.018, 16)
+    rod(front, m.metal, [x, y, 0.014], [x, y, 0.044], 0.007)
+    rod(front, side < 0 ? m.seal : m.red, [x, y, 0.04], [x, y, 0.069], 0.018, 0.023, 24)
+    for (let i = 0; i < 16; i++) {
+      const a = (i * Math.PI) / 8
+      const dx = Math.cos(a) * 0.021,
+        dy = Math.sin(a) * 0.021
+      rod(
+        front,
+        side < 0 ? m.rim : m.red,
+        [x + 0.8 * dx, y + 0.8 * dy, 0.045],
+        [x + dx, y + dy, 0.068],
+        0.0025,
+        0.003,
+        6,
+      )
+    }
+    rod(front, m.stitch, [x, y, 0.069], [x, y, 0.07], 0.012)
+    rod(front, side < 0 ? m.seal : m.red, [x, y, 0.07], [x, y, 0.071], 0.009)
   }
-  bake(grip)
-  return (p: Plane) => {
-    update(p)
+  return (p: Plane, running: boolean) => {
+    update(p, running)
     direction(p.heading)
-    grip.position.z = 0.063 - p.throttle * 0.042
   }
 }

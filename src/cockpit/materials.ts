@@ -80,14 +80,14 @@ function plexiglass(envMap: T.Texture) {
     c.fillStyle = rng() > 0.5 ? '#48332129' : '#fff9db44'
     c.fillRect(rng() * 1024, rng() * 512, 1.4 * rng(), rng() * 1.4)
   }
-  return new T.MeshBasicMaterial({
+  return new T.MeshStandardMaterial({
     map: texture(c),
     transparent: true,
     depthWrite: false,
     side: T.DoubleSide,
     envMap,
-    combine: T.MixOperation,
-    reflectivity: 0.48,
+    roughness: 0.13,
+    envMapIntensity: 0.48,
     forceSinglePass: true,
   })
 }
@@ -119,7 +119,14 @@ export function materials() {
   const noise = grain(false)
   const cloth = grain(true)
   const finish = (color: number, roughness: number, metalness = 0) =>
-    new T.MeshStandardMaterial({ color, roughness, metalness, envMap, envMapIntensity: 0.65 })
+    new T.MeshStandardMaterial({
+      color,
+      roughness,
+      roughnessMap: noise,
+      metalness,
+      envMap,
+      envMapIntensity: 0.65,
+    })
   const paint = (color: number) =>
     new T.MeshPhysicalMaterial({
       color,
@@ -141,15 +148,30 @@ export function materials() {
       envMap,
       envMapIntensity: 0.45,
     })
+  const aluminum = finish(0xb6b2a8, 0.59, 0.78)
+  aluminum.bumpMap = noise
+  aluminum.bumpScale = 0.000045
+  const rubber = vinyl(0x252425)
+  rubber.roughnessMap = cloth
+  const yellow = paint(0xffb218)
+  yellow.side = T.DoubleSide
+  yellow.bumpMap = noise
+  yellow.bumpScale = 0.00012
+  const linen = finish(0xffb818, 0.98)
+  linen.side = T.DoubleSide
+  linen.bumpMap = linen.roughnessMap = cloth
+  linen.bumpScale = 0.00034
   const tube = paint(0xffffff)
   tube.map = wornSteel()
   return {
     tube,
-    yellow: paint(0xf4a128),
+    yellow,
+    linen,
+    rubber,
     red: paint(0xaa2817),
-    metal: finish(0xb6b2a8, 0.32, 0.83),
+    metal: aluminum,
     rim: finish(0x393b3b, 0.38, 0.6),
-    seal: finish(0x191b1d, 0.88),
+    seal: vinyl(0x191b1d),
     stitch: finish(0xb1a180, 0.89),
     pad: vinyl(0x323434),
     seat: vinyl(0x72432c),

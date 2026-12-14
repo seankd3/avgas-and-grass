@@ -58,7 +58,17 @@ let mode: Mode = 'home',
   from = 0,
   drag = false
 let lens = 84 // cockpit field of view in degrees; the mouse wheel changes it
-let spot = 1 // eased 2x zoom while the right stick (or Z) is held, for spotting distant things
+let spot = 1 // eased magnification, 1 to 6 while the binoculars are up
+let binoculars = false // right stick click or Z raises and lowers them
+// The view through the binoculars: two overlapping round eyepieces over black.
+const glasses =
+  document.getElementById('binoculars') ??
+  Object.assign(document.body.appendChild(document.createElement('div')), { id: 'binoculars' })
+glasses.style.cssText =
+  'position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;background:#030405;' +
+  'mask-image:radial-gradient(circle at calc(50% - 21vh) 50%, transparent 30vh, #000 calc(30vh + 3px)),' +
+  'radial-gradient(circle at calc(50% + 21vh) 50%, transparent 30vh, #000 calc(30vh + 3px));' +
+  'mask-composite:intersect;'
 let yaw = 0,
   tilt = 0,
   orbit = 0,
@@ -398,6 +408,7 @@ on('keydown', (e) => {
   if (k === 'Escape') return pause()
   if (k === 'KeyR') return launch(from, practice)
   if (k === 'KeyC' && mode === 'flight') changeView()
+  if (k === 'KeyZ' && mode === 'flight') binoculars = !binoculars
   if (k === 'KeyF') boardOrExit()
   if (k === 'KeyT' && mode === 'walk' && byWheel()) p.swap()
   keys.add(k)
@@ -472,8 +483,10 @@ function tick() {
 }
 // The right stick turns the view at a rate and leaves it where it was looking. D-pad → recenters.
 function lookAround(dt: number) {
-  const target = cockpit && (pad.down(button.rightStick) || keys.has('KeyZ')) ? 2 : 1
-  spot += (target - spot) * Math.min(1, dt * 12)
+  if (pad.pressed(button.rightStick)) binoculars = !binoculars
+  if (!cockpit) binoculars = false
+  spot += ((binoculars ? 6 : 1) - spot) * Math.min(1, dt * 7)
+  glasses.style.opacity = String(clamp((spot - 1) / 2.5))
   // A steep response curve, like a shooter's look sensitivity: small pushes aim slowly, full push turns fast.
   const curve = (v: number) => Math.sign(v) * Math.abs(v) ** 2.4
   orbit += curve(pad.lookX) * 3.2 * dt
@@ -658,6 +671,7 @@ function snapshot() {
     orbit,
     zoom,
     lens,
+    binoculars,
     usingPad,
     keys: [...keys],
   }
@@ -674,6 +688,7 @@ function restore(s: Snapshot | null | undefined) {
   orbit = s.orbit
   zoom = s.zoom
   lens = s.lens ?? lens
+  binoculars = s.binoculars ?? false
   tilt = s.tilt
   if (s.mode === 'walk') {
     eye.fromArray(s.eye)

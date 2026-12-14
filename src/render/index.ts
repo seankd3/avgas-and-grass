@@ -34,8 +34,24 @@ export function createPipeline(
   sun.shadow.camera.layers.enable(casterLayer)
   nearSun.shadow.camera.layers.enable(cabin)
   nearSun.layers.set(cabin)
-  const ambient = scene.children.filter((o) => o instanceof T.HemisphereLight)
-  for (const light of ambient) light.layers.enable(cabin)
+  // Keep non-directional scene lights visible on the cabin layer as well so
+  // world and cockpit passes share one light count and never thrash lights.state.version.
+  const sharedLights = new Set<T.Light>()
+  function shareLight(o: T.Object3D) {
+    if (
+      o === sun ||
+      o === nearSun ||
+      !(o instanceof T.HemisphereLight || o instanceof T.PointLight || o instanceof T.SpotLight)
+    )
+      return
+    if (!o.layers.isEnabled(cabin)) {
+      o.layers.enable(cabin)
+      sharedLights.add(o)
+    }
+  }
+  scene.traverse(shareLight)
+  const onSceneAdd = ({ child }: { child: T.Object3D }) => child?.traverse(shareLight)
+  scene.addEventListener('childadded', onSceneAdd)
   scene.add(nearSun, nearSun.target)
   const direction = new T.Vector3()
   const viewport = new T.Vector4()
@@ -224,7 +240,9 @@ export function createPipeline(
     }
   }
   function dispose() {
-    for (const light of ambient) light.layers.disable(cabin)
+    scene.removeEventListener('childadded', onSceneAdd)
+    for (const light of sharedLights) light.layers.disable(cabin)
+    sharedLights.clear()
     sun.shadow.camera.layers.disable(cabin)
     sun.shadow.camera.layers.disable(casterLayer)
     sun.shadow.autoUpdate = true

@@ -24,23 +24,45 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
     set.push(o)
     hardware.set(o.material, set)
   })
-  const parts: { batch: T.BatchedMesh; id: number; source: T.Mesh; parent: T.Object3D }[] = []
+  const parts: {
+    batch: T.BatchedMesh
+    id: number
+    source: T.Mesh
+    parent: T.Object3D
+    lastVisible: boolean | undefined
+    hasMatrix: boolean
+    lastMatrix: Float32Array
+  }[] = []
   function build(material: T.Material, set: T.Mesh[], cast: boolean, depth = false) {
     const count = set.reduce(
       (sum, o) => sum + (o.geometry.index?.count ?? o.geometry.attributes.position.count),
       0,
     )
-    const batch = new T.BatchedMesh(set.length, count, 0, material)
+    // Own material clone so BatchedMesh never flips materialProperties.batching on shared static paints.
+    const ownMaterial = depth ? material : material.clone()
+    const batch = new T.BatchedMesh(set.length, count, 0, ownMaterial)
     batch.frustumCulled = false
+    batch.perObjectFrustumCulled = false
     batch.sortObjects = false
     batch.castShadow = cast
     batch.receiveShadow = !depth
+    // Dedicated depth material avoids flipping WebGLShadowMap's shared _depthMaterial batching flag.
+    let depthMaterial: T.MeshDepthMaterial | undefined
+    if (cast) {
+      depthMaterial = new T.MeshDepthMaterial({
+        depthPacking: T.RGBADepthPacking,
+        side: material.side,
+      })
+      batch.customDepthMaterial = depthMaterial
+    }
     if (depth) batch.layers.set(casterLayer)
     root.add(batch)
     // The game's hot-reload cleanup disposes geometries. Also free the
     // multi-draw matrix and index textures owned by the BatchedMesh.
     function release() {
       batch.geometry.removeEventListener('dispose', release)
+      depthMaterial?.dispose()
+      if (!depth) ownMaterial.dispose()
       // dispose() also dispatches a geometry event. Let Three finish handling
       // the original event before releasing the remaining resources.
       queueMicrotask(() => batch.dispose())
@@ -52,7 +74,15 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
         ? new T.BufferGeometry().setAttribute('position', g.attributes.position)
         : g
       const id = batch.addInstance(batch.addGeometry(geometry))
-      parts.push({ batch, id, source, parent: source.parent! })
+      parts.push({
+        batch,
+        id,
+        source,
+        parent: source.parent!,
+        lastVisible: undefined,
+        hasMatrix: false,
+        lastMatrix: new Float32Array(16),
+      })
     }
   }
   // One paint can cover both a moving caster and hardware that already
@@ -74,20 +104,45 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
   for (const { source } of parts) source.removeFromParent()
   const matrix = new T.Matrix4()
   return () => {
-    for (const { batch, id, source, parent } of parts) {
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]
+      const { batch, id, source, parent } = part
+      let visible = source.visible
+      if (visible) {
+        for (let node = parent; node !== root; node = node.parent!) {
+          if (!node.visible) {
+            visible = false
+            break
+          }
+        }
+      }
+      if (visible !== part.lastVisible) {
+        part.lastVisible = visible
+        batch.setVisibleAt(id, visible)
+      }
+      if (!visible) continue
       source.updateMatrix()
       matrix.copy(source.matrix)
-      let visible = source.visible
       for (let node = parent; node !== root; node = node.parent!) {
-        if (!node.visible) {
-          visible = false
-          break
-        }
         node.updateMatrix()
         matrix.premultiply(node.matrix)
       }
-      batch.setVisibleAt(id, visible)
-      if (visible) batch.setMatrixAt(id, matrix)
+      const next = matrix.elements
+      const prev = part.lastMatrix
+      let changed = !part.hasMatrix
+      if (!changed) {
+        for (let k = 0; k < 16; k++) {
+          if (Math.abs(next[k] - prev[k]) > 1e-6) {
+            changed = true
+            break
+          }
+        }
+      }
+      if (changed) {
+        part.hasMatrix = true
+        prev.set(next)
+        batch.setMatrixAt(id, matrix)
+      }
     }
   }
 }

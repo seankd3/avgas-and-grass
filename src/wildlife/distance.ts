@@ -84,6 +84,8 @@ export function silhouette(s: Species) {
   return { g, motion: Float32Array.from(motion) }
 }
 
+const wildlifeDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking })
+
 export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T.BufferGeometry) {
   const phase = new T.InstancedBufferAttribute(new Float32Array(limit * 2), 2).setUsage(T.DynamicDrawUsage)
   geometry.setAttribute('phase', phase)
@@ -128,6 +130,7 @@ export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
   mesh.count = 0
   mesh.castShadow = !bird(s)
+  if (mesh.castShadow) mesh.customDepthMaterial = wildlifeDepthMaterial
   mesh.frustumCulled = false // Individual animals have already passed the camera frustum.
   parent.add(mesh)
   const pose = new T.Object3D()

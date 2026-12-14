@@ -13,6 +13,8 @@ export const sides = [-1, 1]
 type Part = { pose: T.Object3D; color: number; geo?: T.BufferGeometry; tile: number }
 type Point = [number, number, number]
 
+const instancedDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking })
+
 // Author in metres, relative to the centre of each runway. Batch the coarse
 // shell separately so it can stay visible after the joinery disappears.
 export class Yard {
@@ -158,6 +160,7 @@ export class Yard {
       instances.geometry.addEventListener('dispose', () => instances.dispose())
       instances.receiveShadow = true
       instances.castShadow = cast
+      if (cast) instances.customDepthMaterial = instancedDepthMaterial
       parent.add(instances)
     }
     const pieces: T.BufferGeometry[] = []

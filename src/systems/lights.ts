@@ -36,7 +36,13 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
   root.add(fixtures)
   const map = glowTexture()
   // Each lit lens is a tinted shell over the modelled lens plus an additive glow.
-  const lenses: { shell: T.MeshBasicMaterial; glow: T.Sprite; size: number; key: keyof Lamps }[] = []
+  const lenses: {
+    shell: T.MeshBasicMaterial
+    shellMesh: T.Mesh
+    glow: T.Sprite
+    size: number
+    key: keyof Lamps
+  }[] = []
   const lens = (at: T.Vector3, color: number, size: number, key: keyof Lamps) => {
     const material = new T.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false })
     const shell = new T.Mesh(new T.SphereGeometry(0.024, 12, 8), material)
@@ -44,9 +50,11 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
       new T.SpriteMaterial({ map, color, blending: T.AdditiveBlending, depthWrite: false, opacity: 0 }),
     )
     shell.position.copy(at)
+    shell.visible = false
     glow.position.copy(at)
+    glow.visible = false
     fixtures.add(shell, glow)
-    lenses.push({ shell: material, glow, size, key })
+    lenses.push({ shell: material, shellMesh: shell, glow, size, key })
   }
   lens(anchors.navLeft, 0xff2a1c, 0.5, 'nav')
   lens(anchors.navRight, 0x2cff6a, 0.5, 'nav')
@@ -55,37 +63,41 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
   lens(anchors.strobeRight, 0xeef4ff, 2.4, 'strobe')
   for (const at of anchors.landingLamps) lens(at, 0xfff1d6, 0.9, 'landing')
 
-  // The landing lamps' beam, aimed a few degrees down and out along the left wing.
+  // One shadowless landing beam in the scene (constant light count so switching never recompiles).
+  // Wingtip strobes use their bright additive glow sprites + shells without adding two scene-wide
+  // PointLight shader loops to every terrain, tree and cockpit fragment.
   const beam = new T.SpotLight(0xfff0d4, 0, 420, 0.26, 0.45, 1.6)
+  beam.layers.enable(1)
   const aim = new T.Object3D()
-  const strobes = [new T.PointLight(0xeef4ff, 0, 14, 2), new T.PointLight(0xeef4ff, 0, 14, 2)]
   beam.target = aim
-  scene.add(beam, aim, ...strobes)
+  scene.add(beam, aim)
   const world = new T.Vector3()
   const forward = new T.Vector3(-0.05, -0.07, -1)
 
   function update(lamps: Lamps) {
     for (const l of lenses) {
       const level = Math.min(1, lamps[l.key])
-      l.shell.opacity = level
-      l.glow.material.opacity = level
-      l.glow.scale.setScalar(l.size * (0.6 + 0.4 * level))
-      l.glow.visible = level > 0.01
+      const lit = level > 0.01
+      l.shellMesh.visible = lit
+      l.glow.visible = lit
+      if (lit) {
+        l.shell.opacity = level
+        l.glow.material.opacity = level
+        l.glow.scale.setScalar(l.size * (0.6 + 0.4 * level))
+      }
     }
-    root.updateWorldMatrix(true, false)
-    beam.position.copy(root.localToWorld(world.copy(anchors.landing)))
-    aim.position.copy(root.localToWorld(world.copy(anchors.landing).add(forward)))
     beam.intensity = 3000 * lamps.landing
-    strobes[0].position.copy(root.localToWorld(world.copy(anchors.strobeLeft)))
-    strobes[1].position.copy(root.localToWorld(world.copy(anchors.strobeRight)))
-    for (const s of strobes) s.intensity = 15 * lamps.strobe
+    if (lamps.landing > 0.01) {
+      root.updateWorldMatrix(true, false)
+      beam.position.copy(root.localToWorld(world.copy(anchors.landing)))
+      aim.position.copy(root.localToWorld(world.copy(anchors.landing).add(forward)))
+    }
   }
 
   function dispose() {
     fixtures.removeFromParent()
-    scene.remove(beam, aim, ...strobes)
+    scene.remove(beam, aim)
     beam.dispose()
-    for (const s of strobes) s.dispose()
     fixtures.traverse((o) => {
       if (o instanceof T.Mesh || o instanceof T.Sprite) {
         o.geometry.dispose()

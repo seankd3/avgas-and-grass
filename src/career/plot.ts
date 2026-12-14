@@ -169,7 +169,7 @@ export class Plot {
     this.mode = s.mode
     const place = placeAt(this.c.places, s.x, s.z, 150)?.id ?? null
     if (s.mode === 'walk') this.cue('walk', { place })
-    else if (s.mode === 'flight' && s.ground && s.speed < 1) this.cue('seated', { place })
+    else if (s.mode === 'flight' && s.ground && s.speed < 1 && !s.running) this.cue('seated', { place })
   }
 
   private play(scene: Scene) {

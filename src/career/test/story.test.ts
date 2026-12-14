@@ -49,6 +49,18 @@ function haul(c: Career, id: string, o: { sink?: number } = {}) {
 }
 
 describe('story: the opening week', () => {
+  it('skips the engine-start talk when the pilot boards with the engine already running', () => {
+    const c = make()
+    where.set(c, base)
+    c.advance(10)
+    c.observe(sample({ mode: 'walk' }), 0.1)
+    c.observe(sample({ mode: 'flight', running: true }), 0.1)
+    expect(said(c)).not.toMatch(/Mags on both/)
+    c.observe(sample({ mode: 'walk' }), 0.1)
+    c.observe(sample({ mode: 'flight' }), 0.1)
+    expect(said(c)).toMatch(/Mags on both/)
+  })
+
   it('plays the first week end to end from player actions alone', () => {
     const c = make()
     where.set(c, base)

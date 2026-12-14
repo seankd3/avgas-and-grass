@@ -113,6 +113,8 @@ const career = createCareer(scene, {
   obstacles: world.obstacles,
   storage: localStorage,
   muted: () => sound.muted,
+  radioPowered: () => systems.read.busPowered,
+  engineRunning: () => systems.running,
   // Hold radio lines while the crew radio is recording the player.
   quiet: () => !(live as unknown as { note?: unknown } | undefined)?.note,
   // The weather the pilot is flying in: radio reports, fares and story scenes read it.

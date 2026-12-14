@@ -109,6 +109,7 @@ export type CareerEvent =
 
 export interface Sample {
   mode: 'home' | 'flight' | 'walk'
+  running?: boolean // the engine is turning
   x: number
   z: number
   agl: number

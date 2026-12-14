@@ -40,6 +40,8 @@ export interface CareerDeps {
   fuel?: FuelPort // the flight model's tanks; the career keeps its own gauge otherwise
   quiet?: () => boolean // false while the crew radio or the player is speaking
   muted?: () => boolean
+  radioPowered?: () => boolean // the aircraft radio has bus power (master on); always on otherwise
+  engineRunning?: () => boolean
   weather?: () => Weather
   legs?: boolean // draw the pilot's legs under the kneeboard (default true)
   obstacles?: readonly { x: number; z: number }[] // trees and buildings, so search sites land in the open
@@ -234,11 +236,13 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
 
   function ear(world: WorldState): Ear {
     const p = world.plane
-    if (world.mode === 'flight') return { kind: 'cockpit', at: { x: p.x, y: p.y, z: p.z } }
+    // The aircraft radio needs bus power; the office set is on the mains.
+    const powered = deps.radioPowered?.() ?? true
+    if (world.mode === 'flight') return powered ? { kind: 'cockpit', at: { x: p.x, y: p.y, z: p.z } } : { kind: 'none' }
     if (world.mode === 'walk' && world.eye) {
       const at = { x: world.eye.x, y: world.eye.y, z: world.eye.z }
       if (world.eye.distanceTo(shack.position) < 16) return { kind: 'office', at }
-      if (Math.hypot(world.eye.x - p.x, world.eye.z - p.z) < 7) return { kind: 'door', at: { x: p.x, y: p.y, z: p.z } }
+      if (powered && Math.hypot(world.eye.x - p.x, world.eye.z - p.z) < 7) return { kind: 'door', at: { x: p.x, y: p.y, z: p.z } }
     }
     return { kind: 'none' }
   }
@@ -373,7 +377,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     plane = world.plane
     if (world.mode !== 'home') {
       model.advance((dt * timeScale) / 60, weatherFactor())
-      const sample: Sample = { ...world.plane, mode: world.mode, eye: world.eye && { x: world.eye.x, z: world.eye.z } }
+      const sample: Sample = { ...world.plane, mode: world.mode, running: deps.engineRunning?.(), eye: world.eye && { x: world.eye.x, z: world.eye.z } }
       model.observe(sample, (dt * timeScale) / 60)
     }
     for (const m of port.update(dt, { eye: world.eye })) model.moved(m.id, m.x, m.z)

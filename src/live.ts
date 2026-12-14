@@ -11,6 +11,7 @@ const hangover = 1.4 // seconds of quiet that end a note
 const longest = 30
 const shortest = 0.35 // seconds of voiced audio for a note to count
 const optOut = 'gg-live-mic-off'
+const lapseEvery = 3000 // ms between time-lapse frames
 
 // Batches 128-sample render quanta into ~20 ms blocks for the main thread.
 const tap = `class Tap extends AudioWorkletProcessor {
@@ -93,6 +94,7 @@ export class Live {
     shot?: Promise<Blob | null>
   }
   private pending = new Set<string>()
+  private lapsed = 0
   private heard = { text: '', at: 0 }
   private status: Status = { working: '', done: [] }
   private readonly box = document.createElement('aside')
@@ -316,15 +318,27 @@ export class Live {
   // Call right after rendering, while the WebGL drawing buffer still holds the frame.
   afterRender() {
     const note = this.note
-    if (!note || note.shot) return
-    const w = Math.min(1280, this.canvas.width),
+    if (note && !note.shot) note.shot = this.grab(1280, 0.85)
+    // Time-lapse: a frame every few seconds, for a video of the game improving during play.
+    const now = performance.now()
+    if (now - this.lapsed < lapseEvery || document.hidden) return
+    this.lapsed = now
+    const id = 'tl-' + new Date().toISOString().replace(/[:.]/g, '-')
+    void this.grab(1920, 0.9).then(
+      (jpg) => jpg && fetch('/__live/shot/' + id, { method: 'POST', body: jpg }).catch(() => {}),
+    )
+  }
+
+  private grab(width: number, quality: number) {
+    const w = Math.min(width, this.canvas.width),
       h = Math.round((w * this.canvas.height) / this.canvas.width)
     const copy = document.createElement('canvas')
     copy.width = w
     copy.height = h
     copy.getContext('2d')!.drawImage(this.canvas, 0, 0, w, h)
-    note.shot = new Promise((resolve) => copy.toBlob(resolve, 'image/jpeg', 0.85))
+    return new Promise<Blob | null>((resolve) => copy.toBlob(resolve, 'image/jpeg', quality))
   }
+
 
   private render() {
     const suspended = this.suspended

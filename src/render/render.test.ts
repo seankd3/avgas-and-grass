@@ -216,3 +216,40 @@ it('uses a separate foreground lens at world and binocular FOVs without touching
   expect(passes).toEqual([62, 52, 46, 52, 8, 52])
   pipeline.dispose()
 })
+
+it('caches stationary world and cockpit shadow maps across frames and invalidates on motion', () => {
+  const scene = new T.Scene(), sun = new T.DirectionalLight(), plane = new T.Group()
+  const camera = new T.PerspectiveCamera(62, 16 / 9, 0.045, 17000)
+  scene.add(sun, sun.target, plane)
+  const worldMap = new T.WebGLRenderTarget(), nearMap = new T.WebGLRenderTarget()
+  sun.shadow.map = worldMap
+  const worldUpdates: boolean[] = [], nearUpdates: boolean[] = []
+  const renderer = {
+    autoClearColor: true,
+    render(_s: T.Scene, cam: T.PerspectiveCamera) {
+      const near = scene.children.find(o => o instanceof T.DirectionalLight && o !== sun) as T.DirectionalLight
+      if (!near.shadow.map) near.shadow.map = nearMap
+      if (cam.layers.isEnabled(1)) nearUpdates.push(near.shadow.autoUpdate)
+      else worldUpdates.push(sun.shadow.autoUpdate)
+    },
+  }
+  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
+  sun.position.set(50, 80, 40)
+  for (let i = 0; i < 6; i++) pipeline.render(camera, false)
+  // Frame 0 updates, frames 1..4 reuse cache, frame 5 refreshes periodically.
+  expect(worldUpdates).toEqual([true, false, false, false, false, true])
+  // Moving the aircraft invalidates the cached world shadow immediately.
+  plane.position.x = 1
+  pipeline.render(camera, false)
+  expect(worldUpdates[6]).toBe(true)
+  // Steady airborne cockpit caches nearSun for 3 frames, then refreshes; banking invalidates immediately.
+  plane.position.set(0, 4000, 0)
+  for (let i = 0; i < 5; i++) pipeline.render(camera, true)
+  expect(nearUpdates).toEqual([true, false, false, false, true])
+  plane.rotation.z = 0.05
+  pipeline.render(camera, true)
+  expect(nearUpdates[5]).toBe(true)
+  pipeline.dispose()
+  worldMap.dispose()
+  nearMap.dispose()
+})

@@ -127,6 +127,15 @@ export function createPipeline(
 
   const offset = new T.Vector3(), eye = new T.Vector3()
   const nodes: T.Object3D[] = [], masks: number[] = []
+  const lastWorldFocus = new T.Vector3(Infinity, 0, 0)
+  const lastWorldDir = new T.Vector3()
+  const lastWorldPos = new T.Vector3(Infinity, 0, 0)
+  const lastWorldQuat = new T.Quaternion()
+  let lastWorldStrength = -1, worldShadowAge = 0
+  const lastNearPos = new T.Vector3(Infinity, 0, 0)
+  const lastNearDir = new T.Vector3()
+  const lastNearQuat = new T.Quaternion()
+  let lastNearAirborne: boolean | undefined, nearShadowAge = 0
   function moveToCabin(o: T.Object3D) {
     masks.push(o.layers.mask)
     nodes.push(o)
@@ -163,7 +172,16 @@ export function createPipeline(
     const strength = cockpit ? 1 - smooth(48, 80, height) : 1
     const shadow = sun.shadow
     shadow.intensity = strength
-    shadow.autoUpdate = strength > 0 || !shadow.map
+    const worldDirty =
+      !shadow.map ||
+      lastWorldFocus.distanceToSquared(sun.target.position) > 1e-4 ||
+      lastWorldDir.dot(direction) < 0.9999995 ||
+      lastWorldPos.distanceToSquared(aircraft.position) > 1e-4 ||
+      Math.abs(lastWorldQuat.dot(aircraft.quaternion)) < 0.999998 ||
+      Math.abs(lastWorldStrength - strength) > 0.01 ||
+      worldShadowAge >= 4
+    const updateWorldShadow = !shadow.map || (strength > 0 && worldDirty)
+    shadow.autoUpdate = updateWorldShadow
     const hands = !cockpit && foreground?.visible
     const lightMask = sun.layers.mask
     const airborne = cockpit && strength === 0
@@ -195,6 +213,14 @@ export function createPipeline(
         if (airborne) nearSun.target.position.setScalar(0)
         else nearSun.target.position.copy(aircraft.position)
         nearSun.position.copy(nearSun.target.position).addScaledVector(direction, 115)
+        const nearDirty =
+          !nearSun.shadow.map ||
+          lastNearAirborne !== airborne ||
+          lastNearPos.distanceToSquared(nearSun.target.position) > 1e-4 ||
+          lastNearDir.dot(direction) < 0.9999995 ||
+          Math.abs(lastNearQuat.dot(aircraft.quaternion)) < 0.9999995 ||
+          nearShadowAge >= 3
+        nearSun.shadow.autoUpdate = nearDirty
       }
       if (prepareReflection) {
         sun.layers.enable(reflectLayer)
@@ -214,6 +240,18 @@ export function createPipeline(
       if (post) renderer.setRenderTarget(post.world)
       post?.history?.begin(camera, cockpit)
       renderer.render(scene, camera)
+      if (strength > 0) {
+        if (updateWorldShadow) {
+          lastWorldFocus.copy(sun.target.position)
+          lastWorldDir.copy(direction)
+          lastWorldPos.copy(aircraft.position)
+          lastWorldQuat.copy(aircraft.quaternion)
+          lastWorldStrength = strength
+          worldShadowAge = 0
+        } else {
+          worldShadowAge++
+        }
+      }
       post?.history?.end()
       post?.render(camera, cockpit, direction, sun.intensity, clouds?.volumetric)
       if (post && clouds) clouds.renderDeferredPrecip(renderer, camera, post.world.depthTexture!)
@@ -254,6 +292,17 @@ export function createPipeline(
       scene.background = null
       scene.matrixWorldAutoUpdate = false
       renderer.render(scene, close)
+      if (cockpit) {
+        if (nearSun.shadow.autoUpdate) {
+          lastNearPos.copy(nearSun.target.position)
+          lastNearDir.copy(direction)
+          lastNearQuat.copy(aircraft.quaternion)
+          lastNearAirborne = airborne
+          nearShadowAge = 0
+        } else {
+          nearShadowAge++
+        }
+      }
     } finally {
       clouds?.volumetric.resetFlags()
       clouds?.setDeferredPrecip(false)

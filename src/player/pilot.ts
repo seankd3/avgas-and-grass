@@ -4,6 +4,7 @@ import { pilot } from '../cockpit/pilot'
 import { smooth } from '../land'
 import { group } from '../shapes'
 import { anchors } from './anchors'
+import type { Grasp } from './glove'
 import { arm } from './hands'
 import type { Materials } from './models'
 
@@ -11,7 +12,7 @@ type Climb = { dir: 'in' | 'out'; t: number }
 
 // Every point below is in the aircraft frame. The control pivots survive
 // the hardware batching pass even when their original meshes do not.
-export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: Pick<Materials, 'fabric' | 'leather'>) {
+export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: Pick<Materials, 'fabric' | 'leather' | 'glove'>) {
   const body = group(aircraft)
   body.name = 'pilot'
   body.userData.pilot = true
@@ -25,24 +26,36 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     const name = leg.side < 0 ? 'Left' : 'Right'
     const pedal = aircraft.getObjectByName(name + ' pedal')!
     const brake = aircraft.getObjectByName(name + ' brake')!
-    const hand = arm(m.leather, m.fabric, leg.side, true)
+    const hand = arm(m.glove, m.fabric, leg.side, true)
     body.add(hand.assembly)
     hand.root.name = name + ' glove'
     leg.shoe.name = name + ' boot'
-    return { leg, pedal, brake, hand, elbow: new T.Vector3(), shoulder: new T.Vector3() }
+    const rest: Grasp = leg.side < 0 ? 'ball' : 'stick'
+    return { leg, pedal, brake, hand, rest, elbow: new T.Vector3(), shoulder: new T.Vector3() }
   })
   const [left, right] = limbs
   const rearStrut = anchors.rods.find(rod => rod.a[0] > 0 && rod.b[2] > 0)!
   const brace = new T.Vector3(...rearStrut.a).lerp(new T.Vector3(...rearStrut.b), 0.211)
   const axis = new T.Vector3(...rearStrut.b).sub(brace).normalize()
-  const across = axis.clone().cross(new T.Vector3(-0.4, 0.19, -0.1)).normalize()
-  const braceRotation = new T.Quaternion().setFromRotationMatrix(
-    new T.Matrix4().makeBasis(across, axis, across.clone().cross(axis)),
-  )
+  // Same frame as rod() in wing.ts. The broad axis of its oval is local Z.
+  const braceRotation = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), axis)
+    .multiply(new T.Quaternion(1, 0, 0, 0))
+  const railRotation = new T.Quaternion().setFromEuler(new T.Euler(Math.PI / 2, Math.PI / 2, 0))
   const eye = new T.Vector3(), tmp = new T.Vector3(), aim = new T.Vector3()
   const rotation = new T.Quaternion(), euler = new T.Euler()
   let reach: { target: Contact; time: number; hand?: typeof left.hand } | undefined
-  controls.onReach = target => { reach = { target, time: 0 } }
+  let next: Contact | undefined
+  controls.onReach = target => {
+    next = undefined
+    // Re-pressing a switch during withdrawal reverses the same eased arc.
+    if (reach?.target === target) {
+      if (reach.time > 0.32) reach.time = (0.6 - reach.time) * 0.23 / 0.28
+    } else if (reach) {
+      // Finish withdrawing before sending either hand to a different control.
+      next = target
+      reach.time = Math.max(reach.time, 0.6 - Math.min(1, reach.time / 0.23) * 0.28)
+    } else reach = { target, time: 0 }
+  }
 
   function seatedPose() {
     lap.position.set(0, 0.114, 0)
@@ -64,23 +77,31 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     }
     const r = right.hand.root, l = left.hand.root
     r.position.set(0, 0.635, -0.007).applyQuaternion(stick.quaternion).add(stick.position)
-    r.rotation.set(0.04, 0.47, 0.38, 'YXZ')
+    r.rotation.set(Math.atan2(0.031, 0.129), 0.63, 0)
     r.quaternion.premultiply(stick.quaternion)
     right.elbow.z += (r.position.z + 0.342) * 0.47
     l.position.set(0.069, 0.146, 0).add(throttle.position)
-    l.rotation.set(-0.19, 0.14, -1.23, 'YXZ')
+    l.rotation.set(-0.21, -0.24 + smooth(-0.14, -0.36, l.position.z) * 0.38, -1.34, 'YXZ')
     left.elbow.z += (l.position.z + 0.25) * 0.77
     left.elbow.x = -0.29
     left.shoulder.set(-0.219, 0.564, 0.163)
+  }
+
+  // Open the hand in transit, then curl the joints as the palm settles.
+  function transfer(limb: typeof left, target: Grasp, amount: number, hold = 1) {
+    if (amount < 0.5) limb.hand.flex(limb.rest, 'open', smooth(0, 0.5, amount))
+    else limb.hand.flex('open', target, smooth(0.5, 1, amount) * hold)
   }
 
   function touch(dt: number) {
     if (!reach) return 0
     const { target } = reach
     reach.time += dt
+    if (controls.heldContact === target) reach.time = Math.min(reach.time, 0.23)
     const amount = smooth(0, 0.23, reach.time) * (1 - smooth(0.32, 0.6, reach.time))
     if (reach.time >= 0.6) {
-      reach = undefined
+      reach = next && { target: next, time: 0 }
+      next = undefined
       return 0
     }
     aircraft.worldToLocal(target.part.localToWorld(aim.copy(target.center)))
@@ -89,19 +110,32 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     const limb = reach.hand === left.hand ? left : right
     const { root } = limb.hand
     const side = limb.leg.side
-    // Follow the moving part to the end of the stroke. Approach from
-    // inside the cabin so only the index contacts the panel.
+    // Track the centre of the rubber grip or the gap between opposed pads.
     const overhead = aim.y > 0.8
     const wall = Math.abs(aim.x) > 0.26 && aim.z > -0.32
     const yaw = wall ? -side * 1.32 : -side * 0.14
-    const pitch = overhead ? 1.64 : target.key === 'flaps' ? -1.26 : -0.06
-    rotation.setFromEuler(euler.set(pitch, yaw, side * 0.35, 'YXZ'))
-    tmp.set(side * 0.024, 0.035, -0.102).applyQuaternion(rotation)
+    if (target.key === 'flaps') {
+      rotation.setFromEuler(euler.set(target.part.rotation.x - Math.PI / 2, -0.52, 0, 'XYZ'))
+      tmp.set(0, 0, 0)
+      transfer(limb, 'lever', amount)
+    } else {
+      rotation.setFromEuler(euler.set(overhead ? 1.64 : -0.19, yaw, side * 0.35, 'YXZ'))
+      if (!(target.key in controls.state) && target.key !== 'trim') {
+        tmp.set(side * 0.024, 0.034, -0.09).applyQuaternion(rotation)
+        transfer(limb, 'point', amount)
+      } else {
+        tmp.set(side * 0.001, 0.035, -0.06).applyQuaternion(rotation)
+        transfer(limb, 'pinch', amount)
+      }
+    }
     root.position.lerp(aim.sub(tmp), amount)
     root.position.y += 0.072 * Math.sin(Math.PI * amount)
     root.quaternion.slerp(rotation, amount)
-    limb.elbow.z -= amount * 0.135
-    limb.elbow.y += amount * (overhead ? 0.36 : 0.05)
+    if (target.key === 'flaps') limb.elbow.lerp(tmp.set(-0.325, 0.26, 0.225), amount)
+    else {
+      limb.elbow.z -= amount * 0.135
+      limb.elbow.y += amount * (overhead ? 0.36 : 0.05)
+    }
     return amount
   }
 
@@ -129,10 +163,14 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
       shoulder.lerp(tmp.set(eye.x + 0.17, eye.y - 0.2, eye.z - side * 0.2), turn)
       const grip = 1 - smooth(rear ? 1.32 : 0.94, rear ? 2.18 : 1.54, t)
       aim.set(eye.x - 0.21, eye.y - 0.72, eye.z - side * 0.3)
-      aim.lerp(tmp.set(0.405, rear ? 0.46 : 0.41, rear ? anchors.door.back - 0.014 : anchors.door.front), plant)
+      // The front vertical jamb ends below the sill. Take the fixed rail
+      // just ahead of the split, clear of the opening lower panel.
+      const { x, back, front, sill } = anchors.door
+      aim.lerp(rear ? tmp.set(x - 0.003, 0.46, back) : tmp.set(x - 0.014, sill, front - 0.075), plant)
+      transfer(rear ? left : right, rear ? 'post' : 'sill', grip, plant)
       hand.root.position.lerp(aim, grip)
-      rotation.setFromEuler(euler.set(0.16, 1.24, side * 0.27, 'YXZ'))
-      hand.root.quaternion.slerp(rotation, grip)
+      rotation.setFromEuler(euler.set(0, 1.78, 0, 'YXZ'))
+      hand.root.quaternion.slerp(rear ? rotation : railRotation, grip)
       elbow.lerp(tmp.set(eye.x + 0.02, eye.y - 0.32, eye.z - side * 0.31), grip)
     }
   }
@@ -164,13 +202,14 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
       // aft lift strut as the pilot ducks and transfers weight to the step.
       const plant = first ? smooth(0.05, 0.57, t) : smooth(0.46, 1.32, t)
       const release = smooth(first ? 1.25 : 1.69, first ? 1.8 : 2.18, t)
-      if (first) aim.set(0.403, 0.335, anchors.door.back - 0.014)
+      if (first) aim.set(anchors.door.x - 0.003, 0.444, anchors.door.back)
       else aim.copy(brace)
       aim.lerp(tmp.set(eye.x + 0.16, eye.y - 0.78, eye.z + side * 0.3), release)
       hand.root.position.lerp(aim, plant)
-      if (first) rotation.setFromEuler(euler.set(0.2, 0.9, 1.3, 'YXZ'))
+      transfer(first ? right : left, first ? 'post' : 'strut', plant, 1 - release)
+      if (first) rotation.setFromEuler(euler.set(0, -2.43, 0, 'YXZ'))
       hand.root.quaternion.slerp(first ? rotation : braceRotation, plant)
-      elbow.lerp(tmp.set(eye.x + (first ? -0.16 : 0.09), eye.y - 0.39 - 0.22 * release, eye.z + side * 0.29), plant)
+      elbow.lerp(tmp.set(eye.x + (first ? -0.16 : 0.22), eye.y - 0.39 - 0.22 * release, eye.z + side * (first ? 0.29 : 0.46)), plant)
     }
     body.visible = t < 2.19
   }
@@ -178,7 +217,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
   return {
     pose(seated: boolean, climb: Climb | null, camera: T.Camera, dt: number) {
       body.visible = seated || !!climb
-      if (!seated) reach = undefined
+      if (!seated) reach = next = undefined
       if (!body.visible) return
       seatedPose()
       if (climb) {
@@ -187,9 +226,10 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
         else leave(climb.t)
       }
       const point = touch(dt)
-      for (const { leg, hand, elbow, shoulder } of limbs) {
+      for (const { leg, hand, elbow, shoulder, rest } of limbs) {
+        if (!climb && (!point || hand !== reach?.hand)) hand.flex(rest)
         leg.pose()
-        hand.dress(elbow, shoulder, hand === reach?.hand ? point : 0)
+        hand.dress(elbow, shoulder)
       }
     },
     dispose() {

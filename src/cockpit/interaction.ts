@@ -109,6 +109,10 @@ export class CockpitControls {
   private offset = new T.Vector3()
   private eye = new T.Vector3()
 
+  get heldContact(): Contact | undefined {
+    return this.held?.target
+  }
+
   connectTrim(adjust: (change: number) => void) {
     this.trim = adjust
   }

@@ -5,7 +5,33 @@ import { Xbox } from '../gamepad'
 import { group } from '../shapes'
 import { climbTime, inKeys, outKeys, sample, seat } from './climb'
 import { finish } from './clothing'
+import { anchors } from './anchors'
+import { glove } from './glove'
 import { flightSuit } from './pilot'
+
+// Measure each digit independently in the hardware frame. A negative
+// distance means the leather has compressed into the nominal surface.
+function contacts(hand: T.Object3D, frame: T.Object3D, distance: (p: T.Vector3) => number) {
+  const skin = hand.getObjectByName('Articulated leather') as T.Mesh
+  skin.updateWorldMatrix(true, false)
+  frame.updateWorldMatrix(true, false)
+  const transform = frame.matrixWorld.clone().invert().multiply(skin.matrixWorld)
+  const pos = skin.geometry.attributes.position
+  const p = new T.Vector3()
+  const gaps = Array<number>(5).fill(Infinity)
+  for (let i = 0; i < pos.count; i++) {
+    const digit = Math.floor(i * 5 / pos.count)
+    gaps[digit] = Math.min(gaps[digit], distance(p.fromBufferAttribute(pos, i).applyMatrix4(transform)))
+  }
+  return gaps
+}
+
+function expectContact(gaps: number[]) {
+  for (const gap of gaps) {
+    expect(gap).toBeGreaterThan(-0.002)
+    expect(gap).toBeLessThan(0.002)
+  }
+}
 
 function fixture() {
   const plane = new T.Group()
@@ -24,7 +50,7 @@ function fixture() {
     group(plane, side * 0.149, -0.308, -0.372).name = name + ' brake'
   }
   const controls = new CockpitControls()
-  const materials = { leather: finish(false), fabric: finish(true) }
+  const materials = { leather: finish(false), fabric: finish(true), glove: new T.MeshStandardMaterial() }
   const rig = flightSuit(plane, controls, materials)
   const part = (name: string) => plane.getObjectByName(name)!
   const update = (dt = 0) => rig.pose(true, null, camera, dt)
@@ -49,6 +75,11 @@ describe('first-person pilot', () => {
     expect(part('Left glove').position.z).toBeCloseTo(throttle.position.z)
     const grip = new T.Vector3(0, 0.635, -0.007).applyQuaternion(stick.quaternion).add(stick.position)
     expect(part('Right glove').position.distanceTo(grip)).toBeLessThan(1e-6)
+    const shaft = group(stick, 0, 0.567, -0.023)
+    shaft.rotation.x = Math.atan2(0.031, 0.129)
+    expectContact(contacts(part('Right glove'), shaft, p => Math.hypot(p.x, p.z) - (0.021 + p.y * 0.003 / 0.133)))
+    const knob = group(throttle, 0.069, 0.146, 0)
+    expectContact(contacts(part('Left glove'), knob, p => p.length() - 0.037))
   })
 
   it('keeps a short A tap visible after release and tracks a moving switch in aircraft space', () => {
@@ -72,11 +103,94 @@ describe('first-person pilot', () => {
     expect(controls.state.master).toBe(false)
     toggle.position.z += 0.035
     update(0.25)
-    const tip = new T.Vector3(-0.024, 0.035, -0.102).applyQuaternion(left.quaternion).add(left.position)
-    expect(tip.distanceTo(toggle.position)).toBeLessThan(1e-5)
+    const [index, middle, ring, little, thumb] = contacts(left, toggle, p => p.length() - 0.005)
+    expectContact([index, thumb])
+    expect(Math.min(middle, ring, little)).toBeGreaterThan(0.01)
     expect(part('Right glove').position.equals(right)).toBe(true)
     update(0.4)
     expect(left.position.equals(start)).toBe(true)
+  })
+
+  it('stays wrapped around a held flap lever through its stroke and a rapid second press', () => {
+    const { plane, camera, controls, update, part } = fixture()
+    const lever = group(plane, -0.288, 0.124, 0.132)
+    lever.rotation.x = 1.15
+    controls.bind('flaps', lever, [0.085, 0, -0.316], 0.065)
+    const grip = group(lever, 0.085, 0, -0.316)
+    camera.lookAt(grip.getWorldPosition(new T.Vector3()))
+    controls.look(camera)
+    expect(controls.press('key')).toBe(true)
+    const left = part('Left glove')
+    for (const angle of [1.15, 0.94, 0.73, 0.52]) {
+      lever.rotation.x = angle
+      update(0.25)
+      expectContact(contacts(left, grip, p => Math.hypot(p.x, p.y) - 0.02))
+    }
+    controls.release('key')
+    update(0.18)
+    const before = left.position.clone()
+    controls.press('key')
+    update(0)
+    expect(left.position.distanceTo(before)).toBeLessThan(1e-6)
+  })
+
+  it('withdraws smoothly when a different control is pressed mid-reach', () => {
+    const { plane, controls, update, part } = fixture()
+    const toggle = group(plane, -0.19, 0.35, -0.53)
+    const button = group(plane, -0.29, 0.58, -0.36)
+    const center = new T.Vector3()
+    const left = part('Left glove')
+    controls.onReach!({ key: 'master', part: toggle, center })
+    update(0.17)
+    const before = left.position.clone()
+    controls.onReach!({ key: 'ENT', part: button, center })
+    update(0)
+    expect(left.position.distanceTo(before)).toBeLessThan(1e-6)
+    update(0.25)
+    update(0.25)
+    const [index, ...others] = contacts(left, button, p => p.length())
+    expect(index).toBeLessThan(0.003)
+    expect(Math.min(...others)).toBeGreaterThan(0.018)
+  })
+
+  it('plants both hands on fixed hardware through the climb', () => {
+    const { plane, camera, rig, part } = fixture()
+    const { x, back, front, sill } = anchors.door
+    const post = group(plane, x - 0.003, 0, back)
+    const strut = anchors.rods.find(r => r.a[0] > 0 && r.b[2] > 0)!
+    const rod = group(plane, ...strut.a)
+    rod.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), new T.Vector3(...strut.b).sub(rod.position).normalize())
+    const postDistance = (p: T.Vector3) => Math.hypot(p.x, p.z) - 0.017
+    const left = part('Left glove'), right = part('Right glove')
+    rig.pose(false, { dir: 'in', t: 0.9 }, camera, 0)
+    expectContact(contacts(left, post, postDistance))
+    expect(right.position.z).toBeLessThan(front - 0.05)
+    const rail = group(plane, 0.405, sill, front - 0.075)
+    expectContact(contacts(right, rail, p => Math.min(
+      Math.hypot(p.x, p.y) - 0.014,
+      Math.max(Math.abs(p.x + 0.03) - 0.011, Math.abs(p.y - 0.004) - 0.003),
+      Math.max(Math.abs(p.x + 0.029) - 0.0175, Math.abs(p.y + 0.014) - 0.016),
+    )))
+    rig.pose(false, { dir: 'out', t: 0.85 }, camera, 0)
+    expectContact(contacts(right, post, postDistance))
+    rig.pose(false, { dir: 'out', t: 1.4 }, camera, 0)
+    expectContact(contacts(left, rod, p => Math.hypot(p.x, p.z / 1.92) - 0.0222))
+  })
+
+  it('fits the rectangular can handle around its central web and skips unchanged poses', () => {
+    const { palm, flex } = glove(new T.MeshStandardMaterial())
+    const can = new T.Group()
+    can.add(palm)
+    flex('handle')
+    const mesh = palm.getObjectByName('Articulated leather') as T.Mesh
+    const pos = mesh.geometry.attributes.position as T.BufferAttribute
+    const version = pos.version
+    flex('handle')
+    expect(pos.version).toBe(version)
+    expectContact(contacts(palm, can, p => Math.min(
+      Math.max(Math.abs(p.x) - 0.006, Math.abs(p.z) - 0.011),
+      Math.max(Math.abs(p.z) - 0.006, Math.abs(p.y) - 0.008, p.x + 0.005),
+    )))
   })
 
   it('keeps the near plane clear on both climbs and releases the whole rig on a hot swap', () => {

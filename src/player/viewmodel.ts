@@ -47,8 +47,8 @@ export function viewModel(scene: T.Scene, m: Materials) {
     o.visible = false
     holder.add(o)
   }
-  const right = arm(m.leather, m.fabric, 1),
-    left = arm(m.leather, m.fabric, -1)
+  const right = arm(m.glove, m.fabric, 1),
+    left = arm(m.glove, m.fabric, -1)
   holder.add(right.assembly, left.assembly)
   // Muzzle flashes: crossed quads at each muzzle.
   const flashes = [sg.muzzle, rv.muzzle].map((muzzle) => {
@@ -107,7 +107,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
   const grips: Record<Kind, { right: Pose; left: Pose | null }> = {
     shotgun: { right: pose([0.0, -0.03, 0.03], [-0.62, 0.34, 0.23]), left: pose([-0.005, -0.02, -0.4], [1.57, -1.04, 0]) },
     revolver: { right: pose([0.0, -0.04, 0.025], [-0.29, 0.33, 0.24]), left: pose([-0.026, -0.067, 0.018], [0.05, -0.53, -0.08]) },
-    jerrycan: { right: pose([0, 0.281, 0], [1.57, 1.13, 0]), left: null },
+    jerrycan: { right: pose([0, 0.285, 0], [Math.PI / 2, Math.PI / 2, 0]), left: null },
     toolbox: { right: pose([0, 0.152, 0], [0, -0.48, 1.57]), left: null },
     crate: { right: pose([0.3, 0.0, 0.02], [0.4, 0.5, 1.4]), left: pose([-0.3, 0.0, 0.02], [0.4, -0.5, -1.4]) },
   }
@@ -304,7 +304,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
         // Empty hand reaching for what the player is looking at.
         right.root.visible = true
         const r = smooth(s.reach)
-        apply(right.root, blend(pose([0.22, -0.5, -0.3], [0.6, 0.4, -0.3]), pose([0.12, -0.2, -0.36], [0.1, 0.2, -0.2]), r))
+        apply(right.root, blend(pose([0.22, -0.5, -0.3], [0.6, 0.4, -0.3]), pose([0.12, -0.2, -0.36], [0.56, -0.06, 1.86]), r))
         holder.position.set(0, 0, 0)
         holder.rotation.set(0, 0, 0)
       }
@@ -313,7 +313,11 @@ export function viewModel(scene: T.Scene, m: Materials) {
       for (const limb of [right, left]) {
         const side = limb === right ? 1 : -1
         const elbow = a.set(0.29 * side, -0.315, 0.018).sub(holder.position).applyQuaternion(intoGrip)
-        limb.dress(elbow, undefined, shown ? 0 : smooth(s.reach))
+        if (limb.root.visible) {
+          if (!shown) limb.flex('stick', 'open', smooth(s.reach))
+          else limb.flex(shown === 'jerrycan' ? 'handle' : 'stick')
+        }
+        limb.dress(elbow)
       }
       // Jerry can fuel slosh shows as the can's heft: a fuller can rides lower.
       if (shown === 'jerrycan') holder.position.y -= 0.03 * s.fuel

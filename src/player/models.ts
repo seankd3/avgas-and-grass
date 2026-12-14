@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { finish } from './clothing'
+import { gloveFinish } from './hide'
 import { random } from '../land'
 import type { Kind } from './inventory'
 
@@ -153,6 +154,7 @@ export function materials() {
     hull: std({ color: 0x9a1f1a, roughness: 0.42 }),
     orange: std({ color: 0xff6a12, roughness: 0.4, emissive: 0x401200 }),
     leather: finish(false),
+    glove: gloveFinish(),
     fabric: finish(true),
     olive: std({ color: 0x46492a, metalness: 0.35, roughness: 0.55, roughnessMap: grain }),
     stencil: std({ color: 0x46492a, metalness: 0.3, roughness: 0.6, map: stencil }),
@@ -190,7 +192,10 @@ export function materials() {
     }),
     textures: [] as T.Texture[],
   }
-  m.textures = [env, walnut, grain, brushed, canvasWeave, m.leather.map!, m.leather.normalMap!, m.fabric.map!, m.fabric.normalMap!, planks, stencil, m.flash.map!]
+  m.textures = [
+    env, walnut, grain, brushed, canvasWeave, m.leather.map!, m.leather.normalMap!, m.fabric.map!, m.fabric.normalMap!,
+    planks, stencil, m.flash.map!, m.glove.map!, m.glove.normalMap!, m.glove.roughnessMap!,
+  ]
   return m
 }
 export type Materials = ReturnType<typeof materials>

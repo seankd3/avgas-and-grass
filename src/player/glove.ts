@@ -1,0 +1,233 @@
+import * as T from 'three'
+import { loft, type Point } from '../airframe/skin'
+import { blend } from '../land'
+import { mesh } from '../shapes'
+import { dye, sew } from './clothing'
+
+// Millimetres about the centre of the handle, +X out through the back of
+// the right hand, +Y up the handle, -Z along the extended fingers.
+type Bend = [proximal: number, middle: number, distal: number]
+type Grip = {
+  back: number
+  bend: Bend[]
+  thumb: [Point, Point, Point]
+  spread?: number
+  split?: number
+}
+const round = (radius: number): Grip => ({
+  back: radius + 16,
+  bend: [[27, 83, 118], [29, 86, 126], [29, 85, 125], [29, 69, 110]].map(
+    ([a, b, c]) => [a + (23 - radius) * 0.55, b + (23 - radius) * 2, c + (23 - radius) * 2.4]),
+  thumb: [[2, 35, radius + 16], [-radius - 9, 41, radius + 8], [-radius - 15, 38, -10]],
+})
+const grips = {
+  stick: round(23),
+  lever: round(20),
+  post: round(17),
+  ball: {
+    back: 53,
+    bend: [[35, 81, 124], [26, 62, 98], [24, 59, 99], [30, 73, 117]],
+    thumb: [[11, 40, 46], [-19, 47, 26], [-33, 37, -4]],
+    spread: 0.04,
+  },
+  strut: {
+    back: 39, bend: [[8, 46, 101], [9, 55, 110], [8, 46, 102], [4, 34, 86]],
+    thumb: [[0, 35, 59], [-27, 40, 42], [-35, 38, 11]],
+  },
+  sill: {
+    back: 31, bend: [[22, 44, 90], [23, 55, 98], [22, 45, 94], [22, 37, 82]],
+    thumb: [[5, 34, 47], [-21, 41, 36], [-48, 40, 29]],
+  },
+  handle: {
+    back: 24, bend: [[23, 110, 168], [23, 116, 177], [23, 111, 171], [25, 93, 153]],
+    split: 6,
+    thumb: [[3, 43, 36], [-20, 48, 20], [-22, 50, -9]],
+  },
+  pinch: {
+    back: 39, bend: [[-7, 25, 76], [24, 88, 136], [29, 101, 146], [27, 100, 154]],
+    thumb: [[5, 40, 22], [-10, 37, -17], [-15, 35, -54]],
+  },
+  point: {
+    back: 39, bend: [[6, 10, 14], [25, 82, 134], [29, 95, 141], [28, 96, 151]],
+    thumb: [[4, 34, 28], [-14, 36, 4], [-18, 29, -23]],
+  },
+  open: {
+    back: 39, bend: [[-4, 4, 10], [0, 9, 16], [5, 16, 26], [10, 22, 34]],
+    thumb: [[9, 44, 32], [-6, 63, 6], [-13, 76, -23]],
+    spread: 0.13,
+  },
+} satisfies Record<string, Grip>
+export type Grasp = keyof typeof grips
+
+const tan = 0xd59553, oxblood = 0x804329, welt = 0xb87038
+function gauntlet(m: T.Material) {
+  const palm = new T.Group()
+  // Distance from the knuckles, dorsal thickness, span, centre, atlas row.
+  const stations = [
+    [147, 1, 1, 35, 4], [138, 42, 42, 35, 9], [128, 51, 53, 35, 14],
+    [126, 53, 55, 35, 17], [124, 53, 55, 35, 20], [122, 50, 52, 35, 23],
+    [112, 46, 49, 35, 35], [96, 40, 44, 35, 51], [92, 38, 43, 35, 56],
+    [90, 40, 45, 35, 59], [87, 40, 45, 35, 62], [74, 36, 42, 35, 85],
+    [69, 35, 41, 35, 94], [67, 32, 39, 35, 97], [64, 31, 38, 35, 100],
+    [60, 32, 40, 35, 104], [54, 28, 41, 35, 112], [48, 26, 42, 35, 123],
+    [39, 23, 45, 36, 143], [27, 20, 47, 38, 169], [15, 18, 48, 40, 193],
+    [5, 16, 47, 40, 211], [-3, 14, 46, 40, 226], [-9, 10, 42, 40, 237],
+    [-12, 6, 37, 40, 244], [-13, 0.1, 32, 40, 249],
+  ]
+  const sides = 48
+  const colors: number[] = []
+  const c = new T.Color()
+  const shell = loft(palm, m, stations.length, sides + 1, (i, j) => {
+    const [z, w, h, x, v] = stations[i]
+    const u = j / sides, a = (u - 0.5) * 2 * Math.PI
+    const hand = T.MathUtils.smoothstep(v, 105, 200)
+    const shape = (n: number) => Math.sign(n) * Math.abs(n) ** (1 - hand * 0.34)
+    const y = shape(Math.sin(a))
+    const fold = Math.sin(v * 0.31 + 3 * Math.sin(3 * a)) + 0.64 * Math.sin(v * 0.17 + 7 * a)
+    const r = 1 + fold * (v > 96 ? 0.026 : 0.009)
+    const pigment = v < 23 || (v >= 59 && v <= 94) ? oxblood : v < 100 ? welt : tan
+    c.setHex(pigment).multiplyScalar((v === 56 || v === 97 || v === 23 ? 0.46 : 0.95) + fold * 0.06)
+    colors.push(c.r, c.g, c.b)
+    return [(x + w * shape(Math.cos(a)) * r) / 1000, (h * y * r - 8 * (1 - hand)) / 1000,
+      (z + hand * (7 * y * y - 3 * y)) / 1000, u, 0.5 + v / 512]
+  })
+  shell.geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
+  // Double layer across the back of the knuckles, scalloped over each
+  // metacarpal. The turned edges of this panel cover the finger seams.
+  const patch = loft(palm, m, 10, 49, (i, j) => {
+    const u = j / 48, y = -43 + 87 * u
+    const crown = Math.cos(2 * Math.PI * (y - 11) / 23)
+    const t = i / 9
+    const edge = Math.min(1, i, 9 - i, j * 0.6, (48 - j) * 0.6)
+    const z = blend(24 + 2 * crown, -10 - 3 * crown + 5 * (1 - u), t)
+    const x = 60.8 - 6.4 * t - 8.8 * (y / 45) ** 4 + 0.85 * crown - (1 - edge) * 6
+    return [x / 1000, y / 1000, z / 1000, 0.36 + 0.28 * u, 0.5 + (59 + 43 * t) / 512]
+  })
+  dye(patch, 0xc18045, i => i < 49 || i >= 441 ? 0.55 : 1)
+  // Rolled brass press stud on the cinch.
+  for (const [r, x, color] of [[8, 71, 0x43261b], [6.8, 72, 0xd6a253], [4.7, 73, 0x986731]]) {
+    const cap = dye(mesh(palm, new T.SphereGeometry(r / 1000, 18, 8), m, x / 1000, 0.006, 0.08), color)
+    cap.scale.x = 0.39
+    cap.rotation.z = 0.3
+    const uv = cap.geometry.attributes.uv
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5 + uv.getX(i) * 0.09, 0.42 + uv.getY(i) * 0.04)
+  }
+  return sew(palm)
+}
+
+// Each row is a station along the three phalanges. Round the outside of
+// each joint and compress the inside. The final rows close over the nail.
+const rows = [
+  [-0.36, 0.55], [-0.2, 1.03], [0, 1.12], [0.16, 1.1], [0.35, 1.01], [0.55, 0.97],
+  [0.67, 0.95], [0.76, 0.98], [0.84, 1.01], [0.92, 1.045], [1, 1.06], [1.08, 1.03],
+  [1.16, 0.98], [1.25, 0.93], [1.38, 0.91], [1.55, 0.9], [1.69, 0.88], [1.8, 0.91],
+  [1.9, 0.95], [2, 0.97], [2.1, 0.95], [2.22, 0.91], [2.36, 0.87], [2.6, 0.86],
+  [2.85, 0.86], [3, 0.84], [3.16, 0.8], [3.31, 0.68], [3.43, 0.49], [3.5, 0.27], [3.53, 0.002],
+]
+const digits = [
+  // Height, setback, radius, bone lengths.
+  [34, 0, 11.9, 38, 25, 18], [11, -2, 12.1, 41, 27, 19],
+  [-12, 0, 11.6, 38, 26, 18], [-33, 2, 10.3, 33, 22, 16],
+  [19, 56, 15],
+]
+const sides = 20, stride = sides + 1
+const circle = Array.from({ length: stride }, (_, j) => {
+  const angle = (j / sides - 0.5) * 2 * Math.PI
+  const shape = (s: number) => Math.sign(s) * Math.abs(s) ** 0.84
+  return [shape(Math.cos(angle)), shape(Math.sin(angle))]
+})
+
+export function glove(m: T.Material) {
+  const palm = gauntlet(m)
+  const skin = new T.BufferGeometry()
+  const count = rows.length * digits.length * stride
+  const pos = new T.BufferAttribute(new Float32Array(count * 3), 3).setUsage(T.DynamicDrawUsage)
+  const uv = new T.BufferAttribute(new Float32Array(count * 2), 2)
+  const index: number[] = []
+  for (let i = 0; i < count; i++) {
+    const row = Math.floor(i / stride) % rows.length, j = i % stride
+    const t = rows[row][0]
+    const v = t < 1 ? 99 + 69 * (t - 1) : t < 2 ? 99 + 71 * (t - 1) : 170 + 53 * (t - 2)
+    uv.setXY(i, j / sides, v / 512)
+    if (row && j) index.push(i - stride - 1, i - 1, i, i - stride - 1, i, i - stride)
+  }
+  skin.setIndex(index)
+  skin.setAttribute('position', pos)
+  skin.setAttribute('uv', uv)
+  const fingers = dye(mesh(palm, skin, m), tan, i => {
+    const digit = Math.floor(i / stride / rows.length), row = Math.floor(i / stride) % rows.length
+    const [x, y] = circle[i % stride]
+    const edge = digit === 4 || (digit === 0 && y > 0) || (digit === 3 && y < 0)
+    return (edge ? 1 : 1 - 0.52 * Math.abs(y) ** 4) * (0.9 + 0.12 * x + (row > 22 ? 0.1 : 0))
+  })
+  fingers.userData.pilot = true
+  fingers.castShadow = false
+  fingers.name = 'Articulated leather'
+  const bones = Array.from({ length: 4 }, () => new T.Vector3())
+  const point = new T.Vector3(), d = new T.Vector3(), radial = new T.Vector3(), lateral = new T.Vector3()
+  const a = new T.Vector3(), b = new T.Vector3()
+  const up = new T.Vector3(0, 1, 0)
+  let lastFrom: Grasp, lastTo: Grasp, lastT: number
+  function flex(from: Grasp, to: Grasp = from, t = 0) {
+    if (from === lastFrom && to === lastTo && t === lastT) return
+    lastFrom = from
+    lastTo = to
+    lastT = t
+    const start: Grip = grips[from], end: Grip = grips[to]
+    const back = blend(start.back, end.back, t)
+    const split = blend(start.split ?? 0, end.split ?? 0, t)
+    palm.position.x = (back - 39) / 1000
+    let k = 0
+    for (const [digit, [y, z, radius, ...length]] of digits.entries()) {
+      const thumb = digit === 4
+      bones[0].set(thumb ? 30 : 39, y, z)
+      for (let i = 0; i < 3; i++) {
+        if (thumb) {
+          bones[i + 1].set(...start.thumb[i]).lerp(a.set(...end.thumb[i]), t).x += 39 - back
+        } else {
+          const bend = blend(start.bend[digit][i], end.bend[digit][i], t) * Math.PI / 180
+          const spread = (1.5 - digit) * blend(start.spread ?? 0, end.spread ?? 0, t)
+          bones[i + 1].set(-Math.sin(bend), spread, -Math.cos(bend)).setLength(length[i]).add(bones[i])
+          // The can has a central web between the middle and ring fingers.
+          if (i === 0) bones[i + 1].y += Math.sign(y) * split
+        }
+      }
+      for (const [s, size] of rows) {
+        const joint = Math.round(s)
+        const segment = Math.max(0, Math.min(2, Math.floor(s)))
+        d.subVectors(bones[segment + 1], bones[segment])
+        point.copy(bones[segment]).addScaledVector(d, s - segment)
+        if ((joint === 1 || joint === 2) && Math.abs(s - joint) < 0.42) {
+          const f = (s - joint + 0.42) / 0.84
+          const center = bones[joint]
+          a.copy(center).lerp(bones[joint - 1], 0.42).lerp(center, f)
+          b.copy(center).lerp(bones[joint + 1], 0.42 * f)
+          point.lerpVectors(a, b, f)
+          d.subVectors(b, a)
+        }
+        if (s > 3) point.copy(bones[3]).addScaledVector(d.normalize(), (s - 3) * 1.62 * radius)
+        radial.crossVectors(d, up).normalize()
+        lateral.crossVectors(radial, d).normalize()
+        const base = thumb && s < 1 ? 1.06 + 0.4 * (1 - s) : 1
+        if (s < 0) point.lerp(a.set(38, thumb ? 10 : y * 0.9, thumb ? 59 : 20), -s * 2.45)
+        for (const [x, y] of circle) {
+          const w = x * radius * size * base, h = y * radius * size * base * 0.96
+          pos.setXYZ(k++, (point.x + radial.x * w + lateral.x * h) / 1000,
+            (point.y + lateral.y * h) / 1000, (point.z + radial.z * w + lateral.z * h) / 1000)
+        }
+      }
+    }
+    pos.needsUpdate = true
+    skin.computeVertexNormals()
+    const normal = skin.attributes.normal
+    for (let i = 0; i < count; i += stride) {
+      a.fromBufferAttribute(normal, i).add(b.fromBufferAttribute(normal, i + sides)).normalize()
+      normal.setXYZ(i, a.x, a.y, a.z)
+      normal.setXYZ(i + sides, a.x, a.y, a.z)
+    }
+    skin.computeBoundingSphere()
+    skin.computeBoundingBox()
+  }
+  flex('stick')
+  return { palm, flex }
+}

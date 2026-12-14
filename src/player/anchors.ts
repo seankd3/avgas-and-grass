@@ -16,6 +16,8 @@ export const anchors = {
   // The right clamshell door's opening (the airplane's hinged panels are in src/airframe/door.ts),
   // and the handle on its lower half, closed.
   door: {
+    x: jamb.x,
+    sill: jamb.sill,
     hingeTop: jamb.top,
     hingeBottom: jamb.bottom,
     front: jamb.front,

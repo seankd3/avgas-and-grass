@@ -44,6 +44,9 @@ export function arm(leather: T.Material, fabric: T.Material, side: 1 | -1, full 
     if (upper) upper.visible = root.visible && !!shoulder
     if (!root.visible) return
     wrist.set((0.035 + palm.position.x) * side, -0.009, 0.118).applyQuaternion(root.quaternion).add(root.position)
+    // Seat the sleeve inside the cuff even when the wrist bends across
+    // the forearm, as it does while carrying a box or aiming.
+    if (!full) wrist.lerp(elbow, -0.055)
     span(forearm, elbow, wrist, 0.29, direction)
     if (upper && shoulder) span(upper, shoulder, elbow, 0.29, direction)
   }

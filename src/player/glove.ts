@@ -11,6 +11,7 @@ type Grip = {
   back: number
   bend: Bend[]
   thumb: [Point, Point, Point]
+  indexLift?: number
   spread?: number
   split?: number
 }
@@ -22,6 +23,37 @@ const round = (radius: number): Grip => ({
 })
 const grips = {
   stick: round(23),
+  toolbox: round(13),
+  rope: round(11),
+  // Side of the palm against the wood. Keep the thumb on this side of
+  // the comb and let the first finger extend separately from the fist.
+  wrist: {
+    indexLift: 0.12,
+    back: 38, bend: [[1, 9, 53], [4, 73, 123], [7, 73, 128], [11, 75, 141]],
+    thumb: [[24, 44, 38], [29, 58, 8], [32, 58, -23]],
+  },
+  pistol: {
+    indexLift: 0.07,
+    back: 37, bend: [[2, 51, 95], [9, 76, 126], [12, 78, 128], [22, 84, 126]],
+    thumb: [[2, 34, 32], [-29, 39, 20], [-32, 37, -10]],
+  },
+  cup: {
+    back: 57, bend: [[1, 51, 90], [7, 47, 96], [12, 50, 97], [17, 56, 106]],
+    thumb: [[42, 44, 17], [43, 54, -14], [37, 56, -46]],
+  },
+  forend: {
+    ...round(22),
+    thumb: [[0, 35, 40], [-19, 48, 31], [-28, 63, 26]],
+  },
+  shell: {
+    back: 39, bend: [[0, 34, 107], [-4, 32, 100], [15, 63, 118], [25, 78, 128]],
+    thumb: [[5, 35, 18], [-23, 31, -21], [-35, 23, -58]],
+  },
+  loader: {
+    back: 39, indexLift: 0.1,
+    bend: [[-7, 21, 75], [24, 88, 136], [29, 101, 146], [27, 100, 154]],
+    thumb: [[5, 40, 22], [-10, 30, -17], [-13, 26, -43]],
+  },
   lever: round(20),
   post: round(17),
   ball: {
@@ -64,7 +96,7 @@ function gauntlet(m: T.Material) {
   const palm = new T.Group()
   // Distance from the knuckles, dorsal thickness, span, centre, atlas row.
   const stations = [
-    [147, 1, 1, 35, 4], [138, 42, 42, 35, 9], [128, 51, 53, 35, 14],
+    [118, 1, 1, 35, 4], [128, 42, 42, 35, 9], [130, 50, 52, 35, 14],
     [126, 53, 55, 35, 17], [124, 53, 55, 35, 20], [122, 50, 52, 35, 23],
     [112, 46, 49, 35, 35], [96, 40, 44, 35, 51], [92, 38, 43, 35, 56],
     [90, 40, 45, 35, 59], [87, 40, 45, 35, 62], [74, 36, 42, 35, 85],
@@ -85,25 +117,13 @@ function gauntlet(m: T.Material) {
     const y = shape(Math.sin(a))
     const fold = Math.sin(v * 0.31 + 3 * Math.sin(3 * a)) + 0.64 * Math.sin(v * 0.17 + 7 * a)
     const r = 1 + fold * (v > 96 ? 0.026 : 0.009)
-    const pigment = v < 23 || (v >= 59 && v <= 94) ? oxblood : v < 100 ? welt : tan
+    const pigment = v < 14 ? 0x3e251b : v < 23 || (v >= 59 && v <= 94) ? oxblood : v < 100 ? welt : tan
     c.setHex(pigment).multiplyScalar((v === 56 || v === 97 || v === 23 ? 0.46 : 0.95) + fold * 0.06)
     colors.push(c.r, c.g, c.b)
     return [(x + w * shape(Math.cos(a)) * r) / 1000, (h * y * r - 8 * (1 - hand)) / 1000,
       (z + hand * (7 * y * y - 3 * y)) / 1000, u, 0.5 + v / 512]
   })
   shell.geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-  // Double layer across the back of the knuckles, scalloped over each
-  // metacarpal. The turned edges of this panel cover the finger seams.
-  const patch = loft(palm, m, 10, 49, (i, j) => {
-    const u = j / 48, y = -43 + 87 * u
-    const crown = Math.cos(2 * Math.PI * (y - 11) / 23)
-    const t = i / 9
-    const edge = Math.min(1, i, 9 - i, j * 0.6, (48 - j) * 0.6)
-    const z = blend(24 + 2 * crown, -10 - 3 * crown + 5 * (1 - u), t)
-    const x = 60.8 - 6.4 * t - 8.8 * (y / 45) ** 4 + 0.85 * crown - (1 - edge) * 6
-    return [x / 1000, y / 1000, z / 1000, 0.36 + 0.28 * u, 0.5 + (59 + 43 * t) / 512]
-  })
-  dye(patch, 0xc18045, i => i < 49 || i >= 441 ? 0.55 : 1)
   // Rolled brass press stud on the cinch.
   for (const [r, x, color] of [[8, 71, 0x43261b], [6.8, 72, 0xd6a253], [4.7, 73, 0x986731]]) {
     const cap = dye(mesh(palm, new T.SphereGeometry(r / 1000, 18, 8), m, x / 1000, 0.006, 0.08), color)
@@ -186,7 +206,8 @@ export function glove(m: T.Material) {
           bones[i + 1].set(...start.thumb[i]).lerp(a.set(...end.thumb[i]), t).x += 39 - back
         } else {
           const bend = blend(start.bend[digit][i], end.bend[digit][i], t) * Math.PI / 180
-          const spread = (1.5 - digit) * blend(start.spread ?? 0, end.spread ?? 0, t)
+          let spread = (1.5 - digit) * blend(start.spread ?? 0, end.spread ?? 0, t)
+          if (!digit) spread += blend(start.indexLift ?? 0, end.indexLift ?? 0, t)
           bones[i + 1].set(-Math.sin(bend), spread, -Math.cos(bend)).setLength(length[i]).add(bones[i])
           // The can has a central web between the middle and ring fingers.
           if (i === 0) bones[i + 1].y += Math.sign(y) * split

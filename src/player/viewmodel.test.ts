@@ -1,0 +1,168 @@
+import * as T from 'three'
+import { expect, it } from 'vitest'
+import { contacts, expectContact } from './contact-test'
+import { newGun, update } from './guns'
+import type { Kind } from './inventory'
+import type { Materials } from './models'
+import { viewModel, type ViewInput } from './viewmodel'
+
+function fixture(kind: Kind | null) {
+  const material = new T.MeshStandardMaterial()
+  const scene = new T.Scene()
+  const vm = viewModel(scene, new Proxy({} as Materials, { get: () => material }))
+  const input: ViewInput = {
+    camera: new T.PerspectiveCamera(), kind,
+    gun: kind === 'shotgun' || kind === 'revolver' ? newGun(kind) : null,
+    aim: 0, sprint: 0, speed: 0, strafe: 0, grounded: true, vy: 0, turn: [0, 0],
+    wall: 9, reach: 0, pour: 0, hidden: false, fuel: 0,
+  }
+  const step = (dt = 1 / 60) => vm.update(dt, input)
+  step()
+  step(0.25)
+  const left = vm.rig.getObjectByName('Left glove')!, right = vm.rig.getObjectByName('Right glove')!
+  return { vm, input, step, left, right, scene }
+}
+
+it('tracks the moving pump at hip, in recoil, at the eye and while sprinting', () => {
+  const { vm, input, left, right, step } = fixture('shotgun')
+  vm.fire('shotgun')
+  for (const t of [0.42, 0.31, 0.22, 0.12, 0]) {
+    Object.assign(input.gun!, { phase: 'pump', t })
+    input.aim = t > 0.25 ? 1 : 0
+    input.sprint = t < 0.15 ? 1 : 0
+    step()
+    expectContact(contacts(left, vm.shotgun.support, p => Math.hypot(p.x, p.y) - 0.022))
+    expectContact([contacts(right, vm.shotgun.trigger,
+      p => Math.max(Math.abs(p.x) - 0.0025, Math.abs(p.y) - 0.011, Math.abs(p.z) - 0.003))[0]])
+  }
+})
+
+it('holds the rounds through the reach and keeps the right hand in place', () => {
+  for (const kind of ['shotgun', 'revolver'] as const) {
+    const { vm, input, step, left, right } = fixture(kind)
+    const big = kind === 'shotgun'
+    const prop = vm.rig.getObjectByName(big ? 'Loose shell' : 'Loader')!
+    for (const fraction of [0.28, 0.5, 0.62]) {
+      Object.assign(input.gun!, { phase: big ? 'insert' : 'load', t: (1 - fraction) * (big ? 0.46 : 0.72), live: 2 })
+      input.aim = fraction
+      step()
+      expect(prop.visible).toBe(true)
+      const [index, , , , thumb] = contacts(left, prop, p => big
+        ? Math.max(Math.hypot(p.x, p.z) - 0.0105, Math.abs(p.y) - 0.032)
+        : Math.max(Math.hypot(p.x, p.y) - 0.01, Math.abs(p.z - 0.016) - 0.01))
+      expectContact([index, thumb])
+      expectContact([contacts(right, vm[kind].trigger,
+        p => Math.max(Math.abs(p.x) - 0.003, Math.abs(p.y) - 0.011, Math.abs(p.z) - 0.003))[0]])
+    }
+  }
+})
+
+it('returns from an interrupted reload without teleporting the supporting hand', () => {
+  for (const phase of ['reloadIn', 'insert']) {
+    const { input, step, left } = fixture('shotgun')
+    Object.assign(input.gun!, { phase, t: 0.16 })
+    step()
+    const at = left.getWorldPosition(new T.Vector3())
+    input.gun = update(input.gun!, { fire: true, reload: false }, 0.001).gun
+    step(0)
+    expect(at.distanceTo(left.getWorldPosition(new T.Vector3()))).toBeLessThan(0.0001)
+  }
+})
+
+it('grips both crate handles, releases the dropped item once and excludes the rig from picking', () => {
+  const { vm, scene, input, step, right, left } = fixture('crate')
+  for (const hand of [left, right]) {
+    expect(hand.visible).toBe(true)
+    const handle = vm.rig.getObjectByName(hand === left ? 'Left rope' : 'Right rope')!
+    expectContact(contacts(hand, handle, p => Math.hypot(p.x, p.y) - 0.011))
+  }
+  const picker = new T.Raycaster(new T.Vector3(), right.getWorldPosition(new T.Vector3()).normalize())
+  scene.updateMatrixWorld()
+  expect(picker.intersectObject(right).length).toBeGreaterThan(0)
+  expect(picker.intersectObject(scene)).toHaveLength(0)
+  vm.drop()
+  input.kind = null
+  step()
+  expect(vm.ready).toBe(false)
+  expect(left.visible && right.visible).toBe(true)
+  step(0.2)
+  expect(vm.rig.visible).toBe(false)
+  let meshes = 0, disposed = 0, instances = 0
+  vm.rig.traverse(o => {
+    if (o instanceof T.InstancedMesh) o.addEventListener('dispose', () => instances++)
+    if (!(o instanceof T.Mesh)) return
+    meshes++
+    o.geometry.addEventListener('dispose', () => disposed++)
+  })
+  vm.dispose()
+  expect(scene.children).toHaveLength(0)
+  expect(disposed).toBe(meshes)
+  expect(instances).toBe(1)
+})
+
+it('keeps swaps, binoculars and the pickup continuous, including a half-open hand', () => {
+  const { vm, input, step, right } = fixture(null)
+  input.reach = 0.6
+  step(0.1)
+  const before = right.getWorldPosition(new T.Vector3())
+  input.kind = 'shotgun'
+  input.gun = newGun(input.kind)
+  step(0)
+  expect(right.getWorldPosition(new T.Vector3()).distanceTo(before)).toBeLessThan(0.001)
+  step(0.25)
+  input.kind = 'revolver'
+  input.gun = newGun(input.kind)
+  step(0.08)
+  expect(vm.shotgun.root.visible).toBe(true)
+  expect(vm.revolver.root.visible).toBe(false)
+  step(0.09)
+  expect(vm.shotgun.root.visible).toBe(false)
+  expect(vm.revolver.root.visible).toBe(true)
+  step(0.25)
+  input.hidden = true
+  step(0.2)
+  expect(vm.rig.visible).toBe(false)
+})
+
+it('keeps the eye clear at full aim, with a close wall, and through the lowering arc', () => {
+  const p = new T.Vector3()
+  for (const kind of ['shotgun', 'revolver', 'jerrycan', 'crate', 'toolbox'] as const) {
+    const { vm, input, step } = fixture(kind)
+    let clearance = Infinity
+    for (let frame = 0; frame < 45; frame++) {
+      input.aim = input.gun ? Math.min(frame / 10, 1) : 0
+      if (frame === 15 && input.gun) vm.fire(input.gun.kind)
+      if (frame === 20) input.wall = 0.08
+      if (frame === 35) input.hidden = true
+      step()
+      vm.rig.updateMatrixWorld()
+      vm.rig.traverseVisible(o => {
+        if (!(o instanceof T.Mesh)) return
+        const pos = o.geometry.attributes.position
+        for (let i = 0; i < pos.count; i++) {
+          p.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld)
+          // The elbows and butt can be behind the eye, outside the frustum.
+          if (Math.abs(p.x) < 0.025 && Math.abs(p.y) < 0.016) clearance = Math.min(clearance, -p.z)
+        }
+      })
+    }
+    expect(clearance, kind).toBeGreaterThan(0.012)
+  }
+})
+
+it('keeps the support hand in place across consecutive reload phases', () => {
+  for (const kind of ['shotgun', 'revolver'] as const) {
+    const { input, left, step } = fixture(kind)
+    const phases = kind === 'shotgun' ? ['reloadIn', 'insert', 'reloadOut'] : ['open', 'eject', 'load', 'close']
+    for (const phase of phases) {
+      Object.assign(input.gun!, { phase, t: 0, tube: 4, live: 2 })
+      step()
+      const at = left.getWorldPosition(new T.Vector3())
+      const orientation = left.getWorldQuaternion(new T.Quaternion())
+      input.gun = update(input.gun!, { fire: false, reload: false }, 0).gun
+      step(0)
+      expect(left.getWorldPosition(new T.Vector3()).distanceTo(at), phase).toBeLessThan(0.0001)
+      expect(left.getWorldQuaternion(new T.Quaternion()).angleTo(orientation), phase).toBeLessThan(0.0001)
+    }
+  }
+})

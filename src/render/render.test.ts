@@ -190,3 +190,30 @@ it('starts large buffers below native and backs off repeated failed promotions',
   for (let i = 0; i < 1100; i++) tick(1 / 60, pixels)
   expect(tick(1 / 60, pixels)).toBeCloseTo(start)
 })
+
+it('clears world depth for the on-foot rig and reuses the sun shadow even after a failed frame', () => {
+  const scene = new T.Scene(), rig = new T.Group(), hand = new T.Mesh(), sun = new T.DirectionalLight()
+  const camera = new T.PerspectiveCamera(62, 16 / 9, 0.045, 17000)
+  rig.add(hand)
+  scene.add(rig, sun)
+  const frames: unknown[] = []
+  const renderer = {
+    autoClearColor: true,
+    render() {
+      frames.push([camera.near, hand.layers.test(camera.layers), this.autoClearColor,
+        sun.layers.test(camera.layers), sun.shadow.autoUpdate])
+      if (!this.autoClearColor) throw new Error('interrupted')
+    },
+  }
+  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, new T.Group(), sun)
+  pipeline.setViewModel(rig)
+  expect(() => pipeline.render(camera, false)).toThrow('interrupted')
+  expect(hand.layers.mask).toBe(1)
+  expect(sun.layers.mask).toBe(1)
+  rig.visible = false
+  pipeline.render(camera, false)
+  expect(frames).toEqual([
+    [0.045, false, true, true, true], [0.012, true, false, true, false], [0.045, true, true, true, true],
+  ])
+  pipeline.dispose()
+})

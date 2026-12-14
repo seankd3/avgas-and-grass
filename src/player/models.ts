@@ -274,7 +274,7 @@ export function shotgun(m: Materials) {
   const trigger = boxAt(g, m.blued, 0, 0.0, -0.068, 0.005, 0.022, 0.006)
   trigger.rotation.x = 0.25
   // Walnut stock with a black recoil pad and sling swivels.
-  const stock = profile(
+  profile(
     g,
     m.walnut,
     [
@@ -285,12 +285,14 @@ export function shotgun(m: Materials) {
       [0.33, -0.1],
       [0.2, -0.06],
       [0.08, -0.012],
-      [0.04, -0.004],
+      [0.033, -0.025],
+      [0.018, -0.057],
+      [-0.007, -0.05],
       [-0.02, 0.004],
     ],
     0.04,
   )
-  const pad = profile(g, m.rubber, [[0.33, 0.052], [0.355, 0.054], [0.355, -0.104], [0.33, -0.102]], 0.044, 0.003)
+  profile(g, m.rubber, [[0.33, 0.052], [0.355, 0.054], [0.355, -0.104], [0.33, -0.102]], 0.044, 0.003)
   add(g, new T.TorusGeometry(0.008, 0.0015, 6, 12), m.blued, 0, -0.08, 0.27).rotation.y = Math.PI / 2
   add(g, new T.TorusGeometry(0.008, 0.0015, 6, 12), m.blued, 0, 0.012, -0.692).rotation.y = Math.PI / 2
   // Side saddle on the left of the receiver, showing the reserve shells.
@@ -302,8 +304,6 @@ export function shotgun(m: Materials) {
     g.add(shell)
     saddle.push(shell)
   }
-  // A shell for the hand to feed into the loading port, and one for the ejection.
-  const loose = shellModel(m)
   const muzzle = new T.Object3D()
   muzzle.position.set(0, axis, -0.76)
   g.add(muzzle)
@@ -311,10 +311,9 @@ export function shotgun(m: Materials) {
   port.position.set(0.02, 0.05, -0.15)
   g.add(port)
   const support = new T.Object3D() // where the left hand holds the pump
-  support.position.set(0, 0.008, -0.39)
+  support.position.set(0, forend.position.y, forend.position.z)
   pump.add(support)
-  // The stock sits under the cheek when aiming; the view hides it then, as the eye would.
-  return { root, pump, saddle, loose, muzzle, port, support, bead, ring, stock: [stock, pad], sight: axis + 0.0235 - 0.02, length: 0.84 }
+  return { root, pump, saddle, trigger, muzzle, port, support, bead, ring, sight: axis + 0.0235 - 0.02, length: 0.84 }
 }
 export function shellModel(m: Materials) {
   const shell = new T.Group()
@@ -346,7 +345,7 @@ export function revolver(m: Materials) {
   for (const s of [-1, 1]) boxAt(g, m.blued, s * 0.0042, axis + 0.034, -0.012, 0.0042, 0.007, 0.012)
   // Cylinder on a crane that swings out to the left for loading.
   const crane = new T.Group()
-  crane.position.set(-0.012, axis - 0.02, 0)
+  crane.position.y = axis - 0.02
   g.add(crane)
   // The cylinder axis sits below the bore, so the chamber at twelve o'clock lines up with it.
   const cylinder = new T.Group()
@@ -354,7 +353,23 @@ export function revolver(m: Materials) {
   crane.add(cylinder)
   const drum = add(cylinder, new T.CylinderGeometry(0.0205, 0.0205, 0.044, 6 * 6), m.stainless)
   drum.rotation.x = Math.PI / 2
-  boxAt(crane, m.stainless, 0.002, 0.004, -0.06, 0.006, 0.008, 0.07)
+  // Keep the short connecting arm seated at both ends while the drum
+  // swings out. Return its centre in item space for the animated hand.
+  const bridge = boxAt(g, m.stainless, 0, 0, 0, 0.01, 0.012, 1)
+  const hinge = new T.Vector3(-0.011, 0.022, -0.088)
+  const center = new T.Vector3(), span = new T.Vector3(), forward = new T.Vector3(0, 0, 1)
+  function swing(amount: number) {
+    crane.rotation.z = amount * 1.3
+    crane.position.x = -0.012 - 0.04 * amount
+    center.copy(cylinder.position).applyQuaternion(crane.quaternion).add(crane.position)
+    span.subVectors(center, hinge)
+    span.z -= 0.017
+    bridge.position.copy(hinge).addScaledVector(span, 0.5)
+    bridge.scale.z = span.length()
+    bridge.quaternion.setFromUnitVectors(forward, span.normalize())
+    return center.add(g.position)
+  }
+  swing(0)
   const chambers: { round: T.Object3D; nose: T.Object3D }[] = []
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2
@@ -404,10 +419,7 @@ export function revolver(m: Materials) {
   const muzzle = new T.Object3D()
   muzzle.position.set(0, axis, -0.205)
   g.add(muzzle)
-  const support = new T.Object3D()
-  support.position.set(0, axis - 0.09, 0.03)
-  g.add(support)
-  return { root, crane, cylinder, chambers, hammer, muzzle, support, sight: axis + 0.0305, length: 0.3 }
+  return { root, swing, crane, cylinder, chambers, hammer, muzzle, trigger, sight: axis + 0.0305, length: 0.3 }
 }
 
 export function jerrycan(m: Materials) {
@@ -454,7 +466,7 @@ export function toolbox(m: Materials) {
   }
   const grip = add(root, new T.CylinderGeometry(0.013, 0.013, 0.26, 16), m.rubber, 0, 0.152, 0)
   grip.rotation.z = Math.PI / 2
-  return { root }
+  return { root, grip }
 }
 
 export function crate(m: Materials) {
@@ -471,11 +483,21 @@ export function crate(m: Materials) {
     boxAt(root, m.batten, 0, (y * 0.38) / 2, 0.19, 0.6, 0.035, 0.012)
     boxAt(root, m.batten, 0, (y * 0.38) / 2, -0.19, 0.6, 0.035, 0.012)
   }
-  for (const s of [-1, 1]) {
-    const rope = add(root, new T.TorusGeometry(0.05, 0.008, 6, 16, Math.PI), m.tarp, s * 0.3, 0.06, 0)
-    rope.rotation.y = Math.PI / 2
-  }
-  return { root }
+  // The rope pulls taut in the middle, leaving room between the
+  // knuckles and the planks. Use the same handles on the stowed crate.
+  const handles = [-1, 1].map(side => {
+    const path = new T.CurvePath<T.Vector3>()
+    const points = [[0.286, 0.082, -0.096], [0.345, 0.145, -0.063],
+      [0.345, 0.145, 0.063], [0.286, 0.082, 0.096]].map(([x, y, z]) => new T.Vector3(x * side, y, z))
+    for (let i = 1; i < points.length; i++) path.add(new T.LineCurve3(points[i - 1], points[i]))
+    const handle = new T.Object3D()
+    handle.name = side < 0 ? 'Left rope' : 'Right rope'
+    handle.position.lerpVectors(points[1], points[2], 0.5)
+    root.add(handle)
+    add(root, new T.TubeGeometry(path, 32, 0.011, 10), m.tarp)
+    return handle
+  })
+  return { root, handles }
 }
 
 export function itemModel(kind: Kind, m: Materials): T.Group {

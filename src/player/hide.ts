@@ -58,14 +58,26 @@ export function gloveFinish() {
       light -= 0.28 * bell((Math.abs(x) - 130) / 26)
     } else {
       welt(Math.abs(x) - 126, y, 2.1)
-      if (y > 105 && y < 225) {
-        const t = (y - 105) / 120
+      if (y > 105 && y < 174) {
+        const t = (y - 105) / 69
         const end = Math.min(1, t * 12, (1 - t) * 12)
         for (const lane of [-1, 0, 1]) {
           const d = x - lane * (26 + t * 22)
           h += end * 2.6 * bell(d / 5)
           welt(Math.abs(d) - 4, y, 1.15)
         }
+      }
+      // Sew the reinforcement directly into the dorsal UVs. A rounded
+      // rectangle follows the leather even at the edges of the hand.
+      if (y > 145 && Math.abs(x) < 120) {
+        const dx = Math.abs(x) - 72, dy = Math.abs(y - 202) - 19
+        const edge = 14 - Math.hypot(Math.max(0, dx), Math.max(0, dy)) - Math.min(0, Math.max(dx, dy))
+        const panel = clamp(0.5 + edge * 0.4)
+        const along = dx > dy ? y : x
+        const stitch = bell((edge - 6) / 1.12) * clamp(0.85 + Math.cos(along * 0.65) * 1.7)
+        h += panel * 1.7 - 1.6 * bell(edge) - 0.78 * bell(edge - 6) + 1.35 * stitch
+        light -= panel * 0.15 + 0.44 * bell(edge / 1.55) + 0.32 * bell((edge - 6) / 1.7)
+        thread = Math.max(thread, stitch)
       }
       for (const seam of [25, 65, 94]) welt(y - seam, x * 1.25, 1.65)
       const gather = Math.sin(y * 0.72 + 2 * Math.sin(x * wave * 5) + wear * 0.6) * bell((y - 109) / 15)

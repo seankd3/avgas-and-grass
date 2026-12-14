@@ -103,6 +103,11 @@ export function createPipeline(
     }
   }
 
+  let foreground: T.Object3D | undefined
+  function setViewModel(rig: T.Object3D) {
+    foreground = rig
+  }
+
   function render(camera: T.PerspectiveCamera, cockpit: boolean) {
     direction.subVectors(sun.position, sun.target.position).normalize()
     snapSun(sun, direction, texel)
@@ -114,6 +119,8 @@ export function createPipeline(
     const shadow = sun.shadow
     shadow.intensity = strength
     shadow.autoUpdate = strength > 0 || !shadow.map
+    const hands = !cockpit && foreground?.visible
+    const lightMask = sun.layers.mask
     const airborne = cockpit && strength === 0
     let shifted = false
     const mask = camera.layers.mask, background = scene.background
@@ -127,6 +134,9 @@ export function createPipeline(
         warmed = true
         void renderer.compileAsync(scene, camera)
       }
+      // Carry the first-person layer through the same native-resolution
+      // depth clear as the cabin. Reuse the world shadow map on foot.
+      if (hands) foreground!.traverse(moveToCabin)
       nearSun.visible = cockpit
       if (cockpit) {
         // Includes instruments and weather glass attached after construction.
@@ -153,7 +163,11 @@ export function createPipeline(
         renderer.setViewport(viewport)
         output.render(renderer)
       }
-      if (!cockpit) return
+      if (!cockpit && !hands) return
+      if (hands) {
+        sun.layers.enable(cabin)
+        shadow.autoUpdate = false
+      }
       // Clear depth only. The 17 km landscape never shares quantization
       // with the pilot's 12 mm near plane. Instruments stay at native size.
       if (airborne) {
@@ -174,7 +188,11 @@ export function createPipeline(
     } finally {
       if (post && renderer.getRenderTarget()) renderer.setRenderTarget(null)
       if (frame) renderer.setViewport(viewport)
-      if (cockpit) {
+      if (cockpit || hands) {
+        if (hands) {
+          sun.layers.mask = lightMask
+          shadow.autoUpdate = true
+        }
         if (shifted) {
           translateCabin(1)
           camera.position.copy(eye)
@@ -205,5 +223,5 @@ export function createPipeline(
     output.dispose()
     post?.dispose()
   }
-  return { render, resize, setPostQuality, dispose }
+  return { render, resize, setPostQuality, setViewModel, dispose }
 }

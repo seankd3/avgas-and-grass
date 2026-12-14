@@ -204,6 +204,7 @@ const onFoot = await walkAround({
   // nothing of the on-foot module's is under the dot.
   use: () => career.interact(),
 })
+pipeline.setViewModel(onFoot.viewRig)
 // Shots on foot reach the animals: each pellet is tested against them, and hits are reported back.
 onFoot.addTarget(wildlife.target)
 onFoot.onHit(wildlife.onHit)

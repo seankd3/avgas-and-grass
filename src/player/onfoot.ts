@@ -595,7 +595,10 @@ export async function onFoot(d: Deps) {
     if (i.drop) {
       const r = I.drop(inv)
       inv = r.inv
-      if (r.dropped) release(r.dropped, true)
+      if (r.dropped) {
+        view.drop()
+        release(r.dropped, true)
+      }
     }
     // Interaction.
     focus = pick()
@@ -877,6 +880,7 @@ export async function onFoot(d: Deps) {
   const api = {
     step,
     frame,
+    viewRig: view.rig,
     view: viewCamera,
     posePilot(seated: boolean, walking: boolean, dt: number) {
       pilot.pose(seated, walking ? transition : null, d.camera, dt)

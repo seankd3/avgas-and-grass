@@ -69,18 +69,21 @@ export const fragmentShader = /* glsl */ `
     float shallow = 1.-smoothstep(.75,2.85,depth);
     float knots = length(wind)*1.94384;
     vec2 down = wind/max(.01,length(wind));
-    vec4 train = breakers(p);
     vec4 swell = texture2D(field,(p-windDrift*.17)*.024);
     // Long low-contrast wind lanes ride the current of air. A passing
     // gust roughens dark patches of the otherwise specular surface.
     vec2 q = p-windDrift*.074;
     vec2 stretch = vec2(.034,.0036);
-    float lanes = mix(texture2D(field,along(q,axes.xy)*stretch).b,
+    float lanes = sector<.01 ? texture2D(field,along(q,axes.xy)*stretch).b-.5
+                : sector>.99 ? texture2D(field,along(q,axes.zw)*stretch).b-.5
+                : mix(texture2D(field,along(q,axes.xy)*stretch).b,
                       texture2D(field,along(q,axes.zw)*stretch).b,sector)-.5;
     float gust = .65*(swell.b-.5)+.7*lanes+.42*(reach.b-.5);
     float breeze = smoothstep(.2,20.,knots*(1.+gust));
     float gale = smoothstep(13.,32.,knots);
     float energy = smoothstep(.02,.85,depth)*(1.-.34*river);
+    float white = smoothstep(12.,19.,knots)*energy;
+    vec4 train = ((.28*breeze+.37*gale)*energy>.001 || white>0.) ? breakers(p) : vec4(0.);
 
     vec4 shoal = texture2D(field,p/61.);
     float riffle = river*shallow*smoothstep(.34,.66,shoal.b+.65*wake)*smoothstep(.18,1.2,speed+wake);
@@ -115,20 +118,22 @@ export const fragmentShader = /* glsl */ `
       stream = thread*river;
       // Shallow standing waves stay over the same gravel while the water
       // and broken crests slide over them.
-      standing = texture2D(waves,vec2(lateral*.014,(p.y+shoal.b*3.)*.051))-.5;
+      if(riffle>0.) standing = texture2D(waves,vec2(lateral*.014,(p.y+shoal.b*3.)*.051))-.5;
     }
     float phase = time*.31 + reach.b*.48;
-    vec4 wave, chop;
+    vec4 wave, chop = vec4(0.);
     mat2 rot = mat2(.8,.6,-.6,.8);
     vec2 ripples = p-windDrift*.055;
     if(river>0.){
       wave = drift(ripples*.114,velocity*(.114/.31),phase);
-      chop = drift(rot*ripples*.53,rot*velocity*(.53/.31),phase+.27);
+      if(dist<360.) chop = drift(rot*ripples*.53,rot*velocity*(.53/.31),phase+.27)*(1.-smoothstep(240.,360.,dist));
     }else{
       wave = texture2D(waves,ripples*.114)-.5;
-      chop = texture2D(waves,rot*ripples*.53)-.5;
+      if(dist<360.) chop = (texture2D(waves,rot*ripples*.53)-.5)*(1.-smoothstep(240.,360.,dist));
     }
-    vec4 capillary = texture2D(waves,(p-windDrift*.028)*2.3)-.5;
+    vec4 capillary = dist<110.
+      ? (texture2D(waves,(p-windDrift*.028)*2.3)-.5)*(1.-smoothstep(65.,110.,dist))
+      : vec4(0.);
     vec2 tilt = (swell.rg-.5)*.088 + wave.rg*.154 + chop.rg*rot*.177 + capillary.rg*.119;
     tilt += .45*down*dot(tilt,down);
     tilt *= (.075 + breeze*(1.34+gust) + .30*speed + .52*riffle + .88*stream);
@@ -164,10 +169,15 @@ export const fragmentShader = /* glsl */ `
     vec3 silt = mix(pool,mix(flour,outwash,grey),load);
     silt *= (.54+.46*direct)*(1.-.22*smoothstep(3.,12.,depth));
     vec3 body = silt;
-    if(depth<8.){
-      vec2 bed = p + transmitted.xz*path;
-      float caustic = 1.-smoothstep(.0,.075,abs(chop.b+wave.b*.64));
-      vec3 bottom = gravel(bed) * (.96 + .43*direct*caustic*smoothstep(.0,.42,depth));
+    if(depth<8. && max(transmission.r,max(transmission.g,transmission.b))>.008){
+      vec3 meanBottom = vec3(.24,.20,.17)*.55*(.52+direct*max(0.,sun.y))*.98;
+      vec3 bottom = meanBottom;
+      if(dist<180.){
+        vec2 bed = p + transmitted.xz*path;
+        float caustic = 1.-smoothstep(.0,.075,abs(chop.b+wave.b*.64));
+        vec3 nearBed = gravel(bed) * (.96 + .43*direct*caustic*smoothstep(.0,.42,depth));
+        bottom = mix(nearBed,meanBottom,smoothstep(120.,180.,dist));
+      }
       body = mix(silt,bottom,transmission);
     }
 
@@ -199,11 +209,10 @@ export const fragmentShader = /* glsl */ `
     // Foam left behind a breaking front is transported at a fraction
     // of its phase speed. Sample older crest positions in the moving
     // water frame, fading them into streaks between successive breaks.
-    float threshold = .33-.077*gale;
-    float steep = train.b+.34*train.g+.51*gust;
-    float cap = smoothstep(threshold-.055,threshold+.054,steep+.17*broken);
-    float white = smoothstep(12.,19.,knots)*energy;
     if(white>0.){
+      float threshold = .33-.077*gale;
+      float steep = train.b+.34*train.g+.51*gust;
+      float cap = smoothstep(threshold-.055,threshold+.054,steep+.17*broken);
       vec2 slip = wind*.19-velocity;
       // Two overlapping generations of bubbles. Between births the
       // age term cancels wave travel, leaving the foam to drift at 5%

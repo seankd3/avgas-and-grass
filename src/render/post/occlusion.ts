@@ -40,18 +40,21 @@ export const occlusion = depth + /* glsl */ `
     // Fixed golden-angle spiral. No per-frame jitter or temporal history.
     // Cap the footprint near the eye so fine contacts still get samples.
     float radius = min(1.65, 64. * texel.y * frustum.y * z);
+    float invR2 = 1. / (radius * radius);
+    vec2 stepScale = (radius / z) / frustum.xy;
+    vec2 invTexel = 1. / texel;
     vec2 axis = vec2(.8,.6);
     float sum = 0.;
     for (int i = 0; i < TAPS; ++i) {
       float t = (float(i) + .5) / float(TAPS);
-      vec2 delta = axis * (radius * t / z) / frustum.xy;
+      vec2 delta = axis * (t * stepScale);
       // Snap the reconstructed ray to the actual depth texel.
-      vec2 uv = clamp(center + floor(delta / texel + .5) * texel, .5*texel, 1.-.5*texel);
+      vec2 uv = clamp(center + floor(delta * invTexel + .5) * texel, .5*texel, 1.-.5*texel);
       float sampleZ = distanceAt(uv);
       vec3 v = (sampleZ - z) * ray + vec3((uv - center) * frustum.xy * sampleZ, 0.);
       float d2 = dot(v, v);
       float cosine = (dot(v, normal) - .002) * inversesqrt(d2 + .00001);
-      sum += max(0., cosine - .09) * max(0., 1. - d2 / (radius * radius));
+      sum += max(0., cosine - .09) * max(0., 1. - d2 * invR2);
       axis = mat2(-.737369,.675490,-.675490,-.737369) * axis;
     }
     gl_FragColor.r = min(.42, sum * (2.35 / float(TAPS))) * (1. - smoothstep(.5*contactRange,contactRange,z));

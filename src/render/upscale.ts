@@ -24,16 +24,24 @@ export const reconstruct = /* glsl */ `
       edge /= .15 + luma(hi);
     #endif
     float power = dot(edge,edge);
-    vec2 along = edge * (.64 * inversesqrt(power + .0004));
-    vec3 line = .5 * (tap(along) + tap(-along));
-    float strong = smoothstep(.0025,.045,power);
     vec3 detail = c - .25 * (n+s+e+w);
-    vec3 result = mix(c,line,.55*strong) + detail * (sharpness-.30*strong);
+    vec3 result;
+    if (power > .0025) {
+      vec2 along = edge * (.64 * inversesqrt(power + .0004));
+      vec3 line = .5 * (tap(along) + tap(-along));
+      float strong = smoothstep(.0025,.045,power);
+      result = mix(c,line,.55*strong) + detail * (sharpness-.30*strong);
+    } else {
+      result = c + detail * sharpness;
+    }
     #ifdef CAMERA_HDR
       // Fractional radial red/blue displacement from the same four taps.
       vec2 p = vUv * 2. - 1.;
-      vec3 gradient = (e-w)*p.x + (n-s)*p.y;
-      result += gradient * vec3(.055,0.,-.055) * smoothstep(.45,1.8,dot(p,p));
+      float r2 = dot(p,p);
+      if (r2 > .45) {
+        vec3 gradient = (e-w)*p.x + (n-s)*p.y;
+        result += gradient * vec3(.055,0.,-.055) * smoothstep(.45,1.8,r2);
+      }
     #endif
     return clamp(result,min(c,lo),max(c,hi));
   }`

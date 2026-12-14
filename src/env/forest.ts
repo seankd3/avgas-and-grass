@@ -87,6 +87,10 @@ export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, prev
       float relief=1.-smoothstep(86.,168.,dist);
       float fade=${fade};
       visibility=smoothstep(0.,.56,fade)*(1.-smoothstep(.52*reach,reach,dist));
+      if(visibility<.03) {
+        gl_Position=vec4(2.,2.,2.,1.);
+        return;
+      }
       vec3 offset, outward;
       float light;
       above=vec3(0.);
@@ -117,6 +121,10 @@ export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, prev
         float pitch=smoothstep(.38,.98,view.y);
         weights=vec3(abs(local.y),abs(local.x),pitch*max(0.,view.y));
         weights/=max(.00001,dot(weights,vec3(1.)));
+        // Drop negligible (<4.5%) octahedral faces continuously so most fragments
+        // execute 1-2 atlas fetches instead of all 3.
+        weights=max(vec3(0.),weights-.045);
+        weights/=max(.00001,dot(weights,vec3(1.)));
         vMapUv=sideUV(id,local.y>=0.?0.:2.,uv);
         secondUV=sideUV(id,local.x>=0.?1.:3.,uv);
         vec2 axis=right.xz*rotate;
@@ -134,10 +142,10 @@ export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, prev
           vec3 oldEye=taaEye-root, oldUp;
           priorCrown=cardOffset(normalize(oldEye),cardRight(oldEye),w,h,oldUp);
         }
-        priorCrown.x+=sway(previousWind,h,root);
+        if(dist<260.) priorCrown.x+=sway(previousWind,h,root);
         priorCrown+=root;
       #endif
-      offset.x+=sway(wind,h,root);
+      if(dist<260.) offset.x+=sway(wind,h,root);
       vec3 transformed=offset/vec3(w,h,w);
       vec3 tint=vec3(instanceColor.g,instanceColor.b,instanceColor.b*.88);
       vColor.rgb=tint*clamp(.38+.69*offset.y/h,.38,1.07)*light;
@@ -149,7 +157,9 @@ export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, prev
       shader.fragmentShader.replace(
         '#include <map_fragment>',
         `
-      vec4 sampleColor=crown(map,vMapUv)*weights.x;
+      if(visibility<.03) discard;
+      vec4 sampleColor=vec4(0.);
+      if(weights.x>0.) sampleColor+=crown(map,vMapUv)*weights.x;
       if(weights.y>0.) sampleColor+=crown(map,secondUV)*weights.y;
       if(weights.z>0.) {
         vec2 top=(vec2(128.*above.z+16.,1040.)+clamp(above.xy,0.,1.)*96.)/vec2(2048.,1152.);
@@ -215,10 +225,17 @@ function branchMaterial(
       vColor.rgb *= mix(vec3(.72,.86,.91),vec3(1.39,1.12,.83),variation)
         * (.37+.63*shade)*(.18+.78*max(0.,position.y));
       transformed.x += position.y*position.y*(.061*gust+.028*sin(4.1*wind+phase*7.+offset.z*5.));
-      if (fade >= 1.) transformed = vec3(0.);
+      if (fade >= 1.) {
+        gl_Position = vec4(2.,2.,2.,1.);
+        return;
+      }
       `
           : `
       fade=${fade};
+      if(fade >= 1.) {
+        gl_Position = vec4(2.,2.,2.,1.);
+        return;
+      }
       // Stiff lower bole, coherent gusts through a whole stand and faster
       // movement toward branch ends. Local motion is continuous at joins.
       float reach = length(position.xz);
@@ -230,7 +247,6 @@ function branchMaterial(
         transformed.z += flutter*.009;
         transformed.y += abs(flutter)*.003;
       }
-      if(fade >= 1.) transformed = vec3(0.);
       `
       }
     `,
@@ -242,6 +258,7 @@ function branchMaterial(
           '#include <map_fragment>',
           ground
             ? `
+          if(1.-fade < .06) discard;
           // Let trilinear mip coverage drive MSAA. Thin details fade
           // without a sharpening bias or amplifying low-alpha colour.
           vec4 sprig = texture2D(map,vMapUv);
@@ -250,6 +267,8 @@ function branchMaterial(
           diffuseColor.rgb *= sprig.rgb;
         `
             : `
+          float fadeAlpha = 1.-smoothstep(.44,1.,fade);
+          if(fadeAlpha < .03) discard;
           // Ease out grazing sprays before the mip footprint stretches a
           // whole leaf cluster into a single streak. Keep opaque bark intact.
           vec2 dx=dFdx(vMapUv), dy=dFdy(vMapUv);
@@ -257,15 +276,14 @@ function branchMaterial(
           float aspect=area/max(1.e-12,dot(dx,dx)+dot(dy,dy));
           vec4 sprig=texture2D(map,vMapUv,.32);
           diffuseColor.rgb*=sprig.rgb;
-          diffuseColor.a*=sprig.a*(1.3-.3*sprig.a)*mix(1.,smoothstep(.04,.19,aspect),leaf);
+          diffuseColor.a*=sprig.a*(1.3-.3*sprig.a)*mix(1.,smoothstep(.04,.19,aspect),leaf)*fadeAlpha;
         `,
         )
         .replace(
           '#include <alphatest_fragment>',
           ground
             ? ''
-            : `diffuseColor.a *= 1.-smoothstep(.44,1.,fade);
-               if(diffuseColor.a < .03) discard;`,
+            : `if(diffuseColor.a < .03) discard;`,
         )
         .replace(
           '#include <normal_fragment_maps>',

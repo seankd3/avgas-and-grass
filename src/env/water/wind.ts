@@ -62,6 +62,8 @@ export const windSea = /* glsl */ `
     vec2 q = p-windDrift*.24;
     // Refract the two periodic trains around longer, irregular swells.
     q += (texture2D(field,(p-windDrift*.08)*.0028).gb-.5)*6.;
+    if(sector<.01) return swellTrain(q,axes.xy);
+    if(sector>.99) return swellTrain(q,axes.zw);
     return mix(swellTrain(q,axes.xy),swellTrain(q,axes.zw),sector);
   }
 `

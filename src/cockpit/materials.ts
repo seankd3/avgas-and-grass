@@ -92,7 +92,90 @@ function plexiglass(envMap: T.Texture) {
   })
 }
 
-function wornSteel() {
+// Surface colour carries broad handling wear. The fine grain in roughness
+// and normal relief remains independent so it survives a change in sun angle.
+function lining(leather: boolean) {
+  const c = canvas(512)
+  const rand = random(leather ? 594 : 168)
+  const image = c.createImageData(512, 512)
+  for (let y = 0; y < 512; y++) {
+    for (let x = 0; x < 512; x++) {
+      const u = x / 512,
+        v = y / 512
+      const edge = Math.min(u, v, 1 - u, 1 - v)
+      const n = 14 * Math.sin(9 * u + 3 * v) * Math.sin(20 * v + 5 * u)
+      const fold = Math.cos(35 * u + 2 * Math.sin(10 * v))
+      const thread = (x + (y >> 1)) % 4 === 0 ? 17 : -6
+      const value = leather
+        ? 200 + n + (rand() - 0.5) * 59 + 35 * Math.exp(-edge * 32)
+        : 202 + n * 0.45 + fold * 6 + thread + (rand() - 0.5) * 47 - 69 * Math.exp(-edge * 26)
+      image.data.set([value, value, value, 255], 4 * (512 * y + x))
+    }
+  }
+  c.putImageData(image, 0, 0)
+  if (leather) {
+    for (let i = 0; i < 370; i++) {
+      const x = rand() * 512,
+        y = rand() * 512
+      c.strokeStyle = i % 3 ? '#3d241930' : '#fff4da4d'
+      c.lineWidth = rand() * 1.8
+      c.beginPath()
+      c.moveTo(x, y)
+      c.quadraticCurveTo(x + 7, y - 2, x + 19 * rand(), y + 10 * rand() - 5)
+      c.stroke()
+    }
+  } else {
+    for (const x of [112, 390]) {
+      c.fillStyle = '#fff5d126'
+      c.fillRect(x, 0, 21, 512)
+      for (const dx of [0, 20]) {
+        c.fillStyle = '#44352866'
+        c.fillRect(x + dx, 0, 1, 512)
+        c.fillStyle = '#fff5d1bd'
+        for (let y = 0; y < 512; y += 6) c.fillRect(x + dx + 1, y, 1, 4)
+      }
+    }
+  }
+  return texture(c)
+}
+
+export function floorboards() {
+  const c = canvas(512, 1024)
+  const rng = random(272)
+  const shade = c.createLinearGradient(0, 0, 0, 1024)
+  shade.addColorStop(0, '#30261b')
+  shade.addColorStop(0.22, '#91613c')
+  shade.addColorStop(0.58, '#624530')
+  shade.addColorStop(1, '#342519')
+  c.fillStyle = shade
+  c.fillRect(0, 0, 512, 1024)
+  for (let i = 0; i < 2800; i++) {
+    c.fillStyle = i % 2 ? '#d6a36e29' : '#2b1a0d40'
+    c.fillRect(rng() * 512, rng() * 1024, 1 + rng(), rng() ** 3 * 260)
+  }
+  for (let i = 0; i < 390; i++) {
+    c.save()
+    c.translate(rng() * 512, rng() * 570)
+    c.rotate(rng() - 0.5)
+    c.fillStyle = i % 3 ? '#1a171580' : '#f5deab69'
+    c.fillRect(0, 0, 1 + rng() * 2, rng() ** 2 * 96)
+    c.restore()
+  }
+  for (let i = 0; i < 120; i++) {
+    const x = rng() * 512,
+      y = rng() * 450
+    c.fillStyle = i % 4 ? '#382d20a8' : '#bb936c8c'
+    for (let j = 0; j < 34; j++) {
+      c.beginPath()
+      c.arc(x + (rng() - 0.5) * 34, y + (rng() - 0.5) * 72, rng() ** 4 * 7, 0, Math.PI * 2)
+      c.fill()
+    }
+  }
+  const map = texture(c)
+  return new T.MeshStandardMaterial({ map, roughness: 0.88, bumpMap: map, bumpScale: 0.0007 })
+}
+
+function wornSteel(chipped = false) {
   const c = canvas(128, 512)
   const rng = random(430)
   const shade = c.createLinearGradient(0, 0, 0, 512)
@@ -110,6 +193,19 @@ function wornSteel() {
     c.fillStyle = j % 4 ? '#3a352e45' : '#e1d8c666'
     c.fillRect(0, 0, rng() * 2, rng() ** 4 * 13)
     c.restore()
+  }
+  if (!chipped) return texture(c)
+  for (let i = 0; i < 66; i++) {
+    const x = rng() * 128,
+      y = rng() * 512
+    for (let j = 0; j < 10; j++) {
+      const u = x + rng() * 7,
+        v = y + rng() * 9
+      c.fillStyle = '#281e12bc'
+      c.fillRect(u - 1, v, 3, 1.5)
+      c.fillStyle = '#d7cfb9cb'
+      c.fillRect(u, v, 2, 1)
+    }
   }
   return texture(c)
 }
@@ -163,8 +259,29 @@ export function materials() {
   linen.bumpScale = 0.00034
   const tube = paint(0xffffff)
   tube.map = wornSteel()
+  // Keep the engine exhaust finish separate from the chipped cabin enamel.
+  const frame = tube.clone()
+  frame.map = wornSteel(true)
+  const seat = vinyl(0x985d42)
+  seat.map = lining(true)
+  const fabric = finish(0xb29972, 1)
+  fabric.map = lining(false)
+  // Warm indirect light from the yellow undersides on the fabric and leather.
+  fabric.envMapIntensity = 0.92
+  fabric.emissiveMap = fabric.map
+  fabric.emissive.setHex(0x2e1e09)
+  seat.emissiveMap = seat.map
+  seat.emissive.setHex(0x241207)
+  fabric.roughnessMap = fabric.bumpMap = cloth
+  fabric.bumpScale = 0.00025
+  fabric.side = T.DoubleSide
+  const webbing = finish(0x514b39, 1)
+  webbing.map = webbing.bumpMap = cloth
+  webbing.bumpScale = 0.00024
   return {
     tube,
+    frame,
+    webbing,
     yellow,
     linen,
     rubber,
@@ -174,16 +291,9 @@ export function materials() {
     seal: vinyl(0x191b1d),
     stitch: finish(0xb1a180, 0.89),
     pad: vinyl(0x323434),
-    seat: vinyl(0x72432c),
+    seat,
     glass: plexiglass(envMap),
-    fabric: new T.MeshStandardMaterial({
-      color: 0xc1ae8d,
-      roughness: 0.99,
-      bumpMap: cloth,
-      bumpScale: 0.00042,
-      map: cloth,
-      side: T.DoubleSide,
-    }),
+    fabric,
   }
 }
 

@@ -3,6 +3,7 @@ import { box, group, mesh, rod, sphere } from '../shapes'
 import { centers, gauges } from '../gauges'
 import { random } from '../land'
 import type { Plane } from '../flight'
+import type { Placard } from './placards'
 import type { CockpitControls } from './interaction'
 import { canvas, texture, type Finishes } from './materials'
 
@@ -23,15 +24,16 @@ const edge = [
 ]
 
 function fascia() {
-  const c = canvas(1024, 368)
+  const c = canvas(2048, 736)
+  c.scale(2, 2)
   const rng = random(525)
   const scale = 1024 / width
   c.translate(512, top * scale)
   const shade = c.createLinearGradient(0, -70, 0, 270)
-  shade.addColorStop(0, '#191d1e')
-  shade.addColorStop(0.12, '#454847')
-  shade.addColorStop(0.57, '#373a38')
-  shade.addColorStop(1, '#292927')
+  shade.addColorStop(0, '#262827')
+  shade.addColorStop(0.12, '#747570')
+  shade.addColorStop(0.57, '#585955')
+  shade.addColorStop(1, '#353631')
   c.fillStyle = shade
   c.fillRect(-512, -88, 1024, 368)
   for (let i = 0; i < 47000; i++) {
@@ -55,10 +57,15 @@ function fascia() {
   c.textAlign = 'center'
   c.textBaseline = 'middle'
   function plate(x: number, y: number, w: number, label: string, color = '#f3edda') {
-    c.fillStyle = '#1b1d1d'
+    c.fillStyle = '#19191995'
+    c.fillRect(x - w / 2, y - 8, w + 1, 21)
+    c.fillStyle = '#171918'
     c.fillRect(x - w / 2, y - 10, w, 20)
+    c.lineWidth = 0.65
+    c.strokeStyle = '#a99974'
+    c.strokeRect(x - w / 2 + 1, y - 9, w - 2, 18)
     c.fillStyle = color
-    c.font = 'bold 12px monospace'
+    c.font = 'bold 13px sans-serif'
     c.fillText(label, x, y, w - 6)
   }
   for (const center of centers) {
@@ -72,7 +79,9 @@ function fascia() {
   // Contact under the panel hardware stays in the fascia texture, even
   // when a few millimetres round a collar fit inside a single shadow texel.
   function contact(x: number, y: number, radius: number) {
-    const u = x * scale, v = -y * scale, r = radius * scale
+    const u = x * scale,
+      v = -y * scale,
+      r = radius * scale
     const ao = c.createRadialGradient(u, v, r * 0.74, u, v, r + 9)
     ao.addColorStop(0, '#090705bb')
     ao.addColorStop(1, '#0c090600')
@@ -89,12 +98,12 @@ function fascia() {
   plate(-416, 10, 74, 'N72AK')
   plate(-429, 41, 96, 'NO SMOKING', '#ffb675')
   plate(-429, 93, 89, 'CARB HEAT')
-  plate(-97, 126, 70, 'VFR ONLY')
-  plate(97, 126, 70, 'NO SPINS', '#ffc580')
+  plate(-103, 184, 83, 'VFR ONLY')
+  plate(102, 184, 86, 'NO SPINS', '#ffc580')
   plate(428, 93, 88, 'MIXTURE')
-  plate(-399, 202, 76, 'PRIMER')
-  plate(399, 202, 94, 'CABIN HEAT')
-  plate(410, -35, 51, 'TRIM')
+  plate(-403, 200, 76, 'PRIMER')
+  plate(408, 200, 90, 'CABIN HEAT')
+  plate(403, -31, 50, 'TRIM')
   c.fillStyle = '#101412'
   c.fillRect(405, -25, 15, 82)
   for (let j = -4; j <= 4; j++) {
@@ -106,6 +115,17 @@ function fascia() {
   c.fillText('DN', 450, 46)
   for (const [i, label] of ['BATT', 'ALT', 'NAV', 'LAND', 'STROBE', 'PITOT'].entries())
     plate((i < 3 ? i - 5 : i) * 65, 103, 61, label)
+  // The pilot can pick out the split master and the lighting group by
+  // touch. Their colour stripes follow the two rows of switch legends.
+  for (let i = -5; i <= 5; i++) {
+    if (Math.abs(i) < 3) continue
+    c.fillStyle = i < -3 ? '#bd4c34' : '#d1b583'
+    c.fillRect(i * 65 - 30, 114, 60, 3)
+    c.fillStyle = '#e6d3ac'
+    c.font = 'bold 10px sans-serif'
+    c.fillText('ON', i * 65 - 23, 129)
+    c.fillText('OFF', i * 65 - 23, 168)
+  }
   const geometry = new T.ShapeGeometry(
     new T.Shape(
       [...edge, [0.39, top - height], [-0.39, top - height]].map(([x, y]) => new T.Vector2(x, y)),
@@ -117,16 +137,23 @@ function fascia() {
   return { geometry, map: texture(c) }
 }
 
-function compass(parent: T.Group, fixed: T.Group, m: Finishes) {
+function compass(parent: T.Group, fixed: T.Group, m: Finishes, label: Placard) {
   const housing = group(fixed, 0.165, 0.557, -0.666)
   box(housing, m.seal, 0, -0.052, 0, 0.1, 0.02, 0.06)
   box(housing, m.rim, 0, -0.043, 0, 0.121, 0.01, 0.073)
-  for (const x of [-0.052, 0.052])
-    rod(housing, m.metal, [x, -0.04, 0], [x, -0.036, 0], 0.004, 0.004, 6)
+  for (const x of [-0.052, 0.052]) rod(housing, m.metal, [x, -0.04, 0], [x, -0.036, 0], 0.004, 0.004, 6)
   rod(housing, m.pad, [0, 0, -0.04], [0, 0, 0.038], 0.042, 0.048, 32)
   mesh(housing, new T.TorusGeometry(0.041, 0.005, 8, 36), m.rim, 0, 0, 0.038)
   box(housing, m.metal, 0, 0, 0.04, 0.074, 0.035, 0.003)
   box(housing, m.seal, 0, 0, 0.042, 0.072, 0.033, 0.002)
+  // The correction slip sits in a folded bracket beside the wet compass.
+  const clip = group(housing, 0.102, -0.027, 0.021)
+  clip.rotation.set(-0.39, 0.025, 0.024)
+  box(clip, m.rim, 0, 0, 0, 0.108, 0.05, 0.006)
+  label(clip, 'deviation', 0.102, 0.043, 0, 0, 0.0035)
+  for (const x of [-0.05, 0.05]) box(clip, m.metal, x, 0, 0.004, 0.003, 0.046, 0.002)
+  for (const y of [-0.028, 0.028])
+    for (const x of [-0.02, 0.02]) rod(housing, m.metal, [x, y, 0.037], [x, y, 0.042], 0.0035, 0.0025, 8)
   const c = canvas(1024, 48)
   c.fillStyle = '#101518'
   c.fillRect(0, 0, 1024, 48)
@@ -159,6 +186,7 @@ export function instrumentPanel(
   fixed: T.Group,
   m: Finishes,
   controls: CockpitControls,
+  label: Placard,
 ) {
   const panel = group(parent, 0, 0.449, -0.565)
   panel.rotation.x = -0.39
@@ -178,13 +206,18 @@ export function instrumentPanel(
     }),
   )
   const update = gauges(panel, front, m)
-  const direction = compass(parent, fixed, m)
+  const direction = compass(parent, fixed, m, label)
   const screw = (x: number, y: number) => {
     rod(front, m.metal, [x, y, 0], [x, y, 0.0024], 0.0046, 0.0036, 10)
     box(front, m.seal, x, y, 0.0026, 0.006, 0.0013, 0.0006).rotation.z = x * 150 + y * 17
   }
   for (const x of centers)
     for (const s of [-1, 1]) for (const t of [-1, 1]) screw(x + s * 0.046, t * 0.046)
+  box(front, m.rim, -0.088, -0.098, 0.002, 0.078, 0.047, 0.004)
+  label(front, 'identity', 0.075, 0.038, -0.088, -0.098, 0.0045)
+  for (const x of [-0.123, -0.053])
+    for (const y of [-0.116, -0.08])
+      rod(front, m.metal, [x, y, 0.0045], [x, y, 0.0056], 0.002, 0.0015, 7)
   // Rolled coaming and a thin stitched welt follow the curved panel edge.
   const lip = new T.CatmullRomCurve3(edge.map(([x, y]) => new T.Vector3(x, y, 0.003)))
   mesh(front, new T.TubeGeometry(lip, 70, 0.009, 10), m.pad)
@@ -213,7 +246,46 @@ export function instrumentPanel(
   mesh(front, deck, m.pad)
   // A folded lower edge, circuit breaker bank and small friction collars.
   box(front, m.rim, 0, -0.21, 0.004, 0.768, 0.012, 0.015)
-  box(front, m.seal, 0, -0.177, 0.003, 0.55, 0.05, 0.006)
+  box(front, m.pad, 0, -0.177, 0.003, 0.55, 0.05, 0.006)
+  const fuses = canvas(1536, 144)
+  fuses.fillStyle = '#292824'
+  fuses.fillRect(0, 0, 1536, 144)
+  fuses.strokeStyle = '#c8af80'
+  fuses.strokeRect(4, 4, 1528, 136)
+  fuses.font = 'bold 22px sans-serif'
+  fuses.textAlign = 'center'
+  const labels = [
+    'FIELD',
+    'MAIN',
+    'NAV',
+    'COM',
+    'GPS',
+    'INT',
+    'INST',
+    'CABIN',
+    'LDG',
+    'STB',
+    'PITOT',
+    'AUX',
+    'SPARE',
+  ]
+  for (const [i, name] of labels.entries()) {
+    const x = 768 + (((i - 6) * 0.041) / 0.55) * 1536
+    fuses.fillStyle = '#e8d8b4'
+    fuses.fillText(name, x, 29)
+    fuses.fillStyle = '#10100e'
+    fuses.beginPath()
+    fuses.arc(x, 72, 37, 0, 2 * Math.PI)
+    fuses.fill()
+  }
+  mesh(
+    front,
+    new T.PlaneGeometry(0.55, 0.05),
+    new T.MeshStandardMaterial({ map: texture(fuses) }),
+    0,
+    -0.177,
+    0.0065,
+  )
   for (let i = -6; i <= 6; i++) {
     const x = i * 0.041
     rod(front, m.metal, [x, -0.176, 0.006], [x, -0.176, 0.012], 0.011, 0.01, 6)
@@ -233,6 +305,16 @@ export function instrumentPanel(
     const x = i * 0.0495
     rod(front, m.rim, [x, -0.113, 0], [x, -0.113, 0.005], 0.013)
     rod(front, m.metal, [x, -0.113, 0.005], [x, -0.113, 0.011], 0.01, 0.009, 6)
+    for (const sign of [-1, 1])
+      rod(
+        front,
+        m.metal,
+        [x + sign * 0.017, -0.113, 0],
+        [x + sign * 0.017, -0.113, 0.003],
+        0.0025,
+        0.002,
+        8,
+      )
     const key = switches[i]
     const toggle = group(panel, x, -0.113, 0.01)
     rod(toggle, m.metal, [0, 0, 0], [0, 0, 0.029], 0.003, 0.004)
@@ -253,18 +335,17 @@ export function instrumentPanel(
       const a = (i * Math.PI) / 8
       const dx = Math.cos(a) * 0.021,
         dy = Math.sin(a) * 0.021
-      rod(
-        knob,
-        side < 0 ? m.rim : m.red,
-        [0.8 * dx, 0.8 * dy, 0.045],
-        [dx, dy, 0.068],
-        0.0025,
-        0.003,
-        6,
-      )
+      rod(knob, side < 0 ? m.rim : m.red, [0.8 * dx, 0.8 * dy, 0.045], [dx, dy, 0.068], 0.0025, 0.003, 6)
     }
     rod(knob, m.stitch, [0, 0, 0.069], [0, 0, 0.07], 0.012)
     rod(knob, side < 0 ? m.seal : m.red, [0, 0, 0.07], [0, 0, 0.071], 0.009)
+    const cap = side < 0 ? m.stitch : m.metal
+    if (side > 0) {
+      rod(knob, cap, [0, 0, 0.071], [0, 0, 0.076], 0.006, 0.005, 16)
+    } else {
+      for (const sign of [-1, 1]) box(knob, cap, sign * 0.004, 0, 0.071, 0.0018, 0.01, 0.001)
+      box(knob, cap, 0, 0, 0.071, 0.008, 0.002, 0.001)
+    }
     controls.bind(side < 0 ? 'carbHeat' : 'mixture', knob, [0, 0, 0.06], 0.024, (s) => {
       knob.position.z = 0.045 * (side < 0 ? Number(s.carbHeat) : 1 - s.mixture)
     })

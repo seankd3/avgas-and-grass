@@ -1,0 +1,129 @@
+import * as T from 'three'
+import { mesh } from '../shapes'
+import { canvas, texture } from './materials'
+import { random } from '../land'
+
+// One sheet of enamel, stamped alloy and paper. Keep the marks on the same
+// angles as the moving pointers, viewed from the inboard side of the valve.
+export const magnetoAngles = { OFF: 1.4, R: 0.7, L: 0, BOTH: -0.7, START: -1.25 }
+export const selectorAngles = { OFF: Math.PI, L: 0.94, BOTH: 0, R: -0.94 }
+export function placards() {
+  const c = canvas(1024)
+  c.textAlign = 'center'
+  c.textBaseline = 'middle'
+  const ink = '#232420',
+    cream = '#fff2d1'
+  function text(s: string, x: number, y: number, size: number, width: number, color = cream) {
+    c.fillStyle = color
+    c.font = 'bold ' + size + 'px sans-serif'
+    c.fillText(s, x, y, width)
+  }
+  function tile(x: number, y: number, w: number, h: number, paper = false) {
+    c.fillStyle = paper ? '#dccda7' : ink
+    c.fillRect(x, y, w, h)
+    c.strokeStyle = paper ? '#615540' : '#938977'
+    c.lineWidth = 2
+    c.strokeRect(x + 6, y + 6, w - 12, h - 12)
+    return [x, y, w, h] as const
+  }
+  function dial(x: number, name: string, angles: Record<string, number>) {
+    const area = tile(x, 0, 400, 400)
+    for (const [label, angle] of Object.entries(angles)) {
+      const dx = -Math.sin(angle),
+        dy = -Math.cos(angle)
+      const color = label === 'OFF' ? '#ff8151' : cream
+      text(label, x + 200 + dx * 160, 200 + dy * 160, 29, label.length > 2 ? 84 : 42, color)
+      c.save()
+      c.translate(x + 200, 200)
+      c.rotate(-angle)
+      c.fillStyle = color
+      c.fillRect(-4, -137, 8, 33)
+      c.restore()
+    }
+    text(name, x + 200, name === 'FUEL' ? 316 : 358, 24, 148)
+    return area
+  }
+  const areas = {
+    ignition: dial(0, 'IGNITION', magnetoAngles),
+    valve: dial(400, 'FUEL', selectorAngles),
+    sight: tile(800, 0, 168, 512, true),
+    throttle: tile(0, 400, 800, 112),
+    friction: tile(0, 512, 384, 96),
+    flaps: tile(384, 512, 640, 96),
+    deviation: tile(0, 608, 512, 208, true),
+    identity: tile(512, 608, 512, 208),
+    latch: tile(0, 816, 448, 96),
+    cargo: tile(448, 816, 576, 96),
+    trim: tile(0, 912, 512, 112),
+    door: tile(512, 912, 512, 112, true),
+  }
+  for (let i = 0; i <= 12; i++) {
+    const y = 462 - i * 34.33
+    c.fillStyle = ink
+    c.fillRect(812, y, i % 3 ? 28 : 42, 5)
+    c.fillRect(956 - (i % 3 ? 28 : 42), y, i % 3 ? 28 : 42, 5)
+    if (!(i % 3)) text(['E', '¼', '½', '¾', 'F'][i / 3], 884, y, 42, 54, ink)
+  }
+  text('IDLE   ◀      T H R O T T L E      ▶   OPEN', 400, 439, 35, 755)
+  for (let i = 0; i <= 30; i++) {
+    c.fillStyle = cream
+    c.fillRect(99 + 20 * i, i % 5 ? 490 : 474, 3, i % 5 ? 11 : 27)
+  }
+  text('−   FRICTION   +', 192, 563, 39, 344)
+  text('FLAPS      0°    15°    30°    50°', 704, 563, 41, 590)
+  text('COMPASS CORRECTION     •     N72AK', 256, 634, 23, 470, ink)
+  for (let row = 0; row < 4; row++) {
+    const y = 669 + row * 37
+    c.fillStyle = '#73654f'
+    c.fillRect(14, y - 19, 484, 1)
+    text(row % 2 ? 'STEER' : 'FOR', 64, y, 21, 87, ink)
+    for (let i = 0; i < 6; i++) {
+      const x = 145 + i * 64
+      c.fillRect(x - 32, y - 19, 1, 37)
+      const bearing = (i + 6 * Math.floor(row / 2)) * 30
+      text(String(bearing || 360), x, y, 24, 52, row % 2 ? '#294467' : ink)
+    }
+  }
+  text('PIPER  AIRCRAFT  CORPORATION', 768, 642, 28, 455)
+  text('SUPER CUB     •     PA–18–150', 768, 689, 36, 445)
+  text('REG.    N72AK          ENGINE    O–320', 768, 737, 25, 450)
+  text('FUEL     2 × 18 U.S. GAL      100 LL', 768, 780, 24, 430)
+  text('LOCK     /     RELEASE  ↗', 224, 866, 37, 407)
+  text('SECURE BAGGAGE BEFORE FLIGHT', 736, 865, 35, 525)
+  text('◀    NOSE  TRIM    ▶', 256, 967, 43, 468)
+  text('LATCH WINDOW BEFORE FLIGHT', 768, 969, 32, 465, ink)
+  const rng = random(93)
+  for (let i = 0; i < 6000; i++) {
+    c.fillStyle = i % 3 ? '#362d2033' : '#fbdfa738'
+    c.fillRect(rng() * 1024, rng() * 1024, 1 + rng() ** 6 * 8, 1)
+  }
+  const map = texture(c)
+  const material = new T.MeshStandardMaterial({
+    map,
+    emissiveMap: map,
+    emissive: 0x666055,
+    roughness: 0.73,
+  })
+  return (
+    parent: T.Group,
+    name: keyof typeof areas,
+    w: number,
+    h: number,
+    x: number,
+    y: number,
+    z: number,
+  ) => {
+    const [u, v, width, height] = areas[name]
+    const g = new T.PlaneGeometry(w, h)
+    const uv = g.attributes.uv
+    for (let i = 0; i < 4; i++)
+      uv.setXY(
+        i,
+        (u + 2 + (width - 4) * uv.getX(i)) / 1024,
+        1 - (v + 2 + (height - 4) * (1 - uv.getY(i))) / 1024,
+      )
+    return mesh(parent, g, material, x, y, z)
+  }
+}
+
+export type Placard = ReturnType<typeof placards>

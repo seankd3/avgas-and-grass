@@ -17,11 +17,12 @@ const oil = (f: number) => f * 126 * rad
 const amps = (f: number) => f * 60 * rad // center zero, ±30 A
 export const centers = [-0.236, -0.118, 0, 0.118, 0.236]
 
-// Each face occupies a 256 px tile. Scale marks and live hands share the same
+// Each 512 px face uses a 256-unit drawing grid. Scale marks and live hands share the same
 // angle functions, including zero at nine o'clock on the vertical speed dial.
 // The sixth tile is the small ammeter below the panel's centre.
 function faces() {
-  const c = canvas(768, 512)
+  const c = canvas(1536, 1024)
+  c.scale(2, 2)
   c.textAlign = 'center'
   c.textBaseline = 'middle'
   function print(text: string, x: number, y: number, size: number, width = 110, color = ivory) {
@@ -42,7 +43,8 @@ function faces() {
       c.save()
       c.rotate(a)
       c.fillStyle = ivory
-      c.fillRect(-1.55, -111, 3.1, i % major ? 9 : 20)
+      const width = i % major ? 2.1 : 4.1
+      c.fillRect(-width / 2, -111, width, i % major ? 9 : 20)
       if (i % major === 0) {
         c.translate(0, -74)
         c.rotate(-a)
@@ -60,6 +62,12 @@ function faces() {
     shade.addColorStop(1, '#030506')
     c.fillStyle = shade
     c.fillRect(-128, -128, 256, 256)
+    // A raised retaining ring throws a short shadow across the top of the dial.
+    const shadow = c.createLinearGradient(0, -125, 0, -60)
+    shadow.addColorStop(0, '#000000d9')
+    shadow.addColorStop(1, '#00000000')
+    c.fillStyle = shadow
+    c.fillRect(-128, -128, 256, 68)
     if (i === 0) {
       band(sweep(42 / 140), sweep(0.75), green)
       band(sweep(0.75), sweep(132 / 140), amber)
@@ -87,11 +95,11 @@ function faces() {
         (j) => climb(j / 20 - 1),
         (j) => String(Math.abs(j - 20)),
       )
-      print('UP', -31, -21, 14)
-      print('DN', -31, 23, 14)
-      print('VERTICAL', 19, -27, 14, 82)
-      print('SPEED', 20, -12, 13, 54)
-      print('100 FT/MIN', 13, 32, 14, 79)
+      print('UP', -34, -22, 13)
+      print('DN', -34, 23, 13)
+      print('VERTICAL', 14, -32, 12, 68)
+      print('SPEED', 16, -19, 12, 50)
+      print('100 FT/MIN', 15, 34, 13, 72)
     } else if (i === 3) {
       band(sweep(0.7), sweep(0.9), green)
       band(sweep(0.9), sweep(0.92), red)
@@ -105,7 +113,12 @@ function faces() {
       print('× 100', 0, -19, 14)
       c.fillStyle = '#080a0b'
       c.fillRect(-45, 24, 90, 23)
-      print('0 8 6 4 2', 0, 36, 17, 82)
+      for (const [digit, number] of [...'08642'].entries()) {
+        const x = (digit - 2) * 17
+        c.fillStyle = digit === 4 ? ivory : '#10100e'
+        c.fillRect(x - 8, 26, 16, 19)
+        print(number, x, 36, 17, 15, digit === 4 ? '#181815' : ivory)
+      }
       print('HOURS', 0, 58, 11)
     } else if (i === 4) {
       band(oil(-0.3), oil(0.27), green)
@@ -152,18 +165,28 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
   })
   const enamel = new T.MeshStandardMaterial({ color: 0xfff5d9, emissive: 0xaba58f })
   const orange = new T.MeshStandardMaterial({ color: 0xffa337, emissive: 0xf77a19 })
+  const reflection = canvas(256)
+  const skylight = reflection.createLinearGradient(45, 0, 110, 184)
+  skylight.addColorStop(0, '#cce4ffff')
+  skylight.addColorStop(0.38, '#aec8eb93')
+  skylight.addColorStop(0.39, '#b5d8ff16')
+  skylight.addColorStop(0.92, '#d7e7fc08')
+  skylight.addColorStop(1, '#ffdb911a')
+  reflection.fillStyle = skylight
+  reflection.fillRect(0, 0, 256, 256)
   const glass = new T.MeshStandardMaterial({
+    map: texture(reflection),
     envMap: m.metal.envMap,
     envMapIntensity: 0.65,
     roughness: 0.14,
     transparent: true,
-    opacity: 0.096,
+    opacity: 0.31,
     depthWrite: false,
   })
   for (const [i, x] of centers.entries()) {
     rod(fixed, m.seal, [x, 0, 0], [x, 0, 0.006], 0.055, 0.054, 48)
-    mesh(fixed, new T.TorusGeometry(0.0495, 0.0046, 8, 48), m.rim, x, 0, 0.008)
-    mesh(fixed, new T.TorusGeometry(0.046, 0.0009, 6, 48), m.metal, x, 0, 0.011)
+    mesh(fixed, new T.TorusGeometry(0.0495, 0.0046, 7, 48), m.rim, x, 0, 0.008)
+    mesh(fixed, new T.TorusGeometry(0.046, 0.0009, 4, 48), m.metal, x, 0, 0.011)
     const face = new T.CircleGeometry(0.046, 48)
     const uv = face.getAttribute('uv')
     for (let k = 0; k < uv.count; k++)
@@ -178,8 +201,20 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
     }
   }
   function hand(index: number, short = false) {
-    const g = new T.CylinderGeometry(0.00068, short ? 0.004 : 0.0025, short ? 0.034 : 0.048, 6)
-    g.translate(0, short ? 0.008 : 0.014, 0)
+    // Flat, counterbalanced hands with fine tips that leave the scale visible.
+    const w = short ? 0.0034 : 0.0017,
+      length = short ? 0.024 : 0.04
+    const profile = [
+      [-0.002, -0.009],
+      [0.002, -0.009],
+      [0.0013, 0],
+      [w, length * 0.58],
+      [0.0005, length],
+      [-0.0005, length],
+      [-w, length * 0.58],
+      [-0.0013, 0],
+    ]
+    const g = new T.ShapeGeometry(new T.Shape(profile.map(([x, y]) => new T.Vector2(x, y))))
     return mesh(panel, g, enamel, centers[index], 0, short ? 0.008 : 0.01)
   }
   const airspeed = hand(0),
@@ -200,12 +235,30 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
   for (let i = -5; i <= 5; i++) {
     const w = i % 2 ? 30 : 65
     c.fillRect(128 - w / 2, 255 + i * 21, w, 3)
+    if (i && !(i % 2)) {
+      c.textAlign = 'center'
+      c.font = 'bold 13px sans-serif'
+      for (const x of [82, 174]) c.fillText(String(Math.abs(i) * 5), x, 261 + i * 21)
+    }
   }
   const horizonMap = texture(c)
   horizonMap.repeat.y = 0.5
   const y = -0.106
   rod(fixed, m.seal, [0, y, 0], [0, y, 0.006], 0.044, 0.043, 36)
   mesh(fixed, new T.TorusGeometry(0.039, 0.004, 8, 36), m.rim, 0, y, 0.009)
+  for (const angle of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
+    const a = angle * rad
+    box(
+      fixed,
+      angle ? enamel : orange,
+      0.036 * Math.sin(a),
+      y + 0.036 * Math.cos(a),
+      0.013,
+      0.0011,
+      angle % 30 ? 0.002 : 0.004,
+      0.0004,
+    ).rotation.z = -a
+  }
   const gyro = mesh(
     panel,
     new T.CircleGeometry(0.035, 36),
@@ -221,7 +274,7 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
   }
   // A small center-zero ammeter right of the gyro, as the electrical Super Cub carries.
   const ax = 0.075,
-    ay = -0.112
+    ay = -0.1
   rod(fixed, m.seal, [ax, ay, 0], [ax, ay, 0.005], 0.03, 0.029, 32)
   mesh(fixed, new T.TorusGeometry(0.0262, 0.003, 8, 32), m.rim, ax, ay, 0.007)
   const dial = new T.CircleGeometry(0.0245, 32)

@@ -2,20 +2,30 @@ import * as T from 'three'
 import { rad, type Plane } from '../flight'
 import type { ControlMotion } from '../airframe/controls'
 import { bake, box, group, mesh, rod, sphere } from '../shapes'
-import { canvas, texture, type Finishes } from './materials'
+import { canvas, floorboards, texture, type Finishes } from './materials'
 import type { CockpitControls } from './interaction'
+import { magnetoAngles, placards, selectorAngles, type Placard } from './placards'
+import { outfit } from './outfit'
 import { instrumentPanel } from './panel'
 import { hinge, sheet, type Point } from '../airframe/skin'
 
 function footwell(root: T.Group, fixed: T.Group, m: Finishes) {
   const pedals: ((motion: ControlMotion) => void)[] = []
   box(fixed, m.pad, 0, -0.336, 0.103, 0.736, 0.034, 1.93)
+  mesh(fixed, new T.PlaneGeometry(0.734, 1.924), floorboards(), 0, -0.3185, 0.103).rotation.x =
+    -Math.PI / 2
+  for (const x of [-0.328, 0, 0.328]) {
+    box(fixed, m.rim, x, -0.318, 0.103, 0.005, 0.003, 1.924)
+    for (let j = 0; j < 9; j++) {
+      const z = -0.78 + 0.22 * j
+      rod(fixed, m.metal, [x, -0.318, z], [x, -0.315, z], 0.005, 0.004, 6)
+    }
+  }
   box(fixed, m.pad, 0, -0.008, -0.883, 0.769, 0.657, 0.031)
   for (const s of [-1, 1]) {
     const x = s * 0.149
     box(fixed, m.rim, x, -0.315, -0.505, 0.187, 0.011, 0.566)
-    for (let i = -4; i <= 4; i++)
-      box(fixed, m.seal, x + i * 0.018, -0.308, -0.505, 0.009, 0.003, 0.512)
+    for (let i = -4; i <= 4; i++) box(fixed, m.seal, x + i * 0.018, -0.308, -0.505, 0.009, 0.003, 0.512)
     // The foot bars swing on the forward shaft. Heel brakes have their
     // own pivots so they can be pressed with either rudder pedal forward.
     const pedal = group(root),
@@ -28,13 +38,7 @@ function footwell(root: T.Group, fixed: T.Group, m: Finishes) {
     }
     rod(pedal, m.metal, [x - 0.077, -0.15, -0.632], [x + 0.077, -0.15, -0.632], 0.018)
     for (let i = -6; i <= 6; i++)
-      rod(
-        pedal,
-        m.seal,
-        [x + i * 0.01, -0.15, -0.632],
-        [x + i * 0.01 + 0.006, -0.15, -0.632],
-        0.019,
-      )
+      rod(pedal, m.seal, [x + i * 0.01, -0.15, -0.632], [x + i * 0.01 + 0.006, -0.15, -0.632], 0.019)
     rod(brake, m.metal, [x, -0.308, -0.372], [x, -0.252, -0.456], 0.014)
     box(brake, m.metal, x, -0.252, -0.456, 0.093, 0.014, 0.075).rotation.x = 0.42
     for (let j = -2; j <= 2; j++)
@@ -49,6 +53,7 @@ function footwell(root: T.Group, fixed: T.Group, m: Finishes) {
     for (const y of [-0.179, -0.132])
       rod(fixed, m.rim, [s * 0.279, y, -0.87], [s * 0.279, y, -0.495], 0.011)
   }
+  rod(fixed, m.rim, [-0.312, -0.302, -0.54], [0.312, -0.302, -0.54], 0.014)
   const stick = group(root)
   for (let i = 0; i < 5; i++)
     rod(
@@ -78,27 +83,9 @@ function footwell(root: T.Group, fixed: T.Group, m: Finishes) {
     )
   sphere(grip, m.metal, 0, 0.291, -0.327, 0.026, 0.022, 0.026)
   rod(grip, m.red, [0, 0.3, -0.329], [0, 0.317, -0.329], 0.01)
+  for (let j = 0; j < 6; j++)
+    rod(grip, m.seal, [0, 0.267 + j * 0.003, -0.332], [0, 0.269 + j * 0.003, -0.332], 0.025)
   const pitchStick = hinge(stick, 'Stick', [0, -0.315, -0.335], new T.Vector3(1, 0, 0))
-  for (const z of [0.09, 0.556]) {
-    box(fixed, m.seat, 0, -0.006, z, 0.43, 0.096, 0.43)
-    for (const s of [-1, 1]) {
-      sphere(fixed, m.seat, s * 0.207, 0.018, z, 0.052, 0.068, 0.215)
-      rod(fixed, m.tube, [s * 0.174, -0.315, z - 0.147], [s * 0.174, 0.013, z + 0.128], 0.013)
-    }
-    const back = group(fixed, 0, 0.292, z + 0.176)
-    back.rotation.x = 0.14
-    box(back, m.seat, 0, 0, 0, 0.408, 0.563, 0.084)
-    for (let i = -3; i <= 3; i++) {
-      sphere(back, m.seat, i * 0.06, 0.007, -0.041, 0.039, 0.286, 0.024)
-      rod(back, m.stitch, [i * 0.06, 0.263, -0.052], [i * 0.06, 0.265, -0.052], 0.002)
-    }
-    for (const s of [-1, 1]) {
-      sphere(back, m.seat, s * 0.207, 0.006, 0, 0.041, 0.29, 0.062)
-      rod(back, m.stitch, [s * 0.214, -0.21, -0.056], [s * 0.214, 0.221, -0.056], 0.002)
-      box(back, m.rubber, s * 0.114, 0.043, -0.07, 0.042, 0.512, 0.008).rotation.z = -s * 0.18
-      box(back, m.metal, s * 0.1, -0.064, -0.077, 0.053, 0.035, 0.007)
-    }
-  }
   return (motion: ControlMotion) => {
     pitchStick(motion.pitch * (motion.pitch > 0 ? 14 : 9) * rad)
     stick.rotation.z = -motion.roll * 4.5 * rad
@@ -106,26 +93,18 @@ function footwell(root: T.Group, fixed: T.Group, m: Finishes) {
   }
 }
 
-function controls(parent: T.Group, fixed: T.Group, m: Finishes, interaction: CockpitControls) {
-  const placard = canvas(512, 256)
-  placard.fillStyle = '#191916'
-  placard.fillRect(0, 0, 512, 256)
-  placard.textAlign = 'center'
-  placard.fillStyle = '#f7e7b8'
-  placard.font = 'bold 31px monospace'
-  placard.fillText('IDLE  ◀   THROTTLE   ▶  OPEN', 256, 39, 466)
-  placard.fillText('R       BOTH       L', 256, 104)
-  placard.fillStyle = '#f57252'
-  placard.fillText('OFF', 256, 235)
-  const mat = new T.MeshStandardMaterial({ map: texture(placard), roughness: 0.65 })
-  function sign(y: number, z: number, w: number, h: number, low: number, high: number) {
-    const g = new T.PlaneGeometry(w, h),
-      uv = g.getAttribute('uv')
-    for (let i = 0; i < 4; i++) uv.setY(i, low + (high - low) * uv.getY(i))
-    mesh(fixed, g, mat, -0.344, y, z).rotation.y = Math.PI / 2
-  }
-  sign(0.221, -0.249, 0.31, 0.043, 0.75, 1)
-  sign(0.059, -0.379, 0.145, 0.157, 0, 0.75)
+function controls(
+  parent: T.Group,
+  fixed: T.Group,
+  m: Finishes,
+  interaction: CockpitControls,
+  label: Placard,
+) {
+  const side = Math.PI / 2
+  label(fixed, 'throttle', 0.316, 0.044, -0.343, 0.22, -0.249).rotation.y = side
+  box(fixed, m.rim, -0.352, 0.22, -0.249, 0.016, 0.051, 0.326)
+  label(fixed, 'ignition', 0.155, 0.155, -0.344, 0.044, -0.379).rotation.y = side
+  box(fixed, m.rim, -0.358, 0.044, -0.379, 0.026, 0.164, 0.163)
   box(fixed, m.rim, -0.359, 0.164, -0.25, 0.032, 0.065, 0.332)
   box(fixed, m.seal, -0.341, 0.17, -0.25, 0.005, 0.018, 0.273)
   for (const z of [-0.401, -0.098])
@@ -136,33 +115,25 @@ function controls(parent: T.Group, fixed: T.Group, m: Finishes, interaction: Coc
   rod(throttle, m.metal, [0.103, 0.146, 0], [0.107, 0.146, 0], 0.012)
   throttle.name = 'Throttle'
   bake(throttle, true)
-  rod(fixed, m.rim, [-0.354, 0.044, -0.379], [-0.334, 0.044, -0.379], 0.052, 0.049, 24)
+  rod(fixed, m.rim, [-0.354, 0.044, -0.379], [-0.334, 0.044, -0.379], 0.039, 0.036, 24)
   rod(fixed, m.metal, [-0.335, 0.044, -0.379], [-0.314, 0.044, -0.379], 0.022, 0.022, 6)
   const mags = group(parent, -0.305, 0.044, -0.379)
   box(mags, m.red, 0, 0.018, 0, 0.022, 0.076, 0.02)
   box(mags, m.stitch, 0.012, 0.047, 0, 0.003, 0.011, 0.005)
+  rod(mags, m.metal, [-0.019, 0, 0], [0.014, 0, 0], 0.009)
+  mesh(mags, new T.TorusGeometry(0.016, 0.0017, 5, 18), m.metal, 0.021, -0.012, 0).rotation.y = 0.5
   // The key turns clockwise OFF, R, L, BOTH and springs back from START.
   interaction.bind('mags', mags, [0, 0, 0], 0.04, (s) => {
-    mags.rotation.x = { OFF: 1.4, R: 0.7, L: 0, BOTH: -0.7, START: -1.25 }[s.mags]
+    mags.rotation.x = magnetoAngles[s.mags]
   })
 
-  const labels = canvas(512, 256)
-  labels.fillStyle = '#1d1c18'
-  labels.fillRect(0, 0, 512, 256)
-  labels.fillStyle = '#f7e7b8'
-  labels.font = 'bold 32px monospace'
-  labels.textAlign = 'center'
-  labels.fillText('L         R', 256, 79)
-  labels.fillText('BOTH', 256, 37)
-  labels.fillText('FUEL', 106, 173)
-  labels.fillStyle = '#fc7752'
-  labels.fillText('OFF', 256, 238)
-  const plate = new T.MeshStandardMaterial({ map: texture(labels) })
   // Pitch the fuel selector face toward the pilot, clear of the panel lip.
   const housing = group(fixed, -0.333, 0.048, -0.543)
   housing.rotation.z = 0.43
   box(housing, m.rim, -0.022, 0, 0, 0.042, 0.174, 0.18)
-  mesh(housing, new T.PlaneGeometry(0.168, 0.16), plate).rotation.y = Math.PI / 2
+  label(housing, 'valve', 0.168, 0.16, 0.001, 0, 0).rotation.y = side
+  for (const y of [-0.07, 0.07])
+    for (const z of [-0.074, 0.074]) rod(housing, m.metal, [0, y, z], [0.004, y, z], 0.004, 0.003, 6)
   rod(housing, m.metal, [0, 0, 0], [0.013, 0, 0], 0.027, 0.022, 16)
   const bracket = group(parent)
   bracket.position.copy(housing.position)
@@ -171,23 +142,11 @@ function controls(parent: T.Group, fixed: T.Group, m: Finishes, interaction: Coc
   box(selector, m.seal, 0, 0.014, 0, 0.026, 0.081, 0.024)
   box(selector, m.stitch, 0.014, 0.037, 0, 0.003, 0.029, 0.006)
   interaction.bind('fuelSelector', selector, [0, 0, 0], 0.043, (s) => {
-    selector.rotation.x = { OFF: Math.PI, L: 0.94, BOTH: 0, R: -0.94 }[s.fuelSelector]
+    selector.rotation.x = selectorAngles[s.fuelSelector]
   })
 
-  const marking = canvas(256, 64)
-  marking.fillStyle = '#1d1c18'
-  marking.fillRect(0, 0, 256, 64)
-  marking.fillStyle = '#f7e7b8'
-  marking.font = 'bold 34px monospace'
-  marking.fillText('− FRICTION +', 6, 45, 244)
-  mesh(
-    fixed,
-    new T.PlaneGeometry(0.143, 0.036),
-    new T.MeshStandardMaterial({ map: texture(marking) }),
-    -0.35,
-    0.103,
-    -0.2,
-  ).rotation.y = Math.PI / 2
+  label(fixed, 'friction', 0.143, 0.036, -0.35, 0.103, -0.2).rotation.y = side
+  box(fixed, m.pad, -0.36, 0.051, -0.2, 0.018, 0.152, 0.154)
   rod(fixed, m.metal, [-0.37, 0.044, -0.2], [-0.331, 0.044, -0.2], 0.014)
   const friction = group(parent, -0.351, 0.044, -0.2)
   rod(friction, m.seal, [0, 0, 0], [0.035, 0, 0], 0.031, 0.032, 24)
@@ -204,6 +163,9 @@ function controls(parent: T.Group, fixed: T.Group, m: Finishes, interaction: Coc
 
   // Interior handle on the lower half of the starboard clamshell.
   rod(fixed, m.metal, [0.369, 0.242, -0.126], [0.316, 0.242, -0.126], 0.019)
+  box(fixed, m.rim, 0.354, 0.211, -0.128, 0.028, 0.097, 0.13)
+  label(fixed, 'latch', 0.12, 0.028, 0.339, 0.187, -0.128).rotation.y = -side
+  label(fixed, 'door', 0.21, 0.042, 0.348, 0.268, 0.174).rotation.y = -side
   const latch = group(parent, 0.313, 0.242, -0.126)
   rod(latch, m.metal, [0, 0, 0], [0, 0, 0.12], 0.011)
   rod(latch, m.seal, [0, 0, 0.056], [0, 0, 0.124], 0.015)
@@ -211,11 +173,13 @@ function controls(parent: T.Group, fixed: T.Group, m: Finishes, interaction: Coc
     latch.rotation.x = s.doorLatched ? 0 : -0.92
   })
   const crank = group(parent, -0.224, 0.985, 0.094)
-  rod(fixed, m.tube, [-0.32, 1.018, 0.094], [-0.219, 1.018, 0.094], 0.014)
+  rod(fixed, m.frame, [-0.32, 1.018, 0.094], [-0.219, 1.018, 0.094], 0.014)
   rod(fixed, m.rim, [-0.224, 1.026, 0.094], [-0.224, 0.99, 0.094], 0.034, 0.026, 20)
   rod(crank, m.metal, [0, 0.012, 0], [0, -0.021, 0], 0.012)
   rod(crank, m.metal, [0, -0.021, 0], [0.081, -0.021, 0], 0.009)
   rod(crank, m.seal, [0.081, -0.021, 0], [0.081, -0.068, 0], 0.012, 0.016, 16)
+  for (const y of [-0.024, -0.065]) rod(crank, m.metal, [0.081, y, 0], [0.081, y - 0.004, 0], 0.016)
+  rod(crank, m.rim, [0.081, -0.068, 0], [0.081, -0.072, 0], 0.009, 0.008, 6)
   interaction.bind('trim', crank, [0.036, -0.03, 0], 0.046)
   // Keep the ratchet next to the seat and dog-leg the grip inboard,
   // over the pilot's thigh and clear of the throttle quadrant.
@@ -234,20 +198,8 @@ function controls(parent: T.Group, fixed: T.Group, m: Finishes, interaction: Coc
   rod(lever, m.seal, [0.085, 0, -0.254], [0.085, 0, -0.372], 0.019, 0.021, 16)
   for (const z of [-0.257, -0.364]) rod(lever, m.metal, [0.085, 0, z], [0.085, 0, z - 0.007], 0.022)
   rod(lever, m.metal, [0.085, 0, -0.371], [0.085, 0, -0.387], 0.01)
-  const flaps = canvas(512, 96)
-  flaps.fillStyle = '#1d1c18'
-  flaps.fillRect(0, 0, 512, 96)
-  flaps.fillStyle = '#f7e7b8'
-  flaps.font = 'bold 51px monospace'
-  flaps.fillText('FLAPS  0 15 30 50', 11, 67, 490)
-  mesh(
-    fixed,
-    new T.PlaneGeometry(0.237, 0.047),
-    new T.MeshStandardMaterial({ map: texture(flaps) }),
-    -0.351,
-    0.222,
-    0.078,
-  ).rotation.y = Math.PI / 2
+  box(fixed, m.rim, -0.358, 0.222, 0.078, 0.014, 0.045, 0.249)
+  label(fixed, 'flaps', 0.241, 0.037, -0.35, 0.222, 0.078).rotation.y = side
   interaction.bind('flaps', lever, [0.085, 0, -0.316], 0.065)
   return (motion: ControlMotion) => {
     throttle.position.z = -0.136 - motion.throttle * 0.231
@@ -302,11 +254,11 @@ function mapPocket(fixed: T.Group, m: Finishes) {
   rod(fixed, m.red, [0.333, 0.208, 0.106], [0.333, 0.217, 0.108], 0.005)
 }
 
-function glazing(fixed: T.Group, m: Finishes) {
+function glazing(fixed: T.Group, m: Finishes, label: Placard) {
   const header = (s: number): Point => [s * 0.397, 1.014, -0.563]
   const post = (s: number): Point => [s * 0.397, 0.329, -0.92]
   sheet(fixed, m.glass, post(-1), post(1), header(1), header(-1))
-  rod(fixed, m.tube, header(-1), header(1), 0.014, 0.014, 16)
+  rod(fixed, m.frame, header(-1), header(1), 0.014, 0.014, 16)
   rod(fixed, m.seal, [-0.397, 1, -0.572], [0.397, 1, -0.572], 0.006)
   box(fixed, m.rim, 0, 1.012, -0.55, 0.785, 0.013, 0.006)
   for (let i = -5; i <= 5; i++) {
@@ -325,7 +277,7 @@ function glazing(fixed: T.Group, m: Finishes) {
   box(fixed, m.yellow, 0, 1.026, -0.561, 0.796, 0.014, 0.033)
   for (const s of [-1, 1]) {
     const x = s * 0.397
-    rod(fixed, m.tube, post(s), header(s), 0.016, 0.016, 16)
+    rod(fixed, m.frame, post(s), header(s), 0.016, 0.016, 16)
     rod(fixed, m.seal, [x - s * 0.015, 0.329, -0.916], [x - s * 0.015, 1.014, -0.56], 0.006)
     const a = new T.Vector3(...post(s)),
       b = new T.Vector3(...header(s))
@@ -339,7 +291,7 @@ function glazing(fixed: T.Group, m: Finishes) {
     // Welded V brace ends at the firewall behind the coaming.
     const top: Point = [s * 0.366, 1.012, -0.545],
       foot: Point = [s * 0.024, 0.43, -0.841]
-    rod(fixed, m.tube, foot, top, 0.0105, 0.0105, 14)
+    rod(fixed, m.frame, foot, top, 0.0105, 0.0105, 14)
     for (const t of [0.05, 0.935]) {
       const start = new T.Vector3(...foot).lerp(new T.Vector3(...top), t)
       rod(
@@ -355,18 +307,18 @@ function glazing(fixed: T.Group, m: Finishes) {
     }
     sheet(fixed, m.glass, post(s), [x, 0.327, 0.36], [x, 1.014, 0.36], header(s))
     sheet(fixed, m.glass, [x, 0.327, 0.36], [x, 0.346, 0.84], [x, 1.014, 0.84], [x, 1.014, 0.36])
-    rod(fixed, m.tube, [x, 0.327, 0.36], [x, 1.014, 0.36], 0.015)
+    rod(fixed, m.frame, [x, 0.327, 0.36], [x, 1.014, 0.36], 0.015)
     rod(fixed, m.yellow, [x, 0.346, 0.84], [x, 1.014, 0.84], 0.021)
-    rod(fixed, m.tube, header(s), [x, 1.014, 0.84], 0.015)
-    rod(fixed, m.tube, [s * 0.309, 1.016, -0.558], [s * 0.309, 1.016, 0.687], 0.012)
+    rod(fixed, m.frame, header(s), [x, 1.014, 0.84], 0.015)
+    rod(fixed, m.frame, [s * 0.309, 1.016, -0.558], [s * 0.309, 1.016, 0.687], 0.012)
     box(fixed, m.fabric, s * 0.353, 1.034, 0.111, 0.089, 0.034, 1.34)
     box(fixed, m.yellow, s * 0.353, 1.056, 0.111, 0.089, 0.012, 1.34)
     for (let i = 0; i < 41; i++)
       box(fixed, m.stitch, s * 0.322, 1.014, -0.523 + i * 0.03, 0.002, 0.002, 0.017)
-    box(fixed, m.pad, s * 0.379, -0.016, -0.022, 0.023, 0.662, 1.763)
+    box(fixed, m.fabric, s * 0.379, -0.016, -0.022, 0.023, 0.662, 1.763)
     box(fixed, m.seat, s * 0.36, 0.271, -0.02, 0.019, 0.066, 1.704)
     rod(fixed, m.stitch, [s * 0.349, 0.285, -0.82], [s * 0.349, 0.285, 0.81], 0.0015)
-    box(fixed, m.tube, s * 0.376, 0.313, -0.022, 0.035, 0.032, 1.741)
+    box(fixed, m.frame, s * 0.376, 0.313, -0.022, 0.035, 0.032, 1.741)
     box(fixed, m.metal, s * 0.375, 0.331, -0.028, 0.022, 0.006, 1.731)
     for (let i = 0; i < 15; i++)
       rod(
@@ -377,13 +329,27 @@ function glazing(fixed: T.Group, m: Finishes) {
         0.004,
       )
     for (const z of [-0.458, 0.35])
-      rod(fixed, m.tube, [s * 0.362, -0.296, z], [s * 0.362, 0.242, z], 0.012)
+      rod(fixed, m.frame, [s * 0.362, -0.296, z], [s * 0.362, 0.242, z], 0.012)
+    // Weld beads and triangular reinforcement at the header cluster.
+    for (const t of [0.008, 0.014, 0.02]) {
+      const u = new T.Vector3(...top).lerp(new T.Vector3(...foot), t)
+      const v = new T.Vector3(...top).lerp(new T.Vector3(...foot), t + 0.004)
+      rod(fixed, m.frame, u.toArray(), v.toArray(), 0.0124, 0.011, 14)
+    }
+    sheet(
+      fixed,
+      m.rim,
+      [s * 0.303, 1.004, -0.542],
+      [s * 0.389, 1.004, -0.542],
+      [s * 0.389, 0.951, -0.57],
+      [s * 0.342, 0.951, -0.57],
+    )
+    for (const dx of [0.338, 0.375])
+      rod(fixed, m.metal, [s * dx, 0.99, -0.557], [s * dx, 0.99, -0.545], 0.005, 0.005, 6)
     // Tank outlet fittings and protected glass fuel sight tube.
     const z = -0.226
     box(fixed, m.rim, s * 0.376, 0.903, z, 0.034, 0.206, 0.066)
-    box(fixed, m.stitch, s * 0.357, 0.903, z, 0.006, 0.178, 0.046)
-    for (let i = -4; i <= 4; i++)
-      box(fixed, m.seal, s * 0.352, 0.903 + i * 0.019, z, 0.003, 0.003, i % 2 ? 0.028 : 0.043)
+    label(fixed, 'sight', 0.06, 0.18, s * 0.357, 0.903, z).rotation.y = (-s * Math.PI) / 2
     for (const y of [0.82, 0.986]) {
       rod(fixed, m.metal, [x, y, z], [s * 0.327, y, z], 0.011, 0.011, 6)
       rod(fixed, m.rim, [s * 0.327, y - 0.014, z], [s * 0.327, y + 0.014, z], 0.014, 0.014, 6)
@@ -393,10 +359,8 @@ function glazing(fixed: T.Group, m: Finishes) {
       rod(fixed, m.metal, [s * 0.372, y, z - 0.024], [s * 0.354, y, z - 0.024], 0.004, 0.004, 6)
     }
     rod(fixed, m.glass, [s * 0.327, 0.829, z], [s * 0.327, 0.978, z], 0.01)
-    rod(fixed, m.metal, [s * 0.327, 0.829, z], [s * 0.327, 0.978, z], 0.0025)
     // src/systems/sight.ts draws the fuel standing in each tube.
     rod(fixed, m.stitch, [s * 0.32, 0.834, z + 0.003], [s * 0.32, 0.972, z + 0.003], 0.0009)
-    rod(fixed, m.seal, [s * 0.327, 0.93, z], [s * 0.327, 0.937, z], 0.008)
   }
   // Port sliding pane and starboard top-hinged sash, latched to the sill.
   rod(window, m.rim, [-0.384, 0.33, 0.092], [-0.384, 1.009, 0.092], 0.009)
@@ -412,12 +376,12 @@ function glazing(fixed: T.Group, m: Finishes) {
     rod(window, m.metal, [0.38, 0.349, z], [0.333, 0.349, z], 0.011)
     rod(window, m.rim, [0.333, 0.349, z], [0.333, 0.36, z + 0.087], 0.01)
   }
-  rod(fixed, m.tube, [-0.392, 1.015, 0.665], [0.392, 1.015, 0.665], 0.016)
+  rod(fixed, m.frame, [-0.392, 1.015, 0.665], [0.392, 1.015, 0.665], 0.016)
   box(fixed, m.yellow, 0, 1.025, 0.769, 0.796, 0.044, 0.21)
-  box(fixed, m.fabric, 0, 0.663, 0.846, 0.768, 0.684, 0.035)
+  box(fixed, m.fabric, 0, 0.386, 0.86, 0.768, 0.148, 0.035)
   box(fixed, m.pad, 0, -0.014, 0.979, 0.734, 0.682, 0.077)
   for (const s of [-1, 1])
-    rod(fixed, m.tube, [s * 0.389, 1.009, 0.655], [-s * 0.386, 0.337, 0.823], 0.012)
+    rod(fixed, m.frame, [s * 0.389, 1.009, 0.655], [-s * 0.386, 0.337, 0.823], 0.012)
 }
 
 export function cockpitInterior(
@@ -426,11 +390,13 @@ export function cockpitInterior(
   m: Finishes,
   interaction: CockpitControls,
 ) {
-  const instruments = instrumentPanel(root, fixed, m, interaction)
+  const label = placards()
+  const instruments = instrumentPanel(root, fixed, m, interaction, label)
+  outfit(fixed, m, label)
   const feetAndStick = footwell(root, fixed, m)
-  glazing(fixed, m)
+  glazing(fixed, m, label)
   mapPocket(fixed, m)
-  const move = controls(root, fixed, m, interaction)
+  const move = controls(root, fixed, m, interaction, label)
   return (p: Plane, motion: ControlMotion) => {
     instruments(p, motion.trim)
     feetAndStick(motion)

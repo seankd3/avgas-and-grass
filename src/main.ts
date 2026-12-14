@@ -650,7 +650,7 @@ function pollController(dt: number) {
   if (!document.hasFocus() || !pad.active) return
   inputDevice(true)
   if (pad.pressed(button.left)) live?.toggleMic()
-  if (pad.pressed(button.right)) orbit = tilt = 0
+  if (pad.pressed(button.right) && mode !== 'walk') recentre = { orbit, tilt, t: 0 }
   if (pad.pressed(button.view)) {
     if (modal === 'help') dismiss()
     else if (!modal || modal === 'pause') help()
@@ -989,9 +989,27 @@ function easeSnap(dt: number) {
   if (lock.distanceToSquared(snapTo) < 0.25) snapTo = undefined
 }
 let steering = false
+// D-pad → brings the head back to straight ahead over a moment, rather than in one frame.
+let recentre: { orbit: number; tilt: number; t: number } | undefined
+// How far the head levels against the bank. It eases between its settings, so raising or
+// lowering the binoculars never rolls the view in a single frame.
+let level = 0.2
 function lookAround(dt: number) {
+  level += ((mode === 'flight' && cockpit ? (lock ? 0.4 : binoculars ? 0 : 0.2) : 0.2) - level) * (1 - Math.exp(-dt * 6))
   if (mode === 'walk') return // src/player turns the view on foot
   let [dx, dy] = lookDelta(dt)
+  if (recentre && (dx || dy)) recentre = undefined
+  if (recentre) {
+    recentre.t = Math.min(1, recentre.t + dt / 0.35)
+    const left = 1 - smooth(0, 1, recentre.t)
+    orbit = recentre.orbit * left
+    tilt = recentre.tilt * left
+    if (recentre.t >= 1) recentre = undefined
+    // With the binoculars up, lock onto whatever is ahead once the head is straight.
+    lock = undefined
+    lockTried = false
+    return
+  }
   if (canInteract() && !drag) {
     const assist = cockpitControls.lookAssist(orbit, tilt - 0.18, dx, -dy, dt)
     dx = dx * assist.rateScale + assist.nudgeYaw
@@ -1000,10 +1018,8 @@ function lookAround(dt: number) {
   // Binoculars up and looking out: lock onto the ground and steer the spot relative to the terrain.
   // Looking at the panel (no lock), the view stays with the airplane instead.
   if (mode === 'flight' && cockpit && binoculars) {
-    if (!lockTried) {
-      lock = groundHit()
-      snapLock()
-    }
+    // Raising them locks exactly where the view already points: no snap toward a landmark.
+    if (!lockTried) lock = groundHit()
     lockTried = true
     if (lock) {
       const moving = !!(dx || dy)
@@ -1183,7 +1199,7 @@ function updateCamera() {
     // when looking through the binoculars.
     // Looking out, the binocular view steadies toward the horizon; looking at the panel it stays
     // with the airplane, since a half-leveled panel is disorienting.
-    levelHead(lock ? 0.4 : binoculars ? 0 : 0.2)
+    levelHead(level)
   } else {
     camera.fov = 56
     const a = p.heading + look,

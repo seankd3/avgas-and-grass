@@ -1,4 +1,4 @@
-import { button, type Xbox } from '../gamepad'
+import { button, controllers, type Xbox } from '../gamepad'
 import type { Slot } from './inventory'
 
 // One frame of on-foot intent from the Xbox controller or the keyboard and mouse.
@@ -6,7 +6,9 @@ import type { Slot } from './inventory'
 //         pour, stow, the career's slips and loads). X reloads or uses the held thing (hold to
 //         pour a jerry can), Y swaps (hold to holster), B crouches and cancels, LB jumps,
 //         D-pad ↓ drops or throws, LT aims, RT fires, LS click sprints, RS looks.
-//         (RS click binoculars and D-pad ← mic stay in main.ts.)
+//         (RS click binoculars and D-pad ← mic stay in main.ts.) With the binoculars up, A locks
+//         onto the animal under the dot and A again lets go; a hard flick of RS breaks the lock.
+//         E or F does the same on the keyboard.
 //   Keys: WASD, mouse (pointer lock), Shift sprint, Space jump, C crouch, E or F interact,
 //         R reload, Q drop, 1–3 select, RMB aim, LMB fire.
 export type Intent = {
@@ -41,6 +43,10 @@ export class Controls {
   private sprintLatch = false
   private off: (() => void)[] = []
   private releasing = false
+  // A trigger pull shorter than a frame (easy at 15 fps) still fires: between frames the
+  // controller is read again, and a pull that came and went is kept for the next frame.
+  private pulled = false
+  private pulling = false
   locked = false
 
   constructor(
@@ -81,6 +87,13 @@ export class Controls {
         this.dy += e.movementY
       }
     })
+    const poll = setInterval(() => {
+      if (!this.active()) return
+      const down = controllers().some((p) => p?.connected && p.mapping === 'standard' && p.buttons[button.rt]?.pressed)
+      if (down && !this.pulling) this.pulled = true
+      this.pulling = down
+    }, 8)
+    this.off.push(() => clearInterval(poll))
     on(document, 'pointerlockchange', () => {
       const was = this.locked
       this.locked = document.pointerLockElement === canvas
@@ -149,13 +162,15 @@ export class Controls {
       holster: this.yHeld > 0.45 && !this.yUsed ? (this.yUsed = true) : false,
       select: select as Slot | undefined,
       aim: pad.down(button.lt) || k.has('Mouse2'),
-      fire: pad.pressed(button.rt) || e.has('Mouse0'),
+      fire: pad.pressed(button.rt) || this.pulled || e.has('Mouse0'),
       fireHeld: pad.down(button.rt) || k.has('Mouse0'),
       reload: pad.pressed(button.x) || pad.pressed(button.rb) || e.has('KeyR'),
       drop: pad.pressed(button.down) || e.has('KeyQ'),
       pad: usePad,
     }
     this.dx = this.dy = 0
+    this.pulled = false
+    this.pulling = pad.down(button.rt)
     e.clear()
     return intent
   }
@@ -163,6 +178,7 @@ export class Controls {
   // Edges seen while not walking are stale by the time the walk resumes.
   clear() {
     this.edges.clear()
+    this.pulled = false
     this.dx = this.dy = 0
     this.sprintLatch = false
   }

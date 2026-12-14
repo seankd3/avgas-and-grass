@@ -14,9 +14,11 @@ import { busy, newGun, rounds, specs, update as updateGun, type Gun, type GunKin
 import { Controls, type Intent } from './input'
 import * as I from './inventory'
 import * as H from './health'
-import { lookForward, shotDirection, pitchLimit, StickLook, mouse, zoomScale } from './look'
+import { aimAssist, lookForward, shotDirection, pitchLimit, StickLook, mouse, zoomScale, type AimPoint } from './look'
 import { itemModel, materials, modelOffset, shellModel, tarp as tarpModel } from './models'
+import { oneShots } from './oneshots'
 import { flightSuit } from './pilot'
+import { spotter, type Sighting } from './spotter'
 import type { CockpitControls } from '../cockpit/interaction'
 import { viewModel } from './viewmodel'
 
@@ -58,8 +60,9 @@ export type Hit = {
   weapon: GunKind
   damage: number
 }
-// Something that can be shot that is not in the on-foot physics world, like an animal.
-export type Target = { id: string; test(origin: T.Vector3, direction: T.Vector3, range: number): number | null }
+// Something that can be shot that is not in the on-foot physics world, like an animal. Targets
+// that can also be sighted give aim assist and the binocular lock something to work with.
+export type Target = { id: string; test(origin: T.Vector3, direction: T.Vector3, range: number): number | null } & Partial<Sighting>
 
 type Place = 'world' | 'cargo' | 'carried'
 type Item = {
@@ -120,7 +123,8 @@ export async function onFoot(d: Deps) {
   const view = viewModel(d.scene, mats)
   const pilot = flightSuit(d.root, d.cockpitControls, mats)
   const fx = particles(d.scene)
-  const sfx = sounds(d.audio, d.muted)
+  const audio = oneShots(d.audio)
+  const sfx = sounds(audio.context, d.muted)
   const controls = new Controls(d.canvas, d.walking, d.pause)
   const look = new StickLook()
   const world = new T.Group()
@@ -131,6 +135,8 @@ export async function onFoot(d: Deps) {
     pitch = 0,
     kickPitch = 0,
     kickYaw = 0,
+    kickPitchV = 0,
+    kickYawV = 0,
     grounded = true,
     crouched = false,
     eye = body.standing - body.eye,
@@ -163,6 +169,16 @@ export async function onFoot(d: Deps) {
   const items = new Map<string, Item>()
   let focus: Focus | null = null
   let intent: Intent | null = null
+  // The controller is read once per rendered frame, before the walk's physics steps, so the steps
+  // and the frame act on the same fresh input.
+  let sampled = false
+  function input() {
+    if (sampled && intent) return intent
+    sampled = true
+    intent = controls.frame(d.pad)
+    if (intent.jump) jumpBuffer = 0.15
+    return intent
+  }
   // Climbing in or out: keyframes in the aircraft's frame, the time along them, and whether the
   // cabin interior is showing.
   type Transition = { dir: 'in' | 'out'; t: number; keys: Key[]; cabin: boolean }
@@ -526,12 +542,49 @@ export async function onFoot(d: Deps) {
       }
     }
     view.fire(kind)
-    const k = kind === 'shotgun' ? 0.075 : 0.055
-    kickPitch += k * (0.7 + 0.3 * Math.random()) * (1 - 0.35 * aim)
-    kickYaw += (Math.random() - 0.5) * k * 0.4
+    // The muzzle flips the view up on the frame of the shot; it peaks within about 40 ms and is
+    // back on target in about a fifth of a second.
+    const k = kind === 'shotgun' ? 3.2 : 2.4
+    kickPitchV += k * (0.8 + 0.2 * Math.random()) * (1 - 0.35 * aim)
+    kickYawV += (Math.random() - 0.5) * k * 0.4
     sfx.shot(kind)
     fx.muzzle(view.effectPoint(view[kind].muzzle, d.camera), base)
   }
+  // The camera's recoil spring, in small fixed steps so a long frame cannot make it blow up.
+  function recoil(dt: number) {
+    const n = Math.ceil(dt / (1 / 240)),
+      h = dt / n
+    for (let j = 0; j < n; j++) {
+      kickPitchV += (-kickPitch * 576 - kickPitchV * 41) * h
+      kickYawV += (-kickYaw * 576 - kickYawV * 41) * h
+      kickPitch += kickPitchV * h
+      kickYaw += kickYawV * h
+    }
+  }
+  // Animals near the dot for aim assist, and whether the view to something is clear of terrain
+  // and obstacles, for the binocular lock.
+  const aimPoints: AimPoint[] = []
+  const sightings = () => [...targets].filter((t): t is Target & Sighting => !!t.sight && !!t.locate)
+  function gather(eye: T.Vector3, range: number) {
+    aimPoints.length = 0
+    for (const t of targets)
+      t.sight?.(eye, range, (_, p, radius, alive) => {
+        if (alive) aimPoints.push({ x: p.x, y: p.y, z: p.z, radius })
+      })
+    return aimPoints
+  }
+  const sightDir = new T.Vector3()
+  function clearView(from: T.Vector3, to: T.Vector3) {
+    const distance = from.distanceTo(to)
+    const steps = Math.min(80, Math.ceil(distance / 6))
+    for (let j = 1; j < steps; j++) {
+      const t = j / steps
+      if (altitude(from.x + (to.x - from.x) * t, from.z + (to.z - from.z) * t) > from.y + (to.y - from.y) * t) return false
+    }
+    const hit = phys.ray(from, sightDir.subVectors(to, from).normalize(), distance)
+    return !hit || hit.distance > distance - 1
+  }
+  const spot = spotter(clearView)
   function emit(h: Hit) {
     for (const fn of listeners) fn(h)
   }
@@ -557,7 +610,7 @@ export async function onFoot(d: Deps) {
   }
 
   // Per render frame: input, look, interaction, items, guns, the view model and the aircraft fittings.
-  function frame(dt: number, walking: boolean, spot: number) {
+  function frame(dt: number, walking: boolean, zoom: number) {
     clock += dt
     if (walking) health = H.recover(health, dt)
     fit.update(dt)
@@ -582,6 +635,8 @@ export async function onFoot(d: Deps) {
         sfx.pour(false)
       }
       walkingBefore = false
+      sampled = false
+      spot.release()
       physLag = 0
       view.rig.visible = false
       // The latch worked from inside opens or shuts the door.
@@ -602,34 +657,45 @@ export async function onFoot(d: Deps) {
     }
     walkingBefore = true
     phys.syncPlane()
-    const i = (intent = controls.frame(d.pad))
+    const i = input()
+    sampled = false
     const h = held()
     const gun = h?.gun ?? null
-    const binoculars = spot > 1.03
-    // Look.
-    const currentFov = (fov.base + ((gun ? fov[gun.kind] : fov.base) - fov.base) * aim) / spot
+    const binoculars = zoom > 1.03
+    if (!binoculars || transition) spot.release()
+    // Look. The same stick turn sweeps the same part of the screen at any zoom.
+    const currentFov = (fov.base + ((gun ? fov[gun.kind] : fov.base) - fov.base) * aim) / zoom
     const scale = zoomScale(currentFov, fov.base)
     let [dx, dy] = transition ? [0, 0] : look.delta(i.stickX, i.stickY, dt, scale)
     if (!transition) {
       dx += i.mouseX * mouse.radiansPerCount * scale
       dy += i.mouseY * mouse.radiansPerCount * scale
     }
+    const eye = eyePos(rayOrigin)
+    const turned = { yaw, pitch }
+    if (spot.follow(turned, eye, dx, dy, Math.hypot(i.stickX, i.stickY), dt)) {
+      dx = turned.yaw - yaw
+      dy = pitch - turned.pitch
+    } else if (gun && !binoculars && !transition && i.pad && (dx || dy)) {
+      // Controller aim assist: slower over an animal and drawn gently toward it.
+      const a = aimAssist(eye, yaw + kickYaw, pitch + kickPitch, gather(eye, specs[gun.kind].range), dx, dy, aim)
+      dx = dx * a.scale + a.yaw
+      dy = dy * a.scale - a.pitch
+    }
     yaw += dx
     pitch = Math.max(pitchLimit[0], Math.min(pitchLimit[1], pitch - dy))
     lastTurn = [dx / Math.max(dt, 1e-3), -dy / Math.max(dt, 1e-3)]
-    kickPitch *= Math.exp(-dt * 7.5)
-    kickYaw *= Math.exp(-dt * 7.5)
 
     if (transition) {
       // A, X or B again skips to the end. The press that started climbing out is ignored.
       if (transition.t > 0.25 && (i.interact || i.reload || i.crouch)) skipTransition()
       advanceTransition(dt)
+      recoil(dt)
       reach = 0
       updateView(dt, gun, binoculars)
       return
     }
     // Movement intents consumed by the fixed step.
-    if (i.jump) jumpBuffer = 0.15
     if (i.crouch) crouched = !crouched
     sprinting = i.sprint && I.burden(inv).sprint && aim < 0.3
     if (sprinting && crouched) crouched = false
@@ -655,7 +721,12 @@ export async function onFoot(d: Deps) {
     }
     // Interaction.
     focus = pick()
-    if (i.interact) {
+    // With the glasses up, the use button locks onto the animal under the dot, or lets it go.
+    const lockable = binoculars && !spot.locked && spot.can(sightings(), eye, yaw, pitch)
+    if (i.interact && (spot.locked || lockable)) {
+      if (spot.locked) spot.release()
+      else spot.lock(sightings(), eye, yaw, pitch)
+    } else if (i.interact) {
       interact()
       focus = pick() // what is in reach has changed
     }
@@ -692,20 +763,27 @@ export async function onFoot(d: Deps) {
     fx.setArmed(!!g)
     const wantAim = !!g && i.aim && !binoculars && view.ready
     if (wantAim) sprinting = false
-    aim += ((wantAim ? 1 : 0) - aim) * Math.min(1, dt / 0.11)
-    if (wantAim && aim > 0.995) aim = 1
+    // Aiming down the sights: a fast ease-out, 95% there in about 0.16 s and settled by 0.2 s at
+    // any frame rate. The last few percent run out linearly instead of creeping.
+    const toward = (wantAim ? 1 : 0) - aim
+    const eased = toward * (1 - Math.exp(-dt / 0.05)),
+      least = Math.sign(toward) * Math.min(Math.abs(toward), dt / 0.6)
+    aim += Math.abs(eased) > Math.abs(least) ? eased : least
     if (g && h2) {
-      const fire = i.fire && view.ready && !binoculars
+      // The pull reaches the gun the frame it happens; one made while the gun is still coming up
+      // or the pump is still cycling waits in the gun's buffer.
+      const fire = i.fire && !binoculars
       if (fire) sprinting = false
       const spentBefore = g.kind === 'revolver' ? g.spent : 0
-      const r = updateGun(g, { fire, reload: i.reload && view.ready }, dt)
+      const r = updateGun(g, { fire, reload: i.reload && view.ready, raised: view.ready && !binoculars }, dt)
       h2.gun = r.gun
       gunEvents(g.kind, r.events, spentBefore)
     }
+    recoil(dt)
     sprintBlend += ((sprinting && horizontal.length() > 2 ? 1 : 0) - sprintBlend) * Math.min(1, dt * 8)
     // The empty hand reaches toward what can be grabbed.
     reach += ((focus && !h2 ? 1 : 0) - reach) * Math.min(1, dt * 7)
-    highlight()
+    highlight(lockable || spot.locked)
     syncItems()
     // Wall in front, for lowering the gun.
     wall = phys.ray(eyePos(rayOrigin), lookDir(rayDir), 1.2)?.distance ?? 9
@@ -745,7 +823,7 @@ export async function onFoot(d: Deps) {
       lastDotTransform = ''
     }
   }
-  function highlight() {
+  function highlight(sighted = false) {
     const glow = 0.08 + 0.05 * Math.sin(clock * 6)
     const activeId = focus?.kind === 'item' || focus?.kind === 'cargo' ? focus.id : null
     if (lastGlowId && lastGlowId !== activeId) {
@@ -766,7 +844,7 @@ export async function onFoot(d: Deps) {
     // over something that can be used.
     if (dot) {
       const op = String(1 - 0.85 * aim)
-      const tr = f || d.usable?.() ? 'scale(1.5)' : ''
+      const tr = f || sighted || d.usable?.() ? 'scale(1.5)' : ''
       if (op !== lastDotOpacity) {
         dot.style.opacity = op
         lastDotOpacity = op
@@ -829,12 +907,12 @@ export async function onFoot(d: Deps) {
 
   // Fixed 60 Hz step: the body (downsampled from main's 120 Hz flight loop to avoid Rapier WASM churn).
   function step(dt: number) {
-    if (transition || !intent) return
+    if (transition || !walkingBefore) return
+    const i = input()
     physLag += dt
     if (physLag < walkStep - 1e-6) return
     const stepDt = walkStep
     physLag -= walkStep
-    const i = intent
     const b = I.burden(inv)
     // Standing up fails under a wing or the tail; stay crouched until there is room.
     if (!phys.resize(crouched ? body.crouching : body.standing)) crouched = true
@@ -900,10 +978,10 @@ export async function onFoot(d: Deps) {
   const surface = () => (runway(phys.feet.x, phys.feet.z) || apron(phys.feet.x, phys.feet.z) < 0 ? 'gravel' : 'grass')
 
   // The camera on foot.
-  function viewCamera(camera: T.PerspectiveCamera, spot: number) {
+  function viewCamera(camera: T.PerspectiveCamera, zoom: number) {
     const h = held()
     const aimFov = h?.gun ? fov[h.gun.kind] : fov.base
-    camera.fov = (fov.base + (aimFov - fov.base) * aim) / spot
+    camera.fov = (fov.base + (aimFov - fov.base) * aim) / zoom
     if (transition) worldPose(sample(transition.keys, transition.t), camera.position, camera.quaternion)
     else {
       const roll = walkingEye(camera.position)
@@ -1047,6 +1125,7 @@ export async function onFoot(d: Deps) {
           d: d.camera.getWorldDirection(new T.Vector3()).toArray().map((n) => Math.round(n * 1000) / 1000),
         },
         aim: Math.round(aim * 100) / 100,
+        lock: spot.locked,
         health: Math.round(health.points),
         yawDeg: Math.round((yaw * 180) / Math.PI),
         pitchDeg: Math.round((pitch * 180) / Math.PI),
@@ -1096,6 +1175,7 @@ export async function onFoot(d: Deps) {
       resetDot()
       controls.dispose()
       sfx.dispose()
+      audio.dispose()
       fx.dispose()
       pilot.dispose()
       view.dispose()

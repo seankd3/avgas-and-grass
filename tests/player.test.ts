@@ -144,9 +144,33 @@ describe('pump shotgun', () => {
     expect(s.tube).toBe(4)
     expect(s.phase).toBe('ready')
   })
-  it('ignores the trigger while pumping', () => {
-    const { events } = run(newGun('shotgun'), [[true, false], [true, false], ...idle(20)])
-    expect(events.filter((e) => e === 'fire')).toHaveLength(1)
+  it('keeps a pull made during the pump and fires it the moment the pump closes', () => {
+    let r = update(newGun('shotgun'), { fire: true, reload: false }, 0.02)
+    expect(r.events).toEqual(['fire'])
+    let g = r.gun,
+      time = 0.02,
+      shot = 0
+    // Pull again 0.12 s after the shot, mid-pump.
+    for (let i = 0; i < 60 && !shot; i++) {
+      r = update(g, { fire: i === 5, reload: false }, 0.02)
+      g = r.gun
+      time += 0.02
+      if (i === 5) expect(r.events).toEqual([])
+      if (r.events.includes('fire')) shot = time
+    }
+    // Recoil and pump take 0.39 s; the buffered shot breaks in the frame they end.
+    expect(shot).toBeGreaterThanOrEqual(0.39)
+    expect(shot).toBeLessThan(0.415)
+    expect(rounds(g)).toBe(4)
+  })
+  it('lets a pull wait for the gun to come up, and forgets one that waited too long', () => {
+    const early = run(newGun('shotgun'), [[true, false], [true, false], ...idle(20)], 0.05)
+    expect(early.events.filter((e) => e === 'fire')).toHaveLength(2)
+    let g = update(newGun('shotgun'), { fire: true, reload: false, raised: false }, 0.05).gun
+    expect(update(g, { fire: false, reload: false, raised: true }, 0.05).events).toEqual(['fire'])
+    g = update(newGun('shotgun'), { fire: true, reload: false, raised: false }, 0.05).gun
+    g = update(g, { fire: false, reload: false, raised: false }, 0.5).gun
+    expect(update(g, { fire: false, reload: false, raised: true }, 0.05).events).toEqual([])
   })
   it('reloads shell by shell and firing cuts the reload short', () => {
     let { g } = run(newGun('shotgun'), [[true, false], ...idle(20), [true, false], ...idle(20)])
@@ -186,6 +210,27 @@ describe('revolver', () => {
     expect(v.live).toBe(6)
     expect(v.spent).toBe(0)
     expect(v.reserve).toBe(6)
+  })
+  it('fires a second double-action shot buffered during the recovery from the first', () => {
+    const r = run(newGun('revolver'), [[true, false], ...idle(1), [true, false], ...idle(10)])
+    expect(r.events.filter((e) => e === 'fire')).toHaveLength(2)
+    expect(rounds(r.g)).toBe(4)
+  })
+  it('closes the cylinder early on a pull and fires what it holds', () => {
+    const part: Revolver = { kind: 'revolver', live: 3, spent: 3, reserve: 12, phase: 'ready', t: 0 }
+    // Reload, pull the trigger while the cylinder is still swinging out.
+    let r = run(part, [[false, true], ...idle(2), [true, false], ...idle(12)])
+    expect(r.events).toEqual(['open', 'close', 'fire'])
+    expect(rounds(r.g)).toBe(2)
+    // Pull once the speedloader has seated the rounds: they stay in.
+    r = run(part, [[false, true], ...idle(20), [true, false], ...idle(12)])
+    expect(r.events).toEqual(['open', 'eject', 'load', 'close', 'fire'])
+    expect(rounds(r.g)).toBe(5)
+    // An empty revolver keeps loading through a pull.
+    const empty: Revolver = { kind: 'revolver', live: 0, spent: 6, reserve: 6, phase: 'ready', t: 0 }
+    r = run(empty, [[false, true], ...idle(3), [true, false], ...idle(30)])
+    expect(r.events).toEqual(['open', 'eject', 'load', 'close'])
+    expect(rounds(r.g)).toBe(6)
   })
   it('loads only what the reserve holds and clicks when empty', () => {
     const low: Revolver = { kind: 'revolver', live: 0, spent: 6, reserve: 2, phase: 'ready', t: 0 }

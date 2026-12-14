@@ -17,7 +17,7 @@ export type ViewInput = {
   camera: T.Object3D
   kind: Kind | null
   gun: Gun | null
-  aim: number // 0..1, eased by the caller
+  aim: number // 0..1, already eased by the caller (a fast ease-out)
   sprint: number // 0..1
   speed: number // horizontal m/s
   strafe: number // -1..1
@@ -223,11 +223,12 @@ export function viewModel(scene: T.Scene, m: Materials) {
       dropping = true
       models[shown].visible = false
     },
+    // The kick lands on the frame of the shot and is mostly gone within a fifth of a second.
     fire(kind: 'shotgun' | 'revolver') {
       const big = kind === 'shotgun'
-      kick.back.v += big ? 2.2 : 1.1
-      kick.lift.v += big ? 9 : 14
-      kick.roll.v += (Math.random() - 0.5) * (big ? 4 : 3)
+      kick.back.v += big ? 3.1 : 1.55
+      kick.lift.v += big ? 12.5 : 19.5
+      kick.roll.v += (Math.random() - 0.5) * (big ? 5.5 : 4.2)
       flash = 0.05
       if (kind === 'revolver') shots++
       for (const f of flashes) f.rotation.z = Math.random() * Math.PI
@@ -265,7 +266,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
       let p: Pose = pose([0.2, -0.55, -0.3])
       if (shown) {
         const set = poses[shown]
-        p = blend(blend(set.hip, set.aim, smooth(s.aim)), set.sprint, smooth(s.sprint) * (1 - s.aim))
+        p = blend(blend(set.hip, set.aim, s.aim), set.sprint, smooth(s.sprint) * (1 - s.aim))
         if (shown === 'jerrycan') p = blend(p, pourPose, smooth(s.pour))
       }
       // Keep the outgoing item's last pose while Y changes the inventory.
@@ -303,10 +304,9 @@ export function viewModel(scene: T.Scene, m: Materials) {
         }
         // Firing can end a reload at any point. Preserve the last pose
         // and its actual amount of curl rather than blending it twice.
-        if (g.phase === 'insert' || g.phase === 'reloadIn') {
+        if (g.phase === 'insert' || g.phase === 'reloadIn' || g.phase === 'reloadOut') {
           interrupted = { pose: support, amount: away, time: 0 }
-        } else if (g.phase === 'reloadOut') interrupted = undefined
-        else if (interrupted) {
+        } else if (interrupted) {
           interrupted.time += dt
           const remaining = 1 - ease(0, 0.15, interrupted.time)
           away = interrupted.amount * remaining
@@ -400,9 +400,9 @@ export function viewModel(scene: T.Scene, m: Materials) {
         by = -Math.abs(Math.cos(bob)) * 0.014 * speed * steady
       }
       const breathe = Math.sin(time * 1.5) * 0.0015 * (armed ? steady : 1 - 0.6 * s.aim)
-      step(kick.back, 0, 260, 20, dt)
-      step(kick.lift, 0, 220, 17, dt)
-      step(kick.roll, 0, 200, 16, dt)
+      step(kick.back, 0, 520, 34, dt)
+      step(kick.lift, 0, 440, 31, dt)
+      step(kick.roll, 0, 400, 30, dt)
       step(dip, 0, 90, 11, dt)
       const air = s.grounded ? 0 : Math.max(-0.03, Math.min(0.03, -s.vy * 0.006))
       const drift = armed ? steady : 1
@@ -450,9 +450,10 @@ export function viewModel(scene: T.Scene, m: Materials) {
         right.dress(a.set(width, -0.315, 0.018).sub(holder.position).applyQuaternion(intoGrip))
         left.dress(a.set(-width, -0.315, 0.018).sub(holder.position).applyQuaternion(intoGrip))
       }
-      flash = Math.max(0, flash - dt)
+      // Draw the flash on the frame of the shot however long that frame is, then let it go.
       m.flash.opacity = flash > 0 ? 0.95 : 0
       for (const f of flashes) f.visible = flash > 0
+      flash = Math.max(0, flash - dt)
     },
     dispose() {
       scene.remove(rig)

@@ -60,3 +60,49 @@ export function shotDirection(base: T.Vector3, right: T.Vector3, up: T.Vector3, 
   const radius = spread * Math.sqrt(Math.random()), angle = Math.random() * Math.PI * 2
   return base.clone().addScaledVector(right, Math.cos(angle) * radius).addScaledVector(up, Math.sin(angle) * radius).normalize()
 }
+
+// Aim assist for the controller, never the mouse. Over an animal the view slows (friction), and
+// while the stick moves it is drawn a little toward the animal (magnetism), more so when aimed.
+export const assist = {
+  friction: [0.3, 0.5] as const, // share of the look rate taken off at the centre: hip, aimed
+  magnetism: [0.1, 0.2] as const, // radians pulled toward the animal per radian turned: hip, aimed
+  zone: 2.5, // the zone around an animal, in multiples of its body radius
+  least: 0.02, // the zone's smallest half-angle, radians, so a far animal can still be found
+}
+export type AimPoint = { x: number; y: number; z: number; radius: number }
+
+// Returns how much to scale this frame's look and the extra yaw and pitch (radians, pitch up
+// positive) that pull toward the best animal near the dot.
+export function aimAssist(eye: T.Vector3, yaw: number, pitch: number, points: readonly AimPoint[], dx: number, dy: number, aim: number) {
+  let best = 0,
+    pullYaw = 0,
+    pullPitch = 0,
+    gap = 0
+  for (const p of points) {
+    const x = p.x - eye.x,
+      y = p.y - eye.y,
+      z = p.z - eye.z
+    const flat = Math.hypot(x, z),
+      distance = Math.hypot(flat, y)
+    if (distance < 0.5) continue
+    let offYaw = Math.atan2(x, -z) - yaw
+    offYaw = Math.atan2(Math.sin(offYaw), Math.cos(offYaw))
+    const offPitch = Math.atan2(y, flat) - pitch
+    const angle = Math.hypot(offYaw * Math.cos(pitch), offPitch)
+    const zone = Math.max(assist.least, Math.atan((p.radius * assist.zone) / distance))
+    const weight = 1 - smoothstep(0, zone, angle)
+    if (weight <= best) continue
+    best = weight
+    pullYaw = offYaw
+    pullPitch = offPitch
+    gap = angle
+  }
+  const mix = (pair: readonly [number, number]) => pair[0] + (pair[1] - pair[0]) * aim
+  const scale = 1 - mix(assist.friction) * best
+  const turned = Math.hypot(dx, dy)
+  if (!best || !turned || !gap) return { scale, yaw: 0, pitch: 0 }
+  // Pull only while the stick is not pushing away from the animal.
+  const along = (dx * pullYaw * Math.cos(pitch) - dy * pullPitch) / (turned * gap)
+  const pull = Math.min(gap, mix(assist.magnetism) * turned * best * Math.min(1, along + 1))
+  return { scale, yaw: (pullYaw / gap) * pull, pitch: (pullPitch / gap) * pull }
+}

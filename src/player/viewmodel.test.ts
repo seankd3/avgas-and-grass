@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { contacts, expectContact } from './contact-test'
-import { newGun, update } from './guns'
+import { durations, newGun, update } from './guns'
 import { lookForward, shotDirection } from './look'
 import type { Kind } from './inventory'
 import type { Materials } from './models'
@@ -210,7 +210,7 @@ it('centres the first aimed trace through both sights even when turning and walk
 it('animates the hammer, cylinder and pump inset and keeps the lens with the outgoing item', () => {
   const { vm, input, step } = fixture('revolver')
   vm.fire('revolver')
-  Object.assign(input.gun!, { phase: 'recoil', t: 0.2 })
+  Object.assign(input.gun!, { phase: 'recoil', t: durations.revolver.recoil * 0.74 })
   step()
   expect(vm.revolver.hammer.rotation.x).toBeGreaterThan(0.5)
   expect(vm.revolver.cylinder.rotation.z).toBeGreaterThan(0)
@@ -223,7 +223,7 @@ it('animates the hammer, cylinder and pump inset and keeps the lens with the out
   step(0.2)
   step(0.25)
   const start = vm.shotgun.slide.position.z
-  Object.assign(input.gun, { phase: 'pump', t: 0.22 })
+  Object.assign(input.gun, { phase: 'pump', t: durations.shotgun.pump * 0.52 })
   step()
   expect(vm.shotgun.slide.position.z).toBeGreaterThan(start + 0.05)
   input.kind = 'toolbox'

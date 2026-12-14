@@ -4,7 +4,10 @@
 // Pump shotgun: a five-round tube plus the chamber. Each shot is followed by a pump that chambers
 // the next shell. Reloading feeds the tube one shell at a time and can be cut short by firing.
 // Revolver: six chambers, double action. Reloading swings the cylinder out, drops the empties and
-// fills every chamber from a speedloader, then closes.
+// fills every chamber from a speedloader, then closes; a pull of the trigger closes it early.
+//
+// A pull while the action is still cycling is remembered for `buffer` seconds and fires the
+// moment the gun is ready again, so a fast shooter never loses a press to the pump.
 export type GunKind = 'shotgun' | 'revolver'
 export type GunEvent = 'fire' | 'dry' | 'pump' | 'insert' | 'open' | 'eject' | 'load' | 'close'
 
@@ -12,6 +15,7 @@ export const specs = {
   shotgun: { capacity: 5, pellets: 9, spread: 0.032, damage: 11, range: 90, kick: 1 },
   revolver: { capacity: 6, pellets: 1, spread: 0.0035, damage: 70, range: 160, kick: 0.75 },
 }
+export const buffer = 0.45 // seconds a pull waits for the action: a whole pump cycle
 
 type ShotgunPhase = 'ready' | 'recoil' | 'pump' | 'reloadIn' | 'insert' | 'reloadOut'
 type RevolverPhase = 'ready' | 'recoil' | 'open' | 'eject' | 'load' | 'close'
@@ -22,6 +26,7 @@ export type Shotgun = {
   reserve: number
   phase: ShotgunPhase
   t: number // seconds left in the phase
+  queued?: number // seconds left on a buffered trigger pull
 }
 export type Revolver = {
   kind: 'revolver'
@@ -30,13 +35,17 @@ export type Revolver = {
   reserve: number
   phase: RevolverPhase
   t: number
+  queued?: number
 }
 export type Gun = Shotgun | Revolver
 
+// Quick, practised hands: a fast pump stroke, a double-action split and a speedloader reload.
 export const durations: Record<GunKind, Record<string, number>> = {
-  shotgun: { ready: 0, recoil: 0.16, pump: 0.42, reloadIn: 0.32, insert: 0.46, reloadOut: 0.28 },
-  revolver: { ready: 0, recoil: 0.27, open: 0.34, eject: 0.38, load: 0.72, close: 0.3 },
+  shotgun: { ready: 0, recoil: 0.09, pump: 0.3, reloadIn: 0.22, insert: 0.4, reloadOut: 0.2 },
+  revolver: { ready: 0, recoil: 0.2, open: 0.25, eject: 0.3, load: 0.55, close: 0.22 },
 }
+// The speedloader has the rounds in the chambers from this far through the load phase.
+const seated = 0.64
 export const progress = (g: Gun) => {
   const d = durations[g.kind][g.phase]
   return d ? 1 - g.t / d : 1
@@ -54,37 +63,43 @@ export const busy = (g: Gun) => g.phase !== 'ready'
 export const reloading = (g: Gun) =>
   g.kind === 'shotgun' ? ['reloadIn', 'insert', 'reloadOut'].includes(g.phase) : ['open', 'eject', 'load', 'close'].includes(g.phase)
 
-export type Trigger = { fire: boolean; reload: boolean }
+// `fire` is a fresh pull this frame. `raised` is false while the gun is still coming up: a pull
+// then waits in the buffer instead of firing from below the frame.
+export type Trigger = { fire: boolean; reload: boolean; raised?: boolean }
 
 export function update(gun: Gun, input: Trigger, dt: number): { gun: Gun; events: GunEvent[] } {
   const events: GunEvent[] = []
   const g = { ...gun } as Gun
-  let fire = input.fire,
-    reload = input.reload,
+  const raised = input.raised ?? true
+  let queued = input.fire ? buffer : Math.max(0, (g.queued ?? 0) - dt)
+  let reload = input.reload,
     left = dt
   // Advance through as many phase ends as this frame covers, then handle the buttons once ready.
   for (let guard = 0; guard < 16; guard++) {
     if (g.phase !== 'ready' && g.t > left) {
       g.t -= left
-      // Firing cuts a shotgun reload short.
-      if (fire && g.kind === 'shotgun' && (g.phase === 'insert' || g.phase === 'reloadIn')) {
-        fire = false
-        if (g.chambered || g.tube === 0) {
-          begin(g, 'ready', events)
-          fire = true
+      // A pull cuts a reload short. Nothing to fire yet: keep loading and forget the pull.
+      if (queued && raised && reloading(g) && g.phase !== 'close') {
+        if (rounds(g) === 0 && !(g.kind === 'revolver' && g.phase === 'load' && progress(g) >= seated)) queued = 0
+        else {
+          // This frame's time went to the reload; what follows starts now.
+          interrupt(g, events)
+          left = 0
           continue
         }
-        begin(g, 'pump', events)
       }
       break
     }
     if (g.phase !== 'ready') {
       left -= g.t
+      g.t = 0
       finish(g, events)
+      // An empty gun that starts reloading on its own drops the pull that emptied it.
+      if (reloading(g) && rounds(g) === 0) queued = 0
       continue
     }
-    if (fire) {
-      fire = false
+    if (queued && raised) {
+      queued = 0
       shoot(g, events)
       continue
     }
@@ -95,7 +110,20 @@ export function update(gun: Gun, input: Trigger, dt: number): { gun: Gun; events
     }
     break
   }
+  if (queued) g.queued = queued
+  else delete g.queued
   return { gun: g, events }
+}
+
+// Ends a reload early so the gun can fire: the shotgun keeps the shells already in the tube, the
+// revolver closes on whatever the speedloader has already seated.
+function interrupt(g: Gun, events: GunEvent[]) {
+  if (g.kind === 'shotgun') return begin(g, g.chambered ? 'ready' : 'pump', events)
+  if (g.phase === 'load' && progress(g) >= seated) seat(g, events)
+  // Swing the cylinder back from wherever it has got to.
+  const out = g.phase === 'open' ? progress(g) : 1
+  begin(g, 'close', events)
+  g.t = durations.revolver.close * out
 }
 
 function begin(g: Gun, phase: string, events: GunEvent[]) {
@@ -177,16 +205,19 @@ function finish(g: Gun, events: GunEvent[]) {
         return begin(g, 'eject', events)
       case 'eject':
         return begin(g, 'load', events)
-      case 'load': {
-        const n = Math.min(specs.revolver.capacity - g.live, g.reserve)
-        g.live += n
-        g.reserve -= n
-        events.push('load')
+      case 'load':
+        seat(g, events)
         return begin(g, 'close', events)
-      }
       case 'close':
         return begin(g, 'ready', events)
     }
   }
   begin(g, 'ready', events)
+}
+
+function seat(g: Revolver, events: GunEvent[]) {
+  const n = Math.min(specs.revolver.capacity - g.live, g.reserve)
+  g.live += n
+  g.reserve -= n
+  events.push('load')
 }

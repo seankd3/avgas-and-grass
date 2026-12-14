@@ -271,6 +271,35 @@ export function createWildlife(scene: T.Scene, options: Options) {
       startle(origin)
       return result?.distance ?? null
     },
+    sight,
+    locate,
+  }
+  // The middle of an animal's body, as the shot spheres place it.
+  function chest(a: Animal, out: T.Vector3) {
+    const h = stature[a.brain.species] * a.scale,
+      rise = a.brain.rise,
+      z = -rise * 0.32
+    out.set(a.p.x + Math.sin(a.yaw) * z, a.p.y + (a.flight ? 0 : h * (0.64 + rise * 0.41)), a.p.z + Math.cos(a.yaw) * z)
+    return h * 0.39
+  }
+  const seen = new T.Vector3()
+  // Every animal within range, for aim assist and the binoculars. The key stays valid while the
+  // animal is loaded; `locate` follows it.
+  function sight(origin: T.Vector3, range: number, visit: (key: object, point: T.Vector3, radius: number, alive: boolean) => void) {
+    for (const animals of plots.values())
+      for (const a of animals) {
+        if (a.p.distanceToSquared(origin) > range * range) continue
+        const radius = chest(a, seen)
+        visit(a, seen, radius, a.brain.hp > 0)
+      }
+  }
+  function locate(key: object, out: T.Vector3) {
+    for (const animals of plots.values())
+      if (animals.includes(key as Animal)) {
+        chest(key as Animal, out)
+        return true
+      }
+    return false
   }
   function onHit(h: { target?: string; direction: T.Vector3; damage: number }) {
     const candidate = candidates.get(h.direction)

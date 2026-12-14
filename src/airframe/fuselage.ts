@@ -398,7 +398,8 @@ export function empennage(body: T.Group, root: T.Group, m: Finishes, tape: T.Mat
 
   // All stays and cables share one draw. Keep the fixed fairleads in aircraft
   // space and follow each moving attachment without allocating per frame.
-  const cables = new T.InstancedMesh(new T.CylinderGeometry(1, 1, 1, 6), m.rim, wires.length * 2)
+  // Own material clone so this InstancedMesh doesn't flip m.rim's instancing flag every frame.
+  const cables = new T.InstancedMesh(new T.CylinderGeometry(1, 1, 1, 6), m.rim.clone(), wires.length * 2)
   cables.frustumCulled = false
   root.add(cables)
   for (const wire of wires) wire.tip.sub(wire.parent.position)

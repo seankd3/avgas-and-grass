@@ -127,6 +127,10 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   g.add(bulb)
   const light = new T.PointLight(0xffd29a, 0, 9, 2)
   light.position.copy(bulb.position)
+  // Keep off when dark is false (avoiding a zero-intensity point light in every world shader)
+  // and share layer 1 (cabin) so world and cockpit passes never diverge in light counts.
+  light.visible = false
+  light.layers.enable(1)
   g.add(light)
 
   // Corkboard.
@@ -324,6 +328,7 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
       const on = isDark ? 1 : 0
       ;(bulb.material as T.MeshStandardMaterial).emissiveIntensity = on * 3
       ;(lamp.material as T.MeshStandardMaterial).emissiveIntensity = on * 2
+      light.visible = isDark
       light.intensity = on * 7
     },
     dispose() {

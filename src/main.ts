@@ -100,24 +100,45 @@ if (live)
     fps: Math.round(fps),
     renderScale: Math.round(scale * 100) / 100,
     cpuMs: Math.round(cpuMs * 10) / 10,
+    gpuMs: Math.round(gpuMs * 10) / 10,
     gpu,
   })
 const axis = (positive: string, negative: string) =>
   Number(keys.has(positive)) - Number(keys.has(negative))
 let frozen = false
 // Render resolution scales down when the frame rate drops below 60 and back up when there is headroom.
-// Each change reallocates render targets, so it steps down quickly but climbs back only after
-// a long stretch of headroom, instead of oscillating.
+// Render at the display's native resolution. Scale down only when the GPU itself is the bottleneck,
+// measured with a GPU timer; on this laptop the display path, not the GPU, usually limits frame rate.
+// Each change reallocates render targets, so it steps down quickly but climbs back slowly.
 let scale = 1,
   slow = 0,
   fast = 0
+const gl = renderer.getContext() as WebGL2RenderingContext
+const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2')
+let query: WebGLQuery | null = null,
+  gpuMs = 0
+function timedRender() {
+  if (!timer) return renderer.render(scene, camera)
+  if (query && gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
+    if (!gl.getParameter(timer.GPU_DISJOINT_EXT))
+      gpuMs += (gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6 - gpuMs) * 0.2
+    gl.deleteQuery(query)
+    query = null
+  }
+  if (query) return renderer.render(scene, camera)
+  query = gl.createQuery()
+  gl.beginQuery(timer.TIME_ELAPSED_EXT, query)
+  renderer.render(scene, camera)
+  gl.endQuery(timer.TIME_ELAPSED_EXT)
+}
 function adaptResolution(dt: number) {
-  slow = fps < 52 ? slow + dt : 0
-  fast = fps > 58.5 ? fast + dt : 0
+  if (!timer) return
+  slow = gpuMs > 15 ? slow + dt : 0
+  fast = gpuMs < 9 ? fast + dt : 0
   let next = scale
   if (slow > 1.5) next = scale * 0.88
   else if (fast > 8) next = scale * 1.06
-  next = clamp(next, 0.6, 1)
+  next = clamp(next, 0.5, 1)
   if (Math.abs(next - scale) < 0.01) return
   slow = fast = 0
   scale = next
@@ -126,7 +147,7 @@ function adaptResolution(dt: number) {
 function resize() {
   frozen = false
   renderer.setPixelRatio(
-    scale * Math.min(1.5, devicePixelRatio, Math.sqrt(2750000 / (innerWidth * innerHeight))),
+    scale * devicePixelRatio,
   )
   renderer.setSize(innerWidth, innerHeight, false)
   camera.aspect = innerWidth / innerHeight
@@ -747,7 +768,7 @@ function frame(now: number) {
     hudTimer = now + 75
   }
   world.update(camera, aircraftModel.root.position)
-  renderer.render(scene, camera)
+  timedRender()
   live?.afterRender()
   cpuMs += (performance.now() - now - cpuMs) * 0.05
   raf = requestAnimationFrame(frame)

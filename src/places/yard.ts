@@ -1,0 +1,144 @@
+import * as T from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { localPoint, type Strip } from '../land'
+import type { Obstacle } from '../world'
+import { panelUV } from './materials'
+
+export const cream = 0xe6d9bb,
+  iron = 0x41484a,
+  timber = 0x85634a,
+  red = 0xad4229,
+  black = 0x222124
+export const sides = [-1, 1]
+type Part = { pose: T.Object3D; color: number; geo?: T.BufferGeometry; tile: number }
+type Point = [number, number, number]
+
+// Author in metres, relative to the centre of each runway. Batch the coarse
+// shell separately so it can stay visible after the joinery disappears.
+export class Yard {
+  private parts: Part[] = []
+  private footprints: T.PlaneGeometry[] = []
+  constructor(
+    readonly s: Strip,
+    readonly obstacles: Obstacle[],
+  ) {}
+
+  box(color: number, x: number, y: number, z: number, w: number, h: number, d: number, tile?: number) {
+    const pose = new T.Object3D()
+    pose.position.set(x, y, z)
+    pose.scale.set(w, h, d)
+    this.parts.push({
+      pose,
+      color,
+      tile: tile ?? 0,
+      geo: tile === undefined ? undefined : new T.BoxGeometry(),
+    })
+    return pose
+  }
+
+  shape(color: number, geo: T.BufferGeometry, x: number, y: number, z: number, tile = 0) {
+    const pose = new T.Object3D()
+    pose.position.set(x, y, z)
+    this.parts.push({ pose, color, geo, tile })
+    return pose
+  }
+
+  rod(color: number, a: Point, b: Point, r: number, end = r, segments = 8, tile = 0) {
+    const dir = new T.Vector3(...b).sub(new T.Vector3(...a))
+    const pose = this.shape(
+      color,
+      new T.CylinderGeometry(end, r, dir.length(), segments),
+      (a[0] + b[0]) / 2,
+      (a[1] + b[1]) / 2,
+      (a[2] + b[2]) / 2,
+      tile,
+    )
+    pose.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), dir.normalize())
+    return pose
+  }
+
+  // Rapier consumes world-axis boxes. Slice long rotated objects along
+  // their length so the collision envelope follows the wall on foot.
+  solid(x: number, z: number, w: number, h: number, d: number, y = 0) {
+    // The sun shadow only covers 72 m. Keep a soft contact patch under
+    // large objects beyond that radius, including in overcast weather.
+    if (y === 0 && w * d > 1) {
+      const footprint = new T.PlaneGeometry(w + 1.1, d + 1.1, 4, 4)
+      footprint.rotateX(-Math.PI / 2).translate(x, 0.023, z)
+      const shade = new T.BufferAttribute(new Float32Array(25 * 4), 4)
+      for (let j = 0; j < 25; j++) {
+        const edge = Math.max(Math.abs((j % 5) - 2), Math.abs(Math.floor(j / 5) - 2))
+        shade.setXYZW(j, 0, 0, 0, edge === 2 ? 0 : edge === 1 ? 0.37 : 0.65)
+      }
+      footprint.setAttribute('color', shade)
+      this.footprints.push(footprint)
+    }
+    const s = this.s,
+      a = Math.abs(s.cos),
+      b = Math.abs(s.sin)
+    const nx = Math.max(1, Math.ceil((w * b) / 0.65)),
+      nz = Math.max(1, Math.ceil((d * b) / 0.65))
+    for (let i = 0; i < nx; i++)
+      for (let j = 0; j < nz; j++) {
+        const pos = localPoint(s, x + w * ((i + 0.5) / nx - 0.5), z + d * ((j + 0.5) / nz - 0.5))
+        this.obstacles.push({
+          ...pos,
+          y: s.y + y,
+          w: (w / nx) * a + (d / nz) * b,
+          d: (d / nz) * a + (w / nx) * b,
+          h,
+        })
+      }
+  }
+
+  shade(parent: T.Group) {
+    if (!this.footprints.length) return
+    const mat = new T.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+    parent.add(new T.Mesh(mergeGeometries(this.footprints), mat))
+    this.footprints = []
+  }
+
+  bake(parent: T.Group, material: T.Material, trim: T.Material, cast: boolean) {
+    const boxes = this.parts.filter((p) => !p.geo)
+    if (boxes.length) {
+      const instances = new T.InstancedMesh(new T.BoxGeometry(), trim, boxes.length)
+      const color = new T.Color()
+      boxes.forEach(({ pose, color: tint }, i) => {
+        pose.updateMatrix()
+        instances.setMatrixAt(i, pose.matrix)
+        instances.setColorAt(i, color.setHex(tint))
+      })
+      instances.geometry.addEventListener('dispose', () => instances.dispose())
+      instances.receiveShadow = true
+      instances.castShadow = cast
+      parent.add(instances)
+    }
+    const pieces: T.BufferGeometry[] = []
+    for (const { pose, color, geo, tile } of this.parts) {
+      if (!geo) continue
+      pose.updateMatrix()
+      geo.applyMatrix4(pose.matrix)
+      panelUV(tile, geo.attributes.uv)
+      const count = geo.attributes.position.count
+      const colors = new T.BufferAttribute(new Uint8Array(count * 3), 3, true)
+      const tint = new T.Color(color)
+      for (let i = 0; i < count; i++) colors.setXYZ(i, tint.r, tint.g, tint.b)
+      geo.setAttribute('color', colors)
+      pieces.push(geo)
+    }
+    if (pieces.length) {
+      const merged = new T.Mesh(mergeGeometries(pieces), material)
+      merged.receiveShadow = true
+      merged.castShadow = cast
+      parent.add(merged)
+    }
+    this.parts = []
+  }
+}

@@ -1,0 +1,171 @@
+import * as T from 'three'
+import { random } from '../land'
+
+// The top three rows hold full panels. The fourth holds painted signs.
+// Keep a gutter inside each panel so distant mips pick up its own edges.
+export const finish = {
+  plain: 0,
+  ply: 1,
+  tin: 2,
+  roof: 3,
+  logs: 4,
+  rust: 5,
+  tar: 6,
+  glass: 7,
+  boards: 8,
+  tarp: 9,
+  paint: 10,
+  gravel: 11,
+  hangar: 12,
+  fuel: 13,
+  school: 14,
+  clinic: 15,
+  store: 16,
+  mine: 17,
+  lodge: 18,
+  village: 19,
+  warning: 20,
+  tail: 21,
+}
+const signs = [
+  'SPRUCE CREEK    •    AIR SERVICE',
+  '100LL    /    AVGAS',
+  'TAMARACK SCHOOL',
+  '✚   HEALTH CLINIC',
+  'GENERAL STORE',
+  'COPPER JACK   /   No. 2',
+  'LOON LAKE LODGE',
+  'TAMARACK    •    AK',
+  'NO SMOKING',
+  'N6348K',
+]
+export function panelUV(id: number, uv: T.BufferAttribute | T.InterleavedBufferAttribute) {
+  const sign = id >= 12
+  const w = sign ? 0.5 : 0.25,
+    h = sign ? 0.05 : 0.25
+  const x = (id % (sign ? 2 : 4)) * w
+  const y = sign ? 0.75 + Math.floor((id - 12) / 2) * h : Math.floor(id / 4) * h
+  for (let i = 0; i < uv.count; i++)
+    uv.setXY(i, x + (0.02 + uv.getX(i) * 0.96) * w, 1 - y - (0.98 - uv.getY(i) * 0.96) * h)
+}
+
+export function siding() {
+  const rng = random(773)
+  const canvas = document.createElement('canvas')
+  const n = 320
+  canvas.width = canvas.height = 4 * n
+  const c = canvas.getContext('2d')!
+  const rect = (color: string, x: number, y: number, w: number, h: number) => {
+    c.fillStyle = color
+    c.fillRect(x, y, w, h)
+  }
+  for (let i = 0; i < 12; i++) {
+    c.save()
+    c.translate((i % 4) * n, Math.floor(i / 4) * n)
+    c.beginPath()
+    c.rect(0, 0, n, n)
+    c.clip()
+    rect('#fff', 0, 0, n, n)
+    if (i === finish.roof || i === finish.logs || i === finish.boards) {
+      c.translate(n, 0)
+      c.rotate(Math.PI / 2)
+    }
+    const metal = i === finish.roof || i === finish.tin
+    const timber = i === finish.logs || i === finish.boards || i === finish.ply
+    if (metal || timber) {
+      const pitch = metal ? 6 : i === finish.logs ? 24 : i === finish.ply ? 10 : 17
+      for (let x = 0; x < n; x += pitch) {
+        const line = c.createLinearGradient(x, 0, x + pitch, 0)
+        line.addColorStop(0, metal ? '#77726e' : '#4a3831')
+        line.addColorStop(metal ? 0.36 : 0.1, '#fff')
+        line.addColorStop(0.68, timber ? '#eee1cf' : '#dfdcda')
+        line.addColorStop(1, i === finish.logs ? '#65503e' : '#b4a69b')
+        c.fillStyle = line
+        c.fillRect(x, 0, pitch, n)
+        rect('rgba(58,38,24,' + rng() * 0.22 + ')', x, 0, pitch, n)
+        for (let y = 11; y < n; y += 73) rect('#59493a', x + 2, y, 1.1, 1.5)
+      }
+    }
+    if (i === finish.glass) {
+      const sky = c.createLinearGradient(0, 0, 0, n)
+      for (const [t, color] of [
+        [0, '#233037'],
+        [0.45, '#7e97a5'],
+        [0.61, '#3b4746'],
+        [1, '#12191c'],
+      ] as const)
+        sky.addColorStop(t, color)
+      c.fillStyle = sky
+      c.fillRect(0, 0, n, n)
+      for (let x = 0; x < n; x += 3) rect('#242d2d90', x, 128 + rng() * 67, 3, 142)
+    }
+    if (i === finish.tar) for (let x = 0; x < n; x += 45) rect('#595355', x, 0, 2, n)
+    if (i === finish.tarp)
+      for (let j = 0; j < 65; j++) {
+        c.beginPath()
+        c.moveTo(rng() * n, 0)
+        c.lineTo(rng() * n, n)
+        c.lineTo(rng() * n, 0)
+        c.fillStyle = rng() < 0.5 ? '#12263114' : '#ffffff16'
+        c.fill()
+      }
+    if (i !== finish.plain) {
+      // Runs start at fasteners and chipped paint, with longer stains near the sill.
+      for (let j = 0; j < 1800; j++) {
+        const x = rng() * n,
+          y = rng() * n
+        rect(timber ? '#48301f27' : '#21191516', x, y, 0.3 + rng() * 1.8, rng() * (timber ? 48 : 21))
+      }
+      if (metal || i === finish.paint || i === finish.rust) {
+        for (let j = 0; j < (i === finish.rust ? 370 : 65); j++) {
+          const x = rng() * n,
+            y = n * (1 - rng() ** 2),
+            size = 1 + rng() ** 3 * 11
+          for (let k = 0; k < 30; k++)
+            rect(
+              k < 12 ? '#62301483' : '#963f193f',
+              x + rng() * size,
+              y + rng() * size,
+              rng() * 2,
+              rng() ** 4 * 17 + 1,
+            )
+        }
+      }
+      const dirt = c.createLinearGradient(0, 0, 0, n)
+      dirt.addColorStop(0, '#241b1760')
+      dirt.addColorStop(0.16, '#22180d00')
+      dirt.addColorStop(0.74, '#22180d00')
+      dirt.addColorStop(1, '#3022186a')
+      c.fillStyle = dirt
+      c.fillRect(0, 0, n, n)
+    }
+    c.restore()
+  }
+  signs.forEach((text, i) => {
+    const x = (i % 2) * 2 * n,
+      y = (3 + Math.floor(i / 2) / 5) * n
+    const red = i === 1 || i === 8
+    rect(red ? '#952d1b' : '#efe4c5', x, y, n * 2, n / 5)
+    c.fillStyle = red ? '#fff4df' : i === 0 || i === 3 ? '#892c1b' : '#1e3837'
+    c.textAlign = 'center'
+    c.font = 'bold 45px sans-serif'
+    c.fillText(text, x + n, y + 48, n * 1.84)
+    for (let j = 0; j < 900; j++) rect('#55321948', x + rng() * n * 2, y + (rng() * n) / 5, 1.5, 3)
+  })
+  const pixels = c.getImageData(0, 0, canvas.width, canvas.height)
+  for (let k = 0; k < pixels.data.length; k += 4) {
+    const grain = (rng() - 0.62) * (k > 32 * n * n && k < 48 * n * n ? 62 : 33)
+    for (let j = k; j < k + 3; j++) pixels.data[j] += grain
+  }
+  c.putImageData(pixels, 0, 0)
+  const map = new T.CanvasTexture(canvas)
+  map.colorSpace = T.SRGBColorSpace
+  map.anisotropy = 4
+  return new T.MeshStandardMaterial({
+    map,
+    vertexColors: true,
+    roughness: 0.79,
+    bumpMap: map,
+    bumpScale: 0.018,
+  })
+}

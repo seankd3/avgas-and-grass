@@ -1,0 +1,225 @@
+import * as T from 'three'
+import { altitude, localPoint, random } from '../land'
+import { cabin, drums, sign, type Flue } from './buildings'
+import { finish as f } from './materials'
+import { dozer, pickup, runabout } from './vehicles'
+import { black, cream, iron, red, sides, timber, Yard } from './yard'
+
+export function village(shell: Yard, near: Yard, smoke: Flue[]) {
+  const paints = [0xa97054, 0x809088, 0xb9935e, 0x9a5242, 0x797f89]
+  const roofs = [0x424d51, 0x47685a, 0x924531, 0x8c9090]
+  for (let i = 0; i < 10; i++) {
+    const z = i * 21 - 97,
+      x = -51 + (i % 3)
+    cabin(
+      shell,
+      near,
+      smoke,
+      x,
+      z,
+      paints[i % 5],
+      roofs[i % 4],
+      6 + (i % 3),
+      8 + (i % 2),
+      'house',
+      i % 3 === 0,
+    )
+    near.box(timber, (x + 4 - 40) / 2, 0.099, z, -44 - x, 0.18, 1.48, f.boards)
+    const v = z + 2.15
+    near.rod(cream, [x + 4.77, 0, v], [x + 4.77, 0.434, v], 0.135, 0.17, 12)
+    near.rod(0x395678, [x + 4.77, 0.434, v], [x + 4.77, 0.471, v], 0.18)
+    if (i % 2 === 0) {
+      // Small off-air dish, feed arm and bracket on the south corner.
+      near.rod(iron, [x + 2, 2.13, z + 4], [x + 2, 4.45, z + 4.68], 0.04)
+      near.rod(cream, [x + 2, 4.32, z + 4.68], [x + 2.12, 4.41, z + 4.75], 0.239, 0.466, 16)
+      near.rod(iron, [x + 2, 4.03, z + 4.71], [x + 2.54, 4.6, z + 5], 0.023)
+    }
+    if (i % 3 !== 1) runabout(near, -43, z - 4.62, i % 2 === 0)
+  }
+  // Raised plank walk and short spurs along the houses.
+  for (let j = -10; j <= 10; j++) near.box(0x9e8060, -40, 0.108, j * 10, 1.7, 0.2, 9.98, f.boards)
+  cabin(shell, near, smoke, -31, 0, 0xc69d72, iron, 8, 14, 'store', true)
+  cabin(shell, near, smoke, -31, -29, 0xd8d1b6, 0x695246, 7, 12, 'clinic')
+  cabin(shell, near, smoke, -32, -68, 0xc68a43, 0x55666d, 10, 23, 'school', true)
+  cabin(shell, near, smoke, -32, 63, 0xece1c7, 0x485953, 11, 8, 'church')
+  sign(shell, f.village, -26.8, 4.81, -68, 6.4, 0.87)
+  drums(shell, near, -25, 10, 6)
+  shell.rod(cream, [-31, 1.789, 10], [-31, 1.789, 16], 1.22, 1.22, 18, f.paint)
+  for (const z of [10.89, 15.1]) {
+    near.box(iron, -31, 0.4, z, 2.28, 0.8, 0.31)
+    near.rod(iron, [-31, 1.789, z], [-31, 1.789, z + 0.09], 1.255, 1.255, 18)
+  }
+  shell.solid(-31, 13, 2.5, 3.04, 6)
+  runabout(near, -26, 4, false)
+  runabout(near, -26, -5, true)
+  for (let j = -3; j <= 3; j++) {
+    const z = j * 32 + 5
+    shell.rod(timber, [-38, 0, z], [-38, 8.7, z], 0.166, 0.099)
+    shell.solid(-38, z, 0.28, 8.7, 0.28)
+    near.box(timber, -38, 8.15, z, 2.85, 0.144, 0.155)
+    for (const k of sides) {
+      const x = -38 + k * 1.16
+      near.rod(0x394d47, [x, 8.2, z], [x, 8.43, z], 0.078)
+      if (j === 3) continue
+      const line = new T.QuadraticBezierCurve3(
+        new T.Vector3(x, 8.43, z),
+        new T.Vector3(x, 6.59, z + 16),
+        new T.Vector3(x, 8.43, z + 32),
+      )
+      near.shape(black, new T.TubeGeometry(line, 7, 0.018, 4), 0, 0, 0)
+    }
+  }
+}
+
+export function mine(shell: Yard, near: Yard) {
+  for (const z of [-36, -26, 22, 31]) {
+    shell.box(cream, -35, 1.75, z, 13.45, 2.82, 3.72, f.tin)
+    shell.box(iron, -35, 3.24, z, 13.75, 0.21, 3.91, f.tar)
+    shell.solid(-35, z, 13.45, 3.36, 3.72)
+    for (const side of sides) {
+      near.box(red, -35, 2.86, z + side * 1.88, 13.48, 0.33, 0.065)
+      near.box(iron, -35, 0.244, z + side * 1.26, 13.4, 0.32, 0.25)
+      for (const u of [-40, -37, -34, -31]) {
+        near.box(iron, u, 1.91, z + side * 1.89, 1.51, 1.05, 0.092)
+        near.box(0xc6d2dc, u, 1.91, z + side * 1.95, 1.35, 0.91, 0.05, f.glass)
+      }
+    }
+    near.box(iron, -28.23, 1.42, z, 0.135, 2.13, 1.07, f.paint)
+    near.box(timber, -27.93, 0.17, z, 0.54, 0.36, 1.41)
+  }
+  const ochre = 0xbd722e
+  for (const k of sides) {
+    const x = -38 + 3 * k
+    for (const j of sides) shell.box(0x8e4a2b, x, 4.5, j * 3, 0.33, 9, 0.33, f.rust)
+    for (let j = 0; j < 3; j++)
+      for (const d of sides) near.rod(iron, [x, 3 * j, d * 3], [x, 3 * j + 3, -d * 3], 0.095)
+    near.box(ochre, x, 8.91, 0, 0.11, 0.106, 7.46)
+  }
+  shell.rod(ochre, [-38, 5.69, 0], [-38, 9.86, 0], 1.37, 4.04, 8, f.rust)
+  shell.rod(iron, [-38, 9.87, 0], [-38, 9.94, 0], 3.86, 3.86)
+  shell.box(iron, -38, 5.57, 0, 4.4, 0.92, 3.97)
+  shell.solid(-38, 0, 6.55, 9.93, 6.54)
+  sign(shell, f.mine, -34.66, 6.89, 0, 5.88, 0.88)
+  // Feed grate, catwalk and safety rail around the top of the hopper.
+  for (let j = -5; j <= 5; j++)
+    near.box(iron, -38 + j * 0.59, 10, 0, 0.098, 0.148, 2 * Math.sqrt(14.6 - (j * 0.59) ** 2))
+  for (const k of sides) {
+    near.box(iron, -38 + k * 3.63, 8.34, 0, 0.95, 0.146, 7.78, f.rust)
+    for (let j = -3; j <= 3; j++) near.box(ochre, -38 + k * 4.05, 8.9, j * 1.217, 0.074, 1.13, 0.074)
+    for (const y of [8.94, 9.42]) near.box(ochre, -38 + k * 4.05, y, 0, 0.086, 0.084, 7.36)
+    near.box(iron, -34.88, 6.89, k * 2.83, 0.48, 0.13, 0.146)
+  }
+  for (const k of sides) {
+    const z = k * 9
+    shell.box(iron, -38, 3.1, z, 2.3, 0.34, 14.21, f.tar).rotation.x = k * 0.32
+    for (const side of sides)
+      near.box(ochre, -38 + side * 1.16, 3.14, z, 0.2, 0.56, 14.31, f.rust).rotation.x = k * 0.32
+    for (let i = -5; i <= 5; i++)
+      near.rod(
+        iron,
+        [-39.12, 3.12 - 0.4 * i, z + k * i * 1.2],
+        [-36.88, 3.12 - 0.4 * i, z + k * i * 1.2],
+        0.111,
+      )
+    for (let j = 0; j < 5; j++) shell.solid(-38, k * (4.5 + 2.5 * j), 2.43, 1, 2.5, 4.13 - 0.79 * j)
+  }
+  const rng = random(48)
+  for (let i = 0; i < 7; i++) {
+    const z = -42 + 14 * i,
+      h = 3 + rng() * 3,
+      x = -53 + rng() * 4
+    const heap = new T.CylinderGeometry(1.26, 6.81, h + 0.83, 13, 4)
+    const pos = heap.attributes.position
+    for (let j = 0; j < pos.count; j++) {
+      const a = pos.getX(j),
+        b = pos.getZ(j),
+        v = pos.getY(j)
+      // Deform the shared rim and cap identically.
+      const r = 1 + 0.127 * Math.cos(a * 2.17 + b * 0.42 + i) + 0.069 * Math.sin(b * 2 - v)
+      pos.setXYZ(j, a * r, v + 0.42 * Math.sin(2 * a + b + i), b * r)
+    }
+    heap.computeVertexNormals()
+    shell.shape(i % 2 ? 0x938573 : 0x796954, heap, x, h * 0.5 - 0.415, z, f.gravel)
+    shell.solid(x, z, 9, h * 0.57, 9)
+    shell.solid(x, z, 4, h * 0.43, 4, h * 0.57)
+  }
+  drums(shell, near, -26, -8, 6)
+  dozer(shell, near, -28, 5)
+}
+
+export function lodge(shell: Yard, near: Yard, smoke: Flue[]) {
+  cabin(shell, near, smoke, -35, 0, 0x89684a, 0x32584b, 11, 17, 'log', true)
+  sign(shell, f.lodge, -29.21, 3.61, 0, 6.63, 0.84)
+  for (const k of sides) {
+    for (let i = 0; i < 2; i++)
+      cabin(shell, near, smoke, -36 - i * 6, k * (21 + i * 15), 0x996e4c, i ? iron : red, 6, 7, 'log')
+    near.box(timber, -28.31, 0.554, 5 * k, 2.61, 0.21, 6.7, f.boards)
+    for (let j = 2; j <= 8; j++) near.box(timber, -27.09, 1.04, j * k, 0.126, 0.95, 0.124)
+    near.box(timber, -27.09, 1.54, 5 * k, 0.164, 0.12, 6.23)
+    shell.solid(-28.31, k * 5, 2.61, 1.56, 6.7)
+  }
+  // Locate the actual lake edge at sea level, independent of runway elevation.
+  let shore = 0
+  for (let x = 50; x < 430; x++) {
+    const p = localPoint(shell.s, x, 0)
+    if (altitude(p.x, p.z) <= 0) {
+      shore = x
+      break
+    }
+  }
+  if (!shore) return
+  const y = 0.55 - shell.s.y
+  shell.box(timber, shore + 11, y, 0, 31, 0.29, 2.93, f.boards)
+  shell.solid(shore + 11, 0, 31, 0.32, 2.93, y - 0.16)
+  for (let i = 0; i < 3; i++) {
+    const x = shore + 4 + i * 11
+    shell.box(timber, x, y, 6, 1.9, 0.31, 10.1, f.boards)
+    shell.solid(x, 6, 1.9, 0.31, 10.1, y - 0.155)
+    for (const z of [-1.57, 1.6, 10.64]) {
+      shell.rod(timber, [x, -11, z], [x, y + 1, z], 0.172)
+      shell.solid(x, z, 0.35, 1.56, 0.35, y - 0.56)
+      near.rod(cream, [x, y + 0.78, z], [x, y + 1.04, z], 0.185)
+      near.shape(black, new T.TorusGeometry(0.362, 0.107, 7, 16), x + 0.98, y - 0.114, z).rotation.y =
+        Math.PI / 2
+      near.box(iron, x + 0.57, y + 0.264, z, 0.12, 0.15, 0.443)
+    }
+  }
+}
+
+export function homestead(shell: Yard, near: Yard, smoke: Flue[]) {
+  cabin(shell, near, smoke, -33, -5, 0x997655, 0x98462c, 7, 9, 'log', true)
+  for (const k of sides)
+    for (const j of sides) {
+      const x = -36 + k * 1.18,
+        z = 8 + j * 1.29
+      shell.rod(timber, [x, 0, z], [x, 2.42, z], 0.126)
+      near.rod(iron, [x, 1.66, z], [x, 1.9, z], 0.414, 0.155)
+      shell.solid(x, z, 0.26, 2.4, 0.26)
+    }
+  shell.box(timber, -36, 3.21, 8, 2.89, 1.93, 3.2, f.boards)
+  shell.box(iron, -36, 4.22, 8, 3.55, 0.16, 3.89, f.roof).rotation.z = -0.063
+  shell.solid(-36, 8, 2.89, 2.15, 3.2, 2.25)
+  near.box(0x644732, -34.51, 3.112, 8, 0.12, 1.62, 1.11, f.ply)
+  for (const k of sides) {
+    near.box(0xb29878, -34.428, 3.112, 8 + k * 0.533, 0.067, 1.61, 0.104)
+    near.box(iron, -34.41, 3.112 + k * 0.52, 8 - 0.36, 0.058, 0.086, 0.61)
+  }
+  near.box(iron, -34.39, 3.06, 8 + 0.357, 0.091, 0.21, 0.08)
+  for (const k of sides) near.box(timber, -34.03, 1.33, 8 + k * 0.32, 0.081, 3, 0.081).rotation.z = 0.361
+  for (let j = 0; j < 8; j++) near.box(timber, -33.6 - j * 0.12, 0.21 + j * 0.309, 8, 0.067, 0.094, 0.74)
+  shell.box(0x87745a, -43, 1.155, 15, 1.35, 2.31, 1.38, f.ply)
+  shell.box(0x4d4238, -43, 2.39, 15, 1.69, 0.14, 1.68, f.tar).rotation.z = 0.133
+  near.box(timber, -42.29, 1.04, 15, 0.074, 2.08, 0.938, f.boards)
+  near.rod(black, [-42.24, 1.68, 15], [-42.22, 1.68, 15], 0.123)
+  shell.solid(-43, 15, 1.35, 2.54, 1.38)
+  const rng = random(96)
+  for (let j = 0; j < 6; j++)
+    for (let i = 0; i < 18 - j; i++) {
+      const y = 0.112 + j * 0.177,
+        z = -15 + i * 0.205 + j * 0.1
+      near.rod(i % 3 ? 0x926b48 : 0x77583a, [-31, y, z], [-30 + rng() * 0.14, y, z], 0.107, 0.101, 7)
+    }
+  shell.solid(-30.5, -13.25, 1.13, 1.12, 3.67)
+  near.box(0x365a88, -30.48, 1.167, -13.27, 1.49, 0.11, 2.98, f.tarp).rotation.x = 0.068
+  pickup(shell, near, -26, 6, true)
+}

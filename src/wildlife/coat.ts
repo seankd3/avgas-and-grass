@@ -1,7 +1,7 @@
 import * as T from 'three'
-import { noise, random } from '../land'
+import { noise, random, smooth } from '../land'
 
-type Point = [number, number, number]
+export type Point = [number, number, number]
 // Longitudinal station, centre, half-width, half-depth, coat colour.
 type Ring = [number, number, number, number, number]
 const v = (p: Point) => new T.Vector3(...p)
@@ -12,13 +12,19 @@ export class Coat {
   private normals: number[] = []
   private colours: number[] = []
   private indices: number[] = []
+  private fibres: number[] = []
+  private surface: number[] = []
   private rng = random(1562)
-  private vertex(p: T.Vector3, n: T.Vector3, c: T.Color) {
+  get vertexCount() {
+    return this.positions.length / 3
+  }
+  private vertex(p: T.Vector3, n: T.Vector3, c: T.Color, gloss = 0, flex = 0) {
+    this.surface.push(Math.round(gloss * 255), Math.round(flex * 255))
     this.positions.push(p.x, p.y, p.z)
     this.normals.push(n.x, n.y, n.z)
     this.colours.push(c.r, c.g, c.b)
   }
-  private add(g: T.BufferGeometry, color: number) {
+  private add(g: T.BufferGeometry, color: number, gloss: number) {
     const c = new T.Color(color),
       p = new T.Vector3(),
       n = new T.Vector3()
@@ -28,30 +34,74 @@ export class Coat {
         p.fromBufferAttribute(g.attributes.position, i),
         n.fromBufferAttribute(g.attributes.normal, i),
         c,
+        gloss,
       )
     for (let i = 0; i < g.index!.count; i++) this.indices.push(base + g.index!.getX(i))
   }
-  oval(center: Point, radii: Point, color: number, pitch = 0, roll = 0) {
+  oval(center: Point, radii: Point, color: number, pitch = 0, roll = 0, gloss = 0) {
     this.add(
-      new T.SphereGeometry(1, 14, 10)
+      new T.SphereGeometry(1, gloss > 0.5 ? 24 : 14, gloss > 0.5 ? 16 : 10)
         .scale(...radii)
         .rotateX(pitch)
         .rotateZ(roll)
         .translate(...center),
       color,
+      gloss,
     )
   }
-  tine(a: Point, b: Point, start: number, end: number, color: number) {
+  tine(a: Point, b: Point, start: number, end: number, color: number, gloss = 0.22) {
     const d = v(b).sub(v(a))
     this.add(
       new T.CylinderGeometry(end, start, d.length(), 9)
         .applyQuaternion(new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), d.normalize()))
         .translate(...v(a).lerp(v(b), 0.5).toArray()),
       color,
+      gloss,
     )
   }
+  // Curved, tapering section with a continuous frame. Used for horns, claws and velvet.
+  sweep(path: Point[], radii: number[], color: number, ridges = 0, gloss = 0.24, flatAxis?: Point) {
+    const curve = new T.CatmullRomCurve3(path.map(v), false, 'catmullrom')
+    const steps = (path.length - 1) * (ridges ? 6 : 3)
+    const frames = curve.computeFrenetFrames(steps, false)
+    const axis = flatAxis && v(flatAxis).normalize()
+    const sides = 10
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps,
+        f = t * (path.length - 1)
+      const j = Math.min(path.length - 2, Math.floor(f))
+      const groove = ridges ? Math.pow(Math.cos(t * ridges * Math.PI), 6) : 0
+      const radius = (radii[j] + (radii[j + 1] - radii[j]) * (f - j)) * (1 - groove * 0.055)
+      const center = curve.getPoint(t),
+        base = this.positions.length / 3
+      for (let k = 0; k < sides; k++) {
+        const a = (k * 2 * Math.PI) / sides
+        const n = frames.normals[i]
+          .clone()
+          .multiplyScalar(Math.cos(a))
+          .addScaledVector(frames.binormals[i], Math.sin(a))
+        const c = new T.Color(color).multiplyScalar((0.75 + t * 0.43 + n.y * 0.18) * (1 - groove * 0.28))
+        const p = center.clone().addScaledVector(n, radius)
+        if (axis) {
+          // Flatten the palm of an antler. Normals use the inverse scale.
+          p.addScaledVector(axis, -0.82 * radius * n.dot(axis))
+          n.addScaledVector(axis, (1 / 0.18 - 1) * n.dot(axis)).normalize()
+        }
+        this.vertex(p, n, c, gloss)
+        const u = base + k,
+          w = base + ((k + 1) % sides)
+        if (i < steps) this.indices.push(u, w, u + sides, w, w + sides, u + sides)
+      }
+    }
+  }
   // Facing +Z. Vertical sections advance down a limb instead of along the spine.
-  loft(rings: Ring[], length = 0, vertical = false) {
+  loft(
+    rings: Ring[],
+    length = 0,
+    vertical = false,
+    pattern?: (p: T.Vector3, n: T.Vector3, c: T.Color) => void,
+    silver = false,
+  ) {
     const sides = 24,
       rows = (rings.length - 1) * 3
     const base = this.positions.length / 3
@@ -88,6 +138,7 @@ export class Coat {
         .cross(points[i >= rows * sides ? i : i + sides].clone().sub(points[i < sides ? i : i - sides]))
         .normalize()
       normals.push(n)
+      pattern?.(points[i], n, colors[i])
       this.vertex(points[i], n, colors[i])
       if (i < rows * sides)
         this.indices.push(
@@ -112,7 +163,7 @@ export class Coat {
       const count =
         points[i].distanceTo(points[j]) *
           points[i].distanceTo(points[i + sides]) *
-          (length > 0.045 ? 4700 : 13600) +
+          (length > 0.045 ? 3650 : 9700) +
         random()
       for (let k = 1; k <= count; k++) {
         const u = random(),
@@ -124,74 +175,144 @@ export class Coat {
           .lerp(normals[j], u)
           .lerp(tip.copy(normals[i + sides]).lerp(normals[j + sides], u), w)
           .normalize()
-        const clump = noise(p.x * 18 + p.z * 9, p.y * 18 + p.z * 14)
-        const h = length * (0.42 + 0.6 * random() + 0.35 * clump)
+        const clump = noise(p.x * 15 + p.z * 9, p.y * 19 - p.z * 12)
+        const guard = random() < 0.32
+        const h = length * (0.42 + 0.47 * random() + 0.34 * clump) * (guard ? 1.43 : 1)
         const c = colors[i]
           .clone()
           .lerp(colors[j], u)
-          .multiplyScalar((0.54 + random() * 0.94) * (0.5 + clump))
+          .lerp(colors[i + sides].clone().lerp(colors[j + sides], u), w)
+          .multiplyScalar((0.58 + random() * 0.68) * (0.58 + clump))
         const b = this.positions.length / 3
-        tip.copy(p).addScaledVector(n, h * (0.36 + random() * 0.44))
-        tip.x += (clump - 0.5) * h * 0.48
-        tip.y -= h * (vertical ? 0.85 : 0.42)
-        tip.z -= h * (vertical ? 0.1 : 0.71)
+        // Project the lay of the hair onto the local skin. Even on the nose
+        // and rump the tip must remain above its root.
+        tip.set((clump - 0.5) * 0.65, vertical ? -1 : -0.62, vertical ? -0.09 : -0.8)
+        tip.addScaledVector(n, -tip.dot(n)).normalize()
         tangent
-          .set(random() - 0.5, random() - 0.5, random() - 0.5)
-          .cross(n)
+          .crossVectors(n, tip)
           .normalize()
-          .multiplyScalar(h * 0.085)
+          .multiplyScalar(guard ? 0.00083 : h * 0.078)
+        tip
+          .multiplyScalar(h * 0.8)
+          .addScaledVector(n, h * (0.28 + random() * 0.35))
+          .add(p)
         this.vertex(p.add(tangent), n, c)
         this.vertex(p.addScaledVector(tangent, -2), n, c)
-        this.vertex(tip, n, c.multiplyScalar(1.42))
-        this.indices.push(b, b + 1, b + 2)
+        c.multiplyScalar(1.34)
+        if (silver && guard) {
+          const frost = smooth(-0.4, 0.65, n.y) * smooth(-0.77, 0.36, p.z)
+          c.lerp(new T.Color(0xdac6a4), frost * (0.24 + random() * 0.64))
+        }
+        this.vertex(tip, n, c, 0, Math.min(1, h * 10))
+        this.fibres.push(b, b + 1, b + 2)
       }
     }
   }
+  static contactPlane() {
+    const plane = new Coat()
+    plane.add(new T.PlaneGeometry(2, 3.6).rotateX(-Math.PI / 2), 0, 0)
+    return plane.geometry()
+  }
+
   geometry() {
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(this.positions, 3))
     g.setAttribute('normal', new T.Float32BufferAttribute(this.normals, 3))
     g.setAttribute('color', new T.Float32BufferAttribute(this.colours, 3))
-    g.setIndex(this.indices)
+    g.setAttribute('surface', new T.Uint8BufferAttribute(this.surface, 2, true))
+    // Medium LOD shares the indexed skin but stops before the individual hairs.
+    g.userData.skin = this.indices.length
+    g.setIndex(this.indices.concat(this.fibres))
     return g
   }
 }
 
-// Short, directionally brushed underfur fills the gaps between longer guard hairs.
-// Attach the grain to each moving surface so the coat never swims as the animal turns.
-export function underfur() {
+// All rigs of a species share the texture. The material belongs to the rig so
+// two bears beside one another can have different waterlines and stride phases.
+export function grainTexture() {
   const rng = random(7096)
-  const grain = new T.DataTexture(
+  const texture = new T.DataTexture(
     Uint8Array.from({ length: 256 * 256 }, () => rng() * 256),
     256,
     256,
     T.RedFormat,
   )
-  grain.wrapS = grain.wrapT = T.RepeatWrapping
-  grain.generateMipmaps = true
-  grain.minFilter = T.LinearMipmapLinearFilter
-  grain.magFilter = T.LinearFilter
-  grain.needsUpdate = true
-  const material = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })
+  texture.wrapS = texture.wrapT = T.RepeatWrapping
+  texture.generateMipmaps = true
+  texture.minFilter = T.LinearMipmapLinearFilter
+  texture.magFilter = T.LinearFilter
+  texture.needsUpdate = true
+  return texture
+}
+
+export function underfur(texture: T.DataTexture, motion: T.Vector4) {
+  const material = new T.MeshPhongMaterial({ vertexColors: true, side: T.DoubleSide })
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.grain = { value: grain }
+    shader.uniforms.peltNoise = { value: texture }
+    shader.uniforms.peltMotion = { value: motion }
+    const varyings = 'varying vec3 localCoat; varying vec2 coatFinish;\n'
     shader.vertexShader =
-      'varying vec3 localCoat;\n' +
-      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n localCoat=position;')
-    shader.fragmentShader =
-      'varying vec3 localCoat; uniform sampler2D grain;\n' +
-      shader.fragmentShader.replace(
-        '#include <color_fragment>',
+      varyings +
+      'attribute vec2 surface; uniform vec4 peltMotion;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
         `
-      #include <color_fragment>
-      vec2 st = localCoat.xy + localCoat.z * vec2(.52,-.31);
-      float clump = texture2D(grain, st * .125).r;
-      float strand = texture2D(grain, (st+clump*.012)*vec2(2.8,.61)).r;
-      float fuzz = texture2D(grain, st*3.6).r;
-      diffuseColor.rgb *= .29 + .34*clump + .68*strand + .34*fuzz;
+        #include <begin_vertex>
+        localCoat = position;
+        float above = (modelMatrix * vec4(position,1.)).y - peltMotion.w;
+        float wet = peltMotion.z * (1. - smoothstep(.28, .94, above));
+        coatFinish = vec2(surface.x,wet);
+        transformed.xy += surface.y * (peltMotion.xy - vec2(0., .018 * wet));
+        transformed -= normal * (.022 * surface.y * wet);
       `,
       )
+    shader.fragmentShader =
+      varyings +
+      'uniform sampler2D peltNoise;\n' +
+      shader.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          `
+        #include <color_fragment>
+        vec2 st = localCoat.xy + localCoat.z * vec2(-.69,.48);
+        float clump = texture2D(peltNoise, st * .17).r;
+        float strand = texture2D(peltNoise, (st+clump*.009)*vec2(2.7,.39)).r;
+        float fuzz = texture2D(peltNoise, st*3.6).r;
+        float keratin = smoothstep(.05,.28,coatFinish.x);
+        float damp = coatFinish.y * (1.-keratin);
+        float fleck = .25 + .38*clump + .79*strand + .53*fuzz;
+        diffuseColor.rgb *= mix(fleck, .89+.22*fuzz, keratin) * (1.-.59*damp);
+      `,
+        )
+        .replace(
+          '#include <normal_fragment_begin>',
+          `
+        #include <normal_fragment_begin>
+        // Both sides of a hair use the outward skin normal.
+        normal = normalize(vNormal);
+      `,
+        )
+        .replace(
+          '#include <lights_phong_fragment>',
+          `
+        #include <lights_phong_fragment>
+        float gloss = max(coatFinish.x, damp*.4);
+        material.specularShininess = 9.+gloss*gloss*155.;
+        material.specularColor = vec3(.014 + .13*gloss);
+        material.specularStrength = .3 + gloss*.7;
+      `,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `
+        float rim = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+        vec3 skyRay = inverseTransformDirection(reflect(-normalize(vViewPosition),normal),viewMatrix);
+        outgoingLight += vec3(.53,.72,.93) * smoothstep(-.1,.38,skyRay.y)
+          * (.021+.15*pow(rim,4.)) * gloss * gloss;
+        outgoingLight += diffuseColor.rgb * rim*rim * (.36-.29*gloss);
+        #include <opaque_fragment>
+      `,
+        )
   }
-  material.addEventListener('dispose', () => grain.dispose())
   return material
 }

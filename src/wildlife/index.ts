@@ -1,11 +1,12 @@
 import * as T from 'three'
-import { clamp } from '../land'
+import { clamp, smooth } from '../land'
 import { calls } from './audio'
 import { bird, stature, type Mammal, type Species } from './behavior'
 import { batch } from './distance'
 import { cellSize, clearings, populate, type Animal, type Habitat } from './habitat'
 import { anatomy } from './rig'
 import { unpackPart, type Part } from '../render/geometry'
+import { unpackCoat, type CoatPart } from './parts'
 
 type Options = Habitat & { sound?: { readonly context?: AudioContext; muted: boolean } }
 type Plane = { x: number; y: number; z: number; throttle: number }
@@ -25,26 +26,33 @@ export function createWildlife(scene: T.Scene, options: Options) {
   // Prefetch before a mammal reaches its close LOD. Keep drawing the
   // silhouette if the worker is busy or a teleport skips the lead-in.
   const requested = new Set<Mammal>()
-  let worker: Worker | undefined
-  function prepare(species: Mammal) {
-    if (typeof Worker === 'undefined' || requested.has(species)) return
-    requested.add(species)
-    if (!worker) {
-      worker = new Worker(new URL('./coat.worker.ts', import.meta.url), { type: 'module' })
-      worker.onmessage = ({ data }: MessageEvent<{ species: Mammal; parts: Part[] }>) => {
-        models.set(data.species, anatomy(data.species, data.parts.map(unpackPart)))
+  const batches = new Map<Species, ReturnType<typeof batch>>()
+  const feathered = new Map<Species, ReturnType<typeof batch>>()
+  type ModelData =
+    | { species: Mammal; parts: CoatPart[] }
+    | { species: Species; shape: Part; motion: Float32Array; detailed: boolean }
+  const worker =
+    typeof Worker === 'undefined'
+      ? undefined
+      : new Worker(new URL('./coat.worker.ts', import.meta.url), { type: 'module' })
+  if (worker)
+    worker.onmessage = ({ data }: MessageEvent<ModelData>) => {
+      if ('shape' in data) {
+        const g = unpackPart(data.shape)
+        g.setAttribute('motion', new T.BufferAttribute(data.motion, 1))
+        const group = batch(root, data.species, capacity, g)
+        group.mesh.visible = false
+        const target = data.detailed ? feathered : batches
+        target.set(data.species, group)
+      } else {
+        models.set(data.species, anatomy(data.species, data.parts.map(unpackCoat)))
         rigs.set(data.species, [])
       }
     }
+  function prepare(species: Mammal) {
+    if (!worker || requested.has(species)) return
+    requested.add(species)
     worker.postMessage(species)
-  }
-  const batches = new Map<Species, ReturnType<typeof batch>>()
-  // Build the seven small silhouettes with the scene so the first bird
-  // or herd to enter the frustum never constructs geometry during flight.
-  for (const species of Object.keys(stature) as Species[]) {
-    const group = batch(root, species, capacity)
-    group.mesh.visible = false
-    batches.set(species, group)
   }
   const clear = clearings(options.obstacles),
     height = options.surface ?? options.altitude
@@ -137,7 +145,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
     p.copy(next)
   }
 
-  function show(a: Animal, close: boolean) {
+  function show(a: Animal, close: boolean, playerPosition: T.Vector3) {
     const { brain: b, p, scale, yaw } = a,
       s = b.species
     if (close && s !== 'eagle' && s !== 'raven' && models.has(s)) {
@@ -156,21 +164,21 @@ export function createWildlife(scene: T.Scene, options: Options) {
       const pitch = Math.atan2(height(p.x - dx, p.z - dz) - height(p.x + dx, p.z + dz), 1.2)
       const bank = Math.atan2(height(p.x + dz, p.z - dx) - height(p.x - dz, p.z + dx), 1.2)
       rig.root.rotation.set(pitch, yaw, bank, 'YXZ')
-      rig.pose(b, time, scale)
+      rig.pose(b, time, scale, p.distanceToSquared(playerPosition) < 12 ** 2)
     } else {
-      const wing =
-        s === 'raven'
-          ? 0.44 * Math.sin(time * 22 + b.nerve * 6)
-          : 0.12 + 0.3 * Math.sin(time * 9) * Math.max(0, Math.sin(time * 0.73))
-      batches
-        .get(s)!
-        .add(
-          p,
-          yaw,
-          scale,
-          !b.hp ? 0 : bird(s) ? wing : Math.sin(b.stride) * Math.min(0.61, b.speed * 0.23),
-          !b.hp,
-        )
+      if (bird(s)) {
+        const raven = s === 'raven'
+        const phase = time * (raven ? 22 : 10.6) + b.nerve * 6.28
+        const effort = raven ? 0.86 : smooth(0.16, 0.79, Math.sin(time * 0.73 + b.nerve * 5))
+        const wing = 0.084 + 0.68 * effort * Math.sin(phase)
+        const bend = effort * (0.38 * Math.cos(phase) + 0.14)
+        const detailed = p.distanceToSquared(playerPosition) < 32 ** 2 ? feathered.get(s) : undefined
+        const group = detailed ?? batches.get(s)
+        group?.add(p, yaw, scale, b.hp ? wing : 0, !b.hp, b.hp ? bend : 0)
+      } else {
+        const step = Math.sin(b.stride) * Math.min(0.61, b.speed * 0.23)
+        batches.get(s)?.add(p, yaw, scale, b.hp ? step : 0, !b.hp)
+      }
     }
   }
   const close: Animal[] = []
@@ -187,6 +195,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
     if (options.sound?.muted || !dt) voices.stop()
     for (const pool of rigs.values()) for (const r of pool) r.root.visible = false
     for (const batch of batches.values()) batch.mesh.count = 0
+    for (const batch of feathered.values()) batch.mesh.count = 0
     close.length = 0
     for (const animals of plots.values())
       for (const a of animals) {
@@ -201,11 +210,12 @@ export function createWildlife(scene: T.Scene, options: Options) {
         }
         if (!visible) continue
         if (d2 < (a.brain.species === 'bear' ? 40 : 26) ** 2 && !a.flight) close.push(a)
-        else show(a, false)
+        else show(a, false, player)
       }
     close.sort((a, b) => a.p.distanceToSquared(player) - b.p.distanceToSquared(player))
-    close.forEach((a, i) => show(a, i < nearLimit))
+    close.forEach((a, i) => show(a, i < nearLimit, player))
     for (const batch of batches.values()) batch.finish()
+    for (const batch of feathered.values()) batch.finish()
   }
 
   function trace(ray: T.Ray, maxDistance: number) {
@@ -282,6 +292,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
       voices.stop()
       for (const model of models.values()) model.dispose()
       for (const group of batches.values()) group.dispose()
+      for (const group of feathered.values()) group.dispose()
       plots.clear()
     },
   }

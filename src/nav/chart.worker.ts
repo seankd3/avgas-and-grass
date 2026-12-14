@@ -1,0 +1,223 @@
+import { altitude, clamp, random, strips } from '../land'
+import { ft } from '../flight'
+import { bottom, height, margin, nm, projection, runwayHeadings, top, width, type Field } from './course'
+
+const sheet = new OffscreenCanvas(width, height)
+const c = sheet.getContext('2d', { alpha: false })!
+const { project, scale, x0, y0 } = projection(strips)
+const rng = random(1997)
+const ink = '#253b47', paper = '#f3e6c5', plum = '#803854'
+const interval = scale > 0.15 ? 100 : 500
+
+// Sample at half print resolution. Keep the hydrography tied to the same shoreline
+// used by the plane, including water where a river is interrupted by a gravel bar.
+function relief() {
+  const w = (width - 2 * margin) / 2, h = (bottom - top) / 2
+  const tile = new OffscreenCanvas(w, h)
+  const ctx = tile.getContext('2d')!
+  const raster = ctx.createImageData(w, h)
+  const gps = new OffscreenCanvas(w, h)
+  const mask = gps.getContext('2d')!.createImageData(w, h)
+  const levels = new Float32Array(w * h)
+  const tints = [[180, 203, 160], [206, 216, 165], [236, 218, 168],
+    [224, 191, 145], [203, 164, 129], [197, 180, 157], [238, 232, 217]]
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x
+    const a = altitude((margin + 2 * x - x0) / scale, (top + 2 * y - y0) / scale) * ft
+    levels[i] = a
+    const west = x ? levels[i - 1] : a, north = y ? levels[i - w] : a
+    const water = a <= 0
+    const band = Math.floor(a / interval)
+    const edge = water !== (west <= 0) || water !== (north <= 0)
+    if (water || edge) {
+      mask.data.set([23, 41, 28, edge ? 193 : 76], i * 4)
+    }
+    const contour = band !== Math.floor(west / interval) || band !== Math.floor(north / interval)
+    const shade = water ? 0 : clamp((2 * a - west - north) * scale * 4, -32, 32)
+    const light = shade + rng() * 10 - 5 - (edge ? 64 : !water && contour ? (band % 5 ? 27 : 55) : 0)
+    const tint = water ? [126, 193, 207] : tints[Math.min(6, Math.floor(Math.sqrt(a / interval * 1.6)))]
+    for (let k = 0; k < 3; k++) raster.data[i * 4 + k] = tint[k] + light
+    raster.data[i * 4 + 3] = 255
+  }
+  ctx.putImageData(raster, 0, 0)
+  c.drawImage(tile, margin, top, 2 * w, 2 * h)
+  gps.getContext('2d')!.putImageData(mask, 0, 0)
+  return gps.transferToImageBitmap()
+}
+
+function line(x: number, y: number, dx: number, dy: number) {
+  c.beginPath()
+  c.moveTo(x, y)
+  c.lineTo(x + dx, y + dy)
+  c.stroke()
+}
+
+function furniture() {
+  c.strokeStyle = ink
+  c.lineWidth = 4
+  c.strokeRect(margin, top, width - 2 * margin, bottom - top)
+  const mile = nm * scale, step = mile > 360 ? mile / 2 : mile > 110 ? mile : mile * 4
+  c.lineWidth = 1.6
+  for (let i = 1; i * step / 10 < bottom - top; i++) {
+    const d = i * step / 10, tick = i % 5 ? 9 : 21
+    c.strokeStyle = ink
+    line(margin, top + d, tick, 0)
+    line(width - margin, top + d, -tick, 0)
+    if (d < width - 2 * margin) {
+      line(margin + d, top, 0, tick)
+      line(margin + d, bottom, 0, -tick)
+    }
+    if (i % 10) continue
+    c.strokeStyle = '#51405776'
+    line(margin, top + d, width - 2 * margin, 0)
+    if (d < width - 2 * margin) line(margin + d, top, 0, bottom - top)
+  }
+  c.fillStyle = ink
+  c.font = 'bold 57px serif'
+  c.fillText('ALASKA', 42, 87)
+  c.font = 'bold 27px monospace'
+  c.fillText('VFR   /   FIELD SHEET', 44, 123)
+  c.fillText('ED.  06   •   JUN 1997', 995, 81)
+  c.fillText('CONTOURS   ' + interval + ' FT', 995, 121)
+  c.font = 'bold 28px monospace'
+  c.fillText('ELEV FT  /  RWY TRUE', 48, 1682)
+  const miles = mile > 360 ? 0.5 : mile > 110 ? 1 : 4
+  const bar = mile * miles
+  c.strokeStyle = ink
+  c.strokeRect(48, 1711, bar, 14)
+  for (let i = 0; i < 4; i += 2) c.fillRect(48 + bar * i / 4, 1711, bar / 4, 14)
+  c.fillText(miles + ' NM', 65 + bar, 1730)
+  c.save()
+  c.translate(181, top + 154)
+  c.strokeStyle = '#70435a'
+  c.fillStyle = '#70435a'
+  c.lineWidth = 3
+  c.beginPath()
+  c.arc(0, 0, 88, 0, 2 * Math.PI)
+  c.stroke()
+  for (let i = 0; i < 72; i++) {
+    line(0, -88, 0, i % 6 === 0 ? 21 : i % 2 ? 7 : 13)
+    c.rotate(Math.PI / 36)
+  }
+  c.font = 'bold 35px serif'
+  c.fillText('N', -13, -98)
+  c.fill(new Path2D('M0 -68 L14 33 L0 16 L-14 33 Z'))
+  c.restore()
+}
+
+// Reserve the symbols before placing type. Prefer labels toward the interior,
+// but swap sides or stagger them when multiple strips share a valley.
+const occupied = strips.map(field => ({ ...project(field), halfWidth: 37, halfHeight: 38 }))
+occupied.push({ x: 181, y: top + 140, halfWidth: 98, halfHeight: 114 })
+
+function location(x: number, y: number, span: number) {
+  const sign = x < width / 2 ? 1 : -1
+  const halfWidth = span / 2
+  for (const offset of [0, -36, 36, -72, 72]) {
+    for (const side of [sign, -sign]) {
+      const cx = x + (45 + halfWidth) * side, cy = y + offset
+      if (cx - halfWidth < margin || cx + halfWidth > width - margin || cy < top + 48 || cy > bottom - 48) continue
+      if (occupied.some(o => Math.abs(cx - o.x) < halfWidth + o.halfWidth + 6 &&
+          Math.abs(cy - o.y) < 53 + o.halfHeight)) continue
+      occupied.push({ x: cx, y: cy, halfWidth, halfHeight: 47 })
+      return { side, offset }
+    }
+  }
+  return { side: sign, offset: 0 }
+}
+
+function airfield(field: Field) {
+  const { x, y } = project(field)
+  const size = Math.max(44, field.length * scale)
+  c.save()
+  c.translate(x, y)
+  c.rotate(field.heading ?? 0)
+  c.strokeStyle = plum
+  c.fillStyle = paper
+  c.lineWidth = 6
+  c.beginPath()
+  c.arc(0, 0, 29, 0, Math.PI * 2)
+  c.fill()
+  c.stroke()
+  c.fillStyle = plum
+  c.fillRect(-8, -size / 2, 16, size)
+  c.restore()
+  const name = field.name.toUpperCase(), info = Math.round(field.y * ft) + '′  ' + runwayHeadings(field)
+  c.font = 'bold 45px sans-serif'
+  const nameWidth = c.measureText(name).width
+  c.font = 'bold 35px monospace'
+  const { side, offset } = location(x, y, Math.min(450, Math.max(nameWidth, c.measureText(info).width)))
+  c.textAlign = side === 1 ? 'left' : 'right'
+  c.lineJoin = 'round'
+  c.lineWidth = 12
+  c.strokeStyle = '#f8f0d9'
+  for (const [i, text] of [name, info].entries()) {
+    c.font = i ? 'bold 35px monospace' : 'bold 45px sans-serif'
+    c.fillStyle = i ? ink : '#692540'
+    c.strokeText(text, x + 45 * side, y + offset - 2 + i * 42, 450)
+    c.fillText(text, x + 45 * side, y + offset - 2 + i * 42, 450)
+  }
+}
+
+// Pencil strokes, independent of operating system script fonts.
+function notes() {
+  c.save()
+  c.translate(740, 1730)
+  c.transform(1.35, -0.10, -0.25, 1.35, 0, 0)
+  c.strokeStyle = '#404246bc'
+  c.lineWidth = 3
+  c.lineCap = 'round'
+  c.lineJoin = 'round'
+  // "check windsock!" and a rough drawing of the sock.
+  c.stroke(new Path2D(
+    'M21 -17 Q19 -26 9 -18 Q-7 4 16 -1 L28 -8 L30 -39 L27 0 Q45 -35 44 -9 T66 -13 Q68 -27 56 -17 Q45 10 75 -5 ' +
+    'M93 -18 Q88 -26 79 -15 Q65 12 98 -4 M101 -40 L99 1 M119 -23 L100 -10 L120 0 ' +
+    'M144 -21 Q137 18 156 -15 Q158 14 171 -21 M184 -22 Q174 6 191 -2 M186 -34 l1 -2 ' +
+    'M198 -20 L195 1 Q216 -39 214 -10 T224 -3 M246 -18 Q237 -26 229 -12 Q219 13 245 -8 L249 -42 Q239 9 254 -2 ' +
+    'M274 -20 Q247 -19 269 -9 Q282 2 255 1 M293 -20 C275 -23 274 9 291 -2 Q305 -21 289 -20 ' +
+    'M322 -17 C323 -31 294 -2 308 0 L327 -5 M332 -40 L328 0 M347 -23 L330 -10 L348 0 M367 -38 L362 -9 M360 -1 l0 1 ' +
+    'M139 9 Q221 5 334 11 M145 12 L251 7 M392 0 L394 -47 L445 -27 L441 -17 L394 -26 M410 -39 L408 -22 M426 -33 L425 -20'))
+  c.restore()
+}
+
+function age() {
+  for (const horizontal of [false, true]) {
+    c.save()
+    if (horizontal) c.transform(0, 1, 1, 0, 0, 0)
+    const center = horizontal ? height / 2 : width / 2
+    const fold = c.createLinearGradient(center - 35, 0, center + 35, 0)
+    for (const [offset, color] of [[0, '#45291200'], [0.46, '#51301945'], [0.51, '#fffbd79e'],
+      [0.58, '#fffbd736'], [1, '#fffbd700']] as const) fold.addColorStop(offset, color)
+    c.fillStyle = fold
+    c.fillRect(center - 35, 0, 70, height)
+    for (let i = 0; i < 700; i++) {
+      c.fillStyle = i % 3 ? '#fffce757' : '#573e2527'
+      c.fillRect(center + rng() * 9 - 5, rng() * height, 2, rng() * 12)
+    }
+    c.restore()
+  }
+  for (let i = 0; i < 4800; i++) {
+    c.fillStyle = '#84522525'
+    const x = rng() ** 4 * 44, y = rng() * height
+    c.fillRect(i % 2 ? x : width - x, y, rng() * 6, rng() * 7)
+  }
+  for (const [x, y] of [[1390, 1410], [20, 630], [190, 1800]]) {
+    const stain = c.createRadialGradient(x, y, 0, x, y, 168)
+    stain.addColorStop(0, '#84521c1c')
+    stain.addColorStop(0.77, '#86450c24')
+    stain.addColorStop(0.82, '#79340940')
+    stain.addColorStop(0.9, '#84401c00')
+    c.fillStyle = stain
+    c.fillRect(x - 168, y - 168, 336, 336)
+  }
+}
+
+c.fillStyle = paper
+c.fillRect(0, 0, width, height)
+const water = relief()
+furniture()
+strips.forEach(airfield)
+notes()
+age()
+const bitmap = sheet.transferToImageBitmap()
+self.postMessage({ sheet: bitmap, water }, { transfer: [bitmap, water] })

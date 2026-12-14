@@ -1,0 +1,188 @@
+import * as T from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { canvas, texture } from '../cockpit/materials'
+import { kt } from '../flight'
+import { random, strips } from '../land'
+import { bake, box, group, mesh, rod, sphere } from '../shapes'
+import { chart, chartGrid } from './chart'
+import { angle, course, margin, top, nm, type Field, type Point } from './course'
+
+const dark = '#17291c', lit = '#c2dc8b'
+const w = 360, h = 320
+type Fix = Point & { time: number; heading: number }
+
+function movingMap(c: CanvasRenderingContext2D, p: Fix, target: Field, miles: number, track: number,
+  water?: ImageBitmap) {
+  // North up. Keep the destination on the scope, snapping range changes to powers of two.
+  const range = 2 ** Math.ceil(Math.log2(Math.max(0.25, miles * 1.18)))
+  const zoom = 116 / (range * nm)
+  c.save()
+  c.beginPath()
+  c.rect(0, 54, w, h - 54)
+  c.clip()
+  c.translate(180, 187)
+  if (water) {
+    const { x, y } = chartGrid.project(p)
+    const ratio = zoom / chartGrid.scale
+    c.drawImage(water, (margin - x) * ratio, (top - y) * ratio, water.width * 2 * ratio, water.height * 2 * ratio)
+  }
+  c.lineWidth = 3
+  c.setLineDash([4, 9])
+  c.beginPath()
+  c.arc(0, 0, 116, 0, Math.PI * 2)
+  c.stroke()
+  c.setLineDash([12, 6])
+  c.beginPath()
+  c.moveTo(0, 0)
+  c.lineTo((target.x - p.x) * zoom, (target.z - p.z) * zoom)
+  c.stroke()
+  c.setLineDash([])
+  for (const field of strips as Field[]) {
+    const x = (field.x - p.x) * zoom, y = (field.z - p.z) * zoom
+    c.save()
+    c.translate(x, y)
+    c.rotate(field.heading ?? 0)
+    const length = Math.max(24, field.length * zoom)
+    c.fillRect(-5, -length / 2, 10, length)
+    if (field === target) {
+      c.lineWidth = 5
+      c.strokeRect(-18, -18, 36, 36)
+    }
+    c.restore()
+    if (field !== target && Math.hypot(x, y) > 35) {
+      c.font = 'bold 26px monospace'
+      c.fillText(field.name.slice(0, 3).toUpperCase(), x + (x > 0 ? -40 : 40), y + 8)
+    }
+  }
+  c.rotate(track)
+  const aircraft = new Path2D('M0 -31 L20 20 L0 11 L-20 20 Z')
+  c.lineWidth = 9
+  c.strokeStyle = lit
+  c.stroke(aircraft)
+  c.fill(aircraft)
+  c.restore()
+  c.font = 'bold 30px monospace'
+  c.fillText('N', 28, 89)
+  c.fillText(range + 'NM', 291, 305, 125)
+  c.fillText(miles.toFixed(2), 61, 305, 105)
+}
+
+function display() {
+  const c = canvas(w, h)
+  const map = texture(c)
+  const glass = canvas(w, h)
+  const rng = random(29)
+  const tint = glass.createLinearGradient(21, 0, 135, h)
+  tint.addColorStop(0, '#13200fc0')
+  tint.addColorStop(0.06, '#13200f29')
+  tint.addColorStop(0.49, '#fcffed13')
+  tint.addColorStop(0.5, '#f7fff200')
+  tint.addColorStop(0.94, '#314d2807')
+  tint.addColorStop(1, '#35431852')
+  glass.fillStyle = tint
+  glass.fillRect(0, 0, w, h)
+  glass.fillStyle = '#17201017'
+  for (let y = 0; y < h; y += 3) glass.fillRect(0, y, w, 1)
+  for (let i = 0; i < 110; i++) {
+    glass.strokeStyle = i % 3 ? '#ffffed41' : '#23300c32'
+    glass.beginPath()
+    glass.arc(rng() * w, rng() * h, 83, i, i + rng() ** 4 * 0.58)
+    glass.stroke()
+  }
+  let water: ImageBitmap | undefined
+  chart().then(data => { water = data.water }).catch(() => { /* Bearings still work without the chart. */ })
+  let previous: Fix | undefined
+  function draw(p: Fix, target: Field, scope: boolean) {
+    const { bearing, distance } = course(p, target)
+    // Use successive ground fixes, so a crosswind or sideslip changes TRK independently of HDG.
+    const dt = previous ? p.time - previous.time : 0
+    const motion = previous && dt > 0 && dt < 2 ? course(previous, p) : undefined
+    const speed = motion ? Math.round(motion.distance * nm / dt * kt) : 0
+    const track = speed && motion ? motion.bearing : undefined
+    previous = { x: p.x, z: p.z, heading: p.heading, time: p.time }
+    c.fillStyle = lit
+    c.fillRect(0, 0, w, h)
+    c.textAlign = 'center'
+    c.fillStyle = c.strokeStyle = dark
+    c.fillRect(0, 0, w, 54)
+    c.fillStyle = lit
+    c.font = 'bold 40px monospace'
+    c.fillText('▶ ' + target.name.toUpperCase(), 180, 40, 335)
+    c.fillStyle = dark
+    if (scope) {
+      movingMap(c, p, target, distance, track === undefined ? p.heading : track * Math.PI / 180, water)
+    } else {
+      c.fillRect(178, 54, 4, h - 54)
+      c.fillRect(0, 190, w, 4)
+      const cell = (x: number, y: number, label: string, value: string) => {
+        c.font = 'bold 36px monospace'
+        c.fillText(label, x, y, 161)
+        c.font = 'bold 76px monospace'
+        c.fillText(value, x, y + 76, 161)
+      }
+      cell(90, 98, 'BRG', distance < 0.001 ? '---' : angle(bearing))
+      cell(270, 98, 'DIS NM', distance.toFixed(distance < 10 ? 2 : 1))
+      cell(90, 234, 'GS KT', String(speed))
+      cell(270, 234, 'TRK', track === undefined ? '---' : angle(track))
+    }
+    c.drawImage(glass.canvas, 0, 0)
+    map.needsUpdate = true
+  }
+  return { map, draw }
+}
+
+export function gps(parent: T.Group) {
+  const bracket = group(parent)
+  const metal = new T.MeshStandardMaterial({ color: 0x777775, metalness: 0.45, roughness: 0.39 })
+  const rubber = new T.MeshStandardMaterial({ color: 0x181b1a })
+  const plastic = new T.MeshStandardMaterial({ color: 0x464943, roughness: 0.68 })
+  const key = new T.MeshStandardMaterial({ color: 0x676864 })
+  const amber = new T.MeshStandardMaterial({ color: 0xc66828 })
+  // Clamp jaws over the port coaming, ball joint and a short articulated arm.
+  for (const y of [0.474, 0.511]) box(bracket, rubber, -0.322, y, -0.577, 0.041, 0.013, 0.076)
+  box(bracket, metal, -0.322, 0.493, -0.542, 0.04, 0.052, 0.012)
+  rod(bracket, metal, [-0.322, 0.518, -0.568], [-0.322, 0.535, -0.568], 0.007)
+  rod(bracket, rubber, [-0.322, 0.53, -0.568], [-0.322, 0.541, -0.568], 0.014, 0.014, 8)
+  rod(bracket, metal, [-0.322, 0.493, -0.54], [-0.306, 0.565, -0.396], 0.012)
+  sphere(bracket, rubber, -0.306, 0.565, -0.396, 0.025, 0.025, 0.025)
+  const unit = group(bracket, -0.289, 0.586, -0.365)
+  unit.rotation.set(-0.47, 0.79, 0, 'YXZ')
+  function molded(m: T.Material, x: number, y: number, z: number, a: number, b: number, d: number, r: number) {
+    mesh(unit, new RoundedBoxGeometry(a, b, d, 2, r), m, x, y, z)
+  }
+  molded(rubber, 0, 0, -0.008, 0.142, 0.193, 0.046, 0.014)
+  molded(plastic, 0, 0, 0.012, 0.139, 0.19, 0.023, 0.01)
+  molded(rubber, 0, 0.018, 0.023, 0.127, 0.118, 0.009, 0.004)
+  // Flexible stub antenna, ferrule and strain relief.
+  rod(unit, metal, [-0.045, 0.09, -0.006], [-0.045, 0.106, -0.006], 0.011)
+  rod(unit, rubber, [-0.045, 0.105, -0.006], [-0.045, 0.198, -0.006], 0.011, 0.006)
+  sphere(unit, rubber, -0.045, 0.198, -0.006, 0.006, 0.006, 0.006)
+  for (let i = 0; i < 6; i++) {
+    const y = 0.106 + 0.004 * i
+    rod(unit, plastic, [-0.045, y, -0.006], [-0.045, y + 0.002, -0.006], 0.012 - i * 0.0004)
+  }
+  for (const x of [-0.057, 0.057]) for (const y of [-0.084, 0.084]) {
+    rod(unit, metal, [x, y, 0.023], [x, y, 0.024], 0.0033, 0.0031, 12)
+    box(unit, rubber, x, y, 0.0241, 0.004, 0.0008, 0.0003).rotation.z = x * 66 + y * 93
+  }
+  const print = canvas(560, 760)
+  print.textAlign = 'center'
+  print.fillStyle = '#edd6a0'
+  print.font = 'italic bold 39px sans-serif'
+  print.fillText('R I D G E    92', 280, 58)
+  for (const [i, label] of ['PAGE', 'WPT', 'ENT', 'QUIT', '▲', '▼'].entries()) {
+    const x = (i % 3 - 1) * 0.039, y = i < 3 ? -0.055 : -0.078
+    molded(rubber, x, y, 0.024, 0.036, 0.022, 0.005, 0.002)
+    molded(i === 2 ? amber : key, x, y, 0.026, 0.033, 0.019, 0.009, 0.004)
+    print.fillStyle = '#ffffed'
+    print.font = 'bold 36px sans-serif'
+    print.fillText(label, 280 + x * 4000, 392 - y * 4000, 110)
+  }
+  mesh(unit, new T.PlaneGeometry(0.14, 0.19),
+    new T.MeshBasicMaterial({ map: texture(print), alphaTest: 0.35 }), 0, 0, 0.0306)
+  const lcd = display()
+  mesh(unit, new T.PlaneGeometry(0.116, 0.103),
+    new T.MeshBasicMaterial({ map: lcd.map }), 0, 0.018, 0.0277)
+  bake(bracket, true)
+  return lcd.draw
+}

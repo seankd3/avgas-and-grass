@@ -58,7 +58,7 @@ let mode: Mode = 'home',
   from = 0,
   drag = false
 let lens = 84 // cockpit field of view in degrees; the mouse wheel changes it
-let spot = 1 // eased magnification, 1 to 6 while the binoculars are up
+let spot = 1 // eased magnification, 1 to 3.5 while the binoculars are up
 let binoculars = false // right stick click or Z raises and lowers them
 // The view through the binoculars: two overlapping round eyepieces over black.
 const glasses =
@@ -66,8 +66,8 @@ const glasses =
   Object.assign(document.body.appendChild(document.createElement('div')), { id: 'binoculars' })
 glasses.style.cssText =
   'position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;background:#030405;' +
-  'mask-image:radial-gradient(circle at calc(50% - 21vh) 50%, transparent 30vh, #000 calc(30vh + 3px)),' +
-  'radial-gradient(circle at calc(50% + 21vh) 50%, transparent 30vh, #000 calc(30vh + 3px));' +
+  'mask-image:radial-gradient(circle at calc(50% - 36vh) 50%, transparent 66vh, #000 82vh),' +
+  'radial-gradient(circle at calc(50% + 36vh) 50%, transparent 66vh, #000 82vh);' +
   'mask-composite:intersect;'
 let yaw = 0,
   tilt = 0,
@@ -99,6 +99,8 @@ if (live)
       position: [p.x, p.y, p.z].map(Math.round),
     tip: $('tip').textContent,
     input: usingPad ? 'xbox' : 'keyboard',
+    fps: Math.round(fps),
+    gpu,
   })
 const axis = (positive: string, negative: string) =>
   Number(keys.has(positive)) - Number(keys.has(negative))
@@ -485,8 +487,11 @@ function tick() {
 function lookAround(dt: number) {
   if (pad.pressed(button.rightStick)) binoculars = !binoculars
   if (!cockpit) binoculars = false
-  spot += ((binoculars ? 6 : 1) - spot) * Math.min(1, dt * 7)
-  glasses.style.opacity = String(clamp((spot - 1) / 2.5))
+  spot += ((binoculars ? 3.5 : 1) - spot) * Math.min(1, dt * 10)
+  // The binoculars swing up into view as they raise, and drop away as they lower.
+  const raised = clamp((spot - 1) / 1.5)
+  glasses.style.opacity = String(Math.min(1, raised * 3))
+  glasses.style.transform = 'translateY(' + ((1 - raised) * 70).toFixed(1) + '%)'
   // A steep response curve, like a shooter's look sensitivity: small pushes aim slowly, full push turns fast.
   const curve = (v: number) => Math.sign(v) * Math.abs(v) ** 2.4
   orbit += curve(pad.lookX) * 3.2 * dt
@@ -621,11 +626,18 @@ function hud() {
       ' Cockpit'
   html('tip', tip)
 }
+const gpu = (() => {
+  const gl = renderer.getContext()
+  const info = gl.getExtension('WEBGL_debug_renderer_info')
+  return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
+})()
+let fps = 60
 let last = performance.now(),
   lag = 0,
   hudTimer = 0
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000)
+  if (dt > 0) fps += (1 / dt - fps) * 0.05
   last = now
   pollController(dt)
   const freeze = !!modal || mode === 'home'

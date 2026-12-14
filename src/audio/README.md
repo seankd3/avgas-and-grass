@@ -64,3 +64,14 @@ turns and the door opening, idle descent, stall warning, touchdown, shutdown, wa
 With the dev server running, `node tests/audio.mjs http://127.0.0.1:5177 artifacts/audio`
 renders each through an OfflineAudioContext in headless Chrome and writes WAV files, a full
 spectrogram and a 0-600 Hz one showing the power strokes (needs `ffmpeg`).
+
+## Guns
+
+The shotgun and revolver (`firearms.ts`) are synthesized in plain JavaScript into sample
+buffers, a piece at a time in the background after the walk starts, so a shot costs two buffer
+sources: the close sound (blast, body, the action rattling) and its tail (ground and trees,
+then the valley walls answering over a rolling rumble). Tails render at 24 kHz. Each sound has
+a few variants, and playback varies pitch and level a little. `src/player/effects.ts` plays
+them on a gun bus with its own soft clipper (`softClip`), so stacked shots never clip; the
+guns do not go through the mixer. `node tests/gunsound.mjs [dir]` writes every gun sound and
+two firing sequences as WAV files (default `/tmp/gg-gunsound`).

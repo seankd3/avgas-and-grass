@@ -1,11 +1,17 @@
 import * as T from 'three'
+import { clipCurve, clipRange, firearms, type Clip, type FirearmSound } from '../audio/firearms'
 import { altitude } from '../land'
 import type { Surface } from './body'
 
-// Synthesized sounds for the walk: gunshots with an echo off the valley walls, the actions of
-// both guns, footsteps on gravel and grass, fuel pouring, the door. Uses the game's audio context.
+// The gunshots and gun handling, rendered once for the page (see src/audio/firearms.ts).
+const guns = firearms()
+
+// Synthesized sounds for the walk: gunshots rolling round the valley, the actions of both guns,
+// footsteps on gravel and grass, fuel pouring, the door. Uses the game's audio context.
 export function sounds(context: () => AudioContext | undefined, muted: () => boolean) {
-  let bus: { ctx: AudioContext; out: GainNode; dry: GainNode; noise: AudioBuffer; nodes: AudioNode[] } | undefined
+  guns.warm()
+  type Bus = { ctx: AudioContext; out: GainNode; dry: GainNode; gun: GainNode; noise: AudioBuffer; buffers: Map<Clip, AudioBuffer>; nodes: AudioNode[] }
+  let bus: Bus | undefined
   function ready() {
     const ctx = context()
     if (!ctx || ctx.state === 'closed') return undefined
@@ -27,13 +33,45 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
       send.gain.value = 0.35
       out.connect(send).connect(delay).connect(tone).connect(feedback).connect(delay)
       tone.connect(ctx.destination)
+      // The guns carry their own echo and go through a soft clipper: loud, but never clipping.
+      // The gain scales the bus into the clipper's input range.
+      const gun = ctx.createGain(),
+        clipper = ctx.createWaveShaper()
+      clipper.curve = clipCurve()
+      gun.connect(clipper).connect(ctx.destination)
       const noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
       const d = noise.getChannelData(0)
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
-      bus = { ctx, out, dry, noise, nodes: [out, dry, delay, feedback, tone, send] }
+      bus = { ctx, out, dry, gun, noise, buffers: new Map(), nodes: [out, dry, delay, feedback, tone, send, gun, clipper] }
     }
     bus.out.gain.value = bus.dry.gain.value = muted() ? 0 : 1
+    bus.gun.gain.value = muted() ? 0 : 1 / clipRange
     return bus
+  }
+  // A rendered gun sound on the gun bus, a little different in pitch and level each time.
+  function play(name: FirearmSound, gain: number, detune: number) {
+    const b = ready()
+    if (!b) return
+    const clip = guns.pick(name)
+    let buffer = b.buffers.get(clip)
+    if (!buffer) {
+      const made = b.ctx.createBuffer(clip.channels.length, clip.channels[0].length, clip.rate)
+      clip.channels.forEach((c, i) => made.copyToChannel(c, i))
+      b.buffers.set(clip, (buffer = made))
+    }
+    const src = b.ctx.createBufferSource(),
+      g = b.ctx.createGain()
+    src.buffer = buffer
+    src.playbackRate.value = 1 + (Math.random() * 2 - 1) * detune
+    g.gain.value = gain * (1 - Math.random() * 0.12)
+    src.connect(g).connect(b.gun)
+    src.start()
+  }
+  // Which gun is in hand, as far as the last shot or handling sound tells.
+  let held: 'shotgun' | 'revolver' = 'shotgun'
+  const handle = (name: FirearmSound, kind: typeof held) => {
+    held = kind
+    play(name, 1, 0.04)
   }
   // A burst of filtered noise with an exponential decay.
   function burst(o: { gain: number; decay: number; freq: number; q?: number; type?: BiquadFilterType; at?: number; attack?: number; rate?: number; dry?: boolean }) {
@@ -72,24 +110,19 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
   const click = (gain = 0.25, freq = 3200, at = 0) => burst({ gain, decay: 0.035, freq, q: 3, at })
   let pouring: { src: AudioBufferSourceNode; g: GainNode } | undefined
   return {
+    // The shot close up, and its own tail: nearby ground and trees, then the valley answering.
     shot(kind: 'shotgun' | 'revolver') {
-      const big = kind === 'shotgun'
-      burst({ gain: big ? 1.6 : 1.3, decay: big ? 0.55 : 0.4, freq: big ? 900 : 1600, q: 0.4, type: 'lowpass' })
-      burst({ gain: 0.7, decay: 0.12, freq: 4200, q: 0.5, type: 'highpass' })
-      thump(big ? 95 : 140, big ? 1.1 : 0.8, big ? 0.35 : 0.22)
+      held = kind
+      play(kind, 1, 0.025)
+      play(kind === 'shotgun' ? 'shotgunTail' : 'revolverTail', 1, 0.03)
     },
-    dry: () => click(0.3, 2500),
-    pump() {
-      burst({ gain: 0.35, decay: 0.07, freq: 1800, q: 2 })
-      burst({ gain: 0.4, decay: 0.08, freq: 1400, q: 2, at: 0.17 })
-    },
-    insert: () => burst({ gain: 0.22, decay: 0.06, freq: 1200, q: 3 }),
-    open: () => click(0.25, 2200),
-    eject() {
-      for (let i = 0; i < 4; i++) burst({ gain: 0.08, decay: 0.08, freq: 5200 + i * 300, q: 8, at: 0.3 + i * 0.05 })
-    },
-    load: () => burst({ gain: 0.25, decay: 0.08, freq: 1600, q: 2 }),
-    close: () => click(0.35, 1900),
+    dry: (kind = held) => handle(kind === 'shotgun' ? 'dryShotgun' : 'dryRevolver', kind),
+    pump: () => handle('pump', 'shotgun'),
+    insert: () => handle('insert', 'shotgun'),
+    open: () => handle('open', 'revolver'),
+    eject: () => handle('eject', 'revolver'),
+    load: () => handle('load', 'revolver'),
+    close: () => handle('close', 'revolver'),
     step(surface: 'gravel' | 'grass' | 'metal', loud: number) {
       const r = Math.random
       // A boot: a soft heel thud, then the ground settling under it.

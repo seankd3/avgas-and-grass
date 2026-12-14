@@ -737,7 +737,17 @@ function groundHit() {
         shown(hit.object) &&
         [(hit.object as T.Mesh).material]
           .flat()
-          .some((m) => m && m.visible && !m.transparent && m.opacity >= 0.99 && m.colorWrite !== false),
+          .some(
+            (m) =>
+              m &&
+              m.visible &&
+              !m.transparent &&
+              m.opacity >= 0.99 &&
+              m.colorWrite !== false &&
+              m.depthWrite !== false &&
+              !((m as T.MeshPhysicalMaterial).transmission > 0) &&
+              !/glass|glaz|window|screen/i.test(m.name + (hit.object.name || '')),
+          ),
     )
   if (solid) {
     const hit = picker.intersectObjects([aircraftModel.root, nav.root], true).find((h) => shown(h.object))!

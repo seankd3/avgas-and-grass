@@ -866,31 +866,37 @@ const head = new T.Vector3(),
   push = new T.Vector3(),
   unturn = new T.Quaternion()
 let headPrimed = false
+const accel = new T.Vector3()
 function moveHead(dt: number) {
   if (dt <= 0) return
   const root = aircraftModel.root
-  vel.copy(root.position).sub(lastPos).divideScalar(dt)
-  lastPos.copy(root.position)
+  // Velocity from the flight model's own state, not frame-to-frame position, which is noisy when
+  // the number of physics steps per frame varies.
+  vel.set(p.speed * Math.sin(p.heading), p.vy, -p.speed * Math.cos(p.heading))
   // Clicked in on something inside the airplane, the head braces and the view stays rigidly with it.
-  if (!headPrimed || mode !== 'flight' || vel.lengthSq() > 1e4 || (binoculars && !lock)) {
+  if (!headPrimed || mode !== 'flight' || (binoculars && !lock)) {
     headPrimed = true
     lastVel.copy(vel)
+    accel.set(0, 0, 0)
     head.set(0, 0, 0)
     headSpeed.set(0, 0, 0)
     return
   }
-  // Acceleration in the airplane's frame; the head is pushed the opposite way.
+  // Smoothed acceleration in the airplane's frame; the head is pushed the opposite way.
   push.copy(vel).sub(lastVel).divideScalar(dt)
   lastVel.copy(vel)
-  push.applyQuaternion(unturn.copy(root.quaternion).invert()).multiplyScalar(-0.0035)
-  push.clampLength(0, 0.06)
-  if (p.ground && p.speed > 0.5) {
-    const rough = (runway(p.x, p.z) ? 0.004 : 0.012) * Math.min(1, p.speed / 20)
-    push.x += (Math.random() - 0.5) * rough
-    push.y += (Math.random() - 0.5) * rough * 2
+  accel.lerp(push, 1 - Math.exp(-dt / 0.12))
+  push.copy(accel).applyQuaternion(unturn.copy(root.quaternion).invert()).multiplyScalar(-0.0035)
+  push.clampLength(0, 0.05)
+  // Ground rattle comes from the gear's own roughness signal, smooth rather than per-frame noise.
+  const rumble = (p as Plane & { rumble?: number }).rumble ?? 0
+  if (p.ground && rumble > 0) {
+    const t = performance.now() * 0.001
+    push.y += Math.sin(t * 37) * Math.sin(t * 23) * 0.006 * rumble
+    push.x += Math.sin(t * 29 + 1) * 0.003 * rumble
   }
   headSpeed.addScaledVector(push.sub(head), 90 * dt).multiplyScalar(Math.max(0, 1 - 11 * dt))
-  head.addScaledVector(headSpeed, dt).clampLength(0, 0.07)
+  head.addScaledVector(headSpeed, dt).clampLength(0, 0.06)
 }
 const levelFwd = new T.Vector3(),
   levelUp = new T.Vector3(),

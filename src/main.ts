@@ -5,6 +5,7 @@ import { altitude, clamp, runway, smooth, strips } from './land'
 import { createNavigation } from './nav'
 import { aircraft } from './aircraft'
 import { landscape } from './world'
+import { createWildlife } from './wildlife'
 import { collisions } from './collision'
 import { Xbox, button, controllers } from './gamepad'
 import { Sound } from './audio'
@@ -106,6 +107,8 @@ function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) 
   addEventListener(type, fn)
   off.push(() => removeEventListener(type, fn))
 }
+// Bears, moose, caribou, sheep and birds, spawned by habitat around the player.
+const wildlife = createWildlife(scene, { altitude, obstacles: world.obstacles, sound })
 type Mode = 'home' | 'flight' | 'walk'
 let mode: Mode = 'home',
   modal = '',
@@ -929,6 +932,7 @@ function frame(now: number) {
     hudTimer = now + 75
   }
   world.update(camera, aircraftModel.root.position)
+  wildlife.update(freeze ? 0 : dt, camera, p, mode === 'walk')
   world.weather.update(camera, mode === 'flight' && cockpit ? aircraftModel.root : undefined,
     freeze || sound.muted ? undefined : sound.context)
   timedRender()
@@ -1005,6 +1009,7 @@ if (live && import.meta.hot) {
   hot.dispose((data: Partial<Carry>) => {
     cancelAnimationFrame(raf)
     nav.root.removeFromParent()
+    wildlife.dispose()
     release(nav.root)
     for (const remove of off) remove()
     hot.off('vite:beforeFullReload', saveForReload)

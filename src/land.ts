@@ -221,7 +221,7 @@ export function feeder(source: Source, above: number) {
 export const glacierAxis = (z: number) => 8700 + 380 * sin((z + 13200) / 1950)
 export function ice(x: number, z: number) {
   const lateral = Math.abs(x - glacierAxis(z)) + 185 * noise(x / 540, z / 720)
-  const base = smooth(-7350, -9700, z) * smooth(1150, 630, lateral)
+  const base = smooth(-7350, -9700, z) * smooth(1150, 630, lateral) * smooth(-26200, worldBounds.minZ, z)
   if (z >= eastern.join) return base
   for (const source of headwaters) {
     const above = source.z - source.radius - z
@@ -238,6 +238,9 @@ export function ice(x: number, z: number) {
 }
 
 export function barren(x: number, z: number) {
+  // Off-chart forest is projected into the terrain instead of placing
+  // individual obstacles, brush and transparent crown cards past the edge.
+  if (Math.abs(x) > worldBounds.maxX || Math.abs(z) > worldBounds.maxZ) return true
   if (region && inland(x, z) > 0.05) return true
   if (z >= eastern.join) return false
   if (ice(x, z) > 0.21) return true
@@ -259,6 +262,19 @@ export function braidCenters(z: number) {
 }
 
 export function bank(x: number, z: number) {
+  const shore = surveyBank(x, z)
+  if (z <= worldBounds.maxZ && (x >= worldBounds.minX || z < 12000)) return shore
+  // Leave a navigable-looking strait beyond the southern coast and Cape
+  // Seal. Oblique island chains rise out of the gulf beyond it. The same
+  // signed coast is used for water clipping, strand colour and currents.
+  const reach = Math.max(z - worldBounds.maxZ, worldBounds.minX - x)
+  const strait = reach - 1750 + 750 * sin(x / 1730 + z / 1350)
+  const u = (x + 0.48 * z) / 4360, v = (z - 0.36 * x) / 2390
+  const land = 5200 * (noise(u, v) - 0.46) + 1050 * (noise(3.4 * u, 2.8 * v) - 0.5)
+  return Math.max(shore, Math.min(strait, land))
+}
+
+function surveyBank(x: number, z: number) {
   const trunk =
     z < central.join ? headBank(central, x, z) : Math.abs(x - lowerRiver(z)) - lowerWidth(z)
   if (Math.abs(x) < 2500 && z < 7100) return trunk
@@ -284,13 +300,13 @@ export function bank(x: number, z: number) {
 
 // Fracture long, warped watersheds into spurs. Smaller creases die away
 // toward the valley floor, leaving fans rather than needles in the flats.
-function relief(x: number, z: number) {
+function relief(x: number, z: number, octaves = 7) {
   let u = x / 2490 + noise(x / 1060, z / 970) * 0.32
   let v = z / 2040 + noise(z / 980, x / 1240) * 0.29
   let ridges = 0,
     weight = 1,
     amplitude = 1
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < octaves; i++) {
     const ridge = 1 - Math.abs(noise(u, v) * 2 - 1)
     ridges += amplitude * ridge * ridge * weight
     weight = clamp(ridge * 1.35)
@@ -300,6 +316,29 @@ function relief(x: number, z: number) {
     amplitude *= 0.49
   }
   return ridges
+}
+
+// Beyond the surveyed valleys, broad oblique folds continue into smaller
+// foothills and offshore islands. Vary the width of the transition so the
+// first summit doesn't trace a square around the chart.
+function exterior(x: number, z: number, shore: number, distance: number) {
+  if (shore <= 0) return Math.max(-26, shore * 0.16)
+  const warp = noise(z / 1850, x / 3210) - 0.5
+  const folds = noise((x + z * 0.47) / 4850 + warp * 0.58, (z - x * 0.36) / 3150)
+  const range = smooth(0.22, 0.82, folds)
+  const ribs = relief(x, z, 4)
+  const lift = 34 + 110 * noise(x / 1300, z / 1680) +
+    (110 + 1190 * range) * (0.24 + ribs) * (0.86 + warp * 0.55)
+  // Continue the northern ice divide. In the east, reach into the
+  // lowland in long spurs with wooded benches between them.
+  const divide = smooth(-5900, -22400, z) * smooth(21000, 12400, x)
+  const spur = smooth(16600, 22000, x) * noise(z / 2730, x / 6100)
+  const front = smooth(0, 900 + 5700 * spur * spur, distance)
+  const massif = blend(65 + 155 * ribs, lift, front) + divide * (520 + 420 * ribs)
+  const mass = massif * smooth(0, 2100, shore) + Math.min(shore * 0.16, 16)
+  const blendWidth = 1550 + 2500 * noise(x / 2780, z / 2600)
+  if (distance >= blendWidth) return mass
+  return blend(ground(x, z, shore), mass, smooth(0, blendWidth, distance))
 }
 
 function ground(x: number, z: number, d: number) {
@@ -365,25 +404,24 @@ export function contactHeight(x: number, z: number) {
 export function altitude(x: number, z: number) {
   const d = region && Math.abs(x) < 21600 && Math.abs(z) < 21600 && !region.nearTide(x, z)
     ? Infinity : bank(x, z)
-  if (region && d > 8) {
-    const edge = 22000 - Math.max(Math.abs(x), Math.abs(z))
-    if (edge > 0) {
-      // Preserve the exact grading of the apron, runways and final approaches.
-      // The lattice already contains those earthworks at 20 m spacing.
-      let weight = smooth(8, 40, d) * smooth(0, 400, edge)
-      for (const s of strips) {
-        if (Math.abs(x - s.x) > 1400 || Math.abs(z - s.z) > 1550) continue
-        const dx = x - s.x, dz = z - s.z
-        const across = Math.abs(dx * s.cos + dz * s.sin)
-        const end = Math.abs(dz * s.cos - dx * s.sin) - s.length / 2
-        weight *= smooth(0, 120, Math.max(across - 92, end - 780))
-      }
-      const h = elevation(region, x, z)
-      const detail = (noise(x / 13, z / 13) - 0.5) * (0.08 + 1.6 * smooth(80, 800, h))
-      const y = Math.max(0.05, h + (inland(x, z) ? 0 : detail))
-      if (weight === 1) return y
-      return blend(graded(x, z, d === Infinity ? bank(x, z) : d), y, weight)
+  const edge = worldBounds.maxX - Math.max(Math.abs(x), Math.abs(z))
+  if (edge < 0) return exterior(x, z, d, -edge)
+  if (region && d > 8 && edge > 0) {
+    // Preserve the exact grading of the apron, runways and final approaches.
+    // The lattice already contains those earthworks at 20 m spacing.
+    let weight = smooth(8, 40, d) * smooth(0, 400, edge)
+    for (const s of strips) {
+      if (Math.abs(x - s.x) > 1400 || Math.abs(z - s.z) > 1550) continue
+      const dx = x - s.x, dz = z - s.z
+      const across = Math.abs(dx * s.cos + dz * s.sin)
+      const end = Math.abs(dz * s.cos - dx * s.sin) - s.length / 2
+      weight *= smooth(0, 120, Math.max(across - 92, end - 780))
     }
+    const h = elevation(region, x, z)
+    const detail = (noise(x / 13, z / 13) - 0.5) * (0.08 + 1.6 * smooth(80, 800, h))
+    const y = Math.max(0.05, h + (inland(x, z) ? 0 : detail))
+    if (weight === 1) return y
+    return blend(graded(x, z, d === Infinity ? bank(x, z) : d), y, weight)
   }
   return graded(x, z, d)
 }

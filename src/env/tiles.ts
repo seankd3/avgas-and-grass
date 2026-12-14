@@ -5,10 +5,11 @@ import { rootSize as root } from './alpine/horizon'
 import { transition, transitionWeight } from './alpine/morph'
 import { connectCrests } from './alpine/crest'
 import { treeline } from './treeline'
-import { patch, row } from './patch'
+import { row } from './patch'
+import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
 import type { FinishedTile, Packed } from './tiles.worker'
-export { patch } from './patch'
+export { terrainPatch as patch } from './perimeter'
 
 function unpack(data: Packed) {
   const geometry = new T.BufferGeometry()
@@ -80,7 +81,7 @@ export function stream(
     scene.add(t.brush)
   }
   function build(t: Tile, result?: FinishedTile) {
-    t.mesh = new T.Mesh(result ? unpack(result.land) : patch(t.x, t.z, t.size), material)
+    t.mesh = new T.Mesh(result ? unpack(result.land) : terrainPatch(t.x, t.z, t.size), material)
     if (t.size === root) recordRoot(t.mesh.geometry)
     if (t.size <= 1024) connectCrests(t.mesh.geometry, t.size)
     t.mesh.receiveShadow = true
@@ -107,7 +108,7 @@ export function stream(
           break
         }
     }
-    if (t.size === 1024) {
+    if (t.size === 1024 && !exteriorTile(t.x, t.z, t.size)) {
       t.points = silhouettes(t.x, t.z, result?.crowns)
       if (t.points) {
         t.points.layers.enable(reflectLayer)
@@ -172,14 +173,14 @@ export function stream(
     const queue: Tile[] = []
     function visit(t: Tile) {
       const d = distance(t, p)
-      if (t.size === 128 && d < 294 && t.brush === undefined && height < 305) {
+      if (t.size === 128 && d < 294 && t.brush === undefined && height < 305 && !exteriorTile(t.x, t.z, t.size)) {
         if (!initial && performance.now() > budget) pending = true
         else attachBrush(t, groundBatch(t.x, t.z, t.size))
       }
       if (t.brush) t.brush.visible = d < 228 && height < 490
       const refine = t.headwater && d < (t.children ? 2350 : 2100)
       if (
-        t.size <= 32 ||
+        t.size <= 32 || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
         (!refine && Math.max(d, height * 0.5) > t.size * (t.children ? 1.48 : 1.28))
       ) {
         t.children?.forEach(release)
@@ -251,7 +252,7 @@ export function stream(
             jobs.set(id, child)
             requested.set(child, id)
             const { x, z, size } = child
-            const brush = size === 128 && distance(child, p) < 410 && height < 400
+            const brush = size === 128 && distance(child, p) < 410 && height < 400 && !exteriorTile(x, z, size)
             worker.postMessage({ id, x, z, size, brush })
           }
           continue

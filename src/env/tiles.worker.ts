@@ -1,7 +1,7 @@
 import type * as T from 'three'
 import { altitude, worldReady } from '../land'
 import { groundBatch } from './groundBatch'
-import { patch } from './patch'
+import { terrainPatch, exteriorTile } from './perimeter'
 import { distantRoots } from './treeline'
 import { channelGeometry } from './water/channel'
 
@@ -22,7 +22,7 @@ export type FinishedTile = { id: number; land: Packed; water?: Packed; brush?: P
 
 self.onmessage = async ({ data: { id, x, z, size, brush } }) => {
   if (worldReady) await worldReady
-  const tile = patch(x, z, size)
+  const tile = terrainPatch(x, z, size)
   const water = channelGeometry(tile, altitude)
   const transfer: Transferable[] = []
   const result: FinishedTile = {
@@ -32,7 +32,7 @@ self.onmessage = async ({ data: { id, x, z, size, brush } }) => {
     const geometry = groundBatch(x, z, size)
     result.brush = geometry ? pack(geometry, transfer) : null
   }
-  if (size === 1024) {
+  if (size === 1024 && !exteriorTile(x, z, size)) {
     result.crowns = distantRoots(x, z)
     transfer.push(result.crowns.roots.buffer, result.crowns.trees.buffer)
   }

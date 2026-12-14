@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { canvas, texture, type Finishes } from '../cockpit/materials'
+import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
 
 // One static, low-frequency reflection for the walkaround. Unlike the cabin's
@@ -52,12 +52,13 @@ function orangePeel() {
   c.putImageData(data, 0, 0)
   const t = new T.CanvasTexture(c.canvas)
   t.wrapS = t.wrapT = T.RepeatWrapping
-  return t
+  const normal = normalMapFromCanvas(c, 0.45, true)
+  return { roughness: t, normal }
 }
 
 export function exteriorFinishes(cabin: Finishes): Finishes {
   const envMap = outdoors(),
-    variation = orangePeel()
+    { roughness: variation, normal } = orangePeel()
   const painted = (fabric: boolean) => {
     const paint = cabin.yellow.clone()
     paint.color.setHex(fabric ? 0xffb51a : 0xfeb318)
@@ -69,8 +70,8 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
     paint.clearcoat = fabric ? 0.35 : 0.58
     paint.clearcoatRoughness = fabric ? 0.57 : 0.39
     paint.clearcoatRoughnessMap = variation
-    paint.bumpMap = variation
-    paint.bumpScale = 0.00023
+    paint.normalMap = normal
+    paint.normalScale = new T.Vector2(1, 1)
     return paint
   }
   return { ...cabin, linen: painted(true), yellow: painted(false) }

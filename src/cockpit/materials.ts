@@ -15,6 +15,49 @@ export function texture(c: CanvasRenderingContext2D) {
   return map
 }
 
+// Pre-bake a tangent-space normal map from a height canvas so fragments do one
+// normalMap fetch instead of bumpMap's three fetches plus screen-space derivatives.
+export function normalMapFromCanvas(
+  c: CanvasRenderingContext2D,
+  strength: number,
+  wrap = true,
+  repeat?: [number, number],
+  channel = 0,
+) {
+  const { width: w, height: h } = c.canvas
+  const src = c.getImageData(0, 0, w, h).data
+  const out = new Uint8Array(w * h * 4)
+  const sample = (x: number, y: number) => {
+    const u = wrap ? ((x % w) + w) % w : Math.max(0, Math.min(w - 1, x))
+    const v = wrap ? ((y % h) + h) % h : Math.max(0, Math.min(h - 1, y))
+    const idx = (v * w + u) * 4
+    if (channel < 0) return (src[idx] * 0.299 + src[idx + 1] * 0.587 + src[idx + 2] * 0.114) / 255
+    return src[idx + channel] / 255
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const nx = (sample(x - 1, y) - sample(x + 1, y)) * strength
+      const ny = (sample(x, y + 1) - sample(x, y - 1)) * strength
+      const inv = 1 / Math.hypot(nx, ny, 1)
+      const k = (y * w + x) * 4
+      out[k] = Math.round(127.5 + 127.5 * nx * inv)
+      out[k + 1] = Math.round(127.5 + 127.5 * ny * inv)
+      out[k + 2] = Math.round(127.5 + 127.5 * inv)
+      out[k + 3] = 255
+    }
+  }
+  const map = new T.DataTexture(out, w, h)
+  map.flipY = true
+  if (wrap) map.wrapS = map.wrapT = T.RepeatWrapping
+  if (repeat) map.repeat.set(repeat[0], repeat[1])
+  map.generateMipmaps = true
+  map.minFilter = T.LinearMipmapLinearFilter
+  map.magFilter = T.LinearFilter
+  map.anisotropy = 4
+  map.needsUpdate = true
+  return map
+}
+
 // Broad strips of sky, sunlit windows and dark upholstery in the polished hardware.
 // Three prefilters this once, without a reflection camera or a scene-wide light change.
 function cabinLight() {
@@ -54,7 +97,8 @@ function grain(weave: boolean) {
   const map = new T.CanvasTexture(c.canvas)
   map.wrapS = map.wrapT = T.RepeatWrapping
   if (weave) map.repeat.set(2, 4)
-  return map
+  const normal = normalMapFromCanvas(c, weave ? 0.5 : 0.25, true, weave ? [2, 4] : undefined)
+  return { map, normal }
 }
 
 function plexiglass(envMap: T.Texture) {
@@ -172,7 +216,8 @@ export function floorboards() {
     }
   }
   const map = texture(c)
-  return new T.MeshStandardMaterial({ map, roughness: 0.88, bumpMap: map, bumpScale: 0.0007 })
+  const normalMap = normalMapFromCanvas(c, 0.55, false, undefined, -1)
+  return new T.MeshStandardMaterial({ map, roughness: 0.88, normalMap })
 }
 
 function wornSteel(chipped = false) {
@@ -212,8 +257,8 @@ function wornSteel(chipped = false) {
 
 export function materials() {
   const envMap = cabinLight()
-  const noise = grain(false)
-  const cloth = grain(true)
+  const { map: noise, normal: noiseNormal } = grain(false)
+  const { map: cloth, normal: clothNormal } = grain(true)
   const finish = (color: number, roughness: number, metalness = 0) =>
     new T.MeshStandardMaterial({
       color,
@@ -239,24 +284,25 @@ export function materials() {
       color,
       roughness: 0.96,
       roughnessMap: noise,
-      bumpMap: noise,
-      bumpScale: 0.00018,
+      normalMap: noiseNormal,
+      normalScale: new T.Vector2(0.65, 0.65),
       envMap,
       envMapIntensity: 0.45,
     })
   const aluminum = finish(0xb6b2a8, 0.59, 0.78)
-  aluminum.bumpMap = noise
-  aluminum.bumpScale = 0.000045
+  aluminum.normalMap = noiseNormal
+  aluminum.normalScale = new T.Vector2(0.2, 0.2)
   const rubber = vinyl(0x252425)
   rubber.roughnessMap = cloth
   const yellow = paint(0xffb218)
   yellow.side = T.DoubleSide
-  yellow.bumpMap = noise
-  yellow.bumpScale = 0.00012
+  yellow.normalMap = noiseNormal
+  yellow.normalScale = new T.Vector2(0.45, 0.45)
   const linen = finish(0xffb818, 0.98)
   linen.side = T.DoubleSide
-  linen.bumpMap = linen.roughnessMap = cloth
-  linen.bumpScale = 0.00034
+  linen.roughnessMap = cloth
+  linen.normalMap = clothNormal
+  linen.normalScale = new T.Vector2(0.8, 0.8)
   const tube = paint(0xffffff)
   tube.map = wornSteel()
   // Keep the engine exhaust finish separate from the chipped cabin enamel.
@@ -267,12 +313,14 @@ export function materials() {
   const fabric = finish(0xb29972, 1)
   fabric.map = lining(false)
   fabric.envMapIntensity = 0.92
-  fabric.roughnessMap = fabric.bumpMap = cloth
-  fabric.bumpScale = 0.00025
+  fabric.roughnessMap = cloth
+  fabric.normalMap = clothNormal
+  fabric.normalScale = new T.Vector2(0.6, 0.6)
   fabric.side = T.DoubleSide
   const webbing = finish(0x514b39, 1)
-  webbing.map = webbing.bumpMap = cloth
-  webbing.bumpScale = 0.00024
+  webbing.map = cloth
+  webbing.normalMap = clothNormal
+  webbing.normalScale = new T.Vector2(0.6, 0.6)
   return {
     tube,
     frame,

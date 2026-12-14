@@ -38,10 +38,9 @@ const vertex = /* glsl */ `
 const acrylic = /* glsl */ `
   vec3 outgoingLight = diffuseColor.rgb * cabinSky * cabinBeam.z;
   #if defined(USE_SHADOWMAP) && defined(SHADOWMAP_TYPE_PCF) && NUM_DIR_LIGHT_SHADOWS > 0
-    if(cabinBeam.w > .5 && cabinBeam.x > .04){
-      vec3 start = (directionalShadowMatrix[0]*vec4(cameraPosition,1.)).xyz;
-      vec3 stepRay = (vDirectionalShadowCoord[0].xyz-start)/6.;
-      vec3 sampleAt = start + stepRay*interleavedGradientNoise(gl_FragCoord.xy);
+    if(cabinBeam.w > .5 && cabinBeam.x * directionalLights[0].color.g > .015){
+      vec3 stepRay = (vDirectionalShadowCoord[0].xyz-cabinEyeShadow)/6.;
+      vec3 sampleAt = cabinEyeShadow + stepRay*interleavedGradientNoise(gl_FragCoord.xy);
       float path = 0.;
       for(int i=0; i<6; ++i){
         path += texture(directionalShadowMap[0],sampleAt);
@@ -108,9 +107,20 @@ export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
         '#include <project_vertex>', '#include <project_vertex>\n' + vertex)
       shader.fragmentShader = common + shader.fragmentShader
       if (pane) {
+        shader.vertexShader = `
+          #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+            varying vec3 cabinEyeShadow;
+          #endif
+        ` + shader.vertexShader.replace(
+          '#include <shadowmap_vertex>',
+          `#include <shadowmap_vertex>
+          #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+            cabinEyeShadow = (directionalShadowMatrix[0]*vec4(cameraPosition,1.)).xyz;
+          #endif`,
+        )
         shader.fragmentShader = `
           #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
-            uniform mat4 directionalShadowMatrix[NUM_DIR_LIGHT_SHADOWS];
+            varying vec3 cabinEyeShadow;
           #endif
         ` + shader.fragmentShader.replace(/#include <roughnessmap_fragment>[\s\S]*?#include <opaque_fragment>/,
           acrylic + '\n#include <opaque_fragment>')

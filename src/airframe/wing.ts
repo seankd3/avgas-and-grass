@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { box, group, mesh, rod, sphere } from '../shapes'
-import { canvas, texture, type Finishes } from '../cockpit/materials'
+import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
 import { hinge, loft } from './skin'
 import type { ControlMotion } from './controls'
@@ -81,10 +81,8 @@ export function ribFinish(m: Finishes) {
   const paint = m.linen.clone()
   paint.map = texture(c)
   paint.map.wrapS = paint.map.wrapT = T.RepeatWrapping
-  paint.bumpMap = new T.CanvasTexture(relief.canvas)
-  paint.bumpMap.wrapS = paint.bumpMap.wrapT = T.RepeatWrapping
-  paint.bumpMap.anisotropy = 4
-  paint.bumpScale = 0.0011
+  paint.normalMap = normalMapFromCanvas(relief, 1.1, true)
+  paint.normalScale = new T.Vector2(1, 1)
   paint.roughness = 0.66
   return paint
 }

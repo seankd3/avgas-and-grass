@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { bake, box, group, mesh, rod } from '../shapes'
 import { tires, type Plane, type Wheels } from '../flight'
-import { canvas, texture, type Finishes } from '../cockpit/materials'
+import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
 import { compile } from '../sim/parts/compile'
 import { contactPatch } from './contact'
 import { loft } from './skin'
@@ -72,8 +72,8 @@ function casing(set: Wheels, m: Finishes) {
   material.color.setHex(0xf6f3eb)
   material.map = texture(c)
   material.map.wrapS = T.RepeatWrapping
-  material.bumpMap = material.map
-  material.bumpScale = 0.00084
+  material.normalMap = normalMapFromCanvas(c, 0.7, true, undefined, -1)
+  material.normalScale = new T.Vector2(1, 1)
   return material
 }
 

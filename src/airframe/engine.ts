@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { box, group, mesh, rod, bake } from '../shapes'
-import { canvas, texture, type Finishes } from '../cockpit/materials'
+import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
 import { loft, type Point } from './skin'
 import { propeller } from '../sim/gear'
@@ -140,8 +140,8 @@ function enamel(m: Finishes, starboard: boolean) {
   }
   const paint = m.yellow.clone()
   paint.map = texture(c)
-  paint.bumpMap = new T.CanvasTexture(height.canvas)
-  paint.bumpScale = 0.0013
+  paint.normalMap = normalMapFromCanvas(height, 1.3, false)
+  paint.normalScale = new T.Vector2(1, 1)
   paint.roughness = 0.58
   paint.metalness = 0.08
   paint.shadowSide = T.BackSide

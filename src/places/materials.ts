@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { normalMapFromCanvas } from '../cockpit/materials'
 import { enamel } from './hardware'
 import { random } from '../land'
 
@@ -270,11 +271,11 @@ export function siding() {
   const map = new T.CanvasTexture(canvas)
   map.colorSpace = T.SRGBColorSpace
   map.anisotropy = 4
+  const normalMap = normalMapFromCanvas(c, 1.8, false, undefined, -1)
   return new T.MeshStandardMaterial({
     map,
     vertexColors: true,
     roughness: 0.79,
-    bumpMap: map,
-    bumpScale: 0.018,
+    normalMap,
   })
 }

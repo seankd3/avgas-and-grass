@@ -96,3 +96,48 @@ it('tracks previous wing poses by animal across instance compaction, resetting a
   expect(geometry.attributes.priorPose.array[12]).toBe(2)
   expect(geometry.attributes.priorPhase.getX(0)).toBeCloseTo(.4)
 })
+
+// Walk a rig across flat ground the way the game does: the brain advances the stride,
+// the root moves at ground speed, and each foot in full contact must stay where it landed.
+describe.each(['moose', 'bear'] as const)('%s stance', (species) => {
+  const parts = buildParts(species)
+  it.each([0.88, 1, 1.1])('keeps planted feet still at scale %s', (scale) => {
+    const model = anatomy(species, parts)
+    const rig = model.rig()
+    const b = new Behavior(species, 0.3)
+    b.action = 'walk'
+    b.speed = 1.2
+    const feet: T.Mesh[] = []
+    rig.root.traverse((o) => {
+      if (o instanceof T.Mesh && (o.geometry === parts[4] || o.geometry === parts[7])) feet.push(o)
+    })
+    const contact = (rig.root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms
+      .feet.value as T.Vector3[]
+    const index = (paw: T.Mesh) => (paw.geometry === parts[7] ? 2 : 0) + (paw.parent!.parent!.position.x > 0 ? 1 : 0)
+    const landed = new Map<T.Mesh, T.Vector3>()
+    let worst = 0,
+      stances = 0
+    const point = new T.Vector3()
+    for (let i = 0; i < 600; i++) {
+      const dt = 1 / 60
+      b.age = 0
+      b.step(dt, Infinity, false)
+      rig.root.position.z += b.speed * dt
+      rig.pose(b, i * dt, scale, true)
+      rig.root.updateMatrixWorld()
+      if (i < 60) continue
+      for (const paw of feet) {
+        paw.getWorldPosition(point)
+        const start = landed.get(paw)
+        if (contact[index(paw)].z < 0.999) landed.delete(paw)
+        else if (!start) {
+          landed.set(paw, point.clone())
+          stances++
+        } else worst = Math.max(worst, Math.hypot(point.x - start.x, point.z - start.z))
+      }
+    }
+    expect(stances).toBeGreaterThan(8)
+    expect(worst).toBeLessThan(0.015)
+    model.dispose()
+  })
+})

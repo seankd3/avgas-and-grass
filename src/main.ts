@@ -2,6 +2,7 @@ import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
 import { temporalAA } from './render/post/surface'
 import type { PostQuality } from './render/post'
+import { createGpuTimer, createPerfTelemetry } from './render/telemetry'
 import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
 import { altitude, clamp, runway, smooth, strips, worldReady } from './land'
 import { createNavigation } from './nav'
@@ -352,26 +353,24 @@ let frozen = false
 let scale = 1,
   slow = 0,
   fast = 0
-const gl = renderer.getContext() as WebGL2RenderingContext
-const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2')
-let query: WebGLQuery | null = null,
-  gpuMs = 0
+const gpuTimer = createGpuTimer(renderer)
+const perfTelemetry = createPerfTelemetry()
+let gpuMs = 0
 function timedRender() {
-  if (!timer) return pipeline.render(camera, mode === 'flight' && cockpit)
-  if (query && gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
-    if (!gl.getParameter(timer.GPU_DISJOINT_EXT))
-      gpuMs += (gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6 - gpuMs) * 0.2
-    gl.deleteQuery(query)
-    query = null
+  const sample = gpuTimer.poll()
+  if (sample) {
+    gpuMs += (sample.totalMs - gpuMs) * 0.2
+    perfTelemetry.recordGpu(sample)
   }
-  if (query) return pipeline.render(camera, mode === 'flight' && cockpit)
-  query = gl.createQuery()
-  gl.beginQuery(timer.TIME_ELAPSED_EXT, query)
-  pipeline.render(camera, mode === 'flight' && cockpit)
-  gl.endQuery(timer.TIME_ELAPSED_EXT)
+  const active = gpuTimer.beginFrame()
+  try {
+    pipeline.render(camera, mode === 'flight' && cockpit, active ? gpuTimer.phase : undefined)
+  } finally {
+    if (active) gpuTimer.endFrame()
+  }
 }
 function adaptResolution(dt: number) {
-  if (!timer) return
+  if (!gpuTimer.supported) return
   slow = gpuMs > 13 ? slow + dt : 0
   fast = gpuMs < 9 ? fast + dt : 0
   let next = scale
@@ -1227,7 +1226,44 @@ const lastView = new T.Quaternion(),
   viewTurn = new T.Quaternion()
 let viewPrimed = false,
   snapReports = 0,
+  perfClock = 0,
+  lastPerf: Record<string, unknown> | null = null
+const bufSizeVec = new T.Vector2()
+function flushPerf(dt: number) {
+  perfClock += dt
+  if (perfClock <= 2) return
   perfClock = 0
+  const win = perfTelemetry.flush()
+  const worldTarget = pipeline.worldInfo()
+  renderer.getDrawingBufferSize(bufSizeVec)
+  const sample = {
+    at: Date.now(),
+    fps: Math.round(fps),
+    cpuMs: Math.round(cpuMs * 10) / 10,
+    gpuMs: Math.round(gpuMs * 10) / 10,
+    scale: Math.round(scale * 100) / 100,
+    renderScale: Math.round(scale * 100) / 100,
+    callbackDelayMs: Math.round(callbackDelayMs * 10) / 10,
+    mode,
+    cockpit,
+    alt: Math.round(p.agl),
+    x: Math.round(p.x),
+    z: Math.round(p.z),
+    kt: Math.round(p.speed * kt),
+    calls: renderer.info.render.calls,
+    tris: renderer.info.render.triangles,
+    worldSize: `${worldTarget.width}x${worldTarget.height}`,
+    worldSamples: worldTarget.samples,
+    bufSize: `${bufSizeVec.x}x${bufSizeVec.y}`,
+    dpr: Math.round((globalThis.devicePixelRatio || 1) * 100) / 100,
+    heapMb: Math.round(
+      ((performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0) / 1e6,
+    ),
+    ...win,
+  }
+  lastPerf = sample
+  if (live) void fetch('/__live/track/perf', { method: 'POST', body: JSON.stringify(sample) }).catch(() => {})
+}
 function watchCamera(dt: number) {
   if (!viewPrimed || dt <= 0) {
     viewPrimed = true
@@ -1240,31 +1276,6 @@ function watchCamera(dt: number) {
   const moveRate = camera.position.distanceTo(lastEye) / dt
   lastView.copy(camera.quaternion)
   lastEye.copy(camera.position)
-  // A performance sample every 2 s for the ongoing audit (.live/tracks/perf.jsonl).
-  perfClock += dt
-  if (perfClock > 2) {
-    perfClock = 0
-    const sample = {
-      at: Date.now(),
-      fps: Math.round(fps),
-      cpuMs: Math.round(cpuMs * 10) / 10,
-      gpuMs: Math.round(gpuMs * 10) / 10,
-      scale: Math.round(scale * 100) / 100,
-      renderScale: Math.round(scale * 100) / 100,
-      callbackDelayMs: Math.round(callbackDelayMs * 10) / 10,
-      mode,
-      alt: Math.round(p.agl),
-      x: Math.round(p.x),
-      z: Math.round(p.z),
-      kt: Math.round(p.speed * kt),
-      calls: renderer.info.render.calls,
-      tris: renderer.info.render.triangles,
-      heapMb: Math.round(
-        ((performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0) / 1e6,
-      ),
-    }
-    void fetch('/__live/track/perf', { method: 'POST', body: JSON.stringify(sample) }).catch(() => {})
-  }
   const stick = Math.hypot(pad.rawLookX, pad.rawLookY)
   const expected = lookRate * 1.8 * stick + 2.5 // stick plus generous airplane rotation
   // Resets and boarding teleport the view; those are not snaps.
@@ -1465,8 +1476,10 @@ function engineSound(): EngineOutput {
 }
 function frame(now: number) {
   const frameStart = performance.now()
-  callbackDelayMs += (frameStart - now - callbackDelayMs) * 0.05
-  const dt = Math.min(0.1, (now - last) / 1000)
+  const rawCallbackDelay = frameStart - now
+  callbackDelayMs += (rawCallbackDelay - callbackDelayMs) * 0.05
+  const rawRafMs = now - last
+  const dt = Math.min(0.1, rawRafMs / 1000)
   if (dt > 0) fps += (1 / dt - fps) * 0.05
   if (!document.hidden && !modal && mode !== 'home') adaptResolution(dt)
   last = now
@@ -1474,10 +1487,22 @@ function frame(now: number) {
   adjustingLever = cockpitControls.update(canInteract(), pad, dt)
   const freeze = !!modal || mode === 'home'
   if (freeze && frozen && !live?.wantsShot) {
+    perfTelemetry.recordFrame({
+      rafMs: rawRafMs,
+      callbackDelayMs: rawCallbackDelay,
+      cpuMs: performance.now() - frameStart,
+      simMs: 0,
+      worldMs: 0,
+      renderMs: 0,
+      liveMs: 0,
+      frozen: true,
+    })
+    if (!modal) flushPerf(dt)
     raf = requestAnimationFrame(frame)
     return
   }
   frozen = freeze
+  const simStart = performance.now()
   if (!modal && mode !== 'home') {
     // Sync aircraft weight & balance once per rendered frame rather than at 120 Hz.
     const load = aboard(career.payload(), [systems.read.fuelLeft, systems.read.fuelRight], onFoot.stowed())
@@ -1538,6 +1563,8 @@ function frame(now: number) {
   }
   world.weather.clock.setTime(career.time().minutes / 60)
   if (mode === 'home') footer()
+  const worldStart = performance.now()
+  const simMs = worldStart - simStart
   world.update(camera, aircraftModel.root.position)
   // The Super Cub's sound: engine, prop, wind, gear and stall warning, panned with the pilot's head.
   const heard = (p as Plane & { input?: Controls }).input
@@ -1570,9 +1597,27 @@ function frame(now: number) {
   if (!modal) wreckStep(dt)
   effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated, mode === 'walk')
   aircraftModel.illuminate(camera, world.weather, seated, systems.read.busPowered)
+  const renderStart = performance.now()
+  const worldMs = renderStart - worldStart
   timedRender()
+  const liveStart = performance.now()
+  const renderMs = liveStart - renderStart
   live?.afterRender()
-  cpuMs += (performance.now() - frameStart - cpuMs) * 0.05
+  const frameEnd = performance.now()
+  const liveMs = frameEnd - liveStart
+  const rawCpuMs = frameEnd - frameStart
+  cpuMs += (rawCpuMs - cpuMs) * 0.05
+  perfTelemetry.recordFrame({
+    rafMs: rawRafMs,
+    callbackDelayMs: rawCallbackDelay,
+    cpuMs: rawCpuMs,
+    simMs,
+    worldMs,
+    renderMs,
+    liveMs,
+    frozen: false,
+  })
+  if (!modal) flushPerf(dt)
   raf = requestAnimationFrame(frame)
 }
 // What carries across a code swap or a reload during a live session.
@@ -1647,6 +1692,7 @@ if (import.meta.env.DEV)
     launch,
     home,
     collision,
+    perf: () => lastPerf,
   }
 // ── end inspection handle ──
 if (!live || !(restore(carried.game) || fromReload())) home()
@@ -1663,7 +1709,8 @@ if (live && import.meta.hot) {
     cancelAnimationFrame(raf)
     live.radio.detach()
     pipeline.dispose()
-    if (query) gl.deleteQuery(query)
+    gpuTimer.dispose()
+    perfTelemetry.dispose()
     nav.root.removeFromParent()
     effects.dispose()
     damageSound.dispose()

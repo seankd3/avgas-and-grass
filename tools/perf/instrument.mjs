@@ -51,7 +51,9 @@ function installPerf() {
   let activeSubQuery = null
   let activePass = null
   let lastDisjoint = false
+  let rafSeq = 0
   const queryMap = new WeakMap()
+  const frameBatches = new Map()
 
   function resetFrameGl() {
     frameGl = {
@@ -218,7 +220,13 @@ function installPerf() {
 
     gl.beginQuery = function (target, query) {
       if (timerExt && target === timerExt.TIME_ELAPSED_EXT) {
-        const entry = { subs: [], recorded: false }
+        let batch = frameBatches.get(rafSeq)
+        if (!batch) {
+          batch = { id: rafSeq, expected: 0, resolved: 0, totalNs: 0, byPass: {}, disjoint: false, recorded: false }
+          frameBatches.set(rafSeq, batch)
+        }
+        batch.expected++
+        const entry = { subs: [], recorded: false, batch }
         queryMap.set(query, entry)
         activeQueryEntry = entry
         activeSubQuery = null
@@ -259,10 +267,21 @@ function installPerf() {
           totalNs += ns
           byPass[pass] = (byPass[pass] || 0) + ns / 1e6
         }
-        if (state.recording && !entry.recorded && !lastDisjoint) {
+        if (!entry.recorded) {
           entry.recorded = true
-          state.totalGpuMs.push(totalNs / 1e6)
-          for (const p of passes) state.perPassGpuMs[p].push(byPass[p] || 0)
+          const b = entry.batch
+          b.resolved++
+          if (lastDisjoint) b.disjoint = true
+          b.totalNs += totalNs
+          for (const [k, v] of Object.entries(byPass)) b.byPass[k] = (b.byPass[k] || 0) + v
+          if (b.resolved >= b.expected && !b.recorded) {
+            b.recorded = true
+            frameBatches.delete(b.id)
+            if (state.recording && !b.disjoint) {
+              state.totalGpuMs.push(b.totalNs / 1e6)
+              for (const p of passes) state.perPassGpuMs[p].push(b.byPass[p] || 0)
+            }
+          }
         }
         return totalNs
       }
@@ -272,6 +291,13 @@ function installPerf() {
     gl.deleteQuery = function (query) {
       const entry = queryMap.get(query)
       if (entry) {
+        if (!entry.recorded) {
+          entry.recorded = true
+          const b = entry.batch
+          b.disjoint = true
+          b.resolved++
+          if (b.resolved >= b.expected) frameBatches.delete(b.id)
+        }
         for (let i = 0; i < entry.subs.length; i++) orig.deleteQuery(entry.subs[i].q)
         queryMap.delete(query)
       }
@@ -420,6 +446,7 @@ function installPerf() {
   let heapEvery = 0
   window.requestAnimationFrame = function (cb) {
     return origRaf(function (now) {
+      rafSeq++
       if (glCtx) resetFrameGl()
       const t0 = performance.now()
       try {

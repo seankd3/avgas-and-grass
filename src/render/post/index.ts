@@ -99,6 +99,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
     direction: T.Vector3,
     intensity: number,
     clouds?: VolumetricClouds,
+    onPass?: (name: 'postAo' | 'postBloom' | 'postFinish') => void,
   ) {
     shared.contactRange.value = Math.min(130, (visibility.get(camera) ?? Infinity) * .4)
     clipPlanes.set(camera.near, camera.far)
@@ -149,10 +150,13 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
     const prevClear = renderer.autoClear
     renderer.autoClear = false
     try {
+      onPass?.('postAo')
       pass(ao, contact)
+      onPass?.('postBloom')
       pass(bright, close)
       pass(blur, wide)
       if (history) finish.uniforms.frame.value = history.accumulate(camera, cockpit, pass)
+      onPass?.('postFinish')
       pass(finish, null)
     } finally {
       renderer.autoClear = prevClear

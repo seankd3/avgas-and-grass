@@ -162,7 +162,11 @@ export function createPipeline(
     foreground = rig
   }
 
-  function render(camera: T.PerspectiveCamera, cockpit: boolean) {
+  function render(
+    camera: T.PerspectiveCamera,
+    cockpit: boolean,
+    onPhase?: (name: 'reflection' | 'world' | 'postAo' | 'postBloom' | 'postFinish' | 'cockpit') => void,
+  ) {
     direction.subVectors(sun.position, sun.target.position).normalize()
     snapSun(sun, direction, texel)
     const { x, y, z } = aircraft.position
@@ -189,6 +193,12 @@ export function createPipeline(
     const mask = camera.layers.mask, background = scene.background
     const near = camera.near, far = camera.far
     const clear = renderer.autoClearColor, update = scene.matrixWorldAutoUpdate
+    const info = renderer.info
+    const prevAutoReset = info?.autoReset
+    if (info) {
+      info.autoReset = false
+      info.reset()
+    }
     if (frame) renderer.getViewport(viewport)
     try {
       if (!warmed && !cockpit && renderer.compileAsync) {
@@ -223,6 +233,7 @@ export function createPipeline(
         nearSun.shadow.autoUpdate = nearDirty
       }
       if (prepareReflection) {
+        onPhase?.('reflection')
         sun.layers.enable(reflectLayer)
         if (update) scene.updateMatrixWorld()
         camera.updateMatrixWorld()
@@ -233,6 +244,7 @@ export function createPipeline(
         const ratio = renderer.getPixelRatio()
         renderer.setViewport(0, 0, frame.image.width / ratio, frame.image.height / ratio)
       }
+      onPhase?.('world')
       if (post && clouds) {
         clouds.volumetric.renderSky(renderer, camera, post.world.width, post.world.height)
         clouds.setDeferredPrecip(true)
@@ -253,9 +265,10 @@ export function createPipeline(
         }
       }
       post?.history?.end()
-      post?.render(camera, cockpit, direction, sun.intensity, clouds?.volumetric)
+      post?.render(camera, cockpit, direction, sun.intensity, clouds?.volumetric, onPhase)
       if (post && clouds) clouds.renderDeferredPrecip(renderer, camera, post.world.depthTexture!)
       if (frame) {
+        onPhase?.('postFinish')
         renderer.copyFramebufferToTexture(frame)
         renderer.setViewport(viewport)
         output.render(renderer)
@@ -291,6 +304,7 @@ export function createPipeline(
       renderer.autoClearColor = false
       scene.background = null
       scene.matrixWorldAutoUpdate = false
+      onPhase?.('cockpit')
       renderer.render(scene, close)
       if (cockpit) {
         if (nearSun.shadow.autoUpdate) {
@@ -307,6 +321,7 @@ export function createPipeline(
       clouds?.volumetric.resetFlags()
       clouds?.setDeferredPrecip(false)
       post?.history?.end()
+      if (info && prevAutoReset !== undefined) info.autoReset = prevAutoReset
       if (post && renderer.getRenderTarget()) renderer.setRenderTarget(null)
       if (frame) renderer.setViewport(viewport)
       scene.matrixWorldAutoUpdate = update
@@ -346,5 +361,14 @@ export function createPipeline(
     output.dispose()
     post?.dispose()
   }
-  return { render, resize, setPostQuality, setViewModel, dispose }
+  function worldInfo() {
+    if (post) return { width: post.world.width, height: post.world.height, samples: post.world.samples }
+    renderer.getDrawingBufferSize?.(buffer)
+    return {
+      width: frame ? frame.image.width : buffer.x,
+      height: frame ? frame.image.height : buffer.y,
+      samples: 0,
+    }
+  }
+  return { render, resize, setPostQuality, setViewModel, worldInfo, dispose }
 }

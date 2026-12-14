@@ -5,6 +5,7 @@ import { bird, stature, type Mammal, type Species } from './behavior'
 import { batch } from './distance'
 import { cellSize, clearings, populate, type Animal, type Habitat } from './habitat'
 import { anatomy } from './rig'
+import { unpackPart, type Part } from '../render/geometry'
 
 type Options = Habitat & { sound?: { readonly context?: AudioContext; muted: boolean } }
 type Plane = { x: number; y: number; z: number; throttle: number }
@@ -21,6 +22,22 @@ export function createWildlife(scene: T.Scene, options: Options) {
   const plots = new Map<number, Animal[]>()
   const models = new Map<Mammal, Model>(),
     rigs = new Map<Mammal, Rig[]>()
+  // Prefetch before a mammal reaches its close LOD. Keep drawing the
+  // silhouette if the worker is busy or a teleport skips the lead-in.
+  const requested = new Set<Mammal>()
+  let worker: Worker | undefined
+  function prepare(species: Mammal) {
+    if (typeof Worker === 'undefined' || requested.has(species)) return
+    requested.add(species)
+    if (!worker) {
+      worker = new Worker(new URL('./coat.worker.ts', import.meta.url), { type: 'module' })
+      worker.onmessage = ({ data }: MessageEvent<{ species: Mammal; parts: Part[] }>) => {
+        models.set(data.species, anatomy(data.species, data.parts.map(unpackPart)))
+        rigs.set(data.species, [])
+      }
+    }
+    worker.postMessage(species)
+  }
   const batches = new Map<Species, ReturnType<typeof batch>>()
   const clear = clearings(options.obstacles),
     height = options.surface ?? options.altitude
@@ -116,11 +133,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
   function show(a: Animal, close: boolean) {
     const { brain: b, p, scale, yaw } = a,
       s = b.species
-    if (close && s !== 'eagle' && s !== 'raven') {
-      if (!models.has(s)) {
-        models.set(s, anatomy(s))
-        rigs.set(s, [])
-      }
+    if (close && s !== 'eagle' && s !== 'raven' && models.has(s)) {
       const pool = rigs.get(s)!
       let rig = pool.find((r) => !r.root.visible)
       if (!rig) {
@@ -172,12 +185,15 @@ export function createWildlife(scene: T.Scene, options: Options) {
     for (const animals of plots.values())
       for (const a of animals) {
         const d2 = a.p.distanceToSquared(player)
+        const species = a.brain.species
+        if (d2 < 180 ** 2 && species !== 'eagle' && species !== 'raven') prepare(species)
         a.elapsed += dt
-        if (dt && (d2 < 85 ** 2 || a.elapsed > 0.105 + a.brain.nerve * 0.11)) {
+        const visible = d2 <= 610 ** 2 && frustum.intersectsSphere(bounds.set(a.p, 3.4))
+        if (dt && (visible || d2 < 85 ** 2 || a.elapsed > 0.105 + a.brain.nerve * 0.11)) {
           animate(a, a.elapsed, player, onFoot, noiseRange)
           a.elapsed = 0
         }
-        if (d2 > 610 ** 2 || !frustum.intersectsSphere(bounds.set(a.p, 3.4))) continue
+        if (!visible) continue
         if (d2 < (a.brain.species === 'bear' ? 40 : 26) ** 2 && !a.flight) close.push(a)
         else show(a, false)
       }
@@ -255,6 +271,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
       return threat
     },
     dispose() {
+      worker?.terminate()
       root.removeFromParent()
       voices.stop()
       for (const model of models.values()) model.dispose()

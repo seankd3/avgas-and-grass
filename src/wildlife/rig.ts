@@ -130,7 +130,7 @@ function hoof(front: boolean, sheep: boolean) {
 }
 
 // Geometry is shared among animals. Only the joints have per-animal state.
-export function anatomy(s: Mammal) {
+export function buildParts(s: Mammal) {
   const bear = s === 'bear'
   const body = bear ? grizzly() : ungulate(s)
   const limbs = [false, true].map((front) => {
@@ -140,6 +140,13 @@ export function anatomy(s: Mammal) {
   const trunk = body.trunk.geometry(),
     head = body.head.geometry()
   const jaw = 'jaw' in body && body.jaw instanceof Coat ? body.jaw.geometry() : undefined
+  return [trunk, head, ...limbs.flat(), ...(jaw ? [jaw] : [])]
+}
+
+export function anatomy(s: Mammal, parts = buildParts(s)) {
+  const bear = s === 'bear'
+  const [trunk, head, rearUpper, rearLower, frontUpper, frontLower, jaw] = parts
+  const limbs = [[rearUpper, rearLower], [frontUpper, frontLower]]
   const material = underfur()
   const hip = bear ? 0.855 : 1.49,
     reach = bear ? 0.53 : 0.737

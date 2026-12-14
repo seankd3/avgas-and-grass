@@ -63,19 +63,8 @@ export function weather(scene: T.Scene, field: T.Texture) {
   const sun = new T.DirectionalLight(0xffdcaa, 4.1)
   const hemi = new T.HemisphereLight(0xc3deff, 0xc0a591, 1.45)
   scene.add(sun, sun.target, hemi)
-  sun.castShadow = true
-  sun.shadow.mapSize.set(1536, 1536)
-  Object.assign(sun.shadow.camera, {
-    left: -43,
-    right: 43,
-    top: 43,
-    bottom: -43,
-    near: 1,
-    far: 230,
-  })
-  sun.shadow.bias = -0.00013
-  sun.shadow.normalBias = 0.024
   const system = Object.assign(new Atmosphere(), {
+    sun,
     visibility: presets.clear.range,
     update(camera: T.Camera, cockpit?: T.Object3D, audio?: AudioContext) {
       system.visibility = dome.update(camera)

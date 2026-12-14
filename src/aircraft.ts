@@ -26,7 +26,8 @@ export function aircraft(scene: T.Scene) {
   bake(body, true)
   root.traverse((o) => {
     if (!(o instanceof T.Mesh)) return
-    // The 56 mm shadow texels cannot resolve needles and cockpit hardware.
+    // Keep tiny hardware out of the shadow pass. Glass has a baked environment reflection.
+    if (o.material.transparent) o.receiveShadow = false
     if (o.material.transparent || o.geometry.attributes.position.count < 750) o.castShadow = false
   })
   function pose(p: Plane, dt: number, flying: boolean, cockpit: boolean) {

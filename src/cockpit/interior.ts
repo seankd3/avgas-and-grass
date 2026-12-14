@@ -79,7 +79,7 @@ function footwell(root: T.Group, fixed: T.Group, m: Finishes) {
   sphere(grip, m.metal, 0, 0.291, -0.327, 0.026, 0.022, 0.026)
   rod(grip, m.red, [0, 0.3, -0.329], [0, 0.317, -0.329], 0.01)
   const pitchStick = hinge(stick, 'Stick', [0, -0.315, -0.335], new T.Vector3(1, 0, 0))
-  for (const z of [0.09, 0.692]) {
+  for (const z of [0.09, 0.556]) {
     box(fixed, m.seat, 0, -0.006, z, 0.43, 0.096, 0.43)
     for (const s of [-1, 1]) {
       sphere(fixed, m.seat, s * 0.207, 0.018, z, 0.052, 0.068, 0.215)
@@ -335,8 +335,8 @@ function glazing(fixed: T.Group, m: Finishes) {
       rod(fixed, m.metal, end.toArray(), [x - s * 0.021, end.y, end.z + 0.012], 0.005, 0.005, 6)
     }
     // Welded V brace ends at the firewall behind the coaming.
-    const top: Point = [s * 0.366, 1.012, -0.558],
-      foot: Point = [s * 0.024, 0.43, -0.843]
+    const top: Point = [s * 0.366, 1.012, -0.545],
+      foot: Point = [s * 0.024, 0.43, -0.841]
     rod(fixed, m.tube, foot, top, 0.0105, 0.0105, 14)
     for (const t of [0.05, 0.935]) {
       const start = new T.Vector3(...foot).lerp(new T.Vector3(...top), t)

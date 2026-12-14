@@ -12,12 +12,12 @@ export type Obstacle = { x: number; z: number; y: number; w: number; d: number; 
 export type Obstacles = Obstacle[] & {
   nearby?: (pos: T.Vector3, test: (tree: Obstacle) => boolean) => boolean
 }
-export function landscape(scene: T.Scene) {
+export function landscape(scene: T.Scene, reflectionWidth?: number) {
   const obstacles: Obstacles = []
   const detail = surfaceNoise()
   const light = weather(scene, detail)
   const trees = forest(scene, obstacles, altitude)
-  const river = glacialRiver(scene, detail, altitude, false)
+  const river = glacialRiver(scene, detail, altitude, false, reflectionWidth)
   const ground = terrain(scene, detail, trees.shadows, trees.crowns, river.attach)
   const places = destinations(scene, obstacles)
   const field = group(scene)

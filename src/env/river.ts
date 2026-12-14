@@ -1,3 +1,4 @@
+import { reflection } from '../render/reflection'
 import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { channelGeometry } from './water/channel'
@@ -10,10 +11,11 @@ export function glacialRiver(
   field: T.Texture,
   surface: (x: number, z: number) => number,
   observeTiles = true,
+  reflectionWidth = 768,
 ) {
   const water = new Reflector(new T.BufferGeometry(), {
-    textureWidth: 768,
-    textureHeight: 432,
+    textureWidth: reflectionWidth,
+    textureHeight: Math.round(reflectionWidth * 9 / 16),
     multisample: 0,
     shader: {
       name: 'Glacial river',
@@ -55,34 +57,7 @@ export function glacialRiver(
     target.dispose()
   }
   material.addEventListener('dispose', dispose)
-  // The projected texture is locked to the world. Reuse it between updates
-  // while the view is steady. Ripples and Fresnel still animate every frame.
-  const last = new T.Vector3()
-  const rotation = new T.Quaternion()
-  let renderedAt = -Infinity
-  let projectionScale = 0
-  const reflect: T.Mesh['onBeforeRender'] = function (renderer, scene, camera, geometry, _, group) {
-    const now = performance.now()
-    if (
-      now - renderedAt < 85 &&
-      Math.abs(camera.projectionMatrix.elements[5] - projectionScale) < 0.035 &&
-      last.distanceToSquared(camera.position) < 12 &&
-      Math.abs(rotation.dot(camera.quaternion)) > 0.9995
-    )
-      return
-    // All patches share this single sea-level mirror. Exclude the entire
-    // material from its pass, including tiles outside the pilot's frustum.
-    material.visible = false
-    try {
-      water.onBeforeRender(renderer, scene, camera, geometry, material, group)
-    } finally {
-      material.visible = true
-    }
-    last.copy(camera.position)
-    rotation.copy(camera.quaternion)
-    projectionScale = camera.projectionMatrix.elements[5]
-    renderedAt = performance.now()
-  }
+  const { reflect, advance } = reflection(water)
   // Terrain owns each patch's visibility and lifetime. Existing grids and
   // subsequently streamed tiles both supply indexed, world-space biome data.
   function attach(tile: T.Object3D) {
@@ -104,6 +79,7 @@ export function glacialRiver(
   scene.children.forEach(attach)
   if (observeTiles) scene.addEventListener('childadded', added)
   function update(time: number) {
+    advance()
     material.uniforms.time.value = time
     if (sun) material.uniforms.direct.value = sun.intensity / clear
   }

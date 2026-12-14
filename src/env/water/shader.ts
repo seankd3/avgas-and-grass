@@ -1,3 +1,5 @@
+import { reflectionUV } from '../../render/reflection'
+
 export const vertexShader = /* glsl */ `
   uniform mat4 textureMatrix;
   attribute vec4 flow;
@@ -24,6 +26,9 @@ export const fragmentShader = /* glsl */ `
   varying vec2 across;
   varying vec4 mirror, channel;
 
+  uniform sampler2D mirrorDepth;
+  uniform vec4 inverseRow, eyeOffset;
+  ${reflectionUV}
   vec3 gravel(vec2 p){
     vec4 sand = texture2D(field,p*.36);
     vec4 stone = texture2D(stones, (p+.017*(sand.rg-.5))*.35);
@@ -101,7 +106,7 @@ export const fragmentShader = /* glsl */ `
     vec3 delta = reflected - vec3(-view.x,view.y,-view.z);
     vec4 offset = textureMatrix * vec4(delta.x,-delta.z,delta.y,0.);
     vec4 ray = mirror + offset * dist * .58;
-    vec2 uv = ray.xy / max(.001,ray.w);
+    vec2 uv = reproject(ray);
     float blur = .21 + .62*riffle + .78*smoothstep(30.,230.,dist);
     vec3 sky = textureLod(tDiffuse,clamp(uv,.001,.999),blur).rgb;
 

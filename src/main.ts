@@ -1,5 +1,7 @@
 import './style.css'
 import * as T from 'three'
+import { presentationScale } from './render/pacing'
+import { createPipeline, defaultQuality } from './render'
 import { Plane, step, kt, ft, rad, type Controls } from './flight'
 import { altitude, clamp, runway, smooth, strips } from './land'
 import { createNavigation } from './nav'
@@ -56,7 +58,7 @@ const keepWorld = !!carried.scene && carried.landscape === landscape && carried.
 if (!keepWorld && carried.scene) release(carried.scene, carried.collision)
 const scene = keepWorld ? carried.scene! : new T.Scene(),
   camera = new T.PerspectiveCamera(55, 1, 0.045, 17000)
-const world = keepWorld ? carried.world! : landscape(scene)
+const world = keepWorld ? carried.world! : landscape(scene, defaultQuality.reflection)
 const keepAircraft = keepWorld && carried.aircraft === aircraft && !!carried.aircraftModel
 if (keepWorld && !keepAircraft && carried.aircraftModel) {
   carried.aircraftModel.root.removeFromParent()
@@ -70,6 +72,7 @@ cockpitControls.navigation(nav, toggleChart)
 cockpitControls.connectTrim((change) => { p.trim = clamp(p.trim + change, -1, 1) })
 const canInteract = () => mode === 'flight' && cockpit && !modal && (!binoculars || tilt <= -0.2)
 let adjustingLever = false
+const pipeline = createPipeline(renderer, scene, aircraftModel.root, world.weather.sun, defaultQuality)
 const collision = keepWorld ? carried.collision! : await collisions(world.obstacles)
 // Weather: 'auto' lets it change on its own; a preset name (clear, overcast, drizzle, rain, snow,
 // freezingFog) holds it there. Changing this line blends to the new setting during play.
@@ -170,7 +173,8 @@ if (live)
     tip: $('tip').textContent,
     input: usingPad ? 'xbox' : 'keyboard',
     fps: Math.round(fps),
-    renderScale: Math.round(scale * 100) / 100,
+    renderScale: Math.round(scale * outputScale * 100) / 100,
+    outputScale: Math.round(outputScale * 100) / 100,
     cpuMs: Math.round(cpuMs * 10) / 10,
     gpuMs: Math.round(gpuMs * 10) / 10,
     gpu,
@@ -178,10 +182,9 @@ if (live)
 const axis = (positive: string, negative: string) =>
   Number(keys.has(positive)) - Number(keys.has(negative))
 let frozen = false
-// Render resolution scales down when the frame rate drops below 60 and back up when there is headroom.
-// Render at the display's native resolution. Scale down only when the GPU itself is the bottleneck,
-// measured with a GPU timer; on this laptop the display path, not the GPU, usually limits frame rate.
-// Each change reallocates render targets, so it steps down quickly but climbs back slowly.
+const displayScale = presentationScale()
+let outputScale = 1
+// World scale is relative to the presentation buffer.
 let scale = 1,
   slow = 0,
   fast = 0
@@ -190,38 +193,44 @@ const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2')
 let query: WebGLQuery | null = null,
   gpuMs = 0
 function timedRender() {
-  if (!timer) return renderer.render(scene, camera)
+  if (!timer) return pipeline.render(camera, mode === 'flight' && cockpit)
   if (query && gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
     if (!gl.getParameter(timer.GPU_DISJOINT_EXT))
       gpuMs += (gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6 - gpuMs) * 0.2
     gl.deleteQuery(query)
     query = null
   }
-  if (query) return renderer.render(scene, camera)
+  if (query) return pipeline.render(camera, mode === 'flight' && cockpit)
   query = gl.createQuery()
   gl.beginQuery(timer.TIME_ELAPSED_EXT, query)
-  renderer.render(scene, camera)
+  pipeline.render(camera, mode === 'flight' && cockpit)
   gl.endQuery(timer.TIME_ELAPSED_EXT)
 }
 function adaptResolution(dt: number) {
+  const output = displayScale(dt, innerWidth * innerHeight * devicePixelRatio ** 2)
+  if (output !== outputScale) {
+    scale = clamp(scale * outputScale / output, 0.5 / output, 1)
+    outputScale = output
+    slow = fast = 0
+    resize()
+    return
+  }
   if (!timer) return
-  slow = gpuMs > 15 ? slow + dt : 0
+  slow = gpuMs > 13 ? slow + dt : 0
   fast = gpuMs < 9 ? fast + dt : 0
   let next = scale
-  if (slow > 1.5) next = scale * 0.88
+  if (slow > 0.7) next = scale * 0.88
   else if (fast > 8) next = scale * 1.06
-  next = clamp(next, 0.5, 1)
+  next = clamp(next, 0.5 / outputScale, 1)
   if (Math.abs(next - scale) < 0.01) return
   slow = fast = 0
   scale = next
-  resize()
+  pipeline.resize(scale)
 }
 function resize() {
   frozen = false
-  renderer.setPixelRatio(
-    scale * devicePixelRatio,
-  )
-  renderer.setSize(innerWidth, innerHeight, false)
+  renderer.setDrawingBufferSize(innerWidth, innerHeight, devicePixelRatio * outputScale)
+  pipeline.resize(scale)
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
 }
@@ -943,7 +952,8 @@ let last = performance.now(),
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000)
   if (dt > 0) fps += (1 / dt - fps) * 0.05
-  if (!document.hidden) adaptResolution(dt)
+  if (!document.hidden && !modal && mode !== 'home') adaptResolution(dt)
+  else displayScale(0, 0)
   last = now
   pollController(dt)
   adjustingLever = cockpitControls.update(canInteract(), pad, dt)
@@ -1054,6 +1064,8 @@ if (live && import.meta.hot) {
   import.meta.hot.accept()
   hot.dispose((data: Partial<Carry>) => {
     cancelAnimationFrame(raf)
+    pipeline.dispose()
+    if (query) gl.deleteQuery(query)
     nav.root.removeFromParent()
     wildlife.dispose()
     release(nav.root)

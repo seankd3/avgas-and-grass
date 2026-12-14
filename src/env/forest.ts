@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { plotCache, treeIndex } from '../render/plots'
 import { stripDistance, apron, bank, noise, random, river, smooth, strips, waterWidth } from '../land'
 import { flyway, streamStands } from './stands'
 import type { Obstacle } from '../world'
@@ -53,11 +54,8 @@ type Tree = {
 const cellSize = 600
 const farBase = 320,
   metresPerHeight = 116
-// Refresh after moving five metres. The overlap covers that movement
-// plus the full transition to the projected canopy.
-const refresh = 5,
-  nearEnd = 47,
-  nearRadius = nearEnd + refresh + 1
+// The shader fades out before the edge of the candidate ring.
+const nearEnd = 47, nearRadius = nearEnd + 1
 type Stand = { x: number; z: number; trees: Tree[] }
 
 function protectedGround(x: number, z: number) {
@@ -171,7 +169,7 @@ function populate(
 const fade = `smoothstep(32., ${nearEnd}., distance(cameraPosition, instanceMatrix[3].xyz))`
 const dither = 'fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711056,.00583715))))'
 function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>) {
-  const mat = new T.MeshBasicMaterial({ map: crowns, alphaTest: 0.31, side: T.DoubleSide })
+  const mat = new T.MeshBasicMaterial({ map: crowns, alphaTest: 0.21, alphaToCoverage: true, side: T.DoubleSide })
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.wind = time
     shader.uniforms.sun = { value: sunlight }
@@ -213,8 +211,8 @@ function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>) {
         '#include <map_fragment>',
         `
       if(1.5*fade<=${dither}) discard;
-      vec4 sampleColor=texture2D(map,vMapUv,-.45);
-      if(blendTop>0.) sampleColor=mix(sampleColor,texture2D(map,overheadUV,-.45),blendTop);
+      vec4 sampleColor=texture2D(map,vMapUv);
+      if(blendTop>0.) sampleColor=mix(sampleColor,texture2D(map,overheadUV),blendTop);
       diffuseColor*=sampleColor;
       diffuseColor.rgb/=max(.62,sampleColor.a);
     `,
@@ -226,7 +224,8 @@ function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>) {
 function branchMaterial(map: T.Texture, time: T.IUniform<number>, ground: boolean) {
   const mat = new T.MeshStandardMaterial({
     map,
-    alphaTest: ground ? 0.235 : 0.44,
+    alphaToCoverage: true,
+    alphaTest: ground ? 0.16 : 0.32,
     roughness: 0.98,
     vertexColors: true,
     side: T.DoubleSide,
@@ -248,7 +247,7 @@ function branchMaterial(map: T.Texture, time: T.IUniform<number>, ground: boolea
     shader.fragmentShader =
       'varying float fade;\n' +
       shader.fragmentShader
-        .replace('#include <map_fragment>', 'diffuseColor*=texture2D(map,vMapUv,-1.15);')
+        .replace('#include <map_fragment>', 'diffuseColor*=texture2D(map,vMapUv,-.45);')
         .replace(
           '#include <alphatest_fragment>',
           `
@@ -325,54 +324,56 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   const dynamic = [...near, ...cover, logs]
   const last = new T.Vector3(Infinity, 0, 0)
   const obj = new T.Object3D()
-  function scatter(camera: T.Vector3) {
-    // Reseed each eight-metre plot, so the same logs and shrubs return
-    // after circling the field. Only submit plots within walking distance.
-    const a = Math.floor(camera.x / 8),
-      b = Math.floor(camera.z / 8)
-    for (let u = a - 5; u <= a + 5; u++)
-      for (let v = b - 5; v <= b + 5; v++) {
-        const rng = random(Math.imul(u, 23849) ^ Math.imul(v, 513943))
-        for (let i = 0; i < 32; i++) {
-          const x = (u + rng()) * 8,
-            z = (v + rng()) * 8
-          const h = 0.17 + rng() ** 2 * (i % 11 === 0 ? 0.85 : 0.49),
-            angle = rng() * Math.PI * 2
-          const planar = (camera.x - x) ** 2 + (camera.z - z) ** 2
-          if (planar > 38 ** 2) continue
-          const y = surface(x, z)
-          if (planar + (camera.y - y) ** 2 > 38 ** 2) continue
-          if (
-            y < 0.6 ||
-            bank(x, z) < 4 ||
-            apron(x, z) < 3 ||
-            strips.some(
-              (s) => stripDistance(s, x, z) < 5 || (s.surface === 'sand' && stripDistance(s, x, z) < 55),
-            )
-          )
-            continue
-          const log = i === 0 && canopy(x, z) > 0.43 && angle < 2.7
-          if (!log && noise(x / 5, z / 5) < 0.27) continue
-          const cushion = i % 4 === 1
-          obj.rotation.set(0, angle, 0)
-          if (log) {
-            const length = h * 5 + 2
-            const dx = Math.cos(angle) * length * 0.5,
-              dz = -Math.sin(angle) * length * 0.5
-            const left = surface(x - dx, z - dz),
-              right = surface(x + dx, z + dz)
-            obj.position.set(x, (left + right) * 0.5 + 0.015 * length, z)
-            obj.rotation.z = Math.atan2(right - left, length)
-            obj.scale.setScalar(length)
-          } else {
-            obj.position.set(x, y - (cushion ? 0.016 : 0.05), z)
-            obj.scale.set(h * 1.16, cushion ? h * 0.27 : h, h * 1.16)
-          }
-          obj.updateMatrix()
-          const mesh = log ? logs : cover[cushion ? 3 : i % 11 === 0 ? 2 : i % 5 === 0 ? 1 : 0]
-          mesh.setMatrixAt(mesh.count++, obj.matrix)
-        }
+  const nearby = treeIndex(stands)
+  const plots = plotCache(5, (u, v) => {
+    const items: { mesh: T.InstancedMesh; matrix: T.Matrix4 }[] = []
+    const rng = random(Math.imul(u, 23849) ^ Math.imul(v, 513943))
+    for (let i = 0; i < 32; i++) {
+      const x = (u + rng()) * 8,
+        z = (v + rng()) * 8
+      const h = 0.17 + rng() ** 2 * (i % 11 === 0 ? 0.85 : 0.49),
+        angle = rng() * Math.PI * 2
+      const y = surface(x, z)
+      if (
+        y < 0.6 ||
+        bank(x, z) < 4 ||
+        apron(x, z) < 3 ||
+        strips.some(
+          (s) => stripDistance(s, x, z) < 5 || (s.surface === 'sand' && stripDistance(s, x, z) < 55),
+        )
+      )
+        continue
+      const log = i === 0 && canopy(x, z) > 0.43 && angle < 2.7
+      if (!log && noise(x / 5, z / 5) < 0.27) continue
+      const cushion = i % 4 === 1
+      obj.rotation.set(0, angle, 0)
+      if (log) {
+        const length = h * 5 + 2
+        const dx = Math.cos(angle) * length * 0.5,
+          dz = -Math.sin(angle) * length * 0.5
+        const left = surface(x - dx, z - dz),
+          right = surface(x + dx, z + dz)
+        obj.position.set(x, (left + right) * 0.5 + 0.015 * length, z)
+        obj.rotation.z = Math.atan2(right - left, length)
+        obj.scale.setScalar(length)
+      } else {
+        obj.position.set(x, y - (cushion ? 0.016 : 0.05), z)
+        obj.scale.set(h * 1.16, cushion ? h * 0.27 : h, h * 1.16)
       }
+      obj.updateMatrix()
+      const mesh = log ? logs : cover[cushion ? 3 : i % 11 === 0 ? 2 : i % 5 === 0 ? 1 : 0]
+      items.push({ mesh, matrix: obj.matrix.clone() })
+    }
+    return items
+  })
+  function scatter(camera: T.Vector3) {
+    plots(Math.floor(camera.x / 8), Math.floor(camera.z / 8), (items) => {
+      for (const { mesh, matrix } of items) {
+        const m = matrix.elements
+        if ((m[12] - camera.x) ** 2 + (m[13] - camera.y) ** 2 + (m[14] - camera.z) ** 2 <= 38 ** 2)
+          mesh.setMatrixAt(mesh.count++, matrix)
+      }
+    })
   }
   return {
     shadows: shadows.texture,
@@ -380,12 +381,12 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
     update(seconds: number, camera: T.Vector3) {
       time.value = seconds
       surrounding.update(camera)
-      if (camera.distanceToSquared(last) < refresh ** 2) return
+      if (camera.equals(last)) return
       last.copy(camera)
       for (const mesh of dynamic) mesh.count = 0
       for (const { stand, mesh } of distant) {
         const distance = Math.hypot(camera.x - stand.x, camera.z - stand.z)
-        const minHeight = (distance - cellSize * Math.SQRT1_2 - refresh - farBase) / metresPerHeight
+        const minHeight = (distance - cellSize * Math.SQRT1_2 - farBase) / metresPerHeight
         let lo = 0,
           hi = stand.trees.length
         while (lo < hi) {
@@ -395,30 +396,29 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
         }
         mesh.count = lo
         mesh.visible = lo > 0
-        if (
-          Math.abs(camera.x - stand.x) > cellSize / 2 + nearRadius ||
-          Math.abs(camera.z - stand.z) > cellSize / 2 + nearRadius
-        )
-          continue
-        for (const { x, y, z, h, width, id, angle, tint } of stand.trees) {
-          if ((x - camera.x) ** 2 + (y - camera.y) ** 2 + (z - camera.z) ** 2 > nearRadius ** 2)
-            continue
-          const mesh = near[id]
-          obj.position.set(x, y, z)
-          obj.rotation.set(0, angle, 0)
-          obj.scale.set(width, h, width)
-          obj.updateMatrix()
-          mesh.setColorAt(mesh.count, tint)
-          mesh.setMatrixAt(mesh.count++, obj.matrix)
-        }
       }
+      nearby(camera.x, camera.z, nearRadius, ({ x, y, z, h, width, id, angle, tint }) => {
+        if ((x - camera.x) ** 2 + (y - camera.y) ** 2 + (z - camera.z) ** 2 > nearRadius ** 2)
+          return
+        const mesh = near[id]
+        obj.position.set(x, y, z)
+        obj.rotation.set(0, angle, 0)
+        obj.scale.set(width, h, width)
+        obj.updateMatrix()
+        mesh.setColorAt(mesh.count, tint)
+        mesh.setMatrixAt(mesh.count++, obj.matrix)
+      })
       surrounding.close(camera)
       if (camera.y < 615 && camera.y - surface(camera.x, camera.z) < 56) scatter(camera)
       for (const mesh of dynamic) {
         mesh.visible = mesh.count > 0
         if (!mesh.visible) continue
-        mesh.instanceMatrix.needsUpdate = true
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+        for (const attribute of [mesh.instanceMatrix, mesh.instanceColor]) {
+          if (!attribute) continue
+          attribute.clearUpdateRanges()
+          attribute.addUpdateRange(0, mesh.count * attribute.itemSize)
+          attribute.needsUpdate = true
+        }
         mesh.computeBoundingSphere()
       }
     },

@@ -107,14 +107,20 @@ const axis = (positive: string, negative: string) =>
   Number(keys.has(positive)) - Number(keys.has(negative))
 let frozen = false
 // Render resolution scales down when the frame rate drops below 60 and back up when there is headroom.
+// Each change reallocates render targets, so it steps down quickly but climbs back only after
+// a long stretch of headroom, instead of oscillating.
 let scale = 1,
-  scaleTimer = 0
+  slow = 0,
+  fast = 0
 function adaptResolution(dt: number) {
-  scaleTimer += dt
-  if (scaleTimer < 2) return
-  scaleTimer = 0
-  const next = clamp(fps < 56 ? scale * 0.88 : fps > 59 ? scale * 1.06 : scale, 0.5, 1)
+  slow = fps < 52 ? slow + dt : 0
+  fast = fps > 58.5 ? fast + dt : 0
+  let next = scale
+  if (slow > 1.5) next = scale * 0.88
+  else if (fast > 8) next = scale * 1.06
+  next = clamp(next, 0.6, 1)
   if (Math.abs(next - scale) < 0.01) return
+  slow = fast = 0
   scale = next
   resize()
 }

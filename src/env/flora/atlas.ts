@@ -186,19 +186,24 @@ function tuft(c: Pen, rng: Dice, sedge: boolean) {
     c.quadraticCurveTo(root, y - arc, x, y)
     c.quadraticCurveTo(root + w, y - arc, root + w, 512)
     c.fill()
-    if (i % 13 === 0) {
-      stroke(c, x, y, x + offset * 0.07, y - 31, 2, '#bc995e')
-      for (let j = 0; j < 7; j++)
-        stroke(
-          c,
-          x + offset * j * 0.01,
-          y - 4 * j,
-          x + offset * j * 0.01 + (j % 2 ? 4 : -4),
-          y - 4 * j - 8,
-          2.5,
-          '#dbbd7d',
-        )
-    }
+  }
+  if (!sedge) return
+
+  // Two nodding cotton heads per spray. Keep the fibres together as a
+  // soft silhouette so their coverage survives downsampling as one shape.
+  for (const [x, y, r] of [[185, 53, 9], [317, 99, 7]]) {
+    stroke(c, 256 + (x - 256) * 0.45, 512, x, y, 3.5, '#837541')
+    c.save()
+    c.translate(x, y)
+    c.rotate((x - 256) * 0.003)
+    c.scale(r, r * 2)
+    const silk = c.createRadialGradient(-0.19, -0.3, 0, 0, 0, 1)
+    silk.addColorStop(0, '#dfd6ba')
+    silk.addColorStop(0.58, '#c2b596')
+    silk.addColorStop(1, 'rgba(164,146,110,0)')
+    c.fillStyle = silk
+    c.fillRect(-1, -1, 2, 2)
+    c.restore()
   }
 }
 

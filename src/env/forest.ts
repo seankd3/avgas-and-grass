@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { crownSampling } from './crowns'
 import { scatter } from './scatter'
-import { capacity, groundPlots } from './flora/cover'
+import { capacity, coverReach, groundPlots } from './flora/cover'
 import { treeIndex } from '../render/plots'
 import { reflectLayer } from '../render/reflection'
 import { apron, bank, noise, random, smooth, strips } from '../land'
@@ -183,10 +183,13 @@ function branchMaterial(
 ) {
   const ground = !!shade
   const mat = new T.MeshLambertMaterial({
-    ...detail,
+    // Tangent frames derived after alpha discard produce bright HDR
+    // outliers on NVIDIA OpenGL. The low cards already have tuft normals.
+    map: detail.map,
+    normalMap: ground ? null : detail.normalMap,
     normalScale: new T.Vector2(0.68, 0.68),
     alphaToCoverage: true,
-    alphaTest: ground ? 0.14 : 0.21,
+    alphaTest: ground ? 0 : 0.21,
     vertexColors: true,
     side: T.DoubleSide,
   })
@@ -213,7 +216,7 @@ function branchMaterial(
       float dist = distance(cameraPosition,root);
       // Small tufts and cushions in the inner plots never exceed 37 cm.
       bool fine = instanceMatrix[1].y < .38;
-      fade = fine ? smoothstep(9.,14.,dist) : smoothstep(21.,32.,dist);
+      fade = fine ? smoothstep(9.,${coverReach.inner}.,dist) : smoothstep(21.,${coverReach.outer}.,dist);
       float shade = textureLod(treeShade,root.xz/${shadeSpan}.,0.).r;
       float variation = fract(phase*81.74);
       vColor.rgb *= mix(vec3(.72,.86,.91),vec3(1.39,1.12,.83),variation)
@@ -243,7 +246,16 @@ function branchMaterial(
       shader.fragmentShader
         .replace(
           '#include <map_fragment>',
-          `
+          ground
+            ? `
+          // Let trilinear mip coverage drive MSAA. Thin details fade
+          // without a sharpening bias or amplifying low-alpha colour.
+          vec4 sprig = texture2D(map,vMapUv);
+          diffuseColor.a *= smoothstep(.06,.78,sprig.a)*(1.-fade);
+          if(diffuseColor.a < .06) discard;
+          diffuseColor.rgb *= sprig.rgb;
+        `
+            : `
           vec4 sprig = texture2D(map,vMapUv,-.38);
           diffuseColor *= sprig;
           diffuseColor.rgb /= max(.45,sprig.a);
@@ -251,14 +263,8 @@ function branchMaterial(
         )
         .replace(
           '#include <alphatest_fragment>',
-          `
-          #include <alphatest_fragment>
-          ${
-            ground
-              ? 'diffuseColor.a *= 1.-fade; if(diffuseColor.a < .06) discard;'
-              : `if(1.5*fade-.5>${dither}) discard;`
-          }
-        `,
+          ground ? '' : `#include <alphatest_fragment>
+          if(1.5*fade-.5>${dither}) discard;`,
         )
         .replace(
           '#include <normal_fragment_maps>',

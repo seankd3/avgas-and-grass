@@ -3,6 +3,9 @@ import { apron, bank, barren, noise, random, stripDistance, strips } from '../..
 import { plotCache } from '../../render/plots'
 import { canopy } from '../canopy'
 
+// The instance buffers are refreshed after one metre of camera travel.
+// Beyond that margin the vertex shader has already collapsed the plant.
+export const coverReach = { inner: 14, outer: 32 }
 const density = { outer: 43, inner: 134 }
 export const capacity = 11 * 11 * density.outer + 5 * 5 * density.inner
 type Surface = (x: number, z: number) => number
@@ -71,7 +74,9 @@ export function groundPlots(
           if (blades) mesh = singles
           else if (cushion) mesh = moist ? moss : heath > 0.49 ? reindeer : lichen
           else if (bush) mesh = flower ? fireweed : patch > 0.53 ? dwarf : berry
-          else mesh = moist ? sedge : grass
+          // Only mature tussocks set seed. The same heath field groups
+          // them into drifts, more frequent along the wet margins.
+          else mesh = !inner && heath > (moist ? 0.45 : 0.65) && roll < 0.64 ? sedge : grass
           const h = cushion
             ? 0.074 + scale * 0.14
             : flower
@@ -92,7 +97,7 @@ export function groundPlots(
       }
       return items
     })
-    const limit = inner ? 16 : 36
+    const limit = (inner ? coverReach.inner : coverReach.outer) + 1
     return (camera: T.Vector3) => {
       cache(Math.floor(camera.x / 8), Math.floor(camera.z / 8), (items) => {
         for (const { mesh, matrix } of items) {

@@ -579,14 +579,16 @@ export function groundModels() {
     const plant = new Branches()
     const mat = id >= tile.moss
     const blades = id === tile.sedge || id === tile.grass
-    const count = mat ? 5 : blades ? 4 : 3
+    const count = mat ? 5 : 3
     for (let i = 0; i < count; i++) {
-      const dx = Math.cos(i * 2.4),
-        dz = Math.sin(i * 2.4)
+      // Three crossed sprays meet at the root, then splay out above the soil.
+      const angle = i * (blades ? (2 * Math.PI) / 3 : 2.4)
+      const dx = Math.cos(angle),
+        dz = Math.sin(angle)
       const out = new V(dx, 0, dz)
       const edge = new V(-dz, 0, dx).multiplyScalar(mat ? 0.63 : blades ? 0.54 : 0.47)
-      const base = out.clone().multiplyScalar(mat ? -0.23 : blades ? 0.15 : 0.04)
-      const top = out.clone().multiplyScalar(mat ? 0.42 : blades ? 0.36 : 0.28)
+      const base = out.clone().multiplyScalar(mat ? -0.23 : blades ? 0 : 0.04)
+      const top = out.clone().multiplyScalar(mat ? 0.42 : blades ? 0.19 : 0.28)
       top.y = 1 - 0.15 * (i % 3)
       plant.quad(
         [

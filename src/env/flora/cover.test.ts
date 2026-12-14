@@ -21,6 +21,18 @@ it('restores the same rooted cover after plot eviction and keeps the strip and a
   }
   const count = visit(20, 8)
   expect(count).toBeGreaterThan(0)
+  // Seed heads belong to patches of mature tussocks, never to the
+  // short, wide infill that repeats underfoot at every step.
+  const [grass, sedge] = plants
+  expect(sedge.count).toBeGreaterThan(0)
+  expect(sedge.count).toBeLessThan(grass.count / 3)
+  const matrix = new T.Matrix4()
+  const scale = new T.Vector3()
+  for (let i = 0; i < sedge.count; i++) {
+    sedge.getMatrixAt(i, matrix)
+    scale.setFromMatrixScale(matrix)
+    expect(scale.x / scale.y).toBeCloseTo(1.7)
+  }
   const snapshot = () => meshes.map((m) => m.instanceMatrix.array.slice(0, m.count * 16))
   const original = snapshot()
   for (const transforms of original) {

@@ -243,11 +243,12 @@ export function viewModel(scene: T.Scene, m: Materials) {
       freight.add(copy)
       const [x, y, z] = half
       const set = poses.freight
-      set.hip = set.aim = pose([0, -0.2 - y, -0.3 - z], [0.1, 0, 0])
-      set.sprint = pose([0, -0.28 - y, -0.26 - z], [0.18, 0, 0])
-      const reach = Math.min(x, 0.24)
-      grips.freight.right.pos = [reach, 0, 0]
-      grips.freight.left!.pos = [-reach, 0, 0]
+      set.hip = set.aim = pose([0, -0.3 - y, -0.36 - z], [0.1, 0, 0])
+      set.sprint = pose([0, -0.36 - y, -0.32 - z], [0.18, 0, 0])
+      // Gloves on the sides, low down under the load's weight; a long load is held near its middle.
+      const reach = Math.min(x, 0.36)
+      grips.freight.right.pos = [reach, -0.5 * y, 0]
+      grips.freight.left!.pos = [-reach, -0.5 * y, 0]
       freightWidth = Math.max(0.29, reach + 0.15)
     },
     drop() {

@@ -535,8 +535,12 @@ export async function onFoot(d: Deps) {
         if (it.collected || (freight && loads.get(it.id)?.at !== 'ground')) continue
         consider({ kind: 'item', id: it.id }, it.mesh.position, Math.max(...it.spec.half) + 0.1, 2.4, 'item')
       } else if (it.place === 'cargo' && fit.open > 0.8 && (!h || I.isGun(h.kind))) {
-        const radius = freight ? Math.min(0.4, Math.max(0.28, ...it.spec.half)) : 0.28
-        consider({ kind: 'cargo', id: it.id }, it.mesh.getWorldPosition(new T.Vector3()), radius, 2.4, 'plane')
+        // A load in the cabin fills the doorway: with the dot on it, it is what A takes.
+        const on = freight && it.mesh.visible ? dotOn(it, e, dir) : null
+        if (on !== null && on < 2.6 && on / 100 - 1 < score) {
+          best = { kind: 'cargo', id: it.id }
+          score = on / 100 - 1
+        } else consider({ kind: 'cargo', id: it.id }, it.mesh.getWorldPosition(new T.Vector3()), 0.28, 2.4, 'plane')
       }
     }
     consider({ kind: 'door' }, fit.handle(), 0.16, 2.2, 'plane')
@@ -561,6 +565,19 @@ export async function onFoot(d: Deps) {
     }
     for (const w of anchors.wheels) consider({ kind: 'wheel' }, d.root.localToWorld(tmp2.set(...w)).clone(), 0.42, 2.2, 'plane')
     return best
+  }
+  // How far along the view a freight item's box is, if the dot is on it.
+  const boxRay = new T.Ray(),
+    toItem = new T.Matrix4(),
+    itemBox = new T.Box3()
+  function dotOn(it: Item, e: T.Vector3, dir: T.Vector3) {
+    toItem.copy(it.mesh.matrixWorld).invert()
+    boxRay.set(e, dir).applyMatrix4(toItem)
+    const [x, y, z] = it.spec.half
+    itemBox.min.set(-x, -y, -z)
+    itemBox.max.set(x, y, z)
+    const hit = boxRay.intersectBox(itemBox, tmp2)
+    return hit ? hit.applyMatrix4(it.mesh.matrixWorld).distanceTo(e) : null
   }
   function interact() {
     const f = focus

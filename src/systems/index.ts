@@ -107,6 +107,7 @@ export class Systems {
   fuel = fuel.fuel(startFuel)
   electrics: electrics.Electrics = { charge: electrics.BATTERY }
   pitotIce = 0
+  private reported = false
   time = 0
   private primerOut?: boolean
   private bus = electrics.dead()
@@ -252,6 +253,18 @@ export class Systems {
     const sigma = air.pressure / P0 / (air.temperature / 288.15)
     const target = r.pitotBlocked ? 0 : plane.speed * Math.sqrt(sigma)
     r.indicatedSpeed += (target - r.indicatedSpeed) * Math.min(1, dt / (r.pitotBlocked ? 5 : 0.15))
+    // One bad air sample must not jam a needle for the rest of the flight: NaN never decays.
+    if (!Number.isFinite(r.indicatedSpeed) || !Number.isFinite(r.rpm)) {
+      if (!this.reported)
+        console.error(
+          `GaugeError ias=${r.indicatedSpeed} rpm=${r.rpm} engineRpm=${this.engine.rpm} speed=${plane.speed} ` +
+            `T=${air.temperature} p=${air.pressure} ice=${this.pitotIce}`,
+        )
+      this.reported = true
+      r.indicatedSpeed = Number.isFinite(target) ? target : plane.speed
+      if (!Number.isFinite(this.engine.rpm)) this.engine.rpm = 0
+      r.rpm = this.engine.rpm
+    }
     // Cabin heat comes off the exhaust shroud, so it is warm only with the engine running warm.
     r.defrost = c.cabinHeat ? clamp((this.engine.head - 320) / 80) * (r.running ? 1 : 0.3) : 0
     // Lamps glow with the share of their watts they get; the strobes double-flash each 1.2 s.

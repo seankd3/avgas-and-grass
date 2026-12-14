@@ -690,11 +690,18 @@ function binocularStep(dt: number) {
 }
 // With the binoculars up in the cockpit, letting go of the stick locks the view onto the ground point
 // you were looking at and keeps tracking it as the plane moves. Moving the stick or lowering them frees it.
-let lock: T.Vector3 | undefined
+let lock: T.Vector3 | undefined,
+  lockTried = false
 const ray = new T.Vector3(),
   turn = new T.Quaternion()
+// Raising the binoculars locks onto what's under the dot: something inside the airplane (the
+// kneeboard, the panel) keeps the view with the airplane; distant ground locks to the terrain.
+const picker = new T.Raycaster()
 function groundHit() {
   camera.getWorldDirection(ray)
+  picker.set(camera.position, ray)
+  picker.far = 3
+  if (picker.intersectObjects([aircraftModel.root, nav.root], true).length) return undefined
   const at = camera.position.clone()
   // Only distant ground locks; close by, the view stays free.
   for (let d = 0; d < 6000; d += 4) {
@@ -739,14 +746,18 @@ function lookAround(dt: number) {
   }
   // Binoculars up and looking out: lock onto the ground and steer the spot relative to the terrain.
   // Looking at the panel (no lock), the view stays with the airplane instead.
-  if (mode === 'flight' && cockpit && binoculars && (lock || tilt > -0.2)) {
-    lock ??= groundHit()
+  if (mode === 'flight' && cockpit && binoculars) {
+    if (!lockTried) lock = groundHit()
+    lockTried = true
     if (lock) {
       steerLock(dx, dy)
       trackLock(dt)
       return
     }
-  } else if (!binoculars || !cockpit || mode !== 'flight') lock = undefined
+  } else {
+    lock = undefined
+    lockTried = false
+  }
   if (mode === 'walk') {
     yaw += dx
     tilt = clamp(tilt - dy, -1.35, 1.25)
@@ -841,7 +852,7 @@ function updateCamera() {
     // when looking through the binoculars.
     // Looking out, the binocular view steadies toward the horizon; looking at the panel it stays
     // with the airplane, since a half-leveled panel is disorienting.
-    levelHead(binoculars && tilt > -0.2 ? 0.4 : binoculars ? 0 : 0.2)
+    levelHead(lock ? 0.4 : binoculars ? 0 : 0.2)
   } else {
     camera.fov = 56
     const a = p.heading + look,

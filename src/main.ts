@@ -689,7 +689,8 @@ function trackLock(dt: number) {
 }
 function lookAround(dt: number) {
   const [dx, dy] = lookDelta(dt)
-  if (mode === 'flight' && cockpit && binoculars) {
+  // Looking at the panel, the view stays put on it instead of hunting for ground beyond.
+  if (mode === 'flight' && cockpit && binoculars && tilt > -0.2) {
     if (dx || dy) lock = undefined
     else {
       lock ??= groundHit()

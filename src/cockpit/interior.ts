@@ -6,7 +6,7 @@ import type { ControlMotion } from '../airframe/controls'
 import { bake, box, group, mesh, rod, sphere } from '../shapes'
 import { canvas, floorboards, texture, type Finishes } from './materials'
 import type { CockpitControls } from './interaction'
-import { magnetoAngles, placards, selectorAngles, type Placard } from './placards'
+import { placards, selectorAngles, type Placard } from './placards'
 import { outfit } from './outfit'
 import { instrumentPanel } from './panel'
 import { hinge, sheet, type Point } from '../airframe/skin'
@@ -105,8 +105,12 @@ function controls(
   const side = Math.PI / 2
   label(fixed, 'throttle', 0.316, 0.044, -0.343, 0.22, -0.249).rotation.y = side
   box(fixed, m.rim, -0.352, 0.22, -0.249, 0.016, 0.051, 0.326)
-  label(fixed, 'ignition', 0.155, 0.155, -0.344, 0.044, -0.379).rotation.y = side
+  // The ignition key lives on the panel (panel.ts), where the resting glove
+  // and the knee cannot hide it. The data plate takes its old sidewall spot.
   box(fixed, m.rim, -0.358, 0.044, -0.379, 0.026, 0.164, 0.163)
+  label(fixed, 'identity', 0.13, 0.053, -0.344, 0.05, -0.379).rotation.y = side
+  for (const y of [0.028, 0.072])
+    for (const z of [-0.437, -0.321]) rod(fixed, m.metal, [-0.345, y, z], [-0.342, y, z], 0.0022, 0.0016, 7)
   box(fixed, m.rim, -0.359, 0.164, -0.25, 0.032, 0.065, 0.332)
   box(fixed, m.seal, -0.341, 0.17, -0.25, 0.005, 0.018, 0.273)
   for (const z of [-0.401, -0.098])
@@ -117,17 +121,6 @@ function controls(
   rod(throttle, m.metal, [0.103, 0.146, 0], [0.107, 0.146, 0], 0.012)
   throttle.name = 'Throttle'
   bake(throttle, true)
-  rod(fixed, m.rim, [-0.354, 0.044, -0.379], [-0.334, 0.044, -0.379], 0.039, 0.036, 24)
-  rod(fixed, m.metal, [-0.335, 0.044, -0.379], [-0.314, 0.044, -0.379], 0.022, 0.022, 6)
-  const mags = group(parent, -0.305, 0.044, -0.379)
-  box(mags, m.red, 0, 0.018, 0, 0.022, 0.076, 0.02)
-  box(mags, m.stitch, 0.012, 0.047, 0, 0.003, 0.011, 0.005)
-  rod(mags, m.metal, [-0.019, 0, 0], [0.014, 0, 0], 0.009)
-  mesh(mags, new T.TorusGeometry(0.016, 0.0017, 5, 18), m.metal, 0.021, -0.012, 0).rotation.y = 0.5
-  // The key turns clockwise OFF, R, L, BOTH and springs back from START.
-  interaction.bind('mags', mags, [0, 0, 0], 0.04, (s) => {
-    mags.rotation.x = magnetoAngles[s.mags]
-  })
 
   // Pitch the fuel selector face toward the pilot, clear of the panel lip.
   const housing = group(fixed, -0.333, 0.048, -0.543)

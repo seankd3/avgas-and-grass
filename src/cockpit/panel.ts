@@ -4,13 +4,15 @@ import { centers, gauges } from '../gauges'
 import { random } from '../land'
 import type { Plane } from '../flight'
 import type { Readout } from '../systems'
-import type { Placard } from './placards'
+import { magnetoAngles, type Placard } from './placards'
 import type { CockpitControls } from './interaction'
 import { canvas, texture, type Finishes } from './materials'
 
 const width = 0.78
 const top = 0.066
 const height = 0.28
+// The key switch, low and left of centre, in plain view past both gloves and the GPS.
+const ignition = [-0.093, -0.097] as const
 const edge = [
   [-0.39, -0.058],
   [-0.367, -0.005],
@@ -24,6 +26,10 @@ const edge = [
   [0.39, -0.058],
 ]
 
+// Ivory screen print and dull black crinkle paint. Only the needles, the gloves
+// and the operating hardware stand out against it.
+const ivory = '#e4d9bd'
+
 function fascia() {
   const c = canvas(2048, 736)
   c.scale(2, 2)
@@ -31,51 +37,65 @@ function fascia() {
   const scale = 1024 / width
   c.translate(512, top * scale)
   const shade = c.createLinearGradient(0, -70, 0, 270)
-  shade.addColorStop(0, '#262827')
-  shade.addColorStop(0.12, '#747570')
-  shade.addColorStop(0.57, '#585955')
-  shade.addColorStop(1, '#353631')
+  shade.addColorStop(0, '#171817')
+  shade.addColorStop(0.12, '#272927')
+  shade.addColorStop(0.57, '#232523')
+  shade.addColorStop(1, '#1a1b1a')
   c.fillStyle = shade
   c.fillRect(-512, -88, 1024, 368)
-  for (let i = 0; i < 47000; i++) {
-    c.fillStyle = i % 2 ? '#ffffff19' : '#19100a39'
+  for (let i = 0; i < 9000; i++) {
+    c.fillStyle = i % 2 ? '#ffffff0c' : '#0000001c'
     c.fillRect(rng() * 1024 - 512, rng() * 368 - 72, rng() * 2, 1)
   }
-  // Rubbed-through enamel and exposed aluminium around the folded edges.
-  for (let i = 0; i < 720; i++) {
+  // Rubbed-through paint and bare aluminium only along the folded edges.
+  for (let i = 0; i < 320; i++) {
     const [x, y] = edge[Math.floor(rng() * edge.length)]
-    c.fillStyle = i % 3 ? '#29262087' : '#d6c8a796'
+    c.fillStyle = i % 3 ? '#15141287' : '#8d8572a0'
     c.fillRect(x * scale + rng() * 78 - 39, -y * scale + rng() ** 2 * 23, rng() * 9, rng() * 2)
   }
-  for (let i = 0; i < 400; i++) {
+  for (let i = 0; i < 160; i++) {
     c.save()
     c.translate(rng() * 1024 - 512, rng() * 270 - 71)
     c.rotate(rng() * Math.PI)
-    c.fillStyle = i % 3 ? '#e1d9c451' : '#221c1969'
+    c.fillStyle = i % 3 ? '#a59e8c2e' : '#0c0b0a55'
     c.fillRect(0, 0, rng() ** 4 * 33, 0.8)
     c.restore()
   }
   c.textAlign = 'center'
   c.textBaseline = 'middle'
-  function plate(x: number, y: number, w: number, label: string, color = '#f3edda') {
-    c.fillStyle = '#19191995'
-    c.fillRect(x - w / 2, y - 8, w + 1, 21)
-    c.fillStyle = '#171918'
-    c.fillRect(x - w / 2, y - 10, w, 20)
-    c.lineWidth = 0.65
-    c.strokeStyle = '#a99974'
-    c.strokeRect(x - w / 2 + 1, y - 9, w - 2, 18)
+  // Legends are screened straight onto the paint. Only the few regulatory
+  // notices sit on small engraved plates.
+  function legend(x: number, y: number, label: string, size = 12, color = ivory) {
     c.fillStyle = color
-    c.font = 'bold 13px sans-serif'
-    c.fillText(label, x, y, w - 6)
+    c.font = 'bold ' + size + 'px sans-serif'
+    c.fillText(label, x, y)
+  }
+  function plate(x: number, y: number, w: number, label: string) {
+    c.fillStyle = '#121312'
+    c.fillRect(x - w / 2, y - 8, w, 16)
+    c.lineWidth = 0.6
+    c.strokeStyle = '#4b4840'
+    c.strokeRect(x - w / 2 + 1, y - 7, w - 2, 14)
+    legend(x, y + 0.5, label, 10)
   }
   for (const center of centers) {
     const x = center * scale
     const ao = c.createRadialGradient(x, 4, 58, x, 4, 86)
-    ao.addColorStop(0, '#040606ef')
-    ao.addColorStop(1, '#08070800')
+    ao.addColorStop(0, '#020303f2')
+    ao.addColorStop(1, '#03030300')
     c.fillStyle = ao
     c.fillRect(x - 86, -82, 172, 172)
+    // The chamfered lip of each dial well catches the sky on its upper edge.
+    const r = 0.0565 * scale
+    const lip = c.createLinearGradient(x, -r, x, r)
+    lip.addColorStop(0, '#8a877b66')
+    lip.addColorStop(0.45, '#3a3a3522')
+    lip.addColorStop(1, '#00000088')
+    c.strokeStyle = lip
+    c.lineWidth = 2.2
+    c.beginPath()
+    c.arc(x, 0, r, 0, 2 * Math.PI)
+    c.stroke()
   }
   // Contact under the panel hardware stays in the fascia texture, even
   // when a few millimetres round a collar fit inside a single shadow texel.
@@ -84,8 +104,8 @@ function fascia() {
       v = -y * scale,
       r = radius * scale
     const ao = c.createRadialGradient(u, v, r * 0.74, u, v, r + 9)
-    ao.addColorStop(0, '#090705bb')
-    ao.addColorStop(1, '#0c090600')
+    ao.addColorStop(0, '#050403c4')
+    ao.addColorStop(1, '#06050300')
     c.fillStyle = ao
     c.fillRect(u - r - 9, v - r - 9, 2 * r + 18, 2 * r + 18)
   }
@@ -96,36 +116,29 @@ function fascia() {
     contact(side * 0.304, -0.183, 0.016)
     for (let i = 3; i <= 5; i++) contact(side * i * 0.0495, -0.113, 0.013)
   }
-  plate(-416, 10, 74, 'N72AK')
-  plate(-429, 41, 96, 'NO SMOKING', '#ffb675')
-  plate(-429, 93, 89, 'CARB HEAT')
-  plate(-103, 184, 83, 'VFR ONLY')
-  plate(102, 184, 86, 'NO SPINS', '#ffc580')
-  plate(428, 93, 88, 'MIXTURE')
-  plate(-403, 200, 76, 'PRIMER')
-  plate(408, 200, 90, 'CABIN HEAT')
-  plate(403, -31, 50, 'TRIM')
-  c.fillStyle = '#101412'
+  contact(ignition[0], ignition[1], 0.016)
+  plate(-416, 10, 62, 'N72AK')
+  plate(-298, 186, 84, 'NO SMOKING')
+  legend(-420, 149, 'CARB HEAT')
+  plate(ignition[0] * scale, 186, 64, 'VFR ONLY')
+  plate(102, 184, 64, 'NO SPINS')
+  legend(428, 93, 'MIXTURE')
+  legend(-403, 200, 'PRIMER')
+  legend(408, 200, 'CABIN HEAT')
+  legend(403, -31, 'TRIM', 11)
+  c.fillStyle = '#0c0e0d'
   c.fillRect(405, -25, 15, 82)
   for (let j = -4; j <= 4; j++) {
-    c.fillStyle = j ? '#f4eeda' : '#83ce87'
+    c.fillStyle = j ? ivory : '#83ce87'
     c.fillRect(425, j * 10 + 10, j % 2 ? 7 : 12, 2)
   }
-  c.font = 'bold 12px sans-serif'
-  c.fillText('UP', 445, -12)
-  c.fillText('DN', 450, 46)
-  for (const [i, label] of ['BATT', 'ALT', 'NAV', 'LAND', 'STROBE', 'PITOT'].entries())
-    plate((i < 3 ? i - 5 : i) * 65, 103, 61, label)
-  // The pilot can pick out the split master and the lighting group by
-  // touch. Their colour stripes follow the two rows of switch legends.
-  for (let i = -5; i <= 5; i++) {
-    if (Math.abs(i) < 3) continue
-    c.fillStyle = i < -3 ? '#bd4c34' : '#d1b583'
-    c.fillRect(i * 65 - 30, 114, 60, 3)
-    c.fillStyle = '#e6d3ac'
-    c.font = 'bold 10px sans-serif'
-    c.fillText('ON', i * 65 - 23, 129)
-    c.fillText('OFF', i * 65 - 23, 168)
+  legend(445, -12, 'UP', 11)
+  legend(450, 46, 'DN', 11)
+  for (const [i, label] of ['BATT', 'ALT', 'NAV', 'LAND', 'STROBE', 'PITOT'].entries()) {
+    const x = (i < 3 ? i - 5 : i) * 65
+    legend(x, 104, label)
+    legend(x - 28, 128, 'ON', 9)
+    legend(x - 28, 176, 'OFF', 9)
   }
   const geometry = new T.ShapeGeometry(
     new T.Shape(
@@ -136,6 +149,47 @@ function fascia() {
   for (let i = 0; i < uv.count; i++)
     uv.setXY(i, uv.getX(i) / width + 0.5, 1 - ((top - uv.getY(i)) * scale) / 368)
   return { geometry, map: texture(c) }
+}
+
+// Wrinkle-finish paint: a tiling relief of small ridges, a few millimetres
+// across, that only shows where light grazes the panel.
+function crinkle() {
+  const size = 256
+  const c = canvas(size)
+  const rng = random(711)
+  c.fillStyle = '#808080'
+  c.fillRect(0, 0, size, size)
+  c.lineCap = 'round'
+  for (let i = 0; i < 1500; i++) {
+    const x = rng() * size,
+      y = rng() * size,
+      a = rng() * Math.PI,
+      l = 4 + rng() * 9,
+      bend = (rng() - 0.5) * l
+    const dx = Math.cos(a) * l,
+      dy = Math.sin(a) * l
+    // Repeat a ridge across the tile edge it crosses, so the tiling is seamless.
+    const wraps = [[0, 0]]
+    if (x < 14) wraps.push([size, 0])
+    if (x > size - 14) wraps.push([-size, 0])
+    if (y < 14) wraps.push([0, size])
+    if (y > size - 14) wraps.push([0, -size])
+    for (const [ox, oy] of wraps) {
+      for (const [shift, color] of [[1, '#5a5a5a'], [0, '#b0b0b0']] as const) {
+        c.strokeStyle = color
+        c.lineWidth = 1.3
+        c.beginPath()
+        c.moveTo(x + ox + shift, y + oy + shift)
+        c.quadraticCurveTo(x + ox + dx / 2 - dy * bend * 0.05 + shift, y + oy + dy / 2 + dx * bend * 0.05 + shift, x + ox + dx + shift, y + oy + dy + shift)
+        c.stroke()
+      }
+    }
+  }
+  const map = new T.CanvasTexture(c.canvas)
+  map.wrapS = map.wrapT = T.RepeatWrapping
+  map.repeat.set(width / 0.036, height / 0.036)
+  map.anisotropy = 4
+  return map
 }
 
 function compass(parent: T.Group, fixed: T.Group, m: Finishes, label: Placard) {
@@ -203,25 +257,41 @@ export function instrumentPanel(
     new T.MeshStandardMaterial({
       map,
       roughnessMap: m.tube.roughnessMap,
-      roughness: 0.98,
-      metalness: 0.15,
+      roughness: 1,
+      metalness: 0,
+      bumpMap: crinkle(),
+      bumpScale: 0.0005,
       envMap: m.tube.envMap,
+      envMapIntensity: 0.4,
       fog: false,
     }),
   )
   const update = gauges(panel, front, m)
   const direction = compass(parent, fixed, m, label)
+  // Black-oxide instrument screws stay quieter than the needles they hold.
   const screw = (x: number, y: number) => {
-    rod(front, m.metal, [x, y, 0], [x, y, 0.0024], 0.0046, 0.0036, 10)
+    rod(front, m.rim, [x, y, 0], [x, y, 0.0024], 0.0046, 0.0036, 10)
     box(front, m.seal, x, y, 0.0026, 0.006, 0.0013, 0.0006).rotation.z = x * 150 + y * 17
   }
   for (const x of centers)
     for (const s of [-1, 1]) for (const t of [-1, 1]) screw(x + s * 0.046, t * 0.046)
-  box(front, m.rim, -0.088, -0.098, 0.002, 0.078, 0.047, 0.004)
-  label(front, 'identity', 0.075, 0.038, -0.088, -0.098, 0.0045)
-  for (const x of [-0.123, -0.053])
-    for (const y of [-0.116, -0.08])
-      rod(front, m.metal, [x, y, 0.0045], [x, y, 0.0056], 0.002, 0.0015, 7)
+  // Key switch: the panel's one polished, thumb-worn ring around a red key.
+  // The key turns clockwise OFF, R, L, BOTH and springs back from START.
+  const [kx, ky] = ignition
+  label(front, 'ignition', 0.06, 0.06, kx, ky, 0.0012)
+  rod(front, m.rim, [kx, ky, 0], [kx, ky, 0.0055], 0.0128, 0.0122, 24)
+  mesh(front, new T.TorusGeometry(0.0127, 0.0023, 8, 32), m.metal, kx, ky, 0.0055)
+  rod(front, m.seal, [kx, ky, 0.0055], [kx, ky, 0.0068], 0.0098, 0.0098, 24)
+  const mags = group(panel, kx, ky, 0.0068)
+  rod(mags, m.metal, [0, 0, 0], [0, 0, 0.007], 0.0032, 0.0028, 8)
+  // Seen from the seat the key's depth hides its lower end, so the setting
+  // reads from the white index on the plug and the white tip of the head.
+  box(mags, m.stitch, 0, 0.0072, 0.0004, 0.0022, 0.005, 0.0008)
+  box(mags, m.red, 0, 0.0025, 0.011, 0.005, 0.017, 0.009)
+  box(mags, m.stitch, 0, 0.0105, 0.011, 0.0054, 0.0018, 0.0075)
+  controls.bind('mags', mags, [0, 0, 0.012], 0.022, (s) => {
+    mags.rotation.z = magnetoAngles[s.mags]
+  })
   // Rolled coaming and a thin stitched welt follow the curved panel edge.
   const lip = new T.CatmullRomCurve3(edge.map(([x, y]) => new T.Vector3(x, y, 0.003)))
   mesh(front, new T.TubeGeometry(lip, 70, 0.009, 10), m.pad)
@@ -251,13 +321,15 @@ export function instrumentPanel(
   // A folded lower edge, circuit breaker bank and small friction collars.
   box(front, m.rim, 0, -0.21, 0.004, 0.768, 0.012, 0.015)
   box(front, m.pad, 0, -0.177, 0.003, 0.55, 0.05, 0.006)
+  // Push-to-reset breakers: flush buttons with their amp rating screened
+  // beneath, plainly not switches.
   const fuses = canvas(1536, 144)
-  fuses.fillStyle = '#292824'
+  fuses.fillStyle = '#1e1f1d'
   fuses.fillRect(0, 0, 1536, 144)
-  fuses.strokeStyle = '#c8af80'
-  fuses.strokeRect(4, 4, 1528, 136)
-  fuses.font = 'bold 22px sans-serif'
+  fuses.fillStyle = '#4a473f'
+  fuses.fillRect(10, 140, 1516, 1)
   fuses.textAlign = 'center'
+  fuses.textBaseline = 'middle'
   const labels = [
     'FIELD',
     'MAIN',
@@ -273,13 +345,20 @@ export function instrumentPanel(
     'AUX',
     'SPARE',
   ]
+  const amps = [5, 25, 5, 5, 3, 5, 5, 5, 10, 5, 10, 5, 5]
   for (const [i, name] of labels.entries()) {
     const x = 768 + (((i - 6) * 0.041) / 0.55) * 1536
-    fuses.fillStyle = '#e8d8b4'
-    fuses.fillText(name, x, 29)
-    fuses.fillStyle = '#10100e'
+    fuses.fillStyle = ivory
+    fuses.font = 'bold 19px sans-serif'
+    fuses.fillText(name, x, 24)
+    fuses.font = 'bold 17px sans-serif'
+    fuses.fillText(String(amps[i]), x, 120)
+    const well = fuses.createRadialGradient(x, 72, 14, x, 72, 30)
+    well.addColorStop(0, '#060605')
+    well.addColorStop(1, '#06060500')
+    fuses.fillStyle = well
     fuses.beginPath()
-    fuses.arc(x, 72, 37, 0, 2 * Math.PI)
+    fuses.arc(x, 72, 30, 0, 2 * Math.PI)
     fuses.fill()
   }
   mesh(
@@ -292,9 +371,8 @@ export function instrumentPanel(
   )
   for (let i = -6; i <= 6; i++) {
     const x = i * 0.041
-    rod(front, m.metal, [x, -0.176, 0.006], [x, -0.176, 0.012], 0.011, 0.01, 6)
-    rod(front, m.rim, [x, -0.176, 0.012], [x, -0.176, 0.024], 0.007)
-    rod(front, m.stitch, [x, -0.176, 0.024], [x, -0.176, 0.025], 0.004)
+    rod(front, m.rim, [x, -0.176, 0.006], [x, -0.176, 0.0085], 0.0085, 0.0085, 6)
+    rod(front, m.pad, [x, -0.176, 0.0085], [x, -0.176, 0.0125], 0.0043, 0.0041, 12)
   }
   // The split master (red BATT and ALT), then the lights and pitot heat, as labelled.
   const switches = {
@@ -312,7 +390,7 @@ export function instrumentPanel(
     for (const sign of [-1, 1])
       rod(
         front,
-        m.metal,
+        m.rim,
         [x + sign * 0.017, -0.113, 0],
         [x + sign * 0.017, -0.113, 0.003],
         0.0025,

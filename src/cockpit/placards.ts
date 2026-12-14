@@ -12,7 +12,7 @@ export function placards() {
   c.textAlign = 'center'
   c.textBaseline = 'middle'
   const ink = '#232420',
-    cream = '#fff2d1'
+    cream = '#efe3c4'
   function text(s: string, x: number, y: number, size: number, width: number, color = cream) {
     c.fillStyle = color
     c.font = 'bold ' + size + 'px sans-serif'
@@ -32,7 +32,7 @@ export function placards() {
       const dx = -Math.sin(angle),
         dy = -Math.cos(angle)
       const color = label === 'OFF' ? '#ff8151' : cream
-      text(label, x + 200 + dx * 160, 200 + dy * 160, 29, label.length > 2 ? 84 : 42, color)
+      text(label, x + 200 + dx * 160, 200 + dy * 160, 32, label.length > 2 ? 84 : 42, color)
       c.save()
       c.translate(x + 200, 200)
       c.rotate(-angle)
@@ -101,7 +101,7 @@ export function placards() {
   const material = new T.MeshStandardMaterial({
     map,
     emissiveMap: map,
-    emissive: 0x666055,
+    emissive: 0x4d4940,
     roughness: 0.73,
     fog: false,
   })

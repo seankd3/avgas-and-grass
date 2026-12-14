@@ -1,0 +1,691 @@
+// The airplane's continuous sound, synthesized sample by sample in an AudioWorklet: engine,
+// propeller, airframe, ground and stall warning. Everything lives inside `aircraftSynth` so the
+// function's source can be loaded into the worklet as a blob (no extra build step, no network),
+// and the same code runs in Node for tests, where it simply returns the synth class.
+
+declare const registerProcessor: (name: string, processor: unknown) => void
+declare const AudioWorkletProcessor: { new (): { port: MessagePort } }
+declare const sampleRate: number
+
+export const processorName = 'gg-aircraft'
+
+/** Control inputs, one value per render block. */
+export const controls = [
+  'rpm', // crankshaft rpm
+  'combustion', // power stroke strength, 0 not firing
+  'rough', // 0 smooth, 1 misfiring and uneven
+  'starter', // starter motor engaged, 0..1
+  'cooling', // cooling ticks per second
+  'throttle', // throttle opening, 0..1
+  'airspeed', // m/s
+  'load', // prop thrust loading, 0..1
+  'asym', // prop disk asymmetry from yaw and angle of attack, 0..1
+  'door', // door or window open, 0..1
+  'wheel', // wheel speed on the ground, m/s (0 in the air)
+  'gravel', // loose gravel under the tires, 0..1
+  'bumpy', // rough, uneven ground, 0..1
+  'brake', // brake pressure, 0..1
+  'stall', // stall warning vane, 0..1
+  'reed', // 0 electric horn, 1 reed whistle
+  'impact', // a counter: each change is a touchdown
+  'impactLevel', // touchdown sink rate, m/s
+] as const
+export type Control = (typeof controls)[number]
+
+/** Output buses, each mono or stereo. */
+export const outputs = [
+  ['exhaust', 2], // left and right exhaust stacks
+  ['mechanical', 1], // valve train, induction, starter, cooling ticks
+  ['prop', 1],
+  ['air', 2], // wind, fabric, whistles, open door
+  ['ground', 1], // tires, gravel, gear rattle, brakes, touchdown
+  ['warning', 1], // stall horn
+] as const
+
+export type Synth = {
+  render(out: Float32Array[][], frames: number, values: Record<Control, number>): void
+}
+
+export function aircraftSynth(names: readonly string[]): new (rate: number, seed?: number) => Synth {
+  const TAU = Math.PI * 2
+  const clamp = (x: number, lo = 0, hi = 1) => (x < lo ? lo : x > hi ? hi : x)
+  const smoothstep = (a: number, b: number, x: number) => {
+    const t = clamp((x - a) / (b - a))
+    return t * t * (3 - 2 * t)
+  }
+
+  // xorshift32. The state lives in a typed array so the audio thread never allocates.
+  class Rng {
+    s = new Uint32Array(1)
+    constructor(seed: number) {
+      this.s[0] = seed >>> 0 || 1
+    }
+    next() {
+      let x = this.s[0]
+      x ^= x << 13
+      x ^= x >>> 17
+      x ^= x << 5
+      this.s[0] = x
+      return this.s[0] / 4294967296
+    }
+    bi() {
+      return this.next() * 2 - 1
+    }
+  }
+
+  // RBJ biquad, direct form I.
+  class Biquad {
+    b0 = 1
+    b1 = 0
+    b2 = 0
+    a1 = 0
+    a2 = 0
+    x1 = 0
+    x2 = 0
+    y1 = 0
+    y2 = 0
+    rate: number
+    constructor(rate: number, type?: string, f?: number, q?: number, gain?: number) {
+      this.rate = rate
+      if (type) this.set(type, f!, q ?? 0.707, gain ?? 0)
+    }
+    set(type: string, f: number, q: number, gain = 0) {
+      const w = (TAU * clamp(f, 5, this.rate * 0.45)) / this.rate
+      const cos = Math.cos(w),
+        alpha = Math.sin(w) / (2 * q),
+        A = Math.pow(10, gain / 40)
+      let b0 = 0,
+        b1 = 0,
+        b2 = 0,
+        a0 = 1,
+        a1 = 0,
+        a2 = 0
+      if (type === 'lowpass') {
+        b0 = b2 = (1 - cos) / 2
+        b1 = 1 - cos
+        a0 = 1 + alpha
+        a1 = -2 * cos
+        a2 = 1 - alpha
+      } else if (type === 'highpass') {
+        b0 = b2 = (1 + cos) / 2
+        b1 = -(1 + cos)
+        a0 = 1 + alpha
+        a1 = -2 * cos
+        a2 = 1 - alpha
+      } else if (type === 'bandpass') {
+        // Constant 0 dB peak gain.
+        b0 = alpha
+        b2 = -alpha
+        a0 = 1 + alpha
+        a1 = -2 * cos
+        a2 = 1 - alpha
+      } else if (type === 'peak') {
+        b0 = 1 + alpha * A
+        b1 = -2 * cos
+        b2 = 1 - alpha * A
+        a0 = 1 + alpha / A
+        a1 = -2 * cos
+        a2 = 1 - alpha / A
+      }
+      this.b0 = b0 / a0
+      this.b1 = b1 / a0
+      this.b2 = b2 / a0
+      this.a1 = a1 / a0
+      this.a2 = a2 / a0
+      return this
+    }
+    run(x: number) {
+      const y = this.b0 * x + this.b1 * this.x1 + this.b2 * this.x2 - this.a1 * this.y1 - this.a2 * this.y2
+      this.x2 = this.x1
+      this.x1 = x
+      this.y2 = this.y1
+      this.y1 = y
+      // Flush denormals so silent filters stay cheap.
+      if (y > -1e-15 && y < 1e-15) this.y1 = 0
+      return y
+    }
+  }
+
+  // A struck mode: a decaying sine you can excite with impulses (ticks, clanks, thumps).
+  class Mode {
+    re = 0
+    im = 0
+    cr = 1
+    ci = 0
+    rate: number
+    constructor(rate: number, f: number, decay: number) {
+      this.rate = rate
+      this.tune(f, decay)
+    }
+    tune(f: number, decay: number) {
+      const r = Math.exp(-1 / (decay * this.rate)),
+        w = (TAU * f) / this.rate
+      this.cr = r * Math.cos(w)
+      this.ci = r * Math.sin(w)
+    }
+    strike(a: number) {
+      this.im += a
+    }
+    run() {
+      if (this.im < 1e-7 && this.im > -1e-7 && this.re < 1e-7 && this.re > -1e-7) return (this.re = this.im = 0)
+      const re = this.re * this.cr - this.im * this.ci
+      this.im = this.re * this.ci + this.im * this.cr
+      this.re = re
+      return this.im
+    }
+  }
+
+  // Paul Kellet's economy pink noise.
+  class Pink {
+    b0 = 0
+    b1 = 0
+    b2 = 0
+    rng: Rng
+    constructor(rng: Rng) {
+      this.rng = rng
+    }
+    run() {
+      const w = this.rng.bi()
+      this.b0 = 0.99765 * this.b0 + w * 0.099046
+      this.b1 = 0.963 * this.b1 + w * 0.2965164
+      this.b2 = 0.57 * this.b2 + w * 1.0526913
+      return (this.b0 + this.b1 + this.b2 + w * 0.1848) * 0.2
+    }
+  }
+
+  // A slowly wandering value in 0..1: gusts, turbulence on the fabric, whistle lock-in.
+  // Twice low-passed white noise, normalized and squashed into range.
+  class Wander {
+    a: number
+    gain: number
+    y1 = 0
+    y2 = 0
+    rng: Rng
+    constructor(rng: Rng, hz: number, rate: number) {
+      this.rng = rng
+      this.a = Math.exp((-TAU * hz) / rate)
+      this.gain = 1.6 / Math.sqrt((1 - this.a) / (1 + this.a) / 3)
+    }
+    run() {
+      this.y1 = this.a * this.y1 + (1 - this.a) * this.rng.bi()
+      this.y2 = this.a * this.y2 + (1 - this.a) * this.y1
+      return 0.5 + 0.5 * Math.tanh(this.y2 * this.gain)
+    }
+  }
+
+  // Firing order 1-3-2-4. The odd cylinders breathe through the right stack, the even ones the
+  // left. Each cylinder has its own strength, pulse width and timing so the engine never sounds
+  // like a perfect pulse train.
+  const order = [0, 2, 1, 3]
+  const cylinderGain = [1.0, 0.91, 1.07, 0.95]
+  const cylinderWidth = [1.0, 1.12, 0.92, 1.05]
+  const cylinderStack = [1, 0, 1, 0]
+
+  class Aircraft implements Synth {
+    rate: number
+    rng: Rng
+    v: Record<string, number> = {}
+    // Engine
+    toFire = 0
+    toValve = 0.37
+    blade = 0
+    revPhase = 0
+    harmonics = new Float64Array(10)
+    cyl = 0
+    valve = 0
+    fireEnv: number[] = [0, 0] // fast and slow pulse envelopes per stack
+    pulse = [
+      [0, 0],
+      [0, 0],
+    ]
+    burst = [0, 0]
+    decayFast = [0, 0]
+    decaySlow = [0, 0]
+    stackLow: Biquad[]
+    stackRes: Biquad[][]
+    stackHigh: Biquad[]
+    body: Biquad
+    induction: Biquad
+    hiss: Biquad
+    valveModes: Mode[]
+    coolModes: Mode[]
+    clack: Mode
+    starterPhase = 0
+    gearPhase = 0
+    lastStarter = 0
+    pop = 0
+    // Prop
+    propNoise: Biquad
+    propLow: Biquad
+    wobble: Wander
+    // Air
+    pinkL: Pink
+    pinkR: Pink
+    windL: Biquad
+    windR: Biquad
+    windHp: Biquad[]
+    fabric: Biquad[]
+    gust: Wander
+    flutter: Wander
+    strut: Biquad[]
+    wire: Biquad
+    gap: Biquad
+    lockStrut: Wander
+    lockWire: Wander
+    doorRush: Biquad
+    buffetLp: Biquad
+    buffetPhase = 0
+    // Ground
+    rumble: Biquad
+    rumble2: Biquad
+    bump: Biquad
+    bumpPrev = 0
+    rattle: Mode[]
+    stones: Mode[]
+    crunch: Biquad
+    crunchLp: Biquad
+    crunchEnv = 0
+    swish: Biquad
+    squealPhase = 0
+    squealOn: Wander
+    grind: Biquad
+    thumpModes: Mode[]
+    thumpNoise = 0
+    thumpLp: Biquad
+    chirp: Biquad
+    chirpEnv = 0
+    lastImpact = 0
+    // Warning
+    hornPhase = 0
+    hornRes: Biquad
+    hornGate = 0
+    chatter: Wander
+    reedPhase = 0
+    t = 0
+
+    constructor(rate: number, seed = 7341) {
+      this.rate = rate
+      const rng = (this.rng = new Rng(seed))
+      for (const name of names) this.v[name] = 0
+      const bq = (type: string, f: number, q?: number, g?: number) => new Biquad(rate, type, f, q, g)
+      // Short stacks: a quarter-wave pipe resonance in hot gas plus its third harmonic, a little
+      // different left and right.
+      this.stackLow = [bq('lowpass', 260, 0.8), bq('lowpass', 245, 0.8)]
+      this.stackRes = [
+        [bq('bandpass', 238, 4.5), bq('bandpass', 715, 6), bq('bandpass', 1480, 5)],
+        [bq('bandpass', 257, 4.5), bq('bandpass', 772, 6), bq('bandpass', 1590, 5)],
+      ]
+      this.stackHigh = [bq('highpass', 900, 0.7), bq('highpass', 950, 0.7)]
+      for (let s = 0; s < 2; s++) {
+        this.decayFast[s] = Math.exp(-1 / (0.00018 * rate))
+        this.decaySlow[s] = Math.exp(-1 / (0.0011 * rate))
+      }
+      this.body = bq('lowpass', 140, 1.1)
+      this.induction = bq('bandpass', 320, 1.3)
+      this.hiss = bq('bandpass', 2300, 4)
+      this.valveModes = [2870, 3360, 4620, 5480].map((f) => new Mode(rate, f, 0.0035))
+      this.coolModes = [1930, 3170, 4410, 6020, 7650].map((f) => new Mode(rate, f, 0.012))
+      this.clack = new Mode(rate, 410, 0.03)
+      this.propNoise = bq('bandpass', 1400, 0.8)
+      this.propLow = bq('lowpass', 5000, 0.7)
+      this.wobble = new Wander(rng, 0.9, rate)
+      this.pinkL = new Pink(rng)
+      this.pinkR = new Pink(rng)
+      this.windL = bq('lowpass', 800, 0.6)
+      this.windR = bq('lowpass', 800, 0.6)
+      this.windHp = [bq('highpass', 45, 0.7), bq('highpass', 45, 0.7)]
+      // Fabric panels drumming between the stringers.
+      this.fabric = [bq('bandpass', 78, 7), bq('bandpass', 113, 8), bq('bandpass', 157, 7), bq('bandpass', 212, 6)]
+      this.gust = new Wander(rng, 0.35, rate)
+      this.flutter = new Wander(rng, 4, rate)
+      this.strut = [bq('bandpass', 200, 22), bq('bandpass', 230, 22)]
+      this.wire = bq('bandpass', 1500, 28)
+      this.gap = bq('bandpass', 2100, 14)
+      this.lockStrut = new Wander(rng, 0.25, rate)
+      this.lockWire = new Wander(rng, 0.4, rate)
+      this.doorRush = bq('lowpass', 1500, 0.6)
+      this.buffetLp = bq('lowpass', 110, 0.9)
+      this.rumble = bq('lowpass', 60, 0.9)
+      this.rumble2 = bq('bandpass', 32, 2)
+      this.bump = bq('lowpass', 7, 0.7)
+      // Bungee cord gear legs and brake hardware.
+      this.rattle = [430, 615, 980, 1370].map((f) => new Mode(rate, f, 0.022))
+      // Stones hitting the fabric belly and the gear legs.
+      this.stones = [260, 340, 470, 610, 2350].map((f, i) => new Mode(rate, f, i === 4 ? 0.006 : 0.016))
+      this.crunch = bq('highpass', 1700, 0.7)
+      this.crunchLp = bq('lowpass', 4500, 0.7)
+      this.swish = bq('bandpass', 3200, 0.9)
+      this.squealOn = new Wander(rng, 2.5, rate)
+      this.grind = bq('bandpass', 900, 2)
+      this.thumpModes = [new Mode(rate, 52, 0.11), new Mode(rate, 96, 0.07), new Mode(rate, 175, 0.045)]
+      this.thumpLp = bq('lowpass', 700, 0.7)
+      this.chirp = bq('bandpass', 1250, 3)
+      this.hornRes = bq('bandpass', 2750, 3)
+      this.chatter = new Wander(rng, 6, rate)
+    }
+
+    // One power stroke into its stack. Without combustion it is just the compression puff.
+    fire(c: number) {
+      const v = this.v,
+        rng = this.rng
+      const rough = v.rough
+      const s = cylinderStack[c]
+      let a = 0
+      const misfire = rough * rough * 0.32 + (v.combustion > 0 && v.combustion < 0.3 ? 0.06 * rough : 0)
+      if (v.combustion > 0 && rng.next() > misfire) {
+        const spread = 0.07 + 0.45 * rough
+        a = v.combustion * cylinderGain[c] * (1 + spread * rng.bi())
+      }
+      const puff = 0.05 * clamp(v.rpm / 400)
+      a = Math.max(a, puff)
+      this.pulse[s][0] += a
+      this.pulse[s][1] += a
+      this.burst[s] = Math.max(this.burst[s], a * (0.25 + 0.75 * v.throttle))
+      // Closed throttle at high rpm: unburnt mixture pops in the stacks now and then.
+      if (v.combustion > 0 && v.throttle < 0.08 && v.rpm > 1500 && rng.next() < 0.012) this.pop = 0.9
+      const width = cylinderWidth[c] * (1 + 0.15 * rough * rng.bi())
+      this.decaySlow[s] = Math.exp(-1 / (0.0011 * width * this.rate))
+      // Timing scatter: a degree or two smooth, much more when rough.
+      return 1 + (0.012 + 0.05 * rough) * rng.bi()
+    }
+
+    retune() {
+      const v = this.v
+      const rpm = v.rpm
+      this.induction.set('bandpass', 230 + rpm * 0.09, 1.3)
+      const mach = (Math.PI * 1.88 * (rpm / 60)) / 343
+      this.propNoise.set('bandpass', 700 + 2100 * mach, 0.8)
+      const air = v.airspeed
+      const fc = 400 + air * 90
+      this.windL.set('lowpass', fc, 0.6)
+      this.windR.set('lowpass', fc * 1.06, 0.6)
+      // Vortex shedding: frequency follows airspeed over the strut and wire diameters.
+      this.strut[0].set('bandpass', 5.6 * air + 20, 22)
+      this.strut[1].set('bandpass', 6.3 * air + 25, 22)
+      this.wire.set('bandpass', 38 * air + 100, 28)
+      this.gap.set('bandpass', 1500 + 30 * air, 14)
+      this.doorRush.set('lowpass', 900 + 45 * air, 0.6)
+      this.rumble.set('lowpass', 45 + v.wheel * 4 + v.bumpy * 30, 0.9)
+      this.crunch.set('highpass', 900 + v.wheel * 30, 0.7)
+    }
+
+    render(out: Float32Array[][], frames: number, next: Record<Control, number>) {
+      const v = this.v,
+        rng = this.rng,
+        rate = this.rate
+      // Controls hold for the block (128 samples); the AudioParams ease them between blocks.
+      for (const k in next) v[k] = next[k as Control]
+      const impact = v.impact
+      const exL = out[0][0],
+        exR = out[0][1] ?? out[0][0],
+        mech = out[1][0],
+        prop = out[2][0],
+        airL = out[3][0],
+        airR = out[3][1] ?? out[3][0],
+        ground = out[4][0],
+        warn = out[5][0]
+      if (impact !== this.lastImpact) {
+        this.lastImpact = impact
+        const level = clamp(v.impactLevel / 2.5, 0.06, 1.6)
+        for (let i = 0; i < 3; i++) this.thumpModes[i].strike(level * [1, 0.6, 0.35][i])
+        this.thumpNoise = level
+        for (const m of this.rattle) m.strike(level * 0.25 * rng.next())
+        this.chirpEnv = level * clamp(v.wheel / 20) * (1 - v.gravel * 0.6)
+        this.crunchEnv += level * v.gravel
+      }
+      this.retune()
+      const strutGate = smoothstep(18, 28, v.airspeed) * (1 - smoothstep(55, 70, v.airspeed))
+      // Prop harmonic weights: richer as the tips near Mach 0.8 and the blades load up.
+      const blockMach = (Math.PI * 1.88 * (v.rpm / 60)) / 343
+      const tilt = 2.3 - (1.4 * clamp(blockMach - 0.45, 0, 0.4)) / 0.4 - 0.4 * v.load
+      for (let h = 1; h <= 10; h++) this.harmonics[h - 1] = Math.pow(h, -tilt)
+      const { rpm, combustion, rough, starter, cooling, throttle, airspeed, load, asym, door, wheel, gravel, bumpy, brake, stall, reed } = v
+      for (let i = 0; i < frames; i++) {
+        this.t += 1 / rate
+        
+        // ---------- Engine ----------
+        // Cranking: compression strokes slow the crank and the starter labours.
+        const cranking = starter * (1 - clamp(combustion * 2))
+        const firePhase = 1 - this.toFire
+        const rev = (rpm / 60) * (1 + 0.38 * cranking * Math.sin(TAU * firePhase))
+        const fires = (rev * 2) / rate // power strokes this sample
+        this.toFire -= fires
+        if (this.toFire <= 0 && rpm > 1) {
+          this.toFire += this.fire(order[this.cyl])
+          this.cyl = (this.cyl + 1) % 4
+        }
+        if (this.toFire > 2) this.toFire = 1
+        this.toValve -= (rev * 4) / rate
+        if (this.toValve <= 0 && rpm > 1) {
+          this.toValve += 1 + 0.03 * rng.bi()
+          const m = this.valveModes[this.valve % 4]
+          // Lash differs valve to valve; the ticks blur together as rpm rises.
+          m.strike((0.5 + 0.5 * rng.next()) * (0.6 + 0.4 * ((this.valve * 7) % 3)) * 0.04)
+          this.valve = (this.valve + 1) % 8
+        }
+        this.revPhase += rev / rate
+        if (this.revPhase > 1) this.revPhase -= 1
+        this.blade = (this.revPhase * 2) % 1
+
+        let left = 0,
+          right = 0
+        for (let s = 0; s < 2; s++) {
+          const pulse = this.pulse[s]
+          pulse[0] *= this.decayFast[s]
+          pulse[1] *= this.decaySlow[s]
+          const p = pulse[1] - pulse[0] // fast rise, short decay blowdown pulse
+          this.burst[s] *= 0.9965
+          const gas = this.burst[s] * rng.bi()
+          const res = this.stackRes[s]
+          const x = p * 6 + gas * 0.5
+          let y = this.stackLow[s].run(p) * 1.1 + res[0].run(x) * 1.3 + res[1].run(x) * 1.0 + res[2].run(x) * 0.7
+          y += this.stackHigh[s].run(gas + p * 3) * 0.6
+          if (s) right = y
+          else left = y
+        }
+        if (this.pop > 0.001) {
+          const n = this.pop * rng.bi()
+          left += n * 0.5
+          right += n * 0.35
+          this.pop *= 0.996
+        }
+        // Gas flow saturates into a harder rasp at high power.
+        const drive = 1.4 + 1.6 * throttle
+        exL[i] = Math.tanh(left * drive) / drive
+        exR[i] = Math.tanh(right * drive) / drive
+
+        // Induction roar, pulsed by the intake strokes, and the hiss past a nearly closed throttle.
+        const intake = 0.55 + 0.45 * Math.sin(TAU * firePhase + 1.2)
+        const roar = this.induction.run(rng.bi()) * intake * throttle * clamp(rpm / 2700) ** 1.5 * 0.5
+        const vacuum = (1 - throttle) * smoothstep(1000, 2400, rpm) * (combustion > 0 ? 1 : 0.3)
+        const hiss = this.hiss.run(rng.bi()) * vacuum * 0.035
+        // Block shake: second order of the crank plus the uneven strokes.
+        const block = this.body.run(left + right) * 0.6
+        let valves = 0
+        for (const m of this.valveModes) valves += m.run()
+        // Starter: ring-gear mesh whine and commutator buzz, with a solenoid clack on engagement.
+        if (starter > 0.3 && this.lastStarter <= 0.3) this.clack.strike(0.25)
+        this.lastStarter = starter
+        let whine = 0
+        if (starter > 0.002) {
+          const crankHz = rev
+          this.gearPhase += (crankHz * 122) / rate
+          this.starterPhase += (crankHz * 13.4 * 12) / rate
+          this.gearPhase -= Math.floor(this.gearPhase)
+          this.starterPhase -= Math.floor(this.starterPhase)
+          whine =
+            starter *
+            (0.06 * Math.sin(TAU * this.gearPhase) +
+              0.025 * Math.sin(2 * TAU * this.gearPhase) +
+              0.03 * (this.starterPhase < 0.5 ? 1 : -1) * (0.6 + 0.4 * rng.next()) +
+              0.012 * rng.bi())
+        }
+        // Hot cylinders and exhaust ticking as they cool.
+        if (cooling > 0 && rng.next() < cooling / rate) {
+          const m = this.coolModes[Math.floor(rng.next() * this.coolModes.length)]
+          m.strike(0.02 + 0.1 * rng.next() ** 2)
+        }
+        let cool = 0
+        for (const m of this.coolModes) cool += m.run()
+        mech[i] = roar + hiss + block + valves + whine + cool + this.clack.run()
+
+        // ---------- Propeller ----------
+        // Rotational (loading and thickness) noise at blade-pass harmonics, richer as the tips
+        // approach Mach 0.8 and the blades load up in a climb; broadband vortex noise pulsed at
+        // the blade rate; a once-per-rev wobble when the disk is yawed.
+        const mach = (Math.PI * 1.88 * rev) / 343
+        const level = (0.15 + load) * clamp(mach / 0.7) ** 3
+        let tone = 0
+        if (level > 1e-4) {
+          const w = TAU * this.blade,
+            c2 = 2 * Math.cos(w)
+          let s1 = Math.sin(w),
+            s0 = 0
+          for (let h = 1; h <= 10; h++) {
+            tone += s1 * this.harmonics[h - 1]
+            const s = c2 * s1 - s0
+            s0 = s1
+            s1 = s
+          }
+          const bladeLobe = 0.5 + 0.5 * Math.cos(w)
+          const whoosh = this.propNoise.run(rng.bi()) * (0.35 + 0.65 * bladeLobe ** 4)
+          const wobble = asym * (0.5 + 0.5 * this.wobble.run())
+          const perRev = 1 + 0.35 * wobble * Math.sin(TAU * this.revPhase)
+          prop[i] = this.propLow.run(tone * 0.22 + whoosh * 0.6) * level * perRev
+        } else prop[i] = this.propLow.run(0)
+
+        // ---------- Airframe ----------
+        const q = (airspeed / 40) ** 2
+        const gust = this.gust.run()
+        let al = 0,
+          ar = 0
+        if (q > 1e-5) {
+          const wind = 0.32 * q ** 1.15 * (0.75 + 0.5 * gust)
+          al = this.windHp[0].run(this.windL.run(this.pinkL.run())) * wind
+          ar = this.windHp[1].run(this.windR.run(this.pinkR.run())) * wind
+          // Fabric drumming, stronger in gusts.
+          const n = rng.bi()
+          const flutter = 0.4 + 0.6 * this.flutter.run() * (0.5 + gust)
+          let drum = 0
+          for (let k = 0; k < 4; k++) drum += this.fabric[k].run(n) * (1 - 0.2 * k)
+          drum *= 0.55 * q * flutter
+          // Lift strut and brace wire whistles lock in and out.
+          const ls = this.lockStrut.run()
+          const strutL = this.strut[0].run(rng.bi()) * strutGate * smoothstep(0.35, 0.75, ls) * 0.5 * q
+          const strutR = this.strut[1].run(rng.bi()) * strutGate * smoothstep(0.4, 0.8, 1 - ls) * 0.5 * q
+          const wire = this.wire.run(rng.bi()) * smoothstep(0.3, 0.7, this.lockWire.run()) * 0.22 * q * strutGate
+          const gap = this.gap.run(rng.bi()) * 0.1 * q * (1 - door)
+          // Door open: the slipstream rushes in on the right and the cabin buffets.
+          let rush = 0,
+            buffet = 0
+          if (door > 0.001) {
+            rush = this.doorRush.run(rng.bi()) * door * q * 0.55
+            this.buffetPhase += (0.42 * airspeed) / rate
+            this.buffetPhase -= Math.floor(this.buffetPhase)
+            buffet = this.buffetLp.run(rng.bi()) * door * q * 2.2 * (0.6 + 0.4 * Math.sin(TAU * this.buffetPhase))
+          }
+          al += drum + strutL + wire * 0.7 + rush * 0.4 + buffet
+          ar += drum * 0.9 + strutR + wire + gap + rush + buffet
+        }
+        airL[i] = al
+        airR[i] = ar
+
+        // ---------- Ground ----------
+        let g = 0
+        const roll = wheel
+        if (roll > 0.05 || this.crunchEnv > 1e-4) {
+          const moving = smoothstep(0.05, 3, roll)
+          const rumble = this.rumble.run(rng.bi()) * moving * (0.12 + 0.5 * bumpy + 0.15 * gravel) * (0.4 + roll / 25)
+          const thud = this.rumble2.run(rng.bi()) * moving * bumpy * 0.8
+          // Bumps: a slow random surface. Each sharp bump rattles the gear.
+          const bump = this.bump.run(rng.bi()) * 30
+          const jolt = Math.abs(bump - this.bumpPrev) * rate
+          this.bumpPrev = bump
+          if (jolt > 2.2 - 1.4 * bumpy && rng.next() < (roll / 30) * (0.15 + bumpy) * 0.02) {
+            const m = this.rattle[Math.floor(rng.next() * 4)]
+            m.strike((0.03 + 0.1 * bumpy) * (0.5 + rng.next()))
+          }
+          // Gravel: tread crunch, and stones flung against the fabric belly by tires and prop wash.
+          const crunchRate = gravel * (roll * 55)
+          if (rng.next() < crunchRate / rate) this.crunchEnv += 0.03 + 0.07 * rng.next()
+          const flung = gravel * (roll * 1.6 + throttle * smoothstep(0.1, 0.5, load) * 6)
+          if (rng.next() < flung / rate) {
+            const m = this.stones[Math.floor(rng.next() * this.stones.length)]
+            m.strike(0.06 + 0.12 * rng.next())
+          }
+          this.crunchEnv *= 0.9955
+          const crunch = this.crunchLp.run(this.crunch.run(rng.bi())) * this.crunchEnv * 0.6
+          const swish = this.swish.run(rng.bi()) * bumpy * moving * 0.05 * (1 - gravel)
+          g = rumble + thud + crunch + swish
+        }
+        for (const m of this.rattle) g += m.run()
+        for (const m of this.stones) g += m.run()
+        // Brakes squeal near walking pace and grind faster.
+        if (brake > 0.01 && roll > 0.2) {
+          const slow = smoothstep(0.2, 1.5, roll) * (1 - smoothstep(6, 14, roll))
+          const on = smoothstep(0.45, 0.65, this.squealOn.run())
+          this.squealPhase += (2950 + 120 * Math.sin(TAU * 5.3 * this.t)) / rate
+          this.squealPhase -= Math.floor(this.squealPhase)
+          const sq = Math.sin(TAU * this.squealPhase) + 0.3 * Math.sin(2 * TAU * this.squealPhase)
+          g += sq * brake * slow * on * 0.05 + this.grind.run(rng.bi()) * brake * smoothstep(0.2, 4, roll) * 0.08
+        }
+        // Touchdown: the airframe thumps on the bungees, the tires chirp or the gravel sprays.
+        let thump = 0
+        for (const m of this.thumpModes) thump += m.run()
+        if (this.thumpNoise > 1e-4) {
+          thump += this.thumpLp.run(rng.bi()) * this.thumpNoise
+          this.thumpNoise *= 0.9992
+        }
+        if (this.chirpEnv > 1e-4) {
+          thump += this.chirp.run(rng.bi()) * this.chirpEnv * 0.5
+          this.chirpEnv *= 0.9994
+        }
+        ground[i] = g + thump
+
+        // ---------- Stall warning ----------
+        let w = 0
+        if (stall > 0.001 || this.hornGate > 0.001) {
+          // The vane switch chatters at the threshold before it holds.
+          const trip = stall > 0.25 + 0.5 * this.chatter.run() ? 1 : 0
+          this.hornGate += (trip - this.hornGate) * 0.004
+          if (reed < 0.5) {
+            this.hornPhase += 410 / rate
+            this.hornPhase -= Math.floor(this.hornPhase)
+            const buzz = this.hornPhase < 0.5 ? 1 : -1
+            w = this.hornRes.run(buzz) * 0.5 * this.hornGate
+          } else {
+            const f = 1350 + 850 * stall + 40 * Math.sin(TAU * 7 * this.t)
+            this.reedPhase += f / rate
+            this.reedPhase -= Math.floor(this.reedPhase)
+            w = (Math.sin(TAU * this.reedPhase) + 0.25 * Math.sin(2 * TAU * this.reedPhase)) * 0.12 * stall ** 0.7
+          }
+        }
+        warn[i] = w
+      }
+    }
+  }
+
+  if (typeof registerProcessor === 'function') {
+    registerProcessor(
+      'gg-aircraft',
+      class extends AudioWorkletProcessor {
+        synth = new Aircraft(sampleRate, 7341)
+        static get parameterDescriptors() {
+          return names.map((name) => ({ name, defaultValue: 0, automationRate: 'k-rate' }))
+        }
+        values: Record<string, number> = {}
+        process(_inputs: Float32Array[][], out: Float32Array[][], params: Record<string, Float32Array>) {
+          for (const k in params) this.values[k] = params[k][0]
+          this.synth.render(out, out[0][0].length, this.values as Record<Control, number>)
+          return true
+        }
+      },
+    )
+  }
+  return Aircraft
+}
+
+/** The worklet module source, built from the function above. */
+export function workletSource() {
+  return '(' + aircraftSynth.toString() + ')(' + JSON.stringify(controls) + ')'
+}

@@ -2,7 +2,7 @@
 // Works on any unmodified commit so before/after comparisons stay identical.
 
 function installPerf() {
-  const passes = ['worldShadow', 'world', 'reflection', 'upscale', 'cockpitShadow', 'cockpit', 'other']
+  const passes = ['worldShadow', 'world', 'reflection', 'post', 'upscale', 'cockpitShadow', 'cockpit', 'other']
   const emptyCounts = () => ({ calls: 0, tris: 0, points: 0, instancedCalls: 0 })
 
   function makeState() {
@@ -56,9 +56,11 @@ function installPerf() {
   function resetFrameGl() {
     frameGl = {
       seenWorldColor: false,
+      seenPost: false,
       inUpscale: false,
       inCockpitPass: false,
       currentFbo: null,
+      worldFbo: null,
       vpW: glCtx ? glCtx.drawingBufferWidth : 0,
       vpH: glCtx ? glCtx.drawingBufferHeight : 0,
       calls: 0,
@@ -143,10 +145,34 @@ function installPerf() {
       activePass = pass
     }
 
-    function resolveDrawPass() {
+    function isWorldTarget(f) {
+      if (f.currentFbo === null || f.vpW === f.vpH) return false
+      if (f.worldFbo !== null) return f.currentFbo === f.worldFbo
+      const bw = glCtx ? glCtx.drawingBufferWidth : 0
+      const bh = glCtx ? glCtx.drawingBufferHeight : 0
+      if (bw > 0 && bh > 0 && f.vpH > 0) {
+        const aspectMatch = Math.abs(f.vpW / f.vpH - bw / bh) < 0.04
+        return aspectMatch && f.vpW >= Math.max(480, bw * 0.48)
+      }
+      return f.vpW > 768
+    }
+
+    function resolveDrawPass(mode, count, instanced) {
       const f = frameGl
+      if (mode === 4 && count === 3 && !instanced) {
+        if (f.inUpscale) return 'upscale'
+        if (f.currentFbo === null) f.seenPost = true
+        return 'post'
+      }
       if (f.currentFbo !== null) {
-        if (f.vpW === f.vpH) return f.seenWorldColor || f.inUpscale || f.inCockpitPass ? 'cockpitShadow' : 'worldShadow'
+        if (f.vpW === f.vpH) {
+          return f.seenWorldColor || f.seenPost || f.inUpscale || f.inCockpitPass ? 'cockpitShadow' : 'worldShadow'
+        }
+        if (isWorldTarget(f)) {
+          f.worldFbo = f.currentFbo
+          f.seenWorldColor = true
+          return 'world'
+        }
         return 'reflection'
       }
       if (f.inCockpitPass) return 'cockpit'
@@ -162,7 +188,7 @@ function installPerf() {
     }
 
     function recordDraw(mode, count, instances, instanced) {
-      const pass = resolveDrawPass()
+      const pass = resolveDrawPass(mode, count, instanced)
       switchPass(pass)
       const f = frameGl
       const tris = trisFor(mode, count, instances)
@@ -268,16 +294,28 @@ function installPerf() {
     gl.clear = function (mask) {
       const f = frameGl
       if (f.currentFbo !== null) {
-        const pass =
-          f.vpW === f.vpH
-            ? f.seenWorldColor || f.inUpscale || f.inCockpitPass
-              ? 'cockpitShadow'
-              : 'worldShadow'
-            : 'reflection'
+        let pass
+        if (f.vpW === f.vpH) {
+          pass = f.seenWorldColor || f.seenPost || f.inUpscale || f.inCockpitPass ? 'cockpitShadow' : 'worldShadow'
+        } else if (isWorldTarget(f)) {
+          f.worldFbo = f.currentFbo
+          pass = 'world'
+        } else if (
+          f.seenWorldColor &&
+          f.worldFbo !== null &&
+          glCtx &&
+          glCtx.drawingBufferHeight > 0 &&
+          f.vpH > 0 &&
+          Math.abs(f.vpW / f.vpH - glCtx.drawingBufferWidth / glCtx.drawingBufferHeight) < 0.05
+        ) {
+          pass = 'post'
+        } else {
+          pass = 'reflection'
+        }
         switchPass(pass)
       } else {
         const depthOnly = !(mask & gl.COLOR_BUFFER_BIT) && !!(mask & gl.DEPTH_BUFFER_BIT)
-        if (depthOnly && (f.seenWorldColor || f.inUpscale)) {
+        if (depthOnly && (f.seenWorldColor || f.inUpscale || f.seenPost)) {
           f.inUpscale = false
           f.inCockpitPass = true
           switchPass('cockpit')
@@ -285,6 +323,9 @@ function installPerf() {
           switchPass('cockpit')
         } else if (f.inUpscale) {
           switchPass('upscale')
+        } else if (f.worldFbo !== null && f.seenWorldColor) {
+          f.seenPost = true
+          switchPass('post')
         } else {
           switchPass('world')
         }

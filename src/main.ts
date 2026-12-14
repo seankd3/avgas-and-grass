@@ -183,7 +183,9 @@ const onFoot = await walkAround({
   obstacles: world.obstacles,
   pad,
   canvas,
-  renderer,
+  camera,
+  doors: aircraftModel,
+  latch: (latched) => (aircraftModel.cockpitControls.state.doorLatched = latched),
   audio: () => sound.context,
   muted: () => sound.muted,
   walking: () => mode === 'walk' && !modal,
@@ -193,6 +195,7 @@ const onFoot = await walkAround({
   },
   cabin: (inside) => (cockpit = inside),
   pause: () => pause(),
+  tanks: () => systems.fuel,
   // The use button falls through to the career (slips, loads, passengers, the office) when
   // nothing of the on-foot module's is under the dot.
   use: () => career.interact(),
@@ -449,12 +452,12 @@ function help() {
       ['Look around', 'Drag mouse', 'Right stick'],
       ['Trim nose down / up', '[ / ]', 'D-pad ↑ / ↓'],
       ['Chase zoom', 'Wheel', '—'],
-      ['Climb out', 'F', 'X'],
+      ['Climb out', 'F', 'X, or A on the door'],
       ['On foot: walk / sprint', 'WASD / Shift', 'Left stick / click'],
-      ['Jump / crouch', 'Space / C', 'A / B'],
-      ['Use, pick up, door, fuel', 'E', 'X'],
+      ['Use what the dot is on', 'E', 'A'],
+      ['Jump / crouch', 'Space / C', 'LB / B'],
       ['Aim / fire', 'Right / left mouse', 'LT / RT'],
-      ['Reload / drop', 'R / Q', 'RB / LB'],
+      ['Reload or pour / drop', 'R / Q', 'X / D-pad ↓'],
       ['Switch what you hold', '1 – 3', 'Y'],
       ['Pause / restart', 'Esc / R', 'Menu → Restart'],
       ['Raise / lower chart', 'K', 'B'],
@@ -608,6 +611,11 @@ function pollController(dt: number) {
   if (pad.pressed(button.menu)) return pause()
   if (mode === 'walk') return // On foot, src/player reads the rest of the controller.
   if (mode === 'flight' && cockpit && pad.pressed(button.b)) toggleChart()
+  // A climbs out too when the dot is on the door and no cockpit control is under it (src/player).
+  if (cockpit && pad.pressed(button.a) && !cockpitControls.target && onFoot.doorUnderDot()) {
+    pad.consumeSelect()
+    return boardOrExit()
+  }
   if (pad.pressed(button.x)) return boardOrExit()
   if (pad.pressed(button.y)) {
     // First person only on the controller: Y stows or unclips the GPS. C on the keyboard keeps the chase view.

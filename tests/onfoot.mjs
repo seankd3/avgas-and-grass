@@ -42,11 +42,17 @@ const shot = async (name) => {
 const tip = () => page.evaluate(() => document.getElementById('tip').textContent)
 const state = () => page.evaluate(() => window.__onFoot.describe())
 const snap = () => page.evaluate(() => window.__onFoot.snapshot())
-const press = async (id, hold = 180) => {
-  await page.evaluate((id) => window.pad.set(id, true), id)
-  await wait(hold)
-  await page.evaluate((id) => window.pad.set(id, false), id)
-  await wait(80)
+// A tap: held for two rendered frames, released inside the page so a busy test machine cannot
+// stretch it into a hold.
+const press = async (id) => {
+  await page.evaluate(async (id) => {
+    const frame = () => new Promise(requestAnimationFrame)
+    window.pad.set(id, true)
+    await frame()
+    await frame()
+    window.pad.set(id, false)
+    await frame()
+  }, id)
 }
 const axes = (a) => page.evaluate((a) => (window.pad.device.axes = a), a)
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
@@ -71,6 +77,7 @@ async function goTo(stand, at, tolerance = 0.35) {
     const stick = (v) => (Math.abs(v) < 0.02 ? 0 : Math.sign(v) * Math.max(0.16, Math.abs(v)))
     await axes([0, fwd, stick(turn), stick(lookY)])
     if (dist <= tolerance && Math.abs(err) < 0.03 && Math.abs(perr) < 0.03) break
+    if (process.env.DEBUG && i % 25 === 0) console.log('goTo', i, JSON.stringify(s.position), 'yaw', s.yawDeg, 'pitch', s.pitchDeg, 'dist', dist.toFixed(2), 'err', err.toFixed(2), 'climb', JSON.stringify(s.climb), 'grounded', s.grounded)
     await wait(40)
   }
   await axes([0, 0, 0, 0])
@@ -109,26 +116,23 @@ try {
   await page.waitForSelector('#loading', { state: 'hidden', timeout: 120000 })
   await page.click('#walk')
   await wait(2500)
-  // Claim the controller with a tap.
-  await press(B.lb, 180)
+  // Claim the controller with a tap (RB reloads, and nothing is held yet).
+  await press(B.rb)
   await shot('01-walk-start')
 
-  // Jump.
-  await press(B.a, 150)
-  await wait(150)
-  const mid = await state()
+  // Jump (LB): leaves the ground, then lands.
+  await page.evaluate(() => window.pad.set(4, true))
+  await until('!s.grounded')
+  await page.evaluate(() => window.pad.set(4, false))
   await shot('02-jump')
-  await wait(1200)
-  const landed = await state()
-  assert.equal(mid.grounded, false, 'airborne mid-jump')
-  assert.equal(landed.grounded, true, 'landed')
+  await until('s.grounded')
 
   // Shotgun from the tarp.
   let it = await item('shotgun')
   let s0 = await state()
   await goTo(towards(s0.position, it.pos, 1.0), it.pos)
   assert.match(await tip(), /Pick up pump shotgun/)
-  await press(B.x)
+  await press(B.a)
   await wait(500)
   await shot('03-shotgun')
   assert.equal((await state()).holding, 'shotgun')
@@ -137,7 +141,7 @@ try {
   it = await item('revolver')
   s0 = await state()
   await goTo(towards(s0.position, it.pos, 0.9), it.pos)
-  await press(B.x)
+  await press(B.a)
   await wait(500)
   await shot('04-revolver')
   assert.equal((await state()).holding, 'revolver')
@@ -162,7 +166,7 @@ try {
   await shot('07-shotgun-pumped')
   assert.equal((await state()).gun.rounds, before - 1)
   await page.evaluate(() => window.pad.set(6, false))
-  await press(B.rb)
+  await press(B.x)
   await until("s.gun.phase === 'insert'")
   await wait(150)
   await shot('08-shotgun-reload')
@@ -179,7 +183,7 @@ try {
   await shot('09-revolver-fire')
   await ready()
   assert.equal((await state()).gun.rounds, 4)
-  await press(B.rb)
+  await press(B.x)
   await until("s.gun.phase === 'load'")
   await shot('10-revolver-reload')
   await ready()
@@ -191,7 +195,7 @@ try {
   const cans = (await snap()).items.filter((i) => i.kind === 'jerrycan' && i.place === 'world')
   it = cans.sort((a, b) => Math.hypot(a.pos[0] - s0.position[0], a.pos[2] - s0.position[2]) - Math.hypot(b.pos[0] - s0.position[0], b.pos[2] - s0.position[2]))[0]
   await goTo(towards(s0.position, it.pos, 0.9), it.pos)
-  await press(B.x)
+  await press(B.a)
   await wait(400)
   await shot('11-jerrycan')
   assert.equal((await state()).holding, 'jerrycan')
@@ -217,40 +221,92 @@ try {
   s0 = await state()
   await goTo(towards(s0.position, it.pos, 1.0), it.pos)
   console.log('at crate:', await tip(), JSON.stringify(await state()))
-  await press(B.x)
+  await press(B.a)
   await until("s.holding === 'crate'")
   await shot('13-crate')
   const handle = [planeAt[0] + 0.456, planeAt[1] + 0.243, planeAt[2] + 0.18]
   await goTo([planeAt[0] + 1.25, 0, planeAt[2] + 0.35], handle, 0.25)
-  console.log('at door:', await tip())
-  await press(B.x)
+  console.log('at door:', await tip(), JSON.stringify((await state()).position), (await state()).yawDeg, (await state()).pitchDeg, JSON.stringify(planeAt))
+  await press(B.a)
   await wait(1200)
   await shot('14-door-open')
   assert.equal((await state()).door, 'open')
   const reach = [planeAt[0] + 0.12, planeAt[1] - 0.02, planeAt[2] + 1.0]
   await goTo([planeAt[0] + 1.25, 0, planeAt[2] + 0.35], reach, 0.25)
   console.log('at cargo:', await tip())
-  await press(B.x)
+  await press(B.a)
   await wait(500)
   await shot('15-crate-stowed')
   assert.deepEqual((await state()).cargo, ['crate'])
 
-  // Climb in, then climb back out.
+  // Climb in with A at the door, then out with A on the door from the seat. Every frame of both
+  // moves is recorded so a cut or snap in the view fails the test.
   const doorway = [planeAt[0] + 0.92, planeAt[1] + 0.36, planeAt[2] + 0.02]
   await goTo([planeAt[0] + 1.3, 0, planeAt[2] + 0.2], doorway, 0.25)
   console.log('at doorway:', await tip())
-  await press(B.x, 100)
-  await shot('16-climbing-in')
-  // In the seat once main.ts is flying again (the on-foot debug state is gone from the tip).
+  const trace = () =>
+    page.evaluate(() => {
+      window.__trace = []
+      window.__tracing = true
+      const loop = (now) => {
+        window.__trace.push({ now, ...window.__onFoot.describe() })
+        if (window.__tracing) requestAnimationFrame(loop)
+      }
+      requestAnimationFrame(loop)
+    })
+  const fastest = async () => {
+    const samples = await page.evaluate(() => {
+      window.__tracing = false
+      return window.__trace.map((s) => ({ now: s.now, c: s.camera, climb: s.climb }))
+    })
+    let turn = 0,
+      move = 0
+    for (let i = 1; i < samples.length; i++) {
+      const a = samples[i - 1],
+        b = samples[i]
+      const dt = (b.now - a.now) / 1000
+      if (dt <= 0) continue
+      const dot = a.c.d[0] * b.c.d[0] + a.c.d[1] * b.c.d[1] + a.c.d[2] * b.c.d[2]
+      turn = Math.max(turn, (Math.acos(Math.min(1, dot)) * 180) / Math.PI / dt)
+      move = Math.max(move, Math.hypot(b.c.p[0] - a.c.p[0], b.c.p[1] - a.c.p[1], b.c.p[2] - a.c.p[2]) / dt)
+    }
+    return { frames: samples.length, turnDegS: Math.round(turn), moveMS: Math.round(move * 10) / 10 }
+  }
+  const film = async (prefix) => {
+    for (let i = 0; i < 6; i++) {
+      const s = await state()
+      if (!s.climb) break
+      await page.screenshot({ path: `${out}/${prefix}-${i}-t${s.climb.t}.jpg`, type: 'jpeg', quality: 80 })
+    }
+  }
+  await trace()
+  await press(B.a)
+  await film('16-climbing-in')
   await page.waitForFunction(() => !document.getElementById('instruments').hidden, null, { timeout: 20000 })
-  await wait(500)
+  await wait(400)
+  const inMove = await fastest()
+  console.log('climbing in:', JSON.stringify(inMove))
   await shot('17-cockpit')
-  await press(B.x, 100)
-  await shot('18-climbing-out')
-  await until("s.grounded && s.position[1] > 0")
-  await page.waitForFunction(() => !/Climbing/.test(document.getElementById('tip').textContent), null, { timeout: 20000 })
+  assert.equal((await state()).door, 'closed', 'the door is pulled shut once seated')
+  // Look right at the door from the seat until it is under the dot.
+  for (let i = 0; i < 200 && !(await page.evaluate(() => window.__onFoot.doorUnderDot())); i++) {
+    await axes([0, 0, 0.5, 0])
+    await wait(30)
+  }
+  await axes([0, 0, 0, 0])
+  assert.ok(await page.evaluate(() => window.__onFoot.doorUnderDot()), 'door under the dot')
+  await shot('17b-looking-at-door')
+  await trace()
+  await press(B.a)
+  await film('18-climbing-out')
+  await until('!s.climb && s.grounded')
   await wait(300)
+  const outMove = await fastest()
+  console.log('climbing out:', JSON.stringify(outMove))
   await shot('19-outside')
+  assert.equal((await state()).door, 'open', 'the door stays open after climbing out')
+  assert.ok(inMove.turnDegS < 400 && outMove.turnDegS < 400, 'no snap in the view')
+  assert.ok(inMove.moveMS < 4 && outMove.moveMS < 4, 'no jump in position')
   assert.equal((await state()).grounded, true)
   // With a live server (VITE_LIVE=1), swap the on-foot code mid-walk: everything carried, stowed,
   // poured and where the player stands must survive the swap.
@@ -263,9 +319,12 @@ try {
     try {
       await page.waitForFunction(() => window.__onFoot && window.__onFoot !== window.__before, null, { timeout: 30000 })
     } finally {
+      // Putting the file back is a second swap; wait for that instance too.
+      await page.evaluate(() => (window.__before = window.__onFoot))
       await writeFile(file, original)
     }
-    await wait(1500)
+    await page.waitForFunction(() => window.__onFoot && window.__onFoot !== window.__before, null, { timeout: 30000 })
+    await wait(1000)
     const after = await state()
     await shot('20-after-hot-swap')
     console.log('hot swap:', JSON.stringify(before), '→', JSON.stringify(after))

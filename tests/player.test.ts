@@ -6,6 +6,7 @@ import { canCapacity, fill, fillTanks, pour, tankCapacity } from '../src/player/
 import { newGun, rounds, update, type Gun, type Revolver, type Shotgun } from '../src/player/guns'
 import { physics, body } from '../src/player/body'
 import { altitude } from '../src/land'
+import { climbTime, inKeys, outKeys, sample, seat } from '../src/player/climb'
 
 describe('look response', () => {
   it('ignores the dead zone and turns at the same rate on both axes', () => {
@@ -240,4 +241,85 @@ describe('on-foot body', () => {
       phys.dispose()
     }
   })
+})
+
+describe('climbing in and out', () => {
+  const ground = -1.4,
+    eye = 1.66
+  const dirOf = (yaw: number, pitch: number) => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)]
+  // The fastest the view turns and the eye moves along a move, sampled at 240 Hz.
+  function speeds(keys: ReturnType<typeof outKeys>, total: number) {
+    let turn = 0,
+      move = 0
+    let last = sample(keys, 0)
+    for (let t = 1 / 240; t <= total; t += 1 / 240) {
+      const now = sample(keys, t)
+      const a = dirOf(last.yaw, last.pitch),
+        b = dirOf(now.yaw, now.pitch)
+      const angle = Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))
+      turn = Math.max(turn, angle * 240)
+      move = Math.max(move, Math.hypot(now.p[0] - last.p[0], now.p[1] - last.p[1], now.p[2] - last.p[2]) * 240)
+      last = now
+    }
+    return { turn, move }
+  }
+  it('climbs out from wherever the pilot was looking, without a cut, and stands facing the airplane', () => {
+    const start = { p: [0, 0.795, -0.088] as [number, number, number], yaw: -0.8, pitch: -0.3, roll: 0.02 }
+    const keys = outKeys(start, ground, eye)
+    expect(climbTime.out).toBeGreaterThanOrEqual(2)
+    expect(climbTime.out).toBeLessThanOrEqual(3)
+    expect(sample(keys, 0)).toEqual({ p: start.p, yaw: start.yaw, pitch: start.pitch, roll: start.roll })
+    const end = sample(keys, climbTime.out)
+    expect(end.p[1]).toBeCloseTo(ground + eye)
+    expect(end.p[0]).toBeGreaterThan(1) // outside the right door
+    expect(Math.sin(end.yaw)).toBeLessThan(-0.9) // looking back toward the airplane (-x)
+    const { turn, move } = speeds(keys, climbTime.out)
+    expect(turn).toBeLessThan(6) // rad/s; the old cut was about 40
+    expect(move).toBeLessThan(3) // m/s
+  })
+  it('climbs in from the gravel and ends exactly on the cockpit view', () => {
+    const start = { p: [1.6, ground + eye, 0.7] as [number, number, number], yaw: 4.4, pitch: -0.1, roll: 0 }
+    const keys = inKeys(start, ground, eye)
+    const end = sample(keys, climbTime.in)
+    expect(end).toEqual(seat)
+    expect(end.p).toEqual([0, 0.795, -0.088])
+    const { turn, move } = speeds(keys, climbTime.in)
+    expect(turn).toBeLessThan(6)
+    expect(move).toBeLessThan(3)
+  })
+})
+
+describe('walking around the aircraft', () => {
+  it('never wedges the player: from any free spot beside the cabin and struts, some direction moves', async () => {
+    const plane = new T.Group()
+    plane.position.set(0, 9.4, 14)
+    plane.rotation.set(0.13, 0, 0, 'YXZ')
+    const phys = await physics([], plane)
+    const trapped: string[] = []
+    try {
+      for (let x = -1.6; x <= 1.6; x += 0.05)
+        for (let z = 13.6; z <= 14.6; z += 0.05) {
+          let blocked = 0
+          for (const [dx, dz] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+            phys.place(new T.Vector3(x, altitude(x, z), z))
+            phys.step()
+            if (phys.touching().length) {
+              blocked = -1
+              break
+            }
+            let moved = 0
+            for (let i = 0; i < 12; i++) {
+              const r = phys.move(new T.Vector3((dx * 3) / 120, -0.3 / 120, (dz * 3) / 120))
+              moved += Math.hypot(r.moved.x, r.moved.z)
+              phys.step()
+            }
+            if (moved < 0.02) blocked++
+          }
+          if (blocked === 4) trapped.push(x.toFixed(2) + ',' + z.toFixed(2))
+        }
+    } finally {
+      phys.dispose()
+    }
+    expect(trapped).toEqual([])
+  }, 60000)
 })

@@ -2,8 +2,11 @@ import { button, type Xbox } from '../gamepad'
 import type { Slot } from './inventory'
 
 // One frame of on-foot intent from the Xbox controller or the keyboard and mouse.
-//   Xbox: LS move, RS look, LS click sprint, A jump, B crouch, X interact, Y cycle, LT aim,
-//         RT fire, RB reload, LB drop. (RS click binoculars and D-pad ← mic stay in main.ts.)
+//   Xbox: A is the one action button for whatever the center dot is on (pick up, door, climb in,
+//         pour, stow, the career's slips and loads). X reloads or uses the held thing (hold to
+//         pour a jerry can), Y swaps (hold to holster), B crouches and cancels, LB jumps,
+//         D-pad ↓ drops or throws, LT aims, RT fires, LS click sprints, RS looks.
+//         (RS click binoculars and D-pad ← mic stay in main.ts.)
 //   Keys: WASD, mouse (pointer lock), Shift sprint, Space jump, C crouch, E or F interact,
 //         R reload, Q drop, 1–3 select, RMB aim, LMB fire.
 export type Intent = {
@@ -18,6 +21,7 @@ export type Intent = {
   crouch: boolean // a press toggles crouch
   interact: boolean
   interactHeld: boolean
+  useHeld: boolean // X held: use what is in the hands (pour a jerry can)
   cycle: boolean // a tap of Y swaps
   holster: boolean // holding Y puts the gun away
   select: Slot | null | undefined // undefined: no change; null: empty hands
@@ -136,18 +140,19 @@ export class Controls {
       mouseX: this.dx,
       mouseY: this.dy,
       sprint,
-      jump: pad.pressed(button.a) || e.has('Space'),
+      jump: pad.pressed(button.lb) || e.has('Space'),
       crouch: pad.pressed(button.b) || e.has('KeyC') || e.has('ControlLeft'),
-      interact: pad.pressed(button.x) || e.has('KeyE') || e.has('KeyF'),
-      interactHeld: pad.down(button.x) || k.has('KeyE') || k.has('KeyF'),
+      interact: pad.pressed(button.a) || e.has('KeyE') || e.has('KeyF'),
+      interactHeld: pad.down(button.a) || k.has('KeyE') || k.has('KeyF'),
+      useHeld: pad.down(button.x),
       cycle: this.cycleTap(pad),
       holster: this.yHeld > 0.45 && !this.yUsed ? (this.yUsed = true) : false,
       select: select as Slot | undefined,
       aim: pad.down(button.lt) || k.has('Mouse2'),
       fire: pad.pressed(button.rt) || e.has('Mouse0'),
       fireHeld: pad.down(button.rt) || k.has('Mouse0'),
-      reload: pad.pressed(button.rb) || e.has('KeyR'),
-      drop: pad.pressed(button.lb) || e.has('KeyQ'),
+      reload: pad.pressed(button.x) || pad.pressed(button.rb) || e.has('KeyR'),
+      drop: pad.pressed(button.down) || e.has('KeyQ'),
       pad: usePad,
     }
     this.dx = this.dy = 0

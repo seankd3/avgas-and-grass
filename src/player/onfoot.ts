@@ -4,11 +4,12 @@ import type { Xbox } from '../gamepad'
 import { altitude, apron, runway } from '../land'
 import type { Obstacle } from '../world'
 import { anchors, drums } from './anchors'
+import { climbTime, cues, inKeys, outKeys, sample, type Key, type Pose } from './climb'
 import { body, physics, type Surface } from './body'
 import { catalog } from './catalog'
 import { particles, sounds } from './effects'
-import { fittings } from './fittings'
-import { canCapacity, fill, fillTanks, gallon, pour, startingFuel, tankCapacity, type Tanks } from './fuel'
+import { fittings, type Doors } from './fittings'
+import { canCapacity, fill, fillTanks, gallon, pour, tankCapacity, type Tanks } from './fuel'
 import { busy, newGun, rounds, specs, update as updateGun, type Gun, type GunKind } from './guns'
 import { Controls, type Intent } from './input'
 import * as I from './inventory'
@@ -26,13 +27,16 @@ export type Deps = {
   obstacles: Obstacle[]
   pad: Xbox
   canvas: HTMLCanvasElement
-  renderer: T.WebGLRenderer
+  camera: T.Camera // the game camera, for what the dot is on while seated
+  doors: Doors // the airplane's hinged clamshell panels (aircraftModel.doorUpper / doorLower)
+  latch?: (latched: boolean) => void // the cockpit's door latch, worked as the door opens and shuts
   audio: () => AudioContext | undefined
   muted: () => boolean
   walking: () => boolean
   board: () => void // switch main.ts to the cockpit once the player is in the seat
   cabin: (inside: boolean) => void // show the cabin interior instead of the exterior
   pause: () => void
+  tanks: () => Tanks // the aircraft's wing tanks in litres, owned by src/systems
   use?: () => void // the use button when nothing here is under the dot
 }
 
@@ -79,7 +83,6 @@ export type Saved = {
   crouched: boolean
   inv: I.Inventory
   items: SavedItem[]
-  fuel: Tanks
   door: boolean
   serial: number
 }
@@ -100,7 +103,12 @@ const move = { walk: 4.1, sprint: 6.6, crouch: 1.9, aim: 2.3, jump: 3.9, gravity
 export async function onFoot(d: Deps) {
   const mats = materials()
   const phys = await physics(d.obstacles, d.root)
-  const fit = fittings(d.root, mats, d.renderer)
+  const fit = fittings(d.root, mats, d.doors)
+  // Opening the door works the cockpit latch too: unlatched while open, latched once shut.
+  const setDoor = (open: boolean) => {
+    fit.set(open)
+    d.latch?.(!open)
+  }
   const view = viewModel(d.scene, mats)
   const fx = particles(d.scene)
   const sfx = sounds(d.audio, d.muted)
@@ -138,11 +146,15 @@ export async function onFoot(d: Deps) {
   const vel = new T.Vector3(),
     horizontal = new T.Vector3()
   let inv = I.empty()
-  let fuel = startingFuel()
+  // The wing tanks belong to the aircraft's systems (src/systems); pouring and the career's fuel
+  // stand change them in place. Read through the getter, since a systems reset replaces them.
+  const tanks = () => d.tanks()
   const items = new Map<string, Item>()
   let focus: Focus | null = null
   let intent: Intent | null = null
-  type Transition = { dir: 'in' | 'out'; t: number; from: T.Vector3; fromQ: T.Quaternion; cabin: boolean }
+  // Climbing in or out: keyframes in the aircraft's frame, the time along them, and whether the
+  // cabin interior is showing.
+  type Transition = { dir: 'in' | 'out'; t: number; keys: Key[]; cabin: boolean }
   let transition: Transition | null = null
   const targets = new Set<Target>(),
     listeners = new Set<(h: Hit) => void>()
@@ -266,8 +278,7 @@ export async function onFoot(d: Deps) {
     }
     items.clear()
     inv = I.empty()
-    fuel = startingFuel()
-    fit.set(false)
+    setDoor(false)
     const at = (x: number, z: number, lift: number) => new T.Vector3(x, altitude(x, z) + lift, z)
     const e = (x: number, y: number, z: number) => new T.Quaternion().setFromEuler(new T.Euler(x, y, z, 'YXZ'))
     tarp.position.copy(at(3.0, 16.2, 0))
@@ -335,7 +346,7 @@ export async function onFoot(d: Deps) {
       const item = items.get(f.id)
       if (item) pickUp(item)
     } else if (f.kind === 'door') {
-      fit.set(!fit.opening)
+      setDoor(!fit.opening)
       sfx.door(fit.opening)
     } else if (f.kind === 'board') climbIn()
     else if (f.kind === 'stow') {
@@ -352,7 +363,7 @@ export async function onFoot(d: Deps) {
     }
   }
   const label = (f: Focus | null, pad: boolean) => {
-    const x = pad ? 'X' : 'E'
+    const x = pad ? 'A' : 'E'
     if (!f) return ''
     switch (f.kind) {
       // Focus is refreshed each frame, but the tip can be read between an action and the next frame.
@@ -378,13 +389,46 @@ export async function onFoot(d: Deps) {
     }
   }
 
-  // Boarding and climbing out.
-  const seatPose = (pos: T.Vector3, q: T.Quaternion) => {
+  // Boarding and climbing out: one continuous first-person move along the climb keyframes.
+  const rootQ = new T.Quaternion(),
+    turnQ = new T.Quaternion(),
+    euler = new T.Euler(0, 0, 0, 'YXZ')
+  // A world camera pose expressed in the aircraft's frame.
+  function localPose(pos: T.Vector3, q: T.Quaternion): Pose {
     d.root.updateMatrixWorld()
-    d.root.localToWorld(pos.set(...anchors.seat.eye))
-    d.root.getWorldQuaternion(q)
-    q.multiply(tq.setFromAxisAngle(tmp.set(1, 0, 0), anchors.seat.pitch))
+    const p = d.root.worldToLocal(pos.clone())
+    d.root.getWorldQuaternion(rootQ)
+    euler.setFromQuaternion(turnQ.copy(rootQ).invert().multiply(q), 'YXZ')
+    return { p: [p.x, p.y, p.z], yaw: -euler.y, pitch: euler.x, roll: euler.z }
   }
+  function worldPose(pose: Pose, pos: T.Vector3, q: T.Quaternion) {
+    d.root.updateMatrixWorld()
+    d.root.localToWorld(pos.set(...pose.p))
+    d.root.getWorldQuaternion(q)
+    q.multiply(turnQ.setFromEuler(euler.set(pose.pitch, -pose.yaw, pose.roll, 'YXZ')))
+  }
+  // The ground below the door, in the aircraft's frame.
+  function groundBelowDoor() {
+    d.root.updateMatrixWorld()
+    const at = d.root.localToWorld(new T.Vector3(...anchors.outside))
+    at.y = altitude(at.x, at.z)
+    return d.root.worldToLocal(at).y
+  }
+  const standingEye = body.standing - body.eye
+  // Seated, the door is "under the dot" when the view ray meets the door opening within reach.
+  const doorBox = new T.Box3(
+    new T.Vector3(0.3, anchors.door.hingeBottom, anchors.door.front),
+    new T.Vector3(0.5, anchors.door.hingeTop, anchors.door.back),
+  )
+  function doorUnderDot(camera: T.Camera) {
+    d.root.updateMatrixWorld()
+    const o = d.root.worldToLocal(camera.getWorldPosition(new T.Vector3()))
+    d.root.getWorldQuaternion(rootQ)
+    const dir = camera.getWorldDirection(new T.Vector3()).applyQuaternion(turnQ.copy(rootQ).invert())
+    const hit = new T.Ray(o, dir).intersectBox(doorBox, new T.Vector3())
+    return !!hit && hit.distanceTo(o) < 1.2
+  }
+  const stopped = () => d.plane.ground && d.plane.speed < 0.1
   function climbIn() {
     const h = held()
     if (h && I.slotOf[h.kind] === 'hands') {
@@ -394,17 +438,11 @@ export async function onFoot(d: Deps) {
       else release({ id: h.id, kind: h.kind }, false)
     }
     inv = { ...inv, held: null }
-    const cam = new T.Vector3(),
-      q = new T.Quaternion()
-    eyePos(cam)
-    q.setFromEuler(new T.Euler(pitch, -yaw, 0, 'YXZ'))
-    transition = { dir: 'in', t: 0, from: cam, fromQ: q, cabin: false }
+    const cam = eyePos(new T.Vector3())
+    const start = localPose(cam, new T.Quaternion().setFromEuler(new T.Euler(pitch, -yaw, 0, 'YXZ')))
+    transition = { dir: 'in', t: 0, keys: inKeys(start, groundBelowDoor(), standingEye), cabin: false }
+    setDoor(true)
     sfx.handle()
-  }
-  function path(dir: 'in' | 'out', from: T.Vector3, end: T.Vector3, t: number, out: T.Vector3) {
-    const via = anchors.doorway.map((p) => d.root.localToWorld(new T.Vector3(...p)))
-    const pts = dir === 'in' ? [from, ...via, end] : [from, via[1], via[0], end]
-    return new T.CatmullRomCurve3(pts, false, 'centripetal').getPoint(t, out)
   }
   function outsidePose(pos: T.Vector3) {
     d.root.updateMatrixWorld()
@@ -480,8 +518,7 @@ export async function onFoot(d: Deps) {
   // Per render frame: input, look, interaction, items, guns, the view model and the aircraft fittings.
   function frame(dt: number, walking: boolean, spot: number) {
     clock += dt
-    burnFuel(dt, walking)
-    fit.update(dt, fuel)
+    fit.update(dt)
     fx.update(dt)
     if (!walking) {
       if (walkingBefore) {
@@ -490,7 +527,8 @@ export async function onFoot(d: Deps) {
       }
       walkingBefore = false
       view.rig.visible = false
-      fit.highlight(null, clock)
+      // From the seat, the door glows when the dot is on it and the airplane is stopped.
+      fit.highlight(stopped() && doorUnderDot(d.camera) ? 'door' : null, clock)
       resetDot()
       return
     }
@@ -519,6 +557,8 @@ export async function onFoot(d: Deps) {
     kickYaw *= Math.exp(-dt * 7.5)
 
     if (transition) {
+      // A, X or B again skips to the end. The press that started climbing out is ignored.
+      if (transition.t > 0.25 && (i.interact || i.reload || i.crouch)) skipTransition()
       advanceTransition(dt)
       reach = 0
       updateView(dt, gun, binoculars)
@@ -555,16 +595,16 @@ export async function onFoot(d: Deps) {
     const h2 = held()
     // Hold to pour or fill.
     let pouring: number | null = null
-    if (i.interactHeld && h2?.kind === 'jerrycan' && focus?.kind === 'cap' && h2.fuel > 0) {
+    if ((i.interactHeld || i.useHeld) && h2?.kind === 'jerrycan' && focus?.kind === 'cap' && h2.fuel > 0) {
       pouring = focus.tank
       if (pourBlend > 0.7) {
         const side = focus.tank === 0 ? 'left' : 'right'
-        const r = pour(h2.fuel, fuel[side], dt)
+        const r = pour(h2.fuel, tanks()[side], dt)
         h2.fuel = r.can
-        fuel = { ...fuel, [side]: r.tank }
+        tanks()[side] = r.tank
       }
     }
-    const filling = i.interactHeld && h2?.kind === 'jerrycan' && focus?.kind === 'drum' && h2.fuel < canCapacity
+    const filling = (i.interactHeld || i.useHeld) && h2?.kind === 'jerrycan' && focus?.kind === 'drum' && h2.fuel < canCapacity
     if (filling && h2) h2.fuel = fill(h2.fuel, dt)
     if ((pouring !== null && pourBlend > 0.7) !== (pouringTank !== null)) sfx.pour(pouring !== null && pourBlend > 0.7)
     pouringTank = pouring !== null && pourBlend > 0.7 ? pouring : null
@@ -642,32 +682,47 @@ export async function onFoot(d: Deps) {
   function syncItems() {
     for (const it of items.values()) if (it.place === 'world') phys.itemPose(it.id, it.mesh.position, it.mesh.quaternion)
   }
-  function burnFuel(dt: number, walking: boolean) {
-    // The engine draws from both wing tanks in flight (about 8 US gal/h at cruise power).
-    if (walking || d.plane.ground) return
-    const draw = ((2 + 7 * d.plane.throttle) * gallon * dt) / 3600 / 2
-    fuel = { left: Math.max(0, fuel.left - draw), right: Math.max(0, fuel.right - draw) }
-  }
+
 
   function advanceTransition(dt: number) {
     const tr = transition!
-    tr.t = Math.min(1, tr.t + dt / (tr.dir === 'in' ? 1.5 : 1.3))
-    const k = tr.t * tr.t * (3 - 2 * tr.t)
-    if (tr.dir === 'in' && !tr.cabin && k > 0.6) {
-      tr.cabin = true
-      d.cabin(true)
-    }
-    if (tr.dir === 'out' && tr.cabin && k > 0.45) {
-      tr.cabin = false
-      d.cabin(false)
-    }
-    if (tr.t >= 1) {
-      transition = null
-      if (tr.dir === 'in') {
-        d.board()
-        return
+    const total = tr.dir === 'in' ? climbTime.in : climbTime.out
+    const before = tr.t
+    tr.t = Math.min(total, tr.t + dt)
+    for (const cue of cues(tr.keys, before, tr.t)) {
+      if (cue === 'step') sfx.step(surface(), 0.9)
+      else if (cue === 'land') sfx.land(0.5)
+      else if (cue === 'seat') sfx.thud(0.5)
+      else if (cue === 'door-close') {
+        setDoor(false)
+        sfx.door(false)
       }
     }
+    // Inside the cabin for the first half of climbing out and the second half of climbing in.
+    const inside = tr.dir === 'in' ? tr.t > total * 0.55 : tr.t < total * 0.45
+    if (inside !== tr.cabin) {
+      tr.cabin = inside
+      d.cabin(inside)
+    }
+    if (tr.t < total) return
+    transition = null
+    if (tr.dir === 'in') return d.board()
+    // Hand the view over to walking exactly where the move ended.
+    const end = sample(tr.keys, total)
+    const q = new T.Quaternion()
+    worldPose(end, new T.Vector3(), q)
+    euler.setFromQuaternion(q, 'YXZ')
+    yaw = -euler.y
+    pitch = euler.x
+  }
+  function skipTransition() {
+    const tr = transition!
+    const total = tr.dir === 'in' ? climbTime.in : climbTime.out
+    if (tr.dir === 'in' && fit.opening) {
+      setDoor(false)
+      sfx.door(false)
+    }
+    tr.t = total - 1e-3
   }
 
   // Fixed 120 Hz step: the body.
@@ -743,19 +798,8 @@ export async function onFoot(d: Deps) {
     const h = held()
     const aimFov = h?.gun ? fov[h.gun.kind] : fov.base
     camera.fov = (fov.base + (aimFov - fov.base) * aim) / spot
-    if (transition) {
-      const tr = transition
-      const k = tr.t * tr.t * (3 - 2 * tr.t)
-      const end = new T.Vector3(),
-        endQ = new T.Quaternion()
-      if (tr.dir === 'in') seatPose(end, endQ)
-      else {
-        outsidePose(end).y += eye
-        endQ.setFromEuler(new T.Euler(pitch, -yaw, 0, 'YXZ'))
-      }
-      path(tr.dir, tr.from, end, k, camera.position)
-      camera.quaternion.slerpQuaternions(tr.fromQ, endQ, k)
-    } else {
+    if (transition) worldPose(sample(transition.keys, transition.t), camera.position, camera.quaternion)
+    else {
       const speed = grounded ? Math.min(1.5, horizontal.length() / move.walk) : 0
       const steady = 1 - 0.85 * aim
       const by = -Math.abs(Math.cos(bob)) * 0.028 * speed * steady + 0.014 * speed * steady
@@ -790,7 +834,6 @@ export async function onFoot(d: Deps) {
         pos: it.mesh.position.toArray(),
         quat: it.mesh.quaternion.toArray(),
       })),
-      fuel,
       door: fit.opening,
       serial,
     }
@@ -812,8 +855,7 @@ export async function onFoot(d: Deps) {
       else it.place = 'carried'
     }
     inv = s.inv
-    fuel = s.fuel
-    fit.set(s.door)
+    fit.snap(s.door)
     yaw = s.yaw
     pitch = s.pitch
     crouched = s.crouched
@@ -842,25 +884,24 @@ export async function onFoot(d: Deps) {
     exit(camera?: T.Camera) {
       const from = new T.Vector3(),
         fromQ = new T.Quaternion()
-      seatPose(from, fromQ)
+      worldPose({ p: [...anchors.seat.eye], yaw: 0, pitch: anchors.seat.pitch, roll: 0 }, from, fromQ)
       if (camera) {
         from.copy(camera.position)
         fromQ.copy(camera.quaternion)
       }
       phys.syncPlane(true)
       phys.place(outsidePose(new T.Vector3()))
-      fit.set(true)
-      sfx.door(true)
-      // Step out facing away from the cabin and a little aft, clear of the lift struts.
-      d.root.updateMatrixWorld()
-      const out = d.root.localToWorld(new T.Vector3(3, 0, 0.12)).sub(d.root.localToWorld(new T.Vector3(0, 0, 0.12)))
-      yaw = Math.atan2(out.x, -out.z) + 0.75
-      pitch = -0.1
+      if (!fit.opening) {
+        setDoor(true)
+        sfx.door(true)
+      }
       vel.set(0, 0, 0)
       vy = 0
-      transition = { dir: 'out', t: 0, from, fromQ, cabin: true }
+      transition = { dir: 'out', t: 0, keys: outKeys(localPose(from, fromQ), groundBelowDoor(), standingEye), cabin: true }
       d.cabin(true)
     },
+    // For main.ts: A from the seat climbs out when the dot is on the door.
+    doorUnderDot: () => stopped() && doorUnderDot(d.camera),
     get boarding() {
       return transition?.dir === 'in'
     },
@@ -870,7 +911,7 @@ export async function onFoot(d: Deps) {
       const g = h?.gun
       const ammo = g ? ' · ' + rounds(g) + '+' + g.reserve + (busy(g) ? ' ' + g.phase : '') : h?.kind === 'jerrycan' ? ' · ' + (h.fuel / gallon).toFixed(1) + ' gal' : ''
       const holding = h ? catalog[h.kind].name + ammo : 'empty hands'
-      const fuelText = 'Tanks L ' + (fuel.left / gallon).toFixed(1) + ' / R ' + (fuel.right / gallon).toFixed(1) + ' gal'
+      const fuelText = 'Tanks L ' + (tanks().left / gallon).toFixed(1) + ' / R ' + (tanks().right / gallon).toFixed(1) + ' gal'
       return [label(focus, pad), holding, fuelText].filter(Boolean).join(' · ')
     },
     describe() {
@@ -882,26 +923,30 @@ export async function onFoot(d: Deps) {
         canLitres: h?.kind === 'jerrycan' ? Math.round(h.fuel * 10) / 10 : null,
         carried: I.carried(inv).map((c) => c.kind),
         cargo: [...items.values()].filter((it) => it.place === 'cargo').map((it) => it.kind),
-        fuelGal: { left: Math.round((fuel.left / gallon) * 10) / 10, right: Math.round((fuel.right / gallon) * 10) / 10 },
+        fuelGal: { left: Math.round((tanks().left / gallon) * 10) / 10, right: Math.round((tanks().right / gallon) * 10) / 10 },
         door: fit.opening ? 'open' : 'closed',
         looking: focus?.kind ?? null,
         crouched,
         grounded,
+        climb: transition ? { dir: transition.dir, t: Math.round(transition.t * 100) / 100 } : null,
+        camera: {
+          p: d.camera.getWorldPosition(new T.Vector3()).toArray().map((n) => Math.round(n * 1000) / 1000),
+          d: d.camera.getWorldDirection(new T.Vector3()).toArray().map((n) => Math.round(n * 1000) / 1000),
+        },
         aim: Math.round(aim * 100) / 100,
         yawDeg: Math.round((yaw * 180) / Math.PI),
         pitchDeg: Math.round((pitch * 180) / Math.PI),
       }
     },
-    get fuel() {
-      return fuel
-    },
     // Both wing tanks as one fuel port (litres), for the career's load sheet and fuel stands.
     tanks: {
       capacityL: 2 * tankCapacity,
-      level: () => fuel.left + fuel.right,
+      level: () => tanks().left + tanks().right,
       add(liters: number) {
-        const r = fillTanks(fuel, liters)
-        fuel = r.tanks
+        const t = tanks()
+        const r = fillTanks(t, liters)
+        t.left = r.tanks.left
+        t.right = r.tanks.right
         return r.into
       },
     },

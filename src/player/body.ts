@@ -131,7 +131,9 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
     feet.copy(f)
     feet.y = Math.max(feet.y, altitude(f.x, f.z))
     terrainAround(feet.x, feet.z)
+    // Teleport: also replace the kinematic target, or the next step drags the capsule back.
     person.setTranslation(centerOf(feet), true)
+    person.setNextKinematicTranslation(centerOf(feet))
   }
 
   // Loose items.
@@ -139,6 +141,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
   const items = new Map<string, Item>()
 
   const out = new T.Vector3()
+  let stalls = 0
   const shape = new R.Capsule(0, body.radius)
   return {
     feet,
@@ -154,6 +157,20 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
       controller.computeColliderMovement(collider, desired, R.QueryFilterFlags.EXCLUDE_SENSORS)
       const m = controller.computedMovement()
       out.set(m.x, m.y, m.z)
+      // Rapier's controller can wedge itself on a contact it is already touching and refuse every
+      // direction. If it stalls while the spot asked for is genuinely free, take the step anyway;
+      // a real wall still blocks because its spot is not free.
+      const want = Math.hypot(desired.x, desired.z)
+      if (want > 1e-4 && Math.hypot(m.x, m.z) < want * 0.1) {
+        if (++stalls >= 3) {
+          shape.halfHeight = capsule(height)
+          const probe = centerOf(feet.clone().add(new T.Vector3(desired.x, 0.03, desired.z)))
+          if (!world.intersectionWithShape(probe, { x: 0, y: 0, z: 0, w: 1 }, shape, undefined, undefined, collider)) {
+            out.set(desired.x, Math.max(0, m.y), desired.z)
+            stalls = 0
+          }
+        }
+      } else stalls = 0
       const next = feet.clone().add(out)
       // Deep water stops the walk.
       if (altitude(next.x, next.z) < 0.1) {
@@ -190,6 +207,17 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
     },
     step() {
       world.step()
+    },
+    // What the capsule overlaps right now, for diagnosing a stuck player.
+    touching() {
+      const found: string[] = []
+      shape.halfHeight = capsule(height)
+      world.intersectionsWithShape(centerOf(feet), { x: 0, y: 0, z: 0, w: 1 }, shape, (c) => {
+        const t = tags.get(c.handle)
+        found.push(t ? t.what + (t.item ? ':' + t.item : '') : 'untagged')
+        return true
+      }, undefined, undefined, collider)
+      return found
     },
     addItem(id: string, half: [number, number, number], mass: number, pos: T.Vector3, quat: T.Quaternion, velocity?: T.Vector3, spin?: T.Vector3) {
       removeItem(id)

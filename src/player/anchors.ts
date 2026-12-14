@@ -7,17 +7,14 @@ export type Box = { at: Point; half: Point }
 export type Rod = { a: Point; b: Point; r: number }
 
 export const anchors = {
-  // The right clamshell door: the window half hinges up under the wing, the fabric half drops.
+  // The right clamshell door's opening (the airplane's hinged panels are in src/airframe/door.ts),
+  // and the handle on its lower half, closed.
   door: {
-    side: 0.404, // outer skin, x
     hingeTop: 0.99,
     hingeBottom: -0.329,
-    split: 0.327, // window sill, where the two halves meet
     front: -0.46,
     back: 0.36,
     handle: [0.43, 0.243, 0.18] as Point,
-    // The airframe's own closed door is cut away inside this box while the door is open.
-    cut: { min: [0.372, -0.322, -0.455] as Point, max: [0.6, 0.982, 0.355] as Point },
   },
   // Pilot's eye in the front seat, matching main.ts's cockpit camera, and how far it looks down.
   seat: { eye: [0, 0.795, -0.088] as Point, pitch: -0.18 },

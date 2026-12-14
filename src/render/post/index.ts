@@ -9,9 +9,9 @@ import { occlusion, visibility } from './occlusion'
 
 export const postQuality = {
   low: null, // Direct filmic output and the existing display-space upscaler.
-  medium: { taps: 8, spread: 8 },
-  high: { taps: 12, spread: 12 },
-  ultra: { taps: 20, spread: 16 },
+  medium: { taps: 8, spread: 8, samples: 2 },
+  high: { taps: 12, spread: 12, samples: 4 },
+  ultra: { taps: 20, spread: 16, samples: 4 },
 } as const
 export type PostQuality = keyof typeof postQuality
 
@@ -22,16 +22,24 @@ const hdr = { format: T.RGBFormat, type: T.UnsignedInt101111Type } as const
 export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion: boolean, taau = false) {
   const preset = postQuality[tier]
   if (!preset || !renderer.extensions.get('EXT_color_buffer_float')) return
-  const { spread } = preset
+  const { spread, samples: desiredSamples } = preset
+  let samples = 0
   if (!taau) {
     const gl = renderer.getContext() as WebGL2RenderingContext
-    const samples: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.R11F_G11F_B10F, gl.SAMPLES)
-    if (!samples?.includes(4)) return
+    const supported: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.R11F_G11F_B10F, gl.SAMPLES)
+    samples = supported?.includes(desiredSamples)
+      ? desiredSamples
+      : supported?.includes(4)
+        ? 4
+        : supported?.includes(2)
+          ? 2
+          : 0
+    if (!samples) return
   }
   // Three uses zero for a single-sample texture. Any positive count
   // requests multisample renderbuffers and a resolve, even one.
   const world = new T.WebGLRenderTarget(1, 1, {
-    ...hdr, samples: taau ? 0 : 4, count: taau ? 2 : 1, depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType),
+    ...hdr, samples, count: taau ? 2 : 1, depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType),
   })
   const contact = new T.WebGLRenderTarget(1, 1, {
     format: T.RGFormat, type: T.HalfFloatType, depthBuffer: false,

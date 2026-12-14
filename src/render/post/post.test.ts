@@ -36,7 +36,7 @@ it('resolves world depth at half size before drawing native instruments, and fre
   const { pipeline, draws, camera } = setup()
   pipeline.render(camera, true)
   const [world, contact, , , finish, cabin] = draws
-  expect([world.target!.width, world.target!.height, world.target!.samples]).toEqual([1729, 1081, 4])
+  expect([world.target!.width, world.target!.height, world.target!.samples]).toEqual([1729, 1081, 2])
   expect([contact.target!.width, contact.target!.height]).toEqual([865, 541])
   expect(contact.shader!.uniforms.sceneDepth.value).toBe(world.target!.depthTexture)
   expect(finish.shader!.uniforms.clipPlanes.value.toArray()).toEqual([.45, 17000])
@@ -73,6 +73,7 @@ it('resets shutter reprojection on cuts, resize and view changes, and disables g
   expect(expose(true)).toBe(true)
   pipeline.resize(.75)
   expect(expose(true)).toBe(true)
+  expect(draws[0].target!.samples).toBe(4)
   pipeline.dispose()
 })
 

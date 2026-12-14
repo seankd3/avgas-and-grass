@@ -1,17 +1,5 @@
 import * as T from 'three'
-
-// Light anchors in aircraft coordinates (x right, y up, -z forward), matching the
-// lenses modelled in src/airframe: the wingtip nav lenses, the twin landing lamps in
-// the left wing's leading edge, and the rudder's trailing edge.
-export const anchors = {
-  navLeft: new T.Vector3(-5.392, 1.136, -0.126),
-  navRight: new T.Vector3(5.392, 1.136, -0.126),
-  strobeLeft: new T.Vector3(-5.39, 1.136, -0.03),
-  strobeRight: new T.Vector3(5.39, 1.136, -0.03),
-  tail: new T.Vector3(0, 0.47, 4.69),
-  landing: new T.Vector3(-3.98, 1.114, -0.81),
-  landingLamps: [new T.Vector3(-3.9, 1.114, -0.808), new T.Vector3(-4.06, 1.114, -0.808)],
-}
+import { anchors } from '../airframe/lights'
 
 export type Lamps = { nav: number; strobe: number; landing: number }
 

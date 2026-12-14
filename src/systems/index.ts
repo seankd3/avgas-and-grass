@@ -13,7 +13,7 @@ import * as electrics from './electrics'
 import { exteriorLights } from './lights'
 import { fuelSights } from './sight'
 
-export { anchors } from './lights'
+export { anchors } from '../airframe/lights'
 export { RATED_RPM } from './engine'
 
 const P0 = 101_325

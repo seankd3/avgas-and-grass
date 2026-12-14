@@ -529,7 +529,8 @@ function finish() {
     }
     from = p.destination
     practice = false
-    p.destination = 1 - p.destination
+    // Fly home next, or back out to Otter Bar from home; career work re-routes this each frame.
+    p.destination = from === 0 ? 1 : 0
     p.airborne = p.time = 0
     nav.setJob(from, p.destination)
   }
@@ -1300,6 +1301,11 @@ function frame(now: number) {
     root.quaternion.slerpQuaternions(prevRoot.quaternion, root.quaternion, a)
   }
   const seated = mode === 'flight' && cockpit
+  // ── Career routing: the GPS, the chart and arrival follow the work in hand (career.leg). ──
+  const leg = practice ? undefined : career.leg(p.x, p.z)
+  const legStrip = leg ? strips.findIndex((s) => s.name === leg.name) : -1
+  if (legStrip >= 0) p.destination = legStrip
+  // ── end career routing ──
   nav.update(modal ? 0 : dt, p, from, seated)
   if (!modal) moveHead(dt)
   dot.style.display = mode !== 'home' && !modal ? 'block' : 'none'

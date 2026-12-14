@@ -213,6 +213,25 @@ export class Career {
   activeJob(id: string) {
     return this.state.active.find((a) => a.job.id === id)
   }
+  // The strip the work in hand sends the pilot to next, for the GPS and the chart: where a load
+  // aboard is going, then the strip a search is described from, then where a load waits. The
+  // strip the airplane is on (x, z) is skipped, so a load waiting here points nowhere until it is aboard.
+  leg(x?: number, z?: number): Place | undefined {
+    const here = x === undefined || z === undefined ? undefined : placeAt(this.places, x, z)
+    const ways = (a: Active) => {
+      const items = this.cargoOf(a.job.id)
+      if (items.some((c) => c.at === 'aboard')) return { rank: 0, to: a.job.to }
+      if (a.job.search) return a.found ? undefined : { rank: 1, to: a.job.search.near }
+      if (items.some((c) => ['pad', 'ground', 'following'].includes(c.at))) return { rank: 2, to: a.job.from }
+      return undefined
+    }
+    return this.state.active
+      .map(ways)
+      .filter((w) => !!w && w.to !== here?.id)
+      .sort((a, b) => a!.rank - b!.rank)
+      .map((w) => this.place(w!.to))
+      .find((p) => !!p)
+  }
 
   // Ledger.
   // Money the story pays out: a contract renewed, a retainer.

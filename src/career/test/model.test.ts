@@ -69,6 +69,21 @@ describe('career', () => {
     expect(c.hours).toBeGreaterThan(0)
     expect(c.events.some((e) => e.type === 'say' && /signed for it/.test(e.text))).toBe(true)
   })
+  it('routes the GPS to the next leg of the work in hand', () => {
+    const c = make()
+    c.advance(60)
+    expect(c.leg(base.x, base.z)).toBeUndefined()
+    const job = c.state.board.find((j) => places.find((p) => p.id === j.from)!.home && !j.cargo[0].passenger)!
+    c.accept(job.id)
+    // The load waits here at the base: nothing to fly to until it is aboard.
+    expect(c.leg(base.x, base.z)).toBeUndefined()
+    // Away from the base, the pickup is the next leg.
+    const away = places.find((p) => p.id === job.to)!
+    expect(c.leg(away.x, away.z)?.id).toBe(job.from)
+    c.load(job.cargo[0].id)
+    expect(c.leg(base.x, base.z)?.id).toBe(job.to)
+    expect(c.leg()?.id).toBe(job.to)
+  })
   it('does not count freight dropped short of the destination', () => {
     const c = make()
     c.advance(60)

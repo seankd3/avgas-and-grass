@@ -1,0 +1,34 @@
+import type * as T from 'three'
+import { altitude } from '../land'
+import { patch } from './patch'
+import { distantRoots } from './treeline'
+import { channelGeometry } from './water/channel'
+
+function pack(g: T.BufferGeometry, transfer: Transferable[]) {
+  g.computeBoundingSphere()
+  const { center, radius } = g.boundingSphere!
+  // Each terrain patch references the same index lattice. Never detach it.
+  const index = g.index!.array.slice()
+  transfer.push(index.buffer)
+  const attributes = Object.entries(g.attributes).map(([name, a]) => {
+    transfer.push(a.array.buffer)
+    return [name, a.array, a.itemSize] as const
+  })
+  return { index, attributes, center: center.toArray(), radius }
+}
+export type Packed = ReturnType<typeof pack>
+export type FinishedTile = { id: number; land: Packed; water?: Packed; crowns?: ReturnType<typeof distantRoots> }
+
+self.onmessage = ({ data: { id, x, z, size } }) => {
+  const tile = patch(x, z, size)
+  const water = channelGeometry(tile, altitude)
+  const transfer: Transferable[] = []
+  const result: FinishedTile = {
+    id, land: pack(tile, transfer), water: water && pack(water, transfer),
+  }
+  if (size === 1024) {
+    result.crowns = distantRoots(x, z)
+    transfer.push(result.crowns.roots.buffer, result.crowns.trees.buffer)
+  }
+  self.postMessage(result, { transfer })
+}

@@ -32,13 +32,16 @@ export function aircraft(scene: T.Scene) {
     if (o.material.transparent || o.geometry.attributes.position.count < 750) o.castShadow = false
   })
   batchCasters(body)
-  function pose(p: Plane, dt: number, flying: boolean, cockpit: boolean) {
+  function place(p: Plane) {
     // The flight model now places the airplane physically on its wheels, so no ground offset here.
     root.position.set(p.x, p.y, p.z)
     root.rotation.set(p.pitch, -p.heading, -p.bank, 'YXZ')
+  }
+  function pose(p: Plane, dt: number, flying: boolean, cockpit: boolean) {
+    place(p)
     tires(p, cockpit)
     prop(dt, flying, cockpit, p.throttle)
-    // Physics also calls pose with dt=0 for collision checks.
+    // A paused view still refreshes gauges and hardware.
     if (dt > 0) {
       motion.update(p, dt, flying, cockpitControls.state.flaps)
       wingsPose(motion)
@@ -46,5 +49,5 @@ export function aircraft(scene: T.Scene) {
     }
     instruments(p, flying, motion)
   }
-  return { root, pose, cockpitControls }
+  return { root, place, pose, cockpitControls }
 }

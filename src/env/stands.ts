@@ -1,47 +1,9 @@
 import * as T from 'three'
-import { scatter } from './scatter'
-import { altitude, bank, random } from '../land'
-import type { Obstacle, Obstacles } from '../world'
-import { species } from './boughs'
-import { grove } from './canopy'
+import type { Obstacles } from '../world'
+import { plant, size, type Stem, crownRange } from './plant'
+export { flyway, crownRange } from './plant'
 
-// The authored flyway keeps its dense old-growth stands and baked shadow
-// atlas. Outside it, share the same renderers with a rolling set of plots.
-export const flyway = { left: -198, right: 330, top: -546, bottom: 240 }
-export const crownRange = 1430
-const size = 192
-type Stem = Obstacle & { id: number; tint: T.Color; width: number; angle: number }
 type Plot = { trees: Stem[]; mesh?: T.InstancedMesh }
-function plant(i: number, j: number) {
-  const rng = random(Math.imul(i, 174337) ^ Math.imul(j, 751813) ^ 92)
-  const trees: Stem[] = []
-  scatter(i * size, j * size, (i + 1) * size, (j + 1) * size, 8, (x, z) => {
-    if (x >= flyway.left && x < flyway.right && z >= flyway.top && z < flyway.bottom) return
-    const y = altitude(x, z)
-    if (y < 2.4 || y > 425) return
-    const { density, high, birch: autumn, burn } = grove(x, z, y, bank(x, z), 0)
-    if (rng() >= density) return
-    const slope = Math.max(Math.abs(altitude(x + 6, z) - y), Math.abs(altitude(x, z + 6) - y)) / 6
-    if (slope > 0.72) return
-    const birch = rng() < autumn
-    const kind =
-      rng() < burn
-        ? species.snag
-        : birch
-          ? species.birch
-          : high + rng() < 0.72
-            ? species.white
-            : species.black
-    const h = (birch ? 8 + rng() * 10 : 10 + rng() * 13) * (1 - high * 0.54)
-    const width = h * kind.width,
-      w = Math.min(width * 0.44, h * 0.15)
-    const id = kind.start + Math.floor(rng() * kind.count)
-    const tint = new T.Color(birch ? 0xffcb75 : 0xc8d7cc).multiplyScalar(0.78 + rng() * 0.68)
-    trees.push({ x, y, z, h, w, d: w, width, id, tint, angle: rng() * 6.28 })
-  })
-  return trees
-}
-
 export function streamStands(
   scene: T.Scene,
   obstacles: Obstacles,
@@ -54,8 +16,25 @@ export function streamStands(
     color = new T.Color(),
     obj = new T.Object3D()
   const key = (i: number, j: number) => i * 1024 + j
-  function load(i: number, j: number) {
-    const trees = plant(i, j)
+  // Only the immediate neighbourhood participates in collisions. Prepare
+  // outer stands on a bounded queue, consuming finished plots in update().
+  let worker = typeof Worker === 'undefined' ? undefined :
+    new Worker(new URL('./stands.worker.ts', import.meta.url), { type: 'module' })
+  const waiting = new Set<number>()
+  const ready = new Map<number, Stem[]>()
+  if (worker) {
+    worker.onmessage = ({ data }: MessageEvent<{ id: number; trees: Stem[] }>) => {
+      waiting.delete(data.id)
+      if (!plots.has(data.id)) ready.set(data.id, data.trees)
+    }
+    worker.onerror = () => {
+      worker?.terminate()
+      worker = undefined
+      next = 0
+      waiting.clear()
+    }
+  }
+  function load(i: number, j: number, trees: Stem[]) {
     const plot: Plot = { trees }
     plots.set(key(i, j), plot)
     if (!trees.length) return
@@ -70,6 +49,7 @@ export function streamStands(
     plot.mesh = mesh
   }
   cards.addEventListener('dispose', () => {
+    worker?.terminate()
     for (const plot of plots.values()) plot.mesh?.dispose()
     plots.clear()
   })
@@ -106,6 +86,7 @@ export function streamStands(
       if (key(i, j) !== last) {
         last = key(i, j)
         next = 0
+        ready.clear()
         for (const [id, plot] of plots) {
           const dx = Math.round((id - last) / 1024),
             dz = id - last - dx * 1024
@@ -115,10 +96,29 @@ export function streamStands(
           plots.delete(id)
         }
       }
-      const end = performance.now() + 1.1
+      const end = performance.now() + (worker ? 0.5 : 1.1)
+      for (const [id, trees] of ready) {
+        ready.delete(id)
+        const dx = Math.round((id - last) / 1024)
+        const dz = id - last - dx * 1024
+        if (dx * dx + dz * dz <= 100 && !plots.has(id)) {
+          for (const tree of trees) tree.tint = new T.Color().copy(tree.tint)
+          load(i + dx, j + dz, trees)
+        }
+        if (performance.now() >= end) break
+      }
       while (next < offsets.length && (next < 9 || performance.now() < end)) {
-        const { a, b } = offsets[next++]
-        if (!plots.has(key(i + a, j + b))) load(i + a, j + b)
+        const { a, b } = offsets[next]
+        const id = key(i + a, j + b)
+        if (!plots.has(id) && !ready.has(id)) {
+          if (next < 9 || !worker) load(i + a, j + b, plant(i + a, j + b))
+          else if (!waiting.has(id)) {
+            if (waiting.size + ready.size >= 8) break
+            waiting.add(id)
+            worker.postMessage({ id, i: i + a, j: j + b })
+          }
+        }
+        next++
       }
       // Keep a buffer outside the shader fade. Returning across a plot edge
       // reuses the same matrices, and never draws a fully faded stand.

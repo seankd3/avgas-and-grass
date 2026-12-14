@@ -47,29 +47,34 @@ export function treeline(atlas: T.Texture) {
     `,
       )
   }
-  return (x: number, z: number) => {
-    const rng = random(Math.imul(x, 174337) ^ Math.imul(z, 751813) ^ 531)
-    const roots: number[] = [],
-      trees: number[] = []
-    for (let i = 0; i < 768; i++) {
-      const u = x + rng() * 1024,
-        v = z + rng() * 1024,
-        y = altitude(u, v)
-      if (y < 2.4 || y > 425) continue
-      const stand = grove(u, v, y, bank(u, v), 0)
-      if (rng() > stand.density * (1 - stand.burn)) continue
-      roots.push(u, y, v)
-      trees.push(
-        rng() < stand.birch ? 8 + Math.floor(rng() * 2) : Math.floor(rng() * 8),
-        (14 + rng() * 9) * (1 - stand.high * 0.54),
-      )
-    }
+  return (x: number, z: number, prepared?: ReturnType<typeof distantRoots>) => {
+    const { roots, trees } = prepared ?? distantRoots(x, z)
     if (!roots.length) return
     const geometry = new T.BufferGeometry()
-    geometry.setAttribute('position', new T.Float32BufferAttribute(roots, 3))
-    geometry.setAttribute('tree', new T.Float32BufferAttribute(trees, 2))
+    geometry.setAttribute('position', new T.BufferAttribute(roots, 3))
+    geometry.setAttribute('tree', new T.BufferAttribute(trees, 2))
     const points = new T.Points(geometry, material)
     points.renderOrder = 2
     return points
   }
+}
+
+export function distantRoots(x: number, z: number) {
+  const rng = random(Math.imul(x, 174337) ^ Math.imul(z, 751813) ^ 531)
+  const roots: number[] = [],
+    trees: number[] = []
+  for (let i = 0; i < 768; i++) {
+    const u = x + rng() * 1024,
+      v = z + rng() * 1024,
+      y = altitude(u, v)
+    if (y < 2.4 || y > 425) continue
+    const stand = grove(u, v, y, bank(u, v), 0)
+    if (rng() > stand.density * (1 - stand.burn)) continue
+    roots.push(u, y, v)
+    trees.push(
+      rng() < stand.birch ? 8 + Math.floor(rng() * 2) : Math.floor(rng() * 8),
+      (14 + rng() * 9) * (1 - stand.high * 0.54),
+    )
+  }
+  return { roots: new Float32Array(roots), trees: new Float32Array(trees) }
 }

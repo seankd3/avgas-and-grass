@@ -60,12 +60,12 @@ export function glacialRiver(
   const { reflect, advance } = reflection(water)
   // Terrain owns each patch's visibility and lifetime. Existing grids and
   // subsequently streamed tiles both supply indexed, world-space biome data.
-  function attach(tile: T.Object3D) {
+  function attach(tile: T.Object3D, prepared?: T.BufferGeometry | null) {
     if (!(tile instanceof T.Mesh) || !tile.geometry.hasAttribute('biome') || !tile.geometry.index)
       return
     if (tile.children.some((child) => child instanceof T.Mesh && child.material === material))
       return
-    const geometry = channelGeometry(tile.geometry, surface)
+    const geometry = prepared === undefined ? channelGeometry(tile.geometry, surface) : prepared
     if (!geometry) return
     const patch = new T.Mesh(geometry, material)
     patch.renderOrder = 3
@@ -76,7 +76,7 @@ export function glacialRiver(
   function added({ child }: { child: T.Object3D }) {
     attach(child)
   }
-  scene.children.forEach(attach)
+  scene.children.forEach(child => attach(child))
   if (observeTiles) scene.addEventListener('childadded', added)
   function update(time: number) {
     advance()

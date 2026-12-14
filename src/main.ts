@@ -210,8 +210,8 @@ if (live)
   })
 const axis = (positive: string, negative: string) => Number(keys.has(positive)) - Number(keys.has(negative))
 let frozen = false
-const displayScale = presentationScale()
-let outputScale = 1
+const displayScale = presentationScale(innerWidth * innerHeight * devicePixelRatio ** 2)
+let outputScale = displayScale(0, 0)
 // World scale is relative to the presentation buffer.
 let scale = 1,
   slow = 0,
@@ -675,7 +675,7 @@ function tick() {
   p.tick(input)
   // The airplane model animates its stick, pedals and control surfaces from the pilot's inputs.
   ;(p as Plane & { input?: Controls }).input = input
-  aircraftModel.pose(p, 0, true, cockpit)
+  aircraftModel.place(p)
   if (!p.crash && collision.hits(aircraftModel.root.position, aircraftModel.root.quaternion))
     p.crash = 'Obstacle strike'
   if (p.crash || p.completed) finish()
@@ -900,14 +900,15 @@ function moveHead(dt: number) {
 }
 const levelFwd = new T.Vector3(),
   levelUp = new T.Vector3(),
-  levelWorld = new T.Vector3()
+  levelWorld = new T.Vector3(),
+  levelCross = new T.Vector3()
 function levelHead(amount: number) {
   camera.getWorldDirection(levelFwd)
   levelUp.set(0, 1, 0).applyQuaternion(camera.quaternion)
   levelWorld.set(0, 1, 0).addScaledVector(levelFwd, -levelFwd.y)
   if (levelWorld.lengthSq() < 1e-4) return
   levelWorld.normalize()
-  const angle = Math.atan2(levelUp.clone().cross(levelWorld).dot(levelFwd), levelUp.dot(levelWorld))
+  const angle = Math.atan2(levelCross.crossVectors(levelUp, levelWorld).dot(levelFwd), levelUp.dot(levelWorld))
   camera.rotateZ(-angle * amount)
 }
 // Camera telemetry for live sessions: logs any frame where the view turns or jumps much faster than
@@ -940,6 +941,9 @@ function watchCamera(dt: number) {
       cpuMs: Math.round(cpuMs * 10) / 10,
       gpuMs: Math.round(gpuMs * 10) / 10,
       scale: Math.round(scale * 100) / 100,
+      outputScale: Math.round(outputScale * 100) / 100,
+      renderScale: Math.round(scale * outputScale * 100) / 100,
+      callbackDelayMs: Math.round(callbackDelayMs * 10) / 10,
       mode,
       alt: Math.round(p.agl),
       x: Math.round(p.x),
@@ -1106,6 +1110,7 @@ const gpu = (() => {
   return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
 })()
 let fps = 60,
+  callbackDelayMs = 0,
   cpuMs = 0 // time spent in frame() on the main thread, to tell CPU-bound from GPU-bound
 const prevRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() },
   physRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() }
@@ -1114,6 +1119,8 @@ let last = performance.now(),
   lag = 0,
   hudTimer = 0
 function frame(now: number) {
+  const frameStart = performance.now()
+  callbackDelayMs += (frameStart - now - callbackDelayMs) * 0.05
   const dt = Math.min(0.1, (now - last) / 1000)
   if (dt > 0) fps += (1 / dt - fps) * 0.05
   if (!document.hidden && !modal && mode !== 'home') adaptResolution(dt)
@@ -1178,7 +1185,7 @@ function frame(now: number) {
   )
   timedRender()
   live?.afterRender()
-  cpuMs += (performance.now() - now - cpuMs) * 0.05
+  cpuMs += (performance.now() - frameStart - cpuMs) * 0.05
   raf = requestAnimationFrame(frame)
 }
 // What carries across a code swap or a reload during a live session.

@@ -51,11 +51,11 @@ export const cumulus = `
   float billows(vec3 p,float lod){
     return textureLod(wxVolume,p,lod).r;
   }
-  vec4 marchClouds(vec3 d,float start,float end,float mu,vec3 horizon){
+  vec4 marchClouds(vec3 d,float start,float end,float mu,vec3 horizon,float limit){
     vec3 scatter=vec3(0.);
     float trans=1.;
     // Spend more samples on the long paths towards the horizon.
-    float steps=mix(16.,32.,smoothstep(660.,2300.,end-start));
+    float steps=mix(14.,26.,smoothstep(660.,2300.,end-start));
     float stride=(end-start)/steps;
     // Band-limit each octave to the march spacing. Grazing rays
     // cross many metres per step near the horizon.
@@ -64,9 +64,11 @@ export const cumulus = `
     vec3 eye=vec3(cameraPosition.x-wxDrift.x,cameraPosition.y-wxDeck.x,cameraPosition.z-wxDrift.y);
     float backlight=pow(mu,12.);
     float shade=wxHaze.w;
-    for(int i=0;i<32;i++){
-      if(float(i)+jitter>=steps) break;
-      float t=start+(float(i)+jitter)*stride;
+    for(int i=0;float(i)+jitter<steps;i++){
+      float nearT=start+float(i)*stride;
+      if(nearT>=limit) break;
+      float width=min(stride,limit-nearT);
+      float t=nearT+jitter*width;
       vec3 at=eye+t*d;
       float h=clamp(at.y/wxDeck.y,0.,1.);
       vec3 p=at/4740.;
@@ -90,7 +92,7 @@ export const cumulus = `
         vec3 lit=mix(vec3(1.26,1.01,.78),wxAir*1.24,shade);
         vec3 light=mix(base,lit,direct);
         light+=vec3(1.,.67,.35)*backlight*exp(-density*6.)*(1.-shade);
-        float opacity=1.-exp(-density*stride*.045);
+        float opacity=1.-exp(-density*width*.045);
         float haze=smoothstep(2600.,14900.,t);
         scatter+=trans*opacity*mix(light,mix(horizon,wxAir,shade),haze);
         trans*=1.-opacity;

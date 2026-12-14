@@ -1,0 +1,116 @@
+import { cumulus } from './clouds'
+
+// Shared by the sky and every opaque fragment, in linear light. All distances
+// (including the final partial step against geometry) are in world metres.
+export const air = /* glsl */ `
+  uniform sampler2D wxField;
+  uniform vec3 wxAir, wxSun;
+  uniform vec4 wxDeck; // base, thickness, cover, stratus weight
+  uniform vec4 wxHaze; // extinction below cloud, mist, wet ground, overcast
+  uniform vec2 wxDrift;
+  ${cumulus}
+
+  vec2 wxInterval(float lo,float hi,float slope,float limit){
+    // Parallel rays inside the slab traverse the whole visible interval.
+    float dy=abs(slope)<1e-6 ? 1e-6 : slope;
+    vec2 t=(vec2(lo,hi)-cameraPosition.y)/dy;
+    return clamp(vec2(min(t.x,t.y),max(t.x,t.y)),0.,limit);
+  }
+
+  vec4 wxStratus(vec3 eye,vec3 d,vec2 span,float rim,float sunward,float limit){
+    vec3 scatter=vec3(0.);
+    float trans=1.;
+    float thickness=wxDeck.y;
+    float extinction=mix(.011,.034,wxHaze.y*wxHaze.y);
+    // Concentrate samples at the near face. Once dense, the layer hides
+    // everything farther than a few optical depths. Grazing rays can still
+    // travel kilometres through wisps along the ragged top and bottom.
+    // Anchor the spacing to the near face, independent of exit distance.
+    // A grazing ray can change length by kilometres in a few pixels.
+    float jitter=.5+(grain(gl_FragCoord.xy)-.5)*.062;
+    const float scale=1480.;
+    float width=clamp(.27*rim,15.,64.);
+    float start=span.x;
+    float stop=min(span.y,limit);
+    for(int i=0;i<24 && start<stop;i++){
+      float end=min(stop,start+width);
+      width*=1.21+.18*smoothstep(220.,1100.,start-span.x);
+      float stride=end-start;
+      float t=start+jitter*stride;
+      start=end;
+      vec3 p=eye+d*t;
+      float lod=log2(max(1.,stride*36./scale));
+      float cell=textureLod(wxField,p.xz/4700.,lod+1.).b-.5;
+      vec3 q=p/scale;
+      float puff=billows(q,lod)-.54;
+      float curl=textureLod(wxField,p.xz/(scale*.61),lod+1.).b-.5;
+      float h=p.y-wxDeck.x-1.32*rim*cell;
+      float edge=min(h,thickness-h)/rim;
+      float shape=edge+.74*puff+.65*curl;
+      float density=smoothstep(-.37,.61,shape)*(.76+.46*puff+.36*cell);
+      if(density<=0.) continue;
+      float top=smoothstep(-.18,.96,h/thickness);
+      float shade=billows(q+wxSun*.055,lod)-.54;
+      float light=clamp(.36+.13*top+.81*(puff-shade)+.87*curl+.62*cell+.17*sunward,0.,1.);
+      vec3 base=mix(wxAir*vec3(.38,.45,.55),vec3(.18,.27,.41),top);
+      vec3 lit=mix(wxAir*1.38,vec3(.97,.95,.93),top);
+      vec3 color=mix(base,lit,light);
+      float opacity=1.-exp(-density*extinction*stride);
+      scatter+=trans*opacity*color;
+      trans*=1.-opacity;
+      if(trans<.006) break;
+    }
+    return vec4(scatter,trans);
+  }
+
+  // Analytic integral of exponentially thinning mountain air. High,
+  // upward rays retain the blue sky above a low inversion.
+  float wxAerial(float distanceM,float slope){
+    float rise=distanceM*slope/1200.;
+    float avg=abs(rise)<.001 ? 1. : (1.-exp(-rise))/rise;
+    return exp(-.00015*wxHaze.w*distanceM*avg*exp(-cameraPosition.y/1200.));
+  }
+
+  vec3 wxIntegrate(vec3 surface,vec3 d,float limit){
+    vec3 eye=cameraPosition-vec3(wxDrift.x,0.,wxDrift.y);
+    float mu=max(0.,dot(d,wxSun));
+    float sunward=pow(mu,5.);
+    float base=wxDeck.x, top=base+wxDeck.y;
+    float rim=min(min(240.,wxDeck.y*.55),max(16.+48.*wxHaze.y*wxHaze.y,.28*base));
+    // Use the same quadrature nodes for sky and occluders. Rescaling the
+    // entire march to each fragment's depth imprints hidden ridgelines
+    // into the foreground cloud. Clip only the last step at the surface.
+    vec2 deck=wxInterval(base-1.8*rim,top+1.8*rim,d.y,17000.);
+    vec4 cloud=vec4(0.,0.,0.,1.);
+    if(wxDeck.w>0. && min(limit,deck.y)>deck.x)
+      cloud=wxStratus(eye,d,deck,rim,sunward,limit);
+    if(wxDeck.w<1.){
+      vec2 span=wxInterval(base,top,d.y,17000.);
+      vec4 broken=vec4(0.,0.,0.,1.);
+      if(min(limit,span.y)>span.x){
+        vec3 horizon=mix(vec3(.68,.72,.76),vec3(1.,.66,.37),.35+.65*mu);
+        broken=marchClouds(d,span.x,span.y,mu,horizon,limit);
+      }
+      cloud=mix(broken,cloud,wxDeck.w);
+    }
+    // Attenuate the background all the way to its surface, but only put
+    // foreground haze between the observer and the visible cloud face.
+    vec3 haze=wxAir*vec3(.75,.88,1.08)+vec3(.16,.115,.062)*sunward;
+    surface=mix(haze,surface,wxAerial(limit,d.y));
+    vec3 color=surface*cloud.a+mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));
+    float path=mix(deck.x,limit,cloud.a);
+    vec2 low=wxInterval(-80.,base+rim,d.y,path);
+    float stepM=(low.y-low.x)/4.;
+    float tau=0.;
+    if(stepM>0.){
+      for(int i=0;i<4;i++){
+        vec3 p=eye+d*(low.x+(float(i)+.5)*stepM);
+        float n=textureLod(wxField,p.xz/2440.,1.).b;
+        float mist=exp(-max(0.,p.y)/(23.+66.*n))*wxHaze.y*(.0004+.003*n*n);
+        float shower=wxHaze.x*(.56+.88*n)*(1.-smoothstep(base-rim,base+rim,p.y));
+        tau+=(mist+shower)*stepM;
+      }
+    }
+    return mix(haze,color,exp(-tau));
+  }
+`

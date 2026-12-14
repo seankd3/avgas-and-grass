@@ -352,7 +352,7 @@ export async function onFoot(d: Deps) {
       if (it.place === 'world') {
         const c = catalog[it.kind]
         consider({ kind: 'item', id: it.id }, it.mesh.position, Math.max(...c.half) + 0.1, 2.4, 'item')
-      } else if (it.place === 'cargo' && fit.open > 0.8 && !h)
+      } else if (it.place === 'cargo' && fit.open > 0.8 && (!h || I.isGun(h.kind)))
         consider({ kind: 'cargo', id: it.id }, it.mesh.getWorldPosition(new T.Vector3()), 0.28, 2.4, 'plane')
     }
     consider({ kind: 'door' }, fit.handle(), 0.16, 2.2, 'plane')

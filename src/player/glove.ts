@@ -197,13 +197,14 @@ export function glove(m: T.Material) {
   function onPalm(point: T.Vector3) {
     return point.multiply(cuff.scale).applyQuaternion(cuff.quaternion).addScaledVector(cuff.position, 1000)
   }
-  let lastFrom: Grasp, lastTo: Grasp, lastT: number
-  function flex(from: Grasp, to: Grasp = from, t = 0) {
+  let lastFrom: Grasp | Grip, lastTo: Grasp | Grip, lastT: number
+  function flex(from: Grasp | Grip, to: Grasp | Grip = from, t = 0) {
     if (from === lastFrom && to === lastTo && t === lastT) return
     lastFrom = from
     lastTo = to
     lastT = t
-    const start: Grip = grips[from], end: Grip = grips[to]
+    const start: Grip = typeof from === 'string' ? grips[from] : from
+    const end: Grip = typeof to === 'string' ? grips[to] : to
     const back = blend(start.back, end.back, t)
     const split = blend(start.split ?? 0, end.split ?? 0, t)
     palm.position.x = (back - 39) / 1000

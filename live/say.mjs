@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Update the crew radio panel in the running live game.
+// Update the crew radio in the running live game.
 //   node live/say.mjs working "Making the stall horn louder"
 //   node live/say.mjs done "Louder stall horn"
 //   node live/say.mjs idle

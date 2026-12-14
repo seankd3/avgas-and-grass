@@ -253,7 +253,7 @@ const temp = new T.Vector3()
 const radio = import.meta.env.VITE_LIVE ? (await import('./live')).Live : undefined
 if (carried.live && !(radio && carried.live instanceof radio))
   (carried.live as { dispose?: () => void }).dispose?.()
-const live = radio && (carried.live instanceof radio ? carried.live : new radio(canvas))
+const live = radio && (carried.live instanceof radio ? carried.live : new radio(canvas, onFoot))
 // Records the flight path and view to .live/tracks for the evolution video (tools/evolution).
 if (import.meta.env.VITE_LIVE)
   (await import('./record/recorder')).track(() => ({
@@ -648,6 +648,7 @@ function pollController(dt: number) {
     return
   }
   if (pad.pressed(button.menu)) return pause()
+  if (mode === 'walk' && pad.pressed(button.up)) live?.radio.toggle()
   if (mode === 'walk') return // On foot, src/player reads the rest of the controller.
   if (mode === 'flight' && cockpit && pad.pressed(button.b)) toggleChart()
   // A climbs out too when the dot is on the door and no cockpit control is under it (src/player).
@@ -691,6 +692,7 @@ on('keydown', (e) => {
   if (k === 'Escape') return pause()
   if (mode === 'walk') {
     // On foot, src/player handles its own keys; the binoculars stay here.
+    if (k === 'KeyJ') live?.radio.toggle()
     if (k === 'KeyZ') binoculars = !binoculars
     return
   }
@@ -1341,7 +1343,11 @@ function frame(now: number) {
   if (mode !== 'home' && !modal) onFoot.frame(dt, mode === 'walk', spot)
   updateCamera()
   onFoot.posePilot(mode === 'flight' && cockpit, mode === 'walk', modal ? 0 : dt)
-  if (live && !modal) watchCamera(dt)
+  if (live && !modal) {
+    live.radio.frame(dt, mode === 'walk' && !binoculars, seated, onFoot, aircraftModel.root,
+      sound.muted ? undefined : sound.context)
+    watchCamera(dt)
+  }
   if (!modal) career.update(dt, { mode, plane: p, camera, eye: camera.position })
   if (canInteract()) cockpitControls.look(camera)
   if (freeze || now > hudTimer) {
@@ -1463,6 +1469,7 @@ if (live && import.meta.hot) {
   import.meta.hot.accept()
   hot.dispose((data: Partial<Carry>) => {
     cancelAnimationFrame(raf)
+    live.radio.detach()
     pipeline.dispose()
     if (query) gl.deleteQuery(query)
     nav.root.removeFromParent()

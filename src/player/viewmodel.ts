@@ -214,6 +214,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
       rig.updateMatrixWorld(true)
       return jc.spout.getWorldPosition(out)
     },
+    get empty() { return shown === null },
     get ready() {
       return equip > 0.85 && shown !== null && !dropping
     },

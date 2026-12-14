@@ -46,9 +46,11 @@ This build covers one airplane and two strips. It has a tire swap, basic engine 
 
 ## Live play loop
 
-`npm run live` serves the game at [127.0.0.1:5178](http://127.0.0.1:5178/) with a crew radio panel for developing while someone plays. It listens to the microphone and cuts a note at each pause. Each note is transcribed on this machine by Parakeet TDT 0.6B v2 and saved with a screenshot and flight state to `.live/log.jsonl`. Press **V** or **D-pad ←** to turn the mic off or on. The browser asks for mic permission once.
+`npm run live` serves the game at [127.0.0.1:5178](http://127.0.0.1:5178/) with a handheld crew radio for developing while someone plays. It listens to the microphone and cuts a note at each pause. Each note is transcribed on this machine by Parakeet TDT 0.6B v2 and saved with a screenshot and flight state to `.live/log.jsonl`. Press **V** or **D-pad ←** to turn the mic off or on. The browser asks for mic permission once.
 
-The panel shows what was heard and what the developer is working on. Post status with `node live/say.mjs working "TEXT"`, `done "TEXT"` or `idle`. Code edits reload the page and the flight resumes where it was. After a reload, click or press a key to restore sound.
+On foot, press **J** or **D-pad ↑** to raise or lower the radio. Updates raise it automatically when your hands are free. If you’re carrying something, the LCD waits until you put it down. In the cockpit, glance at the right window sill. The lamp is green while listening, red while recording, amber while waiting, sending or reporting a fault, and dark with the mic off.
+
+Use `node live/say.mjs working "TEXT"`, `done "TEXT"` or `idle` to post status. Use `ask "TEXT"` for a question. The set chirps once and flashes until `clear` dismisses the question. Updates and questions are read aloud after the player stops speaking. A code swap keeps the set and its message. After a full reload, click or press a key to restore sound.
 
 Set up the transcriber once: `uv venv -p 3.12 ~/.local/share/gg-live/.venv && uv pip install --python ~/.local/share/gg-live/.venv/bin/python "onnx-asr[cpu,hub]"`, then load the model once with network access. Set `GG_LIVE_PYTHON` to use another interpreter. Notes and audio stay in `.live/`, which git ignores. The production build leaves the radio out.
 

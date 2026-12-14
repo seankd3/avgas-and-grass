@@ -966,6 +966,8 @@ export async function onFoot(d: Deps) {
     step,
     frame,
     viewRig: view.rig,
+    finishes: { glove: mats.glove, env: mats.env },
+    get handsFree() { return !transition && !held() && view.empty },
     view: viewCamera,
     posePilot(seated: boolean, walking: boolean, dt: number) {
       pilot.pose(seated, walking ? transition : null, d.camera, dt)

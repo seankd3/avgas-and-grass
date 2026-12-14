@@ -1,6 +1,7 @@
 // Crew radio for `npm run live`: listens to the player, sends each spoken note with a
 // screenshot and game state to the dev server, and shows what the developer is working on.
-import './live.css'
+import { CrewRadio, type Pilot } from './radio'
+import { message, type Message } from './radio/display'
 
 type Status = { working: string; ask?: string; done: { text: string; at: number }[] }
 type Mic = 'off' | 'waiting' | 'blocked' | 'listening' | 'hearing' | 'sending'
@@ -69,12 +70,6 @@ export class Gate {
   }
 }
 
-const ago = (at: number) => {
-  const s = (Date.now() - at) / 1000
-  return s < 45 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago'
-}
-const escape = (s: string) => s.replace(/[&<>"]/g, (c) => '&#' + c.charCodeAt(0) + ';')
-
 export class Live {
   private message = ''
   private failure = '' // why the mic could not open
@@ -95,55 +90,45 @@ export class Live {
   }
   private pending = new Set<string>()
   private lapsed = 0
-  private heard = { text: '', at: 0 }
   private status: Status = { working: '', done: [] }
-  private readonly box = document.createElement('aside')
-  private readonly toast = document.createElement('div')
-  // A large card for when the developer needs an answer or has something important to show.
-  private readonly question = document.createElement('div')
-  private toastTimer = 0
+  readonly radio: CrewRadio
   private readonly cleanup: (() => void)[] = []
   // Game state sent with each note. The game replaces it when its code is swapped.
   state: () => unknown = () => null
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
-    this.box.id = 'radio'
-    this.toast.id = 'landed'
-    this.toast.hidden = true
-    this.question.id = 'ask'
-    this.question.hidden = true
-    document.body.append(this.box, this.toast, this.question)
+  constructor(private readonly canvas: HTMLCanvasElement, pilot: Pilot) {
+    this.radio = new CrewRadio(pilot.finishes)
     const gesture = () => this.resume()
     addEventListener('pointerdown', gesture)
     addEventListener('keydown', gesture)
     const onStatus = (s: Status) => this.update(s)
     const onHeard = (h: { id: string; text: string; error?: string }) => {
       if (!this.pending.delete(h.id)) return // another tab's note
-      if (h.text) this.heard = { text: h.text, at: Date.now() }
+      if (h.text) this.radio.remember(message('HEARD', h.text))
       this.message = h.error ?? ''
       this.render()
     }
     import.meta.hot?.on('gg:status', onStatus)
     import.meta.hot?.on('gg:heard', onHeard)
-    const timer = setInterval(() => this.render(), 5000)
     const talk = setInterval(() => this.pump(), 250)
     this.cleanup.push(() => {
       removeEventListener('pointerdown', gesture)
       removeEventListener('keydown', gesture)
       import.meta.hot?.off('gg:status', onStatus)
       import.meta.hot?.off('gg:heard', onHeard)
-      clearInterval(timer)
       clearInterval(talk)
-      clearTimeout(this.toastTimer)
       if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel()
-      this.box.remove()
-      this.toast.remove()
-      this.question.remove()
+      this.radio.dispose()
     })
+    const initial = this.status
     void fetch('/__live/status')
       .then((r) => r.json())
       .then((s: Status) => {
+        if (this.status !== initial) return // a push beat the initial fetch
         this.status = s
+        if (s.working) this.radio.working(s.working, true)
+        else if (s.done[0]) this.radio.remember(message('UPDATE LANDED', s.done[0].text))
+        if (s.ask) this.radio.ask(s.ask)
         this.render()
       })
     if (this.wanted) void this.open()
@@ -155,17 +140,15 @@ export class Live {
     for (const f of this.cleanup) f()
   }
 
-  // A newly landed change pops up mid-screen for a few seconds.
   private update(s: Status) {
     const latest = s.done[0]
-    if (latest && latest.at !== this.status.done[0]?.at) {
-      this.toast.innerHTML = '<small>Update landed</small>' + escape(latest.text)
-      this.toast.hidden = false
-      clearTimeout(this.toastTimer)
-      this.toastTimer = window.setTimeout(() => (this.toast.hidden = true), 6000)
-      this.say('Update landed. ' + latest.text)
+    if (s.working !== this.status.working) this.radio.working(s.working)
+    if (latest && latest.at !== this.status.done[0]?.at)
+      this.say('Update landed. ' + latest.text, this.radio.receive(message('UPDATE LANDED', latest.text)))
+    if (s.ask !== this.status.ask) {
+      this.radio.ask(s.ask)
+      if (s.ask) this.say(s.ask)
     }
-    if (s.ask && s.ask !== this.status.ask) this.say(s.ask)
     this.status = s
     this.render()
   }
@@ -174,19 +157,24 @@ export class Live {
   // speech synthesis plays outside the page's echo cancellation.
   // Lines wait until the player has been quiet for a moment, so the radio never talks over them.
   private speaking = 0
-  private lines: string[] = []
+  private lines: { text: string; screen?: Message }[] = []
   private lastVoice = 0
-  private say(text: string) {
+  private say(text: string, screen?: Message) {
     if (typeof speechSynthesis === 'undefined') return
-    this.lines.push(text)
+    this.lines.push({ text, screen })
   }
   private pump() {
     if (!this.lines.length || this.speaking || this.note || performance.now() - this.lastVoice < 1500) return
-    const line = new SpeechSynthesisUtterance(this.lines.shift())
+    const next = this.lines.shift()!
+    const line = new SpeechSynthesisUtterance(next.text)
     const voices = speechSynthesis.getVoices().filter((v) => v.lang.startsWith('en'))
     line.voice = voices.find((v) => v.localService) ?? voices[0] ?? null
     line.rate = 1.05
-    line.onend = line.onerror = () => (this.speaking = Math.max(0, this.speaking - 1))
+    line.onend = line.onerror = () => {
+      this.speaking = Math.max(0, this.speaking - 1)
+      this.radio.speaking()
+    }
+    this.radio.speaking(next.screen)
     this.speaking++
     speechSynthesis.speak(line)
   }
@@ -371,51 +359,12 @@ export class Live {
     return new Promise<Blob | null>((resolve) => copy.toBlob(resolve, 'image/jpeg', quality))
   }
 
-
   private render() {
-    const ask = this.status.ask ?? ''
-    this.question.hidden = !ask
-    if (ask && this.question.dataset.last !== ask) {
-      this.question.innerHTML = '<small>Crew chief · reply by voice</small>' + escape(ask)
-      this.question.dataset.last = ask
-    }
-    const suspended = this.suspended
-    const label = suspended
-      ? document.body.classList.contains('xbox')
-        ? 'Click or press a key to resume'
-        : 'Press any key to resume'
-      : {
-          off: 'Mic off',
-          waiting: 'Waiting for mic',
-          blocked: this.failure,
-          listening: 'Listening',
-          hearing: 'Hearing you…',
-          sending: 'Transcribing…',
-        }[this.mic]
-    const heard = this.heard.text && Date.now() - this.heard.at < 20000
-    const fresh = (at: number) => Date.now() - at < 30000
-    let html =
-      '<header><i class="mic ' +
-      (suspended ? 'blocked' : this.mic) +
-      '"></i><b>Crew radio</b><span>' +
-      escape(label) +
-      '</span><kbd>V</kbd></header>'
-    if (this.message) html += '<p class="warn">' + escape(this.message) + '</p>'
-    if (heard) html += '<p class="heard"><small>Heard</small>“' + escape(this.heard.text) + '”</p>'
-    if (this.status.working)
-      html += '<p class="working"><small>Working on</small>' + escape(this.status.working) + '</p>'
-    for (const d of this.status.done.slice(0, 3))
-      html +=
-        '<p class="done' +
-        (fresh(d.at) ? ' fresh' : '') +
-        '"><small>' +
-        (fresh(d.at) ? 'Landed' : ago(d.at)) +
-        '</small>' +
-        escape(d.text) +
-        '</p>'
-    if (this.box.dataset.last !== html) {
-      this.box.innerHTML = html
-      this.box.dataset.last = html
-    }
+    const mic = this.mic
+    this.radio.led = this.suspended || mic === 'blocked' || this.message ? 0xff8c16
+      : mic === 'hearing' ? 0xff2512 : mic === 'waiting' || mic === 'sending' ? 0xffca33
+      : mic === 'listening' ? 0x61ff75 : 0x403e35
+    const warning = this.message || this.failure || (this.suspended ? 'Press any key to resume' : '')
+    this.radio.warning(warning)
   }
 }

@@ -11,7 +11,7 @@ const hangover = 1.4 // seconds of quiet that end a note
 const longest = 30
 const shortest = 0.35 // seconds of voiced audio for a note to count
 const optOut = 'gg-live-mic-off'
-const lapseEvery = 3000 // ms between time-lapse frames
+const lapseEvery = 8000 // ms between time-lapse frames; each grab stalls the GPU briefly
 
 // Batches 128-sample render quanta into ~20 ms blocks for the main thread.
 const tap = `class Tap extends AudioWorkletProcessor {
@@ -356,7 +356,7 @@ export class Live {
     if (now - this.lapsed < lapseEvery || document.hidden) return
     this.lapsed = now
     const id = 'tl-' + new Date().toISOString().replace(/[:.]/g, '-')
-    void this.grab(1920, 0.9).then(
+    void this.grab(1600, 0.88).then(
       (jpg) => jpg && fetch('/__live/shot/' + id, { method: 'POST', body: jpg }).catch(() => {}),
     )
   }

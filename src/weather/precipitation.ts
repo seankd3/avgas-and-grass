@@ -27,13 +27,17 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
       seconds: { value: 0 },
       frozen: { value: 0 },
       density: { value: 0 },
+      useSceneDepth: { value: 0 },
+      sceneDepth: { value: null as T.DepthTexture | null },
+      clipPlanes: { value: new T.Vector2(0.45, 17000) },
+      invRes: { value: new T.Vector2(1, 1) },
     },
     vertexShader: `
       attribute vec4 seed;
       uniform vec3 offset, relative;
       uniform float seconds, frozen, density;
       varying vec2 xy;
-      varying float opacity;
+      varying float opacity, vDepth;
       void main(){
         const float span=${size}.;
         vec3 p=mod(seed.xyz*span+offset,span)-.5*span;
@@ -48,14 +52,22 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
         vec2 along=normalize(trail+vec2(.00001,0.));
         eye.xy+=along*position.y*(length(trail)*.5+width)+vec2(-along.y,along.x)*position.x*width;
         xy=position.xy;
+        vDepth=-eye.z;
         gl_Position=projectionMatrix*vec4(eye,1.);
         if(eye.z>-.25 || opacity<=.001) gl_Position=vec4(2.,2.,2.,1.);
       }`,
     fragmentShader: `
       varying vec2 xy;
-      varying float opacity;
-      uniform float frozen;
+      varying float opacity, vDepth;
+      uniform float frozen, useSceneDepth;
+      uniform sampler2D sceneDepth;
+      uniform vec2 clipPlanes, invRes;
       void main(){
+        if(useSceneDepth>.5){
+          float d=texture2D(sceneDepth,gl_FragCoord.xy*invRes).r;
+          float z=clipPlanes.x/mix(1.,clipPlanes.x/clipPlanes.y,d);
+          if(vDepth>z+.05) discard;
+        }
         float a=1.-smoothstep(.04,1.,dot(xy,xy));
         gl_FragColor=vec4(.88,.94,1.,a*opacity*mix(.47,.96,frozen));
       }`,
@@ -64,11 +76,19 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
   particles.frustumCulled = false
   particles.renderOrder = 6
   scene.add(particles)
-  let last = -1
-  return (camera: T.Camera) => {
+  const deferredScene = new T.Scene()
+  const deferredMesh = new T.Mesh(geometry, material)
+  deferredMesh.frustumCulled = false
+  deferredScene.add(deferredMesh)
+  const drawBuf = new T.Vector2()
+  let last = -1,
+    active = false,
+    deferred = false
+  const update = (camera: T.Camera) => {
     const { rain, snow } = weather.sample(camera.position)
     const amount = rain + snow
-    particles.visible = amount > 0.002
+    active = amount > 0.002
+    particles.visible = active && !deferred
     const dt = last < 0 ? 0 : weather.time - last
     last = weather.time
     const frozen = snow / Math.max(0.001, amount)
@@ -85,4 +105,27 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
     material.uniforms.density.value = Math.min(1, amount * 4)
     geometry.instanceCount = Math.min(count, Math.ceil(count * amount))
   }
+  function setDeferred(next: boolean) {
+    deferred = next
+    particles.visible = active && !deferred
+  }
+  function renderDeferred(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, depthTex: T.DepthTexture) {
+    if (!active) return
+    renderer.getDrawingBufferSize(drawBuf)
+    material.uniforms.useSceneDepth.value = 1
+    material.uniforms.sceneDepth.value = depthTex
+    material.uniforms.clipPlanes.value.set(camera.near, camera.far)
+    material.uniforms.invRes.value.set(1 / Math.max(1, drawBuf.x), 1 / Math.max(1, drawBuf.y))
+    material.depthTest = false
+    const prevClear = renderer.autoClear
+    renderer.autoClear = false
+    try {
+      renderer.render(deferredScene, camera)
+    } finally {
+      renderer.autoClear = prevClear
+      material.depthTest = true
+      material.uniforms.useSceneDepth.value = 0
+    }
+  }
+  return Object.assign(update, { setDeferred, renderDeferred })
 }

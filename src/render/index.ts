@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { altitude, smooth } from '../land'
+import type { VolumetricClouds } from '../weather/volumetric'
 import { createPost, type PostQuality } from './post'
 import { reflectLayer } from './reflection'
 import { reconstruction } from './upscale'
@@ -25,6 +26,12 @@ export type QualitySettings = {
   readonly reflection: number
 }
 
+export type CloudPipeline = {
+  readonly volumetric: VolumetricClouds
+  setDeferredPrecip(deferred: boolean): void
+  renderDeferredPrecip(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, depthTex: T.DepthTexture): void
+}
+
 export function createPipeline(
   renderer: T.WebGLRenderer,
   scene: T.Scene,
@@ -32,6 +39,7 @@ export function createPipeline(
   sun: T.DirectionalLight,
   settings: QualitySettings = defaultQuality,
   prepareReflection?: (renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera) => void,
+  clouds?: CloudPipeline,
 ) {
   renderer.outputColorSpace = T.SRGBColorSpace
   renderer.toneMapping = T.ACESFilmicToneMapping
@@ -199,11 +207,16 @@ export function createPipeline(
         const ratio = renderer.getPixelRatio()
         renderer.setViewport(0, 0, frame.image.width / ratio, frame.image.height / ratio)
       }
+      if (post && clouds) {
+        clouds.volumetric.renderSky(renderer, camera, post.world.width, post.world.height)
+        clouds.setDeferredPrecip(true)
+      }
       if (post) renderer.setRenderTarget(post.world)
       post?.history?.begin(camera, cockpit)
       renderer.render(scene, camera)
       post?.history?.end()
-      post?.render(camera, cockpit, direction, sun.intensity)
+      post?.render(camera, cockpit, direction, sun.intensity, clouds?.volumetric)
+      if (post && clouds) clouds.renderDeferredPrecip(renderer, camera, post.world.depthTexture!)
       if (frame) {
         renderer.copyFramebufferToTexture(frame)
         renderer.setViewport(viewport)
@@ -242,6 +255,8 @@ export function createPipeline(
       scene.matrixWorldAutoUpdate = false
       renderer.render(scene, close)
     } finally {
+      clouds?.volumetric.resetFlags()
+      clouds?.setDeferredPrecip(false)
       post?.history?.end()
       if (post && renderer.getRenderTarget()) renderer.setRenderTarget(null)
       if (frame) renderer.setViewport(viewport)

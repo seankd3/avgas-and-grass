@@ -41,6 +41,7 @@ export function cloudVolume() {
 // self-shadow and warm, translucent rims against the cool undersides.
 export const cumulus = `
   uniform highp sampler3D wxVolume;
+  uniform float wxJitter;
   float grain(vec2 pixel){
     // Static integer hash avoids regular diagonal dither patterns in clear sky.
     uint h=uint(pixel.x)+8192u*uint(pixel.y);
@@ -51,16 +52,20 @@ export const cumulus = `
   float billows(vec3 p,float lod){
     return textureLod(wxVolume,p,lod).r;
   }
-  vec4 marchClouds(vec3 d,float start,float end,float mu,vec3 horizon,float limit){
+  vec4 marchClouds(vec3 d,float start,float end,float mu,vec3 horizon,float limit,out float hitT){
+    hitT=clamp(.5*(start+min(end,limit)),100.,17000.);
+    if(wxDeck.z<=.001) return vec4(0.,0.,0.,1.);
     vec3 scatter=vec3(0.);
     float trans=1.;
+    float tWeight=0., tAccum=0.;
     // Spend more samples on the long paths towards the horizon.
-    float steps=mix(14.,26.,smoothstep(660.,2300.,end-start));
+    float steps=mix(10.,18.,smoothstep(660.,2300.,end-start));
     float stride=(end-start)/steps;
     // Band-limit each octave to the march spacing. Grazing rays
     // cross many metres per step near the horizon.
     float lod=log2(max(1.,(end-start)/16.)/64.);
-    float jitter=.5+mix(.42,1.,smoothstep(590.,1020.,end-start))*(grain(gl_FragCoord.xy)-.5);
+    float g=fract(grain(gl_FragCoord.xy)+wxJitter);
+    float jitter=.5+mix(.42,1.,smoothstep(590.,1020.,end-start))*(g-.5);
     vec3 eye=vec3(cameraPosition.x-wxDrift.x,cameraPosition.y-wxDeck.x,cameraPosition.z-wxDrift.y);
     float backlight=pow(mu,12.);
     float shade=wxHaze.w;
@@ -73,11 +78,14 @@ export const cumulus = `
       float h=clamp(at.y/wxDeck.y,0.,1.);
       vec3 p=at/4740.;
       float coverage=textureLod(wxField,p.xz*.47,max(.5,lod+1.45)).b;
+      float falloff=.71*wxDeck.z-.782-.28*h*h;
+      float baseField=.5+1.53*(coverage-.5);
+      // Skip all 3D volume lookups when even max n, detail and curl leave density <= 0.
+      if(baseField+falloff < -(.54+.30+.13)*.46) continue;
       float n=billows(p,max(0.,lod-.78));
       // Detail and curl are normalized textures. Skip both lookups only
       // if their maximum contribution still leaves this sample empty.
-      float coarse=.5+1.53*(coverage-.5)+.54*(n-.54);
-      float falloff=.71*wxDeck.z-.782-.28*h*h;
+      float coarse=baseField+.54*(n-.54);
       if(coarse+falloff < -(.30+.13)*.46) continue;
       vec3 q=p.zxy*3.17+vec3(.17,.39,.58);
       float detail=billows(q,max(0.,lod+.63));
@@ -94,11 +102,15 @@ export const cumulus = `
         light+=vec3(1.,.67,.35)*backlight*exp(-density*6.)*(1.-shade);
         float opacity=1.-exp(-density*width*.045);
         float haze=smoothstep(2600.,14900.,t);
-        scatter+=trans*opacity*mix(light,mix(horizon,wxAir,shade),haze);
+        float w=trans*opacity;
+        scatter+=w*mix(light,mix(horizon,wxAir,shade),haze);
+        tAccum+=w*t;
+        tWeight+=w;
         trans*=1.-opacity;
         if(trans<.015) break;
       }
     }
+    if(tWeight>1e-4) hitT=tAccum/tWeight;
     return vec4(scatter,trans);
   }
 `

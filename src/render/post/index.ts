@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
+import type { VolumetricClouds } from '../../weather/volumetric'
 import { fullscreen } from '../upscale'
 import { bloom } from './bloom'
 import { temporal } from './temporal'
@@ -59,6 +60,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
   const blur = new T.ShaderMaterial({
     ...screen, fragmentShader: bloom, uniforms: { source: { value: close.texture } },
   })
+  const wxSlabRel = new T.Vector2(), wxViewY = new T.Vector3()
   const finish = new T.ShaderMaterial({
     ...screen, toneMapped: true, fragmentShader: cameraImage(taau),
     defines: { CAMERA_HDR: 1, MOTION: motion },
@@ -66,7 +68,12 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       ...shared, ...history?.shared, frame: { value: world.texture }, contact: { value: contact.texture },
       closeBloom: { value: close.texture }, wideBloom: { value: wide.texture },
       sharpness: { value: 0 }, sunUV: { value: sunUV }, aspect: { value: 1 },
-      previousClip: { value: previousClip },
+      previousClip: { value: previousClip }, frustum: { value: frustum },
+      wxSceneCloud: { value: null as T.Texture | null },
+      wxHasSceneCloud: { value: 0 },
+      wxMinBound: { value: 0 },
+      wxSlabRel: { value: wxSlabRel },
+      wxViewY: { value: wxViewY },
     },
   })
   const quad = new FullScreenQuad()
@@ -86,7 +93,13 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
     finish.uniforms.sharpness.value = .28 + .18 * T.MathUtils.clamp(2 * (1 - scale), 0, 1)
     lastCockpit = undefined
   }
-  function render(camera: T.PerspectiveCamera, cockpit: boolean, direction: T.Vector3, intensity: number) {
+  function render(
+    camera: T.PerspectiveCamera,
+    cockpit: boolean,
+    direction: T.Vector3,
+    intensity: number,
+    clouds?: VolumetricClouds,
+  ) {
     shared.contactRange.value = Math.min(130, (visibility.get(camera) ?? Infinity) * .4)
     clipPlanes.set(camera.near, camera.far)
     const p = camera.projectionMatrix.elements
@@ -112,6 +125,25 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       lastEye.copy(camera.position)
       lastRotation.copy(camera.quaternion)
       lastCockpit = cockpit
+    }
+    if (clouds) {
+      const jitter = history?.shared.jitter.value
+      const active = clouds.renderScene(renderer, camera, world.depthTexture!, world.width, world.height, jitter)
+      if (active) {
+        finish.uniforms.wxSceneCloud.value = clouds.sceneTexture
+        finish.uniforms.wxHasSceneCloud.value = 1
+        finish.uniforms.wxMinBound.value = clouds.minBound
+        wxSlabRel.copy(clouds.slabRel)
+        wxViewY.set(
+          clouds.camRight.y * frustum.x,
+          clouds.camUp.y * frustum.y,
+          clouds.camRight.y * frustum.z + clouds.camUp.y * frustum.w + clouds.camFwd.y,
+        )
+      } else {
+        finish.uniforms.wxHasSceneCloud.value = 0
+      }
+    } else {
+      finish.uniforms.wxHasSceneCloud.value = 0
     }
     // Each post pass draws an opaque fullscreen triangle, so per-pass clears are redundant.
     const prevClear = renderer.autoClear

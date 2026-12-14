@@ -101,5 +101,10 @@ export function weather(scene: T.Scene, field: T.Texture) {
   light(sun.target.position)
   // Preserve landscape's light(focus) call and expose the fixed-step
   // simulation separately from per-view rendering and audio.
-  return Object.assign(light, { system })
+  const clouds = {
+    volumetric: dome.volumetric,
+    setDeferredPrecip: drops.setDeferred,
+    renderDeferredPrecip: drops.renderDeferred,
+  }
+  return Object.assign(light, { system, clouds })
 }

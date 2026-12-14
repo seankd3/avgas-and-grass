@@ -110,6 +110,7 @@ const pipeline = createPipeline(
   world.weather.sun,
   { ...activeQuality, temporal: temporalAA },
   world.prepareReflection,
+  world.clouds,
 )
 // The career: jobs on the office corkboard, the kneeboard, cargo, the radio and the logbook.
 // The wing tanks are owned by the on-foot module (src/player), which is created below; until then

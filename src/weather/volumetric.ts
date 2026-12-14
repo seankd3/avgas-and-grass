@@ -1,0 +1,392 @@
+import * as T from 'three'
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
+import { fullscreen } from '../render/upscale'
+import { depth } from '../render/post/occlusion'
+import { air } from './fog'
+
+export type VolumetricClouds = ReturnType<typeof createVolumetricClouds>
+
+// Outputs pre-multiplied sky atmosphere (rgb = wxLight * inscatter, a = trans)
+// so the full-res sky dome resolves in one bilinear fetch: sky * c.a + c.rgb.
+const skyFrag = /* glsl */ `
+  // WX_VOL_PASS
+  uniform vec3 wxCamPos, wxCamRight, wxCamUp, wxCamFwd;
+  uniform vec4 wxFrustum;
+  uniform vec3 wxPrevRight, wxPrevUp, wxPrevFwd, wxCamDelta;
+  uniform vec4 wxPrevFrustum;
+  uniform vec2 wxDriftDelta, wxSkyTexel, wxSlabRel;
+  uniform float wxHistoryValid, wxHistoryBlend, wxFrameParity, wxHalfRate;
+  uniform sampler2D wxPrevCloud;
+  varying vec2 vUv;
+  #define cameraPosition wxCamPos
+  ${air}
+  void main(){
+    vec3 viewRay=vec3(vUv*wxFrustum.xy+wxFrustum.zw,-1.);
+    vec3 d=normalize(wxCamRight*viewRay.x+wxCamUp*viewRay.y+wxCamFwd);
+    float sdy=abs(d.y)<1e-6 ? 1e-6 : d.y;
+    vec2 dt=wxSlabRel/sdy;
+    vec2 bound=clamp(vec2(min(dt.x,dt.y),max(dt.x,dt.y)),0.,17000.);
+    bool hitSlab=bound.y>bound.x && (wxDeck.z>.001 || wxDeck.w>.001);
+    // Warp-coherent 8x4 tile half-rate temporal reprojection on steady flight.
+    if(hitSlab && wxHistoryValid>.5 && wxHalfRate>.5){
+      ivec2 tile=ivec2(gl_FragCoord.xy)>>ivec2(3,2);
+      if(((tile.x+tile.y)&1)!=int(wxFrameParity)){
+        float approxT=clamp(mix(bound.x,bound.y,.35),100.,17000.);
+        vec3 rel=d*approxT+wxCamDelta-vec3(wxDriftDelta.x,0.,wxDriftDelta.y);
+        float pz=dot(rel,wxPrevFwd);
+        if(pz>1.){
+          vec2 prevUv=vec2(
+            (dot(rel,wxPrevRight)/pz-wxPrevFrustum.z)/wxPrevFrustum.x,
+            (dot(rel,wxPrevUp)/pz-wxPrevFrustum.w)/wxPrevFrustum.y
+          );
+          vec2 lo=.5*wxSkyTexel, hi=1.-lo;
+          if(prevUv.x>=lo.x && prevUv.x<=hi.x && prevUv.y>=lo.y && prevUv.y<=hi.y){
+            gl_FragColor=texture2D(wxPrevCloud,prevUv);
+            return;
+          }
+        }
+      }
+    }
+    vec3 eye=cameraPosition-vec3(wxDrift.x,0.,wxDrift.y);
+    float mu=max(0.,dot(d,wxSun));
+    float sunward=pow(mu,5.);
+    float base=wxDeck.x;
+    float rim=wxRim();
+    vec2 deck=vec2(0.);
+    float path=17000., hitT=17000.;
+    vec4 cloud=vec4(0.,0.,0.,1.);
+    if(hitSlab) cloud=wxMarch(eye,d,17000.,mu,sunward,rim,deck,path,hitT);
+    vec3 haze=wxAir*vec3(.75,.88,1.08)+vec3(.16,.115,.062)*sunward;
+    float aerial=wxAerial(17000.,d.y);
+    vec3 scatter=haze*(1.-aerial)*cloud.a;
+    if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));
+    vec2 low;
+    float tau=wxLowTau(eye,d,base,rim,path,low);
+    wxApplySnow(eye,d,low,haze,tau);
+    float lowTrans=exp(-tau);
+    float trans=aerial*cloud.a*lowTrans;
+    vec4 curr=vec4(wxLight*mix(haze,scatter,lowTrans),trans);
+    if(hitSlab && wxHistoryValid>.5){
+      vec3 rel=d*hitT+wxCamDelta-vec3(wxDriftDelta.x,0.,wxDriftDelta.y);
+      float pz=dot(rel,wxPrevFwd);
+      if(pz>1.){
+        vec2 prevUv=vec2(
+          (dot(rel,wxPrevRight)/pz-wxPrevFrustum.z)/wxPrevFrustum.x,
+          (dot(rel,wxPrevUp)/pz-wxPrevFrustum.w)/wxPrevFrustum.y
+        );
+        vec2 lo=.5*wxSkyTexel, hi=1.-lo;
+        if(prevUv.x>=lo.x && prevUv.x<=hi.x && prevUv.y>=lo.y && prevUv.y<=hi.y){
+          vec4 prev=texture2D(wxPrevCloud,prevUv);
+          float diff=length(curr-prev);
+          float alpha=clamp(wxHistoryBlend+diff*.45,wxHistoryBlend,.75);
+          curr=mix(prev,curr,alpha);
+        }
+      }
+    }
+    gl_FragColor=curr;
+  }
+`
+
+// Computes the exact C0-continuous delta from airSurface (which already applied
+// aerial, clearAir, and low-altitude tau up to bound.x) to full wxIntegrate.
+const sceneFrag = /* glsl */ `
+  // WX_VOL_PASS
+  uniform vec3 wxCamPos, wxCamRight, wxCamUp, wxCamFwd;
+  uniform vec4 wxFrustum;
+  uniform vec2 wxSlabRel;
+  uniform float wxMinBound;
+  varying vec2 vUv;
+  ${depth}
+  #define cameraPosition wxCamPos
+  ${air}
+  void main(){
+    float z=distanceAt(vUv);
+    if(z>=16500. || z<=wxMinBound){
+      gl_FragColor=vec4(0.,0.,0.,1.);
+      return;
+    }
+    vec3 viewRay=vec3(vUv*wxFrustum.xy+wxFrustum.zw,-1.);
+    float rayLen=length(viewRay);
+    vec3 d=normalize(wxCamRight*viewRay.x+wxCamUp*viewRay.y+wxCamFwd);
+    float limit=z*rayLen;
+    float sdy=abs(d.y)<1e-6 ? 1e-6 : d.y;
+    vec2 dt=wxSlabRel/sdy;
+    vec2 bound=clamp(vec2(min(dt.x,dt.y),max(dt.x,dt.y)),0.,17000.);
+    if(min(limit,bound.y)<=bound.x){
+      gl_FragColor=vec4(0.,0.,0.,1.);
+      return;
+    }
+    float base=wxDeck.x;
+    float rim=wxRim();
+    vec3 eye=cameraPosition-vec3(wxDrift.x,0.,wxDrift.y);
+    float mu=max(0.,dot(d,wxSun));
+    float sunward=pow(mu,5.);
+    vec2 deck;
+    float path, hitT;
+    vec4 cloud=wxMarch(eye,d,limit,mu,sunward,rim,deck,path,hitT);
+    vec3 haze=wxAir*vec3(.75,.88,1.08)+vec3(.16,.115,.062)*sunward;
+    vec2 low0, lowFull;
+    float tau0=wxLowTau(eye,d,base,rim,bound.x,low0);
+    float tauFull=wxLowTau(eye,d,base,rim,path,lowFull);
+    vec3 haze0=haze, hazeFull=haze;
+    wxApplySnow(eye,d,low0,haze0,tau0);
+    wxApplySnow(eye,d,lowFull,hazeFull,tauFull);
+    float t0=exp(-tau0);
+    float tFull=exp(-tauFull);
+    float t1=t0>1e-6 ? tFull/t0 : 0.;
+    vec3 cloudLit=cloud.a<1. ? mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y)) : vec3(0.);
+    float trans=cloud.a*t1;
+    vec3 inscatter=wxLight*(cloudLit*tFull+hazeFull*(1.-tFull)-haze0*(1.-t0)*trans);
+    float blend=smoothstep(4.,9.,limit);
+    gl_FragColor=vec4(inscatter*blend,mix(1.,trans,blend));
+  }
+`
+
+export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, disabled = false) {
+  const skyOpts: T.RenderTargetOptions = {
+    format: T.RGBAFormat,
+    type: T.HalfFloatType,
+    depthBuffer: false,
+    minFilter: T.LinearFilter,
+    magFilter: T.LinearFilter,
+  }
+  const sceneOpts: T.RenderTargetOptions = {
+    format: T.RGBAFormat,
+    type: T.HalfFloatType,
+    depthBuffer: false,
+    minFilter: T.NearestFilter,
+    magFilter: T.NearestFilter,
+  }
+  let skyRead = new T.WebGLRenderTarget(1, 1, skyOpts)
+  let skyWrite = new T.WebGLRenderTarget(1, 1, skyOpts)
+  const sceneTarget = new T.WebGLRenderTarget(1, 1, sceneOpts)
+
+  const camPos = new T.Vector3()
+  const camRight = new T.Vector3(), camUp = new T.Vector3(), camFwd = new T.Vector3()
+  const frustum = new T.Vector4()
+  const prevPos = new T.Vector3()
+  const prevRight = new T.Vector3(), prevUp = new T.Vector3(), prevFwd = new T.Vector3()
+  const prevFrustum = new T.Vector4()
+  const camDelta = new T.Vector3()
+  const prevDrift = new T.Vector2(), driftDelta = new T.Vector2()
+  const skyTexel = new T.Vector2(), slabRel = new T.Vector2()
+  const clipPlanes = new T.Vector2()
+  let minBound = 0
+
+  const skyMat = new T.ShaderMaterial({
+    vertexShader: fullscreen,
+    fragmentShader: skyFrag,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+    uniforms: {
+      ...uniforms,
+      wxCamPos: { value: camPos },
+      wxCamRight: { value: camRight },
+      wxCamUp: { value: camUp },
+      wxCamFwd: { value: camFwd },
+      wxFrustum: { value: frustum },
+      wxPrevRight: { value: prevRight },
+      wxPrevUp: { value: prevUp },
+      wxPrevFwd: { value: prevFwd },
+      wxPrevFrustum: { value: prevFrustum },
+      wxCamDelta: { value: camDelta },
+      wxDriftDelta: { value: driftDelta },
+      wxSkyTexel: { value: skyTexel },
+      wxSlabRel: { value: slabRel },
+      wxHistoryValid: { value: 0 },
+      wxHistoryBlend: { value: 0.28 },
+      wxFrameParity: { value: 0 },
+      wxHalfRate: { value: 0 },
+      wxPrevCloud: { value: skyRead.texture },
+    },
+  })
+
+  const sceneDepthUniform = { value: null as T.DepthTexture | null }
+  const sceneMat = new T.ShaderMaterial({
+    vertexShader: fullscreen,
+    fragmentShader: sceneFrag,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+    uniforms: {
+      ...uniforms,
+      wxCamPos: { value: camPos },
+      wxCamRight: { value: camRight },
+      wxCamUp: { value: camUp },
+      wxCamFwd: { value: camFwd },
+      wxFrustum: { value: frustum },
+      wxSlabRel: { value: slabRel },
+      wxMinBound: { value: 0 },
+      sceneDepth: sceneDepthUniform,
+      clipPlanes: { value: clipPlanes },
+      contactRange: { value: 130 },
+    },
+  })
+
+  const quad = new FullScreenQuad()
+  let qW = 0, qH = 0, frame = 0, hasHistory = false
+  let prevBase = 0, prevCover = 0, prevStratus = 0, prevSnow = 0, prevLightG = 0
+
+  function ensureSize(worldW: number, worldH: number) {
+    const w = Math.max(1, Math.ceil(worldW / 4))
+    const h = Math.max(1, Math.ceil(worldH / 4))
+    if (w === qW && h === qH) return
+    qW = w
+    qH = h
+    skyRead.setSize(w, h)
+    skyWrite.setSize(w, h)
+    sceneTarget.setSize(w, h)
+    skyTexel.set(1 / w, 1 / h)
+    hasHistory = false
+  }
+
+  function loadCamera(camera: T.PerspectiveCamera, jitter?: T.Vector2) {
+    camera.updateMatrixWorld()
+    const e = camera.matrixWorld.elements
+    camRight.set(e[0], e[1], e[2])
+    camUp.set(e[4], e[5], e[6])
+    camFwd.set(-e[8], -e[9], -e[10])
+    camPos.set(e[12], e[13], e[14])
+    const p = camera.projectionMatrix.elements
+    frustum.set(2 / p[0], 2 / p[5], (p[8] - 1) / p[0], (p[9] - 1) / p[5])
+    if (jitter) {
+      frustum.z += jitter.x * frustum.x
+      frustum.w += jitter.y * frustum.y
+    }
+    clipPlanes.set(camera.near, camera.far)
+    const deck = uniforms.wxDeck.value as T.Vector4
+    const haze = uniforms.wxHaze.value as T.Vector4
+    const rim = Math.min(240, deck.y * 0.55, Math.max(16 + 48 * haze.y * haze.y, 0.28 * deck.x))
+    const pad = deck.w > 0 ? 1.8 * rim : 0
+    slabRel.set(deck.x - pad - camPos.y, deck.x + deck.y + pad - camPos.y)
+    const maxX = Math.max(Math.abs(frustum.z), Math.abs(frustum.x + frustum.z))
+    const maxY = Math.max(Math.abs(frustum.w), Math.abs(frustum.y + frustum.w))
+    const maxRayLen = Math.hypot(maxX, maxY, 1)
+    const gap = slabRel.x > 0 ? slabRel.x : slabRel.y < 0 ? -slabRel.y : 0
+    minBound = gap > 0 ? (gap / maxRayLen) * 0.98 : 0
+    sceneMat.uniforms.wxMinBound.value = minBound
+  }
+
+  function renderSky(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, worldW: number, worldH: number) {
+    if (disabled) return
+    ensureSize(worldW, worldH)
+    loadCamera(camera)
+    const deck = uniforms.wxDeck.value as T.Vector4
+    const drift = uniforms.wxDrift.value as T.Vector2
+    const snow = uniforms.wxSnow.value as number
+    const lightG = (uniforms.wxLight.value as T.Color).g
+    const valid =
+      hasHistory &&
+      camPos.distanceToSquared(prevPos) < 2500 &&
+      Math.abs(deck.x - prevBase) < 25 &&
+      Math.abs(deck.z - prevCover) < 0.06 &&
+      Math.abs(deck.w - prevStratus) < 0.06 &&
+      Math.abs(snow - prevSnow) < 0.05 &&
+      Math.abs(lightG - prevLightG) < 0.05 &&
+      Math.abs(frustum.y - prevFrustum.y) < 0.08
+    let halfRate = 0
+    if (valid) {
+      camDelta.subVectors(camPos, prevPos)
+      driftDelta.subVectors(drift, prevDrift)
+      const turn = 1 - Math.max(0, camFwd.dot(prevFwd))
+      skyMat.uniforms.wxHistoryBlend.value = turn > 0.002 ? 0.48 : 0.28
+      halfRate = turn < 0.002 ? 1 : 0
+    }
+    skyMat.uniforms.wxHistoryValid.value = valid ? 1 : 0
+    skyMat.uniforms.wxHalfRate.value = halfRate
+    skyMat.uniforms.wxPrevCloud.value = skyRead.texture
+
+    frame = (frame + 1) & 1023
+    skyMat.uniforms.wxFrameParity.value = frame & 1
+    uniforms.wxJitter.value = (frame * 0.61803398875) % 1
+    const prevTarget = renderer.getRenderTarget()
+    const prevClear = renderer.autoClear
+    renderer.autoClear = false
+    try {
+      quad.material = skyMat
+      renderer.setRenderTarget(skyWrite)
+      quad.render(renderer)
+    } finally {
+      renderer.autoClear = prevClear
+      renderer.setRenderTarget(prevTarget)
+      uniforms.wxJitter.value = 0
+    }
+    const tmp = skyRead
+    skyRead = skyWrite
+    skyWrite = tmp
+
+    prevPos.copy(camPos)
+    prevRight.copy(camRight)
+    prevUp.copy(camUp)
+    prevFwd.copy(camFwd)
+    prevFrustum.copy(frustum)
+    prevDrift.copy(drift)
+    prevBase = deck.x
+    prevCover = deck.z
+    prevStratus = deck.w
+    prevSnow = snow
+    prevLightG = lightG
+    hasHistory = true
+
+    uniforms.wxSkyCloud.value = skyRead.texture
+    uniforms.wxInvRes.value.set(1 / Math.max(1, worldW), 1 / Math.max(1, worldH))
+    uniforms.wxUseCloudMap.value = 1
+    uniforms.wxPostCloud.value = 1
+  }
+
+  function renderScene(
+    renderer: T.WebGLRenderer,
+    camera: T.PerspectiveCamera,
+    depthTexture: T.DepthTexture,
+    worldW: number,
+    worldH: number,
+    jitter?: T.Vector2,
+  ) {
+    if (disabled) return false
+    const deck = uniforms.wxDeck.value as T.Vector4
+    if (deck.z <= 0.001 && deck.w <= 0.001) return false
+    ensureSize(worldW, worldH)
+    loadCamera(camera, jitter)
+    sceneDepthUniform.value = depthTexture
+    uniforms.wxJitter.value = 0
+    const prevTarget = renderer.getRenderTarget()
+    const prevClear = renderer.autoClear
+    renderer.autoClear = false
+    try {
+      quad.material = sceneMat
+      renderer.setRenderTarget(sceneTarget)
+      quad.render(renderer)
+    } finally {
+      renderer.autoClear = prevClear
+      renderer.setRenderTarget(prevTarget)
+    }
+    return true
+  }
+
+  function resetFlags() {
+    uniforms.wxUseCloudMap.value = 0
+    uniforms.wxPostCloud.value = 0
+  }
+
+  function dispose() {
+    for (const r of [skyRead, skyWrite, sceneTarget, skyMat, sceneMat, quad]) r.dispose()
+  }
+
+  return {
+    renderSky,
+    renderScene,
+    resetFlags,
+    dispose,
+    get sceneTexture() { return sceneTarget.texture },
+    get skyTexture() { return skyRead.texture },
+    get camPos() { return camPos },
+    get camRight() { return camRight },
+    get camUp() { return camUp },
+    get camFwd() { return camFwd },
+    get slabRel() { return slabRel },
+    get minBound() { return minBound },
+    get deck() { return uniforms.wxDeck.value as T.Vector4 },
+    get haze() { return uniforms.wxHaze.value as T.Vector4 },
+  }
+}

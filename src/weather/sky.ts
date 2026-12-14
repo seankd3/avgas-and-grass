@@ -6,7 +6,8 @@ import type { SkyClock } from '../sky/clock'
 import { daylight } from '../sky/lighting'
 import { dome } from '../sky/dome'
 import { cloudVolume } from './clouds'
-import { air } from './fog'
+import { air, airSurface } from './fog'
+import { createVolumetricClouds } from './volumetric'
 import type { Atmosphere } from './atmosphere'
 
 // Replacing a material on a retained mesh does not fire childadded. The
@@ -98,7 +99,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
         : ''
       // The first few metres include the shifted cockpit and instruments.
       shader.fragmentShader =
-        vars + air +
+        vars + (debug ? air : airSurface) +
         shader.fragmentShader
           .replace('#include <fog_fragment>', '')
           .replace('#include <tonemapping_fragment>', `
@@ -183,7 +184,25 @@ export function skyDome(
     wxHaze: { value: new T.Vector4(0, atmosphere.conditions.mist, 0, 0) },
     wxDrift: { value: new T.Vector2() },
     wxSnow: { value: 0 },
+    wxJitter: { value: 0 },
+    wxPostCloud: { value: 0 },
+    wxUseCloudMap: { value: 0 },
+    wxSkyCloud: { value: null as T.Texture | null },
+    wxInvRes: { value: new T.Vector2(1, 1) },
   }
+  const surfaceUniforms = {
+    wxVolume: uniforms.wxVolume,
+    wxField: uniforms.wxField,
+    wxSun: uniforms.wxSun,
+    wxAir: uniforms.wxAir,
+    wxDeck: uniforms.wxDeck,
+    wxHaze: uniforms.wxHaze,
+    wxDrift: uniforms.wxDrift,
+    wxLight: uniforms.wxLight,
+    wxSnow: uniforms.wxSnow,
+    wxPostCloud: uniforms.wxPostCloud,
+  }
+  const volumetric = createVolumetricClouds(uniforms, debug)
   const sky = new T.Mesh(
     new T.SphereGeometry(14000, 32, 16),
     new T.ShaderMaterial({
@@ -201,11 +220,21 @@ export function skyDome(
       fragmentShader:
         air + dome +
         `
+      uniform float wxUseCloudMap;
+      uniform sampler2D wxSkyCloud;
+      uniform vec2 wxInvRes;
       void main(){
         vec3 d=normalize(ray);
         vec3 sky=radiance(d);
-        vec4 fogged=wxIntegrate(sky,d,17000.);
-        gl_FragColor=vec4(${debug ? 'vec3(fogged.a)' : 'fogged.rgb'},1.);
+        vec3 outCol;
+        if(wxUseCloudMap>.5){
+          vec4 c=texture2D(wxSkyCloud,gl_FragCoord.xy*wxInvRes);
+          outCol=sky*c.a+c.rgb;
+        }else{
+          vec4 fogged=wxIntegrate(sky,d,17000.);
+          outCol=${debug ? 'vec3(fogged.a)' : 'fogged.rgb'};
+        }
+        gl_FragColor=vec4(outCol,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         gl_FragColor.rgb+=(grain(gl_FragCoord.yx)-.5)/255.;
@@ -213,6 +242,7 @@ export function skyDome(
     }),
   )
   sky.material.addEventListener('dispose', () => {
+    volumetric.dispose()
     volume.dispose()
     lighting.dispose()
   })
@@ -229,7 +259,7 @@ export function skyDome(
   let bound: ReturnType<typeof surfaces> | undefined
   function update(camera: T.Camera) {
     if (!bound) {
-      bound = surfaces(scene, uniforms, debug)
+      bound = surfaces(scene, debug ? uniforms : surfaceUniforms, debug)
       sky.material.addEventListener('dispose', bound.dispose)
     }
     const c = atmosphere.conditions
@@ -250,5 +280,5 @@ export function skyDome(
     viewVisibility.set(camera, debug ? 0 : visibility)
     return visibility
   }
-  return { sky, update, incident: uniforms.wxLight.value }
+  return { sky, update, volumetric, incident: uniforms.wxLight.value }
 }

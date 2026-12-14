@@ -125,6 +125,8 @@ export class Plane {
       v +
         (drive -
           this.gear.drag * v * v -
+          // Sideslip: rudder held against the bank presents the fuselage side to the wind.
+          (this.ground ? 0 : 7 * Math.abs(c.rudder) * Math.min(1.6, (v / 30) ** 2)) -
           friction -
           (this.ground ? 0 : (9.81 * this.vy) / Math.max(12, v))) *
           dt,

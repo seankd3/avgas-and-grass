@@ -57,7 +57,8 @@ let mode: Mode = 'home',
   practice = false,
   from = 0,
   drag = false
-let lens = 84 // cockpit field of view in degrees; D-pad → or the wheel zooms
+let lens = 84 // cockpit field of view in degrees; the mouse wheel changes it
+let spot = 1 // eased 2x zoom while the right stick (or Z) is held, for spotting distant things
 let yaw = 0,
   tilt = 0,
   orbit = 0,
@@ -338,7 +339,7 @@ function pollController(dt: number) {
   if (!document.hasFocus() || !pad.active) return
   inputDevice(true)
   if (pad.pressed(button.left)) live?.toggleMic()
-  if (pad.pressed(button.right) && mode === 'flight' && cockpit) lens = lens > 76 ? 66 : lens > 58 ? 50 : 84
+  if (pad.pressed(button.right)) orbit = tilt = 0
   if (pad.pressed(button.view)) {
     if (modal === 'help') dismiss()
     else if (!modal || modal === 'pause') help()
@@ -469,9 +470,10 @@ function tick() {
     p.crash = 'Obstacle strike'
   if (p.crash || p.completed) finish()
 }
-// The right stick turns the view at a rate and leaves it where it was looking. Its click recenters.
+// The right stick turns the view at a rate and leaves it where it was looking. D-pad → recenters.
 function lookAround(dt: number) {
-  if (pad.pressed(button.rightStick)) orbit = tilt = 0
+  const target = cockpit && (pad.down(button.rightStick) || keys.has('KeyZ')) ? 2 : 1
+  spot += (target - spot) * Math.min(1, dt * 12)
   // A steep response curve, like a shooter's look sensitivity: small pushes aim slowly, full push turns fast.
   const curve = (v: number) => Math.sign(v) * Math.abs(v) ** 2.4
   orbit += curve(pad.lookX) * 3.2 * dt
@@ -504,7 +506,7 @@ function updateCamera() {
     camera.position.copy(eye)
     camera.rotation.set(tilt, -yaw, 0, 'YXZ')
   } else if (cockpit) {
-    camera.fov = lens
+    camera.fov = lens / spot
     camera.position.set(0, 0.795, -0.088).applyQuaternion(root.quaternion).add(root.position)
     camera.quaternion.copy(root.quaternion)
     camera.rotateY(-look)

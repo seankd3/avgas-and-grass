@@ -1,6 +1,6 @@
 import './style.css'
 import * as T from 'three'
-import { Plane, step, kt, ft, rad } from './flight'
+import { Plane, step, kt, ft, rad, type Controls } from './flight'
 import { altitude, clamp, runway, smooth, strips } from './land'
 import { aircraft } from './aircraft'
 import { landscape } from './world'
@@ -546,7 +546,7 @@ function tick() {
     -1,
     1,
   )
-  p.tick({
+  const input: Controls = {
     power: clamp(axis('KeyW', 'KeyS') + pad.throttle, -1, 1),
     pitch: clamp(axis('ArrowDown', 'ArrowUp') + pad.moveY, -1, 1),
     roll: clamp(axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft') + pad.moveX, -1, 1),
@@ -556,7 +556,10 @@ function tick() {
       1,
     ),
     brake: keys.has('Space') || pad.brake,
-  })
+  }
+  p.tick(input)
+  // The airplane model animates its stick, pedals and control surfaces from the pilot's inputs.
+  ;(p as Plane & { input?: Controls }).input = input
   aircraftModel.pose(p, 0, true, cockpit)
   if (!p.crash && collision.hits(aircraftModel.root.position, aircraftModel.root.quaternion))
     p.crash = 'Obstacle strike'

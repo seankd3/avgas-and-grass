@@ -3,6 +3,7 @@ import { Atmosphere, presets } from '../weather/atmosphere'
 import { weatherAudio } from '../weather/audio'
 import { windshield } from '../weather/glass'
 import { precipitation } from '../weather/precipitation'
+import { SkyClock } from '../sky/clock'
 import { skyDome } from '../weather/sky'
 import { blend, clamp, random, smooth } from '../land'
 
@@ -57,14 +58,18 @@ export function surfaceNoise() {
   return map
 }
 
+// Terrain, tree cards and water retain this vector by reference. The tree
+// shadow raster divides by y, so only that shared approximation has a floor.
 export const sunlight = new T.Vector3(-1, 0.39, -0.58).normalize()
 
 export function weather(scene: T.Scene, field: T.Texture) {
+  const clock = new SkyClock()
   const sun = new T.DirectionalLight(0xffdcaa, 4.1)
   const hemi = new T.HemisphereLight(0xc3deff, 0xc0a591, 1.45)
   scene.add(sun, sun.target, hemi)
   const system = Object.assign(new Atmosphere(), {
     sun,
+    clock,
     visibility: presets.clear.range,
     update(camera: T.Camera, cockpit?: T.Object3D, audio?: AudioContext) {
       system.visibility = dome.update(camera)
@@ -73,7 +78,7 @@ export function weather(scene: T.Scene, field: T.Texture) {
       sound.update(cockpit ? audio : undefined)
     },
   })
-  const dome = skyDome(scene, field, sun, hemi, sunlight, system)
+  const dome = skyDome(scene, field, sun, hemi, clock, system)
   const drops = precipitation(scene, system)
   const glass = windshield(field, system)
   const sound = weatherAudio(system)
@@ -84,9 +89,14 @@ export function weather(scene: T.Scene, field: T.Texture) {
     sun.shadow.dispose()
   })
   const light = (focus: T.Vector3) => {
-    sun.position.copy(focus).addScaledVector(sunlight, 115)
+    const source = clock.sun.y < -0.015 ? clock.moon : clock.sun
+    sunlight.copy(source)
+    sunlight.y = Math.max(0.16, source.y)
+    sunlight.normalize()
+    sun.position.copy(focus).addScaledVector(source, 115)
     sun.target.position.copy(focus)
   }
+  light(sun.target.position)
   // Preserve landscape's light(focus) call and expose the fixed-step
   // simulation separately from per-view rendering and audio.
   return Object.assign(light, { system })

@@ -1,5 +1,8 @@
 import * as T from 'three'
-import { blend, smooth } from '../land'
+import { smooth } from '../land'
+import type { SkyClock } from '../sky/clock'
+import { daylight } from '../sky/lighting'
+import { dome } from '../sky/dome'
 import { cloudVolume } from './clouds'
 import { air } from './fog'
 import type { Atmosphere } from './atmosphere'
@@ -9,9 +12,11 @@ import type { Atmosphere } from './atmosphere'
 // also works for the reflected view without subtracting large world offsets.
 function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>) {
   const bindings = new Map<T.Material, () => void>()
+  const baked = new Map<T.MeshStandardMaterial, number>()
   function patch(m: T.Material, ground: boolean, water: boolean) {
     if (bindings.has(m)) return
-    if (!water && (m instanceof T.ShaderMaterial || !('fog' in m) || !m.fog)) return
+    const spray = m instanceof T.ShaderMaterial && m.fog && m.uniforms.field?.value === uniforms.wxField.value
+    if (!water && !spray && (m instanceof T.ShaderMaterial || !('fog' in m) || !m.fog)) return
     // Foliage uses alpha for MSAA coverage, water for shoreline blending.
     // Writing it back to the canvas reveals bright outlines through fog.
     const blend = (m.alphaToCoverage || water) && !m.transparent
@@ -32,8 +37,12 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>) {
       m.blendSrcAlpha = T.ZeroFactor
       m.blendDstAlpha = T.OneFactor
     }
+    if (m instanceof T.MeshStandardMaterial && m.envMap) baked.set(m, m.envMapIntensity)
     const prepare = m.onBeforeCompile, getKey = m.customProgramCacheKey
-    const key = getKey.call(m) + (ground ? '-wet-land' : water ? '-mist-water' : '-mist')
+    const unlit = water || spray || (m instanceof T.PointsMaterial && m.alphaToCoverage) ||
+      (m instanceof T.MeshBasicMaterial && (m.vertexColors || m.alphaToCoverage))
+    const key = getKey.call(m) + (ground ? '-wet-land' : water ? '-mist-water' : '-mist') +
+      (unlit ? '-sky-fill' : '')
     m.customProgramCacheKey = () => key
     m.onBeforeCompile = function (shader, renderer) {
       prepare.call(this, shader, renderer)
@@ -43,6 +52,19 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>) {
         ? '(modelMatrix*vec4(position,1.)).xyz-cameraPosition'
         : '(vec4(mvPosition.xyz,0.)*viewMatrix).xyz'
       shader.vertexShader = vars + shader.vertexShader.replace(/}\s*$/, `wxRay=${ray}; }`)
+      // The landscape shader bakes daylight aerial perspective and puddle
+      // colour. Adapt just those contributions, preserving surface lighting.
+      if (ground && shader.vertexShader.includes('varying vec4 aerial')) {
+        shader.vertexShader = 'uniform vec3 wxLight;\n' + shader.vertexShader.replace(
+          /}\s*$/, 'aerial.rgb *= wxLight; }')
+        shader.fragmentShader = shader.fragmentShader.replace('pool*vec3(', 'pool*wxLight*vec3(')
+      }
+      // River reflections already carry the sky's radiance, but the bed,
+      // glint and suspended sediment use a fixed daylight palette.
+      if (water) {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          'mix(body,sky,fresnel)', 'mix(body,sky/wxLight,fresnel)')
+      }
       const wet = ground
         ? `
           vec2 wxUV=(cameraPosition.xz+wxRay.xz-wxDrift)*.00058;
@@ -50,14 +72,15 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>) {
         : ''
       // The first few metres include the shifted cockpit and instruments.
       shader.fragmentShader =
-        vars + air +
+        vars + 'uniform vec3 wxLight;\n' + air +
         shader.fragmentShader
           .replace('#include <fog_fragment>', '')
           .replace('#include <tonemapping_fragment>', `
             ${wet}
+            ${unlit ? 'gl_FragColor.rgb *= wxLight;' : ''}
             float wxDistance=length(wxRay);
             if(wxDistance>4.){
-              vec3 fogged=wxIntegrate(gl_FragColor.rgb,wxRay/wxDistance,wxDistance);
+              vec3 fogged=wxIntegrate(gl_FragColor.rgb/wxLight,wxRay/wxDistance,wxDistance)*wxLight;
               gl_FragColor.rgb=mix(gl_FragColor.rgb,fogged,smoothstep(4.,9.,wxDistance));
             }
             #include <tonemapping_fragment>`)
@@ -66,6 +89,10 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>) {
     function restore() {
       m.removeEventListener('dispose', restore)
       bindings.delete(m)
+      if (m instanceof T.MeshStandardMaterial && baked.has(m)) {
+        m.envMapIntensity = baked.get(m)!
+        baked.delete(m)
+      }
       if (blend) Object.assign(m, blend)
       m.onBeforeCompile = prepare
       m.customProgramCacheKey = getKey
@@ -90,10 +117,14 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>) {
   const added = ({ child }: { child: T.Object3D }) => child?.traverse(bind)
   scene.traverse(bind)
   scene.addEventListener('childadded', added)
-  return () => {
+  function update() {
+    for (const [m, level] of baked) m.envMapIntensity = level * uniforms.wxLight.value.g
+  }
+  function dispose() {
     scene.traverse((o) => o.removeEventListener('childadded', added))
     for (const restore of bindings.values()) restore()
   }
+  return { update, dispose }
 }
 
 export function skyDome(
@@ -101,17 +132,19 @@ export function skyDome(
   field: T.Texture,
   sun: T.DirectionalLight,
   hemi: T.HemisphereLight,
-  sunlight: T.Vector3,
+  clock: SkyClock,
   atmosphere: Atmosphere,
 ) {
   const tint = new T.Color(0xa5bbcd)
   scene.background = tint
   const volume = cloudVolume()
   const { base, depth, cover } = atmosphere.conditions
+  const lighting = daylight(scene, clock, sun, hemi)
   const uniforms = {
+    ...lighting.uniforms,
     wxVolume: { value: volume },
     wxField: { value: field },
-    wxSun: { value: sunlight },
+    wxSun: { value: clock.sun },
     wxAir: { value: tint },
     wxDeck: { value: new T.Vector4(base, depth, cover, 0) },
     wxHaze: { value: new T.Vector4(0, atmosphere.conditions.mist, 0, 0) },
@@ -131,46 +164,38 @@ export function skyDome(
         gl_Position.z=gl_Position.w;
       }`,
       fragmentShader:
-        air +
+        air + dome +
         `
-
-      varying vec3 ray;
+      uniform vec3 wxLight;
       void main(){
         vec3 d=normalize(ray);
-        float h=max(0.,d.y), mu=max(0.,dot(d,wxSun));
-        vec3 horizon=mix(vec3(.68,.72,.76),vec3(1.,.66,.37),.35+.65*mu);
-        vec3 sky=mix(vec3(.036,.145,.34),vec3(.29,.54,.79),exp(-2.9*h));
-        sky=mix(sky,horizon,exp(-7.2*h));
-        sky+=vec3(1.,.65,.32)*(.34*pow(mu,7.)+.64*pow(mu,80.));
-        sky+=vec3(1.,.77,.46)*(.8*pow(mu,800.)+2.*smoothstep(.999955,.999981,mu));
-
-        gl_FragColor=vec4(wxIntegrate(sky,d,17000.),1.);
+        vec3 sky=radiance(d);
+        gl_FragColor=vec4(wxIntegrate(sky/wxLight,d,17000.)*wxLight,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         gl_FragColor.rgb+=(grain(gl_FragCoord.yx)-.5)/255.;
       }`,
     }),
   )
-  sky.material.addEventListener('dispose', () => volume.dispose())
+  sky.material.addEventListener('dispose', () => {
+    volume.dispose()
+    lighting.dispose()
+  })
   sky.frustumCulled = false
   sky.renderOrder = 5
   scene.add(sky)
   const clear = tint.clone(),
     grey = new T.Color(0xafbdc6),
     dark = new T.Color(0x687987)
-  const blueSky = hemi.color.clone(), dryGround = hemi.groundColor.clone()
-  const cloudLight = new T.Color(0xd3d9de), wetGround = new T.Color(0x786f65)
-  const white = new T.Color(0xe3e9e9),
-    warm = sun.color.clone(),
-    cool = new T.Color(0xc7ddfa)
-  let bound = false
+  const white = new T.Color(0xe3e9e9)
+  let bound: ReturnType<typeof surfaces> | undefined
   function update(camera: T.Camera) {
     if (!bound) {
-      sky.material.addEventListener('dispose', surfaces(scene, uniforms))
-      bound = true
+      bound = surfaces(scene, uniforms)
+      sky.material.addEventListener('dispose', bound.dispose)
     }
     const c = atmosphere.conditions
-    const { above, cloud, visibility, rain, snow } = atmosphere.sample(camera.position)
+    const { above, visibility, rain, snow } = atmosphere.sample(camera.position)
     const overcast = smooth(0.35, 0.99, c.cover)
     const shade = overcast * (1 - above)
     tint
@@ -178,13 +203,8 @@ export function skyDome(
       .lerp(grey, overcast)
       .lerp(dark, c.rain)
       .lerp(white, Math.max(c.snow, c.mist ** 5))
-    sun.color.copy(warm).lerp(cool, shade)
-    sun.intensity = blend(4.1, 0.29, shade)
-    // The cabin sees cool diffuse sky through the windows and warm bounce
-    // from the gravel. Overcast, wet ground and snow change both fills.
-    hemi.color.copy(blueSky).lerp(cloudLight, shade).lerp(tint, cloud * 0.65)
-    hemi.groundColor.copy(dryGround).lerp(wetGround, atmosphere.wetness).lerp(white, snow * 0.8)
-    hemi.intensity = blend(1.45, 1.68 - 0.77 * rain + 0.47 * snow, shade)
+    lighting.update(camera, atmosphere.time, shade, atmosphere.wetness, rain, snow)
+    bound.update()
     uniforms.wxDeck.value.set(c.base, c.depth, c.cover, smooth(0.56, 0.91, c.cover))
     uniforms.wxHaze.value.set(Math.max(0, 2.3 / c.range - 0.00039), c.mist, atmosphere.wetness, overcast)
     uniforms.wxDrift.value.set(atmosphere.driftX, atmosphere.driftZ)

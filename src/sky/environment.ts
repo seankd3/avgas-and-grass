@@ -1,0 +1,71 @@
+import * as T from 'three'
+import type { skyRadiance } from './scattering'
+
+// The scene is already drawing two views for water and the cabin. Build a
+// small radiance cube from the sky integral instead of six more scene draws
+// or the renderer's 256px minimum GGX conversion on every lighting change.
+export function environment(scene: T.Scene, sky: ReturnType<typeof skyRadiance>) {
+  const previous = scene.environment, intensity = scene.environmentIntensity
+  const levels = [16, 8, 4, 2].map(size => {
+    const faces = Array.from({ length: 6 }, () => new T.DataTexture(
+      new Uint16Array(4 * size * size), size, size, T.RGBAFormat, T.HalfFloatType))
+    const cube = new T.CubeTexture(faces)
+    cube.type = T.HalfFloatType
+    return cube
+  })
+  const map = levels[0]
+  map.isPMREMTexture = true
+  map.generateMipmaps = false
+  map.mipmaps = levels.slice(1)
+  scene.environment = map
+  const color = new T.Color(), fill = new T.Color(), d = new T.Vector3()
+  let last = Infinity, cover = Infinity
+  function update(hours: number, sun: T.Vector3, shade: number, ground: T.Color, exposure: number) {
+    scene.environmentIntensity = 0.36 * exposure
+    if (Math.abs(hours - last) < 1 / 30 && Math.abs(cover - shade) < 0.05) return
+    last = hours
+    cover = shade
+    for (const [lod, cube] of levels.entries()) {
+      for (const [face, image] of cube.images.entries()) {
+        const n = image.image.width, data = image.image.data!
+        for (let j = 0; j < n; j++) {
+          for (let i = 0; i < n; i++) {
+            const u = (2 * i + 1) / n - 1, v = (2 * j + 1) / n - 1
+            // Three flips the X axis for uploaded (non-render-target) cubes.
+            switch (face) {
+              case 0: d.set(-1, -v, -u); break
+              case 1: d.set(1, -v, u); break
+              case 2: d.set(-u, 1, v); break
+              case 3: d.set(-u, -1, -v); break
+              case 4: d.set(-u, -v, 1); break
+              default: d.set(u, -v, -1)
+            }
+            d.normalize()
+            const azimuth = (d.x * sun.x + d.z * sun.z) /
+              Math.sqrt((1 - d.y ** 2) * (1 - sun.y ** 2))
+            // Approximate the wide lobes by the cosine-weighted hemisphere
+            // with a ground return. Keep the narrow lobes directional.
+            fill.copy(ground).lerp(sky.diffuse, 0.5 + 0.5 * d.y)
+            if (d.y < 0) color.copy(ground)
+            else sky.sample(d.y, azimuth, color).lerp(sky.diffuse, shade)
+            color.lerp(fill, Math.min(1, (lod / 2) ** 2))
+            const k = 4 * (j * n + i)
+            data[k] = T.DataUtils.toHalfFloat(color.r)
+            data[k+1] = T.DataUtils.toHalfFloat(color.g)
+            data[k+2] = T.DataUtils.toHalfFloat(color.b)
+            data[k+3] = 0x3c00
+          }
+        }
+      }
+    }
+    map.needsUpdate = true
+  }
+  function dispose() {
+    if (scene.environment === map) {
+      scene.environment = previous
+      scene.environmentIntensity = intensity
+    }
+    map.dispose()
+  }
+  return { update, dispose }
+}

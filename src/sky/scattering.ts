@@ -1,0 +1,160 @@
+import { Color, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat } from 'three'
+import { clamp, smooth } from '../land'
+
+// Kilometres, inverse kilometres, linear RGB. Earth profiles from Bruneton's
+// reference atmosphere (300 DU ozone, Rayleigh and aerosol scale heights).
+// https://github.com/ebruneton/precomputed_atmospheric_scattering/blob/master/atmosphere/demo/demo.cc
+const earth = 6360, top = earth + 80
+const rayleigh = [0.005802, 0.013558, 0.0331]
+const ozone = [0.00065, 0.001881, 0.000085]
+const mie = 0.00444
+const altitude = (r: number, y: number, t: number) => Math.sqrt(r * r + t * (t + 2 * r * y)) - earth
+const exit = (r: number, y: number) => Math.sqrt(top * top - r * r * (1 - y * y)) - r * y
+const ozoneDensity = (h: number) => Math.max(0, 1 - Math.abs(h - 25) / 15)
+
+// Transmission from a point in the atmosphere towards the light. Place
+// most samples near the tangent where the Earth's shadow crosses the ray.
+const rows = 49, columns = 129
+function transmittance() {
+  const data = new Float32Array(rows * columns * 3)
+  for (let i = 0; i < rows; i++) {
+    const r = earth + 80 * (i / (rows - 1)) ** 2
+    const tangent = -Math.sqrt(1 - (earth / r) ** 2)
+    for (let j = 0; j < columns; j++) {
+      const y = tangent + (1 - tangent) * (j / (columns - 1)) ** 2
+      const step = exit(r, y) / 48
+      let air = 0, dust = 0, gas = 0
+      for (let k = 0; k < 48; k++) {
+        const h = altitude(r, y, step * (k + 0.5))
+        air += Math.exp(-h / 8)
+        dust += Math.exp(-h / 1.2)
+        gas += ozoneDensity(h)
+      }
+      for (let c = 0; c < 3; c++)
+        data[3 * (i * columns + j) + c] = Math.exp(-step * (air * rayleigh[c] + dust * mie + gas * ozone[c]))
+    }
+  }
+  return data
+}
+let transmission: Float32Array
+function sunlight(height: number, slope: number, out: Color) {
+  const tangent = -Math.sqrt(1 - (earth / (earth + height)) ** 2)
+  const edge = slope - tangent
+  if (edge <= -0.00465) return out.setRGB(0, 0, 0)
+  const x = (columns - 1) * Math.sqrt(clamp(edge / (1 - tangent)))
+  const y = (rows - 1) * Math.sqrt(clamp(height / 80))
+  const i = Math.min(columns - 2, Math.floor(x)), j = Math.min(rows - 2, Math.floor(y))
+  const a = 3 * (j * columns + i), b = a + 3 * columns
+  const t = transmission, u = x - i, v = y - j
+  const visibility = smooth(-0.00465, 0.00465, edge)
+  const w00 = (1 - u) * (1 - v), w01 = u * (1 - v), w10 = (1 - u) * v, w11 = u * v
+  return out.setRGB(
+    visibility * (w00 * t[a] + w01 * t[a+3] + w10 * t[b] + w11 * t[b+3]),
+    visibility * (w00 * t[a+1] + w01 * t[a+4] + w10 * t[b+1] + w11 * t[b+4]),
+    visibility * (w00 * t[a+2] + w01 * t[a+5] + w10 * t[b+2] + w11 * t[b+5]),
+  )
+}
+
+// The table is symmetric about the solar meridian. Axes are the chord
+// between horizontal directions and sqrt(sin elevation). This concentrates
+// resolution towards the aureole and horizon without a seam at north.
+const size = 32
+function path(y: number) {
+  const distance = exit(earth, y)
+  const steps = 24
+  const samples = []
+  let r = 0, m = 0, o = 0, start = 0
+  for (let k = 1; k <= steps; k++) {
+    const end = distance * (k / steps) ** 2
+    const t = 0.5 * (start + end), h = altitude(earth, y, t)
+    const air = (end - start) * Math.exp(-h / 8)
+    const dust = (end - start) * Math.exp(-h / 1.2)
+    const gas = (end - start) * ozoneDensity(h)
+    const loss = (c: number) => Math.exp(-rayleigh[c] * (r + air / 2) -
+      mie * (m + dust / 2) - ozone[c] * (o + gas / 2))
+    samples.push({ t, h, air, dust, red: loss(0), green: loss(1), blue: loss(2) })
+    r += air
+    m += dust
+    o += gas
+    start = end
+  }
+  return samples
+}
+
+export function skyRadiance() {
+  transmission ??= transmittance()
+  const data = new Uint16Array(size * size * 4)
+  const map = new DataTexture(data, size, size, RGBAFormat, HalfFloatType)
+  map.minFilter = map.magFilter = LinearFilter
+  const direct = new Color(), diffuse = new Color(), beam = new Color()
+  const paths = Array.from({ length: size }, (_, j) => path((j / (size - 1)) ** 2))
+  const next = data.slice(), sum = new Color()
+  let last = Infinity, row = 0, weight = 0
+  function update(elevation: number) {
+    // The disc moves every frame. Spread sky changes over eight frames,
+    // publishing all rows together. Time jumps bypass the budget.
+    const delta = Math.abs(last - elevation)
+    const immediate = delta > 0.002
+    if (!row || immediate) {
+      if (delta < 0.00065) return
+      last = elevation
+      weight = row = 0
+      sum.setRGB(0, 0, 0)
+    }
+    const sunY = last
+    const sy = sunY + 0.009 * smooth(0.12, 0, Math.abs(sunY))
+    const horizontal = Math.sqrt(1 - sy * sy)
+    const twilight = smooth(-0.24, 0.045, sunY)
+    const day = smooth(-0.03, 0.24, sunY)
+    const end = immediate ? size : row + 4
+    for (let j = row; j < end; j++) {
+      const y = (j / (size - 1)) ** 2
+      const samples = paths[j]
+      for (let i = 0; i < size; i++) {
+        const cosAz = 1 - 2 * (i / (size - 1)) ** 2
+        const mu = sy * y + horizontal * Math.sqrt(1 - y * y) * cosAz
+        const phaseR = 3 / (16 * Math.PI) * (1 + mu * mu)
+        const phaseM = 0.9 * mie * 0.36 / (4 * Math.PI * (1.64 - 1.6 * mu) ** 1.5)
+        let red = 0, green = 0, blue = 0
+        for (const s of samples) {
+          sunlight(s.h, (earth * sy + s.t * mu) / (earth + s.h), beam)
+          const a = s.air * phaseR, b = s.dust * phaseM
+          red += beam.r * s.red * (rayleigh[0] * a + b)
+          green += beam.g * s.green * (rayleigh[1] * a + b)
+          blue += beam.b * s.blue * (rayleigh[2] * a + b)
+        }
+        // Broad multiple-scattering approximation, residual airglow, and
+        // the last band of indirect light beyond the geometric terminator.
+        const horizon = Math.exp(-6 * y)
+        const glow = twilight * (1 - day) * horizon * (0.5 + 0.5 * cosAz) ** 4
+        const fill = (0.13 * twilight + 0.87 * day) * (1 + 1.8 * horizon)
+        red = 17 * red + 0.020 * fill + 0.152 * glow + 0.0008 * (1 + horizon)
+        green = 17 * green + 0.041 * fill + 0.040 * glow + 0.0016 * (1 + horizon)
+        blue = 17 * blue + 0.085 * fill + 0.012 * glow + 0.004 * (1 + horizon)
+        const index = 4 * (j * size + i)
+        next[index] = DataUtils.toHalfFloat(red)
+        next[index + 1] = DataUtils.toHalfFloat(green)
+        next[index + 2] = DataUtils.toHalfFloat(blue)
+        // Cosine-weighted sky integral. Account for the warped axes.
+        const w = y * Math.sqrt(y) / Math.sqrt(1.02 + cosAz)
+        sum.r += red * w
+        sum.g += green * w
+        sum.b += blue * w
+        weight += w
+      }
+    }
+    row = end % size
+    if (row) return
+    sunlight(0, sy, direct)
+    diffuse.copy(sum).multiplyScalar(1 / weight)
+    data.set(next)
+    map.needsUpdate = true
+  }
+  function sample(y: number, cosAz: number, out: Color) {
+    const index = 4 * (Math.round((size - 1) * Math.sqrt(clamp(y))) * size +
+      Math.round((size - 1) * Math.sqrt(clamp(0.5 - 0.5 * cosAz))))
+    return out.setRGB(DataUtils.fromHalfFloat(data[index]), DataUtils.fromHalfFloat(data[index + 1]),
+      DataUtils.fromHalfFloat(data[index + 2]))
+  }
+  return { update, map, direct, diffuse, sample }
+}

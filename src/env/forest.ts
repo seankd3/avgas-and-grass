@@ -296,6 +296,8 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
     const mesh = new T.InstancedMesh(g, mat, size)
     mesh.castShadow = mat === close
     mesh.renderOrder = 2
+    mesh.matrixAutoUpdate = false
+    mesh.matrixWorldAutoUpdate = false
     if (mat === far || mat === close) mesh.layers.enable(reflectLayer)
     scene.add(mesh)
     // On live reload main disposes geometries and materials, but instance

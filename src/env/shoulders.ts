@@ -21,6 +21,8 @@ export function shoulders(scene: T.Scene) {
       blades.boundingSphere = new T.Sphere(center, strip.length / 2 + 75)
       const mesh = new T.Mesh(blades, material)
       mesh.renderOrder = 2
+      mesh.matrixAutoUpdate = false
+      mesh.matrixWorldAutoUpdate = false
       scene.add(mesh)
       let i = 0,
         k = 0

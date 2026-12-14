@@ -19,9 +19,9 @@ export function kneeboard(root: T.Object3D, legs = true) {
   lapPose(pad, 0)
   pad.translateZ(-0.021)
   g.add(pad)
-  block(pad, paint(0x6b4a2c, 0.85), 0, 0, -0.004, 0.21, 0.3, 0.006)
-  block(pad, paint(0xb8b8b0, 0.3), 0, 0.135, 0.006, 0.11, 0.035, 0.014)
-  block(pad, paint(0x222222, 0.9), 0, -0.04, -0.012, 0.22, 0.035, 0.004)
+  block(pad, paint(0x6b4a2c, 0.85), 0, 0, -0.004, 0.21, 0.3, 0.006).castShadow = false
+  block(pad, paint(0xb8b8b0, 0.3), 0, 0.135, 0.006, 0.11, 0.035, 0.014).castShadow = false
+  block(pad, paint(0x222222, 0.9), 0, -0.04, -0.012, 0.22, 0.035, 0.004).castShadow = false
   const page = sheet(pad, 0.19, 0.273, 512, 736)
   page.mesh.position.set(0, -0.006, 0.0015)
   return {

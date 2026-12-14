@@ -94,6 +94,8 @@ export function glacialRiver(
     if (!geometry.boundingSphere) geometry.computeBoundingSphere()
     const patch = new T.Mesh(geometry, material)
     patch.renderOrder = 3
+    patch.matrixAutoUpdate = false
+    patch.matrixWorldAutoUpdate = false
     patch.onBeforeRender = reflect
     patches.add(patch)
     tile.add(patch)

@@ -223,6 +223,13 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], wind = new T
       )
     near.bake(sock, material, trim, false)
     const smoke = stacks.length ? smokePlumes(details, stacks) : null
+    root.updateMatrixWorld(true)
+    root.traverse((o) => {
+      if (o !== sock && o.parent !== sock) {
+        o.matrixAutoUpdate = false
+        if (o !== root) o.matrixWorldAutoUpdate = false
+      }
+    })
     const center = root.position.clone()
     if (s.type === 'base') center.z += 186
     return (camera: T.Vector3, t: number) => {

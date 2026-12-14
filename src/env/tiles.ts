@@ -72,6 +72,8 @@ export function stream(
     t.brush = new T.Mesh(geometry, brushMaterial)
     t.brush.renderOrder = 2
     t.brush.visible = false
+    t.brush.matrixAutoUpdate = false
+    t.brush.matrixWorldAutoUpdate = false
     scene.add(t.brush)
   }
   function build(t: Tile, result?: FinishedTile) {
@@ -80,6 +82,8 @@ export function stream(
     t.mesh.receiveShadow = true
     t.mesh.renderOrder = 1
     t.mesh.layers.enable(reflectLayer)
+    t.mesh.matrixAutoUpdate = false
+    t.mesh.matrixWorldAutoUpdate = false
     // A coarse tile can bridge both banks of a narrow creek. Keep at
     // least two samples across the meltwater threads on approach.
     if (
@@ -103,6 +107,8 @@ export function stream(
       t.points = silhouettes(t.x, t.z, result?.crowns)
       if (t.points) {
         t.points.layers.enable(reflectLayer)
+        t.points.matrixAutoUpdate = false
+        t.points.matrixWorldAutoUpdate = false
         scene.add(t.points)
       }
     }

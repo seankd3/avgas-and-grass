@@ -2,6 +2,7 @@
 // slips hang on the corkboard by the door beside the calendar, Hank's squawk sheet and thank-you
 // cards. The logbook, ledger, cash box, parts catalog and a returns tray sit on the window counter.
 import * as T from 'three'
+import { bake } from '../shapes'
 import { hour } from './clock'
 import type { Career } from './model'
 import { beside, type Place } from './places'
@@ -73,11 +74,13 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
     door = paint(0x3f5a49, 0.85),
     cork = paint(0xb08452, 1),
     frame = paint(0x5a4630, 0.9)
+  const shell = new T.Group()
+  g.add(shell)
   // Deck and body.
-  block(g, deck, -0.7, 0.07, 0, 5.2, 0.15, 4.7)
-  block(g, siding, -3.15, 1.4, 0, 0.1, 2.5, 4.4)
-  for (const s of [-1, 1]) block(g, siding, -1.6, 1.4, s * 2.15, 3.2, 2.5, 0.1)
-  const wall = (z0: number, z1: number, y0: number, y1: number) => block(g, siding, -0.05, (y0 + y1) / 2, (z0 + z1) / 2, 0.1, y1 - y0, z1 - z0)
+  block(shell, deck, -0.7, 0.07, 0, 5.2, 0.15, 4.7)
+  block(shell, siding, -3.15, 1.4, 0, 0.1, 2.5, 4.4)
+  for (const s of [-1, 1]) block(shell, siding, -1.6, 1.4, s * 2.15, 3.2, 2.5, 0.1)
+  const wall = (z0: number, z1: number, y0: number, y1: number) => block(shell, siding, -0.05, (y0 + y1) / 2, (z0 + z1) / 2, 0.1, y1 - y0, z1 - z0)
   wall(1.95, 2.2, 0.15, 2.65)
   wall(1.15, 1.95, 2.15, 2.65)
   wall(-0.75, 1.15, 0.15, 2.65)
@@ -85,21 +88,21 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   wall(-1.85, -0.75, 1.95, 2.65)
   wall(-2.2, -1.85, 0.15, 2.65)
   const batten = paint(0x6a5a45, 0.95)
-  for (let z = -2.1; z <= 2.1; z += 0.4) if (z < -1.9 || (z > -0.7 && z < 1.1) || z > 2.0) block(g, batten, 0.01, 1.4, z, 0.025, 2.5, 0.05)
-  block(g, door, -0.06, 1.15, 1.55, 0.06, 2.0, 0.8)
-  cylinder(g, paint(0xb0a070, 0.3), 0.0, 1.1, 1.25, 0.025, 0.06).rotation.z = Math.PI / 2
+  for (let z = -2.1; z <= 2.1; z += 0.4) if (z < -1.9 || (z > -0.7 && z < 1.1) || z > 2.0) block(shell, batten, 0.01, 1.4, z, 0.025, 2.5, 0.05)
+  block(shell, door, -0.06, 1.15, 1.55, 0.06, 2.0, 0.8)
+  cylinder(shell, paint(0xb0a070, 0.3), 0.0, 1.1, 1.25, 0.025, 0.06).rotation.z = Math.PI / 2
   // Window into a dim office with a lamp on the desk.
-  block(g, paint(0x14181a, 0.2), -0.12, 1.5, -1.3, 0.02, 0.9, 1.1)
-  for (const z of [-1.85, -0.75]) block(g, trim, 0.0, 1.5, z, 0.06, 0.95, 0.06)
-  for (const y of [1.05, 1.95]) block(g, trim, 0.0, y, -1.3, 0.06, 0.06, 1.16)
+  block(shell, paint(0x14181a, 0.2), -0.12, 1.5, -1.3, 0.02, 0.9, 1.1)
+  for (const z of [-1.85, -0.75]) block(shell, trim, 0.0, 1.5, z, 0.06, 0.95, 0.06)
+  for (const y of [1.05, 1.95]) block(shell, trim, 0.0, y, -1.3, 0.06, 0.06, 1.16)
   const lamp = new T.Mesh(new T.SphereGeometry(0.07, 12, 8), new T.MeshStandardMaterial({ color: 0xffd9a0, emissive: 0xffc070, emissiveIntensity: 0 }))
   lamp.position.set(-0.8, 1.25, -1.5)
   g.add(lamp)
   // Shed roof over body and porch, porch posts, and the sign.
-  const slab = block(g, roof, -0.75, 2.78, 0, 5.4, 0.05, 4.9)
+  const slab = block(shell, roof, -0.75, 2.78, 0, 5.4, 0.05, 4.9)
   slab.rotation.z = -0.1
-  for (const s of [-1, 1]) block(g, trim, 1.75, 1.3, s * 2.15, 0.12, 2.3, 0.12)
-  block(g, trim, 1.8, 2.45, 0, 0.14, 0.12, 4.5)
+  for (const s of [-1, 1]) block(shell, trim, 1.75, 1.3, s * 2.15, 0.12, 2.3, 0.12)
+  block(shell, trim, 1.8, 2.45, 0, 0.14, 0.12, 4.5)
   const name = base.name.toUpperCase() + ' AIR SERVICE'
   const signMap = new T.CanvasTexture(
     (() => {
@@ -133,12 +136,19 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   light.layers.enable(1)
   g.add(light)
 
+  // Fine porch/counter clutter hidden when viewed from a distance.
+  const interior = new T.Group()
+  g.add(interior)
+
   // Corkboard.
   const board = new T.Group()
   board.position.set(0.02, 1.6, 0.225)
-  g.add(board)
-  block(board, frame, 0, 0, 0, 0.04, 1.0, 1.5)
-  block(board, cork, 0.022, 0, 0, 0.01, 0.94, 1.44)
+  interior.add(board)
+  const boardStatic = new T.Group()
+  boardStatic.position.copy(board.position)
+  shell.add(boardStatic)
+  block(boardStatic, frame, 0, 0, 0, 0.04, 1.0, 1.5)
+  block(boardStatic, cork, 0.022, 0, 0, 0.01, 0.94, 1.44)
   const layer = (m: T.Object3D, y: number, z: number, d = 0.03) => {
     m.position.set(d, y, z)
     onWall(m)
@@ -150,9 +160,9 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   }
   const cal = sheet(board, 0.25, 0.292, 384, 448)
   layer(cal.mesh, 0.27, 0.585)
-  pin(board, 1, 0.405, 0.585)
-  block(board, paint(0x6a4e34, 0.8), 0.033, 0.0, -0.6, 0.008, 0.33, 0.215)
-  block(board, paint(0x999999, 0.3), 0.043, 0.15, -0.6, 0.014, 0.03, 0.09)
+  pin(boardStatic, 1, 0.405, 0.585)
+  block(boardStatic, paint(0x6a4e34, 0.8), 0.033, 0.0, -0.6, 0.008, 0.33, 0.215)
+  block(boardStatic, paint(0x999999, 0.3), 0.043, 0.15, -0.6, 0.014, 0.03, 0.09)
   const squawk = sheet(board, 0.2, 0.275, 512, 704)
   layer(squawk.mesh, -0.02, -0.6, 0.04)
   const slips: { mesh: T.Mesh; sheet: Sheet; id: string; base: T.Vector3 }[] = []
@@ -162,13 +172,16 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   // Counter under the window.
   const counter = new T.Group()
   counter.position.set(0.2, 1.02, 0)
-  g.add(counter)
-  block(counter, trim, 0, 0, -1.15, 0.42, 0.04, 1.6)
-  for (const z of [-1.8, -0.5]) block(counter, frame, -0.1, -0.12, z, 0.2, 0.2, 0.03)
+  interior.add(counter)
+  const counterStatic = new T.Group()
+  counterStatic.position.copy(counter.position)
+  shell.add(counterStatic)
+  block(counterStatic, trim, 0, 0, -1.15, 0.42, 0.04, 1.6)
+  for (const z of [-1.8, -0.5]) block(counterStatic, frame, -0.1, -0.12, z, 0.2, 0.2, 0.03)
   const book = sheet(counter, 0.42, 0.2625, 1024, 640)
   book.mesh.position.set(0, 0.03, -0.86)
   onCounter(book.mesh)
-  block(counter, paint(0x2a3a5c, 0.7), 0, 0.022, -0.86, 0.28, 0.006, 0.44)
+  block(counterStatic, paint(0x2a3a5c, 0.7), 0, 0.022, -0.86, 0.28, 0.006, 0.44)
   const led = sheet(counter, 0.2, 0.25, 512, 640)
   led.mesh.position.set(0, 0.03, -1.18)
   onCounter(led.mesh)
@@ -180,24 +193,32 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   cash.position.set(-0.02, 0.02, -1.5)
   counter.add(cash)
   const steel = paint(0x3d4f47, 0.45)
-  block(cash, steel, 0, 0.005, 0, 0.2, 0.01, 0.28)
+  const cashBody = new T.Group()
+  cash.add(cashBody)
+  block(cashBody, steel, 0, 0.005, 0, 0.2, 0.01, 0.28)
   for (const s of [-1, 1]) {
-    block(cash, steel, s * 0.095, 0.045, 0, 0.01, 0.09, 0.28)
-    block(cash, steel, 0, 0.045, s * 0.135, 0.2, 0.09, 0.01)
+    block(cashBody, steel, s * 0.095, 0.045, 0, 0.01, 0.09, 0.28)
+    block(cashBody, steel, 0, 0.045, s * 0.135, 0.2, 0.09, 0.01)
   }
-  const lid = block(cash, steel, -0.1, 0.15, 0, 0.012, 0.2, 0.28)
+  const lid = block(cashBody, steel, -0.1, 0.15, 0, 0.012, 0.2, 0.28)
   lid.rotation.z = -0.25
+  bake(cashBody)
+  for (const child of cashBody.children) child.castShadow = false
   const bills = new T.Group()
   cash.add(bills)
   const tray = new T.Group()
   tray.position.set(0, 0.02, -0.5)
   counter.add(tray)
   const wood = paint(0x8a6a44, 0.9)
+  const trayBody = new T.Group()
+  tray.add(trayBody)
   for (const s of [-1, 1]) {
-    block(tray, wood, s * 0.12, 0.03, 0, 0.01, 0.06, 0.22)
-    block(tray, wood, 0, 0.03, s * 0.11, 0.24, 0.06, 0.01)
+    block(trayBody, wood, s * 0.12, 0.03, 0, 0.01, 0.06, 0.22)
+    block(trayBody, wood, 0, 0.03, s * 0.11, 0.24, 0.06, 0.01)
   }
-  block(tray, wood, 0, 0.005, 0, 0.24, 0.01, 0.22)
+  block(trayBody, wood, 0, 0.005, 0, 0.24, 0.01, 0.22)
+  bake(trayBody)
+  for (const child of trayBody.children) child.castShadow = false
   const trayLabel = sheet(tray, 0.16, 0.04, 256, 64)
   trayLabel.mesh.position.set(0.125, 0.04, 0)
   trayLabel.mesh.rotation.y = Math.PI / 2
@@ -208,10 +229,13 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
     c.fillText('RETURNS', 30, 46)
   })
 
+  // Merge all static shack geometry by material (collapsing ~42 meshes to ~10 draws).
+  bake(shell)
+
   // Clock above the door.
   const clock = new T.Group()
   clock.position.set(0.02, 2.38, 1.55)
-  g.add(clock)
+  interior.add(clock)
   const face = sheet(clock, 0.3, 0.3, 256, 256)
   onWall(face.mesh)
   face.mesh.position.x = 0.01
@@ -231,14 +255,15 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
     const pivot = new T.Group()
     pivot.position.x = 0.02
     clock.add(pivot)
-    block(pivot, paint(0x111111, 0.5), 0, len / 2, 0, 0.004, len, w)
+    const b = block(pivot, paint(0x111111, 0.5), 0, len / 2, 0, 0.004, len, w)
+    b.castShadow = false
     return pivot
   }
   const hourHand = hand(0.08, 0.012),
     minuteHand = hand(0.12, 0.008)
 
   // Targets for looking and using.
-  const restSign = sheet(g, 0.24, 0.12, 256, 128)
+  const restSign = sheet(interior, 0.24, 0.12, 256, 128)
   restSign.mesh.position.set(-0.02, 1.62, 1.55)
   onWall(restSign.mesh)
   restSign.draw((c) => {
@@ -283,11 +308,15 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
     if (all || what.money) {
       led.draw((c) => print.ledger(c, career))
       cat.draw((c) => print.catalog(c, career.state.upgrades, career.money))
+      for (const child of [...bills.children]) (child as T.Mesh).geometry?.dispose()
       bills.clear()
       const stacks = Math.max(0, Math.min(12, Math.round(career.money / 400)))
       for (let i = 0; i < stacks; i++) {
-        const b = block(bills, paint(0x8fae78, 0.9), 0.04 - (i % 2) * 0.08, 0.016 + Math.floor(i / 4) * 0.014, -0.065 + (Math.floor(i / 2) % 2) * 0.13, 0.07, 0.012, 0.12)
-        b.castShadow = false
+        block(bills, paint(0x8fae78, 0.9), 0.04 - (i % 2) * 0.08, 0.016 + Math.floor(i / 4) * 0.014, -0.065 + (Math.floor(i / 2) % 2) * 0.13, 0.07, 0.012, 0.12)
+      }
+      if (stacks) {
+        bake(bills)
+        for (const child of bills.children) child.castShadow = false
       }
     }
     if (all || what.memory) {
@@ -302,10 +331,25 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
     }
   }
 
+  const origin = new T.Vector3(layout.office.x, ground, layout.office.z)
+  // Freeze static root and shell transforms so scene.updateMatrixWorld skips them.
+  g.updateMatrixWorld(true)
+  for (const node of [g, interior, board, counter, clock]) {
+    node.matrixAutoUpdate = false
+  }
+  for (const node of [shell, sign, lamp, bulb, light]) {
+    node.matrixAutoUpdate = false
+    node.matrixWorldAutoUpdate = false
+  }
+  shell.traverse((o) => {
+    o.matrixAutoUpdate = false
+    o.matrixWorldAutoUpdate = false
+  })
+
   let hovered: T.Object3D | undefined
   return {
     group: g,
-    position: new T.Vector3(layout.office.x, ground, layout.office.z),
+    position: origin,
     // Approximate footprint for the collision world.
     obstacles: [{ x: layout.office.x - 1.6 * Math.cos(layout.facing), z: layout.office.z + 1.6 * Math.sin(layout.facing), y: ground, w: 3.2, d: 4.4, h: 2.7 }],
     targets(): Target[] {
@@ -321,15 +365,28 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
       else if (o && fixed.some((f) => f.object === o)) o.scale.setScalar(1.03)
     },
     refresh,
-    update(minutes: number, isDark: boolean) {
-      const h = hour(minutes)
-      hourHand.rotation.x = -((h % 12) / 12) * Math.PI * 2
-      minuteHand.rotation.x = -((h % 1) * Math.PI * 2)
+    update(minutes: number, isDark: boolean, cameraPos?: T.Vector3) {
+      let visible = true
+      if (cameraPos) {
+        const dx = cameraPos.x - origin.x,
+          dz = cameraPos.z - origin.z
+        const d2 = dx * dx + dz * dz
+        visible = d2 < 2600 ** 2
+        shell.visible = sign.visible = lamp.visible = bulb.visible = visible
+        interior.visible = d2 < 85 ** 2
+      }
       const on = isDark ? 1 : 0
-      ;(bulb.material as T.MeshStandardMaterial).emissiveIntensity = on * 3
-      ;(lamp.material as T.MeshStandardMaterial).emissiveIntensity = on * 2
+      // Keep porch light visibility tied only to isDark so distance culling never shifts scene light count.
       light.visible = isDark
       light.intensity = on * 7
+      if (!visible) return
+      ;(bulb.material as T.MeshStandardMaterial).emissiveIntensity = on * 3
+      ;(lamp.material as T.MeshStandardMaterial).emissiveIntensity = on * 2
+      if (interior.visible) {
+        const h = hour(minutes)
+        hourHand.rotation.x = -((h % 12) / 12) * Math.PI * 2
+        minuteHand.rotation.x = -((h % 1) * Math.PI * 2)
+      }
     },
     dispose() {
       release(g)

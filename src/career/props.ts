@@ -2,6 +2,7 @@
 // a strip lit by flare pots and headlights, a fish camp, and fuel stands. This is also the built-in
 // cargo handler used until the on-foot system takes over carrying and stowing.
 import * as T from 'three'
+import { bake } from '../shapes'
 import { tag } from './paper'
 import type { Cargo } from './model'
 import type { Job } from './missions'
@@ -419,13 +420,16 @@ export function fuelStand(parent: T.Object3D, price: number, altitude: Altitude,
   const g = new T.Group()
   g.position.set(spot.x, Math.max(0, altitude(spot.x, spot.z)), spot.z)
   parent.add(g)
+  const frame = new T.Group()
+  g.add(frame)
   const wood = paint(0x6e5236, 0.9)
-  for (const sx of [-0.4, 0.4]) for (const sz of [-0.5, 0.5]) block(g, wood, sx, 0.35, sz, 0.08, 0.7, 0.08)
-  block(g, wood, 0, 0.72, 0, 0.95, 0.06, 1.15)
-  const drum = cylinder(g, paint(0xb3261e, 0.55), 0, 1.05, 0, 0.29, 0.9, 18)
+  for (const sx of [-0.4, 0.4]) for (const sz of [-0.5, 0.5]) block(frame, wood, sx, 0.35, sz, 0.08, 0.7, 0.08)
+  block(frame, wood, 0, 0.72, 0, 0.95, 0.06, 1.15)
+  const drum = cylinder(frame, paint(0xb3261e, 0.55), 0, 1.05, 0, 0.29, 0.9, 18)
   drum.rotation.x = Math.PI / 2
-  cylinder(g, paint(0x777770, 0.35), 0, 1.45, 0.3, 0.03, 0.5)
-  block(g, paint(0x777770, 0.35), 0.12, 1.66, 0.3, 0.3, 0.03, 0.03)
+  cylinder(frame, paint(0x777770, 0.35), 0, 1.45, 0.3, 0.03, 0.5)
+  block(frame, paint(0x777770, 0.35), 0.12, 1.66, 0.3, 0.3, 0.03, 0.03)
+  bake(frame)
   const map = canvasTexture(256, 160, (c) => {
     c.fillStyle = '#20251f'
     c.fillRect(0, 0, 256, 160)
@@ -439,5 +443,10 @@ export function fuelStand(parent: T.Object3D, price: number, altitude: Altitude,
   sign.position.set(0.5, 1.15, 0)
   sign.rotation.y = Math.PI / 2
   g.add(sign)
+  g.updateMatrixWorld(true)
+  g.traverse((o) => {
+    o.matrixAutoUpdate = false
+    o.matrixWorldAutoUpdate = false
+  })
   return g
 }

@@ -184,6 +184,8 @@ export function skyDome(
   })
   sky.frustumCulled = false
   sky.renderOrder = 5
+  sky.matrixAutoUpdate = false
+  sky.matrixWorldAutoUpdate = false
   sky.layers.enable(reflectLayer)
   scene.add(sky)
   const clear = tint.clone(),

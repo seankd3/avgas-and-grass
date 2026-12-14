@@ -117,6 +117,8 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       const spot = p.home ? home.fuel : awayLayout(p).fuel
       return { place: p.id, spot, object: fuelStand(stands, model.fuelPrice(p.id)!, deps.altitude, spot) }
     })
+  stands.matrixAutoUpdate = false
+  stands.matrixWorldAutoUpdate = false
   const radio = new Radio({ altitude: deps.altitude, quiet: deps.quiet, muted: deps.muted })
   const listeners = new Set<(e: CareerEvent) => void>()
   const sites = new Map<string, ReturnType<typeof site>>()
@@ -389,7 +391,13 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     if (pad && (dirty.pad || dirty.money)) pad.refresh(model, fuelL())
     dirty = { board: false, money: false, log: false, plane: false, memory: false, calendar: false, pad: false }
     pad?.seated(world.mode === 'flight')
-    shack.update(model.state.minutes, dark(model.state.minutes))
+    const cam = world.camera.position
+    shack.update(model.state.minutes, dark(model.state.minutes), cam)
+    for (const f of fuelSpots) {
+      const dx = cam.x - f.spot.x,
+        dz = cam.z - f.spot.z
+      f.object.visible = dx * dx + dz * dz < 650 ** 2
+    }
     saveIn -= dt
     if (saveIn <= 0) {
       saves.save(deps.storage ?? undefined, model.state)

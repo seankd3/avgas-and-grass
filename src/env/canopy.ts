@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { approach, noise, random, smooth } from '../land'
+import { approach, barren, noise, random, smooth } from '../land'
 
 export function canopy(x: number, z: number) {
   return (
@@ -15,15 +15,21 @@ export function grove(x: number, z: number, y: number, shore: number, slope: num
   const patch = noise(x / 57, z / 44)
   const burn = smooth(0.76, 0.85, noise(x / 176 - 19, z / 215 + 6) * 0.77 + patch * 0.23)
   const birch = smooth(0.6, 0.79, noise(x / 84, z / 86)) * (1 - burn)
-  const density = approach(x, z)
-    ? 0
-    : canopy(x, z) *
-      (0.18 + 0.81 * smooth(0.12, 0.81, patch)) *
-      (1 - high) *
-      (1 - burn * 0.62) *
-      smooth(12, 28, shore) *
-      smooth(2.4, 5, y) *
-      (1 - smooth(0.48, 0.85, slope))
+  // Moist alluvial benches support mixed stands even in open heath.
+  const bench = smooth(14, 35, shore) * (1 - smooth(61, 146, shore))
+  const thicket = smooth(0.22, 0.72, noise(x / 28 + 4, z / 23))
+  const density =
+    approach(x, z) || barren(x, z)
+      ? 0
+      : Math.max(
+          canopy(x, z) * (0.16 + 0.82 * smooth(0.12, 0.81, patch)),
+          bench * (0.13 + 0.81 * thicket),
+        ) *
+        (1 - high) *
+        (1 - burn * 0.62) *
+        smooth(12, 28, shore) *
+        smooth(2.4, 5, y) *
+        (1 - smooth(0.48, 0.85, slope))
   return { high, burn, birch, density }
 }
 
@@ -45,8 +51,7 @@ export function crownAtlas() {
         if (depth > 0) data[k + 1] = Math.max(data[k + 1], 255 * depth)
         const h = 1 - Math.sqrt(u * u + v * v) / (r * (0.69 + rng() * 0.34))
         if (h <= 0 || h * 255 < data[k + 2]) continue
-        data[k] =
-          255 * light * Math.min(1, Math.max(0.09, 0.55 + h * 0.4 - (u + v * 0.58) * 0.16))
+        data[k] = 255 * light * Math.min(1, Math.max(0.09, 0.55 + h * 0.4 - (u + v * 0.58) * 0.16))
         data[k + 2] = 255 * h
         data[k + 3] = 255 * light
       }

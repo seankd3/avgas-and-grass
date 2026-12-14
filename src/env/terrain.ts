@@ -2,34 +2,37 @@ import * as T from 'three'
 import { crownAtlas } from './canopy'
 import { stream } from './tiles'
 import { sunlight } from './weather'
+import { shadeSpan } from './shade'
+import { understory } from './understory'
+import { groundRelief } from './tundra'
 export { canopy } from './canopy'
-
-export const shadowBounds = new T.Vector4(0, -1200, 3584, 6144)
 
 export function terrain(
   scene: T.Scene,
   field: T.Texture,
   shadows: T.Texture,
-  atlas: T.Texture,
-  attachWater: (tile: T.Mesh) => void,
+  { atlas, branches }: { atlas: T.Texture; branches: T.Texture },
+  attachWater: (tile: T.Mesh, water?: T.BufferGeometry | null) => void,
 ) {
   const material = new T.MeshLambertMaterial()
   const crowns = crownAtlas()
+  const bed = groundRelief()
   function release() {
     material.removeEventListener('dispose', release)
     crowns.dispose()
+    bed.dispose()
   }
   material.addEventListener('dispose', release)
   material.onBeforeCompile = (shader) => {
     shader.uniforms.crowns = { value: crowns }
     shader.uniforms.field = { value: field }
     shader.uniforms.shadows = { value: shadows }
-    shader.uniforms.shadowBounds = { value: shadowBounds }
+    shader.uniforms.bed = { value: bed }
     shader.uniforms.sunDir = { value: sunlight }
     const varyings =
-      'varying vec3 species; varying vec4 aerial; varying vec3 ground, up; varying vec4 land, strip;\n'
+      'varying vec4 species; varying vec4 aerial; varying vec3 ground, up; varying vec4 land, strip;\n'
     shader.vertexShader =
-      'uniform vec3 sunDir; attribute vec3 grove; attribute vec4 biome, airfield;\n' +
+      'uniform vec3 sunDir; attribute vec4 grove; attribute vec4 biome, airfield;\n' +
       varyings +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
@@ -58,13 +61,18 @@ export function terrain(
     shader.fragmentShader =
       varyings +
       `
-      uniform sampler2D field, shadows, crowns;
-      uniform vec4 shadowBounds;
+      uniform sampler2D field, shadows, crowns, bed;
     ` +
       shader.fragmentShader
         .replace(
           '#include <color_fragment>',
           `
+        // The channel shades its own refracted bed. Keep writing depth, but
+        // skip land, weather and lighting under the fully opaque water.
+        if(ground.y + 10.*land.z < -.24){
+          gl_FragColor=vec4(mix(vec3(.15,.18,.17),aerial.rgb,aerial.a),1.);
+          return;
+        }
         vec2 p = ground.xz;
         float dist = length(vViewPosition);
         vec3 axis = normalize(up);
@@ -72,16 +80,26 @@ export function terrain(
         vec2 st = p + vec2(.38,-.69)*ground.y;
         vec4 broad = texture2D(field,st/1610.);
         vec4 rough = texture2D(field,st/171.);
+        // Offset and rotate the cushion and grit layers independently.
+        vec2 habitat = p + vec2(broad.b,rough.b)*vec2(11.,2.3);
         vec4 grain = vec4(.5), grit = vec4(.5);
-        if(dist<850.) grain = mix(texture2D(field,p/12.,-.65),grain,smoothstep(410.,850.,dist));
-        if(dist<260.) grit = mix(texture2D(field,p/3.3,-.7),grit,smoothstep(135.,260.,dist));
+        if(dist<810.) grain = mix(texture2D(bed,habitat/49.),grain,smoothstep(370.,810.,dist));
+        if(dist<160.) grit = mix(texture2D(bed,mat2(.8,.6,-.6,.8)*habitat/3.1),grit,smoothstep(68.,160.,dist));
         float m = (broad.b-.5)*1.5 + rough.b-.5 + (grain.b-.5)*.52;
         float h = ground.y + 165.*m;
         float wet = 1.-smoothstep(.0,1.6,ground.y+.35*m);
-        float shore = (1.-smoothstep(10.,39.,land.x+m*19.))*(1.-smoothstep(4.,15.,ground.y));
-        vec3 moss = mix(vec3(.048,.071,.027),vec3(.27,.214,.071),smoothstep(-.34,.38,m));
-        float heath = smoothstep(.47,.67,broad.b+.55*(rough.b-.5));
-        moss = mix(moss,vec3(.245,.083,.038),heath*.52);
+        float toe = land.x+8.*(rough.b-.5)+3.*(grain.b-.38);
+        float shore = (1.-smoothstep(2.,9.+32.*smoothstep(.33,.68,broad.b+.55*(rough.b-.5)),toe))*(1.-smoothstep(3.,9.,ground.y));
+        float hollowGround = clamp(species.z*1.4,0.,1.);
+        float south = clamp(.5+axis.z*1.9,0.,1.);
+        float drainage = .54*rough.b+.46*broad.b+.26*hollowGround-.22*south+.22*shore;
+        float bog = smoothstep(.45,.68,drainage)*smoothstep(.962,.999,slope)*(1.-smoothstep(110.,235.,h));
+        float rusty = smoothstep(.43,.68,broad.b+.9*(rough.b-.5)+.15*south);
+        vec3 moss = mix(vec3(.063,.089,.029),vec3(.174,.118,.052),rusty);
+        float lichens = smoothstep(.58,.82,grain.b*.32+rough.b*.53+.24*broad.b);
+        moss = mix(moss,vec3(.219,.222,.143),lichens*.53);
+        moss = mix(moss,vec3(.043,.060,.029),bog*.87);
+        moss *= (.85+.26*south)*(1.-.36*hollowGround);
         // Projected branch tips rise out of dark gaps as the corresponding
         // impostors dissolve. Keep a trace of the same shade under near trees.
         if(land.z>.0 || species.y>.0){
@@ -102,7 +120,21 @@ export function terrain(
         }
         float seams = texture2D(field, p/vec2(155.,490.) + broad.rg*.22).b;
         vec3 stones = mix(vec3(.128,.119,.107),vec3(.38,.336,.273),rough.b+.52*(seams-.5));
-        vec3 soil = mix(moss,stones,shore);
+        // Thin paths follow the dry bench above the cut, disappearing in bogs.
+        float path = abs(land.x-36.-41.*broad.b-5.*rough.b);
+        float trail = (1.-smoothstep(.16,.62+dist*.001,path))*(1.-smoothstep(120.,420.,dist));
+        moss = mix(moss,stones*.69,trail*(1.-bog)*smoothstep(.88,.99,slope));
+        float bar = smoothstep(.34,.69,seams+.24*(grain.b-.4));
+        float cut = smoothstep(2.,6.,toe)*(1.-smoothstep(7.,14.,toe))*smoothstep(.4,.64,broad.b);
+        vec3 silt = mix(vec3(.133,.092,.059),vec3(.411,.328,.222),bar);
+        vec3 soil = mix(moss,mix(silt,stones,bar)*(1.-.56*cut),shore);
+        float pool = 0.;
+        if(bog>.41 && slope>.992 && strip.z==0.){
+          pool = smoothstep(.71,.88,bog+.21*(grain.b-.55)) * smoothstep(.992,.9998,slope)
+               * (1.-smoothstep(.045,.21,land.z)) * smoothstep(18.,40.,toe)
+               * smoothstep(5.,16.,land.y);
+        }
+        soil = mix(soil,vec3(.025,.052,.05),pool);
         float rock = max(1.-smoothstep(.68,.91,slope+m*.19),smoothstep(265.,600.,h));
         float snow = 0.;
         vec3 fracture = vec3(0.);
@@ -155,27 +187,31 @@ export function terrain(
           vec2 delta = abs(strip.xy);
           vec2 edge = delta - vec2(strip.z,strip.w-kind*1000.);
           float runway = 1.-smoothstep(-.5,1.65,max(edge.x,edge.y)+2.5*(grain.b-.5));
-          float track = abs(delta.x-1.07+.15*(rough.b-.5));
-          float wear = .23*(1.-smoothstep(.05,.28,track))+.13*(1.-smoothstep(.5,3.8,delta.x));
+          float track = abs(delta.x-1.07+.29*(rough.b-.5)+.05*(grain.b-.5));
+          float rut = (1.-smoothstep(.045,.17+dist*.0006,track))*runway;
+          rut *= (1.-smoothstep(90.,325.,dist))*(.6+.62*rough.b);
+          grain.r += .35*rut*sign(delta.x-1.07)*sign(strip.x);
+          float wear = .15*(1.-smoothstep(.05,.28,track))+.13*(1.-smoothstep(.5,3.8,delta.x));
           vec3 surface = kind==2. ? vec3(.215,.198,.078) : kind==3. ? vec3(.39,.319,.21) :
             kind==4. ? vec3(.505,.661,.723) : kind==5. ? stones*1.34 : stones;
-          soil = mix(soil,surface*(1.-wear),runway);
-          gravel = max(gravel,runway);
+          soil = mix(soil,surface*(1.-wear-.23*rut),runway);
           rock *= 1.-runway;
         }
-        float detail = .98+(grain.b-.5)*.64+(grit.b-.5)*.56+(grit.a-.5)*.97+(grain.a-.5)*.73;
-        detail += gravel*((rough.a-.5)*.31 + (grain.a-.5)*.33 - (grain.b-.5)*.45);
-        vec2 shadowUV = (p-shadowBounds.xy)/shadowBounds.zw+.5;
-        float shade = texture2D(shadows,clamp(shadowUV,0.,1.)).r;
-        diffuseColor.rgb = soil * mix(max(.12,detail),1.,max(snow,land.w)*.78)
-          * (1.-wet*.64) * (.12+.88*shade);
+        float detail = 1.+(grain.b-.39)*.46+(grit.b-.41)*.58+(grit.a-.48)*.59+(grain.a-.48)*.36;
+        float shade = texture2D(shadows,p/${shadeSpan}.).r;
+        shade = mix(shade,1.,smoothstep(360.,565.,dist));
+        float exposure = (1.-.49*species.w)*(.32+.68*shade);
+        diffuseColor.rgb = soil * mix(max(.16,detail),1.,max(pool,max(snow,land.w))*.82)
+          * (1.-wet*.64) * exposure;
       `,
         )
         .replace(
           '#include <normal_fragment_maps>',
           `
-        vec2 relief = (rough.rg-.5)*.8 + (grain.rg-.5)*.54 + (grit.rg-.5)*.53;
+        float roughness = .57+.28*shore+.19*grain.b-.38*bog;
+        vec2 relief = (rough.rg-.5)*.64 + ((grain.rg-.5)*1.55+(grit.rg-.5)*1.13)*roughness;
         vec3 bump = mix(vec3(relief.x,0.,relief.y),fracture,rock);
+        bump *= 1.-.98*pool;
         bump -= axis*dot(axis,bump);
         normal = normalize(normal+mat3(viewMatrix)*bump*mix(.56,1.58,rock)*(1.-.55*snow));
       `,
@@ -184,10 +220,14 @@ export function terrain(
         .replace(
           '#include <opaque_fragment>',
           `
+        if(pool>0.){
+          float grazing = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+          outgoingLight += pool*vec3(.36,.49,.62)*(.09+.81*grazing*grazing*grazing);
+        }
         outgoingLight = mix(outgoingLight,aerial.rgb,aerial.a);
         #include <opaque_fragment>
       `,
         )
   }
-  return stream(scene, material, atlas, attachWater)
+  return stream(scene, material, atlas, attachWater, understory(branches, shadows))
 }

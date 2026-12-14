@@ -2,45 +2,13 @@ import * as T from 'three'
 import { crownSampling } from './crowns'
 import { scatter } from './scatter'
 import { plotCache, treeIndex } from '../render/plots'
-import { stripDistance, apron, bank, noise, random, river, smooth, strips, waterWidth } from '../land'
+import { stripDistance, apron, bank, barren, noise, random, smooth, strips } from '../land'
 import { crownRange, flyway, streamStands } from './stands'
 import type { Obstacle } from '../world'
 import { groundModels, species, treeModels } from './boughs'
-import { canopy, shadowBounds } from './terrain'
+import { canopy } from './canopy'
+import { shadeField, shadeSpan } from './shade'
 import { sunlight } from './weather'
-
-const shadowWidth = 2048,
-  shadowHeight = 4096
-
-// Long evening shadows and ambient occlusion remain visible beyond the
-// aircraft's small, high-resolution shadow camera. Bake only static vegetation.
-function shadowField() {
-  const bytes = new Uint8Array(shadowWidth * shadowHeight).fill(255)
-  const texture = new T.DataTexture(bytes, shadowWidth, shadowHeight, T.RedFormat)
-  texture.generateMipmaps = true
-  texture.minFilter = T.LinearMipmapLinearFilter
-  texture.magFilter = T.LinearFilter
-  texture.needsUpdate = true
-  return {
-    texture,
-    stamp(x: number, z: number, h: number, w: number) {
-      const length = Math.ceil(h / sunlight.y)
-      for (let i = 0; i < length; i++) {
-        const u = Math.floor(
-          ((x - sunlight.x * i - shadowBounds.x) / shadowBounds.z + 0.5) * shadowWidth,
-        )
-        const v = Math.floor(
-          ((z - sunlight.z * i - shadowBounds.y) / shadowBounds.w + 0.5) * shadowHeight,
-        )
-        const r = Math.ceil(w * 0.32 * (1 - i / length))
-        for (let j = -r; j <= r; j++) {
-          const k = (v + j) * shadowWidth + u
-          bytes[k] = Math.min(bytes[k], i < h * 0.4 ? 48 : 65 + Math.round((89 * i) / length))
-        }
-      }
-    },
-  }
-}
 
 type Surface = (x: number, z: number) => number
 type Tree = {
@@ -57,7 +25,8 @@ const cellSize = 600
 const farBase = 320,
   metresPerHeight = 116
 // The shader fades out before the edge of the candidate ring.
-const nearEnd = 47, nearRadius = nearEnd + 1
+const nearEnd = 47,
+  nearRadius = nearEnd + 1
 type Stand = { x: number; z: number; trees: Tree[] }
 
 function protectedGround(x: number, z: number) {
@@ -67,11 +36,7 @@ function protectedGround(x: number, z: number) {
   )
 }
 
-function populate(
-  surface: Surface,
-  obstacles: Obstacle[],
-  shadows: ReturnType<typeof shadowField>,
-) {
+function populate(surface: Surface, obstacles: Obstacle[]) {
   const rng = random(235),
     stands = new Map<string, Stand>()
   function plant(kind: keyof typeof species, x: number, y: number, z: number, h: number) {
@@ -91,7 +56,6 @@ function populate(
     if (!stands.has(key))
       stands.set(key, { x: (a + 0.5) * cellSize, z: (b + 0.5) * cellSize, trees: [] })
     stands.get(key)!.trees.push({ x, y, z, h, width, id, angle: rng() * Math.PI * 2, tint })
-    shadows.stamp(x, z, h, kind === 'snag' ? 0.35 : width)
     // Keep a solid core for wing strikes, while leaving space to walk
     // between boughs. Flexible riverside brush is not a solid tree.
     if (kind !== 'alder' && kind !== 'willow') {
@@ -149,17 +113,6 @@ function populate(
       (rng() < 0.13 ? 0.54 : 1)
     plant(kind, x, y, z, h)
   })
-  for (let z = -3800; z < 1480; z += 2.5)
-    for (const sign of [-1, 1]) {
-      const edge = river(z) + sign * waterWidth(z)
-      for (let i = 0; i < 6; i++) {
-        const x = edge + sign * (4 + i * 3.1 + rng() * 2.6),
-          v = z + rng() * 2.4
-        if (noise(x / 27, v / 32) + rng() * 0.44 < 0.62 || protectedGround(x, v)) continue
-        const y = surface(x, v)
-        if (y > 0.55 && y < 9) plant(i < 3 ? 'willow' : 'alder', x, y, v, 1.6 + rng() * 2.8)
-      }
-    }
   return [...stands.values()]
 }
 
@@ -221,20 +174,24 @@ function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>) {
   return mat
 }
 
-function branchMaterial(map: T.Texture, time: T.IUniform<number>, ground: boolean) {
-  const mat = new T.MeshStandardMaterial({
+function branchMaterial(map: T.Texture, time: T.IUniform<number>, shade?: T.Texture) {
+  const ground = !!shade
+  const options = {
     map,
     alphaToCoverage: true,
     alphaTest: ground ? 0.16 : 0.32,
-    roughness: 0.98,
     vertexColors: true,
     side: T.DoubleSide,
-  })
+  } as const
+  const mat = ground
+    ? new T.MeshLambertMaterial(options)
+    : new T.MeshStandardMaterial({ ...options, roughness: 0.98 })
   mat.customProgramCacheKey = () => (ground ? 'undergrowth' : 'branches')
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.wind = time
+    if (shade) shader.uniforms.treeShade = { value: shade }
     shader.vertexShader =
-      'varying float fade; uniform float wind;\n' +
+      'uniform sampler2D treeShade; varying float fade; uniform float wind;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
@@ -242,6 +199,14 @@ function branchMaterial(map: T.Texture, time: T.IUniform<number>, ground: boolea
       fade=${ground ? 'smoothstep(20.,32.,distance(cameraPosition,instanceMatrix[3].xyz))' : fade};
       float gust=sin(wind*1.9+dot(instanceMatrix[3].xz,vec2(.15,.21)));
       transformed.x+=.026*position.y*position.y*gust;
+      ${
+        ground
+          ? `
+      float shade = textureLod(treeShade,instanceMatrix[3].xz/${shadeSpan}.,0.).r;
+      vColor.rgb *= (.29+.71*shade)*(.23+.61*max(0.,position.y));
+      `
+          : ''
+      }
     `,
       )
     shader.fragmentShader =
@@ -253,7 +218,7 @@ function branchMaterial(map: T.Texture, time: T.IUniform<number>, ground: boolea
           `
         #include <alphatest_fragment>
         if(1.5*fade-.5>${dither}) discard;
-        diffuseColor.rgb/=max(.38,diffuseColor.a);
+        ${ground ? '' : 'diffuseColor.rgb/=max(.38,diffuseColor.a);'}
       `,
         )
         .replace(
@@ -277,14 +242,12 @@ function branchMaterial(map: T.Texture, time: T.IUniform<number>, ground: boolea
 }
 
 export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) {
-  const shadows = shadowField(),
-    time = { value: 0 }
-  const stands = populate(surface, obstacles, shadows)
+  const time = { value: 0 }
+  const stands = populate(surface, obstacles)
   const { models, branches, crowns } = treeModels()
   const cards = new T.PlaneGeometry()
   const far = crownsMaterial(crowns, time)
-  const close = branchMaterial(branches, time, false),
-    ground = branchMaterial(branches, time, true)
+  const close = branchMaterial(branches, time)
   function batch(g: T.BufferGeometry, mat: T.Material, size: number) {
     const mesh = new T.InstancedMesh(g, mat, size)
     mesh.castShadow = mat === close
@@ -315,31 +278,34 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
     return { stand, mesh }
   })
   // Allow for displaced plots around the edge of the near ring.
-  // Willow and alder use separate meshes with three rows per bank.
   const near = models.map((g) => batch(g, close, 512))
   const surrounding = streamStands(scene, obstacles, cards, far, near)
+  const nearby = treeIndex(stands)
+  const shadows = shadeField(nearby, surrounding.stems)
+  const ground = branchMaterial(branches, time, shadows.texture)
   const { cover: plants, log: wood } = groundModels()
   const cover = plants.map((g) => batch(g, ground, 11 * 11 * 32)),
     logs = batch(wood, ground, 11 * 11)
   const dynamic = [...near, ...cover, logs]
   const last = new T.Vector3(Infinity, 0, 0)
   const obj = new T.Object3D()
-  const nearby = treeIndex(stands)
   const plots = plotCache(5, (u, v) => {
     const items: { mesh: T.InstancedMesh; matrix: T.Matrix4 }[] = []
     const rng = random(Math.imul(u, 23849) ^ Math.imul(v, 513943))
     for (let i = 0; i < 32; i++) {
       const x = (u + rng()) * 8,
         z = (v + rng()) * 8
-      const h = 0.17 + rng() ** 2 * (i % 11 === 0 ? 0.85 : 0.49),
+      const h = 0.17 + rng() ** 1.55 * (i % 11 === 0 ? 0.87 : 0.62),
         angle = rng() * Math.PI * 2
       const y = surface(x, z)
       if (
         y < 0.6 ||
+        barren(x, z) ||
         bank(x, z) < 4 ||
         apron(x, z) < 3 ||
         strips.some(
-          (s) => stripDistance(s, x, z) < 5 || (s.surface === 'sand' && stripDistance(s, x, z) < 55),
+          (s) =>
+            stripDistance(s, x, z) < 5 || (s.surface === 'sand' && stripDistance(s, x, z) < 55),
         )
       )
         continue
@@ -377,10 +343,11 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   }
   return {
     shadows: shadows.texture,
-    crowns,
+    crowns: { atlas: crowns, branches },
     update(seconds: number, camera: T.Vector3) {
       time.value = seconds
       surrounding.update(camera)
+      shadows.update(camera)
       if (camera.equals(last)) return
       last.copy(camera)
       for (const mesh of dynamic) mesh.count = 0

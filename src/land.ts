@@ -97,24 +97,166 @@ export function approach(x: number, z: number) {
   })
 }
 
-// All connected tidal water uses sea level, including the original river.
-// Signed distances also drive the intertidal gravel and the willow line.
+// The tidal channels share sea level. Each head forks into a narrowing
+// main stem and a smaller creek. Their end basins are also the reference
+// points for the hanging valleys, ice tongues and cataracts.
 const sin = Math.sin
-export const river = (z: number) =>
+const lowerRiver = (z: number) =>
   258 +
   110 * sin(z * 0.0046 + 1.3) +
   61 * sin(z * 0.009) +
   34 * smooth(165, 32, Math.abs(z + 2245)) +
   smooth(3600, 8500, Math.abs(z)) * 640 * sin(z / 1540)
-export const waterWidth = (z: number) =>
+const lowerWidth = (z: number) =>
   62 + 23 * Math.cos(z * 0.007) + smooth(5900, 13800, z) * (1450 + 470 * sin(z / 800))
+const westernRiver = (z: number) => -8700 + 530 * sin(z / 850)
+export const easternRiver = (z: number) => 8780 + 610 * sin((z + 8000) / 930) + 102 * sin(z / 190)
+
+export type Source = {
+  kind: 'falls' | 'lake' | 'glacier'
+  x: number
+  z: number
+  radius: number
+  rise: number
+}
+
+function watershed(join: number, center: number, width: number, main: Source, fork: Source) {
+  return { join, center, width, main, fork }
+}
+const central = watershed(
+  -16800,
+  lowerRiver(-16800),
+  lowerWidth(-16800),
+  { kind: 'falls', x: 355, z: -17780, radius: 151, rise: 159 },
+  { kind: 'lake', x: 1540, z: -18350, radius: 293, rise: 0 },
+)
+const western = watershed(
+  -14300,
+  westernRiver(-14300),
+  97,
+  { kind: 'lake', x: -7820, z: -16500, radius: 389, rise: 0 },
+  { kind: 'falls', x: -9060, z: -15720, radius: 153, rise: 123 },
+)
+const eastern = watershed(
+  -7410,
+  easternRiver(-7410),
+  74,
+  { kind: 'glacier', x: 9070, z: -8690, radius: 157, rise: 108 },
+  { kind: 'glacier', x: 8270, z: -9020, radius: 97, rise: 82 },
+)
+export const watersheds = [central, western, eastern]
+export const headwaters = watersheds.flatMap((w) => [w.main, w.fork])
+
+type Watershed = typeof central
+export function creek(w: Watershed, source: Source, z: number) {
+  const t = clamp((w.join - z) / (w.join - source.z))
+  const bend = w.main === source ? 1 : -1
+  const x =
+    blend(w.center, source.x, t) +
+    bend * sin(Math.PI * t) * (85 * sin(t * 9.7 + w.center) + 31 * sin(t * 22) + 14 * sin(t * 42))
+  const width =
+    blend(w.width, w.main === source ? 28 : 25, smooth(0, 0.97, t)) *
+    (1 + 0.16 * sin(t * 31) * sin(t * Math.PI)) *
+    (source === w.fork ? 1 - 0.23 * smooth(0, 0.19, t) : 1)
+  // Ease the two banks out along the incoming bend, so the confluence
+  // doesn't kink where the downstream curve hands over to the branches.
+  if (z > w.join - 125) {
+    const downstream = w === central ? lowerRiver : w === western ? westernRiver : easternRiver
+    const f = smooth(w.join, w.join - 125, z)
+    return {
+      x: blend(downstream(z), x, f),
+      width: blend(w === central ? lowerWidth(z) : w.width, width, f),
+    }
+  }
+  return { x, width }
+}
+
+export const river = (z: number) =>
+  z < central.join ? creek(central, central.main, z).x : lowerRiver(z)
+export const waterWidth = (z: number) =>
+  z < central.join ? creek(central, central.main, z).width : lowerWidth(z)
+
+function headBank(w: Watershed, x: number, z: number) {
+  function branch(source: Source) {
+    const c = creek(w, source, z)
+    const channel = Math.abs(x - c.x) - c.width
+    const u = x - source.x,
+      v = z - source.z
+    // Lobed tarn or plunge pool. End the narrowing ribbon deep inside
+    // the pool, so the exposed shoreline is entirely the basin contour.
+    const stretch = source.kind === 'lake' ? 0.52 : 0.81
+    const radial = Math.sqrt(u * u * stretch + (v + 0.18 * u) * (v + 0.18 * u))
+    const ripple =
+      radial < source.radius * 2
+        ? smooth(2, 1.2, radial / source.radius) *
+          Math.min(1, Math.abs(u) * 0.016) *
+          (noise(x / 84, z / 103) - 0.5)
+        : 0
+    const rim = radial - source.radius + ripple * source.radius * 0.48
+    if (source.kind === 'glacier' && v > 0 && z < w.join) {
+      // Gravel islands separate two threads of meltwater, rejoining the
+      // trunk at both the fan toe and the pool above it.
+      const t = (w.join - z) / (w.join - source.z)
+      const spread = smooth(0.08, 0.4, t) * smooth(0.88, 0.57, t)
+      const side = source === w.main ? 1 : -1
+      const braid =
+        Math.abs(x - c.x - side * spread * (114 + 30 * sin(z * 0.019))) -
+        Math.max(15, c.width * 0.45)
+      return Math.min(channel, braid, rim)
+    }
+    return Math.min(rim, Math.max(channel, -v))
+  }
+  return Math.min(branch(w.main), branch(w.fork))
+}
+
+// The headwall drains a hanging snowfield. Only the navigable pool and
+// channel are tidal. The higher cascade follows the rock surface.
+export function feeder(source: Source, above: number) {
+  return source.x + smooth(48, 286, above) * (38 * sin(above / 86) + 13 * sin(above / 33))
+}
+
 const glacierAxis = (z: number) => 8700 + 380 * sin((z + 13200) / 1950)
 export function ice(x: number, z: number) {
   const lateral = Math.abs(x - glacierAxis(z)) + 185 * noise(x / 540, z / 720)
-  return smooth(-7350, -9700, z) * smooth(1150, 630, lateral)
+  const base = smooth(-7350, -9700, z) * smooth(1150, 630, lateral)
+  if (z >= eastern.join) return base
+  for (const source of headwaters) {
+    const above = source.z - source.radius - z
+    if (!source.rise || above < 26 || above > 980 || Math.abs(x - source.x) > 495) continue
+    const width = 42 + smooth(96, 580, above) * 284
+    const toe = source.kind === 'glacier' ? 30 : 226
+    const tongue =
+      smooth(toe, toe + 106, above) *
+      smooth(980, 690, above) *
+      smooth(width + 77, width - 17, Math.abs(x - feeder(source, above)))
+    return Math.max(base, tongue)
+  }
+  return base
 }
+
+export function barren(x: number, z: number) {
+  if (z >= eastern.join) return false
+  if (ice(x, z) > 0.21) return true
+  return headwaters.some((source) => {
+    const above = source.z - source.radius - z
+    return (
+      source.rise > 0 && above >= -185 && above < 430 && Math.abs(x - feeder(source, above)) < 135
+    )
+  })
+}
+export function braidCenters(z: number) {
+  const spread = smooth(-800, 2200, z) * smooth(10000, 5200, z)
+  const center = blend(westernRiver(z), -8700, spread)
+  return [
+    center + spread * (330 + 175 * sin(z / 345)),
+    center - spread * (305 + 166 * sin(z / 490)),
+    center + spread * (100 * sin(z / 510) - 175),
+  ]
+}
+
 export function bank(x: number, z: number) {
-  const trunk = Math.max(Math.abs(x - river(z)) - waterWidth(z), -16900 - z)
+  const trunk =
+    z < central.join ? headBank(central, x, z) : Math.abs(x - lowerRiver(z)) - lowerWidth(z)
   if (Math.abs(x) < 2500 && z < 7100) return trunk
   const coast = 17500 + 1400 * sin(x / 2700) + 490 * sin(x / 670) - z
   const cape = Math.max(-14520 - x + 36 * sin((z - 15800) / 360), 14100 - z + 460 * sin(x / 810))
@@ -123,23 +265,17 @@ export function bank(x: number, z: number) {
       (Math.sqrt(((x + 8920) / 2130) ** 2 + ((z + 4650) / 3660) ** 2) - 1) * 2130 +
       320 * (noise(x / 920, z / 710) - 0.5) +
       84 * sin(z / 350)
-    const spread = smooth(-800, 2200, z) * smooth(10000, 5200, z)
-    const center = -8700 + (1 - spread) * 530 * sin(z / 850)
+    if (z < western.join) return Math.min(trunk, headBank(western, x, z))
+    const [east, west, middle] = braidCenters(z)
     const braids = Math.min(
-      Math.abs(x - center - spread * (330 + 175 * sin(z / 345))) - 97,
-      Math.abs(x - center + spread * (305 + 166 * sin(z / 490))) - 67,
-      Math.abs(x - center - spread * (100 * sin(z / 510) - 175)) - 39,
+      Math.abs(x - east) - 97,
+      Math.abs(x - west) - 67,
+      Math.abs(x - middle) - 39,
     )
-    return Math.min(
-      coast,
-      cape,
-      lake,
-      trunk,
-      Math.max(-14700 - z, braids - smooth(9600, 16000, z) * 860),
-    )
+    return Math.min(coast, cape, lake, trunk, braids - smooth(9600, 16000, z) * 860)
   }
-  const melt = Math.abs(x - 8780 - 610 * sin((z + 8000) / 930) - 102 * sin(z / 190))
-  return Math.min(coast, trunk, Math.max(-7550 - z, melt - 74 - 980 * smooth(10300, 17400, z)))
+  if (z < eastern.join) return Math.min(trunk, headBank(eastern, x, z))
+  return Math.min(coast, trunk, Math.abs(x - easternRiver(z)) - 74 - 980 * smooth(10300, 17400, z))
 }
 
 // Fracture long, warped watersheds into spurs. Smaller creases die away
@@ -195,7 +331,26 @@ function ground(x: number, z: number, d: number) {
       smooth(900, 490, Math.abs(x + 8700)) * smooth(-650, 1900, z) * smooth(7750, 5400, z)
     floor = blend(floor, 1 + detail * 2 + noise(x / 87, z / 375) * 2, delta)
   }
-  return blend(Math.min(d * 0.16, 4), floor, smooth(12, 96 + 154 * smooth(0, 500, home), d))
+  const valley = blend(Math.min(d * 0.16, 4), floor, smooth(12, 96 + 154 * smooth(0, 500, home), d))
+  if (z < eastern.join) {
+    for (const source of headwaters) {
+      if (!source.rise) continue
+      const xOffset = x - source.x
+      const above = source.z - source.radius - z
+      if (above < -152 || above > 1050 || Math.abs(xOffset) > 546) continue
+      const apron =
+        smooth(-152, -21, above) * smooth(1050, 600, above) * smooth(546, 180, Math.abs(xOffset))
+      const cliff = smooth(6, 49 + smooth(26, 120, Math.abs(xOffset)) * 48 * detail, d)
+      const sides =
+        smooth(21, 231, Math.abs(xOffset)) * (72 + 183 * noise(x / 167, z / 131)) +
+        smooth(26, 126, Math.abs(xOffset)) * 48 * noise(x / 64, z / 66)
+      const slot = Math.abs(x - feeder(source, above))
+      const chute = smooth(29, 8, slot) * smooth(46, 90, above) * smooth(490, 350, above)
+      const gorge = (source.rise + sides + Math.max(0, above - 46) * 0.39 - 7 * chute) * cliff
+      return blend(valley, Math.max(Math.min(d * 0.16, 1), gorge + detail * cliff * 5), apron)
+    }
+  }
+  return valley
 }
 export function altitude(x: number, z: number) {
   const d = bank(x, z)

@@ -1,5 +1,6 @@
 import type * as T from 'three'
 import { altitude } from '../land'
+import { groundBatch } from './groundBatch'
 import { patch } from './patch'
 import { distantRoots } from './treeline'
 import { channelGeometry } from './water/channel'
@@ -17,14 +18,18 @@ function pack(g: T.BufferGeometry, transfer: Transferable[]) {
   return { index, attributes, center: center.toArray(), radius }
 }
 export type Packed = ReturnType<typeof pack>
-export type FinishedTile = { id: number; land: Packed; water?: Packed; crowns?: ReturnType<typeof distantRoots> }
+export type FinishedTile = { id: number; land: Packed; water?: Packed; brush?: Packed | null; crowns?: ReturnType<typeof distantRoots> }
 
-self.onmessage = ({ data: { id, x, z, size } }) => {
+self.onmessage = ({ data: { id, x, z, size, brush } }) => {
   const tile = patch(x, z, size)
   const water = channelGeometry(tile, altitude)
   const transfer: Transferable[] = []
   const result: FinishedTile = {
     id, land: pack(tile, transfer), water: water && pack(water, transfer),
+  }
+  if (brush) {
+    const geometry = groundBatch(x, z, size)
+    result.brush = geometry ? pack(geometry, transfer) : null
   }
   if (size === 1024) {
     result.crowns = distantRoots(x, z)

@@ -1,0 +1,199 @@
+import * as T from 'three'
+import {
+  altitude,
+  apron,
+  bank,
+  barren,
+  noise,
+  random,
+  river,
+  smooth,
+  stripDistance,
+  strips,
+  waterWidth,
+} from '../land'
+import { canopy } from './canopy'
+
+export function groundBatch(left: number, top: number, size: number) {
+  const rng = random(Math.imul(left, 49653) ^ Math.imul(top, 97441) ^ 941)
+  const positions: number[] = [],
+    colors: number[] = [],
+    uv: number[] = [],
+    indices: number[] = []
+  const color = new T.Color()
+  const pads = strips.filter(
+    (s) =>
+      Math.abs(s.x - left - size / 2) < size / 2 + 430 &&
+      Math.abs(s.z - top - size / 2) < size / 2 + 430,
+  )
+  function vertex(x: number, y: number, z: number, value: number, u = 0, v = 0) {
+    positions.push(x, y, z)
+    colors.push(color.r * value, color.g * value, color.b * value)
+    uv.push(u, v)
+  }
+  function brush(x: number, y: number, z: number, h: number, tile: number) {
+    const angle = rng() * Math.PI
+    const radius = h * (0.48 + rng() * 0.53)
+    for (let j = 0; j < 2; j++) {
+      const a = angle + j * 1.57,
+        dx = Math.cos(a) * radius,
+        dz = Math.sin(a) * radius
+      const u = tile / 4,
+        i = positions.length / 3
+      const lean = h * (rng() - 0.5) * 0.44
+      vertex(x - dx, y, z - dz, 0.2, u + 0.012, 0.014)
+      vertex(x + dx, y, z + dz, 0.24, u + 0.238, 0.014)
+      vertex(x + dx + lean, y + h, z + dz, 1.18, u + 0.238, 0.489)
+      vertex(x - dx + lean, y + h, z - dz, 1.65, u + 0.012, 0.489)
+      indices.push(i, i + 1, i + 2, i, i + 2, i + 3)
+    }
+  }
+  // A broken, inclined crown above a buried skirt. Most of the volume
+  // sits in the bank. Small cobbles and larger outcrops use the same facets.
+  function rock(x: number, y: number, z: number, r: number) {
+    color.setHex(rng() < 0.53 ? 0x736456 : 0x686560).multiplyScalar(0.6 + rng() * 0.8)
+    const i = positions.length / 3,
+      angle = rng() * 6.28
+    vertex(x - 0.16 * r, y + 0.43 * r, z - 0.09 * r, 1.21)
+    for (let j = 0; j < 5; j++) {
+      const a = angle + j * 1.257,
+        dx = Math.cos(a),
+        dz = Math.sin(a)
+      const light = 0.67 - 0.29 * dx - 0.21 * dz
+      vertex(x + r * 0.72 * dx, y + r * (0.09 + 0.21 * rng()), z + r * 0.52 * dz, light)
+      vertex(x + r * dx, y - r * 0.42, z + r * 0.79 * dz, 0.15)
+      const b = i + 1 + j * 2,
+        c = i + 1 + ((j + 1) % 5) * 2
+      indices.push(i, b, c, b, c, c + 1, b, c + 1, b + 1)
+    }
+  }
+  // Driftwood lodged along the wash line and occasional leaning sweepers.
+  function limb(x: number, y: number, z: number, a: number, len: number, r: number, rise: number) {
+    const i = positions.length / 3,
+      dx = Math.cos(a),
+      dz = Math.sin(a)
+    for (let k = 0; k < 5; k++) {
+      const f = Math.cos(k * 1.257) * r,
+        g = Math.sin(k * 1.257) * r
+      const tone = 0.68 + (0.47 * g) / r
+      vertex(x - dz * f, y + g, z + dx * f, tone)
+      vertex(
+        x + dx * len - dz * f * 0.45,
+        y + rise + g * 0.45,
+        z + dz * len + dx * f * 0.45,
+        tone * 0.85,
+      )
+      const b = i + k * 2,
+        c = i + ((k + 1) % 5) * 2
+      indices.push(b, c, b + 1, b + 1, c, c + 1)
+    }
+    indices.push(i, i + 2, i + 4, i, i + 4, i + 6, i, i + 6, i + 8)
+  }
+  // Eroded turf along broken stretches of the river. The foot is buried in dry
+  // gravel, keeping the tidal intersection and the flight surface intact.
+  // Sample in world space so adjacent patches end with identical profiles.
+  for (const side of [-1, 1]) {
+    const edge = (z: number) => river(z) + side * (waterWidth(z) + 2.4 + noise(z / 7, 54) * 5.3)
+    for (let z = top; z < top + size; z += 2) {
+      const x = edge(z)
+      if (
+        x < left ||
+        x >= left + size ||
+        bank(x, z) < 1 ||
+        bank(x, z) > 12 ||
+        pads.some((s) => stripDistance(s, x, z) < 12)
+      )
+        continue
+      const strength = (v: number) =>
+        smooth(0.61, 0.97, noise(v / 14, side * 41) + 0.33 * noise(v / 4, 3))
+      if (strength(z) + strength(z + 2) < 0.03) continue
+      const start = positions.length / 3
+      for (const v of [z, z + 2]) {
+        const u = edge(v),
+          y = altitude(u, v)
+        const lip = strength(v) * (0.28 + 0.53 * noise(v / 3, 15))
+        color.setHex(0x67402c)
+        vertex(u, y - 0.25, v, 0.42)
+        vertex(u - side * 0.14, y + lip * 0.64 - 0.13, v, 0.71 + noise(v, 19) * 0.53)
+        color.setHex(0x403322)
+        vertex(u - side * 0.23, y + lip * 0.81 - 0.13, v, 0.55)
+        color.setHex(0x917656)
+        vertex(u - side * 0.22, y + lip - 0.11, v, 0.84 + noise(v, 27) * 0.36)
+        vertex(u + side * 1.72, altitude(u + side * 1.72, v) - 0.16, v, 0.67)
+      }
+      for (let j = 0; j < 4; j++) {
+        const b = start + j
+        indices.push(b, b + 1, b + 6, b, b + 6, b + 5)
+      }
+    }
+  }
+  const candidates = Math.ceil((size * size) / 18)
+  for (let k = 0; k < candidates; k++) {
+    const x = left + rng() * size,
+      z = top + rng() * size
+    const d = bank(x, z)
+    if (d < 0 || apron(x, z) < 4 || pads.some((s) => stripDistance(s, x, z) < 8)) continue
+    const y = altitude(x, z)
+    if (y < 0.08 || y > 575) continue
+    const patch = noise(x / 14 + 2, z / 19)
+    if (d < 14 && y < 4) {
+      if (d < 8 && rng() < 0.17 && !pads.some((s) => stripDistance(s, x, z) < 17)) {
+        const a = Math.atan2(bank(x + 1, z) - d, d - bank(x, z + 1)) + (rng() - 0.5) * 1.56
+        const len = 3.5 + rng() * 7.8
+        const dx = Math.cos(a) * len,
+          dz = Math.sin(a) * len
+        const lift = Math.max(-y, altitude(x + dx, z + dz) - y) + rng() ** 3 * 0.44
+        color.setHex(rng() < 0.56 ? 0xbfa88a : 0x80614b)
+        limb(x, y + 0.11, z, a, len, 0.108 + len * 0.016, lift)
+        for (let j = 1; j <= 4; j++) {
+          const t = (j + 0.65 * rng()) / 6
+          limb(
+            x + dx * t,
+            y + 0.11 + lift * t,
+            z + dz * t,
+            a + (j % 2 ? 1 : -1) * (0.35 + 0.83 * rng()),
+            len * (0.07 + 0.16 * rng()),
+            0.055,
+            rng() * 0.84,
+          )
+        }
+      }
+      if (patch + rng() > 0.63) {
+        const radius = 0.26 + rng() ** 2 * (0.65 + patch * 1.22)
+        rock(x, y, z, radius)
+        for (let j = 0; j < 2; j++) {
+          const u = x + (rng() - 0.5) * 3,
+            v = z + (rng() - 0.5) * 3
+          rock(u, altitude(u, v), v, radius * (0.13 + 0.4 * rng()))
+        }
+      }
+      if (d < 3 + patch * 7) continue
+    }
+    if (barren(x, z)) continue
+    const riparian = 1 - smooth(9, 35, d)
+    const woods = canopy(x, z)
+    if (rng() < 0.028 && patch > 0.55) rock(x, y, z, 0.4 + rng() * 1.47)
+    if (patch + rng() * 0.51 < 0.73 - 0.15 * riparian - 0.12 * woods) continue
+    const willow = riparian > 0.31 && rng() < 0.68,
+      dwarf = !willow && patch > 0.53
+    const tile = willow || dwarf ? 2 : rng() < 0.18 ? 3 : 1
+    const h = (0.42 + rng() ** 1.45 * 1.63) * (1 + 0.92 * riparian) * (1 - smooth(280, 620, y))
+    color.setHex(willow ? 0xa1af9c : dwarf ? 0xe49960 : 0xd0c08a)
+    color.multiplyScalar(0.55 + rng() * 0.81)
+    brush(x, y - 0.11, z, h, tile)
+    const cluster = Math.floor(rng() * 1.83 + patch * 3.5 * riparian)
+    for (let j = 0; j < cluster; j++) {
+      const u = x + rng() * 5.2 - 2.6,
+        v = z + rng() * 5.2 - 2.6
+      // Mix grass skirts and young shoots through each copse.
+      brush(u, altitude(u, v) - 0.09, v, h * (0.37 + rng() * 0.52), j === 1 ? 1 : tile)
+    }
+  }
+  if (!positions.length) return
+  const g = new T.BufferGeometry()
+  g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
+  g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  g.setIndex(indices)
+  return g
+}

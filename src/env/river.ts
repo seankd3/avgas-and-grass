@@ -1,3 +1,4 @@
+import { cascades } from './water/cascades'
 import { reflection } from '../render/reflection'
 import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
@@ -49,6 +50,7 @@ export function glacialRiver(
   material.uniforms.sun = { value: sunlight }
   material.uniforms.direct = { value: 1 }
   material.uniforms.time = { value: 0 }
+  cascades(scene, field, material.uniforms.time)
   function dispose() {
     material.removeEventListener('dispose', dispose)
     scene.removeEventListener('childadded', added)

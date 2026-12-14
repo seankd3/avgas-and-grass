@@ -1,7 +1,7 @@
 import * as T from 'three'
 import type { Obstacles } from '../world'
 import { plant, size, type Stem, crownRange } from './plant'
-export { flyway, crownRange } from './plant'
+export { flyway, crownRange, size as plotSize } from './plant'
 
 type Plot = { trees: Stem[]; mesh?: T.InstancedMesh }
 export function streamStands(
@@ -80,6 +80,7 @@ export function streamStands(
   let last = Infinity,
     next = 0
   return {
+    stems: (i: number, j: number) => plots.get(key(i, j))?.trees,
     update(p: T.Vector3) {
       const i = Math.floor(p.x / size),
         j = Math.floor(p.z / size)

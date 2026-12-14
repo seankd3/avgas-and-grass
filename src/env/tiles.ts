@@ -1,7 +1,8 @@
 import * as T from 'three'
-import { altitude } from '../land'
+import { altitude, watersheds } from '../land'
 import { treeline } from './treeline'
-import { patch } from './patch'
+import { patch, row } from './patch'
+import { groundBatch } from './groundBatch'
 import type { FinishedTile, Packed } from './tiles.worker'
 export { patch } from './patch'
 
@@ -20,6 +21,8 @@ type Tile = {
   size: number
   mesh?: T.Mesh
   points?: T.Points
+  brush?: T.Mesh | null
+  headwater?: boolean
   children?: Tile[]
 }
 const root = 4096,
@@ -29,6 +32,7 @@ export function stream(
   material: T.Material,
   atlas: T.Texture,
   attachWater: (tile: T.Mesh, water?: T.BufferGeometry | null) => void,
+  brushMaterial: T.Material,
 ) {
   const silhouettes = treeline(atlas)
   const roots = new Map<number, Tile>()
@@ -58,10 +62,39 @@ export function stream(
       results.set(tile, data)
     }
   }
+  function attachBrush(t: Tile, geometry?: T.BufferGeometry) {
+    if (!geometry) {
+      t.brush = null
+      return
+    }
+    t.brush = new T.Mesh(geometry, brushMaterial)
+    t.brush.renderOrder = 2
+    t.brush.visible = false
+    scene.add(t.brush)
+  }
   function build(t: Tile, result?: FinishedTile) {
     t.mesh = new T.Mesh(result ? unpack(result.land) : patch(t.x, t.z, t.size), material)
     t.mesh.receiveShadow = true
     t.mesh.renderOrder = 1
+    // A coarse tile can bridge both banks of a narrow creek. Keep at
+    // least two samples across the meltwater threads on approach.
+    if (
+      t.size >= 256 &&
+      t.size <= 2048 &&
+      watersheds.some(
+        (w) =>
+          t.z < w.join &&
+          t.z + t.size > Math.min(w.main.z, w.fork.z) - 350 &&
+          Math.abs(t.x + t.size / 2 - w.center) < t.size / 2 + 1320,
+      )
+    ) {
+      const b = t.mesh.geometry.getAttribute('biome')
+      for (let k = 0; k < row * row; k++)
+        if (Math.abs(b.getX(k)) < t.size * 0.14) {
+          t.headwater = true
+          break
+        }
+    }
     if (t.size === 1024) {
       t.points = silhouettes(t.x, t.z, result?.crowns)
       if (t.points) scene.add(t.points)
@@ -69,6 +102,19 @@ export function stream(
     // Three reuses a single childadded event. A nested add during that
     // dispatch would clear event.child before weather can bind the tile.
     attachWater(t.mesh, result ? (result.water ? unpack(result.water) : null) : undefined)
+    // A fully submerged tile has an opaque water child covering every
+    // triangle. Cull only the bed, keeping its child and LOD owner active.
+    if (t.mesh.children.length) {
+      const ground = t.mesh.geometry.getAttribute('position')
+      let submerged = true
+      for (let k = 0; k < row * row; k++)
+        if (ground.getY(k) >= -0.24) {
+          submerged = false
+          break
+        }
+      if (submerged) t.mesh.layers.disableAll()
+    }
+    if (result?.brush !== undefined) attachBrush(t, result.brush ? unpack(result.brush) : undefined)
     scene.add(t.mesh)
   }
   function release(t: Tile) {
@@ -77,6 +123,10 @@ export function stream(
     requested.delete(t)
     results.delete(t)
     t.children?.forEach(release)
+    if (t.brush) {
+      scene.remove(t.brush)
+      t.brush.geometry.dispose()
+    }
     if (t.points) {
       scene.remove(t.points)
       t.points.geometry.dispose()
@@ -105,7 +155,16 @@ export function stream(
     const queue: Tile[] = []
     function visit(t: Tile) {
       const d = distance(t, p)
-      if (t.size <= 32 || Math.max(d, height * 0.5) > t.size * (t.children ? 1.48 : 1.28)) {
+      if (t.size === 128 && d < 294 && t.brush === undefined && height < 305) {
+        if (!initial && performance.now() > budget) pending = true
+        else attachBrush(t, groundBatch(t.x, t.z, t.size))
+      }
+      if (t.brush) t.brush.visible = d < 228 && height < 490
+      const refine = t.headwater && d < (t.children ? 2350 : 2100)
+      if (
+        t.size <= 32 ||
+        (!refine && Math.max(d, height * 0.5) > t.size * (t.children ? 1.48 : 1.28))
+      ) {
         t.children?.forEach(release)
         t.children = undefined
         t.mesh!.visible = true
@@ -162,7 +221,8 @@ export function stream(
             jobs.set(id, child)
             requested.set(child, id)
             const { x, z, size } = child
-            worker.postMessage({ id, x, z, size })
+            const brush = size === 128 && distance(child, p) < 410 && height < 400
+            worker.postMessage({ id, x, z, size, brush })
           }
           continue
         }

@@ -40,7 +40,8 @@ export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstr
     return vec3(1.,.78,.48) * (sunUV.z * energy * veil / (1. + 14.*dot(p,p)));
   }
   vec3 applySceneCloud(vec3 c, vec2 uv, float z) {
-    if (wxHasSceneCloud <= .5 || z >= 16500. || z <= wxMinBound) return c;
+    float skyCut = clipPlanes.y * .97;
+    if (wxHasSceneCloud <= .5 || z >= skyCut || z <= wxMinBound) return c;
     float dy = z * (wxViewY.x * uv.x + wxViewY.y * uv.y + wxViewY.z);
     if (max(0., dy) <= wxSlabRel.x || min(0., dy) >= wxSlabRel.y) return c;
     ivec2 qSizeI = textureSize(wxSceneCloud, 0);
@@ -62,29 +63,29 @@ export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstr
     float dMax = max(max(abs(z00 - z), abs(z10 - z)), max(abs(z01 - z), abs(z11 - z)));
     // On smooth terrain interiors all four bilateral weights are ~1, so one
     // hardware bilinear tap replaces four RGBA16F fetches.
-    if (zMax < 16500. && dMax < .25 * tol) {
+    if (zMax < skyCut && dMax < .25 * tol) {
       vec4 sc = texture2D(wxSceneCloud, uv);
       return c * sc.a + sc.rgb;
     }
     float invTol = 1. / tol;
     vec4 sum = vec4(0.);
     float wSum = 0.;
-    if (z00 < 16500.) {
+    if (z00 < skyCut) {
       float dz = (z00 - z) * invTol;
       float w = (1. - f.x) * (1. - f.y) / (1. + dz * dz);
       sum += texelFetch(wxSceneCloud, c00, 0) * w; wSum += w;
     }
-    if (z10 < 16500.) {
+    if (z10 < skyCut) {
       float dz = (z10 - z) * invTol;
       float w = f.x * (1. - f.y) / (1. + dz * dz);
       sum += texelFetch(wxSceneCloud, c10, 0) * w; wSum += w;
     }
-    if (z01 < 16500.) {
+    if (z01 < skyCut) {
       float dz = (z01 - z) * invTol;
       float w = (1. - f.x) * f.y / (1. + dz * dz);
       sum += texelFetch(wxSceneCloud, c01, 0) * w; wSum += w;
     }
-    if (z11 < 16500.) {
+    if (z11 < skyCut) {
       float dz = (z11 - z) * invTol;
       float w = f.x * f.y / (1. + dz * dz);
       sum += texelFetch(wxSceneCloud, c11, 0) * w; wSum += w;

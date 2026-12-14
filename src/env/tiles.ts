@@ -50,7 +50,7 @@ type Tile = {
   children?: Tile[]
   morph?: (amount: number) => void
 }
-const horizon = 15100
+const horizon = 24000
 export function stream(
   scene: T.Scene,
   material: T.Material,
@@ -408,8 +408,8 @@ export function stream(
         }
       const a = Math.floor(p.x / root),
         b = Math.floor(p.z / root)
-      for (let i = a - 4; i <= a + 4; i++)
-        for (let j = b - 4; j <= b + 4; j++) {
+      for (let i = a - 6; i <= a + 6; i++)
+        for (let j = b - 6; j <= b + 6; j++) {
           const id = i * 128 + j
           const t: Tile = { x: i * root, z: j * root, size: root }
           if (roots.has(id) || distance(t, p) > horizon) continue

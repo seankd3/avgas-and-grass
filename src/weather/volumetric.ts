@@ -25,13 +25,13 @@ const skyFrag = /* glsl */ `
     vec3 d=normalize(wxCamRight*viewRay.x+wxCamUp*viewRay.y+wxCamFwd);
     float sdy=abs(d.y)<1e-6 ? 1e-6 : d.y;
     vec2 dt=wxSlabRel/sdy;
-    vec2 bound=clamp(vec2(min(dt.x,dt.y),max(dt.x,dt.y)),0.,17000.);
+    vec2 bound=clamp(vec2(min(dt.x,dt.y),max(dt.x,dt.y)),0.,26000.);
     bool hitSlab=bound.y>bound.x && (wxDeck.z>.001 || wxDeck.w>.001);
     // Warp-coherent 8x4 tile half-rate temporal reprojection on steady flight.
     if(hitSlab && wxHistoryValid>.5 && wxHalfRate>.5){
       ivec2 tile=ivec2(gl_FragCoord.xy)>>ivec2(3,2);
       if(((tile.x+tile.y)&1)!=int(wxFrameParity)){
-        float approxT=clamp(mix(bound.x,bound.y,.35),100.,17000.);
+        float approxT=clamp(mix(bound.x,bound.y,.35),100.,26000.);
         vec3 rel=d*approxT+wxCamDelta-vec3(wxDriftDelta.x,0.,wxDriftDelta.y);
         float pz=dot(rel,wxPrevFwd);
         if(pz>1.){
@@ -53,11 +53,11 @@ const skyFrag = /* glsl */ `
     float base=wxDeck.x;
     float rim=wxRim();
     vec2 deck=vec2(0.);
-    float path=17000., hitT=17000.;
+    float path=26000., hitT=26000.;
     vec4 cloud=vec4(0.,0.,0.,1.);
-    if(hitSlab) cloud=wxMarch(eye,d,17000.,mu,sunward,rim,deck,path,hitT);
+    if(hitSlab) cloud=wxMarch(eye,d,26000.,mu,sunward,rim,deck,path,hitT);
     vec3 haze=wxAir*vec3(.75,.88,1.08)+vec3(.16,.115,.062)*sunward;
-    float aerial=wxAerial(17000.,d.y);
+    float aerial=wxAerial(26000.,d.y);
     vec3 scatter=haze*(1.-aerial)*cloud.a;
     if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));
     vec2 low;
@@ -101,7 +101,7 @@ const sceneFrag = /* glsl */ `
   ${air}
   void main(){
     float z=distanceAt(vUv);
-    if(z>=16500. || z<=wxMinBound){
+    if(z>=clipPlanes.y*.97 || z<=wxMinBound){
       gl_FragColor=vec4(0.,0.,0.,1.);
       return;
     }
@@ -111,7 +111,7 @@ const sceneFrag = /* glsl */ `
     float limit=z*rayLen;
     float sdy=abs(d.y)<1e-6 ? 1e-6 : d.y;
     vec2 dt=wxSlabRel/sdy;
-    vec2 bound=clamp(vec2(min(dt.x,dt.y),max(dt.x,dt.y)),0.,17000.);
+    vec2 bound=clamp(vec2(min(dt.x,dt.y),max(dt.x,dt.y)),0.,26000.);
     if(min(limit,bound.y)<=bound.x){
       gl_FragColor=vec4(0.,0.,0.,1.);
       return;

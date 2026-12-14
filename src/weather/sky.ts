@@ -227,7 +227,7 @@ export function skyDome(
   }
   const volumetric = createVolumetricClouds(uniforms, debug)
   const sky = new T.Mesh(
-    new T.SphereGeometry(14000, 32, 16),
+    new T.SphereGeometry(26000, 32, 16),
     new T.ShaderMaterial({
       side: T.BackSide,
       defines: { WX_SKY: 1 },
@@ -254,7 +254,7 @@ export function skyDome(
           vec4 c=texture2D(wxSkyCloud,gl_FragCoord.xy*wxInvRes);
           outCol=sky*c.a+c.rgb;
         }else{
-          vec4 fogged=wxIntegrate(sky,d,17000.);
+          vec4 fogged=wxIntegrate(sky,d,26000.);
           outCol=${debug ? 'vec3(fogged.a)' : 'fogged.rgb'};
         }
         gl_FragColor=vec4(outCol,1.);

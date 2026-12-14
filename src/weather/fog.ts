@@ -74,8 +74,8 @@ export const airSurface = /* glsl */ `
       vec3 horizon=mix(vec3(.68,.72,.76),vec3(1.,.66,.37),.35+.65*mu);
       vec3 sky=mix(vec3(.036,.145,.34),vec3(.29,.54,.79),exp(-2.9*max(d.y,0.)));
       vec3 airCol=mix(sky,horizon,exp(-7.2*max(d.y,0.)))+vec3(1.,.65,.32)*.34*pow(mu,7.);
-      clearTint=mix(clearTint,airCol,smoothstep(4000.,13000.,limit));
-      clearAir*=1.-smoothstep(12000.,15000.,limit);
+      clearTint=mix(clearTint,airCol,smoothstep(4000.,21000.,limit));
+      clearAir*=1.-smoothstep(19000.,23500.,limit);
     }
     scatter+=clearTint*(1.-clearAir)*aerial;
     aerial*=clearAir;
@@ -85,7 +85,7 @@ export const airSurface = /* glsl */ `
     float tauEnd=limit;
     if(wxPostCloud>.5 && (wxDeck.z>.001 || wxDeck.w>.001)){
       float pad=wxDeck.w>0. ? 1.8*rim : 0.;
-      vec2 bound=wxInterval(base-pad,top+pad,d.y,17000.);
+      vec2 bound=wxInterval(base-pad,top+pad,d.y,26000.);
       if(min(limit,bound.y)>bound.x) tauEnd=bound.x;
     }
     vec2 low;
@@ -111,7 +111,7 @@ export const air = /* glsl */ `
 
   vec4 wxStratus(vec3 eye,vec3 d,vec2 span,float rim,float sunward,float limit,out float path,out float hitT){
     path=span.x;
-    hitT=clamp(.5*(span.x+min(span.y,limit)),100.,17000.);
+    hitT=clamp(.5*(span.x+min(span.y,limit)),100.,26000.);
     vec3 scatter=vec3(0.);
     float trans=1.;
     float tWeight=0., tAccum=0.;
@@ -169,15 +169,15 @@ export const air = /* glsl */ `
 
   vec4 wxMarch(vec3 eye,vec3 d,float limit,float mu,float sunward,float rim,out vec2 deck,out float path,out float hitT){
     float base=wxDeck.x, top=base+wxDeck.y;
-    deck=wxInterval(base-1.8*rim,top+1.8*rim,d.y,17000.);
+    deck=wxInterval(base-1.8*rim,top+1.8*rim,d.y,26000.);
     path=limit;
     vec4 cloud=vec4(0.,0.,0.,1.);
-    hitT=clamp(.5*(deck.x+min(deck.y,limit)),100.,17000.);
+    hitT=clamp(.5*(deck.x+min(deck.y,limit)),100.,26000.);
     float sHit=hitT, bHit=hitT;
     if(wxDeck.w>0. && min(limit,deck.y)>deck.x)
       cloud=wxStratus(eye,d,deck,rim,sunward,limit,path,sHit);
     if(wxDeck.w<1.){
-      vec2 span=wxInterval(base,top,d.y,17000.);
+      vec2 span=wxInterval(base,top,d.y,26000.);
       vec4 broken=vec4(0.,0.,0.,1.);
       if(min(limit,span.y)>span.x){
         vec3 horizon=mix(vec3(.68,.72,.76),vec3(1.,.66,.37),.35+.65*mu);
@@ -224,8 +224,8 @@ export const air = /* glsl */ `
         vec3 horizon=mix(vec3(.68,.72,.76),vec3(1.,.66,.37),.35+.65*mu);
         vec3 sky=mix(vec3(.036,.145,.34),vec3(.29,.54,.79),exp(-2.9*max(d.y,0.)));
         vec3 airCol=mix(sky,horizon,exp(-7.2*max(d.y,0.)))+vec3(1.,.65,.32)*.34*pow(mu,7.);
-        clearTint=mix(clearTint,airCol,smoothstep(4000.,13000.,limit));
-        clearAir*=1.-smoothstep(12000.,15000.,limit);
+        clearTint=mix(clearTint,airCol,smoothstep(4000.,21000.,limit));
+        clearAir*=1.-smoothstep(19000.,23500.,limit);
       }
       scatter+=clearTint*(1.-clearAir)*aerial*cloud.a;
       aerial*=clearAir;

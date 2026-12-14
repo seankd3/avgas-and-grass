@@ -17,7 +17,7 @@ export function treelineMaterial(atlas: T.Texture) {
         #include <begin_vertex>
         float d=distance(position,cameraPosition);
         treeId=tree.x;
-        visibility=smoothstep(650.,1010.,d)*(1.-smoothstep(1340.,2010.,d));
+        visibility=smoothstep(1050.,1430.,d)*(1.-smoothstep(1850.,2600.,d));
         transformed.y+=tree.y*.48;
       `,
         )

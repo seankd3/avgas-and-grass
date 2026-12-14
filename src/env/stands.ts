@@ -340,8 +340,8 @@ export function streamStands(
     return false
   }
   const offsets: { a: number; b: number; d: number }[] = []
-  for (let a = -9; a <= 9; a++)
-    for (let b = -9; b <= 9; b++) if (a * a + b * b <= 81) offsets.push({ a, b, d: a * a + b * b })
+  for (let a = -10; a <= 10; a++)
+    for (let b = -10; b <= 10; b++) if (a * a + b * b <= 100) offsets.push({ a, b, d: a * a + b * b })
   offsets.sort((a, b) => a.d - b.d)
   let last = Infinity,
     next = 0,
@@ -361,7 +361,7 @@ export function streamStands(
         for (const [id, plot] of plots) {
           const dx = Math.round((id - last) / 1024),
             dz = id - last - dx * 1024
-          if (dx * dx + dz * dz <= 100) continue
+          if (dx * dx + dz * dz <= 121) continue
           plots.delete(id)
           if (plot.count) {
             const cell = cells.get(plot.cellId)
@@ -380,7 +380,7 @@ export function streamStands(
         ready.delete(id)
         const dx = Math.round((id - last) / 1024)
         const dz = id - last - dx * 1024
-        if (dx * dx + dz * dz <= 100 && !plots.has(id)) {
+        if (dx * dx + dz * dz <= 121 && !plots.has(id)) {
           load(i + dx, j + dz, data)
         }
         if (performance.now() >= end) break

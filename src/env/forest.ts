@@ -15,8 +15,8 @@ import { sunlight } from './weather'
 
 type Surface = (x: number, z: number) => number
 const cellSize = 600
-const farBase = 235,
-  metresPerHeight = 55
+const farBase = 280,
+  metresPerHeight = 68
 // The shader fades out before the edge of the candidate ring.
 const nearEnd = 42,
   nearRadius = nearEnd + 1

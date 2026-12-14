@@ -53,7 +53,7 @@ export const cumulus = `
     return textureLod(wxVolume,p,lod).r;
   }
   vec4 marchClouds(vec3 d,float start,float end,float mu,vec3 horizon,float limit,out float hitT){
-    hitT=clamp(.5*(start+min(end,limit)),100.,17000.);
+    hitT=clamp(.5*(start+min(end,limit)),100.,26000.);
     if(wxDeck.z<=.001) return vec4(0.,0.,0.,1.);
     vec3 scatter=vec3(0.);
     float trans=1.;
@@ -101,7 +101,7 @@ export const cumulus = `
         vec3 light=mix(base,lit,direct);
         light+=vec3(1.,.67,.35)*backlight*exp(-density*6.)*(1.-shade);
         float opacity=1.-exp(-density*width*.045);
-        float haze=smoothstep(2600.,14900.,t);
+        float haze=smoothstep(2600.,22500.,t);
         float w=trans*opacity;
         scatter+=w*mix(light,mix(horizon,wxAir,shade),haze);
         tAccum+=w*t;

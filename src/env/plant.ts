@@ -8,7 +8,7 @@ import { ecology, hardwoods } from './ecology'
 // The authored flyway keeps its dense old-growth stands. Outside it, a
 // rolling set of plots shares the same renderers and ground shadow field.
 export const flyway = { left: -198, right: 330, top: -546, bottom: 240 }
-export const crownRange = 1030
+export const crownRange = 1450
 export const size = 192
 export type Stem = Obstacle & { id: number; tint: T.Color; width: number; angle: number }
 

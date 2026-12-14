@@ -1,6 +1,5 @@
 import './style.css'
 import * as T from 'three'
-import { presentationScale } from './render/pacing'
 import { createPipeline, defaultQuality, quality } from './render'
 import type { PostQuality } from './render/post'
 import { Plane, step, kt, ft, rad, type Controls, type Load } from './flight'
@@ -293,17 +292,15 @@ if (live)
     lockTried,
     lockBlocker,
     fps: Math.round(fps),
-    renderScale: Math.round(scale * outputScale * 100) / 100,
-    outputScale: Math.round(outputScale * 100) / 100,
+    renderScale: Math.round(scale * 100) / 100,
     cpuMs: Math.round(cpuMs * 10) / 10,
     gpuMs: Math.round(gpuMs * 10) / 10,
     gpu,
   })
 const axis = (positive: string, negative: string) => Number(keys.has(positive)) - Number(keys.has(negative))
 let frozen = false
-const displayScale = presentationScale(innerWidth * innerHeight * devicePixelRatio ** 2)
-let outputScale = displayScale(0, 0)
-// World scale is relative to the presentation buffer.
+// The canvas always presents at the display's native resolution (the player plays at 4K and
+// won't accept less). Only the world pass scales, and only on GPU-timer evidence.
 let scale = 1,
   slow = 0,
   fast = 0
@@ -326,21 +323,13 @@ function timedRender() {
   gl.endQuery(timer.TIME_ELAPSED_EXT)
 }
 function adaptResolution(dt: number) {
-  const output = displayScale(dt, innerWidth * innerHeight * devicePixelRatio ** 2)
-  if (output !== outputScale) {
-    scale = clamp((scale * outputScale) / output, 0.5 / output, 1)
-    outputScale = output
-    slow = fast = 0
-    resize()
-    return
-  }
   if (!timer) return
   slow = gpuMs > 13 ? slow + dt : 0
   fast = gpuMs < 9 ? fast + dt : 0
   let next = scale
   if (slow > 0.7) next = scale * 0.88
   else if (fast > 8) next = scale * 1.06
-  next = clamp(next, 0.5 / outputScale, 1)
+  next = clamp(next, 0.5, 1)
   if (Math.abs(next - scale) < 0.01) return
   slow = fast = 0
   scale = next
@@ -348,7 +337,7 @@ function adaptResolution(dt: number) {
 }
 function resize() {
   frozen = false
-  renderer.setDrawingBufferSize(innerWidth, innerHeight, devicePixelRatio * outputScale)
+  renderer.setDrawingBufferSize(innerWidth, innerHeight, devicePixelRatio)
   pipeline.resize(scale)
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
@@ -1048,8 +1037,7 @@ function watchCamera(dt: number) {
       cpuMs: Math.round(cpuMs * 10) / 10,
       gpuMs: Math.round(gpuMs * 10) / 10,
       scale: Math.round(scale * 100) / 100,
-      outputScale: Math.round(outputScale * 100) / 100,
-      renderScale: Math.round(scale * outputScale * 100) / 100,
+      renderScale: Math.round(scale * 100) / 100,
       callbackDelayMs: Math.round(callbackDelayMs * 10) / 10,
       mode,
       alt: Math.round(p.agl),
@@ -1268,7 +1256,6 @@ function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000)
   if (dt > 0) fps += (1 / dt - fps) * 0.05
   if (!document.hidden && !modal && mode !== 'home') adaptResolution(dt)
-  else displayScale(0, 0)
   last = now
   pollController(dt)
   adjustingLever = cockpitControls.update(canInteract(), pad, dt)

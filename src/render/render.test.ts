@@ -1,4 +1,3 @@
-import { presentationScale } from './pacing'
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { createPipeline, defaultQuality } from './index'
@@ -92,25 +91,6 @@ it('recovers perspective depth after the river clips the reflected camera obliqu
   }
 })
 
-it('ignores isolated hitches, limits sustained display cost and recovers slowly', () => {
-  const tick = presentationScale()
-  const pixels = 3456 * 2160
-  const run = (frames: number, hz: number, area = pixels) => {
-    let value = 0
-    for (let i = 0; i < frames; i++) value = tick(1 / hz, area)
-    return value
-  }
-  tick(0.096, pixels)
-  expect(run(90, 60)).toBe(1)
-  tick(0, pixels)
-  expect(run(38, 30)).toBe(0.75)
-  expect(run(170, 30)).toBeCloseTo(Math.sqrt(1920 * 1080 / pixels))
-  tick(0, pixels)
-  expect(run(720, 60)).toBeLessThan(0.6)
-  expect(run(360, 60)).toBeGreaterThan(0.6)
-  expect(run(120, 30, 1920 * 1080)).toBe(1)
-})
-
 it('batches static depth by winding without duplicating colour draws or changing cutouts', () => {
   const body = new T.Group()
   for (const side of [T.FrontSide, T.DoubleSide] as const) {
@@ -177,18 +157,6 @@ it('uses the current local cabin transform at altitude, restoring world space on
   expect(readings).toEqual([[-0.5, 0, 0, 0, 0], [-0.5, 0, 0, 0, 0], [21.5, 22, 22, 1, 1]])
   pipeline.dispose()
   map.dispose()
-})
-
-it('starts large buffers below native and backs off repeated failed promotions', () => {
-  const pixels = 3456 * 2160
-  const tick = presentationScale(pixels)
-  const start = tick(0, 0)
-  expect(start ** 2 * pixels).toBeCloseTo(2560 * 1440)
-  for (let i = 0; i < 980 && tick(1 / 60, pixels) === start; i++) { /* wait for promotion */ }
-  expect(tick(1 / 60, pixels)).toBeGreaterThan(start)
-  for (let i = 0; i < 40; i++) tick(1 / 30, pixels)
-  for (let i = 0; i < 1100; i++) tick(1 / 60, pixels)
-  expect(tick(1 / 60, pixels)).toBeCloseTo(start)
 })
 
 it('clears world depth for the on-foot rig and reuses the sun shadow even after a failed frame', () => {

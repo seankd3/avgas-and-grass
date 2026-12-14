@@ -1,4 +1,4 @@
-import { altitude, clamp, runway, smooth, strips } from './land'
+import { altitude, clamp, runway, smooth, strips, worldBounds } from './land'
 
 export const step = 1 / 120
 export const rad = Math.PI / 180
@@ -153,7 +153,9 @@ export class Plane {
       this.ground = false
       this.airborne += dt
     }
-    if (Math.abs(this.x) > 2500 || Math.abs(this.z + 1200) > 3700) this.crash = 'Beyond the valley'
+    const edge = worldBounds
+    if (this.x < edge.minX || this.x > edge.maxX || this.z < edge.minZ || this.z > edge.maxZ)
+      this.crash = 'Beyond the map'
   }
   get completed() {
     return (

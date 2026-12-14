@@ -790,7 +790,9 @@ function updateCamera() {
     camera.rotateX(elevation - 0.18)
     // The pilot partly levels their head against the bank, and steadies it to the horizon
     // when looking through the binoculars.
-    levelHead(binoculars ? 0.4 : 0.2)
+    // Looking out, the binocular view steadies toward the horizon; looking at the panel it stays
+    // with the airplane, since a half-leveled panel is disorienting.
+    levelHead(binoculars && tilt > -0.2 ? 0.4 : binoculars ? 0 : 0.2)
   } else {
     camera.fov = 56
     const a = p.heading + look,

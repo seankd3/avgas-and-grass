@@ -165,8 +165,19 @@ export async function onFoot(d: Deps) {
     listeners = new Set<(h: Hit) => void>()
   const tmp = new T.Vector3(),
     tmp2 = new T.Vector3(),
+    wishScratch = new T.Vector3(),
+    dvScratch = new T.Vector3(),
+    moveScratch = new T.Vector3(),
+    rayOrigin = new T.Vector3(),
+    rayDir = new T.Vector3(),
     tq = new T.Quaternion(),
     up = new T.Vector3(0, 1, 0)
+  const walkStep = 1 / 60
+  let physLag = 0
+  let lastGlowId: string | null = null
+  let lastDotOpacity = '',
+    lastDotTransform = '',
+    lastDotTransition = ''
 
   // Items.
   function makeItem(kind: I.Kind, id = 'i' + ++serial): Item {
@@ -216,6 +227,7 @@ export async function onFoot(d: Deps) {
     phys.removeItem(item.id)
     item.place = 'cargo'
     item.slot = slot
+    item.mesh.visible = true
     fit.cargo.add(item.mesh)
     item.mesh.position.copy(fit.slot(slot))
     const c = catalog[item.kind]
@@ -538,12 +550,19 @@ export async function onFoot(d: Deps) {
         fx.eject(shellModel(mats), view.effectPoint(view.shotgun.port, d.camera), v)
       }
     }
+    const cam = d.camera.position
+    tarp.visible = cam.distanceToSquared(tarp.position) < 400 ** 2
+    for (const it of items.values()) {
+      if (it.place === 'world') it.mesh.visible = cam.distanceToSquared(it.mesh.position) < 140 ** 2
+    }
     if (!walking) {
+      fx.setArmed(false)
       if (walkingBefore) {
         controls.release()
         sfx.pour(false)
       }
       walkingBefore = false
+      physLag = 0
       view.rig.visible = false
       // The latch worked from inside opens or shuts the door.
       const open = d.latched ? !d.latched() : fit.opening
@@ -559,6 +578,7 @@ export async function onFoot(d: Deps) {
     if (!walkingBefore) {
       controls.clear()
       look.reset()
+      physLag = 0
     }
     walkingBefore = true
     phys.syncPlane()
@@ -640,6 +660,7 @@ export async function onFoot(d: Deps) {
     pourBlend += ((pouring !== null ? 1 : 0) - pourBlend) * Math.min(1, dt * 6)
     // Guns.
     const g = h2?.gun ?? null
+    fx.setArmed(!!g)
     const wantAim = !!g && i.aim && !binoculars && view.ready
     if (wantAim) sprinting = false
     aim += ((wantAim ? 1 : 0) - aim) * Math.min(1, dt / 0.11)
@@ -658,8 +679,7 @@ export async function onFoot(d: Deps) {
     highlight()
     syncItems()
     // Wall in front, for lowering the gun.
-    const e = eyePos(new T.Vector3())
-    wall = phys.ray(e, lookDir(new T.Vector3()), 1.2)?.distance ?? 9
+    wall = phys.ray(eyePos(rayOrigin), lookDir(rayDir), 1.2)?.distance ?? 9
     updateView(dt, g, binoculars)
   }
   function updateView(dt: number, gun: Gun | null, hidden: boolean) {
@@ -686,14 +706,28 @@ export async function onFoot(d: Deps) {
   const cameraProxy = new T.Object3D()
   const dot = document.getElementById('aim')
   const resetDot = () => {
-    if (dot) dot.style.opacity = dot.style.transform = ''
+    if (!dot) return
+    if (lastDotOpacity !== '') {
+      dot.style.opacity = ''
+      lastDotOpacity = ''
+    }
+    if (lastDotTransform !== '') {
+      dot.style.transform = ''
+      lastDotTransform = ''
+    }
   }
   function highlight() {
     const glow = 0.08 + 0.05 * Math.sin(clock * 6)
-    for (const it of items.values()) {
-      const on = (focus?.kind === 'item' || focus?.kind === 'cargo') && focus.id === it.id
-      for (const m of it.glow) m.emissive?.setRGB(on ? glow : 0, on ? glow * 0.85 : 0, on ? glow * 0.6 : 0)
+    const activeId = focus?.kind === 'item' || focus?.kind === 'cargo' ? focus.id : null
+    if (lastGlowId && lastGlowId !== activeId) {
+      const prev = items.get(lastGlowId)
+      if (prev) for (const m of prev.glow) m.emissive?.setRGB(0, 0, 0)
     }
+    if (activeId) {
+      const cur = items.get(activeId)
+      if (cur) for (const m of cur.glow) m.emissive?.setRGB(glow, glow * 0.85, glow * 0.6)
+    }
+    lastGlowId = activeId
     const f = focus
     fit.highlight(
       f?.kind === 'door' || f?.kind === 'board' ? 'door' : f?.kind === 'cap' ? (f.tank === 0 ? 'cap0' : 'cap1') : f?.kind === 'stow' ? 'cargo' : null,
@@ -702,9 +736,20 @@ export async function onFoot(d: Deps) {
     // The center dot (main.ts draws it) fades while aiming down the sights and grows a little
     // over something that can be used.
     if (dot) {
-      dot.style.opacity = String(1 - 0.85 * aim)
-      dot.style.transform = f ? 'scale(1.5)' : ''
-      dot.style.transition = 'transform 120ms ease-out'
+      const op = String(1 - 0.85 * aim)
+      const tr = f ? 'scale(1.5)' : ''
+      if (op !== lastDotOpacity) {
+        dot.style.opacity = op
+        lastDotOpacity = op
+      }
+      if (tr !== lastDotTransform) {
+        dot.style.transform = tr
+        lastDotTransform = tr
+      }
+      if (lastDotTransition !== 'transform 120ms ease-out') {
+        dot.style.transition = 'transform 120ms ease-out'
+        lastDotTransition = 'transform 120ms ease-out'
+      }
     }
   }
   function syncItems() {
@@ -753,9 +798,13 @@ export async function onFoot(d: Deps) {
     tr.t = total - 1e-3
   }
 
-  // Fixed 120 Hz step: the body.
+  // Fixed 60 Hz step: the body (downsampled from main's 120 Hz flight loop to avoid Rapier WASM churn).
   function step(dt: number) {
     if (transition || !intent) return
+    physLag += dt
+    if (physLag < walkStep - 1e-6) return
+    const stepDt = walkStep
+    physLag -= walkStep
     const i = intent
     const b = I.burden(inv)
     // Standing up fails under a wing or the tail; stay crouched until there is room.
@@ -763,7 +812,7 @@ export async function onFoot(d: Deps) {
     const top = (crouched ? move.crouch : sprinting ? move.sprint : move.walk) * b.speed * (1 - 0.45 * aim)
     const f = forward(tmp)
     const r = tmp2.set(Math.cos(yaw), 0, Math.sin(yaw))
-    const wish = new T.Vector3().addScaledVector(f, i.moveY).addScaledVector(r, i.moveX)
+    const wish = wishScratch.set(0, 0, 0).addScaledVector(f, i.moveY).addScaledVector(r, i.moveX)
     const amount = Math.min(1, wish.length())
     if (amount > 0) wish.normalize()
     // Walking uphill is slower.
@@ -773,23 +822,23 @@ export async function onFoot(d: Deps) {
     }
     wish.multiplyScalar(top * amount)
     const accel = grounded ? (amount > 0 ? 34 : 24) : 3.5
-    const dv = new T.Vector3(wish.x - vel.x, 0, wish.z - vel.z)
-    const most = accel * dt
+    const dv = dvScratch.set(wish.x - vel.x, 0, wish.z - vel.z)
+    const most = accel * stepDt
     if (dv.length() > most) dv.setLength(most)
     vel.add(dv)
-    coyote = grounded ? 0.1 : coyote - dt
-    jumpBuffer -= dt
+    coyote = grounded ? 0.1 : coyote - stepDt
+    jumpBuffer -= stepDt
     if (jumpBuffer > 0 && coyote > 0 && !crouched) {
       vy = move.jump
       jumpBuffer = coyote = 0
       grounded = false
       sfx.step(surface(), 0.8)
     } else if (grounded) vy = -0.3 // a gentle push down; snap-to-ground follows slopes and a harder one defeats autostep
-    else vy -= move.gravity * dt
+    else vy -= move.gravity * stepDt
     const before = vy
-    const result = phys.move(new T.Vector3(vel.x * dt, vy * dt, vel.z * dt))
+    const result = phys.move(moveScratch.set(vel.x * stepDt, vy * stepDt, vel.z * stepDt))
     // Hitting a wing from below ends the jump.
-    if (vy > 0 && result.moved.y < vy * dt * 0.5) vy = 0
+    if (vy > 0 && result.moved.y < vy * stepDt * 0.5) vy = 0
     const wasGrounded = grounded
     grounded = result.grounded && vy <= 0
     if (grounded && !wasGrounded && before < -2) {
@@ -798,15 +847,15 @@ export async function onFoot(d: Deps) {
       view.land(impact)
       sfx.land(Math.min(1, impact / 6))
     }
-    horizontal.set(result.moved.x / dt, 0, result.moved.z / dt)
+    horizontal.set(result.moved.x / stepDt, 0, result.moved.z / stepDt)
     // Sliding along a wall drops the speed into it.
     if (horizontal.lengthSq() < vel.lengthSq() * 0.8) vel.set(horizontal.x, 0, horizontal.z)
-    phys.step()
+    phys.step(stepDt)
     // Footsteps.
     if (grounded) {
       const speed = horizontal.length()
-      stride += speed * dt
-      bob += dt * speed * (Math.PI / (sprinting ? 0.95 : 0.72))
+      stride += speed * stepDt
+      bob += stepDt * speed * (Math.PI / (sprinting ? 0.95 : 0.72))
       const length = sprinting ? 0.95 : crouched ? 0.55 : 0.72
       if (stride > length) {
         stride = 0
@@ -815,9 +864,9 @@ export async function onFoot(d: Deps) {
     }
     // Eye height and the landing dip.
     const target = phys.height - body.eye
-    eye += (target - eye) * Math.min(1, dt * 11)
-    dipV += (-dip * 160 - dipV * 16) * dt
-    dip += dipV * dt
+    eye += (target - eye) * Math.min(1, stepDt * 11)
+    dipV += (-dip * 160 - dipV * 16) * stepDt
+    dip += dipV * stepDt
   }
   const surface = () => (runway(phys.feet.x, phys.feet.z) || apron(phys.feet.x, phys.feet.z) < 0 ? 'gravel' : 'grass')
 

@@ -147,6 +147,10 @@ export type Sounds = ReturnType<typeof sounds>
 // Dust and debris where shots land, the muzzle flash light, and spent cases.
 export function particles(scene: T.Scene) {
   const group = new T.Group()
+  const flash = new T.PointLight(0xffb066, 0, 9, 2)
+  flash.castShadow = false
+  flash.visible = false
+  group.add(flash)
   scene.add(group)
   const smoke = (() => {
     const c = document.createElement('canvas')
@@ -193,12 +197,16 @@ export function particles(scene: T.Scene) {
   // Spent shotgun hulls and revolver cases: simple ballistic bodies that bounce once and rest.
   type Case = { mesh: T.Object3D; vel: T.Vector3; spin: T.Vector3; age: number }
   const cases: Case[] = []
-  const flash = new T.PointLight(0xffb066, 0, 9, 2)
-  flash.castShadow = false
-  group.add(flash)
   let flashTime = 0
   const temp = new T.Vector3()
   return {
+    setArmed(armed: boolean) {
+      flash.visible = armed
+      if (!armed) {
+        flash.intensity = 0
+        flashTime = 0
+      }
+    },
     impact(point: T.Vector3, normal: T.Vector3, what: Surface) {
       const color = tints[what]
       for (let i = 0; i < 3; i++) {
@@ -210,6 +218,7 @@ export function particles(scene: T.Scene) {
       }
     },
     muzzle(at: T.Vector3, dir: T.Vector3) {
+      flash.visible = true
       flash.position.copy(at)
       flash.intensity = 60
       flashTime = 0.06

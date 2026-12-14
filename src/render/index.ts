@@ -57,7 +57,11 @@ export function createPipeline(
     }
   }
   scene.traverse(shareLight)
-  const onSceneAdd = ({ child }: { child: T.Object3D }) => child?.traverse(shareLight)
+  const onSceneAdd = ({ child }: { child: T.Object3D }) => {
+    child?.traverse(shareLight)
+    // Catch lights added to a group right after scene.add(group) (Three's childadded does not bubble).
+    queueMicrotask(() => child?.traverse(shareLight))
+  }
   scene.addEventListener('childadded', onSceneAdd)
   scene.add(nearSun, nearSun.target)
   const direction = new T.Vector3()

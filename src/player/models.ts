@@ -5,6 +5,7 @@ import { shotgun, revolver } from './weapons'
 import { finish } from './clothing'
 import { gloveFinish } from './hide'
 import { random } from '../land'
+import { bake } from '../shapes'
 import type { Kind } from './inventory'
 
 export { shotgun, revolver, shellModel, type Shotgun, type Revolver } from './weapons'
@@ -272,18 +273,26 @@ export function crate(m: Materials) {
 }
 
 export function itemModel(kind: Kind, m: Materials): T.Group {
+  let root: T.Group
   switch (kind) {
     case 'shotgun':
-      return shotgun(m).root
+      root = shotgun(m).root
+      break
     case 'revolver':
-      return revolver(m).root
+      root = revolver(m).root
+      break
     case 'jerrycan':
-      return jerrycan(m).root
+      root = jerrycan(m).root
+      break
     case 'toolbox':
-      return toolbox(m).root
+      root = toolbox(m).root
+      break
     case 'crate':
-      return crate(m).root
+      root = crate(m).root
+      break
   }
+  bake(root, true)
+  return root
 }
 
 // How each model sits inside its physics box (the box is centered; models have their own origin).

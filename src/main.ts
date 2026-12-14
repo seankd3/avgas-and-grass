@@ -717,9 +717,6 @@ function tick() {
   world.weather.advance(step, p)
   // The engine keeps running, burning fuel and charging while the pilot is out of the plane.
   systems.update(step, p, cockpitControls.state)
-  // What's aboard (career cargo and passengers, the fuel in each tank) weighs on the flight model.
-  const load = aboard(career.payload(), [systems.read.fuelLeft, systems.read.fuelRight])
-  if (changed(loaded, load)) p.setLoad((loaded = load))
   // Cabin heat blows warm air up the windshield and clears the fog on its inside.
   world.weather.condensation *= 1 - systems.read.defrost * step * 0.4
   // The flight model flies in the weather's air: its wind (gusts and turbulence included), the
@@ -1275,6 +1272,9 @@ function frame(now: number) {
   }
   frozen = freeze
   if (!modal && mode !== 'home') {
+    // Sync aircraft weight & balance once per rendered frame rather than at 120 Hz.
+    const load = aboard(career.payload(), [systems.read.fuelLeft, systems.read.fuelRight])
+    if (changed(loaded, load)) p.setLoad((loaded = load))
     lag += dt
     while (lag >= step && !modal) {
       // Keep the last two physics poses; the drawn pose from the previous frame is interpolated.

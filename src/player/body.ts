@@ -16,7 +16,7 @@ export const body = {
   crouching: 1.16,
   eye: 0.12, // eye below the top of the capsule
 }
-const chunk = { size: 64, cells: 64, recenter: 14, snap: 8, reach: 110 } // reach: obstacles loaded around the patch, for shots
+const chunk = { size: 64, cells: 32, recenter: 14, snap: 8, reach: 110 } // reach: obstacles loaded around the patch, for shots
 
 export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
   await R.init()
@@ -63,16 +63,18 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
       'plane',
     )
   }
+  const hullPos = new T.Vector3(),
+    hullQuat = new T.Quaternion()
   function syncPlane(teleport = false) {
     plane.updateMatrixWorld()
-    const p = plane.getWorldPosition(new T.Vector3()),
-      q = plane.getWorldQuaternion(new T.Quaternion())
+    plane.getWorldPosition(hullPos)
+    plane.getWorldQuaternion(hullQuat)
     if (teleport) {
-      hull.setTranslation(p, true)
-      hull.setRotation(q, true)
+      hull.setTranslation(hullPos, true)
+      hull.setRotation(hullQuat, true)
     } else {
-      hull.setNextKinematicTranslation(p)
-      hull.setNextKinematicRotation(q)
+      hull.setNextKinematicTranslation(hullPos)
+      hull.setNextKinematicRotation(hullQuat)
     }
   }
   syncPlane(true)
@@ -137,10 +139,15 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
   }
 
   // Loose items.
-  type Item = { body: R.RigidBody; collider: R.Collider }
+  type Item = { body: R.RigidBody; collider: R.Collider; synced: boolean }
   const items = new Map<string, Item>()
 
-  const out = new T.Vector3()
+  const out = new T.Vector3(),
+    nextPos = new T.Vector3(),
+    probePos = new T.Vector3(),
+    rayMarch = new T.Vector3()
+  const rayScratch = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 })
+  const zeroQuat = { x: 0, y: 0, z: 0, w: 1 }
   let stalls = 0
   const shape = new R.Capsule(0, body.radius)
   return {
@@ -164,29 +171,29 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
       if (want > 1e-4 && Math.hypot(m.x, m.z) < want * 0.1) {
         if (++stalls >= 3) {
           shape.halfHeight = capsule(height)
-          const probe = centerOf(feet.clone().add(new T.Vector3(desired.x, 0.03, desired.z)))
-          if (!world.intersectionWithShape(probe, { x: 0, y: 0, z: 0, w: 1 }, shape, undefined, undefined, collider)) {
+          const probe = centerOf(probePos.copy(feet).addScaledVector(desired, 1).setY(feet.y + 0.03))
+          if (!world.intersectionWithShape(probe, zeroQuat, shape, undefined, undefined, collider)) {
             out.set(desired.x, Math.max(0, m.y), desired.z)
             stalls = 0
           }
         }
       } else stalls = 0
-      const next = feet.clone().add(out)
+      nextPos.copy(feet).add(out)
       // Deep water stops the walk.
-      if (altitude(next.x, next.z) < 0.1) {
-        next.x = feet.x
-        next.z = feet.z
+      if (altitude(nextPos.x, nextPos.z) < 0.1) {
+        nextPos.x = feet.x
+        nextPos.z = feet.z
         out.x = out.z = 0
       }
       // Never sink below the terrain, even outside the sampled patch.
-      const floor = altitude(next.x, next.z)
+      const floor = altitude(nextPos.x, nextPos.z)
       let grounded = controller.computedGrounded()
-      if (next.y < floor) {
-        out.y += floor - next.y
-        next.y = floor
+      if (nextPos.y < floor) {
+        out.y += floor - nextPos.y
+        nextPos.y = floor
         grounded = true
       }
-      feet.copy(next)
+      feet.copy(nextPos)
       person.setNextKinematicTranslation(centerOf(feet))
       return { moved: out, grounded }
     },
@@ -205,7 +212,8 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
       person.setTranslation(centerOf(feet), true)
       return true
     },
-    step() {
+    step(dt?: number) {
+      if (dt) world.timestep = dt
       world.step()
     },
     // What the capsule overlaps right now, for diagnosing a stuck player.
@@ -240,7 +248,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
         rb,
       )
       tag(c, 'item', id)
-      items.set(id, { body: rb, collider: c })
+      items.set(id, { body: rb, collider: c, synced: false })
       const inside = Math.abs(pos.x - center.x) < chunk.size / 2 - 1 && Math.abs(pos.z - center.y) < chunk.size / 2 - 1
       if (!inside) rb.setBodyType(R.RigidBodyType.Fixed, false)
     },
@@ -248,21 +256,33 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
     itemPose(id: string, pos: T.Vector3, quat: T.Quaternion) {
       const item = items.get(id)
       if (!item) return false
+      const sleeping = item.body.isSleeping()
+      if (sleeping && item.synced) return false
       const t = item.body.translation(),
         r = item.body.rotation()
       pos.set(t.x, t.y, t.z)
       quat.set(r.x, r.y, r.z, r.w)
+      item.synced = sleeping
       return true
     },
     push(id: string, impulse: T.Vector3, at: T.Vector3) {
       const item = items.get(id)
-      if (item && item.body.bodyType() === R.RigidBodyType.Dynamic) item.body.applyImpulseAtPoint(impulse, at, true)
+      if (item && item.body.bodyType() === R.RigidBodyType.Dynamic) {
+        item.synced = false
+        item.body.applyImpulseAtPoint(impulse, at, true)
+      }
     },
     // Casts a ray against everything except the player. Past the sampled terrain patch the
     // ground is found by marching altitude().
     ray(origin: T.Vector3, dir: T.Vector3, max: number, skipPlane = false): RayHit | null {
+      rayScratch.origin.x = origin.x
+      rayScratch.origin.y = origin.y
+      rayScratch.origin.z = origin.z
+      rayScratch.dir.x = dir.x
+      rayScratch.dir.y = dir.y
+      rayScratch.dir.z = dir.z
       const hit = world.castRayAndGetNormal(
-        new R.Ray(origin, dir),
+        rayScratch,
         max,
         true,
         undefined,
@@ -283,7 +303,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
         }
       }
       const limit = best ? best.distance : max
-      const p = new T.Vector3()
+      const p = rayMarch
       for (let d = 0.5; d < limit; d += 0.5) {
         p.copy(origin).addScaledVector(dir, d)
         if (p.y > altitude(p.x, p.z)) continue

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { altitude, watersheds } from '../land'
+import { connectCrests } from './alpine/crest'
 import { treeline } from './treeline'
 import { patch, row } from './patch'
 import { groundBatch } from './groundBatch'
@@ -74,6 +75,7 @@ export function stream(
   }
   function build(t: Tile, result?: FinishedTile) {
     t.mesh = new T.Mesh(result ? unpack(result.land) : patch(t.x, t.z, t.size), material)
+    if (t.size <= 1024) connectCrests(t.mesh.geometry, t.size)
     t.mesh.receiveShadow = true
     t.mesh.renderOrder = 1
     // A coarse tile can bridge both banks of a narrow creek. Keep at

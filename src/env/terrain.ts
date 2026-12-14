@@ -4,6 +4,8 @@ import { stream } from './tiles'
 import { sunlight } from './weather'
 import { shadeSpan } from './shade'
 import { understory } from './understory'
+import { jointMap } from './alpine/joints'
+import { highCountry, slabs } from './alpine/material'
 import { groundRelief } from './tundra'
 export { canopy } from './canopy'
 
@@ -17,16 +19,19 @@ export function terrain(
   const material = new T.MeshLambertMaterial()
   const crowns = crownAtlas()
   const bed = groundRelief()
+  const joints = jointMap()
   function release() {
     material.removeEventListener('dispose', release)
     crowns.dispose()
     bed.dispose()
+    joints.dispose()
   }
   material.addEventListener('dispose', release)
   material.onBeforeCompile = (shader) => {
     shader.uniforms.crowns = { value: crowns }
     shader.uniforms.field = { value: field }
     shader.uniforms.shadows = { value: shadows }
+    shader.uniforms.joints = { value: joints }
     shader.uniforms.bed = { value: bed }
     shader.uniforms.sunDir = { value: sunlight }
     const varyings =
@@ -62,6 +67,8 @@ export function terrain(
       varyings +
       `
       uniform sampler2D field, shadows, crowns, bed;
+      uniform vec3 sunDir;
+      ${slabs}
     ` +
       shader.fragmentShader
         .replace(
@@ -138,48 +145,7 @@ export function terrain(
         float rock = max(1.-smoothstep(.68,.91,slope+m*.19),smoothstep(265.,600.,h));
         float snow = 0.;
         vec3 fracture = vec3(0.);
-        if(rock>0.){
-          // World-space facets. The field has eight principal features per
-          // repeat: ~27 m blocks on the faces and ~12 m beds dipping east.
-          vec3 w = axis*axis;
-          w *= w;
-          w /= dot(w,vec3(1.));
-          vec4 yz = texture2D(field,ground.yz/216.);
-          vec4 xy = texture2D(field,ground.xy/216.);
-          vec4 xz = texture2D(field,p/216.);
-          float blocks = dot(w,vec3(yz.b,xz.b,xy.b))-.5;
-          vec2 bedding = vec2(dot(p,vec2(.74,-.57)),ground.y+.14*p.x-.05*p.y);
-          vec4 beds = texture2D(field,bedding/vec2(580.,96.)+vec2(m*.09,broad.b*.38+blocks*.09));
-          float ledge = smoothstep(.43,.59,beds.b+.28*blocks);
-          float hollow = smoothstep(.02,.84,species.z);
-          float chute = smoothstep(.49,.73,seams+.31*blocks+.14*hollow);
-          float cliff = 1.-smoothstep(.59,.87,slope+.18*blocks);
-          float talus = (1.-cliff)*(1.-smoothstep(.87,.99,slope));
-          float weathering = smoothstep(.29,.73,broad.b+.48*blocks);
-          vec3 stone = mix(vec3(.062,.072,.087),vec3(.245,.194,.143),weathering);
-          stone *= (.60+.75*ledge+blocks*.88)*(1.-.34*cliff);
-          stone = mix(stone,vec3(.26,.224,.182)*(.66+1.55*blocks+.48*ledge),talus*.71);
-          float lichen = (1.-smoothstep(350.,775.,h))*(1.-cliff)*smoothstep(.42,.73,rough.b+blocks);
-          stone = mix(stone,vec3(.147,.144,.063),lichen*.65);
-          float drift = h+195.*m-165.*axis.z+138.*hollow+92.*chute-385.*(1.-slope);
-          snow = smoothstep(839.,1000.,drift+140.*blocks-87.*ledge)
-               * smoothstep(.53,.83,slope+.28*blocks-.08*ledge);
-          vec3 icecap = vec3(.79,.859,.94)*(.93+.28*blocks+.12*ledge);
-          stone = mix(stone,icecap,snow)*(1.-.47*hollow)*(1.-.32*chute*(1.-snow));
-          soil = mix(soil,stone,rock);
-          // Matte rock has no polished lobe. Coarse scree scatters more
-          // broadly than compact rock or drifted snow.
-          float roughness = .79+.15*talus+.06*weathering;
-          fracture = vec3(0.,yz.rg-.5)*w.x+vec3(xz.r-.5,0.,xz.g-.5)*w.y+vec3(xy.rg-.5,0.)*w.z;
-          fracture = fracture*roughness + vec3(beds.r-.5,beds.g-.5,rough.r-.5)*(.39+.45*cliff);
-        }
-        if(land.w>.01){
-          vec2 glacial = vec2(p.x - 380.*sin((p.y+13200.)/1950.),p.y);
-          float seam = texture2D(field,glacial/vec2(885.,109.)+rough.rg*.065).b;
-          float cracks = smoothstep(.615,.78,seam)*smoothstep(.37,.57,rough.b);
-          vec3 ice = mix(vec3(.71,.84,.91),vec3(.063,.203,.294),cracks);
-          soil = mix(soil,ice,smoothstep(.21,.93,land.w));
-        }
+        ${highCountry}
         float gravel = 1.-smoothstep(-1.,4.,land.y+6.*(grain.b-.5));
         soil = mix(soil,stones,gravel);
         if(strip.z>0.){
@@ -196,11 +162,12 @@ export function terrain(
             kind==4. ? vec3(.505,.661,.723) : kind==5. ? stones*1.34 : stones;
           soil = mix(soil,surface*(1.-wear-.23*rut),runway);
           rock *= 1.-runway;
+          iceLight *= 1.-runway;
         }
         float detail = 1.+(grain.b-.39)*.46+(grit.b-.41)*.58+(grit.a-.48)*.59+(grain.a-.48)*.36;
         float shade = texture2D(shadows,p/${shadeSpan}.).r;
         shade = mix(shade,1.,smoothstep(360.,565.,dist));
-        float exposure = (1.-.49*species.w)*(.32+.68*shade);
+        float exposure = (1.-mix(.49,.21,rock)*species.w)*(.32+.68*shade);
         diffuseColor.rgb = soil * mix(max(.16,detail),1.,max(pool,max(snow,land.w))*.82)
           * (1.-wet*.64) * exposure;
       `,
@@ -213,7 +180,23 @@ export function terrain(
         vec3 bump = mix(vec3(relief.x,0.,relief.y),fracture,rock);
         bump *= 1.-.98*pool;
         bump -= axis*dot(axis,bump);
-        normal = normalize(normal+mat3(viewMatrix)*bump*mix(.56,1.58,rock)*(1.-.55*snow));
+        normal = normalize(normal+mat3(viewMatrix)*bump*mix(.56,1.19,rock));
+      `,
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `
+        #include <lights_fragment_end>
+        // Screen the direct lobe against the terrain horizon and the
+        // unperturbed face. A bright chip cannot light a back-facing wall.
+        float facing = dot(axis,sunDir);
+        float sunlit = (1.-species.w)*smoothstep(-.06,.16,facing);
+        reflectedLight.directDiffuse *= mix(1.,sunlit,rock);
+        if(iceLight>0.){
+          float back = max(0.,dot(normalize(ground-cameraPosition),sunDir));
+          reflectedLight.indirectDiffuse += iceLight*vec3(.018,.098,.142)
+            * (.41+.59*sunlit)*(.52+back*back);
+        }
       `,
         )
         .replace('#include <fog_fragment>', '')

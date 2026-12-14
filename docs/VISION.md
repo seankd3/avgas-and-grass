@@ -16,6 +16,9 @@ Sean's direction from live play sessions. Newest first. Each line is something S
 - **Models:** GPT-6.3 Astra for high-end modelling and visual work.
 - **Hardware:** always render on the RTX 3050 Ti, never the Intel iGPU. Launch the live game with `gg-play`. Hold 60 fps at minimum.
 - **The plane:** an authentic, highly detailed Piper Cub type (PA-18 Super Cub).
+- **Weather:** advanced weather: volumetric fog and clouds, rain, snow (thick, like water streaming across the glass), turbulence, icing, and rain drumming on the windshield.
+- **A bigger world:** more maps, more airports, and other places to fly to.
+- **Ground feel:** great tire and terrain feel for off-airport landings.
 - **Keep improving the world:** graphics, forest and terrain. The forest needs a lot of work.
 - **Dev questions:** when the developer needs Sean, show a large, readable card in the game.
 - **Controls:** Sean plays with an Xbox controller. The keyboard's up arrow felt wrong.

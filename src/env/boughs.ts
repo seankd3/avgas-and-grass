@@ -358,12 +358,14 @@ export function treeModels() {
       const side = sheet(256, 512),
         top = sheet(128, 128)
       models[id] = prototype(kind, id, atlas, side, top)
-      views.drawImage(side.canvas, (id % 8) * 256 + 6, Math.floor(id / 8) * 512 + 6, 244, 500)
-      views.drawImage(top.canvas, id * 128 + 3, 1027, 122, 122)
+      views.drawImage(side.canvas, (id % 8) * 256 + 32, Math.floor(id / 8) * 512 + 64, 192, 384)
+      views.drawImage(top.canvas, id * 128 + 16, 1040, 96, 96)
     }
   }
   const branches = new T.CanvasTexture(atlas),
     crowns = new T.CanvasTexture(views.canvas)
+  // Weight branch colours by coverage before generating the mip chain.
+  crowns.premultiplyAlpha = true
   branches.anisotropy = 2
   branches.colorSpace = crowns.colorSpace = T.SRGBColorSpace
   return { models, branches, crowns }

@@ -18,7 +18,7 @@ export function grove(x: number, z: number, y: number, shore: number, slope: num
   const density = approach(x, z)
     ? 0
     : canopy(x, z) *
-      (0.44 + 0.51 * patch) *
+      (0.18 + 0.81 * smooth(0.12, 0.81, patch)) *
       (1 - high) *
       (1 - burn * 0.62) *
       smooth(12, 28, shore) *
@@ -33,25 +33,24 @@ export function crownAtlas() {
   const size = 256,
     data = new Uint8Array(size * size * 4)
   const rng = random(14933)
-  for (let i = 0; i < size; i += 8)
-    for (let j = 0; j < size; j += 8) {
-      const x = i + Math.floor(rng() * 7),
-        z = j + Math.floor(rng() * 7)
-      const r = 2.5 + rng() * 2.6,
-        light = 0.7 + rng() * 0.3
-      for (let u = -5; u <= 16; u++)
-        for (let v = -5; v <= 12; v++) {
-          const k = 4 * (((x + u) & 255) + ((z + v) & 255) * size)
-          const depth = 1 - (u - 7) ** 2 / 100 - (v - u * 0.58) ** 2 / (r * r)
-          if (depth > 0) data[k + 1] = Math.max(data[k + 1], 255 * depth)
-          const h = 1 - Math.sqrt(u * u + v * v) / (r * (0.69 + rng() * 0.34))
-          if (h <= 0 || h * 255 < data[k + 2]) continue
-          data[k] =
-            255 * light * Math.min(1, Math.max(0.09, 0.55 + h * 0.4 - (u + v * 0.58) * 0.16))
-          data[k + 2] = 255 * h
-          data[k + 3] = 255 * light
-        }
-    }
+  for (let i = 0; i < 1024; i++) {
+    const x = Math.floor(rng() * size),
+      z = Math.floor(rng() * size)
+    const r = 2.5 + rng() * 2.6,
+      light = 0.7 + rng() * 0.3
+    for (let u = -5; u <= 16; u++)
+      for (let v = -5; v <= 12; v++) {
+        const k = 4 * (((x + u) & 255) + ((z + v) & 255) * size)
+        const depth = 1 - (u - 7) ** 2 / 100 - (v - u * 0.58) ** 2 / (r * r)
+        if (depth > 0) data[k + 1] = Math.max(data[k + 1], 255 * depth)
+        const h = 1 - Math.sqrt(u * u + v * v) / (r * (0.69 + rng() * 0.34))
+        if (h <= 0 || h * 255 < data[k + 2]) continue
+        data[k] =
+          255 * light * Math.min(1, Math.max(0.09, 0.55 + h * 0.4 - (u + v * 0.58) * 0.16))
+        data[k + 2] = 255 * h
+        data[k + 3] = 255 * light
+      }
+  }
   const t = new T.DataTexture(data, size, size)
   t.wrapS = t.wrapT = T.RepeatWrapping
   t.generateMipmaps = true

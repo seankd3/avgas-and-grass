@@ -32,7 +32,7 @@ export function patch(x: number, z: number, size: number) {
     normal = new Float32Array(3 * count)
   const biome = new Float32Array(4 * count),
     field = new Float32Array(4 * count)
-  const trees = new Float32Array(2 * count)
+  const trees = new Float32Array(3 * count)
   const pad = row + 2,
     heights = new Float32Array(pad * pad)
   for (let j = 0; j < pad; j++)
@@ -68,9 +68,13 @@ export function patch(x: number, z: number, size: number) {
       if (y > 2.4 && y < 425) {
         const c = grove(u, v, y, biome[4 * index], Math.max(Math.abs(n.x), Math.abs(n.z)) / n.y)
         biome[4 * index + 2] = c.density
-        trees[index * 2] = c.birch
-        trees[index * 2 + 1] = c.burn
+        trees[index * 3] = c.birch
+        trees[index * 3 + 1] = c.burn
       }
+      // Signed concavity in rise/run units. The one-sample halo also
+      // supplies the neighbours for vertices shared by adjacent patches.
+      trees[index * 3 + 2] =
+        (heights[k - 1] + heights[k + 1] + heights[k - pad] + heights[k + pad] - 4 * y) / spacing
       biome[4 * index + 3] = ice(u, v)
       if (s && surface) {
         field[4 * index] = (u - s.x) * s.cos + (v - s.z) * s.sin
@@ -86,7 +90,7 @@ export function patch(x: number, z: number, size: number) {
       [normal, 3],
       [biome, 4],
       [field, 4],
-      [trees, 2],
+      [trees, 3],
     ] as const)
       a.copyWithin(width * k, width * index, width * (index + 1))
     position[k * 3 + 1] -= spacing * 2.5
@@ -95,13 +99,20 @@ export function patch(x: number, z: number, size: number) {
   g.setAttribute('position', new T.BufferAttribute(position, 3))
   g.setAttribute('normal', new T.BufferAttribute(normal, 3))
   g.setAttribute('biome', new T.BufferAttribute(biome, 4))
-  g.setAttribute('grove', new T.BufferAttribute(trees, 2))
+  g.setAttribute('grove', new T.BufferAttribute(trees, 3))
   g.setAttribute('airfield', new T.BufferAttribute(field, 4))
   g.setIndex(new T.BufferAttribute(indices, 1))
   return g
 }
 
-type Tile = { x: number; z: number; size: number; mesh?: T.Mesh; children?: Tile[] }
+type Tile = {
+  x: number
+  z: number
+  size: number
+  mesh?: T.Mesh
+  points?: T.Points
+  children?: Tile[]
+}
 const root = 4096,
   horizon = 15100
 export function stream(
@@ -117,7 +128,10 @@ export function stream(
     t.mesh = new T.Mesh(patch(t.x, t.z, t.size), material)
     t.mesh.receiveShadow = true
     t.mesh.renderOrder = 1
-    if (t.size >= 256 && t.size <= 2048) silhouettes(t.mesh, row * row)
+    if (t.size === 1024) {
+      t.points = silhouettes(t.x, t.z)
+      if (t.points) scene.add(t.points)
+    }
     // Three reuses a single childadded event. A nested add during that
     // dispatch would clear event.child before weather can bind the tile.
     attachWater(t.mesh)
@@ -125,6 +139,10 @@ export function stream(
   }
   function release(t: Tile) {
     t.children?.forEach(release)
+    if (t.points) {
+      scene.remove(t.points)
+      t.points.geometry.dispose()
+    }
     if (t.mesh) {
       scene.remove(t.mesh)
       t.mesh.geometry.dispose()

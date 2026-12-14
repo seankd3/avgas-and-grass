@@ -1,7 +1,9 @@
 import * as T from 'three'
+import { crownSampling } from './crowns'
+import { scatter } from './scatter'
 import { plotCache, treeIndex } from '../render/plots'
 import { stripDistance, apron, bank, noise, random, river, smooth, strips, waterWidth } from '../land'
-import { flyway, streamStands } from './stands'
+import { crownRange, flyway, streamStands } from './stands'
 import type { Obstacle } from '../world'
 import { groundModels, species, treeModels } from './boughs'
 import { canopy, shadowBounds } from './terrain'
@@ -101,55 +103,52 @@ function populate(
   // Jittered plots prevent several mature trunks occupying the same place.
   // Follow the existing ground colour field, with a wetter river corridor
   // and separate scales for treeline, burns and individual groves.
-  for (let u = flyway.left; u < flyway.right; u += 6)
-    for (let v = flyway.top; v < flyway.bottom; v += 6) {
-      const x = u + 0.65 + rng() * 4.7,
-        z = v + 0.65 + rng() * 4.7
-      const d = bank(x, z)
-      if (d < 15 || protectedGround(x, z)) continue
-      const y = surface(x, z)
-      const treeline = 245 + noise(x / 205 + 3, z / 173) * 168
-      if (y > treeline || y < 1) continue
-      const elevation = smooth(115, treeline, y)
-      const slope = Math.max(Math.abs(surface(x + 6, z) - y), Math.abs(surface(x, z + 6) - y)) / 6
-      const fertile = smooth(15, 35, d) * (1 - smooth(70, 166, d))
-      const woods = canopy(x, z)
-      const patch = noise(x / 38 - 5, z / 42)
-      const density = Math.max(woods * (0.21 + 0.81 * patch), fertile * 0.93)
-      if (
-        rng() >
-        density *
-          (1 - elevation) *
-          (1 - 0.42 * smooth(78, 197, y)) *
-          (1 - smooth(0.5, 1.12, slope)) *
-          (1 - smooth(1360, 1590, Math.abs(x)))
-      )
-        continue
-      const burn = noise(x / 176 - 19, z / 215 + 6) * 0.77 + patch * 0.23 > 0.808 && d > 85
-      if (burn && rng() < 0.56) continue
-      const poor =
-        elevation > 0.38 || density < 0.46 || (noise(x / 95 + 6, z / 125) < 0.32 && fertile < 0.25)
-      const grove = noise(x / 69 + 84, z / 77) * 0.66 + patch * 0.19 + rng() * 0.15
-      const deciduous = grove > 0.706 - fertile * 0.081 && elevation < 0.45
-      const kind =
-        burn || rng() < 0.019
-          ? 'snag'
-          : deciduous
-            ? fertile > 0.45
-              ? 'poplar'
-              : patch > 0.6
-                ? 'aspen'
-                : 'birch'
-            : poor || rng() < 0.21
-              ? 'black'
-              : 'white'
-      const h =
-        (kind === 'black' ? 6 + rng() * 10 : kind === 'white' ? 12 + rng() * 13 : 8 + rng() * 11) *
-        (1 - elevation * 0.54) *
-        (0.76 + 0.26 * patch + fertile * 0.13) *
-        (rng() < 0.13 ? 0.54 : 1)
-      plant(kind, x, y, z, h)
-    }
+  scatter(flyway.left, flyway.top, flyway.right, flyway.bottom, 6, (x, z) => {
+    const d = bank(x, z)
+    if (d < 15 || protectedGround(x, z)) return
+    const y = surface(x, z)
+    const treeline = 245 + noise(x / 205 + 3, z / 173) * 168
+    if (y > treeline || y < 1) return
+    const elevation = smooth(115, treeline, y)
+    const slope = Math.max(Math.abs(surface(x + 6, z) - y), Math.abs(surface(x, z + 6) - y)) / 6
+    const fertile = smooth(15, 35, d) * (1 - smooth(70, 166, d))
+    const woods = canopy(x, z)
+    const patch = noise(x / 38 - 5, z / 42)
+    const density = Math.max(woods * (0.21 + 0.81 * patch), fertile * 0.93)
+    if (
+      rng() >
+      density *
+        (1 - elevation) *
+        (1 - 0.42 * smooth(78, 197, y)) *
+        (1 - smooth(0.5, 1.12, slope)) *
+        (1 - smooth(1360, 1590, Math.abs(x)))
+    )
+      return
+    const burn = noise(x / 176 - 19, z / 215 + 6) * 0.77 + patch * 0.23 > 0.808 && d > 85
+    if (burn && rng() < 0.56) return
+    const poor =
+      elevation > 0.38 || density < 0.46 || (noise(x / 95 + 6, z / 125) < 0.32 && fertile < 0.25)
+    const grove = noise(x / 69 + 84, z / 77) * 0.66 + patch * 0.19 + rng() * 0.15
+    const deciduous = grove > 0.706 - fertile * 0.081 && elevation < 0.45
+    const kind =
+      burn || rng() < 0.019
+        ? 'snag'
+        : deciduous
+          ? fertile > 0.45
+            ? 'poplar'
+            : patch > 0.6
+              ? 'aspen'
+              : 'birch'
+          : poor || rng() < 0.21
+            ? 'black'
+            : 'white'
+    const h =
+      (kind === 'black' ? 6 + rng() * 10 : kind === 'white' ? 12 + rng() * 13 : 8 + rng() * 11) *
+      (1 - elevation * 0.54) *
+      (0.76 + 0.26 * patch + fertile * 0.13) *
+      (rng() < 0.13 ? 0.54 : 1)
+    plant(kind, x, y, z, h)
+  })
   for (let z = -3800; z < 1480; z += 2.5)
     for (const sign of [-1, 1]) {
       const edge = river(z) + sign * waterWidth(z)
@@ -169,11 +168,11 @@ function populate(
 const fade = `smoothstep(32., ${nearEnd}., distance(cameraPosition, instanceMatrix[3].xyz))`
 const dither = 'fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711056,.00583715))))'
 function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>) {
-  const mat = new T.MeshBasicMaterial({ map: crowns, alphaTest: 0.21, alphaToCoverage: true, side: T.DoubleSide })
+  const mat = new T.MeshBasicMaterial({ map: crowns, alphaToCoverage: true, side: T.DoubleSide })
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.wind = time
     shader.uniforms.sun = { value: sunlight }
-    const vars = 'varying vec2 overheadUV; varying float blendTop, fade;\n'
+    const vars = 'varying vec2 overheadUV; varying float blendTop, fade, visibility;\n'
     shader.vertexShader =
       vars +
       'uniform float wind; uniform vec3 sun;\n' +
@@ -188,15 +187,16 @@ function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>) {
       float w=instanceMatrix[0].x, h=instanceMatrix[1].y;
       float slope=clamp(eye.y/max(dist,1.),0.,1.);
       blendTop=smoothstep(.75,.98,slope);
-      float reach=min(1430.,${farBase}.+h*${metresPerHeight}.);
-      fade=${fade}*(1.-smoothstep(reach-490.,reach,dist));
+      float reach=min(${crownRange}.,${farBase}.+h*${metresPerHeight}.);
+      fade=${fade};
+      visibility=1.-smoothstep(reach-530.,reach,dist);
       vec3 up=mix(vec3(0.,1.,0.),cross(normalize(eye),right)*w/h,blendTop);
       vec3 offset=right*position.x*w+up*(uv.y-.5)*h+vec3(0.,h*mix(.49,.74,blendTop),0.);
       offset.x+=.008*h*uv.y*uv.y*sin(wind*1.9+dot(root.xz,vec2(.15,.21)));
       vec3 transformed=offset/vec3(w,h,w);
-      if(fade==0.) transformed=vec3(0.);
-      vMapUv=(vec2(mod(id,8.),floor(id/8.))*vec2(256.,512.)+vec2(6.)+vec2(uv.x,1.-uv.y)*vec2(244.,500.))/vec2(2048.,1152.);
-      overheadUV=(vec2(128.*id+3.,1027.)+uv*122.)/vec2(2048.,1152.);
+      if(fade*visibility==0.) transformed=vec3(0.);
+      vMapUv=(vec2(mod(id,8.),floor(id/8.))*vec2(256.,512.)+vec2(32.,64.)+vec2(uv.x,1.-uv.y)*vec2(192.,384.))/vec2(2048.,1152.);
+      overheadUV=(vec2(128.*id+16.,1040.)+uv*96.)/vec2(2048.,1152.);
       vMapUv.y=1.-vMapUv.y;
       overheadUV.y=1.-overheadUV.y;
       // Across-crown shading follows the sun as the pilot turns.
@@ -207,14 +207,14 @@ function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>) {
       )
     shader.fragmentShader =
       vars +
+      crownSampling +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
         `
+      vec4 sampleColor=crown(map,vMapUv,6.);
+      if(blendTop>0.) sampleColor=mix(sampleColor,crown(map,overheadUV,5.),blendTop);
       if(1.5*fade<=${dither}) discard;
-      vec4 sampleColor=texture2D(map,vMapUv);
-      if(blendTop>0.) sampleColor=mix(sampleColor,texture2D(map,overheadUV),blendTop);
-      diffuseColor*=sampleColor;
-      diffuseColor.rgb/=max(.62,sampleColor.a);
+      diffuseColor*=foliage(sampleColor,visibility);
     `,
       )
   }
@@ -314,7 +314,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
     mesh.computeBoundingSphere()
     return { stand, mesh }
   })
-  // Within 53 m even a full 6 m lattice has fewer than 400 stems.
+  // Allow for displaced plots around the edge of the near ring.
   // Willow and alder use separate meshes with three rows per bank.
   const near = models.map((g) => batch(g, close, 512))
   const surrounding = streamStands(scene, obstacles, cards, far, near)

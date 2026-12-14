@@ -23,50 +23,93 @@ export function shadeField(
   texture.minFilter = T.LinearMipmapLinearFilter
   texture.magFilter = T.LinearFilter
   const owners = new Map<number, number>()
+  const slotHasShade = new Uint8Array(side * side)
   const offsets: { i: number; j: number; distance: number }[] = []
   for (let i = -3; i <= 3; i++)
     for (let j = -3; j <= 3; j++) offsets.push({ i, j, distance: i * i + j * j })
   offsets.sort((a, b) => a.distance - b.distance)
 
-  function bake(i: number, j: number) {
+  function bake(i: number, j: number, slot: number) {
     const left = i * plotSize,
       top = j * plotSize
     const base = (wrap(j) * width + wrap(i)) * pixels
-    for (let y = 0; y < pixels; y++) bytes.fill(255, base + y * width, base + y * width + pixels)
+    const wasShaded = slotHasShade[slot] !== 0
+    if (wasShaded) {
+      for (let y = 0; y < pixels; y++) bytes.fill(255, base + y * width, base + y * width + pixels)
+    }
+    const scale = pixels / plotSize
+    const sx = sunlight.x,
+      sy = sunlight.y,
+      sz = sunlight.z
+    let stamped = false
     function stamp(tree: Crown) {
-      const scale = pixels / plotSize
       const x = (tree.x - left) * scale,
         z = (tree.z - top) * scale
-      const reach = (tree.h * scale) / sunlight.y
+      const reach = (tree.h * scale) / sy
+      if (reach <= 0) return
       const radius = tree.width * scale * 0.53
-      if (
-        x < -reach - radius ||
-        x >= pixels + radius ||
-        z < -reach - radius ||
-        z >= pixels + radius
-      )
-        return
-      for (let k = 0; k <= reach; k++) {
-        const u = Math.floor(x - sunlight.x * k)
-        const v = Math.floor(z - sunlight.z * k)
+      // Clip k directly to the exact sub-interval where both u and v overlap [0, pixels).
+      let lo = 0,
+        hi = reach
+      if (sx > 1e-6) {
+        const a = (x - pixels) / sx,
+          b = x / sx
+        if (a > lo) lo = a
+        if (b < hi) hi = b
+      } else if (sx < -1e-6) {
+        const a = x / sx,
+          b = (x - pixels) / sx
+        if (a > lo) lo = a
+        if (b < hi) hi = b
+      } else if (x < 0 || x >= pixels) return
+      if (lo > hi) return
+      const zMin = -radius - 1,
+        zMax = pixels + radius
+      if (sz > 1e-6) {
+        const a = (z - zMax) / sz,
+          b = (z - zMin) / sz
+        if (a > lo) lo = a
+        if (b < hi) hi = b
+      } else if (sz < -1e-6) {
+        const a = (z - zMin) / sz,
+          b = (z - zMax) / sz
+        if (a > lo) lo = a
+        if (b < hi) hi = b
+      } else if (z < zMin || z > zMax) return
+      const kLo = Math.max(0, Math.ceil(lo))
+      const kHi = Math.min(Math.floor(reach), Math.floor(hi))
+      if (kLo > kHi) return
+      const invReach = 1 / reach
+      for (let k = kLo; k <= kHi; k++) {
+        const u = Math.floor(x - sx * k)
         if (u < 0 || u >= pixels) continue
-        const f = k / reach
+        const v = Math.floor(z - sz * k)
+        const f = k * invReach
         const r = Math.round(radius * (1 - f * f))
+        const y0 = v - r > 0 ? v - r : 0
+        const y1 = v + r < pixels - 1 ? v + r : pixels - 1
+        if (y0 > y1) continue
         const shade = 65 + Math.round(135 * f)
-        for (let y = Math.max(0, v - r); y <= Math.min(pixels - 1, v + r); y++) {
-          const index = base + y * width + u
-          bytes[index] = Math.min(bytes[index], shade)
+        let index = base + y0 * width + u
+        for (let y = y0; y <= y1; y++) {
+          if (shade < bytes[index]) {
+            bytes[index] = shade
+            stamped = true
+          }
+          index += width
         }
       }
     }
     nearby(left + plotSize / 2, top + plotSize / 2, plotSize, stamp)
     for (let a = i - 1; a <= i + 1; a++)
       for (let b = j - 1; b <= j + 1; b++) stems(a, b)!.forEach(stamp)
-    texture.needsUpdate = true
+    slotHasShade[slot] = stamped ? 1 : 0
+    return wasShaded || stamped
   }
 
   let last = Infinity,
-    cursor = 0
+    cursor = 0,
+    dirtyOuter = 0
   return {
     texture,
     update(p: T.Vector3) {
@@ -77,17 +120,30 @@ export function shadeField(
         cursor = 0
       }
       while (cursor < offsets.length) {
-        const i = u + offsets[cursor].i,
-          j = v + offsets[cursor].j
+        const off = offsets[cursor]
+        const i = u + off.i,
+          j = v + off.j
         const slot = wrap(i) * side + wrap(j)
         if (owners.get(slot) !== i * 1024 + j) {
           for (let a = i - 1; a <= i + 1; a++)
             for (let b = j - 1; b <= j + 1; b++) if (!stems(a, b)) return
-          bake(i, j)
+          const changed = bake(i, j, slot)
           owners.set(slot, i * 1024 + j)
+          cursor++
+          if (changed) {
+            // Upload immediate ring immediately; batch outer plots to cut 1 MB + mipmap uploads.
+            if (off.distance <= 2 || ++dirtyOuter >= 4) {
+              texture.needsUpdate = true
+              dirtyOuter = 0
+            }
+          }
           return
         }
         cursor++
+      }
+      if (dirtyOuter > 0) {
+        texture.needsUpdate = true
+        dirtyOuter = 0
       }
     },
   }

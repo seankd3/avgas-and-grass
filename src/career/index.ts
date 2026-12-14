@@ -243,20 +243,42 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   }
 
   const ray = new T.Raycaster(),
-    center = new T.Vector2(0, 0)
-  function targets(): Target[] {
-    const list = [...shack.targets(), ...port.targets(), ...fuelSpots.map((f) => ({ object: f.object, kind: 'fuel' as const, id: f.place, reach: 2.6 }))]
-    if (door) list.push({ object: door, kind: 'door', id: 'door', reach: 3 })
-    return list
-  }
+    center = new T.Vector2(0, 0),
+    rayHits: T.Intersection[] = []
+  const fuelTargets = fuelSpots.map((f) => ({
+    spot: f.spot,
+    target: { object: f.object, kind: 'fuel' as const, id: f.place, reach: 2.6 },
+  }))
+  let doorTarget: Target | undefined
   function look(world: WorldState) {
     if (world.mode !== 'walk') return undefined
+    const cam = world.camera.position
     ray.setFromCamera(center, world.camera)
     let best: Target | undefined,
       near = Infinity
-    for (const t of targets()) {
-      const hit = ray.intersectObject(t.object, true)[0]
-      if (hit && hit.distance <= t.reach && hit.distance < near) [best, near] = [t, hit.distance]
+    const test = (t: Target) => {
+      ray.far = Math.min(t.reach, near)
+      rayHits.length = 0
+      ray.intersectObject(t.object, true, rayHits)
+      const hit = rayHits[0]
+      if (hit && hit.distance <= t.reach && hit.distance < near) {
+        best = t
+        near = hit.distance
+      }
+    }
+    if (cam.distanceToSquared(shack.position) < 12 ** 2) {
+      for (const t of shack.targets()) test(t)
+    }
+    for (const t of port.targets()) test(t)
+    for (const f of fuelTargets) {
+      const dx = cam.x - f.spot.x,
+        dz = cam.z - f.spot.z
+      if (dx * dx + dz * dz < 6 ** 2) test(f.target)
+    }
+    if (door && doorTarget && plane) {
+      const dx = cam.x - plane.x,
+        dz = cam.z - plane.z
+      if (dx * dx + dz * dz < 7 ** 2) test(doorTarget)
     }
     return best
   }
@@ -389,7 +411,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       if (dirty.board) shack.hover((hovered = undefined))
     }
     if (pad && (dirty.pad || dirty.money)) pad.refresh(model, fuelL())
-    dirty = { board: false, money: false, log: false, plane: false, memory: false, calendar: false, pad: false }
+    dirty.board = dirty.money = dirty.log = dirty.plane = dirty.memory = dirty.calendar = dirty.pad = false
     pad?.seated(world.mode === 'flight')
     const cam = world.camera.position
     shack.update(model.state.minutes, dark(model.state.minutes), cam)
@@ -423,6 +445,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       pad.refresh(model, fuelL())
       door = new T.Mesh(new T.BoxGeometry(0.4, 1.2, 1.4), new T.MeshBasicMaterial({ visible: false }))
       door.position.set(0.55, 0.55, 0.15)
+      doorTarget = { object: door, kind: 'door', id: 'door', reach: 3 }
       root.add(door)
     },
     update,

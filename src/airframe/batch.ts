@@ -132,7 +132,7 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
       let changed = !part.hasMatrix
       if (!changed) {
         for (let k = 0; k < 16; k++) {
-          if (Math.abs(next[k] - prev[k]) > 1e-6) {
+          if (Math.abs(next[k] - prev[k]) > 1e-4) {
             changed = true
             break
           }

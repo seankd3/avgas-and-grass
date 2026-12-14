@@ -51,6 +51,7 @@ export function streamStands(
     mesh.computeBoundingSphere()
     scene.add(mesh)
     plot.mesh = mesh
+    visDirty = true
   }
   cards.addEventListener('dispose', () => {
     worker?.terminate()
@@ -82,7 +83,11 @@ export function streamStands(
     for (let b = -9; b <= 9; b++) if (a * a + b * b <= 81) offsets.push({ a, b, d: a * a + b * b })
   offsets.sort((a, b) => a.d - b.d)
   let last = Infinity,
-    next = 0
+    next = 0,
+    visDirty = true,
+    visX = Infinity,
+    visY = Infinity,
+    visZ = Infinity
   return {
     stems: (i: number, j: number) => plots.get(key(i, j))?.trees,
     update(p: T.Vector3) {
@@ -100,6 +105,7 @@ export function streamStands(
           plot.mesh?.dispose()
           plots.delete(id)
         }
+        visDirty = true
       }
       const end = performance.now() + (worker ? 0.5 : 1.1)
       for (const [id, trees] of ready) {
@@ -107,7 +113,6 @@ export function streamStands(
         const dx = Math.round((id - last) / 1024)
         const dz = id - last - dx * 1024
         if (dx * dx + dz * dz <= 100 && !plots.has(id)) {
-          for (const tree of trees) tree.tint = new T.Color().copy(tree.tint)
           load(i + dx, j + dz, trees)
         }
         if (performance.now() >= end) break
@@ -127,11 +132,21 @@ export function streamStands(
       }
       // Keep a buffer outside the shader fade. Returning across a plot edge
       // reuses the same matrices, and never draws a fully faded stand.
-      for (const { mesh } of plots.values()) {
-        if (!mesh?.boundingSphere) continue
-        const { center, radius } = mesh.boundingSphere
-        const limit = crownRange + radius + (mesh.visible ? 48 : 0)
-        mesh.visible = center.distanceToSquared(p) <= limit * limit
+      // Hysteresis is 48 m, so skipping sweeps until the camera moves >8 m is exact.
+      const mdx = p.x - visX,
+        mdy = p.y - visY,
+        mdz = p.z - visZ
+      if (visDirty || mdx * mdx + mdy * mdy + mdz * mdz > 64) {
+        visDirty = false
+        visX = p.x
+        visY = p.y
+        visZ = p.z
+        for (const { mesh } of plots.values()) {
+          if (!mesh?.boundingSphere) continue
+          const { center, radius } = mesh.boundingSphere
+          const limit = crownRange + radius + (mesh.visible ? 48 : 0)
+          mesh.visible = center.distanceToSquared(p) <= limit * limit
+        }
       }
     },
     close(p: T.Vector3) {
@@ -146,7 +161,7 @@ export function streamStands(
             obj.scale.set(t.width, t.h, t.width)
             obj.updateMatrix()
             const mesh = near[t.id]
-            mesh.setColorAt(mesh.count, t.tint)
+            mesh.setColorAt(mesh.count, color.setRGB(t.tint.r, t.tint.g, t.tint.b))
             mesh.setMatrixAt(mesh.count++, obj.matrix)
           }
         }

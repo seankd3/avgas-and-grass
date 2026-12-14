@@ -24,12 +24,49 @@ function axis(value: number, deadZone = 0.14) {
   return travel > 0 ? Math.sign(value) * travel * (0.6 + 0.4 * travel) : 0
 }
 
+const noPads: readonly (Gamepad | null)[] = []
+let connectedPads = 0
+let sawPad = false
+let lastPadProbe = -Infinity
+let listeningPads = false
+
+function watchPads() {
+  if (listeningPads || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+  listeningPads = true
+  window.addEventListener('gamepadconnected', () => {
+    connectedPads++
+    sawPad = true
+  })
+  window.addEventListener('gamepaddisconnected', () => {
+    connectedPads = Math.max(0, connectedPads - 1)
+  })
+}
+
 export function controllers() {
   try {
-    return navigator.getGamepads?.() ?? []
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return noPads
+    watchPads()
+    // Avoid Chromium's synchronous navigator.getGamepads() IPC every frame when no pad is attached.
+    // Poll at 2 Hz as a fallback for virtual/mocked pads that do not dispatch gamepadconnected.
+    if (connectedPads === 0 && !sawPad) {
+      const now = typeof performance !== 'undefined' ? performance.now() : 0
+      if (now - lastPadProbe < 500) return noPads
+      lastPadProbe = now
+    }
+    const pads = navigator.getGamepads() ?? noPads
+    let any = false
+    for (let i = 0; i < pads.length; i++) {
+      if (pads[i]?.connected) {
+        any = true
+        break
+      }
+    }
+    sawPad = any
+    if (!any && connectedPads === 0 && typeof performance !== 'undefined') lastPadProbe = performance.now()
+    return pads
   } catch {
     // Browsers can deny Gamepad access to embedded pages.
-    return []
+    return noPads
   }
 }
 

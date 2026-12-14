@@ -18,7 +18,7 @@ export function createNavigation(aircraft: T.Group) {
     for (const part of unit) part.visible = !stowed
   }
   root.traverse(o => { o.castShadow = false })
-  let raised = false, lift = 0, plotted = true, scope = false
+  let raised = false, lift = 0, plotted = true, scope = false, drawn = false
   let waypoint = 0, origin = -1, job = -1, refresh = 0, held = 0
 
   function setWaypoint(index: number) {
@@ -68,9 +68,18 @@ export function createNavigation(aircraft: T.Group) {
     if (!seated || !dt) held = 0
     lift = clamp(lift + (raised ? 1 : -1) * dt * 3.4)
     board.pose(smooth(0, 1, lift), plotted)
+    if (!seated || stowed) {
+      if (!drawn) {
+        draw(plane, strips[waypoint], scope)
+        drawn = true
+      }
+      refresh = 0
+      return
+    }
     refresh -= dt
     if (refresh <= 0) {
       draw(plane, strips[waypoint], scope)
+      drawn = true
       refresh = 0.2
     }
   }

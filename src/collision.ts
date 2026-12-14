@@ -13,22 +13,26 @@ export async function collisions(obstacles: Obstacles) {
   world.step()
   const person = new R.Ball(0.31),
     wing = new R.Cuboid(span + 0.02, 0.12, chord / 2),
-    cabin = new R.Cuboid(0.55, 0.65, 2.14)
+    cabin = new R.Cuboid(0.55, 0.65, 2.14),
+    obstacleBox = new R.Cuboid(0.5, 0.5, 0.5)
   const rotation = new T.Quaternion(),
     point = new T.Vector3()
   const center = new T.Vector3()
   function overlaps(pos: T.Vector3, q: T.Quaternion, shape: R.Shape) {
     return (
       !!world.intersectionWithShape(pos, q, shape) ||
-      !!obstacles.nearby?.(pos, (o) =>
-        shape.intersectsShape(
+      !!obstacles.nearby?.(pos, (o) => {
+        obstacleBox.halfExtents.x = o.w / 2
+        obstacleBox.halfExtents.y = o.h / 2
+        obstacleBox.halfExtents.z = o.d / 2
+        return shape.intersectsShape(
           pos,
           q,
-          new R.Cuboid(o.w / 2, o.h / 2, o.d / 2),
+          obstacleBox,
           center.set(o.x, o.y + o.h / 2, o.z),
           rotation,
-        ),
-      )
+        )
+      })
     )
   }
   return {

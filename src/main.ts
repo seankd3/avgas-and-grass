@@ -1,4 +1,3 @@
-import './style.css'
 import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
 import type { PostQuality } from './render/post'

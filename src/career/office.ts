@@ -257,7 +257,8 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   function refresh(career: Career, all = false, what: Partial<Record<'board' | 'money' | 'log' | 'plane' | 'memory' | 'calendar', boolean>> = {}) {
     const base = career.base.name
     if (all || what.board) {
-      const jobs = career.state.board.slice(0, slots.length)
+      // Story work orders go up first, where Marge said she pinned them.
+      const jobs = [...career.state.board].sort((a, b) => Number(!!b.scenario) - Number(!!a.scenario)).slice(0, slots.length)
       for (const s of slips.splice(0)) release(s.mesh)
       jobs.forEach((job, i) => {
         const [y, z] = slots[i]

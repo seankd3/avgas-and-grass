@@ -2,9 +2,10 @@
 // old save always loads. Anything unreadable is kept under a backup key rather than thrown away.
 import { freshState, type CareerState } from './model'
 import { startMinutes } from './clock'
+import { freshStory } from './plot'
 
 export const saveKey = 'gg-career'
-export const currentVersion = 1
+export const currentVersion = 2
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> & { key?(i: number): string | null; length?: number }
 
 // Version 0 is the game before the career: it kept only best times per route under gg-time-*.
@@ -32,6 +33,13 @@ const migrations: Record<number, (old: any, seed: number) => any> = {
     }
     return s
   },
+  // Version 2 adds the story. A career already under way starts it from where the pilot is now,
+  // so the opening week plays from today instead of being skipped or crammed into the past.
+  1: (old: Omit<CareerState, 'version' | 'story'> & { version: 1 }): CareerState => ({
+    ...old,
+    version: 2,
+    story: freshStory(Number.isFinite(old.minutes) ? old.minutes : startMinutes),
+  }),
 }
 
 export function migrate(save: AnySave, seed: number): CareerState {
@@ -47,7 +55,7 @@ function validate(s: CareerState): CareerState {
     Number.isFinite(s.minutes) && Array.isArray(s.ledger) && Array.isArray(s.active) && typeof s.cargo === 'object' && s.cargo
   if (!ok) throw new Error('Save is missing required fields')
   // Fields added within a version default from a fresh career.
-  return { ...fresh, ...s, plane: { ...fresh.plane, ...s.plane } }
+  return { ...fresh, ...s, plane: { ...fresh.plane, ...s.plane }, story: { ...fresh.story, ...s.story, flags: { ...s.story?.flags } } }
 }
 
 function legacy(store: Store): Legacy | undefined {

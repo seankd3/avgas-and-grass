@@ -157,7 +157,7 @@ describe('scenarios', () => {
 
   it('antibiotics: a night call, a storm cue, flare-lit strip, and a village that remembers', () => {
     const { c, a } = story('pass-antibiotics')
-    expect(said(c).join(' ')).toMatch(/Rocephin/)
+    expect(said(c).join(' ')).toMatch(/ceftriaxone/)
     expect(c.events.some((e) => e.type === 'weather' && e.cue === 'storm')).toBe(true)
     const to = places.find((p) => p.id === a.job.to)!
     for (const item of a.job.cargo) expect(c.load(item.id)).toBe(true)
@@ -241,7 +241,10 @@ describe('scenarios', () => {
       for (const i of now) c.unload(i.id, to.x, to.z)
     }
     expect(trips).toBeGreaterThan(1)
-    expect(said(c).filter((t) => /another load/.test(t)).length).toBeGreaterThan(0)
+    // One acknowledgement per trip, however many items came off the airplane.
+    const acks = said(c).filter((t) => /another load/.test(t)).length
+    expect(acks).toBeGreaterThan(0)
+    expect(acks).toBeLessThan(trips)
     expect(c.state.memory.at(-1)!.text).toMatch(/before freeze-up/)
   })
   it('puts a search site on open ground, not in the trees', () => {

@@ -142,7 +142,7 @@ export function slip(c: CanvasRenderingContext2D, job: Job, career: Career, base
     c.font = `25px ${hand}`
     for (const line of wrap(c, note, 450)) scrawl(c, r, line, 28, (y += 31), 25, blue)
   }
-  if (job.scenario) stamp(c, 'RADIO CALL', 360, 600, -0.18)
+  if (job.scenario && job.optional) stamp(c, 'RADIO CALL', 360, 600, -0.18)
   else if (job.urgent) stamp(c, 'URGENT', 380, 600, -0.2)
 }
 
@@ -234,7 +234,7 @@ export function logbook(c: CanvasRenderingContext2D, career: Career) {
   })
   text(c, 'TOTALS', 30, 620, `bold 16px ${type}`, '#2b3a5c')
   scrawl(c, r, `${career.hours.toFixed(1)} hrs   ${career.landings} ldg`, 120, 620, 22)
-  const saved = career.state.memory.filter((m) => m.saved).length
+  const saved = career.state.memory.filter((m) => m.saved && m.kind !== 'story').length
   if (saved) scrawl(c, r, `Saves: ${saved}`, 540, 620, 22, red)
 }
 
@@ -374,7 +374,7 @@ export function note(c: CanvasRenderingContext2D, m: Memory) {
   c.font = `21px ${hand}`
   const lines = wrap(c, m.text, 340)
   lines.slice(0, 6).forEach((l, i) => scrawl(c, r, l, 22, 44 + i * 32, 21, m.saved ? blue : pencil))
-  if (m.saved) scrawl(c, r, 'Thank you!', 210, 236, 26, red)
+  if (m.saved && m.kind !== 'story') scrawl(c, r, 'Thank you!', 210, 236, 26, red)
   else scrawl(c, r, dateText(m.at), 230, 236, 20, pencil)
 }
 

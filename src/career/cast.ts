@@ -38,6 +38,14 @@ export const cast = {
   pilotA: { id: 'pilotA', name: 'Beaver pilot', voice: { sex: 'm', pitch: 0.86, rate: 1.1, accent: 'us' } },
   pilotB: { id: 'pilotB', name: 'Cessna pilot', voice: { sex: 'f', pitch: 1.0, rate: 1.14, accent: 'gb' } },
   pilotC: { id: 'pilotC', name: 'Cub pilot', voice: { sex: 'm', pitch: 1.1, rate: 1.04, accent: 'us' } },
+  // The story's people (docs/STORY.md). Each sounds different enough to know without a name.
+  royce: { id: 'royce', name: 'Royce Tulley, Tulley Air', voice: { sex: 'm', pitch: 0.72, rate: 1.14, accent: 'us' } },
+  lloyd: { id: 'lloyd', name: 'Lloyd Brandt, Caribou Bench', voice: { sex: 'm', pitch: 0.66, rate: 0.9, accent: 'us' } },
+  ruth: { id: 'ruth', name: 'Ruth Haldane, Last Light', voice: { sex: 'f', pitch: 0.98, rate: 1.0, accent: 'us' } },
+  sadie: { id: 'sadie', name: 'Sadie Haldane, age nine', voice: { sex: 'f', pitch: 1.6, rate: 1.12, accent: 'us' } },
+  elsie: { id: 'elsie', name: 'Elsie Esai, Tamarack elder', voice: { sex: 'f', pitch: 0.86, rate: 0.82, accent: 'us' } },
+  elmer: { id: 'elmer', name: 'Elmer Pike, trapper', voice: { sex: 'm', pitch: 0.6, rate: 0.86, accent: 'any' } },
+  vern: { id: 'vern', name: 'Vern Iverson, neighbor', voice: { sex: 'm', pitch: 0.8, rate: 0.96, accent: 'us' } },
 } as const satisfies Record<string, Speaker>
 export type SpeakerId = keyof typeof cast
 

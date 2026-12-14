@@ -14,14 +14,13 @@ import { clockText, dark, dateText, daylight, day, hour } from './clock'
 import { squawks, type Upgrade, upgrades, type Work } from './economy'
 import { kneeboard } from './kneeboard'
 import { cub, type Sheet } from './loadsheet'
-import { Career, type CareerEvent, type CareerState, type Sample } from './model'
+import { Career, scenario, type CareerEvent, type CareerState, type Sample } from './model'
 import { awayLayout, homeLayout, office } from './office'
 import { placeAt, placesFrom, type StripLike } from './places'
 import { builtinCargo, camp, flares, fuelStand, release, site, type CargoPort, type Target } from './props'
 import { Radio, type Ear, type Transmission } from './radio'
 import { mix, rng } from './rng'
 import * as saves from './save'
-import { scenario } from './scenarios'
 
 export type { CargoPort, Target } from './props'
 export type { CareerEvent } from './model'
@@ -103,6 +102,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     altitude: deps.altitude,
     crowd: deps.obstacles ? crowding(deps.obstacles) : undefined,
     pad: (p: (typeof places)[number], n: number) => (p.home ? home.pad(n) : awayLayout(p).pad(n)),
+    weather: deps.weather,
   }
   let model = new Career(places, loaded.state, options)
   const timeScale = deps.timeScale ?? 6
@@ -141,9 +141,10 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   function effect(kind: string, jobId: string) {
     const a = model.activeJob(jobId)
     if (!a || effects.has(jobId + kind)) return
-    const p = model.place(kind === 'camp' ? a.job.from : a.job.to)
+    // Fish camps and lanterns are where the load waits; flares light the destination.
+    const p = model.place(kind === 'camp' || kind === 'lanterns' ? a.job.from : a.job.to)
     if (!p) return
-    if (kind === 'flares') effects.set(jobId + kind, flares(scene, p, deps.altitude))
+    if (kind === 'flares' || kind === 'lanterns') effects.set(jobId + kind, flares(scene, p, deps.altitude))
     if (kind === 'camp') effects.set(jobId + kind, camp(scene, p, deps.altitude))
   }
   function clearJob(jobId: string) {
@@ -203,6 +204,10 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
         break
       case 'board':
         dirty.board = true
+        break
+      case 'story':
+        dirty.memory = dirty.money = dirty.board = true
+        saveIn = Math.min(saveIn, 1)
         break
       case 'flight':
         dirty.log = dirty.plane = true
@@ -393,7 +398,8 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   }
 
   model.advance(1 / 60, weatherFactor()) // posts the first board if it's past six
-  model.events = model.events.filter((e) => e.type !== 'say') // nothing replays on load
+  // Routine traffic doesn't replay on load; a story or rescue line that falls due right now still plays.
+  model.events = model.events.filter((e) => e.type !== 'say' || e.urgent)
   sync()
   drain()
 

@@ -11,8 +11,14 @@ import {
 import { cub, loadSheet, stationFor, type Station, type Stowed } from './loadsheet'
 import { generateBoard, returnLeg, type CargoSpec, type Context, type Job } from './missions'
 import { beside, distance, placeAt, stripDistance, type Place } from './places'
+import { freshStory, Plot, type StoryState } from './plot'
 import { mix, rng } from './rng'
-import { instantiate, routineBeats, scenario, scenarios, scheduled, type Beat, type Effect, type From, type Trigger } from './scenarios'
+import { instantiate, routineBeats, scenario as rescue, scenarios, scheduled, type Beat, type Effect, type From, type Trigger } from './scenarios'
+import { chapter } from './story'
+import type { Weather } from './chatter'
+
+// A scenario or a story chapter: both are built and played the same way.
+export const scenario = (id: string | undefined) => rescue(id) ?? chapter(id)
 
 export type Where = 'waiting' | 'pad' | 'aboard' | 'ground' | 'following' | 'delivered' | 'lost'
 export interface Cargo {
@@ -31,6 +37,7 @@ export interface Active {
   damage: number
   tookOff: number | null
   paid: number
+  unloaded?: number // game minute of the last 'unloaded' line, so a trip's load gets one
 }
 export interface Flight {
   from: string | null
@@ -53,6 +60,7 @@ export interface Memory {
   saved: boolean
   text: string
   place: string
+  kind?: 'story' // a story card rather than a rescue; rescues leave it out
 }
 export interface Result extends Outcome {
   at: number
@@ -62,7 +70,7 @@ export interface Result extends Outcome {
   pay: number
 }
 export interface CareerState {
-  version: 1
+  version: 2
   seed: number
   minutes: number
   ledger: Entry[]
@@ -80,6 +88,7 @@ export interface CareerState {
   flight: Flight | null
   calls: Record<string, number> // scenario id → day it last called
   pending: { id: string; at: number } | null
+  story: StoryState
 }
 
 export type Transmitter = { x: number; z: number } | 'sky' | 'person'
@@ -96,6 +105,7 @@ export type CareerEvent =
   | { type: 'flight'; what: 'takeoff' | 'landed' | 'stopped' | 'crash'; place: string | null; sink?: number }
   | { type: 'board' }
   | { type: 'fuel-out' }
+  | { type: 'story'; id: string } // a story scene played or a chapter ended
 
 export interface Sample {
   mode: 'home' | 'flight' | 'walk'
@@ -112,7 +122,7 @@ export interface Sample {
 
 export function freshState(seed: number): CareerState {
   return {
-    version: 1,
+    version: 2,
     seed: seed >>> 0,
     minutes: startMinutes,
     ledger: [{ at: startMinutes, amount: openingBalance, memo: 'Opening balance, First National line of credit' }],
@@ -130,6 +140,7 @@ export function freshState(seed: number): CareerState {
     flight: null,
     calls: {},
     pending: null,
+    story: freshStory(startMinutes),
   }
 }
 
@@ -138,6 +149,8 @@ export interface Options {
   crowd?: (x: number, z: number, r: number) => number
   // Where the n-th load waits at a place. The 3D layer may supply its own layout.
   pad?: (place: Place, n: number) => { x: number; z: number }
+  weather?: () => Weather // for story scenes that wait on the weather
+  story?: boolean // run the story (default true)
 }
 const deliverRadius = 80
 const findRadius = 10
@@ -146,6 +159,7 @@ const maxActive = 3
 export class Career {
   events: CareerEvent[] = []
   readonly base: Place
+  readonly plot: Plot
   private air = 0
   private still = 0
   private crashed = false
@@ -157,6 +171,7 @@ export class Career {
     private opts: Options,
   ) {
     this.base = places.find((p) => p.home) ?? places[0]
+    this.plot = new Plot(this, opts.story ?? true, opts.weather)
   }
 
   // Derived figures.
@@ -200,6 +215,10 @@ export class Career {
   }
 
   // Ledger.
+  // Money the story pays out: a contract renewed, a retainer.
+  pay(amount: number, memo: string) {
+    this.charge(amount, memo)
+  }
   private charge(amount: number, memo: string) {
     if (!amount) return
     const entry = { at: this.state.minutes, amount: Math.round(amount * 100) / 100, memo }
@@ -227,7 +246,8 @@ export class Career {
   private morning(weather: number) {
     const today = dayOf(this.state.minutes)
     this.state.boardDay = today
-    this.state.board = generateBoard(this.places, today, this.context(weather))
+    const kept = this.state.board.filter((j) => j.scenario && j.deadline > this.state.minutes)
+    this.state.board = [...generateBoard(this.places, today, this.context(weather)), ...kept]
     this.state.serial += this.state.board.length
     this.events.push({ type: 'board' })
     this.state.pending = this.nextCall(today)
@@ -239,7 +259,7 @@ export class Career {
   nextCall(today: number) {
     let best: { id: string; at: number } | null = null
     for (const s of scenarios) {
-      if (this.standing < s.minStanding) continue
+      if (this.standing < s.minStanding || !this.plot.allows(s.id)) continue
       const last = this.state.calls[s.id]
       if (last !== undefined && today - last < s.cooldownDays) continue
       const t = scheduled(s, rng(mix(this.state.seed, 'call', today, s.id)), today)
@@ -252,7 +272,7 @@ export class Career {
     const p = this.state.pending
     if (p && now >= p.at) {
       this.state.pending = null
-      if (!this.state.active.some((a) => a.job.scenario)) this.call(p.id)
+      if (!this.state.active.some((a) => a.job.scenario) && this.plot.allows(p.id)) this.call(p.id)
     }
     for (const c of Object.values(this.state.cargo)) {
       const job = this.activeJob(c.spec.job)?.job
@@ -269,6 +289,7 @@ export class Career {
       }
       if (now >= giveUpAfter(a.job.posted, a.job.deadline, a.job.urgent)) this.fail(a, 'Deadline passed')
     }
+    this.plot.tick()
   }
 
   // A scenario's radio call comes in: the job is live at once and the world sets up for it.
@@ -283,12 +304,43 @@ export class Career {
       altitude: this.opts.altitude,
       crowd: this.opts.crowd,
     })
-    if (!built) return
+    if (!built) {
+      // A story chapter the world can't stage (no open ground for a search) is passed over, so
+      // the story moves on instead of retrying every step.
+      if (chapter(id)) {
+        this.state.calls[id] = dayOf(now)
+        this.plot.resolve(id, 'stood')
+      }
+      return
+    }
     this.state.calls[id] = dayOf(now)
     const job = instantiate(s, built, { places: this.places, base: this.base, now, altitude: this.opts.altitude }, this.state.serial++)
+    const story = chapter(id)
+    if (story?.post === 'board') {
+      // A story work order pinned on the corkboard: taken like any slip, and not a radio call.
+      job.optional = false
+      job.urgent = false
+      this.state.board.push(job)
+      this.events.push({ type: 'board' })
+      this.fire(this.loose(job), 'call')
+      return
+    }
     const a = this.take(job)
     this.events.push({ type: 'job', job, status: 'called' })
     this.fire(a, 'call')
+  }
+  // A job that isn't on the kneeboard, for lines and memories about it.
+  private loose(job: Job): Active {
+    return { job, accepted: this.state.minutes, engaged: false, found: false, fired: [], damage: 0, tookOff: null, paid: 0 }
+  }
+  // A story slip ran out on the board without anyone taking it.
+  missed(job: Job) {
+    this.state.board = this.state.board.filter((j) => j !== job)
+    this.events.push({ type: 'board' })
+    const a = this.loose(job)
+    this.remember(a, false)
+    this.plot.resolve(job.scenario, 'lost')
+    this.fire(a, 'failed')
   }
 
   accept(id: string): true | string {
@@ -327,6 +379,8 @@ export class Career {
     if (!a) return
     this.close(a)
     if (!a.job.optional) this.record(a, 'abandoned', 0, outcomeDelta({ late: false, damage: 0, failed: false, urgent: false, abandoned: true }))
+    this.plot.resolve(a.job.scenario, 'lost')
+    if (chapter(a.job.scenario)) this.fire(a, 'failed')
     this.events.push({ type: 'job', job: a.job, status: 'abandoned' })
   }
 
@@ -413,8 +467,11 @@ export class Career {
     if (a.job.scenario) {
       const rest = Math.round((a.job.pay - a.paid) * (1 - a.damage))
       this.charge(rest, a.job.title)
-      this.record(a, 'saved', a.paid + rest, 10)
+      const story = chapter(a.job.scenario)
+      if (story && !story.rescue) this.record(a, late ? 'late' : 'on time', a.paid + rest, outcomeDelta({ late, damage: a.damage, failed: false, urgent: a.job.urgent }))
+      else this.record(a, 'saved', a.paid + rest, 10)
       this.remember(a, true)
+      this.plot.resolve(a.job.scenario, 'saved', a.damage)
     } else {
       const pay = settle(a.job.pay, a.job.posted, a.job.deadline, now, a.damage, a.job.urgent)
       this.charge(pay, `${customers[a.job.customer].name}: ${a.job.title} WO ${a.job.serial}`)
@@ -423,12 +480,14 @@ export class Career {
         const back = returnLeg(a.job, now, this.state.serial++, this.context(), this.places)
         this.take(back).engaged = true
       }
+      this.plot.cue('delivered', { place: a.job.to, customer: a.job.customer })
     }
     this.fire(a, 'delivered')
     this.events.push({ type: 'job', job: a.job, status: 'delivered' })
     this.close(a)
   }
   private fail(a: Active, why: string) {
+    this.plot.resolve(a.job.scenario, 'lost')
     this.fire(a, 'failed')
     this.close(a)
     if (a.job.scenario) {
@@ -451,16 +510,26 @@ export class Career {
     this.state.history.push({ at: this.state.minutes, job: a.job.id, title: a.job.title, customer: a.job.customer, place, delta, result, pay })
     if (this.state.history.length > 400) this.state.history.splice(0, this.state.history.length - 400)
   }
-  private remember(a: Active, saved: boolean) {
+  private remember(a: Active, saved: boolean, stood = false) {
     const s = scenario(a.job.scenario)
     if (!s) return
+    const story = chapter(s.id)
     this.state.memory.push({
       at: this.state.minutes,
       scenario: s.id,
       saved,
-      text: this.fill(saved ? s.remember.saved : s.remember.lost, a),
+      text: this.fill(stood ? (s.remember.stood ?? s.remember.lost) : saved ? s.remember.saved : s.remember.lost, a),
       place: a.job.search?.near ?? (this.place(a.job.from)?.home ? a.job.to : a.job.from),
+      ...(story && !story.rescue ? { kind: 'story' as const } : {}),
     })
+  }
+  // Called off without fault: the pilot turned back, and the customer will wait.
+  private standDown(a: Active) {
+    if (!this.state.active.includes(a)) return
+    this.close(a)
+    this.remember(a, false, true)
+    this.plot.resolve(a.job.scenario, 'stood')
+    this.events.push({ type: 'job', job: a.job, status: 'abandoned' })
   }
 
   // Story beats.
@@ -469,23 +538,36 @@ export class Career {
   }
   fire(a: Active, trigger: Trigger) {
     const now = this.state.minutes
+    // Partial deliveries get one round of lines per trip, not one per sack.
+    if (trigger === 'unloaded' && a.unloaded !== undefined && now - a.unloaded < 5) return
+    let stand = false,
+      spoke = false
     this.beats(a).forEach((b, i) => {
       if (b.on !== trigger) return
       if (b.when === 'dark' && !dark(now)) return
       if (b.when === 'light' && dark(now)) return
+      if (!this.plot.ready(b.need)) return
       const key = trigger + '#' + i
       if (trigger !== 'unloaded') {
         if (a.fired.includes(key)) return
         a.fired.push(key)
       }
       for (const [speaker, text, from] of b.say ?? [])
-        this.events.push({ type: 'say', speaker, text: this.fill(text, a), from: this.transmitter(a, from ?? this.home(speaker)), urgent: !!a.job.scenario })
+        this.events.push({
+          type: 'say', speaker, text: this.fill(text, a), urgent: !!a.job.scenario,
+          from: from ? this.transmitter(a, from) : (this.plot.from(speaker) ?? this.transmitter(a, this.home(speaker))),
+        })
       for (const effect of b.effects ?? []) {
         this.events.push({ type: 'effect', effect, job: a.job })
         if (effect === 'storm' || effect === 'freeze')
           this.events.push({ type: 'weather', cue: effect, inMinutes: Math.max(0, a.job.deadline - now) })
       }
+      for (const f of b.set ?? []) this.plot.set(f)
+      stand ||= !!b.stand
+      spoke = true
     })
+    if (spoke && trigger === 'unloaded') a.unloaded = now
+    if (stand) this.standDown(a)
   }
   private home(speaker: SpeakerId): From {
     return speaker === 'fss' || speaker.startsWith('pilot') ? 'sky' : speaker === 'rescued' ? 'person' : 'base'
@@ -526,6 +608,7 @@ export class Career {
   // Flight recording, wear and the triggers that depend on where the airplane is.
   observe(s: Sample, dtMin: number) {
     const st = this.state
+    this.plot.observe(s)
     if (s.mode === 'flight' && (s.throttle > 0.02 || s.speed > 1)) {
       st.plane = { ...st.plane, smoh: st.plane.smoh + dtMin / 60, sinceInspection: st.plane.sinceInspection + dtMin / 60 }
       const burn = (cub.burnLph * (0.3 + 0.7 * s.throttle) * dtMin) / 60
@@ -552,6 +635,7 @@ export class Career {
           a.tookOff ??= st.minutes
           if (this.cargoOf(a.job.id).some((c) => c.at === 'aboard') || a.job.search || a.engaged) this.fire(a, 'takeoff')
         }
+        this.plot.cue('takeoff', { place: from })
       }
       for (const a of st.active) {
         if (a.tookOff !== null) for (const b of this.beats(a)) if (b.on.startsWith('airborne:') && st.minutes - a.tookOff >= Number(b.on.slice(9))) this.fire(a, b.on)
@@ -582,14 +666,25 @@ export class Career {
         if (a) a.damage = Math.min(1, Math.max(a.damage, hurt(c.spec.fragile)))
       }
       this.events.push({ type: 'flight', what: 'landed', place: here?.id ?? null, sink })
-      for (const a of st.active) {
+      for (const a of [...st.active]) {
         const target = this.target(a)
         if (target && (here?.id === a.job.to || here?.id === a.job.from || distance(target, s) < 1500)) this.fire(a, 'landed')
+        if (a.job.search) continue
+        const items = this.cargoOf(a.job.id)
+        const aboard = items.some((c) => c.at === 'aboard')
+        if (here?.id === a.job.to && aboard) this.fire(a, 'arrived')
+        else if (here?.id === a.job.from && aboard && a.tookOff !== null) this.fire(a, 'returned')
+        else if (here?.id === a.job.from && items.some((c) => ['pad', 'ground', 'following'].includes(c.at))) this.fire(a, 'pickup')
       }
+      this.plot.cue(sink > 2.6 ? 'hard-landing' : 'landed', { place: here?.id ?? null })
     }
     if (s.speed < 0.3) this.still += dtMin
     else this.still = 0
-    if (st.flight && st.flight.landings > 0 && this.still > 0.3) this.closeLog('')
+    if (st.flight && st.flight.landings > 0 && this.still > 0.3) {
+      const at = st.flight.last
+      this.closeLog('')
+      this.plot.cue('stopped', { place: at })
+    }
     if (s.mode === 'walk' && s.eye)
       for (const a of st.active)
         if (a.job.search && !a.found && Math.hypot(s.eye.x - a.job.search.x, s.eye.z - a.job.search.z) < findRadius) this.found(a.job.id)
@@ -620,6 +715,7 @@ export class Career {
     st.plane = crashDamage(st.plane)
     this.charge(-salvage, 'Salvage and ferry after accident')
     this.events.push({ type: 'flight', what: 'crash', place: placeAt(this.places, s.x, s.z)?.id ?? null })
+    this.plot.cue('crash', { place: placeAt(this.places, s.x, s.z)?.id ?? null })
     if (st.flight) {
       st.flight.landings++
       st.flight.last = placeAt(this.places, s.x, s.z)?.id ?? null
@@ -672,7 +768,7 @@ export class Career {
   rest() {
     const now = this.state.minutes
     const morning = at(dayOf(now) + (hour(now) >= 6 ? 1 : 0), 6)
-    const until = Math.min(morning, this.state.pending?.at ?? Infinity)
+    const until = Math.min(morning, this.state.pending?.at ?? Infinity, this.plot.next(morning) ?? Infinity)
     const minutes = Math.max(60, until - now)
     this.advance(minutes)
     return minutes

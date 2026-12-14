@@ -32,7 +32,7 @@ Generated each day from the career seed, so the same career always sees the same
 
 ## Scenario missions (`src/career/scenarios.ts`)
 
-Hand-authored and data-driven: who calls, which strips they play out at (resolved by type from the world's strips), what has to be carried or found, and **beats**. A beat is radio traffic or a change to the world that fires on a trigger: `call`, `accepted`, `loaded`, `takeoff`, `airborne:N` (minutes), `near:N` (metres from the target), `landed`, `found`, `unloaded` (each partial delivery), `remaining:N` (minutes to deadline), `delivered`, `failed`, optionally only `when: 'dark' | 'light'`. Effects: `storm` and `freeze` emit a weather cue, `flares` lights the destination strip with flare pots and truck headlights, and `camp` builds a fish camp with drying racks and a smoky fire.
+Hand-authored and data-driven: who calls, which strips they play out at (resolved by type from the world's strips), what has to be carried or found, and **beats**. A beat is radio traffic or a change to the world that fires on a trigger: `call`, `accepted`, `loaded`, `takeoff`, `airborne:N` (minutes), `near:N` (metres from the target), `landed`, `pickup` (landed where the load waits), `arrived` (landed at the destination with it aboard), `returned` (landed back at the origin with it still aboard), `found`, `unloaded` (partial deliveries, once per trip), `remaining:N` (minutes to deadline), `delivered`, `failed`, optionally only `when: 'dark' | 'light'`. A beat can also require story flags (`need`), set them (`set`), or call the job off without fault (`stand`). Effects: `storm` and `freeze` emit a weather cue, `flares` lights the destination strip with flare pots and truck headlights, `lanterns` lights the strip where the load waits, and `camp` builds a fish camp with drying racks and a smoky fire.
 
 A call is live the moment it comes in. These are optional: if you never go, nothing is held against you, but the world remembers how it ended. Calls are scheduled deterministically per seed and day, within each scenario's hours, and only for pilots with enough standing.
 
@@ -44,16 +44,22 @@ A call is live the moment it comes in. These are optional: if you never go, noth
 | **ELT on 121.5** | 09:00–17:00 | A Cub overturned on landing. Its ELT warbles on your radio, louder as you close in. Find the wreck, walk to the pilot, fly him home. | Sorensen home, or found by the Coast Guard at first light. |
 | **Race against freeze-up** | 07:00–11:00 | A trapper's winter outfit: stove, Blazo, dog food, traps, chainsaw. At least two loads to the farthest strip before the arctic front. | Elmer set for winter, or walking out to the last barge. |
 
+Random calls start once the story's opening week is over. Elmer's freeze-up waits until the story's season has ended.
+
 Search sites are chosen as flat, open ground 450–1500 m from a strip, away from trees (using the world's obstacle list), so a Cub can get in.
 
 **Consequences:** a rescue writes a memory (shown as a thank-you card pinned on the corkboard and in the logbook's save count), adds reputation with the customer and trust with the place, and later brings radio callbacks. Trust of 75 or more gets you fuel at 15% off at that place.
+
+## Story (`story.ts`, `plot.ts`)
+
+The first season has a story: a pilot who inherited Spruce Creek, the people Arne flew for, an opening week that teaches the game on the radio, and arcs that build to set-piece rescues. [STORY.md](STORY.md) tells it and explains the engine. In short, **chapters** are scenarios with prerequisites, either pinned on the corkboard or called on the radio. **Scenes** are radio moments keyed to time, place and what just happened. **Flags** in `state.story` record what happened, and later lines, cards and payments depend on them.
 
 ## Radio (`radio.ts`, `chatter.ts`, `signal.ts`)
 
 - **Who hears it:** the headset in the cockpit, the base-station speaker on the office porch, or faintly by the airplane's open door. Urgent lines wait up to eight minutes until you can hear them, and other traffic is lost.
 - **Signal:** line of sight over the terrain out to a VHF radio horizon that grows with height, scaled to the world. Behind a ridge or on the ground far from base, static rises and words drop out into hiss. An unreadable urgent call is repeated later ("I say again…").
 - **Sound:** key-up click, band-passed static bed, crackle on weak signals, and a squelch tail. Speech synthesis can't be routed through Web Audio, so the radio colour comes from the noise around the voice and from clipped volume. The ELT is a real swept tone in Web Audio.
-- **Voices:** each character asks for a sex, accent, pitch and pace, and gets the closest voice the browser has. The characters are Marge at dispatch, Hank the mechanic, the health aide, the trooper sergeant, the guide, Joe at fish camp, Flight Service, the lodge, and three other pilots.
+- **Voices:** each character asks for a sex, accent, pitch and pace, and gets the closest voice the browser has. The characters are Marge at dispatch, Hank the mechanic, the health aide, the trooper sergeant, the guide, Joe at fish camp, Flight Service, the lodge, and three other pilots. The story adds Royce Tulley, Lloyd Brandt, Ruth and Sadie Haldane, Elsie Esai, Elmer Pike and Vern Iverson. Each character's radio sits at their home strip, so signal strength depends on where they are.
 - **Ambient traffic** between calls: area weather in proper format, position reports from other airplanes at named strips, pilots warning about the pass or moose on a strip, a lodge ordering Blazo and shotgun shells, Hank asking about a squawk.
 - **Sharing speech:** lines wait while `speechSynthesis` is speaking or pending, and while `quiet()` returns false (main.ts passes "the crew radio isn't recording"). They keep a short gap after any speech, so they never talk over the crew radio or the player.
 
@@ -65,7 +71,7 @@ The airplane's condition is airframe, gear, tires and prop (0–1), plus engine 
 
 ## Saves
 
-`localStorage['gg-career']` holds the whole `CareerState` with `version`. `save.ts` runs migrations in order (`migrations[n]` turns version n into n+1). Version 0 is the pre-career game, whose `gg-time-*` best times are imported into the logbook. Fields missing from a save default from a fresh career. An unreadable or future-version save is kept under `gg-career-unreadable-<time>`, and a new career starts. The game saves every 30 s and right after jobs settle and flights end. `snapshot()`/`restore()` carry state and queued radio lines across a live code swap.
+`localStorage['gg-career']` holds the whole `CareerState` with `version`. `save.ts` runs migrations in order (`migrations[n]` turns version n into n+1). Version 0 is the pre-career game, whose `gg-time-*` best times are imported into the logbook. Version 2 adds `story`. A version 1 career starts the story on the day it loads. Fields missing from a save default from a fresh career. An unreadable or future-version save is kept under `gg-career-unreadable-<time>`, and a new career starts. The game saves every 30 s and right after jobs settle and flights end. `snapshot()`/`restore()` carry state and queued radio lines across a live code swap.
 
 ## API
 
@@ -79,12 +85,13 @@ const career = createCareer(scene, {
   muted: () => sound.muted,
   // optional: cargo (CargoPort from the on-foot system), fuel (FuelPort from the flight model),
   // weather: () => ({ windKt, windFromDeg, visibilityKm, ceilingFt, temperatureC }), timeScale (6)
+  // the weather also gates story scenes such as Hank's low-visibility warning
 })
 career.attachCockpit(aircraftModel.root)        // kneeboard (and pilot legs) + cargo door
 career.update(dt, { mode, plane: p, camera, eye })
 career.interact()                               // use key on foot; returns why not, or null
 career.notify({ type: 'cargo-loaded', id })     // also cargo-unloaded / cargo-moved / refueled
-career.on((event) => ...)                       // say, job, money, flight, weather cues, ...
+career.on((event) => ...)                       // say, job, money, flight, weather cues, story, ...
 career.payload()                                // load sheet: grossKg, payloadKg, cg, overGrossKg
 career.condition()                              // airframe, gear, tires, prop, engine hours
 career.time()                                   // clock, date, dark, sunrise, sunset: for sky and weather

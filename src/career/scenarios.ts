@@ -10,19 +10,42 @@ import { between, pick, type Rng } from './rng'
 
 // When a beat fires. `near:N` and `airborne:N` are metres and game minutes; `remaining:N` is
 // minutes before the deadline; `unloaded` fires for each delivered item except the last.
+// `pickup` is landing where the load waits, `arrived` is landing at the destination with some of
+// it aboard, and `returned` is landing back at the origin with it still aboard: a turn-back.
 export type Trigger =
   | 'call' | 'accepted' | 'loaded' | 'takeoff' | 'landed' | 'found' | 'unloaded' | 'delivered' | 'failed'
+  | 'pickup' | 'arrived' | 'returned'
   | `near:${number}` | `airborne:${number}` | `remaining:${number}`
 // Where a line is transmitted from, for signal strength: the base station, the job's places,
 // the search site, a strong far-off station, or spoken in person beside the player.
 export type From = 'base' | 'to' | 'from' | 'site' | 'sky' | 'person'
 export type Line = [SpeakerId, string, From?]
-export type Effect = 'storm' | 'flares' | 'camp' | 'freeze'
+// `flares` lights the destination strip; `lanterns` lights the strip where the load waits.
+export type Effect = 'storm' | 'flares' | 'camp' | 'freeze' | 'lanterns'
+// What the story must already hold for something to happen. Flags are story facts (see plot.ts);
+// days count from the start of the story; `served` counts jobs done right for a customer.
+export interface Need {
+  all?: string[]
+  none?: string[]
+  any?: string[]
+  day?: number
+  until?: number
+  hours?: [number, number] // may wrap past midnight
+  after?: [string, number] // at least this many minutes after a flag was set
+  dark?: boolean
+  money?: [number, number?] // at least, and below
+  served?: [CustomerId, number]
+  under?: [CustomerId, number] // served fewer than
+  weather?: { visBelowKm?: number; windAboveKt?: number }
+}
 export interface Beat {
   on: Trigger
   say?: Line[]
   when?: 'dark' | 'light'
   effects?: Effect[]
+  need?: Need // fires only when the story holds this
+  set?: string[] // story flags this beat sets
+  stand?: boolean // the job is called off without fault once this beat plays
 }
 export interface Built {
   from: Place
@@ -52,7 +75,7 @@ export interface Scenario {
   cooldownDays: number
   build(r: Rng, w: World): Built | undefined
   beats: Beat[]
-  remember: { saved: string; lost: string }
+  remember: { saved: string; lost: string; stood?: string }
 }
 
 const remote = (w: World, types: PlaceType[]) => {
@@ -86,7 +109,7 @@ export function findSite(r: Rng, w: World, near: Place, min = 450, max = 1500) {
   return best
 }
 
-const darkBy = (now: number) => {
+export const darkBy = (now: number) => {
   const { dusk } = daylight(now)
   const today = dayOf(now)
   return at(today, dusk)
@@ -104,14 +127,14 @@ export const scenarios: Scenario[] = [
     chance: 0.45,
     cooldownDays: 6,
     build(r, w) {
-      const to = farthest(w, remote(w, ['village', 'town', 'camp']))
+      const to = farthest(w, remote(w, ['village', 'town']))
       if (!to) return
       const eta = Math.round(between(r, 95, 125))
       return {
         from: w.base,
         to,
         cargo: [
-          { label: 'Rocephin, keep from freezing', kind: 'cooler', kg: 7, m3: 0.05, fragile: true },
+          { label: 'Ceftriaxone, keep from freezing', kind: 'cooler', kg: 7, m3: 0.05, fragile: true },
           { label: 'Pediatric oxygen', kind: 'bottle', kg: 11, m3: 0.03 },
         ],
         deadline: w.now + eta,
@@ -126,8 +149,8 @@ export const scenarios: Scenario[] = [
         say: [
           ['agnes', 'Spruce Creek, Spruce Creek, this is Agnes at the {to} clinic. You there, Marge?', 'to'],
           ['marge', 'Go ahead, Agnes.'],
-          ['agnes', "I got a little boy here, six years old. Fever's a hundred and four and his breathing is real bad. The doctor in Anchorage says start him on Rocephin tonight, and I don't have any. Medevac won't come, they say the weather.", 'to'],
-          ['marge', "Copy, Agnes. Stand by. {call}, you hear all that? There's a cooler on my counter with the Rocephin. Snow's supposed to close the pass about {time}. Your call, hon. Nobody'll think less of you."],
+          ['agnes', "I got a little boy here, six years old. Fever's a hundred and four and his breathing is real bad. The doctor in Anchorage says start him on ceftriaxone tonight, and I don't have any. Medevac won't come, they say the weather.", 'to'],
+          ['marge', "Copy, Agnes. Stand by. {call}, you hear all that? There's a cooler on my counter with the medicine. Snow's supposed to close the pass about {time}. Your call, hon. Nobody'll think less of you."],
         ],
       },
       { on: 'loaded', say: [['marge', "Cooler's aboard? Keep it off the floor, it can't freeze. I'll tell Agnes you're coming."]] },
@@ -321,7 +344,7 @@ export const scenarios: Scenario[] = [
         to,
         cargo: [
           { label: 'Barrel stove', kind: 'stove', kg: 38, m3: 0.16 },
-          { label: 'Blazo, 2 cans', kind: 'can', kg: 21, m3: 0.04, hazmat: true },
+          { label: 'White gas, 2 cans', kind: 'can', kg: 21, m3: 0.04, hazmat: true },
           ...Array.from({ length: 4 }, () => ({ label: 'Dog food', kind: 'sack' as const, kg: 23, m3: 0.07 })),
           { label: 'Chainsaw & bar oil', kind: 'box', kg: 14, m3: 0.06 },
           { label: 'Stovepipe & tin', kind: 'crate', kg: 11, m3: 0.12 },

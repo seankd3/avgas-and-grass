@@ -54,7 +54,7 @@ export function chatter(r: Rng, places: readonly Place[], minutes: number, w: We
   const mine = places.find((p) => p.type === 'mine')
   const any = others.length ? pick(r, others) : base
   const h = hour(minutes)
-  const saved = memory.filter((m) => m.saved && minutes - m.at > 600 && minutes - m.at < 4 * 1440 && !heard.has('memory-' + m.at))
+  const saved = memory.filter((m) => m.saved && m.kind !== 'story' && minutes - m.at > 600 && minutes - m.at < 4 * 1440 && !heard.has('memory-' + m.at))
   const options: [() => Chatter, number][] = [
     [() => ({ speaker: 'fss', text: weatherReport(r, pick(r, places), minutes, w), from: 'sky' }), 3],
     [
@@ -87,7 +87,7 @@ export function chatter(r: Rng, places: readonly Place[], minutes: number, w: We
     [
       () => ({
         speaker: 'bev',
-        text: `Spruce Creek base, ${lodge?.name ?? 'Kettle River Lodge'}. Marge, next time he comes our way we need two cases of Blazo, a box of twelve-gauge, and the mail if there is any.`,
+        text: `Spruce Creek base, ${lodge?.name ?? 'Kettle River Lodge'}. Marge, next time your pilot comes our way we need two cases of white gas, a box of twelve-gauge, and the mail if there is any.`,
         from: lodge ? { x: lodge.x, z: lodge.z } : 'sky',
       }),
       lodge ? 1.5 : 0.5,
@@ -107,7 +107,7 @@ export function chatter(r: Rng, places: readonly Place[], minutes: number, w: We
   ]
   if (mine)
     options.push([
-      () => ({ speaker: 'hank', text: `Spruce Creek base, ${mine.name}. Lloyd here. Tell Walt the D-eight parts didn't come on the last load. Can somebody check the freight shed?`, from: { x: mine.x, z: mine.z } }),
+      () => ({ speaker: 'lloyd', text: `Spruce Creek base, ${mine.name}. Lloyd here. Tell Walt the D-eight parts didn't come on the last load. Can somebody check the freight shed?`, from: { x: mine.x, z: mine.z } }),
       1,
     ])
   if (squawk) options.push([() => ({ speaker: 'hank', text: `${shortCall}, this is Hank at the shop. Come see me about that squawk when you get in. I don't like the sound of it.`, from: 'base' }), 2])

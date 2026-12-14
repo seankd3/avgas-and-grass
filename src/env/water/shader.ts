@@ -1,0 +1,178 @@
+export const vertexShader = /* glsl */ `
+  uniform mat4 textureMatrix;
+  attribute vec4 flow;
+  attribute vec2 lane;
+  varying vec4 mirror, channel;
+  varying vec3 world;
+  varying vec2 across;
+  void main(){
+    world = position;
+    // Reflector has local +Z up, terrain patches have world +Y up.
+    mirror = textureMatrix * vec4(position.x,-position.z,position.y,1.);
+    channel = flow;
+    across = lane;
+    gl_Position = projectionMatrix * (modelViewMatrix * vec4(position,1.));
+  }
+`
+
+export const fragmentShader = /* glsl */ `
+  uniform sampler2D tDiffuse, field, waves, stones;
+  uniform mat4 textureMatrix;
+  uniform vec3 sun;
+  uniform float time, direct;
+  varying vec3 world;
+  varying vec2 across;
+  varying vec4 mirror, channel;
+
+  vec3 gravel(vec2 p){
+    vec4 sand = texture2D(field,p*.36);
+    vec4 stone = texture2D(stones, (p+.017*(sand.rg-.5))*.35);
+    vec3 normal = normalize(vec3(stone.b-.5, .72, stone.a-.5));
+    vec3 rock = mix(vec3(.16,.18,.21),vec3(.32,.225,.135),stone.g);
+    return rock * stone.r * (.52+direct*max(0.,dot(sun,normal))) * (.62+.72*sand.a);
+  }
+
+  // Reset each advected patch while it has zero weight, bounding distortion
+  // in shearing water without a visible jump or a single pulsing wave front.
+  vec4 drift(vec2 p, vec2 velocity, float phase){
+    vec2 t = fract(phase+vec2(0.,.5));
+    vec4 a = texture2D(waves,p-velocity*(t.x-.5));
+    vec4 b = texture2D(waves,p-velocity*(t.y-.5)+.37);
+    vec2 blend = 1.-abs(2.*t-1.);
+    blend = normalize(blend);
+    return (a-.5)*blend.x+(b-.5)*blend.y;
+  }
+
+  vec4 surface(vec3 view, float dist, float depth, vec4 reach){
+    vec2 p = world.xz;
+    vec2 velocity = channel.xy;
+    float speed = length(velocity);
+    float river = smoothstep(.03,.34,channel.w);
+    float wake = max(0.,channel.w-.35);
+    float mainStem = 1.-smoothstep(1.,1.4,abs(across.x));
+    float shallow = 1.-smoothstep(.75,2.85,depth);
+    vec4 swell = texture2D(field,(p-vec2(.31,.47)*time)*.032);
+    vec4 shoal = texture2D(field,p/61.);
+    float riffle = river*shallow*smoothstep(.34,.66,shoal.b+.65*wake)*smoothstep(.18,1.2,speed+wake);
+
+    // Eddies roll the edge of the current into slower water. The shear
+    // is strongest where a shallow bar drops away into a fast channel.
+    float shear = river*min(1.,wake+smoothstep(.45,1.8,depth)*(1.-smoothstep(2.,4.,depth)));
+    vec2 curl = (shoal.gr-.5)*vec2(-1.,1.);
+    velocity += curl * shear * 1.22;
+    float lateral = mix(across.y,across.x*62.,mainStem);
+    // Recirculating pockets wind the silt line back on itself. Fade the
+    // rotation to zero before each pocket's edge for a continuous flow map.
+    vec2 cell = vec2(lateral,p.y)*vec2(.043,.035)+.23*(reach.b-.5);
+    vec3 spin = textureLod(field,(floor(cell)+.5)/37.,0.).rgb-.5;
+    vec2 radius = fract(cell)-.5-.29*spin.rg;
+    float turn = (1.-smoothstep(.0,.35,length(radius)))*spin.b*(7.+18.*shear);
+    lateral += dot(radius,vec2(cos(turn)-1.,sin(turn)))*22.;
+    lateral += (reach.b-.5)*10. + (shoal.b-.5)*3.1 + (swell.b-.5)*.74;
+    lateral += shear * (shoal.r-.5)*1.3;
+    // Stretch entrained silt and foam into ribbons. Each phase transports
+    // the same pattern for several metres before fading, even in backflow.
+    vec2 lane = vec2(lateral,p.y);
+    vec2 t = fract(.086*time + vec2(0.,.5) + reach.b*.35);
+    vec2 weight = normalize(1.-abs(2.*t-1.));
+    vec2 transport = vec2(.27*curl.x*shear,velocity.y)/.086;
+    vec2 uvA = (lane-transport*(t.x-.5))*vec2(.056,.0082);
+    vec2 uvB = (lane-transport*(t.y-.5))*vec2(.056,.0082)+.37;
+    float thread = (texture2D(field,uvA).b-.5)*weight.x+(texture2D(field,uvB).b-.5)*weight.y;
+    float stream = thread*river;
+    // Shallow standing waves stay over the same gravel while the water
+    // and broken crests slide over them.
+    vec4 standing = texture2D(waves,vec2(lateral*.014,(p.y+shoal.b*3.)*.051))-.5;
+    float phase = time*.31 + reach.b*.48;
+    vec4 wave = drift(p*.114,(velocity+vec2(.29,.21))*(.114/.31),phase);
+    mat2 rot = mat2(.8,.6,-.6,.8);
+    vec4 chop = drift(rot*p*.53,rot*(velocity+vec2(.14,.04))*(.53/.31),phase+.27);
+    vec4 capillary = texture2D(waves, p*2.3-vec2(.42,.83)*time)-.5;
+    vec2 tilt = (swell.rg-.5)*.088 + wave.rg*.154 + chop.rg*rot*.177 + capillary.rg*.119;
+    tilt *= .65 + .33*speed + .52*riffle + .8*(reach.b-.5) + .88*stream;
+    tilt += standing.rg * riffle * .46;
+    vec3 n = normalize(vec3(tilt.x,1.,tilt.y));
+    float nv = clamp(dot(n,view),0.,1.);
+    float fresnel = .0204+.9796*pow(1.-nv,5.);
+
+    // Project the change in reflection direction through the cached mirror
+    // camera, so banking the Cub also rotates the distortion correctly.
+    vec3 reflected = reflect(-view,n);
+    vec3 delta = reflected - vec3(-view.x,view.y,-view.z);
+    vec4 offset = textureMatrix * vec4(delta.x,-delta.z,delta.y,0.);
+    vec4 ray = mirror + offset * dist * .58;
+    vec2 uv = ray.xy / max(.001,ray.w);
+    float blur = .21 + .62*riffle + .78*smoothstep(30.,230.,dist);
+    vec3 sky = textureLod(tDiffuse,clamp(uv,.001,.999),blur).rgb;
+
+    // Snell's law at the air/water boundary. Approximate the local bottom
+    // with a horizontal plane at the interpolated terrain depth.
+    vec3 transmitted = refract(-view,n,1./1.333);
+    float path = depth / max(.4,-transmitted.y);
+    float fast = smoothstep(.28,1.9,speed);
+    float load = smoothstep(.0,.95,river*(.34+.65*fast+.28*stream));
+    vec3 extinction = mix(vec3(.56,.44,.69),vec3(2.8,1.6,1.44),load);
+    vec3 transmission = exp(-extinction*path);
+    float plume = smoothstep(.19,.79,.65*reach.b+.35*shoal.b+.55*stream+.12*wave.b);
+    vec3 pool = mix(vec3(.015,.042,.043),vec3(.048,.075,.061),plume);
+    vec3 flour = mix(vec3(.026,.109,.118),vec3(.117,.263,.242),plume);
+    vec3 outwash = mix(vec3(.064,.116,.116),vec3(.178,.207,.188),plume);
+    float grey = min(1.,.52*shallow+.40*(1.-mainStem));
+    vec3 silt = mix(pool,mix(flour,outwash,grey),load);
+    silt *= (.54+.46*direct)*(1.-.22*smoothstep(3.,12.,depth));
+    vec3 body = silt;
+    if(depth<8.){
+      vec2 bed = p + transmitted.xz*path;
+      float caustic = 1.-smoothstep(.0,.075,abs(chop.b+wave.b*.64));
+      vec3 bottom = gravel(bed) * (.96 + .43*direct*caustic*smoothstep(.0,.42,depth));
+      body = mix(silt,bottom,transmission);
+    }
+
+    // A narrow glint on resolved waves broadens as slopes fall below a pixel.
+    vec3 halfDir = normalize(sun+view);
+    float nh = clamp(dot(n,halfDir),0.,1.);
+    float rough = .018 + .023*smoothstep(6.,95.,dist) + .016*riffle;
+    float a2 = rough*rough;
+    float d = 1.-nh*nh*(1.-a2);
+    float distribution = a2 / (3.14159*d*d);
+    float sunF = .0204+.9796*pow(1.-clamp(dot(view,halfDir),0.,1.),5.);
+    float glint = distribution*sunF / (4.*max(.08,nv));
+    vec3 water = mix(body,sky,fresnel) + vec3(1.,.74,.46)*glint*direct*direct*smoothstep(.0,.18,sun.y);
+
+    // Patches of entrained air break on shoals, then thin into bubble trails.
+    float bank = 1.-smoothstep(.016,.132,depth+.12*wave.b+.04*chop.b);
+    float broken = .8*wave.b+.67*chop.b+.15*chop.a+.52*(swell.b-.5);
+    float bubbles = .28*capillary.b+.25*capillary.a;
+    float crest = smoothstep(.15,.34,broken+bubbles);
+    float foam = smoothstep(.21,.54,broken+bubbles+.19*bank+.12*riffle);
+    foam = mix(foam,crest,.15);
+    float seam = smoothstep(.166,.305,stream+.28*(swell.b-.5)) * min(1.,fast+shear);
+    float froth = smoothstep(.17,.39,standing.b+.21*standing.g+.36*broken);
+    float line = 1.-smoothstep(.006,.045,abs(stream-.162));
+    float trail = smoothstep(-.065,.35,broken+bubbles+.61*(swell.b-.5));
+    float air = foam*min(1.,bank+.67*riffle)*.71 + froth*riffle*.79;
+    air += trail*(.20*seam+.34*line*(.16*fast+shear));
+    water = mix(water,vec3(.79,.85,.83)*(.61+.39*direct),min(1.,air));
+    float opacity = smoothstep(.0,.068,depth+.055*chop.b+.074*wave.b);
+    return vec4(water,opacity);
+  }
+
+  void main(){
+    vec3 eye = cameraPosition-world;
+    float dist = length(eye);
+    float depth = channel.z;
+    vec4 reach = texture2D(field,world.xz/156.);
+    vec4 color;
+    if(channel.w<0.){
+      float wet = 1.-smoothstep(.02,.46,world.y+.34*(reach.b-.5));
+      vec3 shore = gravel(world.xz)*mix(1.43,.74,wet);
+      color = vec4(shore,wet*smoothstep(-.18,-.02,world.y)*(1.-smoothstep(16.,64.,dist)));
+    }else{
+      color = surface(eye/dist,dist,max(0.,depth),reach);
+    }
+    color.rgb = mix(color.rgb,vec3(.50,.625,.749),1.-exp(-.00027*dist));
+    gl_FragColor = color;
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`

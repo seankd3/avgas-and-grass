@@ -229,6 +229,7 @@ export async function onFoot(d: Deps) {
     item.place = 'carried'
     item.slot = -1
   }
+  const bayHalfWidth = 0.27 // inside the fabric at the baggage floor, metres
   function putInCargo(item: Item, slot: number) {
     phys.removeItem(item.id)
     item.place = 'cargo'
@@ -238,8 +239,14 @@ export async function onFoot(d: Deps) {
     item.mesh.position.copy(fit.slot(slot))
     const c = catalog[item.kind]
     item.mesh.position.y += Math.min(c.half[0], c.half[1])
-    // Long things lie along the fuselage, everything else sits square.
-    item.mesh.quaternion.setFromEuler(new T.Euler(0, 0, c.half[1] > c.half[0] && item.kind !== 'jerrycan' ? Math.PI / 2 : 0))
+    // Tall slim things (guns) lie on their side; anything wider than it is long turns to lie along
+    // the fuselage, and slides inboard so it stays inside the skin of the narrow baggage bay.
+    const roll = c.half[1] > c.half[0] && item.kind !== 'jerrycan'
+    const turn = !roll && c.half[0] > c.half[2]
+    const across = roll ? c.half[1] : Math.min(c.half[0], c.half[2])
+    const room = Math.max(0, bayHalfWidth - across)
+    item.mesh.position.x = Math.max(-room, Math.min(room, item.mesh.position.x))
+    item.mesh.quaternion.setFromEuler(new T.Euler(0, turn ? Math.PI / 2 : 0, roll ? Math.PI / 2 : 0))
   }
   // Cargo slots 0–3 are on the baggage floor; the shotgun goes in slot 4, lengthwise into the tail.
   function freeSlot(kind: I.Kind) {

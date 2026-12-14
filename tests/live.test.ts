@@ -80,6 +80,31 @@ describe('physical crew radio', () => {
     expect(radio.alert).toBe(false)
   })
 
+  it('lights only one reading cycle while held, speaking or awaiting an answer', () => {
+    const radio = new Inbox()
+    radio.toggle()
+    radio.tick(0)
+    expect(radio.brightness).toBe(0)
+    const line = radio.receive(message('UPDATE LANDED', 'Light fixed'))
+    radio.speaking(line)
+    expect(radio.brightness).toBeGreaterThan(0)
+    radio.tick(5)
+    expect(radio.brightness).toBe(0)
+    expect(radio.line).toBe(line)
+    radio.speaking()
+    radio.ask('Can you still read the entire last line of this question?')
+    const question = radio.line
+    radio.tick(question.duration - 0.2)
+    expect(radio.row).toBe(question.rows.length - 3)
+    expect(radio.brightness).toBeGreaterThan(0)
+    radio.tick(0.3)
+    expect(radio.brightness).toBe(0)
+    expect(radio.line).toBe(question)
+    expect(radio.raised).toBe(true)
+    radio.ask('Another question?')
+    expect(radio.brightness).toBeGreaterThan(0)
+  })
+
   it('queues with full hands, reuses two draws across rigs and disposes only its own resources', () => {
     const ctx = {
       createLinearGradient: () => ({ addColorStop() {} }), fillRect() {}, fillText() {},
@@ -102,6 +127,9 @@ describe('physical crew radio', () => {
       const root = pilot.viewRig.children[0]
       expect(root.children).toHaveLength(2)
       const [body, lcd] = root.children as T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>[]
+      expect(lcd.material).toBeInstanceOf(T.MeshStandardMaterial)
+      expect(lcd.material.fog && lcd.material.toneMapped && lcd.receiveShadow).toBe(true)
+      expect(body.material.fog).toBe(true)
       const held = body.geometry.drawRange.count
       radio.ask('Read me?')
       radio.frame(0.1, true, false, pilot, plane)
@@ -117,6 +145,10 @@ describe('physical crew radio', () => {
       expect(pilot.viewRig.children).toHaveLength(0)
       expect(plane.children).toEqual([root])
       expect(body.geometry.drawRange.count).toBeLessThan(held)
+      expect(lcd.material.emissiveIntensity).toBeGreaterThan(0)
+      radio.frame(5, false, true, pilot, plane)
+      expect(lcd.material.emissiveIntensity).toBe(0)
+      expect(lcd.material.map!.version).toBe(version)
       const release = vi.fn(), shared = vi.fn()
       for (const asset of [body.geometry, body.material, lcd.geometry, lcd.material, lcd.material.map!])
         asset.addEventListener('dispose', release)

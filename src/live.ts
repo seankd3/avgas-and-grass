@@ -363,7 +363,7 @@ export class Live {
     const mic = this.mic
     this.radio.led = this.suspended || mic === 'blocked' || this.message ? 0xff8c16
       : mic === 'hearing' ? 0xff2512 : mic === 'waiting' || mic === 'sending' ? 0xffca33
-      : mic === 'listening' ? 0x61ff75 : 0x403e35
+      : mic === 'listening' ? 0x61ff75 : 0
     const warning = this.message || this.failure || (this.suspended ? 'Press any key to resume' : '')
     this.radio.warning(warning)
   }

@@ -27,8 +27,8 @@ export function scroll(line: Message, seconds: number) {
   return Math.min(last, Math.max(0, Math.floor((seconds % line.duration - 1.1) / 0.95)))
 }
 
-// The LCD, silk screen and pilot lamp share a draw. Blink and TX/RX changes
-// tint vertices only, so the canvas stays cold between lines of text.
+// Reflective polarizer, printed legends and TX/RX lens share one lit draw.
+// Only scrolling or new text changes the canvas.
 export function display() {
   const canvas = document.createElement('canvas')
   canvas.width = 512
@@ -37,7 +37,19 @@ export function display() {
   const map = new T.CanvasTexture(canvas)
   map.colorSpace = T.SRGBColorSpace
   map.anisotropy = 4
-  const material = new T.MeshBasicMaterial({ map, vertexColors: true, toneMapped: false, fog: false })
+  const material = new T.MeshStandardMaterial({
+    map, vertexColors: true, roughness: 0.64, emissive: 0xe0f28f, emissiveIntensity: 0,
+  })
+  // The top 284 atlas rows transmit backlight through the LCD ink.
+  // The bottom strip is the independent LED. Printed legends between
+  // them reflect light only. Reuse the colour sample before fog and ACES.
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
+      if (vMapUv.y > 0.25) totalEmissiveRadiance *= diffuseColor.rgb;
+      else if (vMapUv.y < 0.1) totalEmissiveRadiance = 0.32 * diffuseColor.rgb;
+      else totalEmissiveRadiance = vec3(0.);
+    `)
+  }
   const face = new T.Group()
   function patch(g: T.BufferGeometry, x: number, y: number, z: number, top: number, h: number) {
     const uv = g.attributes.uv
@@ -62,22 +74,18 @@ export function display() {
   ctx.fillText('TX/RX', 418, 331)
   bake(face, true)
   const panel = face.children[0] as T.Mesh
-  panel.castShadow = panel.receiveShadow = false
+  panel.castShadow = false
   panel.name = 'Crew LCD'
   const colors = panel.geometry.attributes.color
   const tint = new T.Color()
   const light = ctx.createLinearGradient(0, 0, 0, 284)
-  light.addColorStop(0, '#96ab59')
-  light.addColorStop(0.1, '#d3ed86')
-  light.addColorStop(0.8, '#e4f69a')
-  light.addColorStop(1, '#bed36d')
-  let last: Message | undefined, first = -1, level = -1, lamp = -1
+  light.addColorStop(0, '#777e6a')
+  light.addColorStop(0.1, '#a5af93')
+  light.addColorStop(0.8, '#b0b99c')
+  light.addColorStop(1, '#939c84')
+  let last: Message | undefined, first = -1, lamp = -1
   function paint(line: Message, row: number, brightness: number, led: number) {
-    if (level !== brightness) {
-      level = brightness
-      for (let i = 0; i < 6; i++) colors.setXYZ(i, level, level, level)
-      colors.needsUpdate = true
-    }
+    material.emissiveIntensity = brightness
     if (lamp !== led) {
       lamp = led
       tint.setHex(led)
@@ -91,7 +99,7 @@ export function display() {
     ctx.fillRect(0, 0, 512, 285)
     ctx.fillStyle = '#192818'
     ctx.fillRect(9, 8, 494, 56)
-    ctx.fillStyle = '#d9ee91'
+    ctx.fillStyle = '#acb599'
     ctx.font = 'bold 44px monospace'
     ctx.fillText(line.title, 20, 52, 407)
     for (let i = 0; i < 4; i++) ctx.fillRect(440 + i * 14, 42 - 8 * i, 9, 10 + 8 * i)

@@ -10,7 +10,6 @@ import { display } from './display'
 export type Finishes = { glove: T.MeshStandardMaterial; env: T.Texture }
 export function transceiver(mats: Finishes) {
   const finish = mats.glove.clone()
-  finish.fog = false
   finish.envMap = mats.env
   finish.envMapIntensity = 0.48
   const shell = new T.Group()

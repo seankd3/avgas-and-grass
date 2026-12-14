@@ -50,7 +50,7 @@ This build covers one airplane and two strips. It has a tire swap, basic engine 
 
 On foot, press **J** or **D-pad ↑** to raise or lower the radio. Updates raise it automatically when your hands are free. If you’re carrying something, the LCD waits until you put it down. In the cockpit, glance at the right window sill. The lamp is green while listening, red while recording, amber while waiting, sending or reporting a fault, and dark with the mic off.
 
-Use `node live/say.mjs working "TEXT"`, `done "TEXT"` or `idle` to post status. Use `ask "TEXT"` for a question. The set chirps once and flashes until `clear` dismisses the question. Updates and questions are read aloud after the player stops speaking. A code swap keeps the set and its message. After a full reload, click or press a key to restore sound.
+Use `node live/say.mjs working "TEXT"`, `done "TEXT"` or `idle` to post status. Use `ask "TEXT"` for a question. The set chirps once and flashes briefly. The question stays on the LCD until `clear` dismisses it. The backlight turns off after one reading cycle. Updates and questions are read aloud after the player stops speaking. A code swap keeps the set and its message. After a full reload, click or press a key to restore sound.
 
 Set up the transcriber once: `uv venv -p 3.12 ~/.local/share/gg-live/.venv && uv pip install --python ~/.local/share/gg-live/.venv/bin/python "onnx-asr[cpu,hub]"`, then load the model once with network access. Set `GG_LIVE_PYTHON` to use another interpreter. Notes and audio stay in `.live/`, which git ignores. The production build leaves the radio out.
 

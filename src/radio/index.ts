@@ -19,11 +19,13 @@ export class Inbox {
 
   get line() { return this.question ?? this.current ?? this.fault ?? this.last }
   get raised() { return this.manual || !!this.question || !!this.current || this.queue.length > 0 }
-  get lit() { return this.raised || !!this.talking }
-  get row() { return this.lit ? scroll(this.line, this.elapsed) : 0 }
+  get row() { return this.raised ? scroll(this.line, this.elapsed) : 0 }
   get brightness() {
-    if (this.question) return this.elapsed % 1 < 0.66 ? 1.35 : 0.36
-    return this.lit ? 1 : 0.24
+    // Light one reading cycle, even when a question remains unanswered
+    // or the pilot keeps the set raised. Long messages get one full scroll.
+    const active = this.question ?? this.current
+    if (!active || this.elapsed >= active.duration) return 0
+    return this.question && this.elapsed % 1 >= 0.66 ? 0.025 : 0.18
   }
 
   toggle() {
@@ -106,7 +108,7 @@ function chirp(ctx: AudioContext) {
 export class CrewRadio extends Inbox {
   private lift = 0
   private time = 0
-  led = 0x403e35
+  led = 0
   private readonly set: ReturnType<typeof transceiver>
 
   constructor(mats: Finishes) {

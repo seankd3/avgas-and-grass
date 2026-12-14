@@ -177,11 +177,11 @@ export class Radio {
       crackle = this.crackle?.gain
     if (!bed || !crackle) return
     hold(bed, at)
-    bed.setTargetAtTime(0.012 + (1 - q) * 0.1, at + 0.03, 0.02)
+    bed.setTargetAtTime(0.006 + (1 - q) * 0.05, at + 0.03, 0.02)
     // A weak signal crackles; a strong one barely at all.
     hold(crackle, at)
-    crackle.setTargetAtTime(0.22 * (1 - q) ** 1.5, at + 0.03, 0.02)
-    this.burst(0.16, 0.04, at) // key-up click
+    crackle.setTargetAtTime(0.12 * (1 - q) ** 1.5, at + 0.03, 0.02)
+    this.burst(0.09, 0.04, at) // key-up click
   }
 
   private unkey(at: number, squelch: boolean) {
@@ -190,7 +190,7 @@ export class Radio {
       hold(g, at)
       g.setTargetAtTime(0, at, 0.02)
     }
-    if (squelch) this.burst(0.2, 0.14, at) // squelch tail
+    if (squelch) this.burst(0.11, 0.14, at) // squelch tail
   }
 
   // A burst of open static: rises in a few milliseconds, holds, and falls away.
@@ -286,7 +286,7 @@ export class Radio {
       const part = parts[i++]
       if (!part) return finish()
       if ('hiss' in part) {
-        this.burst(0.24, part.hiss)
+        this.burst(0.13, part.hiss)
         setTimeout(next, part.hiss * 1000)
         return
       }

@@ -16,6 +16,7 @@ other field has a sensible default, so the old `update(power, speed, run)` still
 | `engine` | ignition on (default). Off → on cranks and starts; on → off shuts down |
 | `crash` | prop strike: the engine stops dead |
 | `ground`, `surface` | wheels down; `'gravel'` (strip), `'rough'` (off strip), `'grass'` |
+| `groundSpeed` | m/s over the ground, for the tyres (defaults to `speed`) |
 | `brake` | 0..1 or boolean |
 | `touchdown` | sink rate of the last touchdown (`Plane.touchdown`); a thump plays when `ground` goes true |
 | `vy`, `pitch`, `heading` | for the stall warning and the prop's yaw wobble |

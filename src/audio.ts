@@ -26,6 +26,7 @@ export type AudioState = Mixture & {
   drive?: EngineOutput
   crash?: boolean // the prop hit something: the engine stops dead
   ground?: boolean // wheels on the ground
+  groundSpeed?: number // m/s over the ground: what the tyres roll at (airspeed if not given)
   surface?: 'gravel' | 'rough' | 'grass' // under the wheels: a strip is gravel, off it is rough
   brake?: number | boolean // 0..1
   touchdown?: number // sink rate at the last touchdown, m/s (Plane.touchdown)
@@ -303,7 +304,9 @@ export class Sound {
     this.setParam('load', propLoad(out.rpm, air), t, 0.1, 0.003)
     this.setParam('asym', asym, t, 0.15, 0.005)
     this.setParam('door', clamp01(state.door ?? 0), t, 0.2, 0.002)
-    this.setParam('wheel', ground ? air : 0, t, 0.02, 0.05)
+    // Tyres roll at ground speed: parked in a wind they are silent, and the takeoff roll builds
+    // with the airplane's real speed over the gravel, not the wind over the wing.
+    this.setParam('wheel', ground ? Math.max(0, state.groundSpeed ?? air) : 0, t, 0.02, 0.05)
     this.setParam('gravel', ground && surface === 'gravel' ? 1 : 0, t, 0.05, 0.002)
     this.setParam('bumpy', !ground ? 0 : surface === 'rough' ? 1 : surface === 'grass' ? 0.45 : 0.18, t, 0.05, 0.002)
     this.setParam('brake', clamp01(Number(state.brake ?? 0)), t, 0.04, 0.002)

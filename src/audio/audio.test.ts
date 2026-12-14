@@ -18,6 +18,8 @@ import { absorptionCutoff, directivity } from './space'
 import { aircraftSynth, controls, outputs, processorName, workletSource, type Control } from './synth'
 
 const kt = 0.514444
+// Synth renders take about a second each, several times that on a loaded test machine.
+const renderTimeout = 20000
 
 describe('frequencies', () => {
   it('fires a four-cylinder four-stroke twice per revolution', () => {
@@ -188,14 +190,14 @@ describe('no hiss or fizz', () => {
     expect(db(power(filtered(exhaust, ['highpass', 6000], ['highpass', 6000])) / total)).toBeLessThan(-26)
     // The 1 to 3 kHz rasp at full power stays.
     expect(db(power(filtered(exhaust, ['highpass', 1000], ['lowpass', 3000])) / total)).toBeGreaterThan(-20)
-  })
+  }, renderTimeout)
   it('band-limits the stall horn so nothing folds back between its harmonics', () => {
     // 410 Hz fits exactly 410 cycles in a second, so every harmonic sits on a Goertzel bin.
     const horn = render({ stall: 1, airspeed: 19 }, 1.5)[5][0].subarray(24000, 72000)
     let harmonic = 0
     for (let k = 1; k * 410 < 24000; k++) harmonic += 2 * magnitude(horn, k * 410) ** 2
     expect(db(1 - harmonic / power(horn))).toBeLessThan(-40)
-  })
+  }, renderTimeout)
 })
 
 describe('wheels on gravel', () => {
@@ -210,7 +212,7 @@ describe('wheels on gravel', () => {
     }
     // Most of the roll is low: rumble and a dull crunch.
     expect(db(power(filtered(ground, ['highpass', 4000], ['highpass', 4000])) / power(ground))).toBeLessThan(-15)
-  })
+  }, renderTimeout)
 })
 
 describe('sound on a slow, stalling frame loop', () => {
@@ -237,6 +239,18 @@ describe('sound on a slow, stalling frame loop', () => {
     // Nothing jumps: the only immediate sets are the discrete ones (touchdown counter, horn type).
     const jumps = audio.calls.filter((c) => c.node.startsWith('worklet') && c.method === 'setValueAtTime')
     for (const c of jumps) expect(['impact', 'impactLevel', 'reed']).toContain(c.param)
+  })
+  it('rolls the tyres at ground speed, so a parked airplane in a wind is quiet', async () => {
+    const { sound, audio, clock } = await attached()
+    const wheel = () => audio.calls.filter((c) => c.node.startsWith('worklet') && c.param === 'wheel').at(-1)?.args[0] ?? 0
+    for (let frame = 0; frame < 10; frame++) {
+      clock.currentTime += 1 / 30
+      sound.update({ power: 0, speed: 9, groundSpeed: 0, ground: true, surface: 'gravel' })
+    }
+    expect(wheel()).toBe(0)
+    clock.currentTime += 1 / 30
+    sound.update({ power: 1, speed: 14, groundSpeed: 8, ground: true, surface: 'gravel' })
+    expect(wheel()).toBe(8)
   })
   it('pans with cheap equal power in the seat and HRTF from outside', async () => {
     const { sound, audio, clock } = await attached()
@@ -333,7 +347,7 @@ describe('synth', () => {
     const f = firingHz(rpm)
     expect(magnitude(mix, f)).toBeGreaterThan(3 * magnitude(mix, f * 0.75))
     expect(magnitude(mix, f)).toBeGreaterThan(3 * magnitude(mix, f * 1.25))
-  })
+  }, renderTimeout)
   it('stays finite and bounded in every bus at full power on rough ground', () => {
     const out = render({
       rpm: 2700, combustion: 1, rough: 0.6, starter: 0.5, cooling: 5, throttle: 1, airspeed: 45,
@@ -345,7 +359,7 @@ describe('synth', () => {
         for (const x of ch) peak = Number.isFinite(x) ? Math.max(peak, Math.abs(x)) : Infinity
         expect(peak).toBeLessThan(4)
       }
-  })
+  }, renderTimeout)
   it('is silent with everything at rest', () => {
     const out = render({}, 0.5)
     for (const bus of out) for (const ch of bus) expect(ch.reduce((m, x) => Math.max(m, Math.abs(x)), 0)).toBeLessThan(1e-6)

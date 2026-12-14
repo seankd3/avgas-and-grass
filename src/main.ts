@@ -1368,6 +1368,7 @@ function frame(now: number) {
   const heard = (p as Plane & { input?: Controls }).input
   audioState.power = p.throttle
   audioState.speed = p.speed
+  audioState.groundSpeed = p.groundSpeed
   audioState.run = !modal && mode !== 'home'
   audioState.drive = engineSound()
   audioState.crash = !!p.crash

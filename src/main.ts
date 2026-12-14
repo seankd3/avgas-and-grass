@@ -13,6 +13,7 @@ import { collisions } from './collision'
 import { Xbox, button, controllers } from './gamepad'
 import { Sound } from './audio'
 import type { Live } from './live'
+import { createCareer } from './career'
 
 // During `npm run live`, an edit to this module or anything it imports re-runs this module in
 // place (see the end of the file). The renderer, controller, sound and crew radio carry over,
@@ -31,6 +32,7 @@ type Carry = {
   collision: Awaited<ReturnType<typeof collisions>>
   aircraft: typeof aircraft
   aircraftModel: ReturnType<typeof aircraft>
+  career: ReturnType<ReturnType<typeof createCareer>['snapshot']>
   forecast: string
   sky: { preset: string; next: number }
 }
@@ -73,7 +75,19 @@ cockpitControls.connectTrim((change) => { p.trim = clamp(p.trim + change, -1, 1)
 const canInteract = () => mode === 'flight' && cockpit && !modal && (!binoculars || tilt <= -0.2)
 let adjustingLever = false
 const pipeline = createPipeline(renderer, scene, aircraftModel.root, world.weather.sun, defaultQuality)
-const collision = keepWorld ? carried.collision! : await collisions(world.obstacles)
+// The career: jobs on the office corkboard, the kneeboard, cargo, the radio and the logbook.
+const career = createCareer(scene, {
+  strips,
+  altitude,
+  obstacles: world.obstacles,
+  storage: localStorage,
+  muted: () => sound.muted,
+  // Hold radio lines while the crew radio is recording the player.
+  quiet: () => !(live as unknown as { note?: unknown } | undefined)?.note,
+})
+career.attachCockpit(aircraftModel.root)
+if (carried.career) career.restore(carried.career)
+const collision = keepWorld ? carried.collision! : await collisions([...world.obstacles, ...career.obstacles])
 // Weather: 'auto' lets it change on its own; a preset name (clear, overcast, drizzle, rain, snow,
 // freezingFog) holds it there. Changing this line blends to the new setting during play.
 const forecast: string = 'auto'
@@ -517,6 +531,7 @@ function pollController(dt: number) {
   if (pad.pressed(button.menu)) return pause()
   if (mode === 'flight' && cockpit && pad.pressed(button.b)) toggleChart()
   if (pad.pressed(button.x)) return boardOrExit()
+  if (mode === 'walk' && pad.pressed(button.b)) career.interact()
   if (pad.pressed(button.y)) {
     // First person only on the controller: Y stows or unclips the GPS. C on the keyboard keeps the chase view.
     if (mode === 'flight' && cockpit) nav.toggleGps()
@@ -561,6 +576,7 @@ on('keydown', (e) => {
   }
   if (k === 'KeyZ') binoculars = !binoculars
   if (k === 'KeyF') boardOrExit()
+  if (k === 'KeyE' && mode === 'walk') career.interact()
   if (k === 'KeyT' && mode === 'walk' && byWheel()) p.swap()
   // Enter works the control under the dot; E stays right rudder.
   if (k === 'Enter' && canInteract() && cockpitControls.press('key')) return
@@ -763,6 +779,20 @@ function landmarks() {
   }
   return spots
 }
+// Snaps only to landmarks in plain sight (not behind terrain, within 6 km) and eases onto them.
+let snapTo: T.Vector3 | undefined
+function inSight(spot: T.Vector3) {
+  const from = camera.position,
+    steps = 40
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps
+    const x = from.x + (spot.x - from.x) * t,
+      z = from.z + (spot.z - from.z) * t,
+      y = from.y + (spot.y + 2 - from.y) * t
+    if (altitude(x, z) > y) return false
+  }
+  return true
+}
 function snapLock() {
   if (!lock) return
   aim.copy(lock).sub(camera.position).normalize()
@@ -770,14 +800,19 @@ function snapLock() {
     closest = Math.cos(0.09) // about 5°
   for (const spot of landmarks()) {
     const along = ray.copy(spot).sub(camera.position)
-    if (along.length() > 9000) continue
+    if (along.length() > 6000) continue
     const c = along.normalize().dot(aim)
-    if (c > closest) {
+    if (c > closest && inSight(spot)) {
       closest = c
       best = spot
     }
   }
-  if (best) lock = best.clone()
+  snapTo = best?.clone()
+}
+function easeSnap(dt: number) {
+  if (!lock || !snapTo) return
+  lock.lerp(snapTo, 1 - Math.exp(-8 * dt))
+  if (lock.distanceToSquared(snapTo) < 0.25) snapTo = undefined
 }
 let steering = false
 function lookAround(dt: number) {
@@ -798,8 +833,10 @@ function lookAround(dt: number) {
     if (lock) {
       const moving = !!(dx || dy)
       if (steering && !moving) snapLock()
+      if (moving) snapTo = undefined
       steering = moving
       steerLock(dx, dy)
+      easeSnap(dt)
       trackLock(dt)
       return
     }
@@ -1040,6 +1077,7 @@ function frame(now: number) {
   if (mode !== 'home' && !modal) binocularStep(dt)
   if (mode !== 'home' && !modal) lookAround(dt)
   updateCamera()
+  if (!modal) career.update(dt, { mode, plane: p, camera, eye })
   if (canInteract()) cockpitControls.look(camera)
   if (freeze || now > hudTimer) {
     hud()
@@ -1131,6 +1169,8 @@ if (live && import.meta.hot) {
     wildlife.dispose()
     release(nav.root)
     for (const remove of off) remove()
+    const careerState = career.snapshot()
+    career.dispose()
     hot.off('vite:beforeFullReload', saveForReload)
     hot.off('vite:ws:disconnect', saveForReload)
     Object.assign(data, {
@@ -1145,6 +1185,7 @@ if (live && import.meta.hot) {
       collision,
       aircraft,
       aircraftModel,
+      career: careerState,
       forecast,
       sky,
     })

@@ -170,9 +170,31 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       renderer.autoClear = prevClear
     }
   }
+  async function precompile() {
+    if (!renderer.compileAsync) return
+    const prevTarget = renderer.getRenderTarget?.() ?? null
+    const plane = new T.PlaneGeometry(2, 2)
+    const mesh = new T.Mesh(plane, ao)
+    const ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+    try {
+      for (const [mat, target] of [
+        [ao, contact],
+        [bright, close],
+        [blur, wide],
+        [finish, null],
+      ] as const) {
+        mesh.material = mat
+        renderer.setRenderTarget(target)
+        await renderer.compileAsync(mesh, ortho)
+      }
+    } finally {
+      renderer.setRenderTarget(prevTarget)
+      plane.dispose()
+    }
+  }
   function dispose() {
     history?.dispose()
     for (const resource of [world, contact, close, wide, ao, bright, blur, finish, quad]) resource.dispose()
   }
-  return { world, history, resize, render, dispose }
+  return { world, history, resize, render, precompile, dispose }
 }

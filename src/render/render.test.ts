@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { createPipeline, defaultQuality } from './index'
+import { createPipeline, defaultQuality, quality } from './index'
 import { depthRow } from './reflection'
 import { batchCasters, casterLayer, configureShadow, snapSun } from './shadows'
 import { plotCache, treeIndex } from './plots'
@@ -298,5 +298,57 @@ it('renders the cockpit shadow before postFinish so postFinish and cabin share o
   ])
   expect(renderer.shadowMap.autoUpdate).toBe(true)
   expect(renderer.autoClear).toBe(true)
+  pipeline.dispose()
+})
+
+it('precompile warms world, cabin, and hands shader passes and restores all state', async () => {
+  const calls: string[] = []
+  let target: unknown = null
+  const renderer = {
+    outputColorSpace: '',
+    toneMapping: 0,
+    toneMappingExposure: 1,
+    autoClear: true,
+    autoClearColor: true,
+    shadowMap: { enabled: true, autoUpdate: true },
+    getPixelRatio: () => 1,
+    getDrawingBufferSize: (v: T.Vector2) => v.set(640, 360),
+    getViewport: (v: T.Vector4) => v.set(0, 0, 640, 360),
+    setViewport: () => {},
+    getRenderTarget: () => target,
+    setRenderTarget: (rt: unknown) => {
+      target = rt
+    },
+    extensions: { get: () => null },
+    render: () => {},
+    compileAsync: async (obj: T.Object3D, cam: T.Camera, tgt?: T.Scene) => {
+      calls.push(`${obj.name || obj.type}:layer=${cam.layers.mask}:tgt=${tgt ? 'scene' : 'self'}:rt=${target ? 'rt' : 'null'}`)
+    },
+  } as unknown as T.WebGLRenderer
+  const scene = new T.Scene()
+  scene.name = 'scene'
+  const aircraft = new T.Group()
+  aircraft.name = 'aircraft'
+  const rig = new T.Group()
+  rig.name = 'rig'
+  scene.add(aircraft, rig)
+  const sun = new T.DirectionalLight()
+  scene.add(sun, sun.target)
+  const camera = new T.PerspectiveCamera()
+  const pipeline = createPipeline(renderer, scene, aircraft, sun, quality.low)
+  pipeline.setViewModel(rig)
+  const origMask = camera.layers.mask
+  const origSunMask = sun.layers.mask
+  await pipeline.precompile(camera)
+  expect(calls).toEqual([
+    'scene:layer=1:tgt=self:rt=null',
+    'aircraft:layer=2:tgt=scene:rt=null',
+    'rig:layer=2:tgt=scene:rt=null',
+    'rig:layer=2:tgt=scene:rt=null',
+  ])
+  expect(camera.layers.mask).toBe(origMask)
+  expect(sun.layers.mask).toBe(origSunMask)
+  expect(aircraft.layers.mask).toBe(1)
+  expect(rig.layers.mask).toBe(1)
   pipeline.dispose()
 })

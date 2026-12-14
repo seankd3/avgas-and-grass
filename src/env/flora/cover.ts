@@ -19,13 +19,18 @@ export function groundPlots(
   alder: T.InstancedMesh,
   willow: T.InstancedMesh,
 ) {
-  const [grass, sedge, dwarf, berry, fireweed, moss, lichen, reindeer, singles] = plants
+  const allMeshes = [...plants, logs, alder, willow]
+  const [iGrass, iSedge, iDwarf, iBerry, iFireweed, iMoss, iLichen, iReindeer, iSingles, iLogs, iAlder, iWillow] =
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
   const obj = new T.Object3D()
+  type PackedPlot = { count: number; meshIdx: Uint8Array; matrices: Float32Array }
   function grid(inner: boolean) {
     const radius = inner ? 2 : 5
     const count = inner ? density.inner : density.outer
-    const cache = plotCache(radius, (u, v) => {
-      const items: { mesh: T.InstancedMesh; matrix: T.Matrix4 }[] = []
+    const scratchIdx = new Uint8Array(count)
+    const scratchMat = new Float32Array(count * 16)
+    const cache = plotCache<PackedPlot>(radius, (u, v) => {
+      let n = 0
       const rng = random(Math.imul(u, 23849) ^ Math.imul(v, 513943) ^ (inner ? 7483 : 0))
       const pads = strips.filter((s) => stripDistance(s, u * 8 + 4, v * 8 + 4) < 62)
       for (let i = 0; i < count; i++) {
@@ -52,9 +57,9 @@ export function groundPlots(
         const moist = habitat ? habitat.wetness + habitat.tussock > 0.5 :
           shore < 53 || noise(x / 17 + 7, z / 18) > 0.68
         const heath = noise(x / 8 - 13, z / 6)
-        let mesh: T.InstancedMesh
+        let meshIdx: number
         if (!inner && i === 0 && (habitat?.canopy ?? canopy(x, z)) > 0.43 && angle < 2.7) {
-          mesh = logs
+          meshIdx = iLogs
           const length = 2.85 + scale ** 1.55 * 4.35
           const dx = Math.cos(angle) * length * 0.5,
             dz = -Math.sin(angle) * length * 0.5
@@ -67,7 +72,7 @@ export function groundPlots(
           ? roll < habitat.alder + habitat.willow
           : shore < 88 && y < 145 && heath + roll * 0.27 > 0.63)) {
           // Flexible, multi-stem river brush never enters the solid tree list.
-          mesh = (habitat ? roll < habitat.willow : shore < 32) ? willow : alder
+          meshIdx = (habitat ? roll < habitat.willow : shore < 32) ? iWillow : iAlder
           const h = 0.76 + 1.46 * scale
           obj.position.set(x, y - 0.075, z)
           obj.scale.set(h * 1.52, h, h * 1.52)
@@ -76,13 +81,13 @@ export function groundPlots(
           const blades = inner && roll > 0.57
           const bush = !inner && roll < 0.24
           const flower = bush && (habitat && habitat.burnAge < 15 || heath > 0.64 && roll < 0.085)
-          if (habitat && bush) mesh = flower ? fireweed : patch < habitat.dwarfBirch ? dwarf : berry
-          else if (blades) mesh = singles
-          else if (cushion) mesh = moist ? moss : heath > 0.49 ? reindeer : lichen
-          else if (bush) mesh = flower ? fireweed : patch > 0.53 ? dwarf : berry
+          if (habitat && bush) meshIdx = flower ? iFireweed : patch < habitat.dwarfBirch ? iDwarf : iBerry
+          else if (blades) meshIdx = iSingles
+          else if (cushion) meshIdx = moist ? iMoss : heath > 0.49 ? iReindeer : iLichen
+          else if (bush) meshIdx = flower ? iFireweed : patch > 0.53 ? iDwarf : iBerry
           // Only mature tussocks set seed. The same heath field groups
           // them into drifts, more frequent along the wet margins.
-          else mesh = !inner && heath > (moist ? 0.45 : 0.65) && roll < 0.64 ? sedge : grass
+          else meshIdx = !inner && heath > (moist ? 0.45 : 0.65) && roll < 0.64 ? iSedge : iGrass
           const h = cushion
             ? 0.074 + scale * 0.14
             : flower
@@ -99,20 +104,44 @@ export function groundPlots(
           obj.scale.set(width, h, width)
         }
         obj.updateMatrix()
-        items.push({ mesh, matrix: obj.matrix.clone() })
+        scratchIdx[n] = meshIdx
+        scratchMat.set(obj.matrix.elements, n * 16)
+        n++
       }
-      return items
+      return {
+        count: n,
+        meshIdx: scratchIdx.slice(0, n),
+        matrices: scratchMat.slice(0, n * 16),
+      }
     })
     const limit = (inner ? coverReach.inner : coverReach.outer) + 1
+    const limit2 = limit * limit
     return (camera: T.Vector3) => {
-      cache(Math.floor(camera.x / 8), Math.floor(camera.z / 8), (items) => {
-        for (const { mesh, matrix } of items) {
-          const m = matrix.elements
-          if (
-            (m[12] - camera.x) ** 2 + (m[13] - camera.y) ** 2 + (m[14] - camera.z) ** 2 <=
-            limit ** 2
-          )
-            mesh.setMatrixAt(mesh.count++, matrix)
+      // Skip 8 m plot generation entirely when flying well above ground cover.
+      if (camera.y > 575 + limit) return
+      const groundHi = Math.max(
+        surface(camera.x, camera.z),
+        surface(camera.x + limit, camera.z),
+        surface(camera.x - limit, camera.z),
+        surface(camera.x, camera.z + limit),
+        surface(camera.x, camera.z - limit),
+      )
+      if (camera.y - groundHi > limit + 25) return
+      const cx = camera.x,
+        cy = camera.y,
+        cz = camera.z
+      cache(Math.floor(cx / 8), Math.floor(cz / 8), (plot) => {
+        const { count: n, meshIdx, matrices } = plot
+        for (let k = 0; k < n; k++) {
+          const base = k * 16
+          const dx = matrices[base + 12] - cx,
+            dy = matrices[base + 13] - cy,
+            dz = matrices[base + 14] - cz
+          if (dx * dx + dy * dy + dz * dz <= limit2) {
+            const mesh = allMeshes[meshIdx[k]]
+            const dst = mesh.count++ * 16
+            ;(mesh.instanceMatrix.array as Float32Array).set(matrices.subarray(base, base + 16), dst)
+          }
         }
       })
     }

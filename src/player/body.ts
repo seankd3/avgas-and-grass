@@ -28,24 +28,57 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
     return c
   }
 
+  // Index static obstacles in a 64 m grid once so recentering terrain never
+  // scans the entire world obstacle list on climbOut or walking steps.
+  const gridCell = 64
+  const gridKey = (cx: number, cz: number) => cx * 65536 + cz
+  const grid = new Map<number, Obstacle[]>()
+  const largeObstacles: Obstacle[] = []
+  for (const o of obstacles) {
+    if (o.w > 20 || o.d > 20) {
+      largeObstacles.push(o)
+      continue
+    }
+    const k = gridKey(Math.floor(o.x / gridCell), Math.floor(o.z / gridCell))
+    let bucket = grid.get(k)
+    if (!bucket) {
+      bucket = []
+      grid.set(k, bucket)
+    }
+    bucket.push(o)
+  }
+
   // Trees and buildings near the player only, reloaded with the terrain patch: the open world has far
   // too many to register at once. Trees come in as broad boxes sized for the aircraft's canopy
   // strikes; on foot only the trunk matters, so tall narrow square obstacles become trunk cylinders.
   let nearby: R.Collider[] = []
+  function addObstacle(o: Obstacle, x: number, z: number) {
+    if (Math.abs(o.x - x) > chunk.reach + o.w / 2 || Math.abs(o.z - z) > chunk.reach + o.d / 2) return
+    const tree = o.w === o.d && o.w < 4.5 && o.h > 4
+    const desc = tree
+      ? R.ColliderDesc.cylinder(o.h / 2, Math.min(o.w / 2, 0.14 + o.h * 0.011))
+      : R.ColliderDesc.cuboid(o.w / 2, o.h / 2, o.d / 2)
+    nearby.push(tag(world.createCollider(desc.setTranslation(o.x, o.y + o.h / 2, o.z)), 'obstacle'))
+  }
   function obstaclesAround(x: number, z: number) {
     for (const c of nearby) {
       tags.delete(c.handle)
       world.removeCollider(c, false)
     }
     nearby = []
-    for (const o of obstacles) {
-      if (Math.abs(o.x - x) > chunk.reach + o.w / 2 || Math.abs(o.z - z) > chunk.reach + o.d / 2) continue
-      const tree = o.w === o.d && o.w < 4.5 && o.h > 4
-      const desc = tree
-        ? R.ColliderDesc.cylinder(o.h / 2, Math.min(o.w / 2, 0.14 + o.h * 0.011))
-        : R.ColliderDesc.cuboid(o.w / 2, o.h / 2, o.d / 2)
-      nearby.push(tag(world.createCollider(desc.setTranslation(o.x, o.y + o.h / 2, o.z)), 'obstacle'))
+    const pad = chunk.reach + 10
+    const x0 = Math.floor((x - pad) / gridCell),
+      x1 = Math.floor((x + pad) / gridCell)
+    const z0 = Math.floor((z - pad) / gridCell),
+      z1 = Math.floor((z + pad) / gridCell)
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cz = z0; cz <= z1; cz++) {
+        const bucket = grid.get(gridKey(cx, cz))
+        if (!bucket) continue
+        for (let i = 0; i < bucket.length; i++) addObstacle(bucket[i], x, z)
+      }
     }
+    for (let i = 0; i < largeObstacles.length; i++) addObstacle(largeObstacles[i], x, z)
   }
 
   // The aircraft hull, moved to the model's pose every step.
@@ -150,6 +183,9 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
   const zeroQuat = { x: 0, y: 0, z: 0, w: 1 }
   let stalls = 0
   const shape = new R.Capsule(0, body.radius)
+  // Pre-build the initial heightfield and obstacle colliders around the aircraft
+  // during startup so the first climbOut never stalls building Rapier colliders.
+  terrainAround(hullPos.x, hullPos.z)
   return {
     feet,
     place,
@@ -195,7 +231,10 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
       }
       feet.copy(nextPos)
       person.setNextKinematicTranslation(centerOf(feet))
-      return { moved: out, grounded }
+      // Pre-build the initial heightfield and obstacle colliders around the aircraft
+  // during startup so the first climbOut never stalls building Rapier colliders.
+  terrainAround(hullPos.x, hullPos.z)
+  return { moved: out, grounded }
     },
     // Changes the capsule height, keeping the feet in place. Standing up fails under a wing.
     resize(target: number) {

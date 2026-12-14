@@ -7,7 +7,7 @@ import { crestIndices } from './alpine/crest'
 import { fixedTilePool, mergedGeometryPool, type FixedTileHandle, type MergedChunk } from './geometryPool'
 import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
-import { cells, count as patchVerts, row } from './patch'
+import { cells, count as patchVerts, patchIndices, row } from './patch'
 import type { WaterHandle, WaterPool } from './river'
 import { distantRoots, treelineMaterial } from './treeline'
 import type { FinishedTile, Packed } from './tiles.worker'
@@ -180,7 +180,7 @@ export function stream(
       t.brush = null
       return
     }
-    t.brush = brushPool.add(unpackArrays(data), data.index, false)
+    t.brush = brushPool.add(unpackArrays(data), data.index!, false)
   }
   function setTileVisible(t: Tile, visible: boolean) {
     if (t.land) {
@@ -213,11 +213,13 @@ export function stream(
   }
   function build(t: Tile, result?: FinishedTile, visible = true) {
     let landArrays: Record<string, Float32Array>
-    let baseIndices: Uint16Array
+    let localIndices: Uint16Array
     let syncTile: T.BufferGeometry | undefined
     if (result) {
       landArrays = unpackArrays(result.land)
-      baseIndices = result.land.index as Uint16Array
+      // Worker already ran crestIndices when size <= 1024 and only sends an
+      // index buffer if diagonals changed; otherwise share patchIndices.
+      localIndices = (result.land.index as Uint16Array | undefined) ?? patchIndices
     } else {
       syncTile = terrainPatch(t.x, t.z, t.size)
       landArrays = {
@@ -227,7 +229,11 @@ export function stream(
         grove: syncTile.getAttribute('grove').array as Float32Array,
         airfield: syncTile.getAttribute('airfield').array as Float32Array,
       }
-      baseIndices = syncTile.getIndex()!.array as Uint16Array
+      const baseIndices = syncTile.getIndex()!.array as Uint16Array
+      localIndices =
+        t.size <= 1024
+          ? (crestIndices(landArrays.position, landArrays.airfield, baseIndices, t.size) ?? baseIndices)
+          : baseIndices
     }
     if (t.size === root) {
       if (syncTile) recordRoot(syncTile)
@@ -237,10 +243,6 @@ export function stream(
         recordRoot(rootGeo)
       }
     }
-    const localIndices =
-      t.size <= 1024
-        ? (crestIndices(landArrays.position, landArrays.airfield, baseIndices, t.size) ?? baseIndices)
-        : baseIndices
     // A coarse tile can bridge both banks of a narrow creek. Keep at
     // least two samples across the meltwater threads on approach.
     if (
@@ -272,8 +274,8 @@ export function stream(
             position: w.position,
             flow: w.flow,
             lane: w.lane,
-            index: result.water.index,
-            sphere: new T.Sphere(new T.Vector3().fromArray(result.water.center), result.water.radius),
+            index: result.water.index!,
+            sphere: new T.Sphere(new T.Vector3().fromArray(result.water.center!), result.water.radius),
           },
           visible,
         )

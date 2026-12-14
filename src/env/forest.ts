@@ -405,16 +405,25 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
       })
       surrounding.close(camera)
       scatter(camera)
-      for (const mesh of dynamic) {
+      for (let i = 0; i < dynamic.length; i++) {
+        const mesh = dynamic[i]
         mesh.visible = mesh.count > 0
         if (!mesh.visible) continue
-        for (const attribute of [mesh.instanceMatrix, mesh.instanceColor]) {
-          if (!attribute) continue
-          attribute.clearUpdateRanges()
-          attribute.addUpdateRange(0, mesh.count * attribute.itemSize)
-          attribute.needsUpdate = true
+        const mat = mesh.instanceMatrix
+        mat.clearUpdateRanges()
+        mat.addUpdateRange(0, mesh.count * mat.itemSize)
+        mat.needsUpdate = true
+        const col = mesh.instanceColor
+        if (col) {
+          col.clearUpdateRanges()
+          col.addUpdateRange(0, mesh.count * col.itemSize)
+          col.needsUpdate = true
         }
-        mesh.computeBoundingSphere()
+        // Every active instance lies within the camera's near-ring or ground-cover reach.
+        // Updating a camera-centered sphere in O(1) avoids per-step full-buffer bounding scans and GC.
+        if (!mesh.boundingSphere) mesh.boundingSphere = new T.Sphere()
+        mesh.boundingSphere.center.copy(camera)
+        mesh.boundingSphere.radius = i < near.length ? nearRadius + 32 : coverReach.outer + 12
       }
     },
   }

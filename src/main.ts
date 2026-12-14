@@ -1697,6 +1697,15 @@ if (import.meta.env.DEV)
 // ── end inspection handle ──
 if (!live || !(restore(carried.game) || fromReload())) home()
 nav.setJob(from, p.destination)
+if (!carried.scene) {
+  aircraftModel.pose(p, systems.read, 0, false, false)
+  const initialFocus = new T.Vector3(p.x, p.y, p.z)
+  camera.position.set(p.x + 2, p.y + 1.5, p.z + 4)
+  world.update(camera, initialFocus)
+  world.weather.update(camera, aircraftModel.root)
+  aircraftModel.illuminate(camera, world.weather, true, true)
+  await pipeline.precompile(camera)
+}
 visible('loading', false)
 raf = requestAnimationFrame(frame)
 if (live && import.meta.hot) {

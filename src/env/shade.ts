@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { plotSize } from './stands'
+import { STEM_STRIDE } from './plant'
 import { sunlight } from './weather'
 
 type Crown = { x: number; z: number; h: number; width: number }
@@ -14,7 +15,7 @@ const wrap = (n: number) => n & (side - 1)
 // receiving ground, including shadows cast across the border by its neighbours.
 export function shadeField(
   nearby: (x: number, z: number, radius: number, visit: Visit) => void,
-  stems: (i: number, j: number) => Crown[] | undefined,
+  stems: (i: number, j: number) => Crown[] | Float32Array | undefined,
 ) {
   const bytes = new Uint8Array(width * width).fill(255)
   const texture = new T.DataTexture(bytes, width, width, T.RedFormat)
@@ -101,8 +102,22 @@ export function shadeField(
       }
     }
     nearby(left + plotSize / 2, top + plotSize / 2, plotSize, stamp)
+    const scratch: Crown = { x: 0, z: 0, h: 0, width: 0 }
     for (let a = i - 1; a <= i + 1; a++)
-      for (let b = j - 1; b <= j + 1; b++) stems(a, b)!.forEach(stamp)
+      for (let b = j - 1; b <= j + 1; b++) {
+        const raw = stems(a, b)!
+        if (raw instanceof Float32Array) {
+          for (let k = 0; k < raw.length; k += STEM_STRIDE) {
+            scratch.x = raw[k]
+            scratch.z = raw[k + 2]
+            scratch.h = raw[k + 3]
+            scratch.width = raw[k + 4]
+            stamp(scratch)
+          }
+        } else {
+          raw.forEach(stamp)
+        }
+      }
     slotHasShade[slot] = stamped ? 1 : 0
     return wasShaded || stamped
   }

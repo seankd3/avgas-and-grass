@@ -1,8 +1,7 @@
 import * as T from 'three'
-import { crownColor } from './crowns'
 import { reflectLayer } from '../render/reflection'
-import type { Obstacles } from '../world'
-import { plant, size, type Stem, crownRange } from './plant'
+import type { Obstacle, Obstacles } from '../world'
+import { plantPacked, size, STEM_STRIDE, crownRange } from './plant'
 export { flyway, crownRange, size as plotSize } from './plant'
 
 const CELL_PLOTS = 3
@@ -12,7 +11,8 @@ const INITIAL_CAPACITY = 2048
 type Plot = {
   id: number
   cellId: number
-  trees: Stem[]
+  data: Float32Array
+  count: number
   minY: number
   maxY: number
 }
@@ -72,11 +72,11 @@ export function streamStands(
       name: new URLSearchParams(location.search).get('world') === 'sim' ? 'world-sim' : '',
     })
   const waiting = new Set<number>()
-  const ready = new Map<number, Stem[]>()
+  const ready = new Map<number, Float32Array>()
   if (worker) {
-    worker.onmessage = ({ data }: MessageEvent<{ id: number; trees: Stem[] }>) => {
+    worker.onmessage = ({ data }: MessageEvent<{ id: number; data: Float32Array }>) => {
       waiting.delete(data.id)
-      if (!plots.has(data.id)) ready.set(data.id, data.trees)
+      if (!plots.has(data.id)) ready.set(data.id, data.data)
     }
     worker.onerror = () => {
       worker?.terminate()
@@ -126,11 +126,20 @@ export function streamStands(
     )
     cell.sphere.radius = Math.hypot(CELL_SIZE * 0.5, CELL_SIZE * 0.5, (hi - lo) * 0.5 + 32)
   }
-  function writePlot(mesh: T.InstancedMesh, offset: number, trees: Stem[]) {
-    for (let k = 0; k < trees.length; k++) {
-      const t = trees[k]
-      mesh.setMatrixAt(offset + k, matrix.makeScale(t.width, t.h, t.width).setPosition(t.x, t.y - 0.28, t.z))
-      mesh.setColorAt(offset + k, crownColor(color, t))
+  function writePlot(mesh: T.InstancedMesh, offset: number, data: Float32Array, count: number) {
+    for (let k = 0; k < count; k++) {
+      const b = k * STEM_STRIDE
+      const x = data[b],
+        y = data[b + 1],
+        z = data[b + 2],
+        h = data[b + 3],
+        width = data[b + 4],
+        id = data[b + 5],
+        angle = data[b + 6],
+        r = data[b + 7],
+        g = data[b + 8]
+      mesh.setMatrixAt(offset + k, matrix.makeScale(width, h, width).setPosition(x, y - 0.28, z))
+      mesh.setColorAt(offset + k, color.setRGB(id + angle / 8, r, g))
     }
     if (mesh.instanceColor) trackUpload(mesh.instanceColor)
   }
@@ -195,9 +204,9 @@ export function streamStands(
         let minY = Infinity
         let maxY = -Infinity
         for (const plot of cell.plots.values()) {
-          if (!plot.trees.length) continue
-          writePlot(mesh, offset, plot.trees)
-          offset += plot.trees.length
+          if (!plot.count) continue
+          writePlot(mesh, offset, plot.data, plot.count)
+          offset += plot.count
           if (plot.minY < minY) minY = plot.minY
           if (plot.maxY > maxY) maxY = plot.maxY
         }
@@ -212,9 +221,9 @@ export function streamStands(
         let offset = start
         for (let k = 0; k < cell.pending.length; k++) {
           const plot = cell.pending[k]
-          if (!plot.trees.length) continue
-          writePlot(mesh, offset, plot.trees)
-          offset += plot.trees.length
+          if (!plot.count) continue
+          writePlot(mesh, offset, plot.data, plot.count)
+          offset += plot.count
           if (plot.minY < cell.minY) cell.minY = plot.minY
           if (plot.maxY > cell.maxY) cell.maxY = plot.maxY
         }
@@ -227,21 +236,24 @@ export function streamStands(
     }
     dirtyCells.clear()
   }
-  function load(i: number, j: number, trees: Stem[]) {
+  function load(i: number, j: number, data: Float32Array) {
     const id = key(i, j)
     const ci = cellCoord(i),
       cj = cellCoord(j)
     const cellId = key(ci, cj)
+    const count = data.length / STEM_STRIDE
     let minY = Infinity,
       maxY = -Infinity
-    for (let k = 0; k < trees.length; k++) {
-      const t = trees[k]
-      if (t.y < minY) minY = t.y
-      if (t.y + t.h > maxY) maxY = t.y + t.h
+    for (let k = 0; k < count; k++) {
+      const b = k * STEM_STRIDE
+      const y = data[b + 1],
+        h = data[b + 3]
+      if (y < minY) minY = y
+      if (y + h > maxY) maxY = y + h
     }
-    const plot: Plot = { id, cellId, trees, minY, maxY }
+    const plot: Plot = { id, cellId, data, count, minY, maxY }
     plots.set(id, plot)
-    if (!trees.length) return
+    if (!count) return
     let cell = cells.get(cellId)
     if (!cell) {
       cell = {
@@ -262,7 +274,7 @@ export function streamStands(
       cells.set(cellId, cell)
     }
     cell.plots.set(id, plot)
-    cell.totalTrees += trees.length
+    cell.totalTrees += count
     if (!cell.rebuild) cell.pending.push(plot)
     dirtyCells.add(cell)
     visDirty = true
@@ -281,20 +293,33 @@ export function streamStands(
   })
   // Rapier's static broad phase is built once. Narrow-phase queries need only
   // test the few solid stems that overlap a wing, cockpit or walking player.
+  const hitTree: Obstacle = { x: 0, y: 0, z: 0, h: 0, w: 0, d: 0 }
   obstacles.nearby = (p, test) => {
     for (let i = Math.floor((p.x - 9) / size); i <= Math.floor((p.x + 9) / size); i++)
       for (let j = Math.floor((p.z - 9) / size); j <= Math.floor((p.z + 9) / size); j++) {
         const plot = plots.get(key(i, j))
         if (!plot) continue
-        for (const tree of plot.trees) {
+        const data = plot.data
+        for (let b = 0; b < data.length; b += STEM_STRIDE) {
+          const x = data[b],
+            y = data[b + 1],
+            z = data[b + 2],
+            h = data[b + 3]
           if (
-            Math.abs(p.x - tree.x) > 9 ||
-            Math.abs(p.z - tree.z) > 9 ||
-            p.y > tree.y + tree.h + 7 ||
-            p.y < tree.y - 7
+            Math.abs(p.x - x) > 9 ||
+            Math.abs(p.z - z) > 9 ||
+            p.y > y + h + 7 ||
+            p.y < y - 7
           )
             continue
-          if (test(tree)) return true
+          const core = data[b + 10]
+          hitTree.x = x
+          hitTree.y = y
+          hitTree.z = z
+          hitTree.h = h
+          hitTree.w = core
+          hitTree.d = core
+          if (test(hitTree)) return true
         }
       }
     return false
@@ -310,7 +335,7 @@ export function streamStands(
     visY = Infinity,
     visZ = Infinity
   return {
-    stems: (i: number, j: number) => plots.get(key(i, j))?.trees,
+    stems: (i: number, j: number) => plots.get(key(i, j))?.data,
     update(p: T.Vector3) {
       const i = Math.floor(p.x / size),
         j = Math.floor(p.z / size)
@@ -323,10 +348,10 @@ export function streamStands(
             dz = id - last - dx * 1024
           if (dx * dx + dz * dz <= 100) continue
           plots.delete(id)
-          if (plot.trees.length) {
+          if (plot.count) {
             const cell = cells.get(plot.cellId)
             if (cell && cell.plots.delete(id)) {
-              cell.totalTrees -= plot.trees.length
+              cell.totalTrees -= plot.count
               cell.rebuild = true
               cell.pending.length = 0
               dirtyCells.add(cell)
@@ -336,12 +361,12 @@ export function streamStands(
         visDirty = true
       }
       const end = performance.now() + (worker ? 0.5 : 1.1)
-      for (const [id, trees] of ready) {
+      for (const [id, data] of ready) {
         ready.delete(id)
         const dx = Math.round((id - last) / 1024)
         const dz = id - last - dx * 1024
         if (dx * dx + dz * dz <= 100 && !plots.has(id)) {
-          load(i + dx, j + dz, trees)
+          load(i + dx, j + dz, data)
         }
         if (performance.now() >= end) break
       }
@@ -349,7 +374,7 @@ export function streamStands(
         const { a, b } = offsets[next]
         const id = key(i + a, j + b)
         if (!plots.has(id) && !ready.has(id)) {
-          if (next < 9 || !worker) load(i + a, j + b, plant(i + a, j + b))
+          if (next < 9 || !worker) load(i + a, j + b, plantPacked(i + a, j + b))
           else if (!waiting.has(id)) {
             if (waiting.size + ready.size >= 8) break
             waiting.add(id)
@@ -384,14 +409,22 @@ export function streamStands(
         for (let j = Math.floor((p.z - 54) / size); j <= Math.floor((p.z + 54) / size); j++) {
           const plot = plots.get(key(i, j))
           if (!plot) continue
-          for (const t of plot.trees) {
-            if ((t.x - p.x) ** 2 + (t.z - p.z) ** 2 + (t.y - p.y) ** 2 > 54 ** 2) continue
-            obj.position.set(t.x, t.y - 0.28, t.z)
-            obj.rotation.set(0, t.angle, 0)
-            obj.scale.set(t.width, t.h, t.width)
+          const data = plot.data
+          for (let b = 0; b < data.length; b += STEM_STRIDE) {
+            const x = data[b],
+              y = data[b + 1],
+              z = data[b + 2]
+            if ((x - p.x) ** 2 + (z - p.z) ** 2 + (y - p.y) ** 2 > 54 ** 2) continue
+            const h = data[b + 3],
+              width = data[b + 4],
+              id = data[b + 5],
+              angle = data[b + 6]
+            obj.position.set(x, y - 0.28, z)
+            obj.rotation.set(0, angle, 0)
+            obj.scale.set(width, h, width)
             obj.updateMatrix()
-            const mesh = near[t.id]
-            mesh.setColorAt(mesh.count, color.setRGB(t.tint.r, t.tint.g, t.tint.b))
+            const mesh = near[id]
+            mesh.setColorAt(mesh.count, color.setRGB(data[b + 7], data[b + 8], data[b + 9]))
             mesh.setMatrixAt(mesh.count++, obj.matrix)
           }
         }

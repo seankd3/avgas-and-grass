@@ -57,6 +57,29 @@ export function sampleStem(
   return { x, y, z, h, w, d: w, width, id, tint, angle: rng() * 6.28 }
 }
 
+// Flat Float32 layout per stem: [x, y, z, h, width, id, angle, r, g, b, core].
+export const STEM_STRIDE = 11
+
+export function packStems(trees: Stem[]) {
+  const out = new Float32Array(trees.length * STEM_STRIDE)
+  for (let k = 0; k < trees.length; k++) {
+    const t = trees[k]
+    const b = k * STEM_STRIDE
+    out[b] = t.x
+    out[b + 1] = t.y
+    out[b + 2] = t.z
+    out[b + 3] = t.h
+    out[b + 4] = t.width
+    out[b + 5] = t.id
+    out[b + 6] = t.angle
+    out[b + 7] = t.tint.r
+    out[b + 8] = t.tint.g
+    out[b + 9] = t.tint.b
+    out[b + 10] = t.w
+  }
+  return out
+}
+
 export function plant(i: number, j: number) {
   const rng = random(Math.imul(i, 174337) ^ Math.imul(j, 751813) ^ 92)
   const trees: Stem[] = []
@@ -66,4 +89,8 @@ export function plant(i: number, j: number) {
     if (stem) trees.push(stem)
   })
   return trees
+}
+
+export function plantPacked(i: number, j: number) {
+  return packStems(plant(i, j))
 }

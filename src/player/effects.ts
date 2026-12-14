@@ -191,7 +191,9 @@ export function particles(scene: T.Scene) {
   const group = new T.Group()
   const flash = new T.PointLight(0xffb066, 0, 9, 2)
   flash.castShadow = false
-  flash.visible = false
+  // Keep the muzzle light visible at zero intensity so NUM_POINT_LIGHTS never flips
+  // on walk/cockpit transitions or weapon draw (avoids full-scene shader recompiles).
+  flash.visible = true
   group.add(flash)
   scene.add(group)
   const smoke = (() => {
@@ -243,7 +245,6 @@ export function particles(scene: T.Scene) {
   const temp = new T.Vector3()
   return {
     setArmed(armed: boolean) {
-      flash.visible = armed
       if (!armed) {
         flash.intensity = 0
         flashTime = 0

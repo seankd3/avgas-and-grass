@@ -407,6 +407,50 @@ export function createPipeline(
     output.dispose()
     post?.dispose()
   }
+  // Precompile world, cabin, hands, and post shader programs against their exact
+  // render targets and light masks during startup so climbIn/climbOut and first
+  // weapon equip never trigger synchronous shader compiles mid-frame.
+  async function precompile(camera: T.PerspectiveCamera) {
+    warmed = true
+    if (!renderer.compileAsync) return
+    const prevTarget = renderer.getRenderTarget?.() ?? null
+    const prevMask = camera.layers.mask
+    const prevSunMask = sun.layers.mask
+    const prevNearVisible = nearSun.visible
+    try {
+      // 1. World pass (HDR world FBO, NoToneMapping, layer 0, aircraft exterior + world)
+      nearSun.visible = false
+      camera.layers.set(0)
+      renderer.setRenderTarget(post ? post.world : null)
+      await renderer.compileAsync(scene, camera)
+
+      // 2. Cabin pass (default FBO, ACESFilmicToneMapping, cabin layer, nearSun + sharedLights)
+      aircraft.traverse(moveToCabin)
+      if (foreground) foreground.traverse(moveToCabin)
+      nearSun.visible = true
+      camera.layers.set(cabin)
+      renderer.setRenderTarget(null)
+      await renderer.compileAsync(aircraft, camera, scene)
+      if (foreground) await renderer.compileAsync(foreground, camera, scene)
+
+      // 3. On-foot hands pass (default FBO, cabin layer, world sun enabled on cabin, no nearSun)
+      if (foreground) {
+        nearSun.visible = false
+        sun.layers.enable(cabin)
+        await renderer.compileAsync(foreground, camera, scene)
+      }
+
+      // 4. Post fullscreen quad shaders
+      await post?.precompile?.()
+    } finally {
+      for (let i = 0; i < nodes.length; i++) nodes[i].layers.mask = masks[i]
+      nodes.length = masks.length = 0
+      nearSun.visible = prevNearVisible
+      sun.layers.mask = prevSunMask
+      camera.layers.mask = prevMask
+      renderer.setRenderTarget(prevTarget)
+    }
+  }
   function worldInfo() {
     if (post) return { width: post.world.width, height: post.world.height, samples: post.world.samples }
     renderer.getDrawingBufferSize?.(buffer)
@@ -416,5 +460,5 @@ export function createPipeline(
       samples: 0,
     }
   }
-  return { render, resize, setPostQuality, setViewModel, worldInfo, dispose }
+  return { render, resize, setPostQuality, setViewModel, precompile, worldInfo, dispose }
 }

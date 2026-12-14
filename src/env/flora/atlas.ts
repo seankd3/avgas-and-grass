@@ -289,24 +289,7 @@ export function closeAtlas() {
     else cushion(c, rng, id)
     c.restore()
   }
-  // Derive a two-channel tangent normal from veins, needle edges and bark
-  // relief once at build time. DataTexture rows follow the canvas orientation.
-  const pixels = c.getImageData(0, 0, size, size).data
-  const height = new Uint8Array(size * size)
-  for (let i = 0; i < height.length; i++) height[i] = (pixels[i * 4 + 1] + pixels[i * 4 + 3]) >> 1
-  const slopes = new Uint8ClampedArray(height.length * 2)
-  slopes.fill(128)
-  for (let i = size; i < height.length - size; i++) {
-    slopes[i * 2] = 128 + (height[i - 1] - height[i + 1]) * 0.65
-    slopes[i * 2 + 1] = 128 + (height[i + size] - height[i - size]) * 0.65
-  }
-  const normalMap = new T.DataTexture(new Uint8Array(slopes.buffer), size, size, T.RGFormat)
-  normalMap.flipY = true
-  normalMap.generateMipmaps = true
-  normalMap.minFilter = T.LinearMipmapLinearFilter
-  normalMap.magFilter = T.LinearFilter
-  normalMap.needsUpdate = true
   const map = new T.CanvasTexture(canvas)
   map.colorSpace = T.SRGBColorSpace
-  return { map, normalMap }
+  return { map }
 }

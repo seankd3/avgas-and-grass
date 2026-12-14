@@ -1,10 +1,53 @@
+import * as T from 'three'
+import type { Stem } from './plant'
+
+// Pack yaw into the unused fractional part of the species index. Eight
+// exceeds a full turn, so rounding to Float32 cannot change the species.
+export function crownColor(color: T.Color, { id, angle, tint }: Stem) {
+  return color.setRGB(id + angle / 8, tint.r, tint.g)
+}
+
+// A central impostor and three inclined sprays, all in one instance. The
+// normal stores the local bearing of each spray. Keep the unit plane bounds
+// so changing the crown never changes the stand's culling or draw budget.
+export function crownGeometry() {
+  const geometry = new T.BufferGeometry()
+  const positions: number[] = [],
+    bearings: number[] = [],
+    uvs: number[] = [],
+    indices: number[] = []
+  for (let i = 0; i < 4; i++) {
+    const angle = i * (2 * Math.PI / 3)
+    for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+      positions.push(u - 0.5, v - 0.5, 0)
+      if (i === 0) bearings.push(0, 1, 0)
+      else bearings.push(Math.sin(angle), 0, Math.cos(angle))
+      uvs.push(u, v)
+    }
+    const j = i * 4
+    indices.push(j, j + 1, j + 2, j, j + 2, j + 3)
+  }
+  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('normal', new T.Float32BufferAttribute(bearings, 3))
+  geometry.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2))
+  return geometry.setIndex(indices)
+}
+
+export const sideUV = /* glsl */ `
+  vec2 sideUV(float id, float face, vec2 uv) {
+    vec2 p=vec2(128.*id+16.+96.*uv.x,256.*face+32.+192.*(1.-uv.y));
+    return vec2(p.x/2048.,1.-p.y/1152.);
+  }
+`
+
 // Each atlas cell has a transparent eighth on every side. Stop before the
 // coarser mip's bilinear footprint can cross that gutter. At this point the
 // whole crown is only three texels wide. Fade coverage, never the RGB.
 export const crownSampling = /* glsl */ `
-  vec4 crown(sampler2D atlas, vec2 uv, float lastLevel) {
+  ${sideUV}
+  vec4 crown(sampler2D atlas, vec2 uv) {
     vec2 footprint = fwidth(uv) * vec2(2048.,1152.);
-    float lod = min(lastLevel, log2(max(1., 1.34 * max(footprint.x,footprint.y))));
+    float lod = min(5., log2(max(1., 1.34 * max(footprint.x,footprint.y))));
     return textureLod(atlas, uv, lod);
   }
   vec4 foliage(vec4 texel, float visibility) {

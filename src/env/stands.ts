@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { crownColor } from './crowns'
 import { reflectLayer } from '../render/reflection'
 import type { Obstacles } from '../world'
 import { plant, size, type Stem, crownRange } from './plant'
@@ -49,7 +50,7 @@ export function streamStands(
     mesh.layers.enable(reflectLayer)
     for (const [k, t] of trees.entries()) {
       mesh.setMatrixAt(k, matrix.makeScale(t.width, t.h, t.width).setPosition(t.x, t.y - 0.28, t.z))
-      mesh.setColorAt(k, color.setRGB(t.id, t.tint.r, t.tint.g))
+      mesh.setColorAt(k, crownColor(color, t))
     }
     mesh.computeBoundingSphere()
     scene.add(mesh)

@@ -266,11 +266,15 @@ class Branches {
   }
 }
 
+// Camera right on the four equatorial vertices of the upper octahedron,
+// viewed from +Z, +X, -Z and -X. The fifth view looks down the trunk.
+const axes = [[1, 0], [0, -1], [-1, 0], [0, 1]]
+
 function prototype(
   kind: Kind,
   id: number,
   atlas: HTMLCanvasElement,
-  side: Context,
+  sides: Context[],
   overhead: Context,
 ) {
   const rng = random(4163 + id * 712)
@@ -321,16 +325,12 @@ function prototype(
       )
     }
   }
-  line(side, 128, 512, 128 + lean * 0.2 * 256, 282, radius * 460, pale ? '#b4a992' : '#584537')
-  line(
-    side,
-    128 + lean * 0.2 * 256,
-    282,
-    128 + lean * height * height * 256,
-    512 * (1 - height),
-    radius * 185,
-    '#534739',
-  )
+  sides.forEach((side, face) => {
+    const bend = lean * axes[face][0] * 256
+    const mid = 128 + bend * 0.2
+    line(side, 128, 512, mid, 282, radius * 460, pale ? '#b4a992' : '#584537')
+    line(side, mid, 282, 128 + bend * height * height, 512 * (1 - height), radius * 185, '#534739')
+  })
   const count = dead ? 20 : shrub ? 12 : spruce ? (sparse ? 66 : 90) : 35
   const base = shrub ? 0.03 : spruce ? 0.07 + rng() * 0.2 : 0.16 + rng() * 0.18
   let angle = 0
@@ -362,15 +362,18 @@ function prototype(
         bark,
         3,
       )
-      line(
-        side,
-        128 + start.x * 256,
-        (1 - y) * 512,
-        128 + end.x * 256,
-        (1 - end.y) * 512,
-        2.6,
-        '#604c3b',
-      )
+      sides.forEach((side, face) => {
+        const [dx, dz] = axes[face]
+        line(
+          side,
+          128 + start.x * dx * 256,
+          (1 - y) * 512,
+          128 + (end.x * dx + end.z * dz) * 256,
+          (1 - end.y) * 512,
+          2.6,
+          '#604c3b',
+        )
+      })
       continue
     }
     const projection = spruce ? Number(sparse) : pale ? 2 : 3
@@ -521,20 +524,38 @@ function prototype(
         }
       }
     }
-    // Project the same boughs onto the two distant views. Darken the
-    // understorey without baking a sun direction into a rotating billboard.
-    for (const ctx of [side, overhead]) {
+    // Project the same boughs in every view, preserving the fork heights
+    // through a turn. A spray seen end-on still has some breadth.
+    for (let face = 0; face <= sides.length; face++) {
+      const ctx = sides[face] ?? overhead
       ctx.save()
-      if (ctx === side) {
-        ctx.translate(128 + start.x * 256, (1 - y) * 512)
-        ctx.transform(256 * length * radial.x, -512 * rise, 0, 1024 * spread, 0, 0)
+      if (ctx !== overhead) {
+        const [dx, dz] = axes[face]
+        const along = radial.x * dx + radial.z * dz
+        ctx.translate(128 + start.x * dx * 256, (1 - y) * 512)
+        if (spruce) {
+          // Include the pendant shoots on both sides of the main bough.
+          // A single thin leader disappears almost completely in the mips.
+          const span = length * (0.46 + 0.54 * Math.abs(along)) * Math.sign(along)
+          const drop = spread * (0.4 + slump) - rise
+          ctx.transform(256 * span, 512 * drop, -64 * span, 2048 * spread, 0, 0)
+        } else {
+          // Leaf clusters grow on the outer forks. Keep their breadth
+          // when looking straight down a branch instead of making a fan
+          // of long streaks that all meet at the trunk.
+          const lateral = length * along
+          const half = Math.min(0.15, length * 0.48)
+          const tilt = Math.min(spread * 0.57, rise * 0.72)
+          ctx.translate(256 * (lateral * 0.66 - half), -512 * (rise - tilt / 2 - spread * 0.14))
+          ctx.transform(512 * half, -512 * tilt, 36 * lateral, 576 * spread, 0, 0)
+        }
       } else {
         ctx.translate(64 + start.x * 128, 64)
         ctx.rotate(angle)
         ctx.scale(128 * length, 256 * length)
       }
-      ctx.globalAlpha = 0.78 + 0.22 * t
-      ctx.drawImage(atlas, projection * 512, 0, 512, 512, 0, -0.5, 1, 1)
+      ctx.globalAlpha = 0.89 + 0.11 * t
+      ctx.drawImage(atlas, projection * 64, 0, 64, 64, 0, -0.5, 1, 1)
       ctx.restore()
     }
   }
@@ -543,15 +564,24 @@ function prototype(
 
 export function treeModels() {
   const atlas = branchAtlas()
+  // Filter the original artwork before shrinking it down to a few texels.
+  // Direct Canvas2D minification otherwise drops entire rows of needles.
+  const sprays = sheet(256, 64)
+  sprays.imageSmoothingQuality = 'high'
+  sprays.drawImage(atlas, 0, 0, 2048, 512, 0, 0, 256, 64)
   const views = sheet(2048, 1152)
   const models: T.BufferGeometry[] = []
   for (const kind of Object.keys(species) as Kind[]) {
     const { start, count } = species[kind]
     for (let id = start; id < start + count; id++) {
-      const side = sheet(256, 512),
-        top = sheet(128, 128)
-      models[id] = prototype(kind, id, atlas, side, top)
-      views.drawImage(side.canvas, (id % 8) * 256 + 32, Math.floor(id / 8) * 512 + 64, 192, 384)
+      const sides = axes.map(() => {
+        const side = sheet(96, 192)
+        side.scale(96 / 256, 192 / 512)
+        return side
+      })
+      const top = sheet(128, 128)
+      models[id] = prototype(kind, id, sprays.canvas, sides, top)
+      sides.forEach(({ canvas }, face) => views.drawImage(canvas, id * 128 + 16, face * 256 + 32))
       views.drawImage(top.canvas, id * 128 + 16, 1040, 96, 96)
     }
   }

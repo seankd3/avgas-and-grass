@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { crownSampling } from './crowns'
+import { crownColor, crownGeometry, crownSampling, sideUV } from './crowns'
 import { scatter } from './scatter'
 import { capacity, coverReach, groundPlots } from './flora/cover'
 import { treeIndex } from '../render/plots'
@@ -46,37 +46,76 @@ function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>) {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.wind = time
     shader.uniforms.sun = { value: sunlight }
-    const vars = 'varying vec2 overheadUV; varying float blendTop, fade, visibility;\n'
+    const vars = 'varying vec2 secondUV; varying vec3 above; varying vec3 weights; varying float visibility;\n'
     shader.vertexShader =
       vars +
       'uniform float wind; uniform vec3 sun;\n' +
+      sideUV +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
       vec3 root=instanceMatrix[3].xyz;
       vec3 eye=cameraPosition-root;
       float dist=length(eye);
-      vec3 right=normalize(vec3(eye.z,0.,-eye.x)+vec3(.0001,0.,0.));
-      float id=instanceColor.r;
+      float id=floor(instanceColor.r);
       float w=instanceMatrix[0].x, h=instanceMatrix[1].y;
-      float slope=clamp(eye.y/max(dist,1.),0.,1.);
-      blendTop=smoothstep(.75,.98,slope);
       float reach=min(${crownRange}.,${farBase}.+h*${metresPerHeight}.);
-      fade=${fade};
+      bool spray=normal.y<.5;
+      if(dist<=24. || dist>=reach || (spray && (dist>=168. || id>=14.))) {
+        gl_Position=vec4(2.,2.,2.,1.);
+        return;
+      }
+      // Match the real tree's rotation through the close transition.
+      float angle=fract(instanceColor.r)*8.;
+      mat2 rotate=mat2(cos(angle),-sin(angle),sin(angle),cos(angle));
+      float relief=1.-smoothstep(86.,168.,dist);
+      float fade=${fade};
       visibility=smoothstep(0.,.56,fade)*(1.-smoothstep(.52*reach,reach,dist));
-      vec3 up=mix(vec3(0.,1.,0.),cross(normalize(eye),right)*w/h,blendTop);
-      vec3 offset=right*position.x*w+up*(uv.y-.5)*h+vec3(0.,h*mix(.49,.74,blendTop),0.);
+      vec3 offset, outward;
+      float light;
+      above=vec3(0.);
+      secondUV=vec2(0.);
+      if(spray) {
+        // Inclined tangent planes around the trunk. Offset their heights
+        // and bend their normals round the crown, including at the tips.
+        vec2 radial=rotate*normal.xz;
+        vec2 tangent=vec2(radial.y,-radial.x);
+        bool spruce=id<8.;
+        float tier=normal.x*.103;
+        float y=(spruce ? .49 : .65)+tier+position.y*(spruce ? .51 : .44);
+        float radius=spruce ? .39-.34*y : .27-.13*position.y;
+        offset.xz=(radial*radius+tangent*position.x*(spruce ? .52 : .62))*w;
+        offset.y=y*h;
+        outward=normalize(vec3(radial.x,.47+position.y,radial.y)+vec3(tangent.x,0.,tangent.y)*position.x*1.9);
+        light=.87+.52*dot(outward,sun);
+        // Use only foliage above the bare lower trunk, feathering the join.
+        vMapUv=sideUV(id,1.+floor(normal.x+.5),vec2(uv.x,.32+.68*uv.y));
+        weights=vec3(1.,0.,0.);
+        visibility*=relief*(.38+.62*uv.y);
+      } else {
+        vec3 view=eye/dist;
+        vec3 right=normalize(vec3(eye.z,0.,-eye.x)+vec3(.0001,0.,0.));
+        // L1 barycentric weights on the visible face of the upper
+        // octahedron. The outgoing view has zero weight at each seam.
+        vec2 local=view.xz*rotate;
+        float pitch=smoothstep(.38,.98,view.y);
+        weights=vec3(abs(local.y),abs(local.x),pitch*max(0.,view.y));
+        weights/=max(.00001,dot(weights,vec3(1.)));
+        vMapUv=sideUV(id,local.y>=0.?0.:2.,uv);
+        secondUV=sideUV(id,local.x>=0.?1.:3.,uv);
+        vec2 axis=right.xz*rotate;
+        vec2 overhead=vec2(.5)+axis*position.x+vec2(axis.y,-axis.x)*position.y;
+        above=vec3(overhead,id);
+        float top=smoothstep(.69,.98,view.y);
+        vec3 up=mix(vec3(0.,1.,0.),cross(view,right)*w/h,top);
+        offset=right*position.x*w+up*position.y*h+vec3(0.,h*mix(.49,.72,top),0.);
+        outward=normalize(view*.64+right*position.x*2.+up*position.y);
+        light=.92+.55*dot(outward,sun);
+      }
       offset.x+=.008*h*uv.y*uv.y*sin(wind*1.9+dot(root.xz,vec2(.15,.21)));
       vec3 transformed=offset/vec3(w,h,w);
-      if(fade*visibility==0.) transformed=vec3(0.);
-      vMapUv=(vec2(mod(id,8.),floor(id/8.))*vec2(256.,512.)+vec2(32.,64.)+vec2(uv.x,1.-uv.y)*vec2(192.,384.))/vec2(2048.,1152.);
-      overheadUV=(vec2(128.*id+16.,1040.)+uv*96.)/vec2(2048.,1152.);
-      vMapUv.y=1.-vMapUv.y;
-      overheadUV.y=1.-overheadUV.y;
-      // Across-crown shading follows the sun as the pilot turns.
-      float light=dot(right,sun)*position.x*1.32+dot(normalize(eye),sun)*.29;
       vec3 tint=vec3(instanceColor.g,instanceColor.b,instanceColor.b*.88);
-      vColor.rgb=tint*mix(.38+.69*uv.y,.82,blendTop)*(.91+max(-.44,light)*.72);
+      vColor.rgb=tint*clamp(.38+.69*offset.y/h,.38,1.07)*light;
     `,
       )
     shader.fragmentShader =
@@ -85,8 +124,12 @@ function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>) {
       shader.fragmentShader.replace(
         '#include <map_fragment>',
         `
-      vec4 sampleColor=crown(map,vMapUv,6.);
-      if(blendTop>0.) sampleColor=mix(sampleColor,crown(map,overheadUV,5.),blendTop);
+      vec4 sampleColor=crown(map,vMapUv)*weights.x;
+      if(weights.y>0.) sampleColor+=crown(map,secondUV)*weights.y;
+      if(weights.z>0.) {
+        vec2 top=(vec2(128.*above.z+16.,1040.)+clamp(above.xy,0.,1.)*96.)/vec2(2048.,1152.);
+        sampleColor+=crown(map,vec2(top.x,1.-top.y))*weights.z;
+      }
       diffuseColor*=foliage(sampleColor,visibility);
     `,
       )
@@ -102,10 +145,8 @@ function branchMaterial(
   const ground = !!shade
   const mat = new T.MeshLambertMaterial({
     // Tangent frames derived after alpha discard produce bright HDR
-    // outliers on NVIDIA OpenGL. The low cards already have tuft normals.
+    // outliers on NVIDIA OpenGL. Both meshes already carry outward normals.
     map: detail.map,
-    normalMap: ground ? null : detail.normalMap,
-    normalScale: new T.Vector2(0.42, 0.42),
     alphaToCoverage: true,
     alphaTest: ground ? 0 : 0.21,
     vertexColors: true,
@@ -120,6 +161,15 @@ function branchMaterial(
       vars +
       'uniform sampler2D treeShade; attribute float flex; uniform float wind;\n' +
       shader.vertexShader.replace(
+        '#include <beginnormal_vertex>',
+        ground ? '#include <beginnormal_vertex>' : `
+          #include <beginnormal_vertex>
+          if(flex>=0.) {
+            vec3 radial=vec3(position.x,position.y-.43,position.z);
+            objectNormal=normalize(normal+radial*1.35);
+          }
+        `,
+      ).replace(
         '#include <begin_vertex>',
         `
       #include <begin_vertex>
@@ -176,8 +226,8 @@ function branchMaterial(
         `
             : `
           vec4 sprig = texture2D(map,vMapUv,.32);
-          diffuseColor *= sprig;
-          diffuseColor.rgb /= max(.45,sprig.a);
+          diffuseColor.rgb *= sprig.rgb;
+          diffuseColor.a *= sprig.a*(1.3-.3*sprig.a);
         `,
         )
         .replace(
@@ -216,7 +266,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   const time = { value: 0 }
   const stands = populate(surface, obstacles)
   const { models, branches, crowns, detail } = treeModels()
-  const cards = new T.PlaneGeometry()
+  const cards = crownGeometry()
   const far = crownsMaterial(crowns, time)
   const close = branchMaterial(detail, time)
   function batch(g: T.BufferGeometry, mat: T.Material, size: number) {
@@ -244,9 +294,10 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   const distant = stands.map((stand) => {
     stand.trees.sort((a, b) => b.h - a.h)
     const mesh = batch(cards, far, stand.trees.length)
-    stand.trees.forEach(({ x, y, z, h, width, id, tint }, i) => {
+    stand.trees.forEach((tree, i) => {
+      const { x, y, z, h, width } = tree
       mesh.setMatrixAt(i, matrix.makeScale(width, h, width).setPosition(x, y, z))
-      mesh.setColorAt(i, color.setRGB(id, tint.r, tint.g))
+      mesh.setColorAt(i, crownColor(color, tree))
     })
     mesh.computeBoundingSphere()
     return { stand, mesh }

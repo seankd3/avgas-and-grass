@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest'
+import * as T from 'three'
+import { crownColor, crownGeometry } from './crowns'
 import { altitude, approach, apron, bank, strips } from '../land'
 import { ecology, hardwoods } from './ecology'
 import { patch, row } from './patch'
@@ -67,4 +69,22 @@ it('fills the valley with canopy while keeping openings and a bounded stem budge
   expect(stems).toBeGreaterThan(7000)
   expect(stems).toBeLessThan(15000)
   for (const strip of strips) expect(ecology(strip.x, strip.z).canopy).toBe(0)
+})
+
+it('keeps the same species and branch orientation through the impostor transition', () => {
+  const cards = crownGeometry()
+  const trees = plant(2, -6)
+  expect(trees.length).toBeGreaterThan(0)
+  const mesh = new T.InstancedMesh(cards, new T.MeshBasicMaterial(), trees.length)
+  const color = new T.Color()
+  trees.forEach((tree, index) => {
+    mesh.setColorAt(index, crownColor(color, tree))
+    mesh.getColorAt(index, color)
+    const id = Math.floor(color.r)
+    expect(id).toBe(tree.id)
+    expect((color.r - id) * 8).toBeCloseTo(tree.angle, 4)
+  })
+  cards.computeBoundingSphere()
+  expect(cards.boundingSphere!.radius).toBeCloseTo(Math.SQRT1_2)
+  expect(cards.groups).toHaveLength(0)
 })

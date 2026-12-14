@@ -39,8 +39,7 @@ export function treeline(atlas: T.Texture) {
         '#include <map_particle_fragment>',
         `
       vec2 card=vec2(gl_PointCoord.x*2.-.5,gl_PointCoord.y);
-      vec2 uv=(vec2(mod(treeId,8.),floor(treeId/8.))*vec2(256.,512.)+vec2(32.,64.)+card*vec2(192.,384.))/vec2(2048.,1152.);
-      vec4 sampleColor=crown(map,vec2(uv.x,1.-uv.y),6.);
+      vec4 sampleColor=crown(map,sideUV(treeId,0.,vec2(card.x,1.-card.y)));
       if(card.x<0. || card.x>1.) discard;
       diffuseColor=foliage(sampleColor,visibility);
       diffuseColor.rgb*=treeId>=8. ? vec3(.72,.39,.14) : vec3(.46,.52,.48);

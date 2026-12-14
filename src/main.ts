@@ -901,6 +901,49 @@ function levelHead(amount: number) {
   const angle = Math.atan2(levelUp.clone().cross(levelWorld).dot(levelFwd), levelUp.dot(levelWorld))
   camera.rotateZ(-angle * amount)
 }
+// Camera telemetry for live sessions: logs any frame where the view turns or jumps much faster than
+// the stick and the airplane can explain, with enough context to find the cause.
+const lastView = new T.Quaternion(),
+  lastEye = new T.Vector3(),
+  viewTurn = new T.Quaternion()
+let viewPrimed = false,
+  snapReports = 0
+function watchCamera(dt: number) {
+  if (!viewPrimed || dt <= 0) {
+    viewPrimed = true
+    lastView.copy(camera.quaternion)
+    lastEye.copy(camera.position)
+    return
+  }
+  viewTurn.copy(lastView).invert().multiply(camera.quaternion)
+  const turnRate = (2 * Math.acos(Math.min(1, Math.abs(viewTurn.w)))) / dt
+  const moveRate = camera.position.distanceTo(lastEye) / dt
+  lastView.copy(camera.quaternion)
+  lastEye.copy(camera.position)
+  const stick = Math.hypot(pad.rawLookX, pad.rawLookY)
+  const expected = lookRate * 1.8 * stick + 2.5 // stick plus generous airplane rotation
+  if ((turnRate > expected && turnRate > 4) || moveRate > p.speed + 15) {
+    if (snapReports++ > 200) return
+    const report = {
+      at: new Date().toISOString(),
+      turnDegPerS: Math.round((turnRate * 180) / Math.PI),
+      moveMPerS: Math.round(moveRate),
+      dtMs: Math.round(dt * 1000),
+      mode,
+      cockpit,
+      binoculars,
+      locked: !!lock,
+      snapping: !!snapTo,
+      stick: Math.round(stick * 100) / 100,
+      orbitDeg: Math.round((orbit * 180) / Math.PI),
+      tiltDeg: Math.round((tilt * 180) / Math.PI),
+      target: cockpitControls.target ?? null,
+      bankDeg: Math.round(p.bank / rad),
+      ground: p.ground,
+    }
+    void fetch('/__live/track/camera-snaps', { method: 'POST', body: JSON.stringify(report) }).catch(() => {})
+  }
+}
 function updateCamera() {
   const root = aircraftModel.root
   const look = orbit
@@ -1077,6 +1120,7 @@ function frame(now: number) {
   if (mode !== 'home' && !modal) binocularStep(dt)
   if (mode !== 'home' && !modal) lookAround(dt)
   updateCamera()
+  if (live && !modal) watchCamera(dt)
   if (!modal) career.update(dt, { mode, plane: p, camera, eye })
   if (canInteract()) cockpitControls.look(camera)
   if (freeze || now > hudTimer) {

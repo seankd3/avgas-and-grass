@@ -457,7 +457,7 @@ function tick() {
   p.trim = clamp(
     p.trim +
       step *
-        0.45 *
+        0.15 *
         (Number(pad.down(button.down)) - Number(pad.down(button.up)) + axis('BracketRight', 'BracketLeft')),
     -1,
     1,

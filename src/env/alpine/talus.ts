@@ -22,23 +22,25 @@ export function strike(x: number, z: number) {
 }
 
 // Cliff albedo from the terrain shader: blue-grey granite, oxidised on
-// sunny aspects, paler where broken material collects. Scaled to the
-// unlit understory response.
-const response = 0.74
+// sunny aspects, paler where broken material collects. The understory is
+// unlit and scaled by the sky's incident light, so warm the albedo to meet
+// the sunlit terrain at 14:00 clear.
+const response = [0.99, 0.82, 0.67]
 export function tone(x: number, z: number, south: number, fan: number, rng: () => number) {
   const oxide = clamp(0.2 + 0.55 * south + 0.75 * (noise(x / 1610, z / 1610) - 0.5) + 0.36 * (rng() - 0.5))
   const r = 0.078 + 0.173 * oxide, g = 0.084 + 0.107 * oxide, b = 0.091 + 0.044 * oxide
-  const v = response * (0.82 + 0.4 * rng())
+  const v = 0.75 + 0.55 * rng()
   return [
-    v * (r + (0.193 - r) * fan),
-    v * (g + (0.168 - g) * fan),
-    v * (b + (0.137 - b) * fan),
+    v * response[0] * (r + (0.193 - r) * fan),
+    v * response[1] * (g + (0.168 - g) * fan),
+    v * response[2] * (b + (0.137 - b) * fan),
   ] as const
 }
 
-// A buried block. The base follows the local slope below every corner, so
-// the skirt never shows. Faces are flat with their own vertices, top
-// weathered, sides freshly broken and darker toward the ground.
+// A buried, broken block on an irregular footprint. The base follows the
+// ground below every corner, so the skirt never shows. Large blocks get a
+// faceted top, small ones one warped lid. Tops are weathered, sides freshly
+// broken and darker toward the ground. Returns the number of sides.
 export function block(
   out: Sink,
   rng: () => number,
@@ -51,40 +53,43 @@ export function block(
   stone: readonly [number, number, number],
 ) {
   const len = size,
-    wid = size * (kind === 'slab' ? 0.38 + 0.3 * rng() : kind === 'cobble' ? 0.62 + 0.3 * rng() : 0.5 + 0.38 * rng())
+    wid = size * (kind === 'slab' ? 0.4 + 0.3 * rng() : kind === 'cobble' ? 0.62 + 0.3 * rng() : 0.5 + 0.38 * rng())
   const tall =
-    kind === 'slab' ? 0.16 + 0.2 * rng() : kind === 'cobble' ? 0.17 + 0.1 * rng() : 0.36 + 0.24 * rng()
+    kind === 'slab' ? 0.22 + 0.18 * rng() : kind === 'cobble' ? 0.17 + 0.1 * rng() : 0.34 + 0.24 * rng()
   const exposed = Math.min(0.95, size * tall)
+  const n = size > 0.7 ? (rng() < 0.4 ? 6 : 5) : 4
   const ca = Math.cos(angle), sa = Math.sin(angle)
-  const corner = [
-    [-1, -1],
-    [1, -1],
-    [1, 1],
-    [-1, 1],
-  ]
-  // Wedges and slab ends lift one end out of the slope.
-  const lift = kind === 'wedge' || kind === 'slab' ? 0.35 + 0.65 * rng() : 0.8 + 0.2 * rng()
+  // Slab ends and wedges break out of the slope at one end only.
   const raised = rng() < 0.5 ? 1 : -1
-  const inset = kind === 'cobble' ? 0.3 : 0.08 + 0.12 * rng()
+  const low = kind === 'wedge' || kind === 'slab' ? 0.05 + 0.35 * rng() : 0.55 + 0.35 * rng()
+  const inset = kind === 'cobble' ? 0.3 : 0.1 + 0.14 * rng()
+  const turn = (rng() * 6.28) / n
   const base: number[][] = [],
-    top: number[][] = []
-  let low = Infinity
-  for (const [i, j] of corner) {
-    const a = (i * len) / 2 * (0.86 + 0.28 * rng()),
-      b = (j * wid) / 2 * (0.86 + 0.28 * rng())
+    rim: number[][] = []
+  let floor = Infinity
+  for (let k = 0; k < n; k++) {
+    const t = turn + (k * 6.283) / n + (rng() - 0.5) * (2.2 / n)
+    const a = (Math.cos(t) * len) / 2 * (0.8 + 0.3 * rng()),
+      b = (Math.sin(t) * wid) / 2 * (0.8 + 0.3 * rng())
     const u = x + a * ca - b * sa,
       v = z + a * sa + b * ca
     const y = ground(u, v)
-    low = Math.min(low, y)
+    floor = Math.min(floor, y)
     base.push([u, y, v])
-    const k = 1 - inset * (0.6 + 0.8 * rng())
-    const h = exposed * (i === raised ? 1 : lift) * (0.82 + 0.36 * rng())
-    top.push([x + (u - x) * k, y + h, z + (v - z) * k])
+    const end = low + ((1 - low) * (Math.cos(t) * raised + 1)) / 2
+    const h = exposed * end * (0.85 + 0.3 * rng())
+    const k2 = 1 - inset * (0.6 + 0.8 * rng())
+    rim.push([x + (u - x) * k2, y + h, z + (v - z) * k2])
   }
   const bury = 0.12 + 0.3 * exposed
-  const mid = low + exposed * 0.3
-  for (const p of base) p[1] = Math.min(p[1], low + exposed * 0.5) - bury
+  const mid = floor + exposed * 0.3
+  for (const p of base) p[1] = Math.min(p[1], floor + exposed * 0.5) - bury
+  const shift = raised * len * 0.12 * rng()
+  const apex = [x + ca * shift, 0, z + sa * shift]
+  apex[1] = rim.reduce((y, p) => y + p[1], 0) / n + exposed * (kind === 'slab' ? 0.03 : 0.05 + 0.12 * rng())
   const [r, g, b] = stone
+  // Lichen and old weathering darken some tops.
+  const crust = rng() < 0.25 ? 0.72 : 1
   function face(points: number[][], fresh: number, foot: boolean[]) {
     const [p, q, s] = points
     const ux = q[0] - p[0], uy = q[1] - p[1], uz = q[2] - p[2]
@@ -97,28 +102,28 @@ export function block(
       cy += p[1] / points.length
       cz += p[2] / points.length
     }
-    const n = (nx * cx + ny * cy + nz * cz < 0 ? -1 : 1) * (Math.hypot(nx, ny, nz) || 1)
-    nx /= n; ny /= n; nz /= n
-    // Broken faces are bluer and cleaner than the weathered top.
-    const cool = fresh * 0.35
-    out.color.setRGB(r + (0.085 * response - r) * cool, g + (0.09 * response - g) * cool, b + (0.1 * response - b) * cool)
+    const m = (nx * cx + ny * cy + nz * cz < 0 ? -1 : 1) * (Math.hypot(nx, ny, nz) || 1)
+    nx /= m; ny /= m; nz /= m
+    const cool = fresh * 0.35, dark = fresh ? 1 : crust
+    out.color.setRGB(
+      dark * (r + (0.085 * response[0] - r) * cool),
+      dark * (g + (0.09 * response[1] - g) * cool),
+      dark * (b + (0.1 * response[2] - b) * cool),
+    )
     const light = shade(nx, ny, nz) * (1 + 0.1 * fresh)
-    const first = points.map((p, k) => out.vertex(p[0], p[1], p[2], foot[k] ? light * 0.22 : light))
+    const first = points.map((p, k) =>
+      out.vertex(p[0], p[1], p[2], foot[k] ? light * 0.22 : light * (0.88 + 0.24 * rng())),
+    )
     for (let k = 1; k + 1 < first.length; k++) out.indices.push(first[0], first[k], first[k + 1])
   }
-  // Large blocks get two facets on top along a random diagonal. Small
-  // stones keep one warped lid.
-  const d = rng() < 0.5 ? 0 : 1
-  const t = (k: number) => top[(k + d) % 4]
-  if (size > 0.7) {
-    face([t(0), t(1), t(2)], 0, [false, false, false])
-    face([t(0), t(2), t(3)], 0, [false, false, false])
-  } else face([t(0), t(1), t(2), t(3)], 0, [false, false, false, false])
-  for (let k = 0; k < 4; k++) {
-    const n = (k + 1) % 4
-    // Wind each side outward: base[k], base[n], top[n], top[k].
-    face([base[n], base[k], top[k], top[n]], 1, [true, true, false, false])
+  const lid = [false, false, false]
+  if (size > 0.7) for (let k = 0; k < n; k++) face([apex, rim[k], rim[(k + 1) % n]], 0, lid)
+  else face([apex, ...rim, rim[0]], 0, [apex, ...rim, rim[0]].map(() => false))
+  for (let k = 0; k < n; k++) {
+    const j = (k + 1) % n
+    face([base[j], base[k], rim[k], rim[j]], 1, [true, true, false, false])
   }
+  return n
 }
 
 const step = 16,

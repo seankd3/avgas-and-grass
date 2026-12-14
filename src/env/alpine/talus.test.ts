@@ -16,9 +16,9 @@ it('buries every block skirt on the slopes below the Needle Pass headwall', () =
     const kind = (['slab', 'wedge', 'chip', 'cobble', 'boulder'] as Stone[])[k % 5]
     const size = 0.3 + rng() * 2.5
     const { points, sink } = recorder()
-    block(sink, rng, x, z, altitude, kind, size, rng() * 6, tone(x, z, 0.5, 0, rng))
-    const sides = points.slice(points.length - 16)
-    for (let f = 0; f < 4; f++) {
+    const n = block(sink, rng, x, z, altitude, kind, size, rng() * 6, tone(x, z, 0.5, 0, rng))
+    const sides = points.slice(points.length - 4 * n)
+    for (let f = 0; f < n; f++) {
       const [a, b, c, d] = sides.slice(f * 4, f * 4 + 4)
       for (const p of [a, b]) expect(p[1]).toBeLessThan(altitude(p[0], p[2]) - 0.05)
       for (const p of [c, d]) expect(p[1]).toBeGreaterThan(altitude(p[0], p[2]) - 0.3)

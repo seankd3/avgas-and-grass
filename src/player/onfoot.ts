@@ -1314,6 +1314,11 @@ export async function onFoot(d: Deps) {
     get boarding() {
       return transition?.dir === 'in'
     },
+    // The few words main.ts shows under the dot: what A does here, or why it just couldn't.
+    hint(pad: boolean) {
+      if (transition) return ''
+      return (clock < said.until ? said.text : '') || label(focus, pad)
+    },
     tip(pad: boolean) {
       if (transition) return transition.dir === 'in' ? 'Climbing in' : 'Climbing out'
       const h = held()

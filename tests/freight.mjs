@@ -34,6 +34,8 @@ await page.addInitScript(() => {
 const B = { a: 0, rb: 5, down: 13 }
 const wait = (ms) => page.waitForTimeout(ms)
 const tip = () => page.evaluate(() => document.getElementById('tip').textContent)
+// The few words the player actually sees under the dot.
+const hint = () => page.evaluate(() => document.getElementById('aim-hint').textContent)
 const shot = async (name) => {
   await page.screenshot({ path: `${out}/${name}.png` })
   console.log('shot', name, '|', await tip())
@@ -91,6 +93,19 @@ const towards = (from, to, d) => {
   return [to[0] - (dx / l) * d, 0, to[2] - (dz / l) * d]
 }
 const add = (a, b) => a.map((v, i) => v + b[i])
+// Steps up to a thing on the ground until the tip offers `want`, trying round it if something
+// (another load on the pad) is in the way.
+async function reach(pos, want) {
+  const s0 = (await state()).position
+  const start = Math.atan2(s0[0] - pos[0], s0[2] - pos[2])
+  for (const turn of [0, 0.8, -0.8, 1.6, -1.6, Math.PI]) {
+    const a = start + turn
+    await goTo([pos[0] + Math.sin(a) * 1.3, 0, pos[2] + Math.cos(a) * 1.3], pos, 0.3)
+    if (want.test(await tip())) return
+  }
+}
+// A point ahead of the propeller and off the right wing, to walk round the airplane by.
+const clearOf = (planeAt) => add(planeAt, [6.5, 0, -5])
 
 try {
   await page.goto(root, { timeout: 180000 })
@@ -98,6 +113,19 @@ try {
   await page.click('#walk')
   await wait(2500)
   await press(B.rb) // claim the controller
+  // The fuel stand with the airplane parked away from it: A says why nothing happens.
+  const stand0 = await page.evaluate(() => window.__gg.scene.getObjectByName('career-fuel').children[0].position.toArray())
+  const parked = await page.evaluate(() => window.__onFoot.plane())
+  if (Math.hypot(stand0[0] - parked[0], stand0[2] - parked[2]) > 17) {
+    await goTo(add(clearOf(parked), [0, 0, 0]), stand0, 0.8)
+    const p0 = (await state()).position
+    await goTo(towards(p0, stand0, 1.6), add(stand0, [0, 1, 0]))
+    await press(B.a)
+    await wait(300)
+    console.log('at fuel stand:', await tip())
+    assert.match(await hint(), /Taxi up to the drum first/)
+    await shot('00-fuel-stand-says-why')
+  }
   // Take a store or mail job from the board, as if its slip came off the corkboard.
   const job = await page.evaluate(() => {
     const m = window.__gg.career.model()
@@ -113,13 +141,12 @@ try {
   // 1. On the pad: the dot finds it and the tip names it, its weight and where it is going.
   // Walk round ahead of the propeller first, not through the airplane.
   const planeAt = await page.evaluate(() => window.__onFoot.plane())
-  const clear = add(planeAt, [6.5, 0, -5])
+  const clear = clearOf(planeAt)
   let it = await where()
   await goTo(clear, it.pos, 0.8)
-  let s0 = await state()
-  await goTo(towards(s0.position, it.pos, 1.4), it.pos)
+  await reach(it.pos, /Pick up /)
   console.log('at load:', JSON.stringify(it.pos), JSON.stringify((await state()).position), (await state()).yawDeg, (await state()).pitchDeg)
-  assert.match(await tip(), new RegExp('Pick up ' + load.label + ', ' + load.kg + ' kg for '))
+  assert.match(await hint(), new RegExp('Pick up ' + load.label + ', ' + load.kg + ' kg for '))
   await shot('01-freight-on-pad')
   await press(B.a)
   await until("s.holding === 'freight'")
@@ -138,7 +165,7 @@ try {
   await wait(1300)
   assert.equal((await state()).door, 'open')
   await goTo(stand, add(planeAt, [0.12, -0.02, 1.0]), 0.25)
-  assert.match(await tip(), new RegExp('Load ' + load.label))
+  assert.match(await hint(), new RegExp('Load ' + load.label))
   await shot('03-at-doorway-to-load')
   await press(B.a)
   await until("s.holding === null && s.freight.some((f) => f.place === 'cargo')")
@@ -203,8 +230,7 @@ try {
 
   // 4. Deliver: load it again, fly to the destination (the airplane is moved there), unload.
   it = await where()
-  s0 = await state()
-  await goTo(towards(s0.position, it.pos, 1.0), it.pos)
+  await reach(it.pos, /Pick up /)
   await press(B.a)
   await until("s.holding === 'freight'")
   await goTo(add(planeAt, [2.6, 0, 2.2]), planeAt, 0.5)

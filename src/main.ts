@@ -254,6 +254,13 @@ const dot =
 dot.style.cssText =
   'position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;' +
   'background:rgba(255,248,230,0.75);box-shadow:0 0 0 1px rgba(0,0,0,0.35);pointer-events:none;z-index:2;'
+// Under it, on foot, a few words for what A does with the thing under the dot, or why it can't.
+const hint =
+  document.getElementById('aim-hint') ??
+  Object.assign(document.body.appendChild(document.createElement('div')), { id: 'aim-hint' })
+hint.style.cssText =
+  'position:absolute;left:50%;top:calc(50% + 16px);transform:translateX(-50%);white-space:nowrap;pointer-events:none;' +
+  'z-index:2;font:500 13px/1.4 var(--mono, monospace);color:rgba(255,248,230,0.82);text-shadow:0 1px 2px #000,0 0 6px #000;'
 // A subtle dark vignette while the binoculars are up, like squinting through them.
 const glasses =
   document.getElementById('binoculars') ??
@@ -1394,6 +1401,8 @@ function frame(now: number) {
   nav.update(modal ? 0 : dt, p, from, seated)
   if (!modal) moveHead(dt)
   dot.style.display = mode !== 'home' && !modal ? 'block' : 'none'
+  const words = mode === 'walk' && !modal ? onFoot.hint(usingPad) : ''
+  if (hint.textContent !== words) hint.textContent = words
   weatherDirector(now)
   if (mode !== 'home' && !modal) binocularStep(dt)
   if (mode !== 'home' && !modal) lookAround(dt)

@@ -121,3 +121,22 @@ milliseconds, including scheduling delays. threadMs is mean main-thread
 task CPU time from CDP threadTicks. Summarize runs separately and include
 sample counts. Check GPU query counts, long frame gaps, errors and other
 GPU workloads before attributing differences to a render pass.
+
+To isolate mesh cost, use `PAIRED=3 FRAMES=30 node tools/worldsim/perf.mjs`.
+This keeps one warmed page, camera, objects, lighting setup and material,
+and alternates analytic and survey terrain and water geometry in ABBA
+order. It does not swap the entire world. In particular forest instances,
+the initial ridge map and all material inputs stay fixed. Use the full-page
+test to include those. VIEWS can restrict captures to a comma-separated
+subset of home, glacier, outwash, east and gulf. SINGLE=1 keeps only 1080p.
+
+## Beyond the chart
+
+In both modes the existing terrain streamer continues beyond the flight
+boundary. The 44 km survey and gameplay limits stay unchanged. Four
+octaves of ridged relief carry the ice divide north and break the eastern
+lowland into wooded spurs. Offshore a signed coast field clips the island
+chains against sea level. The same water mesh and sky lighting apply.
+The outer patches feed forest cover, hardwood fraction and burn into the
+terrain material. Individual trees stop at the flight boundary. Entirely
+exterior patches stop refining at 8 m spacing even on short final.

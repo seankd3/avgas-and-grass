@@ -6,6 +6,8 @@ const views = {
   home: [505,457.2,650, 25,4,-980],
   glacier: [8380,1510,-11025, 8790,965,-13400],
   outwash: [9020,625,-6680, 8750,35,-8110],
+  east: [21500,570,5330, 24500,335,4690],
+  gulf: [-2350,810,21850, -600,250,25900],
 }
 const dir = process.env.OUT ?? 'artifacts/flight'
 await mkdir(dir, { recursive: true })
@@ -31,18 +33,19 @@ try {
       const source = await response.text()
       assert(source.includes('freeze && frozen'))
       const body = source.replace('freeze && frozen','false && frozen')
-        .replace('world.update(camera,', 'window.survey?.(camera); world.update(camera,')
+        .replace('world.update(camera,', 'window.survey?.(camera); window.surveyRenderer=renderer; world.update(camera,')
         .replace('live?.afterRender()', `window.surveyFrames?.push([now,performance.now()-frameStart,gpuMs,renderer.info.render.calls]); live?.afterRender()`)
       await route.fulfill({response,body})
     })
     const start = Date.now()
     const base = process.env.BASE_URL ?? ('http://localhost:' + (sim ? 5392 : 5391) + '/')
     await page.goto(base + (sim ? '?world=sim' : ''),{timeout:180000})
-    await page.waitForFunction(() => !!window.__gg, null, {timeout:120000})
+    await page.waitForFunction(() => !!window.__gg && window.surveyRenderer?.info.programs.length > 0, null, {timeout:180000})
     const startup = Date.now()-start
     await page.addStyleTag({content:'body > :not(#view){ display:none!important }'})
     const info = await page.evaluate(async () => {
       const gl = document.querySelector('#view').getContext('webgl2')
+      if (!gl || gl.isContextLost()) throw Error('WebGL context lost during survey load')
       const ext = gl.getExtension('WEBGL_debug_renderer_info')
       const moduleUrl = path => performance.getEntriesByType('resource').find(entry =>
         new URL(entry.name).pathname === path)?.name ?? path
@@ -57,7 +60,9 @@ try {
           checksum += altitude((i*127)%42000-21000,(i*83)%42000-21000)
         costs.push(performance.now()-start)
       }
-      return {renderer:gl.getParameter(ext.UNMASKED_RENDERER_WEBGL), loaded:!!sim.region, costs, checksum}
+      const fields = window.surveyRenderer.info.programs.some(p =>
+        p.getUniforms().map.hydro && p.getUniforms().map.surface)
+      return {renderer:gl.getParameter(ext.UNMASKED_RENDERER_WEBGL), loaded:!!sim.region, fields, costs, checksum}
     })
     for (const worker of workers) {
       if (!/tiles.worker|stands.worker/.test(worker.url())) continue
@@ -73,6 +78,7 @@ try {
     }
     console.log(mode,startup,info)
     assert.equal(info.loaded,sim)
+    assert.equal(info.fields,sim,'Expected both terrain survey samplers in simulated mode only')
     assert.match(info.renderer,/NVIDIA/)
     for (const [name,view] of Object.entries(views)) {
       if (process.env.VIEWS && !process.env.VIEWS.split(',').includes(name)) continue
@@ -87,11 +93,14 @@ try {
         window.surveyFrames = []
       },view)
       await page.waitForFunction(() => window.surveyFrames.length > 125,null,{timeout:120000})
-      for (const [width,height] of [[1920,1080],[1832,1145]]) {
+      for (const [width,height] of process.env.SINGLE ? [[1920,1080]] : [[1920,1080],[1832,1145]]) {
         await page.setViewportSize({width,height})
         await page.evaluate(() => { window.surveyFrames = [] })
         await page.waitForFunction(() => window.surveyFrames.length > 70,null,{timeout:120000})
-        const frames = await page.evaluate(() => window.surveyFrames.slice(-60))
+        const frames = await page.evaluate(() => {
+          if (window.surveyRenderer.getContext().isContextLost()) throw Error('Lost WebGL context')
+          return window.surveyFrames.slice(-60)
+        })
         const path = dir+'/'+name+'-'+mode+'-'+width
         await page.screenshot({path:path+'.png'})
         await writeFile(path+'.json',JSON.stringify({startup,info,view,frames,errors}))

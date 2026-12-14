@@ -3,6 +3,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
+import { pairTerrain } from './pair.mjs'
 import { instrumentScript } from '../perf/instrument.mjs'
 
 const dir = process.env.OUT ?? 'artifacts/perf/worldsim'
@@ -14,7 +15,8 @@ const browser = await chromium.launch({
 })
 const frames = Number(process.env.FRAMES ?? 150)
 const url = process.env.BASE_URL ?? 'http://127.0.0.1:5391/'
-const sequence = process.env.ORDER ?? 'ABBA'
+const paired = Number(process.env.PAIRED ?? 0)
+const sequence = paired ? 'A' : process.env.ORDER ?? 'ABBA'
 const percentile = (a,q=.5) => a.length ? +([...a].sort((x,y)=>x-y)[Math.floor((a.length-1)*q)]).toFixed(3) : null
 function summary(r) {
   return { n:r.cpuMs.length, intervals:r.frameIntervals.length, fps:percentile(r.frameIntervals.map(t=>1000/t)),
@@ -57,7 +59,8 @@ try {
         return post.call(this,msg,...args)
       }
       window.updates = []
-      window.survey = (camera,renderer) => {
+      window.survey = (camera,renderer,scene) => {
+        window.surveyScene = scene
         camera.clearViewOffset()
         camera.fov = 55
         camera.position.set(505,457.2,650)
@@ -100,7 +103,7 @@ try {
       const source = await response.text()
       assert(source.includes('freeze && frozen') && source.includes('world.update(camera,'))
       const body = source.replace('freeze && frozen','false && frozen')
-        .replace('world.update(camera,','window.survey(camera,renderer); const beforeWorld = performance.now(); world.update(camera,')
+        .replace('world.update(camera,','window.survey(camera,renderer,scene); const beforeWorld = performance.now(); world.update(camera,')
         .replace('const heard =','window.updates.push(performance.now()-beforeWorld); const heard =')
       await route.fulfill({response,body})
     })
@@ -113,7 +116,16 @@ try {
     const cdp = await page.context().newCDPSession(page)
     await cdp.send('Performance.enable',{timeDomain:'threadTicks'})
     const metrics = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(m=>[m.name,m.value]))
-    for(const phase of ['stream','settled']){
+    const phases = ['stream','settled',...'ABBA'.repeat(paired)]
+    for(const [step,phase] of phases.entries()){
+      if (step>=2) {
+        if (step===2) console.log('paired',await page.evaluate(pairTerrain))
+        await page.evaluate(sim=>{
+          window.setTerrain(sim)
+          window.updates=[]
+        },phase==='B')
+        await page.waitForFunction(()=>window.updates.length>=8,null,{polling:100,timeout:120000})
+      }
       if(phase==='settled'){
         // Require idle worker queues over consecutive game frames, including
         // applying responses. Do not add another RAF during a timing window.
@@ -137,10 +149,12 @@ try {
           jobs:{tiles:window.jobs.tiles-jobs.tiles,stands:window.jobs.stands-jobs.stands,pending:window.jobs.pending}}
       },{phase,frames:phase==='stream'?90:frames})
       const after=await metrics()
+      assert(raw.cpuMs.length && raw.drawingBuffer.width, 'No WebGL frames, check for GPU context loss')
       raw.threadMs = 1000*(after.TaskDuration-before.TaskDuration)/raw.cpuMs.length
       const result = {startup,...summary(raw),threadMs:raw.threadMs, inventory:raw.inventory}
-      console.log(idx,mode,phase,JSON.stringify(result))
-      await writeFile(`${dir}/${idx}-${mode}-${phase}.json`,JSON.stringify({result,raw,errors}))
+      const name = step>=2 ? 'pair-'+(step-2)+'-'+phase : idx+'-'+mode+'-'+phase
+      console.log(name,JSON.stringify(result))
+      await writeFile(`${dir}/${name}.json`,JSON.stringify({result,raw,errors}))
       assert.match(raw.rendererInfo,/NVIDIA/)
     }
     if(idx<2) await page.screenshot({path:`${dir}/${mode}.png`})

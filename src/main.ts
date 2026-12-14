@@ -608,20 +608,24 @@ const ray = new T.Vector3(),
 function groundHit() {
   camera.getWorldDirection(ray)
   const at = camera.position.clone()
+  // Only distant ground locks; close by, the view stays free.
   for (let d = 0; d < 6000; d += 4) {
     at.addScaledVector(ray, 4)
-    if (at.y <= Math.max(0, altitude(at.x, at.z))) return at
+    if (at.y <= Math.max(0, altitude(at.x, at.z))) return d > 150 ? at : undefined
   }
   return undefined
 }
-function trackLock() {
+// The view follows the lock smoothly and lets go once it would swing far behind the wing,
+// rather than whipping around.
+function trackLock(dt: number) {
   if (!lock) return false
   ray.copy(lock).sub(camera.position).normalize()
   ray.applyQuaternion(turn.copy(aircraftModel.root.quaternion).invert())
   const o = Math.atan2(ray.x, -ray.z)
-  if (Math.abs(o) > 2.4) return false
-  orbit = o
-  tilt = clamp(Math.asin(clamp(ray.y, -1, 1)) + 0.18, -1.34, 1.15)
+  if (Math.abs(o) > 1.9) return false
+  const most = 2.5 * dt
+  orbit += clamp(o - orbit, -most, most)
+  tilt += clamp(clamp(Math.asin(clamp(ray.y, -1, 1)) + 0.18, -1.34, 1.15) - tilt, -most, most)
   return true
 }
 function lookAround(dt: number) {
@@ -630,7 +634,7 @@ function lookAround(dt: number) {
     if (dx || dy) lock = undefined
     else {
       lock ??= groundHit()
-      if (trackLock()) return
+      if (trackLock(dt)) return
       lock = undefined
     }
   } else lock = undefined

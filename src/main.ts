@@ -253,33 +253,17 @@ function finish() {
       ],
     )
   } else {
-    const time = p.time.toFixed(1)
-    const record = 'gg-time-' + from + '-' + practice
-    let best = ''
+    // Arrival is logged quietly and the flight carries on. Climb out and walk around, or fly on.
     try {
-      const value = Math.min(p.time, Number(localStorage.getItem(record)) || Infinity)
-      localStorage.setItem(record, String(value))
-      best = '<p>Best time <b>' + value.toFixed(1) + ' s</b></p>'
+      const record = 'gg-time-' + from + '-' + practice
+      localStorage.setItem(record, String(Math.min(p.time, Number(localStorage.getItem(record)) || Infinity)))
     } catch {
       /* Persistence may be disabled. */
     }
-    dialog(
-      'result',
-      'Arrived  /  ' + p.target.name,
-      'Welcome in',
-      '<p>Flight time <b>' +
-        time +
-        ' s</b></p>' +
-        best +
-        '<p>Touchdown <b>' +
-        (p.touchdown * ft).toFixed(1) +
-        ' ft/s</b></p>',
-      [
-        ['Fly back', () => launch(1 - from)],
-        ['Fly again', () => launch(from, practice)],
-        ['Main menu', home],
-      ],
-    )
+    from = p.destination
+    practice = false
+    p.destination = 1 - p.destination
+    p.airborne = p.time = 0
   }
 }
 $('start').onclick = () => launch()

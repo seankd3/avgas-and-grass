@@ -2,6 +2,7 @@ import { cascades } from './water/cascades'
 import { reflection } from '../render/reflection'
 import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
+import { mergedGeometryPool, type MergedChunk } from './geometryPool'
 import { channelGeometry } from './water/channel'
 import { vertexShader, fragmentShader } from './water/shader'
 import { gravel, waveSlopes } from './water/textures'
@@ -9,6 +10,40 @@ import { crestSpray } from './water/spray'
 import { waterWind } from './water/wind'
 import type { Atmosphere } from '../weather/atmosphere'
 import { sunlight } from './weather'
+
+export type WaterPatchData = {
+  position: Float32Array
+  flow: Float32Array
+  lane: Float32Array
+  index: ArrayLike<number>
+  sphere: T.Sphere
+}
+
+export type WaterHandle = {
+  chunk: MergedChunk
+  sphere: T.Sphere
+}
+
+export type WaterPool = {
+  add(data: WaterPatchData, visible?: boolean): WaterHandle
+  addFromTerrain(tile: T.BufferGeometry, visible?: boolean): WaterHandle | null
+  setVisible(handle: WaterHandle, visible: boolean): void
+  remove(handle: WaterHandle): void
+  flush(): void
+  dispose(): void
+}
+
+function splitShoreCount(flow: Float32Array, index: ArrayLike<number>) {
+  // channelGeometry appends all gravel (flow.w < 0) indices before water indices.
+  let lo = 0,
+    hi = index.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (flow[index[mid] * 4 + 3] < 0) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
 
 export function glacialRiver(
   scene: T.Scene,
@@ -57,9 +92,12 @@ export function glacialRiver(
   Object.assign(material.uniforms, sea.uniforms)
   const spray = crestSpray(scene, material)
   cascades(scene, field, material.uniforms.time)
+  let poolDisposer: (() => void) | undefined
   function dispose() {
     material.removeEventListener('dispose', dispose)
     scene.removeEventListener('childadded', added)
+    poolDisposer?.()
+    poolDisposer = undefined
     stones.dispose()
     waves.dispose()
     target.dispose()
@@ -67,10 +105,11 @@ export function glacialRiver(
   material.addEventListener('dispose', dispose)
   const { reflect, prepare: renderReflection, advance } = reflection(water, !observeTiles)
   const patches = new Set<T.Mesh>()
+  const pooledPatches = new Set<WaterHandle>()
   const frustum = new T.Frustum()
   const projScreen = new T.Matrix4()
   function hasVisiblePatch(camera: T.Camera) {
-    if (!patches.size) return false
+    if (!patches.size && !pooledPatches.size) return false
     frustum.setFromProjectionMatrix(
       projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
     )
@@ -78,6 +117,10 @@ export function glacialRiver(
       if (!patch.visible || !patch.parent?.visible) continue
       const sphere = patch.geometry.boundingSphere
       if (!sphere || frustum.intersectsSphere(sphere)) return true
+    }
+    for (const handle of pooledPatches) {
+      if (!handle.chunk.visible) continue
+      if (frustum.intersectsSphere(handle.sphere)) return true
     }
     return false
   }
@@ -87,6 +130,71 @@ export function glacialRiver(
   function prepare(renderer: T.WebGLRenderer, targetScene: T.Scene, camera: T.Camera) {
     if (!hasVisiblePatch(camera)) return
     renderReflection(renderer, targetScene, camera)
+  }
+  function createPool(): WaterPool {
+    const pool = mergedGeometryPool(
+      [
+        ['position', 3],
+        ['flow', 4],
+        ['lane', 2],
+      ],
+      true,
+      32768,
+      98304,
+    )
+    const mesh = new T.Mesh(pool.geometry, material)
+    mesh.renderOrder = 3
+    mesh.frustumCulled = false
+    mesh.matrixAutoUpdate = false
+    mesh.matrixWorldAutoUpdate = false
+    mesh.visible = false
+    mesh.onBeforeRender = reflect
+    scene.add(mesh)
+    function add(data: WaterPatchData, visible = true): WaterHandle {
+      const splitAt = splitShoreCount(data.flow, data.index)
+      const chunk = pool.add(
+        { position: data.position, flow: data.flow, lane: data.lane },
+        data.index,
+        visible,
+        splitAt,
+      )
+      const handle: WaterHandle = { chunk, sphere: data.sphere }
+      pooledPatches.add(handle)
+      return handle
+    }
+    function addFromTerrain(tile: T.BufferGeometry, visible = true): WaterHandle | null {
+      const geometry = channelGeometry(tile, surface)
+      if (!geometry) return null
+      if (!geometry.boundingSphere) geometry.computeBoundingSphere()
+      const handle = add(
+        {
+          position: geometry.getAttribute('position').array as Float32Array,
+          flow: geometry.getAttribute('flow').array as Float32Array,
+          lane: geometry.getAttribute('lane').array as Float32Array,
+          index: geometry.getIndex()!.array,
+          sphere: geometry.boundingSphere!,
+        },
+        visible,
+      )
+      geometry.dispose()
+      return handle
+    }
+    function setVisible(handle: WaterHandle, visible: boolean) {
+      pool.setVisible(handle.chunk, visible)
+    }
+    function remove(handle: WaterHandle) {
+      pooledPatches.delete(handle)
+      pool.remove(handle.chunk)
+    }
+    function flush() {
+      pool.flush(mesh)
+    }
+    function disposePool() {
+      pooledPatches.clear()
+      pool.dispose(mesh)
+    }
+    poolDisposer = disposePool
+    return { add, addFromTerrain, setVisible, remove, flush, dispose: disposePool }
   }
   // Terrain owns each patch's visibility and lifetime. Existing grids and
   // subsequently streamed tiles both supply indexed, world-space biome data.
@@ -124,5 +232,5 @@ export function glacialRiver(
     material.uniforms.time.value = time
     if (sun) material.uniforms.direct.value = sun.intensity / clear
   }
-  return Object.assign(update, { attach, prepare })
+  return Object.assign(update, { attach, createPool, prepare })
 }

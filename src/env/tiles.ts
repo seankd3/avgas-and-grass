@@ -3,30 +3,49 @@ import { altitude, watersheds, worldReady } from '../land'
 import { reflectLayer } from '../render/reflection'
 import { rootSize as root } from './alpine/horizon'
 import { transition, transitionWeight } from './alpine/morph'
-import { connectCrests } from './alpine/crest'
-import { treeline } from './treeline'
-import { row } from './patch'
+import { crestIndices } from './alpine/crest'
+import { fixedTilePool, mergedGeometryPool, type FixedTileHandle, type MergedChunk } from './geometryPool'
 import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
+import { cells, count as patchVerts, row } from './patch'
+import type { WaterHandle, WaterPool } from './river'
+import { distantRoots, treelineMaterial } from './treeline'
 import type { FinishedTile, Packed } from './tiles.worker'
 export { terrainPatch as patch } from './perimeter'
 
-function unpack(data: Packed) {
-  const geometry = new T.BufferGeometry()
-  for (const [key, array, itemSize] of data.attributes)
-    geometry.setAttribute(key, new T.BufferAttribute(array, itemSize))
-  geometry.setIndex(new T.BufferAttribute(data.index, 1))
-  geometry.boundingSphere = new T.Sphere(new T.Vector3().fromArray(data.center), data.radius)
-  return geometry
+const patchIndicesCount = (cells * cells + cells * 4) * 6
+const fineBucketSize = 2048
+const coarseBucketSize = 8192
+const terrainAttrs = [
+  ['position', 3],
+  ['normal', 3],
+  ['biome', 4],
+  ['grove', 4],
+  ['airfield', 4],
+] as const
+
+type TerrainPool = ReturnType<typeof fixedTilePool>
+type TerrainEntry = {
+  bucketKey: number
+  pool: TerrainPool
+  handle: FixedTileHandle
+}
+
+function unpackArrays(data: Packed) {
+  const arrays: Record<string, Float32Array> = {}
+  for (const [key, array] of data.attributes) arrays[key] = array as Float32Array
+  return arrays
 }
 
 type Tile = {
   x: number
   z: number
   size: number
-  mesh?: T.Mesh
-  points?: T.Points
-  brush?: T.Mesh | null
+  built?: boolean
+  land?: TerrainEntry | null
+  water?: WaterHandle | null
+  points?: MergedChunk
+  brush?: MergedChunk | null
   headwater?: boolean
   children?: Tile[]
   morph?: (amount: number) => void
@@ -36,11 +55,71 @@ export function stream(
   scene: T.Scene,
   material: T.Material,
   atlas: T.Texture,
-  attachWater: (tile: T.Mesh, water?: T.BufferGeometry | null) => void,
+  waterPool: WaterPool,
   brushMaterial: T.Material,
   recordRoot: (geometry: T.BufferGeometry) => void,
 ) {
-  const silhouettes = treeline(atlas)
+  const terrainBuckets = new Map<number, TerrainPool>()
+  const dirtyTerrainBuckets = new Set<number>()
+  function terrainBucket(x: number, z: number, size: number) {
+    const fine = size <= 1024
+    const span = fine ? fineBucketSize : coarseBucketSize
+    const bx = Math.floor(x / span)
+    const bz = Math.floor(z / span)
+    const key = ((bx * 4096 + bz) * 2) + (fine ? 1 : 0)
+    let pool = terrainBuckets.get(key)
+    if (!pool) {
+      const half = span * 0.5
+      const sphere = new T.Sphere(
+        new T.Vector3((bx + 0.5) * span, 800, (bz + 0.5) * span),
+        Math.hypot(half, half, 2600),
+      )
+      pool = fixedTilePool(material, patchVerts, patchIndicesCount, terrainAttrs, fine ? 32 : 16, sphere)
+      pool.mesh.receiveShadow = true
+      pool.mesh.renderOrder = 1
+      pool.mesh.layers.enable(reflectLayer)
+      scene.add(pool.mesh)
+      terrainBuckets.set(key, pool)
+    }
+    return { key, pool }
+  }
+
+  const brushPool = mergedGeometryPool(
+    [
+      ['position', 3],
+      ['color', 3],
+      ['uv', 2],
+    ],
+    true,
+    65536,
+    131072,
+  )
+  const brushMesh = new T.Mesh(brushPool.geometry, brushMaterial)
+  brushMesh.renderOrder = 2
+  brushMesh.frustumCulled = false
+  brushMesh.matrixAutoUpdate = false
+  brushMesh.matrixWorldAutoUpdate = false
+  brushMesh.visible = false
+  scene.add(brushMesh)
+
+  const treelinePool = mergedGeometryPool(
+    [
+      ['position', 3],
+      ['tree', 2],
+    ],
+    false,
+    32768,
+  )
+  const treelineMat = treelineMaterial(atlas)
+  const treelinePoints = new T.Points(treelinePool.geometry, treelineMat)
+  treelinePoints.renderOrder = 2
+  treelinePoints.layers.enable(reflectLayer)
+  treelinePoints.frustumCulled = false
+  treelinePoints.matrixAutoUpdate = false
+  treelinePoints.matrixWorldAutoUpdate = false
+  treelinePoints.visible = false
+  scene.add(treelinePoints)
+
   const roots = new Map<number, Tile>()
   const last = new T.Vector3(Infinity, 0, 0)
   let worker = typeof Worker === 'undefined' ? undefined :
@@ -55,11 +134,23 @@ export function stream(
     jobs.clear()
     requested.clear()
     results.clear()
+    for (const pool of terrainBuckets.values()) pool.dispose()
+    terrainBuckets.clear()
+    dirtyTerrainBuckets.clear()
+    brushPool.dispose(brushMesh)
+    treelinePool.dispose(treelinePoints)
+    treelineMat.dispose()
     material.removeEventListener('dispose', stop)
   }
   material.addEventListener('dispose', stop)
   if (worker) {
-    worker.onerror = stop
+    worker.onerror = () => {
+      worker?.terminate()
+      worker = undefined
+      jobs.clear()
+      requested.clear()
+      results.clear()
+    }
     worker.onmessage = ({ data }: MessageEvent<FinishedTile>) => {
       const tile = jobs.get(data.id)
       if (!tile) return
@@ -68,27 +159,88 @@ export function stream(
       results.set(tile, data)
     }
   }
-  function attachBrush(t: Tile, geometry?: T.BufferGeometry) {
+  function attachBrushGeometry(t: Tile, geometry?: T.BufferGeometry) {
     if (!geometry) {
       t.brush = null
       return
     }
-    t.brush = new T.Mesh(geometry, brushMaterial)
-    t.brush.renderOrder = 2
-    t.brush.visible = false
-    t.brush.matrixAutoUpdate = false
-    t.brush.matrixWorldAutoUpdate = false
-    scene.add(t.brush)
+    t.brush = brushPool.add(
+      {
+        position: geometry.getAttribute('position').array as Float32Array,
+        color: geometry.getAttribute('color').array as Float32Array,
+        uv: geometry.getAttribute('uv').array as Float32Array,
+      },
+      geometry.getIndex()!.array,
+      false,
+    )
+    geometry.dispose()
   }
-  function build(t: Tile, result?: FinishedTile) {
-    t.mesh = new T.Mesh(result ? unpack(result.land) : terrainPatch(t.x, t.z, t.size), material)
-    if (t.size === root) recordRoot(t.mesh.geometry)
-    if (t.size <= 1024) connectCrests(t.mesh.geometry, t.size)
-    t.mesh.receiveShadow = true
-    t.mesh.renderOrder = 1
-    t.mesh.layers.enable(reflectLayer)
-    t.mesh.matrixAutoUpdate = false
-    t.mesh.matrixWorldAutoUpdate = false
+  function attachBrushPacked(t: Tile, data: Packed | null) {
+    if (!data) {
+      t.brush = null
+      return
+    }
+    t.brush = brushPool.add(unpackArrays(data), data.index, false)
+  }
+  function setTileVisible(t: Tile, visible: boolean) {
+    if (t.land) {
+      t.land.pool.setVisible(t.land.handle, visible)
+      dirtyTerrainBuckets.add(t.land.bucketKey)
+    }
+    if (t.water) waterPool.setVisible(t.water, visible)
+  }
+  function createMorph(parent: TerrainEntry, child: TerrainEntry) {
+    const parentGeo = new T.BufferGeometry()
+    parentGeo.setAttribute('position', new T.BufferAttribute(parent.pool.readAttr(parent.handle, 'position'), 3))
+    parentGeo.setAttribute('normal', new T.BufferAttribute(parent.pool.readAttr(parent.handle, 'normal'), 3))
+    parentGeo.setIndex(new T.BufferAttribute(parent.handle.localIndices, 1))
+    const posBuf = child.pool.readAttr(child.handle, 'position').slice()
+    const normBuf = child.pool.readAttr(child.handle, 'normal').slice()
+    const posAttr = new T.BufferAttribute(posBuf, 3)
+    const normAttr = new T.BufferAttribute(normBuf, 3)
+    const childGeo = new T.BufferGeometry()
+    childGeo.setAttribute('position', posAttr)
+    childGeo.setAttribute('normal', normAttr)
+    const step = transition(parentGeo, childGeo)
+    return (amount: number) => {
+      const before = posAttr.version
+      step(amount)
+      if (posAttr.version !== before) {
+        child.pool.writeAttr(child.handle, 'position', posBuf)
+        child.pool.writeAttr(child.handle, 'normal', normBuf)
+      }
+    }
+  }
+  function build(t: Tile, result?: FinishedTile, visible = true) {
+    let landArrays: Record<string, Float32Array>
+    let baseIndices: Uint16Array
+    let syncTile: T.BufferGeometry | undefined
+    if (result) {
+      landArrays = unpackArrays(result.land)
+      baseIndices = result.land.index as Uint16Array
+    } else {
+      syncTile = terrainPatch(t.x, t.z, t.size)
+      landArrays = {
+        position: syncTile.getAttribute('position').array as Float32Array,
+        normal: syncTile.getAttribute('normal').array as Float32Array,
+        biome: syncTile.getAttribute('biome').array as Float32Array,
+        grove: syncTile.getAttribute('grove').array as Float32Array,
+        airfield: syncTile.getAttribute('airfield').array as Float32Array,
+      }
+      baseIndices = syncTile.getIndex()!.array as Uint16Array
+    }
+    if (t.size === root) {
+      if (syncTile) recordRoot(syncTile)
+      else {
+        const rootGeo = new T.BufferGeometry()
+        rootGeo.setAttribute('position', new T.BufferAttribute(landArrays.position, 3))
+        recordRoot(rootGeo)
+      }
+    }
+    const localIndices =
+      t.size <= 1024
+        ? (crestIndices(landArrays.position, landArrays.airfield, baseIndices, t.size) ?? baseIndices)
+        : baseIndices
     // A coarse tile can bridge both banks of a narrow creek. Keep at
     // least two samples across the meltwater threads on approach.
     if (
@@ -101,39 +253,58 @@ export function stream(
           Math.abs(t.x + t.size / 2 - w.center) < t.size / 2 + 1320,
       )
     ) {
-      const b = t.mesh.geometry.getAttribute('biome')
+      const b = landArrays.biome
       for (let k = 0; k < row * row; k++)
-        if (Math.abs(b.getX(k)) < t.size * 0.14) {
+        if (Math.abs(b[k * 4]) < t.size * 0.14) {
           t.headwater = true
           break
         }
     }
     if (t.size === 1024 && !exteriorTile(t.x, t.z, t.size)) {
-      t.points = silhouettes(t.x, t.z, result?.crowns)
-      if (t.points) {
-        t.points.layers.enable(reflectLayer)
-        t.points.matrixAutoUpdate = false
-        t.points.matrixWorldAutoUpdate = false
-        scene.add(t.points)
-      }
+      const { roots: r, trees: tr } = result?.crowns ?? distantRoots(t.x, t.z)
+      if (r.length) t.points = treelinePool.add({ position: r, tree: tr }, undefined, true)
     }
-    // Three reuses a single childadded event. A nested add during that
-    // dispatch would clear event.child before weather can bind the tile.
-    attachWater(t.mesh, result ? (result.water ? unpack(result.water) : null) : undefined)
-    // A fully submerged tile has an opaque water child covering every
-    // triangle. Cull only the bed, keeping its child and LOD owner active.
-    if (t.mesh.children.length) {
-      const ground = t.mesh.geometry.getAttribute('position')
-      let submerged = true
+    if (result) {
+      if (result.water) {
+        const w = unpackArrays(result.water)
+        t.water = waterPool.add(
+          {
+            position: w.position,
+            flow: w.flow,
+            lane: w.lane,
+            index: result.water.index,
+            sphere: new T.Sphere(new T.Vector3().fromArray(result.water.center), result.water.radius),
+          },
+          visible,
+        )
+      } else {
+        t.water = null
+      }
+    } else {
+      t.water = waterPool.addFromTerrain(syncTile!, visible)
+    }
+    // A fully submerged tile has an opaque water patch covering every
+    // triangle. Omit its land slot while keeping the water and LOD owner active.
+    let submerged = false
+    if (t.water) {
+      const pos = landArrays.position
+      submerged = true
       for (let k = 0; k < row * row; k++)
-        if (ground.getY(k) >= -0.24) {
+        if (pos[k * 3 + 1] >= -0.24) {
           submerged = false
           break
         }
-      if (submerged) t.mesh.layers.disableAll()
     }
-    if (result?.brush !== undefined) attachBrush(t, result.brush ? unpack(result.brush) : undefined)
-    scene.add(t.mesh)
+    if (submerged) {
+      t.land = null
+    } else {
+      const { key, pool } = terrainBucket(t.x, t.z, t.size)
+      t.land = { bucketKey: key, pool, handle: pool.add(landArrays, localIndices, visible) }
+      dirtyTerrainBuckets.add(key)
+    }
+    syncTile?.dispose()
+    if (result?.brush !== undefined) attachBrushPacked(t, result.brush)
+    t.built = true
   }
   function release(t: Tile) {
     const id = requested.get(t)
@@ -142,17 +313,25 @@ export function stream(
     results.delete(t)
     t.children?.forEach(release)
     if (t.brush) {
-      scene.remove(t.brush)
-      t.brush.geometry.dispose()
+      brushPool.remove(t.brush)
+      t.brush = null
     }
     if (t.points) {
-      scene.remove(t.points)
-      t.points.geometry.dispose()
+      treelinePool.remove(t.points)
+      t.points = undefined
     }
-    if (t.mesh) {
-      scene.remove(t.mesh)
-      t.mesh.geometry.dispose()
+    if (t.water) {
+      waterPool.remove(t.water)
+      t.water = null
     }
+    if (t.land) {
+      const { bucketKey, pool, handle } = t.land
+      pool.remove(handle)
+      dirtyTerrainBuckets.add(bucketKey)
+      t.land = null
+    }
+    t.morph = undefined
+    t.built = false
   }
   function distance(t: Tile, p: T.Vector3) {
     const dx = Math.max(0, t.x - p.x, p.x - t.x - t.size)
@@ -175,9 +354,9 @@ export function stream(
       const d = distance(t, p)
       if (t.size === 128 && d < 294 && t.brush === undefined && height < 305 && !exteriorTile(t.x, t.z, t.size)) {
         if (!initial && performance.now() > budget) pending = true
-        else attachBrush(t, groundBatch(t.x, t.z, t.size))
+        else attachBrushGeometry(t, groundBatch(t.x, t.z, t.size))
       }
-      if (t.brush) t.brush.visible = d < 228 && height < 490
+      if (t.brush) brushPool.setVisible(t.brush, d < 228 && height < 490)
       const refine = t.headwater && d < (t.children ? 2350 : 2100)
       if (
         t.size <= 32 || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
@@ -185,7 +364,7 @@ export function stream(
       ) {
         t.children?.forEach(release)
         t.children = undefined
-        t.mesh!.visible = true
+        setTileVisible(t, true)
         return
       }
       const size = t.size / 2
@@ -194,8 +373,8 @@ export function stream(
         z: t.z + (i >> 1) * size,
         size,
       }))
-      const ready = t.children.every((c) => c.mesh)
-      t.mesh!.visible = !ready
+      const ready = t.children.every((c) => c.built)
+      setTileVisible(t, !ready)
       if (!ready) {
         queue.push(t)
         return
@@ -205,64 +384,89 @@ export function stream(
       // nest. Leave the specially refined meltwater channels untouched.
       const amount = !t.headwater && t.size >= 256 ? transitionWeight(d, height, t.size) : 0
       for (const child of t.children) {
-        if (amount > 0 && !child.headwater && !child.mesh!.geometry.getAttribute('airfield').getZ(0))
-          child.morph ??= transition(t.mesh!.geometry, child.mesh!.geometry)
+        if (
+          amount > 0 &&
+          t.land &&
+          child.land &&
+          !child.headwater &&
+          !child.land.pool.readAttr(child.land.handle, 'airfield')[2]
+        ) {
+          child.morph ??= createMorph(t.land, child.land)
+        }
         child.morph?.(amount)
         if (amount === 0) child.morph = undefined
         visit(child)
       }
     }
-    for (const [id, t] of roots)
-      if (distance(t, p) > horizon + 500) {
-        release(t)
-        roots.delete(id)
-      }
-    const a = Math.floor(p.x / root),
-      b = Math.floor(p.z / root)
-    for (let i = a - 4; i <= a + 4; i++)
-      for (let j = b - 4; j <= b + 4; j++) {
-        const id = i * 128 + j
-        const t = { x: i * root, z: j * root, size: root }
-        if (roots.has(id) || distance(t, p) > horizon) continue
-        if (!initial && performance.now() > budget) {
-          pending = true
-          continue
+    try {
+      for (const [id, t] of roots)
+        if (distance(t, p) > horizon + 500) {
+          release(t)
+          roots.delete(id)
         }
-        roots.set(id, t)
-        build(t)
-      }
-    roots.forEach(visit)
-    // Always make progress even if traversal consumed this frame's budget.
-    let committed = 0
-    while (queue.length) {
-      queue.sort((a, b) => distance(b, p) - distance(a, p))
-      const t = queue.pop()!
-      for (const child of t.children!) {
-        if (child.mesh) continue
-        // The title screen renders once. Finish its foreground immediately.
-        if (committed && (!initial || distance(t, p) > 160) && performance.now() > budget) {
-          pending = true
-          return
-        }
-        const result = results.get(child)
-        if (worker && !initial && !result) {
-          pending = true
-          if (!requested.has(child) && jobs.size < 8) {
-            const id = ++sequence
-            jobs.set(id, child)
-            requested.set(child, id)
-            const { x, z, size } = child
-            const brush = size === 128 && distance(child, p) < 410 && height < 400 && !exteriorTile(x, z, size)
-            worker.postMessage({ id, x, z, size, brush })
+      const a = Math.floor(p.x / root),
+        b = Math.floor(p.z / root)
+      for (let i = a - 4; i <= a + 4; i++)
+        for (let j = b - 4; j <= b + 4; j++) {
+          const id = i * 128 + j
+          const t: Tile = { x: i * root, z: j * root, size: root }
+          if (roots.has(id) || distance(t, p) > horizon) continue
+          if (!initial && performance.now() > budget) {
+            pending = true
+            continue
           }
-          continue
+          roots.set(id, t)
+          build(t, undefined, true)
         }
-        results.delete(child)
-        build(child, result)
-        committed++
-        child.mesh!.visible = false
+      roots.forEach(visit)
+      // Always make progress even if traversal consumed this frame's budget.
+      let committed = 0
+      while (queue.length) {
+        queue.sort((a, b) => distance(b, p) - distance(a, p))
+        const t = queue.pop()!
+        for (const child of t.children!) {
+          if (child.built) continue
+          // The title screen renders once. Finish its foreground immediately.
+          if (committed && (!initial || distance(t, p) > 160) && performance.now() > budget) {
+            pending = true
+            return
+          }
+          const result = results.get(child)
+          if (worker && !initial && !result) {
+            pending = true
+            if (!requested.has(child) && jobs.size < 8) {
+              const id = ++sequence
+              jobs.set(id, child)
+              requested.set(child, id)
+              const { x, z, size } = child
+              const brush = size === 128 && distance(child, p) < 410 && height < 400 && !exteriorTile(x, z, size)
+              worker.postMessage({ id, x, z, size, brush })
+            }
+            continue
+          }
+          results.delete(child)
+          build(child, result, false)
+          committed++
+        }
+        if (t.children!.every((child) => child.built)) visit(t)
       }
-      if (t.children!.every(child => child.mesh)) visit(t)
+    } finally {
+      if (dirtyTerrainBuckets.size) {
+        for (const key of dirtyTerrainBuckets) {
+          const pool = terrainBuckets.get(key)
+          if (!pool) continue
+          if (pool.resident === 0) {
+            pool.dispose()
+            terrainBuckets.delete(key)
+          } else {
+            pool.flush()
+          }
+        }
+        dirtyTerrainBuckets.clear()
+      }
+      brushPool.flush(brushMesh)
+      treelinePool.flush(treelinePoints)
+      waterPool.flush()
     }
   }
 }

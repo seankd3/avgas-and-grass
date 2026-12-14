@@ -5,7 +5,40 @@ import type { Obstacles } from '../world'
 import { plant, size, type Stem, crownRange } from './plant'
 export { flyway, crownRange, size as plotSize } from './plant'
 
-type Plot = { trees: Stem[]; mesh?: T.InstancedMesh }
+const CELL_PLOTS = 3
+const CELL_SIZE = size * CELL_PLOTS
+const INITIAL_CAPACITY = 2048
+
+type Plot = {
+  id: number
+  cellId: number
+  trees: Stem[]
+  minY: number
+  maxY: number
+}
+
+type SuperCell = {
+  id: number
+  ci: number
+  cj: number
+  plots: Map<number, Plot>
+  totalTrees: number
+  mesh: T.InstancedMesh | null
+  capacity: number
+  count: number
+  rebuild: boolean
+  pending: Plot[]
+  minY: number
+  maxY: number
+  sphere: T.Sphere
+}
+
+function nextCapacity(needed: number) {
+  let cap = INITIAL_CAPACITY
+  while (cap < needed) cap *= 2
+  return cap
+}
+
 export function streamStands(
   scene: T.Scene,
   obstacles: Obstacles,
@@ -14,10 +47,23 @@ export function streamStands(
   near: T.InstancedMesh[],
 ) {
   const plots = new Map<number, Plot>()
+  const cells = new Map<number, SuperCell>()
+  const dirtyCells = new Set<SuperCell>()
+  const freeMeshes: T.InstancedMesh[] = []
+  const uploaded = new WeakSet<T.BufferAttribute>()
+  const tracked = new WeakSet<T.BufferAttribute>()
+  function trackUpload(attr: T.BufferAttribute) {
+    if (tracked.has(attr)) return
+    tracked.add(attr)
+    attr.onUpload(() => {
+      uploaded.add(attr)
+    })
+  }
   const matrix = new T.Matrix4(),
     color = new T.Color(),
     obj = new T.Object3D()
   const key = (i: number, j: number) => i * 1024 + j
+  const cellCoord = (n: number) => Math.floor(n / CELL_PLOTS)
   // Only the immediate neighbourhood participates in collisions. Prepare
   // outer stands on a bounded queue, consuming finished plots in update().
   let worker = typeof Worker === 'undefined' ? undefined :
@@ -39,27 +85,198 @@ export function streamStands(
       waiting.clear()
     }
   }
-  function load(i: number, j: number, trees: Stem[]) {
-    const plot: Plot = { trees }
-    plots.set(key(i, j), plot)
-    if (!trees.length) return
-    const mesh = new T.InstancedMesh(cards, far, trees.length)
+  function createCellMesh(cap: number, sphere: T.Sphere) {
+    const mesh = new T.InstancedMesh(cards, far, cap)
     mesh.renderOrder = 2
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
     mesh.layers.enable(reflectLayer)
-    for (const [k, t] of trees.entries()) {
-      mesh.setMatrixAt(k, matrix.makeScale(t.width, t.h, t.width).setPosition(t.x, t.y - 0.28, t.z))
-      mesh.setColorAt(k, crownColor(color, t))
+    mesh.boundingSphere = sphere
+    mesh.count = 0
+    trackUpload(mesh.instanceMatrix)
+    return mesh
+  }
+  function acquireMesh(needed: number, sphere: T.Sphere) {
+    for (let k = freeMeshes.length - 1; k >= 0; k--) {
+      if (freeMeshes[k].instanceMatrix.count >= needed) {
+        const mesh = freeMeshes.splice(k, 1)[0]
+        mesh.boundingSphere = sphere
+        mesh.count = 0
+        mesh.visible = true
+        scene.add(mesh)
+        return mesh
+      }
     }
-    mesh.computeBoundingSphere()
+    const mesh = createCellMesh(nextCapacity(needed), sphere)
     scene.add(mesh)
-    plot.mesh = mesh
+    return mesh
+  }
+  function releaseMesh(mesh: T.InstancedMesh) {
+    mesh.removeFromParent()
+    mesh.count = 0
+    freeMeshes.push(mesh)
+  }
+  function updateCellSphere(cell: SuperCell) {
+    const lo = Number.isFinite(cell.minY) ? cell.minY : 0
+    const hi = Number.isFinite(cell.maxY) ? cell.maxY : 0
+    cell.sphere.center.set(
+      (cell.ci + 0.5) * CELL_SIZE,
+      (lo + hi) * 0.5,
+      (cell.cj + 0.5) * CELL_SIZE,
+    )
+    cell.sphere.radius = Math.hypot(CELL_SIZE * 0.5, CELL_SIZE * 0.5, (hi - lo) * 0.5 + 32)
+  }
+  function writePlot(mesh: T.InstancedMesh, offset: number, trees: Stem[]) {
+    for (let k = 0; k < trees.length; k++) {
+      const t = trees[k]
+      mesh.setMatrixAt(offset + k, matrix.makeScale(t.width, t.h, t.width).setPosition(t.x, t.y - 0.28, t.z))
+      mesh.setColorAt(offset + k, crownColor(color, t))
+    }
+    if (mesh.instanceColor) trackUpload(mesh.instanceColor)
+  }
+  function markRanges(mesh: T.InstancedMesh, start: number, count: number, clear: boolean) {
+    if (count <= 0) return
+    const mat = mesh.instanceMatrix
+    if (uploaded.has(mat)) {
+      if (clear) mat.clearUpdateRanges()
+      mat.addUpdateRange(start * mat.itemSize, count * mat.itemSize)
+      mat.needsUpdate = true
+    }
+    const col = mesh.instanceColor
+    if (col && uploaded.has(col)) {
+      if (clear) col.clearUpdateRanges()
+      col.addUpdateRange(start * col.itemSize, count * col.itemSize)
+      col.needsUpdate = true
+    }
+  }
+  function flushCells() {
+    if (!dirtyCells.size) return
+    for (const cell of dirtyCells) {
+      if (!cell.plots.size) {
+        if (cell.mesh) {
+          releaseMesh(cell.mesh)
+          cell.mesh = null
+          cell.capacity = cell.count = 0
+        }
+        cells.delete(cell.id)
+        continue
+      }
+      const needed = cell.totalTrees
+      if (needed === 0) {
+        if (cell.mesh) {
+          releaseMesh(cell.mesh)
+          cell.mesh = null
+          cell.capacity = cell.count = 0
+        }
+        cell.rebuild = false
+        cell.pending.length = 0
+        continue
+      }
+      let fresh = false
+      if (!cell.mesh) {
+        cell.mesh = acquireMesh(needed, cell.sphere)
+        cell.capacity = cell.mesh.instanceMatrix.count
+        cell.count = 0
+        cell.rebuild = true
+        fresh = true
+      } else if (needed > cell.capacity) {
+        cell.mesh.removeFromParent()
+        cell.mesh.dispose()
+        cell.mesh = createCellMesh(nextCapacity(needed), cell.sphere)
+        scene.add(cell.mesh)
+        cell.capacity = cell.mesh.instanceMatrix.count
+        cell.count = 0
+        cell.rebuild = true
+        fresh = true
+      }
+      const mesh = cell.mesh
+      if (cell.rebuild) {
+        let offset = 0
+        let minY = Infinity
+        let maxY = -Infinity
+        for (const plot of cell.plots.values()) {
+          if (!plot.trees.length) continue
+          writePlot(mesh, offset, plot.trees)
+          offset += plot.trees.length
+          if (plot.minY < minY) minY = plot.minY
+          if (plot.maxY > maxY) maxY = plot.maxY
+        }
+        cell.count = mesh.count = offset
+        cell.minY = minY
+        cell.maxY = maxY
+        updateCellSphere(cell)
+        markRanges(mesh, 0, offset, true)
+        if (fresh) visDirty = true
+      } else if (cell.pending.length) {
+        const start = cell.count
+        let offset = start
+        for (let k = 0; k < cell.pending.length; k++) {
+          const plot = cell.pending[k]
+          if (!plot.trees.length) continue
+          writePlot(mesh, offset, plot.trees)
+          offset += plot.trees.length
+          if (plot.minY < cell.minY) cell.minY = plot.minY
+          if (plot.maxY > cell.maxY) cell.maxY = plot.maxY
+        }
+        cell.count = mesh.count = offset
+        updateCellSphere(cell)
+        markRanges(mesh, start, offset - start, false)
+      }
+      cell.rebuild = false
+      cell.pending.length = 0
+    }
+    dirtyCells.clear()
+  }
+  function load(i: number, j: number, trees: Stem[]) {
+    const id = key(i, j)
+    const ci = cellCoord(i),
+      cj = cellCoord(j)
+    const cellId = key(ci, cj)
+    let minY = Infinity,
+      maxY = -Infinity
+    for (let k = 0; k < trees.length; k++) {
+      const t = trees[k]
+      if (t.y < minY) minY = t.y
+      if (t.y + t.h > maxY) maxY = t.y + t.h
+    }
+    const plot: Plot = { id, cellId, trees, minY, maxY }
+    plots.set(id, plot)
+    if (!trees.length) return
+    let cell = cells.get(cellId)
+    if (!cell) {
+      cell = {
+        id: cellId,
+        ci,
+        cj,
+        plots: new Map(),
+        totalTrees: 0,
+        mesh: null,
+        capacity: 0,
+        count: 0,
+        rebuild: true,
+        pending: [],
+        minY: Infinity,
+        maxY: -Infinity,
+        sphere: new T.Sphere(),
+      }
+      cells.set(cellId, cell)
+    }
+    cell.plots.set(id, plot)
+    cell.totalTrees += trees.length
+    if (!cell.rebuild) cell.pending.push(plot)
+    dirtyCells.add(cell)
     visDirty = true
   }
   cards.addEventListener('dispose', () => {
     worker?.terminate()
-    for (const plot of plots.values()) plot.mesh?.dispose()
+    for (const cell of cells.values()) {
+      cell.mesh?.removeFromParent()
+      cell.mesh?.dispose()
+    }
+    for (const mesh of freeMeshes) mesh.dispose()
+    freeMeshes.length = 0
+    cells.clear()
+    dirtyCells.clear()
     plots.clear()
   })
   // Rapier's static broad phase is built once. Narrow-phase queries need only
@@ -105,9 +322,16 @@ export function streamStands(
           const dx = Math.round((id - last) / 1024),
             dz = id - last - dx * 1024
           if (dx * dx + dz * dz <= 100) continue
-          plot.mesh?.removeFromParent()
-          plot.mesh?.dispose()
           plots.delete(id)
+          if (plot.trees.length) {
+            const cell = cells.get(plot.cellId)
+            if (cell && cell.plots.delete(id)) {
+              cell.totalTrees -= plot.trees.length
+              cell.rebuild = true
+              cell.pending.length = 0
+              dirtyCells.add(cell)
+            }
+          }
         }
         visDirty = true
       }
@@ -134,6 +358,7 @@ export function streamStands(
         }
         next++
       }
+      flushCells()
       // Keep a buffer outside the shader fade. Returning across a plot edge
       // reuses the same matrices, and never draws a fully faded stand.
       // Hysteresis is 48 m, so skipping sweeps until the camera moves >8 m is exact.
@@ -145,9 +370,10 @@ export function streamStands(
         visX = p.x
         visY = p.y
         visZ = p.z
-        for (const { mesh } of plots.values()) {
-          if (!mesh?.boundingSphere) continue
-          const { center, radius } = mesh.boundingSphere
+        for (const cell of cells.values()) {
+          const mesh = cell.mesh
+          if (!mesh) continue
+          const { center, radius } = cell.sphere
           const limit = crownRange + radius + (mesh.visible ? 48 : 0)
           mesh.visible = center.distanceToSquared(p) <= limit * limit
         }

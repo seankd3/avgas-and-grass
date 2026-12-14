@@ -17,7 +17,7 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
   const light = weather(scene, detail)
   const trees = forest(scene, obstacles, altitude)
   const river = glacialRiver(scene, detail, altitude, false, reflectionWidth)
-  const ground = terrain(scene, detail, trees.shadows, trees.crowns, river.attach)
+  const ground = terrain(scene, detail, trees.shadows, trees.crowns, river.createPool())
   const places = destinations(scene, obstacles, light.system.wind)
   const grass = shoulders(scene)
   return {

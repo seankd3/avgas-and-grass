@@ -8,6 +8,7 @@ import { jointMap } from './alpine/joints'
 import { ridgeLighting, ridgeMap } from './alpine/horizon'
 import { highCountry, slabs } from './alpine/material'
 import { groundRelief } from './tundra'
+import type { WaterPool } from './river'
 export { canopy } from './canopy'
 
 // Standalone terrain builds have no regional data module. Vite resolves
@@ -22,7 +23,7 @@ export function terrain(
   field: T.Texture,
   shadows: T.Texture,
   { atlas, branches }: { atlas: T.Texture; branches: T.Texture },
-  attachWater: (tile: T.Mesh, water?: T.BufferGeometry | null) => void,
+  waterPool: WaterPool,
 ) {
   const material = new T.MeshLambertMaterial()
   const crowns = crownAtlas()
@@ -351,5 +352,5 @@ export function terrain(
       `,
         )
   }
-  return stream(scene, material, atlas, attachWater, understory(branches, shadows), ridges.record)
+  return stream(scene, material, atlas, waterPool, understory(branches, shadows), ridges.record)
 }

@@ -3,10 +3,7 @@ import { altitude, bank, random } from '../land'
 import { ecology, hardwoods } from './ecology'
 import { crownSampling } from './crowns'
 
-// A 1024 m parent is resident out to at least 2048 * 1.28 m. Own the
-// silhouettes here, independently of which terrain children are visible.
-// Roots are sampled once, never copied from the regularly spaced vertices.
-export function treeline(atlas: T.Texture) {
+export function treelineMaterial(atlas: T.Texture) {
   const material = new T.PointsMaterial({ map: atlas, size: 1, alphaToCoverage: true })
   material.onBeforeCompile = (shader) => {
     const vars = 'varying float treeId, visibility;\n'
@@ -46,6 +43,14 @@ export function treeline(atlas: T.Texture) {
     `,
       )
   }
+  return material
+}
+
+// A 1024 m parent is resident out to at least 2048 * 1.28 m. Own the
+// silhouettes here, independently of which terrain children are visible.
+// Roots are sampled once, never copied from the regularly spaced vertices.
+export function treeline(atlas: T.Texture) {
+  const material = treelineMaterial(atlas)
   return (x: number, z: number, prepared?: ReturnType<typeof distantRoots>) => {
     const { roots, trees } = prepared ?? distantRoots(x, z)
     if (!roots.length) return

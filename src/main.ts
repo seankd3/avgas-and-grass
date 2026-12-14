@@ -1401,6 +1401,13 @@ function fromReload() {
   }
 }
 let raf = 0
+// ── Development inspection handle for playtests (like src/player's __onFoot). ──
+if (import.meta.env.DEV)
+  (globalThis as { __gg?: object }).__gg = {
+    plane: p, scene, camera, career, systems, nav, world, wildlife, cockpitControls, onFoot,
+    state: () => ({ mode, cockpit, modal, from, practice }),
+  }
+// ── end inspection handle ──
 if (!live || !(restore(carried.game) || fromReload())) home()
 nav.setJob(from, p.destination)
 visible('loading', false)

@@ -98,6 +98,7 @@ export function glacialRiver(
     scene.removeEventListener('childadded', added)
     poolDisposer?.()
     poolDisposer = undefined
+    spray.dispose()
     stones.dispose()
     waves.dispose()
     target.dispose()

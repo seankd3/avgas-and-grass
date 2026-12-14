@@ -70,7 +70,7 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
   mesh.renderOrder = 4
   scene.add(mesh)
   let lastX = Infinity, lastZ = Infinity
-  return (eye: T.Vector3, strong: boolean) => {
+  function update(eye: T.Vector3, strong: boolean) {
     if (!strong || eye.y > 58) {
       mesh.visible = false
       return
@@ -97,4 +97,12 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
     }
     mesh.visible = geometry.instanceCount > 0
   }
+  return Object.assign(update, {
+    dispose() {
+      mesh.removeFromParent()
+      geometry.dispose()
+      quad.dispose()
+      material.dispose()
+    },
+  })
 }

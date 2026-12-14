@@ -151,6 +151,12 @@ export class Live {
   dispose() {
     this.close()
     for (const f of this.cleanup) f()
+    this.rendered.clear()
+    this.lines.length = 0
+    this.batch.length = 0
+    this.shotCanvas = undefined
+    this.state = () => null
+    this.output = () => undefined
   }
 
   private update(s: Status) {
@@ -279,7 +285,12 @@ export class Live {
       })
       if (session !== this.session) throw new Error('superseded')
       ctx = new AudioContext()
-      await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([tap], { type: 'text/javascript' })))
+      const moduleUrl = URL.createObjectURL(new Blob([tap], { type: 'text/javascript' }))
+      try {
+        await ctx.audioWorklet.addModule(moduleUrl)
+      } finally {
+        URL.revokeObjectURL(moduleUrl)
+      }
       if (session !== this.session) throw new Error('superseded')
       const node = new AudioWorkletNode(ctx, 'gg-tap')
       const rate = ctx.sampleRate
@@ -406,12 +417,14 @@ export class Live {
     )
   }
 
+  private shotCanvas?: HTMLCanvasElement
+
   private grab(width: number, quality: number) {
     const w = Math.min(width, this.canvas.width),
       h = Math.round((w * this.canvas.height) / this.canvas.width)
-    const copy = document.createElement('canvas')
-    copy.width = w
-    copy.height = h
+    const copy = (this.shotCanvas ??= document.createElement('canvas'))
+    if (copy.width !== w) copy.width = w
+    if (copy.height !== h) copy.height = h
     copy.getContext('2d')!.drawImage(this.canvas, 0, 0, w, h)
     return new Promise<Blob | null>((resolve) => copy.toBlob(resolve, 'image/jpeg', quality))
   }

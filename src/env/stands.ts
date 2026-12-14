@@ -7,6 +7,7 @@ export { flyway, crownRange, size as plotSize } from './plant'
 const CELL_PLOTS = 3
 const CELL_SIZE = size * CELL_PLOTS
 const INITIAL_CAPACITY = 2048
+const MAX_FREE_MESHES = 24
 
 type Plot = {
   id: number
@@ -114,7 +115,21 @@ export function streamStands(
   function releaseMesh(mesh: T.InstancedMesh) {
     mesh.removeFromParent()
     mesh.count = 0
-    freeMeshes.push(mesh)
+    if (freeMeshes.length < MAX_FREE_MESHES) {
+      freeMeshes.push(mesh)
+      return
+    }
+    // Keep the larger reusable capacities and dispose the smallest surplus mesh.
+    let smallest = 0
+    for (let k = 1; k < freeMeshes.length; k++) {
+      if (freeMeshes[k].instanceMatrix.count < freeMeshes[smallest].instanceMatrix.count) smallest = k
+    }
+    if (mesh.instanceMatrix.count > freeMeshes[smallest].instanceMatrix.count) {
+      freeMeshes[smallest].dispose()
+      freeMeshes[smallest] = mesh
+    } else {
+      mesh.dispose()
+    }
   }
   function updateCellSphere(cell: SuperCell) {
     const lo = Number.isFinite(cell.minY) ? cell.minY : 0

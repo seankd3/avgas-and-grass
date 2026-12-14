@@ -182,14 +182,25 @@ career.on((e) => {
 // Frees GPU memory and physics for a world or model that is being replaced.
 function release(root: T.Object3D, physics?: { dispose(): void }) {
   physics?.dispose()
-  root.traverse((o) => {
+  // Snapshot nodes first: material/geometry dispose listeners remove pooled meshes from the scene.
+  const nodes: T.Object3D[] = []
+  root.traverse((o) => nodes.push(o))
+  const textures = new Set<T.Texture>()
+  for (const o of nodes) {
     const m = o as T.Mesh
+    if (m instanceof T.InstancedMesh || m instanceof T.BatchedMesh) m.dispose()
     m.geometry?.dispose()
     for (const material of [m.material ?? []].flat()) {
-      for (const value of Object.values(material)) if (value instanceof T.Texture) value.dispose()
+      for (const value of Object.values(material)) if (value instanceof T.Texture) textures.add(value)
+      if (material instanceof T.ShaderMaterial) {
+        for (const uniform of Object.values(material.uniforms)) {
+          if (uniform?.value instanceof T.Texture) textures.add(uniform.value)
+        }
+      }
       material.dispose()
     }
-  })
+  }
+  for (const texture of textures) texture.dispose()
 }
 const pad = carried.pad instanceof Xbox ? carried.pad : new Xbox()
 let usingPad = false
@@ -1706,6 +1717,9 @@ if (!carried.scene) {
   aircraftModel.illuminate(camera, world.weather, true, true)
   await pipeline.precompile(camera)
 }
+// Release consumed HMR carry-over references so replaced worlds, scenes,
+// physics worlds, and snapshots are not pinned in import.meta.hot.data.
+for (const key of Object.keys(carried)) delete (carried as Record<string, unknown>)[key]
 visible('loading', false)
 raf = requestAnimationFrame(frame)
 if (live && import.meta.hot) {

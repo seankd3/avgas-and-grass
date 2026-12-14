@@ -1,4 +1,9 @@
 import * as T from 'three'
+import { Atmosphere, presets } from '../weather/atmosphere'
+import { weatherAudio } from '../weather/audio'
+import { windshield } from '../weather/glass'
+import { precipitation } from '../weather/precipitation'
+import { skyDome } from '../weather/sky'
 import { blend, clamp, random, smooth } from '../land'
 
 // One periodic, mipmapped field for the sky, water and ground. RG store the
@@ -55,8 +60,6 @@ export function surfaceNoise() {
 export const sunlight = new T.Vector3(-1, 0.39, -0.58).normalize()
 
 export function weather(scene: T.Scene, field: T.Texture) {
-  scene.background = new T.Color(0xffe0bc)
-  scene.fog = new T.FogExp2(0xa5bbcd, 0.00028)
   const sun = new T.DirectionalLight(0xffdcaa, 4.1)
   const hemi = new T.HemisphereLight(0xc3deff, 0xc0a591, 1.45)
   scene.add(sun, sun.target, hemi)
@@ -72,56 +75,30 @@ export function weather(scene: T.Scene, field: T.Texture) {
   })
   sun.shadow.bias = -0.00013
   sun.shadow.normalBias = 0.024
-  const sky = new T.Mesh(
-    new T.SphereGeometry(14000, 32, 16),
-    new T.ShaderMaterial({
-      side: T.BackSide,
-      depthWrite: false,
-      uniforms: { sun: { value: sunlight }, field: { value: field } },
-      vertexShader: `
-      varying vec3 ray;
-      void main(){
-        ray = position;
-        gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.);
-      }`,
-      fragmentShader: `
-      uniform vec3 sun;
-      uniform sampler2D field;
-      varying vec3 ray;
-      void main(){
-        vec3 d = normalize(ray);
-        float h = max(0., d.y);
-        float mu = max(0., dot(d, sun));
-        vec3 horizon = mix(vec3(.68,.72,.76),vec3(1.,.66,.37),.35 + .65*mu);
-        vec3 sky = mix(vec3(.036,.145,.34),vec3(.29,.54,.79),exp(-2.9*h));
-        sky = mix(sky,horizon,exp(-7.2*h));
-        sky += vec3(1.,.65,.32)*(.34*pow(mu,7.) + .64*pow(mu,80.));
-        // Two cloud decks projected onto the sphere. Offset samples light
-        // the edge facing the sun and leave a cool shadow under the core.
-        vec2 uv = d.xz / (h+.046) * vec2(.084,.145) + cameraPosition.xz*.000045;
-        float cirrus = texture2D(field,uv*vec2(.78,3.4)).b;
-        sky = mix(sky,vec3(.98,.85,.73),.29*smoothstep(.5,.77,cirrus)*smoothstep(.09,.3,h));
-        float vapour = texture2D(field,uv).b + .27*texture2D(field,uv*3.3).b;
-        float shade = texture2D(field,uv+sun.xz*.014).b;
-        vec3 cloud = mix(vec3(.41,.48,.59),vec3(1.15,.93,.71),smoothstep(.43,.74,vapour-shade*.26));
-        sky = mix(sky,cloud,smoothstep(.665,.81,vapour)*smoothstep(.06,.21,h)*.91);
-        sky += vec3(1.,.77,.46)*(.8*pow(mu,800.) + 2.*smoothstep(.999955,.999981,mu));
-        gl_FragColor = vec4(sky,1.);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-    }),
-  )
-  sky.frustumCulled = false
-  sky.renderOrder = 5
-  scene.add(sky)
+  const system = Object.assign(new Atmosphere(), {
+    visibility: presets.clear.range,
+    update(camera: T.Camera, cockpit?: T.Object3D, audio?: AudioContext) {
+      system.visibility = dome.update(camera)
+      drops(camera)
+      glass(cockpit)
+      sound.update(cockpit ? audio : undefined)
+    },
+  })
+  const dome = skyDome(scene, field, sun, hemi, sunlight, system)
+  const drops = precipitation(scene, system)
+  const glass = windshield(field, system)
+  const sound = weatherAudio(system)
   // main disposes scene materials when live play replaces this world.
-  sky.material.addEventListener('dispose', () => {
+  dome.sky.material.addEventListener('dispose', () => {
+    sound.dispose()
     field.dispose()
     sun.shadow.dispose()
   })
-  return (focus: T.Vector3) => {
+  const light = (focus: T.Vector3) => {
     sun.position.copy(focus).addScaledVector(sunlight, 115)
     sun.target.position.copy(focus)
   }
+  // Preserve landscape's light(focus) call and expose the fixed-step
+  // simulation separately from per-view rendering and audio.
+  return Object.assign(light, { system })
 }

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { smooth } from '../land'
 import { box, group, rod } from '../shapes'
 import { cut, dye, finish, piping, sew, span, type Ring } from '../player/clothing'
 
@@ -43,7 +44,10 @@ function jeans(fabric: T.Material, side: number, thigh: boolean) {
     const fabricRadius = thigh ? 0.1 - 0.023 * t : 0.077 - 0.013 * t
     const taper = i === 0 || i === 32 ? 0.005 : i === 1 || i === 31 ? 0.7 : 1
     const r = fabricRadius * taper
-    rings.push([(length + 0.116) * t - 0.058, r * 0.93, r])
+    // Denim pulls flat over the bent knee and, on the right thigh, under the board.
+    const taut = thigh ? Math.max(smooth(0.62, 0.93, t), side > 0 ? 0.55 * smooth(0.28, 0.5, t) : 0)
+      : 1 - smooth(0.07, 0.33, t)
+    rings.push([(length + 0.116) * t - 0.058, r * 0.93, r, 0, 0, 1, taut])
   }
   const denim = cut(leg, fabric, 0x4b5d6f, rings, 0.056, 28)
   // Lay the two rows of topstitching directly on the folded twill.

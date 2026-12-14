@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { smooth } from '../land'
 import { mesh } from '../shapes'
 import { cut, dye, sew, span, type Ring } from './clothing'
 import { glove } from './glove'
@@ -8,12 +9,22 @@ const canvas = 0x847653
 function sleeve(m: T.Material, upper: boolean) {
   const cloth = new T.Group()
   const rings: Ring[] = []
+  const length = upper ? 0.38 : 0.344
+  // Keep the original 33 stations; on the forearm cluster them around the cuff
+  // bunching zone (z ≈ 0.12–0.23 m) so folds stay crisp without adding triangles.
+  const warp = (u: number) => u - 0.095 * Math.sin(Math.PI * 2 * (u - 0.65)) * Math.exp(-(((u - 0.65) / 0.32) ** 2))
+  const w0 = warp(0), w1 = warp(1)
   for (let i = 0; i <= 32; i++) {
-    const t = i / 32
-    const fold = 0.004 * Math.sin(37 * t) * (1 - t)
+    const u = i / 32
+    const t = upper ? u : (warp(u) - w0) / (w1 - w0)
+    const z = length * t - 0.045
+    const bunch = upper ? 0 : smooth(0.12, 0.19, z) * (1 - smooth(0.214, 0.229, z))
+    // Rounded rolls with tight creases between them.
+    const ridge = 2 * Math.abs(Math.sin(z * Math.PI / 0.019 + 1.1 * Math.sin(z * 97))) - 1
+    const fold = 0.004 * Math.sin(37 * t) * (1 - t) * (1 - bunch) + bunch * (0.003 + 0.0034 * ridge)
     const r = (upper ? 0.078 - 0.014 * t : 0.067 - 0.015 * t) + fold
     const taper = i === 0 || i === 32 ? 0.005 : i === 1 || i === 31 ? 0.69 : 1
-    rings.push([(upper ? 0.38 : 0.344) * t - 0.045, r * taper, r * taper * 0.97])
+    rings.push([z, r * taper, r * taper * 0.97, 0, 0, 1 + 0.75 * bunch])
   }
   cut(cloth, m, canvas, rings, 0.073, 28)
   if (!upper) {

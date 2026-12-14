@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { loft, type Point } from '../airframe/skin'
-import { blend } from '../land'
+import { blend, smooth } from '../land'
 import { mesh } from '../shapes'
 import { dye, sew } from './clothing'
 
@@ -97,7 +97,7 @@ const grips = {
 } satisfies Record<string, Grip>
 export type Grasp = keyof typeof grips
 
-const tan = 0xd59553, oxblood = 0x804329, welt = 0xb87038
+const tan = 0xd59553, oxblood = 0x804329, welt = 0xb87038, oil = 0xa8673a
 function gauntlet(m: T.Material) {
   const palm = new T.Group()
   // Distance from the knuckles, dorsal thickness, span, centre, atlas row.
@@ -181,12 +181,24 @@ export function glove(m: T.Material) {
   skin.setIndex(index)
   skin.setAttribute('position', pos)
   skin.setAttribute('uv', uv)
-  const fingers = dye(mesh(palm, skin, m), tan, i => {
+  // Oil and handling darken the deerskin where it works the controls: the
+  // pads and tips of the fingers and the whole thumb. Each knuckle creases
+  // on its palm side.
+  const colors = new Float32Array(count * 3)
+  const c = new T.Color(), oiled = new T.Color(oil)
+  for (let i = 0; i < count; i++) {
     const digit = Math.floor(i / stride / rows.length), row = Math.floor(i / stride) % rows.length
-    const [x, y] = circle[i % stride]
+    const s = rows[row][0], [x, y] = circle[i % stride]
     const edge = digit === 4 || (digit === 0 && y > 0) || (digit === 3 && y < 0)
-    return (edge ? 1 : 1 - 0.52 * Math.abs(y) ** 4) * (0.9 + 0.12 * x + (row > 22 ? 0.1 : 0))
-  })
+    const pad = Math.max(0, -x)
+    const polish = digit === 4 ? 0.35 + 0.45 * smooth(1.2, 2.6, s) * (0.5 + 0.5 * pad)
+      : smooth(2.1, 2.8, s) * (0.4 + 0.6 * pad)
+    const crease = pad * (Math.exp(-(((s - 1) / 0.16) ** 2)) + Math.exp(-(((s - 2) / 0.14) ** 2)))
+    const shade = (edge ? 1 : 1 - 0.52 * Math.abs(y) ** 4) * (0.9 + 0.12 * x + (row > 22 ? 0.06 : 0)) * (1 - 0.3 * crease)
+    c.setHex(tan).lerp(oiled, polish).multiplyScalar(shade).toArray(colors, 3 * i)
+  }
+  skin.setAttribute('color', new T.BufferAttribute(colors, 3))
+  const fingers = mesh(palm, skin, m)
   fingers.userData.pilot = true
   fingers.castShadow = false
   fingers.name = 'Articulated leather'

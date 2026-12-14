@@ -60,18 +60,26 @@ export function dye(part: T.Mesh, color: number, shade?: (i: number) => number) 
 }
 
 // Stations down -Z. A seam follows the outside of the pattern, and extra
-// fabric gathers on the inside of the bend.
-export type Ring = [distance: number, width: number, depth: number, x?: number, y?: number]
+// fabric gathers on the inside of the bend. Gather scales the folds where
+// cloth stacks against something, as a sleeve does above the cuff. Taut
+// draws the +Y face flat and pale over a bent knee or under the lap board,
+// and pushes its slack into deeper folds on the -Y face.
+export type Ring = [distance: number, width: number, depth: number, x?: number, y?: number, gather?: number, taut?: number]
 export function cut(parent: T.Group, m: T.Material, color: number, rings: Ring[], pleat = 0, sides = 24) {
   const shade: number[] = []
   const part = loft(parent, m, rings.length, sides + 1, (i, j) => {
-    const [z, w, h, x = 0, y = 0] = rings[i]
+    const [z, w, h, x = 0, y = 0, gather = 1, taut = 0] = rings[i]
     const a = j * Math.PI * 2 / sides
+    const s = Math.sin(a), outside = Math.max(0, s), inside = Math.max(0, -s)
     const wrinkle = Math.sin(112 * z + 2.3 * Math.sin(2 * a + 4 * z)) *
       (0.62 + 0.4 * Math.cos(a + 11 * z)) + 0.42 * Math.sin(53 * z + 5 * a)
-    const r = 1 + pleat * wrinkle
-    shade.push((0.86 + pleat * 3.1 * wrinkle) * (j === sides / 2 && pleat ? 0.75 : 1))
-    return [x + w * r * Math.cos(a), y + h * r * Math.sin(a), -z, j * 4 / sides, z * 10]
+    const fold = pleat * gather * (1 - taut * outside + 0.9 * taut * inside)
+    const r = 1 + fold * wrinkle
+    // Lower the crown and square its shoulders, so the stretched face reads as a plane.
+    const lift = s > 0 ? s ** (1 - 0.3 * taut) * (1 - 0.14 * taut) : s
+    const tone = 0.86 + fold * 3.1 * wrinkle + taut * (0.2 * outside * outside - 0.1 * inside)
+    shade.push(Math.min(1.25, Math.max(0.35, tone)) * (j === sides / 2 && pleat ? 0.75 : 1))
+    return [x + w * r * Math.cos(a), y + h * r * lift, -z, j * 4 / sides, z * 10]
   })
   // Keep the UV split, but join the lighting across it.
   const normals = part.geometry.attributes.normal

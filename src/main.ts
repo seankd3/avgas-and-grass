@@ -310,7 +310,7 @@ function mute() {
   $('sound').setAttribute('aria-pressed', String(sound.muted))
 }
 $('sound').onclick = mute
-const closeToPlane = () => Math.hypot(eye.x - p.x, eye.z - p.z) < 4.5
+const closeToPlane = () => Math.hypot(eye.x - p.x, eye.z - p.z) < 6.5
 const byWheel = () =>
   [-1, 1].some(
     (s) =>
@@ -423,7 +423,7 @@ on('keydown', (e) => {
   if (k === 'Escape') return pause()
   if (k === 'KeyR') return launch(from, practice)
   if (k === 'KeyC' && mode === 'flight') changeView()
-  if (k === 'KeyZ' && mode === 'flight') binoculars = !binoculars
+  if (k === 'KeyZ') binoculars = !binoculars
   if (k === 'KeyF') boardOrExit()
   if (k === 'KeyT' && mode === 'walk' && byWheel()) p.swap()
   keys.add(k)
@@ -450,9 +450,16 @@ canvas.onwheel = (e) => {
   if (cockpit && mode === 'flight') lens = clamp(lens + e.deltaY * 0.02, 40, 90)
   else zoom = clamp(zoom + e.deltaY * 0.001, 0.72, 2.3)
 }
+let hop = 0,
+  hopSpeed = 0 // jump height above the ground and its vertical speed
 function walkStep() {
-  yaw += (axis('ArrowRight', 'ArrowLeft') + pad.lookX) * step * 1.9
-  tilt = clamp(tilt + (axis('ArrowUp', 'ArrowDown') - pad.lookY) * step * 1.4, -1.35, 1.25)
+  yaw += (axis('ArrowRight', 'ArrowLeft') + lookCurve(pad.lookX) * 1.7) * step * 1.9 / spot
+  tilt = clamp(tilt + (axis('ArrowUp', 'ArrowDown') - lookCurve(pad.lookY) * 1.6) * step * 1.4 / spot, -1.35, 1.25)
+  // A or Space jumps.
+  if (hop === 0 && (pad.down(button.a) || keys.has('Space'))) hopSpeed = 4.2
+  hopSpeed -= 9.81 * step
+  hop = Math.max(0, hop + hopSpeed * step)
+  if (hop === 0) hopSpeed = 0
   const f = clamp(axis('KeyW', 'KeyS') - pad.moveY, -1, 1),
     s = clamp(axis('KeyD', 'KeyA') + pad.moveX, -1, 1)
   temp.copy(eye)
@@ -460,7 +467,7 @@ function walkStep() {
   temp.x += amount * (Math.sin(yaw) * f + Math.cos(yaw) * s)
   temp.z += amount * (-Math.cos(yaw) * f + Math.sin(yaw) * s)
   const land = altitude(temp.x, temp.z)
-  temp.y = land + 1.68
+  temp.y = land + 1.68 + hop
   if (
     land > 0.1 &&
     Math.hypot(temp.x - p.x, temp.z - p.z) > 0.97 &&
@@ -497,19 +504,22 @@ function tick() {
   if (p.crash || p.completed) finish()
 }
 // The right stick turns the view at a rate and leaves it where it was looking. D-pad → recenters.
-function lookAround(dt: number) {
+// A steep response curve, like a shooter's look sensitivity: small pushes aim slowly, full push turns fast.
+const lookCurve = (v: number) => Math.sign(v) * Math.abs(v) ** 2.4
+// Binoculars work in the cockpit and on foot: right stick click or Z raises and lowers them.
+function binocularStep(dt: number) {
   if (pad.pressed(button.rightStick)) binoculars = !binoculars
-  if (!cockpit) binoculars = false
+  if (mode === 'flight' && !cockpit) binoculars = false
   spot += ((binoculars ? 3.5 : 1) - spot) * Math.min(1, dt * 10)
-  // The binoculars swing up into view as they raise, and drop away as they lower.
+  // They swing up into view as they raise, and drop away as they lower.
   const raised = clamp((spot - 1) / 1.5)
   glasses.style.opacity = String(Math.min(1, raised * 3))
   glasses.style.transform = 'translateY(' + ((1 - raised) * 70).toFixed(1) + '%)'
-  // A steep response curve, like a shooter's look sensitivity: small pushes aim slowly, full push turns fast.
-  const curve = (v: number) => Math.sign(v) * Math.abs(v) ** 2.4
-  orbit += curve(pad.lookX) * 3.2 * dt
+}
+function lookAround(dt: number) {
+  orbit += (lookCurve(pad.lookX) * 3.2 * dt) / spot
   if (cockpit) orbit = clamp(orbit, -2.4, 2.4)
-  tilt = clamp(tilt - curve(pad.lookY) * 2.2 * dt, -1.34, 1.15)
+  tilt = clamp(tilt - (lookCurve(pad.lookY) * 2.2 * dt) / spot, -1.34, 1.15)
 }
 function updateCamera() {
   const root = aircraftModel.root
@@ -533,7 +543,7 @@ function updateCamera() {
       innerHeight,
     )
   } else if (mode === 'walk') {
-    camera.fov = 72
+    camera.fov = 72 / spot
     camera.position.copy(eye)
     camera.rotation.set(tilt, -yaw, 0, 'YXZ')
   } else if (cockpit) {
@@ -668,6 +678,7 @@ function frame(now: number) {
     }
   } else lag = 0
   aircraftModel.pose(p, modal ? 0 : dt, mode === 'flight', cockpit)
+  if (mode !== 'home' && !modal) binocularStep(dt)
   if (mode === 'flight' && !modal) lookAround(dt)
   updateCamera()
   if (freeze || now > hudTimer) {

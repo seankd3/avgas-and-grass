@@ -34,6 +34,7 @@ export type Strut = {
   travel: number
   grip: number // side friction
   slip: number // slip angle where side grip saturates, rad
+  patch: number // the footprint's radius for its twisting friction, m (judgement: a third of its width)
   swivel: boolean // breaks out and castors when forced far sideways
   steer: boolean
 }
@@ -54,6 +55,7 @@ function strut(gear: Craft['gear'], right: number, load: number, spring: number,
     travel,
     grip: isTail ? 0.7 : 0.6, // mains on gravel, same limit laterally as under braking
     slip: isTail ? 0.05 : 0.14,
+    patch: isTail ? 0.02 : 0.06,
     steer: isTail,
     swivel: isTail,
   }

@@ -101,9 +101,10 @@ const coordination = { vref: 30, lead: 0.4, roll: 0.5, slip: 10, yaw: 0.6, rate:
 
 // The heels on the brakes from one brake button and the rudder the pilot is holding: both heels
 // alike with the feet even, and the more rudder, the less on the other side's heel, as a pilot
-// rocks onto the heel of the pedal being pushed. Full rudder brakes that side only.
+// rocks onto the heel of the pedal being pushed. Even at full rudder the other heel keeps a third,
+// so the brake turns the Cub tightly without letting the propeller spin it round one held wheel.
 export function heelBrakes(brake: number, rudder: number) {
-  return { brakeLeft: brake * clamp(1 - rudder), brakeRight: brake * clamp(1 + rudder) }
+  return { brakeLeft: brake * clamp(1 - 0.65 * rudder), brakeRight: brake * clamp(1 + 0.65 * rudder) }
 }
 
 export class Plane {
@@ -556,6 +557,12 @@ export class Plane {
       if (!load) continue
       let along = unit(sub(f, scale(n, dot(f, n))))
       let across = cross(along, n)
+      const vc = velocity(at)
+      // Which way the wheel is travelling across the fuselage's line: a steerable tailwheel's arms
+      // hold it to the pedals while it travels within their reach, so pushing the opposite pedal
+      // scrubs it round and stops the turn; swung beyond that (a pivot on one brake, a ground loop)
+      // it breaks out and castors, its swivel still dragging.
+      const swing = Math.atan2(Math.abs(dot(vc, across)), Math.abs(dot(vc, along)) + 0.1)
       if (s.steer) {
         // The tailwheel steers with the pedals at taxi speeds.
         const angle = this.pedal * 0.45 * (1 - smooth(8, 16, this.groundSpeed))
@@ -563,11 +570,10 @@ export class Plane {
           sn = Math.sin(angle)
         ;[along, across] = [sub(scale(along, c), scale(across, sn)), [across[0] * c + along[0] * sn, across[1] * c + along[1] * sn, across[2] * c + along[2] * sn]]
       }
-      const vc = velocity(at)
       const slip = Math.atan2(dot(vc, across), Math.abs(dot(vc, along)) + 0.1)
       const braking = brakes[wheel] * Math.min(0.6 * load, this.gear.brake)
-      // A tailwheel forced far sideways breaks out of its steering and castors freely.
-      const grip = s.grip * clamp(Math.abs(slip) / s.slip) * (s.swivel ? 1 - 0.95 * smooth(0.2, 0.4, Math.abs(slip)) : 1)
+      const castor = s.swivel ? smooth(0.6, 0.8, swing) : 0
+      const grip = s.grip * clamp(Math.abs(slip) / s.slip) * (1 - 0.8 * castor)
       const rolling = (rough ? this.gear.rough : this.gear.roll) * load + braking
       for (const [dir, limit] of [[along, rolling], [across, grip * load]] as const) {
         const arm = cross(at, dir)
@@ -590,6 +596,15 @@ export class Plane {
         pq += dot(t, r) / Iyy
         yr -= dot(t, u) / Izz
       }
+    // Each tyre's footprint resists being twisted on the spot (its bore torque, up to the grip
+    // times the footprint's radius), so a Cub spun on its wheels winds down instead of turning on
+    // and on about its main axle, where both mains only roll. Rolling, the footprint renews and
+    // twists easily, so it fades with the tyre's rolling speed.
+    let bore = 0
+    for (const { at, load, strut: s } of contacts)
+      bore += (s.grip * load * s.patch) / (1 + Math.abs(dot(velocity(at), f)) / 0.5)
+    const twist = (bore * dt) / Izz
+    yr -= clamp(yr, -twist, twist)
     // A plane resting on its wheels comes to rest exactly instead of creeping.
     const still =
       contacts.length === 3 &&

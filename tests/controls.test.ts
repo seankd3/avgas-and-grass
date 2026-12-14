@@ -39,8 +39,10 @@ describe('brakes on a controller', { timeout: 60_000 }, () => {
   })
   it('take differential only from the rudder held', () => {
     expect(heelBrakes(1, 0)).toEqual({ brakeLeft: 1, brakeRight: 1 })
-    expect(heelBrakes(1, 0.3)).toEqual({ brakeLeft: 0.7, brakeRight: 1 })
-    expect(heelBrakes(1, -1)).toEqual({ brakeLeft: 1, brakeRight: 0 })
+    expect(heelBrakes(1, 0.4).brakeLeft).toBeCloseTo(0.74)
+    expect(heelBrakes(1, 0.4).brakeRight).toBe(1)
+    expect(heelBrakes(1, -1).brakeLeft).toBe(1)
+    expect(heelBrakes(1, -1).brakeRight).toBeCloseTo(0.35)
     expect(heelBrakes(0, 1)).toEqual({ brakeLeft: 0, brakeRight: 0 })
   })
   it('a tap of the brakes never spins the Cub, with or without a bumper held', () => {
@@ -59,6 +61,58 @@ describe('brakes on a controller', { timeout: 60_000 }, () => {
     const turned = press(p, 6, () => 0, () => 1)
     expect(p.groundSpeed).toBeLessThan(0.3)
     expect(Math.abs(turned)).toBeLessThan(3)
+  })
+})
+
+describe('taxiing on the bumpers and brakes', { timeout: 60_000 }, () => {
+  // Taxiing straight at 6 kt, power as given, then the player's inputs: `bumper(t)` and `brake(t)`.
+  function taxi(power: number, seconds: number, bumper: (t: number) => number, brake: (t: number) => number) {
+    const p = new Plane()
+    const a = new Pilot()
+    while (p.groundSpeed * kt < 6 && p.time < 30) tick(p, { power: 1, rudder: a.steer(p, 0) })
+    while (p.throttle > power + 0.01 || p.groundSpeed * kt > 6) tick(p, { power: -1, rudder: a.steer(p, 0) })
+    const h = p.heading
+    const yaw: number[] = []
+    let foot = 0,
+      fastest = 0
+    for (let t = 0; t < seconds; t += step) {
+      foot = easeRudder(foot, bumper(t), step)
+      tick(p, { power: (power - p.throttle) * 8, rudder: foot, ...heelBrakes(brake(t), foot) })
+      yaw.push(p.yawRate * deg)
+      fastest = Math.max(fastest, p.groundSpeed * kt)
+    }
+    expect(p.crash).toBe('')
+    const at = (t: number) => yaw[Math.min(yaw.length - 1, Math.round(t / step))]
+    return { turned: (p.heading - h) * deg, peak: Math.max(...yaw.map(Math.abs)), at, fastest }
+  }
+  it('turns tightly but steadily on a full bumper and the brake, power off or at half', () => {
+    const off = taxi(0, 2, () => 1, () => 1),
+      half = taxi(0.47, 2, () => 1, () => 1)
+    console.log('full RB + A for 2 s at 6 kt', JSON.stringify({ off, half }))
+    for (const r of [off, half]) {
+      expect(r.turned).toBeGreaterThan(5)
+      expect(r.turned).toBeLessThan(50)
+      expect(r.peak).toBeLessThan(25)
+    }
+  })
+  it('stops and reverses the turn on the opposite bumper, and stops turning when let go', () => {
+    // The player's sequence: right bumper, then left, then hands off; with the brake held and without.
+    // At taxi power: more, held for ten seconds, is a take-off run, or with one brake on at full
+    // rudder (the heels hold about 900 N against some 2,000 N of thrust at half throttle) a
+    // widening circle.
+    for (const [brake, powers] of [[0, [0, 0.2]], [1, [0, 0.3]]] as const) {
+      for (const power of powers) {
+        const r = taxi(power, 10, (t) => (t < 4 ? 1 : t < 8 ? -1 : 0), (t) => (t < 8 ? brake : 0))
+        console.log('RB, LB, let go', JSON.stringify({ brake, power, peak: r.peak, at: [3, 5.5, 7, 9].map(r.at), fastest: r.fastest }))
+        expect(r.fastest).toBeLessThan(14)
+        expect(r.peak).toBeLessThan(30)
+        // Turning left within a second and a half of the left bumper, unless the brake has stopped it.
+        if (!brake) expect(r.at(5.5)).toBeLessThan(-3)
+        else expect(r.at(5.5)).toBeLessThan(1)
+        // Hands off: the turn is gone within a second.
+        expect(Math.abs(r.at(9))).toBeLessThan(2)
+      }
+    }
   })
 })
 

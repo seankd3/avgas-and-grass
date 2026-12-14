@@ -557,6 +557,12 @@ function tick() {
     ),
     brake: keys.has('Space') || pad.brake,
   }
+  // Heel brakes: brake with rudder held brakes only that side's wheel, to pivot on it.
+  const brakeSide = Math.sign(input.rudder)
+  Object.assign(input, {
+    brakeLeft: input.brake && brakeSide <= 0 ? 1 : 0,
+    brakeRight: input.brake && brakeSide >= 0 ? 1 : 0,
+  })
   p.tick(input)
   // The airplane model animates its stick, pedals and control surfaces from the pilot's inputs.
   ;(p as Plane & { input?: Controls }).input = input

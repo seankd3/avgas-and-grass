@@ -1,0 +1,361 @@
+import * as T from 'three'
+import { button, type Xbox } from '../gamepad'
+import { clamp, smooth, strips } from '../land'
+import type { createNavigation } from '../nav'
+import { bake } from '../shapes'
+import type { Point } from '../airframe/skin'
+
+const tanks = ['L', 'BOTH', 'R', 'OFF'] as const
+const ignition = ['OFF', 'R', 'BOTH', 'L'] as const
+export function cockpitState() {
+  return {
+    flaps: 0,
+    mixture: 1,
+    carbHeat: false,
+    throttleFriction: 0.5,
+    primer: false,
+    mags: 'BOTH' as (typeof ignition)[number],
+    master: true,
+    fuelSelector: 'BOTH' as (typeof tanks)[number],
+    cabinHeat: false,
+    landingLight: true,
+    doorLatched: true,
+  }
+}
+
+type State = ReturnType<typeof cockpitState>
+type Key = keyof State
+type Navigation = ReturnType<typeof createNavigation>
+type NavigationKey = 'PAGE' | 'WPT' | 'ENT' | 'QUIT' | '▲' | '▼' | 'kneeboard'
+type Source = 'key' | 'mouse' | 'stick'
+const actions: Record<Key, (s: State) => void> = {
+  flaps: (s) => (s.flaps = Math.min(3, Math.round(s.flaps * 3) + 1) / 3),
+  mixture: (s) => (s.mixture = s.mixture <= 0 ? 1 : Math.max(0, s.mixture - 0.25)),
+  carbHeat: (s) => (s.carbHeat = !s.carbHeat),
+  throttleFriction: (s) =>
+    (s.throttleFriction = s.throttleFriction >= 1 ? 0 : Math.min(1, s.throttleFriction + 0.25)),
+  primer: (s) => (s.primer = !s.primer),
+  mags: (s) => (s.mags = ignition[(ignition.indexOf(s.mags) + 1) % ignition.length]),
+  master: (s) => (s.master = !s.master),
+  fuelSelector: (s) => (s.fuelSelector = tanks[(tanks.indexOf(s.fuelSelector) + 1) % tanks.length]),
+  cabinHeat: (s) => (s.cabinHeat = !s.cabinHeat),
+  landingLight: (s) => (s.landingLight = !s.landingLight),
+  doorLatched: (s) => (s.doorLatched = !s.doorLatched),
+}
+
+type Target = {
+  key: Key | NavigationKey | 'trim'
+  part: T.Object3D
+  center: T.Vector3
+  radius: number
+  outline: T.Object3D
+  aim: T.Vector2
+  tap: () => void
+  hold?: () => void
+  pose?: (state: State) => void
+}
+
+// A thin back-facing shell catches just the edges of the selected hardware.
+// The depth buffer hides the far side and anything behind another panel.
+const edge = () =>
+  new T.ShaderMaterial({
+    side: T.BackSide,
+    transparent: true,
+    depthWrite: false,
+    uniforms: { glow: { value: 0 } },
+    vertexShader: `void main() {
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position + normal * 0.0018, 1.);
+  }`,
+    fragmentShader: `uniform float glow;
+    void main() { gl_FragColor = vec4(1., 0.8, 0.38, glow); }`,
+  })
+
+export class CockpitControls {
+  readonly state = cockpitState()
+  private targets: Target[] = []
+  private selected?: Target
+  private held?: { source: Source; target: Target; seconds: number; acted: boolean }
+  private rim = edge()
+  private navigationRim?: T.MeshBasicMaterial
+  private speed = 1
+  private settle = 0
+  private assist = { rateScale: 1, nudgeYaw: 0, nudgePitch: 0 }
+  private trim?: (change: number) => void
+  private ray = new T.Vector3()
+  private chartRay = new T.Ray()
+  private inverse = new T.Matrix4()
+  private chart?: Target
+  private chartBox = new T.Box3(new T.Vector3(-0.125, -0.16, 0), new T.Vector3(0.125, 0.16, 0.017))
+  private offset = new T.Vector3()
+  private eye = new T.Vector3()
+
+  connectTrim(adjust: (change: number) => void) {
+    this.trim = adjust
+  }
+
+  bind(key: Key | 'trim', part: T.Group, center: Point, radius: number, pose?: Target['pose']) {
+    part.name = key
+    bake(part, true)
+    const outline = new T.Group()
+    for (const child of part.children) outline.add(new T.Mesh((child as T.Mesh).geometry, this.rim))
+    outline.visible = false
+    part.add(outline)
+    const hold =
+      key === 'trim'
+        ? () => this.trim?.(-0.05)
+        : key === 'flaps'
+          ? () => {
+              this.state.flaps = Math.max(0, Math.round(this.state.flaps * 3) - 1) / 3
+            }
+          : undefined
+    this.targets.push({
+      key,
+      part,
+      aim: new T.Vector2(),
+      center: new T.Vector3(...center),
+      radius,
+      outline,
+      pose,
+      tap: () => (key === 'trim' ? this.trim?.(0.05) : actions[key](this.state)),
+      hold,
+    })
+  }
+
+  // Navigation owns its meshes and is recreated independently on a hot swap.
+  // Its keypad is baked into the bracket. Place thin rims over the key edges
+  // in the same unit coordinates as gps.ts, without rebaking the LCD.
+  navigation(nav: Navigation, toggleChart: () => void) {
+    this.select()
+    this.held = undefined
+    this.targets = this.targets.filter((t) => t.key in actions || t.key === 'trim')
+    const unit = new T.Group()
+    // Attach to the baked bracket so stowing the GPS also hides its keys.
+    const bracket = nav.root.children.find((part) =>
+      part.children.some((child) => child instanceof T.Mesh),
+    )
+    bracket?.add(unit)
+    unit.position.set(-0.289, 0.586, -0.365)
+    unit.rotation.set(-0.47, 0.79, 0, 'YXZ')
+    const gold = new T.MeshBasicMaterial({
+      color: 0xffcc67,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+    })
+    this.navigationRim = gold
+    function rim(parent: T.Object3D, center: T.Vector3, w: number, h: number, width: number) {
+      function rectangle(d: number) {
+        const x = w / 2 - d,
+          y = h / 2 - d
+        return [
+          new T.Vector2(-x, -y),
+          new T.Vector2(x, -y),
+          new T.Vector2(x, y),
+          new T.Vector2(-x, y),
+        ]
+      }
+      const shape = new T.Shape(rectangle(0))
+      shape.holes.push(new T.Path(rectangle(width).reverse()))
+      const outline = new T.Mesh(new T.ShapeGeometry(shape), gold)
+      outline.position.copy(center)
+      outline.visible = false
+      parent.add(outline)
+      return outline
+    }
+    // The API exposes forward stepping only. Cycle backwards without
+    // keeping a second waypoint index that can drift from keyboard input.
+    const previous = () => {
+      for (let i = 1; i < strips.length; i++) nav.nextWaypoint()
+    }
+    const keys = [
+      ['PAGE', nav.page],
+      ['WPT', nav.nextWaypoint],
+      ['ENT', nav.plotCourse],
+      ['QUIT', nav.toggleGps],
+      ['▲', nav.nextWaypoint],
+      ['▼', previous],
+    ] as const
+    for (const [i, [key, tap]] of keys.entries()) {
+      const center = new T.Vector3(((i % 3) - 1) * 0.039, i < 3 ? -0.055 : -0.078, 0.031)
+      const outline = rim(unit, center, 0.035, 0.021, 0.0014)
+      if (bracket)
+        this.targets.push({
+          key,
+          part: unit,
+          center,
+          aim: new T.Vector2(),
+          radius: 0.012,
+          outline,
+          tap,
+        })
+    }
+    // Follow the moving chart itself, including the transition onto the lap.
+    // Its paper is a separate plane, unlike the baked leather and clip.
+    let board: T.Object3D | undefined
+    nav.root.traverse((o) => {
+      if (
+        o instanceof T.Mesh &&
+        o.geometry instanceof T.PlaneGeometry &&
+        o.geometry.parameters.width === 0.216
+      )
+        board = o.parent ?? undefined
+    })
+    this.chart = undefined
+    if (board) {
+      const chart = board
+      const center = new T.Vector3(0, 0, 0.011)
+      const outline = rim(board, center, 0.233, 0.303, 0.003)
+      this.chart = {
+        key: 'kneeboard',
+        aim: new T.Vector2(),
+        part: board,
+        center,
+        radius: 0.11,
+        outline,
+        tap: () => (chart.position.y > 0.5 ? nav.plotCourse() : toggleChart()),
+        hold: toggleChart,
+      }
+    }
+  }
+
+  pose() {
+    for (const t of this.targets) t.pose?.(this.state)
+  }
+
+  get target() {
+    return this.selected?.key
+  }
+
+  private select(next?: Target) {
+    if (next === this.selected) return
+    if (this.selected) this.selected.outline.visible = false
+    this.selected = next
+    if (next) {
+      next.outline.visible = true
+      this.rim.uniforms.glow.value = 0.35
+      if (this.navigationRim) this.navigationRim.opacity = 0.35
+    }
+  }
+
+  // Cache angular errors in the camera frame once. Only targets in front
+  // of the eye and within reach of the assist need a direction.
+  look(camera: T.Camera) {
+    if (this.held) return
+    camera.getWorldPosition(this.eye)
+    camera.getWorldDirection(this.ray)
+    if (this.chart) {
+      const board = this.chart.part
+      board.updateWorldMatrix(true, false)
+      this.chartRay
+        .set(this.eye, this.ray)
+        .applyMatrix4(this.inverse.copy(board.matrixWorld).invert())
+      if (this.chartRay.intersectsBox(this.chartBox)) return this.select(this.chart)
+    }
+    let best = Infinity,
+      next: Target | undefined
+    for (const t of this.targets) {
+      t.aim.set(Infinity, Infinity)
+      if (t.part.parent?.visible === false) continue
+      const v = t.part
+        .localToWorld(this.offset.copy(t.center))
+        .applyMatrix4(camera.matrixWorldInverse)
+      if (v.z >= 0 || Math.hypot(v.x, v.y) > -v.z * 0.32) continue
+      t.aim.set(Math.atan2(v.x, -v.z), Math.atan2(v.y, -v.z))
+      const miss = t.aim.length()
+      if (miss < 0.087 + t.radius / -v.z && miss < best) {
+        best = miss
+        next = t
+      }
+    }
+    this.select(next)
+  }
+
+  // Angles and stick deltas are radians, positive right and up. Scale
+  // controller motion only. Large deliberate sweeps can escape every magnet.
+  lookAssist(yaw: number, pitch: number, dx: number, dy: number, dt: number) {
+    const result = this.assist
+    const panel = smooth(0.22, 0.61, -pitch) * (1 - smooth(1.65, 2.36, Math.abs(yaw)))
+    const overhead = smooth(1.45, 2.05, -yaw) * smooth(0.18, 0.53, pitch)
+    const zone = Math.max(panel, overhead, this.selected ? 1 : 0)
+    this.speed = T.MathUtils.damp(this.speed, 1 - 0.6 * zone, 12, dt)
+    result.rateScale = this.speed
+    result.nudgeYaw = result.nudgePitch = 0
+    const travel = Math.hypot(dx, dy)
+    if (this.held || !dt || this.selected?.key === 'kneeboard') {
+      this.settle = 0
+      return result
+    }
+    const speed = travel / dt
+    // Briefly finish centering after a fine stick movement. Never drag the
+    // view back while using the mouse or just sitting in a moving airplane.
+    if (travel) this.settle = speed < 2.8 ? 0.18 : 0
+    else this.settle = Math.max(0, this.settle - dt)
+    if (!this.settle) return result
+    let best = Infinity,
+      target: Target | undefined
+    if (!travel) target = this.selected
+    else
+      for (const t of this.targets) {
+        const d = t.aim.length()
+        if (d < 0.006 || d > 0.18) continue
+        const along = (dx * t.aim.x + dy * t.aim.y) / (travel * d)
+        if (along < 0.58) continue
+        const score = d * (2 - along)
+        if (score < best) {
+          best = score
+          target = t
+        }
+      }
+    if (target) {
+      const gain = (1 - Math.exp(-(travel ? 5 : 13) * dt)) * (1 - smooth(1.1, 2.8, speed))
+      result.nudgeYaw = (target.aim.x * gain) / Math.max(0.35, Math.cos(pitch))
+      result.nudgePitch = target.aim.y * gain
+    }
+    return result
+  }
+
+  press(source: Source) {
+    if (!this.selected || this.held) return false
+    this.held = { source, target: this.selected, seconds: 0, acted: false }
+    return true
+  }
+
+  release(source: Source, cancel = false) {
+    if (this.held?.source !== source) return
+    if (!cancel && !this.held.acted) this.held.target.tap()
+    this.held = undefined
+  }
+
+  // Called once per frame, including the release frame when the pad is idle.
+  // Return true only while the pilot is using stick Y to adjust a lever.
+  update(enabled: boolean, pad: Xbox, dt: number) {
+    if (!enabled || pad.disconnected) {
+      this.held = undefined
+      this.speed = 1
+      this.settle = 0
+      this.select()
+      return false
+    }
+    if (this.selected) {
+      const glow = this.rim.uniforms.glow
+      glow.value = T.MathUtils.damp(glow.value, 0.9, 22, dt)
+      if (this.navigationRim) this.navigationRim.opacity = glow.value
+    }
+    if (pad.pressed(button.leftStick)) this.press('stick')
+    if (!pad.down(button.leftStick)) this.release('stick')
+    const grip = this.held
+    if (!grip) return false
+    grip.seconds += dt
+    const key = grip.target.key
+    if (grip.target.hold && !grip.acted && grip.seconds >= 0.45) {
+      grip.target.hold()
+      grip.acted = true
+    }
+    if (grip.source !== 'stick' || (key !== 'mixture' && key !== 'throttleFriction')) return false
+    if (pad.moveY) {
+      this.state[key] = clamp(this.state[key] - pad.moveY * dt * 0.75)
+      grip.acted = true
+    }
+    return true
+  }
+}

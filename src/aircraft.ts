@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { bake, group } from './shapes'
 import type { Plane } from './flight'
+import { ControlMotion } from './airframe/controls'
+import { CockpitControls } from './cockpit/interaction'
 import { cockpitInterior } from './cockpit/interior'
 import { materials } from './cockpit/materials'
 import { wings, ribFinish } from './airframe/wing'
@@ -13,12 +15,14 @@ export function aircraft(scene: T.Scene) {
     body = group(root),
     m = materials()
   const tape = ribFinish(m)
-  wings(body, m, tape)
+  const motion = new ControlMotion()
+  const wingsPose = wings(body, root, m, tape)
   fuselage(body, m)
-  empennage(body, m, tape)
+  const tailPose = empennage(body, root, m, tape)
   const prop = engine(body, root, m)
   const tires = gear(body, root, m)
-  const instruments = cockpitInterior(root, body, m)
+  const cockpitControls = new CockpitControls()
+  const instruments = cockpitInterior(root, body, m, cockpitControls)
   bake(body, true)
   root.traverse((o) => {
     if (!(o instanceof T.Mesh)) return
@@ -30,7 +34,13 @@ export function aircraft(scene: T.Scene) {
     root.rotation.set(p.pitch, -p.heading, -p.bank, 'YXZ')
     tires(p, cockpit)
     prop(dt, flying, cockpit, p.throttle)
-    instruments(p, flying)
+    // Physics also calls pose with dt=0 for collision checks.
+    if (dt > 0) {
+      motion.update(p, dt, flying, cockpitControls.state.flaps)
+      wingsPose(motion)
+      tailPose(motion)
+    }
+    instruments(p, flying, motion)
   }
-  return { root, pose }
+  return { root, pose, cockpitControls }
 }

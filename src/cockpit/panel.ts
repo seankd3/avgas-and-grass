@@ -3,6 +3,7 @@ import { box, group, mesh, rod, sphere } from '../shapes'
 import { centers, gauges } from '../gauges'
 import { random } from '../land'
 import type { Plane } from '../flight'
+import type { CockpitControls } from './interaction'
 import { canvas, texture, type Finishes } from './materials'
 
 const width = 0.78
@@ -74,6 +75,8 @@ function fascia() {
   plate(-97, 126, 70, 'VFR ONLY')
   plate(97, 126, 70, 'NO SPINS', '#ffc580')
   plate(428, 93, 88, 'MIXTURE')
+  plate(-399, 202, 76, 'PRIMER')
+  plate(399, 202, 94, 'CABIN HEAT')
   plate(410, -35, 51, 'TRIM')
   c.fillStyle = '#101412'
   c.fillRect(405, -25, 15, 82)
@@ -101,7 +104,8 @@ function compass(parent: T.Group, fixed: T.Group, m: Finishes) {
   const housing = group(fixed, 0.165, 0.557, -0.666)
   box(housing, m.seal, 0, -0.052, 0, 0.1, 0.02, 0.06)
   box(housing, m.rim, 0, -0.043, 0, 0.121, 0.01, 0.073)
-  for (const x of [-0.052, 0.052]) rod(housing, m.metal, [x, -0.04, 0], [x, -0.036, 0], 0.004, 0.004, 6)
+  for (const x of [-0.052, 0.052])
+    rod(housing, m.metal, [x, -0.04, 0], [x, -0.036, 0], 0.004, 0.004, 6)
   rod(housing, m.pad, [0, 0, -0.04], [0, 0, 0.038], 0.042, 0.048, 32)
   mesh(housing, new T.TorusGeometry(0.041, 0.005, 8, 36), m.rim, 0, 0, 0.038)
   box(housing, m.metal, 0, 0, 0.04, 0.074, 0.035, 0.003)
@@ -133,7 +137,12 @@ function compass(parent: T.Group, fixed: T.Group, m: Finishes) {
   }
 }
 
-export function instrumentPanel(parent: T.Group, fixed: T.Group, m: Finishes) {
+export function instrumentPanel(
+  parent: T.Group,
+  fixed: T.Group,
+  m: Finishes,
+  controls: CockpitControls,
+) {
   const panel = group(parent, 0, 0.449, -0.565)
   panel.rotation.x = -0.39
   const front = group(fixed)
@@ -198,35 +207,55 @@ export function instrumentPanel(parent: T.Group, fixed: T.Group, m: Finishes) {
     const x = i * 0.0495
     rod(front, m.rim, [x, -0.113, 0], [x, -0.113, 0.005], 0.013)
     rod(front, m.metal, [x, -0.113, 0.005], [x, -0.113, 0.011], 0.01, 0.009, 6)
-    const y = i < -3 || i === 3 ? -0.096 : -0.13
-    rod(front, m.metal, [x, -0.113, 0.01], [x, y, 0.033], 0.003, 0.004)
-    sphere(front, i < -3 ? m.red : m.metal, x, y, 0.033, 0.005, 0.005, 0.006)
+    const key = i === -5 ? 'master' : i === 3 ? 'landingLight' : undefined
+    const toggle = group(key ? panel : front, x, -0.113, 0.01)
+    rod(toggle, m.metal, [0, 0, 0], [0, 0, 0.029], 0.003, 0.004)
+    sphere(toggle, i < -3 ? m.red : m.metal, 0, 0, 0.029, 0.005, 0.005, 0.006)
+    if (key)
+      controls.bind(key, toggle, [0, 0, 0.023], 0.01, (s) => {
+        toggle.rotation.x = s[key] ? -0.64 : 0.64
+      })
+    else toggle.rotation.x = i < -3 ? -0.64 : 0.64
   }
   for (const side of [-1, 1]) {
     const x = side * 0.326,
       y = -0.116
     rod(front, m.metal, [x, y, 0], [x, y, 0.014], 0.022, 0.018, 16)
-    rod(front, m.metal, [x, y, 0.014], [x, y, 0.044], 0.007)
-    rod(front, side < 0 ? m.seal : m.red, [x, y, 0.04], [x, y, 0.069], 0.018, 0.023, 24)
+    const knob = group(panel, x, y)
+    // Leave enough stem inside the panel for the full pull.
+    rod(knob, m.metal, [0, 0, -0.04], [0, 0, 0.044], 0.007)
+    rod(knob, side < 0 ? m.seal : m.red, [0, 0, 0.04], [0, 0, 0.069], 0.018, 0.023, 24)
     for (let i = 0; i < 16; i++) {
       const a = (i * Math.PI) / 8
       const dx = Math.cos(a) * 0.021,
         dy = Math.sin(a) * 0.021
       rod(
-        front,
+        knob,
         side < 0 ? m.rim : m.red,
-        [x + 0.8 * dx, y + 0.8 * dy, 0.045],
-        [x + dx, y + dy, 0.068],
+        [0.8 * dx, 0.8 * dy, 0.045],
+        [dx, dy, 0.068],
         0.0025,
         0.003,
         6,
       )
     }
-    rod(front, m.stitch, [x, y, 0.069], [x, y, 0.07], 0.012)
-    rod(front, side < 0 ? m.seal : m.red, [x, y, 0.07], [x, y, 0.071], 0.009)
+    rod(knob, m.stitch, [0, 0, 0.069], [0, 0, 0.07], 0.012)
+    rod(knob, side < 0 ? m.seal : m.red, [0, 0, 0.07], [0, 0, 0.071], 0.009)
+    controls.bind(side < 0 ? 'carbHeat' : 'mixture', knob, [0, 0, 0.06], 0.024, (s) => {
+      knob.position.z = 0.045 * (side < 0 ? Number(s.carbHeat) : 1 - s.mixture)
+    })
+    const key = side < 0 ? 'primer' : 'cabinHeat'
+    const plunger = group(panel, side * 0.304, -0.183)
+    const u = plunger.position.x
+    rod(front, m.rim, [u, -0.183, 0], [u, -0.183, 0.014], 0.016)
+    rod(plunger, m.metal, [0, 0, -0.03], [0, 0, 0.032], 0.006)
+    rod(plunger, side < 0 ? m.metal : m.seal, [0, 0, 0.023], [0, 0, 0.038], 0.011, 0.016, 16)
+    controls.bind(key, plunger, [0, 0, 0.033], 0.016, (s) => {
+      plunger.position.z = s[key] ? 0.038 : 0
+    })
   }
-  return (p: Plane, running: boolean) => {
-    update(p, running)
+  return (p: Plane, running: boolean, trimPosition: number) => {
+    update(p, running, trimPosition)
     direction(p.heading)
   }
 }

@@ -1,33 +1,58 @@
 import * as T from 'three'
-import type { Plane } from '../flight'
+import { rad, type Plane } from '../flight'
+import type { ControlMotion } from '../airframe/controls'
 import { bake, box, group, mesh, rod, sphere } from '../shapes'
 import { canvas, texture, type Finishes } from './materials'
+import type { CockpitControls } from './interaction'
 import { instrumentPanel } from './panel'
-import { sheet, type Point } from '../airframe/skin'
+import { hinge, sheet, type Point } from '../airframe/skin'
 
-function footwell(fixed: T.Group, m: Finishes) {
+function footwell(root: T.Group, fixed: T.Group, m: Finishes) {
+  const pedals: ((motion: ControlMotion) => void)[] = []
   box(fixed, m.pad, 0, -0.336, 0.103, 0.736, 0.034, 1.93)
   box(fixed, m.pad, 0, -0.008, -0.883, 0.769, 0.657, 0.031)
   for (const s of [-1, 1]) {
     const x = s * 0.149
     box(fixed, m.rim, x, -0.315, -0.505, 0.187, 0.011, 0.566)
-    for (let i = -4; i <= 4; i++) box(fixed, m.seal, x + i * 0.018, -0.308, -0.505, 0.009, 0.003, 0.512)
-    // Pivoting stirrup, serrated foot bar and individual heel brake.
-    for (const t of [-1, 1])
-      rod(fixed, m.tube, [x + t * 0.062, -0.316, -0.609], [x + t * 0.062, -0.138, -0.722], 0.009)
-    rod(fixed, m.metal, [x - 0.077, -0.136, -0.72], [x + 0.077, -0.136, -0.72], 0.016)
+    for (let i = -4; i <= 4; i++)
+      box(fixed, m.seal, x + i * 0.018, -0.308, -0.505, 0.009, 0.003, 0.512)
+    // The foot bars swing on the forward shaft. Heel brakes have their
+    // own pivots so they can be pressed with either rudder pedal forward.
+    const pedal = group(root),
+      brake = group(root)
+    const name = s < 0 ? 'Left' : 'Right'
+    for (const t of [-1, 1]) {
+      const u = x + t * 0.062
+      rod(pedal, m.metal, [u, -0.308, -0.54], [u, -0.15, -0.632], 0.01)
+      rod(fixed, m.rim, [u - 0.016, -0.308, -0.54], [u + 0.016, -0.308, -0.54], 0.018)
+    }
+    rod(pedal, m.metal, [x - 0.077, -0.15, -0.632], [x + 0.077, -0.15, -0.632], 0.018)
     for (let i = -6; i <= 6; i++)
-      rod(fixed, m.seal, [x + i * 0.01, -0.136, -0.72], [x + i * 0.01 + 0.006, -0.136, -0.72], 0.017)
-    rod(fixed, m.metal, [x, -0.312, -0.448], [x, -0.261, -0.55], 0.014)
-    box(fixed, m.metal, x, -0.257, -0.548, 0.093, 0.014, 0.075).rotation.x = 0.42
+      rod(
+        pedal,
+        m.seal,
+        [x + i * 0.01, -0.15, -0.632],
+        [x + i * 0.01 + 0.006, -0.15, -0.632],
+        0.019,
+      )
+    rod(brake, m.metal, [x, -0.308, -0.372], [x, -0.252, -0.456], 0.014)
+    box(brake, m.metal, x, -0.252, -0.456, 0.093, 0.014, 0.075).rotation.x = 0.42
     for (let j = -2; j <= 2; j++)
-      box(fixed, m.seal, x, -0.25 - j * 0.006, -0.547 + j * 0.013, 0.083, 0.005, 0.006)
+      box(brake, m.seal, x, -0.244 - j * 0.006, -0.455 + j * 0.013, 0.083, 0.005, 0.006)
+    const axis = new T.Vector3(1, 0, 0)
+    const push = hinge(pedal, name + ' pedal', [x, -0.308, -0.54], axis)
+    const press = hinge(brake, name + ' brake', [x, -0.308, -0.372], axis)
+    pedals.push(({ rudder, leftBrake, rightBrake }) => {
+      push(-s * rudder * 23 * rad)
+      press(-18 * rad * (s < 0 ? leftBrake : rightBrake))
+    })
     for (const y of [-0.179, -0.132])
       rod(fixed, m.rim, [s * 0.279, y, -0.87], [s * 0.279, y, -0.495], 0.011)
   }
+  const stick = group(root)
   for (let i = 0; i < 5; i++)
     rod(
-      fixed,
+      stick,
       m.pad,
       [0, -0.32 + i * 0.02, -0.335],
       [0, -0.3 + i * 0.02, -0.335],
@@ -35,21 +60,25 @@ function footwell(fixed: T.Group, m: Finishes) {
       0.068 - i * 0.012,
       16,
     )
-  rod(fixed, m.tube, [0, -0.223, -0.335], [0, 0.152, -0.359], 0.015)
-  rod(fixed, m.metal, [0, 0.146, -0.358], [0, 0.16, -0.358], 0.021)
-  rod(fixed, m.seal, [0, 0.16, -0.358], [0, 0.289, -0.327], 0.021, 0.024, 16)
+  // The grip sits above the lap chart. The shaft swings in the narrow
+  // space between the pilot's knees.
+  rod(stick, m.metal, [0, -0.223, -0.335], [0, 0.244, -0.359], 0.015)
+  const grip = group(stick, 0, 0.092, 0)
+  rod(grip, m.metal, [0, 0.146, -0.358], [0, 0.16, -0.358], 0.021)
+  rod(grip, m.seal, [0, 0.16, -0.358], [0, 0.289, -0.327], 0.021, 0.024, 16)
   for (let j = 0; j < 5; j++)
     rod(
-      fixed,
-      m.rubber,
+      grip,
+      m.rim,
       [0, 0.17 + j * 0.022, -0.356 + j * 0.005],
       [0, 0.177 + j * 0.022, -0.354 + j * 0.005],
       0.023,
       0.023,
       16,
     )
-  sphere(fixed, m.rim, 0, 0.291, -0.327, 0.026, 0.022, 0.026)
-  rod(fixed, m.red, [0, 0.3, -0.329], [0, 0.317, -0.329], 0.01)
+  sphere(grip, m.metal, 0, 0.291, -0.327, 0.026, 0.022, 0.026)
+  rod(grip, m.red, [0, 0.3, -0.329], [0, 0.317, -0.329], 0.01)
+  const pitchStick = hinge(stick, 'Stick', [0, -0.315, -0.335], new T.Vector3(1, 0, 0))
   for (const z of [0.09, 0.692]) {
     box(fixed, m.seat, 0, -0.006, z, 0.43, 0.096, 0.43)
     for (const s of [-1, 1]) {
@@ -70,9 +99,14 @@ function footwell(fixed: T.Group, m: Finishes) {
       box(back, m.metal, s * 0.1, -0.064, -0.077, 0.053, 0.035, 0.007)
     }
   }
+  return (motion: ControlMotion) => {
+    pitchStick(motion.pitch * (motion.pitch > 0 ? 14 : 9) * rad)
+    stick.rotation.z = -motion.roll * 4.5 * rad
+    for (const move of pedals) move(motion)
+  }
 }
 
-function controls(parent: T.Group, fixed: T.Group, m: Finishes) {
+function controls(parent: T.Group, fixed: T.Group, m: Finishes, interaction: CockpitControls) {
   const placard = canvas(512, 256)
   placard.fillStyle = '#191916'
   placard.fillRect(0, 0, 512, 256)
@@ -100,20 +134,124 @@ function controls(parent: T.Group, fixed: T.Group, m: Finishes) {
   rod(throttle, m.metal, [0, 0, 0], [0.067, 0.137, 0], 0.009)
   sphere(throttle, m.seal, 0.069, 0.146, 0, 0.037, 0.037, 0.037)
   rod(throttle, m.metal, [0.103, 0.146, 0], [0.107, 0.146, 0], 0.012)
+  throttle.name = 'Throttle'
   bake(throttle, true)
   rod(fixed, m.rim, [-0.354, 0.044, -0.379], [-0.334, 0.044, -0.379], 0.052, 0.049, 24)
   rod(fixed, m.metal, [-0.335, 0.044, -0.379], [-0.314, 0.044, -0.379], 0.022, 0.022, 6)
-  box(fixed, m.red, -0.305, 0.057, -0.379, 0.022, 0.086, 0.02)
+  const mags = group(parent, -0.305, 0.044, -0.379)
+  box(mags, m.red, 0, 0.018, 0, 0.022, 0.076, 0.02)
+  box(mags, m.stitch, 0.012, 0.047, 0, 0.003, 0.011, 0.005)
+  interaction.bind('mags', mags, [0, 0, 0], 0.04, (s) => {
+    mags.rotation.x = { OFF: Math.PI, R: 0.94, BOTH: 0, L: -0.94 }[s.mags]
+  })
+
+  const labels = canvas(512, 256)
+  labels.fillStyle = '#1d1c18'
+  labels.fillRect(0, 0, 512, 256)
+  labels.fillStyle = '#f7e7b8'
+  labels.font = 'bold 32px monospace'
+  labels.textAlign = 'center'
+  labels.fillText('L         R', 256, 79)
+  labels.fillText('BOTH', 256, 37)
+  labels.fillText('FUEL', 106, 173)
+  labels.fillStyle = '#fc7752'
+  labels.fillText('OFF', 256, 238)
+  const plate = new T.MeshStandardMaterial({ map: texture(labels) })
+  // Pitch the fuel selector face toward the pilot, clear of the panel lip.
+  const housing = group(fixed, -0.333, 0.048, -0.543)
+  housing.rotation.z = 0.43
+  box(housing, m.rim, -0.022, 0, 0, 0.042, 0.174, 0.18)
+  mesh(housing, new T.PlaneGeometry(0.168, 0.16), plate).rotation.y = Math.PI / 2
+  rod(housing, m.metal, [0, 0, 0], [0.013, 0, 0], 0.027, 0.022, 16)
+  const bracket = group(parent)
+  bracket.position.copy(housing.position)
+  bracket.rotation.copy(housing.rotation)
+  const selector = group(bracket, 0.025)
+  box(selector, m.seal, 0, 0.014, 0, 0.026, 0.081, 0.024)
+  box(selector, m.stitch, 0.014, 0.037, 0, 0.003, 0.029, 0.006)
+  interaction.bind('fuelSelector', selector, [0, 0, 0], 0.043, (s) => {
+    selector.rotation.x = { OFF: Math.PI, L: 0.94, BOTH: 0, R: -0.94 }[s.fuelSelector]
+  })
+
+  const marking = canvas(256, 64)
+  marking.fillStyle = '#1d1c18'
+  marking.fillRect(0, 0, 256, 64)
+  marking.fillStyle = '#f7e7b8'
+  marking.font = 'bold 34px monospace'
+  marking.fillText('− FRICTION +', 6, 45, 244)
+  mesh(
+    fixed,
+    new T.PlaneGeometry(0.143, 0.036),
+    new T.MeshStandardMaterial({ map: texture(marking) }),
+    -0.35,
+    0.103,
+    -0.2,
+  ).rotation.y = Math.PI / 2
+  rod(fixed, m.metal, [-0.37, 0.044, -0.2], [-0.331, 0.044, -0.2], 0.014)
+  const friction = group(parent, -0.351, 0.044, -0.2)
+  rod(friction, m.seal, [0, 0, 0], [0.035, 0, 0], 0.031, 0.032, 24)
+  for (let i = 0; i < 16; i++) {
+    const a = (i * Math.PI) / 8
+    const y = Math.sin(a) * 0.031,
+      z = Math.cos(a) * 0.031
+    rod(friction, m.seal, [0.006, y, z], [0.034, y, z], 0.003)
+  }
+  box(friction, m.stitch, 0.036, 0.016, 0, 0.002, 0.027, 0.004)
+  interaction.bind('throttleFriction', friction, [0.03, 0, 0], 0.033, (s) => {
+    friction.rotation.x = (0.5 - s.throttleFriction) * 4.6
+  })
+
+  // Interior handle on the lower half of the starboard clamshell.
+  rod(fixed, m.metal, [0.369, 0.242, -0.126], [0.316, 0.242, -0.126], 0.019)
+  const latch = group(parent, 0.313, 0.242, -0.126)
+  rod(latch, m.metal, [0, 0, 0], [0, 0, 0.12], 0.011)
+  rod(latch, m.seal, [0, 0, 0.056], [0, 0, 0.124], 0.015)
+  interaction.bind('doorLatched', latch, [0, 0, 0.065], 0.047, (s) => {
+    latch.rotation.x = s.doorLatched ? 0 : -0.92
+  })
   const crank = group(parent, -0.224, 0.985, 0.094)
   rod(fixed, m.tube, [-0.32, 1.018, 0.094], [-0.219, 1.018, 0.094], 0.014)
   rod(fixed, m.rim, [-0.224, 1.026, 0.094], [-0.224, 0.99, 0.094], 0.034, 0.026, 20)
   rod(crank, m.metal, [0, 0.012, 0], [0, -0.021, 0], 0.012)
   rod(crank, m.metal, [0, -0.021, 0], [0.081, -0.021, 0], 0.009)
   rod(crank, m.seal, [0.081, -0.021, 0], [0.081, -0.068, 0], 0.012, 0.016, 16)
-  bake(crank, true)
-  return (p: Plane) => {
-    throttle.position.z = -0.136 - p.throttle * 0.231
-    crank.rotation.y = p.trim * Math.PI * 6
+  interaction.bind('trim', crank, [0.036, -0.03, 0], 0.046)
+  // Keep the ratchet next to the seat and dog-leg the grip inboard,
+  // over the pilot's thigh and clear of the throttle quadrant.
+  const lever = group(parent, -0.288, 0.124, 0.132)
+  box(fixed, m.rim, -0.328, 0.105, 0.132, 0.071, 0.116, 0.145)
+  rod(fixed, m.metal, [-0.35, 0.124, 0.132], [-0.27, 0.124, 0.132], 0.022, 0.022, 12)
+  for (let i = 0; i < 4; i++) {
+    const a = (30 + i * 12) * rad
+    const y = 0.124 + 0.092 * Math.sin(a),
+      z = 0.132 - 0.092 * Math.cos(a)
+    rod(fixed, m.rim, [-0.31, 0.124, 0.132], [-0.31, y, z], 0.013)
+    rod(fixed, m.metal, [-0.31, y, z], [-0.298, y, z], 0.006)
+  }
+  rod(lever, m.metal, [0, 0, 0], [0, 0, -0.185], 0.016, 0.011)
+  rod(lever, m.metal, [0, 0, -0.185], [0.085, 0, -0.264], 0.011)
+  rod(lever, m.seal, [0.085, 0, -0.254], [0.085, 0, -0.372], 0.019, 0.021, 16)
+  for (const z of [-0.257, -0.364]) rod(lever, m.metal, [0.085, 0, z], [0.085, 0, z - 0.007], 0.022)
+  rod(lever, m.metal, [0.085, 0, -0.371], [0.085, 0, -0.387], 0.01)
+  const flaps = canvas(512, 96)
+  flaps.fillStyle = '#1d1c18'
+  flaps.fillRect(0, 0, 512, 96)
+  flaps.fillStyle = '#f7e7b8'
+  flaps.font = 'bold 51px monospace'
+  flaps.fillText('FLAPS  0 15 30 50', 11, 67, 490)
+  mesh(
+    fixed,
+    new T.PlaneGeometry(0.237, 0.047),
+    new T.MeshStandardMaterial({ map: texture(flaps) }),
+    -0.351,
+    0.222,
+    0.078,
+  ).rotation.y = Math.PI / 2
+  interaction.bind('flaps', lever, [0.085, 0, -0.316], 0.065)
+  return (motion: ControlMotion) => {
+    throttle.position.z = -0.136 - motion.throttle * 0.231
+    crank.rotation.y = motion.trim * Math.PI * 6
+    lever.rotation.x = (30 + motion.flapLever * 36) * rad
   }
 }
 
@@ -280,14 +418,21 @@ function glazing(fixed: T.Group, m: Finishes) {
     rod(fixed, m.tube, [s * 0.389, 1.009, 0.655], [-s * 0.386, 0.337, 0.823], 0.012)
 }
 
-export function cockpitInterior(root: T.Group, fixed: T.Group, m: Finishes) {
-  const instruments = instrumentPanel(root, fixed, m)
-  footwell(fixed, m)
+export function cockpitInterior(
+  root: T.Group,
+  fixed: T.Group,
+  m: Finishes,
+  interaction: CockpitControls,
+) {
+  const instruments = instrumentPanel(root, fixed, m, interaction)
+  const feetAndStick = footwell(root, fixed, m)
   glazing(fixed, m)
   mapPocket(fixed, m)
-  const move = controls(root, fixed, m)
-  return (p: Plane, running: boolean) => {
-    instruments(p, running)
-    move(p)
+  const move = controls(root, fixed, m, interaction)
+  return (p: Plane, running: boolean, motion: ControlMotion) => {
+    instruments(p, running, motion.trim)
+    feetAndStick(motion)
+    move(motion)
+    interaction.pose()
   }
 }

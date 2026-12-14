@@ -1,8 +1,10 @@
 import * as T from 'three'
-import { box, mesh, rod, sphere } from '../shapes'
+import { box, group, mesh, rod, sphere } from '../shapes'
 import { canvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
-import { loft } from './skin'
+import { hinge, loft } from './skin'
+import type { ControlMotion } from './controls'
+import { rad } from '../flight'
 
 // One bay of doped fabric. Offset stitches are pressed through the pinked tape.
 export function ribFinish(m: Finishes) {
@@ -65,25 +67,75 @@ function section(x: number, t: number, side: number) {
     taper * (0.157 * t * (1 - t) + side * (thickness + 0.003 - sag))
   return { y, z }
 }
-export function wings(body: T.Group, m: Finishes, tape: T.Material) {
+// Cut the bays at a constant aircraft Z, including where the root and tip
+// change chord. Each movable surface has its own rolled nose and end ribs.
+const sparZ = 0.46,
+  noseZ = 0.472,
+  radius = 0.043
+function panel(
+  parent: T.Group,
+  tape: T.Material,
+  s: number,
+  stations: number[],
+  part: 'wing' | 'end' | 'control',
+) {
+  const moving = part === 'control'
+  const count = moving ? 14 : 22
+  function sample(x: number, i: number, side: number): [number, number, number, number, number] {
+    const leading = section(x, 0, side).z
+    const length = section(x, 1, side).z - leading
+    const f = 0.5 - 0.5 * Math.cos((i * Math.PI) / count)
+    const start = moving ? (noseZ - leading) / length : 0
+    const end = part === 'wing' ? (sparZ - leading) / length : 1
+    const t = start + (end - start) * f
+    let { y, z } = section(x, t, side)
+    if (moving && z < noseZ + radius) {
+      const center = (y + section(x, t, -side).y) / 2
+      y = center + (y - center) * Math.sqrt(Math.max(0, 1 - ((noseZ + radius - z) / radius) ** 2))
+    }
+    return [s * x, y, z, (x - 0.397) / 0.31, t]
+  }
+  loft(parent, tape, stations.length, 2 * count + 1, (i, j) =>
+    sample(stations[i], Math.abs(j - count), j <= count ? 1 : -1),
+  )
+  // Close the rear spar or trailing hem, and both exposed end ribs.
+  loft(parent, tape, stations.length, 2, (i, j) => sample(stations[i], count, j ? 1 : -1))
+  for (const x of [stations[0], stations[stations.length - 1]])
+    loft(parent, tape, count + 1, 2, (i, j) => sample(x, i, j ? 1 : -1))
+}
+
+export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Material) {
   const skin = m.linen.clone()
   skin.color.setHex(0xf3a916)
+  const moves: ((motion: ControlMotion) => void)[] = []
   for (const s of [-1, 1]) {
     const stations: number[] = []
     for (let i = 0; i <= 54; i++) stations.push(0.397 + (i * 0.31) / 4)
     for (let i = 0; i <= 15; i++) stations.push(4.63 + 0.742 * Math.sin((i * Math.PI) / 30))
-    // Wrap from the trailing edge over the nose, back to the aileron.
-    loft(body, tape, stations.length, 51, (i, j) => {
-      const x = stations[i],
-        t = 0.5 + 0.5 * Math.cos((j * Math.PI) / 25)
-      const { y, z } = section(x, t, j <= 25 ? 1 : -1)
-      return [s * x, y, z, (x - 0.397) / 0.31, t]
-    })
-    for (const x of [0.397, span]) {
-      loft(body, skin, 26, 2, (i, j) => {
-        const t = 0.5 - 0.5 * Math.cos((i * Math.PI) / 25)
-        const { y, z } = section(x, t, j ? 1 : -1)
-        return [s * x, y, z, t, j]
+    const between = (a: number, b: number) => [a, ...stations.filter((x) => x > a && x < b), b]
+    panel(body, tape, s, between(0.397, 0.56), 'end')
+    panel(body, tape, s, between(0.56, 4.7), 'wing')
+    panel(body, tape, s, between(4.7, span), 'end')
+    for (const [a, b, flap] of [
+      [0.57, 2.81, true],
+      [2.83, 4.69, false],
+    ] as const) {
+      const surface = group(root)
+      panel(surface, tape, s, between(a, b), 'control')
+      // The hinge follows wing dihedral. Flaps hang from the lower skin.
+      const height = (x: number) => 1.036 + 0.023 * (x - 0.397) - (flap ? 0.049 : 0)
+      const z = noseZ + radius
+      for (const x of [a + 0.15, (a + b) / 2, b - 0.15]) {
+        const y = height(x)
+        rod(body, m.yellow, [s * x, y, sparZ - 0.04], [s * x, y, z], 0.012)
+        rod(body, m.rim, [s * x - 0.025, y, z], [s * x + 0.025, y, z], 0.014)
+        rod(surface, tape, [s * x, y, z], [s * x, y, z + 0.075], 0.012)
+      }
+      const name = (s < 0 ? 'Left ' : 'Right ') + (flap ? 'flap' : 'aileron')
+      const rotate = hinge(surface, name, [s * a, height(a), z], new T.Vector3(1, s * 0.023, 0))
+      moves.push(({ roll, flap: degrees }) => {
+        const up = s * roll
+        rotate(rad * (flap ? degrees : -up * (up > 0 ? 20 : 16)))
       })
     }
     for (const side of [-1, 1]) {
@@ -91,22 +143,11 @@ export function wings(body: T.Group, m: Finishes, tape: T.Material) {
         const { y, z } = section(x, t, side)
         return [s * x, y + side * 0.002, z]
       }
-      for (const [a, b] of [
-        [0.57, 2.81],
-        [2.83, 4.69],
-      ]) {
-        rod(body, m.rim, mark(a, 0.764), mark(b, 0.764), 0.004)
-        for (const x of [a, b]) rod(body, m.rim, mark(x, 0.764), mark(x, 1), 0.003)
-        for (let i = 0; i < 3; i++) {
-          const x = a + 0.15 + (i * (b - a - 0.3)) / 2
-          rod(body, m.yellow, mark(x, 0.736), mark(x, 0.799), 0.012)
-        }
-      }
-      rod(body, skin, mark(0.42, 1), mark(4.63, 1), 0.006)
       // Removable tank cover between spars.
       for (const t of [0.195, 0.69]) rod(body, skin, mark(0.44, t), mark(1.62, t), 0.004)
       for (const x of [0.44, 1.62])
-        for (let i = 4; i < 14; i++) rod(body, skin, mark(x, i * 0.05), mark(x, (i + 1) * 0.05), 0.004)
+        for (let i = 4; i < 14; i++)
+          rod(body, skin, mark(x, i * 0.05), mark(x, (i + 1) * 0.05), 0.004)
     }
     const cap = s * 1.13,
       { y, z } = section(1.13, 0.29, 1)
@@ -142,10 +183,14 @@ export function wings(body: T.Group, m: Finishes, tape: T.Material) {
       box(body, m.rim, -3.98, 1.111, -0.77, 0.38, 0.096, 0.029)
       for (const x of [-3.9, -4.06]) {
         sphere(body, m.metal, x, 1.114, -0.79, 0.065, 0.046, 0.019)
-        mesh(body, new T.TorusGeometry(0.055, 0.004, 6, 24), m.seal, x, 1.114, -0.796).scale.y = 0.82
+        mesh(body, new T.TorusGeometry(0.055, 0.004, 6, 24), m.seal, x, 1.114, -0.796).scale.y =
+          0.82
       }
       rod(body, m.metal, [-2.32, 1, -0.51], [-2.32, 0.84, -0.51], 0.009)
       rod(body, m.metal, [-2.32, 0.84, -0.51], [-2.32, 0.84, -0.92], 0.008)
     }
+  }
+  return (motion: ControlMotion) => {
+    for (const move of moves) move(motion)
   }
 }

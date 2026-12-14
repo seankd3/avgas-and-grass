@@ -207,7 +207,7 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
     box(fixed, orange, s * 0.009, y - 0.002, 0.011, 0.002, 0.006, 0.001)
   }
   const trim = box(panel, orange, 0.314, 0, 0.007, 0.017, 0.004, 0.004)
-  return (p: Plane, running: boolean) => {
+  return (p: Plane, running: boolean, trimPosition: number) => {
     gyro.rotation.z = p.bank
     horizonMap.offset.y = 0.25 + clamp(p.pitch, -0.51, 0.51) * 0.47
     airspeed.rotation.z = -sweep(clamp((p.speed * kt) / 140))
@@ -218,6 +218,6 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
     // Plane has no oil model. These approximate the two engine indications.
     temp.rotation.z = -oil(running ? 0.09 + 0.18 * p.throttle : -0.5)
     pressure.rotation.z = -Math.PI - oil(running ? 0.03 + 0.24 * p.throttle : -0.5)
-    trim.position.y = -0.008 + 0.028 * clamp(p.trim ?? 0, -1, 1)
+    trim.position.y = -0.008 + 0.028 * trimPosition
   }
 }

@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { mesh } from '../shapes'
+import { bake, mesh } from '../shapes'
 export type Point = [number, number, number]
 
 // A loft through successive cross sections. UVs can follow physical stations
@@ -36,4 +36,15 @@ export function sheet(parent: T.Group, paint: T.Material, a: Point, b: Point, c:
     [b, c],
   ]
   return loft(parent, paint, 2, 2, (i, j) => [...corners[i][j], i, j])
+}
+
+// Build in aircraft coordinates, then batch the hardware and skin together
+// about a hinge. All moving groups are siblings of the static airframe.
+export function hinge(parts: T.Group, name: string, at: Point, axis: T.Vector3) {
+  bake(parts, true)
+  parts.name = name
+  parts.position.set(...at)
+  for (const child of parts.children) (child as T.Mesh).geometry.translate(-at[0], -at[1], -at[2])
+  axis.normalize()
+  return (angle: number) => parts.quaternion.setFromAxisAngle(axis, angle)
 }

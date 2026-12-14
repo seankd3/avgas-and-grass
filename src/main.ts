@@ -1107,6 +1107,9 @@ const gpu = (() => {
 })()
 let fps = 60,
   cpuMs = 0 // time spent in frame() on the main thread, to tell CPU-bound from GPU-bound
+const prevRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() },
+  physRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() }
+let interpolate = false
 let last = performance.now(),
   lag = 0,
   hudTimer = 0
@@ -1127,11 +1130,29 @@ function frame(now: number) {
   if (!modal && mode !== 'home') {
     lag += dt
     while (lag >= step && !modal) {
+      // Keep the last two physics poses; the drawn pose from the previous frame is interpolated.
+      prevRoot.position.copy(physRoot.position)
+      prevRoot.quaternion.copy(physRoot.quaternion)
       tick()
+      physRoot.position.copy(aircraftModel.root.position)
+      physRoot.quaternion.copy(aircraftModel.root.quaternion)
+      if (!interpolate) {
+        prevRoot.position.copy(physRoot.position)
+        prevRoot.quaternion.copy(physRoot.quaternion)
+      }
       lag -= step
+      interpolate = true
     }
   } else lag = 0
   aircraftModel.pose(p, modal ? 0 : dt, mode === 'flight', cockpit)
+  // Physics runs in fixed 120 Hz steps, and a frame can hold 2 or 4 of them. Draw the airplane
+  // between its last two physics states so its motion on screen is even every frame.
+  if (interpolate && mode === 'flight' && !modal) {
+    const root = aircraftModel.root
+    const a = clamp(lag / step)
+    root.position.lerpVectors(prevRoot.position, root.position, a)
+    root.quaternion.slerpQuaternions(prevRoot.quaternion, root.quaternion, a)
+  }
   const seated = mode === 'flight' && cockpit
   nav.update(modal ? 0 : dt, p, from, seated)
   if (!modal) moveHead(dt)

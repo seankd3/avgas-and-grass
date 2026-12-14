@@ -166,6 +166,10 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     strike(a: number) {
       this.im += a
     }
+    // Starts from zero (sine phase) instead of a step: a thump without a click on top.
+    pluck(a: number) {
+      this.re += a
+    }
     run() {
       if (this.im < 1e-7 && this.im > -1e-7 && this.re < 1e-7 && this.re > -1e-7) return (this.re = this.im = 0)
       const re = this.re * this.cr - this.im * this.ci
@@ -194,23 +198,44 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
   }
 
   // A slowly wandering value in 0..1: gusts, turbulence on the fabric, whistle lock-in.
-  // Twice low-passed white noise, normalized and squashed into range.
+  // Twice low-passed white noise, normalized and squashed into range. None of them moves faster
+  // than a few hertz, so each steps once per render block and is interpolated across it.
+  const controlBlock = 128
   class Wander {
     a: number
     gain: number
     y1 = 0
     y2 = 0
     rng: Rng
+    from = 0.5
+    to = 0.5
     constructor(rng: Rng, hz: number, rate: number) {
       this.rng = rng
-      this.a = Math.exp((-TAU * hz) / rate)
+      this.a = Math.exp((-TAU * hz * controlBlock) / rate)
       this.gain = 1.6 / Math.sqrt((1 - this.a) / (1 + this.a) / 3)
     }
-    run() {
+    step() {
+      this.from = this.to
       this.y1 = this.a * this.y1 + (1 - this.a) * this.rng.bi()
       this.y2 = this.a * this.y2 + (1 - this.a) * this.y1
-      return 0.5 + 0.5 * Math.tanh(this.y2 * this.gain)
+      this.to = 0.5 + 0.5 * Math.tanh(this.y2 * this.gain)
     }
+    at(f: number) {
+      return this.from + (this.to - this.from) * f
+    }
+  }
+
+  // PolyBLEP correction for a step at phase 0 of a naive waveform.
+  const blep = (t: number, dt: number) => {
+    if (t < dt) {
+      t /= dt
+      return t + t - t * t - 1
+    }
+    if (t > 1 - dt) {
+      t = (t - 1) / dt
+      return t * t + t + t + 1
+    }
+    return 0
   }
 
   // Firing order 1-3-2-4. The odd cylinders breathe through the right stack, the even ones the
@@ -244,6 +269,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     stackLow: Biquad[]
     stackRes: Biquad[][]
     stackHigh: Biquad[]
+    stackTop: Biquad[]
     body: Biquad
     induction: Biquad
     hiss: Biquad
@@ -278,10 +304,10 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     // Ground
     rumble: Biquad
     rumble2: Biquad
-    bump: Biquad
-    bumpPrev = 0
     rattle: Mode[]
     stones: Mode[]
+    tick: Biquad
+    tickEnv = 0
     crunch: Biquad
     crunchLp: Biquad
     crunchEnv = 0
@@ -316,6 +342,8 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
         [bq('bandpass', 257, 4.5), bq('bandpass', 772, 6), bq('bandpass', 1590, 5)],
       ]
       this.stackHigh = [bq('highpass', 900, 0.7), bq('highpass', 950, 0.7)]
+      // The rasp of the gas lives between about 1 and 3.5 kHz; above that it is only hiss.
+      this.stackTop = [bq('lowpass', 3400, 0.6), bq('lowpass', 3200, 0.6)]
       for (let s = 0; s < 2; s++) {
         this.decayFast[s] = Math.exp(-1 / (0.00018 * rate))
         this.decaySlow[s] = Math.exp(-1 / (0.0011 * rate))
@@ -347,13 +375,14 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
       this.buffetLp = bq('lowpass', 110, 0.9)
       this.rumble = bq('lowpass', 60, 0.9)
       this.rumble2 = bq('bandpass', 32, 2)
-      this.bump = bq('lowpass', 7, 0.7)
       // Bungee cord gear legs and brake hardware.
       this.rattle = [430, 615, 980, 1370].map((f) => new Mode(rate, f, 0.022))
-      // Stones hitting the fabric belly and the gear legs.
-      this.stones = [260, 340, 470, 610, 2350].map((f, i) => new Mode(rate, f, i === 4 ? 0.006 : 0.016))
-      this.crunch = bq('highpass', 1700, 0.7)
-      this.crunchLp = bq('lowpass', 4500, 0.7)
+      // Stones flicked against the fabric belly: each one retunes a heavily damped panel, so the
+      // hits are dull taps, never a run of pitched blips.
+      this.stones = [0, 1, 2].map(() => new Mode(rate, 300, 0.005))
+      this.tick = bq('lowpass', 2600, 0.7)
+      this.crunch = bq('highpass', 350, 0.7)
+      this.crunchLp = bq('lowpass', 2200, 0.7)
       this.swish = bq('bandpass', 3200, 0.9)
       this.squealOn = new Wander(rng, 2.5, rate)
       this.grind = bq('bandpass', 900, 2)
@@ -406,7 +435,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
       this.gap.set('bandpass', 1500 + 30 * air, 14)
       this.doorRush.set('lowpass', 900 + 45 * air, 0.6)
       this.rumble.set('lowpass', 45 + v.wheel * 4 + v.bumpy * 30, 0.9)
-      this.crunch.set('highpass', 900 + v.wheel * 30, 0.7)
+      this.crunch.set('highpass', 350 + v.wheel * 15, 0.7)
     }
 
     render(out: Float32Array[][], frames: number, next: Record<Control, number>) {
@@ -439,10 +468,13 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
       const blockMach = (Math.PI * 1.88 * (v.rpm / 60)) / 343
       const tilt = 2.3 - (1.4 * clamp(blockMach - 0.45, 0, 0.4)) / 0.4 - 0.4 * v.load
       for (let h = 1; h <= 10; h++) this.harmonics[h - 1] = Math.pow(h, -tilt)
+      const wanders = [this.wobble, this.gust, this.flutter, this.lockStrut, this.lockWire, this.squealOn, this.chatter]
+      for (const w of wanders) w.step()
       const { rpm, combustion, rough, starter, cooling, throttle, airspeed, load, asym, door, wheel, gravel, bumpy, brake, stall, reed } = v
       for (let i = 0; i < frames; i++) {
         this.t += 1 / rate
-        
+        const frac = i / frames
+
         // ---------- Engine ----------
         // Cranking: compression strokes slow the crank and the starter labours.
         const cranking = starter * (1 - clamp(combustion * 2))
@@ -469,25 +501,25 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
 
         let left = 0,
           right = 0
+        // An afterfire pop goes through the stacks like any other gas, so it is a bang, not a fizz.
+        let pop = 0
+        if (this.pop > 0.001) {
+          pop = this.pop * rng.bi()
+          this.pop *= 0.996
+        }
         for (let s = 0; s < 2; s++) {
           const pulse = this.pulse[s]
           pulse[0] *= this.decayFast[s]
           pulse[1] *= this.decaySlow[s]
           const p = pulse[1] - pulse[0] // fast rise, short decay blowdown pulse
           this.burst[s] *= 0.9965
-          const gas = this.burst[s] * rng.bi()
+          const gas = this.burst[s] * rng.bi() + pop * (s ? 0.7 : 1)
           const res = this.stackRes[s]
           const x = p * 6 + gas * 0.5
           let y = this.stackLow[s].run(p) * 1.1 + res[0].run(x) * 1.3 + res[1].run(x) * 1.0 + res[2].run(x) * 0.7
-          y += this.stackHigh[s].run(gas + p * 3) * 0.6
+          y += this.stackTop[s].run(this.stackHigh[s].run(gas + p * 3)) * 0.6
           if (s) right = y
           else left = y
-        }
-        if (this.pop > 0.001) {
-          const n = this.pop * rng.bi()
-          left += n * 0.5
-          right += n * 0.35
-          this.pop *= 0.996
         }
         // Gas flow saturates into a harder rasp at high power.
         const drive = 1.4 + 1.6 * throttle
@@ -549,14 +581,14 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
           }
           const bladeLobe = 0.5 + 0.5 * Math.cos(w)
           const whoosh = this.propNoise.run(rng.bi()) * (0.35 + 0.65 * bladeLobe ** 4)
-          const wobble = asym * (0.5 + 0.5 * this.wobble.run())
+          const wobble = asym * (0.5 + 0.5 * this.wobble.at(frac))
           const perRev = 1 + 0.35 * wobble * Math.sin(TAU * this.revPhase)
           prop[i] = this.propLow.run(tone * 0.22 + whoosh * 0.6) * level * perRev
         } else prop[i] = this.propLow.run(0)
 
         // ---------- Airframe ----------
         const q = (airspeed / 40) ** 2
-        const gust = this.gust.run()
+        const gust = this.gust.at(frac)
         let al = 0,
           ar = 0
         if (q > 1e-5) {
@@ -565,15 +597,20 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
           ar = this.windHp[1].run(this.windR.run(this.pinkR.run())) * wind
           // Fabric drumming, stronger in gusts.
           const n = rng.bi()
-          const flutter = 0.4 + 0.6 * this.flutter.run() * (0.5 + gust)
+          const flutter = 0.4 + 0.6 * this.flutter.at(frac) * (0.5 + gust)
           let drum = 0
           for (let k = 0; k < 4; k++) drum += this.fabric[k].run(n) * (1 - 0.2 * k)
           drum *= 0.55 * q * flutter
           // Lift strut and brace wire whistles lock in and out.
-          const ls = this.lockStrut.run()
-          const strutL = this.strut[0].run(rng.bi()) * strutGate * smoothstep(0.35, 0.75, ls) * 0.5 * q
-          const strutR = this.strut[1].run(rng.bi()) * strutGate * smoothstep(0.4, 0.8, 1 - ls) * 0.5 * q
-          const wire = this.wire.run(rng.bi()) * smoothstep(0.3, 0.7, this.lockWire.run()) * 0.22 * q * strutGate
+          let strutL = 0,
+            strutR = 0,
+            wire = 0
+          if (strutGate > 0) {
+            const ls = this.lockStrut.at(frac)
+            strutL = this.strut[0].run(rng.bi()) * strutGate * smoothstep(0.35, 0.75, ls) * 0.5 * q
+            strutR = this.strut[1].run(rng.bi()) * strutGate * smoothstep(0.4, 0.8, 1 - ls) * 0.5 * q
+            wire = this.wire.run(rng.bi()) * smoothstep(0.3, 0.7, this.lockWire.at(frac)) * 0.22 * q * strutGate
+          }
           const gap = this.gap.run(rng.bi()) * 0.1 * q * (1 - door)
           // Door open: the slipstream rushes in on the right and the cabin buffets.
           let rush = 0,
@@ -597,33 +634,39 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
           const moving = smoothstep(0.05, 3, roll)
           const rumble = this.rumble.run(rng.bi()) * moving * (0.12 + 0.5 * bumpy + 0.15 * gravel) * (0.4 + roll / 25)
           const thud = this.rumble2.run(rng.bi()) * moving * bumpy * 0.8
-          // Bumps: a slow random surface. Each sharp bump rattles the gear.
-          const bump = this.bump.run(rng.bi()) * 30
-          const jolt = Math.abs(bump - this.bumpPrev) * rate
-          this.bumpPrev = bump
-          if (jolt > 2.2 - 1.4 * bumpy && rng.next() < (roll / 30) * (0.15 + bumpy) * 0.02) {
+          // The gear legs and brake hardware clank over a sharp bump now and then: about once a
+          // second rolling fast on gravel, a few times a second on rough ground.
+          if (rng.next() < ((roll / 30) * (0.15 + bumpy) * 6) / rate) {
             const m = this.rattle[Math.floor(rng.next() * 4)]
             m.strike((0.03 + 0.1 * bumpy) * (0.5 + rng.next()))
           }
-          // Gravel: tread crunch, and stones flung against the fabric belly by tires and prop wash.
-          const crunchRate = gravel * (roll * 55)
-          if (rng.next() < crunchRate / rate) this.crunchEnv += 0.03 + 0.07 * rng.next()
+          // Gravel under big soft tyres: a dull crunch of stones rolled over, heard through the floor.
+          const crunchRate = gravel * roll * 20
+          if (rng.next() < crunchRate / rate) this.crunchEnv += 0.04 + 0.08 * rng.next()
+          // Stones flicked against the fabric belly by the tyres and the prop wash: a tap and a thump.
           const flung = gravel * (roll * 1.6 + throttle * smoothstep(0.1, 0.5, load) * 6)
           if (rng.next() < flung / rate) {
             const m = this.stones[Math.floor(rng.next() * this.stones.length)]
-            m.strike(0.06 + 0.12 * rng.next())
+            m.tune(150 + 350 * rng.next(), 0.003 + 0.004 * rng.next())
+            const a = 0.06 + 0.12 * rng.next()
+            m.pluck(a)
+            this.tickEnv += a * 0.7
           }
-          this.crunchEnv *= 0.9955
-          const crunch = this.crunchLp.run(this.crunch.run(rng.bi())) * this.crunchEnv * 0.6
+          this.crunchEnv *= 0.9975
+          const crunch = this.crunchLp.run(this.crunch.run(rng.bi())) * this.crunchEnv * 0.5
           const swish = this.swish.run(rng.bi()) * bumpy * moving * 0.05 * (1 - gravel)
           g = rumble + thud + crunch + swish
         }
         for (const m of this.rattle) g += m.run()
         for (const m of this.stones) g += m.run()
+        if (this.tickEnv > 1e-4) {
+          g += this.tick.run(rng.bi()) * this.tickEnv
+          this.tickEnv *= 0.985
+        }
         // Brakes squeal near walking pace and grind faster.
         if (brake > 0.01 && roll > 0.2) {
           const slow = smoothstep(0.2, 1.5, roll) * (1 - smoothstep(6, 14, roll))
-          const on = smoothstep(0.45, 0.65, this.squealOn.run())
+          const on = smoothstep(0.45, 0.65, this.squealOn.at(frac))
           this.squealPhase += (2950 + 120 * Math.sin(TAU * 5.3 * this.t)) / rate
           this.squealPhase -= Math.floor(this.squealPhase)
           const sq = Math.sin(TAU * this.squealPhase) + 0.3 * Math.sin(2 * TAU * this.squealPhase)
@@ -646,12 +689,17 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
         let w = 0
         if (stall > 0.001 || this.hornGate > 0.001) {
           // The vane switch chatters at the threshold before it holds.
-          const trip = stall > 0.25 + 0.5 * this.chatter.run() ? 1 : 0
-          this.hornGate += (trip - this.hornGate) * 0.004
+          const trip = stall > 0.25 + 0.5 * this.chatter.at(frac) ? 1 : 0
+          this.hornGate += (trip - this.hornGate) * 0.003
           if (reed < 0.5) {
-            this.hornPhase += 410 / rate
+            // The buzzer's square wave, band-limited (polyBLEP) so its harmonics don't fold back
+            // below Nyquist as an inharmonic fizz.
+            const dt = 410 / rate
+            this.hornPhase += dt
             this.hornPhase -= Math.floor(this.hornPhase)
-            const buzz = this.hornPhase < 0.5 ? 1 : -1
+            const ph = this.hornPhase,
+              half = ph < 0.5 ? ph + 0.5 : ph - 0.5
+            const buzz = (ph < 0.5 ? 1 : -1) + blep(ph, dt) - blep(half, dt)
             w = this.hornRes.run(buzz) * 0.5 * this.hornGate
           } else {
             const f = 1350 + 850 * stall + 40 * Math.sin(TAU * 7 * this.t)

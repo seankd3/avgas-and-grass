@@ -2,6 +2,8 @@
 // whose level follows signal strength, loses words to dropouts on a weak signal, and closes with
 // a squelch tail. Speech synthesis can't be routed through Web Audio, so the radio colour comes
 // from what surrounds the voice: static, dropouts, clipped volume and the squelch.
+// The static is scheduled on the audio clock when a transmission starts, never per frame, so a
+// slow or stalling frame loop can't chop it up.
 import { cast, type SpeakerId, type Voice } from './cast'
 import type { Transmitter } from './model'
 import { signal, type Point } from './signal'
@@ -24,6 +26,9 @@ export interface RadioDeps {
   altitude: (x: number, z: number) => number
   quiet?: () => boolean // false while the crew radio or the player is talking
   muted?: () => boolean
+  // Where the static plays: the game mix's input (shared context, master limiter). Without it the
+  // radio opens its own context.
+  output?: () => AudioNode | undefined
 }
 type Segment = { say: string } | { hiss: number }
 
@@ -52,11 +57,17 @@ export class Radio {
   private busy = false
   private lastEnd = 0
   private ctx?: AudioContext
+  private own = false // the context is ours to resume and close
+  private dest?: AudioNode
+  private nodes: AudioNode[] = []
+  private sources: AudioScheduledSourceNode[] = []
   private master?: GainNode
   private bed?: GainNode
+  private crackle?: GainNode
+  private burstGain?: GainNode
   private elt?: GainNode
-  private bedLevel = 0
-  private q = 1
+  private masterLevel = NaN
+  private eltLevel = NaN
   private off: (() => void)[] = []
   private voices: SpeechSynthesisVoice[] = []
   private cancelled = false
@@ -87,49 +98,109 @@ export class Radio {
   }
 
   private audio() {
+    if (this.deps.output) {
+      const out = this.deps.output()
+      if (out && out !== this.dest) this.build(out.context as AudioContext, out)
+      return
+    }
     if (this.ctx) {
       if (this.ctx.state === 'suspended') void this.ctx.resume()
       return
     }
     if (typeof AudioContext === 'undefined') return
-    const ctx = (this.ctx = new AudioContext())
-    const master = (this.master = ctx.createGain())
-    master.connect(ctx.destination)
-    const buffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate)
-    const data = buffer.getChannelData(0)
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
-    const noise = ctx.createBufferSource()
-    noise.buffer = buffer
-    noise.loop = true
-    const band = ctx.createBiquadFilter()
-    band.type = 'bandpass'
-    band.frequency.value = 1700
-    band.Q.value = 0.7
-    const low = ctx.createBiquadFilter()
-    low.type = 'highpass'
-    low.frequency.value = 320
-    const bed = (this.bed = ctx.createGain())
-    bed.gain.value = 0
-    noise.connect(band).connect(low).connect(bed).connect(master)
-    noise.start()
+    const ctx = new AudioContext({ latencyHint: 'playback' })
+    this.own = true
+    this.build(ctx, ctx.destination)
+  }
+
+  private build(ctx: AudioContext, dest: AudioNode) {
+    this.teardown()
+    this.ctx = ctx
+    this.dest = dest
+    const track = <N extends AudioNode>(n: N) => (this.nodes.push(n), n)
+    const gain = (value: number) => track(new GainNode(ctx, { gain: value }))
+    const loop = (data: Float32Array) => {
+      const buffer = ctx.createBuffer(1, data.length, ctx.sampleRate)
+      buffer.copyToChannel(data as Float32Array<ArrayBuffer>, 0)
+      const src = track(new AudioBufferSourceNode(ctx, { buffer, loop: true }))
+      this.sources.push(src)
+      src.start()
+      return src
+    }
+    const rate = ctx.sampleRate
+    const master = (this.master = gain(0))
+    this.masterLevel = NaN
+    master.connect(dest)
+    // An AM airband receiver passes roughly 350 Hz to 2.8 kHz, so its hiss is a band, not a fizz.
+    const band = track(new BiquadFilterNode(ctx, { type: 'highpass', frequency: 350, Q: 0.7 }))
+    band
+      .connect(track(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 2800, Q: 0.7 })))
+      .connect(track(new BiquadFilterNode(ctx, { type: 'peaking', frequency: 1400, Q: 0.9, gain: 3 })))
+      .connect(master)
+    const hiss = loop(staticNoise(rate * 2, 1))
+    this.bed = gain(0)
+    this.burstGain = gain(0)
+    hiss.connect(this.bed).connect(band)
+    hiss.connect(this.burstGain).connect(band)
+    // Crackle: noise gated in short random bursts, baked once and looped on the audio thread.
+    this.crackle = gain(0)
+    loop(crackleNoise(rate * 3, 2, rate)).connect(this.crackle).connect(band)
     // ELT: a tone sweeping down about three times a second.
-    const tone = ctx.createOscillator()
-    tone.type = 'square'
-    tone.frequency.value = 1050
-    const sweep = ctx.createOscillator()
-    sweep.type = 'sawtooth'
-    sweep.frequency.value = 2.8
-    const depth = ctx.createGain()
-    depth.gain.value = -420
-    sweep.connect(depth).connect(tone.frequency)
-    const eltBand = ctx.createBiquadFilter()
-    eltBand.type = 'bandpass'
-    eltBand.frequency.value = 1100
-    const elt = (this.elt = ctx.createGain())
-    elt.gain.value = 0
-    tone.connect(eltBand).connect(elt).connect(master)
+    const tone = track(new OscillatorNode(ctx, { type: 'square', frequency: 1050 }))
+    const sweep = track(new OscillatorNode(ctx, { type: 'sawtooth', frequency: 2.8 }))
+    this.sources.push(tone, sweep)
+    sweep.connect(gain(-420)).connect(tone.frequency)
+    const elt = (this.elt = gain(0))
+    this.eltLevel = NaN
+    tone.connect(track(new BiquadFilterNode(ctx, { type: 'bandpass', frequency: 1100 }))).connect(elt).connect(master)
     tone.start()
     sweep.start()
+  }
+
+  private teardown() {
+    for (const s of this.sources) {
+      try {
+        s.stop()
+      } catch {
+        // never started
+      }
+    }
+    for (const n of this.nodes) n.disconnect()
+    this.nodes = []
+    this.sources = []
+    this.master = this.bed = this.crackle = this.burstGain = this.elt = undefined
+  }
+
+  /** Static and squelch for one transmission, all on the audio clock. */
+  private key(at: number, q: number) {
+    const bed = this.bed?.gain,
+      crackle = this.crackle?.gain
+    if (!bed || !crackle) return
+    hold(bed, at)
+    bed.setTargetAtTime(0.012 + (1 - q) * 0.1, at + 0.03, 0.02)
+    // A weak signal crackles; a strong one barely at all.
+    hold(crackle, at)
+    crackle.setTargetAtTime(0.22 * (1 - q) ** 1.5, at + 0.03, 0.02)
+    this.burst(0.16, 0.04, at) // key-up click
+  }
+
+  private unkey(at: number, squelch: boolean) {
+    for (const g of [this.bed?.gain, this.crackle?.gain]) {
+      if (!g) continue
+      hold(g, at)
+      g.setTargetAtTime(0, at, 0.02)
+    }
+    if (squelch) this.burst(0.2, 0.14, at) // squelch tail
+  }
+
+  // A burst of open static: rises in a few milliseconds, holds, and falls away.
+  private burst(level: number, seconds: number, at = this.ctx?.currentTime ?? 0) {
+    const g = this.burstGain?.gain
+    if (!g) return
+    hold(g, at)
+    g.linearRampToValueAtTime(level, at + 0.004)
+    g.setValueAtTime(level, at + seconds)
+    g.setTargetAtTime(0, at + seconds, 0.03)
   }
 
   private quality(from: Transmitter) {
@@ -147,19 +218,23 @@ export class Radio {
     this.audio()
     // Lines nobody can hear: urgent ones wait (up to eight minutes), the rest are lost.
     this.queue = this.queue.filter((t) => (t.urgent ? now - t.queued < 480000 : now - t.queued < 20000))
-    if (this.ctx && this.master) {
+    if (this.ctx && this.master && this.elt) {
       const t = this.ctx.currentTime
-      this.master.gain.setTargetAtTime(this.deps.muted?.() ? 0 : this.ear.kind === 'door' ? 0.45 : 1, t, 0.05)
-      // Static crackles more on a weak signal.
-      const crackle = this.busy ? (Math.random() < (1 - this.q) * 0.3 ? 0.25 * (1 - this.q) : 0) : 0
-      this.bed!.gain.setTargetAtTime(this.bedLevel + crackle, t, 0.015)
+      const level = this.deps.muted?.() ? 0 : this.ear.kind === 'door' ? 0.45 : 1
+      if (level !== this.masterLevel) {
+        this.masterLevel = level
+        this.master.gain.setTargetAtTime(level, t, 0.05)
+      }
       let elt = 0
       if (this.beacon && this.ear.kind === 'cockpit') {
         const d = Math.hypot(this.beacon.x - this.ear.at.x, this.beacon.z - this.ear.at.z)
         const q = signal(this.beacon, this.ear.at, this.deps.altitude)
         elt = (0.07 * q) / (1 + d / 700) * (this.busy ? 0.3 : 1)
       }
-      this.elt!.gain.setTargetAtTime(elt, t, 0.1)
+      if (Math.abs(elt - this.eltLevel) > 0.002 || (elt === 0 && this.eltLevel !== 0)) {
+        this.eltLevel = elt
+        this.elt.gain.setTargetAtTime(elt, t, 0.1)
+      }
     }
     if (this.busy || !this.queue.length || this.ear.kind === 'none') return
     if (typeof speechSynthesis === 'undefined') {
@@ -195,35 +270,23 @@ export class Radio {
   private play(t: Transmission, parts: Segment[], q: number) {
     this.busy = true
     this.cancelled = false
-    this.q = q
     const person = t.from === 'person'
-    const ctx = this.ctx
-    const burst = (level: number, seconds: number) => {
-      if (!ctx || !this.bed) return
-      const at = ctx.currentTime
-      this.bed.gain.cancelScheduledValues(at)
-      this.bed.gain.setValueAtTime(level, at)
-      this.bed.gain.setTargetAtTime(this.bedLevel, at + seconds, 0.03)
-    }
+    const now = () => this.ctx?.currentTime ?? 0
     const speaker = cast[t.speaker]
     const voice = this.voice(speaker.voice, speaker.id)
     const finish = () => {
-      if (!person) burst(0.32, 0.14) // squelch tail
-      this.bedLevel = 0
+      if (!person) this.unkey(now(), true)
       this.busy = false
       this.lastEnd = performance.now()
     }
-    if (!person) {
-      this.bedLevel = 0.012 + (1 - q) * 0.1
-      burst(0.2, 0.04) // key-up click
-    }
+    if (!person) this.key(now(), q)
     let i = 0
     const next = () => {
       if (this.cancelled) return finish()
       const part = parts[i++]
       if (!part) return finish()
       if ('hiss' in part) {
-        burst(0.28, part.hiss)
+        this.burst(0.24, part.hiss)
         setTimeout(next, part.hiss * 1000)
         return
       }
@@ -250,7 +313,8 @@ export class Radio {
     this.cancelled = true
     for (const f of this.off) f()
     if (typeof speechSynthesis !== 'undefined' && this.busy) speechSynthesis.cancel()
-    void this.ctx?.close()
+    this.teardown()
+    if (this.own) void this.ctx?.close()
   }
   // What carries over a code swap.
   snapshot() {
@@ -260,4 +324,39 @@ export class Radio {
     const now = performance.now()
     this.queue = list.map((t) => ({ ...t, queued: now }))
   }
+}
+
+// Holds a gain where it is now and drops what was scheduled after, so a new envelope starts
+// from the current level instead of jumping.
+function hold(g: AudioParam, at: number) {
+  if (typeof g.cancelAndHoldAtTime === 'function') g.cancelAndHoldAtTime(at)
+  else {
+    g.cancelScheduledValues(at)
+    g.setValueAtTime(g.value, at)
+  }
+}
+
+function staticNoise(length: number, seed: number) {
+  const data = new Float32Array(length)
+  let s = seed
+  for (let i = 0; i < length; i++) data[i] = ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296) * 2 - 1
+  return data
+}
+
+/** Noise gated into short bursts (8 to 40 ms, about a third of the time) with soft 2 ms edges. */
+export function crackleNoise(length: number, seed: number, rate = 48000) {
+  const data = staticNoise(length, seed)
+  let s = seed * 7919 + 1
+  const random = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296
+  const edge = Math.max(1, Math.round(0.002 * rate))
+  for (let i = 0; i < length; ) {
+    const slot = Math.round((0.008 + random() * 0.032) * rate)
+    const on = random() < 0.32
+    for (let j = 0; j < slot && i + j < length; j++) {
+      const ramp = Math.min(1, j / edge, (slot - j) / edge)
+      data[i + j] *= on ? ramp : 0
+    }
+    i += slot
+  }
+  return data
 }

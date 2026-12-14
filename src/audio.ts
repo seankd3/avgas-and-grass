@@ -84,6 +84,8 @@ export class Sound {
   private engine = new Engine()
   private engineOut?: EngineOutput
   private last = 0
+  private frame = 1 / 30 // smoothed frame interval, s
+  private panning?: PanningModelType
   private lastHeading?: number
   private yawRate = 0
   private lastGround?: boolean
@@ -166,7 +168,9 @@ export class Sound {
       if (this.ctx instanceof AudioContext) void this.ctx.resume()
       return
     }
-    void this.attach(new AudioContext({ latencyHint: 'interactive' }))
+    // A deep output buffer (about 85 ms): the main thread on a hot laptop stalls for 100 ms at a
+    // time and the audio thread competes with it, so a short buffer underruns and stutters.
+    void this.attach(new AudioContext({ latencyHint: 'playback' }))
   }
 
   /**
@@ -209,14 +213,17 @@ export class Sound {
     this.voices = []
     this.group = []
     this.lastPlaying = undefined
+    this.panning = undefined
     this.lastAirGain = this.lastStructure = NaN
   }
 
+  // Controls arrive once per frame. Each glides toward its new value over at least half a frame,
+  // so at 15 fps rpm and wheel speed sweep smoothly instead of stepping 15 times a second.
   private setParam(name: Control, value: number, t: number, tau: number, eps: number) {
     const prev = this.paramLast[name]
     if (prev !== undefined && Math.abs(value - prev) <= eps) return
     this.paramLast[name] = value
-    this.params[name]!.setTargetAtTime(value, t, tau)
+    this.params[name]!.setTargetAtTime(value, t, Math.max(tau, this.frame * 0.5))
   }
 
   private setExact(name: Control, value: number, t: number) {
@@ -243,6 +250,8 @@ export class Sound {
     const t = ctx.currentTime
     const dt = Math.min(0.25, Math.max(0, t - this.last))
     this.last = t
+    // Long frames lengthen the glides at once; a run of fast frames shortens them gradually.
+    if (dt > 0) this.frame += (Math.min(0.12, dt) - this.frame) * (dt > this.frame ? 0.6 : 0.1)
     const playing = state.run ?? true
     if (playing !== this.lastPlaying && this.group.length) {
       this.lastPlaying = playing
@@ -335,6 +344,13 @@ export class Sound {
     const open = clamp01(state.door ?? 0)
     const cabin = inside ? 1 - 0.35 * open : 0
     mix.set(cabin, inside && this._headset)
+    // HRTF places the airplane around you outside. In the seat every source is within arm's reach
+    // and goes through the cabin anyway; equal-power panning costs a fraction of the audio thread.
+    const panning: PanningModelType = inside ? 'equalpower' : 'HRTF'
+    if (panning !== this.panning) {
+      this.panning = panning
+      for (const voice of this.voices) voice.panner.panningModel = panning
+    }
     const planeMinusHead = this.planeMinusHead.subVectors(planeAt, headAt)
     const nose = this.nose
     if (!inside) nose.set(0, 0, -1).applyQuaternion(planeTurn)
@@ -397,6 +413,7 @@ export class Sound {
     }))
     this.params = {}
     this.paramLast = {}
+    this.panning = undefined
     for (const name of controls) {
       const param = synth.parameters.get(name)!
       param.value = 0

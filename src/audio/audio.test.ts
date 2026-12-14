@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fakeAudio } from '../../tests/fake-audio'
+import { Sound } from '../audio'
 import {
   Engine,
   bladePassHz,
@@ -176,6 +178,116 @@ describe('space', () => {
     expect(directivity('stackLeft', Math.PI)).toBeGreaterThan(directivity('stackLeft', 0))
   })
 })
+
+describe('no hiss or fizz', () => {
+  it('keeps the exhaust gas in its rasp band, not up in the hiss', () => {
+    const [[left, right]] = render({ rpm: 2450, combustion: 1, throttle: 1, load: 0.5, airspeed: 26 }, 2)
+    const exhaust = left.map((x, i) => x + right[i]).subarray(24000)
+    const total = power(exhaust)
+    // Above 6 kHz was white noise 13 dB below the whole exhaust; now a fabric cabin's worth less.
+    expect(db(power(filtered(exhaust, ['highpass', 6000], ['highpass', 6000])) / total)).toBeLessThan(-26)
+    // The 1 to 3 kHz rasp at full power stays.
+    expect(db(power(filtered(exhaust, ['highpass', 1000], ['lowpass', 3000])) / total)).toBeGreaterThan(-20)
+  })
+  it('band-limits the stall horn so nothing folds back between its harmonics', () => {
+    // 410 Hz fits exactly 410 cycles in a second, so every harmonic sits on a Goertzel bin.
+    const horn = render({ stall: 1, airspeed: 19 }, 1.5)[5][0].subarray(24000, 72000)
+    let harmonic = 0
+    for (let k = 1; k * 410 < 24000; k++) harmonic += 2 * magnitude(horn, k * 410) ** 2
+    expect(db(1 - harmonic / power(horn))).toBeLessThan(-40)
+  })
+})
+
+describe('wheels on gravel', () => {
+  it('rolls as rumble and crunch, not a buzz of pitched blips', () => {
+    // Full power on the takeoff roll at about 25 kt, gravel under the tyres, prop wash flinging stones.
+    const values = { rpm: 2300, combustion: 1, throttle: 1, load: 0.6, wheel: 12, gravel: 1, bumpy: 0.18 }
+    const ground = render(values, 2)[4][0].subarray(12000)
+    // The gear rattle and stone modes used to ring a hundred times a second: sharp spectral lines.
+    for (const f of [430, 615, 980, 1370, 260, 340, 470, 610]) {
+      const around = (magnitude(ground, f * 0.8) + magnitude(ground, f * 1.25)) / 2
+      expect(magnitude(ground, f) / around).toBeLessThan(4)
+    }
+    // Most of the roll is low: rumble and a dull crunch.
+    expect(db(power(filtered(ground, ['highpass', 4000], ['highpass', 4000])) / power(ground))).toBeLessThan(-15)
+  })
+})
+
+describe('sound on a slow, stalling frame loop', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  async function attached() {
+    const audio = fakeAudio()
+    for (const [name, value] of Object.entries(audio.globals)) vi.stubGlobal(name, value)
+    const sound = new Sound()
+    await sound.attach(audio.ctx)
+    return { sound, audio, clock: audio.ctx as unknown as { currentTime: number } }
+  }
+  it('glides every control over at least half a frame at 15 fps', async () => {
+    const { sound, audio, clock } = await attached()
+    sound.settle({ power: 0, speed: 25 })
+    for (let frame = 0; frame < 45; frame++) {
+      // 15 fps with a 100 ms stall now and then.
+      clock.currentTime += frame % 10 === 9 ? 0.167 : 1 / 15
+      sound.update({ power: frame < 15 ? 0 : 1, speed: 25, ground: false, heading: frame * 0.01 })
+    }
+    // After a few frames to learn the frame rate.
+    const glides = audio.calls.filter((c) => c.node.startsWith('worklet') && c.method === 'setTargetAtTime' && c.args[1] > 0.3)
+    expect(glides.some((c) => c.param === 'rpm')).toBe(true)
+    for (const c of glides) expect(c.args[2]).toBeGreaterThanOrEqual(0.5 / 15 - 0.005)
+    // Nothing jumps: the only immediate sets are the discrete ones (touchdown counter, horn type).
+    const jumps = audio.calls.filter((c) => c.node.startsWith('worklet') && c.method === 'setValueAtTime')
+    for (const c of jumps) expect(['impact', 'impactLevel', 'reed']).toContain(c.param)
+  })
+  it('pans with cheap equal power in the seat and HRTF from outside', async () => {
+    const { sound, audio, clock } = await attached()
+    const panners = () => audio.nodes.filter((n) => n.kind === 'panner').map((n) => n.panningModel)
+    clock.currentTime += 1 / 30
+    sound.update({ power: 0.5, speed: 30, inside: true })
+    expect(panners().length).toBeGreaterThan(0)
+    expect(new Set(panners())).toEqual(new Set(['equalpower']))
+    clock.currentTime += 1 / 30
+    sound.update({ power: 0.5, speed: 0, inside: false })
+    expect(new Set(panners())).toEqual(new Set(['HRTF']))
+  })
+})
+
+function power(x: Float32Array) {
+  let sum = 0
+  for (const v of x) sum += v * v
+  return sum / x.length
+}
+
+const db = (ratio: number) => 10 * Math.log10(Math.max(1e-12, ratio))
+
+// Second-order RBJ high- and low-pass sections in series.
+function filtered(x: Float32Array, ...stages: ['highpass' | 'lowpass', number][]) {
+  let y = x
+  for (const [type, f] of stages) {
+    const w = (2 * Math.PI * f) / 48000,
+      cos = Math.cos(w),
+      alpha = Math.sin(w) / (2 * Math.SQRT1_2)
+    const b0 = type === 'lowpass' ? (1 - cos) / 2 : (1 + cos) / 2,
+      b1 = type === 'lowpass' ? 1 - cos : -(1 + cos),
+      a0 = 1 + alpha,
+      a1 = -2 * cos,
+      a2 = 1 - alpha
+    const out = new Float32Array(y.length)
+    let x1 = 0,
+      x2 = 0,
+      y1 = 0,
+      y2 = 0
+    for (let i = 0; i < y.length; i++) {
+      const v = (b0 * y[i] + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2) / a0
+      x2 = x1
+      x1 = y[i]
+      y2 = y1
+      y1 = v
+      out[i] = v
+    }
+    y = out
+  }
+  return y
+}
 
 // Renders the synth directly and checks the spectrum where the physics says it should be.
 function render(values: Partial<Record<Control, number>>, seconds = 2, rate = 48000) {

@@ -9,7 +9,8 @@
 // Inside, exterior sources pass through the fabric and firewall (highs drop), then the small
 // cabin (boomy low end, very short reflections). Interior sources skip the transmission and go
 // straight into the cabin. A headset muffles the cabin and puts the radio straight in your ears.
-// The master runs a gentle compressor, a fast limiter and a soft clipper.
+// The master runs a gentle high shelf, a compressor, a fast limiter and a soft clipper; `input`
+// feeds it directly for sounds that are already placed (the radio's static).
 
 export const buses = ['engine', 'environment', 'effects', 'radio'] as const
 export type Bus = (typeof buses)[number]
@@ -17,6 +18,8 @@ export type Bus = (typeof buses)[number]
 export class Mixer {
   readonly bus: Record<Bus, GainNode>
   readonly master: GainNode
+  /** Straight into the master chain (EQ, compressor, limiter), skipping the cabin. */
+  readonly input: GainNode
   private outside: GainNode
   private roomOut: GainNode
   private effectsOut: GainNode
@@ -48,9 +51,11 @@ export class Mixer {
     // Master: compressor, limiter, soft clip, volume. Browsers add their own makeup gain after
     // a DynamicsCompressor (3.5 dB and 1.7 dB for these settings, measured in Chrome); the trims
     // take it back out so the compressor only ever turns things down. Peaks land near -3 dBFS.
-    const pre = gain()
+    const pre = (this.input = gain())
     // Below 28 Hz headphones only waste headroom; the firing pulses at idle stay as harmonics.
     const subsonic = filter('highpass', 28, 0.6)
+    // A gentle shelf takes the edge off anything still fizzing above 6 kHz.
+    const air = filter('highshelf', 6500, 0.707, -3)
     const comp = this.track(ctx.createDynamicsCompressor(), (c) => {
       c.threshold.value = -18
       c.knee.value = 12
@@ -72,6 +77,7 @@ export class Mixer {
     this.master = gain()
     pre
       .connect(subsonic)
+      .connect(air)
       .connect(comp)
       .connect(gain(decibels(-3.51)))
       .connect(limit)
@@ -87,11 +93,12 @@ export class Mixer {
     this.outside = gain(0)
     exterior.connect(this.outside).connect(pre)
 
-    // Through the fabric and firewall into the cabin.
+    // Through the fabric and firewall into the cabin. Doped fabric is light, so its transmission
+    // loss climbs with frequency (mass law): the cabin is loud and low, the highs stay outside.
     const room = gain()
     exterior
-      .connect(filter('highshelf', 2200, 0.707, -5))
-      .connect(filter('lowpass', 9000, 0.6))
+      .connect(filter('highshelf', 1800, 0.707, -7))
+      .connect(filter('lowpass', 6000, 0.6))
       .connect(room)
     this.bus.effects.connect(room)
     this.effectsOut = gain(0)

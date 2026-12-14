@@ -113,6 +113,7 @@ const career = createCareer(scene, {
   obstacles: world.obstacles,
   storage: localStorage,
   muted: () => sound.muted,
+  radioOut: () => sound.mixer?.input,
   radioPowered: () => systems.read.busPowered,
   engineRunning: () => systems.running,
   // Hold radio lines while the crew radio is recording the player.
@@ -1386,7 +1387,7 @@ function frame(now: number) {
   world.weather.update(
     camera,
     mode === 'flight' && cockpit ? aircraftModel.root : undefined,
-    freeze || sound.muted ? undefined : sound.context,
+    freeze || sound.muted ? undefined : sound.bus('effects'),
   )
   effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated, mode === 'walk')
   timedRender()

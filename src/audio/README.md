@@ -51,9 +51,17 @@ if (input) myGain.connect(input)
 
 Outside (on foot, chase view) the exterior buses play unfiltered and `effects` passes straight
 through. Do your own panning and distance for point sources; the mixer only applies the cabin.
-The master has a 28 Hz high-pass, a gentle compressor, a limiter and a soft clipper, with peaks
-around -3 dBFS, so sources do not need their own limiting. Keep each source's level reasonable:
-cruise in the cabin sits near -17 dBFS RMS.
+The master has a 28 Hz high-pass, a gentle -3 dB shelf above 6.5 kHz, a compressor, a limiter
+and a soft clipper, with peaks around -3 dBFS, so sources do not need their own limiting. Keep
+each source's level reasonable: cruise in the cabin sits near -17 dBFS RMS. Sounds that are
+already placed (the radio's static) can use `sound.mixer.input`, which feeds the master directly.
+Anything connected to `ctx.destination` skips the limiter.
+
+The context runs with `latencyHint: 'playback'` (about 85 ms of output buffer) so a stalling
+main thread on a hot laptop cannot starve it. Never drive audio from the frame loop with steps:
+schedule envelopes on the audio clock, and glide per-frame values with `setTargetAtTime` over
+at least half a frame. Inside the cabin the airplane's panners use equal power instead of HRTF;
+the cabin filter would hide the difference and HRTF costs much of the audio thread.
 
 `sound.context` and `sound.muted` still work as before for code that builds on the context.
 

@@ -40,6 +40,7 @@ export interface CareerDeps {
   fuel?: FuelPort // the flight model's tanks; the career keeps its own gauge otherwise
   quiet?: () => boolean // false while the crew radio or the player is speaking
   muted?: () => boolean
+  radioOut?: () => AudioNode | undefined // the game mix input for radio static (own context otherwise)
   radioPowered?: () => boolean // the aircraft radio has bus power (master on); always on otherwise
   engineRunning?: () => boolean
   weather?: () => Weather
@@ -121,7 +122,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     })
   stands.matrixAutoUpdate = false
   stands.matrixWorldAutoUpdate = false
-  const radio = new Radio({ altitude: deps.altitude, quiet: deps.quiet, muted: deps.muted })
+  const radio = new Radio({ altitude: deps.altitude, quiet: deps.quiet, muted: deps.muted, output: deps.radioOut })
   const listeners = new Set<(e: CareerEvent) => void>()
   const sites = new Map<string, ReturnType<typeof site>>()
   const effects = new Map<string, { update(dt: number): void; dispose(): void }>()

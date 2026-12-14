@@ -71,7 +71,7 @@ export function weather(scene: T.Scene, field: T.Texture) {
     sun,
     clock,
     visibility: presets.clear.range,
-    update(camera: T.Camera, cockpit?: T.Object3D, audio?: AudioContext) {
+    update(camera: T.Camera, cockpit?: T.Object3D, audio?: AudioNode) {
       system.visibility = dome.update(camera)
       drops(camera)
       glass(cockpit)

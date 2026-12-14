@@ -328,14 +328,17 @@ async function runSuite(url, opts, tag) {
     await page.addInitScript({ content: instrumentScript })
 
     const cdp = await context.newCDPSession(page)
-    if (opts.cpuThrottle > 1) {
-      await cdp.send('Emulation.setCPUThrottlingRate', { rate: opts.cpuThrottle })
-    }
 
     async function loadFresh() {
-      await page.goto(url, { waitUntil: 'domcontentloaded' })
-      await page.waitForSelector('#loading', { state: 'hidden', timeout: 45000 })
-      await page.waitForTimeout(1000)
+      if (opts.cpuThrottle > 1) {
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
+      }
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 })
+      await page.waitForSelector('#loading', { state: 'hidden', timeout: 120000 })
+      await page.waitForTimeout(800)
+      if (opts.cpuThrottle > 1) {
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: opts.cpuThrottle })
+      }
     }
 
     // 1. Flight scenario: 60 s scripted cockpit flight over forest, river, and mountains.

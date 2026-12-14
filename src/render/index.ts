@@ -1,13 +1,14 @@
 import * as T from 'three'
 import { altitude, smooth } from '../land'
+import { createPost, type PostQuality } from './post'
 import { reconstruction } from './upscale'
 import { casterLayer, configureShadow, snapSun } from './shadows'
 
 export const quality = {
-  low: { world: 768, cockpit: 1024, reflection: 320 },
-  medium: { world: 1024, cockpit: 2048, reflection: 448 },
-  high: { world: 1536, cockpit: 2560, reflection: 576 },
-  ultra: { world: 2048, cockpit: 3072, reflection: 768 },
+  low: { post: 'low', world: 768, cockpit: 1024, reflection: 320 },
+  medium: { post: 'medium', world: 1024, cockpit: 2048, reflection: 448 },
+  high: { post: 'high', world: 1536, cockpit: 2560, reflection: 576 },
+  ultra: { post: 'ultra', world: 2048, cockpit: 3072, reflection: 768 },
 } as const
 export const defaultQuality = quality.medium
 
@@ -23,8 +24,8 @@ export function createPipeline(
   settings: (typeof quality)[keyof typeof quality] = defaultQuality,
 ) {
   renderer.outputColorSpace = T.SRGBColorSpace
-  renderer.toneMapping = T.NeutralToneMapping
-  renderer.toneMappingExposure = 1.08
+  renderer.toneMapping = T.ACESFilmicToneMapping
+  renderer.toneMappingExposure = 0.93
   const nearSun = new T.DirectionalLight()
   const texel = configureShadow(sun, settings.world, false)
   configureShadow(nearSun, settings.cockpit, true)
@@ -41,15 +42,34 @@ export function createPipeline(
   const buffer = new T.Vector2()
   let frame: T.FramebufferTexture | undefined
 
-  // Keep hardware MSAA, sRGB, and the same shader programs at every scale.
-  // Reuse the canvas depth and sample storage. Only a resolved RGBA8 copy
-  // is needed when scaling, with no history to ghost on rapid head turns.
   const output = reconstruction()
   let warmed = false
+  let post: ReturnType<typeof createPost>
+  let tier: PostQuality = settings.post, motion = false, currentScale = 0
+  function setPostQuality(next: PostQuality, motionBlur = false) {
+    if (next === tier && motionBlur === motion) return
+    tier = next
+    motion = motionBlur
+    post?.dispose()
+    post = undefined
+    if (currentScale) {
+      post = createPost(renderer, tier, motion)
+      resize(currentScale)
+    }
+  }
   function resize(scale: number) {
+    if (!currentScale) post = createPost(renderer, tier, motion)
+    currentScale = scale
     renderer.getDrawingBufferSize(buffer)
     const width = Math.max(1, Math.round(buffer.x * scale))
     const height = Math.max(1, Math.round(buffer.y * scale))
+    if (post) {
+      frame?.dispose()
+      frame = undefined
+      output.set()
+      post.resize(width, height, scale * renderer.getPixelRatio() / (globalThis.devicePixelRatio || 1))
+      return
+    }
     if (frame && frame.image.width === width && frame.image.height === height) return
     frame?.dispose()
     frame = undefined
@@ -125,7 +145,9 @@ export function createPipeline(
         const ratio = renderer.getPixelRatio()
         renderer.setViewport(0, 0, frame.image.width / ratio, frame.image.height / ratio)
       }
+      if (post) renderer.setRenderTarget(post.world)
       renderer.render(scene, camera)
+      post?.render(camera, cockpit, direction, sun.intensity)
       if (frame) {
         renderer.copyFramebufferToTexture(frame)
         renderer.setViewport(viewport)
@@ -150,6 +172,7 @@ export function createPipeline(
       scene.matrixWorldAutoUpdate = false
       renderer.render(scene, camera)
     } finally {
+      if (post && renderer.getRenderTarget()) renderer.setRenderTarget(null)
       if (frame) renderer.setViewport(viewport)
       if (cockpit) {
         if (shifted) {
@@ -180,6 +203,7 @@ export function createPipeline(
     nearSun.dispose()
     frame?.dispose()
     output.dispose()
+    post?.dispose()
   }
-  return { render, resize, dispose }
+  return { render, resize, setPostQuality, dispose }
 }

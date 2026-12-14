@@ -1,0 +1,111 @@
+import * as T from 'three'
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
+import { fullscreen } from '../upscale'
+import { bloom } from './bloom'
+import { cameraImage } from './camera'
+import { occlusion } from './occlusion'
+
+export const postQuality = {
+  low: null, // Direct filmic output and the existing display-space upscaler.
+  medium: { taps: 8, spread: 8 },
+  high: { taps: 12, spread: 12 },
+  ultra: { taps: 20, spread: 16 },
+} as const
+export type PostQuality = keyof typeof postQuality
+
+// Keep alpha-to-coverage for the trees. A packed linear HDR target costs
+// four bytes per sample, including highlights above display white.
+const hdr = { format: T.RGBFormat, type: T.UnsignedInt101111Type } as const
+
+export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion: boolean) {
+  const preset = postQuality[tier]
+  if (!preset || !renderer.extensions.get('EXT_color_buffer_float')) return
+  const { spread } = preset
+  const gl = renderer.getContext() as WebGL2RenderingContext
+  const samples: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.R11F_G11F_B10F, gl.SAMPLES)
+  if (!samples?.includes(4)) return
+  const world = new T.WebGLRenderTarget(1, 1, {
+    ...hdr, samples: 4, depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType),
+  })
+  const contact = new T.WebGLRenderTarget(1, 1, {
+    format: T.RGFormat, type: T.HalfFloatType, depthBuffer: false,
+    minFilter: T.NearestFilter, magFilter: T.NearestFilter,
+  })
+  const close = new T.WebGLRenderTarget(1, 1, { ...hdr, depthBuffer: false })
+  const wide = new T.WebGLRenderTarget(1, 1, { ...hdr, depthBuffer: false })
+  const texel = new T.Vector2(), clipPlanes = new T.Vector2(), frustum = new T.Vector4()
+  const sunUV = new T.Vector3()
+  const previous = new T.Matrix4(), previousClip = new T.Matrix4()
+  const lastEye = new T.Vector3(), lastRotation = new T.Quaternion()
+  let lastCockpit: boolean | undefined
+  const shared = {
+    sceneDepth: { value: world.depthTexture }, texel: { value: texel }, clipPlanes: { value: clipPlanes },
+  }
+  const screen = { vertexShader: fullscreen, depthTest: false, depthWrite: false, toneMapped: false }
+  const ao = new T.ShaderMaterial({
+    ...screen, fragmentShader: occlusion, defines: { TAPS: preset.taps },
+    uniforms: { ...shared, frustum: { value: frustum } },
+  })
+  const bright = new T.ShaderMaterial({
+    ...screen, fragmentShader: bloom, defines: { PREFILTER: 1 }, uniforms: { source: { value: world.texture } },
+  })
+  const blur = new T.ShaderMaterial({
+    ...screen, fragmentShader: bloom, uniforms: { source: { value: close.texture } },
+  })
+  const finish = new T.ShaderMaterial({
+    ...screen, toneMapped: true, fragmentShader: cameraImage,
+    defines: { CAMERA_HDR: 1, MOTION: motion },
+    uniforms: {
+      ...shared, frame: { value: world.texture }, contact: { value: contact.texture },
+      closeBloom: { value: close.texture }, wideBloom: { value: wide.texture },
+      sharpness: { value: 0 }, sunUV: { value: sunUV }, aspect: { value: 1 },
+      previousClip: { value: previousClip },
+    },
+  })
+  const quad = new FullScreenQuad()
+  function pass(material: T.ShaderMaterial, target: T.WebGLRenderTarget | null) {
+    quad.material = material
+    renderer.setRenderTarget(target)
+    quad.render(renderer)
+  }
+  function resize(width: number, height: number, scale: number) {
+    world.setSize(width, height)
+    contact.setSize(Math.ceil(width / 2), Math.ceil(height / 2))
+    close.setSize(Math.ceil(width / 4), Math.ceil(height / 4))
+    wide.setSize(Math.ceil(width / spread), Math.ceil(height / spread))
+    texel.set(1 / width, 1 / height)
+    finish.uniforms.aspect.value = width / height
+    finish.uniforms.sharpness.value = .28 + .18 * T.MathUtils.clamp(2 * (1 - scale), 0, 1)
+    lastCockpit = undefined
+  }
+  function render(camera: T.PerspectiveCamera, cockpit: boolean, direction: T.Vector3, intensity: number) {
+    clipPlanes.set(camera.near, camera.far)
+    const p = camera.projectionMatrix.elements
+    frustum.set(2 / p[0], 2 / p[5], (p[8] - 1) / p[0], (p[9] - 1) / p[5])
+    sunUV.copy(direction).transformDirection(camera.matrixWorldInverse)
+    const facing = -sunUV.z
+    if (cockpit && facing > 0) {
+      sunUV.applyMatrix4(camera.projectionMatrix).multiplyScalar(.5).addScalar(.5)
+      const margin = Math.min(sunUV.x, sunUV.y, 1 - sunUV.x, 1 - sunUV.y)
+      sunUV.z = T.MathUtils.smoothstep(margin, 0, .1) * T.MathUtils.smoothstep(intensity, .4, 3.5)
+    } else sunUV.z = 0
+    if (motion) {
+      if (lastCockpit === cockpit && lastEye.distanceToSquared(camera.position) < 100 &&
+          Math.abs(lastRotation.dot(camera.quaternion)) > .995) {
+        previousClip.multiplyMatrices(previous, camera.matrixWorld).multiply(camera.projectionMatrixInverse)
+      } else previousClip.identity()
+      previous.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+      lastEye.copy(camera.position)
+      lastRotation.copy(camera.quaternion)
+      lastCockpit = cockpit
+    }
+    pass(ao, contact)
+    pass(bright, close)
+    pass(blur, wide)
+    pass(finish, null)
+  }
+  function dispose() {
+    for (const resource of [world, contact, close, wide, ao, bright, blur, finish, quad]) resource.dispose()
+  }
+  return { world, resize, render, dispose }
+}

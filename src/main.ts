@@ -501,7 +501,7 @@ function updateCamera() {
     camera.position.copy(eye)
     camera.rotation.set(tilt, -yaw, 0, 'YXZ')
   } else if (cockpit) {
-    camera.fov = 76
+    camera.fov = 84
     camera.position.set(0, 0.795, -0.088).applyQuaternion(root.quaternion).add(root.position)
     camera.quaternion.copy(root.quaternion)
     camera.rotateY(-look)

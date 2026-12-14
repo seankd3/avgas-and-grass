@@ -1,0 +1,70 @@
+import * as T from 'three'
+import type { Reflector } from 'three/addons/objects/Reflector.js'
+
+// The mirror uses an oblique near plane. Its depth cannot be decoded with
+// the main camera's near/far values. The last row of the inverse projection
+// gives 1 / clip.w directly from normalized device coordinates.
+export function depthRow(projection: T.Matrix4, out: T.Vector4) {
+  const e = projection.clone().invert().elements
+  return out.set(e[3], e[7], e[11], e[15])
+}
+
+export const reflectionUV = /* glsl */ `
+  vec2 reproject(vec4 ray) {
+    vec2 uv = ray.xy / max(.001, ray.w);
+    float depth = textureLod(mirrorDepth, clamp(uv, .001, .999), 0.).r;
+    vec4 ndc = vec4(vec3(uv, depth) * 2. - 1., 1.);
+    // A point on the water stays fixed. A point at infinity follows the
+    // eye completely. Reconstruct the parallax of intermediate features.
+    float shift = depth >= .999999 ? 1. : clamp(1. - ray.w * dot(inverseRow, ndc), 0., 1.);
+    ray += shift * eyeOffset;
+    return ray.xy / max(.001, ray.w);
+  }`
+
+export function reflection(water: Reflector) {
+  const target = water.getRenderTarget()
+  target.depthTexture = new T.DepthTexture(target.width, target.height)
+  const material = water.material as T.ShaderMaterial
+  const inverseRow = new T.Vector4(), eyeOffset = new T.Vector4()
+  Object.assign(material.uniforms, {
+    mirrorDepth: { value: target.depthTexture },
+    inverseRow: { value: inverseRow },
+    eyeOffset: { value: eyeOffset },
+  })
+  const last = new T.Vector3(), rotation = new T.Quaternion()
+  let age = Infinity, projectionScale = 0, visited = false
+  const reflect: T.Mesh['onBeforeRender'] = (renderer, scene, camera, geometry, _, group) => {
+    if (visited) return
+    visited = true
+    const eye = camera.position
+    if (
+      age < 3 &&
+      last.distanceToSquared(eye) < 1.5 ** 2 &&
+      Math.abs(rotation.dot(camera.quaternion)) > 0.9998 &&
+      Math.abs(projectionScale - camera.projectionMatrix.elements[5]) < 0.02
+    ) {
+      // Old minus new virtual camera, expressed in Reflector's XY plane.
+      eyeOffset.set(last.x - eye.x, eye.z - last.z, eye.y - last.y, 0)
+        .applyMatrix4(material.uniforms.textureMatrix.value)
+      return
+    }
+    // One source image for all the river tiles. Their world transforms
+    // are already current, so skip a second full walk of the scene graph.
+    const update = scene.matrixWorldAutoUpdate
+    scene.matrixWorldAutoUpdate = false
+    material.visible = false
+    try {
+      water.onBeforeRender(renderer, scene, camera, geometry, material, group)
+      depthRow(water.getReflectionCamera(camera).projectionMatrix, inverseRow)
+      eyeOffset.set(0, 0, 0, 0)
+      last.copy(eye)
+      rotation.copy(camera.quaternion)
+      projectionScale = camera.projectionMatrix.elements[5]
+      age = 0
+    } finally {
+      material.visible = true
+      scene.matrixWorldAutoUpdate = update
+    }
+  }
+  return { reflect, advance() { visited = false; age++ } }
+}

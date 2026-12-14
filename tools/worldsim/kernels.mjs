@@ -1,0 +1,6 @@
+export {loadRegion} from '../../src/worldsim.ts'
+export {altitude} from '../../src/land.ts'
+export {patch} from '../../src/env/patch.ts'
+export {channelGeometry} from '../../src/env/water/channel.ts'
+export {plant, size} from '../../src/env/plant.ts'
+export {distantRoots} from '../../src/env/treeline.ts'

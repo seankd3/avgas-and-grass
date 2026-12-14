@@ -67,8 +67,11 @@ time, WebGL renderer, console errors and 60 samples of frame timestamp,
 callback wall time, smoothed GPU timer and last-pass draw count. These
 stationary views do not establish in-flight performance on the XPS.
 
-The 20 m survey occupies 63,053,389 decoded bytes including the coastal index per terrain-reading
-context. The chart worker exits when its print is complete. Coarser LODs
+The decoded 20 m survey occupies 63,129,565 bytes per terrain context,
+including two 160 m indexes for tidal proximity and peak freshwater depth.
+Only the main thread holds another 2,424,402 bytes for material inputs.
+The chart worker skips habitat, retains 19,529,956 survey bytes and exits
+after printing. These figures exclude temporary decoding buffers. Coarser LODs
 omit small channels and the original sea-level reflector remains shared
 by elevated water. The baked drainage guarantee applies to hydraulic head
 at grid nodes, before procedural detail and runway grading.
@@ -90,3 +93,31 @@ material.py consumes the base survey and grayscale output maps from bake.py.
 Only the renderer loads surface.bin, which adds snow, ice and sediment. The
 other five channels come from the gameplay arrays. The two textures take
 9,697,608 bytes at level zero, about 12.9 MB with their mip chains.
+
+## Home-valley timings
+
+Run these on a desktop tree containing both the forest and survey branches.
+Use Node 22.19 or later for thread CPU counters. Create the artifacts directory first and run each command separately.
+
+* `node tools/worldsim/workers.mjs > artifacts/workers.jsonl` bundles the
+  production terrain, water, crowns and plot functions. Two isolated module
+  instances keep the analytic and simulated data separate. One warm-up per
+  mode precedes three ABBA cycles. Each pass rebuilds the home survey from
+  the same camera, including intermediate terrain LODs and all 253 plots.
+  Thread CPU time excludes scheduling delays, worker messaging, first-load
+  costs, rendering and GPU work.
+* With the dev server on 5391 run `node tools/worldsim/perf.mjs` for a
+  fixed 1,500 ft view at 1832 × 1145. A is analytic and B is simulated.
+  The script injects tools/perf instrumentation into fresh pages, records
+  about 90 startup frames, waits for empty worker queues and 20 frames
+  without submissions, then records about 150 settled frames. Inspect
+  workerJobs to verify each window. Raw JSON and dark screenshots go to
+  artifacts/perf/worldsim. Set BASE_URL, OUT, ORDER or FRAMES to override.
+  Stop the server after capture.
+
+The browser reports median instantaneous FPS and aggregate throughput
+including stalls. CPU callback, worker and GPU query times are elapsed
+milliseconds, including scheduling delays. threadMs is mean main-thread
+task CPU time from CDP threadTicks. Summarize runs separately and include
+sample counts. Check GPU query counts, long frame gaps, errors and other
+GPU workloads before attributing differences to a render pass.

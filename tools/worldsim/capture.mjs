@@ -7,7 +7,7 @@ const views = {
   glacier: [8380,1510,-11025, 8790,965,-13400],
   outwash: [9020,625,-6680, 8750,35,-8110],
 }
-const dir = 'artifacts/flight'
+const dir = process.env.OUT ?? 'artifacts/flight'
 await mkdir(dir, { recursive: true })
 const browser = await chromium.launch({
   executablePath: process.env.CHROME ?? '/usr/bin/google-chrome-stable',
@@ -36,7 +36,8 @@ try {
       await route.fulfill({response,body})
     })
     const start = Date.now()
-    await page.goto(sim ? 'http://localhost:5392/?world=sim' : 'http://localhost:5391/',{timeout:120000})
+    const base = process.env.BASE_URL ?? ('http://localhost:' + (sim ? 5392 : 5391) + '/')
+    await page.goto(base + (sim ? '?world=sim' : ''),{timeout:180000})
     await page.waitForFunction(() => !!window.__gg, null, {timeout:120000})
     const startup = Date.now()-start
     await page.addStyleTag({content:'body > :not(#view){ display:none!important }'})
@@ -74,6 +75,7 @@ try {
     assert.equal(info.loaded,sim)
     assert.match(info.renderer,/NVIDIA/)
     for (const [name,view] of Object.entries(views)) {
+      if (process.env.VIEWS && !process.env.VIEWS.split(',').includes(name)) continue
       await page.evaluate(view => {
         window.survey = camera => {
           camera.clearViewOffset()

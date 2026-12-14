@@ -634,6 +634,53 @@ function lookAround(dt: number) {
   if (cockpit) orbit = clamp(orbit, -2.4, 2.4)
   tilt = clamp(tilt - dy, -1.34, 1.15)
 }
+// The pilot's head rides on the seat: it lags the airplane's accelerations (g-forces, bumps,
+// turbulence) on a damped spring, and the gear rattles it on rough ground.
+const head = new T.Vector3(),
+  headSpeed = new T.Vector3(),
+  lastPos = new T.Vector3(),
+  lastVel = new T.Vector3(),
+  vel = new T.Vector3(),
+  push = new T.Vector3(),
+  unturn = new T.Quaternion()
+let headPrimed = false
+function moveHead(dt: number) {
+  if (dt <= 0) return
+  const root = aircraftModel.root
+  vel.copy(root.position).sub(lastPos).divideScalar(dt)
+  lastPos.copy(root.position)
+  if (!headPrimed || mode !== 'flight' || vel.lengthSq() > 1e4) {
+    headPrimed = true
+    lastVel.copy(vel)
+    head.set(0, 0, 0)
+    headSpeed.set(0, 0, 0)
+    return
+  }
+  // Acceleration in the airplane's frame; the head is pushed the opposite way.
+  push.copy(vel).sub(lastVel).divideScalar(dt)
+  lastVel.copy(vel)
+  push.applyQuaternion(unturn.copy(root.quaternion).invert()).multiplyScalar(-0.0035)
+  push.clampLength(0, 0.06)
+  if (p.ground && p.speed > 0.5) {
+    const rough = (runway(p.x, p.z) ? 0.004 : 0.012) * Math.min(1, p.speed / 20)
+    push.x += (Math.random() - 0.5) * rough
+    push.y += (Math.random() - 0.5) * rough * 2
+  }
+  headSpeed.addScaledVector(push.sub(head), 90 * dt).multiplyScalar(Math.max(0, 1 - 11 * dt))
+  head.addScaledVector(headSpeed, dt).clampLength(0, 0.07)
+}
+const levelFwd = new T.Vector3(),
+  levelUp = new T.Vector3(),
+  levelWorld = new T.Vector3()
+function levelHead(amount: number) {
+  camera.getWorldDirection(levelFwd)
+  levelUp.set(0, 1, 0).applyQuaternion(camera.quaternion)
+  levelWorld.set(0, 1, 0).addScaledVector(levelFwd, -levelFwd.y)
+  if (levelWorld.lengthSq() < 1e-4) return
+  levelWorld.normalize()
+  const angle = Math.atan2(levelUp.clone().cross(levelWorld).dot(levelFwd), levelUp.dot(levelWorld))
+  camera.rotateZ(-angle * amount)
+}
 function updateCamera() {
   const root = aircraftModel.root
   const look = orbit
@@ -661,10 +708,16 @@ function updateCamera() {
     camera.rotation.set(tilt, -yaw, 0, 'YXZ')
   } else if (cockpit) {
     camera.fov = lens / spot
-    camera.position.set(0, 0.795, -0.088).applyQuaternion(root.quaternion).add(root.position)
+    camera.position
+      .set(head.x, 0.795 + head.y, -0.088 + head.z)
+      .applyQuaternion(root.quaternion)
+      .add(root.position)
     camera.quaternion.copy(root.quaternion)
     camera.rotateY(-look)
     camera.rotateX(elevation - 0.18)
+    // The pilot partly levels their head against the bank, and steadies it to the horizon
+    // when looking through the binoculars.
+    levelHead(binoculars ? 0.85 : 0.2)
   } else {
     camera.fov = 56
     const a = p.heading + look,
@@ -792,6 +845,7 @@ function frame(now: number) {
     }
   } else lag = 0
   aircraftModel.pose(p, modal ? 0 : dt, mode === 'flight', cockpit)
+  if (!modal) moveHead(dt)
   if (mode !== 'home' && !modal) binocularStep(dt)
   if (mode !== 'home' && !modal) lookAround(dt)
   updateCamera()

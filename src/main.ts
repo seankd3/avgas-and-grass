@@ -951,6 +951,12 @@ function watchCamera(dt: number) {
       alt: Math.round(p.agl),
       x: Math.round(p.x),
       z: Math.round(p.z),
+      kt: Math.round(p.speed * kt),
+      calls: renderer.info.render.calls,
+      tris: renderer.info.render.triangles,
+      heapMb: Math.round(
+        ((performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0) / 1e6,
+      ),
     }
     void fetch('/__live/track/perf', { method: 'POST', body: JSON.stringify(sample) }).catch(() => {})
   }

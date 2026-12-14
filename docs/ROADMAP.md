@@ -1,0 +1,46 @@
+# Gravel & Gasoline: roadmap
+
+The direction lives in [VISION.md](VISION.md), and lessons from Vehicle Build Lab are in [BUILDLAB-LESSONS.md](BUILDLAB-LESSONS.md). This doc turns them into tracks, quality bars and agent assignments. It was last revised on 2026-12-14, after the first live play session.
+
+**Where we are:** a playable 44 km Alaska with ten strips, a Super Cub with working controls and surfaces, a realistic flight model, weather, water, wildlife, a career with rescue scenarios, a physical chart and GPS, and live development with no reloads. Sean: "Controls are great. Now everything else." Everything else means graphics, performance, missions, story, flight dynamics, buildings and ground.
+
+## How we work
+
+- **Agents:** each track has one owner agent at a time. It works in its own worktree, tests on the desktop, and commits small, self-contained changes. The lead reviews each one, merges it into `live`, and the change swaps in during play.
+- **Quality bar:** every visual change ships with before/after captures at 1920×1080 and at the laptop's effective resolution. It also needs GPU and CPU numbers, measured in the same session.
+- **Performance gate:** nothing merges that drops the live median fps or raises main-thread time p95, as measured by `.live/tracks/perf.jsonl` and the per-minute audit.
+- **Sean's notes come first:** voice notes go to the owning track within minutes, and in-game fixes land live.
+
+## Tracks
+
+| Track | Owner model | Now | Next milestone |
+|---|---|---|---|
+| **Performance** | Gemini 4 Neon | Continuous profiling rounds on the desktop | 60 fps p50 and ≥50 p10 on the laptop at native resolution, main thread p95 ≤ 8 ms |
+| **Rendering and atmosphere** | GPT-6.3 Astra | Fog that wraps the terrain, clouds | Physically based sky and aerial perspective, time of day, night lighting, color grading |
+| **Terrain and ground** | GPT-6.3 Astra | Ground detail, banks, drainage, headwaters | Photographic tundra and boreal ground at every distance; rivers branching to glaciers and waterfalls |
+| **Buildings and settlements** | GPT-6.3 Astra | *new* | Believable 1997 Alaska places: village, lodge, mine, homestead, fuel sheds, wrecks |
+| **The Super Cub, outside** | GPT-6.3 Astra | Definitive exterior pass | AAA walkaround detail with door halves on real hinges |
+| **The Super Cub, inside** | GPT-6.3 Astra | *queued after exterior* | Definitive cockpit: tube frame, fabric, wear, every placard and switch |
+| **Flight dynamics** | Claude Opus | *new* | A model built from the parts list, validated against PA-18 handbook figures (takeoff, climb, stall, spin, crosswind) |
+| **Aircraft systems** | Claude Opus | Engine, fuel, electrical, lights, starter | Failures and wear by cause, then maintenance in the hangar |
+| **On foot** | Claude Opus | Guns, items, fueling, boarding with exit and entry animation | Survival: health, cold, hunger, camp gear, bear encounters |
+| **Missions and story** | Claude Opus | *new* | A story spine across the first season: characters, an opening, and arcs that build to set-piece rescues |
+| **Career** | Claude Opus | Jobs, money, logbook, radio | Integrate payload with the flight model and the sky with the career clock; then upgrades and a hangar |
+| **Audio** | Claude Opus | Engine, prop, wind, gear | Every system routed through the shared mix; radio realism; ambient wilderness |
+| **Navigation** | GPT-6.3 Astra | Chart and GPS | Physical pages and waypoints for missions; VOR and NDB later |
+| **Documentation and video** | Claude Opus | Flight recorder, evolution renderer, time-lapse | First cut of the evolution video from Sean's recorded flights |
+
+## Milestones
+
+1. **Smooth and beautiful (now):** 60 fps on the laptop, fog and sky fixed, terrain and ground at photographic quality, a perfect Cub outside and inside, real buildings at every strip.
+2. **The first season:** a story spine and the opening week of missions, systems with failures, on-foot survival, full career integration with payload, fuel and weather in the flight model, night flying.
+3. **Engineering:** parts-based airframe and engine, maintenance and repairs in the hangar, upgrades with real effects (Build Lab R1 to R6).
+4. **The world:** more regions and seasons (freeze-up, winter skis, spring breakup), more aircraft, more wildlife behavior.
+
+## Open questions for Sean
+
+These come from BUILDLAB-LESSONS.md:
+
+- **Building:** fit-and-swap parts first, or a free-build editor?
+- **Crash stakes:** how harsh should they be?
+- **Map:** keep the fictional map, or move to a real Alaska region?

@@ -562,11 +562,12 @@ on('keydown', (e) => {
   if (k === 'KeyZ') binoculars = !binoculars
   if (k === 'KeyF') boardOrExit()
   if (k === 'KeyT' && mode === 'walk' && byWheel()) p.swap()
-  if (k === 'KeyE' && canInteract() && cockpitControls.press('key')) return
+  // Enter works the control under the dot; E stays right rudder.
+  if (k === 'Enter' && canInteract() && cockpitControls.press('key')) return
   keys.add(k)
 })
 on('keyup', (e) => {
-  if (e.code === 'KeyE') cockpitControls.release('key', !canInteract())
+  if (e.code === 'Enter') cockpitControls.release('key', !canInteract())
   keys.delete(e.code)
 })
 on('blur', () => {
@@ -749,13 +750,16 @@ function steerLock(dx: number, dy: number) {
 }
 // Outside, the binocular lock snaps magnetically to things worth looking at: strip ends and centers
 // (wildlife and vehicles will join this list when they expose positions).
+// For a runway, the lock takes its far end: looking down the centerline toward where you'll stop.
 function landmarks() {
   const spots: T.Vector3[] = []
   for (const s of strips) {
     const half = s.length / 2
     const dx = Math.sin((s as { heading?: number }).heading ?? 0),
       dz = -Math.cos((s as { heading?: number }).heading ?? 0)
-    for (const k of [-1, 0, 1]) spots.push(new T.Vector3(s.x + dx * half * k, s.y, s.z + dz * half * k))
+    const ends = [-1, 1].map((k) => new T.Vector3(s.x + dx * half * k, s.y, s.z + dz * half * k))
+    ends.sort((a, b) => b.distanceToSquared(camera.position) - a.distanceToSquared(camera.position))
+    spots.push(ends[0], new T.Vector3(s.x, s.y, s.z))
   }
   return spots
 }

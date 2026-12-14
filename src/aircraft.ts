@@ -31,7 +31,8 @@ export function aircraft(scene: T.Scene) {
     if (o.material.transparent || o.geometry.attributes.position.count < 750) o.castShadow = false
   })
   function pose(p: Plane, dt: number, flying: boolean, cockpit: boolean) {
-    root.position.set(p.x, p.y - 0.56 * Math.sin(p.pitch) * (p.ground ? 1 : 0), p.z)
+    // The flight model now places the airplane physically on its wheels, so no ground offset here.
+    root.position.set(p.x, p.y, p.z)
     root.rotation.set(p.pitch, -p.heading, -p.bank, 'YXZ')
     tires(p, cockpit)
     prop(dt, flying, cockpit, p.throttle)

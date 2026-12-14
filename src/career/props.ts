@@ -1,6 +1,6 @@
 // Physical things the career puts in the world: loads waiting on the pad, people, search sites,
-// a strip lit by flare pots and headlights, a fish camp, and fuel stands. This is also the built-in
-// cargo handler used until the on-foot system takes over carrying and stowing.
+// a strip lit by flare pots and headlights, a fish camp, and fuel stands. The built-in cargo
+// handler here shows the passengers; freight is carried on foot (src/player) from cargoMesh.
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { bake, mesh, rod } from '../shapes'
@@ -18,8 +18,7 @@ export interface Target {
   id: string
   reach: number
 }
-// The narrow interface the career uses for physical cargo. The on-foot team can supply its own;
-// it reports moves back with career.notify({ type: 'cargo-loaded' | 'cargo-unloaded', ... }).
+// The narrow interface the career uses for the people waiting on the pad and following the pilot.
 export interface CargoPort {
   spawn(c: Cargo, to: string, serial: number): void
   move(c: Cargo): void
@@ -103,7 +102,8 @@ export function figure(seed: number, seated = false) {
   return g
 }
 
-function cargoMesh(c: Cargo, to: string, serial: number) {
+// A load as it sits on the ground: origin at the bottom centre, a paper tag on the front.
+export function cargoMesh(c: Cargo, to: string, serial: number) {
   const s = c.spec
   const g = new T.Group()
   const side = Math.cbrt(Math.max(0.01, s.m3))
@@ -224,7 +224,7 @@ function cargoMesh(c: Cargo, to: string, serial: number) {
   return g
 }
 
-// Built-in cargo: props sit where the career says; following passengers walk after the player.
+// Built-in passengers: they stand where the career says and walk after the player when asked.
 export function builtinCargo(scene: T.Scene, altitude: Altitude): CargoPort {
   const root = new T.Group()
   root.name = 'career-cargo'
@@ -236,6 +236,7 @@ export function builtinCargo(scene: T.Scene, altitude: Altitude): CargoPort {
   }
   return {
     spawn(c, to, serial) {
+      if (!c.spec.passenger) return
       const had = items.get(c.spec.id)
       if (had) {
         had.leaving = 0
@@ -256,8 +257,8 @@ export function builtinCargo(scene: T.Scene, altitude: Altitude): CargoPort {
     remove(id) {
       const it = items.get(id)
       if (!it) return
-      // People walk off; freight is collected.
-      if (it.cargo.spec.passenger && it.group.visible) it.leaving = 0.001
+      // People walk off.
+      if (it.group.visible) it.leaving = 0.001
       else {
         release(it.group)
         items.delete(id)
@@ -266,13 +267,13 @@ export function builtinCargo(scene: T.Scene, altitude: Altitude): CargoPort {
     targets() {
       return [...items.values()]
         .filter((i) => i.group.visible && !i.leaving && i.cargo.at !== 'delivered')
-        .map((i) => ({ object: i.group, kind: 'cargo' as const, id: i.cargo.spec.id, reach: i.cargo.spec.passenger ? 3 : 2.6 }))
+        .map((i) => ({ object: i.group, kind: 'cargo' as const, id: i.cargo.spec.id, reach: 3 }))
     },
     update(dt, s) {
       const moved: { id: string; x: number; z: number }[] = []
       for (const [id, it] of items) {
         const g = it.group
-        if (it.leaving || (it.cargo.at === 'delivered' && it.cargo.spec.passenger)) {
+        if (it.leaving || it.cargo.at === 'delivered') {
           it.leaving += dt
           g.position.x += Math.sin(g.rotation.y) * 1.3 * dt
           g.position.z += Math.cos(g.rotation.y) * 1.3 * dt

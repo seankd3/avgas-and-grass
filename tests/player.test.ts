@@ -95,7 +95,7 @@ describe('inventory', () => {
     const removed = I.remove(inv, 's')
     expect(removed.long).toBeNull()
     expect(removed.held).toBe('hands')
-    expect(I.burden(I.pickUp(I.empty(), crate).inv)).toEqual({ speed: 0.72, sprint: false })
+    expect(I.burden(I.pickUp(I.empty(), crate).inv)).toEqual({ speed: 0.72, sprint: false, jump: true })
   })
 })
 

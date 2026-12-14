@@ -46,7 +46,10 @@ export function viewModel(scene: T.Scene, m: Materials) {
     jc = jerrycan(m),
     tb = toolbox(m),
     cr = crate(m)
-  const models: Record<Kind, T.Object3D> = { shotgun: sg.root, revolver: rv.root, jerrycan: jc.root, toolbox: tb.root, crate: cr.root }
+  // A job's freight comes in many shapes: whichever load is in the hands is copied in here (carry).
+  const freight = new T.Group()
+  freight.name = 'Freight'
+  const models: Record<Kind, T.Object3D> = { shotgun: sg.root, revolver: rv.root, jerrycan: jc.root, toolbox: tb.root, crate: cr.root, freight }
   for (const o of Object.values(models)) {
     o.visible = false
     holder.add(o)
@@ -120,6 +123,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
       aim: pose([0, -0.36, -0.61], [0.12, 0, 0]),
       sprint: pose([0, -0.46, -0.48], [0.18, 0, 0]),
     },
+    freight: { hip: pose([0, 0, 0]), aim: pose([0, 0, 0]), sprint: pose([0, 0, 0]) }, // set by carry()
   }
   const pourPose = pose([0.04, -0.2, -0.42], [-1.05, 0.1, 0.35])
   // All grips live in the item's frame. The hand origin is the centre
@@ -144,7 +148,9 @@ export function viewModel(scene: T.Scene, m: Materials) {
       right: hold('rope', cr.handles[1].position.toArray(), carry),
       left: hold('rope', cr.handles[0].position.toArray(), [halfPi, -halfPi, 0]),
     },
+    freight: { right: hold('rope', [0, 0, 0], carry), left: hold('rope', [0, 0, 0], [halfPi, -halfPi, 0]) },
   }
+  let freightWidth = 0.29
   const belt = pose([0.34, -0.254, -0.137], [-halfPi, -Math.PI, 0])
   const refill = pose([-0.21, -0.34, 0.058], [1.2, -0.174, 0.38])
   const loaderOffset = new T.Vector3(0, 0.035, -0.06).applyEuler(new T.Euler(...refill.rot))
@@ -217,6 +223,32 @@ export function viewModel(scene: T.Scene, m: Materials) {
     get empty() { return shown === null },
     get ready() {
       return equip > 0.85 && shown !== null && !dropping
+    },
+    // Puts a copy of a load in the hands, sized by its half extents (x across, y up, z along),
+    // held low in front with a hand on each side and its long side across.
+    carry(load: T.Object3D | null, extents: V3 = [0, 0, 0]) {
+      freight.clear()
+      if (!load) return
+      const copy = load.clone()
+      const turn = extents[2] > extents[0]
+      const half: V3 = turn ? [extents[2], extents[1], extents[0]] : extents
+      copy.position.set(0, 0, 0)
+      copy.rotation.set(0, turn ? Math.PI / 2 : 0, 0)
+      copy.visible = true // a load from the belly pod was hidden there
+      copy.traverse((o) => {
+        o.castShadow = false
+        o.receiveShadow = true
+        o.frustumCulled = false
+      })
+      freight.add(copy)
+      const [x, y, z] = half
+      const set = poses.freight
+      set.hip = set.aim = pose([0, -0.2 - y, -0.3 - z], [0.1, 0, 0])
+      set.sprint = pose([0, -0.28 - y, -0.26 - z], [0.18, 0, 0])
+      const reach = Math.min(x, 0.24)
+      grips.freight.right.pos = [reach, 0, 0]
+      grips.freight.left!.pos = [-reach, 0, 0]
+      freightWidth = Math.max(0.29, reach + 0.15)
     },
     drop() {
       if (!shown) return
@@ -439,7 +471,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
         }
       }
       intoGrip.copy(holder.quaternion).invert()
-      const width = shown === 'crate' ? 0.44 : 0.29
+      const width = shown === 'crate' ? 0.44 : shown === 'freight' ? freightWidth : 0.29
       if (armed) {
         // Bring elbows down outside the image, well forward of the eye.
         const long = shown === 'shotgun'

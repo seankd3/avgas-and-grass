@@ -4,6 +4,7 @@
 //   career.attachCockpit(aircraftModel.root)
 //   each frame:  career.update(dt, { mode, plane: p, camera, eye })
 //   on the use key while on foot:  career.interact()
+//   job freight is carried on foot:  career.freight (see ./freight)
 //
 // Everything the player sees is in the world: slips on the office corkboard, the kneeboard in
 // the cockpit, the logbook and cash box on the counter, loads on the pad, and the radio.
@@ -17,7 +18,8 @@ import { cub, type Sheet } from './loadsheet'
 import { Career, scenario, type CareerEvent, type CareerState, type Sample } from './model'
 import { awayLayout, homeLayout, office } from './office'
 import { placeAt, placesFrom, type StripLike } from './places'
-import { builtinCargo, camp, flares, fuelStand, release, site, type CargoPort, type Target } from './props'
+import { freight } from './freight'
+import { builtinCargo, camp, cargoMesh, flares, fuelStand, release, site, type CargoPort, type Target } from './props'
 import { Radio, type Ear, type Listener, type People, type Transmission } from './radio'
 import { mix, rng } from './rng'
 import * as saves from './save'
@@ -36,7 +38,7 @@ export interface CareerDeps {
   storage?: Storage | null
   seed?: number
   timeScale?: number // game minutes per real minute; 6 by default
-  cargo?: CargoPort // the on-foot team's physical cargo; built-in props otherwise
+  cargo?: CargoPort // the passengers on the pad and their walk; built-in props otherwise
   fuel?: FuelPort // the flight model's tanks; the career keeps its own gauge otherwise
   quiet?: () => boolean // false while the crew radio or the player is speaking
   muted?: () => boolean
@@ -87,11 +89,7 @@ export interface WorldState {
   eye?: T.Vector3 // the player's eye on foot
 }
 // External facts the career listens for.
-export type Notice =
-  | { type: 'cargo-loaded'; id: string }
-  | { type: 'cargo-unloaded'; id: string; x: number; z: number }
-  | { type: 'cargo-moved'; id: string; x: number; z: number }
-  | { type: 'refueled'; liters: number; place?: string }
+export type Notice = { type: 'refueled'; liters: number; place?: string }
 export interface Snapshot {
   state: CareerState
   radio: Transmission[]
@@ -137,6 +135,8 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   let dirty = { board: true, money: true, log: true, plane: true, memory: true, calendar: true, pad: true }
   let saveIn = 0
   let lastDay = -1
+  // Counts changes to where loads are, so the on-foot layer knows when to look again.
+  let revision = 0
 
   const fuelL = () => (deps.fuel ? deps.fuel.level() : model.state.fuelL)
   const nameOf = (id: string) => model.place(id)?.name ?? id
@@ -177,6 +177,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   }
 
   function handle(e: CareerEvent) {
+    if (e.type === 'spawn' || e.type === 'moved' || e.type === 'remove' || e.type === 'job') revision++
     switch (e.type) {
       case 'say':
         radio.say(e)
@@ -292,13 +293,25 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     if (door && doorTarget && plane) {
       const dx = cam.x - plane.x,
         dz = cam.z - plane.z
-      if (dx * dx + dz * dz < 7 ** 2) test(doorTarget)
+      if (dx * dx + dz * dz < 7 ** 2 && passengerAtDoor()) test(doorTarget)
     }
     return best
   }
 
   const nearPlane = (x: number, z: number, d: number) => !!plane && Math.hypot(plane.x - x, plane.z - z) < d
-  // The use key: take a slip, load or unload, call a passenger, fuel up, sign for work, turn in.
+  // The airplane's door is the career's only for passengers: one who followed the pilot over climbs
+  // in, or one aboard climbs out (the one for this strip first). Freight goes in and out by hand.
+  function passengerAtDoor() {
+    if (!plane) return undefined
+    const people = Object.values(model.state.cargo).filter((c) => c.spec.passenger)
+    const following = people.find((c) => c.at === 'following' && nearPlane(c.x, c.z, 8))
+    if (following) return { board: following }
+    const here = placeAt(places, plane.x, plane.z, 80)
+    const aboard = people.filter((c) => c.at === 'aboard')
+    const out = aboard.find((c) => model.activeJob(c.spec.job)?.job.to === here?.id) ?? aboard[aboard.length - 1]
+    return out && { out }
+  }
+  // The use key: take a slip, call or board a passenger, fuel up, sign for work, turn in.
   function interact(): string | null {
     const t = hovered
     if (!t) return null
@@ -310,30 +323,23 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       case 'cargo': {
         const c = model.state.cargo[t.id]
         if (!c) break
-        if (c.spec.passenger && c.at !== 'following' && !nearPlane(c.x, c.z, 6)) result = model.follow(t.id) ? true : 'They stay put'
+        // Only passengers are career targets: asked to come along, or into the seat by the airplane.
+        if (c.at !== 'following' && !nearPlane(c.x, c.z, 6)) result = model.follow(t.id) ? true : 'They stay put'
         else if (nearPlane(c.x, c.z, 15)) result = model.load(t.id)
         else result = 'Bring the airplane closer'
         break
       }
       case 'door': {
-        if (!plane) break
-        const following = Object.values(model.state.cargo).find((c) => c.at === 'following' && nearPlane(c.x, c.z, 8))
-        if (following) {
-          result = model.load(following.spec.id)
+        const who = passengerAtDoor()
+        if (!plane || !who) break
+        if (who.board) {
+          result = model.load(who.board.spec.id)
           break
         }
-        const here = placeAt(places, plane.x, plane.z, 80)
-        const aboard = Object.values(model.state.cargo).filter((c) => c.at === 'aboard')
-        const next = aboard.find((c) => model.activeJob(c.spec.job)?.job.to === here?.id) ?? aboard[aboard.length - 1]
-        if (!next) {
-          result = 'The cabin is empty'
-          break
-        }
-        const n = aboard.length
         const side = plane.heading + Math.PI / 2
-        const x = plane.x + Math.sin(side) * 2.4 + Math.cos(side) * (n % 3) * 0.7,
-          z = plane.z - Math.cos(side) * 2.4 + Math.sin(side) * (n % 3) * 0.7
-        result = model.unload(next.spec.id, x, z)
+        const x = plane.x + Math.sin(side) * 2.4,
+          z = plane.z - Math.cos(side) * 2.4
+        result = model.unload(who.out.spec.id, x, z)
         break
       }
       case 'fuel': {
@@ -469,11 +475,20 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     interact,
     // What the player is looking at, for whoever wants to show it physically.
     hovered: () => hovered && { kind: hovered.kind, id: hovered.id },
+    // Job freight for the on-foot player to carry, load and set down.
+    freight: {
+      ...freight(() => model, drain),
+      revision: () => revision,
+      // The load as it sits on the pad: its own shape, with the tag naming where it goes.
+      mesh(id: string) {
+        const c = model.state.cargo[id]
+        if (!c || c.spec.passenger) return null
+        const job = model.activeJob(c.spec.job)?.job
+        return cargoMesh(c, job ? nameOf(job.to) : '', job?.serial ?? 0)
+      },
+    },
     notify(n: Notice) {
-      if (n.type === 'cargo-loaded') model.load(n.id)
-      else if (n.type === 'cargo-unloaded') model.unload(n.id, n.x, n.z)
-      else if (n.type === 'cargo-moved') model.moved(n.id, n.x, n.z)
-      else if (n.type === 'refueled' && plane) {
+      if (n.type === 'refueled' && plane) {
         const at = n.place ?? placeAt(places, plane.x, plane.z, 120)?.id
         if (at) model.refuel(n.liters, at)
       }
@@ -504,6 +519,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       for (const id of [...sites.keys()]) clearJob(id)
       for (const [k, e] of effects) (e.dispose(), effects.delete(k))
       model = new Career(places, saves.migrate(structuredClone(s.state), seed), options)
+      revision++
       radio.restore(s.radio)
       sync()
       dirty = { board: true, money: true, log: true, plane: true, memory: true, calendar: true, pad: true }

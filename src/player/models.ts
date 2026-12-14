@@ -7,7 +7,7 @@ import { gloveFinish } from './hide'
 import { rod } from '../shapes'
 import { random } from '../land'
 import { bake } from '../shapes'
-import type { Kind } from './inventory'
+import type { Kit } from './inventory'
 
 export { shotgun, revolver, shellModel, type Shotgun, type Revolver } from './weapons'
 
@@ -426,7 +426,7 @@ export function crate(m: Materials) {
   return { root, handles }
 }
 
-export function itemModel(kind: Kind, m: Materials): T.Group {
+export function itemModel(kind: Kit, m: Materials): T.Group {
   let root: T.Group
   switch (kind) {
     case 'shotgun':
@@ -452,7 +452,7 @@ export function itemModel(kind: Kind, m: Materials): T.Group {
 }
 
 // How each model sits inside its physics box (the box is centered; models have their own origin).
-export const modelOffset: Record<Kind, [number, number, number]> = {
+export const modelOffset: Record<Kit, [number, number, number]> = {
   shotgun: [0, 0.015, 0.25],
   revolver: [0, 0, 0.075],
   jerrycan: [0, -0.02, 0],

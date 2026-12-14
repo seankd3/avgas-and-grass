@@ -9,6 +9,7 @@ import { body, physics, type Surface } from './body'
 import { catalog } from './catalog'
 import { particles, sounds } from './effects'
 import { fittings, type Doors } from './fittings'
+import { kitAboard, layout, reconcile, type FreightPort, type Load } from './freight'
 import { avgasKgPerL, canCapacity, fill, fillTanks, gallon, pour, tankCapacity, type Tanks } from './fuel'
 import { busy, newGun, rounds, specs, update as updateGun, type Gun, type GunKind } from './guns'
 import { Controls, type Intent } from './input'
@@ -47,6 +48,7 @@ export type Deps = {
   use?: () => void // the use button when nothing here is under the dot
   usable?: () => boolean // whether `use` has something under the dot (the career's slips and loads)
   fueled?: (liters: number) => void // avgas drawn from a drum into a can, to be paid for
+  freight?: FreightPort // the career's job freight, carried, loaded and set down by hand
 }
 
 export type Hit = {
@@ -65,15 +67,20 @@ export type Hit = {
 export type Target = { id: string; test(origin: T.Vector3, direction: T.Vector3, range: number): number | null } & Partial<Sighting>
 
 type Place = 'world' | 'cargo' | 'carried'
+type Spec = { half: [number, number, number]; mass: number; name: string }
 type Item = {
   id: string
   kind: I.Kind
+  spec: Spec // size and weight: the catalog's for kit, measured from the career's prop for freight
   place: Place
-  slot: number // cargo slot while stowed
+  slot: number // cargo slot while stowed; for freight, the order it went aboard
   fuel: number // litres, jerry cans only
   gun: Gun | null
   mesh: T.Group
   glow: T.MeshStandardMaterial[]
+  glowBase: T.Color[] // each material's own emissive, which the glow returns to
+  collected: boolean // freight whose job is over, left where it lies until the player walks off
+  reported: [number, number] // freight: where the career was last told it is
 }
 type SavedItem = {
   id: string
@@ -171,6 +178,13 @@ export async function onFoot(d: Deps) {
   // stand change them in place. Read through the getter, since a systems reset replaces them.
   const tanks = () => d.tanks()
   const items = new Map<string, Item>()
+  // The career's freight as it last listed it, and the revision of that list.
+  const loads = new Map<string, Load>()
+  let seen = -1,
+    loadOrder = 0
+  // A short line in the tip, for a moment: why a load would not go aboard.
+  let said = { text: '', until: 0 }
+  const say = (text: string) => (said = { text, until: clock + 3 })
   let focus: Focus | null = null
   let intent: Intent | null = null
   // A pull waiting on a gun that has left the hands is forgotten, not fired when it next comes up.
@@ -218,10 +232,26 @@ export async function onFoot(d: Deps) {
     lastDotTransition = ''
 
   // Items.
-  function makeItem(kind: I.Kind, id = 'i' + ++serial): Item {
-    const mesh = new T.Group()
+  function makeItem(kind: I.Kit, id = 'i' + ++serial): Item {
     const model = itemModel(kind, mats)
     model.position.set(...modelOffset[kind])
+    return register(id, kind, catalog[kind], model)
+  }
+  // A job's freight looks like the career's prop for it, tag and all; its box is measured from it.
+  function makeFreight(id: string): Item | null {
+    const prop = d.freight?.mesh(id)
+    if (!prop) return null
+    const box = new T.Box3().setFromObject(prop)
+    const size = box.getSize(new T.Vector3())
+    prop.position.sub(box.getCenter(new T.Vector3()))
+    const half: Spec['half'] = [Math.max(0.05, size.x / 2), Math.max(0.05, size.y / 2), Math.max(0.05, size.z / 2)]
+    const load = loads.get(id)
+    const old = items.get(id)
+    if (old) discard(old)
+    return register(id, 'freight', { half, mass: load?.kg ?? 20, name: load?.label ?? 'freight' }, prop)
+  }
+  function register(id: string, kind: I.Kind, spec: Spec, model: T.Object3D): Item {
+    const mesh = new T.Group()
     mesh.add(model)
     // Each placed item gets its own copy of its materials so it can glow when looked at.
     const copies = new Map<T.Material, T.MeshStandardMaterial>()
@@ -233,25 +263,39 @@ export async function onFoot(d: Deps) {
       m.material = copies.get(src)!
       m.castShadow = m.receiveShadow = true
     })
+    const glow = [...copies.values()]
     const item: Item = {
       id,
       kind,
+      spec,
       place: 'world',
       slot: -1,
       fuel: kind === 'jerrycan' ? canCapacity : 0,
       gun: kind === 'shotgun' || kind === 'revolver' ? newGun(kind) : null,
       mesh,
-      glow: [...copies.values()],
+      glow,
+      glowBase: glow.map((m) => m.emissive.clone()),
+      collected: false,
+      reported: [NaN, NaN],
     }
     items.set(id, item)
     return item
+  }
+  function discard(it: Item) {
+    take(it)
+    it.mesh.traverse((o) => (o as T.Mesh).geometry?.dispose())
+    for (const m of it.glow) {
+      // Freight tags are drawn on canvases of their own.
+      if (it.kind === 'freight') for (const t of [m.map, m.emissiveMap]) t?.dispose()
+      m.dispose()
+    }
+    items.delete(it.id)
   }
   function putInWorld(item: Item, pos: T.Vector3, quat: T.Quaternion, velocity?: T.Vector3, spin?: T.Vector3) {
     item.place = 'world'
     item.slot = -1
     world.add(item.mesh)
-    const c = catalog[item.kind]
-    phys.addItem(item.id, c.half, c.mass, pos, quat, velocity, spin)
+    phys.addItem(item.id, item.spec.half, item.spec.mass, pos, quat, velocity, spin)
     item.mesh.position.copy(pos)
     item.mesh.quaternion.copy(quat)
   }
@@ -269,7 +313,7 @@ export async function onFoot(d: Deps) {
     item.mesh.visible = true
     fit.cargo.add(item.mesh)
     item.mesh.position.copy(fit.slot(slot))
-    const c = catalog[item.kind]
+    const c = item.spec
     item.mesh.position.y += Math.min(c.half[0], c.half[1])
     // Tall slim things (guns) lie on their side; anything wider than it is long turns to lie along
     // the fuselage, and slides inboard so it stays inside the skin of the narrow baggage bay.
@@ -282,7 +326,7 @@ export async function onFoot(d: Deps) {
   }
   // Cargo slots 0–3 are on the baggage floor; the shotgun goes in slot 4, lengthwise into the tail.
   function freeSlot(kind: I.Kind) {
-    const used = new Set([...items.values()].filter((it) => it.place === 'cargo').map((it) => it.slot))
+    const used = new Set([...items.values()].filter((it) => it.place === 'cargo' && it.kind !== 'freight').map((it) => it.slot))
     if (kind === 'shotgun') return used.has(4) ? -1 : 4
     return anchors.cargo.slots.findIndex((_, i) => !used.has(i))
   }
@@ -297,7 +341,7 @@ export async function onFoot(d: Deps) {
     if (!item) return
     const f = forward(new T.Vector3())
     const e = eyePos(new T.Vector3())
-    const half = catalog[item.kind].half
+    const half = item.spec.half
     let pos: T.Vector3, velocity: T.Vector3 | undefined
     if (thrown) {
       const dir = lookDir(new T.Vector3())
@@ -315,6 +359,7 @@ export async function onFoot(d: Deps) {
     const spin = thrown ? new T.Vector3((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4) : undefined
     putInWorld(item, pos, q, velocity, spin)
     sfx.thud(0.6)
+    if (item.kind === 'freight') setDown(item)
   }
   function pickUp(item: Item) {
     take(item)
@@ -327,21 +372,124 @@ export async function onFoot(d: Deps) {
     const c = I.heldItem(inv)
     return c ? items.get(c.id) ?? null : null
   }
+  const burden = () => I.burden(inv, inv.hands ? (items.get(inv.hands.id)?.spec.mass ?? 0) : 0)
+
+  // Job freight. The career says where each load is; these keep the items in step with it.
+  function refresh() {
+    loads.clear()
+    for (const l of d.freight?.list() ?? []) loads.set(l.id, l)
+  }
+  function sync() {
+    if (!d.freight) return
+    seen = d.freight.revision()
+    refresh()
+    const have = new Map<string, Place>()
+    for (const it of items.values()) if (it.kind === 'freight' && !it.collected) have.set(it.id, it.place)
+    for (const step of reconcile(have, [...loads.values()])) {
+      if (step.do === 'collect') {
+        collect(items.get(step.id)!)
+        continue
+      }
+      const it = step.do === 'create' ? makeFreight(step.load.id) : items.get(step.load.id)!
+      if (!it) continue
+      if (step.load.at === 'aboard') stow(it)
+      else ground(it, step.load)
+    }
+    arrange()
+  }
+  // Where the career last had a load on the ground, as it sat there.
+  function ground(it: Item, load: Load) {
+    let turn = 0
+    for (const ch of it.id) turn = (turn * 31 + ch.charCodeAt(0)) % 628
+    const pos = new T.Vector3(load.x, altitude(load.x, load.z) + it.spec.half[1] + 0.02, load.z)
+    putInWorld(it, pos, new T.Quaternion().setFromEuler(new T.Euler(0, turn / 100, 0)))
+    it.reported = [load.x, load.z]
+  }
+  // Aboard: freight rides in the cabin where the career's load sheet put it.
+  function stow(it: Item, order = ++loadOrder) {
+    if (it.place === 'carried') inv = I.remove(inv, it.id)
+    phys.removeItem(it.id)
+    it.place = 'cargo'
+    it.slot = order
+    fit.cargo.add(it.mesh)
+    arrange()
+  }
+  function arrange() {
+    const aboard = [...items.values()].filter((it) => it.kind === 'freight' && it.place === 'cargo').sort((a, b) => a.slot - b.slot)
+    const spots = layout(aboard.map((it) => ({ id: it.id, station: loads.get(it.id)?.station ?? 'rear', half: it.spec.half })))
+    for (const it of aboard) {
+      const spot = spots.get(it.id)!
+      it.mesh.position.set(...spot.at)
+      it.mesh.rotation.set(0, spot.turn ? Math.PI / 2 : 0, 0)
+      it.mesh.visible = !spot.hidden
+    }
+  }
+  // The job is over or the load was lost. Something lying nearby stays until the player walks off.
+  function collect(it: Item) {
+    if (it.place === 'world' && d.camera.position.distanceToSquared(it.mesh.position) < 40 ** 2) it.collected = true
+    else {
+      if (it.place === 'carried') inv = I.remove(inv, it.id)
+      discard(it)
+    }
+  }
+  // Hands full at the open doorway: kit goes to a baggage slot, freight aboard if the career has room.
+  function stowHeld(h: Item): true | string {
+    if (h.kind === 'freight') {
+      if (loads.get(h.id)?.at !== 'aboard') {
+        const r = d.freight?.load(h.id) ?? 'Not here'
+        if (r !== true) return r
+      }
+      stow(h)
+      sync()
+      return true
+    }
+    const slot = freeSlot(h.kind)
+    if (slot < 0) return 'The baggage bay is full'
+    inv = I.remove(inv, h.id)
+    putInCargo(h, slot)
+    return true
+  }
+  // Set down off the airplane, freight is unloaded (and delivered, at its destination).
+  function setDown(it: Item) {
+    const p = it.mesh.position
+    if (loads.get(it.id)?.at !== 'aboard') return report(it, p.x, p.z)
+    const r = d.freight?.unload(it.id, p.x, p.z)
+    if (typeof r === 'string') say(r)
+    it.reported = [p.x, p.z]
+    sync()
+  }
+  function report(it: Item, x: number, z: number) {
+    if (Math.hypot(x - it.reported[0], z - it.reported[1]) < 0.1) return
+    it.reported = [x, z]
+    d.freight?.moved(it.id, x, z)
+  }
+  // Each frame: catch up with the career, and tell it where loads on the ground have got to.
+  function tend() {
+    if (!d.freight) return
+    if (d.freight.revision() !== seen) sync()
+    const cam = d.camera.position
+    for (const it of items.values()) {
+      if (it.kind !== 'freight') continue
+      if (it.collected) {
+        if (cam.distanceToSquared(it.mesh.position) > 40 ** 2) discard(it)
+      } else if (loads.get(it.id)?.at === 'ground') {
+        if (it.place === 'carried') report(it, phys.feet.x, phys.feet.z)
+        else if (it.place === 'world') report(it, it.mesh.position.x, it.mesh.position.z)
+      }
+    }
+  }
 
   // The kit laid out on a tarp behind the right wing at Spruce Creek, and a full can by the drums.
   const tarp = tarpModel(mats)
   world.add(tarp)
   function clearItems() {
-    for (const it of items.values()) {
-      take(it)
-      it.mesh.traverse(o => (o as T.Mesh).geometry?.dispose())
-      for (const m of it.glow) m.dispose()
-    }
-    items.clear()
+    for (const it of items.values()) discard(it)
   }
+  // The pilot's kit on the tarp; the career's freight follows on the next frame (sync).
   function layOut() {
     clearItems()
     inv = I.empty()
+    seen = -1
     setDoor(false)
     const at = (x: number, z: number, lift: number) => new T.Vector3(x, altitude(x, z) + lift, z)
     const e = (x: number, y: number, z: number) => new T.Quaternion().setFromEuler(new T.Euler(x, y, z, 'YXZ'))
@@ -381,19 +529,24 @@ export async function onFoot(d: Deps) {
       score = s
     }
     for (const it of items.values()) {
+      const freight = it.kind === 'freight'
       if (it.place === 'world') {
-        const c = catalog[it.kind]
-        consider({ kind: 'item', id: it.id }, it.mesh.position, Math.max(...c.half) + 0.1, 2.4, 'item')
-      } else if (it.place === 'cargo' && fit.open > 0.8 && (!h || I.isGun(h.kind)))
-        consider({ kind: 'cargo', id: it.id }, it.mesh.getWorldPosition(new T.Vector3()), 0.28, 2.4, 'plane')
+        // Delivered freight stays where it was set down, signed for.
+        if (it.collected || (freight && loads.get(it.id)?.at !== 'ground')) continue
+        consider({ kind: 'item', id: it.id }, it.mesh.position, Math.max(...it.spec.half) + 0.1, 2.4, 'item')
+      } else if (it.place === 'cargo' && fit.open > 0.8 && (!h || I.isGun(h.kind))) {
+        const radius = freight ? Math.min(0.4, Math.max(0.28, ...it.spec.half)) : 0.28
+        consider({ kind: 'cargo', id: it.id }, it.mesh.getWorldPosition(new T.Vector3()), radius, 2.4, 'plane')
+      }
     }
     consider({ kind: 'door' }, fit.handle(), 0.16, 2.2, 'plane')
     if (fit.open > 0.8) {
       // Arms full of a load, the whole doorway takes it. Otherwise the doorway is the way in, with
       // a gun in hand slung on the way up, and the baggage bay behind the seat takes the gun.
+      // Freight goes aboard wherever the career's load sheet has room.
       const load = h && I.slotOf[h.kind] === 'hands'
       if (!load) consider({ kind: 'board' }, fit.doorway(), 0.32, 2.2, 'plane')
-      if (h && freeSlot(h.kind) >= 0) {
+      if (h && (h.kind === 'freight' || freeSlot(h.kind) >= 0)) {
         consider({ kind: 'stow' }, fit.cargoReach(), 0.6, 2.8, 'plane')
         if (load) consider({ kind: 'stow' }, fit.doorway(), 0.6, 2.8, 'plane')
       }
@@ -421,11 +574,10 @@ export async function onFoot(d: Deps) {
     } else if (f.kind === 'board') climbIn()
     else if (f.kind === 'stow') {
       const h = held()
-      const slot = h ? freeSlot(h.kind) : -1
-      if (!h || slot < 0) return
-      inv = I.remove(inv, h.id)
-      putInCargo(h, slot)
-      sfx.thud(0.8)
+      if (!h) return
+      const r = stowHeld(h)
+      if (r === true) sfx.thud(0.8)
+      else say(r)
     } else if (f.kind === 'wheel') {
       const before = d.plane.wheels
       d.plane.swap()
@@ -440,7 +592,11 @@ export async function onFoot(d: Deps) {
       case 'item':
       case 'cargo': {
         const it = items.get(f.id)
-        return it ? x + ' Pick up ' + catalog[it.kind].name : ''
+        if (!it) return ''
+        if (it.kind !== 'freight') return x + ' Pick up ' + it.spec.name
+        // Freight says what it is, its weight and, on the ground, where it is going.
+        const to = f.kind === 'item' && loads.get(it.id)?.to
+        return x + (f.kind === 'cargo' ? ' Take out ' : ' Pick up ') + it.spec.name + ', ' + Math.round(it.spec.mass) + ' kg' + (to ? ' for ' + to : '')
       }
       case 'door':
         return x + (fit.opening ? ' Close door' : ' Open door')
@@ -448,7 +604,7 @@ export async function onFoot(d: Deps) {
         return x + ' Climb in'
       case 'stow': {
         const h = held()
-        return h ? x + ' Stow ' + catalog[h.kind].name : ''
+        return h ? x + (h.kind === 'freight' ? ' Load ' : ' Stow ') + h.spec.name : ''
       }
       case 'cap':
         return 'Hold ' + x + ' Pour fuel'
@@ -500,12 +656,11 @@ export async function onFoot(d: Deps) {
   }
   const stopped = () => d.plane.ground && d.plane.groundSpeed < 0.1
   function climbIn() {
+    // Whatever is in both hands goes in first, or is set down by the door if there is no room.
     const h = held()
-    if (h && I.slotOf[h.kind] === 'hands') {
-      const slot = freeSlot(h.kind)
+    if (h && I.slotOf[h.kind] === 'hands' && stowHeld(h) !== true) {
       inv = I.remove(inv, h.id)
-      if (slot >= 0) putInCargo(h, slot)
-      else release({ id: h.id, kind: h.kind }, false)
+      release({ id: h.id, kind: h.kind }, false)
     }
     inv = { ...inv, held: null }
     const cam = eyePos(new T.Vector3())
@@ -633,6 +788,7 @@ export async function onFoot(d: Deps) {
   // Per render frame: input, look, interaction, items, guns, the view model and the aircraft fittings.
   function frame(dt: number, walking: boolean, zoom: number) {
     clock += dt
+    tend()
     if (walking) health = H.recover(health, dt)
     fit.update(dt)
     fx.update(dt)
@@ -720,7 +876,7 @@ export async function onFoot(d: Deps) {
     }
     // Movement intents consumed by the fixed step.
     if (i.crouch) crouched = !crouched
-    sprinting = i.sprint && I.burden(inv).sprint && aim < 0.3
+    sprinting = i.sprint && burden().sprint && aim < 0.3
     if (sprinting && crouched) crouched = false
     // Inventory.
     if (i.cycle) {
@@ -739,7 +895,8 @@ export async function onFoot(d: Deps) {
       inv = r.inv
       if (r.dropped) {
         view.drop()
-        release(r.dropped, true)
+        // Guns and kit are tossed; a job's freight is set down.
+        release(r.dropped, r.dropped.kind !== 'freight')
       }
     }
     // Interaction.
@@ -814,8 +971,13 @@ export async function onFoot(d: Deps) {
     wall = phys.ray(eyePos(rayOrigin), lookDir(rayDir), 1.2)?.distance ?? 9
     updateView(dt, g, binoculars)
   }
+  let carrying = ''
   function updateView(dt: number, gun: Gun | null, hidden: boolean) {
     const h = held()
+    if (h?.kind === 'freight' && h.id !== carrying) {
+      carrying = h.id
+      view.carry(h.mesh, h.spec.half)
+    }
     // A camera is needed for the rig; it follows the pose computed in view().
     view.update(dt, {
       camera: cameraProxy,
@@ -853,7 +1015,7 @@ export async function onFoot(d: Deps) {
     const activeId = focus?.kind === 'item' || focus?.kind === 'cargo' ? focus.id : null
     if (lastGlowId && lastGlowId !== activeId) {
       const prev = items.get(lastGlowId)
-      if (prev) for (const m of prev.glow) m.emissive?.setRGB(0, 0, 0)
+      if (prev) prev.glow.forEach((m, i) => m.emissive?.copy(prev.glowBase[i]))
     }
     if (activeId) {
       const cur = items.get(activeId)
@@ -938,7 +1100,7 @@ export async function onFoot(d: Deps) {
     if (physLag < walkStep - 1e-6) return
     const stepDt = walkStep
     physLag -= walkStep
-    const b = I.burden(inv)
+    const b = burden()
     // Standing up fails under a wing or the tail; stay crouched until there is room.
     if (!phys.resize(crouched ? body.crouching : body.standing)) crouched = true
     const top = (crouched ? move.crouch : sprinting ? move.sprint : move.walk) * b.speed * (1 - 0.45 * aim)
@@ -960,7 +1122,7 @@ export async function onFoot(d: Deps) {
     vel.add(dv)
     coyote = grounded ? 0.1 : coyote - stepDt
     jumpBuffer -= stepDt
-    if (jumpBuffer > 0 && coyote > 0 && !crouched) {
+    if (jumpBuffer > 0 && coyote > 0 && !crouched && b.jump) {
       vy = move.jump
       jumpBuffer = coyote = 0
       grounded = false
@@ -1028,7 +1190,7 @@ export async function onFoot(d: Deps) {
       pitch,
       crouched,
       inv,
-      items: [...items.values()].map((it) => ({
+      items: [...items.values()].filter((it) => !it.collected).map((it) => ({
         id: it.id,
         kind: it.kind,
         place: it.place,
@@ -1048,15 +1210,24 @@ export async function onFoot(d: Deps) {
     clearItems()
     serial = s.serial
     health = { points: s.health ?? H.full, since: H.recoverDelay }
+    // Freight comes back only if the career still has the load; sync() settles where it is.
+    refresh()
+    loadOrder = 0
+    inv = s.inv
     for (const si of s.items) {
-      const it = makeItem(si.kind, si.id)
+      const it = si.kind === 'freight' ? makeFreight(si.id) : makeItem(si.kind, si.id)
+      if (!it) continue
       it.fuel = si.fuel
       it.gun = unqueued(si.gun)
       if (si.place === 'world') putInWorld(it, new T.Vector3().fromArray(si.pos), new T.Quaternion().fromArray(si.quat))
+      else if (si.place === 'cargo' && it.kind === 'freight') stow(it, si.slot)
       else if (si.place === 'cargo') putInCargo(it, si.slot)
       else it.place = 'carried'
+      if (it.kind === 'freight') loadOrder = Math.max(loadOrder, it.slot)
     }
-    inv = s.inv
+    for (const c of I.carried(inv)) if (!items.has(c.id)) inv = I.remove(inv, c.id)
+    carrying = ''
+    sync()
     fit.snap(s.door)
     yaw = s.yaw
     pitch = s.pitch
@@ -1126,9 +1297,12 @@ export async function onFoot(d: Deps) {
       const h = held()
       const g = h?.gun
       const ammo = g ? ' · ' + rounds(g) + '+' + g.reserve + (busy(g) ? ' ' + g.phase : '') : h?.kind === 'jerrycan' ? ' · ' + (h.fuel / gallon).toFixed(1) + ' gal' : ''
-      const holding = h ? catalog[h.kind].name + ammo : 'empty hands'
+      const holding = h ? h.spec.name + ammo : 'empty hands'
       const fuelText = 'Tanks L ' + (tanks().left / gallon).toFixed(1) + ' / R ' + (tanks().right / gallon).toFixed(1) + ' gal'
-      return [label(focus, pad), holding, fuelText].filter(Boolean).join(' · ')
+      const note = clock < said.until ? said.text : ''
+      // With freight in hand and nothing in reach, say how to put it down.
+      const hint = !focus && h?.kind === 'freight' ? (pad ? 'D-pad down Set down' : 'Q Set down') : ''
+      return [note, label(focus, pad), hint, holding, fuelText].filter(Boolean).join(' · ')
     },
     describe() {
       const h = held()
@@ -1138,7 +1312,10 @@ export async function onFoot(d: Deps) {
         gun: h?.gun ? { rounds: rounds(h.gun), reserve: h.gun.reserve, phase: h.gun.phase, drawn: view.ready } : null,
         canLitres: h?.kind === 'jerrycan' ? Math.round(h.fuel * 10) / 10 : null,
         carried: I.carried(inv).map((c) => c.kind),
-        cargo: [...items.values()].filter((it) => it.place === 'cargo').map((it) => it.kind),
+        cargo: [...items.values()].filter((it) => it.place === 'cargo').map((it) => (it.kind === 'freight' ? it.spec.name : it.kind)),
+        freight: [...items.values()]
+          .filter((it) => it.kind === 'freight')
+          .map((it) => ({ id: it.id, name: it.spec.name, place: it.place, at: loads.get(it.id)?.at ?? null, collected: it.collected })),
         fuelGal: { left: Math.round((tanks().left / gallon) * 10) / 10, right: Math.round((tanks().right / gallon) * 10) / 10 },
         door: fit.opening ? 'open' : 'closed',
         looking: focus?.kind ?? null,
@@ -1168,11 +1345,9 @@ export async function onFoot(d: Deps) {
         return r.into
       },
     },
-    // What is stowed in the baggage bay, with a can's fuel, for the airplane's weight and balance.
-    stowed: () =>
-      [...items.values()]
-        .filter((it) => it.place === 'cargo')
-        .map((it) => ({ name: it.kind, kg: catalog[it.kind].mass + it.fuel * avgasKgPerL })),
+    // The pilot's kit in the baggage bay, with a can's fuel, for the airplane's weight and balance.
+    // Freight aboard is on the career's load sheet, and is counted there.
+    stowed: () => kitAboard(items.values(), avgasKgPerL),
     plane: () => d.root.position.toArray(),
     // A blow from an animal: the view is knocked down and aside. Returns what's left (0: down).
     hurt(damage: number) {

@@ -1,6 +1,8 @@
 // What the player carries. A long gun on the sling, a revolver in the holster, and at most one
-// bulky thing in both hands. Bulky things are never put away: to draw a gun you set them down.
-export type Kind = 'shotgun' | 'revolver' | 'jerrycan' | 'toolbox' | 'crate'
+// bulky thing in both hands: some of the pilot's kit, or a job's freight. Bulky things are never
+// put away: to draw a gun you set them down.
+export type Kit = 'shotgun' | 'revolver' | 'jerrycan' | 'toolbox' | 'crate'
+export type Kind = Kit | 'freight'
 export type Slot = 'long' | 'side' | 'hands'
 export const slotOf: Record<Kind, Slot> = {
   shotgun: 'long',
@@ -8,6 +10,7 @@ export const slotOf: Record<Kind, Slot> = {
   jerrycan: 'hands',
   toolbox: 'hands',
   crate: 'hands',
+  freight: 'hands',
 }
 export const isGun = (k: Kind) => slotOf[k] !== 'hands'
 
@@ -85,8 +88,11 @@ export function remove(inv: Inventory, id: string): Inventory {
 
 export const carried = (inv: Inventory) => [inv.long, inv.side, inv.hands].filter((c): c is Carried => !!c)
 
-// Bulky things slow the walk, and the crate keeps you from sprinting.
-export function burden(inv: Inventory) {
+// Bulky things slow the walk, and the crate keeps you from sprinting. Freight slows it by its
+// weight (`kg`): light loads still allow a jog; past 30 kg (a crate of parts, a barrel stove, a
+// quarter of moose) it is a slow plod with the load on the shoulder, and no jumping.
+export function burden(inv: Inventory, kg = 0) {
   const k = inv.hands?.kind
-  return k === 'crate' ? { speed: 0.72, sprint: false } : k ? { speed: 0.85, sprint: true } : { speed: 1, sprint: true }
+  if (k === 'freight') return { speed: Math.min(0.85, Math.max(0.45, 0.9 - kg * 0.008)), sprint: kg < 15, jump: kg < 30 }
+  return k === 'crate' ? { speed: 0.72, sprint: false, jump: true } : k ? { speed: 0.85, sprint: true, jump: true } : { speed: 1, sprint: true, jump: true }
 }

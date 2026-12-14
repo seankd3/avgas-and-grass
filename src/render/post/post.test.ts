@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { createPipeline } from '../index'
+import { weather } from '../../env/weather'
 
 function setup(hdr = true) {
   const scene = new T.Scene(), aircraft = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
@@ -81,5 +82,25 @@ it('keeps the direct path on unsupported devices and restores the canvas after a
   expect(() => pipeline.render(camera, true)).toThrow('draw failed')
   expect(renderer.getRenderTarget()).toBeNull()
   expect(camera.near).toBe(.045)
+  pipeline.dispose()
+})
+
+it('limits both contact passes to the visible foreground when snow hides the ground', () => {
+  const { pipeline, draws, camera } = setup()
+  const { system } = weather(new T.Scene(), new T.Texture())
+  pipeline.render(camera, false)
+  const range = draws[1].shader!.uniforms.contactRange
+  expect(range.value).toBe(130)
+  expect(draws[4].shader!.uniforms.contactRange).toBe(range)
+  camera.position.y = 55
+  system.set('snow', 0)
+  system.update(camera)
+  pipeline.render(camera, false)
+  expect(range.value).toBeGreaterThan(0)
+  expect(range.value).toBeLessThan(system.visibility / 2)
+  system.set('clear', 0)
+  system.update(camera)
+  pipeline.render(camera, false)
+  expect(range.value).toBe(130)
   pipeline.dispose()
 })

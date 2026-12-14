@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { smooth } from '../land'
+import { visibility as viewVisibility } from '../render/post/occlusion'
 import { reflectLayer } from '../render/reflection'
 import type { SkyClock } from '../sky/clock'
 import { daylight } from '../sky/lighting'
@@ -65,8 +66,26 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
         ? '(modelMatrix*vec4(position,1.)).xyz-cameraPosition'
         : '(vec4(mvPosition.xyz,0.)*viewMatrix).xyz'
       shader.vertexShader = vars + shader.vertexShader.replace(/}\s*$/, `wxRay=${ray}; }`)
+      // Dust the surface before lighting. Keep the atlas shading, bark,
+      // instance tint and sample coverage through every vegetation LOD.
+      if (m.alphaToCoverage) {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
+          #include <color_fragment>
+          if(wxSnow>0.){
+            float exposed=smoothstep(.008,.23,dot(diffuseColor.rgb,vec3(.25,.65,.1)));
+            vec3 frost=vec3(.63,.72,.82)*(.21+.79*exposed);
+            diffuseColor.rgb=mix(diffuseColor.rgb,frost,wxSnow*.73);
+          }`)
+      }
       // Puddles and river sediment use a fixed daylight palette.
-      if (ground) shader.fragmentShader = shader.fragmentShader.replace('pool*vec3(', 'pool*wxLight*vec3(')
+      if (ground) shader.fragmentShader = shader.fragmentShader
+        .replace('pool*vec3(', 'pool*wxLight*vec3(')
+        .replace('#include <normal_fragment_begin>', `
+          if(wxSnow>0.){
+            float blanket=wxSnow*smoothstep(.55,.97,axis.y)*(.33+.52*rough.b);
+            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.67,.74,.82)*mix(1.,exposure,.55),blanket);
+          }
+          #include <normal_fragment_begin>`)
       // Reflections already carry the sky's radiance.
       if (water) {
         shader.fragmentShader = shader.fragmentShader.replace(
@@ -163,6 +182,7 @@ export function skyDome(
     wxDeck: { value: new T.Vector4(base, depth, cover, 0) },
     wxHaze: { value: new T.Vector4(0, atmosphere.conditions.mist, 0, 0) },
     wxDrift: { value: new T.Vector2() },
+    wxSnow: { value: 0 },
   }
   const sky = new T.Mesh(
     new T.SphereGeometry(14000, 32, 16),
@@ -226,6 +246,8 @@ export function skyDome(
     uniforms.wxDeck.value.set(c.base, c.depth, c.cover, smooth(0.56, 0.91, c.cover))
     uniforms.wxHaze.value.set(Math.max(0, 2.3 / c.range - 0.00039), c.mist, atmosphere.wetness, overcast)
     uniforms.wxDrift.value.set(atmosphere.driftX, atmosphere.driftZ)
+    uniforms.wxSnow.value = c.snow
+    viewVisibility.set(camera, debug ? 0 : visibility)
     return visibility
   }
   return { sky, update }

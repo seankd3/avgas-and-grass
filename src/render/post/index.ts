@@ -3,7 +3,7 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { fullscreen } from '../upscale'
 import { bloom } from './bloom'
 import { cameraImage } from './camera'
-import { occlusion } from './occlusion'
+import { occlusion, visibility } from './occlusion'
 
 export const postQuality = {
   low: null, // Direct filmic output and the existing display-space upscaler.
@@ -39,6 +39,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
   const lastEye = new T.Vector3(), lastRotation = new T.Quaternion()
   let lastCockpit: boolean | undefined
   const shared = {
+    contactRange: { value: 130 },
     sceneDepth: { value: world.depthTexture }, texel: { value: texel }, clipPlanes: { value: clipPlanes },
   }
   const screen = { vertexShader: fullscreen, depthTest: false, depthWrite: false, toneMapped: false }
@@ -79,6 +80,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
     lastCockpit = undefined
   }
   function render(camera: T.PerspectiveCamera, cockpit: boolean, direction: T.Vector3, intensity: number) {
+    shared.contactRange.value = Math.min(130, (visibility.get(camera) ?? Infinity) * .4)
     clipPlanes.set(camera.near, camera.far)
     const p = camera.projectionMatrix.elements
     frustum.set(2 / p[0], 2 / p[5], (p[8] - 1) / p[0], (p[9] - 1) / p[5])

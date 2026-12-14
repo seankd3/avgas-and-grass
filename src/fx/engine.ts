@@ -25,7 +25,7 @@ export function rotation(root: T.Group) {
     forceSinglePass: true,
     transparent: true,
     depthWrite: false,
-    uniforms: { phase: { value: 0 }, speed: { value: 0 }, strength: { value: 0 }, glint: { value: 0 } },
+    uniforms: { cabin: { value: 0 }, phase: { value: 0 }, speed: { value: 0 }, strength: { value: 0 }, glint: { value: 0 } },
     vertexShader: `
       varying vec2 disk;
       void main(){
@@ -35,7 +35,7 @@ export function rotation(root: T.Group) {
       }`,
     fragmentShader: `
       varying vec2 disk;
-      uniform float phase, speed, strength, glint;
+      uniform float cabin, phase, speed, strength, glint;
       void main(){
         float r = length(disk);
         float theta = atan(disk.y,disk.x)-phase+.075*r;
@@ -48,7 +48,10 @@ export function rotation(root: T.Group) {
         vec3 paint = mix(vec3(.043,.047,.048),vec3(.89,.51,.046),tip);
         paint = mix(paint,vec3(.76),stripe);
         float shimmer = glint*pow(abs(cos(theta+.34)),24.)*r;
-        gl_FragColor = vec4(paint+shimmer, strength*(opacity+.06*shimmer)*(1.-smoothstep(.986,1.,r)));
+        // From the seat, average the tip and stripe over the exposure.
+        // A hard disc silhouette reads as a halo against bright fog.
+        float edge = 1.-smoothstep(mix(.986,.34,cabin),1.,r);
+        gl_FragColor = vec4(paint+shimmer, strength*(opacity+.06*shimmer)*edge);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -65,7 +68,8 @@ export function rotation(root: T.Group) {
     const u = material.uniforms
     u.speed.value = speed
     u.phase.value = phase
-    u.strength.value = (seated ? 0.31 : 1) * smooth(220, 470, rpm)
+    u.cabin.value = seated ? speed : 0
+    u.strength.value = (seated ? 0.31 - 0.19 * speed : 1) * smooth(220, 470, rpm)
     u.glint.value = Math.max(starting, 0.5 * (1 - speed))
     disc!.visible = rpm > 220
     blades!.visible = rpm < 455

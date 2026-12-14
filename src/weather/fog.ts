@@ -8,6 +8,7 @@ export const air = /* glsl */ `
   uniform vec4 wxDeck; // base, thickness, cover, stratus weight
   uniform vec4 wxHaze; // extinction below cloud, mist, wet ground, overcast
   uniform vec2 wxDrift;
+  uniform float wxSnow;
   ${cumulus}
 
   vec2 wxInterval(float lo,float hi,float slope,float limit){
@@ -30,7 +31,9 @@ export const air = /* glsl */ `
     // A grazing ray can change length by kilometres in a few pixels.
     float jitter=.5+(grain(gl_FragCoord.xy)-.5)*.062;
     const float scale=1480.;
-    float width=clamp(.27*rim,15.,64.);
+    // One native volume texel per near step in low fog. The final
+    // step still clips to the actual surface, even for very short rays.
+    float width=clamp(.27*rim,scale/64.,64.);
     float start=span.x;
     float stop=min(span.y,limit);
     for(int i=0;i<24 && start<stop;i++){
@@ -72,6 +75,7 @@ export const air = /* glsl */ `
   // Analytic integral of exponentially thinning mountain air. High,
   // upward rays retain the blue sky above a low inversion.
   float wxAerial(float distanceM,float slope){
+    if(distanceM==0. || wxHaze.w==0.) return 1.;
     float rise=distanceM*slope/1200.;
     float avg=abs(rise)<.001 ? 1. : (1.-exp(-rise))/rise;
     return exp(-.00015*wxHaze.w*distanceM*avg*exp(-cameraPosition.y/1200.));
@@ -129,16 +133,28 @@ export const air = /* glsl */ `
     float lowLen=low.y-low.x;
     float tau=0.;
     if(lowLen>0. && (wxHaze.x+wxHaze.y)>1e-5){
-      int taps=lowLen<=160. ? 1 : lowLen<=500. ? 2 : 4;
-      float stepM=lowLen/float(taps);
-      for(int i=0;i<4;i++){
-        if(i>=taps) break;
-        vec3 p=eye+d*(low.x+(float(i)+.5)*stepM);
+      // Keep previous samples fixed as a ray lengthens. Switching the
+      // whole interval from one midpoint to two left a ring at 160 m.
+      float start=low.x;
+      float width=160.;
+      for(int i=0;i<4 && start<low.y;i++){
+        float stepM=i==3 ? low.y-start : min(width,low.y-start);
+        vec3 p=eye+d*(start+.5*stepM);
+        start+=stepM;
+        width*=2.5;
         float n=textureLod(wxField,p.xz/2440.,1.).b;
         float mist=exp(-max(0.,p.y)/(23.+66.*n))*wxHaze.y*(.0004+.003*n*n);
         float shower=wxHaze.x*(.56+.88*n)*(1.-smoothstep(base-rim,base+rim,p.y));
         tau+=(mist+shower)*stepM;
       }
+    }
+    // Snow scatters most strongly in the first optical depth. Sample
+    // advected, vertically compressed scud there, including on sky rays.
+    if(wxSnow>0. && lowLen>0.){
+      vec3 at=eye+d*(low.x+68.*(1.-exp(-lowLen/136.)));
+      float flurry=billows(at*vec3(.0016,.0038,.0016),.65)-.54;
+      haze*=1.+wxSnow*(.36*flurry+.075*d.y);
+      tau*=1.+wxSnow*.42*flurry;
     }
     float lowTrans=exp(-tau);
     float trans=aerial*cloud.a*lowTrans;

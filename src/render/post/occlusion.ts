@@ -1,8 +1,15 @@
+import type { Camera } from 'three'
+
+// The weather pass meters visibility per view. Limit the screen-space
+// contact pass to the visible foreground so it cannot darken the air.
+export const visibility = new WeakMap<Camera, number>()
+
 // Positive axial distance in metres. Use the current world projection, never
 // the cabin's short frustum or the river's oblique reflection projection.
 export const depth = /* glsl */ `
   uniform sampler2D sceneDepth;
   uniform vec2 clipPlanes;
+  uniform float contactRange;
   float distanceAt(vec2 uv) {
     float d = texture2D(sceneDepth, uv).r;
     return clipPlanes.x / mix(1., clipPlanes.x / clipPlanes.y, d);
@@ -26,7 +33,7 @@ export const occlusion = depth + /* glsl */ `
     vec2 center = (floor(vUv / texel) + .5) * texel;
     float z = distanceAt(center);
     gl_FragColor = vec4(0., z, 0., 1.);
-    if (z >= 130.) return;
+    if (z >= contactRange) return;
     vec3 ray = vec3(center * frustum.xy + frustum.zw, -1.);
     vec3 normal = normalize(cross(slope(center, vec2(texel.x, 0.), ray, z),
                                   slope(center, vec2(0., texel.y), ray, z)));
@@ -47,7 +54,7 @@ export const occlusion = depth + /* glsl */ `
       sum += max(0., cosine - .09) * max(0., 1. - d2 / (radius * radius));
       axis = mat2(-.737369,.675490,-.675490,-.737369) * axis;
     }
-    gl_FragColor.r = min(.42, sum * (2.35 / float(TAPS))) * (1. - smoothstep(65.,130.,z));
+    gl_FragColor.r = min(.42, sum * (2.35 / float(TAPS))) * (1. - smoothstep(.5*contactRange,contactRange,z));
   }`
 
 // Interpolate only across compatible surfaces. A narrow foreground feature
@@ -60,7 +67,7 @@ export const bilateral = /* glsl */ `
     return vec2(sampleAO.r, 1.) * w / (1. + dz * dz);
   }
   float obscurance(vec2 uv, float z) {
-    if (z >= 130.) return 0.;
+    if (z >= contactRange) return 0.;
     vec2 size = vec2(textureSize(contact, 0));
     vec2 pixel = uv * size - .5, f = fract(pixel);
     vec2 base = (floor(pixel) + .5) / size;

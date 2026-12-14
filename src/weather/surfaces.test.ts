@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { shoulders } from '../env/shoulders'
+import { understory } from '../env/understory'
+import { treeline } from '../env/treeline'
 import { grass } from '../fx/brush'
 import { rotation } from '../fx/engine'
 import { propeller } from '../sim/gear'
@@ -139,4 +141,27 @@ it('attenuates additive light without adding a second copy of the air over the b
   expect(lamp.customProgramCacheKey()).not.toBe(smoke.customProgramCacheKey())
   expect(glow.fragmentShader).toContain('gl_FragColor.rgb*fogged.a')
   expect(plume.fragmentShader).toContain('result=fogged.rgb')
+})
+
+it('dusts brush and distant crowns with the same snow as the sky without replacing coverage', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const atlas = new T.Texture()
+  const brush = new T.Mesh(new T.PlaneGeometry(), understory(atlas, new T.Texture()))
+  const trees = treeline(atlas)(0, 0, { roots: new Float32Array([0, 0, -950]), trees: new Float32Array([1, 16]) })!
+  scene.add(brush, trees)
+  system.set('snow', 0)
+  system.update(camera)
+  const cover = compile(brush.material, T.ShaderLib.basic)
+  const crowns = compile(trees.material, T.ShaderLib.points)
+  expect(cover.uniforms.wxSnow.value).toBe(1)
+  expect(crowns.uniforms.wxSnow).toBe(cover.uniforms.wxSnow)
+  expect(cover.fragmentShader).toContain('diffuseColor.a *= coverFade')
+  expect(crowns.fragmentShader).toContain('foliage(sampleColor,visibility)')
+  for (const shader of [cover, crowns]) {
+    expect(shader.fragmentShader).toMatch(/mix\(diffuseColor.rgb,frost[^]*wxIntegrate\(gl_FragColor.rgb/)
+  }
+  system.set('clear', 0)
+  system.update(camera)
+  expect(crowns.uniforms.wxSnow.value).toBe(0)
 })

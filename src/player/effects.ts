@@ -5,13 +5,16 @@ import type { Surface } from './body'
 // Synthesized sounds for the walk: gunshots with an echo off the valley walls, the actions of
 // both guns, footsteps on gravel and grass, fuel pouring, the door. Uses the game's audio context.
 export function sounds(context: () => AudioContext | undefined, muted: () => boolean) {
-  let bus: { ctx: AudioContext; out: GainNode; noise: AudioBuffer; nodes: AudioNode[] } | undefined
+  let bus: { ctx: AudioContext; out: GainNode; dry: GainNode; noise: AudioBuffer; nodes: AudioNode[] } | undefined
   function ready() {
     const ctx = context()
     if (!ctx || ctx.state === 'closed') return undefined
     if (bus?.ctx !== ctx) {
       const out = ctx.createGain()
       out.connect(ctx.destination)
+      // Close, quiet sounds (footsteps) skip the valley echo; echoed, they ring like metal.
+      const dry = ctx.createGain()
+      dry.connect(ctx.destination)
       // Slapback from the valley: a filtered delay with a little feedback.
       const delay = ctx.createDelay(1),
         feedback = ctx.createGain(),
@@ -27,13 +30,13 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
       const noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
       const d = noise.getChannelData(0)
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
-      bus = { ctx, out, noise, nodes: [out, delay, feedback, tone, send] }
+      bus = { ctx, out, dry, noise, nodes: [out, dry, delay, feedback, tone, send] }
     }
-    bus.out.gain.value = muted() ? 0 : 1
+    bus.out.gain.value = bus.dry.gain.value = muted() ? 0 : 1
     return bus
   }
   // A burst of filtered noise with an exponential decay.
-  function burst(o: { gain: number; decay: number; freq: number; q?: number; type?: BiquadFilterType; at?: number; attack?: number; rate?: number }) {
+  function burst(o: { gain: number; decay: number; freq: number; q?: number; type?: BiquadFilterType; at?: number; attack?: number; rate?: number; dry?: boolean }) {
     const b = ready()
     if (!b) return
     const t = b.ctx.currentTime + (o.at ?? 0)
@@ -48,11 +51,11 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
     g.gain.setValueAtTime(0.0001, t)
     g.gain.exponentialRampToValueAtTime(o.gain, t + (o.attack ?? 0.002))
     g.gain.exponentialRampToValueAtTime(0.0001, t + o.decay)
-    src.connect(f).connect(g).connect(b.out)
+    src.connect(f).connect(g).connect(o.dry ? b.dry : b.out)
     src.start(t, Math.random() * 0.5)
     src.stop(t + o.decay + 0.05)
   }
-  function thump(freq: number, gain: number, decay: number, at = 0) {
+  function thump(freq: number, gain: number, decay: number, at = 0, dry = false) {
     const b = ready()
     if (!b) return
     const t = b.ctx.currentTime + at
@@ -62,7 +65,7 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
     const g = b.ctx.createGain()
     g.gain.setValueAtTime(gain, t)
     g.gain.exponentialRampToValueAtTime(0.0001, t + decay)
-    osc.connect(g).connect(b.out)
+    osc.connect(g).connect(dry ? b.dry : b.out)
     osc.start(t)
     osc.stop(t + decay + 0.05)
   }
@@ -88,14 +91,20 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
     load: () => burst({ gain: 0.25, decay: 0.08, freq: 1600, q: 2 }),
     close: () => click(0.35, 1900),
     step(surface: 'gravel' | 'grass' | 'metal', loud: number) {
+      const r = Math.random
+      // A boot: a soft heel thud, then the ground settling under it.
+      thump(85 + r() * 25, 0.1 * loud, 0.07, 0, true)
       if (surface === 'gravel') {
-        burst({ gain: 0.11 * loud, decay: 0.12, freq: 2400 + Math.random() * 900, q: 0.8, rate: 0.8 + Math.random() * 0.4 })
-        burst({ gain: 0.05 * loud, decay: 0.09, freq: 600, q: 1, at: 0.02 })
-      } else burst({ gain: 0.06 * loud, decay: 0.16, freq: 1100 + Math.random() * 500, q: 0.5, rate: 0.6 })
+        // Crunch: a scatter of short stone ticks over the roll of the foot.
+        burst({ gain: 0.05 * loud, decay: 0.1, freq: 700, q: 0.7, type: 'lowpass', at: 0.01, dry: true })
+        for (let i = 0; i < 8; i++)
+          burst({ gain: (0.02 + r() * 0.045) * loud, decay: 0.012 + r() * 0.02, freq: 1600 + r() * 3200, q: 1.2, at: 0.008 + r() * r() * 0.11, dry: true })
+      } else
+        burst({ gain: 0.07 * loud, decay: 0.15, freq: 650 + r() * 250, q: 0.6, type: 'lowpass', attack: 0.02, rate: 0.7, dry: true })
     },
     land(loud: number) {
-      thump(70, 0.35 * loud, 0.15)
-      burst({ gain: 0.18 * loud, decay: 0.16, freq: 1800, q: 0.7 })
+      thump(70, 0.35 * loud, 0.15, 0, true)
+      burst({ gain: 0.18 * loud, decay: 0.16, freq: 1000, q: 0.7, type: 'lowpass', dry: true })
     },
     handle: () => burst({ gain: 0.18, decay: 0.1, freq: 900, q: 1.5 }),
     door(open: boolean) {

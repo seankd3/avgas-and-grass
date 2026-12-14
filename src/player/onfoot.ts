@@ -13,6 +13,7 @@ import { canCapacity, fill, fillTanks, gallon, pour, tankCapacity, type Tanks } 
 import { busy, newGun, rounds, specs, update as updateGun, type Gun, type GunKind } from './guns'
 import { Controls, type Intent } from './input'
 import * as I from './inventory'
+import * as H from './health'
 import { lookForward, shotDirection, pitchLimit, StickLook, mouse, zoomScale } from './look'
 import { itemModel, materials, modelOffset, shellModel, tarp as tarpModel } from './models'
 import { flightSuit } from './pilot'
@@ -89,6 +90,7 @@ export type Saved = {
   items: SavedItem[]
   door: boolean
   serial: number
+  health?: number
 }
 
 type Focus =
@@ -151,6 +153,7 @@ export async function onFoot(d: Deps) {
   const vel = new T.Vector3(),
     horizontal = new T.Vector3()
   let inv = I.empty()
+  let health = H.fresh()
   // The wing tanks belong to the aircraft's systems (src/systems); pouring and the career's fuel
   // stand change them in place. Read through the getter, since a systems reset replaces them.
   const tanks = () => d.tanks()
@@ -540,6 +543,7 @@ export async function onFoot(d: Deps) {
   // Per render frame: input, look, interaction, items, guns, the view model and the aircraft fittings.
   function frame(dt: number, walking: boolean, spot: number) {
     clock += dt
+    if (walking) health = H.recover(health, dt)
     fit.update(dt)
     fx.update(dt)
     // Game time only. A paused or hot-swapped scene cannot emit a late case.
@@ -908,12 +912,14 @@ export async function onFoot(d: Deps) {
       })),
       door: fit.opening,
       serial,
+      health: health.points,
     }
   }
   function restore(s: Saved | null | undefined) {
     if (!s || s.v !== 1) return false
     clearItems()
     serial = s.serial
+    health = { points: s.health ?? H.full, since: H.recoverDelay }
     for (const si of s.items) {
       const it = makeItem(si.kind, si.id)
       it.fuel = si.fuel
@@ -942,6 +948,7 @@ export async function onFoot(d: Deps) {
     // Start a walk standing near the aircraft and the kit, facing them.
     spawn() {
       transition = null
+      health = H.fresh()
       d.root.updateMatrixWorld()
       const at = d.root.localToWorld(new T.Vector3(5.6, 0, 5.0))
       phys.place(at.setY(altitude(at.x, at.z)))
@@ -1013,6 +1020,7 @@ export async function onFoot(d: Deps) {
           d: d.camera.getWorldDirection(new T.Vector3()).toArray().map((n) => Math.round(n * 1000) / 1000),
         },
         aim: Math.round(aim * 100) / 100,
+        health: Math.round(health.points),
         yawDeg: Math.round((yaw * 180) / Math.PI),
         pitchDeg: Math.round((pitch * 180) / Math.PI),
       }
@@ -1030,6 +1038,16 @@ export async function onFoot(d: Deps) {
       },
     },
     plane: () => d.root.position.toArray(),
+    // A blow from an animal: the view is knocked down and aside. Returns what's left (0: down).
+    hurt(damage: number) {
+      if (damage <= 0 || health.points <= 0) return health.points
+      health = H.wound(health, damage)
+      kickPitch -= 0.22 + 0.1 * Math.random()
+      kickYaw += (Math.random() - 0.5) * 0.5
+      dipV -= 2.2
+      sfx.thud(1)
+      return health.points
+    },
     onHit(fn: (h: Hit) => void) {
       listeners.add(fn)
       return () => listeners.delete(fn)

@@ -535,6 +535,18 @@ function finish() {
     nav.setJob(from, p.destination)
   }
 }
+function mauled() {
+  dialog(
+    'result',
+    'On foot',
+    'Mauled by a bear',
+    'Back away slowly from a bear that stands or huffs. Carry the shotgun loaded, and stand your ground if it charges.',
+    [
+      ['Walk again', startWalk],
+      ['Main menu', home],
+    ],
+  )
+}
 $('start').onclick = () => launch(0, false, 'running')
 $('cold').onclick = () => launch(0, false, 'cold')
 $('practice').onclick = () => launch(0, true)
@@ -1341,6 +1353,8 @@ function frame(now: number) {
   audioState.inside = mode === 'flight' && cockpit
   sound.update(audioState)
   wildlife.update(freeze ? 0 : dt, camera, p, mode === 'walk')
+  // ── A bear that reaches the pilot on foot hits them (wildlife.threat); enough blows end the walk. ──
+  if (mode === 'walk' && !modal && wildlife.threat > 0 && onFoot.hurt(wildlife.threat) <= 0) mauled()
   world.weather.update(
     camera,
     mode === 'flight' && cockpit ? aircraftModel.root : undefined,

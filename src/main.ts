@@ -385,7 +385,7 @@ function launch(origin = 0, approach = false, how = start) {
 }
 // On foot (src/player): climb out of the seat, or start the walk beside the aircraft.
 function walk() {
-  if (!p.ground || p.speed > 0.1) return
+  if (!p.ground || p.groundSpeed > 0.1) return
   p.throttle = 0
   const seated = mode === 'flight' && cockpit
   setMode('walk')
@@ -707,6 +707,11 @@ function tick() {
   systems.update(step, p, cockpitControls.state)
   // Cabin heat blows warm air up the windshield and clears the fog on its inside.
   world.weather.condensation *= 1 - systems.read.defrost * step * 0.4
+  // The flight model flies in the weather's air: its wind (gusts and turbulence included), the
+  // temperature where the airplane is, and the ice on the airframe.
+  p.weather.wind = world.weather.wind
+  p.weather.temperature = world.weather.conditions.temp - 0.0065 * Math.max(0, p.y)
+  p.weather.ice = world.weather.icing
   if (mode === 'walk') return onFoot.step(step)
   // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick.
   p.trim = clamp(
@@ -955,7 +960,7 @@ function moveHead(dt: number) {
   const root = aircraftModel.root
   // Velocity from the flight model's own state, not frame-to-frame position, which is noisy when
   // the number of physics steps per frame varies.
-  vel.set(p.speed * Math.sin(p.heading), p.vy, -p.speed * Math.cos(p.heading))
+  vel.set(p.vx, p.vy, p.vz)
   // Clicked in on something inside the airplane, the head braces and the view stays rigidly with it.
   if (!headPrimed || mode !== 'flight' || (binoculars && !lock)) {
     headPrimed = true
@@ -1044,7 +1049,7 @@ function watchCamera(dt: number) {
   const expected = lookRate * 1.8 * stick + 2.5 // stick plus generous airplane rotation
   // Resets and boarding teleport the view; those are not snaps.
   if (moveRate > 400) return
-  if ((turnRate > expected && turnRate > 4) || moveRate > p.speed + 15) {
+  if ((turnRate > expected && turnRate > 4) || moveRate > p.groundSpeed + 15) {
     if (snapReports++ > 200) return
     const report = {
       at: new Date().toISOString(),
@@ -1171,7 +1176,7 @@ function hud() {
   if (p.ground) {
     if (runway(p.x, p.z) === p.target) tip = label('Space', 'A') + ' Hold brakes to stop on the strip'
     else if (p.distance < 320) tip = power + ' Taxi onto the gravel · ' + steer + ' Steer'
-    else if (p.speed < 0.1) tip = power + ' Hold to throttle up · ' + label('F', 'X') + ' Exit plane'
+    else if (p.groundSpeed < 0.1) tip = power + ' Hold to throttle up · ' + label('F', 'X') + ' Exit plane'
     else tip = p.speed < 19 ? power + ' Full power · ' + steer + ' Steer' : pull + ' Pull up to take off'
   } else if (p.speed < 18) tip = '<b>Low airspeed</b> · Add power and lower the nose'
   else if (p.distance < 850)

@@ -1,13 +1,22 @@
-import { altitude, blend, clamp, runway, smooth, strips, worldBounds } from './land'
+import { altitude, clamp, runway, smooth, strips, worldBounds } from './land'
 import * as Gear from './sim/gear'
 import { g, tires, type Wheels } from './sim/gear'
+import { Aero, type AeroOutput, type Surfaces } from './sim/aero'
+import { airAt, type Air } from './sim/air'
+import { engineTorque } from './sim/engine'
+import { compile, defaultLoad, envelope, massProperties, type Craft, type Load, type MassState } from './sim/parts/compile'
 
 export const step = 1 / 120
 export const rad = Math.PI / 180
 export const kt = 1.94384
 export const ft = 3.28084
 export { tires, type Wheels } from './sim/gear'
+export type { Load } from './sim/parts/compile'
 // brakeLeft and brakeRight (0 to 1) work the heel brakes one at a time; without them `brake` sets both.
+// From src/systems, optionally: `engine`, the engine's power as a share of a full-throttle static
+// run (0 when it isn't running), and `rpm`, the propeller's speed. With `rpm` the propeller turns
+// at that speed; without either the flight model runs its own O-320 from the throttle, `mixture`
+// (1 full rich) and `carbHeat`.
 export type Controls = {
   power: number
   pitch: number
@@ -16,35 +25,22 @@ export type Controls = {
   brake: boolean
   brakeLeft?: number
   brakeRight?: number
-  // From src/systems: the engine's power as a share of a full-throttle static run (0 when it
-  // isn't running, lagging the throttle as the prop spools) and its rpm. Without them the
-  // throttle lever stands in.
   engine?: number
   rpm?: number
+  mixture?: number
+  carbHeat?: boolean
 }
 export const neutral: Controls = { power: 0, pitch: 0, roll: 0, rudder: 0, brake: false }
 
-// A 1990s 180 hp two-seat bush plane at about 1550 lb. SI units, angles in radians.
-export const airframe = {
-  mass: Gear.mass,
-  area: 17.5,
-  span: 10.7,
-  chord: 1.64,
-  inertia: { roll: 950, pitch: 1250, yaw: 1850 },
-  lift: 0.5, // lift coefficient at zero fuselage angle of attack
-  slope: 4.8, // lift per radian
-  stall: 0.24, // critical angle of attack, clean
-  parasite: 0.042,
-  induced: 0.065, // 1 / (π e AR)
-  thrust: 2400, // static thrust at full power, N
-  pitchSpeed: 90, // airspeed where the fixed-pitch prop stops pulling at full power, m/s
-  disc: 2.84, // propeller disc area, m²
+type Vec = { x: number; y: number; z: number }
+// What the weather gives the airplane, all optional: the wind (a vector, or a field sampled at the
+// airplane), the temperature (°C) and pressure (Pa) where it is, and airframe ice (0 to 1).
+export type Weather = {
+  wind?: Vec | ((x: number, y: number, z: number) => Vec)
+  temperature?: number
+  pressure?: number
+  ice?: number
 }
-const A = airframe
-const panel = 0.22 * A.span // where each wing half's lift acts
-const weight = A.mass * g
-// Trimmed angle of attack: trim 0 flies about 60 kt, full nose-down about 95 kt, full nose-up 45 kt.
-const trimAlpha = (t: number) => 0.04 + t * (t > 0 ? 0.11 : 0.085)
 
 type V3 = [number, number, number]
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -83,30 +79,23 @@ function solve3(J: number[][], e: number[]) {
 }
 const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI))
 
-function stallAngle(flap: number) {
-  return A.stall - 0.035 * flap
-}
-// Linear lift up to the critical angle, a one-third lift break within 4° past it, then a flat plate.
-export function liftCoefficient(alpha: number, flap = 0) {
-  const base = A.lift + 0.6 * flap
-  const top = stallAngle(flap),
-    bottom = -0.2
-  const edge = alpha > top ? top : alpha < bottom ? bottom : alpha
-  const cl = (base + A.slope * edge) * (1 - 0.32 * smooth(0, 0.07, Math.abs(alpha - edge)))
-  return blend(cl, 1.1 * Math.sin(2 * alpha), smooth(0.35, 0.9, Math.abs(alpha)))
-}
-function dragCoefficient(alpha: number, cl: number, flap: number, extra: number, ground: number) {
-  const separated = smooth(stallAngle(flap) - 0.03, stallAngle(flap) + 0.25, Math.abs(alpha))
-  const s = Math.sin(alpha)
-  return A.parasite + extra + 0.05 * flap + A.induced * cl * cl * ground + 1.2 * s * s * separated
-}
+// The stick's travel to the elevator's: a light expo, so that small corrections around the trimmed
+// attitude are fine on a gamepad's short stick while the full travel still reaches the stops.
+// (1 − e)·x + e·x³ with e 0.3, the RC curve Build Lab chose for a controller's stick.
+export const shapeStick = (x: number) => 0.7 * x + 0.3 * x * x * x
+// A gamepad stick stands for the pilot's pull, not the elevator's angle. The Cub's elevator is on
+// cables with no boost, so the air's load on it grows with speed and the same pull moves it less
+// the faster it flies: full deflection up to 55 kt, then as 55 kt / airspeed, down to half the
+// travel at 110 kt (judgement: chosen so the pitch rate a given stick gives stays about the same
+// at every speed, as the stick force per g does in the airplane and as the game felt before).
+export const stickFeel = (airspeed: number) => clamp(28.3 / Math.max(airspeed, 1), 0.5, 1)
 
 export class Plane {
   x = 0
   z = 0
   y = 0
-  speed = 0 // airspeed, m/s
-  vx = 0
+  speed = 0 // true airspeed, m/s
+  vx = 0 // velocity over the ground, m/s
   vy = 0
   vz = 0
   throttle = 0
@@ -121,9 +110,10 @@ export class Plane {
   pedal = 0
   flaps = 0 // flap lever, 0 up to 1 full
   flap = 0 // flap position, follows the lever
-  alpha = 0 // angle of attack
+  alpha = 0 // the fuselage's angle of attack
   slip = 0 // sideslip angle, positive with the relative wind from the right
-  stalled = 0 // 0 attached flow to 1 fully stalled
+  stalled = 0 // share of the wing past its stall, 0 attached to 1 fully stalled
+  stallMargin = -1 // the most-stalled wing strip's angle past its stall, rad
   gearCompression = [0, 0, 0] // left main, right main, tailwheel, m
   rumble = 0 // 0 smooth to 1 violent: how hard the gear is working over the ground
   ground = true
@@ -135,14 +125,54 @@ export class Plane {
   wheels: Wheels = 'Tundra'
   trim = 0 // pitch trim, -1 nose down to 1 nose up
   input: Controls = { ...neutral } // the latest controls, for the cockpit to animate
+  rpm = 0 // propeller speed
+  thrust = 0 // N
+  power = 0 // shaft power, W (the flight model's own engine; with the systems' rpm, what the propeller absorbs)
+  weather: Weather = {} // from src/weather; empty is still standard air
+  // Auto-coordination, a pilot's assist like a sim's auto-rudder: in the air, while the pilot's feet
+  // are off the pedals, the pedals move to keep the ball centred. The airplane still flies by its
+  // physics; only who works the rudder changes. Off, the Cub's adverse yaw and weak weathercock are
+  // the pilot's to handle with the pedals.
+  coordinate = true
+  load: Load = defaultLoad()
+  // The air model's working state, kept off the airplane's own fields so that copying them (the
+  // live game's snapshot and reload) carries only plain data; it rebuilds itself from those.
+  private declare sim: { aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput }
   get gear() {
     return tires[this.wheels]
+  }
+  // The compiled parts the airplane flies by: N72AK with the tyres it has on.
+  get craft(): Craft {
+    return compile(this.wheels)
+  }
+  get mass() {
+    return this.refit().mass
+  }
+  get cg() {
+    return this.refit().cg
+  }
+  // Total weight in lb and the centre of gravity in inches aft of the datum, with the TCDS limits.
+  get balance() {
+    const m = this.refit()
+    const [forward, aft] = envelope(m.weight)
+    return { weight: m.weight, arm: m.arm, forward, aft, within: m.arm >= forward && m.arm <= aft && m.weight <= 1750.5 }
   }
   get clearance() {
     return Gear.clearance(this.gear)
   }
   get agl() {
     return this.y - this.clearance - Math.max(0, altitude(this.x, this.z))
+  }
+  get groundSpeed() {
+    return Math.hypot(this.vx, this.vy, this.vz)
+  }
+  // What the airspeed needle shows, m/s: calibrated airspeed less the installation's error near the
+  // stall (src/sim/parts/n72ak.ts, pitot).
+  get indicated() {
+    const p = this.craft.pitot
+    const cas = this.speed * Math.sqrt(this.sim.air.density / 1.225)
+    const wingAlpha = this.sim.last?.wingAlpha ?? this.alpha
+    return Math.max(0, cas - p.error * clamp((wingAlpha - p.from) / (p.to - p.from)))
   }
   get target() {
     return strips[this.destination]
@@ -156,10 +186,44 @@ export class Plane {
     return Gear.gear(this.wheels).map((s) => s.rest)
   }
   get stallWarning() {
-    return !this.ground && this.alpha > stallAngle(this.flap) - 0.07
+    return !this.ground && this.stallMargin > -0.06
   }
   constructor() {
+    Object.defineProperty(this, 'sim', {
+      enumerable: false,
+      writable: true,
+      value: {
+        aero: new Aero(compile('Tundra')),
+        mass: massProperties(compile('Tundra'), this.load),
+        air: { density: 1.225, pressure: 101325, temperature: 288.15 },
+      },
+    })
     this.reset()
+  }
+  // The propeller's speed, rad/s.
+  private get omega() {
+    return (this.rpm * Math.PI) / 30
+  }
+  private set omega(w: number) {
+    this.rpm = (w * 30) / Math.PI
+  }
+  // Load the airplane: the career's payload and the systems' fuel. Masses in kg, fuel in litres
+  // per tank (left, right). Omitted fields keep their values.
+  setLoad(load: Partial<Load>) {
+    this.load = { ...this.load, ...load }
+  }
+  // Keep the mass properties and the air model in step with the parts fitted and the loading (a
+  // new `load` object, as setLoad makes, or other tyres).
+  private refit() {
+    const sim = this.sim
+    const craft = this.craft
+    if (sim.craft !== craft || sim.load !== this.load) {
+      if (sim.aero.craft !== craft) sim.aero.refit(craft)
+      sim.mass = massProperties(craft, this.load)
+      sim.craft = craft
+      sim.load = this.load
+    }
+    return sim.mass
   }
   reset(from = 0, approach = false) {
     const s = strips[from]
@@ -176,26 +240,86 @@ export class Plane {
     this.flap = this.flaps
     this.throttle = this.airborne = this.time = this.touchdown = this.trim = 0
     this.alpha = this.slip = this.stalled = this.rumble = 0
+    this.stallMargin = -1
     this.gearCompression = Gear.gear(this.wheels).map((s) => -s.at[1] - this.clearance)
     this.crash = ''
     this.ground = true
+    this.refit()
+    this.sim.aero = new Aero(this.craft)
+    this.omega = this.craft.engine.idleSpeed
+    this.sim.last = undefined
     if (approach) {
-      // A stabilised approach: 54 kt on a 4° path toward the threshold, trimmed for approach speed.
+      // A stabilised approach: 55 kt on a 4° path toward the threshold, trimmed hands off.
       const out = 900
       const path = -4 * rad
       this.x = this.target.x
       this.z = this.target.z + (from ? -1 : 1) * out
       this.y = this.target.y + this.clearance + (out - this.target.length / 2) * Math.tan(-path)
       this.ground = false
-      this.trim = 0.25
-      this.alpha = trimAlpha(this.trim)
-      this.speed = Math.sqrt((2 * weight * Math.cos(path)) / (1.225 * A.area * liftCoefficient(this.alpha)))
+      const t = this.trimFor(55 / kt, path)
+      this.trim = t.trim
+      this.throttle = t.throttle
+      this.alpha = t.alpha
+      this.speed = 55 / kt
       this.vx = 0
       this.vz = (from ? 1 : -1) * this.speed * Math.cos(path)
       this.vy = this.speed * Math.sin(path)
-      this.pitch = path + this.alpha
-      this.throttle = 0.14
+      this.pitch = path + t.alpha
     }
+  }
+  // The steady state for straight flight at true airspeed `speed` (m/s) on flight path `path` (rad)
+  // in the current air, loading and flaps, stick and pedals centred: the angle of attack, the trim
+  // and the throttle (and the propeller's speed). Leaves the air model settled in that state.
+  trimFor(speed: number, path: number) {
+    const m = this.refit()
+    const W = m.mass * g
+    const craft = this.craft
+    const air = this.sim.air
+    const aero = this.sim.aero
+    const surfaces: Surfaces = { aileron: 0, elevator: 0, rudder: 0, flap: this.flap, trim: 0 }
+    const residual = (alpha: number, trim: number, omega: number) => {
+      surfaces.trim = trim
+      let o!: AeroOutput
+      for (let i = 0; i < 25; i++)
+        o = aero.evaluate({
+          velocity: [speed * Math.cos(alpha), -speed * Math.sin(alpha), 0],
+          rates: [0, 0, 0],
+          cg: m.cg,
+          air,
+          ice: this.weather.ice ?? 0,
+          height: 1e4,
+          surfaces,
+          omega,
+          dt: 0,
+        })
+      const theta = path + alpha
+      return { e: [o.force[0] - W * Math.sin(theta), o.force[1] - W * Math.cos(theta), o.moment[2]], o }
+    }
+    let x = [0.08, 0, craft.engine.ratedSpeed * 0.7]
+    const steps = [1e-3, 1e-3, 0.5]
+    for (let it = 0; it < 12; it++) {
+      const { e } = residual(x[0], x[1], x[2])
+      if (Math.abs(e[0]) + Math.abs(e[1]) < 1 && Math.abs(e[2]) < 1) break
+      const J = [0, 1, 2].map((k) => {
+        const y = [...x]
+        y[k] += steps[k]
+        return residual(y[0], y[1], y[2]).e.map((v, i) => (v - e[i]) / steps[k])
+      })
+      const d = solve3(J, e)
+      x = [x[0] - clamp(d[0], -0.05, 0.05), x[1] - clamp(d[1], -0.5, 0.5), Math.max(20, x[2] - clamp(d[2], -60, 60))]
+    }
+    const { o } = residual(x[0], x[1], x[2])
+    // The throttle that turns the propeller at that speed.
+    let lo = 0,
+      hi = 1
+    for (let i = 0; i < 40; i++) {
+      const mid = (lo + hi) / 2
+      if (engineTorque(craft, x[2], mid, air).torque < o.propeller.torque) lo = mid
+      else hi = mid
+    }
+    this.omega = x[2]
+    this.sim.last = o
+    return { alpha: x[0], trim: x[1], throttle: (lo + hi) / 2, rpm: this.rpm, thrust: o.propeller.thrust }
   }
   // Set the plane down at rest on its wheels at a spot, pitched and banked with the ground, each
   // strut compressed by its share of the weight.
@@ -228,111 +352,99 @@ export class Plane {
     this.ground = true
   }
   swap() {
-    if (!this.ground || this.speed > 0.1) return
+    if (!this.ground || this.groundSpeed > 0.1) return
     const r = this.gear.radius
     this.wheels = this.wheels === 'Tundra' ? 'Standard' : 'Tundra'
     this.y += this.gear.radius - r
+  }
+  // The yaw rate of a coordinated turn at this bank and airspeed, rad/s.
+  private turnRate() {
+    return (g * Math.sin(this.bank) * Math.cos(this.pitch)) / Math.max(this.speed, 10)
+  }
+  private windAt(): V3 {
+    const w = this.weather.wind
+    if (!w) return [0, 0, 0]
+    const v = typeof w === 'function' ? w(this.x, this.y, this.z) : w
+    return [v.x, v.y, v.z]
   }
   tick(c: Controls) {
     if (this.crash) return
     const dt = step
     this.input = c
+    const ms = this.refit()
+    const craft = this.craft
+    const mass = ms.mass
+    const weight = mass * g
     const brakes = [c.brakeLeft ?? Number(c.brake), c.brakeRight ?? Number(c.brake), 0].map((b) => clamp(b))
     // The brakes work the wheels only; power against one locked wheel pivots the plane around it.
     this.throttle = clamp(this.throttle + c.power * dt * 0.67)
-    if (this.speed > 0.1 || !this.ground) this.time += dt
+    if (this.groundSpeed > 0.1 || !this.ground) this.time += dt
     this.elevator = toward(this.elevator, clamp(c.pitch, -1, 1), dt * 6)
     this.aileron = toward(this.aileron, clamp(c.roll, -1, 1), dt * 6)
-    this.pedal = toward(this.pedal, clamp(c.rudder, -1, 1), dt * 2.5)
-    this.flap = toward(this.flap, clamp(this.flaps), dt * 0.3)
+    // The pilot's feet, or the assist's while the pilot's are off the pedals in the air: rudder
+    // against the sideslip and the yaw rate it brings, fading in above taxi speed.
+    let rudder = clamp(c.rudder, -1, 1)
+    if (this.coordinate && Math.abs(rudder) < 0.05 && !this.ground)
+      rudder = clamp((3 * this.slip - 0.3 * (this.yawRate - this.turnRate())) * smooth(10, 18, this.speed), -1, 1)
+    this.pedal = toward(this.pedal, rudder, dt * 2.5)
+    // The flap handle is a lever by the pilot's left hand: full travel in about a second.
+    this.flap = toward(this.flap, clamp(this.flaps), dt)
 
     const [f, u, r] = axes(this.heading, this.pitch, this.bank)
 
-    // Relative wind. There is no wind yet, so airspeed is ground speed.
+    // The air the airplane moves through: its velocity over the ground less the wind.
+    const wind = this.windAt()
     const v: V3 = [this.vx, this.vy, this.vz]
-    const V = Math.hypot(v[0], v[1], v[2])
-    const Vs = Math.max(V, 1)
-    const along = dot(v, f),
-      up = dot(v, u),
-      side = dot(v, r)
+    const va = sub(v, wind)
+    const V = Math.hypot(va[0], va[1], va[2])
+    const along = dot(va, f),
+      up = dot(va, u),
+      side = dot(va, r)
     const alpha = V > 0.3 ? Math.atan2(-up, along) : 0
     const beta = V > 0.3 ? Math.asin(clamp(side / V, -1, 1)) : 0
-    const density = 1.225 * (1 - 2.2558e-5 * Math.max(0, this.y)) ** 4.256
-    const q = 0.5 * density * V * V
-    const { roll: Ixx, pitch: Iyy, yaw: Izz } = A.inertia
+    const air = airAt(Math.max(0, this.y), this.weather.temperature, this.weather.pressure, this.sim.air)
+    const { roll: Ixx, pitch: Iyy, yaw: Izz } = ms.inertia
     let p = this.rollRate,
       pq = this.pitchRate,
       yr = this.yawRate
 
-    // Fixed-pitch propeller: thrust falls with airspeed, and at idle it windmills as drag.
-    // The systems' power already includes idle thrust, so the lever's idle term goes with it.
-    const power = c.engine ?? this.throttle
-    const thrust =
-      A.thrust *
-      (power * (1 - (V / A.pitchSpeed) ** 2) + (c.engine === undefined ? 0.04 : 0) - 0.04 * (V / 25) ** 2)
-    const wash = Math.max(0, thrust) / A.disc // slipstream pressure over the tail
-    const qt = q + 0.35 * wash
-
-    // Each wing half gets its own angle of attack from roll rate, sideslip (dihedral) and aileron,
-    // and its own airspeed from yaw rate, so lift and drag differences roll and yaw the plane.
-    // That gives roll damping, adverse yaw, and a wing drop when a slipping or skidding plane stalls.
     const reach = this.y - this.clearance - Math.max(0, altitude(this.x, this.z)) // height above the terrain
-    const height = Math.max(0, reach)
-    const h16 = (16 * height) / A.span
-    const inGround = (h16 * h16) / (1 + h16 * h16)
-    let lift = 0,
-      drag = 0,
-      rollMoment = 0,
-      yawMoment = 0
-    for (const s of [1, -1]) {
-      const a = alpha + (s * p * panel) / Vs + s * 0.12 * beta - s * 0.06 * this.aileron
-      const local = 1 - (s * yr * panel) / Vs
-      const half = 0.5 * q * A.area * local * local
-      const cl = liftCoefficient(a, this.flap) * (1.08 - 0.08 * inGround)
-      const cd = dragCoefficient(a, cl, this.flap, this.gear.drag, inGround)
-      lift += half * cl
-      drag += half * cd
-      rollMoment -= s * half * cl * panel
-      yawMoment += s * half * cd * panel
+    const o = this.sim.aero.evaluate({
+      velocity: [along, up, side],
+      rates: [p, -yr, pq],
+      cg: ms.cg,
+      air,
+      ice: this.weather.ice ?? 0,
+      height: Math.max(0, reach) + this.clearance + craft.wing.height,
+      surfaces: { aileron: this.aileron, elevator: shapeStick(this.elevator) * stickFeel(V), rudder: this.pedal, flap: this.flap, trim: this.trim },
+      omega: this.omega,
+      dt,
+    })
+    this.sim.last = o
+    // The propeller's speed: the systems' if they give it, otherwise the crank against the air.
+    const prop = craft.propeller
+    if (c.rpm !== undefined) this.omega = Math.max(0, (c.rpm * Math.PI) / 30)
+    else {
+      const drive =
+        c.engine !== undefined
+          ? c.engine * staticTorque(craft)
+          : engineTorque(craft, this.omega, this.throttle, air, c.mixture ?? 1, c.carbHeat ?? false).torque
+      this.omega = Math.max(0, this.omega + ((drive - o.propeller.torque) / prop.inertia) * dt)
+      this.power = drive * this.omega
     }
-    drag += q * A.area * 0.3 * beta * beta
+    if (c.rpm !== undefined) this.power = o.propeller.power
+    this.thrust = o.propeller.thrust
     this.alpha = alpha
     this.slip = beta
-    this.stalled = smooth(stallAngle(this.flap) - 0.01, stallAngle(this.flap) + 0.06, alpha)
+    this.stalled = o.stalled
+    this.stallMargin = o.margin
 
-    const qSb = q * A.area * A.span,
-      tSb = qt * A.area * A.span
-    const tailRate = (yr * A.span) / (2 * Math.max(Math.sqrt((2 * qt) / density), 1))
-    const pHat = (p * A.span) / (2 * Vs),
-      rHat = (yr * A.span) / (2 * Vs),
-      qHat = (pq * A.chord) / (2 * Vs)
-    const spin = c.rpm !== undefined ? (c.rpm * Math.PI) / 30 : 100 + 170 * this.throttle // propeller rad/s
-    const gyro = 2 * spin // propeller angular momentum
-    rollMoment += -100 * (power - 0.6) // engine torque, rigged out at cruise power
-    let pitchMoment =
-      q * A.area * A.chord *
-        (-0.9 * Math.sin(alpha - trimAlpha(this.trim)) - 15 * qHat - 0.08 * this.stalled - 0.04 * this.flap) +
-      qt * A.area * A.chord * 0.24 * this.elevator -
-      gyro * yr
-    yawMoment +=
-      qSb * (-0.03 * pHat - 0.004 * this.aileron) +
-      // The fin and rudder sit in the slipstream, which also dilutes the sideslip they feel.
-      tSb * (0.085 * Math.sin(beta) * Math.sqrt(q / Math.max(qt, 1)) - 0.1 * tailRate + 0.035 * this.pedal) +
-      // Spiralling slipstream and P-factor swing the nose left under power; the gyroscope adds more
-      // when the tail comes up.
-      -Math.max(0, thrust) * (0.07 / (1 + (V / 12) ** 2) + 0.5 * clamp(alpha - 0.03, -0.2, 0.4)) +
-      gyro * pq
-    const sideForce = -q * A.area * 0.35 * Math.sin(beta) - qt * A.area * 0.08 * this.pedal
-
-    // Forces in world space.
-    const vHat: V3 = V > 0.3 ? scale(v, 1 / V) : f
-    const liftDir = V > 0.3 ? unit(cross(r, vHat)) : u
-    const sideDir = cross(vHat, liftDir)
-    const F: V3 = [0, -weight, 0]
-    for (let i = 0; i < 3; i++)
-      F[i] += lift * liftDir[i] - drag * vHat[i] + sideForce * sideDir[i] + thrust * f[i]
-    // Moments about the body axes: roll, pitch, yaw.
-    const M: V3 = [rollMoment, pitchMoment, yawMoment]
+    // Forces in world space; moments about the body axes (roll, pitch, yaw) with the propeller's
+    // gyroscopic precession.
+    const F = toWorld([f, u, r], o.force)
+    F[1] -= weight
+    const H = prop.turning * prop.inertia * this.omega
+    const M: V3 = [o.moment[0], o.moment[2] - H * yr, -o.moment[1] + H * pq]
     const torque = (at: V3, force: V3) => {
       const t = cross(at, force)
       M[0] += dot(t, f)
@@ -355,7 +467,7 @@ export class Plane {
       impact = 0 // how fast the wheels meet the ground
     if (reach < 4) {
       const points = struts.map((s) => world(s.at))
-      const centre = world(Gear.cg)
+      const centre = world(ms.cg)
       const heights = points.map((at) => altitude(this.x + at[0], this.z + at[2]))
       // The ground's slope across the three wheels, without the bumps.
       const a = sub([points[1][0], heights[1], points[1][2]], [points[0][0], heights[0], points[0][2]])
@@ -386,9 +498,9 @@ export class Plane {
 
     // Integrate everything but tire friction, then let each tire take out as much of its own
     // sliding as its grip allows. Below that limit the tire holds, so a parked plane stays put.
-    this.vx += (F[0] * dt) / A.mass
-    this.vy += (F[1] * dt) / A.mass
-    this.vz += (F[2] * dt) / A.mass
+    this.vx += (F[0] * dt) / mass
+    this.vy += (F[1] * dt) / mass
+    this.vz += (F[2] * dt) / mass
     p += ((M[0] - (Izz - Iyy) * pq * yr) / Ixx) * dt
     pq += ((M[1] - (Ixx - Izz) * p * yr) / Iyy) * dt
     yr += ((M[2] - (Iyy - Ixx) * p * pq) / Izz) * dt
@@ -407,7 +519,7 @@ export class Plane {
       let across = cross(along, n)
       if (s.steer) {
         // The tailwheel steers with the pedals at taxi speeds.
-        const angle = this.pedal * 0.45 * (1 - smooth(8, 16, V))
+        const angle = this.pedal * 0.45 * (1 - smooth(8, 16, this.groundSpeed))
         const c = Math.cos(angle),
           sn = Math.sin(angle)
         ;[along, across] = [sub(scale(along, c), scale(across, sn)), [across[0] * c + along[0] * sn, across[1] * c + along[1] * sn, across[2] * c + along[2] * sn]]
@@ -420,7 +532,7 @@ export class Plane {
       const rolling = (rough ? this.gear.rough : this.gear.roll) * load + braking
       for (const [dir, limit] of [[along, rolling], [across, grip * load]] as const) {
         const arm = cross(at, dir)
-        const k = 1 / A.mass + dot(arm, f) ** 2 / Ixx + dot(arm, r) ** 2 / Iyy + dot(arm, u) ** 2 / Izz
+        const k = 1 / mass + dot(arm, f) ** 2 / Ixx + dot(arm, r) ** 2 / Iyy + dot(arm, u) ** 2 / Izz
         rows.push({ at, dir, cap: limit * dt, mass: 1 / k, sum: 0 })
       }
     }
@@ -429,9 +541,9 @@ export class Plane {
         const next = clamp(row.sum - dot(velocity(row.at), row.dir) * row.mass, -row.cap, row.cap)
         const j = next - row.sum
         row.sum = next
-        this.vx += (row.dir[0] * j) / A.mass
-        this.vy += (row.dir[1] * j) / A.mass
-        this.vz += (row.dir[2] * j) / A.mass
+        this.vx += (row.dir[0] * j) / mass
+        this.vy += (row.dir[1] * j) / mass
+        this.vz += (row.dir[2] * j) / mass
         const t = cross(row.at, scale(row.dir, j))
         p += dot(t, f) / Ixx
         pq += dot(t, r) / Iyy
@@ -463,13 +575,14 @@ export class Plane {
     this.pitchRate = pq
     this.yawRate = yr
     // The velocity is the centre of gravity's; the position is the reference point's.
-    const before = world(Gear.cg),
-      after = toWorld([nf, nu, nr], Gear.cg)
+    const before = world(ms.cg),
+      after = toWorld([nf, nu, nr], ms.cg)
     this.x += this.vx * dt + before[0] - after[0]
     this.y += this.vy * dt + before[1] - after[1]
     this.z += this.vz * dt + before[2] - after[2]
-    this.speed = Math.hypot(this.vx, this.vy, this.vz)
+    this.speed = Math.hypot(this.vx - wind[0], this.vy - wind[1], this.vz - wind[2])
     this.rumble += (clamp(working / 1.2) - this.rumble) * Math.min(1, dt * 12)
+    if (this.rumble < 1e-3) this.rumble = 0
 
     const touching = contacts.length > 0
     if (touching && !this.ground) {
@@ -500,9 +613,18 @@ export class Plane {
     return (
       !this.crash &&
       this.ground &&
-      this.speed < 0.1 &&
+      this.groundSpeed < 0.1 &&
       this.airborne > 2 &&
       runway(this.x, this.z) === this.target
     )
   }
+}
+
+// The engine's torque at full throttle in standard air at the static run's 2,400 rpm: what the
+// systems' `engine` share is a share of.
+const statics = new WeakMap<Craft, number>()
+function staticTorque(craft: Craft) {
+  let t = statics.get(craft)
+  if (t === undefined) statics.set(craft, (t = engineTorque(craft, (2400 * Math.PI) / 30, 1, airAt(0)).torque))
+  return t
 }

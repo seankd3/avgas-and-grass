@@ -1,0 +1,63 @@
+# Flight dynamics: N72AK from its parts
+
+N72AK is a Piper PA-18-150 Super Cub: Lycoming O-320 (150 hp at 2,700 rpm), Sensenich 74DM6-0-56 propeller, 36 US gal in two wing tanks, 1,750 lb gross. The systems track models the same engine (`src/systems/engine.ts`).
+
+## Where it lives
+
+| File | What it holds |
+|---|---|
+| `src/sim/parts/n72ak.ts` | The parts list: every mass item with its station, the wing, tail and fin, fuselage and drag areas, propeller blades, engine constants, tanks, load stations, CG limits, pitot error, gear geometry. Each number cites its source or says "judgement". |
+| `src/sim/parts/compile.ts` | Compiles the parts into strips, drag areas, propeller annuli, the engine and tanks; `massProperties(craft, load)` gives mass, CG and inertia. |
+| `src/sim/polar.ts` | Section polars over ±180° with plain flaps (ported from Build Lab's `polar.rs` and `flap.rs`). |
+| `src/sim/aero.ts` | Strip theory: each strip reads its own air (body motion, rotation, sideslip, slipstream and swirl, downwash at the tail, induced angle, ground effect, fuselage sidewash). |
+| `src/sim/propeller.ts` | Blade-element propeller at four places round the disc: thrust, torque, P-factor, slipstream. |
+| `src/sim/engine.ts` | The flight model's own O-320, used when the systems don't supply power. |
+| `src/flight.ts` | `Plane`: integrates the forces, runs the gear, takes the inputs. |
+
+Stations are TCDS arms in inches aft of the wing's leading edge. The datum is placed so the TCDS main-wheel arm falls on the drawn main axle.
+
+## Inputs
+
+- `plane.setLoad({ pilot, passenger, baggage, fuel: [left, right], oil, cargo })`: kg, litres per tank, quarts. Cargo items carry their own station. Mass, CG and inertia follow at once.
+- `plane.weather = { wind, temperature, pressure, ice }`: all optional. `main.ts` feeds the weather's wind, temperature and airframe ice each tick.
+- `Controls.engine` and `Controls.rpm` from the systems: with `rpm`, the propeller turns at that speed. `Controls.mixture` and `Controls.carbHeat` drive the built-in engine.
+- `plane.balance` reports weight, CG arm and the TCDS limits. `plane.indicated` is what the airspeed needle shows.
+
+## Handbook checks
+
+`tests/handbook.test.ts` flies these at 1,750 lb in standard sea-level air on the 8.00-4 tyres:
+
+| Figure | Handbook | Model | Check |
+|---|---|---|---|
+| Stall, flaps up (mph IAS) | 47 | 47.1 | fitted (pitot error) |
+| Stall, full flap (mph IAS) | 43 | 43.5 | ±2 mph |
+| Static rpm (TCDS) | 2,350–2,450 | 2,395 | fitted (blade chord) |
+| Climb at 75 mph (ft/min) | 960 | 1,015 | ±10 % |
+| Cruise at 75 % power (mph) | 115 | 110.9 at 2,390 rpm | ±5 % |
+| Top speed (mph) | 130 | 122.4 | ±7 % |
+| Glide | 70 mph best | 9.1 best at 60 mph, 8.8 at 70 | ratio 8 to 11 |
+| Take-off roll (ft) | 200 | 360 | known gap |
+| Over 50 ft (ft) | 500 | 791 | known gap |
+| Landing roll (ft) | 350 | 413 | ±25 % |
+
+Two figures are fitted, and each is marked in the parts list. The pitot position error is sized to the flaps-up stall, so the full-flap stall is the independent check. The blade chord is widened 27 % to give the static rpm. The cruise rpm then falls out unfitted.
+
+**Take-off gap.** The model reaches 43 mph in 203 ft, on the handbook's acceleration. But lifting 1,750 lb at 43 mph needs a lift coefficient of 2.07. This wing gives 1.81 with full flap, and about 1.6 at the drawn 7.4° three-point attitude. So it lifts off near 52 mph indicated. A stock Super Cub sits about 11 to 12° tail-down. Raising `gear.threePoint` would shorten the roll, but it changes the drawn gear.
+
+## Behaviour checks
+
+`tests/behaviour.test.ts`:
+
+- **Forward slip:** full rudder with opposite aileron holds the track with the nose 19° off it and 24° of bank. It sinks 930 ft/min against 610 straight.
+- **Crosswind take-off (10 kt from the left):** rudder and into-wind aileron hold the heading within 4°. With no rudder the airplane weathervanes 17°.
+- **Spin entry and recovery:** at the stall with full rudder the wing drops, it rolls to 75° and yaws 22°/s. Opposite rudder with the stick forward stops it in 2.1 s and 24° of turn. It loses 300 ft.
+- **Aft CG:** at the aft limit (+19.9 in) there is less trim between 80 and 55 mph than at the forward end (+14.2 in), and three times the angle of attack for the same pull.
+
+The spin is an incipient spin. With pro-spin controls held, it turns into a spiral dive rather than a steady spin.
+
+## Feel
+
+- **Stick:** a light expo (0.7x + 0.3x³), plus a force feel. A gamepad stick stands for the pilot's pull, so the same pull moves the elevator less as speed rises. The pitch response per stick stays within about 10 % of the old model at 55, 75 and 95 kt. There is no attitude hold: the airplane's own stability returns it toward its trimmed speed.
+- **Trim:** the stabilizer jackscrew (TCDS: 2½° up, 4° down). Trimmed hands-off at 60 % throttle: full nose-down gives about 104 kt, neutral about 69 kt, 0.6 nose-up about 50 kt.
+- **Rudder:** the Cub has adverse yaw and weak weathervane stability. `plane.coordinate` (on by default) moves the pedals to centre the ball while the pilot's feet are off them in the air, like a sim's auto-rudder. Pressing a rudder key or bumper takes over.
+- **Brakes:** heel brakes of about 280 N m at the axle. They hold a run-up, not a full-power static run. They are weaker on the big tundra tyres, so a braked-wheel pivot needs more room. Braking hard with the tail up can put the airplane on its nose. Brake after the tail is down.

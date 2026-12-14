@@ -429,7 +429,7 @@ export async function onFoot(d: Deps) {
     const hit = new T.Ray(o, dir).intersectBox(doorBox, new T.Vector3())
     return !!hit && hit.distanceTo(o) < 1.2
   }
-  const stopped = () => d.plane.ground && d.plane.speed < 0.1
+  const stopped = () => d.plane.ground && d.plane.groundSpeed < 0.1
   function climbIn() {
     const h = held()
     if (h && I.slotOf[h.kind] === 'hands') {

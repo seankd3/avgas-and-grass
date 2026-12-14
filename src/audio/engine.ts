@@ -85,10 +85,14 @@ export function propLoad(rpm: number, airspeed: number) {
 /**
  * Stall warning, 0..1. The vane on the left wing trips about five knots above the stall,
  * around 43 kt clean, and is solid by 38 kt. It also chirps on the ground when the tail is down
- * and the wing is flying, as in a three-point landing.
+ * and the wing is flying, as in a three-point landing. Given the wing's stall margin (the flight
+ * model's `stallMargin`, rad past the stall, negative while flying), the vane reads the wing's
+ * angle itself, as the real one does: it trips about 4° short of the stall and is solid by 1½°, so
+ * it sounds at a lower airspeed with the flaps down, where the wing stalls slower.
  */
-export function stallWarning(airspeed: number, ground: boolean, pitch = 0, vy = 0) {
+export function stallWarning(airspeed: number, ground: boolean, pitch = 0, vy = 0, margin?: number) {
   if (airspeed < 11) return 0
+  if (margin !== undefined && !ground) return clamp01((margin + 0.07) / 0.045)
   const angle = pitch - Math.atan2(vy, Math.max(1, airspeed)) // wing angle of attack proxy
   const slow = clamp01((44 * knot - airspeed) / ((44 - 38) * knot))
   const high = clamp01((angle - 0.12) / 0.16) // the wing near its critical angle

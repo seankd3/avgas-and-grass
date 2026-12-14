@@ -12,7 +12,8 @@ export const kt = 1.94384
 export const ft = 3.28084
 export { tires, type Wheels } from './sim/gear'
 export type { Load } from './sim/parts/compile'
-// brakeLeft and brakeRight (0 to 1) work the heel brakes one at a time; without them `brake` sets both.
+// brakeLeft and brakeRight (0 to 1) are how hard the pilot presses each heel brake; without them
+// `brake` presses both. The brakes build pressure at the speed of a foot (see Plane.brakes).
 // From src/systems, optionally: `engine`, the engine's power as a share of a full-throttle static
 // run (0 when it isn't running), and `rpm`, the propeller's speed. With `rpm` the propeller turns
 // at that speed; without either the flight model runs its own O-320 from the throttle, `mixture`
@@ -90,6 +91,20 @@ export const shapeStick = (x: number) => 0.7 * x + 0.3 * x * x * x
 // at every speed, as the stick force per g does in the airplane and as the game felt before).
 export const stickFeel = (airspeed: number) => clamp(28.3 / Math.max(airspeed, 1), 0.5, 1)
 
+// The auto-coordination's gains, tuned on this model by rolling into and out of 30° banks with full
+// and part stick at 55 to 110 mph (tests/flight.test.ts): rudder per aileron and per roll rate
+// (rad/s), scaled up as (vref / airspeed)² at low speed; rudder per radian of sideslip and per
+// rad/s of yaw rate off the coordinated turn's; the assist pedal's speed (travel/s); and the
+// rate it builds rudder against a steady slip (per radian per second).
+const coordination = { vref: 30, lead: 0.4, roll: 0.5, slip: 10, yaw: 0.6, rate: 10, hold: 6 }
+
+// The heels on the brakes from one brake button and the rudder the pilot is holding: both heels
+// alike with the feet even, and the more rudder, the less on the other side's heel, as a pilot
+// rocks a foot back onto the heel of the pedal he is pushing. Full rudder brakes that side only.
+export function heelBrakes(brake: number, rudder: number) {
+  return { brakeLeft: brake * clamp(1 - rudder), brakeRight: brake * clamp(1 + rudder) }
+}
+
 export class Plane {
   x = 0
   z = 0
@@ -108,6 +123,9 @@ export class Plane {
   elevator = 0 // control surfaces follow the inputs at the speed of a hand or foot
   aileron = 0
   pedal = 0
+  // Heel brake pressure, left and right, 0 to 1. A foot squeezes a Cub's brakes on over a quarter
+  // second and lets them off a little faster, so a tap of the brake button only touches them.
+  brakes = [0, 0]
   flaps = 0 // flap lever, 0 up to 1 full
   flap = 0 // flap position, follows the lever
   alpha = 0 // the fuselage's angle of attack
@@ -134,6 +152,7 @@ export class Plane {
   // physics; only who works the rudder changes. Off, the Cub's adverse yaw and weak weathercock are
   // the pilot's to handle with the pedals.
   coordinate = true
+  assistTrim = 0 // the rudder the assist holds against the engine's steady yaw
   load: Load = defaultLoad()
   // The air model's working state, kept off the airplane's own fields so that copying them (the
   // live game's snapshot and reload) carries only plain data; it rebuilds itself from those.
@@ -237,6 +256,8 @@ export class Plane {
     this.vx = this.vy = this.vz = this.speed = 0
     this.rollRate = this.pitchRate = this.yawRate = 0
     this.elevator = this.aileron = this.pedal = 0
+    this.brakes = [0, 0]
+    this.assistTrim = 0
     this.flap = this.flaps
     this.throttle = this.airborne = this.time = this.touchdown = this.trim = 0
     this.alpha = this.slip = this.stalled = this.rumble = 0
@@ -375,18 +396,30 @@ export class Plane {
     const craft = this.craft
     const mass = ms.mass
     const weight = mass * g
-    const brakes = [c.brakeLeft ?? Number(c.brake), c.brakeRight ?? Number(c.brake), 0].map((b) => clamp(b))
-    // The brakes work the wheels only; power against one locked wheel pivots the plane around it.
+    // The brakes work the wheels only; power against one held wheel pivots the plane around it.
+    const heels = [c.brakeLeft ?? Number(c.brake), c.brakeRight ?? Number(c.brake)]
+    this.brakes = this.brakes.map((b, i) => toward(b, clamp(heels[i]), dt * (heels[i] > b ? 4 : 6)))
+    const brakes = [...this.brakes, 0]
     this.throttle = clamp(this.throttle + c.power * dt * 0.67)
     if (this.groundSpeed > 0.1 || !this.ground) this.time += dt
     this.elevator = toward(this.elevator, clamp(c.pitch, -1, 1), dt * 6)
     this.aileron = toward(this.aileron, clamp(c.roll, -1, 1), dt * 6)
-    // The pilot's feet, or the assist's while the pilot's are off the pedals in the air: rudder
-    // against the sideslip and the yaw rate it brings, fading in above taxi speed.
+    // The pilot's feet, or the assist's while the pilot's are off the pedals in the air, fading in
+    // above taxi speed. It leads with the stick as a pilot's feet do: aileron and rudder together,
+    // more of it slow, where the down aileron's drag yaws the nose away hardest. Then it trims out
+    // the slip that is left, steady slip included. The pilot's own rudder takes over from it
+    // smoothly, for a slip or a skid on purpose.
     let rudder = clamp(c.rudder, -1, 1)
-    if (this.coordinate && Math.abs(rudder) < 0.05 && !this.ground)
-      rudder = clamp((3 * this.slip - 0.3 * (this.yawRate - this.turnRate())) * smooth(10, 18, this.speed), -1, 1)
-    this.pedal = toward(this.pedal, rudder, dt * 2.5)
+    const k = coordination
+    const assist = this.coordinate && !this.ground ? (1 - smooth(0.02, 0.3, Math.abs(rudder))) * smooth(10, 18, this.speed) : 0
+    if (assist > 0) {
+      const slow = clamp((k.vref / Math.max(this.speed, 10)) ** 2, 0, 4)
+      const lead = (k.lead * this.aileron + k.roll * this.rollRate) * slow
+      const trim = k.slip * this.slip - k.yaw * (this.yawRate - this.turnRate())
+      this.assistTrim = clamp(this.assistTrim + k.hold * this.slip * assist * dt, -0.6, 0.6)
+      rudder = clamp(rudder + assist * (lead + trim + this.assistTrim), -1, 1)
+    } else this.assistTrim = toward(this.assistTrim, 0, dt)
+    this.pedal = toward(this.pedal, rudder, dt * (assist > 0.5 ? k.rate : 2.5))
     // The flap handle is a lever by the pilot's left hand: full travel in about a second.
     this.flap = toward(this.flap, clamp(this.flaps), dt)
 

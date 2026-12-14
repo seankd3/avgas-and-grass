@@ -2,7 +2,7 @@ import './style.css'
 import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
 import type { PostQuality } from './render/post'
-import { Plane, step, kt, ft, rad, type Controls, type Load } from './flight'
+import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
 import { altitude, clamp, runway, smooth, strips } from './land'
 import { createNavigation } from './nav'
 import { createEffects } from './fx'
@@ -11,7 +11,7 @@ import { cockpitState } from './cockpit/interaction'
 import { landscape } from './world'
 import { createWildlife } from './wildlife'
 import { collisions } from './collision'
-import { Xbox, button, controllers } from './gamepad'
+import { Xbox, button, controllers, easeRudder } from './gamepad'
 import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, type Start } from './systems'
@@ -743,6 +743,7 @@ canvas.onwheel = (e) => {
   else zoom = clamp(zoom + e.deltaY * 0.001, 0.72, 2.3)
 }
 let loaded: Partial<Load> | undefined // the load last given to the flight model
+let footRudder = 0 // the bumpers' or Q/E's rudder, eased in like a foot (src/gamepad.ts)
 function tick() {
   world.weather.advance(step, p)
   // The engine keeps running, burning fuel and charging while the pilot is out of the plane.
@@ -772,17 +773,17 @@ function tick() {
       (systems.running && p.throttle > 0 ? clamp((0.5 - cockpitControls.state.throttleFriction) * 2, 0, 1) * 0.06 : 0),
     pitch: clamp(axis('ArrowDown', 'ArrowUp') + (adjustingLever ? 0 : pad.moveY), -1, 1),
     roll: clamp(axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft') + pad.moveX, -1, 1),
-    rudder: clamp(axis('KeyE', 'KeyQ') + Number(pad.down(button.rb)) - Number(pad.down(button.lb)), -1, 1),
+    rudder: (footRudder = easeRudder(
+      footRudder,
+      clamp(axis('KeyE', 'KeyQ') + Number(pad.down(button.rb)) - Number(pad.down(button.lb)), -1, 1),
+      step,
+    )),
     brake: keys.has('Space') || pad.brake,
     engine: systems.power,
     rpm: systems.rpm,
   }
-  // Heel brakes: brake with rudder held brakes only that side's wheel, to pivot on it.
-  const brakeSide = Math.sign(input.rudder)
-  Object.assign(input, {
-    brakeLeft: input.brake && brakeSide <= 0 ? 1 : 0,
-    brakeRight: input.brake && brakeSide >= 0 ? 1 : 0,
-  })
+  // Heel brakes: with rudder held, more brake on that side (full rudder brakes it alone, to pivot).
+  Object.assign(input, heelBrakes(Number(input.brake), input.rudder))
   ;(p as Plane & { flaps?: number }).flaps = cockpitControls.state.flaps
   p.tick(input)
   // The airplane model animates its stick, pedals and control surfaces from the pilot's inputs.
@@ -1378,6 +1379,7 @@ function frame(now: number) {
   audioState.touchdown = p.touchdown
   audioState.vy = p.vy
   audioState.pitch = p.pitch
+  audioState.stallMargin = p.stallMargin
   audioState.heading = p.heading
   audioState.inside = mode === 'flight' && cockpit
   sound.headset = cockpitControls.state.headset

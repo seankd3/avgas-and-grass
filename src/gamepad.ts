@@ -141,3 +141,13 @@ export class Xbox {
     this.active = !!(held || this.throttle || this.moveX || this.moveY || this.lookX || this.lookY)
   }
 }
+
+// The bumpers (and Q/E) are on or off, but a pilot's foot eases a pedal in. Held, the rudder
+// builds slowly at first and faster as it goes, reaching full in about 0.7 s; let go, it
+// recentres in a quarter second. So a tap is a nudge of a few degrees and a hold is full rudder.
+// `held` is the digital input (-1, 0 or 1), `current` the eased rudder; returns the next one.
+export function easeRudder(current: number, held: number, dt: number) {
+  if (held === 0 || held * current < 0) return Math.sign(current) * Math.max(0, Math.abs(current) - 4 * dt)
+  const next = Math.abs(current) + (0.8 + 1.6 * Math.abs(current)) * dt
+  return Math.sign(held) * Math.min(Math.abs(held), next)
+}

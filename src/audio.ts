@@ -32,6 +32,7 @@ export type AudioState = Mixture & {
   touchdown?: number // sink rate at the last touchdown, m/s (Plane.touchdown)
   vy?: number // vertical speed, m/s
   pitch?: number // rad, nose up positive
+  stallMargin?: number // the wing's angle past its stall, rad (Plane.stallMargin), for the stall vane
   heading?: number // rad; its rate gives yaw for the prop modulation
   door?: number // door or window open, 0..1
   inside?: boolean // seated in the cabin; defaults to whether the listener is at the seat
@@ -310,7 +311,7 @@ export class Sound {
     this.setParam('gravel', ground && surface === 'gravel' ? 1 : 0, t, 0.05, 0.002)
     this.setParam('bumpy', !ground ? 0 : surface === 'rough' ? 1 : surface === 'grass' ? 0.45 : 0.18, t, 0.05, 0.002)
     this.setParam('brake', clamp01(Number(state.brake ?? 0)), t, 0.04, 0.002)
-    this.setParam('stall', stallWarning(air, ground, state.pitch ?? 0, state.vy ?? 0), t, 0.04, 0.002)
+    this.setParam('stall', stallWarning(air, ground, state.pitch ?? 0, state.vy ?? 0, state.stallMargin), t, 0.04, 0.002)
     this.setExact('reed', this.stallWarning === 'reed' ? 1 : 0, t)
     this.setExact('impactLevel', state.touchdown ?? 1, t)
     this.setExact('impact', this.impacts, t)

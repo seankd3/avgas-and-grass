@@ -1,11 +1,12 @@
 import * as T from 'three'
+import { sightZ } from '../airframe/planform'
 import { TANK } from './fuel'
 
 // The glass sight tubes at each wing root (modelled in src/cockpit/interior.ts) show
 // the fuel standing in that tank. Blue 100LL, from the bottom fitting up.
 const bottom = 0.832,
   span = 0.143,
-  z = -0.226
+  z = sightZ
 
 export function fuelSights(root: T.Object3D) {
   const material = new T.MeshStandardMaterial({

@@ -24,7 +24,7 @@ export interface Chatter {
 const phonetic = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'Kilo', 'Lima', 'Mike', 'November',
   'Papa', 'Romeo', 'Sierra', 'Tango', 'Victor', 'Whiskey', 'X-ray', 'Yankee', 'Zulu']
 const digit = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Niner']
-const types = ['Beaver', 'Cessna', 'Super Cub', 'Two-oh-six', 'Helio', 'Maule', 'Otter']
+const types = ['Beaver', 'Cessna', 'P-A eighteen', 'Two-oh-six', 'Helio', 'Maule', 'Otter']
 function tail(r: Rng) {
   return digit[int(r, 1, 9)] + ' ' + digit[int(r, 0, 9)] + ' ' + digit[int(r, 0, 9)] + ' ' + pick(r, phonetic)
 }

@@ -1,38 +1,33 @@
+import { section, span, tipZ } from '../airframe/planform'
 import { noise, runway } from '../land'
 import { compile, defaultLoad, massProperties, type Craft } from './parts/compile'
 
 // Landing gear: two bungee main legs on tires and a leaf-spring tailwheel. Each wheel is a sprung,
 // damped strut that meets the terrain under it. Its geometry is the parts list's (as drawn).
 export const g = 9.81
-const drawn = compile().gear
-export const threePoint = drawn.threePoint // fuselage pitch with all three wheels down, resting on level ground
-// Where the wheels meet level ground at rest, from the plane's reference point (its position),
-// matching the drawn gear: main wheels ahead and out to the sides, tailwheel far behind.
-const mainAhead = drawn.mainAhead
-const tailBehind = drawn.tailBehind
-const track = drawn.track
-const toBody = (forward: number, up: number): [number, number] => [
-  forward * Math.cos(threePoint) + up * Math.sin(threePoint),
-  -forward * Math.sin(threePoint) + up * Math.cos(threePoint),
-]
+export const threePoint = compile().gear.threePoint // default (tundra) attitude
 
 // radius m (the drawn tyre; its drag and mass are the parts list's); sink: the touchdown descent
 // rate the gear survives, m/s; roll and rough: rolling friction on gravel and off the strip;
-// brake: the most a heel brake holds on one wheel, N: a PA-18's drum brake about 280 N m at the
+// brake: the most a heel brake holds on one wheel, N: a PA-18's drum brake about 250 N m at the
 // axle (judgement: enough to hold a run-up, not a full-power static run, as Cub pilots describe
 // them), so the bigger tyre brakes less (a locked tire still skids beyond its grip); spring N/m and
 // travel m of each main leg with its tire; bumps: how much of the ground's roughness reaches the
 // airframe, as big soft tires swallow rocks and tussocks.
-const brake = 280 // N m
+function dimensions(name: 'Tundra' | 'Standard') {
+  const { radius, width, threePoint, clearance } = compile(name).gear
+  return { radius, width, threePoint, clearance, brake: 250 / radius }
+}
 export const tires = {
-  Tundra: { radius: 0.48, sink: 5.5, roll: 0.045, rough: 0.07, brake: brake / 0.48, spring: 30000, travel: 0.3, bumps: 0.5 },
-  Standard: { radius: 0.33, sink: 3.6, roll: 0.025, rough: 0.18, brake: brake / 0.33, spring: 45000, travel: 0.18, bumps: 1 },
+  Tundra: { ...dimensions('Tundra'), sink: 5.5, roll: 0.045, rough: 0.07, spring: 30000, travel: 0.3, bumps: 0.5 },
+  Standard: { ...dimensions('Standard'), sink: 3.6, roll: 0.025, rough: 0.18, spring: 45000, travel: 0.18, bumps: 1 },
 }
 export type Wheels = keyof typeof tires
 export type Tire = (typeof tires)[Wheels]
 
 export type Strut = {
-  at: [number, number, number] // free wheel bottom in body axes: forward, up, right
+  at: [number, number, number] // free axle in body axes: forward, up, right
+  radius: number
   rest: number // compression under the parked plane's weight, m
   spring: number
   damper: number
@@ -43,22 +38,21 @@ export type Strut = {
   steer: boolean
 }
 
-// Height of the reference point above level ground when resting on its wheels.
-export const clearance = (t: Tire) => drawn.height + t.radius
-
 // Place each free wheel so that the plane rests at exactly `clearance` and `threePoint` with the
 // static load on each strut, so a parked plane starts in equilibrium.
-function strut(t: Tire, forward: number, right: number, load: number, spring: number, travel: number): Strut {
+function strut(gear: Craft['gear'], right: number, load: number, spring: number, travel: number): Strut {
   let x = load / spring
   for (let i = 0; i < 20; i++) x = load / (spring * (1 + 2 * (x / travel) ** 3))
-  const isTail = forward < 0
+  const isTail = right === 0
+  const axle = isTail ? gear.tail : gear.main
   return {
-    at: [...toBody(forward, -clearance(t) - x), right],
+    at: [axle[0], axle[1] - x / Math.cos(gear.threePoint), right],
+    radius: isTail ? gear.tailwheelRadius : gear.radius,
     rest: x,
     spring,
     damper: 2 * (isTail ? 0.35 : 0.22) * Math.sqrt(spring * (load / g)),
     travel,
-    grip: isTail ? 0.7 : 0.8,
+    grip: isTail ? 0.7 : 0.6, // mains on gravel, same limit laterally as under braking
     slip: isTail ? 0.05 : 0.14,
     steer: isTail,
     swivel: isTail,
@@ -69,6 +63,7 @@ function strut(t: Tire, forward: number, right: number, load: number, spring: nu
 // falls between the wheels. Other loadings compress the same springs more or less.
 function struts(name: Wheels, craft: Craft) {
   const t = tires[name]
+  const { threePoint, mainAhead, tailBehind, track } = craft.gear
   const { mass, cg } = massProperties(craft, defaultLoad())
   // The centre of gravity's distance ahead of the reference point along level ground.
   const cgAhead = cg[0] * Math.cos(threePoint) - cg[1] * Math.sin(threePoint)
@@ -77,9 +72,9 @@ function struts(name: Wheels, craft: Craft) {
   const tailLoad = (mass * g * main) / (main + tail)
   const mainLoad = (mass * g - tailLoad) / 2
   return [
-    strut(t, mainAhead, -track, mainLoad, t.spring, t.travel),
-    strut(t, mainAhead, track, mainLoad, t.spring, t.travel),
-    strut(t, -tailBehind, 0, tailLoad, 16000, 0.12),
+    strut(craft.gear, -track, mainLoad, t.spring, t.travel),
+    strut(craft.gear, track, mainLoad, t.spring, t.travel),
+    strut(craft.gear, 0, tailLoad, 16000, 0.12),
   ]
 }
 const built = new Map<Wheels, Strut[]>()
@@ -102,8 +97,9 @@ export function bumps(x: number, z: number) {
 }
 
 // Points that hit the ground when the plane leans too far: wingtips and the propeller disc.
+const tipY = section(span, 1, -1).y
 export const wingtips: [number, number, number][] = [
-  [0.1, 0.45, -5.35],
-  [0.1, 0.45, 5.35],
+  [-tipZ, tipY, -span],
+  [-tipZ, tipY, span],
 ]
 export const propeller = { hub: [1.95, -0.05, 0] as [number, number, number], radius: 0.95 }

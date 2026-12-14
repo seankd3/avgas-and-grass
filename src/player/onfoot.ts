@@ -911,7 +911,14 @@ export async function onFoot(d: Deps) {
       }
       vel.set(0, 0, 0)
       vy = 0
-      transition = { dir: 'out', t: 0, keys: outKeys(localPose(from, fromQ), groundBelowDoor(), standingEye), cabin: true }
+      const keys = outKeys(localPose(from, fromQ), groundBelowDoor(), standingEye)
+      // Walking stands upright in world space. End at that eye and bank so
+      // the steeper three-point attitude doesn't cause a jump on handoff.
+      const last = keys[keys.length - 1]
+      last.p = d.root.worldToLocal(eyePos(new T.Vector3())).toArray()
+      worldPose(last, from, fromQ)
+      last.roll -= euler.setFromQuaternion(fromQ, 'YXZ').z
+      transition = { dir: 'out', t: 0, keys, cabin: true }
       d.cabin(true)
     },
     // For main.ts: A from the seat climbs out when the dot is on the door.

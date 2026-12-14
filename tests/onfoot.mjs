@@ -201,7 +201,14 @@ try {
   assert.equal((await state()).holding, 'jerrycan')
   // The aircraft sits at home facing north (heading 0) after "Walk around".
   const planeAt = await page.evaluate(() => window.__onFoot.plane())
-  const cap = [planeAt[0] + 1.13, planeAt[1] + 1.17, planeAt[2] - 0.303]
+  const { cap, doorway } = await page.evaluate(async () => {
+    const { anchors } = await import('/src/player/anchors.ts')
+    const { threePoint } = await import('/src/sim/gear.ts')
+    const [x, y, z] = window.__onFoot.plane()
+    const c = Math.cos(threePoint), s = Math.sin(threePoint)
+    const world = ([a, b, d]) => [x + a, y + b * c - d * s, z + b * s + d * c]
+    return { cap: world(anchors.tanks[1].cap), doorway: world(anchors.doorway[0]) }
+  })
   await goTo([planeAt[0] + 1.3, 0, planeAt[2] + 0.15], cap, 0.25)
   console.log('at cap:', await tip())
   const fuelBefore = (await state()).fuelGal.right
@@ -241,7 +248,6 @@ try {
 
   // Climb in with A at the door, then out with A on the door from the seat. Every frame of both
   // moves is recorded so a cut or snap in the view fails the test.
-  const doorway = [planeAt[0] + 0.92, planeAt[1] + 0.36, planeAt[2] + 0.02]
   await goTo([planeAt[0] + 1.3, 0, planeAt[2] + 0.2], doorway, 0.25)
   console.log('at doorway:', await tip())
   const trace = () =>

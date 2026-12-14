@@ -37,7 +37,7 @@ export const cast = {
   fss: { id: 'fss', name: 'Flight Service', voice: { sex: 'm', pitch: 1.0, rate: 1.12, accent: 'us' } },
   pilotA: { id: 'pilotA', name: 'Beaver pilot', voice: { sex: 'm', pitch: 0.86, rate: 1.1, accent: 'us' } },
   pilotB: { id: 'pilotB', name: 'Cessna pilot', voice: { sex: 'f', pitch: 1.0, rate: 1.14, accent: 'gb' } },
-  pilotC: { id: 'pilotC', name: 'Cub pilot', voice: { sex: 'm', pitch: 1.1, rate: 1.04, accent: 'us' } },
+  pilotC: { id: 'pilotC', name: 'Bush pilot', voice: { sex: 'm', pitch: 1.1, rate: 1.04, accent: 'us' } },
   // The story's people (docs/STORY.md). Each sounds different enough to know without a name.
   royce: { id: 'royce', name: 'Royce Tulley, Tulley Air', voice: { sex: 'm', pitch: 0.72, rate: 1.14, accent: 'us' } },
   lloyd: { id: 'lloyd', name: 'Lloyd Brandt, Caribou Bench', voice: { sex: 'm', pitch: 0.66, rate: 0.9, accent: 'us' } },

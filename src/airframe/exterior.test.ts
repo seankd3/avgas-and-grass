@@ -1,6 +1,12 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { threePoint } from '../sim/gear'
+import { mainCasing } from './gear'
+import { Plane } from '../flight'
+import { anchors } from '../player/anchors'
+import { datum } from '../sim/parts/n72ak'
+import { IN } from '../sim/parts/units'
+import { section } from './planform'
+import { gear, tires, threePoint } from '../sim/gear'
 import { box, group } from '../shapes'
 import type { Finishes } from '../cockpit/materials'
 import { contactPatch } from './contact'
@@ -27,18 +33,56 @@ it('keeps the hinge slots open and wraps the moving balances around the fixed ti
   expect(crown(2.5)).toBeLessThan(Math.min(crown(2), crown(3)))
 })
 
+it('puts the wing, fuel cap and lift strut ends at the drawn stations', () => {
+  const leading = section(2, 0, 1).z
+  expect(leading).toBeCloseTo(-datum.forward, 6)
+  expect((section(2, 1, 1).z - leading) / IN).toBeCloseTo(62.5, 6)
+  for (const { cap: [x, y, z] } of anchors.tanks) {
+    const surface = section(Math.abs(x), 0.29, 1, false)
+    expect(z).toBeCloseTo(surface.z, 6)
+    expect(y - surface.y).toBeCloseTo(0.026, 6)
+  }
+  for (const { b: [x, y, z] } of anchors.rods.filter(({ b }) => b[1] > 0)) {
+    const skin = section(Math.abs(x), z < 0 ? 0.165 : 0.68, -1)
+    expect([y, z]).toEqual([skin.y, skin.z])
+  }
+})
+
+it('rests on all three tyre patches after reset and a wheel swap', () => {
+  const p = new Plane()
+  for (const [wheels, degrees] of [['Tundra', 11.5], ['Standard', 10.5]] as const) {
+    expect(p.wheels).toBe(wheels)
+    expect(T.MathUtils.radToDeg(p.pitch)).toBeCloseTo(degrees, 1)
+    const c = Math.cos(p.pitch), s = Math.sin(p.pitch)
+    for (const [i, strut] of gear(wheels).entries()) {
+      const [ahead, up, right] = strut.at
+      expect((datum.forward - ahead) / IN).toBeCloseTo(i === 2 ? 200 : 2, 6)
+      const axleY = up + p.gearCompression[i] / c
+      expect(p.clearance + ahead * s + axleY * c).toBeCloseTo(strut.radius, 6)
+      if (i < 2) expect(anchors.wheels[i]).toEqual([right, axleY, -ahead])
+    }
+    p.swap()
+  }
+})
+
 it('flattens the loaded shoulder in the ground plane and restores the original unloaded mesh', () => {
-  const geometry = new T.SphereGeometry(0.48, 32, 24).rotateX(-threePoint)
+  const geometry = mainCasing('Tundra')
+  const { radius } = tires.Tundra
+  geometry.computeBoundingBox()
+  const size = geometry.boundingBox!.getSize(new T.Vector3())
+  expect(size.x).toBeCloseTo(13 * 0.0254, 6)
+  expect(size.y).toBeCloseTo(29 * 0.0254, 6)
+  expect(size.z).toBeCloseTo(size.y, 6)
   const position = geometry.attributes.position
   const rest = position.array.slice()
-  const patch = contactPatch(geometry, 0.48)
+  const patch = contactPatch(geometry, radius, threePoint)
   patch(1)
   const point = new T.Vector3()
   let grounded = 0
   for (let i = 0; i < position.count; i++) {
     point.fromBufferAttribute(position, i).applyAxisAngle(new T.Vector3(1, 0, 0), threePoint)
-    expect(point.y).toBeGreaterThanOrEqual(-0.480001)
-    if (point.y < -0.47999 && Math.abs(point.x) > 0.03) grounded++
+    expect(point.y).toBeGreaterThanOrEqual(-radius - 1e-6)
+    if (point.y < -radius + 1e-5 && Math.abs(point.x) > 0.03) grounded++
   }
   expect(grounded).toBeGreaterThan(0)
   patch(0)

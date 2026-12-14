@@ -217,7 +217,7 @@ export const scenarios: Scenario[] = [
         on: 'found',
         say: [
           ['rescued', "Oh thank God. Thank God. Dale's ankle is busted, he can't put weight on it. We ran out of food two days ago.", 'person'],
-          ['rescued', 'I know your Cub only takes one. Take Dale first. I can wait.', 'person'],
+          ['rescued', 'I know your plane only takes one. Take Dale first. I can wait.', 'person'],
         ],
       },
       { on: 'unloaded', say: [['marge', 'Base copies one home. Go get the other one, {call}. Light is going.']] },
@@ -298,7 +298,7 @@ export const scenarios: Scenario[] = [
         deadline: darkBy(w.now),
         search: { x: site.x, z: site.z, what: 'plane', elt: true, smoke: false, near: near.id },
         vars: { near: near.name },
-        notes: ['ELT on 121.5 near ' + near.name + '.', 'Sorensen Cub, overdue 1 hr.', 'Listen: louder when close.'],
+        notes: ['ELT on 121.5 near ' + near.name + '.', 'Sorensen PA-18, overdue 1 hr.', 'Listen: louder when close.'],
       }
     },
     beats: [
@@ -323,7 +323,7 @@ export const scenarios: Scenario[] = [
     ],
     remember: {
       saved: 'Homed in on an ELT near {near} and flew Mike Sorensen home.',
-      lost: 'Mike Sorensen spent the night beside his wrecked Cub near {near}.',
+      lost: 'Mike Sorensen spent the night beside his wrecked plane near {near}.',
     },
   },
   {

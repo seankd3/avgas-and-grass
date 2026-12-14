@@ -5,6 +5,7 @@ import * as I from '../src/player/inventory'
 import { canCapacity, fill, fillTanks, pour, tankCapacity } from '../src/player/fuel'
 import { newGun, rounds, update, type Gun, type Revolver, type Shotgun } from '../src/player/guns'
 import { physics, body } from '../src/player/body'
+import { tires } from '../src/sim/gear'
 import { altitude } from '../src/land'
 import { climbTime, inKeys, outKeys, sample, seat } from '../src/player/climb'
 
@@ -201,7 +202,8 @@ describe('on-foot body', () => {
       z = -150
     const ground = altitude(x, z)
     const plane = new T.Group()
-    plane.position.set(x + 6, ground + 1.4, z)
+    plane.position.set(x + 6, ground + tires.Tundra.clearance, z)
+    plane.rotation.x = tires.Tundra.threePoint
     const phys = await physics(
       [
         { x, z: z - 3, y: ground - 0.1, w: 4, d: 0.5, h: 3 }, // a wall ahead
@@ -244,7 +246,7 @@ describe('on-foot body', () => {
 })
 
 describe('climbing in and out', () => {
-  const ground = -1.4,
+  const ground = -tires.Tundra.clearance,
     eye = 1.66
   const dirOf = (yaw: number, pitch: number) => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)]
   // The fastest the view turns and the eye moves along a move, sampled at 240 Hz.
@@ -292,8 +294,8 @@ describe('climbing in and out', () => {
 describe('walking around the aircraft', () => {
   it('never wedges the player: from any free spot beside the cabin and struts, some direction moves', async () => {
     const plane = new T.Group()
-    plane.position.set(0, 9.4, 14)
-    plane.rotation.set(0.13, 0, 0, 'YXZ')
+    plane.position.set(0, altitude(0, 14) + tires.Tundra.clearance, 14)
+    plane.rotation.set(tires.Tundra.threePoint, 0, 0, 'YXZ')
     const phys = await physics([], plane)
     const trapped: string[] = []
     try {

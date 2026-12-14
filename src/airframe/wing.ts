@@ -5,6 +5,7 @@ import { random } from '../land'
 import { hinge, loft } from './skin'
 import type { ControlMotion } from './controls'
 import { anchors } from './lights'
+import { cap, dihedral, hingeZ, leadingZ, liftStruts, round, section, span, tipStart, tipZ } from './planform'
 import { rad } from '../flight'
 
 // One bay of doped fabric. Offset stitches are pressed through the pinked tape.
@@ -88,61 +89,11 @@ export function ribFinish(m: Finishes) {
   return paint
 }
 
-const span = 5.372,
-  chord = 1.638
-// USA-35B ordinates, upper and lower, from the local reference section.
-// Densely sampled at the rolled nose. Interpolate in sqrt(x) there so the
-// tangent follows the leading edge all the way to the bottom skin.
-const usa35b = [
-  [0, 0, 0],
-  [0.0125, 0.0239, -0.0173],
-  [0.025, 0.0335, -0.0213],
-  [0.05, 0.0476, -0.0248],
-  [0.075, 0.0589, -0.0262],
-  [0.1, 0.0669, -0.0269],
-  [0.15, 0.078, -0.0276],
-  [0.2, 0.0852, -0.027],
-  [0.3, 0.09, -0.0261],
-  [0.4, 0.0866, -0.025],
-  [0.5, 0.0757, -0.0237],
-  [0.6, 0.0605, -0.0231],
-  [0.7, 0.0432, -0.0234],
-  [0.8, 0.0226, -0.0241],
-  [0.9, -0.0004, -0.0256],
-  [0.95, -0.0126, -0.0264],
-  [1, -0.0251, -0.0276],
-]
-function ordinate(t: number, side: number) {
-  const i = usa35b.findIndex((row) => row[0] >= t)
-  if (i === 0) return 0
-  const a = usa35b[i - 1],
-    b = usa35b[i],
-    j = side > 0 ? 1 : 2
-  const u = (t - a[0]) / (b[0] - a[0])
-  return T.MathUtils.lerp(a[j], b[j], i === 1 ? Math.sqrt(u) : u)
-}
-function section(x: number, t: number, side: number, fabric = true) {
-  t = T.MathUtils.clamp(t, 0, 1)
-  const tip = Math.max(0, (x - 4.63) / (span - 4.63))
-  const taper = Math.sqrt(Math.max(0.0001, 1 - tip * tip))
-  const root = 0.218 * Math.max(0, 1 - (x - 0.397) / 0.385) ** 2
-  const z = -0.778 + root + (chord - root) * (0.42 + (t - 0.42) * taper)
-  const rib = Math.sin((Math.PI * (x - 0.397)) / 0.31) ** 2
-  const sag = fabric
-    ? (0.008 * Math.sqrt(rib) - 0.0012 * (1 - rib) ** 5) * Math.sin(Math.PI * t) ** 0.65
-    : 0
-  const y =
-    1.038 +
-    0.023 * (x - 0.397) +
-    taper * (chord * ordinate(t, side) - side * sag) -
-    (1 - taper) * 0.038 * t
-  return { y, z }
-}
 // Cut the bays at a constant aircraft Z, including where the root and tip
 // change chord. Each movable surface has its own rolled nose and end ribs.
-const sparZ = 0.46,
-  noseZ = 0.472,
-  radius = 0.043
+const radius = 0.043,
+  noseZ = hingeZ - radius,
+  sparZ = noseZ - 0.012
 function panel(
   parent: T.Group,
   tape: T.Material,
@@ -190,8 +141,8 @@ function tankLid(m: Finishes) {
     c.strokeStyle = colour
     c.strokeRect(1, 1, 766, 510)
   }
-  const center = ((1.13 - 0.464) / 1.154) * 768
-  const high = (1 - (0.29 - 0.195) / 0.495) * 512
+  const center = ((cap.x - 0.464) / 1.154) * 768
+  const high = (1 - (cap.t - 0.195) / 0.495) * 512
   const stain = c.createRadialGradient(center, high, 38, center, high, 105)
   stain.addColorStop(0, '#765525a6')
   stain.addColorStop(0.26, '#bb712f36')
@@ -228,9 +179,9 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
     for (let i = 0; i < 14; i++)
       for (const f of [0, 0.11, 0.5, 0.89]) {
         const x = 0.397 + (i + f) * 0.31
-        if (x < 4.63) stations.push(x)
+        if (x < tipStart) stations.push(x)
       }
-    for (let i = 0; i <= 15; i++) stations.push(4.63 + 0.742 * Math.sin((i * Math.PI) / 30))
+    for (let i = 0; i <= 15; i++) stations.push(tipStart + round * Math.sin((i * Math.PI) / 30))
     const between = (a: number, b: number) => [a, ...stations.filter((x) => x > a && x < b), b]
     panel(body, tape, s, between(0.397, 0.56), 'end')
     panel(body, tape, s, between(0.56, 4.7), 'wing')
@@ -242,7 +193,7 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
       const surface = group(root)
       panel(surface, tape, s, between(a, b), 'control')
       // The hinge follows wing dihedral. Flaps hang from the lower skin.
-      const height = (x: number) => 1.036 + 0.023 * (x - 0.397) - (flap ? 0.049 : 0)
+      const height = (x: number) => 1.036 + dihedral * (x - 0.397) - (flap ? 0.049 : 0)
       const z = noseZ + radius
       for (const x of [a + 0.15, (a + b) / 2, b - 0.15]) {
         const y = height(x)
@@ -251,7 +202,7 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
         rod(surface, tape, [s * x, y, z], [s * x, y, z + 0.075], 0.012)
       }
       const name = (s < 0 ? 'Left ' : 'Right ') + (flap ? 'flap' : 'aileron')
-      const rotate = hinge(surface, name, [s * a, height(a), z], new T.Vector3(1, s * 0.023, 0))
+      const rotate = hinge(surface, name, [s * a, height(a), z], new T.Vector3(1, s * dihedral, 0))
       moves.push(({ roll, flap: degrees }) => {
         const up = s * roll
         rotate(rad * (flap ? degrees : -up * (up > 0 ? 20 : 16)))
@@ -290,26 +241,26 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
         const [x, y, z] = panelAt(i, j)
         rod(body, m.metal, [x, y - 0.002, z], [x, y + 0.001, z], 0.005, 0.004, 6)
       }
-    const cap = s * 1.13,
-      { y, z } = section(1.13, 0.29, 1, false)
-    rod(body, m.seal, [cap, y - 0.006, z], [cap, y + 0.01, z], 0.074, 0.07, 32)
-    rod(body, m.metal, [cap, y + 0.008, z], [cap, y + 0.013, z], 0.068, 0.068, 32)
-    rod(body, m.rim, [cap, y + 0.013, z], [cap, y + 0.016, z], 0.056, 0.056, 32)
-    rod(body, m.metal, [cap, y + 0.016, z], [cap, y + 0.022, z], 0.056, 0.053, 32)
+    const capX = s * cap.x,
+      { y, z } = cap
+    rod(body, m.seal, [capX, y - 0.006, z], [capX, y + 0.01, z], 0.074, 0.07, 32)
+    rod(body, m.metal, [capX, y + 0.008, z], [capX, y + 0.013, z], 0.068, 0.068, 32)
+    rod(body, m.rim, [capX, y + 0.013, z], [capX, y + 0.016, z], 0.056, 0.056, 32)
+    rod(body, m.metal, [capX, y + 0.016, z], [capX, y + 0.022, z], 0.056, 0.053, 32)
     for (let j = 0; j < 8; j++) {
       const a = (j * Math.PI) / 4
-      const x = cap + 0.063 * Math.cos(a),
+      const x = capX + 0.063 * Math.cos(a),
         d = z + 0.063 * Math.sin(a)
       rod(body, m.metal, [x, y + 0.012, d], [x, y + 0.016, d], 0.0045, 0.004, 6)
     }
-    box(body, m.rim, cap, y + 0.026, z, 0.071, 0.012, 0.015)
-    rod(body, m.metal, [cap, y + 0.028, z], [cap, y + 0.097, z], 0.006)
-    rod(body, m.metal, [cap, y + 0.097, z], [cap, y + 0.097, z - 0.045], 0.006)
-    sphere(body, m.rim, s * 5.353, 1.135, -0.108, 0.043, 0.032, 0.079)
+    box(body, m.rim, capX, y + 0.026, z, 0.071, 0.012, 0.015)
+    rod(body, m.metal, [capX, y + 0.028, z], [capX, y + 0.097, z], 0.006)
+    rod(body, m.metal, [capX, y + 0.097, z], [capX, y + 0.097, z - 0.045], 0.006)
     const nav = s < 0 ? anchors.navLeft : anchors.navRight
     const strobe = s < 0 ? anchors.strobeLeft : anchors.strobeRight
+    sphere(body, m.rim, s * (span - 0.019), nav.y, tipZ - 0.018, 0.043, 0.032, 0.079)
     sphere(body, s === 1 ? 0x14885b : m.red, ...nav.toArray(), 0.024, 0.023, 0.053)
-    rod(body, m.rim, [s * 5.337, 1.136, -0.03], strobe.toArray(), 0.025, 0.022)
+    rod(body, m.rim, [s * (span - 0.035), strobe.y, strobe.z], strobe.toArray(), 0.025, 0.022)
     sphere(body, m.metal, ...strobe.toArray(), 0.02, 0.021, 0.026)
     // Recessed inspection covers below the rear spar, with the two
     // quarter-turn buttons and their pressed perimeter.
@@ -340,10 +291,8 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
     ).rotation.y = Math.PI / 2
     // Streamlined lift struts, fork ends and triangulated jury struts.
     const joints: number[][] = []
-    for (const t of [0.165, 0.68]) {
-      const { y, z } = section(3.61, t, -1)
-      const anchor = [s * 0.379, -0.34, -0.395]
-      const end = [s * 3.61, y, z]
+    for (const { t, anchor, end } of liftStruts(s)) {
+      const z = end[2]
       const at = (f: number) => anchor.map((v, i) => v + (end[i] - v) * f)
       const spar = rod(body, m.yellow, at(0.022), at(0.987), 0.022, 0.023, 14)
       spar.scale.z = 1.92
@@ -370,28 +319,30 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
     }
     rod(body, m.yellow, joints[0], joints[1], 0.011)
     if (s < 0) {
-      box(body, m.rim, -3.98, 1.111, -0.77, 0.38, 0.096, 0.029)
+      const h = anchors.landing.y
+      box(body, m.rim, -3.98, h - 0.003, leadingZ + 0.008, 0.38, 0.096, 0.029)
       for (const { x } of anchors.landingLamps) {
-        sphere(body, m.glass, x, 1.114, -0.8, 0.061, 0.044, 0.014)
+        sphere(body, m.glass, x, h, leadingZ - 0.022, 0.061, 0.044, 0.014)
         for (const dx of [-0.052, 0.052])
           for (const dy of [-0.033, 0.033])
             rod(
               body,
               m.metal,
-              [x + dx, 1.114 + dy, -0.782],
-              [x + dx, 1.114 + dy, -0.79],
+              [x + dx, h + dy, leadingZ - 0.004],
+              [x + dx, h + dy, leadingZ - 0.012],
               0.004,
               0.004,
               6,
             )
-        sphere(body, m.metal, x, 1.114, -0.79, 0.065, 0.046, 0.019)
-        mesh(body, new T.TorusGeometry(0.055, 0.004, 6, 24), m.seal, x, 1.114, -0.796).scale.y =
+        sphere(body, m.metal, x, h, leadingZ - 0.012, 0.065, 0.046, 0.019)
+        mesh(body, new T.TorusGeometry(0.055, 0.004, 6, 24), m.seal, x, h, leadingZ - 0.018).scale.y =
           0.82
       }
-      rod(body, m.rim, [-2.32, 1.04, -0.51], [-2.32, 0.966, -0.51], 0.032, 0.016)
-      rod(body, m.rim, [-2.32, 0.84, -0.918], [-2.32, 0.84, -0.926], 0.005)
-      rod(body, m.metal, [-2.32, 1, -0.51], [-2.32, 0.84, -0.51], 0.009)
-      rod(body, m.metal, [-2.32, 0.84, -0.51], [-2.32, 0.84, -0.92], 0.008)
+      const pitot = section(2.32, 0.165, -1)
+      rod(body, m.rim, [-2.32, pitot.y + 0.01, pitot.z], [-2.32, 0.966, pitot.z], 0.032, 0.016)
+      rod(body, m.rim, [-2.32, 0.84, leadingZ - 0.14], [-2.32, 0.84, leadingZ - 0.148], 0.005)
+      rod(body, m.metal, [-2.32, 1, pitot.z], [-2.32, 0.84, pitot.z], 0.009)
+      rod(body, m.metal, [-2.32, 0.84, pitot.z], [-2.32, 0.84, leadingZ - 0.142], 0.008)
     }
   }
   return (motion: ControlMotion) => {

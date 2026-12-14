@@ -2,6 +2,7 @@
 // crosswind take-off, spin entry and recovery, and the handling at an aft centre of gravity.
 import { describe, expect, it } from 'vitest'
 import { Plane, neutral, step, type Controls } from '../src/flight'
+import { clamp } from '../src/land'
 import { GAL, MPH } from '../src/sim/parts/units'
 import { TestPilot, aloft, fly, standardDay, FT } from './handbook'
 
@@ -66,9 +67,10 @@ describe('crosswind take-off', () => {
     for (let i = 0; i < 40 / step && !p.crash && p.agl < 15; i++) {
       const c: Controls = { ...neutral, power: 1 }
       if (careful) {
-        // Rudder for the centreline, aileron into the wind, easing out as it flies; tail up, then
-        // lift it off and hold the runway's heading crabbed into the wind.
-        c.rudder = a.heading(p, p.ground ? 0 : -0.1)
+        // Correct yaw more promptly on the roll as the higher angle of
+        // attack unloads the wheels. Ease out the into-wind aileron and
+        // relax to the normal heading loop once the wheels leave the strip.
+        c.rudder = p.ground ? clamp(2 * a.heading(p, 0), -1, 1) : a.heading(p, -0.1)
         c.roll = p.ground ? -Math.max(0.2, 1 - p.speed / 25) : a.bank(p, 0)
         c.pitch = p.ground ? (p.indicated < 40 * MPH ? -0.15 : 0.45) : a.climb(p, 2)
       } else c.pitch = p.ground ? (p.speed < 18 ? -0.15 : 0.45) : 0

@@ -104,8 +104,8 @@ describe('PA-18-150 handbook figures at 1,750 lb, standard sea level', () => {
     expect(r.crash).toBe('')
     // 200 ft implies lift-off near 43 mph: the model gets there on the handbook's distance, ±15 %.
     expect(Math.abs(r.to43 / 200 - 1)).toBeLessThan(0.15)
-    // But lifting 1,750 lb at 43 mph needs C_L 2.07, beyond this wing's full-flap 1.81 (1.6 at the
-    // drawn 7.4° three-point attitude): it lifts off near 52 mph indicated. Guard the gap.
+    // Lifting 1,750 lb at 43 mph still needs C_L 2.07, beyond the wing's
+    // full-flap 1.81. Keep the original limits on the remaining gap.
     expect(r.roll).toBeLessThan(2 * 200)
     expect(r.over).toBeLessThan(1.7 * 500)
   })

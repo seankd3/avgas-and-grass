@@ -2,18 +2,24 @@
 // (+x is the right wing, +y up, -z toward the propeller). Measured from the PA-18 airframe in
 // src/airframe and src/cockpit. If the model changes, re-point these numbers; nothing else in
 // src/player needs to change.
+import { cap, chord, leadingZ, liftStruts, sightZ, span } from '../airframe/planform'
+import { jamb } from '../airframe/door'
+import { compile } from '../sim/parts/compile'
+
 export type Point = readonly [number, number, number]
 export type Box = { at: Point; half: Point }
 export type Rod = { a: Point; b: Point; r: number }
 
+const { main, tail, track, width, radius, tailwheelRadius } = compile().gear
+const wheels: Point[] = [-track, track].map((x) => [x, main[1], -main[0]])
 export const anchors = {
   // The right clamshell door's opening (the airplane's hinged panels are in src/airframe/door.ts),
   // and the handle on its lower half, closed.
   door: {
-    hingeTop: 0.99,
-    hingeBottom: -0.329,
-    front: -0.46,
-    back: 0.36,
+    hingeTop: jamb.top,
+    hingeBottom: jamb.bottom,
+    front: jamb.front,
+    back: jamb.back,
     handle: [0.43, 0.243, 0.18] as Point,
   },
   // Pilot's eye in the front seat, matching main.ts's cockpit camera, and how far it looks down.
@@ -22,14 +28,15 @@ export const anchors = {
   // path the head takes through the door, from outside in.
   outside: [1.2, 0, 0.55] as Point, // behind the rear lift strut
   doorway: [
-    [0.92, 0.36, 0.02],
-    [0.36, 0.62, -0.06],
+    [0.92, 0.36, 0.09],
+    [0.36, 0.58, 0.02],
   ] as Point[],
   // Fuel caps on top of each wing root, and the sight tubes on the cabin side below them.
-  tanks: [
-    { side: 'left', cap: [-1.13, 1.17, -0.303] as Point, gauge: [-0.327, 0.9035, -0.226] as Point },
-    { side: 'right', cap: [1.13, 1.17, -0.303] as Point, gauge: [0.327, 0.9035, -0.226] as Point },
-  ],
+  tanks: [-1, 1].map((s) => ({
+    side: s < 0 ? 'left' : 'right',
+    cap: [s * cap.x, cap.y + 0.026, cap.z] as Point,
+    gauge: [s * 0.327, 0.9035, sightZ] as Point,
+  })),
   // The baggage bay behind the rear seat: one point to reach for, and where stowed things sit
   // (on the floor; long guns lie lengthwise into the tail cone).
   cargo: {
@@ -43,10 +50,7 @@ export const anchors = {
     long: [0, -0.24, 1.55] as Point,
   },
   // Main wheels, for swapping tires on foot.
-  wheels: [
-    [-0.99, -1.0, -0.56],
-    [0.99, -1.0, -0.56],
-  ] as Point[],
+  wheels,
   // Collision hull for walking around the aircraft.
   hull: [
     { at: [0, 0.33, -0.5], half: [0.4, 0.72, 1.38] }, // engine and cabin
@@ -54,17 +58,18 @@ export const anchors = {
     { at: [0, 0.1, 3.3], half: [0.22, 0.3, 1.06] },
     { at: [0, 0.67, 4.0], half: [0.04, 0.56, 0.7] }, // fin and rudder
     { at: [0, 0.12, 4.25], half: [1.6, 0.04, 0.35] }, // stabilizer
-    { at: [0, 1.1, 0.04], half: [5.37, 0.12, 0.82] }, // wing
-    { at: [-0.99, -1.0, -0.56], half: [0.17, 0.48, 0.48] }, // tires
-    { at: [0.99, -1.0, -0.56], half: [0.17, 0.48, 0.48] },
-    { at: [0, -0.3, 4.4], half: [0.08, 0.16, 0.2] }, // tailwheel
+    { at: [0, 1.1, leadingZ + chord / 2], half: [span, 0.12, chord / 2] },
+    ...wheels.map((at): Box => ({ at, half: [width / 2, radius, radius] })),
+    { at: [0, tail[1], -tail[0]], half: [0.065, tailwheelRadius, tailwheelRadius] },
   ] as Box[],
   rods: [-1, 1].flatMap((s): Rod[] => [
     // Lift struts, front and rear on each side, and the main gear legs.
-    { a: [s * 0.379, -0.34, -0.395], b: [s * 3.61, 1.0, -0.508], r: 0.045 },
-    { a: [s * 0.379, -0.34, -0.395], b: [s * 3.61, 1.0, 0.336], r: 0.045 },
-    { a: [s * 0.347, -0.336, -0.8], b: [s * 0.8, -0.92, -0.56], r: 0.04 },
-    { a: [s * 0.347, -0.336, -0.3], b: [s * 0.8, -0.92, -0.56], r: 0.04 },
+    ...liftStruts(s).map(({ anchor, end }) => ({ a: anchor, b: end, r: 0.045 })),
+    ...[-0.827, 0.144].map((z): Rod => ({
+      a: [s * 0.347, -0.36, z],
+      b: [s * (track - 0.224), main[1], -main[0]],
+      r: 0.04,
+    })),
   ]),
 }
 

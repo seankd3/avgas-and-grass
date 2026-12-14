@@ -70,7 +70,7 @@ export type Craft = {
   tanks: { name: string; litres: number; at: V3 }[]
   stations: Record<keyof Doc['stations'], V3>
   pitot: { error: number; from: number; to: number }
-  gear: Doc['gear'] & { tyreRadius: number }
+  gear: ReturnType<typeof undercarriage>
 }
 
 const memo = new Map<string, Craft>()
@@ -83,9 +83,24 @@ export const toBody = ([arm, wl, bl]: Station, doc: Doc = N72AK): V3 => [
 
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 
-// The drawn tyre radius for each set, the gear model's contact (src/sim/gear.ts holds the rest of
-// the tyre's ground behaviour).
-export const contactRadius: Record<TyreName, number> = { Tundra: 0.48, Standard: 0.33 }
+// The ground is the common lower tangent to the main and tail tyres.
+// Rotate the axle centres into that frame to get the contact arms and height.
+function undercarriage(doc: Doc, wheels: TyreName) {
+  const { track, tailwheelRadius } = doc.gear
+  const main = toBody(doc.gear.main, doc)
+  const tail = toBody(doc.gear.tail, doc)
+  const radius = doc.tyres[wheels].diameter * IN / 2
+  const width = doc.tyres[wheels].width * IN
+  const base = main[0] - tail[0], rise = tail[1] - main[1]
+  const threePoint = Math.atan2(rise, base) + Math.asin((radius - tailwheelRadius) / Math.hypot(base, rise))
+  const c = Math.cos(threePoint), s = Math.sin(threePoint)
+  return {
+    main, tail, track, tailwheelRadius, radius, width, threePoint,
+    mainAhead: main[0] * c - main[1] * s,
+    tailBehind: -tail[0] * c + tail[1] * s,
+    clearance: radius - main[0] * s - main[1] * c,
+  }
+}
 
 export function compile(wheels: TyreName = 'Tundra', doc: Doc = N72AK): Craft {
   const key = wheels
@@ -206,12 +221,12 @@ export function compile(wheels: TyreName = 'Tundra', doc: Doc = N72AK): Craft {
   const wingSlope = a0 / (1 + a0 / (Math.PI * A * wingEfficiency))
 
   const tyre = doc.tyres[wheels]
-  const axle = toBody([2, 0, 0], doc)
+  const gear = undercarriage(doc, wheels)
   const drags = doc.drags.map((d) => ({ name: d.name, area: d.area, at: toBody(d.at, doc) }))
   drags.push({
     name: tyre.name + ' (2)',
     area: 2 * 0.25 * tyre.diameter * IN * tyre.width * IN,
-    at: [axle[0], -doc.gear.height, 0],
+    at: gear.main,
   })
 
   const p = doc.propeller
@@ -243,7 +258,7 @@ export function compile(wheels: TyreName = 'Tundra', doc: Doc = N72AK): Craft {
     for (const side of sides)
       items.push({ name: m.name, kg: m.lb * LB, at: toBody([m.at[0], m.at[1], side * m.at[2]], doc), spread: m.spread && [m.spread[0], m.spread[1] * IN] })
   }
-  items.push({ name: tyre.name, kg: 2 * tyre.lb * LB, at: [axle[0], -doc.gear.height, 0], spread: [2, 2 * doc.gear.track] })
+  items.push({ name: tyre.name, kg: 2 * tyre.lb * LB, at: gear.main, spread: [2, 2 * doc.gear.track] })
 
   const craft: Craft = {
     doc,
@@ -289,7 +304,7 @@ export function compile(wheels: TyreName = 'Tundra', doc: Doc = N72AK): Craft {
       oil: toBody(doc.stations.oil, doc),
     },
     pitot: { error: doc.pitot.error, from: doc.pitot.from, to: doc.pitot.to },
-    gear: { ...doc.gear, tyreRadius: contactRadius[wheels] },
+    gear,
   }
   if (doc === N72AK) memo.set(key, craft)
   return craft

@@ -2,7 +2,7 @@ import * as T from 'three'
 import { bake, box, group, mesh, rod } from '../shapes'
 import { tires, type Plane, type Wheels } from '../flight'
 import { canvas, texture, type Finishes } from '../cockpit/materials'
-import { threePoint } from '../sim/gear'
+import { compile } from '../sim/parts/compile'
 import { contactPatch } from './contact'
 import { loft } from './skin'
 import { rudderHorn } from './fuselage'
@@ -84,6 +84,29 @@ function tireGeometry(profile: number[][], segments: number) {
   return new T.LatheGeometry([...inner, ...outer], segments).rotateZ(Math.PI / 2)
 }
 
+// Rounded bead, compliant sidewall and broad crown. The widest part is
+// below the tread shoulder on the low-pressure casing.
+export function mainCasing(set: Wheels) {
+  const { radius: r, width } = tires[set]
+  const w = width / 2
+  return tireGeometry([
+    [0.086, 0.078],
+    [0.104, 0.085],
+    [r * 0.43, w * 0.8],
+    [r * 0.51, w * 0.926],
+    [r * 0.56, w * 0.971],
+    [r * 0.607, w * 0.995],
+    [r * 0.66, w],
+    [r * 0.73, w * 0.99],
+    [r * 0.807, w * 0.947],
+    [r * 0.88, w * 0.845],
+    [r * 0.933, w * 0.704],
+    [r * 0.974, w * 0.49],
+    [r * 0.993, w * 0.25],
+    [r, 0],
+  ], 64)
+}
+
 export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object3D) {
   // The directional shadow is too coarse to show tire contact during a walkaround.
   // Fade this small ambient shadow out as the aircraft starts rolling.
@@ -101,48 +124,39 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
     roughness: 1,
   })
   const contact = group(root)
-  for (const x of [-0.99, 0.99, 0]) {
-    const size = x ? 1.14 : 0.46
+  const { main, tail, track, mainAhead, tailBehind, tailwheelRadius } = compile().gear
+  const mainY = main[1],
+    mainZ = -main[0]
+  for (const x of [-track, track, 0]) {
+    const size = x ? 2.4 * tires.Tundra.radius : 3.2 * tailwheelRadius
     mesh(
       contact,
       new T.PlaneGeometry(size * 0.86, size),
       shadow,
       x,
       0,
-      x ? -0.675 : 4.43,
+      x ? -mainAhead : tailBehind,
     ).rotation.x = -Math.PI / 2
   }
   // A broad, faint pool below the cabin connects the three wheel shadows.
   mesh(contact, new T.PlaneGeometry(2.25, 3.77), shadow, 0, -0.001, 0).rotation.x = -Math.PI / 2
   bake(contact, true)
   function wheels(set: Wheels) {
-    const pair = group(root, 0, 0, -0.56)
+    const pair = group(root, 0, 0, mainZ)
     const hubs: T.Group[] = []
     const tire = casing(set, m)
     const patches: ReturnType<typeof contactPatch>[] = []
     const r = tires[set].radius,
-      w = set === 'Tundra' ? 0.187 : 0.119
-    // Both casings fit the same wheel. The inflated shoulder is much wider
-    // than the bead and there is no tread cut into the tundra balloon tire.
-    const wall = [
-      [0.086, 0.078],
-      [0.104, 0.085],
-      [r * 0.46, w * 0.87],
-      [r * 0.62, w],
-      [r * 0.761, w * 0.992],
-      [r * 0.89, w * 0.823],
-      [r * 0.975, w * 0.461],
-      [r, 0],
-    ]
+      w = tires[set].width / 2
     for (const s of [-1, 1]) {
-      const hub = group(pair, s * 0.99)
+      const hub = group(pair, s * track)
       hubs.push(hub)
       for (const f of [0.56, 0.607, 0.807]) {
         const ring = mesh(
           hub,
           new T.TorusGeometry(f * r, 0.0027, 5, 48),
           m.rubber,
-          s * w * (f > 0.79 ? 0.947 : f < 0.59 ? 0.959 : 1),
+          s * w * (f > 0.79 ? 0.947 : f < 0.59 ? 0.963 : 0.987),
           0,
           0,
         )
@@ -167,23 +181,22 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
         rod(hub, m.metal, [s * 0.098, y, z], [s * 0.11, y, z], 0.008, 0.008, 6)
       }
       bake(hub, true)
-      const surface = tireGeometry(wall, 48)
+      const surface = mainCasing(set)
       mesh(hub, surface, tire)
-      patches.push(contactPatch(surface, r))
+      patches.push(contactPatch(surface, r, tires[set].threePoint))
     }
     return { pair, hubs, patches, tire }
   }
   const tundra = wheels('Tundra'),
     standard = wheels('Standard')
   // The simulation gives independent travel at all three contact points.
-  // Measure the unloaded drawing in body axes at the three-point attitude.
-  const mainY = (-0.92 - 0.56 * Math.sin(threePoint)) / Math.cos(threePoint)
   const legs = [-1, 1].map((s) => {
     const leg = group(root, s * 0.347, -0.36, 0)
     const shock = group(root, 0, -0.562, -0.614)
-    const wheel = group(root, s * 0.99, mainY, -0.56)
+    const wheel = group(root, s * track, mainY, mainZ)
     wheel.name = s < 0 ? 'Left axle' : 'Right axle'
-    const axle = [s * 0.419, mainY + 0.36, -0.56]
+    const axleX = track - 0.224
+    const axle = [s * (axleX - 0.347), mainY + 0.36, mainZ]
     rod(wheel, m.rim, [-s * 0.244, 0, 0], [0, 0, 0], 0.033)
     rod(wheel, m.metal, [-s * 0.135, 0, 0], [-s * 0.104, 0, 0], 0.087, 0.087, 24)
     box(wheel, m.rim, -s * 0.135, 0.046, 0.051, 0.052, 0.083, 0.049)
@@ -196,10 +209,10 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
     const line = new T.CatmullRomCurve3([
       new T.Vector3(s * 0.024, 0.012, 0.151),
       new T.Vector3(s * 0.126, -0.151, -0.038),
-      new T.Vector3(s * 0.38, -0.542, -0.467),
-      new T.Vector3(s * 0.408, -0.63, -0.514),
-      new T.Vector3(s * 0.482, -0.59, -0.493),
-      new T.Vector3(s * 0.505, -0.562, -0.508),
+      new T.Vector3(s * 0.38, axle[1] + 0.1, mainZ + 0.093),
+      new T.Vector3(s * 0.408, axle[1] + 0.012, mainZ + 0.046),
+      new T.Vector3(s * 0.482, axle[1] + 0.052, mainZ + 0.067),
+      new T.Vector3(s * 0.505, axle[1] + 0.08, mainZ + 0.052),
     ])
     mesh(leg, new T.TubeGeometry(line, 16, 0.005, 6), m.seal)
     for (const t of [0.25, 0.57, 0.77])
@@ -213,7 +226,7 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
         7,
       )
     rod(body, m.rim, [s * 0.33, -0.358, -0.768], [0, -0.562, -0.614], 0.021)
-    const along = (f: number) => [s * 0.766 * f, (mainY + 0.562) * f, 0.054 * f]
+    const along = (f: number) => [s * axleX * f, (mainY + 0.562) * f, (mainZ + 0.614) * f]
     rod(shock, m.metal, along(0), along(1), 0.019)
     rod(shock, m.seal, along(0.095), along(0.611), 0.046, 0.043, 14)
     for (const t of [0.082, 0.614, 0.89])
@@ -236,12 +249,17 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
   })
   const spring = group(root, 0, -0.023, 4.081)
   spring.name = 'Tail spring'
+  // Locate the fork at the axle first. The stack of leaves runs from the
+  // fuselage hardpoint to the top bearing, with the wheel trailing the swivel.
+  const down = spring.position.y - tail[1], aft = -tail[0] - spring.position.z
+  const fork = group(spring, 0, -down, aft)
+  const leafY = 0.143 - down, leafZ = aft - 0.094
   for (let j = 0; j < 4; j++) {
     const length = 1 - j * 0.13
     const leaf = new T.CatmullRomCurve3([
       new T.Vector3(0, j * 0.012, 0),
-      new T.Vector3(0, -0.163 * length + j * 0.012, 0.193 * length),
-      new T.Vector3(0, -0.445 * length + j * 0.012, 0.363 * length),
+      new T.Vector3(0, leafY * 0.38 * length + j * 0.012, leafZ * 0.53 * length),
+      new T.Vector3(0, leafY * length + j * 0.012, leafZ * length),
     ])
     loft(spring, m.rim, 9, 5, (i, k) => {
       const { y, z } = leaf.getPoint(i / 8)
@@ -254,59 +272,51 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       ]
     })
   }
-  box(spring, m.metal, 0, -0.012, 0.034, 0.093, 0.057, 0.068).rotation.x = 0.65
+  box(spring, m.metal, 0, -0.012, 0.034, 0.093, 0.057, 0.068).rotation.x = 0.47
   // Saddle clamp over the stacked leaves, and the swivel bearing races.
-  const saddle = group(spring, 0, -0.144, 0.191)
-  saddle.rotation.x = 0.86
+  const saddle = group(spring, 0, leafY * 0.38 + 0.02, leafZ * 0.53)
+  saddle.rotation.x = Math.atan2(-leafY, leafZ)
   for (const y of [-0.023, 0.023]) box(saddle, m.metal, 0, y, 0, 0.097, 0.007, 0.042)
   for (const x of [-0.041, 0.041]) {
     rod(saddle, m.rim, [x, -0.032, 0], [x, 0.031, 0], 0.006)
     rod(saddle, m.metal, [x, 0.025, 0], [x, 0.036, 0], 0.01, 0.01, 6)
   }
-  for (const y of [-0.429, -0.497, -0.514]) {
-    const z = 0.35 - (y + 0.418) * 0.4
-    rod(spring, m.rim, [0, y, z], [0, y - 0.012, z + 0.0048], 0.044, 0.044, 18)
-  }
-  rod(spring, m.metal, [0, -0.418, 0.35], [0, -0.543, 0.4], 0.037, 0.037, 16)
-  rod(spring, m.rim, [-0.102, -0.473, 0.375], [0.102, -0.473, 0.375], 0.014)
-  for (const s of [-1, 1]) {
-    rod(spring, m.rim, [s * 0.065, -0.519, 0.39], [s * 0.065, -0.651, 0.478], 0.021)
-    rod(spring, m.metal, [0, -0.539, 0.397], [s * 0.067, -0.539, 0.397], 0.023)
-  }
-  // The narrow tail tire has a distinct bead, a rounded contact band and
-  // a split rim. Crop the main casing to the unlettered, dusty tread.
-  const casingProfile = [
-    [0.061, 0.032],
-    [0.07, 0.04],
-    [0.093, 0.048],
-    [0.121, 0.047],
-    [0.134, 0.038],
-    [0.14, 0.024],
-    [0.143, 0],
-  ]
-  const band = tireGeometry(casingProfile, 40)
+  const bearing = (y: number) => [0, y, -0.094 - (y - 0.143) * 0.25]
+  rod(fork, m.metal, bearing(0.168), bearing(0.071), 0.025, 0.025, 16)
+  for (const y of [0.163, 0.112, 0.086])
+    rod(fork, m.rim, bearing(y), bearing(y - 0.009), 0.031, 0.031, 18)
+  const steering = (s: number) => new T.Vector3(s * 0.094, 0.12, bearing(0.12)[2])
+  rod(fork, m.rim, steering(-1).toArray(), steering(1).toArray(), 0.01)
+  // Split rim, shoulder and dusty tread. Keep the fork outside the sidewalls.
+  const band = tireGeometry([
+    [0.035, 0.017],
+    [0.042, 0.024],
+    [0.056, 0.027],
+    [0.065, 0.026],
+    [0.072, 0.021],
+    [0.075, 0.013],
+    [tailwheelRadius, 0],
+  ], 40)
   const uv = band.getAttribute('uv')
   for (let i = 0; i < uv.count; i++) uv.setY(i, 0.29 + uv.getY(i) * 0.42)
-  mesh(spring, band, tundra.tire, 0, -0.651, 0.478)
-  rod(spring, m.metal, [-0.042, -0.651, 0.478], [0.042, -0.651, 0.478], 0.067, 0.067, 24)
+  mesh(fork, band, tundra.tire)
+  rod(fork, m.metal, [-0.024, 0, 0], [0.024, 0, 0], 0.039, 0.039, 24)
   for (const s of [-1, 1]) {
-    const spindle = (x: number) => [s * x, -0.651, 0.478]
-    rod(spring, m.rim, spindle(0.042), spindle(0.045), 0.056, 0.056, 24)
-    rod(spring, m.metal, spindle(0.045), spindle(0.064), 0.036, 0.027, 18)
-    rod(spring, m.rim, spindle(0.058), spindle(0.082), 0.029, 0.027, 16)
-    rod(spring, m.metal, spindle(0.082), spindle(0.091), 0.018, 0.018, 6)
+    const spindle = (x: number) => [s * x, 0, 0]
+    const shoulder = [s * 0.046, 0.077, bearing(0.077)[2]]
+    rod(fork, m.metal, bearing(0.077), shoulder, 0.016)
+    rod(fork, m.rim, shoulder, spindle(0.046), 0.014)
+    rod(fork, m.rim, spindle(0.024), spindle(0.026), 0.032, 0.032, 24)
+    rod(fork, m.metal, spindle(0.026), spindle(0.042), 0.021, 0.016, 18)
+    rod(fork, m.rim, spindle(0.04), spindle(0.057), 0.016, 0.015, 16)
+    rod(fork, m.metal, spindle(0.057), spindle(0.064), 0.011, 0.011, 6)
     for (let i = 0; i < 5; i++) {
       const a = i * Math.PI * 0.4
-      const y = -0.651 + 0.046 * Math.sin(a),
-        z = 0.478 + 0.046 * Math.cos(a)
-      rod(spring, m.metal, [s * 0.045, y, z], [s * 0.051, y, z], 0.005, 0.005, 6)
+      const y = 0.026 * Math.sin(a), z = 0.026 * Math.cos(a)
+      rod(fork, m.metal, [s * 0.026, y, z], [s * 0.03, y, z], 0.003, 0.003, 6)
     }
-    for (const [y, z] of [
-      [-0.474, 0.375],
-      [-0.54, 0.395],
-    ]) {
-      rod(spring, m.metal, [s * 0.066, y - 0.017, z], [s * 0.066, y + 0.017, z], 0.009, 0.009, 6)
-    }
+    for (const y of [0.077, 0.12])
+      rod(fork, m.metal, [s * 0.046, y - 0.012, bearing(y)[2]], [s * 0.046, y + 0.012, bearing(y)[2]], 0.006, 0.006, 6)
   }
   bake(spring, true)
   const chains = [-1, 1].map((s) => {
@@ -335,12 +345,13 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
     }
     bake(chain, true)
     const horn = new T.Vector3(...rudderHorn(s)).sub(rudder.position)
+    const arm = steering(s).add(fork.position)
     const delta = new T.Vector3()
     const up = new T.Vector3(0, 1, 0)
     return () => {
       chain.position.copy(horn).applyQuaternion(rudder.quaternion).add(rudder.position)
       delta
-        .set(s * 0.099, -0.473, 0.375)
+        .copy(arm)
         .applyQuaternion(spring.quaternion)
         .add(spring.position)
         .sub(chain.position)
@@ -359,28 +370,22 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
     standard.pair.visible = !tundra.pair.visible
     const { hubs, patches } = tundra.pair.visible ? tundra : standard
     const rest = p.gearRest
-    // Reset precedes the first contact solve. Its compressions are in the
-    // level frame until physics runs, even though the parked plane is pitched.
     const travel = (i: number) =>
-      p.ground && !p.time && !p.rumble
-        ? 0
-        : clamp(p.gearCompression[i] - rest[i], -rest[i], i === 2 ? 0.082 : 0.185)
+      clamp(p.gearCompression[i] - rest[i], -rest[i], i === 2 ? 0.082 : 0.185)
+    const angle = p.gear.threePoint
     for (let i = 0; i < 2; i++) {
       const { leg, shock, wheel } = legs[i]
       const displacement = travel(i)
-      const y = mainY + displacement
+      const y = mainY + displacement / Math.cos(angle)
       patches[i](1 + displacement / rest[i])
       leg.scale.y = (y + 0.36) / (mainY + 0.36)
       shock.scale.y = (y + 0.562) / (mainY + 0.562)
       wheel.position.y = hubs[i].position.y = y
       hubs[i].rotation.z = (i ? 1 : -1) * p.rumble * 0.016 * Math.sin(p.time * 67)
     }
-    const drop =
-      p.clearance - 0.143 - 0.023 * Math.cos(threePoint) - 4.081 * Math.sin(threePoint) - travel(2)
+    const restAngle = Math.atan2(down, aft) + angle
     spring.rotation.x =
-      Math.asin(clamp(drop / Math.hypot(0.651, 0.478), -1, 1)) -
-      Math.atan2(0.651, 0.478) -
-      threePoint
+      Math.asin(clamp(Math.sin(restAngle) - travel(2) / Math.hypot(down, aft), -1, 1)) - restAngle
     for (const pose of chains) pose()
   }
 }

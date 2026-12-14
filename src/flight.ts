@@ -158,7 +158,7 @@ export class Plane {
     return { weight: m.weight, arm: m.arm, forward, aft, within: m.arm >= forward && m.arm <= aft && m.weight <= 1750.5 }
   }
   get clearance() {
-    return Gear.clearance(this.gear)
+    return this.gear.clearance
   }
   get agl() {
     return this.y - this.clearance - Math.max(0, altitude(this.x, this.z))
@@ -231,7 +231,7 @@ export class Plane {
     this.x = s.x
     this.z = s.z + (from ? -1 : 1) * (s.length / 2 - 46)
     this.y = s.y + this.clearance
-    this.pitch = Gear.threePoint
+    this.pitch = this.gear.threePoint
     this.bank = 0
     this.heading = from ? Math.PI : 0
     this.vx = this.vy = this.vz = this.speed = 0
@@ -241,7 +241,7 @@ export class Plane {
     this.throttle = this.airborne = this.time = this.touchdown = this.trim = 0
     this.alpha = this.slip = this.stalled = this.rumble = 0
     this.stallMargin = -1
-    this.gearCompression = Gear.gear(this.wheels).map((s) => -s.at[1] - this.clearance)
+    this.gearCompression = approach ? [0, 0, 0] : this.gearRest
     this.crash = ''
     this.ground = true
     this.refit()
@@ -324,7 +324,7 @@ export class Plane {
   // Set the plane down at rest on its wheels at a spot, pitched and banked with the ground, each
   // strut compressed by its share of the weight.
   place(x: number, z: number, heading: number) {
-    Object.assign(this, { x, z, heading, pitch: Gear.threePoint, bank: 0, vx: 0, vy: 0, vz: 0 })
+    Object.assign(this, { x, z, heading, pitch: this.gear.threePoint, bank: 0, vx: 0, vy: 0, vz: 0 })
     this.rollRate = this.pitchRate = this.yawRate = 0
     this.y = Math.max(0, altitude(x, z)) + this.clearance
     const struts = Gear.gear(this.wheels)
@@ -332,7 +332,7 @@ export class Plane {
       const b = axes(heading, pitch, bank)
       return struts.map((s) => {
         const at = toWorld(b, s.at)
-        return Math.max(0, altitude(x + at[0], z + at[2])) - (y + at[1]) - s.rest
+        return Math.max(0, altitude(x + at[0], z + at[2])) - (y + at[1]) + s.radius - s.rest
       })
     }
     // A few Newton steps on height, pitch and bank.
@@ -349,13 +349,13 @@ export class Plane {
       this.pitch -= step[1]
       this.bank -= step[2]
     }
+    this.gearCompression = this.gearRest
     this.ground = true
   }
   swap() {
     if (!this.ground || this.groundSpeed > 0.1) return
-    const r = this.gear.radius
     this.wheels = this.wheels === 'Tundra' ? 'Standard' : 'Tundra'
-    this.y += this.gear.radius - r
+    this.place(this.x, this.z, this.heading)
   }
   // The yaw rate of a coordinated turn at this bank and airspeed, rad/s.
   private turnRate() {
@@ -480,11 +480,16 @@ export class Plane {
           at = points[i],
           h = heights[i]
         const ground = Math.max(0, h) + (h > 0 ? Gear.bumps(this.x + at[0], this.z + at[2]) * this.gear.bumps : 0)
-        const x = (ground - (this.y + at[1])) * n[1]
+        const x = (ground - (this.y + at[1])) * n[1] + s.radius
         this.gearCompression[i] = Math.max(0, x)
         if (x <= 0) continue
         if (h <= 0) wet = true
-        const arm = sub(at, centre) // from the centre of gravity
+        // The contact patch stays under the axle as the tail rises. Apply
+        // braking at the ground, not at the uncompressed tyre below it.
+        // Project normal compression onto the body-up travel of the leg.
+        // Limit the projection if the aircraft has already tipped over.
+        const hub = sub(at, scale(u, -x / Math.max(0.5, dot(u, n))))
+        const arm = sub(sub(hub, centre), scale(n, s.radius))
         const rate = -dot(spinning(arm), n)
         working += Math.abs(rate)
         impact = Math.max(impact, rate)
@@ -536,7 +541,9 @@ export class Plane {
         rows.push({ at, dir, cap: limit * dt, mass: 1 / k, sum: 0 })
       }
     }
-    for (let pass = 0; pass < 4; pass++)
+    // The fifth pass settles the two loaded mains after a bounce without
+    // declaring a tyre at its friction limit stationary.
+    for (let pass = 0; pass < 5; pass++)
       for (const row of rows) {
         const next = clamp(row.sum - dot(velocity(row.at), row.dir) * row.mass, -row.cap, row.cap)
         const j = next - row.sum

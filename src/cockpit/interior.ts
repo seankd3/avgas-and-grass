@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { sightZ } from '../airframe/planform'
 import { rad, type Plane } from '../flight'
 import type { ControlMotion } from '../airframe/controls'
 import { bake, box, group, mesh, rod, sphere } from '../shapes'
@@ -347,7 +348,7 @@ function glazing(fixed: T.Group, m: Finishes, label: Placard) {
     for (const dx of [0.338, 0.375])
       rod(fixed, m.metal, [s * dx, 0.99, -0.557], [s * dx, 0.99, -0.545], 0.005, 0.005, 6)
     // Tank outlet fittings and protected glass fuel sight tube.
-    const z = -0.226
+    const z = sightZ
     box(fixed, m.rim, s * 0.376, 0.903, z, 0.034, 0.206, 0.066)
     label(fixed, 'sight', 0.06, 0.18, s * 0.357, 0.903, z).rotation.y = (-s * Math.PI) / 2
     for (const y of [0.82, 0.986]) {

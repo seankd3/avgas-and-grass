@@ -1,4 +1,4 @@
-// Climbing out of and into the Super Cub, as first-person keyframes in the aircraft's own frame
+// Climbing out of and into the PA-18, as first-person keyframes in the aircraft's own frame
 // (+x toward the right door, -z toward the propeller). The eye follows a smooth spline through the
 // keys and the head turns with them, so the move is one continuous shot with no cut.
 //
@@ -19,13 +19,15 @@ export const seat: Pose = { p: [...anchors.seat.eye], yaw: 0, pitch: anchors.sea
 
 // `ground` is the ground's height in the aircraft frame below the door, `eye` the standing eye height.
 export function outKeys(start: Pose, ground: number, eye: number): Key[] {
+  // Move aft of the root sight tube before crossing the sill. The open
+  // sash is just under the wing and the rear lift strut runs below the step.
   const [ox, , oz] = anchors.outside
   const keys: Key[] = [
     { t: 0, ...start },
     { t: 0.5, p: [0.05, 0.795, -0.07], yaw: 1.15, pitch: -0.3, roll: 0 }, // turn to the opening door
-    { t: 0.95, p: [0.24, 0.72, -0.03], yaw: 1.35, pitch: -0.42, roll: 0.06 }, // shift across, legs out
-    { t: 1.4, p: [0.52, 0.5, 0.02], yaw: 1.45, pitch: -0.55, roll: -0.05 }, // duck under wing and door
-    { t: 1.8, p: [0.82, 0.55, 0.08], yaw: 1.55, pitch: -0.6, roll: 0.03, cue: 'step' }, // on the step
+    { t: 0.95, p: [0.24, 0.68, 0.015], yaw: 1.35, pitch: -0.42, roll: 0.06 }, // shift across, legs out
+    { t: 1.4, p: [0.52, 0.5, 0.06], yaw: 1.45, pitch: -0.55, roll: -0.05 }, // duck under wing and door
+    { t: 1.8, p: [0.82, 0.55, 0.14], yaw: 1.55, pitch: -0.6, roll: 0.03, cue: 'step' }, // on the step
     { t: 2.15, p: [1.06, ground + eye - 0.14, 0.32], yaw: 2.5, pitch: -0.35, roll: -0.02, cue: 'land' }, // gravel
     { t: climbTime.out, p: [ox, ground + eye, oz], yaw: 1.5 * Math.PI - 0.2, pitch: -0.08, roll: 0 }, // face it
   ]
@@ -37,8 +39,8 @@ export function inKeys(start: Pose, ground: number, eye: number): Key[] {
     { t: 0, ...start },
     { t: 0.55, p: [1.05, ground + eye - 0.05, 0.25], yaw: -1.45, pitch: -0.2, roll: 0 }, // at the step
     { t: 1.0, p: [0.78, 0.45, 0.12], yaw: -1.4, pitch: -0.35, roll: 0.04, cue: 'step' }, // up, ducking
-    { t: 1.45, p: [0.48, 0.55, 0.02], yaw: -0.9, pitch: -0.25, roll: -0.05 }, // lean in under the wing
-    { t: 1.95, p: [0.18, 0.74, -0.06], yaw: -0.35, pitch: -0.2, roll: 0.03, cue: 'seat' }, // into the seat
+    { t: 1.45, p: [0.48, 0.55, 0.06], yaw: -0.9, pitch: -0.25, roll: -0.05 }, // lean in under the wing
+    { t: 1.95, p: [0.18, 0.71, -0.02], yaw: -0.35, pitch: -0.2, roll: 0.03, cue: 'seat' }, // into the seat
     { t: 2.15, p: [0.1, 0.77, -0.07], yaw: 0.55, pitch: -0.3, roll: 0, cue: 'door-close' }, // pull the door shut
     { t: climbTime.in, ...seat }, // settled, on the cockpit view
   ]

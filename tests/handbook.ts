@@ -212,7 +212,7 @@ export function takeoff(p: Plane) {
         p.flaps = 1
         // Ease back to just short of the three-point attitude: the tailwheel light, the wing at
         // the most it can get on the ground.
-        c.pitch = a.attitude(p, 0.12)
+        c.pitch = a.attitude(p, p.gear.threePoint - 0.01)
       }
     } else {
       if (!roll) {

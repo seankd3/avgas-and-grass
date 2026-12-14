@@ -1,11 +1,10 @@
 import * as T from 'three'
-import { threePoint } from '../sim/gear'
 
 // Tundra tires spread out on the ground. The contact solver already moves
 // each axle, so expand the shoulder towards the patch without moving the
 // lowest point a second time. Work only on indexed tire vertices and only
 // when the load changes enough to move the sidewall by about a millimetre.
-export function contactPatch(g: T.BufferGeometry, radius: number) {
+export function contactPatch(g: T.BufferGeometry, radius: number, threePoint: number) {
   const vertices = g.getAttribute('position') as T.BufferAttribute
   vertices.setUsage(T.DynamicDrawUsage)
   const cos = Math.cos(threePoint),

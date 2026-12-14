@@ -1,6 +1,7 @@
 import R from '@dimforge/rapier3d-compat'
 import type { Obstacles } from './world'
 import * as T from 'three'
+import { chord, leadingZ, span } from './airframe/planform'
 
 export async function collisions(obstacles: Obstacles) {
   await R.init()
@@ -11,7 +12,7 @@ export async function collisions(obstacles: Obstacles) {
     )
   world.step()
   const person = new R.Ball(0.31),
-    wing = new R.Cuboid(5.6, 0.12, 0.81),
+    wing = new R.Cuboid(span + 0.02, 0.12, chord / 2),
     cabin = new R.Cuboid(0.55, 0.65, 2.14)
   const rotation = new T.Quaternion(),
     point = new T.Vector3()
@@ -40,7 +41,7 @@ export async function collisions(obstacles: Obstacles) {
     hits(position: T.Vector3, q: T.Quaternion) {
       return (
         overlaps(position, q, cabin) ||
-        overlaps(point.set(0, 1, 0).applyQuaternion(q).add(position), q, wing)
+        overlaps(point.set(0, 1.1, leadingZ + chord / 2).applyQuaternion(q).add(position), q, wing)
       )
     },
   }

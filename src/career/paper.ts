@@ -348,7 +348,7 @@ export function catalog(c: CanvasRenderingContext2D, owned: readonly Upgrade[], 
   paper(c, '#f8f4ea', 91, 0.02)
   c.fillStyle = '#8c1d18'
   c.fillRect(0, 0, 512, 70)
-  text(c, 'WAG-AERO / CUB PARTS 1997', 20, 44, `bold 22px ${type}`, '#fff3d6')
+  text(c, 'WAG-AERO / PA-18 PARTS 1997', 20, 44, `bold 22px ${type}`, '#fff3d6')
   const next = (Object.keys(upgrades) as Upgrade[]).find((u) => !owned.includes(u))
   if (!next) {
     text(c, 'You have it all.', 30, 160, `bold 30px ${type}`)
@@ -361,7 +361,7 @@ export function catalog(c: CanvasRenderingContext2D, owned: readonly Upgrade[], 
   text(c, '$' + u.price.toLocaleString(), 30, 320, `bold 44px ${type}`, '#8c1d18')
   text(c, 'Installed by Hank, 4 hrs', 30, 360, `18px ${type}`, '#555')
   const kit = equipment(owned)
-  text(c, `Owned: ${Object.entries(kit).filter(([, v]) => v).map(([k]) => upgrades[k as Upgrade].name).join(', ') || 'stock Cub'}`, 30, 420, `16px ${type}`, '#555', 450)
+  text(c, `Owned: ${Object.entries(kit).filter(([, v]) => v).map(([k]) => upgrades[k as Upgrade].name).join(', ') || 'stock PA-18'}`, 30, 420, `16px ${type}`, '#555', 450)
   c.strokeStyle = ink
   c.strokeRect(30, 470, 452, 120)
   text(c, 'ORDER FORM', 44, 500, `bold 18px ${type}`)

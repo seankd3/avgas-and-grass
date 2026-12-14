@@ -1,4 +1,4 @@
-// N72AK as a parts list: a Piper PA-18-150 Super Cub, as the type certificate and the owner's
+// N72AK as a parts list: a PA-18-150, as the type certificate and the owner's
 // handbook give it, on the gear the game draws. Every number the flight model uses is compiled
 // from here (./compile.ts), so changing a part or the loading changes how it flies.
 //
@@ -7,7 +7,7 @@
 //   leading edge, seats at +11 and +37 in, baggage 50 lb at +57, fuel 36 gal in two wing tanks at
 //   +24, oil 8 qt at −36, C.G. range +14.0 to +20.0 at 1750 lb and +10.5 to +20.0 at 1300 lb or
 //   less, main wheels at +2, tailwheel at +200, propeller at −57, control travels.
-// - POH: Piper Super Cub owner's handbook (PA-18-150), Section I specifications and Section III
+// - POH: PA-18 owner's handbook (PA-18-150), Section I specifications and Section III
 //   operation; Section VI rigging.
 // - BL: Vehicle Build Lab's research (crates/aero, crates/buildlab/src/examples/cub.rs,
 //   docs/research/cub-upgrades.md), which cites its own sources.
@@ -18,6 +18,8 @@
 //
 // Positions are stations in inches: [arm aft of the datum, waterline up from the thrust line,
 // buttline to the right]. Masses are in pounds.
+
+import { IN } from './units'
 
 export type Station = [arm: number, wl: number, bl: number]
 
@@ -58,11 +60,20 @@ export const datum = {
   // Where the TCDS datum, the wing's leading edge, sits in the game's body frame (metres forward
   // of and above the airplane's reference point). Placed so the TCDS main-wheel arm (+2 in) falls
   // on the drawn main axle (0.56 m forward), which also puts the TCDS propeller arm (−57) within
-  // 4 cm of the drawn hub. The drawn wing stands 6.6 in forward of this datum (drawn, judgement:
-  // the gear and propeller match the certificate; the drawn wing does not).
-  forward: 0.56 + 2 * 0.0254,
+  // 4 cm of the drawn hub.
+  forward: 0.56 + 2 * IN,
   // The thrust line, the drawn propeller hub's height.
   up: 0.034,
+}
+
+// Axles at rest, in body stations. Arms from TCDS items 201(a) and 203(g).
+// Waterlines are estimates for the bungee legs and leaf spring, giving an
+// 11.5° stance on 29 in tyres. Track is the drawn half-track in metres.
+export const gear = {
+  main: [2, -45, 0] as Station,
+  tail: [200, -16.5, 0] as Station,
+  track: 0.99,
+  tailwheelRadius: 3 * IN,
 }
 
 export const empty: Mass[] = [
@@ -102,21 +113,20 @@ export const empty: Mass[] = [
   { name: 'Tail brace wires and fittings', lb: 4, at: [180, 10, 0], source: 'judgement' },
   // Gear (the tyres are the tyre part's).
   { name: 'Main gear vees, bungees and axles', lb: 36, at: [4, -24, 0], source: 'judgement' },
-  { name: 'Main wheels and brakes', lb: 10, at: [2, -34, 0], source: 'TCDS item 201(a): +10 lb at (+2)' },
-  { name: 'Tailwheel and tail spring', lb: 12, at: [200, -14, 0], source: 'TCDS item 203(g): Scott 3200 at (+200); spring judgement' },
+  { name: 'Main wheels and brakes', lb: 10, at: gear.main, source: 'TCDS item 201(a): +10 lb at (+2)' },
+  { name: 'Tailwheel and tail spring', lb: 12, at: gear.tail, source: 'TCDS item 203(g): Scott 3200 at (+200); spring judgement' },
   // What the itemised parts leave of the handbook's 998 lb standard empty weight.
   { name: 'Paint, dope, hardware and fittings', lb: 26.5, at: [40, 4, 0], spread: [0, 200], source: 'POH empty weight 998 lb less the items above; its spread judgement' },
 ]
 
-// The tyres the game offers, fitted to the main wheels. `radius` is the drawn tyre's (the contact
-// the gear model uses); size and mass are the real part's.
+// Main tyre dimensions in inches, shared by mass, drag, ground contact and the mesh.
 export const tyres = {
   Tundra: {
     name: 'Alaskan Bushwheel 29 classic',
     lb: 31, // each
     diameter: 29, // in
     width: 13,
-    source: 'BL cub-upgrades.md: 29 × 13 in on a 6 in wheel, 31 lb each. The game draws it 0.96 m across (radius 0.48 m), larger than a 29 in tyre: drawn, kept for contact.',
+    source: 'BL cub-upgrades.md: 29 × 13 in on a 6 in wheel, 31 lb each.',
   },
   Standard: {
     name: '8.00-4 Type III, 4 ply, with tube',
@@ -227,7 +237,7 @@ export const drags: { name: string; area: number; at: Station; source: string }[
   { name: 'Jury struts (4)', area: 0.008, at: [22, 25, 0], source: 'Hoerner ch. 6, judgement' },
   // Round 1¼ in tubes, about 22 in each, C_D 1.2: four legs, the cross tube and bungee housings.
   { name: 'Main gear vees and bungees', area: 0.09, at: [4, -24, 0], source: 'Hoerner ch. 3, judgement' },
-  { name: 'Tailwheel and spring', area: 0.01, at: [200, -14, 0], source: 'judgement' },
+  { name: 'Tailwheel and spring', area: 0.01, at: gear.tail, source: 'judgement' },
   // Eight 3/16 in streamline wires about 34 in long, and the elevator and rudder horns and cables.
   { name: 'Tail brace wires and horns', area: 0.02, at: [180, 10, 0], source: 'Hoerner, judgement' },
   { name: 'Steps, antennas, lights, pitot', area: 0.012, at: [30, 0, 0], source: 'judgement' },
@@ -327,16 +337,4 @@ export const pitot = {
   from: 0.05, // rad of wing angle of attack where the error starts (about 75 mph)
   to: 0.2, // and where it is full (the clean stall)
   source: 'judgement, fitted to the POH flaps-up stall',
-}
-
-// The gear as drawn (src/airframe/gear.ts, src/sim/gear.ts): the main axles 0.56 m forward of the
-// reference point (TCDS +2 in by the datum's placing) and 0.99 m either side; the tailwheel
-// 4.43 m behind on level ground, which is +204 in against the TCDS's +200 (drawn).
-export const gear = {
-  mainAhead: 0.7, // m, contact ahead of the reference point on level ground at rest
-  tailBehind: 4.43,
-  track: 0.99,
-  threePoint: 0.13, // rad, the drawn three-point attitude
-  height: 0.92, // m from the reference point down to the main axle at rest
-  tailwheelRadius: 0.0762,
 }

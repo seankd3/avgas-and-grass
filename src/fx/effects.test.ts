@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { Plane } from '../flight'
 import { altitude, river, strips } from '../land'
 import { Atmosphere } from '../weather/atmosphere'
-import { propeller, threePoint } from '../sim/gear'
+import { propeller } from '../sim/gear'
 import { createEffects } from '.'
 import { rotation } from './engine'
 import { puddles } from './trails'
@@ -19,7 +19,8 @@ function rig() {
   for (const sign of [-1, 1]) {
     const axle = new T.Group()
     axle.name = sign < 0 ? 'Left axle' : 'Right axle'
-    axle.position.set(sign * 0.99, (-0.92 - 0.56 * Math.sin(threePoint)) / Math.cos(threePoint), -0.56)
+    const { main, track } = p.craft.gear
+    axle.position.set(sign * track, main[1], -main[0])
     root.add(axle)
   }
   const effects = createEffects(scene, root, weather)

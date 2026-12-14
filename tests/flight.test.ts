@@ -13,7 +13,7 @@ describe('airstrip', () => {
     expect(p.ground).toBe(true)
     const y = p.y
     p.swap()
-    expect(p.y).toBeCloseTo(y - 0.15)
+    expect(p.y).toBeCloseTo(y - 0.075) // 7 in less diameter, pivoting about the tailwheel
     run(p, 1, {})
     expect(p.agl).toBeCloseTo(0)
     expect(p.crash).toBe('')
@@ -267,14 +267,14 @@ describe('ground handling', () => {
     expect(right).toBeCloseTo(left, 2)
     expect(tail).toBeGreaterThan(0.01)
     expect(p.rumble).toBe(0)
-    expect(p.pitch).toBeCloseTo(0.13, 2)
+    expect(p.pitch).toBeCloseTo(11.5 * rad, 2)
   })
   it('follows the slope of a hillside, holds there on the brakes and rolls downhill without them', () => {
     const hill = hillside()
     const p = new Plane()
     park(p, hill.x, hill.z, hill.downhill)
     // Nose down the hill by the slope, give or take the three-point attitude.
-    expect(p.pitch).toBeLessThan(0.13 - hill.slope * 0.6)
+    expect(p.pitch).toBeLessThan(11.5 * rad - hill.slope * 0.6)
     const x = p.x,
       z = p.z
     run(p, 10, { brake: true })
@@ -362,15 +362,16 @@ describe('ground handling', () => {
     expect(p.agl).toBeCloseTo(0, 2)
     expect(p.speed).toBe(0)
   })
-  it('strikes a wingtip when it touches down steeply banked', () => {
+  // The old strike probe was 0.45 m high, over half a metre below the
+  // actual wingtip. The low main can now take the first load at 0.5 rad.
+  it.each([[0.5, ''], [35 * rad, 'Wing strike']] as const)('checks wing clearance on touchdown at %f rad', (bank, crash) => {
     const p = new Plane()
     p.reset(0, true)
     p.y = altitude(p.x, p.z) + p.clearance + 1.5
-    p.bank = 0.5
+    p.bank = bank
     p.vy = -1
-    // Held in a 30° bank onto the ground.
     const a = new Pilot()
-    for (let i = 0; i < 3 / step && !p.crash; i++) p.tick({ ...neutral, roll: a.bank(p, 0.5) })
-    expect(p.crash).toBe('Wing strike')
+    for (let i = 0; i < 3 / step && !p.crash; i++) p.tick({ ...neutral, roll: a.bank(p, bank) })
+    expect(p.crash).toBe(crash)
   })
 })

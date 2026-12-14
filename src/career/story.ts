@@ -725,7 +725,7 @@ export const scenes: Scene[] = [
     on: 'takeoff',
     need: { all: ['flown'], none: ['met-royce'] },
     set: ['met-royce'],
-    note: 'TULLEY AIR, Otter Bar. Offer for Spruce Creek Air Service, the Cub, and the mail contract: $38,000. Good till freeze-up. R. Tulley',
+    note: 'TULLEY AIR, Otter Bar. Offer for Spruce Creek Air Service, N72AK, and the mail contract: $38,000. Good till freeze-up. R. Tulley',
     say: [
       ['royce', "Two Alpha Kilo, Tulley Air, {outpost}. So you're the one Arne left it to. Royce Tulley. Welcome to the country. My offer's in writing on Marge's desk. Fair price, too. Look at it again after your first winter."],
       ['marge', "Ignore him, hon. He's been trying to buy Arne out since nineteen seventy-nine."],

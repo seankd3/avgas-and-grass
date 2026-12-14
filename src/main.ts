@@ -701,10 +701,18 @@ function groundHit() {
   camera.getWorldDirection(ray)
   picker.set(camera.position, ray)
   picker.far = 3
-  // Glass doesn't count: you look through the windshield at the ground.
+  // Only visible, opaque parts count: you look through the glass, and hidden hit volumes for
+  // cockpit controls or a stowed GPS don't block the view.
+  const shown = (o: T.Object3D | null): boolean => !o || (o.visible && shown(o.parent))
   const solid = picker
     .intersectObjects([aircraftModel.root, nav.root], true)
-    .some((hit) => [(hit.object as T.Mesh).material].flat().some((m) => m && !m.transparent))
+    .some(
+      (hit) =>
+        shown(hit.object) &&
+        [(hit.object as T.Mesh).material]
+          .flat()
+          .some((m) => m && m.visible && !m.transparent && m.opacity >= 0.99 && m.colorWrite !== false),
+    )
   if (solid) return undefined
   const at = camera.position.clone()
   // Only distant ground locks; close by, the view stays free.

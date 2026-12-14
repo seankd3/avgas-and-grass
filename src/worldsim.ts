@@ -11,13 +11,18 @@ export class Region {
   head = new Uint16Array(cells)
   flow = new Uint8Array(cells)
   water = new Uint8Array(cells)
+  habitat = new Uint8Array(9 * cells)
 
   put(row: number, col: number, bytes: Uint8Array) {
-    if (bytes.length !== 4 * count) throw Error('Invalid world tile')
+    if (bytes.length !== 13 * count) throw Error('Invalid world tile')
     let k = 0
     for (let z = 0; z < side; z++) {
       let h = 0
       let i = (row * (side - 1) + z) * width + col * (side - 1)
+      for (let p = 0; p < 9; p++) {
+        const offset = (4 + p) * count + k
+        this.habitat.set(bytes.subarray(offset, offset + side), p * cells + i)
+      }
       for (let x = 0; x < side; x++, i++, k++) {
         h = (h + bytes[k] + (bytes[k + count] << 8)) & 65535
         this.head[i] = h
@@ -83,4 +88,29 @@ export function runoff(x: number, z: number) {
   const i = Math.round((z + limit) / 20) * width + Math.round((x + limit) / 20)
   const flow = region.flow[i], water = region.water[i]
   return { angle: (flow & 7) * Math.PI / 4, area: 2 ** ((flow >> 3) / 2), stream: water > 220 && water < 255 }
+}
+
+// Bilinear lookup in the same lattice as terrain. Two square-root densities
+// share a byte. Interpolate after decoding so cover is linear across seams.
+export function ecology(x: number, z: number) {
+  if (!region || Math.abs(x) > limit || Math.abs(z) > limit) return
+  const u = (x + limit) / 20, v = (z + limit) / 20
+  const a = Math.min(width - 2, Math.floor(u)), b = Math.min(width - 2, Math.floor(v))
+  const i = b * width + a, tx = u - a, tz = v - b
+  const data = region.habitat
+  function sample(field: number) {
+    const k = i + (field >> 1) * cells
+    const shift = (field & 1) * 4
+    const nw = (data[k] >> shift) & 15, ne = (data[k + 1] >> shift) & 15
+    const sw = (data[k + width] >> shift) & 15, se = (data[k + width + 1] >> shift) & 15
+    return ((1 - tz) * ((1 - tx) * nw * nw + tx * ne * ne)
+      + tz * ((1 - tx) * sw * sw + tx * se * se)) / 225
+  }
+  return {
+    blackSpruce: sample(0), whiteSpruce: sample(1), birch: sample(2), aspen: sample(3),
+    balsamPoplar: sample(4), willow: sample(5), alder: sample(6), dwarfBirch: sample(7),
+    tussock: sample(8), heath: sample(9), scree: sample(10), canopy: sample(11),
+    moisture: sample(12), wetness: sample(13), soil: sample(14), permafrost: sample(15),
+    burnAge: data[i + (tx < 0.5 ? 0 : 1) + (tz < 0.5 ? 0 : width) + 8 * cells],
+  }
 }

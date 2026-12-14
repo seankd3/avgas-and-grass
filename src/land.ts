@@ -1,5 +1,5 @@
 import { elevation, region, inland } from './worldsim.ts'
-export { worldReady } from './worldsim.ts'
+export { ecology, worldReady } from './worldsim.ts'
 
 export const clamp = (n: number, lo = 0, hi = 1) => Math.max(lo, Math.min(n, hi))
 export const blend = (a: number, b: number, t: number) => a + (b - a) * t

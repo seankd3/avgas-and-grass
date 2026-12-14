@@ -24,3 +24,17 @@ the three low bits, and depth (see src/worldsim.ts). The bed is head less
 depth. The graph is acyclic through equal-height lake cells. The tidal
 network retains its continuous bank function and sea level. The navigation
 worker, tile builder and main thread read the same immutable survey.
+
+The next eight planes pair square-root encoded four-bit fields in the order
+listed in ecology.py, low nibble first. The last plane is time since fire
+in years, with 255 for unburned mature forest. Temperature, aspect, lee
+shadow, runoff and sediment history feed suitability. Competition divides
+the available canopy and remaining light among species. Six past fire
+seasons spread across an 80 m fuel grid with wet barriers. These are
+procedural scenarios, not a reconstruction of actual Alaska fire records.
+
+The public `ecology(x,z)` in src/land.ts returns undefined without a survey.
+It supplies absolute fractional densities, canopy, moisture, wetness, soil
+depth and permafrost indices, and burnAge in years. The forest branch owns
+the stand worker and tree selection adapter. Give terrain-reading workers
+the name world-sim in survey mode and await worldReady before sampling.

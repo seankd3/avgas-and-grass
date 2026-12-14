@@ -1,6 +1,7 @@
 """20 m cells in metres, rows southward. CPU priority flood + CUDA erosion."""
 import ctypes as ct
 import gzip
+from ecology import habitat
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -102,7 +103,7 @@ def drainage(bed):
     return water,flow
 
 
-def pack(water,flow):
+def pack(water,flow,plants):
     total = 0
     for j in range(5):
         for k in range(5):
@@ -111,6 +112,7 @@ def pack(water,flow):
             h[:,1:] = np.diff(h,axis=1)
             # Separate byte planes improve DEFLATE's match length.
             raw = b''.join(p.tobytes() for p in (h.astype('u1'),(h>>8).astype('u1'),flow[s],water[s]))
+            raw += b"".join(a[s].tobytes() for a in plants)
             tile = gzip.compress(raw,compresslevel=6,mtime=0)
             Path(f'public/worldsim/{j}-{k}.bin').write_bytes(tile)
             total += len(tile)
@@ -119,4 +121,5 @@ def pack(water,flow):
 
 bed,erosion,deposition = landscape()
 water,flow = drainage(bed)
-pack(water,flow)
+plants = habitat(bed,area,water,ice,shore,rock,erosion,deposition,ramp,field)
+pack(water,flow,plants)

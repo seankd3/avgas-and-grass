@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { apron, bank, barren, noise, random, stripDistance, strips } from '../../land'
+import { apron, bank, barren, ecology, noise, random, stripDistance, strips } from '../../land'
 import { plotCache } from '../../render/plots'
 import { canopy } from '../canopy'
 
@@ -46,11 +46,14 @@ export function groundPlots(
         if (patch < (inner ? 0.1 : 0.17)) continue
         const y = surface(x, z)
         if (y < 0.6 || y > 575) continue
+        const habitat = ecology(x, z)
+        if (habitat && scale < habitat.scree) continue
         obj.rotation.set(0, angle, 0)
-        const moist = shore < 53 || noise(x / 17 + 7, z / 18) > 0.68
+        const moist = habitat ? habitat.wetness + habitat.tussock > 0.5 :
+          shore < 53 || noise(x / 17 + 7, z / 18) > 0.68
         const heath = noise(x / 8 - 13, z / 6)
         let mesh: T.InstancedMesh
-        if (!inner && i === 0 && canopy(x, z) > 0.43 && angle < 2.7) {
+        if (!inner && i === 0 && (habitat?.canopy ?? canopy(x, z)) > 0.43 && angle < 2.7) {
           mesh = logs
           const length = 2.85 + scale ** 1.55 * 4.35
           const dx = Math.cos(angle) * length * 0.5,
@@ -60,9 +63,11 @@ export function groundPlots(
           obj.position.set(x, (left + right) * 0.5 + 0.015 * length, z)
           obj.rotation.z = Math.atan2(right - left, length)
           obj.scale.setScalar(length)
-        } else if (!inner && i < 6 && shore < 88 && y < 145 && heath + roll * 0.27 > 0.63) {
+        } else if (!inner && i < 6 && (habitat
+          ? roll < habitat.alder + habitat.willow
+          : shore < 88 && y < 145 && heath + roll * 0.27 > 0.63)) {
           // Flexible, multi-stem river brush never enters the solid tree list.
-          mesh = shore < 32 ? willow : alder
+          mesh = (habitat ? roll < habitat.willow : shore < 32) ? willow : alder
           const h = 0.76 + 1.46 * scale
           obj.position.set(x, y - 0.075, z)
           obj.scale.set(h * 1.52, h, h * 1.52)
@@ -70,10 +75,10 @@ export function groundPlots(
           const cushion = inner && roll < 0.15
           const blades = inner && roll > 0.57
           const bush = !inner && roll < 0.24
-          const flower = bush && heath > 0.64 && roll < 0.085
+          const flower = bush && (habitat && habitat.burnAge < 15 || heath > 0.64 && roll < 0.085)
           if (blades) mesh = singles
           else if (cushion) mesh = moist ? moss : heath > 0.49 ? reindeer : lichen
-          else if (bush) mesh = flower ? fireweed : patch > 0.53 ? dwarf : berry
+          else if (bush) mesh = flower ? fireweed : (habitat ? patch < habitat.dwarfBirch : patch > 0.53) ? dwarf : berry
           // Only mature tussocks set seed. The same heath field groups
           // them into drifts, more frequent along the wet margins.
           else mesh = !inner && heath > (moist ? 0.45 : 0.65) && roll < 0.64 ? sedge : grass

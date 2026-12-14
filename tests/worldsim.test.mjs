@@ -61,3 +61,25 @@ it('drains every baked cell downhill through flats and lakes to tide or a map ed
   expect(channels).toBeGreaterThan(1000)
   expect(lakes).toBeGreaterThan(1000)
 })
+
+it('samples the complete succession and soil fields at corners, seams and across habitats', async () => {
+  const { ecology } = await import('../src/land')
+  const peaks = {}, ages = new Set()
+  for (let z = -22000; z <= 22000; z += 200)
+    for (let x = -22000; x <= 22000; x += 200) {
+      const {burnAge,...fields} = ecology(x,z)
+      ages.add(burnAge)
+      for (const [name,value] of Object.entries(fields)) {
+        if (!(value >= 0 && value <= 1)) throw Error(name + ' out of range')
+        peaks[name] = Math.max(peaks[name] || 0, value)
+      }
+    }
+  expect(Object.keys(peaks)).toHaveLength(16)
+  expect(Math.min(...Object.values(peaks))).toBeGreaterThan(.01)
+  expect(Math.min(...ages)).toBeLessThan(10)
+  expect(Math.max(...ages)).toBe(255)
+  expect(ages.size).toBeGreaterThan(4)
+  expect(ecology(22001,0)).toBeUndefined()
+  for (let x = -13200; x < 22000; x += 8800)
+    expect(ecology(x-.001,65).canopy).toBeCloseTo(ecology(x+.001,65).canopy,3)
+})

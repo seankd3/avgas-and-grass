@@ -495,6 +495,11 @@ export function engine(body: T.Group, root: T.Group, m: Finishes) {
     prop.visible = rpm < 900 || (!cockpit && rpm < 1300)
     disc.visible = rpm > 500
     blur.opacity = (cockpit ? 0.021 : 0.095) * Math.min(1, (rpm - 500) / 700)
-    hub.rotation.z -= dt * (rpm < 400 ? (rpm * Math.PI) / 30 : 41.9 + ((rpm - 400) / 2300) * 70)
+    // Inside the cockpit at cruise rpm, the blades are replaced by the blur disc
+    // and the nose flange sits occluded below the cowling brow; skip spinning
+    // the hub so its batched hardware and shadow caster stay clean.
+    if (rpm > 0 && (prop.visible || !cockpit)) {
+      hub.rotation.z -= dt * (rpm < 400 ? (rpm * Math.PI) / 30 : 41.9 + ((rpm - 400) / 2300) * 70)
+    }
   }
 }

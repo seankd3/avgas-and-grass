@@ -33,7 +33,11 @@ export function aircraft(scene: T.Scene) {
   const tires = gear(body, root, m, tail.rudder)
   const cockpitControls = new CockpitControls()
   const lining = group(body)
+  const beforeInterior = root.children.length
   const instruments = cockpitInterior(root, lining, cabin, cockpitControls)
+  for (let i = beforeInterior; i < root.children.length; i++) {
+    root.children[i].userData.interior = true
+  }
   hangDoors(lining, doors, cabin)
   bake(body, true)
   root.traverse((o) => {
@@ -52,6 +56,7 @@ export function aircraft(scene: T.Scene) {
     root.position.set(p.x, p.y, p.z)
     root.rotation.set(p.pitch, -p.heading, -p.bank, 'YXZ')
   }
+  let posedInterior = false
   // `systems` is this run's readout, passed every frame: the airplane model outlives a code swap
   // of main.ts, and a readout kept from an earlier run would freeze the prop and the gauges.
   function pose(p: Plane, systems: Readout, dt: number, flying: boolean, cockpit: boolean) {
@@ -65,8 +70,11 @@ export function aircraft(scene: T.Scene) {
     }
     tires(p, cockpit)
     wreckage.update(p, dt)
-    instruments(p, motion, systems)
-    updateBatches()
+    if (cockpit || !posedInterior) {
+      instruments(p, motion, systems)
+      posedInterior = true
+    }
+    updateBatches(cockpit)
   }
   return { illuminate: cabinLighting(root, cabin.glass), root, place, pose, cockpitControls, anchors, ...doors }
 }

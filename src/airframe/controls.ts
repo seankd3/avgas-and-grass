@@ -13,8 +13,11 @@ type Pilot = Pick<Plane, 'trim' | 'throttle'> & {
 }
 
 function follow(position: number, target: number, rate: number, dt: number) {
+  if (dt <= 0) return position
+  if (Math.abs(target - position) <= 1e-4) return target
   const step = (target - position) * (1 - Math.exp(-24 * dt))
-  return position + clamp(step, -rate * dt, rate * dt)
+  const next = position + clamp(step, -rate * dt, rate * dt)
+  return Math.abs(target - next) <= 1e-4 ? target : next
 }
 
 export class ControlMotion {

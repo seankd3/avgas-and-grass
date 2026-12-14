@@ -87,3 +87,24 @@ it('combines mixed paint while only the moving caster enters the shadow layer', 
   expect(colour.getVisibleAt(1)).toBe(false)
   expect(colour.getVisibleAt(0)).toBe(true)
 })
+
+it('skips cockpit-interior batch updates while outside after the initial pose', () => {
+  const root = new T.Group(),
+    body = group(root),
+    exterior = group(root),
+    interior = group(root)
+  interior.userData.interior = true
+  const paint = new T.MeshStandardMaterial()
+  box(exterior, paint, 0, 0, 0, 1, 1, 1).castShadow = false
+  box(interior, paint, 0, 0, 0, 1, 1, 1).castShadow = false
+  const update = batchMovingParts(root, body)
+  const batch = root.children.find((o) => o instanceof T.BatchedMesh)!
+  update(false)
+  exterior.position.x = 2
+  interior.position.x = 3
+  update(false)
+  expect(batch.getMatrixAt(0, new T.Matrix4()).elements[12]).toBe(2)
+  expect(batch.getMatrixAt(1, new T.Matrix4()).elements[12]).toBe(0)
+  update(true)
+  expect(batch.getMatrixAt(1, new T.Matrix4()).elements[12]).toBe(3)
+})

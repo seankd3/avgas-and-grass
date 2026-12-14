@@ -425,7 +425,19 @@ export function empennage(body: T.Group, root: T.Group, m: Finishes, tape: T.Mat
     cables.instanceMatrix.needsUpdate = true
   }
   rig()
+  let lastTrim = 0,
+    lastPitch = 0,
+    lastRudder = 0
   function pose(motion: ControlMotion) {
+    if (
+      Math.abs(motion.trim - lastTrim) <= 1e-5 &&
+      Math.abs(motion.pitch - lastPitch) <= 1e-5 &&
+      Math.abs(motion.rudder - lastRudder) <= 1e-5
+    )
+      return
+    lastTrim = motion.trim
+    lastPitch = motion.pitch
+    lastRudder = motion.rudder
     const angle = -motion.trim * rad * (motion.trim > 0 ? 4 : 2.5)
     incidence(angle)
     pitch(angle - motion.pitch * rad * (motion.pitch > 0 ? 25 : 15))

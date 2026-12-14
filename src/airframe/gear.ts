@@ -361,6 +361,8 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       chain.quaternion.setFromUnitVectors(up, delta.normalize())
     }
   })
+  let lastRudder = NaN,
+    lastSpring = NaN
   return (p: Plane, cockpit: boolean) => {
     contact.visible = !cockpit && p.ground && p.speed < 6 && !!runway(p.x, p.z)
     if (contact.visible) {
@@ -383,7 +385,7 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       leg.scale.y = (y + 0.36) / (mainY + 0.36)
       shock.scale.y = (y + 0.562) / (mainY + 0.562)
       wheel.position.y = hubs[i].position.y = y
-      hubs[i].rotation.z = (i ? 1 : -1) * p.rumble * 0.016 * Math.sin(p.time * 67)
+      hubs[i].rotation.z = cockpit ? 0 : (i ? 1 : -1) * p.rumble * 0.016 * Math.sin(p.time * 67)
       // Damage (src/sim/damage): a bent or folded vee swings the wheel up and out about the
       // longeron, the shock strut follows it, and a flat tyre sags onto its rim.
       const s = i ? 1 : -1
@@ -403,6 +405,14 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       Math.asin(clamp(Math.sin(restAngle) - travel(2) / Math.hypot(down, aft), -1, 1)) -
       restAngle -
       0.35 * smooth(0.4, 0.9, p.damage?.parts.tailwheel ?? 0)
-    for (const pose of chains) pose()
+    if (
+      !cockpit &&
+      (Math.abs(rudder.rotation.y - lastRudder) > 1e-5 ||
+        Math.abs(spring.rotation.x - lastSpring) > 1e-5)
+    ) {
+      lastRudder = rudder.rotation.y
+      lastSpring = spring.rotation.x
+      for (const pose of chains) pose()
+    }
   }
 }

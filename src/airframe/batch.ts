@@ -31,10 +31,17 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
     geometry: T.BufferGeometry
     source: T.Mesh
     parent: T.Object3D
+    interior: boolean
     lastVisible: boolean | undefined
     hasMatrix: boolean
     lastMatrix: Float32Array
   }[] = []
+  function isInterior(source: T.Mesh) {
+    for (let node: T.Object3D | null = source; node && node !== root; node = node.parent) {
+      if (node.userData?.interior) return true
+    }
+    return false
+  }
   function build(material: T.Material, set: T.Mesh[], cast: boolean, depth = false) {
     const count = set.reduce(
       (sum, o) => sum + (o.geometry.index?.count ?? o.geometry.attributes.position.count),
@@ -84,6 +91,7 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
         geometry,
         source,
         parent: source.parent!,
+        interior: isInterior(source),
         lastVisible: undefined,
         hasMatrix: false,
         lastMatrix: new Float32Array(16),
@@ -108,9 +116,10 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
   for (const [side, set] of depthSets) build(new T.MeshBasicMaterial({ side }), set, true, true)
   for (const { source } of parts) source.removeFromParent()
   const matrix = new T.Matrix4()
-  const update = () => {
+  const update = (cockpit = true) => {
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i]
+      if (!cockpit && part.interior && part.hasMatrix) continue
       const { batch, id, source, parent } = part
       let visible = source.visible
       if (visible) {

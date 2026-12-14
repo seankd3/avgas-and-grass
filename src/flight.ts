@@ -16,6 +16,11 @@ export type Controls = {
   brake: boolean
   brakeLeft?: number
   brakeRight?: number
+  // From src/systems: the engine's power as a share of a full-throttle static run (0 when it
+  // isn't running, lagging the throttle as the prop spools) and its rpm. Without them the
+  // throttle lever stands in.
+  engine?: number
+  rpm?: number
 }
 export const neutral: Controls = { power: 0, pitch: 0, roll: 0, rudder: 0, brake: false }
 
@@ -260,8 +265,11 @@ export class Plane {
       yr = this.yawRate
 
     // Fixed-pitch propeller: thrust falls with airspeed, and at idle it windmills as drag.
+    // The systems' power already includes idle thrust, so the lever's idle term goes with it.
+    const power = c.engine ?? this.throttle
     const thrust =
-      A.thrust * (this.throttle * (1 - (V / A.pitchSpeed) ** 2) + 0.04 * (1 - (V / 25) ** 2))
+      A.thrust *
+      (power * (1 - (V / A.pitchSpeed) ** 2) + (c.engine === undefined ? 0.04 : 0) - 0.04 * (V / 25) ** 2)
     const wash = Math.max(0, thrust) / A.disc // slipstream pressure over the tail
     const qt = q + 0.35 * wash
 
@@ -298,9 +306,9 @@ export class Plane {
     const pHat = (p * A.span) / (2 * Vs),
       rHat = (yr * A.span) / (2 * Vs),
       qHat = (pq * A.chord) / (2 * Vs)
-    const spin = 100 + 170 * this.throttle // propeller rad/s
+    const spin = c.rpm !== undefined ? (c.rpm * Math.PI) / 30 : 100 + 170 * this.throttle // propeller rad/s
     const gyro = 2 * spin // propeller angular momentum
-    rollMoment += -100 * (this.throttle - 0.6) // engine torque, rigged out at cruise power
+    rollMoment += -100 * (power - 0.6) // engine torque, rigged out at cruise power
     let pitchMoment =
       q * A.area * A.chord *
         (-0.9 * Math.sin(alpha - trimAlpha(this.trim)) - 15 * qHat - 0.08 * this.stalled - 0.04 * this.flap) +

@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { sightZ } from '../airframe/planform'
 import { rad, type Plane } from '../flight'
+import type { Readout } from '../systems'
 import type { ControlMotion } from '../airframe/controls'
 import { bake, box, group, mesh, rod, sphere } from '../shapes'
 import { canvas, floorboards, texture, type Finishes } from './materials'
@@ -398,8 +399,8 @@ export function cockpitInterior(
   glazing(fixed, m, label)
   mapPocket(fixed, m)
   const move = controls(root, fixed, m, interaction, label)
-  return (p: Plane, motion: ControlMotion) => {
-    instruments(p, motion.trim)
+  return (p: Plane, motion: ControlMotion, systems: Readout) => {
+    instruments(p, systems, motion.trim)
     feetAndStick(motion)
     move(motion)
     interaction.pose()

@@ -3,6 +3,7 @@ import { box, group, mesh, rod, sphere } from '../shapes'
 import { centers, gauges } from '../gauges'
 import { random } from '../land'
 import type { Plane } from '../flight'
+import type { Readout } from '../systems'
 import type { Placard } from './placards'
 import type { CockpitControls } from './interaction'
 import { canvas, texture, type Finishes } from './materials'
@@ -160,8 +161,10 @@ function compass(parent: T.Group, fixed: T.Group, m: Finishes, label: Placard) {
   c.font = 'bold 26px sans-serif'
   c.textAlign = 'center'
   c.fillStyle = '#fff2cb'
+  // A wet compass is read off the rim of a card that stays pointing north, on its side nearest the
+  // pilot, so its numbers run backwards: heading north, 3 (030°) shows left of N and 33 right.
   for (let i = 0; i <= 72; i++) {
-    const x = (i * 1024) / 72
+    const x = ((72 - i) * 1024) / 72
     c.fillRect(x - 1, 1, 2, i % 2 ? 6 : 11)
     if (!(i % 6)) c.fillText('NESW'[(i / 18) % 4] ?? String(i / 2), x, 39)
   }
@@ -177,7 +180,7 @@ function compass(parent: T.Group, fixed: T.Group, m: Finishes, label: Placard) {
   card.position.z += 0.044
   box(housing, m.red, 0, 0.013, 0.045, 0.002, 0.013, 0.002)
   return (heading: number) => {
-    map.offset.x = heading / (2 * Math.PI) - 0.06
+    map.offset.x = -heading / (2 * Math.PI) - 0.06
   }
 }
 
@@ -359,8 +362,8 @@ export function instrumentPanel(
       plunger.position.z = s[key] ? 0.038 : 0
     })
   }
-  return (p: Plane, trimPosition: number) => {
-    update(p, trimPosition)
+  return (p: Plane, systems: Readout, trimPosition: number) => {
+    update(p, systems, trimPosition)
     direction(p.heading)
   }
 }

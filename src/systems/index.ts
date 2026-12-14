@@ -12,6 +12,7 @@ import * as fuel from './fuel'
 import * as electrics from './electrics'
 import { exteriorLights } from './lights'
 import { fuelSights } from './sight'
+import { airframeIce } from './ice'
 
 export { anchors } from '../airframe/lights'
 export { RATED_RPM } from './engine'
@@ -19,10 +20,16 @@ export { RATED_RPM } from './engine'
 const P0 = 101_325
 const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
 
-/** What the systems need from the airplane. */
-export type Flying = { x: number; y: number; z: number; speed: number; throttle: number }
+/**
+ * What the systems need from the airplane: where it is, its true airspeed (m/s) and throttle,
+ * and optionally `indicated`, the calibrated airspeed its pitot sees (src/flight.ts).
+ */
+export type Flying = { x: number; y: number; z: number; speed: number; throttle: number; indicated?: number }
 
-/** What they need from the weather: temperature at altitude, moisture and airframe icing. */
+/**
+ * What they need from the weather: temperature at altitude, moisture, the rate ice is building
+ * and, optionally, the ice already on the airframe (0..1) to show on the struts.
+ */
 export type Weather = {
   sample(at: { x: number; y: number; z: number }): {
     temp: number
@@ -31,6 +38,7 @@ export type Weather = {
     cloud: number
   }
   icingRate: number
+  icing?: number
 }
 
 /** Switch positions for each way a flight can begin. */
@@ -94,6 +102,8 @@ export function readout() {
     busPowered: false,
     pitotBlocked: false,
     indicatedSpeed: 0, // m/s the airspeed indicator shows
+    altimeter: 0, // m the altimeter shows, set to standard sea-level pressure (29.92 inHg)
+    climb: 0, // m/s the vertical speed indicator shows
     defrost: 0, // 0..1 warm air on the windshield from cabin heat
     lamps: { nav: 0, strobe: 0, landing: 0 },
   }
@@ -101,6 +111,13 @@ export function readout() {
 export type Readout = ReturnType<typeof readout>
 
 export type Snapshot = ReturnType<Systems['snapshot']>
+
+/** The air's pressure at the airplane in the standard atmosphere (the weather has no highs or lows yet), Pa. */
+const staticPressure = (plane: Flying) => P0 * (1 - 2.25577e-5 * Math.max(0, plane.y)) ** 5.25588
+/** The altitude of a static pressure in the standard atmosphere, m: what the altimeter reads. */
+export function pressureAltitude(pressure: number) {
+  return (1 - (pressure / P0) ** (1 / 5.25588)) / 2.25577e-5
+}
 
 export class Systems {
   engine = engine.warm()
@@ -110,10 +127,12 @@ export class Systems {
   private reported = false
   time = 0
   private primerOut?: boolean
+  private staticAltitude?: number // the last step's pressure altitude, for the VSI
   private bus = electrics.dead()
   readonly read = readout()
   private lights?: ReturnType<typeof exteriorLights>
   private sights?: ReturnType<typeof fuelSights>
+  private ice?: ReturnType<typeof airframeIce>
 
   constructor(
     private weather?: Weather,
@@ -122,6 +141,7 @@ export class Systems {
     if (model) {
       this.lights = exteriorLights(model.root, model.scene)
       this.sights = fuelSights(model.root)
+      this.ice = airframeIce(model.root)
     }
   }
 
@@ -151,16 +171,18 @@ export class Systems {
       const settings = this.settings(configurations.running as CockpitState, plane.throttle, 0)
       this.engine.rpm = engine.steadyRpm(this.engine, settings, air, plane.speed)
     }
-    this.read.indicatedSpeed = plane?.speed ?? 0
+    this.read.indicatedSpeed = plane?.indicated ?? plane?.speed ?? 0
+    this.read.altimeter = plane ? pressureAltitude(staticPressure(plane)) : 0
+    this.read.climb = 0
+    this.staticAltitude = undefined
   }
 
   private air(plane?: Flying): engine.Air {
     if (!plane || !this.weather) return engine.standardAir
     const s = this.weather.sample(plane)
-    const height = Math.max(0, plane.y)
     return {
       temperature: s.temp + 273.15,
-      pressure: P0 * (1 - 2.25577e-5 * height) ** 5.25588,
+      pressure: staticPressure(plane),
       // No dew point in the weather yet: cloud, rain and mist mean saturated air.
       humidity: clamp(0.45 + 0.55 * Math.max(s.liquid, s.rain, s.cloud)),
     }
@@ -221,10 +243,12 @@ export class Systems {
     const out = engine.step(this.engine, this.settings(c, plane.throttle, starter), air, plane.speed, dt)
     const share = fuel.draw(this.fuel, c.fuelSelector, out.fuelFlow / engine.FUEL_DENSITY, dt)
 
-    // The pitot tube ices in supercooled moisture unless its heater has the watts to keep it clear.
+    // The pitot tube ices only in supercooled cloud or rain (the weather's icing rate is zero in
+    // clear or above-freezing air) unless its heater has the watts to keep it clear. Above
+    // freezing it melts, faster the warmer; the heater clears a blocked tube in about ten seconds.
     const heated = c.pitotHeat && powered > 0.5
     const iceRate = this.weather?.icingRate ?? 0
-    const melt = (heated ? 0.08 : 0) + (celsius > 2 ? 0.01 : 0)
+    const melt = (heated ? 0.08 : 0) + 0.02 * clamp(celsius / 5)
     this.pitotIce = clamp(this.pitotIce + (heated ? 0 : iceRate * 6 - 0.0005) * dt - melt * dt)
 
     const r = this.read
@@ -251,7 +275,7 @@ export class Systems {
     r.pitotBlocked = this.pitotIce > 0.5
     // Blocked, the pitot's trapped pressure leaks out of its drain hole and the needle sinks.
     const sigma = air.pressure / P0 / (air.temperature / 288.15)
-    const target = r.pitotBlocked ? 0 : plane.speed * Math.sqrt(sigma)
+    const target = r.pitotBlocked ? 0 : (plane.indicated ?? plane.speed * Math.sqrt(sigma))
     r.indicatedSpeed += (target - r.indicatedSpeed) * Math.min(1, dt / (r.pitotBlocked ? 5 : 0.15))
     // One bad air sample must not jam a needle for the rest of the flight: NaN never decays.
     if (!Number.isFinite(r.indicatedSpeed) || !Number.isFinite(r.rpm)) {
@@ -265,6 +289,14 @@ export class Systems {
       if (!Number.isFinite(this.engine.rpm)) this.engine.rpm = 0
       r.rpm = this.engine.rpm
     }
+    // The static port: the altimeter's capsule follows within a fraction of a second; the VSI
+    // reads the rate through its calibrated leak, so it shows a trend at once and settles in a
+    // few seconds (time constant 2 s).
+    const altitude = pressureAltitude(staticPressure(plane))
+    const rate = this.staticAltitude === undefined ? 0 : (altitude - this.staticAltitude) / dt
+    this.staticAltitude = altitude
+    r.altimeter += (altitude - r.altimeter) * Math.min(1, dt / 0.3)
+    r.climb += (rate - r.climb) * Math.min(1, dt / 2)
     // Cabin heat comes off the exhaust shroud, so it is warm only with the engine running warm.
     r.defrost = c.cabinHeat ? clamp((this.engine.head - 320) / 80) * (r.running ? 1 : 0.3) : 0
     // Lamps glow with the share of their watts they get; the strobes double-flash each 1.2 s.
@@ -275,10 +307,11 @@ export class Systems {
     r.lamps.strobe = c.strobe && powered > 0.6 ? flash : 0
   }
 
-  /** Moves and lights the lamps and the fuel sight columns. Call once a frame. */
+  /** Moves and lights the lamps, the fuel sight columns and the ice. Call once a frame. */
   pose() {
     this.lights?.update(this.read.lamps)
     this.sights?.update(this.fuel.left, this.fuel.right)
+    this.ice?.update(this.weather?.icing ?? 0, this.pitotIce)
   }
 
   snapshot() {
@@ -290,6 +323,8 @@ export class Systems {
       time: this.time,
       primerOut: this.primerOut,
       indicatedSpeed: this.read.indicatedSpeed,
+      altimeter: this.read.altimeter,
+      climb: this.read.climb,
     }
   }
 
@@ -302,13 +337,17 @@ export class Systems {
     this.time = s.time ?? 0
     this.primerOut = s.primerOut
     this.read.indicatedSpeed = s.indicatedSpeed ?? 0
+    this.read.altimeter = s.altimeter ?? this.read.altimeter
+    this.read.climb = s.climb ?? 0
+    this.staticAltitude = undefined
   }
 
   /** Removes the lamps and sight columns this instance added to the airframe and scene. */
   dispose() {
     this.lights?.dispose()
     this.sights?.dispose()
-    this.lights = this.sights = undefined
+    this.ice?.dispose()
+    this.lights = this.sights = this.ice = undefined
   }
 }
 

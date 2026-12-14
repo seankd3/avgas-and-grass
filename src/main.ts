@@ -14,7 +14,7 @@ import { collisions } from './collision'
 import { Xbox, button, controllers } from './gamepad'
 import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
-import { configurations, createSystems, type Readout, type Start } from './systems'
+import { configurations, createSystems, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
 import type { Live } from './live'
 import { createCareer } from './career'
@@ -81,9 +81,9 @@ const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane()
 const effects = createEffects(scene, aircraftModel.root, world.weather)
 const nav = createNavigation(aircraftModel.root)
-// Engine, fuel, electrics, pitot and exterior lights. The gauges read them off the plane.
+// Engine, fuel, electrics, pitot and exterior lights. The gauges read `systems.read`, passed to
+// the airplane model each frame (never hung on the plane, whose fields a code swap copies over).
 const systems = createSystems({ weather: world.weather, root: aircraftModel.root, scene })
-;(p as Plane & { systems?: Readout }).systems = systems.read
 // How flights begin: engine running, or cold and dark for the full start.
 let start: Start = 'running'
 const { cockpitControls } = aircraftModel
@@ -1325,7 +1325,7 @@ function frame(now: number) {
       interpolate = true
     }
   } else lag = 0
-  aircraftModel.pose(p, modal ? 0 : dt, mode === 'flight', cockpit)
+  aircraftModel.pose(p, systems.read, modal ? 0 : dt, mode === 'flight', cockpit)
   systems.pose()
   // Physics runs in fixed 120 Hz steps, and a frame can hold 2 or 4 of them. Draw the airplane
   // between its last two physics states so its motion on screen is even every frame.
@@ -1427,6 +1427,8 @@ function restore(s: Snapshot | null | undefined) {
   from = s.from
   practice = s.practice
   Object.assign(p, s.plane)
+  // Snapshots from before the gauges took `systems.read` directly carry the old run's readout.
+  delete (p as { systems?: unknown }).systems
   Object.assign(cockpitControls.state, s.switches)
   start = s.start ?? 'running'
   if (s.systems) systems.restore(s.systems)

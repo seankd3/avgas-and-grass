@@ -48,9 +48,11 @@ export function aircraft(scene: T.Scene) {
     root.position.set(p.x, p.y, p.z)
     root.rotation.set(p.pitch, -p.heading, -p.bank, 'YXZ')
   }
-  function pose(p: Plane & { systems?: Readout }, dt: number, flying: boolean, cockpit: boolean) {
+  // `systems` is this run's readout, passed every frame: the airplane model outlives a code swap
+  // of main.ts, and a readout kept from an earlier run would freeze the prop and the gauges.
+  function pose(p: Plane, systems: Readout, dt: number, flying: boolean, cockpit: boolean) {
     place(p)
-    prop(dt, flying ? (p.systems?.rpm ?? 0) : 0, cockpit)
+    prop(dt, flying ? systems.rpm : 0, cockpit)
     // A paused view still refreshes gauges and hardware.
     if (dt > 0) {
       motion.update(p, dt, flying, cockpitControls.state.flaps)
@@ -58,7 +60,7 @@ export function aircraft(scene: T.Scene) {
       tail.pose(motion)
     }
     tires(p, cockpit)
-    instruments(p, motion)
+    instruments(p, motion, systems)
     updateBatches()
   }
   return { illuminate: cabinLighting(root, cabin.glass), root, place, pose, cockpitControls, anchors, ...doors }

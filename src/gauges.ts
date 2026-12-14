@@ -17,6 +17,37 @@ const oil = (f: number) => f * 126 * rad
 const amps = (f: number) => f * 60 * rad // center zero, ±30 A
 export const centers = [-0.236, -0.118, 0, 0.118, 0.236]
 
+// Each dial's scale: the angle of a reading, clockwise from twelve o'clock. The printed face and
+// the needle both use these, so a needle always points at the mark for the value it reads.
+export const dial = {
+  airspeed: (knots: number) => sweep(clamp(knots / 140)),
+  altitude: (feet: number) => (turn * feet) / 1000,
+  thousands: (feet: number) => (turn * feet) / 10000,
+  climb: (feetPerMinute: number) => climb(clamp(feetPerMinute / 2000, -1, 1)),
+  rpm: (rpm: number) => sweep(clamp(rpm / 3000)),
+  oilTemp: (fahrenheit: number) => oil(clamp((fahrenheit - 150) / 200, -0.5, 0.5)),
+  oilPressure: (psi: number) => Math.PI + oil(clamp(psi / 100) - 0.5),
+  amps: (amperes: number) => amps(clamp(amperes / 30, -1.08, 1.08)),
+}
+
+// Every needle's angle for the airplane and its systems: what the pilot reads off the panel.
+// The instruments' own lags live in src/systems (the pitot, static and VSI capsule).
+export function needles(p: Plane, s: Readout) {
+  const feet = s.altimeter * ft
+  return {
+    airspeed: dial.airspeed(s.indicatedSpeed * kt),
+    altitude: dial.altitude(feet),
+    thousands: dial.thousands(feet),
+    climb: dial.climb(s.climb * ft * 60),
+    rpm: dial.rpm(s.rpm),
+    oilTemp: dial.oilTemp(s.oilTemp * 1.8 + 32),
+    oilPressure: dial.oilPressure(s.oilPressure),
+    ammeter: dial.amps(s.ammeter),
+    bank: p.bank,
+    pitch: clamp(p.pitch, -0.51, 0.51),
+  }
+}
+
 // Each 512 px face uses a 256-unit drawing grid. Scale marks and live hands share the same
 // angle functions, including zero at nine o'clock on the vertical speed dial.
 // The sixth tile is the small ammeter below the panel's centre.
@@ -69,13 +100,14 @@ function faces() {
     c.fillStyle = shadow
     c.fillRect(-128, -128, 256, 68)
     if (i === 0) {
-      band(sweep(42 / 140), sweep(0.75), green)
-      band(sweep(0.75), sweep(132 / 140), amber)
-      band(sweep(132 / 140), sweep(0.96), red)
-      band(sweep(36 / 140), sweep(80 / 140), ivory, 96)
+      // PA-18-150 limits in knots: flaps-up stall 42, Vno 105, Vne 132; white arc 36 to Vfe 80.
+      band(dial.airspeed(42), dial.airspeed(105), green)
+      band(dial.airspeed(105), dial.airspeed(132), amber)
+      band(dial.airspeed(132), dial.airspeed(134.4), red)
+      band(dial.airspeed(36), dial.airspeed(80), ivory, 96)
       ticks(
         70,
-        (j) => sweep(j / 70),
+        (j) => dial.airspeed(j * 2),
         (j) => String(j * 2),
         10,
       )
@@ -84,15 +116,15 @@ function faces() {
     } else if (i === 1) {
       ticks(
         49,
-        (j) => (turn * j) / 50,
+        (j) => dial.altitude(j * 20),
         (j) => String(j / 5),
       )
       print('ALT', 0, -34, 17)
-      print('FT AGL', 0, 33, 16)
+      print('FEET', 0, 33, 16)
     } else if (i === 2) {
       ticks(
         40,
-        (j) => climb(j / 20 - 1),
+        (j) => dial.climb((j - 20) * 100),
         (j) => String(Math.abs(j - 20)),
       )
       print('UP', -34, -22, 13)
@@ -101,11 +133,12 @@ function faces() {
       print('SPEED', 16, -19, 12, 50)
       print('100 FT/MIN', 15, 34, 13, 72)
     } else if (i === 3) {
-      band(sweep(0.7), sweep(0.9), green)
-      band(sweep(0.9), sweep(0.92), red)
+      // O-320-A2B (TCDS E-274): green 500 to 2,700 rpm, red line at 2,700.
+      band(dial.rpm(500), dial.rpm(2700), green)
+      band(dial.rpm(2700), dial.rpm(2760), red)
       ticks(
         60,
-        (j) => sweep(j / 60),
+        (j) => dial.rpm(j * 50),
         (j) => String(j / 2),
         10,
       )
@@ -121,19 +154,22 @@ function faces() {
       }
       print('HOURS', 0, 58, 11)
     } else if (i === 4) {
-      band(oil(-0.3), oil(0.27), green)
-      band(oil(0.32), oil(0.42), red)
-      band(Math.PI + oil(-0.34), Math.PI + oil(0.24), green)
-      band(Math.PI + oil(0.38), Math.PI + oil(0.46), red)
+      // Lycoming O-320 limits: oil 75 to 245 °F, red line 245; pressure 60 to 90 psi, red
+      // lines at 25 (idle minimum) and 100.
+      band(dial.oilTemp(75), dial.oilTemp(240), green)
+      band(dial.oilTemp(240), dial.oilTemp(250), red)
+      band(dial.oilPressure(60), dial.oilPressure(90), green)
+      band(dial.oilPressure(22), dial.oilPressure(26), red)
+      band(dial.oilPressure(97), dial.oilPressure(100), red)
       ticks(
         20,
-        (j) => oil(j / 20 - 0.5),
+        (j) => dial.oilTemp(50 + 10 * j),
         (j) => String(50 + 10 * j),
         10,
       )
       ticks(
         20,
-        (j) => Math.PI + oil(j / 20 - 0.5),
+        (j) => dial.oilPressure(j * 5),
         (j) => String(j * 5),
         10,
       )
@@ -142,7 +178,7 @@ function faces() {
     } else {
       ticks(
         12,
-        (j) => amps(j / 6 - 1),
+        (j) => dial.amps((j - 6) * 5),
         (j) => (j === 6 ? '0' : j % 6 ? '' : String((j - 6) * 5)),
         6,
       )
@@ -278,21 +314,19 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
   needle.translate(0, 0.008, 0)
   const ammeter = mesh(panel, needle, enamel, ax, ay, 0.008)
   const trim = box(panel, orange, 0.314, 0, 0.007, 0.017, 0.004, 0.004)
-  // The engine gauges read src/systems, which main hangs on the plane as `systems`.
-  return (p: Plane & { systems?: Readout }, trimPosition: number) => {
-    const s = p.systems
-    gyro.rotation.z = p.bank
-    horizonMap.offset.y = 0.25 + clamp(p.pitch, -0.51, 0.51) * 0.47
-    airspeed.rotation.z = -sweep(clamp(((s?.indicatedSpeed ?? 0) * kt) / 140))
-    altitude.rotation.z = (-turn * Math.max(0, p.agl * ft)) / 1000
-    thousands.rotation.z = altitude.rotation.z / 10
-    vsi.rotation.z = -climb(clamp((p.vy * ft * 60) / 2000, -1, 1))
-    tach.rotation.z = -sweep(clamp((s?.rpm ?? 0) / 3000))
-    // Oil temperature from 50 to 250 °F, pressure from 0 to 100 psi.
-    const fahrenheit = s ? s.oilTemp * 1.8 + 32 : 50
-    temp.rotation.z = -oil(clamp((fahrenheit - 150) / 200, -0.5, 0.5))
-    pressure.rotation.z = -Math.PI - oil(clamp((s?.oilPressure ?? 0) / 100) - 0.5)
-    ammeter.rotation.z = -amps(clamp((s?.ammeter ?? 0) / 30, -1.08, 1.08))
+  // The engine gauges, airspeed, altimeter and VSI read src/systems' readout.
+  return (p: Plane, s: Readout, trimPosition: number) => {
+    const n = needles(p, s)
+    gyro.rotation.z = n.bank
+    horizonMap.offset.y = 0.25 + n.pitch * 0.47
+    airspeed.rotation.z = -n.airspeed
+    altitude.rotation.z = -n.altitude
+    thousands.rotation.z = -n.thousands
+    vsi.rotation.z = -n.climb
+    tach.rotation.z = -n.rpm
+    temp.rotation.z = -n.oilTemp
+    pressure.rotation.z = -n.oilPressure
+    ammeter.rotation.z = -n.ammeter
     trim.position.y = -0.008 + 0.028 * trimPosition
   }
 }

@@ -482,6 +482,20 @@ function prototype(
         const span = across.clone().multiplyScalar(length * (0.24 + detail() * 0.26))
         span.addScaledVector(radial, (detail() - 0.5) * length * 0.55)
         span.y = (j === -1 ? -1 : 1) * Math.min(0.1, spread * (0.27 + detail() * 0.43))
+        // A span nearly parallel to its shoot stretches a handful of
+        // leaves across the entire fork. Square it up in tree proportions.
+        if (!shrub) {
+          const ratio = species[kind].width
+          const shoot = tip.clone().sub(fork)
+          shoot.y /= ratio
+          span.y /= ratio
+          const extent = shoot.lengthSq()
+          if (extent > 1e-6) {
+            span.addScaledVector(shoot, -span.dot(shoot) / extent)
+            span.setLength(Math.min(length * 0.46, Math.sqrt(extent) * 0.55))
+          }
+          span.y *= ratio
+        }
         const n = normal
           .clone()
           .addScaledVector(across, j * 0.68)

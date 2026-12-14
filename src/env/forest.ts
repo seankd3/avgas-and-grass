@@ -225,9 +225,14 @@ function branchMaterial(
           diffuseColor.rgb *= sprig.rgb;
         `
             : `
-          vec4 sprig = texture2D(map,vMapUv,.32);
-          diffuseColor.rgb *= sprig.rgb;
-          diffuseColor.a *= sprig.a*(1.3-.3*sprig.a);
+          // Ease out grazing sprays before the mip footprint stretches a
+          // whole leaf cluster into a single streak. Keep opaque bark intact.
+          vec2 dx=dFdx(vMapUv), dy=dFdy(vMapUv);
+          float area=abs(dx.x*dy.y-dx.y*dy.x);
+          float aspect=area/max(1.e-12,dot(dx,dx)+dot(dy,dy));
+          vec4 sprig=texture2D(map,vMapUv,.32);
+          diffuseColor.rgb*=sprig.rgb;
+          diffuseColor.a*=sprig.a*(1.3-.3*sprig.a)*mix(1.,smoothstep(.04,.19,aspect),leaf);
         `,
         )
         .replace(

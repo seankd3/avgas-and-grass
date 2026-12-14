@@ -15,6 +15,7 @@ import { Xbox, button, controllers } from './gamepad'
 import { Sound } from './audio'
 import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, type Readout, type Start } from './systems'
+import { onFoot as walkAround } from './player/onfoot'
 import type { Live } from './live'
 import { createCareer } from './career'
 
@@ -87,7 +88,11 @@ const canInteract = () => mode === 'flight' && cockpit && !modal && (!binoculars
 let adjustingLever = false
 const pipeline = createPipeline(renderer, scene, aircraftModel.root, world.weather.sun, defaultQuality)
 // The career: jobs on the office corkboard, the kneeboard, cargo, the radio and the logbook.
+// The wing tanks are owned by the on-foot module (src/player), which is created below; until then
+// they read empty. The career's load sheet, fuel stands and gauge all go through this port.
+const tanks = { capacityL: 0, level: () => 0, add: (_liters: number) => 0 }
 const career = createCareer(scene, {
+  fuel: tanks,
   strips,
   altitude,
   obstacles: world.obstacles,
@@ -170,6 +175,33 @@ let mode: Mode = 'home',
   practice = false,
   from = 0,
   drag = false
+// ── On foot (src/player): walking, guns, items, fueling, the door, climbing in and out. ──
+const onFoot = await walkAround({
+  scene,
+  root: aircraftModel.root,
+  plane: p,
+  obstacles: world.obstacles,
+  pad,
+  canvas,
+  renderer,
+  audio: () => sound.context,
+  muted: () => sound.muted,
+  walking: () => mode === 'walk' && !modal,
+  board: () => {
+    setMode('flight')
+    cockpit = true
+  },
+  cabin: (inside) => (cockpit = inside),
+  pause: () => pause(),
+  // The use button falls through to the career (slips, loads, passengers, the office) when
+  // nothing of the on-foot module's is under the dot.
+  use: () => career.interact(),
+})
+// Shots on foot reach the animals: each pellet is tested against them, and hits are reported back.
+onFoot.addTarget(wildlife.target)
+onFoot.onHit(wildlife.onHit)
+Object.assign(tanks, onFoot.tanks)
+// ── end on foot ──
 let lens = 84 // cockpit field of view in degrees; the mouse wheel changes it
 let spot = 1 // eased magnification, 1 to 1.3 while the binoculars are up: mostly a terrain lock, barely a zoom
 let binoculars = false // right stick click or Z raises and lowers them
@@ -187,12 +219,10 @@ const glasses =
 glasses.style.cssText =
   'position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;' +
   'background:radial-gradient(ellipse 72% 78% at 50% 50%, transparent 66%, rgba(2,3,4,0.28) 86%, rgba(2,3,4,0.5) 100%);'
-let yaw = 0,
-  tilt = 0,
+let tilt = 0,
   orbit = 0,
   zoom = 1
-const eye = new T.Vector3(),
-  temp = new T.Vector3()
+const temp = new T.Vector3()
 // `npm run live` adds the crew radio, which sends spoken notes with this snapshot of play.
 const radio = import.meta.env.VITE_LIVE ? (await import('./live')).Live : undefined
 if (carried.live && !(radio && carried.live instanceof radio))
@@ -234,6 +264,7 @@ if (live)
     distanceM: Math.round(p.distance),
     position: [p.x, p.y, p.z].map(Math.round),
     tip: $('tip').textContent,
+    onFoot: mode === 'walk' ? onFoot.describe() : undefined,
     input: usingPad ? 'xbox' : 'keyboard',
     binoculars,
     locked: !!lock,
@@ -312,7 +343,7 @@ function setMode(next: Mode) {
   keys.clear()
   drag = false
   zoom = 1
-  yaw = tilt = orbit = 0
+  tilt = orbit = 0
   visible('overlay', false)
   visible('home', mode === 'home')
   // No 2D gameplay HUD: the cockpit's own instruments, placards and the world carry everything.
@@ -348,18 +379,18 @@ function launch(origin = 0, approach = false, how = start) {
   cockpit = true
   setMode('flight')
 }
+// On foot (src/player): climb out of the seat, or start the walk beside the aircraft.
 function walk() {
   if (!p.ground || p.speed > 0.1) return
   p.throttle = 0
-  cockpit = false
+  const seated = mode === 'flight' && cockpit
   setMode('walk')
-  eye.set(p.x - 3.35 * Math.cos(p.heading), p.y + 0.25, p.z - 3.35 * Math.sin(p.heading))
-  yaw = p.heading + Math.PI / 2
-  tilt = -0.125
+  onFoot.exit(seated ? camera : undefined)
 }
 function startWalk() {
   home()
-  walk()
+  setMode('walk')
+  onFoot.spawn()
 }
 function resume() {
   modal = ''
@@ -418,9 +449,13 @@ function help() {
       ['Look around', 'Drag mouse', 'Right stick'],
       ['Trim nose down / up', '[ / ]', 'D-pad ↑ / ↓'],
       ['Chase zoom', 'Wheel', '—'],
-      ['Exit / board', 'F', 'X'],
-      ['Swap tires on foot', 'T', 'Y'],
-      ['Walk / run', 'WASD / Shift', 'Left stick / click'],
+      ['Climb out', 'F', 'X'],
+      ['On foot: walk / sprint', 'WASD / Shift', 'Left stick / click'],
+      ['Jump / crouch', 'Space / C', 'A / B'],
+      ['Use, pick up, door, fuel', 'E', 'X'],
+      ['Aim / fire', 'Right / left mouse', 'LT / RT'],
+      ['Reload / drop', 'R / Q', 'RB / LB'],
+      ['Switch what you hold', '1 – 3', 'Y'],
       ['Pause / restart', 'Esc / R', 'Menu → Restart'],
       ['Raise / lower chart', 'K', 'B'],
       ['Operate highlighted control', 'E / click', 'Click LS'],
@@ -502,26 +537,14 @@ function mute() {
   $('sound').setAttribute('aria-pressed', String(sound.muted))
 }
 $('sound').onclick = mute
-const closeToPlane = () => Math.hypot(eye.x - p.x, eye.z - p.z) < 6.5
-const byWheel = () =>
-  [-1, 1].some(
-    (s) =>
-      Math.hypot(
-        eye.x - p.x - s * 1.07 * Math.cos(p.heading) - 0.56 * Math.sin(p.heading),
-        eye.z - p.z - s * 1.07 * Math.sin(p.heading) + 0.56 * Math.cos(p.heading),
-      ) < 2.65,
-  )
 function changeView() {
   cockpit = !cockpit
   orbit = tilt = 0
   zoom = 1
 }
+// Boarding happens on foot at the door (src/player); from the seat, X or F climbs out.
 function boardOrExit() {
   if (mode === 'flight') walk()
-  else if (closeToPlane()) {
-    setMode('flight')
-    cockpit = true
-  }
 }
 
 let selected: HTMLButtonElement | undefined
@@ -583,14 +606,13 @@ function pollController(dt: number) {
     return
   }
   if (pad.pressed(button.menu)) return pause()
+  if (mode === 'walk') return // On foot, src/player reads the rest of the controller.
   if (mode === 'flight' && cockpit && pad.pressed(button.b)) toggleChart()
   if (pad.pressed(button.x)) return boardOrExit()
-  if (mode === 'walk' && pad.pressed(button.b)) career.interact()
   if (pad.pressed(button.y)) {
     // First person only on the controller: Y stows or unclips the GPS. C on the keyboard keeps the chase view.
     if (mode === 'flight' && cockpit) nav.toggleGps()
     else if (mode === 'flight') changeView()
-    else if (byWheel()) p.swap()
   }
 }
 on('pointerdown', () => inputDevice(false))
@@ -620,6 +642,11 @@ on('keydown', (e) => {
     return
   }
   if (k === 'Escape') return pause()
+  if (mode === 'walk') {
+    // On foot, src/player handles its own keys; the binoculars stay here.
+    if (k === 'KeyZ') binoculars = !binoculars
+    return
+  }
   if (k === 'KeyR') return launch(from, practice)
   if (k === 'KeyC' && mode === 'flight') changeView()
   if (mode === 'flight' && cockpit) {
@@ -630,8 +657,6 @@ on('keydown', (e) => {
   }
   if (k === 'KeyZ') binoculars = !binoculars
   if (k === 'KeyF') boardOrExit()
-  if (k === 'KeyE' && mode === 'walk') career.interact()
-  if (k === 'KeyT' && mode === 'walk' && byWheel()) p.swap()
   // Enter works the control under the dot; E stays right rudder.
   if (k === 'Enter' && canInteract() && cockpitControls.press('key')) return
   keys.add(k)
@@ -646,6 +671,7 @@ on('blur', () => {
 })
 let mouseTravel = 0
 canvas.onpointerdown = (e) => {
+  if (mode === 'walk') return // src/player captures the mouse on foot
   mouseTravel = 0
   if (e.button === 0 && canInteract()) cockpitControls.press('mouse')
   canvas.setPointerCapture(e.pointerId)
@@ -659,39 +685,12 @@ canvas.onpointermove = (e) => {
   if (!drag || modal) return
   mouseTravel += Math.hypot(e.movementX, e.movementY)
   if (mouseTravel > 5) cockpitControls.release('mouse', true)
-  if (mode === 'walk') yaw += e.movementX * 0.005
-  else orbit += e.movementX * 0.006
+  orbit += e.movementX * 0.006
   tilt = clamp(tilt - e.movementY * 0.004, -1.34, 1.15)
 }
 canvas.onwheel = (e) => {
   if (cockpit && mode === 'flight') lens = clamp(lens + e.deltaY * 0.02, 40, 90)
   else zoom = clamp(zoom + e.deltaY * 0.001, 0.72, 2.3)
-}
-let hop = 0,
-  hopSpeed = 0 // jump height above the ground and its vertical speed
-function walkStep() {
-  yaw += axis('ArrowRight', 'ArrowLeft') * step * 1.9
-  tilt = clamp(tilt + axis('ArrowUp', 'ArrowDown') * step * 1.9, -1.35, 1.25)
-  // A or Space jumps.
-  if (hop === 0 && (pad.down(button.a) || keys.has('Space'))) hopSpeed = 4.2
-  hopSpeed -= 9.81 * step
-  hop = Math.max(0, hop + hopSpeed * step)
-  if (hop === 0) hopSpeed = 0
-  const f = clamp(axis('KeyW', 'KeyS') - pad.moveY, -1, 1),
-    s = clamp(axis('KeyD', 'KeyA') + pad.moveX, -1, 1)
-  temp.copy(eye)
-  const amount = (keys.has('ShiftLeft') || pad.down(button.leftStick) ? 6 : 3.3) * step
-  temp.x += amount * (Math.sin(yaw) * f + Math.cos(yaw) * s)
-  temp.z += amount * (-Math.cos(yaw) * f + Math.sin(yaw) * s)
-  const land = altitude(temp.x, temp.z)
-  temp.y = land + 1.68 + hop
-  if (
-    land > 0.1 &&
-    Math.hypot(temp.x - p.x, temp.z - p.z) > 0.97 &&
-    Math.hypot(temp.x - p.x, temp.z - p.z) < 100 &&
-    !collision.blocked(temp)
-  )
-    eye.copy(temp)
 }
 function tick() {
   world.weather.advance(step, p)
@@ -699,7 +698,7 @@ function tick() {
   systems.update(step, p, cockpitControls.state)
   // Cabin heat blows warm air up the windshield and clears the fog on its inside.
   world.weather.condensation *= 1 - systems.read.defrost * step * 0.4
-  if (mode === 'walk') return walkStep()
+  if (mode === 'walk') return onFoot.step(step)
   // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick.
   p.trim = clamp(
     p.trim +
@@ -894,6 +893,7 @@ function easeSnap(dt: number) {
 }
 let steering = false
 function lookAround(dt: number) {
+  if (mode === 'walk') return // src/player turns the view on foot
   let [dx, dy] = lookDelta(dt)
   if (canInteract() && !drag) {
     const assist = cockpitControls.lookAssist(orbit, tilt - 0.18, dx, -dy, dt)
@@ -921,11 +921,6 @@ function lookAround(dt: number) {
   } else {
     lock = undefined
     lockTried = false
-  }
-  if (mode === 'walk') {
-    yaw += dx
-    tilt = clamp(tilt - dy, -1.35, 1.25)
-    return
   }
   orbit += dx
   if (cockpit) orbit = clamp(orbit, -2.4, 2.4)
@@ -1078,9 +1073,7 @@ function updateCamera() {
       innerHeight,
     )
   } else if (mode === 'walk') {
-    camera.fov = 72 / spot
-    camera.position.copy(eye)
-    camera.rotation.set(tilt, -yaw, 0, 'YXZ')
+    onFoot.view(camera, spot)
   } else if (cockpit) {
     camera.fov = lens / spot
     camera.position
@@ -1133,15 +1126,7 @@ function hud() {
   )
   const label = (key: string, xbox: string) => '<b>' + (usingPad ? xbox : key) + '</b>'
   if (mode === 'walk') {
-    html(
-      'tip',
-      label('WASD', 'LS') +
-        ' Walk · ' +
-        (usingPad ? 'RS' : 'Drag') +
-        ' to look' +
-        (byWheel() ? ' · ' + label('T', 'Y') + ' Swap tires' : '') +
-        (closeToPlane() ? ' · ' + label('F', 'X') + ' Board' : ' · Return to the plane'),
-    )
+    html('tip', onFoot.tip(usingPad))
     return
   }
   const a = Math.atan2(p.target.x - p.x, p.z - p.target.z) - p.heading
@@ -1265,9 +1250,10 @@ function frame(now: number) {
   weatherDirector(now)
   if (mode !== 'home' && !modal) binocularStep(dt)
   if (mode !== 'home' && !modal) lookAround(dt)
+  if (mode !== 'home' && !modal) onFoot.frame(dt, mode === 'walk', spot)
   updateCamera()
   if (live && !modal) watchCamera(dt)
-  if (!modal) career.update(dt, { mode, plane: p, camera, eye })
+  if (!modal) career.update(dt, { mode, plane: p, camera, eye: camera.position })
   if (canInteract()) cockpitControls.look(camera)
   if (freeze || now > hudTimer) {
     hud()
@@ -1320,8 +1306,7 @@ function snapshot() {
     switches: { ...cockpitControls.state },
     start,
     systems: systems.snapshot(),
-    eye: eye.toArray(),
-    yaw,
+    onFoot: onFoot.snapshot(),
     tilt,
     orbit,
     zoom,
@@ -1332,6 +1317,7 @@ function snapshot() {
   }
 }
 function restore(s: Snapshot | null | undefined) {
+  onFoot.restore(s?.onFoot)
   if (!s || Date.now() - s.at > 60000 || s.mode === 'home') return false
   from = s.from
   practice = s.practice
@@ -1349,10 +1335,6 @@ function restore(s: Snapshot | null | undefined) {
   lens = s.lens ?? lens
   binoculars = s.binoculars ?? false
   tilt = s.tilt
-  if (s.mode === 'walk') {
-    eye.fromArray(s.eye)
-    yaw = s.yaw
-  }
   if (s.paused) pause()
   return true
 }
@@ -1409,5 +1391,6 @@ if (live && import.meta.hot) {
       forecast,
       sky,
     })
+    onFoot.dispose()
   })
 }

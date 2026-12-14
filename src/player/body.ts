@@ -1,0 +1,295 @@
+import R from '@dimforge/rapier3d-compat'
+import * as T from 'three'
+import { altitude } from '../land'
+import type { Obstacle } from '../world'
+import { anchors } from './anchors'
+
+// The physical world on foot: a Rapier kinematic character capsule, the terrain under it as a
+// heightfield that follows the player, trees and buildings, the aircraft as a moving hull, and
+// loose items as dynamic bodies. Each `physics()` owns its own Rapier world and frees it in dispose.
+export type Surface = 'terrain' | 'obstacle' | 'plane' | 'item'
+export type RayHit = { point: T.Vector3; normal: T.Vector3; distance: number; what: Surface; item?: string }
+
+export const body = {
+  radius: 0.3,
+  standing: 1.78, // capsule height
+  crouching: 1.16,
+  eye: 0.12, // eye below the top of the capsule
+}
+const chunk = { size: 64, cells: 64, recenter: 14, snap: 8, reach: 110 } // reach: obstacles loaded around the patch, for shots
+
+export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
+  await R.init()
+  const world = new R.World({ x: 0, y: -9.81, z: 0 })
+  world.timestep = 1 / 120
+  const tags = new Map<number, { what: Surface; item?: string }>()
+  const tag = (c: R.Collider, what: Surface, item?: string) => {
+    tags.set(c.handle, { what, item })
+    return c
+  }
+
+  // Trees and buildings near the player only, reloaded with the terrain patch: the open world has far
+  // too many to register at once. Trees come in as broad boxes sized for the aircraft's canopy
+  // strikes; on foot only the trunk matters, so tall narrow square obstacles become trunk cylinders.
+  let nearby: R.Collider[] = []
+  function obstaclesAround(x: number, z: number) {
+    for (const c of nearby) {
+      tags.delete(c.handle)
+      world.removeCollider(c, false)
+    }
+    nearby = []
+    for (const o of obstacles) {
+      if (Math.abs(o.x - x) > chunk.reach + o.w / 2 || Math.abs(o.z - z) > chunk.reach + o.d / 2) continue
+      const tree = o.w === o.d && o.w < 4.5 && o.h > 4
+      const desc = tree
+        ? R.ColliderDesc.cylinder(o.h / 2, Math.min(o.w / 2, 0.14 + o.h * 0.011))
+        : R.ColliderDesc.cuboid(o.w / 2, o.h / 2, o.d / 2)
+      nearby.push(tag(world.createCollider(desc.setTranslation(o.x, o.y + o.h / 2, o.z)), 'obstacle'))
+    }
+  }
+
+  // The aircraft hull, moved to the model's pose every step.
+  const hull = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased())
+  for (const b of anchors.hull)
+    tag(world.createCollider(R.ColliderDesc.cuboid(...b.half).setTranslation(...b.at), hull), 'plane')
+  for (const r of anchors.rods) {
+    const a = new T.Vector3(...r.a),
+      b = new T.Vector3(...r.b)
+    const mid = a.clone().add(b).multiplyScalar(0.5),
+      dir = b.clone().sub(a)
+    const q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), dir.clone().normalize())
+    tag(
+      world.createCollider(R.ColliderDesc.capsule(dir.length() / 2, r.r).setTranslation(mid.x, mid.y, mid.z).setRotation(q), hull),
+      'plane',
+    )
+  }
+  function syncPlane(teleport = false) {
+    plane.updateMatrixWorld()
+    const p = plane.getWorldPosition(new T.Vector3()),
+      q = plane.getWorldQuaternion(new T.Quaternion())
+    if (teleport) {
+      hull.setTranslation(p, true)
+      hull.setRotation(q, true)
+    } else {
+      hull.setNextKinematicTranslation(p)
+      hull.setNextKinematicRotation(q)
+    }
+  }
+  syncPlane(true)
+
+  // Terrain: a heightfield sampled from altitude() around the player, rebuilt as they walk.
+  let ground: R.Collider | undefined
+  const center = new T.Vector2(Infinity, Infinity)
+  function terrainAround(x: number, z: number) {
+    if (Math.hypot(x - center.x, z - center.y) < chunk.recenter) return false
+    center.set(Math.round(x / chunk.snap) * chunk.snap, Math.round(z / chunk.snap) * chunk.snap)
+    const n = chunk.cells,
+      size = chunk.size
+    const heights = new Float32Array((n + 1) * (n + 1))
+    for (let col = 0; col <= n; col++)
+      for (let row = 0; row <= n; row++)
+        heights[row + col * (n + 1)] = altitude(center.x - size / 2 + (col * size) / n, center.y - size / 2 + (row * size) / n)
+    if (ground) {
+      tags.delete(ground.handle)
+      world.removeCollider(ground, false)
+    }
+    obstaclesAround(center.x, center.y)
+    ground = tag(
+      world.createCollider(
+        R.ColliderDesc.heightfield(n, n, heights, { x: size, y: 1, z: size })
+          .setTranslation(center.x, 0, center.y)
+          .setFriction(0.9),
+      ),
+      'terrain',
+    )
+    // Loose items outside the new patch would fall through, so they freeze until it comes back.
+    for (const item of items.values()) {
+      const t = item.body.translation()
+      const inside = Math.abs(t.x - center.x) < size / 2 - 1 && Math.abs(t.z - center.y) < size / 2 - 1
+      const type = inside ? R.RigidBodyType.Dynamic : R.RigidBodyType.Fixed
+      if (item.body.bodyType() !== type) item.body.setBodyType(type, true)
+    }
+    return true
+  }
+
+  // The player.
+  const capsule = (height: number) => height / 2 - body.radius
+  const person = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased())
+  const collider = world.createCollider(R.ColliderDesc.capsule(capsule(body.standing), body.radius).setFriction(0), person)
+  let height = body.standing
+  const feet = new T.Vector3()
+  const controller = world.createCharacterController(0.02)
+  controller.setUp({ x: 0, y: 1, z: 0 })
+  controller.setMaxSlopeClimbAngle((44 * Math.PI) / 180)
+  controller.setMinSlopeSlideAngle((52 * Math.PI) / 180)
+  controller.enableAutostep(0.4, 0.15, false)
+  controller.enableSnapToGround(0.35)
+  controller.setApplyImpulsesToDynamicBodies(true)
+  controller.setCharacterMass(85)
+  const centerOf = (f: T.Vector3, h = height) => ({ x: f.x, y: f.y + h / 2, z: f.z })
+  function place(f: T.Vector3) {
+    feet.copy(f)
+    feet.y = Math.max(feet.y, altitude(f.x, f.z))
+    terrainAround(feet.x, feet.z)
+    person.setTranslation(centerOf(feet), true)
+  }
+
+  // Loose items.
+  type Item = { body: R.RigidBody; collider: R.Collider }
+  const items = new Map<string, Item>()
+
+  const out = new T.Vector3()
+  const shape = new R.Capsule(0, body.radius)
+  return {
+    feet,
+    place,
+    syncPlane,
+    get height() {
+      return height
+    },
+    // Moves the capsule by the desired displacement, sliding along walls and stepping up small
+    // ledges. Returns the actual displacement and whether the feet are on the ground.
+    move(desired: T.Vector3) {
+      terrainAround(feet.x, feet.z)
+      controller.computeColliderMovement(collider, desired, R.QueryFilterFlags.EXCLUDE_SENSORS)
+      const m = controller.computedMovement()
+      out.set(m.x, m.y, m.z)
+      const next = feet.clone().add(out)
+      // Deep water stops the walk.
+      if (altitude(next.x, next.z) < 0.1) {
+        next.x = feet.x
+        next.z = feet.z
+        out.x = out.z = 0
+      }
+      // Never sink below the terrain, even outside the sampled patch.
+      const floor = altitude(next.x, next.z)
+      let grounded = controller.computedGrounded()
+      if (next.y < floor) {
+        out.y += floor - next.y
+        next.y = floor
+        grounded = true
+      }
+      feet.copy(next)
+      person.setNextKinematicTranslation(centerOf(feet))
+      return { moved: out, grounded }
+    },
+    // Changes the capsule height, keeping the feet in place. Standing up fails under a wing.
+    resize(target: number) {
+      if (Math.abs(target - height) < 1e-3) return true
+      if (target > height) {
+        shape.halfHeight = capsule(target)
+        const c = centerOf(feet, target)
+        c.y += 0.02
+        const blocked = world.intersectionWithShape(c, { x: 0, y: 0, z: 0, w: 1 }, shape, undefined, undefined, collider)
+        if (blocked && tags.get(blocked.handle)?.what !== 'item') return false
+      }
+      height = target
+      collider.setHalfHeight(capsule(height))
+      person.setTranslation(centerOf(feet), true)
+      return true
+    },
+    step() {
+      world.step()
+    },
+    addItem(id: string, half: [number, number, number], mass: number, pos: T.Vector3, quat: T.Quaternion, velocity?: T.Vector3, spin?: T.Vector3) {
+      removeItem(id)
+      const rb = world.createRigidBody(
+        R.RigidBodyDesc.dynamic()
+          .setTranslation(pos.x, pos.y, pos.z)
+          .setRotation(quat)
+          .setLinvel(velocity?.x ?? 0, velocity?.y ?? 0, velocity?.z ?? 0)
+          .setAngvel(spin ?? { x: 0, y: 0, z: 0 })
+          .setCcdEnabled(true)
+          .setLinearDamping(0.05)
+          .setAngularDamping(0.6),
+      )
+      const volume = 8 * half[0] * half[1] * half[2]
+      const c = world.createCollider(
+        R.ColliderDesc.cuboid(...half)
+          .setDensity(mass / volume)
+          .setFriction(0.85)
+          .setRestitution(0.08),
+        rb,
+      )
+      tag(c, 'item', id)
+      items.set(id, { body: rb, collider: c })
+      const inside = Math.abs(pos.x - center.x) < chunk.size / 2 - 1 && Math.abs(pos.z - center.y) < chunk.size / 2 - 1
+      if (!inside) rb.setBodyType(R.RigidBodyType.Fixed, false)
+    },
+    removeItem,
+    itemPose(id: string, pos: T.Vector3, quat: T.Quaternion) {
+      const item = items.get(id)
+      if (!item) return false
+      const t = item.body.translation(),
+        r = item.body.rotation()
+      pos.set(t.x, t.y, t.z)
+      quat.set(r.x, r.y, r.z, r.w)
+      return true
+    },
+    push(id: string, impulse: T.Vector3, at: T.Vector3) {
+      const item = items.get(id)
+      if (item && item.body.bodyType() === R.RigidBodyType.Dynamic) item.body.applyImpulseAtPoint(impulse, at, true)
+    },
+    // Casts a ray against everything except the player. Past the sampled terrain patch the
+    // ground is found by marching altitude().
+    ray(origin: T.Vector3, dir: T.Vector3, max: number, skipPlane = false): RayHit | null {
+      const hit = world.castRayAndGetNormal(
+        new R.Ray(origin, dir),
+        max,
+        true,
+        undefined,
+        undefined,
+        collider,
+        undefined,
+        skipPlane ? (c) => tags.get(c.handle)?.what !== 'plane' : undefined,
+      )
+      let best: RayHit | null = null
+      if (hit) {
+        const t = tags.get(hit.collider.handle) ?? { what: 'obstacle' as const }
+        best = {
+          point: origin.clone().addScaledVector(dir, hit.timeOfImpact),
+          normal: new T.Vector3(hit.normal.x, hit.normal.y, hit.normal.z),
+          distance: hit.timeOfImpact,
+          what: t.what,
+          item: t.item,
+        }
+      }
+      const limit = best ? best.distance : max
+      const p = new T.Vector3()
+      for (let d = 0.5; d < limit; d += 0.5) {
+        p.copy(origin).addScaledVector(dir, d)
+        if (p.y > altitude(p.x, p.z)) continue
+        // Refine between the last two samples.
+        let lo = d - 0.5,
+          hi = d
+        for (let i = 0; i < 8; i++) {
+          const mid = (lo + hi) / 2
+          p.copy(origin).addScaledVector(dir, mid)
+          if (p.y > altitude(p.x, p.z)) lo = mid
+          else hi = mid
+        }
+        p.copy(origin).addScaledVector(dir, hi)
+        const e = 0.25
+        const normal = new T.Vector3(
+          altitude(p.x - e, p.z) - altitude(p.x + e, p.z),
+          2 * e,
+          altitude(p.x, p.z - e) - altitude(p.x, p.z + e),
+        ).normalize()
+        if (!best || hi < best.distance - 0.05) best = { point: p.clone(), normal, distance: hi, what: 'terrain' }
+        break
+      }
+      return best
+    },
+    dispose() {
+      world.free()
+    },
+  }
+  function removeItem(id: string) {
+    const item = items.get(id)
+    if (!item) return
+    tags.delete(item.collider.handle)
+    world.removeRigidBody(item.body)
+    items.delete(id)
+  }
+}
+export type Physics = Awaited<ReturnType<typeof physics>>

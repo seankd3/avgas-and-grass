@@ -1,0 +1,275 @@
+import * as T from 'three'
+import { altitude } from '../land'
+import type { Surface } from './body'
+
+// Synthesized sounds for the walk: gunshots with an echo off the valley walls, the actions of
+// both guns, footsteps on gravel and grass, fuel pouring, the door. Uses the game's audio context.
+export function sounds(context: () => AudioContext | undefined, muted: () => boolean) {
+  let bus: { ctx: AudioContext; out: GainNode; noise: AudioBuffer; nodes: AudioNode[] } | undefined
+  function ready() {
+    const ctx = context()
+    if (!ctx || ctx.state === 'closed') return undefined
+    if (bus?.ctx !== ctx) {
+      const out = ctx.createGain()
+      out.connect(ctx.destination)
+      // Slapback from the valley: a filtered delay with a little feedback.
+      const delay = ctx.createDelay(1),
+        feedback = ctx.createGain(),
+        tone = ctx.createBiquadFilter(),
+        send = ctx.createGain()
+      delay.delayTime.value = 0.42
+      feedback.gain.value = 0.32
+      tone.type = 'lowpass'
+      tone.frequency.value = 900
+      send.gain.value = 0.35
+      out.connect(send).connect(delay).connect(tone).connect(feedback).connect(delay)
+      tone.connect(ctx.destination)
+      const noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
+      const d = noise.getChannelData(0)
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
+      bus = { ctx, out, noise, nodes: [out, delay, feedback, tone, send] }
+    }
+    bus.out.gain.value = muted() ? 0 : 1
+    return bus
+  }
+  // A burst of filtered noise with an exponential decay.
+  function burst(o: { gain: number; decay: number; freq: number; q?: number; type?: BiquadFilterType; at?: number; attack?: number; rate?: number }) {
+    const b = ready()
+    if (!b) return
+    const t = b.ctx.currentTime + (o.at ?? 0)
+    const src = b.ctx.createBufferSource()
+    src.buffer = b.noise
+    src.playbackRate.value = o.rate ?? 1
+    const f = b.ctx.createBiquadFilter()
+    f.type = o.type ?? 'bandpass'
+    f.frequency.value = o.freq
+    f.Q.value = o.q ?? 1
+    const g = b.ctx.createGain()
+    g.gain.setValueAtTime(0.0001, t)
+    g.gain.exponentialRampToValueAtTime(o.gain, t + (o.attack ?? 0.002))
+    g.gain.exponentialRampToValueAtTime(0.0001, t + o.decay)
+    src.connect(f).connect(g).connect(b.out)
+    src.start(t, Math.random() * 0.5)
+    src.stop(t + o.decay + 0.05)
+  }
+  function thump(freq: number, gain: number, decay: number, at = 0) {
+    const b = ready()
+    if (!b) return
+    const t = b.ctx.currentTime + at
+    const osc = b.ctx.createOscillator()
+    osc.frequency.setValueAtTime(freq, t)
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.35, t + decay)
+    const g = b.ctx.createGain()
+    g.gain.setValueAtTime(gain, t)
+    g.gain.exponentialRampToValueAtTime(0.0001, t + decay)
+    osc.connect(g).connect(b.out)
+    osc.start(t)
+    osc.stop(t + decay + 0.05)
+  }
+  const click = (gain = 0.25, freq = 3200, at = 0) => burst({ gain, decay: 0.035, freq, q: 3, at })
+  let pouring: { src: AudioBufferSourceNode; g: GainNode } | undefined
+  return {
+    shot(kind: 'shotgun' | 'revolver') {
+      const big = kind === 'shotgun'
+      burst({ gain: big ? 1.6 : 1.3, decay: big ? 0.55 : 0.4, freq: big ? 900 : 1600, q: 0.4, type: 'lowpass' })
+      burst({ gain: 0.7, decay: 0.12, freq: 4200, q: 0.5, type: 'highpass' })
+      thump(big ? 95 : 140, big ? 1.1 : 0.8, big ? 0.35 : 0.22)
+    },
+    dry: () => click(0.3, 2500),
+    pump() {
+      burst({ gain: 0.35, decay: 0.07, freq: 1800, q: 2 })
+      burst({ gain: 0.4, decay: 0.08, freq: 1400, q: 2, at: 0.17 })
+    },
+    insert: () => burst({ gain: 0.22, decay: 0.06, freq: 1200, q: 3 }),
+    open: () => click(0.25, 2200),
+    eject() {
+      for (let i = 0; i < 4; i++) burst({ gain: 0.08, decay: 0.08, freq: 5200 + i * 300, q: 8, at: 0.3 + i * 0.05 })
+    },
+    load: () => burst({ gain: 0.25, decay: 0.08, freq: 1600, q: 2 }),
+    close: () => click(0.35, 1900),
+    step(surface: 'gravel' | 'grass' | 'metal', loud: number) {
+      if (surface === 'gravel') {
+        burst({ gain: 0.11 * loud, decay: 0.12, freq: 2400 + Math.random() * 900, q: 0.8, rate: 0.8 + Math.random() * 0.4 })
+        burst({ gain: 0.05 * loud, decay: 0.09, freq: 600, q: 1, at: 0.02 })
+      } else burst({ gain: 0.06 * loud, decay: 0.16, freq: 1100 + Math.random() * 500, q: 0.5, rate: 0.6 })
+    },
+    land(loud: number) {
+      thump(70, 0.35 * loud, 0.15)
+      burst({ gain: 0.18 * loud, decay: 0.16, freq: 1800, q: 0.7 })
+    },
+    handle: () => burst({ gain: 0.18, decay: 0.1, freq: 900, q: 1.5 }),
+    door(open: boolean) {
+      click(0.3, 2600)
+      burst({ gain: 0.12, decay: 0.35, freq: open ? 520 : 420, q: 6, at: 0.05 })
+      if (!open) thump(160, 0.25, 0.08, 0.32)
+    },
+    thud: (loud: number) => thump(110, 0.3 * loud, 0.12),
+    pour(on: boolean) {
+      const b = ready()
+      if (!b) return
+      if (on && !pouring) {
+        const src = b.ctx.createBufferSource()
+        src.buffer = b.noise
+        src.loop = true
+        const f = b.ctx.createBiquadFilter()
+        f.type = 'bandpass'
+        f.frequency.value = 700
+        f.Q.value = 2
+        const lfo = b.ctx.createOscillator(),
+          depth = b.ctx.createGain()
+        lfo.frequency.value = 7
+        depth.gain.value = 260
+        lfo.connect(depth).connect(f.frequency)
+        const g = b.ctx.createGain()
+        g.gain.value = 0
+        g.gain.setTargetAtTime(0.16, b.ctx.currentTime, 0.1)
+        src.connect(f).connect(g).connect(b.out)
+        src.start()
+        lfo.start()
+        src.onended = () => lfo.stop()
+        pouring = { src, g }
+      } else if (!on && pouring) {
+        const p = pouring
+        p.g.gain.setTargetAtTime(0, b.ctx.currentTime, 0.06)
+        p.src.stop(b.ctx.currentTime + 0.3)
+        pouring = undefined
+      }
+    },
+    dispose() {
+      pouring?.src.stop()
+      for (const n of bus?.nodes ?? []) n.disconnect()
+      bus = undefined
+    },
+  }
+}
+export type Sounds = ReturnType<typeof sounds>
+
+// Dust and debris where shots land, the muzzle flash light, and spent cases.
+export function particles(scene: T.Scene) {
+  const group = new T.Group()
+  scene.add(group)
+  const smoke = (() => {
+    const c = document.createElement('canvas')
+    c.width = c.height = 64
+    const ctx = c.getContext('2d')!
+    const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32)
+    g.addColorStop(0, 'rgba(255,255,255,0.9)')
+    g.addColorStop(0.5, 'rgba(255,255,255,0.35)')
+    g.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, 64, 64)
+    return new T.CanvasTexture(c)
+  })()
+  type Puff = { sprite: T.Sprite; life: number; age: number; vel: T.Vector3; grow: number }
+  const puffs: Puff[] = []
+  for (let i = 0; i < 48; i++) {
+    const sprite = new T.Sprite(new T.SpriteMaterial({ map: smoke, transparent: true, depthWrite: false, opacity: 0 }))
+    sprite.visible = false
+    group.add(sprite)
+    puffs.push({ sprite, life: 1, age: 1, vel: new T.Vector3(), grow: 1 })
+  }
+  let next = 0
+  const tints: Record<Surface | 'muzzle', number> = {
+    terrain: 0x8a7a62,
+    obstacle: 0x6e5a42,
+    plane: 0xe0b040,
+    item: 0x9a9a9a,
+    muzzle: 0xcfcac0,
+  }
+  function puff(at: T.Vector3, vel: T.Vector3, size: number, life: number, color: number, opacity = 0.7) {
+    const p = puffs[next++ % puffs.length]
+    p.sprite.position.copy(at)
+    p.sprite.scale.setScalar(size)
+    p.sprite.material.color.setHex(color)
+    p.sprite.material.opacity = opacity
+    p.sprite.material.rotation = Math.random() * 6.28
+    p.sprite.visible = true
+    p.vel.copy(vel)
+    p.age = 0
+    p.life = life
+    p.grow = size * 1.8
+    p.sprite.userData.opacity = opacity
+  }
+  // Spent shotgun hulls and revolver cases: simple ballistic bodies that bounce once and rest.
+  type Case = { mesh: T.Object3D; vel: T.Vector3; spin: T.Vector3; age: number }
+  const cases: Case[] = []
+  const flash = new T.PointLight(0xffb066, 0, 9, 2)
+  flash.castShadow = false
+  group.add(flash)
+  let flashTime = 0
+  const temp = new T.Vector3()
+  return {
+    impact(point: T.Vector3, normal: T.Vector3, what: Surface) {
+      const color = tints[what]
+      for (let i = 0; i < 3; i++) {
+        temp.copy(normal).multiplyScalar(0.5 + Math.random() * 0.8)
+        temp.x += (Math.random() - 0.5) * 0.6
+        temp.z += (Math.random() - 0.5) * 0.6
+        temp.y += 0.25
+        puff(point.clone().addScaledVector(normal, 0.05), temp.clone(), 0.18 + Math.random() * 0.2, 0.8 + Math.random() * 0.8, color)
+      }
+    },
+    muzzle(at: T.Vector3, dir: T.Vector3) {
+      flash.position.copy(at)
+      flash.intensity = 60
+      flashTime = 0.06
+      puff(at.clone().addScaledVector(dir, 0.15), dir.clone().multiplyScalar(0.9).add(temp.set(0, 0.25, 0)), 0.12, 1.4, tints.muzzle, 0.35)
+    },
+    eject(mesh: T.Object3D, at: T.Vector3, vel: T.Vector3) {
+      mesh.position.copy(at)
+      group.add(mesh)
+      cases.push({ mesh, vel: vel.clone(), spin: new T.Vector3(Math.random() * 20, Math.random() * 20, Math.random() * 20), age: 0 })
+      while (cases.length > 14) {
+        const old = cases.shift()!
+        group.remove(old.mesh)
+        old.mesh.traverse((o) => (o as T.Mesh).geometry?.dispose())
+      }
+    },
+    update(dt: number) {
+      flashTime -= dt
+      if (flashTime <= 0) flash.intensity = 0
+      for (const p of puffs) {
+        if (!p.sprite.visible) continue
+        p.age += dt
+        const t = p.age / p.life
+        if (t >= 1) {
+          p.sprite.visible = false
+          continue
+        }
+        p.vel.multiplyScalar(Math.exp(-dt * 2.2))
+        p.vel.y += dt * 0.15
+        p.sprite.position.addScaledVector(p.vel, dt)
+        p.sprite.scale.setScalar(p.sprite.scale.x + p.grow * dt)
+        p.sprite.material.opacity = p.sprite.userData.opacity * (1 - t) * (1 - t)
+      }
+      for (const c of cases) {
+        c.age += dt
+        if (c.vel.lengthSq() === 0) continue
+        c.vel.y -= 9.81 * dt
+        c.mesh.position.addScaledVector(c.vel, dt)
+        c.mesh.rotation.x += c.spin.x * dt
+        c.mesh.rotation.y += c.spin.y * dt
+        c.mesh.rotation.z += c.spin.z * dt
+        const floor = altitude(c.mesh.position.x, c.mesh.position.z) + 0.012
+        if (c.mesh.position.y < floor) {
+          c.mesh.position.y = floor
+          if (Math.abs(c.vel.y) > 1.2) {
+            c.vel.y *= -0.3
+            c.vel.x *= 0.5
+            c.vel.z *= 0.5
+            c.spin.multiplyScalar(0.4)
+          } else {
+            c.vel.set(0, 0, 0)
+            c.mesh.rotation.set(Math.PI / 2, c.mesh.rotation.y, 0)
+          }
+        }
+      }
+    },
+    dispose() {
+      scene.remove(group)
+      smoke.dispose()
+      for (const p of puffs) p.sprite.material.dispose()
+    },
+  }
+}
+export type Particles = ReturnType<typeof particles>

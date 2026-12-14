@@ -251,7 +251,8 @@ function controls(parent: T.Group, fixed: T.Group, m: Finishes, interaction: Coc
   return (motion: ControlMotion) => {
     throttle.position.z = -0.136 - motion.throttle * 0.231
     crank.rotation.y = motion.trim * Math.PI * 6
-    lever.rotation.x = (30 + motion.flapLever * 36) * rad
+    // Up (0) sits by the 0 mark and full flap (50) by the 50 mark on the placard.
+    lever.rotation.x = (66 - motion.flapLever * 36) * rad
   }
 }
 

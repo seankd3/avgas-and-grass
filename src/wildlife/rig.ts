@@ -240,6 +240,7 @@ export function buildParts(s: Mammal) {
 function contactShadow(geometry: T.BufferGeometry, width: number, bear: boolean) {
   const feet = Array.from({ length: 4 }, (_, i) => new T.Vector3(i % 2 ? width : -width, 0, 0))
   const material = new T.ShaderMaterial({
+    fog: true,
     transparent: true,
     depthWrite: false,
     polygonOffset: true,
@@ -250,7 +251,8 @@ function contactShadow(geometry: T.BufferGeometry, width: number, bear: boolean)
       varying vec2 ground;
       void main(){
         ground = position.xz;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+        vec4 mvPosition = modelViewMatrix * vec4(position,1.);
+        gl_Position = projectionMatrix * mvPosition;
       }`,
     fragmentShader: `
       varying vec2 ground;
@@ -264,6 +266,8 @@ function contactShadow(geometry: T.BufferGeometry, width: number, bear: boolean)
           shade += feet[i].z * .63 * exp(-1.56*dot(offset,offset));
         }
         gl_FragColor = vec4(.024,.018,.016,min(.79,shade));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }`,
   })
   const mesh = new T.Mesh(geometry, material)

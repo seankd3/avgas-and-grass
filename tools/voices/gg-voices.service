@@ -1,0 +1,20 @@
+# Kokoro speech for `npm run live` (live/tts.ts), on the home desktop's tailnet address only.
+# It holds about 1 GB of the GPU while speaking and gives it back after 90 s idle.
+# Install: cp tools/voices/kokoro.py ~/gg/voices/tools/ && cp this ~/.config/systemd/user/ &&
+#          systemctl --user daemon-reload && systemctl --user enable --now gg-voices
+# Stop:    systemctl --user disable --now gg-voices
+[Unit]
+Description=Gravel & Gasoline voices: Kokoro-82M TTS for the live dev server (tailnet :8796)
+After=network-online.target tailscaled.service
+
+[Service]
+WorkingDirectory=%h/gg/voices
+Environment=GG_TTS_THREADS=3 HF_HUB_OFFLINE=1 GG_TTS_DEVICE=cuda GG_TTS_IDLE=90
+ExecStart=%h/gg/voices/.venv/bin/python -I %h/gg/voices/tools/kokoro.py serve 100.102.150.104 8796
+Nice=5
+MemoryMax=3G
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

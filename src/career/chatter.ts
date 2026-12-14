@@ -21,15 +21,15 @@ export interface Chatter {
   once?: string // heard only once per career session
 }
 
-const phonetic = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'Kilo', 'Lima', 'Mike', 'November',
+export const phonetic = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'Kilo', 'Lima', 'Mike', 'November',
   'Papa', 'Romeo', 'Sierra', 'Tango', 'Victor', 'Whiskey', 'X-ray', 'Yankee', 'Zulu']
-const digit = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Niner']
-const types = ['Beaver', 'Cessna', 'P-A eighteen', 'Two-oh-six', 'Helio', 'Maule', 'Otter']
+export const digit = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Niner']
+export const types = ['Beaver', 'Cessna', 'P-A eighteen', 'Two-oh-six', 'Helio', 'Maule', 'Otter']
 function tail(r: Rng) {
   return digit[int(r, 1, 9)] + ' ' + digit[int(r, 0, 9)] + ' ' + digit[int(r, 0, 9)] + ' ' + pick(r, phonetic)
 }
 const spell = (n: number) => String(n).split('').map((d) => digit[Number(d)].toLowerCase()).join(' ')
-const directions = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest']
+export const directions = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest']
 
 export function weatherReport(r: Rng, place: Place, minutes: number, w: Weather) {
   const wind = Math.round(w.windKt ?? 6),

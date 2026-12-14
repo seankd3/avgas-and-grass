@@ -122,6 +122,12 @@ const career = createCareer(scene, {
   storage: localStorage,
   muted: () => sound.muted,
   radioOut: () => sound.mixer?.input,
+  // People beside the player: on the intercom in the cabin, or in the open air.
+  people: () => {
+    const intercom = sound.bus('radio'),
+      room = sound.bus('effects')
+    return intercom && room ? { intercom, room } : undefined
+  },
   radioPowered: () => systems.read.busPowered,
   engineRunning: () => systems.running,
   // Hold radio lines while the crew radio is recording the player.
@@ -275,6 +281,13 @@ if (import.meta.env.VITE_LIVE)
     lens,
     binoculars,
   }))
+if (live)
+  // The crew radio's voice: over VHF into the headset in the cockpit, from the set on the glove outside.
+  live.output = () => {
+    const ctx = sound.context,
+      node = sound.bus(cockpit && mode === 'flight' ? 'radio' : 'effects')
+    return ctx && node ? { ctx, node } : undefined
+  }
 if (live)
   live.state = () => ({
     mode,
@@ -904,14 +917,8 @@ function trackLock(dt: number) {
   if (!lock) return
   ray.copy(lock).sub(camera.position).normalize()
   ray.applyQuaternion(turn.copy(aircraftModel.root.quaternion).invert())
-  // A spot the airplane flies past lets go once it is well behind the shoulder, instead of
-  // dragging the head round toward the tail (or whipping it across as it passes underneath).
-  const bearing = Math.atan2(ray.x, -ray.z)
-  if (Math.abs(bearing) > 1.9 || (ray.y < -0.94 && Math.abs(bearing) > 1.2)) {
-    lock = undefined
-    return
-  }
-  const o = clamp(bearing, -2.4, 2.4)
+  // The lock holds even when the spot passes behind the wing; the head just stops at its limit.
+  const o = clamp(Math.atan2(ray.x, -ray.z), -2.75, 2.75)
   const most = 2.2 * dt // gentle enough that a spot passing under the airplane never whips the view
   orbit += clamp(o - orbit, -most, most)
   tilt += clamp(clamp(Math.asin(clamp(ray.y, -1, 1)) + 0.18, -1.34, 1.15) - tilt, -most, most)

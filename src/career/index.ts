@@ -18,7 +18,7 @@ import { Career, scenario, type CareerEvent, type CareerState, type Sample } fro
 import { awayLayout, homeLayout, office } from './office'
 import { placeAt, placesFrom, type StripLike } from './places'
 import { builtinCargo, camp, flares, fuelStand, release, site, type CargoPort, type Target } from './props'
-import { Radio, type Ear, type Transmission } from './radio'
+import { Radio, type Ear, type Listener, type People, type Transmission } from './radio'
 import { mix, rng } from './rng'
 import * as saves from './save'
 
@@ -40,7 +40,8 @@ export interface CareerDeps {
   fuel?: FuelPort // the flight model's tanks; the career keeps its own gauge otherwise
   quiet?: () => boolean // false while the crew radio or the player is speaking
   muted?: () => boolean
-  radioOut?: () => AudioNode | undefined // the game mix input for radio static (own context otherwise)
+  radioOut?: () => AudioNode | undefined // the game mix input for radio static and voices (own context otherwise)
+  people?: () => People | undefined // where people beside the player are heard
   radioPowered?: () => boolean // the aircraft radio has bus power (master on); always on otherwise
   engineRunning?: () => boolean
   weather?: () => Weather
@@ -122,7 +123,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     })
   stands.matrixAutoUpdate = false
   stands.matrixWorldAutoUpdate = false
-  const radio = new Radio({ altitude: deps.altitude, quiet: deps.quiet, muted: deps.muted, output: deps.radioOut })
+  const radio = new Radio({ altitude: deps.altitude, quiet: deps.quiet, muted: deps.muted, output: deps.radioOut, people: deps.people })
   const listeners = new Set<(e: CareerEvent) => void>()
   const sites = new Map<string, ReturnType<typeof site>>()
   const effects = new Map<string, { update(dt: number): void; dispose(): void }>()
@@ -246,6 +247,13 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       if (powered && Math.hypot(world.eye.x - p.x, world.eye.z - p.z) < 7) return { kind: 'door', at: { x: p.x, y: p.y, z: p.z } }
     }
     return { kind: 'none' }
+  }
+  // Where the player's head is, for people speaking in person.
+  function listener(world: WorldState): Listener | null {
+    const p = world.plane
+    if (world.mode === 'flight') return { at: { x: p.x, y: p.y, z: p.z }, airborne: !p.ground }
+    if (world.mode === 'walk' && world.eye) return { at: { x: world.eye.x, y: world.eye.y, z: world.eye.z }, airborne: false }
+    return null
   }
 
   const ray = new T.Raycaster(),
@@ -376,6 +384,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
 
   function update(dt: number, world: WorldState) {
     plane = world.plane
+    radio.listener = listener(world) // before anything this frame says a line
     if (world.mode !== 'home') {
       model.advance((dt * timeScale) / 60, weatherFactor())
       const sample: Sample = { ...world.plane, mode: world.mode, running: deps.engineRunning?.(), eye: world.eye && { x: world.eye.x, z: world.eye.z } }

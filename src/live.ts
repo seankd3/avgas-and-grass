@@ -2,6 +2,9 @@
 // screenshot and game state to the dev server, and shows what the developer is working on.
 import { CrewRadio, type Pilot } from './radio'
 import { message, type Message } from './radio/display'
+import { voices as bank } from './voice/bank'
+import { crewVoice } from './voice/library'
+import { transmit } from './voice/fx'
 
 type Status = { working: string; ask?: string; done: { text: string; at: number }[] }
 type Mic = 'off' | 'waiting' | 'blocked' | 'listening' | 'hearing' | 'sending'
@@ -118,6 +121,7 @@ export class Live {
       import.meta.hot?.off('gg:heard', onHeard)
       clearInterval(talk)
       if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel()
+      this.onAir?.()
       this.radio.dispose()
     })
     const initial = this.status
@@ -154,18 +158,48 @@ export class Live {
   }
 
   // The crew radio reads messages aloud. The mic ignores its own voice while it speaks, because
-  // speech synthesis plays outside the page's echo cancellation.
+  // the voice can reach the mic past the page's echo cancellation.
   // Lines wait until the player has been quiet for a moment, so the radio never talks over them.
+  // The voice is rendered on the desktop (live/tts.ts) and played over VHF through the game's mix;
+  // speech synthesis says it if that fails.
   private speaking = 0
   private lines: { text: string; screen?: Message }[] = []
   private lastVoice = 0
+  private rendered = new Map<string, { done: boolean; at: number; buffers?: AudioBuffer[] }>()
+  private onAir?: () => void
+  // Where the crew radio's voice plays, set by main.ts: the game's audio context and a bus.
+  output: () => { ctx: BaseAudioContext; node: AudioNode } | undefined = () => undefined
   private say(text: string, screen?: Message) {
-    if (typeof speechSynthesis === 'undefined') return
     this.lines.push({ text, screen })
+    this.voice(text)
+  }
+  private voice(text: string) {
+    const out = this.output()
+    if (!out || this.rendered.has(text)) return
+    const r: { done: boolean; at: number; buffers?: AudioBuffer[] } = { done: false, at: performance.now() }
+    this.rendered.set(text, r)
+    void bank.line(out.ctx, 'crew', crewVoice, text).then((b) => ((r.buffers = b), (r.done = true)))
   }
   private pump() {
     if (!this.lines.length || this.speaking || this.note || performance.now() - this.lastVoice < 1500) return
+    this.voice(this.lines[0].text)
+    const r = this.rendered.get(this.lines[0].text)
+    if (r && !r.done && performance.now() - r.at < 45000) return // still rendering on the desktop
     const next = this.lines.shift()!
+    this.rendered.delete(next.text)
+    const out = this.output()
+    if (r?.buffers && out) {
+      const sent = transmit(out.ctx, out.node, r.buffers)
+      this.onAir = sent.stop
+      void sent.done.then(() => {
+        this.speaking = Math.max(0, this.speaking - 1)
+        this.radio.speaking()
+      })
+      this.radio.speaking(next.screen)
+      this.speaking++
+      return
+    }
+    if (typeof speechSynthesis === 'undefined') return
     const line = new SpeechSynthesisUtterance(next.text)
     const voices = speechSynthesis.getVoices().filter((v) => v.lang.startsWith('en'))
     line.voice = voices.find((v) => v.localService) ?? voices[0] ?? null

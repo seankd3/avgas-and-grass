@@ -115,7 +115,8 @@ function setMode(next: Mode) {
   yaw = tilt = orbit = 0
   visible('overlay', false)
   visible('home', mode === 'home')
-  visible('hud', mode !== 'home')
+  // No 2D gameplay HUD: the cockpit's own instruments, placards and the world carry everything.
+  visible('hud', false)
   visible('crosshair', mode === 'walk')
   visible('instruments', mode === 'flight')
   visible('bearing', mode === 'flight')

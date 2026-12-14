@@ -4,6 +4,7 @@ import { box, group, mesh, rod, sphere } from '../shapes'
 import { loft, sheet, type Point } from '../airframe/skin'
 import type { Finishes } from './materials'
 import type { Placard } from './placards'
+import type { CockpitControls } from './interaction'
 
 function cord(parent: T.Group, material: T.Material, radius: number, points: Point[], segments = 12) {
   const path = new T.CatmullRomCurve3(points.map((p) => new T.Vector3(...p)))
@@ -94,8 +95,11 @@ function baggage(fixed: T.Group, m: Finishes, label: Placard) {
   ])
 }
 
-function headset(fixed: T.Group, m: Finishes) {
+// The headset hangs on a hook behind the pilot's right shoulder. A takes it down and puts it on
+// (the cabin goes quiet and the radio clear); A at the empty hook hangs it back.
+function headset(fixed: T.Group, root: T.Group, m: Finishes, interaction: CockpitControls) {
   const hook = group(fixed, 0.284, 0.93, 0.525)
+  const hang = group(root, 0.284, 0.93, 0.525)
   rod(hook, m.metal, [0.025, 0.092, 0], [0.025, -0.01, 0], 0.005)
   cord(hook, m.metal, 0.005, [
     [0.025, 0, 0],
@@ -103,7 +107,7 @@ function headset(fixed: T.Group, m: Finishes) {
     [-0.015, -0.017, 0],
     [-0.022, 0, 0],
   ])
-  const phones = group(hook)
+  const phones = group(hang)
   phones.rotation.y = 0.48
   const shell = m.rim.clone()
   shell.color.setHex(0x91a890)
@@ -135,7 +139,7 @@ function headset(fixed: T.Group, m: Finishes) {
   ])
   sphere(phones, m.seal, -0.009, -0.236, -0.151, 0.026, 0.014, 0.015)
   cord(
-    hook,
+    hang,
     m.seal,
     0.003,
     [
@@ -147,13 +151,16 @@ function headset(fixed: T.Group, m: Finishes) {
     ],
     22,
   )
+  interaction.bind('headset', hang, [0.03, -0.15, 0], 0.09, (s) => {
+    hang.visible = !s.headset
+  })
 }
 
-export function outfit(fixed: T.Group, m: Finishes, label: Placard) {
+export function outfit(fixed: T.Group, root: T.Group, m: Finishes, label: Placard, interaction: CockpitControls) {
   seat(fixed, m, 0.09)
   seat(fixed, m, 0.556)
   baggage(fixed, m, label)
-  headset(fixed, m)
+  headset(fixed, root, m, interaction)
   // A half-drawn canvas roller blind under the rear of the skylight.
   const shade = group(fixed, 0, 0.998, 0.602)
   rod(shade, m.metal, [-0.316, 0, 0], [0.316, 0, 0], 0.009)

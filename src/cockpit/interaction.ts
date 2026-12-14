@@ -29,6 +29,7 @@ export function cockpitState() {
     strobe: true,
     pitotHeat: false,
     doorLatched: true,
+    headset: false,
   }
 }
 export type CockpitState = ReturnType<typeof cockpitState>
@@ -58,6 +59,7 @@ const actions: Record<Key, (s: State) => void> = {
   cabinHeat: (s) => (s.cabinHeat = !s.cabinHeat),
   landingLight: (s) => (s.landingLight = !s.landingLight),
   doorLatched: (s) => (s.doorLatched = !s.doorLatched),
+  headset: (s) => (s.headset = !s.headset),
 }
 
 type Target = {

@@ -878,7 +878,7 @@ function trackLock(dt: number) {
   ray.copy(lock).sub(camera.position).normalize()
   ray.applyQuaternion(turn.copy(aircraftModel.root.quaternion).invert())
   // The lock holds even when the spot passes behind the wing; the head just stops at its limit.
-  const o = clamp(Math.atan2(ray.x, -ray.z), -2.4, 2.4)
+  const o = clamp(Math.atan2(ray.x, -ray.z), -2.75, 2.75)
   const most = 2.2 * dt // gentle enough that a spot passing under the airplane never whips the view
   orbit += clamp(o - orbit, -most, most)
   tilt += clamp(clamp(Math.asin(clamp(ray.y, -1, 1)) + 0.18, -1.34, 1.15) - tilt, -most, most)
@@ -980,7 +980,7 @@ function lookAround(dt: number) {
     lockTried = false
   }
   orbit += dx
-  if (cockpit) orbit = clamp(orbit, -2.4, 2.4)
+  if (cockpit) orbit = clamp(orbit, -2.75, 2.75) // a twist in the seat reaches the rear hook
   tilt = clamp(tilt - dy, -1.34, 1.15)
 }
 // The pilot's head rides on the seat: it lags the airplane's accelerations (g-forces, bumps,
@@ -1366,6 +1366,7 @@ function frame(now: number) {
   audioState.pitch = p.pitch
   audioState.heading = p.heading
   audioState.inside = mode === 'flight' && cockpit
+  sound.headset = cockpitControls.state.headset
   sound.update(audioState)
   wildlife.update(freeze ? 0 : dt, camera, p, mode === 'walk')
   // ── A bear that reaches the pilot on foot hits them (wildlife.threat); enough blows end the walk. ──

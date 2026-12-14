@@ -393,7 +393,7 @@ export function cockpitInterior(
 ) {
   const label = placards()
   const instruments = instrumentPanel(root, fixed, m, interaction, label)
-  outfit(fixed, m, label)
+  outfit(fixed, root, m, label, interaction)
   const feetAndStick = footwell(root, fixed, m)
   glazing(fixed, m, label)
   mapPocket(fixed, m)

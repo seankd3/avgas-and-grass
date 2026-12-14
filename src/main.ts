@@ -761,6 +761,9 @@ const up = new T.Vector3(0, 1, 0),
   aim = new T.Vector3()
 function steerLock(dx: number, dy: number) {
   if (!lock || (!dx && !dy)) return
+  // Steering a lock is fine aiming, so it runs at 40% of the normal look speed.
+  dx *= 0.4
+  dy *= 0.4
   aim.copy(lock).sub(camera.position).normalize().applyAxisAngle(up, -dx)
   const elevation = clamp(Math.asin(clamp(aim.y, -1, 1)) - dy, -1.45, 1.45)
   const flat = Math.hypot(aim.x, aim.z) || 1

@@ -19,6 +19,8 @@ import { onFoot as walkAround } from './player/onfoot'
 import type { Live } from './live'
 import { createCareer } from './career'
 import { aboard, changed } from './career/aboard'
+import * as Damage from './sim/damage'
+import { DamageSound } from './audio/damage'
 
 // During `npm run live`, an edit to this module or anything it imports re-runs this module in
 // place (see the end of the file). The renderer, controller, sound and crew radio carry over,
@@ -192,6 +194,12 @@ let usingPad = false
 if (carried.sound && !(carried.sound instanceof Sound)) (carried.sound as { stop?: () => void }).stop?.()
 const sound = carried.sound instanceof Sound ? carried.sound : new Sound(),
   keys = new Set<string>()
+// The crunch, scrape, rip and splash of the airplane getting hurt, as their own one-shots.
+const damageSound = new DamageSound(() => {
+  const ctx = sound.context,
+    bus = sound.bus('environment')
+  return ctx && bus ? { ctx, bus } : undefined
+})
 // Window listeners are removed when this module is swapped out.
 const off: (() => void)[] = []
 function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) => void) {
@@ -230,10 +238,11 @@ const onFoot = await walkAround({
   cabin: (inside) => (cockpit = inside),
   pause: () => pause(),
   tanks: () => systems.fuel,
-  // The use button falls through to the career (slips, passengers, the office) when nothing of
-  // the on-foot module's is under the dot. Job freight is carried and loaded on foot.
-  use: () => career.interact(),
-  usable: () => !!career.hovered(),
+  // The use button falls through to field repairs with the toolbox, then to the career (slips,
+  // passengers, the office), when nothing of the on-foot module's is under the dot. Job freight
+  // is carried and loaded on foot.
+  use: () => fieldRepair() ?? career.interact(),
+  usable: () => canFieldRepair() || !!career.hovered(),
   // Avgas pumped from the drums into a can is bought like any other fuel at this strip.
   fueled: (liters) => career.notify({ type: 'refueled', liters }),
   freight: career.freight,
@@ -319,6 +328,7 @@ if (live)
     ground: p.ground,
     wheels: p.wheels,
     crash: p.crash,
+    damage: Object.fromEntries(Object.entries(p.damage.parts).filter(([, v]) => v > 0.01).map(([k, v]) => [k, Math.round(v * 100) / 100])),
     distanceM: Math.round(p.distance),
     position: [p.x, p.y, p.z].map(Math.round),
     tip: $('tip').textContent,
@@ -560,9 +570,7 @@ function finish() {
       'result',
       'Flight ended',
       p.crash,
-      'Try a shallow approach with level wings. Touch down below ' +
-        (p.gear.sink * ft).toFixed(0) +
-        ' ft/s vertical speed.',
+      'The valley runs out here. Turn back before the edge of the chart.',
       [
         ['Try again', () => launch(from, practice)],
         ['Practice landing', () => launch(from, true)],
@@ -791,6 +799,11 @@ canvas.onwheel = (e) => {
 let loaded: Partial<Load> | undefined // the load last given to the flight model
 let footRudder = 0 // the bumpers' or Q/E's rudder, eased in like a foot (src/gamepad.ts)
 function tick() {
+  // The airplane flies with the career's record of its damage; the engine and tanks feel it, and
+  // a crash no one survived leaves the engine dead.
+  p.damage = career.damage
+  const faults = p.faults
+  Object.assign(systems.faults, { load: faults.load, seized: faults.seized || !!p.crash, water: faults.drowned, leak: faults.leak })
   world.weather.advance(step, p)
   // The engine keeps running, burning fuel and charging while the pilot is out of the plane.
   systems.update(step, p, cockpitControls.state)
@@ -831,13 +844,103 @@ function tick() {
   // bumpers while A is held switches wheels. Nothing latches: the brakes are on only while A is.
   Object.assign(input, heelBrakes(Number(input.brake), bumper))
   ;(p as Plane & { flaps?: number }).flaps = cockpitControls.state.flaps
+  const was = { x: p.x, y: p.y, z: p.z, heading: p.heading, pitch: p.pitch, bank: p.bank }
   p.tick(input)
+  // A blade dug into the ground stopped the crank.
+  if (p.impacts.stalled) systems.engine.rpm = 0
   // The airplane model animates its stick, pedals and control surfaces from the pilot's inputs.
   ;(p as Plane & { input?: Controls }).input = input
   aircraftModel.place(p)
-  if (!p.crash && collision.hits(aircraftModel.root.position, aircraftModel.root.quaternion))
-    p.crash = 'Obstacle strike'
-  if (p.crash || p.completed) finish()
+  // Into a tree or a building: the part that hit takes the blow once and the airplane is swung
+  // round the wing that caught; while it stays pressed against it, it stays where it was.
+  // (A world carried over a live code swap may have been built before `struck` existed.)
+  const root = aircraftModel.root
+  const struck =
+    typeof collision.struck === 'function'
+      ? collision.struck(root.position, root.quaternion)
+      : collision.hits(root.position, root.quaternion)
+        ? 'cabin'
+        : undefined
+  if (struck) {
+    const stop = pressing ? 0.7 : Damage.obstacle(p.damage, p.impacts, struck, p.groundSpeed, p.mass)
+    if (!pressing && struck !== 'cabin') p.yawRate += (struck === 'right' ? 1 : -1) * stop * 1.2
+    Object.assign(p, was)
+    p.vx *= 1 - stop
+    p.vy *= 1 - stop
+    p.vz *= 1 - stop
+    p.rollRate *= 1 - stop
+    p.pitchRate *= 1 - stop
+    aircraftModel.place(p)
+  }
+  pressing = !!struck
+  if (p.completed || p.crash === edgeOfMap) finish()
+}
+// A crash no one walks away from plays out: the wreck tumbles and slides to rest, then the view
+// goes dark and the game returns to the menu. The career has already logged the accident.
+const edgeOfMap = 'Beyond the map'
+let pressing = false // against a tree or building since the last step
+const blackout =
+  document.getElementById('blackout') ??
+  Object.assign(document.body.appendChild(document.createElement('div')), { id: 'blackout' })
+blackout.style.cssText = 'position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:3;'
+let wreckTime = 0,
+  wreckRest = 0,
+  darkening = 0
+function wreckStep(dt: number) {
+  if (!p.crash || p.crash === edgeOfMap || mode !== 'flight') {
+    wreckTime = wreckRest = darkening = 0
+    blackout.style.opacity = '0'
+    return
+  }
+  wreckTime += dt
+  wreckRest = p.groundSpeed < 0.5 ? wreckRest + dt : 0
+  if (wreckRest > 1.5 || wreckTime > 10) darkening += dt
+  blackout.style.opacity = String(clamp(darkening / 2.5))
+  if (darkening > 3.5) home()
+}
+// What hit the airplane this frame: its sounds, a jolt through the seat, the pilot's injuries.
+let jolt = 0,
+  injured = 0
+function impacts(freeze: boolean) {
+  const t = p.impacts
+  for (const e of t.events) {
+    damageSound.play(e, p.rpm)
+    if (e.kind !== 'scrape' && e.kind !== 'tear') jolt = Math.max(jolt, e.strength)
+  }
+  t.events.length = 0
+  damageSound.update(freeze ? 0 : t.scraping, freeze ? 0 : t.wet * clamp(p.speed / 8))
+  if (t.injury < injured) injured = 0
+  if (t.injury > injured + 0.5) {
+    if (onFoot.hurt(t.injury - injured) <= 0 && !p.crash) p.crash = 'Fatal crash'
+    injured = t.injury
+  }
+}
+// Field repairs: on foot with the toolbox in hand, at the airplane, the use button does the next
+// job the toolbox can do (tape, spare tube, drying the engine, sealing a tank).
+let holding: string | null = null,
+  holdingAt = 0
+function toolboxWork() {
+  if (mode !== 'walk') return undefined
+  if (performance.now() > holdingAt) {
+    holding = onFoot.describe().holding
+    holdingAt = performance.now() + 250
+  }
+  if (holding !== 'toolbox' || camera.position.distanceTo(aircraftModel.root.position) > 6) return undefined
+  return Damage.fieldWork(p.damage)[0]
+}
+const canFieldRepair = () => !!toolboxWork()
+// What the toolbox did, said under the dot; undefined when it has nothing to do here.
+const fieldDone: Record<Damage.FieldWork, string> = {
+  tape: 'Duct tape over the tears',
+  tyre: 'Spare tube fitted',
+  dry: 'Plugs out, cylinders blown dry',
+  seal: 'Tank seam sealed',
+}
+function fieldRepair() {
+  const work = toolboxWork()
+  if (!work) return undefined
+  holdingAt = 0
+  return career.fieldRepair(work) ? fieldDone[work] : 'The toolbox has nothing for that'
 }
 // The right stick turns the view at a rate and leaves it where it was looking. D-pad → recenters.
 // Shooter-style right stick: a radial dead zone, the same rate on both axes, a response curve that
@@ -1087,6 +1190,18 @@ function moveHead(dt: number) {
     const t = performance.now() * 0.001
     push.y += Math.sin(t * 37) * Math.sin(t * 23) * 0.006 * rumble
     push.x += Math.sin(t * 29 + 1) * 0.003 * rumble
+  }
+  // A blow knocks the head down and aside; a bent propeller shakes the whole cabin with the rpm.
+  if (jolt > 0) {
+    headSpeed.y -= jolt * 0.9
+    headSpeed.x += (Math.random() - 0.5) * jolt * 0.6
+    jolt = 0
+  }
+  const shake = p.faults.vibration * clamp(systems.rpm / 2400)
+  if (shake > 0) {
+    const t = performance.now() * 0.001
+    push.y += Math.sin(t * 53) * Math.sin(t * 31) * 0.005 * shake
+    push.x += Math.sin(t * 47 + 2) * 0.003 * shake
   }
   headSpeed.addScaledVector(push.sub(head), 90 * dt).multiplyScalar(Math.max(0, 1 - 11 * dt))
   head.addScaledVector(headSpeed, dt).clampLength(0, 0.06)
@@ -1341,7 +1456,7 @@ function engineSound(): EngineOutput {
   engineOut.phase = r.running ? 'running' : r.cranking ? 'cranking' : turning ? 'stopping' : 'off'
   engineOut.rpm = r.rpm
   engineOut.combustion = r.running ? clamp(0.22 + 0.78 * p.throttle) * (1 - 0.6 * clamp(r.carbIce * 5)) : 0
-  engineOut.rough = r.roughness
+  engineOut.rough = Math.max(r.roughness, 0.8 * p.faults.vibration)
   engineOut.starter = r.cranking ? 1 : 0
   engineOut.warm = clamp((r.oilTemp - 15) / 50)
   engineOut.cooling = r.running ? 0 : 6 * clamp((r.cht - 40) / 160)
@@ -1430,7 +1545,7 @@ function frame(now: number) {
   audioState.groundSpeed = p.groundSpeed
   audioState.run = !modal && mode !== 'home'
   audioState.drive = engineSound()
-  audioState.crash = !!p.crash
+  audioState.crash = !!p.crash || p.faults.seized
   audioState.ground = p.ground
   audioState.surface = runway(p.x, p.z) ? 'gravel' : 'rough'
   audioState.brake = Math.max(heard?.brakeLeft ?? 0, heard?.brakeRight ?? 0)
@@ -1450,6 +1565,8 @@ function frame(now: number) {
     mode === 'flight' && cockpit ? aircraftModel.root : undefined,
     freeze || sound.muted ? undefined : sound.bus('effects'),
   )
+  impacts(freeze)
+  if (!modal) wreckStep(dt)
   effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated, mode === 'walk')
   aircraftModel.illuminate(camera, world.weather, seated, systems.read.busPowered)
   timedRender()
@@ -1526,6 +1643,9 @@ if (import.meta.env.DEV)
   (globalThis as { __gg?: object }).__gg = {
     plane: p, scene, camera, career, systems, nav, world, wildlife, cockpitControls, onFoot,
     state: () => ({ mode, cockpit, modal, from, practice }),
+    launch,
+    home,
+    collision,
   }
 // ── end inspection handle ──
 if (!live || !(restore(carried.game) || fromReload())) home()
@@ -1545,6 +1665,7 @@ if (live && import.meta.hot) {
     if (query) gl.deleteQuery(query)
     nav.root.removeFromParent()
     effects.dispose()
+    damageSound.dispose()
     wildlife.dispose()
     systems.dispose()
     release(nav.root)

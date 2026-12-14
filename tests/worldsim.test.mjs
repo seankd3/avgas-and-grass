@@ -84,7 +84,7 @@ it('samples the complete succession and soil fields at corners, seams and across
     expect(ecology(x-.001,65).canopy).toBeCloseTo(ecology(x+.001,65).canopy,3)
 })
 
-it('renders elevated lake surfaces and rejects wheel contact there', async () => {
+it('renders elevated lake surfaces and floats the wheels on them', async () => {
   const { Plane, neutral } = await import('../src/flight')
   const { contactHeight } = await import('../src/land')
   const { channelGeometry } = await import('../src/env/water/channel')
@@ -107,8 +107,12 @@ it('renders elevated lake surfaces and rejects wheel contact there', async () =>
   tile.dispose()
   p.y = p.clearance+level
   p.ground = false
-  p.tick(neutral)
-  expect(p.crash).toBe('In the river')
+  // The lake is water, not ground: the wheels settle into it and the flight goes on.
+  for (let t = 0; t < 1; t += 1/120) p.tick(neutral)
+  expect(p.crash).toBe('')
+  expect(p.ground).toBe(true)
+  expect(p.y).toBeLessThan(p.clearance+level)
+  expect(p.y).toBeGreaterThan(altitude(p.x,p.z))
 })
 
 it('keeps the other tidal courses and their fixed braid centers clear', async () => {

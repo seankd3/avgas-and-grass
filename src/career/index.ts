@@ -13,6 +13,7 @@ import { callsign } from './cast'
 import { chatter, type Weather } from './chatter'
 import { clockText, dark, dateText, daylight, day, hour } from './clock'
 import { squawks, type Upgrade, upgrades, type Work } from './economy'
+import type { FieldWork } from '../sim/damage'
 import { kneeboard } from './kneeboard'
 import { cub, type Sheet } from './loadsheet'
 import { Career, scenario, type CareerEvent, type CareerState, type Sample } from './model'
@@ -504,6 +505,18 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       return { ...s, totalKg: s.payloadKg }
     },
     condition: () => ({ ...model.state.plane }),
+    // The airplane's damage, which the flight model flies with and changes in place. A repair
+    // replaces it, so read it again each frame.
+    get damage() {
+      return model.state.plane.damage
+    },
+    // A field repair with the toolbox. Returns false when there's nothing that kind of work fixes.
+    fieldRepair(work: FieldWork) {
+      const done = model.fieldRepair(work)
+      if (done) dirty.plane = dirty.calendar = dirty.money = true
+      drain()
+      return done
+    },
     time() {
       const m = model.state.minutes
       return { minutes: m, day: day(m), hour: hour(m), clock: clockText(m), date: dateText(m), dark: dark(m), ...daylight(m) }

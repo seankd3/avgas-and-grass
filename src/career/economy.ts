@@ -2,6 +2,7 @@
 // standing are derived from it and from job history.
 import type { CustomerId } from './cast'
 import { cub, type Equipment } from './loadsheet'
+import { damaged, estimate, intact, type State as Damage } from '../sim/damage'
 
 export interface Entry {
   at: number // game minutes
@@ -100,6 +101,7 @@ export function outcomeDelta(r: { late: boolean; damage: number; failed: boolean
 }
 
 // The airplane's condition. Each part is 0 (failed) to 1 (new); the engine wears by the hour.
+// `damage` is what it has hit, part by part (src/sim/damage): the flight model flies with it.
 export interface Condition {
   airframe: number
   gear: number
@@ -107,16 +109,22 @@ export interface Condition {
   prop: number
   smoh: number // engine hours since major overhaul
   sinceInspection: number // hours since the last 100-hour inspection
+  damage: Damage
 }
-export const delivered: Condition = { airframe: 0.94, gear: 0.9, tires: 0.72, prop: 0.95, smoh: 1460, sinceInspection: 71 }
+// A new career's airplane. Copy its damage too: the flight model changes that in place.
+export const delivered: Condition = { airframe: 0.94, gear: 0.9, tires: 0.72, prop: 0.95, smoh: 1460, sinceInspection: 71, damage: intact() }
 export const tbo = 2000
 export const engineHealth = (c: Condition) => clamp(1 - Math.max(0, c.smoh - 1200) / (tbo * 0.75), 0.25, 1)
 
-export type Work = 'airframe' | 'gear' | 'tires' | 'prop' | 'overhaul' | 'inspection'
+export type Work = 'damage' | 'airframe' | 'gear' | 'tires' | 'prop' | 'overhaul' | 'inspection'
 // Parts and labor in 1997 dollars, and how many hours Hank needs.
 export function workOrder(c: Condition, w: Work) {
   const shop = 48 // $/h
   switch (w) {
+    case 'damage': {
+      const e = estimate(c.damage)
+      return { cost: e.cost, hours: e.hours }
+    }
     case 'airframe': {
       const h = (1 - c.airframe) * 70
       return { cost: Math.round((1 - c.airframe) * 5200 + h * shop), hours: h }
@@ -143,6 +151,8 @@ export function repaired(c: Condition, w: Work): Condition {
       return { ...c, smoh: 0 }
     case 'inspection':
       return { ...c, sinceInspection: 0 }
+    case 'damage':
+      return { ...c, damage: intact() }
     default:
       return { ...c, [w]: 1 }
   }
@@ -150,6 +160,7 @@ export function repaired(c: Condition, w: Work): Condition {
 // What the squawk sheet asks for, worst first.
 export function squawks(c: Condition): Work[] {
   const list: [Work, boolean][] = [
+    ['damage', damaged(c.damage)],
     ['airframe', c.airframe < 0.85],
     ['gear', c.gear < 0.8],
     ['prop', c.prop < 0.85],

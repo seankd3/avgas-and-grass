@@ -4,6 +4,7 @@
 import { customers } from './cast'
 import { clockText, dateText, daylight, monthName, date, startMinutes } from './clock'
 import { equipment, squawks, upgrades, workOrder, engineHealth, type Upgrade } from './economy'
+import { estimate, names } from '../sim/damage'
 import { cub } from './loadsheet'
 import type { Career, Memory } from './model'
 import type { Job } from './missions'
@@ -338,7 +339,11 @@ export function squawkSheet(c: CanvasRenderingContext2D, career: Career) {
   if (!due.length) scrawl(c, r, 'Nothing. Go fly. - H', 30, (y += 40), 26)
   for (const w of due) {
     const o = workOrder(p, w)
-    scrawl(c, r, `${w.toUpperCase()}  $${o.cost.toLocaleString()}  ${o.hours.toFixed(0)} hrs`, 30, (y += 38), 24, w === due[0] ? red : pencil)
+    scrawl(c, r, `${w === 'damage' ? 'ACCIDENT DAMAGE' : w.toUpperCase()}  $${o.cost.toLocaleString()}  ${o.hours.toFixed(0)} hrs`, 30, (y += 38), 24, w === due[0] ? red : pencil)
+    // Hank lists the worst of the damage under its line.
+    if (w === 'damage')
+      for (const line of estimate(p.damage).lines.slice(0, 3))
+        text(c, `  ${names[line.part]}  $${line.cost.toLocaleString()}`, 44, (y += 26), `16px ${type}`, '#555')
   }
   if (due.length) scrawl(c, r, 'Sign here and I start on the top one.', 30, 650, 22, blue)
 }

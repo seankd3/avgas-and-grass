@@ -6,7 +6,8 @@ import { compile } from '../sim/parts/compile'
 import { contactPatch } from './contact'
 import { loft } from './skin'
 import { rudderHorn } from './fuselage'
-import { clamp, random, runway } from '../land'
+import { clamp, random, runway, smooth } from '../land'
+import { foldAngle, folding, legPivot } from '../sim/damage'
 
 function casing(set: Wheels, m: Finishes) {
   const c = canvas(1024, 256),
@@ -382,10 +383,25 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       shock.scale.y = (y + 0.562) / (mainY + 0.562)
       wheel.position.y = hubs[i].position.y = y
       hubs[i].rotation.z = (i ? 1 : -1) * p.rumble * 0.016 * Math.sin(p.time * 67)
+      // Damage (src/sim/damage): a bent or folded vee swings the wheel up and out about the
+      // longeron, the shock strut follows it, and a flat tyre sags onto its rim.
+      const s = i ? 1 : -1
+      const turn = s * foldAngle * (p.damage ? folding(p.damage, i as 0 | 1) : 0)
+      const flat = p.damage ? smooth(0.4, 0.8, p.damage.parts[i ? 'tyreRight' : 'tyreLeft']) : 0
+      leg.rotation.z = wheel.rotation.z = turn
+      shock.rotation.z = turn * 0.7
+      hubs[i].rotation.z += turn
+      const dx = s * (track - legPivot.out),
+        dy = y - legPivot.up
+      wheel.position.x = hubs[i].position.x = s * legPivot.out + dx * Math.cos(turn) - dy * Math.sin(turn)
+      wheel.position.y = hubs[i].position.y = legPivot.up + dx * Math.sin(turn) + dy * Math.cos(turn)
+      hubs[i].scale.y = 1 - 0.35 * flat
     }
     const restAngle = Math.atan2(down, aft) + angle
     spring.rotation.x =
-      Math.asin(clamp(Math.sin(restAngle) - travel(2) / Math.hypot(down, aft), -1, 1)) - restAngle
+      Math.asin(clamp(Math.sin(restAngle) - travel(2) / Math.hypot(down, aft), -1, 1)) -
+      restAngle -
+      0.35 * smooth(0.4, 0.9, p.damage?.parts.tailwheel ?? 0)
     for (const pose of chains) pose()
   }
 }

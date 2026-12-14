@@ -100,6 +100,11 @@ export type Settings = {
   carbHeat: boolean
   starter: number // share of the starter's power the bus grants, 0..1
   fuel: number // share of the metered fuel the float bowl can give, 0..1
+  // Damage (src/sim/damage): the propeller's torque against a straight one's, a crank that will not
+  // turn, and the share of the cylinders' work lost to water drawn in through the intake.
+  load?: number
+  seized?: boolean
+  water?: number
 }
 
 export type Output = {
@@ -228,13 +233,13 @@ export function step(e: Engine, s: Settings, air: Air, airspeed: number, dt: num
   const wet = Math.min(0.6, (melted / dt) * WATER)
   e.ice = clamp(e.ice - melted + (turning ? ICE_GROWTH * iceRisk * dt : 0), 0, 0.9)
 
-  const now = torqueAt(e, s, air, e.rpm, wet)
+  const now = torqueAt(e, s, air, e.rpm, Math.max(wet, clamp(s.water ?? 0)))
   const brake = now.torque
   const omega = e.rpm * RAD
-  const net = brake + starterTorque(omega, s.starter) - propeller(omega, airspeed)
+  const net = brake + starterTorque(omega, s.starter) - propeller(omega, airspeed) * (s.load ?? 1)
   let next = omega + (net / INERTIA) * dt
   // Friction stops a slow crank rather than turning it backwards.
-  if (next < 0.5 && net <= 0) next = 0
+  if ((next < 0.5 && net <= 0) || s.seized) next = 0
   e.rpm = next / RAD
 
   // Each kg of air drawn past the ports carries its share of the primer puddle in. Standing,

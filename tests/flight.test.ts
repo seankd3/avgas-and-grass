@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Plane, kt, neutral, rad, step, type Controls } from '../src/flight'
-import { altitude, clamp, river, runway, strips } from '../src/land'
+import { altitude, clamp, runway, strips } from '../src/land'
 import { collisions } from '../src/collision'
 import { Quaternion, Vector3 } from 'three'
 import { Pilot, angle, land, run } from './pilot'
@@ -68,29 +68,6 @@ describe('approach and recovery', () => {
     // 55 kt down a 4° path at about 400 ft/min.
     expect(Math.abs(p.speed - speed) * kt).toBeLessThan(2)
     expect(Math.abs(Math.atan2(p.vy, p.speed) / (Math.PI / 180) + 4)).toBeLessThan(0.6)
-  })
-  it('distinguishes a survivable touchdown on tundra tires from a hard landing', () => {
-    const p = new Plane()
-    for (const wheels of ['Tundra', 'Standard'] as const) {
-      p.wheels = wheels
-      p.reset()
-      p.ground = false
-      p.y += 0.01
-      p.vy = -4.3
-      p.tick(neutral)
-      expect(p.crash).toBe(wheels === 'Standard' ? 'Hard landing' : '')
-    }
-  })
-  it('rejects water landings and allows an immediate retry', () => {
-    const p = new Plane()
-    p.x = river(-900)
-    p.z = -900
-    p.y = p.clearance
-    p.ground = false
-    p.tick(neutral)
-    expect(p.crash).toBe('In the river')
-    p.reset()
-    expect(p.crash).toBe('')
   })
   it('detects a wing clipping a tree that the pilot would miss', async () => {
     const query = await collisions([{ x: 5, z: 0, y: 0, h: 12, w: 1, d: 1 }])
@@ -335,7 +312,9 @@ describe('ground handling', () => {
       const p = new Plane()
       while (p.speed * kt < 30) p.tick({ ...neutral, power: 1, pitch: -0.3, rudder: new Pilot().steer(p, 0) })
       run(p, 8, { brake: true, pitch: stick, power: -1 })
-      expect(p.crash).toBe(stick < 0 ? 'Nose strike' : '')
+      // Over on its nose the propeller strikes; it's damage now, not the end of the flight.
+      expect(p.damage.parts.prop > 0).toBe(stick < 0)
+      expect(p.crash).toBe('')
     }
   })
   it('bounces on a firm touchdown and settles back onto its wheels', () => {
@@ -364,7 +343,7 @@ describe('ground handling', () => {
   })
   // The old strike probe was 0.45 m high, over half a metre below the
   // actual wingtip. The low main can now take the first load at 0.5 rad.
-  it.each([[0.5, ''], [35 * rad, 'Wing strike']] as const)('checks wing clearance on touchdown at %f rad', (bank, crash) => {
+  it.each([[0.5, false], [35 * rad, true]] as const)('checks wing clearance on touchdown at %f rad', (bank, strikes) => {
     const p = new Plane()
     p.reset(0, true)
     p.y = altitude(p.x, p.z) + p.clearance + 1.5
@@ -372,6 +351,8 @@ describe('ground handling', () => {
     p.vy = -1
     const a = new Pilot()
     for (let i = 0; i < 3 / step && !p.crash; i++) p.tick({ ...neutral, roll: a.bank(p, bank) })
-    expect(p.crash).toBe(crash)
+    // A wing that reaches the ground crumples its tip; the flight goes on.
+    expect(p.damage.parts.tipRight > 0).toBe(strikes)
+    expect(p.crash).toBe('')
   })
 })

@@ -27,6 +27,8 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
   const parts: {
     batch: T.BatchedMesh
     id: number
+    geometryId: number
+    geometry: T.BufferGeometry
     source: T.Mesh
     parent: T.Object3D
     lastVisible: boolean | undefined
@@ -73,10 +75,13 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
       const geometry = depth
         ? new T.BufferGeometry().setAttribute('position', g.attributes.position)
         : g
-      const id = batch.addInstance(batch.addGeometry(geometry))
+      const geometryId = batch.addGeometry(geometry)
+      const id = batch.addInstance(geometryId)
       parts.push({
         batch,
         id,
+        geometryId,
+        geometry,
         source,
         parent: source.parent!,
         lastVisible: undefined,
@@ -103,7 +108,7 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
   for (const [side, set] of depthSets) build(new T.MeshBasicMaterial({ side }), set, true, true)
   for (const { source } of parts) source.removeFromParent()
   const matrix = new T.Matrix4()
-  return () => {
+  const update = () => {
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i]
       const { batch, id, source, parent } = part
@@ -145,4 +150,10 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
       }
     }
   }
+  // A part's vertices changed in place (a dent, a bent blade): copy them into its batch again.
+  return Object.assign(update, {
+    reshape(source: T.Mesh) {
+      for (const part of parts) if (part.source === source) part.batch.setGeometryAt(part.geometryId, part.geometry)
+    },
+  })
 }

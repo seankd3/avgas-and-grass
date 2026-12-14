@@ -126,6 +126,8 @@ export class Systems {
   pitotIce = 0
   private reported = false
   time = 0
+  // What damage does to the engine and tanks (src/sim/damage's effects): set each frame.
+  faults = { load: 1, seized: false, water: 0, leak: [0, 0] as [number, number] }
   private primerOut?: boolean
   private staticAltitude?: number // the last step's pressure altitude, for the VSI
   private bus = electrics.dead()
@@ -197,6 +199,9 @@ export class Systems {
       carbHeat: c.carbHeat,
       starter,
       fuel: this.fuel.bowl > 0 ? 1 : 0,
+      load: this.faults.load,
+      seized: this.faults.seized,
+      water: this.faults.water,
     }
   }
 
@@ -242,6 +247,9 @@ export class Systems {
     const before = this.engine.head
     const out = engine.step(this.engine, this.settings(c, plane.throttle, starter), air, plane.speed, dt)
     const share = fuel.draw(this.fuel, c.fuelSelector, out.fuelFlow / engine.FUEL_DENSITY, dt)
+    // A split tank seam drains overboard whatever the selector says.
+    this.fuel.left = Math.max(0, this.fuel.left - this.faults.leak[0] * dt)
+    this.fuel.right = Math.max(0, this.fuel.right - this.faults.leak[1] * dt)
 
     // The pitot tube ices only in supercooled cloud or rain (the weather's icing rate is zero in
     // clear or above-freezing air) unless its heater has the watts to keep it clear. Above

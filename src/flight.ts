@@ -6,6 +6,7 @@ import { Aero, type AeroOutput, type Surfaces } from './sim/aero'
 import { airAt, type Air } from './sim/air'
 import { engineTorque } from './sim/engine'
 import { compile, defaultLoad, envelope, massProperties, type Craft, type Load, type MassState } from './sim/parts/compile'
+import * as Damage from './sim/damage'
 
 export const step = 1 / 120
 export const rad = Math.PI / 180
@@ -79,6 +80,15 @@ function solve3(J: number[][], e: number[]) {
   const D = det(J[0], J[1], J[2]) || 1
   return [det(e, J[1], J[2]) / D, det(J[0], e, J[2]) / D, det(J[0], J[1], e) / D]
 }
+// The bed under a point and the surface over it (src/sim/damage's Water), from the height a wheel
+// meets there: the glacial river below sea level, a lake or stream inland (src/worldsim, whose
+// level contactHeight gives), or dry ground.
+function surfaces(h: number, x: number, z: number): Damage.Water {
+  if (h < 0) return [h, 0]
+  const depth = h > 0 ? inland(x, z) : 0
+  return depth > 0.05 ? [h - depth, h] : [h, h]
+}
+const water = (x: number, z: number) => surfaces(contactHeight(x, z), x, z)
 const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI))
 
 // The stick's travel to the elevator's: a light expo, so that small corrections around the trimmed
@@ -139,7 +149,11 @@ export class Plane {
   gearCompression = [0, 0, 0] // left main, right main, tailwheel, m
   rumble = 0 // 0 smooth to 1 violent: how hard the gear is working over the ground
   ground = true
+  // Set only when the flight is over: a crash no one walks away from, or flying off the map. The
+  // physics plays on with the engine dead and the controls slack until the wreck comes to rest.
   crash = ''
+  // What the airplane has been through (src/sim/damage): kept across flights by the career.
+  damage: Damage.State = Damage.intact()
   touchdown = 0
   airborne = 0
   time = 0
@@ -160,7 +174,15 @@ export class Plane {
   load: Load = defaultLoad()
   // The air model's working state, kept off the airplane's own fields so that copying them (the
   // live game's snapshot and reload) carries only plain data; it rebuilds itself from those.
-  private declare sim: { aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput }
+  private declare sim: { aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker }
+  // This flight's contacts: sounds and splashes owed, how wet, the pilot's injuries.
+  get impacts() {
+    return this.sim.track
+  }
+  // What the damage does to the flying, for the cockpit and sound.
+  get faults() {
+    return Damage.effects(this.damage)
+  }
   get gear() {
     return tires[this.wheels]
   }
@@ -219,6 +241,7 @@ export class Plane {
         aero: new Aero(compile('Tundra')),
         mass: massProperties(compile('Tundra'), this.load),
         air: { density: 1.225, pressure: 101325, temperature: 288.15 },
+        track: new Damage.Tracker(),
       },
     })
     this.reset()
@@ -269,6 +292,7 @@ export class Plane {
     this.gearCompression = approach ? [0, 0, 0] : this.gearRest
     this.crash = ''
     this.ground = true
+    this.sim.track.reset()
     this.refit()
     this.sim.aero = new Aero(this.craft)
     this.omega = this.craft.engine.idleSpeed
@@ -376,6 +400,7 @@ export class Plane {
     }
     this.gearCompression = this.gearRest
     this.ground = true
+    this.sim.track.reset()
   }
   swap() {
     if (!this.ground || this.groundSpeed > 0.1) return
@@ -393,8 +418,11 @@ export class Plane {
     return [v.x, v.y, v.z]
   }
   tick(c: Controls) {
-    if (this.crash) return
+    // A wreck plays out: nobody is flying it and the engine is dead.
+    if (this.crash) c = { ...neutral, rpm: 0 }
     const dt = step
+    const track = this.sim.track
+    const broken = Damage.effects(this.damage)
     this.input = c
     const ms = this.refit()
     const craft = this.craft
@@ -453,7 +481,13 @@ export class Plane {
       air,
       ice: this.weather.ice ?? 0,
       height: Math.max(0, reach) + this.clearance + craft.wing.height,
-      surfaces: { aileron: this.aileron, elevator: shapeStick(this.elevator) * stickFeel(V), rudder: this.pedal, flap: this.flap, trim: this.trim },
+      surfaces: {
+        aileron: this.aileron * broken.aileron,
+        elevator: shapeStick(this.elevator) * stickFeel(V) * broken.elevator,
+        rudder: this.pedal * broken.rudder,
+        flap: this.flap,
+        trim: this.trim,
+      },
       omega: this.omega,
       dt,
     })
@@ -463,12 +497,13 @@ export class Plane {
     if (c.rpm !== undefined) this.omega = Math.max(0, (c.rpm * Math.PI) / 30)
     else {
       const drive =
-        c.engine !== undefined
+        (c.engine !== undefined
           ? c.engine * staticTorque(craft)
-          : engineTorque(craft, this.omega, this.throttle, air, c.mixture ?? 1, c.carbHeat ?? false).torque
-      this.omega = Math.max(0, this.omega + ((drive - o.propeller.torque) / prop.inertia) * dt)
+          : engineTorque(craft, this.omega, this.throttle, air, c.mixture ?? 1, c.carbHeat ?? false).torque) * broken.power
+      this.omega = Math.max(0, this.omega + ((drive - o.propeller.torque * broken.load) / prop.inertia) * dt)
       this.power = drive * this.omega
     }
+    if (broken.seized) this.omega = 0
     if (c.rpm !== undefined) this.power = o.propeller.power
     this.thrust = o.propeller.thrust
     this.alpha = alpha
@@ -482,6 +517,21 @@ export class Plane {
     F[1] -= weight
     const H = prop.turning * prop.inertia * this.omega
     const M: V3 = [o.moment[0], o.moment[2] - H * yr, -o.moment[1] + H * pq]
+    // The damage's drag, lost lift and lost thrust, in the air model's axes.
+    const fix = Damage.aeroLoads(broken, [along, up, side], air.density, o.force[1], o.propeller.thrust)
+    const fixForce = toWorld([f, u, r], fix.force)
+    for (let k = 0; k < 3; k++) F[k] += fixForce[k]
+    M[0] += fix.moment[0]
+    M[1] += fix.moment[2]
+    M[2] -= fix.moment[1]
+    // A strut bent past what it carries lets the wing fold under load.
+    if (o.force[1] > broken.strut * weight)
+      for (const side of ['Left', 'Right'] as const)
+        if (this.damage.parts[`strut${side}`] > 0.2 && this.damage.parts[`strut${side}`] < 1) {
+          this.damage.parts[`strut${side}`] = this.damage.parts[`fabric${side}`] = 1
+          track.emit('stress', [0, 1, side === 'Left' ? -2.5 : 2.5], 1)
+          track.emit('tear', [0, 1, side === 'Left' ? -3 : 3], 1)
+        }
     const torque = (at: V3, force: V3) => {
       const t = cross(at, force)
       M[0] += dot(t, f)
@@ -489,6 +539,11 @@ export class Plane {
       M[2] -= dot(t, u)
     }
     const world = (b: V3) => toWorld([f, u, r], b)
+    // The airframe's mass as felt at a point `at` from the centre of gravity along `dir` (world).
+    const effective = (at: V3, dir: V3) => {
+      const a = cross(at, dir)
+      return 1 / (1 / mass + dot(a, f) ** 2 / Ixx + dot(a, r) ** 2 / Iyy + dot(a, u) ** 2 / Izz)
+    }
     const spinning = (at: V3): V3 => {
       const w: V3 = [p * f[0] + pq * r[0] - yr * u[0], p * f[1] + pq * r[1] - yr * u[1], p * f[2] + pq * r[2] - yr * u[2]]
       const c = cross(w, at)
@@ -497,15 +552,18 @@ export class Plane {
 
     // Each wheel meets the terrain under it, plus the rocks and tussocks off the strips. The strut
     // pushes along the ground's normal; the tire grips along and across the way it rolls.
-    const struts = Gear.gear(this.wheels)
+    const struts = Gear.gear(this.wheels).map((s, i) => Damage.strut(s, i, this.damage))
+    track.wet = 0
     const contacts: { at: V3; load: number; n: V3; strut: Gear.Strut; wheel: number }[] = []
-    let wet = false,
-      working = 0,
-      impact = 0 // how fast the wheels meet the ground
+    let working = 0,
+      impact = 0, // how fast the wheels meet the ground
+      wading = false,
+      floor = this.y - this.clearance - reach // the ground or water under the airplane, highest guess
     if (reach < 4) {
       const points = struts.map((s) => world(s.at))
       const centre = world(ms.cg)
       const heights = points.map((at) => contactHeight(this.x + at[0], this.z + at[2]))
+      floor = Math.max(floor, ...heights)
       // The ground's slope across the three wheels, without the bumps.
       const a = sub([points[1][0], heights[1], points[1][2]], [points[0][0], heights[0], points[0][2]])
       const b = sub([points[2][0], heights[2], points[2][2]], [points[0][0], heights[0], points[0][2]])
@@ -516,11 +574,34 @@ export class Plane {
         const s = struts[i],
           at = points[i],
           h = heights[i]
-        const ground = Math.max(0, h) + (h > 0 ? Gear.bumps(this.x + at[0], this.z + at[2]) * this.gear.bumps : 0)
+        // On the river or a lake the tyre floats on the water and stands on the bed only where it's
+        // shallow.
+        const [bed, top] = surfaces(h, this.x + at[0], this.z + at[2])
+        const depth = s.radius - (this.y + at[1] - top)
+        if (top > bed && depth > 0) {
+          const bottom: V3 = [at[0], at[1] - s.radius, at[2]]
+          const arm = sub(bottom, centre)
+          const vw = spinning(arm)
+          const width = i === 2 ? 0.05 : craft.gear.width
+          const felt = effective(arm, [0, 1, 0])
+          const water = Damage.waterForce(depth, vw, s.radius, width, (Math.PI * s.radius * width) / 2, Damage.planingSpeed(this.wheels), felt, dt)
+          for (let k = 0; k < 3; k++) F[k] += water[k]
+          torque(arm, water)
+          Damage.waterLoad(this.damage, i, Math.hypot(water[0], water[2]), dt)
+          const closing = Math.max(0, -vw[1])
+          if (!track.touching.has('wheel' + i)) {
+            track.touching.add('wheel' + i)
+            impact = Math.max(impact, closing)
+            track.emit('splash', s.at, closing / 4 + Math.hypot(vw[0], vw[2]) / 40)
+          }
+          wading = true
+          track.wet = Math.max(track.wet, Math.min(1, Math.hypot(vw[0], vw[2]) / 15))
+        } else track.touching.delete('wheel' + i)
+        const ground = top > bed ? bed : h + Gear.bumps(this.x + at[0], this.z + at[2]) * this.gear.bumps
         const x = (ground - (this.y + at[1])) * n[1] + s.radius
+        const was = this.gearCompression[i] > 0
         this.gearCompression[i] = Math.max(0, x)
         if (x <= 0) continue
-        if (h <= 0 || inland(this.x + at[0], this.z + at[2]) > 0.05) wet = true
         // The contact patch stays under the axle as the tail rises. Apply
         // braking at the ground, not at the uncompressed tyre below it.
         // Project normal compression onto the body-up travel of the leg.
@@ -530,13 +611,38 @@ export class Plane {
         const rate = -dot(spinning(arm), n)
         working += Math.abs(rate)
         impact = Math.max(impact, rate)
+        if (!was) Damage.touch(this.damage, track, i, rate, this.gear.sink, s.at)
         const load = Math.max(0, Gear.springForce(s, x) + s.damper * rate)
         const force = scale(n, load)
         for (let k = 0; k < 3; k++) F[k] += force[k]
         torque(arm, force)
         contacts.push({ at: arm, load, n, strut: s, wheel: i })
       }
-    } else this.gearCompression.fill(0)
+    } else {
+      this.gearCompression.fill(0)
+      for (let i = 0; i < 3; i++) track.touching.delete('wheel' + i)
+    }
+    // The rest of the airframe: tail, belly, nose, wingtips, top and the propeller's arc, against
+    // the ground and the water. Far above everything, nothing can touch.
+    const airframe = reach < 7
+    const cg = world(ms.cg)
+    if (airframe)
+      Damage.contacts(this.damage, track, {
+        world,
+        position: [this.x, this.y, this.z],
+        velocity: (arm) => spinning(sub(arm, cg)),
+        push: (arm, force) => {
+          for (let k = 0; k < 3; k++) F[k] += force[k]
+          torque(sub(arm, cg), force)
+        },
+        effective: (arm, dir) => effective(sub(arm, cg), dir),
+        ground: water,
+        floor,
+        rpm: this.rpm,
+        dt,
+      })
+    else track.touching.clear()
+    if (track.stalled) this.omega = 0
 
     // Integrate everything but tire friction, then let each tire take out as much of its own
     // sliding as its grip allows. Below that limit the tire holds, so a parked plane stays put.
@@ -573,10 +679,11 @@ export class Plane {
         ;[along, across] = [sub(scale(along, c), scale(across, sn)), [across[0] * c + along[0] * sn, across[1] * c + along[1] * sn, across[2] * c + along[2] * sn]]
       }
       const slip = Math.atan2(dot(vc, across), Math.abs(dot(vc, along)) + 0.1)
+      Damage.sideLoad(this.damage, wheel, dot(vc, across), load, weight, dt)
       const braking = brakes[wheel] * Math.min(0.6 * load, this.gear.brake)
       const castor = s.swivel ? smooth(0.6, 0.8, swing) : 0
       const grip = s.grip * clamp(Math.abs(slip) / s.slip) * (1 - 0.8 * castor)
-      const rolling = (rough ? this.gear.rough : this.gear.roll) * load + braking
+      const rolling = (rough ? this.gear.rough : this.gear.roll) * load * Damage.rolling(this.damage, wheel) + braking
       for (const [dir, limit] of [[along, rolling], [across, grip * load]] as const) {
         const arm = cross(at, dir)
         const k = 1 / mass + dot(arm, f) ** 2 / Ixx + dot(arm, r) ** 2 / Iyy + dot(arm, u) ** 2 / Izz
@@ -628,6 +735,16 @@ export class Plane {
     if (Math.abs(nf[1]) < 0.999) {
       this.heading += wrap(Math.atan2(nf[0], -nf[2]) - this.heading)
       this.bank = Math.atan2(-nr[1], nu[1])
+    } else if (Math.hypot(nf[0], nf[2]) > 1e-9) {
+      // Nose straight up or down (a wreck going over): heading from what is left of the nose's
+      // direction, and bank from the right wing against that heading, so the attitude passes
+      // through the vertical instead of sticking there.
+      this.heading += wrap(Math.atan2(nf[0], -nf[2]) - this.heading)
+      const ch = Math.cos(this.heading),
+        sh = Math.sin(this.heading),
+        cp = Math.cos(this.pitch),
+        sp = Math.sin(this.pitch)
+      this.bank = Math.atan2(-dot(nr, [-sh * sp, cp, ch * sp]), dot(nr, [ch, 0, sh]))
     }
     this.rollRate = p
     this.pitchRate = pq
@@ -642,25 +759,10 @@ export class Plane {
     this.rumble += (clamp(working / 1.2) - this.rumble) * Math.min(1, dt * 12)
     if (this.rumble < 1e-3) this.rumble = 0
 
-    const touching = contacts.length > 0
-    if (touching && !this.ground) {
-      this.touchdown = impact
-      if (impact > this.gear.sink) this.crash = 'Hard landing'
-    }
-    if (wet) this.crash = 'In the river'
-    // Wingtips and the propeller hit the ground when the plane leans or noses over too far.
-    if (reach < 4 && !this.crash) {
-      const low = (b: V3) => {
-        const at = world(b)
-        return this.y + at[1] < Math.max(0, contactHeight(this.x + at[0], this.z + at[2]))
-      }
-      const hub = Gear.propeller.hub
-      const down = unit(sub([0, -1, 0], scale(nf, -nf[1])))
-      const disc = world(hub)
-      const tip: V3 = [disc[0] + down[0] * Gear.propeller.radius, disc[1] + down[1] * Gear.propeller.radius, disc[2] + down[2] * Gear.propeller.radius]
-      if (Gear.wingtips.some(low)) this.crash = 'Wing strike'
-      else if (this.y + tip[1] < Math.max(0, contactHeight(this.x + tip[0], this.z + tip[2]))) this.crash = 'Nose strike'
-    }
+    const touching = contacts.length > 0 || wading || (airframe && track.touching.size > 0)
+    if (touching && !this.ground) this.touchdown = impact
+    track.feel([this.vx, this.vy, this.vz], dt, touching)
+    if (track.fatal && !this.crash) this.crash = 'Fatal crash'
     this.ground = touching
     if (!touching) this.airborne += dt
     const edge = worldBounds

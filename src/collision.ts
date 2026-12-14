@@ -13,6 +13,7 @@ export async function collisions(obstacles: Obstacles) {
   world.step()
   const person = new R.Ball(0.31),
     wing = new R.Cuboid(span + 0.02, 0.12, chord / 2),
+    half = new R.Cuboid(span / 2 + 0.01, 0.12, chord / 2),
     cabin = new R.Cuboid(0.55, 0.65, 2.14),
     obstacleBox = new R.Cuboid(0.5, 0.5, 0.5)
   const rotation = new T.Quaternion(),
@@ -47,6 +48,14 @@ export async function collisions(obstacles: Obstacles) {
         overlaps(position, q, cabin) ||
         overlaps(point.set(0, 1.1, leadingZ + chord / 2).applyQuaternion(q).add(position), q, wing)
       )
+    },
+    // Which part of the airplane is in something solid: the cabin, or a wing by its side.
+    struck(position: T.Vector3, q: T.Quaternion): 'cabin' | 'left' | 'right' | undefined {
+      if (overlaps(position, q, cabin)) return 'cabin'
+      for (const side of [-1, 1])
+        if (overlaps(point.set((side * span) / 2, 1.1, leadingZ + chord / 2).applyQuaternion(q).add(position), q, half))
+          return side < 0 ? 'left' : 'right'
+      return undefined
     },
   }
 }

@@ -3,6 +3,7 @@
 import { freshState, type CareerState } from './model'
 import { startMinutes } from './clock'
 import { freshStory } from './plot'
+import { normalize } from '../sim/damage'
 
 export const saveKey = 'gg-career'
 export const currentVersion = 2
@@ -55,7 +56,7 @@ function validate(s: CareerState): CareerState {
     Number.isFinite(s.minutes) && Array.isArray(s.ledger) && Array.isArray(s.active) && typeof s.cargo === 'object' && s.cargo
   if (!ok) throw new Error('Save is missing required fields')
   // Fields added within a version default from a fresh career.
-  return { ...fresh, ...s, plane: { ...fresh.plane, ...s.plane }, story: { ...fresh.story, ...s.story, flags: { ...s.story?.flags } } }
+  return { ...fresh, ...s, plane: { ...fresh.plane, ...s.plane, damage: normalize(s.plane?.damage) }, story: { ...fresh.story, ...s.story, flags: { ...s.story?.flags } } }
 }
 
 function legacy(store: Store): Legacy | undefined {

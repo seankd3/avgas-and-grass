@@ -15,6 +15,7 @@ import { freshStory, Plot, type StoryState } from './plot'
 import { mix, rng } from './rng'
 import { instantiate, routineBeats, scenario as rescue, scenarios, scheduled, type Beat, type Effect, type From, type Trigger } from './scenarios'
 import { chapter } from './story'
+import { fieldMinutes, fieldRepair, fieldWork, intact, type FieldWork } from '../sim/damage'
 import type { Weather } from './chatter'
 
 // A scenario or a story chapter: both are built and played the same way.
@@ -134,7 +135,7 @@ export function freshState(seed: number): CareerState {
     cargo: {},
     log: [],
     memory: [],
-    plane: { ...freshPlane },
+    plane: { ...freshPlane, damage: intact() },
     upgrades: [],
     fuelL: 90,
     serial: 412,
@@ -775,6 +776,15 @@ export class Career {
     this.charge(-order.cost, 'Hank: ' + work + (work === 'overhaul' ? ' (O-320 major)' : ''))
     this.state.plane = repaired(this.state.plane, work)
     this.advance(order.hours * 60)
+    return true
+  }
+  // A repair in the field with the toolbox: the pilot's own time and the shop's consumables.
+  fieldRepair(work: FieldWork) {
+    if (!fieldWork(this.state.plane.damage).includes(work)) return false
+    const supplies = { tape: 4, tyre: 95, dry: 0, seal: 12 }[work]
+    if (supplies) this.charge(-supplies, { tape: 'Duct tape', tyre: 'Spare tube', dry: '', seal: 'Tank sealant' }[work])
+    this.state.plane = { ...this.state.plane, damage: fieldRepair(this.state.plane.damage, work) }
+    this.advance(fieldMinutes[work])
     return true
   }
   buy(u: Upgrade) {

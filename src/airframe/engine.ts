@@ -452,6 +452,7 @@ export function engine(body: T.Group, root: T.Group, m: Finishes) {
   const hub = group(root, 0, 0.034, -2.101),
     prop = group(hub),
     flange = group(hub)
+  prop.name = 'Propeller blades'
   blades(prop, m)
   bake(prop, true)
   rod(body, m.rim, [0, 0.034, -1.985], [0, 0.034, -2.044], 0.092, 0.085, 32)

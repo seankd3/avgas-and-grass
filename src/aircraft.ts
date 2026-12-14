@@ -16,6 +16,7 @@ import { engine } from './airframe/engine'
 import { batchMovingParts } from './airframe/batch'
 import { anchors } from './airframe/lights'
 import { gear } from './airframe/gear'
+import { damageView } from './airframe/damage'
 
 export function aircraft(scene: T.Scene) {
   const root = group(scene),
@@ -42,7 +43,10 @@ export function aircraft(scene: T.Scene) {
     if (o.material.transparent || o.geometry.attributes.position.count < 750) o.castShadow = false
   })
   batchCasters(body)
+  // The damage view takes the skin as built, before the moving-parts batch copies it.
+  const wreckage = damageView(root, body, m)
   const updateBatches = batchMovingParts(root, body)
+  wreckage.batches = updateBatches
   function place(p: Plane) {
     // The flight model now places the airplane physically on its wheels, so no ground offset here.
     root.position.set(p.x, p.y, p.z)
@@ -60,6 +64,7 @@ export function aircraft(scene: T.Scene) {
       tail.pose(motion)
     }
     tires(p, cockpit)
+    wreckage.update(p, dt)
     instruments(p, motion, systems)
     updateBatches()
   }

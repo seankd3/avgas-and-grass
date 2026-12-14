@@ -2,10 +2,10 @@
 // gradients in world space before projecting onto the actual tangent plane.
 export const slabs = /* glsl */ `
   uniform sampler2D joints;
-  vec2 slabField(vec3 q, vec3 w, out vec3 gradient){
-    vec4 side = texture2D(joints,q.zy);
-    vec4 top = texture2D(joints,q.xz);
-    vec4 front = texture2D(joints,q.xy);
+  vec2 slabField(sampler2D relief, vec3 q, vec3 w, out vec3 gradient){
+    vec4 side = texture2D(relief,q.zy,.42);
+    vec4 top = texture2D(relief,q.xz,.42);
+    vec4 front = texture2D(relief,q.xy,.42);
     gradient = w.x*vec3(0.,side.g-.5,side.r-.5)
              + w.y*vec3(top.r-.5,0.,top.g-.5)
              + w.z*vec3(front.r-.5,front.g-.5,0.);
@@ -15,46 +15,46 @@ export const slabs = /* glsl */ `
 
 export const highCountry = /* glsl */ `
   float iceLight = 0.;
-  float extent = smoothstep(.22,.88,land.w+.22*(rough.b-.5))*smoothstep(.29,.79,slope+.22*(rough.b-.5));
+  float extent = smoothstep(.22,.88,glacier+.22*(rough.b-.5))*smoothstep(.29,.79,slope+.22*(rough.b-.5));
   vec3 planes = axis*axis;
   planes *= planes;
   planes /= dot(planes,vec3(1.));
   if(rock>0. && extent<1.){
-    // 12 m joint sets and 1.7 m frost-shattered blocks. Dip the faces
-    // without tilting the top projection, which also covers the talus.
-    vec3 q = ground;
-    q.y += dot(p,vec2(.18,-.09));
-    vec2 slab = slabField(q/vec3(195.,88.,195.)+vec3(.12,-.08,.063)*(rough.b-.5),planes,fracture);
+    // Offset each projection with terrain-scale relief. A single
+    // world-space coordinate keeps the three faces welded at ridges.
+    vec3 q = ground + vec3(drift.x,43.*(broad.b-.5),drift.y);
+    // Gullies etch the face along the fall line. Reserve polygonal
+    // fracture cells for close chips and ice, where the joints are real.
+    q.xz += vec2(.17,-.09)*q.y;
+    vec2 slab = slabField(field,q/vec3(127.,214.,127.),planes,fracture);
+    slab.x = .43+2.25*(slab.x-.5);
     vec3 chips = vec3(0.);
     vec2 chip = vec2(.69,.5);
-    if(dist<510.){
-      vec2 fine = slabField(ground/27.+.033*(rough.b-.5),planes,chips);
-      float nearRock = 1.-smoothstep(225.,510.,dist);
+    if(dist<325.){
+      vec2 fine = slabField(joints,ground/27.+.033*(rough.b-.5),planes,chips);
+      float nearRock = 1.-smoothstep(120.,325.,dist);
       chip = mix(chip,fine,nearRock);
       chips *= nearRock;
     }
-    float blocks = .37*(slab.y-.5)+.85*(rough.b-.5);
-    float fresh = smoothstep(.35,.67,rough.b+.23*(chip.y-.5));
-    float fault = 1.-smoothstep(.02,.25,slab.x+.47*(rough.b-.5));
     float hollow = smoothstep(.025,.72,species.z);
     float crest = smoothstep(.05,.82,-species.z);
-    float cliff = 1.-smoothstep(.59,.84,slope+.12*blocks);
-    vec2 bedding = vec2(dot(p,vec2(.74,-.57)),q.y);
-    vec4 beds = texture2D(field,bedding/vec2(530.,82.)+vec2(m*.13,broad.b*.53+blocks*.13));
-    float ledge = smoothstep(.42,.63,beds.b+.13*blocks);
-    // Loose rock collects below the gully mouths near the angle of repose.
-    float chute = smoothstep(.54,.74,seams+.14*blocks+.25*hollow);
+    float blocks = .42*(slab.y-.5)+.76*(rough.b-.5);
+    float cliff = 1.-smoothstep(.57,.85,slope+.12*blocks);
+    float fault = 1.-smoothstep(.03,.34,slab.x+.35*(rough.b-.5));
+    float ledge = clamp(.42+.82*blocks+.36*(slab.x-.4),0.,1.);
+    // Weathering follows aspect and water. Fresh blue-grey fractures
+    // break through the oxidised shoulders, with rubble below the chutes.
+    float chute = smoothstep(.42,.69,seams+.19*blocks+.31*hollow);
     float fan = (1.-cliff)*(1.-smoothstep(.86,.993,slope))*(.41+.59*chute);
-    float oxide = smoothstep(.34,.92,broad.b+.32*blocks+.42*(beds.b-.5));
-    vec3 stone = mix(vec3(.069,.08,.096),vec3(.217,.17,.135),oxide);
-    stone *= (.75+.46*ledge+.33*blocks)*(1.-.23*cliff)*(1.-.31*fault*fresh);
-    stone = mix(stone,vec3(.219,.194,.16)*(.56+.74*rough.b+.3*blocks),fan);
-    stone *= (.76+.29*chip.x+.33*(chip.y-.5))*(.77+.46*rough.b);
-    float lichen = (1.-smoothstep(540.,1020.,h))*(1.-cliff)
-                 * smoothstep(.57,.84,rough.b+.45*(chip.y-.5)+.27*blocks);
-    stone = mix(stone,vec3(.174,.164,.066),lichen*.65);
-    fracture = fracture*(.13+.31*fresh)*(.47+.53*cliff)+chips*(.5+.51*fan)
-             + vec3(beds.r-.5,beds.g-.5,rough.r-.5)*.51;
+    float oxide = clamp(.20+.55*south+.75*(broad.b-.5)+.43*blocks-.27*dampSlope,0.,1.);
+    vec3 stone = mix(vec3(.078,.084,.091),vec3(.251,.191,.135),oxide);
+    stone = mix(stone,vec3(.193,.168,.137)*(.72+.51*rough.b),fan);
+    stone *= (1.+.69*blocks+.27*(slab.x-.43)-.19*cliff-.21*fault)
+           * (.83+.25*chip.x+.33*(chip.y-.5))*(1.-.11*hollow-.14*dampSlope+.12*crest);
+    float lichen = (1.-smoothstep(480.,960.,h))*(1.-cliff)*dampSlope;
+    stone = mix(stone,vec3(.109,.116,.042),lichen*.44);
+    fracture = fracture*(.61+.42*cliff)+chips*(.5+.51*fan)
+             + vec3(rough.r-.5,0.,rough.g-.5)*.52;
 
     // Prevailing westerlies scour exposed crests and load the lee lip.
     float lee = smoothstep(-.14,.47,axis.x+.23*axis.z);
@@ -64,13 +64,17 @@ export const highCountry = /* glsl */ `
     float lip = slope+.23*blocks+.21*cornice+.17*hollow-.079*ledge;
     snow = smoothstep(849.,967.,line+52.*blocks-48.*ledge)
          * smoothstep(.458,.699,lip+.29*(rough.b-.5)-.018*fault);
+    #ifdef TERRAIN_FIELDS
+      snow = mix(snow,coverMap.r*smoothstep(.39,.66,lip),.68*region);
+    #endif
+    wetRock = dampSlope*chute*(1.-snow)*(1.-extent);
     float firn = smoothstep(930.,1530.,line);
     vec3 crust = mix(vec3(.55,.628,.685),vec3(.814,.876,.927),firn);
     crust *= .92+.15*rough.b+.09*cornice-.11*hollow;
-    // Invert the cushion normals for ablation cups in old snow.
+    // Invert the relief for ablation cups in old snow.
     vec2 cups = (rough.rg-.5)*.19-(grain.rg-.5)*(.24-.16*firn)+(grit.rg-.5)*.08;
     fracture = mix(fracture,vec3(cups.x,0.,cups.y),snow);
-    stone = mix(stone,crust,snow)*(1.-.29*hollow)*(1.-.32*chute*(1.-snow));
+    stone = mix(stone,crust,snow)*(1.-.17*hollow)*(1.-.23*chute*(1.-snow));
     soil = mix(soil,stone,rock);
   }
   if(extent>0.){
@@ -83,10 +87,10 @@ export const highCountry = /* glsl */ `
     // Project fractured ice onto the walls too. Let bare rock break
     // through the ice along the steepest sides of the cirque.
     vec3 frost;
-    vec2 split = slabField(vec3(flow.x,ground.y,flow.y)/vec3(715.,128.,169.)
+    vec2 split = slabField(joints,vec3(flow.x,ground.y,flow.y)/vec3(715.,128.,169.)
                           +vec3(.026,.091,.058)*(rough.b-.5),planes,frost);
     float toeIce = smoothstep(-11300.,-8590.,p.y);
-    float margin = 1.-smoothstep(.47,.92,land.w);
+    float margin = 1.-smoothstep(.47,.92,glacier);
     float tension = broad.b+.11*toeIce+.24*(1.-slope)+.34*(flutes.b-.5);
     float fall = smoothstep(.47,.77,tension+.49*(rough.b-.5));
     float crack = (1.-smoothstep(.02,.16+.13*fall,split.x+.22*(flutes.b-.5)))*fall;

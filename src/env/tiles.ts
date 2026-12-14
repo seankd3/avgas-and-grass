@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { altitude, watersheds } from '../land'
 import { reflectLayer } from '../render/reflection'
+import { rootSize as root } from './alpine/horizon'
+import { transition, transitionWeight } from './alpine/morph'
 import { connectCrests } from './alpine/crest'
 import { treeline } from './treeline'
 import { patch, row } from './patch'
@@ -26,15 +28,16 @@ type Tile = {
   brush?: T.Mesh | null
   headwater?: boolean
   children?: Tile[]
+  morph?: (amount: number) => void
 }
-const root = 4096,
-  horizon = 15100
+const horizon = 15100
 export function stream(
   scene: T.Scene,
   material: T.Material,
   atlas: T.Texture,
   attachWater: (tile: T.Mesh, water?: T.BufferGeometry | null) => void,
   brushMaterial: T.Material,
+  recordRoot: (geometry: T.BufferGeometry) => void,
 ) {
   const silhouettes = treeline(atlas)
   const roots = new Map<number, Tile>()
@@ -78,6 +81,7 @@ export function stream(
   }
   function build(t: Tile, result?: FinishedTile) {
     t.mesh = new T.Mesh(result ? unpack(result.land) : patch(t.x, t.z, t.size), material)
+    if (t.size === root) recordRoot(t.mesh.geometry)
     if (t.size <= 1024) connectCrests(t.mesh.geometry, t.size)
     t.mesh.receiveShadow = true
     t.mesh.renderOrder = 1
@@ -191,8 +195,21 @@ export function stream(
       }))
       const ready = t.children.every((c) => c.mesh)
       t.mesh!.visible = !ready
-      if (ready) t.children.forEach(visit)
-      else queue.push(t)
+      if (!ready) {
+        queue.push(t)
+        return
+      }
+      // Converge on the actual parent triangles before the handoff. The
+      // inner threshold lies outside the next split, so transitions never
+      // nest. Leave the specially refined meltwater channels untouched.
+      const amount = !t.headwater && t.size >= 256 ? transitionWeight(d, height, t.size) : 0
+      for (const child of t.children) {
+        if (amount > 0 && !child.headwater && !child.mesh!.geometry.getAttribute('airfield').getZ(0))
+          child.morph ??= transition(t.mesh!.geometry, child.mesh!.geometry)
+        child.morph?.(amount)
+        if (amount === 0) child.morph = undefined
+        visit(child)
+      }
     }
     for (const [id, t] of roots)
       if (distance(t, p) > horizon + 500) {

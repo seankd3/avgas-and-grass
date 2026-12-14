@@ -5,9 +5,17 @@ import { sunlight } from './weather'
 import { shadeSpan } from './shade'
 import { understory } from './understory'
 import { jointMap } from './alpine/joints'
+import { ridgeLighting, ridgeMap } from './alpine/horizon'
 import { highCountry, slabs } from './alpine/material'
 import { groundRelief } from './tundra'
 export { canopy } from './canopy'
+
+// Standalone terrain builds have no regional data module. Vite resolves
+// this optional provider at build time, without a network request.
+type Fields = { hydro: T.DataTexture; surface: T.DataTexture; dispose(): void }
+const providers = import.meta.glob<{ createTerrainFields(): Fields | undefined }>('./fields.ts', {
+  eager: true,
+})
 
 export function terrain(
   scene: T.Scene,
@@ -20,14 +28,24 @@ export function terrain(
   const crowns = crownAtlas()
   const bed = groundRelief()
   const joints = jointMap()
+  const ridges = ridgeMap()
+  const fields = providers['./fields.ts']?.createTerrainFields()
+  if (fields) material.defines = { TERRAIN_FIELDS: 1 }
   function release() {
     material.removeEventListener('dispose', release)
     crowns.dispose()
     bed.dispose()
     joints.dispose()
+    ridges.map.dispose()
+    fields?.dispose()
   }
   material.addEventListener('dispose', release)
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.ridges = { value: ridges.map }
+    if (fields) {
+      shader.uniforms.hydro = { value: fields.hydro }
+      shader.uniforms.surface = { value: fields.surface }
+    }
     shader.uniforms.crowns = { value: crowns }
     shader.uniforms.field = { value: field }
     shader.uniforms.shadows = { value: shadows }
@@ -35,16 +53,22 @@ export function terrain(
     shader.uniforms.bed = { value: bed }
     shader.uniforms.sunDir = { value: sunlight }
     const varyings =
-      'varying vec4 species; varying vec3 ground, up; varying vec4 land, strip;\n'
+      'varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up; varying vec4 land, strip;\n'
     shader.vertexShader =
-      'attribute vec4 grove; attribute vec4 biome, airfield;\n' +
+      'uniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove; attribute vec4 biome, airfield;\n' +
       varyings +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
         #include <begin_vertex>
         species = grove;
-        float range = distance(position,cameraPosition);
+        // A near-vertical lip can have tens of metres of curvature per
+        // metre. Limit the signal before interpolation across a whole face.
+        species.z = clamp(grove.z,-1.,1.);
+        vec3 ray = position-cameraPosition;
+        float range = max(.01,length(ray));
+        ray /= range;
+        ${ridgeLighting}
         float distant = smoothstep(830.,1650.,range);
         transformed.y += distant * biome.z * 10.;
         ground = position;
@@ -57,6 +81,9 @@ export function terrain(
       varyings +
       `
       uniform sampler2D field, shadows, crowns;
+      #ifdef TERRAIN_FIELDS
+        uniform sampler2D hydro, surface;
+      #endif
       uniform highp sampler2DArray bed;
       uniform vec3 sunDir;
       ${slabs}
@@ -75,8 +102,18 @@ export function terrain(
         float dist = length(vViewPosition);
         vec3 axis = normalize(up);
         float slope = axis.y;
-        vec2 st = p + vec2(.38,-.69)*ground.y;
-        vec4 rough = texture2D(field,st/171.);
+        float kind = floor(strip.w*.001);
+        vec2 delta = abs(strip.xy);
+        vec2 edge = delta - vec2(strip.z,strip.w-kind*1000.);
+        float boundary = kind==1. ? min(land.y,max(edge.x,edge.y)) : land.y;
+        // A 1.6 km drainage field shifts the shorter repeat. Its low
+        // frequencies move entire outcrops together without UV seams.
+        float upland = smoothstep(48.,250.,ground.y);
+        vec2 st = p + mix(vec2(.38,-.69),vec2(.16,-.11),upland)*ground.y;
+        vec4 broad = vec4(.5);
+        if(boundary> -4.) broad = texture2D(field,st/1610.);
+        vec2 drift = vec2(51.,-65.)*(broad.b-.5)*upland;
+        vec4 rough = texture2D(field,(st+drift)/171.,.35*upland);
         // Two unrelated scales of distortion break up both the drainage
         // pattern and the 2 m detail without discontinuities in the UVs.
         vec4 grain = vec4(.5), grit = vec4(.5);
@@ -84,15 +121,11 @@ export function terrain(
           vec2 habitat = p+vec2(7.9,-5.6)*(rough.b-.5);
           grain = mix(texture2D(field,habitat/vec2(24.7,38.9)),grain,smoothstep(85.,680.,dist));
         }
-        float kind = floor(strip.w*.001);
-        vec2 delta = abs(strip.xy);
-        vec2 edge = delta - vec2(strip.z,strip.w-kind*1000.);
-        float boundary = kind==1. ? min(land.y,max(edge.x,edge.y)) : land.y;
         float gravel = 1.-smoothstep(-1.1,3.8,boundary+5.*(grain.b-.5)+.71*(grain.a-.5));
         if(dist<86.){
-          vec2 drift = vec2(2.4,-1.3)*(rough.b-.5)+vec2(.18,.44)*(grain.b-.5);
+          vec2 scatter = vec2(2.4,-1.3)*(rough.b-.5)+vec2(.18,.44)*(grain.b-.5);
           mat2 turn = mat2(.8,.6,-.6,.8);
-          vec2 uv = turn*(p+drift)*.5;
+          vec2 uv = turn*(p+scatter)*.5;
           bool bare = land.x<9. || ground.y>265. || (kind>=3. && max(edge.x,edge.y)<1.);
           float mineral = bare ? 1. : gravel;
           grit = texture(bed,vec3(uv,mineral));
@@ -103,11 +136,10 @@ export function terrain(
           grit = mix(vec4(.5),grit,contrast);
         }
         float pool = 0., bog = 0., shore = 0., wet = 0.;
-        float rock = 0., snow = 0., glint = 0.;
+        float rock = 0., snow = 0., glint = 0., wetRock = 0.;
         vec3 fracture = vec3(0.), soil = vec3(0.);
         // The graded interior needs neither the forest nor alpine layers.
         if(gravel<1.){
-          vec4 broad = texture2D(field,st/1610.);
           float m = (broad.b-.5)*1.5 + rough.b-.5 + (grain.b-.5)*.52;
           float h = ground.y + 165.*m;
           wet = 1.-smoothstep(.0,1.6,ground.y+.35*m);
@@ -116,58 +148,95 @@ export function terrain(
           float hollowGround = clamp(species.z*1.4,0.,1.);
           float south = clamp(.5+axis.z*1.9,0.,1.);
           float drainage = .54*rough.b+.46*broad.b+.26*hollowGround-.22*south+.22*shore;
-          bog = smoothstep(.45,.68,drainage)*smoothstep(.962,.999,slope)*(1.-smoothstep(110.,235.,h));
-          float rusty = smoothstep(.43,.68,broad.b+.9*(rough.b-.5)+.15*south);
-          vec3 moss = mix(vec3(.063,.089,.029),vec3(.174,.118,.052),rusty);
-          float lichens = smoothstep(.58,.82,grain.b*.32+rough.b*.53+.24*broad.b);
-          moss = mix(moss,vec3(.219,.222,.143),lichens*.53);
-          moss = mix(moss,vec3(.043,.060,.029),bog*.87);
-          moss *= (.85+.26*south)*(1.-.36*hollowGround);
-          // Dark peat in gaps, moss and pale lichen on raised ground.
-          // The warm end of the packed tint marks dry litter.
-          float growth = clamp(3.*(grain.b-.32)+.5*(.5-grit.a),0.,1.);
-          vec3 carpet = mix(vec3(.036,.018,.009),vec3(.173,.207,.068),growth);
-          carpet += vec3(.137,.163,.226)*max(0.,.5-grit.a);
-          carpet = mix(carpet,vec3(.225,.11,.032),clamp((grit.a-.6)*2.8,0.,1.));
-          moss = mix(moss,carpet,.77*(1.-smoothstep(26.,175.,dist)));
-          // Projected branch tips rise out of dark gaps as the corresponding
-          // impostors dissolve. Keep a trace of the same shade under near trees.
-          if(land.z>.0 || species.y>.0){
-            float cover = smoothstep(.02,.59,land.z);
-            float forestLOD = smoothstep(720.,1440.,dist);
-            vec4 tips = texture2D(crowns, (p+12.*(rough.rg-.5))/251.);
-            vec4 clump = texture2D(crowns, (p.yx+21.*broad.rg)/739.);
-            float needles = .32 + tips.r*.98+tips.b*.39 + clump.r*.45;
-            float occlusion = 1.-.63*tips.g*(1.-tips.a)-.39*clump.g;
-            float burn = species.y * smoothstep(.1,.38,land.z+.18);
-            moss = mix(moss,vec3(.061,.041,.029),burn*.85);
-            vec3 spruce = mix(vec3(.023,.044,.027),vec3(.108,.135,.069),rough.b);
-            vec3 birch = vec3(.375,.217,.043) * (.48 + .78*rough.b);
-            vec3 tree = mix(spruce,birch,species.x*.82)*needles*occlusion;
-            float shadow = cover * mix(.64,.91,forestLOD);
-            moss *= 1.-shadow*(.29+.39*clump.g);
-            moss = mix(moss,tree,cover*mix(.21,.94,forestLOD)*(.73+.27*tips.a));
-          }
-          // Only exposed mineral deposits need the third noise scale.
-          float seams = .5;
-          if(shore>0. || slope<.99 || h>265. || land.w>0. || kind>=3.)
+          #ifdef TERRAIN_FIELDS
+            // 40 m texels, north at v=0. Preserve local relief between
+            // samples and fade to the procedural material at the map edge.
+            vec2 regionUV = (p+22020.)/44040.;
+            float region = 1.-smoothstep(21920.,22000.,max(abs(p.x),abs(p.y)));
+            vec4 water = texture2D(hydro,regionUV);
+            vec4 coverMap = texture2D(surface,regionUV);
+            drainage = mix(drainage,.72*water.g+.28*water.r+.49*(rough.b-.5),.67*region);
+          #endif
+          float glacier = land.w;
+          rock = max(1.-smoothstep(.70,.94,slope+m*.15),smoothstep(235.,590.,h));
+          #ifdef TERRAIN_FIELDS
+            float outcrop = coverMap.b*(1.-.56*water.b);
+            rock = max(rock,region*max(outcrop,coverMap.r)*upland);
+            glacier = max(glacier,region*coverMap.g);
+          #endif
+          // Retain the riverbank bars. Above the valley use the warped
+          // ridge field for both talus and snow accumulation.
+          float seams = .68*rough.b+.32*broad.b;
+          if(shore>0. || glacier>0. || kind>=3.)
             seams = texture2D(field, p/vec2(155.,490.) + broad.rg*.22).b;
           vec3 stones = mix(vec3(.128,.119,.107),vec3(.38,.336,.273),rough.b+.52*(seams-.5));
-          // Thin paths follow the dry bench above the cut, disappearing in bogs.
-          float path = abs(land.x-36.-41.*broad.b-5.*rough.b);
-          float trail = (1.-smoothstep(.16,.62+dist*.001,path))*(1.-smoothstep(120.,420.,dist));
-          moss = mix(moss,stones*.69,trail*(1.-bog)*smoothstep(.88,.99,slope));
-          float bar = smoothstep(.34,.69,seams+.24*(grain.b-.4));
-          float cut = smoothstep(2.,6.,toe)*(1.-smoothstep(7.,14.,toe))*smoothstep(.4,.64,broad.b);
-          vec3 silt = mix(vec3(.133,.092,.059),vec3(.411,.328,.222),bar);
-          soil = mix(moss,mix(silt,stones,bar)*(1.-.56*cut),shore);
-          if(bog>.41 && slope>.992 && strip.z==0.){
-            pool = smoothstep(.71,.88,bog+.21*(grain.b-.55)) * smoothstep(.992,.9998,slope)
-                 * (1.-smoothstep(.045,.21,land.z)) * smoothstep(18.,40.,toe)
-                 * smoothstep(5.,16.,land.y);
+          float dampSlope = clamp(1.9*drainage-.28,0.,1.);
+          // Fully exposed stone replaces the entire organic layer.
+          if(rock<1.){
+            bog = smoothstep(.45,.68,drainage)*smoothstep(.962,.999,slope)*(1.-smoothstep(110.,235.,h));
+            float rusty = smoothstep(.43,.68,broad.b+.9*(rough.b-.5)+.15*south);
+            vec3 moss = mix(vec3(.063,.089,.029),vec3(.174,.118,.052),rusty);
+            float lichens = smoothstep(.58,.82,grain.b*.32+rough.b*.53+.24*broad.b);
+            moss = mix(moss,vec3(.219,.222,.143),lichens*.53);
+            moss = mix(moss,vec3(.043,.060,.029),bog*.87);
+            moss *= (.85+.26*south)*(1.-.36*hollowGround);
+            // On the slopes the same water that greens gullies leaves
+            // exposed ribs dry and tawny. Keep the lowland carpet intact.
+            vec3 heath = mix(vec3(.196,.128,.058),vec3(.044,.081,.034),dampSlope);
+            moss = mix(moss,heath,.72*upland)* (1.+upland*.63*(rough.b-.5));
+            if(dist<175.){
+              // Dark peat in gaps, moss and pale lichen on raised ground.
+              // The warm end of the packed tint marks dry litter.
+              float growth = clamp(3.*(grain.b-.32)+.5*(.5-grit.a),0.,1.);
+              vec3 carpet = mix(vec3(.036,.018,.009),vec3(.173,.207,.068),growth);
+              carpet += vec3(.137,.163,.226)*max(0.,.5-grit.a);
+              carpet = mix(carpet,vec3(.225,.11,.032),clamp((grit.a-.6)*2.8,0.,1.));
+              moss = mix(moss,carpet,.77*(1.-smoothstep(26.,175.,dist)));
+            }
+            // Projected branch tips rise out of dark gaps as the corresponding
+            // impostors dissolve. Keep a trace of the same shade under near trees.
+            if(land.z>.0 || species.y>.0){
+              float cover = smoothstep(.02,.59,land.z);
+              float forestLOD = smoothstep(720.,1440.,dist);
+              vec4 tips = texture2D(crowns, (p+12.*(rough.rg-.5))/251.);
+              vec4 clump = texture2D(crowns, (p.yx+21.*broad.rg)/739.);
+              float needles = .32 + tips.r*.98+tips.b*.39 + clump.r*.45;
+              float occlusion = 1.-.63*tips.g*(1.-tips.a)-.39*clump.g;
+              float burn = species.y * smoothstep(.1,.38,land.z+.18);
+              moss = mix(moss,vec3(.061,.041,.029),burn*.85);
+              vec3 spruce = mix(vec3(.023,.044,.027),vec3(.108,.135,.069),rough.b);
+              vec3 birch = vec3(.375,.217,.043) * (.48 + .78*rough.b);
+              vec3 tree = mix(spruce,birch,species.x*.82)*needles*occlusion;
+              float shadow = cover * mix(.64,.91,forestLOD);
+              moss *= 1.-shadow*(.29+.39*clump.g);
+              moss = mix(moss,tree,cover*mix(.21,.94,forestLOD)*(.73+.27*tips.a));
+            }
+            if(dist<420.){
+              // Thin paths follow the dry bench above the cut, disappearing in bogs.
+              float path = abs(land.x-36.-41.*broad.b-5.*rough.b);
+              float trail = (1.-smoothstep(.16,.62+dist*.001,path))*(1.-smoothstep(120.,420.,dist));
+              moss = mix(moss,stones*.69,trail*(1.-bog)*smoothstep(.88,.99,slope));
+            }
+            #ifdef TERRAIN_FIELDS
+              moss = mix(moss,vec3(.052,.034,.022),.68*region*coverMap.a);
+            #endif
+            soil = moss;
+            if(shore>0.){
+              float bar = smoothstep(.34,.69,seams+.24*(grain.b-.4));
+              float cut = smoothstep(2.,6.,toe)*(1.-smoothstep(7.,14.,toe))*smoothstep(.4,.64,broad.b);
+              vec3 silt = mix(vec3(.133,.092,.059),vec3(.411,.328,.222),bar);
+              #ifdef TERRAIN_FIELDS
+                silt *= 1.+.42*region*(water.a-.5);
+              #endif
+              soil = mix(moss,mix(silt,stones,bar)*(1.-.56*cut),shore);
+            }
+            if(bog>.41 && slope>.992 && strip.z==0.){
+              pool = smoothstep(.71,.88,bog+.21*(grain.b-.55)) * smoothstep(.992,.9998,slope)
+                   * (1.-smoothstep(.045,.21,land.z)) * smoothstep(18.,40.,toe)
+                   * smoothstep(5.,16.,land.y);
+              soil = mix(soil,vec3(.025,.052,.05),pool);
+            }
           }
-          soil = mix(soil,vec3(.025,.052,.05),pool);
-          rock = max(1.-smoothstep(.68,.91,slope+m*.19),smoothstep(265.,600.,h));
           ${highCountry}
           glint = iceLight;
           if(kind>=2.){
@@ -177,9 +246,9 @@ export function terrain(
             rut *= (1.-smoothstep(90.,325.,dist))*(.6+.62*rough.b);
             grain.r += .35*rut*sign(delta.x-1.07)*sign(strip.x);
             float wear = .15*(1.-smoothstep(.05,.28,track))+.13*(1.-smoothstep(.5,3.8,delta.x));
-            vec3 surface = kind==2. ? vec3(.215,.198,.078) : kind==3. ? vec3(.39,.319,.21) :
+            vec3 runwayColor = kind==2. ? vec3(.215,.198,.078) : kind==3. ? vec3(.39,.319,.21) :
               kind==4. ? vec3(.505,.661,.723) : stones*1.34;
-            soil = mix(soil,surface*(1.-wear-.23*rut),runway);
+            soil = mix(soil,runwayColor*(1.-wear-.23*rut),runway);
             rock *= 1.-runway;
             glint *= 1.-runway;
           }
@@ -207,10 +276,11 @@ export function terrain(
           rock *= 1.-gravel;
           pool *= 1.-gravel;
         }
-        float shade = 1.;
-        if(dist<565.) shade = texture2D(shadows,p/${shadeSpan}.).r;
-        shade = mix(shade,1.,smoothstep(360.,565.,dist));
-        float exposure = (1.-mix(.49,.21,rock)*species.w)*(.32+.68*shade);
+        float exposure = 1.;
+        if(dist<565.){
+          float shade = texture2D(shadows,p/${shadeSpan}.).r;
+          exposure = mix(.32+.68*shade,1.,smoothstep(360.,565.,dist));
+        }
         diffuseColor.rgb = soil * mix(max(.16,detail),1.,max(pool,max(snow,land.w))*.82)
           * (1.-wet*.64) * exposure;
       `,
@@ -218,8 +288,11 @@ export function terrain(
         .replace(
           '#include <normal_fragment_maps>',
           `
-        float roughness = .57+.28*shore+.19*grain.b-.38*bog;
-        vec2 relief = (rough.rg-.5)*.64 + ((grain.rg-.5)*.91+(grit.rg-.5)*2.3)*roughness;
+        vec2 relief = (rough.rg-.5)*.64;
+        if(dist<680.){
+          float roughness = .57+.28*shore+.19*grain.b-.38*bog;
+          relief += ((grain.rg-.5)*.91+(grit.rg-.5)*2.3)*roughness;
+        }
         vec3 bump = mix(vec3(relief.x,0.,relief.y),fracture,rock);
         bump *= 1.-.98*pool;
         bump -= axis*dot(axis,bump);
@@ -233,8 +306,12 @@ export function terrain(
         // Screen the direct lobe against the terrain horizon and the
         // unperturbed face. A bright chip cannot light a back-facing wall.
         float facing = dot(axis,sunDir);
-        float sunlit = (1.-species.w)*smoothstep(-.06,.16,facing);
-        reflectedLight.directDiffuse *= mix(1.,sunlit,rock);
+        float litFace = smoothstep(-.06,.16,facing);
+        float sunlit = (1.-species.w)*litFace;
+        reflectedLight.directDiffuse *= (1.-species.w)*mix(1.,litFace,rock)
+          * (1.+lightResponse.y*wetRock*rock);
+        reflectedLight.indirectDiffuse *= lightResponse.x
+          * (1.+vec3(.12,.24,.36)*snow*lightResponse.z);
         if(glint>0.){
           float back = max(0.,dot(normalize(ground-cameraPosition),sunDir));
           reflectedLight.indirectDiffuse += glint*vec3(.018,.098,.142)
@@ -254,5 +331,5 @@ export function terrain(
       `,
         )
   }
-  return stream(scene, material, atlas, attachWater, understory(branches, shadows))
+  return stream(scene, material, atlas, attachWater, understory(branches, shadows), ridges.record)
 }

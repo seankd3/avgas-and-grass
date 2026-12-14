@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { grove } from './canopy'
-import { altitude, apron, bank, ice, smooth, strips } from '../land'
+import { altitude, apron, bank, ice, strips } from '../land'
 
 // A fixed sample lattice keeps the edges coincident at every other vertex.
 // The duplicated outer ring hangs below the next LOD to hide the T-junctions.
@@ -74,10 +74,6 @@ export function patch(x: number, z: number, size: number) {
       // supplies the neighbours for vertices shared by adjacent patches.
       trees[index * 4 + 2] =
         (heights[k - 1] + heights[k + 1] + heights[k - pad] + heights[k + pad] - 4 * y) / spacing
-      // Screen the low western sun against the up-sun lip and the next
-      // ridge. Interpolate the longer ray over a coarse patch grid below.
-      const lip = (heights[k - 1] * 0.42 + heights[k - pad - 1] * 0.58 - y) / spacing
-      trees[index * 4 + 3] = smooth(0.26, 0.63, lip)
       biome[4 * index + 3] = ice(u, v)
       if (s && surface) {
         field[4 * index] = (u - s.x) * s.cos + (v - s.z) * s.sin
@@ -86,36 +82,6 @@ export function patch(x: number, z: number, size: number) {
         field[4 * index + 3] = s.length / 2 + 1000 * surface
       }
     }
-  if (spacing <= 32) {
-    const step = Math.min(8, 32 / spacing)
-    const n = cells / step + 1
-    const horizon = new Float32Array(n * n)
-    for (let j = 0; j < n; j++)
-      for (let i = 0; i < n; i++) {
-        const u = x + i * step * spacing,
-          v = z + j * step * spacing
-        horizon[j * n + i] = Math.max(
-          altitude(u - 52, v - 30) - 20.28,
-          altitude(u - 164, v - 95) - 63.96,
-        )
-      }
-    for (let j = 0; j < row; j++)
-      for (let i = 0; i < row; i++) {
-        const a = Math.min(n - 2, Math.floor(i / step)),
-          b = Math.min(n - 2, Math.floor(j / step))
-        const u = i / step - a,
-          v = j / step - b,
-          k = b * n + a,
-          index = j * row + i
-        const shade =
-          (1 - v) * ((1 - u) * horizon[k] + u * horizon[k + 1]) +
-          v * ((1 - u) * horizon[k + n] + u * horizon[k + n + 1])
-        trees[4 * index + 3] = Math.max(
-          trees[4 * index + 3],
-          smooth(-4, 8, shade - position[3 * index + 1]),
-        )
-      }
-  }
   rim.forEach((index, i) => {
     const k = row * row + i
     for (const [a, width] of [

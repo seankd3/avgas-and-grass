@@ -786,7 +786,8 @@ function moveHead(dt: number) {
   const root = aircraftModel.root
   vel.copy(root.position).sub(lastPos).divideScalar(dt)
   lastPos.copy(root.position)
-  if (!headPrimed || mode !== 'flight' || vel.lengthSq() > 1e4) {
+  // Clicked in on something inside the airplane, the head braces and the view stays rigidly with it.
+  if (!headPrimed || mode !== 'flight' || vel.lengthSq() > 1e4 || (binoculars && !lock)) {
     headPrimed = true
     lastVel.copy(vel)
     head.set(0, 0, 0)

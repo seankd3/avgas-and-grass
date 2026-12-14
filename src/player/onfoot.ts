@@ -30,6 +30,7 @@ export type Deps = {
   camera: T.Camera // the game camera, for what the dot is on while seated
   doors: Doors // the airplane's hinged clamshell panels (aircraftModel.doorUpper / doorLower)
   latch?: (latched: boolean) => void // the cockpit's door latch, worked as the door opens and shuts
+  latched?: () => boolean // the latch as the cockpit has it; working it from the seat swings the door
   audio: () => AudioContext | undefined
   muted: () => boolean
   walking: () => boolean
@@ -527,6 +528,12 @@ export async function onFoot(d: Deps) {
       }
       walkingBefore = false
       view.rig.visible = false
+      // The latch worked from inside opens or shuts the door.
+      const open = d.latched ? !d.latched() : fit.opening
+      if (open !== fit.opening) {
+        fit.set(open)
+        sfx.door(open)
+      }
       // From the seat, the door glows when the dot is on it and the airplane is stopped.
       fit.highlight(stopped() && doorUnderDot(d.camera) ? 'door' : null, clock)
       resetDot()

@@ -186,6 +186,7 @@ const onFoot = await walkAround({
   camera,
   doors: aircraftModel,
   latch: (latched) => (aircraftModel.cockpitControls.state.doorLatched = latched),
+  latched: () => aircraftModel.cockpitControls.state.doorLatched,
   audio: () => sound.context,
   muted: () => sound.muted,
   walking: () => mode === 'walk' && !modal,
@@ -717,7 +718,11 @@ function tick() {
     1,
   )
   const input: Controls = {
-    power: clamp(axis('KeyW', 'KeyS') + pad.throttle, -1, 1),
+    // Throttle friction: tight makes the lever slower to move; loose lets engine vibration creep
+    // it back toward idle (unchanged at the default half turn).
+    power:
+      clamp(axis('KeyW', 'KeyS') + pad.throttle, -1, 1) * (1.15 - 0.3 * cockpitControls.state.throttleFriction) -
+      (systems.running && p.throttle > 0 ? clamp((0.5 - cockpitControls.state.throttleFriction) * 2, 0, 1) * 0.06 : 0),
     pitch: clamp(axis('ArrowDown', 'ArrowUp') + (adjustingLever ? 0 : pad.moveY), -1, 1),
     roll: clamp(axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft') + pad.moveX, -1, 1),
     rudder: clamp(axis('KeyE', 'KeyQ') + Number(pad.down(button.rb)) - Number(pad.down(button.lb)), -1, 1),

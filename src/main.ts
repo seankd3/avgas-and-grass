@@ -4,6 +4,7 @@ import { Plane, step, kt, ft, rad, type Controls } from './flight'
 import { altitude, clamp, runway, smooth, strips } from './land'
 import { createNavigation } from './nav'
 import { aircraft } from './aircraft'
+import { cockpitState } from './cockpit/interaction'
 import { landscape } from './world'
 import { createWildlife } from './wildlife'
 import { collisions } from './collision'
@@ -64,6 +65,11 @@ if (keepWorld && !keepAircraft && carried.aircraftModel) {
 const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane()
 const nav = createNavigation(aircraftModel.root)
+const { cockpitControls } = aircraftModel
+cockpitControls.navigation(nav, toggleChart)
+cockpitControls.connectTrim((change) => { p.trim = clamp(p.trim + change, -1, 1) })
+const canInteract = () => mode === 'flight' && cockpit && !modal && (!binoculars || tilt <= -0.2)
+let adjustingLever = false
 const collision = keepWorld ? carried.collision! : await collisions(world.obstacles)
 // Weather: 'auto' lets it change on its own; a preset name (clear, overcast, drizzle, rain, snow,
 // freezingFog) holds it there. Changing this line blends to the new setting during play.
@@ -256,8 +262,9 @@ function launch(origin = 0, approach = false) {
   practice = approach
   world.weather.resetAircraft()
   p.reset(from, practice)
+  Object.assign(cockpitControls.state, cockpitState())
   nav.setJob(from, p.destination)
-  // The game is flown from the pilot's seat. C or Y still toggles the chase view for now.
+  // The game is flown from the pilot's seat. C toggles chase view. Y stows the GPS.
   cockpit = true
   setMode('flight')
 }
@@ -326,7 +333,8 @@ function help() {
       ['Bank or steer', 'A / D or ← / →', 'Left stick ← / →'],
       ['Rudder', 'Q / E', 'LB / RB'],
       ['Brake + idle', 'Space', 'A'],
-      ['Cockpit / chase', 'C', 'Y'],
+      ['Cockpit / chase', 'C', '—'],
+      ['Stow / mount GPS', '—', 'Y'],
       ['Look around', 'Drag mouse', 'Right stick'],
       ['Trim nose down / up', '[ / ]', 'D-pad ↑ / ↓'],
       ['Chase zoom', 'Wheel', '—'],
@@ -335,9 +343,12 @@ function help() {
       ['Walk / run', 'WASD / Shift', 'Left stick / click'],
       ['Pause / restart', 'Esc / R', 'Menu → Restart'],
       ['Raise / lower chart', 'K', 'B'],
-      ['GPS page', 'G', 'Click LS'],
-      ['Next waypoint', 'N', 'Hold LS'],
-      ['Plot / erase job', 'P', 'Chart up + click LS'],
+      ['Operate highlighted control', 'E / click', 'Click LS'],
+      ['Flaps down / up', 'Tap / hold E', 'Tap / hold LS'],
+      ['Mixture / friction', 'Tap E', 'Hold LS + move ↑ / ↓'],
+      ['GPS page', 'G', 'Click PAGE'],
+      ['Next waypoint', 'N', 'Click WPT'],
+      ['Plot / erase job', 'P', 'Click ENT / raised chart'],
       ['Controls', 'H', 'View'],
     ]
       .map(
@@ -541,22 +552,32 @@ on('keydown', (e) => {
   if (k === 'KeyZ') binoculars = !binoculars
   if (k === 'KeyF') boardOrExit()
   if (k === 'KeyT' && mode === 'walk' && byWheel()) p.swap()
+  if (k === 'KeyE' && canInteract() && cockpitControls.press('key')) return
   keys.add(k)
 })
-on('keyup', (e) => keys.delete(e.code))
+on('keyup', (e) => {
+  if (e.code === 'KeyE') cockpitControls.release('key', !canInteract())
+  keys.delete(e.code)
+})
 on('blur', () => {
   keys.clear()
   pause()
 })
+let mouseTravel = 0
 canvas.onpointerdown = (e) => {
+  mouseTravel = 0
+  if (e.button === 0 && canInteract()) cockpitControls.press('mouse')
   canvas.setPointerCapture(e.pointerId)
   drag = true
 }
-canvas.onpointerup = canvas.onpointercancel = () => {
+canvas.onpointerup = canvas.onpointercancel = (e) => {
+  cockpitControls.release('mouse', e.type === 'pointercancel' || !canInteract())
   drag = false
 }
 canvas.onpointermove = (e) => {
   if (!drag || modal) return
+  mouseTravel += Math.hypot(e.movementX, e.movementY)
+  if (mouseTravel > 5) cockpitControls.release('mouse', true)
   if (mode === 'walk') yaw += e.movementX * 0.005
   else orbit += e.movementX * 0.006
   tilt = clamp(tilt - e.movementY * 0.004, -1.34, 1.15)
@@ -605,7 +626,7 @@ function tick() {
   )
   const input: Controls = {
     power: clamp(axis('KeyW', 'KeyS') + pad.throttle, -1, 1),
-    pitch: clamp(axis('ArrowDown', 'ArrowUp') + pad.moveY, -1, 1),
+    pitch: clamp(axis('ArrowDown', 'ArrowUp') + (adjustingLever ? 0 : pad.moveY), -1, 1),
     roll: clamp(axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft') + pad.moveX, -1, 1),
     rudder: clamp(
       axis('KeyE', 'KeyQ') + Number(pad.down(button.rb)) - Number(pad.down(button.lb)),
@@ -620,6 +641,7 @@ function tick() {
     brakeLeft: input.brake && brakeSide <= 0 ? 1 : 0,
     brakeRight: input.brake && brakeSide >= 0 ? 1 : 0,
   })
+  ;(p as Plane & { flaps?: number }).flaps = cockpitControls.state.flaps
   p.tick(input)
   // The airplane model animates its stick, pedals and control surfaces from the pilot's inputs.
   ;(p as Plane & { input?: Controls }).input = input
@@ -644,9 +666,7 @@ function lookDelta(dt: number) {
   const t = Math.min(1, (m - 0.1) / 0.88)
   edgeHeld = t > 0.97 ? edgeHeld + dt : 0
   const boost = 1 + 0.75 * smooth(0.18, 0.55, edgeHeld)
-  // Looking down at the panel eases the look speed down so controls are easy to pick out.
-  const panel = mode === 'flight' && cockpit ? 1 - 0.55 * smooth(-0.1, -0.45, tilt) : 1
-  const rate = (lookRate * panel * t ** 1.7) / m / spot
+  const rate = (lookRate * t ** 1.7) / m / spot
   return [x * rate * boost * dt, y * rate * dt]
 }
 // Binoculars work in the cockpit and on foot: right stick click or Z raises and lowers them.
@@ -688,7 +708,12 @@ function trackLock(dt: number) {
   return true
 }
 function lookAround(dt: number) {
-  const [dx, dy] = lookDelta(dt)
+  let [dx, dy] = lookDelta(dt)
+  if (canInteract() && !drag) {
+    const assist = cockpitControls.lookAssist(orbit, tilt - 0.18, dx, -dy, dt)
+    dx = dx * assist.rateScale + assist.nudgeYaw
+    dy = dy * assist.rateScale - assist.nudgePitch
+  }
   // Looking at the panel, the view stays put on it instead of hunting for ground beyond.
   if (mode === 'flight' && cockpit && binoculars && tilt > -0.2) {
     if (dx || dy) lock = undefined
@@ -906,6 +931,7 @@ function frame(now: number) {
   if (!document.hidden) adaptResolution(dt)
   last = now
   pollController(dt)
+  adjustingLever = cockpitControls.update(canInteract(), pad, dt)
   const freeze = !!modal || mode === 'home'
   if (freeze && frozen && !live?.wantsShot) {
     raf = requestAnimationFrame(frame)
@@ -921,7 +947,6 @@ function frame(now: number) {
   } else lag = 0
   aircraftModel.pose(p, modal ? 0 : dt, mode === 'flight', cockpit)
   const seated = mode === 'flight' && cockpit
-  if (seated && !modal) nav.stick(dt, pad.down(button.leftStick))
   nav.update(modal ? 0 : dt, p, from, seated)
   if (!modal) moveHead(dt)
   dot.style.display = mode !== 'home' && !modal ? 'block' : 'none'
@@ -929,6 +954,7 @@ function frame(now: number) {
   if (mode !== 'home' && !modal) binocularStep(dt)
   if (mode !== 'home' && !modal) lookAround(dt)
   updateCamera()
+  if (canInteract()) cockpitControls.look(camera)
   if (freeze || now > hudTimer) {
     hud()
     sound.update(p.throttle, p.speed, !modal && mode === 'flight')
@@ -954,6 +980,7 @@ function snapshot() {
     from,
     paused: modal === 'pause' || modal === 'help',
     plane: { ...p },
+    switches: { ...cockpitControls.state },
     eye: eye.toArray(),
     yaw,
     tilt,
@@ -970,6 +997,7 @@ function restore(s: Snapshot | null | undefined) {
   from = s.from
   practice = s.practice
   Object.assign(p, s.plane)
+  Object.assign(cockpitControls.state, s.switches)
   setMode(s.mode)
   cockpit = s.cockpit
   usingPad = s.usingPad

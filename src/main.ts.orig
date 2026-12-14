@@ -2,8 +2,10 @@ import './style.css'
 import * as T from 'three'
 import { Plane, step, kt, ft, rad, type Controls } from './flight'
 import { altitude, clamp, runway, smooth, strips } from './land'
+import { createNavigation } from './nav'
 import { aircraft } from './aircraft'
 import { landscape } from './world'
+import { createWildlife } from './wildlife'
 import { collisions } from './collision'
 import { Xbox, button, controllers } from './gamepad'
 import { Sound } from './audio'
@@ -61,6 +63,7 @@ if (keepWorld && !keepAircraft && carried.aircraftModel) {
 }
 const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane()
+const nav = createNavigation(aircraftModel.root)
 const collision = keepWorld ? carried.collision! : await collisions(world.obstacles)
 // Weather: 'auto' lets it change on its own; a preset name (clear, overcast, drizzle, rain, snow,
 // freezingFog) holds it there. Changing this line blends to the new setting during play.
@@ -104,6 +107,8 @@ function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) 
   addEventListener(type, fn)
   off.push(() => removeEventListener(type, fn))
 }
+// Bears, moose, caribou, sheep and birds, spawned by habitat around the player.
+const wildlife = createWildlife(scene, { altitude, obstacles: world.obstacles, sound })
 type Mode = 'home' | 'flight' | 'walk'
 let mode: Mode = 'home',
   modal = '',
@@ -114,6 +119,13 @@ let mode: Mode = 'home',
 let lens = 84 // cockpit field of view in degrees; the mouse wheel changes it
 let spot = 1 // eased magnification, 1 to 1.3 while the binoculars are up: mostly a terrain lock, barely a zoom
 let binoculars = false // right stick click or Z raises and lowers them
+// A small center dot marks where you're looking: the only gameplay mark on screen.
+const dot =
+  document.getElementById('aim') ??
+  Object.assign(document.body.appendChild(document.createElement('div')), { id: 'aim' })
+dot.style.cssText =
+  'position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;' +
+  'background:rgba(255,248,230,0.75);box-shadow:0 0 0 1px rgba(0,0,0,0.35);pointer-events:none;z-index:2;'
 // A subtle dark vignette while the binoculars are up, like squinting through them.
 const glasses =
   document.getElementById('binoculars') ??
@@ -244,6 +256,7 @@ function launch(origin = 0, approach = false) {
   practice = approach
   world.weather.resetAircraft()
   p.reset(from, practice)
+  nav.setJob(from, p.destination)
   // The game is flown from the pilot's seat. C or Y still toggles the chase view for now.
   cockpit = true
   setMode('flight')
@@ -321,6 +334,10 @@ function help() {
       ['Swap tires on foot', 'T', 'Y'],
       ['Walk / run', 'WASD / Shift', 'Left stick / click'],
       ['Pause / restart', 'Esc / R', 'Menu → Restart'],
+      ['Raise / lower chart', 'K', 'B'],
+      ['GPS page', 'G', 'Click LS'],
+      ['Next waypoint', 'N', 'Hold LS'],
+      ['Plot / erase job', 'P', 'Chart up + click LS'],
       ['Controls', 'H', 'View'],
     ]
       .map(
@@ -373,6 +390,7 @@ function finish() {
     practice = false
     p.destination = 1 - p.destination
     p.airborne = p.time = 0
+    nav.setJob(from, p.destination)
   }
 }
 $('start').onclick = () => launch()
@@ -436,6 +454,12 @@ function inputDevice(controller: boolean) {
   $('hudHelp').querySelector('button')!.textContent = controller ? 'View · Controls' : 'H · Controls'
   selectButton()
 }
+function toggleChart() {
+  if (nav.toggleBoard()) {
+    orbit = tilt = 0
+    binoculars = false
+  }
+}
 function pollController(dt: number) {
   pad.read(controllers())
   if (pad.disconnected && usingPad) {
@@ -470,9 +494,12 @@ function pollController(dt: number) {
     return
   }
   if (pad.pressed(button.menu)) return pause()
+  if (mode === 'flight' && cockpit && pad.pressed(button.b)) toggleChart()
   if (pad.pressed(button.x)) return boardOrExit()
   if (pad.pressed(button.y)) {
-    if (mode === 'flight') changeView()
+    // First person only on the controller: Y stows or unclips the GPS. C on the keyboard keeps the chase view.
+    if (mode === 'flight' && cockpit) nav.toggleGps()
+    else if (mode === 'flight') changeView()
     else if (byWheel()) p.swap()
   }
 }
@@ -505,6 +532,12 @@ on('keydown', (e) => {
   if (k === 'Escape') return pause()
   if (k === 'KeyR') return launch(from, practice)
   if (k === 'KeyC' && mode === 'flight') changeView()
+  if (mode === 'flight' && cockpit) {
+    if (k === 'KeyK') toggleChart()
+    if (k === 'KeyG') nav.page()
+    if (k === 'KeyN') nav.nextWaypoint()
+    if (k === 'KeyP') nav.plotCourse()
+  }
   if (k === 'KeyZ') binoculars = !binoculars
   if (k === 'KeyF') boardOrExit()
   if (k === 'KeyT' && mode === 'walk' && byWheel()) p.swap()
@@ -611,7 +644,9 @@ function lookDelta(dt: number) {
   const t = Math.min(1, (m - 0.1) / 0.88)
   edgeHeld = t > 0.97 ? edgeHeld + dt : 0
   const boost = 1 + 0.75 * smooth(0.18, 0.55, edgeHeld)
-  const rate = (lookRate * t ** 1.7) / m / spot
+  // Looking down at the panel eases the look speed down so controls are easy to pick out.
+  const panel = mode === 'flight' && cockpit ? 1 - 0.55 * smooth(-0.1, -0.45, tilt) : 1
+  const rate = (lookRate * panel * t ** 1.7) / m / spot
   return [x * rate * boost * dt, y * rate * dt]
 }
 // Binoculars work in the cockpit and on foot: right stick click or Z raises and lowers them.
@@ -654,7 +689,8 @@ function trackLock(dt: number) {
 }
 function lookAround(dt: number) {
   const [dx, dy] = lookDelta(dt)
-  if (mode === 'flight' && cockpit && binoculars) {
+  // Looking at the panel, the view stays put on it instead of hunting for ground beyond.
+  if (mode === 'flight' && cockpit && binoculars && tilt > -0.2) {
     if (dx || dy) lock = undefined
     else {
       lock ??= groundHit()
@@ -754,7 +790,9 @@ function updateCamera() {
     camera.rotateX(elevation - 0.18)
     // The pilot partly levels their head against the bank, and steadies it to the horizon
     // when looking through the binoculars.
-    levelHead(binoculars ? 0.4 : 0.2)
+    // Looking out, the binocular view steadies toward the horizon; looking at the panel it stays
+    // with the airplane, since a half-leveled panel is disorienting.
+    levelHead(binoculars && tilt > -0.2 ? 0.4 : binoculars ? 0 : 0.2)
   } else {
     camera.fov = 56
     const a = p.heading + look,
@@ -882,7 +920,11 @@ function frame(now: number) {
     }
   } else lag = 0
   aircraftModel.pose(p, modal ? 0 : dt, mode === 'flight', cockpit)
+  const seated = mode === 'flight' && cockpit
+  if (seated && !modal) nav.stick(dt, pad.down(button.leftStick))
+  nav.update(modal ? 0 : dt, p, from, seated)
   if (!modal) moveHead(dt)
+  dot.style.display = mode !== 'home' && !modal ? 'block' : 'none'
   weatherDirector(now)
   if (mode !== 'home' && !modal) binocularStep(dt)
   if (mode !== 'home' && !modal) lookAround(dt)
@@ -893,6 +935,7 @@ function frame(now: number) {
     hudTimer = now + 75
   }
   world.update(camera, aircraftModel.root.position)
+  wildlife.update(freeze ? 0 : dt, camera, p, mode === 'walk')
   world.weather.update(camera, mode === 'flight' && cockpit ? aircraftModel.root : undefined,
     freeze || sound.muted ? undefined : sound.context)
   timedRender()
@@ -957,6 +1000,7 @@ function fromReload() {
 }
 let raf = 0
 if (!live || !(restore(carried.game) || fromReload())) home()
+nav.setJob(from, p.destination)
 visible('loading', false)
 raf = requestAnimationFrame(frame)
 if (live && import.meta.hot) {
@@ -967,6 +1011,9 @@ if (live && import.meta.hot) {
   import.meta.hot.accept()
   hot.dispose((data: Partial<Carry>) => {
     cancelAnimationFrame(raf)
+    nav.root.removeFromParent()
+    wildlife.dispose()
+    release(nav.root)
     for (const remove of off) remove()
     hot.off('vite:beforeFullReload', saveForReload)
     hot.off('vite:ws:disconnect', saveForReload)

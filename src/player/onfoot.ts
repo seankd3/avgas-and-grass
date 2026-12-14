@@ -45,7 +45,7 @@ export type Deps = {
   cabin: (inside: boolean) => void // show the cabin interior instead of the exterior
   pause: () => void
   tanks: () => Tanks // the aircraft's wing tanks in litres, owned by src/systems
-  use?: () => void // the use button when nothing here is under the dot
+  use?: () => string | null | void // the use button when nothing here is under the dot; a reason when it fails
   usable?: () => boolean // whether `use` has something under the dot (the career's slips and loads)
   fueled?: (liters: number) => void // avgas drawn from a drum into a can, to be paid for
   freight?: FreightPort // the career's job freight, carried, loaded and set down by hand
@@ -581,7 +581,12 @@ export async function onFoot(d: Deps) {
   }
   function interact() {
     const f = focus
-    if (!f) return d.use?.()
+    if (!f) {
+      // The career says why when it can't: shown for a moment in the tip by the dot.
+      const why = d.use?.()
+      if (why) say(why)
+      return
+    }
     if (f.kind === 'item' || f.kind === 'cargo') {
       const item = items.get(f.id)
       if (item) pickUp(item)

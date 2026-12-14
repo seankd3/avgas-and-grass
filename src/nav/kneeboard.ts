@@ -1,10 +1,64 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { canvas, texture } from '../cockpit/materials'
 import { lapPose } from '../cockpit/pilot'
-import { strips } from '../land'
+import { random, strips } from '../land'
 import { bake, box, group, mesh, rod } from '../shapes'
 import { chart, chartGrid } from './chart'
 import { height, width } from './course'
+
+// Worn cotton canvas, folded over the outboard edge and bar-tacked to the leather, stencilled
+// STOW. Its thumb end is rubbed lighter and the stencil has half worn through.
+function webbing() {
+  const c = canvas(160, 136)
+  const rng = random(83)
+  c.fillStyle = '#6f6a4e'
+  c.fillRect(0, 0, 160, 136)
+  for (let y = 0; y < 136; y += 2) {
+    c.fillStyle = y % 4 ? '#5d583f40' : '#8a856536'
+    c.fillRect(0, y, 160, 1)
+  }
+  for (let x = 0; x < 160; x += 3) {
+    c.fillStyle = '#4f4b3424'
+    c.fillRect(x, 0, 1, 136)
+  }
+  const thumb = c.createRadialGradient(150, 68, 4, 150, 68, 70)
+  thumb.addColorStop(0, '#a49d7a66')
+  thumb.addColorStop(1, '#a49d7a00')
+  c.fillStyle = thumb
+  c.fillRect(0, 0, 160, 136)
+  c.save()
+  c.font = 'bold 50px sans-serif'
+  c.textAlign = 'center'
+  c.fillStyle = '#1f1d17d0'
+  c.fillText('STOW', 92, 86, 112)
+  c.globalCompositeOperation = 'destination-out'
+  for (let i = 0; i < 260; i++) {
+    c.fillStyle = `rgba(0,0,0,${0.25 + rng() * 0.5})`
+    c.fillRect(40 + rng() * 112, 40 + rng() * 56, 1 + rng() * 4, 1 + rng() * 2)
+  }
+  c.restore()
+  c.strokeStyle = '#b7ad83'
+  c.lineWidth = 3
+  c.setLineDash([6, 4])
+  for (const x of [14, 26]) {
+    c.beginPath()
+    c.moveTo(x, 10)
+    c.lineTo(x, 126)
+    c.stroke()
+  }
+  c.setLineDash([])
+  c.strokeStyle = '#3e3a2a'
+  c.lineWidth = 2
+  for (let i = 0; i < 26; i++) {
+    const y = 4 + rng() * 128
+    c.beginPath()
+    c.moveTo(158, y)
+    c.lineTo(160 - rng() * 7, y + rng() * 4 - 2)
+    c.stroke()
+  }
+  return new T.MeshStandardMaterial({ map: texture(c), roughness: 0.93, fog: false })
+}
 
 export function kneeboard(parent: T.Group) {
   const strap = new T.MeshStandardMaterial({ color: 0x282521, roughness: 0.94, fog: false })
@@ -32,11 +86,17 @@ export function kneeboard(parent: T.Group) {
   for (const y of [-0.035, 0.062]) box(fixed, leather, 0.118, y, 0.01, 0.014, 0.018, 0.012)
   bake(fixed, true)
 
-  const paper = new T.MeshStandardMaterial({ color: 0xf2e6c7, roughness: 1, fog: false })
+  // The tab is its own named mesh so the stow binding never takes the paper's taps.
+  const tab = mesh(board, new RoundedBoxGeometry(0.04, 0.034, 0.003, 2, 0.0012), webbing(), 0.13, -0.112, 0.0075)
+  tab.name = 'Chart stow tab'
+  tab.rotation.z = -0.03
+
+  // Paper and plotted ink take the same cabin light, so they darken together at dusk.
+  const paper = new T.MeshStandardMaterial({ color: 0xf2e6c7, roughness: 0.9, fog: false })
   const face = mesh(board, new T.PlaneGeometry(0.216, 0.27), paper, 0, -0.002, 0.0083)
   const plot = group(board, 0, -0.002, 0.009)
   plot.scale.setScalar(0.216 / width)
-  const magenta = new T.MeshBasicMaterial({ color: 0xc00456, transparent: true, opacity: 0.79, fog: false })
+  const magenta = new T.MeshStandardMaterial({ color: 0xc00456, roughness: 0.8, transparent: true, opacity: 0.79, fog: false })
   const line = mesh(plot, new T.PlaneGeometry(10, 1), magenta)
   const mark = mesh(plot, new T.RingGeometry(35, 41, 48), magenta)
   const { project } = chartGrid
@@ -52,9 +112,9 @@ export function kneeboard(parent: T.Group) {
     // ImageBitmap is top-down and ignores WebGL's UNPACK_FLIP_Y.
     const uv = face.geometry.getAttribute('uv')
     for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i))
-    paper.color.set(0xffffff)
-    paper.map = paper.emissiveMap = map
-    paper.emissive.set(0x888888)
+    // Bring the printed sheet into the uncoated paper range.
+    paper.color.set(0xf2f2f2)
+    paper.map = map
     paper.needsUpdate = true
     face.visible = true
   }).catch(error => console.error('Sectional printing failed', error))

@@ -37,7 +37,7 @@ export type CockpitState = ReturnType<typeof cockpitState>
 type State = CockpitState
 type Key = keyof State
 type Navigation = ReturnType<typeof createNavigation>
-type NavigationKey = 'PAGE' | 'WPT' | 'ENT' | 'QUIT' | '▲' | '▼' | 'kneeboard'
+type NavigationKey = 'PAGE' | 'WPT' | 'ENT' | 'QUIT' | '▲' | '▼' | 'kneeboard' | 'stow'
 type Source = 'key' | 'mouse' | 'stick' | 'a'
 const actions: Record<Key, (s: State) => void> = {
   flaps: (s) => (s.flaps = Math.min(3, Math.round(s.flaps * 3) + 1) / 3),
@@ -108,6 +108,8 @@ export class CockpitControls {
   private inverse = new T.Matrix4()
   private chart?: Target
   private chartBox = new T.Box3(new T.Vector3(-0.125, -0.16, 0), new T.Vector3(0.125, 0.16, 0.017))
+  private stow?: Target
+  private stowBox = new T.Box3()
   private offset = new T.Vector3()
   private eye = new T.Vector3()
 
@@ -242,6 +244,24 @@ export class CockpitControls {
         hold: toggleChart,
       }
     }
+    // The canvas pull tab on the board's outboard edge works the chart stow alone.
+    const tab = nav.root.getObjectByName('Chart stow tab')
+    this.stow = undefined
+    if (tab instanceof T.Mesh) {
+      tab.geometry.computeBoundingBox()
+      const bounds = tab.geometry.boundingBox!
+      const center = new T.Vector3(0, 0, bounds.max.z + 0.0002)
+      this.stowBox.copy(bounds)
+      this.stow = {
+        key: 'stow',
+        aim: new T.Vector2(),
+        part: tab,
+        center,
+        radius: 0.02,
+        outline: rim(tab, center, 0.043, 0.037, 0.0016),
+        tap: toggleChart,
+      }
+    }
   }
 
   pose() {
@@ -269,14 +289,9 @@ export class CockpitControls {
     if (this.held) return
     camera.getWorldPosition(this.eye)
     camera.getWorldDirection(this.ray)
-    if (this.chart) {
-      const board = this.chart.part
-      board.updateWorldMatrix(true, false)
-      this.chartRay
-        .set(this.eye, this.ray)
-        .applyMatrix4(this.inverse.copy(board.matrixWorld).invert())
-      if (this.chartRay.intersectsBox(this.chartBox)) return this.select(this.chart)
-    }
+    // The tab overlaps the board's edge, so it is tested first.
+    if (this.aimed(this.stow, this.stowBox)) return this.select(this.stow)
+    if (this.aimed(this.chart, this.chartBox)) return this.select(this.chart)
     let best = Infinity,
       next: Target | undefined
     for (const t of this.targets) {
@@ -296,6 +311,15 @@ export class CockpitControls {
     this.select(next)
   }
 
+  private aimed(target: Target | undefined, box: T.Box3) {
+    if (!target) return false
+    target.part.updateWorldMatrix(true, false)
+    this.chartRay
+      .set(this.eye, this.ray)
+      .applyMatrix4(this.inverse.copy(target.part.matrixWorld).invert())
+    return this.chartRay.intersectsBox(box)
+  }
+
   // Angles and stick deltas are radians, positive right and up. Scale
   // controller motion only. Large deliberate sweeps can escape every magnet.
   lookAssist(yaw: number, pitch: number, dx: number, dy: number, dt: number) {
@@ -307,7 +331,7 @@ export class CockpitControls {
     result.rateScale = this.speed
     result.nudgeYaw = result.nudgePitch = 0
     const travel = Math.hypot(dx, dy)
-    if (this.held || !dt || this.selected?.key === 'kneeboard') {
+    if (this.held || !dt || this.selected?.key === 'kneeboard' || this.selected?.key === 'stow') {
       this.settle = 0
       return result
     }

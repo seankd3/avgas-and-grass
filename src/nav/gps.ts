@@ -7,7 +7,8 @@ import { bake, box, group, mesh, rod, sphere } from '../shapes'
 import { chart, chartGrid } from './chart'
 import { angle, course, margin, top, nm, type Field, type Point } from './course'
 
-const dark = '#17291c', lit = '#c2dc8b'
+// A reflective 1990s LCD: near-black segments on a grey olive backing, lit by the cabin.
+const dark = '#1d2119', lit = '#9da488'
 const w = 360, h = 320
 type Fix = Point & { time: number; heading: number }
 
@@ -72,19 +73,20 @@ function display() {
   const map = texture(c)
   const glass = canvas(w, h)
   const rng = random(29)
+  // Bezel shade along the upper and outer edges and fine scratches in the polarizer. Daylight
+  // glare comes from the lit material, not from paint.
   const tint = glass.createLinearGradient(21, 0, 135, h)
-  tint.addColorStop(0, '#13200fc0')
-  tint.addColorStop(0.06, '#13200f29')
-  tint.addColorStop(0.49, '#fcffed13')
-  tint.addColorStop(0.5, '#f7fff200')
-  tint.addColorStop(0.94, '#314d2807')
-  tint.addColorStop(1, '#35431852')
+  tint.addColorStop(0, '#13200fb0')
+  tint.addColorStop(0.07, '#13200f22')
+  tint.addColorStop(0.5, '#13200f00')
+  tint.addColorStop(0.94, '#2a361e10')
+  tint.addColorStop(1, '#2a361e48')
   glass.fillStyle = tint
   glass.fillRect(0, 0, w, h)
-  glass.fillStyle = '#17201017'
+  glass.fillStyle = '#1720100f'
   for (let y = 0; y < h; y += 3) glass.fillRect(0, y, w, 1)
   for (let i = 0; i < 110; i++) {
-    glass.strokeStyle = i % 3 ? '#ffffed41' : '#23300c32'
+    glass.strokeStyle = i % 3 ? '#dfe3cc1c' : '#23300c2a'
     glass.beginPath()
     glass.arc(rng() * w, rng() * h, 83, i, i + rng() ** 4 * 0.58)
     glass.stroke()
@@ -103,12 +105,11 @@ function display() {
     c.fillStyle = lit
     c.fillRect(0, 0, w, h)
     c.textAlign = 'center'
+    // Dark segments read best on a reflective face. Rule the destination off from the page.
     c.fillStyle = c.strokeStyle = dark
-    c.fillRect(0, 0, w, 54)
-    c.fillStyle = lit
+    c.fillRect(0, 50, w, 4)
     c.font = 'bold 40px monospace'
     c.fillText('▶ ' + target.name.toUpperCase(), 180, 40, 335)
-    c.fillStyle = dark
     if (scope) {
       movingMap(c, p, target, distance, track === undefined ? p.heading : track * Math.PI / 180, water)
     } else {
@@ -129,6 +130,26 @@ function display() {
     map.needsUpdate = true
   }
   return { map, draw }
+}
+
+// The face reflects cabin light like the rest of the panel. A small lamp under the lower
+// bezel adds a faint pool that only reads once the cabin is dark, and the segments block it.
+function backlit(map: T.Texture) {
+  const c = canvas(64, 64)
+  const pool = c.createRadialGradient(22, 70, 4, 22, 70, 92)
+  pool.addColorStop(0, '#ffffff')
+  pool.addColorStop(0.55, '#b8b8b8')
+  pool.addColorStop(1, '#787878')
+  c.fillStyle = pool
+  c.fillRect(0, 0, 64, 64)
+  const material = new T.MeshStandardMaterial({
+    map, emissiveMap: texture(c), emissive: 0x9dbf62, emissiveIntensity: 0.34, roughness: 0.42, fog: false,
+  })
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n  totalEmissiveRadiance *= diffuseColor.rgb;')
+  }
+  return material
 }
 
 export function gps(parent: T.Group) {
@@ -181,8 +202,7 @@ export function gps(parent: T.Group) {
   mesh(unit, new T.PlaneGeometry(0.14, 0.19),
     new T.MeshStandardMaterial({ map: texture(print), alphaTest: 0.35, roughness: 0.91, fog: false }), 0, 0, 0.0306)
   const lcd = display()
-  mesh(unit, new T.PlaneGeometry(0.116, 0.103),
-    new T.MeshBasicMaterial({ map: lcd.map, fog: false }), 0, 0.018, 0.0277)
+  mesh(unit, new T.PlaneGeometry(0.116, 0.103), backlit(lcd.map), 0, 0.018, 0.0277)
   bake(bracket, true)
   return lcd.draw
 }

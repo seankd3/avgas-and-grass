@@ -6,10 +6,12 @@ import * as charts from '../nav/chart'
 
 it('keeps one seated pilot and clears the career clipboard throughout the chart lift', () => {
   // Exercise the real meshes without printing a map in a worker.
-  const context = {
+  // Any other 2D drawing (the chart's canvas stow tab) is a no-op.
+  const calls: Record<string, unknown> = {
     createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
     putImageData() {},
   }
+  const context = new Proxy(calls, { get: (t, k: string) => t[k] ?? (() => ({ addColorStop() {} })) })
   vi.stubGlobal('document', { createElement: () => ({ getContext: () => context }) })
   vi.spyOn(charts, 'chart').mockReturnValue(new Promise(() => {}))
   try {

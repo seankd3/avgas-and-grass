@@ -1,0 +1,113 @@
+import * as T from 'three'
+import { random } from '../land'
+import { finish as f } from './materials'
+import { black, cream, iron, red, sides, timber, Yard } from './yard'
+
+// The cover pulls tight at the lashings, slack between them. Wrap the
+// cut edge down over the load so it can be seen from below at the sides.
+export function tarp(y: Yard, x: number, top: number, z: number, w: number, d: number) {
+  const sheet = new T.PlaneGeometry(1, 1, 10, 12)
+  sheet.rotateX(-Math.PI / 2)
+  const p = sheet.attributes.position
+  for (let i = 0; i < p.count; i++) {
+    const u = p.getX(i),
+      v = p.getZ(i)
+    const edge = Math.max(0, Math.abs(u) - 0.38, Math.abs(v) - 0.38)
+    const fold = Math.sin(32 * v + 7 * u) + 0.54 * Math.cos(56 * u - 6 * v)
+    p.setXYZ(i, w * u, top + 0.027 * fold - 0.15 * (u * u + v * v) - edge * (2.15 + fold * 0.45), d * v)
+  }
+  sheet.computeVertexNormals()
+  y.shape(0x356895, sheet, x, 0, z, f.tarp)
+  for (const k of sides) {
+    const v = z + d * k * 0.19
+    y.rod(0xb1966a, [x - w * 0.39, top + 0.014, v], [x + w * 0.39, top + 0.014, v], 0.014)
+    for (const j of sides)
+      y.rod(0xb1966a, [x + j * w * 0.39, top + 0.014, v], [x + j * w * 0.51, top - 0.31, v], 0.014)
+  }
+}
+
+export function fuelLoad(y: Yard, x: number, z: number, covered = false) {
+  for (const i of [-1, 0, 1]) y.box(0x604a39, x + 0.45 * i, 0.073, z, 0.104, 0.142, 1.18)
+  for (let i = 0; i < 7; i++)
+    y.box(i === 3 ? 0xbe9966 : 0x89765e, x, 0.159, z - 0.51 + i * 0.17, 1.12, 0.049, 0.139)
+  if (covered) {
+    y.box(0x795b3c, x, 0.552, z, 0.94, 0.745, 1.05, f.boards)
+    tarp(y, x, 0.99, z, 1.36, 1.46)
+  } else {
+    for (let i = 0; i < 3; i++) {
+      const v = z - 0.35 + 0.315 * i,
+        c = i === 1 ? 0x566049 : red
+      y.box(c, x + 0.119, 0.417, v, 0.36, 0.477, 0.219, f.paint)
+      y.box(c, x + 0.183, 0.702, v, 0.211, 0.043, 0.049)
+      for (const k of sides) {
+        y.box(c, x + 0.183 + k * 0.093, 0.666, v, 0.043, 0.09, 0.049)
+        y.box(iron, x + 0.306, 0.413, v, 0.016, 0.268, 0.018).rotation.x = k * 0.51
+      }
+      y.rod(black, [x - 0.015, 0.646, v], [x - 0.04, 0.709, v], 0.04)
+    }
+  }
+  y.solid(x, z, 1.12, covered ? 0.99 : 0.72, 1.18)
+}
+
+export function woodpile(y: Yard, x: number, z: number) {
+  const rng = random(Math.floor(x * 13 + z * 100))
+  for (let j = 0; j < 5; j++)
+    for (let i = 0; i < 10 - j; i++) {
+      const v = z + (i - (9 - j) / 2) * 0.178,
+        h = 0.097 + j * 0.154,
+        end = x + 0.34 + rng() * 0.084
+      y.rod(i % 3 === 0 ? 0x71604a : 0x523723, [x - 0.34, h, v], [end, h, v], 0.092, 0.089, 6)
+      y.rod(rng() > 0.5 ? 0xc09259 : 0xaa8054, [end, h, v], [end + 0.007, h, v], 0.071, 0.073, 6)
+    }
+  y.solid(x, z, 0.76, 0.81, 1.77)
+}
+
+export function rack(y: Yard, x: number, h: number, z: number) {
+  y.box(0x483323, x, h, z, 0.088, 0.23, 0.29, f.boards)
+  for (const k of sides) {
+    const point = (u: number, v: number, d: number): [number, number, number] => [
+      x + d,
+      h + v,
+      z + u * k,
+    ]
+    const horn = [
+      point(0.025, 0, 0.07),
+      point(0.16, 0.14, 0.21),
+      point(0.44, 0.17, 0.28),
+      point(0.65, 0.35, 0.2),
+      point(0.69, 0.52, 0.14),
+      point(0.63, 0.63, 0.17),
+    ]
+    for (let i = 1; i < horn.length; i++)
+      y.rod(0xbda27b, horn[i - 1], horn[i], 0.041 - i * 0.004, 0.034 - i * 0.005, 6)
+    for (const [i, u, v, d] of [
+      [1, 0.2, 0.08, 0.42],
+      [2, 0.39, 0.39, 0.32],
+      [3, 0.52, 0.56, 0.26],
+      [4, 0.79, 0.67, 0.13],
+    ])
+      y.rod(cream, horn[i], point(u, v, d), 0.023, 0.005, 5)
+  }
+}
+
+// Cork line hanging slack between two posts, a mending net below it.
+export function fishingNet(y: Yard, x: number, z: number) {
+  for (const k of sides) y.box(timber, x, 1.09, z + 1.85 * k, 0.115, 2.18, 0.12)
+  const at = (u: number, v: number): [number, number, number] => [
+    x + 0.067 * Math.sin(u * 12 + v * 4),
+    2.04 - 0.34 * (1 - u * u) - v * 1.32,
+    z + u * 1.85,
+  ]
+  for (let i = 0; i <= 32; i++) {
+    const u = i / 16 - 1
+    y.rod(0x51544a, at(u, 0), at(u, 1), 0.007, 0.007, 3)
+    if (i % 3 === 1) y.rod(i % 2 ? 0xc5682e : cream, at(u - 0.024, 0), at(u + 0.024, 0), 0.056)
+  }
+  for (let j = 0; j <= 11; j++)
+    for (let i = -4; i < 4; i++) {
+      const a = at(i / 4, j / 11),
+        b = at((i + 1) / 4, j / 11)
+      y.rod(j === 0 ? timber : 0x464839, a, b, j === 0 ? 0.019 : 0.007, j === 0 ? 0.019 : 0.007, 4)
+    }
+  y.solid(x, z, 0.15, 2.16, 3.8)
+}

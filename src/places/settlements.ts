@@ -1,9 +1,42 @@
 import * as T from 'three'
 import { altitude, localPoint, random } from '../land'
 import { cabin, drums, sign, type Flue } from './buildings'
+import { fuelLoad, woodpile, tarp, fishingNet } from './gear'
 import { finish as f } from './materials'
 import { dozer, pickup, runabout } from './vehicles'
 import { black, cream, iron, red, sides, timber, Yard } from './yard'
+
+// The foot collision probe is at eye level. Low duckboards remain walkable.
+function walk(y: Yard, x: number, z: number, length: number, along: boolean) {
+  const n = Math.round(length / 0.254),
+    pitch = length / n
+  const rng = random(Math.floor(193 * length + z))
+  for (const k of sides)
+    y.box(
+      0x47362b,
+      x + (along ? k * 0.55 : 0),
+      0.072,
+      z + (along ? 0 : k * 0.55),
+      along ? 0.123 : length,
+      0.14,
+      along ? length : 0.123,
+    )
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.5) * pitch - length / 2,
+      span = 1.64 + rng() * 0.075
+    const w = pitch - 0.013 - rng() * 0.016
+    const board = y.box(
+      [0x8f7963, 0x7f6954, 0x90816d, 0x645446, 0x786956][Math.floor(rng() * 5)],
+      x + (along ? 0 : t),
+      0.171 + rng() * 0.009,
+      z + (along ? t : 0),
+      along ? span : w,
+      0.071,
+      along ? w : span,
+    )
+    board.rotation.y = (rng() - 0.5) * 0.011
+  }
+}
 
 export function village(shell: Yard, near: Yard, smoke: Flue[]) {
   const paints = [0xa97054, 0x809088, 0xb9935e, 0x9a5242, 0x797f89]
@@ -24,7 +57,8 @@ export function village(shell: Yard, near: Yard, smoke: Flue[]) {
       'house',
       i % 3 === 0,
     )
-    near.box(timber, (x + 4 - 40) / 2, 0.099, z, -44 - x, 0.18, 1.48, f.boards)
+    const entry = x + (6 + (i % 3)) / 2 + 1.74 + 0.8
+    walk(near, (entry - 40.83) / 2, z, -40.83 - entry, false)
     const v = z + 2.15
     near.rod(cream, [x + 4.77, 0, v], [x + 4.77, 0.434, v], 0.135, 0.17, 12)
     near.rod(0x395678, [x + 4.77, 0.434, v], [x + 4.77, 0.471, v], 0.18)
@@ -34,16 +68,20 @@ export function village(shell: Yard, near: Yard, smoke: Flue[]) {
       near.rod(cream, [x + 2, 4.32, z + 4.68], [x + 2.12, 4.41, z + 4.75], 0.239, 0.466, 16)
       near.rod(iron, [x + 2, 4.03, z + 4.71], [x + 2.54, 4.6, z + 5], 0.023)
     }
-    if (i % 3 !== 1) runabout(near, -43, z - 4.62, i % 2 === 0)
+    if (i % 3 !== 1) runabout(near, -43, z - 4.62, i % 2 === 0, i === 6)
+    if (i % 3 === 1) woodpile(near, x + 4.71, z - 2.87)
+    if (i % 4 === 0) fuelLoad(near, -43, z + 3.83, true)
   }
   // Raised plank walk and short spurs along the houses.
-  for (let j = -10; j <= 10; j++) near.box(0x9e8060, -40, 0.108, j * 10, 1.7, 0.2, 9.98, f.boards)
+  walk(near, -40, 0, 210, true)
   cabin(shell, near, smoke, -31, 0, 0xc69d72, iron, 8, 14, 'store', true)
   cabin(shell, near, smoke, -31, -29, 0xd8d1b6, 0x695246, 7, 12, 'clinic')
   cabin(shell, near, smoke, -32, -68, 0xc68a43, 0x55666d, 10, 23, 'school', true)
   cabin(shell, near, smoke, -32, 63, 0xece1c7, 0x485953, 11, 8, 'church')
   sign(shell, f.village, -26.8, 4.81, -68, 6.4, 0.87)
   drums(shell, near, -25, 10, 6)
+  fishingNet(near, -46, 16)
+  fuelLoad(near, -25, 15)
   shell.rod(cream, [-31, 1.789, 10], [-31, 1.789, 16], 1.22, 1.22, 18, f.paint)
   for (const z of [10.89, 15.1]) {
     near.box(iron, -31, 0.4, z, 2.28, 0.8, 0.31)
@@ -76,12 +114,13 @@ export function mine(shell: Yard, near: Yard) {
     shell.box(cream, -35, 1.75, z, 13.45, 2.82, 3.72, f.tin)
     shell.box(iron, -35, 3.24, z, 13.75, 0.21, 3.91, f.tar)
     shell.solid(-35, z, 13.45, 3.36, 3.72)
+    shell.mud(-33, z, 21, 8)
     for (const side of sides) {
       near.box(red, -35, 2.86, z + side * 1.88, 13.48, 0.33, 0.065)
       near.box(iron, -35, 0.244, z + side * 1.26, 13.4, 0.32, 0.25)
       for (const u of [-40, -37, -34, -31]) {
         near.box(iron, u, 1.91, z + side * 1.89, 1.51, 1.05, 0.092)
-        near.box(0xc6d2dc, u, 1.91, z + side * 1.95, 1.35, 0.91, 0.05, f.glass)
+        near.box(0xc6d2dc, u, 1.91, z + side * 1.95, 1.35, 0.91, 0.05, f.curtain)
       }
     }
     near.box(iron, -28.23, 1.42, z, 0.135, 2.13, 1.07, f.paint)
@@ -144,11 +183,14 @@ export function mine(shell: Yard, near: Yard) {
     shell.solid(x, z, 4, h * 0.43, 4, h * 0.57)
   }
   drums(shell, near, -26, -8, 6)
+  fuelLoad(near, -28, -6)
+  fuelLoad(near, -28, -8, true)
   dozer(shell, near, -28, 5)
 }
 
 export function lodge(shell: Yard, near: Yard, smoke: Flue[]) {
   cabin(shell, near, smoke, -35, 0, 0x89684a, 0x32584b, 11, 17, 'log', true)
+  woodpile(near, -28.5, 9.8)
   sign(shell, f.lodge, -29.21, 3.61, 0, 6.63, 0.84)
   for (const k of sides) {
     for (let i = 0; i < 2; i++)
@@ -220,6 +262,7 @@ export function homestead(shell: Yard, near: Yard, smoke: Flue[]) {
       near.rod(i % 3 ? 0x926b48 : 0x77583a, [-31, y, z], [-30 + rng() * 0.14, y, z], 0.107, 0.101, 7)
     }
   shell.solid(-30.5, -13.25, 1.13, 1.12, 3.67)
-  near.box(0x365a88, -30.48, 1.167, -13.27, 1.49, 0.11, 2.98, f.tarp).rotation.x = 0.068
+  tarp(near, -30.48, 1.18, -13.27, 1.49, 3.57)
+  runabout(near, -27.5, -1.3, true, true)
   pickup(shell, near, -26, 6, true)
 }

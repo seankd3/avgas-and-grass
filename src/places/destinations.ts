@@ -3,6 +3,8 @@ import { strips, type Strip } from '../land'
 import { group } from '../shapes'
 import type { Obstacle } from '../world'
 import { cabin, drums, fuelShed, hangar, type Flue } from './buildings'
+import { fuelLoad, fishingNet, tarp } from './gear'
+import { lighting, patina } from './light'
 import { finish as f, siding } from './materials'
 import { homestead, lodge, mine, village } from './settlements'
 import { pickup, wreck } from './vehicles'
@@ -33,6 +35,7 @@ export function camp(shell: Yard, near: Yard, smoke: Flue[]) {
       cabin(shell, near, smoke, -29, -3, 0xa16e47, iron, 5, 7, 'shed')
       drums(shell, near, -26, 3, 4, true)
       skiff(shell, near, -28, 12)
+      fishingNet(near, -31, 7)
       break
     case 'village':
       village(shell, near, smoke)
@@ -75,6 +78,7 @@ export function camp(shell: Yard, near: Yard, smoke: Flue[]) {
       }
       drums(shell, near, -34, -6, 4)
       near.box(0x315887, -34, 0.49, 2, 2.67, 1.04, 2.27, f.tarp)
+      tarp(near, -34, 1.08, 2, 3.3, 2.82)
       near.solid(-34, 2, 2.67, 1.04, 2.27)
       break
     case 'sandbar':
@@ -84,6 +88,7 @@ export function camp(shell: Yard, near: Yard, smoke: Flue[]) {
     case 'beach':
       skiff(shell, near, -31, 5)
       cabin(shell, near, smoke, -36, -19, red, iron, 5, 7, 'shed')
+      fishingNet(near, -30, -11)
       // Salmon drying racks beside the fish camp.
       for (const z of [-8, -5]) {
         for (const k of sides) near.box(timber, -32 + k * 2, 1.25, z, 0.17, 2.5, 0.17)
@@ -96,6 +101,7 @@ export function camp(shell: Yard, near: Yard, smoke: Flue[]) {
     default:
       cabin(shell, near, smoke, -33, -7, red, iron, 4, 6, 'shed')
       drums(shell, near, -29, 1, 3)
+      fuelLoad(near, -31, 1, true)
       shell.rod(iron, [-34, 0, 2], [-34, 8.46, 2], 0.088)
       shell.solid(-34, 2, 0.18, 8.46, 0.18)
       for (let i = 0; i < 4; i++) near.box(cream, -34, 6 + i * 0.62, 2, 1.56, 0.055, 0.083)
@@ -128,14 +134,18 @@ export function markers(shell: Yard) {
 }
 
 function smokePlumes(parent: T.Group, stacks: Flue[]) {
-  const puffs = new T.BufferAttribute(new Float32Array(stacks.length * 13 * 3), 3)
+  const perStack = 24
+  const puffs = new T.BufferAttribute(new Float32Array(stacks.length * perStack * 3), 3)
+  const age = new T.BufferAttribute(new Float32Array(puffs.count), 1)
   const geo = new T.BufferGeometry()
   geo.setAttribute('position', puffs)
+  geo.setAttribute('age', age)
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 64
   const c = canvas.getContext('2d')!,
     g = c.createRadialGradient(32, 32, 0, 32, 32, 32)
-  g.addColorStop(0, '#e6ded4a0')
+  g.addColorStop(0, '#ebe7e2bf')
+  g.addColorStop(0.48, '#d1d2ce71')
   g.addColorStop(1, '#cdcace00')
   c.fillStyle = g
   c.fillRect(0, 0, 64, 64)
@@ -144,31 +154,50 @@ function smokePlumes(parent: T.Group, stacks: Flue[]) {
     new T.PointsMaterial({
       map: new T.CanvasTexture(canvas),
       transparent: true,
-      opacity: 0.25,
+      opacity: 0.32,
       depthWrite: false,
-      size: 2.9,
+      size: 1,
     }),
   )
+  smoke.material.onBeforeCompile = (shader) => {
+    shader.vertexShader =
+      'attribute float age; varying float density;\n' +
+      shader.vertexShader.replace(
+        'gl_PointSize = size;',
+        `
+      gl_PointSize = size*(1.+5.6*age);
+      density = (1.-smoothstep(.12,1.,age))*smoothstep(0.,.036,age);`,
+      )
+    shader.fragmentShader =
+      'varying float density;\n' +
+      shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        '#include <color_fragment>\n diffuseColor.a*=density;',
+      )
+  }
   smoke.frustumCulled = false
   parent.add(smoke)
   return (t: number, dx: number, dz: number) => {
     for (let i = 0; i < puffs.count; i++) {
-      const [x, y, z] = stacks[Math.floor(i / 13)],
-        a = (i * 0.077 + t * 0.138) % 1
+      const [x, y, z] = stacks[Math.floor(i / perStack)],
+        a = (i / perStack + t * 0.138 + x * 0.013 + 2) % 1
+      age.setX(i, a)
       puffs.setXYZ(
         i,
         x + (dx * 0.49 + 0.27) * a * a * 6 + Math.sin(t + i) * a * 0.36,
-        y + 6.5 * a,
+        y + 0.13 + 7.9 * a - 2.4 * a * a,
         z + dz * a * a * 3 + Math.cos(t + i) * a * 0.47,
       )
     }
-    puffs.needsUpdate = true
+    puffs.needsUpdate = age.needsUpdate = true
   }
 }
 
 export function destinations(scene: T.Scene, obstacles: Obstacle[], wind = new T.Vector3()) {
   const material = siding(),
     trim = new T.MeshStandardMaterial({ roughness: 0.74 })
+  const field = patina(),
+    updateLights = lighting(scene, material, trim, field)
   function site(s: Strip) {
     const root = group(scene, s.x, s.y, s.z)
     root.rotation.y = -s.heading
@@ -179,7 +208,7 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], wind = new T
     const stacks: Flue[] = []
     const { x, z } = markers(shell)
     camp(shell, near, stacks)
-    shell.shade(details)
+    shell.shade(details, field, near)
     shell.bake(root, material, trim, true)
     near.bake(details, material, trim, false)
     const sock = group(root, x, 6.92, z)
@@ -215,6 +244,7 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], wind = new T
   }
   const sites = strips.map(site)
   return (camera: T.Vector3) => {
+    updateLights()
     const t = performance.now() * 0.001
     for (const update of sites) update(camera, t)
   }

@@ -26,6 +26,12 @@ export const finish = {
   village: 19,
   warning: 20,
   tail: 21,
+  curtain: 22,
+  lamp: 23,
+  diffuser: 24,
+  chrome: 25,
+  lens: 26,
+  bark: 27,
 }
 const signs = [
   'SPRUCE CREEK    •    AIR SERVICE',
@@ -40,6 +46,8 @@ const signs = [
   'N6348K',
 ]
 export function panelUV(id: number, uv: T.BufferAttribute | T.InterleavedBufferAttribute) {
+  if (id === finish.curtain) id = finish.glass
+  if (id >= finish.lamp) id = finish.plain
   const sign = id >= 12
   const w = sign ? 0.5 : 0.25,
     h = sign ? 0.05 : 0.25
@@ -83,21 +91,33 @@ export function siding() {
         c.fillStyle = line
         c.fillRect(x, 0, pitch, n)
         rect('rgba(58,38,24,' + rng() * 0.22 + ')', x, 0, pitch, n)
-        for (let y = 11; y < n; y += 73) rect('#59493a', x + 2, y, 1.1, 1.5)
+        for (let y = 11; y < n; y += 73) {
+          if (metal && rng() < 0.38) {
+            const stain = c.createLinearGradient(0, y, 0, y + 9 + rng() * 62)
+            stain.addColorStop(0, '#702608c9')
+            stain.addColorStop(1, '#9e471100')
+            c.fillStyle = stain
+            c.fillRect(x + 1, y, 1 + rng() * 2.7, 71)
+          }
+          rect('#59493a', x + 2, y, 1.1, 1.5)
+        }
+        if (timber) {
+          // Flakes follow the grain and split along the ends of individual boards.
+          for (let j = 0; j < 6; j++) {
+            const u = x + pitch * rng(),
+              v = rng() ** 3 * n
+            for (let k = 0; k < 9; k++) {
+              rect(k % 3 ? '#72645559' : '#fff6e079', u + rng() * 2, v + rng() * 10, 0.75, rng() * 25)
+            }
+          }
+          if (rng() < 0.4) {
+            c.beginPath()
+            c.ellipse(x + pitch * 0.46, n * rng(), 1.1, 3.4, 0, 0, 2 * Math.PI)
+            c.fillStyle = '#412d2199'
+            c.fill()
+          }
+        }
       }
-    }
-    if (i === finish.glass) {
-      const sky = c.createLinearGradient(0, 0, 0, n)
-      for (const [t, color] of [
-        [0, '#233037'],
-        [0.45, '#7e97a5'],
-        [0.61, '#3b4746'],
-        [1, '#12191c'],
-      ] as const)
-        sky.addColorStop(t, color)
-      c.fillStyle = sky
-      c.fillRect(0, 0, n, n)
-      for (let x = 0; x < n; x += 3) rect('#242d2d90', x, 128 + rng() * 67, 3, 142)
     }
     if (i === finish.tar) for (let x = 0; x < n; x += 45) rect('#595355', x, 0, 2, n)
     if (i === finish.tarp)
@@ -109,7 +129,7 @@ export function siding() {
         c.fillStyle = rng() < 0.5 ? '#12263114' : '#ffffff16'
         c.fill()
       }
-    if (i !== finish.plain) {
+    if (i !== finish.plain && i !== finish.glass) {
       // Runs start at fasteners and chipped paint, with longer stains near the sill.
       for (let j = 0; j < 1800; j++) {
         const x = rng() * n,

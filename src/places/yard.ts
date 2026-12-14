@@ -91,7 +91,22 @@ export class Yard {
       }
   }
 
-  shade(parent: T.Group) {
+  mud(x: number, z: number, w: number, d: number) {
+    const patch = new T.PlaneGeometry(w, d, 12, 12)
+    patch.rotateX(-Math.PI / 2).translate(x, 0.015, z)
+    const uv = patch.attributes.uv
+    const color = new T.BufferAttribute(new Float32Array(uv.count * 4), 4)
+    for (let i = 0; i < uv.count; i++) {
+      const r = Math.hypot(2 * uv.getX(i) - 1, 2 * uv.getY(i) - 1)
+      color.setXYZW(i, 0.081, 0.049, 0.026, Math.min(0.94, Math.max(0, (1 - r) * 2.7)))
+    }
+    patch.setAttribute('color', color)
+    this.footprints.push(patch)
+  }
+
+  shade(parent: T.Group, field: T.Texture, near: Yard) {
+    this.footprints.push(...near.footprints)
+    near.footprints = []
     if (!this.footprints.length) return
     const mat = new T.MeshBasicMaterial({
       vertexColors: true,
@@ -101,6 +116,31 @@ export class Yard {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     })
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.wear = { value: field }
+      shader.vertexShader =
+        'varying vec2 dirtUV;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\n dirtUV=position.xz;',
+        )
+      shader.fragmentShader =
+        'varying vec2 dirtUV; uniform sampler2D wear;\n' +
+        shader.fragmentShader.replace(
+          '#include <color_fragment>',
+          `
+      #include <color_fragment>
+      if(diffuseColor.r>0.){
+        vec4 dirt=texture2D(wear,dirtUV*.29);
+        vec4 fleck=texture2D(wear,dirtUV*1.42);
+        float wet=dirt.r*.52+fleck.b*.22+dirt.g*.26;
+        diffuseColor.a*=smoothstep(.33,.72,wet+diffuseColor.a*.16);
+        diffuseColor.rgb*=.29+.88*fleck.b+.42*dirt.g;
+        diffuseColor.rgb+=vec3(.053,.067,.076)*smoothstep(.62,.84,wet);
+      }
+      `,
+        )
+    }
     parent.add(new T.Mesh(mergeGeometries(this.footprints), mat))
     this.footprints = []
   }
@@ -131,6 +171,7 @@ export class Yard {
       const tint = new T.Color(color)
       for (let i = 0; i < count; i++) colors.setXYZ(i, tint.r, tint.g, tint.b)
       geo.setAttribute('color', colors)
+      geo.setAttribute('finishId', new T.BufferAttribute(new Uint8Array(count).fill(tile), 1))
       pieces.push(geo)
     }
     if (pieces.length) {

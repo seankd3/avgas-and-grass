@@ -1,3 +1,4 @@
+import { lighting } from './light'
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { awayLayout, homeLayout } from '../career/office'
@@ -96,4 +97,79 @@ it('closes both gable ends when looking up from within the hangar', () => {
   }
   for (const mesh of root.children) (mesh as T.Mesh).geometry.dispose()
   mat.dispose()
+})
+
+it('keeps skylight panels between solid roof bays and out of the shadow casters', () => {
+  const { shell, near } = settlement(0)
+  const roof = new T.Group(),
+    details = new T.Group(),
+    m = new T.MeshBasicMaterial()
+  shell.bake(roof, m, m, true)
+  near.bake(details, m, m, false)
+  for (const k of [-1, 1]) {
+    const sky = new T.Raycaster(new T.Vector3(-36 + k * 4.6, 7.5, 182.7), new T.Vector3(0, 1, 0))
+    expect(sky.intersectObject(roof)).toHaveLength(0)
+    expect(sky.intersectObject(details)[0].point.y).toBeCloseTo(8.4, 1)
+    sky.ray.origin.z = 179.25
+    expect(sky.intersectObject(roof)[0].point.y).toBeGreaterThan(7.4)
+  }
+  for (const mesh of [...roof.children, ...details.children]) (mesh as T.Mesh).geometry.dispose()
+  m.dispose()
+})
+
+it('opens the truck arches around both axles while leaving the bed between them hollow', () => {
+  const { shell } = settlement(0)
+  const body = new T.Group(),
+    m = new T.MeshBasicMaterial()
+  shell.bake(body, m, m, true)
+  const down = new T.Vector3(0, -1, 0)
+  const top = (x: number, z: number) =>
+    new T.Raycaster(new T.Vector3(x, 3, z), down).intersectObject(body)[0].point.y
+  expect(top(-19, 208)).toBeCloseTo(1.846, 1)
+  expect(top(-19, 206.4)).toBeCloseTo(0.743, 2)
+  for (const end of [-1, 1]) {
+    const gap = new T.Raycaster(
+      new T.Vector3(-17.6, 0.85, 208 + end * 1.68),
+      new T.Vector3(-1, 0, 0),
+      0,
+      0.59,
+    )
+    expect(gap.intersectObject(body)).toHaveLength(0)
+    gap.ray.origin.y = 0.95
+    expect(gap.intersectObject(body).length).toBeGreaterThan(0)
+  }
+  for (const mesh of body.children) (mesh as T.Mesh).geometry.dispose()
+  m.dispose()
+})
+
+it('follows the career night switch when the office is replaced', () => {
+  const scene = new T.Scene()
+  const material = new T.MeshStandardMaterial(),
+    trim = new T.MeshStandardMaterial()
+  const update = lighting(scene, material, trim, new T.Texture())
+  const uniforms: Record<string, T.IUniform> = {}
+  material.onBeforeCompile(
+    { uniforms, vertexShader: '', fragmentShader: '' } as T.WebGLProgramParametersWithUniforms,
+    {} as T.WebGLRenderer,
+  )
+  const addOffice = (intensity: number) => {
+    const group = new T.Group()
+    group.name = 'career-office'
+    const light = new T.PointLight(0xffffff, intensity)
+    group.add(light)
+    scene.add(group)
+    return light
+  }
+  const lamp = addOffice(0)
+  update()
+  expect(uniforms.afterDark.value).toBe(0)
+  lamp.intensity = 7
+  update()
+  expect(uniforms.afterDark.value).toBe(1)
+  lamp.parent!.removeFromParent()
+  addOffice(0)
+  update()
+  expect(uniforms.afterDark.value).toBe(0)
+  material.dispose()
+  trim.dispose()
 })

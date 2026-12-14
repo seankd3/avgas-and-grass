@@ -1,131 +1,221 @@
 import * as T from 'three'
+import { tarp } from './gear'
 import { finish as f } from './materials'
 import { black, cream, iron, red, sides, timber, Yard } from './yard'
 
-// Long-bed single cab, nose toward +Z. Leave real gaps around the tyres
-// and inside the bed so the truck reads correctly from ground and air.
+// Rolled shoulder and wheel opening cut from the same side panel. Stations
+// run fore-aft in metres. The inner return keeps daylight out of the arch.
+function bedside(y: Yard, x: number, z: number, k: number, end: number, paint: number, finish: number) {
+  const wheel = 1.68 * end
+  const stations = [end > 0 ? -0.34 : -2.55]
+  for (let i = 0; i <= 16; i++) stations.push(wheel - 0.51 * Math.cos((i * Math.PI) / 16))
+  stations.push(end > 0 ? 2.52 : -0.39)
+  const coords: number[] = [],
+    uv: number[] = [],
+    indices: number[] = []
+  for (const [i, u] of stations.entries()) {
+    const arch = Math.sqrt(Math.max(0, 0.51 ** 2 - (u - wheel) ** 2))
+    const bottom = Math.max(0.513, 0.402 + arch)
+    const rows = [
+      [0.71, bottom],
+      [0.988, bottom],
+      [1.006, 0.961],
+      [1.002, 1.093],
+      [0.968, 1.147],
+      [0.881, 1.162],
+      [0.844, 1.126],
+      [0.844, Math.max(0.726, bottom)],
+    ]
+    for (const [j, [w, h]] of rows.entries()) {
+      coords.push(k * w, h, u)
+      uv.push((u - stations[0]) / (stations.at(-1)! - stations[0]), (h - 0.4) / 0.8)
+      if (!i || !j) continue
+      const b = i * rows.length + j,
+        a = b - rows.length
+      indices.push(...(k === 1 ? [a - 1, a, b, b, b - 1, a - 1] : [a - 1, b, a, b, a - 1, b - 1]))
+    }
+  }
+  const geo = new T.BufferGeometry()
+  geo.setAttribute('position', new T.Float32BufferAttribute(coords, 3))
+  geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  geo.setIndex(indices)
+  geo.computeVertexNormals()
+  y.shape(paint, geo, x, 0, z, finish)
+}
+
+// 5.44 m long, 2.01 m across the body, 3.36 m wheelbase. Single cab,
+// open box, nose toward +Z. Both trucks use the same stampings.
 export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned = false) {
   const paint = abandoned ? 0xa7603d : 0x4f8580,
     finish = abandoned ? f.rust : f.paint
   const chrome = abandoned ? 0x807665 : 0xb5bab8
-  shell.box(black, x, 0.48, z, 1.54, 0.25, 4.99)
-  shell.box(paint, x, 0.81, z + 1.03, 1.94, 0.56, 3.02, finish)
-  shell.box(paint, x, 1.11, z + 1.78, 1.96, 0.13, 1.51, finish).rotation.x = 0.042
-  shell.box(0x413b35, x, 0.72, z - 1.53, 1.94, 0.14, 2.05, f.boards)
+  shell.mud(x, z, 3.35, 7)
+  shell.box(black, x, 0.48, z, 1.32, 0.23, 4.99)
+  shell.box(paint, x, 0.842, z + 2.36, 1.89, 0.53, 0.37, finish)
+  shell.box(paint, x, 0.842, z + 0.386, 1.89, 0.53, 1.44, finish)
+  for (const k of sides) {
+    shell.rod(iron, [x - 0.85, 0.401, z + k * 1.68], [x + 0.85, 0.401, z + k * 1.68], 0.085)
+    near.box(black, x + 0.834 * k, 0.362, z + 1.14, 0.287, 0.37, 0.052)
+    near.box(black, x + 0.834 * k, 0.362, z - 2.22, 0.287, 0.37, 0.052)
+    near.box(black, x + 0.72 * k, 0.837, z - 1.68, 0.167, 0.236, 1.02)
+  }
+  shell.box(iron, x, 0.867, z + 1.68, 1.38, 0.423, 1.1, f.paint)
+  shell.box(paint, x, 1.11, z + 1.78, 1.81, 0.13, 1.51, finish).rotation.x = 0.042
+  shell.box(0x413b35, x, 0.688, z - 1.472, 1.69, 0.11, 2.19, f.paint)
   shell.box(paint, x, 0.89, z - 2.55, 1.96, 0.52, 0.11, finish)
   // Windscreen and the rear pane sit between narrow steel pillars.
-  shell.box(0xa1bcc7, x, 1.41, z + 0.887, 1.83, 0.71, 0.06, f.glass).rotation.x = -0.44
+  shell.box(black, x, 1.41, z + 0.874, 1.81, 0.708, 0.062).rotation.x = -0.44
+  shell.box(0xa1bcc7, x, 1.41, z + 0.89, 1.728, 0.654, 0.051, f.glass).rotation.x = -0.44
   shell.box(paint, x, 1.41, z - 0.425, 1.85, 0.71, 0.09, finish)
   near.box(0xb2c0ca, x, 1.46, z - 0.482, 1.5, 0.435, 0.035, f.glass)
-  shell.box(cream, x, 1.777, z + 0.137, 1.92, 0.096, 1.23, finish)
+  const roof = new T.BoxGeometry(1.88, 0.096, 1.23, 10, 1, 6)
+  const pos = roof.attributes.position
+  for (let i = 0; i < pos.count; i++)
+    pos.setY(i, pos.getY(i) - 0.06 * pos.getX(i) ** 4 - 0.34 * pos.getZ(i) ** 4)
+  roof.computeVertexNormals()
+  shell.shape(cream, roof, x, 1.799, z + 0.137, finish)
   near.box(black, x, 1.72, z + 0.13, 1.93, 0.025, 1.27)
   for (const k of sides) {
     const side = x + k * 0.95
-    shell.box(paint, side, 0.899, z - 1.53, 0.132, 0.526, 2.03, finish)
+    for (const end of sides) bedside(shell, x, z, k, end, paint, finish)
+    near.rod(black, [x + k * 0.63, 1.168, z + 1.046], [x + k * 0.27, 1.238, z + 1.005], 0.014)
+    near.rod(black, [x + k * 0.54, 1.229, z + 1.015], [x + k * 0.062, 1.233, z + 1.011], 0.016)
+    near.box(iron, x + 0.87 * k, 1.098, z + 1.83, 0.033, 0.023, 1.29)
+    near.box(0xe49136, x + 1.014 * k, 0.964, z + 2.367, 0.021, 0.067, 0.151)
+    near.box(black, side - k * 0.051, 1.43, z + 0.363, 0.051, 0.636, 0.721)
+    const quarter = new T.BoxGeometry(0.042, 0.569, 0.339)
+    const q = quarter.attributes.position
+    for (let i = 0; i < q.count; i++) if (q.getZ(i) > 0) q.setZ(i, 0.172 - (q.getY(i) + 0.284) * 0.47)
+    quarter.computeVertexNormals()
+    near.shape(0xaec3cb, quarter, side - k * 0.047, 1.432, z + 0.855, f.glass)
     near.box(chrome, side, 1.169, z - 1.53, 0.15, 0.039, 2.04)
-    shell.box(0xaec3cb, side - k * 0.06, 1.433, z + 0.156, 0.043, 0.602, 1.165, f.glass)
+    shell.box(0xaec3cb, side - k * 0.038, 1.433, z + 0.196, 0.043, 0.562, 0.96, f.glass)
     near.box(cream, side - k * 0.038, 1.425, z + 0.89, 0.098, 0.741, 0.071).rotation.x = -0.445
     near.box(paint, side - k * 0.021, 1.43, z - 0.34, 0.099, 0.64, 0.18, finish)
-    near.box(black, side - k * 0.025, 1.44, z + 0.535, 0.035, 0.62, 0.031)
-    near.box(black, side + k * 0.065, 0.873, z, 0.031, 0.039, 5.06)
-    for (const edge of [-0.468, 0.983])
-      near.box(black, side + k * 0.067, 0.854, z + edge, 0.036, 0.53, 0.016)
+    near.box(black, side - k * 0.025, 1.44, z + 0.679, 0.049, 0.62, 0.031)
+    near.box(black, side + k * 0.061, 0.922, z, 0.026, 0.026, 5.06)
+    near.box(chrome, side + k * 0.062, 1.045, z, 0.022, 0.016, 5.06, f.chrome)
+    for (const edge of [-0.366, 1.076])
+      near.box(black, side + k * 0.064, 0.837, z + edge, 0.035, 0.604, 0.016)
     near.box(chrome, side + k * 0.107, 0.498, z + 0.17, 0.165, 0.062, 1.893)
     near.box(cream, side - k * 0.05, 1.135, z + 0.263, 0.159, 0.067, 1.377)
-    near.box(cream, side + k * 0.066, 0.969, z, 0.032, 0.142, 5.06, finish)
+    near.box(cream, side + k * 0.066, 0.983, z, 0.021, 0.109, 5.06, finish)
     near.box(chrome, side + k * 0.09, 1.057, z - 0.18, 0.043, 0.038, 0.18)
     near.box(iron, side + k * 0.12, 1.254, z + 0.66, 0.345, 0.028, 0.04)
     near.box(chrome, side + k * 0.262, 1.339, z + 0.66, 0.139, 0.223, 0.086)
     near.box(0xb31f0e, side - k * 0.1, 0.956, z - 2.619, 0.19, 0.289, 0.047)
     for (const end of sides) {
-      const wheel = z + 1.641 * end
-      shell.rod(
-        0x17171a,
-        [side - k * 0.22, 0.423, wheel],
-        [side + k * 0.135, 0.423, wheel],
-        0.418,
-        0.418,
-        20,
+      const wheel = z + 1.68 * end
+      // Rounded shoulders, recessed steel wheel and a separate rolled lip.
+      const tire = new T.LatheGeometry(
+        [
+          [0.183, -0.132],
+          [0.307, -0.143],
+          [0.378, -0.117],
+          [0.401, -0.088],
+          [0.401, 0.088],
+          [0.378, 0.117],
+          [0.307, 0.143],
+          [0.183, 0.132],
+          [0.183, -0.132],
+        ].map(([r, a]) => new T.Vector2(r, a)),
+        28,
       )
-      for (let i = 0; i < 24; i++) {
-        const a = (i * Math.PI) / 12
+      shell.shape(0x242325, tire, x + k * 0.862, 0.411, wheel).rotation.z = Math.PI / 2
+      for (let i = 0; i < 32; i++) {
+        const a = (i * Math.PI) / 16
         near.box(
-          black,
-          side,
-          0.423 + 0.414 * Math.sin(a),
-          wheel + 0.414 * Math.cos(a),
-          0.337,
-          0.073,
-          0.038,
+          0x19191a,
+          x + k * 0.862,
+          0.411 + 0.398 * Math.sin(a),
+          wheel + 0.398 * Math.cos(a),
+          0.215,
+          0.037,
+          0.031,
         ).rotation.x = -a
       }
-      near.rod(
-        chrome,
-        [side + k * 0.135, 0.423, wheel],
-        [side + k * 0.159, 0.423, wheel],
-        0.252,
-        0.252,
-        18,
-      )
-      near.rod(iron, [side + k * 0.159, 0.423, wheel], [side + k * 0.171, 0.423, wheel], 0.196, 0.196, 16)
-      near.rod(
-        chrome,
-        [side + k * 0.171, 0.423, wheel],
-        [side + k * 0.209, 0.423, wheel],
-        0.118,
-        0.118,
-        10,
-      )
-      for (let j = 0; j < 6; j++) {
-        const a = (j * Math.PI) / 3,
-          y = 0.423 + 0.157 * Math.sin(a),
-          u = wheel + 0.157 * Math.cos(a)
-        near.rod(chrome, [side + k * 0.17, y, u], [side + k * 0.192, y, u], 0.018, 0.018, 6)
+      const rim = (c: number, r: number, a: number, b: number) =>
+        near.rod(
+          c,
+          [x + k * a, 0.411, wheel],
+          [x + k * b, 0.411, wheel],
+          r,
+          r,
+          24,
+          c === chrome ? f.chrome : f.plain,
+        )
+      rim(chrome, 0.206, 0.73, 1.009)
+      rim(iron, 0.169, 1.009, 1.013)
+      rim(chrome, 0.123, 1.013, 1.021)
+      rim(iron, 0.068, 1.021, 1.073)
+      for (let j = 0; j < 8; j++) {
+        const a = (j * Math.PI) / 4
+        for (const r of [0.093, 0.15]) {
+          const h = 0.411 + r * Math.sin(a),
+            u = wheel + r * Math.cos(a)
+          near.rod(
+            r < 0.1 ? chrome : black,
+            [x + k * 1.01, h, u],
+            [x + k * (r < 0.1 ? 1.046 : 1.017), h, u],
+            0.016,
+            0.016,
+            6,
+          )
+        }
       }
-      for (let j = 0; j <= 10; j++) {
-        const a = (j * Math.PI) / 10
-        near.box(
-          paint,
-          side,
-          0.423 + 0.49 * Math.sin(a),
-          wheel + 0.49 * Math.cos(a),
-          0.213,
-          0.179,
-          0.071,
-        ).rotation.x = -a
-      }
+      const path = new T.CatmullRomCurve3(
+        Array.from({ length: 17 }, (_, i) => {
+          const a = 0.205 + (i * (Math.PI - 0.41)) / 16
+          return new T.Vector3(0, 0.402 + 0.507 * Math.sin(a), 0.507 * Math.cos(a))
+        }),
+      )
+      near.shape(paint, new T.TubeGeometry(path, 16, 0.026, 5, false), x + k * 0.996, 0, wheel, finish)
     }
-    near.box(chrome, x, 0.51, z + k * 2.62, 2.09, 0.195, 0.18, finish)
+    near.box(chrome, x, 0.51, z + k * 2.62, 2.09, 0.195, 0.18, f.chrome)
     near.box(0x61532d, x, 0.478, z + k * 2.725, 0.34, 0.153, 0.023)
-    near.box(chrome, x + k * 0.764, 0.903, z + 2.554, 0.43, 0.34, 0.045)
+    near.box(chrome, x + k * 0.764, 0.903, z + 2.554, 0.43, 0.34, 0.045, f.chrome)
     for (const j of sides)
-      near.box(0xf4e8bc, x + k * 0.761 + j * 0.096, 0.946, z + 2.588, 0.166, 0.157, 0.038)
+      near.box(0xf4e8bc, x + k * 0.761 + j * 0.096, 0.946, z + 2.588, 0.166, 0.157, 0.038, f.lens)
     near.box(0xda7018, x + k * 0.761, 0.79, z + 2.589, 0.338, 0.062, 0.037)
   }
   near.box(black, x, 0.869, z + 2.547, 1.107, 0.476, 0.053)
-  for (let i = 0; i < 6; i++) near.box(chrome, x, 0.685 + i * 0.072, z + 2.582, 1.079, 0.023, 0.025)
-  near.box(0x243a52, x, 0.871, z + 2.61, 0.164, 0.072, 0.023)
+  for (let i = 0; i < 6; i++)
+    near.box(chrome, x, 0.685 + i * 0.072, z + 2.582, 1.079, 0.023, 0.025, f.chrome)
+  for (let i = -4; i <= 4; i++) near.box(iron, x + i * 0.116, 0.879, z + 2.577, 0.011, 0.427, 0.012)
+  near.box(black, x, 0.517, z + 2.715, 1.91, 0.049, 0.016)
+  near.box(black, x, 1.047, z - 2.615, 0.26, 0.083, 0.026)
+  near.box(chrome, x, 1.057, z - 2.634, 0.211, 0.024, 0.023, f.chrome)
+  for (let i = -5; i <= 5; i++) near.box(iron, x + i * 0.127, 0.753, z - 1.438, 0.034, 0.019, 2.061)
+  near.rod(iron, [x - 0.624, 0.384, z - 1.73], [x - 0.734, 0.349, z - 2.742], 0.047)
   if (abandoned) {
-    near.box(0x365a91, x, 1.142, z - 1.439, 1.79, 0.33, 1.59, f.tarp).rotation.x = 0.127
+    tarp(near, x, 1.263, z - 1.439, 1.78, 1.86)
     near.rod(timber, [x - 0.54, 1.08, z - 2.8], [x + 0.63, 1.51, z - 0.65], 0.115)
   }
-  shell.solid(x, z, 2.1, 1.17, 5.4)
-  shell.solid(x, z + 0.257, 1.9, 0.61, 1.52, 1.17)
+  shell.solid(x, z, 2.1, 1.17, 5.44)
+  shell.solid(x, z + 0.257, 1.9, 0.672, 1.52, 1.17)
 }
 
-export function runabout(y: Yard, x: number, z: number, snow: boolean) {
+export function runabout(y: Yard, x: number, z: number, snow: boolean, broken = false) {
   y.box(iron, x, 0.43, z, 1.87, 0.35, 0.77)
-  y.box(snow ? red : 0x506539, x + 0.55, 0.68, z, 1.07, 0.47, 0.85, f.paint).rotation.z = -0.24
+  if (broken) {
+    y.box(0x923628, x + 1.07, 0.992, z, 0.97, 0.228, 0.882, f.rust).rotation.z = 1.03
+    y.box(iron, x + 0.44, 0.646, z, 0.49, 0.376, 0.59, f.rust)
+    for (let j = -2; j < 3; j++) y.box(black, x + 0.416 + j * 0.077, 0.763, z, 0.032, 0.24, 0.641)
+    y.box(black, x - 0.15, 0.06, z + 0.87, 1.59, 0.091, 0.16).rotation.y = 0.22
+    y.solid(x - 0.15, z + 0.87, 1.6, 0.12, 0.49)
+  } else y.box(snow ? red : 0x506539, x + 0.55, 0.68, z, 1.07, 0.47, 0.85, f.paint).rotation.z = -0.24
   y.box(black, x - 0.38, 0.692, z, 1.26, 0.199, 0.54)
-  y.box(cream, x + 1.078, 0.656, z, 0.045, 0.156, 0.356)
+  if (!broken) y.box(cream, x + 1.078, 0.656, z, 0.045, 0.156, 0.356)
   y.box(iron, x - 0.794, 0.849, z, 0.679, 0.063, 0.932)
   for (let i = -2; i <= 2; i++) y.box(black, x - 0.784 + i * 0.115, 0.913, z, 0.029, 0.068, 0.916)
-  if (snow) y.box(0xa9cbd4, x + 0.369, 0.965, z, 0.064, 0.536, 0.717, f.glass).rotation.z = 0.47
+  if (snow && !broken)
+    y.box(0xa9cbd4, x + 0.369, 0.965, z, 0.064, 0.536, 0.717, f.glass).rotation.z = 0.47
   y.rod(iron, [x + 0.3, 0.55, z], [x + 0.08, 1.04, z], 0.036)
   y.rod(black, [x + 0.08, 1.04, z - 0.46], [x + 0.08, 1.04, z + 0.46], 0.032)
   for (const k of sides) {
     if (snow) {
       y.rod(iron, [x + 0.5, 0.37, z + k * 0.32], [x + 0.85, 0.1, z + k * 0.51], 0.04)
+      if (broken && k === 1) continue
       y.box(black, x + 0.79, 0.063, z + k * 0.51, 1.59, 0.105, 0.16)
       y.box(black, x + 1.665, 0.143, z + k * 0.51, 0.265, 0.113, 0.16).rotation.z = 0.62
       y.box(black, x - 0.49, 0.198, z, 0.999, 0.385, 0.529)
@@ -142,7 +232,7 @@ export function runabout(y: Yard, x: number, z: number, snow: boolean) {
         y.rod(iron, [x + j * 0.63, 0.306, z + k * 0.636], [x + j * 0.63, 0.306, z + k * 0.652], 0.151)
       }
   }
-  y.solid(x, z, 2, 1, 1.26)
+  y.solid(x + (snow ? 0.28 : 0), z, snow ? 2.89 : 2, broken ? 1.47 : snow ? 1.19 : 1, 1.26)
 }
 
 export function dozer(shell: Yard, near: Yard, x: number, z: number) {

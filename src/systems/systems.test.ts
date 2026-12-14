@@ -126,8 +126,30 @@ describe('electrics', () => {
     expect(read.battery).toBeGreaterThan(0.45)
     expect(read.ammeter).toBeLessThan(-20)
     run(2400)
-    expect(read.battery).toBe(0)
+    // At 15 °C the bottom 8 % of the charge is out of reach until the battery warms.
+    expect(read.battery).toBeLessThan(0.1)
+    expect(read.busPowered).toBe(false)
     expect(read.lamps.landing).toBe(0)
+  })
+
+  test('charging never drains a cold, full battery', () => {
+    const { plane, run, read } = rig('running', weather(-10))
+    plane.throttle = 0.6
+    run(30)
+    expect(read.battery).toBeGreaterThan(0.999)
+    expect(read.ammeter).toBeGreaterThanOrEqual(0)
+  })
+
+  test('a cold battery cranks slower', () => {
+    const crank = (celsius: number) => {
+      const { systems, controls, run, read } = rig('cold', weather(celsius))
+      systems.engine.oil = systems.engine.head = 288 // same oil, only the battery differs
+      controls.master = true
+      controls.mags = 'START'
+      run(3)
+      return read.rpm
+    }
+    expect(crank(-15)).toBeLessThan(crank(20) - 40)
   })
 
   test('nothing draws with the master off', () => {

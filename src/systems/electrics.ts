@@ -45,14 +45,19 @@ export type Bus = {
 export const dead = (): Bus => ({ powered: false, granted: 0, alternator: 0, battery: 0, ammeter: 0, draw: 0 })
 
 // Cold takes a battery's capacity and its cranking power: about a third less at -18 °C
-// (docs/systems.md) and half its cranking at that cold (accessories.md).
-const coldCapacity = (celsius: number) => 1 - 0.33 * Math.min(1, Math.max(0, (25 - celsius) / 43))
-const coldCrank = (celsius: number) => 1 - 0.5 * Math.min(1, Math.max(0, (25 - celsius) / 43))
+// (docs/systems.md) and half its cranking at that cold (accessories.md). The charge is
+// still there; the cold battery just can't give the bottom of it until it warms.
+const chill = (celsius: number) => Math.min(1, Math.max(0, (25 - celsius) / 43))
+
+/** The charge the battery can give at this temperature, Wh. */
+export function usable(e: Electrics, celsius: number) {
+  return Math.max(0, e.charge - BATTERY * 0.33 * chill(celsius))
+}
 
 /** What the battery can deliver now, W: less as it empties and as it chills. */
 export function crankingWatts(e: Electrics, celsius: number) {
-  const share = Math.min(1, e.charge / (BATTERY * coldCapacity(celsius)))
-  return CRANK * Math.sqrt(Math.max(0, share)) * coldCrank(celsius)
+  const share = Math.min(1, e.charge / BATTERY)
+  return CRANK * Math.sqrt(share) * (1 - 0.5 * chill(celsius))
 }
 
 /** Alternator output available at an engine rpm, W. */
@@ -77,8 +82,9 @@ export function balance(e: Electrics, s: Switches, rpm: number, celsius: number,
     }
   // The alternator's field is excited from the bus, so it needs the master too.
   const supply = s.alternator ? alternatorWatts(rpm) : 0
-  const room = BATTERY * coldCapacity(celsius) - e.charge
-  const limit = Math.min(crankingWatts(e, celsius), (e.charge * 3600) / dt)
+  const room = BATTERY - e.charge
+  const stored = usable(e, celsius)
+  const limit = Math.min(crankingWatts(e, celsius), (stored * 3600) / dt)
   let battery: number
   if (supply >= draw) {
     // The surplus charges what the battery will take. The regulator holds the rest back.
@@ -93,7 +99,7 @@ export function balance(e: Electrics, s: Switches, rpm: number, celsius: number,
     bus.granted = draw > 0 ? (supply - battery) / draw : 1
   }
   e.charge = Math.max(0, e.charge + (battery * dt) / 3600)
-  bus.powered = supply > 0 || e.charge > 0
+  bus.powered = supply > 0 || usable(e, celsius) > 0
   bus.battery = battery
   bus.draw = draw
   // The starter cable runs from the solenoid straight to the battery, round the ammeter.

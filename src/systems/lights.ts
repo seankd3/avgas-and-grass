@@ -87,10 +87,10 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
     root.updateWorldMatrix(true, false)
     beam.position.copy(root.localToWorld(world.copy(anchors.landing)))
     aim.position.copy(root.localToWorld(world.copy(anchors.landing).add(forward)))
-    beam.intensity = 9000 * lamps.landing
+    beam.intensity = 3000 * lamps.landing
     strobes[0].position.copy(root.localToWorld(world.copy(anchors.strobeLeft)))
     strobes[1].position.copy(root.localToWorld(world.copy(anchors.strobeRight)))
-    for (const s of strobes) s.intensity = 60 * lamps.strobe
+    for (const s of strobes) s.intensity = 15 * lamps.strobe
   }
 
   function dispose() {

@@ -2,7 +2,7 @@ import './style.css'
 import * as T from 'three'
 import { presentationScale } from './render/pacing'
 import { createPipeline, defaultQuality } from './render'
-import { Plane, step, kt, ft, rad, type Controls } from './flight'
+import { Plane, step, kt, ft, rad, type Controls, type Load } from './flight'
 import { altitude, clamp, runway, smooth, strips } from './land'
 import { createNavigation } from './nav'
 import { createEffects } from './fx'
@@ -18,6 +18,7 @@ import { configurations, createSystems, type Readout, type Start } from './syste
 import { onFoot as walkAround } from './player/onfoot'
 import type { Live } from './live'
 import { createCareer } from './career'
+import { aboard, changed } from './career/aboard'
 
 // During `npm run live`, an edit to this module or anything it imports re-runs this module in
 // place (see the end of the file). The renderer, controller, sound and crew radio carry over,
@@ -701,10 +702,14 @@ canvas.onwheel = (e) => {
   if (cockpit && mode === 'flight') lens = clamp(lens + e.deltaY * 0.02, 40, 90)
   else zoom = clamp(zoom + e.deltaY * 0.001, 0.72, 2.3)
 }
+let loaded: Partial<Load> | undefined // the load last given to the flight model
 function tick() {
   world.weather.advance(step, p)
   // The engine keeps running, burning fuel and charging while the pilot is out of the plane.
   systems.update(step, p, cockpitControls.state)
+  // What's aboard (career cargo and passengers, the fuel in each tank) weighs on the flight model.
+  const load = aboard(career.payload(), [systems.read.fuelLeft, systems.read.fuelRight])
+  if (changed(loaded, load)) p.setLoad((loaded = load))
   // Cabin heat blows warm air up the windshield and clears the fog on its inside.
   world.weather.condensation *= 1 - systems.read.defrost * step * 0.4
   // The flight model flies in the weather's air: its wind (gusts and turbulence included), the

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Plane, neutral, step, type Controls } from '../src/flight'
-import { altitude, river, strips } from '../src/land'
+import { altitude, clamp, river, strips } from '../src/land'
 import { collisions } from '../src/collision'
 import { Quaternion, Vector3 } from 'three'
 function run(p: Plane, seconds: number, c: Partial<Controls>) {
@@ -91,10 +91,14 @@ it('flies from the Spruce Creek ramp to a full stop at Otter Bar without a reset
   const p = new Plane()
   for (let i = 0; i < 90 / step && !p.crash && !p.completed; i++) {
     const seconds = i * step
+    // The stick sets pitch rate, so the pilot flies a target climb or descent rate:
+    // rotate at 37 kt, hold about 130 ft above the terrain, then glide at idle and flare.
+    const approach = p.distance < 850
+    const climb = approach ? (p.agl < 4 ? -0.7 : -2.4) : clamp((40 - p.agl) * 0.08, -3, 4)
     p.tick({
       ...neutral,
-      power: p.distance < 850 ? -1 : 1,
-      pitch: seconds > 6 && seconds < 10 ? 1 : 0,
+      power: approach ? -1 : 1,
+      pitch: p.ground ? Number(!approach && p.speed > 19) : clamp((climb - p.vy) * 0.5, -1, 1),
       rudder: seconds >= 11 && seconds < 11.21 ? 1 : 0,
       brake: p.ground && p.distance < 190,
     })

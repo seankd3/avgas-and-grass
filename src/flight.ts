@@ -84,11 +84,21 @@ export class Plane {
     const v = this.speed
     const stall = 1 - smooth(12, 22, v)
     const trim = 0.036
-    const desiredPitch = this.ground
-      ? 0.13 * (1 - smooth(5, 19, v)) + c.pitch * 0.23 * smooth(8, 20, v)
-      : trim + c.pitch * 0.36 - stall * 0.42
-    this.pitch += (desiredPitch - this.pitch) * dt * 2.6
-    this.bank += ((this.ground ? 0 : c.roll * 0.94) - this.bank) * dt * 2.35
+    if (this.ground) {
+      const desiredPitch = 0.13 * (1 - smooth(5, 19, v)) + c.pitch * 0.23 * smooth(8, 20, v)
+      this.pitch += (desiredPitch - this.pitch) * dt * 2.6
+      this.bank -= this.bank * dt * 2.35
+    } else {
+      // The stick commands pitch and roll rates, which fade with airspeed. Released, the nose
+      // weathervanes toward the flight path plus a trim angle of attack for about 50 kt, so speed
+      // stays stable, and a bank holds with slight dihedral.
+      const authority = 0.35 + 0.65 * smooth(14, 32, v)
+      const path = Math.atan2(this.vy, Math.max(1, v))
+      this.pitch += dt * (c.pitch * 0.45 * authority + (path + 0.11 - this.pitch) * 1.1 - stall * 0.5)
+      this.pitch = clamp(this.pitch, -0.9, 0.9)
+      this.bank += dt * (c.roll * 1.25 * authority - this.bank * (c.roll ? 0 : 0.18))
+      this.bank = clamp(this.bank, -1.15, 1.15)
+    }
     this.heading +=
       dt *
       (this.ground

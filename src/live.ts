@@ -75,8 +75,10 @@ const ago = (at: number) => {
 const escape = (s: string) => s.replace(/[&<>"]/g, (c) => '&#' + c.charCodeAt(0) + ';')
 
 export class Live {
-  private mic: Mic = 'off'
   private message = ''
+  private failure = '' // why the mic could not open
+  private opening = false
+  private session = 0 // bumps on every open and close, so stale opens release only their own resources
   private ctx?: AudioContext
   private stream?: MediaStream
   private gate = new Gate()
@@ -87,9 +89,11 @@ export class Live {
     length: number
     voiced: number
     quiet: number
+    state: unknown
     shot?: Promise<Blob | null>
   }
-  private heard = { text: '', at: 0, pending: 0 }
+  private pending = new Set<string>()
+  private heard = { text: '', at: 0 }
   private status: Status = { working: '', done: [] }
   private readonly box = document.createElement('aside')
 
@@ -99,21 +103,17 @@ export class Live {
   ) {
     this.box.id = 'radio'
     document.body.append(this.box)
-    const gesture = () => {
-      if (this.ctx?.state === 'suspended') void this.ctx.resume().then(() => this.render())
-      else if (this.mic === 'off' && this.wanted) void this.open()
-    }
+    const gesture = () => this.resume()
     addEventListener('pointerdown', gesture)
     addEventListener('keydown', gesture)
     import.meta.hot?.on('gg:status', (s: Status) => {
       this.status = s
       this.render()
     })
-    import.meta.hot?.on('gg:heard', (h: { text: string; error?: string }) => {
-      this.heard.pending = Math.max(0, this.heard.pending - 1)
-      if (h.text) this.heard = { ...this.heard, text: h.text, at: Date.now() }
-      if (h.error) this.message = h.error
-      if (this.mic === 'sending' && !this.heard.pending) this.mic = 'listening'
+    import.meta.hot?.on('gg:heard', (h: { id: string; text: string; error?: string }) => {
+      if (!this.pending.delete(h.id)) return // another tab's note
+      if (h.text) this.heard = { text: h.text, at: Date.now() }
+      this.message = h.error ?? ''
       this.render()
     })
     void fetch('/__live/status')
@@ -135,8 +135,27 @@ export class Live {
     }
   }
 
+  private get suspended() {
+    return this.ctx?.state === 'suspended'
+  }
+
+  private get mic(): Mic {
+    if (this.opening) return 'waiting'
+    if (this.failure) return 'blocked'
+    if (!this.stream) return 'off'
+    if (this.note) return 'hearing'
+    return this.pending.size ? 'sending' : 'listening'
+  }
+
+  // Browsers keep audio paused after a reload until a click or key press.
+  private resume() {
+    if (this.suspended) void this.ctx!.resume().then(() => this.render())
+    return this.suspended
+  }
+
   toggleMic() {
-    const on = this.mic === 'off' || this.mic === 'blocked'
+    if (this.resume()) return
+    const on = !this.stream && !this.opening
     try {
       if (on) localStorage.removeItem(optOut)
       else localStorage.setItem(optOut, '1')
@@ -148,53 +167,66 @@ export class Live {
   }
 
   private async open() {
-    if (this.stream) return
-    this.mic = 'waiting'
-    this.message = ''
+    const session = ++this.session
+    this.close(session)
+    this.opening = true
+    this.failure = this.message = ''
     this.render()
+    let stream: MediaStream | undefined, ctx: AudioContext | undefined
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       })
-      if (this.mic !== 'waiting' || this.stream) return stream.getTracks().forEach((t) => t.stop())
-      this.stream = stream
-      const ctx = (this.ctx = new AudioContext())
-      ctx.onstatechange = () => this.render()
+      if (session !== this.session) throw new Error('superseded')
+      ctx = new AudioContext()
       await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([tap], { type: 'text/javascript' })))
+      if (session !== this.session) throw new Error('superseded')
       const node = new AudioWorkletNode(ctx, 'gg-tap')
-      node.port.onmessage = (e: MessageEvent<Float32Array>) => this.listen(e.data, ctx.sampleRate)
+      const rate = ctx.sampleRate
+      node.port.onmessage = (e: MessageEvent<Float32Array>) => this.listen(e.data, rate)
       ctx.createMediaStreamSource(stream).connect(node)
+      ctx.onstatechange = () => this.render()
       stream.getAudioTracks()[0]?.addEventListener('ended', () => {
+        if (session !== this.session) return
         this.close()
         this.message = 'Microphone disconnected'
         this.render()
       })
-      this.mic = 'listening'
+      this.stream = stream
+      this.ctx = ctx
     } catch (error) {
-      this.close()
-      this.mic = 'blocked'
-      this.message =
+      stream?.getTracks().forEach((t) => t.stop())
+      void ctx?.close()
+      if (session !== this.session) return
+      this.failure =
         error instanceof DOMException && error.name === 'NotAllowedError'
           ? 'Mic permission denied'
           : 'No microphone available'
     }
+    this.opening = false
     this.render()
   }
 
-  private close() {
+  private close(session = ++this.session) {
+    this.session = session
     this.stream?.getTracks().forEach((t) => t.stop())
     void this.ctx?.close()
     this.stream = this.ctx = this.note = undefined
     this.recent = []
-    this.mic = 'off'
+    this.opening = false
+    this.failure = ''
     this.render()
+  }
+
+  // A note started while the game is frozen needs one rendered frame for its screenshot.
+  get wantsShot() {
+    return !!this.note && !this.note.shot
   }
 
   private listen(block: Float32Array, from: number) {
     if (document.hidden) {
       if (this.note) {
         this.note = undefined
-        this.mic = this.heard.pending ? 'sending' : 'listening'
         this.render()
       }
       return
@@ -208,16 +240,15 @@ export class Live {
       this.recent.push(block)
       if (this.recent.length * seconds > preRoll) this.recent.shift()
       if (!start) return
-      const id = new Date().toISOString().replace(/[:.]/g, '-')
       this.note = {
-        id,
+        id: new Date().toISOString().replace(/[:.]/g, '-'),
         chunks: this.recent,
         length: this.recent.length * seconds,
         voiced: 3 * seconds,
         quiet: 0,
+        state: this.state(), // what the player was looking at when they started talking
       }
       this.recent = []
-      this.mic = 'hearing'
       this.render()
       return
     }
@@ -227,32 +258,26 @@ export class Live {
     if (on) note.voiced += seconds
     if (note.quiet < hangover && note.length < longest) return
     this.note = undefined
-    if (note.voiced < shortest) {
-      this.mic = this.heard.pending ? 'sending' : 'listening'
-      return this.render()
-    }
-    void this.send(note.id, wav(note.chunks, from), note.shot)
+    if (note.voiced < shortest) return this.render()
+    void this.send(note.id, wav(note.chunks, from), note.state, note.shot)
   }
 
   // The screenshot goes first, so the server has it when the transcript is logged.
-  private async send(id: string, audio: Blob, shot?: Promise<Blob | null>) {
-    this.heard.pending++
-    this.mic = 'sending'
+  private async send(id: string, audio: Blob, state: unknown, shot?: Promise<Blob | null>) {
+    this.pending.add(id)
     this.render()
-    const state = encodeURIComponent(JSON.stringify(this.state()))
     try {
       const jpg = await shot
       if (jpg) await fetch('/__live/shot/' + id, { method: 'POST', body: jpg })
       const res = await fetch('/__live/voice/' + id, {
         method: 'POST',
         body: audio,
-        headers: { 'x-live-state': state },
+        headers: { 'x-live-state': encodeURIComponent(JSON.stringify(state)) },
       })
       if (!res.ok) throw new Error(String(res.status))
     } catch {
-      this.heard.pending--
+      this.pending.delete(id)
       this.message = 'Could not reach the dev server'
-      this.mic = 'listening'
       this.render()
     }
   }
@@ -271,13 +296,15 @@ export class Live {
   }
 
   private render() {
-    const suspended = this.ctx?.state === 'suspended'
+    const suspended = this.suspended
     const label = suspended
-      ? 'Click or press a key to resume'
+      ? document.body.classList.contains('xbox')
+        ? 'Click or press a key to resume'
+        : 'Press any key to resume'
       : {
           off: 'Mic off',
           waiting: 'Waiting for mic',
-          blocked: this.message || 'Mic unavailable',
+          blocked: this.failure,
           listening: 'Listening',
           hearing: 'Hearing you…',
           sending: 'Transcribing…',
@@ -290,7 +317,7 @@ export class Live {
       '"></i><b>Crew radio</b><span>' +
       escape(label) +
       '</span><kbd>V</kbd></header>'
-    if (this.message && this.mic !== 'blocked') html += '<p class="warn">' + escape(this.message) + '</p>'
+    if (this.message) html += '<p class="warn">' + escape(this.message) + '</p>'
     if (heard) html += '<p class="heard"><small>Heard</small>“' + escape(this.heard.text) + '”</p>'
     if (this.status.working)
       html += '<p class="working"><small>Working on</small>' + escape(this.status.working) + '</p>'

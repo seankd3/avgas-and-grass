@@ -358,10 +358,12 @@ function pollController(dt: number) {
   }
 }
 addEventListener('pointerdown', () => inputDevice(false))
-// Browsers start audio suspended after a reload until the next click or key press.
-const wakeSound = () => mode !== 'home' && sound.start()
-addEventListener('pointerdown', wakeSound)
-addEventListener('keydown', wakeSound)
+if (live) {
+  // Browsers start audio suspended after a live reload until the next click or key press.
+  const wakeSound = () => mode !== 'home' && sound.start()
+  addEventListener('pointerdown', wakeSound)
+  addEventListener('keydown', wakeSound)
+}
 addEventListener('keydown', (e) => {
   if (e.altKey || e.ctrlKey || e.metaKey) return
   const k = e.code
@@ -580,7 +582,7 @@ function frame(now: number) {
   last = now
   pollController(dt)
   const freeze = !!modal || mode === 'home'
-  if (freeze && frozen) {
+  if (freeze && frozen && !live?.wantsShot) {
     requestAnimationFrame(frame)
     return
   }
@@ -604,12 +606,14 @@ function frame(now: number) {
   live?.afterRender()
   requestAnimationFrame(frame)
 }
-// Code edits during a dev session reload the page. Carry the flight across the reload.
+// Code edits during a live session reload the page. Carry the flight across the reload.
 const hotKey = 'gg-hot'
-import.meta.hot?.on('vite:beforeFullReload', () => {
-  const s = { at: Date.now(), mode, cockpit, practice, from, paused: modal === 'pause', plane: { ...p }, eye: eye.toArray(), yaw, tilt }
-  sessionStorage.setItem(hotKey, JSON.stringify(s))
-})
+if (live)
+  import.meta.hot?.on('vite:beforeFullReload', () => {
+    const paused = modal === 'pause' || modal === 'help'
+    const s = { at: Date.now(), mode, cockpit, practice, from, paused, plane: { ...p }, eye: eye.toArray(), yaw, tilt }
+    sessionStorage.setItem(hotKey, JSON.stringify(s))
+  })
 function restore() {
   try {
     const s = JSON.parse(sessionStorage.getItem(hotKey) ?? 'null')
@@ -631,6 +635,6 @@ function restore() {
     return false
   }
 }
-if (!import.meta.hot || !restore()) home()
+if (!live || !restore()) home()
 visible('loading', false)
 requestAnimationFrame(frame)

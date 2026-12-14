@@ -5,7 +5,7 @@ import type { Plugin, ViteDevServer } from 'vite'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -28,19 +28,27 @@ function body(req: IncomingMessage): Promise<Buffer> {
   })
 }
 
-// One Python process keeps the model loaded. Replies arrive in request order.
+// One Python process keeps the model loaded. Each reply names the file it answers.
 class Transcriber {
   private child?: ChildProcessWithoutNullStreams
-  private waiting: ((text: string | Error) => void)[] = []
+  private waiting = new Map<string, (text: string | Error) => void>()
 
-  constructor(private readonly script: string) {}
+  constructor(
+    private readonly script: string,
+    private readonly log: (message: string) => void,
+  ) {}
 
   text(path: string): Promise<string> {
-    const child = this.child ?? this.spawn()
+    const child = this.start()
     return new Promise((resolve, reject) => {
-      this.waiting.push((reply) => (reply instanceof Error ? reject(reply) : resolve(reply)))
+      this.waiting.set(path, (reply) => (reply instanceof Error ? reject(reply) : resolve(reply)))
       child.stdin.write(path + '\n')
     })
+  }
+
+  // Loads the model ahead of the first note.
+  start() {
+    return this.child ?? this.spawn()
   }
 
   private spawn() {
@@ -50,16 +58,25 @@ class Transcriber {
     let errors = ''
     child.stderr.on('data', (d: Buffer) => (errors = (errors + d).slice(-2000)))
     createInterface({ input: child.stdout }).on('line', (line) => {
-      const reply = JSON.parse(line) as { ready?: boolean; text?: string; error?: string }
-      if (reply.ready) return
-      this.waiting.shift()?.(reply.error === undefined ? (reply.text ?? '') : new Error(reply.error))
+      let reply: { ready?: boolean; path?: string; text?: string; error?: string }
+      try {
+        reply = JSON.parse(line)
+      } catch {
+        return this.log('transcriber printed: ' + line)
+      }
+      const done = reply.path === undefined ? undefined : this.waiting.get(reply.path)
+      if (!done) return
+      this.waiting.delete(reply.path!)
+      done(reply.error === undefined ? (reply.text ?? '') : new Error(reply.error))
     })
     const fail = (error: Error) => {
       if (this.child !== child) return
       this.child = undefined
-      for (const done of this.waiting.splice(0)) done(error)
+      for (const done of this.waiting.values()) done(error)
+      this.waiting.clear()
     }
     child.on('error', fail)
+    child.stdin.on('error', fail)
     child.on('exit', (code) => fail(new Error(`transcriber exited (${code}): ${errors.trim()}`)))
     return child
   }
@@ -85,7 +102,10 @@ export function live(): Plugin {
       } catch {
         /* First session. */
       }
-      const transcriber = new Transcriber(join(server.config.root, 'live/transcribe.py'))
+      const transcriber = new Transcriber(join(server.config.root, 'live/transcribe.py'), (m) =>
+        server.config.logger.warn('[live] ' + m),
+      )
+      transcriber.start()
       server.httpServer?.on('close', () => transcriber.stop())
       const send = (event: string, data: unknown) => server.ws.send(event, data)
 
@@ -108,7 +128,14 @@ export function live(): Plugin {
           send('gg:heard', { id, text: '' })
           return
         }
-        const note = { id, at: new Date().toISOString(), text, audio, shot, state }
+        const note = {
+          id,
+          at: new Date().toISOString(),
+          text,
+          audio,
+          shot: existsSync(shot) ? shot : null,
+          state,
+        }
         try {
           appendFileSync(log, JSON.stringify(note) + '\n')
         } catch (error) {
@@ -128,6 +155,15 @@ export function live(): Plugin {
         }
         if (req.method === 'GET' && kind === 'status') return reply(200, status)
         if (req.method !== 'POST') return next()
+        // Only the game page and local scripts may post. Other sites could otherwise inject notes.
+        const origin = req.headers.origin
+        let foreign = req.headers['sec-fetch-site'] === 'cross-site'
+        try {
+          foreign ||= !!origin && new URL(origin).host !== req.headers.host
+        } catch {
+          foreign = true
+        }
+        if (foreign) return reply(403)
         if ((kind === 'shot' || kind === 'voice') && !/^[\w-]{1,64}$/.test(id)) return reply(400)
         body(req).then(
           (data) => {
@@ -157,12 +193,14 @@ export function live(): Plugin {
             return reply(202)
           }
           if (kind === 'status') {
-            const update = JSON.parse(data.toString() || '{}') as { working?: string; done?: string }
-            if (update.done) {
+            const update = JSON.parse(data.toString() || '{}') as { working?: unknown; done?: unknown }
+            const text = (v: unknown) => v === undefined || typeof v === 'string'
+            if (!text(update.working) || !text(update.done)) return reply(400)
+            if (typeof update.done === 'string' && update.done) {
               status.done = [{ text: update.done, at: Date.now() }, ...status.done].slice(0, keepDone)
               if (status.working === update.done) status.working = ''
             }
-            if (update.working !== undefined) status.working = update.working
+            if (typeof update.working === 'string') status.working = update.working
             writeFileSync(statusFile, JSON.stringify(status))
             send('gg:status', status)
             return reply(200, status)

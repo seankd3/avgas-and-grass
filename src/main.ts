@@ -203,6 +203,10 @@ if (live)
     position: [p.x, p.y, p.z].map(Math.round),
     tip: $('tip').textContent,
     input: usingPad ? 'xbox' : 'keyboard',
+    binoculars,
+    locked: !!lock,
+    lockTried,
+    lockBlocker,
     fps: Math.round(fps),
     renderScale: Math.round(scale * outputScale * 100) / 100,
     outputScale: Math.round(outputScale * 100) / 100,
@@ -712,7 +716,8 @@ function binocularStep(dt: number) {
 // With the binoculars up in the cockpit, letting go of the stick locks the view onto the ground point
 // you were looking at and keeps tracking it as the plane moves. Moving the stick or lowering them frees it.
 let lock: T.Vector3 | undefined,
-  lockTried = false
+  lockTried = false,
+  lockBlocker = ''
 const ray = new T.Vector3(),
   turn = new T.Quaternion()
 // Raising the binoculars locks onto what's under the dot: something inside the airplane (the
@@ -734,6 +739,10 @@ function groundHit() {
           .flat()
           .some((m) => m && m.visible && !m.transparent && m.opacity >= 0.99 && m.colorWrite !== false),
     )
+  lockBlocker = solid
+    ? (picker.intersectObjects([aircraftModel.root, nav.root], true).find((h) => shown(h.object))?.object.name ||
+        'unnamed') + ''
+    : ''
   if (solid) return undefined
   return spotAlong(camera.position, ray)
 }

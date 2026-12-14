@@ -105,7 +105,14 @@ export function batch(parent: T.Object3D, s: Species, limit: number) {
     },
     finish() {
       mesh.visible = mesh.count > 0
-      if (mesh.visible) mesh.instanceMatrix.needsUpdate = phase.needsUpdate = true
+      if (!mesh.visible) return
+      // A distant eagle should only upload one transform and one phase,
+      // even if the batch was culled by the previous render pass.
+      mesh.instanceMatrix.clearUpdateRanges()
+      mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16)
+      phase.clearUpdateRanges()
+      phase.addUpdateRange(0, mesh.count)
+      mesh.instanceMatrix.needsUpdate = phase.needsUpdate = true
     },
     dispose() {
       geometry.dispose()

@@ -39,6 +39,13 @@ export function createWildlife(scene: T.Scene, options: Options) {
     worker.postMessage(species)
   }
   const batches = new Map<Species, ReturnType<typeof batch>>()
+  // Build the seven small silhouettes with the scene so the first bird
+  // or herd to enter the frustum never constructs geometry during flight.
+  for (const species of Object.keys(stature) as Species[]) {
+    const group = batch(root, species, capacity)
+    group.mesh.visible = false
+    batches.set(species, group)
+  }
   const clear = clearings(options.obstacles),
     height = options.surface ?? options.altitude
   const voices = calls()
@@ -151,7 +158,6 @@ export function createWildlife(scene: T.Scene, options: Options) {
       rig.root.rotation.set(pitch, yaw, bank, 'YXZ')
       rig.pose(b, time, scale)
     } else {
-      if (!batches.has(s)) batches.set(s, batch(root, s, capacity))
       const wing =
         s === 'raven'
           ? 0.44 * Math.sin(time * 22 + b.nerve * 6)

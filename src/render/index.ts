@@ -1,11 +1,12 @@
 import * as T from 'three'
-import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
-import { configureShadow, snapSun } from './shadows'
+import { altitude, smooth } from '../land'
+import { reconstruction } from './upscale'
+import { casterLayer, configureShadow, snapSun } from './shadows'
 
 export const quality = {
   low: { world: 768, cockpit: 1024, reflection: 320 },
-  medium: { world: 1024, cockpit: 1536, reflection: 448 },
-  high: { world: 1536, cockpit: 2048, reflection: 576 },
+  medium: { world: 1024, cockpit: 2048, reflection: 448 },
+  high: { world: 1536, cockpit: 2560, reflection: 576 },
   ultra: { world: 2048, cockpit: 3072, reflection: 768 },
 } as const
 export const defaultQuality = quality.medium
@@ -23,12 +24,13 @@ export function createPipeline(
 ) {
   renderer.outputColorSpace = T.SRGBColorSpace
   renderer.toneMapping = T.NeutralToneMapping
-  renderer.toneMappingExposure = 1.12
+  renderer.toneMappingExposure = 1.08
   const nearSun = new T.DirectionalLight()
   const texel = configureShadow(sun, settings.world, false)
   configureShadow(nearSun, settings.cockpit, true)
   // Both lights need the Cub and nearby trees even when drawing one layer.
   sun.shadow.camera.layers.enable(cabin)
+  sun.shadow.camera.layers.enable(casterLayer)
   nearSun.shadow.camera.layers.enable(cabin)
   nearSun.layers.set(cabin)
   const ambient = scene.children.filter((o) => o instanceof T.HemisphereLight)
@@ -42,18 +44,8 @@ export function createPipeline(
   // Keep hardware MSAA, sRGB, and the same shader programs at every scale.
   // Reuse the canvas depth and sample storage. Only a resolved RGBA8 copy
   // is needed when scaling, with no history to ghost on rapid head turns.
-  const material = new T.ShaderMaterial({
-    uniforms: { frame: { value: null } },
-    depthTest: false, depthWrite: false, toneMapped: false,
-    vertexShader: `
-      varying vec2 vUv;
-      void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
-    fragmentShader: `
-      uniform sampler2D frame;
-      varying vec2 vUv;
-      void main() { gl_FragColor = vec4(texture2D(frame, vUv).rgb, 1.); }`,
-  })
-  const output = new FullScreenQuad(material)
+  const output = reconstruction()
+  let warmed = false
   function resize(scale: number) {
     renderer.getDrawingBufferSize(buffer)
     const width = Math.max(1, Math.round(buffer.x * scale))
@@ -61,28 +53,60 @@ export function createPipeline(
     if (frame && frame.image.width === width && frame.image.height === height) return
     frame?.dispose()
     frame = undefined
-    if (scale < 1) {
+    // The compositor also enlarges a reduced presentation buffer. Restore
+    // detail there even when the world fills that buffer one-to-one.
+    if (scale < 1 || renderer.getPixelRatio() < globalThis.devicePixelRatio) {
       frame = new T.FramebufferTexture(width, height)
       frame.minFilter = frame.magFilter = T.LinearFilter
     }
-    material.uniforms.frame.value = frame
+    output.set(frame)
   }
 
+  const offset = new T.Vector3(), eye = new T.Vector3()
   const nodes: T.Object3D[] = [], masks: number[] = []
   function moveToCabin(o: T.Object3D) {
     masks.push(o.layers.mask)
     nodes.push(o)
-    o.layers.set(cabin)
+    if (!o.layers.isEnabled(casterLayer)) o.layers.set(cabin)
+  }
+
+  // Three uploads model matrices and shadow coordinates as float32. At
+  // 20 km the roundoff is already larger than small panel hardware. When
+  // clear of scenery, draw the cabin about its own origin. Leave all
+  // authored transforms untouched, including those used for picking.
+  function translateCabin(sign: number) {
+    for (const node of nodes) {
+      const e = node.matrixWorld.elements
+      e[12] += offset.x * sign
+      e[13] += offset.y * sign
+      e[14] += offset.z * sign
+    }
   }
 
   function render(camera: T.PerspectiveCamera, cockpit: boolean) {
     direction.subVectors(sun.position, sun.target.position).normalize()
     snapSun(sun, direction, texel)
+    const { x, y, z } = aircraft.position
+    const height = y - Math.max(0, altitude(x, z))
+    // Fade out the local ground map once its receivers are beyond reach.
+    // Keep the shader variant and texture alive, never show a stale map.
+    const strength = cockpit ? 1 - smooth(48, 80, height) : 1
+    const shadow = sun.shadow
+    shadow.intensity = strength
+    shadow.autoUpdate = strength > 0 || !shadow.map
+    const airborne = cockpit && strength === 0
+    let shifted = false
     const mask = camera.layers.mask, background = scene.background
     const near = camera.near, far = camera.far
     const clear = renderer.autoClearColor, update = scene.matrixWorldAutoUpdate
     if (frame) renderer.getViewport(viewport)
     try {
+      if (!warmed && !cockpit && renderer.compileAsync) {
+        // The menu sees only one side of the aircraft. Include hidden
+        // gauges, weather and wildlife before the pilot turns to face them.
+        warmed = true
+        void renderer.compileAsync(scene, camera)
+      }
       nearSun.visible = cockpit
       if (cockpit) {
         // Includes instruments and weather glass attached after construction.
@@ -92,8 +116,10 @@ export function createPipeline(
         camera.updateProjectionMatrix()
         nearSun.color.copy(sun.color)
         nearSun.intensity = sun.intensity
-        nearSun.target.position.copy(aircraft.position)
-        nearSun.position.copy(aircraft.position).addScaledVector(direction, 115)
+        nearSun.shadow.camera.layers.mask = airborne ? (1 << cabin) | (1 << casterLayer) : sun.shadow.camera.layers.mask
+        if (airborne) nearSun.target.position.setScalar(0)
+        else nearSun.target.position.copy(aircraft.position)
+        nearSun.position.copy(nearSun.target.position).addScaledVector(direction, 115)
       }
       if (frame) {
         const ratio = renderer.getPixelRatio()
@@ -108,6 +134,13 @@ export function createPipeline(
       if (!cockpit) return
       // Clear depth only. The 17 km landscape never shares quantization
       // with the pilot's 12 mm near plane. Instruments stay at native size.
+      if (airborne) {
+        offset.copy(aircraft.position)
+        eye.copy(camera.position)
+        camera.position.sub(offset)
+        translateCabin(-1)
+        shifted = true
+      }
       camera.layers.set(cabin)
       camera.near = 0.012
       camera.far = 8
@@ -119,6 +152,11 @@ export function createPipeline(
     } finally {
       if (frame) renderer.setViewport(viewport)
       if (cockpit) {
+        if (shifted) {
+          translateCabin(1)
+          camera.position.copy(eye)
+          camera.updateMatrixWorld()
+        }
         for (let i = 0; i < nodes.length; i++) nodes[i].layers.mask = masks[i]
         nodes.length = masks.length = 0
         nearSun.visible = false
@@ -135,10 +173,12 @@ export function createPipeline(
   function dispose() {
     for (const light of ambient) light.layers.disable(cabin)
     sun.shadow.camera.layers.disable(cabin)
+    sun.shadow.camera.layers.disable(casterLayer)
+    sun.shadow.autoUpdate = true
+    sun.shadow.intensity = 1
     scene.remove(nearSun, nearSun.target)
     nearSun.dispose()
     frame?.dispose()
-    material.dispose()
     output.dispose()
   }
   return { render, resize, dispose }

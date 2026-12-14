@@ -3,7 +3,7 @@ import * as T from 'three'
 import { expect, it } from 'vitest'
 import { createPipeline, defaultQuality } from './index'
 import { depthRow } from './reflection'
-import { configureShadow, snapSun } from './shadows'
+import { batchCasters, casterLayer, configureShadow, snapSun } from './shadows'
 import { plotCache, treeIndex } from './plots'
 import { packPart, unpackPart } from './geometry'
 
@@ -109,4 +109,84 @@ it('ignores isolated hitches, limits sustained display cost and recovers slowly'
   expect(run(720, 60)).toBeLessThan(0.6)
   expect(run(360, 60)).toBeGreaterThan(0.6)
   expect(run(120, 30, 1920 * 1080)).toBe(1)
+})
+
+it('batches static depth by winding without duplicating colour draws or changing cutouts', () => {
+  const body = new T.Group()
+  for (const side of [T.FrontSide, T.DoubleSide] as const) {
+    for (const x of [-2, 2]) {
+      const mesh = new T.Mesh(new T.BoxGeometry().toNonIndexed().translate(x, 0, 0),
+        new T.MeshStandardMaterial({ side }))
+      mesh.castShadow = true
+      body.add(mesh)
+    }
+  }
+  const decal = new T.Mesh(new T.PlaneGeometry().toNonIndexed(), new T.MeshBasicMaterial({ alphaTest: 0.3 }))
+  decal.castShadow = true
+  body.add(decal)
+  batchCasters(body)
+  expect(decal.castShadow).toBe(true)
+  expect(body.children.filter(o => o.layers.isEnabled(0))).toHaveLength(5)
+  const proxies = body.children.filter(o => o.layers.isEnabled(casterLayer)) as T.Mesh[]
+  expect(proxies).toHaveLength(2)
+  for (const proxy of proxies) {
+    expect(proxy.geometry.attributes.position.count).toBe(72)
+    expect(proxy.geometry.boundingSphere!.radius).toBeGreaterThan(2.5)
+    expect(proxy.castShadow).toBe(true)
+  }
+  expect(body.children.slice(0, 4).every(o => !o.castShadow)).toBe(true)
+})
+
+it('uses the current local cabin transform at altitude, restoring world space on failure and descent', () => {
+  const scene = new T.Scene(), sun = new T.DirectionalLight(), camera = new T.PerspectiveCamera()
+  const plane = new T.Group(), panel = new T.Mesh()
+  plane.add(panel)
+  panel.position.set(0, 0.5, -0.5)
+  scene.add(sun, sun.target, plane)
+  const map = new T.WebGLRenderTarget()
+  sun.shadow.map = map
+  const readings: number[][] = []
+  let fail = true
+  const renderer = {
+    autoClearColor: true,
+    render() {
+      if (scene.matrixWorldAutoUpdate) scene.updateMatrixWorld()
+      if (!camera.layers.isEnabled(1)) return
+      const near = scene.children.find(o => o instanceof T.DirectionalLight && o !== sun) as T.DirectionalLight
+      readings.push([panel.matrixWorld.elements[14], camera.position.z, near.target.matrixWorld.elements[14],
+        Number(sun.shadow.autoUpdate), sun.shadow.intensity])
+      expect(near.shadow.autoUpdate).toBe(true)
+      expect(near.shadow.camera.layers.isEnabled(casterLayer)).toBe(true)
+      if (fail) throw new Error('lost context')
+    },
+  }
+  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
+  function move(z: number, y: number) {
+    plane.position.set(0, y, z)
+    camera.position.copy(plane.position)
+    sun.target.position.copy(plane.position)
+    sun.position.copy(plane.position).add(new T.Vector3(1, 2, 3))
+    pipeline.render(camera, true)
+  }
+  expect(() => move(-19500, 4000)).toThrow('lost context')
+  expect(camera.position.z).toBe(-19500)
+  expect(panel.matrixWorld.elements[14]).toBe(-19500.5)
+  fail = false
+  move(-19700, 4000)
+  move(22, 10)
+  expect(readings).toEqual([[-0.5, 0, 0, 0, 0], [-0.5, 0, 0, 0, 0], [21.5, 22, 22, 1, 1]])
+  pipeline.dispose()
+  map.dispose()
+})
+
+it('starts large buffers below native and backs off repeated failed promotions', () => {
+  const pixels = 3456 * 2160
+  const tick = presentationScale(pixels)
+  const start = tick(0, 0)
+  expect(start ** 2 * pixels).toBeCloseTo(2560 * 1440)
+  for (let i = 0; i < 980 && tick(1 / 60, pixels) === start; i++) { /* wait for promotion */ }
+  expect(tick(1 / 60, pixels)).toBeGreaterThan(start)
+  for (let i = 0; i < 40; i++) tick(1 / 30, pixels)
+  for (let i = 0; i < 1100; i++) tick(1 / 60, pixels)
+  expect(tick(1 / 60, pixels)).toBeCloseTo(start)
 })

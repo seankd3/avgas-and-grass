@@ -69,6 +69,23 @@ function fascia() {
     c.fillStyle = ao
     c.fillRect(x - 86, -82, 172, 172)
   }
+  // Contact under the panel hardware stays in the fascia texture, even
+  // when a few millimetres round a collar fit inside a single shadow texel.
+  function contact(x: number, y: number, radius: number) {
+    const u = x * scale, v = -y * scale, r = radius * scale
+    const ao = c.createRadialGradient(u, v, r * 0.74, u, v, r + 9)
+    ao.addColorStop(0, '#090705bb')
+    ao.addColorStop(1, '#0c090600')
+    c.fillStyle = ao
+    c.fillRect(u - r - 9, v - r - 9, 2 * r + 18, 2 * r + 18)
+  }
+  for (const x of centers)
+    for (const s of [-1, 1]) for (const t of [-1, 1]) contact(x + s * 0.046, t * 0.046, 0.0046)
+  for (const side of [-1, 1]) {
+    contact(side * 0.326, -0.116, 0.022)
+    contact(side * 0.304, -0.183, 0.016)
+    for (let i = 3; i <= 5; i++) contact(side * i * 0.0495, -0.113, 0.013)
+  }
   plate(-416, 10, 74, 'N72AK')
   plate(-429, 41, 96, 'NO SMOKING', '#ffb675')
   plate(-429, 93, 89, 'CARB HEAT')

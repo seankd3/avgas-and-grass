@@ -4,8 +4,9 @@ import type { Reflector } from 'three/addons/objects/Reflector.js'
 // The mirror uses an oblique near plane. Its depth cannot be decoded with
 // the main camera's near/far values. The last row of the inverse projection
 // gives 1 / clip.w directly from normalized device coordinates.
+const inverse = new T.Matrix4()
 export function depthRow(projection: T.Matrix4, out: T.Vector4) {
-  const e = projection.clone().invert().elements
+  const e = inverse.copy(projection).invert().elements
   return out.set(e[3], e[7], e[11], e[15])
 }
 
@@ -37,10 +38,14 @@ export function reflection(water: Reflector) {
     if (visited) return
     visited = true
     const eye = camera.position
+    // Parallax error depends on the angle subtended by a translation.
+    // The river is at sea level. At cruise use its minimum range to allow
+    // a longer baseline, while keeping the near-shore limit on foot.
+    const travel = Math.max(1.5, Math.min(12, eye.y * 0.065))
     if (
-      age < 3 &&
-      last.distanceToSquared(eye) < 1.5 ** 2 &&
-      Math.abs(rotation.dot(camera.quaternion)) > 0.9998 &&
+      age < (eye.y > 45 ? 7 : 3) &&
+      last.distanceToSquared(eye) < travel * travel &&
+      Math.abs(rotation.dot(camera.quaternion)) > 0.9995 &&
       Math.abs(projectionScale - camera.projectionMatrix.elements[5]) < 0.02
     ) {
       // Old minus new virtual camera, expressed in Reflector's XY plane.

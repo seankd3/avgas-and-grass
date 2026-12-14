@@ -62,11 +62,12 @@ export function engine(body: T.Group, root: T.Group, m: Finishes) {
         [x, y] = profile[j]
       return [s * x * w, 0.027 + y * h * (y < 0 ? scale : 0.943), z] as [number, number, number]
     }
-    loft(body, cowling, sections.length, profile.length, (i, j) => [
-      ...point(i, j),
-      (sections[i][0] + 2.005) / 1.087,
-      1 - j / (profile.length - 1),
-    ])
+    // Mirroring X reverses the triangle winding. Keep both skins outward
+    // facing so BackSide shadows don't project the left half onto itself.
+    loft(body, cowling, sections.length, profile.length, (i, column) => {
+      const j = s < 0 ? profile.length - 1 - column : column
+      return [...point(i, j), (sections[i][0] + 2.005) / 1.087, 1 - j / (profile.length - 1)]
+    })
     loft(body, m.yellow, profile.length, 2, (j, i) => {
       const [x, y, z] = point(0, j)
       return [i * x, y, z, i, j / 14]

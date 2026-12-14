@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { batchCasters } from './render/shadows'
 import { bake, group } from './shapes'
 import type { Plane } from './flight'
 import { ControlMotion } from './airframe/controls'
@@ -30,6 +31,7 @@ export function aircraft(scene: T.Scene) {
     if (o.material.transparent) o.receiveShadow = false
     if (o.material.transparent || o.geometry.attributes.position.count < 750) o.castShadow = false
   })
+  batchCasters(body)
   function pose(p: Plane, dt: number, flying: boolean, cockpit: boolean) {
     // The flight model now places the airplane physically on its wheels, so no ground offset here.
     root.position.set(p.x, p.y, p.z)

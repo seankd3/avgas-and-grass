@@ -186,6 +186,8 @@ export function skyDome(
   const clear = fog.color.clone(),
     grey = new T.Color(0xafbdc6),
     dark = new T.Color(0x687987)
+  const blueSky = hemi.color.clone(), dryGround = hemi.groundColor.clone()
+  const cloudLight = new T.Color(0xd3d9de), wetGround = new T.Color(0x786f65)
   const white = new T.Color(0xe3e9e9),
     warm = sun.color.clone(),
     cool = new T.Color(0xc7ddfa)
@@ -206,6 +208,10 @@ export function skyDome(
     fog.density = 1.98 / visibility
     sun.color.copy(warm).lerp(cool, shade)
     sun.intensity = blend(4.1, 0.29, shade)
+    // The cabin sees cool diffuse sky through the windows and warm bounce
+    // from the gravel. Overcast, wet ground and snow change both fills.
+    hemi.color.copy(blueSky).lerp(cloudLight, shade).lerp(fog.color, cloud * 0.65)
+    hemi.groundColor.copy(dryGround).lerp(wetGround, atmosphere.wetness).lerp(white, snow * 0.8)
     hemi.intensity = blend(1.45, 1.68 - 0.77 * rain + 0.47 * snow, shade)
     uniforms.wxDeck.value.set(c.base, c.depth, c.cover, cloud)
     uniforms.wxHaze.value.set(Math.max(0, fog.density - 0.00028), c.mist, atmosphere.wetness, shade)

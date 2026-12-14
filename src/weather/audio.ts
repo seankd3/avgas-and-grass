@@ -1,14 +1,14 @@
-import { clamp, random } from '../land'
+import { clamp } from '../land'
 import type { Atmosphere } from './atmosphere'
 
 // Use the motor's gesture-unlocked context. Generate three independent
 // stereo impact beds once instead of allocating nodes for every drop.
-function voices(ctx: AudioContext) {
-  const rng = random(2704)
+type Samples = Record<'glass' | 'fabric' | 'hail' | 'wind', Float32Array<ArrayBuffer>[]>
+function voices(ctx: AudioContext, samples: Samples) {
   const sources: AudioBufferSourceNode[] = []
-  function loop(seconds: number, fill: (data: Float32Array) => void, cutoff?: number) {
-    const buffer = ctx.createBuffer(2, Math.floor(ctx.sampleRate * seconds), ctx.sampleRate)
-    for (let ch = 0; ch < 2; ch++) fill(buffer.getChannelData(ch))
+  function loop(channels: Float32Array<ArrayBuffer>[], cutoff?: number) {
+    const buffer = ctx.createBuffer(2, channels[0].length, ctx.sampleRate)
+    for (let ch = 0; ch < 2; ch++) buffer.copyToChannel(channels[ch], ch)
     const source = ctx.createBufferSource(),
       gain = ctx.createGain()
     sources.push(source)
@@ -24,31 +24,10 @@ function voices(ctx: AudioContext) {
     source.start()
     return (level: number) => gain.gain.setTargetAtTime(level, ctx.currentTime, 0.085)
   }
-  function impacts(period: number, hz: number, decay: number, density: number) {
-    return loop(period, (data) => {
-      for (let i = 0; i < period * density; i++) {
-        const start = Math.floor(rng() * data.length)
-        const amplitude = 0.18 + 0.79 * rng() ** 3
-        const angular = hz * 2 * Math.PI * (0.76 + rng() * 0.58)
-        for (let j = 0; j < decay * 6 * ctx.sampleRate; j++) {
-          const t = j / ctx.sampleRate
-          const ring = Math.sin(t * angular) + 0.39 * Math.sin(t * angular * 1.71)
-          const tick = (rng() - 0.5) * 2 * Math.exp(-t * 650)
-          data[(start + j) % data.length] += amplitude * (ring + tick) * Math.exp(-t / decay)
-        }
-      }
-    })
-  }
-  const glass = impacts(5.73, 2310, 0.0017, 590)
-  const fabric = impacts(4.57, 243, 0.006, 190)
-  const hail = impacts(6.41, 904, 0.013, 23)
-  const wind = loop(
-    4,
-    (data) => {
-      for (let i = 0; i < data.length; i++) data[i] = rng() * 2 - 1
-    },
-    430,
-  )
+  const glass = loop(samples.glass)
+  const fabric = loop(samples.fabric)
+  const hail = loop(samples.hail)
+  const wind = loop(samples.wind, 430)
   return {
     ctx,
     mix(weather: Atmosphere, enabled: boolean) {
@@ -70,15 +49,28 @@ function voices(ctx: AudioContext) {
 
 export function weatherAudio(weather: Atmosphere) {
   let beds: ReturnType<typeof voices> | undefined
+  let worker: Worker | undefined
+  let pending: AudioContext | undefined
   return {
     update(ctx?: AudioContext) {
-      if (ctx && ctx !== beds?.ctx && ctx.state !== 'closed' && (weather.film || weather.wind.lengthSq())) {
-        beds?.stop()
-        beds = voices(ctx)
+      if (ctx && ctx !== beds?.ctx && ctx !== pending && ctx.state !== 'closed' &&
+          (weather.film || weather.wind.lengthSq())) {
+        pending = ctx
+        worker?.terminate()
+        worker = new Worker(new URL('./beds.worker.ts', import.meta.url), { type: 'module' })
+        worker.onmessage = ({ data }: MessageEvent<Samples>) => {
+          worker?.terminate()
+          worker = pending = undefined
+          if (ctx.state === 'closed') return
+          beds?.stop()
+          beds = voices(ctx, data)
+        }
+        worker.postMessage(ctx.sampleRate)
       }
-      beds?.mix(weather, !!ctx)
+      beds?.mix(weather, ctx === beds?.ctx)
     },
     dispose() {
+      worker?.terminate()
       beds?.stop()
     },
   }

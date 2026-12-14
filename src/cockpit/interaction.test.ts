@@ -140,3 +140,21 @@ it('holds the key on START while gripped and springs back to BOTH', () => {
   controls.update(false, pad, 1 / 60)
   expect(controls.state.mags).toBe('BOTH')
 })
+
+it('steps the flap lever a notch either way without aiming at it, and sends the hand to it', () => {
+  const { controls } = fixture()
+  const reached: string[] = []
+  controls.onReach = (target) => reached.push(target.key)
+  controls.stepFlaps(1)
+  expect(controls.state.flaps).toBeCloseTo(1 / 3)
+  controls.stepFlaps(1)
+  controls.stepFlaps(1)
+  controls.stepFlaps(1)
+  expect(controls.state.flaps).toBe(1)
+  controls.stepFlaps(-1)
+  expect(controls.state.flaps).toBeCloseTo(2 / 3)
+  for (let i = 0; i < 4; i++) controls.stepFlaps(-1)
+  expect(controls.state.flaps).toBe(0)
+  expect(reached.every((key) => key === 'flaps')).toBe(true)
+  expect(reached).toHaveLength(9)
+})

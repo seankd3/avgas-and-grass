@@ -472,12 +472,14 @@ function help() {
       ['Throttle up / down', 'W / S', 'RT / LT'],
       ['Nose up / down', '↓ / ↑', 'Left stick ↓ / ↑'],
       ['Bank or steer', 'A / D or ← / →', 'Left stick ← / →'],
-      ['Rudder', 'Q / E', 'LB / RB'],
-      ['Brake + idle', 'Space', 'A'],
-      ['Cockpit / chase', 'C', '—'],
-      ['Stow / mount GPS', '—', 'Y'],
-      ['Look around', 'Drag mouse', 'Right stick'],
+      ['Rudder: tap to nudge, hold for full', 'Q / E', 'LB / RB'],
+      ['Brakes (with rudder, more on that side)', 'Space', 'A'],
+      ['Flaps down / up a notch', '. / ,', 'Hold Y + D-pad ↓ / ↑'],
       ['Trim nose down / up', '[ / ]', 'D-pad ↑ / ↓'],
+      ['Look around', 'Drag mouse', 'Right stick'],
+      ['Recentre the view', '—', 'D-pad →'],
+      ['Cockpit / chase', 'C', '—'],
+      ['Stow / mount GPS', '—', 'Tap Y'],
       ['Chase zoom', 'Wheel', '—'],
       ['Climb out', 'F', 'X, or A on the door'],
       ['On foot: walk / sprint', 'WASD / Shift', 'Left stick / click'],
@@ -488,14 +490,15 @@ function help() {
       ['Switch what you hold', '1 – 3', 'Y'],
       ['Pause / restart', 'Esc / R', 'Menu → Restart'],
       ['Raise / lower chart', 'K', 'B'],
-      ['Operate highlighted control', 'E / click', 'Click LS'],
-      ['Starter (key held on START)', 'Hold E on the key', 'Hold LS on the key'],
-      ['Prime one stroke', 'E to pull, E to push', 'Click LS twice'],
-      ['Flaps down / up', 'Tap / hold E', 'Tap / hold LS'],
-      ['Mixture / friction', 'Tap E', 'Hold LS + move ↑ / ↓'],
-      ['GPS page', 'G', 'Click PAGE'],
-      ['Next waypoint', 'N', 'Click WPT'],
-      ['Plot / erase job', 'P', 'Click ENT / raised chart'],
+      ['Work the control under the dot', 'Enter / click', 'A or click LS'],
+      ['Starter (key held on START)', 'Hold Enter on the key', 'Hold A on the key'],
+      ['Prime one stroke', 'Enter to pull, again to push', 'A to pull, A to push'],
+      ['Flap lever by hand: down / up', 'Tap / hold Enter', 'Tap / hold A'],
+      ['Mixture / friction', 'Tap Enter', 'Hold LS + left stick ↑ / ↓'],
+      ['GPS page', 'G', 'A on PAGE'],
+      ['Next waypoint', 'N', 'A on WPT'],
+      ['Plot / erase job', 'P', 'A on ENT / raised chart'],
+      ['Crew radio microphone', 'V', 'D-pad ←'],
       ['Controls', 'H', 'View'],
     ]
       .map(([action, key, xbox]) => '<p><span>' + action + '</span><b>' + key + '</b><b>' + xbox + '</b></p>')
@@ -615,6 +618,7 @@ function toggleChart() {
   chartUp = nav.toggleBoard()
   if (chartUp) binoculars = false
 }
+let flapChord = false // Y has worked the flaps since it went down, so its release isn't a GPS tap
 function pollController(dt: number) {
   pad.read(controllers())
   if (pad.disconnected && usingPad) {
@@ -658,10 +662,18 @@ function pollController(dt: number) {
     return boardOrExit()
   }
   if (pad.pressed(button.x)) return boardOrExit()
-  if (pad.pressed(button.y)) {
-    // First person only on the controller: Y stows or unclips the GPS. C on the keyboard keeps the chase view.
-    if (mode === 'flight' && cockpit) nav.toggleGps()
-    else if (mode === 'flight') changeView()
+  // Y held with the D-pad works the flap lever a notch at a time (↓ lowers, ↑ raises), the hand going
+  // to it without the eyes. Y tapped alone stows or unclips the GPS, on its release. First person
+  // only on the controller; C on the keyboard keeps the chase view.
+  const notch = pad.down(button.y) ? Number(pad.pressed(button.down)) - Number(pad.pressed(button.up)) : 0
+  if (notch && mode === 'flight') {
+    cockpitControls.stepFlaps(notch as 1 | -1)
+    flapChord = true
+  }
+  if (pad.released(button.y)) {
+    if (!flapChord && mode === 'flight' && cockpit) nav.toggleGps()
+    else if (!flapChord && mode === 'flight') changeView()
+    flapChord = false
   }
 }
 on('pointerdown', () => inputDevice(false))
@@ -707,6 +719,7 @@ on('keydown', (e) => {
   }
   if (k === 'KeyZ') binoculars = !binoculars
   if (k === 'KeyF') boardOrExit()
+  if (mode === 'flight' && (k === 'Period' || k === 'Comma')) cockpitControls.stepFlaps(k === 'Period' ? 1 : -1)
   // Enter works the control under the dot; E stays right rudder.
   if (k === 'Enter' && canInteract() && cockpitControls.press('key')) return
   keys.add(k)
@@ -756,12 +769,14 @@ function tick() {
   p.weather.temperature = world.weather.conditions.temp - 0.0065 * Math.max(0, p.y)
   p.weather.ice = world.weather.icing
   if (mode === 'walk') return onFoot.step(step)
-  // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick.
+  // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick. With Y held the D-pad
+  // works the flaps instead.
+  const trimPad = pad.down(button.y) ? 0 : Number(pad.down(button.down)) - Number(pad.down(button.up))
   p.trim = clamp(
     p.trim +
       step *
         0.15 *
-        (Number(pad.down(button.down)) - Number(pad.down(button.up)) + axis('BracketRight', 'BracketLeft')),
+        (trimPad + axis('BracketRight', 'BracketLeft')),
     -1,
     1,
   )

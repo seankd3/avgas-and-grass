@@ -74,6 +74,7 @@ export class Xbox {
   private index?: number
   private held = 0
   private tapped = 0
+  private lifted = 0
   private menuDirection = 0
   private consumedA = false
   moveX = 0
@@ -93,6 +94,9 @@ export class Xbox {
   }
   pressed(id: number) {
     return !!(this.tapped & (1 << id))
+  }
+  released(id: number) {
+    return !!(this.lifted & (1 << id))
   }
   get brake() {
     return this.down(button.a) && !this.consumedA
@@ -122,6 +126,7 @@ export class Xbox {
       if (b.pressed) held |= 1 << i
     })
     this.tapped = held & ~this.held
+    this.lifted = this.held & ~held
     this.held = held
     if (!this.down(button.a)) this.consumedA = false
     this.moveX = axis(pad?.axes[0] ?? 0)

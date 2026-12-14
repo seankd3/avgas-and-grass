@@ -80,3 +80,18 @@ describe('Xbox', () => {
     expect(pad.active).toBe(false)
   })
 })
+
+describe('Y with the D-pad', () => {
+  it('reports a button’s release once, so a held Y can work the flaps before its tap counts', () => {
+    const pad = new Xbox()
+    pad.read([standard([0, 0, 0, 0], { [button.y]: 1 })])
+    expect(pad.pressed(button.y)).toBe(true)
+    expect(pad.released(button.y)).toBe(false)
+    pad.read([standard([0, 0, 0, 0], { [button.y]: 1, [button.down]: 1 })])
+    expect(pad.down(button.y) && pad.pressed(button.down)).toBe(true)
+    pad.read([standard()])
+    expect(pad.released(button.y)).toBe(true)
+    pad.read([standard()])
+    expect(pad.released(button.y)).toBe(false)
+  })
+})

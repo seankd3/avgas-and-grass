@@ -347,6 +347,14 @@ export class CockpitControls {
     return true
   }
 
+  // The flap lever a notch down (1) or up (-1) without looking at it: the left hand still goes to
+  // the lever and works it.
+  stepFlaps(direction: 1 | -1) {
+    const lever = this.targets.find((t) => t.key === 'flaps')
+    if (lever) this.onReach?.(lever)
+    this.state.flaps = clamp(Math.round(this.state.flaps * 3) + direction, 0, 3) / 3
+  }
+
   release(source: Source, cancel = false) {
     if (this.held?.source !== source) return
     if (!cancel && !this.held.acted) this.held.target.tap()

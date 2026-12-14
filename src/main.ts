@@ -1,7 +1,7 @@
 import './style.css'
 import * as T from 'three'
 import { Plane, step, kt, ft, rad } from './flight'
-import { altitude, clamp, runway, strips } from './land'
+import { altitude, clamp, runway, smooth, strips } from './land'
 import { aircraft } from './aircraft'
 import { landscape } from './world'
 import { collisions } from './collision'
@@ -453,8 +453,8 @@ canvas.onwheel = (e) => {
 let hop = 0,
   hopSpeed = 0 // jump height above the ground and its vertical speed
 function walkStep() {
-  yaw += (axis('ArrowRight', 'ArrowLeft') + lookCurve(pad.lookX) * 1.7) * step * 1.9 / spot
-  tilt = clamp(tilt + (axis('ArrowUp', 'ArrowDown') - lookCurve(pad.lookY) * 1.6) * step * 1.4 / spot, -1.35, 1.25)
+  yaw += axis('ArrowRight', 'ArrowLeft') * step * 1.9
+  tilt = clamp(tilt + axis('ArrowUp', 'ArrowDown') * step * 1.9, -1.35, 1.25)
   // A or Space jumps.
   if (hop === 0 && (pad.down(button.a) || keys.has('Space'))) hopSpeed = 4.2
   hopSpeed -= 9.81 * step
@@ -504,8 +504,24 @@ function tick() {
   if (p.crash || p.completed) finish()
 }
 // The right stick turns the view at a rate and leaves it where it was looking. D-pad → recenters.
-// A steep response curve, like a shooter's look sensitivity: small pushes aim slowly, full push turns fast.
-const lookCurve = (v: number) => Math.sign(v) * Math.abs(v) ** 2.4
+// Shooter-style right stick: a radial dead zone, the same rate on both axes, a response curve that
+// keeps small pushes precise, and a turn boost after the stick has been held at its edge.
+const lookRate = 3.7 // rad/s at full deflection, about 210°/s
+let edgeHeld = 0
+function lookDelta(dt: number) {
+  const x = pad.rawLookX,
+    y = pad.rawLookY,
+    m = Math.hypot(x, y)
+  if (m < 0.1) {
+    edgeHeld = 0
+    return [0, 0]
+  }
+  const t = Math.min(1, (m - 0.1) / 0.88)
+  edgeHeld = t > 0.97 ? edgeHeld + dt : 0
+  const boost = 1 + 0.75 * smooth(0.18, 0.55, edgeHeld)
+  const rate = (lookRate * t ** 1.7) / m / spot
+  return [x * rate * boost * dt, y * rate * dt]
+}
 // Binoculars work in the cockpit and on foot: right stick click or Z raises and lowers them.
 function binocularStep(dt: number) {
   if (pad.pressed(button.rightStick)) binoculars = !binoculars
@@ -517,9 +533,15 @@ function binocularStep(dt: number) {
   glasses.style.transform = 'translateY(' + ((1 - raised) * 70).toFixed(1) + '%)'
 }
 function lookAround(dt: number) {
-  orbit += (lookCurve(pad.lookX) * 3.2 * dt) / spot
+  const [dx, dy] = lookDelta(dt)
+  if (mode === 'walk') {
+    yaw += dx
+    tilt = clamp(tilt - dy, -1.35, 1.25)
+    return
+  }
+  orbit += dx
   if (cockpit) orbit = clamp(orbit, -2.4, 2.4)
-  tilt = clamp(tilt - (lookCurve(pad.lookY) * 2.2 * dt) / spot, -1.34, 1.15)
+  tilt = clamp(tilt - dy, -1.34, 1.15)
 }
 function updateCamera() {
   const root = aircraftModel.root
@@ -679,7 +701,7 @@ function frame(now: number) {
   } else lag = 0
   aircraftModel.pose(p, modal ? 0 : dt, mode === 'flight', cockpit)
   if (mode !== 'home' && !modal) binocularStep(dt)
-  if (mode === 'flight' && !modal) lookAround(dt)
+  if (mode !== 'home' && !modal) lookAround(dt)
   updateCamera()
   if (freeze || now > hudTimer) {
     hud()

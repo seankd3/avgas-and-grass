@@ -43,6 +43,9 @@ export class Xbox {
   moveY = 0
   lookX = 0
   lookY = 0
+  // Raw right stick, for the radial look response in main.ts.
+  rawLookX = 0
+  rawLookY = 0
   throttle = 0
   navigate = 0
   disconnected = false
@@ -88,6 +91,8 @@ export class Xbox {
     this.moveY = axis(pad?.axes[1] ?? 0)
     this.lookX = axis(pad?.axes[2] ?? 0)
     this.lookY = axis(pad?.axes[3] ?? 0)
+    this.rawLookX = pad?.axes[2] ?? 0
+    this.rawLookY = pad?.axes[3] ?? 0
     this.throttle =
       axis(pad?.buttons[button.rt]?.value ?? 0, 0.04) - axis(pad?.buttons[button.lt]?.value ?? 0, 0.04)
     const vertical = pad?.axes[1] ?? 0

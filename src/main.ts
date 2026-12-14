@@ -750,6 +750,35 @@ function steerLock(dx: number, dy: number) {
   aim.set((aim.x / flat) * Math.cos(elevation), Math.sin(elevation), (aim.z / flat) * Math.cos(elevation))
   lock = spotAlong(camera.position, aim)
 }
+// Outside, the binocular lock snaps magnetically to things worth looking at: strip ends and centers
+// (wildlife and vehicles will join this list when they expose positions).
+function landmarks() {
+  const spots: T.Vector3[] = []
+  for (const s of strips) {
+    const half = s.length / 2
+    const dx = Math.sin((s as { heading?: number }).heading ?? 0),
+      dz = -Math.cos((s as { heading?: number }).heading ?? 0)
+    for (const k of [-1, 0, 1]) spots.push(new T.Vector3(s.x + dx * half * k, s.y, s.z + dz * half * k))
+  }
+  return spots
+}
+function snapLock() {
+  if (!lock) return
+  aim.copy(lock).sub(camera.position).normalize()
+  let best: T.Vector3 | undefined,
+    closest = Math.cos(0.09) // about 5°
+  for (const spot of landmarks()) {
+    const along = ray.copy(spot).sub(camera.position)
+    if (along.length() > 9000) continue
+    const c = along.normalize().dot(aim)
+    if (c > closest) {
+      closest = c
+      best = spot
+    }
+  }
+  if (best) lock = best.clone()
+}
+let steering = false
 function lookAround(dt: number) {
   let [dx, dy] = lookDelta(dt)
   if (canInteract() && !drag) {
@@ -760,9 +789,15 @@ function lookAround(dt: number) {
   // Binoculars up and looking out: lock onto the ground and steer the spot relative to the terrain.
   // Looking at the panel (no lock), the view stays with the airplane instead.
   if (mode === 'flight' && cockpit && binoculars) {
-    if (!lockTried) lock = groundHit()
+    if (!lockTried) {
+      lock = groundHit()
+      snapLock()
+    }
     lockTried = true
     if (lock) {
+      const moving = !!(dx || dy)
+      if (steering && !moving) snapLock()
+      steering = moving
       steerLock(dx, dy)
       trackLock(dt)
       return

@@ -124,6 +124,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   const sites = new Map<string, ReturnType<typeof site>>()
   const effects = new Map<string, { update(dt: number): void; dispose(): void }>()
   let pad: ReturnType<typeof kneeboard> | undefined
+  let padFuel = 0 // the fuel the load sheet was last pencilled with
   let door: T.Mesh | undefined
   let plane: PlaneState | undefined
   let hovered: Target | undefined
@@ -410,7 +411,9 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       shack.refresh(model, false, dirty)
       if (dirty.board) shack.hover((hovered = undefined))
     }
-    if (pad && (dirty.pad || dirty.money)) pad.refresh(model, fuelL())
+    // The load sheet is re-pencilled as the tanks change: filled, poured into, or burned off.
+    if (Math.abs(fuelL() - padFuel) > 4) dirty.pad = true
+    if (pad && (dirty.pad || dirty.money)) pad.refresh(model, (padFuel = fuelL()))
     dirty.board = dirty.money = dirty.log = dirty.plane = dirty.memory = dirty.calendar = dirty.pad = false
     pad?.seated(world.mode === 'flight')
     const cam = world.camera.position
@@ -442,7 +445,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       pad?.dispose()
       door?.removeFromParent()
       pad = kneeboard(root, deps.legs ?? true)
-      pad.refresh(model, fuelL())
+      pad.refresh(model, (padFuel = fuelL()))
       door = new T.Mesh(new T.BoxGeometry(0.4, 1.2, 1.4), new T.MeshBasicMaterial({ visible: false }))
       door.position.set(0.55, 0.55, 0.15)
       doorTarget = { object: door, kind: 'door', id: 'door', reach: 3 }

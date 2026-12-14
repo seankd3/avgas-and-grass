@@ -26,6 +26,7 @@ type Carry = {
   collision: Awaited<ReturnType<typeof collisions>>
   aircraft: typeof aircraft
   aircraftModel: ReturnType<typeof aircraft>
+  forecast: string
 }
 const carried: Partial<Carry> = import.meta.hot?.data ?? {}
 const $ = (id: string) => document.getElementById(id)!
@@ -60,6 +61,10 @@ if (keepWorld && !keepAircraft && carried.aircraftModel) {
 const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane()
 const collision = keepWorld ? carried.collision! : await collisions(world.obstacles)
+// Live-session weather: changing this line blends the sky to the new preset over the given seconds.
+// Presets: clear, overcast, drizzle, rain, snow, freezingFog.
+const forecast = 'clear'
+if (carried.forecast !== forecast) world.weather.set(forecast, carried.forecast ? 20 : 0)
 // Frees GPU memory and physics for a world or model that is being replaced.
 function release(root: T.Object3D, physics?: { dispose(): void }) {
   physics?.dispose()
@@ -960,6 +965,7 @@ if (live && import.meta.hot) {
       collision,
       aircraft,
       aircraftModel,
+      forecast,
     })
   })
 }

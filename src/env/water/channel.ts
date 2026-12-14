@@ -133,7 +133,9 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
       yb = positions[b * 3 + 1],
       yc = positions[c * 3 + 1]
     const low = Math.min(ya, yb, yc)
-    const stream = raised && Math.max(raised[a], raised[b], raised[c]) > 0.05
+    // Keep the last centimetres through the zero crossing. Dropping a
+    // partly wet triangle opens a gap when all its vertices are shallow.
+    const stream = raised && Math.max(raised[a], raised[b], raised[c]) > 0
     if (!stream && low > (beachVisible ? 0.65 : 0)) return
     // The vertical skirts that hide cracks between tiles have no plan area.
     const abX = positions[b * 3] - positions[a * 3],

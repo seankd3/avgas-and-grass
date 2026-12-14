@@ -146,6 +146,20 @@ it('places a continuous bank between mesh vertices on the shallow glacier fan', 
   expect(edge).toBeGreaterThan(13)
   expect(Math.abs(signedInland(x+edge,z))).toBeLessThan(.003)
   expect(inland(x+16,z)).toBe(0)
+  // On the finer grid both ends of this crossing are under 5 cm.
+  // The water mesh still needs the edge shared with the next dry vertex.
+  const fine = patch(x,z,32)
+  const shallow = channelGeometry(fine,altitude)
+  const vertices = shallow.attributes.position
+  const indices = shallow.index.array
+  let crossing = false
+  for (let i=0; i<indices.length; i+=3) {
+    const edge = [...indices.slice(i,i+3)].filter(k=>vertices.getZ(k)===z).map(k=>vertices.getX(k)-x)
+    if (edge.includes(14) && edge.includes(16)) crossing = true
+  }
+  expect(crossing).toBe(true)
+  shallow.dispose()
+  fine.dispose()
   mesh.dispose()
   tile.dispose()
 })

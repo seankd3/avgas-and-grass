@@ -751,7 +751,7 @@ function trackLock(dt: number) {
   ray.applyQuaternion(turn.copy(aircraftModel.root.quaternion).invert())
   // The lock holds even when the spot passes behind the wing; the head just stops at its limit.
   const o = clamp(Math.atan2(ray.x, -ray.z), -2.4, 2.4)
-  const most = 6 * dt
+  const most = 2.2 * dt // gentle enough that a spot passing under the airplane never whips the view
   orbit += clamp(o - orbit, -most, most)
   tilt += clamp(clamp(Math.asin(clamp(ray.y, -1, 1)) + 0.18, -1.34, 1.15) - tilt, -most, most)
 }

@@ -716,16 +716,18 @@ function groundHit() {
           .some((m) => m && m.visible && !m.transparent && m.opacity >= 0.99 && m.colorWrite !== false),
     )
   if (solid) return undefined
-  const at = camera.position.clone()
-  // Only distant ground locks; close by, the view stays free.
-  for (let d = 0; d < 6000; d += 4) {
-    at.addScaledVector(ray, 4)
-    if (at.y <= Math.max(0, altitude(at.x, at.z))) return d > 150 ? at : undefined
-  }
-  return undefined
+  return spotAlong(camera.position, ray)
 }
-// The view follows the lock smoothly and lets go once it would swing far behind the wing,
-// rather than whipping around.
+// The ground where a world direction from the eye lands, or a far point if it meets only sky.
+function spotAlong(from: T.Vector3, dir: T.Vector3) {
+  const at = from.clone()
+  for (let d = 0; d < 6000; d += 4) {
+    at.addScaledVector(dir, 4)
+    if (at.y <= Math.max(0, altitude(at.x, at.z))) return at
+  }
+  return from.clone().addScaledVector(dir, 6000)
+}
+// The view follows the locked direction smoothly, stopping at the limit of head travel.
 function trackLock(dt: number) {
   if (!lock) return
   ray.copy(lock).sub(camera.position).normalize()
@@ -736,20 +738,17 @@ function trackLock(dt: number) {
   orbit += clamp(o - orbit, -most, most)
   tilt += clamp(clamp(Math.asin(clamp(ray.y, -1, 1)) + 0.18, -1.34, 1.15) - tilt, -most, most)
 }
-// While locked, the stick slides the locked spot across the ground (left, right, nearer, farther as
-// seen from the cockpit), so maneuvering the airplane never drags it.
-const ahead = new T.Vector3(),
-  across = new T.Vector3()
+// The lock sits on a spot on the ground, so it stays put as the airplane flies. The stick moves it
+// in world-space angles (bearing and elevation against the horizon), never with the airplane's roll.
+const up = new T.Vector3(0, 1, 0),
+  aim = new T.Vector3()
 function steerLock(dx: number, dy: number) {
-  if (!lock) return
-  const d = lock.distanceTo(camera.position)
-  camera.getWorldDirection(ahead)
-  ahead.y = 0
-  if (ahead.lengthSq() < 1e-6) return
-  ahead.normalize()
-  across.set(-ahead.z, 0, ahead.x)
-  lock.addScaledVector(across, dx * d).addScaledVector(ahead, -dy * d * 1.5)
-  lock.y = Math.max(0, altitude(lock.x, lock.z))
+  if (!lock || (!dx && !dy)) return
+  aim.copy(lock).sub(camera.position).normalize().applyAxisAngle(up, -dx)
+  const elevation = clamp(Math.asin(clamp(aim.y, -1, 1)) - dy, -1.45, 1.45)
+  const flat = Math.hypot(aim.x, aim.z) || 1
+  aim.set((aim.x / flat) * Math.cos(elevation), Math.sin(elevation), (aim.z / flat) * Math.cos(elevation))
+  lock = spotAlong(camera.position, aim)
 }
 function lookAround(dt: number) {
   let [dx, dy] = lookDelta(dt)

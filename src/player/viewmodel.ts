@@ -32,7 +32,7 @@ export type ViewInput = {
 }
 
 export function viewModel(scene: T.Scene, m: Materials) {
-  const rig = new T.Group()
+  const rig = Object.assign(new T.Group(), { viewFov: undefined as number | undefined })
   rig.name = 'onfoot-viewmodel'
   rig.visible = false
   rig.raycast = () => false
@@ -41,7 +41,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
   rig.add(motion)
   const holder = new T.Group()
   motion.add(holder)
-  const sg = shotgun(m),
+  const sg = shotgun(m, true),
     rv = revolver(m),
     jc = jerrycan(m),
     tb = toolbox(m),
@@ -60,7 +60,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
   const flashes = [sg.muzzle, rv.muzzle].map((muzzle) => {
     const f = new T.Group()
     for (let i = 0; i < 3; i++) {
-      const q = new T.Mesh(new T.PlaneGeometry(0.16, 0.16), m.flash)
+      const q = new T.Mesh(new T.PlaneGeometry(0.235, 0.235), m.flash)
       if (i === 1) q.rotation.y = Math.PI / 2
       if (i === 2) {
         q.rotation.x = Math.PI / 2
@@ -68,7 +68,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
       }
       f.add(q)
     }
-    f.position.z = -0.06
+    f.position.z = -0.075
     muzzle.add(f)
     return f
   })
@@ -96,14 +96,14 @@ export function viewModel(scene: T.Scene, m: Materials) {
   // Poses in camera space: hip, aimed down the sights, sprinting.
   const poses: Record<Kind, { hip: Pose; aim: Pose; sprint: Pose }> = {
     shotgun: {
-      hip: pose([0.148, -0.117, -0.385], [0.025, 0.12, -0.045]),
-      aim: pose([0, -sg.sight, -0.326]),
-      sprint: pose([0.17, -0.18, -0.42], [-0.31, 0.82, 0.3]),
+      hip: pose([0.211, -0.164, -0.528], [-0.012, 0.19, -0.085]),
+      aim: pose([0, -sg.sight, -0.365]),
+      sprint: pose([0.185, -0.19, -0.57], [-0.19, 0.85, 0.34]),
     },
     revolver: {
-      hip: pose([0.118, -0.103, -0.43], [0.02, 0.06, 0]),
-      aim: pose([0, -rv.sight, -0.415]),
-      sprint: pose([0.13, -0.206, -0.38], [-0.46, 0.43, 0.22]),
+      hip: pose([0.15, -0.145, -0.475], [-0.04, 0.285, -0.09]),
+      aim: pose([0, -rv.sight, -0.57]),
+      sprint: pose([0.16, -0.194, -0.475], [-0.31, 0.58, 0.25]),
     },
     jerrycan: {
       hip: pose([0.235, -0.41, -0.45], [0.05, -0.2, 0.05]),
@@ -126,7 +126,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
   // of the object inside the fingers, not the wrist.
   const halfPi = Math.PI / 2
   const carry: V3 = [halfPi, halfPi, 0]
-  const cradle: V3 = [-halfPi, -halfPi, 0]
+  const cradle: V3 = [-halfPi, -halfPi + 0.25, 0]
   type Hold = Pose & { grasp: Grasp }
   const hold = (grasp: Grasp, pos: V3, rot: V3): Hold => ({ grasp, pos, rot })
   const grips: Record<Kind, { right: Hold; left?: Hold }> = {
@@ -165,7 +165,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
   }
   const sway = { yaw: spring(), pitch: spring() }
   const kick = { back: spring(), lift: spring(), roll: spring() }
-  const dip = spring()
+  const dip = spring(), stride = spring()
   let shown: Kind | null = null,
     equip = 0,
     bob = 0,
@@ -197,13 +197,18 @@ export function viewModel(scene: T.Scene, m: Materials) {
     shotgun: sg,
     revolver: rv,
     jerrycan: jc,
-    muzzle(out: T.Vector3) {
-      rig.updateMatrixWorld(true)
-      return (shown === 'revolver' ? rv.muzzle : sg.muzzle).getWorldPosition(out)
-    },
-    port(out: T.Vector3) {
-      rig.updateMatrixWorld(true)
-      return sg.port.getWorldPosition(out)
+    // Smoke and loose cases continue in the world pass. Match the
+    // attachment's screen position across lenses at its current depth.
+    effectPoint(anchor: T.Object3D, camera: T.Camera) {
+      const point = anchor.getWorldPosition(new T.Vector3())
+      if (rig.viewFov && camera instanceof T.PerspectiveCamera) {
+        const ratio = Math.tan(camera.getEffectiveFOV() * Math.PI / 360) / Math.tan(rig.viewFov * Math.PI / 360)
+        rig.worldToLocal(point)
+        point.x *= ratio
+        point.y *= ratio
+        rig.localToWorld(point)
+      }
+      return point
     },
     spout(out: T.Vector3) {
       rig.updateMatrixWorld(true)
@@ -253,6 +258,8 @@ export function viewModel(scene: T.Scene, m: Materials) {
       if (!shown) reach = s.hidden ? Math.max(0, reach - dt * 6) : Math.min(s.reach, reach + dt * 7)
       else if (equip >= 0.58) reach = 0
       rig.visible = shown !== null || reach > 0.01
+      const armed = shown === 'shotgun' || shown === 'revolver'
+      rig.viewFov = armed ? 52 : undefined
       // Base pose for the held thing.
       let p: Pose = pose([0.2, -0.55, -0.3])
       if (shown) {
@@ -271,6 +278,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
         const t = clamp(progress(g))
         const stroke = g.phase === 'pump' ? Math.sin(Math.PI * ease(0, 0.92, t)) : 0
         sg.pump.position.z = 0.085 * stroke
+        sg.slide.position.z = stroke * 0.063
         const held = grips.shotgun.left!
         const pump = pose([held.pos[0], held.pos[1], held.pos[2] + sg.pump.position.z], cradle)
         away = g.phase === 'reloadIn' ? smooth(t) : g.phase === 'insert' ? 1 : g.phase === 'reloadOut' ? 1 - smooth(t) : 0
@@ -304,16 +312,16 @@ export function viewModel(scene: T.Scene, m: Materials) {
           support = blend(pump, interrupted.pose, remaining)
           if (!remaining) interrupted = undefined
         }
-        p = blend(p, pose([0.12, -0.018, -0.452], [0.08, 0.52, -1.12]), away)
+        p = blend(p, pose([0.17, -0.065, -0.53], [0.08, 0.52, -1.12]), away)
         for (const [i, shell] of sg.saddle.entries()) shell.visible = i < Math.min(6, g.reserve)
       }
       if (g?.kind === 'revolver' && shown === 'revolver') {
         const t = clamp(progress(g))
         const swing = g.phase === 'open' ? smooth(t) : g.phase === 'eject' || g.phase === 'load' ? 1 : g.phase === 'close' ? 1 - smooth(t) : 0
         const center = rv.swing(swing)
-        p = blend(p, pose([0.102, -0.044, -0.48], [-0.31, -0.32, 0.04]), swing)
+        p = blend(p, pose([0.09, -0.065, -0.52], [-0.31, -0.32, 0.04]), swing)
         if (g.phase === 'eject') p.rot[0] += 0.85 * Math.sin(Math.PI * t)
-        rv.hammer.rotation.x = g.phase === 'recoil' ? -0.5 * (1 - ease(0, 0.32, t)) : 0
+        rv.hammer.rotation.x = g.phase === 'recoil' ? 0.65 * Math.sin(Math.PI * ease(0, 0.52, t)) : 0
         turnAngle += ((shots * Math.PI) / 3 - turnAngle) * Math.min(1, dt * 30)
         rv.cylinder.rotation.z = turnAngle
         away = swing
@@ -358,7 +366,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
         support.pos[0] -= 0.045 * Math.sin(swing * Math.PI)
       }
       // Something right in front: the muzzle comes up and back instead of going through it.
-      const blocked = shown === 'shotgun' || shown === 'revolver' ? clamp((0.85 - s.wall) / 0.5) : 0
+      const blocked = armed ? clamp((0.85 - s.wall) / 0.5) : 0
       wall += (blocked - wall) * Math.min(1, dt * 10)
       p.pos[2] += 0.035 * wall
       p.pos[1] -= 0.04 * wall
@@ -370,21 +378,36 @@ export function viewModel(scene: T.Scene, m: Materials) {
       apply(holder, p)
 
       // Motion: sway against the look, bob with the stride, kick, landing dip.
-      const steady = 1 - 0.8 * s.aim
-      step(sway.yaw, Math.max(-0.07, Math.min(0.07, -s.turn[0] * 0.014)) * steady, 160, 18, dt)
-      step(sway.pitch, Math.max(-0.06, Math.min(0.06, s.turn[1] * 0.014)) * steady, 160, 18, dt)
-      const pace = s.grounded ? Math.min(1.6, s.speed / 4) : 0
-      bob += dt * s.speed * (Math.PI / (s.sprint > 0.5 ? 0.95 : 0.72))
-      const bx = Math.sin(bob) * 0.011 * pace * steady,
-        by = -Math.abs(Math.cos(bob)) * 0.014 * pace * steady
-      const breathe = Math.sin(time * 1.5) * 0.0015 * (1 - 0.6 * s.aim)
+      // Suppress even residual spring velocity at the eye. Only recoil
+      // should move the sights away from the centre of the image.
+      const steady = armed ? 1 - smooth(s.aim) : 1 - 0.8 * s.aim
+      const lag = armed ? -0.007 : 0.014 * steady
+      const speed = s.grounded ? Math.min(1.6, s.speed / 4) : 0
+      let bx: number, by: number
+      if (armed) {
+        step(sway.yaw, T.MathUtils.clamp(-s.turn[0] * lag, -0.04, 0.04), 190, 23, dt)
+        step(sway.pitch, T.MathUtils.clamp(s.turn[1] * lag, -0.035, 0.035), 190, 23, dt)
+        const pace = step(stride, speed, 180, 24, dt)
+        bob += dt * s.speed * Math.PI / (0.72 + 0.23 * s.sprint)
+        bx = Math.sin(bob) * 0.007 * pace * steady
+        by = Math.cos(2 * bob) * -0.0045 * pace * steady
+      } else {
+        step(sway.yaw, T.MathUtils.clamp(-s.turn[0] * lag, -0.07, 0.07), 160, 18, dt)
+        step(sway.pitch, T.MathUtils.clamp(s.turn[1] * lag, -0.06, 0.06), 160, 18, dt)
+        bob += dt * s.speed * Math.PI / (s.sprint > 0.5 ? 0.95 : 0.72)
+        bx = Math.sin(bob) * 0.011 * speed * steady
+        by = -Math.abs(Math.cos(bob)) * 0.014 * speed * steady
+      }
+      const breathe = Math.sin(time * 1.5) * 0.0015 * (armed ? steady : 1 - 0.6 * s.aim)
       step(kick.back, 0, 260, 20, dt)
       step(kick.lift, 0, 220, 17, dt)
       step(kick.roll, 0, 200, 16, dt)
       step(dip, 0, 90, 11, dt)
       const air = s.grounded ? 0 : Math.max(-0.03, Math.min(0.03, -s.vy * 0.006))
-      motion.position.set(bx, by + breathe + dip.x * 0.06 + air, kick.back.x * 0.13)
-      motion.rotation.set(sway.pitch.x + kick.lift.x * 0.075, sway.yaw.x, -s.strafe * 0.03 * steady + kick.roll.x * 0.01 + bx * 1.5)
+      const drift = armed ? steady : 1
+      motion.position.set(bx, by + breathe + (dip.x * 0.06 + air) * drift, kick.back.x * 0.13)
+      motion.rotation.set(sway.pitch.x * drift + kick.lift.x * 0.075, sway.yaw.x * drift,
+        -s.strafe * (armed ? 0.015 : 0.03) * steady + kick.roll.x * 0.01 + bx * 1.5)
 
       // The elbows stay below the eye. Item, glove and action all share
       // one parent, so recoil, sway and ADS cannot separate contacts.
@@ -416,8 +439,16 @@ export function viewModel(scene: T.Scene, m: Materials) {
       }
       intoGrip.copy(holder.quaternion).invert()
       const width = shown === 'crate' ? 0.44 : 0.29
-      right.dress(a.set(width, -0.315, 0.018).sub(holder.position).applyQuaternion(intoGrip))
-      left.dress(a.set(-width, -0.315, 0.018).sub(holder.position).applyQuaternion(intoGrip))
+      if (armed) {
+        // Bring elbows down outside the image, well forward of the eye.
+        const long = shown === 'shotgun'
+        right.dress(a.set(0.39, -0.49, -0.28).sub(holder.position).applyQuaternion(intoGrip))
+        left.dress(a.set(long ? -0.36 : -0.31, -0.53, long ? -0.54 : -0.3)
+          .sub(holder.position).applyQuaternion(intoGrip))
+      } else {
+        right.dress(a.set(width, -0.315, 0.018).sub(holder.position).applyQuaternion(intoGrip))
+        left.dress(a.set(-width, -0.315, 0.018).sub(holder.position).applyQuaternion(intoGrip))
+      }
       flash = Math.max(0, flash - dt)
       m.flash.opacity = flash > 0 ? 0.95 : 0
       for (const f of flashes) f.visible = flash > 0

@@ -2,6 +2,7 @@ import * as T from 'three'
 import { expect, it } from 'vitest'
 import { contacts, expectContact } from './contact-test'
 import { newGun, update } from './guns'
+import { lookForward, shotDirection } from './look'
 import type { Kind } from './inventory'
 import type { Materials } from './models'
 import { viewModel, type ViewInput } from './viewmodel'
@@ -165,4 +166,91 @@ it('keeps the support hand in place across consecutive reload phases', () => {
       expect(left.getWorldQuaternion(new T.Quaternion()).angleTo(orientation), phase).toBeLessThan(0.0001)
     }
   }
+})
+
+it('centres the first aimed trace through both sights even when turning and walking', () => {
+  for (const kind of ['shotgun', 'revolver'] as const) {
+    const { vm, input, step } = fixture(kind)
+    const camera = new T.PerspectiveCamera(62, 16 / 9)
+    camera.position.set(2412, 17, -183)
+    input.camera = camera
+    input.speed = 2.3
+    input.strafe = 1
+    input.turn = [2, -1]
+    step(0.12)
+    input.aim = 1
+    for (const [pitch, yaw, fov] of [[0.4, -1.3, 46], [-0.63, 1.8, 50], [1, 0.4, 8]]) {
+      camera.fov = fov
+      camera.rotation.set(pitch, -yaw, 0.006, 'YXZ')
+      camera.updateMatrixWorld()
+      step()
+      expect(vm.rig.viewFov).toBe(52)
+      const forward = lookForward(new T.Vector3(), yaw, pitch)
+      const right = forward.clone().cross(camera.up).normalize()
+      const trace = shotDirection(forward, right, right.clone().cross(forward), 0.032, 1, 0)
+      const ray = new T.Ray(camera.position, trace)
+      const { ring, bead } = vm[kind]
+      for (const sight of [ring, bead]) {
+        const point = sight.getWorldPosition(new T.Vector3())
+        expect(ray.distanceToPoint(point)).toBeLessThan(1e-8)
+        expect(Math.hypot(...point.project(camera).toArray().slice(0, 2))).toBeLessThan(1e-8)
+      }
+      const picker = new T.Raycaster(camera.position, trace)
+      expect(picker.intersectObject(vm.rig)).toHaveLength(0)
+      // Check the actual surface as well as the reference points. An
+      // opaque sight base or receiver across the aperture would hit first.
+      vm.rig.updateMatrixWorld()
+      const first = picker.intersectObject(vm[kind].root)[0]
+      expect(first.point.distanceTo(bead.getWorldPosition(new T.Vector3()))).toBeLessThan(0.008)
+    }
+    vm.dispose()
+  }
+})
+
+it('animates the hammer, cylinder and pump inset and keeps the lens with the outgoing item', () => {
+  const { vm, input, step } = fixture('revolver')
+  vm.fire('revolver')
+  Object.assign(input.gun!, { phase: 'recoil', t: 0.2 })
+  step()
+  expect(vm.revolver.hammer.rotation.x).toBeGreaterThan(0.5)
+  expect(vm.revolver.cylinder.rotation.z).toBeGreaterThan(0)
+  Object.assign(input.gun!, { phase: 'ready', t: 0 })
+  step(0.2)
+  expect(vm.revolver.hammer.rotation.x).toBe(0)
+  expect(vm.revolver.cylinder.rotation.z).toBeCloseTo(Math.PI / 3)
+  input.kind = 'shotgun'
+  input.gun = newGun('shotgun')
+  step(0.2)
+  step(0.25)
+  const start = vm.shotgun.slide.position.z
+  Object.assign(input.gun, { phase: 'pump', t: 0.22 })
+  step()
+  expect(vm.shotgun.slide.position.z).toBeGreaterThan(start + 0.05)
+  input.kind = 'toolbox'
+  input.gun = null
+  step(0.08)
+  expect(vm.rig.viewFov).toBe(52)
+  step(0.09)
+  expect(vm.rig.viewFov).toBeUndefined()
+  vm.dispose()
+})
+
+it('hands smoke and ejected cases to the world camera at the same screen point', () => {
+  const { vm, input, step } = fixture('shotgun')
+  const world = new T.PerspectiveCamera(62, 16 / 9)
+  world.position.set(8, 2, -3)
+  world.rotation.set(-0.3, 0.9, 0.01)
+  world.updateMatrixWorld()
+  input.camera = world
+  step()
+  const lens = world.clone()
+  lens.fov = vm.rig.viewFov!
+  lens.updateProjectionMatrix()
+  for (const attachment of [vm.shotgun.muzzle, vm.shotgun.port]) {
+    const point = attachment.getWorldPosition(new T.Vector3()).project(lens)
+    const effect = vm.effectPoint(attachment, world).project(world)
+    expect(effect.x).toBeCloseTo(point.x, 8)
+    expect(effect.y).toBeCloseTo(point.y, 8)
+  }
+  vm.dispose()
 })

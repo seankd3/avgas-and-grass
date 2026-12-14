@@ -103,8 +103,10 @@ export function createPipeline(
     }
   }
 
-  let foreground: T.Object3D | undefined
-  function setViewModel(rig: T.Object3D) {
+  type Foreground = T.Object3D & { viewFov?: number }
+  const lens = new T.PerspectiveCamera()
+  let foreground: Foreground | undefined
+  function setViewModel(rig: Foreground) {
     foreground = rig
   }
 
@@ -177,14 +179,24 @@ export function createPipeline(
         translateCabin(-1)
         shifted = true
       }
-      camera.layers.set(cabin)
-      camera.near = 0.012
-      camera.far = 8
-      camera.updateProjectionMatrix()
+      // Keep the horizon, binocular zoom and post-processing on the world
+      // projection. A held gun has its own lens in this existing depth pass.
+      const fov = hands && foreground?.viewFov
+      const close = fov ? lens : camera
+      if (fov) {
+        lens.position.copy(camera.position)
+        lens.quaternion.copy(camera.quaternion)
+        lens.aspect = camera.aspect
+        lens.fov = fov
+      }
+      close.layers.set(cabin)
+      close.near = 0.012
+      close.far = 8
+      close.updateProjectionMatrix()
       renderer.autoClearColor = false
       scene.background = null
       scene.matrixWorldAutoUpdate = false
-      renderer.render(scene, camera)
+      renderer.render(scene, close)
     } finally {
       if (post && renderer.getRenderTarget()) renderer.setRenderTarget(null)
       if (frame) renderer.setViewport(viewport)

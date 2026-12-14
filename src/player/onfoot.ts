@@ -13,7 +13,7 @@ import { canCapacity, fill, fillTanks, gallon, pour, tankCapacity, type Tanks } 
 import { busy, newGun, rounds, specs, update as updateGun, type Gun, type GunKind } from './guns'
 import { Controls, type Intent } from './input'
 import * as I from './inventory'
-import { pitchLimit, StickLook, mouse, zoomScale } from './look'
+import { lookForward, shotDirection, pitchLimit, StickLook, mouse, zoomScale } from './look'
 import { itemModel, materials, modelOffset, shellModel, tarp as tarpModel } from './models'
 import { flightSuit } from './pilot'
 import type { CockpitControls } from '../cockpit/interaction'
@@ -232,9 +232,7 @@ export async function onFoot(d: Deps) {
   const forward = (out: T.Vector3) => out.set(Math.sin(yaw), 0, -Math.cos(yaw))
   const eyePos = (out: T.Vector3) => out.copy(phys.feet).setY(phys.feet.y + eye)
   function lookDir(out: T.Vector3) {
-    const p = pitch + kickPitch,
-      y = yaw + kickYaw
-    return out.set(Math.sin(y) * Math.cos(p), Math.sin(p), -Math.cos(y) * Math.cos(p))
+    return lookForward(out, yaw + kickYaw, pitch + kickPitch)
   }
   // Sets something down in front of the feet, or throws it.
   function release(c: I.Carried, thrown: boolean) {
@@ -276,12 +274,16 @@ export async function onFoot(d: Deps) {
   // The kit laid out on a tarp behind the right wing at Spruce Creek, and a full can by the drums.
   const tarp = tarpModel(mats)
   world.add(tarp)
-  function layOut() {
-    for (const it of [...items.values()]) {
-      phys.removeItem(it.id)
-      it.mesh.removeFromParent()
+  function clearItems() {
+    for (const it of items.values()) {
+      take(it)
+      it.mesh.traverse(o => (o as T.Mesh).geometry?.dispose())
+      for (const m of it.glow) m.dispose()
     }
     items.clear()
+  }
+  function layOut() {
+    clearItems()
     inv = I.empty()
     setDoor(false)
     const at = (x: number, z: number, lift: number) => new T.Vector3(x, altitude(x, z) + lift, z)
@@ -456,19 +458,27 @@ export async function onFoot(d: Deps) {
     return pos
   }
 
+  // Camera bob also moves the origin of a shot. Interactions continue
+  // to use the standing/crouched eye, independent of the gait cycle.
+  function walkingEye(out: T.Vector3) {
+    const speed = grounded ? Math.min(1.5, horizontal.length() / move.walk) : 0
+    const motion = speed * (1 - 0.85 * aim)
+    eyePos(out)
+    out.y += (0.014 - Math.abs(Math.cos(bob)) * 0.028) * motion + dip * 0.1
+    return Math.sin(bob) * 0.006 * motion
+  }
+
   // Shooting.
   function shoot(kind: GunKind) {
     const s = specs[kind]
-    const e = eyePos(new T.Vector3()),
-      base = lookDir(new T.Vector3())
+    const e = new T.Vector3(), base = lookDir(new T.Vector3())
+    walkingEye(e)
     const right = tmp.crossVectors(base, up).normalize().clone(),
       upward = tmp2.crossVectors(right, base).normalize().clone()
     const moving = Math.min(1, horizontal.length() / move.walk)
     const spread = s.spread * (1 + (1 - aim) * (kind === 'shotgun' ? 1.2 : 5)) * (1 + moving * (1 - aim))
     for (let i = 0; i < s.pellets; i++) {
-      const r = spread * Math.sqrt(Math.random()),
-        a = Math.random() * Math.PI * 2
-      const dir = base.clone().addScaledVector(right, Math.cos(a) * r).addScaledVector(upward, Math.sin(a) * r).normalize()
+      const dir = shotDirection(base, right, upward, spread, aim, i)
       const hit = phys.ray(e, dir, s.range)
       let target: { id: string; distance: number } | null = null
       for (const t of targets) {
@@ -489,31 +499,26 @@ export async function onFoot(d: Deps) {
     kickPitch += k * (0.7 + 0.3 * Math.random()) * (1 - 0.35 * aim)
     kickYaw += (Math.random() - 0.5) * k * 0.4
     sfx.shot(kind)
-    fx.muzzle(view.muzzle(new T.Vector3()), base)
+    fx.muzzle(view.effectPoint(view[kind].muzzle, d.camera), base)
   }
   function emit(h: Hit) {
     for (const fn of listeners) fn(h)
   }
+  let hullDelay = 0
   function gunEvents(kind: GunKind, events: string[], spentBefore: number) {
     for (const ev of events) {
       if (ev === 'fire') shoot(kind)
       else if (ev === 'dry') sfx.dry()
       else if (ev === 'pump') {
         sfx.pump()
-        // A spent hull flies out of the ejection port.
-        setTimeout(() => {
-          if (!d.walking()) return
-          const hull = shellModel(mats)
-          const v = tmp.set(1, 0.4, 0.1).applyQuaternion(tq.setFromEuler(new T.Euler(0, -yaw, 0))).multiplyScalar(2.6).add(horizontal)
-          fx.eject(hull, view.port(new T.Vector3()), v)
-        }, 90)
+        hullDelay = 0.09
       } else if (ev === 'insert') sfx.insert()
       else if (ev === 'open') sfx.open()
       else if (ev === 'eject') {
         sfx.eject()
         for (let i = 0; i < spentBefore; i++) {
           const c = new T.Mesh(new T.CylinderGeometry(0.0062, 0.0062, 0.032, 10), mats.brass)
-          fx.eject(c, view.muzzle(new T.Vector3()).add(tmp.set(0, -0.12, 0.2).applyQuaternion(tq.setFromEuler(new T.Euler(0, -yaw, 0)))), tmp2.set((Math.random() - 0.5) * 0.6, -0.5, (Math.random() - 0.5) * 0.6))
+          fx.eject(c, view.effectPoint(view.revolver.cylinder, d.camera), tmp2.set((Math.random() - 0.5) * 0.6, -0.5, (Math.random() - 0.5) * 0.6))
         }
       } else if (ev === 'load') sfx.load()
       else if (ev === 'close') sfx.close()
@@ -525,6 +530,14 @@ export async function onFoot(d: Deps) {
     clock += dt
     fit.update(dt)
     fx.update(dt)
+    // Game time only. A paused or hot-swapped scene cannot emit a late case.
+    if (hullDelay > 0) {
+      hullDelay = walking ? Math.max(0, hullDelay - dt) : 0
+      if (!hullDelay && walking && view.shotgun.root.visible) {
+        const v = tmp.set(1, 0.4, 0.1).applyQuaternion(tq.setFromEuler(new T.Euler(0, -yaw, 0))).multiplyScalar(2.6).add(horizontal)
+        fx.eject(shellModel(mats), view.effectPoint(view.shotgun.port, d.camera), v)
+      }
+    }
     if (!walking) {
       if (walkingBefore) {
         controls.release()
@@ -630,6 +643,7 @@ export async function onFoot(d: Deps) {
     const wantAim = !!g && i.aim && !binoculars && view.ready
     if (wantAim) sprinting = false
     aim += ((wantAim ? 1 : 0) - aim) * Math.min(1, dt / 0.11)
+    if (wantAim && aim > 0.995) aim = 1
     if (g && h2) {
       const fire = i.fire && view.ready && !binoculars
       if (fire) sprinting = false
@@ -814,12 +828,7 @@ export async function onFoot(d: Deps) {
     camera.fov = (fov.base + (aimFov - fov.base) * aim) / spot
     if (transition) worldPose(sample(transition.keys, transition.t), camera.position, camera.quaternion)
     else {
-      const speed = grounded ? Math.min(1.5, horizontal.length() / move.walk) : 0
-      const steady = 1 - 0.85 * aim
-      const by = -Math.abs(Math.cos(bob)) * 0.028 * speed * steady + 0.014 * speed * steady
-      const roll = Math.sin(bob) * 0.006 * speed * steady
-      eyePos(camera.position)
-      camera.position.y += by + dip * 0.1
+      const roll = walkingEye(camera.position)
       camera.rotation.set(pitch + kickPitch, -(yaw + kickYaw), roll, 'YXZ')
     }
     camera.updateMatrixWorld()
@@ -854,11 +863,7 @@ export async function onFoot(d: Deps) {
   }
   function restore(s: Saved | null | undefined) {
     if (!s || s.v !== 1) return false
-    for (const it of [...items.values()]) {
-      phys.removeItem(it.id)
-      it.mesh.removeFromParent()
-    }
-    items.clear()
+    clearItems()
     serial = s.serial
     for (const si of s.items) {
       const it = makeItem(si.kind, si.id)
@@ -995,13 +1000,10 @@ export async function onFoot(d: Deps) {
       fx.dispose()
       pilot.dispose()
       view.dispose()
+      clearItems()
       fit.dispose()
       d.scene.remove(world)
       world.traverse((o) => (o as T.Mesh).geometry?.dispose())
-      for (const it of items.values()) {
-        it.mesh.traverse((o) => (o as T.Mesh).geometry?.dispose())
-        for (const m of it.glow) m.dispose()
-      }
       for (const t of mats.textures) t.dispose()
       for (const m of Object.values(mats)) if (m instanceof T.Material) m.dispose()
       phys.dispose()

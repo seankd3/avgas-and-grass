@@ -1,3 +1,5 @@
+import type * as T from 'three'
+
 // Shooter-style view control, shared by the stick and the mouse.
 //
 // Stick: a radial dead zone (the direction is kept, so diagonals are not squashed), the same
@@ -46,3 +48,15 @@ export function zoomScale(fov: number, baseFov: number) {
 }
 
 export const pitchLimit = [-1.45, 1.4] as const
+
+// The view centre is independent of lens and camera roll.
+export function lookForward(out: T.Vector3, yaw: number, pitch: number) {
+  return out.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch))
+}
+
+export function shotDirection(base: T.Vector3, right: T.Vector3, up: T.Vector3, spread: number, aim: number, index: number) {
+  // At full aim the first trace is the centre. Other pellets retain their spread.
+  if (aim === 1 && index === 0) return base.clone()
+  const radius = spread * Math.sqrt(Math.random()), angle = Math.random() * Math.PI * 2
+  return base.clone().addScaledVector(right, Math.cos(angle) * radius).addScaledVector(up, Math.sin(angle) * radius).normalize()
+}

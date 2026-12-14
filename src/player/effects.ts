@@ -267,6 +267,8 @@ export function particles(scene: T.Scene) {
     },
     dispose() {
       scene.remove(group)
+      for (const c of cases) c.mesh.traverse(o => (o as T.Mesh).geometry?.dispose())
+      cases.length = 0
       smoke.dispose()
       for (const p of puffs) p.sprite.material.dispose()
     },

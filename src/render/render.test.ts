@@ -217,3 +217,34 @@ it('clears world depth for the on-foot rig and reuses the sun shadow even after 
   ])
   pipeline.dispose()
 })
+
+it('uses a separate foreground lens at world and binocular FOVs without touching the world projection', () => {
+  const scene = new T.Scene(), sun = new T.DirectionalLight()
+  const rig = Object.assign(new T.Group(), { viewFov: 52 })
+  const world = new T.PerspectiveCamera(62, 16 / 9, 0.045, 17000)
+  world.position.set(300, 400, 500)
+  world.rotation.set(0.2, -0.7, 0)
+  scene.add(sun, rig)
+  const passes: number[] = []
+  const renderer = {
+    autoClearColor: true,
+    render(_scene: T.Scene, lens: T.PerspectiveCamera) {
+      passes.push(lens.fov)
+      expect(lens === world).toBe(this.autoClearColor)
+      expect(lens.position.equals(world.position)).toBe(true)
+      expect(lens.quaternion.equals(world.quaternion)).toBe(true)
+      expect(lens.aspect).toBe(world.aspect)
+    },
+  }
+  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, new T.Group(), sun)
+  pipeline.setViewModel(rig)
+  for (const fov of [62, 46, 8]) {
+    world.fov = fov
+    world.updateProjectionMatrix()
+    const projection = world.projectionMatrix.clone()
+    pipeline.render(world, false)
+    expect(world.projectionMatrix.equals(projection)).toBe(true)
+  }
+  expect(passes).toEqual([62, 52, 46, 52, 8, 52])
+  pipeline.dispose()
+})

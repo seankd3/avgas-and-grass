@@ -12,6 +12,8 @@ type Grip = {
   bend: Bend[]
   thumb: [Point, Point, Point]
   indexLift?: number
+  wristBend?: number
+  wristTurn?: number
   spread?: number
   split?: number
 }
@@ -28,20 +30,24 @@ const grips = {
   // Side of the palm against the wood. Keep the thumb on this side of
   // the comb and let the first finger extend separately from the fist.
   wrist: {
+    wristBend: 1.03,
     indexLift: 0.12,
     back: 38, bend: [[1, 9, 53], [4, 73, 123], [7, 73, 128], [11, 75, 141]],
     thumb: [[24, 44, 38], [29, 58, 8], [32, 58, -23]],
   },
   pistol: {
+    wristBend: 0.86,
     indexLift: 0.07,
     back: 37, bend: [[2, 51, 95], [9, 76, 126], [12, 78, 128], [22, 84, 126]],
     thumb: [[2, 34, 32], [-29, 39, 20], [-32, 37, -10]],
   },
   cup: {
+    wristBend: 0.86,
     back: 57, bend: [[1, 51, 90], [7, 47, 96], [12, 50, 97], [17, 56, 106]],
     thumb: [[42, 44, 17], [43, 54, -14], [37, 56, -46]],
   },
   forend: {
+    wristTurn: 0.72,
     ...round(22),
     thumb: [[0, 35, 40], [-19, 48, 31], [-28, 63, 26]],
   },
@@ -158,7 +164,8 @@ const circle = Array.from({ length: stride }, (_, j) => {
 })
 
 export function glove(m: T.Material) {
-  const palm = gauntlet(m)
+  const palm = new T.Group(), cuff = gauntlet(m)
+  palm.add(cuff)
   const skin = new T.BufferGeometry()
   const count = rows.length * digits.length * stride
   const pos = new T.BufferAttribute(new Float32Array(count * 3), 3).setUsage(T.DynamicDrawUsage)
@@ -186,7 +193,10 @@ export function glove(m: T.Material) {
   const bones = Array.from({ length: 4 }, () => new T.Vector3())
   const point = new T.Vector3(), d = new T.Vector3(), radial = new T.Vector3(), lateral = new T.Vector3()
   const a = new T.Vector3(), b = new T.Vector3()
-  const up = new T.Vector3(0, 1, 0)
+  const up = new T.Vector3(0, 1, 0), socket = new T.Vector3()
+  function onPalm(point: T.Vector3) {
+    return point.multiply(cuff.scale).applyQuaternion(cuff.quaternion).addScaledVector(cuff.position, 1000)
+  }
   let lastFrom: Grasp, lastTo: Grasp, lastT: number
   function flex(from: Grasp, to: Grasp = from, t = 0) {
     if (from === lastFrom && to === lastTo && t === lastT) return
@@ -197,10 +207,21 @@ export function glove(m: T.Material) {
     const back = blend(start.back, end.back, t)
     const split = blend(start.split ?? 0, end.split ?? 0, t)
     palm.position.x = (back - 39) / 1000
+    // Bend at the knuckles, with the finger roots still inside the
+    // leather. The fingertips and their prop contacts remain independent.
+    const bend = blend(start.wristBend ?? 0, end.wristBend ?? 0, t)
+    const turn = blend(start.wristTurn ?? 0, end.wristTurn ?? 0, t)
+    cuff.rotation.set(bend, turn, 0)
+    const taper = 1 - 0.11 * (bend + turn)
+    cuff.scale.set(taper, taper, 1)
+    const pivot = 0.033 - 0.025 * turn
+    cuff.position.set(0, 0, -pivot).applyQuaternion(cuff.quaternion).z += pivot
     let k = 0
     for (const [digit, [y, z, radius, ...length]] of digits.entries()) {
       const thumb = digit === 4
       bones[0].set(thumb ? 30 : 39, y, z)
+      if (thumb) onPalm(bones[0])
+      onPalm(socket.set(38, thumb ? 10 : y * 0.9, thumb ? 59 : 20))
       for (let i = 0; i < 3; i++) {
         if (thumb) {
           bones[i + 1].set(...start.thumb[i]).lerp(a.set(...end.thumb[i]), t).x += 39 - back
@@ -230,7 +251,7 @@ export function glove(m: T.Material) {
         radial.crossVectors(d, up).normalize()
         lateral.crossVectors(radial, d).normalize()
         const base = thumb && s < 1 ? 1.06 + 0.4 * (1 - s) : 1
-        if (s < 0) point.lerp(a.set(38, thumb ? 10 : y * 0.9, thumb ? 59 : 20), -s * 2.45)
+        if (s < 0) point.lerp(socket, -s * 2.45)
         for (const [x, y] of circle) {
           const w = x * radius * size * base, h = y * radius * size * base * 0.96
           pos.setXYZ(k++, (point.x + radial.x * w + lateral.x * h) / 1000,
@@ -250,5 +271,5 @@ export function glove(m: T.Material) {
     skin.computeBoundingBox()
   }
   flex('stick')
-  return { palm, flex }
+  return { palm, cuff, flex }
 }

@@ -1,12 +1,14 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { surface } from './finishes'
+import { shotgun, revolver } from './weapons'
 import { finish } from './clothing'
 import { gloveFinish } from './hide'
 import { random } from '../land'
 import type { Kind } from './inventory'
 
-// Procedural, physically based models of what the player handles. Guns point down -z with the
-// origin at the firing hand; `sight` is the height of the sight line above that origin.
+export { shotgun, revolver, shellModel, type Shotgun, type Revolver } from './weapons'
+
 type Paint = (ctx: CanvasRenderingContext2D, w: number, h: number) => void
 function canvasTexture(w: number, h: number, paint: Paint, srgb = true) {
   const c = document.createElement('canvas')
@@ -60,35 +62,8 @@ export function materials() {
   env.mapping = T.EquirectangularReflectionMapping
   env.wrapS = env.wrapT = T.ClampToEdgeWrapping
 
-  const walnut = canvasTexture(512, 128, (ctx, w, h) => {
-    const rng = random(17)
-    ctx.fillStyle = '#4a2a16'
-    ctx.fillRect(0, 0, w, h)
-    for (let i = 0; i < 70; i++) {
-      const y0 = rng() * h,
-        a = 2 + rng() * 9,
-        f = 0.004 + rng() * 0.02,
-        ph = rng() * 7
-      ctx.strokeStyle = `rgba(${20 + rng() * 30},${10 + rng() * 14},${4},${0.25 + rng() * 0.4})`
-      ctx.lineWidth = 0.6 + rng() * 2.2
-      ctx.beginPath()
-      for (let x = 0; x <= w; x += 4) ctx.lineTo(x, y0 + Math.sin(x * f + ph) * a + Math.sin(x * f * 3.1) * a * 0.3)
-      ctx.stroke()
-    }
-    ctx.fillStyle = 'rgba(140,80,40,0.12)'
-    for (let i = 0; i < 400; i++) ctx.fillRect(rng() * w, rng() * h, 1 + rng() * 6, 1)
-  })
+  const walnut = surface(true), steel = surface(false)
   const grain = canvasTexture(128, 128, (ctx, w, h) => speckle(ctx, w, h, 5, 150, 90), false)
-  const brushed = canvasTexture(256, 64, (ctx, w, h) => {
-    const rng = random(23)
-    ctx.fillStyle = '#8a8a8a'
-    ctx.fillRect(0, 0, w, h)
-    for (let i = 0; i < 500; i++) {
-      const v = 100 + rng() * 80
-      ctx.fillStyle = `rgb(${v},${v},${v})`
-      ctx.fillRect(rng() * w, rng() * h, 20 + rng() * 120, 1)
-    }
-  }, false)
   const canvasWeave = canvasTexture(128, 128, (ctx, w, h) => {
     const img = ctx.createImageData(w, h)
     const rng = random(77)
@@ -135,14 +110,13 @@ export function materials() {
   const std = (o: T.MeshStandardMaterialParameters) => new T.MeshStandardMaterial({ envMap: env, envMapIntensity: 1, ...o })
   const m = {
     env,
-    blued: std({ color: 0x23272c, metalness: 1, roughness: 0.34, roughnessMap: grain }),
+    blued: std({ ...steel, vertexColors: true, metalness: 0.88, roughness: 0.47, envMapIntensity: 1.45 }),
     parkerized: std({ color: 0x34362f, metalness: 0.75, roughness: 0.62, roughnessMap: grain }),
-    stainless: std({ color: 0xc4c7c8, metalness: 1, roughness: 0.27, roughnessMap: brushed }),
+    stainless: std({ ...steel, vertexColors: true, metalness: 0.9, roughness: 0.41, envMapIntensity: 1.22 }),
     bore: std({ color: 0x050505, metalness: 0.6, roughness: 0.6 }),
     walnut: new T.MeshPhysicalMaterial({
-      map: walnut,
-      roughness: 0.48,
-      roughnessMap: grain,
+      ...walnut,
+      roughness: 0.58,
       clearcoat: 0.55,
       clearcoatRoughness: 0.35,
       envMap: env,
@@ -164,36 +138,43 @@ export function materials() {
     batten: std({ color: 0x6d4f2e, roughness: 0.85, roughnessMap: grain }),
     tarp: std({ color: 0x4d5235, roughness: 0.95, bumpMap: canvasWeave, bumpScale: 1.2 }),
     flash: new T.MeshBasicMaterial({
-      color: 0xffc070,
+      color: 0xffddac,
+      forceSinglePass: true,
       transparent: true,
       opacity: 0,
       blending: T.AdditiveBlending,
       depthWrite: false,
       side: T.DoubleSide,
       map: canvasTexture(128, 128, (ctx, w, h) => {
-        const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2)
-        g.addColorStop(0, 'rgba(255,255,240,1)')
-        g.addColorStop(0.25, 'rgba(255,190,90,0.85)')
-        g.addColorStop(1, 'rgba(255,90,20,0)')
-        ctx.fillStyle = g
+        const rng = random(55)
         ctx.translate(w / 2, h / 2)
-        for (let i = 0; i < 7; i++) {
-          ctx.rotate((Math.PI * 2) / 7)
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, w / 2)
+        g.addColorStop(0, 'rgba(255,255,250,1)')
+        g.addColorStop(0.18, 'rgba(255,232,160,0.92)')
+        g.addColorStop(0.47, 'rgba(255,145,48,0.45)')
+        g.addColorStop(1, 'rgba(255,70,10,0)')
+        ctx.fillStyle = g
+        ctx.globalAlpha = 0.62
+        ctx.fillRect(-w / 2, -h / 2, w, h)
+        ctx.globalAlpha = 0.5
+        for (let i = 0; i < 22; i++) {
+          ctx.rotate(0.23 + rng() * 0.32)
           ctx.beginPath()
-          ctx.moveTo(-6, 0)
-          ctx.lineTo(0, -h / 2)
-          ctx.lineTo(6, 0)
+          ctx.moveTo(-4 - 14 * rng(), 0)
+          const reach = -h * (0.16 + rng() * 0.33)
+          ctx.bezierCurveTo(-12, -19, 4, reach + 9, rng() * 17, reach)
+          ctx.quadraticCurveTo(6, -24, 12, 0)
+          ctx.fill()
+          ctx.beginPath()
+          ctx.arc(rng() * 13, reach, 0.7 + rng() * 2, 0, Math.PI * 2)
           ctx.fill()
         }
-        ctx.beginPath()
-        ctx.arc(0, 0, w / 4, 0, Math.PI * 2)
-        ctx.fill()
       }),
     }),
     textures: [] as T.Texture[],
   }
   m.textures = [
-    env, walnut, grain, brushed, canvasWeave, m.leather.map!, m.leather.normalMap!, m.fabric.map!, m.fabric.normalMap!,
+    env, ...Object.values(walnut), grain, ...Object.values(steel), canvasWeave, m.leather.map!, m.leather.normalMap!, m.fabric.map!, m.fabric.normalMap!,
     planks, stencil, m.flash.map!, m.glove.map!, m.glove.normalMap!, m.glove.roughnessMap!,
   ]
   return m
@@ -211,216 +192,6 @@ function add(parent: T.Object3D, geo: T.BufferGeometry, mat: T.Material, x = 0, 
 }
 const boxAt = (p: T.Object3D, mat: T.Material, x: number, y: number, z: number, w: number, h: number, d: number) =>
   add(p, new T.BoxGeometry(w, h, d), mat, x, y, z)
-// A cylinder along z from z0 to z1.
-function tube(p: T.Object3D, mat: T.Material, x: number, y: number, z0: number, z1: number, r: number, r1 = r, sides = 24) {
-  const o = add(p, new T.CylinderGeometry(r1, r, Math.abs(z1 - z0), sides), mat, x, y, (z0 + z1) / 2)
-  o.rotation.x = (Math.PI / 2) * (z1 < z0 ? -1 : 1)
-  return o
-}
-// A side profile (z, y pairs) extruded across x, centered.
-function profile(p: T.Object3D, mat: T.Material, pts: [number, number][], width: number, bevel = 0.004) {
-  const s = new T.Shape()
-  pts.forEach(([z, y], i) => (i ? s.lineTo(z, y) : s.moveTo(z, y)))
-  const g = new T.ExtrudeGeometry(s, { depth: width - bevel * 2, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 3, curveSegments: 8 })
-  g.translate(0, 0, -(width - bevel * 2) / 2)
-  // Turn so the profile's first coordinate runs along model z and the extrusion runs across x.
-  g.rotateY(-Math.PI / 2)
-  // Box-project UVs along the length so wood grain runs down the stock.
-  const pos = g.attributes.position as T.BufferAttribute
-  const uv = new Float32Array(pos.count * 2)
-  for (let i = 0; i < pos.count; i++) {
-    uv[i * 2] = pos.getZ(i) * 2.2
-    uv[i * 2 + 1] = pos.getY(i) * 2.2 + pos.getX(i) * 0.5
-  }
-  g.setAttribute('uv', new T.BufferAttribute(uv, 2))
-  g.computeVertexNormals()
-  return add(p, g, mat)
-}
-
-export type Shotgun = ReturnType<typeof shotgun>
-export function shotgun(m: Materials) {
-  const root = new T.Group()
-  const g = new T.Group()
-  root.add(g)
-  // Built with the wrist of the stock at (0, 0.02, 0.05); shifted so the hand is the origin.
-  g.position.set(0, -0.02, -0.05)
-  const axis = 0.058
-  // Receiver, with an ejection port and a loading port.
-  add(g, new RoundedBoxGeometry(0.036, 0.074, 0.215, 3, 0.006), m.blued, 0, 0.04, -0.127)
-  boxAt(g, m.bore, 0.0182, 0.05, -0.15, 0.002, 0.024, 0.06)
-  boxAt(g, m.bore, 0, 0.0025, -0.16, 0.022, 0.002, 0.07)
-  // Barrel, magazine tube, cap and the clamp that joins them.
-  tube(g, m.blued, 0, axis, -0.234, -0.745, 0.0118)
-  tube(g, m.bore, 0, axis, -0.744, -0.7465, 0.0095)
-  tube(g, m.blued, 0, 0.031, -0.234, -0.68, 0.0112)
-  tube(g, m.blued, 0, 0.031, -0.68, -0.703, 0.0128, 0.012)
-  boxAt(g, m.blued, 0, 0.044, -0.655, 0.022, 0.04, 0.016)
-  // Rifle sights for slugs: a ramp front sight with a bead and a ghost ring on the receiver.
-  boxAt(g, m.blued, 0, axis + 0.016, -0.728, 0.006, 0.012, 0.022)
-  const bead = add(g, new T.SphereGeometry(0.0022, 12, 8), m.orange, 0, axis + 0.0235, -0.73)
-  const ring = add(g, new T.TorusGeometry(0.0062, 0.0016, 8, 20), m.blued, 0, axis + 0.0235, -0.07)
-  boxAt(g, m.blued, 0, 0.0815, -0.07, 0.016, 0.006, 0.016)
-  for (const s of [-1, 1]) boxAt(g, m.blued, s * 0.008, 0.087, -0.07, 0.003, 0.012, 0.012)
-  // Pump: a ribbed walnut forend on two action bars.
-  const pump = new T.Group()
-  g.add(pump)
-  const forend = tube(pump, m.walnut, 0, 0.034, -0.3, -0.49, 0.0215, 0.0215, 28)
-  forend.scale.set(1, 1, 1.12)
-  for (let i = 0; i < 9; i++) tube(pump, m.bore, 0, 0.034, -0.33 - i * 0.017, -0.333 - i * 0.017, 0.0218)
-  for (const s of [-1, 1]) boxAt(pump, m.blued, s * 0.012, 0.028, -0.27, 0.002, 0.006, 0.14)
-  // Trigger and guard.
-  boxAt(g, m.blued, 0, -0.012, -0.075, 0.012, 0.004, 0.09)
-  boxAt(g, m.blued, 0, -0.002, -0.032, 0.012, 0.02, 0.004)
-  const trigger = boxAt(g, m.blued, 0, 0.0, -0.068, 0.005, 0.022, 0.006)
-  trigger.rotation.x = 0.25
-  // Walnut stock with a black recoil pad and sling swivels.
-  profile(
-    g,
-    m.walnut,
-    [
-      [-0.02, 0.074],
-      [0.06, 0.06],
-      [0.14, 0.054],
-      [0.33, 0.05],
-      [0.33, -0.1],
-      [0.2, -0.06],
-      [0.08, -0.012],
-      [0.033, -0.025],
-      [0.018, -0.057],
-      [-0.007, -0.05],
-      [-0.02, 0.004],
-    ],
-    0.04,
-  )
-  profile(g, m.rubber, [[0.33, 0.052], [0.355, 0.054], [0.355, -0.104], [0.33, -0.102]], 0.044, 0.003)
-  add(g, new T.TorusGeometry(0.008, 0.0015, 6, 12), m.blued, 0, -0.08, 0.27).rotation.y = Math.PI / 2
-  add(g, new T.TorusGeometry(0.008, 0.0015, 6, 12), m.blued, 0, 0.012, -0.692).rotation.y = Math.PI / 2
-  // Side saddle on the left of the receiver, showing the reserve shells.
-  boxAt(g, m.parkerized, -0.0205, 0.04, -0.13, 0.003, 0.05, 0.13)
-  const saddle: T.Object3D[] = []
-  for (let i = 0; i < 6; i++) {
-    const shell = shellModel(m)
-    shell.position.set(-0.033, 0.04, -0.075 - i * 0.021)
-    g.add(shell)
-    saddle.push(shell)
-  }
-  const muzzle = new T.Object3D()
-  muzzle.position.set(0, axis, -0.76)
-  g.add(muzzle)
-  const port = new T.Object3D()
-  port.position.set(0.02, 0.05, -0.15)
-  g.add(port)
-  const support = new T.Object3D() // where the left hand holds the pump
-  support.position.set(0, forend.position.y, forend.position.z)
-  pump.add(support)
-  return { root, pump, saddle, trigger, muzzle, port, support, bead, ring, sight: axis + 0.0235 - 0.02, length: 0.84 }
-}
-export function shellModel(m: Materials) {
-  const shell = new T.Group()
-  add(shell, new T.CylinderGeometry(0.0103, 0.0103, 0.05, 16), m.hull, 0, 0.006, 0)
-  add(shell, new T.CylinderGeometry(0.0108, 0.0108, 0.017, 16), m.brass, 0, -0.025, 0)
-  return shell
-}
-
-export type Revolver = ReturnType<typeof revolver>
-export function revolver(m: Materials) {
-  const root = new T.Group()
-  const g = new T.Group()
-  root.add(g)
-  g.position.set(0, 0, 0.01)
-  const axis = 0.047
-  // Frame: top strap, the window around the cylinder, and the grip frame.
-  add(g, new RoundedBoxGeometry(0.034, 0.012, 0.085, 2, 0.003), m.stainless, 0, axis + 0.025, -0.046)
-  add(g, new RoundedBoxGeometry(0.034, 0.03, 0.03, 2, 0.004), m.stainless, 0, axis - 0.004, -0.009)
-  add(g, new RoundedBoxGeometry(0.034, 0.032, 0.016, 2, 0.003), m.stainless, 0, axis - 0.01, -0.09)
-  add(g, new RoundedBoxGeometry(0.03, 0.02, 0.11, 2, 0.004), m.stainless, 0, axis - 0.027, -0.05)
-  // Barrel with a full underlug, rib, crown and a ramp front sight with an orange insert.
-  tube(g, m.stainless, 0, axis, -0.098, -0.2, 0.0095)
-  add(g, new RoundedBoxGeometry(0.019, 0.017, 0.1, 2, 0.004), m.stainless, 0, axis - 0.013, -0.149)
-  boxAt(g, m.stainless, 0, axis + 0.0105, -0.15, 0.011, 0.004, 0.1)
-  tube(g, m.bore, 0, axis, -0.1995, -0.2005, 0.0062)
-  boxAt(g, m.stainless, 0, axis + 0.021, -0.188, 0.0035, 0.019, 0.02)
-  boxAt(g, m.orange, 0, axis + 0.027, -0.181, 0.0037, 0.005, 0.005)
-  // Rear sight: a notched blade on the top strap; the sight line runs along the notch floor.
-  for (const s of [-1, 1]) boxAt(g, m.blued, s * 0.0042, axis + 0.034, -0.012, 0.0042, 0.007, 0.012)
-  // Cylinder on a crane that swings out to the left for loading.
-  const crane = new T.Group()
-  crane.position.y = axis - 0.02
-  g.add(crane)
-  // The cylinder axis sits below the bore, so the chamber at twelve o'clock lines up with it.
-  const cylinder = new T.Group()
-  cylinder.position.set(0.012, 0.02 - 0.0128, -0.052)
-  crane.add(cylinder)
-  const drum = add(cylinder, new T.CylinderGeometry(0.0205, 0.0205, 0.044, 6 * 6), m.stainless)
-  drum.rotation.x = Math.PI / 2
-  // Keep the short connecting arm seated at both ends while the drum
-  // swings out. Return its centre in item space for the animated hand.
-  const bridge = boxAt(g, m.stainless, 0, 0, 0, 0.01, 0.012, 1)
-  const hinge = new T.Vector3(-0.011, 0.022, -0.088)
-  const center = new T.Vector3(), span = new T.Vector3(), forward = new T.Vector3(0, 0, 1)
-  function swing(amount: number) {
-    crane.rotation.z = amount * 1.3
-    crane.position.x = -0.012 - 0.04 * amount
-    center.copy(cylinder.position).applyQuaternion(crane.quaternion).add(crane.position)
-    span.subVectors(center, hinge)
-    span.z -= 0.017
-    bridge.position.copy(hinge).addScaledVector(span, 0.5)
-    bridge.scale.z = span.length()
-    bridge.quaternion.setFromUnitVectors(forward, span.normalize())
-    return center.add(g.position)
-  }
-  swing(0)
-  const chambers: { round: T.Object3D; nose: T.Object3D }[] = []
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2
-    const x = Math.sin(a) * 0.0128,
-      y = Math.cos(a) * 0.0128
-    // Flutes between chambers.
-    const flute = boxAt(cylinder, m.blued, Math.sin(a + Math.PI / 6) * 0.0205, Math.cos(a + Math.PI / 6) * 0.0205, 0, 0.004, 0.004, 0.03)
-    flute.rotation.z = -(a + Math.PI / 6)
-    tube(cylinder, m.bore, x, y, 0.0221, 0.0223, 0.0058)
-    tube(cylinder, m.bore, x, y, -0.0221, -0.0223, 0.0058)
-    const round = new T.Group()
-    round.position.set(x, y, 0)
-    cylinder.add(round)
-    tube(round, m.brass, 0, 0, 0.0232, 0.0218, 0.0066) // rim at the back
-    const nose = tube(round, m.copper, 0, 0, -0.0214, -0.0226, 0.0052, 0.0035)
-    chambers.push({ round, nose })
-  }
-  // Hammer and trigger.
-  const hammer = new T.Group()
-  hammer.position.set(0, axis + 0.005, 0.004)
-  g.add(hammer)
-  const spur = boxAt(hammer, m.stainless, 0, 0.012, 0.006, 0.008, 0.026, 0.008)
-  spur.rotation.x = -0.4
-  boxAt(g, m.stainless, 0, axis - 0.052, -0.035, 0.008, 0.004, 0.05)
-  boxAt(g, m.stainless, 0, axis - 0.045, -0.06, 0.008, 0.018, 0.004)
-  const trigger = boxAt(g, m.stainless, 0, axis - 0.042, -0.034, 0.006, 0.024, 0.006)
-  trigger.rotation.x = 0.2
-  // Finger-groove rubber grip.
-  profile(
-    g,
-    m.rubber,
-    [
-      [0.012, axis - 0.022],
-      [-0.024, axis - 0.022],
-      [-0.024, axis - 0.045],
-      [-0.018, axis - 0.07],
-      [-0.006, axis - 0.1],
-      [0.002, axis - 0.125],
-      [0.03, axis - 0.13],
-      [0.038, axis - 0.1],
-      [0.03, axis - 0.06],
-      [0.022, axis - 0.03],
-    ],
-    0.038,
-    0.006,
-  )
-  const muzzle = new T.Object3D()
-  muzzle.position.set(0, axis, -0.205)
-  g.add(muzzle)
-  return { root, swing, crane, cylinder, chambers, hammer, muzzle, trigger, sight: axis + 0.0305, length: 0.3 }
-}
 
 export function jerrycan(m: Materials) {
   const root = new T.Group()
@@ -440,7 +211,7 @@ export function jerrycan(m: Materials) {
   }
   // Three handles across the top and the spout with its cap.
   for (const z of [-0.07, 0, 0.07]) {
-    tube(root, m.olive, 0, h / 2 + 0.045, z - 0.004, z + 0.004, 0.012)
+    add(root, new T.CylinderGeometry(0.012, 0.012, 0.008, 24), m.olive, 0, h / 2 + 0.045, z).rotation.x = Math.PI / 2
     for (const s of [-1, 1]) boxAt(root, m.olive, 0, h / 2 + 0.02, z + s * 0.004, 0.012, 0.05, 0.008)
   }
   const handle = boxAt(root, m.olive, 0, h / 2 + 0.05, 0, 0.022, 0.012, 0.17)

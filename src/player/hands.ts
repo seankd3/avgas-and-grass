@@ -29,7 +29,7 @@ function sleeve(m: T.Material, upper: boolean) {
 // The grip is the origin. Mirror the cut of the glove, never the elbow solve.
 export function arm(leather: T.Material, fabric: T.Material, side: 1 | -1, full = false) {
   const root = new T.Group()
-  const { palm, flex } = glove(leather)
+  const { palm, cuff, flex } = glove(leather)
   const mirror = new T.Group()
   mirror.scale.x = side
   mirror.add(palm)
@@ -43,7 +43,11 @@ export function arm(leather: T.Material, fabric: T.Material, side: 1 | -1, full 
     forearm.visible = root.visible
     if (upper) upper.visible = root.visible && !!shoulder
     if (!root.visible) return
-    wrist.set((0.035 + palm.position.x) * side, -0.009, 0.118).applyQuaternion(root.quaternion).add(root.position)
+    // The bent glove and the sleeve share the same wrist socket.
+    forearm.scale.x = forearm.scale.y = 1 - (1 - cuff.scale.x) * 1.9
+    wrist.set(0.035, -0.009, 0.118).multiply(cuff.scale).applyQuaternion(cuff.quaternion).add(cuff.position)
+    wrist.x = (wrist.x + palm.position.x) * side
+    wrist.applyQuaternion(root.quaternion).add(root.position)
     // Seat the sleeve inside the cuff even when the wrist bends across
     // the forearm, as it does while carrying a box or aiming.
     if (!full) wrist.lerp(elbow, -0.055)

@@ -16,7 +16,7 @@ Sean's direction from live play sessions. Newest first. Each line is something S
 - **Realistic flight, not arcade.** The stick sets pitch and roll rates and the plane holds attitude when released (Sean: "a lot better"). Next: a realistic aerodynamic model, with trim on the D-pad and a trim indicator. Trim should move slowly.
 - **Themed UI.** The UI looked generic. Menus should feel like 1997 Alaska bush aviation, and in the long run the menus should become physical too.
 - **Seamless live development.** Changes land while playing with no refresh or interruption. Fullscreen stays on. Each change shows a notification.
-- **Models:** GPT-6.3 Astra for high-end modelling and visual work.
+- **Models:** GPT-6.3 Astra for all graphics, modelling and visual work. Gemini 4 Neon for performance optimization. Claude Opus for gameplay, systems, story and integration.
 - **Hardware:** always render on the RTX 3050 Ti, never the Intel iGPU. Launch the live game with `gg-play`. Hold 60 fps at minimum.
 - **The plane:** an authentic, highly detailed Piper Cub type (PA-18 Super Cub).
 - **Weather:** advanced weather: volumetric fog and clouds, rain, snow (thick, like water streaming across the glass), turbulence, icing, and rain drumming on the windshield.

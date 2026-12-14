@@ -57,6 +57,7 @@ let mode: Mode = 'home',
   practice = false,
   from = 0,
   drag = false
+let lens = 84 // cockpit field of view in degrees; D-pad → or the wheel zooms
 let yaw = 0,
   tilt = 0,
   orbit = 0,
@@ -337,6 +338,7 @@ function pollController(dt: number) {
   if (!document.hasFocus() || !pad.active) return
   inputDevice(true)
   if (pad.pressed(button.left)) live?.toggleMic()
+  if (pad.pressed(button.right) && mode === 'flight' && cockpit) lens = lens > 76 ? 66 : lens > 58 ? 50 : 84
   if (pad.pressed(button.view)) {
     if (modal === 'help') dismiss()
     else if (!modal || modal === 'pause') help()
@@ -418,7 +420,8 @@ canvas.onpointermove = (e) => {
   tilt = clamp(tilt - e.movementY * 0.004, -1.34, 1.15)
 }
 canvas.onwheel = (e) => {
-  zoom = clamp(zoom + e.deltaY * 0.001, 0.72, 2.3)
+  if (cockpit && mode === 'flight') lens = clamp(lens + e.deltaY * 0.02, 40, 90)
+  else zoom = clamp(zoom + e.deltaY * 0.001, 0.72, 2.3)
 }
 function walkStep() {
   yaw += (axis('ArrowRight', 'ArrowLeft') + pad.lookX) * step * 1.9
@@ -501,7 +504,7 @@ function updateCamera() {
     camera.position.copy(eye)
     camera.rotation.set(tilt, -yaw, 0, 'YXZ')
   } else if (cockpit) {
-    camera.fov = 84
+    camera.fov = lens
     camera.position.set(0, 0.795, -0.088).applyQuaternion(root.quaternion).add(root.position)
     camera.quaternion.copy(root.quaternion)
     camera.rotateY(-look)
@@ -652,6 +655,7 @@ function snapshot() {
     tilt,
     orbit,
     zoom,
+    lens,
     usingPad,
     keys: [...keys],
   }
@@ -667,6 +671,7 @@ function restore(s: Snapshot | null | undefined) {
   for (const k of s.keys) keys.add(k)
   orbit = s.orbit
   zoom = s.zoom
+  lens = s.lens ?? lens
   tilt = s.tilt
   if (s.mode === 'walk') {
     eye.fromArray(s.eye)

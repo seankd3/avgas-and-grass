@@ -15,6 +15,7 @@ export const button = {
   up: 12,
   down: 13,
   left: 14,
+  right: 15,
 } as const
 
 function axis(value: number, deadZone = 0.14) {

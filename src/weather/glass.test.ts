@@ -77,3 +77,51 @@ it('ices both the fixed screen and a separately hinged window, excluding sight t
   expect(panes.children[0].visible).toBe(false)
   expect(sash.panes.children[0].visible).toBe(false)
 })
+
+it('lights precipitation with the same sky light as the panes', () => {
+  const w = Object.assign(new Atmosphere(), { incident: new T.Color(0.2, 0.25, 0.3) })
+  const scene = new T.Scene()
+  precipitation(scene, w)
+  const particles = scene.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>
+  expect(particles.material.uniforms.light.value).toBe(w.incident)
+  const bare = new T.Scene()
+  precipitation(bare, new Atmosphere())
+  const unlit = bare.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>
+  expect(unlit.material.uniforms.light.value.getHex()).toBe(0xffffff)
+})
+
+it('moves drops at the same speed through a rain-to-snow front early or late in a session', () => {
+  // The slowest-falling rain drop with the largest sideways gust: rain and snow drift, as in the shader.
+  const rain = new T.Vector3(-0.45, -1.7, 0.45),
+    snow = new T.Vector3(-0.75, -0.35, 0.75)
+  const travel = (start: number) => {
+    const w = new Atmosphere()
+    w.set('rain', 0)
+    const scene = new T.Scene()
+    const update = precipitation(scene, w)
+    const fallen = (scene.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms.fallen
+      .value as T.Vector2
+    const camera = new T.PerspectiveCamera()
+    w.time = start
+    update(camera)
+    const steps: number[] = []
+    let at = rain.clone().multiplyScalar(fallen.x).addScaledVector(snow, fallen.y)
+    for (let k = 1; k <= 120; k++) {
+      w.time += 1 / 60
+      w.conditions.rain = 1 - k / 120
+      w.conditions.snow = k / 120
+      update(camera)
+      const next = rain.clone().multiplyScalar(fallen.x).addScaledVector(snow, fallen.y)
+      steps.push(next.distanceTo(at))
+      at = next
+    }
+    expect(fallen.x + fallen.y).toBeCloseTo(2, 6)
+    return steps
+  }
+  const early = travel(10),
+    late = travel(3600)
+  for (let k = 0; k < late.length; k++) {
+    expect(late[k]).toBeLessThan(rain.length() / 60 + 1e-6)
+    expect(late[k]).toBeCloseTo(early[k], 6)
+  }
+})

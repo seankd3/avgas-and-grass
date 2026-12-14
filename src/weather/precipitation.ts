@@ -18,6 +18,12 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
     travel = new T.Vector3(),
     velocity = new T.Vector3()
   const relativeOrigin = new T.Vector3()
+  // Seconds spent falling as rain and as snow. Each drop's drift is a blend
+  // of its rain and snow speeds, so a front that changes type mid-session
+  // moves drops by the time spent in each, never by session age.
+  const fallen = new T.Vector2()
+  // The sky light the airframe sees. The world builder attaches it to the weather system.
+  const incident = (weather as Atmosphere & { incident?: T.Color }).incident ?? new T.Color(1, 1, 1)
   const material = new T.ShaderMaterial({
     ...weatherBlend,
     side: T.DoubleSide,
@@ -25,8 +31,10 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
       offset: { value: travel },
       relative: { value: velocity },
       seconds: { value: 0 },
+      fallen: { value: fallen },
       frozen: { value: 0 },
       density: { value: 0 },
+      light: { value: incident },
       useSceneDepth: { value: 0 },
       sceneDepth: { value: null as T.DepthTexture | null },
       clipPlanes: { value: new T.Vector2(0.45, 17000) },
@@ -34,23 +42,38 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
     },
     vertexShader: `
       attribute vec4 seed;
-      uniform vec3 offset, relative;
+      uniform vec3 offset, relative, light;
+      uniform vec2 fallen;
       uniform float seconds, frozen, density;
       varying vec2 xy;
       varying float opacity, vDepth;
+      varying vec3 shade;
       void main(){
         const float span=${size}.;
-        vec3 p=mod(seed.xyz*span+offset,span)-.5*span;
+        // Large drops fall faster than small ones and each wanders in the gusts,
+        // so neighbouring streaks never run in parallel lines.
+        vec3 own=fract(seed.yzx*vec3(7.31,5.17,3.93));
+        vec3 rain=vec3((own.x-.5)*.9,(.5-seed.w)*3.4,(own.z-.5)*.9);
+        vec3 snow=vec3((own.x-.5)*1.5,(.5-seed.w)*.7,(own.z-.5)*1.5);
+        vec3 drift=mix(rain,snow,frozen);
+        vec3 p=mod(seed.xyz*span+offset+rain*fallen.x+snow*fallen.y,span)-.5*span;
         p.xz+=frozen*.32*sin(seconds*vec2(2.1,1.6)+seed.xz*423.);
         float r=length(p);
         float scale=.48+seed.w*.85;
-        opacity=density*smoothstep(1.15,2.,r)*(1.-smoothstep(11.,18.,r));
         vec3 eye=mat3(viewMatrix)*p;
-        vec3 motion=mat3(viewMatrix)*relative;
-        vec2 trail=(motion.xy-motion.z*eye.xy/min(-.1,eye.z))*mix(.014,.005,frozen);
+        vec3 motion=mat3(viewMatrix)*(relative+drift);
+        vec2 trail=(motion.xy-motion.z*eye.xy/min(-.1,eye.z))*mix(.011,.005,frozen)*(.75+.5*own.y);
         float width=scale*mix(.004,.018,frozen);
+        float reach=length(trail)*.5;
+        // A drop smeared along a long path covers each point for less of the
+        // exposure, so fast streaks thin out instead of drawing bright lines.
+        float smear=min(1.,sqrt((width+.05)/(width+reach)));
+        float open=smoothstep(-.12,.2,p.y/max(r,.001));
+        opacity=density*smoothstep(1.15,2.,r)*(1.-smoothstep(11.,18.,r))*smear*mix(mix(.72,1.,open),1.,frozen);
+        // Lit by the same sky as the airframe: dim under cloud, at dusk and at night.
+        shade=sqrt(clamp(light,vec3(0.),vec3(1.)))*vec3(.88,.94,1.);
         vec2 along=normalize(trail+vec2(.00001,0.));
-        eye.xy+=along*position.y*(length(trail)*.5+width)+vec2(-along.y,along.x)*position.x*width;
+        eye.xy+=along*position.y*(reach+width)+vec2(-along.y,along.x)*position.x*width;
         xy=position.xy;
         vDepth=-eye.z;
         gl_Position=projectionMatrix*vec4(eye,1.);
@@ -59,6 +82,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
     fragmentShader: `
       varying vec2 xy;
       varying float opacity, vDepth;
+      varying vec3 shade;
       uniform float frozen, useSceneDepth;
       uniform sampler2D sceneDepth;
       uniform vec2 clipPlanes, invRes;
@@ -69,7 +93,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
           if(vDepth>z+.05) discard;
         }
         float a=1.-smoothstep(.04,1.,dot(xy,xy));
-        gl_FragColor=vec4(.88,.94,1.,a*opacity*mix(.47,.96,frozen));
+        gl_FragColor=vec4(shade,a*opacity*mix(.47,.96,frozen));
       }`,
   })
   const particles = new T.Mesh(geometry, material)
@@ -92,6 +116,8 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
     const dt = last < 0 ? 0 : weather.time - last
     last = weather.time
     const frozen = snow / Math.max(0.001, amount)
+    fallen.x += dt * (1 - frozen)
+    fallen.y += dt * frozen
     velocity.copy(weather.wind)
     velocity.y -= 9 - 7.6 * frozen
     travel.addScaledVector(velocity, dt)

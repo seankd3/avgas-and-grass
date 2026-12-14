@@ -216,6 +216,9 @@ const onFoot = await walkAround({
   // The use button falls through to the career (slips, loads, passengers, the office) when
   // nothing of the on-foot module's is under the dot.
   use: () => career.interact(),
+  usable: () => !!career.hovered(),
+  // Avgas pumped from the drums into a can is bought like any other fuel at this strip.
+  fueled: (liters) => career.notify({ type: 'refueled', liters }),
 })
 pipeline.setViewModel(onFoot.viewRig)
 // Shots on foot reach the animals: each pellet is tested against them, and hits are reported back.

@@ -43,6 +43,8 @@ export type Deps = {
   pause: () => void
   tanks: () => Tanks // the aircraft's wing tanks in litres, owned by src/systems
   use?: () => void // the use button when nothing here is under the dot
+  usable?: () => boolean // whether `use` has something under the dot (the career's slips and loads)
+  fueled?: (liters: number) => void // avgas drawn from a drum into a can, to be paid for
 }
 
 export type Hit = {
@@ -149,6 +151,7 @@ export async function onFoot(d: Deps) {
     lastTurn: [number, number] = [0, 0],
     wall = 9,
     pouringTank: number | null = null,
+    drawn = 0,
     walkingBefore = false
   const vel = new T.Vector3(),
     horizontal = new T.Vector3()
@@ -656,7 +659,16 @@ export async function onFoot(d: Deps) {
       }
     }
     const filling = (i.interactHeld || i.useHeld) && h2?.kind === 'jerrycan' && focus?.kind === 'drum' && h2.fuel < canCapacity
-    if (filling && h2) h2.fuel = fill(h2.fuel, dt)
+    if (filling && h2) {
+      const before = h2.fuel
+      h2.fuel = fill(h2.fuel, dt)
+      drawn += h2.fuel - before
+    }
+    // The drum's fuel goes on the account once the pump stops.
+    if (!filling && drawn > 0) {
+      d.fueled?.(drawn)
+      drawn = 0
+    }
     if ((pouring !== null && pourBlend > 0.7) !== (pouringTank !== null)) sfx.pour(pouring !== null && pourBlend > 0.7)
     pouringTank = pouring !== null && pourBlend > 0.7 ? pouring : null
     if (filling) sfx.pour(true)
@@ -741,7 +753,7 @@ export async function onFoot(d: Deps) {
     // over something that can be used.
     if (dot) {
       const op = String(1 - 0.85 * aim)
-      const tr = f ? 'scale(1.5)' : ''
+      const tr = f || d.usable?.() ? 'scale(1.5)' : ''
       if (op !== lastDotOpacity) {
         dot.style.opacity = op
         lastDotOpacity = op

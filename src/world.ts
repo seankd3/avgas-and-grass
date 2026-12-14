@@ -115,6 +115,7 @@ export function landscape(scene: T.Scene) {
   })
   return {
     obstacles,
+    weather: light.system,
     update(camera: T.Camera, focus: T.Vector3) {
       const seconds = performance.now() * 0.001
       for (const [i, strip] of strips.entries()) {

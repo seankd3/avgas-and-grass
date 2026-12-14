@@ -211,6 +211,7 @@ function setMode(next: Mode) {
   if (next !== 'home') sound.start()
 }
 function home() {
+  world.weather.resetAircraft()
   p.reset()
   cockpit = false
   practice = false
@@ -220,6 +221,7 @@ function home() {
 function launch(origin = 0, approach = false) {
   from = origin
   practice = approach
+  world.weather.resetAircraft()
   p.reset(from, practice)
   // The game is flown from the pilot's seat. C or Y still toggles the chase view for now.
   cockpit = true
@@ -536,6 +538,7 @@ function walkStep() {
     eye.copy(temp)
 }
 function tick() {
+  world.weather.advance(step, p)
   if (mode === 'walk') return walkStep()
   // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick.
   p.trim = clamp(
@@ -868,6 +871,8 @@ function frame(now: number) {
     hudTimer = now + 75
   }
   world.update(camera, aircraftModel.root.position)
+  world.weather.update(camera, mode === 'flight' && cockpit ? aircraftModel.root : undefined,
+    freeze || sound.muted ? undefined : sound.context)
   timedRender()
   live?.afterRender()
   cpuMs += (performance.now() - now - cpuMs) * 0.05

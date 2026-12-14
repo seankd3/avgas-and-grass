@@ -1,5 +1,6 @@
 export class Sound {
   private ctx?: AudioContext
+  get context() { return this.ctx }
   private motor?: GainNode
   private wind?: GainNode
   private tone?: OscillatorNode

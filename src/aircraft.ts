@@ -7,6 +7,8 @@ import { ControlMotion } from './airframe/controls'
 import { CockpitControls } from './cockpit/interaction'
 import { cockpitInterior } from './cockpit/interior'
 import { materials } from './cockpit/materials'
+import { clamshell, hangDoors } from './airframe/door'
+import { exteriorFinishes } from './airframe/finish'
 import { wings, ribFinish } from './airframe/wing'
 import { empennage, fuselage } from './airframe/fuselage'
 import { engine } from './airframe/engine'
@@ -17,16 +19,20 @@ import { gear } from './airframe/gear'
 export function aircraft(scene: T.Scene) {
   const root = group(scene),
     body = group(root),
-    m = materials()
+    cabin = materials(),
+    m = exteriorFinishes(cabin)
   const tape = ribFinish(m)
   const motion = new ControlMotion()
   const wingsPose = wings(body, root, m, tape)
-  fuselage(body, m)
+  const doors = clamshell(root)
+  fuselage(body, m, doors)
   const tail = empennage(body, root, m, tape)
   const prop = engine(body, root, m)
   const tires = gear(body, root, m, tail.rudder)
   const cockpitControls = new CockpitControls()
-  const instruments = cockpitInterior(root, body, m, cockpitControls)
+  const lining = group(body)
+  const instruments = cockpitInterior(root, lining, cabin, cockpitControls)
+  hangDoors(lining, doors, cabin)
   bake(body, true)
   root.traverse((o) => {
     if (!(o instanceof T.Mesh)) return
@@ -54,5 +60,5 @@ export function aircraft(scene: T.Scene) {
     instruments(p, motion)
     updateBatches()
   }
-  return { root, place, pose, cockpitControls, anchors }
+  return { root, place, pose, cockpitControls, anchors, ...doors }
 }

@@ -51,7 +51,7 @@ const start = sections[0][0],
 const u = (z: number) => (z - start) / length
 const v = (j: number) => 1 - j / (profile.length - 1)
 
-function enamel(m: Finishes) {
+function enamel(m: Finishes, starboard: boolean) {
   const c = canvas(1024),
     height = canvas(1024),
     rng = random(834)
@@ -77,6 +77,43 @@ function enamel(m: Finishes) {
       rear = u(sections[9][0]) * 1024
     for (const j of [4, 12]) joint(front, (1 - v(j)) * 1024, rear - front, 0)
     for (const x of [front, rear, 1019]) joint(x, 0, 0, 1024)
+    // The upper oil door is on the right only. The narrow piano hinge
+    // follows the top of the hatch and the slotted catch sits at its foot.
+    if (starboard) {
+      for (const [width, colour] of [
+        [7, '#7151333d'],
+        [2.2, '#533311bb'],
+      ] as const) {
+        ctx.beginPath()
+        ctx.roundRect(603, 70, 172, 94, 11)
+        ctx.lineWidth = width
+        ctx.strokeStyle = colour
+        ctx.stroke()
+      }
+      for (let i = 619; i < 758; i += 10) {
+        ctx.fillStyle = '#6a523b'
+        ctx.fillRect(i, 67, 9, 5)
+        ctx.fillStyle = '#fff0d2'
+        ctx.fillRect(i, 68, 9, 2)
+      }
+      ctx.fillStyle = '#734f2a'
+      ctx.beginPath()
+      ctx.ellipse(689, 151, 10, 5, 0, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = '#fff7d8'
+      ctx.fillRect(682, 150, 14, 1)
+    }
+    // A row of flush rivets follows the nose bowl and the small edge
+    // flange at the firewall. Leave a faint dimple in the height map.
+    for (const x of [front - 10, rear - 13, 1004])
+      for (let y = 16; y < 1018; y += 32) {
+        ctx.fillStyle = '#603e2177'
+        ctx.beginPath()
+        ctx.ellipse(x, y, 3.4, 2.45, 0, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.fillStyle = '#fffce2'
+        ctx.fillRect(x - 2, y - 1.8, 4, 1.8)
+      }
     const shade = ctx.createLinearGradient(rear, 0, 1024, 0)
     shade.addColorStop(0, '#251c14dd')
     shade.addColorStop(0.4, '#53361244')
@@ -94,21 +131,28 @@ function enamel(m: Finishes) {
       c.fillRect(x, (i % 12 ? 614 : 205) + rng() ** 3 * 6, rng() ** 3 * 7, 1)
     }
   }
+  // Aft-facing dirt trails, longest below the cooling exit.
+  for (let j = 0; j < 250; j++) {
+    const x = 884 + rng() * 32,
+      y = 300 + rng() ** 0.66 * 353
+    c.fillStyle = '#462c1916'
+    c.fillRect(x, y, rng() ** 3 * 124, rng() ** 2 * 7)
+  }
   const paint = m.yellow.clone()
   paint.map = texture(c)
   paint.bumpMap = new T.CanvasTexture(height.canvas)
   paint.bumpScale = 0.0013
-  paint.roughness = 0.81
+  paint.roughness = 0.58
   paint.metalness = 0.08
   paint.shadowSide = T.BackSide
   return paint
 }
 
 function cowl(body: T.Group, m: Finishes) {
-  const paint = enamel(m)
   const duct = m.seal.clone()
   duct.side = T.DoubleSide
   for (const s of [-1, 1]) {
+    const paint = enamel(m, s > 0)
     function point(i: number, j: number): Point {
       const [z, w, top, bottom, tuck] = sections[i],
         [x, y, k] = profile[j]
@@ -187,11 +231,48 @@ function cowl(body: T.Group, m: Finishes) {
         py = i === 0 ? y * 1.02 - outside[j % lip.length][1] * 0.02 : 0.125 + (y - 0.125) * t
       return [s * px, py, [-1.973, -1.934, -1.843, -1.843][i], i / 2, j / lip.length]
     })
+    rod(body, m.rim, [s * 0.123, 0.112, -1.876], [s * 0.33, 0.112, -1.876], 0.056, 0.056, 16)
+    // Reflective pushrod tubes above each cylinder and an angled baffle.
+    for (const y of [0.176, 0.195]) {
+      rod(body, m.metal, [s * 0.128, y + 0.01, -1.913], [s * 0.326, y, -1.895], 0.0065, 0.0065, 8)
+      for (const x of [0.154, 0.273])
+        rod(
+          body,
+          m.rim,
+          [s * x, y + 0.006, -1.906],
+          [s * (x + 0.017), y + 0.006, -1.905],
+          0.009,
+          0.009,
+          8,
+        )
+    }
+    box(body, m.tube, s * 0.319, 0.129, -1.921, 0.038, 0.125, 0.009).rotation.y = -s * 0.47
     for (let j = 0; j < 10; j++) {
       const x = s * (0.152 + j * 0.017)
       rod(body, m.rim, [x, 0.112, -1.875], [x + s * 0.006, 0.112, -1.875], 0.068, 0.068, 12)
     }
     box(body, m.rim, s * 0.329, 0.137, -1.894, 0.048, 0.14, 0.031)
+    // Long hinge knuckles interrupt the highlight along the rolled cheek.
+    for (let i = 3; i < 8; i++) {
+      const a = new T.Vector3(...point(i, 4)),
+        b = new T.Vector3(...point(i + 1, 4))
+      for (let k = 0; k < 4; k++)
+        rod(
+          body,
+          k % 2 ? m.yellow : m.metal,
+          a
+            .clone()
+            .lerp(b, (k + 0.08) / 4)
+            .toArray(),
+          a
+            .clone()
+            .lerp(b, (k + 0.96) / 4)
+            .toArray(),
+          0.0038,
+          0.0038,
+          6,
+        )
+    }
     // Quarter-turn slotted studs, seated on tapered washers normal to the skin.
     for (const j of [4, 12])
       for (const i of [3, 4, 5, 6, 7, 8]) {
@@ -242,6 +323,10 @@ function accessories(body: T.Group, m: Finishes) {
       ]
     })
     box(body, m.seal, 0, y, z + 0.004, w * 1.7, h * 1.68, 0.011)
+    for (let i = -3; i <= 3; i++) {
+      const d = i * h * 0.209
+      box(body, m.rim, 0, y + d, z - 0.004, w * 1.63, 0.0025, 0.004)
+    }
     for (let i = -10; i <= 10; i++)
       box(body, m.rim, i * w * 0.077, y, z - 0.002, 0.003, h * (1.43 - 0.35 * (i / 10) ** 4), 0.006)
   }
@@ -292,6 +377,15 @@ function blades(prop: T.Group, m: Finishes) {
     rng = random(315)
   c.fillStyle = '#393c3b'
   c.fillRect(0, 0, 256, 1024)
+  // Satin alloy face and a dark, anti-glare rear face. Rub through
+  // the leading edge, particularly near the fast-moving tips.
+  const gleam = c.createLinearGradient(125, 0, 256, 0)
+  gleam.addColorStop(0, '#8d8c83')
+  gleam.addColorStop(0.34, '#656665')
+  gleam.addColorStop(0.84, '#444543')
+  gleam.addColorStop(1, '#353532')
+  c.fillStyle = gleam
+  c.fillRect(125, 0, 131, 1024)
   c.fillStyle = '#f4c035'
   c.fillRect(0, 0, 256, 85)
   c.fillStyle = '#e1ddd0'
@@ -303,6 +397,9 @@ function blades(prop: T.Group, m: Finishes) {
     c.fillRect(128 + (rng() - 0.5) * rng() * 86, 1024 * rng() ** 1.6, 1, rng() ** 4 * 16)
   }
   const alloy = m.metal.clone()
+  alloy.envMap = m.yellow.envMap
+  alloy.roughness = 0.48
+  alloy.envMapIntensity = 0.94
   alloy.color.setHex(0xffffff)
   alloy.map = texture(c)
   alloy.side = T.DoubleSide
@@ -368,6 +465,16 @@ export function engine(body: T.Group, root: T.Group, m: Finishes) {
       y = 0.065 * Math.sin((j * Math.PI) / 3)
     rod(flange, m.rim, [x, y, -0.068], [x, y, -0.071], 0.015, 0.015, 12)
     rod(flange, m.metal, [x, y, -0.071], [x, y, -0.084], 0.011, 0.011, 6)
+  }
+  // Paired lock wire passes through the flats of the six bolt heads.
+  for (let i = 0; i < 6; i += 2) {
+    const at = (j: number, r: number) => [
+      r * Math.cos((j * Math.PI) / 3),
+      r * Math.sin((j * Math.PI) / 3),
+      -0.08,
+    ]
+    rod(flange, m.rim, at(i, 0.071), at(i + 1, 0.06), 0.0011, 0.0011, 5)
+    rod(flange, m.metal, at(i, 0.069), at(i + 1, 0.058), 0.0008, 0.0008, 5)
   }
   bake(flange, true)
   hub.rotation.z = 0.72

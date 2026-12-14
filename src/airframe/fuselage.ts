@@ -1,9 +1,11 @@
 import * as T from 'three'
-import { box, group, mesh, rod, sphere } from '../shapes'
+import { box, group, rod, sphere } from '../shapes'
 import { canvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
 import { hinge, loft, sheet, type Point } from './skin'
 import type { ControlMotion } from './controls'
+import { jamb, type Clamshell } from './door'
+import { feather, insignia } from './tail'
 import { anchors } from './lights'
 import { rad } from '../flight'
 
@@ -72,7 +74,7 @@ function livery(m: Finishes, s: number, frames: number[][]) {
     c.save()
     c.translate(x, y)
     c.rotate(0.13)
-    c.fillStyle = '#f0d58f'
+    c.fillStyle = '#efdcb085'
     c.fillRect(-0.106, -0.054, 0.212, 0.108)
     c.strokeStyle = '#a38a54'
     c.setLineDash([0.01, 0.006])
@@ -80,19 +82,27 @@ function livery(m: Finishes, s: number, frames: number[][]) {
     c.strokeRect(-0.097, -0.045, 0.194, 0.09)
     c.restore()
   }
+  // Smoky exhaust haze dissipates aft of the gear. A touch of abrasion
+  // around the inspection covers and the door step breaks up the gloss.
+  const heel = c.createLinearGradient(0, -0.42, 0, 0.1)
+  heel.addColorStop(0, '#54301d62')
+  heel.addColorStop(0.55, '#78462219')
+  heel.addColorStop(1, '#af703500')
+  c.fillStyle = heel
+  c.fillRect(-0.92, -0.43, 4.8, 0.54)
   const side = m.linen.clone()
   side.map = texture(c)
   return side
 }
 
-export function fuselage(body: T.Group, m: Finishes) {
+export function fuselage(body: T.Group, m: Finishes, { doorLower }: Clamshell) {
   // Each stringer has a narrow crown and a shallow hollow on either side.
   // The heel wraps around the cockpit floor before rising to the tail post.
   // z, half-width, sill/upper longeron, lower longeron, spine height
   const frames = [
     [-0.92, 0.403, 0.329, -0.369, 0.35],
-    [-0.46, 0.404, 0.327, -0.383, 0.327],
-    [0.36, 0.404, 0.327, -0.382, 0.327],
+    [jamb.front, jamb.x, 0.327, -0.383, 0.327],
+    [jamb.back, jamb.x, 0.327, -0.382, 0.327],
     [0.84, 0.4, 0.346, -0.373, 1.017],
     [1.08, 0.386, 0.384, -0.364, 0.916],
     [1.36, 0.353, 0.428, -0.331, 0.791],
@@ -103,6 +113,14 @@ export function fuselage(body: T.Group, m: Finishes) {
     [4.085, 0.079, 0.185, -0.006, 0.207],
     [4.195, 0.018, 0.155, 0.002, 0.16],
   ]
+  for (const frame of frames) {
+    const [z, , sill, bottom, high] = frame
+    frame[2] = T.MathUtils.lerp(
+      sill,
+      bottom + 0.62 * (high - bottom),
+      T.MathUtils.smoothstep(z, 1.36, 2.48),
+    )
+  }
   const profile = [
     [0, -0.064],
     [0.54, -0.047],
@@ -111,7 +129,7 @@ export function fuselage(body: T.Group, m: Finishes) {
     [0.96, 0],
     [0.979, 0.019],
     [0.987, 0.056],
-    [0.992, 0.16],
+    [0.992, 0.077],
     [1.004, 0.295],
     [1.011, 0.325],
     [1.013, 0.335],
@@ -124,10 +142,17 @@ export function fuselage(body: T.Group, m: Finishes) {
     [1.002, 0.88],
     [1, 1],
   ]
+  // As the cabin narrows, the lower longerons move inboard, while
+  // the beltline stays full until the last two fuselage stations.
+  const afterbody = [
+    0, 0.45, 0.638, 0.728, 0.782, 0.832, 0.858, 0.907, 0.987, 1.018, 1.022, 1.019, 1.012, 1.019,
+    1.044, 1.046, 1.042, 1.005, 0.983,
+  ]
   function skin(i: number, j: number, s: number): Point {
     const [z, w, top, bottom] = frames[i],
       [x, h] = profile[j]
-    return [s * w * x, bottom + (top - bottom) * h, z]
+    const aft = T.MathUtils.smoothstep(z, 1.08, 2.52)
+    return [s * w * T.MathUtils.lerp(x, afterbody[j], aft), bottom + (top - bottom) * h, z]
   }
   const oil = canvas(256, 1024),
     rng = random(829)
@@ -147,7 +172,7 @@ export function fuselage(body: T.Group, m: Finishes) {
       return [i * x, y, z - 0.0005, i, j / profile.length]
     })
     const side = livery(m, s, frames)
-    side.roughness = 0.76
+    side.roughness = 0.695
     side.bumpScale = 0.00015
     const uv = ([x, y, z]: Point): [number, number, number, number, number] => [
       x,
@@ -160,33 +185,56 @@ export function fuselage(body: T.Group, m: Finishes) {
       const [x, y, z] = skin(i, j, s)
       return [x, y, z, 0.5 + x, 1 - (z + 0.92) / 5.12]
     })
-    loft(body, side, frames.length, profile.length - 4, (i, j) => uv(skin(i, j + 4, s)))
-    // A continuous turtledeck ends at the tail post. The last glazing bay
-    // shares its edges with the roof and the sill, including the centre bow.
+    // The curved shoulder and ridge are part of the same loft as the
+    // registration. Sharing normals across the longerons keeps the skylight
+    // fairing from looking like a second, flat piece of sheet metal.
     const deck = [
       [0, 0],
-      [0.16, 0.013],
-      [0.42, 0.051],
-      [0.58, 0.077],
-      [0.595, 0.078],
-      [0.61, 0.084],
-      [0.82, 0.176],
-      [0.925, 0.242],
-      [1, 0.31],
+      [0.036, 0.002],
+      [0.091, 0.012],
+      [0.278, 0.075],
+      [0.473, 0.144],
+      [0.505, 0.149],
+      [0.529, 0.163],
+      [0.677, 0.276],
+      [0.803, 0.386],
+      [0.828, 0.412],
+      [0.855, 0.447],
+      [0.932, 0.659],
+      [0.984, 0.886],
+      [1, 1],
     ]
     function roof(i: number, j: number): Point {
-      const [z, w, low, , high] = frames[i],
+      const [z, w, low, bottom, high] = frames[i],
         [x, h] = deck[j]
-      return [s * w * x, high - (high - low) * h, z]
+      const aft = T.MathUtils.smoothstep(z, 1.08, 2.8)
+      const drop = T.MathUtils.lerp((high - low) * 0.31, (high - bottom) * 0.178, aft)
+      return [s * w * x * (1 - 0.077 * aft * x ** 3), high - drop * h, z]
     }
     const shoulder = (i: number) => roof(i, deck.length - 1)
     const sill = (i: number) => skin(i, profile.length - 1, s)
-    loft(body, m.linen, frames.length - 3, deck.length, (i, j) => [
-      ...roof(i + 3, j),
-      frames[i + 3][0],
-      j / 9,
-    ])
-    loft(body, side, frames.length - 5, 2, (i, j) => uv(j ? shoulder(i + 5) : sill(i + 5)))
+    if (s < 0) loft(body, side, 6, profile.length - 4, (i, j) => uv(skin(i, j + 4, s)))
+    else {
+      loft(body, side, 2, profile.length - 4, (i, j) => uv(skin(i, j + 4, s)))
+      loft(body, side, 4, profile.length - 4, (i, j) => uv(skin(i + 2, j + 4, s)))
+      loft(body, side, 2, 4, (i, j) => uv(skin(i + 1, j + 4, s)))
+      loft(doorLower, side, 2, profile.length - 7, (i, j) => uv(skin(i + 1, j + 7, s)))
+    }
+    loft(body, side, 3, deck.length, (i, j) => uv(roof(i + 3, j)))
+    const cheeks = [0.16, 0.49, 0.541, 0.562, 0.61, 0.82]
+    const count = profile.length - 4
+    loft(body, side, frames.length - 5, count + cheeks.length + deck.length, (row, j) => {
+      const i = row + 5
+      if (j < count) return uv(skin(i, j + 4, s))
+      const k = j - count
+      if (k >= cheeks.length) return uv(roof(i, deck.length - 1 - (k - cheeks.length)))
+      const [x, y, z] = sill(i),
+        [a, b] = shoulder(i),
+        t = cheeks[k]
+      const bow =
+        [0.008, 0.019, 0.025, 0.026, 0.021, 0.015][k] * T.MathUtils.smoothstep(z, 1.36, 2.12)
+      return uv([T.MathUtils.lerp(x, a, t) + bow * x, T.MathUtils.lerp(y, b, t), z])
+    })
     for (let i = 3; i < 5; i++) {
       sheet(body, m.glass, sill(i), sill(i + 1), shoulder(i + 1), shoulder(i))
       rod(body, m.yellow, sill(i), sill(i + 1), 0.014)
@@ -199,7 +247,8 @@ export function fuselage(body: T.Group, m: Finishes) {
       return [x, i ? y : 1.036, z, j / 9, i]
     })
     const x = s * 0.405
-    rod(body, m.yellow, [x, 0.328, -0.92], [x, 0.327, 0.36], 0.014)
+    rod(body, m.yellow, [x, 0.328, -0.92], [x, 0.327, jamb.front], 0.014)
+    rod(s > 0 ? doorLower : body, m.yellow, [x, 0.327, jamb.front], [x, 0.327, jamb.back], 0.014)
     rod(body, m.yellow, [x, 0.327, 0.36], sill(3), 0.014)
     rod(body, m.yellow, [x, 0.329, -0.92], [x, 1.014, -0.563], 0.015)
     rod(body, m.yellow, [x, 0.326, 0.36], [x, 1.014, 0.36], 0.013)
@@ -230,12 +279,12 @@ export function fuselage(body: T.Group, m: Finishes) {
       7,
     )
   }
-  rod(body, m.rim, [0.409, 0.243, 0.246], [0.418, 0.243, 0.246], 0.025, 0.023, 16)
+  rod(doorLower, m.rim, [0.409, 0.243, 0.246], [0.418, 0.243, 0.246], 0.025, 0.023, 16)
   rod(body, m.yellow, [0.402, 0.12, 0.51], [0.459, 0.12, 0.51], 0.011)
   rod(body, m.yellow, [0.459, 0.12, 0.51], [0.459, 0.277, 0.51], 0.011)
   rod(body, m.yellow, [0.459, 0.277, 0.51], [0.402, 0.277, 0.51], 0.011)
-  rod(body, m.metal, [0.41, 0.243, 0.246], [0.451, 0.243, 0.246], 0.016)
-  rod(body, m.metal, [0.451, 0.243, 0.246], [0.449, 0.235, 0.111], 0.014, 0.01)
+  rod(doorLower, m.metal, [0.41, 0.243, 0.246], [0.451, 0.243, 0.246], 0.016)
+  rod(doorLower, m.metal, [0.451, 0.243, 0.246], [0.449, 0.235, 0.111], 0.014, 0.01)
   box(body, m.rim, 0.564, -0.51, -0.05, 0.112, 0.026, 0.88)
   for (let i = 0; i < 30; i++)
     box(body, m.metal, 0.564, -0.493, -0.46 + 0.028 * i, 0.106, 0.007, 0.011)
@@ -243,14 +292,14 @@ export function fuselage(body: T.Group, m: Finishes) {
   rod(body, m.rim, [0, 0.802, 1.27], [0, 0.855, 1.27], 0.043, 0.025, 16)
   rod(body, m.metal, [0, 0.853, 1.27], [0, 1.439, 1.48], 0.007, 0.002, 7)
   for (const s of [-1, 1]) {
-    rod(body, m.rim, [0, 1.033, 4.08], [s * 0.064, 1.033, 4.08], 0.021)
-    rod(body, m.metal, [s * 0.064, 1.033, 4.08], [s * 0.56, 1.039, 4.344], 0.006, 0.0025, 7)
+    rod(body, m.rim, [0, 0.883, 4.08], [s * 0.064, 0.883, 4.08], 0.021)
+    rod(body, m.metal, [s * 0.064, 0.883, 4.08], [s * 0.56, 0.889, 4.344], 0.006, 0.0025, 7)
   }
   for (const z of [2.77, 2.99]) rod(body, m.yellow, [-0.19, 0.018, z], [-0.313, 0.018, z], 0.012)
   rod(body, m.yellow, [-0.313, 0.018, 2.77], [-0.313, 0.018, 2.99], 0.012)
 }
 
-function emblem(m: Finishes) {
+function emblem() {
   const c = canvas(256)
   c.fillStyle = black
   c.beginPath()
@@ -279,102 +328,40 @@ export function empennage(body: T.Group, root: T.Group, m: Finishes, tape: T.Mat
   function cable(parent: T.Group, start: Point, end: Point, radius = 0.0021) {
     wires.push({ parent, anchor: new T.Vector3(...start), tip: new T.Vector3(...end), radius })
   }
-  // Rounded, fabric-covered outlines in the yz and xz planes.
-  function surface(parent: T.Group, points: number[][], vertical: boolean) {
-    const g = new T.ExtrudeGeometry(new T.Shape(points.map(([x, y]) => new T.Vector2(x, y))), {
-      depth: 0.024,
-      bevelThickness: 0.013,
-      bevelSize: 0.014,
-      bevelSegments: 3,
-    })
-    const uv = g.getAttribute('uv')
-    for (let i = 0; i < uv.count; i++)
-      uv.setXY(
-        i,
-        (vertical ? uv.getY(i) : uv.getX(i)) / 0.261,
-        (vertical ? uv.getX(i) : uv.getY(i)) / 1.42,
-      )
-    g.translate(0, 0, -0.012)
-    if (vertical) g.rotateY(-Math.PI / 2)
-    else {
-      g.rotateX(Math.PI / 2)
-      g.translate(0, 0.135, 0)
-    }
-    mesh(parent, g, tape)
-  }
-  surface(
-    body,
-    [
-      [2.89, 0.395],
-      [3.27, 0.397],
-      [3.58, 0.514],
-      [3.78, 0.743],
-      [3.94, 1.017],
-      [4.058, 1.15],
-      [4.183, 1.211],
-      [4.204, 0.128],
-      [3.53, 0.17],
-    ],
-    true,
-  )
-  surface(
-    rudder,
-    [
-      [4.236, 1.222],
-      [4.388, 1.231],
-      [4.506, 1.201],
-      [4.589, 1.148],
-      [4.643, 1.04],
-      [4.668, 0.818],
-      [4.668, 0.26],
-      [4.648, 0.101],
-      [4.559, -0.031],
-      [4.452, -0.093],
-      [4.239, -0.096],
-    ],
-    true,
-  )
-  const logo = emblem(m)
+  feather(body, tape, 'fin')
+  const vertical = feather(rudder, tape, 'rudder')
+  insignia(rudder, vertical, emblem())
   for (const s of [-1, 1]) {
-    mesh(rudder, new T.PlaneGeometry(0.315, 0.315), logo, s * 0.026, 0.869, 4.435).rotation.y =
-      (s * Math.PI) / 2
-    surface(
-      stab,
-      [
-        [0.045, 3.27],
-        [0.61, 3.375],
-        [1.057, 3.509],
-        [1.32, 3.626],
-        [1.455, 3.748],
-        [1.522, 3.904],
-        [1.528, 4.008],
-        [0.045, 4.008],
-      ].map(([x, y]) => [s * x, y]),
-      false,
-    )
-    surface(
-      elevator,
-      [
-        [0.11, 4.046],
-        [1.528, 4.046],
-        [1.499, 4.218],
-        [1.411, 4.334],
-        [1.249, 4.398],
-        [0.411, 4.445],
-        [0.15, 4.317],
-      ].map(([x, y]) => [s * x, y]),
-      false,
-    )
-    for (const x of [0.22, 0.88, 1.4]) {
-      rod(stab, m.metal, [s * x, 0.135, 3.992], [s * x, 0.135, 4.055], 0.012)
-      rod(stab, m.metal, [s * x - 0.026, 0.135, 4.027], [s * x + 0.026, 0.135, 4.027], 0.014)
+    feather(stab, tape, 'stabilizer', s)
+    feather(elevator, tape, 'elevator', s)
+    for (const at of [0.118, 1.134]) {
+      const x = s * at
+      // Clevis ears on the fixed spar, centre knuckle on the elevator.
+      for (const d of [-0.023, 0.023]) {
+        rod(stab, m.metal, [x + d, 0.135, 3.976], [x + d, 0.135, 4.027], 0.009, 0.011, 8)
+        rod(
+          stab,
+          m.metal,
+          [x + d - 0.006, 0.135, 4.027],
+          [x + d + 0.006, 0.135, 4.027],
+          0.012,
+          0.012,
+          10,
+        )
+      }
+      rod(elevator, m.metal, [x, 0.135, 4.027], [x, 0.135, 4.087], 0.011, 0.009, 8)
+      rod(elevator, m.metal, [x - 0.015, 0.135, 4.027], [x + 0.015, 0.135, 4.027], 0.012, 0.012, 10)
+      rod(stab, m.rim, [x - 0.033, 0.135, 4.027], [x + 0.033, 0.135, 4.027], 0.006, 0.006, 6)
     }
-    rod(body, m.metal, [0, 0.818, 4.069], [s * 0.043, 0.818, 4.069], 0.016, 0.012, 8)
-    for (const z of [3.72, 3.967]) {
-      rod(stab, m.metal, [s * 1.226, 0.104, z], [s * 1.226, 0.167, z], 0.014, 0.014, 8)
-      box(stab, m.metal, s * 1.226, 0.161, z, 0.049, 0.002, 0.031)
-      cable(stab, [s * 0.014, 0.818, 4.069], [s * 1.226, 0.145, z])
-      cable(stab, [s * 0.018, -0.063, 4.196], [s * 1.226, 0.122, z])
+    rod(body, m.metal, [0, 0.91, 4.16], [s * 0.043, 0.91, 4.16], 0.016, 0.012, 8)
+    const x = s * (0.118 + 33.875 * 0.0254)
+    rod(stab, m.metal, [x, 0.094, 3.978], [x, 0.176, 3.978], 0.014, 0.014, 8)
+    for (const up of [-1, 1]) {
+      const y = 0.135 + 0.04 * up
+      box(stab, m.metal, x, 0.135 + 0.028 * up, 3.978, 0.053, 0.005, 0.073)
+      rod(stab, m.rim, [x - 0.018, y, 3.978], [x + 0.018, y, 3.978], 0.006, 0.006, 6)
+      const start: Point = up > 0 ? [s * 0.038, 0.91, 4.16] : [s * 0.018, -0.063, 4.196]
+      cable(stab, start, [x, y, 3.978], 0.0027)
     }
     // Opposed elevator horns and the two ends of the rudder crossbar.
     const eye: Point = [s * 0.174, 0.135 + s * 0.173, 4.027]
@@ -390,14 +377,14 @@ export function empennage(body: T.Group, root: T.Group, m: Finishes, tape: T.Mat
   }
   // Close the tapered fuselage at the post, ahead of the rudder sweep.
   rod(body, m.yellow, [0, -0.073, 4.185], [0, 0.18, 4.185], 0.02)
-  for (const y of [0.17, 0.54, 1.069]) {
+  for (const y of [0.17, 0.54, 0.91]) {
     const z = 4.22 - 0.01 * (y - 0.135)
     rod(body, m.yellow, [0, y, z - 0.053], [0, y, z], 0.015)
     rod(body, m.metal, [0, y - 0.025, z], [0, y + 0.025, z], 0.014)
     rod(rudder, m.metal, [0, y, z], [0, y, z + 0.051], 0.011)
   }
-  rod(rudder, m.metal, [0, 1.226, 4.364], [0, 1.257, 4.364], 0.036)
-  sphere(rudder, m.red, 0, 1.263, 4.364, 0.031, 0.026, 0.031)
+  rod(rudder, m.metal, [0, 1.226, 4.184], [0, 1.257, 4.184], 0.036)
+  sphere(rudder, m.red, 0, 1.263, 4.184, 0.031, 0.026, 0.031)
 
   rod(rudder, m.metal, [0, 0.47, 4.64], [0, 0.47, 4.681], 0.031, 0.021, 12)
   sphere(rudder, m.metal, ...anchors.tail.toArray(), 0.019, 0.019, 0.016)
@@ -411,7 +398,7 @@ export function empennage(body: T.Group, root: T.Group, m: Finishes, tape: T.Mat
 
   // All stays and cables share one draw. Keep the fixed fairleads in aircraft
   // space and follow each moving attachment without allocating per frame.
-  const cables = new T.InstancedMesh(new T.CylinderGeometry(1, 1, 1, 6), m.rim, wires.length)
+  const cables = new T.InstancedMesh(new T.CylinderGeometry(1, 1, 1, 6), m.rim, wires.length * 2)
   cables.frustumCulled = false
   root.add(cables)
   for (const wire of wires) wire.tip.sub(wire.parent.position)
@@ -423,10 +410,16 @@ export function empennage(body: T.Group, root: T.Group, m: Finishes, tape: T.Mat
       const { anchor, tip, parent, radius } = wires[i]
       delta.copy(tip).applyQuaternion(parent.quaternion).add(parent.position).sub(anchor)
       link.position.copy(anchor).addScaledVector(delta, 0.5)
-      link.scale.set(radius, delta.length(), radius)
+      const length = delta.length()
+      link.scale.set(radius, length, radius)
       link.quaternion.setFromUnitVectors(up, delta.normalize())
       link.updateMatrix()
       cables.setMatrixAt(i, link.matrix)
+      // Swaged fork sleeve follows the cable, including at full deflection.
+      link.position.copy(anchor).addScaledVector(delta, length - 0.044)
+      link.scale.set(0.006, 0.074, 0.006)
+      link.updateMatrix()
+      cables.setMatrixAt(i + wires.length, link.matrix)
     }
     cables.instanceMatrix.needsUpdate = true
   }

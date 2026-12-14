@@ -1,0 +1,105 @@
+import * as T from 'three'
+import { bake, box, group, mesh, rod } from '../shapes'
+import type { Finishes } from '../cockpit/materials'
+
+// In the aircraft's local coordinates +Z runs aft along both piano hinges.
+// Opening the window is positive about Z, dropping the door is negative.
+export const jamb = { front: -0.46, back: 0.36, sill: 0.327, top: 0.99, bottom: -0.329, x: 0.404 }
+function pivot(root: T.Group, name: string, sign: number) {
+  const panel = group(root)
+  panel.name = name
+  return Object.assign(panel, { axis: new T.Vector3(0, 0, sign) })
+}
+export function clamshell(root: T.Group) {
+  const doorUpper = pivot(root, 'doorUpper', 1)
+  const doorLower = pivot(root, 'doorLower', -1)
+  return { doorUpper, doorLower }
+}
+export type Clamshell = ReturnType<typeof clamshell>
+
+// The cockpit builder supplies a single, full-length rail and liner down
+// each side. Divide the starboard stock at the two jambs before batching.
+// End sections stay on the cabin. The middle rides on the lower hinge.
+function splitRail(
+  source: T.Mesh<T.BufferGeometry, T.Material>,
+  lower: T.Group,
+  min: number,
+  max: number,
+) {
+  source.updateMatrix()
+  const stock = source.geometry.clone().applyMatrix4(source.matrix)
+  for (const [a, b, parent] of [
+    [min, jamb.front, source.parent!],
+    [jamb.front, jamb.back, lower],
+    [jamb.back, max, source.parent!],
+  ] as const) {
+    const length = (b - a) / (max - min)
+    const g = stock
+      .clone()
+      .scale(1, 1, length)
+      .translate(0, 0, a - min * length)
+    mesh(parent, g, source.material)
+  }
+  source.removeFromParent()
+}
+
+// Work on unmerged cabin parts, never the panel, seats or exterior. The
+// sash is the trapezoidal pane in front of the rear post. Its catches move
+// with it, while the A-pillar and fuel sight glass stay on the aircraft.
+export function hangDoors(cabin: T.Group, doors: Clamshell, m: Finishes) {
+  const { doorUpper, doorLower } = doors
+  const { front, back, sill, x, top, bottom } = jamb
+  const bounds = new T.Box3()
+  for (const part of [...cabin.children]) {
+    if (part instanceof T.Group) {
+      // The sliding pane and the upper sash are built together at the origin.
+      if (part.position.lengthSq() === 0 && part.rotation.x === 0)
+        for (const child of [...part.children])
+          if (child.position.x > 0.32 && child.position.y >= sill && child.position.y <= 1)
+            doorUpper.add(child)
+      continue
+    }
+    if (!(part instanceof T.Mesh)) continue
+    bounds.setFromObject(part)
+    const { min, max } = bounds
+    if (min.x < 0.29) continue
+    if (part.material === m.glass && min.z < front && max.z < back + 0.001 && max.y > top) {
+      doorUpper.add(part)
+    } else if (max.y < sill + 0.01 && min.z < front && max.z > back) {
+      splitRail(part, doorLower, min.z, max.z)
+    } else if (min.z > front && max.z < back && min.y > bottom && max.y < sill + 0.01) {
+      // Chart pocket, the pen, sill screws and interior handle boss.
+      doorLower.add(part)
+    }
+  }
+  // The inner and outer frames sandwich the edge of the plexiglass.
+  const corners = [
+    [x, 0.342, -0.881],
+    [x, 0.996, -0.54],
+    [x, 0.996, 0.341],
+    [x, 0.342, 0.341],
+  ]
+  for (let i = 0; i < 4; i++) {
+    const a = corners[i],
+      b = corners[(i + 1) % 4]
+    rod(doorUpper, m.yellow, a, b, 0.012, 0.012, 10)
+    rod(doorUpper, m.seal, [x - 0.008, a[1], a[2]], [x - 0.008, b[1], b[2]], 0.009, 0.009, 8)
+  }
+  for (const z of [front, back]) {
+    rod(doorLower, m.yellow, [x, bottom, z], [x, sill, z], 0.009)
+    box(doorLower, m.pad, x - 0.018, 0, z, 0.032, 0.635, 0.01)
+  }
+  for (const [panel, y] of [
+    [doorUpper, top],
+    [doorLower, bottom],
+  ] as const) {
+    bake(panel, true)
+    panel.position.set(x, y, (front + back) / 2)
+    for (const child of panel.children)
+      (child as T.Mesh).geometry.translate(-x, -y, -panel.position.z)
+  }
+  // Preserve the live latch, including its independently moving hit target
+  // and highlight shell. Attach after baking to keep its local X pivot.
+  const latch = doorLower.parent!.getObjectByName('doorLatched')
+  if (latch) doorLower.attach(latch)
+}

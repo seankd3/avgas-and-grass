@@ -36,3 +36,54 @@ it('shares paint across moving parts without losing pivots, visibility or select
   expect(batch.getVisibleAt(0)).toBe(false)
   expect(batch.getVisibleAt(1)).toBe(true)
 })
+
+it('shares static colour geometry but leaves depth proxies and deforming rubber in place', () => {
+  const root = new T.Group(),
+    fixed = group(root),
+    pivot = group(root)
+  const paint = new T.MeshStandardMaterial()
+  const stationary = box(fixed, paint, 2, 0, 0, 1, 1, 1)
+  const moving = box(pivot, paint, 0, 0, 0, 1, 1, 1)
+  stationary.castShadow = moving.castShadow = false
+  const proxy = box(fixed, paint, 0, 0, 0, 1, 1, 1)
+  proxy.layers.set(2)
+  proxy.castShadow = false
+  const tire = box(pivot, paint, 0, 0, 0, 1, 1, 1)
+  tire.castShadow = false
+  ;(tire.geometry.attributes.position as T.BufferAttribute).setUsage(T.DynamicDrawUsage)
+  const update = batchMovingParts(root, fixed)
+  pivot.position.z = 1
+  update()
+  expect(proxy.parent).toBe(fixed)
+  expect(tire.parent).toBe(pivot)
+  const batch = root.children.find((o) => o instanceof T.BatchedMesh)!
+  expect(batch.instanceCount).toBe(2)
+  expect(batch.getMatrixAt(0, new T.Matrix4()).elements[12]).toBe(2)
+  expect(batch.getMatrixAt(1, new T.Matrix4()).elements[14]).toBe(1)
+})
+
+it('combines mixed paint while only the moving caster enters the shadow layer', () => {
+  const root = new T.Group(),
+    body = group(root),
+    pivot = group(root)
+  const paint = new T.MeshStandardMaterial()
+  box(body, paint, 0, 0, 0, 1, 1, 1).castShadow = false
+  box(pivot, paint, 0, 0, 0, 1, 1, 1)
+  const update = batchMovingParts(root, body)
+  const batches = root.children.filter((o) => o instanceof T.BatchedMesh)
+  const colour = batches.find((o) => o.layers.isEnabled(0))!
+  const depth = batches.find((o) => o.layers.isEnabled(2))!
+  expect(colour.castShadow).toBe(false)
+  expect(colour.instanceCount).toBe(2)
+  expect(depth.castShadow).toBe(true)
+  expect(depth.instanceCount).toBe(1)
+  expect(Object.keys(depth.geometry.attributes)).toEqual(['position'])
+  pivot.rotation.x = 0.21
+  update()
+  expect(depth.getMatrixAt(0, new T.Matrix4())).toEqual(colour.getMatrixAt(1, new T.Matrix4()))
+  pivot.visible = false
+  update()
+  expect(depth.getVisibleAt(0)).toBe(false)
+  expect(colour.getVisibleAt(1)).toBe(false)
+  expect(colour.getVisibleAt(0)).toBe(true)
+})

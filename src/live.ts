@@ -126,12 +126,14 @@ export class Live {
     import.meta.hot?.on('gg:status', onStatus)
     import.meta.hot?.on('gg:heard', onHeard)
     const timer = setInterval(() => this.render(), 5000)
+    const talk = setInterval(() => this.pump(), 250)
     this.cleanup.push(() => {
       removeEventListener('pointerdown', gesture)
       removeEventListener('keydown', gesture)
       import.meta.hot?.off('gg:status', onStatus)
       import.meta.hot?.off('gg:heard', onHeard)
       clearInterval(timer)
+      clearInterval(talk)
       clearTimeout(this.toastTimer)
       if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel()
       this.box.remove()
@@ -170,15 +172,22 @@ export class Live {
 
   // The crew radio reads messages aloud. The mic ignores its own voice while it speaks, because
   // speech synthesis plays outside the page's echo cancellation.
+  // Lines wait until the player has been quiet for a moment, so the radio never talks over them.
   private speaking = 0
+  private lines: string[] = []
+  private lastVoice = 0
   private say(text: string) {
     if (typeof speechSynthesis === 'undefined') return
-    const line = new SpeechSynthesisUtterance(text)
+    this.lines.push(text)
+  }
+  private pump() {
+    if (!this.lines.length || this.speaking || this.note || performance.now() - this.lastVoice < 1500) return
+    const line = new SpeechSynthesisUtterance(this.lines.shift())
     const voices = speechSynthesis.getVoices().filter((v) => v.lang.startsWith('en'))
     line.voice = voices.find((v) => v.localService) ?? voices[0] ?? null
     line.rate = 1.05
-    line.onstart = () => this.speaking++
     line.onend = line.onerror = () => (this.speaking = Math.max(0, this.speaking - 1))
+    this.speaking++
     speechSynthesis.speak(line)
   }
 
@@ -289,6 +298,7 @@ export class Live {
     let sum = 0
     for (const v of block) sum += v * v
     const { on, start } = this.gate.voiced(Math.sqrt(sum / block.length))
+    if (on) this.lastVoice = performance.now()
     const seconds = block.length / from
     const note = this.note
     if (!note) {

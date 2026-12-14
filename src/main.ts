@@ -195,7 +195,7 @@ const onFoot = await walkAround({
   scene,
   root: aircraftModel.root,
   plane: p,
-  obstacles: world.obstacles,
+  obstacles: [...world.obstacles, ...career.obstacles], // the career's office porch is solid too
   pad,
   canvas,
   camera,

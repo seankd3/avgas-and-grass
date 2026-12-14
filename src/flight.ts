@@ -103,8 +103,10 @@ const coordination = { vref: 30, lead: 0.4, roll: 0.5, slip: 10, yaw: 0.6, rate:
 // alike with the feet even, and the more rudder, the less on the other side's heel, as a pilot
 // rocks onto the heel of the pedal being pushed. Even at full rudder the other heel keeps a third,
 // so the brake turns the Cub tightly without letting the propeller spin it round one held wheel.
-export function heelBrakes(brake: number, rudder: number) {
-  return { brakeLeft: brake * clamp(1 - 0.65 * rudder), brakeRight: brake * clamp(1 + 0.65 * rudder) }
+// The brake button works both heels; a bumper held picks that side's heel alone (the player's
+// chosen mapping: A both, A + LB left only, A + RB right only).
+export function heelBrakes(brake: number, side: number) {
+  return { brakeLeft: side > 0.05 ? 0 : brake, brakeRight: side < -0.05 ? 0 : brake }
 }
 
 export class Plane {

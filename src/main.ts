@@ -804,6 +804,7 @@ function tick() {
     -1,
     1,
   )
+  const bumper = clamp(axis('KeyE', 'KeyQ') + Number(pad.down(button.rb)) - Number(pad.down(button.lb)), -1, 1)
   const input: Controls = {
     // Throttle friction: tight makes the lever slower to move; loose lets engine vibration creep
     // it back toward idle (unchanged at the default half turn).
@@ -812,17 +813,14 @@ function tick() {
       (systems.running && p.throttle > 0 ? clamp((0.5 - cockpitControls.state.throttleFriction) * 2, 0, 1) * 0.06 : 0),
     pitch: clamp(axis('ArrowDown', 'ArrowUp') + (adjustingLever ? 0 : pad.moveY), -1, 1),
     roll: clamp(axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft') + pad.moveX, -1, 1),
-    rudder: (footRudder = easeRudder(
-      footRudder,
-      clamp(axis('KeyE', 'KeyQ') + Number(pad.down(button.rb)) - Number(pad.down(button.lb)), -1, 1),
-      step,
-    )),
+    rudder: (footRudder = easeRudder(footRudder, bumper, step)),
     brake: keys.has('Space') || pad.brake,
     engine: systems.power,
     rpm: systems.rpm,
   }
-  // Heel brakes: with rudder held, more brake on that side (full rudder brakes it alone, to pivot).
-  Object.assign(input, heelBrakes(Number(input.brake), input.rudder))
+  // Heel brakes: A alone brakes both wheels; with a bumper held, only that side's, and switching
+  // bumpers while A is held switches wheels. Nothing latches: the brakes are on only while A is.
+  Object.assign(input, heelBrakes(Number(input.brake), bumper))
   ;(p as Plane & { flaps?: number }).flaps = cockpitControls.state.flaps
   p.tick(input)
   // The airplane model animates its stick, pedals and control surfaces from the pilot's inputs.

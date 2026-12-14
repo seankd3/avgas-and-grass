@@ -22,7 +22,7 @@ function press(p: Plane, seconds: number, bumper: (t: number) => number, brake: 
   const h = p.heading
   for (let t = 0; t < seconds; t += step) {
     foot = easeRudder(foot, bumper(t), step)
-    tick(p, { power: -1, pitch: 1, rudder: foot, ...heelBrakes(brake(t), foot) })
+    tick(p, { power: -1, pitch: 1, rudder: foot, ...heelBrakes(brake(t), bumper(t)) })
   }
   return (p.heading - h) * deg
 }
@@ -37,12 +37,10 @@ describe('brakes on a controller', { timeout: 60_000 }, () => {
     for (let t = 0; t < 0.2; t += step) tick(p, {})
     expect(p.brakes).toEqual([0, 0])
   })
-  it('take differential only from the rudder held', () => {
+  it("brake both wheels on A, and only the held bumper's side with one", () => {
     expect(heelBrakes(1, 0)).toEqual({ brakeLeft: 1, brakeRight: 1 })
-    expect(heelBrakes(1, 0.4).brakeLeft).toBeCloseTo(0.74)
-    expect(heelBrakes(1, 0.4).brakeRight).toBe(1)
-    expect(heelBrakes(1, -1).brakeLeft).toBe(1)
-    expect(heelBrakes(1, -1).brakeRight).toBeCloseTo(0.35)
+    expect(heelBrakes(1, 1)).toEqual({ brakeLeft: 0, brakeRight: 1 })
+    expect(heelBrakes(1, -1)).toEqual({ brakeLeft: 1, brakeRight: 0 })
     expect(heelBrakes(0, 1)).toEqual({ brakeLeft: 0, brakeRight: 0 })
   })
   it('a tap of the brakes never spins the Cub, with or without a bumper held', () => {
@@ -77,7 +75,7 @@ describe('taxiing on the bumpers and brakes', { timeout: 60_000 }, () => {
       fastest = 0
     for (let t = 0; t < seconds; t += step) {
       foot = easeRudder(foot, bumper(t), step)
-      tick(p, { power: (power - p.throttle) * 8, rudder: foot, ...heelBrakes(brake(t), foot) })
+      tick(p, { power: (power - p.throttle) * 8, rudder: foot, ...heelBrakes(brake(t), bumper(t)) })
       yaw.push(p.yawRate * deg)
       fastest = Math.max(fastest, p.groundSpeed * kt)
     }

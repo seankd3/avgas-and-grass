@@ -726,7 +726,7 @@ function updateCamera() {
     camera.rotateX(elevation - 0.18)
     // The pilot partly levels their head against the bank, and steadies it to the horizon
     // when looking through the binoculars.
-    levelHead(binoculars ? 0.85 : 0.2)
+    levelHead(binoculars ? 0.4 : 0.2)
   } else {
     camera.fov = 56
     const a = p.heading + look,

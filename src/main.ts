@@ -469,9 +469,11 @@ function tick() {
 // The right stick turns the view at a rate and leaves it where it was looking. Its click recenters.
 function lookAround(dt: number) {
   if (pad.pressed(button.rightStick)) orbit = tilt = 0
-  orbit += pad.lookX * 2.2 * dt
+  // A steep response curve, like a shooter's look sensitivity: small pushes aim slowly, full push turns fast.
+  const curve = (v: number) => Math.sign(v) * Math.abs(v) ** 2.4
+  orbit += curve(pad.lookX) * 3.2 * dt
   if (cockpit) orbit = clamp(orbit, -2.4, 2.4)
-  tilt = clamp(tilt - pad.lookY * 1.6 * dt, -1.34, 1.15)
+  tilt = clamp(tilt - curve(pad.lookY) * 2.2 * dt, -1.34, 1.15)
 }
 function updateCamera() {
   const root = aircraftModel.root

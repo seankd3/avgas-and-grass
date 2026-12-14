@@ -687,10 +687,8 @@ function binocularStep(dt: number) {
   if (pad.pressed(button.rightStick)) binoculars = !binoculars
   if (mode === 'flight' && !cockpit) binoculars = false
   spot += ((binoculars ? 1.3 : 1) - spot) * Math.min(1, dt * 10)
-  // They swing up into view as they raise, and drop away as they lower.
-  const raised = clamp((spot - 1) / 0.3)
-  glasses.style.opacity = String(Math.min(1, raised * 3))
-  glasses.style.transform = 'translateY(' + ((1 - raised) * 70).toFixed(1) + '%)'
+  // The edge vignette fades in and out with the zoom; sliding it made a dark band sweep the screen.
+  glasses.style.opacity = String(clamp((spot - 1) / 0.3))
 }
 // With the binoculars up in the cockpit, letting go of the stick locks the view onto the ground point
 // you were looking at and keeps tracking it as the plane moves. Moving the stick or lowering them frees it.

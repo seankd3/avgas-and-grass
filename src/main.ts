@@ -410,7 +410,6 @@ canvas.onpointerdown = (e) => {
 }
 canvas.onpointerup = canvas.onpointercancel = () => {
   drag = false
-  if (cockpit) orbit = tilt = 0
 }
 canvas.onpointermove = (e) => {
   if (!drag || modal) return
@@ -467,10 +466,17 @@ function tick() {
     p.crash = 'Obstacle strike'
   if (p.crash || p.completed) finish()
 }
+// The right stick turns the view at a rate and leaves it where it was looking. Its click recenters.
+function lookAround(dt: number) {
+  if (pad.pressed(button.rightStick)) orbit = tilt = 0
+  orbit += pad.lookX * 2.2 * dt
+  if (cockpit) orbit = clamp(orbit, -2.4, 2.4)
+  tilt = clamp(tilt - pad.lookY * 1.6 * dt, -1.34, 1.15)
+}
 function updateCamera() {
   const root = aircraftModel.root
-  const look = orbit + pad.lookX * (cockpit ? 1.9 : Math.PI)
-  const elevation = tilt - pad.lookY * 1.02
+  const look = orbit
+  const elevation = tilt
   camera.clearViewOffset()
   if (mode === 'home') {
     camera.fov = 36
@@ -616,6 +622,7 @@ function frame(now: number) {
     }
   } else lag = 0
   aircraftModel.pose(p, modal ? 0 : dt, mode === 'flight', cockpit)
+  if (mode === 'flight' && !modal) lookAround(dt)
   updateCamera()
   if (freeze || now > hudTimer) {
     hud()

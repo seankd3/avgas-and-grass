@@ -11,6 +11,7 @@ export const button = {
   view: 8,
   menu: 9,
   leftStick: 10,
+  rightStick: 11,
   up: 12,
   down: 13,
   left: 14,

@@ -2,12 +2,13 @@
 // slips hang on the corkboard by the door beside the calendar, Hank's squawk sheet and thank-you
 // cards. The logbook, ledger, cash box, parts catalog and a returns tray sit on the window counter.
 import * as T from 'three'
-import { bake } from '../shapes'
+import { random } from '../land'
+import { bake, mesh } from '../shapes'
 import { hour } from './clock'
 import type { Career } from './model'
 import { beside, type Place } from './places'
 import * as print from './paper'
-import { block, cylinder, paint, release, type Altitude, type Target } from './props'
+import { block, canvasTexture, cylinder, paint, release, type Altitude, type Target } from './props'
 import { mix } from './rng'
 
 export interface Sheet {
@@ -58,6 +59,45 @@ export function awayLayout(p: Place) {
   }
 }
 
+// Oil on the sash, dried rain on the pane. Keep the room visible through
+// the clean centre and reflect more of the sky when viewed along the wall.
+function officeGlass() {
+  const map = canvasTexture(512, 420, (c) => {
+    const rng = random(122)
+    c.fillStyle = '#4e606a5e'
+    c.fillRect(0, 0, 512, 420)
+    for (let i = 0; i < 3000; i++) {
+      const x = rng() * 512,
+        y = rng() * 420
+      c.fillStyle = i % 3 ? '#e4dbc716' : '#423d2e24'
+      c.fillRect(x, y, 0.3 + rng() * 1.8, 0.5 + 42 * rng() ** 5)
+    }
+    for (let i = 0; i < 22; i++) {
+      c.strokeStyle = '#9a896714'
+      c.strokeRect(i, i, 512 - 2 * i, 420 - 2 * i)
+    }
+  })
+  const glass = new T.MeshStandardMaterial({ map, transparent: true, roughness: 0.19, depthWrite: false })
+  glass.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `
+      vec3 ray = normalize(-vViewPosition);
+      float f=pow(1.-abs(dot(ray,normal)),4.);
+      vec3 r=(vec4(reflect(ray,normal),0.)*viewMatrix).xyz;
+      #if NUM_HEMI_LIGHTS > 0
+        vec3 sky=hemisphereLights[0].skyColor;
+        float line=.055+.012*sin(69.*r.z)+.007*sin(259.*r.z);
+        outgoingLight+=sky*(.06+.28*smoothstep(line-.01,line+.01,r.y))*(.8+f);
+      #endif
+      diffuseColor.a=mix(diffuseColor.a,.91,f);
+      #include <opaque_fragment>
+    `,
+    )
+  }
+  return glass
+}
+
 export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   const layout = homeLayout(base)
   const g = new T.Group()
@@ -92,7 +132,37 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   block(shell, door, -0.06, 1.15, 1.55, 0.06, 2.0, 0.8)
   cylinder(shell, paint(0xb0a070, 0.3), 0.0, 1.1, 1.25, 0.025, 0.06).rotation.z = Math.PI / 2
   // Window into a dim office with a lamp on the desk.
-  block(shell, paint(0x14181a, 0.2), -0.12, 1.5, -1.3, 0.02, 0.9, 1.1)
+  const glass = officeGlass()
+  onWall(mesh(shell, new T.PlaneGeometry(1.1, 0.9), glass, -0.041, 1.5, -1.3))
+  for (const z of [-1.819, -1.3, -0.781]) {
+    block(shell, frame, -0.024, 1.5, z, 0.071, 0.868, 0.038)
+    block(shell, trim, 0.015, 1.5, z, 0.017, 0.866, 0.029)
+  }
+  block(shell, trim, 0.009, 1.643, -1.3, 0.048, 0.034, 1.07)
+  block(shell, roof, 0.024, 2.003, -1.3, 0.17, 0.017, 1.25)
+  block(shell, frame, -0.98, 1.016, -1.28, 0.73, 0.064, 1.48)
+  for (const y of [1.18, 1.57, 1.97]) {
+    block(shell, frame, -2.53, y, -1, 0.49, 0.05, 1.94)
+    for (let i = 0; i < 12; i++) {
+      const h = 0.21 + 0.078 * Math.sin(i * 7 + y * 23)
+      block(
+        shell,
+        [door, deck, cork, frame][i % 4],
+        -2.5,
+        y + 0.025 + h / 2,
+        -1.72 + i * 0.134,
+        0.29,
+        h,
+        0.123,
+      )
+      block(shell, trim, -2.35, y + 0.09, -1.72 + i * 0.134, 0.015, 0.026, 0.085)
+    }
+  }
+  cylinder(shell, frame, -0.8, 1.07, -1.5, 0.12, 0.046)
+  cylinder(shell, frame, -0.8, 1.19, -1.5, 0.018, 0.22)
+  mesh(shell, new T.CylinderGeometry(0.08, 0.164, 0.143, 20, 1, true), door, -0.8, 1.335, -1.5)
+  for (let i = 0; i < 4; i++)
+    block(shell, i % 2 ? trim : deck, -0.88, 1.06 + i * 0.02, -1.09, 0.315, 0.018, 0.23).rotation.y = 0.11 * i
   for (const z of [-1.85, -0.75]) block(shell, trim, 0.0, 1.5, z, 0.06, 0.95, 0.06)
   for (const y of [1.05, 1.95]) block(shell, trim, 0.0, y, -1.3, 0.06, 0.06, 1.16)
   const lamp = new T.Mesh(new T.SphereGeometry(0.07, 12, 8), new T.MeshStandardMaterial({ color: 0xffd9a0, emissive: 0xffc070, emissiveIntensity: 0 }))
@@ -112,6 +182,14 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
       const c = el.getContext('2d')!
       c.fillStyle = '#efe6cf'
       c.fillRect(0, 0, 1024, 128)
+      c.strokeStyle = '#90352a'
+      c.lineWidth = 3
+      c.strokeRect(8, 8, 1008, 112)
+      const rng = random(177)
+      for (let i = 0; i < 1700; i++) {
+        c.fillStyle = '#38201425'
+        c.fillRect(rng() * 1024, 128 * rng(), rng() * 2, 1 + 7 * rng())
+      }
       c.fillStyle = '#9b2a1c'
       c.font = `bold 74px ${print.type}`
       c.textAlign = 'center'
@@ -230,7 +308,11 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   })
 
   // Merge all static shack geometry by material (collapsing ~42 meshes to ~10 draws).
-  bake(shell)
+  for (let i = 0; i < 10; i++) block(shell, frame, 0.065 + i * 0.19, 0.145, 0, 0.009, 0.005, 4.66)
+  mesh(shell, new T.CylinderGeometry(0.046, 0.158, 0.087, 16, 1, true), roof, 0.5, 2.46, 0.25)
+  cylinder(shell, frame, 0.5, 2.59, 0.25, 0.019, 0.2)
+  bake(shell, true)
+  for (const child of shell.children) if ((child as T.Mesh).material === glass) child.castShadow = false
 
   // Clock above the door.
   const clock = new T.Group()

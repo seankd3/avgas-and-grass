@@ -4,10 +4,12 @@ import { random } from '../land'
 // Tile around a carved piece. The same field drives the raised diamonds,
 // dark cuts and duller varnish. End bands and the top ridge stay smooth.
 export function surface(wood: boolean) {
-  const w = 512, h = wood ? 256 : 128
+  const w = 512,
+    h = 256
   const rng = random(wood ? 17 : 23)
   const height = new Float32Array(w * h)
-  const color = new Uint8Array(w * h * 4), normal = new Uint8Array(color.length)
+  const color = new Uint8ClampedArray(w * h * 4),
+    normal = new Uint8Array(color.length)
   const tau = Math.PI * 2
   const sat = (x: number) => Math.min(1, Math.max(0, x))
   for (let y = 0; y < h; y++) {
@@ -15,21 +17,49 @@ export function surface(wood: boolean) {
     for (let x = 0; x < w; x++) {
       const u = x / w, v = y / h, k = y * w + x, grit = rng() - 0.5
       if (wood) {
-        const flow = v * tau + 0.16 * Math.sin(7 * u + 3 * v * tau)
-          + 0.095 * Math.sin(14 * u + 4 * v * tau) + 0.04 * Math.cos(u * 27)
+        const burl = Math.exp(-((u - 0.7) ** 2 + 0.24 * Math.sin((v - 0.23) * tau) ** 2) * 33)
+        const flow =
+          v * tau +
+          0.08 * Math.sin(7 * u + 3 * v * tau) +
+          0.044 * Math.sin(14 * u + 4 * v * tau) +
+          0.017 * Math.cos(u * 27) +
+          0.22 * burl
         const figure = Math.sin(flow * 13) + 0.4 * Math.sin(flow * 54) + 0.25 * Math.cos(flow * 81)
         const edge = Math.abs(Math.sin(v * tau))
         const panel = sat((0.72 - edge - Math.abs(u - 0.5) * 0.52) * 25) *
           sat((0.414 - Math.abs(u - 0.5) - edge * 0.13) * 42)
         const groove = panel * Math.max(Math.cos((u * 32 + v * 17) * tau), Math.cos((u * 32 - v * 17) * tau))
-        const value = 1 + 0.17 * figure + grit * 0.16 - panel * 0.07 - groove * 0.23
-        color.set([115 * value, 60 * value, 30 * value, 197 + 30 * panel + 20 * grit], k * 4)
-        height[k] = -groove * 0.47 + figure * 0.07 + grit * 0.11
+        const pores = sat((Math.sin(flow * 74 + Math.sin(20 * u)) - 0.83) * 6) * sat(grit * 3 + 0.4)
+        const border = 4 * panel * (1 - panel)
+        const value =
+          1 +
+          0.12 * figure +
+          grit * 0.12 -
+          panel * 0.09 -
+          groove * 0.31 -
+          pores * 0.28 -
+          border * 0.29 -
+          burl * 0.11
+        color.set([129 * value, 68 * value, 34 * value, 171 + 55 * panel + 25 * grit], k * 4)
+        height[k] = -groove * 0.47 + figure * 0.047 + grit * 0.08 - pores * 0.19 - border * 0.36
       } else {
         const scratch = Math.sin(8 * tau * u + y * 13) * 0.25 + 0.75 * streak
-        const c = 234 + 17 * scratch + 14 * grit
-        color.set([c, c, c, 195 + 55 * scratch + 24 * grit], k * 4)
-        height[k] = 0.024 * scratch + 0.032 * grit
+        const cloud =
+          Math.sin(tau * (u * 3 + v) + 1.55 * Math.sin(tau * (u + 4 * v))) +
+          0.52 * Math.sin(tau * (6 * u - 5 * v) + 0.62 * Math.cos(tau * 13 * v))
+        const oxide = sat(0.42 * cloud + 0.17 + grit * 0.15)
+        const scoring = sat((Math.cos((v * 91 + u) * tau) - 0.975) * 40) * sat(0.7 * cloud + grit)
+        const c = 230 + 29 * scratch + 21 * grit + scoring * 42
+        color.set(
+          [
+            c - oxide * 12,
+            c - oxide * 27,
+            c - oxide * 43,
+            186 + 66 * scratch + 23 * grit + oxide * 39 - scoring * 54,
+          ],
+          k * 4,
+        )
+        height[k] = 0.049 * scratch + 0.041 * grit - 0.11 * scoring
       }
     }
   }
@@ -55,7 +85,7 @@ export function surface(wood: boolean) {
     rough[i + 1] = color[i + 3]
     color[i + 3] = 255
   }
-  const map = tile(color)
+  const map = tile(new Uint8Array(color.buffer))
   map.colorSpace = T.SRGBColorSpace
   return { map, roughnessMap: tile(rough), normalMap: tile(normal) }
 }

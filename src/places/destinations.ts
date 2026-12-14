@@ -3,6 +3,7 @@ import { strips, type Strip } from '../land'
 import { group } from '../shapes'
 import type { Obstacle } from '../world'
 import { cabin, drums, fuelShed, hangar, type Flue } from './buildings'
+import { turned } from './hardware'
 import { fuelLoad, fishingNet, tarp } from './gear'
 import { lighting, patina } from './light'
 import { finish as f, siding } from './materials'
@@ -117,8 +118,37 @@ export function markers(shell: Yard) {
     for (let i = 0; i <= count; i++) {
       const z = s.length * (i / count - 0.5)
       shell.box(black, x, 0.037, z, 0.473, 0.073, 0.473)
-      shell.rod(0xe95a1c, [x, 0.07, z], [x, 0.66, z], 0.205, 0.053)
-      shell.rod(cream, [x, 0.329, z], [x, 0.471, z], 0.146, 0.109)
+      shell.shape(
+        0xff6921,
+        turned(
+          [
+            [0.215, 0.07],
+            [0.196, 0.11],
+            [0.054, 0.634],
+            [0.056, 0.658],
+            [0.036, 0.664],
+          ],
+          12,
+        ),
+        x,
+        0,
+        z,
+        f.cloth,
+      )
+      shell.shape(
+        black,
+        turned(
+          [
+            [0.036, 0.664],
+            [0, 0.557],
+          ],
+          12,
+        ),
+        x,
+        0,
+        z,
+      )
+      shell.shape(cream, new T.CylinderGeometry(0.101, 0.143, 0.152, 12, 1, true), x, 0.4, z, f.cloth)
     }
     const bars = original ? 3 : s.type === 'village' || s.type === 'mine' ? 2 : 0
     if (bars)
@@ -129,6 +159,18 @@ export function markers(shell: Yard) {
     z = original ? 43 : 47
   shell.rod(iron, [x, 0, z], [x, 6.92, z], 0.085, 0.048)
   shell.rod(cream, [x, 0, z], [x, 1.19, z], 0.108)
+  shell.rod(iron, [x, 0, z], [x, 0.091, z], 0.202, 0.178, 8, f.rust)
+  for (const k of sides)
+    for (const j of sides)
+      shell.rod(
+        iron,
+        [x + k * 0.104, 0.085, z + j * 0.104],
+        [x + k * 0.104, 0.127, z + j * 0.104],
+        0.023,
+        0.023,
+        6,
+      )
+  for (const h of [1.16, 3.8, 6.68]) shell.rod(red, [x, h, z], [x, h + 0.082, z], h < 2 ? 0.11 : 0.08)
   shell.solid(x, z, 0.2, 7, 0.2)
   return { x, z }
 }
@@ -212,15 +254,22 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], wind = new T
     shell.bake(root, material, trim, true)
     near.bake(details, material, trim, false)
     const sock = group(root, x, 6.92, z)
-    for (let i = 0; i < 5; i++)
-      near.rod(
-        i % 2 ? cream : 0xeb581a,
-        [i * 0.52, 0, 0],
-        [(i + 1) * 0.52, 0, 0],
-        0.407 - i * 0.049,
-        0.358 - i * 0.049,
-        12,
-      )
+    // Cut both ends open and carry one fold pattern through all five gores.
+    for (let i = 0; i < 5; i++) {
+      const panel = new T.CylinderGeometry(0.358 - i * 0.049, 0.407 - i * 0.049, 0.52, 16, 3, true)
+      const p = panel.attributes.position
+      for (let j = 0; j < p.count; j++) {
+        const t = i + 0.5 + p.getY(j) / 0.52,
+          a = Math.atan2(p.getZ(j), p.getX(j))
+        const scale = 1 + t * (0.009 * Math.cos(4 * a + t) + 0.006 * Math.sin(7 * a - 4 * t))
+        p.setXYZ(j, p.getX(j) * scale, p.getY(j), p.getZ(j) * scale + 0.003 * t * t * Math.sin(2 * t))
+      }
+      panel.computeVertexNormals()
+      panel.rotateZ(-Math.PI / 2)
+      near.shape(i % 2 ? cream : 0xff6822, panel, 0.26 + i * 0.52, 0, 0, f.cloth)
+    }
+    near.shape(iron, new T.TorusGeometry(0.406, 0.015, 6, 24), 0, 0, 0).rotation.y = Math.PI / 2
+    for (const k of sides) near.rod(iron, [0, 0, 0], [0, 0, k * 0.41], 0.012)
     near.bake(sock, material, trim, false)
     const smoke = stacks.length ? smokePlumes(details, stacks) : null
     root.updateMatrixWorld(true)

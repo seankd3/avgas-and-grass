@@ -2,7 +2,9 @@
 // a strip lit by flare pots and headlights, a fish camp, and fuel stands. This is also the built-in
 // cargo handler used until the on-foot system takes over carrying and stowing.
 import * as T from 'three'
-import { bake } from '../shapes'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { bake, mesh, rod } from '../shapes'
+import { barrel, enamel, lid, turned } from '../places/hardware'
 import { tag } from './paper'
 import type { Cargo } from './model'
 import type { Job } from './missions'
@@ -63,6 +65,7 @@ export function release(root: T.Object3D) {
   root.traverse((o) => {
     const m = o as T.Mesh
     if (!m.isMesh && !(o as T.Sprite).isSprite) return
+    if (m instanceof T.InstancedMesh) m.dispose()
     m.geometry?.dispose()
     for (const mat of [m.material].flat()) {
       if (!mat || [...materials.values()].includes(mat as T.MeshStandardMaterial)) continue
@@ -124,22 +127,51 @@ function cargoMesh(c: Cargo, to: string, serial: number) {
       label(0.24, 0.12, 0, m.scale.y, 0.225, 0)
       break
     }
-    case 'can':
-      block(g, paint(0xb3261e, 0.5), 0, 0.23, 0, 0.17, 0.46, 0.35)
-      cylinder(g, paint(0x777777, 0.4), 0.0, 0.5, -0.12, 0.03, 0.06)
+    case 'can': {
+      const red = paint(0xb3261e, 0.5), cap = paint(0x777777, 0.4)
+      mesh(g, new RoundedBoxGeometry(0.17, 0.46, 0.35, 1, 0.023), red, 0, 0.23, 0)
+      for (const k of [-1, 1]) {
+        const x = k * 0.081
+        for (const j of [-1, 1])
+          rod(g, red, [x, 0.075, j * 0.12], [x, 0.379, -j * 0.12], 0.011, 0.011, 7)
+        rod(g, red, [0, 0.44, 0.036 + k * 0.1], [0, 0.512, 0.036 + k * 0.08], 0.014)
+      }
+      rod(g, red, [0, 0.512, -0.044], [0, 0.512, 0.116], 0.014)
+      cylinder(g, cap, 0, 0.477, -0.12, 0.03, 0.048)
+      cylinder(g, cap, 0, 0.507, -0.12, 0.038, 0.015)
+      block(g, cap, 0, 0.52, -0.12, 0.012, 0.015, 0.07)
+      bake(g)
       break
-    case 'drum':
-      cylinder(g, paint(0x2d4a52, 0.6), 0, 0.42, 0, 0.29, 0.84, 18)
+    }
+    case 'drum': {
+      const load = fuelBarrel(true)
+      load.scale.y = 0.94
+      g.add(load)
       break
-    case 'bottle':
-      cylinder(g, paint(s.label.includes('oxygen') ? 0x2f6b3a : 0xd8d8d0, 0.4), 0, 0.3, 0, 0.12, 0.6)
-      cylinder(g, paint(0x888888, 0.3), 0, 0.64, 0, 0.04, 0.08)
+    }
+    case 'bottle': {
+      const body = paint(s.label.includes('oxygen') ? 0x2f6b3a : 0xd8d8d0, 0.4)
+      mesh(g, turned([[0, 0], [0.117, 0], [0.12, 0.022], [0.117, 0.045], [0.117, 0.501],
+        [0.11, 0.54], [0.086, 0.567], [0.043, 0.583], [0.043, 0.61], [0, 0.61]], 18), body)
+      const cap = paint(0x888888, 0.3)
+      cylinder(g, cap, 0, 0.637, 0, 0.036, 0.075, 8)
+      cylinder(g, cap, 0, 0.668, 0, 0.045, 0.016)
+      bake(g)
       break
-    case 'cooler':
-      block(g, paint(0xf0f0ea, 0.5), 0, 0.17, 0, 0.55, 0.34, 0.36)
-      block(g, paint(s.fragile ? 0xb3261e : 0x2a5fa8, 0.5), 0, 0.36, 0, 0.57, 0.05, 0.38)
+    }
+    case 'cooler': {
+      const lid = paint(s.fragile ? 0xb3261e : 0x2a5fa8, 0.5)
+      mesh(g, new RoundedBoxGeometry(0.55, 0.34, 0.36, 1, 0.016), paint(0xf0f0ea, 0.5), 0, 0.17, 0)
+      mesh(g, new RoundedBoxGeometry(0.57, 0.05, 0.38, 1, 0.012), lid, 0, 0.36, 0)
+      for (const k of [-1, 1]) {
+        block(g, lid, k * 0.188, 0.31, 0.182, 0.036, 0.076, 0.01)
+        rod(g, lid, [k * 0.282, 0.234, -0.076], [k * 0.282, 0.234, 0.076], 0.01)
+        for (const j of [-1, 1]) block(g, lid, k * 0.276, 0.267, j * 0.074, 0.018, 0.079, 0.02)
+      }
+      bake(g)
       label(0.26, 0.13, 0, 0.18, 0.181, 0)
       break
+    }
     case 'duffel': {
       const m = new T.Mesh(new T.CapsuleGeometry(0.17, 0.55, 6, 12), paint(0x4a5530, 1))
       m.rotation.z = Math.PI / 2
@@ -171,8 +203,21 @@ function cargoMesh(c: Cargo, to: string, serial: number) {
       const w = side * 1.25,
         h = side * 0.85,
         d = side * 0.95
-      block(g, paint(crate ? 0xb08a55 : 0xa47b4c, crate ? 0.85 : 0.95), 0, h / 2, 0, w, h, d)
-      if (crate) for (const y of [0.15, 0.85]) block(g, paint(0x8a6a3e, 0.9), 0, h * y, 0, w + 0.01, 0.04, d + 0.01)
+      const faces = paint(crate ? 0xb08a55 : 0xa47b4c, crate ? 0.85 : 0.95)
+      if (crate) {
+        const rail = paint(0x8a6a3e, 0.9), nail = paint(0x423c34, 0.48)
+        for (let i = 0; i < 4; i++) block(g, faces, 0, h * (i + 0.5) / 4, 0, w, h / 4 - 0.002, d)
+        for (const k of [-1, 1]) {
+          const x = k * (w / 2 - 0.025)
+          block(g, rail, x, h / 2, 0, 0.04, h, d + 0.01)
+          for (const j of [-1, 1]) {
+            const y = h * (0.5 + 0.35 * j)
+            block(g, rail, 0, y, k * (d / 2 + 0.003), w + 0.01, 0.04, 0.01)
+            rod(g, nail, [x, y, d / 2], [x, y, d / 2 + 0.01], 0.005, 0.005, 7)
+          }
+        }
+        bake(g)
+      } else mesh(g, new RoundedBoxGeometry(w, h, d, 1, 0.006), faces, 0, h / 2, 0)
       label(Math.min(0.26, w * 0.8), Math.min(0.13, h * 0.5), 0, h * 0.55, d / 2 + 0.006, 0)
     }
   }
@@ -364,15 +409,75 @@ export function site(scene: T.Scene, job: Job, altitude: Altitude) {
 export function flares(scene: T.Scene, p: Place, altitude: Altitude) {
   const g = new T.Group()
   scene.add(g)
-  const pot = paint(0x1a1a1a, 0.9)
+  const pot = paint(0x382f2a, 0.54)
+  const lantern = new T.Group()
+  mesh(
+    lantern,
+    turned(
+      [
+        [0.132, 0],
+        [0.141, 0.014],
+        [0.135, 0.02],
+        [0.127, 0.12],
+        [0.089, 0.158],
+        [0.072, 0.164],
+        [0.072, 0.19],
+        [0, 0.19],
+      ],
+      16,
+    ),
+    pot,
+  )
+  mesh(
+    lantern,
+    turned(
+      [
+        [0.065, 0.168],
+        [0.094, 0.222],
+        [0.09, 0.28],
+        [0.062, 0.374],
+      ],
+      16,
+    ),
+    paint(0xffbf58, 0.32, 2),
+  )
+  mesh(
+    lantern,
+    turned(
+      [
+        [0.114, 0.366],
+        [0.115, 0.38],
+        [0.056, 0.422],
+        [0.052, 0.457],
+        [0.065, 0.466],
+        [0, 0.474],
+      ],
+      16,
+    ),
+    pot,
+  )
+  for (const k of [-1, 1]) {
+    rod(lantern, pot, [k * 0.093, 0.106, 0], [k * 0.11, 0.381, 0], 0.011)
+    rod(lantern, pot, [k * 0.11, 0.381, 0], [0, 0.56, 0], 0.004)
+    rod(lantern, pot, [0, 0.164, k * 0.081], [0, 0.38, k * 0.103], 0.004)
+  }
+  bake(lantern)
+  const lamps = lantern.children.map((child) => {
+    const { geometry, material } = child as T.Mesh
+    const lights = new T.InstancedMesh(geometry, material, 14)
+    g.add(lights)
+    return lights
+  })
+  let index = 0
   for (const side of [-1, 1])
     for (let i = 0; i <= 6; i++) {
       const along = (i / 6 - 0.5) * p.length * 0.92
       const { x, z } = beside(p, side < 0 ? -p.width - 1.5 : 1.5, along)
       const y = Math.max(0, altitude(x, z))
-      cylinder(g, pot, x, y + 0.15, z, 0.14, 0.3)
-      glow(g, 0xff9a3a, x, y + 0.55, z, 2.6)
-      glow(g, 0xffd27a, x, y + 0.45, z, 0.7)
+      for (const light of lamps) light.setMatrixAt(index, new T.Matrix4().makeTranslation(x, y, z))
+      index++
+      glow(g, 0xff9a3a, x, y + 0.32, z, 2.6)
+      glow(g, 0xffd27a, x, y + 0.28, z, 0.7)
     }
   for (const end of [-1, 1]) {
     const { x, z } = beside(p, -p.width / 2 - 8, end * (p.length / 2 + 6))
@@ -415,6 +520,52 @@ export function camp(scene: T.Scene, p: Place, altitude: Altitude) {
   return { update: (dt: number) => puff(dt), dispose: () => release(g) }
 }
 
+// A stand or a loose load has its own lifetime, independent of the yard atlas.
+function fuelBarrel(blue: boolean) {
+  const root = new T.Group()
+  const map = canvasTexture(640, 640, (c) => {
+    enamel(c, blue)
+    c.translate(0, 320)
+    enamel(c, blue, true)
+    c.fillStyle = '#736a59'
+    c.fillRect(320, 0, 320, 320)
+  })
+  const m = new T.MeshStandardMaterial({ map, roughness: 0.5, bumpMap: map, bumpScale: 0.004 })
+  function part(g: T.BufferGeometry, x: number, y: number, z: number, w: number, ox: number, oy: number) {
+    const uv = g.attributes.uv
+    for (let i = 0; i < uv.count; i++)
+      uv.setXY(i, ox + 0.005 + (w - 0.01) * uv.getX(i), oy + 0.005 + 0.49 * uv.getY(i))
+    return mesh(root, g, m, x, y, z)
+  }
+  part(barrel(17, 24), 0, 0, 0, 1, 0, 0.5)
+  part(lid(), 0, 0, 0, 0.5, 0, 0)
+  part(new T.CircleGeometry(0.282, 24).rotateX(Math.PI / 2), 0, 0.003, 0, 0.5, 0.5, 0)
+  for (const k of [-1, 1]) {
+    const r = k > 0 ? 0.042 : 0.027
+    part(
+      turned(
+        [
+          [r * 1.23, 0],
+          [r, 0.012],
+          [r, 0.023],
+          [r * 0.65, 0.023],
+          [r * 0.65, 0.015],
+          [0, 0.015],
+        ],
+        12,
+      ),
+      k * 0.18,
+      0.866,
+      0,
+      0.5,
+      0.5,
+      0,
+    )
+  }
+  bake(root, true)
+  return root
+}
+
 // A fuel drum on a stand with a hand pump and the price chalked on a board.
 export function fuelStand(parent: T.Object3D, price: number, altitude: Altitude, spot: { x: number; z: number }) {
   const g = new T.Group()
@@ -425,14 +576,38 @@ export function fuelStand(parent: T.Object3D, price: number, altitude: Altitude,
   const wood = paint(0x6e5236, 0.9)
   for (const sx of [-0.4, 0.4]) for (const sz of [-0.5, 0.5]) block(frame, wood, sx, 0.35, sz, 0.08, 0.7, 0.08)
   block(frame, wood, 0, 0.72, 0, 0.95, 0.06, 1.15)
-  const drum = cylinder(frame, paint(0xb3261e, 0.55), 0, 1.05, 0, 0.29, 0.9, 18)
+  const drum = fuelBarrel(false)
+  drum.position.set(0, 1.05, -0.446)
   drum.rotation.x = Math.PI / 2
-  cylinder(frame, paint(0x777770, 0.35), 0, 1.45, 0.3, 0.03, 0.5)
-  block(frame, paint(0x777770, 0.35), 0.12, 1.66, 0.3, 0.3, 0.03, 0.03)
+  g.add(drum)
+  const iron = paint(0x777770, 0.35)
+  for (const k of [-1, 1]) {
+    block(frame, wood, k * 0.262, 0.789, 0, 0.098, 0.095, 0.95)
+    block(frame, wood, k * 0.397, 0.34, 0, 0.062, 0.09, 1.12).rotation.x = k * 0.49
+    block(frame, wood, 0.45, 0.971, k * 0.245, 0.052, 0.49, 0.062)
+  }
+  block(frame, wood, 0.47, 1.15, 0, 0.052, 0.421, 0.642)
+  cylinder(frame, iron, 0, 1.45, 0.3, 0.03, 0.5)
+  cylinder(frame, iron, 0, 1.46, 0.3, 0.062, 0.177)
+  for (const y of [1.371, 1.549]) cylinder(frame, iron, 0, y, 0.3, 0.07, 0.013)
+  rod(frame, iron, [-0.065, 1.64, 0.3], [0.315, 1.738, 0.3], 0.017)
+  rod(frame, wood, [0.19, 1.706, 0.3], [0.33, 1.742, 0.3], 0.029)
+  const hose = new T.CatmullRomCurve3(
+    [
+      [0, 1.45, 0.3],
+      [0.17, 1.48, 0.47],
+      [0.288, 0.65, 0.65],
+      [0, 0.36, 0.68],
+      [-0.12, 1.14, 0.48],
+    ].map((p) => new T.Vector3(...p)),
+  )
+  mesh(frame, new T.TubeGeometry(hose, 24, 0.021, 7), iron)
   bake(frame)
   const map = canvasTexture(256, 160, (c) => {
     c.fillStyle = '#20251f'
     c.fillRect(0, 0, 256, 160)
+    c.strokeStyle = '#c4bda5'
+    c.strokeRect(6, 6, 244, 148)
     c.fillStyle = '#efe9d8'
     c.font = "bold 40px 'Segoe Print', 'Comic Neue', cursive"
     c.fillText('AVGAS', 22, 62)

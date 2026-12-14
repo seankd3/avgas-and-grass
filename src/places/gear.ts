@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { turned } from './hardware'
 import { random } from '../land'
 import { finish as f } from './materials'
 import { black, cream, iron, red, sides, timber, Yard } from './yard'
@@ -27,9 +28,9 @@ export function tarp(y: Yard, x: number, top: number, z: number, w: number, d: n
 }
 
 export function fuelLoad(y: Yard, x: number, z: number, covered = false) {
-  for (const i of [-1, 0, 1]) y.box(0x604a39, x + 0.45 * i, 0.073, z, 0.104, 0.142, 1.18)
+  for (const i of [-1, 0, 1]) y.box(0x604a39, x + 0.45 * i, 0.073, z, 0.104, 0.142, 1.18, f.ply)
   for (let i = 0; i < 7; i++)
-    y.box(i === 3 ? 0xbe9966 : 0x89765e, x, 0.159, z - 0.51 + i * 0.17, 1.12, 0.049, 0.139)
+    y.box(i === 3 ? 0xbe9966 : 0x89765e, x, 0.159, z - 0.51 + i * 0.17, 1.12, 0.049, 0.139, f.ply)
   if (covered) {
     y.box(0x795b3c, x, 0.552, z, 0.94, 0.745, 1.05, f.boards)
     tarp(y, x, 0.99, z, 1.36, 1.46)
@@ -37,13 +38,46 @@ export function fuelLoad(y: Yard, x: number, z: number, covered = false) {
     for (let i = 0; i < 3; i++) {
       const v = z - 0.35 + 0.315 * i,
         c = i === 1 ? 0x566049 : red
-      y.box(c, x + 0.119, 0.417, v, 0.36, 0.477, 0.219, f.paint)
-      y.box(c, x + 0.183, 0.702, v, 0.211, 0.043, 0.049)
-      for (const k of sides) {
-        y.box(c, x + 0.183 + k * 0.093, 0.666, v, 0.043, 0.09, 0.049)
-        y.box(iron, x + 0.306, 0.413, v, 0.016, 0.268, 0.018).rotation.x = k * 0.51
+      const u = x + 0.119
+      y.box(c, u, 0.398, v, 0.347, 0.415, 0.195, f.paint)
+      y.box(c, u, 0.603, v, 0.332, 0.045, 0.181, f.paint)
+      y.box(iron, u, 0.199, v, 0.354, 0.022, 0.202)
+      y.box(c, u, 0.409, v, 0.356, 0.432, 0.012)
+      for (const k of [-1, 0, 1]) {
+        const t = v + k * 0.051
+        y.rod(c, [u - 0.046, 0.62, t], [u - 0.01, 0.695, t], 0.015)
+        y.rod(c, [u - 0.01, 0.695, t], [u + 0.132, 0.695, t], 0.014)
+        y.rod(c, [u + 0.132, 0.695, t], [u + 0.15, 0.613, t], 0.015)
       }
-      y.rod(black, [x - 0.015, 0.646, v], [x - 0.04, 0.709, v], 0.04)
+      for (const k of sides)
+        for (const j of sides)
+          y.rod(
+            c,
+            [u - 0.125, 0.4 - k * 0.157, v + j * 0.1],
+            [u + 0.125, 0.4 + k * 0.157, v + j * 0.1],
+            0.012,
+            0.012,
+            6,
+          )
+      y.shape(
+        iron,
+        turned(
+          [
+            [0.051, 0],
+            [0.046, 0.026],
+            [0.036, 0.033],
+            [0.046, 0.038],
+            [0.046, 0.053],
+            [0.038, 0.058],
+            [0, 0.058],
+          ],
+          12,
+        ),
+        u - 0.097,
+        0.621,
+        v,
+      ).rotation.z = 0.42
+      y.box(0x997c4c, u - 0.117, 0.682, v, 0.058, 0.011, 0.013).rotation.z = 0.42
     }
   }
   y.solid(x, z, 1.12, covered ? 0.99 : 0.72, 1.18)
@@ -56,8 +90,10 @@ export function woodpile(y: Yard, x: number, z: number) {
       const v = z + (i - (9 - j) / 2) * 0.178,
         h = 0.097 + j * 0.154,
         end = x + 0.34 + rng() * 0.084
-      y.rod(i % 3 === 0 ? 0x71604a : 0x523723, [x - 0.34, h, v], [end, h, v], 0.092, 0.089, 6)
-      y.rod(rng() > 0.5 ? 0xc09259 : 0xaa8054, [end, h, v], [end + 0.007, h, v], 0.071, 0.073, 6)
+      y.rod(i % 3 === 0 ? 0x71604a : 0x523723, [x - 0.34, h, v], [end, h, v], 0.092, 0.089, 9, f.bark)
+      const cut = new T.CircleGeometry(0.077, 9)
+      cut.rotateZ(rng() * 6.28).rotateY(Math.PI / 2)
+      y.shape(rng() > 0.5 ? 0xf3dca5 : 0xd2b580, cut, end + 0.001, h, v, f.endGrain)
     }
   y.solid(x, z, 0.76, 0.81, 1.77)
 }

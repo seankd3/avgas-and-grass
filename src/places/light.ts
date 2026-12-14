@@ -73,6 +73,15 @@ export function lighting(
         declarations +
         shader.fragmentShader
           .replace('#include <color_fragment>', '#include <color_fragment>\n' + weathering)
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>
+#ifdef USE_MAP
+  if(coat>=${f.drum} && coat<=${f.lid}){
+    roughnessFactor=.31+.42*texture2D(wear,pos.xz*2.+pos.y).b;
+  }
+#endif`,
+          )
           .replace('#include <opaque_fragment>', illumination + '\n#include <opaque_fragment>')
     }
   }
@@ -118,6 +127,13 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
   int coat=int(coating+.5);
   bool wood=coat==${f.ply} || coat==${f.logs} || coat==${f.boards} || coat==${f.bark};
   bool tin=coat==${f.roof} || coat==${f.tin} || coat==${f.rust} || coat==${f.paint};
+  if(coat==${f.rubber}){
+    vec2 st=fract(vMapUv*vec2(6.,4.));
+    float tread=step(.17,st.y)*step(st.y,.428);
+    float cleat=fract(34.*st.x+abs(st.y-.3)*6.);
+    diffuseColor.rgb*=1.-.67*tread*smoothstep(.72,.85,cleat);
+    diffuseColor.rgb*=.68+.58*texture2D(wear,pos.xz*2.+pos.y).r;
+  }
   if(wood || tin){
     vec2 st=abs(face.y)>.7 ? pos.xz : vec2(pos.x+pos.z,pos.y);
     if(coat==${f.bark}) {
@@ -157,7 +173,7 @@ vec3 skyTint=vec3(.48,.65,.86);
   day=smoothstep(.03,.73,max(skyTint.b,skyTint.r));
 #endif
 #ifdef USE_MAP
-  if(coat==${f.glass} || coat==${f.curtain}){
+  if(coat==${f.glass} || coat==${f.curtain} || coat==${f.bayGlass}){
     vec3 ray=normalize(sight), r=reflect(ray,face);
     float fresnel=pow(1.-abs(dot(ray,face)),4.);
     float h=max(0.,r.y);
@@ -170,10 +186,22 @@ vec3 skyTint=vec3(.48,.65,.86);
     #endif
     float ridge=.019+.084*texture2D(wear,r.xz*2.).g+.018*texture2D(wear,r.xz*11.).b;
     sky=mix(vec3(.012,.017,.015)*day,sky,smoothstep(ridge-.011,ridge+.011,r.y));
+    vec2 pane=(fract(vMapUv*vec2(6.,4.))-.02)/.96;
+    vec2 d=min(pane,1.-pane);
+    vec4 film=texture2D(wear,vec2(pos.x+pos.z,pos.y)*1.8);
+    float dirty=(1.-smoothstep(.0,.095,min(d.x,d.y)))*(.35+.6*film.g);
+    dirty+=.27*smoothstep(.54,.86,film.g*.8+film.a*.2);
     vec3 room=vec3(.009,.012,.014);
+    vec2 back=pane+.19*ray.xy+.19*vec2(ray.z,0.);
+    if(coat==${f.bayGlass}){
+      float truss=step(.455,abs(fract(back.x*2.+back.y)-.5));
+      room+=day*vec3(.09,.086,.074)*smoothstep(.28,.92,back.y)*(1.-.76*truss);
+    }
     if(coat==${f.curtain}){
-      vec2 pane=(fract(vMapUv*4.)-.02)/.96;
-      float edge=abs(pane.x-.5+.049*(r.x+r.z));
+      float shelf=step(.24,back.y)*step(back.y,.263);
+      float books=step(.265,back.y)*step(back.y,.31+.12*fract(floor(back.x*21.)*.381));
+      room+=day*vec3(.032,.021,.013)*(shelf+books*.8);
+      float edge=abs(pane.x-.5+.049*(r.x+r.z)+.04*sin(pos.x+pos.z));
       float fold=.65+.25*cos(edge*110.)+.1*sin(edge*188.);
       float cloth=smoothstep(.27,.28,edge+.066*cos(pane.y*6.));
       float light=max(afterDark,1.-day);
@@ -181,13 +209,15 @@ vec3 skyTint=vec3(.48,.65,.86);
       room+=vec3(1.,.48,.146)*light*mix(.63,fold*.32,cloth)*(.48+.67*pane.y);
     }
     outgoingLight=(room*(1.-fresnel)+sky*(.19+.68*fresnel))*(.84+.24*texture2D(wear,vec2(pos.x+pos.z,pos.y)).g);
+    outgoingLight=mix(outgoingLight,vec3(.125,.108,.082)*day,dirty*.72);
+    outgoingLight*=.43+.57*smoothstep(0.,.042,min(d.x,d.y));
   }
   if(coat==${f.chrome} || coat==${f.lens}) {
     vec3 r=reflect(normalize(sight),face);
     float shine=smoothstep(-.08,.07,r.y);
     vec3 reflection=mix(vec3(.042,.037,.028)*day,skyTint*.52,shine);
     if(coat==${f.lens}){
-      vec2 cell=fract(vMapUv*4.)-.5;
+      vec2 cell=fract(vMapUv*vec2(6.,4.))-.5;
       reflection+=skyTint*(.13+.52*max(0.,1.-2.3*length(cell)))*(.72+.28*cos(cell.x*82.));
     }
     outgoingLight=.39*outgoingLight+reflection*(.6+.37*texture2D(wear,pos.xy*2.).b);

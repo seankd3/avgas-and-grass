@@ -77,7 +77,10 @@ it('batches each settlement into two draws per detail level before effects', () 
     for (const yard of [shell, near]) {
       const root = new T.Group()
       yard.bake(root, material, material, true)
-      expect(root.children.length, s.name).toBeLessThanOrEqual(2)
+      // The glacier has no instanced boxes in its close batch. Adding a
+      // single untextured fitting here would create a sixth strip draw.
+      const limit = s.type === 'glacier' && yard === near ? 1 : 2
+      expect(root.children.length, s.name).toBeLessThanOrEqual(limit)
       const bounds = new T.Box3().setFromObject(root)
       expect(bounds.isEmpty()).toBe(false)
       expect(bounds.max.y).toBeLessThan(16)

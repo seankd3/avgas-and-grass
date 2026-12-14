@@ -11,8 +11,25 @@ const unit = 0.001
 function part(parent: T.Group, geo: T.BufferGeometry, mat: T.Material, x = 0, y = 0, z = 0) {
   return mesh(parent, geo.scale(unit, unit, unit), mat, x * unit, y * unit, z * unit)
 }
-function block(p: T.Group, m: T.Material, x: number, y: number, z: number, w: number, h: number, d: number, r = 0) {
-  return part(p, r ? new RoundedBoxGeometry(w, h, d, 1, r) : new T.BoxGeometry(w, h, d), m, x, y, z)
+function block(
+  p: T.Group,
+  m: T.Material,
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  h: number,
+  d: number,
+  r = 0,
+) {
+  return part(
+    p,
+    r ? new RoundedBoxGeometry(w, h, d, r > 2 ? 2 : 1, r) : new T.BoxGeometry(w, h, d),
+    m,
+    x,
+    y,
+    z,
+  )
 }
 function tube(p: T.Group, m: T.Material, y: number, z0: number, z1: number, r: number, end = r, sides = 32) {
   const geo = new T.CylinderGeometry(end, r, Math.abs(z1 - z0), sides)
@@ -23,9 +40,28 @@ function edge(p: T.Group, m: T.Material, points: Point[], radius: number) {
   return part(p, new T.TubeGeometry(path, points.length * 3, radius, 8), m)
 }
 function profile(p: T.Group, m: T.Material, pts: [number, number][], width: number, bevel = 0.65) {
-  const shape = new T.Shape(pts.map(([z, y]) => new T.Vector2(z, y)))
+  const shape = new T.Shape()
+  const corners = pts.map(([z, y]) => new T.Vector2(z, y))
+  for (const [i, p] of corners.entries()) {
+    const toward = (step: number) => {
+      const q = corners[(i + corners.length + step) % corners.length]
+      return p.clone().lerp(q, Math.min(0.32, (bevel * 2.4) / p.distanceTo(q)))
+    }
+    const a = toward(-1),
+      b = toward(1)
+    if (!i) shape.moveTo(a.x, a.y)
+    else shape.lineTo(a.x, a.y)
+    shape.quadraticCurveTo(p.x, p.y, b.x, b.y)
+  }
+  shape.closePath()
   const depth = width - bevel * 2
-  const geo = new T.ExtrudeGeometry(shape, { depth, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2 })
+  const geo = new T.ExtrudeGeometry(shape, {
+    depth,
+    curveSegments: 2,
+    bevelSize: bevel,
+    bevelThickness: bevel,
+    bevelSegments: 2,
+  })
   geo.translate(0, 0, -depth / 2).rotateY(-Math.PI / 2)
   const uv = geo.attributes.uv
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 95, uv.getY(i) / 95)
@@ -56,22 +92,23 @@ function carve(p: T.Group, m: T.Material, rings: Section[], sides = 40) {
 // Exposed bevels catch a broken line of bare steel. Bake each rigid
 // assembly once, preserving the UVs and the movable children outside it.
 function finish(p: T.Group, m: Materials) {
-  const blue = new T.Color(0x424d5a), silver = new T.Color(0xb8b6ac), worn = new T.Color(0xe1dbca)
+  const blue = new T.Color(0x465161),
+    silver = new T.Color(0x95989b),
+    worn = new T.Color(0xe1dbca)
   const c = new T.Color()
   p.traverse(o => {
     if (!(o instanceof T.Mesh)) return
+    // Only the steel shaders consume vertex colour. Other materials
+    // also appear outside these groups when a dropped model is baked.
+    if (o.material !== m.blued && o.material !== m.stainless) return
     const { position: pos, normal: n } = o.geometry.attributes
     const data = new Float32Array(pos.count * 3)
-    const steel = o.material === m.blued || o.material === m.stainless
+    const bright = o.material === m.stainless
     for (let i = 0; i < pos.count; i++) {
-      c.setScalar(1)
-      if (steel) {
-        const bevel = 1 - Math.max(Math.abs(n.getX(i)), Math.abs(n.getY(i)), Math.abs(n.getZ(i)))
-        const rub = Math.sin(851 * pos.getZ(i) + 345 * pos.getY(i) + 73 * pos.getX(i))
-        const bright = o.material === m.stainless
-        const wear = Math.min(1, bevel * 3) * (0.14 + 0.09 * rub)
-        c.copy(bright ? silver : blue).lerp(worn, wear)
-      }
+      const bevel = 1 - Math.max(Math.abs(n.getX(i)), Math.abs(n.getY(i)), Math.abs(n.getZ(i)))
+      const rub = Math.sin(851 * pos.getZ(i) + 345 * pos.getY(i) + 73 * pos.getX(i))
+      const wear = Math.min(1, bevel * 3) * (0.19 + 0.14 * rub)
+      c.copy(bright ? silver : blue).lerp(worn, wear)
       c.toArray(data, i * 3)
     }
     o.geometry.setAttribute('color', new T.BufferAttribute(data, 3))
@@ -94,9 +131,44 @@ function marker(p: T.Group, x: number, y: number, z: number) {
 
 export function shellModel(m: Materials) {
   const shell = new T.Group()
-  part(shell, new T.CylinderGeometry(10, 10, 49, 16), m.hull, 0, 6)
-  part(shell, new T.LatheGeometry([[0, -33], [10.8, -33], [10.8, -31], [10.2, -30],
-    [10.2, -17], [10, -16], [0, -16]].map(a => new T.Vector2(...a)), 16), m.brass)
+  part(
+    shell,
+    new T.LatheGeometry(
+      [
+        [9.8, -18.5],
+        [10, -16],
+        [10, 27],
+        [9.8, 29.6],
+        [9.2, 30.5],
+        [8.2, 30.5],
+        [7.4, 28.9],
+        [0, 28.7],
+      ].map((a) => new T.Vector2(...a)),
+      24,
+    ),
+    m.hull,
+  )
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4
+    block(shell, m.hull, 3.8 * Math.sin(a), 29, 3.8 * Math.cos(a), 0.63, 0.77, 7.8).rotation.y = a
+  }
+  part(
+    shell,
+    new T.LatheGeometry(
+      [
+        [0, -33],
+        [10.8, -33],
+        [10.8, -31],
+        [10.2, -30],
+        [10.2, -17],
+        [10, -16],
+        [0, -16],
+      ].map((a) => new T.Vector2(...a)),
+      16,
+    ),
+    m.brass,
+  )
+  bake(shell, true)
   return shell
 }
 
@@ -110,6 +182,34 @@ export function shotgun(m: Materials, held = false) {
   block(body, m.blued, 0, 40, -127, 36, 74, 215, 9)
   block(body, m.parkerized, 0, 8, -106, 30, 14, 155, 4)
   block(body, m.bore, 17.8, 51, -149, 1.5, 26, 73, 0.7)
+  // Polished scroll and a hairline border on the dark side panel.
+  for (const sign of [-1, 1]) {
+    for (const y of [17, 62])
+      edge(
+        body,
+        m.lead,
+        [
+          [sign * 18, y, -209],
+          [sign * 18, y, -125],
+          [sign * 18, y, -39],
+        ],
+        0.29,
+      )
+    for (const z of [-54, -203])
+      for (const k of [-1, 1])
+        edge(
+          body,
+          m.stainless,
+          [
+            [sign * 18, 34, z],
+            [sign * 18, 39, z + k * 6],
+            [sign * 18, 45, z],
+            [sign * 18, 41, z - k * 3],
+            [sign * 18, 39, z],
+          ],
+          0.33,
+        )
+  }
   const slide = new T.Group()
   g.add(slide)
   block(slide, m.lead, 18.4, 51, -149, 1, 21, 67, 0.45)
@@ -235,6 +335,61 @@ export function revolver(m: Materials) {
   for (let j = 0; j < 8; j++) block(body, m.blued, 0, 68.6, -26 - j * 2, 10, 0.6, 1)
   edge(body, m.stainless, [[0, 12, -69], [0, -4, -61], [0, -11, -46], [0, -9, -27], [0, 3, -20]], 3)
   profile(body, m.blued, [[-38, 15], [-30, 15], [-30, 6], [-32, 0], [-39, -5], [-35, 2]], 6)
+  // Rounded heel, contrasting inset and engraved arcs at the rear of
+  // the silhouette. All of the relief belongs to the same rigid batch.
+  carve(
+    body,
+    m.stainless,
+    [
+      [-28, 17, 53, 14],
+      [-21, 16, 57, 16],
+      [-11, 16, 57, 16.6],
+      [-4, 16, 55, 15.9],
+      [3, 17, 52, 14.7],
+      [9, 18, 45, 13],
+      [14, 18, 35, 11],
+      [18, 19, 25, 8],
+      [19, 21, 21, 0],
+    ],
+    32,
+  )
+  for (const side of [-1, 1]) {
+    edge(
+      body,
+      m.blued,
+      [
+        [side * 8, 53, 5],
+        [side * 8, 45, 9],
+        [side * 8, 31, 14],
+        [side * 8, 21, 19],
+      ],
+      0.7,
+    )
+    edge(
+      body,
+      m.lead,
+      [
+        [side * 9, 51, 6],
+        [side * 9, 44, 9],
+        [side * 9, 32, 13],
+        [side * 9, 23, 18],
+      ],
+      0.38,
+    )
+    for (const r of [4.9, 5.6])
+      part(body, new T.TorusGeometry(r, 0.34, 5, 28).rotateY(Math.PI / 2), m.blued, side * 15.3, 30, -8)
+    for (const y of [26.7, 28.1])
+      edge(
+        body,
+        m.lead,
+        [
+          [side * 8.9, y, -185],
+          [side * 9, y, -146],
+          [side * 9, y, -111],
+        ],
+        0.32,
+      )
+  }
   // Rounded backstrap with palm swell and shallow finger scallops.
   const grip = carve(body, m.walnut, [
     [-23, 0, 0, 0], [-22, -12, 17, 15], [-18, -15, 20, 17], [-7, -19, 22, 18],
@@ -244,6 +399,9 @@ export function revolver(m: Materials) {
   ])
   grip.rotation.x = Math.PI / 2
   grip.rotation.z = Math.PI
+  for (const side of [-1, 1]) {
+    part(body, new T.TorusGeometry(6, 0.58, 6, 32).rotateY(Math.PI / 2), m.stainless, side * 18, -38, 10)
+  }
   for (const side of [-1, 1]) {
     pin(body, m, side * 18, -38, 10, 4.5)
     edge(body, m.lead, [[side * 12, 18, 17], [side * 12, 21, 15], [side * 12, 26, 12]], 0.65)

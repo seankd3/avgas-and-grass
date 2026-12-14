@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { barrel, lid, turned } from './hardware'
 import { rack, fuelLoad } from './gear'
 import { finish as f } from './materials'
 import { black, cream, iron, red, sides, timber, Yard } from './yard'
@@ -129,10 +130,19 @@ function windowFrame(
   }
   pane(black, 0.03, 0, 0, width + 0.21, height + 0.22, 0.09)
   pane(cream, 0.065, 0, 0, width + 0.15, height + 0.14, 0.08)
-  pane(0xb9c4ce, 0.109, 0, 0, width, height, 0.025, yard.s.type === 'base' ? f.glass : f.curtain)
+  pane(0xb9c4ce, 0.109, 0, 0, width, height, 0.025, yard.s.type === 'base' ? f.bayGlass : f.curtain)
+  // Projecting stops, putty line and flashing catch the sky at grazing angles.
+  for (const k of sides) {
+    pane(0x534a3b, 0.124, k * (width / 2 - 0.008), 0, 0.018, height, 0.011)
+    pane(cream, 0.132, k * (width / 2 + 0.021), 0, 0.047, height + 0.073, 0.062, f.paint)
+    pane(cream, 0.132, 0, k * (height / 2 + 0.014), width, 0.034, 0.058)
+  }
+  pane(iron, 0.118, 0, height / 2 + 0.081, width + 0.24, 0.024, 0.214)
+  pane(0x554937, 0.124, 0, 0, 0.072, height, 0.01)
   pane(cream, 0.13, 0, 0, 0.045, height, 0.05)
   pane(cream, 0.13, 0, height * 0.18, width, 0.045, 0.05)
-  pane(cream, 0.12, 0, -height / 2 - 0.06, width + 0.28, 0.075, 0.25)
+  pane(cream, 0.12, 0, -height / 2 - 0.06, width + 0.28, 0.075, 0.25, f.paint)
+  pane(0x8f8169, 0.202, 0, -height / 2 - 0.11, width + 0.22, 0.03, 0.05)
 }
 
 function door(yard: Yard, x: number, z: number, floor: number, color: number) {
@@ -147,9 +157,41 @@ function door(yard: Yard, x: number, z: number, floor: number, color: number) {
     0.03,
     0.66,
     0.57,
-    yard.s.type === 'base' ? f.glass : f.curtain,
+    yard.s.type === 'base' ? f.bayGlass : f.curtain,
   )
-  yard.rod(0xc3a064, [x + 0.16, 1 + floor, z + 0.39], [x + 0.26, 1 + floor, z + 0.39], 0.045)
+  for (const k of sides) {
+    yard.box(0xa49982, x + 0.224, floor + 1.45, z + k * 0.299, 0.033, 0.726, 0.031, f.paint)
+    yard.box(0xa49982, x + 0.224, floor + 1.45 + k * 0.345, z, 0.033, 0.031, 0.57)
+    yard.rod(
+      iron,
+      [x + 0.18, floor + 1 + k * 0.76, z - 0.47],
+      [x + 0.18, floor + 1.14 + k * 0.76, z - 0.47],
+      0.017,
+    )
+  }
+  yard.box(cream, x + 0.232, floor + 1.45, z, 0.034, 0.024, 0.57)
+  yard.box(0x715f40, x + 0.175, floor + 0.966, z + 0.39, 0.032, 0.178, 0.09, f.paint)
+  yard.shape(
+    0xba9755,
+    turned(
+      [
+        [0.046, 0],
+        [0.046, 0.011],
+        [0.022, 0.018],
+        [0.018, 0.05],
+        [0.039, 0.065],
+        [0.043, 0.082],
+        [0.036, 0.105],
+        [0.019, 0.114],
+        [0, 0.115],
+      ],
+      16,
+    ),
+    x + 0.186,
+    1 + floor,
+    z + 0.39,
+  ).rotation.z = -Math.PI / 2
+  yard.rod(black, [x + 0.19, floor + 0.919, z + 0.39], [x + 0.195, floor + 0.919, z + 0.39], 0.011)
 }
 
 export function cabin(
@@ -271,8 +313,19 @@ export function cabin(
   if (log && width < 15) rack(near, step + 0.06, floor + 2.29, z)
   if (entry && lit) rack(near, front + 0.063, floor + 2.99, z)
   door(near, step, z, floor, kind === 'clinic' ? red : 0x385449)
-  for (let j = 0; j < 4; j++)
-    near.box(timber, step + 0.25 + j * 0.33, floor * (0.89 - j * 0.235), z, 0.39, 0.15, 1.65, f.boards)
+  const count = floor > 0.3 ? 4 : 1
+  for (let j = 0; j < count; j++) {
+    const u = step + 0.29 + j * 0.33,
+      h = floor * (1 - j / count)
+    for (const k of sides) {
+      near.box(k === 1 ? 0x927253 : timber, u + 0.084 * k, h - 0.043, z, 0.161, 0.086, 1.65, f.ply)
+      near.box(iron, u + 0.08, h + 0.001, z + k * 0.645, 0.017, 0.004, 0.017)
+    }
+    near.box(0x48362a, u + 0.146, h - 0.09, z, 0.026, 0.035, 1.63)
+  }
+  if (count > 1)
+    for (const k of sides)
+      near.box(0x5b4637, step + 0.62, 0.245, z + k * 0.645, 1.35, 0.158, 0.098, f.boards).rotation.z = -0.45
   if (kind === 'store' || kind === 'school' || kind === 'clinic')
     sign(shell, f[kind], front + 0.14, 3.45, z, 5.6, 0.78)
   if (church) {
@@ -296,16 +349,53 @@ export function cabin(
 export function drums(shell: Yard, near: Yard, x: number, z: number, n: number, pump = false) {
   for (let i = 0; i < n; i++) {
     const v = z + i * 0.72
-    shell.rod(i % 3 === 1 ? 0x495d61 : red, [x, 0, v], [x, 0.89, v], 0.293, 0.293, 14, f.paint)
-    for (const y of [0.02, 0.287, 0.591, 0.875])
-      near.rod(iron, [x, y, v], [x, y + 0.022, v], 0.305, 0.305, 14)
-    near.rod(cream, [x, 0.36, v], [x, 0.51, v], 0.295, 0.295, 14)
-    near.rod(black, [x + 0.19, 0.88, v], [x + 0.19, 0.92, v], 0.044)
+    const blue = i % 3 === 1,
+      angle = pump && !i ? 0 : Math.sin(v * 17) * 1.17
+    const base = shell.s.type === 'base' && !pump ? 0.085 : 0
+    // A recessed, low-sided core closes the ends in the shadow and
+    // distance passes. Only the nearby batch carries the formed sheet.
+    shell.rod(blue ? 0x465a60 : red, [x, base, v], [x, base + 0.849, v], 0.263, 0.263, 12, f.paint)
+    near.shape(0xffffff, barrel(v, 24), x, base, v, blue ? f.blueDrum : f.drum).rotation.y = angle
+    near.shape(blue ? 0x647e85 : 0xbd4831, lid(), x, base, v, f.lid).rotation.y = angle
+    for (const k of sides) {
+      const u = x + k * 0.193 * Math.cos(angle),
+        t = v - k * 0.193 * Math.sin(angle),
+        r = k === 1 ? 0.045 : 0.027
+      near.shape(
+        0x574539,
+        turned(
+          [
+            [r * 1.32, 0],
+            [r * 1.2, 0.009],
+            [r, 0.015],
+            [r * 0.8, 0.015],
+          ],
+          12,
+        ),
+        u,
+        base + 0.866,
+        t,
+        f.rust,
+      )
+      near.rod(0x948473, [u, base + 0.874, t], [u, base + 0.886, t], r, r, 8)
+      near.rod(black, [u, base + 0.886, t], [u, base + 0.887, t], r * 0.65, r * 0.65, 12)
+      near.box(0x998978, u, base + 0.891, t, r * 1.39, 0.008, r * 0.32, f.plain).rotation.y = angle + 0.4 * k
+    }
   }
   shell.solid(x, z + (n - 1) * 0.36, 0.61, 0.91, (n - 1) * 0.72 + 0.61)
   if (!pump) return
-  near.rod(iron, [x, 0.89, z], [x, 1.48, z], 0.036)
-  near.rod(red, [x, 1.12, z], [x, 1.38, z], 0.085)
+  near.rod(iron, [x + 0.19, 0.89, z], [x + 0.19, 0.997, z], 0.035)
+  near.rod(iron, [x + 0.19, 0.997, z], [x, 0.997, z], 0.035)
+  near.rod(iron, [x, 0.968, z], [x, 1.48, z], 0.036)
+  for (const y of [1.119, 1.365]) {
+    near.rod(0x957454, [x, y, z], [x, y + 0.018, z], 0.094, 0.094, 12)
+    near.rod(0x494747, [x, y + 0.018, z], [x, y + 0.032, z], 0.088, 0.085, 12)
+  }
+  near.rod(0xb49966, [x, 1.26, z], [x + 0.148, 1.26, z - 0.052], 0.047, 0.035, 10)
+  near.rod(0xa59476, [x + 0.04, 0.86, z - 0.31], [x + 0.04, 1.002, z - 0.31], 0.031)
+  near.rod(iron, [x + 0.04, 1.002, z - 0.31], [x + 0.04, 1.054, z - 0.195], 0.027, 0.019)
+  near.box(black, x + 0.04, 0.849, z - 0.302, 0.064, 0.156, 0.067)
+  near.rod(red, [x, 1.12, z], [x, 1.38, z], 0.085, 0.085, 16, f.paint)
   near.rod(iron, [x - 0.08, 1.42, z], [x + 0.53, 1.61, z], 0.026)
   near.rod(black, [x + 0.35, 1.555, z], [x + 0.54, 1.615, z], 0.043)
   const hose = new T.CatmullRomCurve3(
@@ -390,19 +480,46 @@ export function hangar(shell: Yard, near: Yard) {
       near.box(timber, x - 8.8, 0.155 + j * 0.67, z + side * 3.5, 1.2, 0.124, 5.4, f.boards)
       for (let k = 0; k < 4; k++) {
         const v = z + side * (1.55 + k * 1.21)
-        near.box(j % 2 ? 0x916548 : 0x927754, x - 8.8, 0.414 + j * 0.67, v, 0.85, 0.39, 0.868, f.paint)
-        near.box(cream, x - 8.36, 0.438 + j * 0.67, v, 0.033, 0.123, 0.297)
+        near.box(j % 2 ? 0x916548 : 0x927754, x - 8.8, 0.414 + j * 0.67, v, 0.85, 0.39, 0.868, f.boards)
+        for (const dir of sides)
+          near.box(0x514736, x - 8.8, 0.414 + j * 0.67, v + 0.327 * dir, 0.873, 0.412, 0.033)
+        near.shape(
+          0xffffff,
+          new T.PlaneGeometry(0.235, 0.16),
+          x - 8.372,
+          0.438 + j * 0.67,
+          v,
+          f.packing,
+        ).rotation.y = Math.PI / 2
       }
     }
     for (const k of sides) near.box(iron, x - 8.19, 1.29, z + side * 3.5 + k * 2.64, 0.134, 2.58, 0.12)
     for (let j = 0; j < 4; j++)
       near.shape(
-        black,
-        new T.TorusGeometry(0.398, 0.131, 7, 20),
+        0x393833,
+        turned(
+          [
+            [0.264, 0.189],
+            [0.264, 0.02],
+            [0.306, 0],
+            [0.485, 0],
+            [0.523, 0.03],
+            [0.527, 0.188],
+            [0.503, 0.214],
+            [0.412, 0.226],
+            [0.361, 0.224],
+            [0.35, 0.215],
+            [0.323, 0.218],
+            [0.275, 0.204],
+            [0.264, 0.189],
+          ],
+          20,
+        ),
         -42,
-        0.138 + j * 0.258,
+        0.089 + j * 0.224,
         z + side * 8,
-      ).rotation.x = Math.PI / 2
+        f.rubber,
+      )
     shell.solid(x - 8.8, z + side * 3.5, 1.2, 2.66, 5.4)
   }
   shell.box(iron, front, 6.4, z, 0.4, 0.22, 23.46)
@@ -416,7 +533,38 @@ export function hangar(shell: Yard, near: Yard) {
   }
   // Tool chest, upper shelves and a trestle bench in the visible bay.
   near.box(0x8b3024, -42.7, 0.683, 189, 1.13, 1.34, 2.55, f.paint)
-  for (let i = 0; i < 6; i++) near.box(iron, -42.11, 0.19 + i * 0.196, 189, 0.05, 0.058, 2.39)
+  for (let i = 0; i < 6; i++) {
+    const h = 0.19 + i * 0.196
+    near.box(black, -42.12, h, 189, 0.05, 0.193, 2.45)
+    near.box(0xa83621, -42.09, h, 189, 0.044, 0.174, 2.42, f.paint)
+    near.box(iron, -42.042, h + 0.027, 189, 0.06, 0.042, 2.36)
+    near.box(0xb3b2ab, -42.01, h + 0.042, 189, 0.013, 0.021, 2.36, f.chrome)
+    near.box(cream, -42.065, h - 0.043, 189.9, 0.01, 0.044, 0.24)
+  }
+  near.box(black, -42.7, 1.371, 189, 1.15, 0.057, 2.61)
+  // A pair of loose chocks and recessed lashing eyes beside the bay stripe.
+  for (const k of sides) {
+    const v = z + k * 1.85
+    near.rod(iron, [-28.8, 0.087, v], [-28.8, 0.097, v], 0.109, 0.1, 12)
+    near.shape(0xa09988, new T.TorusGeometry(0.064, 0.011, 5, 14), -28.8, 0.105, v).rotation.x = 1.23
+    const wedge = near.shape(
+      0xe3a43b,
+      new T.CylinderGeometry(0.114, 0.114, 0.338, 3, 1, false, Math.PI / 2),
+      -28.8,
+      0.147,
+      v - k * 0.26,
+      f.paint,
+    )
+    wedge.rotation.z = Math.PI / 2
+    for (const t of sides)
+      near.shape(
+        black,
+        new T.CylinderGeometry(0.116, 0.116, 0.03, 3, 1, false, Math.PI / 2),
+        -28.8 + t * 0.102,
+        0.147,
+        v - k * 0.26,
+      ).rotation.z = Math.PI / 2
+  }
   near.box(timber, -42.7, 1.215, 182, 1.36, 0.158, 4.84, f.boards)
   for (const k of sides) near.box(iron, -42.7, 0.59, 182 + k * 2.16, 0.943, 1.18, 0.15)
   shell.solid(-42.7, 189, 1.13, 1.34, 2.55)

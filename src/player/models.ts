@@ -4,6 +4,7 @@ import { surface } from './finishes'
 import { shotgun, revolver } from './weapons'
 import { finish } from './clothing'
 import { gloveFinish } from './hide'
+import { rod } from '../shapes'
 import { random } from '../land'
 import { bake } from '../shapes'
 import type { Kind } from './inventory'
@@ -65,50 +66,105 @@ export function materials() {
 
   const walnut = surface(true), steel = surface(false)
   const grain = canvasTexture(128, 128, (ctx, w, h) => speckle(ctx, w, h, 5, 150, 90), false)
-  const canvasWeave = canvasTexture(128, 128, (ctx, w, h) => {
-    const img = ctx.createImageData(w, h)
-    const rng = random(77)
-    for (let y = 0; y < h; y++)
-      for (let x = 0; x < w; x++) {
-        const thread = ((x >> 1) + (y >> 1)) % 2 ? 22 : -22
-        const n = 150 + thread + (rng() - 0.5) * 50
-        img.data.set([n, n, n, 255], (y * w + x) * 4)
-      }
-    ctx.putImageData(img, 0, 0)
-  }, false)
-  const planks = canvasTexture(256, 256, (ctx, w, h) => {
+  const canvasWeave = canvasTexture(
+    128,
+    128,
+    (ctx, w, h) => {
+      const img = ctx.createImageData(w, h)
+      const rng = random(77)
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+          const thread = ((x >> 1) + (y >> 1)) % 2 ? 22 : -22
+          const n = 150 + thread + (rng() - 0.5) * 50
+          img.data.set([n, n, n, 255], (y * w + x) * 4)
+        }
+      ctx.putImageData(img, 0, 0)
+    },
+    false,
+  )
+  const planks = canvasTexture(768, 512, (c, w, h) => {
     const rng = random(31)
     for (let i = 0; i < 4; i++) {
-      const v = 150 + rng() * 40
-      ctx.fillStyle = `rgb(${v},${v * 0.78},${v * 0.5})`
-      ctx.fillRect(0, (i * h) / 4, w, h / 4)
-      ctx.strokeStyle = 'rgba(90,60,30,0.35)'
-      for (let k = 0; k < 9; k++) {
-        const y0 = (i * h) / 4 + rng() * (h / 4)
-        ctx.beginPath()
-        for (let x = 0; x <= w; x += 8) ctx.lineTo(x, y0 + Math.sin(x * 0.03 + k) * 2)
-        ctx.stroke()
+      const y = (i * h) / 4
+      c.fillStyle = ['#b9905d', '#b58b55', '#c79f68', '#b9966a'][i]
+      c.fillRect(0, y, w, h / 4)
+      const knot = 130 + rng() * 508
+      for (let j = 0; j < 190; j++) {
+        const v = (rng() * h) / 4
+        c.strokeStyle = j % 3 ? '#562f172d' : '#f9d49842'
+        c.lineWidth = 0.4 + rng() * 1.5
+        c.beginPath()
+        for (let x = 0; x <= w; x += 6) {
+          const r = (x - knot) / 71
+          c.lineTo(
+            x,
+            y +
+              v +
+              3 * Math.sin(0.021 * x + i + v * 0.03) +
+              15 * Math.sin((v - 64) * 0.043) * Math.exp(-r * r) +
+              rng(),
+          )
+        }
+        c.stroke()
       }
-      ctx.fillStyle = 'rgba(40,25,10,0.8)'
-      ctx.fillRect(0, ((i + 1) * h) / 4 - 2, w, 2)
+      c.beginPath()
+      c.ellipse(knot, y + 64, 17, 5, 0.053, 0, Math.PI * 2)
+      c.fillStyle = '#633b2482'
+      c.fill()
+      c.fillStyle = '#442b1b'
+      c.fillRect(0, y, w, 3)
+      c.fillStyle = '#ffe3b682'
+      c.fillRect(0, y + 3, w, 2)
     }
-    ctx.fillStyle = 'rgba(25,25,25,0.78)'
-    ctx.font = 'bold 30px monospace'
-    ctx.textAlign = 'center'
-    ctx.fillText('SPRUCE CREEK', w / 2, h * 0.44)
-    ctx.font = 'bold 22px monospace'
-    ctx.fillText('AIR SVC  N72AK', w / 2, h * 0.6)
+    c.fillStyle = '#221c16da'
+    c.font = '900 74px monospace'
+    c.textAlign = 'center'
+    c.fillText('SPRUCE CREEK', w / 2, 226)
+    c.font = 'bold 51px monospace'
+    c.fillText('AIR SVC   N72AK', w / 2, 338)
+    for (let i = 0; i < 6500; i++) {
+      c.fillStyle = i % 2 ? '#fff8bc42' : '#46281639'
+      c.fillRect(rng() * w, rng() * h, 1 + rng() * 6, 1)
+    }
   })
-  const stencil = canvasTexture(256, 256, (ctx, w, h) => {
-    ctx.fillStyle = '#ffffff'
-    ctx.fillRect(0, 0, w, h)
-    ctx.fillStyle = '#d8d0b0'
-    ctx.font = 'bold 64px sans-serif'
-    ctx.textAlign = 'center'
-    ctx.fillText('AVGAS', w / 2, h * 0.58)
+  const stencil = canvasTexture(256, 128, (c, w, h) => {
+    c.fillStyle = '#383c25'
+    c.fillRect(0, 0, w, h)
+    c.strokeStyle = c.fillStyle = '#ded2ac'
+    c.strokeRect(5, 5, w - 10, h - 10)
+    c.textAlign = 'center'
+    c.font = '900 57px sans-serif'
+    c.fillText('AVGAS', 128, 68)
+    c.font = 'bold 24px monospace'
+    c.fillText('20 L   /   100LL', 128, 105)
+    const rng = random(809)
+    c.fillStyle = '#472d1d85'
+    for (let i = 0; i < 700; i++) c.fillRect(w * rng(), h * rng(), rng() * 3, 1 + rng() * 2)
   })
-
-  const std = (o: T.MeshStandardMaterialParameters) => new T.MeshStandardMaterial({ envMap: env, envMapIntensity: 1, ...o })
+  function chipped(base: string) {
+    return canvasTexture(512, 512, (c, w, h) => {
+      const rng = random(321)
+      c.fillStyle = base
+      c.fillRect(0, 0, w, h)
+      for (let i = 0; i < 2600; i++) {
+        const u = rng(),
+          v = rng()
+        const x = w * (i % 2 ? u : u ** 4),
+          y = h * (i % 2 ? 1 - v ** 4 : v)
+        c.fillStyle = i % 5 ? '#160e0d26' : '#ffeacc31'
+        c.fillRect(x, y, 1 + rng() * 2, 1 + 17 * rng() ** 5)
+        if (Math.min(x, y, w - x, h - y) > 18 || rng() > 0.19) continue
+        for (let j = 0; j < 13; j++) {
+          c.fillStyle = j < 7 ? '#291e15bd' : '#d1b89d97'
+          c.fillRect(x + 6 * rng(), y + 5 * rng(), 3 * rng(), 1 + 2 * rng())
+        }
+      }
+    })
+  }
+  const olive = chipped('#545733'),
+    red = chipped('#9b291a')
+  const std = (o: T.MeshStandardMaterialParameters) =>
+    new T.MeshStandardMaterial({ envMap: env, envMapIntensity: 1, ...o })
   const m = {
     env,
     blued: std({ ...steel, vertexColors: true, metalness: 0.88, roughness: 0.47, envMapIntensity: 1.45 }),
@@ -131,11 +187,25 @@ export function materials() {
     leather: finish(false),
     glove: gloveFinish(),
     fabric: finish(true),
-    olive: std({ color: 0x46492a, metalness: 0.35, roughness: 0.55, roughnessMap: grain }),
-    stencil: std({ color: 0x46492a, metalness: 0.3, roughness: 0.6, map: stencil }),
-    red: std({ color: 0x8c1a12, metalness: 0.35, roughness: 0.4, roughnessMap: grain }),
-    chrome: std({ color: 0xdadada, metalness: 1, roughness: 0.15 }),
-    pine: std({ map: planks, roughness: 0.82, roughnessMap: grain }),
+    olive: std({
+      map: olive,
+      bumpMap: olive,
+      bumpScale: 0.001,
+      metalness: 0.35,
+      roughness: 0.55,
+      roughnessMap: grain,
+    }),
+    stencil: std({ metalness: 0.3, roughness: 0.6, map: stencil }),
+    red: std({
+      map: red,
+      bumpMap: red,
+      bumpScale: 0.001,
+      metalness: 0.35,
+      roughness: 0.4,
+      roughnessMap: grain,
+    }),
+    chrome: std({ color: 0xdadada, metalness: 0.89, roughness: 0.38, roughnessMap: grain }),
+    pine: std({ map: planks, bumpMap: planks, bumpScale: 0.0014, roughness: 0.82, roughnessMap: grain }),
     batten: std({ color: 0x6d4f2e, roughness: 0.85, roughnessMap: grain }),
     tarp: std({ color: 0x4d5235, roughness: 0.95, bumpMap: canvasWeave, bumpScale: 1.2 }),
     flash: new T.MeshBasicMaterial({
@@ -175,8 +245,23 @@ export function materials() {
     textures: [] as T.Texture[],
   }
   m.textures = [
-    env, ...Object.values(walnut), grain, ...Object.values(steel), canvasWeave, m.leather.map!, m.leather.normalMap!, m.fabric.map!, m.fabric.normalMap!,
-    planks, stencil, m.flash.map!, m.glove.map!, m.glove.normalMap!, m.glove.roughnessMap!,
+    env,
+    ...Object.values(walnut),
+    grain,
+    ...Object.values(steel),
+    canvasWeave,
+    m.leather.map!,
+    m.leather.normalMap!,
+    m.fabric.map!,
+    m.fabric.normalMap!,
+    planks,
+    stencil,
+    olive,
+    red,
+    m.flash.map!,
+    m.glove.map!,
+    m.glove.normalMap!,
+    m.glove.roughnessMap!,
   ]
   return m
 }
@@ -199,30 +284,58 @@ export function jerrycan(m: Materials) {
   const h = 0.47,
     d = 0.35,
     w = 0.17
-  add(root, new RoundedBoxGeometry(w, h, d, 4, 0.02), m.olive, 0, 0, 0)
-  // Stamped X on both faces and the label.
-  for (const s of [-1, 1]) {
-    for (const r of [1, -1]) {
-      const rib = boxAt(root, m.olive, (s * w) / 2, -0.02, 0.01, 0.01, 0.5, 0.025)
-      rib.rotation.x = r * 0.62
-      rib.scale.y = 0.72
-    }
-    const label = add(root, new T.PlaneGeometry(0.14, 0.14), m.stencil, s * (w / 2 + 0.006), 0.13, 0.05)
-    label.rotation.y = (s * Math.PI) / 2
+  add(root, new RoundedBoxGeometry(w, h, d, 2, 0.026), m.olive)
+  add(root, new RoundedBoxGeometry(w + 0.003, 0.023, d + 0.004, 1, 0.01), m.olive, 0, -0.219)
+  add(root, new RoundedBoxGeometry(0.014, h + 0.005, d + 0.004, 1, 0.007), m.olive)
+  for (const side of [-1, 1]) {
+    for (const k of [-1, 1])
+      rod(
+        root,
+        m.olive,
+        [side * 0.082, -0.172, k * 0.124],
+        [side * 0.082, 0.104, -k * 0.124],
+        0.011,
+        0.011,
+        8,
+      )
+    const label = add(root, new T.PlaneGeometry(0.151, 0.076), m.stencil, side * 0.086, 0.157, 0)
+    label.rotation.y = (side * Math.PI) / 2
   }
-  // Three handles across the top and the spout with its cap.
-  for (const z of [-0.07, 0, 0.07]) {
-    add(root, new T.CylinderGeometry(0.012, 0.012, 0.008, 24), m.olive, 0, h / 2 + 0.045, z).rotation.x = Math.PI / 2
-    for (const s of [-1, 1]) boxAt(root, m.olive, 0, h / 2 + 0.02, z + s * 0.004, 0.012, 0.05, 0.008)
+  for (const x of [-0.046, 0, 0.046]) {
+    const curve = new T.CatmullRomCurve3(
+      [
+        [-0.088, 0.225],
+        [-0.08, 0.271],
+        [-0.061, 0.285],
+        [0.082, 0.285],
+        [0.117, 0.276],
+        [0.136, 0.223],
+      ].map(([z, y]) => new T.Vector3(x, y, z)),
+    )
+    add(root, new T.TubeGeometry(curve, 13, 0.011, 8), m.olive)
   }
-  const handle = boxAt(root, m.olive, 0, h / 2 + 0.05, 0, 0.022, 0.012, 0.17)
+  const handle = new T.Object3D()
+  handle.position.set(0, 0.285, 0)
   const spout = new T.Group()
   spout.position.set(0, h / 2 + 0.01, -d / 2 + 0.05)
-  root.add(spout)
-  const neck = add(spout, new T.CylinderGeometry(0.022, 0.024, 0.04, 20), m.olive, 0, 0.01, -0.01)
+  const cap = new T.Object3D()
+  cap.position.set(0, 0.03, -0.025)
+  spout.add(cap)
+  const neck = new T.Group()
+  neck.position.copy(spout.position)
   neck.rotation.x = -0.6
-  const cap = add(spout, new T.CylinderGeometry(0.026, 0.026, 0.02, 20), m.olive, 0, 0.03, -0.025)
-  cap.rotation.x = -0.6
+  root.add(neck)
+  for (const [y, r, l] of [
+    [0, 0.034, 0.046],
+    [0.021, 0.037, 0.009],
+    [0.031, 0.032, 0.016],
+    [0.04, 0.035, 0.006],
+  ])
+    add(neck, new T.CylinderGeometry(r, r, l, 20), m.olive, 0, y)
+  boxAt(neck, m.olive, 0, 0.05, 0, 0.014, 0.012, 0.084)
+  for (const x of [-0.018, 0.018]) boxAt(neck, m.olive, x, 0.045, 0.026, 0.005, 0.019, 0.045)
+  bake(root, true)
+  root.add(handle, spout)
   return { root, handle, spout, cap }
 }
 
@@ -236,14 +349,54 @@ export function toolbox(m: Materials) {
     boxAt(root, m.chrome, s * 0.18, 0.04, 0.112, 0.035, 0.045, 0.006)
     boxAt(root, m.chrome, s * 0.14, 0.13, 0, 0.012, 0.04, 0.012)
   }
-  const grip = add(root, new T.CylinderGeometry(0.013, 0.013, 0.26, 16), m.rubber, 0, 0.152, 0)
-  grip.rotation.z = Math.PI / 2
+  for (const side of [-1, 1]) {
+    const x = side * 0.18
+    boxAt(root, m.rubber, x, 0.036, 0.116, 0.02, 0.032, 0.003)
+    rod(root, m.chrome, [x - 0.019, 0.048, 0.119], [x + 0.019, 0.048, 0.119], 0.004)
+    boxAt(root, m.chrome, x, 0.026, 0.119, 0.016, 0.027, 0.005)
+    rod(root, m.chrome, [x, 0.037, 0.119], [x, 0.037, 0.124], 0.003)
+    boxAt(root, m.chrome, side * 0.14, 0.105, 0, 0.043, 0.008, 0.036)
+    rod(root, m.chrome, [side * 0.14, 0.151, 0], [side * 0.124, 0.151, 0], 0.015)
+    boxAt(root, m.rubber, side * 0.19, -0.116, 0, 0.057, 0.009, 0.184)
+    rod(root, m.chrome, [x - 0.026, 0.045, -0.11], [x + 0.026, 0.045, -0.11], 0.006)
+  }
+  boxAt(root, m.rubber, 0, 0.05, -0.11, 0.464, 0.005, 0.006)
+  for (let i = -6; i <= 6; i++)
+    rod(root, m.rubber, [i * 0.017 - 0.002, 0.152, 0], [i * 0.017 + 0.002, 0.152, 0], 0.014, 0.014, 12)
+  rod(root, m.rubber, [-0.13, 0.152, 0], [0.13, 0.152, 0], 0.013, 0.013, 16)
+  bake(root, true)
+  const grip = new T.Object3D()
+  grip.position.y = 0.152
+  root.add(grip)
   return { root, grip }
 }
 
 export function crate(m: Materials) {
   const root = new T.Group()
-  add(root, new T.BoxGeometry(0.58, 0.38, 0.38), m.pine)
+  add(root, new RoundedBoxGeometry(0.58, 0.38, 0.38, 1, 0.004), m.pine)
+  for (const side of [-1, 1]) {
+    for (const k of [-1, 1]) {
+      add(root, new RoundedBoxGeometry(0.036, 0.014, 0.38, 1, 0.004), m.batten, side * 0.235, k * 0.19, 0)
+      for (const end of [-1, 1]) {
+        rod(
+          root,
+          m.tarp,
+          [side * 0.235, k * 0.195, end * 0.143],
+          [side * 0.235, k * 0.199, end * 0.143],
+          0.005,
+        )
+        rod(root, m.tarp, [side * 0.285, k * 0.17, end * 0.205], [side * 0.285, k * 0.17, end * 0.209], 0.005)
+      }
+      add(
+        root,
+        new T.TorusGeometry(0.017, 0.004, 5, 14),
+        m.batten,
+        side * 0.291,
+        0.082,
+        k * 0.096,
+      ).rotation.y = Math.PI / 2
+    }
+  }
   for (const [x, z] of [
     [-1, -1],
     [1, -1],
@@ -265,10 +418,11 @@ export function crate(m: Materials) {
     const handle = new T.Object3D()
     handle.name = side < 0 ? 'Left rope' : 'Right rope'
     handle.position.lerpVectors(points[1], points[2], 0.5)
-    root.add(handle)
-    add(root, new T.TubeGeometry(path, 32, 0.011, 10), m.tarp)
+    add(root, new T.TubeGeometry(path, 24, 0.011, 8), m.tarp)
     return handle
   })
+  bake(root, true)
+  root.add(...handles)
   return { root, handles }
 }
 
@@ -282,15 +436,17 @@ export function itemModel(kind: Kind, m: Materials): T.Group {
       root = revolver(m).root
       break
     case 'jerrycan':
-      root = jerrycan(m).root
-      break
+      return jerrycan(m).root
     case 'toolbox':
-      root = toolbox(m).root
-      break
+      return toolbox(m).root
     case 'crate':
-      root = crate(m).root
-      break
+      return crate(m).root
   }
+  // Far props can share the same steel shader. Vertex tints retain the
+  // two finishes and leave a batch for the moving parts now frozen in place.
+  root.traverse((o) => {
+    if (o instanceof T.Mesh && o.material === m.stainless) o.material = m.blued
+  })
   bake(root, true)
   return root
 }

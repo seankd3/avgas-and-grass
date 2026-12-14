@@ -94,8 +94,10 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
       }
       const wet = ground
         ? `
-          vec2 wxUV=(cameraPosition.xz+wxRay.xz-wxDrift)*.00058;
-          gl_FragColor.rgb*=1.-wxHaze.z*(.21+.19*(texture2D(wxField,wxUV).b-.5));`
+          if(wxHaze.z>0.){
+            vec2 wxUV=(cameraPosition.xz+wxRay.xz-wxDrift)*.00058;
+            gl_FragColor.rgb*=1.-wxHaze.z*(.21+.19*(texture2D(wxField,wxUV).b-.5));
+          }`
         : ''
       // The first few metres include the shifted cockpit and instruments.
       shader.fragmentShader =

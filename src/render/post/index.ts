@@ -68,7 +68,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       ...shared, ...history?.shared, frame: { value: world.texture }, contact: { value: contact.texture },
       closeBloom: { value: close.texture }, wideBloom: { value: wide.texture },
       sharpness: { value: 0 }, sunUV: { value: sunUV }, aspect: { value: 1 },
-      previousClip: { value: previousClip }, frustum: { value: frustum },
+      previousClip: { value: previousClip },
       wxSceneCloud: { value: null as T.Texture | null },
       wxHasSceneCloud: { value: 0 },
       wxMinBound: { value: 0 },

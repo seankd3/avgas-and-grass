@@ -154,8 +154,8 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     format: T.RGBAFormat,
     type: T.HalfFloatType,
     depthBuffer: false,
-    minFilter: T.NearestFilter,
-    magFilter: T.NearestFilter,
+    minFilter: T.LinearFilter,
+    magFilter: T.LinearFilter,
   }
   let skyRead = new T.WebGLRenderTarget(1, 1, skyOpts)
   let skyWrite = new T.WebGLRenderTarget(1, 1, skyOpts)

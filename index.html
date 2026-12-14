@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#142224" />
+    <title>Gravel &amp; Gasoline</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' fill='%23ffa938'/><path d='M4 34L30 26 32 4 36 26 60 34 60 38 36 35 36 52 42 57 22 57 28 52 28 35 4 38Z'/></svg>"
+    />
+  </head>
+  <body>
+    <canvas id="view" aria-label="Gravel and Gasoline flight simulator"></canvas>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="plane" viewBox="0 0 24 24">
+          <path
+            d="M12 2q1 0 1 2l.5 5 8 4v2l-8-2v6l2 2v1l-3.5-.8-3.5.8v-1l2-2v-6l-8 2v-2l8-4 .5-5q0-2 1-2Z"
+            fill="currentColor"
+            stroke="none"
+          />
+        </symbol>
+        <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" /></symbol>
+        <symbol id="volume" viewBox="0 0 24 24">
+          <path d="M3 9h4l5-4v14l-5-4H3Z M16 9q3 3 0 6 M19 6q6 6 0 12" />
+        </symbol>
+        <symbol id="muted" viewBox="0 0 24 24">
+          <path d="M3 9h4l5-4v14l-5-4H3Z M16 10l5 5m0-5-5 5" />
+        </symbol>
+        <symbol id="key" viewBox="0 0 24 24">
+          <rect x="2" y="5" width="20" height="14" rx="2" />
+          <path d="M6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M9 15h6" />
+        </symbol>
+        <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7" /></symbol>
+        <symbol id="sun" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
+        </symbol>
+        <symbol id="pin" viewBox="0 0 24 24">
+          <path d="M19 10c0 5-7 12-7 12s-7-7-7-12a7 7 0 1 1 14 0Z" />
+          <circle cx="12" cy="10" r="2.5" />
+        </symbol>
+      </defs>
+    </svg>
+    <div id="tools">
+      <button id="sound" title="Toggle sound (M)" aria-label="Toggle sound">
+        <svg><use href="#volume" /></svg>
+      </button>
+      <button id="fullscreen" title="Fullscreen" aria-label="Fullscreen">
+        <svg><use href="#expand" /></svg>
+      </button>
+    </div>
+    <main id="home">
+      <section id="hero">
+        <div class="kicker">
+          <span class="wing"></span><svg><use href="#plane" /></svg
+          ><span class="wing right"></span> ALASKA &nbsp; / &nbsp; 1997
+        </div>
+        <h1>GRAVEL<br /><span>&amp;</span> GASOLINE</h1>
+        <div class="actions">
+          <button class="primary" id="start">
+            <svg><use href="#plane" /></svg> Start flight <svg><use href="#arrow" /></svg>
+          </button>
+          <button class="secondary" id="walk">Walk around</button>
+          <button class="secondary" id="practice">Landing practice</button>
+          <button class="subtle help">
+            <svg><use href="#key" /></svg> Controls
+          </button>
+        </div>
+      </section>
+      <footer>
+        <span
+          ><svg><use href="#pin" /></svg> SPRUCE CREEK, AK</span
+        ><i></i
+        ><span
+          ><svg><use href="#sun" /></svg> 19:42 &nbsp;·&nbsp; CLEAR</span
+        ><b> N72AK &nbsp; / &nbsp; <em id="tire"></em></b>
+      </footer>
+    </main>
+    <div id="hud" hidden>
+      <div id="route" class="panel"></div>
+      <div id="bearing"></div>
+      <div id="instruments" class="panel"></div>
+      <div id="tip"></div>
+      <div id="crosshair" hidden>+</div>
+      <div id="hudHelp">
+        <button class="panel help">H &nbsp; Controls</button
+        ><button class="panel" id="pause">Esc &nbsp; Pause</button>
+      </div>
+    </div>
+    <div id="overlay" hidden>
+      <article>
+        <small id="eyebrow"></small>
+        <h2 id="heading"></h2>
+        <div id="detail"></div>
+        <div id="options"></div>
+      </article>
+    </div>
+    <div id="loading">Preparing the airfield…</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

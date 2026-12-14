@@ -1,0 +1,14 @@
+# Gravel & Gasoline: direction
+
+Sean's direction from live play sessions. Newest first. Each line is something Sean said or decided.
+
+## 2026-12-13 live session
+
+- **A full game.** A big, high-detail open world with more locations, more missions and a career.
+- **First person only.** The game is about being an adventure bush pilot: scary conditions, harsh weather, landing in the wilderness and having to deal with things like grizzly bears.
+- **Photorealistic.** Terrain, water, sky and the cockpit should look as real as possible. "The bar is much, much higher." The cockpit needs a full, super-realistic rebuild, not a touch-up.
+- **Realistic flight, not arcade.** The stick sets pitch and roll rates and the plane holds attitude when released (Sean: "a lot better"). Next: a realistic aerodynamic model, with trim on the D-pad and a trim indicator. Trim should move slowly.
+- **Themed UI.** The UI looks generic. It should feel like 1997 Alaska bush aviation.
+- **Seamless live development.** Changes land while playing with no refresh or interruption. Fullscreen stays on. Each change shows a notification.
+- **Models:** GPT-6.3 Astra for high-end modelling and visual work.
+- **Controls:** Sean plays with an Xbox controller. The keyboard's up arrow felt wrong.

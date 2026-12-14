@@ -537,8 +537,40 @@ function binocularStep(dt: number) {
   glasses.style.opacity = String(Math.min(1, raised * 3))
   glasses.style.transform = 'translateY(' + ((1 - raised) * 70).toFixed(1) + '%)'
 }
+// With the binoculars up in the cockpit, letting go of the stick locks the view onto the ground point
+// you were looking at and keeps tracking it as the plane moves. Moving the stick or lowering them frees it.
+let lock: T.Vector3 | undefined
+const ray = new T.Vector3(),
+  turn = new T.Quaternion()
+function groundHit() {
+  camera.getWorldDirection(ray)
+  const at = camera.position.clone()
+  for (let d = 0; d < 6000; d += 4) {
+    at.addScaledVector(ray, 4)
+    if (at.y <= Math.max(0, altitude(at.x, at.z))) return at
+  }
+  return undefined
+}
+function trackLock() {
+  if (!lock) return false
+  ray.copy(lock).sub(camera.position).normalize()
+  ray.applyQuaternion(turn.copy(aircraftModel.root.quaternion).invert())
+  const o = Math.atan2(ray.x, -ray.z)
+  if (Math.abs(o) > 2.4) return false
+  orbit = o
+  tilt = clamp(Math.asin(clamp(ray.y, -1, 1)) + 0.18, -1.34, 1.15)
+  return true
+}
 function lookAround(dt: number) {
   const [dx, dy] = lookDelta(dt)
+  if (mode === 'flight' && cockpit && binoculars) {
+    if (dx || dy) lock = undefined
+    else {
+      lock ??= groundHit()
+      if (trackLock()) return
+      lock = undefined
+    }
+  } else lock = undefined
   if (mode === 'walk') {
     yaw += dx
     tilt = clamp(tilt - dy, -1.35, 1.25)

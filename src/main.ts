@@ -5,6 +5,7 @@ import { altitude, clamp, runway, strips } from './land'
 import { aircraft } from './aircraft'
 import { landscape } from './world'
 import { collisions } from './collision'
+import { Xbox, button, controllers } from './gamepad'
 import { Sound } from './audio'
 
 const $ = (id: string) => document.getElementById(id)!
@@ -28,6 +29,8 @@ const world = landscape(scene),
   aircraftModel = aircraft(scene),
   p = new Plane()
 const collision = await collisions(world.obstacles)
+const pad = new Xbox()
+let usingPad = false
 const sound = new Sound(),
   keys = new Set<string>()
 type Mode = 'home' | 'flight' | 'walk'
@@ -75,6 +78,7 @@ function setMode(next: Mode) {
   visible('instruments', mode === 'flight')
   visible('bearing', mode === 'flight')
   $('tire').textContent = p.wheels + ' tires'
+  selectButton()
   if (next !== 'home') sound.start()
 }
 function home() {
@@ -108,6 +112,7 @@ function resume() {
   modal = ''
   visible('overlay', false)
   keys.clear()
+  selectButton()
 }
 function dialog(
   name: string,
@@ -117,6 +122,8 @@ function dialog(
   choices: [string, () => void][],
 ) {
   modal = name
+  $('overlay').classList.toggle('manual', name === 'help')
+  $('overlay').querySelector('article')!.scrollTop = 0
   keys.clear()
   drag = false
   visible('overlay', true)
@@ -132,6 +139,7 @@ function dialog(
       return el
     }),
   )
+  selectButton()
 }
 let backToPause = false
 function dismiss() {
@@ -146,19 +154,25 @@ function help() {
     'Flight manual  /  N72AK',
     'Controls',
     [
-      ['Throttle up / down', 'W / S'],
-      ['Nose up / down', '↓ / ↑'],
-      ['Bank or steer', 'A / D  or  ← / →'],
-      ['Rudder', 'Q / E'],
-      ['Brake + idle', 'Space'],
-      ['Cockpit / chase', 'C'],
-      ['Look around', 'Drag mouse'],
-      ['Exit / board', 'F'],
-      ['Change tires on foot', 'T'],
-      ['Walk', 'W A S D'],
-      ['Restart / pause', 'R / Esc'],
+      ['Action', 'Keyboard', 'Xbox'],
+      ['Throttle up / down', 'W / S', 'RT / LT'],
+      ['Nose up / down', '↓ / ↑', 'Left stick ↓ / ↑'],
+      ['Bank or steer', 'A / D or ← / →', 'Left stick ← / →'],
+      ['Rudder', 'Q / E', 'LB / RB'],
+      ['Brake + idle', 'Space', 'A'],
+      ['Cockpit / chase', 'C', 'Y'],
+      ['Look around', 'Drag mouse', 'Right stick'],
+      ['Chase zoom', 'Wheel', 'D-pad ↑ / ↓'],
+      ['Exit / board', 'F', 'X'],
+      ['Swap tires on foot', 'T', 'Y'],
+      ['Walk / run', 'WASD / Shift', 'Left stick / click'],
+      ['Pause / restart', 'Esc / R', 'Menu → Restart'],
+      ['Controls', 'H', 'View'],
     ]
-      .map(([a, b]) => '<p>' + a + '<b>' + b + '</b></p>')
+      .map(
+        ([action, key, xbox]) =>
+          '<p><span>' + action + '</span><b>' + key + '</b><b>' + xbox + '</b></p>',
+      )
       .join(''),
     [['Back', dismiss]],
   )
@@ -249,11 +263,83 @@ const byWheel = () =>
         eye.z - p.z - s * 1.07 * Math.sin(p.heading) + 0.56 * Math.cos(p.heading),
       ) < 2.65,
   )
+function changeView() {
+  cockpit = !cockpit
+  orbit = tilt = 0
+  zoom = 1
+}
+function boardOrExit() {
+  if (mode === 'flight') walk()
+  else if (closeToPlane()) setMode('flight')
+}
+
+let selected: HTMLButtonElement | undefined
+function selectButton(delta = 0) {
+  const options = document.querySelectorAll<HTMLButtonElement>(
+    modal ? '#options button' : '.actions button',
+  )
+  const last = selected ? Array.from(options).indexOf(selected) : -1
+  selected?.classList.remove('pad-selected')
+  selected = undefined
+  if (!usingPad || (!modal && mode !== 'home')) return
+  const index = delta === 0 ? 0 : ((last < 0 ? 0 : last) + delta + options.length) % options.length
+  selected = options[index]
+  selected.classList.add('pad-selected')
+  if (modal && modal !== 'help') selected.scrollIntoView({ block: 'nearest' })
+}
+function inputDevice(controller: boolean) {
+  if (usingPad === controller) return
+  usingPad = controller
+  document.body.classList.toggle('xbox', controller)
+  $('pause').textContent = controller ? 'Menu · Pause' : 'Esc · Pause'
+  $('hudHelp').querySelector('button')!.textContent = controller ? 'View · Controls' : 'H · Controls'
+  selectButton()
+}
+function pollController(dt: number) {
+  pad.read(controllers())
+  if (pad.disconnected && usingPad) {
+    inputDevice(false)
+    pause()
+    return
+  }
+  if (!document.hasFocus() || !pad.active) return
+  inputDevice(true)
+  if (pad.pressed(button.view)) {
+    if (modal === 'help') dismiss()
+    else if (!modal || modal === 'pause') help()
+    return
+  }
+  if (modal || mode === 'home') {
+    if (modal && (pad.pressed(button.b) || pad.pressed(button.menu))) {
+      if (modal === 'result') home()
+      else dismiss()
+      return
+    }
+    if (modal === 'help') {
+      const article = $('overlay').querySelector('article')!
+      article.scrollTop +=
+        (pad.moveY + Number(pad.down(button.down)) - Number(pad.down(button.up))) * dt * 450
+    } else if (pad.navigate) selectButton(pad.navigate)
+    if (pad.pressed(button.a)) {
+      pad.consumeSelect()
+      selected?.click()
+    }
+    return
+  }
+  if (pad.pressed(button.menu)) return pause()
+  if (pad.pressed(button.x)) return boardOrExit()
+  if (pad.pressed(button.y)) {
+    if (mode === 'flight') changeView()
+    else if (byWheel()) p.swap()
+  }
+}
+addEventListener('pointerdown', () => inputDevice(false))
 addEventListener('keydown', (e) => {
   if (e.altKey || e.ctrlKey || e.metaKey) return
   const k = e.code
   if (k === 'Space' || k.startsWith('Arrow')) e.preventDefault()
   if (e.repeat) return
+  inputDevice(false)
   if (k === 'KeyM') return mute()
   if (modal) {
     if (k === 'Escape') return modal === 'result' ? home() : dismiss()
@@ -268,15 +354,8 @@ addEventListener('keydown', (e) => {
   }
   if (k === 'Escape') return pause()
   if (k === 'KeyR') return launch(from, practice)
-  if (k === 'KeyC' && mode === 'flight') {
-    cockpit = !cockpit
-    orbit = tilt = 0
-    zoom = 1
-  }
-  if (k === 'KeyF') {
-    if (mode === 'flight') walk()
-    else if (closeToPlane()) setMode('flight')
-  }
+  if (k === 'KeyC' && mode === 'flight') changeView()
+  if (k === 'KeyF') boardOrExit()
   if (k === 'KeyT' && mode === 'walk' && byWheel()) p.swap()
   keys.add(k)
 })
@@ -303,12 +382,12 @@ canvas.onwheel = (e) => {
   zoom = clamp(zoom + e.deltaY * 0.001, 0.72, 2.3)
 }
 function walkStep() {
-  yaw += axis('ArrowRight', 'ArrowLeft') * step * 1.9
-  tilt = clamp(tilt + axis('ArrowUp', 'ArrowDown') * step * 1.4, -1.35, 1.25)
-  const f = axis('KeyW', 'KeyS'),
-    s = axis('KeyD', 'KeyA')
+  yaw += (axis('ArrowRight', 'ArrowLeft') + pad.lookX) * step * 1.9
+  tilt = clamp(tilt + (axis('ArrowUp', 'ArrowDown') - pad.lookY) * step * 1.4, -1.35, 1.25)
+  const f = clamp(axis('KeyW', 'KeyS') - pad.moveY, -1, 1),
+    s = clamp(axis('KeyD', 'KeyA') + pad.moveX, -1, 1)
   temp.copy(eye)
-  const amount = (keys.has('ShiftLeft') ? 6 : 3.3) * step
+  const amount = (keys.has('ShiftLeft') || pad.down(button.leftStick) ? 6 : 3.3) * step
   temp.x += amount * (Math.sin(yaw) * f + Math.cos(yaw) * s)
   temp.z += amount * (-Math.cos(yaw) * f + Math.sin(yaw) * s)
   const land = altitude(temp.x, temp.z)
@@ -323,12 +402,18 @@ function walkStep() {
 }
 function tick() {
   if (mode === 'walk') return walkStep()
+  if (!cockpit)
+    zoom = clamp(zoom + step * (Number(pad.down(button.down)) - Number(pad.down(button.up))), 0.72, 2.3)
   p.tick({
-    power: axis('KeyW', 'KeyS'),
-    pitch: axis('ArrowDown', 'ArrowUp'),
-    roll: clamp(axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft'), -1, 1),
-    rudder: axis('KeyE', 'KeyQ'),
-    brake: keys.has('Space'),
+    power: clamp(axis('KeyW', 'KeyS') + pad.throttle, -1, 1),
+    pitch: clamp(axis('ArrowDown', 'ArrowUp') + pad.moveY, -1, 1),
+    roll: clamp(axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft') + pad.moveX, -1, 1),
+    rudder: clamp(
+      axis('KeyE', 'KeyQ') + Number(pad.down(button.rb)) - Number(pad.down(button.lb)),
+      -1,
+      1,
+    ),
+    brake: keys.has('Space') || pad.brake,
   })
   aircraftModel.pose(p, 0, true, cockpit)
   if (!p.crash && collision.hits(aircraftModel.root.position, aircraftModel.root.quaternion))
@@ -337,6 +422,8 @@ function tick() {
 }
 function updateCamera() {
   const root = aircraftModel.root
+  const look = orbit + pad.lookX * (cockpit ? 1.9 : Math.PI)
+  const elevation = tilt - pad.lookY * 1.02
   camera.clearViewOffset()
   if (mode === 'home') {
     camera.fov = 36
@@ -362,13 +449,13 @@ function updateCamera() {
     camera.fov = 76
     camera.position.set(0, 0.795, -0.088).applyQuaternion(root.quaternion).add(root.position)
     camera.quaternion.copy(root.quaternion)
-    camera.rotateY(-orbit)
-    camera.rotateX(tilt - 0.18)
+    camera.rotateY(-look)
+    camera.rotateX(elevation - 0.18)
   } else {
     camera.fov = 56
-    const a = p.heading + orbit,
+    const a = p.heading + look,
       d = 15.2 * zoom,
-      b = clamp(0.245 - tilt - p.pitch * 0.5, -0.95, 1.37)
+      b = clamp(0.245 - elevation - p.pitch * 0.5, -0.95, 1.37)
     camera.position.set(
       p.x - d * Math.sin(a) * Math.cos(b),
       p.y + d * Math.sin(b),
@@ -400,12 +487,16 @@ function hud() {
       '</small>N72AK &nbsp; / &nbsp; ' +
       p.wheels,
   )
+  const label = (key: string, xbox: string) => '<b>' + (usingPad ? xbox : key) + '</b>'
   if (mode === 'walk') {
     html(
       'tip',
-      '<b>WASD</b> Walk · Drag to look' +
-        (byWheel() ? ' · <b>T</b> Swap tires' : '') +
-        (closeToPlane() ? ' · <b>F</b> Board' : ' · Return to the plane'),
+      label('WASD', 'LS') +
+        ' Walk · ' +
+        (usingPad ? 'RS' : 'Drag') +
+        ' to look' +
+        (byWheel() ? ' · ' + label('T', 'Y') + ' Swap tires' : '') +
+        (closeToPlane() ? ' · ' + label('F', 'X') + ' Board' : ' · Return to the plane'),
     )
     return
   }
@@ -430,16 +521,26 @@ function hud() {
       gauge('Power', p.throttle * 100, '%') +
       gauge('Heading', (360 + ((p.heading / rad) % 360)) % 360, '°'),
   )
+  const power = label('W', 'RT')
+  const steer = label('A / D', 'LS ← / →')
+  const pull = label('↓', 'LS ↓')
   let tip = ''
   if (p.ground) {
-    if (runway(p.x, p.z) === p.target) tip = '<b>Space</b> Hold brakes to stop on the strip'
-    else if (p.distance < 320) tip = '<b>W</b> Taxi onto the gravel · <b>A / D</b> Steer'
-    else if (p.speed < 0.1) tip = '<b>W</b> Hold to throttle up · <b>F</b> Exit plane'
-    else tip = p.speed < 19 ? '<b>W</b> Full power · <b>A / D</b> Steer' : '<b>↓</b> Pull up to take off'
+    if (runway(p.x, p.z) === p.target) tip = label('Space', 'A') + ' Hold brakes to stop on the strip'
+    else if (p.distance < 320) tip = power + ' Taxi onto the gravel · ' + steer + ' Steer'
+    else if (p.speed < 0.1) tip = power + ' Hold to throttle up · ' + label('F', 'X') + ' Exit plane'
+    else tip = p.speed < 19 ? power + ' Full power · ' + steer + ' Steer' : pull + ' Pull up to take off'
   } else if (p.speed < 18) tip = '<b>Low airspeed</b> · Add power and lower the nose'
   else if (p.distance < 850)
-    tip = '<b>S</b> Reduce power · Aim for 45–50 kt · Tap <b>↓</b> to soften touchdown'
-  else if (p.time < 20) tip = '<b>↓ / ↑</b> Nose up / down · <b>A / D</b> Bank · <b>C</b> Cockpit'
+    tip = label('S', 'LT') + ' Reduce power · Aim for 45–50 kt · Tap ' + pull + ' to soften touchdown'
+  else if (p.time < 20)
+    tip =
+      label('↓ / ↑', 'LS ↓ / ↑') +
+      ' Nose up / down · ' +
+      steer +
+      ' Bank · ' +
+      label('C', 'Y') +
+      ' Cockpit'
   html('tip', tip)
 }
 let last = performance.now(),
@@ -448,6 +549,7 @@ let last = performance.now(),
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000)
   last = now
+  pollController(dt)
   const freeze = !!modal || mode === 'home'
   if (freeze && frozen) {
     requestAnimationFrame(frame)

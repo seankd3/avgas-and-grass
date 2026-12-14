@@ -1,3 +1,4 @@
+import { testController } from './controller.mjs'
 // Run against a local Vite server with a WebGL 2 capable browser.
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
@@ -30,6 +31,14 @@ try {
   await page.waitForSelector('#loading', { state: 'hidden' })
   await page.evaluate(() => document.fonts.ready)
   const shot = async (name) => page.screenshot({ path: 'artifacts/' + name + '.png' })
+  if (process.env.GAMEPAD) await testController(page, shot)
+  else await testKeyboard(page, shot)
+  assert.deepEqual(errors, [])
+} finally {
+  await browser.close()
+}
+
+async function testKeyboard(page, shot) {
   const key = async (k) => page.keyboard.press(k)
   await shot('menu')
   await page.click('#walk')
@@ -145,8 +154,5 @@ try {
   await shot('full-route')
   assert.equal(await page.locator('#heading').textContent(), 'Welcome in')
   console.log('Full flight passed:', await page.locator('article').innerText())
-  assert.deepEqual(errors, [])
   console.log('Walk, swap, board, takeoff, practice, landing, return and reset passed.')
-} finally {
-  await browser.close()
 }

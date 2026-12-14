@@ -434,3 +434,68 @@ h2 {
     font-size: 11px;
   }
 }
+
+/* Keep the active Xbox selection visible even over the bright default button. */
+.pad-selected {
+  position: relative;
+  outline: 2px solid var(--paper);
+  outline-offset: 3px;
+}
+.pad-selected::before {
+  content: 'A';
+  position: absolute;
+  right: calc(100% + 14px);
+  top: 50%;
+  transform: translateY(-50%);
+  color: #102022;
+  background: #afe697;
+  font: 600 16px var(--face);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+#options .pad-selected::before {
+  right: 12px;
+}
+.actions .subtle.pad-selected {
+  border-radius: 2px;
+}
+#overlay.manual article {
+  width: min(600px, 96vw);
+  padding-block: clamp(16px, 3vh, 28px);
+}
+.manual #detail p {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr 1.2fr;
+  padding-block: 0.32em;
+}
+.manual #detail p:first-child {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.85em;
+}
+.manual #detail b:last-child,
+.xbox .manual #detail b:first-of-type {
+  color: var(--paper);
+  font-weight: 500;
+}
+.xbox .manual #detail b:last-child {
+  color: var(--amber);
+  font-weight: bold;
+}
+@media (max-width: 800px) {
+  .actions .pad-selected::before {
+    right: 12px;
+  }
+  .actions .pad-selected svg:last-child {
+    visibility: hidden;
+  }
+  .actions .subtle.pad-selected {
+    padding-right: 42px;
+  }
+  .manual #detail {
+    font-size: 11px;
+  }
+}

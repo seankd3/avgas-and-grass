@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest'
+import { Xbox, button } from '../src/gamepad'
+
+function standard(axes = [0, 0, 0, 0], values: Record<number, number> = {}) {
+  return {
+    index: 1,
+    connected: true,
+    mapping: 'standard' as const,
+    axes,
+    buttons: Array.from({ length: 17 }, (_, i) => ({
+      pressed: values[i] > 0.5,
+      value: values[i] ?? 0,
+      touched: false,
+    })),
+  }
+}
+
+describe('Xbox', () => {
+  it('filters stick drift while preserving fine control, signs, and full travel', () => {
+    const pad = new Xbox()
+    pad.read([null, standard([0.1, -0.12, 0.07, 0], { 7: 0.02 })])
+    expect(pad.active).toBe(false)
+    pad.read([standard([-0.5, 1, -1, 0.5], { 6: 0.6 })])
+    expect(pad.moveX).toBeLessThan(0)
+    expect(pad.moveX).toBeGreaterThan(-0.5)
+    expect(pad.moveY).toBe(1)
+    expect(pad.lookX).toBe(-1)
+    expect(pad.lookY).toBeCloseTo(-pad.moveX)
+    expect(pad.throttle).toBeLessThan(0)
+    expect(pad.throttle).toBeGreaterThan(-1)
+    pad.read([standard(undefined, { 7: 1 })])
+    expect(pad.throttle).toBe(1)
+    pad.read([standard(undefined, { 6: 1 })])
+    expect(pad.throttle).toBe(-1)
+  })
+  it('detects edges in a mutable sample and blocks held Select from braking', () => {
+    const pad = new Xbox(),
+      device = standard(undefined, { 0: 1 })
+    pad.read([device])
+    expect(pad.pressed(button.a)).toBe(true)
+    pad.consumeSelect()
+    pad.read([device])
+    expect(pad.pressed(button.a)).toBe(false)
+    expect(pad.brake).toBe(false)
+    pad.read([standard()])
+    pad.read([device])
+    expect(pad.brake).toBe(true)
+  })
+  it('selects the first active pad and retains it until disconnection', () => {
+    const pad = new Xbox()
+    const idle = { ...standard(), index: 0 }
+    pad.read([idle, standard()])
+    pad.read([idle, standard(undefined, { 0: 1 })])
+    expect(pad.pressed(button.a)).toBe(true)
+    pad.read([{ ...standard(undefined, { 7: 1 }), index: 0 }, standard()])
+    expect(pad.throttle).toBe(0)
+    pad.read([idle, null])
+    expect(pad.disconnected).toBe(true)
+    pad.read([{ ...standard(undefined, { 7: 0.22 }), index: 0 }])
+    expect(pad.throttle).toBeGreaterThan(0)
+  })
+  it('requires recentering between menu steps', () => {
+    const pad = new Xbox()
+    const steps = [0.7, 0.8, 0.5, 0.6, 0.1, 0.7, 0, -1].map((y) => {
+      pad.read([standard([0, y, 0, 0])])
+      return pad.navigate
+    })
+    expect(steps).toEqual([1, 0, 0, 0, 0, 1, 0, -1])
+  })
+  it('releases controls on disconnect and ignores unmapped devices', () => {
+    const pad = new Xbox()
+    pad.read([standard([0, 1, 0, 0], { 7: 1, 4: 1 })])
+    pad.read([null])
+    expect(pad.disconnected).toBe(true)
+    expect(pad.active).toBe(false)
+    expect(pad.throttle).toBe(0)
+    expect(pad.moveY).toBe(0)
+    pad.read([{ ...standard(undefined, { 0: 1 }), mapping: '' }])
+    expect(pad.disconnected).toBe(false)
+    expect(pad.active).toBe(false)
+  })
+})

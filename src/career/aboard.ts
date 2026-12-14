@@ -11,12 +11,21 @@ const at: Record<Station, Place> = {
   pod: [40, -30, 0], // a belly pod under the cabin (judgement)
 }
 
-export function aboard(sheet: Pick<Sheet, 'stowed'>, fuel: [number, number]): Partial<Load> {
+// `kit` is the pilot's own gear stowed in the baggage bay on foot (guns, cans, tools): it rides at
+// the baggage station with the career's freight.
+export function aboard(
+  sheet: Pick<Sheet, 'stowed'>,
+  fuel: [number, number],
+  kit: readonly { name: string; kg: number }[] = [],
+): Partial<Load> {
   return {
     passenger: 0,
     baggage: 0,
     fuel,
-    cargo: sheet.stowed.map((i) => ({ name: i.id, kg: i.kg, at: at[i.station] })),
+    cargo: [
+      ...sheet.stowed.map((i) => ({ name: i.id, kg: i.kg, at: at[i.station] })),
+      ...kit.map((k) => ({ name: k.name, kg: k.kg, at: at.baggage })),
+    ],
   }
 }
 

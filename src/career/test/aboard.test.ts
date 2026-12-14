@@ -28,3 +28,15 @@ it('ignores fuel burn under a litre but not new cargo', () => {
   expect(changed(a, aboard({ stowed: [] }, [58, 60]))).toBe(true)
   expect(changed(a, aboard({ stowed: [{ id: 'x', kg: 5, m3: 0, station: 'pod' }] }, [60, 60]))).toBe(true)
 })
+
+it('weighs the pilot\'s own kit stowed on foot, and a can as it empties', () => {
+  const p = new Plane()
+  p.setLoad(aboard({ stowed: [] }, [60, 60]))
+  const bare = p.mass
+  const full = aboard({ stowed: [] }, [60, 60], [{ name: 'jerrycan', kg: 4 + 20 * 0.72 }, { name: 'shotgun', kg: 3.4 }])
+  expect(full.cargo!.map((c) => c.at)).toEqual([[57, -4, 0], [57, -4, 0]])
+  p.setLoad(full)
+  expect(p.mass - bare).toBeCloseTo(21.8, 1)
+  const poured = aboard({ stowed: [] }, [60, 60], [{ name: 'jerrycan', kg: 4 }, { name: 'shotgun', kg: 3.4 }])
+  expect(changed(full, poured)).toBe(true)
+})

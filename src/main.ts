@@ -1284,7 +1284,7 @@ function frame(now: number) {
   frozen = freeze
   if (!modal && mode !== 'home') {
     // Sync aircraft weight & balance once per rendered frame rather than at 120 Hz.
-    const load = aboard(career.payload(), [systems.read.fuelLeft, systems.read.fuelRight])
+    const load = aboard(career.payload(), [systems.read.fuelLeft, systems.read.fuelRight], onFoot.stowed())
     if (changed(loaded, load)) p.setLoad((loaded = load))
     lag += dt
     while (lag >= step && !modal) {

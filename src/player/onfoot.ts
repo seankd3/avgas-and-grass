@@ -9,7 +9,7 @@ import { body, physics, type Surface } from './body'
 import { catalog } from './catalog'
 import { particles, sounds } from './effects'
 import { fittings, type Doors } from './fittings'
-import { canCapacity, fill, fillTanks, gallon, pour, tankCapacity, type Tanks } from './fuel'
+import { avgasKgPerL, canCapacity, fill, fillTanks, gallon, pour, tankCapacity, type Tanks } from './fuel'
 import { busy, newGun, rounds, specs, update as updateGun, type Gun, type GunKind } from './guns'
 import { Controls, type Intent } from './input'
 import * as I from './inventory'
@@ -1037,6 +1037,11 @@ export async function onFoot(d: Deps) {
         return r.into
       },
     },
+    // What is stowed in the baggage bay, with a can's fuel, for the airplane's weight and balance.
+    stowed: () =>
+      [...items.values()]
+        .filter((it) => it.place === 'cargo')
+        .map((it) => ({ name: it.kind, kg: catalog[it.kind].mass + it.fuel * avgasKgPerL })),
     plane: () => d.root.position.toArray(),
     // A blow from an animal: the view is knocked down and aside. Returns what's left (0: down).
     hurt(damage: number) {

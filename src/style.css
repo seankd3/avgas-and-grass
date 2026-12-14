@@ -126,10 +126,18 @@ button,
 }
 
 /* ---------- Home ---------- */
+/* The scrim covers the copy column and the legend corner only, so the parked aircraft and the apron
+   under it keep their own light. Type carries a soft shadow where the scrim thins out. */
 main {
   background:
-    linear-gradient(90deg, #0b1412f2, #0d1715b0 24%, #0d171500 58%),
-    linear-gradient(0deg, #0b1311c0, #0b131100 28%);
+    linear-gradient(
+      90deg,
+      #0b1412eb,
+      #0d1715c4 calc(var(--edge) + 15vw),
+      #0d171561 calc(var(--edge) + 25vw),
+      #0d171500 calc(var(--edge) + 35vw)
+    ),
+    radial-gradient(ellipse 72vw 15vh at 0 100%, #0b1311cc 35%, #0b131100);
 }
 /* Sectional chart contours fading out toward the aircraft. */
 main::before,
@@ -142,7 +150,8 @@ main::before,
   opacity: 0.075;
   mask:
     url('./ui/topo.svg') 0 0 / 760px repeat,
-    linear-gradient(90deg, #000 18%, #0000 52%);
+    linear-gradient(90deg, #000 16%, #0000 44%),
+    linear-gradient(0deg, #0000 calc(4.6% + 3.4em), #000 calc(4.6% + 9em));
   mask-composite: intersect;
 }
 /* Chart graticule: one meridian with minute ticks, like the edge of a sectional. */
@@ -180,6 +189,7 @@ main::after {
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--amber);
+  text-shadow: 0 1px 3px #000c;
 }
 h1,
 h2 {
@@ -235,7 +245,7 @@ button {
     filter 0.14s;
 }
 button:focus-visible {
-  outline: 2px solid var(--paper);
+  outline: 3px solid var(--paper);
   outline-offset: 4px;
 }
 /* Placards: screwed-on plates with engraved type. */
@@ -276,14 +286,26 @@ button:focus-visible {
   border-color: var(--amber);
   color: var(--amber);
 }
+/* The chosen plate is lit enamel with a printed index bar along its leading edge: it reads by shape
+   and value, not by hue. Keyboard focus and the controller's choice look the same. */
+.actions .secondary:is(:focus-visible, .pad-selected) {
+  color: var(--paper);
+  border-color: #f3ead3c0;
+  background:
+    var(--screws),
+    linear-gradient(90deg, var(--paper) 0 0.26em, #0000 0.26em),
+    linear-gradient(#2e3533f5, #1d2221f5);
+  padding-left: 1.35em;
+}
 .subtle {
   margin-top: 1.1em;
   gap: 0.7em;
   align-self: flex-start;
-  font: 500 clamp(11px, 0.88vw, 34px) var(--mono);
+  font: 600 clamp(12px, 0.95vw, 36px) var(--mono);
   letter-spacing: 0.14em;
   padding: 0.35em 0;
-  color: #e6decb;
+  color: #efe7d3;
+  text-shadow: 0 1px 3px #000c;
 }
 .subtle svg {
   width: 1.6em;
@@ -293,17 +315,23 @@ button:focus-visible {
 .subtle:hover {
   color: var(--amber);
 }
+.subtle:is(:focus-visible, .pad-selected) {
+  color: var(--paper);
+  text-decoration: underline 1.5px;
+  text-underline-offset: 0.35em;
+}
 /* Chart legend strip along the bottom edge. */
 footer {
   position: absolute;
   bottom: 4.6%;
   left: var(--edge);
   right: var(--edge);
-  gap: 1.6em;
-  font: 500 clamp(10px, 0.82vw, 32px) var(--mono);
+  gap: 2.2em;
+  font: 500 clamp(11px, 0.86vw, 34px) var(--mono);
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #e9e1cd;
+  color: #efe7d3;
+  text-shadow: 0 1px 3px #000d;
   z-index: 1;
 }
 footer i {
@@ -635,14 +663,17 @@ h2::after {
   box-shadow: none;
   text-shadow: none;
 }
-#options .secondary:hover {
+#options .secondary:is(:hover, :focus-visible, .pad-selected) {
   background: var(--ink);
   color: var(--paper);
   border-color: var(--ink);
 }
+#options button:focus-visible {
+  outline-color: var(--ink);
+}
 /* The controls manual reads like a page from the pilot's operating handbook. */
 #overlay.manual article {
-  width: min(42rem, 96vw);
+  width: min(52rem, 96vw);
   padding-bottom: clamp(16px, 1.6rem, 48px);
 }
 .manual h2 {
@@ -653,7 +684,9 @@ h2::after {
 }
 .manual #detail p {
   display: grid;
-  grid-template-columns: 1.15fr 1fr 1.2fr;
+  /* Binding columns sized to the longest binding (28 characters of mono at 0.88rem), so every
+     key and button reads on one line; only long action names wrap. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 15.4rem) minmax(0, 14.4rem);
   padding-block: 0.34em;
   border-bottom: 1px solid #1d23201c;
 }
@@ -765,6 +798,26 @@ h2::after {
   border-radius: 2px;
   outline-offset: 6px;
 }
+/* From the keyboard the same place holds a pointer, so the choice reads by shape alone. */
+:is(.actions, #options) button:focus-visible:not(.pad-selected) {
+  position: relative;
+}
+:is(.actions, #options) button:focus-visible:not(.pad-selected)::before {
+  content: '';
+  position: absolute;
+  right: calc(100% + 14px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: max(11px, 0.5em);
+  height: max(14px, 0.66em);
+  background: var(--paper);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+#options button:focus-visible:not(.pad-selected)::before {
+  right: auto;
+  left: 14px;
+  background: currentColor;
+}
 
 /* ---------- Portrait ---------- */
 @media (max-aspect-ratio: 1/1) {
@@ -872,6 +925,9 @@ h2::after {
 @media (max-width: 800px) {
   .actions .pad-selected::before {
     right: 12px;
+  }
+  .actions button:focus-visible:not(.pad-selected)::before {
+    right: calc(100% + 6px);
   }
   .actions .pad-selected svg:last-child {
     visibility: hidden;

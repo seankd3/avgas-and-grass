@@ -100,15 +100,28 @@ if (live)
     tip: $('tip').textContent,
     input: usingPad ? 'xbox' : 'keyboard',
     fps: Math.round(fps),
+    renderScale: Math.round(scale * 100) / 100,
     gpu,
   })
 const axis = (positive: string, negative: string) =>
   Number(keys.has(positive)) - Number(keys.has(negative))
 let frozen = false
+// Render resolution scales down when the frame rate drops below 60 and back up when there is headroom.
+let scale = 1,
+  scaleTimer = 0
+function adaptResolution(dt: number) {
+  scaleTimer += dt
+  if (scaleTimer < 2) return
+  scaleTimer = 0
+  const next = clamp(fps < 56 ? scale * 0.88 : fps > 59 ? scale * 1.06 : scale, 0.5, 1)
+  if (Math.abs(next - scale) < 0.01) return
+  scale = next
+  resize()
+}
 function resize() {
   frozen = false
   renderer.setPixelRatio(
-    Math.min(1.5, devicePixelRatio, Math.sqrt(2750000 / (innerWidth * innerHeight))),
+    scale * Math.min(1.5, devicePixelRatio, Math.sqrt(2750000 / (innerWidth * innerHeight))),
   )
   renderer.setSize(innerWidth, innerHeight, false)
   camera.aspect = innerWidth / innerHeight
@@ -638,6 +651,7 @@ let last = performance.now(),
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000)
   if (dt > 0) fps += (1 / dt - fps) * 0.05
+  if (!document.hidden) adaptResolution(dt)
   last = now
   pollController(dt)
   const freeze = !!modal || mode === 'home'

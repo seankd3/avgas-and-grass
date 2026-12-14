@@ -220,19 +220,26 @@ export function instrumentPanel(
     rod(front, m.rim, [x, -0.176, 0.012], [x, -0.176, 0.024], 0.007)
     rod(front, m.stitch, [x, -0.176, 0.024], [x, -0.176, 0.025], 0.004)
   }
-  for (const i of [-5, -4, -3, 3, 4, 5]) {
+  // The split master (red BATT and ALT), then the lights and pitot heat, as labelled.
+  const switches = {
+    [-5]: 'master',
+    [-4]: 'alternator',
+    [-3]: 'navLights',
+    3: 'landingLight',
+    4: 'strobe',
+    5: 'pitotHeat',
+  } as const
+  for (const i of [-5, -4, -3, 3, 4, 5] as const) {
     const x = i * 0.0495
     rod(front, m.rim, [x, -0.113, 0], [x, -0.113, 0.005], 0.013)
     rod(front, m.metal, [x, -0.113, 0.005], [x, -0.113, 0.011], 0.01, 0.009, 6)
-    const key = i === -5 ? 'master' : i === 3 ? 'landingLight' : undefined
-    const toggle = group(key ? panel : front, x, -0.113, 0.01)
+    const key = switches[i]
+    const toggle = group(panel, x, -0.113, 0.01)
     rod(toggle, m.metal, [0, 0, 0], [0, 0, 0.029], 0.003, 0.004)
     sphere(toggle, i < -3 ? m.red : m.metal, 0, 0, 0.029, 0.005, 0.005, 0.006)
-    if (key)
-      controls.bind(key, toggle, [0, 0, 0.023], 0.01, (s) => {
-        toggle.rotation.x = s[key] ? -0.64 : 0.64
-      })
-    else toggle.rotation.x = i < -3 ? -0.64 : 0.64
+    controls.bind(key, toggle, [0, 0, 0.023], 0.01, (s) => {
+      toggle.rotation.x = s[key] ? -0.64 : 0.64
+    })
   }
   for (const side of [-1, 1]) {
     const x = side * 0.326,

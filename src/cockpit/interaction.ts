@@ -6,24 +6,34 @@ import { bake } from '../shapes'
 import type { Point } from '../airframe/skin'
 
 const tanks = ['L', 'BOTH', 'R', 'OFF'] as const
-const ignition = ['OFF', 'R', 'BOTH', 'L'] as const
+// Tapping the key steps it clockwise. Holding it turns it on to START, and it springs
+// back to BOTH on release.
+const ignition = ['OFF', 'R', 'L', 'BOTH'] as const
+export type Ignition = (typeof ignition)[number] | 'START'
+const startAfter = 0.35 // seconds held before the key reaches START
 export function cockpitState() {
   return {
     flaps: 0,
     mixture: 1,
     carbHeat: false,
     throttleFriction: 0.5,
+    // Primer plunger pulled out. Each push back in squirts one stroke.
     primer: false,
-    mags: 'BOTH' as (typeof ignition)[number],
+    mags: 'BOTH' as Ignition,
     master: true,
+    alternator: true,
     fuelSelector: 'BOTH' as (typeof tanks)[number],
     cabinHeat: false,
     landingLight: true,
+    navLights: true,
+    strobe: true,
+    pitotHeat: false,
     doorLatched: true,
   }
 }
+export type CockpitState = ReturnType<typeof cockpitState>
 
-type State = ReturnType<typeof cockpitState>
+type State = CockpitState
 type Key = keyof State
 type Navigation = ReturnType<typeof createNavigation>
 type NavigationKey = 'PAGE' | 'WPT' | 'ENT' | 'QUIT' | '▲' | '▼' | 'kneeboard'
@@ -35,8 +45,15 @@ const actions: Record<Key, (s: State) => void> = {
   throttleFriction: (s) =>
     (s.throttleFriction = s.throttleFriction >= 1 ? 0 : Math.min(1, s.throttleFriction + 0.25)),
   primer: (s) => (s.primer = !s.primer),
-  mags: (s) => (s.mags = ignition[(ignition.indexOf(s.mags) + 1) % ignition.length]),
+  mags: (s) => {
+    const at = ignition.indexOf(s.mags as (typeof ignition)[number])
+    s.mags = ignition[(Math.max(0, at) + 1) % ignition.length]
+  },
   master: (s) => (s.master = !s.master),
+  alternator: (s) => (s.alternator = !s.alternator),
+  navLights: (s) => (s.navLights = !s.navLights),
+  strobe: (s) => (s.strobe = !s.strobe),
+  pitotHeat: (s) => (s.pitotHeat = !s.pitotHeat),
   fuelSelector: (s) => (s.fuelSelector = tanks[(tanks.indexOf(s.fuelSelector) + 1) % tanks.length]),
   cabinHeat: (s) => (s.cabinHeat = !s.cabinHeat),
   landingLight: (s) => (s.landingLight = !s.landingLight),
@@ -324,6 +341,11 @@ export class CockpitControls {
     if (this.held?.source !== source) return
     if (!cancel && !this.held.acted) this.held.target.tap()
     this.held = undefined
+    this.springBack()
+  }
+
+  private springBack() {
+    if (this.state.mags === 'START') this.state.mags = 'BOTH'
   }
 
   // Called once per frame, including the release frame when the pad is idle.
@@ -331,6 +353,7 @@ export class CockpitControls {
   update(enabled: boolean, pad: Xbox, dt: number) {
     if (!enabled || pad.disconnected) {
       this.held = undefined
+      this.springBack()
       this.speed = 1
       this.settle = 0
       this.select()
@@ -350,6 +373,10 @@ export class CockpitControls {
     if (!grip) return false
     grip.seconds += dt
     const key = grip.target.key
+    if (key === 'mags' && grip.seconds >= startAfter) {
+      this.state.mags = 'START'
+      grip.acted = true
+    }
     if (grip.target.hold && !grip.acted && grip.seconds >= 0.45) {
       grip.target.hold()
       grip.acted = true

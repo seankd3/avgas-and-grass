@@ -106,3 +106,37 @@ it('assists only in the stick direction and lets a fast sweep escape', () => {
   expect(controls.lookAssist(0, -0.5, -0.06, 0, dt).nudgeYaw).toBe(0)
   expect(controls.lookAssist(0, -0.5, 0, 0, dt).nudgeYaw).toBe(0)
 })
+
+it('holds the key on START while gripped and springs back to BOTH', () => {
+  const controls = new CockpitControls()
+  const camera = new T.PerspectiveCamera()
+  const pad = new Xbox()
+  const key = new T.Group()
+  key.position.set(0, 0, -1)
+  controls.bind('mags', key, [0, 0, 0], 0.02)
+  controls.look(camera)
+  controls.state.mags = 'OFF'
+  const frame = (click: boolean) => {
+    const buttons = Array.from({ length: 17 }, (_, i) => ({
+      pressed: click && i === button.leftStick,
+      touched: false,
+      value: 0,
+    }))
+    pad.read([{ index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons }])
+    controls.update(true, pad, 1 / 60)
+  }
+  for (const position of ['R', 'L', 'BOTH', 'OFF']) {
+    frame(true)
+    frame(false)
+    expect(controls.state.mags).toBe(position)
+  }
+  for (let i = 0; i < 30; i++) frame(true)
+  expect(controls.state.mags).toBe('START')
+  frame(false)
+  expect(controls.state.mags).toBe('BOTH')
+  controls.press('key')
+  for (let i = 0; i < 30; i++) controls.update(true, pad, 1 / 60)
+  expect(controls.state.mags).toBe('START')
+  controls.update(false, pad, 1 / 60)
+  expect(controls.state.mags).toBe('BOTH')
+})

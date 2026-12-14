@@ -141,8 +141,9 @@ function controls(parent: T.Group, fixed: T.Group, m: Finishes, interaction: Coc
   const mags = group(parent, -0.305, 0.044, -0.379)
   box(mags, m.red, 0, 0.018, 0, 0.022, 0.076, 0.02)
   box(mags, m.stitch, 0.012, 0.047, 0, 0.003, 0.011, 0.005)
+  // The key turns clockwise OFF, R, L, BOTH and springs back from START.
   interaction.bind('mags', mags, [0, 0, 0], 0.04, (s) => {
-    mags.rotation.x = { OFF: Math.PI, R: 0.94, BOTH: 0, L: -0.94 }[s.mags]
+    mags.rotation.x = { OFF: 1.4, R: 0.7, L: 0, BOTH: -0.7, START: -1.25 }[s.mags]
   })
 
   const labels = canvas(512, 256)

@@ -1,0 +1,313 @@
+// N72AK's systems in one step: the cockpit's switches and levers in, the engine,
+// fuel, electrics, pitot and lights out. Each step follows Vehicle Build Lab's
+// request, allocate, act (docs/systems.md): the bus grants watts before the
+// starter cranks, and the float bowl grants fuel before the charge burns.
+//
+// The flight model reads `power`; gauges, audio and lights read `read`. Physics calls
+// `update` at its fixed step, the frame calls `pose` for the lights.
+import type * as T from 'three'
+import type { CockpitState } from '../cockpit/interaction'
+import * as engine from './engine'
+import * as fuel from './fuel'
+import * as electrics from './electrics'
+import { exteriorLights } from './lights'
+import { fuelSights } from './sight'
+
+export { anchors } from './lights'
+export { RATED_RPM } from './engine'
+
+const P0 = 101_325
+const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
+
+/** What the systems need from the airplane. */
+export type Flying = { x: number; y: number; z: number; speed: number; throttle: number }
+
+/** What they need from the weather: temperature at altitude, moisture and airframe icing. */
+export type Weather = {
+  sample(at: { x: number; y: number; z: number }): {
+    temp: number
+    liquid: number
+    rain: number
+    cloud: number
+  }
+  icingRate: number
+}
+
+/** Switch positions for each way a flight can begin. */
+export const configurations = {
+  running: {
+    master: true,
+    alternator: true,
+    mags: 'BOTH',
+    mixture: 1,
+    fuelSelector: 'BOTH',
+    primer: false,
+    carbHeat: false,
+    landingLight: true,
+    navLights: true,
+    strobe: true,
+    pitotHeat: false,
+  },
+  cold: {
+    master: false,
+    alternator: false,
+    mags: 'OFF',
+    mixture: 0,
+    fuelSelector: 'OFF',
+    primer: false,
+    carbHeat: false,
+    cabinHeat: false,
+    landingLight: false,
+    navLights: false,
+    strobe: false,
+    pitotHeat: false,
+    flaps: 0,
+  },
+} satisfies Record<string, Partial<CockpitState>>
+export type Start = keyof typeof configurations
+
+/** Litres in each wing tank at the start of a flight: about four hours. */
+export const startFuel = 55
+
+/** What the instruments, the sound and the flight model read. One object, updated in place. */
+export function readout() {
+  return {
+    running: false, // burning and turning on its own
+    cranking: false, // the starter is turning it
+    clicking: false, // the starter solenoid chatters on a flat battery
+    rpm: 0,
+    power: 0, // brake power as a share of a full-throttle static run (~129 hp), 0..1.2
+    roughness: 0, // 0 smooth .. 1 barely firing
+    fuelFlow: 0, // L/h
+    oilTemp: 0, // °C
+    oilPressure: 0, // psi
+    cht: 0, // cylinder heads, °C
+    chtTrend: 0, // °C per minute
+    carbIce: 0, // share of the venturi blocked
+    carbIceRisk: 0, // 0..1 for this air at this throttle
+    fuelLeft: 0, // L
+    fuelRight: 0, // L
+    fuelMass: 0, // kg aboard
+    starved: false, // the bowl is dry
+    battery: 0, // charge, 0..1
+    ammeter: 0, // A, charging positive
+    busPowered: false,
+    pitotBlocked: false,
+    indicatedSpeed: 0, // m/s the airspeed indicator shows
+    defrost: 0, // 0..1 warm air on the windshield from cabin heat
+    lamps: { nav: 0, strobe: 0, landing: 0 },
+  }
+}
+export type Readout = ReturnType<typeof readout>
+
+export type Snapshot = ReturnType<Systems['snapshot']>
+
+export class Systems {
+  engine = engine.warm()
+  fuel = fuel.fuel(startFuel)
+  electrics: electrics.Electrics = { charge: electrics.BATTERY }
+  pitotIce = 0
+  time = 0
+  private primerOut?: boolean
+  private bus = electrics.dead()
+  readonly read = readout()
+  private lights?: ReturnType<typeof exteriorLights>
+  private sights?: ReturnType<typeof fuelSights>
+
+  constructor(
+    private weather?: Weather,
+    model?: { root: T.Object3D; scene: T.Object3D },
+  ) {
+    if (model) {
+      this.lights = exteriorLights(model.root, model.scene)
+      this.sights = fuelSights(model.root)
+    }
+  }
+
+  /** The share of full static power the engine delivers: multiply the propeller's thrust by it. */
+  get power() {
+    return this.read.power
+  }
+  get rpm() {
+    return this.read.rpm
+  }
+  get running() {
+    return this.read.running
+  }
+  get pitotBlocked() {
+    return this.read.pitotBlocked
+  }
+
+  /** Puts every system in the state a flight starts from. */
+  reset(start: Start, plane?: Flying) {
+    const air = this.air(plane)
+    this.engine = start === 'running' ? engine.warm() : engine.soaked(air.temperature)
+    this.fuel = fuel.fuel(startFuel)
+    this.electrics.charge = electrics.BATTERY
+    this.pitotIce = 0
+    this.primerOut = undefined
+    if (start === 'running' && plane && plane.throttle > 0) {
+      const settings = this.settings(configurations.running as CockpitState, plane.throttle, 0)
+      this.engine.rpm = engine.steadyRpm(this.engine, settings, air, plane.speed)
+    }
+    this.read.indicatedSpeed = plane?.speed ?? 0
+  }
+
+  private air(plane?: Flying): engine.Air {
+    if (!plane || !this.weather) return engine.standardAir
+    const s = this.weather.sample(plane)
+    const height = Math.max(0, plane.y)
+    return {
+      temperature: s.temp + 273.15,
+      pressure: P0 * (1 - 2.25577e-5 * height) ** 5.25588,
+      // No dew point in the weather yet: cloud, rain and mist mean saturated air.
+      humidity: clamp(0.45 + 0.55 * Math.max(s.liquid, s.rain, s.cloud)),
+    }
+  }
+
+  private settings(c: CockpitState, throttle: number, starter: number): engine.Settings {
+    const sparks = c.mags === 'OFF' ? 0 : c.mags === 'L' || c.mags === 'R' ? 1 : 2
+    return {
+      throttle,
+      mixture: c.mixture,
+      sparks,
+      carbHeat: c.carbHeat,
+      starter,
+      fuel: this.fuel.bowl > 0 ? 1 : 0,
+    }
+  }
+
+  update(dt: number, plane: Flying, c: CockpitState) {
+    if (dt <= 0) return
+    this.time += dt
+    const air = this.air(plane)
+    const celsius = air.temperature - 273.15
+
+    // The primer squirts a stroke as its plunger goes back in, from the fuel in the line.
+    if (this.primerOut && !c.primer) {
+      const litres = engine.PRIMER_STROKE / engine.FUEL_DENSITY
+      engine.prime(this.engine, engine.PRIMER_STROKE * fuel.take(this.fuel, litres))
+    }
+    this.primerOut = c.primer
+
+    // Request and allocate watts. The starter solenoid sits on the bus with the key at START.
+    const wantStarter = c.mags === 'START'
+    const bus = electrics.balance(
+      this.electrics,
+      {
+        master: c.master,
+        alternator: c.alternator,
+        on: {
+          nav: c.navLights,
+          strobe: c.strobe,
+          landing: c.landingLight,
+          pitot: c.pitotHeat,
+          radio: true,
+          starter: wantStarter,
+        },
+      },
+      this.engine.rpm,
+      celsius,
+      dt,
+      this.bus,
+    )
+    const powered = bus.powered ? bus.granted : 0
+    // Below about a third of its watts the solenoid chatters and the pinion won't turn the crank.
+    const starter = wantStarter && powered >= 0.35 ? powered : 0
+
+    // Act: the engine runs on what the bowl gives, and the bowl refills from the selected tanks.
+    const before = this.engine.head
+    const out = engine.step(this.engine, this.settings(c, plane.throttle, starter), air, plane.speed, dt)
+    const share = fuel.draw(this.fuel, c.fuelSelector, out.fuelFlow / engine.FUEL_DENSITY, dt)
+
+    // The pitot tube ices in supercooled moisture unless its heater has the watts to keep it clear.
+    const heated = c.pitotHeat && powered > 0.5
+    const iceRate = this.weather?.icingRate ?? 0
+    const melt = (heated ? 0.08 : 0) + (celsius > 2 ? 0.01 : 0)
+    this.pitotIce = clamp(this.pitotIce + (heated ? 0 : iceRate * 6 - 0.0005) * dt - melt * dt)
+
+    const r = this.read
+    r.running = out.burning && this.engine.rpm > 350
+    r.cranking = starter > 0 && this.engine.rpm > 1
+    r.clicking = wantStarter && c.master && !starter
+    r.rpm = this.engine.rpm
+    r.power = clamp(out.power / engine.STATIC_POWER, 0, 1.2)
+    r.roughness = out.roughness
+    r.fuelFlow = (out.fuelFlow * share * 3600) / engine.FUEL_DENSITY
+    r.oilTemp = this.engine.oil - 273.15
+    r.oilPressure = engine.oilPressure(this.engine.rpm, this.engine.oil)
+    r.cht = this.engine.head - 273.15
+    r.chtTrend += (((this.engine.head - before) / dt) * 60 - r.chtTrend) * Math.min(1, dt / 5)
+    r.carbIce = this.engine.ice
+    r.carbIceRisk = out.iceRisk
+    r.fuelLeft = this.fuel.left
+    r.fuelRight = this.fuel.right
+    r.fuelMass = fuel.total(this.fuel) * engine.FUEL_DENSITY
+    r.starved = this.fuel.bowl <= 0
+    r.battery = this.electrics.charge / electrics.BATTERY
+    r.ammeter = bus.ammeter
+    r.busPowered = bus.powered
+    r.pitotBlocked = this.pitotIce > 0.5
+    // Blocked, the pitot's trapped pressure leaks out of its drain hole and the needle sinks.
+    const sigma = air.pressure / P0 / (air.temperature / 288.15)
+    const target = r.pitotBlocked ? 0 : plane.speed * Math.sqrt(sigma)
+    r.indicatedSpeed += (target - r.indicatedSpeed) * Math.min(1, dt / (r.pitotBlocked ? 5 : 0.15))
+    // Cabin heat comes off the exhaust shroud, so it is warm only with the engine running warm.
+    r.defrost = c.cabinHeat ? clamp((this.engine.head - 320) / 80) * (r.running ? 1 : 0.3) : 0
+    // Lamps glow with the share of their watts they get; the strobes double-flash each 1.2 s.
+    const phase = this.time % 1.2
+    const flash = phase < 0.05 || (phase > 0.12 && phase < 0.17) ? 1 : 0
+    r.lamps.nav = c.navLights ? powered : 0
+    r.lamps.landing = c.landingLight ? powered : 0
+    r.lamps.strobe = c.strobe && powered > 0.6 ? flash : 0
+  }
+
+  /** Moves and lights the lamps and the fuel sight columns. Call once a frame. */
+  pose() {
+    this.lights?.update(this.read.lamps)
+    this.sights?.update(this.fuel.left, this.fuel.right)
+  }
+
+  snapshot() {
+    return {
+      engine: { ...this.engine },
+      fuel: { ...this.fuel },
+      charge: this.electrics.charge,
+      pitotIce: this.pitotIce,
+      time: this.time,
+      primerOut: this.primerOut,
+      indicatedSpeed: this.read.indicatedSpeed,
+    }
+  }
+
+  restore(s?: Partial<Snapshot> | null) {
+    if (!s) return
+    if (s.engine) Object.assign(this.engine, s.engine)
+    if (s.fuel) Object.assign(this.fuel, s.fuel)
+    if (s.charge !== undefined) this.electrics.charge = s.charge
+    this.pitotIce = s.pitotIce ?? 0
+    this.time = s.time ?? 0
+    this.primerOut = s.primerOut
+    this.read.indicatedSpeed = s.indicatedSpeed ?? 0
+  }
+
+  /** Removes the lamps and sight columns this instance added to the airframe and scene. */
+  dispose() {
+    this.lights?.dispose()
+    this.sights?.dispose()
+    this.lights = this.sights = undefined
+  }
+}
+
+/**
+ * The airplane's systems. Pass the weather (`world.weather`) for temperature,
+ * moisture and icing, and the aircraft model to hang its lights and fuel sights on.
+ */
+export function createSystems(options: {
+  weather?: Weather
+  root?: T.Object3D
+  scene?: T.Object3D
+} = {}) {
+  const { weather, root, scene } = options
+  return new Systems(weather, root && scene ? { root, scene } : undefined)
+}

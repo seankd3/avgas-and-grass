@@ -701,7 +701,11 @@ function groundHit() {
   camera.getWorldDirection(ray)
   picker.set(camera.position, ray)
   picker.far = 3
-  if (picker.intersectObjects([aircraftModel.root, nav.root], true).length) return undefined
+  // Glass doesn't count: you look through the windshield at the ground.
+  const solid = picker
+    .intersectObjects([aircraftModel.root, nav.root], true)
+    .some((hit) => [(hit.object as T.Mesh).material].flat().some((m) => m && !m.transparent))
+  if (solid) return undefined
   const at = camera.position.clone()
   // Only distant ground locks; close by, the view stays free.
   for (let d = 0; d < 6000; d += 4) {

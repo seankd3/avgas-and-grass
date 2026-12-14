@@ -71,7 +71,9 @@ const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
 const nav = createNavigation(aircraftModel.root)
 const { cockpitControls } = aircraftModel
 cockpitControls.navigation(nav, toggleChart)
-cockpitControls.connectTrim((change) => { p.trim = clamp(p.trim + change, -1, 1) })
+cockpitControls.connectTrim((change) => {
+  p.trim = clamp(p.trim + change, -1, 1)
+})
 const canInteract = () => mode === 'flight' && cockpit && !modal && (!binoculars || tilt <= -0.2)
 let adjustingLever = false
 const pipeline = createPipeline(renderer, scene, aircraftModel.root, world.weather.sun, defaultQuality)
@@ -164,28 +166,39 @@ const eye = new T.Vector3(),
   temp = new T.Vector3()
 // `npm run live` adds the crew radio, which sends spoken notes with this snapshot of play.
 const radio = import.meta.env.VITE_LIVE ? (await import('./live')).Live : undefined
-if (carried.live && !(radio && carried.live instanceof radio)) (carried.live as { dispose?: () => void }).dispose?.()
+if (carried.live && !(radio && carried.live instanceof radio))
+  (carried.live as { dispose?: () => void }).dispose?.()
 const live = radio && (carried.live instanceof radio ? carried.live : new radio(canvas))
 // Records the flight path and view to .live/tracks for the evolution video (tools/evolution).
-if (import.meta.env.VITE_LIVE) (await import('./record/recorder')).track(() => ({ p, mode, modal, cockpit, orbit, tilt, lens, binoculars }))
+if (import.meta.env.VITE_LIVE)
+  (await import('./record/recorder')).track(() => ({
+    p,
+    mode,
+    modal,
+    cockpit,
+    orbit,
+    tilt,
+    lens,
+    binoculars,
+  }))
 if (live)
   live.state = () => ({
-      mode,
-      view: cockpit ? 'cockpit' : 'chase',
-      route: practice ? 'landing practice' : strips[from].name + ' → ' + p.target.name,
-      dialog: modal && $('heading').textContent,
-      airspeedKt: Math.round(p.speed * kt),
-      heightFt: Math.round(Math.max(0, p.agl) * ft),
-      verticalFtS: Math.round(p.vy * ft),
-      powerPct: Math.round(p.throttle * 100),
-      headingDeg: Math.round((360 + ((p.heading / rad) % 360)) % 360),
-      pitchDeg: Math.round(p.pitch / rad),
-      bankDeg: Math.round(p.bank / rad),
-      ground: p.ground,
-      wheels: p.wheels,
-      crash: p.crash,
-      distanceM: Math.round(p.distance),
-      position: [p.x, p.y, p.z].map(Math.round),
+    mode,
+    view: cockpit ? 'cockpit' : 'chase',
+    route: practice ? 'landing practice' : strips[from].name + ' → ' + p.target.name,
+    dialog: modal && $('heading').textContent,
+    airspeedKt: Math.round(p.speed * kt),
+    heightFt: Math.round(Math.max(0, p.agl) * ft),
+    verticalFtS: Math.round(p.vy * ft),
+    powerPct: Math.round(p.throttle * 100),
+    headingDeg: Math.round((360 + ((p.heading / rad) % 360)) % 360),
+    pitchDeg: Math.round(p.pitch / rad),
+    bankDeg: Math.round(p.bank / rad),
+    ground: p.ground,
+    wheels: p.wheels,
+    crash: p.crash,
+    distanceM: Math.round(p.distance),
+    position: [p.x, p.y, p.z].map(Math.round),
     tip: $('tip').textContent,
     input: usingPad ? 'xbox' : 'keyboard',
     fps: Math.round(fps),
@@ -195,8 +208,7 @@ if (live)
     gpuMs: Math.round(gpuMs * 10) / 10,
     gpu,
   })
-const axis = (positive: string, negative: string) =>
-  Number(keys.has(positive)) - Number(keys.has(negative))
+const axis = (positive: string, negative: string) => Number(keys.has(positive)) - Number(keys.has(negative))
 let frozen = false
 const displayScale = presentationScale()
 let outputScale = 1
@@ -225,7 +237,7 @@ function timedRender() {
 function adaptResolution(dt: number) {
   const output = displayScale(dt, innerWidth * innerHeight * devicePixelRatio ** 2)
   if (output !== outputScale) {
-    scale = clamp(scale * outputScale / output, 0.5 / output, 1)
+    scale = clamp((scale * outputScale) / output, 0.5 / output, 1)
     outputScale = output
     slow = fast = 0
     resize()
@@ -376,10 +388,7 @@ function help() {
       ['Plot / erase job', 'P', 'Click ENT / raised chart'],
       ['Controls', 'H', 'View'],
     ]
-      .map(
-        ([action, key, xbox]) =>
-          '<p><span>' + action + '</span><b>' + key + '</b><b>' + xbox + '</b></p>',
-      )
+      .map(([action, key, xbox]) => '<p><span>' + action + '</span><b>' + key + '</b><b>' + xbox + '</b></p>')
       .join(''),
     [['Back', dismiss]],
   )
@@ -470,9 +479,7 @@ function boardOrExit() {
 
 let selected: HTMLButtonElement | undefined
 function selectButton(delta = 0) {
-  const options = document.querySelectorAll<HTMLButtonElement>(
-    modal ? '#options button' : '.actions button',
-  )
+  const options = document.querySelectorAll<HTMLButtonElement>(modal ? '#options button' : '.actions button')
   const last = selected ? Array.from(options).indexOf(selected) : -1
   selected?.classList.remove('pad-selected')
   selected = undefined
@@ -655,11 +662,7 @@ function tick() {
     power: clamp(axis('KeyW', 'KeyS') + pad.throttle, -1, 1),
     pitch: clamp(axis('ArrowDown', 'ArrowUp') + (adjustingLever ? 0 : pad.moveY), -1, 1),
     roll: clamp(axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft') + pad.moveX, -1, 1),
-    rudder: clamp(
-      axis('KeyE', 'KeyQ') + Number(pad.down(button.rb)) - Number(pad.down(button.lb)),
-      -1,
-      1,
-    ),
+    rudder: clamp(axis('KeyE', 'KeyQ') + Number(pad.down(button.rb)) - Number(pad.down(button.lb)), -1, 1),
     brake: keys.has('Space') || pad.brake,
   }
   // Heel brakes: brake with rudder held brakes only that side's wheel, to pivot on it.
@@ -907,7 +910,8 @@ const lastView = new T.Quaternion(),
   lastEye = new T.Vector3(),
   viewTurn = new T.Quaternion()
 let viewPrimed = false,
-  snapReports = 0
+  snapReports = 0,
+  perfClock = 0
 function watchCamera(dt: number) {
   if (!viewPrimed || dt <= 0) {
     viewPrimed = true
@@ -920,6 +924,23 @@ function watchCamera(dt: number) {
   const moveRate = camera.position.distanceTo(lastEye) / dt
   lastView.copy(camera.quaternion)
   lastEye.copy(camera.position)
+  // A performance sample every 2 s for the ongoing audit (.live/tracks/perf.jsonl).
+  perfClock += dt
+  if (perfClock > 2) {
+    perfClock = 0
+    const sample = {
+      at: Date.now(),
+      fps: Math.round(fps),
+      cpuMs: Math.round(cpuMs * 10) / 10,
+      gpuMs: Math.round(gpuMs * 10) / 10,
+      scale: Math.round(scale * 100) / 100,
+      mode,
+      alt: Math.round(p.agl),
+      x: Math.round(p.x),
+      z: Math.round(p.z),
+    }
+    void fetch('/__live/track/perf', { method: 'POST', body: JSON.stringify(sample) }).catch(() => {})
+  }
   const stick = Math.hypot(pad.rawLookX, pad.rawLookY)
   const expected = lookRate * 1.8 * stick + 2.5 // stick plus generous airplane rotation
   if ((turnRate > expected && turnRate > 4) || moveRate > p.speed + 15) {
@@ -953,9 +974,7 @@ function updateCamera() {
     camera.fov = 36
     const portrait = camera.aspect < 1
     const distance = portrait ? 20 / camera.aspect : Math.max(13.75, 23.5 / camera.aspect)
-    camera.position
-      .copy(root.position)
-      .addScaledVector(temp.set(-0.862, 0.128, -0.52).normalize(), distance)
+    camera.position.copy(root.position).addScaledVector(temp.set(-0.862, 0.128, -0.52).normalize(), distance)
     camera.lookAt(p.x, p.y + 0.66, p.z + 0.14)
     camera.setViewOffset(
       innerWidth,
@@ -1072,12 +1091,7 @@ function hud() {
       ' to flare'
   else if (p.time < 20)
     tip =
-      label('↓ / ↑', 'LS ↓ / ↑') +
-      ' Nose up / down · ' +
-      steer +
-      ' Bank · ' +
-      label('C', 'Y') +
-      ' Cockpit'
+      label('↓ / ↑', 'LS ↓ / ↑') + ' Nose up / down · ' + steer + ' Bank · ' + label('C', 'Y') + ' Cockpit'
   html('tip', tip)
 }
 const gpu = (() => {
@@ -1130,8 +1144,11 @@ function frame(now: number) {
   }
   world.update(camera, aircraftModel.root.position)
   wildlife.update(freeze ? 0 : dt, camera, p, mode === 'walk')
-  world.weather.update(camera, mode === 'flight' && cockpit ? aircraftModel.root : undefined,
-    freeze || sound.muted ? undefined : sound.context)
+  world.weather.update(
+    camera,
+    mode === 'flight' && cockpit ? aircraftModel.root : undefined,
+    freeze || sound.muted ? undefined : sound.context,
+  )
   timedRender()
   live?.afterRender()
   cpuMs += (performance.now() - now - cpuMs) * 0.05

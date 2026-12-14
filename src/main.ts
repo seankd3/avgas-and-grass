@@ -697,15 +697,29 @@ function groundHit() {
 // The view follows the lock smoothly and lets go once it would swing far behind the wing,
 // rather than whipping around.
 function trackLock(dt: number) {
-  if (!lock) return false
+  if (!lock) return
   ray.copy(lock).sub(camera.position).normalize()
   ray.applyQuaternion(turn.copy(aircraftModel.root.quaternion).invert())
-  const o = Math.atan2(ray.x, -ray.z)
-  if (Math.abs(o) > 1.9) return false
-  const most = 2.5 * dt
+  // The lock holds even when the spot passes behind the wing; the head just stops at its limit.
+  const o = clamp(Math.atan2(ray.x, -ray.z), -2.4, 2.4)
+  const most = 6 * dt
   orbit += clamp(o - orbit, -most, most)
   tilt += clamp(clamp(Math.asin(clamp(ray.y, -1, 1)) + 0.18, -1.34, 1.15) - tilt, -most, most)
-  return true
+}
+// While locked, the stick slides the locked spot across the ground (left, right, nearer, farther as
+// seen from the cockpit), so maneuvering the airplane never drags it.
+const ahead = new T.Vector3(),
+  across = new T.Vector3()
+function steerLock(dx: number, dy: number) {
+  if (!lock) return
+  const d = lock.distanceTo(camera.position)
+  camera.getWorldDirection(ahead)
+  ahead.y = 0
+  if (ahead.lengthSq() < 1e-6) return
+  ahead.normalize()
+  across.set(-ahead.z, 0, ahead.x)
+  lock.addScaledVector(across, dx * d).addScaledVector(ahead, -dy * d * 1.5)
+  lock.y = Math.max(0, altitude(lock.x, lock.z))
 }
 function lookAround(dt: number) {
   let [dx, dy] = lookDelta(dt)
@@ -714,15 +728,16 @@ function lookAround(dt: number) {
     dx = dx * assist.rateScale + assist.nudgeYaw
     dy = dy * assist.rateScale - assist.nudgePitch
   }
-  // Looking at the panel, the view stays put on it instead of hunting for ground beyond.
-  if (mode === 'flight' && cockpit && binoculars && tilt > -0.2) {
-    if (dx || dy) lock = undefined
-    else {
-      lock ??= groundHit()
-      if (trackLock(dt)) return
-      lock = undefined
+  // Binoculars up and looking out: lock onto the ground and steer the spot relative to the terrain.
+  // Looking at the panel (no lock), the view stays with the airplane instead.
+  if (mode === 'flight' && cockpit && binoculars && (lock || tilt > -0.2)) {
+    lock ??= groundHit()
+    if (lock) {
+      steerLock(dx, dy)
+      trackLock(dt)
+      return
     }
-  } else lock = undefined
+  } else if (!binoculars || !cockpit || mode !== 'flight') lock = undefined
   if (mode === 'walk') {
     yaw += dx
     tilt = clamp(tilt - dy, -1.35, 1.25)

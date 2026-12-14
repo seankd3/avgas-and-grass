@@ -160,7 +160,7 @@ it('dusts brush and distant crowns with the same snow as the sky without replaci
   expect(cover.fragmentShader).toContain('diffuseColor.a *= coverFade')
   expect(crowns.fragmentShader).toContain('foliage(sampleColor,visibility)')
   for (const shader of [cover, crowns]) {
-    expect(shader.fragmentShader).toMatch(/mix\(diffuseColor.rgb,frost[^]*wxIntegrate\(gl_FragColor.rgb/)
+    expect(shader.fragmentShader).toMatch(/foliageSnow\(diffuseColor\.rgb,wxSnow\)[^]*wxIntegrate\(gl_FragColor\.rgb/)
   }
   system.set('clear', 0)
   system.update(camera)

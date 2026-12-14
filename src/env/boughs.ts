@@ -273,7 +273,7 @@ const axes = [[1, 0], [0, -1], [-1, 0], [0, 1]]
 function prototype(
   kind: Kind,
   id: number,
-  atlas: HTMLCanvasElement,
+  atlas: (tone: number) => HTMLCanvasElement,
   sides: Context[],
   overhead: Context,
 ) {
@@ -287,6 +287,9 @@ function prototype(
   const bark = new T.Color(pale ? 0x938676 : dead ? 0x9a9084 : 0x847769)
   // Separate the close-up detail stream from the original projection seed.
   const detail = random(12345 + 19 * id)
+  // Shelves get their own stream so the bough geometry never changes.
+  const shelves = random(8191 + 31 * id)
+  const upper: (() => void)[] = []
   const radius = (shrub ? 0.019 : 0.009) / species[kind].width
   const lean = (rng() - 0.5) * (dead ? 0.5 : 0.14)
   const trunk = (y: number) => new V(lean * y * y, y, 0)
@@ -328,7 +331,9 @@ function prototype(
   sides.forEach((side, face) => {
     const bend = lean * axes[face][0] * 256
     const mid = 128 + bend * 0.2
-    line(side, 128, 512, mid, 282, radius * 460, pale ? '#b4a992' : '#584537')
+    // The crowns multiply the whole view by the warm autumn tint. Start the
+    // pale bark cool so a typical tint leaves it grey white, not salmon.
+    line(side, 128, 512, mid, 282, radius * 460, pale ? '#7faab0' : '#584537')
     line(side, mid, 282, 128 + bend * height * height, 512 * (1 - height), radius * 185, '#534739')
   })
   const count = dead ? 20 : shrub ? 12 : spruce ? (sparse ? 66 : 90) : 35
@@ -384,6 +389,10 @@ function prototype(
     const normal = new V(radial.x, 0.57 + t * 0.55, radial.z).normalize()
     const fork = start.clone().lerp(end, spruce ? 0.54 : 0.43)
     const color = new T.Color().setScalar(shade * (spruce ? 0.73 : 0.81))
+    // Broken shelves: more upper fans than lower ones hold a pale upper
+    // face. Inner needles and drooping tips stay dark under every fan.
+    const shelf = spruce && shelves() < 0.28 + 0.62 * t
+    const lift = shelf ? 1.15 : 0.85
     if (spruce) {
       fork.y -= spread * slump
       const needle = sparse ? tile.black : tile.white
@@ -403,7 +412,7 @@ function prototype(
         [normal],
         needle,
         color,
-        1.35,
+        1.65 * lift,
         [0.01, 0.01, 0.52, 0.99],
       )
       tree.quad(
@@ -415,8 +424,8 @@ function prototype(
         ],
         [normal],
         needle,
-        color.clone().multiplyScalar(1.35),
-        1.45,
+        color.clone().multiplyScalar(1.65 * lift),
+        1.21,
         [0.52, 0.01, 0.99, 0.99],
       )
       for (const side of [-1, 1]) {
@@ -441,8 +450,8 @@ function prototype(
           ],
           [normal, n, n, normal],
           needle,
-          color,
-          1.79,
+          color.clone().multiplyScalar(1.25),
+          0.68,
         )
       }
       if (i % 8 === 0) {
@@ -569,10 +578,28 @@ function prototype(
         ctx.scale(128 * length, 256 * length)
       }
       ctx.globalAlpha = 0.89 + 0.11 * t
-      ctx.drawImage(atlas, projection * 64, 0, 64, 64, 0, -0.5, 1, 1)
+      if (spruce && ctx !== overhead) {
+        // Shade the whole bough, then light its upper shoots once every
+        // tier is in place. Painting atop the existing coverage keeps the
+        // silhouette and alpha identical to the single pass.
+        ctx.drawImage(atlas(0.7), projection * 64, 0, 64, 64, 0, -0.5, 1, 1)
+        const m = ctx.getTransform(),
+          alpha = ctx.globalAlpha
+        upper.push(() => {
+          ctx.setTransform(m)
+          ctx.globalAlpha = alpha
+          ctx.drawImage(atlas(shelf ? 1.55 : 0.95), projection * 64, 0, 64, 32, 0, -0.5, 1, 0.5)
+        })
+      } else ctx.drawImage(atlas(spruce ? (shelf ? 1.1 : 0.85) : 1), projection * 64, 0, 64, 64, 0, -0.5, 1, 1)
       ctx.restore()
     }
   }
+  for (const side of sides) {
+    side.save()
+    side.globalCompositeOperation = 'source-atop'
+  }
+  for (const draw of upper) draw()
+  for (const side of sides) side.restore()
   return tree.geometry()
 }
 
@@ -583,6 +610,19 @@ export function treeModels() {
   const sprays = sheet(256, 64)
   sprays.imageSmoothingQuality = 'high'
   sprays.drawImage(atlas, 0, 0, 2048, 512, 0, 0, 256, 64)
+  // Copies of the sprays scaled in linear light. Canvas filters act on
+  // sRGB values, so convert the factor first.
+  const tones = new Map([[1, sprays.canvas]])
+  const tone = (linear: number) => {
+    let copy = tones.get(linear)
+    if (!copy) {
+      const c = sheet(256, 64)
+      c.filter = 'brightness(' + linear ** (1 / 2.2) + ')'
+      c.drawImage(sprays.canvas, 0, 0)
+      tones.set(linear, (copy = c.canvas))
+    }
+    return copy
+  }
   const views = sheet(2048, 1152)
   const models: T.BufferGeometry[] = []
   for (const kind of Object.keys(species) as Kind[]) {
@@ -594,7 +634,7 @@ export function treeModels() {
         return side
       })
       const top = sheet(128, 128)
-      models[id] = prototype(kind, id, sprays.canvas, sides, top)
+      models[id] = prototype(kind, id, tone, sides, top)
       sides.forEach(({ canvas }, face) => views.drawImage(canvas, id * 128 + 16, face * 256 + 32))
       views.drawImage(top.canvas, id * 128 + 16, 1040, 96, 96)
     }

@@ -58,3 +58,18 @@ export const crownSampling = /* glsl */ `
     return vec4(texel.rgb / max(.23,texel.a), coverage);
   }
 `
+
+// Fresh wet snow on vegetation, staged for the weather pass to use in place
+// of its luminance frost. Snow settles on the pale grey-green upper faces
+// of conifer fans, which both crown atlases and the near boughs encode as
+// value. Darker inner needles and drooping tips stay dark. Warm bark, autumn
+// leaves and seed heads shed it, so trunks and birch crowns barely change.
+// Linear input and output, before lighting. Coverage is never touched.
+export const foliageSnow = /* glsl */ `
+  vec3 foliageSnow(vec3 color, float snow) {
+    float value = dot(color, vec3(.25,.65,.1));
+    float warm = (color.r - color.b) / max(value, 1e-4);
+    float shelf = smoothstep(.045, .085, value) * (1. - smoothstep(.35, .8, warm));
+    return mix(color * (1. - .22*snow), vec3(.8,.85,.9), snow * shelf);
+  }
+`

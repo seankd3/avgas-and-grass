@@ -9,6 +9,7 @@ import { cloudVolume } from './clouds'
 import { air, airSurface } from './fog'
 import { createVolumetricClouds } from './volumetric'
 import type { Atmosphere } from './atmosphere'
+import { foliageSnow } from '../env/crowns'
 
 // Replacing a material on a retained mesh does not fire childadded. The
 // first weather update handles initial construction, swaps bind immediately.
@@ -87,13 +88,9 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
       // Dust the surface before lighting. Keep the atlas shading, bark,
       // instance tint and sample coverage through every vegetation LOD.
       if (m.alphaToCoverage) {
-        shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
+        shader.fragmentShader = foliageSnow + shader.fragmentShader.replace('#include <color_fragment>', `
           #include <color_fragment>
-          if(wxSnow>0.){
-            float exposed=smoothstep(.008,.23,dot(diffuseColor.rgb,vec3(.25,.65,.1)));
-            vec3 frost=vec3(.63,.72,.82)*(.21+.79*exposed);
-            diffuseColor.rgb=mix(diffuseColor.rgb,frost,wxSnow*.73);
-          }`)
+          if(wxSnow>0.) diffuseColor.rgb=foliageSnow(diffuseColor.rgb,wxSnow);`)
       }
       // Puddles and river sediment use a fixed daylight palette.
       if (ground) shader.fragmentShader = shader.fragmentShader

@@ -1,100 +1,207 @@
+/* The crew radio: a handheld VHF transceiver faceplate with a backlit LCD. */
 #radio {
+  --lcd: #b4bf9c;
+  --lcd-ink: #1f281d;
   position: absolute;
-  top: calc(4.5% + 58px);
+  top: calc(4.5% + 3.6rem);
   right: 3.5%;
   z-index: 3;
-  width: min(330px, 44vw);
-  background: #101f23d9;
-  border: 1px solid #fff3;
-  border-top: 3px solid var(--amber);
-  border-radius: 5px;
-  padding: 10px 12px 4px;
-  font-size: 11px;
+  width: min(21rem, 44vw);
+  padding: 0.75rem 0.85rem 1.4rem;
+  background:
+    var(--screws),
+    /* Speaker grille along the bottom. */
+    repeating-linear-gradient(90deg, #070908 0 0.32rem, #0000 0.32rem 0.55rem) center bottom 0.45rem / 58% 0.42rem
+      no-repeat,
+    var(--grain),
+    linear-gradient(#2b302e, #1b1f1d 60%, #151917);
+  border: 1px solid #000;
+  border-radius: 0.75rem 0.75rem 1rem 1rem;
+  box-shadow:
+    inset 0 1px 0 #ffffff26,
+    inset 0 0 0 2px #ffffff08,
+    0 10px 28px #000a;
+  font-size: 0.78rem;
   line-height: 1.45;
   pointer-events: none;
+}
+/* Rubber-duck antenna and the knurled channel knob on top of the set. */
+#radio::before,
+#radio::after {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  border: 1px solid #000;
+}
+#radio::before {
+  left: 1.3rem;
+  width: 0.85rem;
+  height: 3.1rem;
+  border-radius: 0.45rem 0.45rem 0 0;
+  background:
+    repeating-linear-gradient(#0000 0 0.28rem, #00000080 0.28rem 0.34rem) 0 0.5rem / 100% calc(100% - 1.3rem) no-repeat,
+    linear-gradient(90deg, #262a28, #3d423f 40%, #181b19);
+}
+#radio::after {
+  left: 3rem;
+  width: 1.7rem;
+  height: 0.6rem;
+  border-bottom: none;
+  border-radius: 0.2rem 0.2rem 0 0;
+  background:
+    repeating-linear-gradient(90deg, #ffffff26 0 1px, #0000 1px 3px),
+    linear-gradient(90deg, #1d201e, #4a4f4c 45%, #161917);
 }
 #radio header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
+  gap: 0.55rem;
+  margin-bottom: 0.5rem;
 }
+/* Silk-screened model name. */
 #radio header b {
-  font: 600 15px var(--face);
+  font: 700 1rem var(--face);
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.12em;
+  color: #e9e4d6;
 }
+#radio header b::after {
+  content: ' VHF';
+  font: 600 0.62em var(--mono);
+  letter-spacing: 0.16em;
+  color: var(--amber);
+  vertical-align: 0.15em;
+}
+/* Mode readout in a small segment window. */
 #radio header span {
   flex: 1;
-  color: #d5d4c7;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   text-align: right;
+  font: 600 0.68rem var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--glow);
+  text-shadow: 0 0 0.4em #ff7a1a80;
 }
+/* Rubber push-to-talk key. */
 #radio kbd {
-  font: inherit;
-  border: 1px solid #fff5;
-  border-radius: 3px;
-  padding: 0 5px;
+  font-size: 0.8rem;
+  padding: 0.14em 0.6em;
+  letter-spacing: 0.08em;
+  background: linear-gradient(#4a4f4c, #2c302e);
+  border-radius: 0.35rem;
+  box-shadow:
+    inset 0 1px 0 #ffffff30,
+    0 2px 0 #000,
+    0 3px 6px #0008;
 }
 .xbox #radio kbd {
   font-size: 0;
 }
 .xbox #radio kbd::before {
   content: 'D-pad ←';
-  font-size: 11px;
+  font-size: 0.75rem;
 }
+/* Message lines share one continuous LCD panel. */
 #radio p {
-  margin: 0 0 7px;
+  margin: 0;
+  padding: 0.35rem 0.65rem;
+  color: var(--lcd-ink);
+  font-weight: 500;
+  background:
+    repeating-linear-gradient(90deg, #0000 0 2px, #1f281d08 2px 3px),
+    linear-gradient(90deg, #a3af8a, var(--lcd) 30%, #bcc6a6);
+  box-shadow:
+    inset 2px 0 0 #00000038,
+    inset -2px 0 0 #ffffff22;
+}
+#radio header + p {
+  border-radius: 3px 3px 0 0;
+  padding-top: 0.5rem;
+  box-shadow:
+    inset 2px 2px 0 #00000038,
+    inset -2px 0 0 #ffffff22;
+}
+#radio p:last-child {
+  border-radius: 0 0 3px 3px;
+  padding-bottom: 0.5rem;
+}
+#radio header + p:last-child {
+  border-radius: 3px;
+}
+#radio p + p {
+  border-top: 1px dashed #1f281d30;
 }
 #radio small {
   display: block;
-  font-size: 9px;
-  letter-spacing: 0.1em;
+  font: 600 0.62rem var(--mono);
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #b9b7a8;
+  color: #4b5644;
 }
 #radio .heard {
-  color: #fff;
   font-style: italic;
 }
 #radio .working small {
-  color: var(--amber);
+  color: var(--lcd-ink);
 }
 #radio .working small::after {
   content: ' ●';
   animation: blink 1s steps(2) infinite;
 }
 #radio .done {
-  color: #c9c7b8;
+  color: #46503f;
 }
 #radio .done.fresh {
-  color: #afe697;
+  color: var(--lcd-ink);
+  font-weight: 600;
 }
 #radio .done.fresh small {
-  color: #afe697;
+  color: #2d6a25;
+}
+#radio .done.fresh small::before {
+  content: '▶ ';
 }
 #radio .warn {
-  color: #ff9a7a;
+  color: #7c1d12;
+  font-weight: 600;
 }
+/* Status LED. */
 .mic {
-  width: 9px;
-  height: 9px;
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
   border-radius: 50%;
-  background: #6b6f6a;
+  background: radial-gradient(circle at 35% 35%, #9aa09a, #555b57);
+  box-shadow:
+    0 0 0 2px #0c0e0d,
+    0 0 0 3px #ffffff1c;
 }
 .mic.listening {
-  background: #5f9a52;
+  background: radial-gradient(circle at 35% 35%, #9fe08f, #3f7a35);
 }
 .mic.hearing {
-  background: #8cff6e;
-  box-shadow: 0 0 8px #8cff6e;
+  background: radial-gradient(circle at 35% 35%, #e4ffd9, #8cff6e);
+  box-shadow:
+    0 0 0 2px #0c0e0d,
+    0 0 10px #8cff6e;
   animation: blink 0.6s infinite alternate;
 }
 .mic.sending,
 .mic.waiting {
-  background: var(--amber);
+  background: radial-gradient(circle at 35% 35%, #ffe3a6, var(--amber));
+  box-shadow:
+    0 0 0 2px #0c0e0d,
+    0 0 8px #f7b03499;
 }
 .mic.blocked {
-  background: #ff6a4a;
+  background: radial-gradient(circle at 35% 35%, #ffb4a3, #e3462a);
+  box-shadow:
+    0 0 0 2px #0c0e0d,
+    0 0 8px #e3462a99;
 }
 @keyframes blink {
   to {
@@ -107,30 +214,44 @@
     bottom: 160px;
   }
 }
+/* An update that landed prints out like a ticket from the flight-service teletype. */
 #landed {
   position: absolute;
-  top: 84px;
+  top: 4.5%;
   left: 50%;
   transform: translateX(-50%);
   z-index: 3;
-  max-width: min(560px, 80vw);
-  background: #142b1fe6;
-  border: 1px solid #afe69766;
-  border-left: 4px solid #afe697;
-  border-radius: 5px;
-  padding: 10px 16px;
-  font: 600 20px var(--face);
+  max-width: min(36rem, 80vw);
+  padding: 0.75rem 1.2rem 0.8rem;
+  background: var(--grain), #f4eedc;
+  color: var(--ink);
+  font: 600 1.35rem/1.15 var(--face);
   letter-spacing: 0.02em;
-  color: var(--paper);
+  border-radius: 1px;
+  filter: drop-shadow(0 6px 14px #0008);
+  /* Torn perforations top and bottom. */
+  mask:
+    radial-gradient(circle 0.22rem at 50% 0, #0000 96%, #000) 0 0 / 0.6rem 51% repeat-x,
+    radial-gradient(circle 0.22rem at 50% 100%, #0000 96%, #000) 0 100% / 0.6rem 51% repeat-x;
   pointer-events: none;
   animation: land 0.35s ease-out;
 }
 #landed small {
-  display: block;
-  font: 500 10px var(--mono);
-  letter-spacing: 0.12em;
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  margin-bottom: 0.25rem;
+  font: 600 0.66rem var(--mono);
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: #afe697;
+  color: #2d6a25;
+}
+#landed small::before {
+  content: '';
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #3f8a33;
 }
 @keyframes land {
   from {

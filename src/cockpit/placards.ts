@@ -103,6 +103,7 @@ export function placards() {
     emissiveMap: map,
     emissive: 0x666055,
     roughness: 0.73,
+    fog: false,
   })
   return (
     parent: T.Group,

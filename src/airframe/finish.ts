@@ -59,8 +59,13 @@ function orangePeel() {
 export function exteriorFinishes(cabin: Finishes): Finishes {
   const envMap = outdoors(),
     { roughness: variation, normal } = orangePeel()
+  const fogged = <M extends T.Material>(src: M): M => {
+    const copy = src.clone() as M
+    if ('fog' in copy) (copy as M & { fog: boolean }).fog = true
+    return copy
+  }
   const painted = (fabric: boolean) => {
-    const paint = cabin.yellow.clone()
+    const paint = fogged(cabin.yellow)
     paint.color.setHex(fabric ? 0xffb51a : 0xfeb318)
     paint.envMap = envMap
     paint.envMapIntensity = fabric ? 1.03 : 1.22
@@ -74,5 +79,14 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
     paint.normalScale = new T.Vector2(1, 1)
     return paint
   }
-  return { ...cabin, linen: painted(true), yellow: painted(false) }
+  return {
+    ...cabin,
+    // Separate exterior hardware from interior panel/controls so cockpit materials
+    // skip wxIntegrate while struts, gear and engine still fog in exterior views.
+    metal: fogged(cabin.metal),
+    rim: fogged(cabin.rim),
+    seal: fogged(cabin.seal),
+    linen: painted(true),
+    yellow: painted(false),
+  }
 }

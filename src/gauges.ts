@@ -198,9 +198,10 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
     emissive: 0xffffff,
     emissiveIntensity: 0.48,
     roughness: 0.83,
+    fog: false,
   })
-  const enamel = new T.MeshStandardMaterial({ color: 0xfff5d9, emissive: 0xaba58f })
-  const orange = new T.MeshStandardMaterial({ color: 0xffa337, emissive: 0xf77a19 })
+  const enamel = new T.MeshStandardMaterial({ color: 0xfff5d9, emissive: 0xaba58f, fog: false })
+  const orange = new T.MeshStandardMaterial({ color: 0xffa337, emissive: 0xf77a19, fog: false })
   const glass = new T.MeshStandardMaterial({
     name: 'Instrument cover',
     envMap: m.metal.envMap,
@@ -209,6 +210,7 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
     transparent: true,
     opacity: 0.31,
     depthWrite: false,
+    fog: false,
   })
   glass.defines = { ...glass.defines, USE_UV: '' }
   for (const [i, x] of centers.entries()) {
@@ -290,7 +292,7 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
   const gyro = mesh(
     panel,
     new T.CircleGeometry(0.035, 36),
-    new T.MeshStandardMaterial({ map: horizonMap, emissiveMap: horizonMap, emissive: 0xaaaaaa }),
+    new T.MeshStandardMaterial({ map: horizonMap, emissiveMap: horizonMap, emissive: 0xaaaaaa, fog: false }),
     0,
     y,
     0.008,

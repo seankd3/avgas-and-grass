@@ -133,6 +133,7 @@ function plexiglass(envMap: T.Texture) {
     roughness: 0.13,
     envMapIntensity: 0.48,
     forceSinglePass: true,
+    fog: false,
   })
 }
 
@@ -217,7 +218,7 @@ export function floorboards() {
   }
   const map = texture(c)
   const normalMap = normalMapFromCanvas(c, 0.55, false, undefined, -1)
-  return new T.MeshStandardMaterial({ map, roughness: 0.88, normalMap })
+  return new T.MeshStandardMaterial({ map, roughness: 0.88, normalMap, fog: false })
 }
 
 function wornSteel(chipped = false) {
@@ -267,6 +268,7 @@ export function materials() {
       metalness,
       envMap,
       envMapIntensity: 0.65,
+      fog: false,
     })
   const paint = (color: number) =>
     new T.MeshPhysicalMaterial({
@@ -278,6 +280,7 @@ export function materials() {
       metalness: 0.24,
       envMap,
       envMapIntensity: 0.68,
+      fog: false,
     })
   const vinyl = (color: number) =>
     new T.MeshStandardMaterial({
@@ -288,6 +291,7 @@ export function materials() {
       normalScale: new T.Vector2(0.65, 0.65),
       envMap,
       envMapIntensity: 0.45,
+      fog: false,
     })
   const aluminum = finish(0xb6b2a8, 0.59, 0.78)
   aluminum.normalMap = noiseNormal
@@ -304,9 +308,11 @@ export function materials() {
   linen.normalMap = clothNormal
   linen.normalScale = new T.Vector2(0.8, 0.8)
   const tube = paint(0xffffff)
+  tube.fog = true
   tube.map = wornSteel()
   // Keep the engine exhaust finish separate from the chipped cabin enamel.
   const frame = tube.clone()
+  frame.fog = false
   frame.map = wornSteel(true)
   const seat = vinyl(0x985d42)
   seat.map = lining(true)

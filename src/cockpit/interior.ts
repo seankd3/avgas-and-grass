@@ -247,7 +247,7 @@ function mapPocket(fixed: T.Group, m: Finishes) {
     c.fillStyle = i === 1 ? '#735e3725' : '#fffdfa20'
     c.fillRect(i * 171, 0, 171, 256)
   }
-  const paper = new T.MeshStandardMaterial({ map: texture(c), roughness: 0.93, side: T.DoubleSide })
+  const paper = new T.MeshStandardMaterial({ map: texture(c), roughness: 0.93, side: T.DoubleSide, fog: false })
   const card = mesh(fixed, new T.PlaneGeometry(0.264, 0.149), paper, 0.334, 0.091, -0.077)
   card.rotation.y = -Math.PI / 2
   card.rotateZ(0.063)

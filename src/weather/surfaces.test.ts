@@ -165,3 +165,20 @@ it('dusts brush and distant crowns with the same snow as the sky without replaci
   system.update(camera)
   expect(crowns.uniforms.wxSnow.value).toBe(0)
 })
+
+it('skips wxIntegrate on non-fog interior materials while preserving daylight envMap scaling', () => {
+  const scene = new T.Scene()
+  const { system } = weather(scene, new T.Texture())
+  const cabin = new T.MeshStandardMaterial({ fog: false, envMap: new T.Texture(), envMapIntensity: 0.8 })
+  const origCompile = cabin.onBeforeCompile
+  scene.add(new T.Mesh(new T.PlaneGeometry(), cabin))
+  system.clock.setTime(2)
+  system.update(new T.PerspectiveCamera())
+  expect(cabin.onBeforeCompile).toBe(origCompile)
+  expect(cabin.envMapIntensity).toBeLessThan(0.8)
+  const sky = scene.children.find(
+    (o) => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry,
+  ) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
+  sky.material.dispose()
+  expect(cabin.envMapIntensity).toBe(0.8)
+})

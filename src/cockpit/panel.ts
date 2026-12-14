@@ -174,7 +174,7 @@ function compass(parent: T.Group, fixed: T.Group, m: Finishes, label: Placard) {
   const card = mesh(
     parent,
     new T.PlaneGeometry(0.069, 0.029),
-    new T.MeshStandardMaterial({ map, emissiveMap: map, emissive: 0xaaaaaa }),
+    new T.MeshStandardMaterial({ map, emissiveMap: map, emissive: 0xaaaaaa, fog: false }),
   )
   card.position.copy(housing.position)
   card.position.z += 0.044
@@ -206,6 +206,7 @@ export function instrumentPanel(
       roughness: 0.98,
       metalness: 0.15,
       envMap: m.tube.envMap,
+      fog: false,
     }),
   )
   const update = gauges(panel, front, m)
@@ -284,7 +285,7 @@ export function instrumentPanel(
   mesh(
     front,
     new T.PlaneGeometry(0.55, 0.05),
-    new T.MeshStandardMaterial({ map: texture(fuses) }),
+    new T.MeshStandardMaterial({ map: texture(fuses), fog: false }),
     0,
     -0.177,
     0.0065,

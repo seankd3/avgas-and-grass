@@ -15,6 +15,7 @@ export function fuelSights(root: T.Object3D) {
     roughness: 0.2,
     transparent: true,
     opacity: 0.85,
+    fog: false,
   })
   const geometry = new T.CylinderGeometry(0.0062, 0.0062, 1, 10)
   geometry.translate(0, 0.5, 0)

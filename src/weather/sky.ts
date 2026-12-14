@@ -26,11 +26,27 @@ export function setSurfaceMaterial(mesh: T.Mesh, material: T.Material | T.Materi
 function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: boolean) {
   const bindings = new Map<T.Material, () => void>()
   const baked = new Map<T.MeshStandardMaterial, number>()
-  function patch(m: T.Material, ground: boolean, water: boolean) {
+  function patch(m: T.Material, ground: boolean, water: boolean, skipFog = false) {
     if (bindings.has(m)) return
     // World ShaderMaterials opt in with fog, the final mvPosition and
     // the tone mapping chunk. Screen copies and cockpit overlays stay local.
-    if (!water && (!('fog' in m) || !m.fog)) return
+    const noFog = skipFog || (!water && (!('fog' in m) || !m.fog))
+    if (noFog) {
+      if (m instanceof T.MeshStandardMaterial && m.envMap) {
+        baked.set(m, m.envMapIntensity)
+        function restoreEnv() {
+          m.removeEventListener('dispose', restoreEnv)
+          bindings.delete(m)
+          if (m instanceof T.MeshStandardMaterial && baked.has(m)) {
+            m.envMapIntensity = baked.get(m)!
+            baked.delete(m)
+          }
+        }
+        bindings.set(m, restoreEnv)
+        m.addEventListener('dispose', restoreEnv)
+      }
+      return
+    }
     // Foliage uses alpha for MSAA coverage, water for shoreline blending.
     // Writing it back to the canvas reveals bright outlines through fog.
     const blend = (m.alphaToCoverage || water) && !m.transparent
@@ -134,17 +150,22 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
     bindings.set(m, restore)
     m.addEventListener('dispose', restore)
   }
+  function isPilotOnly(o: T.Object3D) {
+    for (let p: T.Object3D | null = o; p; p = p.parent) if (p.userData?.pilot) return true
+    return false
+  }
   function bind(o: T.Object3D) {
     if (o instanceof T.Group || o instanceof T.Mesh) o.addEventListener('childadded', added)
     if (!(o instanceof T.Mesh || o instanceof T.Points || o instanceof T.Line || o instanceof T.Sprite)) return
     const ground = !!o.geometry.getAttribute('biome')
+    const pilotOnly = isPilotOnly(o)
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
       const water = m instanceof T.ShaderMaterial && (
         !!o.geometry.getAttribute('flow') ||
         (o.geometry instanceof T.PlaneGeometry && m.uniforms.field?.value === uniforms.wxField.value &&
           !!m.uniforms.sun && !!m.uniforms.time)
       )
-      patch(m, ground, water)
+      patch(m, ground, water, pilotOnly)
     }
   }
   const added = ({ child }: { child: T.Object3D }) => child?.traverse(bind)

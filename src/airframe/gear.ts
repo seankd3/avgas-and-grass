@@ -69,6 +69,7 @@ function casing(set: Wheels, m: Finishes) {
     c.fillText(text, 511, y - 1)
   }
   const material = m.rubber.clone()
+  material.fog = true
   material.color.setHex(0xf6f3eb)
   material.map = texture(c)
   material.map.wrapS = T.RepeatWrapping

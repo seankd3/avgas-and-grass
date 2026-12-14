@@ -133,11 +133,11 @@ function display() {
 
 export function gps(parent: T.Group) {
   const bracket = group(parent)
-  const metal = new T.MeshStandardMaterial({ color: 0x777775, metalness: 0.45, roughness: 0.39 })
-  const rubber = new T.MeshStandardMaterial({ color: 0x181b1a })
-  const plastic = new T.MeshStandardMaterial({ color: 0x464943, roughness: 0.68 })
-  const key = new T.MeshStandardMaterial({ color: 0x676864 })
-  const amber = new T.MeshStandardMaterial({ color: 0xc66828 })
+  const metal = new T.MeshStandardMaterial({ color: 0x777775, metalness: 0.45, roughness: 0.39, fog: false })
+  const rubber = new T.MeshStandardMaterial({ color: 0x181b1a, fog: false })
+  const plastic = new T.MeshStandardMaterial({ color: 0x464943, roughness: 0.68, fog: false })
+  const key = new T.MeshStandardMaterial({ color: 0x676864, fog: false })
+  const amber = new T.MeshStandardMaterial({ color: 0xc66828, fog: false })
   // Clamp jaws over the port coaming, ball joint and a short articulated arm.
   for (const y of [0.474, 0.511]) box(bracket, rubber, -0.322, y, -0.577, 0.041, 0.013, 0.076)
   box(bracket, metal, -0.322, 0.493, -0.542, 0.04, 0.052, 0.012)
@@ -179,10 +179,10 @@ export function gps(parent: T.Group) {
     print.fillText(label, 280 + x * 4000, 392 - y * 4000, 110)
   }
   mesh(unit, new T.PlaneGeometry(0.14, 0.19),
-    new T.MeshStandardMaterial({ map: texture(print), alphaTest: 0.35, roughness: 0.91 }), 0, 0, 0.0306)
+    new T.MeshStandardMaterial({ map: texture(print), alphaTest: 0.35, roughness: 0.91, fog: false }), 0, 0, 0.0306)
   const lcd = display()
   mesh(unit, new T.PlaneGeometry(0.116, 0.103),
-    new T.MeshBasicMaterial({ map: lcd.map }), 0, 0.018, 0.0277)
+    new T.MeshBasicMaterial({ map: lcd.map, fog: false }), 0, 0.018, 0.0277)
   bake(bracket, true)
   return lcd.draw
 }

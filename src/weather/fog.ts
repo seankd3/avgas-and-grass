@@ -100,10 +100,13 @@ export const air = /* glsl */ `
     vec3 color=surface*cloud.a+mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));
     float path=mix(deck.x,limit,cloud.a);
     vec2 low=wxInterval(-80.,base+rim,d.y,path);
-    float stepM=(low.y-low.x)/4.;
+    float lowLen=low.y-low.x;
     float tau=0.;
-    if(stepM>0.){
+    if(lowLen>0. && (wxHaze.x+wxHaze.y)>1e-5){
+      int taps=lowLen<=160. ? 1 : lowLen<=500. ? 2 : 4;
+      float stepM=lowLen/float(taps);
       for(int i=0;i<4;i++){
+        if(i>=taps) break;
         vec3 p=eye+d*(low.x+(float(i)+.5)*stepM);
         float n=textureLod(wxField,p.xz/2440.,1.).b;
         float mist=exp(-max(0.,p.y)/(23.+66.*n))*wxHaze.y*(.0004+.003*n*n);

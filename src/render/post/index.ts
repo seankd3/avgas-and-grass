@@ -99,10 +99,17 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       lastRotation.copy(camera.quaternion)
       lastCockpit = cockpit
     }
-    pass(ao, contact)
-    pass(bright, close)
-    pass(blur, wide)
-    pass(finish, null)
+    // Each post pass draws an opaque fullscreen triangle, so per-pass clears are redundant.
+    const prevClear = renderer.autoClear
+    renderer.autoClear = false
+    try {
+      pass(ao, contact)
+      pass(bright, close)
+      pass(blur, wide)
+      pass(finish, null)
+    } finally {
+      renderer.autoClear = prevClear
+    }
   }
   function dispose() {
     for (const resource of [world, contact, close, wide, ao, bright, blur, finish, quad]) resource.dispose()

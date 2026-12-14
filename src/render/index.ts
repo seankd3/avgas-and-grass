@@ -17,12 +17,19 @@ export const defaultQuality = quality.medium
 // views and reflections keep their normal world-space depth and layers.
 const cabin = 1
 
+export type QualitySettings = {
+  readonly post: PostQuality
+  readonly world: number
+  readonly cockpit: number
+  readonly reflection: number
+}
+
 export function createPipeline(
   renderer: T.WebGLRenderer,
   scene: T.Scene,
   aircraft: T.Object3D,
   sun: T.DirectionalLight,
-  settings: (typeof quality)[keyof typeof quality] = defaultQuality,
+  settings: QualitySettings = defaultQuality,
   prepareReflection?: (renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera) => void,
 ) {
   renderer.outputColorSpace = T.SRGBColorSpace

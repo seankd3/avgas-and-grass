@@ -1,7 +1,8 @@
 import './style.css'
 import * as T from 'three'
 import { presentationScale } from './render/pacing'
-import { createPipeline, defaultQuality } from './render'
+import { createPipeline, defaultQuality, quality } from './render'
+import type { PostQuality } from './render/post'
 import { Plane, step, kt, ft, rad, type Controls, type Load } from './flight'
 import { altitude, clamp, runway, smooth, strips } from './land'
 import { createNavigation } from './nav'
@@ -65,7 +66,13 @@ const keepWorld = !!carried.scene && carried.landscape === landscape && carried.
 if (!keepWorld && carried.scene) release(carried.scene, carried.collision)
 const scene = keepWorld ? carried.scene! : new T.Scene(),
   camera = new T.PerspectiveCamera(55, 1, 0.045, 17000)
-const world = keepWorld ? carried.world! : landscape(scene, defaultQuality.reflection)
+const queryParams = new URLSearchParams(location.search)
+const qualityParam = queryParams.get('quality') as keyof typeof quality | null
+const postParam = queryParams.get('post') as PostQuality | null
+const baseQuality = qualityParam && qualityParam in quality ? quality[qualityParam] : defaultQuality
+const activeQuality =
+  postParam && postParam in quality ? { ...baseQuality, post: postParam } : baseQuality
+const world = keepWorld ? carried.world! : landscape(scene, activeQuality.reflection)
 const keepAircraft = keepWorld && carried.aircraft === aircraft && !!carried.aircraftModel
 if (keepWorld && !keepAircraft && carried.aircraftModel) {
   carried.aircraftModel.root.removeFromParent()
@@ -92,7 +99,7 @@ const pipeline = createPipeline(
   scene,
   aircraftModel.root,
   world.weather.sun,
-  defaultQuality,
+  activeQuality,
   world.prepareReflection,
 )
 // The career: jobs on the office corkboard, the kneeboard, cargo, the radio and the logbook.

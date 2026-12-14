@@ -377,7 +377,7 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       const { leg, shock, wheel } = legs[i]
       const displacement = travel(i)
       const y = mainY + displacement / Math.cos(angle)
-      patches[i](1 + displacement / rest[i])
+      if (!cockpit) patches[i](1 + displacement / rest[i])
       leg.scale.y = (y + 0.36) / (mainY + 0.36)
       shock.scale.y = (y + 0.562) / (mainY + 0.562)
       wheel.position.y = hubs[i].position.y = y

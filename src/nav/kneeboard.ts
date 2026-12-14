@@ -111,8 +111,10 @@ export function kneeboard(parent: T.Group) {
   }
   function pose(lift: number, plotted: boolean) {
     plot.visible = plotted && face.visible
-    board.position.set(0.154 - lift * 0.15, 0.254 + lift * 0.502, -0.212 - lift * 0.076)
-    board.rotation.set(-1.49 + lift * 1.26, -0.08 + lift * 0.06, 0.025 - lift * 0.053)
+    // Raised, the chart is held low and to the right like a real kneeboard read in flight, below the
+    // windshield, so the pilot can keep flying while glancing down at it.
+    board.position.set(0.154 - lift * 0.03, 0.254 + lift * 0.29, -0.212 - lift * 0.13)
+    board.rotation.set(-1.49 + lift * 0.92, -0.08 - lift * 0.18, 0.025 - lift * 0.02)
   }
   return { pose, route }
 }

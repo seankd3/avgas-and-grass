@@ -1,0 +1,40 @@
+import { expect, it } from 'vitest'
+import * as T from 'three'
+import { altitude, apron, bank, stripDistance, strips } from '../../land'
+import { groundModels } from '../boughs'
+import { capacity, groundPlots } from './cover'
+
+it('restores the same rooted cover after plot eviction and keeps the strip and apron clear', () => {
+  const { cover, log } = groundModels()
+  const material = new T.MeshBasicMaterial()
+  const batch = (geometry: T.BufferGeometry) => new T.InstancedMesh(geometry, material, capacity)
+  const plants = cover.map(batch)
+  const logs = batch(log),
+    alder = batch(cover[0]),
+    willow = batch(cover[0])
+  const meshes = [...plants, logs, alder, willow]
+  const scatter = groundPlots(altitude, plants, logs, alder, willow)
+  function visit(x: number, z: number, agl = 1.7) {
+    for (const mesh of meshes) mesh.count = 0
+    scatter(new T.Vector3(x, altitude(x, z) + agl, z))
+    return meshes.reduce((n, mesh) => n + mesh.count, 0)
+  }
+  const count = visit(20, 8)
+  expect(count).toBeGreaterThan(0)
+  const snapshot = () => meshes.map((m) => m.instanceMatrix.array.slice(0, m.count * 16))
+  const original = snapshot()
+  for (const transforms of original) {
+    for (let i = 0; i < transforms.length; i += 16) {
+      const x = transforms[i + 12],
+        z = transforms[i + 14]
+      if (apron(x, z) < 3 || stripDistance(strips[0], x, z) < 5 || bank(x, z) < 4)
+        throw new Error(`Plant on protected ground at ${x}, ${z}`)
+    }
+  }
+  visit(248, -10)
+  expect(alder.count).toBeGreaterThan(0)
+  expect(willow.count).toBeGreaterThan(0)
+  expect(visit(248, -10, 90)).toBe(0)
+  expect(visit(20, 8)).toBe(count)
+  expect(snapshot()).toEqual(original)
+})

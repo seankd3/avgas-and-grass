@@ -1,8 +1,9 @@
 import * as T from 'three'
 import { crownSampling } from './crowns'
 import { scatter } from './scatter'
-import { plotCache, treeIndex } from '../render/plots'
-import { stripDistance, apron, bank, barren, noise, random, smooth, strips } from '../land'
+import { capacity, groundPlots } from './flora/cover'
+import { treeIndex } from '../render/plots'
+import { apron, bank, noise, random, smooth, strips } from '../land'
 import { crownRange, flyway, streamStands } from './stands'
 import type { Obstacle } from '../world'
 import { groundModels, species, treeModels } from './boughs'
@@ -174,68 +175,110 @@ function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>) {
   return mat
 }
 
-function branchMaterial(map: T.Texture, time: T.IUniform<number>, shade?: T.Texture) {
+function branchMaterial(
+  detail: ReturnType<typeof treeModels>['detail'],
+  time: T.IUniform<number>,
+  shade?: T.Texture,
+) {
   const ground = !!shade
-  const options = {
-    map,
+  const mat = new T.MeshLambertMaterial({
+    ...detail,
+    normalScale: new T.Vector2(0.68, 0.68),
     alphaToCoverage: true,
-    alphaTest: ground ? 0.16 : 0.32,
+    alphaTest: ground ? 0.14 : 0.21,
     vertexColors: true,
     side: T.DoubleSide,
-  } as const
-  const mat = ground
-    ? new T.MeshLambertMaterial(options)
-    : new T.MeshStandardMaterial({ ...options, roughness: 0.98 })
+  })
   mat.customProgramCacheKey = () => (ground ? 'undergrowth' : 'branches')
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.wind = time
     if (shade) shader.uniforms.treeShade = { value: shade }
+    const vars = 'varying float fade, leaf;\n'
     shader.vertexShader =
-      'uniform sampler2D treeShade; varying float fade; uniform float wind;\n' +
+      vars +
+      'uniform sampler2D treeShade; attribute float flex; uniform float wind;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
       #include <begin_vertex>
-      fade=${ground ? 'smoothstep(20.,32.,distance(cameraPosition,instanceMatrix[3].xyz))' : fade};
-      float gust=sin(wind*1.9+dot(instanceMatrix[3].xz,vec2(.15,.21)));
-      transformed.x+=.026*position.y*position.y*gust;
+      vec3 root = instanceMatrix[3].xyz;
+      vec3 offset = mat3(instanceMatrix)*position;
+      float phase = dot(root.xz,vec2(.15,.21));
+      float gust = sin(wind*1.9+phase) + .32*sin(.81*wind+phase*.34);
+      leaf = step(0.,flex);
       ${
         ground
           ? `
-      float shade = textureLod(treeShade,instanceMatrix[3].xz/${shadeSpan}.,0.).r;
-      vColor.rgb *= (.29+.71*shade)*(.23+.61*max(0.,position.y));
+      float dist = distance(cameraPosition,root);
+      // Small tufts and cushions in the inner plots never exceed 37 cm.
+      bool fine = instanceMatrix[1].y < .38;
+      fade = fine ? smoothstep(9.,14.,dist) : smoothstep(21.,32.,dist);
+      float shade = textureLod(treeShade,root.xz/${shadeSpan}.,0.).r;
+      float variation = fract(phase*81.74);
+      vColor.rgb *= mix(vec3(.72,.86,.91),vec3(1.39,1.12,.83),variation)
+        * (.37+.63*shade)*(.18+.78*max(0.,position.y));
+      transformed.x += position.y*position.y*(.061*gust+.028*sin(4.1*wind+phase*7.+offset.z*5.));
+      if (fade >= 1.) transformed = vec3(0.);
       `
-          : ''
+          : `
+      fade=${fade};
+      // Stiff lower bole, coherent gusts through a whole stand and faster
+      // movement toward branch ends. Local motion is continuous at joins.
+      float reach = length(position.xz);
+      transformed.x += .026*position.y*position.y*gust;
+      transformed.y += .004*reach*sin(3.4*wind+phase+offset.y*2.);
+      if(flex<0.) vColor.rgb = color.rgb;
+      if(flex>0.5) {
+        float flutter = sin(13.*wind + phase + dot(offset,vec3(5.,9.,7.)));
+        transformed.z += flutter*.009;
+        transformed.y += abs(flutter)*.003;
+      }
+      `
       }
     `,
       )
     shader.fragmentShader =
-      'varying float fade;\n' +
+      vars +
       shader.fragmentShader
-        .replace('#include <map_fragment>', 'diffuseColor*=texture2D(map,vMapUv,-.45);')
+        .replace(
+          '#include <map_fragment>',
+          `
+          vec4 sprig = texture2D(map,vMapUv,-.38);
+          diffuseColor *= sprig;
+          diffuseColor.rgb /= max(.45,sprig.a);
+        `,
+        )
         .replace(
           '#include <alphatest_fragment>',
           `
-        #include <alphatest_fragment>
-        if(1.5*fade-.5>${dither}) discard;
-        ${ground ? '' : 'diffuseColor.rgb/=max(.38,diffuseColor.a);'}
-      `,
+          #include <alphatest_fragment>
+          ${
+            ground
+              ? 'diffuseColor.a *= 1.-fade; if(diffuseColor.a < .06) discard;'
+              : `if(1.5*fade-.5>${dither}) discard;`
+          }
+        `,
         )
         .replace(
-          '#include <normal_fragment_begin>',
+          '#include <normal_fragment_maps>',
           `
-        #include <normal_fragment_begin>
-        // Shade a spray as a volume, even when we see the back of a card.
-        normal*=faceDirection;
-      `,
+          #include <normal_fragment_maps>
+          // Cards share an outward canopy normal on both faces.
+          normal *= faceDirection;
+        `,
         )
         .replace(
           '#include <emissivemap_fragment>',
           `
-        #include <emissivemap_fragment>
-        float through=max(0.,-dot(normal,directionalLights[0].direction));
-        totalEmissiveRadiance+=diffuseColor.rgb*through*vec3(.32,.27,.13);
-      `,
+          #include <emissivemap_fragment>
+          #if NUM_DIR_LIGHTS > 0
+            vec3 sunward = directionalLights[0].direction;
+            float backlit = max(0., dot(-normalize(vViewPosition),sunward));
+            float through = max(0.,-dot(normal,sunward)) + .42*backlit*backlit;
+            totalEmissiveRadiance += leaf * diffuseColor.rgb * directionalLights[0].color
+              * through * vec3(.13,.14,.085);
+          #endif
+        `,
         )
   }
   return mat
@@ -244,10 +287,10 @@ function branchMaterial(map: T.Texture, time: T.IUniform<number>, shade?: T.Text
 export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) {
   const time = { value: 0 }
   const stands = populate(surface, obstacles)
-  const { models, branches, crowns } = treeModels()
+  const { models, branches, crowns, detail } = treeModels()
   const cards = new T.PlaneGeometry()
   const far = crownsMaterial(crowns, time)
-  const close = branchMaterial(branches, time)
+  const close = branchMaterial(detail, time)
   function batch(g: T.BufferGeometry, mat: T.Material, size: number) {
     const mesh = new T.InstancedMesh(g, mat, size)
     mesh.castShadow = mat === close
@@ -282,65 +325,17 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   const surrounding = streamStands(scene, obstacles, cards, far, near)
   const nearby = treeIndex(stands)
   const shadows = shadeField(nearby, surrounding.stems)
-  const ground = branchMaterial(branches, time, shadows.texture)
+  const ground = branchMaterial(detail, time, shadows.texture)
   const { cover: plants, log: wood } = groundModels()
-  const cover = plants.map((g) => batch(g, ground, 11 * 11 * 32)),
-    logs = batch(wood, ground, 11 * 11)
-  const dynamic = [...near, ...cover, logs]
+  const cover = plants.map((g) => batch(g, ground, capacity))
+  const logs = batch(wood, ground, 121)
+  const alder = batch(models[species.alder.start], ground, 121 * 6)
+  const willow = batch(models[species.willow.start], ground, 121 * 6)
+  const scatter = groundPlots(surface, cover, logs, alder, willow)
+  const floor = [...cover, logs, alder, willow]
+  const dynamic = [...near, ...floor]
   const last = new T.Vector3(Infinity, 0, 0)
   const obj = new T.Object3D()
-  const plots = plotCache(5, (u, v) => {
-    const items: { mesh: T.InstancedMesh; matrix: T.Matrix4 }[] = []
-    const rng = random(Math.imul(u, 23849) ^ Math.imul(v, 513943))
-    for (let i = 0; i < 32; i++) {
-      const x = (u + rng()) * 8,
-        z = (v + rng()) * 8
-      const h = 0.17 + rng() ** 1.55 * (i % 11 === 0 ? 0.87 : 0.62),
-        angle = rng() * Math.PI * 2
-      const y = surface(x, z)
-      if (
-        y < 0.6 ||
-        barren(x, z) ||
-        bank(x, z) < 4 ||
-        apron(x, z) < 3 ||
-        strips.some(
-          (s) =>
-            stripDistance(s, x, z) < 5 || (s.surface === 'sand' && stripDistance(s, x, z) < 55),
-        )
-      )
-        continue
-      const log = i === 0 && canopy(x, z) > 0.43 && angle < 2.7
-      if (!log && noise(x / 5, z / 5) < 0.27) continue
-      const cushion = i % 4 === 1
-      obj.rotation.set(0, angle, 0)
-      if (log) {
-        const length = h * 5 + 2
-        const dx = Math.cos(angle) * length * 0.5,
-          dz = -Math.sin(angle) * length * 0.5
-        const left = surface(x - dx, z - dz),
-          right = surface(x + dx, z + dz)
-        obj.position.set(x, (left + right) * 0.5 + 0.015 * length, z)
-        obj.rotation.z = Math.atan2(right - left, length)
-        obj.scale.setScalar(length)
-      } else {
-        obj.position.set(x, y - (cushion ? 0.016 : 0.05), z)
-        obj.scale.set(h * 1.16, cushion ? h * 0.27 : h, h * 1.16)
-      }
-      obj.updateMatrix()
-      const mesh = log ? logs : cover[cushion ? 3 : i % 11 === 0 ? 2 : i % 5 === 0 ? 1 : 0]
-      items.push({ mesh, matrix: obj.matrix.clone() })
-    }
-    return items
-  })
-  function scatter(camera: T.Vector3) {
-    plots(Math.floor(camera.x / 8), Math.floor(camera.z / 8), (items) => {
-      for (const { mesh, matrix } of items) {
-        const m = matrix.elements
-        if ((m[12] - camera.x) ** 2 + (m[13] - camera.y) ** 2 + (m[14] - camera.z) ** 2 <= 38 ** 2)
-          mesh.setMatrixAt(mesh.count++, matrix)
-      }
-    })
-  }
   return {
     shadows: shadows.texture,
     crowns: { atlas: crowns, branches },
@@ -348,7 +343,9 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
       time.value = seconds
       surrounding.update(camera)
       shadows.update(camera)
-      if (camera.equals(last)) return
+      // All candidate rings extend at least one metre past their shader
+      // fades. Reuse instance buffers between steps, including in a turn.
+      if (last.distanceToSquared(camera) < 1) return
       last.copy(camera)
       for (const mesh of dynamic) mesh.count = 0
       for (const { stand, mesh } of distant) {
@@ -376,7 +373,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
         mesh.setMatrixAt(mesh.count++, obj.matrix)
       })
       surrounding.close(camera)
-      if (camera.y < 615 && camera.y - surface(camera.x, camera.z) < 56) scatter(camera)
+      scatter(camera)
       for (const mesh of dynamic) {
         mesh.visible = mesh.count > 0
         if (!mesh.visible) continue

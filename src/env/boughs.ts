@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { random } from '../land'
+import { closeAtlas, tile } from './flora/atlas'
 
 // Each row is a family of silhouettes. Width is crown diameter / height.
 export const species = {
@@ -177,16 +178,24 @@ function branchAtlas() {
 }
 
 const V = T.Vector3
-// All prototypes share one material. Only the stem needs a closed surface.
-// The two planes of each spray meet at its woody axis.
+// One mesh per prototype, including its wood and flexible sprays.
 class Branches {
   positions: number[] = []
   normals: number[] = []
   colors: number[] = []
   uv: number[] = []
   indices: number[] = []
+  flex: number[] = []
 
-  quad(vertices: T.Vector3[], normals: T.Vector3[], tile: number, shade: T.Color, tip = 1) {
+  quad(
+    vertices: T.Vector3[],
+    normals: T.Vector3[],
+    cell: number,
+    shade: T.Color,
+    tip = 1,
+    rect = [0.01, 0.01, 0.99, 0.99],
+    flutter = false,
+  ) {
     const i = this.positions.length / 3
     for (let j = 0; j < 4; j++) {
       this.positions.push(...vertices[j].toArray())
@@ -198,15 +207,26 @@ class Branches {
           .multiplyScalar(outer ? tip : 1)
           .toArray(),
       )
+      // Negative flex marks the opaque bark tiles. Aspen petioles stay attached while their
+      // tips pivot independently, identified by a shared UV region in the atlas.
+      this.flex.push(cell === tile.bark || cell === tile.paper ? -1 : flutter && j >= 2 ? 1 : 0)
       this.uv.push(
-        ((tile % 4) + (outer ? 0.995 : 0.005)) / 4,
-        1 - (Math.floor(tile / 4) + (j < 2 ? 0.995 : 0.005)) / 2,
+        ((cell % 4) + rect[outer ? 2 : 0]) / 4,
+        1 - (Math.floor(cell / 4) + rect[j < 2 ? 3 : 1]) / 4,
       )
     }
     this.indices.push(i, i + 1, i + 2, i, i + 2, i + 3)
   }
 
-  stem(base: T.Vector3, top: T.Vector3, radius: number, taper: number, tint: T.Color, sides = 7) {
+  stem(
+    base: T.Vector3,
+    top: T.Vector3,
+    radius: number,
+    taper: number,
+    tint: T.Color,
+    sides = 7,
+    surface: number = tile.bark,
+  ) {
     const axis = top.clone().sub(base).normalize()
     const s = new V().crossVectors(axis, new V(0, 0, 1)).normalize(),
       t = new V().crossVectors(axis, s)
@@ -226,8 +246,10 @@ class Branches {
           top.clone().addScaledVector(a, taper),
         ],
         [a, b, b, a],
-        4,
+        surface,
         tint,
+        1,
+        [0.02 + (0.96 * i) / sides, 0.01, 0.02 + (0.96 * (i + 1)) / sides, 0.99],
       )
     }
   }
@@ -238,6 +260,7 @@ class Branches {
     g.setAttribute('normal', new T.Float32BufferAttribute(this.normals, 3))
     g.setAttribute('color', new T.Float32BufferAttribute(this.colors, 3))
     g.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2))
+    g.setAttribute('flex', new T.Float32BufferAttribute(this.flex, 1))
     g.setIndex(this.indices)
     return g
   }
@@ -257,15 +280,47 @@ function prototype(
     dead = kind === 'snag'
   const shrub = kind === 'alder' || kind === 'willow'
   const pale = kind === 'birch' || kind === 'aspen'
-  const bark = new T.Color(pale ? 0xfff7dd : dead ? 0x9a9084 : 0x978373).multiplyScalar(
-    pale ? 3 : 1,
-  )
+  const bark = new T.Color(pale ? 0x938676 : dead ? 0x9a9084 : 0x847769)
+  // Separate the close-up detail stream from the original projection seed.
+  const detail = random(12345 + 19 * id)
   const radius = (shrub ? 0.019 : 0.009) / species[kind].width
   const lean = (rng() - 0.5) * (dead ? 0.5 : 0.14)
   const trunk = (y: number) => new V(lean * y * y, y, 0)
   const height = dead ? 1 : spruce ? 0.992 : 0.84
-  tree.stem(trunk(-0.03), trunk(0.45), radius * 1.32, radius * 0.77, bark)
-  tree.stem(trunk(0.45), trunk(height), radius * 0.77, dead ? radius * 0.37 : 0.004, bark)
+  const skin = pale ? tile.paper : tile.bark
+  const bole = new T.Color(pale ? 0xfff9ef : 0xc9bfb2)
+  const rings = [-0.03, 0.045, 0.16, 0.29, 0.45, height]
+  const widths = [1.65, 1.21, 1.03, 0.93, 0.77, dead ? 0.37 : 0.14]
+  for (let i = 1; i < rings.length; i++) {
+    tree.stem(
+      trunk(rings[i - 1]),
+      trunk(rings[i]),
+      radius * widths[i - 1],
+      radius * widths[i],
+      i === 1 && pale ? bark : bole,
+      pale ? 10 : 7,
+      skin,
+    )
+  }
+  if (kind === 'birch') {
+    for (let i = 0; i < 23; i++) {
+      const y = 0.05 + detail() * 0.35,
+        a = detail() * 6.28
+      const out = new V(Math.cos(a), 0, Math.sin(a))
+      const edge = new V(-out.z, 0, out.x).multiplyScalar(radius * (0.18 + detail() * 0.6))
+      const root = trunk(y).addScaledVector(out, radius * (1.19 - y))
+      const flap = root.clone().addScaledVector(out, radius * 0.23)
+      flap.y -= 0.001 + detail() * 0.004
+      tree.quad(
+        [root.clone().sub(edge), root, flap, flap.clone().addScaledVector(edge, -0.83)],
+        [out],
+        tile.paper,
+        bole,
+        1,
+        [0.2, 0.3, 0.42, 0.32],
+      )
+    }
+  }
   line(side, 128, 512, 128 + lean * 0.2 * 256, 282, radius * 460, pale ? '#b4a992' : '#584537')
   line(
     side,
@@ -276,7 +331,7 @@ function prototype(
     radius * 185,
     '#534739',
   )
-  const count = dead ? 20 : spruce ? (sparse ? 66 : 90) : 35
+  const count = dead ? 20 : shrub ? 12 : spruce ? (sparse ? 66 : 90) : 35
   const base = shrub ? 0.03 : spruce ? 0.07 + rng() * 0.2 : 0.16 + rng() * 0.18
   let angle = 0
   for (let i = 0; i < count; i++) {
@@ -295,7 +350,18 @@ function prototype(
     end.y += rise
     if (dead || (spruce && t < 0.16 && rng() < 0.46)) {
       end.y = y + (rng() - 0.53) * 0.15
-      tree.stem(start, end, 0.012, 0.002, bark, 3)
+      const elbow = start.clone().lerp(end, 0.54).addScaledVector(radial, 0.035)
+      elbow.y -= detail() * 0.011
+      tree.stem(start, elbow, 0.0038, 0.0021, bark, 3)
+      tree.stem(elbow, end, 0.0021, 0.0005, bark, 3)
+      tree.stem(
+        elbow,
+        elbow.clone().add(new V(-radial.z * 0.09, -0.02, radial.x * 0.09)),
+        0.0018,
+        0.0005,
+        bark,
+        3,
+      )
       line(
         side,
         128 + start.x * 256,
@@ -307,26 +373,153 @@ function prototype(
       )
       continue
     }
-    const tile = spruce ? Number(sparse) : kind === 'birch' || kind === 'aspen' ? 2 : 3
+    const projection = spruce ? Number(sparse) : pale ? 2 : 3
     const spread = spruce ? (0.067 + rng() * 0.075) * length : Math.min(0.17, (1 - end.y) * 1.3)
-    const normal = new V(radial.x, 0.57 + t * 0.55, radial.z).normalize()
     const shade = 0.48 + t * 0.52 + rng() * 0.25
-    for (const span of [
-      new V(-radial.z * 0.21 * length, spread, radial.x * 0.21 * length),
-      new V(-radial.z * 0.61 * length, -spread * (0.25 + rng() * 0.7), radial.x * 0.61 * length),
-    ]) {
+    const slump = 0.25 + rng() * 0.7
+    const across = new V(-radial.z, 0, radial.x)
+    const normal = new V(radial.x, 0.57 + t * 0.55, radial.z).normalize()
+    const fork = start.clone().lerp(end, spruce ? 0.54 : 0.43)
+    const color = new T.Color().setScalar(shade * (spruce ? 0.73 : 0.81))
+    if (spruce) {
+      fork.y -= spread * slump
+      const needle = sparse ? tile.black : tile.white
+      // Fold the leader at the low point. Two pendant shoots grow out
+      // of the elbow on opposite sides, each below the central ridge.
+      const span = across.clone().multiplyScalar(length * 0.46)
+      span.y = spread * 0.69
+      const inner = span.clone().multiplyScalar(0.52)
+      const outer = span.clone().multiplyScalar(0.61)
       tree.quad(
         [
-          start.clone().sub(span),
-          end.clone().sub(span),
-          end.clone().add(span),
-          start.clone().add(span),
+          start.clone().sub(inner),
+          fork.clone().sub(span),
+          fork.clone().add(span),
+          start.clone().add(inner),
         ],
         [normal],
-        tile,
-        new T.Color().setScalar(shade * 0.5),
-        2.65,
+        needle,
+        color,
+        1.35,
+        [0.01, 0.01, 0.52, 0.99],
       )
+      tree.quad(
+        [
+          fork.clone().sub(span),
+          end.clone().sub(outer),
+          end.clone().add(outer),
+          fork.clone().add(span),
+        ],
+        [normal],
+        needle,
+        color.clone().multiplyScalar(1.35),
+        1.45,
+        [0.52, 0.01, 0.99, 0.99],
+      )
+      for (const side of [-1, 1]) {
+        const joint = start.clone().lerp(fork, 0.47 + detail() * 0.48)
+        const droop = joint
+          .clone()
+          .lerp(end, 0.52 + 0.32 * detail())
+          .addScaledVector(across, side * length * (0.21 + detail() * 0.22))
+        droop.y -= spread * (0.48 + detail() * 0.59)
+        const fan = across.clone().multiplyScalar(length * 0.18)
+        fan.y = side * spread * 0.68
+        const n = normal
+          .clone()
+          .addScaledVector(across, side * 0.76)
+          .normalize()
+        tree.quad(
+          [
+            joint.clone().sub(fan),
+            droop.clone().sub(fan),
+            droop.clone().add(fan),
+            joint.clone().add(fan),
+          ],
+          [normal, n, n, normal],
+          needle,
+          color,
+          1.79,
+        )
+      }
+      if (i % 8 === 0) {
+        const top = fork.clone().lerp(end, 0.57)
+        const belly = top.clone().add(new V(0, -0.003, 0))
+        const tip = belly.clone().add(new V(0.002, -0.005, 0))
+        const cone = new T.Color(0xf9ba75)
+        tree.stem(top, belly, 0.002, 0.006, cone, 4)
+        tree.stem(belly, tip, 0.006, 0.001, cone, 4)
+      }
+    } else {
+      const leaf =
+        kind === 'birch'
+          ? tile.birch
+          : kind === 'aspen'
+            ? tile.aspen
+            : kind === 'willow'
+              ? tile.willow
+              : tile.alder
+      // Limit the terminal shoots to a plausible length even on the steep
+      // leaders. Long straight billboards stretch the shape of each leaf.
+      fork.y = end.y - Math.min(rise * 0.67, 0.12)
+      const elbow = start
+        .clone()
+        .lerp(fork, 0.47)
+        .addScaledVector(across, (detail() - 0.5) * 0.059)
+      elbow.y -= rise * 0.028
+      const r = radius * (0.17 + 0.09 * (1 - t)) * (shrub ? 1.85 : 1)
+      tree.stem(start, elbow, r, r * 0.64, bark, 4, skin)
+      tree.stem(elbow, fork, r * 0.69, r * 0.26, bark, 3, skin)
+      // Distinct forks, each with its own orientation, catch light between
+      // clusters instead of intersecting two full-width planes at the trunk.
+      for (let j = -1; j <= 1; j++) {
+        const tip = end.clone().addScaledVector(across, j * length * (0.24 + detail() * 0.27))
+        tip.y += Math.min(0.15, 1 - tip.y) * (detail() - 0.61)
+        tip.addScaledVector(radial, (detail() - 0.5) * length * 0.32)
+        const span = across.clone().multiplyScalar(length * (0.24 + detail() * 0.26))
+        span.addScaledVector(radial, (detail() - 0.5) * length * 0.55)
+        span.y = (j === -1 ? -1 : 1) * Math.min(0.1, spread * (0.27 + detail() * 0.43))
+        const n = normal
+          .clone()
+          .addScaledVector(across, j * 0.68)
+          .normalize()
+        const inner = span.clone().multiplyScalar(0.59)
+        tree.quad(
+          [
+            fork.clone().sub(inner),
+            tip.clone().sub(span),
+            tip.clone().add(span),
+            fork.clone().add(inner),
+          ],
+          [normal, n, n, normal],
+          leaf,
+          color,
+          1.55,
+          [0.005, leaf === tile.aspen ? 0.26 : 0.01, 0.99, 0.99],
+        )
+        if (kind === 'aspen') {
+          for (let k = 0; k < 4; k++) {
+            const stem = fork.clone().lerp(tip, 0.67 + detail() * 0.23)
+            const blade = stem.clone().addScaledVector(across, (detail() - 0.5) * 0.02)
+            blade.y -= 0.007 + detail() * 0.004
+            const edge = radial.clone().multiplyScalar(0.009).addScaledVector(across, 0.008)
+            tree.quad(
+              [
+                stem.clone().sub(edge),
+                stem.clone().add(edge),
+                blade.clone().add(edge),
+                blade.clone().sub(edge),
+              ],
+              [n],
+              leaf,
+              color,
+              1.2,
+              [0.75, 0, 1, 0.25],
+              true,
+            )
+          }
+        }
+      }
     }
     // Project the same boughs onto the two distant views. Darken the
     // understorey without baking a sun direction into a rotating billboard.
@@ -341,7 +534,7 @@ function prototype(
         ctx.scale(128 * length, 256 * length)
       }
       ctx.globalAlpha = 0.78 + 0.22 * t
-      ctx.drawImage(atlas, tile * 512, 0, 512, 512, 0, -0.5, 1, 1)
+      ctx.drawImage(atlas, projection * 512, 0, 512, 512, 0, -0.5, 1, 1)
       ctx.restore()
     }
   }
@@ -368,32 +561,72 @@ export function treeModels() {
   crowns.premultiplyAlpha = true
   branches.anisotropy = 2
   branches.colorSpace = crowns.colorSpace = T.SRGBColorSpace
-  return { models, branches, crowns }
+  return { models, branches, crowns, detail: closeAtlas() }
 }
 
 export function groundModels() {
   const log = new Branches()
-  // Compress the branched berry stems into low moss and lichen cushions.
-  const cover = [5, 6, 7, 6].map((tile, index) => {
-    const tint = index === 3 ? new T.Color(0.79, 1.04, 0.89) : new T.Color(0.9, 0.85, 0.7)
+  const cover = [
+    tile.grass,
+    tile.sedge,
+    tile.dwarf,
+    tile.berry,
+    tile.fireweed,
+    tile.moss,
+    tile.lichen,
+    tile.reindeer,
+  ].map((id) => {
     const plant = new Branches()
-    for (let i = 0; i < 3; i++) {
-      const dx = Math.cos(i * 2.1),
-        dz = Math.sin(i * 2.1)
+    const mat = id >= tile.moss
+    const blades = id === tile.sedge || id === tile.grass
+    const count = mat ? 5 : blades ? 4 : 3
+    for (let i = 0; i < count; i++) {
+      const dx = Math.cos(i * 2.4),
+        dz = Math.sin(i * 2.4)
+      const out = new V(dx, 0, dz)
+      const edge = new V(-dz, 0, dx).multiplyScalar(mat ? 0.63 : blades ? 0.54 : 0.47)
+      const base = out.clone().multiplyScalar(mat ? -0.23 : blades ? 0.15 : 0.04)
+      const top = out.clone().multiplyScalar(mat ? 0.42 : blades ? 0.36 : 0.28)
+      top.y = 1 - 0.15 * (i % 3)
       plant.quad(
         [
-          new V(-dx * 0.83, 0, -dz * 0.83),
-          new V(dx * 0.83, 0, dz * 0.83),
-          new V(dx + 0.23 * dz, 1, dz - 0.23 * dx),
-          new V(-dx + 0.23 * dz, 1, -dz - 0.23 * dx),
+          base.clone().sub(edge),
+          base.clone().add(edge),
+          top.clone().add(edge),
+          top.clone().sub(edge),
         ],
-        [new V(-dz * 0.17, 1, dx * 0.17).normalize()],
-        tile,
-        tint,
+        [new V(dx * 0.39, 1, dz * 0.39).normalize()],
+        id,
+        new T.Color().setScalar(mat ? 0.53 : 0.78),
       )
     }
     return plant.geometry()
   })
+  // Thin blades break up the base of the very closest tufts. A small
+  // opaque patch of the paper tile supplies subtle grain along each blade.
+  const grass = new Branches()
+  const rng = random(1561)
+  for (let i = 0; i < 22; i++) {
+    const a = rng() * 6.28
+    const root = new V(rng() - 0.5, 0, rng() - 0.5)
+    const top = root.clone().add(new V(0.09 * Math.cos(a), 0.36 + rng() * 0.66, 0.09 * Math.sin(a)))
+    const edge = new V(-Math.sin(a), 0, Math.cos(a)).multiplyScalar(0.009)
+    const tint = new T.Color(i % 4 ? 0x98a746 : 0xc5a558)
+    grass.quad(
+      [
+        root.clone().sub(edge),
+        root.clone().add(edge),
+        top.clone().addScaledVector(edge, 0.09),
+        top.clone().addScaledVector(edge, -0.09),
+      ],
+      [new V(0, 1, 0)],
+      tile.paper,
+      tint,
+      1,
+      [0.1, 0.2, 0.11, 0.29],
+    )
+  }
+  cover.push(grass.geometry())
   log.stem(new V(-0.5, 0, 0), new V(0.5, 0, 0), 0.031, 0.019, new T.Color(0.69, 0.62, 0.56))
   for (let j = 0; j < 4; j++) {
     const x = j * 0.18 - 0.31

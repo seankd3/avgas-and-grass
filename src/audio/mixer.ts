@@ -27,6 +27,10 @@ export class Mixer {
   private nodes: AudioNode[] = []
   private inside = 1
   private headset = false
+  private appliedInside = NaN
+  private appliedHeadset = false
+  private appliedMuted = false
+  private appliedVolume = NaN
   volume = 1
   muted = false
 
@@ -132,23 +136,45 @@ export class Mixer {
    * an open door or window. `headset` only applies inside.
    */
   set(inside: number, headset: boolean, now = false) {
+    const clamped = Math.min(1, Math.max(0, inside))
+    this.inside = clamped
+    this.headset = headset
+    if (
+      !now &&
+      Math.abs(clamped - this.appliedInside) < 1e-4 &&
+      headset === this.appliedHeadset &&
+      this.muted === this.appliedMuted &&
+      Math.abs(this.volume - this.appliedVolume) < 1e-4
+    )
+      return
     const t = this.ctx.currentTime,
       tau = now ? 0 : 0.12
-    this.inside = Math.min(1, Math.max(0, inside))
-    this.headset = headset
-    const h = headset ? this.inside : 0
     const to = (param: AudioParam, value: number) =>
       now ? param.setValueAtTime(value, t) : param.setTargetAtTime(value, t, tau)
-    to(this.outside.gain, 1 - this.inside)
-    to(this.effectsOut.gain, 1 - this.inside)
-    to(this.roomOut.gain, this.inside)
-    to(this.bare.gain, 1 - h)
-    // The headset takes away about 15 dB of cabin noise; the game gives some of it back so the
-    // engine is still the main thing you hear.
-    to(this.muffled.gain, h * 0.7)
-    to(this.radioDirect.gain, h)
-    to(this.speaker.gain, 1 - h)
-    to(this.master.gain, this.muted ? 0 : this.volume)
+    const insideChanged = now || Math.abs(clamped - this.appliedInside) >= 1e-4
+    const prevH = this.appliedHeadset ? this.appliedInside : 0
+    const h = headset ? clamped : 0
+    const headsetChanged = now || Math.abs(h - prevH) >= 1e-4
+    const masterChanged =
+      now || this.muted !== this.appliedMuted || Math.abs(this.volume - this.appliedVolume) >= 1e-4
+    if (insideChanged) {
+      to(this.outside.gain, 1 - clamped)
+      to(this.effectsOut.gain, 1 - clamped)
+      to(this.roomOut.gain, clamped)
+    }
+    if (headsetChanged) {
+      to(this.bare.gain, 1 - h)
+      // The headset takes away about 15 dB of cabin noise; the game gives some of it back so the
+      // engine is still the main thing you hear.
+      to(this.muffled.gain, h * 0.7)
+      to(this.radioDirect.gain, h)
+      to(this.speaker.gain, 1 - h)
+    }
+    if (masterChanged) to(this.master.gain, this.muted ? 0 : this.volume)
+    this.appliedInside = clamped
+    this.appliedHeadset = headset
+    this.appliedMuted = this.muted
+    this.appliedVolume = this.volume
   }
 
   /** Re-applies volume and mute. */

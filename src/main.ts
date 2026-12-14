@@ -12,7 +12,7 @@ import { landscape } from './world'
 import { createWildlife } from './wildlife'
 import { collisions } from './collision'
 import { Xbox, button, controllers } from './gamepad'
-import { Sound } from './audio'
+import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, type Readout, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
@@ -1213,18 +1213,43 @@ let last = performance.now(),
   lag = 0,
   hudTimer = 0
 // The sound follows the systems' engine: its rpm, firing, starter and warmth.
+const engineOut: EngineOutput = {
+  phase: 'off',
+  rpm: 0,
+  combustion: 0,
+  rough: 0,
+  starter: 0,
+  warm: 0,
+  cooling: 0,
+}
+const audioState: AudioState = {
+  power: 0,
+  speed: 0,
+  run: false,
+  drive: engineOut,
+  crash: false,
+  ground: true,
+  surface: 'gravel',
+  brake: 0,
+  touchdown: 0,
+  vy: 0,
+  pitch: 0,
+  heading: 0,
+  inside: false,
+  listener: camera,
+  aircraft: aircraftModel.root,
+}
 function engineSound(): EngineOutput {
   const r = systems.read
   const turning = r.rpm > 0
-  return {
-    phase: r.running ? 'running' : r.cranking ? 'cranking' : turning ? 'stopping' : 'off',
-    rpm: r.rpm,
-    combustion: r.running ? clamp(0.22 + 0.78 * p.throttle) * (1 - 0.6 * clamp(r.carbIce * 5)) : 0,
-    rough: r.roughness,
-    starter: r.cranking ? 1 : 0,
-    warm: clamp((r.oilTemp - 15) / 50),
-    cooling: r.running ? 0 : 6 * clamp((r.cht - 40) / 160),
-  }
+  engineOut.phase = r.running ? 'running' : r.cranking ? 'cranking' : turning ? 'stopping' : 'off'
+  engineOut.rpm = r.rpm
+  engineOut.combustion = r.running ? clamp(0.22 + 0.78 * p.throttle) * (1 - 0.6 * clamp(r.carbIce * 5)) : 0
+  engineOut.rough = r.roughness
+  engineOut.starter = r.cranking ? 1 : 0
+  engineOut.warm = clamp((r.oilTemp - 15) / 50)
+  engineOut.cooling = r.running ? 0 : 6 * clamp((r.cht - 40) / 160)
+  return engineOut
 }
 function frame(now: number) {
   const frameStart = performance.now()
@@ -1290,23 +1315,20 @@ function frame(now: number) {
   world.update(camera, aircraftModel.root.position)
   // The Super Cub's sound: engine, prop, wind, gear and stall warning, panned with the pilot's head.
   const heard = (p as Plane & { input?: Controls }).input
-  sound.update({
-    power: p.throttle,
-    speed: p.speed,
-    run: !modal && mode !== 'home',
-    drive: engineSound(),
-    crash: !!p.crash,
-    ground: p.ground,
-    surface: runway(p.x, p.z) ? 'gravel' : 'rough',
-    brake: Math.max(heard?.brakeLeft ?? 0, heard?.brakeRight ?? 0),
-    touchdown: p.touchdown,
-    vy: p.vy,
-    pitch: p.pitch,
-    heading: p.heading,
-    inside: mode === 'flight' && cockpit,
-    listener: camera,
-    aircraft: aircraftModel.root,
-  })
+  audioState.power = p.throttle
+  audioState.speed = p.speed
+  audioState.run = !modal && mode !== 'home'
+  audioState.drive = engineSound()
+  audioState.crash = !!p.crash
+  audioState.ground = p.ground
+  audioState.surface = runway(p.x, p.z) ? 'gravel' : 'rough'
+  audioState.brake = Math.max(heard?.brakeLeft ?? 0, heard?.brakeRight ?? 0)
+  audioState.touchdown = p.touchdown
+  audioState.vy = p.vy
+  audioState.pitch = p.pitch
+  audioState.heading = p.heading
+  audioState.inside = mode === 'flight' && cockpit
+  sound.update(audioState)
   wildlife.update(freeze ? 0 : dt, camera, p, mode === 'walk')
   world.weather.update(
     camera,

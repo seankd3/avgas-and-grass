@@ -56,6 +56,11 @@ type Voice = {
   gain: GainNode
   air: BiquadFilterNode
   panner: PannerNode
+  px: number
+  py: number
+  pz: number
+  cutoff: number
+  gainVal: number
 }
 
 /**
@@ -67,10 +72,15 @@ export class Sound {
   private ctx?: BaseAudioContext
   private mix?: Mixer
   private synth?: AudioWorkletNode
+  private params: Partial<Record<Control, AudioParam>> = {}
+  private paramLast: Partial<Record<Control, number>> = {}
   private voices: Voice[] = []
   private airGain?: GainNode
   private structure?: GainNode
   private group: GainNode[] = []
+  private lastPlaying?: boolean
+  private lastAirGain = NaN
+  private lastStructure = NaN
   private engine = new Engine()
   private engineOut?: EngineOutput
   private last = 0
@@ -82,6 +92,27 @@ export class Sound {
   private _muted = false
   private _headset = false
   private _volume = 1
+  private readonly planeAt = new Vector3()
+  private readonly planeTurn = new Quaternion()
+  private readonly headAt = new Vector3()
+  private readonly headTurn = new Quaternion()
+  private readonly toHead = new Quaternion()
+  private readonly planeMinusHead = new Vector3()
+  private readonly nose = new Vector3()
+  private readonly worldOffset = new Vector3()
+  private readonly rel = new Vector3()
+  private readonly seatWorld = new Vector3()
+  private readonly engineInput = {
+    on: true,
+    throttle: 0,
+    airspeed: 0,
+    crash: false,
+    mixture: undefined as number | undefined,
+    carbHeat: undefined as boolean | undefined,
+    icing: undefined as number | undefined,
+    roughness: undefined as number | undefined,
+  }
+  private readonly fallbackState: AudioState = { power: 0, speed: 0, run: true }
   /** 'horn' for the Piper's electric stall horn, 'reed' for a reed whistle in the wing root. */
   stallWarning: 'horn' | 'reed' = 'horn'
 
@@ -173,14 +204,39 @@ export class Sound {
     this.mix?.dispose()
     if (this.ctx instanceof AudioContext) void this.ctx.close()
     this.ctx = this.mix = this.synth = undefined
+    this.params = {}
+    this.paramLast = {}
     this.voices = []
     this.group = []
+    this.lastPlaying = undefined
+    this.lastAirGain = this.lastStructure = NaN
+  }
+
+  private setParam(name: Control, value: number, t: number, tau: number, eps: number) {
+    const prev = this.paramLast[name]
+    if (prev !== undefined && Math.abs(value - prev) <= eps) return
+    this.paramLast[name] = value
+    this.params[name]!.setTargetAtTime(value, t, tau)
+  }
+
+  private setExact(name: Control, value: number, t: number) {
+    if (this.paramLast[name] === value) return
+    this.paramLast[name] = value
+    this.params[name]!.setValueAtTime(value, t)
   }
 
   update(power: number, speed: number, run: boolean): void
   update(state: AudioState): void
   update(a: number | AudioState, speed = 0, run = true) {
-    const state: AudioState = typeof a === 'number' ? { power: a, speed, run } : a
+    let state: AudioState
+    if (typeof a === 'number') {
+      state = this.fallbackState
+      state.power = a
+      state.speed = speed
+      state.run = run
+    } else {
+      state = a
+    }
     const ctx = this.ctx,
       mix = this.mix
     if (!ctx || !mix) return
@@ -188,19 +244,31 @@ export class Sound {
     const dt = Math.min(0.25, Math.max(0, t - this.last))
     this.last = t
     const playing = state.run ?? true
-    for (const g of this.group) g.gain.setTargetAtTime(playing ? 1 : 0, t, 0.06)
+    if (playing !== this.lastPlaying && this.group.length) {
+      this.lastPlaying = playing
+      const target = playing ? 1 : 0
+      for (const g of this.group) g.gain.setTargetAtTime(target, t, 0.06)
+    }
     if (!playing || !this.synth) return
 
     const air = Math.max(0, state.speed)
     const ground = state.ground ?? air < 1
-    const out = (this.engineOut =
-      state.drive ??
-      this.engine.step(dt, {
-        ...state,
-        on: state.engine ?? true,
-        throttle: clamp01(state.power),
-        airspeed: air,
-      }))
+    let out: EngineOutput
+    if (state.drive) {
+      out = state.drive
+    } else {
+      const inp = this.engineInput
+      inp.on = state.engine ?? true
+      inp.throttle = clamp01(state.power)
+      inp.airspeed = air
+      inp.crash = !!state.crash
+      inp.mixture = state.mixture
+      inp.carbHeat = state.carbHeat
+      inp.icing = state.icing
+      inp.roughness = state.roughness
+      out = this.engine.step(dt, inp)
+    }
+    this.engineOut = out
 
     // Yaw rate from heading, for the prop's once-per-rev wobble.
     if (state.heading !== undefined && this.lastHeading !== undefined && dt > 0) {
@@ -216,26 +284,24 @@ export class Sound {
       this.lastGround = state.ground
     }
     const surface = state.surface ?? 'gravel'
-    const set = (name: Control, value: number, tau = 0.03) =>
-      this.synth!.parameters.get(name)!.setTargetAtTime(value, t, tau)
-    set('rpm', out.rpm, 0.02)
-    set('combustion', out.combustion)
-    set('rough', out.rough, 0.1)
-    set('starter', out.starter, 0.02)
-    set('cooling', out.cooling, 0.3)
-    set('throttle', clamp01(state.power), 0.05)
-    set('airspeed', air, 0.1)
-    set('load', propLoad(out.rpm, air), 0.1)
-    set('asym', asym, 0.15)
-    set('door', clamp01(state.door ?? 0), 0.2)
-    set('wheel', ground ? air : 0, 0.02)
-    set('gravel', ground && surface === 'gravel' ? 1 : 0, 0.05)
-    set('bumpy', !ground ? 0 : surface === 'rough' ? 1 : surface === 'grass' ? 0.45 : 0.18, 0.05)
-    set('brake', clamp01(Number(state.brake ?? 0)), 0.04)
-    set('stall', stallWarning(air, ground, state.pitch ?? 0, state.vy ?? 0), 0.04)
-    this.synth.parameters.get('reed')!.setValueAtTime(this.stallWarning === 'reed' ? 1 : 0, t)
-    this.synth.parameters.get('impactLevel')!.setValueAtTime(state.touchdown ?? 1, t)
-    this.synth.parameters.get('impact')!.setValueAtTime(this.impacts, t)
+    this.setParam('rpm', out.rpm, t, 0.02, 1.5)
+    this.setParam('combustion', out.combustion, t, 0.03, 0.002)
+    this.setParam('rough', out.rough, t, 0.1, 0.002)
+    this.setParam('starter', out.starter, t, 0.02, 0.002)
+    this.setParam('cooling', out.cooling, t, 0.3, 0.05)
+    this.setParam('throttle', clamp01(state.power), t, 0.05, 0.002)
+    this.setParam('airspeed', air, t, 0.1, 0.05)
+    this.setParam('load', propLoad(out.rpm, air), t, 0.1, 0.003)
+    this.setParam('asym', asym, t, 0.15, 0.005)
+    this.setParam('door', clamp01(state.door ?? 0), t, 0.2, 0.002)
+    this.setParam('wheel', ground ? air : 0, t, 0.02, 0.05)
+    this.setParam('gravel', ground && surface === 'gravel' ? 1 : 0, t, 0.05, 0.002)
+    this.setParam('bumpy', !ground ? 0 : surface === 'rough' ? 1 : surface === 'grass' ? 0.45 : 0.18, t, 0.05, 0.002)
+    this.setParam('brake', clamp01(Number(state.brake ?? 0)), t, 0.04, 0.002)
+    this.setParam('stall', stallWarning(air, ground, state.pitch ?? 0, state.vy ?? 0), t, 0.04, 0.002)
+    this.setExact('reed', this.stallWarning === 'reed' ? 1 : 0, t)
+    this.setExact('impactLevel', state.touchdown ?? 1, t)
+    this.setExact('impact', this.impacts, t)
 
     this.place(state, t, dt)
   }
@@ -245,34 +311,82 @@ export class Sound {
     const mix = this.mix!
     const head = state.listener
     const plane = state.aircraft
-    const planeAt = plane ? v3(plane.position) : new Vector3()
-    const planeTurn = plane ? q4(plane.quaternion) : new Quaternion()
-    const headAt = head ? v3(head.position) : v3(seat).applyQuaternion(planeTurn).add(planeAt)
-    const headTurn = head ? q4(head.quaternion) : planeTurn.clone()
-    const toHead = headTurn.clone().invert()
-    const seated = v3(seat).applyQuaternion(planeTurn).add(planeAt).distanceTo(headAt)
-    const inside = state.inside ?? seated < 0.6
+    const planeAt = this.planeAt
+    const planeTurn = this.planeTurn
+    if (plane) {
+      planeAt.set(plane.position.x, plane.position.y, plane.position.z)
+      planeTurn.set(plane.quaternion.x, plane.quaternion.y, plane.quaternion.z, plane.quaternion.w)
+    } else {
+      planeAt.set(0, 0, 0)
+      planeTurn.set(0, 0, 0, 1)
+    }
+    const headAt = this.headAt
+    const headTurn = this.headTurn
+    const seatWorld = this.seatWorld.set(seat.x, seat.y, seat.z).applyQuaternion(planeTurn).add(planeAt)
+    if (head) {
+      headAt.set(head.position.x, head.position.y, head.position.z)
+      headTurn.set(head.quaternion.x, head.quaternion.y, head.quaternion.z, head.quaternion.w)
+    } else {
+      headAt.copy(seatWorld)
+      headTurn.copy(planeTurn)
+    }
+    const toHead = this.toHead.copy(headTurn).invert()
+    const inside = state.inside ?? seatWorld.distanceToSquared(headAt) < 0.36
     const open = clamp01(state.door ?? 0)
     const cabin = inside ? 1 - 0.35 * open : 0
     mix.set(cabin, inside && this._headset)
-    const nose = new Vector3(0, 0, -1).applyQuaternion(planeTurn)
+    const planeMinusHead = this.planeMinusHead.subVectors(planeAt, headAt)
+    const nose = this.nose
+    if (!inside) nose.set(0, 0, -1).applyQuaternion(planeTurn)
     const tau = Math.max(0.02, Math.min(0.08, dt))
-    for (const voice of this.voices) {
-      const world = v3(sources[voice.source]).applyQuaternion(planeTurn).add(planeAt)
-      const rel = world.clone().sub(headAt).applyQuaternion(toHead)
+    const worldOffset = this.worldOffset
+    const rel = this.rel
+    for (let i = 0; i < this.voices.length; i++) {
+      const voice = this.voices[i]
+      const src = sources[voice.source]
+      worldOffset.set(src.x, src.y, src.z).applyQuaternion(planeTurn).add(planeMinusHead)
+      rel.copy(worldOffset).applyQuaternion(toHead)
+      if (
+        Math.abs(rel.x - voice.px) > 0.005 ||
+        Math.abs(rel.y - voice.py) > 0.005 ||
+        Math.abs(rel.z - voice.pz) > 0.005 ||
+        Number.isNaN(voice.px)
+      ) {
+        voice.px = rel.x
+        voice.py = rel.y
+        voice.pz = rel.z
+        voice.panner.positionX.setTargetAtTime(rel.x, t, tau)
+        voice.panner.positionY.setTargetAtTime(rel.y, t, tau)
+        voice.panner.positionZ.setTargetAtTime(rel.z, t, tau)
+      }
       const distance = rel.length()
-      voice.panner.positionX.setTargetAtTime(rel.x, t, tau)
-      voice.panner.positionY.setTargetAtTime(rel.y, t, tau)
-      voice.panner.positionZ.setTargetAtTime(rel.z, t, tau)
-      voice.air.frequency.setTargetAtTime(absorptionCutoff(distance), t, 0.1)
-      const toListener = headAt.clone().sub(world).normalize()
-      const facing = Math.acos(Math.max(-1, Math.min(1, toListener.dot(nose))))
-      const shape = inside ? 1 : directivity(voice.source, facing)
-      voice.gain.gain.setTargetAtTime(shape * voice.level, t, 0.1)
+      const cutoff = absorptionCutoff(distance)
+      if (Math.abs(cutoff - voice.cutoff) > 20) {
+        voice.cutoff = cutoff
+        voice.air.frequency.setTargetAtTime(cutoff, t, 0.1)
+      }
+      let shape = 1
+      if (!inside && distance > 1e-5) {
+        const cos = -(worldOffset.x * nose.x + worldOffset.y * nose.y + worldOffset.z * nose.z) / distance
+        shape = directivity(voice.source, Math.acos(Math.max(-1, Math.min(1, cos))))
+      }
+      const g = shape * voice.level
+      if (Math.abs(g - voice.gainVal) > 0.002) {
+        voice.gainVal = g
+        voice.gain.gain.setTargetAtTime(g, t, 0.1)
+      }
     }
     // Wind and structure-borne engine rumble belong to the seat; from outside they fade.
-    this.airGain?.gain.setTargetAtTime(level.air * (inside ? 1 : 0.2), t, 0.1)
-    this.structure?.gain.setTargetAtTime(inside ? 0.25 : 0, t, 0.1)
+    const nextAir = level.air * (inside ? 1 : 0.2)
+    if (this.airGain && Math.abs(nextAir - this.lastAirGain) > 0.001) {
+      this.lastAirGain = nextAir
+      this.airGain.gain.setTargetAtTime(nextAir, t, 0.1)
+    }
+    const nextStructure = inside ? 0.25 : 0
+    if (this.structure && Math.abs(nextStructure - this.lastStructure) > 0.001) {
+      this.lastStructure = nextStructure
+      this.structure.gain.setTargetAtTime(nextStructure, t, 0.1)
+    }
   }
 
   private build(ctx: BaseAudioContext, mix: Mixer) {
@@ -281,7 +395,14 @@ export class Sound {
       numberOfOutputs: outputs.length,
       outputChannelCount: outputs.map(([, channels]) => channels),
     }))
-    for (const name of controls) synth.parameters.get(name)!.value = 0
+    this.params = {}
+    this.paramLast = {}
+    for (const name of controls) {
+      const param = synth.parameters.get(name)!
+      param.value = 0
+      this.params[name] = param
+      this.paramLast[name] = 0
+    }
     const groups: Partial<Record<Bus, GainNode>> = {}
     const groupFor = (bus: Bus) => {
       if (!groups[bus]) {
@@ -313,11 +434,23 @@ export class Sound {
         maxDistance: 10000,
       })
       gain.connect(air).connect(panner).connect(groupFor(p.bus))
-      this.voices.push({ source: p.source, level: p.gain, gain, air, panner })
+      this.voices.push({
+        source: p.source,
+        level: p.gain,
+        gain,
+        air,
+        panner,
+        px: NaN,
+        py: NaN,
+        pz: NaN,
+        cutoff: 20000,
+        gainVal: p.gain,
+      })
     }
     // The airframe shakes with the engine: low rumble felt through the seat, not from a direction.
     const structure = (this.structure = ctx.createGain())
     structure.gain.value = 0.25
+    this.lastStructure = 0.25
     const rumble = ctx.createBiquadFilter()
     rumble.type = 'lowpass'
     rumble.frequency.value = 160
@@ -326,9 +459,8 @@ export class Sound {
     rumble.connect(structure).connect(groupFor('engine'))
     const airGain = (this.airGain = ctx.createGain())
     airGain.gain.value = level.air
+    this.lastAirGain = level.air
+    this.lastPlaying = undefined
     synth.connect(airGain, 3).connect(groupFor('environment'))
   }
 }
-
-const v3 = (v: { x: number; y: number; z: number }) => new Vector3(v.x, v.y, v.z)
-const q4 = (q: { x: number; y: number; z: number; w: number }) => new Quaternion(q.x, q.y, q.z, q.w)

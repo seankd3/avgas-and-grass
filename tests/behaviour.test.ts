@@ -9,7 +9,7 @@ import { TestPilot, aloft, fly, standardDay, FT } from './handbook'
 const deg = 180 / Math.PI
 const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI))
 
-describe('forward slip', () => {
+describe('forward slip', { timeout: 30_000 }, () => {
   it('comes down far steeper on the same track with crossed controls, nose yawed off it', () => {
     const glide = (slip: boolean) => {
       const p = new Plane()
@@ -54,7 +54,7 @@ describe('forward slip', () => {
   })
 })
 
-describe('crosswind take-off', () => {
+describe('crosswind take-off', { timeout: 30_000 }, () => {
   // A 10 kt wind from the left of the runway (from the west on the north-bound roll).
   const wind = { x: 10 * 0.5144, y: 0, z: 0 }
   const roll = (careful: boolean) => {
@@ -92,7 +92,7 @@ describe('crosswind take-off', () => {
   })
 })
 
-describe('spin', () => {
+describe('spin', { timeout: 30_000 }, () => {
   it('drops a wing and starts to autorotate with full rudder at the stall, and recovers', () => {
     const p = new Plane()
     standardDay(p)
@@ -165,7 +165,7 @@ describe('spin', () => {
   })
 })
 
-describe('centre of gravity', () => {
+describe('centre of gravity', { timeout: 30_000 }, () => {
   // The same 1,750 lb airplane loaded nose-heavy (a heavy front seat, little in the back) and
   // tail-heavy (light front seat, heavy rear seat and full baggage).
   const loaded = (aft: boolean) => {

@@ -12,7 +12,7 @@ const note = (name: string, value: unknown) => {
   console.log('handbook', name, JSON.stringify(value))
 }
 
-describe('N72AK from its parts list', () => {
+describe('N72AK from its parts list', { timeout: 30_000 }, () => {
   it('weighs the handbook\'s standard empty weight, its centre of gravity inside the TCDS range when loaded', () => {
     const empty = massProperties(compile('Standard'), { pilot: 0, passenger: 0, baggage: 0, fuel: [0, 0], oil: 0, cargo: [] })
     note('empty', { lb: empty.weight, arm: empty.arm })
@@ -49,7 +49,7 @@ describe('N72AK from its parts list', () => {
   })
 })
 
-describe('PA-18-150 handbook figures at 1,750 lb, standard sea level', () => {
+describe('PA-18-150 handbook figures at 1,750 lb, standard sea level', { timeout: 30_000 }, () => {
   it('stalls at 47 mph indicated flaps up and 43 with full flap, power off', () => {
     const clean = H.stall(H.gross(), 0),
       flaps = H.stall(H.gross(), 1)

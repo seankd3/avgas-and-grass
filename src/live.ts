@@ -133,6 +133,7 @@ export class Live {
       import.meta.hot?.off('gg:heard', onHeard)
       clearInterval(timer)
       clearTimeout(this.toastTimer)
+      if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel()
       this.box.remove()
       this.toast.remove()
       this.question.remove()
@@ -160,9 +161,25 @@ export class Live {
       this.toast.hidden = false
       clearTimeout(this.toastTimer)
       this.toastTimer = window.setTimeout(() => (this.toast.hidden = true), 6000)
+      this.say('Update landed. ' + latest.text)
     }
+    if (s.ask && s.ask !== this.status.ask) this.say(s.ask)
     this.status = s
     this.render()
+  }
+
+  // The crew radio reads messages aloud. The mic ignores its own voice while it speaks, because
+  // speech synthesis plays outside the page's echo cancellation.
+  private speaking = 0
+  private say(text: string) {
+    if (typeof speechSynthesis === 'undefined') return
+    const line = new SpeechSynthesisUtterance(text)
+    const voices = speechSynthesis.getVoices().filter((v) => v.lang.startsWith('en'))
+    line.voice = voices.find((v) => v.localService) ?? voices[0] ?? null
+    line.rate = 1.05
+    line.onstart = () => this.speaking++
+    line.onend = line.onerror = () => (this.speaking = Math.max(0, this.speaking - 1))
+    speechSynthesis.speak(line)
   }
 
   private get wanted() {
@@ -262,7 +279,7 @@ export class Live {
   }
 
   private listen(block: Float32Array, from: number) {
-    if (document.hidden) {
+    if (document.hidden || this.speaking) {
       if (this.note) {
         this.note = undefined
         this.render()

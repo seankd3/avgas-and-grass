@@ -107,3 +107,34 @@
     bottom: 160px;
   }
 }
+#landed {
+  position: absolute;
+  top: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  max-width: min(560px, 80vw);
+  background: #142b1fe6;
+  border: 1px solid #afe69766;
+  border-left: 4px solid #afe697;
+  border-radius: 5px;
+  padding: 10px 16px;
+  font: 600 20px var(--face);
+  letter-spacing: 0.02em;
+  color: var(--paper);
+  pointer-events: none;
+  animation: land 0.35s ease-out;
+}
+#landed small {
+  display: block;
+  font: 500 10px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #afe697;
+}
+@keyframes land {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+}

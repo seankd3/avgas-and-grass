@@ -7,32 +7,49 @@ import { landscape } from './world'
 import { collisions } from './collision'
 import { Xbox, button, controllers } from './gamepad'
 import { Sound } from './audio'
+import type { Live } from './live'
 
+// During `npm run live`, an edit to this module or anything it imports re-runs this module in
+// place (see the end of the file). The renderer, controller, sound and crew radio carry over,
+// and so does the game state, so play continues without a page reload.
+type Carry = { renderer: T.WebGLRenderer; pad: Xbox; sound: Sound; live: Live; game: Snapshot }
+const carried: Partial<Carry> = import.meta.hot?.data ?? {}
 const $ = (id: string) => document.getElementById(id)!
 const canvas = $('view') as HTMLCanvasElement
-const context = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' })
-if (!context) {
-  $('loading').textContent = 'WebGL 2 unavailable. Enable hardware acceleration or try another browser.'
-  throw new Error('WebGL 2 unavailable')
+function createRenderer() {
+  const context = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' })
+  if (!context) {
+    $('loading').textContent = 'WebGL 2 unavailable. Enable hardware acceleration or try another browser.'
+    throw new Error('WebGL 2 unavailable')
+  }
+  const renderer = new T.WebGLRenderer({
+    canvas,
+    context,
+    antialias: true,
+    powerPreference: 'high-performance',
+  })
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = T.PCFShadowMap
+  return renderer
 }
-const renderer = new T.WebGLRenderer({
-  canvas,
-  context,
-  antialias: true,
-  powerPreference: 'high-performance',
-})
-renderer.shadowMap.enabled = true
-renderer.shadowMap.type = T.PCFShadowMap
+const renderer = carried.renderer ?? createRenderer()
 const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(55, 1, 0.045, 17000)
 const world = landscape(scene),
   aircraftModel = aircraft(scene),
   p = new Plane()
 const collision = await collisions(world.obstacles)
-const pad = new Xbox()
+const pad = carried.pad instanceof Xbox ? carried.pad : new Xbox()
 let usingPad = false
-const sound = new Sound(),
+if (carried.sound && !(carried.sound instanceof Sound)) (carried.sound as { stop?: () => void }).stop?.()
+const sound = carried.sound instanceof Sound ? carried.sound : new Sound(),
   keys = new Set<string>()
+// Window listeners are removed when this module is swapped out.
+const off: (() => void)[] = []
+function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) => void) {
+  addEventListener(type, fn)
+  off.push(() => removeEventListener(type, fn))
+}
 type Mode = 'home' | 'flight' | 'walk'
 let mode: Mode = 'home',
   modal = '',
@@ -47,8 +64,11 @@ let yaw = 0,
 const eye = new T.Vector3(),
   temp = new T.Vector3()
 // `npm run live` adds the crew radio, which sends spoken notes with this snapshot of play.
-const live = import.meta.env.VITE_LIVE
-  ? new (await import('./live')).Live(canvas, () => ({
+const radio = import.meta.env.VITE_LIVE ? (await import('./live')).Live : undefined
+if (carried.live && !(radio && carried.live instanceof radio)) (carried.live as { dispose?: () => void }).dispose?.()
+const live = radio && (carried.live instanceof radio ? carried.live : new radio(canvas))
+if (live)
+  live.state = () => ({
       mode,
       view: cockpit ? 'cockpit' : 'chase',
       route: practice ? 'landing practice' : strips[from].name + ' → ' + p.target.name,
@@ -65,10 +85,9 @@ const live = import.meta.env.VITE_LIVE
       crash: p.crash,
       distanceM: Math.round(p.distance),
       position: [p.x, p.y, p.z].map(Math.round),
-      tip: $('tip').textContent,
-      input: usingPad ? 'xbox' : 'keyboard',
-    }))
-  : undefined
+    tip: $('tip').textContent,
+    input: usingPad ? 'xbox' : 'keyboard',
+  })
 const axis = (positive: string, negative: string) =>
   Number(keys.has(positive)) - Number(keys.has(negative))
 let frozen = false
@@ -82,7 +101,7 @@ function resize() {
   camera.updateProjectionMatrix()
 }
 resize()
-addEventListener('resize', resize)
+on('resize', resize)
 function visible(id: string, show: boolean) {
   $(id).hidden = !show
 }
@@ -185,7 +204,8 @@ function help() {
       ['Brake + idle', 'Space', 'A'],
       ['Cockpit / chase', 'C', 'Y'],
       ['Look around', 'Drag mouse', 'Right stick'],
-      ['Chase zoom', 'Wheel', 'D-pad ↑ / ↓'],
+      ['Trim nose down / up', '[ / ]', 'D-pad ↑ / ↓'],
+      ['Chase zoom', 'Wheel', '—'],
       ['Exit / board', 'F', 'X'],
       ['Swap tires on foot', 'T', 'Y'],
       ['Walk / run', 'WASD / Shift', 'Left stick / click'],
@@ -357,14 +377,14 @@ function pollController(dt: number) {
     else if (byWheel()) p.swap()
   }
 }
-addEventListener('pointerdown', () => inputDevice(false))
+on('pointerdown', () => inputDevice(false))
 if (live) {
   // Browsers start audio suspended after a live reload until the next click or key press.
   const wakeSound = () => mode !== 'home' && sound.start()
-  addEventListener('pointerdown', wakeSound)
-  addEventListener('keydown', wakeSound)
+  on('pointerdown', wakeSound)
+  on('keydown', wakeSound)
 }
-addEventListener('keydown', (e) => {
+on('keydown', (e) => {
   if (e.altKey || e.ctrlKey || e.metaKey) return
   const k = e.code
   if (k === 'Space' || k.startsWith('Arrow')) e.preventDefault()
@@ -390,8 +410,8 @@ addEventListener('keydown', (e) => {
   if (k === 'KeyT' && mode === 'walk' && byWheel()) p.swap()
   keys.add(k)
 })
-addEventListener('keyup', (e) => keys.delete(e.code))
-addEventListener('blur', () => {
+on('keyup', (e) => keys.delete(e.code))
+on('blur', () => {
   keys.clear()
   pause()
 })
@@ -433,8 +453,15 @@ function walkStep() {
 }
 function tick() {
   if (mode === 'walk') return walkStep()
-  if (!cockpit)
-    zoom = clamp(zoom + step * (Number(pad.down(button.down)) - Number(pad.down(button.up))), 0.72, 2.3)
+  // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick.
+  p.trim = clamp(
+    p.trim +
+      step *
+        0.45 *
+        (Number(pad.down(button.down)) - Number(pad.down(button.up)) + axis('BracketRight', 'BracketLeft')),
+    -1,
+    1,
+  )
   p.tick({
     power: clamp(axis('KeyW', 'KeyS') + pad.throttle, -1, 1),
     pitch: clamp(axis('ArrowDown', 'ArrowUp') + pad.moveY, -1, 1),
@@ -550,7 +577,8 @@ function hud() {
       gauge('Height', Math.max(0, p.agl) * ft, 'ft') +
       gauge('Vertical', p.vy * ft, 'ft/s') +
       gauge('Power', p.throttle * 100, '%') +
-      gauge('Heading', (360 + ((p.heading / rad) % 360)) % 360, '°'),
+      gauge('Heading', (360 + ((p.heading / rad) % 360)) % 360, '°') +
+      gauge('Trim', Math.abs(p.trim) * 100, p.trim > 0.005 ? '% up' : p.trim < -0.005 ? '% down' : '%'),
   )
   const power = label('W', 'RT')
   const steer = label('A / D', 'LS ← / →')
@@ -563,7 +591,11 @@ function hud() {
     else tip = p.speed < 19 ? power + ' Full power · ' + steer + ' Steer' : pull + ' Pull up to take off'
   } else if (p.speed < 18) tip = '<b>Low airspeed</b> · Add power and lower the nose'
   else if (p.distance < 850)
-    tip = label('S', 'LT') + ' Reduce power · Aim for 45–50 kt · Tap ' + pull + ' to soften touchdown'
+    tip =
+      label('S', 'LT') +
+      ' Reduce power · Aim for 45–50 kt · ' +
+      (usingPad ? 'Ease the left stick back' : 'Ease back with <b>↓</b>') +
+      ' to flare'
   else if (p.time < 20)
     tip =
       label('↓ / ↑', 'LS ↓ / ↑') +
@@ -583,7 +615,7 @@ function frame(now: number) {
   pollController(dt)
   const freeze = !!modal || mode === 'home'
   if (freeze && frozen && !live?.wantsShot) {
-    requestAnimationFrame(frame)
+    raf = requestAnimationFrame(frame)
     return
   }
   frozen = freeze
@@ -604,37 +636,83 @@ function frame(now: number) {
   world.update(camera, aircraftModel.root.position)
   renderer.render(scene, camera)
   live?.afterRender()
-  requestAnimationFrame(frame)
+  raf = requestAnimationFrame(frame)
 }
-// Code edits during a live session reload the page. Carry the flight across the reload.
+// What carries across a code swap or a reload during a live session.
+type Snapshot = ReturnType<typeof snapshot>
+function snapshot() {
+  return {
+    at: Date.now(),
+    mode,
+    cockpit,
+    practice,
+    from,
+    paused: modal === 'pause' || modal === 'help',
+    plane: { ...p },
+    eye: eye.toArray(),
+    yaw,
+    tilt,
+    orbit,
+    zoom,
+    usingPad,
+    keys: [...keys],
+  }
+}
+function restore(s: Snapshot | null | undefined) {
+  if (!s || Date.now() - s.at > 60000 || s.mode === 'home') return false
+  from = s.from
+  practice = s.practice
+  Object.assign(p, s.plane)
+  setMode(s.mode)
+  cockpit = s.cockpit
+  usingPad = s.usingPad
+  for (const k of s.keys) keys.add(k)
+  orbit = s.orbit
+  zoom = s.zoom
+  tilt = s.tilt
+  if (s.mode === 'walk') {
+    eye.fromArray(s.eye)
+    yaw = s.yaw
+  }
+  if (s.paused) pause()
+  return true
+}
+// A full reload (an HTML or server change) still loses fullscreen, so keep those rare.
 const hotKey = 'gg-hot'
-if (live)
-  import.meta.hot?.on('vite:beforeFullReload', () => {
-    const paused = modal === 'pause' || modal === 'help'
-    const s = { at: Date.now(), mode, cockpit, practice, from, paused, plane: { ...p }, eye: eye.toArray(), yaw, tilt }
-    sessionStorage.setItem(hotKey, JSON.stringify(s))
-  })
-function restore() {
+const saveForReload = () => sessionStorage.setItem(hotKey, JSON.stringify(snapshot()))
+function fromReload() {
   try {
-    const s = JSON.parse(sessionStorage.getItem(hotKey) ?? 'null')
+    const s = JSON.parse(sessionStorage.getItem(hotKey) ?? 'null') as Snapshot | null
     sessionStorage.removeItem(hotKey)
-    if (!s || Date.now() - s.at > 60000 || s.mode === 'home') return false
-    from = s.from
-    practice = s.practice
-    Object.assign(p, s.plane)
-    setMode(s.mode)
-    cockpit = s.cockpit
-    if (s.mode === 'walk') {
-      eye.fromArray(s.eye)
-      yaw = s.yaw
-      tilt = s.tilt
-    }
-    if (s.paused) pause()
-    return true
+    return restore(s)
   } catch {
     return false
   }
 }
-if (!live || !restore()) home()
+let raf = 0
+if (!live || !(restore(carried.game) || fromReload())) home()
 visible('loading', false)
-requestAnimationFrame(frame)
+raf = requestAnimationFrame(frame)
+if (live && import.meta.hot) {
+  const hot = import.meta.hot
+  hot.on('vite:beforeFullReload', saveForReload)
+  hot.on('vite:ws:disconnect', saveForReload)
+  // Vite finds the boundary by this literal call, so it cannot go through `hot`.
+  import.meta.hot.accept()
+  hot.dispose((data: Partial<Carry>) => {
+    cancelAnimationFrame(raf)
+    for (const remove of off) remove()
+    hot.off('vite:beforeFullReload', saveForReload)
+    hot.off('vite:ws:disconnect', saveForReload)
+    Object.assign(data, { renderer, pad, sound, live, game: snapshot() })
+    collision.dispose()
+    scene.traverse((o) => {
+      const m = o as T.Mesh
+      m.geometry?.dispose()
+      for (const material of [m.material ?? []].flat()) {
+        for (const value of Object.values(material)) if (value instanceof T.Texture) value.dispose()
+        material.dispose()
+      }
+    })
+  })
+}

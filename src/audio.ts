@@ -30,6 +30,10 @@ export class Sound {
     air.connect(cutoff).connect(wind).connect(ctx.destination)
     air.start()
   }
+  stop() {
+    void this.ctx?.close()
+    this.ctx = undefined
+  }
   update(power: number, speed: number, run: boolean) {
     if (!this.ctx) return
     const t = this.ctx.currentTime

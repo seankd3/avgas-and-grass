@@ -16,6 +16,9 @@ export async function collisions(obstacles: Obstacle[]) {
   const rotation = new T.Quaternion(),
     point = new T.Vector3()
   return {
+    dispose() {
+      world.free()
+    },
     blocked(pos: T.Vector3) {
       return !!world.intersectionWithShape(pos, rotation, person)
     },

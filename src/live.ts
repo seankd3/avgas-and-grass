@@ -96,25 +96,39 @@ export class Live {
   private heard = { text: '', at: 0 }
   private status: Status = { working: '', done: [] }
   private readonly box = document.createElement('aside')
+  private readonly toast = document.createElement('div')
+  private toastTimer = 0
+  private readonly cleanup: (() => void)[] = []
+  // Game state sent with each note. The game replaces it when its code is swapped.
+  state: () => unknown = () => null
 
-  constructor(
-    private readonly canvas: HTMLCanvasElement,
-    private readonly state: () => unknown,
-  ) {
+  constructor(private readonly canvas: HTMLCanvasElement) {
     this.box.id = 'radio'
-    document.body.append(this.box)
+    this.toast.id = 'landed'
+    this.toast.hidden = true
+    document.body.append(this.box, this.toast)
     const gesture = () => this.resume()
     addEventListener('pointerdown', gesture)
     addEventListener('keydown', gesture)
-    import.meta.hot?.on('gg:status', (s: Status) => {
-      this.status = s
-      this.render()
-    })
-    import.meta.hot?.on('gg:heard', (h: { id: string; text: string; error?: string }) => {
+    const onStatus = (s: Status) => this.update(s)
+    const onHeard = (h: { id: string; text: string; error?: string }) => {
       if (!this.pending.delete(h.id)) return // another tab's note
       if (h.text) this.heard = { text: h.text, at: Date.now() }
       this.message = h.error ?? ''
       this.render()
+    }
+    import.meta.hot?.on('gg:status', onStatus)
+    import.meta.hot?.on('gg:heard', onHeard)
+    const timer = setInterval(() => this.render(), 5000)
+    this.cleanup.push(() => {
+      removeEventListener('pointerdown', gesture)
+      removeEventListener('keydown', gesture)
+      import.meta.hot?.off('gg:status', onStatus)
+      import.meta.hot?.off('gg:heard', onHeard)
+      clearInterval(timer)
+      clearTimeout(this.toastTimer)
+      this.box.remove()
+      this.toast.remove()
     })
     void fetch('/__live/status')
       .then((r) => r.json())
@@ -122,8 +136,25 @@ export class Live {
         this.status = s
         this.render()
       })
-    setInterval(() => this.render(), 5000)
     if (this.wanted) void this.open()
+    this.render()
+  }
+
+  dispose() {
+    this.close()
+    for (const f of this.cleanup) f()
+  }
+
+  // A newly landed change pops up mid-screen for a few seconds.
+  private update(s: Status) {
+    const latest = s.done[0]
+    if (latest && latest.at !== this.status.done[0]?.at) {
+      this.toast.innerHTML = '<small>Update landed</small>' + escape(latest.text)
+      this.toast.hidden = false
+      clearTimeout(this.toastTimer)
+      this.toastTimer = window.setTimeout(() => (this.toast.hidden = true), 6000)
+    }
+    this.status = s
     this.render()
   }
 

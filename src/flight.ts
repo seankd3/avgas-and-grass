@@ -28,6 +28,7 @@ export class Plane {
   time = 0
   destination = 1
   wheels: Wheels = 'Tundra'
+  trim = 0 // pitch trim, -1 nose down to 1 nose up
   get gear() {
     return tires[this.wheels]
   }
@@ -55,7 +56,7 @@ export class Plane {
     this.pitch = 0.13
     this.bank = 0
     this.heading = from ? Math.PI : 0
-    this.vy = this.throttle = this.speed = this.airborne = this.time = this.touchdown = 0
+    this.vy = this.throttle = this.speed = this.airborne = this.time = this.touchdown = this.trim = 0
     this.crash = ''
     this.ground = true
     if (approach) {
@@ -94,7 +95,7 @@ export class Plane {
       // stays stable, and a bank holds with slight dihedral.
       const authority = 0.35 + 0.65 * smooth(14, 32, v)
       const path = Math.atan2(this.vy, Math.max(1, v))
-      this.pitch += dt * (c.pitch * 0.45 * authority + (path + 0.11 - this.pitch) * 1.1 - stall * 0.5)
+      this.pitch += dt * (c.pitch * 0.45 * authority + (path + 0.11 + this.trim * 0.07 - this.pitch) * 1.1 - stall * 0.5)
       this.pitch = clamp(this.pitch, -0.9, 0.9)
       this.bank += dt * (c.roll * 1.25 * authority - this.bank * (c.roll ? 0 : 0.18))
       this.bank = clamp(this.bank, -1.15, 1.15)

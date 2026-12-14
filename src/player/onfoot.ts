@@ -15,6 +15,8 @@ import { Controls, type Intent } from './input'
 import * as I from './inventory'
 import { pitchLimit, StickLook, mouse, zoomScale } from './look'
 import { itemModel, materials, modelOffset, shellModel, tarp as tarpModel } from './models'
+import { flightSuit } from './pilot'
+import type { CockpitControls } from '../cockpit/interaction'
 import { viewModel } from './viewmodel'
 
 // The on-foot game: walking, looking, carrying, shooting, fueling, loading the aircraft and
@@ -28,6 +30,7 @@ export type Deps = {
   pad: Xbox
   canvas: HTMLCanvasElement
   camera: T.Camera // the game camera, for what the dot is on while seated
+  cockpitControls: CockpitControls
   doors: Doors // the airplane's hinged clamshell panels (aircraftModel.doorUpper / doorLower)
   latch?: (latched: boolean) => void // the cockpit's door latch, worked as the door opens and shuts
   latched?: () => boolean // the latch as the cockpit has it; working it from the seat swings the door
@@ -111,6 +114,7 @@ export async function onFoot(d: Deps) {
     d.latch?.(!open)
   }
   const view = viewModel(d.scene, mats)
+  const pilot = flightSuit(d.root, d.cockpitControls, mats)
   const fx = particles(d.scene)
   const sfx = sounds(d.audio, d.muted)
   const controls = new Controls(d.canvas, d.walking, d.pause)
@@ -874,6 +878,9 @@ export async function onFoot(d: Deps) {
     step,
     frame,
     view: viewCamera,
+    posePilot(seated: boolean, walking: boolean, dt: number) {
+      pilot.pose(seated, walking ? transition : null, d.camera, dt)
+    },
     // Start a walk standing near the aircraft and the kit, facing them.
     spawn() {
       transition = null
@@ -975,6 +982,7 @@ export async function onFoot(d: Deps) {
       controls.dispose()
       sfx.dispose()
       fx.dispose()
+      pilot.dispose()
       view.dispose()
       fit.dispose()
       d.scene.remove(world)

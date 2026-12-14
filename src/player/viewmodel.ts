@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { progress, type Gun } from './guns'
 import type { Kind } from './inventory'
-import { arm, crate, jerrycan, revolver, shellModel, shotgun, toolbox, type Materials } from './models'
+import { arm } from './hands'
+import { crate, jerrycan, revolver, shellModel, shotgun, toolbox, type Materials } from './models'
 
 // The first-person view: gloved hands and whatever they hold, posed in camera space. It sways
 // against the look, bobs with each step, dips on landing, kicks on each shot, aims down the
@@ -46,9 +47,9 @@ export function viewModel(scene: T.Scene, m: Materials) {
     o.visible = false
     holder.add(o)
   }
-  const right = arm(m, 1),
-    left = arm(m, -1)
-  holder.add(right.root, left.root)
+  const right = arm(m.leather, m.fabric, 1),
+    left = arm(m.leather, m.fabric, -1)
+  holder.add(right.assembly, left.assembly)
   // Muzzle flashes: crossed quads at each muzzle.
   const flashes = [sg.muzzle, rv.muzzle].map((muzzle) => {
     const f = new T.Group()
@@ -76,18 +77,18 @@ export function viewModel(scene: T.Scene, m: Materials) {
   // Poses in camera space: hip, aimed down the sights, sprinting.
   const poses: Record<Kind, { hip: Pose; aim: Pose; sprint: Pose }> = {
     shotgun: {
-      hip: pose([0.115, -0.125, -0.2], [0.02, 0.05, 0]),
+      hip: pose([0.115, -0.109, -0.256], [0.02, 0.05, 0]),
       aim: pose([0, -sg.sight, -0.3]), // eye about 25 cm behind the receiver, on the comb
       sprint: pose([0.12, -0.17, -0.24], [-0.35, 0.75, 0.35]),
     },
     revolver: {
-      hip: pose([0.14, -0.16, -0.36], [0.02, 0.06, 0]),
+      hip: pose([0.14, -0.114, -0.39], [0.02, 0.06, 0]),
       aim: pose([0, -rv.sight, -0.36]),
       sprint: pose([0.14, -0.26, -0.3], [-0.7, 0.35, 0.2]),
     },
     jerrycan: {
-      hip: pose([0.25, -0.52, -0.38], [0.05, -0.2, 0.05]),
-      aim: pose([0.25, -0.52, -0.38]),
+      hip: pose([0.235, -0.41, -0.45], [0.05, -0.2, 0.05]),
+      aim: pose([0.235, -0.41, -0.45]),
       sprint: pose([0.27, -0.56, -0.36], [0.15, -0.2, 0.08]),
     },
     toolbox: {
@@ -104,10 +105,10 @@ export function viewModel(scene: T.Scene, m: Materials) {
   const pourPose = pose([0.04, -0.2, -0.42], [-1.05, 0.1, 0.35])
   // Where the hands go on each item, in the item's frame: position and rotation.
   const grips: Record<Kind, { right: Pose; left: Pose | null }> = {
-    shotgun: { right: pose([0.0, -0.03, 0.03], [0.55, 0.25, -0.1]), left: pose([-0.005, -0.02, -0.4], [0.2, -0.5, 2.6]) },
-    revolver: { right: pose([0.0, -0.04, 0.025], [0.3, 0.2, -0.15]), left: pose([-0.02, -0.06, 0.03], [0.3, -0.6, 0.8]) },
-    jerrycan: { right: pose([0, 0.29, 0], [0.4, 0.4, -0.1]), left: null },
-    toolbox: { right: pose([0, 0.16, 0], [0.3, -1.1, 0.1]), left: null },
+    shotgun: { right: pose([0.0, -0.03, 0.03], [-0.62, 0.34, 0.23]), left: pose([-0.005, -0.02, -0.4], [1.57, -1.04, 0]) },
+    revolver: { right: pose([0.0, -0.04, 0.025], [-0.29, 0.33, 0.24]), left: pose([-0.026, -0.067, 0.018], [0.05, -0.53, -0.08]) },
+    jerrycan: { right: pose([0, 0.281, 0], [1.57, 1.13, 0]), left: null },
+    toolbox: { right: pose([0, 0.152, 0], [0, -0.48, 1.57]), left: null },
     crate: { right: pose([0.3, 0.0, 0.02], [0.4, 0.5, 1.4]), left: pose([-0.3, 0.0, 0.02], [0.4, -0.5, -1.4]) },
   }
 
@@ -134,7 +135,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
     wall = 0,
     turnAngle = 0,
     shots = 0
-  const a = new T.Vector3()
+  const a = new T.Vector3(), intoGrip = new T.Quaternion()
   function apply(o: T.Object3D, p: Pose) {
     o.position.set(...p.pos)
     o.rotation.set(...p.rot)
@@ -306,6 +307,13 @@ export function viewModel(scene: T.Scene, m: Materials) {
         apply(right.root, blend(pose([0.22, -0.5, -0.3], [0.6, 0.4, -0.3]), pose([0.12, -0.2, -0.36], [0.1, 0.2, -0.2]), r))
         holder.position.set(0, 0, 0)
         holder.rotation.set(0, 0, 0)
+      }
+      // Anchor the elbows below the view while each wrist follows the held item.
+      intoGrip.copy(holder.quaternion).invert()
+      for (const limb of [right, left]) {
+        const side = limb === right ? 1 : -1
+        const elbow = a.set(0.29 * side, -0.315, 0.018).sub(holder.position).applyQuaternion(intoGrip)
+        limb.dress(elbow, undefined, shown ? 0 : smooth(s.reach))
       }
       // Jerry can fuel slosh shows as the can's heft: a fuller can rides lower.
       if (shown === 'jerrycan') holder.position.y -= 0.03 * s.fuel

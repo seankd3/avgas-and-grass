@@ -93,6 +93,7 @@ const pipeline = createPipeline(renderer, scene, aircraftModel.root, world.weath
 // they read empty. The career's load sheet, fuel stands and gauge all go through this port.
 const tanks = { capacityL: 0, level: () => 0, add: (_liters: number) => 0 }
 const career = createCareer(scene, {
+  legs: false, // The articulated pilot stays with the player through the doorway.
   fuel: tanks,
   strips,
   altitude,
@@ -186,6 +187,7 @@ const onFoot = await walkAround({
   canvas,
   camera,
   doors: aircraftModel,
+  cockpitControls,
   latch: (latched) => (aircraftModel.cockpitControls.state.doorLatched = latched),
   latched: () => aircraftModel.cockpitControls.state.doorLatched,
   audio: () => sound.context,
@@ -799,7 +801,7 @@ function groundHit() {
   picker.far = 1.3 // within arm's reach: the panel, kneeboard and frame; not the prop or cowling ahead
   // Only visible, opaque parts count: you look through the glass, and hidden hit volumes for
   // cockpit controls or a stowed GPS don't block the view.
-  const shown = (o: T.Object3D | null): boolean => !o || (o.visible && shown(o.parent))
+  const shown = (o: T.Object3D | null): boolean => !o || (o.visible && !o.userData.pilot && shown(o.parent))
   const solid = picker
     .intersectObjects([aircraftModel.root, nav.root], true)
     .some(
@@ -1275,6 +1277,7 @@ function frame(now: number) {
   if (mode !== 'home' && !modal) lookAround(dt)
   if (mode !== 'home' && !modal) onFoot.frame(dt, mode === 'walk', spot)
   updateCamera()
+  onFoot.posePilot(mode === 'flight' && cockpit, mode === 'walk', modal ? 0 : dt)
   if (live && !modal) watchCamera(dt)
   if (!modal) career.update(dt, { mode, plane: p, camera, eye: camera.position })
   if (canInteract()) cockpitControls.look(camera)

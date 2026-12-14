@@ -29,9 +29,9 @@ export function kneeboard(root: T.Object3D, legs = true) {
     refresh(career: Career, fuelL: number) {
       page.draw((c) => drawPad(c, career, fuelL))
     },
-    // The legs only belong there while someone is in the seat.
+    // The board leaves with the pilot when the seat is empty.
     seated(on: boolean) {
-      body.visible = on
+      body.visible = pad.visible = on
     },
     dispose() {
       release(g)

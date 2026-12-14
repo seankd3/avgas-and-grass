@@ -23,8 +23,10 @@ it('keeps one seated pilot and clears the career clipboard throughout the chart 
     expect(body.children.length).toBeGreaterThan(0)
     pad.seated(false)
     expect(body.visible).toBe(false)
+    expect(clipboard.visible).toBe(false)
     pad.seated(true)
     expect(body.visible).toBe(true)
+    expect(clipboard.visible).toBe(true)
     const board = nav.children[0]
     root.updateMatrixWorld()
     const toPad = clipboard.matrixWorld.clone().invert()

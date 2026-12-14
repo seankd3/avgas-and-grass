@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { finish } from './clothing'
 import { random } from '../land'
 import type { Kind } from './inventory'
 
@@ -98,22 +99,6 @@ export function materials() {
       }
     ctx.putImageData(img, 0, 0)
   }, false)
-  const plaid = canvasTexture(128, 128, (ctx, w, h) => {
-    // Red and black buffalo check wool.
-    ctx.fillStyle = '#7d1a14'
-    ctx.fillRect(0, 0, w, h)
-    ctx.fillStyle = 'rgba(14,10,10,0.82)'
-    ctx.fillRect(0, 0, w / 2, h)
-    ctx.fillRect(0, 0, w, h / 2)
-    ctx.fillStyle = 'rgba(10,8,8,0.6)'
-    ctx.fillRect(0, 0, w / 2, h / 2)
-    const rng = random(4)
-    for (let i = 0; i < 1500; i++) {
-      ctx.fillStyle = rng() < 0.5 ? 'rgba(0,0,0,0.25)' : 'rgba(200,120,100,0.12)'
-      ctx.fillRect(rng() * w, rng() * h, 1, 2)
-    }
-  })
-  plaid.repeat.set(3, 3)
   const planks = canvasTexture(256, 256, (ctx, w, h) => {
     const rng = random(31)
     for (let i = 0; i < 4; i++) {
@@ -167,9 +152,8 @@ export function materials() {
     lead: std({ color: 0x6f7173, metalness: 0.6, roughness: 0.55 }),
     hull: std({ color: 0x9a1f1a, roughness: 0.42 }),
     orange: std({ color: 0xff6a12, roughness: 0.4, emissive: 0x401200 }),
-    glove: std({ color: 0x3f2a1b, roughness: 0.88, roughnessMap: grain, bumpMap: grain, bumpScale: 0.6 }),
-    gloveCuff: std({ color: 0x2a1d14, roughness: 0.9 }),
-    sleeve: std({ map: plaid, roughness: 0.96, bumpMap: canvasWeave, bumpScale: 0.8 }),
+    leather: finish(false),
+    fabric: finish(true),
     olive: std({ color: 0x46492a, metalness: 0.35, roughness: 0.55, roughnessMap: grain }),
     stencil: std({ color: 0x46492a, metalness: 0.3, roughness: 0.6, map: stencil }),
     red: std({ color: 0x8c1a12, metalness: 0.35, roughness: 0.4, roughnessMap: grain }),
@@ -206,7 +190,7 @@ export function materials() {
     }),
     textures: [] as T.Texture[],
   }
-  m.textures = [env, walnut, grain, brushed, canvasWeave, plaid, planks, stencil, m.flash.map!]
+  m.textures = [env, walnut, grain, brushed, canvasWeave, m.leather.map!, m.leather.normalMap!, m.fabric.map!, m.fabric.normalMap!, planks, stencil, m.flash.map!]
   return m
 }
 export type Materials = ReturnType<typeof materials>
@@ -511,28 +495,6 @@ export const modelOffset: Record<Kind, [number, number, number]> = {
   jerrycan: [0, -0.02, 0],
   toolbox: [0, -0.025, 0],
   crate: [0, 0, 0],
-}
-
-// A work glove with a plaid wool sleeve. The hand's origin is the palm; fingers curl toward -z.
-export function arm(m: Materials, side: 1 | -1) {
-  const root = new T.Group()
-  const hand = new T.Group()
-  root.add(hand)
-  add(hand, new RoundedBoxGeometry(0.08, 0.03, 0.09, 3, 0.012), m.glove, 0, 0, 0)
-  const fingers = new T.Group()
-  fingers.position.set(0, -0.006, -0.045)
-  hand.add(fingers)
-  for (let i = 0; i < 4; i++) {
-    const f = add(fingers, new T.CapsuleGeometry(0.0088, 0.044, 4, 10), m.glove, (i - 1.5) * 0.019 * side * -1, -0.012, -0.012)
-    f.rotation.x = 1.0
-  }
-  const thumb = add(hand, new T.CapsuleGeometry(0.011, 0.04, 4, 8), m.glove, side * -0.045, 0.004, -0.018)
-  thumb.rotation.set(0.4, 0, side * -0.9)
-  add(hand, new T.CylinderGeometry(0.046, 0.042, 0.05, 16), m.gloveCuff, 0, 0, 0.065).rotation.x = Math.PI / 2
-  // Sleeve, pointing back toward the shoulder along +z of the hand.
-  const sleeve = add(hand, new T.CylinderGeometry(0.06, 0.05, 0.42, 18), m.sleeve, 0, 0.004, 0.29)
-  sleeve.rotation.x = Math.PI / 2
-  return { root, hand, fingers }
 }
 
 export function tarp(m: Materials) {

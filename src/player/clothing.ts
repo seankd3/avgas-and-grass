@@ -1,0 +1,107 @@
+import * as T from 'three'
+import { loft, type Point } from '../airframe/skin'
+import { random } from '../land'
+import { bake, mesh } from '../shapes'
+
+// Cut pieces share one finish per joint. The dye, rubbed edges and occlusion
+// in the folds are baked into the vertex colours before the pieces are joined.
+export function finish(woven: boolean) {
+  const n = 128
+  const rng = random(woven ? 933 : 349)
+  const height = new Float32Array(n * n)
+  const pixels = new Uint8Array(n * n * 4)
+  const normals = new Uint8Array(pixels.length)
+  const at = (x: number, y: number) => height[(y & (n - 1)) * n + (x & (n - 1))]
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const warp = Math.cos((x + (y >> 1)) * Math.PI / 2)
+      const weft = Math.cos(y * Math.PI)
+      height[y * n + x] = rng() - 0.5 + (woven ? 0.44 * warp + 0.18 * weft : 0)
+    }
+  const v = new T.Vector3()
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const k = 4 * (y * n + x)
+      const grain = at(x, y)
+      const wear = Math.sin((x + y) * Math.PI / 16) * Math.cos(y * Math.PI / 32)
+      const l = Math.round(218 + grain * 25 + wear * (woven ? 5 : 14))
+      pixels.set([l, l, l, 255], k)
+      v.set(at(x - 1, y) - at(x + 1, y), at(x, y - 1) - at(x, y + 1), 3.8).normalize()
+      normals.set([128 + 127 * v.x, 128 + 127 * v.y, 128 + 127 * v.z, 255], k)
+    }
+  function tile(data: Uint8Array) {
+    const t = new T.DataTexture(data, n, n)
+    t.wrapS = t.wrapT = T.RepeatWrapping
+    t.generateMipmaps = true
+    t.minFilter = T.LinearMipmapLinearFilter
+    t.magFilter = T.LinearFilter
+    t.anisotropy = 4
+    t.needsUpdate = true
+    return t
+  }
+  const map = tile(pixels)
+  return new T.MeshStandardMaterial({
+    vertexColors: true, map, normalMap: tile(normals), roughnessMap: map, roughness: woven ? 1 : 0.69,
+  })
+}
+
+export function dye(part: T.Mesh, color: number, shade?: (i: number) => number) {
+  const c = new T.Color(color)
+  const count = part.geometry.attributes.position.count
+  const data = new Float32Array(count * 3)
+  for (let i = 0; i < count; i++) {
+    const s = shade?.(i) ?? 1
+    data[3 * i] = c.r * s
+    data[3 * i + 1] = c.g * s
+    data[3 * i + 2] = c.b * s
+  }
+  part.geometry.setAttribute('color', new T.BufferAttribute(data, 3))
+  return part
+}
+
+// Stations down -Z. A seam follows the outside of the pattern, and extra
+// fabric gathers on the inside of the bend.
+export type Ring = [distance: number, width: number, depth: number, x?: number, y?: number]
+export function cut(parent: T.Group, m: T.Material, color: number, rings: Ring[], pleat = 0, sides = 24) {
+  const shade: number[] = []
+  const part = loft(parent, m, rings.length, sides + 1, (i, j) => {
+    const [z, w, h, x = 0, y = 0] = rings[i]
+    const a = j * Math.PI * 2 / sides
+    const wrinkle = Math.sin(112 * z + 2.3 * Math.sin(2 * a + 4 * z)) *
+      (0.62 + 0.4 * Math.cos(a + 11 * z)) + 0.42 * Math.sin(53 * z + 5 * a)
+    const r = 1 + pleat * wrinkle
+    shade.push((0.86 + pleat * 3.1 * wrinkle) * (j === sides / 2 && pleat ? 0.75 : 1))
+    return [x + w * r * Math.cos(a), y + h * r * Math.sin(a), -z, j * 4 / sides, z * 10]
+  })
+  // Keep the UV split, but join the lighting across it.
+  const normals = part.geometry.attributes.normal
+  const n = new T.Vector3(), other = new T.Vector3()
+  for (let i = 0; i < normals.count; i += sides + 1) {
+    n.fromBufferAttribute(normals, i).add(other.fromBufferAttribute(normals, i + sides)).normalize()
+    normals.setXYZ(i, n.x, n.y, n.z)
+    normals.setXYZ(i + sides, n.x, n.y, n.z)
+  }
+  return dye(part, color, i => shade[i])
+}
+
+export function piping(parent: T.Group, m: T.Material, color: number, points: Point[], radius = 0.001) {
+  const path = new T.CatmullRomCurve3(points.map(p => new T.Vector3(...p)))
+  return dye(mesh(parent, new T.TubeGeometry(path, points.length * 2, radius, 5), m), color)
+}
+
+export function sew(root: T.Group) {
+  bake(root, true)
+  root.traverse(o => {
+    o.castShadow = false
+    o.userData.pilot = true
+  })
+  return root
+}
+
+const forward = new T.Vector3(0, 0, -1)
+export function span(part: T.Group, from: T.Vector3, to: T.Vector3, length: number, direction: T.Vector3) {
+  part.position.copy(from)
+  direction.subVectors(to, from)
+  part.scale.z = direction.length() / length
+  part.quaternion.setFromUnitVectors(forward, direction.normalize())
+}

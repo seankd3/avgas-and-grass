@@ -87,7 +87,10 @@ const edge = () =>
     void main() { gl_FragColor = vec4(1., 0.8, 0.38, glow); }`,
   })
 
+export type Contact = Pick<Target, 'part' | 'center' | 'key'>
+
 export class CockpitControls {
+  onReach?: (target: Contact) => void
   readonly state = cockpitState()
   private targets: Target[] = []
   private selected?: Target
@@ -334,6 +337,7 @@ export class CockpitControls {
   press(source: Source) {
     if (!this.selected || this.held) return false
     this.held = { source, target: this.selected, seconds: 0, acted: false }
+    this.onReach?.(this.selected)
     return true
   }
 

@@ -22,7 +22,9 @@ export const reflectionUV = /* glsl */ `
     return ray.xy / max(.001, ray.w);
   }`
 
-export function reflection(water: Reflector) {
+export const reflectLayer = 3
+
+export function reflection(water: Reflector, useReflectLayer = false) {
   const target = water.getRenderTarget()
   target.depthTexture = new T.DepthTexture(target.width, target.height)
   const material = water.material as T.ShaderMaterial
@@ -34,7 +36,14 @@ export function reflection(water: Reflector) {
   })
   const last = new T.Vector3(), rotation = new T.Quaternion()
   let age = Infinity, projectionScale = 0, visited = false
-  const reflect: T.Mesh['onBeforeRender'] = (renderer, scene, camera, geometry, _, group) => {
+  function run(
+    renderer: T.WebGLRenderer,
+    scene: T.Scene,
+    camera: T.Camera,
+    geometry: T.BufferGeometry,
+    group: T.Group | null,
+    filterLayer: boolean,
+  ) {
     if (visited) return
     visited = true
     const eye = camera.position
@@ -59,8 +68,10 @@ export function reflection(water: Reflector) {
     scene.matrixWorldAutoUpdate = false
     material.visible = false
     try {
-      water.onBeforeRender(renderer, scene, camera, geometry, material, group)
-      depthRow(water.getReflectionCamera(camera).projectionMatrix, inverseRow)
+      const mirrorCamera = water.getReflectionCamera(camera)
+      if (filterLayer) mirrorCamera.layers.set(reflectLayer)
+      water.onBeforeRender(renderer, scene, camera, geometry, material, group!)
+      depthRow(mirrorCamera.projectionMatrix, inverseRow)
       eyeOffset.set(0, 0, 0, 0)
       last.copy(eye)
       rotation.copy(camera.quaternion)
@@ -71,5 +82,11 @@ export function reflection(water: Reflector) {
       scene.matrixWorldAutoUpdate = update
     }
   }
-  return { reflect, advance() { visited = false; age++ } }
+  const reflect: T.Mesh['onBeforeRender'] = (renderer, scene, camera, geometry, _, group) => {
+    run(renderer, scene, camera, geometry, group, false)
+  }
+  function prepare(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.Camera) {
+    run(renderer, scene, camera, water.geometry, null, useReflectLayer)
+  }
+  return { reflect, prepare, advance() { visited = false; age++ } }
 }

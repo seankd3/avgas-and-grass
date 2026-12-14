@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { localPoint, type Strip } from '../land'
+import { reflectLayer } from '../render/reflection'
 import type { Obstacle } from '../world'
 import { panelUV } from './materials'
 
@@ -160,7 +161,10 @@ export class Yard {
       instances.geometry.addEventListener('dispose', () => instances.dispose())
       instances.receiveShadow = true
       instances.castShadow = cast
-      if (cast) instances.customDepthMaterial = instancedDepthMaterial
+      if (cast) {
+        instances.customDepthMaterial = instancedDepthMaterial
+        instances.layers.enable(reflectLayer)
+      }
       parent.add(instances)
     }
     const pieces: T.BufferGeometry[] = []
@@ -181,6 +185,7 @@ export class Yard {
       const merged = new T.Mesh(mergeGeometries(pieces), material)
       merged.receiveShadow = true
       merged.castShadow = cast
+      if (cast) merged.layers.enable(reflectLayer)
       parent.add(merged)
     }
     this.parts = []

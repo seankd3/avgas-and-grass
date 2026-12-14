@@ -23,6 +23,7 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
   return {
     obstacles,
     weather: light.system,
+    prepareReflection: river.prepare,
     update(camera: T.Camera, focus: T.Vector3) {
       const seconds = performance.now() * 0.001
       grass(camera.position)

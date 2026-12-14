@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { altitude, watersheds } from '../land'
+import { reflectLayer } from '../render/reflection'
 import { connectCrests } from './alpine/crest'
 import { treeline } from './treeline'
 import { patch, row } from './patch'
@@ -78,6 +79,7 @@ export function stream(
     if (t.size <= 1024) connectCrests(t.mesh.geometry, t.size)
     t.mesh.receiveShadow = true
     t.mesh.renderOrder = 1
+    t.mesh.layers.enable(reflectLayer)
     // A coarse tile can bridge both banks of a narrow creek. Keep at
     // least two samples across the meltwater threads on approach.
     if (
@@ -99,7 +101,10 @@ export function stream(
     }
     if (t.size === 1024) {
       t.points = silhouettes(t.x, t.z, result?.crowns)
-      if (t.points) scene.add(t.points)
+      if (t.points) {
+        t.points.layers.enable(reflectLayer)
+        scene.add(t.points)
+      }
     }
     // Three reuses a single childadded event. A nested add during that
     // dispatch would clear event.child before weather can bind the tile.

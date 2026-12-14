@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { altitude, smooth } from '../land'
 import { createPost, type PostQuality } from './post'
+import { reflectLayer } from './reflection'
 import { reconstruction } from './upscale'
 import { casterLayer, configureShadow, snapSun } from './shadows'
 
@@ -22,6 +23,7 @@ export function createPipeline(
   aircraft: T.Object3D,
   sun: T.DirectionalLight,
   settings: (typeof quality)[keyof typeof quality] = defaultQuality,
+  prepareReflection?: (renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera) => void,
 ) {
   renderer.outputColorSpace = T.SRGBColorSpace
   renderer.toneMapping = T.ACESFilmicToneMapping
@@ -34,9 +36,10 @@ export function createPipeline(
   sun.shadow.camera.layers.enable(casterLayer)
   nearSun.shadow.camera.layers.enable(cabin)
   nearSun.layers.set(cabin)
-  // Keep non-directional scene lights visible on the cabin layer as well so
-  // world and cockpit passes share one light count and never thrash lights.state.version.
+  // Keep non-directional scene lights visible across reflection, world, and
+  // cockpit passes so all three share one light count and never thrash lights.state.version.
   const sharedLights = new Set<T.Light>()
+  const reflectedLights = new Set<T.Light>()
   function shareLight(o: T.Object3D) {
     if (
       o === sun ||
@@ -47,6 +50,10 @@ export function createPipeline(
     if (!o.layers.isEnabled(cabin)) {
       o.layers.enable(cabin)
       sharedLights.add(o)
+    }
+    if (!o.layers.isEnabled(reflectLayer)) {
+      o.layers.enable(reflectLayer)
+      reflectedLights.add(o)
     }
   }
   scene.traverse(shareLight)
@@ -169,6 +176,13 @@ export function createPipeline(
         else nearSun.target.position.copy(aircraft.position)
         nearSun.position.copy(nearSun.target.position).addScaledVector(direction, 115)
       }
+      if (prepareReflection) {
+        sun.layers.enable(reflectLayer)
+        if (update) scene.updateMatrixWorld()
+        camera.updateMatrixWorld()
+        scene.matrixWorldAutoUpdate = false
+        prepareReflection(renderer, scene, camera)
+      }
       if (frame) {
         const ratio = renderer.getPixelRatio()
         renderer.setViewport(0, 0, frame.image.width / ratio, frame.image.height / ratio)
@@ -216,11 +230,10 @@ export function createPipeline(
     } finally {
       if (post && renderer.getRenderTarget()) renderer.setRenderTarget(null)
       if (frame) renderer.setViewport(viewport)
+      scene.matrixWorldAutoUpdate = update
+      sun.layers.mask = lightMask
       if (cockpit || hands) {
-        if (hands) {
-          sun.layers.mask = lightMask
-          shadow.autoUpdate = true
-        }
+        if (hands) shadow.autoUpdate = true
         if (shifted) {
           translateCabin(1)
           camera.position.copy(eye)
@@ -231,7 +244,6 @@ export function createPipeline(
         nearSun.visible = false
         renderer.autoClearColor = clear
         scene.background = background
-        scene.matrixWorldAutoUpdate = update
         camera.layers.mask = mask
         camera.near = near
         camera.far = far
@@ -242,7 +254,9 @@ export function createPipeline(
   function dispose() {
     scene.removeEventListener('childadded', onSceneAdd)
     for (const light of sharedLights) light.layers.disable(cabin)
+    for (const light of reflectedLights) light.layers.disable(reflectLayer)
     sharedLights.clear()
+    reflectedLights.clear()
     sun.shadow.camera.layers.disable(cabin)
     sun.shadow.camera.layers.disable(casterLayer)
     sun.shadow.autoUpdate = true

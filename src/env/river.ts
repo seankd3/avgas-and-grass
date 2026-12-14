@@ -59,7 +59,29 @@ export function glacialRiver(
     target.dispose()
   }
   material.addEventListener('dispose', dispose)
-  const { reflect, advance } = reflection(water)
+  const { reflect, prepare: renderReflection, advance } = reflection(water, !observeTiles)
+  const patches = new Set<T.Mesh>()
+  const frustum = new T.Frustum()
+  const projScreen = new T.Matrix4()
+  function hasVisiblePatch(camera: T.Camera) {
+    if (!patches.size) return false
+    frustum.setFromProjectionMatrix(
+      projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    )
+    for (const patch of patches) {
+      if (!patch.visible || !patch.parent?.visible) continue
+      const sphere = patch.geometry.boundingSphere
+      if (!sphere || frustum.intersectsSphere(sphere)) return true
+    }
+    return false
+  }
+  // Render at renderStateStack depth 0 before the world pass so the mirror
+  // shares renderState[0] (preventing lights.state.version program thrash) and
+  // avoids breaking out of the MSAA HDR world render target mid-pass.
+  function prepare(renderer: T.WebGLRenderer, targetScene: T.Scene, camera: T.Camera) {
+    if (!hasVisiblePatch(camera)) return
+    renderReflection(renderer, targetScene, camera)
+  }
   // Terrain owns each patch's visibility and lifetime. Existing grids and
   // subsequently streamed tiles both supply indexed, world-space biome data.
   function attach(tile: T.Object3D, prepared?: T.BufferGeometry | null) {
@@ -69,11 +91,16 @@ export function glacialRiver(
       return
     const geometry = prepared === undefined ? channelGeometry(tile.geometry, surface) : prepared
     if (!geometry) return
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere()
     const patch = new T.Mesh(geometry, material)
     patch.renderOrder = 3
     patch.onBeforeRender = reflect
+    patches.add(patch)
     tile.add(patch)
-    tile.geometry.addEventListener('dispose', () => geometry.dispose())
+    tile.geometry.addEventListener('dispose', () => {
+      patches.delete(patch)
+      geometry.dispose()
+    })
   }
   function added({ child }: { child: T.Object3D }) {
     attach(child)
@@ -85,5 +112,5 @@ export function glacialRiver(
     material.uniforms.time.value = time
     if (sun) material.uniforms.direct.value = sun.intensity / clear
   }
-  return Object.assign(update, { attach })
+  return Object.assign(update, { attach, prepare })
 }

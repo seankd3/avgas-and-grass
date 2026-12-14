@@ -87,7 +87,14 @@ cockpitControls.connectTrim((change) => {
 })
 const canInteract = () => mode === 'flight' && cockpit && !modal && (!binoculars || tilt <= -0.2)
 let adjustingLever = false
-const pipeline = createPipeline(renderer, scene, aircraftModel.root, world.weather.sun, defaultQuality)
+const pipeline = createPipeline(
+  renderer,
+  scene,
+  aircraftModel.root,
+  world.weather.sun,
+  defaultQuality,
+  world.prepareReflection,
+)
 // The career: jobs on the office corkboard, the kneeboard, cargo, the radio and the logbook.
 // The wing tanks are owned by the on-foot module (src/player), which is created below; until then
 // they read empty. The career's load sheet, fuel stands and gauge all go through this port.

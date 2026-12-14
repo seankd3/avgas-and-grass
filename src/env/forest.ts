@@ -3,6 +3,7 @@ import { crownSampling } from './crowns'
 import { scatter } from './scatter'
 import { capacity, groundPlots } from './flora/cover'
 import { treeIndex } from '../render/plots'
+import { reflectLayer } from '../render/reflection'
 import { apron, bank, noise, random, smooth, strips } from '../land'
 import { crownRange, flyway, streamStands } from './stands'
 import type { Obstacle } from '../world'
@@ -295,6 +296,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
     const mesh = new T.InstancedMesh(g, mat, size)
     mesh.castShadow = mat === close
     mesh.renderOrder = 2
+    if (mat === far || mat === close) mesh.layers.enable(reflectLayer)
     scene.add(mesh)
     // On live reload main disposes geometries and materials, but instance
     // buffers are owned by the InstancedMesh itself.

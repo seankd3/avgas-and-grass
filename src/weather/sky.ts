@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { smooth } from '../land'
+import { reflectLayer } from '../render/reflection'
 import type { SkyClock } from '../sky/clock'
 import { daylight } from '../sky/lighting'
 import { dome } from '../sky/dome'
@@ -183,6 +184,7 @@ export function skyDome(
   })
   sky.frustumCulled = false
   sky.renderOrder = 5
+  sky.layers.enable(reflectLayer)
   scene.add(sky)
   const clear = tint.clone(),
     grey = new T.Color(0xafbdc6),

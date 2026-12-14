@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { reflectLayer } from '../render/reflection'
 import type { Obstacles } from '../world'
 import { plant, size, type Stem, crownRange } from './plant'
 export { flyway, crownRange, size as plotSize } from './plant'
@@ -40,6 +41,7 @@ export function streamStands(
     if (!trees.length) return
     const mesh = new T.InstancedMesh(cards, far, trees.length)
     mesh.renderOrder = 2
+    mesh.layers.enable(reflectLayer)
     for (const [k, t] of trees.entries()) {
       mesh.setMatrixAt(k, matrix.makeScale(t.width, t.h, t.width).setPosition(t.x, t.y - 0.28, t.z))
       mesh.setColorAt(k, color.setRGB(t.id, t.tint.r, t.tint.g))

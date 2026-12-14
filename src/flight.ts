@@ -9,7 +9,16 @@ export const tires = {
   Standard: { radius: 0.33, sink: 3.6, drag: 0.00158, brake: 3.3 },
 }
 export type Wheels = keyof typeof tires
-export type Controls = { power: number; pitch: number; roll: number; rudder: number; brake: boolean }
+export type Controls = {
+  power: number
+  pitch: number
+  roll: number
+  rudder: number
+  brake: boolean
+  // Heel brakes per main wheel, 0..1; default to `brake` on both.
+  brakeLeft?: number
+  brakeRight?: number
+}
 export const neutral: Controls = { power: 0, pitch: 0, roll: 0, rudder: 0, brake: false }
 export class Plane {
   x = 0
@@ -80,7 +89,6 @@ export class Plane {
     if (this.crash) return
     const dt = step
     this.throttle = clamp(this.throttle + c.power * dt * 0.67)
-    if (c.brake && this.ground) this.throttle = 0
     if (this.speed > 0.1 || !this.ground) this.time += dt
     const v = this.speed
     const stall = 1 - smooth(12, 22, v)
@@ -100,13 +108,18 @@ export class Plane {
       this.bank += dt * (c.roll * 1.25 * authority - this.bank * (c.roll ? 0 : 0.18))
       this.bank = clamp(this.bank, -1.15, 1.15)
     }
+    // Braking one wheel pivots the plane around it, harder with power and prop wash.
+    const left = c.brakeLeft ?? Number(c.brake),
+      right = c.brakeRight ?? Number(c.brake),
+      held = (left + right) / 2,
+      pivot = this.ground ? (right - left) * 0.9 * Math.min(1, 0.25 + this.throttle + v / 12) : 0
     this.heading +=
       dt *
       (this.ground
-        ? (c.roll + c.rudder) * Math.min(0.74, v * 0.18, 5 / (v + 1))
+        ? (c.roll + c.rudder) * Math.min(0.74, v * 0.18, 5 / (v + 1)) + pivot
         : (9.81 * Math.tan(this.bank)) / Math.max(16, v) + c.rudder * 0.24)
     const rough = !runway(this.x, this.z)
-    const friction = this.ground ? (c.brake ? this.gear.brake : rough ? 0.98 : 0.35) : 0
+    const friction = this.ground ? (held * this.gear.brake + (1 - held) * (rough ? 0.98 : 0.35)) : 0
     const drive = (5.8 * this.throttle) / (1 + 0.022 * v)
     this.speed = clamp(
       v +

@@ -12,7 +12,21 @@ import type { Live } from './live'
 // During `npm run live`, an edit to this module or anything it imports re-runs this module in
 // place (see the end of the file). The renderer, controller, sound and crew radio carry over,
 // and so does the game state, so play continues without a page reload.
-type Carry = { renderer: T.WebGLRenderer; pad: Xbox; sound: Sound; live: Live; game: Snapshot }
+type Carry = {
+  renderer: T.WebGLRenderer
+  pad: Xbox
+  sound: Sound
+  live: Live
+  game: Snapshot
+  // The world and the airplane are rebuilt only when their own code changed, since building the
+  // forest and terrain takes seconds. These identify which build functions made the carried ones.
+  scene: T.Scene
+  landscape: typeof landscape
+  world: ReturnType<typeof landscape>
+  collision: Awaited<ReturnType<typeof collisions>>
+  aircraft: typeof aircraft
+  aircraftModel: ReturnType<typeof aircraft>
+}
 const carried: Partial<Carry> = import.meta.hot?.data ?? {}
 const $ = (id: string) => document.getElementById(id)!
 const canvas = $('view') as HTMLCanvasElement
@@ -33,12 +47,31 @@ function createRenderer() {
   return renderer
 }
 const renderer = carried.renderer ?? createRenderer()
-const scene = new T.Scene(),
+const keepWorld = !!carried.scene && carried.landscape === landscape && carried.collision !== undefined
+if (!keepWorld && carried.scene) release(carried.scene, carried.collision)
+const scene = keepWorld ? carried.scene! : new T.Scene(),
   camera = new T.PerspectiveCamera(55, 1, 0.045, 17000)
-const world = landscape(scene),
-  aircraftModel = aircraft(scene),
+const world = keepWorld ? carried.world! : landscape(scene)
+const keepAircraft = keepWorld && carried.aircraft === aircraft && !!carried.aircraftModel
+if (keepWorld && !keepAircraft && carried.aircraftModel) {
+  carried.aircraftModel.root.removeFromParent()
+  release(carried.aircraftModel.root)
+}
+const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane()
-const collision = await collisions(world.obstacles)
+const collision = keepWorld ? carried.collision! : await collisions(world.obstacles)
+// Frees GPU memory and physics for a world or model that is being replaced.
+function release(root: T.Object3D, physics?: { dispose(): void }) {
+  physics?.dispose()
+  root.traverse((o) => {
+    const m = o as T.Mesh
+    m.geometry?.dispose()
+    for (const material of [m.material ?? []].flat()) {
+      for (const value of Object.values(material)) if (value instanceof T.Texture) value.dispose()
+      material.dispose()
+    }
+  })
+}
 const pad = carried.pad instanceof Xbox ? carried.pad : new Xbox()
 let usingPad = false
 if (carried.sound && !(carried.sound instanceof Sound)) (carried.sound as { stop?: () => void }).stop?.()
@@ -843,15 +876,18 @@ if (live && import.meta.hot) {
     for (const remove of off) remove()
     hot.off('vite:beforeFullReload', saveForReload)
     hot.off('vite:ws:disconnect', saveForReload)
-    Object.assign(data, { renderer, pad, sound, live, game: snapshot() })
-    collision.dispose()
-    scene.traverse((o) => {
-      const m = o as T.Mesh
-      m.geometry?.dispose()
-      for (const material of [m.material ?? []].flat()) {
-        for (const value of Object.values(material)) if (value instanceof T.Texture) value.dispose()
-        material.dispose()
-      }
+    Object.assign(data, {
+      renderer,
+      pad,
+      sound,
+      live,
+      game: snapshot(),
+      scene,
+      landscape,
+      world,
+      collision,
+      aircraft,
+      aircraftModel,
     })
   })
 }

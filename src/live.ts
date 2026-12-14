@@ -1,5 +1,6 @@
-// Crew radio for `npm run live`: listens to the player, sends each spoken note with a
-// screenshot and game state to the dev server, and shows what the developer is working on.
+// Crew radio for `npm run live`: streams the microphone to the dev server, which records the
+// session and turns each utterance into a note with a screenshot and game state. It also shows
+// what the developer is working on.
 import { CrewRadio, type Pilot } from './radio'
 import { message, type Message } from './radio/display'
 import { voices as bank } from './voice/bank'
@@ -10,10 +11,9 @@ type Status = { working: string; ask?: string; done: { text: string; at: number 
 type Mic = 'off' | 'waiting' | 'blocked' | 'listening' | 'hearing' | 'sending'
 
 const rate = 16000
-const preRoll = 0.35 // seconds kept before speech starts
-const hangover = 1.4 // seconds of quiet that end a note
-const longest = 30
-const shortest = 0.35 // seconds of voiced audio for a note to count
+const hangover = 1.4 // seconds of quiet before the lamp stops showing speech
+const batch = 1 // seconds of audio per upload
+const shotEvery = 3000 // ms between screenshots taken as the player starts talking
 const optOut = 'gg-live-mic-off'
 const lapseEvery = 8000 // ms between time-lapse frames; each grab stalls the GPU briefly
 
@@ -31,37 +31,39 @@ const tap = `class Tap extends AudioWorkletProcessor {
 }
 registerProcessor('gg-tap', Tap)`
 
-export function wav(chunks: Float32Array[], from: number): Blob {
+// 16 kHz mono 16-bit little-endian samples from blocks at the context's rate.
+export function pcm16(chunks: Float32Array[], from: number): ArrayBuffer {
   const total = chunks.reduce((n, c) => n + c.length, 0)
   const input = new Float32Array(total)
   let o = 0
   for (const c of chunks) input.set(c, (o += c.length) - c.length)
   const length = Math.floor((total * rate) / from)
-  const out = new DataView(new ArrayBuffer(44 + length * 2))
-  const text = (at: number, s: string) => [...s].forEach((ch, i) => out.setUint8(at + i, ch.charCodeAt(0)))
-  text(0, 'RIFF')
-  out.setUint32(4, 36 + length * 2, true)
-  text(8, 'WAVEfmt ')
-  out.setUint32(16, 16, true)
-  out.setUint16(20, 1, true)
-  out.setUint16(22, 1, true)
-  out.setUint32(24, rate, true)
-  out.setUint32(28, rate * 2, true)
-  out.setUint16(32, 2, true)
-  out.setUint16(34, 16, true)
-  text(36, 'data')
-  out.setUint32(40, length * 2, true)
+  const out = new DataView(new ArrayBuffer(length * 2))
   for (let i = 0; i < length; i++) {
     const at = (i * from) / rate,
       j = Math.floor(at),
       f = at - j
     const v = (input[j] ?? 0) * (1 - f) + (input[j + 1] ?? input[j] ?? 0) * f
-    out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v)) * 0x7fff, true)
+    out.setInt16(i * 2, Math.max(-1, Math.min(1, v)) * 0x7fff, true)
   }
-  return new Blob([out.buffer], { type: 'audio/wav' })
+  return out.buffer
+}
+
+// One id per browser tab, kept across code swaps, so the server knows the audio continues.
+function channelId() {
+  const fresh = Math.random().toString(36).slice(2, 10)
+  try {
+    const kept = sessionStorage.getItem('gg-live-channel')
+    if (kept) return kept
+    sessionStorage.setItem('gg-live-channel', fresh)
+  } catch {
+    /* A new id each load only splits an utterance across a reload. */
+  }
+  return fresh
 }
 
 // Energy gate with an adaptive noise floor, so steady engine noise does not hold it open.
+// Speech itself is found on the server; the gate only lights the lamp and times screenshots.
 export class Gate {
   floor = 0.004
   private loud = 0
@@ -75,28 +77,28 @@ export class Gate {
 
 export class Live {
   private message = ''
+  private offline = '' // why audio is not reaching the server
   private failure = '' // why the mic could not open
   private opening = false
   private session = 0 // bumps on every open and close, so stale opens release only their own resources
   private ctx?: AudioContext
   private stream?: MediaStream
   private gate = new Gate()
-  private recent: Float32Array[] = []
-  private note?: {
-    id: string
-    chunks: Float32Array[]
-    length: number
-    voiced: number
-    quiet: number
-    state: unknown
-    shot?: Promise<Blob | null>
-  }
-  private pending = new Set<string>()
+  private readonly channel = channelId()
+  // Audio waiting to upload, timed by the audio clock so stalled frames do not shift it.
+  private batch: Float32Array[] = []
+  private clock?: { start: number; samples: number; rate: number }
+  private uploads = Promise.resolve()
+  private hearing = false
+  private busy = 0 // utterances the server is still transcribing
+  private shotAt = 0
+  private shotWanted = false
+  private saying = '' // the line the radio is reading aloud, so its echo is not taken as a note
   private lapsed = 0
   private status: Status = { working: '', done: [] }
   readonly radio: CrewRadio
   private readonly cleanup: (() => void)[] = []
-  // Game state sent with each note. The game replaces it when its code is swapped.
+  // Game state sent with the audio. The game replaces it when its code is swapped.
   state: () => unknown = () => null
 
   constructor(private readonly canvas: HTMLCanvasElement, pilot: Pilot) {
@@ -105,20 +107,27 @@ export class Live {
     addEventListener('pointerdown', gesture)
     addEventListener('keydown', gesture)
     const onStatus = (s: Status) => this.update(s)
-    const onHeard = (h: { id: string; text: string; error?: string }) => {
-      if (!this.pending.delete(h.id)) return // another tab's note
+    const onHeard = (h: { stream: string; text: string; error?: string }) => {
+      if (h.stream !== this.channel) return // another tab's note
       if (h.text) this.radio.remember(message('HEARD', h.text))
       this.message = h.error ?? ''
       this.render()
     }
+    const onBusy = (b: { stream: string; n: number }) => {
+      if (b.stream !== this.channel) return
+      this.busy = b.n
+      this.render()
+    }
     import.meta.hot?.on('gg:status', onStatus)
     import.meta.hot?.on('gg:heard', onHeard)
+    import.meta.hot?.on('gg:busy', onBusy)
     const talk = setInterval(() => this.pump(), 250)
     this.cleanup.push(() => {
       removeEventListener('pointerdown', gesture)
       removeEventListener('keydown', gesture)
       import.meta.hot?.off('gg:status', onStatus)
       import.meta.hot?.off('gg:heard', onHeard)
+      import.meta.hot?.off('gg:busy', onBusy)
       clearInterval(talk)
       if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel()
       this.onAir?.()
@@ -157,8 +166,9 @@ export class Live {
     this.render()
   }
 
-  // The crew radio reads messages aloud. The mic ignores its own voice while it speaks, because
-  // the voice can reach the mic past the page's echo cancellation.
+  // The crew radio reads messages aloud. The voice can reach the mic past the page's echo
+  // cancellation, so audio sent while it speaks carries the line, and the server keeps that echo
+  // out of the notes.
   // Lines wait until the player has been quiet for a moment, so the radio never talks over them.
   // The voice is rendered on the desktop (live/tts.ts) and played over VHF through the game's mix;
   // speech synthesis says it if that fails.
@@ -181,7 +191,7 @@ export class Live {
     void bank.line(out.ctx, 'crew', crewVoice, text).then((b) => ((r.buffers = b), (r.done = true)))
   }
   private pump() {
-    if (!this.lines.length || this.speaking || this.note || performance.now() - this.lastVoice < 1500) return
+    if (!this.lines.length || this.speaking || performance.now() - this.lastVoice < 1500) return
     this.voice(this.lines[0].text)
     const r = this.rendered.get(this.lines[0].text)
     if (r && !r.done && performance.now() - r.at < 45000) return // still rendering on the desktop
@@ -193,10 +203,12 @@ export class Live {
       this.onAir = sent.stop
       void sent.done.then(() => {
         this.speaking = Math.max(0, this.speaking - 1)
+        if (!this.speaking) this.saying = ''
         this.radio.speaking()
       })
       this.radio.speaking(next.screen)
       this.speaking++
+      this.saying = next.text
       return
     }
     if (typeof speechSynthesis === 'undefined') return
@@ -206,10 +218,12 @@ export class Live {
     line.rate = 1.05
     line.onend = line.onerror = () => {
       this.speaking = Math.max(0, this.speaking - 1)
+      if (!this.speaking) this.saying = ''
       this.radio.speaking()
     }
     this.radio.speaking(next.screen)
     this.speaking++
+    this.saying = next.text
     speechSynthesis.speak(line)
   }
 
@@ -229,8 +243,8 @@ export class Live {
     if (this.opening) return 'waiting'
     if (this.failure) return 'blocked'
     if (!this.stream) return 'off'
-    if (this.note) return 'hearing'
-    return this.pending.size ? 'sending' : 'listening'
+    if (this.hearing) return 'hearing'
+    return this.busy ? 'sending' : 'listening'
   }
 
   // Browsers keep audio paused after a reload until a click or key press.
@@ -249,7 +263,7 @@ export class Live {
       /* Preference lasts for this page only. */
     }
     if (on) void this.open()
-    else this.close()
+    else this.close(undefined, true)
   }
 
   private async open() {
@@ -269,12 +283,12 @@ export class Live {
       if (session !== this.session) throw new Error('superseded')
       const node = new AudioWorkletNode(ctx, 'gg-tap')
       const rate = ctx.sampleRate
-      node.port.onmessage = (e: MessageEvent<Float32Array>) => this.listen(e.data, rate)
+      node.port.onmessage = (e: MessageEvent<Float32Array>) => session === this.session && this.listen(e.data, rate)
       ctx.createMediaStreamSource(stream).connect(node)
       ctx.onstatechange = () => this.render()
       stream.getAudioTracks()[0]?.addEventListener('ended', () => {
         if (session !== this.session) return
-        this.close()
+        this.close(undefined, true)
         this.message = 'Microphone disconnected'
         this.render()
       })
@@ -293,86 +307,95 @@ export class Live {
     this.render()
   }
 
-  private close(session = ++this.session) {
+  // `end` tells the server the speech is over; a code swap leaves it out, so a note continues
+  // across the swap.
+  private close(session = ++this.session, end = false) {
     this.session = session
+    this.upload()
+    if (end && this.clock) this.uploads = this.uploads.then(() => this.post(`/__live/audio/${this.channel}?end=1`))
     this.stream?.getTracks().forEach((t) => t.stop())
     void this.ctx?.close()
-    this.stream = this.ctx = this.note = undefined
-    this.recent = []
+    this.stream = this.ctx = this.clock = undefined
+    this.hearing = this.shotWanted = false
+    this.offline = ''
     this.opening = false
     this.failure = ''
     this.render()
   }
 
-  // A note started while the game is frozen needs one rendered frame for its screenshot.
+  // A screenshot asked for while the game is frozen needs one rendered frame.
   get wantsShot() {
-    return !!this.note && !this.note.shot
+    return this.shotWanted
   }
 
+  // The whole session goes to the server, which finds the speech in it. Audio heard while the
+  // radio talks or the tab is hidden is marked, so the server keeps it out of the notes.
   private listen(block: Float32Array, from: number) {
-    if (document.hidden || this.speaking) {
-      if (this.note) {
-        this.note = undefined
-        this.render()
+    this.clock ??= { start: Date.now() - (block.length / from) * 1000, samples: 0, rate: from }
+    this.batch.push(block)
+    if (this.batch.reduce((n, b) => n + b.length, 0) >= from * batch) this.upload()
+    const now = performance.now()
+    if (!this.speaking && !document.hidden) {
+      let sum = 0
+      for (const v of block) sum += v * v
+      const { on, start } = this.gate.voiced(Math.sqrt(sum / block.length))
+      if (on) this.lastVoice = now
+      if (start && Date.now() - this.shotAt > shotEvery) {
+        this.shotAt = Date.now()
+        this.shotWanted = true
       }
-      return
     }
-    let sum = 0
-    for (const v of block) sum += v * v
-    const { on, start } = this.gate.voiced(Math.sqrt(sum / block.length))
-    if (on) this.lastVoice = performance.now()
-    const seconds = block.length / from
-    const note = this.note
-    if (!note) {
-      this.recent.push(block)
-      if (this.recent.length * seconds > preRoll) this.recent.shift()
-      if (!start) return
-      this.note = {
-        id: new Date().toISOString().replace(/[:.]/g, '-'),
-        chunks: this.recent,
-        length: this.recent.length * seconds,
-        voiced: 3 * seconds,
-        quiet: 0,
-        state: this.state(), // what the player was looking at when they started talking
-      }
-      this.recent = []
+    const hearing = !this.speaking && now - this.lastVoice < hangover * 1000
+    if (hearing !== this.hearing) {
+      this.hearing = hearing
       this.render()
-      return
     }
-    note.chunks.push(block)
-    note.length += seconds
-    note.quiet = on ? 0 : note.quiet + seconds
-    if (on) note.voiced += seconds
-    if (note.quiet < hangover && note.length < longest) return
-    this.note = undefined
-    if (note.voiced < shortest) return this.render()
-    void this.send(note.id, wav(note.chunks, from), note.state, note.shot)
   }
 
-  // The screenshot goes first, so the server has it when the transcript is logged.
-  private async send(id: string, audio: Blob, state: unknown, shot?: Promise<Blob | null>) {
-    this.pending.add(id)
-    this.render()
+  private upload() {
+    const clock = this.clock
+    if (!clock || !this.batch.length) return
+    const at = Math.round(clock.start + (clock.samples / clock.rate) * 1000)
+    clock.samples += this.batch.reduce((n, b) => n + b.length, 0)
+    const audio = pcm16(this.batch, clock.rate)
+    this.batch = []
+    let state: unknown = null
     try {
-      const jpg = await shot
-      if (jpg) await fetch('/__live/shot/' + id, { method: 'POST', body: jpg })
-      const res = await fetch('/__live/voice/' + id, {
-        method: 'POST',
-        body: audio,
-        headers: { 'x-live-state': encodeURIComponent(JSON.stringify(state)) },
-      })
-      if (!res.ok) throw new Error(String(res.status))
+      state = this.state()
     } catch {
-      this.pending.delete(id)
-      this.message = 'Could not reach the dev server'
+      /* State is optional context. */
+    }
+    const headers: Record<string, string> = { 'x-live-state': encodeURIComponent(JSON.stringify(state)) }
+    if (this.saying) headers['x-live-radio'] = encodeURIComponent(this.saying)
+    const url = `/__live/audio/${this.channel}?at=${at}&hidden=${document.hidden ? 1 : 0}`
+    // One upload at a time keeps the chunks in order.
+    this.uploads = this.uploads.then(() => this.post(url, audio, headers))
+  }
+
+  private async post(url: string, body?: ArrayBuffer, headers?: Record<string, string>) {
+    let problem = ''
+    try {
+      const res = await fetch(url, { method: 'POST', body, headers })
+      if (res.status === 409) problem = 'Mic in use in another tab'
+      else if (!res.ok) throw new Error(String(res.status))
+    } catch {
+      problem = 'Could not reach the dev server'
+    }
+    if (problem !== this.offline) {
+      this.offline = problem
       this.render()
     }
   }
 
   // Call right after rendering, while the WebGL drawing buffer still holds the frame.
   afterRender() {
-    const note = this.note
-    if (note && !note.shot) note.shot = this.grab(1280, 0.85)
+    if (this.shotWanted) {
+      this.shotWanted = false
+      const at = this.shotAt
+      void this.grab(1280, 0.85).then(
+        (jpg) => jpg && fetch('/__live/frame?at=' + at, { method: 'POST', body: jpg }).catch(() => {}),
+      )
+    }
     // Time-lapse: a frame every few seconds, for a video of the game improving during play.
     const now = performance.now()
     if (now - this.lapsed < lapseEvery || document.hidden) return
@@ -395,10 +418,11 @@ export class Live {
 
   private render() {
     const mic = this.mic
-    this.radio.led = this.suspended || mic === 'blocked' || this.message ? 0xff8c16
+    const fault = this.message || (this.stream ? this.offline : '')
+    this.radio.led = this.suspended || mic === 'blocked' || fault ? 0xff8c16
       : mic === 'hearing' ? 0xff2512 : mic === 'waiting' || mic === 'sending' ? 0xffca33
       : mic === 'listening' ? 0x61ff75 : 0
-    const warning = this.message || this.failure || (this.suspended ? 'Press any key to resume' : '')
+    const warning = fault || this.failure || (this.suspended ? 'Press any key to resume' : '')
     this.radio.warning(warning)
   }
 }

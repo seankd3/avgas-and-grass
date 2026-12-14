@@ -1,0 +1,15 @@
+[Unit]
+Description=Gravel & Gasoline live speech-to-text (Whisper on the GPU, tailnet only)
+
+[Service]
+ExecStart=%h/.local/share/gg-asr/run.sh
+Environment=HF_HUB_OFFLINE=1
+# Keep freed GPU blocks up to 256 MB each and 512 MB in all, so requests reuse the warm-up's memory.
+Environment=CT2_CUDA_CACHING_ALLOCATOR_CONFIG=4,3,14,536870912
+# Notes are interactive: run ahead of the batch work that shares this machine.
+CPUWeight=500
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

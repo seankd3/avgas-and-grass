@@ -1,17 +1,19 @@
-// Live play loop for `npm run live`. The game posts voice notes and screenshots here.
-// Notes are transcribed locally and appended to .live/log.jsonl for the developer to act on.
+// Live play loop for `npm run live`. The game streams the microphone and posts screenshots here.
+// live/transcribe.py records the session, cuts it into utterances and transcribes them. Each
+// utterance becomes a note in .live/log.jsonl, with the game state and a frame from when it began.
 // The developer posts status lines (live/say.mjs), which are pushed to the game's crew radio panel.
 // The game asks for voices it has no clip for at /__live/tts (live/tts.ts).
 import type { Plugin, ViteDevServer } from 'vite'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parse, voiceCache } from './tts.ts'
 
 export type Status = { working: string; ask?: string; done: { text: string; at: number }[] }
+export type Heard = { id: string; at: string; text: string; note: boolean; audio: string | null }
 const keepDone = 6
 const maxBody = 8 * 1024 * 1024
 const python = process.env.GG_LIVE_PYTHON ?? join(homedir(), '.local/share/gg-live/.venv/bin/python')
@@ -33,52 +35,54 @@ function body(req: IncomingMessage): Promise<Buffer> {
   })
 }
 
-// One Python process keeps the model loaded. Each reply names the file it answers.
-class Transcriber {
+// One Python process keeps the models loaded and hears the whole session.
+class Listener {
   private child?: ChildProcessWithoutNullStreams
-  private waiting = new Map<string, (text: string | Error) => void>()
+  private exited = 0 // when it last exited; a crash loop waits before the next start
 
   constructor(
     private readonly script: string,
-    private readonly log: (message: string) => void,
+    private readonly dir: string,
+    private readonly on: {
+      heard: (h: Heard) => void
+      busy: (n: number) => void
+      failed: (message: string) => void
+      log: (message: string) => void
+    },
   ) {}
 
-  text(path: string): Promise<string> {
-    const child = this.start()
-    return new Promise((resolve, reject) => {
-      this.waiting.set(path, (reply) => (reply instanceof Error ? reject(reply) : resolve(reply)))
-      child.stdin.write(path + '\n')
-    })
+  feed(message: object) {
+    if (!this.child && Date.now() - this.exited < 10000) return
+    this.start().stdin.write(JSON.stringify(message) + '\n')
   }
 
-  // Loads the model ahead of the first note.
+  // Loads the models ahead of the first words.
   start() {
     return this.child ?? this.spawn()
   }
 
   private spawn() {
-    const child = (this.child = spawn(python, ['-I', this.script], {
+    const child = (this.child = spawn(python, ['-I', this.script, this.dir], {
       env: { ...process.env, HF_HUB_OFFLINE: '1' },
     }))
     let errors = ''
     child.stderr.on('data', (d: Buffer) => (errors = (errors + d).slice(-2000)))
     createInterface({ input: child.stdout }).on('line', (line) => {
-      let reply: { ready?: boolean; path?: string; text?: string; error?: string }
+      let reply: { heard?: Heard; busy?: number }
       try {
         reply = JSON.parse(line)
       } catch {
-        return this.log('transcriber printed: ' + line)
+        return this.on.log('transcriber printed: ' + line)
       }
-      const done = reply.path === undefined ? undefined : this.waiting.get(reply.path)
-      if (!done) return
-      this.waiting.delete(reply.path!)
-      done(reply.error === undefined ? (reply.text ?? '') : new Error(reply.error))
+      if (reply.heard) this.on.heard(reply.heard)
+      if (reply.busy !== undefined) this.on.busy(reply.busy)
     })
     const fail = (error: Error) => {
       if (this.child !== child) return
       this.child = undefined
-      for (const done of this.waiting.values()) done(error)
-      this.waiting.clear()
+      this.exited = Date.now()
+      this.on.busy(0)
+      this.on.failed(error.message)
     }
     child.on('error', fail)
     child.stdin.on('error', fail)
@@ -87,7 +91,25 @@ class Transcriber {
   }
 
   stop() {
-    this.child?.kill()
+    this.child?.stdin.end()
+  }
+}
+
+// Recent values by time, to find what was on screen when an utterance began.
+class Timeline<T> {
+  private items: { at: number; value: T }[] = []
+  constructor(private readonly keep: number) {}
+  add(at: number, value: T) {
+    this.items.push({ at, value })
+    this.items.sort((a, b) => a.at - b.at)
+    if (this.items.length > this.keep) this.items.shift()
+  }
+  // The last value at or before `at`, else the first one after it, within `within` ms.
+  near(at: number, within: number) {
+    const before = this.items.filter((i) => i.at <= at).at(-1)
+    const after = this.items.find((i) => i.at > at)
+    const best = before && at - before.at <= within ? before : after && after.at - at <= within ? after : undefined
+    return best?.value
   }
 }
 
@@ -108,48 +130,53 @@ export function live(): Plugin {
       } catch {
         /* First session. */
       }
-      const transcriber = new Transcriber(join(server.config.root, 'live/transcribe.py'), (m) =>
-        server.config.logger.warn('[live] ' + m),
-      )
-      transcriber.start()
-      server.httpServer?.on('close', () => transcriber.stop())
       const send = (event: string, data: unknown) => server.ws.send(event, data)
       const speak = voiceCache(ttsUrl, ttsCache)
+      const states = new Timeline<unknown>(240) // about four minutes at one a second
+      const frames = new Timeline<Buffer>(24)
+      // Only one tab streams at a time; another takes over once this one ends or goes quiet.
+      // Replies go to the tab that streamed last.
+      let stream = '',
+        owner = '',
+        streamed = 0
 
-      async function voice(id: string, wav: Buffer, state: unknown) {
-        const audio = join(notes, id + '.wav'),
-          shot = join(notes, id + '.jpg')
-        let text: string
+      const listener = new Listener(join(server.config.root, 'live/transcribe.py'), dir, {
+        heard: (h) => note(h),
+        busy: (n) => send('gg:busy', { stream: owner, n }),
+        failed: (m) => {
+          server.config.logger.error('[live] ' + m)
+          send('gg:heard', { stream: owner, id: '', text: '', error: 'Transcriber unavailable' })
+        },
+        log: (m) => server.config.logger.warn('[live] ' + m),
+      })
+      listener.start()
+      // When the audio stops without an end (tab closed or crashed), finish what was said. A game
+      // that stalls for a few seconds delivers the held-up audio late, so this waits well past that.
+      const idle = setInterval(() => {
+        if (!stream || Date.now() - streamed < 20000) return
+        listener.feed({ end: true })
+        stream = ''
+      }, 1000)
+      server.httpServer?.on('close', () => {
+        clearInterval(idle)
+        listener.stop()
+      })
+
+      function note(h: Heard) {
+        if (!h.note) return
+        const start = Date.parse(h.at)
+        const jpg = frames.near(start, 8000)
+        const shot = jpg ? join(notes, h.id + '.jpg') : null
+        const state = states.near(start + 300, 5000) ?? null
+        const entry = { id: h.id, at: new Date().toISOString(), text: h.text, audio: h.audio, shot, state }
         try {
-          writeFileSync(audio, wav)
-          text = await transcriber.text(audio)
-        } catch (error) {
-          send('gg:heard', { id, text: '', error: 'Transcriber unavailable' })
-          server.config.logger.error('[live] ' + (error as Error).message)
-          return
-        }
-        // Drop noise that held the mic open but had no words.
-        if (!/[a-z0-9]/i.test(text)) {
-          rmSync(audio, { force: true })
-          rmSync(shot, { force: true })
-          send('gg:heard', { id, text: '' })
-          return
-        }
-        const note = {
-          id,
-          at: new Date().toISOString(),
-          text,
-          audio,
-          shot: existsSync(shot) ? shot : null,
-          state,
-        }
-        try {
-          appendFileSync(log, JSON.stringify(note) + '\n')
+          if (shot) writeFileSync(shot, jpg!)
+          appendFileSync(log, JSON.stringify(entry) + '\n')
         } catch (error) {
           server.config.logger.error('[live] ' + (error as Error).message)
-          return send('gg:heard', { id, text, error: 'Could not save the note' })
+          return send('gg:heard', { stream: owner, id: h.id, text: h.text, error: 'Could not save the note' })
         }
-        send('gg:heard', { id, text })
+        send('gg:heard', { stream: owner, id: h.id, text: h.text })
       }
 
       server.middlewares.use('/__live', (req: IncomingMessage, res: ServerResponse, next) => {
@@ -171,7 +198,7 @@ export function live(): Plugin {
           foreign = true
         }
         if (foreign) return reply(403)
-        if ((kind === 'shot' || kind === 'voice' || kind === 'track') && !/^[\w-]{1,64}$/.test(id)) return reply(400)
+        if (['shot', 'track', 'audio'].includes(kind) && !/^[\w-]{1,64}$/.test(id)) return reply(400)
         body(req).then(
           (data) => {
             try {
@@ -208,16 +235,47 @@ export function live(): Plugin {
           }
           if (kind === 'shot') {
             writeFileSync(join(notes, id + '.jpg'), data)
+            if (id.startsWith('tl-')) frames.add(Date.now(), data) // time-lapse frames are screenshots too
             return reply(200)
           }
-          if (kind === 'voice') {
-            let state: unknown = null
+          // Frames grabbed as the player starts talking, for the note's screenshot.
+          if (kind === 'frame') {
+            const at = Number(url.searchParams.get('at'))
+            if (!Number.isFinite(at)) return reply(400)
+            frames.add(at, data)
+            return reply(200)
+          }
+          // About a second of 16 kHz mono 16-bit audio, with the game state at the time.
+          if (kind === 'audio') {
+            // The mic turned off: finish the note in progress.
+            if (url.searchParams.get('end') === '1') {
+              if (id === stream) {
+                listener.feed({ end: true })
+                stream = ''
+              }
+              return reply(200)
+            }
+            const at = Number(url.searchParams.get('at'))
+            if (!Number.isFinite(at) || data.length % 2) return reply(400)
+            const now = Date.now()
+            if (id !== stream) {
+              if (stream) return reply(409)
+              stream = owner = id
+            }
+            streamed = now
+            const header = (name: string) => decodeURIComponent(String(req.headers[name] ?? ''))
             try {
-              state = JSON.parse(decodeURIComponent(String(req.headers['x-live-state'] ?? 'null')))
+              const state = header('x-live-state')
+              if (state) states.add(at + data.length / 32, JSON.parse(state)) // taken as the chunk ended
             } catch {
               /* State is optional context. */
             }
-            void voice(id, data, state)
+            listener.feed({
+              audio: data.toString('base64'),
+              at,
+              hidden: url.searchParams.get('hidden') === '1',
+              radio: header('x-live-radio'),
+            })
             return reply(202)
           }
           // Flight recorder samples (src/record), one JSON object per line, for tools/evolution.

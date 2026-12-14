@@ -1,20 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
-import { Gate, wav } from '../src/live'
+import { Gate, pcm16 } from '../src/live'
 import * as T from 'three'
 import { CrewRadio, Inbox } from '../src/radio'
 import { message, scroll } from '../src/radio/display'
 
 describe('crew radio audio', () => {
-  it('encodes 16 kHz mono 16-bit WAV from 48 kHz blocks', async () => {
+  it('converts 48 kHz blocks to 16 kHz mono 16-bit samples for the stream', () => {
     const block = new Float32Array(4800).fill(0.5)
-    const blob = wav([block, block], 48000)
-    const view = new DataView(await blob.arrayBuffer())
-    const tag = (at: number) => String.fromCharCode(...new Uint8Array(view.buffer, at, 4))
-    expect([tag(0), tag(8), tag(36)]).toEqual(['RIFF', 'WAVE', 'data'])
-    expect(view.getUint32(24, true)).toBe(16000)
-    expect(view.getUint16(22, true)).toBe(1)
-    expect(view.getUint32(40, true)).toBe(3200 * 2) // 0.2 s of samples
-    expect(view.getInt16(44 + 1000 * 2, true)).toBe(Math.round(0.5 * 0x7fff - 0.5))
+    const view = new DataView(pcm16([block, block], 48000))
+    expect(view.byteLength).toBe(3200 * 2) // 0.2 s of samples
+    expect(view.getInt16(1000 * 2, true)).toBe(Math.round(0.5 * 0x7fff - 0.5))
+    expect(new DataView(pcm16([new Float32Array(480).fill(2)], 48000)).getInt16(0, true)).toBe(0x7fff)
   })
 
   it('opens on speech over steady engine noise and not on the noise itself', () => {

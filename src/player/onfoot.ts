@@ -357,11 +357,13 @@ export async function onFoot(d: Deps) {
     }
     consider({ kind: 'door' }, fit.handle(), 0.16, 2.2, 'plane')
     if (fit.open > 0.8) {
-      // Hands full, the whole doorway takes the load; empty-handed, it is the way in.
-      if (!h) consider({ kind: 'board' }, fit.doorway(), 0.32, 2.2, 'plane')
-      else if (freeSlot(h.kind) >= 0) {
+      // Arms full of a load, the whole doorway takes it. Otherwise the doorway is the way in, with
+      // a gun in hand slung on the way up, and the baggage bay behind the seat takes the gun.
+      const load = h && I.slotOf[h.kind] === 'hands'
+      if (!load) consider({ kind: 'board' }, fit.doorway(), 0.32, 2.2, 'plane')
+      if (h && freeSlot(h.kind) >= 0) {
         consider({ kind: 'stow' }, fit.cargoReach(), 0.6, 2.8, 'plane')
-        consider({ kind: 'stow' }, fit.doorway(), 0.6, 2.8, 'plane')
+        if (load) consider({ kind: 'stow' }, fit.doorway(), 0.6, 2.8, 'plane')
       }
     }
     if (h?.kind === 'jerrycan') {

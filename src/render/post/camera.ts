@@ -1,7 +1,8 @@
+import { sharpen } from './temporal'
 import { reconstruct } from '../upscale'
 import { bilateral, depth } from './occlusion'
 
-export const cameraImage = reconstruct + depth + bilateral + /* glsl */ `
+export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstruct) + depth + (temporal ? '' : bilateral) + /* glsl */ `
   uniform sampler2D closeBloom, wideBloom;
   uniform float sharpness;
   uniform vec3 sunUV;
@@ -9,7 +10,7 @@ export const cameraImage = reconstruct + depth + bilateral + /* glsl */ `
   #ifdef MOTION
     uniform mat4 previousClip;
     vec3 expose(vec3 c) {
-      float d = texture2D(sceneDepth, vUv).r;
+      float d = texture2D(sceneDepth, ${temporal ? 'vUv-jitter' : 'vUv'}).r;
       vec4 last = previousClip * vec4(2. * vec3(vUv, d) - 1., 1.);
       vec2 velocity = (last.xy / max(.001,last.w) - (vUv*2.-1.)) * .5;
       // 72 degree shutter, limited to four source pixels either side.
@@ -42,8 +43,9 @@ export const cameraImage = reconstruct + depth + bilateral + /* glsl */ `
     #ifdef MOTION
       c = expose(c);
     #endif
-    c *= 1. - obscurance(vUv, distanceAt(vUv));
-    vec3 spill = mix(texture2D(closeBloom,vUv).rgb, texture2D(wideBloom,vUv).rgb,.64);
+    vec2 sourceUV = ${temporal ? 'vUv-jitter' : 'vUv'};
+    ${temporal ? '' : 'c *= 1. - obscurance(sourceUV, distanceAt(sourceUV));'}
+    vec3 spill = mix(texture2D(closeBloom,sourceUV).rgb, texture2D(wideBloom,sourceUV).rgb,.64);
     c += .095 * spill + glare();
     // Cool skylight in the shade, straw-coloured sun on the gravel. Retain
     // neutral whites and keep the grade out of the instrument paint.

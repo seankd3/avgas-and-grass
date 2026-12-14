@@ -18,6 +18,7 @@ export const defaultQuality = quality.medium
 const cabin = 1
 
 export type QualitySettings = {
+  readonly temporal?: boolean
   readonly post: PostQuality
   readonly world: number
   readonly cockpit: number
@@ -87,12 +88,12 @@ export function createPipeline(
     post?.dispose()
     post = undefined
     if (currentScale) {
-      post = createPost(renderer, tier, motion)
+      post = createPost(renderer, tier, motion, settings.temporal)
       resize(currentScale)
     }
   }
   function resize(scale: number) {
-    if (!currentScale) post = createPost(renderer, tier, motion)
+    if (!currentScale) post = createPost(renderer, tier, motion, settings.temporal)
     currentScale = scale
     renderer.getDrawingBufferSize(buffer)
     const width = Math.max(1, Math.round(buffer.x * scale))
@@ -199,7 +200,9 @@ export function createPipeline(
         renderer.setViewport(0, 0, frame.image.width / ratio, frame.image.height / ratio)
       }
       if (post) renderer.setRenderTarget(post.world)
+      post?.history?.begin(camera, cockpit)
       renderer.render(scene, camera)
+      post?.history?.end()
       post?.render(camera, cockpit, direction, sun.intensity)
       if (frame) {
         renderer.copyFramebufferToTexture(frame)
@@ -239,6 +242,7 @@ export function createPipeline(
       scene.matrixWorldAutoUpdate = false
       renderer.render(scene, close)
     } finally {
+      post?.history?.end()
       if (post && renderer.getRenderTarget()) renderer.setRenderTarget(null)
       if (frame) renderer.setViewport(viewport)
       scene.matrixWorldAutoUpdate = update

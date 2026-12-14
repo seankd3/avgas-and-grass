@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { temporalAA, temporalSurface } from '../render/post/surface'
 import { bird, stature, type Species } from './behavior'
 
 // Volumetric impostors keep their silhouettes when seen vertically from a plane.
@@ -90,11 +91,20 @@ export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T
   const phase = new T.InstancedBufferAttribute(new Float32Array(limit * 2), 2).setUsage(T.DynamicDrawUsage)
   geometry.setAttribute('phase', phase)
   const material = new T.MeshLambertMaterial({ vertexColors: true })
+  // Visibility compacts these batches every frame. A slot is not an animal ID.
+  const history = temporalAA ? previousPoses(geometry, limit) : undefined
+  if (history) temporalSurface(material, { previousPosition: '(priorPose * vec4(priorVertex,1.)).xyz' })
   material.customProgramCacheKey = () => (bird(s) ? 'wing' : 'hoof')
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = 'attribute vec2 phase; attribute float motion;\n' + shader.vertexShader
+    if (history) shader.vertexShader = 'attribute mat4 priorPose; attribute vec2 priorPhase;\n' + shader.vertexShader
     if (bird(s)) {
-      shader.vertexShader = shader.vertexShader
+      shader.vertexShader = `
+        vec3 wingOffset(float side, float span, float wrist, float flap, float bend) {
+          return vec3(side*((span-wrist)*(cos(flap)-1.) + wrist*(cos(flap-bend)-1.)),
+                      (span-wrist)*sin(flap) + wrist*sin(flap-bend), -wrist*max(bend,0.)*.41);
+        }
+      ` + shader.vertexShader
         .replace(
           '#include <beginnormal_vertex>',
           `
@@ -114,15 +124,15 @@ export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T
           '#include <begin_vertex>',
           `
         #include <begin_vertex>
-        transformed.x += side * ((span-wrist)*(cos(flap)-1.) + wrist*(cos(flap-bend)-1.));
-        transformed.y += (span-wrist)*sin(flap) + wrist*sin(flap-bend);
-        transformed.z -= wrist * max(bend,0.) * .41;
+        transformed += wingOffset(side,span,wrist,flap,bend);
+        ${history ? 'vec3 priorVertex = position + wingOffset(side,span,wrist,motion*priorPhase.x,motion*priorPhase.y);' : ''}
       `,
         )
     } else {
       shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\n transformed.z += motion * phase.x;',
+        '#include <begin_vertex>\n transformed.z += motion * phase.x;' +
+          (history ? 'vec3 priorVertex = position + vec3(0.,0.,motion*priorPhase.x);' : ''),
       )
     }
   }
@@ -136,7 +146,7 @@ export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T
   const pose = new T.Object3D()
   return {
     mesh,
-    add(position: T.Vector3, yaw: number, size: number, cycle: number, dead: boolean, bend = 0) {
+    add(position: T.Vector3, yaw: number, size: number, cycle: number, dead: boolean, bend = 0, identity: object = position) {
       const i = mesh.count++
       pose.position.copy(position)
       pose.scale.setScalar(stature[s] * size)
@@ -145,8 +155,10 @@ export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T
       pose.updateMatrix()
       mesh.setMatrixAt(i, pose.matrix)
       phase.setXY(i, cycle, bend)
+      history?.record(i, identity, pose.matrix, cycle, bend)
     },
     finish() {
+      history?.finish(mesh.count)
       mesh.visible = mesh.count > 0
       if (!mesh.visible) return
       // A distant eagle should only upload one transform and one phase,
@@ -161,6 +173,39 @@ export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T
       geometry.dispose()
       material.dispose()
       mesh.dispose()
+    },
+  }
+}
+
+// Store by identity so that culling a neighbour never transfers its velocity.
+export function previousPoses(geometry: T.BufferGeometry, limit: number) {
+  const matrices = new T.InstancedBufferAttribute(new Float32Array(limit * 16), 16).setUsage(T.DynamicDrawUsage)
+  const phases = new T.InstancedBufferAttribute(new Float32Array(limit * 2), 2).setUsage(T.DynamicDrawUsage)
+  geometry.setAttribute('priorPose', matrices)
+  geometry.setAttribute('priorPhase', phases)
+  const records = new WeakMap<object, { frame: number; pose: T.Matrix4; cycle: number; bend: number }>()
+  let frame = 0
+  return {
+    record(i: number, id: object, pose: T.Matrix4, cycle: number, bend: number) {
+      const last = records.get(id)
+      const valid = last && last.frame === frame - 1
+      matrices.set((valid ? last.pose : pose).elements, i * 16)
+      phases.setXY(i, valid ? last.cycle : cycle, valid ? last.bend : bend)
+      if (last) {
+        last.frame = frame
+        last.pose.copy(pose)
+        last.cycle = cycle
+        last.bend = bend
+      } else records.set(id, { frame, pose: pose.clone(), cycle, bend })
+    },
+    finish(count: number) {
+      frame++
+      if (!count) return
+      for (const attribute of [matrices, phases]) {
+        attribute.clearUpdateRanges()
+        attribute.addUpdateRange(0, count * attribute.itemSize)
+        attribute.needsUpdate = true
+      }
     },
   }
 }

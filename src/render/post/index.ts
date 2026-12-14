@@ -2,6 +2,7 @@ import * as T from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { fullscreen } from '../upscale'
 import { bloom } from './bloom'
+import { temporal } from './temporal'
 import { cameraImage } from './camera'
 import { occlusion, visibility } from './occlusion'
 
@@ -17,15 +18,19 @@ export type PostQuality = keyof typeof postQuality
 // four bytes per sample, including highlights above display white.
 const hdr = { format: T.RGBFormat, type: T.UnsignedInt101111Type } as const
 
-export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion: boolean) {
+export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion: boolean, taau = false) {
   const preset = postQuality[tier]
   if (!preset || !renderer.extensions.get('EXT_color_buffer_float')) return
   const { spread } = preset
-  const gl = renderer.getContext() as WebGL2RenderingContext
-  const samples: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.R11F_G11F_B10F, gl.SAMPLES)
-  if (!samples?.includes(4)) return
+  if (!taau) {
+    const gl = renderer.getContext() as WebGL2RenderingContext
+    const samples: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.R11F_G11F_B10F, gl.SAMPLES)
+    if (!samples?.includes(4)) return
+  }
+  // Three uses zero for a single-sample texture. Any positive count
+  // requests multisample renderbuffers and a resolve, even one.
   const world = new T.WebGLRenderTarget(1, 1, {
-    ...hdr, samples: 4, depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType),
+    ...hdr, samples: taau ? 0 : 4, count: taau ? 2 : 1, depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType),
   })
   const contact = new T.WebGLRenderTarget(1, 1, {
     format: T.RGFormat, type: T.HalfFloatType, depthBuffer: false,
@@ -42,6 +47,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
     contactRange: { value: 130 },
     sceneDepth: { value: world.depthTexture }, texel: { value: texel }, clipPlanes: { value: clipPlanes },
   }
+  const history = taau ? temporal(renderer, world, texel, clipPlanes, contact.texture, shared.contactRange) : undefined
   const screen = { vertexShader: fullscreen, depthTest: false, depthWrite: false, toneMapped: false }
   const ao = new T.ShaderMaterial({
     ...screen, fragmentShader: occlusion, defines: { TAPS: preset.taps },
@@ -54,10 +60,10 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
     ...screen, fragmentShader: bloom, uniforms: { source: { value: close.texture } },
   })
   const finish = new T.ShaderMaterial({
-    ...screen, toneMapped: true, fragmentShader: cameraImage,
+    ...screen, toneMapped: true, fragmentShader: cameraImage(taau),
     defines: { CAMERA_HDR: 1, MOTION: motion },
     uniforms: {
-      ...shared, frame: { value: world.texture }, contact: { value: contact.texture },
+      ...shared, ...history?.shared, frame: { value: world.texture }, contact: { value: contact.texture },
       closeBloom: { value: close.texture }, wideBloom: { value: wide.texture },
       sharpness: { value: 0 }, sunUV: { value: sunUV }, aspect: { value: 1 },
       previousClip: { value: previousClip },
@@ -71,6 +77,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
   }
   function resize(width: number, height: number, scale: number) {
     world.setSize(width, height)
+    history?.resize()
     contact.setSize(Math.ceil(width / 2), Math.ceil(height / 2))
     close.setSize(Math.ceil(width / 4), Math.ceil(height / 4))
     wide.setSize(Math.ceil(width / spread), Math.ceil(height / spread))
@@ -84,6 +91,11 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
     clipPlanes.set(camera.near, camera.far)
     const p = camera.projectionMatrix.elements
     frustum.set(2 / p[0], 2 / p[5], (p[8] - 1) / p[0], (p[9] - 1) / p[5])
+    if (history) {
+      const shift = history.shared.jitter.value
+      frustum.z += shift.x * frustum.x
+      frustum.w += shift.y * frustum.y
+    }
     sunUV.copy(direction).transformDirection(camera.matrixWorldInverse)
     const facing = -sunUV.z
     if (cockpit && facing > 0) {
@@ -108,13 +120,15 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       pass(ao, contact)
       pass(bright, close)
       pass(blur, wide)
+      if (history) finish.uniforms.frame.value = history.accumulate(camera, cockpit, pass)
       pass(finish, null)
     } finally {
       renderer.autoClear = prevClear
     }
   }
   function dispose() {
+    history?.dispose()
     for (const resource of [world, contact, close, wide, ao, bright, blur, finish, quad]) resource.dispose()
   }
-  return { world, resize, render, dispose }
+  return { world, history, resize, render, dispose }
 }

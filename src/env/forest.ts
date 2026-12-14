@@ -3,6 +3,7 @@ import { crownColor, crownGeometry, crownSampling, sideUV } from './crowns'
 import { scatter } from './scatter'
 import { capacity, coverReach, groundPlots } from './flora/cover'
 import { treeIndex } from '../render/plots'
+import { temporalSurface } from '../render/post/surface'
 import { reflectLayer } from '../render/reflection'
 import { random } from '../land'
 import { crownRange, flyway, streamStands } from './stands'
@@ -41,16 +42,31 @@ function populate(surface: Surface, obstacles: Obstacle[]) {
 // Let each LOD reach full MSAA coverage before its neighbour recedes.
 // Both write depth, so the overlap cannot reveal the ground through a crown.
 const fade = `smoothstep(24., ${nearEnd}., distance(cameraPosition, instanceMatrix[3].xyz))`
-function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>) {
+export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, previousTime: T.IUniform<number>) {
   const mat = new T.MeshBasicMaterial({ map: crowns, alphaToCoverage: true, side: T.DoubleSide })
+  temporalSurface(mat, { previousPosition: 'priorCrown', reactive: .015 })
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.previousWind = previousTime
     shader.uniforms.wind = time
     shader.uniforms.sun = { value: sunlight }
     const vars = 'varying vec2 secondUV; varying vec3 above; varying vec3 weights; varying float visibility;\n'
     shader.vertexShader =
       vars +
       'uniform float wind; uniform vec3 sun;\n' +
-      sideUV +
+      sideUV + `
+      uniform float previousWind;
+      vec3 cardOffset(vec3 view, vec3 right, float w, float h, out vec3 up) {
+        float top=smoothstep(.69,.98,view.y);
+        up=mix(vec3(0.,1.,0.),cross(view,right)*w/h,top);
+        return right*position.x*w+up*position.y*h+vec3(0.,h*mix(.49,.72,top),0.);
+      }
+      vec3 cardRight(vec3 eye) {
+        return normalize(vec3(eye.z,0.,-eye.x)+vec3(.0001,0.,0.));
+      }
+      float sway(float seconds, float h, vec3 root) {
+        return .008*h*uv.y*uv.y*sin(seconds*1.9+dot(root.xz,vec2(.15,.21)));
+      }
+      ` +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
@@ -94,7 +110,7 @@ function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>) {
         visibility*=relief*(.38+.62*uv.y);
       } else {
         vec3 view=eye/dist;
-        vec3 right=normalize(vec3(eye.z,0.,-eye.x)+vec3(.0001,0.,0.));
+        vec3 right=cardRight(eye);
         // L1 barycentric weights on the visible face of the upper
         // octahedron. The outgoing view has zero weight at each seam.
         vec2 local=view.xz*rotate;
@@ -106,13 +122,22 @@ function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>) {
         vec2 axis=right.xz*rotate;
         vec2 overhead=vec2(.5)+axis*position.x+vec2(axis.y,-axis.x)*position.y;
         above=vec3(overhead,id);
-        float top=smoothstep(.69,.98,view.y);
-        vec3 up=mix(vec3(0.,1.,0.),cross(view,right)*w/h,top);
-        offset=right*position.x*w+up*position.y*h+vec3(0.,h*mix(.49,.72,top),0.);
+        vec3 up;
+        offset=cardOffset(view,right,w,h,up);
         outward=normalize(view*.64+right*position.x*2.+up*position.y);
         light=.92+.55*dot(outward,sun);
       }
-      offset.x+=.008*h*uv.y*uv.y*sin(wind*1.9+dot(root.xz,vec2(.15,.21)));
+      #ifdef TEMPORAL_COVERAGE
+        // Sprays are fixed to the trunk. Impostors also turn with the eye.
+        vec3 priorCrown=offset;
+        if (!spray) {
+          vec3 oldEye=taaEye-root, oldUp;
+          priorCrown=cardOffset(normalize(oldEye),cardRight(oldEye),w,h,oldUp);
+        }
+        priorCrown.x+=sway(previousWind,h,root);
+        priorCrown+=root;
+      #endif
+      offset.x+=sway(wind,h,root);
       vec3 transformed=offset/vec3(w,h,w);
       vec3 tint=vec3(instanceColor.g,instanceColor.b,instanceColor.b*.88);
       vColor.rgb=tint*clamp(.38+.69*offset.y/h,.38,1.07)*light;
@@ -268,11 +293,11 @@ function branchMaterial(
 }
 
 export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) {
-  const time = { value: 0 }
+  const time = { value: 0 }, previousTime = { value: 0 }
   const stands = populate(surface, obstacles)
   const { models, branches, crowns, detail } = treeModels()
   const cards = crownGeometry()
-  const far = crownsMaterial(crowns, time)
+  const far = crownsMaterial(crowns, time, previousTime)
   const close = branchMaterial(detail, time)
   function batch(g: T.BufferGeometry, mat: T.Material, size: number) {
     const mesh = new T.InstancedMesh(g, mat, size)
@@ -327,6 +352,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
     shadows: shadows.texture,
     crowns: { atlas: crowns, branches },
     update(seconds: number, camera: T.Vector3) {
+      previousTime.value = time.value
       time.value = seconds
       surrounding.update(camera)
       shadows.update(camera)

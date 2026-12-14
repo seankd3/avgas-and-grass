@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { setSurfaceMaterial } from '../weather/sky'
 import { altitude, localPoint, random, type Strip } from '../land'
+import { temporalSurface } from '../render/post/surface'
 import { batch } from '../wildlife/distance'
 import { silhouette } from '../wildlife/distance'
 
@@ -23,6 +24,7 @@ export function grass(scene: T.Scene) {
   const bent = original.clone()
   const wash = new T.Vector4(),
     direction = new T.Vector2()
+  temporalSurface(bent, { reactive: .35 })
   bent.onBeforeCompile = (shader) => {
     shader.uniforms.wash = { value: wash }
     shader.uniforms.aft = { value: direction }
@@ -115,7 +117,7 @@ export function flush(scene: T.Scene) {
       position.x += Math.sin(b.yaw) * d
       position.z += Math.cos(b.yaw) * d
       position.y += 5 * (1 - Math.exp(-t)) + t * (b.rate - 6) * 0.62
-      flock.add(position, b.yaw, 0.9, Math.sin(t * b.rate * 2.8) * 0.69, false)
+      flock.add(position, b.yaw, 0.9, Math.sin(t * b.rate * 2.8) * 0.69, false, 0, b)
     }
     flock.finish()
   }

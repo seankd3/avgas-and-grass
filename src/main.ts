@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
+import { temporalAA } from './render/post/surface'
 import type { PostQuality } from './render/post'
 import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
 import { altitude, clamp, runway, smooth, strips, worldReady } from './land'
@@ -105,7 +106,7 @@ const pipeline = createPipeline(
   scene,
   aircraftModel.root,
   world.weather.sun,
-  activeQuality,
+  { ...activeQuality, temporal: temporalAA },
   world.prepareReflection,
 )
 // The career: jobs on the office corkboard, the kneeboard, cargo, the radio and the logbook.

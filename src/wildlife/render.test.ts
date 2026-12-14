@@ -4,7 +4,7 @@ import { Behavior } from './behavior'
 import { plumage } from './flight'
 import { packCoat, unpackCoat } from './parts'
 import { anatomy, buildParts } from './rig'
-import { batch, silhouette } from './distance'
+import { batch, previousPoses, silhouette } from './distance'
 
 describe('worker wildlife meshes', () => {
   it('keeps skin ranges, tip weights and wet surfaces across worker transfer', () => {
@@ -79,4 +79,20 @@ describe('worker wildlife meshes', () => {
       }
     },
   )
+})
+
+it('tracks previous wing poses by animal across instance compaction, resetting after culling', () => {
+  const geometry = new T.BufferGeometry()
+  const history = previousPoses(geometry, 2)
+  const a = {}, b = {}
+  history.record(0, a, new T.Matrix4().makeTranslation(1,0,0), .3, .1)
+  history.record(1, b, new T.Matrix4().makeTranslation(8,0,0), .8, -.1)
+  history.finish(2)
+  history.record(0, b, new T.Matrix4().makeTranslation(9,0,0), .9, .2)
+  expect(geometry.attributes.priorPose.array[12]).toBe(8)
+  expect(geometry.attributes.priorPhase.getX(0)).toBeCloseTo(.8)
+  history.finish(1)
+  history.record(0, a, new T.Matrix4().makeTranslation(2,0,0), .4, .2)
+  expect(geometry.attributes.priorPose.array[12]).toBe(2)
+  expect(geometry.attributes.priorPhase.getX(0)).toBeCloseTo(.4)
 })

@@ -12,18 +12,26 @@ export class Region {
   head = new Uint16Array(cells)
   flow = new Uint8Array(cells)
   water = new Uint8Array(cells)
-  habitat = new Uint8Array(9 * cells)
+  habitat: Uint8Array
+  constructor(chartOnly = false) {
+    // The chart worker only prints elevation and water.
+    this.habitat = new Uint8Array(chartOnly ? 0 : 9 * cells)
+  }
   surface?: Uint8Array
 
   // One bit of information per 160 m square avoids evaluating all three
   // analytic tidal systems at every inland terrain sample. Include a full
   // block of halo so sub-grid bends and the transition band stay exact.
   coast = new Uint8Array(blocks * blocks)
-  indexCoast() {
+  freshwater = new Uint8Array(blocks * blocks)
+  indexWater() {
     for (let z = 0; z < width; z++) {
       for (let x = 0; x < width; x++) {
-        if (this.water[z * width + x] === 255)
-          this.coast[(z >> 3) * blocks + (x >> 3)] = 2
+        const water = this.water[z * width + x]
+        if (!water) continue
+        const block = (z >> 3) * blocks + (x >> 3)
+        if (water === 255) this.coast[block] = 2
+        else this.freshwater[block] = Math.max(this.freshwater[block], depth(water))
       }
     }
     for (let i = 0; i < this.coast.length; i++) {
@@ -39,13 +47,25 @@ export class Region {
     return this.coast[Math.floor((z + limit) / 160) * blocks + Math.floor((x + limit) / 160)]
   }
 
+  // Include both sides of the reconstruction kernel, also across tile seams.
+  hasFreshwater(x: number, z: number, size: number, minDm: number) {
+    const endX = Math.min(blocks - 1, Math.floor((x + size + limit + 40) / 160))
+    const endZ = Math.min(blocks - 1, Math.floor((z + size + limit + 40) / 160))
+    const startX = Math.max(0, Math.floor((x + limit - 40) / 160))
+    const startZ = Math.max(0, Math.floor((z + limit - 40) / 160))
+    for (let row = startZ; row <= endZ; row++)
+      for (let col = startX; col <= endX; col++)
+        if (this.freshwater[row * blocks + col] > minDm) return true
+    return false
+  }
+
   put(row: number, col: number, bytes: Uint8Array) {
     if (bytes.length !== 13 * count) throw Error('Invalid world tile')
     let k = 0
     for (let z = 0; z < side; z++) {
       let h = 0
       let i = (row * (side - 1) + z) * width + col * (side - 1)
-      for (let p = 0; p < 9; p++) {
+      for (let p = 0; p * cells < this.habitat.length; p++) {
         const offset = (4 + p) * count + k
         this.habitat.set(bytes.subarray(offset, offset + side), p * cells + i)
       }
@@ -64,20 +84,22 @@ export let region: Region | undefined
 export async function loadRegion(
   read: (row: number, col: number) => Promise<Uint8Array>,
   surface?: Promise<Uint8Array>,
+  chartOnly = false,
 ) {
-  const data = new Region()
+  const data = new Region(chartOnly)
   const tiles = Array.from({ length: 25 }, async (_, k) => {
     const row = Math.floor(k / 5), col = k % 5
     data.put(row, col, await read(row, col))
   })
   const [material] = await Promise.all([surface, ...tiles])
   data.surface = material
-  data.indexCoast()
+  data.indexWater()
   region = data
 }
 
+const chartWorker = typeof self !== 'undefined' && typeof document === 'undefined' && self.name === 'world-sim-chart'
 const requested = typeof location !== 'undefined' && (typeof document === 'undefined'
-  ? self.name === 'world-sim'
+  ? chartWorker || self.name === 'world-sim'
   : new URLSearchParams(location.search).get('world') === 'sim')
 
 async function readPlane(name: string) {
@@ -90,6 +112,7 @@ async function readPlane(name: string) {
 export const worldReady = requested ? loadRegion(
   (row, col) => readPlane(`${row}-${col}`),
   typeof document === 'undefined' ? undefined : readPlane('surface'),
+  chartWorker,
 ) : undefined
 
 // 255 denotes the tidal system, whose precise banks still come from land.ts.
@@ -110,20 +133,44 @@ export function elevation(data: Region, x: number, z: number) {
     + tz * ((1 - tx) * bed(data, i + width) + tx * bed(data, i + width + 1))) * 0.1
 }
 
-export function inland(x: number, z: number) {
-  if (!region || Math.abs(x) >= limit || Math.abs(z) >= limit) return 0
+function channel(code: number) {
+  return code > 220 && code < 255 ? 1 : 0
+}
+
+// Uniform cubic B-spline. Filtering occupancy independently of depth keeps
+// shallow diagonal links connected even where they meet deep channels.
+function coverage(left: number, a: number, b: number, right: number, t: number) {
+  const u = 1 - t
+  return (left*u*u*u + a*(4 - 6*t*t + 3*t*t*t)
+    + b*(4 - 6*u*u + 3*u*u*u) + right*t*t*t) / 6
+}
+
+function channelRow(w: Uint8Array, i: number, t: number) {
+  return coverage(channel(w[i-1]), channel(w[i]), channel(w[i+1]), channel(w[i+2]), t)
+}
+
+// Continue the water plane below the bank. Clamping here would snap the
+// shoreline to the next dry vertex of the terrain mesh.
+export function signedInland(x: number, z: number) {
+  if (!region || Math.abs(x) >= limit || Math.abs(z) >= limit) return -0.25
   const u = (x + limit) / 20, v = (z + limit) / 20
   const a = Math.floor(u), b = Math.floor(v)
   const i = b * width + a, tx = u - a, tz = v - b
   const w = region.water
   const nw = depth(w[i]), ne = depth(w[i+1]), sw = depth(w[i+width]), se = depth(w[i+width+1])
-  if (!(nw || ne || sw || se)) return 0
-  // A tributary is narrower than one cell. Clip the interpolation halo
-  // at its banks instead of flooding the full width of two cells.
+  if (!(nw || ne || sw || se)) return -0.25
   const h = (1-tz)*((1-tx)*nw+tx*ne) + tz*((1-tx)*sw+tx*se)
-  if (w[i] > 220 || w[i+1] > 220 || w[i+width] > 220 || w[i+width+1] > 220)
-    return Math.max(0, h*1.78 - .78*Math.max(nw,ne,sw,se)) * .1
-  return h * .1
+  // Lake depths are measured from a common level. Preserve that level.
+  if ((nw && w[i] <= 220) || (ne && w[i+1] <= 220)
+    || (sw && w[i+width] <= 220) || (se && w[i+width+1] <= 220)) return h * 0.1
+  const cover = coverage(channelRow(w, i-width, tx), channelRow(w, i, tx),
+    channelRow(w, i+width, tx), channelRow(w, i+2*width, tx), tz)
+  const bank = (cover - 0.31) / 0.35
+  return Math.min(h, bank * Math.max(nw,ne,sw,se)) * 0.1
+}
+
+export function inland(x: number, z: number) {
+  return Math.max(0, signedInland(x, z))
 }
 
 export function runoff(x: number, z: number) {
@@ -136,7 +183,7 @@ export function runoff(x: number, z: number) {
 // Bilinear lookup in the same lattice as terrain. Two square-root densities
 // share a byte. Interpolate after decoding so cover is linear across seams.
 export function ecology(x: number, z: number) {
-  if (!region || Math.abs(x) > limit || Math.abs(z) > limit) return
+  if (!region?.habitat.length || Math.abs(x) > limit || Math.abs(z) > limit) return
   const u = (x + limit) / 20, v = (z + limit) / 20
   const a = Math.min(width - 2, Math.floor(u)), b = Math.min(width - 2, Math.floor(v))
   const i = b * width + a, tx = u - a, tz = v - b

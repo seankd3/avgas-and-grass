@@ -119,3 +119,51 @@ it('keeps the other tidal courses and their fixed braid centers clear', async ()
   for (let z = watersheds[2].join; z <= 21000; z += 12)
     if (altitude(easternRiver(z),z) >= 0) throw Error('Dry eastern course at ' + z)
 })
+
+it('places a continuous bank between mesh vertices on the shallow glacier fan', async () => {
+  const { patch } = await import('../src/env/patch')
+  const { channelGeometry } = await import('../src/env/water/channel')
+  const { signedInland, inland } = await import('../src/worldsim')
+  const { contactHeight } = await import('../src/land')
+  const x = 8960, z = -8060
+  const tile = patch(x,z,64)
+  const mesh = channelGeometry(tile,altitude)
+  const { position, flow } = mesh.attributes
+  const sample = dx => {
+    const k = Array.from({length:position.count},(_,k)=>k)
+      .find(k=>position.getX(k)===x+dx && position.getZ(k)===z && flow.getW(k)>=0)
+    expect(k).toBeDefined()
+    const d = flow.getZ(k)
+    expect(d).toBeCloseTo(signedInland(x+dx,z),5)
+    expect(position.getY(k)).toBeCloseTo(altitude(x+dx,z)+d,4)
+    expect(contactHeight(x+dx,z)).toBeCloseTo(altitude(x+dx,z)+Math.max(0,d),4)
+    return d
+  }
+  const wet = sample(12), dry = sample(16)
+  expect(wet).toBeGreaterThan(0)
+  expect(dry).toBeLessThan(0)
+  const edge = 12+4*wet/(wet-dry)
+  expect(edge).toBeGreaterThan(13)
+  expect(Math.abs(signedInland(x+edge,z))).toBeLessThan(.003)
+  expect(inland(x+16,z)).toBe(0)
+  mesh.dispose()
+  tile.dispose()
+})
+
+it('keeps the freshwater index conservative at seams and the chart free of habitat data', async () => {
+  const { Region } = await import('../src/worldsim')
+  const chart = new Region(true)
+  chart.put(0,0,gunzipSync(await readFile('public/worldsim/0-0.bin')))
+  expect(chart.habitat.byteLength).toBe(0)
+  expect(chart.head[4422]).toBe(region.head[4422])
+  expect(chart.water[4422]).toBe(region.water[4422])
+  let checked = 0
+  for (let z=-22000; z<=22000; z+=160) for (let x=-22000; x<=22000; x+=160) {
+    const code = region.water[(z/20+1100)*2201+x/20+1100]
+    if (!code || code===255) continue
+    if (!region.hasFreshwater(x-64,z-64,32,0)) throw Error('Missing wet neighbour at '+x+','+z)
+    checked++
+  }
+  expect(checked).toBeGreaterThan(50)
+  expect(region.hasFreshwater(23000,0,128,0)).toBe(false)
+})

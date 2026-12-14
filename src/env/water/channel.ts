@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { inland, region, runoff } from '../../worldsim'
+import { signedInland, region, runoff } from '../../worldsim'
+import { cells } from '../patch'
 import { bank, clamp, river, smooth, waterWidth } from '../../land'
 
 type Surface = (x: number, z: number) => number
@@ -72,14 +73,18 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
   // Raised lakes and tributaries share the water draw and the terrain
   // diagonal. Interpolate signed depth to clip against the dry vertices.
   const spacing = Math.abs(positions[3] - positions[0])
-  const raised = region && spacing <= 32
+  // Streaming refines nearby patches to 4 m or finer. The wet gravel
+  // shader reaches zero opacity at 64 m, well before the 8 m LOD.
+  const beachVisible = !region || spacing < 8
+  const raised = region && spacing <= 32 &&
+    region.hasFreshwater(positions[0], positions[2], spacing * cells, spacing <= 8 ? 0 : 14)
     ? new Float32Array(positions.length / 3) : undefined
   if (raised) {
     for (let i = 0; i < raised.length; i++) {
-      const depth = inland(positions[3 * i], positions[3 * i + 2])
+      const depth = signedInland(positions[3 * i], positions[3 * i + 2])
       // Suppress sub-pixel runoff as the terrain grid coarsens. A lone
       // wet vertex on a distant LOD otherwise flashes like a wide lake.
-      raised[i] = spacing <= 8 || depth > 1.4 ? depth : 0
+      raised[i] = spacing <= 8 || depth > 1.4 ? depth : -2
     }
   }
   const vertices = new Map<number, number>()
@@ -114,7 +119,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     const index = position.length / 3
     upstream!.set(i, index)
     const x = positions[i * 3], z = positions[i * 3 + 2]
-    const depth = raised![i] || -2
+    const depth = raised![i]
     const sample = runoff(x, z)
     const speed = sample?.stream ? Math.min(3, 0.025 * Math.sqrt(sample.area)) : 0
     const angle = sample?.angle ?? 0
@@ -129,7 +134,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
       yc = positions[c * 3 + 1]
     const low = Math.min(ya, yb, yc)
     const stream = raised && Math.max(raised[a], raised[b], raised[c]) > 0.05
-    if (!stream && low > 0.65) return
+    if (!stream && low > (beachVisible ? 0.65 : 0)) return
     // The vertical skirts that hide cracks between tiles have no plan area.
     const abX = positions[b * 3] - positions[a * 3],
       abZ = positions[b * 3 + 2] - positions[a * 3 + 2]
@@ -140,7 +145,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
       indices.push(fresh(a), fresh(b), fresh(c))
       return
     }
-    if (Math.max(ya, yb, yc) > 0) shore.push(vertex(a, true), vertex(b, true), vertex(c, true))
+    if (beachVisible && Math.max(ya, yb, yc) > 0) shore.push(vertex(a, true), vertex(b, true), vertex(c, true))
     if (low <= 0) indices.push(vertex(a, false), vertex(b, false), vertex(c, false))
   }
   for (let k = 0; k < triangles.length; k += 3)

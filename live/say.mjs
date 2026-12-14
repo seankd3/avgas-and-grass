@@ -5,9 +5,15 @@
 //   node live/say.mjs idle
 const [what, ...words] = process.argv.slice(2)
 const text = words.join(' ').trim()
-const update = { working: { working: text }, done: { done: text }, idle: { working: '' } }[what]
-if (!update || (what !== 'idle' && !text)) {
-  console.error('usage: say.mjs working|done TEXT, or say.mjs idle')
+const update = {
+  working: { working: text },
+  done: { done: text },
+  ask: { ask: text },
+  idle: { working: '' },
+  clear: { ask: '' },
+}[what]
+if (!update || (!['idle', 'clear'].includes(what) && !text)) {
+  console.error('usage: say.mjs working|done|ask TEXT, or say.mjs idle|clear')
   process.exit(2)
 }
 const base = process.env.LIVE_URL ?? 'http://127.0.0.1:5178'

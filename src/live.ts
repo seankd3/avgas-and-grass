@@ -2,7 +2,7 @@
 // screenshot and game state to the dev server, and shows what the developer is working on.
 import './live.css'
 
-type Status = { working: string; done: { text: string; at: number }[] }
+type Status = { working: string; ask?: string; done: { text: string; at: number }[] }
 type Mic = 'off' | 'waiting' | 'blocked' | 'listening' | 'hearing' | 'sending'
 
 const rate = 16000
@@ -99,6 +99,8 @@ export class Live {
   private status: Status = { working: '', done: [] }
   private readonly box = document.createElement('aside')
   private readonly toast = document.createElement('div')
+  // A large card for when the developer needs an answer or has something important to show.
+  private readonly question = document.createElement('div')
   private toastTimer = 0
   private readonly cleanup: (() => void)[] = []
   // Game state sent with each note. The game replaces it when its code is swapped.
@@ -108,7 +110,9 @@ export class Live {
     this.box.id = 'radio'
     this.toast.id = 'landed'
     this.toast.hidden = true
-    document.body.append(this.box, this.toast)
+    this.question.id = 'ask'
+    this.question.hidden = true
+    document.body.append(this.box, this.toast, this.question)
     const gesture = () => this.resume()
     addEventListener('pointerdown', gesture)
     addEventListener('keydown', gesture)
@@ -131,6 +135,7 @@ export class Live {
       clearTimeout(this.toastTimer)
       this.box.remove()
       this.toast.remove()
+      this.question.remove()
     })
     void fetch('/__live/status')
       .then((r) => r.json())
@@ -341,6 +346,12 @@ export class Live {
 
 
   private render() {
+    const ask = this.status.ask ?? ''
+    this.question.hidden = !ask
+    if (ask && this.question.dataset.last !== ask) {
+      this.question.innerHTML = '<small>Crew chief · reply by voice</small>' + escape(ask)
+      this.question.dataset.last = ask
+    }
     const suspended = this.suspended
     const label = suspended
       ? document.body.classList.contains('xbox')

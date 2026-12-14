@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileS
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-export type Status = { working: string; done: { text: string; at: number }[] }
+export type Status = { working: string; ask?: string; done: { text: string; at: number }[] }
 const keepDone = 6
 const maxBody = 8 * 1024 * 1024
 const python = process.env.GG_LIVE_PYTHON ?? join(homedir(), '.local/share/gg-live/.venv/bin/python')
@@ -193,14 +193,15 @@ export function live(): Plugin {
             return reply(202)
           }
           if (kind === 'status') {
-            const update = JSON.parse(data.toString() || '{}') as { working?: unknown; done?: unknown }
+            const update = JSON.parse(data.toString() || '{}') as { working?: unknown; done?: unknown; ask?: unknown }
             const text = (v: unknown) => v === undefined || typeof v === 'string'
-            if (!text(update.working) || !text(update.done)) return reply(400)
+            if (!text(update.working) || !text(update.done) || !text(update.ask)) return reply(400)
             if (typeof update.done === 'string' && update.done) {
               status.done = [{ text: update.done, at: Date.now() }, ...status.done].slice(0, keepDone)
               if (status.working === update.done) status.working = ''
             }
             if (typeof update.working === 'string') status.working = update.working
+            if (typeof update.ask === 'string') status.ask = update.ask
             writeFileSync(statusFile, JSON.stringify(status))
             send('gg:status', status)
             return reply(200, status)

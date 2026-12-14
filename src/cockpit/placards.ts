@@ -84,8 +84,8 @@ export function placards() {
       text(String(bearing || 360), x, y, 24, 52, row % 2 ? '#294467' : ink)
     }
   }
-  text('PIPER  AIRCRAFT  CORPORATION', 768, 642, 28, 455)
-  text('SUPER CUB     •     PA–18–150', 768, 689, 36, 445)
+  text('LOCK HAVEN  AIRCRAFT  WORKS', 768, 642, 28, 455)
+  text('MODEL     PA–18–150', 768, 689, 36, 445)
   text('REG.    N72AK          ENGINE    O–320', 768, 737, 25, 450)
   text('FUEL     2 × 18 U.S. GAL      100 LL', 768, 780, 24, 430)
   text('LOCK     /     RELEASE  ↗', 224, 866, 37, 407)

@@ -1417,7 +1417,10 @@ function restore(s: Snapshot | null | undefined) {
 }
 // A full reload (an HTML or server change) still loses fullscreen, so keep those rare.
 const hotKey = 'gg-hot'
-const saveForReload = () => sessionStorage.setItem(hotKey, JSON.stringify(snapshot()))
+const saveForReload = () => {
+  career.save() // the career saves every 30 s; a reload must not drop a load just put aboard
+  sessionStorage.setItem(hotKey, JSON.stringify(snapshot()))
+}
 function fromReload() {
   try {
     const s = JSON.parse(sessionStorage.getItem(hotKey) ?? 'null') as Snapshot | null

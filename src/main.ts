@@ -46,6 +46,29 @@ let yaw = 0,
   zoom = 1
 const eye = new T.Vector3(),
   temp = new T.Vector3()
+// `npm run live` adds the crew radio, which sends spoken notes with this snapshot of play.
+const live = import.meta.env.VITE_LIVE
+  ? new (await import('./live')).Live(canvas, () => ({
+      mode,
+      view: cockpit ? 'cockpit' : 'chase',
+      route: practice ? 'landing practice' : strips[from].name + ' → ' + p.target.name,
+      dialog: modal && $('heading').textContent,
+      airspeedKt: Math.round(p.speed * kt),
+      heightFt: Math.round(Math.max(0, p.agl) * ft),
+      verticalFtS: Math.round(p.vy * ft),
+      powerPct: Math.round(p.throttle * 100),
+      headingDeg: Math.round((360 + ((p.heading / rad) % 360)) % 360),
+      pitchDeg: Math.round(p.pitch / rad),
+      bankDeg: Math.round(p.bank / rad),
+      ground: p.ground,
+      wheels: p.wheels,
+      crash: p.crash,
+      distanceM: Math.round(p.distance),
+      position: [p.x, p.y, p.z].map(Math.round),
+      tip: $('tip').textContent,
+      input: usingPad ? 'xbox' : 'keyboard',
+    }))
+  : undefined
 const axis = (positive: string, negative: string) =>
   Number(keys.has(positive)) - Number(keys.has(negative))
 let frozen = false
@@ -304,6 +327,7 @@ function pollController(dt: number) {
   }
   if (!document.hasFocus() || !pad.active) return
   inputDevice(true)
+  if (pad.pressed(button.left)) live?.toggleMic()
   if (pad.pressed(button.view)) {
     if (modal === 'help') dismiss()
     else if (!modal || modal === 'pause') help()
@@ -334,6 +358,10 @@ function pollController(dt: number) {
   }
 }
 addEventListener('pointerdown', () => inputDevice(false))
+// Browsers start audio suspended after a reload until the next click or key press.
+const wakeSound = () => mode !== 'home' && sound.start()
+addEventListener('pointerdown', wakeSound)
+addEventListener('keydown', wakeSound)
 addEventListener('keydown', (e) => {
   if (e.altKey || e.ctrlKey || e.metaKey) return
   const k = e.code
@@ -341,6 +369,7 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return
   inputDevice(false)
   if (k === 'KeyM') return mute()
+  if (k === 'KeyV' && live) return live.toggleMic()
   if (modal) {
     if (k === 'Escape') return modal === 'result' ? home() : dismiss()
     if (k === 'KeyR' && mode !== 'home') return launch(from, practice)
@@ -572,8 +601,36 @@ function frame(now: number) {
   }
   world.update(camera, aircraftModel.root.position)
   renderer.render(scene, camera)
+  live?.afterRender()
   requestAnimationFrame(frame)
 }
-home()
+// Code edits during a dev session reload the page. Carry the flight across the reload.
+const hotKey = 'gg-hot'
+import.meta.hot?.on('vite:beforeFullReload', () => {
+  const s = { at: Date.now(), mode, cockpit, practice, from, paused: modal === 'pause', plane: { ...p }, eye: eye.toArray(), yaw, tilt }
+  sessionStorage.setItem(hotKey, JSON.stringify(s))
+})
+function restore() {
+  try {
+    const s = JSON.parse(sessionStorage.getItem(hotKey) ?? 'null')
+    sessionStorage.removeItem(hotKey)
+    if (!s || Date.now() - s.at > 60000 || s.mode === 'home') return false
+    from = s.from
+    practice = s.practice
+    Object.assign(p, s.plane)
+    setMode(s.mode)
+    cockpit = s.cockpit
+    if (s.mode === 'walk') {
+      eye.fromArray(s.eye)
+      yaw = s.yaw
+      tilt = s.tilt
+    }
+    if (s.paused) pause()
+    return true
+  } catch {
+    return false
+  }
+}
+if (!import.meta.hot || !restore()) home()
 visible('loading', false)
 requestAnimationFrame(frame)

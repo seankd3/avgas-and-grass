@@ -13,6 +13,7 @@ export const button = {
   leftStick: 10,
   up: 12,
   down: 13,
+  left: 14,
 } as const
 
 function axis(value: number, deadZone = 0.14) {

@@ -1,0 +1,175 @@
+// Live play loop for `npm run live`. The game posts voice notes and screenshots here.
+// Notes are transcribed locally and appended to .live/log.jsonl for the developer to act on.
+// The developer posts status lines (live/say.mjs), which are pushed to the game's crew radio panel.
+import type { Plugin, ViteDevServer } from 'vite'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { createInterface } from 'node:readline'
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+export type Status = { working: string; done: { text: string; at: number }[] }
+const keepDone = 6
+const maxBody = 8 * 1024 * 1024
+const python = process.env.GG_LIVE_PYTHON ?? join(homedir(), '.local/share/gg-live/.venv/bin/python')
+
+function body(req: IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const parts: Buffer[] = []
+    let size = 0
+    req.on('data', (part: Buffer) => {
+      size += part.length
+      if (size > maxBody) reject(new Error('too large'))
+      else parts.push(part)
+    })
+    req.on('end', () => resolve(Buffer.concat(parts)))
+    req.on('error', reject)
+  })
+}
+
+// One Python process keeps the model loaded. Replies arrive in request order.
+class Transcriber {
+  private child?: ChildProcessWithoutNullStreams
+  private waiting: ((text: string | Error) => void)[] = []
+
+  constructor(private readonly script: string) {}
+
+  text(path: string): Promise<string> {
+    const child = this.child ?? this.spawn()
+    return new Promise((resolve, reject) => {
+      this.waiting.push((reply) => (reply instanceof Error ? reject(reply) : resolve(reply)))
+      child.stdin.write(path + '\n')
+    })
+  }
+
+  private spawn() {
+    const child = (this.child = spawn(python, ['-I', this.script], {
+      env: { ...process.env, HF_HUB_OFFLINE: '1' },
+    }))
+    let errors = ''
+    child.stderr.on('data', (d: Buffer) => (errors = (errors + d).slice(-2000)))
+    createInterface({ input: child.stdout }).on('line', (line) => {
+      const reply = JSON.parse(line) as { ready?: boolean; text?: string; error?: string }
+      if (reply.ready) return
+      this.waiting.shift()?.(reply.error === undefined ? (reply.text ?? '') : new Error(reply.error))
+    })
+    const fail = (error: Error) => {
+      if (this.child !== child) return
+      this.child = undefined
+      for (const done of this.waiting.splice(0)) done(error)
+    }
+    child.on('error', fail)
+    child.on('exit', (code) => fail(new Error(`transcriber exited (${code}): ${errors.trim()}`)))
+    return child
+  }
+
+  stop() {
+    this.child?.kill()
+  }
+}
+
+export function live(): Plugin {
+  return {
+    name: 'gg-live',
+    apply: 'serve',
+    configureServer(server: ViteDevServer) {
+      if (!process.env.VITE_LIVE) return
+      const dir = join(server.config.root, '.live'),
+        notes = join(dir, 'notes'),
+        log = join(dir, 'log.jsonl'),
+        statusFile = join(dir, 'status.json')
+      let status: Status = { working: '', done: [] }
+      try {
+        status = JSON.parse(readFileSync(statusFile, 'utf8')) as Status
+      } catch {
+        /* First session. */
+      }
+      const transcriber = new Transcriber(join(server.config.root, 'live/transcribe.py'))
+      server.httpServer?.on('close', () => transcriber.stop())
+      const send = (event: string, data: unknown) => server.ws.send(event, data)
+
+      async function voice(id: string, wav: Buffer, state: unknown) {
+        const audio = join(notes, id + '.wav'),
+          shot = join(notes, id + '.jpg')
+        let text: string
+        try {
+          writeFileSync(audio, wav)
+          text = await transcriber.text(audio)
+        } catch (error) {
+          send('gg:heard', { id, text: '', error: 'Transcriber unavailable' })
+          server.config.logger.error('[live] ' + (error as Error).message)
+          return
+        }
+        // Drop noise that held the mic open but had no words.
+        if (!/[a-z0-9]/i.test(text)) {
+          rmSync(audio, { force: true })
+          rmSync(shot, { force: true })
+          send('gg:heard', { id, text: '' })
+          return
+        }
+        const note = { id, at: new Date().toISOString(), text, audio, shot, state }
+        try {
+          appendFileSync(log, JSON.stringify(note) + '\n')
+        } catch (error) {
+          server.config.logger.error('[live] ' + (error as Error).message)
+          return send('gg:heard', { id, text, error: 'Could not save the note' })
+        }
+        send('gg:heard', { id, text })
+      }
+
+      server.middlewares.use('/__live', (req: IncomingMessage, res: ServerResponse, next) => {
+        const url = new URL(req.url ?? '/', 'http://local')
+        const [kind, id = ''] = url.pathname.split('/').filter(Boolean)
+        const reply = (code: number, data: unknown = {}) => {
+          res.statusCode = code
+          res.setHeader('content-type', 'application/json')
+          res.end(JSON.stringify(data))
+        }
+        if (req.method === 'GET' && kind === 'status') return reply(200, status)
+        if (req.method !== 'POST') return next()
+        if ((kind === 'shot' || kind === 'voice') && !/^[\w-]{1,64}$/.test(id)) return reply(400)
+        body(req).then(
+          (data) => {
+            try {
+              mkdirSync(notes, { recursive: true })
+              handle(data)
+            } catch (error) {
+              server.config.logger.error('[live] ' + (error as Error).message)
+              reply(500)
+            }
+          },
+          () => reply(413),
+        )
+        function handle(data: Buffer) {
+          if (kind === 'shot') {
+            writeFileSync(join(notes, id + '.jpg'), data)
+            return reply(200)
+          }
+          if (kind === 'voice') {
+            let state: unknown = null
+            try {
+              state = JSON.parse(decodeURIComponent(String(req.headers['x-live-state'] ?? 'null')))
+            } catch {
+              /* State is optional context. */
+            }
+            void voice(id, data, state)
+            return reply(202)
+          }
+          if (kind === 'status') {
+            const update = JSON.parse(data.toString() || '{}') as { working?: string; done?: string }
+            if (update.done) {
+              status.done = [{ text: update.done, at: Date.now() }, ...status.done].slice(0, keepDone)
+              if (status.working === update.done) status.working = ''
+            }
+            if (update.working !== undefined) status.working = update.working
+            writeFileSync(statusFile, JSON.stringify(status))
+            send('gg:status', status)
+            return reply(200, status)
+          }
+          next()
+        }
+      })
+    },
+  }
+}

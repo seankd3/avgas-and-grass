@@ -44,6 +44,14 @@ Three.js draws the aircraft and procedural landscape. The flight model runs at 1
 
 This build covers one airplane and two strips. It has a tire swap, basic engine and wind audio, approximate collisions, and a limited walking area around the plane. Full aircraft assembly, structural damage, and weather are outside this prototype.
 
+## Live play loop
+
+`npm run live` serves the game at [127.0.0.1:5178](http://127.0.0.1:5178/) with a crew radio panel for developing while someone plays. It listens to the microphone and cuts a note at each pause. Each note is transcribed on this machine by Parakeet TDT 0.6B v2 and saved with a screenshot and flight state to `.live/log.jsonl`. Press **V** or **D-pad ←** to turn the mic off or on. The browser asks for mic permission once.
+
+The panel shows what was heard and what the developer is working on. Post status with `node live/say.mjs working "TEXT"`, `done "TEXT"` or `idle`. Code edits reload the page and the flight resumes where it was. After a reload, click or press a key to restore sound.
+
+Set up the transcriber once: `uv venv -p 3.12 ~/.local/share/gg-live/.venv && uv pip install --python ~/.local/share/gg-live/.venv/bin/python "onnx-asr[cpu,hub]"`, then load the model once with network access. Set `GG_LIVE_PYTHON` to use another interpreter. Notes and audio stay in `.live/`, which git ignores. The production build leaves the radio out.
+
 ## Verify
 
 - `npm test` exercises the flight model, landing surfaces, tires, obstacle collisions, reset and the full route.

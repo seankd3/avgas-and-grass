@@ -1,0 +1,109 @@
+#radio {
+  position: absolute;
+  top: calc(4.5% + 58px);
+  right: 3.5%;
+  z-index: 3;
+  width: min(330px, 44vw);
+  background: #101f23d9;
+  border: 1px solid #fff3;
+  border-top: 3px solid var(--amber);
+  border-radius: 5px;
+  padding: 10px 12px 4px;
+  font-size: 11px;
+  line-height: 1.45;
+  pointer-events: none;
+}
+#radio header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+#radio header b {
+  font: 600 15px var(--face);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+#radio header span {
+  flex: 1;
+  color: #d5d4c7;
+  text-align: right;
+}
+#radio kbd {
+  font: inherit;
+  border: 1px solid #fff5;
+  border-radius: 3px;
+  padding: 0 5px;
+}
+.xbox #radio kbd {
+  font-size: 0;
+}
+.xbox #radio kbd::before {
+  content: 'D-pad ←';
+  font-size: 11px;
+}
+#radio p {
+  margin: 0 0 7px;
+}
+#radio small {
+  display: block;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #b9b7a8;
+}
+#radio .heard {
+  color: #fff;
+  font-style: italic;
+}
+#radio .working small {
+  color: var(--amber);
+}
+#radio .working small::after {
+  content: ' ●';
+  animation: blink 1s steps(2) infinite;
+}
+#radio .done {
+  color: #c9c7b8;
+}
+#radio .done.fresh {
+  color: #afe697;
+}
+#radio .done.fresh small {
+  color: #afe697;
+}
+#radio .warn {
+  color: #ff9a7a;
+}
+.mic {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #6b6f6a;
+}
+.mic.listening {
+  background: #5f9a52;
+}
+.mic.hearing {
+  background: #8cff6e;
+  box-shadow: 0 0 8px #8cff6e;
+  animation: blink 0.6s infinite alternate;
+}
+.mic.sending,
+.mic.waiting {
+  background: var(--amber);
+}
+.mic.blocked {
+  background: #ff6a4a;
+}
+@keyframes blink {
+  to {
+    opacity: 0.35;
+  }
+}
+@media (max-aspect-ratio: 1/1) {
+  #radio {
+    top: auto;
+    bottom: 160px;
+  }
+}

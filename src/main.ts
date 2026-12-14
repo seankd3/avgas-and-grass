@@ -152,6 +152,8 @@ const eye = new T.Vector3(),
 const radio = import.meta.env.VITE_LIVE ? (await import('./live')).Live : undefined
 if (carried.live && !(radio && carried.live instanceof radio)) (carried.live as { dispose?: () => void }).dispose?.()
 const live = radio && (carried.live instanceof radio ? carried.live : new radio(canvas))
+// Records the flight path and view to .live/tracks for the evolution video (tools/evolution).
+if (import.meta.env.VITE_LIVE) (await import('./record/recorder')).track(() => ({ p, mode, modal, cockpit, orbit, tilt, lens, binoculars }))
 if (live)
   live.state = () => ({
       mode,

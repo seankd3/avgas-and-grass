@@ -95,7 +95,8 @@ export function live(): Plugin {
       const dir = join(server.config.root, '.live'),
         notes = join(dir, 'notes'),
         log = join(dir, 'log.jsonl'),
-        statusFile = join(dir, 'status.json')
+        statusFile = join(dir, 'status.json'),
+        tracks = join(dir, 'tracks')
       let status: Status = { working: '', done: [] }
       try {
         status = JSON.parse(readFileSync(statusFile, 'utf8')) as Status
@@ -164,7 +165,7 @@ export function live(): Plugin {
           foreign = true
         }
         if (foreign) return reply(403)
-        if ((kind === 'shot' || kind === 'voice') && !/^[\w-]{1,64}$/.test(id)) return reply(400)
+        if ((kind === 'shot' || kind === 'voice' || kind === 'track') && !/^[\w-]{1,64}$/.test(id)) return reply(400)
         body(req).then(
           (data) => {
             try {
@@ -191,6 +192,12 @@ export function live(): Plugin {
             }
             void voice(id, data, state)
             return reply(202)
+          }
+          // Flight recorder samples (src/record), one JSON object per line, for tools/evolution.
+          if (kind === 'track') {
+            mkdirSync(tracks, { recursive: true })
+            appendFileSync(join(tracks, id + '.jsonl'), data.toString().trim() + '\n')
+            return reply(200)
           }
           if (kind === 'status') {
             const update = JSON.parse(data.toString() || '{}') as { working?: unknown; done?: unknown; ask?: unknown }

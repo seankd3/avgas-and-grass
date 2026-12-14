@@ -4,6 +4,7 @@ import { stripDistance, strips } from '../land'
 import { shadeField } from './shade'
 import { plotSize } from './stands'
 import { groundBatch } from './groundBatch'
+import { groundRelief } from './tundra'
 
 it('casts shadows across plot seams and clears the reused slot after travelling', () => {
   const tree = { x: -2, z: 12, h: 14, width: 6 }
@@ -40,4 +41,33 @@ it('keeps rocks, scrub and woody debris deterministic and off the landing roll',
     }
     g.dispose()
   }
+})
+
+it('filters grit and litter independently, with no tilt in the distant mip', () => {
+  const map = groundRelief()
+  const { data, width, height, depth } = map.image
+  if (!data) throw Error('Missing ground texture')
+  expect(depth).toBe(2)
+  expect(data.byteLength).toBeLessThanOrEqual(8 * 1024 * 1024)
+  expect(map.generateMipmaps).toBe(true)
+  expect(map.minFilter).toBe(T.LinearMipmapLinearFilter)
+  expect([map.wrapS, map.wrapT]).toEqual([T.RepeatWrapping, T.RepeatWrapping])
+  const count = width * height
+  const layers = [0, 1].map((layer) => {
+    let dx = 0, dz = 0, relief = 0, tint = 0
+    for (let i = layer * count * 4; i < (layer + 1) * count * 4; i += 4) {
+      dx += data[i] - 127.5
+      dz += data[i + 1] - 127.5
+      relief += (data[i] - 127.5) ** 2 + (data[i + 1] - 127.5) ** 2
+      tint += data[i + 3]
+    }
+    expect(Math.abs(dx / count)).toBeLessThan(1)
+    expect(Math.abs(dz / count)).toBeLessThan(1)
+    return { relief, tint }
+  })
+  const [litter, gravel] = layers
+  expect(litter.relief).toBeGreaterThan(0)
+  expect(gravel.relief).toBeGreaterThan(litter.relief)
+  expect(litter.tint).toBeGreaterThan(gravel.tint)
+  map.dispose()
 })

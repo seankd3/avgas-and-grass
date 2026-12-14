@@ -1,4 +1,4 @@
-import { strips } from '../land'
+import { strips, worldReady } from '../land'
 import { projection } from './course'
 
 export const chartGrid = projection(strips)
@@ -9,7 +9,7 @@ export type Chart = { sheet: ImageBitmap; water: ImageBitmap }
 let cached: Promise<Chart> | undefined
 export function chart() {
   return cached ??= new Promise<Chart>((resolve, reject) => {
-    const worker = new Worker(new URL('./chart.worker.ts', import.meta.url), { type: 'module' })
+    const worker = new Worker(new URL('./chart.worker.ts', import.meta.url), { type: 'module', name: worldReady ? 'world-sim' : '' })
     worker.onmessage = ({ data }) => {
       worker.terminate()
       resolve(data)

@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { altitude, watersheds } from '../land'
+import { altitude, watersheds, worldReady } from '../land'
 import { reflectLayer } from '../render/reflection'
 import { rootSize as root } from './alpine/horizon'
 import { transition, transitionWeight } from './alpine/morph'
@@ -43,7 +43,7 @@ export function stream(
   const roots = new Map<number, Tile>()
   const last = new T.Vector3(Infinity, 0, 0)
   let worker = typeof Worker === 'undefined' ? undefined :
-    new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module' })
+    new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module', name: worldReady ? 'world-sim' : '' })
   let sequence = 0
   const jobs = new Map<number, Tile>()
   const requested = new Map<Tile, number>()

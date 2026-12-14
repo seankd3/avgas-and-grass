@@ -3,7 +3,7 @@ import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
 import type { PostQuality } from './render/post'
 import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
-import { altitude, clamp, runway, smooth, strips } from './land'
+import { altitude, clamp, runway, smooth, strips, worldReady } from './land'
 import { createNavigation } from './nav'
 import { createEffects } from './fx'
 import { aircraft } from './aircraft'
@@ -71,6 +71,14 @@ const postParam = queryParams.get('post') as PostQuality | null
 const baseQuality = qualityParam && qualityParam in quality ? quality[qualityParam] : defaultQuality
 const activeQuality =
   postParam && postParam in quality ? { ...baseQuality, post: postParam } : baseQuality
+if (worldReady) {
+  try {
+    await worldReady
+  } catch (error) {
+    $('loading').textContent = 'Could not load the simulated world. Reload or remove ?world=sim.'
+    throw error
+  }
+}
 const world = keepWorld ? carried.world! : landscape(scene, activeQuality.reflection)
 const keepAircraft = keepWorld && carried.aircraft === aircraft && !!carried.aircraftModel
 if (keepWorld && !keepAircraft && carried.aircraftModel) {

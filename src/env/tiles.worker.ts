@@ -1,5 +1,5 @@
 import type * as T from 'three'
-import { altitude } from '../land'
+import { altitude, worldReady } from '../land'
 import { groundBatch } from './groundBatch'
 import { patch } from './patch'
 import { distantRoots } from './treeline'
@@ -20,7 +20,8 @@ function pack(g: T.BufferGeometry, transfer: Transferable[]) {
 export type Packed = ReturnType<typeof pack>
 export type FinishedTile = { id: number; land: Packed; water?: Packed; brush?: Packed | null; crowns?: ReturnType<typeof distantRoots> }
 
-self.onmessage = ({ data: { id, x, z, size, brush } }) => {
+self.onmessage = async ({ data: { id, x, z, size, brush } }) => {
+  if (worldReady) await worldReady
   const tile = patch(x, z, size)
   const water = channelGeometry(tile, altitude)
   const transfer: Transferable[] = []

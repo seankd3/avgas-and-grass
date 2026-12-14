@@ -1,3 +1,6 @@
+import { elevation, region, inland } from './worldsim.ts'
+export { worldReady } from './worldsim.ts'
+
 export const clamp = (n: number, lo = 0, hi = 1) => Math.max(lo, Math.min(n, hi))
 export const blend = (a: number, b: number, t: number) => a + (b - a) * t
 export function smooth(a: number, b: number, x: number) {
@@ -235,6 +238,7 @@ export function ice(x: number, z: number) {
 }
 
 export function barren(x: number, z: number) {
+  if (region && inland(x, z) > 0.05) return true
   if (z >= eastern.join) return false
   if (ice(x, z) > 0.21) return true
   return headwaters.some((source) => {
@@ -354,6 +358,30 @@ function ground(x: number, z: number, d: number) {
 }
 export function altitude(x: number, z: number) {
   const d = bank(x, z)
+  if (region && d > 8) {
+    const edge = 22000 - Math.max(Math.abs(x), Math.abs(z))
+    if (edge > 0) {
+      // Preserve the exact grading of the apron, runways and final approaches.
+      // The lattice already contains those earthworks at 20 m spacing.
+      let weight = smooth(8, 40, d) * smooth(0, 400, edge)
+      for (const s of strips) {
+        if (Math.abs(x - s.x) > 1400 || Math.abs(z - s.z) > 1550) continue
+        const dx = x - s.x, dz = z - s.z
+        const across = Math.abs(dx * s.cos + dz * s.sin)
+        const end = Math.abs(dz * s.cos - dx * s.sin) - s.length / 2
+        weight *= smooth(0, 120, Math.max(across - 92, end - 780))
+      }
+      const h = elevation(region, x, z)
+      const detail = (noise(x / 13, z / 13) - 0.5) * (0.08 + 1.6 * smooth(80, 800, h))
+      const y = Math.max(0.05, h + (inland(x, z) ? 0 : detail))
+      if (weight === 1) return y
+      return blend(graded(x, z, d), y, weight)
+    }
+  }
+  return graded(x, z, d)
+}
+
+function graded(x: number, z: number, d: number) {
   let y = ground(x, z, d)
   for (const s of strips) {
     const dx = x - s.x,

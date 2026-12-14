@@ -1,0 +1,63 @@
+import { beforeAll, expect, it } from 'vitest'
+import { readFile } from 'node:fs/promises'
+import { gunzipSync } from 'node:zlib'
+import { loadRegion, region } from '../src/worldsim'
+import { altitude, localPoint, river, strips, watersheds, creek } from '../src/land'
+import { placesFrom } from '../src/career/places'
+import { homeLayout, awayLayout } from '../src/career/office'
+
+beforeAll(async () => {
+  await loadRegion(async (row, col) =>
+    gunzipSync(await readFile(`public/worldsim/${row}-${col}.bin`)))
+})
+
+it('retains the ten strips, parking pads, fuel points and apron at grade', () => {
+  expect(strips.map(s => [s.x,s.z])).toEqual([
+    [0,-190], [110,-2470], [460,8620], [-7700,-11300], [-11250,-4750],
+    [-8700,3500], [8700,-13200], [2950,-9400], [-14600,15800], [14200,6100],
+  ])
+  const places = placesFrom(strips)
+  for (const [i,s] of strips.entries()) {
+    const layout = i ? awayLayout(places[i]) : homeLayout(places[i])
+    const points = [layout.fuel, ...Array.from({length:12}, (_,k) => layout.pad(k))]
+    if (!i) points.push(layout.office)
+    for (const across of [-s.width/2, 0, s.width/2])
+      for (let k = -10; k <= 10; k++) points.push(localPoint(s,across,s.length*k/20))
+    for (const p of points) expect(altitude(p.x,p.z),s.name).toBeCloseTo(s.y,4)
+  }
+})
+
+it('keeps the tidal corridor and all six headwater forks submerged', () => {
+  for (let z = watersheds[0].join; z < 22000; z += 7)
+    if (altitude(river(z), z) >= 0) throw Error('Dry main stem at ' + z)
+  for (const w of watersheds) for (const source of [w.main,w.fork])
+    for (let z = source.z; z <= w.join; z += 4)
+      if (altitude(creek(w,source,z).x,z) >= 0) throw Error('Dry fork at ' + z)
+})
+
+it('drains every baked cell downhill through flats and lakes to tide or a map edge', () => {
+  const { head, water, flow } = region
+  const n = 2201, next = [1,n+1,n,n-1,-1,-n-1,-n,1-n]
+  const seen = new Uint8Array(head.length)
+  let channels = 0, lakes = 0
+  for (let start = 0; start < head.length; start++) {
+    if (water[start] && water[start] <= 220) lakes++
+    if (water[start] > 220 && water[start] < 255) channels++
+    let i = start
+    while (!seen[i]) {
+      if (water[i] === 255 || i < n || i >= n*(n-1) || i%n === 0 || i%n === n-1) break
+      const j = i + next[flow[i]&7]
+      if (head[j] > head[i] || (flow[j]>>3) < (flow[i]>>3)) throw Error('Uphill or lost flow at ' + i)
+      seen[i] = 1
+      i = j
+    }
+    if (seen[i] === 1) throw Error('Pit at ' + i)
+    i = start
+    while (seen[i] === 1) {
+      seen[i] = 2
+      i += next[flow[i]&7]
+    }
+  }
+  expect(channels).toBeGreaterThan(1000)
+  expect(lakes).toBeGreaterThan(1000)
+})

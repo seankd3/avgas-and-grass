@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { inland, region, runoff } from '../../worldsim'
 import { bank, clamp, river, smooth, waterWidth } from '../../land'
 
 type Surface = (x: number, z: number) => number
@@ -68,6 +69,15 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     lane: number[] = [],
     shore: number[] = [],
     indices: number[] = []
+  // Raised lakes and tributaries share the water draw and the terrain
+  // diagonal. Interpolate signed depth to clip against the dry vertices.
+  const raised = region && positions.length >= 6 && Math.abs(positions[3] - positions[0]) <= 64
+    ? new Float32Array(positions.length / 3) : undefined
+  if (raised) {
+    for (let i = 0; i < raised.length; i++) {
+      raised[i] = inland(positions[3 * i], positions[3 * i + 2])
+    }
+  }
   const vertices = new Map<number, number>()
   function vertex(i: number, beach: boolean) {
     const key = beach ? ~i : i
@@ -93,18 +103,39 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     }
     return index
   }
+  const upstream = new Map<number, number>()
+  function fresh(i: number) {
+    const cached = upstream.get(i)
+    if (cached !== undefined) return cached
+    const index = position.length / 3
+    upstream.set(i, index)
+    const x = positions[i * 3], z = positions[i * 3 + 2]
+    const depth = raised![i] || -2
+    const sample = runoff(x, z)
+    const speed = sample?.stream ? Math.min(3, 0.025 * Math.sqrt(sample.area)) : 0
+    const angle = sample?.angle ?? 0
+    position.push(x, positions[i * 3 + 1] + depth, z)
+    lane.push(2, 0)
+    flow.push(Math.cos(angle) * speed, Math.sin(angle) * speed, depth, speed ? 0.45 : 0)
+    return index
+  }
   function triangle(a: number, b: number, c: number) {
     const ya = positions[a * 3 + 1],
       yb = positions[b * 3 + 1],
       yc = positions[c * 3 + 1]
     const low = Math.min(ya, yb, yc)
-    if (low > 0.65) return
+    const stream = raised && Math.max(raised[a], raised[b], raised[c]) > 0.05
+    if (!stream && low > 0.65) return
     // The vertical skirts that hide cracks between tiles have no plan area.
     const abX = positions[b * 3] - positions[a * 3],
       abZ = positions[b * 3 + 2] - positions[a * 3 + 2]
     const acX = positions[c * 3] - positions[a * 3],
       acZ = positions[c * 3 + 2] - positions[a * 3 + 2]
     if (abX * acZ === abZ * acX) return
+    if (stream && low > 0) {
+      indices.push(fresh(a), fresh(b), fresh(c))
+      return
+    }
     if (Math.max(ya, yb, yc) > 0) shore.push(vertex(a, true), vertex(b, true), vertex(c, true))
     if (low <= 0) indices.push(vertex(a, false), vertex(b, false), vertex(c, false))
   }

@@ -1,3 +1,4 @@
+import { inland, worldReady } from '../worldsim'
 import { altitude, clamp, random, strips } from '../land'
 // Feet per meter; imported here instead of from the flight model so flight edits don't reload the page.
 const ft = 3.28084
@@ -27,7 +28,7 @@ function relief() {
     const a = altitude((margin + 2 * x - x0) / scale, (top + 2 * y - y0) / scale) * ft
     levels[i] = a
     const west = x ? levels[i - 1] : a, north = y ? levels[i - w] : a
-    const water = a <= 0
+    const water = a <= 0 || (worldReady && inland((margin + 2 * x - x0) / scale, (top + 2 * y - y0) / scale) > 0.05) || false
     const band = Math.floor(a / interval)
     const edge = water !== (west <= 0) || water !== (north <= 0)
     if (water || edge) {
@@ -213,6 +214,7 @@ function age() {
   }
 }
 
+if (worldReady) await worldReady
 c.fillStyle = paper
 c.fillRect(0, 0, width, height)
 const water = relief()

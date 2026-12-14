@@ -123,7 +123,7 @@ export function landscape(scene: T.Scene) {
         shoulders[i].visible = x * x + z * z < 700 * 700
       }
       light(focus)
-      trees.update(seconds)
+      trees.update(seconds, camera.position)
       river(seconds)
     },
   }

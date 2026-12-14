@@ -27,6 +27,7 @@ type Carry = {
   aircraft: typeof aircraft
   aircraftModel: ReturnType<typeof aircraft>
   forecast: string
+  sky: { preset: string; next: number }
 }
 const carried: Partial<Carry> = import.meta.hot?.data ?? {}
 const $ = (id: string) => document.getElementById(id)!
@@ -61,10 +62,25 @@ if (keepWorld && !keepAircraft && carried.aircraftModel) {
 const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane()
 const collision = keepWorld ? carried.collision! : await collisions(world.obstacles)
-// Live-session weather: changing this line blends the sky to the new preset over the given seconds.
-// Presets: clear, overcast, drizzle, rain, snow, freezingFog.
-const forecast = 'clear'
-if (carried.forecast !== forecast) world.weather.set(forecast, carried.forecast ? 20 : 0)
+// Weather: 'auto' lets it change on its own; a preset name (clear, overcast, drizzle, rain, snow,
+// freezingFog) holds it there. Changing this line blends to the new setting during play.
+const forecast: string = 'auto'
+const presets = ['clear', 'clear', 'overcast', 'drizzle', 'rain', 'snow', 'freezingFog'] as const
+const sky = carried.sky ?? { preset: 'clear', next: 0 }
+if (forecast !== 'auto' && carried.forecast !== forecast) {
+  world.weather.set(forecast as (typeof presets)[number], carried.forecast ? 20 : 0)
+  sky.preset = forecast
+}
+// Every few minutes a new preset rolls in over one to three minutes, so conditions get better and worse.
+function weatherDirector(now: number) {
+  if (forecast !== 'auto' || now < sky.next) return
+  if (sky.next) {
+    const options = presets.filter((x) => x !== sky.preset)
+    sky.preset = options[Math.floor(Math.random() * options.length)]
+    world.weather.set(sky.preset as (typeof presets)[number], 60 + Math.random() * 120)
+  }
+  sky.next = now + (180 + Math.random() * 300) * 1000
+}
 // Frees GPU memory and physics for a world or model that is being replaced.
 function release(root: T.Object3D, physics?: { dispose(): void }) {
   physics?.dispose()
@@ -867,6 +883,7 @@ function frame(now: number) {
   } else lag = 0
   aircraftModel.pose(p, modal ? 0 : dt, mode === 'flight', cockpit)
   if (!modal) moveHead(dt)
+  weatherDirector(now)
   if (mode !== 'home' && !modal) binocularStep(dt)
   if (mode !== 'home' && !modal) lookAround(dt)
   updateCamera()
@@ -966,6 +983,7 @@ if (live && import.meta.hot) {
       aircraft,
       aircraftModel,
       forecast,
+      sky,
     })
   })
 }

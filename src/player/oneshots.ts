@@ -21,8 +21,8 @@ export function oneShots(main: () => AudioContext | undefined) {
     return c
   }
   return {
-    // Starts once the game's audio has been started by a click or a key press, and stays put
-    // after that so the sounds' buses are built once. Falls back to the main context if a second
+    // Silent until the game's audio has been started by a click or a key press; then opens and
+    // stays put, so the sounds' buses are built once. Falls back to the main context if a second
     // one cannot be made.
     context(): AudioContext | undefined {
       if (ctx) {
@@ -30,7 +30,7 @@ export function oneShots(main: () => AudioContext | undefined) {
         return ctx
       }
       const m = main()
-      if (!m || m.state !== 'running') return m
+      if (!m || m.state !== 'running') return undefined
       try {
         ctx = open()
       } catch {

@@ -260,6 +260,8 @@ const glasses =
 glasses.style.cssText =
   'position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;' +
   'background:radial-gradient(ellipse 72% 78% at 50% 50%, transparent 66%, rgba(2,3,4,0.28) 86%, rgba(2,3,4,0.5) 100%);'
+// D-pad → brings the head back to straight ahead over a moment, rather than in one frame.
+let recentre: { orbit: number; tilt: number; t: number } | undefined
 let tilt = 0,
   orbit = 0,
   zoom = 1
@@ -382,6 +384,7 @@ function setMode(next: Mode) {
   drag = false
   zoom = 1
   tilt = orbit = 0
+  recentre = undefined
   visible('overlay', false)
   visible('home', mode === 'home')
   // No 2D gameplay HUD: the cockpit's own instruments, placards and the world carry everything.
@@ -607,6 +610,7 @@ $('sound').onclick = mute
 function changeView() {
   cockpit = !cockpit
   orbit = tilt = 0
+  recentre = undefined
   zoom = 1
 }
 // Boarding happens on foot at the door (src/player); from the seat, X or F climbs out.
@@ -989,8 +993,6 @@ function easeSnap(dt: number) {
   if (lock.distanceToSquared(snapTo) < 0.25) snapTo = undefined
 }
 let steering = false
-// D-pad → brings the head back to straight ahead over a moment, rather than in one frame.
-let recentre: { orbit: number; tilt: number; t: number } | undefined
 // How far the head levels against the bank. It eases between its settings, so raising or
 // lowering the binoculars never rolls the view in a single frame.
 let level = 0.2
@@ -1008,6 +1010,7 @@ function lookAround(dt: number) {
     // With the binoculars up, lock onto whatever is ahead once the head is straight.
     lock = undefined
     lockTried = false
+    steering = false
     return
   }
   if (canInteract() && !drag) {
@@ -1034,6 +1037,7 @@ function lookAround(dt: number) {
   } else {
     lock = undefined
     lockTried = false
+    steering = false
   }
   orbit += dx
   if (cockpit) orbit = clamp(orbit, -2.75, 2.75) // a twist in the seat reaches the rear hook

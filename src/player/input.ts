@@ -89,7 +89,7 @@ export class Controls {
     })
     const poll = setInterval(() => {
       if (!this.active()) return
-      const down = controllers().some((p) => p?.connected && p.mapping === 'standard' && p.buttons[button.rt]?.pressed)
+      const down = this.triggerDown()
       if (down && !this.pulling) this.pulled = true
       this.pulling = down
     }, 8)
@@ -101,6 +101,11 @@ export class Controls {
       this.releasing = false
       if (!this.locked) for (const k of [...this.held]) if (k.startsWith('Mouse')) this.held.delete(k)
     })
+  }
+
+  // RT on any controller, the same way between frames and at each frame.
+  private triggerDown() {
+    return controllers().some((p) => p?.connected && p.mapping === 'standard' && !!p.buttons[button.rt]?.pressed)
   }
 
   // Lets go of the mouse when leaving the walk, without pausing.
@@ -170,7 +175,7 @@ export class Controls {
     }
     this.dx = this.dy = 0
     this.pulled = false
-    this.pulling = pad.down(button.rt)
+    this.pulling = this.triggerDown()
     e.clear()
     return intent
   }

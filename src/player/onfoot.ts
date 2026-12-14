@@ -137,6 +137,10 @@ export async function onFoot(d: Deps) {
     kickYaw = 0,
     kickPitchV = 0,
     kickYawV = 0,
+    knockPitch = 0, // a blow from an animal, which fades more slowly than recoil
+    knockYaw = 0,
+    springPitch = 0, // the recoil spring
+    springYaw = 0,
     grounded = true,
     crouched = false,
     eye = body.standing - body.eye,
@@ -169,6 +173,18 @@ export async function onFoot(d: Deps) {
   const items = new Map<string, Item>()
   let focus: Focus | null = null
   let intent: Intent | null = null
+  // A pull waiting on a gun that has left the hands is forgotten, not fired when it next comes up.
+  let lastGun: Item | null = null
+  const unqueued = (g: Gun | null) => {
+    if (!g?.queued) return g
+    const rest = { ...g }
+    delete rest.queued
+    return rest
+  }
+  function forget() {
+    if (lastGun) lastGun.gun = unqueued(lastGun.gun)
+    lastGun = null
+  }
   // The controller is read once per rendered frame, before the walk's physics steps, so the steps
   // and the frame act on the same fresh input.
   let sampled = false
@@ -176,7 +192,7 @@ export async function onFoot(d: Deps) {
     if (sampled && intent) return intent
     sampled = true
     intent = controls.frame(d.pad)
-    if (intent.jump) jumpBuffer = 0.15
+    if (intent.jump && !transition) jumpBuffer = 0.15
     return intent
   }
   // Climbing in or out: keyframes in the aircraft's frame, the time along them, and whether the
@@ -550,16 +566,21 @@ export async function onFoot(d: Deps) {
     sfx.shot(kind)
     fx.muzzle(view.effectPoint(view[kind].muzzle, d.camera), base)
   }
-  // The camera's recoil spring, in small fixed steps so a long frame cannot make it blow up.
+  // The view's kick: the recoil spring, in small fixed steps so a long frame cannot make it blow
+  // up, plus any blow from an animal.
   function recoil(dt: number) {
     const n = Math.ceil(dt / (1 / 240)),
       h = dt / n
     for (let j = 0; j < n; j++) {
-      kickPitchV += (-kickPitch * 576 - kickPitchV * 41) * h
-      kickYawV += (-kickYaw * 576 - kickYawV * 41) * h
-      kickPitch += kickPitchV * h
-      kickYaw += kickYawV * h
+      kickPitchV += (-springPitch * 576 - kickPitchV * 41) * h
+      kickYawV += (-springYaw * 576 - kickYawV * 41) * h
+      springPitch += kickPitchV * h
+      springYaw += kickYawV * h
     }
+    knockPitch *= Math.exp(-dt * 7.5)
+    knockYaw *= Math.exp(-dt * 7.5)
+    kickPitch = springPitch + knockPitch
+    kickYaw = springYaw + knockYaw
   }
   // Animals near the dot for aim assist, and whether the view to something is clear of terrain
   // and obstacles, for the binocular lock.
@@ -636,6 +657,8 @@ export async function onFoot(d: Deps) {
       }
       walkingBefore = false
       sampled = false
+      jumpBuffer = 0
+      forget()
       spot.release()
       physLag = 0
       view.rig.visible = false
@@ -676,7 +699,7 @@ export async function onFoot(d: Deps) {
     if (spot.follow(turned, eye, dx, dy, Math.hypot(i.stickX, i.stickY), dt)) {
       dx = turned.yaw - yaw
       dy = pitch - turned.pitch
-    } else if (gun && !binoculars && !transition && i.pad && (dx || dy)) {
+    } else if (gun && !binoculars && !transition && i.pad && !i.mouseX && !i.mouseY && (dx || dy)) {
       // Controller aim assist: slower over an animal and drawn gently toward it.
       const a = aimAssist(eye, yaw + kickYaw, pitch + kickPitch, gather(eye, specs[gun.kind].range), dx, dy, aim)
       dx = dx * a.scale + a.yaw
@@ -769,6 +792,8 @@ export async function onFoot(d: Deps) {
     const eased = toward * (1 - Math.exp(-dt / 0.05)),
       least = Math.sign(toward) * Math.min(Math.abs(toward), dt / 0.6)
     aim += Math.abs(eased) > Math.abs(least) ? eased : least
+    if (lastGun !== h2) forget()
+    lastGun = g ? h2 : null
     if (g && h2) {
       // The pull reaches the gun the frame it happens; one made while the gun is still coming up
       // or the pump is still cycling waits in the gun's buffer.
@@ -1026,7 +1051,7 @@ export async function onFoot(d: Deps) {
     for (const si of s.items) {
       const it = makeItem(si.kind, si.id)
       it.fuel = si.fuel
-      it.gun = si.gun
+      it.gun = unqueued(si.gun)
       if (si.place === 'world') putInWorld(it, new T.Vector3().fromArray(si.pos), new T.Quaternion().fromArray(si.quat))
       else if (si.place === 'cargo') putInCargo(it, si.slot)
       else it.place = 'carried'
@@ -1153,8 +1178,8 @@ export async function onFoot(d: Deps) {
     hurt(damage: number) {
       if (damage <= 0 || health.points <= 0) return health.points
       health = H.wound(health, damage)
-      kickPitch -= 0.22 + 0.1 * Math.random()
-      kickYaw += (Math.random() - 0.5) * 0.5
+      knockPitch -= 0.22 + 0.1 * Math.random()
+      knockYaw += (Math.random() - 0.5) * 0.5
       dipV -= 2.2
       sfx.thud(1)
       return health.points

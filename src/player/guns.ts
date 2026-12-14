@@ -63,8 +63,8 @@ export const busy = (g: Gun) => g.phase !== 'ready'
 export const reloading = (g: Gun) =>
   g.kind === 'shotgun' ? ['reloadIn', 'insert', 'reloadOut'].includes(g.phase) : ['open', 'eject', 'load', 'close'].includes(g.phase)
 
-// `fire` is a fresh pull this frame. `raised` is false while the gun is still coming up: a pull
-// then waits in the buffer instead of firing from below the frame.
+// `fire` is a fresh pull this frame. `raised` is false while the gun cannot be fired yet (still
+// coming up, or the binoculars are up): a pull then waits in the buffer.
 export type Trigger = { fire: boolean; reload: boolean; raised?: boolean }
 
 export function update(gun: Gun, input: Trigger, dt: number): { gun: Gun; events: GunEvent[] } {

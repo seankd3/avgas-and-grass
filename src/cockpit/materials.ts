@@ -137,50 +137,179 @@ function plexiglass(envMap: T.Texture) {
   })
 }
 
-// Surface colour carries broad handling wear. The fine grain in roughness
-// and normal relief remains independent so it survives a change in sun angle.
-function lining(leather: boolean) {
-  const c = canvas(512)
-  const rand = random(leather ? 594 : 168)
+// Smooth value noise that tiles across the map, in -1..1.
+function field(rand: () => number, cells: number) {
+  const g = Array.from({ length: cells * cells }, () => rand() * 2 - 1)
+  const at = (i: number, j: number) => g[(i % cells) + (j % cells) * cells]
+  return (u: number, v: number) => {
+    const x = u * cells,
+      y = v * cells,
+      i = Math.floor(x),
+      j = Math.floor(y)
+    const sx = (x - i) ** 2 * (3 - 2 * (x - i)),
+      sy = (y - j) ** 2 * (3 - 2 * (y - j))
+    const top = at(i, j) + (at(i + 1, j) - at(i, j)) * sx
+    return top + (at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * sx - top) * sy
+  }
+}
+
+// Surface colour carries broad handling wear. The fine grain in roughness and normal relief
+// remains independent so it survives a change in sun angle. Both maps keep their contrast low
+// at the scale of a few texels, so a lining panel across the cabin settles to an even tone.
+//
+// The vinyl: sun-faded saddle brown, rubbed lighter at the edges of each panel, with a dull
+// thumb-polished patch where the belt latch rests (the cushion's middle, see outfit.ts) and a
+// stitched repair in its front corner on the door side.
+function vinylLining(c: CanvasRenderingContext2D, rand: () => number) {
+  const broad = field(rand, 5),
+    mottle = field(rand, 19),
+    pebble = field(rand, 170)
   const image = c.createImageData(512, 512)
-  for (let y = 0; y < 512; y++) {
+  for (let y = 0; y < 512; y++)
     for (let x = 0; x < 512; x++) {
       const u = x / 512,
         v = y / 512
       const edge = Math.min(u, v, 1 - u, 1 - v)
-      const n = 14 * Math.sin(9 * u + 3 * v) * Math.sin(20 * v + 5 * u)
-      const fold = Math.cos(35 * u + 2 * Math.sin(10 * v))
-      const thread = (x + (y >> 1)) % 4 === 0 ? 17 : -6
-      const value = leather
-        ? 200 + n + (rand() - 0.5) * 59 + 35 * Math.exp(-edge * 32)
-        : 202 + n * 0.45 + fold * 6 + thread + (rand() - 0.5) * 47 - 69 * Math.exp(-edge * 26)
+      const value = 197 + 10 * broad(u, v) + 5 * mottle(u, v) + 5 * pebble(u, v) + (rand() - 0.5) * 4 + 12 * Math.exp(-edge * 16)
       image.data.set([value, value, value, 255], 4 * (512 * y + x))
     }
-  }
   c.putImageData(image, 0, 0)
-  if (leather) {
-    for (let i = 0; i < 370; i++) {
-      const x = rand() * 512,
-        y = rand() * 512
-      c.strokeStyle = i % 3 ? '#3d241930' : '#fff4da4d'
-      c.lineWidth = rand() * 1.8
+  // Soft creases: a dark fold with a faint lit lip beside it.
+  for (let i = 0; i < 46; i++) {
+    const x = rand() * 512,
+      y = rand() * 512,
+      dx = 14 + rand() * 30,
+      dy = (rand() - 0.5) * 20
+    for (const [shift, color] of [
+      [0, '#3d241926'],
+      [1.4, '#fff1d614'],
+    ] as const) {
+      c.strokeStyle = color
+      c.lineWidth = 1 + rand() * 1.2
       c.beginPath()
-      c.moveTo(x, y)
-      c.quadraticCurveTo(x + 7, y - 2, x + 19 * rand(), y + 10 * rand() - 5)
+      c.moveTo(x, y + shift)
+      c.quadraticCurveTo(x + dx / 2, y + dy + shift + (rand() - 0.5) * 8, x + dx, y + dy / 2 + shift)
       c.stroke()
     }
-  } else {
-    for (const x of [112, 390]) {
-      c.fillStyle = '#fff5d126'
-      c.fillRect(x, 0, 21, 512)
-      for (const dx of [0, 20]) {
-        c.fillStyle = '#44352866'
-        c.fillRect(x + dx, 0, 1, 512)
-        c.fillStyle = '#fff5d1bd'
-        for (let y = 0; y < 512; y += 6) c.fillRect(x + dx + 1, y, 1, 4)
+  }
+  // Where the latch rubs: the grain polished flat and the brown worn toward tan.
+  const rub = c.createRadialGradient(256, 250, 4, 256, 250, 54)
+  rub.addColorStop(0, '#f2dcc038')
+  rub.addColorStop(0.65, '#e9d0b01c')
+  rub.addColorStop(1, '#e9d0b000')
+  c.save()
+  c.translate(256, 250)
+  c.scale(1, 0.52)
+  c.translate(-256, -250)
+  c.fillStyle = rub
+  c.fillRect(190, 140, 132, 220)
+  c.restore()
+  for (let i = 0; i < 14; i++) {
+    c.strokeStyle = '#fff3df18'
+    c.lineWidth = 0.8
+    c.beginPath()
+    c.ellipse(256 + (rand() - 0.5) * 30, 250 + (rand() - 0.5) * 10, 18 + rand() * 24, 5 + rand() * 8, 0, Math.PI * (1 + rand()), Math.PI * (1.3 + rand()))
+    c.stroke()
+  }
+  // The repair: a newer, less faded piece, its edge lifted a little and its stitches pulled in.
+  c.fillStyle = '#5a2c1630'
+  c.beginPath()
+  c.roundRect(340, 99, 74, 54, 7)
+  c.fill()
+  c.strokeStyle = '#fff0d424'
+  c.lineWidth = 1
+  c.beginPath()
+  c.roundRect(340.5, 98.5, 74, 54, 7)
+  c.stroke()
+  c.setLineDash([2.2, 1.8])
+  c.strokeStyle = '#26170e70'
+  c.beginPath()
+  c.roundRect(344, 103, 66, 46, 5)
+  c.stroke()
+  c.setLineDash([])
+}
+
+// The cloth: a sun-faded tan lining laced to the longerons at the top and bottom of each panel and
+// sewn at two seams near the uprights. Between laces the edge sags; from each lace short draw
+// lines pull into the cloth, and a few long tension lines run across the field.
+function clothLining(c: CanvasRenderingContext2D, rand: () => number) {
+  const broad = field(rand, 6),
+    slub = field(rand, 64)
+  const image = c.createImageData(512, 512)
+  for (let y = 0; y < 512; y++)
+    for (let x = 0; x < 512; x++) {
+      const u = x / 512,
+        v = y / 512
+      const edge = Math.min(u, v, 1 - u, 1 - v)
+      const sag = Math.abs(Math.sin((Math.PI * (x - 16)) / 32))
+      const scallop = -13 * sag * (Math.exp(-y / (5 + 9 * sag)) + Math.exp(-(511 - y) / (5 + 9 * sag)))
+      const thread = ((x ^ y) & 1 ? 2.5 : -2.5) + ((y >> 1) & 1 ? 1.5 : -1.5)
+      const value =
+        168 + 9 * (1 - v) ** 2 + 6 * broad(u, v) + 3 * slub(u, v) + thread + (rand() - 0.5) * 6 + scallop - 34 * Math.exp(-edge * 28)
+      image.data.set([value, value, value, 255], 4 * (512 * y + x))
+    }
+  c.putImageData(image, 0, 0)
+  const line = (color: string | CanvasGradient, width: number, points: number[]) => {
+    c.strokeStyle = color
+    c.lineWidth = width
+    c.beginPath()
+    c.moveTo(points[0], points[1])
+    c.quadraticCurveTo(points[2], points[3], points[4], points[5])
+    c.stroke()
+  }
+  // Draw lines from each lace, top and bottom, fading into the panel.
+  for (let x = 16; x < 512; x += 32)
+    for (const [y0, dir] of [
+      [1, 1],
+      [511, -1],
+    ])
+      for (const s of [-1, 1]) {
+        const reach = 26 + rand() * 18,
+          spread = s * (10 + rand() * 9)
+        const fade = c.createLinearGradient(x, y0, x + spread, y0 + dir * reach)
+        fade.addColorStop(0, '#3a2b1e2e')
+        fade.addColorStop(1, '#3a2b1e00')
+        line(fade, 1.6, [x, y0, x + spread * 0.4, y0 + dir * reach * 0.5, x + spread, y0 + dir * reach])
+        const lit = c.createLinearGradient(x, y0, x + spread, y0 + dir * reach)
+        lit.addColorStop(0, '#fff4dc1e')
+        lit.addColorStop(1, '#fff4dc00')
+        line(lit, 1.2, [x + s * 1.5, y0, x + spread * 0.4 + s * 1.5, y0 + dir * reach * 0.5, x + spread + s * 1.5, y0 + dir * reach])
       }
+  // Long tension lines between the seams.
+  for (let i = 0; i < 9; i++) {
+    const x = 150 + rand() * 60,
+      y = 60 + rand() * 390,
+      length = 120 + rand() * 120,
+      rise = (rand() - 0.5) * 50
+    line('#3a2b1e14', 3, [x, y, x + length / 2, y + rise / 2 + (rand() - 0.5) * 14, x + length, y + rise])
+    line('#fff4dc10', 2, [x, y + 2.5, x + length / 2, y + rise / 2 + 2.5, x + length, y + rise + 2.5])
+  }
+  // Seams near the uprights: a crease, the ridges of the turned allowance, the stitch line and
+  // small puckers where the thread has drawn the cloth in.
+  for (const x of [138, 374]) {
+    c.fillStyle = '#fff4dc14'
+    c.fillRect(x - 6, 0, 4, 512)
+    c.fillRect(x + 3, 0, 4, 512)
+    c.fillStyle = '#2e22174d'
+    c.fillRect(x - 1, 0, 2, 512)
+    c.fillStyle = '#e8d9bb38'
+    for (let y = 1; y < 512; y += 5) c.fillRect(x + 4, y, 1, 3)
+    c.strokeStyle = '#3a2b1e1c'
+    c.lineWidth = 1
+    for (let y = 3; y < 512; y += 7) {
+      c.beginPath()
+      c.moveTo(x - 2, y)
+      c.lineTo(x - 7, y + 4)
+      c.moveTo(x + 2, y)
+      c.lineTo(x + 8, y + 4)
+      c.stroke()
     }
   }
+}
+
+function lining(leather: boolean) {
+  const c = canvas(512)
+  ;(leather ? vinylLining : clothLining)(c, random(leather ? 594 : 168))
   return texture(c)
 }
 

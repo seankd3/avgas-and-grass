@@ -92,7 +92,7 @@ export const shapeStick = (x: number) => 0.7 * x + 0.3 * x * x * x
 export const stickFeel = (airspeed: number) => clamp(28.3 / Math.max(airspeed, 1), 0.5, 1)
 
 // The auto-coordination's gains, tuned on this model by rolling into and out of 30° banks with full
-// and part stick at 55 to 110 mph (tests/flight.test.ts): rudder per aileron and per roll rate
+// and part stick at 55 to 110 mph (tests/controls.test.ts): rudder per aileron and per roll rate
 // (rad/s), scaled up as (vref / airspeed)² at low speed; rudder per radian of sideslip and per
 // rad/s of yaw rate off the coordinated turn's; the assist pedal's speed (travel/s); and the
 // rate it builds rudder against a steady slip (per radian per second).
@@ -100,7 +100,7 @@ const coordination = { vref: 30, lead: 0.4, roll: 0.5, slip: 10, yaw: 0.6, rate:
 
 // The heels on the brakes from one brake button and the rudder the pilot is holding: both heels
 // alike with the feet even, and the more rudder, the less on the other side's heel, as a pilot
-// rocks a foot back onto the heel of the pedal he is pushing. Full rudder brakes that side only.
+// rocks onto the heel of the pedal being pushed. Full rudder brakes that side only.
 export function heelBrakes(brake: number, rudder: number) {
   return { brakeLeft: brake * clamp(1 - rudder), brakeRight: brake * clamp(1 + rudder) }
 }

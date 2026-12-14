@@ -371,6 +371,15 @@ function setMode(next: Mode) {
   selectButton()
   if (next !== 'home') sound.start()
 }
+// The menu footer: the career's local time and the weather outside.
+const skyNames: Record<string, string> = { clear: 'CLEAR', overcast: 'OVERCAST', drizzle: 'DRIZZLE', rain: 'RAIN', snow: 'SNOW', freezingFog: 'FREEZING FOG' }
+let footerText = ''
+function footer() {
+  const m = Math.floor(career.time().minutes % 1440)
+  const text = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}\u00a0·\u00a0${skyNames[sky.preset] ?? sky.preset.toUpperCase()}`
+  const el = document.getElementById('when')
+  if (el && text !== footerText) el.textContent = footerText = text
+}
 function home() {
   effects.reset()
   world.weather.resetAircraft()
@@ -1340,6 +1349,7 @@ function frame(now: number) {
     hudTimer = now + 75
   }
   world.weather.clock.setTime(career.time().minutes / 60)
+  if (mode === 'home') footer()
   world.update(camera, aircraftModel.root.position)
   // The Super Cub's sound: engine, prop, wind, gear and stall warning, panned with the pilot's head.
   const heard = (p as Plane & { input?: Controls }).input

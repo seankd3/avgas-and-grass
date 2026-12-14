@@ -99,6 +99,7 @@ if (live)
     input: usingPad ? 'xbox' : 'keyboard',
     fps: Math.round(fps),
     renderScale: Math.round(scale * 100) / 100,
+    cpuMs: Math.round(cpuMs * 10) / 10,
     gpu,
   })
 const axis = (positive: string, negative: string) =>
@@ -680,7 +681,8 @@ const gpu = (() => {
   const info = gl.getExtension('WEBGL_debug_renderer_info')
   return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
 })()
-let fps = 60
+let fps = 60,
+  cpuMs = 0 // time spent in frame() on the main thread, to tell CPU-bound from GPU-bound
 let last = performance.now(),
   lag = 0,
   hudTimer = 0
@@ -715,6 +717,7 @@ function frame(now: number) {
   world.update(camera, aircraftModel.root.position)
   renderer.render(scene, camera)
   live?.afterRender()
+  cpuMs += (performance.now() - now - cpuMs) * 0.05
   raf = requestAnimationFrame(frame)
 }
 // What carries across a code swap or a reload during a live session.

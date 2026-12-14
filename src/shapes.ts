@@ -55,7 +55,7 @@ export function rod(p: Parent, c: Paint, a: number[], b: number[], r: number, r2
   return m
 }
 // Batch static details by paint to keep the draw count down.
-export function bake(root: T.Group) {
+export function bake(root: T.Group, keepUV = false) {
   root.updateWorldMatrix(true, true)
   const inverse = root.matrixWorld.clone().invert()
   const sets = new Map<T.Material, T.BufferGeometry[]>()
@@ -64,7 +64,7 @@ export function bake(root: T.Group) {
     const m = o.material
     if (!sets.has(m)) sets.set(m, [])
     const g: T.BufferGeometry = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()
-    g.deleteAttribute('uv')
+    if (!keepUV) g.deleteAttribute('uv')
     g.applyMatrix4(inverse.clone().multiply(o.matrixWorld))
     sets.get(m)!.push(g)
     o.geometry.dispose()

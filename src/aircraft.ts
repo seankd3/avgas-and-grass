@@ -1,4 +1,4 @@
-import { gauges } from './gauges'
+import { cockpitInterior } from './cockpit/interior'
 import * as T from 'three'
 import { group, mesh, rod, box, sphere, bake, label } from './shapes'
 import type { Plane } from './flight'
@@ -22,6 +22,7 @@ export function aircraft(scene: T.Scene) {
     body = group(root),
     props = group(root, 0, 0.04, -1.98)
   const exterior = group(root),
+    shell = group(exterior),
     wheels = group(root)
   // Fabric-covered fuselage with a tapered tail.
   const frames = [
@@ -58,21 +59,21 @@ export function aircraft(scene: T.Scene) {
     mesh(exterior, geo, color)
   }
   skin(frames, gold)
-  rod(body, dark, [0, 0.04, -1.85], [0, 0.04, -1.79], 0.39, 0.4, 24)
+  rod(shell, dark, [0, 0.04, -1.85], [0, 0.04, -1.79], 0.39, 0.4, 24)
   for (const s of [-1, 1]) {
-    sphere(body, black, 0.21 * s, 0.08, -1.852, 0.126, 0.112, 0.016)
-    rod(body, dark, [s * 0.29, -0.24, -1.3], [s * 0.39, -0.6, -1.15], 0.055)
-    rod(body, silver, [s * 0.39, -0.6, -1.15], [s * 0.39, -0.64, -0.98], 0.053)
+    sphere(shell, black, 0.21 * s, 0.08, -1.852, 0.126, 0.112, 0.016)
+    rod(shell, dark, [s * 0.29, -0.24, -1.3], [s * 0.39, -0.6, -1.15], 0.055)
+    rod(shell, silver, [s * 0.39, -0.6, -1.15], [s * 0.39, -0.64, -0.98], 0.053)
     // Cabin longerons, door handles and windscreen pillars
     const x = s * 0.505
-    rod(body, dark, [x, 0.14, -0.98], [x, 0.99, -0.46], 0.037)
-    rod(body, gold, [x, 0.23, 0.98], [x, 1, 0.62], 0.038)
-    rod(body, dark, [x, 0.21, 0.27], [x, 1, 0.27], 0.024)
-    box(body, dark, x, 0.19, 0.01, 0.05, 0.07, 1.93)
-    box(body, silver, x * 1.11, 0.073, 0.205, 0.035, 0.04, 0.205)
+    rod(shell, dark, [x, 0.14, -0.98], [x, 0.99, -0.46], 0.037)
+    rod(shell, gold, [x, 0.23, 0.98], [x, 1, 0.62], 0.038)
+    rod(shell, dark, [x, 0.21, 0.27], [x, 1, 0.27], 0.024)
+    box(shell, dark, x, 0.19, 0.01, 0.05, 0.07, 1.93)
+    box(shell, silver, x * 1.11, 0.073, 0.205, 0.035, 0.04, 0.205)
     box(exterior, glass, x, 0.57, 0.06, 0.01, 0.71, 1.45)
-    box(body, dark, 0.24 * s, 0.285, 0.52, 0.42, 0.57, 0.13).rotation.x = 0.12
-    rod(body, dark, [x, 0.98, -0.42], [0, 0.215, -0.96], 0.017)
+    box(shell, dark, 0.24 * s, 0.285, 0.52, 0.42, 0.57, 0.13).rotation.x = 0.12
+    rod(shell, dark, [x, 0.98, -0.42], [0, 0.215, -0.96], 0.017)
     for (const z of [-0.45, 0.54]) {
       rod(body, dark, [s * 0.48, -0.32, 0.04], [s * 3.67, 0.925, z], 0.043)
       rod(body, cream, [s * 2.17, 0.34, z * 0.54], [s * 2.17, 0.955, z], 0.014)
@@ -82,7 +83,7 @@ export function aircraft(scene: T.Scene) {
       [-1.12, 0.53, 0.07],
       [-0.95, 0.54, 0.07],
     ]) {
-      box(body, dark, s * w, y, z, 0.03, 0.2, 0.043).rotation.x = 0.2
+      box(shell, dark, s * w, y, z, 0.03, 0.2, 0.043).rotation.x = 0.2
     }
     // Stripes follow the body between stations.
     for (let i = 2; i < frames.length; i++) {
@@ -94,7 +95,7 @@ export function aircraft(scene: T.Scene) {
         [-0.168, 0.045, cream],
       ]) {
         const stripe = box(
-          body,
+          shell,
           col,
           s * ((wa + wb) / 2 + 0.004),
           y + (i === 5 ? 0.056 : 0),
@@ -134,18 +135,27 @@ export function aircraft(scene: T.Scene) {
   wheels.position.set(0, -0.92, -0.56)
   const window = box(exterior, glass, 0, 0.6, -0.724, 0.985, 0.91, 0.016)
   window.rotation.x = 0.56
-  box(body, dark, 0, 0.416, -0.726, 0.96, 0.425, 0.37)
+  box(shell, dark, 0, 0.416, -0.726, 0.96, 0.425, 0.37)
   for (let i = 0; i < 5; i++) {
     const x = (i - 2) * 0.168
-    rod(body, silver, [x, 0.52, -0.55], [x, 0.52, -0.53], 0.073, 0.073, 24)
-    rod(body, black, [x, 0.52, -0.53], [x, 0.52, -0.521], 0.065, 0.065, 24)
+    rod(shell, silver, [x, 0.52, -0.55], [x, 0.52, -0.53], 0.073, 0.073, 24)
+    rod(shell, black, [x, 0.52, -0.53], [x, 0.52, -0.521], 0.065, 0.065, 24)
   }
-  const instruments = gauges(root)
+  const interior = cockpitInterior(root)
   // Rounded, ribbed high wing and painted tips.
-  function wing(x: number, y: number, z: number, span: number, chord: number, h: number, color: number) {
-    box(body, color, x, y, z, span, h, chord * 0.84)
+  function wing(
+    x: number,
+    y: number,
+    z: number,
+    span: number,
+    chord: number,
+    h: number,
+    color: number,
+    parent = body,
+  ) {
+    box(parent, color, x, y, z, span, h, chord * 0.84)
     const leading = rod(
-      body,
+      parent,
       color,
       [x - span / 2, y, z - chord * 0.42],
       [x + span / 2, y, z - chord * 0.42],
@@ -154,16 +164,18 @@ export function aircraft(scene: T.Scene) {
       16,
     )
     leading.scale.z = 1.7
-    box(body, color, x, y - 0.02, z + chord * 0.46, span, h * 0.59, chord * 0.085)
+    box(parent, color, x, y - 0.02, z + chord * 0.46, span, h * 0.59, chord * 0.085)
   }
-  wing(0, 1.045, -0.01, 10.56, 1.61, 0.16, gold)
+  // Keep the original enclosed centre section outside. The pilot sees the skylight.
+  wing(0, 1.045, -0.01, 1.8, 1.61, 0.16, gold, shell)
   for (const s of [-1, 1]) {
+    wing(s * 3.09, 1.045, -0.01, 4.38, 1.61, 0.16, gold)
     for (const x of [3.95, 4.26, 4.57]) wing(s * x, 1.045, -0.01, 0.145, 1.626, 0.165, dark)
     wing(s * 5.42, 1.045, -0.01, 0.28, 1.61, 0.16, dark)
     sphere(body, gold, s * 5.56, 1.045, -0.032, 0.23, 0.081, 0.798)
     sphere(body, s === 1 ? 0x52ff99 : red, s * 5.78, 1.05, -0.09, 0.046, 0.046, 0.076)
     box(body, dark, s * 3.45, 1.125, 0.481, 3.66, 0.006, 0.015)
-    for (let i = 1; i < 13; i++) box(body, 0xe99317, s * i * 0.394, 1.127, 0, 0.009, 0.008, 1.314)
+    for (let i = 1; i < 13; i++) box(shell, 0xe99317, s * i * 0.394, 1.127, 0, 0.009, 0.008, 1.314)
   }
   wing(0, 0.1, 3.95, 3.3, 0.9, 0.074, gold)
   const fin = new T.Shape()
@@ -196,23 +208,18 @@ export function aircraft(scene: T.Scene) {
     box(props, red, 0, s * 0.842, 0, 0.143, 0.045, 0.06)
   }
   props.rotation.z = 0.45
+  bake(shell)
   bake(body)
   bake(wheels)
   bake(props)
-  const disc = mesh(
-    root,
-    new T.CircleGeometry(1.055, 48),
-    new T.MeshBasicMaterial({
-      color: 0xfbf2ce,
-      opacity: 0.095,
-      transparent: true,
-      side: T.DoubleSide,
-      depthWrite: false,
-    }),
-    0,
-    0.04,
-    -1.986,
-  )
+  const blur = new T.MeshBasicMaterial({
+    color: 0xfbf2ce,
+    opacity: 0.095,
+    transparent: true,
+    side: T.DoubleSide,
+    depthWrite: false,
+  })
+  const disc = mesh(root, new T.CircleGeometry(1.055, 48), blur, 0, 0.04, -1.986)
   disc.castShadow = false
   function pose(p: Plane, dt: number, engine: boolean, cockpit: boolean) {
     root.position.set(p.x, p.y - 0.56 * Math.sin(p.pitch) * (p.ground ? 1 : 0), p.z)
@@ -221,7 +228,8 @@ export function aircraft(scene: T.Scene) {
     wheels.scale.set(1, scale, scale)
     props.visible = !engine || (!cockpit && p.throttle < 0.4)
     disc.visible = engine
-    instruments(p, cockpit)
+    blur.opacity = cockpit ? 0.021 : 0.095
+    interior(p, cockpit)
     exterior.visible = !cockpit
     if (engine) props.rotation.z += dt * (18 + p.throttle * 94)
   }

@@ -173,8 +173,9 @@ export function terrain(
             seams = texture2D(field, p/vec2(155.,490.) + broad.rg*.22).b;
           vec3 stones = mix(vec3(.128,.119,.107),vec3(.38,.336,.273),rough.b+.52*(seams-.5));
           float dampSlope = clamp(1.9*drainage-.28,0.,1.);
-          // Fully exposed stone replaces the entire organic layer.
-          if(rock<1.){
+          float extent = smoothstep(.22,.88,glacier+.22*(rough.b-.5))*smoothstep(.29,.79,slope+.22*(rough.b-.5));
+          // Fully exposed stone or solid glacier ice replaces the entire organic layer.
+          if(rock<1. && extent<1.){
             bog = smoothstep(.45,.68,drainage)*smoothstep(.962,.999,slope)*(1.-smoothstep(110.,235.,h));
             float rusty = smoothstep(.43,.68,broad.b+.9*(rough.b-.5)+.15*south);
             vec3 moss = mix(vec3(.063,.089,.029),vec3(.174,.118,.052),rusty);
@@ -198,32 +199,36 @@ export function terrain(
             // Low spruce and riparian brush fill the gaps between the upright
             // cards. Rise into the sunlit crown layer as their coverage recedes.
             if(land.z>0. || species.y>0.){
-              float brush = max(0.,-species.x);
-              float forestLOD = smoothstep(85.,720.,dist);
-              // Smooth height fields keep the crown pattern from stretching into bands.
-              // Rotate the large stands off the crown grid, then undo the rotation
-              // on their normals. Both projections stay fixed to the world.
-              mat2 turn = mat2(.8,.6,-.6,.8);
-              vec2 drift = vec2(broad.b-.5,rough.b-.5);
-              vec2 tipsUV = p + vec2(36.,-7.)*drift + vec2(.19,-.13)*ground.y;
-              vec2 standUV = turn*p + vec2(-.27,.36)*ground.y + vec2(71.,43.)*drift.x;
-              vec4 tips = texture2D(crowns,tipsUV/215.);
-              vec4 clump = texture2D(crowns,standUV/577.);
-              float height = tips.b+.42*clump.b;
-              float cover = smoothstep(.04,.75,land.z+.22*(rough.b-.5));
-              canopy = cover * smoothstep(20.,94.,dist) * (.7+.29*forestLOD);
-              crownNormal = (tips.rg-.5)*1.86 + ((clump.rg-.5)*turn)*.74;
-              float occlusion = 1.-.44*tips.a*(1.-tips.b)-.26*clump.a;
               moss = mix(moss,vec3(.046,.033,.026),species.y*.88);
-              vec3 spruce = mix(vec3(.018,.036,.024),vec3(.067,.103,.049),rough.b);
-              vec3 gold = vec3(.35,.184,.024)*(.52+.73*rough.b);
-              float leaf = smoothstep(.18,.94,species.x+.36*(clump.b-.29));
-              vec3 tree = mix(spruce,gold,leaf*.78);
-              vec3 scrub = mix(vec3(.144,.145,.038),vec3(.091,.095,.032),smoothstep(15.,36.,toe));
-              tree = mix(tree,scrub,brush);
-              tree *= (.39+1.49*height)*occlusion;
-              moss *= 1.-cover*(.35+.32*clump.a);
-              moss = mix(moss,tree,canopy);
+              float cover = smoothstep(.04,.75,land.z+.22*(rough.b-.5));
+              if(cover>0.){
+                float brush = max(0.,-species.x);
+                float forestLOD = smoothstep(85.,720.,dist);
+                // Smooth height fields keep the crown pattern from stretching into bands.
+                // Rotate the large stands off the crown grid, then undo the rotation
+                // on their normals. Both projections stay fixed to the world.
+                mat2 turn = mat2(.8,.6,-.6,.8);
+                vec2 drift = vec2(broad.b-.5,rough.b-.5);
+                vec2 standUV = turn*p + vec2(-.27,.36)*ground.y + vec2(71.,43.)*drift.x;
+                vec4 clump = texture2D(crowns,standUV/577.);
+                moss *= 1.-cover*(.35+.32*clump.a);
+                canopy = cover * smoothstep(20.,94.,dist) * (.7+.29*forestLOD);
+                if(canopy>0.){
+                  vec2 tipsUV = p + vec2(36.,-7.)*drift + vec2(.19,-.13)*ground.y;
+                  vec4 tips = texture2D(crowns,tipsUV/215.);
+                  float height = tips.b+.42*clump.b;
+                  crownNormal = (tips.rg-.5)*1.86 + ((clump.rg-.5)*turn)*.74;
+                  float occlusion = 1.-.44*tips.a*(1.-tips.b)-.26*clump.a;
+                  vec3 spruce = mix(vec3(.018,.036,.024),vec3(.067,.103,.049),rough.b);
+                  vec3 gold = vec3(.35,.184,.024)*(.52+.73*rough.b);
+                  float leaf = smoothstep(.18,.94,species.x+.36*(clump.b-.29));
+                  vec3 tree = mix(spruce,gold,leaf*.78);
+                  vec3 scrub = mix(vec3(.144,.145,.038),vec3(.091,.095,.032),smoothstep(15.,36.,toe));
+                  tree = mix(tree,scrub,brush);
+                  tree *= (.39+1.49*height)*occlusion;
+                  moss = mix(moss,tree,canopy);
+                }
+              }
             }
             if(dist<420.){
               // Thin paths follow the dry bench above the cut, disappearing in bogs.

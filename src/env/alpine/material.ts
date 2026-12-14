@@ -3,21 +3,38 @@
 export const slabs = /* glsl */ `
   uniform sampler2D joints;
   vec2 slabField(sampler2D relief, vec3 q, vec3 w, out vec3 gradient){
-    vec4 side = texture2D(relief,q.zy,.42);
-    vec4 top = texture2D(relief,q.xz,.42);
-    vec4 front = texture2D(relief,q.xy,.42);
-    gradient = w.x*vec3(0.,side.g-.5,side.r-.5)
-             + w.y*vec3(top.r-.5,0.,top.g-.5)
-             + w.z*vec3(front.r-.5,front.g-.5,0.);
-    return w.x*side.ba+w.y*top.ba+w.z*front.ba;
+    // Scale screen-space derivatives by 2^0.42 to match texture2D(..., .42)
+    // mip bias cleanly across dynamic per-axis skips with no quad artifacts.
+    vec3 dqx = dFdx(q)*1.338, dqy = dFdy(q)*1.338;
+    gradient = vec3(0.);
+    vec2 val = vec2(0.);
+    if(w.x>0.){
+      vec4 side = textureGrad(relief,q.zy,dqx.zy,dqy.zy);
+      gradient += w.x*vec3(0.,side.g-.5,side.r-.5);
+      val += w.x*side.ba;
+    }
+    if(w.y>0.){
+      vec4 top = textureGrad(relief,q.xz,dqx.xz,dqy.xz);
+      gradient += w.y*vec3(top.r-.5,0.,top.g-.5);
+      val += w.y*top.ba;
+    }
+    if(w.z>0.){
+      vec4 front = textureGrad(relief,q.xy,dqx.xy,dqy.xy);
+      gradient += w.z*vec3(front.r-.5,front.g-.5,0.);
+      val += w.z*front.ba;
+    }
+    return val;
   }
 `
 
 export const highCountry = /* glsl */ `
   float iceLight = 0.;
-  float extent = smoothstep(.22,.88,glacier+.22*(rough.b-.5))*smoothstep(.29,.79,slope+.22*(rough.b-.5));
   vec3 planes = axis*axis;
   planes *= planes;
+  planes /= dot(planes,vec3(1.));
+  // Drop negligible (<1.5%) triplanar axes continuously so flat ground and
+  // cardinal cliffs execute 1-2 texture fetches instead of all 3.
+  planes = max(vec3(0.),planes-.015);
   planes /= dot(planes,vec3(1.));
   if(rock>0. && extent<1.){
     // Offset each projection with terrain-scale relief. A single
@@ -84,17 +101,20 @@ export const highCountry = /* glsl */ `
     float s = crossFlow+62.*(broad.b-.5)+9.*(rough.b-.5);
     vec2 flow = vec2(s,p.y+.00034*s*s);
     vec4 flutes = texture2D(field,flow/vec2(128.,885.));
-    // Project fractured ice onto the walls too. Let bare rock break
-    // through the ice along the steepest sides of the cirque.
-    vec3 frost;
-    vec2 split = slabField(joints,vec3(flow.x,ground.y,flow.y)/vec3(715.,128.,169.)
-                          +vec3(.026,.091,.058)*(rough.b-.5),planes,frost);
     float toeIce = smoothstep(-11300.,-8590.,p.y);
     float margin = 1.-smoothstep(.47,.92,glacier);
     float tension = broad.b+.11*toeIce+.24*(1.-slope)+.34*(flutes.b-.5);
     float fall = smoothstep(.47,.77,tension+.49*(rough.b-.5));
-    float crack = (1.-smoothstep(.02,.16+.13*fall,split.x+.22*(flutes.b-.5)))*fall;
-    float serac = (split.y-.5)*fall;
+    // Project fractured ice onto the walls too, skipping the triplanar joint
+    // fetches where the ice is unfractured (fall == 0).
+    vec3 frost = vec3(0.);
+    float crack = 0., serac = 0.;
+    if(fall>0.){
+      vec2 split = slabField(joints,vec3(flow.x,ground.y,flow.y)/vec3(715.,128.,169.)
+                            +vec3(.026,.091,.058)*(rough.b-.5),planes,frost);
+      crack = (1.-smoothstep(.02,.16+.13*fall,split.x+.22*(flutes.b-.5)))*fall;
+      serac = (split.y-.5)*fall;
+    }
     float braid = min(abs(s+242.+69.*sin(p.y*.0022)),abs(s-331.+91.*sin(p.y*.0014)));
     float debris = smoothstep(.42,.76,margin+.59*toeIce+.94*(flutes.b-.5)
                   +.61*(1.-smoothstep(2.,51.+43.*toeIce,braid))+.75*(rough.b-.5));

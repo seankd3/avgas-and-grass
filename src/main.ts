@@ -134,7 +134,8 @@ function launch(origin = 0, approach = false) {
   from = origin
   practice = approach
   p.reset(from, practice)
-  cockpit = false
+  // The game is flown from the pilot's seat. C or Y still toggles the chase view for now.
+  cockpit = true
   setMode('flight')
 }
 function walk() {
@@ -313,7 +314,10 @@ function changeView() {
 }
 function boardOrExit() {
   if (mode === 'flight') walk()
-  else if (closeToPlane()) setMode('flight')
+  else if (closeToPlane()) {
+    setMode('flight')
+    cockpit = true
+  }
 }
 
 let selected: HTMLButtonElement | undefined

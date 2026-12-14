@@ -60,15 +60,13 @@ let mode: Mode = 'home',
 let lens = 84 // cockpit field of view in degrees; the mouse wheel changes it
 let spot = 1 // eased magnification, 1 to 3.5 while the binoculars are up
 let binoculars = false // right stick click or Z raises and lowers them
-// The view through the binoculars: two overlapping round eyepieces over black.
+// A subtle dark vignette while the binoculars are up, like squinting through them.
 const glasses =
   document.getElementById('binoculars') ??
   Object.assign(document.body.appendChild(document.createElement('div')), { id: 'binoculars' })
 glasses.style.cssText =
-  'position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;background:#030405;' +
-  'mask-image:radial-gradient(circle at calc(50% - 36vh) 50%, transparent 66vh, #000 82vh),' +
-  'radial-gradient(circle at calc(50% + 36vh) 50%, transparent 66vh, #000 82vh);' +
-  'mask-composite:intersect;'
+  'position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;' +
+  'background:radial-gradient(ellipse 72% 78% at 50% 50%, transparent 58%, rgba(2,3,4,0.55) 82%, rgba(2,3,4,0.85) 100%);'
 let yaw = 0,
   tilt = 0,
   orbit = 0,

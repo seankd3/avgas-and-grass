@@ -79,19 +79,19 @@ export const cumulus = `
       vec3 p=at/4740.;
       float coverage=textureLod(wxField,p.xz*.47,max(.5,lod+1.45)).b;
       float falloff=.71*wxDeck.z-.782-.28*h*h;
-      float baseField=.5+1.53*(coverage-.5);
-      // Skip all 3D volume lookups when even max n, detail and curl leave density <= 0.
-      if(baseField+falloff < -(.54+.30+.13)*.46) continue;
+      // Exact upper-bound rejection: billows() <= 1, so skip the 3D volume fetches
+      // whenever even maximum noise still leaves this sample empty.
+      float fieldBase=.5+1.53*(coverage-.5)+falloff;
+      if(fieldBase < -.4462) continue;
       float n=billows(p,max(0.,lod-.78));
-      // Detail and curl are normalized textures. Skip both lookups only
-      // if their maximum contribution still leaves this sample empty.
-      float coarse=baseField+.54*(n-.54);
-      if(coarse+falloff < -(.30+.13)*.46) continue;
+      float coarse=fieldBase+.54*(n-.54);
+      if(coarse < -.1978) continue;
       vec3 q=p.zxy*3.17+vec3(.17,.39,.58);
       float detail=billows(q,max(0.,lod+.63));
+      float withDetail=coarse+.30*(detail-.54);
+      if(withDetail < -.0598) continue;
       float curl=billows(q.yzx*3.64,clamp(lod+1.92,0.,4.));
-      float density=coarse+.30*(detail-.54)+.13*(curl-.54);
-      density+=falloff;
+      float density=withDetail+.13*(curl-.54);
       density*=smoothstep(0.,.13,h)*(1.-smoothstep(.72,1.,h));
       if(density>0.){
         float towards=billows(p+wxSun*.048,max(0.,lod-.78));

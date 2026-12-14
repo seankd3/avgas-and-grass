@@ -253,3 +253,50 @@ it('caches stationary world and cockpit shadow maps across frames and invalidate
   worldMap.dispose()
   nearMap.dispose()
 })
+
+it('renders the cockpit shadow before postFinish so postFinish and cabin share one default-FBO pass', () => {
+  const scene = new T.Scene(), plane = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
+  scene.add(plane, sun, sun.target)
+  sun.position.set(0, 0, -115)
+  const camera = new T.PerspectiveCamera(72, 1.6, 0.045, 17000)
+  let bound: T.WebGLRenderTarget | null = null
+  const events: string[] = []
+  const renderer = {
+    autoClear: true,
+    autoClearColor: true,
+    extensions: { get: () => true },
+    getContext: () => ({ getInternalformatParameter: () => new Int32Array([4, 2]) }),
+    getDrawingBufferSize: (size: T.Vector2) => size.set(1920, 1080),
+    getPixelRatio: () => 1,
+    setRenderTarget: (target: T.WebGLRenderTarget | null) => { bound = target },
+    getRenderTarget: () => bound,
+    shadowMap: {
+      enabled: true,
+      autoUpdate: true,
+      needsUpdate: false,
+    },
+    render(obj: T.Object3D, cam?: T.Camera) {
+      if (obj === scene) {
+        const tag = cam?.layers.isEnabled(4) ? 'shadowOnly' : 'scene'
+        events.push(`${tag}:${bound === null ? 'null' : 'offscreen'}:shadowAuto=${renderer.shadowMap.autoUpdate}:clear=${renderer.autoClear}`)
+      } else {
+        events.push(`post:${bound === null ? 'null' : 'offscreen'}`)
+      }
+    },
+  }
+  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
+  pipeline.resize(1)
+  pipeline.render(camera, true)
+  expect(events).toEqual([
+    'scene:offscreen:shadowAuto=true:clear=true',
+    'shadowOnly:null:shadowAuto=true:clear=false',
+    'post:offscreen',
+    'post:offscreen',
+    'post:offscreen',
+    'post:null',
+    'scene:null:shadowAuto=false:clear=true',
+  ])
+  expect(renderer.shadowMap.autoUpdate).toBe(true)
+  expect(renderer.autoClear).toBe(true)
+  pipeline.dispose()
+})

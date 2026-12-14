@@ -8,7 +8,7 @@ import { casterLayer, configureShadow, snapSun } from './shadows'
 
 export const quality = {
   low: { post: 'low', world: 768, cockpit: 1024, reflection: 320 },
-  medium: { post: 'medium', world: 1024, cockpit: 2048, reflection: 448 },
+  medium: { post: 'medium', world: 1024, cockpit: 1536, reflection: 448 },
   high: { post: 'high', world: 1536, cockpit: 2560, reflection: 576 },
   ultra: { post: 'ultra', world: 2048, cockpit: 3072, reflection: 768 },
 } as const
@@ -17,6 +17,7 @@ export const defaultQuality = quality.medium
 // Use a separate view layer only during rendering. Camera picking, external
 // views and reflections keep their normal world-space depth and layers.
 const cabin = 1
+const shadowLayer = 4
 
 export type QualitySettings = {
   readonly temporal?: boolean
@@ -52,8 +53,9 @@ export function createPipeline(
   sun.shadow.camera.layers.enable(casterLayer)
   nearSun.shadow.camera.layers.enable(cabin)
   nearSun.layers.set(cabin)
-  // Keep non-directional scene lights visible across reflection, world, and
-  // cockpit passes so all three share one light count and never thrash lights.state.version.
+  nearSun.layers.enable(shadowLayer)
+  // Keep non-directional scene lights visible across reflection, world,
+  // shadow-only, and cockpit passes so all share one light count and never thrash lights.state.version.
   const sharedLights = new Set<T.Light>()
   const reflectedLights = new Set<T.Light>()
   function shareLight(o: T.Object3D) {
@@ -65,6 +67,7 @@ export function createPipeline(
       return
     if (!o.layers.isEnabled(cabin)) {
       o.layers.enable(cabin)
+      o.layers.enable(shadowLayer)
       sharedLights.add(o)
     }
     if (!o.layers.isEnabled(reflectLayer)) {
@@ -157,6 +160,8 @@ export function createPipeline(
 
   type Foreground = T.Object3D & { viewFov?: number }
   const lens = new T.PerspectiveCamera()
+  const shadowCam = new T.PerspectiveCamera()
+  shadowCam.layers.set(shadowLayer)
   let foreground: Foreground | undefined
   function setViewModel(rig: Foreground) {
     foreground = rig
@@ -190,6 +195,12 @@ export function createPipeline(
     const lightMask = sun.layers.mask
     const airborne = cockpit && strength === 0
     let shifted = false
+    let cameraShifted = false
+    let cockpitShadowDone = false
+    const shadowMap = renderer.shadowMap as (T.WebGLShadowMap & {
+      render?: (lights: T.Light[], scene: T.Scene, camera: T.Camera) => void
+    }) | undefined
+    const prevShadowAutoUpdate = shadowMap?.autoUpdate
     const mask = camera.layers.mask, background = scene.background
     const near = camera.near, far = camera.far
     const clear = renderer.autoClearColor, update = scene.matrixWorldAutoUpdate
@@ -265,6 +276,33 @@ export function createPipeline(
         }
       }
       post?.history?.end()
+      // Render the cockpit shadow map before postFinish binds the native MSAA
+      // default framebuffer, using a shadow-only camera on shadowLayer (same light
+      // count, zero color draws, autoClear=false). That keeps postFinish and the
+      // cabin overlay in one unbroken default-FBO pass (no mid-frame MSAA store/reload).
+      if (cockpit && post && shadowMap?.enabled && nearSun.shadow.autoUpdate) {
+        if (airborne) {
+          offset.copy(aircraft.position)
+          translateCabin(-1)
+          shifted = true
+        }
+        const prevUpdate = scene.matrixWorldAutoUpdate
+        const prevAutoClear = renderer.autoClear
+        scene.matrixWorldAutoUpdate = false
+        scene.background = null
+        renderer.autoClear = false
+        // Resolve post.world once while still in world phase.
+        renderer.setRenderTarget(null)
+        onPhase?.('cockpit')
+        try {
+          renderer.render(scene, shadowCam)
+        } finally {
+          renderer.autoClear = prevAutoClear
+          scene.background = background
+          scene.matrixWorldAutoUpdate = prevUpdate
+        }
+        cockpitShadowDone = true
+      }
       post?.render(camera, cockpit, direction, sun.intensity, clouds?.volumetric, onPhase)
       if (post && clouds) clouds.renderDeferredPrecip(renderer, camera, post.world.depthTexture!)
       if (frame) {
@@ -281,11 +319,14 @@ export function createPipeline(
       // Clear depth only. The 17 km landscape never shares quantization
       // with the pilot's 12 mm near plane. Instruments stay at native size.
       if (airborne) {
-        offset.copy(aircraft.position)
+        if (!shifted) {
+          offset.copy(aircraft.position)
+          translateCabin(-1)
+          shifted = true
+        }
         eye.copy(camera.position)
         camera.position.sub(offset)
-        translateCabin(-1)
-        shifted = true
+        cameraShifted = true
       }
       // Keep the horizon, binocular zoom and post-processing on the world
       // projection. A held gun has its own lens in this existing depth pass.
@@ -304,6 +345,7 @@ export function createPipeline(
       renderer.autoClearColor = false
       scene.background = null
       scene.matrixWorldAutoUpdate = false
+      if (cockpitShadowDone && shadowMap) shadowMap.autoUpdate = false
       onPhase?.('cockpit')
       renderer.render(scene, close)
       if (cockpit) {
@@ -321,6 +363,7 @@ export function createPipeline(
       clouds?.volumetric.resetFlags()
       clouds?.setDeferredPrecip(false)
       post?.history?.end()
+      if (shadowMap && prevShadowAutoUpdate !== undefined) shadowMap.autoUpdate = prevShadowAutoUpdate
       if (info && prevAutoReset !== undefined) info.autoReset = prevAutoReset
       if (post && renderer.getRenderTarget()) renderer.setRenderTarget(null)
       if (frame) renderer.setViewport(viewport)
@@ -328,8 +371,8 @@ export function createPipeline(
       sun.layers.mask = lightMask
       if (cockpit || hands) {
         if (hands) shadow.autoUpdate = true
-        if (shifted) {
-          translateCabin(1)
+        if (shifted) translateCabin(1)
+        if (cameraShifted) {
           camera.position.copy(eye)
           camera.updateMatrixWorld()
         }
@@ -347,7 +390,10 @@ export function createPipeline(
   }
   function dispose() {
     scene.removeEventListener('childadded', onSceneAdd)
-    for (const light of sharedLights) light.layers.disable(cabin)
+    for (const light of sharedLights) {
+      light.layers.disable(cabin)
+      light.layers.disable(shadowLayer)
+    }
     for (const light of reflectedLights) light.layers.disable(reflectLayer)
     sharedLights.clear()
     reflectedLights.clear()

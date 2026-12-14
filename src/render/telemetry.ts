@@ -140,7 +140,9 @@ export function createGpuTimer(renderer: T.WebGLRenderer): GpuTimer {
   const origShadowFn = typeof shadowMap?.render === 'function' ? shadowMap.render : undefined
   if (shadowMap && origShadowFn) {
     shadowMap.render = function (lights: T.Light[], scene: T.Scene, camera: T.Camera) {
-      if (!active) return origShadowFn.call(this, lights, scene, camera)
+      if (!active || (shadowMap.autoUpdate === false && !shadowMap.needsUpdate)) {
+        return origShadowFn.call(this, lights, scene, camera)
+      }
       const prevPass = currentPass
       inShadow = true
       switchPass(currentPhase === 'cockpit' ? 'cockpitShadow' : 'worldShadow')

@@ -138,11 +138,13 @@ export const air = /* glsl */ `
       float cell=textureLod(wxField,p.xz/4700.,lod+1.).b-.5;
       float h=p.y-wxDeck.x-1.32*rim*cell;
       float edge=min(h,thickness-h)/rim;
-      // Max contribution of .74*puff + .65*curl is .6654; skip 3D lookup outside shell.
+      // Max contribution of .74*puff + .65*curl is .6654; skip outside shell.
       if(edge<=-1.04) continue;
+      float curl=textureLod(wxField,p.xz/(scale*.61),lod+1.).b-.5;
+      // puff <= .46, so skip the 3D volume fetch when shape cannot exceed -.37.
+      if(edge+.65*curl <= -.7104) continue;
       vec3 q=p/scale;
       float puff=billows(q,lod)-.54;
-      float curl=textureLod(wxField,p.xz/(scale*.61),lod+1.).b-.5;
       float shape=edge+.74*puff+.65*curl;
       float density=smoothstep(-.37,.61,shape)*(.76+.46*puff+.36*cell);
       if(density<=0.) continue;

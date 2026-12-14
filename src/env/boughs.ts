@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { random } from '../land'
-import { closeAtlas, tile } from './flora/atlas'
+import { closeAtlas, scarRect, tile } from './flora/atlas'
+import { treeForm } from './flora/treeForm'
 
 // Each row is a family of silhouettes. Width is crown diameter / height.
 export const species = {
@@ -277,7 +278,6 @@ function prototype(
   sides: Context[],
   overhead: Context,
 ) {
-  const rng = random(4163 + id * 712)
   const tree = new Branches()
   const spruce = kind === 'white' || kind === 'black',
     sparse = kind === 'black',
@@ -291,70 +291,82 @@ function prototype(
   const shelves = random(8191 + 31 * id)
   const upper: (() => void)[] = []
   const radius = (shrub ? 0.019 : 0.009) / species[kind].width
-  const lean = (rng() - 0.5) * (dead ? 0.5 : 0.14)
-  const trunk = (y: number) => new V(lean * y * y, y, 0)
-  const height = dead ? 1 : spruce ? 0.992 : 0.84
+  const { limbs, boughs, marks } = treeForm(kind, id, radius, species[kind].width)
   const skin = pale ? tile.paper : tile.bark
-  const bole = new T.Color(pale ? 0xfff9ef : 0xc9bfb2)
-  const rings = [-0.03, 0.045, 0.16, 0.29, 0.45, height]
-  const widths = [1.65, 1.21, 1.03, 0.93, 0.77, dead ? 0.37 : 0.14]
-  for (let i = 1; i < rings.length; i++) {
-    tree.stem(
-      trunk(rings[i - 1]),
-      trunk(rings[i]),
-      radius * widths[i - 1],
-      radius * widths[i],
-      i === 1 && pale ? bark : bole,
-      pale ? 10 : 7,
-      skin,
-    )
-  }
-  if (kind === 'birch') {
-    for (let i = 0; i < 23; i++) {
-      const y = 0.05 + detail() * 0.35,
-        a = detail() * 6.28
-      const out = new V(Math.cos(a), 0, Math.sin(a))
-      const edge = new V(-out.z, 0, out.x).multiplyScalar(radius * (0.18 + detail() * 0.6))
-      const root = trunk(y).addScaledVector(out, radius * (1.19 - y))
-      const flap = root.clone().addScaledVector(out, radius * 0.23)
-      flap.y -= 0.001 + detail() * 0.004
+  // Aspen bark is the grey of weathered paper, birch nearly white.
+  const bole = new T.Color(kind === 'aspen' ? 0xc2c4b6 : pale ? 0xfff9ef : 0xc9bfb2)
+  for (const { points, radii, sides, dark } of limbs)
+    for (let i = 1; i < points.length; i++)
+      tree.stem(
+        new V(...points[i - 1]),
+        new V(...points[i]),
+        radii[i - 1],
+        radii[i],
+        i <= dark ? bark : bole,
+        sides,
+        skin,
+      )
+  for (const { at, out: o, size, tall, scar } of marks) {
+    const out = new V(...o),
+      root = new V(...at)
+    if (scar) {
+      // A dark chevron flat on the bark below a fork.
+      const edge = new V(-out.z, 0, out.x).multiplyScalar(size),
+        up = new V(0, tall, 0)
       tree.quad(
-        [root.clone().sub(edge), root, flap, flap.clone().addScaledVector(edge, -0.83)],
+        [
+          root.clone().sub(edge).sub(up),
+          root.clone().add(edge).sub(up),
+          root.clone().add(edge).add(up),
+          root.clone().sub(edge).add(up),
+        ],
         [out],
         tile.paper,
         bole,
         1,
-        [0.2, 0.3, 0.42, 0.32],
+        scarRect,
       )
+      continue
     }
+    const edge = new V(-out.z, 0, out.x).multiplyScalar(size * (0.18 + detail() * 0.6))
+    const flap = root.clone().addScaledVector(out, size * 0.23)
+    flap.y -= 0.001 + detail() * 0.004
+    tree.quad(
+      [root.clone().sub(edge), root, flap, flap.clone().addScaledVector(edge, -0.83)],
+      [out],
+      tile.paper,
+      bole,
+      1,
+      [0.2, 0.3, 0.42, 0.32],
+    )
   }
+  // The crown shader tints whole hardwood impostors with leaf colour.
+  // Pale bark is stored cool so it arrives near grey after that tint.
   sides.forEach((side, face) => {
-    const bend = lean * axes[face][0] * 256
-    const mid = 128 + bend * 0.2
-    // The crowns multiply the whole view by the warm autumn tint. Start the
-    // pale bark cool so a typical tint leaves it grey white, not salmon.
-    line(side, 128, 512, mid, 282, radius * 460, pale ? '#7faab0' : '#584537')
-    line(side, mid, 282, 128 + bend * height * height, 512 * (1 - height), radius * 185, '#534739')
+    const [dx, dz] = axes[face]
+    side.lineCap = 'round'
+    for (const { points, radii } of limbs)
+      for (let i = 1; i < points.length; i++) {
+        const [a, b] = [points[i - 1], points[i]]
+        const low = a[1] < 0.4
+        line(
+          side,
+          128 + (a[0] * dx + a[2] * dz) * 256,
+          (1 - a[1]) * 512,
+          128 + (b[0] * dx + b[2] * dz) * 256,
+          (1 - b[1]) * 512,
+          (radii[i - 1] + radii[i]) * (low ? 230 : 160),
+          pale ? (kind === 'aspen' ? '#85aeb8' : low ? '#7faab0' : '#7398a4') : low ? '#584537' : '#534739',
+        )
+      }
   })
-  const count = dead ? 20 : shrub ? 12 : spruce ? (sparse ? 66 : 90) : 35
-  const base = shrub ? 0.03 : spruce ? 0.07 + rng() * 0.2 : 0.16 + rng() * 0.18
-  let angle = 0
-  for (let i = 0; i < count; i++) {
-    angle += 2.4 + (rng() - 0.5) * 0.91
-    const t = (i + rng() * 0.7) / count
-    const y = base + t * (height - base)
-    const start = trunk(y)
+  boughs.forEach(({ start: from, angle, t, length, rise, spread, shade, slump, bare, cone }) => {
+    const start = new V(...from),
+      y = start.y
     const radial = new V(Math.cos(angle), 0, Math.sin(angle))
-    const length =
-      (0.29 + rng() * 0.23) *
-      (spruce ? 0.09 + 0.91 * (1 - t) ** 0.72 : 0.21 + 0.79 * Math.sin(0.87 + t * 1.87))
-    const rise = spruce
-      ? length * (0.134 * t - 0.122 + rng() * 0.11)
-      : (1 - y) * (0.1 + rng() * 0.75)
     const end = start.clone().addScaledVector(radial, length)
     end.y += rise
-    if (dead || (spruce && t < 0.16 && rng() < 0.46)) {
-      end.y = y + (rng() - 0.53) * 0.15
+    if (bare) {
       const elbow = start.clone().lerp(end, 0.54).addScaledVector(radial, 0.035)
       elbow.y -= detail() * 0.011
       tree.stem(start, elbow, 0.0038, 0.0021, bark, 3)
@@ -371,7 +383,7 @@ function prototype(
         const [dx, dz] = axes[face]
         line(
           side,
-          128 + start.x * dx * 256,
+          128 + (start.x * dx + start.z * dz) * 256,
           (1 - y) * 512,
           128 + (end.x * dx + end.z * dz) * 256,
           (1 - end.y) * 512,
@@ -379,12 +391,9 @@ function prototype(
           '#604c3b',
         )
       })
-      continue
+      return
     }
     const projection = spruce ? Number(sparse) : pale ? 2 : 3
-    const spread = spruce ? (0.067 + rng() * 0.075) * length : Math.min(0.17, (1 - end.y) * 1.3)
-    const shade = 0.48 + t * 0.52 + rng() * 0.25
-    const slump = 0.25 + rng() * 0.7
     const across = new V(-radial.z, 0, radial.x)
     const normal = new V(radial.x, 0.57 + t * 0.55, radial.z).normalize()
     const fork = start.clone().lerp(end, spruce ? 0.54 : 0.43)
@@ -454,7 +463,7 @@ function prototype(
           0.68,
         )
       }
-      if (i % 8 === 0) {
+      if (cone) {
         const top = fork.clone().lerp(end, 0.57)
         const belly = top.clone().add(new V(0, -0.003, 0))
         const tip = belly.clone().add(new V(0.002, -0.005, 0))
@@ -555,7 +564,7 @@ function prototype(
       if (ctx !== overhead) {
         const [dx, dz] = axes[face]
         const along = radial.x * dx + radial.z * dz
-        ctx.translate(128 + start.x * dx * 256, (1 - y) * 512)
+        ctx.translate(128 + (start.x * dx + start.z * dz) * 256, (1 - y) * 512)
         if (spruce) {
           // Include the pendant shoots on both sides of the main bough.
           // A single thin leader disappears almost completely in the mips.
@@ -573,7 +582,7 @@ function prototype(
           ctx.transform(512 * half, -512 * tilt, 36 * lateral, 576 * spread, 0, 0)
         }
       } else {
-        ctx.translate(64 + start.x * 128, 64)
+        ctx.translate(64 + start.x * 128, 64 + start.z * 128)
         ctx.rotate(angle)
         ctx.scale(128 * length, 256 * length)
       }
@@ -593,7 +602,7 @@ function prototype(
       } else ctx.drawImage(atlas(spruce ? (shelf ? 1.1 : 0.85) : 1), projection * 64, 0, 64, 64, 0, -0.5, 1, 1)
       ctx.restore()
     }
-  }
+  })
   for (const side of sides) {
     side.save()
     side.globalCompositeOperation = 'source-atop'

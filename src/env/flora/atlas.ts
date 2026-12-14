@@ -20,6 +20,9 @@ export const tile = {
   lichen: 14,
   reindeer: 15,
 } as const
+// The fork scar cell inside the paper tile: [left, top, right, bottom].
+// Flaps and grass blades sample their own strips higher up the tile.
+export const scarRect = [0.62, 0.6, 0.84, 0.78]
 type Pen = CanvasRenderingContext2D
 type Dice = () => number
 const tau = Math.PI * 2
@@ -33,10 +36,77 @@ function stroke(c: Pen, x: number, y: number, u: number, v: number, width: numbe
   c.stroke()
 }
 
+// Broken scaly plates in loose columns, each lit along its upper lip and
+// shadowed below, with an occasional fresh flake of red inner bark.
+function plates(c: Pen, rng: Dice) {
+  c.fillStyle = '#3f3027'
+  c.fillRect(0, 0, 512, 512)
+  for (let row = -1; row < 23; row++) {
+    let x = -rng() * 30
+    while (x < 530) {
+      const w = 17 + rng() * 31,
+        h = 19 + rng() * 21
+      const y = row * 23 + rng() * 9 - 4
+      const corners = [
+        [x + rng() * 5, y + rng() * 5],
+        [x + w * (0.4 + rng() * 0.2), y - rng() * 4],
+        [x + w - rng() * 5, y + rng() * 6],
+        [x + w + rng() * 3 - 1, y + h * (0.5 + rng() * 0.3)],
+        [x + w * (0.5 + rng() * 0.3), y + h + rng() * 4],
+        [x + rng() * 4, y + h - rng() * 6],
+      ]
+      const shape = () => {
+        c.beginPath()
+        corners.forEach(([u, v], i) => (i ? c.lineTo(u, v) : c.moveTo(u, v)))
+        c.closePath()
+      }
+      c.save()
+      c.translate(0, 3)
+      shape()
+      c.fillStyle = 'rgba(18,11,8,.5)'
+      c.fill()
+      c.restore()
+      shape()
+      c.fillStyle = `hsl(${21 + rng() * 11} ${17 + rng() * 12}% ${32 + rng() * 12}%)`
+      c.fill()
+      if (rng() < 0.14) {
+        c.fillStyle = `hsl(${12 + rng() * 8} 38% ${33 + rng() * 6}%)`
+        c.fillRect(x + w * 0.25, y + h * 0.3, w * (0.3 + rng() * 0.3), h * 0.4)
+      }
+      stroke(c, corners[0][0], corners[0][1], corners[1][0], corners[1][1], 1.6, 'rgba(255,238,208,.22)')
+      stroke(c, corners[1][0], corners[1][1], corners[2][0], corners[2][1], 1.6, 'rgba(255,238,208,.16)')
+      x += w + 2 + rng() * 5
+    }
+  }
+}
+
+// A dark chevron below a branch, rough along its edges.
+function chevron(c: Pen, rng: Dice, x: number, y: number, w: number, h: number) {
+  c.fillStyle = '#2b231f'
+  c.beginPath()
+  c.moveTo(x - w / 2, y + h)
+  for (let i = 1; i <= 6; i++) c.lineTo(x - w / 2 + (w / 2) * (i / 6) + rng() * 3, y + h * (1 - i / 6) + rng() * 4 - 2)
+  for (let i = 1; i <= 6; i++) c.lineTo(x + (w / 2) * (i / 6) + rng() * 3, y + h * (i / 6) + rng() * 4 - 2)
+  c.lineTo(x + w * 0.3, y + h)
+  c.lineTo(x, y + h * 0.42)
+  c.lineTo(x - w * 0.3, y + h)
+  c.closePath()
+  c.fill()
+  c.fillStyle = '#1e1714'
+  c.beginPath()
+  c.ellipse(x, y + h * 0.18, w * 0.09, h * 0.12, 0, 0, tau)
+  c.fill()
+}
+
+// Keep marks clear of the strips sampled by flaps and grass blades.
+const reserved = (x: number, y: number) =>
+  (x > 40 && x < 230 && y > 90 && y < 175) || (x > 300 && x < 445 && y > 295 && y < 410)
+
 function bark(c: Pen, rng: Dice, paper: boolean) {
   c.fillStyle = paper ? '#d9d3be' : '#715845'
   c.fillRect(0, 0, 512, 512)
-  for (let i = 0; i < 6000; i++) {
+  if (!paper) plates(c, rng)
+  for (let i = 0; i < (paper ? 6000 : 2600); i++) {
     const x = rng() * 512,
       y = rng() * 512
     const light = rng() > 0.53
@@ -67,6 +137,21 @@ function bark(c: Pen, rng: Dice, paper: boolean) {
     c.lineTo(x + length * 0.8, y - lift)
     c.fill()
   }
+  // Dark lenticels, a few small scars, then the full fork scar cell.
+  for (let i = 0; i < 150; i++) {
+    const x = rng() * 512,
+      y = rng() * 512
+    if (reserved(x, y)) continue
+    stroke(c, x, y, x + 4 + rng() * 13, y + rng() * 2 - 1, 1.3 + rng() * 1.7, 'rgba(48,37,31,.72)')
+  }
+  for (let i = 0; i < 9; i++) {
+    const x = 30 + rng() * 452,
+      y = 20 + rng() * 440
+    if (reserved(x, y) || reserved(x + 30, y + 30) || reserved(x - 30, y + 30)) continue
+    chevron(c, rng, x, y, 22 + rng() * 26, 16 + rng() * 18)
+  }
+  const [left, top, right, bottom] = scarRect.map((f) => f * 512)
+  chevron(c, rng, (left + right) / 2, top + 6, (right - left) * 0.94, (bottom - top) * 0.8)
 }
 
 function leaf(c: Pen, x: number, y: number, a: number, w: number, h: number, color: string) {
@@ -127,6 +212,10 @@ function needles(c: Pen, rng: Dice, black: boolean) {
 function leaves(c: Pen, rng: Dice, id: number) {
   const willow = id === tile.willow
   const yellow = id === tile.birch || id === tile.aspen
+  // Birch sprays are light and open. Alder carries dense, dark foliage.
+  const alder = id === tile.alder
+  const birch = id === tile.birch
+  const cluster = birch ? 3 : alder ? 5 : 4
   const bark = '#645039'
   // Individual aspen blades use the reserved upper right corner.
   if (id === tile.aspen) {
@@ -145,7 +234,7 @@ function leaves(c: Pen, rng: Dice, id: number) {
       const dx = (48 + rng() * 108) * (1 - t * 0.82)
       const dy = sign * (48 + rng() * 145) * (1 - t * t) * (sign < 0 ? 0.82 : 1.15)
       stroke(c, x, y, x + dx, y + dy, 2.7, bark)
-      const hue = yellow ? 43 + rng() * 37 : willow ? 79 + rng() * 21 : 65 + rng() * 22
+      const hue = yellow ? 43 + rng() * 37 : willow ? 79 + rng() * 21 : alder ? 80 + rng() * 22 : 65 + rng() * 22
       for (let j = 1; j < 8; j++) {
         const f = j / 8,
           u = x + f * dx,
@@ -153,9 +242,9 @@ function leaves(c: Pen, rng: Dice, id: number) {
         const a = u + 12 + rng() * 36,
           b = v + (rng() - 0.46) * 77
         stroke(c, u, v, a, b, 1.5, bark)
-        for (let k = 0; k < 4; k++) {
-          const size = 9 + rng() * 13
-          const l = 19 + t * 9 + f * 8 + rng() * 19
+        for (let k = 0; k < cluster; k++) {
+          const size = (9 + rng() * 13) * (birch ? 0.86 : alder ? 1.14 : 1)
+          const l = (19 + t * 9 + f * 8 + rng() * 19) * (alder ? 0.8 : 1)
           leaf(
             c,
             a,

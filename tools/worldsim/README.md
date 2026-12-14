@@ -72,3 +72,21 @@ context. The chart worker exits when its print is complete. Coarser LODs
 omit small channels and the original sea-level reflector remains shared
 by elevated water. The baked drainage guarantee applies to hydraulic head
 at grid nodes, before procedural detail and runway grading.
+
+## Terrain material
+
+`createTerrainFields()` in src/env/fields.ts returns undefined for analytic terrain.
+For a loaded survey, bind its two linear RGBA8 mipmapped textures once per
+material, and call its dispose function with the material. Both use world-space
+UV `(worldXZ + 22020.) / 44040.` with +Z pointing south. Mask samples outside
+the survey bounds. Each 40 m texel lands on every second height sample.
+
+| Texture | Red | Green | Blue | Alpha |
+|---|---|---|---|---|
+| hydro | Log drainage area | Moisture | Soil depth | Sediment deposition |
+| surface | Snow retention | Glacier | Rock and scree | Recent burn |
+
+material.py consumes the base survey and grayscale output maps from bake.py.
+Only the renderer loads surface.bin, which adds snow, ice and sediment. The
+other five channels come from the gameplay arrays. The two textures take
+9,697,608 bytes at level zero, about 12.9 MB with their mip chains.

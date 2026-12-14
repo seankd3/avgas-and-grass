@@ -13,6 +13,7 @@ export class Region {
   flow = new Uint8Array(cells)
   water = new Uint8Array(cells)
   habitat = new Uint8Array(9 * cells)
+  surface?: Uint8Array
 
   // One bit of information per 160 m square avoids evaluating all three
   // analytic tidal systems at every inland terrain sample. Include a full
@@ -60,12 +61,17 @@ export class Region {
 
 export let region: Region | undefined
 
-export async function loadRegion(read: (row: number, col: number) => Promise<Uint8Array>) {
+export async function loadRegion(
+  read: (row: number, col: number) => Promise<Uint8Array>,
+  surface?: Promise<Uint8Array>,
+) {
   const data = new Region()
-  await Promise.all(Array.from({ length: 25 }, async (_, k) => {
+  const tiles = Array.from({ length: 25 }, async (_, k) => {
     const row = Math.floor(k / 5), col = k % 5
     data.put(row, col, await read(row, col))
-  }))
+  })
+  const [material] = await Promise.all([surface, ...tiles])
+  data.surface = material
   data.indexCoast()
   region = data
 }
@@ -74,12 +80,17 @@ const requested = typeof location !== 'undefined' && (typeof document === 'undef
   ? self.name === 'world-sim'
   : new URLSearchParams(location.search).get('world') === 'sim')
 
-export const worldReady = requested ? loadRegion(async (row, col) => {
-  const response = await fetch(`/worldsim/${row}-${col}.bin`)
-  if (!response.ok || !response.body) throw Error(`Missing world tile ${row}-${col}`)
+async function readPlane(name: string) {
+  const response = await fetch(`/worldsim/${name}.bin`)
+  if (!response.ok || !response.body) throw Error(`Missing world survey data: ${name}`)
   const stream = response.body.pipeThrough(new DecompressionStream('gzip'))
   return new Uint8Array(await new Response(stream).arrayBuffer())
-}) : undefined
+}
+
+export const worldReady = requested ? loadRegion(
+  (row, col) => readPlane(`${row}-${col}`),
+  typeof document === 'undefined' ? undefined : readPlane('surface'),
+) : undefined
 
 // 255 denotes the tidal system, whose precise banks still come from land.ts.
 // 1..220 are lake depths in dm, 221..254 are channel depths in dm + 220.

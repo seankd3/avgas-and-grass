@@ -58,7 +58,7 @@ let mode: Mode = 'home',
   from = 0,
   drag = false
 let lens = 84 // cockpit field of view in degrees; the mouse wheel changes it
-let spot = 1 // eased magnification, 1 to 1.5 while the binoculars are up
+let spot = 1 // eased magnification, 1 to 1.15 while the binoculars are up: mostly a terrain lock, barely a zoom
 let binoculars = false // right stick click or Z raises and lowers them
 // A subtle dark vignette while the binoculars are up, like squinting through them.
 const glasses =
@@ -552,9 +552,9 @@ function lookDelta(dt: number) {
 function binocularStep(dt: number) {
   if (pad.pressed(button.rightStick)) binoculars = !binoculars
   if (mode === 'flight' && !cockpit) binoculars = false
-  spot += ((binoculars ? 1.5 : 1) - spot) * Math.min(1, dt * 10)
+  spot += ((binoculars ? 1.15 : 1) - spot) * Math.min(1, dt * 10)
   // They swing up into view as they raise, and drop away as they lower.
-  const raised = clamp((spot - 1) / 0.5)
+  const raised = clamp((spot - 1) / 0.15)
   glasses.style.opacity = String(Math.min(1, raised * 3))
   glasses.style.transform = 'translateY(' + ((1 - raised) * 70).toFixed(1) + '%)'
 }

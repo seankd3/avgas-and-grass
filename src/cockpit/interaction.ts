@@ -27,7 +27,7 @@ type State = ReturnType<typeof cockpitState>
 type Key = keyof State
 type Navigation = ReturnType<typeof createNavigation>
 type NavigationKey = 'PAGE' | 'WPT' | 'ENT' | 'QUIT' | '▲' | '▼' | 'kneeboard'
-type Source = 'key' | 'mouse' | 'stick'
+type Source = 'key' | 'mouse' | 'stick' | 'a'
 const actions: Record<Key, (s: State) => void> = {
   flaps: (s) => (s.flaps = Math.min(3, Math.round(s.flaps * 3) + 1) / 3),
   mixture: (s) => (s.mixture = s.mixture <= 0 ? 1 : Math.max(0, s.mixture - 0.25)),
@@ -343,6 +343,9 @@ export class CockpitControls {
     }
     if (pad.pressed(button.leftStick)) this.press('stick')
     if (!pad.down(button.leftStick)) this.release('stick')
+    // A works the highlighted control too, the natural "select" button; it then isn't a brake.
+    if (pad.pressed(button.a) && this.press('a')) pad.consumeSelect()
+    if (!pad.down(button.a)) this.release('a')
     const grip = this.held
     if (!grip) return false
     grip.seconds += dt

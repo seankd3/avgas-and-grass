@@ -476,8 +476,10 @@ function inputDevice(controller: boolean) {
   $('hudHelp').querySelector('button')!.textContent = controller ? 'View · Controls' : 'H · Controls'
   selectButton()
 }
+let chartUp = false
 function toggleChart() {
-  if (nav.toggleBoard()) {
+  chartUp = nav.toggleBoard()
+  if (chartUp) {
     orbit = tilt = 0
     binoculars = false
   }
@@ -999,6 +1001,8 @@ function frame(now: number) {
   const seated = mode === 'flight' && cockpit
   nav.update(modal ? 0 : dt, p, from, seated)
   if (!modal) moveHead(dt)
+  // The raised chart drops back to the knee as soon as the pilot starts flying with the stick.
+  if (chartUp && Math.hypot(pad.moveX, pad.moveY) > 0.35) toggleChart()
   dot.style.display = mode !== 'home' && !modal ? 'block' : 'none'
   weatherDirector(now)
   if (mode !== 'home' && !modal) binocularStep(dt)

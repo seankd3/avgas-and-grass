@@ -21,6 +21,13 @@ The direction lives in [VISION.md](VISION.md), and lessons from Vehicle Build La
 | **Buildings and settlements** | GPT-6.3 Astra | *new* | Believable 1997 Alaska places: village, lodge, mine, homestead, fuel sheds, wrecks |
 | **The Super Cub, outside** | GPT-6.3 Astra | Definitive exterior pass | AAA walkaround detail with door halves on real hinges |
 | **The Super Cub, inside** | GPT-6.3 Astra | *queued after exterior* | Definitive cockpit: tube frame, fabric, wear, every placard and switch |
+| **Sky and time of day** | GPT-6.3 Astra | Physically based sky, moving sun at 62°N, golden hour, night, stars, aurora | Driven by the career clock |
+| **Post-processing** | GPT-6.3 Astra | Filmic grade, bloom, ambient occlusion, lens, temporal stability | Quality tiers for the performance agent |
+| **Close-up vegetation** | GPT-6.3 Astra | Spruce, birch, aspen, alder, fireweed, tussocks, moss at walking distance | Wind and translucency |
+| **Alpine** | GPT-6.3 Astra | Rock strata, talus, glaciers with crevasses and moraines, snow by aspect | Glacier landings that look real |
+| **Visual effects** | GPT-6.3 Astra | Prop dust, spray and wakes, tire tracks, prop disc, exhaust, breath, vortices | Weather-driven effects |
+| **Wildlife visuals** | GPT-6.3 Astra | Photoreal fur, anatomy, antlers, feathers, gaits | Close encounters that hold up |
+| **Buildings, round 2** | GPT-6.3 Astra | Weathering, clutter, lit interiors, smoke, hangar light shafts | Night lights in villages |
 | **Flight dynamics** | Claude Opus | *new* | A model built from the parts list, validated against PA-18 handbook figures (takeoff, climb, stall, spin, crosswind) |
 | **Aircraft systems** | Claude Opus | Engine, fuel, electrical, lights, starter | Failures and wear by cause, then maintenance in the hangar |
 | **On foot** | Claude Opus | Guns, items, fueling, boarding with exit and entry animation | Survival: health, cold, hunger, camp gear, bear encounters |

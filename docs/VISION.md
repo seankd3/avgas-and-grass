@@ -5,6 +5,7 @@ Sean's direction from live play sessions. Newest first. Each line is something S
 ## 2026-12-13 live session
 
 - **No 2D gameplay UI.** Everything is physical and in the world, like My Summer Car: no HUD, no indicators. The instruments and the cockpit carry the information. The only screen UI is the developer UI: the crew radio and the update notices.
+- **The core loop: brutal weather, engineering and survival.** A super advanced, realistic game that's all physical.
 - **Where engineering meets tough conditions.** An in-depth, detailed engineering game at AAA quality. In spirit it's like Stormworks or SimplePlanes, but much more advanced: everything is super detailed and customizable. You can build the logic, the structure, the materials and the flight controls, and the simulation is realistic.
 - **A full game.** A big, high-detail open world with more locations, more missions and a career.
 - **First person only.** The game is about being an adventure bush pilot: scary conditions, harsh weather, landing in the wilderness and having to deal with things like grizzly bears.

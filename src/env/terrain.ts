@@ -69,8 +69,8 @@ export function terrain(
         float range = max(.01,length(ray));
         ray /= range;
         ${ridgeLighting}
-        float distant = smoothstep(830.,1650.,range);
-        transformed.y += distant * biome.z * 10.;
+        float distant = smoothstep(350.,980.,range);
+        transformed.y += distant * biome.z * (11. + 8.*min(0.,grove.x));
         ground = position;
         up = normal;
         land = biome;
@@ -138,6 +138,8 @@ export function terrain(
         float pool = 0., bog = 0., shore = 0., wet = 0.;
         float rock = 0., snow = 0., glint = 0., wetRock = 0.;
         vec3 fracture = vec3(0.), soil = vec3(0.);
+        float canopy = 0.;
+        vec2 crownNormal = vec2(0.);
         // The graded interior needs neither the forest nor alpine layers.
         if(gravel<1.){
           float m = (broad.b-.5)*1.5 + rough.b-.5 + (grain.b-.5)*.52;
@@ -193,23 +195,28 @@ export function terrain(
               carpet = mix(carpet,vec3(.225,.11,.032),clamp((grit.a-.6)*2.8,0.,1.));
               moss = mix(moss,carpet,.77*(1.-smoothstep(26.,175.,dist)));
             }
-            // Projected branch tips rise out of dark gaps as the corresponding
-            // impostors dissolve. Keep a trace of the same shade under near trees.
-            if(land.z>.0 || species.y>.0){
-              float cover = smoothstep(.02,.59,land.z);
-              float forestLOD = smoothstep(720.,1440.,dist);
-              vec4 tips = texture2D(crowns, (p+12.*(rough.rg-.5))/251.);
-              vec4 clump = texture2D(crowns, (p.yx+21.*broad.rg)/739.);
-              float needles = .32 + tips.r*.98+tips.b*.39 + clump.r*.45;
-              float occlusion = 1.-.63*tips.g*(1.-tips.a)-.39*clump.g;
-              float burn = species.y * smoothstep(.1,.38,land.z+.18);
-              moss = mix(moss,vec3(.061,.041,.029),burn*.85);
-              vec3 spruce = mix(vec3(.023,.044,.027),vec3(.108,.135,.069),rough.b);
-              vec3 birch = vec3(.375,.217,.043) * (.48 + .78*rough.b);
-              vec3 tree = mix(spruce,birch,species.x*.82)*needles*occlusion;
-              float shadow = cover * mix(.64,.91,forestLOD);
-              moss *= 1.-shadow*(.29+.39*clump.g);
-              moss = mix(moss,tree,cover*mix(.21,.94,forestLOD)*(.73+.27*tips.a));
+            // Low spruce and riparian brush fill the gaps between the upright
+            // cards. Rise into the sunlit crown layer as their coverage recedes.
+            if(land.z>0. || species.y>0.){
+              float brush = max(0.,-species.x);
+              float forestLOD = smoothstep(85.,720.,dist);
+              vec4 tips = texture2D(crowns,(p+6.*(rough.rg-.5))/215.);
+              vec4 clump = texture2D(crowns,(p.yx+18.*broad.rg)/577.);
+              float height = tips.b+.42*clump.b;
+              float cover = smoothstep(.04,.75,land.z+.22*(rough.b-.5));
+              canopy = cover * smoothstep(20.,94.,dist) * (.7+.29*forestLOD);
+              crownNormal = (tips.rg-.5)*1.86 + (clump.gr-.5)*.74;
+              float occlusion = 1.-.44*tips.a*(1.-tips.b)-.26*clump.a;
+              moss = mix(moss,vec3(.046,.033,.026),species.y*.88);
+              vec3 spruce = mix(vec3(.018,.036,.024),vec3(.067,.103,.049),rough.b);
+              vec3 gold = vec3(.35,.184,.024)*(.52+.73*rough.b);
+              float leaf = smoothstep(.18,.94,species.x+.36*(clump.b-.29));
+              vec3 tree = mix(spruce,gold,leaf*.78);
+              vec3 scrub = mix(vec3(.144,.145,.038),vec3(.091,.095,.032),smoothstep(15.,36.,toe));
+              tree = mix(tree,scrub,brush);
+              tree *= (.39+1.49*height)*occlusion;
+              moss *= 1.-cover*(.35+.32*clump.a);
+              moss = mix(moss,tree,canopy);
             }
             if(dist<420.){
               // Thin paths follow the dry bench above the cut, disappearing in bogs.
@@ -293,6 +300,7 @@ export function terrain(
           float roughness = .57+.28*shore+.19*grain.b-.38*bog;
           relief += ((grain.rg-.5)*.91+(grit.rg-.5)*2.3)*roughness;
         }
+        relief = mix(relief,crownNormal*(.89+.43*rough.b),canopy*(1.-gravel));
         vec3 bump = mix(vec3(relief.x,0.,relief.y),fracture,rock);
         bump *= 1.-.98*pool;
         bump -= axis*dot(axis,bump);

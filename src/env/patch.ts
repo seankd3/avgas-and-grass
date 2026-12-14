@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { grove } from './canopy'
+import { ecology, hardwoods } from './ecology'
 import { altitude, apron, bank, ice, strips } from '../land'
 
 // A fixed sample lattice keeps the edges coincident at every other vertex.
@@ -65,9 +65,18 @@ export function patch(x: number, z: number, size: number) {
       biome[4 * index] = bank(u, v)
       biome[4 * index + 1] = Math.min(100, apron(u, v))
       if (y > 2.4 && y < 425) {
-        const c = grove(u, v, y, biome[4 * index], Math.max(Math.abs(n.x), Math.abs(n.z)) / n.y)
-        biome[4 * index + 2] = c.density
-        trees[index * 4] = c.birch
+        const c = ecology(
+          u,
+          v,
+          y,
+          biome[4 * index],
+          Math.max(Math.abs(n.x), Math.abs(n.z)) / n.y,
+          n.z,
+        )
+        biome[4 * index + 2] = c.canopy
+        // Signed mix in the existing grove channel. Negative is low river brush.
+        const brush = c.willow + c.alder
+        trees[index * 4] = hardwoods(c) * (1 - brush) - brush
         trees[index * 4 + 1] = c.burn
       }
       // Signed concavity in rise/run units. The one-sample halo also

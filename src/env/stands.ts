@@ -20,7 +20,10 @@ export function streamStands(
   // Only the immediate neighbourhood participates in collisions. Prepare
   // outer stands on a bounded queue, consuming finished plots in update().
   let worker = typeof Worker === 'undefined' ? undefined :
-    new Worker(new URL('./stands.worker.ts', import.meta.url), { type: 'module' })
+    new Worker(new URL('./stands.worker.ts', import.meta.url), {
+      type: 'module',
+      name: new URLSearchParams(location.search).get('world') === 'sim' ? 'world-sim' : '',
+    })
   const waiting = new Set<number>()
   const ready = new Map<number, Stem[]>()
   if (worker) {

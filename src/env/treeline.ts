@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { altitude, bank, random } from '../land'
-import { grove } from './canopy'
+import { ecology, hardwoods } from './ecology'
 import { crownSampling } from './crowns'
 
 // A 1024 m parent is resident out to at least 2048 * 1.28 m. Own the
@@ -20,7 +20,7 @@ export function treeline(atlas: T.Texture) {
         #include <begin_vertex>
         float d=distance(position,cameraPosition);
         treeId=tree.x;
-        visibility=smoothstep(900.,1390.,d)*(1.-smoothstep(1750.,2500.,d));
+        visibility=smoothstep(650.,1010.,d)*(1.-smoothstep(1340.,2010.,d));
         transformed.y+=tree.y*.48;
       `,
         )
@@ -43,7 +43,7 @@ export function treeline(atlas: T.Texture) {
       vec4 sampleColor=crown(map,vec2(uv.x,1.-uv.y),6.);
       if(card.x<0. || card.x>1.) discard;
       diffuseColor=foliage(sampleColor,visibility);
-      diffuseColor.rgb*=.55;
+      diffuseColor.rgb*=treeId>=8. ? vec3(.72,.39,.14) : vec3(.46,.52,.48);
     `,
       )
   }
@@ -63,16 +63,16 @@ export function distantRoots(x: number, z: number) {
   const rng = random(Math.imul(x, 174337) ^ Math.imul(z, 751813) ^ 531)
   const roots: number[] = [],
     trees: number[] = []
-  for (let i = 0; i < 768; i++) {
+  for (let i = 0; i < 400; i++) {
     const u = x + rng() * 1024,
       v = z + rng() * 1024,
       y = altitude(u, v)
     if (y < 2.4 || y > 425) continue
-    const stand = grove(u, v, y, bank(u, v), 0)
-    if (rng() > stand.density * (1 - stand.burn)) continue
+    const stand = ecology(u, v, y, bank(u, v), 0)
+    if (rng() > stand.canopy * (1 - stand.burn)) continue
     roots.push(u, y, v)
     trees.push(
-      rng() < stand.birch ? 8 + Math.floor(rng() * 2) : Math.floor(rng() * 8),
+      rng() < hardwoods(stand) ? 8 + Math.floor(rng() * 2) : Math.floor(rng() * 8),
       (14 + rng() * 9) * (1 - stand.high * 0.54),
     )
   }

@@ -986,6 +986,8 @@ function watchCamera(dt: number) {
   }
   const stick = Math.hypot(pad.rawLookX, pad.rawLookY)
   const expected = lookRate * 1.8 * stick + 2.5 // stick plus generous airplane rotation
+  // Resets and boarding teleport the view; those are not snaps.
+  if (moveRate > 400) return
   if ((turnRate > expected && turnRate > 4) || moveRate > p.speed + 15) {
     if (snapReports++ > 200) return
     const report = {

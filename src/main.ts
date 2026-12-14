@@ -400,6 +400,10 @@ function walk() {
 }
 function startWalk() {
   home()
+  // Walking up to the airplane, it is parked cold and dark: switches off, engine cold.
+  start = 'cold'
+  Object.assign(cockpitControls.state, cockpitState(), configurations.cold)
+  systems.reset('cold', p)
   setMode('walk')
   onFoot.spawn()
 }

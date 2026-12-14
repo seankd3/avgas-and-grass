@@ -158,25 +158,35 @@ export const fragmentShader = /* glsl */ `
     vec3 transmitted = refract(-view,n,1./1.333);
     float path = depth / max(.4,-transmitted.y);
     float fast = smoothstep(.28,1.9,speed);
-    float load = smoothstep(.0,.95,river*(.34+.65*fast+.28*stream));
-    vec3 extinction = mix(vec3(.56,.44,.69),vec3(2.8,1.6,1.44),load);
+    // Glacial flour stays in suspension across the whole channel, slack
+    // margins included. Shallow fast riffles scour clearer so stones still read.
+    float load = smoothstep(.0,.95,river*(.5+.5*fast+.28*stream));
+    float riffleClear = 1.-.36*riffle*smoothstep(1.3,.12,depth);
+    vec3 extinction = mix(vec3(.88,.66,.82),vec3(2.85,1.80,1.65),load)*riffleClear;
     vec3 transmission = exp(-extinction*path);
     float plume = smoothstep(.19,.79,.65*reach.b+.35*shoal.b+.55*stream+.12*wave.b);
     vec3 pool = mix(vec3(.015,.042,.043),vec3(.048,.075,.061),plume);
-    vec3 flour = mix(vec3(.026,.109,.118),vec3(.117,.263,.242),plume);
-    vec3 outwash = mix(vec3(.064,.116,.116),vec3(.178,.207,.188),plume);
+    vec3 flour = mix(vec3(.040,.094,.076),vec3(.118,.192,.150),plume);
+    vec3 outwash = mix(vec3(.076,.104,.088),vec3(.165,.176,.150),plume);
     float grey = min(1.,.52*shallow+.40*(1.-mainStem));
     vec3 silt = mix(pool,mix(flour,outwash,grey),load);
-    silt *= (.54+.46*direct)*(1.-.22*smoothstep(3.,12.,depth));
+    silt *= (.54+.46*direct)*(1.-.3*smoothstep(1.5,8.,depth));
     vec3 body = silt;
     if(depth<8. && max(transmission.r,max(transmission.g,transmission.b))>.008){
-      vec3 meanBottom = vec3(.24,.20,.17)*.55*(.52+direct*max(0.,sun.y))*.98;
-      vec3 bottom = meanBottom;
+      // Wet stone at the toe of the bank, then fine sediment settles over
+      // it in slack shallows. Silty water buries the stones sooner, and
+      // fast riffles scour them clean.
+      float settle = smoothstep(.04,.2+.5*(1.-load),depth)*(1.-fast);
+      vec3 sand = vec3(.235,.200,.118)*(.52+.48*direct);
+      vec3 meanStone = vec3(.24,.20,.17)*.55*(.52+direct*max(0.,sun.y));
+      vec3 bottom = mix(meanStone*.66,sand*(.78+.9*dot(meanStone,vec3(.3,.4,.3))),settle)*.98;
       if(dist<180.){
         vec2 bed = p + transmitted.xz*path;
         float caustic = 1.-smoothstep(.0,.075,abs(chop.b+wave.b*.64));
-        vec3 nearBed = gravel(bed) * (.96 + .43*direct*caustic*smoothstep(.0,.42,depth));
-        bottom = mix(nearBed,meanBottom,smoothstep(120.,180.,dist));
+        vec3 stone = gravel(bed);
+        vec3 nearBed = mix(stone*.66,sand*(.78+.9*dot(stone,vec3(.3,.4,.3))),settle)
+                     * (.96 + .43*direct*caustic*smoothstep(.0,.42,depth)*(1.-.7*settle));
+        bottom = mix(nearBed,bottom,smoothstep(120.,180.,dist));
       }
       body = mix(silt,bottom,transmission);
     }
@@ -194,18 +204,28 @@ export const fragmentShader = /* glsl */ `
 
     // Patches of entrained air break on shoals, then thin into bubble trails.
     float bank = 1.-smoothstep(.016,.132,depth+.12*wave.b+.04*chop.b);
+    // Mip-filtered noise drifts to its mean with distance. Widen every foam
+    // threshold so distant riffles keep their partial coverage instead of
+    // thresholding into solid white slashes.
+    float far = .16*smoothstep(25.,420.,dist);
+    // Riffle foam clumps behind individual boulders and bars, elongated along flow.
+    float clump = smoothstep(.38-far,.58+far,.5+1.15*(shoal.r-.5)+.75*(reach.g-.5)+.42*(stream-.14));
+    // Only waves or current wash foam onto a bank. Still water meets the
+    // shore with no white rim. Current piles it only against the same bars.
+    float wash = smoothstep(9.,24.,knots)*(.55+.45*breeze) + .5*river*fast*clump;
     float broken = .8*wave.b+.67*chop.b+.15*chop.a+.52*(swell.b-.5);
     float bubbles = .28*capillary.b+.25*capillary.a;
     float crest = smoothstep(.15,.34,broken+bubbles);
-    float foam = smoothstep(.21,.54,broken+bubbles+.19*bank+.12*riffle);
+    float foam = smoothstep(.21-far,.54+far,broken+bubbles+.19*bank+.12*riffle);
     foam = mix(foam,crest,.15);
-    float seam = smoothstep(.166,.305,stream+.28*(swell.b-.5)) * min(1.,fast+shear);
-    float froth = smoothstep(.17,.39,standing.b+.21*standing.g+.36*broken);
-    float line = 1.-smoothstep(.006,.045,abs(stream-.162));
+    float seam = smoothstep(.166-far,.305+far,stream+.28*(swell.b-.5)) * min(1.,fast+shear);
+    float froth = smoothstep(.17-far,.39+far,standing.b+.21*standing.g+.36*broken);
+    float line = 1.-smoothstep(.006,.045+far,abs(stream-.162));
     float trail = smoothstep(-.065,.35,broken+bubbles+.61*(swell.b-.5));
-    float air = foam*min(1.,bank+.67*riffle)*.71 + froth*riffle*.79;
+    float churn = riffle*clump;
+    float air = foam*min(1.,bank*min(1.,wash)+.67*churn)*.71 + froth*churn*.79;
     air += trail*(.20*seam+.34*line*(.16*fast+shear));
-    air += riffle * smoothstep(.09,.31,standing.b+.34*broken+.19*stream)*.76;
+    air += churn * smoothstep(.09-far,.31+far,standing.b+.34*broken+.19*stream)*.76;
     // Foam left behind a breaking front is transported at a fraction
     // of its phase speed. Sample older crest positions in the moving
     // water frame, fading them into streaks between successive breaks.

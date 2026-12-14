@@ -9,6 +9,7 @@ export function glacialRiver(
   scene: T.Scene,
   field: T.Texture,
   surface: (x: number, z: number) => number,
+  observeTiles = true,
 ) {
   const water = new Reflector(new T.BufferGeometry(), {
     textureWidth: 768,
@@ -101,9 +102,10 @@ export function glacialRiver(
     attach(child)
   }
   scene.children.forEach(attach)
-  scene.addEventListener('childadded', added)
-  return (time: number) => {
+  if (observeTiles) scene.addEventListener('childadded', added)
+  function update(time: number) {
     material.uniforms.time.value = time
     if (sun) material.uniforms.direct.value = sun.intensity / clear
   }
+  return Object.assign(update, { attach })
 }

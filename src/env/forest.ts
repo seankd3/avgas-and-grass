@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { apron, bank, noise, random, river, smooth, strips, waterWidth } from '../land'
+import { stripDistance, apron, bank, noise, random, river, smooth, strips, waterWidth } from '../land'
+import { flyway, streamStands } from './stands'
 import type { Obstacle } from '../world'
 import { groundModels, species, treeModels } from './boughs'
 import { canopy, shadowBounds } from './terrain'
@@ -102,8 +103,8 @@ function populate(
   // Jittered plots prevent several mature trunks occupying the same place.
   // Follow the existing ground colour field, with a wetter river corridor
   // and separate scales for treeline, burns and individual groves.
-  for (let u = -1590; u < 1590; u += 6)
-    for (let v = -3960; v < 1560; v += 6) {
+  for (let u = flyway.left; u < flyway.right; u += 6)
+    for (let v = flyway.top; v < flyway.bottom; v += 6) {
       const x = u + 0.65 + rng() * 4.7,
         z = v + 0.65 + rng() * 4.7
       const d = bank(x, z)
@@ -189,8 +190,8 @@ function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>) {
       float w=instanceMatrix[0].x, h=instanceMatrix[1].y;
       float slope=clamp(eye.y/max(dist,1.),0.,1.);
       blendTop=smoothstep(.75,.98,slope);
-      float reach=${farBase}.+h*${metresPerHeight}.;
-      fade=${fade}*(1.-smoothstep(reach-180.,reach,dist));
+      float reach=min(1430.,${farBase}.+h*${metresPerHeight}.);
+      fade=${fade}*(1.-smoothstep(reach-490.,reach,dist));
       vec3 up=mix(vec3(0.,1.,0.),cross(normalize(eye),right)*w/h,blendTop);
       vec3 offset=right*position.x*w+up*(uv.y-.5)*h+vec3(0.,h*mix(.49,.74,blendTop),0.);
       offset.x+=.008*h*uv.y*uv.y*sin(wind*1.9+dot(root.xz,vec2(.15,.21)));
@@ -317,6 +318,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   // Within 53 m even a full 6 m lattice has fewer than 400 stems.
   // Willow and alder use separate meshes with three rows per bank.
   const near = models.map((g) => batch(g, close, 512))
+  const surrounding = streamStands(scene, obstacles, cards, far, near)
   const { cover: plants, log: wood } = groundModels()
   const cover = plants.map((g) => batch(g, ground, 11 * 11 * 32)),
     logs = batch(wood, ground, 11 * 11)
@@ -345,7 +347,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
             bank(x, z) < 4 ||
             apron(x, z) < 3 ||
             strips.some(
-              (s) => Math.abs(x - s.x) < s.width / 2 + 4 && Math.abs(z - s.z) < s.length / 2 + 8,
+              (s) => stripDistance(s, x, z) < 5 || (s.surface === 'sand' && stripDistance(s, x, z) < 55),
             )
           )
             continue
@@ -374,8 +376,10 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   }
   return {
     shadows: shadows.texture,
+    crowns,
     update(seconds: number, camera: T.Vector3) {
       time.value = seconds
+      surrounding.update(camera)
       if (camera.distanceToSquared(last) < refresh ** 2) return
       last.copy(camera)
       for (const mesh of dynamic) mesh.count = 0
@@ -408,7 +412,8 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
           mesh.setMatrixAt(mesh.count++, obj.matrix)
         }
       }
-      if (camera.y - surface(camera.x, camera.z) < 56) scatter(camera)
+      surrounding.close(camera)
+      if (camera.y < 615 && camera.y - surface(camera.x, camera.z) < 56) scatter(camera)
       for (const mesh of dynamic) {
         mesh.visible = mesh.count > 0
         if (!mesh.visible) continue

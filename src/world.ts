@@ -1,26 +1,31 @@
 import * as T from 'three'
-import { apron, random, strips } from './land'
+import { altitude, strips } from './land'
+import { shoulders } from './env/shoulders'
 import { bake, box, group, rod } from './shapes'
 import { forest } from './env/forest'
 import { glacialRiver } from './env/river'
-import { terrain, heightField } from './env/terrain'
+import { terrain } from './env/terrain'
+import { destinations } from './places/destinations'
 import { surfaceNoise, weather } from './env/weather'
 
 export type Obstacle = { x: number; z: number; y: number; w: number; d: number; h: number }
+export type Obstacles = Obstacle[] & {
+  nearby?: (pos: T.Vector3, test: (tree: Obstacle) => boolean) => boolean
+}
 export function landscape(scene: T.Scene) {
-  const rng = random(713)
-  const obstacles: Obstacle[] = []
+  const obstacles: Obstacles = []
   const detail = surfaceNoise()
   const light = weather(scene, detail)
-  const grid = heightField()
-  const trees = forest(scene, obstacles, grid.surface)
-  terrain(scene, grid, detail, trees.shadows)
-  const river = glacialRiver(scene, detail, grid.surface)
+  const trees = forest(scene, obstacles, altitude)
+  const river = glacialRiver(scene, detail, altitude, false)
+  const ground = terrain(scene, detail, trees.shadows, trees.crowns, river.attach)
+  const places = destinations(scene, obstacles)
   const field = group(scene)
   const white = 0xfff4d2,
     red = 0xd64625
 
-  for (const s of strips) {
+  const original = strips.slice(0, 2)
+  for (const s of original) {
     for (const side of [-1, 1]) {
       for (let i = 0; i <= 10; i++) {
         const z = s.z + s.length * (i / 10 - 0.5),
@@ -83,46 +88,15 @@ export function landscape(scene: T.Scene) {
       rod(truck, 0x202122, [i * 0.82, 0.5, j * 1.5], [i * 1.14, 0.5, j * 1.5], 0.5)
   obstacles.push({ x: -19, z: 18, y: 8, h: 2, w: 2, d: 5.1 })
   bake(field)
-  // Keep the close grass local to each runway so it can be culled in flight.
-  const shoulders = strips.map((strip) => {
-    const tint = new T.Color()
-    const grass: number[] = [],
-      hues: number[] = []
-    for (let i = 0; i < 13000; i++) {
-      const x = strip.x + (strip.width / 2 + rng() ** 2 * 27) * (rng() < 0.5 ? -1 : 1)
-      const z = strip.z + (rng() - 0.5) * (strip.length + 48)
-      const y = grid.surface(x, z) - 0.045
-      if (apron(x, z) < 2 || y < 1) continue
-      const h = 0.11 + rng() ** 2 * 0.48
-      tint.setHex(rng() < 0.25 ? 0xb39b54 : 0x777332).multiplyScalar(0.64 + rng() * 0.5)
-      for (let j = -1; j <= 1; j++) {
-        const dx = 0.036 * Math.cos(i + j),
-          dz = 0.036 * Math.sin(i + j)
-        grass.push(x - dx, y, z - dz, x + dx, y, z + dz, x + j * h * 0.48, y + h, z + dz * 4)
-        for (const b of [0.26, 0.26, 1.16]) hues.push(tint.r * b, tint.g * b, tint.b * b)
-      }
-    }
-    const blades = new T.BufferGeometry()
-    blades.setAttribute('position', new T.Float32BufferAttribute(grass, 3))
-    blades.setAttribute('color', new T.Float32BufferAttribute(hues, 3))
-    const shoulder = new T.Mesh(
-      blades,
-      new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide }),
-    )
-    shoulder.renderOrder = 2
-    scene.add(shoulder)
-    return shoulder
-  })
+  const grass = shoulders(scene)
   return {
     obstacles,
     weather: light.system,
     update(camera: T.Camera, focus: T.Vector3) {
       const seconds = performance.now() * 0.001
-      for (const [i, strip] of strips.entries()) {
-        const x = camera.position.x - strip.x
-        const z = camera.position.z - strip.z
-        shoulders[i].visible = x * x + z * z < 700 * 700
-      }
+      grass(camera.position)
+      ground(camera.position)
+      places(camera.position)
       light(focus)
       trees.update(seconds, camera.position)
       river(seconds)

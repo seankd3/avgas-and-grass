@@ -4,6 +4,7 @@ Sean's direction from live play sessions. Newest first. Each line is something S
 
 ## 2026-12-13 live session
 
+- **Always audit performance and graphics.** Smoothness is non-negotiable. Track frame rate, frame-time spikes and camera snaps continuously (`.live/tracks/perf.jsonl` and `camera-snaps.jsonl`), and fix regressions as they appear.
 - **Better than Microsoft Flight Simulator, and more fun.** It should bring out the best of flying with incredibly high quality in every way. It should be realistic and fun with a controller: "There's no reason why realism has to come at the price of playability."
 - **Only one on-screen mark:** a small center dot showing where you're looking. Things you can interact with glow subtly when the dot is on them. Looking at the panel slows the view and snaps it between controls.
 - **No 2D gameplay UI.** Everything is physical and in the world, like My Summer Car: no HUD, no indicators. The instruments and the cockpit carry the information. The only screen UI is the developer UI: the crew radio and the update notices.

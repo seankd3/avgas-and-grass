@@ -726,7 +726,7 @@ const picker = new T.Raycaster()
 function groundHit() {
   camera.getWorldDirection(ray)
   picker.set(camera.position, ray)
-  picker.far = 3
+  picker.far = 1.3 // within arm's reach: the panel, kneeboard and frame; not the prop or cowling ahead
   // Only visible, opaque parts count: you look through the glass, and hidden hit volumes for
   // cockpit controls or a stowed GPS don't block the view.
   const shown = (o: T.Object3D | null): boolean => !o || (o.visible && shown(o.parent))

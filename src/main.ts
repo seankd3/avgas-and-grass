@@ -2,6 +2,7 @@ import './style.css'
 import * as T from 'three'
 import { Plane, step, kt, ft, rad, type Controls } from './flight'
 import { altitude, clamp, runway, smooth, strips } from './land'
+import { createNavigation } from './nav'
 import { aircraft } from './aircraft'
 import { landscape } from './world'
 import { collisions } from './collision'
@@ -61,6 +62,7 @@ if (keepWorld && !keepAircraft && carried.aircraftModel) {
 }
 const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane()
+const nav = createNavigation(aircraftModel.root)
 const collision = keepWorld ? carried.collision! : await collisions(world.obstacles)
 // Weather: 'auto' lets it change on its own; a preset name (clear, overcast, drizzle, rain, snow,
 // freezingFog) holds it there. Changing this line blends to the new setting during play.
@@ -244,6 +246,7 @@ function launch(origin = 0, approach = false) {
   practice = approach
   world.weather.resetAircraft()
   p.reset(from, practice)
+  nav.setJob(from, p.destination)
   // The game is flown from the pilot's seat. C or Y still toggles the chase view for now.
   cockpit = true
   setMode('flight')
@@ -321,6 +324,10 @@ function help() {
       ['Swap tires on foot', 'T', 'Y'],
       ['Walk / run', 'WASD / Shift', 'Left stick / click'],
       ['Pause / restart', 'Esc / R', 'Menu → Restart'],
+      ['Raise / lower chart', 'K', 'B'],
+      ['GPS page', 'G', 'Click LS'],
+      ['Next waypoint', 'N', 'Hold LS'],
+      ['Plot / erase job', 'P', 'Chart up + click LS'],
       ['Controls', 'H', 'View'],
     ]
       .map(
@@ -373,6 +380,7 @@ function finish() {
     practice = false
     p.destination = 1 - p.destination
     p.airborne = p.time = 0
+    nav.setJob(from, p.destination)
   }
 }
 $('start').onclick = () => launch()
@@ -436,6 +444,12 @@ function inputDevice(controller: boolean) {
   $('hudHelp').querySelector('button')!.textContent = controller ? 'View · Controls' : 'H · Controls'
   selectButton()
 }
+function toggleChart() {
+  if (nav.toggleBoard()) {
+    orbit = tilt = 0
+    binoculars = false
+  }
+}
 function pollController(dt: number) {
   pad.read(controllers())
   if (pad.disconnected && usingPad) {
@@ -470,6 +484,7 @@ function pollController(dt: number) {
     return
   }
   if (pad.pressed(button.menu)) return pause()
+  if (mode === 'flight' && cockpit && pad.pressed(button.b)) toggleChart()
   if (pad.pressed(button.x)) return boardOrExit()
   if (pad.pressed(button.y)) {
     if (mode === 'flight') changeView()
@@ -505,6 +520,12 @@ on('keydown', (e) => {
   if (k === 'Escape') return pause()
   if (k === 'KeyR') return launch(from, practice)
   if (k === 'KeyC' && mode === 'flight') changeView()
+  if (mode === 'flight' && cockpit) {
+    if (k === 'KeyK') toggleChart()
+    if (k === 'KeyG') nav.page()
+    if (k === 'KeyN') nav.nextWaypoint()
+    if (k === 'KeyP') nav.plotCourse()
+  }
   if (k === 'KeyZ') binoculars = !binoculars
   if (k === 'KeyF') boardOrExit()
   if (k === 'KeyT' && mode === 'walk' && byWheel()) p.swap()
@@ -882,6 +903,9 @@ function frame(now: number) {
     }
   } else lag = 0
   aircraftModel.pose(p, modal ? 0 : dt, mode === 'flight', cockpit)
+  const seated = mode === 'flight' && cockpit
+  if (seated && !modal) nav.stick(dt, pad.down(button.leftStick))
+  nav.update(modal ? 0 : dt, p, from, seated)
   if (!modal) moveHead(dt)
   weatherDirector(now)
   if (mode !== 'home' && !modal) binocularStep(dt)
@@ -957,6 +981,7 @@ function fromReload() {
 }
 let raf = 0
 if (!live || !(restore(carried.game) || fromReload())) home()
+nav.setJob(from, p.destination)
 visible('loading', false)
 raf = requestAnimationFrame(frame)
 if (live && import.meta.hot) {
@@ -967,6 +992,8 @@ if (live && import.meta.hot) {
   import.meta.hot.accept()
   hot.dispose((data: Partial<Carry>) => {
     cancelAnimationFrame(raf)
+    nav.root.removeFromParent()
+    release(nav.root)
     for (const remove of off) remove()
     hot.off('vite:beforeFullReload', saveForReload)
     hot.off('vite:ws:disconnect', saveForReload)

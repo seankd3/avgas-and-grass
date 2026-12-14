@@ -1,4 +1,5 @@
-import { altitude, clamp, runway, smooth, strips, worldBounds } from './land'
+import { inland } from './worldsim'
+import { contactHeight, clamp, runway, smooth, strips, worldBounds } from './land'
 import * as Gear from './sim/gear'
 import { g, tires, type Wheels } from './sim/gear'
 import { Aero, type AeroOutput, type Surfaces } from './sim/aero'
@@ -180,7 +181,7 @@ export class Plane {
     return this.gear.clearance
   }
   get agl() {
-    return this.y - this.clearance - Math.max(0, altitude(this.x, this.z))
+    return this.y - this.clearance - Math.max(0, contactHeight(this.x, this.z))
   }
   get groundSpeed() {
     return Math.hypot(this.vx, this.vy, this.vz)
@@ -347,13 +348,13 @@ export class Plane {
   place(x: number, z: number, heading: number) {
     Object.assign(this, { x, z, heading, pitch: this.gear.threePoint, bank: 0, vx: 0, vy: 0, vz: 0 })
     this.rollRate = this.pitchRate = this.yawRate = 0
-    this.y = Math.max(0, altitude(x, z)) + this.clearance
+    this.y = Math.max(0, contactHeight(x, z)) + this.clearance
     const struts = Gear.gear(this.wheels)
     const error = (y: number, pitch: number, bank: number) => {
       const b = axes(heading, pitch, bank)
       return struts.map((s) => {
         const at = toWorld(b, s.at)
-        return Math.max(0, altitude(x + at[0], z + at[2])) - (y + at[1]) + s.radius - s.rest
+        return Math.max(0, contactHeight(x + at[0], z + at[2])) - (y + at[1]) + s.radius - s.rest
       })
     }
     // A few Newton steps on height, pitch and bank.
@@ -441,7 +442,7 @@ export class Plane {
       pq = this.pitchRate,
       yr = this.yawRate
 
-    const reach = this.y - this.clearance - Math.max(0, altitude(this.x, this.z)) // height above the terrain
+    const reach = this.y - this.clearance - Math.max(0, contactHeight(this.x, this.z)) // height above the terrain
     const o = this.sim.aero.evaluate({
       velocity: [along, up, side],
       rates: [p, -yr, pq],
@@ -501,7 +502,7 @@ export class Plane {
     if (reach < 4) {
       const points = struts.map((s) => world(s.at))
       const centre = world(ms.cg)
-      const heights = points.map((at) => altitude(this.x + at[0], this.z + at[2]))
+      const heights = points.map((at) => contactHeight(this.x + at[0], this.z + at[2]))
       // The ground's slope across the three wheels, without the bumps.
       const a = sub([points[1][0], heights[1], points[1][2]], [points[0][0], heights[0], points[0][2]])
       const b = sub([points[2][0], heights[2], points[2][2]], [points[0][0], heights[0], points[0][2]])
@@ -516,7 +517,7 @@ export class Plane {
         const x = (ground - (this.y + at[1])) * n[1] + s.radius
         this.gearCompression[i] = Math.max(0, x)
         if (x <= 0) continue
-        if (h <= 0) wet = true
+        if (h <= 0 || inland(this.x + at[0], this.z + at[2]) > 0.05) wet = true
         // The contact patch stays under the axle as the tail rises. Apply
         // braking at the ground, not at the uncompressed tyre below it.
         // Project normal compression onto the body-up travel of the leg.
@@ -634,14 +635,14 @@ export class Plane {
     if (reach < 4 && !this.crash) {
       const low = (b: V3) => {
         const at = world(b)
-        return this.y + at[1] < Math.max(0, altitude(this.x + at[0], this.z + at[2]))
+        return this.y + at[1] < Math.max(0, contactHeight(this.x + at[0], this.z + at[2]))
       }
       const hub = Gear.propeller.hub
       const down = unit(sub([0, -1, 0], scale(nf, -nf[1])))
       const disc = world(hub)
       const tip: V3 = [disc[0] + down[0] * Gear.propeller.radius, disc[1] + down[1] * Gear.propeller.radius, disc[2] + down[2] * Gear.propeller.radius]
       if (Gear.wingtips.some(low)) this.crash = 'Wing strike'
-      else if (this.y + tip[1] < Math.max(0, altitude(this.x + tip[0], this.z + tip[2]))) this.crash = 'Nose strike'
+      else if (this.y + tip[1] < Math.max(0, contactHeight(this.x + tip[0], this.z + tip[2]))) this.crash = 'Nose strike'
     }
     this.ground = touching
     if (!touching) this.airborne += dt

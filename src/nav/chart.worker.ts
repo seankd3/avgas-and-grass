@@ -25,10 +25,11 @@ function relief() {
     [224, 191, 145], [203, 164, 129], [197, 180, 157], [238, 232, 217]]
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x
-    const a = altitude((margin + 2 * x - x0) / scale, (top + 2 * y - y0) / scale) * ft
+    const u = (margin + 2 * x - x0) / scale, v = (top + 2 * y - y0) / scale
+    const a = worldReady && inland(u,v) > 0.05 ? 0 : altitude(u,v) * ft
     levels[i] = a
     const west = x ? levels[i - 1] : a, north = y ? levels[i - w] : a
-    const water = a <= 0 || (worldReady && inland((margin + 2 * x - x0) / scale, (top + 2 * y - y0) / scale) > 0.05) || false
+    const water = a <= 0
     const band = Math.floor(a / interval)
     const edge = water !== (west <= 0) || water !== (north <= 0)
     if (water || edge) {

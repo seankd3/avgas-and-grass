@@ -83,3 +83,39 @@ it('samples the complete succession and soil fields at corners, seams and across
   for (let x = -13200; x < 22000; x += 8800)
     expect(ecology(x-.001,65).canopy).toBeCloseTo(ecology(x+.001,65).canopy,3)
 })
+
+it('renders elevated lake surfaces and rejects wheel contact there', async () => {
+  const { Plane, neutral } = await import('../src/flight')
+  const { contactHeight } = await import('../src/land')
+  const { channelGeometry } = await import('../src/env/water/channel')
+  const { patch } = await import('../src/env/patch')
+  const n = 2201
+  const i = region.water.findIndex((code,i) => {
+    if (code < 30 || code > 220 || i < n*50 || Math.abs(i%n-1100) > 1050) return false
+    return [1,-1,n,-n].every(d => region.water[i+d] > 30 && region.water[i+d] <= 220)
+  })
+  expect(i).toBeGreaterThan(0)
+  const p = new Plane()
+  p.x = (i%n-1100)*20
+  p.z = (Math.floor(i/n)-1100)*20
+  const level = contactHeight(p.x,p.z)
+  expect(level).toBeGreaterThan(altitude(p.x,p.z)+2)
+  const tile = patch(p.x,p.z,64)
+  const water = channelGeometry(tile,altitude)
+  expect(water.attributes.position.getY(0)).toBeCloseTo(level,2)
+  water.dispose()
+  tile.dispose()
+  p.y = p.clearance+level
+  p.ground = false
+  p.tick(neutral)
+  expect(p.crash).toBe('In the river')
+})
+
+it('keeps the other tidal courses and their fixed braid centers clear', async () => {
+  const { braidCenters, easternRiver } = await import('../src/land')
+  for (let z = watersheds[1].join; z <= 21000; z += 12)
+    for (const x of braidCenters(z))
+      if (altitude(x,z) >= 0) throw Error('Dry western braid at ' + z)
+  for (let z = watersheds[2].join; z <= 21000; z += 12)
+    if (altitude(easternRiver(z),z) >= 0) throw Error('Dry eastern course at ' + z)
+})

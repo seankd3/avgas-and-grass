@@ -38,3 +38,37 @@ It supplies absolute fractional densities, canopy, moisture, wetness, soil
 depth and permafrost indices, and burnAge in years. The forest branch owns
 the stand worker and tree selection adapter. Give terrain-reading workers
 the name world-sim in survey mode and await worldReady before sampling.
+
+The glacial pass integrates snowfall and ablation down the surveyed axis.
+Thickness and flux shape basal scour and lateral till. Smaller hanging
+valleys and cirque bowls feed the trunk. The eastern outlets spread melt
+over an alluvial fan and split around gravel ridges. This is a landscape
+model with prescribed glacier geometry and a static tidal boundary. It
+does not integrate live ice dynamics or changing water levels.
+
+## Verification
+
+On the desktop run the following from the project root.
+
+```sh
+npx tsc --noEmit
+npx vitest run --maxWorkers=6 --testTimeout=60000
+node --experimental-strip-types tools/worldsim/benchmark.mjs
+```
+
+For matched captures start two local Vite processes, one per port,
+with `node node_modules/vite/bin/vite.js --bypass-lock --strictPort --port 5391`
+and the same command on 5392. Run
+`node tools/worldsim/capture.mjs analytic sim`, then stop both processes.
+The capture script uses Chrome with Vulkan and dark theme. It overrides
+the menu camera and lets the world stream while game time stays fixed.
+Each PNG under artifacts/flight has a JSON sidecar with the camera, startup
+time, WebGL renderer, console errors and 60 samples of frame timestamp,
+callback wall time, smoothed GPU timer and last-pass draw count. These
+stationary views do not establish in-flight performance on the XPS.
+
+The 20 m survey occupies 63,053,389 decoded bytes including the coastal index per terrain-reading
+context. The chart worker exits when its print is complete. Coarser LODs
+omit small channels and the original sea-level reflector remains shared
+by elevated water. The baked drainage guarantee applies to hydraulic head
+at grid nodes, before procedural detail and runway grading.

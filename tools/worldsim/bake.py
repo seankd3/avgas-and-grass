@@ -2,6 +2,7 @@
 import ctypes as ct
 import gzip
 from ecology import habitat
+from ice import glaciation
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -42,8 +43,8 @@ def landscape():
     uplift = base * (.78 + .44*rock)
     field('uplift',uplift,0,2200)
     bed = base + (uplift-base)*free
-    deposition = np.zeros_like(base)
-    erosion = np.zeros_like(base)
+    erosion,deposition,braid = glaciation(bed,ice,free,ramp,field)
+    bed += deposition-erosion
     # Each epoch starts with a new drainage graph. Spread the load across
     # the wider fan below a slope break, keeping a narrow inner levee.
     resistance = 1.55-rock
@@ -68,17 +69,23 @@ def landscape():
     native.breach(n,cut,direction,order)
     # Let the breached gorge widen at the angle of repose.
     trench = np.zeros_like(bed)
+    channels = np.where(cut<bed,cut,1e5)
     for radius in (1,2,4,8,16):
-        trench = np.maximum(trench,nd.maximum_filter(bed-cut,2*radius+1)-radius*17)
+        trench = np.maximum(trench,bed-nd.minimum_filter(channels,2*radius+1)-radius*17)
     incision = np.maximum(bed-cut,trench)*free
     bed -= incision
     erosion += incision
     field('erosion',erosion,0,45)
     field('deposition',deposition,0,6)
-    return bed,erosion,deposition
+    # The secondary distributaries carry diverted meltwater. Their beds
+    # descend to the existing tidal outlets, independent of D8 sheet runoff.
+    z = np.arange(-22000,22001,20,dtype='f')[:,None]
+    grade = .6+np.maximum(0,-7400-z)*.0014
+    bed -= braid*np.maximum(0,bed-grade)
+    return bed,erosion,deposition,braid
 
 
-def drainage(bed):
+def drainage(bed,braid):
     # Quantize *before* routing. Store hydraulic head so even a flat lake
     # has a provably non-increasing path through its spillway to an outlet.
     ground = np.where(base<=0,0,np.maximum(1,np.rint(bed*10)))
@@ -88,7 +95,7 @@ def drainage(bed):
     # Infill shallow hollows, deposit fines below deep tarns. Under ice and
     # built areas runoff continues in the graph but stays below the surface.
     lake = nd.maximum_filter(depth,3) >= 12
-    stream = area >= 1200
+    stream = (area >= 1200) | (braid>.55)
     exposed = (ice<.32) & (pad>80) & (shore>0)
     water = np.where(lake,np.minimum(depth,220),0)
     water = np.where((water==0)&stream,220+np.clip(np.log2(area)-6,2,18),water)
@@ -119,7 +126,7 @@ def pack(water,flow,plants):
     print('Bytes:',total)
 
 
-bed,erosion,deposition = landscape()
-water,flow = drainage(bed)
+bed,erosion,deposition,braid = landscape()
+water,flow = drainage(bed,braid)
 plants = habitat(bed,area,water,ice,shore,rock,erosion,deposition,ramp,field)
 pack(water,flow,plants)

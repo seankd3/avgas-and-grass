@@ -71,11 +71,15 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     indices: number[] = []
   // Raised lakes and tributaries share the water draw and the terrain
   // diagonal. Interpolate signed depth to clip against the dry vertices.
-  const raised = region && positions.length >= 6 && Math.abs(positions[3] - positions[0]) <= 64
+  const spacing = Math.abs(positions[3] - positions[0])
+  const raised = region && spacing <= 32
     ? new Float32Array(positions.length / 3) : undefined
   if (raised) {
     for (let i = 0; i < raised.length; i++) {
-      raised[i] = inland(positions[3 * i], positions[3 * i + 2])
+      const depth = inland(positions[3 * i], positions[3 * i + 2])
+      // Suppress sub-pixel runoff as the terrain grid coarsens. A lone
+      // wet vertex on a distant LOD otherwise flashes like a wide lake.
+      raised[i] = spacing <= 8 || depth > 1.4 ? depth : 0
     }
   }
   const vertices = new Map<number, number>()
@@ -103,12 +107,12 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     }
     return index
   }
-  const upstream = new Map<number, number>()
+  const upstream = raised && new Map<number, number>()
   function fresh(i: number) {
-    const cached = upstream.get(i)
+    const cached = upstream!.get(i)
     if (cached !== undefined) return cached
     const index = position.length / 3
-    upstream.set(i, index)
+    upstream!.set(i, index)
     const x = positions[i * 3], z = positions[i * 3 + 2]
     const depth = raised![i] || -2
     const sample = runoff(x, z)

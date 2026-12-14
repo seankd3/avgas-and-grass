@@ -6,12 +6,37 @@ const count = side * side
 const width = 2201
 const cells = width * width
 const limit = 22000
+const blocks = Math.ceil(width / 8)
 
 export class Region {
   head = new Uint16Array(cells)
   flow = new Uint8Array(cells)
   water = new Uint8Array(cells)
   habitat = new Uint8Array(9 * cells)
+
+  // One bit of information per 160 m square avoids evaluating all three
+  // analytic tidal systems at every inland terrain sample. Include a full
+  // block of halo so sub-grid bends and the transition band stay exact.
+  coast = new Uint8Array(blocks * blocks)
+  indexCoast() {
+    for (let z = 0; z < width; z++) {
+      for (let x = 0; x < width; x++) {
+        if (this.water[z * width + x] === 255)
+          this.coast[(z >> 3) * blocks + (x >> 3)] = 2
+      }
+    }
+    for (let i = 0; i < this.coast.length; i++) {
+      if (this.coast[i] !== 2) continue
+      for (let j = -1; j <= 1; j++)
+        for (let k = -1; k <= 1; k++) {
+          const at = i + j * blocks + k
+          if (this.coast[at] === 0) this.coast[at] = 1
+        }
+    }
+  }
+  nearTide(x: number, z: number) {
+    return this.coast[Math.floor((z + limit) / 160) * blocks + Math.floor((x + limit) / 160)]
+  }
 
   put(row: number, col: number, bytes: Uint8Array) {
     if (bytes.length !== 13 * count) throw Error('Invalid world tile')
@@ -41,6 +66,7 @@ export async function loadRegion(read: (row: number, col: number) => Promise<Uin
     const row = Math.floor(k / 5), col = k % 5
     data.put(row, col, await read(row, col))
   }))
+  data.indexCoast()
   region = data
 }
 
@@ -49,7 +75,7 @@ const requested = typeof location !== 'undefined' && (typeof document === 'undef
   : new URLSearchParams(location.search).get('world') === 'sim')
 
 export const worldReady = requested ? loadRegion(async (row, col) => {
-  const response = await fetch(`/worldsim/${row}-${col}.bin`, { cache: 'force-cache' })
+  const response = await fetch(`/worldsim/${row}-${col}.bin`)
   if (!response.ok || !response.body) throw Error(`Missing world tile ${row}-${col}`)
   const stream = response.body.pipeThrough(new DecompressionStream('gzip'))
   return new Uint8Array(await new Response(stream).arrayBuffer())
@@ -79,8 +105,14 @@ export function inland(x: number, z: number) {
   const a = Math.floor(u), b = Math.floor(v)
   const i = b * width + a, tx = u - a, tz = v - b
   const w = region.water
-  return ((1 - tz) * ((1 - tx) * depth(w[i]) + tx * depth(w[i + 1]))
-    + tz * ((1 - tx) * depth(w[i + width]) + tx * depth(w[i + width + 1]))) * 0.1
+  const nw = depth(w[i]), ne = depth(w[i+1]), sw = depth(w[i+width]), se = depth(w[i+width+1])
+  if (!(nw || ne || sw || se)) return 0
+  // A tributary is narrower than one cell. Clip the interpolation halo
+  // at its banks instead of flooding the full width of two cells.
+  const h = (1-tz)*((1-tx)*nw+tx*ne) + tz*((1-tx)*sw+tx*se)
+  if (w[i] > 220 || w[i+1] > 220 || w[i+width] > 220 || w[i+width+1] > 220)
+    return Math.max(0, h*1.78 - .78*Math.max(nw,ne,sw,se)) * .1
+  return h * .1
 }
 
 export function runoff(x: number, z: number) {

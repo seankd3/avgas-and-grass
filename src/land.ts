@@ -218,7 +218,7 @@ export function feeder(source: Source, above: number) {
   return source.x + smooth(48, 286, above) * (38 * sin(above / 86) + 13 * sin(above / 33))
 }
 
-const glacierAxis = (z: number) => 8700 + 380 * sin((z + 13200) / 1950)
+export const glacierAxis = (z: number) => 8700 + 380 * sin((z + 13200) / 1950)
 export function ice(x: number, z: number) {
   const lateral = Math.abs(x - glacierAxis(z)) + 185 * noise(x / 540, z / 720)
   const base = smooth(-7350, -9700, z) * smooth(1150, 630, lateral)
@@ -356,8 +356,15 @@ function ground(x: number, z: number, d: number) {
   }
   return valley
 }
+// Contact is with the water surface. Terrain meshes use the underlying bed.
+export function contactHeight(x: number, z: number) {
+  const y = altitude(x, z)
+  return region && y > 0 ? y + inland(x, z) : y
+}
+
 export function altitude(x: number, z: number) {
-  const d = bank(x, z)
+  const d = region && Math.abs(x) < 21600 && Math.abs(z) < 21600 && !region.nearTide(x, z)
+    ? Infinity : bank(x, z)
   if (region && d > 8) {
     const edge = 22000 - Math.max(Math.abs(x), Math.abs(z))
     if (edge > 0) {
@@ -375,7 +382,7 @@ export function altitude(x: number, z: number) {
       const detail = (noise(x / 13, z / 13) - 0.5) * (0.08 + 1.6 * smooth(80, 800, h))
       const y = Math.max(0.05, h + (inland(x, z) ? 0 : detail))
       if (weight === 1) return y
-      return blend(graded(x, z, d), y, weight)
+      return blend(graded(x, z, d === Infinity ? bank(x, z) : d), y, weight)
     }
   }
   return graded(x, z, d)

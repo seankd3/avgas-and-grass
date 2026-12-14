@@ -76,9 +76,10 @@ export function groundPlots(
           const blades = inner && roll > 0.57
           const bush = !inner && roll < 0.24
           const flower = bush && (habitat && habitat.burnAge < 15 || heath > 0.64 && roll < 0.085)
-          if (blades) mesh = singles
+          if (habitat && bush) mesh = flower ? fireweed : patch < habitat.dwarfBirch ? dwarf : berry
+          else if (blades) mesh = singles
           else if (cushion) mesh = moist ? moss : heath > 0.49 ? reindeer : lichen
-          else if (bush) mesh = flower ? fireweed : (habitat ? patch < habitat.dwarfBirch : patch > 0.53) ? dwarf : berry
+          else if (bush) mesh = flower ? fireweed : patch > 0.53 ? dwarf : berry
           // Only mature tussocks set seed. The same heath field groups
           // them into drifts, more frequent along the wet margins.
           else mesh = !inner && heath > (moist ? 0.45 : 0.65) && roll < 0.64 ? sedge : grass

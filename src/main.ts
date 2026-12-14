@@ -5,6 +5,7 @@ import { createPipeline, defaultQuality } from './render'
 import { Plane, step, kt, ft, rad, type Controls } from './flight'
 import { altitude, clamp, runway, smooth, strips } from './land'
 import { createNavigation } from './nav'
+import { createEffects } from './fx'
 import { aircraft } from './aircraft'
 import { cockpitState } from './cockpit/interaction'
 import { landscape } from './world'
@@ -70,6 +71,7 @@ if (keepWorld && !keepAircraft && carried.aircraftModel) {
 }
 const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane()
+const effects = createEffects(scene, aircraftModel.root, world.weather)
 const nav = createNavigation(aircraftModel.root)
 // Engine, fuel, electrics, pitot and exterior lights. The gauges read them off the plane.
 const systems = createSystems({ weather: world.weather, root: aircraftModel.root, scene })
@@ -323,6 +325,7 @@ function setMode(next: Mode) {
   if (next !== 'home') sound.start()
 }
 function home() {
+  effects.reset()
   world.weather.resetAircraft()
   p.reset()
   cockpit = false
@@ -335,6 +338,7 @@ function launch(origin = 0, approach = false, how = start) {
   practice = approach
   // A landing approach always begins with the engine running.
   start = approach ? 'running' : how
+  effects.reset()
   world.weather.resetAircraft()
   p.reset(from, practice)
   Object.assign(cockpitControls.state, cockpitState(), configurations[start])
@@ -1269,6 +1273,7 @@ function frame(now: number) {
     hud()
     hudTimer = now + 75
   }
+  world.weather.clock.setTime(career.time().minutes / 60)
   world.update(camera, aircraftModel.root.position)
   // The Super Cub's sound: engine, prop, wind, gear and stall warning, panned with the pilot's head.
   const heard = (p as Plane & { input?: Controls }).input
@@ -1295,6 +1300,7 @@ function frame(now: number) {
     mode === 'flight' && cockpit ? aircraftModel.root : undefined,
     freeze || sound.muted ? undefined : sound.context,
   )
+  effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated, mode === 'walk')
   timedRender()
   live?.afterRender()
   cpuMs += (performance.now() - frameStart - cpuMs) * 0.05
@@ -1378,6 +1384,7 @@ if (live && import.meta.hot) {
     pipeline.dispose()
     if (query) gl.deleteQuery(query)
     nav.root.removeFromParent()
+    effects.dispose()
     wildlife.dispose()
     systems.dispose()
     release(nav.root)

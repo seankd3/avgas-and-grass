@@ -37,10 +37,9 @@ it('keeps streamed terrain, water, stands, and wildlife memory bounded over a 10
   scene.add(sun)
   const detail = new T.DataTexture(new Uint8Array(16), 2, 2)
   const shadows = new T.DataTexture(new Uint8Array(16), 2, 2, T.RedFormat)
-  const atlas = new T.DataTexture(new Uint8Array(16), 2, 2)
   const branches = new T.DataTexture(new Uint8Array(16), 2, 2)
   const river = glacialRiver(scene, detail, altitude, false, 64)
-  const updateTerrain = terrain(scene, detail, shadows, { atlas, branches }, river.createPool())
+  const updateTerrain = terrain(scene, detail, shadows, branches, river.createPool())
   const obstacles: Obstacles = []
   const cards = new T.PlaneGeometry(1, 1)
   const far = new T.MeshBasicMaterial()
@@ -100,7 +99,6 @@ it('keeps streamed terrain, water, stands, and wildlife memory bounded over a 10
   expect(remainingNames).toHaveLength(0)
   detail.dispose()
   shadows.dispose()
-  atlas.dispose()
   branches.dispose()
 }, 30000)
 

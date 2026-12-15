@@ -149,7 +149,7 @@ it('dusts brush and distant crowns with the same snow as the sky without replaci
   const { system } = weather(scene, new T.Texture())
   const atlas = new T.Texture()
   const brush = new T.Mesh(new T.PlaneGeometry(), understory(atlas, new T.Texture()))
-  const trees = treeline(atlas)(0, 0, { roots: new Float32Array([0, 0, -950]), trees: new Float32Array([1, 16]) })!
+  const trees = treeline()(0, 0, { roots: new Float32Array([0, 0, -950]), trees: new Float32Array([1, 16]) })!
   scene.add(brush, trees)
   system.set('snow', 0)
   system.update(camera)

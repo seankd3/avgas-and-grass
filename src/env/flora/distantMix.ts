@@ -32,14 +32,3 @@ export function distantCrown(site: Ecology, x: number, z: number, roll: number, 
   // The fraction carries the vigour for the tint. It stays below one.
   return [id + young * 0.98, h] as const
 }
-
-// Crown width over height, per atlas cell, for the shader. Spruce keep the
-// half-height card the distant ridges were drawn with. Hardwood cells hold
-// their real spread, so a birch reads rounder and broader than a spire.
-export const distantWidth = /* glsl */ `
-  float distantWidth(float id) {
-    return id >= ${species.poplar.start}. ? ${species.poplar.width.toFixed(3)}
-      : id >= ${species.aspen.start}. ? ${species.aspen.width.toFixed(3)}
-      : id >= ${species.birch.start}. ? ${species.birch.width.toFixed(3)} : .4;
-  }
-`

@@ -25,7 +25,7 @@ export function terrain(
   scene: T.Scene,
   field: T.Texture,
   shadows: T.Texture,
-  { atlas, branches }: { atlas: T.Texture; branches: T.Texture },
+  branches: T.Texture,
   waterPool: WaterPool,
 ) {
   const material = new T.MeshLambertMaterial()
@@ -368,5 +368,5 @@ export function terrain(
       `,
         )
   }
-  return stream(scene, material, atlas, waterPool, understory(branches, shadows), ridges.record)
+  return stream(scene, material, waterPool, understory(branches, shadows), ridges.record)
 }

@@ -21,7 +21,7 @@ vi.mock('../env/alpine/joints', () => ({ jointMap: () => new T.Texture() }))
 function fragment() {
   const scene = new T.Scene(), field = new T.Texture()
   weather(scene, field).system.update(new T.PerspectiveCamera())
-  terrain(scene, field, field, { atlas: field, branches: field }, {} as Parameters<typeof terrain>[4])
+  terrain(scene, field, field, field, {} as Parameters<typeof terrain>[4])
   const mesh = scene.children.find(o => o instanceof T.Mesh && o.geometry.hasAttribute('biome')) as T.Mesh<T.BufferGeometry, T.MeshLambertMaterial>
   const shader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
   mesh.material.onBeforeCompile(shader, {} as T.WebGLRenderer)

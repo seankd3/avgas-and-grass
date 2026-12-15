@@ -368,7 +368,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   const obj = new T.Object3D()
   return {
     shadows: shadows.texture,
-    crowns: { atlas: crowns, branches },
+    branches,
     update(seconds: number, camera: T.Vector3) {
       previousTime.value = time.value
       time.value = seconds

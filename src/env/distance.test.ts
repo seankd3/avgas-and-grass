@@ -50,7 +50,7 @@ it('keeps streamed collisions at rendered roots even after eviction and reload',
 })
 
 it('samples distant crowns off the terrain lattice and outside protected approaches', () => {
-  const sample = treeline(new T.Texture())
+  const sample = treeline()
   const points = sample(0, -3072)!
   const roots = points.geometry.getAttribute('position')
   expect(roots.count).toBeGreaterThan(10)

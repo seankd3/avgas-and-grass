@@ -9,7 +9,7 @@ import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
 import { cells, count as patchVerts, patchIndices, row } from './patch'
 import type { WaterHandle, WaterPool } from './river'
-import { distantRoots, treelineMaterial } from './treeline'
+import { tileGroves, treelineMaterial } from './treeline'
 import type { FinishedTile, Packed } from './tiles.worker'
 export { terrainPatch as patch } from './perimeter'
 
@@ -54,7 +54,6 @@ const horizon = 24000
 export function stream(
   scene: T.Scene,
   material: T.Material,
-  atlas: T.Texture,
   waterPool: WaterPool,
   brushMaterial: T.Material,
   recordRoot: (geometry: T.BufferGeometry) => void,
@@ -110,7 +109,7 @@ export function stream(
     false,
     32768,
   )
-  const treelineMat = treelineMaterial(atlas)
+  const treelineMat = treelineMaterial()
   const treelinePoints = new T.Points(treelinePool.geometry, treelineMat)
   treelinePoints.renderOrder = 2
   treelinePoints.layers.enable(reflectLayer)
@@ -262,8 +261,8 @@ export function stream(
           break
         }
     }
-    if (t.size === 1024 && !exteriorTile(t.x, t.z, t.size)) {
-      const { roots: r, trees: tr } = result?.crowns ?? distantRoots(t.x, t.z)
+    if (t.size === 2048 && !exteriorTile(t.x, t.z, t.size)) {
+      const { roots: r, trees: tr } = result?.crowns ?? tileGroves(t.x, t.z)
       if (r.length) t.points = treelinePool.add({ position: r, tree: tr }, undefined, true)
     }
     if (result) {

@@ -49,5 +49,5 @@ it('keeps every distant root and draws real hardwood variety along Otter Bar', (
     }
   }
   for (const id of [species.aspen.start, species.poplar.start, species.birch.start]) expect(ids).toContain(id)
-  expect(Math.max(...ids)).toBeLessThan(species.alder.start)
+  expect(Math.max(...ids)).toBeLessThan(16)
 })

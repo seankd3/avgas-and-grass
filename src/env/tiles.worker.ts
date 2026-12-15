@@ -3,7 +3,7 @@ import { altitude, worldReady } from '../land'
 import { crestIndices } from './alpine/crest'
 import { groundBatch } from './groundBatch'
 import { terrainPatch, exteriorTile } from './perimeter'
-import { distantRoots } from './treeline'
+import { tileGroves } from './treeline'
 import { channelGeometry } from './water/channel'
 
 function pack(
@@ -30,7 +30,7 @@ function pack(
   return { index, attributes, center, radius }
 }
 export type Packed = ReturnType<typeof pack>
-export type FinishedTile = { id: number; land: Packed; water?: Packed; brush?: Packed | null; crowns?: ReturnType<typeof distantRoots> }
+export type FinishedTile = { id: number; land: Packed; water?: Packed; brush?: Packed | null; crowns?: ReturnType<typeof tileGroves> }
 
 self.onmessage = async ({ data: { id, x, z, size, brush } }) => {
   if (worldReady) await worldReady
@@ -57,8 +57,8 @@ self.onmessage = async ({ data: { id, x, z, size, brush } }) => {
     const geometry = groundBatch(x, z, size)
     result.brush = geometry ? pack(geometry, transfer) : null
   }
-  if (size === 1024 && !exteriorTile(x, z, size)) {
-    result.crowns = distantRoots(x, z)
+  if (size === 2048 && !exteriorTile(x, z, size)) {
+    result.crowns = tileGroves(x, z)
     transfer.push(result.crowns.roots.buffer, result.crowns.trees.buffer)
   }
   self.postMessage(result, { transfer })

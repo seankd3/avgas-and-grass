@@ -1,72 +1,78 @@
 import * as T from 'three'
-import { altitude, bank, random } from '../land'
-import { ecology } from './ecology'
+import { altitude, bank, random, smooth } from '../land'
+import { ecology, hardwoods } from './ecology'
 import { crownSampling } from './crowns'
-import { distantCrown, distantWidth } from './flora/distantMix'
+import { distantCrown } from './flora/distantMix'
+import { groveAtlas, groveSpan } from './flora/groves'
+import { exteriorTile } from './perimeter'
 
-export function treelineMaterial(atlas: T.Texture) {
-  const material = new T.PointsMaterial({ map: atlas, size: 1, alphaToCoverage: true })
+export function treelineMaterial() {
+  const { map, relief } = groveAtlas()
+  const material = new T.PointsMaterial({ alphaToCoverage: true })
+  function release() {
+    material.removeEventListener('dispose', release)
+    map.dispose()
+    relief.dispose()
+  }
+  material.addEventListener('dispose', release)
   material.onBeforeCompile = (shader) => {
-    // Shade like the near crown impostors: the same stem tint, height
-    // gradient and sunward light, so a grove keeps its colour at handover.
-    const vars = 'varying float treeId, visibility, ratio;\nvarying vec3 tint, lit;\n'
+    shader.uniforms.groveColor = { value: map }
+    shader.uniforms.groveRelief = { value: relief }
+    const vars = 'varying float visibility, elevation, mirrorX, tone, lod; varying vec2 cell, upright; varying vec3 lit;\n'
     shader.vertexShader =
-      vars +
-      'attribute vec2 tree;\nuniform vec3 wxSun;\n' +
-      distantWidth +
+      vars + 'attribute vec2 tree; uniform vec3 wxSun;\n' +
       shader.vertexShader
-        .replace(
-          '#include <begin_vertex>',
-          `
-        #include <begin_vertex>
-        float d=distance(position,cameraPosition);
-        treeId=floor(tree.x);
-        float young=fract(tree.x)/.98;
-        float seed=fract(sin(dot(position.xz,vec2(12.9898,78.233)))*43758.5453);
-        tint=treeId>=8. ? vec3(.94+.95*young,.86-.22*young,.757-.194*young) : vec3(.69+.28*young,.91,.8);
-        tint*=.76+.47*seed;
-        // Width jitter as in the near stand; the sign mirrors the cell.
-        ratio=distantWidth(treeId)*(1.01+.49*fract(seed*7.31))*(fract(seed*3.17)<.5 ? -1. : 1.);
-        vec3 view=normalize(cameraPosition-position);
-        vec3 right=normalize(vec3(view.z,0.,-view.x)+vec3(.0001,0.,0.));
-        vec3 sun=normalize(vec3(wxSun.x,max(.16,wxSun.y),wxSun.z));
-        lit=vec3(dot(view,sun),dot(right,sun),sun.y);
-        visibility=smoothstep(1050.,1430.,d)*(1.-smoothstep(1850.,2600.,d));
-        transformed.y+=tree.y*.48;
-      `,
-        )
-        .replace('gl_PointSize = size;', 'gl_PointSize = tree.y * size * projectionMatrix[1][1];')
-        .replace(
-          '#include <project_vertex>',
-          `
-        #include <project_vertex>
-        if(visibility<.06) gl_Position=vec4(2.,2.,2.,1.);
-      `,
-        )
+        .replace('#include <begin_vertex>', `
+          #include <begin_vertex>
+          float d=distance(position,cameraPosition);
+          visibility=smoothstep(780.,1150.,d)*(1.-smoothstep(2850.,3650.,d));
+          if(visibility<.03) {
+            gl_Position=vec4(2.,2.,2.,1.);
+            return;
+          }
+          upright=normalize(viewMatrix[1].xy+vec2(0.,.0001));
+          float id=floor(tree.x);
+          cell=vec2(mod(id,8.),floor(id/8.));
+          tone=.81+.38*fract(tree.x);
+          mirrorX=fract(tree.x*13.)<.5 ? -1. : 1.;
+          vec3 eye=(cameraPosition-position)/max(d,.001);
+          elevation=smoothstep(.08,.67,eye.y);
+          vec3 right=normalize(vec3(eye.z,0.,-eye.x)+vec3(.0001,0.,0.));
+          vec3 sun=normalize(vec3(wxSun.x,max(.16,wxSun.y),wxSun.z));
+          lit=vec3(mirrorX*dot(right,sun),dot(cross(eye,right),sun),dot(eye,sun));
+          transformed.y+=tree.y*.5;
+        `)
+        .replace('gl_PointSize = size;', `gl_PointSize = tree.y * ${groveSpan} * projectionMatrix[1][1];`)
+        .replace('#include <logdepthbuf_vertex>', `
+          gl_PointSize=min(42.,gl_PointSize);
+          lod=clamp(log2(128./max(1.,gl_PointSize)),0.,4.);
+          #include <logdepthbuf_vertex>
+        `)
     shader.fragmentShader =
-      vars +
-      crownSampling +
-      shader.fragmentShader.replace(
-        '#include <map_particle_fragment>',
-        `
-      vec2 local=vec2(gl_PointCoord.x-.5,.5-gl_PointCoord.y);
-      vec2 card=vec2(local.x/ratio+.5,gl_PointCoord.y);
-      vec4 sampleColor=crown(map,sideUV(treeId,0.,vec2(card.x,1.-card.y)));
-      if(card.x<0. || card.x>1.) discard;
-      diffuseColor=foliage(sampleColor,visibility);
-      float light=.92+.55*(.64*lit.x+2.*local.x*lit.y+local.y*lit.z)*inversesqrt(.41+4.*local.x*local.x+local.y*local.y);
-      diffuseColor.rgb*=tint*clamp(.38+.69*(local.y+.49),.38,1.07)*light;
-    `,
-      )
+      vars + crownSampling + 'uniform sampler2D groveColor, groveRelief;\n' +
+      shader.fragmentShader.replace('#include <map_particle_fragment>', `
+        vec2 p=vec2(gl_PointCoord.x-.5,.5-gl_PointCoord.y);
+        vec2 local=vec2(mirrorX*dot(p,vec2(upright.y,-upright.x)),dot(p,upright));
+        // Half a texel at the coarsest allowed mip keeps all taps in this cell.
+        if(max(abs(local.x),abs(local.y))>.4375) discard;
+        local+=.5;
+        vec2 uv=(cell+local)/vec2(8.,4.);
+        vec2 high=uv+vec2(0.,.5);
+        vec4 sampleColor=mix(textureLod(groveColor,uv,lod),textureLod(groveColor,high,lod),elevation);
+        vec4 shape=mix(textureLod(groveRelief,uv,lod),textureLod(groveRelief,high,lod),elevation);
+        diffuseColor=foliage(sampleColor,visibility);
+        shape/=sampleColor.a;
+        vec2 xy=shape.xy*2.-1.;
+        vec3 n=vec3(xy,sqrt(max(0.,1.-dot(xy,xy))));
+        float direct=max(0.,dot(n,lit));
+        diffuseColor.rgb*=tone*shape.w*(.83+direct*(.36+.60*shape.z));
+      `)
   }
   return material
 }
 
-// A 1024 m parent is resident out to at least 2048 * 1.28 m. Own the
-// silhouettes here, independently of which terrain children are visible.
-// Roots are sampled once, never copied from the regularly spaced vertices.
-export function treeline(atlas: T.Texture) {
-  const material = treelineMaterial(atlas)
+export function treeline() {
+  const material = treelineMaterial()
   return (x: number, z: number, prepared?: ReturnType<typeof distantRoots>) => {
     const { roots, trees } = prepared ?? distantRoots(x, z)
     if (!roots.length) return
@@ -79,23 +85,62 @@ export function treeline(atlas: T.Texture) {
   }
 }
 
-export function distantRoots(x: number, z: number) {
+export const groveLimit = 144
+
+// A jittered survey doubles as the candidate set. Compare neighbouring
+// samples instead of resampling four more terrain/ecology sites per root.
+function appendGroves(x: number, z: number, roots: number[], trees: number[]) {
   const rng = random(Math.imul(x, 174337) ^ Math.imul(z, 751813) ^ 531)
-  const roots: number[] = [],
-    trees: number[] = []
-  for (let i = 0; i < 400; i++) {
-    const u = x + rng() * 1024,
-      v = z + rng() * 1024,
-      y = altitude(u, v)
-    if (y < 2.4 || y > 425) continue
-    const shore = bank(u, v)
-    // Aspect only splits species; canopy and burn ignore it, so sample south only for accepted roots.
-    const cover = ecology(u, v, y, shore, 0, 0)
-    if (rng() > cover.canopy * (1 - cover.burn)) continue
+  const sites = Array.from({ length: 256 }, (_, i) => {
+    const u = x + ((i % 16) + .1 + .8 * rng()) * 64
+    const v = z + ((i >> 4) + .1 + .8 * rng()) * 64
+    const y = altitude(u, v)
+    const shore = y > 2.4 && y < 425 ? bank(u, v) : 0
+    const stand = shore > 5 ? ecology(u, v, y, shore) : undefined
+    const cover = stand ? stand.canopy * (1 - stand.burn) : 0
+    return { u, v, y, shore, cover, score: 0 }
+  })
+  for (let i = 0; i < sites.length; i++) {
+    const site = sites[i]
+    if (site.cover < .08) continue
+    const west = i % 16 ? sites[i - 1] : site
+    const east = i % 16 < 15 ? sites[i + 1] : site
+    const north = sites[i - 16] ?? site, south = sites[i + 16] ?? site
+    const edge = site.cover - Math.min(west.cover, east.cover, north.cover, south.cover)
+    const crest = site.y - Math.min(Math.max(west.y, east.y), Math.max(north.y, south.y))
+    const priority = Math.max(smooth(.14, .55, edge), smooth(2, 10, crest), 1 - smooth(24, 65, site.shore))
+    site.score = site.cover * (.29 + .71 * priority) - rng()
+  }
+  const selected = sites.filter(s => s.score > 0).sort((a, b) => b.score - a.score)
+  for (const { u, v, y, shore, cover } of selected.slice(0, groveLimit)) {
     const south = (y - altitude(u, v + 6)) / 6
-    const stand = ecology(u, v, y, shore, 0, south)
+    const slope = Math.max(Math.abs(south), Math.abs(y - altitude(u + 6, v)) / 6)
+    if (slope > .72) continue
+    const stand = ecology(u, v, y, shore, slope, south)
+    const [tree, h] = distantCrown(stand, u, v, rng(), rng(), rng())
+    const scrub = cover < .26 || stand.willow + stand.alder > .54
+    const gold = hardwoods(stand)
+    const mixed = gold > .18 && gold < .65
+    const id = scrub ? 12 + Math.floor(4 * rng()) :
+      tree >= 8 ? Math.floor(tree) : (mixed ? 4 : 0) + Math.floor(tree) % 4
     roots.push(u, y, v)
-    trees.push(...distantCrown(stand, u, v, rng(), rng(), rng()))
+    trees.push(id + tree % 1, scrub ? Math.max(4.1, h * .62) : h)
+  }
+}
+
+export function distantRoots(x: number, z: number) {
+  const roots: number[] = [], trees: number[] = []
+  appendGroves(x, z, roots, trees)
+  return { roots: new Float32Array(roots), trees: new Float32Array(trees) }
+}
+
+// The 4096 m parent splits by 5243 m. Its 2048 m children therefore
+// outlive the entire fade, even when the 1024 m terrain has coarsened.
+export function tileGroves(x: number, z: number) {
+  const roots: number[] = [], trees: number[] = []
+  for (const u of [x, x + 1024]) for (const v of [z, z + 1024]) {
+    if (exteriorTile(u, v, 1024)) continue
+    appendGroves(u, v, roots, trees)
   }
   return { roots: new Float32Array(roots), trees: new Float32Array(trees) }
 }

@@ -322,9 +322,11 @@ export function relief(x: number, z: number, octaves = 7) {
 // Beyond the surveyed valleys the divide's profile continues into foothills
 // and offshore islands. Vary the width of the transition so the first
 // summit doesn't trace a square around the chart.
+const divideOps = { blend, clamp, noise, relief, smooth }
+
 function exterior(x: number, z: number, shore: number, distance: number) {
   if (shore <= 0) return Math.max(-26, shore * 0.16)
-  const massif = divide(x, z, distance)
+  const massif = divide(x, z, distance, divideOps)
   const mass = massif * smooth(0, 2100, shore) + Math.min(shore * 0.16, 16)
   const blendWidth = 1550 + 2500 * noise(x / 2780, z / 2600)
   if (distance >= blendWidth) return mass

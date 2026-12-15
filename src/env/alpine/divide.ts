@@ -1,4 +1,10 @@
-import { blend, clamp, noise, relief, smooth } from '../../land.ts'
+type FieldOps = {
+  clamp: (n: number, lo?: number, hi?: number) => number
+  blend: (a: number, b: number, t: number) => number
+  smooth: (a: number, b: number, x: number) => number
+  noise: (x: number, z: number) => number
+  relief: (x: number, z: number, octaves?: number) => number
+}
 
 // The exterior seen from the chart's edges recedes in three steps: foothill
 // folds and wooded benches at the boundary, a middle ridge, and one long
@@ -12,11 +18,12 @@ const spurs = 56
 const tau = Math.PI * 2
 
 function smax(a: number, b: number, k: number) {
-  const h = clamp(0.5 + (0.5 * (b - a)) / k)
-  return blend(a, b, h) + k * h * (1 - h)
+  const h = Math.max(0, Math.min(1, 0.5 + (0.5 * (b - a)) / k))
+  return a + (b - a) * h + k * h * (1 - h)
 }
 
-export function massif(x: number, z: number, distance: number) {
+export function massif(x: number, z: number, distance: number, ops: FieldOps) {
+  const { blend, noise, relief, smooth } = ops
   const warp = noise(z / 1850, x / 3210) - 0.5
   const folds = noise((x + z * 0.47) / 4850 + warp * 0.58, (z - x * 0.36) / 3150)
   const range = smooth(0.22, 0.82, folds)

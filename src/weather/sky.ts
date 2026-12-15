@@ -94,11 +94,10 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
           if(wxSnow>0.) diffuseColor.rgb=foliageSnow(diffuseColor.rgb,wxSnow);`)
       }
       // Puddles and river sediment use a fixed daylight palette.
+      // Dust the ground floor before distant crowns composite over it so autumn canopy stays clear.
       if (ground) shader.fragmentShader = shader.fragmentShader
         .replace('pool*vec3(', 'pool*wxLight*vec3(')
-        .replace('#include <normal_fragment_begin>', `
-          ${groundDusting}
-          #include <normal_fragment_begin>`)
+        .replace('/* ground_dust */', groundDusting)
       // Reflections already carry the sky's radiance.
       if (water) {
         shader.fragmentShader = shader.fragmentShader.replace(

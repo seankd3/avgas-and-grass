@@ -146,6 +146,7 @@ export function terrain(
         float rock = 0., snow = 0., glint = 0., wetRock = 0.;
         vec3 fracture = vec3(0.), soil = vec3(0.);
         float canopy = 0.;
+        vec3 crown = vec3(0.);
         vec2 crownNormal = vec2(0.);
         // The graded interior needs neither the forest nor alpine layers.
         if(gravel<1.){
@@ -233,7 +234,7 @@ export function terrain(
                   vec3 scrub = mix(vec3(.144,.145,.038),vec3(.091,.095,.032),smoothstep(15.,36.,toe));
                   tree = mix(tree,scrub,brush);
                   tree *= (.39+1.49*height)*occlusion;
-                  moss = mix(moss,tree,canopy);
+                  crown = tree;
                 }
               }
             }
@@ -254,10 +255,13 @@ export function terrain(
               #endif
               vec3 strand = mix(silt,stones,bar)*(1.-.56*cut);
               soil = mix(moss,barShore(braid,land,dist,strand,moss,stones,rough,ground.y,grain,grit,wet),shore);
+              canopy *= 1.-shore;
             }
             ${muskegPool}
+            canopy *= 1.-pool;
           }
           ${highCountry}
+          canopy *= (1.-rock)*(1.-extent)*(1.-snow);
           glint = iceLight;
           if(kind>=2.){
             float runway = 1.-smoothstep(-.5,1.65,max(edge.x,edge.y)+2.5*(grain.b-.5));
@@ -271,6 +275,7 @@ export function terrain(
             soil = mix(soil,runwayColor*(1.-wear-.23*rut),runway);
             rock *= 1.-runway;
             glint *= 1.-runway;
+            canopy *= 1.-runway;
           }
         }
         float detail = 1.+.49*(grain.b-.5)+.26*(grain.a-.5)+1.27*(grit.b-.5);
@@ -295,14 +300,18 @@ export function terrain(
           detail = mix(detail,1.+(.22*(grain.a-.5)+1.4*(grit.b-.5))*(1.-.37*wear),gravel);
           rock *= 1.-gravel;
           pool *= 1.-gravel;
+          canopy *= 1.-gravel;
         }
         float exposure = 1.;
         if(dist<565.){
           float shade = texture2D(shadows,p/${shadeSpan}.).r;
           exposure = mix(.32+.68*shade,1.,smoothstep(360.,565.,dist));
         }
-        diffuseColor.rgb = soil * mix(max(.16,detail),1.,max(pool,max(snow,land.w))*.82)
+        float shadeScale = mix(max(.16,detail),1.,max(pool,max(snow,land.w))*.82)
           * (1.-wet*.64) * exposure;
+        diffuseColor.rgb = soil * shadeScale;
+        /* ground_dust */
+        if(canopy>0.) diffuseColor.rgb = mix(diffuseColor.rgb, crown * shadeScale, canopy);
       `,
         )
         .replace(

@@ -14,7 +14,7 @@ export const groundDusting = /* glsl */ `
     // edge moves through the relief as the squall builds.
     float bench = smoothstep(.56,.94,slope+.09*pocket+.06*lip);
     float catchment = smoothstep(.53,.78,shelter+.37*wxSnow-.18*rock*(1.-bench));
-    wxDust = .62*wxSnow*bench*catchment*(1.-canopy)*(1.-max(snow,land.w));
+    wxDust = .62*wxSnow*bench*catchment*(1.-max(snow,land.w));
     vec3 powder = vec3(.67,.74,.82)*mix(1.,exposure,.55)*(1.+.065*lip);
     diffuseColor.rgb = mix(diffuseColor.rgb,powder,wxDust);
   }
@@ -28,6 +28,7 @@ export const groundRain = /* glsl */ `
     float drain = gravel*(1.-retention);
     float film = smoothstep(.42*drain,1.,wxHaze.z);
     float absorption = .14+.16*retention+.05*rock-.05*drain;
-    gl_FragColor.rgb *= 1.-film*absorption*(1.-max(snow,land.w))*(1.-wxDust)*(1.-pool);
+    float visibleDust = wxDust*(1.-canopy);
+    gl_FragColor.rgb *= 1.-film*absorption*(1.-max(snow,land.w))*(1.-visibleDust)*(1.-pool);
   }
 `

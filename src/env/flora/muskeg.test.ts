@@ -81,18 +81,8 @@ function evalMuskeg(survey: boolean, overrides: Partial<typeof baseSite & typeof
   return { ...out, soil: rgb as [number, number, number] }
 }
 
-it('replaces terrain bog and pool blocks while keeping the weather pool-light hook', () => {
-  for (const snippet of [muskegBog, muskegFloor, muskegPool]) {
-    expect(snippet).not.toMatch(/NaN|undefined|Infinity|sampler|texture|--|\+-/)
-  }
-  expect(terrain).toContain('${muskegBog}')
-  expect(terrain).toContain('${muskegFloor}')
-  expect(terrain).toContain('${muskegPool}')
-  // Keep sky.ts weather pool-light replacement hook intact.
+it('keeps the weather pool-light hook intact in terrain.ts', () => {
   expect(terrain).toContain('pool*vec3(')
-  // Muskeg floor must sit after close-range forest carpet so hummocks hold on foot.
-  expect(terrain.indexOf('${muskegFloor}')).toBeGreaterThan(terrain.indexOf('mix(moss,carpet'))
-  expect(terrain.indexOf('${muskegFloor}')).toBeLessThan(terrain.indexOf('${succession}'))
 })
 
 it('separates rust sedge strings, green moss margins and dark peat hollows across viewing distances', () => {

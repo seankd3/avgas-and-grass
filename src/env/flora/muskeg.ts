@@ -1,7 +1,8 @@
 // Patterned Alaskan muskeg (string bog) and intermittent shallow peat pools.
-// Replaces the original flat bog tint and pool mask in terrain.ts while
-// staying aligned with Art 20's wet-site threshold (survey moisture > 0.5 or
-// lowland wet benches), excluding Art 21 banks, Art 23 dry scars and strips.
+// Replaces the original flat bog tint and pool mask in terrain.ts.
+// Approximates Art 20's wetSite() in GLSL using the available terrain channels
+// (survey moisture water.g from fields.ts, drainage, concavity and bank distance),
+// excluding Art 21 banks, Art 23 dry scars and landing strips.
 
 export const muskegBog = /* glsl */ `
   float bogMoisture = drainage + .14 * (1. - smoothstep(26., 53., land.x));

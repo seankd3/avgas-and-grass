@@ -8,7 +8,8 @@
 
 import { chromium } from 'playwright'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const DEG = Math.PI / 180
 
@@ -292,7 +293,49 @@ async function runShots(browser, opts) {
   }
 }
 
-async function runAbba(browser, opts) {
+export function summarizeAbba(legs, views) {
+  const failedLegs = legs
+    .filter((l) => l.contextLost || !views.every((name) => l.perView?.[name]?.calls > 0 && l.perView?.[name]?.gpu50 > 0))
+    .map(({ round, which, contextLost, errors, perView }) => ({
+      round,
+      which,
+      contextLost: !!contextLost,
+      errors: errors ?? [],
+      completedViews: Object.keys(perView ?? {}),
+    }))
+  const valid = failedLegs.length === 0 && legs.length > 0
+  const summary = {}
+  for (const name of views) {
+    const baseLegs = legs
+      .filter((l) => l.which === 'base' && !l.contextLost && l.perView?.[name]?.calls > 0 && l.perView?.[name]?.gpu50 > 0)
+      .map((l) => l.perView[name])
+    const candLegs = legs
+      .filter((l) => l.which === 'cand' && !l.contextLost && l.perView?.[name]?.calls > 0 && l.perView?.[name]?.gpu50 > 0)
+      .map((l) => l.perView[name])
+    if (!valid || !baseLegs.length || !candLegs.length) {
+      summary[name] = null
+      continue
+    }
+    const avg = (arr, k) => Math.round((arr.reduce((s, x) => s + x[k], 0) / arr.length) * 1000) / 1000
+    const bGpu50 = avg(baseLegs, 'gpu50')
+    const cGpu50 = avg(candLegs, 'gpu50')
+    const bCpu95 = avg(baseLegs, 'cpu95')
+    const cCpu95 = avg(candLegs, 'cpu95')
+    summary[name] = {
+      baseGpu50: bGpu50,
+      candGpu50: cGpu50,
+      deltaGpu50: Math.round((cGpu50 - bGpu50) * 1000) / 1000,
+      baseCpu95: bCpu95,
+      candCpu95: cCpu95,
+      deltaCpu95: Math.round((cCpu95 - bCpu95) * 1000) / 1000,
+      baseCalls: baseLegs[0].calls,
+      candCalls: candLegs[0].calls,
+    }
+  }
+  return { valid, failedLegs, summary }
+}
+
+export async function runAbba(browser, opts) {
   if (!opts.base || !opts.cand) throw new Error('--mode abba requires --base <url> --cand <url>')
   await mkdir(opts.out, { recursive: true })
   const legs = []
@@ -301,6 +344,7 @@ async function runAbba(browser, opts) {
 
   for (let r = 0; r < opts.rounds; r++) {
     for (const which of order) {
+      const attempts = []
       let recorded = null
       for (let attempt = 0; attempt < 2; attempt++) {
         const { page, errors } = await openReadyPage(browser, urls[which], opts.width, opts.height)
@@ -324,57 +368,55 @@ async function runAbba(browser, opts) {
               `abba r${r} ${which} ${name}: gpu50=${perView[name].gpu50}ms gpu95=${perView[name].gpu95}ms cpu50=${perView[name].cpu50}ms cpu95=${perView[name].cpu95}ms calls=${perView[name].calls}`,
             )
           }
-          recorded = { round: r, which, errors, perView, contextLost }
+          recorded = { round: r, which, attempt, errors, perView, contextLost }
+          attempts.push(recorded)
           if (!contextLost) break
         } finally {
           await page.close()
         }
       }
-      legs.push(recorded)
+      legs.push({ ...recorded, attempts })
     }
   }
 
-  const summary = {}
+  const { valid, failedLegs, summary } = summarizeAbba(legs, opts.views)
   for (const name of opts.views) {
-    const baseLegs = legs.filter((l) => l.which === 'base').map((l) => l.perView[name])
-    const candLegs = legs.filter((l) => l.which === 'cand').map((l) => l.perView[name])
-    const avg = (arr, k) => Math.round((arr.reduce((s, x) => s + x[k], 0) / arr.length) * 1000) / 1000
-    const bGpu50 = avg(baseLegs, 'gpu50')
-    const cGpu50 = avg(candLegs, 'gpu50')
-    const bCpu95 = avg(baseLegs, 'cpu95')
-    const cCpu95 = avg(candLegs, 'cpu95')
-    summary[name] = {
-      baseGpu50: bGpu50,
-      candGpu50: cGpu50,
-      deltaGpu50: Math.round((cGpu50 - bGpu50) * 1000) / 1000,
-      baseCpu95: bCpu95,
-      candCpu95: cCpu95,
-      deltaCpu95: Math.round((cCpu95 - bCpu95) * 1000) / 1000,
-      baseCalls: baseLegs[0]?.calls ?? 0,
-      candCalls: candLegs[0]?.calls ?? 0,
+    const s = summary[name]
+    if (!s) {
+      console.error(`DELTA ${name}: INVALID (failed ABBA legs: ${failedLegs.length})`)
+    } else {
+      console.log(
+        `DELTA ${name}: gpu50=${s.deltaGpu50 >= 0 ? '+' : ''}${s.deltaGpu50}ms (${s.baseGpu50} -> ${s.candGpu50}) | cpu95=${s.deltaCpu95 >= 0 ? '+' : ''}${s.deltaCpu95}ms (${s.baseCpu95} -> ${s.candCpu95}) | calls=${s.baseCalls}->${s.candCalls}`,
+      )
     }
-    console.log(
-      `DELTA ${name}: gpu50=${summary[name].deltaGpu50 >= 0 ? '+' : ''}${summary[name].deltaGpu50}ms (${bGpu50} -> ${cGpu50}) | cpu95=${summary[name].deltaCpu95 >= 0 ? '+' : ''}${summary[name].deltaCpu95}ms (${bCpu95} -> ${cCpu95}) | calls=${summary[name].baseCalls}->${summary[name].candCalls}`,
-    )
   }
 
-  await writeFile(join(opts.out, 'abba.json'), JSON.stringify({ opts, legs, summary }, null, 2))
+  const report = { valid, failedLegs, opts, legs, summary }
+  await writeFile(join(opts.out, 'abba.json'), JSON.stringify(report, null, 2))
+  if (!valid) {
+    console.error(`ABBA comparison invalidated by ${failedLegs.length} failed leg(s)`)
+    process.exitCode = 1
+  }
+  return report
 }
 
-const opts = parseArgs(process.argv.slice(2))
-const browser = await chromium.launch({
-  executablePath: opts.chrome,
-  args: [
-    '--use-angle=vulkan',
-    '--enable-features=Vulkan',
-    '--disable-vulkan-surface',
-    '--enable-gpu',
-    '--ignore-gpu-blocklist',
-  ],
-})
-try {
-  if (opts.mode === 'abba') await runAbba(browser, opts)
-  else await runShots(browser, opts)
-} finally {
-  await browser.close()
+const isDirectRun = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])
+if (isDirectRun) {
+  const opts = parseArgs(process.argv.slice(2))
+  const browser = await chromium.launch({
+    executablePath: opts.chrome,
+    args: [
+      '--use-angle=vulkan',
+      '--enable-features=Vulkan',
+      '--disable-vulkan-surface',
+      '--enable-gpu',
+      '--ignore-gpu-blocklist',
+    ],
+  })
+  try {
+    if (opts.mode === 'abba') await runAbba(browser, opts)
+    else await runShots(browser, opts)
+  } finally {
+    await browser.close()
+  }
 }

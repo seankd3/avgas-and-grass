@@ -6,7 +6,7 @@ import type { Plane } from '../flight'
 import type { Readout } from '../systems'
 import { magnetoAngles, type Placard } from './placards'
 import type { CockpitControls } from './interaction'
-import { canvas, texture, type Finishes } from './materials'
+import { canvas, normalMapFromCanvas, texture, type Finishes } from './materials'
 
 const width = 0.78
 const top = 0.066
@@ -119,7 +119,7 @@ function fascia() {
   contact(ignition[0], ignition[1], 0.016)
   plate(-416, 10, 62, 'N72AK')
   plate(-298, 186, 84, 'NO SMOKING')
-  legend(-420, 149, 'CARB HEAT')
+  legend(-420, 93, 'CARB HEAT')
   plate(ignition[0] * scale, 186, 64, 'VFR ONLY')
   plate(102, 184, 64, 'NO SPINS')
   legend(428, 93, 'MIXTURE')
@@ -185,11 +185,7 @@ function crinkle() {
       }
     }
   }
-  const map = new T.CanvasTexture(c.canvas)
-  map.wrapS = map.wrapT = T.RepeatWrapping
-  map.repeat.set(width / 0.036, height / 0.036)
-  map.anisotropy = 4
-  return map
+  return normalMapFromCanvas(c, 0.35, true, [width / 0.036, height / 0.036])
 }
 
 function compass(parent: T.Group, fixed: T.Group, m: Finishes, label: Placard) {
@@ -259,8 +255,8 @@ export function instrumentPanel(
       roughnessMap: m.tube.roughnessMap,
       roughness: 1,
       metalness: 0,
-      bumpMap: crinkle(),
-      bumpScale: 0.0005,
+      normalMap: crinkle(),
+      normalScale: new T.Vector2(0.35, 0.35),
       envMap: m.tube.envMap,
       envMapIntensity: 0.4,
       fog: false,

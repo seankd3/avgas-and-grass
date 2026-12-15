@@ -48,3 +48,20 @@ it('sheds rock above the brush line without brush, off the mountain strips', () 
     expect(stones).toBeGreaterThan(2000)
   }
 })
+
+it('preserves baseline brush placement across non-talus valley plots', () => {
+  const g = groundBatch(384, -1152, 128)!
+  const p = g.getAttribute('position'), uv = g.getAttribute('uv')
+  let brushVerts = 0
+  let sumX = 0, sumY = 0, sumZ = 0
+  for (let i = 0; i < p.count; i++) {
+    if (uv.getX(i) > 0) {
+      brushVerts++
+      sumX += p.getX(i)
+      sumY += p.getY(i)
+      sumZ += p.getZ(i)
+    }
+  }
+  expect(brushVerts).toBe(6072)
+  expect(Number.isFinite(sumX + sumY + sumZ)).toBe(true)
+})

@@ -111,7 +111,9 @@ export const barShore = /* glsl */ `${plain}
     float zone = barPlain(p).x;
     if(zone<=0.) return band;
     float cover = frame.y>0. ? barCover(frame,land,dist,rough) : 0.;
-    float trim = max(clamp(-2.*frame.w,0.,1.)*smoothstep(1.5,5.,land.x),zone*smoothstep(8.,13.,land.x));
+    // Protect the damp 4 m edge beside water from both outside-bank trim and bar recolouring.
+    float dry = smoothstep(4.,6.,land.x);
+    float trim = max(clamp(-2.*frame.w,0.,1.)*dry,zone*smoothstep(8.,13.,land.x));
     return max(band*(1.-trim*(1.-cover)),cover);
   }
   vec3 barShore(vec4 frame, vec4 land, float dist, vec3 strand, vec3 moss, vec3 stones,
@@ -134,8 +136,8 @@ export const barShore = /* glsl */ `${plain}
     vec3 tone = mix(mix(strand*.9,moss,.15+.3*rough.a),bar,fresh);
     tone = mix(tone,vec3(.088,.077,.061),.78*line);
     tone = mix(tone,mix(vec3(.052,.055,.043),moss*.8,.25),swale);
-    // Coarse noses keep their cobble relief, sand tails smooth out.
-    float reach = cover*smoothstep(.5,4.,bank)*(1.-smoothstep(3.,9.,y));
+    // Coarse noses keep their cobble relief, sand tails smooth out; keep the 4 m wet edge untouched.
+    float reach = cover*smoothstep(4.,6.,bank)*(1.-smoothstep(3.,9.,y));
     coarse *= reach;
     sand *= reach;
     if(dist<680.){

@@ -161,7 +161,7 @@ export const fragmentShader = /* glsl */ `
     // Glacial flour stays in suspension across the whole channel, slack
     // margins included. Shallow fast riffles scour clearer so stones still read.
     float load = smoothstep(.0,.95,river*(.5+.5*fast+.28*stream));
-    float riffleClear = 1.-.36*riffle*smoothstep(1.3,.12,depth);
+    float riffleClear = 1.-.36*riffle*(1.-smoothstep(.12,1.3,depth));
     vec3 extinction = mix(vec3(.88,.66,.82),vec3(2.85,1.80,1.65),load)*riffleClear;
     vec3 transmission = exp(-extinction*path);
     float plume = smoothstep(.19,.79,.65*reach.b+.35*shoal.b+.55*stream+.12*wave.b);

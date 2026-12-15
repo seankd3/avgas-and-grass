@@ -116,6 +116,9 @@ export function groundBatch(left: number, top: number, size: number) {
   const dryRockSite = (u: number, v: number) =>
     bank(u, v) > 25 && !pads.some((s) => stripDistance(s, u, v) < 45)
   const fall = talus(left, top, size, sink, dryRockSite)
+  const advance = (n: number) => {
+    for (let i = 0; i < n; i++) rng()
+  }
   const candidates = Math.ceil((size * size) / 18)
   for (let k = 0; k < candidates; k++) {
     const x = left + rng() * size,
@@ -151,10 +154,12 @@ export function groundBatch(left: number, top: number, size: number) {
       if (patch + rng() > 0.63) {
         const radius = 0.26 + rng() ** 2 * (0.65 + patch * 1.22)
         scatterStone(sink, stones, x, z, radius, 'cobble')
+        advance(8)
         for (let j = 0; j < 2; j++) {
           const u = x + (rng() - 0.5) * 3,
             v = z + (rng() - 0.5) * 3
           scatterStone(sink, stones, u, v, radius * (0.13 + 0.4 * rng()), 'cobble')
+          advance(8)
         }
       }
       if (d < 3 + patch * 7) continue
@@ -175,6 +180,7 @@ export function groundBatch(left: number, top: number, size: number) {
     if (boulderRoll < 0.028 && patch > 0.55) {
       const r = 0.4 + rng() * 1.47
       if (!rocked) scatterStone(sink, stones, x, z, r, 'boulder')
+      advance(8)
     }
     if (patch + rng() * 0.51 < 0.73 - 0.15 * riparian - 0.12 * woods) continue
     const willow = riparian > 0.31 && rng() < 0.68,
@@ -184,6 +190,7 @@ export function groundBatch(left: number, top: number, size: number) {
     color.setHex(willow ? 0xa1af9c : dwarf ? 0xe49960 : 0xd0c08a)
     color.multiplyScalar(0.55 + rng() * 0.81)
     if (!rocked) brush(x, y - 0.11, z, h, tile)
+    else advance(4)
     const cluster = Math.floor(rng() * 1.83 + patch * 3.5 * riparian)
     for (let j = 0; j < cluster; j++) {
       const u = x + rng() * 5.2 - 2.6,
@@ -191,6 +198,7 @@ export function groundBatch(left: number, top: number, size: number) {
       const sh = h * (0.37 + rng() * 0.52)
       // Mix grass skirts and young shoots through each copse.
       if (!rocked) brush(u, altitude(u, v) - 0.09, v, sh, j === 1 ? 1 : tile)
+      else advance(4)
     }
   }
   if (!positions.length) return

@@ -43,7 +43,7 @@ function surface(rows: number, cols: number, sample: (i: number, j: number) => n
 // The rings of the grid follow the rounded outline, so the seam stays continuous round each
 // corner, and the UVs unfold the boxing strip outward from the top panel.
 class Pad {
-  static rings = 20
+  static rings = 10
   readonly r: number
   readonly top: number
   constructor(
@@ -62,15 +62,16 @@ class Pad {
   }
   geometry(mirror = false) {
     const { r, top, h } = this
-    const K = Pad.rings,
-      arc = 3,
-      side = 2,
-      R = K + arc + side
     const reach = (r * Math.PI) / 2 + top - r
     const su = 2 * (this.a - r + reach),
       sv = 2 * (this.b - r + reach)
-    const half = (upper: boolean) =>
-      surface(
+    const half = (upper: boolean) => {
+      // Only the visible face carries pressed contours; the hidden back stays coarse.
+      const K = upper ? Pad.rings : 2,
+        arc = upper ? 3 : 2,
+        side = upper ? 2 : 1,
+        R = K + arc + side
+      return surface(
         2 * R + 1,
         2 * R + 1,
         (i, j) => {
@@ -109,6 +110,7 @@ class Pad {
         },
         upper,
       )
+    }
     return mergeGeometries([half(true), half(false)])!
   }
   // The piping cord along the seam of the top (or bottom) panel, one closed loop.
@@ -116,8 +118,8 @@ class Pad {
     const { r, top } = this
     const c = Math.SQRT1_2,
       points: T.Vector3[] = []
-    for (let s = 0; s < 160; s++) {
-      const q = (s / 160) * 8,
+    for (let s = 0; s < 48; s++) {
+      const q = (s / 48) * 8,
         e = (q % 2) - 1,
         [dx, dz] = [
           [e, -1],
@@ -133,7 +135,7 @@ class Pad {
         new T.Vector3(ix + (ox - ix) * c + ((ox - ix) / n) * 0.0015, upper ? y : -y, iz + (oz - iz) * c + ((oz - iz) / n) * 0.0015),
       )
     }
-    return new T.TubeGeometry(new T.CatmullRomCurve3(points, true), 200, 0.0042, 6, true)
+    return new T.TubeGeometry(new T.CatmullRomCurve3(points, true), 64, 0.0042, 5, true)
   }
 }
 
@@ -158,7 +160,7 @@ function body(parts: T.BufferGeometry[], near: (x: number, y: number, z: number)
 // Where rays from outside first meet a body, and the surface's outward normal there. Each ray
 // runs from its first point toward its second.
 const caster = new T.Raycaster()
-function drape(target: T.Mesh, rays: [T.Vector3, T.Vector3][], halfWidth = 0) {
+function drape(target: T.Mesh, rays: [T.Vector3, T.Vector3][], halfWidth = 0, disposeTarget = true) {
   const hits: { p: T.Vector3; n: T.Vector3 }[] = []
   const offsets = halfWidth > 0 ? [-halfWidth, 0, halfWidth] : [0]
   const probe = new T.Vector3()
@@ -180,8 +182,32 @@ function drape(target: T.Mesh, rays: [T.Vector3, T.Vector3][], halfWidth = 0) {
     const n = center.face.normal.clone()
     hits.push({ p, n: n.dot(dir) > 0 ? n.negate() : n })
   }
-  target.geometry.dispose()
+  if (disposeTarget) target.geometry.dispose()
   return hits
+}
+
+// Lift constructed strap frames along their local `up` so both webbing edges and
+// underside clear curved vinyl channels and piping with zero penetration.
+function fitClearance(target: T.Mesh, path: Frame[], halfWidth: number, clearance: number) {
+  const probe = new T.Vector3()
+  const down = new T.Vector3()
+  const standOff = 0.08
+  const stops = [-1, -0.5, 0, 0.5, 1]
+  for (const f of path) {
+    down.copy(f.up).negate()
+    let lift = 0
+    for (const s of stops) {
+      probe.copy(f.p).addScaledVector(f.side, s * halfWidth).addScaledVector(f.up, standOff)
+      caster.set(probe, down)
+      const hit = caster.intersectObject(target)[0]
+      if (!hit) continue
+      const need = clearance - (hit.distance - standOff)
+      if (need > lift) lift = need
+    }
+    if (lift > 0) f.p.addScaledVector(f.up, lift)
+  }
+  target.geometry.dispose()
+  return path
 }
 
 // Lays a strap along points on a surface: tangent, sideways and surface-up at each point, and
@@ -204,8 +230,7 @@ function frames(path: { p: T.Vector3; n: T.Vector3 }[], lift: number): Frame[] {
 function webbing(parent: T.Group, material: T.Material, path: Frame[], width: number, thick: number, shift = 0, rise = 0) {
   const section = [
     [-0.5, 1],
-    [-0.25, 1.1],
-    [0.25, 1.1],
+    [0, 1.08],
     [0.5, 1],
     [0.5, -1],
     [-0.5, -1],
@@ -278,22 +303,22 @@ function seat(fixed: T.Group, m: Finishes, z: number, mirror: boolean) {
     // Shoulder harness: up the face of the seatback, over its top edge and down behind it.
     const x = (y: number) => s * (0.11 - 0.1247 * Math.min(y, 0.215))
     const rays: [T.Vector3, T.Vector3][] = []
-    for (let i = 0; i <= 26; i++) {
-      const y = -0.235 + (i / 26) * 0.45
+    for (let i = 0; i <= 18; i++) {
+      const y = -0.235 + (i / 18) * 0.45
       rays.push([v(x(y), y, -0.2), v(x(y), y, 0)])
     }
-    for (let i = 1; i < 18; i++) {
-      const a = (i / 18) * Math.PI
+    for (let i = 1; i < 10; i++) {
+      const a = (i / 10) * Math.PI
       rays.push([v(x(0.215), 0.215 + 0.2 * Math.sin(a), -0.2 * Math.cos(a)), v(x(0.215), 0.215, 0)])
     }
-    for (let i = 0; i <= 10; i++) {
-      const y = 0.215 - (i / 10) * 0.14
+    for (let i = 0; i <= 6; i++) {
+      const y = 0.215 - (i / 6) * 0.14
       rays.push([v(x(0.215), y, 0.2), v(x(0.215), y, 0)])
     }
-    const shoulder = body(upright, (px, py) => Math.abs(px - x(py)) < 0.048)
-    const harness = frames(drape(shoulder, rays, 0.0235), 0.0019)
+    const shoulder = body(upright, (px, py) => Math.abs(px - x(py)) < 0.052)
+    const harness = fitClearance(shoulder, frames(drape(shoulder, rays, 0.0235, false), 0.0019), 0.0235, 0.0024)
     webbing(back, m.webbing, harness, 0.047, 0.0032)
-    const front = harness.slice(0, 27)
+    const front = harness.slice(0, 19)
     for (const a of [-1, 1]) webbing(back, m.stitch, front, 0.0012, 0.0006, a * 0.02, 0.0017)
     // A doubled end below the slide adjuster.
     const slide = front.reduce((a, b) => (Math.abs(b.p.y - 0.062) < Math.abs(a.p.y - 0.062) ? b : a))
@@ -308,11 +333,11 @@ function seat(fixed: T.Group, m: Finishes, z: number, mirror: boolean) {
     const anchor = v(s * 0.24, -0.07, 0.058)
     const lap: [T.Vector3, T.Vector3][] = []
     const across = (t: number) => v(s * (0.03 + 0.225 * t), 0.2, -0.005 + 0.065 * t)
-    for (let i = 0; i <= 64; i++) lap.push([across(i / 64), across(i / 64).setY(-0.2)])
+    for (let i = 0; i <= 28; i++) lap.push([across(i / 28), across(i / 28).setY(-0.2)])
     const line = new T.Line3(across(0).setY(0), across(1).setY(0)),
       closest = new T.Vector3()
-    const under = body(bottom, (px, _, pz) => line.closestPointToPoint(v(px, 0, pz), true, closest).distanceTo(v(px, 0, pz)) < 0.03)
-    const lying = drape(under, lap)
+    const under = body(bottom, (px, _, pz) => line.closestPointToPoint(v(px, 0, pz), true, closest).distanceTo(v(px, 0, pz)) < 0.035)
+    const lying = drape(under, lap, 0, false)
     const angle = (h: { p: T.Vector3 }) => (h.p.y - anchor.y) / Math.hypot(h.p.x - anchor.x, h.p.z - anchor.z)
     const leave = lying.reduce((best, h, i) => (angle(h) > angle(lying[best]) ? i : best), 0)
     const path = lying.slice(0, leave + 1)
@@ -321,11 +346,11 @@ function seat(fixed: T.Group, m: Finishes, z: number, mirror: boolean) {
       const p = off.p.clone().lerp(anchor, i / 6)
       path.push({ p, n: v(s, 0.25, 0).normalize().lerp(off.n, 1 - i / 6) })
     }
-    const belt = frames(path, 0.0019)
+    const belt = fitClearance(under, frames(path, 0.0019), 0.0225, 0.0024)
     webbing(base, m.webbing, belt, 0.045, 0.0032)
     box(base, m.metal, s * 0.207, -0.07, 0.058, 0.07, 0.006, 0.022)
     // One half of the buckle at the belt's end, its lever plate on top.
-    const latch = onStrap(base, belt[3], 0.0072)
+    const latch = onStrap(base, belt[Math.min(2, belt.length - 1)], 0.0072)
     box(latch, m.metal, 0, -0.004, 0, 0.054, 0.06, 0.011)
     box(latch, m.rim, 0, -0.004, 0.0062, 0.037, 0.044, 0.0016)
   }

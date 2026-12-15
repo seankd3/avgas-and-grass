@@ -12,10 +12,10 @@ import * as T from 'three'
 import { callsign } from './cast'
 import { chatter, type Weather } from './chatter'
 import { clockText, dark, dateText, daylight, day, hour } from './clock'
-import { squawks, type Upgrade, upgrades, type Work } from './economy'
+import { engineHealth, squawks, type Upgrade, upgrades, type Work } from './economy'
 import type { FieldWork } from '../sim/damage'
 import { kneeboard } from './kneeboard'
-import { cub, type Sheet } from './loadsheet'
+import { cub, departure, type LiveLoad, type Sheet } from './loadsheet'
 import { Career, scenario, type CareerEvent, type CareerState, type Sample } from './model'
 import { awayLayout, homeLayout, office } from './office'
 import { placeAt, placesFrom, type StripLike } from './places'
@@ -40,6 +40,7 @@ export interface CareerDeps {
   seed?: number
   timeScale?: number // game minutes per real minute; 6 by default
   cargo?: CargoPort // the passengers on the pad and their walk; built-in props otherwise
+  aircraft?: () => Omit<LiveLoad, 'roll'> & { wx: number; wz: number; temperatureC: number; wetness: number; power: number }
   fuel?: FuelPort // the flight model's tanks; the career keeps its own gauge otherwise
   quiet?: () => boolean // false while the crew radio or the player is speaking
   muted?: () => boolean
@@ -127,7 +128,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   const sites = new Map<string, ReturnType<typeof site>>()
   const effects = new Map<string, { update(dt: number): void; dispose(): void }>()
   let pad: ReturnType<typeof kneeboard> | undefined
-  let padFuel = 0 // the fuel the load sheet was last pencilled with
+  let lastPaper = '', paperIn = 0
   let door: T.Mesh | undefined
   let plane: PlaneState | undefined
   let hovered: Target | undefined
@@ -144,7 +145,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
 
   function spawn(c: (typeof model.state.cargo)[string]) {
     const job = model.activeJob(c.spec.job)?.job
-    port.spawn(c, job ? nameOf(job.to) : '', job?.serial ?? 0)
+    port.spawn(c, job ? nameOf(c.spec.drop ?? job.to) : '', job?.serial ?? 0)
   }
   function effect(kind: string, jobId: string) {
     const a = model.activeJob(jobId)
@@ -357,7 +358,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       }
       case 'squawk': {
         const work: Work | undefined = squawks(model.state.plane)[0]
-        result = work && model.repair(work) ? true : 'Hank has nothing to do'
+        result = !work ? 'Hank has nothing to do' : model.repair(work) ? true : 'Bring N72AK back to Spruce Creek'
         dirty.plane = dirty.calendar = true
         break
       }
@@ -432,9 +433,21 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       shack.refresh(model, false, dirty)
       if (dirty.board) shack.hover((hovered = undefined))
     }
-    // The load sheet is re-pencilled as the tanks change: filled, poured into, or burned off.
-    if (Math.abs(fuelL() - padFuel) > 4) dirty.pad = true
-    if (pad && (dirty.pad || dirty.money)) pad.refresh(model, (padFuel = fuelL()))
+    // Check wind and fuel twice a second, repaint only when the figures change.
+    paperIn -= dt
+    if (pad && (dirty.pad || dirty.money || paperIn <= 0)) {
+      paperIn = 0.5
+      const live = deps.aircraft?.()
+      const strip = plane.ground && placeAt(places, plane.x, plane.z, 60)
+      const roll = live && strip ? departure(strip, plane.heading, live.grossKg, model.kit, {
+        ...live, engine: engineHealth(model.state.plane) * live.power,
+      }) : undefined
+      const fuel = fuelL()
+      const key = JSON.stringify([Math.round(fuel), live?.arm.toFixed(1), live && Math.round(live.grossKg),
+        live?.baggageKg, live?.grounded, roll])
+      if (dirty.pad || dirty.money || key !== lastPaper) pad.refresh(model, fuel, live && { ...live, roll })
+      lastPaper = key
+    }
     dirty.board = dirty.money = dirty.log = dirty.plane = dirty.memory = dirty.calendar = dirty.pad = false
     pad?.seated(world.mode === 'flight')
     const cam = world.camera.position
@@ -466,7 +479,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       pad?.dispose()
       door?.removeFromParent()
       pad = kneeboard(root, deps.legs ?? true)
-      pad.refresh(model, (padFuel = fuelL()))
+      pad.refresh(model, fuelL())
       door = new T.Mesh(new T.BoxGeometry(0.4, 1.2, 1.4), new T.MeshBasicMaterial({ visible: false }))
       door.position.set(0.55, 0.55, 0.15)
       doorTarget = { object: door, kind: 'door', id: 'door', reach: 3 }
@@ -485,7 +498,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
         const c = model.state.cargo[id]
         if (!c || c.spec.passenger) return null
         const job = model.activeJob(c.spec.job)?.job
-        return cargoMesh(c, job ? nameOf(job.to) : '', job?.serial ?? 0)
+        return cargoMesh(c, job ? nameOf(c.spec.drop ?? job.to) : '', job?.serial ?? 0)
       },
     },
     notify(n: Notice) {
@@ -498,6 +511,11 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     on(fn: (e: CareerEvent) => void) {
       listeners.add(fn)
       return () => listeners.delete(fn)
+    },
+    shiftFreight() {
+      if (!model.straps('shift')) return false
+      drain()
+      return true
     },
     // For the flight model: what's aboard, total weight and balance.
     payload(): Sheet & { totalKg: number } {

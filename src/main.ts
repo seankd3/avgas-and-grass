@@ -20,6 +20,7 @@ import { configurations, createSystems, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
 import type { Live } from './live'
 import { createCareer } from './career'
+import { cargoJolt } from './career/loadsheet'
 import { aboard, changed } from './career/aboard'
 import * as Damage from './sim/damage'
 import { DamageSound } from './audio/damage'
@@ -121,6 +122,15 @@ const tanks = { capacityL: 0, level: () => 0, add: (_liters: number) => 0 }
 const career = createCareer(scene, {
   legs: false, // The articulated pilot stays with the player through the doorway.
   fuel: tanks,
+  aircraft: () => {
+    const { wx, wz, temp } = world.weather.conditions
+    const faults = p.faults
+    return {
+      ...p.balance, grossKg: p.mass, baggageKg: onFoot.stowed().reduce((sum, item) => sum + item.kg, 0),
+      wx, wz, wetness: p.surfaceWetness, temperatureC: temp - 0.0065 * Math.max(0, p.y),
+      power: faults.power * faults.thrust, grounded: faults.seized,
+    }
+  },
   strips,
   altitude,
   obstacles: world.obstacles,
@@ -831,6 +841,10 @@ canvas.onwheel = (e) => {
 }
 let loaded: Partial<Load> | undefined // the load last given to the flight model
 let footRudder = 0 // the bumpers' or Q/E's rudder, eased in like a foot (src/gamepad.ts)
+function syncLoad() {
+  const load = aboard(career.payload(), [systems.read.fuelLeft, systems.read.fuelRight], onFoot.stowed())
+  if (changed(loaded, load)) p.setLoad((loaded = load))
+}
 function tick() {
   // The airplane flies with the career's record of its damage; the engine and tanks feel it, and
   // a crash no one survived leaves the engine dead.
@@ -879,7 +893,12 @@ function tick() {
   Object.assign(input, heelBrakes(Number(input.brake), bumper))
   ;(p as Plane & { flaps?: number }).flaps = cockpitControls.state.flaps
   const was = { x: p.x, y: p.y, z: p.z, heading: p.heading, pitch: p.pitch, bank: p.bank }
+  const speed = p.groundSpeed, vertical = p.vy
   p.tick(input)
+  if (cargoJolt(speed, p.pitch, (speed - p.groundSpeed) / step, (p.vy - vertical) / step) && career.shiftFreight()) {
+    onFoot.cargoThud()
+    syncLoad()
+  }
   // A blade dug into the ground stopped the crank.
   if (p.impacts.stalled) systems.engine.rpm = 0
   // The airplane model animates its stick, pedals and control surfaces from the pilot's inputs.
@@ -951,16 +970,9 @@ function impacts(freeze: boolean) {
 }
 // Field repairs: on foot with the toolbox in hand, at the airplane, the use button does the next
 // job the toolbox can do (tape, spare tube, drying the engine, sealing a tank).
-let holding: string | null = null,
-  holdingAt = 0
 function toolboxWork() {
-  if (mode !== 'walk') return undefined
-  if (performance.now() > holdingAt) {
-    holding = onFoot.describe().holding
-    holdingAt = performance.now() + 250
-  }
-  if (holding !== 'toolbox' || camera.position.distanceTo(aircraftModel.root.position) > 6) return undefined
-  return Damage.fieldWork(p.damage)[0]
+  if (mode !== 'walk' || !onFoot.hasToolbox() || camera.position.distanceTo(aircraftModel.root.position) > 6) return
+  return Damage.fieldWork(career.damage).at(0) ?? (Damage.damaged(career.damage) ? 'shop' : undefined)
 }
 const canFieldRepair = () => !!toolboxWork()
 // What the toolbox did, said under the dot; undefined when it has nothing to do here.
@@ -973,7 +985,7 @@ const fieldDone: Record<Damage.FieldWork, string> = {
 function fieldRepair() {
   const work = toolboxWork()
   if (!work) return undefined
-  holdingAt = 0
+  if (work === 'shop') return 'Needs Hank at Spruce Creek · sign the squawk sheet'
   return career.fieldRepair(work) ? fieldDone[work] : 'The toolbox has nothing for that'
 }
 // The right stick turns the view at a rate and leaves it where it was looking. D-pad → recenters.
@@ -1544,8 +1556,7 @@ function frame(now: number) {
       interpolate = false
     } else {
       // Sync aircraft weight & balance once per rendered frame rather than at 120 Hz.
-      const load = aboard(career.payload(), [systems.read.fuelLeft, systems.read.fuelRight], onFoot.stowed())
-      if (changed(loaded, load)) p.setLoad((loaded = load))
+      syncLoad()
       lag += dt
       while (lag >= step && !modal) {
         // Keep the last two physics poses; the drawn pose from the previous frame is interpolated.

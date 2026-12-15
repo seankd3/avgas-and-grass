@@ -40,3 +40,17 @@ it('weighs the pilot\'s own kit stowed on foot, and a can as it empties', () => 
   const poured = aboard({ stowed: [] }, [60, 60], [{ name: 'jerrycan', kg: 4 }, { name: 'shotgun', kg: 3.4 }])
   expect(changed(full, poured)).toBe(true)
 })
+
+it('refits the real airframe when equal mass changes stations', () => {
+  const plane = new Plane()
+  const loads = (['rear', 'baggage', 'pod', 'rear'] as const).map(station =>
+    aboard({ stowed: [{ id: 'crate', kg: 40, m3: 0.1, station }] }, [50, 50]))
+  const arms = loads.map((load, i) => {
+    expect(changed(loads[i - 1], load)).toBe(true)
+    plane.setLoad(load)
+    return plane.balance.arm
+  })
+  expect(arms[1]).toBeGreaterThan(arms[2])
+  expect(arms[2]).toBeGreaterThan(arms[0])
+  expect(arms[3]).toBe(arms[0])
+})

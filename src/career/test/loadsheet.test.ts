@@ -1,3 +1,5 @@
+import { places } from './fixtures'
+import { departure, moveStowed, stowAt } from '../loadsheet'
 import { describe, expect, it } from 'vitest'
 import { cub, loadSheet, maxTakeoffKg, stationFor, stock, takeoffRoll, usefulPayload, type Stowed } from '../loadsheet'
 
@@ -61,4 +63,32 @@ describe('weight and balance', () => {
     expect(maxTakeoffKg(80, { ...calm, surface: 'tundra', elevationM: 520 }, stock)).toBeLessThan(cub.maxGrossKg)
     expect(maxTakeoffKg(500, calm, stock)).toBe(cub.maxGrossKg)
   })
+})
+
+it('restows only where the load fits and frees the rear seat for a passenger', () => {
+  const crate = { id: 'parts', kg: 40, m3: 0.15 }
+  const seat = { ...crate, station: 'rear' as const }
+  const pax = { id: 'pax', passenger: true, kg: 80, m3: 0 }
+  const kit = { ...stock, pod: true }
+  const bags = moveStowed([seat], crate.id, 'baggage', kit)
+  if (typeof bags === 'string') throw Error(bags)
+  expect(loadSheet([bags], 80, kit).cg).toBeGreaterThan(loadSheet([seat], 80, kit).cg)
+  expect(stowAt([bags], pax, 'rear', kit)).toMatchObject({ station: 'rear' })
+  expect(moveStowed([bags], crate.id, 'pod', stock)).toBeTypeOf('string')
+  expect(moveStowed([bags], crate.id, 'pod', kit)).toMatchObject({ station: 'pod' })
+  expect(stowAt([], pax, 'baggage', kit)).toBeTypeOf('string')
+  expect(stowAt([{ ...pax, station: 'rear' }], { ...crate, hazmat: true }, 'pod', kit)).toBeTypeOf('string')
+  expect(stowAt([], { ...crate, m3: 0.25 }, 'pod', kit)).toBeTypeOf('string')
+  expect(stowAt([], { ...crate, kg: 65 }, 'baggage', kit)).toBeTypeOf('string')
+})
+
+it('projects the wind onto the selected runway end and includes wetness and power', () => {
+  const strip = { ...places[3], heading: Math.PI / 2 }
+  const air = { wx: -5, wz: 8, temperatureC: 20, wetness: 0, engine: 1 }
+  const run = departure(strip, strip.heading, 750, stock, air)
+  expect(run.length).toBe(strip.length)
+  expect(run.roll).toBe(Math.ceil(takeoffRoll(750, { ...air, headwindMs: 5, elevationM: strip.y, surface: strip.surface }, stock)))
+  expect(departure(strip, -strip.heading, 750, stock, air).roll).toBeGreaterThan(run.roll)
+  for (const change of [{ wetness: 1 }, { engine: 0.4 }])
+    expect(departure(strip, strip.heading, 750, stock, { ...air, ...change }).roll).toBeGreaterThan(run.roll)
 })

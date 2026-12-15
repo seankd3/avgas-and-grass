@@ -1,7 +1,7 @@
 // Places come from the world's landing strips. Each strip may name its type and surface; anything
 // missing is inferred from the name so the career works with whatever list the world provides.
 export type PlaceType = 'base' | 'town' | 'village' | 'mine' | 'lodge' | 'camp' | 'bar' | 'strip' | 'lake'
-export type Surface = 'paved' | 'gravel' | 'dirt' | 'grass' | 'tundra' | 'sand' | 'snow' | 'water'
+export type Surface = 'paved' | 'gravel' | 'dirt' | 'grass' | 'tundra' | 'sand' | 'snow' | 'rock' | 'ice' | 'water'
 
 export interface StripLike {
   name: string
@@ -46,7 +46,7 @@ function placeType(text: string | undefined): PlaceType | undefined {
   if (!text) return undefined
   return typeWords.find(([, re]) => re.test(text))?.[0]
 }
-const surfaces: Surface[] = ['paved', 'gravel', 'dirt', 'grass', 'tundra', 'sand', 'snow', 'water']
+const surfaces: Surface[] = ['paved', 'gravel', 'dirt', 'grass', 'tundra', 'sand', 'snow', 'rock', 'ice', 'water']
 const defaultSurface: Record<PlaceType, Surface> = {
   base: 'gravel', town: 'gravel', village: 'gravel', mine: 'dirt', lodge: 'grass', camp: 'tundra',
   bar: 'gravel', strip: 'dirt', lake: 'water',

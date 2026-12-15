@@ -1,6 +1,7 @@
 // The kneeboard strapped to the pilot's right thigh: the day's work orders and a load sheet in
 // pencil. It rides with the airplane, so it is there whenever you're in the seat.
 import * as T from 'three'
+import type { LiveLoad } from './loadsheet'
 import type { Career } from './model'
 import { kneeboard as drawPad } from './paper'
 import { sheet } from './office'
@@ -26,8 +27,8 @@ export function kneeboard(root: T.Object3D, legs = true) {
   page.mesh.position.set(0, -0.006, 0.0015)
   return {
     group: g,
-    refresh(career: Career, fuelL: number) {
-      page.draw((c) => drawPad(c, career, fuelL))
+    refresh(career: Career, fuelL: number, live?: LiveLoad) {
+      page.draw((c) => drawPad(c, career, fuelL, live))
     },
     // The board leaves with the pilot when the seat is empty.
     seated(on: boolean) {

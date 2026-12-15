@@ -9,6 +9,7 @@ import { body, physics, type Surface } from './body'
 import { catalog } from './catalog'
 import { particles, sounds } from './effects'
 import { fittings, type Doors } from './fittings'
+import { shiftIn, type Station } from '../career/loadsheet'
 import { kitAboard, layout, reconcile, type FreightPort, type Load } from './freight'
 import { avgasKgPerL, canCapacity, fill, fillTanks, gallon, pour, tankCapacity, type Tanks } from './fuel'
 import { busy, newGun, rounds, specs, update as updateGun, type Gun, type GunKind } from './guns'
@@ -361,7 +362,10 @@ export async function onFoot(d: Deps) {
     sfx.thud(0.6)
     if (item.kind === 'freight') setDown(item)
   }
+  let selected: Station | undefined
   function pickUp(item: Item) {
+    selected = loads.get(item.id)?.station
+    item.mesh.visible = true
     take(item)
     const r = I.pickUp(inv, { id: item.id, kind: item.kind })
     inv = r.inv
@@ -420,6 +424,7 @@ export async function onFoot(d: Deps) {
     for (const it of aboard) {
       const spot = spots.get(it.id)!
       it.mesh.position.set(...spot.at)
+      if (loads.get(it.id)?.shifted) it.mesh.position.z += shiftIn * 0.0254
       it.mesh.rotation.set(0, spot.turn ? Math.PI / 2 : 0, 0)
       it.mesh.visible = !spot.hidden
     }
@@ -435,10 +440,11 @@ export async function onFoot(d: Deps) {
   // Hands full at the open doorway: kit goes to a baggage slot, freight aboard if the career has room.
   function stowHeld(h: Item): true | string {
     if (h.kind === 'freight') {
-      if (loads.get(h.id)?.at !== 'aboard') {
-        const r = d.freight?.load(h.id) ?? 'Not here'
+      if (loads.get(h.id)?.at !== 'aboard' || selected) {
+        const r = d.freight?.load(h.id, selected) ?? 'Not here'
         if (r !== true) return r
       }
+      selected = undefined
       stow(h)
       sync()
       return true
@@ -535,6 +541,12 @@ export async function onFoot(d: Deps) {
         if (it.collected || (freight && loads.get(it.id)?.at !== 'ground')) continue
         consider({ kind: 'item', id: it.id }, it.mesh.position, Math.max(...it.spec.half) + 0.1, 2.4, 'item')
       } else if (it.place === 'cargo' && fit.open > 0.8 && (!h || I.isGun(h.kind))) {
+        // A pod load is hidden under the fuselage. Reach it just below the sill.
+        if (loads.get(it.id)?.station === 'pod') {
+          const latch = d.root.localToWorld(new T.Vector3(...anchors.cargo.pod))
+          consider({ kind: 'cargo', id: it.id }, latch, 0.25, 2.4, 'plane')
+          continue
+        }
         // A load in the cabin fills the doorway: with the dot on it, it is what A takes.
         const on = freight && it.mesh.visible ? dotOn(it, e, dir) : null
         if (on !== null && on < 2.6 && on / 100 - 1 < score) {
@@ -547,7 +559,7 @@ export async function onFoot(d: Deps) {
     if (fit.open > 0.8) {
       // Arms full of a load, the whole doorway takes it. Otherwise the doorway is the way in, with
       // a gun in hand slung on the way up, and the baggage bay behind the seat takes the gun.
-      // Freight goes aboard wherever the career's load sheet has room.
+      // The same doorway handles the initial load and a change of station.
       const load = h && I.slotOf[h.kind] === 'hands'
       if (!load) consider({ kind: 'board' }, fit.doorway(), 0.32, 2.2, 'plane')
       if (h && (h.kind === 'freight' || freeSlot(h.kind) >= 0)) {
@@ -606,27 +618,36 @@ export async function onFoot(d: Deps) {
       if (d.plane.wheels !== before) sfx.thud(1)
     }
   }
+  function canStrap(f: Focus) {
+    return !held() && fit.open > 0.8 && (f.kind === 'board' || f.kind === 'cargo' || f.kind === 'door') &&
+      [...loads.values()].some(l => l.at === 'aboard' && l.secured === false)
+  }
   const label = (f: Focus | null, pad: boolean) => {
     const x = pad ? 'A' : 'E'
     if (!f) return ''
+    const alt = pad ? 'X' : 'R'
+    const strap = canStrap(f) ? ' · ' + alt + ' Tie down' : ''
     switch (f.kind) {
       // Focus is refreshed each frame, but the tip can be read between an action and the next frame.
       case 'item':
       case 'cargo': {
         const it = items.get(f.id)
         if (!it) return ''
-        if (it.kind !== 'freight') return x + ' Pick up ' + it.spec.name
+        if (it.kind !== 'freight') return x + ' Pick up ' + it.spec.name + strap
         // Freight says what it is, its weight and, on the ground, where it is going.
-        const to = f.kind === 'item' && loads.get(it.id)?.to
-        return x + (f.kind === 'cargo' ? ' Take out ' : ' Pick up ') + it.spec.name + ', ' + Math.round(it.spec.mass) + ' kg' + (to ? ' for ' + to : '')
+        const load = loads.get(it.id)
+        const to = f.kind === 'item' && load?.to
+        return x + (f.kind === 'cargo' ? ' Take from ' + load?.station + ' · ' : ' Pick up ') + it.spec.name + ', ' + Math.round(it.spec.mass) + ' kg' + (to ? ' for ' + to : '') + strap
       }
       case 'door':
-        return x + (fit.opening ? ' Close door' : ' Open door')
+        return x + (fit.opening ? ' Close door' : ' Open door') + strap
       case 'board':
-        return x + ' Climb in'
+        return x + ' Climb in' + strap
       case 'stow': {
         const h = held()
-        return h ? x + (h.kind === 'freight' ? ' Load ' : ' Stow ') + h.spec.name : ''
+        if (h?.kind !== 'freight') return h ? x + ' Stow ' + h.spec.name : ''
+        const slots = d.freight?.stations(h.id) ?? []
+        return x + ' Load ' + (selected ?? slots[0] ?? '(full)') + (slots.length > 1 ? ' · ' + alt + ' Station' : '')
       }
       case 'cap':
         return 'Hold ' + x + ' Pour fuel'
@@ -923,6 +944,17 @@ export async function onFoot(d: Deps) {
     }
     // Interaction.
     focus = pick()
+    if (i.reload && focus && d.freight) {
+      const cargo = held()
+      if (focus.kind === 'stow' && cargo?.kind === 'freight') {
+        const slots = d.freight.stations(cargo.id)
+        if (slots.length) selected = slots[(slots.indexOf(selected ?? slots[0]) + 1) % slots.length]
+      } else if (canStrap(focus) && d.freight.secure()) {
+        sync()
+        sfx.handle()
+        say('Freight secured')
+      }
+    }
     // With the glasses up, the use button locks onto the animal under the dot, or lets it go.
     const lockable = binoculars && !spot.locked && spot.can(sightings(), eye, yaw, pitch)
     if (i.interact && (spot.locked || lockable)) {
@@ -1310,6 +1342,8 @@ export async function onFoot(d: Deps) {
       d.cabin(true)
     },
     // For main.ts: A from the seat climbs out when the dot is on the door.
+    hasToolbox: () => held()?.kind === 'toolbox',
+    cargoThud: () => sfx.thud(1),
     doorUnderDot: () => stopped() && doorUnderDot(d.camera),
     get boarding() {
       return transition?.dir === 'in'

@@ -5,7 +5,7 @@ import { customers } from './cast'
 import { clockText, dateText, daylight, monthName, date, startMinutes } from './clock'
 import { equipment, squawks, upgrades, workOrder, engineHealth, type Upgrade } from './economy'
 import { estimate, names } from '../sim/damage'
-import { cub } from './loadsheet'
+import { cub, type LiveLoad, type Sheet } from './loadsheet'
 import type { Career, Memory } from './model'
 import type { Job } from './missions'
 import { distance } from './places'
@@ -148,7 +148,7 @@ export function slip(c: CanvasRenderingContext2D, job: Job, career: Career, base
 }
 
 // The pilot's kneeboard pad: active jobs in pencil and a load sheet, 512 × 736.
-export function kneeboard(c: CanvasRenderingContext2D, career: Career, fuelL: number) {
+export function kneeboard(c: CanvasRenderingContext2D, career: Career, fuelL: number, live?: LiveLoad) {
   const r = paper(c, '#f6ec9e', 7, 0.03)
   c.strokeStyle = 'rgba(70,110,170,0.35)'
   c.lineWidth = 1.5
@@ -191,19 +191,26 @@ export function kneeboard(c: CanvasRenderingContext2D, career: Career, fuelL: nu
   c.strokeStyle = pencil
   c.lineWidth = 2
   c.strokeRect(62, top, 430, 170)
-  text(c, 'W & B', 72, top + 26, `bold 18px ${type}`)
-  const rows: [string, string][] = [
-    ['Empty + pilot', kg(cub.emptyKg + cub.pilotKg)],
-    [`Fuel ${Math.round(fuelL)} L`, kg(sheet.fuelKg)],
-    ['Payload', kg(sheet.payloadKg)],
-    ['Gross / max', `${kg(sheet.grossKg)} / ${sheet.maxGrossKg}`],
-    ['CG', `${(sheet.cg * 39.37).toFixed(1)} in  (7.0-20.0)`],
+  const rows = loadRows(sheet, fuelL, live)
+  rows.forEach(([line, warn], i) => text(c, line, 74, top + 28 + i * 31, `bold 20px ${type}`, warn ? red : pencil, 405))
+}
+
+export function loadRows(sheet: Sheet, fuelL: number, live?: LiveLoad): [string, boolean?][] {
+  const gross = live?.grossKg ?? sheet.grossKg
+  const arm = live?.arm ?? sheet.cg / 0.0254
+  const cg = arm < (live?.forward ?? cub.cgFwd / 0.0254) ? 'FWD' : arm > (live?.aft ?? cub.cgAft / 0.0254) ? 'AFT' : 'OK'
+  const loose = sheet.stowed.some(i => i.secured === false)
+  const { rear, baggage, pod } = sheet.stationKg
+  const bags = baggage + (live?.baggageKg ?? 0)
+  const overload = rear > cub.stations.rear.maxKg || bags > cub.stations.baggage.maxKg || pod > cub.stations.pod.maxKg
+  const roll = live?.roll
+  return [
+    [`N72AK   Fuel ${Math.round(fuelL)} L   ${loose ? 'LOOSE' : 'SECURED'}`, loose],
+    [`Gross ${Math.round(gross)} / ${sheet.maxGrossKg} kg   CG ${arm.toFixed(1)}" ${cg}`, gross > sheet.maxGrossKg || cg !== 'OK'],
+    [`Rear ${Math.round(rear)}   Bags ${Math.round(bags)}   Pod ${Math.round(pod)} kg`, overload],
+    [roll ? `Strip   ${roll.wet ? 'wet ' : ''}${roll.surface}   ${roll.length} m` : 'Off strip'],
+    [live?.grounded ? 'Engine out' : roll ? `Est. roll ${roll.roll} / ${roll.length} m` : 'Est. roll unavailable', live?.grounded || !!roll && roll.roll * 1.5 > roll.length],
   ]
-  rows.forEach(([k, v], i) => {
-    scrawl(c, r, k, 74, top + 56 + i * 26, 20)
-    scrawl(c, r, v, 270, top + 56 + i * 26, 20, sheet.overGrossKg && i === 3 ? red : !sheet.cgOk && i === 4 ? red : pencil)
-  })
-  if (sheet.overGrossKg || !sheet.cgOk) stamp(c, sheet.overGrossKg ? 'HEAVY' : 'CG!', 420, top + 120, -0.25, red, 30)
 }
 
 // Pilot logbook, open to the latest page, 1024 × 640 across both pages.

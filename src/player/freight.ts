@@ -14,7 +14,9 @@ export type FreightPort = {
   revision(): number // changes when a load appears, goes aboard, comes off or goes away
   list(): readonly Load[]
   mesh(id: string): T.Object3D | null
-  load(id: string): true | string
+  stations(id: string): Station[]
+  secure(): boolean
+  load(id: string, station?: Station): true | string
   unload(id: string, x: number, z: number): true | string
   moved(id: string, x: number, z: number): void
 }

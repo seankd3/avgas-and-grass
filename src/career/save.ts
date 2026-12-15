@@ -55,6 +55,10 @@ function validate(s: CareerState): CareerState {
   const ok =
     Number.isFinite(s.minutes) && Array.isArray(s.ledger) && Array.isArray(s.active) && typeof s.cargo === 'object' && s.cargo
   if (!ok) throw new Error('Save is missing required fields')
+  // Before tie-downs, freight rode fixed at its station. Preserve that on reload.
+  for (const cargo of Object.values(s.cargo)) {
+    if (cargo.at === 'aboard') cargo.secured ??= true
+  }
   // Fields added within a version default from a fresh career.
   return { ...fresh, ...s, plane: { ...fresh.plane, ...s.plane, damage: normalize(s.plane?.damage) }, story: { ...fresh.story, ...s.story, flags: { ...s.story?.flags } } }
 }

@@ -42,6 +42,7 @@ export const anchors = {
   // The baggage bay behind the rear seat: one point to reach for, and where stowed things sit
   // (on the floor; long guns lie lengthwise into the tail cone).
   cargo: {
+    pod: [0.4, -0.46, 0.25] as Point,
     reach: [0.12, -0.02, 1.0] as Point,
     slots: [
       [-0.13, -0.29, 1.12],

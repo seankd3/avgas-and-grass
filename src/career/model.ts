@@ -8,8 +8,8 @@ import {
   outcomeDelta, rates, reputation, repaired, salvage, settle, standing, trust, upgrades, workOrder,
   type Condition, type Entry, type Outcome, type Upgrade, type Work,
 } from './economy'
-import { cub, loadSheet, stationFor, type Station, type Stowed } from './loadsheet'
-import { generateBoard, returnLeg, type CargoSpec, type Context, type Job } from './missions'
+import { cub, loadSheet, moveStowed, stationFor, type Station, type Stowed } from './loadsheet'
+import { generateBoard, returnLeg, valleyRun, type CargoSpec, type Context, type Job } from './missions'
 import { beside, distance, placeAt, stripDistance, type Place } from './places'
 import { freshStory, Plot, type StoryState } from './plot'
 import { mix, rng } from './rng'
@@ -28,6 +28,8 @@ export interface Cargo {
   x: number
   z: number
   station?: Station
+  secured?: boolean
+  shifted?: boolean
 }
 export interface Active {
   job: Job
@@ -166,6 +168,7 @@ export class Career {
   private still = 0
   private crashed = false
   private flying = false
+  private atShop = true
 
   constructor(
     readonly places: Place[],
@@ -204,7 +207,10 @@ export class Career {
   stowed(): Stowed[] {
     return Object.values(this.state.cargo)
       .filter((c) => c.at === 'aboard')
-      .map((c) => ({ id: c.spec.id, kg: c.spec.kg, m3: c.spec.m3, passenger: c.spec.passenger, hazmat: c.spec.hazmat, station: c.station! }))
+      .map((c) => ({
+        id: c.spec.id, kg: c.spec.kg, m3: c.spec.m3, passenger: c.spec.passenger, hazmat: c.spec.hazmat,
+        station: c.station!, secured: c.secured ?? true, shifted: c.shifted,
+      }))
   }
   sheet(fuelL = this.state.fuelL) {
     return loadSheet(this.stowed(), fuelL, this.kit)
@@ -269,6 +275,8 @@ export class Career {
     this.state.boardDay = today
     const kept = this.state.board.filter((j) => j.scenario && j.deadline > this.state.minutes)
     this.state.board = [...generateBoard(this.places, today, this.context(weather)), ...kept]
+    const circuit = valleyRun(this.places, today, this.state.serial + this.state.board.length)
+    if (circuit && !this.state.active.some(a => a.job.circuit)) this.state.board.push(circuit)
     this.state.serial += this.state.board.length
     this.events.push({ type: 'board' })
     this.state.pending = this.nextCall(today)
@@ -406,13 +414,15 @@ export class Career {
   }
 
   // Cargo moves. The physical layer reports these; each returns a reason when it can't happen.
-  load(id: string): true | string {
+  load(id: string, target?: Station, secured = true): true | string {
     const c = this.state.cargo[id]
     if (!c || !['pad', 'ground', 'following'].includes(c.at)) return 'Not here'
-    const station = stationFor(this.stowed(), { id, kg: c.spec.kg, m3: c.spec.m3, passenger: c.spec.passenger, hazmat: c.spec.hazmat }, this.kit)
+    const station = stationFor(this.stowed(), c.spec, this.kit, target)
     if (!(station in cub.stations)) return station
     c.at = 'aboard'
     c.station = station as Station
+    c.secured = !!c.spec.passenger || secured
+    c.shifted = false
     this.events.push({ type: 'moved', cargo: c })
     const a = this.activeJob(c.spec.job)
     if (a) {
@@ -421,16 +431,40 @@ export class Career {
     }
     return true
   }
+  restow(id: string, target: Station): true | string {
+    const moved = moveStowed(this.stowed(), id, target, this.kit)
+    if (typeof moved === 'string') return moved
+    const c = this.state.cargo[id]
+    c.station = moved.station
+    c.secured = moved.secured
+    c.shifted = moved.shifted
+    this.events.push({ type: 'moved', cargo: c })
+    return true
+  }
+  // A loose load slides to the aft stop once. Tightening the straps centres it again.
+  straps(action: 'secure' | 'shift') {
+    let changed = false
+    for (const cargo of Object.values(this.state.cargo)) {
+      if (cargo.at !== 'aboard' || cargo.spec.passenger || cargo.secured !== false) continue
+      if (action === 'shift' && cargo.shifted) continue
+      cargo.secured = action === 'secure'
+      cargo.shifted = !cargo.secured
+      this.events.push({ type: 'moved', cargo })
+      changed = true
+    }
+    return changed
+  }
   unload(id: string, x: number, z: number): true | string {
     const c = this.state.cargo[id]
     if (!c || c.at !== 'aboard') return 'Not aboard'
     c.at = 'ground'
     c.station = undefined
+    c.secured = c.shifted = undefined
     c.x = x
     c.z = z
     const a = this.activeJob(c.spec.job)
     const to = a && this.place(a.job.to)
-    if (a && to && stripDistance(to, x, z) < deliverRadius) {
+    if (a && to && (!c.spec.drop || c.spec.drop === to.id) && stripDistance(to, x, z) < deliverRadius) {
       c.at = 'delivered'
       this.events.push({ type: 'moved', cargo: c })
       this.delivered(a)
@@ -474,6 +508,24 @@ export class Career {
   private delivered(a: Active) {
     const items = this.cargoOf(a.job.id)
     const done = items.filter((c) => c.at === 'delivered').length
+    const route = a.job.circuit
+    if (route && a.job.to !== route.home) {
+      if (a.job.to === route.second) {
+        const origin = this.place(route.second)!
+        const spec: CargoSpec = { id: a.job.id + '-3', job: a.job.id, label: 'Returns', kind: 'crate', kg: 38, m3: 0.16, drop: route.home }
+        a.job.cargo.push(spec)
+        const cargo: Cargo = { spec, at: 'pad', ...this.pad(origin, items.length) }
+        this.state.cargo[spec.id] = cargo
+        this.events.push({ type: 'spawn', cargo })
+        a.job.from = route.second
+        a.job.to = route.home
+      } else {
+        // If the second shipment was left behind, navigation still points to its pickup.
+        if (items.some(i => i.at === 'aboard')) a.job.from = a.job.to
+        a.job.to = route.second
+      }
+      return
+    }
     if (done < items.length) {
       if (a.job.scenario) {
         const share = Math.round((a.job.pay - a.paid) / (items.length - done + 1))
@@ -629,6 +681,7 @@ export class Career {
   // Flight recording, wear and the triggers that depend on where the airplane is.
   observe(s: Sample, dtMin: number) {
     const st = this.state
+    this.atShop = s.ground && s.speed < 1 && stripDistance(this.base, s.x, s.z) <= 80
     this.plot.observe(s)
     if (s.mode === 'flight' && (s.throttle > 0.02 || s.speed > 1)) {
       st.plane = { ...st.plane, smoh: st.plane.smoh + dtMin / 60, sinceInspection: st.plane.sinceInspection + dtMin / 60 }
@@ -771,6 +824,7 @@ export class Career {
     return this.kit.longRange ? cub.longRangeFuelL : cub.fuelL
   }
   repair(work: Work) {
+    if (!this.atShop) return false
     const order = workOrder(this.state.plane, work)
     if (!order.cost) return false
     this.charge(-order.cost, 'Hank: ' + work + (work === 'overhaul' ? ' (O-320 major)' : ''))

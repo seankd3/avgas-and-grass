@@ -369,7 +369,7 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
     const base = career.base.name
     if (all || what.board) {
       // Story work orders go up first, where Marge said she pinned them.
-      const jobs = [...career.state.board].sort((a, b) => Number(!!b.scenario) - Number(!!a.scenario)).slice(0, slots.length)
+      const jobs = [...career.state.board].sort((a, b) => Number(!!b.scenario) - Number(!!a.scenario) || Number(!!b.circuit) - Number(!!a.circuit)).slice(0, slots.length)
       for (const s of slips.splice(0)) release(s.mesh)
       jobs.forEach((job, i) => {
         const [y, z] = slots[i]

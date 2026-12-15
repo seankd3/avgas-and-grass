@@ -16,6 +16,7 @@ export type CargoKind =
 export interface CargoSpec {
   id: string
   job: string
+  drop?: string
   label: string
   kind: CargoKind
   kg: number
@@ -52,6 +53,7 @@ export interface Job {
   search?: Search
   available?: number // the load waits at the origin until this time
   returnDays?: number // books the return pickup when delivered
+  circuit?: { second: string; home: string }
   scenario?: string
   vars?: Record<string, string>
   optional?: boolean // a radio call: nothing is held against you if you don't go
@@ -84,7 +86,7 @@ export function tripCapacity(from: Place, kit: Equipment) {
 
 export function difficulty(p: Place) {
   const short = Math.max(0, Math.min(0.4, (320 - p.length) / 450))
-  const rough = { tundra: 0.18, sand: 0.18, snow: 0.12, grass: 0.06, dirt: 0.05, gravel: 0, paved: 0, water: 0 }[p.surface]
+  const rough = { tundra: 0.18, sand: 0.18, rock: 0.15, ice: 0.1, snow: 0.12, grass: 0.06, dirt: 0.05, gravel: 0, paved: 0, water: 0 }[p.surface]
   return 1 + short + rough
 }
 
@@ -345,3 +347,23 @@ export function returnLeg(job: Job, now: number, serial: number, ctx: Context, p
 
 export const describeCustomer = (c: CustomerId) => customers[c].name
 export const totalKg = (job: Job) => job.cargo.reduce((s, c) => s + c.kg, 0)
+
+// Monday's standing order. Both outbound loads leave home together. The second
+// customer has a return shipment ready only after signing for the supplies.
+export function valleyRun(places: Place[], day: number, serial: number): Job | undefined {
+  const home = places.find(p => p.home)
+  const [first, second] = places.filter(p => !p.home && usable(p))
+  if (!home || !second || day % 7 !== 1) return
+  const id = 'wo' + serial
+  return {
+    id, serial, kind: 'freight', customer: 'store', title: 'Valley supply circuit',
+    from: home.id, to: first.id, posted: at(day, 6), deadline: at(day + 1, 18),
+    urgent: false, trips: 3, pay: 540, weather: { maxWindKt: 22, minVisKm: 4 },
+    notes: [`Crate to ${first.name}, food to ${second.name}. Bring their returns home.`],
+    circuit: { second: second.id, home: home.id },
+    cargo: [
+      { ...crate('Crate', 68), id: id + '-1', job: id, drop: first.id },
+      { ...box('Food', 42), id: id + '-2', job: id, drop: second.id },
+    ],
+  }
+}

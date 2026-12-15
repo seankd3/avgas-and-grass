@@ -3,13 +3,15 @@
 // system says is in them.
 import type { Load } from '../flight'
 import type { Station as Place } from '../sim/parts/n72ak'
-import type { Sheet, Station } from './loadsheet'
+import { arms, shiftIn, type Sheet, type Station } from './loadsheet'
 
 const at: Record<Station, Place> = {
-  rear: [37, 0, 0], // the rear seat
-  baggage: [57, -4, 0], // the baggage compartment behind it
-  pod: [40, -30, 0], // a belly pod under the cabin (judgement)
+  rear: [arms.rear, 0, 0], // the rear seat
+  baggage: [arms.baggage, -4, 0], // the baggage compartment behind it
+  pod: [arms.pod, -30, 0], // a belly pod under the cabin (judgement)
 }
+
+const shifted = ([x, y, z]: Place): Place => [x + shiftIn, y, z]
 
 // `kit` is the pilot's own gear stowed in the baggage bay on foot (guns, cans, tools): it rides at
 // the baggage station with the career's freight.
@@ -23,20 +25,22 @@ export function aboard(
     baggage: 0,
     fuel,
     cargo: [
-      ...sheet.stowed.map((i) => ({ name: i.id, kg: i.kg, at: at[i.station] })),
+      ...sheet.stowed.map((i) => ({ name: i.id, kg: i.kg, at: i.shifted ? shifted(at[i.station]) : at[i.station] })),
       ...kit.map((k) => ({ name: k.name, kg: k.kg, at: at.baggage })),
     ],
   }
 }
 
 // Whether two loads differ enough to refit the airplane's mass (refitting every tick is wasteful;
-// a litre of fuel or a few hundred grams of cargo makes no difference you can feel).
+// a litre of fuel makes no difference you can feel).
 export function changed(a: Partial<Load> | undefined, b: Partial<Load>) {
   if (!a) return true
-  const kg = (l: Partial<Load>) => (l.cargo ?? []).reduce((t, c) => t + c.kg, 0)
   return (
     (a.cargo?.length ?? 0) !== (b.cargo?.length ?? 0) ||
-    Math.abs(kg(a) - kg(b)) > 0.25 ||
+    a.cargo?.some((item, i) => {
+      const next = b.cargo![i]
+      return item.kg !== next.kg || item.at.some((v, axis) => v !== next.at[axis])
+    }) ||
     Math.abs((a.fuel?.[0] ?? 0) - (b.fuel?.[0] ?? 0)) > 1 ||
     Math.abs((a.fuel?.[1] ?? 0) - (b.fuel?.[1] ?? 0)) > 1
   )

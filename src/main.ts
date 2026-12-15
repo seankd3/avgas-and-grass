@@ -5,7 +5,7 @@ import { temporalAA } from './render/post/surface'
 import type { PostQuality } from './render/post'
 import { createGpuTimer, createPerfTelemetry } from './render/telemetry'
 import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
-import { altitude, clamp, runway, smooth, strips, worldReady } from './land'
+import { altitude, bank, clamp, ecology, runway, smooth, strips, worldReady } from './land'
 import { createNavigation } from './nav'
 import { createEffects } from './fx'
 import { aircraft } from './aircraft'
@@ -1767,6 +1767,56 @@ if (import.meta.env.DEV)
     home,
     collision,
     perf: () => lastPerf,
+    aov: (mode: string | number) => world.setAov(mode),
+    inspect(nx = 0.5, ny = 0.5) {
+      camera.updateMatrixWorld()
+      const ndcX = nx * 2 - 1
+      const ndcY = 1 - ny * 2
+      const origin = camera.position.clone()
+      const dir = new T.Vector3(ndcX, ndcY, 0.5).unproject(camera).sub(origin).normalize()
+      let prevT = 0, hitT = -1
+      for (let t = 2; t <= 24000; ) {
+        const px = origin.x + dir.x * t
+        const py = origin.y + dir.y * t
+        const pz = origin.z + dir.z * t
+        if (py <= altitude(px, pz)) {
+          let lo = prevT, hi = t
+          for (let k = 0; k < 14; k++) {
+            const mid = 0.5 * (lo + hi)
+            const mx = origin.x + dir.x * mid, my = origin.y + dir.y * mid, mz = origin.z + dir.z * mid
+            if (my <= altitude(mx, mz)) hi = mid
+            else lo = mid
+          }
+          hitT = 0.5 * (lo + hi)
+          break
+        }
+        prevT = t
+        t += Math.max(4, t * 0.015)
+      }
+      if (hitT < 0) return { hit: false }
+      const x = origin.x + dir.x * hitT
+      const y = altitude(x, origin.z + dir.z * hitT)
+      const z = origin.z + dir.z * hitT
+      const hStep = 10
+      const nxG = altitude(x - hStep, z) - altitude(x + hStep, z)
+      const nzG = altitude(x, z - hStep) - altitude(x, z + hStep)
+      const nVec = new T.Vector3(nxG, 2 * hStep, nzG).normalize()
+      const sunDir = world.weather.clock.sun
+      const vFov = (camera.fov * Math.PI) / 180
+      const pixelFootprintM = (2 * hitT * Math.tan(vFov * 0.5)) / Math.max(1, renderer.domElement.height)
+      const eco = ecology(x, z)
+      return {
+        hit: true,
+        world: [+x.toFixed(1), +y.toFixed(1), +z.toFixed(1)],
+        distanceM: +hitT.toFixed(1),
+        pixelFootprintM: +pixelFootprintM.toFixed(2),
+        slopeY: +nVec.y.toFixed(4),
+        sunFacing: +nVec.dot(sunDir).toFixed(4),
+        bankDistM: +bank(x, z).toFixed(1),
+        survey: new URLSearchParams(location.search).get('world') === 'sim',
+        ecology: eco ?? null,
+      }
+    },
     stage: {
       lock(spec: StageLock & { mode?: Mode; cockpit?: boolean; day?: number } | null) {
         const hadScaleLock = stageLock?.scale !== undefined

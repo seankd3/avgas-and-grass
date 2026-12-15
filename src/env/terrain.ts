@@ -8,6 +8,7 @@ import { jointMap } from './alpine/joints'
 import { ridgeLighting, ridgeMap } from './alpine/horizon'
 import { highCountry, slabs } from './alpine/material'
 import { groundRelief } from './tundra'
+import { createPbrTerrain, pbrTerrainLib } from './pbrTerrain'
 import type { WaterPool } from './river'
 import { barFrame, barShore } from './water/barSurface'
 import { succession } from './flora/succession'
@@ -16,10 +17,12 @@ export { canopy } from './canopy'
 
 // Standalone terrain builds have no regional data module. Vite resolves
 // this optional provider at build time, without a network request.
-type Fields = { hydro: T.DataTexture; surface: T.DataTexture; dispose(): void }
+type Fields = { hydro: T.DataTexture; surface: T.DataTexture; relief: T.DataTexture; dispose(): void }
 const providers = import.meta.glob<{ createTerrainFields(): Fields | undefined }>('./fields.ts', {
   eager: true,
 })
+
+export const terrainAov = { value: 0 }
 
 export function terrain(
   scene: T.Scene,
@@ -33,6 +36,7 @@ export function terrain(
   const bed = groundRelief()
   const joints = jointMap()
   const ridges = ridgeMap()
+  const pbr = createPbrTerrain()
   const fields = providers['./fields.ts']?.createTerrainFields()
   if (fields) material.defines = { TERRAIN_FIELDS: 1 }
   function release() {
@@ -41,6 +45,7 @@ export function terrain(
     bed.dispose()
     joints.dispose()
     ridges.map.dispose()
+    pbr.dispose()
     fields?.dispose()
   }
   material.addEventListener('dispose', release)
@@ -49,13 +54,17 @@ export function terrain(
     if (fields) {
       shader.uniforms.hydro = { value: fields.hydro }
       shader.uniforms.surface = { value: fields.surface }
+      shader.uniforms.worldRelief = { value: fields.relief }
     }
     shader.uniforms.crowns = { value: crowns }
     shader.uniforms.field = { value: field }
     shader.uniforms.shadows = { value: shadows }
     shader.uniforms.joints = { value: joints }
     shader.uniforms.bed = { value: bed }
+    shader.uniforms.pbrAlbedo = pbr.albedo
+    shader.uniforms.pbrNormal = pbr.normal
     shader.uniforms.sunDir = { value: sunlight }
+    shader.uniforms.uAov = terrainAov
     const varyings =
       'varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up; varying vec4 land, strip, braid;\n'
     shader.vertexShader =
@@ -88,10 +97,12 @@ export function terrain(
       `
       uniform sampler2D field, shadows, crowns;
       #ifdef TERRAIN_FIELDS
-        uniform sampler2D hydro, surface;
+        uniform sampler2D hydro, surface, worldRelief;
       #endif
       uniform highp sampler2DArray bed;
       uniform vec3 sunDir;
+      uniform float uAov;
+      ${pbrTerrainLib}
       ${slabs}
       ${barShore}
     ` +
@@ -106,7 +117,8 @@ export function terrain(
         vec2 p = ground.xz;
         float dist = length(vViewPosition);
         vec3 axis = normalize(up);
-        float slope = axis.y;
+        float worldCurv = species.z;
+        float reliefBlend = 0.;
         float kind = floor(strip.w*.001);
         vec2 delta = abs(strip.xy);
         vec2 edge = delta - vec2(strip.z,strip.w-kind*1000.);
@@ -119,6 +131,23 @@ export function terrain(
         vec2 stDx = dFdx(st), stDy = dFdy(st);
         vec2 pDx = dFdx(p), pDy = dFdy(p);
         float yDx = dFdx(ground.y), yDy = dFdy(ground.y);
+        #ifdef TERRAIN_FIELDS
+          vec2 reliefUV = (p+22020.)/44040.;
+          float reliefRegion = 1.-smoothstep(21920.,22000.,max(abs(p.x),abs(p.y)));
+          if(!submerged && reliefRegion>0. && dist>180.){
+            vec4 wRel = textureGrad(worldRelief,reliefUV,pDx/44040.,pDy/44040.);
+            vec2 wNxz = wRel.rg*2.-1.;
+            float wNy = sqrt(max(.01,1.-dot(wNxz,wNxz)));
+            vec3 wAxis = normalize(vec3(wNxz.x,wNy,wNxz.y));
+            float flatStrip = kind>.5 ? (1.-smoothstep(-2.,18.,max(edge.x,edge.y))) : 0.;
+            reliefBlend = reliefRegion*smoothstep(180.,640.,dist)*(1.-flatStrip);
+            axis = normalize(mix(axis,wAxis,reliefBlend));
+            float c20 = wRel.b*2.-1.;
+            float c80 = wRel.a*2.-1.;
+            worldCurv = mix(worldCurv,clamp(c20*.65+c80*.75,-1.,1.),reliefBlend);
+          }
+        #endif
+        float slope = axis.y;
         vec4 broad = vec4(.5);
         if(!submerged && boundary> -4.) broad = textureGrad(field,st/1610.,stDx/1610.,stDy/1610.);
         vec2 drift = vec2(51.,-65.)*(broad.b-.5)*upland;
@@ -150,6 +179,7 @@ export function terrain(
         float canopy = 0., crownWeight = 0.;
         vec3 crown = vec3(0.);
         vec2 crownNormal = vec2(0.);
+        vec2 groundPbrNorm = vec2(0.);
         // The graded interior needs neither the forest nor alpine layers.
         if(submerged){
           soil = vec3(.10,.084,.065);
@@ -162,7 +192,7 @@ export function terrain(
           float toe = land.x+8.*(rough.b-.5)+3.*(grain.b-.38);
           shore = barBand(1.-smoothstep(2.,9.+32.*smoothstep(.33,.68,broad.b+.55*(rough.b-.5)),toe),braid,land,p,dist,rough)
                 * (1.-smoothstep(3.,9.,ground.y)) * smoothstep(.76,.93,slope);
-          float hollowGround = clamp(species.z*1.4,0.,1.);
+          float hollowGround = clamp(worldCurv*1.4,0.,1.);
           float south = clamp(.5+axis.z*1.9,0.,1.);
           float drainage = .54*rough.b+.46*broad.b+.26*hollowGround-.22*south+.22*shore;
           #ifdef TERRAIN_FIELDS
@@ -205,6 +235,29 @@ export function terrain(
             heath = mix(heath,vec3(.176,.074,.044),bearberry*.46);
             float drawShade = 1.-.34*hollowGround*upland;
             moss = mix(moss,heath,.82*upland)*(1.+upland*(.86*(rough.b-.5)+.42*(grain.b-.5)+.38*(broad.b-.5)))*drawShade;
+            // Stochastic hex-tiled CC0 photogrammetry gives open clearings, meadows,
+            // and low hills real organic detail while skipping dense overhead canopy.
+            float macroVis = 1.-smoothstep(1800.,3200.,dist);
+            if(macroVis>0.){
+              vec2 mUv = (p+drift*.5)/165.;
+              vec4 mPhoto = textureGrad(pbrAlbedo,vec3(mUv,3.),pDx/165.,pDy/165.);
+              vec4 mNormS = textureGrad(pbrNormal,vec3(mUv,3.),pDx/165.,pDy/165.);
+              vec3 mRel = clamp(mPhoto.rgb/vec3(.219,.147,.106),vec3(.45),vec3(1.75));
+              vec3 groundMod = mRel*(.78+.44*mPhoto.a);
+              vec2 mN = vec2(mNormS.r-.5,.5-mNormS.g)*2.;
+              float openGround = 1.-smoothstep(.52,.82,land.z)*smoothstep(65.,150.,dist);
+              float nearVis = (1.-smoothstep(950.,1950.,dist))*openGround;
+              if(nearVis>0.){
+                vec2 gNorm = vec2(0.);
+                vec4 gPhoto = hexPbr(p/52.,pDx/52.,pDy/52.,2.,gNorm);
+                vec3 gRel = clamp(gPhoto.rgb/vec3(.290,.248,.116),vec3(.42),vec3(1.75));
+                float dryMix = clamp(.28+.48*upland+.28*(1.-dampSlope),0.,1.);
+                groundMod = mix(groundMod,mix(gRel*(.76+.48*gPhoto.a),groundMod,dryMix),nearVis);
+                mN = mix(mN,mix(gNorm,mN,dryMix*.55),nearVis);
+              }
+              moss *= mix(vec3(1.),groundMod,.72*macroVis);
+              groundPbrNorm = mN*macroVis;
+            }
             if(dist<175.){
               // Dark peat in gaps, moss and pale lichen on raised ground.
               // The warm end of the packed tint marks dry litter.
@@ -333,7 +386,7 @@ export function terrain(
         .replace(
           '#include <normal_fragment_maps>',
           `
-        vec2 relief = (rough.rg-.5)*.78 + (broad.rg-.5)*.62*upland;
+        vec2 relief = (rough.rg-.5)*.78 + (broad.rg-.5)*.62*upland + groundPbrNorm*.68*(1.-canopy*.72)*(1.-gravel);
         if(dist<1100.){
           float roughness = .60+.28*shore+.22*grain.b-.38*bog*(1.-.85*hummock);
           relief += ((grain.rg-.5)*1.05+(grit.rg-.5)*2.3)*roughness;
@@ -342,7 +395,10 @@ export function terrain(
         vec3 bump = mix(vec3(relief.x,0.,relief.y),fracture,rock);
         bump *= 1.-.98*pool;
         bump -= axis*dot(axis,bump);
-        normal = normalize(normal+mat3(viewMatrix)*bump*mix(.72,1.56,rock));
+        float bLen = length(bump);
+        if(bLen>.85) bump *= .85/bLen;
+        vec3 baseNorm = reliefBlend>0. ? normalize(mat3(viewMatrix)*axis) : normal;
+        normal = normalize(baseNorm+mat3(viewMatrix)*bump*mix(.72,1.38,rock));
       `,
         )
         .replace(
@@ -350,13 +406,18 @@ export function terrain(
           `
         #include <lights_fragment_end>
         // Screen the direct lobe against the terrain horizon and the
-        // unperturbed face. A bright chip cannot light a back-facing wall.
+        // unperturbed face. A bright chip cannot light a back-facing wall,
+        // while shadowed rock faces still pick up directional skylight relief.
         float facing = dot(axis,sunDir);
-        float litFace = smoothstep(-.06,.16,facing);
+        float litFace = smoothstep(-.20,.12,facing);
         float sunlit = (1.-species.w)*litFace;
+        vec3 wNorm = normalize(axis+bump*mix(.68,1.24,rock));
+        float skyView = clamp(.5+.5*wNorm.y,0.,1.);
+        float shadowBounce = clamp(.5-.5*dot(wNorm,sunDir),0.,1.);
+        float skyRelief = mix(1.,(.44+.88*skyView)*(.86+.28*shadowBounce),rock*(1.-sunlit*.72));
         reflectedLight.directDiffuse *= (1.-species.w)*mix(1.,litFace,rock)
           * (1.+lightResponse.y*(wetRock*rock + .22*snow*rock));
-        reflectedLight.indirectDiffuse *= lightResponse.x
+        reflectedLight.indirectDiffuse *= lightResponse.x * skyRelief
           * (1.+vec3(.12,.24,.36)*snow*lightResponse.z);
         if(glint>0.){
           float back = max(0.,dot(normalize(ground-cameraPosition),sunDir));
@@ -373,6 +434,13 @@ export function terrain(
           float grazing = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
           float fresnel = grazing*grazing;
           outgoingLight += pool*vec3(.36,.49,.62)*(.02+.86*fresnel*fresnel);
+        }
+        if(uAov>.5){
+          if(uAov<1.5) outgoingLight = diffuseColor.rgb;
+          else if(uAov<2.5) outgoingLight = wNorm * .5 + .5;
+          else if(uAov<3.5) outgoingLight = vec3(rock, snow, canopy);
+          else if(uAov<4.5) outgoingLight = vec3(bog, shore, upland);
+          else outgoingLight = vec3(dot(reflectedLight.directDiffuse,vec3(.3,.6,.1)), dot(reflectedLight.indirectDiffuse,vec3(.3,.6,.1)), species.w);
         }
         #include <opaque_fragment>
       `,

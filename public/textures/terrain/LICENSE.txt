@@ -1,0 +1,9 @@
+Terrain PBR Textures - CC0 1.0 Universal (Public Domain)
+Source: Poly Haven (https://polyhaven.com/license)
+
+Packed into albedo.webp (RGB sRGB albedo) and normal.webp (RG tangent normal, B cavity/height):
+  Layer 0: rock_face_03 - Alpine granite and slate cliff face (https://polyhaven.com/a/rock_face_03)
+  Layer 1: aerial_rocks_04 - Alpine scree, talus, and mossy rock (https://polyhaven.com/a/aerial_rocks_04)
+  Layer 2: forrest_ground_01 - Boreal forest floor moss and needle litter (https://polyhaven.com/a/forrest_ground_01)
+  Layer 3: aerial_ground_rock - Alluvial gravel, silt, and dry tundra bench (https://polyhaven.com/a/aerial_ground_rock)
+  Layer 4: snow_field_aerial - Wind-packed aerial alpine snowfield (https://polyhaven.com/a/snow_field_aerial)

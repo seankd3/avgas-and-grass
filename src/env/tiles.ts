@@ -56,6 +56,7 @@ type Tile = {
   brush?: MergedChunk | null
   headwater?: boolean
   shoreline?: boolean
+  alpine?: boolean
   raisedEdges?: RaisedEdgeVertex[] | null
   stitchKey?: string
   children?: Tile[]
@@ -287,6 +288,17 @@ export function stream(
       }
     }
     t.shoreline = result?.shoreline ?? mixedShore(landArrays.position, t.size)
+    if (t.size === 4096 && !exteriorTile(t.x, t.z, t.size)) {
+      const pos = landArrays.position
+      let minY = Infinity
+      let maxY = -Infinity
+      for (let k = 0; k < row * row; k++) {
+        const y = pos[k * 3 + 1]
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+      }
+      t.alpine = maxY > 900 && maxY - minY > 500
+    }
     // A coarse tile can bridge both banks of a narrow creek. Keep at
     // least two samples across the meltwater threads on approach.
     if (
@@ -483,8 +495,10 @@ export function stream(
         }
         if (t.points) treelinePool.setVisible(t.points, d < groveVisibleRange)
       }
+      const alpineRange = 2.9
       const refine = (t.headwater && t.size >= 256 && d < (t.children ? 2350 : 2100)) ||
-        (t.shoreline && refineShore(t.size, d, height, !!t.children, !!t.headwater))
+        (t.shoreline && refineShore(t.size, d, height, !!t.children, !!t.headwater)) ||
+        (t.alpine && Math.max(d, height * 0.5) <= t.size * (t.children ? alpineRange * 1.12 : alpineRange))
       if (
         t.size <= 32 || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
         (!refine && Math.max(d, height * 0.5) > t.size * (t.children ? 1.48 : 1.28))
@@ -509,7 +523,8 @@ export function stream(
       // Converge on the actual parent triangles before the handoff. The
       // inner threshold lies outside the next split, so transitions never
       // nest. Leave the specially refined meltwater channels untouched.
-      const morphSize = t.shoreline ? t.size * (shoreRange / 1.28) : t.size
+      const morphRange = Math.max(1.28, t.shoreline ? shoreRange : 1.28, t.alpine ? alpineRange : 1.28)
+      const morphSize = t.size * (morphRange / 1.28)
       const amount = !t.headwater && t.size >= 256 ? transitionWeight(d, height, morphSize) : 0
       for (const child of t.children) {
         if (

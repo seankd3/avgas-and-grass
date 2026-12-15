@@ -72,27 +72,22 @@ function edgeCoord(x: number, z: number, size: number, spacing: number, side: 0 
   return [x + k * spacing, z + size] as const
 }
 
-function coarseTouchesWater(
-  x: number,
-  z: number,
-  size: number,
-  spacing: number,
-  side: 0 | 1 | 2 | 3,
-  k: number,
-  step: number,
-  coarseSpacing: number,
-  dC: number,
-) {
+function coarseTouchesWater(px: number, pz: number, side: 0 | 1 | 2 | 3 | 4, coarseSpacing: number, dC: number) {
   if (dC > 0) return true
-  if (k >= step) {
-    const [xp, zp] = edgeCoord(x, z, size, spacing, side, k - step)
-    if (raisedFreshwaterDepth(xp, zp, coarseSpacing) > 0) return true
+  if (side === 4) {
+    return (
+      raisedFreshwaterDepth(px - coarseSpacing, pz, coarseSpacing) > 0 ||
+      raisedFreshwaterDepth(px + coarseSpacing, pz, coarseSpacing) > 0 ||
+      raisedFreshwaterDepth(px, pz - coarseSpacing, coarseSpacing) > 0 ||
+      raisedFreshwaterDepth(px, pz + coarseSpacing, coarseSpacing) > 0
+    )
   }
-  if (k + step <= cells) {
-    const [xn, zn] = edgeCoord(x, z, size, spacing, side, k + step)
-    if (raisedFreshwaterDepth(xn, zn, coarseSpacing) > 0) return true
-  }
-  return false
+  const dx = side >= 2 ? coarseSpacing : 0
+  const dz = side < 2 ? coarseSpacing : 0
+  return (
+    raisedFreshwaterDepth(px - dx, pz - dz, coarseSpacing) > 0 ||
+    raisedFreshwaterDepth(px + dx, pz + dz, coarseSpacing) > 0
+  )
 }
 
 export function applyRaisedStitch(
@@ -106,6 +101,10 @@ export function applyRaisedStitch(
   sS: number,
   position: Float32Array,
   flow: Float32Array,
+  cNW = Math.max(sW, sN),
+  cNE = Math.max(sE, sN),
+  cSW = Math.max(sW, sS),
+  cSE = Math.max(sE, sS),
 ) {
   const spacing = size / cells
   for (let i = 0; i < edges.length; i++) {
@@ -113,20 +112,13 @@ export function applyRaisedStitch(
     const onX = e.ix === 0 || e.ix === cells
     const onZ = e.iz === 0 || e.iz === cells
     if (onX && onZ) {
-      const sideX: 0 | 1 = e.ix === 0 ? 0 : 1
-      const sideZ: 2 | 3 = e.iz === 0 ? 2 : 3
-      const stepX = sideX === 0 ? sW : sE
-      const stepZ = sideZ === 2 ? sN : sS
-      const step = Math.max(stepX, stepZ)
+      const step =
+        e.ix === 0 ? (e.iz === 0 ? cNW : cSW) : e.iz === 0 ? cNE : cSE
       const coarseSpacing = spacing * step
       if (step > 1 && spacing <= 8 && coarseSpacing > 8) {
         const px = x + e.ix * spacing, pz = z + e.iz * spacing
         const dC = raisedFreshwaterDepth(px, pz, coarseSpacing)
-        if (
-          dC !== e.d0 &&
-          ((stepX > 1 && coarseTouchesWater(x, z, size, spacing, sideX, e.iz, stepX, spacing * stepX, dC)) ||
-            (stepZ > 1 && coarseTouchesWater(x, z, size, spacing, sideZ, e.ix, stepZ, spacing * stepZ, dC)))
-        ) {
+        if (dC !== e.d0 && coarseTouchesWater(px, pz, 4, coarseSpacing, dC)) {
           position[e.v * 3 + 1] = Math.fround(Math.fround(altitude(px, pz)) + dC)
           flow[e.v * 4 + 2] = dC
           continue
@@ -149,7 +141,7 @@ export function applyRaisedStitch(
       if (spacing <= 8 && coarseSpacing > 8) {
         const [px, pz] = edgeCoord(x, z, size, spacing, side, k)
         const dC = raisedFreshwaterDepth(px, pz, coarseSpacing)
-        if (dC !== e.d0 && coarseTouchesWater(x, z, size, spacing, side, k, step, coarseSpacing, dC)) {
+        if (dC !== e.d0 && coarseTouchesWater(px, pz, side, coarseSpacing, dC)) {
           position[e.v * 3 + 1] = Math.fround(Math.fround(altitude(px, pz)) + dC)
           flow[e.v * 4 + 2] = dC
           continue

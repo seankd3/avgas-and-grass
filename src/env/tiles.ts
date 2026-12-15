@@ -57,7 +57,7 @@ type Tile = {
   headwater?: boolean
   shoreline?: boolean
   raisedEdges?: RaisedEdgeVertex[] | null
-  stitchKey?: number
+  stitchKey?: string
   children?: Tile[]
   morph?: (amount: number) => void
 }
@@ -133,7 +133,7 @@ export function stream(
 
   const roots = new Map<number, Tile>()
   const visibleRaised = new Set<Tile>()
-  const unstitchedKey = 1 | (1 << 5) | (1 << 10) | (1 << 15)
+  const unstitchedKey = '1,1,1,1,1,1,1,1'
   const last = new T.Vector3(Infinity, 0, 0)
   let worker = typeof Worker === 'undefined' ? undefined :
     new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module', name: worldReady ? 'world-sim' : '' })
@@ -407,6 +407,14 @@ export function stream(
     const n = visibleLeaf(px, pz)
     return n && n.water && n.size > t.size ? Math.min(cells, n.size / t.size) : 1
   }
+  function cornerStep(t: Tile, cx: number, cz: number) {
+    return Math.max(
+      neighborStep(t, cx - 1, cz - 1),
+      neighborStep(t, cx + 1, cz - 1),
+      neighborStep(t, cx - 1, cz + 1),
+      neighborStep(t, cx + 1, cz + 1),
+    )
+  }
   function stitchRaisedWater() {
     for (const t of visibleRaised) {
       if (!t.water || !t.raisedEdges) continue
@@ -415,11 +423,15 @@ export function stream(
       const sE = neighborStep(t, t.x + t.size + 1, t.z + half)
       const sN = neighborStep(t, t.x + half, t.z - 1)
       const sS = neighborStep(t, t.x + half, t.z + t.size + 1)
-      const key = sW | (sE << 5) | (sN << 10) | (sS << 15)
+      const cNW = t.size <= 128 ? cornerStep(t, t.x, t.z) : Math.max(sW, sN)
+      const cNE = t.size <= 128 ? cornerStep(t, t.x + t.size, t.z) : Math.max(sE, sN)
+      const cSW = t.size <= 128 ? cornerStep(t, t.x, t.z + t.size) : Math.max(sW, sS)
+      const cSE = t.size <= 128 ? cornerStep(t, t.x + t.size, t.z + t.size) : Math.max(sE, sS)
+      const key = `${sW},${sE},${sN},${sS},${cNW},${cNE},${cSW},${cSE}`
       if (key === t.stitchKey) continue
       t.stitchKey = key
       const { position, flow } = t.water.chunk.arrays
-      applyRaisedStitch(t.raisedEdges, t.x, t.z, t.size, sW, sE, sN, sS, position, flow)
+      applyRaisedStitch(t.raisedEdges, t.x, t.z, t.size, sW, sE, sN, sS, position, flow, cNW, cNE, cSW, cSE)
       waterPool.update?.(t.water)
     }
   }

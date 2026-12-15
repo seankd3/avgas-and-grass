@@ -271,6 +271,17 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
     expect(stitched.length).toBe(1)
     expect(stitched[0].d).toBeGreaterThan(0)
     expect(touchingFineTris).toBeGreaterThanOrEqual(2)
+
+    // Adjacent 128 m tiles sharing a corner next to a 256 m tile must agree symmetrically.
+    const cornerCam = new T.Vector3(-20684, 1127, -14464)
+    update(cornerCam)
+    update(cornerCam)
+    const sharedCorner = readVisibleAt(-20224, -14464)
+    expect(sharedCorner.length).toBeGreaterThanOrEqual(2)
+    for (let i = 1; i < sharedCorner.length; i++) {
+      expect(Math.abs(sharedCorner[i].y - sharedCorner[0].y)).toBeLessThan(1e-3)
+      expect(Math.abs(sharedCorner[i].d - sharedCorner[0].d)).toBeLessThan(1e-3)
+    }
   } finally {
     clock.mockRestore()
     mat.dispose()

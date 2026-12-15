@@ -184,6 +184,7 @@ async function runServe(opts) {
     const normalized = world === 'sim' ? 'sim' : 'analytic'
     const wantUrl = buildWorldUrl(baseUrl, normalized)
     if (normalized !== currentWorld || forceReload) {
+      currentWorld = null
       errors.length = 0
       await loadGame(page, wantUrl)
       currentWorld = normalized
@@ -307,9 +308,21 @@ async function runServe(opts) {
   process.on('SIGINT', cleanup)
   process.on('SIGTERM', cleanup)
 
-  server.listen(opts.port, '127.0.0.1', () => {
+  try {
+    await new Promise((resolveListen, rejectListen) => {
+      server.once('error', rejectListen)
+      server.listen(opts.port, '127.0.0.1', () => {
+        server.off('error', rejectListen)
+        resolveListen()
+      })
+    })
     console.log(JSON.stringify({ ready: true, port: opts.port, baseUrl }))
-  })
+  } catch (err) {
+    await browser?.close().catch(() => {})
+    if (viteProc) viteProc.kill()
+    server.close()
+    throw err
+  }
 }
 
 async function runClient(cmd, opts) {

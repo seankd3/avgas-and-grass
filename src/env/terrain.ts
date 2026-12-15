@@ -260,8 +260,9 @@ export function terrain(
                 silt *= 1.+.42*region*(water.a-.5);
               #endif
               vec3 strand = mix(silt,stones,bar)*(1.-.56*cut);
-              soil = mix(moss,barShore(braid,land,dist,strand,moss,stones,rough,ground.y,grain,grit,wet),shore);
-              crownWeight *= 1.-shore;
+              float barMoss = 0.;
+              soil = mix(moss,barShore(braid,land,dist,strand,moss,stones,rough,ground.y,grain,grit,wet,barMoss),shore);
+              crownWeight *= mix(1.,barMoss,shore);
             }
             ${muskegPool}
             crownWeight *= 1.-pool;

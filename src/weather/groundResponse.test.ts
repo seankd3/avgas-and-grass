@@ -66,13 +66,15 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     expect(result.status, result.stdout + result.stderr).toBe(0)
   })
 
-// Execute the actual groundDusting GLSL composite over a terrain pixel with moss, crown and rock.
-function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock = 0, wxSnow = 0,
-  curvature = 0.8, slope = 1, exposure = 1 } = {}) {
+  // Execute the actual groundDusting GLSL composite over a terrain pixel with moss, crown, barShore and rock.
+function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock = 0, shore = 0,
+  barMoss = 0, wxSnow = 0, curvature = 0.8, slope = 1, exposure = 1 } = {}) {
   const shadeScale = exposure
-  const crownWeight = canopy * (1 - rock)
   const mixedMoss = moss + (tree - moss) * canopy
-  const soil = mixedMoss + (stone - mixedMoss) * rock
+  const barOut = 0.25 * (1 - barMoss) + mixedMoss * barMoss
+  const shored = mixedMoss + (barOut - mixedMoss) * shore
+  const soil = shored + (stone - shored) * rock
+  const crownWeight = canopy * (1 + (barMoss - 1) * shore) * (1 - rock)
   const body = groundDusting
     .replace(/\b(float|vec3)\s+/g, 'let ')
     .replace(/\bdiffuseColor\.rgb\b/g, 'diffuse')
@@ -158,10 +160,16 @@ it('keeps water, old snow, ice and autumn crowns clear while preserving dry rock
   expect(dryRock.diffuse).toBeCloseTo(0.5)
   const dryTree = compositeShader({ moss: 0, tree: 1, stone: 0, canopy: 0.7, rock: 0.5, wxSnow: 0 })
   expect(dryTree.diffuse).toBeCloseTo(0.35)
-  // Under full snow, changing tree color shifts output by exact crownWeight (zero powder leak onto crown).
-  for (const [canopy, rock, expected] of [[0.7, 0, 0.7], [0.7, 0.5, 0.35], [0.99, 0, 0.99]] as const) {
-    const a = compositeShader({ moss: 0.1, tree: 0.2, stone: 0.4, canopy, rock, wxSnow: 1 })
-    const b = compositeShader({ moss: 0.1, tree: 0.9, stone: 0.4, canopy, rock, wxSnow: 1 })
+  // Under full snow, changing tree color shifts output by exact crownWeight (zero powder leak onto crown),
+  // including older bars and swales where barShore retains a fraction of crown-bearing moss.
+  for (const [canopy, rock, shore, barMoss, expected] of [
+    [0.7, 0, 0, 0, 0.7],
+    [0.7, 0.5, 0, 0, 0.35],
+    [0.99, 0, 0, 0, 0.99],
+    [0.7, 0, 0.8, 0.3, 0.7 * (0.2 + 0.8 * 0.3)],
+  ] as const) {
+    const a = compositeShader({ moss: 0.1, tree: 0.2, stone: 0.4, canopy, rock, shore, barMoss, wxSnow: 1 })
+    const b = compositeShader({ moss: 0.1, tree: 0.9, stone: 0.4, canopy, rock, shore, barMoss, wxSnow: 1 })
     expect(a.wxDust).toBeGreaterThan(0.5)
     expect((b.diffuse - a.diffuse) / 0.7).toBeCloseTo(expected, 5)
   }

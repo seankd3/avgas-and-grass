@@ -117,7 +117,8 @@ export const barShore = /* glsl */ `${plain}
     return max(band*(1.-trim*(1.-cover)),cover*dry);
   }
   vec3 barShore(vec4 frame, vec4 land, float dist, vec3 strand, vec3 moss, vec3 stones,
-                vec4 rough, float y, inout vec4 grain, inout vec4 grit, inout float wet){
+                vec4 rough, float y, inout vec4 grain, inout vec4 grit, inout float wet, out float mossShare){
+    mossShare = 0.;
     if(land.x>80. || frame.y<=0.) return strand;
     float cover = barCover(frame,land,dist,rough);
     if(cover<=0.) return strand;
@@ -133,11 +134,13 @@ export const barShore = /* glsl */ `${plain}
     float coarse = fresh*(1.-smoothstep(.1,.5,t))*(1.-.5*a), sand = fresh*smoothstep(.3,.8,t+.2*a);
     float speckle = .82+.36*grain.b+.2*(rough.a-.5);
     vec3 bar = mix(mix(stones,vec3(.2,.188,.165)*speckle,coarse),vec3(.295,.28,.24)*(.93+.14*grain.a),sand);
-    vec3 tone = mix(mix(strand*.9,moss,.15+.3*rough.a),bar,fresh);
+    float oldMoss = .15+.3*rough.a;
+    vec3 tone = mix(mix(strand*.9,moss,oldMoss),bar,fresh);
     tone = mix(tone,vec3(.088,.077,.061),.78*line);
     tone = mix(tone,mix(vec3(.052,.055,.043),moss*.8,.25),swale);
     // Coarse noses keep their cobble relief, sand tails smooth out; keep the 4 m wet edge untouched.
     float reach = cover*smoothstep(4.,6.,bank)*(1.-smoothstep(3.,9.,y));
+    mossShare = reach*mix(oldMoss*(1.-fresh)*(1.-.78*line),.2,swale);
     coarse *= reach;
     sand *= reach;
     if(dist<680.){

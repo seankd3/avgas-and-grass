@@ -123,7 +123,7 @@ const tanks = { capacityL: 0, level: () => 0, add: (_liters: number) => 0 }
 // A manual preset holds until switched back to auto. Stage locks take priority.
 const requestedWeather = new URLSearchParams(location.search).get('weather')
 const forecast: Preset | 'auto' =
-  requestedWeather && (requestedWeather === 'auto' || requestedWeather in presets)
+  requestedWeather && (requestedWeather === 'auto' || Object.prototype.hasOwnProperty.call(presets, requestedWeather))
     ? (requestedWeather as Preset | 'auto')
     : 'auto'
 let stageLock: StageLock | null = null
@@ -159,6 +159,7 @@ const career = createCareer(scene, {
   // Hold radio lines while the crew radio is recording the player.
   quiet: () => !(live as unknown as { note?: unknown } | undefined)?.note,
   fixedWeather: () => autoWeather() ? undefined : world.weather.conditions,
+  weatherDrift: () => ({ x: world.weather.driftX, z: world.weather.driftZ }),
   // The weather the pilot is flying in: fares and story scenes read it.
   weather: () => {
     const c = world.weather.conditions
@@ -469,6 +470,7 @@ function footer() {
 function home() {
   effects.reset()
   world.weather.resetAircraft()
+  career.resetFlight()
   p.reset()
   cockpit = false
   practice = false

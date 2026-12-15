@@ -163,6 +163,7 @@ export interface Options {
   // Where the n-th load waits at a place. The 3D layer may supply its own layout.
   pad?: (place: Place, n: number) => { x: number; z: number }
   fixedWeather?: () => Conditions | undefined
+  weatherDrift?: () => { x: number; z: number }
   weather?: () => Weather // for story scenes that wait on the weather
   story?: boolean // run the story (default true)
 }
@@ -344,7 +345,8 @@ export class Career {
       const left = a.job.deadline - now
       for (const b of this.beats(a)) {
         const n = b.on.startsWith('remaining:') ? Number(b.on.slice(10)) : NaN
-        if (left <= n && left > 0 && (a.engaged || a.job.optional)) this.fire(a, b.on)
+        if (left <= n && left > 0 && (a.engaged || a.job.optional))
+          this.fire(a, b.on, Math.min(now, a.job.deadline - n))
       }
       if (now >= giveUpAfter(a.job.posted, a.job.deadline, a.job.urgent, a.extended ?? 0)) this.fail(a, 'Deadline passed')
     }
@@ -433,8 +435,7 @@ export class Career {
     return beside(p, 6 + (n % 3) * 1.2, (p.home ? 0.33 : 0.3) * p.length * -1 + Math.floor(n / 3) * 1.4)
   }
 
-  weatherCue(cue: FrontCue['cue'], inMinutes: number) {
-    const start = this.state.minutes
+  weatherCue(cue: FrontCue['cue'], inMinutes: number, start = this.state.minutes) {
     this.state.frontCue = { cue, start, until: start + Math.max(30, inMinutes) }
     this.events.push({ type: 'weather', cue, inMinutes })
   }
@@ -470,6 +471,7 @@ export class Career {
       this.cueAt(minutes),
       this.opts.fixedWeather?.(),
       this.cueAt(minutes + 60),
+      this.opts.weatherDrift?.(),
     )
   }
   resetFlight() {
@@ -523,6 +525,16 @@ export class Career {
     this.charge(amount, `#${job.serial} ${label} · ${done}/${job.cargo.length} delivered`, true)
   }
 
+  private manifestCargo(job: Job): Cargo[] | null {
+    const list: Cargo[] = []
+    for (const spec of job.cargo) {
+      const c = this.state.cargo[spec.id]
+      if (!c || c.spec.job !== job.id) return null
+      list.push(c)
+    }
+    return list
+  }
+
   // A diversion keeps the real load at the alternate. Only a return to
   // origin can release it, and nothing stranded elsewhere is written off.
   weatherDecision(id: string, action: 'hold' | 'return', plane: ParkedPlane) {
@@ -538,15 +550,16 @@ export class Career {
     const reason = this.weatherReason(job)
     if (!reason || !items.some(hereNow)) return false
     if (action === 'return') {
+      const manifest = this.manifestCargo(job)
       if (
         !origin ||
         !a.flewFreight ||
         a.damage ||
-        items.length !== job.cargo.length ||
-        !items.every((c) => c.at === 'delivered' || hereNow(c))
+        !manifest ||
+        !manifest.every((c) => c.at === 'delivered' || hereNow(c))
       )
         return false
-      const done = items.filter((c) => c.at === 'delivered').length
+      const done = manifest.filter((c) => c.at === 'delivered').length
       const pay = returnPay(job.pay, done, job.cargo.length, job.posted, job.deadline, this.state.minutes)
       this.freightNote(a, here, 'WX return', `Good call returning intact freight. Weather at ${reason.name}`, pay)
       this.record(a, 'weather return', pay, 0, { delivered: done, total: job.cargo.length })
@@ -669,7 +682,8 @@ export class Career {
 
   private delivered(a: Active) {
     const items = this.cargoOf(a.job.id)
-    const done = items.filter((c) => c.at === 'delivered').length
+    const total = a.job.cargo.length
+    const done = a.job.cargo.filter((spec) => this.state.cargo[spec.id]?.at === 'delivered').length
     const route = a.job.circuit
     if (route && a.job.to !== route.home) {
       if (a.job.to === route.second) {
@@ -693,11 +707,11 @@ export class Career {
       }
       return
     }
-    if (done < items.length) {
+    if (done < total) {
       if (a.job.scenario) {
-        const share = Math.round((a.job.pay - a.paid) / (items.length - done + 1))
+        const share = Math.round((a.job.pay - a.paid) / (total - done + 1))
         a.paid += share
-        this.charge(share, a.job.title + ': ' + done + ' of ' + items.length + ' delivered')
+        this.charge(share, a.job.title + ': ' + done + ' of ' + total + ' delivered')
       }
       if (ordinaryFreight(a.job)) {
         const dest = this.place(a.job.to)!
@@ -783,7 +797,7 @@ export class Career {
   private beats(a: Active): Beat[] {
     return scenario(a.job.scenario)?.beats ?? routineBeats
   }
-  fire(a: Active, trigger: Trigger) {
+  fire(a: Active, trigger: Trigger, at = this.state.minutes) {
     const now = this.state.minutes
     // Partial deliveries get one round of lines per trip, not one per sack.
     if (trigger === 'unloaded' && a.unloaded !== undefined && now - a.unloaded < 5) return
@@ -791,9 +805,9 @@ export class Career {
       spoke = false
     this.beats(a).forEach((b, i) => {
       if (b.on !== trigger) return
-      if (b.when === 'dark' && !dark(now)) return
-      if (b.when === 'light' && dark(now)) return
-      if (!this.plot.ready(b.need)) return
+      if (b.when === 'dark' && !dark(at)) return
+      if (b.when === 'light' && dark(at)) return
+      if (!this.plot.ready(b.need, at)) return
       const key = trigger + '#' + i
       if (trigger !== 'unloaded') {
         if (a.fired.includes(key)) return
@@ -807,7 +821,7 @@ export class Career {
       for (const effect of b.effects ?? []) {
         this.events.push({ type: 'effect', effect, job: a.job })
         if (effect === 'storm' || effect === 'freeze')
-          this.weatherCue(effect, Math.max(0, a.job.deadline - now))
+          this.weatherCue(effect, Math.max(0, a.job.deadline - at), at)
       }
       for (const f of b.set ?? []) this.plot.set(f)
       stand ||= !!b.stand

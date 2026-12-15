@@ -1,9 +1,8 @@
 // Versioned saves in localStorage. Each version bump adds a migration from the one before, so an
 // old save always loads. Anything unreadable is kept under a backup key rather than thrown away.
-import { freshState, type CareerState } from './model'
+import { freshState, scenario, type CareerState } from './model'
 import { startMinutes } from './clock'
 import { freshStory } from './plot'
-import { chapter } from './story'
 import { normalize } from '../sim/damage'
 
 export const saveKey = 'gg-career'
@@ -64,22 +63,27 @@ function validate(s: CareerState): CareerState {
   if (!s.frontCue) {
     for (const a of s.active) {
       if (!a.job?.scenario || a.job.deadline <= s.minutes) continue
-      const beats = chapter(a.job.scenario)?.beats ?? []
+      const beats = scenario(a.job.scenario)?.beats ?? []
       for (let i = 0; i < beats.length; i++) {
         const b = beats[i]
         const effect = b.effects?.find((e): e is 'storm' | 'freeze' => e === 'storm' || e === 'freeze')
         if (!effect || !a.fired?.includes(b.on + '#' + i)) continue
         const start = b.on.startsWith('remaining:')
           ? Math.min(s.minutes, a.job.deadline - Number(b.on.slice(10)))
-          : (a.tookOff ?? s.minutes)
-        s.frontCue = { cue: effect, start, until: Math.max(start + 30, a.job.deadline) }
+          : b.on === 'call'
+            ? a.accepted
+            : (a.tookOff ?? a.accepted)
+        const until = Math.max(start + 30, a.job.deadline)
+        if (start <= s.minutes && until > s.minutes) s.frontCue = { cue: effect, start, until }
       }
     }
   }
   for (const a of s.active) {
-    if (a.flewFreight === undefined && a.tookOff !== null &&
-      ((s.flight?.landings ?? 0) > 0 ||
-        Object.values(s.cargo).some((c) => c.spec?.job === a.job?.id && c.at === 'delivered')))
+    if (a.extension && a.extended === undefined) a.extended = 120
+    if (
+      a.flewFreight === undefined &&
+      Object.values(s.cargo).some((c) => c.spec?.job === a.job?.id && c.at === 'delivered')
+    )
       a.flewFreight = true
   }
   // Before tie-downs, freight rode fixed at its station. Preserve that on reload.

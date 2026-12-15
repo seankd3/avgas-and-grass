@@ -120,7 +120,11 @@ export const staticPressurePa = (y: number, altimeterInHg = standardAltimeter) =
 export const windShear = (y: number, h: number) =>
   0.5 + 0.5 * (1 - Math.exp(-h / 70)) + 0.27 * smooth(100, 1400, y)
 
-export function surfaceVisibility(c: Conditions, x: number, y: number, z: number, cell = 0.5, scud = 0.5) {
+export function surfaceVisibility(c: Conditions, x: number, y: number, z: number, driftX = 0, driftZ = 0) {
+  const u = x - driftX,
+    w = z - driftZ
+  const cell = noise(u / 490, w / 490)
+  const scud = noise(u / 114, w / 114)
   const base = c.base + (cell - 0.5) * Math.min(130, c.base * 0.42) + (scud - 0.5) * 24
   const top = base + c.depth
   const above = smooth(top - 45, top + 45, y)
@@ -129,7 +133,7 @@ export function surfaceVisibility(c: Conditions, x: number, y: number, z: number
   const valley = Math.exp(-Math.max(0, y) / 65)
   const mist = valley * (1 - smooth(0, 135, bank(x, z))) * c.mist
   const range = blend(c.range * (1 + 0.48 * (cell - 0.5)), 9200, above)
-  return { cloud, above, valley, mist, visibility: 1 / (1 / range + cloud / 76 + mist / 275) }
+  return { cloud, above, valley, mist, scud, visibility: 1 / (1 / range + cloud / 76 + mist / 275) }
 }
 
 export class Atmosphere {
@@ -166,11 +170,30 @@ export class Atmosphere {
     return !locked && !this.manual
   }
   snapshotMode() {
-    return { manual: this.manual, conditions: { ...this.conditions }, altimeter: this.altimeter }
+    return {
+      manual: this.manual,
+      conditions: { ...this.conditions },
+      start: { ...this.start },
+      target: { ...this.target },
+      altimeter: this.altimeter,
+      startAltimeter: this.startAltimeter,
+      targetAltimeter: this.targetAltimeter,
+      elapsed: this.elapsed,
+      duration: this.duration,
+    }
   }
-  restoreMode(saved: { manual: boolean; conditions: Conditions; altimeter: number }) {
+  restoreMode(saved: ReturnType<Atmosphere['snapshotMode']>) {
     this.manual = saved.manual
-    if (saved.manual) this.transition(saved.conditions, 0, saved.altimeter)
+    if (saved.manual) {
+      Object.assign(this.conditions, saved.conditions)
+      this.start = { ...saved.start }
+      this.target = { ...saved.target }
+      this.altimeter = saved.altimeter
+      this.startAltimeter = saved.startAltimeter
+      this.targetAltimeter = saved.targetAltimeter
+      this.elapsed = saved.elapsed
+      this.duration = saved.duration
+    }
   }
   pressureAt(y: number) {
     return staticPressurePa(y, this.altimeter)
@@ -245,11 +268,7 @@ export class Atmosphere {
 
   sample({ x, y, z }: Position) {
     const c = this.conditions
-    const u = x - this.driftX,
-      w = z - this.driftZ
-    const cell = noise(u / 490, w / 490)
-    const scud = noise(u / 114, w / 114)
-    const { cloud, above, valley, mist, visibility } = surfaceVisibility(c, x, y, z, cell, scud)
+    const { cloud, above, valley, mist, scud, visibility } = surfaceVisibility(c, x, y, z, this.driftX, this.driftZ)
     const shower = (1 - above) * (0.72 + 0.28 * scud)
     const rain = c.rain * shower,
       snow = c.snow * shower

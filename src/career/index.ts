@@ -50,6 +50,7 @@ export interface CareerDeps {
   radioPowered?: () => boolean // the aircraft radio has bus power (master on); always on otherwise
   engineRunning?: () => boolean
   fixedWeather?: () => Conditions | undefined
+  weatherDrift?: () => { x: number; z: number }
   weather?: () => Weather
   legs?: boolean // draw the pilot's legs under the kneeboard (default true)
   obstacles?: readonly { x: number; z: number }[] // trees and buildings, so search sites land in the open
@@ -138,6 +139,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     pad: (p: (typeof places)[number], n: number) => (p.home ? home.pad(n) : awayLayout(p).pad(n)),
     weather: deps.weather,
     fixedWeather: deps.fixedWeather,
+    weatherDrift: deps.weatherDrift,
   }
   let model = new Career(places, loaded.state, options)
   const timeScale = deps.timeScale ?? 6

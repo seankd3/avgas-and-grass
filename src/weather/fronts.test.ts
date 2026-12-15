@@ -41,7 +41,13 @@ it('aligns reported visibility, windsock shear and barometric pressure with phys
   air.followFront(w.conditions, false, 0, w.altimeterInHg)
   const physVis = air.sample({ x: pass.x, y: pass.y + 2, z: pass.z }).visibility
   expect(w.visibilityM).toBeLessThan(150)
-  expect(Math.abs(w.visibilityM - physVis)).toBeLessThan(30)
+  expect(w.visibilityM).toBeCloseTo(physVis, 6)
+
+  // Spatial cloud-cell noise agrees between sampleFront and Atmosphere.sample even on the cloud-base edge.
+  const bt = { x: 8700, z: -13200, y: 1100 }
+  const btw = sampleFront(1997, 2792, bt.x, bt.z, bt.y)
+  air.followFront(btw.conditions, false, 0, btw.altimeterInHg)
+  expect(btw.visibilityM).toBeCloseTo(air.sample({ x: bt.x, y: bt.y + 2, z: bt.z }).visibility, 6)
 
   const rain = sampleFront(1997, 1860, 0, -190, 8, undefined, presets.rain)
   const shear = windShear(12, 4)
@@ -61,13 +67,17 @@ it('aligns reported visibility, windsock shear and barometric pressure with phys
 it('respects manual and stage weather, preserves manual presets across stage unlock, and blends back to auto', () => {
   const air = new Atmosphere()
   const p = { x: 0, y: 8, z: -190, speed: 0 }
-  air.set('rain', 0)
+  air.set('rain', 10)
+  air.advance(5, p)
+  expect(air.conditions.rain).toBeCloseTo(0.5)
   const saved = air.snapshotMode()
   air.set('clear', 0)
   expect(air.conditions).toEqual(presets.clear)
   air.restoreMode(saved)
-  expect(air.conditions).toEqual(presets.rain)
   expect(air.automatic(false)).toBe(false)
+  air.advance(5, p)
+  expect(air.conditions.rain).toBeCloseTo(1)
+  air.set('rain', 0)
 
   const target = sampleFront(1997, 1860, p.x, p.z, p.y)
   air.followFront(target.conditions, false, 0, target.altimeterInHg)

@@ -34,7 +34,7 @@ Generated each day from the career seed, so the same career always sees the same
 
 In the cockpit with bus power, select a strip or Needle Pass with **N** on the GPS. Press **J** for Flight Service. The report gives local time, wind from in degrees and knots, visibility in meters, ceiling above the field in feet, precipitation, temperature, altimeter setting and a one-hour outlook. The Gulf, divide and valley fronts move with career time, including time spent asleep. The same seed and clock restore the same weather. Story storms and freezes also save their start and end times.
 
-For ordinary freight, select the **job destination** on the GPS and stop at a strip. If several orders go there, dispatch handles the first eligible one on the kneeboard per call. The destination or a pass within 2 km of the direct route must be below the slip minima, in heavy precipitation or deteriorating.
+For ordinary freight, select the **job destination** on the GPS and stop at a strip. If several orders go there, dispatch handles the first eligible one on the kneeboard per call. The destination or a pass within 3.5 km of the direct route must be below the slip minima, in heavy precipitation or deteriorating.
 
 - **Shift + J** at origin requests a hold. At an alternate after flying the load it declares a diversion. Either grants one two-hour extension per order. Freight stays where you put it.
 - **Shift + U** back at origin after flying freight returns the intact load, aboard or unloaded. All undelivered items must be present. The customer pays the delivered share subject to lateness. You keep your standing and cover the fuel, hours and time.

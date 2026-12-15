@@ -45,13 +45,13 @@ it('uses the named station, all four local time digits and real wind, pressure a
   const text = weatherReport(pass, 2020, c.weatherAt.bind(c))
   expect(c.events.at(-1)).toMatchObject({ speaker: 'fss', from: 'sky', text })
   expect(text).toContain('Needle Pass weather, zero niner four zero local.')
-  expect(text).toContain('Altimeter three zero zero four. In one hour, deteriorating. Visibility four four zero four meters.')
+  expect(text).toContain('Altimeter three zero zero four. In one hour, deteriorating. Visibility four seven one four meters.')
   expect(text).not.toEqual(weatherReport(home, 2020, c.weatherAt.bind(c)))
   const ambient = chatter(() => 0, [pass], 2020, c.weatherAt.bind(c), [], false)
   expect(ambient.text).toBe(text)
   const fixed = setup(presets.rain)
   expect(weatherReport(home, 1860, fixed.weatherAt.bind(fixed))).toContain(
-    'Wind three two zero at ten. Visibility six two zero meters. Ceiling eight two seven feet. Rain. Temperature nine')
+    'Wind three two zero at ten. Visibility five two five meters. Ceiling eight two seven feet. Rain. Temperature nine')
 })
 
 it('restores a gradual story override and lets it expire back to the seeded field', () => {
@@ -164,25 +164,25 @@ it('qualifies a low pass on the real Blue Tongue corridor, ignoring off-route st
   expect(c.state.memory.at(-1)?.text).toContain('Needle Pass')
 })
 
-it('includes scheduled story freeze beats in the one-hour forecast', () => {
+it('includes scheduled story freeze beats in the one-hour forecast even across ten-minute skips', () => {
   const realPlaces = placesFrom(strips)
   const cape = realPlaces.find(p => p.name === 'Cape Seal')!
   const c = new Career(realPlaces, freshState(1997), { altitude: flat, story: true })
-  c.state.minutes = 42390
+  c.state.minutes = 42389
   c.call('winter-outfit')
   const active = c.state.active.find(a => a.job.scenario === 'winter-outfit')!
   active.engaged = true
-  // Schedule the remaining:300 freeze beat 30 minutes ahead.
-  active.job.deadline = 42390 + 330
-  const now = c.weatherAt(cape, 42390)
-  const forecast = c.weatherAt(cape, 42390 + 60)
+  // Schedule remaining:300 freeze beat at 42420 (not aligned to 10-minute advance steps from 42389).
+  active.job.deadline = 42420 + 300
+  const now = c.weatherAt(cape, 42389)
+  const forecast = c.weatherAt(cape, 42389 + 60)
   expect(now.trend).toBe('deteriorating')
   expect(forecast.visibilityM).toBeLessThan(600)
   c.advance(60)
-  expect(c.weatherAt(cape).visibilityM).toBeCloseTo(forecast.visibilityM, 3)
+  expect(c.weatherAt(cape).visibilityM).toBeCloseTo(forecast.visibilityM, 6)
 })
 
-it('blocks KeyR flight restarts, rejects missing cargo records, preserves legacy saves and adds exact 120 min hold grace', () => {
+it('blocks flight restarts, enforces manifest cargo identity, preserves legacy saves and adds exact 120 min hold grace', () => {
   // 1. Mid-air restart (resetFlight) without landing cannot qualify as a weather return.
   const c = setup(presets.rain)
   c.load('A')
@@ -190,19 +190,27 @@ it('blocks KeyR flight restarts, rejects missing cargo records, preserves legacy
   c.resetFlight()
   expect(c.weatherDecision('freight', 'return', park())).toBe(false)
 
-  // 2. Missing cargo records cannot pass intact return or inflate partial payout.
+  // 2. Replacing a missing manifest item with an unrelated cargo record rejects return,
+  //    and missing manifest cargo cannot complete an ordinary delivery for full pay.
   const c2 = setup(presets.rain)
-  c2.state.active[0].job.cargo.push({ id: 'C', job: 'freight', kind: 'box', kg: 20, label: 'Kit', m3: 0.05 })
   c2.load('A')
   fly(c2, dest)
   c2.unload('A', dest.x, dest.z)
-  c2.load('B')
-  fly(c2, home)
+  delete c2.state.cargo.B
+  c2.state.cargo.C = { spec: { id: 'C', job: 'freight', kind: 'box', kg: 20, label: 'Stray', m3: 0.05 }, at: 'pad', x: home.x, z: home.z }
   expect(c2.weatherDecision('freight', 'return', park())).toBe(false)
+  const c2b = setup(presets.rain)
+  delete c2b.state.cargo.B
+  c2b.load('A')
+  fly(c2b, dest)
+  c2b.unload('A', dest.x, dest.z)
+  expect(c2b.state.active).toHaveLength(1)
+  expect(c2b.state.history).toHaveLength(0)
 
-  // 3. Hold extends effective giveUpAfter by exactly 120 minutes, not 180.
+  // 3. Hold on a 600-minute window (grace > 240 min) extends giveUpAfter by exactly 120 minutes, not 180.
   const c3 = setup(presets.rain)
   const job = c3.state.active[0].job
+  job.deadline = job.posted + 600
   const before = giveUpAfter(job.posted, job.deadline, job.urgent)
   c3.state.minutes = before - 1
   expect(c3.weatherDecision('freight', 'hold', park())).toBe(true)
@@ -212,18 +220,25 @@ it('blocks KeyR flight restarts, rejects missing cargo records, preserves legacy
   c3.advance(2)
   expect(c3.state.active).toHaveLength(0)
 
-  // 4. Legacy save migration restores active turn-back storm cue and flown freight flag.
+  // 4. Empty landing + reload must NOT grant flewFreight on untouched freight.
+  const empty = setup(presets.rain)
+  fly(empty, home)
+  const reloadedEmpty = reload(empty)
+  expect(reloadedEmpty.weatherDecision('freight', 'return', park())).toBe(false)
+
+  // 5. Legacy save migration restores scenario/story cues with original start time and backfills hold extended.
   const realPlaces = placesFrom(strips)
-  const legacy = new Career(realPlaces, freshState(1997), { altitude: flat, story: true })
-  legacy.call('turn-back')
-  const tb = legacy.state.active[0]
-  tb.tookOff = legacy.state.minutes
-  tb.fired.push('takeoff#1')
+  const legacy = new Career(realPlaces, freshState(1997), { altitude: flat, story: false })
+  legacy.call('pass-antibiotics')
+  const pa = legacy.state.active[0]
+  const startedAt = pa.accepted
+  legacy.state.minutes += 45
   delete legacy.state.frontCue
-  legacy.state.flight = { from: realPlaces[0].id, out: legacy.state.minutes - 10, air: 10, landings: 1, last: realPlaces[0].id }
+  pa.extension = 'hold'
+  delete pa.extended
   const migrated = migrate(JSON.parse(JSON.stringify(legacy.state)), 1997)
-  expect(migrated.frontCue?.cue).toBe('storm')
-  expect(migrated.active[0].flewFreight).toBe(true)
+  expect(migrated.frontCue).toMatchObject({ cue: 'storm', start: startedAt })
+  expect(migrated.active[0].extended).toBe(120)
 })
 
 it('keeps the dispatch choice tied to the requested destination and the cargo that flew', () => {

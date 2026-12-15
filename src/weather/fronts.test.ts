@@ -58,6 +58,15 @@ it('aligns reported visibility, windsock shear and barometric pressure with phys
     expect(afterReload).toBeCloseTo(beforeReload, 6)
   }
 
+  // Manual weather shares the same career drift source after elapsed flight time.
+  const manualAir = new Atmosphere()
+  const ll = { x: -12000, z: 12000, y: 12 }
+  manualAir.set('overcast', 0)
+  const manualObs = sampleFront(1997, 1920, ll.x, ll.z, ll.y, undefined, manualAir.conditions)
+  manualAir.syncDrift(manualObs.drift)
+  manualAir.advance(100, { x: ll.x, y: ll.y + 2, z: ll.z, speed: 30 })
+  expect(manualAir.sample({ x: ll.x, y: ll.y + 2, z: ll.z }).visibility).toBeCloseTo(manualObs.visibilityM, 6)
+
   const rain = sampleFront(1997, 1860, 0, -190, 8, undefined, presets.rain)
   const shear = windShear(12, 4)
   expect(rain.windX).toBeCloseTo(presets.rain.wx * shear)

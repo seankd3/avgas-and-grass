@@ -51,7 +51,7 @@ it('uses the named station, all four local time digits and real wind, pressure a
   expect(ambient.text).toBe(text)
   const fixed = setup(presets.rain)
   expect(weatherReport(home, 1860, fixed.weatherAt.bind(fixed))).toContain(
-    'Wind three two zero at ten. Visibility five two five meters. Ceiling eight two seven feet. Rain. Temperature nine')
+    'Wind three two zero at ten. Visibility seven zero zero meters. Ceiling eight two seven feet. Rain. Temperature nine')
 })
 
 it('restores a gradual story override and lets it expire back to the seeded field', () => {
@@ -221,6 +221,13 @@ it('blocks flight restarts, enforces manifest cargo identity, preserves legacy s
   stray.state.cargo.STRAY = { spec: { id: 'STRAY', job: 'freight', kind: 'box', kg: 20, label: 'Stray', m3: 0.05 }, at: 'delivered', x: dest.x, z: dest.z }
   const migratedStray = migrate(JSON.parse(JSON.stringify(stray.state)), 1997)
   expect(migratedStray.active[0].flewFreight).toBeUndefined()
+
+  // Flying with only a stray cargo record aboard must NOT grant flewFreight on untouched manifest items.
+  const strayFlight = setup(presets.rain)
+  strayFlight.state.cargo.STRAY = { spec: { id: 'STRAY', job: 'freight', kind: 'box', kg: 20, label: 'Stray', m3: 0.05 }, at: 'aboard', station: 'rear', secured: true, x: home.x, z: home.z }
+  fly(strayFlight, home)
+  expect(strayFlight.state.active[0].flewFreight).toBeUndefined()
+  expect(strayFlight.weatherDecision('freight', 'return', park())).toBe(false)
 
   // 3. Hold on a 600-minute window (grace > 240 min) extends giveUpAfter by exactly 120 minutes, not 180.
   const c3 = setup(presets.rain)

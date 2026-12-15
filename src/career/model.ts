@@ -245,7 +245,14 @@ export class Career {
     return loadSheet(this.stowed(), fuelL, this.kit)
   }
   cargoOf(job: string) {
-    return Object.values(this.state.cargo).filter((c) => c.spec.job === job)
+    const a = this.activeJob(job)
+    if (!a) return Object.values(this.state.cargo).filter((c) => c.spec?.job === job)
+    const list: Cargo[] = []
+    for (const spec of a.job.cargo) {
+      const c = cargoForSpec(this.state.cargo, a.job.id, spec.id)
+      if (c) list.push(c)
+    }
+    return list
   }
   activeJob(id: string) {
     return this.state.active.find((a) => a.job.id === id)
@@ -534,13 +541,8 @@ export class Career {
   }
 
   private manifestCargo(job: Job): Cargo[] | null {
-    const list: Cargo[] = []
-    for (const spec of job.cargo) {
-      const c = cargoForSpec(this.state.cargo, job.id, spec.id)
-      if (!c) return null
-      list.push(c)
-    }
-    return list
+    const list = this.cargoOf(job.id)
+    return list.length === job.cargo.length ? list : null
   }
 
   // A diversion keeps the real load at the alternate. Only a return to
@@ -552,9 +554,7 @@ export class Career {
     const { job } = a
     if (!ordinaryFreight(job) || here.id === job.to) return false
     const origin = here.id === job.from
-    const items = job.cargo
-      .map((spec) => cargoForSpec(this.state.cargo, job.id, spec.id))
-      .filter((c): c is Cargo => !!c)
+    const items = this.cargoOf(id)
     const hereNow = (c: Cargo) => c.at === 'aboard' ||
       ((c.at === 'ground' || c.at === 'pad') && stripDistance(here, c.x, c.z) < deliverRadius)
     const reason = this.weatherReason(job)

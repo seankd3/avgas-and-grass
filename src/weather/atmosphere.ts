@@ -205,10 +205,7 @@ export class Atmosphere {
     return staticPressurePa(y, this.altimeter)
   }
   set(next: Preset | 'auto' | Partial<Conditions>, seconds = 120) {
-    if (next !== 'auto') {
-      this.syncedDrift = null
-      this.transition(next, seconds, standardAltimeter)
-    }
+    if (next !== 'auto') this.transition(next, seconds, standardAltimeter)
     this.manual = next !== 'auto'
   }
   followFront(

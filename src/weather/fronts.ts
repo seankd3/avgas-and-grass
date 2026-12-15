@@ -49,7 +49,7 @@ export function sampleFront(seed: number, minutes: number, x: number, z: number,
   }
   const temperatureC = c.temp - 0.0065 * elevationM
   const shear = windShear(elevationM + 4, 4)
-  const drift = fixed ? { x: 0, z: 0 } : cloudDrift(seed, minutes)
+  const drift = cloudDrift(seed, minutes)
   const { visibility } = surfaceVisibility(c, x, elevationM + 2, z, drift.x, drift.z)
   const preset: Preset = c.mist > 0.9 && c.temp < 0 ? 'freezingFog' : c.snow > c.rain ? 'snow' : c.rain > 0.5 ? 'rain' :
     c.rain > 0 ? 'drizzle' : c.cover > 0.55 ? 'overcast' : 'clear'

@@ -184,6 +184,7 @@ world.weather.stripWind = (strip) => {
 // Sample twice a second and interpolate over the next half second. Gusts
 // and the aircraft's interaction with the air still run at the physics rate.
 function weatherDirector() {
+  world.weather.syncDrift(cloudDrift(career.model().state.seed, career.time().minutes))
   const now = world.weather.time
   if (!autoWeather() || now < sky.next) return
   const w = career.model().weatherAt({ x: p.x, z: p.z, y: Math.max(0, altitude(p.x, p.z)) })
@@ -859,7 +860,7 @@ function tick() {
   p.damage = career.damage
   const faults = p.faults
   Object.assign(systems.faults, { load: faults.load, seized: faults.seized || !!p.crash, water: faults.drowned, leak: faults.leak })
-  if (autoWeather()) world.weather.syncDrift(cloudDrift(career.model().state.seed, career.time().minutes))
+  world.weather.syncDrift(cloudDrift(career.model().state.seed, career.time().minutes))
   world.weather.advance(step, p)
   // The engine keeps running, burning fuel and charging while the pilot is out of the plane.
   systems.update(step, p, cockpitControls.state)

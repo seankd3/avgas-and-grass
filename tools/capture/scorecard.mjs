@@ -1,0 +1,331 @@
+#!/usr/bin/env node
+// Unified deterministic visual scorecard & alternating A-B-B-A GPU/CPU benchmark
+// for Gravel & Gasoline, driven cleanly through window.__gg.stage (no source patching).
+//
+// Usage:
+//   node tools/capture/scorecard.mjs --mode shots --url http://127.0.0.1:5177/ --out artifacts/scorecard
+//   node tools/capture/scorecard.mjs --mode abba --base http://127.0.0.1:5177/ --cand http://127.0.0.1:5178/ --out artifacts/abba
+
+import { chromium } from 'playwright'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+const DEG = Math.PI / 180
+
+function aim(at, target) {
+  const dx = target[0] - at[0]
+  const dy = target[1] - at[1]
+  const dz = target[2] - at[2]
+  const heading = ((Math.atan2(dx, -dz) / DEG) + 360) % 360
+  const pitch = Math.atan2(dy, Math.hypot(dx, dz)) / DEG
+  return [heading, pitch, 0]
+}
+
+export const VIEWS = {
+  'A-cockpit': {
+    mode: 'flight',
+    cockpit: true,
+    hour: 14,
+    preset: 'clear',
+    at: [12, 320, -264],
+    hpb: [5, -2, 0],
+    kt: 72,
+    gaze: [0, 0, 1],
+  },
+  'A-rain': {
+    mode: 'flight',
+    cockpit: true,
+    hour: 14,
+    preset: 'rain',
+    at: [12, 320, -264],
+    hpb: [5, -2, 0],
+    kt: 72,
+    gaze: [0, 0, 1],
+  },
+  'B-exterior': {
+    mode: 'flight',
+    cockpit: false,
+    hour: 14,
+    preset: 'clear',
+    at: [12, 320, -264],
+    hpb: [20, 0, 6],
+    kt: 72,
+    gaze: [0.65, 0.14, 1],
+  },
+  'D-divide': {
+    mode: 'flight',
+    cockpit: true,
+    hour: 14,
+    preset: 'clear',
+    at: [21500, 570, 5330],
+    hpb: aim([21500, 570, 5330], [24500, 335, 4690]),
+    kt: 69,
+    gaze: [0, 0, 1],
+  },
+  'E-ramp': {
+    mode: 'flight',
+    cockpit: true,
+    hour: 14,
+    preset: 'clear',
+    at: null, // uses Spruce Creek spawn on ground
+    hpb: null,
+    kt: 0,
+    gaze: [0, 0.01, 1],
+  },
+  'N-twilight': {
+    mode: 'flight',
+    cockpit: true,
+    hour: 20.75,
+    preset: 'clear',
+    at: [-2350, 810, 21850],
+    hpb: aim([-2350, 810, 21850], [-600, 250, 25900]),
+    kt: 69,
+    gaze: [0, 0, 1],
+  },
+  'W-falls': {
+    mode: 'flight',
+    cockpit: true,
+    hour: 14,
+    preset: 'clear',
+    at: [9020, 625, -6680],
+    hpb: aim([9020, 625, -6680], [8750, 35, -8110]),
+    kt: 69,
+    gaze: [0, 0, 1],
+  },
+}
+
+function parseArgs(argv) {
+  const opts = {
+    mode: 'shots',
+    url: 'http://127.0.0.1:5177/',
+    base: null,
+    cand: null,
+    out: 'artifacts/scorecard',
+    views: Object.keys(VIEWS),
+    width: 1920,
+    height: 1080,
+    scale: 1,
+    frames: 300,
+    warmup: 60,
+    rounds: 1,
+    chrome: process.env.CHROME ?? '/usr/bin/google-chrome-stable',
+  }
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--mode') opts.mode = argv[++i]
+    else if (a === '--url') opts.url = argv[++i]
+    else if (a === '--base') opts.base = argv[++i]
+    else if (a === '--cand') opts.cand = argv[++i]
+    else if (a === '--out') opts.out = argv[++i]
+    else if (a === '--views') opts.views = argv[++i].split(',').filter(Boolean)
+    else if (a === '--width') opts.width = Number(argv[++i])
+    else if (a === '--height') opts.height = Number(argv[++i])
+    else if (a === '--scale') opts.scale = Number(argv[++i])
+    else if (a === '--frames') opts.frames = Number(argv[++i])
+    else if (a === '--warmup') opts.warmup = Number(argv[++i])
+    else if (a === '--rounds') opts.rounds = Number(argv[++i])
+    else if (a === '--chrome') opts.chrome = argv[++i]
+  }
+  if (opts.mode === 'abba' && !argv.includes('--width')) {
+    opts.width = 3456
+    opts.height = 2160
+    opts.scale = 0.5
+  }
+  return opts
+}
+
+function percentile(arr, q) {
+  if (!arr.length) return 0
+  const s = [...arr].sort((a, b) => a - b)
+  return Math.round(s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))] * 1000) / 1000
+}
+
+function summarize(raw) {
+  return {
+    nGpu: raw.gpuMs.length,
+    gpu50: percentile(raw.gpuMs, 0.5),
+    gpu95: percentile(raw.gpuMs, 0.95),
+    nCpu: raw.cpuMs.length,
+    cpu50: percentile(raw.cpuMs, 0.5),
+    cpu95: percentile(raw.cpuMs, 0.95),
+    calls: raw.calls,
+    tris: raw.tris,
+    scale: raw.scale,
+  }
+}
+
+async function openReadyPage(browser, url, width, height) {
+  const page = await browser.newPage({
+    viewport: { width, height },
+    deviceScaleFactor: 1,
+    colorScheme: 'dark',
+  })
+  const errors = []
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(`console.error: ${m.text()}`)
+  })
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 })
+  await page.waitForFunction(() => !!window.__gg?.stage, { timeout: 120000 })
+  await page.evaluate(() => window.__gg.launch(0, false, 'running'))
+  await page.evaluate(() => window.__gg.stage.waitFrames(30))
+  return { page, errors }
+}
+
+async function applyView(page, name, view, scale, warmupFrames) {
+  await page.evaluate(
+    ({ view, scale }) => {
+      const gg = window.__gg
+      if (!view.at) {
+        gg.launch(0, false, 'running')
+      }
+      const spawn = {
+        x: gg.plane.x,
+        y: gg.plane.y,
+        z: gg.plane.z,
+        heading: gg.plane.heading,
+        pitch: gg.plane.pitch,
+        roll: gg.plane.roll,
+        ground: gg.plane.ground,
+      }
+      gg.stage.lock({
+        mode: view.mode,
+        cockpit: view.cockpit,
+        hour: view.hour,
+        preset: view.preset,
+        scale,
+        fixedDt: 1 / 60,
+        gaze: view.gaze,
+        holdPlane(p) {
+          if (view.at) {
+            p.x = view.at[0]
+            p.y = view.at[1]
+            p.z = view.at[2]
+            p.heading = view.hpb[0] * (Math.PI / 180)
+            p.pitch = view.hpb[1] * (Math.PI / 180)
+            p.roll = view.hpb[2] * (Math.PI / 180)
+            p.speed = view.kt * 0.514444
+            p.ground = false
+          } else {
+            p.x = spawn.x
+            p.y = spawn.y
+            p.z = spawn.z
+            p.heading = spawn.heading
+            p.pitch = spawn.pitch
+            p.roll = spawn.roll
+            p.speed = 0
+            p.ground = spawn.ground
+          }
+          p.vy = 0
+          p.groundSpeed = p.speed
+          p.crash = false
+        },
+      })
+    },
+    { view, scale },
+  )
+  await page.evaluate((n) => window.__gg.stage.waitFrames(n), warmupFrames)
+}
+
+async function runShots(browser, opts) {
+  await mkdir(opts.out, { recursive: true })
+  const { page, errors } = await openReadyPage(browser, opts.url, opts.width, opts.height)
+  const report = {}
+  try {
+    for (const name of opts.views) {
+      const view = VIEWS[name]
+      if (!view) throw new Error(`Unknown view: ${name}`)
+      await applyView(page, name, view, opts.scale, opts.warmup)
+      await page.evaluate(() => window.__gg.stage.record(true))
+      await page.evaluate(() => window.__gg.stage.waitFrames(30))
+      const raw = await page.evaluate(() => window.__gg.stage.record(false))
+      const file = join(opts.out, `${name}.png`)
+      await page.screenshot({ path: file })
+      report[name] = { file, ...summarize(raw) }
+      console.log(`shot ${name}: gpu50=${report[name].gpu50}ms cpu50=${report[name].cpu50}ms calls=${report[name].calls}`)
+    }
+    await writeFile(join(opts.out, 'scorecard.json'), JSON.stringify({ opts, errors, report }, null, 2))
+  } finally {
+    await page.close()
+  }
+  if (errors.length) {
+    console.error('Console/page errors:', errors)
+    process.exitCode = 1
+  }
+}
+
+async function runAbba(browser, opts) {
+  if (!opts.base || !opts.cand) throw new Error('--mode abba requires --base <url> --cand <url>')
+  await mkdir(opts.out, { recursive: true })
+  const legs = []
+  const order = ['base', 'cand', 'cand', 'base']
+  const urls = { base: opts.base, cand: opts.cand }
+
+  for (let r = 0; r < opts.rounds; r++) {
+    for (const which of order) {
+      const { page, errors } = await openReadyPage(browser, urls[which], opts.width, opts.height)
+      try {
+        const perView = {}
+        for (const name of opts.views) {
+          const view = VIEWS[name]
+          if (!view) throw new Error(`Unknown view: ${name}`)
+          await applyView(page, name, view, opts.scale, opts.warmup)
+          await page.evaluate(() => window.__gg.stage.record(true))
+          await page.evaluate((n) => window.__gg.stage.waitFrames(n), opts.frames)
+          const raw = await page.evaluate(() => window.__gg.stage.record(false))
+          perView[name] = summarize(raw)
+          console.log(
+            `abba r${r} ${which} ${name}: gpu50=${perView[name].gpu50}ms gpu95=${perView[name].gpu95}ms cpu50=${perView[name].cpu50}ms cpu95=${perView[name].cpu95}ms calls=${perView[name].calls}`,
+          )
+        }
+        legs.push({ round: r, which, errors, perView })
+      } finally {
+        await page.close()
+      }
+    }
+  }
+
+  const summary = {}
+  for (const name of opts.views) {
+    const baseLegs = legs.filter((l) => l.which === 'base').map((l) => l.perView[name])
+    const candLegs = legs.filter((l) => l.which === 'cand').map((l) => l.perView[name])
+    const avg = (arr, k) => Math.round((arr.reduce((s, x) => s + x[k], 0) / arr.length) * 1000) / 1000
+    const bGpu50 = avg(baseLegs, 'gpu50')
+    const cGpu50 = avg(candLegs, 'gpu50')
+    const bCpu95 = avg(baseLegs, 'cpu95')
+    const cCpu95 = avg(candLegs, 'cpu95')
+    summary[name] = {
+      baseGpu50: bGpu50,
+      candGpu50: cGpu50,
+      deltaGpu50: Math.round((cGpu50 - bGpu50) * 1000) / 1000,
+      baseCpu95: bCpu95,
+      candCpu95: cCpu95,
+      deltaCpu95: Math.round((cCpu95 - bCpu95) * 1000) / 1000,
+      baseCalls: baseLegs[0]?.calls ?? 0,
+      candCalls: candLegs[0]?.calls ?? 0,
+    }
+    console.log(
+      `DELTA ${name}: gpu50=${summary[name].deltaGpu50 >= 0 ? '+' : ''}${summary[name].deltaGpu50}ms (${bGpu50} -> ${cGpu50}) | cpu95=${summary[name].deltaCpu95 >= 0 ? '+' : ''}${summary[name].deltaCpu95}ms (${bCpu95} -> ${cCpu95}) | calls=${summary[name].baseCalls}->${summary[name].candCalls}`,
+    )
+  }
+
+  await writeFile(join(opts.out, 'abba.json'), JSON.stringify({ opts, legs, summary }, null, 2))
+}
+
+const opts = parseArgs(process.argv.slice(2))
+const browser = await chromium.launch({
+  executablePath: opts.chrome,
+  args: [
+    '--use-angle=vulkan',
+    '--enable-features=Vulkan',
+    '--disable-vulkan-surface',
+    '--enable-gpu',
+    '--ignore-gpu-blocklist',
+  ],
+})
+try {
+  if (opts.mode === 'abba') await runAbba(browser, opts)
+  else await runShots(browser, opts)
+} finally {
+  await browser.close()
+}

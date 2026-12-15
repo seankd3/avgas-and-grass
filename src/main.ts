@@ -163,7 +163,7 @@ if (forecast !== 'auto' && carried.forecast !== forecast) {
 }
 // Every few minutes a new preset rolls in over one to three minutes, so conditions get better and worse.
 function weatherDirector(now: number) {
-  if (forecast !== 'auto' || now < sky.next) return
+  if (stageLock || forecast !== 'auto' || now < sky.next) return
   if (sky.next) {
     const options = rotation.filter((x) => x !== sky.preset)
     sky.preset = options[Math.floor(Math.random() * options.length)]
@@ -372,11 +372,26 @@ const detailedPerf = !!live || new URLSearchParams(location.search).has('perf')
 const gpuTimer = createGpuTimer(renderer, detailedPerf)
 const perfTelemetry = createPerfTelemetry()
 let gpuMs = 0
+type StageLock = {
+  scale?: number
+  hour?: number
+  preset?: (typeof presets)[number]
+  fixedDt?: number
+  gaze?: readonly [number, number, number]
+  holdPlane?: (plane: Plane) => void
+  afterCamera?: (cam: T.PerspectiveCamera) => void
+}
+let stageLock: StageLock | null = null
+const stageGpu: number[] = []
+const stageCpu: number[] = []
+let stageRecording = false
+
 function timedRender() {
   const sample = gpuTimer.poll()
   if (sample) {
     gpuMs += (sample.totalMs - gpuMs) * 0.2
     perfTelemetry.recordGpu(sample)
+    if (stageRecording) stageGpu.push(sample.totalMs)
   }
   const active = gpuTimer.beginFrame()
   try {
@@ -386,6 +401,7 @@ function timedRender() {
   }
 }
 function adaptResolution(dt: number) {
+  if (stageLock?.scale !== undefined) return
   if (!gpuTimer.supported) return
   slow = gpuMs > 13 ? slow + dt : 0
   fast = gpuMs < 9 ? fast + dt : 0
@@ -1495,7 +1511,7 @@ function frame(now: number) {
   const rawCallbackDelay = frameStart - now
   callbackDelayMs += (rawCallbackDelay - callbackDelayMs) * 0.05
   const rawRafMs = now - last
-  const dt = Math.min(0.1, rawRafMs / 1000)
+  const dt = stageLock?.fixedDt ?? Math.min(0.1, rawRafMs / 1000)
   if (dt > 0) fps += (1 / dt - fps) * 0.05
   if (!document.hidden && !modal && mode !== 'home') adaptResolution(dt)
   last = now
@@ -1522,25 +1538,36 @@ function frame(now: number) {
   frozen = freeze
   const simStart = performance.now()
   if (!modal && mode !== 'home') {
-    // Sync aircraft weight & balance once per rendered frame rather than at 120 Hz.
-    const load = aboard(career.payload(), [systems.read.fuelLeft, systems.read.fuelRight], onFoot.stowed())
-    if (changed(loaded, load)) p.setLoad((loaded = load))
-    lag += dt
-    while (lag >= step && !modal) {
-      // Keep the last two physics poses; the drawn pose from the previous frame is interpolated.
-      prevRoot.position.copy(physRoot.position)
-      prevRoot.quaternion.copy(physRoot.quaternion)
-      tick()
-      physRoot.position.copy(aircraftModel.root.position)
-      physRoot.quaternion.copy(aircraftModel.root.quaternion)
-      if (!interpolate) {
+    if (stageLock?.holdPlane) {
+      stageLock.holdPlane(p)
+      aircraftModel.place(p)
+      lag = 0
+      interpolate = false
+    } else {
+      // Sync aircraft weight & balance once per rendered frame rather than at 120 Hz.
+      const load = aboard(career.payload(), [systems.read.fuelLeft, systems.read.fuelRight], onFoot.stowed())
+      if (changed(loaded, load)) p.setLoad((loaded = load))
+      lag += dt
+      while (lag >= step && !modal) {
+        // Keep the last two physics poses; the drawn pose from the previous frame is interpolated.
         prevRoot.position.copy(physRoot.position)
         prevRoot.quaternion.copy(physRoot.quaternion)
+        tick()
+        physRoot.position.copy(aircraftModel.root.position)
+        physRoot.quaternion.copy(aircraftModel.root.quaternion)
+        if (!interpolate) {
+          prevRoot.position.copy(physRoot.position)
+          prevRoot.quaternion.copy(physRoot.quaternion)
+        }
+        lag -= step
+        interpolate = true
       }
-      lag -= step
-      interpolate = true
     }
   } else lag = 0
+  if (stageLock?.holdPlane) {
+    stageLock.holdPlane(p)
+    aircraftModel.place(p)
+  }
   aircraftModel.pose(p, systems.read, modal ? 0 : dt, mode === 'flight', cockpit)
   systems.pose()
   // Physics runs in fixed 120 Hz steps, and a frame can hold 2 or 4 of them. Draw the airplane
@@ -1566,7 +1593,14 @@ function frame(now: number) {
   if (mode !== 'home' && !modal) binocularStep(dt)
   if (mode !== 'home' && !modal) lookAround(dt)
   if (mode !== 'home' && !modal) onFoot.frame(dt, mode === 'walk', spot)
+  if (stageLock?.gaze) {
+    orbit = stageLock.gaze[0]
+    tilt = stageLock.gaze[1]
+    lens = stageLock.gaze[2]
+    head.set(0, 0, 0)
+  }
   updateCamera()
+  stageLock?.afterCamera?.(camera)
   onFoot.posePilot(mode === 'flight' && cockpit, mode === 'walk', modal ? 0 : dt)
   if (live && !modal) {
     live.radio.frame(dt, mode === 'walk' && !binoculars, seated, onFoot, aircraftModel.root,
@@ -1579,7 +1613,7 @@ function frame(now: number) {
     hud()
     hudTimer = now + 75
   }
-  world.weather.clock.setTime(career.time().minutes / 60)
+  world.weather.clock.setTime(stageLock?.hour ?? career.time().minutes / 60)
   if (mode === 'home') footer()
   const worldStart = performance.now()
   const simMs = worldStart - simStart
@@ -1624,6 +1658,7 @@ function frame(now: number) {
   const frameEnd = performance.now()
   const liveMs = frameEnd - liveStart
   const rawCpuMs = frameEnd - frameStart
+  if (stageRecording) stageCpu.push(rawCpuMs)
   cpuMs += (rawCpuMs - cpuMs) * 0.05
   perfTelemetry.recordFrame({
     rafMs: rawRafMs,
@@ -1705,12 +1740,55 @@ let raf = 0
 // ── Development inspection handle for playtests (like src/player's __onFoot). ──
 if (import.meta.env.DEV)
   (globalThis as { __gg?: object }).__gg = {
-    plane: p, scene, camera, career, systems, nav, world, wildlife, cockpitControls, onFoot,
-    state: () => ({ mode, cockpit, modal, from, practice }),
+    plane: p, scene, camera, renderer, aircraftModel, career, systems, nav, world, wildlife, cockpitControls, onFoot,
+    state: () => ({ mode, cockpit, modal, from, practice, scale }),
     launch,
     home,
     collision,
     perf: () => lastPerf,
+    stage: {
+      lock(spec: StageLock & { mode?: Mode; cockpit?: boolean; day?: number } | null) {
+        stageLock = spec
+        if (!spec) return
+        if (spec.mode && spec.mode !== mode) setMode(spec.mode)
+        if (spec.cockpit !== undefined) cockpit = spec.cockpit
+        if (spec.preset) {
+          sky.preset = spec.preset
+          world.weather.set(spec.preset, 0)
+        }
+        if (spec.scale !== undefined) {
+          scale = clamp(spec.scale, 0.25, 1)
+          pipeline.resize(scale)
+        }
+        if (spec.holdPlane) {
+          spec.holdPlane(p)
+          aircraftModel.place(p)
+        }
+        if (spec.hour !== undefined) world.weather.clock.setTime(spec.hour)
+      },
+      record(active: boolean) {
+        stageRecording = active
+        if (active) {
+          stageGpu.length = 0
+          stageCpu.length = 0
+        }
+        return {
+          gpuMs: [...stageGpu],
+          cpuMs: [...stageCpu],
+          calls: renderer.info.render.calls,
+          tris: renderer.info.render.triangles,
+          scale,
+          gpuSupported: gpuTimer.supported,
+        }
+      },
+      waitFrames(count: number) {
+        return new Promise<void>((resolve) => {
+          let left = Math.max(1, count)
+          const stepFrame = () => (--left <= 0 ? resolve() : requestAnimationFrame(stepFrame))
+          requestAnimationFrame(stepFrame)
+        })
+      },
+    },
   }
 // ── end inspection handle ──
 if (!live || !(restore(carried.game) || fromReload())) home()

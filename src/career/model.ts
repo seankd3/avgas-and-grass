@@ -163,7 +163,6 @@ export interface Options {
   // Where the n-th load waits at a place. The 3D layer may supply its own layout.
   pad?: (place: Place, n: number) => { x: number; z: number }
   fixedWeather?: () => Conditions | undefined
-  weatherDrift?: () => { x: number; z: number }
   weather?: () => Weather // for story scenes that wait on the weather
   story?: boolean // run the story (default true)
 }
@@ -178,6 +177,16 @@ export const dispatch = {
 const deliverRadius = 80
 const findRadius = 10
 const maxActive = 3
+
+export function cargoForSpec(cargo: Record<string, Cargo>, jobId: string, specId: string): Cargo | undefined {
+  const c = cargo[specId]
+  return c && c.spec?.id === specId && c.spec?.job === jobId ? c : undefined
+}
+export function deliveredCount(cargo: Record<string, Cargo>, job: Job): number {
+  let done = 0
+  for (const spec of job.cargo) if (cargoForSpec(cargo, job.id, spec.id)?.at === 'delivered') done++
+  return done
+}
 
 export class Career {
   events: CareerEvent[] = []
@@ -471,7 +480,6 @@ export class Career {
       this.cueAt(minutes),
       this.opts.fixedWeather?.(),
       this.cueAt(minutes + 60),
-      this.opts.weatherDrift?.(),
     )
   }
   resetFlight() {
@@ -519,7 +527,7 @@ export class Career {
 
   private freightNote(a: Active, place: Place, label: string, remark: string, amount = 0) {
     const { job } = a
-    const done = this.cargoOf(job.id).filter(c => c.at === 'delivered').length
+    const done = deliveredCount(this.state.cargo, job)
     const text = `${customers[job.customer].name} #${job.serial}: ${remark}. ${done}/${job.cargo.length} delivered.`
     this.state.memory.push({ at: this.state.minutes, scenario: job.id, kind: 'freight', saved: false, place: place.id, text })
     this.charge(amount, `#${job.serial} ${label} · ${done}/${job.cargo.length} delivered`, true)
@@ -528,8 +536,8 @@ export class Career {
   private manifestCargo(job: Job): Cargo[] | null {
     const list: Cargo[] = []
     for (const spec of job.cargo) {
-      const c = this.state.cargo[spec.id]
-      if (!c || c.spec.job !== job.id) return null
+      const c = cargoForSpec(this.state.cargo, job.id, spec.id)
+      if (!c) return null
       list.push(c)
     }
     return list
@@ -544,7 +552,9 @@ export class Career {
     const { job } = a
     if (!ordinaryFreight(job) || here.id === job.to) return false
     const origin = here.id === job.from
-    const items = this.cargoOf(id)
+    const items = job.cargo
+      .map((spec) => cargoForSpec(this.state.cargo, job.id, spec.id))
+      .filter((c): c is Cargo => !!c)
     const hereNow = (c: Cargo) => c.at === 'aboard' ||
       ((c.at === 'ground' || c.at === 'pad') && stripDistance(here, c.x, c.z) < deliverRadius)
     const reason = this.weatherReason(job)
@@ -559,7 +569,7 @@ export class Career {
         !manifest.every((c) => c.at === 'delivered' || hereNow(c))
       )
         return false
-      const done = manifest.filter((c) => c.at === 'delivered').length
+      const done = deliveredCount(this.state.cargo, job)
       const pay = returnPay(job.pay, done, job.cargo.length, job.posted, job.deadline, this.state.minutes)
       this.freightNote(a, here, 'WX return', `Good call returning intact freight. Weather at ${reason.name}`, pay)
       this.record(a, 'weather return', pay, 0, { delivered: done, total: job.cargo.length })
@@ -683,7 +693,7 @@ export class Career {
   private delivered(a: Active) {
     const items = this.cargoOf(a.job.id)
     const total = a.job.cargo.length
-    const done = a.job.cargo.filter((spec) => this.state.cargo[spec.id]?.at === 'delivered').length
+    const done = deliveredCount(this.state.cargo, a.job)
     const route = a.job.circuit
     if (route && a.job.to !== route.home) {
       if (a.job.to === route.second) {
@@ -757,9 +767,10 @@ export class Career {
   // A job leaves the kneeboard: its loads go home with the customer.
   private close(a: Active) {
     this.state.active = this.state.active.filter((x) => x !== a)
-    for (const c of this.cargoOf(a.job.id)) {
-      delete this.state.cargo[c.spec.id]
-      this.events.push({ type: 'remove', id: c.spec.id })
+    for (const [k, c] of Object.entries(this.state.cargo)) {
+      if (c.spec?.job !== a.job.id) continue
+      delete this.state.cargo[k]
+      this.events.push({ type: 'remove', id: k })
     }
     if (a.job.search) this.events.push({ type: 'site', job: a.job, on: false })
   }

@@ -24,10 +24,15 @@ function field(seed: number, t: number, x: number, z: number, cue?: FrontCue) {
   return { gulf, divide, valley, forced, intensity }
 }
 
+export const cloudDrift = (seed: number, minutes: number) => ({
+  x: minutes * 42 + ((Math.imul(seed, 2246822519) >>> 0) % 490),
+  z: -minutes * 14 + ((Math.imul(seed, 3266489917) >>> 0) % 490),
+})
+
 // Cloud deck in MSL for the renderer; surface wind, cloud-extinguished visibility,
 // ceiling and temperature at station elevation for pilots and windsocks.
 export function sampleFront(seed: number, minutes: number, x: number, z: number, elevationM: number,
-  cue?: FrontCue, fixed?: Conditions, nextCue: FrontCue | undefined = cue, drift?: { x: number; z: number }) {
+  cue?: FrontCue, fixed?: Conditions, nextCue: FrontCue | undefined = cue) {
   const { gulf, divide, valley, forced, intensity: f } = field(seed, minutes, x, z, cue)
   const delta = fixed ? 0 : field(seed, minutes + 60, x, z, nextCue).intensity - f
   const trend: 'improving' | 'steady' | 'deteriorating' = delta > 0.08 ? 'deteriorating' : delta < -0.08 ? 'improving' : 'steady'
@@ -44,11 +49,12 @@ export function sampleFront(seed: number, minutes: number, x: number, z: number,
   }
   const temperatureC = c.temp - 0.0065 * elevationM
   const shear = windShear(elevationM + 4, 4)
-  const { visibility } = surfaceVisibility(c, x, elevationM + 2, z, drift?.x ?? 0, drift?.z ?? 0)
+  const drift = fixed ? { x: 0, z: 0 } : cloudDrift(seed, minutes)
+  const { visibility } = surfaceVisibility(c, x, elevationM + 2, z, drift.x, drift.z)
   const preset: Preset = c.mist > 0.9 && c.temp < 0 ? 'freezingFog' : c.snow > c.rain ? 'snow' : c.rain > 0.5 ? 'rain' :
     c.rain > 0 ? 'drizzle' : c.cover > 0.55 ? 'overcast' : 'clear'
   return {
-    conditions: c, ceilingM: Math.max(0, c.base - elevationM), visibilityM: visibility,
+    conditions: c, drift, ceilingM: Math.max(0, c.base - elevationM), visibilityM: visibility,
     cover: c.cover, rain: c.rain, snow: c.snow, temperatureC,
     windX: shear * c.wx, windZ: shear * c.wz, gusts: c.gust, altimeterInHg: fixed ? 29.92 : 30.15 - 0.81 * f,
     icingRisk: clamp(-temperatureC / 2) * clamp((temperatureC + 28) / 17) * Math.max(c.rain, c.cover * (fixed ? c.mist : f)),

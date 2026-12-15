@@ -145,14 +145,18 @@ export class Atmosphere {
   private targetAltimeter = standardAltimeter
   private advectionX = 0
   private advectionZ = 0
+  private syncedDrift: { x: number; z: number } | null = null
   private elapsed = 0
   private duration = 0
   time = 0
   get driftX() {
-    return this.advectionX * 1.24 + this.time * 1.1
+    return this.syncedDrift ? this.syncedDrift.x : this.advectionX * 1.24 + this.time * 1.1
   }
   get driftZ() {
-    return this.advectionZ * 1.24 - this.time * 0.35
+    return this.syncedDrift ? this.syncedDrift.z : this.advectionZ * 1.24 - this.time * 0.35
+  }
+  syncDrift(drift: { x: number; z: number } | null) {
+    this.syncedDrift = drift ? { x: drift.x, z: drift.z } : null
   }
   icing = 0
   icingRate = 0
@@ -180,10 +184,12 @@ export class Atmosphere {
       targetAltimeter: this.targetAltimeter,
       elapsed: this.elapsed,
       duration: this.duration,
+      syncedDrift: this.syncedDrift ? { ...this.syncedDrift } : null,
     }
   }
   restoreMode(saved: ReturnType<Atmosphere['snapshotMode']>) {
     this.manual = saved.manual
+    this.syncedDrift = saved.syncedDrift ? { ...saved.syncedDrift } : null
     if (saved.manual) {
       Object.assign(this.conditions, saved.conditions)
       this.start = { ...saved.start }
@@ -199,11 +205,23 @@ export class Atmosphere {
     return staticPressurePa(y, this.altimeter)
   }
   set(next: Preset | 'auto' | Partial<Conditions>, seconds = 120) {
-    if (next !== 'auto') this.transition(next, seconds, standardAltimeter)
+    if (next !== 'auto') {
+      this.syncedDrift = null
+      this.transition(next, seconds, standardAltimeter)
+    }
     this.manual = next !== 'auto'
   }
-  followFront(next: Conditions, locked: boolean, seconds: number, altimeterInHg = standardAltimeter) {
-    if (this.automatic(locked)) this.transition(next, seconds, altimeterInHg)
+  followFront(
+    next: Conditions,
+    locked: boolean,
+    seconds: number,
+    altimeterInHg = standardAltimeter,
+    drift?: { x: number; z: number },
+  ) {
+    if (this.automatic(locked)) {
+      this.transition(next, seconds, altimeterInHg)
+      if (drift) this.syncDrift(drift)
+    }
   }
   private transition(next: Preset | Partial<Conditions>, seconds: number, altimeterInHg = standardAltimeter) {
     const target = typeof next === 'string' ? presets[next] : { ...this.conditions, ...next }

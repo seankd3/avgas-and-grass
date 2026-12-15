@@ -16,7 +16,8 @@ it.each(corridors)('moves continuously through $name with falling pressure ahead
   const next = sampleFront(1997, approach + 60, x, z, y)
   expect(w.trend).toBe('deteriorating')
   expect(next.altimeterInHg).toBeLessThan(w.altimeterInHg - 0.1)
-  expect(next.visibilityM).toBeLessThan(w.visibilityM - 1200)
+  expect(next.conditions.range).toBeLessThan(w.conditions.range - 1200)
+  expect(next.visibilityM).toBeLessThan(w.visibilityM - 800)
   expect(next.ceilingM).toBeLessThan(200)
   expect(next.ceilingM).toBeLessThan(w.ceilingM)
   for (const near of [sampleFront(1997, approach + 0.001, x, z, y), sampleFront(1997, approach, x + 0.1, z + 0.1, y)]) {
@@ -38,16 +39,24 @@ it('aligns reported visibility, windsock shear and barometric pressure with phys
   const pass = corridors[2]
   const w = sampleFront(1997, 3078, pass.x, pass.z, pass.y)
   const air = new Atmosphere()
-  air.followFront(w.conditions, false, 0, w.altimeterInHg)
+  air.followFront(w.conditions, false, 0, w.altimeterInHg, w.drift)
   const physVis = air.sample({ x: pass.x, y: pass.y + 2, z: pass.z }).visibility
   expect(w.visibilityM).toBeLessThan(150)
   expect(w.visibilityM).toBeCloseTo(physVis, 6)
 
-  // Spatial cloud-cell noise agrees between sampleFront and Atmosphere.sample even on the cloud-base edge.
+  // Spatial cloud-cell drift derives from (seed, minutes), so visibility matches across nonzero drift and reload.
   const bt = { x: 8700, z: -13200, y: 1100 }
-  const btw = sampleFront(1997, 2792, bt.x, bt.z, bt.y)
-  air.followFront(btw.conditions, false, 0, btw.altimeterInHg)
-  expect(btw.visibilityM).toBeCloseTo(air.sample({ x: bt.x, y: bt.y + 2, z: bt.z }).visibility, 6)
+  for (const minute of [1887.0167, 2792]) {
+    const btw = sampleFront(1997, minute, bt.x, bt.z, bt.y)
+    air.followFront(btw.conditions, false, 0, btw.altimeterInHg, btw.drift)
+    air.advance(30, { x: bt.x, y: bt.y + 2, z: bt.z, speed: 30 })
+    const beforeReload = air.sample({ x: bt.x, y: bt.y + 2, z: bt.z }).visibility
+    const fresh = new Atmosphere()
+    fresh.followFront(btw.conditions, false, 0, btw.altimeterInHg, btw.drift)
+    const afterReload = fresh.sample({ x: bt.x, y: bt.y + 2, z: bt.z }).visibility
+    expect(beforeReload).toBeCloseTo(btw.visibilityM, 6)
+    expect(afterReload).toBeCloseTo(beforeReload, 6)
+  }
 
   const rain = sampleFront(1997, 1860, 0, -190, 8, undefined, presets.rain)
   const shear = windShear(12, 4)

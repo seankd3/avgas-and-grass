@@ -1,6 +1,6 @@
 // Versioned saves in localStorage. Each version bump adds a migration from the one before, so an
 // old save always loads. Anything unreadable is kept under a backup key rather than thrown away.
-import { freshState, scenario, type CareerState } from './model'
+import { deliveredCount, freshState, scenario, type CareerState } from './model'
 import { startMinutes } from './clock'
 import { freshStory } from './plot'
 import { normalize } from '../sim/damage'
@@ -80,11 +80,7 @@ function validate(s: CareerState): CareerState {
   }
   for (const a of s.active) {
     if (a.extension && a.extended === undefined) a.extended = 120
-    if (
-      a.flewFreight === undefined &&
-      Object.values(s.cargo).some((c) => c.spec?.job === a.job?.id && c.at === 'delivered')
-    )
-      a.flewFreight = true
+    if (a.flewFreight === undefined && a.job && deliveredCount(s.cargo, a.job) > 0) a.flewFreight = true
   }
   // Before tie-downs, freight rode fixed at its station. Preserve that on reload.
   for (const cargo of Object.values(s.cargo)) {

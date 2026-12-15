@@ -45,7 +45,7 @@ it('uses the named station, all four local time digits and real wind, pressure a
   const text = weatherReport(pass, 2020, c.weatherAt.bind(c))
   expect(c.events.at(-1)).toMatchObject({ speaker: 'fss', from: 'sky', text })
   expect(text).toContain('Needle Pass weather, zero niner four zero local.')
-  expect(text).toContain('Altimeter three zero zero four. In one hour, deteriorating. Visibility four seven one four meters.')
+  expect(text).toContain('Altimeter three zero zero four. In one hour, deteriorating. Visibility five two zero zero meters.')
   expect(text).not.toEqual(weatherReport(home, 2020, c.weatherAt.bind(c)))
   const ambient = chatter(() => 0, [pass], 2020, c.weatherAt.bind(c), [], false)
   expect(ambient.text).toBe(text)
@@ -190,8 +190,11 @@ it('blocks flight restarts, enforces manifest cargo identity, preserves legacy s
   c.resetFlight()
   expect(c.weatherDecision('freight', 'return', park())).toBe(false)
 
-  // 2. Replacing a missing manifest item with an unrelated cargo record rejects return,
-  //    and missing manifest cargo cannot complete an ordinary delivery for full pay.
+  // 2. Malformed cargo identity:
+  //    a) Replacing missing B with unrelated C rejects return.
+  //    b) Record under key B with mismatched spec.id rejects return.
+  //    c) Delivered record belonging to another job under key B does not complete delivery.
+  //    d) Stray delivered record sharing job id does not grant flewFreight on migrate.
   const c2 = setup(presets.rain)
   c2.load('A')
   fly(c2, dest)
@@ -199,13 +202,25 @@ it('blocks flight restarts, enforces manifest cargo identity, preserves legacy s
   delete c2.state.cargo.B
   c2.state.cargo.C = { spec: { id: 'C', job: 'freight', kind: 'box', kg: 20, label: 'Stray', m3: 0.05 }, at: 'pad', x: home.x, z: home.z }
   expect(c2.weatherDecision('freight', 'return', park())).toBe(false)
+
+  const c2id = setup(presets.rain)
+  c2id.load('A')
+  fly(c2id, home)
+  c2id.state.cargo.B = { ...c2id.state.cargo.B, spec: { ...c2id.state.cargo.B.spec, id: 'wrong-id' } }
+  expect(c2id.weatherDecision('freight', 'return', park())).toBe(false)
+
   const c2b = setup(presets.rain)
-  delete c2b.state.cargo.B
+  c2b.state.cargo.B = { ...c2b.state.cargo.B, at: 'delivered', spec: { ...c2b.state.cargo.B.spec, job: 'other-job' } }
   c2b.load('A')
   fly(c2b, dest)
   c2b.unload('A', dest.x, dest.z)
   expect(c2b.state.active).toHaveLength(1)
   expect(c2b.state.history).toHaveLength(0)
+
+  const stray = setup(presets.rain)
+  stray.state.cargo.STRAY = { spec: { id: 'STRAY', job: 'freight', kind: 'box', kg: 20, label: 'Stray', m3: 0.05 }, at: 'delivered', x: dest.x, z: dest.z }
+  const migratedStray = migrate(JSON.parse(JSON.stringify(stray.state)), 1997)
+  expect(migratedStray.active[0].flewFreight).toBeUndefined()
 
   // 3. Hold on a 600-minute window (grace > 240 min) extends giveUpAfter by exactly 120 minutes, not 180.
   const c3 = setup(presets.rain)

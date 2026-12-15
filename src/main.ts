@@ -20,6 +20,7 @@ import { configurations, createSystems, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
 import type { Live } from './live'
 import { presets, type Preset } from './weather/atmosphere'
+import { cloudDrift } from './weather/fronts'
 import { createCareer } from './career'
 import { cargoJolt } from './career/loadsheet'
 import { aboard, changed } from './career/aboard'
@@ -159,7 +160,6 @@ const career = createCareer(scene, {
   // Hold radio lines while the crew radio is recording the player.
   quiet: () => !(live as unknown as { note?: unknown } | undefined)?.note,
   fixedWeather: () => autoWeather() ? undefined : world.weather.conditions,
-  weatherDrift: () => ({ x: world.weather.driftX, z: world.weather.driftZ }),
   // The weather the pilot is flying in: fares and story scenes read it.
   weather: () => {
     const c = world.weather.conditions
@@ -187,7 +187,7 @@ function weatherDirector() {
   const now = world.weather.time
   if (!autoWeather() || now < sky.next) return
   const w = career.model().weatherAt({ x: p.x, z: p.z, y: Math.max(0, altitude(p.x, p.z)) })
-  world.weather.followFront(w.conditions, !!stageLock, sky.next ? 0.5 : 0, w.altimeterInHg)
+  world.weather.followFront(w.conditions, !!stageLock, sky.next ? 0.5 : 0, w.altimeterInHg, w.drift)
   sky.preset = w.preset
   sky.next = now + 0.5
 }
@@ -859,6 +859,7 @@ function tick() {
   p.damage = career.damage
   const faults = p.faults
   Object.assign(systems.faults, { load: faults.load, seized: faults.seized || !!p.crash, water: faults.drowned, leak: faults.leak })
+  if (autoWeather()) world.weather.syncDrift(cloudDrift(career.model().state.seed, career.time().minutes))
   world.weather.advance(step, p)
   // The engine keeps running, burning fuel and charging while the pilot is out of the plane.
   systems.update(step, p, cockpitControls.state)

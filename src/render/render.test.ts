@@ -5,6 +5,7 @@ import { depthRow } from './reflection'
 import { batchCasters, casterLayer, configureShadow, snapSun } from './shadows'
 import { plotCache, treeIndex } from './plots'
 import { packPart, unpackPart } from './geometry'
+import { createQualityGovernor, SCALE_STEPS } from './qualityGovernor'
 
 it('stabilizes the world grid and keeps the wing tips inside the airframe map', () => {
   const sun = new T.DirectionalLight()
@@ -351,4 +352,31 @@ it('precompile warms world, cabin, and hands shader passes and restores all stat
   expect(aircraft.layers.mask).toBe(1)
   expect(rig.layers.mask).toBe(1)
   pipeline.dispose()
+})
+
+it('ignores isolated GPU spikes, demotes under sustained load, and applies promotion hysteresis', () => {
+  const changes: number[] = []
+  const gov = createQualityGovernor((s) => changes.push(s), {
+    windowFrames: 20,
+    settleMs: 0,
+  })
+  // Isolated spikes (20% of window) must not change scale (p75 stays below targetHighMs).
+  for (let i = 0; i < 40; i++) gov.observe(i % 5 === 0 ? 25 : 8, 16)
+  expect(changes).toEqual([])
+  expect(gov.status().scale).toBe(1)
+  // Two sustained overloaded windows step down once and engage settle cooldown.
+  for (let i = 0; i < 40; i++) gov.observe(15, 16)
+  expect(changes).toEqual([SCALE_STEPS[SCALE_STEPS.length - 2]])
+  // Immediately after demotion, settleMs blocks rapid oscillation; even after settle,
+  // returning to the failed tier requires 12 clean headroom windows (3x normal).
+  for (let i = 0; i < 50; i++) gov.observe(6, 100) // clears 4000 ms settle
+  const beforePromo = changes.length
+  for (let i = 0; i < 20 * 11; i++) gov.observe(6, 16)
+  expect(changes.length).toBe(beforePromo)
+  for (let i = 0; i < 20; i++) gov.observe(6, 16)
+  expect(changes[changes.length - 1]).toBe(1)
+  // Extreme sustained overload (>180 ms) still demotes cleanly rather than being dropped.
+  for (let i = 0; i < 60; i++) gov.observe(220, 100)
+  for (let i = 0; i < 20; i++) gov.observe(220, 16)
+  expect(gov.status().scale).toBe(SCALE_STEPS[SCALE_STEPS.length - 2])
 })

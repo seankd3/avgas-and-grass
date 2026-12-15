@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
+import { createQualityGovernor } from './render/qualityGovernor'
 import { temporalAA } from './render/post/surface'
 import type { PostQuality } from './render/post'
 import { createGpuTimer, createPerfTelemetry } from './render/telemetry'
@@ -365,13 +366,17 @@ const axis = (positive: string, negative: string) => Number(keys.has(positive)) 
 let frozen = false
 // The canvas always presents at the display's native resolution (the player plays at 4K and
 // won't accept less). Only the world pass scales, and only on GPU-timer evidence.
-let scale = 1,
-  slow = 0,
-  fast = 0
+let scale = 1
+const qualityGovernor = createQualityGovernor((nextScale) => {
+  scale = nextScale
+  pipeline.resize(scale)
+})
 const detailedPerf = !!live || new URLSearchParams(location.search).has('perf')
 const gpuTimer = createGpuTimer(renderer, detailedPerf)
 const perfTelemetry = createPerfTelemetry()
 let gpuMs = 0
+let lastGpuSampleMs = 0
+let pendingGovernorDtMs = 0
 type StageLock = {
   scale?: number
   hour?: number
@@ -389,6 +394,7 @@ let stageRecording = false
 function timedRender() {
   const sample = gpuTimer.poll()
   if (sample) {
+    lastGpuSampleMs = sample.totalMs
     gpuMs += (sample.totalMs - gpuMs) * 0.2
     perfTelemetry.recordGpu(sample)
     if (stageRecording) stageGpu.push(sample.totalMs)
@@ -403,16 +409,11 @@ function timedRender() {
 function adaptResolution(dt: number) {
   if (stageLock?.scale !== undefined) return
   if (!gpuTimer.supported) return
-  slow = gpuMs > 13 ? slow + dt : 0
-  fast = gpuMs < 9 ? fast + dt : 0
-  let next = scale
-  if (slow > 0.7) next = scale * 0.88
-  else if (fast > 8) next = scale * 1.06
-  next = clamp(next, 0.5, 1)
-  if (Math.abs(next - scale) < 0.01) return
-  slow = fast = 0
-  scale = next
-  pipeline.resize(scale)
+  pendingGovernorDtMs += dt * 1000
+  if (lastGpuSampleMs <= 0) return
+  qualityGovernor.observe(lastGpuSampleMs, pendingGovernorDtMs)
+  lastGpuSampleMs = 0
+  pendingGovernorDtMs = 0
 }
 function resize() {
   frozen = false
@@ -1748,8 +1749,17 @@ if (import.meta.env.DEV)
     perf: () => lastPerf,
     stage: {
       lock(spec: StageLock & { mode?: Mode; cockpit?: boolean; day?: number } | null) {
+        const hadScaleLock = stageLock?.scale !== undefined
         stageLock = spec
-        if (!spec) return
+        if (!spec || spec.scale === undefined) {
+          if (hadScaleLock) {
+            scale = qualityGovernor.status().scale
+            pipeline.resize(scale)
+            lastGpuSampleMs = 0
+            pendingGovernorDtMs = 0
+          }
+          if (!spec) return
+        }
         if (spec.mode && spec.mode !== mode) setMode(spec.mode)
         if (spec.cockpit !== undefined) cockpit = spec.cockpit
         if (spec.preset) {

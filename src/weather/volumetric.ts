@@ -20,6 +20,29 @@ const skyFrag = /* glsl */ `
   varying vec2 vUv;
   #define cameraPosition wxCamPos
   ${air}
+  // 5-tap Catmull-Rom history lookup (collapsing the inner cubic lobes into one
+  // hardware bilinear tap) prevents repeated temporal reprojection from smearing
+  // fine cumulus wisps across camera turns.
+  vec4 wxHistorySample(vec2 uv, vec2 lo, vec2 hi){
+    vec2 res=1./wxSkyTexel;
+    vec2 p=uv*res;
+    vec2 corner=floor(p-.5)+.5;
+    vec2 f=p-corner;
+    vec2 f1=1.-f;
+    vec2 w0=-.5*f*f1*f1;
+    vec2 w3=-.5*f*f*f1;
+    vec2 w12=1.-w0-w3;
+    vec2 w2=f*(f*(-1.5*f+2.)+.5);
+    vec2 center=corner+w2/max(w12,vec2(1e-5));
+    float wc=w12.x*w12.y;
+    vec4 s=texture2D(wxPrevCloud,clamp(center*wxSkyTexel,lo,hi))*wc
+      +texture2D(wxPrevCloud,clamp(vec2(corner.x-1.,center.y)*wxSkyTexel,lo,hi))*(w0.x*w12.y)
+      +texture2D(wxPrevCloud,clamp(vec2(corner.x+2.,center.y)*wxSkyTexel,lo,hi))*(w3.x*w12.y)
+      +texture2D(wxPrevCloud,clamp(vec2(center.x,corner.y-1.)*wxSkyTexel,lo,hi))*(w0.y*w12.x)
+      +texture2D(wxPrevCloud,clamp(vec2(center.x,corner.y+2.)*wxSkyTexel,lo,hi))*(w3.y*w12.x);
+    vec4 outC=s/max(w12.x+w12.y-wc,1e-5);
+    return vec4(max(vec3(0.),outC.rgb),clamp(outC.a,0.,1.));
+  }
   void main(){
     vec3 viewRay=vec3(vUv*wxFrustum.xy+wxFrustum.zw,-1.);
     vec3 d=normalize(wxCamRight*viewRay.x+wxCamUp*viewRay.y+wxCamFwd);
@@ -41,7 +64,7 @@ const skyFrag = /* glsl */ `
           );
           vec2 lo=.5*wxSkyTexel, hi=1.-lo;
           if(prevUv.x>=lo.x && prevUv.x<=hi.x && prevUv.y>=lo.y && prevUv.y<=hi.y){
-            gl_FragColor=texture2D(wxPrevCloud,prevUv);
+            gl_FragColor=wxHistorySample(prevUv,lo,hi);
             return;
           }
         }
@@ -76,7 +99,7 @@ const skyFrag = /* glsl */ `
         );
         vec2 lo=.5*wxSkyTexel, hi=1.-lo;
         if(prevUv.x>=lo.x && prevUv.x<=hi.x && prevUv.y>=lo.y && prevUv.y<=hi.y){
-          vec4 prev=texture2D(wxPrevCloud,prevUv);
+          vec4 prev=wxHistorySample(prevUv,lo,hi);
           float diff=length(curr-prev);
           float alpha=clamp(wxHistoryBlend+diff*.45,wxHistoryBlend,.75);
           curr=mix(prev,curr,alpha);

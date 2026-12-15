@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { aboard, changed } from '../aboard'
 import { cargoJolt } from '../loadsheet'
 import { freight } from '../freight'
+import { departureStrip } from '../index'
 import { Career, freshState } from '../model'
 import { loadRows } from '../paper'
 import { migrate } from '../save'
@@ -42,8 +43,8 @@ it('keeps major work at the home shop and bills field supplies and shop time sep
   const { c } = setup()
   const damage = c.state.plane.damage.parts
   damage.tankLeft = damage.frame = 0.6
-  const park = (at: typeof places[number]) => c.observe({
-    ...at, mode: 'walk', ground: true, speed: 0, throttle: 0, agl: 0, crash: '', touchdown: 0,
+  const park = (at: typeof places[number], windSpeed = 0) => c.observe({
+    ...at, mode: 'walk', ground: true, speed: windSpeed, groundSpeed: 0, throttle: 0, agl: 0, crash: '', touchdown: 0,
   }, 0)
   park(places[1])
   const money = c.money, time = c.state.minutes
@@ -54,7 +55,8 @@ it('keeps major work at the home shop and bills field supplies and shop time sep
   expect(c.state.plane.damage.parts).toMatchObject({ tankLeft: 0.1, frame: 0.6 })
   expect(c.money).toBe(money - 12)
   expect(c.state.minutes).toBe(time + 30)
-  park(places[0])
+  // Headwind airspeed (3 m/s) while parked (groundSpeed 0) must still allow home shop repairs.
+  park(places[0], 3)
   expect(c.repair('damage')).toBe(true)
   expect(c.state.plane.damage.parts.frame).toBe(0)
   expect(c.money).toBeLessThan(money - 12)
@@ -115,4 +117,35 @@ it('writes the live aircraft figures and strip margin on the paper sheet', () =>
   expect(rows[4]).toEqual(['Est. roll 112 / 140 m', true])
   port.secure()
   expect(loadRows(c.sheet(), 70, live)[0]).toEqual([expect.stringContaining('SECURED'), false])
+})
+
+it('points GPS at staged circuit freight where it sits instead of returning to home base', () => {
+  const { c, job, port } = setup()
+  const [home, first, second] = places
+  const [crate, food] = job.cargo
+  expect(port.load(crate.id, 'rear')).toBe(true)
+  expect(port.load(food.id, 'baggage')).toBe(true)
+  // Unload the second-leg food onto the ground at Otter Bar BEFORE delivering the crate.
+  c.unload(food.id, first.x, first.z)
+  c.unload(crate.id, first.x, first.z)
+  // From elsewhere (e.g. airborne or at home), GPS must direct back to Otter Bar where food sits.
+  expect(c.leg(home.x, home.z)).toEqual(first)
+  expect(c.activeJob(job.id)?.job.from).toBe(first.id)
+  expect(c.activeJob(job.id)?.job.to).toBe(second.id)
+  // Reloading food at Otter Bar switches GPS immediately to the second destination.
+  expect(c.load(food.id, 'baggage')).toBe(true)
+  expect(c.leg(first.x, first.z)).toEqual(second)
+})
+
+it('suppresses runway takeoff estimates when off-strip or on water', () => {
+  const spruce = places[0]
+  const dry = () => 12
+  const sea = () => 0
+  // Inside Spruce Creek runway rectangle -> returns Spruce Creek.
+  expect(departureStrip(places, { x: spruce.x, z: spruce.z, ground: true }, dry)).toEqual(spruce)
+  // 48 m beyond Spruce Creek's runway edge -> off-strip, no runway estimate.
+  expect(departureStrip(places, { x: spruce.x + spruce.width / 2 + 48, z: spruce.z, ground: true }, dry)).toBeUndefined()
+  // Submerged wheels or water altitude -> suppressed even inside bounds.
+  expect(departureStrip(places, { x: spruce.x, z: spruce.z, ground: true, wheelContacts: [{ water: 0.2 }] }, dry)).toBeUndefined()
+  expect(departureStrip(places, { x: spruce.x, z: spruce.z, ground: true }, sea)).toBeUndefined()
 })

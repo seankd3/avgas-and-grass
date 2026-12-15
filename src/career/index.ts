@@ -18,7 +18,7 @@ import { kneeboard } from './kneeboard'
 import { cub, departure, type LiveLoad, type Sheet } from './loadsheet'
 import { Career, scenario, type CareerEvent, type CareerState, type Sample } from './model'
 import { awayLayout, homeLayout, office } from './office'
-import { placeAt, placesFrom, type StripLike } from './places'
+import { placeAt, placesFrom, type Place, type StripLike } from './places'
 import { freight } from './freight'
 import { builtinCargo, camp, cargoMesh, flares, fuelStand, release, site, type CargoPort, type Target } from './props'
 import { Radio, type Ear, type Listener, type People, type Transmission } from './radio'
@@ -77,12 +77,26 @@ export interface PlaneState {
   y: number
   z: number
   speed: number
+  groundSpeed?: number
   ground: boolean
   crash: string
   touchdown: number
   throttle: number
   heading: number
   agl: number
+  wheelContacts?: readonly { water: number }[]
+}
+
+export function departureStrip(
+  places: readonly Place[],
+  plane: Pick<PlaneState, 'x' | 'z' | 'ground' | 'wheelContacts'>,
+  altitude?: (x: number, z: number) => number,
+) {
+  if (!plane.ground) return undefined
+  if (plane.wheelContacts?.some((w) => w.water > 0)) return undefined
+  if (altitude && altitude(plane.x, plane.z) <= 0) return undefined
+  const strip = placeAt(places, plane.x, plane.z, 0)
+  return strip && strip.surface !== 'water' ? strip : undefined
 }
 export interface WorldState {
   mode: 'home' | 'flight' | 'walk'
@@ -438,7 +452,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     if (pad && (dirty.pad || dirty.money || paperIn <= 0)) {
       paperIn = 0.5
       const live = deps.aircraft?.()
-      const strip = plane.ground && placeAt(places, plane.x, plane.z, 60)
+      const strip = departureStrip(places, plane, deps.altitude)
       const roll = live && strip ? departure(strip, plane.heading, live.grossKg, model.kit, {
         ...live, engine: engineHealth(model.state.plane) * live.power,
       }) : undefined

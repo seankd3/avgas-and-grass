@@ -118,6 +118,7 @@ export interface Sample {
   agl: number
   ground: boolean
   speed: number
+  groundSpeed?: number
   crash: string
   touchdown: number // vertical speed at the last touchdown, m/s
   throttle: number
@@ -228,9 +229,11 @@ export class Career {
     const here = x === undefined || z === undefined ? undefined : placeAt(this.places, x, z)
     const ways = (a: Active) => {
       const items = this.cargoOf(a.job.id)
-      if (items.some((c) => c.at === 'aboard')) return { rank: 0, to: a.job.to }
+      const aboard = items.find((c) => c.at === 'aboard')
+      if (aboard) return { rank: 0, to: aboard.spec.drop ?? a.job.to }
       if (a.job.search) return a.found ? undefined : { rank: 1, to: a.job.search.near }
-      if (items.some((c) => ['pad', 'ground', 'following'].includes(c.at))) return { rank: 2, to: a.job.from }
+      const waiting = items.find((c) => ['pad', 'ground', 'following'].includes(c.at))
+      if (waiting) return { rank: 2, to: placeAt(this.places, waiting.x, waiting.z)?.id ?? a.job.from }
       return undefined
     }
     return this.state.active
@@ -520,8 +523,13 @@ export class Career {
         a.job.from = route.second
         a.job.to = route.home
       } else {
-        // If the second shipment was left behind, navigation still points to its pickup.
-        if (items.some(i => i.at === 'aboard')) a.job.from = a.job.to
+        // Point pickup navigation at where the remaining shipment actually sits.
+        const nextItem = items.find((i) => i.at !== 'delivered')
+        if (nextItem) {
+          a.job.from = nextItem.at === 'aboard'
+            ? a.job.to
+            : (placeAt(this.places, nextItem.x, nextItem.z)?.id ?? a.job.from)
+        }
         a.job.to = route.second
       }
       return
@@ -681,7 +689,7 @@ export class Career {
   // Flight recording, wear and the triggers that depend on where the airplane is.
   observe(s: Sample, dtMin: number) {
     const st = this.state
-    this.atShop = s.ground && s.speed < 1 && stripDistance(this.base, s.x, s.z) <= 80
+    this.atShop = s.ground && (s.groundSpeed ?? s.speed) < 1 && stripDistance(this.base, s.x, s.z) <= 80
     this.plot.observe(s)
     if (s.mode === 'flight' && (s.throttle > 0.02 || s.speed > 1)) {
       st.plane = { ...st.plane, smoh: st.plane.smoh + dtMin / 60, sinceInspection: st.plane.sinceInspection + dtMin / 60 }

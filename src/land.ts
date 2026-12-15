@@ -1,4 +1,5 @@
 import { elevation, region, inland } from './worldsim.ts'
+import { massif as divide } from './env/alpine/divide.ts'
 export { ecology, worldReady } from './worldsim.ts'
 
 export const clamp = (n: number, lo = 0, hi = 1) => Math.max(lo, Math.min(n, hi))
@@ -300,7 +301,7 @@ function surveyBank(x: number, z: number) {
 
 // Fracture long, warped watersheds into spurs. Smaller creases die away
 // toward the valley floor, leaving fans rather than needles in the flats.
-function relief(x: number, z: number, octaves = 7) {
+export function relief(x: number, z: number, octaves = 7) {
   let u = x / 2490 + noise(x / 1060, z / 970) * 0.32
   let v = z / 2040 + noise(z / 980, x / 1240) * 0.29
   let ridges = 0,
@@ -318,23 +319,12 @@ function relief(x: number, z: number, octaves = 7) {
   return ridges
 }
 
-// Beyond the surveyed valleys, broad oblique folds continue into smaller
-// foothills and offshore islands. Vary the width of the transition so the
-// first summit doesn't trace a square around the chart.
+// Beyond the surveyed valleys the divide's profile continues into foothills
+// and offshore islands. Vary the width of the transition so the first
+// summit doesn't trace a square around the chart.
 function exterior(x: number, z: number, shore: number, distance: number) {
   if (shore <= 0) return Math.max(-26, shore * 0.16)
-  const warp = noise(z / 1850, x / 3210) - 0.5
-  const folds = noise((x + z * 0.47) / 4850 + warp * 0.58, (z - x * 0.36) / 3150)
-  const range = smooth(0.22, 0.82, folds)
-  const ribs = relief(x, z, 4)
-  const lift = 34 + 110 * noise(x / 1300, z / 1680) +
-    (110 + 1190 * range) * (0.24 + ribs) * (0.86 + warp * 0.55)
-  // Continue the northern ice divide. In the east, reach into the
-  // lowland in long spurs with wooded benches between them.
-  const divide = smooth(-5900, -22400, z) * smooth(21000, 12400, x)
-  const spur = smooth(16600, 22000, x) * noise(z / 2730, x / 6100)
-  const front = smooth(0, 900 + 5700 * spur * spur, distance)
-  const massif = blend(65 + 155 * ribs, lift, front) + divide * (520 + 420 * ribs)
+  const massif = divide(x, z, distance)
   const mass = massif * smooth(0, 2100, shore) + Math.min(shore * 0.16, 16)
   const blendWidth = 1550 + 2500 * noise(x / 2780, z / 2600)
   if (distance >= blendWidth) return mass

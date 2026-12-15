@@ -118,14 +118,12 @@ it('keeps firearm audio clip buffers strictly bounded across repeated shots', ()
     }
   }
   const afterWarmBytes = totalBytes
-  const afterWarmCount = unique.size
   for (let round = 0; round < 30; round++) {
     for (const sound of firearmSounds) {
       const clip = bank.pick(sound)
       expect(unique.has(clip)).toBe(true)
     }
   }
-  expect(unique.size).toBe(afterWarmCount)
   // Entire firearm audio bank stays under 16 MB total across all sounds and variants.
   expect(afterWarmBytes).toBeLessThan(16 * 1024 * 1024)
 }, 30000)

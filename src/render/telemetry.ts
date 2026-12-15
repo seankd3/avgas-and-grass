@@ -90,11 +90,11 @@ export type GpuTimer = {
   dispose(): void
 }
 
-// Per-pass WebGL2 GPU timer using sequential non-overlapping TIME_ELAPSED_EXT
-// queries. At most one frame's query batch is in flight at a time. Hooks
-// renderer.shadowMap.render, renderer.renderBufferDirect, and gl.blitFramebuffer
-// only while a timed frame is active; restores everything cleanly on dispose().
-export function createGpuTimer(renderer: T.WebGLRenderer): GpuTimer {
+// WebGL2 GPU timer using TIME_ELAPSED_EXT queries. At most one frame's query
+// batch is in flight at a time. When `detailed` is false (default production
+// path), emits a single aggregate frame query with zero renderer hooks; when
+// `detailed` is true, hooks shadow/draw/blit to split per-pass GPU time.
+export function createGpuTimer(renderer: T.WebGLRenderer, detailed = false): GpuTimer {
   const gl = renderer.getContext?.() as WebGL2RenderingContext | undefined
   const ext = (gl?.getExtension?.('EXT_disjoint_timer_query_webgl2') ?? null) as TimerExt | null
   if (!gl || !ext) {
@@ -133,11 +133,12 @@ export function createGpuTimer(renderer: T.WebGLRenderer): GpuTimer {
     pending!.push({ pass, query: q })
   }
 
-  // Hook Three's shadow pass, per-object world draw submission, and MSAA resolve blit.
+  // Hook Three's shadow pass, per-object world draw submission, and MSAA resolve blit
+  // only when detailed per-pass profiling is explicitly requested.
   const shadowMap = renderer.shadowMap as (T.WebGLShadowMap & {
     render?: (lights: T.Light[], scene: T.Scene, camera: T.Camera) => void
   }) | undefined
-  const origShadowFn = typeof shadowMap?.render === 'function' ? shadowMap.render : undefined
+  const origShadowFn = detailed && typeof shadowMap?.render === 'function' ? shadowMap.render : undefined
   if (shadowMap && origShadowFn) {
     shadowMap.render = function (lights: T.Light[], scene: T.Scene, camera: T.Camera) {
       if (!active || (shadowMap.autoUpdate === false && !shadowMap.needsUpdate)) {
@@ -157,7 +158,7 @@ export function createGpuTimer(renderer: T.WebGLRenderer): GpuTimer {
   }
 
   const origDirectFn =
-    typeof renderer.renderBufferDirect === 'function' ? renderer.renderBufferDirect : undefined
+    detailed && typeof renderer.renderBufferDirect === 'function' ? renderer.renderBufferDirect : undefined
   if (origDirectFn) {
     renderer.renderBufferDirect = function (camera, scene, geometry, material, object, group) {
       if (active && !inShadow && currentPhase === 'world') {
@@ -170,7 +171,7 @@ export function createGpuTimer(renderer: T.WebGLRenderer): GpuTimer {
     }
   }
 
-  const origBlitFn = typeof gl.blitFramebuffer === 'function' ? gl.blitFramebuffer : undefined
+  const origBlitFn = detailed && typeof gl.blitFramebuffer === 'function' ? gl.blitFramebuffer : undefined
   if (origBlitFn) {
     gl.blitFramebuffer = function (...args: Parameters<WebGL2RenderingContext['blitFramebuffer']>) {
       if (active && !inShadow && currentPhase === 'world') switchPass('worldResolve')
@@ -220,11 +221,12 @@ export function createGpuTimer(renderer: T.WebGLRenderer): GpuTimer {
     currentPhase = null
     currentPass = null
     openQuery = null
+    if (!detailed) switchPass('worldOpaque')
     return true
   }
 
   function phase(name: 'reflection' | 'world' | 'postAo' | 'postBloom' | 'postFinish' | 'cockpit') {
-    if (!active) return
+    if (!active || !detailed) return
     currentPhase = name
     if (name === 'world') switchPass('worldOpaque')
     else switchPass(name)
@@ -318,34 +320,40 @@ export function createPerfTelemetry() {
     }
   }
 
+  const MAX_SAMPLES = 600
+  const pushBounded = (arr: number[], value: number) => {
+    if (arr.length >= MAX_SAMPLES) arr.shift()
+    arr.push(value)
+  }
+
   function recordGpu(sample: GpuFrameSample) {
     lastGpuMs = sample.totalMs
-    gpuTotalMs.push(sample.totalMs)
-    for (const pass of GPU_PASSES) gpuPassBuckets[pass].push(sample.passes[pass])
-    gpuPassBuckets.shadow.push(sample.passes.shadow)
-    gpuPassBuckets.post.push(sample.passes.post)
+    pushBounded(gpuTotalMs, sample.totalMs)
+    for (const pass of GPU_PASSES) pushBounded(gpuPassBuckets[pass], sample.passes[pass])
+    pushBounded(gpuPassBuckets.shadow, sample.passes.shadow)
+    pushBounded(gpuPassBuckets.post, sample.passes.post)
   }
 
   function recordFrame(input: FrameTimingInput) {
     framesTotal++
     if (input.frozen) framesFrozen++
     if (input.rafMs > 0) {
-      rafMs.push(input.rafMs)
-      if (prevRafMs > 0) rafJitterMs.push(Math.abs(input.rafMs - prevRafMs))
+      pushBounded(rafMs, input.rafMs)
+      if (prevRafMs > 0) pushBounded(rafJitterMs, Math.abs(input.rafMs - prevRafMs))
       prevRafMs = input.rafMs
       if (input.rafMs > 20) framesOver20++
       if (input.rafMs > 35) framesOver35++
     }
-    callbackDelayMs.push(Math.max(0, input.callbackDelayMs))
-    cpuMs.push(input.cpuMs)
+    pushBounded(callbackDelayMs, Math.max(0, input.callbackDelayMs))
+    pushBounded(cpuMs, input.cpuMs)
     if (!input.frozen) {
-      simMs.push(input.simMs)
-      worldMs.push(input.worldMs)
-      renderMs.push(input.renderMs)
-      liveMs.push(input.liveMs)
+      pushBounded(simMs, input.simMs)
+      pushBounded(worldMs, input.worldMs)
+      pushBounded(renderMs, input.renderMs)
+      pushBounded(liveMs, input.liveMs)
       if (input.rafMs > 0) {
-        outsideMs.push(Math.max(0, input.rafMs - input.cpuMs))
-        presentGapMs.push(Math.max(0, input.rafMs - Math.max(input.cpuMs, lastGpuMs)))
+        pushBounded(outsideMs, Math.max(0, input.rafMs - input.cpuMs))
+        pushBounded(presentGapMs, Math.max(0, input.rafMs - Math.max(input.cpuMs, lastGpuMs)))
       }
     }
   }

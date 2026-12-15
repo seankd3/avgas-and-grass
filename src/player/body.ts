@@ -231,10 +231,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
       }
       feet.copy(nextPos)
       person.setNextKinematicTranslation(centerOf(feet))
-      // Pre-build the initial heightfield and obstacle colliders around the aircraft
-  // during startup so the first climbOut never stalls building Rapier colliders.
-  terrainAround(hullPos.x, hullPos.z)
-  return { moved: out, grounded }
+      return { moved: out, grounded }
     },
     // Changes the capsule height, keeping the feet in place. Standing up fails under a wing.
     resize(target: number) {

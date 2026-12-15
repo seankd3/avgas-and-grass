@@ -108,3 +108,18 @@ it('skips cockpit-interior batch updates while outside after the initial pose', 
   update(true)
   expect(batch.getMatrixAt(1, new T.Matrix4()).elements[12]).toBe(3)
 })
+
+it('disposes BatchedMesh once without throwing when released like hot-swap', async () => {
+  const root = new T.Group(),
+    body = group(root),
+    pivot = group(root)
+  const paint = new T.MeshStandardMaterial()
+  box(body, paint, 0, 0, 0, 1, 1, 1).castShadow = false
+  box(pivot, paint, 1, 0, 0, 1, 1, 1)
+  box(pivot, paint, 2, 0, 0, 1, 1, 1)
+  batchMovingParts(root, body)
+  const batches = root.children.filter((o) => o instanceof T.BatchedMesh)
+  expect(batches.length).toBeGreaterThan(0)
+  for (const batch of batches) batch.dispose()
+  await Promise.resolve()
+})

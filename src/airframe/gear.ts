@@ -361,8 +361,9 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       chain.quaternion.setFromUnitVectors(up, delta.normalize())
     }
   })
-  let lastRudder = NaN,
-    lastSpring = NaN
+  let posed = false,
+    lastRudder = 0,
+    lastSpring = 0
   return (p: Plane, cockpit: boolean) => {
     contact.visible = !cockpit && p.ground && p.speed < 6 && !!runway(p.x, p.z)
     if (contact.visible) {
@@ -407,9 +408,11 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       0.35 * smooth(0.4, 0.9, p.damage?.parts.tailwheel ?? 0)
     if (
       !cockpit &&
-      (Math.abs(rudder.rotation.y - lastRudder) > 1e-5 ||
+      (!posed ||
+        Math.abs(rudder.rotation.y - lastRudder) > 1e-5 ||
         Math.abs(spring.rotation.x - lastSpring) > 1e-5)
     ) {
+      posed = true
       lastRudder = rudder.rotation.y
       lastSpring = spring.rotation.x
       for (const pose of chains) pose()

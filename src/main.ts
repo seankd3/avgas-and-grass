@@ -188,8 +188,12 @@ function release(root: T.Object3D, physics?: { dispose(): void }) {
   const textures = new Set<T.Texture>()
   for (const o of nodes) {
     const m = o as T.Mesh
-    if (m instanceof T.InstancedMesh || m instanceof T.BatchedMesh) m.dispose()
-    m.geometry?.dispose()
+    if (m instanceof T.BatchedMesh) {
+      m.dispose()
+    } else {
+      if (m instanceof T.InstancedMesh) m.dispose()
+      m.geometry?.dispose()
+    }
     for (const material of [m.material ?? []].flat()) {
       for (const value of Object.values(material)) if (value instanceof T.Texture) textures.add(value)
       if (material instanceof T.ShaderMaterial) {
@@ -364,7 +368,8 @@ let frozen = false
 let scale = 1,
   slow = 0,
   fast = 0
-const gpuTimer = createGpuTimer(renderer)
+const detailedPerf = !!live || new URLSearchParams(location.search).has('perf')
+const gpuTimer = createGpuTimer(renderer, detailedPerf)
 const perfTelemetry = createPerfTelemetry()
 let gpuMs = 0
 function timedRender() {
@@ -1498,17 +1503,19 @@ function frame(now: number) {
   adjustingLever = cockpitControls.update(canInteract(), pad, dt)
   const freeze = !!modal || mode === 'home'
   if (freeze && frozen && !live?.wantsShot) {
-    perfTelemetry.recordFrame({
-      rafMs: rawRafMs,
-      callbackDelayMs: rawCallbackDelay,
-      cpuMs: performance.now() - frameStart,
-      simMs: 0,
-      worldMs: 0,
-      renderMs: 0,
-      liveMs: 0,
-      frozen: true,
-    })
-    if (!modal) flushPerf(dt)
+    if (!modal) {
+      perfTelemetry.recordFrame({
+        rafMs: rawRafMs,
+        callbackDelayMs: rawCallbackDelay,
+        cpuMs: performance.now() - frameStart,
+        simMs: 0,
+        worldMs: 0,
+        renderMs: 0,
+        liveMs: 0,
+        frozen: true,
+      })
+      flushPerf(dt)
+    }
     raf = requestAnimationFrame(frame)
     return
   }

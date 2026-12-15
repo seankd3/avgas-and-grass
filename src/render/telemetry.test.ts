@@ -64,7 +64,7 @@ it('splits one frame into non-overlapping per-pass GPU queries and restores rend
     shadowMap: { render: origShadow },
     renderBufferDirect: origDirect,
   } as unknown as T.WebGLRenderer
-  const timer = createGpuTimer(renderer)
+  const timer = createGpuTimer(renderer, true)
   expect(timer.supported).toBe(true)
   expect(timer.beginFrame()).toBe(true)
   timer.phase('reflection')
@@ -129,5 +129,39 @@ it('computes rAF cadence, jitter, outside-frame gap and resets cleanly on flush'
   expect(out.cpuBreakdownMs.render).toBe(6.4)
   const next = perf.flush()
   expect(next.frames).toBe(0)
+  perf.dispose()
+})
+
+it('uses a single aggregate query without renderer hooks by default and bounds unflushed telemetry', () => {
+  const { gl, deleted, setReady } = mockGl([4_200_000])
+  const origShadow = () => {}
+  const origDirect = () => {}
+  const origBlit = gl.blitFramebuffer
+  const renderer = {
+    getContext: () => gl,
+    shadowMap: { render: origShadow },
+    renderBufferDirect: origDirect,
+  } as unknown as T.WebGLRenderer
+  const timer = createGpuTimer(renderer)
+  expect((renderer.shadowMap as unknown as { render: unknown }).render).toBe(origShadow)
+  expect(renderer.renderBufferDirect).toBe(origDirect)
+  expect(gl.blitFramebuffer).toBe(origBlit)
+  expect(timer.beginFrame()).toBe(true)
+  timer.phase('world')
+  timer.phase('cockpit')
+  timer.endFrame()
+  setReady(true)
+  const sample = timer.poll()!
+  expect(sample.totalMs).toBeCloseTo(4.2, 5)
+  expect(deleted).toHaveLength(1)
+  timer.dispose()
+
+  const perf = createPerfTelemetry()
+  for (let i = 0; i < 1500; i++) {
+    perf.recordGpu(sample)
+    perf.recordFrame({ rafMs: 16.7, callbackDelayMs: 1, cpuMs: 5, simMs: 1, worldMs: 1, renderMs: 2, liveMs: 0.1, frozen: false })
+  }
+  const out = perf.flush()
+  expect(out.gpuSamples).toBeLessThanOrEqual(600)
   perf.dispose()
 })

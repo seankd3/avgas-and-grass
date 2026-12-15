@@ -66,15 +66,13 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
     }
     if (depth) batch.layers.set(casterLayer)
     root.add(batch)
-    // The game's hot-reload cleanup disposes geometries. Also free the
-    // multi-draw matrix and index textures owned by the BatchedMesh.
+    // Auxiliary materials created for the batch share the BatchedMesh's lifetime.
+    // BatchedMesh.dispose() disposes its geometry, which fires this listener once;
+    // do not call batch.dispose() again here.
     function release() {
       batch.geometry.removeEventListener('dispose', release)
       depthMaterial?.dispose()
       if (!depth) ownMaterial.dispose()
-      // dispose() also dispatches a geometry event. Let Three finish handling
-      // the original event before releasing the remaining resources.
-      queueMicrotask(() => batch.dispose())
     }
     batch.geometry.addEventListener('dispose', release)
     for (const source of set) {

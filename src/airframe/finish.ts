@@ -82,10 +82,13 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
   return {
     ...cabin,
     // Separate exterior hardware from interior panel/controls so cockpit materials
-    // skip wxIntegrate while struts, gear and engine still fog in exterior views.
+    // skip wxIntegrate while struts, gear, tires, glazing and engine still fog in exterior views.
     metal: fogged(cabin.metal),
     rim: fogged(cabin.rim),
     seal: fogged(cabin.seal),
+    rubber: fogged(cabin.rubber),
+    red: fogged(cabin.red),
+    glass: fogged(cabin.glass),
     linen: painted(true),
     yellow: painted(false),
   }

@@ -149,7 +149,6 @@ export function glacialRiver(
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
     mesh.visible = false
-    mesh.onBeforeRender = reflect
     scene.add(mesh)
     function add(data: WaterPatchData, visible = true): WaterHandle {
       const splitAt = splitShoreCount(data.flow, data.index)

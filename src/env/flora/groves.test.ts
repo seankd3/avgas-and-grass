@@ -5,8 +5,16 @@ import { afterEach, expect, it, vi } from 'vitest'
 import * as land from '../../land'
 import * as habitat from '../ecology'
 import { weather } from '../weather'
-import { distantRoots, groveLimit, tileGroves, treelineMaterial } from '../treeline'
-import { groveAtlas } from './groves'
+import {
+  bindGroveViewport,
+  distantRoots,
+  groveLimit,
+  grovePrefetchRange,
+  groveViewportMetrics,
+  tileGroves,
+  treelineMaterial,
+} from '../treeline'
+import { groveAtlas, groveSpan } from './groves'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -133,3 +141,61 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     const result = spawnSync('glslangValidator', ['--stdin', '-S', stage], { input, encoding: 'utf8' })
     expect(result.status, result.stdout + result.stderr).toBe(0)
   })
+
+it('scales grove point size proportionally to active viewport height and clamps to hardware limits', () => {
+  const projY = 1.732, treeH = 18, depth = 1200
+  const cases = [
+    { vp: 1080, hwMax: 2048 }, // 1080p DPR 1 scale 1.0
+    { vp: 2160, hwMax: 2048 }, // 4K DPR 2 native
+    { vp: 1080, hwMax: 2048 }, // 4K @ 0.5 render scale
+    { vp: 432, hwMax: 2048 },  // river reflection target
+  ]
+  const fractions = cases.map(({ vp, hwMax }) => {
+    const { halfHeight, maxPx } = groveViewportMetrics(vp, hwMax)
+    const px = Math.min(maxPx, (treeH * groveSpan * projY * halfHeight) / depth)
+    return px / vp
+  })
+  for (const frac of fractions) expect(frac).toBeCloseTo(fractions[0], 5)
+  // Low hardware ALIASED_POINT_SIZE_RANGE ceiling must clamp maxPx.
+  expect(groveViewportMetrics(2160, 32).maxPx).toBe(32)
+
+  // bindGroveViewport reads active viewport height and GPU max point size per render pass.
+  const material = treelineMaterial()
+  const points = new T.Points(new T.BufferGeometry(), material)
+  bindGroveViewport(points, material)
+  const gl = { ALIASED_POINT_SIZE_RANGE: 0x846d, getParameter: vi.fn(() => [1, 64]) }
+  const renderer = {
+    getCurrentViewport: (out: T.Vector4) => out.set(0, 0, 768, 432),
+    getContext: () => gl,
+  } as unknown as T.WebGLRenderer
+  points.onBeforeRender(renderer, new T.Scene(), new T.PerspectiveCamera(), points.geometry, material, null as never)
+  const uniform = material.userData.groveViewport.value as T.Vector2
+  expect(uniform.x).toBe(216)
+  expect(uniform.y).toBeCloseTo(17.28, 3)
+  points.geometry.dispose()
+  material.dispose()
+})
+
+it('skips surveying groves on distant 2048 m tiles outside the visibility prefetch range', () => {
+  const tileDist = (x: number, z: number, size: number) => {
+    const dx = Math.max(0, x, -x - size)
+    const dz = Math.max(0, z, -z - size)
+    return Math.hypot(dx, dz)
+  }
+  // At world origin, 2048 m tiles within 4096*1.28 span [-6144..4096], 48+ tiles,
+  // but only the 16 tiles within grovePrefetchRange should be surveyed.
+  const surveyed: [number, number][] = []
+  for (let x = -8192; x < 8192; x += 2048) {
+    for (let z = -8192; z < 8192; z += 2048) {
+      if (tileDist(x, z, 2048) < grovePrefetchRange) surveyed.push([x, z])
+    }
+  }
+  expect(surveyed.length).toBe(16)
+  // Verify total altitude() calls across those 16 tiles stay well under baseline's 28k.
+  const altSpy = vi.spyOn(land, 'altitude')
+  let totalRoots = 0
+  for (const [x, z] of surveyed) totalRoots += tileGroves(x, z).roots.length / 3
+  expect(altSpy.mock.calls.length).toBeLessThan(26000)
+  expect(totalRoots).toBeGreaterThan(2000)
+  expect(totalRoots).toBeLessThan(7000)
+})

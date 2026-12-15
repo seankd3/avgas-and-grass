@@ -6,9 +6,51 @@ import { distantCrown } from './flora/distantMix'
 import { groveAtlas, groveSpan } from './flora/groves'
 import { exteriorTile } from './perimeter'
 
+export const groveFar = 3650
+export const groveVisibleRange = 3700
+export const grovePrefetchRange = 3950
+
+// Keep angular grove height constant across DPR, dynamic render scale, and the
+// 432 px river reflection pass while respecting the GPU's hardware point limit.
+export function groveViewportMetrics(viewportHeight: number, maxPointSize = 64) {
+  const height = Math.max(1, viewportHeight)
+  const cap = Math.max(1, maxPointSize)
+  return {
+    halfHeight: height * 0.5,
+    maxPx: Math.min(cap, Math.max(1, height * 0.04)),
+  }
+}
+
+const maxPointCache = new WeakMap<WebGLRenderingContext, number>()
+const viewportScratch = new T.Vector4()
+
+function gpuMaxPointSize(renderer: T.WebGLRenderer) {
+  const gl = renderer.getContext?.() as WebGLRenderingContext | undefined
+  if (!gl) return 64
+  let cached = maxPointCache.get(gl)
+  if (cached === undefined) {
+    const range = gl.getParameter?.(gl.ALIASED_POINT_SIZE_RANGE) as ArrayLike<number> | null | undefined
+    cached = range && Number.isFinite(range[1]) && range[1] > 0 ? range[1] : 64
+    maxPointCache.set(gl, cached)
+  }
+  return cached
+}
+
+export function bindGroveViewport(points: T.Points, material: T.PointsMaterial) {
+  const uniform = material.userData.groveViewport as { value: T.Vector2 } | undefined
+  if (!uniform) return
+  points.onBeforeRender = (renderer) => {
+    renderer.getCurrentViewport(viewportScratch)
+    const { halfHeight, maxPx } = groveViewportMetrics(viewportScratch.w, gpuMaxPointSize(renderer))
+    uniform.value.set(halfHeight, maxPx)
+  }
+}
+
 export function treelineMaterial() {
   const { map, relief } = groveAtlas()
+  const groveViewport = { value: new T.Vector2(540, 42) }
   const material = new T.PointsMaterial({ alphaToCoverage: true })
+  material.userData.groveViewport = groveViewport
   function release() {
     material.removeEventListener('dispose', release)
     map.dispose()
@@ -18,14 +60,15 @@ export function treelineMaterial() {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.groveColor = { value: map }
     shader.uniforms.groveRelief = { value: relief }
+    shader.uniforms.groveViewport = groveViewport
     const vars = 'varying float visibility, elevation, mirrorX, tone, lod; varying vec2 cell, upright; varying vec3 lit;\n'
     shader.vertexShader =
-      vars + 'attribute vec2 tree; uniform vec3 wxSun;\n' +
+      vars + 'attribute vec2 tree; uniform vec3 wxSun; uniform vec2 groveViewport;\n' +
       shader.vertexShader
         .replace('#include <begin_vertex>', `
           #include <begin_vertex>
           float d=distance(position,cameraPosition);
-          visibility=smoothstep(780.,1150.,d)*(1.-smoothstep(2850.,3650.,d));
+          visibility=smoothstep(780.,1150.,d)*(1.-smoothstep(2850.,${groveFar}.,d));
           if(visibility<.03) {
             gl_Position=vec4(2.,2.,2.,1.);
             return;
@@ -43,8 +86,9 @@ export function treelineMaterial() {
           transformed.y+=tree.y*.5;
         `)
         .replace('gl_PointSize = size;', `gl_PointSize = tree.y * ${groveSpan} * projectionMatrix[1][1];`)
+        .replace('gl_PointSize *= ( scale / - mvPosition.z );', 'gl_PointSize *= ( groveViewport.x / - mvPosition.z );')
         .replace('#include <logdepthbuf_vertex>', `
-          gl_PointSize=min(42.,gl_PointSize);
+          gl_PointSize=min(groveViewport.y,gl_PointSize);
           lod=clamp(log2(128./max(1.,gl_PointSize)),0.,4.);
           #include <logdepthbuf_vertex>
         `)
@@ -81,6 +125,7 @@ export function treeline() {
     geometry.setAttribute('tree', new T.BufferAttribute(trees, 2))
     const points = new T.Points(geometry, material)
     points.renderOrder = 2
+    bindGroveViewport(points, material)
     return points
   }
 }

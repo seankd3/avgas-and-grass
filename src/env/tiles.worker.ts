@@ -30,10 +30,15 @@ function pack(
   return { index, attributes, center, radius }
 }
 export type Packed = ReturnType<typeof pack>
-export type FinishedTile = { id: number; land: Packed; water?: Packed; brush?: Packed | null; crowns?: ReturnType<typeof tileGroves> }
+export type FinishedTile = { id: number; land?: Packed; water?: Packed; brush?: Packed | null; crowns?: ReturnType<typeof tileGroves> }
 
-self.onmessage = async ({ data: { id, x, z, size, brush } }) => {
+self.onmessage = async ({ data: { id, x, z, size, brush, crowns, crownsOnly } }) => {
   if (worldReady) await worldReady
+  if (crownsOnly) {
+    const generated = tileGroves(x, z)
+    self.postMessage({ id, crowns: generated }, { transfer: [generated.roots.buffer, generated.trees.buffer] })
+    return
+  }
   const tile = terrainPatch(x, z, size)
   const water = channelGeometry(tile, altitude)
   const transfer: Transferable[] = []
@@ -57,7 +62,7 @@ self.onmessage = async ({ data: { id, x, z, size, brush } }) => {
     const geometry = groundBatch(x, z, size)
     result.brush = geometry ? pack(geometry, transfer) : null
   }
-  if (size === 2048 && !exteriorTile(x, z, size)) {
+  if (crowns && size === 2048 && !exteriorTile(x, z, size)) {
     result.crowns = tileGroves(x, z)
     transfer.push(result.crowns.roots.buffer, result.crowns.trees.buffer)
   }

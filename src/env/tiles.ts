@@ -9,7 +9,7 @@ import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
 import { cells, count as patchVerts, patchIndices, row } from './patch'
 import type { WaterHandle, WaterPool } from './river'
-import { tileGroves, treelineMaterial } from './treeline'
+import { bindGroveViewport, grovePrefetchRange, groveVisibleRange, tileGroves, treelineMaterial } from './treeline'
 import type { FinishedTile, Packed } from './tiles.worker'
 export { terrainPatch as patch } from './perimeter'
 
@@ -44,7 +44,7 @@ type Tile = {
   built?: boolean
   land?: TerrainEntry | null
   water?: WaterHandle | null
-  points?: MergedChunk
+  points?: MergedChunk | null
   brush?: MergedChunk | null
   headwater?: boolean
   children?: Tile[]
@@ -117,6 +117,7 @@ export function stream(
   treelinePoints.matrixAutoUpdate = false
   treelinePoints.matrixWorldAutoUpdate = false
   treelinePoints.visible = false
+  bindGroveViewport(treelinePoints, treelineMat)
   scene.add(treelinePoints)
 
   const roots = new Map<number, Tile>()
@@ -127,12 +128,18 @@ export function stream(
   const jobs = new Map<number, Tile>()
   const requested = new Map<Tile, number>()
   const results = new Map<Tile, FinishedTile>()
+  const crownJobs = new Map<number, Tile>()
+  const crownRequested = new Map<Tile, number>()
+  const crownResults = new Map<Tile, ReturnType<typeof tileGroves>>()
   function stop() {
     worker?.terminate()
     worker = undefined
     jobs.clear()
     requested.clear()
     results.clear()
+    crownJobs.clear()
+    crownRequested.clear()
+    crownResults.clear()
     for (const pool of terrainBuckets.values()) pool.dispose()
     terrainBuckets.clear()
     dirtyTerrainBuckets.clear()
@@ -149,14 +156,31 @@ export function stream(
       jobs.clear()
       requested.clear()
       results.clear()
+      crownJobs.clear()
+      crownRequested.clear()
+      crownResults.clear()
     }
     worker.onmessage = ({ data }: MessageEvent<FinishedTile>) => {
+      const crownTile = crownJobs.get(data.id)
+      if (crownTile) {
+        crownJobs.delete(data.id)
+        crownRequested.delete(crownTile)
+        if (data.crowns) crownResults.set(crownTile, data.crowns)
+        return
+      }
       const tile = jobs.get(data.id)
       if (!tile) return
       jobs.delete(data.id)
       requested.delete(tile)
       results.set(tile, data)
     }
+  }
+  function attachCrowns(t: Tile, crowns: ReturnType<typeof tileGroves>, visible: boolean) {
+    if (!crowns.roots.length) {
+      t.points = null
+      return
+    }
+    t.points = treelinePool.add({ position: crowns.roots, tree: crowns.trees }, undefined, visible)
   }
   function attachBrushGeometry(t: Tile, geometry?: T.BufferGeometry) {
     if (!geometry) {
@@ -214,7 +238,7 @@ export function stream(
     let landArrays: Record<string, Float32Array>
     let localIndices: Uint16Array
     let syncTile: T.BufferGeometry | undefined
-    if (result) {
+    if (result?.land) {
       landArrays = unpackArrays(result.land)
       // Worker already ran crestIndices when size <= 1024 and only sends an
       // index buffer if diagonals changed; otherwise share patchIndices.
@@ -262,8 +286,9 @@ export function stream(
         }
     }
     if (t.size === 2048 && !exteriorTile(t.x, t.z, t.size)) {
-      const { roots: r, trees: tr } = result?.crowns ?? tileGroves(t.x, t.z)
-      if (r.length) t.points = treelinePool.add({ position: r, tree: tr }, undefined, true)
+      const d = distance(t, last)
+      if (result?.crowns) attachCrowns(t, result.crowns, d < groveVisibleRange)
+      else if (!result && d < grovePrefetchRange) attachCrowns(t, tileGroves(t.x, t.z), d < groveVisibleRange)
     }
     if (result) {
       if (result.water) {
@@ -312,6 +337,10 @@ export function stream(
     if (id !== undefined) jobs.delete(id)
     requested.delete(t)
     results.delete(t)
+    const cid = crownRequested.get(t)
+    if (cid !== undefined) crownJobs.delete(cid)
+    crownRequested.delete(t)
+    crownResults.delete(t)
     t.children?.forEach(release)
     if (t.brush) {
       brushPool.remove(t.brush)
@@ -358,6 +387,28 @@ export function stream(
         else attachBrushGeometry(t, groundBatch(t.x, t.z, t.size))
       }
       if (t.brush) brushPool.setVisible(t.brush, d < 228 && height < 490)
+      if (t.size === 2048 && !exteriorTile(t.x, t.z, t.size)) {
+        if (t.points === undefined && d < grovePrefetchRange) {
+          const readyCrowns = crownResults.get(t)
+          if (readyCrowns) {
+            crownResults.delete(t)
+            attachCrowns(t, readyCrowns, d < groveVisibleRange)
+          } else if (worker && !initial) {
+            pending = true
+            if (!crownRequested.has(t) && jobs.size + crownJobs.size < 10) {
+              const id = ++sequence
+              crownJobs.set(id, t)
+              crownRequested.set(t, id)
+              worker.postMessage({ id, x: t.x, z: t.z, size: t.size, crownsOnly: true })
+            }
+          } else if (!initial && performance.now() > budget) {
+            pending = true
+          } else {
+            attachCrowns(t, tileGroves(t.x, t.z), d < groveVisibleRange)
+          }
+        }
+        if (t.points) treelinePool.setVisible(t.points, d < groveVisibleRange)
+      }
       const refine = t.headwater && d < (t.children ? 2350 : 2100)
       if (
         t.size <= 32 || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
@@ -441,7 +492,8 @@ export function stream(
               requested.set(child, id)
               const { x, z, size } = child
               const brush = size === 128 && distance(child, p) < 410 && height < 400 && !exteriorTile(x, z, size)
-              worker.postMessage({ id, x, z, size, brush })
+              const crowns = size === 2048 && distance(child, p) < grovePrefetchRange && !exteriorTile(x, z, size)
+              worker.postMessage({ id, x, z, size, brush, crowns })
             }
             continue
           }

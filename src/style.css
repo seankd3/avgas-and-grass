@@ -245,8 +245,11 @@ button {
     filter 0.14s;
 }
 button:focus-visible {
-  outline: 3px solid var(--paper);
+  outline: 2px solid var(--paper);
   outline-offset: 4px;
+}
+:is(.actions, #options) button:focus-visible {
+  outline: 3px solid var(--paper);
 }
 /* Placards: screwed-on plates with engraved type. */
 .primary,
@@ -288,7 +291,8 @@ button:focus-visible {
 }
 /* The chosen plate is lit enamel with a printed index bar along its leading edge: it reads by shape
    and value, not by hue. Keyboard focus and the controller's choice look the same. */
-.actions .secondary:is(:focus-visible, .pad-selected) {
+.actions .secondary.pad-selected,
+.actions:not(:has(.pad-selected)) .secondary:focus-visible {
   color: var(--paper);
   border-color: #f3ead3c0;
   background:
@@ -315,7 +319,8 @@ button:focus-visible {
 .subtle:hover {
   color: var(--amber);
 }
-.subtle:is(:focus-visible, .pad-selected) {
+.subtle.pad-selected,
+.actions:not(:has(.pad-selected)) .subtle:focus-visible {
   color: var(--paper);
   text-decoration: underline 1.5px;
   text-underline-offset: 0.35em;
@@ -663,7 +668,8 @@ h2::after {
   box-shadow: none;
   text-shadow: none;
 }
-#options .secondary:is(:hover, :focus-visible, .pad-selected) {
+#options .secondary:is(:hover, .pad-selected),
+#options:not(:has(.pad-selected)) .secondary:focus-visible {
   background: var(--ink);
   color: var(--paper);
   border-color: var(--ink);
@@ -799,10 +805,10 @@ h2::after {
   outline-offset: 6px;
 }
 /* From the keyboard the same place holds a pointer, so the choice reads by shape alone. */
-:is(.actions, #options) button:focus-visible:not(.pad-selected) {
+:is(.actions, #options):not(:has(.pad-selected)) button:focus-visible {
   position: relative;
 }
-:is(.actions, #options) button:focus-visible:not(.pad-selected)::before {
+:is(.actions, #options):not(:has(.pad-selected)) button:focus-visible::before {
   content: '';
   position: absolute;
   right: calc(100% + 14px);
@@ -813,10 +819,13 @@ h2::after {
   background: var(--paper);
   clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
-#options button:focus-visible:not(.pad-selected)::before {
+#options:not(:has(.pad-selected)) button:focus-visible::before {
   right: auto;
   left: 14px;
   background: currentColor;
+}
+:is(.actions, #options):has(.pad-selected) button:focus-visible:not(.pad-selected) {
+  outline: none;
 }
 
 /* ---------- Portrait ---------- */

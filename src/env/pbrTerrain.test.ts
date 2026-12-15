@@ -1,6 +1,7 @@
 // @ts-ignore Node typings are omitted from the browser project.
 import { existsSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { highCountry } from './alpine/material'
 import { buildReliefBytes } from './fields'
 import { createPbrTerrain, PBR_LAYERS, pbrTerrainLib } from './pbrTerrain'
 
@@ -78,5 +79,42 @@ describe('createPbrTerrain', () => {
     expect(existsSync('public/textures/terrain/albedo.webp')).toBe(true)
     expect(existsSync('public/textures/terrain/normal.webp')).toBe(true)
     expect(existsSync('public/textures/terrain/LICENSE.txt')).toBe(true)
+  })
+
+  it('keeps non-zero normalized triplanar weights on steep 2-axis and 3-axis diagonal normals', () => {
+    const match = highCountry.match(/vec3 planes = abs\(axis\);[\s\S]*?if\(rock>0\./)
+    expect(match).not.toBeNull()
+    const evalPlanes = (ax: number, ay: number, az: number) => {
+      const len = Math.hypot(ax, ay, az)
+      let px = Math.abs(ax / len) ** 6
+      let py = Math.abs(ay / len) ** 6
+      let pz = Math.abs(az / len) ** 6
+      // Mirror the exact order in highCountry: normalize before subtracting 0.06, then renormalize.
+      const beforeThreshold = match![0].indexOf('dot(planes,vec3(1.))')
+      const thresholdPos = match![0].indexOf('planes-.06')
+      expect(beforeThreshold).toBeGreaterThan(-1)
+      expect(beforeThreshold).toBeLessThan(thresholdPos)
+      const s0 = Math.max(1e-4, px + py + pz)
+      px /= s0
+      py /= s0
+      pz /= s0
+      px = Math.max(0, px - 0.06)
+      py = Math.max(0, py - 0.06)
+      pz = Math.max(0, pz - 0.06)
+      const s1 = Math.max(1e-4, px + py + pz)
+      return [px / s1, py / s1, pz / s1]
+    }
+    const cases: [number, number, number][] = [
+      [1, 1, 1],
+      [-1, 1, -1],
+      [1, 1, 0],
+      [0, 1, 0],
+      [0.6, 0.57, 0.56],
+    ]
+    for (const [x, y, z] of cases) {
+      const w = evalPlanes(x, y, z)
+      expect(w[0] + w[1] + w[2]).toBeCloseTo(1, 5)
+      expect(Math.max(...w)).toBeGreaterThanOrEqual(1 / 3 - 1e-5)
+    }
   })
 })

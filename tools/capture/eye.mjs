@@ -13,8 +13,16 @@ import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { VIEWS } from './scorecard.mjs'
+
+export function buildWorldUrl(baseUrl, world) {
+  const url = new URL(baseUrl)
+  if (world === 'sim') url.searchParams.set('world', 'sim')
+  else url.searchParams.delete('world')
+  return url.toString()
+}
 
 const DEFAULT_PORT = 5199
 const DEFAULT_VITE_PORT = 5189
@@ -132,44 +140,53 @@ async function loadGame(page, url) {
 
 async function runServe(opts) {
   let viteProc = null
+  let browser = null
   const baseUrl = opts.url ?? `http://127.0.0.1:${opts.vitePort}/`
-  if (!opts.url) {
-    console.error(`[eye] starting vite on ${baseUrl}`)
-    viteProc = spawn('npx', ['vite', '--host', '127.0.0.1', '--port', String(opts.vitePort), '--strictPort'], {
-      stdio: 'ignore',
-    })
-    await waitForUrl(baseUrl)
-    console.error(`[eye] vite ready`)
-  }
-  const browser = await chromium.launch({
-    headless: true,
-    executablePath: opts.chrome,
-    args: [
-      '--use-gl=angle',
-      '--use-angle=gl',
-      '--enable-gpu',
-      '--ignore-gpu-blocklist',
-    ],
-  })
-  const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, colorScheme: 'dark' })
-  const page = await context.newPage()
   const errors = []
-  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
-  page.on('console', (m) => {
-    if (m.type() === 'error') errors.push(`console: ${m.text()}`)
-  })
+  let page
   let currentWorld = opts.world === 'sim' ? 'sim' : 'analytic'
-  const startUrl = currentWorld === 'sim' ? `${baseUrl}?world=sim` : baseUrl
-  console.error(`[eye] loading ${startUrl}`)
-  await loadGame(page, startUrl)
-  console.error(`[eye] page ready (errors=${errors.length})`)
+  try {
+    if (!opts.url) {
+      console.error(`[eye] starting vite on ${baseUrl}`)
+      viteProc = spawn('npx', ['vite', '--host', '127.0.0.1', '--port', String(opts.vitePort), '--strictPort'], {
+        stdio: 'ignore',
+      })
+      await waitForUrl(baseUrl)
+      console.error(`[eye] vite ready`)
+    }
+    browser = await chromium.launch({
+      headless: true,
+      executablePath: opts.chrome,
+      args: [
+        '--use-gl=angle',
+        '--use-angle=gl',
+        '--enable-gpu',
+        '--ignore-gpu-blocklist',
+      ],
+    })
+    const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, colorScheme: 'dark' })
+    page = await context.newPage()
+    page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
+    page.on('console', (m) => {
+      if (m.type() === 'error') errors.push(`console: ${m.text()}`)
+    })
+    const startUrl = buildWorldUrl(baseUrl, currentWorld)
+    console.error(`[eye] loading ${startUrl}`)
+    await loadGame(page, startUrl)
+    console.error(`[eye] page ready (errors=${errors.length})`)
+  } catch (err) {
+    await browser?.close().catch(() => {})
+    if (viteProc) viteProc.kill()
+    throw err
+  }
 
   const ensureWorld = async (world, forceReload) => {
-    const wantUrl = world === 'sim' ? `${baseUrl}?world=sim` : baseUrl
-    if (world !== currentWorld || forceReload) {
+    const normalized = world === 'sim' ? 'sim' : 'analytic'
+    const wantUrl = buildWorldUrl(baseUrl, normalized)
+    if (normalized !== currentWorld || forceReload) {
       errors.length = 0
       await loadGame(page, wantUrl)
-      currentWorld = world
+      currentWorld = normalized
     }
   }
 
@@ -204,35 +221,50 @@ async function runServe(opts) {
           }
           if (req.url === '/snap') {
             const t0 = performance.now()
+            const names = body.views ?? ['B-exterior']
+            for (const name of names) {
+              if (!VIEWS[name]) throw new Error(`Unknown view: ${name}`)
+            }
             await ensureWorld(body.world ?? 'analytic', !!body.reload)
             const outDir = resolve(body.out ?? '/tmp/gg-eye')
             await mkdir(outDir, { recursive: true })
             const shots = {}
-            for (const name of body.views ?? ['B-exterior']) {
-              const view = VIEWS[name]
-              if (!view) throw new Error(`Unknown view: ${name}`)
-              await stageView(page, view, body.warmup ?? 45, body.aov ?? 'off')
-              await page.evaluate(() => window.__gg.stage.record(true))
-              await page.evaluate(() => window.__gg.stage.waitFrames(60))
-              const raw = await page.evaluate(() => window.__gg.stage.record(false))
-              const file = join(outDir, `${name}.png`)
-              await page.screenshot({ path: file })
-              const pct = (arr, q) => {
-                if (!arr?.length) return 0
-                const s = [...arr].sort((a, b) => a - b)
-                return Math.round(s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))] * 1000) / 1000
-              }
-              shots[name] = {
-                file,
-                gpu50: pct(raw?.gpuMs, 0.5),
-                gpu95: pct(raw?.gpuMs, 0.95),
-                cpu50: pct(raw?.cpuMs, 0.5),
-                calls: raw?.calls ?? 0,
-                tris: raw?.tris ?? 0,
-              }
+            const pct = (arr, q) => {
+              if (!arr?.length) return 0
+              const s = [...arr].sort((a, b) => a - b)
+              return Math.round(s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))] * 1000) / 1000
             }
-            if (body.aov && body.aov !== 'off') {
-              await page.evaluate(() => window.__gg.aov?.('off'))
+            try {
+              for (const name of names) {
+                const view = VIEWS[name]
+                await stageView(page, view, body.warmup ?? 45, body.aov ?? 'off')
+                let raw = null
+                await page.evaluate(() => window.__gg.stage.record(true))
+                try {
+                  await page.evaluate(() => window.__gg.stage.waitFrames(60))
+                  raw = await page.evaluate(() => window.__gg.stage.record(false))
+                } catch (err) {
+                  await page.evaluate(() => window.__gg?.stage?.record?.(false)).catch(() => {})
+                  throw err
+                }
+                const file = join(outDir, `${name}.png`)
+                await page.screenshot({ path: file })
+                shots[name] = {
+                  file,
+                  gpu50: pct(raw?.gpuMs, 0.5),
+                  gpu95: pct(raw?.gpuMs, 0.95),
+                  cpu50: pct(raw?.cpuMs, 0.5),
+                  calls: raw?.calls ?? 0,
+                  tris: raw?.tris ?? 0,
+                }
+              }
+            } finally {
+              await page
+                .evaluate(() => {
+                  window.__gg?.stage?.record?.(false)
+                  window.__gg?.aov?.('off')
+                })
+                .catch(() => {})
             }
             res.writeHead(200, { 'content-type': 'application/json' })
             res.end(
@@ -298,18 +330,21 @@ async function runClient(cmd, opts) {
   if (!r.ok) process.exit(1)
 }
 
-const { cmd, opts } = parseCli(process.argv.slice(2))
-if (cmd === 'serve') {
-  runServe(opts).catch((e) => {
-    console.error(e)
+const isDirectRun = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])
+if (isDirectRun) {
+  const { cmd, opts } = parseCli(process.argv.slice(2))
+  if (cmd === 'serve') {
+    runServe(opts).catch((e) => {
+      console.error(e)
+      process.exit(1)
+    })
+  } else if (cmd === 'snap' || cmd === 'inspect' || cmd === 'stop' || cmd === 'health') {
+    runClient(cmd, opts).catch((e) => {
+      console.error(e)
+      process.exit(1)
+    })
+  } else {
+    console.error('Usage: eye.mjs <serve|snap|inspect|stop|health> [options]')
     process.exit(1)
-  })
-} else if (cmd === 'snap' || cmd === 'inspect' || cmd === 'stop' || cmd === 'health') {
-  runClient(cmd, opts).catch((e) => {
-    console.error(e)
-    process.exit(1)
-  })
-} else {
-  console.error('Usage: eye.mjs <serve|snap|inspect|stop|health> [options]')
-  process.exit(1)
+  }
 }

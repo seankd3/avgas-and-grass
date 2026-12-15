@@ -22,8 +22,6 @@ const providers = import.meta.glob<{ createTerrainFields(): Fields | undefined }
   eager: true,
 })
 
-export const terrainAov = { value: 0 }
-
 export function terrain(
   scene: T.Scene,
   field: T.Texture,
@@ -31,6 +29,7 @@ export function terrain(
   branches: T.Texture,
   waterPool: WaterPool,
 ) {
+  const devAov = import.meta.env.DEV ? { value: 0 } : undefined
   const material = new T.MeshLambertMaterial()
   const crowns = crownAtlas()
   const bed = groundRelief()
@@ -64,7 +63,7 @@ export function terrain(
     shader.uniforms.pbrAlbedo = pbr.albedo
     shader.uniforms.pbrNormal = pbr.normal
     shader.uniforms.sunDir = { value: sunlight }
-    shader.uniforms.uAov = terrainAov
+    if (devAov) shader.uniforms.uAov = devAov
     const varyings =
       'varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up; varying vec4 land, strip, braid;\n'
     shader.vertexShader =
@@ -101,7 +100,7 @@ export function terrain(
       #endif
       uniform highp sampler2DArray bed;
       uniform vec3 sunDir;
-      uniform float uAov;
+      ${devAov ? 'uniform float uAov;' : ''}
       ${pbrTerrainLib}
       ${slabs}
       ${barShore}
@@ -435,16 +434,28 @@ export function terrain(
           float fresnel = grazing*grazing;
           outgoingLight += pool*vec3(.36,.49,.62)*(.02+.86*fresnel*fresnel);
         }
-        if(uAov>.5){
+        ${
+          devAov
+            ? `if(uAov>.5){
           if(uAov<1.5) outgoingLight = diffuseColor.rgb;
           else if(uAov<2.5) outgoingLight = wNorm * .5 + .5;
           else if(uAov<3.5) outgoingLight = vec3(rock, snow, canopy);
           else if(uAov<4.5) outgoingLight = vec3(bog, shore, upland);
           else outgoingLight = vec3(dot(reflectedLight.directDiffuse,vec3(.3,.6,.1)), dot(reflectedLight.indirectDiffuse,vec3(.3,.6,.1)), species.w);
+        }`
+            : ''
         }
         #include <opaque_fragment>
       `,
         )
   }
-  return stream(scene, material, waterPool, understory(branches, shadows), ridges.record)
+  const update = stream(scene, material, waterPool, understory(branches, shadows), ridges.record)
+  const setAov = devAov
+    ? (mode: number) => {
+        devAov.value = mode
+        return devAov.value
+      }
+    : undefined
+  if (setAov && update) return Object.assign(update, { setAov })
+  return update as typeof update & { setAov?: (mode: number) => number }
 }

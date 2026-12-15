@@ -1767,7 +1767,7 @@ if (import.meta.env.DEV)
     home,
     collision,
     perf: () => lastPerf,
-    aov: (mode: string | number) => world.setAov(mode),
+    aov: (mode: string | number) => world.setAov?.(mode) ?? 0,
     inspect(nx = 0.5, ny = 0.5) {
       camera.updateMatrixWorld()
       const ndcX = nx * 2 - 1

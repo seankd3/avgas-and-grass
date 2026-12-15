@@ -3,7 +3,7 @@ import { altitude, type Strip } from './land'
 import { shoulders } from './env/shoulders'
 import { forest } from './env/forest'
 import { glacialRiver } from './env/river'
-import { terrain, terrainAov } from './env/terrain'
+import { terrain } from './env/terrain'
 import { destinations } from './places/destinations'
 import { surfaceNoise, weather } from './env/weather'
 
@@ -20,16 +20,21 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
   const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool())
   const places = destinations(scene, obstacles, (s: Strip) => light.system.stripWind?.(s) ?? light.system.wind)
   const grass = shoulders(scene)
-  const aovModes: Record<string, number> = { off: 0, albedo: 1, normal: 2, masks: 3, biomes: 4, lighting: 5 }
+  const devAov = import.meta.env.DEV
+    ? {
+        setAov(mode: string | number) {
+          const aovModes: Record<string, number> = { off: 0, albedo: 1, normal: 2, masks: 3, biomes: 4, lighting: 5 }
+          const next = typeof mode === 'number' ? mode : (aovModes[mode] ?? 0)
+          return ground.setAov?.(next) ?? 0
+        },
+      }
+    : {}
   return {
     obstacles,
     weather: light.system,
     clouds: light.clouds,
     prepareReflection: river.prepare,
-    setAov(mode: string | number) {
-      terrainAov.value = typeof mode === 'number' ? mode : (aovModes[mode] ?? 0)
-      return terrainAov.value
-    },
+    ...devAov,
     update(camera: T.Camera, focus: T.Vector3) {
       const seconds = performance.now() * 0.001
       grass(camera.position)

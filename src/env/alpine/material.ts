@@ -35,8 +35,9 @@ export const highCountry = /* glsl */ `
   vec3 planes = abs(axis);
   vec3 planes2 = planes*planes;
   planes = planes2*planes2*planes2;
-  // Drop negligible (<6%) triplanar axes continuously so most slopes evaluate
-  // only 1 projection plane and corners at most 2.
+  // Normalize before thresholding so steep 3-axis diagonal normals stay on the
+  // unit simplex (max >= 1/3 > .06) and never collapse to zero weights.
+  planes /= max(1e-4,dot(planes,vec3(1.)));
   planes = max(vec3(0.),planes-.06);
   planes /= max(1e-4,dot(planes,vec3(1.)));
   if(rock>0. && extent<1.){

@@ -229,8 +229,16 @@ export class Career {
     const here = x === undefined || z === undefined ? undefined : placeAt(this.places, x, z)
     const ways = (a: Active) => {
       const items = this.cargoOf(a.job.id)
-      const aboard = items.find((c) => c.at === 'aboard')
-      if (aboard) return { rank: 0, to: aboard.spec.drop ?? a.job.to }
+      // Ordered circuit deliveries must deliver the current leg's shipment before the next stop.
+      if (a.job.circuit) {
+        const next = items.find((c) => c.at !== 'delivered' && (!c.spec.drop || c.spec.drop === a.job.to))
+        if (next) {
+          if (next.at === 'aboard') return { rank: 0, to: a.job.to }
+          if (['pad', 'ground', 'following'].includes(next.at))
+            return { rank: 2, to: placeAt(this.places, next.x, next.z)?.id ?? a.job.from }
+        }
+      }
+      if (items.some((c) => c.at === 'aboard')) return { rank: 0, to: a.job.to }
       if (a.job.search) return a.found ? undefined : { rank: 1, to: a.job.search.near }
       const waiting = items.find((c) => ['pad', 'ground', 'following'].includes(c.at))
       if (waiting) return { rank: 2, to: placeAt(this.places, waiting.x, waiting.z)?.id ?? a.job.from }

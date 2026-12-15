@@ -95,7 +95,12 @@ export function departureStrip(
   if (!plane.ground) return undefined
   if (plane.wheelContacts?.some((w) => w.water > 0)) return undefined
   if (altitude && altitude(plane.x, plane.z) <= 0) return undefined
-  const strip = placeAt(places, plane.x, plane.z, 0)
+  // Match land.ts runway() strict interior bounds (< width/2, < length/2).
+  const strip = places.find((p) => {
+    const dx = plane.x - p.x, dz = plane.z - p.z
+    const c = Math.cos(p.heading), s = Math.sin(p.heading)
+    return Math.abs(dx * c + dz * s) < p.width / 2 && Math.abs(dx * s - dz * c) < p.length / 2
+  })
   return strip && strip.surface !== 'water' ? strip : undefined
 }
 export interface WorldState {
@@ -103,6 +108,15 @@ export interface WorldState {
   plane: PlaneState
   camera: T.Camera
   eye?: T.Vector3 // the player's eye on foot
+}
+export function planeSample(world: Pick<WorldState, 'mode' | 'plane' | 'eye'>, running?: boolean): Sample {
+  return {
+    ...world.plane,
+    groundSpeed: world.plane.groundSpeed,
+    mode: world.mode,
+    running,
+    eye: world.eye && { x: world.eye.x, z: world.eye.z },
+  }
 }
 // External facts the career listens for.
 export type Notice = { type: 'refueled'; liters: number; place?: string }
@@ -409,7 +423,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     radio.listener = listener(world) // before anything this frame says a line
     if (world.mode !== 'home') {
       model.advance((dt * timeScale) / 60, weatherFactor())
-      const sample: Sample = { ...world.plane, mode: world.mode, running: deps.engineRunning?.(), eye: world.eye && { x: world.eye.x, z: world.eye.z } }
+      const sample = planeSample(world, deps.engineRunning?.())
       model.observe(sample, (dt * timeScale) / 60)
     }
     for (const m of port.update(dt, { eye: world.eye })) model.moved(m.id, m.x, m.z)

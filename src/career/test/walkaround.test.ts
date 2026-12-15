@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { aboard, changed } from '../aboard'
 import { cargoJolt } from '../loadsheet'
 import { freight } from '../freight'
-import { departureStrip } from '../index'
+import { departureStrip, planeSample } from '../index'
 import { Career, freshState } from '../model'
 import { loadRows } from '../paper'
 import { migrate } from '../save'
@@ -119,13 +119,17 @@ it('writes the live aircraft figures and strip margin on the paper sheet', () =>
   expect(loadRows(c.sheet(), 70, live)[0]).toEqual([expect.stringContaining('SECURED'), false])
 })
 
-it('points GPS at staged circuit freight where it sits instead of returning to home base', () => {
+it('points GPS at staged circuit freight where it sits and enforces leg-1 pickup before leg 2', () => {
   const { c, job, port } = setup()
   const [home, first, second] = places
   const [crate, food] = job.cargo
-  expect(port.load(crate.id, 'rear')).toBe(true)
+  // Loading only second-leg food while first-leg crate is still at home must not send GPS to stop 2.
   expect(port.load(food.id, 'baggage')).toBe(true)
-  // Unload the second-leg food onto the ground at Otter Bar BEFORE delivering the crate.
+  expect(c.leg(first.x, first.z)).toEqual(home)
+  expect(c.leg(home.x, home.z)).toBeUndefined()
+  // Now load crate too, fly to Otter Bar, and unload food BEFORE delivering crate.
+  expect(port.load(crate.id, 'rear')).toBe(true)
+  expect(c.leg(home.x, home.z)).toEqual(first)
   c.unload(food.id, first.x, first.z)
   c.unload(crate.id, first.x, first.z)
   // From elsewhere (e.g. airborne or at home), GPS must direct back to Otter Bar where food sits.
@@ -137,15 +141,31 @@ it('points GPS at staged circuit freight where it sits instead of returning to h
   expect(c.leg(first.x, first.z)).toEqual(second)
 })
 
-it('suppresses runway takeoff estimates when off-strip or on water', () => {
+it('suppresses runway takeoff estimates when off-strip, on the exact boundary edge or on water', () => {
   const spruce = places[0]
   const dry = () => 12
   const sea = () => 0
   // Inside Spruce Creek runway rectangle -> returns Spruce Creek.
   expect(departureStrip(places, { x: spruce.x, z: spruce.z, ground: true }, dry)).toEqual(spruce)
+  // Exact boundary edge (width/2) matches land.ts runway() strict '<' exclusion -> undefined.
+  expect(departureStrip(places, { x: spruce.x + spruce.width / 2, z: spruce.z, ground: true }, dry)).toBeUndefined()
   // 48 m beyond Spruce Creek's runway edge -> off-strip, no runway estimate.
   expect(departureStrip(places, { x: spruce.x + spruce.width / 2 + 48, z: spruce.z, ground: true }, dry)).toBeUndefined()
   // Submerged wheels or water altitude -> suppressed even inside bounds.
   expect(departureStrip(places, { x: spruce.x, z: spruce.z, ground: true, wheelContacts: [{ water: 0.2 }] }, dry)).toBeUndefined()
   expect(departureStrip(places, { x: spruce.x, z: spruce.z, ground: true }, sea)).toBeUndefined()
+})
+
+it('reads prototype groundSpeed getter from Plane into career observe() in headwind', async () => {
+  const { Plane } = await import('../../flight')
+  const { c } = setup()
+  const p = new Plane()
+  p.place(places[0].x, places[0].z, places[0].heading)
+  p.speed = 3 // 3 m/s headwind airspeed while parked (vx=vz=0 => prototype getter groundSpeed===0)
+  expect(p.groundSpeed).toBe(0)
+  const sample = planeSample({ mode: 'walk', plane: p })
+  expect(sample.groundSpeed).toBe(0)
+  c.state.plane.damage.parts.frame = 0.6
+  c.observe(sample, 0)
+  expect(c.repair('damage')).toBe(true)
 })

@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import { shoulders } from '../env/shoulders'
 import { understory } from '../env/understory'
 import { treeline } from '../env/treeline'
+import { cascades } from '../env/water/cascades'
 import { grass } from '../fx/brush'
 import { rotation } from '../fx/engine'
 import { propeller } from '../sim/gear'
@@ -181,4 +182,31 @@ it('skips wxIntegrate on non-fog interior materials while preserving daylight en
   ) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
   sky.material.dispose()
   expect(cabin.envMapIntensity).toBe(0.8)
+})
+
+it('fogs sceneLit cascade and mist shaders without double-multiplying wxLight and uses billboard mvPosition for mist', () => {
+  const scene = new T.Scene(), field = new T.Texture()
+  const { system } = weather(scene, field)
+  cascades(scene, field, { value: 0 })
+  system.update(new T.PerspectiveCamera())
+  const meshes = scene.children.filter(
+    (o): o is T.Mesh => o instanceof T.Mesh && o.material instanceof T.ShaderMaterial && !!o.material.userData?.sceneLit,
+  )
+  expect(meshes.length).toBeGreaterThanOrEqual(2)
+  const mistMesh = meshes.find((m) => m.geometry instanceof T.PlaneGeometry)!
+  const fallMesh = meshes.find((m) => !(m.geometry instanceof T.PlaneGeometry))!
+  expect(mistMesh).toBeDefined()
+  expect(fallMesh).toBeDefined()
+  for (const mesh of [mistMesh, fallMesh]) {
+    const mat = mesh.material as T.ShaderMaterial
+    const compiled = compile(mat, mat)
+    expect(compiled.fragmentShader).toContain('wxIntegrate(gl_FragColor.rgb')
+    expect(compiled.fragmentShader).not.toContain('gl_FragColor.rgb *= wxLight;')
+  }
+  const compiledMist = compile(mistMesh.material as T.ShaderMaterial, mistMesh.material as T.ShaderMaterial)
+  expect(compiledMist.vertexShader).toContain('wxRay=(vec4(mvPosition.xyz,0.)*viewMatrix).xyz;')
+  const sky = scene.children.find(
+    (o) => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry,
+  ) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
+  sky.material.dispose()
 })

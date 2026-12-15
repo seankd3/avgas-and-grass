@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { altitude, bank, clamp } from '../../land'
+import { Atmosphere } from '../../weather/atmosphere'
 
 // Highest elevation angle, in degrees, of terrain within each depth band.
 function skyline(at: number[], heading: number, bands: number[]) {
@@ -86,4 +87,13 @@ it('stays continuous where spurs cross the backbone and at the Gulf', () => {
     const z = 19500 - 5500 * t * t * (3 - 2 * t)
     expect(Math.abs(altitude(x, z - 0.01) - altitude(x, z + 0.01))).toBeLessThan(0.1)
   }
+})
+
+it('preserves boundary wind physics inside the chart where upstream probes cross the edge', () => {
+  const weather = new Atmosphere()
+  weather.set('rain', 0)
+  weather.advance(1 / 120, { x: 21380, y: 200, z: -21980, speed: 35 })
+  const w = weather.windAt(21380, 200, -21980)
+  // Original boundary profile produces ~+0.731 m/s vertical wind at this corner.
+  expect(w.y).toBeCloseTo(0.731, 2)
 })

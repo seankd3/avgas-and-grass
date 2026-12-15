@@ -1,5 +1,4 @@
 type FieldOps = {
-  clamp: (n: number, lo?: number, hi?: number) => number
   blend: (a: number, b: number, t: number) => number
   smooth: (a: number, b: number, x: number) => number
   noise: (x: number, z: number) => number
@@ -38,8 +37,15 @@ export function massif(x: number, z: number, distance: number, ops: FieldOps) {
   const front = smooth(0, 900 + 5700 * bench * bench, distance)
   // Continue the northern ice divide right from the boundary.
   const ice = smooth(-5900, -22400, z) * smooth(21000, 12400, x)
+  // Preserve the original exterior profile across the 250 m simulation margin
+  // so 220 m upstream wind probes for in-bounds aircraft never change.
+  const baseLift = 34 + 110 * noise(x / 1300, z / 1680) +
+    (110 + 1190 * range) * (0.24 + ribs) * (0.86 + warp * 0.55)
+  const baseFoothills = blend(65 + 155 * ribs, baseLift, front) + ice * (520 + 420 * ribs)
+  if (distance <= 250) return baseFoothills
   const foothills = blend(65 + 155 * ribs, lift, front) + ice * (520 + 420 * ribs)
-  if (gulf >= 1) return foothills
+  const blendOut = smooth(250, 1200, distance)
+  if (gulf >= 1) return blend(baseFoothills, foothills, blendOut)
 
   // Distance beyond a rounded ring, so corners don't trace a square.
   const ring = Math.sqrt(Math.sqrt(x * x * x * x + z * z * z * z)) - 22000
@@ -82,5 +88,6 @@ export function massif(x: number, z: number, distance: number, ops: FieldOps) {
   const ridges = smax(smax(backbone, spur, 220), middle, 220)
   const mountains = ridges * (0.9 + 0.1 * ribs) + 300 * (ribs - 0.7) * smooth(250, 1400, ridges)
   // Narrow the blend toward the Gulf so it meets the early return exactly.
-  return smax(foothills, mountains * (1 - gulf), 1 + 179 * (1 - gulf))
+  const shaped = smax(foothills, mountains * (1 - gulf), 1 + 179 * (1 - gulf))
+  return blend(baseFoothills, shaped, blendOut)
 }

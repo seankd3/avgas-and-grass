@@ -178,11 +178,5 @@ export function skyRadiance() {
     data.set(next)
     map.needsUpdate = true
   }
-  function sample(y: number, cosAz: number, out: Color) {
-    const index = 4 * (Math.round((size - 1) * Math.sqrt(clamp(y))) * size +
-      Math.round((size - 1) * Math.sqrt(clamp(0.5 - 0.5 * cosAz))))
-    return out.setRGB(DataUtils.fromHalfFloat(data[index]), DataUtils.fromHalfFloat(data[index + 1]),
-      DataUtils.fromHalfFloat(data[index + 2]))
-  }
-  return { update, map, direct, diffuse, sample }
+  return { update, map, direct, diffuse }
 }

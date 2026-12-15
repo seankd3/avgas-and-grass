@@ -107,10 +107,13 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
           // inside the ragged corner band so adjacent seals cross-fade cleanly
           // without paying an extra fetch across the whole pane.
           vec2 warp=coarse.rg*.09;
+          vec2 uvH=vec2(pane.x*23.,sill.y*4.6)+warp;
+          vec2 uvV=vec2(pane.y*23.,sill.x*4.6)+warp;
+          vec2 dHx=dFdx(uvH), dHy=dFdy(uvH), dVx=dFdx(uvV), dVy=dFdy(uvV);
           float meet=smoothstep(-.11,.11,sill.y-sill.x+.14*(coarse.b-.5));
-          float feathers=meet<=0. ? texture2D(grain,vec2(pane.x*23.,sill.y*4.6)+warp).b
-            : meet>=1. ? texture2D(grain,vec2(pane.y*23.,sill.x*4.6)+warp).b
-            : clamp(.5+(mix(texture2D(grain,vec2(pane.x*23.,sill.y*4.6)+warp).b,texture2D(grain,vec2(pane.y*23.,sill.x*4.6)+warp).b,meet)-.5)*inversesqrt(meet*meet+(1.-meet)*(1.-meet)),0.,1.);
+          float feathers=meet<=0. ? textureGrad(grain,uvH,dHx,dHy).b
+            : meet>=1. ? textureGrad(grain,uvV,dVx,dVy).b
+            : clamp(.5+(mix(textureGrad(grain,uvH,dHx,dHy).b,textureGrad(grain,uvV,dVx,dVy).b,meet)-.5)*inversesqrt(meet*meet+(1.-meet)*(1.-meet)),0.,1.);
           float reach=(.03+.4*wet.z)*(.3+1.55*smoothstep(.28,.72,coarse.r));
           float front=edge/max(reach,.001)+.9*(feathers-.5);
           float frost=(1.-smoothstep(.55,1.15,front))*(.42+.62*feathers);

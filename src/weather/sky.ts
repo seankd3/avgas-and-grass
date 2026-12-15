@@ -70,7 +70,8 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
     if (m instanceof T.MeshStandardMaterial && m.envMap) baked.set(m, m.envMapIntensity)
     const prepare = m.onBeforeCompile, getKey = m.customProgramCacheKey
     const additive = m.blending === T.AdditiveBlending
-    const unlit = m instanceof T.ShaderMaterial || (m instanceof T.PointsMaterial && m.alphaToCoverage) ||
+    const sceneLit = !!m.userData?.sceneLit
+    const unlit = (m instanceof T.ShaderMaterial && !sceneLit) || (m instanceof T.PointsMaterial && m.alphaToCoverage) ||
       (m instanceof T.MeshBasicMaterial && (m.vertexColors || m.alphaToCoverage))
     const key = getKey.call(m) + (ground ? '-wet-land' : water ? '-mist-water' : '-mist') +
       (unlit ? '-sky-fill' : '') + (additive ? '-additive' : '') + (debug ? '-transmission' : '')
@@ -160,7 +161,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
     const ground = !!o.geometry.getAttribute('biome')
     const pilotOnly = isPilotOnly(o)
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-      const water = m instanceof T.ShaderMaterial && (
+      const water = !m.userData?.sceneLit && m instanceof T.ShaderMaterial && (
         !!o.geometry.getAttribute('flow') ||
         (o.geometry instanceof T.PlaneGeometry && m.uniforms.field?.value === uniforms.wxField.value &&
           !!m.uniforms.sun && !!m.uniforms.time)

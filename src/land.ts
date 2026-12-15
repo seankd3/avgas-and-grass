@@ -322,7 +322,7 @@ export function relief(x: number, z: number, octaves = 7) {
 // Beyond the surveyed valleys the divide's profile continues into foothills
 // and offshore islands. Vary the width of the transition so the first
 // summit doesn't trace a square around the chart.
-const divideOps = { blend, clamp, noise, relief, smooth }
+const divideOps = { blend, noise, relief, smooth }
 
 function exterior(x: number, z: number, shore: number, distance: number) {
   if (shore <= 0) return Math.max(-26, shore * 0.16)

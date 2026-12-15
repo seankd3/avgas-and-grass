@@ -227,6 +227,7 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         #include <fog_fragment>
       }`,
   })
+  mist.userData.sceneLit = true
   mist.onBeforeRender = light
   for (const source of headwaters) {
     if (!source.rise) continue
@@ -244,6 +245,7 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
       vertexShader,
       fragmentShader,
     })
+    material.userData.sceneLit = true
     material.onBeforeRender = light
     const mesh = new T.Mesh(cascadeGeometry(source), material)
     mesh.renderOrder = 4

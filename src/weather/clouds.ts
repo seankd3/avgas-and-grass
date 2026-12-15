@@ -52,6 +52,27 @@ export function cloudVolume() {
   return map
 }
 
+export const cloudCoverage = /* glsl */ `
+  // Fair-weather cumulus organizes over the land, not around the viewer.
+  // Fixed world metres: sinking air keeps one long lane open down the main
+  // valley, and cloud collects over the flanking ranges. The coverage
+  // field roughens the lane edge so its shoulders break into fragments.
+  float wxRegion(vec2 w,float cell){
+    float axis=170.+520.*sin((w.y+2000.)/6100.)+240.*sin(w.y/2300.);
+    float along=1.-smoothstep(9000.,17000.,abs(w.y+3000.));
+    float lane=(1.-smoothstep(500.,1500.,abs(w.x-axis)+1300.*(cell-.5)))*along;
+    float east=w.x-5600.-1300.*sin(w.y/7300.+.8);
+    float west=w.x+4300.-900.*sin(w.y/5100.+1.3);
+    float ranges=exp(-east*east/1.2e7)+.8*exp(-west*west/9.e6);
+    return .03+.12*ranges-.30*lane;
+  }
+  float wxCoverage(vec2 advected,float lod,float organized){
+    float cell=textureLod(wxField,advected/4740.*.47,lod).b;
+    return cell+organized*wxRegion(advected+wxDrift,cell);
+  }
+  float wxOrganization(){ return 1.-smoothstep(.42,.78,wxDeck.z); }
+`
+
 // March a finite cloud volume in metres. The same point has the same
 // density from either side of the deck. The sun probe gives the lobes
 // self-shadow and warm, translucent rims against the cool undersides.
@@ -68,19 +89,7 @@ export const cumulus = `
   float billows(vec3 p,float lod){
     return textureLod(wxVolume,p,lod).r;
   }
-  // Fair-weather cumulus organizes over the land, not around the viewer.
-  // Fixed world metres: sinking air keeps one long lane open down the main
-  // valley, and cloud collects over the flanking ranges. The coverage
-  // field roughens the lane edge so its shoulders break into fragments.
-  float wxRegion(vec2 w,float cell){
-    float axis=170.+520.*sin((w.y+2000.)/6100.)+240.*sin(w.y/2300.);
-    float along=1.-smoothstep(9000.,17000.,abs(w.y+3000.));
-    float lane=(1.-smoothstep(500.,1500.,abs(w.x-axis)+1300.*(cell-.5)))*along;
-    float east=w.x-5600.-1300.*sin(w.y/7300.+.8);
-    float west=w.x+4300.-900.*sin(w.y/5100.+1.3);
-    float ranges=exp(-east*east/1.2e7)+.8*exp(-west*west/9.e6);
-    return .03+.12*ranges-.30*lane;
-  }
+  ${cloudCoverage}
   vec4 marchClouds(vec3 d,float start,float end,float mu,vec3 horizon,float limit,out float hitT){
     hitT=clamp(.5*(start+min(end,limit)),100.,26000.);
     if(wxDeck.z<=.001) return vec4(0.,0.,0.,1.);
@@ -99,7 +108,7 @@ export const cumulus = `
     float backlight=pow(mu,12.);
     float shade=wxHaze.w;
     // Regional organization gives way as the deck closes towards overcast.
-    float organized=1.-smoothstep(.42,.78,wxDeck.z);
+    float organized=wxOrganization();
     for(int i=0;float(i)+jitter<steps;i++){
       float nearT=start+float(i)*stride;
       if(nearT>=limit) break;
@@ -108,8 +117,7 @@ export const cumulus = `
       vec3 at=eye+t*d;
       float h=clamp(at.y/wxDeck.y,0.,1.);
       vec3 p=at/4740.;
-      float cell=textureLod(wxField,p.xz*.47,max(.5,lod+1.45)).b;
-      float coverage=cell+organized*wxRegion(at.xz+wxDrift,cell);
+      float coverage=wxCoverage(at.xz,max(.5,lod+1.45),organized);
       // Two families. Congested cores stack towards the deck top with
       // flat bases. Marginal cover only lets the largest lobes through as
       // low, ragged fragments.

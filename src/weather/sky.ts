@@ -5,6 +5,7 @@ import { reflectLayer } from '../render/reflection'
 import type { SkyClock } from '../sky/clock'
 import { daylight } from '../sky/lighting'
 import { dome } from '../sky/dome'
+import { shadowSampling } from './cloudShadow'
 import { cloudVolume } from './clouds'
 import { groundDusting, groundRain } from './groundResponse'
 import { air, airSurface } from './fog'
@@ -28,12 +29,12 @@ export function setSurfaceMaterial(mesh: T.Mesh, material: T.Material | T.Materi
 function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: boolean) {
   const bindings = new Map<T.Material, () => void>()
   const baked = new Map<T.MeshStandardMaterial, number>()
-  function patch(m: T.Material, ground: boolean, water: boolean, skipFog = false) {
+  function patch(m: T.Material, ground: boolean, water: boolean, skipFog: boolean, aircraft?: T.Vector3) {
     if (bindings.has(m)) return
     // World ShaderMaterials opt in with fog, the final mvPosition and
     // the tone mapping chunk. Screen copies and cockpit overlays stay local.
     const noFog = skipFog || (!water && (!('fog' in m) || !m.fog))
-    if (noFog) {
+    if (noFog && !(aircraft && m instanceof T.MeshStandardMaterial)) {
       if (m instanceof T.MeshStandardMaterial && m.envMap) {
         baked.set(m, m.envMapIntensity)
         function restoreEnv() {
@@ -77,10 +78,34 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
       (m instanceof T.MeshBasicMaterial && (m.vertexColors || m.alphaToCoverage))
     const key = getKey.call(m) + (ground ? '-wet-land' : water ? '-mist-water' : '-mist') +
       (unlit ? '-sky-fill' : '') + (additive ? '-additive' : '') + (debug ? '-transmission' : '')
-    m.customProgramCacheKey = () => key
+    m.customProgramCacheKey = () => key + (aircraft ? noFog ? '-cabin' : '-airframe' : '')
     m.onBeforeCompile = function (shader, renderer) {
       prepare.call(this, shader, renderer)
       Object.assign(shader.uniforms, uniforms)
+      // Direct terms only. Baked brush uses a fixed sky fraction, while
+      // tree impostors and river shaders separate fill from the sun.
+      if (shader.fragmentShader.includes('#include <lights_fragment_end>')) {
+        // The near draw rebases matrixWorld but leaves the aircraft's
+        // simulation position intact. Use it for the entire airframe.
+        const point = aircraft ? 'wxAircraft' : 'cameraPosition+wxRay'
+        if (aircraft) {
+          shader.uniforms.wxAircraft = { value: aircraft }
+          shader.fragmentShader = 'uniform vec3 wxAircraft;\n' + shader.fragmentShader
+        }
+        shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `
+            #include <lights_fragment_end>
+            float wxBeam=wxDirect(${point});
+            reflectedLight.directDiffuse *= wxBeam;
+            reflectedLight.directSpecular *= wxBeam;`)
+      } else if (m instanceof T.MeshBasicMaterial && m.alphaToCoverage) {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
+          #include <color_fragment>
+          diffuseColor.rgb *= mix(.45,1.,wxDirect(cameraPosition+wxRay));`)
+      }
+      if (noFog) {
+        shader.fragmentShader = 'uniform vec4 wxDeck; uniform vec3 wxSun;\n' + shadowSampling + shader.fragmentShader
+        return
+      }
       const vars = 'varying vec3 wxRay;\n'
       const ray = water
         ? '(modelMatrix*vec4(position,1.)).xyz-cameraPosition'
@@ -107,7 +132,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
       const wet = ground ? groundRain : ''
       // The first few metres include the shifted cockpit and instruments.
       shader.fragmentShader =
-        vars + (debug ? air : airSurface) +
+        vars + (debug ? air : airSurface) + shadowSampling + '#define WX_CLOUD_LIGHT 1\n' +
         shader.fragmentShader
           .replace('#include <fog_fragment>', '')
           .replace('#include <tonemapping_fragment>', `
@@ -140,22 +165,22 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
     bindings.set(m, restore)
     m.addEventListener('dispose', restore)
   }
-  function isPilotOnly(o: T.Object3D) {
-    for (let p: T.Object3D | null = o; p; p = p.parent) if (p.userData?.pilot) return true
-    return false
-  }
   function bind(o: T.Object3D) {
     if (o instanceof T.Group || o instanceof T.Mesh) o.addEventListener('childadded', added)
     if (!(o instanceof T.Mesh || o instanceof T.Points || o instanceof T.Line || o instanceof T.Sprite)) return
     const ground = !!o.geometry.getAttribute('biome')
-    const pilotOnly = isPilotOnly(o)
+    let aircraft: T.Vector3 | undefined, pilotOnly = false
+    for (let p: T.Object3D | null = o; p; p = p.parent) {
+      if (p.userData.pilot) pilotOnly = true
+      if (p.userData.aircraft) aircraft = p.position
+    }
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
       const water = !m.userData?.sceneLit && m instanceof T.ShaderMaterial && (
         !!o.geometry.getAttribute('flow') ||
         (o.geometry instanceof T.PlaneGeometry && m.uniforms.field?.value === uniforms.wxField.value &&
           !!m.uniforms.sun && !!m.uniforms.time)
       )
-      patch(m, ground, water, pilotOnly)
+      patch(m, ground, water, pilotOnly, pilotOnly ? undefined : aircraft)
     }
   }
   const added = ({ child }: { child: T.Object3D }) => child?.traverse(bind)
@@ -197,6 +222,9 @@ export function skyDome(
     wxHaze: { value: new T.Vector4(0, atmosphere.conditions.mist, 0, 0) },
     wxDrift: { value: new T.Vector2() },
     wxSnow: { value: 0 },
+    wxFall: { value: new T.Vector4() },
+    wxCloudShadow: { value: null as T.Texture | null },
+    wxShadowOrigin: { value: new T.Vector4() },
     wxJitter: { value: 0 },
     wxPostCloud: { value: 0 },
     wxUseCloudMap: { value: 0 },
@@ -204,6 +232,8 @@ export function skyDome(
     wxInvRes: { value: new T.Vector2(1, 1) },
   }
   const surfaceUniforms = {
+    wxCloudShadow: uniforms.wxCloudShadow,
+    wxShadowOrigin: uniforms.wxShadowOrigin,
     wxVolume: uniforms.wxVolume,
     wxField: uniforms.wxField,
     wxSun: uniforms.wxSun,
@@ -290,6 +320,9 @@ export function skyDome(
     uniforms.wxHaze.value.set(Math.max(0, 2.3 / c.range - 0.00039), c.mist, atmosphere.wetness, overcast)
     uniforms.wxDrift.value.set(atmosphere.driftX, atmosphere.driftZ)
     uniforms.wxSnow.value = c.snow
+    const curtain = Math.max(c.rain, c.snow, .28 * smooth(.45, .75, c.cover))
+    const shafts = smooth(.04, .16, clock.sun.y) * smooth(.18, .35, c.cover) * (1 - smooth(.62, .84, c.cover))
+    uniforms.wxFall.value.set(c.wx / 12, c.wz / 12, curtain, shafts)
     viewVisibility.set(camera, debug ? 0 : visibility)
     return visibility
   }

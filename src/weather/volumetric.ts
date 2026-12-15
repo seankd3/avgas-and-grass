@@ -3,6 +3,44 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { fullscreen } from '../render/upscale'
 import { depth } from '../render/post/occlusion'
 import { air } from './fog'
+import { cloudShadow, shadowSampling } from './cloudShadow'
+
+// Integrate only the visible air below the base. The same premultiplied
+// transform works over both sky radiance and the depth-clipped scene.
+const valley = /* glsl */ `
+  ${shadowSampling}
+  uniform vec4 wxFall; // horizontal fall slope, precipitation, shaft strength
+  vec4 wxValley(vec4 background,vec3 d,float limit,float mu,float cloudTrans){
+    float forwardLight=wxFall.w*smoothstep(.50,.97,mu);
+    if(wxFall.z+forwardLight<=0.) return background;
+    vec2 span=wxInterval(-20.,wxDeck.x,d.y,min(limit,9600.));
+    float len=span.y-span.x;
+    if(len<1.) return background;
+    // Looking down through a gap, the deck is in front of the curtain.
+    // Gate its contribution by the remaining light through that deck.
+    float visible=mix(1.,cloudTrans,smoothstep(0.,60.,cameraPosition.y-wxDeck.x));
+    float rain=0., light=0.;
+    // Concentrate samples close to the observer in short visibility.
+    float reach=min(len,9600./(1.+5.*wxFall.z));
+    for(int i=0;i<4;i++){
+      float t=span.x+reach*(float(i)+.5)*.25;
+      vec3 p=cameraPosition+t*d;
+      float weight=smoothstep(50.,360.,t)*(1.-smoothstep(4500.,9600.,t));
+      if(wxFall.z>0.){
+        vec2 source=p.xz-wxFall.xy*(wxDeck.x-p.y);
+        float core=wxColumn(source).g;
+        float streak=textureLod(wxField,(source-wxDrift)/850.,1.5).b;
+        float ground=smoothstep(-20.,min(160.,.45*wxDeck.x),p.y);
+        rain+=weight*ground*core*(.35+smoothstep(.32,.68,streak));
+      }
+      if(forwardLight>0.) light+=weight*smoothstep(.42,.99,wxDirect(p));
+    }
+    float opacity=visible*(1.-exp(-rain*wxFall.z*reach*.00016));
+    vec3 veil=wxLight*wxAir*mix(vec3(.40,.49,.61),vec3(.96),wxSnow);
+    vec3 shaft=wxLight*vec3(1.,.82,.58)*visible*forwardLight*light*reach*.0000014;
+    return vec4(mix(background.rgb,veil,opacity)+shaft,background.a*(1.-opacity));
+  }
+`
 
 export type VolumetricClouds = ReturnType<typeof createVolumetricClouds>
 
@@ -20,6 +58,7 @@ const skyFrag = /* glsl */ `
   varying vec2 vUv;
   #define cameraPosition wxCamPos
   ${air}
+  ${valley}
   // 5-tap Catmull-Rom history lookup (collapsing the inner cubic lobes into one
   // hardware bilinear tap) prevents repeated temporal reprojection from smearing
   // fine cumulus wisps across camera turns.
@@ -89,6 +128,7 @@ const skyFrag = /* glsl */ `
     float lowTrans=exp(-tau);
     float trans=aerial*cloud.a*lowTrans;
     vec4 curr=vec4(wxLight*mix(haze,scatter,lowTrans),trans);
+    curr=wxValley(curr,d,path,mu,cloud.a);
     if(hitSlab && wxHistoryValid>.5){
       vec3 rel=d*hitT+wxCamDelta-vec3(wxDriftDelta.x,0.,wxDriftDelta.y);
       float pz=dot(rel,wxPrevFwd);
@@ -122,6 +162,7 @@ const sceneFrag = /* glsl */ `
   ${depth}
   #define cameraPosition wxCamPos
   ${air}
+  ${valley}
   void main(){
     float z=distanceAt(vUv);
     if(z>=clipPlanes.y*.97 || z<=wxMinBound){
@@ -135,14 +176,14 @@ const sceneFrag = /* glsl */ `
     float sdy=abs(d.y)<1e-6 ? 1e-6 : d.y;
     vec2 dt=wxSlabRel/sdy;
     vec2 bound=clamp(vec2(min(dt.x,dt.y),max(dt.x,dt.y)),0.,26000.);
+    float mu=max(0.,dot(d,wxSun));
     if(min(limit,bound.y)<=bound.x){
-      gl_FragColor=vec4(0.,0.,0.,1.);
+      gl_FragColor=wxValley(vec4(0.,0.,0.,1.),d,limit,mu,1.);
       return;
     }
     float base=wxDeck.x;
     float rim=wxRim();
     vec3 eye=cameraPosition-vec3(wxDrift.x,0.,wxDrift.y);
-    float mu=max(0.,dot(d,wxSun));
     float sunward=pow(mu,5.);
     vec2 deck;
     float path, hitT;
@@ -161,7 +202,7 @@ const sceneFrag = /* glsl */ `
     float trans=cloud.a*t1;
     vec3 inscatter=wxLight*(cloudLit*tFull+hazeFull*(1.-tFull)-haze0*(1.-t0)*trans);
     float blend=smoothstep(4.,9.,limit);
-    gl_FragColor=vec4(inscatter*blend,mix(1.,trans,blend));
+    gl_FragColor=wxValley(vec4(inscatter*blend,mix(1.,trans,blend)),d,path,mu,cloud.a);
   }
 `
 
@@ -196,6 +237,9 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
   const clipPlanes = new T.Vector2()
   let minBound = 0
 
+  const quad = new FullScreenQuad()
+  const shadow = cloudShadow(uniforms, quad)
+  const compositeSlab = new T.Vector2()
   const skyMat = new T.ShaderMaterial({
     vertexShader: fullscreen,
     fragmentShader: skyFrag,
@@ -247,7 +291,6 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     },
   })
 
-  const quad = new FullScreenQuad()
   let qW = 0, qH = 0, frame = 0, hasHistory = false
   let prevBase = 0, prevCover = 0, prevStratus = 0, prevSnow = 0, prevLightG = 0
 
@@ -286,7 +329,12 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     const maxX = Math.max(Math.abs(frustum.z), Math.abs(frustum.x + frustum.z))
     const maxY = Math.max(Math.abs(frustum.w), Math.abs(frustum.y + frustum.w))
     const maxRayLen = Math.hypot(maxX, maxY, 1)
-    const gap = slabRel.x > 0 ? slabRel.x : slabRel.y < 0 ? -slabRel.y : 0
+    // Keep the actual march slab intact. Only widen the composite bounds
+    // so terrain rays that never enter cloud can still see falling rain.
+    compositeSlab.copy(slabRel)
+    const fall = uniforms.wxFall.value as T.Vector4
+    if (camPos.y < deck.x && fall.z + fall.w > 0) compositeSlab.x = Math.min(slabRel.x, -20 - camPos.y)
+    const gap = compositeSlab.x > 0 ? compositeSlab.x : compositeSlab.y < 0 ? -compositeSlab.y : 0
     minBound = gap > 0 ? (gap / maxRayLen) * 0.98 : 0
     sceneMat.uniforms.wxMinBound.value = minBound
   }
@@ -393,10 +441,12 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
   }
 
   function dispose() {
+    shadow.dispose()
     for (const r of [skyRead, skyWrite, sceneTarget, skyMat, sceneMat, quad]) r.dispose()
   }
 
   return {
+    renderShadow: shadow.render,
     renderSky,
     renderScene,
     resetFlags,
@@ -407,7 +457,7 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     get camRight() { return camRight },
     get camUp() { return camUp },
     get camFwd() { return camFwd },
-    get slabRel() { return slabRel },
+    get slabRel() { return compositeSlab },
     get minBound() { return minBound },
     get deck() { return uniforms.wxDeck.value as T.Vector4 },
     get haze() { return uniforms.wxHaze.value as T.Vector4 },

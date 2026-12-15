@@ -243,6 +243,7 @@ export function createPipeline(
           nearShadowAge >= 3
         nearSun.shadow.autoUpdate = nearDirty
       }
+      clouds?.volumetric.renderShadow(renderer, camera)
       if (prepareReflection) {
         onPhase?.('reflection')
         sun.layers.enable(reflectLayer)

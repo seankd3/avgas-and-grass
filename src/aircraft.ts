@@ -23,6 +23,7 @@ export function aircraft(scene: T.Scene) {
     body = group(root),
     cabin = materials(),
     m = exteriorFinishes(cabin)
+  root.userData.aircraft = true
   const tape = ribFinish(m)
   const motion = new ControlMotion()
   const wingsPose = wings(body, root, m, tape)

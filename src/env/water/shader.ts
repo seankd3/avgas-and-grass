@@ -40,12 +40,13 @@ export const fragmentShader = /* glsl */ `
   uniform vec4 inverseRow, eyeOffset;
   ${reflectionUV}
   ${windSea}
+  float beam;
   vec3 gravel(vec2 p){
     vec4 sand = texture2D(field,p*.36);
     vec4 stone = texture2D(stones, (p+.017*(sand.rg-.5))*.35);
     vec3 normal = normalize(vec3(stone.b-.5, .72, stone.a-.5));
     vec3 rock = mix(vec3(.16,.18,.21),vec3(.32,.225,.135),stone.g);
-    return rock * stone.r * (.52+direct*max(0.,dot(sun,normal))) * (.62+.72*sand.a);
+    return rock * stone.r * (.52+beam*max(0.,dot(sun,normal))) * (.62+.72*sand.a);
   }
 
   // Reset each advected patch while it has zero weight, bounding distortion
@@ -170,22 +171,22 @@ export const fragmentShader = /* glsl */ `
     vec3 outwash = mix(vec3(.076,.104,.088),vec3(.165,.176,.150),plume);
     float grey = min(1.,.52*shallow+.40*(1.-mainStem));
     vec3 silt = mix(pool,mix(flour,outwash,grey),load);
-    silt *= (.54+.46*direct)*(1.-.3*smoothstep(1.5,8.,depth));
+    silt *= (.54+.46*beam)*(1.-.3*smoothstep(1.5,8.,depth));
     vec3 body = silt;
     if(depth<8. && max(transmission.r,max(transmission.g,transmission.b))>.008){
       // Wet stone at the toe of the bank, then fine sediment settles over
       // it in slack shallows. Silty water buries the stones sooner, and
       // fast riffles scour them clean.
       float settle = smoothstep(.04,.2+.5*(1.-load),depth)*(1.-fast);
-      vec3 sand = vec3(.235,.200,.118)*(.52+.48*direct);
-      vec3 meanStone = vec3(.24,.20,.17)*.55*(.52+direct*max(0.,sun.y));
+      vec3 sand = vec3(.235,.200,.118)*(.52+.48*beam);
+      vec3 meanStone = vec3(.24,.20,.17)*.55*(.52+beam*max(0.,sun.y));
       vec3 bottom = mix(meanStone*.66,sand*(.78+.9*dot(meanStone,vec3(.3,.4,.3))),settle)*.98;
       if(dist<180.){
         vec2 bed = p + transmitted.xz*path;
         float caustic = 1.-smoothstep(.0,.075,abs(chop.b+wave.b*.64));
         vec3 stone = gravel(bed);
         vec3 nearBed = mix(stone*.66,sand*(.78+.9*dot(stone,vec3(.3,.4,.3))),settle)
-                     * (.96 + .43*direct*caustic*smoothstep(.0,.42,depth)*(1.-.7*settle));
+                     * (.96 + .43*beam*caustic*smoothstep(.0,.42,depth)*(1.-.7*settle));
         bottom = mix(nearBed,bottom,smoothstep(120.,180.,dist));
       }
       body = mix(silt,bottom,transmission);
@@ -200,7 +201,7 @@ export const fragmentShader = /* glsl */ `
     float distribution = a2 / (3.14159*d*d);
     float sunF = .0204+.9796*pow(1.-clamp(dot(view,halfDir),0.,1.),5.);
     float glint = distribution*sunF / (4.*max(.08,nv));
-    vec3 water = mix(body,sky,fresnel) + vec3(1.,.74,.46)*glint*direct*direct*smoothstep(.0,.18,sun.y);
+    vec3 water = mix(body,sky,fresnel) + vec3(1.,.74,.46)*glint*beam*direct*smoothstep(.0,.18,sun.y);
 
     // Patches of entrained air break on shoals, then thin into bubble trails.
     float bank = 1.-smoothstep(.016,.132,depth+.12*wave.b+.04*chop.b);
@@ -245,12 +246,16 @@ export const fragmentShader = /* glsl */ `
       air += white*(.82*cap+residue*lace*.61+smoothstep(.08,.31,lanes)*.21*gale);
     }
     water *= 1.+breeze*(.48*lanes+.21*gust);
-    water = mix(water,vec3(.79,.85,.83)*(.61+.39*direct),min(1.,air));
+    water = mix(water,vec3(.79,.85,.83)*(.61+.39*beam),min(1.,air));
     float opacity = smoothstep(.0,.068,depth+.055*chop.b+.074*wave.b);
     return vec4(water,opacity);
   }
 
   void main(){
+    beam = direct;
+    #ifdef WX_CLOUD_LIGHT
+      beam *= wxDirect(world);
+    #endif
     vec3 eye = cameraPosition-world;
     float dist = length(eye);
     float depth = channel.z;

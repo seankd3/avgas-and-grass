@@ -1,0 +1,176 @@
+// @ts-ignore Browser project excludes Node typings. Only the offline compiler uses this import.
+import { spawnSync } from 'node:child_process'
+import * as T from 'three'
+import { expect, it, vi } from 'vitest'
+import { weather } from '../env/weather'
+import { fragmentShader, vertexShader } from '../env/water/shader'
+import { smooth } from '../land'
+import { shadowSampling } from './cloudShadow'
+import { cloudCoverage } from './clouds'
+
+function setup() {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system, clouds } = weather(scene, new T.Texture())
+  system.update(camera)
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as
+    T.Mesh<T.SphereGeometry, T.ShaderMaterial>
+  const draws: { target: T.WebGLRenderTarget; material: T.ShaderMaterial; geometry: T.BufferGeometry }[] = []
+  let target: T.WebGLRenderTarget | null = null
+  const renderer = {
+    autoClear: true,
+    getRenderTarget: () => target,
+    setRenderTarget: (next: T.WebGLRenderTarget | null) => { target = next },
+    render(mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>) {
+      draws.push({ target: target!, material: mesh.material, geometry: mesh.geometry })
+    },
+  } as unknown as T.WebGLRenderer
+  const volume = clouds.volumetric
+  const render = () => volume.renderShadow(renderer, camera)
+  render()
+  return { scene, sky, system, volume, camera, draws, render, renderer }
+}
+
+// Execute the scalar GLSL from the actual programs, including the fade curves.
+function scalar(source: string, name: string) {
+  const [, args, body] = source.match(new RegExp('float ' + name + '\\(([^)]*)\\)\\{([^}]*)\\}'))!
+  const run = new Function('smoothstep', ...args.replace(/(float|vec2) /g, '').split(','),
+    'const {max,min,abs,sin,exp}=Math, clamp=(x,a,b)=>min(b,max(a,x)), mix=(a,b,t)=>a+(b-a)*t;' + body.replaceAll('float ', 'let '))
+  return (...values: (number | T.Vector2)[]) => run(smooth, ...values)
+}
+
+it('projects from world altitude, clamps a grazing beam and fades out at the window edge', () => {
+  const rise = scalar(shadowSampling, 'wxRise'), edge = scalar(shadowSampling, 'wxEdge')
+  expect(rise(900, 0)).toBe(5000)
+  expect(rise(8000, -.2)).toBe(14000)
+  expect(rise(-200, 0)).toBe(0)
+  const eye = new T.Vector3(420, 350, 200), ray = new T.Vector3(-100, -50, 80)
+  const sun = new T.Vector3(.8, .6, 0), world = eye.add(ray)
+  expect(world.addScaledVector(sun, rise(1200 - world.y, sun.y)).toArray()).toEqual([1520, 1200, 280])
+  expect([edge(.38), edge(.43), edge(.48), edge(.9)]).toEqual([1, .5, 0, 0])
+})
+
+it('shares geographic coverage, separates broken sunlight and retains dense cores in overcast', () => {
+  const { draws, sky } = setup()
+  const source = draws[0].material.fragmentShader
+  expect(source).toContain(cloudCoverage)
+  expect(sky.material.fragmentShader).toContain(cloudCoverage)
+  const trans = scalar(source, 'wxTransmission'), core = scalar(source, 'wxCore')
+  const region = scalar(source, 'wxRegion')
+  const lane = .55 + region(new T.Vector2(0, -2000), .55)
+  const ridge = .55 + region(new T.Vector2(6250, -2000), .55)
+  expect(trans(lane, .42)).toBe(1)
+  expect(trans(ridge, .42)).toBeLessThan(.3)
+  expect(trans(.95, 0)).toBe(1)
+  expect(trans(.3, .5)).toBe(1)
+  expect(trans(.78, .5)).toBeCloseTo(.22)
+  expect(trans(.3, 1)).toBeCloseTo(.26)
+  expect(trans(.78, 1)).toBeCloseTo(.26)
+  expect(core(.4)).toBe(0)
+  expect(core(.72)).toBe(1)
+  sky.material.dispose()
+})
+
+it('keeps dry clear air clean and traces falling rain upwind to the dense column', () => {
+  const { system, camera, sky, volume, renderer, draws } = setup()
+  const fall = sky.material.uniforms.wxFall.value as T.Vector4
+  expect(fall.z).toBe(0)
+  system.set('rain', 0)
+  system.update(camera)
+  expect(fall.z).toBe(1)
+  expect([fall.x * 120, fall.y * 120]).toEqual([60, 80])
+  const depth = new T.DepthTexture(800, 600)
+  volume.renderScene(renderer, camera, depth, 800, 600)
+  expect(volume.slabRel.x).toBeLessThan(0)
+  const scene = draws[1].material.fragmentShader
+  expect(scene).toContain('source=p.xz-wxFall.xy*(wxDeck.x-p.y)')
+  expect(scene).toContain('core=wxColumn(source).g')
+  expect(scene).toContain('forwardLight=wxFall.w*smoothstep(.50,.97,mu)')
+  expect(sky.material.fragmentShader).not.toContain('wxValley')
+  depth.dispose()
+  sky.material.dispose()
+})
+
+it('reuses snapped map texels and releases the target, material and shared quad with the dome', () => {
+  const { render, camera, renderer, sky, draws, system } = setup()
+  const { target, material, geometry } = draws[0]
+  expect([target.width, target.height, target.depthBuffer]).toEqual([256, 256, false])
+  expect(sky.material.uniforms.wxCloudShadow.value).toBe(target.texture)
+  camera.position.x = 100
+  render()
+  expect(draws).toHaveLength(1)
+  camera.position.x = 630
+  render()
+  expect(material.uniforms.wxShadowOrigin.value.x).toBe(625)
+  system.set('overcast', 0)
+  system.update(camera)
+  render()
+  expect(draws).toHaveLength(3)
+  system.time += .17
+  system.update(camera)
+  render()
+  expect(draws).toHaveLength(4)
+  expect(renderer.getRenderTarget()).toBeNull()
+  expect(renderer.autoClear).toBe(true)
+  const disposed = [target, material, geometry].map(resource => vi.spyOn(resource, 'dispose'))
+  sky.material.dispose()
+  for (const spy of disposed) expect(spy).toHaveBeenCalledTimes(1)
+})
+
+function expand(source: string): string {
+  return source.replace(/#include <(\w+)>/g, (_, key: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[key]))
+}
+
+function validate(source: string) {
+  const input = `#version 300 es
+    precision highp float;
+    precision highp int;
+    #define varying in
+    #define texture2D texture
+    #define average threeAverage
+    #define gl_FragColor fragColor
+    out vec4 fragColor;
+    uniform mat4 viewMatrix;
+    uniform vec3 cameraPosition;
+    uniform bool isOrthographic;
+    vec4 linearToOutputTexel(vec4 value){ return value; }
+    ${expand(source).replace(/\bNUM_\w+\b/g, '0')}
+  `
+  const result = spawnSync('glslangValidator', ['--stdin', '-S', 'frag'], { input, encoding: 'utf8' })
+  expect(result.status, result.stdout + result.stderr).toBe(0)
+}
+
+it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
+  ('compiles map, both reduced passes, water and rebased aircraft in GLSL ES 3.00', () => {
+    const { scene, draws, renderer, camera, sky, volume } = setup()
+    const depth = new T.DepthTexture(800, 600)
+    volume.renderSky(renderer, camera, 800, 600)
+    volume.renderScene(renderer, camera, depth, 800, 600)
+    expect(draws).toHaveLength(3)
+    for (const { material } of draws) validate(material.fragmentShader)
+    const water = new T.ShaderMaterial({ vertexShader, fragmentShader })
+    const geometry = new T.BufferGeometry().setAttribute('flow', new T.Float32BufferAttribute([], 4))
+    scene.add(new T.Mesh(geometry, water))
+    const river = { vertexShader, fragmentShader, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+    water.onBeforeCompile(river, renderer)
+    expect(river.fragmentShader).toContain('mix(body,sky/wxLight,fresnel)')
+    expect(river.fragmentShader).toContain('glint*beam*direct')
+    validate(river.fragmentShader)
+    const plane = new T.Group()
+    plane.userData.aircraft = true
+    scene.add(plane)
+    for (const fog of [false, true]) {
+      const paint = new T.MeshStandardMaterial({ fog })
+      plane.add(new T.Mesh(undefined, paint))
+      const shader = { ...T.ShaderLib.standard, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+      paint.onBeforeCompile(shader, renderer)
+      expect(shader.uniforms.wxAircraft.value).toBe(plane.position)
+      expect(shader.fragmentShader).toContain('reflectedLight.directSpecular *= wxBeam')
+      expect(shader.fragmentShader).not.toContain('indirectDiffuse *= wxBeam')
+      validate(shader.fragmentShader)
+      paint.dispose()
+    }
+    water.dispose()
+    geometry.dispose()
+    depth.dispose()
+    sky.material.dispose()
+  })

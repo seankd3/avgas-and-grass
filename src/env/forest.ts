@@ -294,13 +294,16 @@ function branchMaterial(
         `,
         )
         .replace(
-          '#include <emissivemap_fragment>',
+          '#include <lights_fragment_end>',
           `
-          #include <emissivemap_fragment>
+          #include <lights_fragment_end>
           #if NUM_DIR_LIGHTS > 0
             vec3 sunward = directionalLights[0].direction;
             float backlit = max(0., dot(-normalize(vViewPosition),sunward));
             float through = max(0.,-dot(normal,sunward)) + .42*backlit*backlit;
+            #ifdef WX_CLOUD_LIGHT
+              through *= wxBeam;
+            #endif
             totalEmissiveRadiance += leaf * diffuseColor.rgb * directionalLights[0].color
               * through * vec3(.13,.14,.085);
           #endif

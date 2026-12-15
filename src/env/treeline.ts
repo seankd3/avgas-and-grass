@@ -109,6 +109,9 @@ export function treelineMaterial() {
         vec2 xy=shape.xy*2.-1.;
         vec3 n=vec3(xy,sqrt(max(0.,1.-dot(xy,xy))));
         float direct=max(0.,dot(n,lit));
+        #ifdef WX_CLOUD_LIGHT
+          direct*=wxDirect(cameraPosition+wxRay);
+        #endif
         diffuseColor.rgb*=tone*shape.w*(.83+direct*(.36+.60*shape.z));
       `)
   }

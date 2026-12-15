@@ -145,7 +145,7 @@ export function terrain(
         float pool = 0., bog = 0., hummock = 0., shore = 0., wet = 0.;
         float rock = 0., snow = 0., glint = 0., wetRock = 0.;
         vec3 fracture = vec3(0.), soil = vec3(0.);
-        float canopy = 0.;
+        float canopy = 0., crownWeight = 0.;
         vec3 crown = vec3(0.);
         vec2 crownNormal = vec2(0.);
         // The graded interior needs neither the forest nor alpine layers.
@@ -235,15 +235,21 @@ export function terrain(
                   tree = mix(tree,scrub,brush);
                   tree *= (.39+1.49*height)*occlusion;
                   crown = tree;
+                  crownWeight = canopy;
+                  moss = mix(moss,tree,canopy);
                 }
               }
             }
+            float burnCover = 0.;
             ${succession}
+            crownWeight *= 1.-burnCover;
             if(dist<420.){
               // Thin paths follow the dry bench above the cut, disappearing in bogs.
               float path = abs(land.x-36.-41.*broad.b-5.*rough.b);
               float trail = (1.-smoothstep(.16,.62+dist*.001,path))*(1.-smoothstep(120.,420.,dist));
-              moss = mix(moss,stones*.69,trail*(1.-bog)*smoothstep(.88,.99,slope));
+              float pathCover = trail*(1.-bog)*smoothstep(.88,.99,slope);
+              moss = mix(moss,stones*.69,pathCover);
+              crownWeight *= 1.-pathCover;
             }
             soil = moss;
             if(shore>0.){
@@ -255,13 +261,14 @@ export function terrain(
               #endif
               vec3 strand = mix(silt,stones,bar)*(1.-.56*cut);
               soil = mix(moss,barShore(braid,land,dist,strand,moss,stones,rough,ground.y,grain,grit,wet),shore);
-              canopy *= 1.-shore;
+              crownWeight *= 1.-shore;
             }
             ${muskegPool}
-            canopy *= 1.-pool;
+            crownWeight *= 1.-pool;
           }
+          float rockBase = rock;
           ${highCountry}
-          canopy *= (1.-rock)*(1.-extent)*(1.-snow);
+          crownWeight *= (1.-rockBase)*(1.-extent);
           glint = iceLight;
           if(kind>=2.){
             float runway = 1.-smoothstep(-.5,1.65,max(edge.x,edge.y)+2.5*(grain.b-.5));
@@ -275,7 +282,7 @@ export function terrain(
             soil = mix(soil,runwayColor*(1.-wear-.23*rut),runway);
             rock *= 1.-runway;
             glint *= 1.-runway;
-            canopy *= 1.-runway;
+            crownWeight *= 1.-runway;
           }
         }
         float detail = 1.+.49*(grain.b-.5)+.26*(grain.a-.5)+1.27*(grit.b-.5);
@@ -300,7 +307,7 @@ export function terrain(
           detail = mix(detail,1.+(.22*(grain.a-.5)+1.4*(grit.b-.5))*(1.-.37*wear),gravel);
           rock *= 1.-gravel;
           pool *= 1.-gravel;
-          canopy *= 1.-gravel;
+          crownWeight *= 1.-gravel;
         }
         float exposure = 1.;
         if(dist<565.){
@@ -310,8 +317,6 @@ export function terrain(
         float shadeScale = mix(max(.16,detail),1.,max(pool,max(snow,land.w))*.82)
           * (1.-wet*.64) * exposure;
         diffuseColor.rgb = soil * shadeScale;
-        /* ground_dust */
-        if(canopy>0.) diffuseColor.rgb = mix(diffuseColor.rgb, crown * shadeScale, canopy);
       `,
         )
         .replace(

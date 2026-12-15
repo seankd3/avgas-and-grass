@@ -36,6 +36,7 @@ export const succession = /* glsl */ `
     float leaves = smoothstep(.08,.83,max(0.,species.x)+.45*land.z+.53*(rough.b-.5));
     vec3 young = mix(vec3(.116,.139,.052),vec3(.279,.262,.112),leaves);
     vec3 regrowth = mix(young,stems,smoothstep(.55,.76,phase));
-    moss = mix(moss,mix(regrowth,charred,smoothstep(.80,.94,phase)),.87*scar);
+    burnCover = .87*scar;
+    moss = mix(moss,mix(regrowth,charred,smoothstep(.80,.94,phase)),burnCover);
   }
 `

@@ -406,9 +406,8 @@ if (isDirectRun) {
   const browser = await chromium.launch({
     executablePath: opts.chrome,
     args: [
-      '--use-angle=vulkan',
-      '--enable-features=Vulkan',
-      '--disable-vulkan-surface',
+      '--use-gl=angle',
+      '--use-angle=gl',
       '--enable-gpu',
       '--ignore-gpu-blocklist',
     ],

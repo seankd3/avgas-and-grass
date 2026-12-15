@@ -33,12 +33,11 @@ function expand(source: string): string {
   return source.replace(/#include <(\w+)>/g, (_, name: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[name]))
 }
 
-it('patches Lambert terrain before crown compositing and after lighting, preserving the pool hook', () => {
+it('patches Lambert terrain before normals and after lighting, preserving the pool hook', () => {
   const source = fragment()
   expect(source).toContain(groundDusting)
   expect(source).toContain(groundRain)
   expect(source).toContain('pool*wxLight*vec3(')
-  expect(source.indexOf(groundDusting)).toBeLessThan(source.indexOf('crown * shadeScale'))
   expect(source.indexOf(groundDusting)).toBeLessThan(source.indexOf('#include <normal_fragment_begin>'))
   expect(source.indexOf(groundRain)).toBeGreaterThan(source.indexOf('#include <opaque_fragment>'))
   expect(groundDusting + groundRain).not.toContain('texture')
@@ -67,6 +66,54 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     expect(result.status, result.stdout + result.stderr).toBe(0)
   })
 
+// Execute the actual groundDusting GLSL composite over a terrain pixel with moss, crown and rock.
+function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock = 0, wxSnow = 0,
+  curvature = 0.8, slope = 1, exposure = 1 } = {}) {
+  const shadeScale = exposure
+  const crownWeight = canopy * (1 - rock)
+  const mixedMoss = moss + (tree - moss) * canopy
+  const soil = mixedMoss + (stone - mixedMoss) * rock
+  const body = groundDusting
+    .replace(/\b(float|vec3)\s+/g, 'let ')
+    .replace(/\bdiffuseColor\.rgb\b/g, 'diffuse')
+  const run = new Function(
+    's', 'smoothstep', 'mix', 'vec3', 'dot',
+    `const { max } = Math;
+     let { diffuse, wxSnow, wet, pool, ground, species, axis, rock, wxSun, rough, broad, grain, slope,
+           snow, land, exposure, crownWeight, crown, shadeScale } = s;
+     ${body}
+     return { diffuse, wxDust };`,
+  )
+  return run(
+    {
+      diffuse: soil * shadeScale,
+      wxSnow,
+      wet: 0,
+      pool: 0,
+      ground: { y: 100 },
+      species: { z: curvature },
+      axis: { x: 0, y: slope, z: 0 },
+      rock,
+      wxSun: { x: 0, y: 1, z: 0 },
+      rough: { b: 0.5 },
+      broad: { b: 0.5 },
+      grain: { b: 0.5 },
+      slope,
+      snow: 0,
+      land: { w: 0 },
+      exposure,
+      crownWeight,
+      crown: tree,
+      shadeScale,
+    },
+    smooth,
+    (a: number, b: number, t: number) => a + (b - a) * t,
+    (r: number) => r,
+    (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) =>
+      a.x * b.x + a.y * b.y + a.z * b.z,
+  ) as { diffuse: number; wxDust: number }
+}
+
 // Scalar mirror at neutral grain and broad relief, with the sun overhead.
 function response({ rain = 0, flurry = 0, gravel = 0, curvature = 0, rough = .5,
   rock = 0, slope = 1, east = 0, canopy = 0, pool = 0, wet = 0, height = 100,
@@ -82,16 +129,11 @@ function response({ rain = 0, flurry = 0, gravel = 0, curvature = 0, rough = .5,
   const drain = gravel * (1 - retention)
   const film = smooth(.42 * drain, 1, rain)
   const absorption = .14 + .16 * retention + .05 * rock - .05 * drain
-  const visibleDust = dust * (1 - canopy)
-  // Dust blends into the ground floor before crown compositing, so crown RGB takes zero powder.
-  const floor = 0.1, crown = 0.8, powder = 0.7
-  const dustedFloor = floor + (powder - floor) * dust
-  const composite = dustedFloor + (crown - dustedFloor) * canopy
-  const crownPowderLeak = composite - ((1 - canopy) * dustedFloor + canopy * crown)
+  const crownWeight = canopy * (1 - rock)
+  const visibleDust = dust * (1 - crownWeight)
   return {
     dust,
     visibleDust,
-    crownPowderLeak,
     tint: 1 + .065 * lip,
     gain: 1 - film * absorption * bare * (1 - visibleDust) * (1 - pool),
   }
@@ -106,16 +148,22 @@ it('leaves dry ground alone and dries high gravel before hollows without adding 
   expect(response({ rock: 1, rain: 1 }).gain).toBeCloseTo(.73)
 })
 
-it('keeps water, old snow, ice and autumn crowns clear even on a sheltered bench', () => {
+it('keeps water, old snow, ice and autumn crowns clear while preserving dry rock weights', () => {
   const bench = { curvature: .8, flurry: 1 }
   expect(response(bench).dust).toBeCloseTo(.62)
   for (const mask of [{ wet: .001 }, { pool: .001 }, { height: .1 }, { snow: 1 }, { ice: 1 }])
     expect(response({ ...bench, ...mask }).dust).toBe(0)
-  // At 94 m (canopy ~0.70) and distant (0.99), crown RGB gets zero powder because dust runs pre-composite.
-  for (const canopy of [0.7, 0.99]) {
-    const r = response({ ...bench, canopy })
-    expect(r.crownPowderLeak).toBeCloseTo(0)
-    expect(r.visibleDust).toBeCloseTo(0.62 * (1 - canopy))
+  // Dry composite preserves exact 50% rock / 35% crown / 15% moss weights at canopy=0.70, rock=0.50.
+  const dryRock = compositeShader({ moss: 0, tree: 0, stone: 1, canopy: 0.7, rock: 0.5, wxSnow: 0 })
+  expect(dryRock.diffuse).toBeCloseTo(0.5)
+  const dryTree = compositeShader({ moss: 0, tree: 1, stone: 0, canopy: 0.7, rock: 0.5, wxSnow: 0 })
+  expect(dryTree.diffuse).toBeCloseTo(0.35)
+  // Under full snow, changing tree color shifts output by exact crownWeight (zero powder leak onto crown).
+  for (const [canopy, rock, expected] of [[0.7, 0, 0.7], [0.7, 0.5, 0.35], [0.99, 0, 0.99]] as const) {
+    const a = compositeShader({ moss: 0.1, tree: 0.2, stone: 0.4, canopy, rock, wxSnow: 1 })
+    const b = compositeShader({ moss: 0.1, tree: 0.9, stone: 0.4, canopy, rock, wxSnow: 1 })
+    expect(a.wxDust).toBeGreaterThan(0.5)
+    expect((b.diffuse - a.diffuse) / 0.7).toBeCloseTo(expected, 5)
   }
 })
 

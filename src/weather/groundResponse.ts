@@ -16,7 +16,11 @@ export const groundDusting = /* glsl */ `
     float catchment = smoothstep(.53,.78,shelter+.37*wxSnow-.18*rock*(1.-bench));
     wxDust = .62*wxSnow*bench*catchment*(1.-max(snow,land.w));
     vec3 powder = vec3(.67,.74,.82)*mix(1.,exposure,.55)*(1.+.065*lip);
-    diffuseColor.rgb = mix(diffuseColor.rgb,powder,wxDust);
+    // Isolate the non-crown ground contribution so autumn canopy keeps its exact
+    // weight and receives zero powder while dry layer weights stay unchanged.
+    vec3 crownPart = crownWeight*crown*shadeScale;
+    vec3 groundPart = max(vec3(0.),diffuseColor.rgb-crownPart);
+    diffuseColor.rgb = crownPart+mix(groundPart,powder*(1.-crownWeight),wxDust);
   }
 `
 
@@ -28,7 +32,7 @@ export const groundRain = /* glsl */ `
     float drain = gravel*(1.-retention);
     float film = smoothstep(.42*drain,1.,wxHaze.z);
     float absorption = .14+.16*retention+.05*rock-.05*drain;
-    float visibleDust = wxDust*(1.-canopy);
+    float visibleDust = wxDust*(1.-crownWeight);
     gl_FragColor.rgb *= 1.-film*absorption*(1.-max(snow,land.w))*(1.-visibleDust)*(1.-pool);
   }
 `

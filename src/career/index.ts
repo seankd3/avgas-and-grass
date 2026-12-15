@@ -582,6 +582,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     money: () => model.money,
     // The strip the work in hand sends the pilot to next (see Career.leg), for navigation.
     leg: (x?: number, z?: number) => model.leg(x, z),
+    resetFlight: () => model.resetFlight(),
     snapshot(): Snapshot {
       return { state: structuredClone(model.state), radio: radio.snapshot() }
     },

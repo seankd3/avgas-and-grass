@@ -43,6 +43,7 @@ export interface Active {
   tookOff: number | null
   paid: number
   extension?: 'hold' | 'diversion'
+  extended?: number
   flewFreight?: boolean
   unloaded?: number // game minute of the last 'unloaded' line, so a trip's load gets one
 }
@@ -185,6 +186,7 @@ export class Career {
   private still = 0
   private crashed = false
   private flying = false
+  private airborneFreight = new Set<string>()
   private atShop = true
 
   constructor(
@@ -344,7 +346,7 @@ export class Career {
         const n = b.on.startsWith('remaining:') ? Number(b.on.slice(10)) : NaN
         if (left <= n && left > 0 && (a.engaged || a.job.optional)) this.fire(a, b.on)
       }
-      if (now >= giveUpAfter(a.job.posted, a.job.deadline, a.job.urgent)) this.fail(a, 'Deadline passed')
+      if (now >= giveUpAfter(a.job.posted, a.job.deadline, a.job.urgent, a.extended ?? 0)) this.fail(a, 'Deadline passed')
     }
     this.plot.tick()
   }
@@ -436,8 +438,48 @@ export class Career {
     this.state.frontCue = { cue, start, until: start + Math.max(30, inMinutes) }
     this.events.push({ type: 'weather', cue, inMinutes })
   }
+  private cueAt(minutes: number): FrontCue | undefined {
+    let cue = this.state.frontCue && minutes < this.state.frontCue.until ? this.state.frontCue : undefined
+    if (minutes <= this.state.minutes) return cue
+    for (const a of this.state.active) {
+      if (!a.engaged && !a.job.optional) continue
+      this.beats(a).forEach((b, i) => {
+        if (!b.on.startsWith('remaining:')) return
+        const effect = b.effects?.find((e): e is FrontCue['cue'] => e === 'storm' || e === 'freeze')
+        if (!effect || a.fired.includes(b.on + '#' + i)) return
+        const n = Number(b.on.slice(10))
+        if (!Number.isFinite(n) || n <= 0) return
+        const fireAt = a.job.deadline - n
+        if (fireAt < this.state.minutes || fireAt > minutes) return
+        if (b.when === 'dark' && !dark(fireAt)) return
+        if (b.when === 'light' && dark(fireAt)) return
+        if (!this.plot.ready(b.need, fireAt)) return
+        const until = fireAt + Math.max(30, Math.max(0, a.job.deadline - fireAt))
+        if (minutes < until) cue = { cue: effect, start: fireAt, until }
+      })
+    }
+    return cue
+  }
   weatherAt(p: WeatherStation, minutes = this.state.minutes) {
-    return sampleFront(this.state.seed, minutes, p.x, p.z, p.y, this.state.frontCue, this.opts.fixedWeather?.())
+    return sampleFront(
+      this.state.seed,
+      minutes,
+      p.x,
+      p.z,
+      p.y,
+      this.cueAt(minutes),
+      this.opts.fixedWeather?.(),
+      this.cueAt(minutes + 60),
+    )
+  }
+  resetFlight() {
+    this.flying = false
+    this.air = 0
+    this.airborneFreight.clear()
+    for (const a of this.state.active) {
+      if (ordinaryFreight(a.job) && this.cargoOf(a.job.id).some((c) => c.at === 'aboard'))
+        a.flewFreight = false
+    }
   }
 
   flightService(place: Place, action: 'report' | 'hold' | 'return', plane: ParkedPlane) {
@@ -464,7 +506,7 @@ export class Career {
       if (p !== to) {
         if (!/\bpass\b/i.test(p.name)) return false
         const u = ((p.x - from.x) * dx + (p.z - from.z) * dz) / (dx * dx + dz * dz)
-        if (u <= 0 || u >= 1 || Math.hypot(p.x - from.x - u * dx, p.z - from.z - u * dz) > 2000) return false
+        if (u <= 0 || u >= 1 || Math.hypot(p.x - from.x - u * dx, p.z - from.z - u * dz) > 3500) return false
       }
       const w = this.weatherAt(p)
       return w.visibilityM < job.weather.minVisKm * 1000 || w.ceilingM * 3.281 < minimumCeilingFt ||
@@ -496,17 +538,25 @@ export class Career {
     const reason = this.weatherReason(job)
     if (!reason || !items.some(hereNow)) return false
     if (action === 'return') {
-      if (!origin || !a.flewFreight || a.damage || !items.every(c => c.at === 'delivered' || hereNow(c))) return false
-      const done = items.filter(c => c.at === 'delivered').length
-      const pay = returnPay(job.pay, done, items.length, job.posted, job.deadline, this.state.minutes)
+      if (
+        !origin ||
+        !a.flewFreight ||
+        a.damage ||
+        items.length !== job.cargo.length ||
+        !items.every((c) => c.at === 'delivered' || hereNow(c))
+      )
+        return false
+      const done = items.filter((c) => c.at === 'delivered').length
+      const pay = returnPay(job.pay, done, job.cargo.length, job.posted, job.deadline, this.state.minutes)
       this.freightNote(a, here, 'WX return', `Good call returning intact freight. Weather at ${reason.name}`, pay)
-      this.record(a, 'weather return', pay, 0, { delivered: done, total: items.length })
+      this.record(a, 'weather return', pay, 0, { delivered: done, total: job.cargo.length })
       this.close(a)
       this.events.push({ type: 'job', job, status: 'weather return' })
     } else {
       if (a.extension || (!origin && !a.flewFreight)) return false
       a.extension = origin ? 'hold' : 'diversion'
       job.deadline += holdMinutes
+      a.extended = (a.extended ?? 0) + holdMinutes
       this.freightNote(a, here, 'WX ' + a.extension + ' ' + here.name, `Approved ${a.extension} at ${here.name}, +2 hr. Weather at ${reason.name}`)
       this.events.push({ type: 'job', job, status: a.extension })
     }
@@ -832,7 +882,7 @@ export class Career {
         for (const a of st.active) {
           a.tookOff ??= st.minutes
           const aboard = this.cargoOf(a.job.id).some((c) => c.at === 'aboard')
-          if (aboard && ordinaryFreight(a.job)) a.flewFreight = true
+          if (aboard && ordinaryFreight(a.job)) this.airborneFreight.add(a.job.id)
           if (aboard || a.job.search || a.engaged) this.fire(a, 'takeoff')
         }
         this.plot.cue('takeoff', { place: from })
@@ -865,6 +915,11 @@ export class Career {
         const a = this.activeJob(c.spec.job)
         if (a) a.damage = Math.min(1, Math.max(a.damage, hurt(c.spec.fragile)))
       }
+      for (const id of this.airborneFreight) {
+        const a = this.activeJob(id)
+        if (a && ordinaryFreight(a.job)) a.flewFreight = true
+      }
+      this.airborneFreight.clear()
       this.events.push({ type: 'flight', what: 'landed', place: here?.id ?? null, sink })
       for (const a of [...st.active]) {
         const target = this.target(a)

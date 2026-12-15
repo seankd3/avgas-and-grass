@@ -1,4 +1,4 @@
-import type { Preset, Conditions } from './atmosphere'
+import { surfaceVisibility, windShear, type Preset, type Conditions } from './atmosphere'
 
 export type FrontCue = { cue: 'storm' | 'freeze'; start: number; until: number }
 export type Station = { x: number; z: number; y: number }
@@ -24,12 +24,12 @@ function field(seed: number, t: number, x: number, z: number, cue?: FrontCue) {
   return { gulf, divide, valley, forced, intensity }
 }
 
-// Cloud deck in MSL for the renderer, ceiling and temperature at station
-// elevation for pilots. Manual weather holds the same deck at every station.
+// Cloud deck in MSL for the renderer; surface wind, cloud-extinguished visibility,
+// ceiling and temperature at station elevation for pilots and windsocks.
 export function sampleFront(seed: number, minutes: number, x: number, z: number, elevationM: number,
-  cue?: FrontCue, fixed?: Conditions) {
+  cue?: FrontCue, fixed?: Conditions, nextCue: FrontCue | undefined = cue) {
   const { gulf, divide, valley, forced, intensity: f } = field(seed, minutes, x, z, cue)
-  const delta = fixed ? 0 : field(seed, minutes + 60, x, z, cue).intensity - f
+  const delta = fixed ? 0 : field(seed, minutes + 60, x, z, nextCue).intensity - f
   const trend: 'improving' | 'steady' | 'deteriorating' = delta > 0.08 ? 'deteriorating' : delta < -0.08 ? 'improving' : 'steady'
   const temp = (13 - 5 * gulf - 7 * divide - 16 * valley) * (1 - forced) - (cue?.cue === 'freeze' ? 12 : 5) * forced
   const precip = clamp((f - 0.48) / 0.52)
@@ -43,12 +43,14 @@ export function sampleFront(seed: number, minutes: number, x: number, z: number,
     gust: 0.4 + 5 * f, convection: 0.72 * gulf + 0.2 * divide,
   }
   const temperatureC = c.temp - 0.0065 * elevationM
+  const shear = windShear(elevationM + 4, 4)
+  const { visibility } = surfaceVisibility(c, x, elevationM + 2, z)
   const preset: Preset = c.mist > 0.9 && c.temp < 0 ? 'freezingFog' : c.snow > c.rain ? 'snow' : c.rain > 0.5 ? 'rain' :
     c.rain > 0 ? 'drizzle' : c.cover > 0.55 ? 'overcast' : 'clear'
   return {
-    conditions: c, ceilingM: Math.max(0, c.base - elevationM), visibilityM: c.range,
+    conditions: c, ceilingM: Math.max(0, c.base - elevationM), visibilityM: visibility,
     cover: c.cover, rain: c.rain, snow: c.snow, temperatureC,
-    windX: c.wx, windZ: c.wz, gusts: c.gust, altimeterInHg: fixed ? 29.92 : 30.15 - 0.81 * f,
+    windX: shear * c.wx, windZ: shear * c.wz, gusts: c.gust, altimeterInHg: fixed ? 29.92 : 30.15 - 0.81 * f,
     icingRisk: clamp(-temperatureC / 2) * clamp((temperatureC + 28) / 17) * Math.max(c.rain, c.cover * (fixed ? c.mist : f)),
     preset, trend,
   }

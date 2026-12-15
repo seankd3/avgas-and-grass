@@ -111,10 +111,34 @@ export function iceAfter(ice: number, rate: number, temp: number, dt: number) {
   return clamp(ice + dt * (rate - 0.009 * smooth(0, 8, temp)))
 }
 
+export const standardAltimeter = 29.92
+export const staticPressurePa = (y: number, altimeterInHg = standardAltimeter) =>
+  101_325 * (1 - 2.25577e-5 * Math.max(0, y)) ** 5.25588 * (altimeterInHg / standardAltimeter)
+
+// Shared surface wind shear and cloud/mist visibility extinction so physics,
+// Flight Service reports and windsocks agree at every elevation.
+export const windShear = (y: number, h: number) =>
+  0.5 + 0.5 * (1 - Math.exp(-h / 70)) + 0.27 * smooth(100, 1400, y)
+
+export function surfaceVisibility(c: Conditions, x: number, y: number, z: number, cell = 0.5, scud = 0.5) {
+  const base = c.base + (cell - 0.5) * Math.min(130, c.base * 0.42) + (scud - 0.5) * 24
+  const top = base + c.depth
+  const above = smooth(top - 45, top + 45, y)
+  const cloud =
+    smooth(base - 30, base + 30, y) * (1 - above) * smooth(0.43, 0.69, c.cover + 0.64 * (cell - 0.5))
+  const valley = Math.exp(-Math.max(0, y) / 65)
+  const mist = valley * (1 - smooth(0, 135, bank(x, z))) * c.mist
+  const range = blend(c.range * (1 + 0.48 * (cell - 0.5)), 9200, above)
+  return { cloud, above, valley, mist, visibility: 1 / (1 / range + cloud / 76 + mist / 275) }
+}
+
 export class Atmosphere {
   readonly conditions = { ...presets.clear }
   private start = { ...presets.clear }
   private target = { ...presets.clear }
+  altimeter = standardAltimeter
+  private startAltimeter = standardAltimeter
+  private targetAltimeter = standardAltimeter
   private advectionX = 0
   private advectionZ = 0
   private elapsed = 0
@@ -141,18 +165,30 @@ export class Atmosphere {
   automatic(locked: boolean) {
     return !locked && !this.manual
   }
+  snapshotMode() {
+    return { manual: this.manual, conditions: { ...this.conditions }, altimeter: this.altimeter }
+  }
+  restoreMode(saved: { manual: boolean; conditions: Conditions; altimeter: number }) {
+    this.manual = saved.manual
+    if (saved.manual) this.transition(saved.conditions, 0, saved.altimeter)
+  }
+  pressureAt(y: number) {
+    return staticPressurePa(y, this.altimeter)
+  }
   set(next: Preset | 'auto' | Partial<Conditions>, seconds = 120) {
-    if (next !== 'auto') this.transition(next, seconds)
+    if (next !== 'auto') this.transition(next, seconds, standardAltimeter)
     this.manual = next !== 'auto'
   }
-  followFront(next: Conditions, locked: boolean, seconds: number) {
-    if (this.automatic(locked)) this.transition(next, seconds)
+  followFront(next: Conditions, locked: boolean, seconds: number, altimeterInHg = standardAltimeter) {
+    if (this.automatic(locked)) this.transition(next, seconds, altimeterInHg)
   }
-  private transition(next: Preset | Partial<Conditions>, seconds: number) {
+  private transition(next: Preset | Partial<Conditions>, seconds: number, altimeterInHg = standardAltimeter) {
     const target = typeof next === 'string' ? presets[next] : { ...this.conditions, ...next }
     if (
       !target ||
       !Number.isFinite(seconds) ||
+      !Number.isFinite(altimeterInHg) ||
+      altimeterInHg <= 0 ||
       !keys.every((k) => Number.isFinite(target[k])) ||
       target.range <= 0 ||
       target.depth <= 0 ||
@@ -161,9 +197,14 @@ export class Atmosphere {
       throw new RangeError('Invalid weather conditions')
     this.start = { ...this.conditions }
     this.target = target
+    this.startAltimeter = this.altimeter
+    this.targetAltimeter = altimeterInHg
     this.elapsed = 0
     this.duration = Math.max(0, seconds)
-    if (!this.duration) Object.assign(this.conditions, this.target)
+    if (!this.duration) {
+      Object.assign(this.conditions, this.target)
+      this.altimeter = this.targetAltimeter
+    }
   }
 
   resetAircraft() {
@@ -183,7 +224,7 @@ export class Atmosphere {
     const upstream = altitude(x - 220 * dx, z - 220 * dz)
     const slope = clamp((ground - upstream) / 220, -0.7, 0.7)
     const lee = smooth(12, 100, upstream - ground) * Math.exp(-h / 430)
-    const shear = 0.5 + 0.5 * (1 - Math.exp(-h / 70)) + 0.27 * smooth(100, 1400, y)
+    const shear = windShear(y, h)
     // The integrated drift prevents phase jumps as a front changes direction.
     const u = x - this.advectionX - c.wx * (t - this.time)
     const w = z - this.advectionZ - c.wz * (t - this.time)
@@ -208,19 +249,11 @@ export class Atmosphere {
       w = z - this.driftZ
     const cell = noise(u / 490, w / 490)
     const scud = noise(u / 114, w / 114)
-    const base = c.base + (cell - 0.5) * Math.min(130, c.base * 0.42) + (scud - 0.5) * 24
-    const top = base + c.depth
-    const above = smooth(top - 45, top + 45, y)
-    const cloud =
-      smooth(base - 30, base + 30, y) * (1 - above) * smooth(0.43, 0.69, c.cover + 0.64 * (cell - 0.5))
-    const valley = Math.exp(-Math.max(0, y) / 65)
-    const mist = valley * (1 - smooth(0, 135, bank(x, z))) * c.mist
+    const { cloud, above, valley, mist, visibility } = surfaceVisibility(c, x, y, z, cell, scud)
     const shower = (1 - above) * (0.72 + 0.28 * scud)
     const rain = c.rain * shower,
       snow = c.snow * shower
     const liquid = Math.max(cloud, rain, (1 - above) * Math.max(mist, c.mist ** 4 * valley), snow * 0.13)
-    const range = blend(c.range * (1 + 0.48 * (cell - 0.5)), 9200, above)
-    const visibility = 1 / (1 / range + cloud / 76 + mist / 275)
     return { cloud, above, rain, snow, liquid, visibility, temp: c.temp - 0.0065 * y }
   }
 
@@ -230,6 +263,7 @@ export class Atmosphere {
       this.elapsed = Math.min(this.duration, this.elapsed + dt)
       const f = smooth(0, this.duration, this.elapsed)
       for (const key of keys) c[key] = blend(this.start[key], this.target[key], f)
+      this.altimeter = blend(this.startAltimeter, this.targetAltimeter, f)
     }
     this.time += dt
     this.advectionX += c.wx * dt

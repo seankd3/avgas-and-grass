@@ -3,6 +3,7 @@
 import { freshState, type CareerState } from './model'
 import { startMinutes } from './clock'
 import { freshStory } from './plot'
+import { chapter } from './story'
 import { normalize } from '../sim/damage'
 
 export const saveKey = 'gg-career'
@@ -56,10 +57,31 @@ function validate(s: CareerState): CareerState {
     Number.isFinite(s.minutes) && Array.isArray(s.ledger) && Array.isArray(s.active) && typeof s.cargo === 'object' && s.cargo
   if (!ok) throw new Error('Save is missing required fields')
   // Regional weather derives from the saved seed and clock. Only a live
-  // story override needs storage. Older saves have no such override.
+  // story override needs storage. Reconstruct active story cues from legacy saves.
   const cue = s.frontCue
   if (cue && (!['storm', 'freeze'].includes(cue.cue) || !Number.isFinite(cue.start) ||
     !Number.isFinite(cue.until) || cue.start > s.minutes || cue.until <= s.minutes)) delete s.frontCue
+  if (!s.frontCue) {
+    for (const a of s.active) {
+      if (!a.job?.scenario || a.job.deadline <= s.minutes) continue
+      const beats = chapter(a.job.scenario)?.beats ?? []
+      for (let i = 0; i < beats.length; i++) {
+        const b = beats[i]
+        const effect = b.effects?.find((e): e is 'storm' | 'freeze' => e === 'storm' || e === 'freeze')
+        if (!effect || !a.fired?.includes(b.on + '#' + i)) continue
+        const start = b.on.startsWith('remaining:')
+          ? Math.min(s.minutes, a.job.deadline - Number(b.on.slice(10)))
+          : (a.tookOff ?? s.minutes)
+        s.frontCue = { cue: effect, start, until: Math.max(start + 30, a.job.deadline) }
+      }
+    }
+  }
+  for (const a of s.active) {
+    if (a.flewFreight === undefined && a.tookOff !== null &&
+      ((s.flight?.landings ?? 0) > 0 ||
+        Object.values(s.cargo).some((c) => c.spec?.job === a.job?.id && c.at === 'delivered')))
+      a.flewFreight = true
+  }
   // Before tie-downs, freight rode fixed at its station. Preserve that on reload.
   for (const cargo of Object.values(s.cargo)) {
     if (cargo.at === 'aboard') cargo.secured ??= true

@@ -19,7 +19,7 @@ import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
 import type { Live } from './live'
-import type { Preset } from './weather/atmosphere'
+import { presets, type Preset } from './weather/atmosphere'
 import { createCareer } from './career'
 import { cargoJolt } from './career/loadsheet'
 import { aboard, changed } from './career/aboard'
@@ -121,8 +121,13 @@ const pipeline = createPipeline(
 // they read empty. The career's load sheet, fuel stands and gauge all go through this port.
 const tanks = { capacityL: 0, level: () => 0, add: (_liters: number) => 0 }
 // A manual preset holds until switched back to auto. Stage locks take priority.
-const forecast = 'auto' as Preset | 'auto'
+const requestedWeather = new URLSearchParams(location.search).get('weather')
+const forecast: Preset | 'auto' =
+  requestedWeather && (requestedWeather === 'auto' || requestedWeather in presets)
+    ? (requestedWeather as Preset | 'auto')
+    : 'auto'
 let stageLock: StageLock | null = null
+let preLockWeather: { mode: ReturnType<typeof world.weather.snapshotMode>; preset: string } | null = null
 const autoWeather = () => world.weather.automatic(!!stageLock)
 if (carried.forecast !== forecast) world.weather.set(forecast, carried.forecast ? 20 : 0)
 const career = createCareer(scene, {
@@ -181,7 +186,7 @@ function weatherDirector() {
   const now = world.weather.time
   if (!autoWeather() || now < sky.next) return
   const w = career.model().weatherAt({ x: p.x, z: p.z, y: Math.max(0, altitude(p.x, p.z)) })
-  world.weather.followFront(w.conditions, !!stageLock, sky.next ? 0.5 : 0)
+  world.weather.followFront(w.conditions, !!stageLock, sky.next ? 0.5 : 0, w.altimeterInHg)
   sky.preset = w.preset
   sky.next = now + 0.5
 }
@@ -477,6 +482,7 @@ function launch(origin = 0, approach = false, how = start) {
   start = approach ? 'running' : how
   effects.reset()
   world.weather.resetAircraft()
+  career.resetFlight()
   p.reset(from, practice)
   Object.assign(cockpitControls.state, cockpitState(), configurations[start])
   systems.reset(start, p)
@@ -860,6 +866,7 @@ function tick() {
   // temperature where the airplane is, and the ice on the airframe.
   p.weather.wind = world.weather.wind
   p.weather.temperature = world.weather.conditions.temp - 0.0065 * Math.max(0, p.y)
+  p.weather.pressure = world.weather.pressureAt(p.y)
   p.weather.ice = world.weather.icing
   p.surfaceWetness = world.weather.wetness
   if (mode === 'walk') return onFoot.step(step)
@@ -1759,11 +1766,22 @@ if (import.meta.env.DEV)
     stage: {
       lock(spec: StageLock & { mode?: Mode; cockpit?: boolean; day?: number } | null) {
         const hadScaleLock = stageLock?.scale !== undefined
+        const wasLocked = !!stageLock
+        if (spec && !wasLocked) {
+          preLockWeather = { mode: world.weather.snapshotMode(), preset: sky.preset }
+        }
         stageLock = spec
         if (!spec) {
           sky.next = 0
-          world.weather.set(forecast, 0)
-          if (forecast !== 'auto') sky.preset = forecast
+          if (preLockWeather) {
+            world.weather.restoreMode(preLockWeather.mode)
+            sky.preset = preLockWeather.preset
+            if (!preLockWeather.mode.manual) weatherDirector()
+            preLockWeather = null
+          } else {
+            world.weather.set(forecast, 0)
+            if (forecast !== 'auto') sky.preset = forecast
+          }
         }
         if (!spec || spec.scale === undefined) {
           if (hadScaleLock) {

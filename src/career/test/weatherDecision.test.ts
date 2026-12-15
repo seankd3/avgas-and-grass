@@ -1,8 +1,11 @@
 import { expect, it } from 'vitest'
+import { strips } from '../../land'
 import { presets, type Conditions } from '../../weather/atmosphere'
 import { sampleFront } from '../../weather/fronts'
 import { chatter, weatherReport } from '../chatter'
+import { giveUpAfter } from '../economy'
 import { Career, freshState, type Sample } from '../model'
+import { placesFrom } from '../places'
 import { load, migrate, save } from '../save'
 import { flat, places } from './fixtures'
 
@@ -48,7 +51,7 @@ it('uses the named station, all four local time digits and real wind, pressure a
   expect(ambient.text).toBe(text)
   const fixed = setup(presets.rain)
   expect(weatherReport(home, 1860, fixed.weatherAt.bind(fixed))).toContain(
-    'Wind three two zero at nineteen. Visibility six two zero meters. Ceiling eight two seven feet. Rain. Temperature nine')
+    'Wind three two zero at ten. Visibility six two zero meters. Ceiling eight two seven feet. Rain. Temperature nine')
 })
 
 it('restores a gradual story override and lets it expire back to the seeded field', () => {
@@ -139,16 +142,88 @@ it('rejects moving, damaged and authored turn-backs', () => {
   expect(c.weatherDecision('freight', 'hold', park())).toBe(false)
 })
 
-it('qualifies a low pass on track, but ignores unrelated bad weather off route', () => {
-  const pass = { ...alternate, name: 'Needle Pass', id: 'needle-pass', x: 50, z: -1200, y: 900 }
-  const stationList = [...places, pass]
-  const c = new Career(stationList, setup().state, { altitude: flat, story: false, fixedWeather: () => presets.overcast })
-  expect(c.weatherAt(dest).ceilingM).toBeGreaterThan(900)
-  pass.x = 5000
-  expect(c.weatherDecision('freight', 'hold', park())).toBe(false)
-  pass.x = 50
-  expect(c.weatherDecision('freight', 'hold', park())).toBe(true)
+it('qualifies a low pass on the real Blue Tongue corridor, ignoring off-route strips', () => {
+  const realPlaces = placesFrom(strips)
+  const base = realPlaces.find(p => p.home)!
+  const blueTongue = realPlaces.find(p => p.name === 'Blue Tongue')!
+  const copperJack = realPlaces.find(p => p.name === 'Copper Jack')!
+  const makeJob = (id: string, from: typeof base) => ({
+    id, serial: 21, title: 'Glacier return', customer: 'store' as const, kind: 'freight' as const,
+    from: from.id, to: base.id, posted: 1860, deadline: 2160, pay: 400, urgent: false, trips: 1, notes: [],
+    weather: { maxWindKt: 22, minVisKm: 3 },
+    cargo: [{ id: id + '-a', job: id, kind: 'box' as const, kg: 20, label: 'Kit', m3: 0.05 }],
+  })
+  const c = new Career(realPlaces, freshState(1997), { altitude: flat, story: false, fixedWeather: () => presets.overcast })
+  // Base (Spruce Creek) is well below the 970 m overcast deck, while Needle Pass (857 m) is below minimum ceiling.
+  expect(c.weatherAt(base).ceilingM).toBeGreaterThan(900)
+  c.state.board.push(makeJob('bt', blueTongue), makeJob('cj', copperJack))
+  expect(c.accept('bt')).toBe(true)
+  expect(c.accept('cj')).toBe(true)
+  expect(c.weatherDecision('cj', 'hold', park(copperJack))).toBe(false)
+  expect(c.weatherDecision('bt', 'hold', park(blueTongue))).toBe(true)
   expect(c.state.memory.at(-1)?.text).toContain('Needle Pass')
+})
+
+it('includes scheduled story freeze beats in the one-hour forecast', () => {
+  const realPlaces = placesFrom(strips)
+  const cape = realPlaces.find(p => p.name === 'Cape Seal')!
+  const c = new Career(realPlaces, freshState(1997), { altitude: flat, story: true })
+  c.state.minutes = 42390
+  c.call('winter-outfit')
+  const active = c.state.active.find(a => a.job.scenario === 'winter-outfit')!
+  active.engaged = true
+  // Schedule the remaining:300 freeze beat 30 minutes ahead.
+  active.job.deadline = 42390 + 330
+  const now = c.weatherAt(cape, 42390)
+  const forecast = c.weatherAt(cape, 42390 + 60)
+  expect(now.trend).toBe('deteriorating')
+  expect(forecast.visibilityM).toBeLessThan(600)
+  c.advance(60)
+  expect(c.weatherAt(cape).visibilityM).toBeCloseTo(forecast.visibilityM, 3)
+})
+
+it('blocks KeyR flight restarts, rejects missing cargo records, preserves legacy saves and adds exact 120 min hold grace', () => {
+  // 1. Mid-air restart (resetFlight) without landing cannot qualify as a weather return.
+  const c = setup(presets.rain)
+  c.load('A')
+  c.observe({ ...park(), ground: false, throttle: 0.8, speed: 40, agl: 100 }, 5)
+  c.resetFlight()
+  expect(c.weatherDecision('freight', 'return', park())).toBe(false)
+
+  // 2. Missing cargo records cannot pass intact return or inflate partial payout.
+  const c2 = setup(presets.rain)
+  c2.state.active[0].job.cargo.push({ id: 'C', job: 'freight', kind: 'box', kg: 20, label: 'Kit', m3: 0.05 })
+  c2.load('A')
+  fly(c2, dest)
+  c2.unload('A', dest.x, dest.z)
+  c2.load('B')
+  fly(c2, home)
+  expect(c2.weatherDecision('freight', 'return', park())).toBe(false)
+
+  // 3. Hold extends effective giveUpAfter by exactly 120 minutes, not 180.
+  const c3 = setup(presets.rain)
+  const job = c3.state.active[0].job
+  const before = giveUpAfter(job.posted, job.deadline, job.urgent)
+  c3.state.minutes = before - 1
+  expect(c3.weatherDecision('freight', 'hold', park())).toBe(true)
+  expect(giveUpAfter(job.posted, job.deadline, job.urgent, c3.state.active[0].extended)).toBe(before + 120)
+  c3.advance(119)
+  expect(c3.state.active).toHaveLength(1)
+  c3.advance(2)
+  expect(c3.state.active).toHaveLength(0)
+
+  // 4. Legacy save migration restores active turn-back storm cue and flown freight flag.
+  const realPlaces = placesFrom(strips)
+  const legacy = new Career(realPlaces, freshState(1997), { altitude: flat, story: true })
+  legacy.call('turn-back')
+  const tb = legacy.state.active[0]
+  tb.tookOff = legacy.state.minutes
+  tb.fired.push('takeoff#1')
+  delete legacy.state.frontCue
+  legacy.state.flight = { from: realPlaces[0].id, out: legacy.state.minutes - 10, air: 10, landings: 1, last: realPlaces[0].id }
+  const migrated = migrate(JSON.parse(JSON.stringify(legacy.state)), 1997)
+  expect(migrated.frontCue?.cue).toBe('storm')
+  expect(migrated.active[0].flewFreight).toBe(true)
 })
 
 it('keeps the dispatch choice tied to the requested destination and the cargo that flew', () => {

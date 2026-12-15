@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { Atmosphere, presets } from './atmosphere'
+import { createSystems } from '../systems'
+import { Atmosphere, presets, windShear } from './atmosphere'
 import { sampleFront } from './fronts'
 
 const corridors = [
@@ -19,8 +20,9 @@ it.each(corridors)('moves continuously through $name with falling pressure ahead
   expect(next.ceilingM).toBeLessThan(200)
   expect(next.ceilingM).toBeLessThan(w.ceilingM)
   for (const near of [sampleFront(1997, approach + 0.001, x, z, y), sampleFront(1997, approach, x + 0.1, z + 0.1, y)]) {
-    for (const key of ['windX', 'windZ', 'ceilingM', 'visibilityM', 'temperatureC', 'altimeterInHg'] as const)
+    for (const key of ['windX', 'windZ', 'ceilingM', 'temperatureC', 'altimeterInHg'] as const)
       expect(Math.abs(near[key] - w[key])).toBeLessThan(0.5)
+    expect(Math.abs(near.visibilityM - w.visibilityM)).toBeLessThan(5)
   }
 })
 
@@ -32,22 +34,54 @@ it('gives simultaneous stations distinct winds, pressures and flight conditions'
   expect(stations[2].visibilityM).toBeGreaterThan(5000)
 })
 
-it('respects manual and stage weather, then blends back to the career field', () => {
+it('aligns reported visibility, windsock shear and barometric pressure with physics and altimeter', () => {
+  const pass = corridors[2]
+  const w = sampleFront(1997, 3078, pass.x, pass.z, pass.y)
+  const air = new Atmosphere()
+  air.followFront(w.conditions, false, 0, w.altimeterInHg)
+  const physVis = air.sample({ x: pass.x, y: pass.y + 2, z: pass.z }).visibility
+  expect(w.visibilityM).toBeLessThan(150)
+  expect(Math.abs(w.visibilityM - physVis)).toBeLessThan(30)
+
+  const rain = sampleFront(1997, 1860, 0, -190, 8, undefined, presets.rain)
+  const shear = windShear(12, 4)
+  expect(rain.windX).toBeCloseTo(presets.rain.wx * shear)
+  expect(rain.windZ).toBeCloseTo(presets.rain.wz * shear)
+
+  const low = sampleFront(1997, 1990, corridors[0].x, corridors[0].z, corridors[0].y)
+  expect(low.altimeterInHg).toBeLessThan(29.5)
+  air.followFront(low.conditions, false, 0, low.altimeterInHg)
+  const stdPa = new Atmosphere().pressureAt(200)
+  expect(air.pressureAt(200)).toBeCloseTo(stdPa * (low.altimeterInHg / 29.92), 1)
+  const sys = createSystems({ weather: air })
+  sys.reset('running', { x: 0, y: 200, z: 0, speed: 0, throttle: 0 })
+  expect(sys.read.altimeter).toBeGreaterThan(330)
+})
+
+it('respects manual and stage weather, preserves manual presets across stage unlock, and blends back to auto', () => {
   const air = new Atmosphere()
   const p = { x: 0, y: 8, z: -190, speed: 0 }
   air.set('rain', 0)
+  const saved = air.snapshotMode()
+  air.set('clear', 0)
+  expect(air.conditions).toEqual(presets.clear)
+  air.restoreMode(saved)
+  expect(air.conditions).toEqual(presets.rain)
+  expect(air.automatic(false)).toBe(false)
+
   const target = sampleFront(1997, 1860, p.x, p.z, p.y)
-  air.followFront(target.conditions, false, 0)
+  air.followFront(target.conditions, false, 0, target.altimeterInHg)
   expect(air.conditions).toEqual(presets.rain)
   air.set('auto')
-  air.followFront(target.conditions, true, 0)
+  air.followFront(target.conditions, true, 0, target.altimeterInHg)
   expect(air.conditions).toEqual(presets.rain)
   const w = sampleFront(1997, 1860, p.x, p.z, p.y, undefined, air.conditions)
   expect(w.trend).toBe('steady')
   expect(w.ceilingM).toBe(252)
-  air.followFront(target.conditions, false, 0.5)
+  air.followFront(target.conditions, false, 0.5, target.altimeterInHg)
   air.advance(0.25, p)
   expect(air.conditions.rain).toBeCloseTo(0.5)
   air.advance(0.25, p)
-  expect(air.conditions.range).toBeCloseTo(target.visibilityM)
+  expect(air.conditions.range).toBeCloseTo(target.conditions.range)
+  expect(air.altimeter).toBeCloseTo(target.altimeterInHg)
 })

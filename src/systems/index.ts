@@ -37,6 +37,7 @@ export type Weather = {
     rain: number
     cloud: number
   }
+  pressureAt?(y: number): number
   icingRate: number
   icing?: number
 }
@@ -112,8 +113,9 @@ export type Readout = ReturnType<typeof readout>
 
 export type Snapshot = ReturnType<Systems['snapshot']>
 
-/** The air's pressure at the airplane in the standard atmosphere (the weather has no highs or lows yet), Pa. */
-const staticPressure = (plane: Flying) => P0 * (1 - 2.25577e-5 * Math.max(0, plane.y)) ** 5.25588
+/** The air's pressure at the airplane (weather sea-level barometric pressure, or standard atmosphere), Pa. */
+const staticPressure = (plane: Flying, weather?: Weather) =>
+  weather?.pressureAt ? weather.pressureAt(plane.y) : P0 * (1 - 2.25577e-5 * Math.max(0, plane.y)) ** 5.25588
 /** The altitude of a static pressure in the standard atmosphere, m: what the altimeter reads. */
 export function pressureAltitude(pressure: number) {
   return (1 - (pressure / P0) ** (1 / 5.25588)) / 2.25577e-5
@@ -174,7 +176,7 @@ export class Systems {
       this.engine.rpm = engine.steadyRpm(this.engine, settings, air, plane.speed)
     }
     this.read.indicatedSpeed = plane?.indicated ?? plane?.speed ?? 0
-    this.read.altimeter = plane ? pressureAltitude(staticPressure(plane)) : 0
+    this.read.altimeter = plane ? pressureAltitude(staticPressure(plane, this.weather)) : 0
     this.read.climb = 0
     this.staticAltitude = undefined
   }
@@ -184,7 +186,7 @@ export class Systems {
     const s = this.weather.sample(plane)
     return {
       temperature: s.temp + 273.15,
-      pressure: staticPressure(plane),
+      pressure: staticPressure(plane, this.weather),
       // No dew point in the weather yet: cloud, rain and mist mean saturated air.
       humidity: clamp(0.45 + 0.55 * Math.max(s.liquid, s.rain, s.cloud)),
     }
@@ -300,7 +302,7 @@ export class Systems {
     // The static port: the altimeter's capsule follows within a fraction of a second; the VSI
     // reads the rate through its calibrated leak, so it shows a trend at once and settles in a
     // few seconds (time constant 2 s).
-    const altitude = pressureAltitude(staticPressure(plane))
+    const altitude = pressureAltitude(staticPressure(plane, this.weather))
     const rate = this.staticAltitude === undefined ? 0 : (altitude - this.staticAltitude) / dt
     this.staticAltitude = altitude
     r.altimeter += (altitude - r.altimeter) * Math.min(1, dt / 0.3)

@@ -89,8 +89,10 @@ export function settle(pay: number, posted: number, deadline: number, delivered:
   const early = urgent && !late && deadline - delivered > window * 0.4 ? 1.1 : 1
   return Math.round(pay * lateness * early * Math.max(0, 1 - damage))
 }
-export const giveUpAfter = (posted: number, deadline: number, urgent: boolean) =>
-  urgent ? deadline : deadline + Math.max(240, (deadline - posted) * 0.5)
+export const giveUpAfter = (posted: number, deadline: number, urgent: boolean, extended = 0) => {
+  const base = deadline - extended
+  return (urgent ? base : base + Math.max(240, (base - posted) * 0.5)) + extended
+}
 
 export function outcomeDelta(r: { late: boolean; damage: number; failed: boolean; urgent: boolean; abandoned?: boolean }) {
   if (r.abandoned) return -6

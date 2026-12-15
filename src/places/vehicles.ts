@@ -69,18 +69,22 @@ function spray(y: Yard, x: number, z: number, k: number, wheel: number, seed: nu
         t = cell * (0.6 + rng() * 0.8)
       const a = u + (rng() - 0.5) * cell,
         b = h + (rng() - 0.5) * cell
-      // Flakes stretch along the throw: back and slightly down from the tyre.
-      const lean = Math.atan2(h - 0.402, u - wheel) + Math.PI / 2
-      const cu = Math.cos(lean) * t,
-        ch = Math.sin(lean) * t
+      // Flakes stretch along the throw, tangent to the tyre. The width runs
+      // a quarter turn from the length on every flake, so one winding per
+      // side faces outward whichever way the throw points.
+      const lean = Math.atan2(h - 0.402, u - wheel)
+      const th = Math.cos(lean) * t,
+        tu = -Math.sin(lean) * t
+      const wh = (tu / t) * (w / 2),
+        wu = (-th / t) * (w / 2)
       const quad = [
-        [b - ch, a - cu - w / 2],
-        [b - ch, a - cu + w / 2],
-        [b + ch, a + cu + w / 2],
-        [b + ch, a + cu - w / 2],
+        [b - th - wh, a - tu - wu],
+        [b - th + wh, a - tu + wu],
+        [b + th + wh, a + tu + wu],
+        [b + th - wh, a + tu - wu],
       ]
       const out = rim > fan * 0.7 || rng() < 0.3 ? wet : dry
-      for (const i of k === 1 ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3])
+      for (const i of k === 1 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2])
         out.push(k * side, quad[i][0], quad[i][1])
     }
   }
@@ -98,6 +102,69 @@ function spray(y: Yard, x: number, z: number, k: number, wheel: number, seed: nu
     geo.computeVertexNormals()
     y.shape(color, geo, x, 0, z)
   }
+}
+
+// Flat quads laid on a pane. `at` maps (across, up) on the pane to the cab.
+// Each quad is wound to face `facing`, the side it is seen from; UVs span
+// the pane so a finish reads across the whole of it.
+function onPane(
+  y: Yard,
+  at: (a: number, v: number) => T.Vector3,
+  facing: T.Vector3,
+  [w, h]: number[],
+  quads: number[][][],
+  color: number,
+  tile = 0,
+) {
+  const coords: number[] = [],
+    uv: number[] = []
+  const [e1, e2] = [new T.Vector3(), new T.Vector3()]
+  for (const quad of quads) {
+    const corners = quad.map(([a, v]) => at(a, v))
+    e1.subVectors(corners[1], corners[0])
+    e2.subVectors(corners[2], corners[0])
+    for (const i of e1.cross(e2).dot(facing) > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) {
+      coords.push(...corners[i].toArray())
+      uv.push(quad[i][0] / w + 0.5, quad[i][1] / h + 0.5)
+    }
+  }
+  const geo = new T.BufferGeometry()
+  geo.setAttribute('position', new T.Float32BufferAttribute(coords, 3))
+  geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  geo.setIndex(Array.from({ length: coords.length / 3 }, (_, i) => i))
+  geo.computeVertexNormals()
+  y.shape(color, geo, 0, 0, 0, tile)
+}
+
+// Road dust dried on a pane as small specks, so the glass reads as a
+// surface while the cab stays visible between them.
+function dust(
+  y: Yard,
+  at: (a: number, v: number) => T.Vector3,
+  facing: T.Vector3,
+  [w, h]: number[],
+  density: (a: number, v: number) => number,
+  seed: number,
+) {
+  const rng = random(seed)
+  const quads: number[][][] = []
+  const cell = 0.022
+  for (let a = -w / 2 + cell / 2; a < w / 2; a += cell)
+    for (let v = -h / 2 + cell / 2; v < h / 2; v += cell) {
+      const thick = density(a, v)
+      if (rng() > thick) continue
+      // Specks grow where the film is thick until they close into a crust.
+      const c = [a + (rng() - 0.5) * cell, v + (rng() - 0.5) * cell]
+      const r = (0.003 + rng() * 0.004) * (1 + 1.4 * thick * thick),
+        turn = rng() * Math.PI
+      quads.push(
+        [0, 1, 2, 3].map((i) => [
+          c[0] + r * Math.cos(turn + (i * Math.PI) / 2),
+          c[1] + r * Math.sin(turn + (i * Math.PI) / 2),
+        ]),
+      )
+    }
+  onPane(y, at, facing, [w, h], quads, 0x7f725f)
 }
 
 // 5.44 m long, 2.01 m across the body, 3.36 m wheelbase. Single cab,
@@ -124,11 +191,69 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
   shell.box(paint, x, 1.11, z + 1.78, 1.81, 0.13, 1.51, finish).rotation.x = 0.042
   shell.box(0x413b35, x, 0.688, z - 1.472, 1.69, 0.11, 2.19, f.paint)
   shell.box(paint, x, 0.89, z - 2.55, 1.96, 0.52, 0.11, finish)
-  // Windscreen and the rear pane sit between narrow steel pillars.
-  shell.box(black, x, 1.41, z + 0.874, 1.81, 0.708, 0.062).rotation.x = -0.44
-  shell.box(0xa1bcc7, x, 1.41, z + 0.89, 1.728, 0.654, 0.051, f.glass).rotation.x = -0.44
-  shell.box(paint, x, 1.41, z - 0.425, 1.85, 0.71, 0.09, finish)
-  near.box(0xb2c0ca, x, 1.46, z - 0.482, 1.5, 0.435, 0.035, f.glass)
+  // The windscreen is clear glass in a rubber gasket between narrow steel
+  // pillars. A tinted band and road dust outside the two wiper arcs mark
+  // the pane; through it the sun and the roof's shadow fall across the
+  // dash, and the back and far door glass show beyond the bench.
+  const rake = -0.44,
+    [cos, sin] = [Math.cos(rake), Math.sin(rake)]
+  // (across, up the glass, out of the glass) to the cab.
+  const glass = (a: number, v: number, n: number) =>
+    new T.Vector3(x + a, 1.41 + v * cos - n * sin, z + 0.874 + v * sin + n * cos)
+  const screen = (yard: Yard, color: number, [a, v, n]: number[], [w, h, d]: number[], tile?: number) => {
+    const pose = yard.box(color, 0, 0, 0, w, h, d, tile)
+    pose.position.copy(glass(a, v, n))
+    pose.rotation.x = rake
+    return pose
+  }
+  for (const k of sides) {
+    screen(shell, black, [0, k * 0.331, 0], [1.81, 0.046, 0.062])
+    screen(shell, black, [k * 0.882, 0, 0], [0.046, 0.708, 0.062])
+  }
+  screen(near, 0x6f8a96, [0, 0.262, 0.012], [1.74, 0.092, 0.012], f.glass)
+  dust(
+    near,
+    (a, v) => glass(a, v - 0.055, 0.02),
+    new T.Vector3(0, -sin, cos),
+    [1.73, 0.54],
+    (a, v) => {
+      const swept = Math.min(...sides.map((k) => Math.hypot(a - k * 0.36, v + 0.27))) - 0.6
+      const rim = Math.max(0, 1 - Math.min(0.865 - Math.abs(a), 0.27 - Math.abs(v)) / 0.06)
+      return Math.min(1, 0.03 + 0.85 * Math.min(1, Math.max(0, swept / 0.1)) + 0.35 * rim)
+    },
+    Math.round(x * 13 + z * 7),
+  )
+  // Dash and instrument hood under the glass, wheel and column, mirror,
+  // and a bench against the back wall.
+  shell.box(0x4a433b, x, 1.136, z + 0.79, 1.78, 0.058, 0.36)
+  near.box(0x1d1c1c, x + 0.42, 1.19, z + 0.7, 0.5, 0.075, 0.17)
+  near.box(0x3a3632, x, 1.12, z + 0.6, 1.76, 0.03, 0.04)
+  const wheelGeo = new T.TorusGeometry(0.19, 0.016, 5, 20)
+  near.shape(0x1b1a1a, wheelGeo, x + 0.42, 1.31, z + 0.47).rotation.x = -0.55
+  near.rod(0x1b1a1a, [x + 0.42, 1.31, z + 0.47], [x + 0.42, 1.17, z + 0.72], 0.022)
+  near.box(black, x, 1.665, z + 0.67, 0.24, 0.065, 0.025)
+  shell.box(0x7a6250, x, 1.135, z - 0.09, 1.72, 0.06, 0.5)
+  shell.box(0x7a6250, x, 1.27, z - 0.3, 1.72, 0.3, 0.11).rotation.x = -0.16
+  // Back wall around the rear opening. Its pane faces out, so from inside
+  // the cab the bed and hangar show through it.
+  shell.box(paint, x, 1.149, z - 0.425, 1.85, 0.188, 0.09, finish)
+  shell.box(paint, x, 1.721, z - 0.425, 1.85, 0.088, 0.09, finish)
+  for (const k of sides) shell.box(paint, x + k * 0.838, 1.46, z - 0.425, 0.175, 0.435, 0.09, finish)
+  near.shape(0xb2c0ca, new T.PlaneGeometry(1.5, 0.435), x, 1.46, z - 0.4995, f.glass).rotation.y = Math.PI
+  // Rubber gasket lip around it on the cab side.
+  for (const k of sides) {
+    near.box(black, x, 1.46 + k * 0.205, z - 0.376, 1.5, 0.026, 0.01)
+    near.box(black, x + k * 0.737, 1.46, z - 0.376, 0.026, 0.436, 0.01)
+  }
+  // A thinner film on the inside of the back glass, heavier along its foot.
+  dust(
+    near,
+    (a, v) => new T.Vector3(x + a, 1.46 + v, z - 0.497),
+    new T.Vector3(0, 0, 1),
+    [1.48, 0.42],
+    (a, v) => 0.12 + 0.6 * Math.max(0, -v / 0.21) ** 2,
+    Math.round(x * 11 + z * 5) + 1,
+  )
   const roof = new T.BoxGeometry(1.88, 0.096, 1.23, 10, 1, 6)
   const pos = roof.attributes.position
   for (let i = 0; i < pos.count; i++)
@@ -143,14 +268,17 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
     near.rod(black, [x + k * 0.54, 1.229, z + 1.015], [x + k * 0.062, 1.233, z + 1.011], 0.016)
     near.box(iron, x + 0.87 * k, 1.098, z + 1.83, 0.033, 0.023, 1.29)
     near.box(0xe49136, x + 1.014 * k, 0.964, z + 2.367, 0.021, 0.067, 0.151)
-    near.box(black, side - k * 0.051, 1.43, z + 0.363, 0.051, 0.636, 0.721)
+    // Door sash above and below the pane, open between them.
+    for (const v of [1.132, 1.729]) near.box(black, side - k * 0.051, v, z + 0.363, 0.051, 0.04, 0.721)
     const quarter = new T.BoxGeometry(0.042, 0.569, 0.339)
     const q = quarter.attributes.position
     for (let i = 0; i < q.count; i++) if (q.getZ(i) > 0) q.setZ(i, 0.172 - (q.getY(i) + 0.284) * 0.47)
     quarter.computeVertexNormals()
     near.shape(0xaec3cb, quarter, side - k * 0.047, 1.432, z + 0.855, f.glass)
     near.box(chrome, side, 1.169, z - 1.53, 0.15, 0.039, 2.04)
-    shell.box(0xaec3cb, side - k * 0.038, 1.433, z + 0.196, 0.043, 0.562, 0.96, f.glass)
+    // The door pane faces out only: from inside the cab you see through it.
+    const pane = new T.PlaneGeometry(0.96, 0.562).rotateY((k * Math.PI) / 2)
+    shell.shape(0xaec3cb, pane, side - k * 0.0165, 1.433, z + 0.196, f.glass)
     near.box(cream, side - k * 0.038, 1.425, z + 0.89, 0.098, 0.741, 0.071).rotation.x = -0.445
     near.box(paint, side - k * 0.021, 1.43, z - 0.34, 0.099, 0.64, 0.18, finish)
     near.box(black, side - k * 0.025, 1.44, z + 0.679, 0.049, 0.62, 0.031)

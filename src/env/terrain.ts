@@ -9,6 +9,7 @@ import { ridgeLighting, ridgeMap } from './alpine/horizon'
 import { highCountry, slabs } from './alpine/material'
 import { groundRelief } from './tundra'
 import type { WaterPool } from './river'
+import { barFrame, barShore } from './water/barSurface'
 export { canopy } from './canopy'
 
 // Standalone terrain builds have no regional data module. Vite resolves
@@ -54,10 +55,11 @@ export function terrain(
     shader.uniforms.bed = { value: bed }
     shader.uniforms.sunDir = { value: sunlight }
     const varyings =
-      'varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up; varying vec4 land, strip;\n'
+      'varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up; varying vec4 land, strip, braid;\n'
     shader.vertexShader =
       'uniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove; attribute vec4 biome, airfield;\n' +
       varyings +
+      barFrame +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
@@ -76,6 +78,7 @@ export function terrain(
         up = normal;
         land = biome;
         strip = airfield;
+        braid = barFrame(position.xz);
       `,
       )
     shader.fragmentShader =
@@ -88,6 +91,7 @@ export function terrain(
       uniform highp sampler2DArray bed;
       uniform vec3 sunDir;
       ${slabs}
+      ${barShore}
     ` +
       shader.fragmentShader
         .replace(
@@ -147,7 +151,8 @@ export function terrain(
           float h = ground.y + 165.*m;
           wet = 1.-smoothstep(.0,1.6,ground.y+.35*m);
           float toe = land.x+8.*(rough.b-.5)+3.*(grain.b-.38);
-          shore = (1.-smoothstep(2.,9.+32.*smoothstep(.33,.68,broad.b+.55*(rough.b-.5)),toe))*(1.-smoothstep(3.,9.,ground.y));
+          shore = barBand(1.-smoothstep(2.,9.+32.*smoothstep(.33,.68,broad.b+.55*(rough.b-.5)),toe),braid,land,p,dist,rough)
+                * (1.-smoothstep(3.,9.,ground.y));
           float hollowGround = clamp(species.z*1.4,0.,1.);
           float south = clamp(.5+axis.z*1.9,0.,1.);
           float drainage = .54*rough.b+.46*broad.b+.26*hollowGround-.22*south+.22*shore;
@@ -248,7 +253,8 @@ export function terrain(
               #ifdef TERRAIN_FIELDS
                 silt *= 1.+.42*region*(water.a-.5);
               #endif
-              soil = mix(moss,mix(silt,stones,bar)*(1.-.56*cut),shore);
+              vec3 strand = mix(silt,stones,bar)*(1.-.56*cut);
+              soil = mix(moss,barShore(braid,land,dist,strand,moss,stones,rough,ground.y,grain,grit,wet),shore);
             }
             if(bog>.41 && slope>.992 && strip.z==0.){
               pool = smoothstep(.71,.88,bog+.21*(grain.b-.55)) * smoothstep(.992,.9998,slope)

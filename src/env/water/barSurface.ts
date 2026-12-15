@@ -111,10 +111,10 @@ export const barShore = /* glsl */ `${plain}
     float zone = barPlain(p).x;
     if(zone<=0.) return band;
     float cover = frame.y>0. ? barCover(frame,land,dist,rough) : 0.;
-    // Protect the damp 4 m edge beside water from both outside-bank trim and bar recolouring.
+    // Protect the damp 4 m edge beside water from outside-bank trim, coverage expansion, and bar recolouring.
     float dry = smoothstep(4.,6.,land.x);
     float trim = max(clamp(-2.*frame.w,0.,1.)*dry,zone*smoothstep(8.,13.,land.x));
-    return max(band*(1.-trim*(1.-cover)),cover);
+    return max(band*(1.-trim*(1.-cover)),cover*dry);
   }
   vec3 barShore(vec4 frame, vec4 land, float dist, vec3 strand, vec3 moss, vec3 stones,
                 vec4 rough, float y, inout vec4 grain, inout vec4 grit, inout float wet){

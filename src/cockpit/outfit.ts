@@ -62,56 +62,90 @@ class Pad {
   }
   geometry(mirror = false) {
     const { r, top, h } = this
+    const K = Pad.rings,
+      arc = 2,
+      side = 1,
+      R = K + arc + side
     const reach = (r * Math.PI) / 2 + top - r
     const su = 2 * (this.a - r + reach),
       sv = 2 * (this.b - r + reach)
-    const half = (upper: boolean) => {
-      // Only the visible face carries pressed contours; the hidden back stays coarse.
-      const K = upper ? Pad.rings : 2,
-        arc = upper ? 3 : 2,
-        side = upper ? 2 : 1,
-        R = K + arc + side
-      return surface(
-        2 * R + 1,
-        2 * R + 1,
-        (i, j) => {
-          const di = i - R,
-            dj = j - R,
-            k = Math.max(Math.abs(di), Math.abs(dj))
-          const [ix, iz] = this.outline(r, k ? di / k : 0, k ? dj / k : 0)
-          const [ox, oz] = this.outline(0, k ? di / k : 0, k ? dj / k : 0)
-          const f = Math.min(1, k / K)
-          let x = ix * f,
-            z = iz * f,
-            y = h / 2 - 0.003 * smooth(0.7, 1, f) + (upper ? this.press(x, z) * (1 - smooth(0.8, 1, f)) : 0),
-            along = 0
-          if (k > K) {
-            // Over the seam and down the boxing strip, which bellies out a little at mid-depth.
-            let out: number
-            if (k - K <= arc) {
-              const t = ((k - K) / arc) * (Math.PI / 2)
-              out = Math.sin(t)
-              y = top - r * (1 - Math.cos(t))
-              along = r * t
-            } else {
-              const t = (k - K - arc) / side
-              out = 1 + (0.003 / r) * Math.sin((t * Math.PI) / 2)
-              y = (top - r) * (1 - t)
-              along = (r * Math.PI) / 2 + t * (top - r)
-            }
-            x = ix + (ox - ix) * out
-            z = iz + (oz - iz) * out
-          }
-          const n = Math.hypot(ox - ix, oz - iz) || 1
-          const qx = k > K ? ix + ((ox - ix) / n) * along : x,
-            qz = k > K ? iz + ((oz - iz) / n) * along : z
-          const u = 0.5 + qx / su
-          return [x, upper ? y : -y, z, mirror ? 1 - u : u, 0.5 - qz / sv]
-        },
-        upper,
-      )
+    const sampleGrid = (di: number, dj: number, upper: boolean) => {
+      const k = Math.max(Math.abs(di), Math.abs(dj))
+      const [ix, iz] = this.outline(r, k ? di / k : 0, k ? dj / k : 0)
+      const [ox, oz] = this.outline(0, k ? di / k : 0, k ? dj / k : 0)
+      const f = Math.min(1, k / K)
+      let x = ix * f,
+        z = iz * f,
+        y = h / 2 - 0.003 * smooth(0.7, 1, f) + (upper ? this.press(x, z) * (1 - smooth(0.8, 1, f)) : 0),
+        along = 0
+      if (k > K) {
+        // Over the seam and down the boxing strip, which bellies out a little at mid-depth.
+        let out: number
+        if (k - K <= arc) {
+          const t = ((k - K) / arc) * (Math.PI / 2)
+          out = Math.sin(t)
+          y = top - r * (1 - Math.cos(t))
+          along = r * t
+        } else {
+          const t = (k - K - arc) / side
+          out = 1 + (0.003 / r) * Math.sin((t * Math.PI) / 2)
+          y = (top - r) * (1 - t)
+          along = (r * Math.PI) / 2 + t * (top - r)
+        }
+        x = ix + (ox - ix) * out
+        z = iz + (oz - iz) * out
+      }
+      const n = Math.hypot(ox - ix, oz - iz) || 1
+      const qx = k > K ? ix + ((ox - ix) / n) * along : x,
+        qz = k > K ? iz + ((oz - iz) / n) * along : z
+      const u = 0.5 + qx / su
+      return [x, upper ? y : -y, z, mirror ? 1 - u : u, 0.5 - qz / sv]
     }
-    return mergeGeometries([half(true), half(false)])!
+    const upper = surface(2 * R + 1, 2 * R + 1, (i, j) => sampleGrid(i - R, j - R, true), true)
+    // Lower hidden face: flat centre + 3 boxing rings sharing the EXACT 8*R perimeter
+    // boundary vertices of `upper` so the seam stays 100% watertight with ~3x fewer triangles.
+    const ring: [number, number][] = []
+    for (let j = -R; j < R; j++) ring.push([-R, j])
+    for (let i = -R; i < R; i++) ring.push([i, R])
+    for (let j = R; j > -R; j--) ring.push([R, j])
+    for (let i = R; i > -R; i--) ring.push([i, -R])
+    const N = ring.length
+    const pos: number[] = [0, -h / 2, 0]
+    const uv: number[] = [mirror ? 0.5 : 0.5, 0.5]
+    const idx: number[] = []
+    const scales = [K / R, (K + 1) / R, (K + arc) / R, 1]
+    for (const sc of scales) {
+      for (const [di, dj] of ring) {
+        const [x, y, z, u, v] = sampleGrid(di * sc, dj * sc, false)
+        pos.push(x, y, z)
+        uv.push(u, v)
+      }
+    }
+    // Centre fan to inner shoulder ring (outward normal -y).
+    for (let s = 0; s < N; s++) {
+      const a = 1 + s,
+        b = 1 + ((s + 1) % N)
+      idx.push(0, b, a)
+    }
+    // Quads from inner shoulder ring out to exact perimeter seam.
+    for (let rIdx = 0; rIdx < scales.length - 1; rIdx++) {
+      const base0 = 1 + rIdx * N,
+        base1 = 1 + (rIdx + 1) * N
+      for (let s = 0; s < N; s++) {
+        const sn = (s + 1) % N
+        const a0 = base0 + s,
+          b0 = base0 + sn,
+          a1 = base1 + s,
+          b1 = base1 + sn
+        idx.push(a0, b0, b1, a0, b1, a1)
+      }
+    }
+    const lower = new T.BufferGeometry()
+    lower.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+    lower.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+    lower.setIndex(idx)
+    lower.computeVertexNormals()
+    return mergeGeometries([upper, lower])!
   }
   // The piping cord along the seam of the top (or bottom) panel, one closed loop.
   welt(upper = true) {
@@ -187,24 +221,46 @@ function drape(target: T.Mesh, rays: [T.Vector3, T.Vector3][], halfWidth = 0, di
 }
 
 // Lift constructed strap frames along their local `up` so both webbing edges and
-// underside clear curved vinyl channels and piping with zero penetration.
+// inter-frame chords clear curved vinyl channels and piping with zero intersection.
 function fitClearance(target: T.Mesh, path: Frame[], halfWidth: number, clearance: number) {
   const probe = new T.Vector3()
   const down = new T.Vector3()
+  const midP = new T.Vector3()
+  const midSide = new T.Vector3()
+  const midUp = new T.Vector3()
   const standOff = 0.08
   const stops = [-1, -0.5, 0, 0.5, 1]
-  for (const f of path) {
-    down.copy(f.up).negate()
+  const needAt = (p: T.Vector3, side: T.Vector3, up: T.Vector3) => {
+    down.copy(up).negate()
     let lift = 0
     for (const s of stops) {
-      probe.copy(f.p).addScaledVector(f.side, s * halfWidth).addScaledVector(f.up, standOff)
+      probe.copy(p).addScaledVector(side, s * halfWidth).addScaledVector(up, standOff)
       caster.set(probe, down)
       const hit = caster.intersectObject(target)[0]
       if (!hit) continue
       const need = clearance - (hit.distance - standOff)
       if (need > lift) lift = need
     }
-    if (lift > 0) f.p.addScaledVector(f.up, lift)
+    return lift
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    for (const f of path) {
+      const lift = needAt(f.p, f.side, f.up)
+      if (lift > 0) f.p.addScaledVector(f.up, lift)
+    }
+    for (let i = 0; i < path.length - 1; i++) {
+      const a = path[i], b = path[i + 1]
+      for (const t of [0.25, 0.5, 0.75]) {
+        midP.lerpVectors(a.p, b.p, t)
+        midSide.lerpVectors(a.side, b.side, t).normalize()
+        midUp.lerpVectors(a.up, b.up, t).normalize()
+        const lift = needAt(midP, midSide, midUp)
+        if (lift > 0) {
+          a.p.addScaledVector(a.up, lift)
+          b.p.addScaledVector(b.up, lift)
+        }
+      }
+    }
   }
   target.geometry.dispose()
   return path
@@ -307,16 +363,16 @@ function seat(fixed: T.Group, m: Finishes, z: number, mirror: boolean) {
       const y = -0.235 + (i / 18) * 0.45
       rays.push([v(x(y), y, -0.2), v(x(y), y, 0)])
     }
-    for (let i = 1; i < 10; i++) {
-      const a = (i / 10) * Math.PI
+    for (let i = 1; i < 18; i++) {
+      const a = (i / 18) * Math.PI
       rays.push([v(x(0.215), 0.215 + 0.2 * Math.sin(a), -0.2 * Math.cos(a)), v(x(0.215), 0.215, 0)])
     }
     for (let i = 0; i <= 6; i++) {
       const y = 0.215 - (i / 6) * 0.14
       rays.push([v(x(0.215), y, 0.2), v(x(0.215), y, 0)])
     }
-    const shoulder = body(upright, (px, py) => Math.abs(px - x(py)) < 0.052)
-    const harness = fitClearance(shoulder, frames(drape(shoulder, rays, 0.0235, false), 0.0019), 0.0235, 0.0024)
+    const shoulder = body(upright, (px, py) => Math.abs(px - x(py)) < 0.056)
+    const harness = fitClearance(shoulder, frames(drape(shoulder, rays, 0.0235, false), 0.0019), 0.0235, 0.0036)
     webbing(back, m.webbing, harness, 0.047, 0.0032)
     const front = harness.slice(0, 19)
     for (const a of [-1, 1]) webbing(back, m.stitch, front, 0.0012, 0.0006, a * 0.02, 0.0017)

@@ -53,15 +53,15 @@ it('preserves baseline brush placement across non-talus valley plots', () => {
   const g = groundBatch(384, -1152, 128)!
   const p = g.getAttribute('position'), uv = g.getAttribute('uv')
   let brushVerts = 0
-  let sumX = 0, sumY = 0, sumZ = 0
+  let hash = 2166136261
   for (let i = 0; i < p.count; i++) {
     if (uv.getX(i) > 0) {
       brushVerts++
-      sumX += p.getX(i)
-      sumY += p.getY(i)
-      sumZ += p.getZ(i)
+      for (const v of [Math.round(p.getX(i) * 1000), Math.round(p.getY(i) * 1000), Math.round(p.getZ(i) * 1000)]) {
+        hash = Math.imul(hash ^ v, 16777619) >>> 0
+      }
     }
   }
   expect(brushVerts).toBe(6072)
-  expect(Number.isFinite(sumX + sumY + sumZ)).toBe(true)
+  expect(hash).toBe(503223136)
 })

@@ -119,7 +119,7 @@ function fascia() {
   contact(ignition[0], ignition[1], 0.016)
   plate(-416, 10, 62, 'N72AK')
   plate(-298, 186, 84, 'NO SMOKING')
-  legend(-420, 93, 'CARB HEAT')
+  legend(-375, 80, 'CARB HEAT')
   plate(ignition[0] * scale, 186, 64, 'VFR ONLY')
   plate(102, 184, 64, 'NO SPINS')
   legend(428, 93, 'MIXTURE')

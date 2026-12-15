@@ -7,6 +7,11 @@ import { clamp, smooth } from '../land'
 const earth = 6360, top = earth + 80
 const rayleigh = [0.005802, 0.013558, 0.0331]
 const ozone = [0.00065, 0.001881, 0.000085]
+// Chappuis absorption averaged over each display channel rather than read at
+// 680/550/440 nm. Point samples leave grazing twilight light with almost no
+// green, a magenta shelf over the horizon. Only twilight sky uses it. The
+// direct beam and the daylight sky keep the reference coefficients.
+const broadband = [0.0020, 0.0019, 0.0002]
 const mie = 0.00444
 const altitude = (r: number, y: number, t: number) => Math.sqrt(r * r + t * (t + 2 * r * y)) - earth
 const exit = (r: number, y: number) => Math.sqrt(top * top - r * r * (1 - y * y)) - r * y
@@ -15,7 +20,7 @@ const ozoneDensity = (h: number) => Math.max(0, 1 - Math.abs(h - 25) / 15)
 // Transmission from a point in the atmosphere towards the light. Place
 // most samples near the tangent where the Earth's shadow crosses the ray.
 const rows = 49, columns = 129
-function transmittance() {
+function transmittance(gasFor: number[]) {
   const data = new Float32Array(rows * columns * 3)
   for (let i = 0; i < rows; i++) {
     const r = earth + 80 * (i / (rows - 1)) ** 2
@@ -31,13 +36,13 @@ function transmittance() {
         gas += ozoneDensity(h)
       }
       for (let c = 0; c < 3; c++)
-        data[3 * (i * columns + j) + c] = Math.exp(-step * (air * rayleigh[c] + dust * mie + gas * ozone[c]))
+        data[3 * (i * columns + j) + c] = Math.exp(-step * (air * rayleigh[c] + dust * mie + gas * gasFor[c]))
     }
   }
   return data
 }
-let transmission: Float32Array
-function sunlight(height: number, slope: number, out: Color) {
+let transmission: Float32Array, scattered: Float32Array
+function sunlight(height: number, slope: number, out: Color, t = transmission) {
   const tangent = -Math.sqrt(1 - (earth / (earth + height)) ** 2)
   const edge = slope - tangent
   if (edge <= -0.00465) return out.setRGB(0, 0, 0)
@@ -45,7 +50,7 @@ function sunlight(height: number, slope: number, out: Color) {
   const y = (rows - 1) * Math.sqrt(clamp(height / 80))
   const i = Math.min(columns - 2, Math.floor(x)), j = Math.min(rows - 2, Math.floor(y))
   const a = 3 * (j * columns + i), b = a + 3 * columns
-  const t = transmission, u = x - i, v = y - j
+  const u = x - i, v = y - j
   const visibility = smooth(-0.00465, 0.00465, edge)
   const w00 = (1 - u) * (1 - v), w01 = u * (1 - v), w10 = (1 - u) * v, w11 = u * v
   return out.setRGB(
@@ -82,11 +87,26 @@ function path(y: number) {
 }
 
 export function skyRadiance() {
-  transmission ??= transmittance()
+  transmission ??= transmittance(ozone)
+  scattered ??= transmittance(broadband)
+  const blend = new Float32Array(transmission.length)
+  let blended = NaN, table = transmission
+  // Hand the scattered beam from the reference to the broadband table
+  // while the sun sets. Re-blend once per sweep, only when it moved.
+  function beam(sunY: number) {
+    const w = smooth(0.06, -0.01, sunY)
+    if (w <= 0) return transmission
+    if (w >= 1) return scattered
+    if (!(Math.abs(w - blended) <= 0.01)) {
+      for (let k = 0; k < blend.length; k++) blend[k] = transmission[k] + w * (scattered[k] - transmission[k])
+      blended = w
+    }
+    return blend
+  }
   const data = new Uint16Array(size * size * 4)
   const map = new DataTexture(data, size, size, RGBAFormat, HalfFloatType)
   map.minFilter = map.magFilter = LinearFilter
-  const direct = new Color(), diffuse = new Color(), beam = new Color()
+  const direct = new Color(), diffuse = new Color(), light = new Color()
   const paths = Array.from({ length: size }, (_, j) => path((j / (size - 1)) ** 2))
   const next = data.slice(), sum = new Color()
   let last = Infinity, row = 0, weight = 0
@@ -100,12 +120,14 @@ export function skyRadiance() {
       last = elevation
       weight = row = 0
       sum.setRGB(0, 0, 0)
+      table = beam(last)
     }
     const sunY = last
     const sy = sunY + 0.009 * smooth(0.12, 0, Math.abs(sunY))
     const horizontal = Math.sqrt(1 - sy * sy)
     const twilight = smooth(-0.24, 0.045, sunY)
     const day = smooth(-0.03, 0.24, sunY)
+    const belt = smooth(0.08, 0, sunY), dusk = smooth(0.02, -0.06, sunY)
     const end = immediate ? size : row + 4
     for (let j = row; j < end; j++) {
       const y = (j / (size - 1)) ** 2
@@ -117,20 +139,26 @@ export function skyRadiance() {
         const phaseM = 0.9 * mie * 0.36 / (4 * Math.PI * (1.64 - 1.6 * mu) ** 1.5)
         let red = 0, green = 0, blue = 0
         for (const s of samples) {
-          sunlight(s.h, (earth * sy + s.t * mu) / (earth + s.h), beam)
+          sunlight(s.h, (earth * sy + s.t * mu) / (earth + s.h), light, table)
           const a = s.air * phaseR, b = s.dust * phaseM
-          red += beam.r * s.red * (rayleigh[0] * a + b)
-          green += beam.g * s.green * (rayleigh[1] * a + b)
-          blue += beam.b * s.blue * (rayleigh[2] * a + b)
+          red += light.r * s.red * (rayleigh[0] * a + b)
+          green += light.g * s.green * (rayleigh[1] * a + b)
+          blue += light.b * s.blue * (rayleigh[2] * a + b)
         }
         // Broad multiple-scattering approximation, residual airglow, and
         // the last band of indirect light beyond the geometric terminator.
+        // That band hugs the solar horizon under a long steel-blue fill.
+        // Opposite the sun, reddened backscatter above the Earth's shadow
+        // turns a muted violet.
         const horizon = Math.exp(-6 * y)
-        const glow = twilight * (1 - day) * horizon * (0.5 + 0.5 * cosAz) ** 4
+        const toward = 0.5 + 0.5 * cosAz, away = 1 - toward
+        const glow = twilight * (1 - day) * Math.exp(-13 * y) * toward ** 3
         const fill = (0.13 * twilight + 0.87 * day) * (1 + 1.8 * horizon)
-        red = 17 * red + 0.020 * fill + 0.152 * glow + 0.0008 * (1 + horizon)
-        green = 17 * green + 0.041 * fill + 0.040 * glow + 0.0016 * (1 + horizon)
-        blue = 17 * blue + 0.085 * fill + 0.012 * glow + 0.004 * (1 + horizon)
+        const steel = fill * dusk
+        const violet = belt * away * Math.max(0, red - 2 * green)
+        red = 17 * (red - 0.3 * violet) + 0.020 * fill + 0.006 * steel + 0.15 * glow + 0.0008 * (1 + horizon)
+        green = 17 * (green + 0.34 * violet) + 0.041 * fill + 0.002 * steel + 0.075 * glow + 0.0016 * (1 + horizon)
+        blue = 17 * (blue + 0.44 * violet) + 0.085 * fill - 0.012 * steel + 0.034 * glow + 0.004 * (1 + horizon)
         const index = 4 * (j * size + i)
         next[index] = DataUtils.toHalfFloat(red)
         next[index + 1] = DataUtils.toHalfFloat(green)

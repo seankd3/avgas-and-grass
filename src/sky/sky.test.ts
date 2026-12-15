@@ -68,6 +68,27 @@ it('reddens the direct beam, keeps blue skylight and publishes complete scatteri
   sky.map.dispose()
 })
 
+it('holds narrow peach light on the solar horizon without a magenta shelf', () => {
+  const sky = skyRadiance()
+  const data = sky.map.image.data as Uint16Array
+  const texel = (j: number, i: number) => [0, 1, 2].map((c) => T.DataUtils.fromHalfFloat(data[4 * (32 * j + i) + c]))
+  for (const sun of [-0.014, -0.03, -0.072, -0.12]) {
+    sky.update(sun)
+    let magenta = 0
+    for (let j = 0; j < 32; j++) for (let i = 0; i < 32; i++) {
+      const [r, g, b] = texel(j, i)
+      magenta = Math.max(magenta, Math.min(r, b) / g)
+    }
+    expect(magenta).toBeLessThan(1.6)
+    const [r, g, b] = texel(1, 0)
+    expect(r).toBeGreaterThan(g)
+    expect(g).toBeGreaterThan(b)
+    // Row 14 is about 12 degrees up, toward the sun.
+    if (sun < -0.05) expect(r + g + b).toBeGreaterThan(3 * texel(14, 0).reduce((x, y) => x + y))
+  }
+  sky.map.dispose()
+})
+
 it('keeps weather seconds, tree shadows, materials and environment lifetime independent of clock jumps', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const previous = new T.CubeTexture()

@@ -7,10 +7,12 @@
 // Run by tools/voices/build.mjs. src/voice/coverage.test.ts checks real generated traffic against
 // the rendered manifest, so a new line or a changed template shows up as a test failure.
 import { cast, customers, callsign, shortCall, type SpeakerId } from '../../src/career/cast'
+import { sampleFront } from '../../src/weather/fronts'
 import { chatter, digit, directions, phonetic, types } from '../../src/career/chatter'
 import { at, number } from '../../src/career/clock'
 import { stock } from '../../src/career/loadsheet'
 import { firstNames, generateBoard, lastNames } from '../../src/career/missions'
+import { dispatch } from '../../src/career/model'
 import { placesFrom, type Place } from '../../src/career/places'
 import { rng } from '../../src/career/rng'
 import { routineBeats, scenarios, type Beat, type Line, type Scenario, type World } from '../../src/career/scenarios'
@@ -83,6 +85,7 @@ const spokenDigits = [...digit, 'Zero', 'Niner']
 const weatherWords = () => [
   ...places.map((p) => `${p.name} weather,`),
   ...spokenDigits, 'local.', 'Wind calm.', 'Wind', 'zero at', ...numbers(0, 59), 'Visibility', 'one zero', 'one quarter',
+  'meters.', 'feet.', 'Rain.', 'Snow.', 'Rain and snow.', 'Dry.', 'Altimeter', 'In one hour,', 'improving.', 'steady.', 'deteriorating.',
   'Ceiling', 'thousand broken.', 'Sky clear.', 'Temperature', 'minus', 'Altimeter two niner',
 ]
 const trafficWords = () => [
@@ -116,11 +119,12 @@ export function inventory(): Item[] {
   for (let i = 0; i < 6000; i++) {
     const r = rng(i * 31 + 7)
     const memory = i % 3 ? [] : [{ at: 0, scenario: ['pass-antibiotics', 'fish-camp-medevac', 'x'][i % 9 % 3], saved: true, text: '', place: '' }]
-    const c = chatter(r, places, 2000 + (i % 1440) + (i % 3) * 1440, {}, memory, i % 2 === 0)
+    const c = chatter(r, places, 2000 + (i % 1440) + (i % 3) * 1440, (p, t) => sampleFront(i, t, p.x, p.z, p.y), memory, i % 2 === 0)
     if (c.speaker === 'fss' && / weather, /.test(c.text)) continue
     if (types.some((t) => c.text.includes(' traffic, ' + t + ' '))) continue // a position report
     add(c.speaker, c.text)
   }
+  for (const w of Object.values(dispatch)) add('marge', w)
   for (const w of weatherWords()) add('fss', w)
   for (const s of ['pilotA', 'pilotB', 'pilotC'] as const) for (const w of trafficWords()) add(s, w)
 

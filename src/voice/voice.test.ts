@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { callsign, customers, shortCall } from '../career/cast'
+import { sampleFront } from '../weather/fronts'
 import { chatter } from '../career/chatter'
 import { at, spokenTime } from '../career/clock'
 import { placesFrom } from '../career/places'
@@ -134,8 +135,7 @@ describe.runIf(shipped)('shipped voices', () => {
     const missing = new Set<string>()
     for (let i = 0; i < 3000; i++) {
       const r = rng(i * 977 + 3)
-      const weather = { windKt: (i * 7) % 40, windFromDeg: (i * 37) % 360, visibilityKm: (i % 25) * 0.9, ceilingFt: (i * 311) % 14000, temperatureC: (i % 50) - 25 }
-      const c = chatter(r, places, 1440 * 3 + (i * 13) % 4320, weather, [], i % 2 === 0)
+      const c = chatter(r, places, 1440 * 3 + (i * 13) % 4320, (p, t) => sampleFront(i, t, p.x, p.z, p.y), [], i % 2 === 0)
       if (!lib.plan(c.speaker, c.text)) missing.add(c.speaker + ': ' + c.text)
     }
     expect([...missing].slice(0, 5)).toEqual([])

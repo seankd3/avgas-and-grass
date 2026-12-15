@@ -179,7 +179,7 @@ export class Plot {
     if (scene.note)
       this.c.state.memory.push({ at: this.now, scenario: scene.id, saved: true, text: this.fill(scene.note), place: this.c.base.id, kind: 'story' })
     if (scene.pay) this.c.pay(scene.pay[0], scene.pay[1])
-    if (scene.weather) this.c.events.push({ type: 'weather', cue: scene.weather.cue, inMinutes: scene.weather.inMinutes })
+    if (scene.weather) this.c.weatherCue(scene.weather.cue, scene.weather.inMinutes)
     this.c.events.push({ type: 'story', id: scene.id })
   }
   private speak([speaker, text, from]: Line) {

@@ -1,5 +1,6 @@
 // Background traffic on the radio between calls: area weather, other pilots' position reports,
 // lodges and camps ordering things from the base. Generated from the places in the world.
+import type { Observe } from '../weather/fronts'
 import { callsign, shortCall, type SpeakerId } from './cast'
 import { clockText, hour, number } from './clock'
 import type { Memory } from './model'
@@ -28,35 +29,36 @@ export const types = ['Beaver', 'Cessna', 'P-A eighteen', 'Two-oh-six', 'Helio',
 function tail(r: Rng) {
   return digit[int(r, 1, 9)] + ' ' + digit[int(r, 0, 9)] + ' ' + digit[int(r, 0, 9)] + ' ' + pick(r, phonetic)
 }
-const spell = (n: number) => String(n).split('').map((d) => digit[Number(d)].toLowerCase()).join(' ')
+const spell = (n: number | string) => String(n).split('').map((d) => digit[Number(d)].toLowerCase()).join(' ')
 export const directions = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest']
 
-export function weatherReport(r: Rng, place: Place, minutes: number, w: Weather) {
-  const wind = Math.round(w.windKt ?? 6),
-    dir = Math.round(((w.windFromDeg ?? 340) / 10 + 36) % 36) || 36
-  const vis = w.visibilityKm ?? 16,
-    ceiling = w.ceilingFt ?? 4500,
-    temp = Math.round(w.temperatureC ?? 6)
-  const visMiles = Math.max(0.25, Math.round((vis / 1.609) * 4) / 4)
+export function weatherReport(place: Place, minutes: number, observe: Observe) {
+  const w = observe(place, minutes), next = observe(place, minutes + 60)
+  const wind = Math.round(Math.hypot(w.windX, w.windZ) * 1.944)
+  const dir = Math.round(Math.atan2(-w.windX, w.windZ) * 18 / Math.PI + 36) % 36 || 36
+  const temp = Math.round(w.temperatureC)
+  const precip = w.rain && w.snow ? 'Rain and snow' : w.snow ? 'Snow' : w.rain ? 'Rain' : 'Dry'
+  const visibility = (meters: number) => 'Visibility ' + spell(Math.round(meters)) + ' meters.'
   return (
-    `${place.name} weather, ${spell(Number(clockText(minutes)))} local. ` +
-    (wind < 3 ? 'Wind calm. ' : `Wind ${spell(dir)} zero at ${number(wind)}. `) +
-    `Visibility ${visMiles >= 10 ? 'one zero' : visMiles >= 1 ? number(Math.floor(visMiles)) : 'one quarter'}. ` +
-    (ceiling > 12000 ? 'Sky clear. ' : `Ceiling ${number(Math.round(ceiling / 1000)) + ' thousand'} broken. `) +
-    `Temperature ${temp < 0 ? 'minus ' : ''}${number(Math.abs(temp))}. Altimeter two niner ${spell(int(r, 70, 99))}.`
+    `${place.name} weather, ${spell(clockText(minutes))} local. ` +
+    (wind < 1 ? 'Wind calm. ' : `Wind ${spell(String(dir).padStart(2, '0'))} zero at ${number(wind)}. `) +
+    `${visibility(w.visibilityM)} Ceiling ${spell(Math.round(w.ceilingM * 3.281))} feet. ${precip}. ` +
+    `Temperature ${temp < 0 ? 'minus ' : ''}${number(Math.abs(temp))}. Altimeter ${spell(Math.round(w.altimeterInHg * 100))}. ` +
+    `In one hour, ${w.trend}. ${visibility(next.visibilityM)}`
   )
 }
 
-export function chatter(r: Rng, places: readonly Place[], minutes: number, w: Weather, memory: readonly Memory[], squawk: boolean, heard: ReadonlySet<string> = new Set()): Chatter {
+export function chatter(r: Rng, places: readonly Place[], minutes: number, observe: Observe, memory: readonly Memory[], squawk: boolean, heard: ReadonlySet<string> = new Set()): Chatter {
   const base = places.find((p) => p.home) ?? places[0]
   const others = places.filter((p) => !p.home)
   const lodge = places.find((p) => p.type === 'lodge')
+  const pass = places.find((p) => /\bpass\b/i.test(p.name))
   const mine = places.find((p) => p.type === 'mine')
   const any = others.length ? pick(r, others) : base
   const h = hour(minutes)
   const saved = memory.filter((m) => m.saved && m.kind !== 'story' && minutes - m.at > 600 && minutes - m.at < 4 * 1440 && !heard.has('memory-' + m.at))
   const options: [() => Chatter, number][] = [
-    [() => ({ speaker: 'fss', text: weatherReport(r, pick(r, places), minutes, w), from: 'sky' }), 3],
+    [() => ({ speaker: 'fss', text: weatherReport(pick(r, places), minutes, observe), from: 'sky' }), 3],
     [
       () => {
         const t = pick(r, types),
@@ -75,7 +77,8 @@ export function chatter(r: Rng, places: readonly Place[], minutes: number, w: We
       () => ({
         speaker: pick(r, ['pilotA', 'pilotC'] as const),
         text: pick(r, [
-          'Anybody been through the pass in the last hour? ... Yeah, I turned around at the glacier. It is going down fast.',
+          ...(pass && observe(pass, minutes).trend === 'deteriorating'
+            ? ['Anybody been through the pass in the last hour? ... Yeah, I turned around at the glacier. It is going down fast.'] : []),
           "Spruce Creek traffic, if anybody's headed to the Bench, Lloyd says the strip's soft on the north end.",
           'Watch it around the bluff, got some moderate chop down low.',
           "There's a cow and calf moose on the strip at " + any.name + '. Go around if you see them.',

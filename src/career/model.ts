@@ -5,7 +5,7 @@ import { callsign, cast, customers, shortCall, type CustomerId, type SpeakerId }
 import { at, dark, day as dayOf, hour, spokenTime, startMinutes } from './clock'
 import {
   balance, compact, crashDamage, delivered as freshPlane, equipment, giveUpAfter, landingWear, openingBalance,
-  outcomeDelta, rates, reputation, repaired, salvage, settle, standing, trust, upgrades, workOrder,
+  holdMinutes, minimumCeilingFt, returnPay, outcomeDelta, rates, reputation, repaired, salvage, settle, standing, trust, upgrades, workOrder,
   type Condition, type Entry, type Outcome, type Upgrade, type Work,
 } from './economy'
 import { cub, loadSheet, moveStowed, stationFor, type Station, type Stowed } from './loadsheet'
@@ -16,7 +16,9 @@ import { mix, rng } from './rng'
 import { instantiate, routineBeats, scenario as rescue, scenarios, scheduled, type Beat, type Effect, type From, type Trigger } from './scenarios'
 import { chapter } from './story'
 import { fieldMinutes, fieldRepair, fieldWork, intact, type FieldWork } from '../sim/damage'
-import type { Weather } from './chatter'
+import type { Conditions } from '../weather/atmosphere'
+import { sampleFront, type FrontCue, type Station as WeatherStation } from '../weather/fronts'
+import { weatherReport, type Weather } from './chatter'
 
 // A scenario or a story chapter: both are built and played the same way.
 export const scenario = (id: string | undefined) => rescue(id) ?? chapter(id)
@@ -40,6 +42,8 @@ export interface Active {
   damage: number
   tookOff: number | null
   paid: number
+  extension?: 'hold' | 'diversion'
+  flewFreight?: boolean
   unloaded?: number // game minute of the last 'unloaded' line, so a trip's load gets one
 }
 export interface Flight {
@@ -63,18 +67,21 @@ export interface Memory {
   saved: boolean
   text: string
   place: string
-  kind?: 'story' // a story card rather than a rescue; rescues leave it out
+  kind?: 'story' | 'freight' // rescues leave it out
 }
 export interface Result extends Outcome {
   at: number
   job: string
   title: string
-  result: 'on time' | 'late' | 'failed' | 'abandoned' | 'saved'
+  extension?: Active['extension']
+  partial?: { delivered: number; total: number }
+  result: 'on time' | 'late' | 'failed' | 'abandoned' | 'saved' | 'weather return'
   pay: number
 }
 export interface CareerState {
   version: 2
   seed: number
+  frontCue?: FrontCue
   minutes: number
   ledger: Entry[]
   history: Result[]
@@ -104,7 +111,7 @@ export type CareerEvent =
   | { type: 'effect'; effect: Effect; job: Job }
   | { type: 'weather'; cue: 'storm' | 'freeze'; inMinutes: number }
   | { type: 'money'; amount: number; memo: string }
-  | { type: 'job'; job: Job; status: 'accepted' | 'delivered' | 'failed' | 'abandoned' | 'called' | 'found' }
+  | { type: 'job'; job: Job; status: 'accepted' | 'delivered' | 'failed' | 'abandoned' | 'called' | 'found' | 'hold' | 'diversion' | 'weather return' }
   | { type: 'flight'; what: 'takeoff' | 'landed' | 'stopped' | 'crash'; place: string | null; sink?: number }
   | { type: 'board' }
   | { type: 'fuel-out' }
@@ -154,8 +161,17 @@ export interface Options {
   crowd?: (x: number, z: number, r: number) => number
   // Where the n-th load waits at a place. The 3D layer may supply its own layout.
   pad?: (place: Place, n: number) => { x: number; z: number }
+  fixedWeather?: () => Conditions | undefined
   weather?: () => Weather // for story scenes that wait on the weather
   story?: boolean // run the story (default true)
+}
+type ParkedPlane = Pick<Sample, 'ground' | 'groundSpeed' | 'speed' | 'x' | 'z' | 'crash'>
+const ordinaryFreight = (job: Job) => !job.scenario && !job.circuit && !job.search && !job.cargo.some(c => c.passenger)
+export const dispatch = {
+  denied: 'Unable. Check the work order and weather.',
+  return: 'Freight returned. Good call.',
+  hold: 'Weather hold approved. Two extra hours.',
+  diversion: 'Diversion approved. Two extra hours.',
 }
 const deliverRadius = 80
 const findRadius = 10
@@ -257,8 +273,8 @@ export class Career {
   pay(amount: number, memo: string) {
     this.charge(amount, memo)
   }
-  private charge(amount: number, memo: string) {
-    if (!amount) return
+  private charge(amount: number, memo: string, recordZero = false) {
+    if (!amount && !recordZero) return
     const entry = { at: this.state.minutes, amount: Math.round(amount * 100) / 100, memo }
     this.state.ledger = compact([...this.state.ledger, entry])
     this.events.push({ type: 'money', amount: entry.amount, memo })
@@ -272,6 +288,7 @@ export class Career {
       left -= step
       const before = this.state.minutes
       this.state.minutes += step
+      if (this.state.frontCue && this.state.minutes >= this.state.frontCue.until) delete this.state.frontCue
       if (dayOf(before) !== dayOf(this.state.minutes)) this.overnight()
       if (this.state.boardDay < dayOf(this.state.minutes) && hour(this.state.minutes) >= 6) this.morning(weather)
       this.timers()
@@ -414,9 +431,93 @@ export class Career {
     return beside(p, 6 + (n % 3) * 1.2, (p.home ? 0.33 : 0.3) * p.length * -1 + Math.floor(n / 3) * 1.4)
   }
 
+  weatherCue(cue: FrontCue['cue'], inMinutes: number) {
+    const start = this.state.minutes
+    this.state.frontCue = { cue, start, until: start + Math.max(30, inMinutes) }
+    this.events.push({ type: 'weather', cue, inMinutes })
+  }
+  weatherAt(p: WeatherStation, minutes = this.state.minutes) {
+    return sampleFront(this.state.seed, minutes, p.x, p.z, p.y, this.state.frontCue, this.opts.fixedWeather?.())
+  }
+
+  flightService(place: Place, action: 'report' | 'hold' | 'return', plane: ParkedPlane) {
+    if (action === 'report') {
+      const text = weatherReport(place, this.state.minutes, this.weatherAt.bind(this))
+      this.events.push({ type: 'say', speaker: 'fss', text, from: 'sky', urgent: true })
+      return
+    }
+    // In kneeboard order, one eligible consignment per call.
+    let text = dispatch.denied
+    for (const a of this.state.active) {
+      if (a.job.to !== place.id || !this.weatherDecision(a.job.id, action, plane)) continue
+      text = action === 'return' ? dispatch.return : dispatch[a.extension!]
+      break
+    }
+    this.events.push({ type: 'say', speaker: 'marge', text, from: 'sky', urgent: true })
+  }
+
+  // A pass only affects jobs whose direct track crosses its vicinity.
+  private weatherReason(job: Job) {
+    const from = this.place(job.from)!, to = this.place(job.to)!
+    const dx = to.x - from.x, dz = to.z - from.z
+    return this.places.find((p) => {
+      if (p !== to) {
+        if (!/\bpass\b/i.test(p.name)) return false
+        const u = ((p.x - from.x) * dx + (p.z - from.z) * dz) / (dx * dx + dz * dz)
+        if (u <= 0 || u >= 1 || Math.hypot(p.x - from.x - u * dx, p.z - from.z - u * dz) > 2000) return false
+      }
+      const w = this.weatherAt(p)
+      return w.visibilityM < job.weather.minVisKm * 1000 || w.ceilingM * 3.281 < minimumCeilingFt ||
+        Math.hypot(w.windX, w.windZ) * 1.944 > job.weather.maxWindKt || w.trend === 'deteriorating' ||
+        w.rain + w.snow > 0.75
+    })
+  }
+
+  private freightNote(a: Active, place: Place, label: string, remark: string, amount = 0) {
+    const { job } = a
+    const done = this.cargoOf(job.id).filter(c => c.at === 'delivered').length
+    const text = `${customers[job.customer].name} #${job.serial}: ${remark}. ${done}/${job.cargo.length} delivered.`
+    this.state.memory.push({ at: this.state.minutes, scenario: job.id, kind: 'freight', saved: false, place: place.id, text })
+    this.charge(amount, `#${job.serial} ${label} · ${done}/${job.cargo.length} delivered`, true)
+  }
+
+  // A diversion keeps the real load at the alternate. Only a return to
+  // origin can release it, and nothing stranded elsewhere is written off.
+  weatherDecision(id: string, action: 'hold' | 'return', plane: ParkedPlane) {
+    const a = this.activeJob(id)
+    const here = placeAt(this.places, plane.x, plane.z)
+    if (!a || !here || !plane.ground || plane.crash || (plane.groundSpeed ?? plane.speed) >= 1) return false
+    const { job } = a
+    if (!ordinaryFreight(job) || here.id === job.to) return false
+    const origin = here.id === job.from
+    const items = this.cargoOf(id)
+    const hereNow = (c: Cargo) => c.at === 'aboard' ||
+      ((c.at === 'ground' || c.at === 'pad') && stripDistance(here, c.x, c.z) < deliverRadius)
+    const reason = this.weatherReason(job)
+    if (!reason || !items.some(hereNow)) return false
+    if (action === 'return') {
+      if (!origin || !a.flewFreight || a.damage || !items.every(c => c.at === 'delivered' || hereNow(c))) return false
+      const done = items.filter(c => c.at === 'delivered').length
+      const pay = returnPay(job.pay, done, items.length, job.posted, job.deadline, this.state.minutes)
+      this.freightNote(a, here, 'WX return', `Good call returning intact freight. Weather at ${reason.name}`, pay)
+      this.record(a, 'weather return', pay, 0, { delivered: done, total: items.length })
+      this.close(a)
+      this.events.push({ type: 'job', job, status: 'weather return' })
+    } else {
+      if (a.extension || (!origin && !a.flewFreight)) return false
+      a.extension = origin ? 'hold' : 'diversion'
+      job.deadline += holdMinutes
+      this.freightNote(a, here, 'WX ' + a.extension + ' ' + here.name, `Approved ${a.extension} at ${here.name}, +2 hr. Weather at ${reason.name}`)
+      this.events.push({ type: 'job', job, status: a.extension })
+    }
+    return true
+  }
+
   abandon(id: string) {
     const a = this.activeJob(id)
     if (!a) return
+    if (ordinaryFreight(a.job) && !a.job.optional)
+      this.freightNote(a, this.place(a.job.to)!, 'Abandoned', 'Freight abandoned. We counted on this load')
     this.close(a)
     if (!a.job.optional) this.record(a, 'abandoned', 0, outcomeDelta({ late: false, damage: 0, failed: false, urgent: false, abandoned: true }))
     this.plot.resolve(a.job.scenario, 'lost')
@@ -548,6 +649,10 @@ export class Career {
         a.paid += share
         this.charge(share, a.job.title + ': ' + done + ' of ' + items.length + ' delivered')
       }
+      if (ordinaryFreight(a.job)) {
+        const dest = this.place(a.job.to)!
+        this.freightNote(a, dest, dest.name, 'Partial delivery at ' + dest.name)
+      }
       this.fire(a, 'unloaded')
       return
     }
@@ -594,9 +699,12 @@ export class Career {
     }
     if (a.job.search) this.events.push({ type: 'site', job: a.job, on: false })
   }
-  private record(a: Active, result: Result['result'], pay: number, delta: number) {
+  private record(a: Active, result: Result['result'], pay: number, delta: number, partial?: Result['partial']) {
     const place = a.job.search?.near ?? (this.place(a.job.from)?.home ? a.job.to : a.job.from)
-    this.state.history.push({ at: this.state.minutes, job: a.job.id, title: a.job.title, customer: a.job.customer, place, delta, result, pay })
+    const entry: Result = { at: this.state.minutes, job: a.job.id, title: a.job.title, customer: a.job.customer, place, delta, result, pay }
+    if (a.extension) entry.extension = a.extension
+    if (partial) entry.partial = partial
+    this.state.history.push(entry)
     if (this.state.history.length > 400) this.state.history.splice(0, this.state.history.length - 400)
   }
   private remember(a: Active, saved: boolean, stood = false) {
@@ -649,7 +757,7 @@ export class Career {
       for (const effect of b.effects ?? []) {
         this.events.push({ type: 'effect', effect, job: a.job })
         if (effect === 'storm' || effect === 'freeze')
-          this.events.push({ type: 'weather', cue: effect, inMinutes: Math.max(0, a.job.deadline - now) })
+          this.weatherCue(effect, Math.max(0, a.job.deadline - now))
       }
       for (const f of b.set ?? []) this.plot.set(f)
       stand ||= !!b.stand
@@ -723,7 +831,9 @@ export class Career {
         this.events.push({ type: 'flight', what: 'takeoff', place: from })
         for (const a of st.active) {
           a.tookOff ??= st.minutes
-          if (this.cargoOf(a.job.id).some((c) => c.at === 'aboard') || a.job.search || a.engaged) this.fire(a, 'takeoff')
+          const aboard = this.cargoOf(a.job.id).some((c) => c.at === 'aboard')
+          if (aboard && ordinaryFreight(a.job)) a.flewFreight = true
+          if (aboard || a.job.search || a.engaged) this.fire(a, 'takeoff')
         }
         this.plot.cue('takeoff', { place: from })
       }

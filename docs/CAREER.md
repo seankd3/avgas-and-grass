@@ -30,6 +30,16 @@ Generated each day from the career seed, so the same career always sees the same
 
 **Costs:** avgas by the liter, at a price that depends on where you buy it ($1.05 at base, about $1.48 in a village, $1.72 at a lodge, none at a mine or gravel bar; 15% off where a place trusts you), hangar and hull insurance nightly, interest on a negative balance, repairs, a 100-hour inspection, the engine overhaul at TBO, and $3,800 salvage after an accident.
 
+## Weather decisions
+
+In the cockpit with bus power, select a strip or Needle Pass with **N** on the GPS. Press **J** for Flight Service. The report gives local time, wind from in degrees and knots, visibility in meters, ceiling above the field in feet, precipitation, temperature, altimeter setting and a one-hour outlook. The Gulf, divide and valley fronts move with career time, including time spent asleep. The same seed and clock restore the same weather. Story storms and freezes also save their start and end times.
+
+For ordinary freight, select the **job destination** on the GPS and stop at a strip. If several orders go there, dispatch handles the first eligible one on the kneeboard per call. The destination or a pass within 2 km of the direct route must be below the slip minima, in heavy precipitation or deteriorating.
+
+- **Shift + J** at origin requests a hold. At an alternate after flying the load it declares a diversion. Either grants one two-hour extension per order. Freight stays where you put it.
+- **Shift + U** back at origin after flying freight returns the intact load, aboard or unloaded. All undelivered items must be present. The customer pays the delivered share subject to lateness. You keep your standing and cover the fuel, hours and time.
+- The RETURNS tray still abandons work at a reputation cost. The ledger and office notes record the difference. Passenger work, ordered circuits, rescues and authored chapters retain their own rules.
+
 ## Scenario missions (`src/career/scenarios.ts`)
 
 Hand-authored and data-driven: who calls, which strips they play out at (resolved by type from the world's strips), what has to be carried or found, and **beats**. A beat is radio traffic or a change to the world that fires on a trigger: `call`, `accepted`, `loaded`, `takeoff`, `airborne:N` (minutes), `near:N` (metres from the target), `landed`, `pickup` (landed where the load waits), `arrived` (landed at the destination with it aboard), `returned` (landed back at the origin with it still aboard), `found`, `unloaded` (partial deliveries, once per trip), `remaining:N` (minutes to deadline), `delivered`, `failed`, optionally only `when: 'dark' | 'light'`. A beat can also require story flags (`need`), set them (`set`), or call the job off without fault (`stand`). Effects: `storm` and `freeze` emit a weather cue, `flares` lights the destination strip with flare pots and truck headlights, `lanterns` lights the strip where the load waits, and `camp` builds a fish camp with drying racks and a smoky fire.
@@ -103,12 +113,11 @@ career.snapshot() / career.restore(s) / career.save() / career.reset() / career.
 
 - **On foot:** implement `CargoPort` (`spawn`, `move`, `remove`, `targets`, `update`), and report what the player does with `notify`. Until then, the built-in props handle carrying, loading through the door and passengers following you.
 - **Flight model:** read `payload().grossKg` and `cg` for performance, and `condition()` for wear. Supplying `fuel: FuelPort` makes the career charge for real fuel uplift. Without it, the career keeps its own tank gauge.
-- **Weather and sky:** drive the time of day from `career.time()`. Listen for `{ type: 'weather', cue: 'storm' | 'freeze', inMinutes }` to bring the weather in on cue. Pass `weather` back so reports and fares reflect it.
+- **Weather and sky** use the career clock. Call `career.model().weatherAt(station, minutes)` for local conditions and forecasts. `world.weather.set('auto')` releases a manual preset.
 - **Cockpit:** remove the career's pilot legs with `legs: false` once there is a pilot body.
 
 ## Not done yet
 
 - Slips are only posted at the home base. Village trading-post boards would reuse `office.ts`.
-- The sky does not follow the career clock yet. Flares and the porch light come on with `career.time().dark`, but the sky stays lit until the weather team reads it.
 - Walking is leashed to 100 m from the airplane in main.ts, so search parties must be landed close to.
 - A "lean in to read" camera for the kneeboard belongs in main.ts's camera. For now, zoom (mouse wheel) or binoculars make it readable.

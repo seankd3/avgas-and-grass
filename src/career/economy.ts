@@ -201,3 +201,11 @@ export const equipment = (owned: readonly Upgrade[]): Equipment => ({
   longRange: owned.includes('longRange'),
   vgs: owned.includes('vgs'),
 })
+
+// A weather extension is available once per order. Returning freight earns
+// only the delivered share, without the urgent completion bonus.
+export const holdMinutes = 120
+export const minimumCeilingFt = 500
+export function returnPay(pay: number, done: number, total: number, posted: number, deadline: number, now: number) {
+  return settle(pay * done / total, posted, deadline, now, 0, false)
+}

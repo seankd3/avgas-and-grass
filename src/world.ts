@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { altitude } from './land'
+import { altitude, type Strip } from './land'
 import { shoulders } from './env/shoulders'
 import { forest } from './env/forest'
 import { glacialRiver } from './env/river'
@@ -18,7 +18,7 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
   const trees = forest(scene, obstacles, altitude)
   const river = glacialRiver(scene, detail, altitude, false, reflectionWidth)
   const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool())
-  const places = destinations(scene, obstacles, light.system.wind)
+  const places = destinations(scene, obstacles, (s: Strip) => light.system.stripWind?.(s) ?? light.system.wind)
   const grass = shoulders(scene)
   return {
     obstacles,

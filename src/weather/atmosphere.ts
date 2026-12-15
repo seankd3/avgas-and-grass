@@ -96,7 +96,7 @@ export const presets = {
   },
 }
 export type Preset = keyof typeof presets
-type Conditions = typeof presets.clear
+export type Conditions = typeof presets.clear
 type Position = { x: number; y: number; z: number }
 const keys = Object.keys(presets.clear) as (keyof Conditions)[]
 
@@ -135,7 +135,20 @@ export class Atmosphere {
   speed = 0
   readonly wind = new Vector3()
 
-  set(next: Preset | Partial<Conditions>, seconds = 120) {
+  // Console and stage presets hold even as the career clock advances.
+  // Setting 'auto' releases the override on the next director sample.
+  private manual = false
+  automatic(locked: boolean) {
+    return !locked && !this.manual
+  }
+  set(next: Preset | 'auto' | Partial<Conditions>, seconds = 120) {
+    if (next !== 'auto') this.transition(next, seconds)
+    this.manual = next !== 'auto'
+  }
+  followFront(next: Conditions, locked: boolean, seconds: number) {
+    if (this.automatic(locked)) this.transition(next, seconds)
+  }
+  private transition(next: Preset | Partial<Conditions>, seconds: number) {
     const target = typeof next === 'string' ? presets[next] : { ...this.conditions, ...next }
     if (
       !target ||

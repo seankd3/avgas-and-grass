@@ -19,6 +19,7 @@ import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
 import type { Live } from './live'
+import type { Preset } from './weather/atmosphere'
 import { createCareer } from './career'
 import { cargoJolt } from './career/loadsheet'
 import { aboard, changed } from './career/aboard'
@@ -119,6 +120,11 @@ const pipeline = createPipeline(
 // The wing tanks are owned by the on-foot module (src/player), which is created below; until then
 // they read empty. The career's load sheet, fuel stands and gauge all go through this port.
 const tanks = { capacityL: 0, level: () => 0, add: (_liters: number) => 0 }
+// A manual preset holds until switched back to auto. Stage locks take priority.
+const forecast = 'auto' as Preset | 'auto'
+let stageLock: StageLock | null = null
+const autoWeather = () => world.weather.automatic(!!stageLock)
+if (carried.forecast !== forecast) world.weather.set(forecast, carried.forecast ? 20 : 0)
 const career = createCareer(scene, {
   legs: false, // The articulated pilot stays with the player through the doorway.
   fuel: tanks,
@@ -147,7 +153,8 @@ const career = createCareer(scene, {
   engineRunning: () => systems.running,
   // Hold radio lines while the crew radio is recording the player.
   quiet: () => !(live as unknown as { note?: unknown } | undefined)?.note,
-  // The weather the pilot is flying in: radio reports, fares and story scenes read it.
+  fixedWeather: () => autoWeather() ? undefined : world.weather.conditions,
+  // The weather the pilot is flying in: fares and story scenes read it.
   weather: () => {
     const c = world.weather.conditions
     return {
@@ -162,34 +169,23 @@ const career = createCareer(scene, {
 career.attachCockpit(aircraftModel.root)
 if (carried.career) career.restore(carried.career)
 const collision = keepWorld ? carried.collision! : await collisions([...world.obstacles, ...career.obstacles])
-// Weather: 'auto' lets it change on its own; a preset name (clear, overcast, drizzle, rain, snow,
-// freezingFog) holds it there. Changing this line blends to the new setting during play.
-const forecast: string = 'auto'
-const presets = ['clear', 'clear', 'overcast', 'drizzle', 'rain', 'snow', 'freezingFog'] as const
-const rotation = presets
 const sky = carried.sky ?? { preset: 'clear', next: 0 }
-if (forecast !== 'auto' && carried.forecast !== forecast) {
-  world.weather.set(forecast as (typeof presets)[number], carried.forecast ? 20 : 0)
-  sky.preset = forecast
+if (forecast !== 'auto') sky.preset = forecast
+world.weather.stripWind = (strip) => {
+  const w = career.model().weatherAt(strip)
+  return { x: w.windX, z: w.windZ }
 }
-// Every few minutes a new preset rolls in over one to three minutes, so conditions get better and worse.
-function weatherDirector(now: number) {
-  if (stageLock || forecast !== 'auto' || now < sky.next) return
-  if (sky.next) {
-    const options = rotation.filter((x) => x !== sky.preset)
-    sky.preset = options[Math.floor(Math.random() * options.length)]
-    world.weather.set(sky.preset as (typeof presets)[number], 60 + Math.random() * 120)
-  }
-  sky.next = now + (180 + Math.random() * 300) * 1000
+// Sample twice a second and interpolate over the next half second. Gusts
+// and the aircraft's interaction with the air still run at the physics rate.
+function weatherDirector() {
+  const now = world.weather.time
+  if (!autoWeather() || now < sky.next) return
+  const w = career.model().weatherAt({ x: p.x, z: p.z, y: Math.max(0, altitude(p.x, p.z)) })
+  world.weather.followFront(w.conditions, !!stageLock, sky.next ? 0.5 : 0)
+  sky.preset = w.preset
+  sky.next = now + 0.5
 }
-// Rescue and story calls bring their weather: snow moves in for a storm or the arctic front and
-// holds while the call plays out (game minutes run six to a real minute).
-career.on((e) => {
-  if (e.type !== 'weather' || forecast !== 'auto') return
-  sky.preset = 'snow'
-  sky.next = performance.now() + Math.max(300, e.inMinutes * 10) * 1000
-  world.weather.set('snow', e.cue === 'freeze' ? 240 : 150)
-})
+weatherDirector()
 // Frees GPU memory and physics for a world or model that is being replaced.
 function release(root: T.Object3D, physics?: { dispose(): void }) {
   physics?.dispose()
@@ -390,13 +386,12 @@ let pendingGovernorDtMs = 0
 type StageLock = {
   scale?: number
   hour?: number
-  preset?: (typeof presets)[number]
+  preset?: Preset
   fixedDt?: number
   gaze?: readonly [number, number, number]
   holdPlane?: (plane: Plane) => void
   afterCamera?: (cam: T.PerspectiveCamera) => void
 }
-let stageLock: StageLock | null = null
 const stageGpu: number[] = []
 const stageCpu: number[] = []
 let stageRecording = false
@@ -583,6 +578,9 @@ function help() {
       ['GPS page', 'G', 'A on PAGE'],
       ['Next waypoint', 'N', 'A on WPT'],
       ['Plot / erase job', 'P', 'A on ENT / raised chart'],
+      ['Flight Service at GPS waypoint', 'J', '—'],
+      ['Parked: hold / divert freight for waypoint', 'Shift + J', '—'],
+      ['At origin: return waypoint freight', 'Shift + U', '—'],
       ['Crew radio microphone', 'V', 'D-pad ←'],
       ['Controls', 'H', 'View'],
     ]
@@ -796,6 +794,8 @@ on('keydown', (e) => {
   if (k === 'KeyR') return launch(from, practice)
   if (k === 'KeyC' && mode === 'flight') changeView()
   if (mode === 'flight' && cockpit) {
+    if (k === 'KeyJ') return career.flightService(nav.waypoint(), e.shiftKey ? 'hold' : 'report')
+    if (k === 'KeyU' && e.shiftKey) return career.flightService(nav.waypoint(), 'return')
     if (k === 'KeyK') toggleChart()
     if (k === 'KeyG') nav.page()
     if (k === 'KeyN') nav.nextWaypoint()
@@ -1599,7 +1599,7 @@ function frame(now: number) {
   dot.style.display = mode !== 'home' && !modal ? 'block' : 'none'
   const words = mode === 'walk' && !modal ? onFoot.hint(usingPad) : ''
   if (hint.textContent !== words) hint.textContent = words
-  weatherDirector(now)
+  weatherDirector()
   if (mode !== 'home' && !modal) binocularStep(dt)
   if (mode !== 'home' && !modal) lookAround(dt)
   if (mode !== 'home' && !modal) onFoot.frame(dt, mode === 'walk', spot)
@@ -1760,6 +1760,11 @@ if (import.meta.env.DEV)
       lock(spec: StageLock & { mode?: Mode; cockpit?: boolean; day?: number } | null) {
         const hadScaleLock = stageLock?.scale !== undefined
         stageLock = spec
+        if (!spec) {
+          sky.next = 0
+          world.weather.set(forecast, 0)
+          if (forecast !== 'auto') sky.preset = forecast
+        }
         if (!spec || spec.scale === undefined) {
           if (hadScaleLock) {
             scale = qualityGovernor.status().scale

@@ -1,0 +1,55 @@
+import type { Preset, Conditions } from './atmosphere'
+
+export type FrontCue = { cue: 'storm' | 'freeze'; start: number; until: number }
+export type Station = { x: number; z: number; y: number }
+export type Observation = ReturnType<typeof sampleFront>
+export type Observe = (station: Station, minutes: number) => Observation
+
+const clamp = (v: number) => Math.min(1, Math.max(0, v))
+const wave = (phase: number) => (0.5 + 0.5 * Math.cos(2 * Math.PI * phase)) ** 4
+
+// World distances are compressed. Three independent pressure troughs travel
+// inland (-z), east across the divide (+x), and down the valley (+z).
+// Broad cross-track envelopes keep the corridors overlapping at their edges.
+function field(seed: number, t: number, x: number, z: number, cue?: FrontCue) {
+  const gulf = wave((t + z / 110 - x / 390) / 510 + Math.imul(seed, 1597334677) / 2 ** 32)
+    * clamp(0.84 + z / 40000)
+  const divide = wave((t - x / 90 + z / 520) / 670 + Math.imul(seed, 747796405) / 2 ** 32)
+    * clamp(0.78 - x / 55000 - z / 65000)
+  const valley = wave((t - z / 85 - x / 600) / 790 + Math.imul(seed, 1103515245) / 2 ** 32)
+    * clamp(0.68 - z / 34000)
+  // Rise over the original 150 / 240 real seconds at 6x, then clear gradually.
+  const forced = cue ? clamp(Math.min((t - cue.start) / (cue.cue === 'freeze' ? 24 : 15), (cue.until - t) / 15)) : 0
+  const intensity = 1 - (1 - gulf) * (1 - divide) * (1 - valley) * (1 - forced)
+  return { gulf, divide, valley, forced, intensity }
+}
+
+// Cloud deck in MSL for the renderer, ceiling and temperature at station
+// elevation for pilots. Manual weather holds the same deck at every station.
+export function sampleFront(seed: number, minutes: number, x: number, z: number, elevationM: number,
+  cue?: FrontCue, fixed?: Conditions) {
+  const { gulf, divide, valley, forced, intensity: f } = field(seed, minutes, x, z, cue)
+  const delta = fixed ? 0 : field(seed, minutes + 60, x, z, cue).intensity - f
+  const trend: 'improving' | 'steady' | 'deteriorating' = delta > 0.08 ? 'deteriorating' : delta < -0.08 ? 'improving' : 'steady'
+  const temp = (13 - 5 * gulf - 7 * divide - 16 * valley) * (1 - forced) - (cue?.cue === 'freeze' ? 12 : 5) * forced
+  const precip = clamp((f - 0.48) / 0.52)
+  const ice = clamp((2 - temp + 0.0065 * elevationM) / 3)
+  const c = fixed ?? {
+    base: 1740 - 1630 * f, depth: 480 + 1060 * f, cover: 0.28 + 0.72 * f,
+    range: 7600 - 7150 * f, mist: 0.03 + 0.38 * f * f,
+    rain: precip * (1 - ice), snow: precip * ice, hail: 0.32 * gulf * precip * (1 - ice),
+    temp, wx: 1 + 8 * divide - 4 * valley + 4 * gulf - 5 * forced,
+    wz: 0.5 - 8 * gulf + 7 * valley + 2 * divide + 6 * forced,
+    gust: 0.4 + 5 * f, convection: 0.72 * gulf + 0.2 * divide,
+  }
+  const temperatureC = c.temp - 0.0065 * elevationM
+  const preset: Preset = c.mist > 0.9 && c.temp < 0 ? 'freezingFog' : c.snow > c.rain ? 'snow' : c.rain > 0.5 ? 'rain' :
+    c.rain > 0 ? 'drizzle' : c.cover > 0.55 ? 'overcast' : 'clear'
+  return {
+    conditions: c, ceilingM: Math.max(0, c.base - elevationM), visibilityM: c.range,
+    cover: c.cover, rain: c.rain, snow: c.snow, temperatureC,
+    windX: c.wx, windZ: c.wz, gusts: c.gust, altimeterInHg: fixed ? 29.92 : 30.15 - 0.81 * f,
+    icingRisk: clamp(-temperatureC / 2) * clamp((temperatureC + 28) / 17) * Math.max(c.rain, c.cover * (fixed ? c.mist : f)),
+    preset, trend,
+  }
+}

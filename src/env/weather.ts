@@ -1,4 +1,5 @@
 import * as T from 'three'
+import type { Station } from '../weather/fronts'
 import { Atmosphere, presets } from '../weather/atmosphere'
 import { weatherAudio } from '../weather/audio'
 import { windshield } from '../weather/glass'
@@ -74,6 +75,7 @@ export function weather(scene: T.Scene, field: T.Texture) {
     clock,
     incident: dome.incident,
     visibility: presets.clear.range,
+    stripWind: undefined as ((station: Station) => { x: number; z: number }) | undefined,
     update(camera: T.Camera, cockpit?: T.Object3D, audio?: AudioNode) {
       system.visibility = dome.update(camera)
       drops(camera)

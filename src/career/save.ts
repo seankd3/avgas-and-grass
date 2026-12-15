@@ -55,6 +55,11 @@ function validate(s: CareerState): CareerState {
   const ok =
     Number.isFinite(s.minutes) && Array.isArray(s.ledger) && Array.isArray(s.active) && typeof s.cargo === 'object' && s.cargo
   if (!ok) throw new Error('Save is missing required fields')
+  // Regional weather derives from the saved seed and clock. Only a live
+  // story override needs storage. Older saves have no such override.
+  const cue = s.frontCue
+  if (cue && (!['storm', 'freeze'].includes(cue.cue) || !Number.isFinite(cue.start) ||
+    !Number.isFinite(cue.until) || cue.start > s.minutes || cue.until <= s.minutes)) delete s.frontCue
   // Before tie-downs, freight rode fixed at its station. Preserve that on reload.
   for (const cargo of Object.values(s.cargo)) {
     if (cargo.at === 'aboard') cargo.secured ??= true

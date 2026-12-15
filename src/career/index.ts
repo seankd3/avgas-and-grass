@@ -10,6 +10,7 @@
 // the cockpit, the logbook and cash box on the counter, loads on the pad, and the radio.
 import * as T from 'three'
 import { callsign } from './cast'
+import type { Conditions } from '../weather/atmosphere'
 import { chatter, type Weather } from './chatter'
 import { clockText, dark, dateText, daylight, day, hour } from './clock'
 import { engineHealth, squawks, type Upgrade, upgrades, type Work } from './economy'
@@ -48,6 +49,7 @@ export interface CareerDeps {
   people?: () => People | undefined // where people beside the player are heard
   radioPowered?: () => boolean // the aircraft radio has bus power (master on); always on otherwise
   engineRunning?: () => boolean
+  fixedWeather?: () => Conditions | undefined
   weather?: () => Weather
   legs?: boolean // draw the pilot's legs under the kneeboard (default true)
   obstacles?: readonly { x: number; z: number }[] // trees and buildings, so search sites land in the open
@@ -135,6 +137,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     crowd: deps.obstacles ? crowding(deps.obstacles) : undefined,
     pad: (p: (typeof places)[number], n: number) => (p.home ? home.pad(n) : awayLayout(p).pad(n)),
     weather: deps.weather,
+    fixedWeather: deps.fixedWeather,
   }
   let model = new Career(places, loaded.state, options)
   const timeScale = deps.timeScale ?? 6
@@ -233,12 +236,15 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       case 'job':
         dirty.pad = dirty.board = true
         if (e.status === 'found') sites.get(e.job.id)?.found()
-        if (e.status === 'delivered' || e.status === 'failed') dirty.memory = dirty.log = true
-        if (['delivered', 'failed', 'abandoned'].includes(e.status)) clearJob(e.job.id)
+        if (['delivered', 'failed', 'abandoned', 'weather return'].includes(e.status)) {
+          dirty.memory = dirty.log = true
+          clearJob(e.job.id)
+        }
         saveIn = Math.min(saveIn, 1)
         break
       case 'money':
         dirty.money = true
+        if (e.amount === 0) dirty.memory = true // freight receipt or dispatch note
         break
       case 'board':
         dirty.board = true
@@ -445,7 +451,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       if (chatterIn < 0) {
         const r = rng(mix(model.state.seed, 'chatter', Math.floor(model.state.minutes)))
         chatterIn = 45 + r() * 70
-        const line = chatter(r, places, model.state.minutes, deps.weather?.() ?? {}, model.state.memory, squawks(model.state.plane).length > 0, heard)
+        const line = chatter(r, places, model.state.minutes, model.weatherAt.bind(model), model.state.memory, squawks(model.state.plane).length > 0, heard)
         if (line.once) heard.add(line.once)
         const from = typeof line.from === 'object' ? line.from : line.from === 'base' ? { x: model.base.x, z: model.base.z } : 'sky'
         radio.say({ speaker: line.speaker, text: line.text, from, urgent: false })
@@ -500,6 +506,12 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
 
   return {
     model: () => model,
+    flightService(waypoint: number, action: 'report' | 'hold' | 'return') {
+      const place = places[waypoint]
+      if (!plane || !place || radio.ear.kind !== 'cockpit' || deps.radioPowered?.() === false) return
+      model.flightService(place, action, plane)
+      drain()
+    },
     note: loaded.note,
     obstacles: shack.obstacles,
     // The kneeboard and the door the cargo goes through ride on the airplane.

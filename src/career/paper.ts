@@ -3,7 +3,7 @@
 // becomes a texture on a mesh.
 import { customers } from './cast'
 import { clockText, dateText, daylight, monthName, date, startMinutes } from './clock'
-import { equipment, squawks, upgrades, workOrder, engineHealth, type Upgrade } from './economy'
+import { minimumCeilingFt, equipment, squawks, upgrades, workOrder, engineHealth, type Upgrade } from './economy'
 import { estimate, names } from '../sim/damage'
 import { cub, type LiveLoad, type Sheet } from './loadsheet'
 import type { Career, Memory } from './model'
@@ -134,7 +134,7 @@ export function slip(c: CanvasRenderingContext2D, job: Job, career: Career, base
   y += 34
   text(c, `TOTAL ${kg(total)}   ${job.trips} trip${job.trips > 1 ? 's' : ''}`, 36, y, `bold 22px ${type}`)
   y += 34
-  text(c, `WX MIN  wind ${job.weather.maxWindKt} kt  vis ${job.weather.minVisKm} km`, 24, y, `15px ${type}`, '#555')
+  text(c, `WX MIN  wind ${job.weather.maxWindKt} kt  vis ${job.weather.minVisKm} km  ceil ${minimumCeilingFt} ft`, 24, y, `15px ${type}`, '#555')
   y += 40
   text(c, 'PAY', 24, y, `16px ${type}`, '#555')
   text(c, money(job.pay), 130, y + 4, `bold 36px ${type}`)
@@ -174,7 +174,7 @@ export function kneeboard(c: CanvasRenderingContext2D, career: Career, fuelL: nu
       to = career.place(j.to)?.name ?? ''
     scrawl(c, r, `#${j.serial} ${j.title}`, 66, (y += 30), 23, j.scenario ? red : pencil, 430)
     scrawl(c, r, j.search && !a.found ? searchHint(j, career) : `${from} > ${to}`, 80, (y += 30), 22, pencil, 410)
-    scrawl(c, r, `by ${clockText(j.deadline)}  ${dateText(j.deadline)}`, 80, (y += 30), 22, pencil, 410)
+    scrawl(c, r, `by ${clockText(j.deadline)}  ${dateText(j.deadline)}${a.extension ? ' WX ' + a.extension : ''}`, 80, (y += 30), 22, pencil, 410)
     const items = career.cargoOf(j.id)
     // [ ] waiting, [/] aboard, [X] delivered
     const line = items

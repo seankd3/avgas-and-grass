@@ -235,7 +235,7 @@ function smokePlumes(parent: T.Group, stacks: Flue[]) {
   }
 }
 
-export function destinations(scene: T.Scene, obstacles: Obstacle[], wind = new T.Vector3()) {
+export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (strip: Strip) => { x: number; z: number }) {
   const material = siding(),
     trim = new T.MeshStandardMaterial({ roughness: 0.74 })
   const field = patina(),
@@ -285,6 +285,7 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], wind = new T
       root.visible = root.position.distanceToSquared(camera) < 2600 ** 2
       if (!root.visible) return
       details.visible = center.distanceToSquared(camera) < (s.type === 'lodge' ? 410 : 270) ** 2
+      const wind = windAt(s)
       const dx = wind.x * s.cos + wind.z * s.sin,
         dz = wind.z * s.cos - wind.x * s.sin
       const speed = Math.hypot(dx, dz)

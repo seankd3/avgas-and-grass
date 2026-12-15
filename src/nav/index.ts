@@ -83,5 +83,5 @@ export function createNavigation(aircraft: T.Group) {
       refresh = 0.2
     }
   }
-  return { root, update, setJob, setWaypoint, nextWaypoint, page, plotCourse, toggleBoard, toggleGps, stick }
+  return { root, update, waypoint: () => waypoint, setJob, setWaypoint, nextWaypoint, page, plotCourse, toggleBoard, toggleGps, stick }
 }

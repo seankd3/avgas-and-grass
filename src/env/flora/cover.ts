@@ -2,6 +2,7 @@ import * as T from 'three'
 import { apron, bank, barren, ecology, noise, random, stripDistance, strips } from '../../land'
 import { plotCache } from '../../render/plots'
 import { canopy } from '../canopy'
+import { besideLimb, cushionSlot, exposedLitter, groundGroup, localRelief, plant, wetSite, type Limb } from './groundGroups'
 
 // The instance buffers are refreshed after one metre of camera travel.
 // Beyond that margin the vertex shader has already collapsed the plant.
@@ -20,10 +21,10 @@ export function groundPlots(
   willow: T.InstancedMesh,
 ) {
   const allMeshes = [...plants, logs, alder, willow]
-  const [iGrass, iSedge, iDwarf, iBerry, iFireweed, iMoss, iLichen, iReindeer, iSingles, iLogs, iAlder, iWillow] =
-    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+  const [iLogs, iAlder, iWillow] = [9, 10, 11]
+  const limbs: Limb[] = []
   const obj = new T.Object3D()
-  type PackedPlot = { count: number; meshIdx: Uint8Array; matrices: Float32Array }
+  type PackedPlot = { count: number; meshIdx: Uint8Array; matrices: Float32Array; limb?: Limb }
   function grid(inner: boolean) {
     const radius = inner ? 2 : 5
     const count = inner ? density.inner : density.outer
@@ -31,6 +32,10 @@ export function groundPlots(
     const scratchMat = new Float32Array(count * 16)
     const cache = plotCache<PackedPlot>(radius, (u, v) => {
       let n = 0
+      let limb: Limb | undefined
+      const relief = inner && localRelief(u * 8, v * 8, surface)
+      // Half a plot diagonal + half the longest log + the moss fringe.
+      const nearby = inner && limbs.filter((l) => (l.x - u * 8 - 4) ** 2 + (l.z - v * 8 - 4) ** 2 < 11 ** 2)
       const rng = random(Math.imul(u, 23849) ^ Math.imul(v, 513943) ^ (inner ? 7483 : 0))
       const pads = strips.filter((s) => stripDistance(s, u * 8 + 4, v * 8 + 4) < 62)
       for (let i = 0; i < count; i++) {
@@ -49,20 +54,23 @@ export function groundPlots(
         if (shore < 4) continue
         const patch = noise(x / 4, z / 4)
         if (patch < (inner ? 0.1 : 0.17)) continue
+        const heath = noise(x / 8 - 13, z / 6)
+        const fallen = nearby && besideLimb(x, z, nearby)
+        const bare = !fallen && exposedLitter(patch, heath)
+        // The first six coarse slots still get their log and river brush checks.
+        if (bare && (inner || i >= 6)) continue
         const y = surface(x, z)
         if (y < 0.6 || y > 575) continue
         const habitat = ecology(x, z)
         if (habitat && scale < habitat.scree) continue
         obj.rotation.set(0, angle, 0)
-        const moist = habitat ? habitat.wetness + habitat.tussock > 0.5 :
-          shore < 53 || noise(x / 17 + 7, z / 18) > 0.68
-        const heath = noise(x / 8 - 13, z / 6)
         let meshIdx: number
         if (!inner && i === 0 && (habitat?.canopy ?? canopy(x, z)) > 0.43 && angle < 2.7) {
           meshIdx = iLogs
           const length = 2.85 + scale ** 1.55 * 4.35
           const dx = Math.cos(angle) * length * 0.5,
             dz = -Math.sin(angle) * length * 0.5
+          limb = { x, z, dx, dz }
           const left = surface(x - dx, z - dz),
             right = surface(x + dx, z + dz)
           obj.position.set(x, (left + right) * 0.5 + 0.015 * length, z)
@@ -77,17 +85,19 @@ export function groundPlots(
           obj.position.set(x, y - 0.075, z)
           obj.scale.set(h * 1.52, h, h * 1.52)
         } else {
-          const cushion = inner && roll < 0.15
-          const blades = inner && roll > 0.57
-          const bush = !inner && roll < 0.24
-          const flower = bush && (habitat && habitat.burnAge < 15 || heath > 0.64 && roll < 0.085)
-          if (habitat && bush) meshIdx = flower ? iFireweed : patch < habitat.dwarfBirch ? iDwarf : iBerry
-          else if (blades) meshIdx = iSingles
-          else if (cushion) meshIdx = moist ? iMoss : heath > 0.49 ? iReindeer : iLichen
-          else if (bush) meshIdx = flower ? iFireweed : patch > 0.53 ? iDwarf : iBerry
-          // Only mature tussocks set seed. The same heath field groups
-          // them into drifts, more frequent along the wet margins.
-          else meshIdx = !inner && heath > (moist ? 0.45 : 0.65) && roll < 0.64 ? iSedge : iGrass
+          if (bare) continue
+          const group = groundGroup({
+            x, z, inner, roll, patch, heath, habitat, fallen,
+            shade: habitat?.canopy ?? canopy(x, z),
+            wet: wetSite(x, z, shore, habitat),
+            rise: relief ? relief(x, z, y) : 0,
+          })
+          if (group === undefined) continue
+          meshIdx = group
+          const cushion = group === plant.moss || group === plant.lichen || group === plant.reindeer
+          const blades = group === plant.blades
+          const flower = group === plant.fireweed
+          const bush = flower || group === plant.dwarf || group === plant.berry
           const h = cushion
             ? 0.074 + scale * 0.14
             : flower
@@ -98,9 +108,9 @@ export function groundPlots(
           const width = blades
             ? 0.8 + scale * 0.59
             : cushion
-              ? 0.19 + scale * 0.31
+              ? 0.44 + scale * 0.43
               : h * (bush ? 1.12 : inner ? 2.3 : 1.7)
-          obj.position.set(x, y - (cushion ? 0.02 : 0.045), z)
+          obj.position.set(x, y - (cushionSlot(inner, roll) ? 0.02 : 0.045), z)
           obj.scale.set(width, h, width)
         }
         obj.updateMatrix()
@@ -109,6 +119,7 @@ export function groundPlots(
         n++
       }
       return {
+        limb,
         count: n,
         meshIdx: scratchIdx.slice(0, n),
         matrices: scratchMat.slice(0, n * 16),
@@ -130,7 +141,11 @@ export function groundPlots(
       const cx = camera.x,
         cy = camera.y,
         cz = camera.z
+      // Collect all coarse plots before distance culling. The coarse grid
+      // surrounds every fine plot and its neighbours, even at a corner.
+      if (!inner) limbs.length = 0
       cache(Math.floor(cx / 8), Math.floor(cz / 8), (plot) => {
+        if (plot.limb) limbs.push(plot.limb)
         const { count: n, meshIdx, matrices } = plot
         for (let k = 0; k < n; k++) {
           const base = k * 16

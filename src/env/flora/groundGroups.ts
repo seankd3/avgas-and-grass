@@ -1,0 +1,96 @@
+import { blend, clamp, noise } from '../../land'
+
+// Indices in groundModels().cover. Three sprays for upright plants,
+// five for cushions, and 22 for the close blades.
+export const plant = {
+  grass: 0, sedge: 1, dwarf: 2, berry: 3, fireweed: 4,
+  moss: 5, lichen: 6, reindeer: 7, blades: 8,
+} as const
+
+type Moisture = { wetness: number; tussock: number }
+
+// Share the sampled bank distance and survey with muskeg. In the analytic
+// world, damp benches extend inland in irregular pockets.
+export function wetSite(x: number, z: number, shore: number, habitat?: Moisture): boolean {
+  if (habitat) return habitat.wetness + habitat.tussock > 0.5
+  return shore < 53 || noise(x / 17 + 7, z / 18) > 0.68
+}
+
+export type Limb = { x: number; z: number; dx: number; dz: number }
+
+// dx,dz run from the midpoint to one end. Include both rounded ends of
+// the moss bed even when a limb reaches across an 8 m plot boundary.
+export function besideLimb(x: number, z: number, limbs: Limb[]) {
+  for (const limb of limbs) {
+    const u = x - limb.x, v = z - limb.z
+    const { dx, dz } = limb
+    const t = clamp((u * dx + v * dz) / (dx * dx + dz * dz), -1, 1)
+    if ((u - t * dx) ** 2 + (v - t * dz) ** 2 < 1.25 ** 2) return true
+  }
+  return false
+}
+
+// Subtract the local grade. Shared corners give the same reference height
+// from either side of a plot, with just four samples per fine plot.
+export function localRelief(x: number, z: number, surface: (x: number, z: number) => number) {
+  const nw = surface(x, z), ne = surface(x + 8, z)
+  const sw = surface(x, z + 8), se = surface(x + 8, z + 8)
+  return (u: number, v: number, y: number) => {
+    const t = (u - x) / 8
+    return y - blend(blend(nw, ne, t), blend(sw, se, t), (v - z) / 8)
+  }
+}
+
+// Both rings share the same openings, independent of the plot seed.
+export function exposedLitter(patch: number, heath: number) {
+  return 0.72 * patch + 0.28 * heath < 0.36
+}
+
+// Keep the original root depth and vertex allowance when changing species.
+export function cushionSlot(inner: boolean, roll: number) {
+  return inner && roll < 0.15
+}
+
+export function groundGroup(site: {
+  x: number
+  z: number
+  inner: boolean
+  roll: number
+  patch: number
+  heath: number
+  shade: number
+  wet: boolean
+  rise: number
+  fallen: boolean
+  habitat?: { burnAge: number; dwarfBirch: number }
+}) {
+  const { x, z, inner, roll, patch, heath, shade, wet, rise, fallen, habitat } = site
+  // Oblique pools of light narrow under closed crowns.
+  const light = 0.74 * noise((x + 0.45 * z) / 10, (z - 0.45 * x) / 7 + 17) + 0.26 * (1 - shade)
+  if (inner) {
+    // Only trade down in vertex count. A short grass slot can never pay
+    // for a cushion, but a tuft of individual blades can.
+    const blades = roll > 0.57
+    const cushion = cushionSlot(inner, roll)
+    if (cushion || blades) {
+      if (fallen) return plant.moss
+      const raised = !wet && patch + clamp(rise * 18, -0.3, 0.3) > 0.61
+      if (raised) return heath > 0.54 ? plant.reindeer : plant.lichen
+      if (light < (wet ? 0.61 : 0.38) || (wet && cushion)) return plant.moss
+      if (blades) return plant.blades
+    }
+    if (fallen || light < 0.27) return
+    return plant.grass
+  }
+  if (light > 0.39 && light < 0.64 && roll < 0.5) {
+    // A dry burn flowers most after the first few years, before the
+    // returning hardwoods shade it out. Keep a few old stands elsewhere.
+    const age = habitat?.burnAge ?? 255
+    const bloom = !wet && age < 15 ? (age < 5 ? 0.62 : 0.44) : 0.78
+    if (heath > bloom) return plant.fireweed
+    return heath > 0.45 - (habitat?.dwarfBirch ?? 0) ? plant.dwarf : plant.berry
+  }
+  if (light < 0.28) return
+  if (heath > (wet ? 0.73 : 0.82) && roll < 0.64) return plant.sedge
+  return plant.grass
+}

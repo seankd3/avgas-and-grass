@@ -10,6 +10,7 @@ import { highCountry, slabs } from './alpine/material'
 import { groundRelief } from './tundra'
 import type { WaterPool } from './river'
 import { barFrame, barShore } from './water/barSurface'
+import { succession } from './flora/succession'
 export { canopy } from './canopy'
 
 // Standalone terrain builds have no regional data module. Vite resolves
@@ -205,7 +206,6 @@ export function terrain(
             // Low spruce and riparian brush fill the gaps between the upright
             // cards. Rise into the sunlit crown layer as their coverage recedes.
             if(land.z>0. || species.y>0.){
-              moss = mix(moss,vec3(.046,.033,.026),species.y*.88);
               float cover = smoothstep(.04,.75,land.z+.22*(rough.b-.5));
               if(cover>0.){
                 float brush = max(0.,-species.x);
@@ -236,15 +236,13 @@ export function terrain(
                 }
               }
             }
+            ${succession}
             if(dist<420.){
               // Thin paths follow the dry bench above the cut, disappearing in bogs.
               float path = abs(land.x-36.-41.*broad.b-5.*rough.b);
               float trail = (1.-smoothstep(.16,.62+dist*.001,path))*(1.-smoothstep(120.,420.,dist));
               moss = mix(moss,stones*.69,trail*(1.-bog)*smoothstep(.88,.99,slope));
             }
-            #ifdef TERRAIN_FIELDS
-              moss = mix(moss,vec3(.052,.034,.022),.68*region*coverMap.a);
-            #endif
             soil = moss;
             if(shore>0.){
               float bar = smoothstep(.34,.69,seams+.24*(grain.b-.4));

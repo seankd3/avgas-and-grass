@@ -379,6 +379,7 @@ export function stream(
     const budget = performance.now() + (worker ? 0.8 : 1.6)
     const height = Math.max(0, p.y - altitude(p.x, p.z))
     pending = false
+    let crownsCommitted = 0
     const queue: Tile[] = []
     function visit(t: Tile) {
       const d = distance(t, p)
@@ -401,10 +402,11 @@ export function stream(
               crownRequested.set(t, id)
               worker.postMessage({ id, x: t.x, z: t.z, size: t.size, crownsOnly: true })
             }
-          } else if (!initial && performance.now() > budget) {
+          } else if (crownsCommitted && !initial && performance.now() > budget) {
             pending = true
           } else {
             attachCrowns(t, tileGroves(t.x, t.z), d < groveVisibleRange)
+            crownsCommitted++
           }
         }
         if (t.points) treelinePool.setVisible(t.points, d < groveVisibleRange)

@@ -4,6 +4,7 @@ import * as T from 'three'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as land from '../../land'
 import * as habitat from '../ecology'
+import { stream } from '../tiles'
 import { weather } from '../weather'
 import {
   bindGroveViewport,
@@ -198,4 +199,40 @@ it('skips surveying groves on distant 2048 m tiles outside the visibility prefet
   expect(altSpy.mock.calls.length).toBeLessThan(26000)
   expect(totalRoots).toBeGreaterThan(2000)
   expect(totalRoots).toBeLessThan(7000)
+})
+
+it('streams groves forward even when synchronous updates exceed the frame budget', () => {
+  const scene = new T.Scene()
+  const mat = new T.MeshLambertMaterial()
+  const brushMat = new T.MeshBasicMaterial()
+  const waterPool = {
+    add: vi.fn(() => null),
+    addFromTerrain: vi.fn(() => null),
+    setVisible: vi.fn(),
+    remove: vi.fn(),
+    flush: vi.fn(),
+  }
+  const update = stream(scene, mat, waterPool as never, brushMat, () => {})
+  let now = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => (now += 10))
+  // Start at origin so distant 2048 m tiles beyond grovePrefetchRange build without groves.
+  update(new T.Vector3(0, 120, 0))
+  const points = scene.children.find((o): o is T.Points => o instanceof T.Points)!
+  expect(points).toBeDefined()
+  // Fly 6 km north so previously distant 2048 m tiles enter grovePrefetchRange while
+  // every performance.now() call exceeds the 1.6 ms synchronous budget.
+  const target = new T.Vector3(0, 120, -6000)
+  for (let i = 0; i < 24; i++) update(target)
+  const pos = points.geometry.getAttribute('position') as T.BufferAttribute
+  const drawCount = points.geometry.drawRange.count
+  let hasNearTarget = false
+  for (let i = 0; i < Math.min(drawCount, pos.count); i++) {
+    if (pos.getZ(i) < -4500 && pos.getZ(i) > -7500) {
+      hasNearTarget = true
+      break
+    }
+  }
+  expect(hasNearTarget).toBe(true)
+  mat.dispose()
+  brushMat.dispose()
 })

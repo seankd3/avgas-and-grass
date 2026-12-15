@@ -30,7 +30,7 @@ export const VIEWS = {
     at: [12, 320, -264],
     hpb: [5, -2, 0],
     kt: 72,
-    gaze: [0, 0, 1],
+    gaze: [0, 0, 84],
   },
   'A-rain': {
     mode: 'flight',
@@ -40,7 +40,7 @@ export const VIEWS = {
     at: [12, 320, -264],
     hpb: [5, -2, 0],
     kt: 72,
-    gaze: [0, 0, 1],
+    gaze: [0, 0, 84],
   },
   'B-exterior': {
     mode: 'flight',
@@ -50,7 +50,7 @@ export const VIEWS = {
     at: [12, 320, -264],
     hpb: [20, 0, 6],
     kt: 72,
-    gaze: [0.65, 0.14, 1],
+    gaze: [0.65, 0.14, 84],
   },
   'D-divide': {
     mode: 'flight',
@@ -60,7 +60,7 @@ export const VIEWS = {
     at: [21500, 570, 5330],
     hpb: aim([21500, 570, 5330], [24500, 335, 4690]),
     kt: 69,
-    gaze: [0, 0, 1],
+    gaze: [0, 0, 84],
   },
   'E-ramp': {
     mode: 'flight',
@@ -70,7 +70,7 @@ export const VIEWS = {
     at: null, // uses Spruce Creek spawn on ground
     hpb: null,
     kt: 0,
-    gaze: [0, 0.01, 1],
+    gaze: [0, 0.01, 84],
   },
   'N-twilight': {
     mode: 'flight',
@@ -80,7 +80,7 @@ export const VIEWS = {
     at: [-2350, 810, 21850],
     hpb: aim([-2350, 810, 21850], [-600, 250, 25900]),
     kt: 69,
-    gaze: [0, 0, 1],
+    gaze: [0, 0, 84],
   },
   'W-falls': {
     mode: 'flight',
@@ -90,7 +90,7 @@ export const VIEWS = {
     at: [9020, 625, -6680],
     hpb: aim([9020, 625, -6680], [8750, 35, -8110]),
     kt: 69,
-    gaze: [0, 0, 1],
+    gaze: [0, 0, 84],
   },
 }
 
@@ -161,12 +161,20 @@ async function openReadyPage(browser, url, width, height) {
     colorScheme: 'dark',
   })
   const errors = []
-  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
-  page.on('console', (m) => {
-    if (m.type() === 'error') errors.push(`console.error: ${m.text()}`)
+  page.on('pageerror', (e) => {
+    const msg = `pageerror: ${e.message}`
+    errors.push(msg)
+    console.error(msg)
   })
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 })
-  await page.waitForFunction(() => !!window.__gg?.stage, { timeout: 120000 })
+  page.on('console', (m) => {
+    if (m.type() === 'error') {
+      const msg = `console.error: ${m.text()}`
+      errors.push(msg)
+      console.error(msg)
+    }
+  })
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 180000 })
+  await page.waitForFunction(() => !!window.__gg?.stage, undefined, { timeout: 180000 })
   await page.evaluate(() => window.__gg.launch(0, false, 'running'))
   await page.evaluate(() => window.__gg.stage.waitFrames(30))
   return { page, errors }

@@ -213,26 +213,27 @@ it('streams groves forward even when synchronous updates exceed the frame budget
     flush: vi.fn(),
   }
   const update = stream(scene, mat, waterPool as never, brushMat, () => {})
-  let now = 0
-  vi.spyOn(performance, 'now').mockImplementation(() => (now += 10))
-  // Start at origin so distant 2048 m tiles beyond grovePrefetchRange build without groves.
-  update(new T.Vector3(0, 120, 0))
+  let now = 0, stepMs = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => (now += stepMs))
+  // Let the origin traversal finish building distant 2048 m tiles with points === undefined
+  // (e.g. z in [-6144..-4096], at d = 4096 >= grovePrefetchRange from origin).
+  for (let i = 0; i < 6; i++) update(new T.Vector3(0, 120, 0))
   const points = scene.children.find((o): o is T.Points => o instanceof T.Points)!
   expect(points).toBeDefined()
-  // Fly 6 km north so previously distant 2048 m tiles enter grovePrefetchRange while
-  // every performance.now() call exceeds the 1.6 ms synchronous budget.
-  const target = new T.Vector3(0, 120, -6000)
-  for (let i = 0; i < 24; i++) update(target)
-  const pos = points.geometry.getAttribute('position') as T.BufferAttribute
-  const drawCount = points.geometry.drawRange.count
-  let hasNearTarget = false
-  for (let i = 0; i < Math.min(drawCount, pos.count); i++) {
-    if (pos.getZ(i) < -4500 && pos.getZ(i) > -7500) {
-      hasNearTarget = true
-      break
-    }
+  const countBefore = () => {
+    const pos = points.geometry.getAttribute('position') as T.BufferAttribute
+    const n = Math.min(points.geometry.drawRange.count, pos.count)
+    let found = 0
+    for (let i = 0; i < n; i++) if (pos.getZ(i) <= -4096 && pos.getZ(i) > -6144) found++
+    return found
   }
-  expect(hasNearTarget).toBe(true)
+  expect(countBefore()).toBe(0)
+  // Now exhaust the 1.6 ms synchronous budget on every frame and fly north so those
+  // already-built 2048 m tiles enter grovePrefetchRange and must use the fallback path.
+  stepMs = 10
+  const target = new T.Vector3(0, 120, -2500)
+  for (let i = 0; i < 16; i++) update(target)
+  expect(countBefore()).toBeGreaterThan(0)
   mat.dispose()
   brushMat.dispose()
 })

@@ -184,10 +184,13 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     expect(coatShader.uniforms.wxAircraft.value).toBe(plane.position)
     expect(coatShader.fragmentShader).toContain('directLight.color *= wxDirect(wxAircraft);')
     expect(coatShader.fragmentShader).not.toContain('reflectedLight.directDiffuse *= wxBeam')
-    const spotBlock = coatShader.fragmentShader.slice(
-      coatShader.fragmentShader.indexOf('NUM_SPOT_LIGHTS > 0'),
-      coatShader.fragmentShader.indexOf('NUM_SUN_LIGHTS > 0'),
-    )
+    const spotStart = coatShader.fragmentShader.indexOf('#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )')
+    const spotEnd = coatShader.fragmentShader.indexOf('#if ( NUM_SUN_LIGHTS > 0 ) && defined( RE_Direct )', spotStart)
+    const spotBlock = coatShader.fragmentShader.slice(spotStart, spotEnd)
+    expect(spotStart).toBeGreaterThan(-1)
+    expect(spotEnd).toBeGreaterThan(spotStart)
+    expect(spotBlock).toContain('getSpotLightInfo')
+    expect(spotBlock).toContain('RE_Direct(')
     expect(spotBlock).not.toContain('wxDirect')
     validate(coatShader.fragmentShader, fullLights + '#define STANDARD\n#define PHYSICAL\n#define USE_CLEARCOAT\n')
     // Cabin acrylic sunlit haze scales with wxDirect(wxAircraft) as well.

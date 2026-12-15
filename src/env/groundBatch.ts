@@ -113,7 +113,9 @@ export function groundBatch(left: number, top: number, size: number) {
     }
   }
   // Rock fall below cliffs and on bare shoulders, also above the brush line.
-  const fall = talus(left, top, size, sink)
+  const dryRockSite = (u: number, v: number) =>
+    bank(u, v) > 25 && !pads.some((s) => stripDistance(s, u, v) < 45)
+  const fall = talus(left, top, size, sink, dryRockSite)
   const candidates = Math.ceil((size * size) / 18)
   for (let k = 0; k < candidates; k++) {
     const x = left + rng() * size,
@@ -159,15 +161,21 @@ export function groundBatch(left: number, top: number, size: number) {
     }
     // Above the brush line only the rock fall remains. It checks for ice
     // itself, at the few sites it keeps.
-    const fallen = fall && d > 25 && !pads.some((s) => stripDistance(s, x, z) < 45)
+    const fallen = fall && dryRockSite(x, z)
     if (high) {
       if (fallen) fall(x, y, z)
       continue
     }
-    if (barren(x, z) || (fallen && fall(x, y, z))) continue
+    if (barren(x, z)) continue
+    // Keep the brush RNG stream identical to baseline so talus blocks never shift unrelated plants.
+    const rocked = !!(fallen && fall(x, y, z))
     const riparian = 1 - smooth(9, 35, d)
     const woods = canopy(x, z)
-    if (rng() < 0.028 && patch > 0.55) scatterStone(sink, stones, x, z, 0.4 + rng() * 1.47, 'boulder')
+    const boulderRoll = rng()
+    if (boulderRoll < 0.028 && patch > 0.55) {
+      const r = 0.4 + rng() * 1.47
+      if (!rocked) scatterStone(sink, stones, x, z, r, 'boulder')
+    }
     if (patch + rng() * 0.51 < 0.73 - 0.15 * riparian - 0.12 * woods) continue
     const willow = riparian > 0.31 && rng() < 0.68,
       dwarf = !willow && patch > 0.53
@@ -175,13 +183,14 @@ export function groundBatch(left: number, top: number, size: number) {
     const h = (0.42 + rng() ** 1.45 * 1.63) * (1 + 0.92 * riparian) * (1 - smooth(280, 620, y))
     color.setHex(willow ? 0xa1af9c : dwarf ? 0xe49960 : 0xd0c08a)
     color.multiplyScalar(0.55 + rng() * 0.81)
-    brush(x, y - 0.11, z, h, tile)
+    if (!rocked) brush(x, y - 0.11, z, h, tile)
     const cluster = Math.floor(rng() * 1.83 + patch * 3.5 * riparian)
     for (let j = 0; j < cluster; j++) {
       const u = x + rng() * 5.2 - 2.6,
         v = z + rng() * 5.2 - 2.6
+      const sh = h * (0.37 + rng() * 0.52)
       // Mix grass skirts and young shoots through each copse.
-      brush(u, altitude(u, v) - 0.09, v, h * (0.37 + rng() * 0.52), j === 1 ? 1 : tile)
+      if (!rocked) brush(u, altitude(u, v) - 0.09, v, sh, j === 1 ? 1 : tile)
     }
   }
   if (!positions.length) return

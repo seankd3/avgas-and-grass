@@ -22,10 +22,9 @@ export function strike(x: number, z: number) {
 }
 
 // Cliff albedo from the terrain shader: blue-grey granite, oxidised on
-// sunny aspects, paler where broken material collects. The understory is
-// unlit and scaled by the sky's incident light, so warm the albedo to meet
-// the sunlit terrain at 14:00 clear.
-const response = [0.99, 0.82, 0.67]
+// sunny aspects, paler where broken material collects. Keep the response
+// neutral-cool so blocks match cold surrounding slopes under overcast.
+const response = [0.88, 0.86, 0.84]
 export function tone(x: number, z: number, south: number, fan: number, rng: () => number) {
   const oxide = clamp(0.2 + 0.55 * south + 0.75 * (noise(x / 1610, z / 1610) - 0.5) + 0.36 * (rng() - 0.5))
   const r = 0.078 + 0.173 * oxide, g = 0.084 + 0.107 * oxide, b = 0.091 + 0.044 * oxide
@@ -187,7 +186,13 @@ function survey(left: number, top: number, size: number) {
   }
 }
 
-export function talus(left: number, top: number, size: number, out: Sink) {
+export function talus(
+  left: number,
+  top: number,
+  size: number,
+  out: Sink,
+  allowed?: (x: number, z: number) => boolean,
+) {
   const slope = survey(left, top, size)
   if (!slope) return undefined
   const rng = random(Math.imul(left, 7919) ^ Math.imul(top, 104729) ^ 5813)
@@ -220,7 +225,7 @@ export function talus(left: number, top: number, size: number, out: Sink) {
       kind = 'chip'
       size = 0.3 + 0.7 * rng()
       count = 1 + Math.floor(rng() * 1.6)
-      chance = up > 0.94 ? (high ? 0.012 : 0) : 0.05
+      chance = up > 0.94 ? 0 : 0.05
     }
     if (rng() > chance || barren(x, z)) return high
     const south = clamp(0.5 - gz * up * 1.9)
@@ -229,6 +234,7 @@ export function talus(left: number, top: number, size: number, out: Sink) {
     let px = x, pz = z
     for (let k = 0; k < count; k++) {
       const s = k ? size * (0.35 + 0.5 * rng()) : size
+      if (k > 0 && (barren(px, pz) || (allowed && !allowed(px, pz)))) break
       // Large blocks sample every corner. Chips use the local plane.
       const y0 = k ? altitude(px, pz) : y, cx = px, cz = pz
       const ground = s > 0.7 ? altitude : (u: number, v: number) => y0 + (u - cx) * gx + (v - cz) * gz

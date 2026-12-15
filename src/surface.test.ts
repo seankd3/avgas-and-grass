@@ -185,3 +185,61 @@ it('retains lateral slide on ice and sheds it on gravel', () => {
   }
   expect(drift(blue)).toBeGreaterThan(drift(spruce) + 1)
 })
+
+it('reports submerged wet riverbed contact and water depth instead of dry tundra', () => {
+  // Elevated inland stream bed (above 2.5 m coastal height) with 0.35 m of water coverage.
+  const dry = sampleSurface(3420, -60, 0, 42, 0)
+  const submerged = sampleSurface(3420, -60, 0, 42, 0.35)
+  expect(dry.kind).toBe('tundra')
+  expect(submerged.kind).toBe('sand')
+  expect(submerged.moisture).toBe(1)
+  expect(submerged.roll).toBeGreaterThan(1.5)
+})
+
+it('does not replay historical touchdowns into fresh consumers after landing, yet fires the next genuine landing', async () => {
+  const p = new Plane()
+  p.place(spruce.x, spruce.z, spruce.heading)
+  p.y += 0.35
+  p.ground = false
+  p.vy = -1.6
+  p.vz = -10
+  for (let i = 0; i < 6 / step; i++) p.tick({ ...neutral, engine: 0, rpm: 0, brakeLeft: 1, brakeRight: 1 })
+  expect(p.groundSpeed).toBe(0)
+  expect(p.wheelContacts.some((w) => w.impacts > 0)).toBe(true)
+
+  // Fresh gamepad and audio consumers attached to the parked post-landing plane stay silent.
+  const pad = new Xbox()
+  const playEffect = vi.fn(async () => 'complete' as const)
+  pad.read([{ connected: true, mapping: 'standard', index: 0, axes: [1], buttons: [], vibrationActuator: { playEffect } }])
+  pad.feedback(p.wheelContacts, 1000)
+  expect(playEffect).not.toHaveBeenCalled()
+
+  const audio = fakeAudio()
+  for (const [name, value] of Object.entries(audio.globals)) vi.stubGlobal(name, value)
+  const sound = new Sound()
+  await sound.attach(audio.ctx)
+  sound.update({ power: 0, speed: 0, wheels: p.wheelContacts })
+  const values = Object.fromEntries(controls.map((name) => [name, 0])) as Record<Control, number>
+  for (const call of audio.calls)
+    if (call.node.startsWith('worklet')) values[call.param as Control] = call.args[0]
+  for (const side of wheelSuffixes) expect(values[`impact${side}`]).toBe(0)
+  const Synth = aircraftSynth(controls)
+  const synth = new Synth(48000)
+  const out = outputs.map(([, count]) => Array.from({ length: count }, () => new Float32Array(128)))
+  synth.render(out, 128, values)
+  for (const channel of out[4]) expect(Math.max(...channel.map(Math.abs))).toBe(0)
+
+  // The next genuine landing fires both controller rumble and audio impact.
+  p.y += 0.35
+  p.ground = false
+  p.vy = -1.6
+  for (let i = 0; i < 40; i++) p.tick({ ...neutral, engine: 0, rpm: 0 })
+  pad.feedback(p.wheelContacts, 2000)
+  expect(playEffect).toHaveBeenCalledTimes(1)
+  sound.update({ power: 0, speed: 0, wheels: p.wheelContacts })
+  for (const call of audio.calls)
+    if (call.node.startsWith('worklet')) values[call.param as Control] = call.args[0]
+  expect(wheelSuffixes.some((side) => values[`impact${side}`] > 0)).toBe(true)
+  synth.render(out, 128, values)
+  expect(Math.max(...out[4].flatMap((ch) => [...ch].map(Math.abs)))).toBeGreaterThan(0.05)
+})

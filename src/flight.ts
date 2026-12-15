@@ -127,6 +127,8 @@ function wheelContact() {
     compressionVel: 0, // m/s along ground normal, positive on compression
     speed: 0, slip: 0, // ground speed and lateral scrub, m/s
     brake: 0,
+    water: 0, // water depth above bed at this wheel, m
+    waterLevel: 0, // water surface elevation, m MSL
     // Counter and most recent sink rate (m/s) survive multiple fixed steps per frame.
     impacts: 0, touchdown: 0,
   }
@@ -575,7 +577,7 @@ export class Plane {
     // pushes along the ground's normal; the tire grips along and across the way it rolls.
     const struts = Gear.gear(this.wheels).map((s, i) => Damage.strut(s, i, this.damage))
     for (const wheel of this.wheelContacts) {
-      wheel.load = wheel.compressionVel = wheel.speed = wheel.slip = wheel.brake = 0
+      wheel.load = wheel.compressionVel = wheel.speed = wheel.slip = wheel.brake = wheel.water = 0
     }
     track.wet = 0
     const contacts: { at: V3; load: number; n: V3; strut: Gear.Strut; wheel: number; surface: Surface }[] = []
@@ -603,8 +605,11 @@ export class Plane {
         const wx = this.x + at[0], wz = this.z + at[2]
         const [bed, top] = surfaces(h, wx, wz)
         const wheel = this.wheelContacts[i]
-        const surface = sampleSurface(wx, wz, this.surfaceWetness, bed)
+        const waterDepth = Math.max(0, top - bed)
+        const surface = sampleSurface(wx, wz, this.surfaceWetness, bed, waterDepth)
         wheel.surface = surface
+        wheel.water = waterDepth
+        wheel.waterLevel = top
         const depth = s.radius - (this.y + at[1] - top)
         if (top > bed && depth > 0) {
           const bottom: V3 = [at[0], at[1] - s.radius, at[2]]

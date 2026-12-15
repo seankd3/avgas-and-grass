@@ -112,14 +112,15 @@ export class Xbox {
   }
 
   private actuator?: Pad['vibrationActuator']
-  private impacts = [0, 0, 0]
+  private impacts: number[] | null = null
   private nextPulse = 0
 
   feedback(wheels: readonly WheelContact[], now: number) {
+    if (!this.impacts) this.impacts = wheels.map((w) => w.impacts)
     let hit = 0, buzz = 0
     for (let i = 0; i < wheels.length; i++) {
       const w = wheels[i]
-      if (w.impacts !== this.impacts[i]) hit = Math.max(hit, w.touchdown * (i === 2 ? 0.45 : 1))
+      if (w.impacts > (this.impacts[i] ?? 0)) hit = Math.max(hit, w.touchdown * (i === 2 ? 0.45 : 1))
       this.impacts[i] = w.impacts
       if (w.load > 0 && w.surface)
         buzz = Math.max(buzz, w.surface.roughness * Math.min(1, w.speed / 12) * (0.5 + Math.abs(w.compressionVel)))

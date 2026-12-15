@@ -13,13 +13,14 @@ const materials = {
   tundra: { roll: 1, brake: 0.76, grip: 1, roughness: 0.54 },
 }
 
-export function sampleSurface(x: number, z: number, wetness = 0, height = altitude(x, z)) {
+export function sampleSurface(x: number, z: number, wetness = 0, height = altitude(x, z), water = 0) {
   const strip = runway(x, z)
   const ramp = apron(x, z)
+  const submerged = water > 0
   const kind: SurfaceKind = strip?.surface ?? (ramp < 0 ? 'gravel'
-    : ice(x, z) > 0.3 ? 'ice' : height < 2.5 ? 'sand' : height > 550 ? 'rock' : 'tundra')
+    : ice(x, z) > 0.3 ? 'ice' : submerged || height < 2.5 ? 'sand' : height > 550 ? 'rock' : 'tundra')
   const damp = smooth(35, 0, bank(x, z)) * smooth(12, 2, height)
-  const moisture = clamp(wetness + (1 - wetness) * damp * 0.6)
+  const moisture = submerged ? 1 : clamp(wetness + (1 - wetness) * damp * 0.6)
   let compaction = 0.9 * smooth(0, -3, ramp)
   if (strip) {
     // Match the two worn ruts and broader centre wear in env/terrain.

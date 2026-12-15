@@ -186,14 +186,16 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const patch = wheel.surface ?? sampleSurface(point.x, point.z, wet, h)
       const surface = patch.kind
       const scatter = 1 - patch.compaction * 0.48
-      const depth = point.y - p.gear.radius
+      const waterTop = wheel.water > 0 ? wheel.waterLevel : h <= 0 ? 0 : -Infinity
+      const clearance = point.y - p.gear.radius - (waterTop > -Infinity ? waterTop : 0)
       const load = clamp(wheel.surface ? wheel.load / 3200 : p.gearCompression[i] / 0.105)
       const contact = p.ground && load > 0
       const velocity = wheel.surface ? (contact ? wheel.speed : p.groundSpeed) : p.speed
       const speed = clamp(velocity / 24)
-      const skim = h <= 0 && depth < 0.105 && depth > -0.85
+      const skim = waterTop > -Infinity && clearance < 0.105 && clearance > -0.85
       const splash = skim || (contact && rain.touches(point))
-      point.y = Math.max(h, 0) + 0.014
+      const surfaceY = waterTop > -Infinity ? Math.max(h, waterTop) : h
+      point.y = surfaceY + 0.014
       if (splash && velocity > 0.45) {
         if (skim) lines.foam(i, point, time)
         else lines.breakTrail(i)
@@ -211,7 +213,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
             sign * (0.58 + v * 5.6),
             1 + v * 5.3,
             1 + spread() * 2 - velocity * 0.29,
-            h <= 0 ? 0 : h,
+            surfaceY,
           )
         }
         for (let j = count(4 + i, force * 88) + burst / 4; j > 0; j--)

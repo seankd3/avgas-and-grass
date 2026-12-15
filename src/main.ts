@@ -1700,6 +1700,8 @@ function restore(s: Snapshot | null | undefined) {
   from = s.from
   practice = s.practice
   Object.assign(p, s.plane)
+  // Transient wheel-contact impact counters belong to the live session, not restored history.
+  p.wheelContacts = p.wheelContacts.map((w) => ({ ...w, impacts: 0, touchdown: 0 }))
   // Snapshots from before the gauges took `systems.read` directly carry the old run's readout.
   delete (p as { systems?: unknown }).systems
   Object.assign(cockpitControls.state, s.switches)

@@ -107,6 +107,7 @@ export class Sound {
   private yawRate = 0
   private lastGround?: boolean
   private impacts = 0
+  private wheelImpactBase?: number[]
   private loading?: Promise<void>
   private _muted = false
   private _headset = false
@@ -338,8 +339,16 @@ export class Sound {
       this.setParam(`textureGain${side}`, gain, t, 0.025, 0.001)
       this.setParam(`brake${side}`, wheel?.brake ?? (i === 2 ? 0 : clamp01(Number(state.brake ?? 0))), t, 0.04, 0.002)
       if (wheel || i === 0) {
-        this.setExact(`impactLevel${side}`, wheel?.touchdown ?? state.touchdown ?? 1, t)
-        this.setExact(`impact${side}`, wheel?.impacts ?? this.impacts, t)
+        if (wheel) {
+          this.wheelImpactBase ??= state.wheels!.map((w) => w.impacts)
+          if (wheel.impacts < this.wheelImpactBase[i]) this.wheelImpactBase[i] = wheel.impacts
+          const count = wheel.impacts - this.wheelImpactBase[i]
+          this.setExact(`impactLevel${side}`, count > 0 ? wheel.touchdown : 0, t)
+          this.setExact(`impact${side}`, count, t)
+        } else {
+          this.setExact(`impactLevel${side}`, state.touchdown ?? 1, t)
+          this.setExact(`impact${side}`, this.impacts, t)
+        }
       }
     }
     this.setParam('stall', stallWarning(air, ground, state.pitch ?? 0, state.vy ?? 0, state.stallMargin), t, 0.04, 0.002)

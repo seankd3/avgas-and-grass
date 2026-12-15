@@ -19,13 +19,30 @@ const sharedUniforms = /* glsl */ `
     return min(min(240.,wxDeck.y*.55),max(16.+48.*wxHaze.y*wxHaze.y,.28*wxDeck.x));
   }
 
+  // Analytic integral of exponentially thinning mountain air along one leg
+  // starting at altitude y0 with vertical slope.
+  float wxAerialDepth(float y0,float len,float slope){
+    if(len<=0.) return 0.;
+    float rise=len*slope/1200.;
+    float avg=abs(rise)<.001 ? 1. : (1.-exp(-rise))/rise;
+    return len*avg*exp(-y0/1200.);
+  }
+
   // Analytic integral of exponentially thinning mountain air. High,
-  // upward rays retain the blue sky above a low inversion.
+  // upward rays retain the blue sky above a low inversion. For mirrored
+  // cameras (cameraPosition.y < 0), split at the y = 0 water crossing so
+  // the reflected path integrates descent to water plus ascent to target.
   float wxAerial(float distanceM,float slope){
     if(distanceM==0. || wxHaze.w==0.) return 1.;
-    float rise=distanceM*slope/1200.;
-    float avg=abs(rise)<.001 ? 1. : (1.-exp(-rise))/rise;
-    return exp(-.00015*wxHaze.w*distanceM*avg*exp(-abs(cameraPosition.y)/1200.));
+    float depth;
+    if(cameraPosition.y>=0.){
+      depth=wxAerialDepth(cameraPosition.y,distanceM,slope);
+    }else{
+      float h=-cameraPosition.y;
+      float crossLen=slope>1e-6 ? min(distanceM,h/slope) : distanceM;
+      depth=wxAerialDepth(h,crossLen,-slope)+wxAerialDepth(0.,distanceM-crossLen,slope);
+    }
+    return exp(-.00015*wxHaze.w*depth);
   }
 
   float wxLowTau(vec3 eye,vec3 d,float base,float rim,float path,out vec2 low){

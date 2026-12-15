@@ -212,7 +212,7 @@ it('fogs sceneLit cascade and mist shaders without double-multiplying wxLight an
   sky.material.dispose()
 })
 
-it('preserves single-pass fog on planar water reflections and mirrors negative reflector altitudes', () => {
+it('integrates mirrored aerial legs accurately, eliminates whiteout wind leak, and avoids implicit reads in water surface()', () => {
   const scene = new T.Scene(), field = new T.Texture()
   const { system } = weather(scene, field)
   const waterMat = new T.ShaderMaterial({ vertexShader: riverVert, fragmentShader: riverFrag })
@@ -220,11 +220,69 @@ it('preserves single-pass fog on planar water reflections and mirrors negative r
   scene.add(new T.Mesh(geom, waterMat))
   system.update(new T.PerspectiveCamera())
   const compiled = compile(waterMat, waterMat)
-  expect(compiled.fragmentShader).toContain('mix(body,sky/wxLight,fresnel)')
-  expect(compiled.fragmentShader).toContain('wxReflW*(wxReflCol*(1.-fogged.a)')
-  expect(compiled.fragmentShader).toContain('exp(-abs(cameraPosition.y)/1200.)')
-  expect(compiled.fragmentShader).toContain('cameraPosition.y<0. ? -(base+rim) : -80.')
-  expect(compiled.fragmentShader).toContain('float h=abs(p.y);')
+  const frag = compiled.fragmentShader
+
+  // Extract and evaluate the compiled GLSL wxAerialDepth + wxAerial directly.
+  const depthFn = frag.match(/float wxAerialDepth\([^)]*\)\{[\s\S]*?\n  \}/)?.[0]
+  const aerialFn = frag.match(/float wxAerial\([^)]*\)\{[\s\S]*?\n  \}/)?.[0]
+  expect(depthFn).toBeDefined()
+  expect(aerialFn).toBeDefined()
+  const toJs = (glsl: string) =>
+    glsl
+      .replace(/float\s+(\w+)\s*\(([^)]*)\)/g, (_, name, params) =>
+        `function ${name}(${params.replace(/\bfloat\s+/g, '')})`,
+      )
+      .replace(/\bfloat\s+(\w+)/g, 'let $1')
+      .replace(/\b(abs|exp|min|max)\(/g, 'Math.$1(')
+  const evalAerial = new Function(
+    'cameraPosition',
+    'wxHaze',
+    'distanceM',
+    'slope',
+    `${toJs(depthFn!)}\n${toJs(aerialFn!)}\nreturn wxAerial(distanceM, slope);`,
+  ) as (cam: { y: number }, haze: { w: number }, d: number, s: number) => number
+
+  // Overcast mirrored ray from y=-600 climbing to y=+600 over 12 km splits at y=0.
+  const overcastW = 0.975
+  const exactLeg = (y0: number, len: number, s: number) => {
+    const r = (len * s) / 1200
+    return len * ((1 - Math.exp(-r)) / r) * Math.exp(-y0 / 1200)
+  }
+  const expectedMirror = Math.exp(-0.00015 * overcastW * (exactLeg(600, 6000, -0.1) + exactLeg(0, 6000, 0.1)))
+  expect(evalAerial({ y: -600 }, { w: overcastW }, 12000, 0.1)).toBeCloseTo(expectedMirror, 5)
+  // Real-camera ray above sea level remains identical to the single-leg integral.
+  const expectedDirect = Math.exp(-0.00015 * overcastW * exactLeg(600, 12000, 0.05))
+  expect(evalAerial({ y: 600 }, { w: overcastW }, 12000, 0.05)).toBeCloseTo(expectedDirect, 5)
+
+  // Evaluate the compiled water reflection fog blend under whiteout and clear air.
+  const resultExpr = frag.match(/vec3 result=\(([^;]+)\);/)?.[1]
+  expect(resultExpr).toBeDefined()
+  expect(frag).toContain('wxReflCol = rawSky;')
+  const evalResult = new Function(
+    'fogged',
+    'gl_FragColor',
+    'wxReflW',
+    'wxReflCol',
+    `return ${resultExpr!.replace(/\.rgb\b/g, '.rgb').replace(/\.a\b/g, '.a')};`,
+  ) as (
+    fogged: { rgb: number; a: number },
+    fragCol: { rgb: number },
+    w: number,
+    refl: number,
+  ) => number
+  const fresnel = 0.952, windGain = 1.1254, catspaw = 1, rawSky = 0.8, body = 0.05
+  const modulatedSky = rawSky * (1 - 0.12 * catspaw * (1 - fresnel))
+  const fragRgb = ((1 - fresnel) * body + fresnel * modulatedSky) * windGain
+  // Complete whiteout (T=0, S=rawSky): windGain and catspaw must vanish completely.
+  expect(evalResult({ rgb: rawSky, a: 0 }, { rgb: fragRgb }, fresnel, rawSky)).toBeCloseTo(rawSky, 6)
+  // Clear air (T=1, S=0): full windGain and catspaw surface modulation remain intact.
+  expect(evalResult({ rgb: fragRgb, a: 1 }, { rgb: fragRgb }, fresnel, rawSky)).toBeCloseTo(fragRgb, 6)
+
+  // Ensure zero implicit-LOD texture2D reads remain inside water surface() or breakersGrad().
+  const surfaceBody = riverFrag.slice(riverFrag.indexOf('vec4 surface('), riverFrag.indexOf('void main()'))
+  expect(surfaceBody).not.toContain('texture2D(')
+  expect(surfaceBody).not.toContain('breakers(')
+
   const sky = scene.children.find(
     (o) => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry,
   ) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>

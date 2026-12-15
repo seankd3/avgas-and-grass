@@ -67,7 +67,7 @@ export const fragmentShader = /* glsl */ `
     return smoothstep(280.,4200.,dist / max(.28,elevation));
   }
 
-  vec4 surface(vec3 view, float dist, float depth, vec4 reach, float depthPixel, float grade, vec2 pDx, vec2 pDy){
+  vec4 surface(vec3 view, float dist, float depth, vec4 reach, float depthPixel, float grade, vec2 pDx, vec2 pDy, vec2 aDx, vec2 aDy){
     vec2 p = world.xz;
     vec2 velocity = channel.xy;
     float speed = length(velocity);
@@ -77,23 +77,23 @@ export const fragmentShader = /* glsl */ `
     float shallow = 1.-smoothstep(.75,2.85,depth);
     float knots = length(wind)*1.94384;
     vec2 down = wind/max(.01,length(wind));
-    vec4 swell = texture2D(field,(p-windDrift*.17)*.024);
+    vec4 swell = textureGrad(field,(p-windDrift*.17)*.024,pDx*.024,pDy*.024);
     // Long low-contrast wind lanes ride the current of air. A passing
     // gust roughens dark patches of the otherwise specular surface.
     vec2 q = p-windDrift*.074;
     vec2 stretch = vec2(.034,.0036);
-    float lanes = sector<.01 ? texture2D(field,along(q,axes.xy)*stretch).b-.5
-                : sector>.99 ? texture2D(field,along(q,axes.zw)*stretch).b-.5
-                : mix(texture2D(field,along(q,axes.xy)*stretch).b,
-                      texture2D(field,along(q,axes.zw)*stretch).b,sector)-.5;
+    float lanes = sector<.01 ? textureGrad(field,along(q,axes.xy)*stretch,along(pDx,axes.xy)*stretch,along(pDy,axes.xy)*stretch).b-.5
+                : sector>.99 ? textureGrad(field,along(q,axes.zw)*stretch,along(pDx,axes.zw)*stretch,along(pDy,axes.zw)*stretch).b-.5
+                : mix(textureGrad(field,along(q,axes.xy)*stretch,along(pDx,axes.xy)*stretch,along(pDy,axes.xy)*stretch).b,
+                      textureGrad(field,along(q,axes.zw)*stretch,along(pDx,axes.zw)*stretch,along(pDy,axes.zw)*stretch).b,sector)-.5;
     float gust = .65*(swell.b-.5)+.7*lanes+.42*(reach.b-.5);
     float breeze = smoothstep(.2,20.,knots*(1.+gust));
     float gale = smoothstep(13.,32.,knots);
     float energy = smoothstep(.02,.85,depth)*(1.-.34*river);
     float white = smoothstep(12.,19.,knots)*energy;
-    vec4 train = ((.28*breeze+.37*gale)*energy>.001 || white>0.) ? breakers(p) : vec4(0.);
+    vec4 train = ((.28*breeze+.37*gale)*energy>.001 || white>0.) ? breakersGrad(p,pDx,pDy) : vec4(0.);
 
-    vec4 shoal = texture2D(field,p/61.);
+    vec4 shoal = textureGrad(field,p/61.,pDx/61.,pDy/61.);
     float riffle = river*shallow*smoothstep(.34,.66,shoal.b+.65*wake)*smoothstep(.18,1.2,speed+wake);
 
     // Eddies roll the edge of the current into slower water. The shear
@@ -102,6 +102,8 @@ export const fragmentShader = /* glsl */ `
     vec2 curl = (shoal.gr-.5)*vec2(-1.,1.);
     velocity += curl * shear * 1.22;
     float lateral = mix(across.y,across.x*62.,mainStem);
+    float latDx = mix(aDx.y,aDx.x*62.,mainStem);
+    float latDy = mix(aDy.y,aDy.x*62.,mainStem);
     // Recirculating pockets wind the silt line back on itself. Fade the
     // rotation to zero before each pocket's edge for a continuous flow map.
     float stream = 0.;
@@ -120,13 +122,17 @@ export const fragmentShader = /* glsl */ `
       vec2 t = fract(.086*time + vec2(0.,.5) + reach.b*.35);
       vec2 weight = normalize(1.-abs(2.*t-1.));
       vec2 transport = vec2(.27*curl.x*shear,velocity.y)/.086;
-      vec2 uvA = (lane-transport*(t.x-.5))*vec2(.056,.0082);
-      vec2 uvB = (lane-transport*(t.y-.5))*vec2(.056,.0082)+.37;
-      float thread = (texture2D(field,uvA).b-.5)*weight.x+(texture2D(field,uvB).b-.5)*weight.y;
+      vec2 threadScale = vec2(.056,.0082);
+      vec2 uvA = (lane-transport*(t.x-.5))*threadScale;
+      vec2 uvB = (lane-transport*(t.y-.5))*threadScale+.37;
+      vec2 laneDx = vec2(latDx,pDx.y)*threadScale;
+      vec2 laneDy = vec2(latDy,pDy.y)*threadScale;
+      float thread = (textureGrad(field,uvA,laneDx,laneDy).b-.5)*weight.x
+                   + (textureGrad(field,uvB,laneDx,laneDy).b-.5)*weight.y;
       stream = thread*river;
       // Shallow standing waves stay over the same gravel while the water
       // and broken crests slide over them.
-      if(riffle>0.) standing = texture2D(waves,vec2(lateral*.014,(p.y+shoal.b*3.)*.051))-.5;
+      if(riffle>0.) standing = textureGrad(waves,vec2(lateral*.014,(p.y+shoal.b*3.)*.051),vec2(latDx*.014,pDx.y*.051),vec2(latDy*.014,pDy.y*.051))-.5;
     }
     float phase = time*.31 + reach.b*.48;
     vec4 wave, chop = vec4(0.);
@@ -180,8 +186,8 @@ export const fragmentShader = /* glsl */ `
     // Keep calm mirror lanes razor-sharp; blur only where catspaws, wind or
     // riffles genuinely scatter the reflected rays.
     float blur = .02 + .58*riffle + .82*breeze + .46*catspaw + .32*surfaceRough*smoothstep(60.,480.,dist) + .40*variance;
-    vec3 sky = textureLod(tDiffuse,clamp(uv,.001,.999),blur).rgb;
-    sky *= 1. - .12*catspaw*(1.-fresnel);
+    vec3 rawSky = textureLod(tDiffuse,clamp(uv,.001,.999),blur).rgb;
+    vec3 sky = rawSky * (1. - .12*catspaw*(1.-fresnel));
 
     // Snell's law at the air/water boundary. Approximate the local bottom
     // with a horizontal plane at the interpolated terrain depth.
@@ -274,7 +280,7 @@ export const fragmentShader = /* glsl */ `
       // of wind speed plus current. Reset only when fully dissolved.
       vec2 age = fract(time*.39 + vec2(.0,.5)+.31*reach.b);
       vec2 opacity = smoothstep(vec2(.0),vec2(.12),age)*(1.-age);
-      vec2 old = vec2(breakers(p+slip*(age.x/.39)).b,breakers(p+slip*(age.y/.39)).b);
+      vec2 old = vec2(breakersGrad(p+slip*(age.x/.39),pDx,pDy).b,breakersGrad(p+slip*(age.y/.39),pDx,pDy).b);
       float residue = dot(opacity,smoothstep(vec2(threshold-.07),vec2(threshold+.06),old+.48*gust));
       float lace = clamp(.45+broken+bubbles+.9*lanes,.05,1.);
       air += white*(.82*cap+residue*lace*.61+smoothstep(.08,.31,lanes)*.21*gale);
@@ -283,8 +289,10 @@ export const fragmentShader = /* glsl */ `
     water *= windGain;
     float foamCover = min(1.,air);
     water = mix(water,vec3(.79,.85,.83)*(.61+.39*beam),foamCover);
+    // Restore only unmodulated reflected radiance so surface-local wind and
+    // catspaw contrast attenuate cleanly with foreground fog transmittance.
     wxReflW = fresnel*(1.-foamCover);
-    wxReflCol = sky*windGain;
+    wxReflCol = rawSky;
     // Keep the zero crossing fixed, including dry fragments passing a
     // quantized depth test. Water is fully opaque before the bed LOD cut.
     float edge = min(.17,.068+.5*depthPixel);
@@ -310,6 +318,7 @@ export const fragmentShader = /* glsl */ `
     float grade = length(face.xz) / max(.000001,abs(face.y));
     float depthPixel = min(.6,fwidth(depth));
     vec2 pDx = dFdx(world.xz), pDy = dFdy(world.xz);
+    vec2 aDx = dFdx(across), aDy = dFdy(across);
     vec4 reach = texture2D(field,world.xz/156.);
     vec4 color;
     if(channel.w<0.){
@@ -317,7 +326,7 @@ export const fragmentShader = /* glsl */ `
       vec3 shore = gravel(world.xz,pDx,pDy)*mix(1.43,.74,wet);
       color = vec4(shore,wet*smoothstep(-.18,-.02,world.y)*(1.-smoothstep(16.,64.,dist)));
     }else{
-      color = surface(eye/max(.001,dist),dist,max(0.,depth),reach,depthPixel,grade,pDx,pDy);
+      color = surface(eye/max(.001,dist),dist,max(0.,depth),reach,depthPixel,grade,pDx,pDy,aDx,aDy);
     }
     gl_FragColor = color;
     #include <tonemapping_fragment>

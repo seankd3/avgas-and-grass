@@ -195,7 +195,7 @@ export const highCountry = /* glsl */ `
       vec3 iceDx = vec3(flowDx.x,yDx,flowDx.y)/iceScale;
       vec3 iceDy = vec3(flowDy.x,yDy,flowDy.y)/iceScale;
       vec2 split = slabField(joints,iceQ,iceDx,iceDy,planes,frost);
-      crack = (1.-smoothstep(.02,.16+.13*fall,split.x+.22*(flutes.b-.5)))*fall;
+      crack = (1.-smoothstep(.34,.50+.14*fall,split.x+.22*(flutes.b-.5)))*fall;
       serac = (split.y-.5)*fall;
     }
     // Supraglacial streams run only on bare ice.

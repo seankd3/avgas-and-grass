@@ -51,7 +51,7 @@ export function glacialRiver(
   field: T.Texture,
   surface: (x: number, z: number) => number,
   observeTiles = true,
-  reflectionWidth = 768,
+  reflectionWidth = 1024,
 ) {
   const water = new Reflector(new T.BufferGeometry(), {
     textureWidth: reflectionWidth,

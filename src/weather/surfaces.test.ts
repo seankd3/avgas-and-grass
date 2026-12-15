@@ -4,6 +4,7 @@ import { shoulders } from '../env/shoulders'
 import { understory } from '../env/understory'
 import { treeline } from '../env/treeline'
 import { cascades } from '../env/water/cascades'
+import { vertexShader as riverVert, fragmentShader as riverFrag } from '../env/water/shader'
 import { grass } from '../fx/brush'
 import { rotation } from '../fx/engine'
 import { propeller } from '../sim/gear'
@@ -205,6 +206,25 @@ it('fogs sceneLit cascade and mist shaders without double-multiplying wxLight an
   }
   const compiledMist = compile(mistMesh.material as T.ShaderMaterial, mistMesh.material as T.ShaderMaterial)
   expect(compiledMist.vertexShader).toContain('wxRay=(vec4(mvPosition.xyz,0.)*viewMatrix).xyz;')
+  const sky = scene.children.find(
+    (o) => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry,
+  ) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
+  sky.material.dispose()
+})
+
+it('preserves single-pass fog on planar water reflections and mirrors negative reflector altitudes', () => {
+  const scene = new T.Scene(), field = new T.Texture()
+  const { system } = weather(scene, field)
+  const waterMat = new T.ShaderMaterial({ vertexShader: riverVert, fragmentShader: riverFrag })
+  const geom = new T.BufferGeometry().setAttribute('flow', new T.Float32BufferAttribute([], 4))
+  scene.add(new T.Mesh(geom, waterMat))
+  system.update(new T.PerspectiveCamera())
+  const compiled = compile(waterMat, waterMat)
+  expect(compiled.fragmentShader).toContain('mix(body,sky/wxLight,fresnel)')
+  expect(compiled.fragmentShader).toContain('wxReflW*(wxReflCol*(1.-fogged.a)')
+  expect(compiled.fragmentShader).toContain('exp(-abs(cameraPosition.y)/1200.)')
+  expect(compiled.fragmentShader).toContain('cameraPosition.y<0. ? -(base+rim) : -80.')
+  expect(compiled.fragmentShader).toContain('float h=abs(p.y);')
   const sky = scene.children.find(
     (o) => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry,
   ) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>

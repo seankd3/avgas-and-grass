@@ -132,6 +132,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
           ${groundDusting}
           #include <normal_fragment_begin>`)
       // Reflections already carry the sky's radiance.
+      const waterRefl = water && shader.fragmentShader.includes('wxReflW')
       if (water) {
         shader.fragmentShader = shader.fragmentShader.replace(
           'mix(body,sky,fresnel)', 'mix(body,sky/wxLight,fresnel)')
@@ -151,7 +152,9 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
               vec4 fogged=wxIntegrate(gl_FragColor.rgb,wxRay/wxDistance,wxDistance);
               // Additive light has no background to replace. Adding the air
               // again would turn the entire sprite into a luminous square.
-              vec3 result=${debug ? 'vec3(fogged.a)' : additive ? 'gl_FragColor.rgb*fogged.a' : 'fogged.rgb'};
+              // Planar water reflections already integrate the full path fog in
+              // the mirror render; avoid double-fogging the reflected radiance.
+              vec3 result=${debug ? 'vec3(fogged.a)' : additive ? 'gl_FragColor.rgb*fogged.a' : waterRefl ? '(fogged.rgb+wxReflW*(wxReflCol*(1.-fogged.a)-(fogged.rgb-gl_FragColor.rgb*fogged.a)))' : 'fogged.rgb'};
               gl_FragColor.rgb=mix(gl_FragColor.rgb,result,smoothstep(4.,9.,wxDistance));
             }
             #include <tonemapping_fragment>`)

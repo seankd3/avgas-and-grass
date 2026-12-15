@@ -39,15 +39,19 @@ export const ridgeLighting = /* glsl */ `
   vec2 uvRidge = (position.xz / ${step}. + .5) / ${side}.;
   float heightScale = ${metres * 255}.;
   float basin = textureLod(ridges,uvRidge,3.).r*heightScale - position.y;
-  lightResponse.x = 1.-.46*smoothstep(4.,310.,basin)-.18*clamp(grove.z,0.,1.);
+  lightResponse.x = 1.-.50*smoothstep(4.,310.,basin)-.24*clamp(grove.z,0.,1.);
   float azimuthLength = max(.001,length(sunDir.xz));
   vec2 march = sunDir.xz/(azimuthLength*${side * step}.);
+  float lip = textureLod(ridges,uvRidge+march*240.,0.).r*heightScale;
   float nearHill = textureLod(ridges,uvRidge+march*512.,0.).r*heightScale;
   float ridge = textureLod(ridges,uvRidge+march*1280.,0.).r*heightScale;
   float summit = textureLod(ridges,uvRidge+march*3072.,1.).r*heightScale;
-  float rise = max((nearHill-position.y)/512.,
-               max((ridge-position.y)/1280.,(summit-position.y)/3072.));
-  species.w = smoothstep(-.047,.072,rise-sunDir.y/azimuthLength);
+  float massif = textureLod(ridges,uvRidge+march*5800.,2.).r*heightScale;
+  float rise = max((lip-position.y)/240.,
+               max((nearHill-position.y)/512.,
+               max((ridge-position.y)/1280.,
+               max((summit-position.y)/3072.,(massif-position.y)/5800.))));
+  species.w = smoothstep(-.038,.062,rise-sunDir.y/azimuthLength);
   // Keep the broad wet-stone lobe off the high-frequency normal map.
   float facing = dot(normal,sunDir);
   lightResponse.y = .75*pow(max(0.,dot(normal,normalize(sunDir-ray))),16.);

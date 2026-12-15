@@ -25,11 +25,12 @@ const sharedUniforms = /* glsl */ `
     if(distanceM==0. || wxHaze.w==0.) return 1.;
     float rise=distanceM*slope/1200.;
     float avg=abs(rise)<.001 ? 1. : (1.-exp(-rise))/rise;
-    return exp(-.00015*wxHaze.w*distanceM*avg*exp(-cameraPosition.y/1200.));
+    return exp(-.00015*wxHaze.w*distanceM*avg*exp(-abs(cameraPosition.y)/1200.));
   }
 
   float wxLowTau(vec3 eye,vec3 d,float base,float rim,float path,out vec2 low){
-    low=wxInterval(-80.,base+rim,d.y,path);
+    float lo=cameraPosition.y<0. ? -(base+rim) : -80.;
+    low=wxInterval(lo,base+rim,d.y,path);
     float lowLen=low.y-low.x;
     float tau=0.;
     if(lowLen>0. && (wxHaze.x+wxHaze.y)>1e-5){
@@ -43,8 +44,9 @@ const sharedUniforms = /* glsl */ `
         start+=stepM;
         width*=2.5;
         float n=textureLod(wxField,p.xz/2440.,1.).b;
-        float mist=exp(-max(0.,p.y)/(23.+66.*n))*wxHaze.y*(.0004+.003*n*n);
-        float shower=wxHaze.x*(.56+.88*n)*(1.-smoothstep(base-rim,base+rim,p.y));
+        float h=abs(p.y);
+        float mist=exp(-h/(23.+66.*n))*wxHaze.y*(.0004+.003*n*n);
+        float shower=wxHaze.x*(.56+.88*n)*(1.-smoothstep(base-rim,base+rim,h));
         tau+=(mist+shower)*stepM;
       }
     }

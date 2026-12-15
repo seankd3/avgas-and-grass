@@ -14,28 +14,30 @@ function tile(bytes: Uint8Array, size: number) {
 // Periodic wave trains with a spread of headings. Packing slopes rather than
 // normals lets unresolved capillary waves average out in the mip chain.
 export function waveSlopes() {
-  const n = 256,
+  const n = 512,
+    mask = n - 1,
     rng = random(709)
   const height = new Float32Array(n * n)
   const sine = Float32Array.from({ length: n }, (_, i) => Math.sin((2 * Math.PI * i) / n))
-  for (let i = 0; i < 42; i++) {
-    const frequency = 5 + rng() ** 2 * 37,
-      angle = (rng() - 0.5) * 2.3
+  for (let i = 0; i < 64; i++) {
+    const frequency = 5 + rng() ** 2.1 * 68,
+      angle = (rng() - 0.5) * 2.5
     const dx = Math.round(Math.sin(angle) * frequency)
     const dy = Math.round(Math.cos(angle) * frequency)
     const phase = Math.floor(rng() * n)
+    const amp = 1 / Math.pow(frequency, 0.92)
     for (let y = 0; y < n; y++)
       for (let x = 0; x < n; x++)
-        height[y * n + x] += sine[(dx * x + dy * y + phase) & 255] / frequency
+        height[y * n + x] += sine[(dx * x + dy * y + phase) & mask] * amp
   }
   const bytes = new Uint8Array(n * n * 4)
-  const at = (x: number, y: number) => height[(y & 255) * n + (x & 255)]
+  const at = (x: number, y: number) => height[(y & mask) * n + (x & mask)]
   for (let y = 0; y < n; y++)
     for (let x = 0; x < n; x++) {
       const i = (y * n + x) * 4
-      bytes[i] = clamp(0.5 + (at(x - 1, y) - at(x + 1, y)) * 1.15) * 255
-      bytes[i + 1] = clamp(0.5 + (at(x, y - 1) - at(x, y + 1)) * 0.94) * 255
-      bytes[i + 2] = clamp(0.5 + at(x, y) * 0.36) * 255
+      bytes[i] = clamp(0.5 + (at(x - 1, y) - at(x + 1, y)) * 1.18) * 255
+      bytes[i + 1] = clamp(0.5 + (at(x, y - 1) - at(x, y + 1)) * 0.96) * 255
+      bytes[i + 2] = clamp(0.5 + at(x, y) * 0.34) * 255
       bytes[i + 3] = rng() * 255
     }
   return tile(bytes, n)

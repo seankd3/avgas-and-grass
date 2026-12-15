@@ -484,6 +484,19 @@ export function mergedGeometryPool(
     object.visible = true
   }
 
+  function update(chunk: MergedChunk) {
+    if (!chunks.has(chunk) || chunk.vOffset < 0 || chunk.vertCount === 0) return
+    for (const [name, itemSize] of attrs) {
+      const offset = chunk.vOffset * itemSize
+      arrays[name].set(chunk.arrays[name], offset)
+      if (attrUploaded[name]) {
+        const a = attrObjs[name]
+        a.addUpdateRange(offset, chunk.vertCount * itemSize)
+        a.needsUpdate = true
+      }
+    }
+  }
+
   function dispose(object: T.Mesh | T.Points) {
     chunks.clear()
     pendingAdd.length = 0
@@ -501,6 +514,7 @@ export function mergedGeometryPool(
     },
     add,
     setVisible,
+    update,
     remove,
     flush,
     dispose,

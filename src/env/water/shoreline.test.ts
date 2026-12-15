@@ -10,6 +10,7 @@ import { altitude, contactHeight, river, smooth, waterWidth } from '../../land'
 import { loadRegion, signedInland } from '../../worldsim'
 import { cells, row } from '../patch'
 import { terrainPatch } from '../perimeter'
+import { glacialRiver } from '../river'
 import { terrain } from '../terrain'
 import { weather } from '../weather'
 import { channelGeometry } from './channel'
@@ -48,10 +49,6 @@ it('shares rim samples across levels and uses the collision bed for signed depth
       if (i % 2 === 0) {
         const j = cells * row + (start - x) / 16 + i / 2
         expect(p.getY(i)).toBe(edge.getY(j))
-      } else {
-        const j = cells * row + (start - x) / 16 + (i - 1) / 2
-        const coarseInterp = 0.5 * (edge.getY(j) + edge.getY(j + 1))
-        expect(Number.isFinite(p.getY(i) - coarseInterp)).toBe(true)
       }
     }
     const water = channelGeometry(fine, altitude)
@@ -59,6 +56,7 @@ it('shares rim samples across levels and uses the collision bed for signed depth
       const { position, flow } = water.attributes
       for (let i = 0; i < flow.count; i++) {
         if (flow.getW(i) < 0) continue
+        expect(position.getY(i)).toBe(0)
         expect(flow.getZ(i)).toBe(-Math.fround(altitude(position.getX(i), position.getZ(i))))
         if (flow.getZ(i) > 0) wet++
         else dry++
@@ -166,6 +164,81 @@ it('refines raised freshwater tributaries whose terrain stays above sea level', 
   for (let i = 0; i < dp.count; i++) dp.setXYZ(i, -12000 + (i % row) * 8, 400, -12000 + Math.floor(i / row) * 8)
   expect(mixedShore(dp.array, 128)).toBe(false)
   dry.dispose()
+})
+
+it('stitches raised freshwater edges across fine/coarse LOD boundaries and restores on split', async () => {
+  await loadRegion(async (r, c) =>
+    gunzipSync(await readFile(`public/worldsim/${r}-${c}.bin`)), undefined, true)
+  const { stream } = await vi.importActual<typeof import('../tiles')>('../tiles')
+  const scene = new T.Scene()
+  const field = new T.Texture()
+  const mat = new T.MeshBasicMaterial()
+  const brushMat = new T.MeshBasicMaterial()
+  const river = glacialRiver(scene, field, altitude, false)
+  const waterPool = river.createPool()
+  const update = stream(scene, mat, waterPool, brushMat, () => {})
+
+  // Freeze the frame clock so the synchronous stream settles completely.
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+  try {
+    // At (8000, 529.04, -6300), [8192..8320] refines to 64 m while [8320..8448] stays 128 m.
+    const far = new T.Vector3(8000, 529.04, -6300)
+    update(far)
+    update(far)
+  const waterMesh = scene.children.find(
+    (o): o is T.Mesh => o instanceof T.Mesh && o.geometry.hasAttribute('flow'),
+  )!
+  expect(waterMesh).toBeDefined()
+
+  const readVisibleAt = (tx: number, tz: number) => {
+    const pos = waterMesh.geometry.getAttribute('position')
+    const flow = waterMesh.geometry.getAttribute('flow')
+    const idx = waterMesh.geometry.getIndex()!
+    const count = waterMesh.geometry.drawRange.count
+    const seen = new Set<number>()
+    const hits: { y: number; d: number }[] = []
+    for (let k = 0; k < count; k++) {
+      const v = idx.getX(k)
+      if (seen.has(v)) continue
+      seen.add(v)
+      if (flow.getW(v) < 0) continue
+      if (Math.abs(pos.getX(v) - tx) < 1e-3 && Math.abs(pos.getZ(v) - tz) < 1e-3)
+        hits.push({ y: pos.getY(v), d: flow.getZ(v) })
+    }
+    return hits
+  }
+
+  const prev = readVisibleAt(8320, -6304)
+  const next = readVisibleAt(8320, -6296)
+  const mid = readVisibleAt(8320, -6300)
+  expect(prev.length).toBeGreaterThanOrEqual(2)
+  expect(next.length).toBeGreaterThanOrEqual(2)
+  // Only the refined western 64 m tile has a vertex at the odd edge coordinate (8320, -6300).
+  expect(mid.length).toBe(1)
+  const coarseY = 0.5 * (prev[0].y + next[0].y)
+  const coarseD = 0.5 * (prev[0].d + next[0].d)
+  expect(Math.abs(mid[0].y - coarseY)).toBeLessThan(1e-3)
+  expect(Math.abs(mid[0].d - coarseD)).toBeLessThan(1e-3)
+
+    // Moving closer splits the eastern 128 m tile too; both 64 m sides restore native gully height.
+    const near = new T.Vector3(8320, 350, -6300)
+    update(near)
+    update(near)
+    const nativeD = signedInland(8320, -6300)
+    const nativeY = Math.fround(Math.fround(altitude(8320, -6300)) + nativeD)
+    const restored = readVisibleAt(8320, -6300)
+    expect(restored.length).toBe(2)
+    for (const h of restored) {
+      expect(Math.abs(h.y - nativeY)).toBeLessThan(1e-3)
+      expect(Math.abs(h.d - nativeD)).toBeLessThan(1e-3)
+    }
+  } finally {
+    clock.mockRestore()
+    mat.dispose()
+    brushMat.dispose()
+    waterPool.dispose()
+    field.dispose()
+  }
 })
 
 function expand(source: string): string {

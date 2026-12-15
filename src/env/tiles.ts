@@ -8,7 +8,14 @@ import { fixedTilePool, mergedGeometryPool, type FixedTileHandle, type MergedChu
 import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
 import { cells, count as patchVerts, patchIndices, row } from './patch'
-import { mixedShore, refineShore, shoreRange } from './water/shoreline'
+import {
+  applyRaisedStitch,
+  mixedShore,
+  raisedWaterEdges,
+  refineShore,
+  shoreRange,
+  type RaisedEdgeVertex,
+} from './water/shoreline'
 import type { WaterHandle, WaterPool } from './river'
 import { bindGroveViewport, grovePrefetchRange, groveVisibleRange, tileGroves, treelineMaterial } from './treeline'
 import type { FinishedTile, Packed } from './tiles.worker'
@@ -49,6 +56,8 @@ type Tile = {
   brush?: MergedChunk | null
   headwater?: boolean
   shoreline?: boolean
+  raisedEdges?: RaisedEdgeVertex[] | null
+  stitchKey?: number
   children?: Tile[]
   morph?: (amount: number) => void
 }
@@ -123,6 +132,8 @@ export function stream(
   scene.add(treelinePoints)
 
   const roots = new Map<number, Tile>()
+  const visibleRaised = new Set<Tile>()
+  const unstitchedKey = 1 | (1 << 5) | (1 << 10) | (1 << 15)
   const last = new T.Vector3(Infinity, 0, 0)
   let worker = typeof Worker === 'undefined' ? undefined :
     new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module', name: worldReady ? 'world-sim' : '' })
@@ -142,6 +153,7 @@ export function stream(
     crownJobs.clear()
     crownRequested.clear()
     crownResults.clear()
+    visibleRaised.clear()
     for (const pool of terrainBuckets.values()) pool.dispose()
     terrainBuckets.clear()
     dirtyTerrainBuckets.clear()
@@ -212,7 +224,13 @@ export function stream(
       t.land.pool.setVisible(t.land.handle, visible)
       dirtyTerrainBuckets.add(t.land.bucketKey)
     }
-    if (t.water) waterPool.setVisible(t.water, visible)
+    if (t.water) {
+      waterPool.setVisible(t.water, visible)
+      if (t.raisedEdges) {
+        if (visible) visibleRaised.add(t)
+        else visibleRaised.delete(t)
+      }
+    }
   }
   function createMorph(parent: TerrainEntry, child: TerrainEntry) {
     const parentGeo = new T.BufferGeometry()
@@ -312,6 +330,15 @@ export function stream(
     } else {
       t.water = waterPool.addFromTerrain(syncTile!, visible)
     }
+    if (t.water) {
+      const { position, flow, lane } = t.water.chunk.arrays
+      t.raisedEdges = raisedWaterEdges(t.x, t.z, t.size, position, flow, lane)
+      t.stitchKey = unstitchedKey
+      if (visible && t.raisedEdges) visibleRaised.add(t)
+    } else {
+      t.raisedEdges = null
+      t.stitchKey = unstitchedKey
+    }
     // A fully submerged tile has an opaque water patch covering every
     // triangle. Omit its land slot while keeping the water and LOD owner active.
     let submerged = false
@@ -354,9 +381,11 @@ export function stream(
       t.points = undefined
     }
     if (t.water) {
+      visibleRaised.delete(t)
       waterPool.remove(t.water)
       t.water = null
     }
+    t.raisedEdges = null
     if (t.land) {
       const { bucketKey, pool, handle } = t.land
       pool.remove(handle)
@@ -365,6 +394,34 @@ export function stream(
     }
     t.morph = undefined
     t.built = false
+  }
+  function visibleLeaf(px: number, pz: number): Tile | undefined {
+    let t = roots.get(Math.floor(px / root) * 128 + Math.floor(pz / root))
+    while (t && t.children && t.children.every((c) => c.built)) {
+      const half = t.size / 2
+      t = t.children[(px >= t.x + half ? 1 : 0) + (pz >= t.z + half ? 2 : 0)]
+    }
+    return t?.built ? t : undefined
+  }
+  function neighborStep(t: Tile, px: number, pz: number) {
+    const n = visibleLeaf(px, pz)
+    return n && n.water && n.size > t.size ? Math.min(cells, n.size / t.size) : 1
+  }
+  function stitchRaisedWater() {
+    for (const t of visibleRaised) {
+      if (!t.water || !t.raisedEdges) continue
+      const half = t.size / 2
+      const sW = neighborStep(t, t.x - 1, t.z + half)
+      const sE = neighborStep(t, t.x + t.size + 1, t.z + half)
+      const sN = neighborStep(t, t.x + half, t.z - 1)
+      const sS = neighborStep(t, t.x + half, t.z + t.size + 1)
+      const key = sW | (sE << 5) | (sN << 10) | (sS << 15)
+      if (key === t.stitchKey) continue
+      t.stitchKey = key
+      const { position, flow } = t.water.chunk.arrays
+      applyRaisedStitch(t.raisedEdges, t.x, t.z, t.size, sW, sE, sN, sS, position, flow)
+      waterPool.update?.(t.water)
+    }
   }
   function distance(t: Tile, p: T.Vector3) {
     const dx = Math.max(0, t.x - p.x, p.x - t.x - t.size)
@@ -526,6 +583,7 @@ export function stream(
       }
       brushPool.flush(brushMesh)
       treelinePool.flush(treelinePoints)
+      stitchRaisedWater()
       waterPool.flush()
     }
   }

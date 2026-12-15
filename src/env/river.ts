@@ -28,6 +28,7 @@ export type WaterPool = {
   add(data: WaterPatchData, visible?: boolean): WaterHandle
   addFromTerrain(tile: T.BufferGeometry, visible?: boolean): WaterHandle | null
   setVisible(handle: WaterHandle, visible: boolean): void
+  update?(handle: WaterHandle): void
   remove(handle: WaterHandle): void
   flush(): void
   dispose(): void
@@ -182,6 +183,9 @@ export function glacialRiver(
     function setVisible(handle: WaterHandle, visible: boolean) {
       pool.setVisible(handle.chunk, visible)
     }
+    function update(handle: WaterHandle) {
+      pool.update(handle.chunk)
+    }
     function remove(handle: WaterHandle) {
       pooledPatches.delete(handle)
       pool.remove(handle.chunk)
@@ -194,7 +198,7 @@ export function glacialRiver(
       pool.dispose(mesh)
     }
     poolDisposer = disposePool
-    return { add, addFromTerrain, setVisible, remove, flush, dispose: disposePool }
+    return { add, addFromTerrain, setVisible, update, remove, flush, dispose: disposePool }
   }
   // Terrain owns each patch's visibility and lifetime. Existing grids and
   // subsequently streamed tiles both supply indexed, world-space biome data.

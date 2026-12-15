@@ -1,3 +1,4 @@
+import { altitude } from '../../land'
 import { region, signedInland } from '../../worldsim'
 import { cells, row } from '../patch'
 
@@ -26,6 +27,95 @@ export function mixedShore(position: ArrayLike<number>, size: number) {
   for (let i = 1; i < row * row; i++)
     if ((raisedFreshwaterDepth(position[i * 3], position[i * 3 + 2], spacing) > 0) !== fresh) return true
   return false
+}
+
+// Raised freshwater follows the sloping bed, unlike sea-level water at y = 0.
+// Track non-corner perimeter vertices so a finer tile can stitch onto a coarser
+// neighbor's linear edge without T-junction height jumps.
+export type RaisedEdgeVertex = {
+  side: 0 | 1 | 2 | 3 // 0=W, 1=E, 2=N, 3=S
+  k: number
+  v: number
+  y0: number
+  d0: number
+}
+
+export function raisedWaterEdges(
+  x: number,
+  z: number,
+  size: number,
+  position: Float32Array,
+  flow: Float32Array,
+  lane: Float32Array,
+): RaisedEdgeVertex[] | null {
+  const spacing = size / cells
+  if (!hasRaisedFreshwater(x, z, size, spacing)) return null
+  const edges: RaisedEdgeVertex[] = []
+  const count = position.length / 3
+  for (let v = 0; v < count; v++) {
+    if (flow[v * 4 + 3] < 0) continue
+    const y = position[v * 3 + 1]
+    if (y === 0 && (lane[v * 2] !== 2 || lane[v * 2 + 1] !== 0)) continue
+    const ix = Math.round((position[v * 3] - x) / spacing)
+    const iz = Math.round((position[v * 3 + 2] - z) / spacing)
+    if (ix === 0 && iz > 0 && iz < cells)
+      edges.push({ side: 0, k: iz, v, y0: y, d0: flow[v * 4 + 2] })
+    else if (ix === cells && iz > 0 && iz < cells)
+      edges.push({ side: 1, k: iz, v, y0: y, d0: flow[v * 4 + 2] })
+    else if (iz === 0 && ix > 0 && ix < cells)
+      edges.push({ side: 2, k: ix, v, y0: y, d0: flow[v * 4 + 2] })
+    else if (iz === cells && ix > 0 && ix < cells)
+      edges.push({ side: 3, k: ix, v, y0: y, d0: flow[v * 4 + 2] })
+  }
+  return edges.length ? edges : null
+}
+
+function edgeCoord(x: number, z: number, size: number, spacing: number, side: 0 | 1 | 2 | 3, k: number) {
+  if (side === 0) return [x, z + k * spacing] as const
+  if (side === 1) return [x + size, z + k * spacing] as const
+  if (side === 2) return [x + k * spacing, z] as const
+  return [x + k * spacing, z + size] as const
+}
+
+export function applyRaisedStitch(
+  edges: RaisedEdgeVertex[],
+  x: number,
+  z: number,
+  size: number,
+  sW: number,
+  sE: number,
+  sN: number,
+  sS: number,
+  position: Float32Array,
+  flow: Float32Array,
+) {
+  const spacing = size / cells
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i]
+    const step = e.side === 0 ? sW : e.side === 1 ? sE : e.side === 2 ? sN : sS
+    if (step <= 1 || e.k % step === 0) {
+      position[e.v * 3 + 1] = e.y0
+      flow[e.v * 4 + 2] = e.d0
+      continue
+    }
+    const k0 = e.k - (e.k % step)
+    const k1 = k0 + step
+    const coarseSpacing = spacing * step
+    const [x0, z0] = edgeCoord(x, z, size, spacing, e.side, k0)
+    const [x1, z1] = edgeCoord(x, z, size, spacing, e.side, k1)
+    const d0 = raisedFreshwaterDepth(x0, z0, coarseSpacing)
+    const d1 = raisedFreshwaterDepth(x1, z1, coarseSpacing)
+    if (d0 <= 0 && d1 <= 0) {
+      position[e.v * 3 + 1] = e.y0
+      flow[e.v * 4 + 2] = e.d0
+      continue
+    }
+    const y0 = Math.fround(Math.fround(altitude(x0, z0)) + d0)
+    const y1 = Math.fround(Math.fround(altitude(x1, z1)) + d1)
+    const u = (e.k - k0) / step
+    position[e.v * 3 + 1] = y0 + (y1 - y0) * u
+    flow[e.v * 4 + 2] = Math.fround(d0) + (Math.fround(d1) - Math.fround(d0)) * u
+  }
 }
 
 // Cell pitch is size/16. Bound its apparent width by extending the normal

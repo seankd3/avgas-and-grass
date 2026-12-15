@@ -78,12 +78,38 @@ export function ribFinish(m: Finishes) {
       6 * rng(),
     )
   }
+  // Gloss in the same bay coordinates. The pinked tapes and the edge hems
+  // carry extra coats of dope and read a little smoother than the open
+  // fabric, whose dope thins slowly toward the middle of the bay.
+  const gloss = canvas(64, 384),
+    field = gloss.createLinearGradient(0, 0, 64, 0)
+  for (const [at, g] of [
+    [0, 196],
+    [0.1, 204],
+    [0.2, 219],
+    [0.5, 226],
+    [0.8, 219],
+    [0.9, 204],
+    [1, 196],
+  ] as const)
+    field.addColorStop(at, `rgb(128,${g},0)`)
+  gloss.fillStyle = field
+  gloss.fillRect(0, 0, 64, 384)
+  for (const [y, h] of [
+    [0, 20],
+    [360, 24],
+  ]) {
+    gloss.fillStyle = 'rgba(128,200,0,0.7)'
+    gloss.fillRect(0, y, 64, h)
+  }
   const paint = m.linen.clone()
+  paint.roughnessMap = new T.CanvasTexture(gloss.canvas)
+  paint.roughnessMap.wrapS = paint.roughnessMap.wrapT = T.RepeatWrapping
   paint.map = texture(c)
   paint.map.wrapS = paint.map.wrapT = T.RepeatWrapping
   paint.normalMap = normalMapFromCanvas(relief, 1.1, true)
   paint.normalScale = new T.Vector2(1, 1)
-  paint.roughness = 0.66
+  paint.roughness = 0.68
   return paint
 }
 

@@ -32,53 +32,127 @@ function outdoors() {
   return map
 }
 
-// Gloss varies in hand-sized patches as well as at the scale of the weave.
-// Keep it in a separate linear texture so paint colour does not drive gloss.
-function orangePeel() {
-  const c = canvas(512),
-    rand = random(736),
-    data = c.createImageData(512, 512)
-  for (let y = 0; y < 512; y++)
-    for (let x = 0; x < 512; x++) {
-      const a = (x * Math.PI) / 256,
-        b = (y * Math.PI) / 256
-      const waves =
-        21 * Math.sin(4 * a + Math.sin(7 * b)) +
-        13 * Math.cos(8 * b - 2 * a) +
-        9 * Math.sin(17 * a + 9 * b)
-      const grain = (rand() - 0.5) * 58
-      data.data.set([128 + grain, 173 + waves + grain, 0, 255], 4 * (512 * y + x))
+// A tileable smooth field: a few sine waves per axis, so the 512 px tile
+// wraps without a seam at any UV scale the airframe uses.
+function waves(x: number, y: number, k: [number, number, number][]) {
+  let sum = 0
+  for (const [a, b, phase] of k) sum += Math.sin(a * x + b * y + phase)
+  return sum / k.length
+}
+
+// Soft cells a few texels across: white noise rounded by box blurs that wrap.
+function cells(size: number, seed: number, radius: number, passes: number) {
+  const rand = random(seed),
+    field = new Float32Array(size * size)
+  for (let i = 0; i < field.length; i++) field[i] = rand() - 0.5
+  for (let pass = 0; pass < passes; pass++)
+    for (const [dx, dy] of [
+      [1, 0],
+      [0, 1],
+    ]) {
+      const from = field.slice()
+      for (let y = 0; y < size; y++)
+        for (let x = 0; x < size; x++) {
+          let sum = 0
+          for (let k = -radius; k <= radius; k++)
+            sum += from[((y + k * dy + size) % size) * size + ((x + k * dx + size) % size)]
+          field[y * size + x] = sum / (2 * radius + 1)
+        }
     }
+  return field
+}
+
+// Linear data maps: R is height for the pre-baked normal, G scales roughness.
+function surface(size: number, height: (x: number, y: number) => number, gloss: (x: number, y: number) => number, strength: number) {
+  const c = canvas(size),
+    data = c.createImageData(size, size)
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) data.data.set([height(x, y), gloss(x, y), 0, 255], 4 * (size * y + x))
   c.putImageData(data, 0, 0)
-  const t = new T.CanvasTexture(c.canvas)
-  t.wrapS = t.wrapT = T.RepeatWrapping
-  const normal = normalMapFromCanvas(c, 0.45, true)
-  return { roughness: t, normal }
+  const roughness = new T.CanvasTexture(c.canvas)
+  roughness.wrapS = roughness.wrapT = T.RepeatWrapping
+  return { roughness, normal: normalMapFromCanvas(c, strength, true) }
+}
+
+// Enamel on formed metal: a fine orange peel under a hard clearcoat. Gloss
+// varies only a little, so the sky stays a narrow strip that the peel and the
+// panel's curvature break up.
+function orangePeel() {
+  const size = 512,
+    peel = cells(size, 736, 2, 2),
+    turn = (2 * Math.PI) / size
+  return surface(
+    size,
+    (x, y) => 128 + peel[y * size + x] * 330,
+    (x, y) =>
+      158 +
+      14 *
+        waves(x * turn, y * turn, [
+          [2, 1, 0.3],
+          [-1, 3, 1.9],
+          [5, 2, 4.1],
+        ]),
+    0.45,
+  )
+}
+
+// Doped fabric: the dope fills the weave, but its thickness and the shrink
+// between tapes vary slowly. Matte roughness spreads the sky into a broad soft
+// band. The height is a faint, irregular cloth tooth with no repeating cell.
+function dope() {
+  const size = 256,
+    tooth = cells(size, 915, 1, 1),
+    turn = (2 * Math.PI) / size
+  return surface(
+    size,
+    (x, y) => 128 + tooth[y * size + x] * 120,
+    (x, y) =>
+      219 +
+      12 *
+        waves(x * turn, y * turn, [
+          [1, 2, 0.8],
+          [3, -1, 2.6],
+          [2, 4, 5.2],
+        ]),
+    0.6,
+  )
 }
 
 export function exteriorFinishes(cabin: Finishes): Finishes {
   const envMap = outdoors(),
-    { roughness: variation, normal } = orangePeel()
+    peel = orangePeel(),
+    cloth = dope()
   const fogged = <M extends T.Material>(src: M): M => {
     const copy = src.clone() as M
     if ('fog' in copy) (copy as M & { fog: boolean }).fog = true
     return copy
   }
-  const painted = (fabric: boolean) => {
-    const paint = fogged(cabin.yellow)
-    paint.color.setHex(fabric ? 0xffb51a : 0xfeb318)
-    paint.envMap = envMap
-    paint.envMapIntensity = fabric ? 1.03 : 1.22
-    paint.metalness = 0.035
-    paint.roughness = fabric ? 0.68 : 0.55
-    paint.roughnessMap = variation
-    paint.clearcoat = fabric ? 0.35 : 0.58
-    paint.clearcoatRoughness = fabric ? 0.57 : 0.39
-    paint.clearcoatRoughnessMap = variation
-    paint.normalMap = normal
-    paint.normalScale = new T.Vector2(1, 1)
-    return paint
-  }
+  // Fabric and metal share the colour. The difference is in the surface:
+  // enamel on formed metal is hard and glossy under a sharp clearcoat, doped
+  // fabric is satin with no separate coat.
+  const enamel = fogged(cabin.yellow)
+  enamel.color.setHex(0xfeb318)
+  enamel.envMap = envMap
+  enamel.envMapIntensity = 1.08
+  enamel.metalness = 0.02
+  enamel.roughness = 0.62
+  enamel.roughnessMap = peel.roughness
+  enamel.clearcoat = 0.62
+  enamel.clearcoatRoughness = 0.24
+  enamel.clearcoatRoughnessMap = peel.roughness
+  enamel.normalMap = peel.normal
+  enamel.normalScale = new T.Vector2(1, 1)
+  const linen = fogged(cabin.yellow)
+  linen.color.setHex(0xffb51a)
+  linen.envMap = envMap
+  linen.envMapIntensity = 0.92
+  linen.metalness = 0
+  linen.roughness = 0.68
+  linen.roughnessMap = cloth.roughness
+  linen.clearcoat = 0
+  linen.clearcoatRoughnessMap = null
+  linen.normalMap = cloth.normal
+  linen.normalScale = new T.Vector2(1, 1)
   return {
     ...cabin,
     // Separate exterior hardware from interior panel/controls so cockpit materials
@@ -89,7 +163,7 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
     rubber: fogged(cabin.rubber),
     red: fogged(cabin.red),
     glass: fogged(cabin.glass),
-    linen: painted(true),
-    yellow: painted(false),
+    linen,
+    yellow: enamel,
   }
 }

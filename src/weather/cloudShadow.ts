@@ -15,7 +15,7 @@ const mapFragment = /* glsl */ `
   uniform vec4 wxDeck;
   ${cloudCoverage}
   float wxTransmission(float coverage,float cover){
-    float base=.5+1.53*(coverage-.5)+.71*cover-.782;
+    float base=wxCloudBase(coverage,cover);
     float opacity=smoothstep(-.10,.24,base)*smoothstep(.001,.30,cover);
     return mix(1.-.78*opacity,.26,smoothstep(.66,.94,cover));
   }

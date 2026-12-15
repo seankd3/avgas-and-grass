@@ -82,21 +82,28 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
     m.onBeforeCompile = function (shader, renderer) {
       prepare.call(this, shader, renderer)
       Object.assign(shader.uniforms, uniforms)
-      // Direct terms only. Baked brush uses a fixed sky fraction, while
-      // tree impostors and river shaders separate fill from the sun.
-      if (shader.fragmentShader.includes('#include <lights_fragment_end>')) {
+      // Attenuate only the solar directional light before accumulation so
+      // artificial spotlights keep full intensity and clearcoat follows suit.
+      const point = aircraft ? 'wxAircraft' : 'cameraPosition+wxRay'
+      if (shader.fragmentShader.includes('#include <lights_fragment_begin>')) {
         // The near draw rebases matrixWorld but leaves the aircraft's
         // simulation position intact. Use it for the entire airframe.
-        const point = aircraft ? 'wxAircraft' : 'cameraPosition+wxRay'
         if (aircraft) {
           shader.uniforms.wxAircraft = { value: aircraft }
           shader.fragmentShader = 'uniform vec3 wxAircraft;\n' + shader.fragmentShader
         }
-        shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `
-            #include <lights_fragment_end>
-            float wxBeam=wxDirect(${point});
-            reflectedLight.directDiffuse *= wxBeam;
-            reflectedLight.directSpecular *= wxBeam;`)
+        const dirHook = 'getDirectionalLightInfo( directionalLight, directLight );'
+        const lightsBegin = T.ShaderChunk.lights_fragment_begin.replace(
+          dirHook,
+          `${dirHook}\n\t\tdirectLight.color *= wxDirect(${point});`,
+        )
+        shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', lightsBegin)
+      } else if (aircraft && shader.fragmentShader.includes('directionalLights[0].color.g')) {
+        // Cabin acrylic replaces the standard light loop with direct sun-haze scattering.
+        shader.uniforms.wxAircraft = { value: aircraft }
+        shader.fragmentShader =
+          'uniform vec3 wxAircraft;\n' +
+          shader.fragmentShader.replaceAll('directionalLights[0].color.g', '(directionalLights[0].color.g*wxDirect(wxAircraft))')
       } else if (m instanceof T.MeshBasicMaterial && m.alphaToCoverage) {
         shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
           #include <color_fragment>

@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
+import { cabinLighting } from '../cockpit/lighting'
 import { weather } from '../env/weather'
 import { fragmentShader, vertexShader } from '../env/water/shader'
 import { smooth } from '../land'
@@ -33,9 +34,10 @@ function setup() {
 // Execute the scalar GLSL from the actual programs, including the fade curves.
 function scalar(source: string, name: string) {
   const [, args, body] = source.match(new RegExp('float ' + name + '\\(([^)]*)\\)\\{([^}]*)\\}'))!
-  const run = new Function('smoothstep', ...args.replace(/(float|vec2) /g, '').split(','),
+  const run = new Function('smoothstep', 'wxCloudBase', ...args.replace(/(float|vec2) /g, '').split(','),
     'const {max,min,abs,sin,exp}=Math, clamp=(x,a,b)=>min(b,max(a,x)), mix=(a,b,t)=>a+(b-a)*t;' + body.replaceAll('float ', 'let '))
-  return (...values: (number | T.Vector2)[]) => run(smooth, ...values)
+  const cloudBase = (coverage: number, cover: number) => 0.5 + 1.53 * (coverage - 0.5) + 0.71 * cover - 0.782
+  return (...values: (number | T.Vector2)[]) => run(smooth, cloudBase, ...values)
 }
 
 it('projects from world altitude, clamps a grazing beam and fades out at the window edge', () => {
@@ -120,33 +122,47 @@ function expand(source: string): string {
   return source.replace(/#include <(\w+)>/g, (_, key: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[key]))
 }
 
-function validate(source: string) {
+function validate(source: string, defines = '') {
+  const expanded = expand(source)
+    .replace(/#pragma unroll_loop_start\s*for\s*\(\s*int i = 0; i < (\w+); i \+\+\s*\)\s*\{([\s\S]*?)\}\s*#pragma unroll_loop_end/g,
+      (_, _count, body: string) => `{ ${body.replaceAll('[ i ]', '[ 0 ]').replaceAll('UNROLLED_LOOP_INDEX', '0')} }`)
   const input = `#version 300 es
     precision highp float;
     precision highp int;
+    precision highp sampler2DShadow;
     #define varying in
     #define texture2D texture
     #define average threeAverage
     #define gl_FragColor fragColor
+    ${defines}
     out vec4 fragColor;
     uniform mat4 viewMatrix;
     uniform vec3 cameraPosition;
     uniform bool isOrthographic;
     vec4 linearToOutputTexel(vec4 value){ return value; }
-    ${expand(source).replace(/\bNUM_\w+\b/g, '0')}
+    ${expanded.replace(/\bNUM_(?!DIR_LIGHTS\b|SPOT_LIGHTS\b|HEMI_LIGHTS\b|DIR_LIGHT_SHADOWS\b)\w+\b/g, '0')}
   `
   const result = spawnSync('glslangValidator', ['--stdin', '-S', 'frag'], { input, encoding: 'utf8' })
   expect(result.status, result.stdout + result.stderr).toBe(0)
 }
 
 it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
-  ('compiles map, both reduced passes, water and rebased aircraft in GLSL ES 3.00', () => {
+  ('compiles map, reduced passes, water, clearcoat, spotlights and cabin acrylic in GLSL ES 3.00', () => {
     const { scene, draws, renderer, camera, sky, volume } = setup()
     const depth = new T.DepthTexture(800, 600)
     volume.renderSky(renderer, camera, 800, 600)
     volume.renderScene(renderer, camera, depth, 800, 600)
     expect(draws).toHaveLength(3)
-    for (const { material } of draws) validate(material.fragmentShader)
+    const zeroLights = '#define NUM_DIR_LIGHTS 0\n#define NUM_SPOT_LIGHTS 0\n#define NUM_HEMI_LIGHTS 0\n#define NUM_DIR_LIGHT_SHADOWS 0\n'
+    const fullLights = `
+      #define NUM_DIR_LIGHTS 1
+      #define NUM_SPOT_LIGHTS 1
+      #define NUM_HEMI_LIGHTS 1
+      #define NUM_DIR_LIGHT_SHADOWS 1
+      #define USE_SHADOWMAP
+      #define SHADOWMAP_TYPE_PCF
+    `
+    for (const { material } of draws) validate(material.fragmentShader, zeroLights)
     const water = new T.ShaderMaterial({ vertexShader, fragmentShader })
     const geometry = new T.BufferGeometry().setAttribute('flow', new T.Float32BufferAttribute([], 4))
     scene.add(new T.Mesh(geometry, water))
@@ -154,21 +170,34 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     water.onBeforeCompile(river, renderer)
     expect(river.fragmentShader).toContain('mix(body,sky/wxLight,fresnel)')
     expect(river.fragmentShader).toContain('glint*beam*direct')
-    validate(river.fragmentShader)
+    validate(river.fragmentShader, zeroLights)
     const plane = new T.Group()
     plane.userData.aircraft = true
+    const glass = new T.MeshStandardMaterial({ transparent: true, fog: false })
+    const clearcoat = new T.MeshPhysicalMaterial({ clearcoat: 1, fog: true })
+    plane.add(new T.Mesh(undefined, glass), new T.Mesh(undefined, clearcoat))
+    cabinLighting(plane, glass)
     scene.add(plane)
-    for (const fog of [false, true]) {
-      const paint = new T.MeshStandardMaterial({ fog })
-      plane.add(new T.Mesh(undefined, paint))
-      const shader = { ...T.ShaderLib.standard, uniforms: {} } as T.WebGLProgramParametersWithUniforms
-      paint.onBeforeCompile(shader, renderer)
-      expect(shader.uniforms.wxAircraft.value).toBe(plane.position)
-      expect(shader.fragmentShader).toContain('reflectedLight.directSpecular *= wxBeam')
-      expect(shader.fragmentShader).not.toContain('indirectDiffuse *= wxBeam')
-      validate(shader.fragmentShader)
-      paint.dispose()
-    }
+    // Clearcoat paint attenuates only directional sunlight before RE_Direct (leaving spotlights untouched).
+    const coatShader = { ...T.ShaderLib.physical, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+    clearcoat.onBeforeCompile(coatShader, renderer)
+    expect(coatShader.uniforms.wxAircraft.value).toBe(plane.position)
+    expect(coatShader.fragmentShader).toContain('directLight.color *= wxDirect(wxAircraft);')
+    expect(coatShader.fragmentShader).not.toContain('reflectedLight.directDiffuse *= wxBeam')
+    const spotBlock = coatShader.fragmentShader.slice(
+      coatShader.fragmentShader.indexOf('NUM_SPOT_LIGHTS > 0'),
+      coatShader.fragmentShader.indexOf('NUM_SUN_LIGHTS > 0'),
+    )
+    expect(spotBlock).not.toContain('wxDirect')
+    validate(coatShader.fragmentShader, fullLights + '#define STANDARD\n#define PHYSICAL\n#define USE_CLEARCOAT\n')
+    // Cabin acrylic sunlit haze scales with wxDirect(wxAircraft) as well.
+    const glassShader = { ...T.ShaderLib.standard, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+    glass.onBeforeCompile(glassShader, renderer)
+    expect(glassShader.uniforms.wxAircraft.value).toBe(plane.position)
+    expect(glassShader.fragmentShader).toContain('(directionalLights[0].color.g*wxDirect(wxAircraft))')
+    validate(glassShader.fragmentShader, fullLights + '#define STANDARD\n')
+    clearcoat.dispose()
+    glass.dispose()
     water.dispose()
     geometry.dispose()
     depth.dispose()

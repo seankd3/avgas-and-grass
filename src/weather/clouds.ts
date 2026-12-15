@@ -71,6 +71,7 @@ export const cloudCoverage = /* glsl */ `
     return cell+organized*wxRegion(advected+wxDrift,cell);
   }
   float wxOrganization(){ return 1.-smoothstep(.42,.78,wxDeck.z); }
+  float wxCloudBase(float coverage,float cover){ return .5+1.53*(coverage-.5)+.71*cover-.782; }
 `
 
 // March a finite cloud volume in metres. The same point has the same
@@ -124,10 +125,9 @@ export const cumulus = `
       float core=smoothstep(.57,.73,coverage);
       float erode=mix(.50,.26,core);
       float nWeight=mix(.42,.54,core);
-      float falloff=.71*wxDeck.z-.782-mix(.30,.08,core)*h*h-.16*(1.-core)*h;
       // Exact upper-bound rejection: billows() <= 1, so skip each 3D volume
       // fetch whenever even maximum remaining noise leaves this sample empty.
-      float fieldBase=.5+1.53*(coverage-.5)+falloff;
+      float fieldBase=wxCloudBase(coverage,wxDeck.z)-mix(.30,.08,core)*h*h-.16*(1.-core)*h;
       if(fieldBase < -(nWeight+erode+.13)*.46) continue;
       float n=billows(p,max(0.,lod-.78));
       float coarse=fieldBase+nWeight*(n-.54);

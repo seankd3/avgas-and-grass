@@ -19,12 +19,33 @@ export function environment(scene: T.Scene, sky: ReturnType<typeof skyRadiance>)
   map.mipmaps = levels.slice(1)
   scene.environment = map
   const color = new T.Color(), fill = new T.Color(), d = new T.Vector3()
+  // Read the sky table between its entries. Its rows follow sqrt(elevation)
+  // and its columns sqrt of the angle from the sun, so a texel snapping to
+  // the next entry as the sun moves would step the gloss at each rebake.
+  const table = sky.map.image.data as Uint16Array, size = sky.map.image.width, row = 4 * size
+  const half = T.DataUtils.fromHalfFloat
+  const between = (k: number, a: number, b: number) =>
+    (1 - a) * ((1 - b) * half(table[k]) + b * half(table[k + 4])) +
+    a * ((1 - b) * half(table[k + row]) + b * half(table[k + row + 4]))
+  function lookup(y: number, cosAz: number, out: T.Color) {
+    const u = (size - 1) * Math.sqrt(Math.min(1, Math.max(0, y)))
+    const v = (size - 1) * Math.sqrt(Math.min(1, Math.max(0, 0.5 - 0.5 * cosAz)))
+    const j = Math.min(size - 2, Math.floor(u)), i = Math.min(size - 2, Math.floor(v))
+    const a = u - j, b = v - i, k = 4 * (j * size + i)
+    return out.setRGB(between(k, a, b), between(k + 1, a, b), between(k + 2, a, b))
+  }
   let last = Infinity, cover = Infinity
+  // The cube holds the sky's shape and tint divided by its mean radiance at
+  // the last bake. The intensity carries the current mean every frame, so
+  // the two-minute rebake refreshes only shape and tint and never steps
+  // the brightness of reflections or diffuse fill.
   function update(hours: number, sun: T.Vector3, shade: number, ground: T.Color, exposure: number) {
-    scene.environmentIntensity = 0.36 * exposure
+    const level = Math.max(1e-6, sky.diffuse.g)
+    scene.environmentIntensity = 0.36 * exposure * level
     if (Math.abs(hours - last) < 1 / 30 && Math.abs(cover - shade) < 0.05) return
     last = hours
     cover = shade
+    const scale = 1 / level
     for (const [lod, cube] of levels.entries()) {
       for (const [face, image] of cube.images.entries()) {
         const n = image.image.width, data = image.image.data!
@@ -47,8 +68,8 @@ export function environment(scene: T.Scene, sky: ReturnType<typeof skyRadiance>)
             // with a ground return. Keep the narrow lobes directional.
             fill.copy(ground).lerp(sky.diffuse, 0.5 + 0.5 * d.y)
             if (d.y < 0) color.copy(ground)
-            else sky.sample(d.y, azimuth, color).lerp(sky.diffuse, shade)
-            color.lerp(fill, Math.min(1, (lod / 2) ** 2))
+            else lookup(d.y, azimuth, color).lerp(sky.diffuse, shade)
+            color.lerp(fill, Math.min(1, (lod / 2) ** 2)).multiplyScalar(scale)
             const k = 4 * (j * n + i)
             data[k] = T.DataUtils.toHalfFloat(color.r)
             data[k+1] = T.DataUtils.toHalfFloat(color.g)

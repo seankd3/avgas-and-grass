@@ -4,6 +4,11 @@ import type { SkyClock } from './clock'
 import { skyRadiance } from './scattering'
 import { environment } from './environment'
 
+// Display key relative to the original meter (a sunlit 18% card reads about
+// 130 in 8-bit sRGB at clear 14:00), and the share of a deck's or fog's loss
+// that exposure wins back, in log terms.
+const key = 0.86, recovery = 0.7
+
 export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLight, hemi: T.HemisphereLight) {
   const sky = skyRadiance()
   const probe = environment(scene, sky)
@@ -12,6 +17,7 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
   const soil = new T.Color(0.51, 0.36, 0.24), wet = new T.Color(0.18, 0.16, 0.13)
   const moonlight = new T.Color(0.53, 0.73, 1)
   const light = new T.Color(), gain = { value: 1 }
+  const albedo = new T.Color(), incident = new T.Color()
   const uniforms = {
     skyView: { value: sky.map },
     solar: { value: new T.Vector3() },
@@ -35,14 +41,25 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     uniforms.aurora.value = clock.aurora
     uniforms.seconds.value = seconds
 
-    // Meter the sky dome, directional light and the forward field of view
-    // together. Apply gain to radiance before the renderer's tone curve so
-    // lamps, GPS and the post-processing exposure retain their own units.
+    // Below the deck a shorter optical range also removes the solar
+    // beam. Above it the local visibility and clear sky recover together.
+    const fog = 1 - smooth(140, 1350, visibility)
+    const cloud = 1 - (1 - shade) * (1 - fog)
+    const transmission = (1 - .48 * shade) * (1 - .39 * fog) * (1 - .24 * rain)
+
+    // Meter one sky, as a light meter held level reads the dome and the sun.
+    // The eye recovers part of what a deck or fog takes away, and stops down
+    // when the view crosses the sun. Nothing else follows the gaze, so a
+    // glance at the footwell or panel never pumps the world outside. Gain
+    // scales radiance before the tone curve, so lamps, GPS and the
+    // post-processing exposure keep their own units.
     camera.getWorldDirection(direction)
     const facing = Math.max(0, direction.dot(solar))
-    const meter = sky.diffuse.g * (1 + 0.55 * direction.y + 0.55 * facing ** 10) +
-      Math.max(0, y) * sky.direct.g * 0.32
-    const target = clamp((0.37 / (meter + 0.001)) ** 0.42, 0.83, 6)
+    const open = sky.diffuse.g * 0.92 + Math.max(0, y) * sky.direct.g * 0.32
+    const reaching = sky.diffuse.g * 0.92 * transmission +
+      Math.max(0, y) * sky.direct.g * 0.32 * (1 - .985 * cloud)
+    const meter = open * (reaching / (open + 1e-6)) ** recovery + sky.diffuse.g * 0.55 * facing ** 10
+    const target = clamp(key * (0.37 / (meter + 0.001)) ** 0.42, 0.7, 6)
     const dt = clamp(seconds - last, 0, 0.2)
     const jump = !Number.isFinite(last) || Math.abs(clock.time - previous) > 0.25
     gain.value = jump ? target : blend(gain.value, target, 1 - Math.exp(-dt * (target < gain.value ? 3.6 : 1.1)))
@@ -56,11 +73,6 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
       sun.color.copy(sky.direct).multiplyScalar(1 / Math.max(0.001, sky.direct.r))
       sun.intensity = sky.direct.r * 4.4
     }
-    // Below the deck a shorter optical range also removes the solar
-    // beam. Above it the local visibility and clear sky recover together.
-    const fog = 1 - smooth(140, 1350, visibility)
-    const cloud = 1 - (1 - shade) * (1 - fog)
-    const transmission = (1 - .48 * shade) * (1 - .39 * fog) * (1 - .24 * rain)
     sun.intensity *= (1 - .985 * cloud) * gain.value
 
     // The fog/cloud shaders use a daylight palette. Convert that palette
@@ -86,10 +98,25 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     // values so exposure and transmission are applied only once.
     light.multiplyScalar(transmission)
     hemi.color.copy(blue).lerp(grey, cloud).multiply(light)
-    hemi.groundColor.copy(soil).lerp(wet, wetness).lerp(grey, snow * 0.8).multiply(light)
-    hemi.intensity = blend(1.25, 1.18 + 0.32 * snow, cloud)
-    ground.copy(hemi.groundColor).multiplyScalar(0.44 / (gain.value * transmission))
-    probe.update(clock.time, clock.sun, cloud, ground, gain.value * transmission)
+    // A deck lights from the whole dome, so the sill and footwell keep a
+    // readable fill once the sun is gone.
+    hemi.intensity = blend(1.25, 1.36 + 0.32 * snow, cloud)
+    // The ground returns the sun and sky that reach it. Bright sun on gravel
+    // lifts the yellow underside; a low, clouded or set sun leaves it and the
+    // wing shadow cool. Down-facing surfaces receive the hemisphere's ground
+    // term plus the probe's lower half, which is this same colour at 0.44.
+    const exposure = gain.value * transmission
+    const beam = sun.intensity * Math.max(0, solar.y), zenith = Math.PI * 0.36 * exposure
+    incident.setRGB(
+      beam * sun.color.r + hemi.intensity * hemi.color.r + zenith * sky.diffuse.r,
+      beam * sun.color.g + hemi.intensity * hemi.color.g + zenith * sky.diffuse.g,
+      beam * sun.color.b + hemi.intensity * hemi.color.b + zenith * sky.diffuse.b,
+    )
+    albedo.copy(soil).lerp(wet, wetness).lerp(grey, snow * 0.8).multiplyScalar(0.52)
+    hemi.groundColor.copy(incident).multiply(albedo)
+      .multiplyScalar(1 / (hemi.intensity + Math.PI * 0.36 * 0.44))
+    ground.copy(hemi.groundColor).multiplyScalar(0.44 / exposure)
+    probe.update(clock.time, clock.sun, cloud, ground, exposure)
   }
   function dispose() {
     probe.dispose()

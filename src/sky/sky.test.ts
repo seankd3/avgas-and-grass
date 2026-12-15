@@ -156,3 +156,104 @@ it('dims diffuse light and both kinds of reflections below a thick deck and rest
     expect(rain[k]).toBeLessThan(clear[k] * .5)
   }
 })
+
+it('holds exposure when the gaze drops to the footwell and wins back part of a deck', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
+  const { gain } = sky.material.uniforms
+  system.clock.setTime(38)
+  camera.lookAt(0, -0.18, -1)
+  camera.updateMatrixWorld()
+  system.update(camera)
+  const level = gain.value
+  camera.lookAt(0, -1, -0.45)
+  camera.updateMatrixWorld()
+  for (let i = 0; i < 120; i++) {
+    system.time += 1 / 60
+    system.update(camera)
+  }
+  expect(gain.value).toBeCloseTo(level, 5)
+  system.set('overcast', 0)
+  for (let i = 0; i < 600; i++) {
+    system.time += 1 / 60
+    system.update(camera)
+  }
+  expect(gain.value).toBeGreaterThan(level * 1.15)
+  expect(gain.value).toBeLessThan(level * 1.4)
+  sky.material.dispose()
+})
+
+it('returns ground light in proportion to the sun and sky that reach it', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const hemi = scene.children.find(o => o instanceof T.HemisphereLight)!
+  function bounce(hour: number, preset: 'clear' | 'overcast') {
+    system.set(preset, 0)
+    system.clock.setTime(hour)
+    system.update(camera)
+    return hemi.groundColor.g / hemi.color.g
+  }
+  const noon = bounce(38, 'clear'), evening = bounce(43.5, 'clear'), deck = bounce(38, 'overcast')
+  expect(noon).toBeGreaterThan(evening * 1.5)
+  expect(noon).toBeGreaterThan(deck * 2)
+  // Without the sun the floor returns only a fraction of the sky.
+  expect(deck).toBeLessThan(0.3)
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
+  sky.material.dispose()
+})
+
+it('follows the sky level every frame and rebakes the probe without stepping the gloss', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
+  const { gain } = sky.material.uniforms
+  const reflection = () => scene.environmentIntensity / gain.value
+  // Every texel of every level, as uploaded.
+  const probe = scene.environment as T.CubeTexture
+  const texels = () => [probe, ...probe.mipmaps as T.CubeTexture[]].flatMap(cube =>
+    (cube.images as T.DataTexture[]).flatMap(face => Array.from(face.image.data as Uint16Array, T.DataUtils.fromHalfFloat)))
+  system.clock.setTime(43.9)
+  system.update(camera)
+  let version = probe.version
+  const before = reflection()
+  for (let i = 1; i <= 4; i++) {
+    system.clock.setTime(43.9 + i * 0.007)
+    system.time += 1 / 60
+    system.update(camera)
+  }
+  expect(probe.version).toBe(version)
+  expect(reflection()).toBeLessThan(before * 0.995)
+
+  // Scrub 19:25 to 19:35 in ten seconds, through four two-minute rebakes,
+  // as the sun reddens along the horizon. Each rebake may move the radiance
+  // a texel reflects (texel times intensity) by only part of the sky's own
+  // two-minute change, never by a jump to the next table entry.
+  system.clock.setTime(43 + 25 / 60)
+  system.time += 1 / 60
+  system.update(camera)
+  let cube = texels(), intensity = scene.environmentIntensity, rebakes = 0, worst = 0
+  version = probe.version
+  for (let i = 1; i <= 600; i++) {
+    system.clock.setTime(43 + 25 / 60 + i / 3600)
+    system.time += 1 / 60
+    system.update(camera)
+    const now = scene.environmentIntensity
+    expect(Math.abs(now / intensity - 1)).toBeLessThan(0.005)
+    if (probe.version !== version) {
+      const next = texels()
+      for (let k = 0; k < next.length; k++) {
+        if (k % 4 === 3 || cube[k] * intensity < 1e-3) continue
+        worst = Math.max(worst, Math.abs((next[k] * now) / (cube[k] * intensity) - 1))
+      }
+      cube = next
+      version = probe.version
+      rebakes++
+    }
+    intensity = now
+  }
+  expect(rebakes).toBe(4)
+  expect(worst).toBeGreaterThan(0)
+  expect(worst).toBeLessThan(0.06)
+  sky.material.dispose()
+})

@@ -19,8 +19,8 @@ function ungulate(s: Mammal) {
       [-1, 1.46, 0.28, 0.37, coat],
       [-0.68, 1.46, 0.366, 0.456, coat],
       [-0.19, 1.43, 0.38, 0.436, coat],
-      [0.45, moose ? 1.56 : 1.51, 0.35, moose ? 0.58 : 0.434, coat],
-      [0.62, moose ? 1.57 : 1.53, 0.32, moose ? 0.51 : 0.49, coat],
+      [0.45, moose ? 1.58 : 1.51, moose ? 0.33 : 0.35, moose ? 0.56 : 0.434, coat],
+      [0.62, moose ? 1.59 : 1.53, moose ? 0.3 : 0.32, 0.49, coat],
       [0.87, 1.66, 0.26, 0.33, neck],
       [1.06, 1.87, 0.203, 0.3, neck],
       [1.19, 1.92, 0.03, 0.04, neck],
@@ -46,10 +46,10 @@ function ungulate(s: Mammal) {
   // A moose's long nose droops past a shorter lower jaw.
   const snout: Parameters<Coat['loft']>[0] = moose
     ? [
-        [0.44, -0.15, 0.132, 0.17, coat],
-        [0.58, -0.2, 0.152, 0.183, 0x6c4b3b],
-        [0.67, -0.26, 0.138, 0.168, 0x735140],
-        [0.725, -0.31, 0.03, 0.03, 0x2c211b],
+        [0.44, -0.15, 0.13, 0.166, coat],
+        [0.58, -0.2, 0.144, 0.174, 0x6c4b3b],
+        [0.67, -0.26, 0.132, 0.16, 0x735140],
+        [0.72, -0.31, 0.03, 0.03, 0x2c211b],
       ]
     : [
         [0.44, -0.16, 0.14, 0.174, coat],
@@ -81,11 +81,16 @@ function ungulate(s: Mammal) {
     head.oval([0, -0.372, 0.622], [0.118, 0.072, 0.092], 0x6a4a3a, 0.35)
   }
   for (const d of [-1, 1]) {
-    // A wet eye set into the skull under a heavy lid. Specular supplies the catchlight.
-    head.oval([d * 0.177, 0.032, 0.196], [0.027, 0.022, 0.031], 0x131111, 0, 0, 0.78)
-    head.oval([d * 0.182, 0.049, 0.194], [0.031, 0.013, 0.037], coat, -0.12)
-    if (moose) head.oval([d * 0.113, -0.235, 0.655], [0.017, 0.042, 0.03], 0x1d1411, 0.25, -d * 0.5, 0.4)
-    else head.oval([d * 0.12, -0.212, 0.631], [0.026, 0.032, 0.042], 0x251915, 0, 0, 0.54)
+    if (moose) {
+      // A wet eye set into the skull under a heavy lid. Specular supplies the catchlight.
+      head.oval([d * 0.177, 0.032, 0.196], [0.027, 0.022, 0.031], 0x131111, 0, 0, 0.78, [14, 10])
+      head.oval([d * 0.182, 0.049, 0.194], [0.031, 0.013, 0.037], coat, -0.12)
+      head.oval([d * 0.113, -0.235, 0.655], [0.017, 0.042, 0.03], 0x1d1411, 0.25, -d * 0.5, 0.4)
+    } else {
+      head.oval([d * 0.19, 0.03, 0.2], [0.032, 0.03, 0.038], 0x131111, 0, 0, 0.92)
+      head.oval([d * 0.218, 0.042, 0.213], [0.005, 0.006, 0.006], 0xe0dcdb)
+      head.oval([d * 0.12, -0.212, 0.631], [0.026, 0.032, 0.042], 0x251915, 0, 0, 0.54)
+    }
     head.oval([d * 0.246, 0.202, -0.06], [0.094, 0.219, 0.061], coat, 0.06, -d * 0.91)
     head.oval([d * 0.26, 0.214, -0.02], [0.064, 0.158, 0.04], 0x56362a, 0.06, -d * 0.91)
     if (fox) continue
@@ -221,24 +226,32 @@ function hoof(front: boolean, s: Mammal) {
     0.024,
     true,
   )
+  const moose = s === 'moose'
+  const cannon: Parameters<Coat['loft']>[0] = moose
+    ? [
+        [-0.56, 0, 0.042, 0.046, sock],
+        // Fetlock knuckle, then a pastern sloping forward into the coronet.
+        [-0.645, 0.004, 0.05, 0.056, sock],
+        [-0.715, 0.043, 0.056, 0.06, h],
+      ]
+    : [
+        [-0.58, 0, 0.042, 0.046, sock],
+        [-0.715, 0.041, 0.062, 0.067, h],
+      ]
   lower.loft(
-    [
-      [0.05, 0, 0.028, 0.028, h],
-      [0, 0, 0.069, 0.084, sock],
-      [-0.19, front ? 0 : -0.09, 0.055, 0.06, sock],
-      [-0.56, 0, 0.042, 0.046, sock],
-      // Fetlock knuckle, then a pastern sloping forward into the coronet.
-      [-0.645, 0.004, 0.05, 0.056, sock],
-      [-0.715, 0.043, 0.056, 0.06, h],
-    ],
+    [[0.05, 0, 0.028, 0.028, h], [0, 0, 0.069, 0.084, sock], [-0.19, front ? 0 : -0.09, 0.055, 0.06, sock], ...cannon],
     0,
     true,
   )
   for (const sign of [-1, 1]) {
-    // Two claws parted by a cleft, with a dewclaw behind each. The ground
-    // clips the low side of each claw into a flat sole.
+    if (!moose) {
+      paw.oval([sign * 0.037, -0.041, 0.083], [0.039, 0.061, 0.091], 0x302820, 0.37, -sign * 0.06, 0.28)
+      continue
+    }
+    // Two claws parted by a cleft, with a small dewclaw behind each. The
+    // ground clips the low side of each claw into a flat sole.
     paw.oval([sign * 0.031, -0.058, 0.074], [0.028, 0.04, 0.085], 0x2a231d, 0.56, -sign * 0.05, 0.3)
-    paw.oval([sign * 0.026, 0.018, -0.042], [0.012, 0.02, 0.014], 0x231c18, -0.45, -sign * 0.2, 0.3)
+    paw.oval([sign * 0.026, 0.018, -0.042], [0.012, 0.02, 0.014], 0x231c18, -0.45, -sign * 0.2, 0.3, [8, 6])
   }
   return { upper, lower, paw }
 }
@@ -305,6 +318,9 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
   const thigh = bear ? 0.425 : 0.704,
     shin = bear ? 0.346 : 0.7
   const ankle = bear ? 0.088 : 0.097
+  // Moose and bear feet stay planted through the sway and at any scale. The
+  // smaller species keep their older stance until they get the same review.
+  const planted = bear || s === 'moose'
   return {
     dispose() {
       for (const g of parts) g.dispose()
@@ -346,7 +362,7 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
         const lower = mesh(upper, part + 1, 0, -thigh)
         const paw = mesh(lower, part + 2, 0, -shin)
         // Roll the leg plane last, about the parent, to cancel the trunk's sway.
-        upper.rotation.order = 'ZXY'
+        if (planted) upper.rotation.order = 'ZXY'
         return { upper, lower, paw, side, f, foot: shadow.feet[i] }
       })
       const size = { bear: 1, moose: 1, caribou: 0.663, sheep: 0.49, fox: 0.246 }[s]
@@ -355,7 +371,7 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
         pose(b: Behavior, time: number, scale: number, detail: boolean) {
           fine = detail
           // One stride cycle per scaled stride length, so planted feet keep ground speed.
-          const a = b.stride / (size * scale),
+          const a = b.stride / (size * (planted ? scale : 1)),
             gait = smooth(0, 1, b.speed),
             gallop = smooth(4, 9, b.speed)
           const pant = Math.sin(time * 3 + b.nerve * 7),
@@ -420,8 +436,10 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
             upper.position.y = hip + (f ? 0 : bob) - (drop - vertical)
             // The sway carries the hips and shoulders sideways. Lean each leg back under it so the
             // foot stays on its track, and undo the trunk roll on the shoulders.
-            if (!f) upper.position.x = side * width + back.position.x
-            upper.rotation.z = -Math.asin(back.position.x / vertical) - (f ? back.rotation.z : 0)
+            if (planted) {
+              if (!f) upper.position.x = side * width + back.position.x
+              upper.rotation.z = -Math.asin(back.position.x / vertical) - (f ? back.rotation.z : 0)
+            }
             upper.rotation.x =
               (f ? -back.rotation.x * (1 - up) : 0) -
               Math.atan2(z, vertical) -

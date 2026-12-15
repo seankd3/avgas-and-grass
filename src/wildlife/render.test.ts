@@ -141,3 +141,27 @@ describe.each(['moose', 'bear'] as const)('%s stance', (species) => {
     model.dispose()
   })
 })
+
+// Close rigs keep the triangle budget they had before the close-encounter pass:
+// skin is drawn near and into shadows, fibres only near.
+it.each([
+  ['moose', 17772, 67265],
+  ['bear', 28620, 58373],
+  ['caribou', 14868, 64715],
+  ['sheep', 18168, 64715],
+  ['fox', 12960, 64715],
+] as const)('keeps the %s close rig within its triangle budget', (species, skinBudget, fibreBudget) => {
+  const parts = buildParts(species)
+  const model = anatomy(species, parts)
+  let skin = 0,
+    fibre = 0
+  model.rig().root.traverse((o) => {
+    if (!(o instanceof T.Mesh) || !(o.material instanceof T.MeshPhongMaterial)) return
+    const g = o.geometry as T.BufferGeometry
+    skin += g.userData.skin / 3
+    fibre += (g.index!.count - g.userData.skin) / 3
+  })
+  expect(skin).toBeLessThanOrEqual(skinBudget)
+  expect(fibre).toBeLessThanOrEqual(fibreBudget)
+  model.dispose()
+})

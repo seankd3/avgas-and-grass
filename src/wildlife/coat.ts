@@ -38,9 +38,17 @@ export class Coat {
       )
     for (let i = 0; i < g.index!.count; i++) this.indices.push(base + g.index!.getX(i))
   }
-  oval(center: Point, radii: Point, color: number, pitch = 0, roll = 0, gloss = 0) {
+  oval(
+    center: Point,
+    radii: Point,
+    color: number,
+    pitch = 0,
+    roll = 0,
+    gloss = 0,
+    [around, down] = gloss > 0.5 ? [24, 16] : [14, 10],
+  ) {
     this.add(
-      new T.SphereGeometry(1, gloss > 0.5 ? 24 : 14, gloss > 0.5 ? 16 : 10)
+      new T.SphereGeometry(1, around, down)
         .scale(...radii)
         .rotateX(pitch)
         .rotateZ(roll)

@@ -99,12 +99,10 @@ export function terrain(
         .replace(
           '#include <color_fragment>',
           `
-        // The channel shades its own refracted bed. Keep writing depth, but
-        // skip land, weather and lighting under the fully opaque water.
-        if(ground.y + 10.*land.z < -.24){
-          gl_FragColor=vec4(.15,.18,.17,1.);
-          return;
-        }
+        // Partial sample coverage at grazing angles can expose the bed.
+        // Skip its land layers, but keep Lambert lighting and weather output.
+        bool submerged = ground.y + 10.*land.z < -.24;
+        float heightPixel = min(1.,fwidth(ground.y));
         vec2 p = ground.xz;
         float dist = length(vViewPosition);
         vec3 axis = normalize(up);
@@ -118,18 +116,18 @@ export function terrain(
         float upland = smoothstep(48.,250.,ground.y);
         vec2 st = p + mix(vec2(.38,-.69),vec2(.16,-.11),upland)*ground.y;
         vec4 broad = vec4(.5);
-        if(boundary> -4.) broad = texture2D(field,st/1610.);
+        if(!submerged && boundary> -4.) broad = texture2D(field,st/1610.);
         vec2 drift = vec2(51.,-65.)*(broad.b-.5)*upland;
-        vec4 rough = texture2D(field,(st+drift)/171.,.35*upland);
+        vec4 rough = submerged ? vec4(.5) : texture2D(field,(st+drift)/171.,.35*upland);
         // Two unrelated scales of distortion break up both the drainage
         // pattern and the 2 m detail without discontinuities in the UVs.
         vec4 grain = vec4(.5), grit = vec4(.5);
-        if(dist<680.){
+        if(!submerged && dist<680.){
           vec2 habitat = p+vec2(7.9,-5.6)*(rough.b-.5);
           grain = mix(texture2D(field,habitat/vec2(24.7,38.9)),grain,smoothstep(85.,680.,dist));
         }
-        float gravel = 1.-smoothstep(-1.1,3.8,boundary+5.*(grain.b-.5)+.71*(grain.a-.5));
-        if(dist<86.){
+        float gravel = submerged ? 0. : 1.-smoothstep(-1.1,3.8,boundary+5.*(grain.b-.5)+.71*(grain.a-.5));
+        if(!submerged && dist<86.){
           vec2 scatter = vec2(2.4,-1.3)*(rough.b-.5)+vec2(.18,.44)*(grain.b-.5);
           mat2 turn = mat2(.8,.6,-.6,.8);
           vec2 uv = turn*(p+scatter)*.5;
@@ -149,10 +147,14 @@ export function terrain(
         vec3 crown = vec3(0.);
         vec2 crownNormal = vec2(0.);
         // The graded interior needs neither the forest nor alpine layers.
-        if(gravel<1.){
+        if(submerged){
+          soil = vec3(.10,.084,.065);
+          wet = 1.;
+        }else if(gravel<1.){
           float m = (broad.b-.5)*1.5 + rough.b-.5 + (grain.b-.5)*.52;
           float h = ground.y + 165.*m;
-          wet = 1.-smoothstep(.0,1.6,ground.y+.35*m);
+          float strandWidth = mix(.55,1.85,smoothstep(.86,1.,slope))*(.8+.4*rough.b);
+          wet = 1.-smoothstep(-.5*heightPixel,strandWidth+.5*heightPixel,ground.y+.35*m);
           float toe = land.x+8.*(rough.b-.5)+3.*(grain.b-.38);
           shore = barBand(1.-smoothstep(2.,9.+32.*smoothstep(.33,.68,broad.b+.55*(rough.b-.5)),toe),braid,land,p,dist,rough)
                 * (1.-smoothstep(3.,9.,ground.y));

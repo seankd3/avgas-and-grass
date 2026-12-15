@@ -4,6 +4,7 @@ import { crestIndices } from './alpine/crest'
 import { groundBatch } from './groundBatch'
 import { terrainPatch, exteriorTile } from './perimeter'
 import { tileGroves } from './treeline'
+import { mixedShore } from './water/shoreline'
 import { channelGeometry } from './water/channel'
 
 function pack(
@@ -30,7 +31,7 @@ function pack(
   return { index, attributes, center, radius }
 }
 export type Packed = ReturnType<typeof pack>
-export type FinishedTile = { id: number; land?: Packed; water?: Packed; brush?: Packed | null; crowns?: ReturnType<typeof tileGroves> }
+export type FinishedTile = { id: number; shoreline?: boolean; land?: Packed; water?: Packed; brush?: Packed | null; crowns?: ReturnType<typeof tileGroves> }
 
 self.onmessage = async ({ data: { id, x, z, size, brush, crowns, crownsOnly } }) => {
   if (worldReady) await worldReady
@@ -55,6 +56,7 @@ self.onmessage = async ({ data: { id, x, z, size, brush, crowns, crownsOnly } })
       : null
   const result: FinishedTile = {
     id,
+    shoreline: !!water && mixedShore(tile.getAttribute('position').array, size),
     land: pack(tile, transfer, { index: flipped ?? null }),
     water: water ? pack(water, transfer, { bounds: true }) : undefined,
   }

@@ -8,6 +8,7 @@ import { fixedTilePool, mergedGeometryPool, type FixedTileHandle, type MergedChu
 import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
 import { cells, count as patchVerts, patchIndices, row } from './patch'
+import { mixedShore, refineShore, shoreRange } from './water/shoreline'
 import type { WaterHandle, WaterPool } from './river'
 import { bindGroveViewport, grovePrefetchRange, groveVisibleRange, tileGroves, treelineMaterial } from './treeline'
 import type { FinishedTile, Packed } from './tiles.worker'
@@ -47,6 +48,7 @@ type Tile = {
   points?: MergedChunk | null
   brush?: MergedChunk | null
   headwater?: boolean
+  shoreline?: boolean
   children?: Tile[]
   morph?: (amount: number) => void
 }
@@ -266,10 +268,11 @@ export function stream(
         recordRoot(rootGeo)
       }
     }
+    t.shoreline = result?.shoreline ?? mixedShore(landArrays.position, t.size)
     // A coarse tile can bridge both banks of a narrow creek. Keep at
     // least two samples across the meltwater threads on approach.
     if (
-      t.size >= 256 &&
+      (t.size >= 256 || (t.size === 128 && t.shoreline)) &&
       t.size <= 2048 &&
       watersheds.some(
         (w) =>
@@ -411,7 +414,8 @@ export function stream(
         }
         if (t.points) treelinePool.setVisible(t.points, d < groveVisibleRange)
       }
-      const refine = t.headwater && d < (t.children ? 2350 : 2100)
+      const refine = (t.headwater && t.size >= 256 && d < (t.children ? 2350 : 2100)) ||
+        (t.shoreline && refineShore(t.size, d, height, !!t.children, !!t.headwater))
       if (
         t.size <= 32 || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
         (!refine && Math.max(d, height * 0.5) > t.size * (t.children ? 1.48 : 1.28))
@@ -436,7 +440,8 @@ export function stream(
       // Converge on the actual parent triangles before the handoff. The
       // inner threshold lies outside the next split, so transitions never
       // nest. Leave the specially refined meltwater channels untouched.
-      const amount = !t.headwater && t.size >= 256 ? transitionWeight(d, height, t.size) : 0
+      const morphSize = t.shoreline ? t.size * (shoreRange / 1.28) : t.size
+      const amount = !t.headwater && t.size >= 256 ? transitionWeight(d, height, morphSize) : 0
       for (const child of t.children) {
         if (
           amount > 0 &&

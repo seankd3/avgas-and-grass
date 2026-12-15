@@ -60,7 +60,13 @@ export const fragmentShader = /* glsl */ `
     return (a-.5)*blend.x+(b-.5)*blend.y;
   }
 
-  vec4 surface(vec3 view, float dist, float depth, vec4 reach){
+  // Oblique pixels cover longer stretches of the wave field. Move lost
+  // normal variance into the reflected mip and the sun lobe together.
+  float unresolvedWaves(float dist, float elevation){
+    return smoothstep(280.,4200.,dist / max(.28,elevation));
+  }
+
+  vec4 surface(vec3 view, float dist, float depth, vec4 reach, float depthPixel, float grade){
     vec2 p = world.xz;
     vec2 velocity = channel.xy;
     float speed = length(velocity);
@@ -140,6 +146,8 @@ export const fragmentShader = /* glsl */ `
     tilt *= (.075 + breeze*(1.34+gust) + .30*speed + .52*riffle + .88*stream);
     tilt += standing.rg * riffle * .54;
     tilt += train.rg * (.28*breeze+.37*gale)*energy;
+    float variance = unresolvedWaves(dist,abs(view.y));
+    tilt *= 1.-.72*variance;
     vec3 n = normalize(vec3(tilt.x,1.,tilt.y));
     float nv = clamp(dot(n,view),0.,1.);
     float fresnel = .0204+.9796*pow(1.-nv,5.);
@@ -151,7 +159,7 @@ export const fragmentShader = /* glsl */ `
     vec4 offset = textureMatrix * vec4(delta.x,-delta.z,delta.y,0.);
     vec4 ray = mirror + offset * dist * .58;
     vec2 uv = reproject(ray);
-    float blur = .16 + .62*riffle + .86*breeze + .78*smoothstep(30.,230.,dist);
+    float blur = .16 + .62*riffle + .86*breeze + .78*smoothstep(30.,230.,dist) + 1.35*variance;
     vec3 sky = textureLod(tDiffuse,clamp(uv,.001,.999),blur).rgb;
 
     // Snell's law at the air/water boundary. Approximate the local bottom
@@ -177,7 +185,9 @@ export const fragmentShader = /* glsl */ `
       // Wet stone at the toe of the bank, then fine sediment settles over
       // it in slack shallows. Silty water buries the stones sooner, and
       // fast riffles scour them clean.
-      float settle = smoothstep(.04,.2+.5*(1.-load),depth)*(1.-fast);
+      float shelf = (1.-smoothstep(.08,.52,grade))*(1.-fast);
+      float sediment = .16 + .54*shelf*(1.-.6*load);
+      float settle = smoothstep(.04-.5*depthPixel,sediment+.5*depthPixel,depth)*(1.-fast);
       vec3 sand = vec3(.235,.200,.118)*(.52+.48*beam);
       vec3 meanStone = vec3(.24,.20,.17)*.55*(.52+beam*max(0.,sun.y));
       vec3 bottom = mix(meanStone*.66,sand*(.78+.9*dot(meanStone,vec3(.3,.4,.3))),settle)*.98;
@@ -195,7 +205,7 @@ export const fragmentShader = /* glsl */ `
     // A narrow glint on resolved waves broadens as slopes fall below a pixel.
     vec3 halfDir = normalize(sun+view);
     float nh = clamp(dot(n,halfDir),0.,1.);
-    float rough = .012 + (.019+.059*breeze)*smoothstep(6.,95.,dist) + .016*riffle;
+    float rough = .012 + (.019+.059*breeze)*smoothstep(6.,95.,dist) + .016*riffle + .038*variance;
     float a2 = rough*rough;
     float d = 1.-nh*nh*(1.-a2);
     float distribution = a2 / (3.14159*d*d);
@@ -204,7 +214,7 @@ export const fragmentShader = /* glsl */ `
     vec3 water = mix(body,sky,fresnel) + vec3(1.,.74,.46)*glint*beam*direct*smoothstep(.0,.18,sun.y);
 
     // Patches of entrained air break on shoals, then thin into bubble trails.
-    float bank = 1.-smoothstep(.016,.132,depth+.12*wave.b+.04*chop.b);
+    float bank = 1.-smoothstep(.016,.132+.5*depthPixel,depth+.12*wave.b+.04*chop.b);
     // Mip-filtered noise drifts to its mean with distance. Widen every foam
     // threshold so distant riffles keep their partial coverage instead of
     // thresholding into solid white slashes.
@@ -247,7 +257,11 @@ export const fragmentShader = /* glsl */ `
     }
     water *= 1.+breeze*(.48*lanes+.21*gust);
     water = mix(water,vec3(.79,.85,.83)*(.61+.39*beam),min(1.,air));
-    float opacity = smoothstep(.0,.068,depth+.055*chop.b+.074*wave.b);
+    // Keep the zero crossing fixed, including dry fragments passing a
+    // quantized depth test. Water is fully opaque before the bed LOD cut.
+    float edge = min(.17,.068+.5*depthPixel);
+    float ripple = clamp(.055*chop.b+.074*wave.b,-.06,.06);
+    float opacity = smoothstep(.0,edge,depth+min(1.,depth/.068)*ripple);
     return vec4(water,opacity);
   }
 
@@ -259,14 +273,20 @@ export const fragmentShader = /* glsl */ `
     vec3 eye = cameraPosition-world;
     float dist = length(eye);
     float depth = channel.z;
+    // Derive the bed slope in world space so rotating the camera does
+    // not change the sediment band. Take derivatives before branching.
+    vec3 bedPoint = vec3(world.x,world.y-depth,world.z);
+    vec3 face = cross(dFdx(bedPoint),dFdy(bedPoint));
+    float grade = length(face.xz) / max(.000001,abs(face.y));
+    float depthPixel = min(.6,fwidth(depth));
     vec4 reach = texture2D(field,world.xz/156.);
     vec4 color;
     if(channel.w<0.){
-      float wet = 1.-smoothstep(.02,.46,world.y+.34*(reach.b-.5));
+      float wet = 1.-smoothstep(.02,.46+min(.02,.5*depthPixel),world.y+.34*(reach.b-.5));
       vec3 shore = gravel(world.xz)*mix(1.43,.74,wet);
       color = vec4(shore,wet*smoothstep(-.18,-.02,world.y)*(1.-smoothstep(16.,64.,dist)));
     }else{
-      color = surface(eye/dist,dist,max(0.,depth),reach);
+      color = surface(eye/max(.001,dist),dist,max(0.,depth),reach,depthPixel,grade);
     }
     gl_FragColor = color;
     #include <tonemapping_fragment>

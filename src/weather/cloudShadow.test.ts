@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { cabinLighting } from '../cockpit/lighting'
+import { branchMaterial } from '../env/forest'
 import { weather } from '../env/weather'
 import { fragmentShader, vertexShader } from '../env/water/shader'
 import { smooth } from '../land'
@@ -199,6 +200,15 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     expect(glassShader.uniforms.wxAircraft.value).toBe(plane.position)
     expect(glassShader.fragmentShader).toContain('(directionalLights[0].color.g*wxDirect(wxAircraft))')
     validate(glassShader.fragmentShader, fullLights + '#define STANDARD\n')
+    // Backlit forest foliage uses wxDirect(cameraPosition+wxRay) under WX_CLOUD_LIGHT.
+    const foliage = branchMaterial({ map: new T.Texture() } as Parameters<typeof branchMaterial>[0], { value: 0 })
+    scene.add(new T.Mesh(undefined, foliage))
+    const foliageShader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+    foliage.onBeforeCompile(foliageShader, renderer)
+    expect(foliageShader.fragmentShader).toContain('through *= wxDirect(cameraPosition+wxRay);')
+    expect(foliageShader.fragmentShader).not.toContain('wxBeam')
+    validate(foliageShader.fragmentShader, fullLights + '#define USE_MAP\n#define USE_UV\n')
+    foliage.dispose()
     clearcoat.dispose()
     glass.dispose()
     water.dispose()

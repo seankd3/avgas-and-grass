@@ -172,7 +172,7 @@ export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, prev
   return mat
 }
 
-function branchMaterial(
+export function branchMaterial(
   detail: ReturnType<typeof treeModels>['detail'],
   time: T.IUniform<number>,
   shade?: T.Texture,
@@ -302,7 +302,7 @@ function branchMaterial(
             float backlit = max(0., dot(-normalize(vViewPosition),sunward));
             float through = max(0.,-dot(normal,sunward)) + .42*backlit*backlit;
             #ifdef WX_CLOUD_LIGHT
-              through *= wxBeam;
+              through *= wxDirect(cameraPosition+wxRay);
             #endif
             totalEmissiveRadiance += leaf * diffuseColor.rgb * directionalLights[0].color
               * through * vec3(.13,.14,.085);

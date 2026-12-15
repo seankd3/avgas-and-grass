@@ -92,6 +92,36 @@ export const VIEWS = {
     kt: 69,
     gaze: [0, 0, 84],
   },
+  'L-lake': {
+    mode: 'flight',
+    cockpit: false,
+    hour: 14,
+    preset: 'clear',
+    at: [-11180, 75, -4650],
+    hpb: [90, -14, 0],
+    kt: 62,
+    gaze: [0, 0, 84],
+  },
+  'M-muskeg': {
+    mode: 'flight',
+    cockpit: true,
+    hour: 14,
+    preset: 'clear',
+    at: [13000, 295, 6100],
+    hpb: [270, -18, 0],
+    kt: 70,
+    gaze: [0, 0, 84],
+  },
+  'S-snow': {
+    mode: 'flight',
+    cockpit: true,
+    hour: 14,
+    preset: 'snow',
+    at: [12, 320, -264],
+    hpb: [5, -6, 0],
+    kt: 72,
+    gaze: [0, 0, 84],
+  },
 }
 
 function parseArgs(argv) {
@@ -271,25 +301,36 @@ async function runAbba(browser, opts) {
 
   for (let r = 0; r < opts.rounds; r++) {
     for (const which of order) {
-      const { page, errors } = await openReadyPage(browser, urls[which], opts.width, opts.height)
-      try {
-        const perView = {}
-        for (const name of opts.views) {
-          const view = VIEWS[name]
-          if (!view) throw new Error(`Unknown view: ${name}`)
-          await applyView(page, name, view, opts.scale, opts.warmup)
-          await page.evaluate(() => window.__gg.stage.record(true))
-          await page.evaluate((n) => window.__gg.stage.waitFrames(n), opts.frames)
-          const raw = await page.evaluate(() => window.__gg.stage.record(false))
-          perView[name] = summarize(raw)
-          console.log(
-            `abba r${r} ${which} ${name}: gpu50=${perView[name].gpu50}ms gpu95=${perView[name].gpu95}ms cpu50=${perView[name].cpu50}ms cpu95=${perView[name].cpu95}ms calls=${perView[name].calls}`,
-          )
+      let recorded = null
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const { page, errors } = await openReadyPage(browser, urls[which], opts.width, opts.height)
+        try {
+          const perView = {}
+          let contextLost = false
+          for (const name of opts.views) {
+            const view = VIEWS[name]
+            if (!view) throw new Error(`Unknown view: ${name}`)
+            await applyView(page, name, view, opts.scale, opts.warmup)
+            await page.evaluate(() => window.__gg.stage.record(true))
+            await page.evaluate((n) => window.__gg.stage.waitFrames(n), opts.frames)
+            const raw = await page.evaluate(() => window.__gg.stage.record(false))
+            perView[name] = summarize(raw)
+            if (perView[name].calls === 0 || perView[name].gpu50 === 0) {
+              contextLost = true
+              console.warn(`abba r${r} ${which} ${name}: empty GPU leg (calls=${perView[name].calls}, gpu50=${perView[name].gpu50}) — retrying attempt ${attempt + 1}`)
+              break
+            }
+            console.log(
+              `abba r${r} ${which} ${name}: gpu50=${perView[name].gpu50}ms gpu95=${perView[name].gpu95}ms cpu50=${perView[name].cpu50}ms cpu95=${perView[name].cpu95}ms calls=${perView[name].calls}`,
+            )
+          }
+          recorded = { round: r, which, errors, perView, contextLost }
+          if (!contextLost) break
+        } finally {
+          await page.close()
         }
-        legs.push({ round: r, which, errors, perView })
-      } finally {
-        await page.close()
       }
+      legs.push(recorded)
     }
   }
 

@@ -6,6 +6,7 @@ import type { SkyClock } from '../sky/clock'
 import { daylight } from '../sky/lighting'
 import { dome } from '../sky/dome'
 import { cloudVolume } from './clouds'
+import { groundDusting, groundRain } from './groundResponse'
 import { air, airSurface } from './fog'
 import { createVolumetricClouds } from './volumetric'
 import type { Atmosphere } from './atmosphere'
@@ -96,23 +97,14 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
       if (ground) shader.fragmentShader = shader.fragmentShader
         .replace('pool*vec3(', 'pool*wxLight*vec3(')
         .replace('#include <normal_fragment_begin>', `
-          if(wxSnow>0.){
-            float blanket=wxSnow*smoothstep(.55,.97,axis.y)*(.33+.52*rough.b);
-            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.67,.74,.82)*mix(1.,exposure,.55),blanket);
-          }
+          ${groundDusting}
           #include <normal_fragment_begin>`)
       // Reflections already carry the sky's radiance.
       if (water) {
         shader.fragmentShader = shader.fragmentShader.replace(
           'mix(body,sky,fresnel)', 'mix(body,sky/wxLight,fresnel)')
       }
-      const wet = ground
-        ? `
-          if(wxHaze.z>0.){
-            vec2 wxUV=(cameraPosition.xz+wxRay.xz-wxDrift)*.00058;
-            gl_FragColor.rgb*=1.-wxHaze.z*(.21+.19*(texture2D(wxField,wxUV).b-.5));
-          }`
-        : ''
+      const wet = ground ? groundRain : ''
       // The first few metres include the shifted cockpit and instruments.
       shader.fragmentShader =
         vars + (debug ? air : airSurface) +

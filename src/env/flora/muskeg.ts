@@ -1,0 +1,58 @@
+// Patterned Alaskan muskeg (string bog) and intermittent shallow peat pools.
+// Replaces the original flat bog tint and pool mask in terrain.ts while
+// staying aligned with Art 20's wet-site threshold (survey moisture > 0.5 or
+// lowland wet benches), excluding Art 21 banks, Art 23 dry scars and strips.
+
+export const muskegBog = /* glsl */ `
+  float bogMoisture = drainage + .14 * (1. - smoothstep(26., 53., land.x));
+  float bogBurn = species.y;
+  float bogChannel = 0.;
+  #ifdef TERRAIN_FIELDS
+    bogMoisture = max(bogMoisture, region * (water.g + .18 * hollowGround));
+    bogBurn = min(bogBurn, mix(bogBurn, coverMap.a, region));
+    bogChannel = region * smoothstep(.58, .84, water.r);
+  #endif
+  float bogDryScar = smoothstep(.35, .72, bogBurn) * (1. - smoothstep(.52, .72, bogMoisture));
+  float bogBank = smoothstep(18., 40., land.x) * smoothstep(18., 40., toe) * (1. - shore) * (1. - wet);
+  float bogStrip = (strip.z == 0. && kind == 0.) ? smoothstep(8., 22., boundary) : 0.;
+  bog = smoothstep(.46, .70, bogMoisture)
+      * smoothstep(.968, .999, slope)
+      * (1. - smoothstep(105., 225., h))
+      * bogBank * bogStrip * (1. - bogChannel) * (1. - bogDryScar);
+`
+
+export const muskegFloor = /* glsl */ `
+  if(bog > 0.){
+    // World-space braided strings of rust sedge separating dark peat hollows.
+    // Fade the periodic ribs far away to avoid aliasing while keeping hummocks
+    // locked across cruise (800 ft), low pass (150 ft) and walking views.
+    vec2 bogWarp = p * .16 + vec2(3.1, -2.7) * (rough.rg - .5) + vec2(1.4, 1.9) * (broad.rg - .5);
+    float ribFade = 1. - smoothstep(850., 1650., dist);
+    float ribA = sin(bogWarp.x * 1.08 + bogWarp.y * .58 + 2.8 * (rough.b - .5) + 1.5 * (broad.b - .5));
+    float ribB = sin(bogWarp.x * -.44 + bogWarp.y * 1.27 + 2.3 * (broad.r - .5));
+    float stringField = clamp(.5 + (.31 * ribA + .14 * ribB) * ribFade
+      + .38 * (grain.b - .5) + .22 * (grit.b - .5), 0., 1.);
+    hummock = smoothstep(.45, .73, stringField);
+    float mossRim = 4. * hummock * (1. - hummock);
+    vec3 peat = vec3(.027, .026, .021);
+    vec3 sedge = mix(vec3(.142, .076, .031), vec3(.224, .134, .052),
+      clamp(rough.b + .55 * (grit.b - .5), 0., 1.));
+    vec3 rim = vec3(.074, .128, .034);
+    vec3 mire = mix(mix(peat, sedge, hummock), rim, .68 * mossRim);
+    moss = mix(moss, mire, bog * .91);
+  }
+`
+
+export const muskegPool = /* glsl */ `
+  if(bog > .44 && slope > .9945 && strip.z == 0. && kind == 0. && shore == 0. && wet == 0.){
+    // Confine shallow pools to flat, saturated peat hollows inside canopy gaps
+    // so an ordinary damp clearing stays solid while true flarks glint at grazing angles.
+    float hollow = 1. - smoothstep(.18, .44, hummock);
+    float gap = smoothstep(.56, .82, bog + .22 * (grain.b - .52) + .16 * hollowGround);
+    float clearing = 1. - smoothstep(.04, .21, land.z);
+    float flatBed = smoothstep(.9945, .9997, slope);
+    float away = smoothstep(18., 40., land.x) * smoothstep(18., 40., toe) * smoothstep(10., 24., boundary);
+    pool = hollow * gap * clearing * flatBed * away;
+    soil = mix(soil, vec3(.022, .044, .046), pool);
+  }
+`

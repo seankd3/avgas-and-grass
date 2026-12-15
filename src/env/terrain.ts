@@ -11,6 +11,7 @@ import { groundRelief } from './tundra'
 import type { WaterPool } from './river'
 import { barFrame, barShore } from './water/barSurface'
 import { succession } from './flora/succession'
+import { muskegBog, muskegFloor, muskegPool } from './flora/muskeg'
 export { canopy } from './canopy'
 
 // Standalone terrain builds have no regional data module. Vite resolves
@@ -141,7 +142,7 @@ export function terrain(
           float contrast = smoothstep(.0,.22,abs(mineral-.5))*(1.-smoothstep(38.,86.,dist));
           grit = mix(vec4(.5),grit,contrast);
         }
-        float pool = 0., bog = 0., shore = 0., wet = 0.;
+        float pool = 0., bog = 0., hummock = 0., shore = 0., wet = 0.;
         float rock = 0., snow = 0., glint = 0., wetRock = 0.;
         vec3 fracture = vec3(0.), soil = vec3(0.);
         float canopy = 0.;
@@ -183,12 +184,11 @@ export function terrain(
           float extent = smoothstep(.22,.88,glacier+.22*(rough.b-.5))*smoothstep(.29,.79,slope+.22*(rough.b-.5));
           // Fully exposed stone or solid glacier ice replaces the entire organic layer.
           if(rock<1. && extent<1.){
-            bog = smoothstep(.45,.68,drainage)*smoothstep(.962,.999,slope)*(1.-smoothstep(110.,235.,h));
+            ${muskegBog}
             float rusty = smoothstep(.43,.68,broad.b+.9*(rough.b-.5)+.15*south);
             vec3 moss = mix(vec3(.063,.089,.029),vec3(.174,.118,.052),rusty);
             float lichens = smoothstep(.58,.82,grain.b*.32+rough.b*.53+.24*broad.b);
             moss = mix(moss,vec3(.219,.222,.143),lichens*.53);
-            moss = mix(moss,vec3(.043,.060,.029),bog*.87);
             moss *= (.85+.26*south)*(1.-.36*hollowGround);
             // On the slopes the same water that greens gullies leaves
             // exposed ribs dry and tawny. Keep the lowland carpet intact.
@@ -203,6 +203,7 @@ export function terrain(
               carpet = mix(carpet,vec3(.225,.11,.032),clamp((grit.a-.6)*2.8,0.,1.));
               moss = mix(moss,carpet,.77*(1.-smoothstep(26.,175.,dist)));
             }
+            ${muskegFloor}
             // Low spruce and riparian brush fill the gaps between the upright
             // cards. Rise into the sunlit crown layer as their coverage recedes.
             if(land.z>0. || species.y>0.){
@@ -254,12 +255,7 @@ export function terrain(
               vec3 strand = mix(silt,stones,bar)*(1.-.56*cut);
               soil = mix(moss,barShore(braid,land,dist,strand,moss,stones,rough,ground.y,grain,grit,wet),shore);
             }
-            if(bog>.41 && slope>.992 && strip.z==0.){
-              pool = smoothstep(.71,.88,bog+.21*(grain.b-.55)) * smoothstep(.992,.9998,slope)
-                   * (1.-smoothstep(.045,.21,land.z)) * smoothstep(18.,40.,toe)
-                   * smoothstep(5.,16.,land.y);
-              soil = mix(soil,vec3(.025,.052,.05),pool);
-            }
+            ${muskegPool}
           }
           ${highCountry}
           glint = iceLight;
@@ -314,7 +310,7 @@ export function terrain(
           `
         vec2 relief = (rough.rg-.5)*.64;
         if(dist<680.){
-          float roughness = .57+.28*shore+.19*grain.b-.38*bog;
+          float roughness = .57+.28*shore+.19*grain.b-.38*bog*(1.-.85*hummock);
           relief += ((grain.rg-.5)*.91+(grit.rg-.5)*2.3)*roughness;
         }
         relief = mix(relief,crownNormal*(.89+.43*rough.b),canopy*(1.-gravel));
@@ -350,7 +346,8 @@ export function terrain(
           `
         if(pool>0.){
           float grazing = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
-          outgoingLight += pool*vec3(.36,.49,.62)*(.09+.81*grazing*grazing*grazing);
+          float fresnel = grazing*grazing;
+          outgoingLight += pool*vec3(.36,.49,.62)*(.02+.86*fresnel*fresnel);
         }
         #include <opaque_fragment>
       `,

@@ -12,6 +12,7 @@ import {
   strips,
   waterWidth,
 } from '../land'
+import { dressShore, lakeMargin } from './water/lakeMargin'
 import { canopy } from './canopy'
 import { scatterStone, talus } from './alpine/talus'
 
@@ -35,16 +36,16 @@ export function groundBatch(left: number, top: number, size: number) {
   }
   const sink = { color, vertex, indices }
   const stones = random(Math.imul(left, 2971) ^ Math.imul(top, 6113) ^ 389)
-  function brush(x: number, y: number, z: number, h: number, tile: number) {
-    const angle = rng() * Math.PI
-    const radius = h * (0.48 + rng() * 0.53)
+  function brush(x: number, y: number, z: number, h: number, tile: number, draw = rng) {
+    const angle = draw() * Math.PI
+    const radius = h * (0.48 + draw() * 0.53)
     for (let j = 0; j < 2; j++) {
       const a = angle + j * 1.57,
         dx = Math.cos(a) * radius,
         dz = Math.sin(a) * radius
       const u = tile / 4,
         i = positions.length / 3
-      const lean = h * (rng() - 0.5) * 0.44
+      const lean = h * (draw() - 0.5) * 0.44
       vertex(x - dx, y, z - dz, 0.2, u + 0.012, 0.014)
       vertex(x + dx, y, z + dz, 0.24, u + 0.238, 0.014)
       vertex(x + dx + lean, y + h, z + dz, 1.18, u + 0.238, 0.489)
@@ -119,6 +120,8 @@ export function groundBatch(left: number, top: number, size: number) {
   const advance = (n: number) => {
     for (let i = 0; i < n; i++) rng()
   }
+  const margin = lakeMargin(left, top, size)
+  const shoreSink = { ...sink, brush, limb }
   const candidates = Math.ceil((size * size) / 18)
   for (let k = 0; k < candidates; k++) {
     const x = left + rng() * size,
@@ -128,6 +131,20 @@ export function groundBatch(left: number, top: number, size: number) {
     const y = altitude(x, z)
     const high = y > 575
     if (y < 0.08 || (high && !fall)) continue
+    const shore = margin?.(x, z, d)
+    if (!shore) scatter(x, y, z, d, high)
+    else {
+      // Replay the original candidate so variable-size stones, talus and
+      // brush keep their exact draw sequences at all subsequent sites.
+      const start = positions.length, first = indices.length
+      scatter(x, y, z, d, high)
+      positions.length = colors.length = start
+      uv.length = start / 3 * 2
+      indices.length = first
+      if (!pads.some(s => stripDistance(s, x, z) < 12)) dressShore(shoreSink, x, y, z, shore)
+    }
+  }
+  function scatter(x: number, y: number, z: number, d: number, high: boolean) {
     const patch = noise(x / 14 + 2, z / 19)
     if (d < 14 && y < 4) {
       if (d < 8 && rng() < 0.17 && !pads.some((s) => stripDistance(s, x, z) < 17)) {
@@ -162,16 +179,16 @@ export function groundBatch(left: number, top: number, size: number) {
           advance(8)
         }
       }
-      if (d < 3 + patch * 7) continue
+      if (d < 3 + patch * 7) return
     }
     // Above the brush line only the rock fall remains. It checks for ice
     // itself, at the few sites it keeps.
     const fallen = fall && dryRockSite(x, z)
     if (high) {
       if (fallen) fall(x, y, z)
-      continue
+      return
     }
-    if (barren(x, z)) continue
+    if (barren(x, z)) return
     // Keep the brush RNG stream identical to baseline so talus blocks never shift unrelated plants.
     const rocked = !!(fallen && fall(x, y, z))
     const riparian = 1 - smooth(9, 35, d)
@@ -182,7 +199,7 @@ export function groundBatch(left: number, top: number, size: number) {
       if (!rocked) scatterStone(sink, stones, x, z, r, 'boulder')
       advance(8)
     }
-    if (patch + rng() * 0.51 < 0.73 - 0.15 * riparian - 0.12 * woods) continue
+    if (patch + rng() * 0.51 < 0.73 - 0.15 * riparian - 0.12 * woods) return
     const willow = riparian > 0.31 && rng() < 0.68,
       dwarf = !willow && patch > 0.53
     const tile = willow || dwarf ? 2 : rng() < 0.18 ? 3 : 1

@@ -1,0 +1,33 @@
+// Both inserts run in terrain's main(). Positive grove curvature is a hollow.
+// Reuse the drainage colours and the westerly lee aspect from highCountry.
+export const groundDusting = /* glsl */ `
+  float wxDust = 0.;
+  if(wxSnow>0. && wet==0. && pool==0. && ground.y>.1){
+    float pocket = smoothstep(.025,.72,species.z);
+    float crest = smoothstep(.05,.82,-species.z);
+    float lee = smoothstep(-.14,.47,axis.x+.23*axis.z);
+    float lip = crest*lee*rock;
+    float sun = exposure*max(0.,dot(axis,wxSun));
+    float seams = .68*rough.b+.32*broad.b+.18*(grain.b-.5);
+    float shelter = seams+.28*pocket+.19*lip-.22*(crest-lip)-.14*sun;
+    // Only narrow gullies hold powder on the steeper faces. The leading
+    // edge moves through the relief as the squall builds.
+    float bench = smoothstep(.56,.94,slope+.09*pocket+.06*lip);
+    float catchment = smoothstep(.53,.78,shelter+.37*wxSnow-.18*rock*(1.-bench));
+    wxDust = .62*wxSnow*bench*catchment*(1.-canopy)*(1.-max(snow,land.w));
+    vec3 powder = vec3(.67,.74,.82)*mix(1.,exposure,.55)*(1.+.065*lip);
+    diffuseColor.rgb = mix(diffuseColor.rgb,powder,wxDust);
+  }
+`
+
+// Wetness already decays in Atmosphere. Raised gravel loses its film early,
+// while hollows remain dark through the tail of that same drying curve.
+export const groundRain = /* glsl */ `
+  if(wxHaze.z>0.){
+    float retention = clamp(.58*rough.b+.42*grain.b+.42*species.z+.24*(1.-exposure),0.,1.);
+    float drain = gravel*(1.-retention);
+    float film = smoothstep(.42*drain,1.,wxHaze.z);
+    float absorption = .14+.16*retention+.05*rock-.05*drain;
+    gl_FragColor.rgb *= 1.-film*absorption*(1.-max(snow,land.w))*(1.-wxDust)*(1.-pool);
+  }
+`

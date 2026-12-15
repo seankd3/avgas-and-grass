@@ -41,9 +41,9 @@ export const fragmentShader = /* glsl */ `
   ${reflectionUV}
   ${windSea}
   float beam;
-  vec3 gravel(vec2 p){
-    vec4 sand = texture2D(field,p*.36);
-    vec4 stone = texture2D(stones, (p+.017*(sand.rg-.5))*.35);
+  vec3 gravel(vec2 p, vec2 dx, vec2 dy){
+    vec4 sand = textureGrad(field,p*.36,dx*.36,dy*.36);
+    vec4 stone = textureGrad(stones, (p+.017*(sand.rg-.5))*.35, dx*.35, dy*.35);
     vec3 normal = normalize(vec3(stone.b-.5, .72, stone.a-.5));
     vec3 rock = mix(vec3(.16,.18,.21),vec3(.32,.225,.135),stone.g);
     return rock * stone.r * (.52+beam*max(0.,dot(sun,normal))) * (.62+.72*sand.a);
@@ -66,7 +66,7 @@ export const fragmentShader = /* glsl */ `
     return smoothstep(280.,4200.,dist / max(.28,elevation));
   }
 
-  vec4 surface(vec3 view, float dist, float depth, vec4 reach, float depthPixel, float grade){
+  vec4 surface(vec3 view, float dist, float depth, vec4 reach, float depthPixel, float grade, vec2 pDx, vec2 pDy){
     vec2 p = world.xz;
     vec2 velocity = channel.xy;
     float speed = length(velocity);
@@ -194,7 +194,7 @@ export const fragmentShader = /* glsl */ `
       if(dist<180.){
         vec2 bed = p + transmitted.xz*path;
         float caustic = 1.-smoothstep(.0,.075,abs(chop.b+wave.b*.64));
-        vec3 stone = gravel(bed);
+        vec3 stone = gravel(bed,pDx,pDy);
         vec3 nearBed = mix(stone*.66,sand*(.78+.9*dot(stone,vec3(.3,.4,.3))),settle)
                      * (.96 + .43*beam*caustic*smoothstep(.0,.42,depth)*(1.-.7*settle));
         bottom = mix(nearBed,bottom,smoothstep(120.,180.,dist));
@@ -279,14 +279,15 @@ export const fragmentShader = /* glsl */ `
     vec3 face = cross(dFdx(bedPoint),dFdy(bedPoint));
     float grade = length(face.xz) / max(.000001,abs(face.y));
     float depthPixel = min(.6,fwidth(depth));
+    vec2 pDx = dFdx(world.xz), pDy = dFdy(world.xz);
     vec4 reach = texture2D(field,world.xz/156.);
     vec4 color;
     if(channel.w<0.){
       float wet = 1.-smoothstep(.02,.46+min(.02,.5*depthPixel),world.y+.34*(reach.b-.5));
-      vec3 shore = gravel(world.xz)*mix(1.43,.74,wet);
+      vec3 shore = gravel(world.xz,pDx,pDy)*mix(1.43,.74,wet);
       color = vec4(shore,wet*smoothstep(-.18,-.02,world.y)*(1.-smoothstep(16.,64.,dist)));
     }else{
-      color = surface(eye/max(.001,dist),dist,max(0.,depth),reach,depthPixel,grade);
+      color = surface(eye/max(.001,dist),dist,max(0.,depth),reach,depthPixel,grade,pDx,pDy);
     }
     gl_FragColor = color;
     #include <tonemapping_fragment>

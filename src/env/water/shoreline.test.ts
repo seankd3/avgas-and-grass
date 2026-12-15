@@ -1,8 +1,13 @@
 // @ts-ignore Node typings are omitted from the browser project.
 import { spawnSync } from 'node:child_process'
+// @ts-ignore Node typings are omitted from the browser project.
+import { readFile } from 'node:fs/promises'
+// @ts-ignore Node typings are omitted from the browser project.
+import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { altitude, contactHeight, river, smooth, waterWidth } from '../../land'
+import { loadRegion, signedInland } from '../../worldsim'
 import { cells, row } from '../patch'
 import { terrainPatch } from '../perimeter'
 import { terrain } from '../terrain'
@@ -38,10 +43,16 @@ it('shares rim samples across levels and uses the collision bed for signed depth
   for (const start of [x, x + 128]) {
     const fine = terrainPatch(start, 0, 128)
     const p = fine.attributes.position
-    for (let i = 0; i <= cells; i += 2) {
-      const j = cells * row + (start - x) / 16 + i / 2
-      expect(p.getY(i)).toBe(edge.getY(j))
+    for (let i = 0; i <= cells; i++) {
       expect(p.getY(i)).toBe(Math.fround(contactHeight(p.getX(i), 0)))
+      if (i % 2 === 0) {
+        const j = cells * row + (start - x) / 16 + i / 2
+        expect(p.getY(i)).toBe(edge.getY(j))
+      } else {
+        const j = cells * row + (start - x) / 16 + (i - 1) / 2
+        const coarseInterp = 0.5 * (edge.getY(j) + edge.getY(j + 1))
+        expect(Number.isFinite(p.getY(i) - coarseInterp)).toBe(true)
+      }
     }
     const water = channelGeometry(fine, altitude)
     if (water) {
@@ -121,6 +132,40 @@ it('cannot emit an unlit bed sample before weather and tone mapping at twilight'
   expect(main.split('#include <opaque_fragment>')[0]).not.toMatch(/gl_FragColor|\breturn\b/)
   expect(main).toMatch(/<opaque_fragment>[\s\S]*wxIntegrate[\s\S]*<tonemapping_fragment>/)
   expect(river.fragmentShader).toContain('mix(body,sky/wxLight,fresnel)')
+  const colorBlock = main.slice(main.indexOf('bool submerged ='), main.indexOf('diffuseColor.rgb = soil * shadeScale;'))
+  expect(colorBlock).not.toMatch(/\btexture2D\(|\btexture\(/)
+  expect(colorBlock).toContain('textureGrad(')
+  const gravelFn = fragmentShader.slice(fragmentShader.indexOf('vec3 gravel('), fragmentShader.indexOf('vec4 drift('))
+  expect(gravelFn).not.toContain('texture2D(')
+  expect(gravelFn).toContain('textureGrad(')
+})
+
+it('refines raised freshwater tributaries whose terrain stays above sea level', async () => {
+  await loadRegion(async (r, c) =>
+    gunzipSync(await readFile(`public/worldsim/${r}-${c}.bin`)), undefined, true)
+  const tile = terrainPatch(8192, -6400, 128)
+  const p = tile.attributes.position
+  let minY = Infinity, minDepth = Infinity, maxDepth = -Infinity
+  for (let i = 0; i < row * row; i++) {
+    minY = Math.min(minY, p.getY(i))
+    const d = signedInland(p.getX(i), p.getZ(i))
+    minDepth = Math.min(minDepth, d)
+    maxDepth = Math.max(maxDepth, d)
+  }
+  expect(minY).toBeGreaterThan(200)
+  expect(minDepth).toBeLessThan(0)
+  expect(maxDepth).toBeGreaterThan(0)
+  const water = channelGeometry(tile, altitude)
+  expect(water).toBeDefined()
+  expect(mixedShore(p.array, 128)).toBe(true)
+  water?.dispose()
+  tile.dispose()
+  // Purely dry high-elevation ridge remains unrefined.
+  const dry = terrainPatch(8192, -6400, 128)
+  const dp = dry.attributes.position
+  for (let i = 0; i < dp.count; i++) dp.setXYZ(i, -12000 + (i % row) * 8, 400, -12000 + Math.floor(i / row) * 8)
+  expect(mixedShore(dp.array, 128)).toBe(false)
+  dry.dispose()
 })
 
 function expand(source: string): string {

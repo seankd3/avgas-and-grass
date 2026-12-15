@@ -115,16 +115,21 @@ export function terrain(
         // frequencies move entire outcrops together without UV seams.
         float upland = smoothstep(48.,250.,ground.y);
         vec2 st = p + mix(vec2(.38,-.69),vec2(.16,-.11),upland)*ground.y;
+        // Take terrain coordinate gradients before fragment-dependent branches.
+        vec2 stDx = dFdx(st), stDy = dFdy(st);
+        vec2 pDx = dFdx(p), pDy = dFdy(p);
+        float yDx = dFdx(ground.y), yDy = dFdy(ground.y);
         vec4 broad = vec4(.5);
-        if(!submerged && boundary> -4.) broad = texture2D(field,st/1610.);
+        if(!submerged && boundary> -4.) broad = textureGrad(field,st/1610.,stDx/1610.,stDy/1610.);
         vec2 drift = vec2(51.,-65.)*(broad.b-.5)*upland;
-        vec4 rough = submerged ? vec4(.5) : texture2D(field,(st+drift)/171.,.35*upland);
+        float roughScale = exp2(.35*upland)/171.;
+        vec4 rough = submerged ? vec4(.5) : textureGrad(field,(st+drift)/171.,stDx*roughScale,stDy*roughScale);
         // Two unrelated scales of distortion break up both the drainage
         // pattern and the 2 m detail without discontinuities in the UVs.
         vec4 grain = vec4(.5), grit = vec4(.5);
         if(!submerged && dist<680.){
           vec2 habitat = p+vec2(7.9,-5.6)*(rough.b-.5);
-          grain = mix(texture2D(field,habitat/vec2(24.7,38.9)),grain,smoothstep(85.,680.,dist));
+          grain = mix(textureGrad(field,habitat/vec2(24.7,38.9),pDx/vec2(24.7,38.9),pDy/vec2(24.7,38.9)),grain,smoothstep(85.,680.,dist));
         }
         float gravel = submerged ? 0. : 1.-smoothstep(-1.1,3.8,boundary+5.*(grain.b-.5)+.71*(grain.a-.5));
         if(!submerged && dist<86.){
@@ -133,7 +138,7 @@ export function terrain(
           vec2 uv = turn*(p+scatter)*.5;
           bool bare = land.x<9. || ground.y>265. || (kind>=3. && max(edge.x,edge.y)<1.);
           float mineral = bare ? 1. : gravel;
-          grit = texture(bed,vec3(uv,mineral));
+          grit = textureGrad(bed,vec3(uv,mineral),(turn*pDx)*.5,(turn*pDy)*.5);
           grit.rg = (grit.rg-.5)*turn+.5;
           // Array layers round at .5. Fade the fine texture through that
           // crossover while the metre-scale colours blend across the shoulder.
@@ -166,8 +171,8 @@ export function terrain(
             // samples and fade to the procedural material at the map edge.
             vec2 regionUV = (p+22020.)/44040.;
             float region = 1.-smoothstep(21920.,22000.,max(abs(p.x),abs(p.y)));
-            vec4 water = texture2D(hydro,regionUV);
-            vec4 coverMap = texture2D(surface,regionUV);
+            vec4 water = textureGrad(hydro,regionUV,pDx/44040.,pDy/44040.);
+            vec4 coverMap = textureGrad(surface,regionUV,pDx/44040.,pDy/44040.);
             drainage = mix(drainage,.72*water.g+.28*water.r+.49*(rough.b-.5),.67*region);
           #endif
           float glacier = land.w;
@@ -181,7 +186,7 @@ export function terrain(
           // ridge field for both talus and snow accumulation.
           float seams = .68*rough.b+.32*broad.b;
           if(shore>0. || glacier>0. || kind>=3.)
-            seams = texture2D(field, p/vec2(155.,490.) + broad.rg*.22).b;
+            seams = textureGrad(field, p/vec2(155.,490.) + broad.rg*.22, pDx/vec2(155.,490.), pDy/vec2(155.,490.)).b;
           vec3 stones = mix(vec3(.128,.119,.107),vec3(.38,.336,.273),rough.b+.52*(seams-.5));
           float dampSlope = clamp(1.9*drainage-.28,0.,1.);
           float extent = smoothstep(.22,.88,glacier+.22*(rough.b-.5))*smoothstep(.29,.79,slope+.22*(rough.b-.5));
@@ -220,12 +225,12 @@ export function terrain(
                 mat2 turn = mat2(.8,.6,-.6,.8);
                 vec2 drift = vec2(broad.b-.5,rough.b-.5);
                 vec2 standUV = turn*p + vec2(-.27,.36)*ground.y + vec2(71.,43.)*drift.x;
-                vec4 clump = texture2D(crowns,standUV/577.);
+                vec4 clump = textureGrad(crowns,standUV/577.,(turn*pDx+vec2(-.27,.36)*yDx)/577.,(turn*pDy+vec2(-.27,.36)*yDy)/577.);
                 moss *= 1.-cover*(.35+.32*clump.a);
                 canopy = cover * smoothstep(20.,94.,dist) * (.7+.29*forestLOD);
                 if(canopy>0.){
                   vec2 tipsUV = p + vec2(36.,-7.)*drift + vec2(.19,-.13)*ground.y;
-                  vec4 tips = texture2D(crowns,tipsUV/215.);
+                  vec4 tips = textureGrad(crowns,tipsUV/215.,(pDx+vec2(.19,-.13)*yDx)/215.,(pDy+vec2(.19,-.13)*yDy)/215.);
                   float height = tips.b+.42*clump.b;
                   crownNormal = (tips.rg-.5)*1.86 + ((clump.rg-.5)*turn)*.74;
                   float occlusion = 1.-.44*tips.a*(1.-tips.b)-.26*clump.a;
@@ -314,7 +319,7 @@ export function terrain(
         }
         float exposure = 1.;
         if(dist<565.){
-          float shade = texture2D(shadows,p/${shadeSpan}.).r;
+          float shade = textureGrad(shadows,p/${shadeSpan}.,pDx/${shadeSpan}.,pDy/${shadeSpan}.).r;
           exposure = mix(.32+.68*shade,1.,smoothstep(360.,565.,dist));
         }
         float shadeScale = mix(max(.16,detail),1.,max(pool,max(snow,land.w))*.82)

@@ -1,7 +1,8 @@
 import * as T from 'three'
-import { signedInland, region, runoff } from '../../worldsim'
+import { region, runoff } from '../../worldsim'
 import { cells } from '../patch'
 import { bank, clamp, river, smooth, waterWidth } from '../../land'
+import { hasRaisedFreshwater, raisedFreshwaterDepth } from './shoreline'
 
 type Surface = (x: number, z: number) => number
 
@@ -76,16 +77,11 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
   // Streaming refines nearby patches to 4 m or finer. The wet gravel
   // shader reaches zero opacity at 64 m, well before the 8 m LOD.
   const beachVisible = !region || spacing < 8
-  const raised = region && spacing <= 32 &&
-    region.hasFreshwater(positions[0], positions[2], spacing * cells, spacing <= 8 ? 0 : 14)
+  const raised = hasRaisedFreshwater(positions[0], positions[2], spacing * cells, spacing)
     ? new Float32Array(positions.length / 3) : undefined
   if (raised) {
-    for (let i = 0; i < raised.length; i++) {
-      const depth = signedInland(positions[3 * i], positions[3 * i + 2])
-      // Suppress sub-pixel runoff as the terrain grid coarsens. A lone
-      // wet vertex on a distant LOD otherwise flashes like a wide lake.
-      raised[i] = spacing <= 8 || depth > 1.4 ? depth : -2
-    }
+    for (let i = 0; i < raised.length; i++)
+      raised[i] = raisedFreshwaterDepth(positions[3 * i], positions[3 * i + 2], spacing)
   }
   const vertices = new Map<number, number>()
   function vertex(i: number, beach: boolean) {

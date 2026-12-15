@@ -113,7 +113,11 @@ export const highCountry = /* glsl */ `
     float crossFlow = p.x-8700.-380.*sin(bend);
     float s = crossFlow+62.*(broad.b-.5)+9.*(rough.b-.5);
     vec2 flow = vec2(s,p.y+.00034*s*s);
-    vec4 flutes = texture2D(field,flow/vec2(128.,885.));
+    float dsdy = -380.*cos(bend)/1950.;
+    vec2 sGrad = vec2(pDx.x+dsdy*pDx.y,pDy.x+dsdy*pDy.y);
+    vec2 flowDx = vec2(sGrad.x,pDx.y+.00068*s*sGrad.x);
+    vec2 flowDy = vec2(sGrad.y,pDy.y+.00068*s*sGrad.y);
+    vec4 flutes = textureGrad(field,flow/vec2(128.,885.),flowDx/vec2(128.,885.),flowDy/vec2(128.,885.));
     // Only the main tongue has a known flow frame. Its moraines and bands
     // end at its walls; any other ice keeps the zones and crevasses.
     float trunk = (1.-smoothstep(1000.,1350.,abs(crossFlow)))*(1.-smoothstep(-7700.,-7300.,p.y));

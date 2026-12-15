@@ -1,0 +1,187 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { fakeAudio } from '../tests/fake-audio'
+import { Sound } from './audio'
+import { aircraftSynth, controls, outputs, wheelSuffixes, type Control } from './audio/synth'
+import { Xbox } from './gamepad'
+import { Plane, neutral, step } from './flight'
+import { localPoint, river, strips, waterWidth, type Strip } from './land'
+import { sampleSurface } from './surface'
+
+const [spruce, , , copper, loon, split, blue, , , last] = strips
+
+function sample(s: Strip, across = 0, wet = 0) {
+  const { x, z } = localPoint(s, across, 0)
+  return sampleSurface(x, z, wet)
+}
+
+it('distinguishes graded strips, worn tracks, the apron and surrounding terrain', () => {
+  for (const strip of strips) expect(sample(strip).kind).toBe(strip.surface)
+  const track = sample(spruce, 1.07), edge = sample(spruce, 16.5)
+  expect(track.roll).toBe(1)
+  expect(track.compaction).toBeGreaterThan(sample(spruce).compaction)
+  expect(track.compaction).toBeGreaterThan(edge.compaction + 0.8)
+  expect(track.bump).toBeLessThan(edge.bump)
+  expect(track.roll).toBeLessThan(edge.roll)
+  expect(sampleSurface(-44, -5)).toMatchObject({ kind: 'gravel', compaction: 0.9 })
+  const shore = sampleSurface(river(0) + waterWidth(0) + 1, 0)
+  expect(shore.moisture).toBeGreaterThan(0.4)
+  expect(sample(spruce, 45).kind).toBe('tundra')
+  expect(sample(copper, 25).kind).toBe('rock')
+  expect(sample(blue, 30).kind).toBe('ice')
+  expect(sample(split, 1, 1).roll).toBeLessThan(sample(split, 1).roll)
+  for (const s of [loon, last]) {
+    const dry = sample(s), wet = sample(s, 0, 1)
+    expect(wet.moisture).toBe(1)
+    expect(wet.grip).toBeLessThan(dry.grip * 0.4)
+    expect(wet.brake).toBeLessThan(dry.brake * 0.4)
+  }
+})
+
+function landing(strip: Strip, wet = 0) {
+  const p = new Plane()
+  const start = localPoint(strip, 0, 140)
+  p.place(start.x, start.z, strip.heading)
+  p.surfaceWetness = wet
+  p.y += 0.18
+  p.vy = -0.8
+  p.ground = false
+  p.vx = strip.sin * 14
+  p.vz = -strip.cos * 14
+  let peak = 0, travel = 0
+  for (let i = 0; i < 45 / step && p.groundSpeed > 0.1; i++) {
+    p.tick({ ...neutral, pitch: 1, brake: true, engine: 0, rpm: 0 })
+    peak = Math.max(peak, p.gearCompression[0])
+    if (i > 1 / step && i < 3 / step) travel = Math.max(travel, p.gearCompression[0])
+  }
+  expect(p.crash).toBe('')
+  expect(p.groundSpeed).toBeLessThanOrEqual(0.1)
+  return { distance: Math.hypot(p.x - start.x, p.z - start.z), peak, travel, p }
+}
+
+it('stops sooner on sand and later on ice or wet grass at the same touchdown speed', () => {
+  const [sand, gravel, ice, grass, wet] = [landing(split), landing(spruce), landing(blue), landing(loon), landing(loon, 1)]
+  for (const result of [sand, gravel, ice, grass, wet]) {
+    expect(result.peak).toBeGreaterThan(0.12)
+    expect(result.peak).toBeLessThan(result.p.gear.travel)
+    for (const wheel of result.p.wheelContacts) expect(wheel.impacts).toBeGreaterThan(0)
+  }
+  expect(sand.distance).toBeLessThan(gravel.distance)
+  expect(ice.distance).toBeGreaterThan(gravel.distance * 2)
+  expect(wet.distance).toBeGreaterThan(grass.distance * 1.25)
+  expect(sand.travel).toBeGreaterThan(gravel.travel * 1.1)
+  expect(gravel.travel).toBeGreaterThan(ice.travel * 1.1)
+})
+
+it('pulls toward the loose wheel on either shoulder', () => {
+  for (const side of [-1, 0, 1]) {
+    const p = new Plane()
+    p.place(side * 15, spruce.z, 0)
+    p.vz = -12
+    for (let i = 0; i < 1.5 / step; i++) p.tick({ ...neutral, engine: 0, rpm: 0 })
+    const [left, right] = p.wheelContacts
+    if (!side) expect(Math.abs(p.heading)).toBeLessThan(0.001)
+    else {
+      expect(side * (right.surface!.roll - left.surface!.roll)).toBeGreaterThan(0.2)
+      expect(side * p.heading).toBeGreaterThan(0.002)
+    }
+  }
+})
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('carries individual wet grass impacts and rolling loads into separate bounded worklet channels', async () => {
+  const audio = fakeAudio()
+  for (const [name, value] of Object.entries(audio.globals)) vi.stubGlobal(name, value)
+  const sound = new Sound()
+  await sound.attach(audio.ctx)
+  const p = new Plane()
+  p.place(loon.x, loon.z, loon.heading)
+  p.surfaceWetness = 0.8
+  p.y += 0.25
+  p.ground = false
+  p.bank = 0.04
+  p.vy = -1.3
+  p.vz = -10
+  const state = { power: 0, speed: 10, wheels: p.wheelContacts }
+  sound.update(state)
+  const arrivals = [0, 0, 0]
+  for (let frame = 1; frame <= 45; frame++) {
+    for (let j = 0; j < 4; j++) {
+      p.tick({ ...neutral, engine: 0, rpm: 0 })
+      p.wheelContacts.forEach((w, i) => {
+        if (w.impacts) arrivals[i] ||= frame * 4 + j
+      })
+    }
+    sound.update(state)
+    if (p.wheelContacts.every(w => w.load > 0)) break
+  }
+  expect(arrivals.every(Boolean)).toBe(true)
+  expect(arrivals[0]).not.toBe(arrivals[1])
+  const values = Object.fromEntries(controls.map(name => [name, 0])) as Record<Control, number>
+  for (const call of audio.calls)
+    if (call.node.startsWith('worklet')) values[call.param as Control] = call.args[0]
+  for (const [i, side] of wheelSuffixes.entries()) {
+    const wheel = p.wheelContacts[i]
+    expect(values[`impact${side}`]).toBe(wheel.impacts)
+    expect(values[`impactLevel${side}`]).toBe(wheel.touchdown)
+    expect(values[`gravel${side}`]).toBe(0)
+    expect(values[`textureHz${side}`]).toBe(480)
+    expect(values[`moisture${side}`]).toBeCloseTo(0.8)
+    expect(values[`pressure${side}`]).toBeGreaterThan(0)
+    expect(values[`wheel${side}`]).toBeGreaterThan(5)
+  }
+  const Synth = aircraftSynth(controls)
+  const synth = new Synth(48000)
+  const out = outputs.map(([, count]) => Array.from({ length: count }, () => new Float32Array(128)))
+  synth.render(out, 128, values)
+  for (const channel of out[4]) {
+    const peak = Math.max(...channel.map(Math.abs))
+    expect(peak).toBeGreaterThan(0.01)
+    expect(peak).toBeLessThan(1)
+  }
+  // After lifting the left main, a fresh render should only roll the other two tyres.
+  values.wheel = 0
+  values.impact = values.impactRight = values.impactTail = 0
+  new Synth(48000).render(out, 128, values)
+  expect(out[4][0].every(x => x === 0)).toBe(true)
+  expect(out[4][1].some(x => x !== 0)).toBe(true)
+})
+
+it('keeps rough ground quiet when parked and limits controller pulses to the selected pad', () => {
+  const p = new Plane()
+  p.place(45, spruce.z, 0)
+  const pad = new Xbox()
+  const playEffect = vi.fn(async () => 'complete' as const)
+  const device = { connected: true, mapping: 'standard' as const, index: 0, axes: [1], buttons: [] }
+  pad.read([device])
+  pad.feedback(p.wheelContacts, 0)
+  pad.read([{ ...device, vibrationActuator: { playEffect } }])
+  for (let i = 0; i < 120; i++) p.tick({ ...neutral, engine: 0, rpm: 0 })
+  expect(p.groundSpeed).toBe(0)
+  pad.feedback(p.wheelContacts, 1000)
+  expect(playEffect).not.toHaveBeenCalled()
+  p.vz = -12
+  p.tick(neutral)
+  pad.feedback(p.wheelContacts, 1100)
+  pad.feedback(p.wheelContacts, 1116)
+  expect(playEffect).toHaveBeenCalledTimes(1)
+  p.wheelContacts[0].impacts++
+  p.wheelContacts[0].touchdown = 4
+  pad.feedback(p.wheelContacts, 1132)
+  expect(playEffect).toHaveBeenLastCalledWith('dual-rumble', expect.objectContaining({ strongMagnitude: 0.36 }))
+  pad.read([])
+  pad.feedback(p.wheelContacts, 1400)
+  expect(playEffect).toHaveBeenCalledTimes(2)
+})
+
+it('retains lateral slide on ice and sheds it on gravel', () => {
+  function drift(s: Strip) {
+    const p = new Plane()
+    p.place(s.x, s.z, s.heading)
+    p.vx = s.sin * 10 + s.cos * 2
+    p.vz = -s.cos * 10 + s.sin * 2
+    for (let i = 0; i < 0.5 / step; i++) p.tick({ ...neutral, engine: 0, rpm: 0 })
+    return Math.abs(p.vx * s.cos + p.vz * s.sin)
+  }
+  expect(drift(blue)).toBeGreaterThan(drift(spruce) + 1)
+})

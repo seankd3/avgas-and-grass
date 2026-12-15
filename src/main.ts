@@ -847,6 +847,7 @@ function tick() {
   p.weather.wind = world.weather.wind
   p.weather.temperature = world.weather.conditions.temp - 0.0065 * Math.max(0, p.y)
   p.weather.ice = world.weather.icing
+  p.surfaceWetness = world.weather.wetness
   if (mode === 'walk') return onFoot.step(step)
   // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick. With Y held the D-pad
   // works the flaps instead.
@@ -1485,9 +1486,6 @@ const audioState: AudioState = {
   drive: engineOut,
   crash: false,
   ground: true,
-  surface: 'gravel',
-  brake: 0,
-  touchdown: 0,
   vy: 0,
   pitch: 0,
   heading: 0,
@@ -1620,7 +1618,6 @@ function frame(now: number) {
   const simMs = worldStart - simStart
   world.update(camera, aircraftModel.root.position)
   // The Super Cub's sound: engine, prop, wind, gear and stall warning, panned with the pilot's head.
-  const heard = (p as Plane & { input?: Controls }).input
   audioState.power = p.throttle
   audioState.speed = p.speed
   audioState.groundSpeed = p.groundSpeed
@@ -1628,9 +1625,8 @@ function frame(now: number) {
   audioState.drive = engineSound()
   audioState.crash = !!p.crash || p.faults.seized
   audioState.ground = p.ground
-  audioState.surface = runway(p.x, p.z) ? 'gravel' : 'rough'
-  audioState.brake = Math.max(heard?.brakeLeft ?? 0, heard?.brakeRight ?? 0)
-  audioState.touchdown = p.touchdown
+  audioState.wheels = p.wheelContacts
+  if (!freeze && mode === 'flight' && !document.hidden) pad.feedback(p.wheelContacts, now)
   audioState.vy = p.vy
   audioState.pitch = p.pitch
   audioState.stallMargin = p.stallMargin

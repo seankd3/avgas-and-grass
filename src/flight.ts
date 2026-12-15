@@ -1,5 +1,6 @@
 import { inland } from './worldsim'
 import { contactHeight, clamp, runway, smooth, strips, worldBounds } from './land'
+import { displacement, sampleSurface, type Surface } from './surface'
 import * as Gear from './sim/gear'
 import { g, tires, type Wheels } from './sim/gear'
 import { Aero, type AeroOutput, type Surfaces } from './sim/aero'
@@ -119,6 +120,19 @@ export function heelBrakes(brake: number, side: number) {
   return { brakeLeft: side > 0.05 ? 0 : brake, brakeRight: side < -0.05 ? 0 : brake }
 }
 
+function wheelContact() {
+  return {
+    surface: undefined as Surface | undefined,
+    load: 0, // normal force, N
+    compressionVel: 0, // m/s along ground normal, positive on compression
+    speed: 0, slip: 0, // ground speed and lateral scrub, m/s
+    brake: 0,
+    // Counter and most recent sink rate (m/s) survive multiple fixed steps per frame.
+    impacts: 0, touchdown: 0,
+  }
+}
+export type WheelContact = ReturnType<typeof wheelContact>
+
 export class Plane {
   x = 0
   z = 0
@@ -146,6 +160,8 @@ export class Plane {
   slip = 0 // sideslip angle, positive with the relative wind from the right
   stalled = 0 // share of the wing past its stall, 0 attached to 1 fully stalled
   stallMargin = -1 // the most-stalled wing strip's angle past its stall, rad
+  surfaceWetness = 0
+  wheelContacts = [wheelContact(), wheelContact(), wheelContact()]
   gearCompression = [0, 0, 0] // left main, right main, tailwheel, m
   rumble = 0 // 0 smooth to 1 violent: how hard the gear is working over the ground
   ground = true
@@ -271,6 +287,11 @@ export class Plane {
     }
     return sim.mass
   }
+  private resetContacts() {
+    // Keep event counters monotonic so repositioning cannot trigger a touchdown.
+    for (const wheel of this.wheelContacts) Object.assign(wheel, wheelContact(), { impacts: wheel.impacts })
+    this.sim.track.reset()
+  }
   reset(from = 0, approach = false) {
     const s = strips[from]
     this.destination = 1 - from
@@ -292,7 +313,7 @@ export class Plane {
     this.gearCompression = approach ? [0, 0, 0] : this.gearRest
     this.crash = ''
     this.ground = true
-    this.sim.track.reset()
+    this.resetContacts()
     this.refit()
     this.sim.aero = new Aero(this.craft)
     this.omega = this.craft.engine.idleSpeed
@@ -400,7 +421,7 @@ export class Plane {
     }
     this.gearCompression = this.gearRest
     this.ground = true
-    this.sim.track.reset()
+    this.resetContacts()
   }
   swap() {
     if (!this.ground || this.groundSpeed > 0.1) return
@@ -553,8 +574,11 @@ export class Plane {
     // Each wheel meets the terrain under it, plus the rocks and tussocks off the strips. The strut
     // pushes along the ground's normal; the tire grips along and across the way it rolls.
     const struts = Gear.gear(this.wheels).map((s, i) => Damage.strut(s, i, this.damage))
+    for (const wheel of this.wheelContacts) {
+      wheel.load = wheel.compressionVel = wheel.speed = wheel.slip = wheel.brake = 0
+    }
     track.wet = 0
-    const contacts: { at: V3; load: number; n: V3; strut: Gear.Strut; wheel: number }[] = []
+    const contacts: { at: V3; load: number; n: V3; strut: Gear.Strut; wheel: number; surface: Surface }[] = []
     let working = 0,
       impact = 0, // how fast the wheels meet the ground
       wading = false,
@@ -576,7 +600,11 @@ export class Plane {
           h = heights[i]
         // On the river or a lake the tyre floats on the water and stands on the bed only where it's
         // shallow.
-        const [bed, top] = surfaces(h, this.x + at[0], this.z + at[2])
+        const wx = this.x + at[0], wz = this.z + at[2]
+        const [bed, top] = surfaces(h, wx, wz)
+        const wheel = this.wheelContacts[i]
+        const surface = sampleSurface(wx, wz, this.surfaceWetness, bed)
+        wheel.surface = surface
         const depth = s.radius - (this.y + at[1] - top)
         if (top > bed && depth > 0) {
           const bottom: V3 = [at[0], at[1] - s.radius, at[2]]
@@ -597,7 +625,7 @@ export class Plane {
           wading = true
           track.wet = Math.max(track.wet, Math.min(1, Math.hypot(vw[0], vw[2]) / 15))
         } else track.touching.delete('wheel' + i)
-        const ground = top > bed ? bed : h + Gear.bumps(this.x + at[0], this.z + at[2]) * this.gear.bumps
+        const ground = top > bed ? bed : h + displacement(surface, wx, wz, this.groundSpeed) * this.gear.bumps
         const x = (ground - (this.y + at[1])) * n[1] + s.radius
         const was = this.gearCompression[i] > 0
         this.gearCompression[i] = Math.max(0, x)
@@ -613,10 +641,16 @@ export class Plane {
         impact = Math.max(impact, rate)
         if (!was) Damage.touch(this.damage, track, i, rate, this.gear.sink, s.at)
         const load = Math.max(0, Gear.springForce(s, x) + s.damper * rate)
+        wheel.load = load
+        wheel.compressionVel = rate
+        if (!was && rate > 0) {
+          wheel.impacts++
+          wheel.touchdown = rate
+        }
         const force = scale(n, load)
         for (let k = 0; k < 3; k++) F[k] += force[k]
         torque(arm, force)
-        contacts.push({ at: arm, load, n, strut: s, wheel: i })
+        contacts.push({ at: arm, load, n, strut: s, wheel: i, surface })
       }
     } else {
       this.gearCompression.fill(0)
@@ -654,14 +688,13 @@ export class Plane {
     yr += ((M[2] - (Iyy - Ixx) * p * pq) / Izz) * dt
     // Tire friction as impulses solved together over a few passes, so the wheels act on one rigid
     // airframe: braked mains hold the plane on a slope while the tailwheel rolls free.
-    const rough = !runway(this.x, this.z)
     const rows: { at: V3; dir: V3; cap: number; mass: number; sum: number }[] = []
     const omega = (): V3 => [p * f[0] + pq * r[0] - yr * u[0], p * f[1] + pq * r[1] - yr * u[1], p * f[2] + pq * r[2] - yr * u[2]]
     const velocity = (at: V3): V3 => {
       const c = cross(omega(), at)
       return [this.vx + c[0], this.vy + c[1], this.vz + c[2]]
     }
-    for (const { at, load, n, strut: s, wheel } of contacts) {
+    for (const { at, load, n, strut: s, wheel, surface } of contacts) {
       if (!load) continue
       let along = unit(sub(f, scale(n, dot(f, n))))
       let across = cross(along, n)
@@ -680,10 +713,16 @@ export class Plane {
       }
       const slip = Math.atan2(dot(vc, across), Math.abs(dot(vc, along)) + 0.1)
       Damage.sideLoad(this.damage, wheel, dot(vc, across), load, weight, dt)
-      const braking = brakes[wheel] * Math.min(0.6 * load, this.gear.brake)
+      const contact = this.wheelContacts[wheel]
+      contact.speed = Math.hypot(dot(vc, along), dot(vc, across))
+      contact.slip = Math.abs(dot(vc, across))
+      contact.brake = brakes[wheel]
+      const braking = contact.brake * Math.min(0.6 * surface.brake * load, this.gear.brake)
       const castor = s.swivel ? smooth(0.6, 0.8, swing) : 0
-      const grip = s.grip * clamp(Math.abs(slip) / s.slip) * (1 - 0.8 * castor)
-      const rolling = (rough ? this.gear.rough : this.gear.roll) * load * Damage.rolling(this.damage, wheel) + braking
+      const grip = surface.grip * s.grip * clamp(Math.abs(slip) / s.slip) * (1 - 0.8 * castor)
+      // On muskeg, preserve the difference in flotation between tyre sizes.
+      const resistance = this.gear.roll * surface.roll + this.gear.sinkDrag * surface.softness
+      const rolling = resistance * load * Damage.rolling(this.damage, wheel) + braking
       for (const [dir, limit] of [[along, rolling], [across, grip * load]] as const) {
         const arm = cross(at, dir)
         const k = 1 / mass + dot(arm, f) ** 2 / Ixx + dot(arm, r) ** 2 / Iyy + dot(arm, u) ** 2 / Izz
@@ -710,8 +749,8 @@ export class Plane {
     // and on about its main axle, where both mains only roll. Rolling, the footprint renews and
     // twists easily, so it fades with the tyre's rolling speed.
     let bore = 0
-    for (const { at, load, strut: s } of contacts)
-      bore += (s.grip * load * s.patch) / (1 + Math.abs(dot(velocity(at), f)) / 0.5)
+    for (const { at, load, strut: s, surface } of contacts)
+      bore += (surface.grip * s.grip * load * s.patch) / (1 + Math.abs(dot(velocity(at), f)) / 0.5)
     const twist = (bore * dt) / Izz
     yr -= clamp(yr, -twist, twist)
     // A plane resting on its wheels comes to rest exactly instead of creeping.

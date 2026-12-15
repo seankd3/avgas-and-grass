@@ -1,5 +1,4 @@
 import { section, span, tipZ } from '../airframe/planform'
-import { noise, runway } from '../land'
 import { compile, defaultLoad, massProperties, type Craft } from './parts/compile'
 
 // Landing gear: two bungee main legs on tires and a leaf-spring tailwheel. Each wheel is a sprung,
@@ -8,7 +7,7 @@ export const g = 9.81
 export const threePoint = compile().gear.threePoint // default (tundra) attitude
 
 // radius m (the drawn tyre; its drag and mass are the parts list's); sink: the touchdown descent
-// rate the gear survives, m/s; roll and rough: rolling friction on gravel and off the strip;
+// rate the gear survives, m/s; roll: gravel friction; sinkDrag: additional drag from a narrow tyre sinking into soft soil;
 // brake: the most a heel brake holds on one wheel, N: a PA-18's drum brake about 250 N m at the
 // axle (judgement: enough to hold a run-up, not a full-power static run, as Cub pilots describe
 // them), so the bigger tyre brakes less (a locked tire still skids beyond its grip); spring N/m and
@@ -19,8 +18,8 @@ function dimensions(name: 'Tundra' | 'Standard') {
   return { radius, width, threePoint, clearance, brake: 250 / radius }
 }
 export const tires = {
-  Tundra: { ...dimensions('Tundra'), sink: 5.5, roll: 0.045, rough: 0.07, spring: 30000, travel: 0.3, bumps: 0.5 },
-  Standard: { ...dimensions('Standard'), sink: 3.6, roll: 0.025, rough: 0.18, spring: 45000, travel: 0.18, bumps: 1 },
+  Tundra: { ...dimensions('Tundra'), sink: 5.5, roll: 0.045, sinkDrag: 0, spring: 30000, travel: 0.3, bumps: 0.5 },
+  Standard: { ...dimensions('Standard'), sink: 3.6, roll: 0.025, sinkDrag: 0.14, spring: 45000, travel: 0.18, bumps: 1 },
 }
 export type Wheels = keyof typeof tires
 export type Tire = (typeof tires)[Wheels]
@@ -90,12 +89,6 @@ export const gear = (w: Wheels) => {
 export function springForce(s: Strut, x: number) {
   const c = Math.min(x, 1.5 * s.travel)
   return s.spring * c * (1 + 2 * (c / s.travel) ** 3)
-}
-
-// Rocks, tussocks and ruts off the strips; the graded gravel is nearly smooth.
-export function bumps(x: number, z: number) {
-  if (runway(x, z)) return 0.012 * (noise(x * 0.9, z * 0.9) - 0.5)
-  return 0.14 * (noise(x / 1.4, z / 1.4) - 0.5) + 0.07 * (noise(x / 0.45 + 31, z / 0.45 + 7) - 0.5)
 }
 
 // Points that hit the ground when the plane leans too far: wingtips and the propeller disc.

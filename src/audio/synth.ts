@@ -9,6 +9,13 @@ declare const sampleRate: number
 
 export const processorName = 'gg-aircraft'
 
+// Unsuffixed controls are the left wheel and support single-surface offline renders.
+export const wheelSuffixes = ['', 'Right', 'Tail'] as const
+const wheelParams = [
+  'wheel', 'gravel', 'bumpy', 'brake', 'impact', 'impactLevel',
+  'textureHz', 'textureQ', 'textureGain', 'moisture', 'scrub', 'pressure',
+] as const
+
 /** Control inputs, one value per render block. */
 export const controls = [
   'rpm', // crankshaft rpm
@@ -21,24 +28,19 @@ export const controls = [
   'load', // prop thrust loading, 0..1
   'asym', // prop disk asymmetry from yaw and angle of attack, 0..1
   'door', // door or window open, 0..1
-  'wheel', // wheel speed on the ground, m/s (0 in the air)
-  'gravel', // loose gravel under the tires, 0..1
-  'bumpy', // rough, uneven ground, 0..1
-  'brake', // brake pressure, 0..1
+  ...wheelSuffixes.flatMap(side => wheelParams.map(key => `${key}${side}` as const)),
   'stall', // stall warning vane, 0..1
   'reed', // 0 electric horn, 1 reed whistle
-  'impact', // a counter: each change is a touchdown
-  'impactLevel', // touchdown sink rate, m/s
 ] as const
 export type Control = (typeof controls)[number]
 
-/** Output buses, each mono or stereo. */
+/** Output buses, with a channel for each spatial source. */
 export const outputs = [
   ['exhaust', 2], // left and right exhaust stacks
   ['mechanical', 1], // valve train, induction, starter, cooling ticks
   ['prop', 1],
   ['air', 2], // wind, fabric, whistles, open door
-  ['ground', 1], // tires, gravel, gear rattle, brakes, touchdown
+  ['ground', 3], // tires, gravel, gear rattle, brakes, touchdown
   ['warning', 1], // stall horn
 ] as const
 
@@ -238,6 +240,148 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     return 0
   }
 
+  class Wheel {
+    // Ground
+    rumble: Biquad
+    rumble2: Biquad
+    rattle: Mode[]
+    stones: Mode[]
+    tick: Biquad
+    tickEnv = 0
+    crunch: Biquad
+    crunchLp: Biquad
+    crunchEnv = 0
+    swish: Biquad
+    squealPhase = 0
+    squealOn: Wander
+    grind: Biquad
+    thumpModes: Mode[]
+    thumpNoise = 0
+    thumpLp: Biquad
+    chirp: Biquad
+    chirpEnv = 0
+    lastImpact = 0
+    wet: Biquad
+    rng: Rng
+    side: string
+    active = 0
+
+    constructor(rate: number, rng: Rng, side: string) {
+      this.rng = rng
+      this.side = side
+      const bq = (type: string, f: number, q: number) => new Biquad(rate, type, f, q)
+      this.wet = bq('bandpass', 4600, 0.75)
+      this.rumble = bq('lowpass', 60, 0.9)
+      this.rumble2 = bq('bandpass', 32, 2)
+      // Bungee cord gear legs and brake hardware.
+      this.rattle = [430, 615, 980, 1370].map((f) => new Mode(rate, f, 0.022))
+      // Stones flicked against the fabric belly: each one retunes a heavily damped panel, so the
+      // hits are dull taps, never a run of pitched blips.
+      this.stones = [0, 1, 2].map(() => new Mode(rate, 300, 0.005))
+      this.tick = bq('lowpass', 2600, 0.7)
+      this.crunch = bq('highpass', 350, 0.7)
+      this.crunchLp = bq('lowpass', 2200, 0.7)
+      this.swish = bq('bandpass', 3200, 0.9)
+      this.squealOn = new Wander(rng, 2.5, rate)
+      this.grind = bq('bandpass', 900, 2)
+      this.thumpModes = [new Mode(rate, 52, 0.11), new Mode(rate, 96, 0.07), new Mode(rate, 175, 0.045)]
+      this.thumpLp = bq('lowpass', 700, 0.7)
+      this.chirp = bq('bandpass', 1250, 3)
+    }
+
+    render(ground: Float32Array, frames: number, v: Record<string, number>, rate: number, time: number) {
+      const { side, rng } = this
+      const roll = v['wheel' + side], impact = v['impact' + side]
+      // Let resonances die away, then skip unloaded wheels in flight.
+      if (roll > 0.05 || impact !== this.lastImpact) this.active = rate * 1.5
+      if (this.active <= 0) {
+        ground.fill(0)
+        return
+      }
+      this.active -= frames
+      const gravel = v['gravel' + side], bumpy = v['bumpy' + side], brake = v['brake' + side]
+      const moisture = v['moisture' + side], scrub = v['scrub' + side]
+      const textureGain = v['textureGain' + side]
+      const pressure = v['textureHz' + side] ? v['pressure' + side] : 1
+      const { throttle, load } = v
+      this.swish.set('bandpass', v['textureHz' + side] || 3200, v['textureQ' + side] || 0.9)
+      this.squealOn.step()
+      this.rumble.set('lowpass', 45 + roll * 4 + bumpy * 30, 0.9)
+      this.crunch.set('highpass', 350 + roll * 15, 0.7)
+      if (impact !== this.lastImpact) {
+        this.lastImpact = impact
+        const level = clamp(v['impactLevel' + side] / 2.5, 0, 1.6)
+        for (let i = 0; i < 3; i++) this.thumpModes[i].strike(level * [1, 0.6, 0.35][i])
+        this.thumpNoise = level
+        for (const m of this.rattle) m.strike(level * 0.25 * rng.next())
+        this.chirpEnv = level * clamp(roll / 20) * (1 - gravel * 0.6)
+        this.crunchEnv += level * gravel
+      }
+      for (let i = 0; i < frames; i++) {
+        const frac = i / frames
+        // ---------- Ground ----------
+        let g = 0
+        if (roll > 0.05 || this.crunchEnv > 1e-4) {
+          const moving = smoothstep(0.05, 3, roll)
+          const rumble = this.rumble.run(rng.bi()) * moving * (0.12 + 0.5 * bumpy + 0.15 * gravel) * (0.4 + roll / 25)
+          const thud = this.rumble2.run(rng.bi()) * moving * bumpy * 0.8
+          // The gear legs and brake hardware clank over a sharp bump now and then: about once a
+          // second rolling fast on gravel, a few times a second on rough ground.
+          if (rng.next() < ((roll / 30) * (0.15 + bumpy) * 6) / rate) {
+            const m = this.rattle[Math.floor(rng.next() * 4)]
+            m.strike((0.03 + 0.1 * bumpy) * (0.5 + rng.next()))
+          }
+          // Gravel under big soft tyres: a dull crunch of stones rolled over, heard through the floor.
+          const crunchRate = gravel * roll * 20
+          if (rng.next() < crunchRate / rate) this.crunchEnv += 0.04 + 0.08 * rng.next()
+          // Stones flicked against the fabric belly by the tyres and the prop wash: a tap and a thump.
+          const flung = gravel * (roll * 1.6 + throttle * smoothstep(0.1, 0.5, load) * 6)
+          if (rng.next() < flung / rate) {
+            const m = this.stones[Math.floor(rng.next() * this.stones.length)]
+            m.tune(150 + 350 * rng.next(), 0.003 + 0.004 * rng.next())
+            const a = 0.06 + 0.12 * rng.next()
+            m.pluck(a)
+            this.tickEnv += a * 0.7
+          }
+          this.crunchEnv *= 0.9975
+          const crunch = this.crunchLp.run(this.crunch.run(rng.bi())) * this.crunchEnv * 0.5
+          const grain = this.swish.run(rng.bi()) * textureGain * (1 + scrub * 1.5)
+          const spray = this.wet.run(rng.bi()) * moisture * clamp(roll / 22) * 0.115
+          const swish = (grain + spray) * moving
+          g = rumble + thud + crunch + swish
+        }
+        for (const m of this.rattle) g += m.run()
+        for (const m of this.stones) g += m.run()
+        if (this.tickEnv > 1e-4) {
+          g += this.tick.run(rng.bi()) * this.tickEnv
+          this.tickEnv *= 0.985
+        }
+        // Brakes squeal near walking pace and grind faster.
+        if (brake > 0.01 && roll > 0.2) {
+          const slow = smoothstep(0.2, 1.5, roll) * (1 - smoothstep(6, 14, roll))
+          const on = smoothstep(0.45, 0.65, this.squealOn.at(frac))
+          this.squealPhase += (2950 + 120 * Math.sin(TAU * 5.3 * (time + i / rate))) / rate
+          this.squealPhase -= Math.floor(this.squealPhase)
+          const sq = Math.sin(TAU * this.squealPhase) + 0.3 * Math.sin(2 * TAU * this.squealPhase)
+          g += sq * brake * slow * on * 0.05 + this.grind.run(rng.bi()) * brake * smoothstep(0.2, 4, roll) * 0.08
+        }
+        // Touchdown: the airframe thumps on the bungees, the tires chirp or the gravel sprays.
+        let thump = 0
+        for (const m of this.thumpModes) thump += m.run()
+        if (this.thumpNoise > 1e-4) {
+          thump += this.thumpLp.run(rng.bi()) * this.thumpNoise
+          this.thumpNoise *= 0.9992
+        }
+        if (this.chirpEnv > 1e-4) {
+          thump += this.chirp.run(rng.bi()) * this.chirpEnv * 0.5
+          this.chirpEnv *= 0.9994
+        }
+        // Bound simultaneous hard impacts before the three sources reach the cabin mix.
+        ground[i] = Math.tanh(g * pressure + thump * (side === 'Tail' ? 0.19 : 0.42))
+      }
+    }
+  }
+
   // Firing order 1-3-2-4. The odd cylinders breathe through the right stack, the even ones the
   // left. Each cylinder has its own strength, pulse width and timing so the engine never sounds
   // like a perfect pulse train.
@@ -301,26 +445,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     doorRush: Biquad
     buffetLp: Biquad
     buffetPhase = 0
-    // Ground
-    rumble: Biquad
-    rumble2: Biquad
-    rattle: Mode[]
-    stones: Mode[]
-    tick: Biquad
-    tickEnv = 0
-    crunch: Biquad
-    crunchLp: Biquad
-    crunchEnv = 0
-    swish: Biquad
-    squealPhase = 0
-    squealOn: Wander
-    grind: Biquad
-    thumpModes: Mode[]
-    thumpNoise = 0
-    thumpLp: Biquad
-    chirp: Biquad
-    chirpEnv = 0
-    lastImpact = 0
+    wheels: Wheel[]
     // Warning
     hornPhase = 0
     hornRes: Biquad
@@ -373,22 +498,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
       this.lockWire = new Wander(rng, 0.4, rate)
       this.doorRush = bq('lowpass', 1500, 0.6)
       this.buffetLp = bq('lowpass', 110, 0.9)
-      this.rumble = bq('lowpass', 60, 0.9)
-      this.rumble2 = bq('bandpass', 32, 2)
-      // Bungee cord gear legs and brake hardware.
-      this.rattle = [430, 615, 980, 1370].map((f) => new Mode(rate, f, 0.022))
-      // Stones flicked against the fabric belly: each one retunes a heavily damped panel, so the
-      // hits are dull taps, never a run of pitched blips.
-      this.stones = [0, 1, 2].map(() => new Mode(rate, 300, 0.005))
-      this.tick = bq('lowpass', 2600, 0.7)
-      this.crunch = bq('highpass', 350, 0.7)
-      this.crunchLp = bq('lowpass', 2200, 0.7)
-      this.swish = bq('bandpass', 3200, 0.9)
-      this.squealOn = new Wander(rng, 2.5, rate)
-      this.grind = bq('bandpass', 900, 2)
-      this.thumpModes = [new Mode(rate, 52, 0.11), new Mode(rate, 96, 0.07), new Mode(rate, 175, 0.045)]
-      this.thumpLp = bq('lowpass', 700, 0.7)
-      this.chirp = bq('bandpass', 1250, 3)
+      this.wheels = ['', 'Right', 'Tail'].map((side, i) => new Wheel(rate, new Rng(seed + 17 + i), side))
       this.hornRes = bq('bandpass', 2750, 3)
       this.chatter = new Wander(rng, 6, rate)
     }
@@ -434,8 +544,6 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
       this.wire.set('bandpass', 38 * air + 100, 28)
       this.gap.set('bandpass', 1500 + 30 * air, 14)
       this.doorRush.set('lowpass', 900 + 45 * air, 0.6)
-      this.rumble.set('lowpass', 45 + v.wheel * 4 + v.bumpy * 30, 0.9)
-      this.crunch.set('highpass', 350 + v.wheel * 15, 0.7)
     }
 
     render(out: Float32Array[][], frames: number, next: Record<Control, number>) {
@@ -444,33 +552,23 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
         rate = this.rate
       // Controls hold for the block (128 samples); the AudioParams ease them between blocks.
       for (const k in next) v[k] = next[k as Control]
-      const impact = v.impact
       const exL = out[0][0],
         exR = out[0][1] ?? out[0][0],
         mech = out[1][0],
         prop = out[2][0],
         airL = out[3][0],
         airR = out[3][1] ?? out[3][0],
-        ground = out[4][0],
         warn = out[5][0]
-      if (impact !== this.lastImpact) {
-        this.lastImpact = impact
-        const level = clamp(v.impactLevel / 2.5, 0.06, 1.6)
-        for (let i = 0; i < 3; i++) this.thumpModes[i].strike(level * [1, 0.6, 0.35][i])
-        this.thumpNoise = level
-        for (const m of this.rattle) m.strike(level * 0.25 * rng.next())
-        this.chirpEnv = level * clamp(v.wheel / 20) * (1 - v.gravel * 0.6)
-        this.crunchEnv += level * v.gravel
-      }
+      for (let i = 0; i < this.wheels.length; i++) this.wheels[i].render(out[4][i], frames, v, rate, this.t)
       this.retune()
       const strutGate = smoothstep(18, 28, v.airspeed) * (1 - smoothstep(55, 70, v.airspeed))
       // Prop harmonic weights: richer as the tips near Mach 0.8 and the blades load up.
       const blockMach = (Math.PI * 1.88 * (v.rpm / 60)) / 343
       const tilt = 2.3 - (1.4 * clamp(blockMach - 0.45, 0, 0.4)) / 0.4 - 0.4 * v.load
       for (let h = 1; h <= 10; h++) this.harmonics[h - 1] = Math.pow(h, -tilt)
-      const wanders = [this.wobble, this.gust, this.flutter, this.lockStrut, this.lockWire, this.squealOn, this.chatter]
+      const wanders = [this.wobble, this.gust, this.flutter, this.lockStrut, this.lockWire, this.chatter]
       for (const w of wanders) w.step()
-      const { rpm, combustion, rough, starter, cooling, throttle, airspeed, load, asym, door, wheel, gravel, bumpy, brake, stall, reed } = v
+      const { rpm, combustion, rough, starter, cooling, throttle, airspeed, load, asym, door, stall, reed } = v
       for (let i = 0; i < frames; i++) {
         this.t += 1 / rate
         const frac = i / frames
@@ -626,64 +724,6 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
         }
         airL[i] = al
         airR[i] = ar
-
-        // ---------- Ground ----------
-        let g = 0
-        const roll = wheel
-        if (roll > 0.05 || this.crunchEnv > 1e-4) {
-          const moving = smoothstep(0.05, 3, roll)
-          const rumble = this.rumble.run(rng.bi()) * moving * (0.12 + 0.5 * bumpy + 0.15 * gravel) * (0.4 + roll / 25)
-          const thud = this.rumble2.run(rng.bi()) * moving * bumpy * 0.8
-          // The gear legs and brake hardware clank over a sharp bump now and then: about once a
-          // second rolling fast on gravel, a few times a second on rough ground.
-          if (rng.next() < ((roll / 30) * (0.15 + bumpy) * 6) / rate) {
-            const m = this.rattle[Math.floor(rng.next() * 4)]
-            m.strike((0.03 + 0.1 * bumpy) * (0.5 + rng.next()))
-          }
-          // Gravel under big soft tyres: a dull crunch of stones rolled over, heard through the floor.
-          const crunchRate = gravel * roll * 20
-          if (rng.next() < crunchRate / rate) this.crunchEnv += 0.04 + 0.08 * rng.next()
-          // Stones flicked against the fabric belly by the tyres and the prop wash: a tap and a thump.
-          const flung = gravel * (roll * 1.6 + throttle * smoothstep(0.1, 0.5, load) * 6)
-          if (rng.next() < flung / rate) {
-            const m = this.stones[Math.floor(rng.next() * this.stones.length)]
-            m.tune(150 + 350 * rng.next(), 0.003 + 0.004 * rng.next())
-            const a = 0.06 + 0.12 * rng.next()
-            m.pluck(a)
-            this.tickEnv += a * 0.7
-          }
-          this.crunchEnv *= 0.9975
-          const crunch = this.crunchLp.run(this.crunch.run(rng.bi())) * this.crunchEnv * 0.5
-          const swish = this.swish.run(rng.bi()) * bumpy * moving * 0.05 * (1 - gravel)
-          g = rumble + thud + crunch + swish
-        }
-        for (const m of this.rattle) g += m.run()
-        for (const m of this.stones) g += m.run()
-        if (this.tickEnv > 1e-4) {
-          g += this.tick.run(rng.bi()) * this.tickEnv
-          this.tickEnv *= 0.985
-        }
-        // Brakes squeal near walking pace and grind faster.
-        if (brake > 0.01 && roll > 0.2) {
-          const slow = smoothstep(0.2, 1.5, roll) * (1 - smoothstep(6, 14, roll))
-          const on = smoothstep(0.45, 0.65, this.squealOn.at(frac))
-          this.squealPhase += (2950 + 120 * Math.sin(TAU * 5.3 * this.t)) / rate
-          this.squealPhase -= Math.floor(this.squealPhase)
-          const sq = Math.sin(TAU * this.squealPhase) + 0.3 * Math.sin(2 * TAU * this.squealPhase)
-          g += sq * brake * slow * on * 0.05 + this.grind.run(rng.bi()) * brake * smoothstep(0.2, 4, roll) * 0.08
-        }
-        // Touchdown: the airframe thumps on the bungees, the tires chirp or the gravel sprays.
-        let thump = 0
-        for (const m of this.thumpModes) thump += m.run()
-        if (this.thumpNoise > 1e-4) {
-          thump += this.thumpLp.run(rng.bi()) * this.thumpNoise
-          this.thumpNoise *= 0.9992
-        }
-        if (this.chirpEnv > 1e-4) {
-          thump += this.chirp.run(rng.bi()) * this.chirpEnv * 0.5
-          this.chirpEnv *= 0.9994
-        }
-        ground[i] = g + thump
 
         // ---------- Stall warning ----------
         let w = 0

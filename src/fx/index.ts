@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { anchors } from '../airframe/lights'
 import type { Plane } from '../flight'
-import { altitude, apron, clamp, ice, random, runway, smooth, stripDistance, strips } from '../land'
+import { altitude, clamp, random, runway, smooth, stripDistance, strips } from '../land'
+import { sampleSurface } from '../surface'
 import type { Atmosphere } from '../weather/atmosphere'
 import { flush, grass } from './brush'
 import { heat, outlet, rotation } from './engine'
@@ -68,7 +69,6 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     prop?.update(dt, rpm, seated, walking, started)
     jet.update(time, running ? rpm : 0, seated)
     const power = smooth(420, 2450, rpm) * (0.36 + 0.64 * p.throttle)
-    const speed = clamp(p.speed / 24)
     const air = weather.sample(root.position)
     const cold = smooth(5, -8, air.temp)
     const ground = p.ground || root.position.y < 2.2
@@ -181,25 +181,23 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       }
       world(axle.position)
       const h = altitude(point.x, point.z)
-      const surface =
-        runway(point.x, point.z)?.surface ??
-        (apron(point.x, point.z) < 0
-          ? 'gravel'
-          : h < 2.5
-            ? 'sand'
-            : ice(point.x, point.z) > 0.3
-              ? 'ice'
-              : 'grass')
+      const wheel = p.wheelContacts[i]
+      // Posed aircraft (before their first physics step) have only the axle transform.
+      const patch = wheel.surface ?? sampleSurface(point.x, point.z, wet, h)
+      const surface = patch.kind
+      const scatter = 1 - patch.compaction * 0.48
       const depth = point.y - p.gear.radius
-      const load = clamp(p.gearCompression[i] / 0.105)
+      const load = clamp(wheel.surface ? wheel.load / 3200 : p.gearCompression[i] / 0.105)
       const contact = p.ground && load > 0
+      const velocity = wheel.surface ? (contact ? wheel.speed : p.groundSpeed) : p.speed
+      const speed = clamp(velocity / 24)
       const skim = h <= 0 && depth < 0.105 && depth > -0.85
       const splash = skim || (contact && rain.touches(point))
       point.y = Math.max(h, 0) + 0.014
-      if (splash && p.speed > 0.45) {
+      if (splash && velocity > 0.45) {
         if (skim) lines.foam(i, point, time)
         else lines.breakTrail(i)
-        const force = (skim ? 1 : 0.62) * clamp(0.19 + speed + 0.16 * Math.abs(p.vy))
+        const force = (skim ? 1 : 0.62 * scatter) * clamp(0.19 + speed + 0.16 * Math.abs(p.vy))
         const burst = p.crash && skim ? 32 : 0
         for (let j = count(2 + i, force * 221) + burst; j > 0; j--) {
           const v = rng() * force
@@ -212,7 +210,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
             0.43 + v * 0.58,
             sign * (0.58 + v * 5.6),
             1 + v * 5.3,
-            1 + spread() * 2 - p.speed * 0.29,
+            1 + spread() * 2 - velocity * 0.29,
             h <= 0 ? 0 : h,
           )
         }
@@ -226,23 +224,23 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
             0.53 + rng() * 0.65,
             sign * (1 + rng() * 2.4),
             force * (1.2 + 2.1 * rng()),
-            1 + rng() * 2 - p.speed * 0.29,
+            1 + rng() * 2 - velocity * 0.29,
             point.y - 0.02,
           )
         continue
       }
       const powder = snow || surface === 'ice'
       const loose = powder || surface === 'sand' || surface === 'gravel'
-      const brake = (i ? p.input.brakeRight : p.input.brakeLeft) ?? Number(p.input.brake)
-      const skid = clamp(brake * speed * 1.5 + Math.abs(p.vx * right.x + p.vz * right.z) * 0.34)
-      if (contact && loose && p.speed > 0.15 && h > 0)
-        lines.tire(i, point, time, p.gear.radius * 0.36, skid, powder)
+      const brake = wheel.brake
+      const skid = clamp(brake * speed * 1.5 + wheel.slip * 0.34)
+      if (contact && (loose || surface === 'grass' || surface === 'tundra') && velocity > 0.15 && h > 0)
+        lines.tire(i, point, time, p.gear.radius * 0.36, skid * scatter, powder)
       else lines.breakTrail(i)
       if (!loose || h <= 0 || !p.ground) continue
-      const dry = powder ? 1 : 1 - smooth(0.02, 0.48, wet)
+      const dry = powder ? 1 : 1 - smooth(0.02, 0.48, patch.moisture)
       const roll = contact ? speed * (0.5 + load * 0.37 + p.rumble * 0.4 + skid * 0.45) : 0
       const wash = power * (1 - 0.42 * speed)
-      const force = dry * (roll + wash)
+      const force = dry * scatter * (roll + wash)
       const dust = powder ? frost : surface === 'sand' ? sand : gravel
       for (let j = count(4 + i, force * 59); j > 0; j--) {
         world(axle.position)
@@ -258,7 +256,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
           1.4 + rng() * 1.95,
           sign * (0.65 + rng() * 2.94),
           0.26 + rng() * (1.35 + p.rumble),
-          blown ? 2.5 + power * (6 + rng() * 12) : 2 - p.speed * 0.32,
+          blown ? 2.5 + power * (6 + rng() * 12) : 2 - velocity * 0.32,
           h,
         )
       }

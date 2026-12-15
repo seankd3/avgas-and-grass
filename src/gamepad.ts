@@ -1,3 +1,9 @@
+import type { WheelContact } from './flight'
+
+type Pad = Pick<Gamepad, 'index' | 'connected' | 'mapping' | 'axes' | 'buttons'> & {
+  vibrationActuator?: Pick<GamepadHapticActuator, 'playEffect'>
+}
+
 // Browser standard layout, named for the labels on an Xbox controller.
 export const button = {
   a: 0,
@@ -105,9 +111,35 @@ export class Xbox {
     this.consumedA = true
   }
 
+  private actuator?: Pad['vibrationActuator']
+  private impacts = [0, 0, 0]
+  private nextPulse = 0
+
+  feedback(wheels: readonly WheelContact[], now: number) {
+    let hit = 0, buzz = 0
+    for (let i = 0; i < wheels.length; i++) {
+      const w = wheels[i]
+      if (w.impacts !== this.impacts[i]) hit = Math.max(hit, w.touchdown * (i === 2 ? 0.45 : 1))
+      this.impacts[i] = w.impacts
+      if (w.load > 0 && w.surface)
+        buzz = Math.max(buzz, w.surface.roughness * Math.min(1, w.speed / 12) * (0.5 + Math.abs(w.compressionVel)))
+    }
+    if (!this.actuator?.playEffect || (hit < 0.35 && (now < this.nextPulse || buzz < 0.15))) return
+    this.nextPulse = now + 120
+    try {
+      void this.actuator.playEffect('dual-rumble', {
+        duration: hit >= 0.35 ? 90 : 65,
+        strongMagnitude: Math.min(0.36, hit * 0.1),
+        weakMagnitude: Math.min(0.14, buzz * 0.18),
+      }).catch(() => {})
+    } catch {
+      // Unsupported effect or disconnected between polling and playback.
+    }
+  }
+
   // Take one snapshot per rendered frame. Fixed-rate simulation ticks share
   // the same analog values, while menu and interaction taps fire just once.
-  read(pads: readonly (Pick<Gamepad, 'index' | 'connected' | 'mapping' | 'axes' | 'buttons'> | null)[]) {
+  read(pads: readonly (Pad | null)[]) {
     // An idle controller (including a virtual pad) must not claim the pilot seat.
     const pad = pads.find((p) => {
       if (!p?.connected || p.mapping !== 'standard') return false
@@ -121,6 +153,7 @@ export class Xbox {
     })
     this.disconnected = this.index !== undefined && !pad
     this.index = pad?.index
+    this.actuator = pad?.vibrationActuator
     let held = 0
     pad?.buttons.forEach((b, i) => {
       if (b.pressed) held |= 1 << i

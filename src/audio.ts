@@ -10,7 +10,9 @@ import {
 } from './audio/engine'
 import { Mixer, type Bus } from './audio/mixer'
 import { absorptionCutoff, directivity, seat, sources, type Pose, type Source } from './audio/space'
-import { controls, outputs, processorName, workletSource, type Control } from './audio/synth'
+import type { WheelContact } from './flight'
+import type { SurfaceKind } from './surface'
+import { controls, outputs, wheelSuffixes, processorName, workletSource, type Control } from './audio/synth'
 
 export type { Bus } from './audio/mixer'
 export type { Pose } from './audio/space'
@@ -27,7 +29,8 @@ export type AudioState = Mixture & {
   crash?: boolean // the prop hit something: the engine stops dead
   ground?: boolean // wheels on the ground
   groundSpeed?: number // m/s over the ground: what the tyres roll at (airspeed if not given)
-  surface?: 'gravel' | 'rough' | 'grass' // under the wheels: a strip is gravel, off it is rough
+  surface?: SurfaceKind | 'rough' // single-surface offline scenarios
+  wheels?: readonly WheelContact[]
   brake?: number | boolean // 0..1
   touchdown?: number // sink rate at the last touchdown, m/s (Plane.touchdown)
   vy?: number // vertical speed, m/s
@@ -40,6 +43,16 @@ export type AudioState = Mixture & {
   aircraft?: Pose // the airplane's model root; needed with `listener`
 }
 
+// Centre frequency, resonance and level of the tyre noise under the gear rattle.
+const textures: Record<SurfaceKind, [number, number, number]> = {
+  gravel: [1300, 1, 0.023],
+  grass: [480, 0.66, 0.15],
+  sand: [1700, 0.55, 0.105],
+  ice: [4300, 5, 0.086],
+  rock: [240, 2, 0.32],
+  tundra: [115, 1, 0.4],
+}
+
 // Output levels for each synth bus into the mix, tuned so cruise sits near -17 dBFS RMS in the
 // cabin, idle about 13 dB lower, and only a hard landing reaches the limiter.
 const level = { exhaust: 0.5, mechanical: 0.45, prop: 0.45, air: 0.5, ground: 0.65, warning: 0.3 }
@@ -48,7 +61,9 @@ const panned: { source: Source; output: number; channel: number; bus: Bus; gain:
   { source: 'stackRight', output: 0, channel: 1, bus: 'engine', gain: level.exhaust },
   { source: 'engine', output: 1, channel: 0, bus: 'engine', gain: level.mechanical },
   { source: 'prop', output: 2, channel: 0, bus: 'engine', gain: level.prop },
-  { source: 'gear', output: 4, channel: 0, bus: 'environment', gain: level.ground },
+  { source: 'gearLeft', output: 4, channel: 0, bus: 'environment', gain: level.ground },
+  { source: 'gearRight', output: 4, channel: 1, bus: 'environment', gain: level.ground },
+  { source: 'tailwheel', output: 4, channel: 2, bus: 'environment', gain: level.ground },
   { source: 'stallHorn', output: 5, channel: 0, bus: 'effects', gain: level.warning },
 ]
 
@@ -294,7 +309,6 @@ export class Sound {
       if (state.ground && this.lastGround === false) this.impacts++
       this.lastGround = state.ground
     }
-    const surface = state.surface ?? 'gravel'
     this.setParam('rpm', out.rpm, t, 0.02, 1.5)
     this.setParam('combustion', out.combustion, t, 0.03, 0.002)
     this.setParam('rough', out.rough, t, 0.1, 0.002)
@@ -305,16 +319,31 @@ export class Sound {
     this.setParam('load', propLoad(out.rpm, air), t, 0.1, 0.003)
     this.setParam('asym', asym, t, 0.15, 0.005)
     this.setParam('door', clamp01(state.door ?? 0), t, 0.2, 0.002)
-    // Tyres roll at ground speed: parked in a wind they are silent, and the takeoff roll builds
-    // with the airplane's real speed over the gravel, not the wind over the wing.
-    this.setParam('wheel', ground ? Math.max(0, state.groundSpeed ?? air) : 0, t, 0.02, 0.05)
-    this.setParam('gravel', ground && surface === 'gravel' ? 1 : 0, t, 0.05, 0.002)
-    this.setParam('bumpy', !ground ? 0 : surface === 'rough' ? 1 : surface === 'grass' ? 0.45 : 0.18, t, 0.05, 0.002)
-    this.setParam('brake', clamp01(Number(state.brake ?? 0)), t, 0.04, 0.002)
+    for (const [i, side] of wheelSuffixes.entries()) {
+      const wheel = state.wheels?.[i]
+      const surface = wheel?.surface
+      const kind = surface?.kind ?? (state.surface === 'rough' ? 'tundra' : state.surface ?? 'gravel')
+      const [hz, q, gain] = textures[kind]
+      const speed = wheel?.speed ?? (ground && i < 2 ? Math.max(0, state.groundSpeed ?? air) : 0)
+      const pressure = wheel ? Math.sqrt(clamp01(wheel.load / 3400)) : 1
+      const chatter = i === 2 && wheel ? clamp01(Math.abs(wheel.compressionVel)) * 0.5 : 0
+      this.setParam(`wheel${side}`, speed, t, 0.02, 0.05)
+      this.setParam(`pressure${side}`, pressure * 0.68, t, 0.02, 0.005)
+      this.setParam(`gravel${side}`, kind === 'gravel' ? 1 : 0, t, 0.03, 0.002)
+      this.setParam(`bumpy${side}`, clamp01((surface?.roughness ?? (kind === 'tundra' ? 1 : 0.18)) + chatter), t, 0.03, 0.005)
+      this.setParam(`moisture${side}`, surface?.moisture ?? 0, t, 0.03, 0.005)
+      this.setParam(`scrub${side}`, clamp01((wheel?.slip ?? 0) / 3), t, 0.02, 0.005)
+      this.setParam(`textureHz${side}`, hz, t, 0.025, 1)
+      this.setParam(`textureQ${side}`, q, t, 0.025, 0.001)
+      this.setParam(`textureGain${side}`, gain, t, 0.025, 0.001)
+      this.setParam(`brake${side}`, wheel?.brake ?? (i === 2 ? 0 : clamp01(Number(state.brake ?? 0))), t, 0.04, 0.002)
+      if (wheel || i === 0) {
+        this.setExact(`impactLevel${side}`, wheel?.touchdown ?? state.touchdown ?? 1, t)
+        this.setExact(`impact${side}`, wheel?.impacts ?? this.impacts, t)
+      }
+    }
     this.setParam('stall', stallWarning(air, ground, state.pitch ?? 0, state.vy ?? 0, state.stallMargin), t, 0.04, 0.002)
     this.setExact('reed', this.stallWarning === 'reed' ? 1 : 0, t)
-    this.setExact('impactLevel', state.touchdown ?? 1, t)
-    this.setExact('impact', this.impacts, t)
 
     this.place(state, t, dt)
   }
@@ -436,12 +465,15 @@ export class Sound {
     }
     const exhaust = ctx.createChannelSplitter(2)
     synth.connect(exhaust, 0)
+    const gear = ctx.createChannelSplitter(3)
+    synth.connect(gear, 4)
     for (const p of panned) {
       const gain = ctx.createGain()
       gain.gain.value = p.gain
       gain.channelCount = 1
       gain.channelCountMode = 'explicit'
       if (p.output === 0) exhaust.connect(gain, p.channel)
+      else if (p.output === 4) gear.connect(gain, p.channel)
       else synth.connect(gain, p.output)
       const air = ctx.createBiquadFilter()
       air.type = 'lowpass'

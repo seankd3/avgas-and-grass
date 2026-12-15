@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { Plane } from '../flight'
+import { Plane, neutral } from '../flight'
 import { altitude, river, strips } from '../land'
 import { Atmosphere } from '../weather/atmosphere'
 import { propeller } from '../sim/gear'
@@ -183,4 +183,20 @@ it('starts two tip trails only in humid flight and flushes birds once per takeof
   )
   expect(tips?.instanceCount).toBe(2)
   effects.dispose()
+})
+
+it('throws more gravel and dust on the loose shoulder than on paired wheel tracks', () => {
+  function particles(across: number) {
+    const { p, tick, instances, effects } = rig()
+    p.place(across, strips[0].z, 0)
+    p.vz = -14
+    p.tick(neutral)
+    tick(0, 0.2)
+    const count = instances().reduce((sum, geometry) => sum + geometry.instanceCount, 0)
+    effects.dispose()
+    return count
+  }
+  const packed = particles(0)
+  expect(packed).toBeGreaterThan(0)
+  expect(particles(15.8)).toBeGreaterThan(packed * 1.3)
 })

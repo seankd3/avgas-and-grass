@@ -232,6 +232,45 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
       expect(Math.abs(h.y - nativeY)).toBeLessThan(1e-3)
       expect(Math.abs(h.d - nativeD)).toBeLessThan(1e-3)
     }
+
+    // 128 m / 256 m seam: aligned vertices adopt coarse depth filtering so shared edges stay continuous.
+    const ridgeCam = new T.Vector3(2612, 2200, -12240)
+    update(ridgeCam)
+    update(ridgeCam)
+    const edgeA = readVisibleAt(3072, -12240)
+    const edgeB = readVisibleAt(3072, -12224)
+    const edgeMid = readVisibleAt(3072, -12232)
+    expect(edgeA.length).toBeGreaterThanOrEqual(2)
+    expect(edgeB.length).toBeGreaterThanOrEqual(2)
+    expect(Math.abs(edgeA[0].y - edgeA[1].y)).toBeLessThan(1e-3)
+    expect(Math.abs(edgeB[0].y - edgeB[1].y)).toBeLessThan(1e-3)
+    expect(edgeMid.length).toBe(1)
+    expect(Math.abs(edgeMid[0].y - 0.5 * (edgeA[0].y + edgeB[0].y))).toBeLessThan(1e-3)
+
+    // 256 m / 512 m seam: when stitching raises a dry perimeter vertex wet, both adjoining fine triangles exist.
+    const farCam = new T.Vector3(-21400, 1050, -4544)
+    update(farCam)
+    update(farCam)
+    const pos = waterMesh.geometry.getAttribute('position')
+    const flow = waterMesh.geometry.getAttribute('flow')
+    const idx = waterMesh.geometry.getIndex()!
+    const drawCount = waterMesh.geometry.drawRange.count
+    let touchingFineTris = 0
+    for (let k = 0; k < drawCount; k += 3) {
+      const a = idx.getX(k), b = idx.getX(k + 1), c = idx.getX(k + 2)
+      if (flow.getW(a) < 0) continue
+      const verts = [a, b, c]
+      const hitsTarget = verts.some(
+        (v) => Math.abs(pos.getX(v) - -20480) < 1e-3 && Math.abs(pos.getZ(v) - -4528) < 1e-3,
+      )
+      if (!hitsTarget) continue
+      const xs = verts.map((v) => pos.getX(v))
+      if (Math.min(...xs) < -20480) touchingFineTris++
+    }
+    const stitched = readVisibleAt(-20480, -4528)
+    expect(stitched.length).toBe(1)
+    expect(stitched[0].d).toBeGreaterThan(0)
+    expect(touchingFineTris).toBeGreaterThanOrEqual(2)
   } finally {
     clock.mockRestore()
     mat.dispose()

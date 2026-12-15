@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { region, runoff } from '../../worldsim'
-import { cells } from '../patch'
+import { cells, row } from '../patch'
 import { bank, clamp, river, smooth, waterWidth } from '../../land'
 import { hasRaisedFreshwater, raisedFreshwaterDepth } from './shoreline'
 
@@ -79,9 +79,34 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
   const beachVisible = !region || spacing < 8
   const raised = hasRaisedFreshwater(positions[0], positions[2], spacing * cells, spacing)
     ? new Float32Array(positions.length / 3) : undefined
+  let borderWet: Uint8Array | undefined
   if (raised) {
     for (let i = 0; i < raised.length; i++)
       raised[i] = raisedFreshwaterDepth(positions[3 * i], positions[3 * i + 2], spacing)
+    // Emit perimeter triangles whose boundary vertex can be raised above dry
+    // when stitched onto a coarser neighbor's wet edge.
+    if (spacing < 32) {
+      borderWet = new Uint8Array(row * row)
+      for (let step = 2; spacing * step <= 32 && step <= cells; step *= 2) {
+        const coarse = spacing * step
+        for (let side = 0; side < 4; side++) {
+          for (let k0 = 0; k0 < cells; k0 += step) {
+            const k1 = k0 + step
+            const i0 = side === 0 ? k0 * row : side === 1 ? k0 * row + cells : side === 2 ? k0 : cells * row + k0
+            const i1 = side === 0 ? k1 * row : side === 1 ? k1 * row + cells : side === 2 ? k1 : cells * row + k1
+            const d0 = raisedFreshwaterDepth(positions[3 * i0], positions[3 * i0 + 2], coarse)
+            const d1 = raisedFreshwaterDepth(positions[3 * i1], positions[3 * i1 + 2], coarse)
+            if (d0 <= 0 && d1 <= 0) continue
+            for (let k = k0 + 1; k < k1; k++) {
+              if (d0 + ((d1 - d0) * (k - k0)) / step > 0) {
+                const idx = side === 0 ? k * row : side === 1 ? k * row + cells : side === 2 ? k : cells * row + k
+                borderWet[idx] = 1
+              }
+            }
+          }
+        }
+      }
+    }
   }
   const vertices = new Map<number, number>()
   function vertex(i: number, beach: boolean) {
@@ -131,7 +156,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     const low = Math.min(ya, yb, yc)
     // Keep the last centimetres through the zero crossing. Dropping a
     // partly wet triangle opens a gap when all its vertices are shallow.
-    const stream = raised && Math.max(raised[a], raised[b], raised[c]) > 0
+    const stream = raised && (Math.max(raised[a], raised[b], raised[c]) > 0 || !!(borderWet && (borderWet[a] || borderWet[b] || borderWet[c])))
     if (!stream && low > (beachVisible ? 0.65 : 0)) return
     // The vertical skirts that hide cracks between tiles have no plan area.
     const abX = positions[b * 3] - positions[a * 3],

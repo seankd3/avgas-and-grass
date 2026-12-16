@@ -2,6 +2,7 @@ import * as T from 'three'
 import type { Plane } from '../flight'
 import type { Xbox } from '../gamepad'
 import { altitude, apron, runway } from '../land'
+import { contact } from '../wilderness/water'
 import type { Obstacle } from '../world'
 import { anchors, drums } from './anchors'
 import { climbTime, cues, inKeys, outKeys, sample, type Key, type Pose } from './climb'
@@ -676,11 +677,12 @@ export async function onFoot(d: Deps) {
     d.root.getWorldQuaternion(q)
     q.multiply(turnQ.setFromEuler(euler.set(pose.pitch, -pose.yaw, pose.roll, 'YXZ')))
   }
-  // The ground below the door, in the aircraft's frame.
+  // The ground (or frozen lake ice) below the door, in the aircraft's frame.
   function groundBelowDoor() {
     d.root.updateMatrixWorld()
     const at = d.root.localToWorld(new T.Vector3(...anchors.outside))
-    at.y = altitude(at.x, at.z)
+    const surface = contact(at.x, at.z, d.plane.season)
+    at.y = surface.ice ? surface.bed : altitude(at.x, at.z)
     return d.root.worldToLocal(at).y
   }
   const standingEye = body.standing - body.eye

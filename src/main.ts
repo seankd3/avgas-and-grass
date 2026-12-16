@@ -1681,7 +1681,7 @@ function frame(now: number) {
   if (discovery?.found) career.discover(discovery.found.id)
   nav.notes(world.sites, stageLock ? undefined : career.model().state.discoveries)
   dog.update(freeze ? 0 : dt, camera, p, mode === 'walk' && !cockpit, !cockpitControls.state.doorLatched,
-    world.weather.conditions, world.weather.wetness, !!stageLock, discovery?.lead)
+    world.weather.conditions, world.weather.wetness, !!stageLock, discovery?.target ?? discovery?.lead)
   if (dog.payload !== priorDogMass || !loaded) syncLoad()
   // ── A bear that reaches the pilot on foot hits them (wildlife.threat); enough blows end the walk. ──
   if (mode === 'walk' && !modal && wildlife.threat > 0 && onFoot.hurt(wildlife.threat) <= 0) mauled()

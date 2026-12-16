@@ -12,8 +12,11 @@ import { plant, size } from '../env/plant'
 import { collisions } from '../collision'
 import { siding } from '../places/materials'
 import { Plane, neutral } from '../flight'
+import { physics } from '../player/body'
+import { createEffects } from '../fx'
+import { Atmosphere } from '../weather/atmosphere'
 import type { Obstacle } from '../world'
-import { generateSites, siteClearing } from './sites'
+import { discoveryNear, generateSites, siteClearing } from './sites'
 import { wilderness } from './wrecks'
 import { baseline, seasonModifiers } from './seasons'
 import { contact } from './water'
@@ -88,6 +91,92 @@ describe('surveyed valley', () => {
     plane.tick(neutral)
     expect(plane.wheelContacts.every((w) => w.water > 1.2)).toBe(true)
     expect(contact(x, z, seasonModifiers('spring-breakup')).top).toBeCloseTo(level)
+    // Refreezing after thawing must settle onto ice cleanly rather than catapulting the aircraft.
+    for (let i = 0; i < 359; i++) plane.tick(neutral)
+    season = seasonModifiers('winter')
+    let peakVy = 0
+    let peakAgl = 0
+    for (let i = 0; i < 360; i++) {
+      plane.tick(neutral)
+      peakVy = Math.max(peakVy, plane.vy)
+      peakAgl = Math.max(peakAgl, plane.y - plane.clearance - level)
+    }
+    expect(peakVy).toBeLessThan(1.5)
+    expect(peakAgl).toBeLessThan(1.5)
+    expect(plane.ground).toBe(true)
+  })
+
+  it('discovers the sunken floatplane from walkable autumn shore, lets a thawed pilot escape, crosses winter lake shores, and keeps wheel FX on ice', async () => {
+    const sites = generateSites()
+    const lake = sites[1]
+    expect(lake.vantage).toBeDefined()
+    const shore = lake.vantage!
+    const shoreWater = contact(shore.x, shore.z, baseline)
+    expect(shoreWater.top - shoreWater.bed).toBeLessThanOrEqual(0.05)
+    expect(discoveryNear(sites, [], shore, baseline)?.found).toBe(lake)
+
+    // Spring must not raise a +0.85 m water ring around tidal Loon Lake's dry bank.
+    const spring = seasonModifiers('spring-breakup')
+    expect(contact(-8920, -1174, spring).top).toBeLessThanOrEqual(0.05)
+    expect(contact(-8920, -1172, spring).top - contact(-8920, -1172, spring).bed).toBe(0)
+
+    // Thawing under a standing pilot must allow horizontal escape toward shallower water,
+    // and winter Loon Lake shorelines must be crossable from both directions.
+    let season = seasonModifiers('winter')
+    const hull = new T.Group()
+    hull.position.set(0, 100, 0)
+    const phys = await physics([], hull, () => season)
+    try {
+      const level = lake.y + inland(lake.x, lake.z)
+      phys.place(new T.Vector3(lake.x, level, lake.z))
+      season = baseline
+      const dir = new T.Vector3(shore.x - lake.x, 0, shore.z - lake.z).normalize().multiplyScalar(0.08)
+      const startX = phys.feet.x, startZ = phys.feet.z
+      for (let i = 0; i < 120; i++) phys.move(dir)
+      expect(Math.hypot(phys.feet.x - startX, phys.feet.z - startZ)).toBeGreaterThan(2)
+
+      // Winter Loon Lake shore crossing around x=-8920 (z=-1170 dry -> z=-1180 ice and back).
+      season = seasonModifiers('winter')
+      phys.place(new T.Vector3(-8920, altitude(-8920, -1165), -1165))
+      const south = new T.Vector3(0, 0, -0.15)
+      for (let i = 0; i < 140; i++) phys.move(south)
+      expect(phys.feet.z).toBeLessThan(-1178)
+      const north = new T.Vector3(0, 0, 0.15)
+      for (let i = 0; i < 140; i++) phys.move(north)
+      expect(phys.feet.z).toBeGreaterThan(-1168)
+    } finally {
+      phys.dispose()
+    }
+
+    // Wheel FX on winter Loon Lake must not emit water foam, and elevated lake tracks sit on ice.
+    const scene = new T.Scene(), root = new T.Group(), air = new Atmosphere()
+    const left = new T.Object3D(), right = new T.Object3D()
+    left.name = 'Left axle'
+    right.name = 'Right axle'
+    left.position.set(-1, -1, 0)
+    right.position.set(1, -1, 0)
+    root.add(left, right)
+    scene.add(root)
+    const fx = createEffects(scene, root, air)
+    const winter = seasonModifiers('winter')
+    const p = new Plane(() => winter)
+    p.place(-8920, -4650, 0)
+    p.vx = 0; p.vz = -10
+    for (let i = 0; i < 20; i++) p.tick(neutral)
+    root.position.set(p.x, p.y, p.z)
+    root.updateMatrixWorld(true)
+    fx.update(1 / 60, p, { rpm: 1200, running: true }, false, false)
+    expect(p.wheelContacts[0].surface?.kind).toBe('ice')
+    expect(p.wheelContacts[0].water).toBe(0)
+    // Water foam/spray mesh should have zero foam drawn while rolling on dry winter Loon Lake ice.
+    const sprayMesh = scene.children.find((c) => c instanceof T.Points) as T.Points | undefined
+    if (sprayMesh) {
+      const ages = sprayMesh.geometry.attributes.age as T.BufferAttribute | undefined
+      if (ages) expect(Array.from(ages.array).some((a) => a > 0)).toBe(false)
+    }
+    // On the elevated frozen lake (~749.4 m over 746 m bed), ice contact elevation sits at lake surface.
+    expect(contact(lake.x, lake.z, winter).bed).toBeCloseTo(lake.y + inland(lake.x, lake.z), 2)
+    fx.dispose()
   })
 
   it('streams floodable triangles and marks the high lake as ice-capable', () => {

@@ -3,6 +3,7 @@ import { anchors } from '../airframe/lights'
 import type { Plane } from '../flight'
 import { altitude, clamp, random, runway, smooth, stripDistance, strips } from '../land'
 import { sampleSurface } from '../surface'
+import { contact as waterContact } from '../wilderness/water'
 import type { Atmosphere } from '../weather/atmosphere'
 import { flush, grass } from './brush'
 import { heat, outlet, rotation } from './engine'
@@ -185,8 +186,9 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       // Posed aircraft (before their first physics step) have only the axle transform.
       const patch = wheel.surface ?? sampleSurface(point.x, point.z, wet, h)
       const surface = patch.kind
+      const groundY = surface === 'ice' ? waterContact(point.x, point.z, p.season, h).bed : h
       const scatter = 1 - patch.compaction * 0.48
-      const waterTop = wheel.water > 0 ? wheel.waterLevel : h <= 0 ? 0 : -Infinity
+      const waterTop = wheel.water > 0 ? wheel.waterLevel : !wheel.surface && surface !== 'ice' && h <= 0 ? 0 : -Infinity
       const clearance = point.y - p.gear.radius - (waterTop > -Infinity ? waterTop : 0)
       const load = clamp(wheel.surface ? wheel.load / 3200 : p.gearCompression[i] / 0.105)
       const contact = p.ground && load > 0
@@ -194,7 +196,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const speed = clamp(velocity / 24)
       const skim = waterTop > -Infinity && clearance < 0.105 && clearance > -0.85
       const splash = skim || (contact && rain.touches(point))
-      const surfaceY = waterTop > -Infinity ? Math.max(h, waterTop) : h
+      const surfaceY = waterTop > -Infinity ? Math.max(groundY, waterTop) : groundY
       point.y = surfaceY + 0.014
       if (splash && velocity > 0.45) {
         if (skim) lines.foam(i, point, time)
@@ -235,10 +237,10 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const loose = powder || surface === 'sand' || surface === 'gravel'
       const brake = wheel.brake
       const skid = clamp(brake * speed * 1.5 + wheel.slip * 0.34)
-      if (contact && (loose || surface === 'grass' || surface === 'tundra') && velocity > 0.15 && h > 0)
+      if (contact && (loose || surface === 'grass' || surface === 'tundra') && velocity > 0.15 && (surface === 'ice' || groundY > 0))
         lines.tire(i, point, time, p.gear.radius * 0.36, skid * scatter, powder)
       else lines.breakTrail(i)
-      if (!loose || h <= 0 || !p.ground) continue
+      if (!loose || (surface !== 'ice' && groundY <= 0) || !p.ground) continue
       const dry = powder ? 1 : 1 - smooth(0.02, 0.48, patch.moisture)
       const roll = contact ? speed * (0.5 + load * 0.37 + p.rumble * 0.4 + skid * 0.45) : 0
       const wash = power * (1 - 0.42 * speed)
@@ -248,7 +250,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
         world(axle.position)
         const blown = rng() * Math.max(0.001, roll + wash) < wash
         if (blown) point.addScaledVector(right, -sign * rng() * 0.91).addScaledVector(aft, spread() * 0.75)
-        point.y = h + 0.072
+        point.y = groundY + 0.072
         emit(
           vapor,
           dust,

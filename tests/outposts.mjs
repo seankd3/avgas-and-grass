@@ -132,6 +132,53 @@ try {
   await key('Enter')
   assert.equal((await career()).builds.length, 2)
   assert.deepEqual(errors, [])
+  await p.reload({ timeout: 95000 })
+  await p.waitForSelector('#loading', { state: 'hidden', timeout: 110000 })
+  await p.click('#walk')
+  await key('o')
+  await click('Freight & outposts')
+  const inventory = await p.locator('#detail').innerText()
+  for (const label of [
+    'Lake bracket · 1 kg',
+    'Drill press · 21 kg',
+    'Workshop stock · 24 kg',
+    'Folding workbench',
+  ])
+    assert.ok(inventory.includes(label), inventory)
+  await shot('reload')
+  await print()
+  assert.deepEqual(errors, [])
+  await key('Escape')
+  // Inject a repeatable failure through the development inspection handle.
+  // Leaving via the title must save it even before the next machine tick or autosave.
+  if (await p.evaluate(() => !!window.__gg)) {
+    const placed = await p.evaluate(() => {
+      const { build, plane } = window.__gg
+      for (let dx = 28; dx < 82; dx += 4) {
+        const attempt = build.place('winch', { x: plane.x - dx, z: plane.z })
+        if (!attempt.ok) continue
+        const m = build.machines.runtime(attempt.id)
+        const i = m.model.elementOf.get('battery')
+        m.state.chargeAh[i] = 3
+        m.state.open[i] = 1
+        m.state.failures.push({ part: 'battery', cause: 'Failed cell', t: 0 })
+        return attempt.id
+      }
+    })
+    assert.ok(placed)
+    await key('Escape')
+    await click('Main menu')
+    await p.click('#workshop')
+    await p.waitForURL('**/workshop.html')
+    const fault = await p.evaluate(
+      (id) =>
+        JSON.parse(localStorage.getItem('gg-career')).builds.find((b) => b.id === id)?.electrical?.battery,
+      placed,
+    )
+    console.log('workshop transition saved', fault)
+    assert.deepEqual(fault, { ah: 3, open: true, cause: 'Failed cell' })
+  }
+  assert.deepEqual(errors, [])
   console.log('outpost passed')
 } finally {
   await b.close()

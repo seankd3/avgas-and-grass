@@ -559,6 +559,8 @@ function footer() {
   if (el && text !== footerText) el.textContent = footerText = text
 }
 function home() {
+  // The workshop opens from the title, where pagehide skips the inactive career.
+  if (mode !== 'home') saveField()
   onFoot.body.reset()
   effects.reset()
   world.weather.resetAircraft()

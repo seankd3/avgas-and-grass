@@ -70,6 +70,47 @@ function rig(
 }
 
 describe('building in the field', () => {
+  test('on-foot repair reads the targeted electrical fault, checks the toolkit and persists only one spend', () => {
+    const career = new Career(places, freshState(42), { altitude: flat })
+    const home = { x: 3000, z: 3000 }
+    const plane = { ...home }
+    let toolbox = false
+    const out = { model: () => career, plane: () => plane, home, held: () => undefined, toolbox: () => toolbox }
+    const r = rig(undefined, undefined, out)
+    expect(r.field.orders().buy('stock', true)).toBe(true)
+    plane.x += 300
+    r.feet.x = plane.x
+    const a = addNode(emptyAssembly('power'), partNode('bat', battery({ nominalV: 12, capacityAh: 20, chemistry: 'lead-acid' })))
+    r.store.builds = [
+      {
+        id: 'test-1',
+        blueprint: 'workshop:power',
+        name: 'Power',
+        document: toDocument(a),
+        stoves: {},
+        switches: {},
+        pose: { x: plane.x, y: 30.3, z: plane.z - 1, yaw: 0 },
+        electrical: { bat: { open: true, cause: 'Frozen battery', ah: 1 } },
+      },
+    ]
+    r.camera.position.set(plane.x, 31.5, plane.z)
+    r.camera.lookAt(plane.x, 30.3, plane.z - 1)
+    r.camera.updateMatrixWorld()
+    r.field.frame(1 / 60)
+    const desk = r.field.orders()
+    expect(desk.inspect?.failure).toMatch(/Frozen/)
+    expect(desk.repair()).toMatch(/bench/i)
+    expect(career.sheet().payloadKg).toBe(25)
+    toolbox = true
+    expect(desk.repair()).toMatch(/Replaced/)
+    expect(desk.repair()).toMatch(/again/)
+    expect(career.sheet().payloadKg).toBe(25 - desk.spare!.kg)
+    expect(r.store.builds[0].electrical!.bat.ah).toBe(20)
+    expect(r.store.builds[0].electrical!.bat.cause).toBeUndefined()
+    expect(r.field.orders().spare).toBeUndefined()
+    r.field.dispose()
+  })
+
   test('a second workshop spends local stock only after a successful placement and loses tools when packed', () => {
     const career = new Career(places, freshState(42), { altitude: flat })
     const home = { x: 3000, z: 3000 }

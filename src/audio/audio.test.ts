@@ -538,7 +538,10 @@ describe('weather in the mix', () => {
     const aglCalls = audio.calls.filter((c) => c.node.startsWith('worklet') && c.param === 'agl')
     expect(aglCalls.at(-1)?.args[0]).toBe(400)
     sound.settle({ power: 0.5, speed: -Infinity })
+    clock.currentTime += 1 / 30
+    sound.update({ power: 0.5, speed: 20 })
     expect(Number.isFinite(sound.engineState?.rpm)).toBe(true)
+    expect(sound.engineState?.rpm).toBeGreaterThan(1000)
   })
   it('clears pending rough-running coughs on recovery and engine shutdown', () => {
     const Synth = aircraftSynth(controls)
@@ -552,18 +555,35 @@ describe('weather in the mix', () => {
       const next = { ...base, ...overrides }
       for (let i = 0; i < n; i++) s.render(bufs, 128, next)
     }
-    // Recovery path: trigger coughs at rough=0.6, recover cleanly at rough=0, then nudge to rough=0.01.
-    const rec = make()
-    runBlocks(rec.s, rec.bufs, 300, { rpm: 2300, combustion: 0.9, throttle: 0.8, load: 0.6, rough: 0.6 })
-    runBlocks(rec.s, rec.bufs, 750, { rpm: 2300, combustion: 0.9, throttle: 0.8, load: 0.6, rough: 0 })
-    expect((rec.s as any).cough).toBe(0)
-    expect((rec.s as any).bang).toBe(false)
-    // Shutdown path: stopping combustion/rpm clears pending coughs before restart.
-    const stop = make()
-    runBlocks(stop.s, stop.bufs, 300, { rpm: 2300, combustion: 0.9, throttle: 0.8, load: 0.6, rough: 0.6 })
-    runBlocks(stop.s, stop.bufs, 4, { rpm: 0, combustion: 0, throttle: 0, rough: 0.6 })
-    expect((stop.s as any).cough).toBe(0)
-    expect((stop.s as any).bang).toBe(false)
+    // Test both active cough-skip phase (block 280: cough > 0) and pending bang phase (block 300: bang === true).
+    for (const [blocks, field] of [[280, 'cough'], [300, 'bang']] as const) {
+      // Recovery path: recover at rough=0, then return to mild roughness (rough=0.01) without firing stale skips/bangs.
+      const rec = make()
+      runBlocks(rec.s, rec.bufs, blocks, { rpm: 2300, combustion: 0.9, throttle: 0.8, load: 0.6, rough: 0.6 })
+      if (field === 'cough') expect((rec.s as any).cough).toBeGreaterThan(0)
+      else expect((rec.s as any).bang).toBe(true)
+      runBlocks(rec.s, rec.bufs, 10, { rpm: 2300, combustion: 0.9, throttle: 0.8, load: 0.6, rough: 0 })
+      expect((rec.s as any).cough).toBe(0)
+      expect((rec.s as any).bang).toBe(false)
+      const popAfterRecover = (rec.s as any).pop
+      runBlocks(rec.s, rec.bufs, 10, { rpm: 2300, combustion: 0.9, throttle: 0.8, load: 0.6, rough: 0.01 })
+      expect((rec.s as any).cough).toBe(0)
+      expect((rec.s as any).bang).toBe(false)
+      expect((rec.s as any).pop).toBeLessThanOrEqual(popAfterRecover)
+      // Shutdown path: stop combustion/rpm, then restart cleanly without firing stale skips/bangs.
+      const stop = make()
+      runBlocks(stop.s, stop.bufs, blocks, { rpm: 2300, combustion: 0.9, throttle: 0.8, load: 0.6, rough: 0.6 })
+      if (field === 'cough') expect((stop.s as any).cough).toBeGreaterThan(0)
+      else expect((stop.s as any).bang).toBe(true)
+      runBlocks(stop.s, stop.bufs, 4, { rpm: 0, combustion: 0, throttle: 0, rough: 0.6 })
+      expect((stop.s as any).cough).toBe(0)
+      expect((stop.s as any).bang).toBe(false)
+      const popAfterStop = (stop.s as any).pop
+      runBlocks(stop.s, stop.bufs, 20, { rpm: 1200, combustion: 0.8, throttle: 0.2, load: 0.2, rough: 0 })
+      expect((stop.s as any).cough).toBe(0)
+      expect((stop.s as any).bang).toBe(false)
+      expect((stop.s as any).pop).toBeLessThanOrEqual(popAfterStop)
+    }
   }, renderTimeout)
   it('glides the weather in, holds the last good value through NaN, and never passes one on', async () => {
     const { sound, audio, clock } = await attached()

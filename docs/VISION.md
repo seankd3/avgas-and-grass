@@ -1,6 +1,16 @@
 # Gravel & Gasoline: direction
 
-Sean's direction from live play sessions. Newest first. Each line is something Sean said or decided.
+Design decisions, newest first.
+
+## 2026-12-16 Workshop and field
+
+**One machine, two ways to work on it.** The same parts, connections, damage and physics carry from the workshop into the field and back.
+
+- **At the bench, make iteration fast.** Snap parts together, enter dimensions, mirror a frame, place a pattern of fasteners and save assemblies as templates. The player chooses how the joint works. The workshop handles the repetition.
+- **In the field, make the machine tangible.** Open a panel, trace a fault and work out what you can reach, replace or improvise with the tools and spares you brought. A repair stays on the machine when you get home.
+- **Keep a manual step when it calls for judgment or skill, or changes the outcome.** Choosing where to put a bolt and how tightly to fasten it matters. Repeating the same input for every identical bolt adds little.
+
+See the [workshop progression proposal](ROADMAP.md#workshop-progression-proposal) for one way to connect building and exploration.
 
 ## 2026-12-13 live session
 

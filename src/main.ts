@@ -20,6 +20,7 @@ import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
+import { drainSump } from './player/sump'
 import type { Exposure } from './player/survival'
 import { createField } from './build'
 import { orders } from './build/orders'
@@ -142,6 +143,8 @@ if (carried.forecast !== forecast) world.weather.set(forecast, carried.forecast 
 const career = createCareer(scene, {
   legs: false, // The articulated pilot stays with the player through the doorway.
   fuel: tanks,
+  // The systems' wear: the career saves it, loads it back onto them and has Hank service them.
+  machine: systems,
   aircraft: () => {
     const { wx, wz, temp } = world.weather.conditions
     const faults = p.faults
@@ -293,6 +296,8 @@ const onFoot = await walkAround({
   busy: () => field.busy(),
   // Avgas pumped from the drums into a can is bought like any other fuel at this strip.
   fueled: (liters) => career.notify({ type: 'refueled', liters }),
+  // The gascolator drain under the cowl: sumping on foot clears the systems' water.
+  sump: () => drainSump(systems),
   freight: career.freight,
 })
 pipeline.setViewModel(onFoot.viewRig)

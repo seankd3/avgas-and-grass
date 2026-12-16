@@ -4,7 +4,7 @@
 import { callsign, cast, customers, shortCall, type CustomerId, type SpeakerId } from './cast'
 import { at, dark, day as dayOf, hour, spokenTime, startMinutes } from './clock'
 import {
-  balance, compact, crashDamage, delivered as freshPlane, equipment, giveUpAfter, landingWear, openingBalance,
+  balance, compact, crashDamage, delivered as freshPlane, drumDose, equipment, isService, service, giveUpAfter, landingWear, openingBalance,
   holdMinutes, minimumCeilingFt, returnPay, outcomeDelta, rates, reputation, repaired, salvage, settle, standing, trust, upgrades, workOrder,
   type Condition, type Entry, type Outcome, type Upgrade, type Work,
 } from './economy'
@@ -16,6 +16,7 @@ import { mix, rng } from './rng'
 import { instantiate, routineBeats, scenario as rescue, scenarios, scheduled, type Beat, type Effect, type From, type Trigger } from './scenarios'
 import { chapter } from './story'
 import { fieldMinutes, fieldRepair, fieldWork, intact, type FieldWork } from '../sim/damage'
+import { contaminate, healthy, readWear } from '../systems/maintenance'
 import type { Conditions } from '../weather/atmosphere'
 import { sampleFront, type FrontCue, type Station as WeatherStation } from '../weather/fronts'
 import { weatherReport, type Weather } from './chatter'
@@ -154,7 +155,7 @@ export function freshState(seed: number): CareerState {
     cargo: {},
     log: [],
     memory: [],
-    plane: { ...freshPlane, damage: intact() },
+    plane: { ...freshPlane, damage: intact(), wear: healthy() },
     upgrades: [],
     fuelL: 90,
     serial: 412,
@@ -1039,7 +1040,12 @@ export class Career {
     const price = this.fuelPrice(placeId)
     if (price === null || liters <= 0) return 0
     const cost = Math.round(liters * price * 100) / 100
-    this.charge(-cost, `Avgas ${liters.toFixed(0)} L at ${this.place(placeId)!.name}`)
+    const place = this.place(placeId)!
+    this.charge(-cost, `Avgas ${liters.toFixed(0)} L at ${place.name}`)
+    // Drum fuel away from the base brings its water and dirt into the sumps.
+    const wear = readWear(this.state.plane.wear)
+    contaminate(wear, drumDose(place.type, liters))
+    this.state.plane = { ...this.state.plane, wear }
     this.state.fuelL = Math.min(this.kit.longRange ? cub.longRangeFuelL : cub.fuelL, this.state.fuelL + liters)
     return cost
   }
@@ -1050,7 +1056,8 @@ export class Career {
     if (!this.atShop) return false
     const order = workOrder(this.state.plane, work)
     if (!order.cost) return false
-    this.charge(-order.cost, 'Hank: ' + work + (work === 'overhaul' ? ' (O-320 major)' : ''))
+    const memo = isService(work) ? service[work].memo : work + (work === 'overhaul' ? ' (O-320 major)' : '')
+    this.charge(-order.cost, 'Hank: ' + memo)
     this.state.plane = repaired(this.state.plane, work)
     this.advance(order.hours * 60)
     return true

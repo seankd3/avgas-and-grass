@@ -146,6 +146,11 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
       if (!open) thump(160, 0.25, 0.08, 0.32)
     },
     thud: (loud: number) => thump(110, 0.3 * loud, 0.12),
+    // The gascolator's drain valve pushed up, and a short trickle into the cup.
+    drain() {
+      click(0.22, 2400)
+      burst({ gain: 0.07, decay: 0.6, freq: 1500, q: 2.5, at: 0.04, attack: 0.05, rate: 0.8 })
+    },
     pour(on: boolean) {
       const b = ready()
       if (!b) return

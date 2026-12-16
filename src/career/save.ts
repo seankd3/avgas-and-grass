@@ -4,6 +4,7 @@ import { deliveredCount, freshState, scenario, type CareerState } from './model'
 import { startMinutes } from './clock'
 import { freshStory } from './plot'
 import { normalize } from '../sim/damage'
+import { readWear } from '../systems/maintenance'
 import { validParcel } from '../build/outfit'
 import { readBuilds, readStrips } from '../build/state'
 
@@ -105,8 +106,9 @@ function validate(s: CareerState): CareerState {
   // Each build's assembly is re-validated part by part; a malformed build or strip is dropped, not the save.
   s.builds = readBuilds(s.builds)
   s.customStrips = readStrips(s.customStrips)
-  // Fields added within a version default from a fresh career.
-  return { ...fresh, ...s, plane: { ...fresh.plane, ...s.plane, damage: normalize(s.plane?.damage) }, story: { ...fresh.story, ...s.story, flags: { ...s.story?.flags } } }
+  // Fields added within a version default from a fresh career. Saves from before systems wear was
+  // kept hold a machine fresh from its annual.
+  return { ...fresh, ...s, plane: { ...fresh.plane, ...s.plane, damage: normalize(s.plane?.damage), wear: readWear(s.plane?.wear) }, story: { ...fresh.story, ...s.story, flags: { ...s.story?.flags } } }
 }
 
 function legacy(store: Store): Legacy | undefined {

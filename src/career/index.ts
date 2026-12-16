@@ -15,12 +15,14 @@ import { callsign } from './cast'
 import type { Conditions } from '../weather/atmosphere'
 import { chatter, type Weather } from './chatter'
 import { clockText, dark, dateText, daylight, day, hour } from './clock'
-import { engineHealth, squawks, type Upgrade, upgrades, type Work } from './economy'
+import { engineHealth, squawks, type Upgrade, upgrades } from './economy'
 import type { FieldWork } from '../sim/damage'
+import * as machine from './machine'
 import { kneeboard } from './kneeboard'
 import { cub, departure, type LiveLoad, type Sheet } from './loadsheet'
 import { Career, scenario, type CareerEvent, type CareerState, type Sample } from './model'
 import { awayLayout, homeLayout, office } from './office'
+import { shopCelsius, systemsNotes } from './paper'
 import { placeAt, placesFrom, type Place, type StripLike } from './places'
 import { freight } from './freight'
 import { builtinCargo, camp, cargoMesh, flares, fuelStand, release, site, type CargoPort, type Target } from './props'
@@ -45,6 +47,7 @@ export interface CareerDeps {
   cargo?: CargoPort // the passengers on the pad and their walk; built-in props otherwise
   aircraft?: () => Omit<LiveLoad, 'roll'> & { wx: number; wz: number; temperatureC: number; wetness: number; power: number }
   fuel?: FuelPort // the flight model's tanks; the career keeps its own gauge otherwise
+  machine?: machine.Machine // the live systems, whose wear the career saves (./machine)
   quiet?: () => boolean // false while the crew radio or the player is speaking
   muted?: () => boolean
   radioOut?: () => AudioNode | undefined // the game mix input for radio static and voices (own context otherwise)
@@ -144,6 +147,13 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     temperatureBias: () => deps.season?.().seasonalTempBiasC ?? 0,
   }
   let model = new Career(places, loaded.state, options)
+  // The saved wear follows the live machine's, which the flight wears in place.
+  const pull = () => machine.pull(model, deps.machine)
+  const push = () => machine.push(model, deps.machine)
+  const persist = () => {
+    pull()
+    return saves.save(deps.storage ?? undefined, model.state)
+  }
   const timeScale = deps.timeScale ?? 6
   const port = deps.cargo ?? builtinCargo(scene, deps.altitude)
   const shack = office(scene, model.base, deps.altitude)
@@ -172,6 +182,8 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   let dirty = { board: true, money: true, log: true, plane: true, memory: true, calendar: true, pad: true }
   let saveIn = 0
   let lastDay = -1
+  let wearIn = 0,
+    lastWear = ''
   // Counts changes to where loads are, so the on-foot layer knows when to look again.
   let revision = 0
 
@@ -390,13 +402,14 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
         }
         const want = (deps.fuel?.capacityL ?? model.fuelCapacity) - fuelL()
         const got = deps.fuel ? deps.fuel.add(want) : want
-        result = model.refuel(got, t.id) > 0 ? true : 'Tanks are full'
+        result = machine.refuel(model, got, t.id, deps.machine) > 0 ? true : 'Tanks are full'
         dirty.pad = true
         break
       }
       case 'squawk': {
-        const work: Work | undefined = squawks(model.state.plane)[0]
-        result = !work ? 'Hank has nothing to do' : model.repair(work) ? true : 'Bring N72AK back to Spruce Creek'
+        pull()
+        const work = squawks(model.state.plane)[0]
+        result = !work ? 'Hank has nothing to do' : machine.repair(model, work, deps.machine) ? true : 'Bring N72AK back to Spruce Creek'
         dirty.plane = dirty.calendar = true
         break
       }
@@ -461,6 +474,16 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
         radio.say({ speaker: line.speaker, text: line.text, from, urgent: false })
       }
     }
+    // The squawk sheet follows the airplane on the ground: the wear it flew home with, a sump
+    // drained on foot. Checked every couple of seconds, redrawn only when Hank's notes change.
+    wearIn -= dt
+    if (deps.machine && world.mode !== 'flight' && wearIn <= 0) {
+      wearIn = 2
+      pull()
+      const key = JSON.stringify([squawks(model.state.plane), systemsNotes(model.state.plane.wear, shopCelsius(model))])
+      if (key !== lastWear) dirty.plane = true
+      lastWear = key
+    }
     // Paper and props catch up with the state.
     const today = day(model.state.minutes)
     if (today !== lastDay) {
@@ -497,7 +520,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     }
     saveIn -= dt
     if (saveIn <= 0) {
-      saves.save(deps.storage ?? undefined, model.state)
+      persist()
       saveIn = 30
     }
   }
@@ -505,6 +528,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   model.advance(1 / 60, weatherFactor()) // posts the first board if it's past six
   // Routine traffic doesn't replay on load; a story or rescue line that falls due right now still plays.
   model.events = model.events.filter((e) => e.type !== 'say' || e.urgent)
+  push() // the machine takes the saved career's wear
   sync()
   drain()
 
@@ -515,18 +539,18 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       const notes = model.state.discoveries ??= []
       if (notes.includes(id)) return
       notes.push(id)
-      saves.save(deps.storage ?? undefined, model.state)
+      persist()
     },
     // What the pilot has built in the field and the strips they staked (src/build), kept and saved
     // with the career. Read it again after a restore or a new career: the model is replaced.
     field: {
       get: () => ({ builds: model.state.builds, strips: model.state.customStrips }),
-      set(builds: PlacedBuild[], strips: CustomStrip[], persist = true) {
+      set(builds: PlacedBuild[], strips: CustomStrip[], save = true) {
         model.state.builds = builds
         model.state.customStrips = strips
-        if (persist) {
+        if (save) {
           drain()
-          saves.save(deps.storage ?? undefined, model.state)
+          persist()
         }
       },
     },
@@ -568,7 +592,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     notify(n: Notice) {
       if (n.type === 'refueled' && plane) {
         const at = n.place ?? placeAt(places, plane.x, plane.z, 120)?.id
-        if (at) model.refuel(n.liters, at)
+        if (at) machine.refuel(model, n.liters, at, deps.machine)
       }
       drain()
     },
@@ -608,6 +632,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     leg: (x?: number, z?: number) => model.leg(x, z),
     resetFlight: () => model.resetFlight(),
     snapshot(): Snapshot {
+      pull()
       return { state: structuredClone(model.state), radio: radio.snapshot() }
     },
     restore(s: Snapshot) {
@@ -615,19 +640,20 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       for (const id of [...sites.keys()]) clearJob(id)
       for (const [k, e] of effects) (e.dispose(), effects.delete(k))
       model = new Career(places, saves.migrate(structuredClone(s.state), seed), options)
+      push()
       revision++
       radio.restore(s.radio)
       sync()
       dirty = { board: true, money: true, log: true, plane: true, memory: true, calendar: true, pad: true }
     },
-    save: () => saves.save(deps.storage ?? undefined, model.state),
+    save: persist,
     // Start over: a new career from a fresh seed.
     reset(newSeed = Date.now() % 100000) {
       deps.storage?.removeItem(saves.saveKey)
       this.restore({ state: { ...saves.migrate({ version: 0, times: {} }, newSeed) }, radio: [] })
     },
     dispose() {
-      saves.save(deps.storage ?? undefined, model.state)
+      persist()
       radio.dispose()
       port.dispose()
       shack.dispose()

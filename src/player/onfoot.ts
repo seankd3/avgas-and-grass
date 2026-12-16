@@ -52,6 +52,7 @@ export type Deps = {
   use?: () => string | null | void // the use button when nothing here is under the dot; a reason when it fails
   usable?: () => boolean // whether `use` has something under the dot (the career's slips and loads)
   fueled?: (liters: number) => void // avgas drawn from a drum into a can, to be paid for
+  sump?: () => string // drains the gascolator and the wing sumps; says what ran out (./sump)
   freight?: FreightPort // the career's job freight, carried, loaded and set down by hand
   // What the pilot's body is exposed to where it is: the weather, a shelter's air, the cabin, water
   // and radiant heat from what has been built (src/build). Seated: the airplane's cabin.
@@ -125,6 +126,7 @@ type Focus =
   | { kind: 'cap'; tank: 0 | 1 }
   | { kind: 'drum' }
   | { kind: 'wheel' }
+  | { kind: 'sump' }
 
 const fov = { base: 62, shotgun: 50, revolver: 46 }
 const move = { walk: 4.1, sprint: 6.6, crouch: 1.9, aim: 2.3, jump: 3.9, gravity: 9.81 }
@@ -590,6 +592,8 @@ export async function onFoot(d: Deps) {
       for (const drum of drums) consider({ kind: 'drum' }, tmp2.set(...drum).clone(), 0.45, 2.2, 'obstacle')
     }
     for (const w of anchors.wheels) consider({ kind: 'wheel' }, d.root.localToWorld(tmp2.set(...w)).clone(), 0.42, 2.2, 'plane')
+    // The gascolator drain, low under the cowl: arms full of a load can't reach it.
+    if (d.sump && h?.kind !== 'freight') consider({ kind: 'sump' }, d.root.localToWorld(tmp2.set(...anchors.sump)).clone(), 0.25, 2.2, 'plane')
     return best
   }
   // How far along the view a freight item's box is, if the dot is on it.
@@ -630,6 +634,9 @@ export async function onFoot(d: Deps) {
       const before = d.plane.wheels
       d.plane.swap()
       if (d.plane.wheels !== before) sfx.thud(1)
+    } else if (f.kind === 'sump' && d.sump) {
+      say(d.sump())
+      sfx.drain()
     }
   }
   function canStrap(f: Focus) {
@@ -669,6 +676,8 @@ export async function onFoot(d: Deps) {
         return 'Hold ' + x + ' Fill can'
       case 'wheel':
         return x + ' Swap tires'
+      case 'sump':
+        return x + ' Drain gascolator sump'
     }
   }
 

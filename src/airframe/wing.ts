@@ -141,13 +141,12 @@ function panel(
     }
     return [s * x, y, z, (x - 0.397) / 0.31, t]
   }
-  loft(parent, tape, stations.length, 2 * count + 1, (i, j) =>
-    sample(stations[i], Math.abs(j - count), j <= count ? 1 : -1),
-  )
+  loft(parent, tape, stations.length, 2 * count + 1,
+    (i, j) => sample(stations[i], Math.abs(j - count), j <= count ? 1 : -1), s < 0)
   // Close the rear spar or trailing hem, and both exposed end ribs.
-  loft(parent, tape, stations.length, 2, (i, j) => sample(stations[i], count, j ? 1 : -1))
+  loft(parent, tape, stations.length, 2, (i, j) => sample(stations[i], count, j ? 1 : -1), s < 0)
   for (const x of [stations[0], stations[stations.length - 1]])
-    loft(parent, tape, count + 1, 2, (i, j) => sample(x, i, j ? 1 : -1))
+    loft(parent, tape, count + 1, 2, (i, j) => sample(x, i, j ? 1 : -1), (x === stations[0]) !== (s > 0))
 }
 
 // The tank lid is a screwed-on formed panel. It bridges the fabric bays.
@@ -193,6 +192,19 @@ function tankLid(m: Finishes) {
   const paint = m.yellow.clone()
   paint.map = texture(c)
   return paint
+}
+
+// A pressed teardrop boot, flared at the skin and drawn out behind
+// the fitting. Sections run up the strut, with the seam on the aft edge.
+export function fairing(body: T.Group, paint: T.Material, x: number, y: number, z: number, size: number) {
+  const profile = [[-0.064, 0.013], [-0.038, 0.017], [-0.017, 0.026], [-0.008, 0.04], [0.006, 0.045]]
+  return loft(body, paint, profile.length, 17, (i, j) => {
+    const [h, r] = profile[i]
+    const a = j * Math.PI / 8
+    const aft = Math.cos(a)
+    return [x - size * r * Math.sin(a) * (1 - 0.32 * aft),
+      y + h * size, z + size * r * (1.72 * aft + 0.53), j / 16, i / 4]
+  })
 }
 
 export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Material) {
@@ -242,21 +254,27 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
         const lip = [0.001, 0.006, 0.011, 0.01, 0.006, 0.001][j]
         const base = 1.036 + side * 0.018
         return [s * x, T.MathUtils.lerp(base, y, Math.min(1, j / 3)) + side * lip, z, t, j / 5]
-      })
+      }, s !== side)
+    // The outer flange is screwed to the first rib, clear of the tank lid.
+    for (let i = 0; i < 11; i++) {
+      const { y, z } = section(0.429, 0.045 + i * 0.09, 1)
+      rod(body, m.metal, [s * 0.429, y + 0.003, z], [s * 0.429, y + 0.008, z], 0.004, 0.003, 6)
+    }
     function panelAt(i: number, j: number): [number, number, number] {
       const x = 0.464 + (1.154 * i) / 18,
         t = 0.195 + (0.495 * j) / 12
       const { y, z } = section(x, t, 1, false)
       return [s * x, y + 0.005, z]
     }
-    loft(body, lid, 19, 13, (i, j) => [...panelAt(i, j), i / 18, j / 24 + (s < 0 ? 0.5 : 0)])
+    loft(body, lid, 19, 13, (i, j) => [...panelAt(i, j), i / 18, j / 24 + (s < 0 ? 0.5 : 0)], s > 0)
     for (const edge of [0, 1]) {
       for (const spanwise of [true, false]) {
         const count = spanwise ? 18 : 12
+        const outward = edge ? 1 : -1
         loft(body, m.yellow, count + 1, 2, (i, j) => {
           const [x, y, z] = spanwise ? panelAt(i, 12 * edge) : panelAt(18 * edge, i)
           return [x, y - j * 0.007, z, i / count, j]
-        })
+        }, spanwise ? outward === s : outward !== s)
       }
     }
     for (let i = 0; i <= 18; i += 2)
@@ -283,6 +301,15 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
     const nav = s < 0 ? anchors.navLeft : anchors.navRight
     const strobe = s < 0 ? anchors.strobeLeft : anchors.strobeRight
     sphere(body, m.rim, s * (span - 0.019), nav.y, tipZ - 0.018, 0.043, 0.032, 0.079)
+    // Cast base, perimeter gasket and a separate retaining ring for each lens.
+    const base = mesh(body, new T.SphereGeometry(1, 14, 8), m.yellow, s * (span - 0.036), nav.y, tipZ)
+    base.scale.set(0.047, 0.039, 0.127)
+    for (const lamp of [nav, strobe]) {
+      const seat = mesh(body, new T.TorusGeometry(0.023, 0.003, 5, 18), m.metal,
+        s * (span + 0.015), lamp.y, lamp.z)
+      seat.rotation.y = Math.PI / 2
+      seat.scale.x = lamp === nav ? 2.18 : 1.15
+    }
     sphere(body, s === 1 ? 0x14885b : m.red, ...nav.toArray(), 0.024, 0.023, 0.053)
     rod(body, m.rim, [s * (span - 0.035), strobe.y, strobe.z], strobe.toArray(), 0.025, 0.022)
     sphere(body, m.metal, ...strobe.toArray(), 0.02, 0.021, 0.026)
@@ -336,7 +363,9 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
       }
       const joint = at(0.485)
       joints.push(joint)
-      rod(body, m.yellow, joint, [joint[0], section(1.946, t, -1).y, z], 0.012)
+      const attach = section(Math.abs(joint[0]), t, -1)
+      rod(body, m.yellow, joint, [joint[0], attach.y, z], 0.012)
+      fairing(body, m.yellow, joint[0], attach.y, z, 1)
       rod(body, m.metal, at(0.478), at(0.493), 0.03).scale.z = 1.55
       const far = section(1.946, 0.845 - t, -1)
       rod(body, m.yellow, joint, [joint[0], far.y, far.z], 0.008)
@@ -363,10 +392,19 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
           0.82
       }
       const pitot = section(2.32, 0.165, -1)
-      rod(body, m.rim, [-2.32, pitot.y + 0.01, pitot.z], [-2.32, 0.966, pitot.z], 0.032, 0.016)
-      rod(body, m.rim, [-2.32, 0.84, leadingZ - 0.14], [-2.32, 0.84, leadingZ - 0.148], 0.005)
-      rod(body, m.metal, [-2.32, 1, pitot.z], [-2.32, 0.84, pitot.z], 0.009)
-      rod(body, m.metal, [-2.32, 0.84, pitot.z], [-2.32, 0.84, leadingZ - 0.142], 0.008)
+      fairing(body, m.yellow, -2.32, pitot.y, pitot.z, 1.15)
+      rod(body, m.rim, [-2.32, pitot.y - 0.064, pitot.z], [-2.32, pitot.y - 0.081, pitot.z], 0.017, 0.015, 6)
+      const elbow = new T.CatmullRomCurve3([
+        new T.Vector3(-2.32, pitot.y, pitot.z),
+        new T.Vector3(-2.32, 0.875, pitot.z),
+        new T.Vector3(-2.32, 0.85, pitot.z - 0.01),
+        new T.Vector3(-2.32, 0.84, pitot.z - 0.035),
+        new T.Vector3(-2.32, 0.84, leadingZ - 0.114),
+      ])
+      mesh(body, new T.TubeGeometry(elbow, 22, 0.009, 8), m.metal)
+      const tip = (d: number) => [-2.32, 0.84, leadingZ - d]
+      rod(body, m.metal, tip(0.11), tip(0.148), 0.011, 0.008, 12)
+      rod(body, m.seal, tip(0.148), tip(0.1486), 0.005, 0.005, 12)
     }
   }
   return (motion: ControlMotion) => {

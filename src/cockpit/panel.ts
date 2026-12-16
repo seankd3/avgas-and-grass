@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { box, group, mesh, rod, sphere } from '../shapes'
+import { loft } from '../airframe/skin'
 import { centers, gauges } from '../gauges'
 import { random } from '../land'
 import type { Plane } from '../flight'
@@ -117,6 +118,26 @@ function fascia() {
     for (let i = 3; i <= 5; i++) contact(side * i * 0.0495, -0.113, 0.013)
   }
   contact(ignition[0], ignition[1], 0.016)
+  // Keys and fingernails cut pairs of fine dark grooves and bright burrs
+  // through the crinkle coat, densest on the lower side of each fitting.
+  for (const [x, y, r] of [
+    [...ignition, 0.034],
+    [-0.326, -0.116, 0.023],
+    [0.326, -0.116, 0.023],
+    [-0.304, -0.183, 0.017],
+  ]) {
+    for (let i = 0; i < 44; i++) {
+      const start = rng() * Math.PI, sweep = 0.02 + rng() ** 3 * 0.53
+      const radius = (r + rng() ** 2 * 0.014) * scale
+      for (const offset of [0, 0.65]) {
+        c.strokeStyle = offset ? '#dfd5b840' : '#05070875'
+        c.lineWidth = 0.55
+        c.beginPath()
+        c.arc(x * scale, -y * scale + offset, radius, start, start + sweep)
+        c.stroke()
+      }
+    }
+  }
   plate(-416, 10, 62, 'N72AK')
   plate(-298, 186, 84, 'NO SMOKING')
   legend(-375, 80, 'CARB HEAT')
@@ -125,14 +146,16 @@ function fascia() {
   legend(428, 93, 'MIXTURE')
   legend(-403, 200, 'PRIMER')
   legend(408, 200, 'CABIN HEAT')
-  legend(403, -31, 'TRIM', 11)
+  legend(408, -34, 'TRIM', 11)
   c.fillStyle = '#0c0e0d'
   c.fillRect(405, -25, 15, 82)
   for (let j = -4; j <= 4; j++) {
     c.fillStyle = j ? ivory : '#83ce87'
-    c.fillRect(425, j * 10 + 10, j % 2 ? 7 : 12, 2)
+    // Same zero and full-scale travel as the moving trim index in gauges.ts.
+    c.fillRect(427, (0.008 + j * 0.007) * scale - 1, j % 2 ? 7 : 12, 2)
   }
-  legend(445, -12, 'UP', 11)
+  legend(451, -14, 'UP', 10)
+  legend(451, 10, '0', 10, '#83ce87')
   legend(450, 46, 'DN', 11)
   for (const [i, label] of ['BATT', 'ALT', 'NAV', 'LAND', 'STROBE', 'PITOT'].entries()) {
     const x = (i < 3 ? i - 5 : i) * 65
@@ -234,6 +257,21 @@ function compass(parent: T.Group, fixed: T.Group, m: Finishes, label: Placard) {
   }
 }
 
+// Straight-sided diamond cuts. Split the faces for crisp light changes as
+// the pilot moves, keeping the whole collar in the knob's existing paint.
+function knurl(part: T.Group, paint: T.Material, z: number, length: number, base: number, end: number) {
+  const teeth = 20
+  const grip = loft(part, paint, 7, teeth * 2 + 1, (i, j) => {
+    const a = -j * Math.PI / teeth
+    const r = T.MathUtils.lerp(base, end, i / 6) + ((i + j) % 2 ? 0.0012 : 0)
+    return [r * Math.cos(a), r * Math.sin(a), z + length * i / 6, i / 6, j / (2 * teeth)]
+  })
+  const smooth = grip.geometry
+  grip.geometry = smooth.toNonIndexed()
+  smooth.dispose()
+  grip.geometry.computeVertexNormals()
+}
+
 export function instrumentPanel(
   parent: T.Group,
   fixed: T.Group,
@@ -263,6 +301,14 @@ export function instrumentPanel(
     }),
   )
   const update = gauges(panel, front, m)
+  // A machined rebate around the existing lens. Its inner edge stays
+  // outside the 46 mm dial radius, including the two setting knobs.
+  const rebate = [
+    [0.056, 0.001], [0.055, 0.008], [0.052, 0.0145],
+    [0.048, 0.0145], [0.0465, 0.013], [0.0465, 0.011],
+  ].map(([radius, depth]) => new T.Vector2(radius, depth))
+  for (const x of centers)
+    mesh(front, new T.LatheGeometry(rebate, 48).rotateX(Math.PI / 2), m.rim, x)
   const direction = compass(parent, fixed, m, label)
   // Black-oxide instrument screws stay quieter than the needles they hold.
   const screw = (x: number, y: number) => {
@@ -408,13 +454,10 @@ export function instrumentPanel(
     const knob = group(panel, x, y)
     // Leave enough stem inside the panel for the full pull.
     rod(knob, m.metal, [0, 0, -0.04], [0, 0, 0.044], 0.007)
-    rod(knob, side < 0 ? m.seal : m.red, [0, 0, 0.04], [0, 0, 0.069], 0.018, 0.023, 24)
-    for (let i = 0; i < 16; i++) {
-      const a = (i * Math.PI) / 8
-      const dx = Math.cos(a) * 0.021,
-        dy = Math.sin(a) * 0.021
-      rod(knob, side < 0 ? m.rim : m.red, [0.8 * dx, 0.8 * dy, 0.045], [dx, dy, 0.068], 0.0025, 0.003, 6)
-    }
+    const grip = side < 0 ? m.seal : m.red
+    rod(knob, grip, [0, 0, 0.04], [0, 0, 0.066], 0.018, 0.0215, 32)
+    knurl(knob, grip, 0.044, 0.022, 0.0187, 0.0218)
+    rod(knob, grip, [0, 0, 0.066], [0, 0, 0.069], 0.023, 0.0225, 32)
     rod(knob, m.stitch, [0, 0, 0.069], [0, 0, 0.07], 0.012)
     rod(knob, side < 0 ? m.seal : m.red, [0, 0, 0.07], [0, 0, 0.071], 0.009)
     const cap = side < 0 ? m.stitch : m.metal
@@ -433,6 +476,11 @@ export function instrumentPanel(
     rod(front, m.rim, [u, -0.183, 0], [u, -0.183, 0.014], 0.016)
     rod(plunger, m.metal, [0, 0, -0.03], [0, 0, 0.032], 0.006)
     rod(plunger, side < 0 ? m.metal : m.seal, [0, 0, 0.023], [0, 0, 0.038], 0.011, 0.016, 16)
+    if (side < 0) {
+      knurl(plunger, m.metal, 0.026, 0.011, 0.0122, 0.0159)
+      rod(plunger, m.metal, [0, 0, 0.038], [0, 0, 0.039], 0.016, 0.014, 24)
+      box(plunger, m.rim, 0, 0.009, 0.039, 0.002, 0.008, 0.0008)
+    }
     controls.bind(key, plunger, [0, 0, 0.033], 0.016, (s) => {
       plunger.position.z = s[key] ? 0.038 : 0
     })

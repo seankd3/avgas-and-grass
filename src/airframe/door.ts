@@ -40,6 +40,8 @@ function splitRail(
       .translate(0, 0, a - min * length)
     mesh(parent, g, source.material)
   }
+  stock.dispose()
+  source.geometry.dispose()
   source.removeFromParent()
 }
 
@@ -101,5 +103,42 @@ export function hangDoors(cabin: T.Group, doors: Clamshell, m: Finishes) {
   // Preserve the live latch, including its independently moving hit target
   // and highlight shell. Attach after baking to keep its local X pivot.
   const latch = doorLower.parent!.getObjectByName('doorLatched')
-  if (latch) doorLower.attach(latch)
+  if (latch) {
+    doorLower.attach(latch)
+    // This control now moves with an exterior part even when cabin updates
+    // are skipped during a walkaround.
+    latch.userData.interior = false
+  }
+}
+
+// Interleave knuckles on the actual hinge axes. Only the centre leaf rides
+// with the panel. The exposed ends of each pin stay on the airframe.
+export function doorHardware(body: T.Group, { doorUpper, doorLower }: Clamshell, m: Finishes) {
+  const { front, back, top, bottom, sill, x } = jamb
+  for (const [panel, y, sign] of [[doorUpper, top, -1], [doorLower, bottom, 1]] as const) {
+    for (const z of [front + 0.103, back - 0.103]) {
+      const at = (d: number) => [x, y, z + d]
+      rod(body, m.rim, at(-0.073), at(0.073), 0.006, 0.006, 8)
+      for (const end of [-1, 1]) {
+        rod(body, m.metal, at(0.035 * end), at(0.068 * end), 0.014, 0.014, 10)
+        box(body, m.metal, x + 0.011, y - sign * 0.016, z + end * 0.051, 0.004, 0.031, 0.032)
+      }
+      rod(panel, m.metal, at(-0.032), at(0.032), 0.015, 0.015, 12)
+      box(panel, m.metal, x + 0.012, y + sign * 0.023, z, 0.004, 0.043, 0.064)
+      for (const d of [-0.019, 0.019]) {
+        const h = y + sign * 0.032
+        rod(panel, m.rim, [x + 0.014, h, z + d], [x + 0.018, h, z + d], 0.005, 0.004, 6)
+      }
+    }
+  }
+  for (const z of [front, back])
+    rod(doorLower, m.seal, [x - 0.008, bottom, z], [x - 0.008, sill, z], 0.007, 0.007, 8)
+  rod(doorLower, m.seal, [x, sill + 0.012, front], [x, sill + 0.012, back], 0.005)
+  // The outside lever spans the on-foot handle target. A rubber sleeve,
+  // turned end stop and escutcheon all fold down with the lower skin.
+  rod(doorLower, m.seal, [0.408, 0.243, 0.246], [0.418, 0.243, 0.246], 0.032, 0.029, 20)
+  rod(doorLower, m.metal, [0.418, 0.243, 0.246], [0.451, 0.243, 0.246], 0.021, 0.014, 16)
+  rod(doorLower, m.metal, [0.451, 0.243, 0.246], [0.449, 0.235, 0.111], 0.014, 0.01)
+  rod(doorLower, m.seal, [0.451, 0.241, 0.216], [0.449, 0.236, 0.126], 0.015, 0.014)
+  rod(doorLower, m.metal, [0.449, 0.236, 0.126], [0.449, 0.235, 0.111], 0.016, 0.013)
 }

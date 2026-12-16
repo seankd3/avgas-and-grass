@@ -4,7 +4,7 @@ import { tires, type Plane, type Wheels } from '../flight'
 import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
 import { compile } from '../sim/parts/compile'
 import { contactPatch } from './contact'
-import { loft } from './skin'
+import { loft, sheet, type Point } from './skin'
 import { rudderHorn } from './fuselage'
 import { clamp, random, runway, smooth } from '../land'
 import { foldAngle, folding, legPivot } from '../sim/damage'
@@ -59,14 +59,42 @@ function casing(set: Wheels, m: Finishes) {
     )
     c.fill()
   }
+  // Shallow, staggered shoulder cuts. Bake them into the casing normal
+  // map so they flex with the contact patch and cannot lift the axle.
+  if (set === 'Tundra') {
+    for (const side of [-1, 1])
+      for (let i = -1; i <= 32; i++) {
+        const x = i * 32 + side * 8
+        for (const offset of [-1, 0]) {
+          c.strokeStyle = offset ? '#948578' : '#211e1b'
+          c.lineWidth = offset ? 4 : 3
+          c.beginPath()
+          c.moveTo(x + offset, 128 + side * 42)
+          c.lineTo(x + offset + 5, 128 + side * 28)
+          c.lineTo(x + offset + 17, 128 + side * 19)
+          c.lineTo(x + offset + 19, 128 + side * 6)
+          c.stroke()
+        }
+      }
+    for (const y of [103, 128, 153]) {
+      c.fillStyle = '#211d19a3'
+      c.fillRect(0, y, 1024, 1.5)
+    }
+  }
   c.textAlign = 'center'
+  c.textBaseline = 'middle'
   c.font = 'bold 14px sans-serif'
-  for (const y of [60, 208]) {
-    c.fillStyle = '#181817'
-    const text = set === 'Tundra' ? 'LOW PRESSURE   •   TUNDRA' : '8.00   •   TYPE III'
-    c.fillText(text, 512, y)
-    c.fillStyle = '#504d49'
-    c.fillText(text, 511, y - 1)
+  for (const side of [-1, 1]) {
+    c.save()
+    c.translate(256, 128 + side * 68)
+    c.scale(side, side)
+    const name = set === 'Tundra' ? 'LOW PRESSURE   •   TUNDRA' : '8.00   •   TYPE III'
+    for (const [offset, ink] of [[1, '#181817'], [0, '#625f58']] as const) {
+      c.fillStyle = ink
+      c.fillText(name, offset, offset)
+      if (set === 'Tundra') c.fillText('29 × 13     •     6 IN RIM', side * 512 + offset, offset)
+    }
+    c.restore()
   }
   const material = m.rubber.clone()
   material.fog = true
@@ -107,6 +135,37 @@ export function mainCasing(set: Wheels) {
     [r * 0.993, w * 0.25],
     [r, 0],
   ], 64)
+}
+
+// Inboard disc, pressure plate and two caliper halves on the unsprung
+// axle. The hose terminates at the banjo bolt above the inboard piston.
+function brake(wheel: T.Group, m: Finishes, s: number) {
+  const axis = (x: number) => [-s * x, 0, 0]
+  rod(wheel, m.metal, axis(0.091), axis(0.13), 0.054, 0.061, 24)
+  rod(wheel, m.metal, axis(0.122), axis(0.132), 0.096, 0.096, 36)
+  rod(wheel, m.rim, axis(0.132), axis(0.137), 0.061, 0.058, 24)
+  for (let j = 0; j < 6; j++) {
+    const a = j * Math.PI / 3
+    const pin = (x: number) => [-s * x, 0.047 * Math.sin(a), 0.047 * Math.cos(a)]
+    rod(wheel, m.metal, pin(0.137), pin(0.143), 0.006, 0.006, 6)
+  }
+  const caliper = group(wheel, -s * 0.127, 0.054, 0.066)
+  caliper.rotation.x = -0.68
+  for (const x of [-0.017, 0.017])
+    box(caliper, m.rim, x, 0, 0, 0.022, 0.075, 0.045)
+  box(caliper, m.rim, 0, 0, 0.021, 0.047, 0.071, 0.014)
+  for (const y of [-0.023, 0.023])
+    rod(caliper, m.metal, [-s * 0.029, y, 0], [-s * 0.036, y, 0], 0.007, 0.007, 6)
+  rod(wheel, m.metal, [-s * 0.15, 0.067, 0.052], [-s * 0.15, 0.086, 0.052], 0.01, 0.009, 6)
+  // The flex line changes parents at axle height. Here the leg's stretch
+  // and the axle's translation agree even under full compression or folding.
+  const joint = new T.Vector3(-s * 0.224, 0, 0.046)
+  const loop = new T.CatmullRomCurve3([
+    joint, new T.Vector3(-s * 0.194, -0.012, 0.068),
+    new T.Vector3(-s * 0.165, 0.042, 0.087), new T.Vector3(-s * 0.15, 0.08, 0.052),
+  ])
+  mesh(wheel, new T.TubeGeometry(loop, 10, 0.005, 6), m.seal)
+  return joint
 }
 
 export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object3D) {
@@ -200,8 +259,7 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
     const axleX = track - 0.224
     const axle = [s * (axleX - 0.347), mainY + 0.36, mainZ]
     rod(wheel, m.rim, [-s * 0.244, 0, 0], [0, 0, 0], 0.033)
-    rod(wheel, m.metal, [-s * 0.135, 0, 0], [-s * 0.104, 0, 0], 0.087, 0.087, 24)
-    box(wheel, m.rim, -s * 0.135, 0.046, 0.051, 0.052, 0.083, 0.049)
+    const joint = brake(wheel, m, s)
     for (const z of [-0.827, 0.144]) {
       rod(leg, m.yellow, [0, 0, z], axle, 0.029, 0.024, 12)
       rod(body, m.rim, [s * 0.327, -0.362, z], [s * 0.396, -0.362, z], 0.036, 0.036, 6)
@@ -212,11 +270,9 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       new T.Vector3(s * 0.024, 0.012, 0.151),
       new T.Vector3(s * 0.126, -0.151, -0.038),
       new T.Vector3(s * 0.38, axle[1] + 0.1, mainZ + 0.093),
-      new T.Vector3(s * 0.408, axle[1] + 0.012, mainZ + 0.046),
-      new T.Vector3(s * 0.482, axle[1] + 0.052, mainZ + 0.067),
-      new T.Vector3(s * 0.505, axle[1] + 0.08, mainZ + 0.052),
+      joint.add(new T.Vector3(s * (track - legPivot.out), axle[1], mainZ)),
     ])
-    mesh(leg, new T.TubeGeometry(line, 16, 0.005, 6), m.seal)
+    mesh(leg, new T.TubeGeometry(line, 14, 0.005, 6), m.seal)
     for (const t of [0.25, 0.57, 0.77])
       rod(
         leg,
@@ -230,22 +286,20 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
     rod(body, m.rim, [s * 0.33, -0.358, -0.768], [0, -0.562, -0.614], 0.021)
     const along = (f: number) => [s * axleX * f, (mainY + 0.562) * f, (mainZ + 0.614) * f]
     rod(shock, m.metal, along(0), along(1), 0.019)
-    rod(shock, m.seal, along(0.095), along(0.611), 0.046, 0.043, 14)
-    for (const t of [0.082, 0.614, 0.89])
-      rod(shock, m.metal, along(t), along(t + 0.023), 0.05, 0.05, 12)
-    // Paired wraps of shock cord around the telescoping strut.
-    for (let j = 0; j < 16; j++) {
-      const t = 0.123 + j * 0.029
-      rod(
-        shock,
-        j === 7 || j === 8 ? m.rim : m.stitch,
-        along(t),
-        along(t + 0.022),
-        0.051,
-        0.048,
-        10,
-      )
-    }
+    // Gathered rubber boots over the two bungee packs. Pinch the
+    // shroud under the middle band and roll the lips over the end ties.
+    const direction = new T.Vector3(...along(1))
+    const wrap = [
+      [0.08, 0.02], [0.09, 0.043], [0.11, 0.049], [0.122, 0.046],
+      [0.15, 0.055], [0.183, 0.052], [0.231, 0.057], [0.31, 0.055],
+      [0.345, 0.046], [0.364, 0.046], [0.402, 0.056], [0.51, 0.054],
+      [0.54, 0.056], [0.58, 0.047], [0.6, 0.051], [0.621, 0.045], [0.64, 0.02],
+    ].map(([t, radius]) => new T.Vector2(radius, t * direction.length()))
+    const boot = mesh(shock, new T.LatheGeometry(wrap, 14), m.seal)
+    boot.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), direction.normalize())
+    for (const t of [0.094, 0.345, 0.603])
+      rod(shock, m.metal, along(t), along(t + 0.014), 0.051, 0.051, 14)
+    rod(shock, m.rim, along(0.86), along(0.93), 0.024, 0.026)
     for (const part of [leg, shock, wheel]) bake(part, true)
     return { leg, shock, wheel }
   })
@@ -263,16 +317,16 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       new T.Vector3(0, leafY * 0.38 * length + j * 0.012, leafZ * 0.53 * length),
       new T.Vector3(0, leafY * length + j * 0.012, leafZ * length),
     ])
-    loft(spring, m.rim, 9, 5, (i, k) => {
+    // Wind the bottom face towards the ground and close the exposed
+    // ends of each progressively shorter leaf.
+    const corner = (i: number, k: number): Point => {
       const { y, z } = leaf.getPoint(i / 8)
-      return [
-        [-0.034, 0.034, 0.034, -0.034, -0.034][k],
-        y + (k === 2 || k === 3 ? 0.013 : 0),
-        z,
-        i / 8,
-        k / 4,
-      ]
-    })
+      const half = i === 8 && j > 0 ? 0.026 : 0.034
+      return [k === 1 || k === 2 ? -half : half, y + (k === 2 || k === 3 ? 0.011 : 0), z]
+    }
+    loft(spring, m.rim, 9, 5, (i, k) => [...corner(i, k), i / 8, k / 4])
+    sheet(spring, m.rim, corner(8, 3), corner(8, 2), corner(8, 1), corner(8, 0))
+    sheet(spring, m.rim, corner(0, 0), corner(0, 1), corner(0, 2), corner(0, 3))
   }
   box(spring, m.metal, 0, -0.012, 0.034, 0.093, 0.057, 0.068).rotation.x = 0.47
   // Saddle clamp over the stacked leaves, and the swivel bearing races.
@@ -331,6 +385,8 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       }),
     )
     mesh(chain, new T.TubeGeometry(coil, 72, 0.0027, 5), m.metal)
+    for (const [y, end] of [[0.321, 0.31], [0.483, 0.497]])
+      rod(chain, m.metal, [0.012, y, 0], [0.005, end, 0], 0.0027, 0.0027, 6)
     for (const y of [0.32, 0.489])
       mesh(chain, new T.TorusGeometry(0.011, 0.0025, 4, 10), m.metal, 0.001, y, 0)
     for (let i = 0; i < 12; i++) {

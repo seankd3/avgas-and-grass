@@ -4,7 +4,7 @@ import { rad, type Plane } from '../flight'
 import type { Readout } from '../systems'
 import type { ControlMotion } from '../airframe/controls'
 import { bake, box, group, mesh, rod, sphere } from '../shapes'
-import { canvas, floorboards, texture, type Finishes } from './materials'
+import { canvas, floorboards, stringerHeights, texture, type Finishes } from './materials'
 import type { CockpitControls } from './interaction'
 import { placards, selectorAngles, type Placard } from './placards'
 import { outfit } from './outfit'
@@ -39,8 +39,18 @@ function footwell(root: T.Group, fixed: T.Group, m: Finishes) {
       rod(fixed, m.rim, [u - 0.016, -0.308, -0.54], [u + 0.016, -0.308, -0.54], 0.018)
     }
     rod(pedal, m.metal, [x - 0.077, -0.15, -0.632], [x + 0.077, -0.15, -0.632], 0.018)
-    for (let i = -6; i <= 6; i++)
-      rod(pedal, m.seal, [x + i * 0.01, -0.15, -0.632], [x + i * 0.01 + 0.006, -0.15, -0.632], 0.019)
+    // Boot soles polish the centre ribs down to the alloy. Chipped
+    // collars and the clevis pins travel on the pedal, clear of the brake.
+    for (let i = -6; i <= 6; i++) {
+      const u = x + i * 0.01, wear = Math.abs(i) / 6
+      rod(pedal, i % 3 ? m.seal : m.frame, [u - 0.003, -0.15, -0.632],
+        [u + 0.003, -0.15, -0.632], 0.0185 + wear * 0.002)
+    }
+    for (const side of [-1, 1]) {
+      const end = (d: number) => [x + side * d, -0.15, -0.632]
+      rod(pedal, m.frame, end(0.065), end(0.076), 0.021, 0.02)
+      rod(pedal, m.metal, end(0.076), end(0.081), 0.011, 0.009, 6)
+    }
     rod(brake, m.metal, [x, -0.308, -0.372], [x, -0.252, -0.456], 0.014)
     box(brake, m.metal, x, -0.252, -0.456, 0.093, 0.014, 0.075).rotation.x = 0.42
     for (let j = -2; j <= 2; j++)
@@ -57,16 +67,18 @@ function footwell(root: T.Group, fixed: T.Group, m: Finishes) {
   }
   rod(fixed, m.rim, [-0.312, -0.302, -0.54], [0.312, -0.302, -0.54], 0.014)
   const stick = group(root)
-  for (let i = 0; i < 5; i++)
-    rod(
-      stick,
-      m.pad,
-      [0, -0.32 + i * 0.02, -0.335],
-      [0, -0.3 + i * 0.02, -0.335],
-      0.093 - i * 0.014,
-      0.068 - i * 0.012,
-      16,
-    )
+  // A continuous accordion boot on the moving shaft. The fixed retaining
+  // flange covers the opening around the first fold.
+  rod(fixed, m.rim, [0, -0.319, -0.335], [0, -0.31, -0.335], 0.099, 0.097, 24)
+  const folds = [new T.Vector2(0.094, -0.319)]
+  for (let i = 0; i < 5; i++) {
+    const r = 0.092 - i * 0.014, y = -0.315 + i * 0.018
+    folds.push(new T.Vector2(r, y), new T.Vector2(r - 0.002, y + 0.004),
+      new T.Vector2(r - 0.021, y + 0.014))
+  }
+  folds.push(new T.Vector2(0.021, -0.222), new T.Vector2(0.016, -0.215))
+  mesh(stick, new T.LatheGeometry(folds, 20), m.seal, 0, 0, -0.335)
+  rod(stick, m.rim, [0, -0.224, -0.335], [0, -0.22, -0.335], 0.022)
   // The grip sits above the lap chart. The shaft swings in the narrow
   // space between the pilot's knees.
   rod(stick, m.metal, [0, -0.223, -0.335], [0, 0.244, -0.359], 0.015)
@@ -161,6 +173,8 @@ function controls(
   box(fixed, m.rim, 0.354, 0.211, -0.128, 0.028, 0.097, 0.13)
   label(fixed, 'latch', 0.12, 0.028, 0.339, 0.187, -0.128).rotation.y = -side
   label(fixed, 'door', 0.21, 0.042, 0.348, 0.268, 0.174).rotation.y = -side
+  box(fixed, m.rim, 0.36, 0.104, 0.241, 0.014, 0.077, 0.196)
+  label(fixed, 'limits', 0.19, 0.066, 0.352, 0.104, 0.241).rotation.y = -side
   const latch = group(parent, 0.313, 0.242, -0.126)
   rod(latch, m.metal, [0, 0, 0], [0, 0, 0.12], 0.011)
   rod(latch, m.seal, [0, 0, 0.056], [0, 0, 0.124], 0.015)
@@ -311,6 +325,12 @@ function glazing(fixed: T.Group, m: Finishes, label: Placard) {
     for (let i = 0; i < 41; i++)
       box(fixed, m.stitch, s * 0.322, 1.014, -0.523 + i * 0.03, 0.002, 0.002, 0.017)
     box(fixed, m.fabric, s * 0.379, -0.016, -0.022, 0.023, 0.662, 1.763)
+    // The two raised stringer seams run through the stock that hangDoors
+    // divides at the jambs. The middle lengths fold down with the lining.
+    for (const y of stringerHeights) {
+      rod(fixed, m.fabric, [s * 0.37, y, -0.86], [s * 0.37, y, 0.84], 0.008, 0.008, 8)
+      rod(fixed, m.stitch, [s * 0.364, y + 0.005, -0.86], [s * 0.364, y + 0.005, 0.84], 0.00085, 0.00085, 5)
+    }
     box(fixed, m.seat, s * 0.36, 0.271, -0.02, 0.019, 0.066, 1.704)
     rod(fixed, m.stitch, [s * 0.349, 0.285, -0.82], [s * 0.349, 0.285, 0.81], 0.0015)
     box(fixed, m.frame, s * 0.376, 0.313, -0.022, 0.035, 0.032, 1.741)
@@ -325,6 +345,18 @@ function glazing(fixed: T.Group, m: Finishes, label: Placard) {
       )
     for (const z of [-0.458, 0.35])
       rod(fixed, m.frame, [s * 0.362, -0.296, z], [s * 0.362, 0.242, z], 0.012)
+    // Scalloped 4130 gussets at the aft post. Keep the reinforcement
+    // behind the pilot and outside the swinging window and fuel sight.
+    for (const sign of [-1, 1]) {
+      const y = sign > 0 ? 0.327 : 1.014
+      const at = (h: number, z: number): Point => [s * 0.384, y + h * sign, 0.36 + z]
+      const corner = at(0, 0), high = at(0.091, 0), toe = at(0, 0.112)
+      const waist = at(0.032, 0.039)
+      if (s !== sign) sheet(fixed, m.frame, corner, high, waist, toe)
+      else sheet(fixed, m.frame, corner, toe, waist, high)
+      for (const end of [high, toe]) rod(fixed, m.frame, corner, end, 0.003, 0.002, 7)
+      for (const end of [high, toe]) rod(fixed, m.rim, waist, end, 0.0017, 0.0012, 6)
+    }
     // Weld beads and triangular reinforcement at the header cluster.
     for (const t of [0.008, 0.014, 0.02]) {
       const u = new T.Vector3(...top).lerp(new T.Vector3(...foot), t)

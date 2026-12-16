@@ -88,14 +88,26 @@ it('constructs headlessly, stays deterministic while locked, and releases every 
   expect(mesh.parent).toBeNull()
 })
 
-it('makes staged locks independent of prior strip, stay state, or mid-sit pose', () => {
-  const fresh = setup()
-  fresh.aircraft.position.set(110, 3.8, -2311)
-  fresh.aircraft.updateMatrixWorld(true)
-  fresh.camera.position.set(114, 5.2, -2307)
-  fresh.dog.update(1 / 30, fresh.camera, fresh.plane, true, false, weather, 0.2, true)
-  const expectedPose = fresh.dog.mesh.skeleton.bones.map(b => b.matrixWorld.toArray())
-  const expectedSnap = fresh.dog.snapshot()
+it('makes staged locks independent of prior strip, stay state, mid-sit pose, or moving wildlife', () => {
+  const threat = new T.Vector3(120, 4, -2300)
+  const freshScene = new T.Scene(), freshAircraft = new T.Group(), freshPlane = new Plane()
+  freshAircraft.position.set(110, 3.8, -2311)
+  freshAircraft.rotation.x = freshPlane.pitch
+  freshAircraft.updateMatrixWorld(true)
+  freshScene.add(freshAircraft)
+  const freshCam = new T.PerspectiveCamera()
+  freshCam.position.set(114, 5.2, -2307)
+  const freshDog = createDog(freshScene, freshAircraft, { blocked: () => false, danger: () => threat })
+  freshDog.update(1 / 30, freshCam, freshPlane, true, false, weather, 0.2, true)
+  const expectedPose = freshDog.mesh.skeleton.bones.map(b => b.matrixWorld.toArray())
+  const expectedSnap = freshDog.snapshot()
+  expect(expectedSnap.mode).toBe('following')
+
+  // Moving nearby danger must not perturb a staged walk.
+  threat.set(98, 4, -2325)
+  freshDog.update(1 / 30, freshCam, freshPlane, true, false, weather, 0.2, true)
+  expect(freshDog.snapshot()).toEqual(expectedSnap)
+  expect(freshDog.mesh.skeleton.bones.map(b => b.matrixWorld.toArray())).toEqual(expectedPose)
 
   const carried = setup()
   // Walk at Spruce Creek, command stay so the dog sits, then jump to a staged Otter Bar walk.
@@ -110,7 +122,7 @@ it('makes staged locks independent of prior strip, stay state, or mid-sit pose',
 
   expect(carried.dog.snapshot()).toEqual(expectedSnap)
   expect(carried.dog.mesh.skeleton.bones.map(b => b.matrixWorld.toArray())).toEqual(expectedPose)
-  fresh.dog.dispose()
+  freshDog.dispose()
   carried.dog.dispose()
 })
 
@@ -153,22 +165,28 @@ it('keeps the entire skinned dog mesh out of solid Spruce Creek hangar walls whi
     const pos = dog.mesh.geometry.attributes.position
     const walls = obstacles.filter(o => o.h > 4 && Math.abs(o.x + 36) < 12 && Math.abs(o.z + 4) < 14)
     expect(walls.length).toBeGreaterThan(0)
-    for (let step = 0; step < 720; step++) {
+    for (let step = 0; step < 1080; step++) {
       dog.update(1 / 60, camera, plane, true, false, mild, 0, false)
       if (step % 20 !== 0) continue
+      const nearWalls = walls.filter(o =>
+        Math.abs(dog.brain.x - o.x) < o.w / 2 + 1.2 && Math.abs(dog.brain.z - o.z) < o.d / 2 + 1.2,
+      )
+      if (!nearWalls.length) continue
       dog.mesh.skeleton.update()
-      for (let i = 0; i < pos.count; i += 8) {
+      let hits = 0
+      for (let i = 0; i < pos.count; i++) {
         v.fromBufferAttribute(pos, i)
         dog.mesh.applyBoneTransform(i, v)
         v.applyMatrix4(dog.mesh.matrixWorld)
-        for (const o of walls) {
-          const insideWall =
+        for (const o of nearWalls) {
+          if (
             Math.abs(v.x - o.x) < o.w / 2 - 0.01 &&
             Math.abs(v.z - o.z) < o.d / 2 - 0.01 &&
             v.y > o.y + 0.02 && v.y < o.y + o.h - 0.02
-          expect(insideWall, `step ${step} vertex (${v.x.toFixed(2)}, ${v.y.toFixed(2)}, ${v.z.toFixed(2)}) inside wall`).toBe(false)
+          ) hits++
         }
       }
+      expect(hits, `step ${step} dog at (${dog.brain.x.toFixed(2)}, ${dog.brain.z.toFixed(2)})`).toBe(0)
     }
     dog.dispose()
   } finally {

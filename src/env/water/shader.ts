@@ -84,7 +84,7 @@ export const fragmentShader = /* glsl */ `
     float visible = smoothstep(.025, .28, depth) * (1. - smoothstep(1.9, 4.6, depth))
                   * (1. - smoothstep(140., 310., dist));
     if(visible <= .005 || force <= .01) return 1.;
-    vec2 r = sun.xz * invCosSun;
+    vec2 r = .7502 * sun.xz * invCosSun;
     vec2 entry = bed + r * depth;
     float freq = .19;
     vec2 driftUv = -windDrift * .042 * freq + vec2(time * .026, -time * .019);
@@ -93,7 +93,7 @@ export const fragmentShader = /* glsl */ `
     float span = (.075 + .018 * min(2.2, depth)) * freq;
     vec2 cx = (textureGrad(waves, q + vec2(span, 0.), dx, dy).rg - textureGrad(waves, q - vec2(span, 0.), dx, dy).rg);
     vec2 cz = (textureGrad(waves, q + vec2(0., span), dx, dy).rg - textureGrad(waves, q - vec2(0., span), dx, dy).rg);
-    float travel = .42 * force * min(depth, 1.8) * (1. - sun.y * invCosSun);
+    float travel = .42 * force * min(depth, 1.8) * (1. - .7502 * sun.y * invCosSun);
     float power = .5 * travel / max(.001, span / freq);
     vec2 a = power * (cx + r * dot(cx, r));
     vec2 b = power * (cz + r * dot(cz, r));
@@ -247,7 +247,8 @@ export const fragmentShader = /* glsl */ `
     // while glacial rivers retain milky turquoise suspended rock flour.
     float load = smoothstep(.0,.95,river*(.5+.5*fast+.28*stream));
     float riffleClear = 1.-.36*riffle*(1.-smoothstep(.12,1.3,depth));
-    float invCosSun = .7502 * inversesqrt(.43720 + .56280 * sun.y * sun.y);
+    // Exact inverse transmitted solar cosine 1 / cos(theta_t) for n = 1.333.
+    float invCosSun = inversesqrt(.43722 + .56278 * sun.y * sun.y);
     float clearSun = clamp(beam * direct, 0., 1.);
     float downPath = min(path * 1.95, depth * mix(1.193, invCosSun, clearSun));
     vec3 extinction = mix(vec3(.723,.377,.344), vec3(2.85,1.80,1.65), load) * riffleClear;

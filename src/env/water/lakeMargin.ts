@@ -116,25 +116,34 @@ export function dressShore(out: Emit, x: number, y: number, z: number, shore: Sh
         out.brush(u, altitude(u, v) - 0.05, v, h, 1, rng)
     }
   } else if (distance < 11 && rng() > shelter) {
+    const dryFootprint = (cx: number, cz: number, rad: number) => {
+      if (!dry(cx, cz)) return false
+      const reach = rad * 1.25
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4
+        if (!dry(cx + Math.cos(a) * reach, cz + Math.sin(a) * reach)) return false
+      }
+      return true
+    }
     // Sculpted Sierra-style granite shore boulders on dry rocky points,
     // flanked by smaller cobbles so the waterline reads as physical rock.
     if (distance >= 2.2 && distance < 7.8 && rng() < 0.22) {
       const r = 0.65 + rng() * 0.85
-      const clearFoot =
-        dry(x + r, z) && dry(x - r, z) && dry(x, z + r) && dry(x, z - r)
-      if (clearFoot) {
+      if (dryFootprint(x, z, r)) {
         scatterStone(out, rng, x, z, r, 'boulder')
         for (const s of [-1, 1]) {
           const u = x + tx * s * (r + 0.45) + tz * (rng() - 0.5) * 0.6
           const v = z + tz * s * (r + 0.45) - tx * (rng() - 0.5) * 0.6
-          if (dry(u, v)) scatterStone(out, rng, u, v, 0.18 + rng() * 0.28, 'cobble')
+          const cr = 0.18 + rng() * 0.28
+          if (dryFootprint(u, v, cr)) scatterStone(out, rng, u, v, cr, 'cobble')
         }
         return
       }
     }
     for (const t of [0, 1, -1]) {
       const u = x + tx * t, v = z + tz * t
-      if (dry(u, v)) scatterStone(out, rng, u, v, t ? 0.09 + rng() * 0.15 : 0.23 + rng() * 0.43, 'cobble')
+      const cr = t ? 0.09 + rng() * 0.15 : 0.23 + rng() * 0.43
+      if (dryFootprint(u, v, cr)) scatterStone(out, rng, u, v, cr, 'cobble')
     }
   }
 }

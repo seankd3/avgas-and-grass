@@ -278,10 +278,13 @@ it('integrates mirrored aerial legs accurately, eliminates whiteout wind leak, a
   // Clear air (T=1, S=0): full windGain and catspaw surface modulation remain intact.
   expect(evalResult({ rgb: fragRgb, a: 1 }, { rgb: fragRgb }, fresnel, rawSky)).toBeCloseTo(fragRgb, 6)
 
-  // Ensure zero implicit-LOD texture2D reads remain inside water surface() or breakersGrad().
+  // Ensure zero implicit-LOD texture2D reads remain inside water surface() or breakersGrad(),
+  // and verify downward solar absorption uses exact 1/cos(theta_t) >= 1.
   const surfaceBody = riverFrag.slice(riverFrag.indexOf('vec4 surface('), riverFrag.indexOf('void main()'))
   expect(surfaceBody).not.toContain('texture2D(')
   expect(surfaceBody).not.toContain('breakers(')
+  expect(surfaceBody).toContain('float invCosSun = inversesqrt(.43722 + .56278 * sun.y * sun.y);')
+  expect(1 / Math.sqrt(0.43722 + 0.56278 * 0.7 * 0.7)).toBeCloseTo(1.1843, 3)
 
   const sky = scene.children.find(
     (o) => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry,

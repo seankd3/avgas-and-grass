@@ -1,6 +1,11 @@
+// @ts-ignore Node typings are omitted from the browser project.
+import { readFile } from 'node:fs/promises'
+// @ts-ignore Node typings are omitted from the browser project.
+import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { altitude, random, stripDistance, strips } from '../../land'
+import { altitude, bank, random, stripDistance, strips } from '../../land'
+import { inland, loadRegion } from '../../worldsim'
 import { groundBatch } from '../groundBatch'
 import { block, tone, type Stone } from './talus'
 
@@ -65,3 +70,39 @@ it('preserves baseline brush placement across non-talus valley plots', () => {
   expect(brushVerts).toBe(6072)
   expect(hash).toBe(503223136)
 })
+
+it('keeps foreground boulders and satellite cobbles dry and buried on simulated-world slopes and shorelines', async () => {
+  await loadRegion(async (r, c) =>
+    gunzipSync(await readFile(`public/worldsim/${r}-${c}.bin`)),
+  )
+  // Plot (10752, -7040): shoreline prop footprints must stay clear of inland water.
+  const shorePlot = groundBatch(10752, -7040, 128)!
+  const sp = shorePlot.getAttribute('position')
+  for (let i = 0; i < sp.count; i++) {
+    const x = sp.getX(i), z = sp.getZ(i)
+    expect(inland(x, z)).toBe(0)
+    expect(bank(x, z)).toBeGreaterThan(0)
+  }
+  // Plot (-11392, -8192): every stone skirt foot vertex on steep slopes must stay buried below terrain.
+  const slopePlot = groundBatch(-11392, -8192, 128)!
+  const gp = slopePlot.getAttribute('position')
+  const guv = slopePlot.getAttribute('uv')
+  const gc = slopePlot.getAttribute('color')
+  const gidx = slopePlot.getIndex()!
+  const lum = (i: number) => gc.getX(i) + gc.getY(i) + gc.getZ(i)
+  let skirtChecked = 0
+  for (let k = 0; k + 5 < gidx.count; k += 6) {
+    const a = gidx.getX(k), b = gidx.getX(k + 1), c = gidx.getX(k + 2)
+    const d0 = gidx.getX(k + 3), d1 = gidx.getX(k + 4), d = gidx.getX(k + 5)
+    if (d0 !== a || d1 !== c || guv.getX(a) > 0) continue
+    // Stone skirt quads emit [base[j], base[k], upper[k], upper[j]] with base darkened by 0.22x.
+    if (lum(a) < 0.35 * lum(c) && lum(b) < 0.35 * lum(d)) {
+      for (const v of [a, b]) {
+        const x = gp.getX(v), y = gp.getY(v), z = gp.getZ(v)
+        expect(y).toBeLessThan(altitude(x, z) - 0.02)
+        skirtChecked++
+      }
+    }
+  }
+  expect(skirtChecked).toBeGreaterThan(20)
+}, 15000)

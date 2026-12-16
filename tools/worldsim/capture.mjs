@@ -1,6 +1,7 @@
 import { chromium } from 'playwright'
 import { mkdir, writeFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
+import { buildWorldUrl } from '../capture/eye.mjs'
 
 const views = {
   home: [505,457.2,650, 25,4,-980],
@@ -39,7 +40,7 @@ try {
     })
     const start = Date.now()
     const base = process.env.BASE_URL ?? ('http://localhost:' + (sim ? 5392 : 5391) + '/')
-    await page.goto(base + (sim ? '?world=sim' : ''),{timeout:180000})
+    await page.goto(buildWorldUrl(base, sim ? 'sim' : 'analytic'),{timeout:180000})
     await page.waitForFunction(() => !!window.__gg && window.surveyRenderer?.info.programs.length > 0, null, {timeout:180000})
     const startup = Date.now()-start
     await page.addStyleTag({content:'body > :not(#view){ display:none!important }'})

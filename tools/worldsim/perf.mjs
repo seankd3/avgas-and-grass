@@ -3,6 +3,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
+import { buildWorldUrl } from '../capture/eye.mjs'
 import { pairTerrain } from './pair.mjs'
 import { instrumentScript } from '../perf/instrument.mjs'
 
@@ -108,7 +109,7 @@ try {
       await route.fulfill({response,body})
     })
     const start = Date.now()
-    await page.goto(url+(sim?'?world=sim':''),{timeout:180000})
+    await page.goto(buildWorldUrl(url, sim ? 'sim' : 'analytic'),{timeout:180000})
     await page.waitForFunction(()=>!!window.__gg,null,{timeout:180000,polling:250})
     const startup = Date.now()-start
     console.log(idx,mode,'loaded',startup)

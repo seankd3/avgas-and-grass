@@ -154,6 +154,15 @@ export function groundBatch(left: number, top: number, size: number) {
     apron(u, v) > 7 &&
     !barren(u, v) &&
     !pads.some((s) => stripDistance(s, u, v) < 18)
+  const propSafeFootprint = (cx: number, cz: number, rad: number) => {
+    if (!propSafe(cx, cz)) return false
+    const reach = rad * 1.25
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4
+      if (!propSafe(cx + Math.cos(a) * reach, cz + Math.sin(a) * reach)) return false
+    }
+    return true
+  }
   for (let k = 0; k < 28 && positions.length / 3 < 54000; k++) {
     const x = left + propRng() * size
     const z = top + propRng() * size
@@ -162,7 +171,7 @@ export function groundBatch(left: number, top: number, size: number) {
     if (y < 1.6 || y > 430) continue
     if (propRng() < 0.58) {
       const r = 0.62 + propRng() * 0.78
-      if (!propSafe(x + r, z) || !propSafe(x - r, z) || !propSafe(x, z + r) || !propSafe(x, z - r)) continue
+      if (!propSafeFootprint(x, z, r)) continue
       scatterStone(sink, propRng, x, z, r, 'boulder')
       const sat = 1 + Math.floor(propRng() * 2)
       for (let j = 0; j < sat; j++) {
@@ -170,7 +179,8 @@ export function groundBatch(left: number, top: number, size: number) {
         const dist = r + 0.35 + propRng() * 0.85
         const u = x + Math.cos(a) * dist
         const v = z + Math.sin(a) * dist
-        if (propSafe(u, v)) scatterStone(sink, propRng, u, v, 0.16 + propRng() * 0.28, 'cobble')
+        const cr = 0.16 + propRng() * 0.28
+        if (propSafeFootprint(u, v, cr)) scatterStone(sink, propRng, u, v, cr, 'cobble')
       }
     } else if (y < 360 && bank(x, z) > 6 && canopy(x, z) > 0.12) {
       const a = propRng() * Math.PI * 2
@@ -181,7 +191,7 @@ export function groundBatch(left: number, top: number, size: number) {
       const mz = z + dz * 0.5
       const ex = x + dx
       const ez = z + dz
-      if (!propSafe(mx, mz) || !propSafe(ex, ez)) continue
+      if (!propSafeFootprint(x, z, 0.3) || !propSafeFootprint(mx, mz, 0.9) || !propSafeFootprint(ex, ez, 0.3)) continue
       const ey = altitude(ex, ez)
       const my = altitude(mx, mz)
       if (Math.abs(ey - y) > 0.85 || Math.abs(my - 0.5 * (y + ey)) > 0.35) continue
@@ -189,15 +199,11 @@ export function groundBatch(left: number, top: number, size: number) {
       limb(x, y + 0.12, z, a, len, 0.13 + len * 0.012, ey - y)
       for (let j = 0; j < 2; j++) {
         const t = 0.28 + j * 0.38 + propRng() * 0.12
-        limb(
-          x + dx * t,
-          y + 0.12 + (ey - y) * t,
-          z + dz * t,
-          a + (j ? -1 : 1) * (0.45 + propRng() * 0.65),
-          0.45 + propRng() * 0.65,
-          0.05,
-          0.12 + propRng() * 0.36,
-        )
+        const sa = a + (j ? -1 : 1) * (0.45 + propRng() * 0.65)
+        const slen = 0.45 + propRng() * 0.65
+        const sx = x + dx * t, sz = z + dz * t
+        if (!propSafe(sx + Math.cos(sa) * slen, sz + Math.sin(sa) * slen)) continue
+        limb(sx, y + 0.12 + (ey - y) * t, sz, sa, slen, 0.05, 0.12 + propRng() * 0.36)
       }
     }
   }

@@ -283,10 +283,8 @@ export function talus(
 }
 
 // Riverbank cobbles and lowland boulders use the same broken stone.
-// Small stones on the flat bank sit on the height at their centre.
+// Sample terrain at every skirt corner so small cobbles on slopes stay buried.
 export function scatterStone(out: Sink, rng: () => number, x: number, z: number, r: number, kind: Stone) {
   const stone = tone(x, z, 0.5, kind === 'cobble' ? 0.7 : 0.4, rng)
-  const y = r < 0.35 ? altitude(x, z) : 0
-  const ground = r < 0.35 ? () => y : altitude
-  block(out, rng, x, z, ground, kind, r * 2, strike(x, z) + rng() * 1.2, stone)
+  block(out, rng, x, z, altitude, kind, r * 2, strike(x, z) + rng() * 1.2, stone)
 }

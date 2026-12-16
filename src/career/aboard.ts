@@ -19,9 +19,10 @@ export function aboard(
   sheet: Pick<Sheet, 'stowed'>,
   fuel: [number, number],
   kit: readonly { name: string; kg: number }[] = [],
+  companionKg = 0,
 ): Partial<Load> {
   return {
-    passenger: 0,
+    passenger: companionKg, // people on the career sheet already travel as named cargo
     baggage: 0,
     fuel,
     cargo: [
@@ -36,6 +37,7 @@ export function aboard(
 export function changed(a: Partial<Load> | undefined, b: Partial<Load>) {
   if (!a) return true
   return (
+    a.passenger !== b.passenger ||
     (a.cargo?.length ?? 0) !== (b.cargo?.length ?? 0) ||
     a.cargo?.some((item, i) => {
       const next = b.cargo![i]

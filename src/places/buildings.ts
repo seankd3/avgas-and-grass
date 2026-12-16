@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { random } from '../land'
+import { hangarBay } from './hangar'
 import { barrel, lid, turned } from './hardware'
 import { rack, fuelLoad } from './gear'
 import { finish as f } from './materials'
@@ -490,13 +491,12 @@ export function drums(shell: Yard, near: Yard, x: number, z: number, n: number, 
 }
 
 export function hangar(shell: Yard, near: Yard) {
-  const x = -36,
-    z = 186,
-    front = x + 9.5,
+  const { x, z, width, depth, floor } = hangarBay
+  const front = x + width / 2,
     metal = 0xb24f35
   shell.mud(front + 1.2, z, 12, 10)
   for (const k of sides) shell.mud(x, z + 11.4 * k, 24, 5)
-  gable(shell, x, z, 19, 23, 6.48, 2.74, metal, 0x7d8582)
+  gable(shell, x, z, width, depth, 6.48, 2.74, metal, 0x7d8582)
   for (const k of sides) {
     const u = x + k * 4.155
     const angle = -Math.atan2(2.74, 11.5)
@@ -506,7 +506,7 @@ export function hangar(shell: Yard, near: Yard) {
     for (const j of [-1, 1])
       shell.box(iron, u, 8.43 + j * 0.319, z - 3.3 + j * 1.34, 2.06, 0.204, 0.083).rotation.x = angle
   }
-  shell.box(0x867c70, x, 0.04, z, 19, 0.09, 23, f.gravel)
+  shell.box(0x867c70, x, floor - 0.045, z, width, 0.09, depth, f.gravel)
   for (let i = -2; i <= 2; i++) near.box(0x423a32, x, 0.086, z + i * 4.3, 19, 0.003, 0.016)
   for (let i = -1; i <= 1; i++) near.box(0x423a32, x + i * 5.3, 0.086, z, 0.018, 0.003, 23)
   for (const k of sides) {

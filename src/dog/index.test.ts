@@ -1,0 +1,136 @@
+import * as T from 'three'
+import { expect, it, vi } from 'vitest'
+import { Plane } from '../flight'
+import { aboard, changed } from '../career/aboard'
+import { loadSheet, stock } from '../career/loadsheet'
+import { loadRows } from '../career/paper'
+import { createWildlife } from '../wildlife'
+import { clearings, populate } from '../wildlife/habitat'
+import { altitude } from '../land'
+import { createDog, terrain } from './index'
+import { tracks } from './effects'
+
+const weather = { temp: -5, rain: 0, snow: 0.8 }
+const env = { blocked: () => false, danger: () => undefined }
+
+function setup() {
+  const scene = new T.Scene(), aircraft = new T.Group(), plane = new Plane()
+  aircraft.position.copy(plane)
+  aircraft.rotation.x = plane.pitch
+  scene.add(aircraft)
+  const camera = new T.PerspectiveCamera()
+  camera.position.set(plane.x + 6, plane.y + 0.45, plane.z + 3)
+  const dog = createDog(scene, aircraft, env)
+  const update = (walk: boolean, locked = false) => dog.update(1 / 30, camera, plane, walk, false, weather, 0.6, locked)
+  return { scene, aircraft, plane, dog, camera, update }
+}
+
+it('adds 28 kg at +37 in only while riding, retaining the actual stowed gear', () => {
+  const { dog, plane, update, aircraft } = setup()
+  const load = () => aboard({ stowed: [] }, [60, 60], [{ name: 'tools', kg: 8 }], dog.payload)
+  update(true)
+  const light = load()
+  plane.setLoad(light)
+  const mass = plane.mass, balance = plane.balance
+  update(false)
+  expect(dog.mesh.parent).toBe(aircraft)
+  expect(changed(light, load())).toBe(true)
+  plane.setLoad(load())
+  expect(plane.mass - mass).toBeCloseTo(28, 6)
+  expect(Math.round(plane.balance.weight - balance.weight)).toBe(62)
+  expect(plane.balance.arm).toBeCloseTo((balance.arm * mass + 37 * 28) / (mass + 28), 6)
+  expect(plane.balance.arm).toBeGreaterThan(balance.arm)
+  expect(plane.load.cargo).toEqual(light.cargo)
+  const rows = loadRows(loadSheet([], 120, stock), 120, {
+    ...plane.balance, grossKg: plane.mass, companionKg: plane.load.passenger, baggageKg: 8,
+  })
+  expect(rows[2]).toEqual(['Rear 28   Bags 8   Pod 0 kg', false])
+  update(true)
+  plane.setLoad(load())
+  expect(plane.mass).toBeCloseTo(mass, 6)
+  dog.dispose()
+})
+
+it('constructs headlessly, stays deterministic while locked, and releases every draw once', () => {
+  const { dog, scene, camera, update } = setup()
+  const { mesh } = dog
+  const disposed = vi.fn()
+  mesh.geometry.addEventListener('dispose', disposed)
+  expect(mesh.castShadow && mesh.receiveShadow).toBe(true)
+  expect(mesh.geometry.groups).toHaveLength(0)
+  expect(mesh.material.map && mesh.material.normalMap && mesh.material.roughnessMap).toBeTruthy()
+  update(true)
+  dog.whistle(camera)
+  for (let i = 0; i < 20; i++) update(true)
+  const prints = scene.getObjectByName('Paw prints') as T.InstancedMesh
+  expect(prints.count).toBeGreaterThan(0)
+  expect(dog.brain.y).toBeCloseTo(altitude(dog.brain.x, dog.brain.z))
+  expect(mesh.parent).toBe(scene)
+  const snapshot = dog.snapshot()
+  update(true, true)
+  const matrices = () => mesh.skeleton.bones.map(b => b.matrixWorld.toArray())
+  const pose = matrices()
+  camera.position.x += 9
+  for (let i = 0; i < 10; i++) update(true, true)
+  expect(matrices()).toEqual(pose)
+  expect(dog.snapshot()).toEqual(snapshot)
+  update(false)
+  dog.restore(JSON.parse(JSON.stringify(snapshot)))
+  expect(dog.snapshot()).toEqual(snapshot)
+  dog.dispose()
+  dog.dispose()
+  expect(disposed).toHaveBeenCalledTimes(1)
+  expect(scene.children).toHaveLength(1)
+  expect(mesh.parent).toBeNull()
+})
+
+it('uses the raised bay floor, streamed trunks, static obstacles and the aircraft hull', () => {
+  const aircraft = new T.Group()
+  aircraft.position.set(0, 9.4, 0)
+  const ground = terrain(aircraft, {
+    ...env, blocked: p => p.x < -45,
+    nearby: (_, test) => test({ x: 3, y: 8, z: 4, w: 0.2, d: 0.2, h: 4 }),
+  })
+  expect(ground.height(-36, -4)).toBeCloseTo(8.085)
+  expect(ground.shelter({ x: -33, z: -4 })).toEqual({ x: -43.4, z: -4 })
+  expect(ground.clear(-46, -4, 8)).toBe(false)
+  expect(ground.clear(3, 4, 8)).toBe(false)
+  expect(ground.clear(0, 0, 8)).toBe(false)
+  expect(ground.clear(5, 4, 8)).toBe(true)
+})
+
+it('overwrites the oldest footprint in the same instance buffer', () => {
+  const pool = tracks(new T.Scene()), dog = new T.Group()
+  const m = pool.mesh.instanceMatrix, p = new T.Vector3(), height = () => 3
+  for (let i = 0; i <= m.count; i++) pool.mark(dog, p.set(i, 0, 0), height)
+  expect(pool.mesh.count).toBe(m.count)
+  expect(pool.mesh.instanceMatrix).toBe(m)
+  expect(m.array[12]).toBe(m.count)
+  pool.dispose()
+})
+
+it.each(['bear', 'moose'])('picks up a real %s behind the camera before it enters the view', species => {
+  const land = { altitude: (x: number) => 100 + Math.sin(x / 10) * 7, surface: () => 100 }
+  const clear = clearings()
+  const animal = Array.from({ length: 100 }, (_, i) => populate(i + 5, 0, 18, land, clear))
+    .find(plot => plot[0]?.brain.species === species)![0]
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  camera.position.copy(animal.p)
+  camera.position.z -= 15
+  const wildlife = createWildlife(scene, land)
+  wildlife.update(0, camera, { x: 0, y: 0, z: 0, throttle: 0 }, true, 18)
+  expect(wildlife.nearestDanger(camera.position, 14)).toBeUndefined()
+  expect(wildlife.nearestDanger(camera.position, 55)).toEqual(animal.p)
+  wildlife.dispose()
+})
+
+it('can disembark directly into a staged walk without stepping time or producing NaN bones', () => {
+  const { dog, camera, update } = setup()
+  camera.position.set(12, 9, 22)
+  update(true, true)
+  expect(dog.brain.mode).toBe('following')
+  expect(dog.brain.time).toBe(0)
+  expect(dog.brain.speed).toBe(0)
+  for (const bone of dog.mesh.skeleton.bones) expect(bone.matrixWorld.elements.every(Number.isFinite)).toBe(true)
+  dog.dispose()
+})

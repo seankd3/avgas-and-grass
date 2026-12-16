@@ -185,6 +185,7 @@ export interface LiveLoad {
   forward: number
   aft: number
   baggageKg: number
+  companionKg?: number
   roll?: ReturnType<typeof departure>
   grounded?: boolean
 }

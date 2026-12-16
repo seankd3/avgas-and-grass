@@ -190,7 +190,10 @@ export class Systems {
   reset(start: Start, plane?: Flying) {
     const air = this.air(plane)
     this.engine = start === 'running' ? engine.warm() : engine.soaked(air.temperature)
+    const lineWater = this.fuel.water
     this.fuel = fuel.fuel(startFuel)
+    this.fuel.water = lineWater
+    this.fuel.bowl = Math.max(0, this.fuel.bowl - lineWater)
     this.electrics.charge = electrics.capacity(this.wear)
     this.pitotIce = 0
     this.celsius = air.temperature - 273.15
@@ -279,7 +282,7 @@ export class Systems {
     // Request and allocate fuel: the carburettor asks what it would meter, the bowl refills from
     // the selected tanks and gives what it holds, water first. Act: the engine burns only that.
     const settings = this.settings(c, plane.throttle, starter)
-    const want = engine.demand(this.engine, settings, air) / engine.FUEL_DENSITY
+    const want = engine.demand(this.engine, settings, air, dt) / engine.FUEL_DENSITY
     const given = fuel.supply(this.fuel, c.fuelSelector, want, dt, this.wear)
     settings.fuel = given.share
     settings.water = Math.max(this.faults.water, given.water)

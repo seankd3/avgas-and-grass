@@ -173,8 +173,8 @@ export const RUNUP_THROTTLE = 0.64
 const CHECK_RPM = 2000
 // The loads on the charging check: the lights and radio of a night's taxi.
 const LIGHTS = { nav: true, strobe: true, landing: true, pitot: false, radio: true, starter: false }
-// The bus is balanced over one physics step, as in flight.
-const STEP = 1 / 60
+// The bus is balanced over one physics step (120 Hz), matching flight.ts.
+const STEP = 1 / 120
 
 /** Ignition for a magneto switch position on these plugs. */
 export function ignition(plugs: SystemsWear['plugs'], left: boolean, right: boolean) {

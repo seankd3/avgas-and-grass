@@ -779,6 +779,9 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
           bang = true
           misfire = 0
         }
+      } else {
+        this.cough = 0
+        this.bang = false
       }
       if (v.combustion > 0 && rng.next() > misfire) {
         const spread = 0.07 + 0.45 * rough
@@ -854,6 +857,10 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
       const wanders = [this.wobble, this.gust, this.flutter, this.lockStrut, this.lockWire, this.chatter]
       for (const w of wanders) w.step()
       const { rpm, combustion, rough, starter, cooling, throttle, airspeed, load, asym, door, stall, reed } = v
+      if (rough <= 0 || combustion <= 0 || rpm <= 1) {
+        this.cough = 0
+        this.bang = false
+      }
       for (let i = 0; i < frames; i++) {
         this.t += 1 / rate
         const frac = i / frames

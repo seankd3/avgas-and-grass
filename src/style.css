@@ -27,13 +27,12 @@
   --rule: #ffffff1f;
   --go: #afe697;
   --warn: #ff8a6a;
-  --mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --mono: var(--technical);
   --face: 'Barlow Condensed', 'Arial Narrow', sans-serif;
   --edge: clamp(24px, 5.7vw, 140px);
   --gap: clamp(14px, 1.6vmin, 44px);
   /* Fine grain shared by paint, paper and panels. */
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' seed='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .32 0 0 0 -.11'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  /* Chipped paint: transparent where the noise peaks. */
   /* Slotted screw heads for the four corners of a placard. */
   --screw: radial-gradient(circle at 50% 40%, #8c918d 0 22%, #4a4f4c 45%, #0000 52%);
   --inset: max(5px, 0.28em);
@@ -56,7 +55,7 @@ html {
 body {
   background: #0f1715;
   margin: 0;
-  color: var(--paper);
+  color: var(--linen);
   font: 500 1rem var(--mono);
   user-select: none;
   overflow: hidden;
@@ -124,100 +123,105 @@ button,
 }
 
 /* ---------- Home ---------- */
-/* The scrim covers the copy column and the legend corner only, so the parked aircraft and the apron
-   under it keep their own light. Type carries a soft shadow where the scrim thins out. */
-main {
-  background:
-    linear-gradient(
-      90deg,
-      #0b1412eb,
-      #0d1715c4 calc(var(--edge) + 15vw),
-      #0d171561 calc(var(--edge) + 25vw),
-      #0d171500 calc(var(--edge) + 35vw)
-    ),
-    radial-gradient(ellipse 72vw 15vh at 0 100%, #0b1311cc 35%, #0b131100);
+/* Reserve the apron for the live aircraft. */
+body:has(#home:not([hidden])) #view {
+  filter: brightness(1.23) saturate(0.84) contrast(0.97);
 }
-/* Sectional chart contours fading out toward the aircraft. */
-main::before,
+#home {
+  background:
+    linear-gradient(90deg, #0d191af7, #111e1ee0 18%, #111d1d9c 30%, transparent 55%),
+    linear-gradient(0deg, #091112da, transparent 17%);
+}
+#home::before,
 #loading::before {
   content: '';
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: var(--paper);
-  opacity: 0.075;
+  background: var(--linen);
+  opacity: 0.045;
   mask:
-    url('./ui/topo.svg') 0 0 / 760px repeat,
-    linear-gradient(90deg, #000 16%, #0000 44%),
-    linear-gradient(0deg, #0000 calc(4.6% + 3.4em), #000 calc(4.6% + 9em));
+    url('./ui/topo.svg') 0 0 / 860px repeat,
+    linear-gradient(90deg, #000, transparent 42%);
   mask-composite: intersect;
 }
-
 #hero {
   position: absolute;
   left: var(--edge);
-  top: 46%;
+  top: 47%;
   transform: translateY(-50%);
-  text-shadow: 0 2px 10px #080b0b88;
+  text-shadow: 0 2px 12px #080b0b55;
 }
 .kicker {
-  color: #decaa7;
-  font: 400 clamp(11px, 0.88vw, 26px) var(--mono);
-  text-transform: uppercase;
+  color: var(--brass);
+  font: 500 clamp(10px, 0.81vw, 24px) var(--technical);
   letter-spacing: 0.18em;
-  gap: 1.15em;
+  text-transform: uppercase;
+  gap: 1.2em;
 }
-.kicker svg {
-  width: 4.1em;
-  height: auto;
-  stroke-width: 1.35;
+.kicker img {
+  width: 5.6em;
 }
 h1 {
-  font: 400 min(7.35vw, 12vh)/0.98 var(--book);
-  letter-spacing: -0.055em;
-  margin: 0.23em 0 0.52em -0.044em;
+  font: 400 min(7.6vw, 12.4vh)/0.95 var(--book);
+  letter-spacing: -0.059em;
+  color: var(--linen);
+  margin: 0.32em 0 0.46em -0.044em;
 }
 h1 span {
+  display: inline-block;
+  color: var(--brass);
+  font-size: 0.84em;
   font-style: italic;
-  color: #e1b476;
-  font-size: 0.83em;
+  margin-left: 0;
 }
 .actions {
-  width: clamp(250px, 22vw, 640px);
+  width: clamp(255px, 22vw, 610px);
   flex-direction: column;
   align-items: stretch;
-  counter-reset: item;
-  border-bottom: 1px solid #efe6cf40;
+  border-top: 1px solid #ede4cb45;
+  padding-top: clamp(9px, 1.8vh, 32px);
 }
 .actions button {
-  counter-increment: item;
   position: relative;
-  background: transparent;
-  color: #eee9dc;
+  font: 400 clamp(16px, 1.36vw, 38px)/1.15 var(--sans);
+  color: var(--linen);
+  height: clamp(36px, 5.95vh, 105px);
+  gap: 1em;
   padding: 0 0.25em;
-  height: clamp(36px, 6.1vh, 112px);
-  font: 400 clamp(16px, 1.35vw, 42px)/1.1 var(--sans);
-  letter-spacing: 0.01em;
   text-transform: none;
+  letter-spacing: 0.005em;
   text-shadow: inherit;
-  gap: 1.3em;
-  border-top: 1px solid #efe6cf40;
+}
+.actions svg {
+  width: 1.06em;
+  height: 1.06em;
+  stroke-width: 1.55;
+  color: var(--silver);
 }
 .actions button::after {
-  content: counter(item, decimal-leading-zero);
-  color: #c6c3b4;
-  order: -1;
-  font: 400 0.68em var(--mono);
+  content: '';
+  margin-left: auto;
+  width: 1.3em;
+  height: 0.8em;
+  opacity: 0;
+  background: currentColor;
+  clip-path: polygon(0 45%, 87% 45%, 62% 6%, 70% 6%, 100% 50%, 70% 94%, 62% 94%, 87% 55%, 0 55%);
 }
 .actions button:is(:hover, :focus-visible, .pad-selected),
-.actions:not(:has(:is(:hover, :focus-visible, .pad-selected))) #start {
-  color: #f2c586;
-  background: linear-gradient(90deg, #eed3a517, transparent);
+.actions:not(:has(button:is(:hover, :focus-visible, .pad-selected))) #start {
+  color: var(--brass);
+  background: linear-gradient(90deg, #d9bb8314, transparent);
 }
-.actions button:is(:hover, :focus-visible, .pad-selected)::after,
-.actions:not(:has(:is(:hover, :focus-visible, .pad-selected))) #start::after {
+.actions button:is(:hover, :focus-visible, .pad-selected) svg,
+.actions:not(:has(button:is(:hover, :focus-visible, .pad-selected))) #start svg {
   color: inherit;
 }
+.actions button:is(:hover, :focus-visible, .pad-selected)::after,
+.actions:not(:has(button:is(:hover, :focus-visible, .pad-selected))) #start::after {
+  opacity: 1;
+}
+
 button {
   background: none;
   color: inherit;
@@ -238,16 +242,6 @@ button {
 button:focus-visible {
   outline: 2px solid var(--paper);
   outline-offset: 4px;
-}
-:is(.actions, #options) button:focus-visible {
-  outline: 3px solid var(--paper);
-}
-.primary {
-  background: var(--ink);
-  color: var(--sheet);
-}
-.primary:hover {
-  background: #37453f;
 }
 /* Chart legend strip along the bottom edge. */
 footer {
@@ -285,7 +279,7 @@ footer b {
   position: absolute;
   top: 4.5%;
   right: 3.5%;
-  gap: 0.6rem;
+  gap: 0;
   z-index: 3;
 }
 .panel {
@@ -298,13 +292,14 @@ footer b {
   padding: 0.6rem;
   font-size: 1.25rem;
   color: #e9e1cd;
-  background: #121b1860;
-  border-radius: 50%;
+  background: #111b1ccc;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
 }
 #tools button:hover,
 .panel:is(button):hover {
-  color: var(--amber);
-  border-color: #f7b03480;
+  color: var(--brass);
+  border-color: var(--brass);
 }
 
 /* ---------- Flight HUD ---------- */
@@ -472,142 +467,144 @@ footer b {
   color: #e2dbc8;
 }
 
-/* ---------- Dialogs: logbook paper ---------- */
+/* Flight desk. The article stays the scroll owner for stick and D-pad input. */
 #overlay {
-  background: radial-gradient(ellipse at center, #0b121000 30%, #0b1210a8), #0b1210a0;
   display: grid;
   place-items: center;
   z-index: 4;
+  background: #070e10a6;
+  backdrop-filter: blur(5px);
 }
 article {
   position: relative;
-  width: min(30rem, 94vw);
-  max-height: 94vh;
+  width: min(30rem, 92vw);
+  max-height: 91dvh;
   overflow: auto;
-  padding: 0 clamp(20px, 2.1rem, 64px) clamp(20px, 2.1rem, 64px);
-  background:
-    linear-gradient(90deg, #0000 2.6rem, #b0414c38 2.6rem calc(2.6rem + 1px), #0000 0) 0 0 / 100% 100%
-      no-repeat,
-    var(--grain),
-    var(--sheet);
-  color: var(--ink);
-  border-radius: 2px;
-  box-shadow:
-    0 1px 0 #fff8 inset,
-    0 2px 0 #d8ceb5,
-    0 4px 0 #e6dcc3,
-    0 26px 90px #000a;
-  scrollbar-color: #1d232055 #0000;
+  padding: 1.9rem 2.1rem;
+  background: var(--graphite);
+  color: var(--linen);
+  border: 1px solid var(--hairline);
+  box-shadow: 0 18px 64px #0006;
+  scrollbar-width: thin;
+  scrollbar-color: #697975 var(--graphite);
+  overscroll-behavior: contain;
 }
-small#eyebrow {
-  padding-top: 2rem;
-  display: block;
-  font: 600 0.72rem var(--mono);
-  letter-spacing: 0.16em;
+#eyebrow {
+  display: flex;
+  gap: 1em;
+  align-items: center;
+  padding-bottom: 1.1em;
+  border-bottom: 1px solid var(--hairline);
+  font: 500 0.78rem/1.55 var(--technical);
+  color: var(--brass);
+  letter-spacing: 0.13em;
   text-transform: uppercase;
-  color: var(--magenta);
-  padding-bottom: 0.5rem;
-  border-bottom: 1.5px solid var(--ink);
+}
+#eyebrow::before {
+  content: '';
+  background: var(--wings) center/contain no-repeat;
+  width: 4.8em;
+  height: 1.7em;
 }
 h2 {
-  font: 400 clamp(32px, 2.55rem, 90px)/1.1 var(--book);
+  font: 400 2.45rem/1.1 var(--book);
   letter-spacing: -0.035em;
-  margin: 0.45em 0 0.6em;
+  margin: 0.58em 0 0.4em;
 }
 #detail {
-  font: 400 0.95rem/1.65 var(--mono);
-  color: #2b302c;
-}
-#detail p {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  border-bottom: 1px dashed #1d232045;
-  padding: 0.48em 0;
-  margin: 0;
-}
-/* Values filled in by hand, in blue ballpoint. */
-#detail b {
-  color: var(--pen);
-  font-weight: 600;
+  font: 400 1.05rem/1.55 var(--sans);
+  color: var(--silver);
 }
 #options {
-  margin-top: 1.6rem;
   display: grid;
-  gap: 0.65rem;
+  margin-top: 1.5rem;
 }
 #options button {
-  justify-content: center;
-  font: 500 clamp(16px, 1.08rem, 36px) var(--sans);
-  letter-spacing: 0.01em;
+  font: 400 1.1rem/1.2 var(--sans);
+  color: var(--linen);
+  padding: 0.74em 0.5em;
+  min-height: 42px;
   text-transform: none;
-  min-height: clamp(44px, 3.1rem, 92px);
+  text-align: left;
+  letter-spacing: 0;
+  border-bottom: 1px solid var(--hairline);
 }
-#options .secondary {
-  background: #0000;
-  color: var(--ink);
-  border: 1.5px solid #1d2320b3;
-  box-shadow: none;
-  text-shadow: none;
+#options .primary {
+  color: var(--brass);
+  border-top: 1px solid var(--hairline);
 }
-#options .secondary:is(:hover, .pad-selected),
-#options:not(:has(.pad-selected)) .secondary:focus-visible {
-  background: var(--ink);
-  color: var(--paper);
-  border-color: var(--ink);
+#options button:is(:hover, :focus-visible, .pad-selected) {
+  background: #f3dbac0f;
+  color: var(--brass);
 }
-#options button:focus-visible {
-  outline-color: var(--ink);
+#options button::after {
+  content: '→' / '';
+  margin-left: auto;
+  font: 400 1em var(--technical);
+  opacity: 0.75;
 }
-/* The controls manual reads like a page from the pilot's operating handbook. */
+#options button:is(:focus-visible, .pad-selected)::after {
+  visibility: hidden;
+}
 #overlay.manual article {
-  width: min(52rem, 96vw);
-  padding-bottom: clamp(16px, 1.6rem, 48px);
+  width: min(62rem, 94vw);
+  padding-block: 0;
 }
-.manual h2 {
-  margin-bottom: 0.3em;
+.manual #eyebrow {
+  padding-top: min(1.9rem, 5vw);
 }
 .manual #detail {
-  font-size: 0.88rem;
+  color: var(--linen);
+  font-size: 0.99rem;
 }
 .manual #detail p {
   display: grid;
-  /* Binding columns sized to the longest binding (28 characters of mono at 0.88rem), so every
-     key and button reads on one line; only long action names wrap. */
-  grid-template-columns: minmax(0, 1fr) minmax(0, 15.4rem) minmax(0, 14.4rem);
-  padding-block: 0.34em;
-  border-bottom: 1px solid #1d23201c;
-}
-.manual #detail p:nth-child(even) {
-  background: #1d23200a;
-}
-.manual #detail p:first-child {
-  background: var(--ink);
-  color: var(--paper);
-  padding: 0.38em 0.6em;
-  margin: 0 -0.6em 0.2em;
-  border: none;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  font-size: 0.82em;
-  font-weight: 600;
-}
-.manual #detail p:first-child b {
-  color: var(--paper) !important;
-  font-weight: 600 !important;
+  grid-template-columns: 1.25fr 1fr 1fr;
+  gap: 1rem;
+  align-items: baseline;
+  border-bottom: 1px solid #cad8cc1c;
+  margin: 0;
+  padding: 0.53em 0;
+  overflow-wrap: anywhere;
 }
 .manual #detail b {
-  color: var(--ink);
-  font-weight: 600;
+  font: 400 0.87em/1.45 var(--technical);
+  color: var(--brass);
 }
 .manual #detail b:last-child,
 .xbox .manual #detail b:first-of-type {
-  color: #8a8b82;
-  font-weight: 500;
+  color: var(--silver);
 }
 .xbox .manual #detail b:last-child {
-  color: var(--pen);
-  font-weight: 600;
+  color: var(--brass);
+}
+.manual #detail p:first-child {
+  position: sticky;
+  top: 0;
+  border-bottom-color: #b8c8bc59;
+  padding: 1em 0;
+  background: var(--graphite);
+  font: 500 0.76rem/1.4 var(--technical);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+#overlay.manual #detail p:first-child b {
+  font: inherit;
+}
+.manual #options {
+  position: sticky;
+  bottom: 0;
+  margin: 0;
+  padding-bottom: 0.45rem;
+  background: var(--graphite);
+}
+.manual #options button {
+  border-bottom: 0;
+}
+.manual #options button::after {
+  content: '←' / '';
+  order: -1;
+  margin: 0;
 }
 
 /* ---------- Loading: a chart on the table and a VOR rose turning ---------- */
@@ -623,7 +620,7 @@ h2 {
   text-transform: uppercase;
   letter-spacing: 0.2em;
   text-align: center;
-  color: var(--amber);
+  color: var(--linen);
 }
 #loading::before {
   opacity: 0.09;
@@ -637,7 +634,7 @@ h2 {
   order: -1;
   width: 7.5rem;
   height: 7.5rem;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-60 -60 120 120' fill='none' stroke='%23c05a8e'%3E%3Ccircle r='50' stroke-width='5' stroke-dasharray='.6 3.763'/%3E%3Ccircle r='49' stroke-width='9' stroke-dasharray='1.1 24.556'/%3E%3Ccircle r='54' stroke-width='1.2'/%3E%3Ccircle r='3' stroke-width='1.2'/%3E%3Cpath d='M0-44 5-30H-5Z' fill='%23c05a8e' stroke='none'/%3E%3Cpath d='M0-27V-6M0 6V27M-27 0H-6M6 0H27' stroke-width='1'/%3E%3C/svg%3E")
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-60 -60 120 120' fill='none' stroke='%23e1ba84'%3E%3Ccircle r='50' stroke-width='5' stroke-dasharray='.6 3.763'/%3E%3Ccircle r='49' stroke-width='9' stroke-dasharray='1.1 24.556'/%3E%3Ccircle r='54' stroke-width='1.2'/%3E%3Ccircle r='3' stroke-width='1.2'/%3E%3Cpath d='M0-44 5-30H-5Z' fill='%23e1ba84' stroke='none'/%3E%3Cpath d='M0-27V-6M0 6V27M-27 0H-6M6 0H27' stroke-width='1'/%3E%3C/svg%3E")
     center / contain no-repeat;
   animation: rose 9s linear infinite;
 }
@@ -647,169 +644,119 @@ h2 {
   }
 }
 
-/* ---------- Xbox selection: always obvious, on dark panels and on paper ---------- */
-.pad-selected {
+/* Selection is kept distinct from mouse hover without hiding the label. */
+:is(.actions, #options) button:is(.pad-selected, :focus-visible) {
   position: relative;
-  outline: 3px solid var(--paper);
-  outline-offset: 4px;
-}
-#options .pad-selected {
-  outline-color: var(--ink);
+  outline: 1px solid var(--brass);
+  outline-offset: -1px;
+  padding-right: 2.3em;
 }
 .pad-selected::before {
-  content: 'A';
+  content: 'A' / '';
   position: absolute;
-  right: calc(100% + 14px);
+  right: 0.7em;
   top: 50%;
   transform: translateY(-50%);
-  color: #102022;
-  background: var(--go);
-  font: 700 0.7em var(--face);
+  border: 1px solid currentColor;
+  border-radius: 50%;
   display: grid;
   place-items: center;
-  width: 1.35em;
-  height: 1.35em;
-  min-width: 22px;
-  min-height: 22px;
-  border-radius: 50%;
-  box-shadow:
-    0 0 0 2px #102022,
-    0 2px 6px #0008;
-  text-shadow: none;
+  height: 1.55em;
+  width: 1.55em;
+  font: 500 0.76em var(--technical);
 }
-#options .pad-selected::before {
-  right: 12px;
-}
-/* From the keyboard the same place holds a pointer, so the choice reads by shape alone. */
-:is(.actions, #options):not(:has(.pad-selected)) button:focus-visible {
-  position: relative;
-}
-:is(.actions, #options):not(:has(.pad-selected)) button:focus-visible::before {
-  content: '';
-  position: absolute;
-  right: calc(100% + 14px);
-  top: 50%;
-  transform: translateY(-50%);
-  width: max(11px, 0.5em);
-  height: max(14px, 0.66em);
-  background: var(--paper);
-  clip-path: polygon(0 0, 100% 50%, 0 100%);
-}
-#options:not(:has(.pad-selected)) button:focus-visible::before {
-  right: auto;
-  left: 14px;
-  background: currentColor;
+.actions .pad-selected::after {
+  display: none;
 }
 :is(.actions, #options):has(.pad-selected) button:focus-visible:not(.pad-selected) {
   outline: none;
 }
 
-/* ---------- Portrait ---------- */
 @media (max-aspect-ratio: 1/1) {
-  main {
-    background:
-      linear-gradient(180deg, #0b1412e8, #0d1715a0 34%, #0d171500 55%),
-      linear-gradient(0deg, #0b1311e8, #0b131100 45%);
-  }
-  main::before {
-    mask:
-      url('./ui/topo.svg') 0 0 / 760px repeat,
-      linear-gradient(180deg, #000 12%, #0000 42%);
-    mask-composite: intersect;
+  #home {
+    background: linear-gradient(#0c181ae3, transparent 45%, #101b1cbd 64%, #0c181afa);
   }
   #hero {
-    top: 12%;
+    top: 7%;
+    right: var(--edge);
     transform: none;
   }
-  h1 {
-    font-size: 13vw;
-  }
   .kicker {
-    font-size: 2.3vw;
+    font-size: clamp(9px, 2.2vw, 15px);
   }
-
+  h1 {
+    font-size: min(13.5vw, 9vh);
+    margin-top: 0.4em;
+  }
   .actions {
     position: fixed;
-    bottom: 12%;
-    width: min(75vw, 360px);
+    bottom: 10%;
+    width: min(82vw, 360px);
+    padding-top: 0.6em;
+  }
+  .actions button {
+    height: min(5.6vh, 48px);
+  }
+  footer {
+    bottom: 3.4%;
+    font-size: 10px;
+    gap: 1em;
+    letter-spacing: 0.08em;
   }
   footer b {
     display: none;
   }
-  #hudHelp {
-    bottom: 105px;
+  #tools {
+    top: 1.3%;
+    right: 2%;
+    font-size: 11px;
   }
-  #bearing {
-    top: 114px;
-  }
-  #tip {
-    bottom: 170px;
-    width: 90%;
-  }
-  #instruments.panel {
-    gap: 6px;
-    left: 8px;
-    right: 8px;
-    justify-content: space-between;
-    padding: 8px 10px;
-  }
-  #instruments div,
-  #instruments div:nth-child(2),
-  #instruments div:last-child {
-    min-width: 0;
-    flex: 1;
-    font-size: 1.35rem;
-    padding-inline: 0.3rem;
-  }
-  #instruments small {
-    font-size: 0.52rem;
-    letter-spacing: 0.06em;
+  #tools button {
+    font-size: 1rem;
   }
 }
-@media (max-height: 540px) {
+@media (max-height: 575px) and (orientation: landscape) {
   footer {
     display: none;
-  }
-  .actions button {
-    height: min(10vh, 34px);
   }
   #hero {
     top: 50%;
   }
+  .actions {
+    padding-top: 1vh;
+  }
+  .actions button {
+    height: min(9.4vh, 38px);
+    font-size: clamp(13px, 4vh, 17px);
+  }
+  .kicker {
+    font-size: clamp(8px, 2.4vh, 12px);
+  }
   h1 {
-    font-size: 10vh;
-    margin-block: 0.15em 0.28em;
-  }
-  #tip {
-    bottom: 88px;
-    font-size: 11px;
-  }
-  #instruments.panel {
-    padding: 7px;
-    gap: 6px;
-  }
-  #instruments div {
-    font-size: 21px;
-  }
-  #route.panel {
-    font-size: 15px;
+    font-size: 11.6vh;
+    margin-block: 0.16em 0.23em;
   }
 }
-@media (min-width: 1080px) and (min-height: 610px) {
-  .pilot #tip {
-    bottom: var(--gap);
-    max-width: 30vw;
-    font-size: 0.8rem;
+@media (max-width: 640px) {
+  article {
+    padding: 1.2rem;
   }
-}
-@media (max-width: 800px) {
-  .actions .pad-selected::before {
-    right: 12px;
-  }
-  .actions button:focus-visible:not(.pad-selected)::before {
-    right: calc(100% + 6px);
+  .manual #detail p {
+    gap: 0.5rem;
+    grid-template-columns: 1.1fr 1fr 1fr;
   }
   .manual #detail {
-    font-size: 11px;
+    font-size: 0.94rem;
+  }
+  .manual #detail p:first-child {
+    letter-spacing: 0.03em;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #loading::after {
+    animation: none;
+  }
+  button {
+    transition: none;
   }
 }

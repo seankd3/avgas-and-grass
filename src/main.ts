@@ -614,7 +614,6 @@ function dialog(
 ) {
   modal = name
   $('overlay').classList.toggle('manual', name === 'help')
-  $('overlay').querySelector('article')!.scrollTop = 0
   keys.clear()
   drag = false
   visible('overlay', true)
@@ -630,6 +629,8 @@ function dialog(
       return el
     }),
   )
+  // A hidden article has no scroll box. Reset it after showing the new contents.
+  $('overlay').querySelector('article')!.scrollTop = 0
   selectButton()
 }
 let backToPause = false
@@ -1461,16 +1462,19 @@ function updateCamera() {
   const elevation = tilt
   camera.clearViewOffset()
   if (mode === 'home') {
-    camera.fov = 36
-    const portrait = camera.aspect < 1
-    const distance = portrait ? 20 / camera.aspect : Math.max(13.75, 23.5 / camera.aspect)
+    // Keep the menu camera on the apron. Backing up to fit a narrow frame
+    // would put the eye behind the hangar wall.
+    const portrait = camera.aspect <= 1
+    const distance = 13.75
+    const width = portrait ? 16 : 23.5
+    camera.fov = Math.max(36, (2 * Math.atan((Math.tan(18 * rad) * width) / (camera.aspect * distance))) / rad)
     camera.position.copy(root.position).addScaledVector(temp.set(-0.862, 0.128, -0.52).normalize(), distance)
     camera.lookAt(p.x, p.y + 0.66, p.z + 0.14)
     camera.setViewOffset(
       innerWidth,
       innerHeight,
-      -innerWidth * (portrait ? 0.05 : 0.127),
-      innerHeight * (portrait ? -0.005 : -0.047),
+      -innerWidth * (portrait ? -0.045 : 0.127),
+      innerHeight * (portrait ? 0.105 : -0.047),
       innerWidth,
       innerHeight,
     )

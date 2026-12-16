@@ -47,7 +47,16 @@ try {
   await p.goto(new URL('/workshop.html', process.env.BASE_URL ?? 'http://127.0.0.1:5177').href)
   await p.waitForSelector('#list button')
   await capture('workshop')
+  const diagram = p.locator('#inspect > svg')
+  assert.equal(await diagram.getAttribute('aria-label'), 'Side view with centre of mass')
+  assert.ok(await diagram.locator('path:first-child').evaluate((path) => path.getTotalLength() > 0))
+  assert.ok(
+    await p
+      .locator('#tools button')
+      .evaluateAll((buttons) => buttons.every((b) => b.scrollWidth <= b.clientWidth)),
+  )
   await pick('pack')
+  assert.equal(await diagram.count(), 0)
   await p.click('#run')
   await p.keyboard.down('w')
   await p.waitForFunction(() => parseFloat(document.querySelector('#inspect output')?.textContent) > 1)
@@ -63,6 +72,7 @@ try {
   assert.match(await out(), /[1-9][\d.]* m travelled/)
   await p.click('#run')
   await choice('Bolted plates')
+  assert.equal(await diagram.getAttribute('aria-label'), 'Top view with centre of mass')
   await pick('plate-a')
   const mat = p.getByLabel('Material', { exact: true })
   assert.equal(await mat.inputValue(), 'al-6061-t6')
@@ -84,6 +94,7 @@ try {
   await capture('workshop-pull')
   await p.click('#run')
   await choice('Empty bench')
+  assert.equal(await diagram.count(), 0)
   await click('+ Parts')
   await pick('square tube')
   await click('Duplicate')

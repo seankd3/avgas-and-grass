@@ -8,6 +8,7 @@ import type { Atmosphere } from '../weather/atmosphere'
 import { flush, grass } from './brush'
 import { heat, outlet, rotation } from './engine'
 import { chip, drop, exhaust, particles, sprayMist, turbulence, vapor, washDust } from './particles'
+import { clear, probe, waterProbe } from './stream'
 import { puddles, trails } from './trails'
 
 const gravel = new T.Color(0xb9a48a),
@@ -16,6 +17,8 @@ const stone = new T.Color(0x625646),
   frost = new T.Color(0xe1ebef)
 const smoke = new T.Color(0x969ba5),
   water = new T.Color(0xd3edf5)
+const sunlit = new T.Color(0xf6f2e4),
+  crystal = new T.Color(0xeef6fb)
 const tips = [anchors.navLeft, anchors.navRight]
 
 export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere) {
@@ -37,6 +40,13 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     last = new T.Vector3()
   const air = weather.sample(root.position)
   const frameTravel = new T.Vector3()
+  // Water under the wheels and under the prop blast, and the current that
+  // carries whatever is thrown from it.
+  const below = waterProbe(),
+    blast = waterProbe()
+  const carry = new T.Vector3(),
+    flat = new T.Vector3(),
+    ring = new T.Vector3()
   const rng = random(813),
     spread = () => rng() * 2 - 1
   let time = 0,
@@ -45,11 +55,14 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     running = false,
     started = 0,
     previous = 0
-  const fractions = new Float64Array(8)
+  const fractions = new Float64Array(16)
   function reset() {
     time = pulse = started = previous = 0
     running = false
     fractions.fill(0)
+    clear(below)
+    clear(blast)
+    carry.set(0, 0, 0)
     spray.reset()
     breath.reset()
     lines.reset()
@@ -83,6 +96,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     origin.copy(point).addScaledVector(frameTravel, -sub)
     velocity.copy(right).multiplyScalar(side).addScaledVector(aft, back)
     velocity.y = up
+    velocity.add(carry)
     if (kind <= vapor) velocity.addScaledVector(weather.wind, 0.66)
     spray.add(
       origin,
@@ -108,16 +122,18 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     walking: boolean,
   ) {
     if (p.time < previous || last.distanceToSquared(root.position) > 24 ** 2) reset()
-    frameDt = dt
-    frameTravel.set(p.vx, p.vy, p.vz).multiplyScalar(dt)
+    // A stalled or rewound clock emits nothing rather than poisoning the pools.
+    frameDt = dt > 0 && dt < Infinity ? dt : 0
+    frameTravel.set(p.vx, p.vy, p.vz).multiplyScalar(frameDt)
+    if (!Number.isFinite(frameTravel.lengthSq())) frameTravel.set(0, 0, 0)
     previous = p.time
     last.copy(root.position)
     const rpm = engine.rpm
     if (engine.running && !running && time > 0) started = 0.85
     running = engine.running
-    time += dt
-    started = Math.max(0, started - dt)
-    prop?.update(dt, rpm, seated, walking, started)
+    time += frameDt
+    started = Math.max(0, started - frameDt)
+    prop?.update(frameDt, rpm, seated, walking, started)
     jet.update(time, running ? rpm : 0, seated)
     const power = smooth(420, 2450, rpm) * (0.36 + 0.64 * p.throttle)
     weather.sample(root.position, air)
@@ -146,7 +162,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       world(outlet)
       const at = root.position.y - (p.ground ? p.clearance : 50)
       // Resolve groups of exhaust strokes as puffs, independent of frame rate.
-      pulse = (pulse + dt * (2.4 + 3.8 * power)) % 1
+      pulse = (pulse + frameDt * (2.4 + 3.8 * power)) % 1
       const puff = 0.5 + 0.5 * Math.cos(2 * Math.PI * pulse)
       for (let j = count(0, started * 62 + cold * (10 + 19 * power)); j > 0; j--)
         emit(
@@ -200,7 +216,9 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const surface = patch.kind
       const groundY = surface === 'ice' ? waterContact(point.x, point.z, p.season, h).bed : h
       const scatter = 1 - patch.compaction * 0.48
-      const waterTop = wheel.water > 0 ? wheel.waterLevel : !wheel.surface && surface !== 'ice' && h <= 0 ? 0 : -Infinity
+      // Before their first step, posed aircraft read the datum, unless it froze.
+      const posedOnWater = !wheel.surface && surface !== 'ice' && h <= 0 && !probe(below, root.position.x, root.position.z, p.season).ice
+      const waterTop = wheel.water > 0 ? wheel.waterLevel : posedOnWater ? 0 : -Infinity
       const clearance = point.y - p.gear.radius - (waterTop > -Infinity ? waterTop : 0)
       const load = clamp(wheel.surface ? wheel.load / 3200 : p.gearCompression[i] / 0.105)
       const contact = p.ground && load > 0
@@ -215,10 +233,17 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const surfaceY = waterTop > -Infinity ? Math.max(groundY, waterTop) : groundY
       point.y = surfaceY + 0.014
       if ((skim || puddle || film > 0) && velocity > 0.45) {
-        if (skim) lines.foam(i, point, time, speed)
-        else if (puddle) lines.breakTrail(i)
+        // Liquid depth under the tyre. More water to throw up to about
+        // a hand's depth; a film over a bar throws a thin, low sheet.
+        const depth = skim ? Math.max(0, wheel.water > 0 ? wheel.water : waterTop - groundY) : 0
+        const body = skim ? 0.45 + 0.55 * smooth(0.01, 0.3, depth) : 1
+        if (skim) {
+          probe(below, root.position.x, root.position.z, p.season)
+          carry.set(below.flowX, 0, below.flowZ)
+          lines.wake(i, point, time, velocity, depth, below.flowX, below.flowZ)
+        } else if (puddle) lines.breakTrail(i)
         const force = skim || puddle
-          ? (skim ? 1 : 0.62 * scatter) * clamp(0.19 + speed + 0.16 * Math.abs(p.vy))
+          ? (skim ? body : 0.62 * scatter) * clamp(0.19 + speed + 0.16 * Math.abs(p.vy))
           : 0.32 * film
         const burst = p.crash && skim ? 32 : 0
         for (let j = count(2 + i, force * 221) + burst; j > 0; j--) {
@@ -249,6 +274,43 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
             1 + rng() * 2 - velocity * 0.29,
             point.y - 0.02,
           )
+        if (skim) {
+          // Rooster tail: water leaves the rising tread behind the contact
+          // patch, up and forward over the ground but falling behind the
+          // aircraft, with a sunlit mist plume trailing off its crest.
+          const tail = smooth(3, 16, velocity) * body
+          world(axle.position).addScaledVector(aft, p.gear.radius * 0.8)
+          point.y = surfaceY + 0.03
+          for (let j = count(10 + i, tail * 170); j > 0; j--) {
+            const leave = 0.26 + 0.6 * rng()
+            emit(
+              drop,
+              water,
+              0.8,
+              0.007 + rng() * 0.014,
+              0,
+              0.6 + 0.5 * rng(),
+              sign * (0.15 + 0.9 * rng()),
+              Math.min(7.5, velocity * Math.sin(leave) * 0.55),
+              -velocity * (1 - Math.cos(leave)),
+              surfaceY,
+            )
+          }
+          for (let j = count(12 + i, tail * 60); j > 0; j--)
+            emit(
+              sprayMist,
+              sunlit,
+              0.16 + 0.2 * tail,
+              0.09 + 0.14 * rng(),
+              0.5 + 0.9 * tail * rng(),
+              0.9 + 0.9 * rng(),
+              sign * (0.3 + 1.1 * rng()),
+              0.8 + 2.6 * tail * rng(),
+              -velocity * (0.1 + 0.15 * rng()),
+              surfaceY,
+            )
+        }
+        carry.set(0, 0, 0)
         if (skim || puddle) continue
       }
       const powder = snow || surface === 'ice'
@@ -256,7 +318,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const brake = wheel.brake
       const skid = clamp(brake * speed * 1.5 + wheel.slip * 0.34)
       if (contact && (loose || surface === 'grass' || surface === 'tundra') && velocity > 0.15 && (surface === 'ice' || groundY > 0))
-        lines.tire(i, point, time, p.gear.radius * 0.36, skid * scatter, powder)
+        lines.tire(i, point, time, p.gear.radius * 0.36, skid * scatter, snow ? 'snow' : surface === 'ice' ? 'ice' : 'soil')
       else lines.breakTrail(i)
       if (!loose || (surface !== 'ice' && groundY <= 0) || !p.ground) continue
       const dry = powder ? 1 : 1 - smooth(0.02, 0.48, patch.moisture)
@@ -282,6 +344,38 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
           h,
         )
       }
+      if (surface === 'ice' && contact) {
+        // Shaved crystals and a powder rooster tail behind the tyre.
+        const shave = clamp(speed * (0.5 + 0.5 * load) + skid)
+        world(axle.position).addScaledVector(aft, p.gear.radius * 0.7)
+        point.y = groundY + 0.03
+        for (let j = count(10 + i, shave * 90); j > 0; j--)
+          emit(
+            chip,
+            crystal,
+            0.92,
+            0.005 + rng() * 0.011,
+            0,
+            0.55 + 0.35 * rng(),
+            sign * (0.2 + 1.6 * rng()),
+            0.5 + rng() * (1 + 4.5 * speed),
+            1 - velocity * (0.08 + 0.3 * rng()),
+            groundY,
+          )
+        for (let j = count(12 + i, shave * 48); j > 0; j--)
+          emit(
+            vapor,
+            frost,
+            0.16 + 0.2 * rng(),
+            0.1 + 0.16 * rng(),
+            0.6 + 0.9 * rng(),
+            1.1 + 1.3 * rng(),
+            sign * (0.3 + 1.4 * rng()),
+            0.7 + rng() * (0.8 + 3.2 * speed),
+            1 - velocity * (0.15 + 0.3 * rng()),
+            groundY,
+          )
+      }
       if (surface === 'gravel' && !powder) {
         world(axle.position)
         point.y = h + 0.045
@@ -299,6 +393,65 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
             h,
           )
       }
+    }
+
+    // Prop blast on open water. The slipstream meets the surface aft of
+    // the tail, nearer as the aircraft settles toward it; nothing reaches
+    // ice, dry ground or water fourteen metres down.
+    const thrust = running ? smooth(700, 2300, rpm) * (0.3 + 0.7 * clamp(p.throttle)) : 0
+    let blow = 0
+    if (thrust > 0 && root.position.y - Math.max(0, altitude(root.position.x, root.position.z)) < 40) {
+      flat.set(aft.x, 0, aft.z)
+      if (flat.lengthSq() < 1e-6) flat.set(0, 0, 1)
+      flat.normalize()
+      point.copy(root.position).addScaledVector(flat, 2.4 + 0.75 * clamp(root.position.y - blast.top, 0, 14))
+      probe(blast, point.x, point.z, p.season)
+      if (blast.depth > 0.05) blow = thrust * (1 - smooth(2.5, 14, root.position.y - blast.top))
+    }
+    if (blow > 0.01) {
+      point.y = blast.top + 0.02
+      carry.set(blast.flowX, 0, blast.flowZ)
+      for (let j = count(8, 7 * blow); j > 0; j--) {
+        ring.copy(point).addScaledVector(right, spread() * 0.8).addScaledVector(flat, spread() * 0.8)
+        lines.ripple(
+          ring,
+          time,
+          0.5 + 0.6 * blow,
+          (0.8 + 2.2 * blow) * (0.7 + 0.3 * rng()),
+          2.2 + 1.4 * rng(),
+          0.18 + 0.42 * blow,
+          blast.flowX,
+          blast.flowZ,
+          blow,
+        )
+      }
+      for (let j = count(9, blow * blow * 140); j > 0; j--)
+        emit(
+          sprayMist,
+          sunlit,
+          0.1 + 0.2 * blow,
+          0.12 + 0.18 * rng(),
+          0.7 + 1.2 * blow,
+          0.9 + 1.1 * rng(),
+          spread() * 1.8,
+          0.25 + 1.6 * blow * rng(),
+          (3 + 11 * thrust) * (0.5 + 0.5 * rng()),
+          blast.top,
+        )
+      for (let j = count(14, Math.max(0, blow - 0.45) * 80); j > 0; j--)
+        emit(
+          drop,
+          water,
+          0.7,
+          0.005 + 0.01 * rng(),
+          0,
+          0.5 + 0.4 * rng(),
+          spread() * 1.5,
+          (0.8 + 2.2 * rng()) * blow,
+          2 + 6 * blow * rng(),
+          blast.top,
+        )
+      carry.set(0, 0, 0)
     }
 
     const lift = smooth(12, 27, p.speed) * clamp(0.25 + Math.max(0, p.alpha) * 4 + p.flap * 0.32)

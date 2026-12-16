@@ -123,15 +123,19 @@ export function plumage(eagle: boolean) {
     for (const [j, [x, z]] of primaries(eagle).entries()) {
       const u = j / 9
       const curl = 0.015 + 0.13 * u * u
+      const rx = 1.62 + 0.23 * u,
+        rz = 0.23
+      const dx = x - rx,
+        dz = z - rz
       vane(
         [
-          point(1.62 + 0.23 * u, 0.082, 0.23),
-          point(1.931 + 0.34 * u, 0.071, z * 0.56),
-          point(0.65 * x + 0.35 * (1.931 + 0.34 * u), 0.049 + curl * 0.3, z * 0.79),
-          point(x - Math.min(0.106, (x - 1.93) * 0.17), curl, z * 0.96),
-          point(x, curl + 0.046, z),
+          point(rx, 0.082, rz),
+          point(rx + 0.34 * dx, 0.072 + curl * 0.12, rz + 0.34 * dz),
+          point(rx + 0.68 * dx, 0.058 + curl * 0.45, rz + 0.68 * dz),
+          point(rx + 0.88 * dx, 0.052 + curl * 0.82, rz + 0.88 * dz),
+          point(x, 0.056 + curl, z),
         ],
-        [0.061, 0.174, 0.125, j < 4 ? 0.084 : 0.047, 0.005],
+        [0.061, 0.158, 0.118, j < 4 ? 0.072 : 0.044, 0.005],
         j % 3 ? primary : mantle,
       )
     }

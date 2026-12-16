@@ -80,7 +80,7 @@ export class Coat {
       // Four stations per growth ring keep the grooves in phase along the curl.
       const groove = ridges ? [1, 0.22, 0, 0.08][i % 4] : 0
       const radius = (radii[j] + (radii[j + 1] - radii[j]) * (f - j)) * (1 - groove * 0.103)
-      const center = curve.getPoint(t),
+      const center = curve.getPointAt(t),
         base = this.positions.length / 3
       for (let k = 0; k < sides; k++) {
         const a = (k * 2 * Math.PI) / sides
@@ -328,7 +328,11 @@ export function underfur(texture: T.DataTexture, motion: T.Vector4) {
         float rim = 1.-min(1.,abs(dot(normal,geometryViewDir)));
         vec3 skyRay = inverseTransformDirection(reflect(-geometryViewDir,normal),viewMatrix);
         float sky = smoothstep(.02,.19,skyRay.y);
-        outgoingLight += vec3(.60,.77,.97) * sky * (.035+.19*pow(rim,4.)) * gloss * gloss;
+        vec3 skyLight = ambientLightColor;
+        #if NUM_HEMI_LIGHTS > 0
+          for (int i = 0; i < NUM_HEMI_LIGHTS; i++) skyLight += hemisphereLights[i].skyColor;
+        #endif
+        outgoingLight += skyLight * vec3(.75,.88,1.) * sky * (.035+.19*pow(rim,4.)) * gloss * gloss;
         float scatter = rim*rim * (1.-keratin) * (1.-.72*damp) * (.65 + coatFinish.z + .45*strand);
         outgoingLight += reflectedLight.indirectDiffuse * scatter * .52;
         #if NUM_DIR_LIGHTS > 0

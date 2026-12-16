@@ -1,8 +1,8 @@
-import { altitude, bank, braidCenters, clamp, noise, random, strips } from '../../land'
+import { altitude, bank, braidCenters, clamp, noise, random } from '../../land'
 import { inland, region } from '../../worldsim'
+import { nearPier } from '../alpine/footprint'
 import { scatterStone, type Sink } from '../alpine/talus'
 
-const lodge = strips.find(s => s.type === 'lodge')!
 const band = 16
 
 type Shore = { distance: number, tx: number, tz: number, shelter: number }
@@ -13,10 +13,7 @@ function loon(x: number, z: number, d: number): Shore | undefined {
   // Where the western stem enters and leaves the lake, bank is the
   // minimum of the two fields. Leave the entire channel collar alone.
   if (braidCenters(z).some(c => Math.abs(x - c) < 130)) return
-  const across = (x - lodge.x) * lodge.cos + (z - lodge.z) * lodge.sin
-  const along = (z - lodge.z) * lodge.cos - (x - lodge.x) * lodge.sin
-  // The pier follows the lodge centreline, with fingers out to +11 m.
-  if (across > 30 && across < 470 && along > -13 && along < 23) return empty
+  if (nearPier(x, z)) return empty
   const gx = bank(x + 2, z) - bank(x - 2, z)
   const gz = bank(x, z + 2) - bank(x, z - 2)
   const scale = Math.hypot(gx, gz)

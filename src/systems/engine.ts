@@ -105,6 +105,9 @@ export type Settings = {
   load?: number
   seized?: boolean
   water?: number
+  // The share of each magneto's plugs that fire, 0 for a magneto switched off. Fouled plugs
+  // misfire (`misfire`). Without it, `sparks` decides: every plug on the live magnetos fires.
+  ignition?: { left: number; right: number }
 }
 
 export type Output = {
@@ -115,6 +118,8 @@ export type Output = {
   burning: boolean
   roughness: number // 0 smooth .. 1 barely firing
   iceRisk: number // 0..1, how hard ice would build in this air at this throttle
+  charge: number // share of full throttle's charge in the cylinders, 0..1
+  metered: number // fuel-air ratio the carburettor meters, liquid and vapour
 }
 
 /** Warm and turning at idle, as after a run-up. */
@@ -137,6 +142,17 @@ export function mixturePower(fuelAir: number) {
 /** One plug burns the charge slower than two: 3 % lost at full throttle, 13 % closed. */
 export function sparkPower(sparks: number, charge: number) {
   return sparks >= 2 ? 1 : sparks === 1 ? 1 - (0.03 + 0.1 * (1 - clamp(charge))) : 0
+}
+
+/**
+ * The work the plugs light, as a share of two good plugs per cylinder. With `left` and `right` the
+ * share of each magneto's plugs that fire: a cylinder with both fires fully, with one burns slower
+ * (`sparkPower(1)`), with neither does no work.
+ */
+export function ignitionWork(left: number, right: number, charge: number) {
+  const a = clamp(left),
+    b = clamp(right)
+  return a * b + (a * (1 - b) + b * (1 - a)) * sparkPower(1, charge)
 }
 
 /** Relative humidity from a temperature and dew point, °C (Magnus, Alduchov and Eskridge 1996). */
@@ -208,8 +224,9 @@ function torqueAt(e: Engine, s: Settings, air: Air, rpm: number, wet = 0) {
   const metered =
     ((FULL_RICH * Math.sqrt(RHO0 / density)) / Math.sqrt(open)) * clamp(s.mixture) * venturi
   const fuelAir = metered * clamp(s.fuel) * vaporised(e.oil, rpm) + e.primer / PORT_AIR
-  const firing = s.sparks > 0 && rpm >= FIRING_RPM
-  const work = firing ? mixturePower(fuelAir) * sparkPower(s.sparks, charge) * (1 - wet) : 0
+  const lit = s.ignition ? ignitionWork(s.ignition.left, s.ignition.right, charge) : sparkPower(s.sparks, charge)
+  const firing = lit > 0 && rpm >= FIRING_RPM
+  const work = firing ? mixturePower(fuelAir) * lit * (1 - wet) : 0
   const omega = rpm * RAD
   const indicated = INDICATED * charge * mass * work
   const friction = (FRICTION + FRICTION_SLOPE * omega) * viscous(e.oil)
@@ -267,6 +284,8 @@ export function step(e: Engine, s: Settings, air: Air, airspeed: number, dt: num
     burning,
     roughness: burning ? clamp(1 - now.work / 0.97) : 0,
     iceRisk,
+    charge: now.charge,
+    metered: now.metered * clamp(s.fuel),
   }
 }
 
@@ -296,3 +315,55 @@ export const STATIC_POWER = (() => {
   const rpm = steadyRpm(e, s, standardAir, 0)
   return torqueAt(e, s, standardAir, rpm).torque * rpm * RAD
 })()
+
+// Plug fouling (Champion AV-6R "Check-a-plug" and Lycoming SI 1042 / SSP-400 read as rates).
+// Soft carbon builds on a plug nose too cool to burn it off: a rich charge at idle, a cold engine,
+// fuel the cold intake left unvaporised. Above the nose's self-cleaning heat, at power and leaned,
+// the carbon burns off in a minute or two. Lead salts deposit with heavy carbon and stay until the
+// plugs are pulled and cleaned. The burning charge, more than the head, heats the nose: it is the
+// head plus a rise with the charge, about 120 °C at a cold idle and 400 at a warm run-up.
+const NOSE_RISE = 500, // °C at full charge
+  NOSE_CLEAN = 300, // °C, where the nose begins to burn deposits off
+  SOOT_BAND = 200, // °C below it to the worst of the fouling
+  SOOT_LEAN = 0.065, // carburettor fuel-air below which no soot forms
+  DEPOSIT = 2.3e-4, // carbon per second at the worst: a rough mag check after 25 min of cold idle
+  BURN_TIME = 40, // s for hot, lean running to burn off 63 % of the carbon (more when rich)
+  LEAD = 1.7e-4 // lead per second, at the worst with heavy carbon on the nose
+// Each magneto fires the top plugs of one bank and the bottom plugs of the other. Bottom plugs
+// collect the oil and lead and foul faster, and the right-bank cylinders sit nearer the sump
+// carburettor's richer side (judgement). So the left magneto's plugs foul first.
+export const PLUG_BIAS = { left: 1.25, right: 0.8 } as const
+
+/** Deposits on one magneto's set of plugs: carbon that burns off and lead that does not, 0..1 each. */
+export type Plugs = { carbon: number; lead: number }
+
+/** The share of a magneto's plugs that misfire with these deposits on them, 0..1. */
+export function misfire(p: Plugs) {
+  return smooth(0.15, 1.1, p.carbon + p.lead)
+}
+
+/** The plug nose's temperature, °C, from the heads and the charge burning against it. */
+export function plugNose(e: Engine, charge: number) {
+  return e.head - 273.15 + NOSE_RISE * clamp(charge)
+}
+
+/**
+ * One step of the plugs' deposits for the engine's state and its last step's output. Soot forms
+ * on a cool nose in a rich charge, more with the intake's unvaporised fuel; a hot nose burns it
+ * off, faster leaned. Mutates `plugs`.
+ */
+export function foul(plugs: { left: Plugs; right: Plugs }, e: Engine, out: Output, dt: number) {
+  if (!out.burning || dt <= 0) return
+  const nose = plugNose(e, out.charge)
+  const rich = clamp((out.metered - SOOT_LEAN) / (FULL_RICH - SOOT_LEAN), 0, 1.5)
+  const wet = 1 + 2 * (1 - vaporised(e.oil, e.rpm))
+  const soot = clamp((NOSE_CLEAN - nose) / SOOT_BAND) * rich * wet
+  const hot = clamp((nose - NOSE_CLEAN) / 100)
+  const burn = 1 - Math.exp(-(hot * (1 - 0.6 * clamp(rich))) * (dt / BURN_TIME))
+  for (const side of ['left', 'right'] as const) {
+    const p = plugs[side]
+    const bias = PLUG_BIAS[side]
+    p.lead = clamp(p.lead + LEAD * bias * clamp(soot) * smooth(0.3, 0.7, p.carbon) * dt)
+    p.carbon = clamp(p.carbon + DEPOSIT * bias * soot * dt - p.carbon * burn)
+  }
+}

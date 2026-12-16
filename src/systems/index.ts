@@ -13,9 +13,24 @@ import * as electrics from './electrics'
 import { exteriorLights } from './lights'
 import { fuelSights } from './sight'
 import { airframeIce } from './ice'
+import * as maintenance from './maintenance'
 
 export { anchors } from '../airframe/lights'
 export { RATED_RPM } from './engine'
+export {
+  contaminate,
+  diagnoseSystems,
+  healthy,
+  readWear,
+  SERVICE_TARGETS,
+  serviceSystem,
+  type Finding,
+  type Remedy,
+  type ServiceJob,
+  type ServiceTarget,
+  type SystemsDiagnosis,
+  type SystemsWear,
+} from './maintenance'
 
 const P0 = 101_325
 const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
@@ -100,6 +115,7 @@ export function readout() {
     starved: false, // the bowl is dry
     battery: 0, // charge, 0..1
     ammeter: 0, // A, charging positive
+    busVolts: 0, // V on the bus: 14.2 regulated, the battery's terminals when it carries the load
     busPowered: false,
     pitotBlocked: false,
     indicatedSpeed: 0, // m/s the airspeed indicator shows
@@ -126,7 +142,12 @@ export class Systems {
   fuel = fuel.fuel(startFuel)
   electrics: electrics.Electrics = { charge: electrics.BATTERY }
   pitotIce = 0
+  // Wear by cause (maintenance.ts). It belongs to the machine, so `reset` keeps it: only service
+  // or a restored snapshot changes it.
+  wear = maintenance.healthy()
   private reported = false
+  private slug = 0 // share of the carburettor's last draw that was water
+  private celsius = 15 // the air the airplane last stood in, °C
   time = 0
   // What damage does to the engine and tanks (src/sim/damage's effects): set each frame.
   faults = { load: 1, seized: false, water: 0, leak: [0, 0] as [number, number] }
@@ -168,8 +189,10 @@ export class Systems {
     const air = this.air(plane)
     this.engine = start === 'running' ? engine.warm() : engine.soaked(air.temperature)
     this.fuel = fuel.fuel(startFuel)
-    this.electrics.charge = electrics.BATTERY
+    this.electrics.charge = electrics.capacity(this.wear)
     this.pitotIce = 0
+    this.slug = 0
+    this.celsius = air.temperature - 273.15
     this.primerOut = undefined
     if (start === 'running' && plane && plane.throttle > 0) {
       const settings = this.settings(configurations.running as CockpitState, plane.throttle, 0)
@@ -194,6 +217,8 @@ export class Systems {
 
   private settings(c: CockpitState, throttle: number, starter: number): engine.Settings {
     const sparks = c.mags === 'OFF' ? 0 : c.mags === 'L' || c.mags === 'R' ? 1 : 2
+    const left = sparks === 2 || c.mags === 'L',
+      right = sparks === 2 || c.mags === 'R'
     return {
       throttle,
       mixture: c.mixture,
@@ -203,7 +228,8 @@ export class Systems {
       fuel: this.fuel.bowl > 0 ? 1 : 0,
       load: this.faults.load,
       seized: this.faults.seized,
-      water: this.faults.water,
+      water: Math.max(this.faults.water, this.slug),
+      ignition: maintenance.ignition(this.wear.plugs, left, right),
     }
   }
 
@@ -212,6 +238,7 @@ export class Systems {
     this.time += dt
     const air = this.air(plane)
     const celsius = air.temperature - 273.15
+    this.celsius = celsius
 
     // The primer squirts a stroke as its plunger goes back in, from the fuel in the line.
     if (this.primerOut && !c.primer) {
@@ -240,6 +267,7 @@ export class Systems {
       celsius,
       dt,
       this.bus,
+      this.wear,
     )
     const powered = bus.powered ? bus.granted : 0
     // Below about a third of its watts the solenoid chatters and the pinion won't turn the crank.
@@ -248,7 +276,10 @@ export class Systems {
     // Act: the engine runs on what the bowl gives, and the bowl refills from the selected tanks.
     const before = this.engine.head
     const out = engine.step(this.engine, this.settings(c, plane.throttle, starter), air, plane.speed, dt)
-    const share = fuel.draw(this.fuel, c.fuelSelector, out.fuelFlow / engine.FUEL_DENSITY, dt)
+    const { share, water } = fuel.supply(this.fuel, c.fuelSelector, out.fuelFlow / engine.FUEL_DENSITY, dt, this.wear)
+    this.slug = water
+    engine.foul(this.wear.plugs, this.engine, out, dt)
+    if (out.burning && this.engine.rpm > 350) this.wear.hours += dt / 3600
     // A split tank seam drains overboard whatever the selector says.
     this.fuel.left = Math.max(0, this.fuel.left - this.faults.leak[0] * dt)
     this.fuel.right = Math.max(0, this.fuel.right - this.faults.leak[1] * dt)
@@ -281,6 +312,7 @@ export class Systems {
     r.starved = this.fuel.bowl <= 0
     r.battery = this.electrics.charge / electrics.BATTERY
     r.ammeter = bus.ammeter
+    r.busVolts = bus.volts
     r.busPowered = bus.powered
     r.pitotBlocked = this.pitotIce > 0.5
     // Blocked, the pitot's trapped pressure leaks out of its drain hole and the needle sinks.
@@ -335,6 +367,7 @@ export class Systems {
       indicatedSpeed: this.read.indicatedSpeed,
       altimeter: this.read.altimeter,
       climb: this.read.climb,
+      wear: maintenance.readWear(this.wear),
     }
   }
 
@@ -350,6 +383,24 @@ export class Systems {
     this.read.altimeter = s.altimeter ?? this.read.altimeter
     this.read.climb = s.climb ?? 0
     this.staticAltitude = undefined
+    // Snapshots from before wear was tracked restore a healthy machine.
+    this.wear = maintenance.readWear(s.wear)
+    this.slug = 0
+  }
+
+  /** What a mechanic would find now: the mag check, battery and charging in this air, the fuel. */
+  diagnose(): maintenance.SystemsDiagnosis {
+    return maintenance.diagnoseSystems(this.wear, { celsius: this.celsius, charge: this.electrics.charge })
+  }
+
+  /**
+   * Services `target` and returns the jobs that found something to fix. Servicing the battery
+   * also charges it, as a hangar's charger or a new battery would.
+   */
+  serviceSystem(target: maintenance.ServiceTarget) {
+    const done = maintenance.serviceSystem(this.wear, target)
+    if (target === 'battery' || target === 'all') this.electrics.charge = electrics.capacity(this.wear)
+    return done
   }
 
   /** Removes the lamps and sight columns this instance added to the airframe and scene. */

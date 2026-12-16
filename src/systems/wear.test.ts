@@ -585,13 +585,65 @@ describe('review regressions', () => {
     const e = { charge: 200 },
       wear = { belt: 0.2, battery: 0.2 }
     const on = { nav: true, strobe: true, landing: true, pitot: true, radio: true, starter: false }
-    for (const dt of [NaN, Infinity]) electrics.balance(e, { master: true, alternator: true, on }, 2000, -20, dt, undefined, wear)
-    expect(e).toEqual({ charge: 200 })
-    expect(wear).toEqual({ belt: 0.2, battery: 0.2 })
+    const bus = electrics.balance(e, { master: true, alternator: true, on }, 2000, 15, 1 / 120, undefined, wear)
+    const busBefore = { ...bus }
+    expect(busBefore.powered).toBe(true)
+    expect(busBefore.volts).toBeGreaterThan(12)
+    const chargeBefore = e.charge,
+      wearBefore = { ...wear }
+    for (const dt of [NaN, Infinity])
+      electrics.balance(e, { master: true, alternator: true, on }, 2000, -20, dt, bus, wear)
+    expect(bus).toEqual(busBefore)
+    expect(e.charge).toBe(chargeBefore)
+    expect(wear).toEqual(wearBefore)
     const f = fuel.fuel(10),
       w = { water: 0.3, filter: 0.2 }
     for (const dt of [NaN, Infinity]) fuel.supply(f, 'BOTH', 0.01, dt, w)
     expect(f).toEqual(fuel.fuel(10))
     expect(w).toEqual({ water: 0.3, filter: 0.2 })
+  })
+
+  test('fuel demand and combustion use the same post-step carb ice, reset keeps line water, and diagnosis matches 120 Hz cranking', () => {
+    // 1. Pre- vs post-step carb ice alignment at the lean ignition cutoff (sea-level standard air).
+    const { systems, plane, controls, read } = rig('running')
+    plane.y = 0
+    systems.engine.rpm = 2000
+    systems.engine.ice = 0.2
+    systems.fuel.bowl = 0
+    systems.wear.filter = 0.922272
+    controls.carbHeat = true
+    plane.throttle = 1
+    systems.update(1 / 120, plane, controls)
+    expect(read.power).toBe(0)
+    expect(read.fuelFlow).toBeCloseTo((1 - 0.922272) * 180, 4)
+
+    // 2. reset() preserves water already past the gascolator in the fuel line.
+    const refilled = rig('running')
+    refilled.plane.throttle = 1
+    refilled.controls.fuelSelector = 'OFF'
+    refilled.run(30)
+    expect(refilled.systems.engine.rpm).toBe(0)
+    contaminate(refilled.systems.wear, { water: 0.24 })
+    refilled.controls.fuelSelector = 'BOTH'
+    refilled.run(5)
+    const waterBefore = refilled.systems.wear.water + refilled.systems.fuel.water
+    const lineBefore = refilled.systems.fuel.water
+    expect(waterBefore).toBeCloseTo(0.24, 9)
+    expect(lineBefore).toBeGreaterThan(0.1)
+    refilled.systems.reset('cold', refilled.plane)
+    expect(refilled.systems.wear.water + refilled.systems.fuel.water).toBeCloseTo(waterBefore, 9)
+    expect(refilled.systems.fuel.water).toBeCloseTo(lineBefore, 9)
+
+    // 3. Cold-cranking diagnosis matches the 120 Hz flight step at the threshold.
+    const cold = rig('cold', weather(-40))
+    cold.systems.electrics.charge = 135.963
+    cold.systems.update(1 / 120, { x: 0, y: 100, z: 0, speed: 0, throttle: 0 }, cold.controls)
+    const diag = cold.systems.diagnose()
+    cold.controls.master = true
+    cold.controls.mags = 'START'
+    cold.systems.update(1 / 120, { x: 0, y: 100, z: 0, speed: 0, throttle: 0 }, cold.controls)
+    expect(diag.battery.cranks).toBe(true)
+    expect(cold.read.cranking).toBe(true)
+    expect(diag.battery.crankingVolts).toBeCloseTo(cold.read.busVolts, 5)
   })
 })

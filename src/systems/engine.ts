@@ -235,13 +235,27 @@ function torqueAt(e: Engine, s: Settings, air: Air, rpm: number, wet = 0) {
   return { torque, flow, metered, fuelAir, work, charge, intake, firing }
 }
 
+function nextIce(e: Engine, s: Settings, air: Air, dt: number) {
+  const intake = intakeOf(air, s.carbHeat)
+  const iceRisk = icing(intake, s.throttle)
+  const turning = e.rpm >= 1
+  // Ice grows only with air moving through the venturi; warm intake air melts it.
+  const melt = ICE_MELT * Math.max(0, (intake.temperature - 273.15 - VENTURI_COOLING) / 40)
+  const melted = Math.min(melt * dt, e.ice)
+  const wet = Math.min(0.6, (melted / dt) * WATER)
+  const ice = clamp(e.ice - melted + (turning ? ICE_GROWTH * iceRisk * dt : 0), 0, 0.9)
+  return { iceRisk, wet, ice }
+}
+
 /**
  * The fuel the carburettor would meter now from a full bowl, kg/s: what the engine asks of the
- * fuel system before it fires. Pass back the share it got as `Settings.fuel`.
+ * fuel system before it fires. Pass `dt` so metering uses the same post-step carb ice as `step()`.
+ * Pass back the share it got as `Settings.fuel`.
  */
-export function demand(e: Engine, s: Settings, air: Air) {
+export function demand(e: Engine, s: Settings, air: Air, dt = 0) {
   if (e.rpm < 1) return 0
-  const now = torqueAt(e, { ...s, fuel: 1 }, air, e.rpm)
+  const state = Number.isFinite(dt) && dt > 0 ? { ...e, ice: nextIce(e, s, air, dt).ice } : e
+  const now = torqueAt(state, { ...s, fuel: 1 }, air, e.rpm)
   return now.flow * now.metered
 }
 
@@ -253,14 +267,9 @@ export function demand(e: Engine, s: Settings, air: Air) {
 export function step(e: Engine, s: Settings, air: Air, airspeed: number, dt: number): Output {
   if (!Number.isFinite(dt) || dt <= 0)
     return { torque: 0, power: 0, fuelFlow: 0, fuelAir: 0, burning: false, roughness: 0, iceRisk: 0, charge: 0, metered: 0 }
-  const intake = intakeOf(air, s.carbHeat)
-  const iceRisk = icing(intake, s.throttle)
   const turning = e.rpm >= 1
-  // Ice grows only with air moving through the venturi; warm intake air melts it.
-  const melt = ICE_MELT * Math.max(0, (intake.temperature - 273.15 - VENTURI_COOLING) / 40)
-  const melted = Math.min(melt * dt, e.ice)
-  const wet = Math.min(0.6, (melted / dt) * WATER)
-  e.ice = clamp(e.ice - melted + (turning ? ICE_GROWTH * iceRisk * dt : 0), 0, 0.9)
+  const { iceRisk, wet, ice } = nextIce(e, s, air, dt)
+  e.ice = ice
 
   const now = torqueAt(e, s, air, e.rpm, Math.max(wet, clamp(s.water ?? 0)))
   const brake = now.torque

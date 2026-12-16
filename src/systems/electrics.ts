@@ -149,9 +149,9 @@ export function balance(
   bus = dead(),
   wear?: ElectricWear,
 ) {
-  Object.assign(bus, dead())
-  // A bad step must not write NaN into the battery or the wear for good.
+  // A bad step must not overwrite the bus or write NaN into the battery or the wear for good.
   if (!Number.isFinite(dt) || dt <= 0) return bus
+  Object.assign(bus, dead())
   const full = capacity(wear)
   e.charge = Math.min(e.charge, full)
   if (wear) wear.battery = clamp(wear.battery + SULFATE * clamp(1 - (2 * e.charge) / full) * dt)

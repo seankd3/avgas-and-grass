@@ -187,47 +187,55 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
 })
 
 it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipping raised gravel', () => {
-  // Execute the GLSL bedHit ray marcher directly in 1D against controlled and
-  // real generated gravel height fields.
+  // Execute the actual GLSL bedHit body along the x axis (y=0) against
+  // controlled and real generated gravel height fields.
   const body = pbrTerrainLib.match(/vec2 bedHit\([^]*?\)\{([^]*?)\n  \}/)![1]
-  const hit = new Function('uv', 'dx', 'dy', 'ray', 'textureGrad', `
+  const hit1D = new Function('uv', 'dx', 'dy', 'ray', 'textureGrad', `
     const bed = 0, layer = 0, vec3 = x => x, max = Math.max, min = Math.min;
-    const length = Math.abs, ceil = Math.ceil, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    const length = Math.abs, abs = Math.abs, floor = Math.floor, ceil = Math.ceil;
     ${body
       .replace(/\b(float|int|vec2) /g, 'let ')
-      .replaceAll('float(', 'Number(')
-      .replaceAll('int(', 'Math.trunc(')}
+      .replace(/\b(g|dg|adg)\.y\b/g, '0')
+      .replace(/\b(g|dg|adg)\.x\b/g, '$1')}
   `)
   // Constant height field across realistic grazing mip footprints and mip 0.
   for (const [ray, foot] of [[-.018, .004], [0, 0], [.018, .004], [.004, 0]] as const) {
     for (const b of [0, .18, .5, .73, 1]) {
-      expect(hit(.5, foot, 0, ray, () => ({ b }))).toBeCloseTo(.5 + ray * (b - .5), 7)
+      expect(hit1D(.5, foot, 0, ray, () => ({ b }))).toBeCloseTo(.5 + ray * (b - .5), 7)
     }
   }
-  const crown = hit(.5, .004, 0, .018, (_: number, uv: number) => ({ b: uv > .503 ? .8 : .1 }))
+  const crown = hit1D(.5, .004, 0, .018, (_: number, u: number) => ({ b: u > .5015 ? .8 : .1 }))
   expect(crown).toBeCloseTo(.5054, 7)
 
-  // Regression: generated gravel texture, row 2, texel-center 74.125, ray
-  // advancing from 4.06 to 4.10 texels must stay on the raised gravel stone
-  // instead of jumping from 73.638 to 75.154.
+  // Regressions on the real generated gravel texture:
+  // 1) Row 2, texel-center 74.125, ray 4.06 -> 4.10 texels (Pass 1 skip).
+  // 2) Row 9, texel-center 557, ray 3.999 -> 4.001 texels (Pass 2 step-count skip).
   const tex = groundRelief()
   const size = 1024
   const data = tex.image.data as Uint8Array
   const start = 4 * size * size
   const texel = (ix: number, iy: number) => data[start + 4 * (((ix & 1023) + (iy & 1023) * size)) + 2] / 255
-  const sampleRow2 = (_: number, u: number) => {
+  const sampleRow = (row: number) => (_: number, u: number) => {
     const x = u * size - 0.5
     const x0 = Math.floor(x)
     const fx = x - x0
-    return { b: texel(x0, 2) * (1 - fx) + texel(x0 + 1, 2) * fx }
+    return { b: texel(x0, row) * (1 - fx) + texel(x0 + 1, row) * fx }
   }
-  const u0 = (74.125 + 0.5) / size
-  const h406 = hit(u0, 0, 0, 4.06 / size, sampleRow2)
-  const h410 = hit(u0, 0, 0, 4.10 / size, sampleRow2)
-  expect(h406 * size - 0.5).toBeCloseTo(75.132, 1)
-  expect(h410 * size - 0.5).toBeCloseTo(75.156, 1)
-  expect(Math.abs((h410 - h406) * size)).toBeLessThan(0.08)
-  expect(Math.abs(sampleRow2(0, h410).b - sampleRow2(0, h406).b)).toBeLessThan(0.02)
+  const r2 = sampleRow(2)
+  const u2 = (74.125 + 0.5) / size
+  const h406 = hit1D(u2, 0, 0, 4.06 / size, r2)
+  const h410 = hit1D(u2, 0, 0, 4.10 / size, r2)
+  expect(h406 * size - 0.5).toBeCloseTo(75.13217, 4)
+  expect(h410 * size - 0.5).toBeCloseTo(75.15573, 4)
+  expect(Math.abs(r2(0, h410).b - r2(0, h406).b)).toBeLessThan(0.01)
+
+  const r9 = sampleRow(9)
+  const u9 = (557 + 0.5) / size
+  const h3999 = hit1D(u9, 0, 0, 3.999 / size, r9)
+  const h4001 = hit1D(u9, 0, 0, 4.001 / size, r9)
+  expect(h3999 * size - 0.5).toBeCloseTo(558.03962, 4)
+  expect(h4001 * size - 0.5).toBeCloseTo(558.04038, 4)
+  expect(Math.abs(r9(0, h4001).b - r9(0, h3999).b)).toBeLessThan(0.005)
   tex.dispose()
 })
 

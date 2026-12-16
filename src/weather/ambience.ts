@@ -52,8 +52,9 @@ export function riverNear(x: number, z: number, season: Season) {
       wz -= (gz / g) * move
       wd = bank(wx, wz)
     }
-    // Require confirmed water within riverReach: dry terrain must never classify as a river.
-    if (wd <= 0 && Math.hypot(wx - x, wz - z) < riverReach) {
+    // Require confirmed water: dry terrain must never classify as a river.
+    // Reach and attenuation both use d = bank(x, z) so the level fades smoothly to 0 at riverReach.
+    if (wd <= 0) {
       // The tidal response flows 1 in the rivers, fades to 0 out in the gulf and is -1 in the lakes.
       level = clamp(tidalResponse(wx, wz)) * (1 - smooth(0, riverReach, Math.max(0, d)))
     }

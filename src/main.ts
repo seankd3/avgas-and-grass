@@ -82,7 +82,7 @@ if (worldReady) {
   try {
     await worldReady
   } catch (error) {
-    $('loading').textContent = 'Could not load the simulated world. Reload or remove ?world=sim.'
+    $('loading').textContent = 'Could not load the simulated world. Reload or open with ?world=analytic.'
     throw error
   }
 }
@@ -1813,7 +1813,7 @@ if (import.meta.env.DEV)
         slopeY: +nVec.y.toFixed(4),
         sunFacing: +nVec.dot(sunDir).toFixed(4),
         bankDistM: +bank(x, z).toFixed(1),
-        survey: new URLSearchParams(location.search).get('world') === 'sim',
+        survey: Boolean(worldReady),
         ecology: eco ?? null,
       }
     },

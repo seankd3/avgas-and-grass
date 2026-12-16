@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { worldReady } from '../land'
 import { reflectLayer } from '../render/reflection'
 import type { Obstacle, Obstacles } from '../world'
 import { plantPacked, size, STEM_STRIDE, crownRange } from './plant'
@@ -70,7 +71,7 @@ export function streamStands(
   let worker = typeof Worker === 'undefined' ? undefined :
     new Worker(new URL('./stands.worker.ts', import.meta.url), {
       type: 'module',
-      name: new URLSearchParams(location.search).get('world') === 'sim' ? 'world-sim' : '',
+      name: worldReady ? 'world-sim' : '',
     })
   const waiting = new Set<number>()
   const ready = new Map<number, Float32Array>()

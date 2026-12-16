@@ -13,6 +13,7 @@ import {
   waterWidth,
 } from '../land'
 import { dressShore, lakeMargin } from './water/lakeMargin'
+import { inland } from '../worldsim'
 import { canopy } from './canopy'
 import { scatterStone, talus } from './alpine/talus'
 
@@ -142,6 +143,62 @@ export function groundBatch(left: number, top: number, size: number) {
       uv.length = start / 3 * 2
       indices.length = first
       if (!pads.some(s => stripDistance(s, x, z) < 12)) dressShore(shoreSink, x, y, z, shore)
+    }
+  }
+  // Physicalized 3D foreground props (mossy granite erratic clusters and fallen
+  // spruce deadfall) on a dedicated RNG stream so brush placement stays exact.
+  const propRng = random(Math.imul(left, 19423) ^ Math.imul(top, 53173) ^ 719)
+  const propSafe = (u: number, v: number) =>
+    bank(u, v) > 2.2 &&
+    !inland(u, v) &&
+    apron(u, v) > 7 &&
+    !barren(u, v) &&
+    !pads.some((s) => stripDistance(s, u, v) < 18)
+  for (let k = 0; k < 28 && positions.length / 3 < 54000; k++) {
+    const x = left + propRng() * size
+    const z = top + propRng() * size
+    if (!propSafe(x, z)) continue
+    const y = altitude(x, z)
+    if (y < 1.6 || y > 430) continue
+    if (propRng() < 0.58) {
+      const r = 0.62 + propRng() * 0.78
+      if (!propSafe(x + r, z) || !propSafe(x - r, z) || !propSafe(x, z + r) || !propSafe(x, z - r)) continue
+      scatterStone(sink, propRng, x, z, r, 'boulder')
+      const sat = 1 + Math.floor(propRng() * 2)
+      for (let j = 0; j < sat; j++) {
+        const a = propRng() * Math.PI * 2
+        const dist = r + 0.35 + propRng() * 0.85
+        const u = x + Math.cos(a) * dist
+        const v = z + Math.sin(a) * dist
+        if (propSafe(u, v)) scatterStone(sink, propRng, u, v, 0.16 + propRng() * 0.28, 'cobble')
+      }
+    } else if (y < 360 && bank(x, z) > 6 && canopy(x, z) > 0.12) {
+      const a = propRng() * Math.PI * 2
+      const len = 3.2 + propRng() * 3.4
+      const dx = Math.cos(a) * len
+      const dz = Math.sin(a) * len
+      const mx = x + dx * 0.5
+      const mz = z + dz * 0.5
+      const ex = x + dx
+      const ez = z + dz
+      if (!propSafe(mx, mz) || !propSafe(ex, ez)) continue
+      const ey = altitude(ex, ez)
+      const my = altitude(mx, mz)
+      if (Math.abs(ey - y) > 0.85 || Math.abs(my - 0.5 * (y + ey)) > 0.35) continue
+      color.setHex(propRng() < 0.5 ? 0x5c4b37 : 0x4c4a34)
+      limb(x, y + 0.12, z, a, len, 0.13 + len * 0.012, ey - y)
+      for (let j = 0; j < 2; j++) {
+        const t = 0.28 + j * 0.38 + propRng() * 0.12
+        limb(
+          x + dx * t,
+          y + 0.12 + (ey - y) * t,
+          z + dz * t,
+          a + (j ? -1 : 1) * (0.45 + propRng() * 0.65),
+          0.45 + propRng() * 0.65,
+          0.05,
+          0.12 + propRng() * 0.36,
+        )
+      }
     }
   }
   function scatter(x: number, y: number, z: number, d: number, high: boolean) {

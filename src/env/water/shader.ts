@@ -67,6 +67,49 @@ export const fragmentShader = /* glsl */ `
     return smoothstep(280.,4200.,dist / max(.28,elevation));
   }
 
+  // Exact unpolarized dielectric Fresnel (n = 1.333) with shallow shoreline
+  // thin-film clarity so wet cobbles read cleanly right to the water's edge.
+  float filmFresnel(float nv, float path){
+    float t = sqrt(.43722 + .56278 * nv * nv);
+    float rs = (nv - 1.333 * t) / (nv + 1.333 * t);
+    float rp = (t - 1.333 * nv) / (t + 1.333 * nv);
+    return .5 * (rs * rs + rp * rp) * (.43 + .57 * smoothstep(.0, .13, path));
+  }
+
+  // Receiver-space Jacobian caustics (adapted from Sierra Water, MIT).
+  // Projects the refracted solar ray to the wave surface and differentiates
+  // the wave slope field via explicit textureGrad so shallow pebbles catch
+  // crisp sunlit caustic filaments that soften naturally with depth and range.
+  float bedCaustic(vec2 bed, float depth, float invCosSun, vec2 pDx, vec2 pDy, float force, float dist){
+    float visible = smoothstep(.025, .28, depth) * (1. - smoothstep(1.9, 4.6, depth))
+                  * (1. - smoothstep(140., 310., dist));
+    if(visible <= .005 || force <= .01) return 1.;
+    vec2 r = sun.xz * invCosSun;
+    vec2 entry = bed + r * depth;
+    float freq = .19;
+    vec2 driftUv = -windDrift * .042 * freq + vec2(time * .026, -time * .019);
+    vec2 q = entry * freq + driftUv;
+    vec2 dx = pDx * freq, dy = pDy * freq;
+    float span = (.075 + .018 * min(2.2, depth)) * freq;
+    vec2 cx = (textureGrad(waves, q + vec2(span, 0.), dx, dy).rg - textureGrad(waves, q - vec2(span, 0.), dx, dy).rg);
+    vec2 cz = (textureGrad(waves, q + vec2(0., span), dx, dy).rg - textureGrad(waves, q - vec2(0., span), dx, dy).rg);
+    float travel = .42 * force * min(depth, 1.8) * (1. - sun.y * invCosSun);
+    float power = .5 * travel / max(.001, span / freq);
+    vec2 a = power * (cx + r * dot(cx, r));
+    vec2 b = power * (cz + r * dot(cz, r));
+    float trace = a.x + b.y;
+    float J = 1. - trace + a.x * b.y - a.y * b.x;
+    float strain = dot(a, a) + dot(b, b);
+    float stretch = 2. - 2. * trace + strain;
+    float pixel = sqrt(max(dot(pDx, pDx), dot(pDy, pDy)));
+    float scatter = .22 + .07 * clamp(log2(max(1., pixel * 4.)), 0., 3.);
+    float v = scatter * scatter;
+    float fold = v / (v * (stretch + v + .42) + J * J) - v / (v * (2.42 + v) + 1.);
+    float diffuse = trace * inversesqrt(1. + trace * trace);
+    float local = clamp(1. + .46 * diffuse + 2.1 * fold, .45, 2.35);
+    return mix(1., local, visible);
+  }
+
   vec4 surface(vec3 view, float dist, float depth, vec4 reach, float depthPixel, float grade, vec2 pDx, vec2 pDy, vec2 aDx, vec2 aDy){
     vec2 p = world.xz;
     vec2 velocity = channel.xy;
@@ -159,24 +202,32 @@ export const fragmentShader = /* glsl */ `
       wave = wBroad*.64 + wMid*.58;
       if(dist<1400.) chop = (textureGrad(waves,(rot*ripples)*.46-lakeDriftA*1.6,(rot*pDx)*.46,(rot*pDy)*.46)-.5)*(1.-smoothstep(500.,1400.,dist));
     }
-    vec4 capillary = dist<320.
-      ? (textureGrad(waves,(p-windDrift*.028)*2.1+vec2(time*.07,-time*.05),pDx*2.1,pDy*2.1)-.5)*(1.-smoothstep(140.,320.,dist))
+    vec4 capillary = dist<360.
+      ? (textureGrad(waves,(p-windDrift*.028)*2.1+vec2(time*.07,-time*.05),pDx*2.1,pDy*2.1)-.5)*(1.-smoothstep(160.,360.,dist))
       : vec4(0.);
-    vec2 tilt = (swell.rg-.5)*.088 + wave.rg*.235 + chop.rg*rot*.21 + capillary.rg*.145;
+    vec2 tilt = (swell.rg-.5)*.088 + wave.rg*.235 + chop.rg*rot*.21 + capillary.rg*.16;
     tilt += .45*down*dot(tilt,down);
-    tilt *= (.24 + .62*catspaw + breeze*(1.38+gust) + .36*speed + .58*riffle + .88*stream);
+    float waveActivity = .26 + .64*catspaw + breeze*(1.38+gust) + .36*speed + .58*riffle + .88*stream;
+    tilt *= waveActivity;
     tilt += standing.rg * riffle * .54;
     tilt += train.rg * (.28*breeze+.37*gale)*energy;
     float variance = unresolvedWaves(dist,abs(view.y));
     tilt *= 1.-.38*variance;
     vec3 n = normalize(vec3(tilt.x,1.,tilt.y));
     float nv = clamp(dot(n,view),0.,1.);
-    float fresnel = .0204+.9796*pow(1.-nv,5.);
+
+    // Snell's law at the air/water boundary. Compute return path early so
+    // exact dielectric Fresnel can taper cleanly over shallow shorelines.
+    vec3 transmitted = refract(-view,n,1./1.333);
+    float path = depth / max(.4,-transmitted.y);
+    float fresnel = filmFresnel(nv, path);
 
     // Project the change in reflection direction through the cached mirror
-    // camera so distant peaks slice into crisp horizontal ripple bands.
+    // camera with a smooth rounded horizon clamp and wave-trough darkening.
     vec3 reflected = reflect(-view,n);
-    vec3 delta = reflected - vec3(-view.x,view.y,-view.z);
+    float knee = max(0., .016 - abs(reflected.y - .007));
+    vec3 upward = vec3(reflected.x, max(reflected.y, .007) + 15.625 * knee * knee, reflected.z);
+    vec3 delta = upward - vec3(-view.x,view.y,-view.z);
     vec4 offset = textureMatrix * vec4(delta.x,-delta.z,delta.y,0.);
     float lever = min(dist,260.)*.52 + max(0.,dist-260.)*.15;
     vec4 ray = mirror + offset * lever;
@@ -187,27 +238,36 @@ export const fragmentShader = /* glsl */ `
     // riffles genuinely scatter the reflected rays.
     float blur = .02 + .58*riffle + .82*breeze + .46*catspaw + .32*surfaceRough*smoothstep(60.,480.,dist) + .40*variance;
     vec3 rawSky = textureLod(tDiffuse,clamp(uv,.001,.999),blur).rgb;
-    vec3 sky = rawSky * (1. - .12*catspaw*(1.-fresnel));
+    float escape = smoothstep(-.067,.072,reflected.y);
+    vec3 sky = rawSky * (.56 + .44*escape) * (1. - .12*catspaw*(1.-fresnel));
 
-    // Snell's law at the air/water boundary. Approximate the local bottom
-    // with a horizontal plane at the interpolated terrain depth.
-    vec3 transmitted = refract(-view,n,1./1.333);
-    float path = depth / max(.4,-transmitted.y);
-    // Glacial flour stays in suspension across the whole channel, slack
-    // margins included. Shallow fast riffles scour clearer so stones still read.
+    // Two-leg spectral Beer-Lambert optics (adapted from Sierra Water, MIT):
+    // clear alpine lakes absorb red twice as fast as green/blue, revealing
+    // sunlit cobbles in emerald shallows before deepening into cobalt basins,
+    // while glacial rivers retain milky turquoise suspended rock flour.
     float load = smoothstep(.0,.95,river*(.5+.5*fast+.28*stream));
     float riffleClear = 1.-.36*riffle*(1.-smoothstep(.12,1.3,depth));
-    vec3 extinction = mix(vec3(.88,.66,.82),vec3(2.85,1.80,1.65),load)*riffleClear;
-    vec3 transmission = exp(-extinction*path);
+    float invCosSun = .7502 * inversesqrt(.43720 + .56280 * sun.y * sun.y);
+    float clearSun = clamp(beam * direct, 0., 1.);
+    float downPath = min(path * 1.95, depth * mix(1.193, invCosSun, clearSun));
+    vec3 extinction = mix(vec3(.723,.377,.344), vec3(2.85,1.80,1.65), load) * riffleClear;
+    vec3 transmission = exp(-extinction * (path + downPath));
+    vec3 veil = 1. - exp(-extinction * path);
     float plume = smoothstep(.19,.79,.65*reach.b+.35*shoal.b+.55*stream+.12*wave.b);
-    vec3 pool = mix(vec3(.006,.020,.030),vec3(.019,.044,.050),plume);
+    vec3 emerald = vec3(.0032,.0195,.0175) + vec3(.009,.026,.019)*exp(-.85*depth);
+    float openLake = (1.-load)*smoothstep(.35,1.9,depth);
+    float sunward = clamp(.66 + 1.65*dot(n.xz, sun.xz), .22, 1.24);
+    float aperture = .18 + .82*smoothstep(.065,.52,nv);
+    vec3 basin = (vec3(.0024,.0165,.015) + vec3(.0035,.013,.009)*clearSun*sunward) * (.32 + .78*aperture)
+               + vec3(.0075,.026,.056) * aperture * (.35 + .65*clearSun);
+    vec3 pool = emerald * mix(vec3(.22,.32,.40), vec3(1.,1.05,.98), clearSun) + basin * openLake;
     vec3 flour = mix(vec3(.042,.098,.082),vec3(.122,.198,.156),plume);
     vec3 outwash = mix(vec3(.076,.106,.090),vec3(.168,.178,.152),plume);
     float grey = min(1.,.52*shallow+.40*(1.-mainStem));
-    vec3 silt = mix(pool,mix(flour,outwash,grey),load);
-    silt *= (.52+.48*beam)*(1.-.36*smoothstep(1.5,10.,depth));
-    vec3 body = silt;
-    if(depth<8. && max(transmission.r,max(transmission.g,transmission.b))>.008){
+    vec3 riverBody = mix(flour,outwash,grey) * (.52+.48*beam)*(1.-.36*smoothstep(1.5,10.,depth));
+    vec3 silt = mix(pool, riverBody, load);
+    vec3 body = silt * mix(veil, vec3(1.), load * .72);
+    if(depth<9. && max(transmission.r,max(transmission.g,transmission.b))>.008){
       // Wet stone at the toe of the bank, then fine sediment settles over
       // it in slack shallows. Silty water buries the stones sooner, and
       // fast riffles scour them clean.
@@ -216,32 +276,74 @@ export const fragmentShader = /* glsl */ `
       float settle = smoothstep(.04-.5*depthPixel,sediment+.5*depthPixel,depth)*(1.-fast);
       vec3 sand = vec3(.235,.200,.118)*(.52+.48*beam);
       vec3 meanStone = vec3(.24,.20,.17)*.55*(.52+beam*max(0.,sun.y));
-      vec3 bottom = mix(meanStone*.66,sand*(.78+.9*dot(meanStone,vec3(.3,.4,.3))),settle)*.98;
-      if(dist<180.){
+      vec3 bottom = mix(meanStone*.72,sand*(.78+.9*dot(meanStone,vec3(.3,.4,.3))),settle)*.98;
+      if(dist<320.){
         vec2 bed = p + transmitted.xz*path;
-        float caustic = 1.-smoothstep(.0,.075,abs(chop.b+wave.b*.64));
+        float caustic = clearSun > .05 ? bedCaustic(bed, depth, invCosSun, pDx, pDy, min(1.3, waveActivity), dist) : 1.;
         vec3 stone = gravel(bed,pDx,pDy);
-        vec3 nearBed = mix(stone*.66,sand*(.78+.9*dot(stone,vec3(.3,.4,.3))),settle)
-                     * (.96 + .43*beam*caustic*smoothstep(.0,.42,depth)*(1.-.7*settle));
-        bottom = mix(nearBed,bottom,smoothstep(120.,180.,dist));
+        vec3 nearBed = mix(stone*.74,sand*(.78+.9*dot(stone,vec3(.3,.4,.3))),settle)
+                     * mix(1., caustic, 1. - .55*settle);
+        bottom = mix(nearBed,bottom,smoothstep(210.,320.,dist));
       }
-      body = mix(silt,bottom,transmission);
+      float emerge = mix(.82, 1., load);
+      body += bottom * vec3(1.02,1.015,.955) * transmission * emerge;
     }
 
-    // A narrow glint on resolved waves pairs with a broader sheen as slopes fall below a pixel.
-    vec3 halfDir = normalize(sun+view);
+    // Finite solar disk + wind-aligned anisotropic GGX + sparkling short-facet
+    // sun glitter + low-sun golden horizon arc (adapted from Sierra Water, MIT).
+    float nl = clamp(dot(n,sun),0.,1.);
+    float ldotr = clamp(dot(reflected,sun),0.,1.);
+    vec3 toRay = reflected - sun*ldotr;
+    vec3 closest = normalize(sun + toRay * min(1., .00465 * inversesqrt(max(1e-6, dot(toRay, toRay)))));
+    vec3 halfDir = normalize(view + closest);
     float nh = clamp(dot(n,halfDir),0.,1.);
-    float rough = .012 + (.018+.056*breeze+.016*catspaw)*smoothstep(6.,110.,dist) + .016*riffle + .038*variance;
-    float a2 = rough*rough;
-    float d = 1.-nh*nh*(1.-a2);
-    float distribution = a2 / (3.14159*d*d);
-    float rSpark = max(.008, rough*.45);
-    float s2 = rSpark*rSpark;
-    float ds = 1.-nh*nh*(1.-s2);
-    float sparkle = s2 / (3.14159*ds*ds) * .35 * (1.-.75*variance);
-    float sunF = .0204+.9796*pow(1.-clamp(dot(view,halfDir),0.,1.),5.);
-    float glint = (distribution + sparkle)*sunF / (4.*max(.08,nv));
-    vec3 water = mix(body,sky,fresnel) + vec3(1.,.78,.52)*glint*beam*direct*smoothstep(.0,.18,sun.y);
+    float hv = clamp(dot(halfDir,view),0.,1.);
+    float area = abs(pDx.x * pDy.y - pDx.y * pDy.x);
+    float subVar = min(.0034, .0006 * area * waveActivity);
+    float rough = .010 + (.016+.052*breeze+.016*catspaw)*smoothstep(6.,110.,dist) + .016*riffle + .034*variance;
+    float aa = rough*rough + subVar;
+    float aniso = 1. + .22*(1.-river)*min(1., breeze + .35*catspaw);
+    vec3 wTan = normalize(vec3(down.x, 0., down.y) - n * dot(vec3(down.x, 0., down.y), n) + vec3(1e-4, 0., 0.));
+    float alongH = dot(wTan, halfDir);
+    float resid = max(0., 1. - nh*nh);
+    float along2 = min(resid, alongH*alongH);
+    float dn = along2/aniso + (resid - along2)*aniso + nh*nh*aa;
+    float distribution = aa / (3.14159265 * dn * dn);
+    float sunF = .0204 + .9796 * pow(1. - hv, 5.);
+    float mask = smoothstep(.001, .09, nl) * smoothstep(.0, .045, nv);
+    float glint = min(24., distribution * sunF * mask / (4. * max(.12, nv)));
+
+    // Sparkling short-facet flash population across rippled water near the sun path.
+    float flashes = 0.;
+    float glitterAct = (1.-.55*river) * min(1., .32 + breeze + .65*catspaw) * (1. - smoothstep(.08, .48, surfaceRough));
+    if(glitterAct > .005 && view.y > .04 && view.y < .72 && dist < 1800.){
+      const mat2 gCoord = mat2(.8936473, -.8258702, .6769428, .7324977);
+      const mat2 gTurn = mat2(.73441, -.67871, .67871, .73441);
+      vec2 gUv = gCoord * (p - windDrift * .032) / 2.6 + vec2(time * .042, -time * .028);
+      vec4 facets = textureGrad(waves, gUv, gCoord * pDx / 2.6, gCoord * pDy / 2.6) - .5;
+      vec2 rip = (facets.rg * gTurn) * (1.85 * min(1.15, .45 + breeze + .5*catspaw));
+      vec3 facetN = normalize(n + vec3(rip.x, 0., rip.y));
+      float align = clamp(dot(facetN, halfDir), 0., 1.);
+      float aa2 = .0016 + min(.0065, area * .55);
+      float spot = aa2 / (aa2 + max(0., 1. - align*align));
+      float exposed = smoothstep(.01, .12, dot(facetN, sun)) * smoothstep(.04, .16, dot(facetN, view));
+      float gWeight = smoothstep(.04, .20, view.y) * (1. - smoothstep(.42, .72, view.y)) * (1. - smoothstep(750., 1800., dist));
+      flashes = glitterAct * gWeight * exposed * (.0011 * min(14., 95.*sunF) / aa2) * spot * spot;
+    }
+
+    // Golden-hour solar sky-arc ribbon when the sun sits low near the horizon.
+    float spread = 1. - smoothstep(.18, .44, sun.y);
+    float arcHaze = 0.;
+    if(spread > .01){
+      float phi = clamp(dot(normalize(upward.xz + 1e-5), normalize(sun.xz + 1e-5)), 0., 1.);
+      float elev = upward.y - .60 * sun.y;
+      float band = exp2(log2(max(1e-5, phi)) * 38. - 1.4427 * elev * elev * 140.);
+      arcHaze = band * (fresnel * 1.45 + .02) * spread * smoothstep(-.02, .12, upward.y);
+    }
+
+    glint += flashes;
+    vec3 sunTint = mix(vec3(1., .94, .86), vec3(1., .56, .24), spread * .78);
+    vec3 water = mix(body,sky,fresnel) + sunTint * (glint*beam*direct + arcHaze * (.45 + .55*beam) * direct) * smoothstep(.0,.14,sun.y);
 
     // Patches of entrained air break on shoals, then thin into bubble trails.
     float bank = 1.-smoothstep(.016,.132+.5*depthPixel,depth+.12*wave.b+.04*chop.b);

@@ -52,18 +52,26 @@ export function block(
   stone: readonly [number, number, number],
 ) {
   const len = size,
-    wid = size * (kind === 'slab' ? 0.4 + 0.3 * rng() : kind === 'cobble' ? 0.62 + 0.3 * rng() : 0.5 + 0.38 * rng())
+    wid = size * (kind === 'slab' ? 0.4 + 0.3 * rng() : kind === 'cobble' ? 0.62 + 0.3 * rng() : 0.56 + 0.34 * rng())
   const tall =
-    kind === 'slab' ? 0.22 + 0.18 * rng() : kind === 'cobble' ? 0.17 + 0.1 * rng() : 0.34 + 0.24 * rng()
-  const exposed = Math.min(0.95, size * tall)
-  const n = size > 0.7 ? (rng() < 0.4 ? 6 : 5) : 4
+    kind === 'slab'
+      ? 0.22 + 0.18 * rng()
+      : kind === 'cobble'
+        ? 0.17 + 0.1 * rng()
+        : kind === 'boulder'
+          ? 0.40 + 0.22 * rng()
+          : 0.34 + 0.24 * rng()
+  const graniteDome = kind === 'boulder' && size >= 1.1
+  const exposed = Math.min(graniteDome ? 1.55 : 0.95, size * tall)
+  const n = graniteDome ? 7 : size > 0.7 ? (rng() < 0.4 ? 6 : 5) : 4
   const ca = Math.cos(angle), sa = Math.sin(angle)
   // Slab ends and wedges break out of the slope at one end only.
   const raised = rng() < 0.5 ? 1 : -1
   const low = kind === 'wedge' || kind === 'slab' ? 0.05 + 0.35 * rng() : 0.55 + 0.35 * rng()
-  const inset = kind === 'cobble' ? 0.3 : 0.1 + 0.14 * rng()
+  const inset = kind === 'cobble' ? 0.3 : graniteDome ? 0.28 + 0.12 * rng() : 0.1 + 0.14 * rng()
   const turn = (rng() * 6.28) / n
   const base: number[][] = [],
+    shoulder: number[][] = [],
     rim: number[][] = []
   let floor = Infinity
   for (let k = 0; k < n; k++) {
@@ -79,16 +87,21 @@ export function block(
     const h = exposed * end * (0.85 + 0.3 * rng())
     const k2 = 1 - inset * (0.6 + 0.8 * rng())
     rim.push([x + (u - x) * k2, y + h, z + (v - z) * k2])
+    if (graniteDome) {
+      const ks = 0.92 + 0.10 * rng()
+      shoulder.push([x + (u - x) * ks, y + h * (0.52 + 0.12 * rng()), z + (v - z) * ks])
+    }
   }
   const bury = 0.12 + 0.3 * exposed
   const mid = floor + exposed * 0.3
   for (const p of base) p[1] = Math.min(p[1], floor + exposed * 0.5) - bury
   const shift = raised * len * 0.12 * rng()
   const apex = [x + ca * shift, 0, z + sa * shift]
-  apex[1] = rim.reduce((y, p) => y + p[1], 0) / n + exposed * (kind === 'slab' ? 0.03 : 0.05 + 0.12 * rng())
+  apex[1] = rim.reduce((y, p) => y + p[1], 0) / n + exposed * (kind === 'slab' ? 0.03 : graniteDome ? 0.14 + 0.10 * rng() : 0.05 + 0.12 * rng())
   const [r, g, b] = stone
-  // Lichen and old weathering darken some tops.
+  // Lichen, moss caps, and old weathering tint tops; waterlines darken wet feet.
   const crust = rng() < 0.25 ? 0.72 : 1
+  const mossCap = graniteDome && floor < 350 && rng() < 0.55 ? 0.28 + 0.22 * rng() : 0
   function face(points: number[][], fresh: number, foot: boolean[]) {
     const [p, q, s] = points
     const ux = q[0] - p[0], uy = q[1] - p[1], uz = q[2] - p[2]
@@ -104,23 +117,43 @@ export function block(
     const m = (nx * cx + ny * cy + nz * cz < 0 ? -1 : 1) * (Math.hypot(nx, ny, nz) || 1)
     nx /= m; ny /= m; nz /= m
     const cool = fresh * 0.35, dark = fresh ? 1 : crust
-    out.color.setRGB(
-      dark * (r + (0.085 * response[0] - r) * cool),
-      dark * (g + (0.09 * response[1] - g) * cool),
-      dark * (b + (0.1 * response[2] - b) * cool),
-    )
+    const moss = !fresh && mossCap > 0 && ny > 0.55 ? mossCap * smooth(0.55, 0.92, ny) : 0
+    let cr = dark * (r + (0.085 * response[0] - r) * cool)
+    let cg = dark * (g + (0.09 * response[1] - g) * cool)
+    let cb = dark * (b + (0.1 * response[2] - b) * cool)
+    if (moss > 0) {
+      cr = cr + (0.085 - cr) * moss
+      cg = cg + (0.115 - cg) * moss
+      cb = cb + (0.048 - cb) * moss
+    }
+    out.color.setRGB(cr, cg, cb)
     const light = shade(nx, ny, nz) * (1 + 0.1 * fresh)
-    const first = points.map((p, k) =>
-      out.vertex(p[0], p[1], p[2], foot[k] ? light * 0.22 : light * (0.88 + 0.24 * rng())),
-    )
+    const first = points.map((p, k) => {
+      // Darken the wet splash band within 0.45 m of water level (Sierra rock-film look).
+      const wetFilm = graniteDome && p[1] < 0.55 ? 0.54 + 0.46 * smooth(0.05, 0.52, p[1]) : 1
+      return out.vertex(p[0], p[1], p[2], (foot[k] ? light * 0.22 : light * (0.88 + 0.24 * rng())) * wetFilm)
+    })
     for (let k = 1; k + 1 < first.length; k++) out.indices.push(first[0], first[k], first[k + 1])
   }
   const lid = [false, false, false]
   if (size > 0.7) for (let k = 0; k < n; k++) face([apex, rim[k], rim[(k + 1) % n]], 0, lid)
   else face([apex, ...rim, rim[0]], 0, [apex, ...rim, rim[0]].map(() => false))
-  for (let k = 0; k < n; k++) {
-    const j = (k + 1) % n
-    face([base[j], base[k], rim[k], rim[j]], 1, [true, true, false, false])
+  if (graniteDome) {
+    // Emit upper shoulder->rim bevel before the final base->shoulder skirt so
+    // the last 4*n vertices remain the buried skirt quads.
+    for (let k = 0; k < n; k++) {
+      const j = (k + 1) % n
+      face([shoulder[j], shoulder[k], rim[k], rim[j]], 0.35, [false, false, false, false])
+    }
+    for (let k = 0; k < n; k++) {
+      const j = (k + 1) % n
+      face([base[j], base[k], shoulder[k], shoulder[j]], 1, [true, true, false, false])
+    }
+  } else {
+    for (let k = 0; k < n; k++) {
+      const j = (k + 1) % n
+      face([base[j], base[k], rim[k], rim[j]], 1, [true, true, false, false])
+    }
   }
   return n
 }

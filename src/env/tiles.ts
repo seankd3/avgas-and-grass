@@ -467,11 +467,11 @@ export function stream(
     const queue: Tile[] = []
     function visit(t: Tile) {
       const d = distance(t, p)
-      if (t.size === 128 && d < 294 && t.brush === undefined && height < 305 && !exteriorTile(t.x, t.z, t.size)) {
+      if (t.size === 128 && d < 345 && t.brush === undefined && height < 340 && !exteriorTile(t.x, t.z, t.size)) {
         if (!initial && performance.now() > budget) pending = true
         else attachBrushGeometry(t, groundBatch(t.x, t.z, t.size))
       }
-      if (t.brush) brushPool.setVisible(t.brush, d < 228 && height < 490)
+      if (t.brush) brushPool.setVisible(t.brush, d < 295 && height < 520)
       if (t.size === 2048 && !exteriorTile(t.x, t.z, t.size)) {
         if (t.points === undefined && d < grovePrefetchRange) {
           const readyCrowns = crownResults.get(t)
@@ -582,7 +582,7 @@ export function stream(
               jobs.set(id, child)
               requested.set(child, id)
               const { x, z, size } = child
-              const brush = size === 128 && distance(child, p) < 410 && height < 400 && !exteriorTile(x, z, size)
+              const brush = size === 128 && distance(child, p) < 430 && height < 420 && !exteriorTile(x, z, size)
               const crowns = size === 2048 && distance(child, p) < grovePrefetchRange && !exteriorTile(x, z, size)
               worker.postMessage({ id, x, z, size, brush, crowns })
             }

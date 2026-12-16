@@ -19,7 +19,7 @@ import { VIEWS } from './scorecard.mjs'
 
 export function buildWorldUrl(baseUrl, world) {
   const url = new URL(baseUrl)
-  if (world === 'sim') url.searchParams.set('world', 'sim')
+  if (world === 'analytic') url.searchParams.set('world', 'analytic')
   else url.searchParams.delete('world')
   return url.toString()
 }
@@ -38,7 +38,7 @@ function parseCli(argv) {
     out: '/tmp/gg-eye',
     reload: false,
     aov: 'off',
-    world: 'analytic',
+    world: 'sim',
     warmup: 28,
     at: [0.5, 0.5],
     chrome: process.env.CHROME ?? '/usr/bin/google-chrome-stable',
@@ -144,7 +144,7 @@ async function runServe(opts) {
   const baseUrl = opts.url ?? `http://127.0.0.1:${opts.vitePort}/`
   const errors = []
   let page
-  let currentWorld = opts.world === 'sim' ? 'sim' : 'analytic'
+  let currentWorld = opts.world === 'analytic' ? 'analytic' : 'sim'
   try {
     if (!opts.url) {
       console.error(`[eye] starting vite on ${baseUrl}`)
@@ -181,7 +181,7 @@ async function runServe(opts) {
   }
 
   const ensureWorld = async (world, forceReload) => {
-    const normalized = world === 'sim' ? 'sim' : 'analytic'
+    const normalized = world === 'analytic' ? 'analytic' : 'sim'
     const wantUrl = buildWorldUrl(baseUrl, normalized)
     if (normalized !== currentWorld || forceReload) {
       currentWorld = null
@@ -226,7 +226,7 @@ async function runServe(opts) {
             for (const name of names) {
               if (!VIEWS[name]) throw new Error(`Unknown view: ${name}`)
             }
-            await ensureWorld(body.world ?? 'analytic', !!body.reload)
+            await ensureWorld(body.world ?? 'sim', !!body.reload)
             const outDir = resolve(body.out ?? '/tmp/gg-eye')
             await mkdir(outDir, { recursive: true })
             const shots = {}
@@ -280,7 +280,7 @@ async function runServe(opts) {
             return
           }
           if (req.url === '/inspect') {
-            await ensureWorld(body.world ?? 'analytic', !!body.reload)
+            await ensureWorld(body.world ?? 'sim', !!body.reload)
             const view = VIEWS[body.view ?? 'B-exterior']
             if (!view) throw new Error(`Unknown view: ${body.view}`)
             await stageView(page, view, body.warmup ?? 20, 'off')

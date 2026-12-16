@@ -100,7 +100,7 @@ export async function loadRegion(
 const chartWorker = typeof self !== 'undefined' && typeof document === 'undefined' && self.name === 'world-sim-chart'
 const requested = typeof location !== 'undefined' && (typeof document === 'undefined'
   ? chartWorker || self.name === 'world-sim'
-  : new URLSearchParams(location.search).get('world') === 'sim')
+  : new URLSearchParams(location.search).get('world') !== 'analytic')
 
 async function readPlane(name: string) {
   const response = await fetch(`/worldsim/${name}.bin`)

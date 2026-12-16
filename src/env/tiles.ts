@@ -444,8 +444,8 @@ export function stream(
       const key = `${sW},${sE},${sN},${sS},${cNW},${cNE},${cSW},${cSE}`
       if (key === t.stitchKey) continue
       t.stitchKey = key
-      const { position, flow } = t.water.chunk.arrays
-      applyRaisedStitch(t.raisedEdges, t.x, t.z, t.size, sW, sE, sN, sS, position, flow, cNW, cNE, cSW, cSE)
+      const { position, flow, lane } = t.water.chunk.arrays
+      applyRaisedStitch(t.raisedEdges, t.x, t.z, t.size, sW, sE, sN, sS, position, flow, lane, cNW, cNE, cSW, cSE)
       waterPool.update?.(t.water)
     }
   }

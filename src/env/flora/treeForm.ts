@@ -120,6 +120,13 @@ function conifer(b: Bough, rng: () => number, slump: number, thick = 1) {
   return b
 }
 
+// A ragged windward face without a matching reduction on the lee side.
+// Twist the sheltered bearing with height so gaps do not form a flat cut.
+function shelter(angle: number, t: number, id: number) {
+  const wind = Math.cos(angle + id * 2.4 + 1.7 * t)
+  return 1 - (0.22 + 0.06 * (id % 4)) * Math.max(0, wind) ** 2
+}
+
 // White spruce: whorls with open gaps between them. Lower tiers hold more
 // and longer boughs that droop into a broad skirt.
 function white(id: number, radius: number): Form {
@@ -153,6 +160,7 @@ function white(id: number, radius: number): Form {
     const y = base + t * (height - base)
     const start: Point = [lean * y * y, y, 0]
     const length = Math.min(0.5, 0.5 * (0.08 + 0.92 * (1 - t) ** 0.78) * reach * (0.88 + rng() * 0.12))
+      * shelter(angle, t, id)
     // Stand-grown trees keep a few dead limbs below the live skirt.
     if (base > 0.1 && t < 0.07 && form() < 0.35)
       return bough(start, angle, t, length * 0.8, (form() - 0.53) * 0.15, { bare: true })
@@ -197,13 +205,14 @@ function black(id: number, radius: number): Form {
     }
     if (part === 1) {
       let length = 0.5 * (0.3 + 0.3 * form()) * (1 - 0.35 * (t - 0.1) / 0.7)
+      length *= shelter(angle, t, id)
       if (form() < 0.25) length *= 0.5
       if (t < 0.45 && form() < 0.22 && snags-- > 0)
         return bough(start, angle, t, length, (form() - 0.6) * 0.06, { bare: true })
       return conifer(bough(start, angle, t, length, length * (-0.22 + 0.12 * form())), rng, 0.4)
     }
     const bell = Math.max(0.4, Math.sin((Math.PI * (t - 0.77)) / 0.225))
-    const length = 0.5 * (0.58 + 0.3 * form()) * bell
+    const length = 0.5 * (0.58 + 0.3 * form()) * bell * shelter(angle, t, id)
     const cone = t > 0.86 && cones-- > 0
     return conifer(bough(start, angle, t, length, length * (-0.1 + 0.25 * form()), { cone }), rng, 0.25, 1.4)
   })

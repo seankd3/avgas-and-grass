@@ -5,6 +5,7 @@ import { random } from '../../land'
 // heights, centred half a tree above the root. DataTexture rows run bottom up.
 const cell = 128, width = 8 * cell, height = 4 * cell
 export const groveSpan = 1.6
+export const krummholz = 15
 
 export function groveAtlas() {
   const color = new Uint8Array(width * height * 4)
@@ -21,12 +22,13 @@ export function groveAtlas() {
       depth.fill(-Infinity)
       const count = 5 + id % 3
       for (let i = 0; i < count; i++) {
-        const scrub = id >= 12
-        const leaf = id >= 8 || (id >= 4 && i % 3 === 1)
+        const twisted = id === krummholz
+        const scrub = id >= 12 && !twisted
+        const leaf = !twisted && (id >= 8 || (id >= 4 && i % 3 === 1))
         const x = (i / (count - 1) - .5) * .91 + .08 * (rng() - .5)
         const z = (i % 2 ? .15 : -.15) + .18 * (rng() - .5)
         const h = i === (count >> 1) ? 1 : .54 + .41 * rng()
-        const spread = (scrub ? .205 : leaf ? .164 : .134) * (.81 + .28 * rng())
+        const spread = (twisted ? .19 : scrub ? .205 : leaf ? .164 : .134) * (.81 + .28 * rng())
         const tone = .8 + .32 * rng()
         // Overlapping ellipsoids form lobed hardwood tops or tapered spruce
         // shelves. Solve for the front surface along each orthographic ray.
@@ -37,7 +39,8 @@ export function groveAtlas() {
           const ry = h * (leaf ? .19 : .105 - .04 * t)
           const low = scrub ? .2 : leaf ? .46 : .18
           const y = h * (low + (1 - low) * t) - ry * t
-          const cx = cell / 2 + scale * (x + (rng() - .5) * r * (leaf ? .85 : .35))
+          const bend = twisted ? .14 * t * t - .04 * Math.sin(t * 5) : 0
+          const cx = cell / 2 + scale * (x + bend + (rng() - .5) * r * (leaf ? .85 : .35))
           const cy = cell / 2 + scale * ((y - .5) * cos - z * sin)
           const sy = Math.hypot(ry * cos, r * sin)
           const tilt = (ry * ry - r * r) * sin * cos / (sy * sy)

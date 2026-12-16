@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { stemHeight, stemMatrix } from './flora/standForm'
 import { worldReady } from '../land'
 import { reflectLayer } from '../render/reflection'
 import type { Obstacle, Obstacles } from '../world'
@@ -62,8 +63,7 @@ export function streamStands(
     })
   }
   const matrix = new T.Matrix4(),
-    color = new T.Color(),
-    obj = new T.Object3D()
+    color = new T.Color()
   const key = (i: number, j: number) => i * 1024 + j
   const cellCoord = (n: number) => Math.floor(n / CELL_PLOTS)
   // Only the immediate neighbourhood participates in collisions. Prepare
@@ -154,7 +154,7 @@ export function streamStands(
         angle = data[b + 6],
         r = data[b + 7],
         g = data[b + 8]
-      mesh.setMatrixAt(offset + k, matrix.makeScale(width, h, width).setPosition(x, y - 0.28, z))
+      mesh.setMatrixAt(offset + k, stemMatrix(matrix, x, y - 0.28, z, h, width, id, angle, false))
       mesh.setColorAt(offset + k, color.setRGB(id + angle / 8, r, g))
     }
     if (mesh.instanceColor) trackUpload(mesh.instanceColor)
@@ -262,8 +262,11 @@ export function streamStands(
       maxY = -Infinity
     for (let k = 0; k < count; k++) {
       const b = k * STEM_STRIDE
-      const y = data[b + 1],
-        h = data[b + 3]
+      const y = data[b + 1]
+      // Finalize the shared collision, shadow and render height once on
+      // admission, for both worker replies and synchronous plots.
+      data[b + 3] = stemHeight(y, data[b + 5], data[b + 6], data[b + 3])
+      const h = data[b + 3]
       if (y < minY) minY = y
       if (y + h > maxY) maxY = y + h
     }
@@ -436,13 +439,9 @@ export function streamStands(
               width = data[b + 4],
               id = data[b + 5],
               angle = data[b + 6]
-            obj.position.set(x, y - 0.28, z)
-            obj.rotation.set(0, angle, 0)
-            obj.scale.set(width, h, width)
-            obj.updateMatrix()
             const mesh = near[id]
             mesh.setColorAt(mesh.count, color.setRGB(data[b + 7], data[b + 8], data[b + 9]))
-            mesh.setMatrixAt(mesh.count++, obj.matrix)
+            mesh.setMatrixAt(mesh.count++, stemMatrix(matrix, x, y - 0.28, z, h, width, id, angle, true))
           }
         }
     },

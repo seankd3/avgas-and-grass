@@ -107,8 +107,8 @@ function understory(c: Context, tile: number) {
     const x = 47 + rng() * 418,
       y = 38 + Math.abs(x - 256) * 0.8 + rng() * 246
     const base = x + (256 - x) * rng() * 0.55
-    const flower = tile === 3 && i % 4 === 0
-    const hue = tile === 2 ? 29 + rng() * 49 : 59 + rng() * 23
+    const flower = tile === 3 && i % 2 === 0
+    const hue = tile === 2 ? (i % 3 ? 27 + rng() * 28 : 348 + rng() * 22) : 49 + rng() * 27
     const tone = 12 + rng() * 18
     if (tile === 1) {
       // Bent blades of sedge, paler where the seed heads catch the light.
@@ -118,7 +118,14 @@ function understory(c: Context, tile: number) {
       c.quadraticCurveTo(base, y, x, y)
       c.quadraticCurveTo(base + 4, y, base + 2, 512)
       c.fill()
-      if (i % 7 === 0) line(c, x, y, x + (x - base) * 0.14, y - 21, 3, '#ac925d')
+      if (i % 9 === 0) {
+        const tip = x + (x - base) * 0.14
+        line(c, x, y, tip, y - 21, 3, '#ac925d')
+        c.fillStyle = '#d8caa5'
+        c.beginPath()
+        c.ellipse(tip, y - 22, 5, 11, (x - base) * 0.006, 0, Math.PI * 2)
+        c.fill()
+      }
       continue
     }
     line(c, base, 512, x, y, 3, '#615238')
@@ -127,7 +134,7 @@ function understory(c: Context, tile: number) {
         u = x + (1 - t) * (base - x),
         v = 512 + (y - 512) * t
       const bloom = flower && t > 0.67
-      c.fillStyle = bloom ? '#b74976' : 'hsl(' + hue + ' 32% ' + (tone + t * 16 + rng() * 7) + '%)'
+      c.fillStyle = bloom ? (j % 3 ? '#d84e94' : '#ec93b5') : `hsl(${hue} ${tile === 2 ? 54 : 32}% ${tone + t * 22 + rng() * 7}%)`
       c.beginPath()
       c.ellipse(
         u + ((j % 2) * 2 - 1) * (bloom ? 5 : 10),
@@ -208,9 +215,10 @@ class Branches {
           .multiplyScalar(outer ? tip : 1)
           .toArray(),
       )
-      // Negative flex marks the opaque bark tiles. Aspen petioles stay attached while their
-      // tips pivot independently, identified by a shared UV region in the atlas.
-      this.flex.push(cell === tile.bark || cell === tile.paper ? -1 : flutter && j >= 2 ? 1 : 0)
+      // Wood is rigid, needles transmit little light, broad leaves more.
+      // Only the free end of an aspen blade receives the flutter animation.
+      const wood = cell === tile.bark || cell === tile.paper
+      this.flex.push(wood ? -1 : cell <= tile.black ? 0 : flutter && j >= 2 ? 1 : 0.5)
       this.uv.push(
         ((cell % 4) + rect[outer ? 2 : 0]) / 4,
         1 - (Math.floor(cell / 4) + rect[j < 2 ? 3 : 1]) / 4,
@@ -284,7 +292,7 @@ function prototype(
     dead = kind === 'snag'
   const shrub = kind === 'alder' || kind === 'willow'
   const pale = kind === 'birch' || kind === 'aspen'
-  const bark = new T.Color(pale ? 0x938676 : dead ? 0x9a9084 : 0x847769)
+  const bark = new T.Color(pale ? 0x938676 : dead ? 0xaab3be : 0x847769)
   // Separate the close-up detail stream from the original projection seed.
   const detail = random(12345 + 19 * id)
   // Shelves get their own stream so the bough geometry never changes.
@@ -292,9 +300,9 @@ function prototype(
   const upper: (() => void)[] = []
   const radius = (shrub ? 0.019 : 0.009) / species[kind].width
   const { limbs, boughs, marks } = treeForm(kind, id, radius, species[kind].width)
-  const skin = pale ? tile.paper : tile.bark
+  const skin = pale || dead ? tile.paper : tile.bark
   // Aspen bark is the grey of weathered paper, birch nearly white.
-  const bole = new T.Color(kind === 'aspen' ? 0xc2c4b6 : pale ? 0xfff9ef : 0xc9bfb2)
+  const bole = new T.Color(dead ? 0xb8c3cf : kind === 'aspen' ? 0xc2c4b6 : pale ? 0xfff9ef : 0xc9bfb2)
   for (const { points, radii, sides, dark } of limbs)
     for (let i = 1; i < points.length; i++)
       tree.stem(
@@ -356,7 +364,7 @@ function prototype(
           128 + (b[0] * dx + b[2] * dz) * 256,
           (1 - b[1]) * 512,
           (radii[i - 1] + radii[i]) * (low ? 230 : 160),
-          pale ? (kind === 'aspen' ? '#85aeb8' : low ? '#7faab0' : '#7398a4') : low ? '#584537' : '#534739',
+          dead ? (low ? '#777671' : '#a5aab2') : pale ? (kind === 'aspen' ? '#85aeb8' : low ? '#7faab0' : '#7398a4') : low ? '#584537' : '#534739',
         )
       }
   })
@@ -369,8 +377,8 @@ function prototype(
     if (bare) {
       const elbow = start.clone().lerp(end, 0.54).addScaledVector(radial, 0.035)
       elbow.y -= detail() * 0.011
-      tree.stem(start, elbow, 0.0038, 0.0021, bark, 3)
-      tree.stem(elbow, end, 0.0021, 0.0005, bark, 3)
+      tree.stem(start, elbow, 0.0038, 0.0021, bark, 3, skin)
+      tree.stem(elbow, end, 0.0021, 0.0005, bark, 3, skin)
       tree.stem(
         elbow,
         elbow.clone().add(new V(-radial.z * 0.09, -0.02, radial.x * 0.09)),
@@ -378,6 +386,7 @@ function prototype(
         0.0005,
         bark,
         3,
+        skin,
       )
       sides.forEach((side, face) => {
         const [dx, dz] = axes[face]
@@ -388,7 +397,7 @@ function prototype(
           128 + (end.x * dx + end.z * dz) * 256,
           (1 - end.y) * 512,
           2.6,
-          '#604c3b',
+          dead ? '#9b9b96' : '#604c3b',
         )
       })
       return
@@ -680,51 +689,74 @@ export function groundModels() {
         dz = Math.sin(angle)
       const out = new V(dx, 0, dz)
       const edge = new V(-dz, 0, dx).multiplyScalar(mat ? 0.63 : blades ? 0.54 : 0.47)
-      const base = out.clone().multiplyScalar(mat ? -0.23 : blades ? 0 : 0.04)
-      const top = out.clone().multiplyScalar(mat ? 0.42 : blades ? 0.19 : 0.28)
-      top.y = 1 - 0.15 * (i % 3)
+      const plume = id === tile.fireweed
+      const base = out.clone().multiplyScalar(mat ? -0.23 : plume ? 0.12 : 0.04)
+      const top = out.clone().multiplyScalar(mat ? 0.42 : plume ? 0.16 : 0.12 + i * 0.115)
+      top.y = 1 - (plume ? 0.09 : 0.15) * (i % 3)
+      const crown = edge.clone().multiplyScalar(mat ? 1 : blades ? 1.08 : 1.16)
+      if (!mat) edge.multiplyScalar(plume ? 0.88 : 0.71)
       plant.quad(
         [
           base.clone().sub(edge),
           base.clone().add(edge),
-          top.clone().add(edge),
-          top.clone().sub(edge),
+          top.clone().add(crown),
+          top.clone().sub(crown),
         ],
-        [new V(dx * 0.39, 1, dz * 0.39).normalize()],
+        [new V(dx * (mat ? 0.39 : 1), 1, dz * (mat ? 0.39 : 1)).normalize()],
         id,
-        new T.Color().setScalar(mat ? 0.53 : 0.78),
+        new T.Color().setScalar(mat ? 0.53 : 0.92),
       )
     }
     return plant.geometry()
   })
-  // Thin blades break up the base of the very closest tufts. A small
-  // opaque patch of the paper tile supplies subtle grain along each blade.
+  // Five vertices per arch: an upright green base, a fold catching
+  // skylight and a single straw tip. Outer blades bow over the skirt.
   const grass = new Branches()
-  const rng = random(1561)
-  for (let i = 0; i < 22; i++) {
-    const a = rng() * 6.28
-    const root = new V(rng() - 0.5, 0, rng() - 0.5)
-    const top = root.clone().add(new V(0.09 * Math.cos(a), 0.36 + rng() * 0.66, 0.09 * Math.sin(a)))
-    const edge = new V(-Math.sin(a), 0, Math.cos(a)).multiplyScalar(0.009)
-    const tint = new T.Color(i % 4 ? 0x98a746 : 0xc5a558)
+  // A dense heart of fine grass between the individually modelled blades.
+  for (const a of [0, 1.67]) {
+    const side = new V(Math.cos(a), 0, Math.sin(a))
+    const up = new V(0, 0.71, 0)
     grass.quad(
-      [
-        root.clone().sub(edge),
-        root.clone().add(edge),
-        top.clone().addScaledVector(edge, 0.09),
-        top.clone().addScaledVector(edge, -0.09),
-      ],
-      [new V(0, 1, 0)],
-      tile.paper,
-      tint,
-      1,
-      [0.1, 0.2, 0.11, 0.29],
+      [side.clone().multiplyScalar(-0.19), side.clone().multiplyScalar(0.19),
+       up.clone().addScaledVector(side, 0.32), up.clone().addScaledVector(side, -0.32)],
+      [new V(-side.z, 1, side.x).normalize()], tile.grass, new T.Color(0.78, 0.7, 0.52),
     )
+  }
+  const rng = random(1561)
+  for (let i = 0; i < 12; i++) {
+    const a = i * 2.4 + rng() * 0.34
+    const radial = new V(Math.cos(a), 0, Math.sin(a))
+    const edge = new V(-radial.z, 0, radial.x).multiplyScalar(0.007 + rng() * 0.007)
+    const r = (i + rng()) / 12
+    const root = radial.clone().multiplyScalar(0.04 + r * 0.12)
+    const fold = root.clone().addScaledVector(radial, 0.035 + r * 0.07)
+    fold.y = 0.52 + rng() * 0.23 - r * 0.19
+    const tip = fold.clone().addScaledVector(radial, 0.05 + r * 0.18)
+    tip.y += 0.34 - r * r * 0.52
+    const tint = new T.Color(i % 3 ? 0xafb452 : 0xd4a752)
+    const start = grass.flex.length
+    for (const [j, point] of [root, root, fold, fold, tip].entries()) {
+      const p = point.clone().addScaledVector(edge, [-1, 1, -0.65, 0.65, 0][j])
+      grass.positions.push(...p.toArray())
+      grass.normals.push(...new V(-radial.x, j < 2 ? 0.25 : 1.6, -radial.z).normalize().toArray())
+      grass.colors.push(...tint.clone().multiplyScalar(j < 2 ? 0.56 : j < 4 ? 1 : 1.45).toArray())
+      // Reuse the pale paper grain, marking these strips as live foliage.
+      grass.uv.push((1.1 + 0.01 * (j % 2)) / 4, 1 - (1.29 - 0.04 * (j >> 1)) / 4)
+      grass.flex.push(0.5)
+    }
+    grass.indices.push(start, start + 1, start + 2, start + 2, start + 1, start + 3, start + 2, start + 3, start + 4)
   }
   cover.push(grass.geometry())
   log.stem(new V(-0.5, 0, 0), new V(0.5, 0, 0), 0.031, 0.019, new T.Color(0.69, 0.62, 0.56))
-  for (let j = 0; j < 4; j++) {
-    const x = j * 0.18 - 0.31
+  // Trade one broken branch for three low pads along the upper bark.
+  for (let j = 0; j < 3; j++) {
+    const x = j * 0.26 - 0.31
+    const h = 0.029 - 0.004 * j
+    log.quad(
+      [new V(x - 0.13, h, -h), new V(x + 0.08, h, -h),
+       new V(x + 0.11, h + 0.02, h), new V(x - 0.1, h + 0.02, h)],
+      [new V(0, 1, 0)], tile.moss, new T.Color(0.87, 0.91, 0.55),
+    )
     log.stem(
       new V(x, 0, 0),
       new V(x + 0.1, 0.05 + 0.04 * Math.sin(j * 7), 0.13 * Math.cos(j * 5)),
@@ -734,5 +766,7 @@ export function groundModels() {
       3,
     )
   }
+  // Fallen wood and its attached moss stay rigid together.
+  log.flex.fill(-2)
   return { cover, log: log.geometry() }
 }

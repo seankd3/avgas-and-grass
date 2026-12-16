@@ -3,7 +3,7 @@ import { altitude, bank, random, smooth } from '../land'
 import { ecology, hardwoods } from './ecology'
 import { crownSampling } from './crowns'
 import { distantCrown } from './flora/distantMix'
-import { groveAtlas, groveSpan } from './flora/groves'
+import { groveAtlas, groveSpan, krummholz } from './flora/groves'
 import { exteriorTile } from './perimeter'
 
 export const groveFar = 3650
@@ -169,10 +169,11 @@ function appendGroves(x: number, z: number, roots: number[], trees: number[]) {
     const scrub = cover < .26 || stand.willow + stand.alder > .54
     const gold = hardwoods(stand)
     const mixed = gold > .18 && gold < .65
-    const id = scrub ? 12 + Math.floor(4 * rng()) :
+    const twisted = stand.high > .48 && tree < 8
+    const id = twisted ? krummholz : scrub ? 12 + Math.floor(3 * rng()) :
       tree >= 8 ? Math.floor(tree) : (mixed ? 4 : 0) + Math.floor(tree) % 4
     roots.push(u, y, v)
-    trees.push(id + tree % 1, scrub ? Math.max(4.1, h * .62) : h)
+    trees.push(id + tree % 1, twisted || scrub ? Math.max(4.1, h * .62) : h)
   }
 }
 

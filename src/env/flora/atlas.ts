@@ -219,7 +219,7 @@ function leaves(c: Pen, rng: Dice, id: number) {
   const bark = '#645039'
   // Individual aspen blades use the reserved upper right corner.
   if (id === tile.aspen) {
-    leaf(c, 448, 122, 0, 95, 116, '#c5c557')
+    leaf(c, 448, 122, 0, 95, 116, '#e4b544')
     c.translate(0, 132)
     c.scale(1, 0.74)
   }
@@ -234,7 +234,7 @@ function leaves(c: Pen, rng: Dice, id: number) {
       const dx = (48 + rng() * 108) * (1 - t * 0.82)
       const dy = sign * (48 + rng() * 145) * (1 - t * t) * (sign < 0 ? 0.82 : 1.15)
       stroke(c, x, y, x + dx, y + dy, 2.7, bark)
-      const hue = yellow ? 43 + rng() * 37 : willow ? 79 + rng() * 21 : alder ? 80 + rng() * 22 : 65 + rng() * 22
+      const hue = yellow ? 37 + rng() * 25 : willow ? 36 + rng() * 32 : alder ? 80 + rng() * 22 : 65 + rng() * 22
       for (let j = 1; j < 8; j++) {
         const f = j / 8,
           u = x + f * dx,
@@ -252,7 +252,7 @@ function leaves(c: Pen, rng: Dice, id: number) {
             willow ? 1.4 + rng() * 2.2 : rng() * tau,
             size * (willow ? 0.24 : id === tile.aspen ? 0.84 : 0.62),
             size * (willow ? 1.65 : 1),
-            `hsl(${hue} ${yellow ? 56 : 35}% ${l}%)`,
+            `hsl(${hue} ${yellow || willow ? 60 : 35}% ${l}%)`,
           )
         }
       }
@@ -303,16 +303,24 @@ function shrub(c: Pen, rng: Dice, id: number) {
       y = 39 + rng() * 192 + Math.abs(x - 256) * 0.26
     const base = 256 + (x - 256) * 0.56
     stroke(c, base, 512, x, y, flower ? 4 : 6, flower ? '#9f4938' : '#603923')
-    const hue = id === tile.dwarf ? 22 + rng() * 53 : 65 + rng() * 33
+    // Each stem turns together, leaving a few green shoots in the clump.
+    const autumn = id === tile.dwarf || (id === tile.berry && i % 3 === 0)
+    const hue = autumn ? (i % 3 ? 348 : 27) + rng() * 18 : 65 + rng() * 33
     for (let j = 0; j < 34; j++) {
       const f = j / 34,
         u = base + (x - base) * f,
         v = 512 + (y - 512) * f
       const sign = j % 2 ? 1 : -1
       if (flower && f > 0.68) {
-        const r = 5 + 23 * (1 - f)
+        // The lowest flowers are fully open below a taper of violet buds.
+        const r = 4 + 33 * (1 - f)
+        stroke(c, u, v, u + sign * r, v - 5, 2.5, '#9c3954')
         for (let k = 0; k < 4; k++)
-          leaf(c, u + sign * r, v, k * 1.57 + f * 9, r * 0.77, r, k % 2 ? '#dc498b' : '#fa8aba')
+          leaf(c, u + sign * r, v - 5, k * 1.57 + f * 9, r * 0.86, r, f > 0.9 ? '#9d3981' : k % 2 ? '#d84291' : '#fa8aba')
+        if (f < 0.88) {
+          c.fillStyle = '#ffd6be'
+          c.fillRect(u + sign * r - 2, v - 7, 4, 4)
+        }
       } else {
         const size = 14 + rng() * 29
         leaf(
@@ -322,7 +330,7 @@ function shrub(c: Pen, rng: Dice, id: number) {
           sign * (0.43 + rng() * 1.36),
           size * (flower ? 0.24 : 0.77),
           size * (flower ? 2.1 : 1),
-          `hsl(${hue} 43% ${19 + f * 14 + rng() * 17}%)`,
+          `hsl(${hue} ${autumn ? 63 : 43}% ${19 + f * 14 + rng() * 17}%)`,
         )
         if (id === tile.berry && rng() < 0.12) {
           c.fillStyle = '#522c45'

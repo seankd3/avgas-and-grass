@@ -13,6 +13,7 @@ export const cream = 0xe6d9bb,
 export const sides = [-1, 1]
 type Part = { pose: T.Object3D; color: number; geo?: T.BufferGeometry; tile: number }
 type Point = [number, number, number]
+export type Parts = Pick<Yard, 'box' | 'rod' | 'shape'>
 
 const instancedDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking })
 
@@ -60,14 +61,30 @@ export class Yard {
     return pose
   }
 
+  // Bake a local assembly into this yard without adding a scene node or draw.
+  place(x: number, y: number, z: number, yaw: number, emit: (parts: Parts) => void) {
+    const first = this.parts.length
+    emit(this)
+    if (!x && !y && !z && !yaw) return
+    const rotation = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), yaw)
+    const offset = new T.Vector3(x, y, z)
+    for (let i = first; i < this.parts.length; i++) {
+      const { pose } = this.parts[i]
+      pose.position.applyQuaternion(rotation).add(offset)
+      pose.quaternion.premultiply(rotation)
+    }
+  }
+
   // Rapier consumes world-axis boxes. Slice long rotated objects along
   // their length so the collision envelope follows the wall on foot.
-  solid(x: number, z: number, w: number, h: number, d: number, y = 0) {
+  solid(x: number, z: number, w: number, h: number, d: number, y = 0, contact = y === 0 && w * d > 1) {
     // The sun shadow only covers 72 m. Keep a soft contact patch under
     // large objects beyond that radius, including in overcast weather.
-    if (y === 0 && w * d > 1) {
-      const footprint = new T.PlaneGeometry(w + 1.1, d + 1.1, 4, 4)
-      footprint.rotateX(-Math.PI / 2).translate(x, 0.023, z)
+    // Floor-mounted equipment can also sit on a raised concrete slab.
+    if (contact) {
+      const fade = y ? Math.min(1.1, w, d) : 1.1
+      const footprint = new T.PlaneGeometry(w + fade, d + fade, 4, 4)
+      footprint.rotateX(-Math.PI / 2).translate(x, y ? y + 0.003 : 0.023, z)
       const shade = new T.BufferAttribute(new Float32Array(25 * 4), 4)
       for (let j = 0; j < 25; j++) {
         const edge = Math.max(Math.abs((j % 5) - 2), Math.abs(Math.floor(j / 5) - 2))
@@ -145,6 +162,7 @@ export class Yard {
         )
     }
     parent.add(new T.Mesh(mergeGeometries(this.footprints), mat))
+    for (const footprint of this.footprints) footprint.dispose()
     this.footprints = []
   }
 
@@ -183,6 +201,7 @@ export class Yard {
     }
     if (pieces.length) {
       const merged = new T.Mesh(mergeGeometries(pieces), material)
+      for (const piece of pieces) piece.dispose()
       merged.receiveShadow = true
       merged.castShadow = cast
       if (cast) merged.layers.enable(reflectLayer)

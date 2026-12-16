@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { random, strips } from '../land'
+import { hangarBay, pendants } from './hangar'
 import { finish as f } from './materials'
 
 // One small periodic field. Broad damp patches, long grain / runs, fine chips.
@@ -53,7 +54,7 @@ export function lighting(
   const dark = { value: 0 }
   let porch: T.PointLight | undefined
   const base = strips[0]
-  const origin = new T.Vector3(base.x - 36, base.y, base.z + 186)
+  const origin = new T.Vector3(base.x + hangarBay.x, base.y, base.z + hangarBay.z)
   for (const m of [material, trim]) {
     m.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, {
@@ -85,7 +86,11 @@ export function lighting(
           .replace('#include <opaque_fragment>', illumination + '\n#include <opaque_fragment>')
     }
   }
-  material.addEventListener('dispose', () => field.dispose())
+  function releaseField() {
+    material.removeEventListener('dispose', releaseField)
+    field.dispose()
+  }
+  material.addEventListener('dispose', releaseField)
   return () => {
     if (!porch?.parent?.parent) {
       const office = scene.children.find((c) => c.name === 'career-office')
@@ -110,6 +115,17 @@ float shaft(vec3 start, vec3 end,vec3 extent,float distanceM){
   vec3 a=(-extent-start)*inv,b=(extent-start)*inv;
   vec3 lo=min(a,b),hi=max(a,b);
   return distanceM*max(0.,min(1.,min(hi.x,min(hi.y,hi.z)))-max(0.,max(lo.x,max(lo.y,lo.z))));
+}
+// Soft dust beneath a reflector. Sample at the closest approach to its
+// axis on the visible segment, fading both the rim and the foot of the cone.
+float pendantGlow(vec3 eye,vec3 sight,vec2 lampXZ){
+  vec3 start=eye-vec3(lampXZ.x,${pendants.height},lampXZ.y);
+  float t=clamp(-dot(start.xz,sight.xz)/max(.0001,dot(sight.xz,sight.xz)),0.,1.);
+  vec3 p=start+t*sight;
+  float drop=-p.y;
+  float radius=.32+.34*max(drop,0.);
+  float beam=1.-smoothstep(.18,1.,length(p.xz)/radius);
+  return beam*smoothstep(-.08,.14,drop)*(1.-smoothstep(0.,5.5,drop));
 }
 vec3 doorRay(vec3 p){
   return vec3(p.x-4.75,p.y-3.16-(p.x-9.5)*.54,p.z-(p.x-9.5)*.23);
@@ -172,6 +188,7 @@ vec3 skyTint=vec3(.48,.65,.86);
   skyTint=hemisphereLights[0].skyColor;
   day=smoothstep(.03,.73,max(skyTint.b,skyTint.r));
 #endif
+float night=max(afterDark,1.-day);
 #ifdef USE_MAP
   if(coat==${f.glass} || coat==${f.curtain} || coat==${f.bayGlass}){
     vec3 ray=normalize(sight), r=reflect(ray,face);
@@ -204,9 +221,12 @@ vec3 skyTint=vec3(.48,.65,.86);
       float edge=abs(pane.x-.5+.049*(r.x+r.z)+.04*sin(pos.x+pos.z));
       float fold=.65+.25*cos(edge*110.)+.1*sin(edge*188.);
       float cloth=smoothstep(.27,.28,edge+.066*cos(pane.y*6.));
-      float light=max(afterDark,1.-day);
+      // Backlight the book silhouettes and let the curtain folds dim the lamp.
+      vec2 offset=back-vec2(.61,.66);
+      float bulb=.54+.76*exp(-12.*dot(offset,offset));
+      float shade=1.-.68*shelf-.49*books;
       room+=vec3(.106,.073,.046)*fold*cloth*day;
-      room+=vec3(1.,.48,.146)*light*mix(.63,fold*.32,cloth)*(.48+.67*pane.y);
+      room+=vec3(1.,.51,.19)*night*mix(bulb*shade,fold*.36,cloth)*(.46+.73*pane.y);
     }
     outgoingLight=(room*(1.-fresnel)+sky*(.19+.68*fresnel))*(.84+.24*texture2D(wear,vec2(pos.x+pos.z,pos.y)).g);
     outgoingLight=mix(outgoingLight,vec3(.125,.108,.082)*day,dirty*.72);
@@ -223,7 +243,7 @@ vec3 skyTint=vec3(.48,.65,.86);
     outgoingLight=.39*outgoingLight+reflection*(.6+.37*texture2D(wear,pos.xy*2.).b);
   }
   if(coat==${f.diffuser}) outgoingLight=skyTint*1.6;
-  if(coat==${f.lamp}) outgoingLight=vec3(3.7,2.56,1.32);
+  if(coat==${f.lamp}) outgoingLight=mix(vec3(1.32,1.16,.92),vec3(4.3,2.73,1.29),night);
 #endif
 vec3 bay=pos-bayOrigin;
 if(all(lessThan(abs(bay-vec3(0.,4.6,0.)),vec3(9.46,4.61,11.4)))){
@@ -239,8 +259,20 @@ if(all(lessThan(abs(bay-vec3(0.,4.6,0.)),vec3(9.46,4.61,11.4)))){
     vec2 d=abs((top-offset).xz);
     pool+=(1.-smoothstep(.82,1.25,d.x))*(1.-smoothstep(1.13,1.61,d.y));
   }
-  // Six pendants share the same falloff. Evaluate just the nearest cone.
-  vec2 delta=bay.xz-vec2(5.54*clamp(round(bay.x/5.54),-1.,1.),sign(bay.z)*4.9);
+  // The nearest pendant lights the surface. Any of the six can lie
+  // between it and the camera, including when looking across the bay.
+  const float pitch=${pendants.pitch}, row=${pendants.row};
+  vec2 delta=vec2(bay.x-pitch*clamp(round(bay.x/pitch),-1.,1.),abs(bay.z)-row);
+  if(night>.001){
+    float haze=0.;
+    for(int i=-1;i<=1;i++){
+      haze+=pendantGlow(eye,sight,vec2(pitch*float(i),row));
+      haze+=pendantGlow(eye,sight,vec2(pitch*float(i),-row));
+    }
+    outgoingLight+=night*vec3(.074,.044,.019)*haze*smoothstep(0.,1.,len);
+    // Warm bounce reaches the wall stations beyond the direct pools.
+    outgoingLight+=night*vec3(.46,.29,.15)*diffuseColor.rgb*(1.-smoothstep(1.8,5.6,bay.y));
+  }
   float lamp=max(0.,1.-dot(delta,delta)*.073);
   float spill=(1.-smoothstep(5.,6.,bay.y))*lamp*lamp;
   if(bay.y<.1){

@@ -2,11 +2,11 @@ import * as T from 'three'
 import { turned } from './hardware'
 import { random } from '../land'
 import { finish as f } from './materials'
-import { black, cream, iron, red, sides, timber, Yard } from './yard'
+import { black, cream, iron, red, sides, timber, type Parts, Yard } from './yard'
 
 // The cover pulls tight at the lashings, slack between them. Wrap the
 // cut edge down over the load so it can be seen from below at the sides.
-export function tarp(y: Yard, x: number, top: number, z: number, w: number, d: number) {
+export function tarp(y: Parts, x: number, top: number, z: number, w: number, d: number) {
   const sheet = new T.PlaneGeometry(1, 1, 10, 12)
   sheet.rotateX(-Math.PI / 2)
   const p = sheet.attributes.position
@@ -27,7 +27,12 @@ export function tarp(y: Yard, x: number, top: number, z: number, w: number, d: n
   }
 }
 
-export function fuelLoad(y: Yard, x: number, z: number, covered = false) {
+export function fuelLoad(y: Yard, x: number, z: number, covered = false, floor = 0) {
+  y.place(0, floor, 0, 0, (parts) => pallet(parts, x, z, covered))
+  y.solid(x, z, 1.12, covered ? 0.99 : 0.72, 1.18, floor)
+}
+
+function pallet(y: Parts, x: number, z: number, covered: boolean) {
   for (const i of [-1, 0, 1]) y.box(0x604a39, x + 0.45 * i, 0.073, z, 0.104, 0.142, 1.18, f.ply)
   for (let i = 0; i < 7; i++)
     y.box(i === 3 ? 0xbe9966 : 0x89765e, x, 0.159, z - 0.51 + i * 0.17, 1.12, 0.049, 0.139, f.ply)
@@ -80,7 +85,6 @@ export function fuelLoad(y: Yard, x: number, z: number, covered = false) {
       y.box(0x997c4c, u - 0.117, 0.682, v, 0.058, 0.011, 0.013).rotation.z = 0.42
     }
   }
-  y.solid(x, z, 1.12, covered ? 0.99 : 0.72, 1.18)
 }
 
 export function woodpile(y: Yard, x: number, z: number) {

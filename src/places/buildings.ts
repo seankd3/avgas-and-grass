@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { random } from '../land'
-import { hangarBay } from './hangar'
+import { hangarBay, pendants, shopStations } from './hangar'
+import { emitShopMachine } from './machines'
 import { barrel, lid, turned } from './hardware'
 import { rack, fuelLoad } from './gear'
 import { finish as f } from './materials'
@@ -427,11 +428,11 @@ export function cabin(
 }
 
 export function drums(shell: Yard, near: Yard, x: number, z: number, n: number, pump = false) {
+  const base = shell.s.type === 'base' && !pump ? hangarBay.floor : 0
   for (let i = 0; i < n; i++) {
     const v = z + i * 0.72
     const blue = i % 3 === 1,
       angle = pump && !i ? 0 : Math.sin(v * 17) * 1.17
-    const base = shell.s.type === 'base' && !pump ? 0.085 : 0
     // A recessed, low-sided core closes the ends in the shadow and
     // distance passes. Only the nearby batch carries the formed sheet.
     shell.rod(blue ? 0x465a60 : red, [x, base, v], [x, base + 0.849, v], 0.263, 0.263, 12, f.paint)
@@ -462,7 +463,7 @@ export function drums(shell: Yard, near: Yard, x: number, z: number, n: number, 
       near.box(0x998978, u, base + 0.891, t, r * 1.39, 0.008, r * 0.32, f.plain).rotation.y = angle + 0.4 * k
     }
   }
-  shell.solid(x, z + (n - 1) * 0.36, 0.61, 0.91, (n - 1) * 0.72 + 0.61)
+  shell.solid(x, z + (n - 1) * 0.36, 0.61, 0.91, (n - 1) * 0.72 + 0.61, base)
   if (!pump) return
   near.rod(iron, [x + 0.19, 0.89, z], [x + 0.19, 0.997, z], 0.035)
   near.rod(iron, [x + 0.19, 0.997, z], [x, 0.997, z], 0.035)
@@ -488,6 +489,31 @@ export function drums(shell: Yard, near: Yard, x: number, z: number, n: number, 
     ].map((p) => new T.Vector3(...p)),
   )
   near.shape(black, new T.TubeGeometry(hose, 20, 0.024, 6, false), x, 0, z)
+}
+
+function partsRack(near: Yard, x: number, z: number, floor: number) {
+  for (const a of sides)
+    for (const b of sides)
+      near.box(iron, x + a * 0.96, floor + 0.97, z + b * 0.27, 0.06, 1.94, 0.06, f.paint)
+  for (let row = 0; row < 4; row++) {
+    const y = floor + 0.18 + row * 0.47
+    near.box(timber, x, y - 0.03, z, 1.93, 0.06, 0.57, f.boards)
+    for (let i = 0; i < 5; i++) {
+      const u = x + (i - 2) * 0.366
+      if (row === 3 && i > 2) continue
+      if (row === 2 && i < 3) {
+        // Stacked filter tins.
+        near.rod(cream, [u, y, z], [u, y + 0.25, z], 0.12, 0.12, 12, f.paint)
+        near.rod(red, [u, y + 0.11, z], [u, y + 0.19, z], 0.123, 0.123, 12, f.paint)
+      } else {
+        const h = 0.21 + ((row + i) % 3) * 0.05
+        near.box(row % 2 ? 0x42616a : 0x985534, u, y + h / 2, z, 0.342, h, 0.48, f.paint)
+        near.box(cream, u, y + h * 0.62, z + 0.241, 0.174, 0.067, 0.006)
+        near.box(black, u, y + h * 0.62, z + 0.245, 0.103, 0.011, 0.003)
+      }
+    }
+  }
+  near.solid(x, z, 1.98, 1.94, 0.6, floor)
 }
 
 export function hangar(shell: Yard, near: Yard) {
@@ -527,7 +553,7 @@ export function hangar(shell: Yard, near: Yard) {
     shell.solid(x, wall, 19, 6.48, 0.2)
     shell.box(0x523b31, x, 0.35, wall + side * 0.11, 19, 0.7, 0.09, f.rust)
     for (let i = -3; i <= 3; i++) {
-      const u = x + i * 2.77
+      const u = x + i * pendants.pitch / 2
       windowFrame(near, u, 4.72, wall + side * 0.1, 1.99, 1.28, side)
       near.box(iron, u, 3.16, wall - side * 0.23, 0.16, 6.32, 0.22)
       near.box(iron, u, 7.74, z + side * 5.65, 0.15, 0.24, 11.76).rotation.x = side * 0.235
@@ -537,10 +563,11 @@ export function hangar(shell: Yard, near: Yard) {
         near.rod(iron, [u, 6.25, v], [u, 8.85 - j * 0.51, v + side * 2.17], 0.058, 0.058, 5)
       }
       if (i % 2 === 0) {
-        const v = z + side * 4.9
+        const v = z + side * pendants.row
         near.rod(iron, [u, 6.25, v], [u, 5.79, v], 0.035)
         near.rod(0x676862, [u, 5.63, v], [u, 5.83, v], 0.381, 0.105, 12)
-        near.rod(cream, [u, 5.603, v], [u, 5.639, v], 0.304, 0.304, 12, f.lamp)
+        near.rod(cream, [u, pendants.height, v], [u, 5.639, v], 0.304, 0.304, 12, f.lamp)
+        near.shape(iron, new T.TorusGeometry(0.373, 0.018, 5, 16), u, 5.63, v).rotation.x = Math.PI / 2
       }
     }
     // The doors are partly retracted. Leave the opening clear all the way to the back.
@@ -610,7 +637,10 @@ export function hangar(shell: Yard, near: Yard) {
     near.rod(iron, [front + 0.86, 8.13, v], [front + 0.86, 8.33, v], 0.25, 0.08)
     near.rod(cream, [front + 0.86, 8.08, v], [front + 0.86, 8.13, v], 0.154, 0.154, 8, f.lamp)
   }
-  // Tool chest, upper shelves and a trestle bench in the visible bay.
+  for (const [id, dx, dz, turns] of shopStations)
+    emitShopMachine(near, id, x + dx, floor, z + dz, turns)
+
+  // Rolling chest beside the rear storage racks.
   near.box(0x8b3024, -42.7, 0.683, 189, 1.13, 1.34, 2.55, f.paint)
   for (let i = 0; i < 6; i++) {
     const h = 0.19 + i * 0.196
@@ -644,14 +674,20 @@ export function hangar(shell: Yard, near: Yard) {
         v - k * 0.26,
       ).rotation.z = Math.PI / 2
   }
-  near.box(timber, -42.7, 1.215, 182, 1.36, 0.158, 4.84, f.boards)
-  for (const k of sides) near.box(iron, -42.7, 0.59, 182 + k * 2.16, 0.943, 1.18, 0.15)
-  shell.solid(-42.7, 189, 1.13, 1.34, 2.55)
-  shell.solid(-42.7, 182, 1.36, 1.3, 4.84)
-  drums(shell, near, -31, 182, 5)
-  fuelLoad(near, -40, 177, true)
-  fuelLoad(near, -38.4, 177)
-  fuelLoad(near, -42, 195.7, true)
+  shell.solid(-42.65, 189, 1.31, 1.32, 2.61, floor)
+  // Keep the avgas and pallet loads in the rear corners, off the bay stripes.
+  drums(shell, near, -44.52, z + 6.98, 5)
+  fuelLoad(near, -44.42, z - 9.96, true, floor)
+  fuelLoad(near, -44.42, z - 8.36, false, floor)
+  fuelLoad(near, -42, z + 9.7, true, floor)
+  partsRack(near, -30.6, z - 10.36, floor)
+  // Used oil, with rolled ribs and scuffed yellow bands instead of fuel stencils.
+  for (const u of [-31.1, -30.38]) {
+    near.shape(iron, barrel(u, 16), u, floor, z + 10.36, f.paint)
+    near.shape(iron, lid(), u, floor, z + 10.36, f.lid)
+    near.rod(0xd1a14c, [u, floor + 0.38, z + 10.36], [u, floor + 0.49, z + 10.36], 0.299, 0.299, 16, f.paint)
+    shell.solid(u, z + 10.36, 0.62, 0.9, 0.62, floor)
+  }
   for (const side of sides) {
     // Services are clipped to the back wall above the racks.
     for (let j = 0; j < 3; j++)

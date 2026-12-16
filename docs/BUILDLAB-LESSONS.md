@@ -246,5 +246,5 @@ Port by hand to TS rather than compiling Rust to WASM. The pieces are small and 
 4. **Failures only from cause, never random?** Build Lab decided yes. *Recommend yes.*
 5. **Stakes after a crash or a bad landing.** Options: the wreck stays where it is and recovering it is a job, a repair bill, or a reset. And is death a per-game setting, as Build Lab decided?
 6. **Handbook airspeeds:** are they indicated or calibrated? This decides whether the full-flap stall check passes. Build Lab left it open.
-7. **Hands-on level in the hangar:** hold to fit at a part, or turn each fastener with a tool (MSC)? Build Lab put this on a dial, default "guided".
+7. **Hands-on level in the hangar.** Decided in the [workshop and field rule](VISION.md#2026-12-16-workshop-and-field).
 8. **The world:** stay with G&G's fictional 1997 valley, or move toward Build Lab's real Prince William Sound composite (Cordova and CKU)? The career data (places, routes, stock) depends on the answer.

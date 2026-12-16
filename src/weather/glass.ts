@@ -56,7 +56,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
       uniform vec3 incident;
       uniform vec4 wet; // film, slush, airframe ice, condensation
       uniform vec4 flow; // clock, forward glass travel, ram air, side travel
-      uniform vec2 streak; // local rainfall, signed crossflow slope
+      uniform vec2 streak; // local rainfall, integrated crossflow travel
       uniform sampler2D grain;
       varying vec2 pane;
       varying vec3 local, face, world;
@@ -148,9 +148,10 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
             // keeps sliding continuously through taxi and takeoff.
             path=vec2(st.y+.048*flow.x,st.x-flow.w);
           }else{
-            // Positive sideslip means air arrives from the right.
+            // Positive sideslip means air arrives from the right, pushing runoff
+            // left (-X) at every airspeed independently of gravity draining.
             float height=st.y-(roof ? 0. : .55);
-            path.x=(st.x+height*streak.y)*exp(-.78*ram*height);
+            path.x=st.x*exp(-.78*ram*height)+streak.y;
             path.y-=roof ? flow.w : flow.y;
           }
           path.x+=.013*(coarse.b-.5)+.003*(fine.b-.5);
@@ -248,7 +249,8 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
     const ram = T.MathUtils.clamp(weather.speed / 34, 0, 1)
     const rain = T.MathUtils.clamp(weather.localRain, 0, 1)
     const travel = dt * (0.74 + 0.52 * rain)
+    const cross = ram * T.MathUtils.clamp(Math.sin(weather.slip) * 1.6, -0.65, 0.65)
     flow.set(weather.time, flow.y + travel * (0.49 * ram - 0.095), ram, flow.w + travel * ram * 0.58)
-    streak.set(rain, ram * T.MathUtils.clamp(Math.sin(weather.slip) * 1.6, -0.65, 0.65))
+    streak.set(rain, streak.y + travel * cross * 0.49)
   }
 }

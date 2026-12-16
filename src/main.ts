@@ -22,6 +22,7 @@ import { configurations, createSystems, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
 import type { Exposure } from './player/survival'
 import { createField } from './build'
+import { WORKSHOP_KEY } from './build/workshop'
 import { contact } from './wilderness/water'
 import { hangarBay } from './places/hangar'
 import type { Live } from './live'
@@ -331,7 +332,11 @@ const field = createField({
     return n
   },
   keepClear: () => world.sites.map((s) => ({ x: s.x, z: s.z, radius: s.radius, name: s.name })),
+  // The Vehicle Workshop's named drawings can be built here, and a build saved back to it (K).
+  workshop: { read: () => localStorage.getItem(WORKSHOP_KEY), write: (text) => localStorage.setItem(WORKSHOP_KEY, text) },
 })
+// A drawing saved in the Workshop in another tab is in the build list at once.
+on('storage', (e) => (e.key === WORKSHOP_KEY || e.key === null) && field.restock())
 // What the pilot's body is exposed to (src/player/survival.ts): the Cub's cabin when seated, a
 // built shelter's air, the hangar, or the open weather; water to wade in; radiant heat from stoves
 // and heaters that are really burning and powered.
@@ -655,7 +660,7 @@ function help() {
       ['Flaps down / up a notch', '. / ,', 'Hold Y + D-pad ↓ / ↑'],
       ['Trim nose down / up', '[ / ]', 'D-pad ↑ / ↓'],
       ['Look around', 'Drag mouse', 'Right stick'],
-      ['Recentre the view', '—', 'D-pad →'],
+      ['Recentre the view', '—', 'D-pad → (flying)'],
       ['Cockpit / chase', 'C', '—'],
       ['Stow / mount GPS', '—', 'Tap Y'],
       ['Chase zoom', 'Wheel', '—'],
@@ -666,6 +671,11 @@ function help() {
       ['Aim / fire', 'Right / left mouse', 'LT / RT'],
       ['Reload or pour / drop', 'R / Q', 'X / D-pad ↓'],
       ['Switch what you hold', '1 – 3', 'Y'],
+      ['On foot: build / multimeter', 'V / M', 'Tap / hold D-pad →'],
+      ['Building: put down / turn', 'Click or Enter / Q E', 'A or RT / LB RB'],
+      ['Building: previous / next thing', '[ / ]', 'LT / Y'],
+      ['Building: stake strip / take down', 'X / Backspace', 'X / D-pad ↓'],
+      ['Building: save build to Workshop', 'K', '—'],
       ['Pause / restart', 'Esc / R', 'Menu → Restart'],
       ['Raise / lower chart', 'K', 'B'],
       ['Work the control under the dot', 'Enter / click', 'A or click LS'],
@@ -807,7 +817,10 @@ function pollController(dt: number) {
     pause()
     return
   }
-  if (!document.hasFocus() || !pad.active) return
+  if (!document.hasFocus()) return
+  // On foot, D-pad → and the build tool (src/build) see every frame, so a held button's release counts.
+  if (mode === 'walk' && !modal) field.pad(pad, dt)
+  if (!pad.active) return
   inputDevice(true)
   if (pad.pressed(button.left)) live?.toggleMic()
   if (pad.pressed(button.right) && mode !== 'walk') recentre = { orbit, tilt, t: 0 }

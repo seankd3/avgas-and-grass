@@ -56,7 +56,8 @@ export type Deps = {
   // What the pilot's body is exposed to where it is: the weather, a shelter's air, the cabin, water
   // and radiant heat from what has been built (src/build). Seated: the airplane's cabin.
   exposure?: (feet: T.Vector3, seated: boolean) => Omit<S.Exposure, 'activity'> | undefined
-  // The hands are on the field-build tool (src/build): Q, E, the fire button and the use button are its.
+  // The hands are on the field-build tool (src/build): Q, E, the fire and use buttons, and the
+  // controller's bumpers, B and Y are its. True too on the frame a controller press put the tool away.
   busy?: () => boolean
 }
 
@@ -219,7 +220,7 @@ export async function onFoot(d: Deps) {
   function input() {
     if (sampled && intent) return intent
     sampled = true
-    intent = controls.frame(d.pad)
+    intent = controls.frame(d.pad, d.busy?.())
     if (intent.jump && !transition) jumpBuffer = 0.15
     return intent
   }

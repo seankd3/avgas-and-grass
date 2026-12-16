@@ -7,12 +7,21 @@
 //   V  build mode on foot          Q / E   turn the ghost        [ / ]  previous / next thing
 //   click or Enter  put it down     Backspace  take down the build under the dot
 //   X  (in build mode) stake a strip along the way you face
+//   K  (in build mode) save the build under the dot to the Vehicle Workshop as a named drawing
 //   M  the multimeter               E (otherwise)  work a switch or stoke a stove under the dot
+//
+// Xbox, on foot: D-pad → tap builds, held the multimeter (a tap or B puts it away). Building: A or RT
+// put it down, LB / RB turn, LT / Y previous / next, X stake a strip, D-pad ↓ take down, B or D-pad → done.
+//
+// The things to build are the starter blueprints, the Workshop's named drawings (src/build/workshop.ts),
+// then the parts to snap on. The Workshop's are read again each time build mode opens and whenever
+// the Workshop saves in another tab.
 //
 // main.ts creates one per module instance and disposes it on a live swap. The field itself is kept
 // in the career (src/career/save.ts), so it survives reloads, swaps and restarts of the walk.
 
 import * as T from 'three'
+import { button, type Xbox } from '../gamepad'
 import { addNode, compileAssembly, type CompiledAssembly, emptyAssembly, identityPose, partNode, type Quat, type Vec3 } from '../engineering'
 import { stripDistance, strips as liveStrips } from '../land'
 import { contact } from '../wilderness/water'
@@ -23,10 +32,11 @@ import { createMachines, type Reading, type Weather } from './machines'
 import { createMeter, lcd } from './meter'
 import { createFieldRenderer, solidsOf, type Solid } from './render'
 import {
-  addStrip, blueprint, BLUEPRINTS, bounds, compiledOf, type CustomStrip, dismantle, emptyField, type FieldState, footprintRadius,
+  addStrip, assemblyOf, type Blueprint, BLUEPRINTS, bounds, compiledOf, type CustomStrip, dismantle, emptyField, type FieldState, footprintRadius,
   type PlacedBuild, place, remember, toWorld,
 } from './state'
 import { gradeSite, STAKE, stripName, syncStrips } from './strips'
+import { addWorkshopDrawing, type WorkshopBlueprint, workshopBlueprints } from './workshop'
 
 export type FieldDeps = {
   scene: T.Scene
@@ -51,17 +61,26 @@ export type FieldDeps = {
   stakes?: (list: readonly CustomStrip[]) => void
   timber?: (x: number, z: number, r: number) => number
   keepClear?: () => readonly { x: number; z: number; radius: number; name: string }[]
+  /** The Vehicle Workshop's drawing file (src/build/workshop.ts) as text, null when there is none. */
+  workshop?: { read: () => string | null; write: (text: string) => void }
 }
 
-type Item = { kind: 'blueprint'; id: string; name: string } | { kind: 'part'; kit: PartKit; name: string }
-const ITEMS: readonly Item[] = [
-  ...BLUEPRINTS.map((b): Item => ({ kind: 'blueprint', id: b.id, name: b.name })),
-  ...PART_KITS.map((k): Item => ({ kind: 'part', kit: k, name: k.name })),
+// `key` names what an item looks like, so a Workshop drawing saved again is drawn and sited afresh.
+type Item =
+  | { kind: 'blueprint'; id: string; key: string; name: string; bp: Blueprint }
+  | { kind: 'part'; id: string; key: string; name: string; kit: PartKit }
+const catalog = (workshop: readonly WorkshopBlueprint[]): readonly Item[] => [
+  ...BLUEPRINTS.map((bp): Item => ({ kind: 'blueprint', id: bp.id, key: bp.id, name: bp.name, bp })),
+  ...workshop.map((bp): Item => ({ kind: 'blueprint', id: bp.id, key: bp.id + '#' + bp.version, name: 'Workshop · ' + bp.name, bp })),
+  ...PART_KITS.map((kit): Item => ({ kind: 'part', id: kit.id, key: kit.id, name: kit.name, kit })),
 ]
+// A placed build's id and record stay inside what a saved field accepts (state.ts readBuild).
+const BUILD_FROM = 48, BUILD_NAME = 80
 const REACH = 2.6 // how far a hand reaches to a switch or stove, m
 const PROBE = 3.2 // how far the probe leads reach, m
 const AIM = 4.5 // how far a part can be snapped on, m
 const TURN = Math.PI / 12 // Q / E turn 15°
+const HOLD = 0.35 // D-pad → held this long takes out the multimeter, s
 
 export function createField(d: FieldDeps) {
   const machines = createMachines()
@@ -71,7 +90,10 @@ export function createField(d: FieldDeps) {
   let field: FieldState = emptyField()
   let written: { builds: readonly PlacedBuild[]; strips: readonly CustomStrip[] } | undefined
   let building = false, metering = false
-  let selected = 0, turn = 0
+  let workshop: WorkshopBlueprint[] = [], items = catalog(workshop), selected = 0, turn = 0
+  // The controller: how long D-pad → has been down (and whether that hold already worked the meter),
+  // and whether this frame's B or D-pad → was the field's, so on foot does not crouch on it too.
+  let rightHeld = 0, rightHold = false, padTook = false
   let said = { text: '', until: 0 }
   let clock = 0, rememberAt = 15
   const say = (text: string) => (said = { text, until: clock + 3.5 })
@@ -174,9 +196,9 @@ export function createField(d: FieldDeps) {
 
   // ── where a blueprint would stand ──
   const blueprints = new Map<string, CompiledAssembly>()
-  const compiledBlueprint = (id: string) => {
-    let c = blueprints.get(id)
-    if (!c) blueprints.set(id, (c = compileAssembly(blueprint(id)!.make())))
+  const compiledBlueprint = (item: Extract<Item, { kind: 'blueprint' }>) => {
+    let c = blueprints.get(item.key)
+    if (!c) blueprints.set(item.key, (c = compileAssembly(item.bp.make())))
     return c
   }
   const alone = new Map<string, CompiledAssembly>()
@@ -218,7 +240,7 @@ export function createField(d: FieldDeps) {
 
   // Each frame in build mode: the ghost, and what putting it down would do.
   type Plan =
-    | { kind: 'blueprint'; id: string; name: string; pose: { x: number; y: number; z: number; yaw: number }; ok: boolean; reason?: string }
+    | { kind: 'blueprint'; item: Extract<Item, { kind: 'blueprint' }>; pose: { x: number; y: number; z: number; yaw: number }; ok: boolean; reason?: string }
     | { kind: 'snap'; kit: PartKit; hit: PartHit; ok: boolean; reason?: string; world?: { readonly position: Vec3; readonly quaternion: Quat } }
     | { kind: 'free'; kit: PartKit; pose: { x: number; y: number; z: number; yaw: number }; ok: boolean; reason?: string }
   let plan: Plan | null = null
@@ -229,10 +251,10 @@ export function createField(d: FieldDeps) {
     const feet = d.feet()
     const yaw = -facing + turn
     if (item.kind === 'blueprint') {
-      const c = compiledBlueprint(item.id)
+      const c = compiledBlueprint(item)
       const at = feet.clone().addScaledVector(fwd, footprintRadius(c) + 1.2)
       const s = site(c, { x: at.x, z: at.z, yaw })
-      return { kind: 'blueprint', id: item.id, name: item.name, pose: { x: at.x, y: s.y - 0.02, z: at.z, yaw }, ok: s.ok, reason: s.reason }
+      return { kind: 'blueprint', item, pose: { x: at.x, y: s.y - 0.02, z: at.z, yaw }, ok: s.ok, reason: s.reason }
     }
     const hit = aim(AIM)
     if (hit) {
@@ -251,9 +273,9 @@ export function createField(d: FieldDeps) {
   function showGhost() {
     if (!plan) return view.ghost(null)
     if (plan.kind === 'blueprint' || plan.kind === 'free') {
-      const c = plan.kind === 'blueprint' ? compiledBlueprint(plan.id) : standaloneShape(plan.kit)
+      const c = plan.kind === 'blueprint' ? compiledBlueprint(plan.item) : standaloneShape(plan.kit)
       return view.ghost({
-        key: plan.kind === 'blueprint' ? 'bp:' + plan.id : 'free:' + plan.kit.id, compiled: c, ok: plan.ok,
+        key: plan.kind === 'blueprint' ? 'bp:' + plan.item.key : 'free:' + plan.kit.id, compiled: c, ok: plan.ok,
         position: new T.Vector3(plan.pose.x, plan.pose.y, plan.pose.z), quaternion: new T.Quaternion().setFromAxisAngle(yAxis, plan.pose.yaw),
       })
     }
@@ -275,9 +297,10 @@ export function createField(d: FieldDeps) {
       return { ok: false, reason: p.reason }
     }
     if (p.kind === 'blueprint') {
-      const r = place(field, p.id, p.name, blueprint(p.id)!.make(), p.pose)
+      const { bp } = p.item
+      const r = place(field, bp.id.slice(0, BUILD_FROM), bp.name.slice(0, BUILD_NAME), bp.make(), p.pose)
       commit(r.field)
-      say('Put up the ' + p.name.toLowerCase())
+      say('Put up the ' + bp.name.toLowerCase())
       return { ok: true, id: r.build.id }
     }
     if (p.kind === 'free') {
@@ -361,14 +384,62 @@ export function createField(d: FieldDeps) {
     return ''
   }
 
+  // ── the Vehicle Workshop's drawings ──
+  /** Read the Workshop's drawings again, keeping the same thing selected when it is still there. */
+  function restock() {
+    let raw: string | null = null
+    try {
+      raw = d.workshop?.read() ?? null
+    } catch {
+      // No storage here (a private window, or headless): only the starter blueprints.
+    }
+    const was = items[selected]?.id
+    workshop = workshopBlueprints(raw)
+    items = catalog(workshop)
+    const i = items.findIndex((it) => it.id === was)
+    selected = i >= 0 ? i : Math.min(selected, items.length - 1)
+    snapCache = undefined
+  }
+  restock()
+  /** Save a build as it stands now (parts snapped on and all) into the Workshop as a named drawing. */
+  function toWorkshop(id?: string, name?: string): { ok: boolean; reason?: string; name?: string } {
+    adopt()
+    const b = id ? field.builds.find((x) => x.id === id) : aim(AIM)?.build
+    if (!b) return { ok: false, reason: 'nothing built there' }
+    if (!d.workshop) return { ok: false, reason: 'no Workshop here' }
+    let r: ReturnType<typeof addWorkshopDrawing>
+    try {
+      r = addWorkshopDrawing(d.workshop.read(), name ?? b.name, assemblyOf(b))
+      if (r.ok) d.workshop.write(r.text)
+    } catch {
+      r = { ok: false, reason: 'the Workshop file could not be saved' }
+    }
+    if (!r.ok) {
+      say("Can't save it to the Workshop: " + r.reason)
+      return r
+    }
+    restock()
+    say(`Saved the ${b.name.toLowerCase()} to the Workshop as “${r.name}”`)
+    return { ok: true, name: r.name }
+  }
+
   // ── input ──
+  function setBuilding(on: boolean) {
+    building = on
+    turn = 0
+    if (on) restock()
+    else (plan = null), view.ghost(null)
+    say(on ? 'Building: ' + items[selected].name : '')
+  }
+  function choose(step: number) {
+    selected = (selected + step + items.length) % items.length
+    snapCache = undefined
+    say(items[selected].name)
+  }
   function key(code: string): boolean {
     if (!d.walking()) return false
     if (code === 'KeyV') {
-      building = !building
-      turn = 0
-      if (!building) (plan = null), view.ghost(null)
-      say(building ? 'Building: ' + ITEMS[selected].name : '')
+      setBuilding(!building)
       return true
     }
     if (code === 'KeyM') {
@@ -385,9 +456,7 @@ export function createField(d: FieldDeps) {
         return true
       case 'BracketLeft':
       case 'BracketRight':
-        selected = (selected + (code === 'BracketRight' ? 1 : ITEMS.length - 1)) % ITEMS.length
-        snapCache = undefined
-        say(ITEMS[selected].name)
+        choose(code === 'BracketRight' ? 1 : -1)
         return true
       case 'Enter':
         put()
@@ -398,8 +467,50 @@ export function createField(d: FieldDeps) {
       case 'KeyX':
         stake()
         return true
+      case 'KeyK':
+        toWorkshop()
+        return true
     }
     return false
+  }
+  /**
+   * The controller on foot, once a frame before src/player reads it. D-pad → is free on foot: a tap
+   * builds (or puts the meter away), a hold takes out the multimeter. In build mode the face buttons,
+   * bumpers and triggers are the build tool's; B or D-pad → puts it away.
+   */
+  function pad(x: Xbox, dt: number) {
+    padTook = false
+    if (!d.walking()) return
+    let tap = false
+    if (x.down(button.right)) {
+      rightHeld += dt
+      if (!rightHold && rightHeld >= HOLD) (rightHold = true), (metering = !metering), (padTook = true)
+    } else {
+      tap = rightHeld > 0 && !rightHold
+      rightHeld = 0
+      rightHold = false
+    }
+    if (tap) {
+      padTook = true
+      if (building) setBuilding(false)
+      else if (metering) metering = false
+      else setBuilding(true)
+      return
+    }
+    if (x.pressed(button.b) && (building || metering)) {
+      padTook = true
+      if (building) setBuilding(false)
+      else metering = false
+      return
+    }
+    if (!building) return
+    if (x.pressed(button.lb)) turn -= TURN
+    if (x.pressed(button.rb)) turn += TURN
+    if (x.pressed(button.lt)) choose(-1)
+    if (x.pressed(button.y)) choose(1)
+    if (x.pressed(button.a) || x.pressed(button.rt)) put()
+    if (x.pressed(button.x)) stake()
+    if (x.pressed(button.down)) takeDown()
   }
   const click = (e: PointerEvent) => {
     if (building && d.walking() && e.button === 0 && document.pointerLockElement === d.canvas) put()
@@ -415,9 +526,12 @@ export function createField(d: FieldDeps) {
     get metering() {
       return metering
     },
-    /** Hands on the build tool: on-foot ignores its own Q, E, fire and use buttons. */
-    busy: () => building && d.walking(),
+    /** Hands on the build tool, or the controller button just pressed was the field's: on foot ignores its own. */
+    busy: () => (building && d.walking()) || padTook,
     key,
+    pad,
+    /** The Workshop saved in another tab. */
+    restock,
     use,
     usable: () => !building && !!aim(REACH),
     /** Each frame, after the camera is placed. */
@@ -425,6 +539,14 @@ export function createField(d: FieldDeps) {
       clock += dt
       adopt()
       const walking = d.walking()
+      padTook = false
+      // Off foot (in the airplane, a menu, a restart), the tools are put away.
+      if (!walking && (building || metering || rightHeld)) {
+        if (building) setBuilding(false)
+        metering = false
+        rightHeld = 0
+        rightHold = false
+      }
       machines.step(dt, weather, (b) => Math.hypot(b.pose.x - d.camera.position.x, b.pose.z - d.camera.position.z) < 400)
       const c = d.conditions()
       view.update(dt, machines, { x: c.wx, z: c.wz }, d.camera.position)
@@ -432,7 +554,7 @@ export function createField(d: FieldDeps) {
         rememberAt = 15
         if (field.builds.length) rememberAll(false)
       }
-      plan = building && walking ? planFor(ITEMS[selected]) : null
+      plan = building && walking ? planFor(items[selected]) : null
       showGhost()
       if (metering && walking) {
         if ((readAt -= dt) <= 0) {
@@ -448,10 +570,14 @@ export function createField(d: FieldDeps) {
       if (!d.walking()) return ''
       const note = clock < said.until ? said.text : ''
       if (building) {
-        const what = ITEMS[selected].name
-        return note || (plan && !plan.ok && plan.reason ? `${what}: ${plan.reason}` : what)
+        const what = items[selected].name
+        if (note) return note
+        if (plan && !plan.ok && plan.reason) return `${what}: ${plan.reason}`
+        if (!pad) return what
+        const verb = plan?.kind === 'snap' ? 'Fit' : 'Put down'
+        return `${what} · A ${verb} · LB RB Turn · LT Y Change · B Done`
       }
-      return note || useLabel(pad)
+      return note || useLabel(pad) || (pad && metering ? 'B Put the meter away' : '')
     },
     /** The shelter a point is inside, and the radiant heat reaching it from everything built, W/m². */
     shelterAt: (at: T.Vector3) => machines.shelterAt([at.x, at.y, at.z]),
@@ -468,11 +594,15 @@ export function createField(d: FieldDeps) {
     // The development handle (window.__gg.build).
     api: {
       blueprints: () => BLUEPRINTS.map((b) => b.id),
+      workshopList: () => workshop.map((bp) => ({ id: bp.id, name: bp.name })),
+      saveToWorkshop: (buildId?: string, name?: string) => toWorkshop(buildId, name),
+      /** What build mode has in hand now. */
+      selected: () => items[selected].id,
       parts: () => PART_KITS.map((k) => k.id),
       list: () => field.builds.map((b) => ({ id: b.id, name: b.name, blueprint: b.blueprint, pose: b.pose, parts: compiledOf(b).parts.length })),
       strips: () => field.strips,
       mode(on?: boolean) {
-        building = on ?? !building
+        if ((on ?? !building) !== building) setBuilding(!building)
         return building
       },
       meter(on?: boolean) {
@@ -480,7 +610,7 @@ export function createField(d: FieldDeps) {
         return metering
       },
       select(id: string) {
-        const i = ITEMS.findIndex((it) => (it.kind === 'blueprint' ? it.id : it.kit.id) === id)
+        const i = items.findIndex((it) => it.id === id)
         if (i >= 0) selected = i
         return i >= 0
       },
@@ -491,12 +621,12 @@ export function createField(d: FieldDeps) {
       place(id?: string, at?: { x: number; z: number; yaw?: number }) {
         if (id && !this.select(id)) return { ok: false, reason: `nothing called "${id}"` }
         if (at) {
-          const item = ITEMS[selected]
+          const item = items[selected]
           if (item.kind !== 'blueprint') return { ok: false, reason: 'parts snap on where you look' }
-          const c = compiledBlueprint(item.id)
+          const c = compiledBlueprint(item)
           const s = site(c, { x: at.x, z: at.z, yaw: at.yaw ?? 0 })
-          plan = { kind: 'blueprint', id: item.id, name: item.name, pose: { x: at.x, y: s.y - 0.02, z: at.z, yaw: at.yaw ?? 0 }, ok: s.ok, reason: s.reason }
-        } else plan = planFor(ITEMS[selected])
+          plan = { kind: 'blueprint', item, pose: { x: at.x, y: s.y - 0.02, z: at.z, yaw: at.yaw ?? 0 }, ok: s.ok, reason: s.reason }
+        } else plan = planFor(items[selected])
         return put()
       },
       dismantle: (id?: string) => takeDown(id),

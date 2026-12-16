@@ -31,11 +31,18 @@ function windows(source: T.BufferGeometry) {
 
 export function windshield(field: T.Texture, weather: Atmosphere, incident = new T.Color()) {
   const wet = new T.Vector4(),
-    flow = new T.Vector4()
+    flow = new T.Vector4(),
+    streak = new T.Vector2()
   const material = new T.ShaderMaterial({
     ...weatherBlend,
     side: T.DoubleSide,
-    uniforms: { incident: { value: incident }, wet: { value: wet }, flow: { value: flow }, grain: { value: field } },
+    uniforms: {
+      incident: { value: incident },
+      wet: { value: wet },
+      flow: { value: flow },
+      streak: { value: streak },
+      grain: { value: field },
+    },
     vertexShader: `
       varying vec2 pane;
       varying vec3 local, face, world;
@@ -49,6 +56,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
       uniform vec3 incident;
       uniform vec4 wet; // film, slush, airframe ice, condensation
       uniform vec4 flow; // clock, forward glass travel, ram air, side travel
+      uniform vec2 streak; // local rainfall, signed crossflow slope
       uniform sampler2D grain;
       varying vec2 pane;
       varying vec3 local, face, world;
@@ -73,11 +81,18 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
         vec2 pr=p/radius;
         float d2=dot(pr,pr);
         float a=d2<1.393 ? (1.-smoothstep(.74,1.18,sqrt(d2)))*smoothstep(.0,.11,phase)*(1.-smoothstep(.74,1.,phase)) : 0.;
-        float glint=d2<.93 ? 1.-smoothstep(.08,.48,length(pr-vec2(-.31,.37))) : 0.;
-        float reflectance=clamp(.34-.66*pr.y+glint,0.,1.);
+        // The little inverted sky reflected through a drop has a bright
+        // lower rim and a tight highlight on the opposite shoulder.
+        vec2 spec=pr-vec2(-.31,.37);
+        float glint=1.-smoothstep(.012,.125,dot(spec,spec));
+        float rim=smoothstep(.38,.92,d2)*max(0.,-pr.y);
+        float reflectance=clamp(.32-.48*pr.y+.37*rim+glint,0.,1.);
         float trail=0.;
         if(abs(p.x)<.034 && abs(p.y)<.43 && p.y*run<0.){
-          trail=(1.-smoothstep(.009,.034,abs(p.x)))*smoothstep(0.,.22,-p.y*run)*mass*(1.-smoothstep(.19,.43,abs(p.y)));
+          float tail=1.-smoothstep(.12,.43,abs(p.y));
+          float width=(.015+.019*mass)*(.35+.65*tail);
+          trail=(1.-smoothstep(.002,width,abs(p.x)))*smoothstep(0.,.11,-p.y*run)*mass*tail;
+          trail*=1.-smoothstep(.76,1.,phase);
         }
         return vec3(reflectance,a,trail)*mask;
       }
@@ -87,7 +102,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
         vec2 st=roof ? local.xz : side ? local.zy : local.xy;
         if(side && local.x<0.) st.x+=2.73;
         float ram=flow.z;
-        float speed=roof ? ram : mix(-.48,1.15,ram);
+        float speed=(roof || side ? ram : mix(-.48,1.15,ram))*(.76+.48*streak.x);
         vec4 coarse=texture2D(grain,st*.87);
         vec4 fine=texture2D(grain,st*4.7);
         float water=wet.x+.48*wet.y;
@@ -118,8 +133,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
           float front=edge/max(reach,.001)+.9*(feathers-.5);
           float frost=(1.-smoothstep(.55,1.15,front))*(.42+.62*feathers);
           float rime=(1.-smoothstep(.006,.022+.03*wet.z,border+.012*(fine.b-.5)))*(.62+.38*smoothstep(.3,.62,fine.a));
-          float veil=.16*wet.z*wet.z*smoothstep(.3,.7,coarse.b);
-          crust=sqrt(wet.z)*max(rime,frost)+veil;
+          crust=sqrt(wet.z)*max(rime,frost);
           tint=mix(vec3(.77,.84,.89),vec3(.97,.98,1.),clamp(.35*feathers+.65*rime+.3*fine.a,0.,1.));
         }
         float fog=wet.w>.001 ? wet.w*(1.-smoothstep(.01,.48,edge+.12*(coarse.b-.5))) : 0.;
@@ -134,30 +148,32 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
             // keeps sliding continuously through taxi and takeoff.
             path=vec2(st.y+.048*flow.x,st.x-flow.w);
           }else{
-            path.x*=exp(-.78*ram*(st.y-.34));
+            // Positive sideslip means air arrives from the right.
+            float height=st.y-(roof ? 0. : .55);
+            path.x=(st.x+height*streak.y)*exp(-.78*ram*height);
             path.y-=roof ? flow.w : flow.y;
           }
           path.x+=.013*(coarse.b-.5)+.003*(fine.b-.5);
           float exposure=side ? .48 : roof ? .73 : 1.;
           // Water gathers unevenly: wetter patches hold more and larger beads.
           float damp=smoothstep(.3,.7,coarse.b);
-          float strength=water*exposure*(.55+.75*damp);
+          float strength=min(1.,water*exposure*(.55+.75*damp)*(.84+.32*streak.x));
           float size=.72+.5*damp;
           vec3 drops=beads(st*(side ? 38. : 61.),speed,strength,size);
-          vec3 moving=beads(path*vec2(side ? 23. : 33.,25.-ram*11.),speed,strength,1.05*size);
+          vec3 moving=beads(path*vec2(side ? 23. : 33.,18.),speed,strength,1.05*size);
           float rivulet=0.;
           if(wet.y>.001 || strength*(.2+.8*ram)>.001){
             vec2 run=path*vec2(3.8,.29);
             float streams=texture2D(grain,run).b;
             // Flow gathers into broken, tapering threads with a lit meniscus.
             if(strength*(.2+.8*ram)>.001){
-              float gather=coarse.a;
-              float width=(.008+.064*gather)*strength;
+              float gather=.7*coarse.b+.3*coarse.a;
+              float width=(.008+.054*gather)*strength;
               float ridge=abs(streams-.61);
               rivulet=(1.-smoothstep(width*.32,width+.012,ridge))*smoothstep(.46,.68,gather);
               rivulet*=strength*(.2+.8*ram);
               moving.y=clamp(moving.y+rivulet*max(moving.z,.22),0.,1.);
-              moving.x=mix(moving.x,smoothstep(.57,.64,streams),rivulet);
+              moving.x=mix(moving.x,smoothstep(-.85,.65,(streams-.61)/max(width,.001)),rivulet);
             }
             if(wet.y>.001){
               // Slush packs at the frame and sags milky towards the bottom of each pane.
@@ -173,10 +189,10 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
           // Open sky behind the pane, or dark hills and trees below the horizon.
           // Against dark ground a bead shows mostly its glint; its body and
           // trail only bend what lies behind it.
-          float open=smoothstep(-.1,.18,normalize(world-cameraPosition).y);
-          float quiet=mix(.5,1.,open);
-          tint=mix(tint,mix(vec3(.055,.095,.12),vec3(mix(.62,1.,open)),light),bead);
-          liquid=(.16*rivulet+.19*(drops.z+moving.z))*quiet+bead*mix(.42+.27*light,.69,open);
+          float skyOpen=smoothstep(-.1,.18,normalize(world-cameraPosition).y);
+          float quiet=mix(.5,1.,skyOpen);
+          tint=mix(tint,mix(vec3(.055,.095,.12),vec3(mix(.62,1.,skyOpen)),light),bead);
+          liquid=(.14*rivulet+.24*(drops.z+moving.z))*quiet+bead*mix(.42+.27*light,.69,skyOpen);
         }
         float opacity=.29*fog+.89*clamp(crust,0.,1.)+liquid;
         // This layer blends after the world tone curve, in display space.
@@ -193,7 +209,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
     for (const [mesh, order] of opaque) mesh.renderOrder = active ? 8 + order : order
     masked = active
   }
-  let last = 0
+  let last = weather.time
   return (root?: T.Object3D) => {
     if (root && aircraft !== root) {
       mask(false)
@@ -220,12 +236,19 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
         sheet.add(pane)
       }
     }
-    const dt = weather.time - last
+    const dt = Math.max(0, weather.time - last)
     last = weather.time
-    const ram = Math.min(1, weather.speed / 34)
-    flow.set(weather.time, flow.y + dt * (0.49 * ram - 0.095), ram, flow.w + dt * ram * 0.58)
     wet.set(weather.film, weather.slush, weather.icing, weather.condensation)
-    mask(!!root && (wet.lengthSq() > 0.00001 || weather.conditions.rain + weather.conditions.snow > 0.002))
-    for (const pane of panes) pane.visible = !!root && wet.lengthSq() > 0.00001
+    const visible = !!root && wet.lengthSq() > 0.00001
+    mask(visible || (!!root && weather.conditions.rain + weather.conditions.snow > 0.002))
+    if (panes.length && panes[0].visible !== visible) {
+      for (const pane of panes) pane.visible = visible
+    }
+    if (!visible || wet.x + wet.y <= 0.001) return
+    const ram = T.MathUtils.clamp(weather.speed / 34, 0, 1)
+    const rain = T.MathUtils.clamp(weather.localRain, 0, 1)
+    const travel = dt * (0.74 + 0.52 * rain)
+    flow.set(weather.time, flow.y + travel * (0.49 * ram - 0.095), ram, flow.w + travel * ram * 0.58)
+    streak.set(rain, ram * T.MathUtils.clamp(Math.sin(weather.slip) * 1.6, -0.65, 0.65))
   }
 }

@@ -6,6 +6,7 @@ import { Atmosphere } from '../weather/atmosphere'
 import { propeller } from '../sim/gear'
 import { createEffects } from '.'
 import { rotation } from './engine'
+import { drop, exhaust, particles, sprayMist, washDust } from './particles'
 import { puddles } from './trails'
 
 function rig() {
@@ -199,4 +200,80 @@ it('throws more gravel and dust on the loose shoulder than on paired wheel track
   const packed = particles(0)
   expect(packed).toBeGreaterThan(0)
   expect(particles(15.8)).toBeGreaterThan(packed * 1.3)
+})
+
+it('shares one bounded particle pool between rolling dust, bar spray and cold exhaust', () => {
+  const { p, scene, weather, tick, effects } = rig()
+  const pools = scene.children.filter(
+    (o): o is T.Mesh<T.InstancedBufferGeometry> => o instanceof T.Mesh && o.geometry instanceof T.InstancedBufferGeometry,
+  )
+  expect(pools).toHaveLength(4)
+  const geometry = pools.find(o => o.geometry.getAttribute('shape').count === 1024)!.geometry
+  const shape = geometry.getAttribute('shape') as T.InterleavedBufferAttribute
+  const kinds = () => new Set(Array.from({ length: geometry.instanceCount }, (_, i) => shape.getZ(i)))
+  p.throttle = 1
+  tick(2450, 0.2)
+  expect(kinds().has(washDust)).toBe(true)
+  expect(kinds().has(exhaust)).toBe(false)
+  effects.reset()
+  p.speed = 22
+  weather.wetness = 1
+  tick(2450, 0.2)
+  expect(kinds()).toEqual(new Set([drop, sprayMist]))
+  effects.reset()
+  weather.set({ temp: -15 }, 0)
+  tick(2450, 0.2)
+  expect(kinds()).toEqual(new Set([exhaust]))
+  expect(geometry.getAttribute('birth').getX(0)).toBeCloseTo(0.343)
+  effects.reset()
+  p.x = river(0)
+  p.z = 0
+  p.ground = false
+  p.y = p.clearance + 0.03
+  p.gearCompression.fill(0)
+  for (let frame = 0; frame < 360; frame++) {
+    p.z -= 0.18
+    tick(2450)
+  }
+  expect(kinds()).toEqual(new Set([drop, sprayMist, exhaust]))
+  expect(geometry.instanceCount).toBe(1024)
+  expect(pools.filter(o => o.visible)).toHaveLength(2)
+  for (const { geometry: g } of pools) {
+    const data = (g.getAttribute('birth') as T.InterleavedBufferAttribute).data
+    expect(g.instanceCount).toBeLessThanOrEqual(data.count)
+    expect(data.updateRanges.length).toBeLessThanOrEqual(2)
+    expect(data.array.every(Number.isFinite)).toBe(true)
+    for (let i = 0; i < g.instanceCount; i++) {
+      expect(g.getAttribute('motion').getW(i)).toBeGreaterThan(0)
+      expect(g.getAttribute('shape').getX(i)).toBeGreaterThan(0)
+    }
+  }
+  effects.reset()
+  expect(shape.data.updateRanges).toHaveLength(0)
+  effects.dispose()
+})
+
+it('keeps births across skipped uploads and reuses the split upload ranges after wrapping', () => {
+  const spray = particles(new T.Scene(), 4, new T.Texture())
+  const point = new T.Vector3(), color = new T.Color()
+  const data = (spray.mesh.geometry.getAttribute('birth') as T.InterleavedBufferAttribute).data
+  function emit(count: number) {
+    for (let i = 0; i < count; i++) spray.add(point, 0, 0, 1, 0, 1, color, 1, 0.1, 0, drop, 0)
+    spray.update(0.1)
+  }
+  function uploaded() {
+    data.clearUpdateRanges()
+    data.onUploadCallback()
+  }
+  emit(3)
+  const first = data.updateRanges[0]
+  uploaded()
+  emit(1)
+  emit(2)
+  expect(data.updateRanges).toEqual([{ start: 48, count: 16 }, { start: 0, count: 32 }])
+  expect(data.updateRanges[0]).toBe(first)
+  uploaded()
+  emit(1)
+  expect(data.updateRanges).toEqual([{ start: 32, count: 16 }])
+  spray.dispose()
 })

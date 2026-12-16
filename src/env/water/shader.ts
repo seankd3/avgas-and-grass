@@ -8,7 +8,7 @@ export const vertexShader = /* glsl */ `
   attribute float response;
   uniform float stageM;
   uniform bool freeze;
-  varying float frozen, stage;
+  varying float frozen, stage, tributary;
   attribute vec2 lane;
   varying vec4 mirror, channel;
   varying vec3 world;
@@ -20,6 +20,9 @@ export const vertexShader = /* glsl */ `
     wind = windAt(position.xz);
     world = position;
     frozen = freeze && response < 0. ? 1. : 0.;
+    // Raised water has a reserved lane. Positive response separates
+    // flowing tributaries from lakes even when the river stage is zero.
+    tributary = lane.x==2. && lane.y==0. && response>0. ? 1. : 0.;
     stage = max(0.,response) * stageM;
     if(flow.w>=0.) world.y += stage;
     // Displace only the near, two-metre grid. Keep the LOD seam and
@@ -45,7 +48,7 @@ export const fragmentShader = /* glsl */ `
   varying vec2 across, wind;
   varying vec4 mirror, channel;
 
-  varying float frozen, stage;
+  varying float frozen, stage, tributary;
   uniform vec2 submergedSite;
   uniform sampler2D mirrorDepth;
   uniform vec4 inverseRow, eyeOffset;
@@ -88,6 +91,12 @@ export const fragmentShader = /* glsl */ `
   // normal variance into the reflected mip and the sun lobe together.
   float unresolvedWaves(float dist, float elevation){
     return smoothstep(280.,4200.,dist / max(.28,elevation));
+  }
+
+  // Give the sloping bed a soft wet margin. Do not widen the edge on
+  // tidal water, where the submerged terrain may have been culled.
+  float creekCoverage(float depth, float depthPixel){
+    return smoothstep(0.,.24+.5*depthPixel,depth);
   }
 
   vec4 surface(vec3 view, float dist, float depth, vec4 reach, float depthPixel, float grade, vec2 pDx, vec2 pDy, vec2 aDx, vec2 aDy, vec2 depthGrad, float mirrorSpread){
@@ -187,7 +196,11 @@ export const fragmentShader = /* glsl */ `
     // exact dielectric Fresnel can taper cleanly over shallow shorelines.
     vec3 transmitted = refract(-view,n,1./1.333);
     float path = depth / max(.4,-transmitted.y);
-    float fresnel = filmFresnel(view,n,path);
+    // A narrow, sheltered channel cannot reflect the open sea mirror
+    // across its whole width. Leave the shallows bed-dominated.
+    float creek = tributary*(1.-smoothstep(.4,1.4,depth));
+    float openWater = 1.-creek*(.82-.32*smoothstep(0.,.4,depth));
+    float fresnel = filmFresnel(view,n,path)*openWater;
 
     // Project the change in reflection direction through the cached mirror
     // camera with a smooth rounded horizon clamp and wave-trough darkening.
@@ -266,7 +279,7 @@ export const fragmentShader = /* glsl */ `
     }
 
     float rough = .010 + (.016+.052*breeze+.016*catspaw)*smoothstep(6.,110.,dist) + .016*riffle + .034*variance;
-    vec3 water = mix(body,sky,fresnel) + directSun(view,n,longSlope,force,1.-river,rough,fresnel,dist,pDx,pDy);
+    vec3 water = mix(body,sky,fresnel) + openWater*directSun(view,n,longSlope,force,1.-river,rough,fresnel,dist,pDx,pDy);
 
     // Patches of entrained air break on shoals, then thin into bubble trails.
     float bank = 1.-smoothstep(.016,.132+.5*depthPixel,depth+.12*wave.b+.04*chop.b);
@@ -323,7 +336,7 @@ export const fragmentShader = /* glsl */ `
     }
     float windGain = 1.+breeze*(.48*lanes+.21*gust);
     water *= windGain;
-    float foamCover = clamp(air*(1.+bubbles),0.,1.);
+    float foamCover = clamp(air*(1.+bubbles),0.,1.)*(1.-.86*creek);
     water = mix(water,vec3(.79,.85,.83)*(.61+.39*beam),foamCover);
     // Restore only unmodulated reflected radiance so surface-local wind and
     // catspaw contrast attenuate cleanly with foreground fog transmittance.
@@ -334,6 +347,7 @@ export const fragmentShader = /* glsl */ `
     float edge = min(.17,.068+.5*depthPixel);
     float ripple = clamp(.055*chop.b+.074*wave.b,-.06,.06);
     float opacity = smoothstep(.0,edge,depth+min(1.,depth/.068)*ripple);
+    opacity = mix(opacity,creekCoverage(depth,depthPixel),creek);
     // The usual bed is procedural. Near a real submerged hull, admit the
     // opaque pass along the transmitted ray, fading to full reflection at
     // grazing angles. The canopy and wing stand about 1.5 m above the bed.

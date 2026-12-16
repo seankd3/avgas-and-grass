@@ -2,6 +2,9 @@
 import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
+import { cascades } from './cascades'
+import { cameraImage } from '../../render/post/camera'
+import { fullscreen } from '../../render/upscale'
 import { smooth } from '../../land'
 import { seasonModifiers } from '../../wilderness/seasons'
 import { Atmosphere } from '../../weather/atmosphere'
@@ -437,3 +440,30 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)(
     sky.material.dispose()
   },
 )
+
+it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
+  .each([false, true])('compiles the dome, cascades, spray and post stages with fog debug=%s', debug => {
+    const scene = new T.Scene(), field = new T.Texture()
+    vi.stubGlobal('location', { search: debug ? '?debug=fog' : '' })
+    try {
+      cascades(scene, field, { value: 0 })
+      weather(scene, field).system.update(new T.PerspectiveCamera())
+      const programs = new Set<string>()
+      for (const mesh of scene.children) {
+        if (!(mesh instanceof T.Mesh && mesh.material instanceof T.ShaderMaterial)) continue
+        const m = mesh.material
+        if (!(m.userData.sceneLit || m.defines.WX_SKY) || programs.has(m.fragmentShader)) continue
+        programs.add(m.fragmentShader)
+        const shader = { vertexShader: m.vertexShader, fragmentShader: m.fragmentShader, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+        m.onBeforeCompile(shader, {} as T.WebGLRenderer)
+        if (m.defines.WX_SKY) shader.fragmentShader = '#define WX_SKY 1\n' + shader.fragmentShader
+        validate(shader)
+      }
+      expect(programs.size).toBe(3)
+      if (!debug) for (const temporal of [false, true]) {
+        validate({ vertexShader: fullscreen, fragmentShader: '#define CAMERA_HDR\n#define MOTION\n' + cameraImage(temporal) })
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })

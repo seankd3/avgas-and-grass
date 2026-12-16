@@ -74,11 +74,11 @@ const skyFrag = /* glsl */ `
     vec2 w2=f*(f*(-1.5*f+2.)+.5);
     vec2 center=corner+w2/max(w12,vec2(1e-5));
     float wc=w12.x*w12.y;
-    vec4 s=texture2D(wxPrevCloud,clamp(center*wxSkyTexel,lo,hi))*wc
-      +texture2D(wxPrevCloud,clamp(vec2(corner.x-1.,center.y)*wxSkyTexel,lo,hi))*(w0.x*w12.y)
-      +texture2D(wxPrevCloud,clamp(vec2(corner.x+2.,center.y)*wxSkyTexel,lo,hi))*(w3.x*w12.y)
-      +texture2D(wxPrevCloud,clamp(vec2(center.x,corner.y-1.)*wxSkyTexel,lo,hi))*(w0.y*w12.x)
-      +texture2D(wxPrevCloud,clamp(vec2(center.x,corner.y+2.)*wxSkyTexel,lo,hi))*(w3.y*w12.x);
+    vec4 s=textureLod(wxPrevCloud,clamp(center*wxSkyTexel,lo,hi),0.)*wc
+      +textureLod(wxPrevCloud,clamp(vec2(corner.x-1.,center.y)*wxSkyTexel,lo,hi),0.)*(w0.x*w12.y)
+      +textureLod(wxPrevCloud,clamp(vec2(corner.x+2.,center.y)*wxSkyTexel,lo,hi),0.)*(w3.x*w12.y)
+      +textureLod(wxPrevCloud,clamp(vec2(center.x,corner.y-1.)*wxSkyTexel,lo,hi),0.)*(w0.y*w12.x)
+      +textureLod(wxPrevCloud,clamp(vec2(center.x,corner.y+2.)*wxSkyTexel,lo,hi),0.)*(w3.y*w12.x);
     vec4 outC=s/max(w12.x+w12.y-wc,1e-5);
     return vec4(max(vec3(0.),outC.rgb),clamp(outC.a,0.,1.));
   }
@@ -452,6 +452,13 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     resetFlags,
     dispose,
     get sceneTexture() { return sceneTarget.texture },
+    // Above a snowy deck a far opaque sky ray can still have a clear
+    // foreground ridge. Only collapse depth while immersed in the cloud.
+    get whiteout() {
+      const deck = uniforms.wxDeck.value as T.Vector4
+      const inside = Math.min(camPos.y - deck.x, deck.x + deck.y - camPos.y)
+      return uniforms.wxSnow.value * T.MathUtils.smoothstep(inside, 40, 180)
+    },
     get skyTexture() { return skyRead.texture },
     get camPos() { return camPos },
     get camRight() { return camRight },

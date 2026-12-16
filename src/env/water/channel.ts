@@ -149,11 +149,11 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     upstream!.set(i, index)
     const x = positions[i * 3], z = positions[i * 3 + 2]
     const depth = raised![i]
-    const sample = runoff(x, z)
+    const kind = freshwaterKind(x, z)
+    const sample = runoff(x, z, kind === 'stream')
     const speed = sample?.stream ? Math.min(3, 0.025 * Math.sqrt(sample.area)) : 0
     const angle = sample?.angle ?? 0
     position.push(x, positions[i * 3 + 1] + depth, z)
-    const kind = freshwaterKind(x, z)
     response.push(kind === 'lake' ? -1 : kind === 'stream' ? 1 : 0)
     lane.push(2, 0)
     flow.push(Math.cos(angle) * speed, Math.sin(angle) * speed, depth, speed ? 0.45 : 0)

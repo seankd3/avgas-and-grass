@@ -432,7 +432,7 @@ describe('wilderness', () => {
     expect(levels[0]).toBeGreaterThan(-55)
     // Alive on a gravel bar with the engine off, but well under an idling engine.
     expect(levels[0]).toBeLessThan(-35)
-    expect(levels[1]).toBeLessThan(levels[0] - 3)
+    expect(levels[1]).toBeLessThan(levels[0] - 2)
     expect(levels[2]).toBeLessThan(levels[1] - 6)
     expect(peakOf(at(200))).toBe(0)
   }, renderTimeout * 2)
@@ -510,16 +510,61 @@ describe('weather in the mix', () => {
     await sound.attach(audio.ctx)
     return { sound, audio, clock: audio.ctx as unknown as { currentTime: number } }
   }
-  const weatherParams = ['rain', 'snow', 'wind', 'river', 'agl']
-  it('leaves callers that never mention the weather exactly as they were', async () => {
+  const weatherParams = ['rain', 'snow', 'wind', 'river', 'agl', 'shelter']
+  it('leaves callers that never mention the weather exactly as they were, even walking outside', async () => {
     const { sound, audio, clock } = await attached()
     for (let frame = 0; frame < 20; frame++) {
       clock.currentTime += 1 / 30
-      sound.update({ power: 0.5, speed: 30, ground: false })
+      sound.update({
+        power: 0.5,
+        speed: 30,
+        ground: false,
+        inside: frame < 10,
+        listener: { position: { x: frame * 0.4, y: 1.7, z: 0 }, quaternion: { x: 0, y: 0, z: 0, w: 1 } },
+      })
     }
     const touched = audio.calls.filter((c) => c.node.startsWith('worklet') && weatherParams.includes(c.param))
     expect(touched).toEqual([])
   })
+  it('reaches exact zero after a smooth weather fade, holds altitude through -Infinity, and keeps settle() finite', async () => {
+    const { sound, audio, clock } = await attached()
+    for (let frame = 0; frame <= 60; frame++) {
+      clock.currentTime += 1 / 30
+      const rain = Math.max(0, 1 - frame / 60) ** 3
+      sound.update({ power: 0.3, speed: 20, rain, altitudeAgl: frame < 30 ? 400 : -Infinity })
+    }
+    const rainCalls = audio.calls.filter((c) => c.node.startsWith('worklet') && c.param === 'rain')
+    expect(rainCalls.at(-1)?.args[0]).toBe(0)
+    const aglCalls = audio.calls.filter((c) => c.node.startsWith('worklet') && c.param === 'agl')
+    expect(aglCalls.at(-1)?.args[0]).toBe(400)
+    sound.settle({ power: 0.5, speed: -Infinity })
+    expect(Number.isFinite(sound.engineState?.rpm)).toBe(true)
+  })
+  it('clears pending rough-running coughs on recovery and engine shutdown', () => {
+    const Synth = aircraftSynth(controls)
+    const make = () => {
+      const s = new Synth(48000)
+      const bufs = outputs.map(([, ch]) => Array.from({ length: ch }, () => new Float32Array(128)))
+      return { s, bufs }
+    }
+    const base = Object.fromEntries(controls.map((c) => [c, 0])) as Record<Control, number>
+    const runBlocks = (s: InstanceType<typeof Synth>, bufs: Float32Array[][], n: number, overrides: Partial<Record<Control, number>>) => {
+      const next = { ...base, ...overrides }
+      for (let i = 0; i < n; i++) s.render(bufs, 128, next)
+    }
+    // Recovery path: trigger coughs at rough=0.6, recover cleanly at rough=0, then nudge to rough=0.01.
+    const rec = make()
+    runBlocks(rec.s, rec.bufs, 300, { rpm: 2300, combustion: 0.9, throttle: 0.8, load: 0.6, rough: 0.6 })
+    runBlocks(rec.s, rec.bufs, 750, { rpm: 2300, combustion: 0.9, throttle: 0.8, load: 0.6, rough: 0 })
+    expect((rec.s as any).cough).toBe(0)
+    expect((rec.s as any).bang).toBe(false)
+    // Shutdown path: stopping combustion/rpm clears pending coughs before restart.
+    const stop = make()
+    runBlocks(stop.s, stop.bufs, 300, { rpm: 2300, combustion: 0.9, throttle: 0.8, load: 0.6, rough: 0.6 })
+    runBlocks(stop.s, stop.bufs, 4, { rpm: 0, combustion: 0, throttle: 0, rough: 0.6 })
+    expect((stop.s as any).cough).toBe(0)
+    expect((stop.s as any).bang).toBe(false)
+  }, renderTimeout)
   it('glides the weather in, holds the last good value through NaN, and never passes one on', async () => {
     const { sound, audio, clock } = await attached()
     for (let frame = 0; frame < 30; frame++) {

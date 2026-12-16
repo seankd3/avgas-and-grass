@@ -228,7 +228,8 @@ export class Sound {
    * for a live reload or a restored game mid-flight.
    */
   settle(state: AudioState) {
-    this.engine.set('running', targetRpm(clamp01(state.power), Math.max(0, state.speed), true, state))
+    const speed = Number.isFinite(state.speed) ? Math.max(0, state.speed) : 0
+    this.engine.set('running', targetRpm(clamp01(state.power), speed, true, state))
   }
 
   stop() {
@@ -251,7 +252,8 @@ export class Sound {
     // An AudioParam throws on NaN or Infinity; hold the last good value instead.
     if (!Number.isFinite(value)) return
     const prev = this.paramLast[name]
-    if (prev !== undefined && Math.abs(value - prev) <= eps) return
+    // Always schedule an exact return to 0 from a nonzero target so weather/fades never stall above silence.
+    if (prev !== undefined && (value === prev || (value !== 0 && Math.abs(value - prev) <= eps))) return
     this.paramLast[name] = value
     this.params[name]!.setTargetAtTime(value, t, Math.max(tau, this.frame * 0.5))
   }
@@ -370,7 +372,8 @@ export class Sound {
     this.setParam('snow', weatherLevel(state.snow), t, 0.4, 0.002)
     this.setParam('wind', weatherLevel(state.wind), t, 0.4, 0.002)
     this.setParam('river', weatherLevel(state.river), t, 0.4, 0.002)
-    this.setParam('agl', Math.max(0, state.altitudeAgl ?? 0), t, 0.3, 0.5)
+    const agl = state.altitudeAgl === undefined ? 0 : Number.isFinite(state.altitudeAgl) ? Math.max(0, state.altitudeAgl) : NaN
+    this.setParam('agl', agl, t, 0.3, 0.5)
 
     this.place(state, t, dt)
   }
@@ -405,9 +408,11 @@ export class Sound {
     const cabin = inside ? 1 - 0.35 * open : 0
     mix.set(cabin, inside && this._headset)
     // Rain drums on the airframe over the seat; standing beside the airplane you still hear it
-    // on the wing, and a few steps away only the rain in the open.
-    const shelter = inside ? 1 : 0.6 * clamp01(1 - (Math.sqrt(seatWorld.distanceToSquared(headAt)) - 1.5) / 6)
-    this.setParam('shelter', shelter, t, 0.15, 0.005)
+    // on the wing, and a few steps away only the rain in the open. Dry callers never touch shelter.
+    if ((this.paramLast.rain ?? 0) > 0) {
+      const shelter = inside ? 1 : 0.6 * clamp01(1 - (Math.sqrt(seatWorld.distanceToSquared(headAt)) - 1.5) / 6)
+      this.setParam('shelter', shelter, t, 0.15, 0.005)
+    }
     // HRTF places the airplane around you outside. In the seat every source is within arm's reach
     // and goes through the cabin anyway; equal-power panning costs a fraction of the audio thread.
     const panning: PanningModelType = inside ? 'equalpower' : 'HRTF'

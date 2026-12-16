@@ -192,7 +192,7 @@ type NumField = { readonly kind: 'num'; readonly min: number; readonly max: numb
 type MatField = { readonly kind: 'material'; readonly families?: readonly MaterialFamily[]; readonly default?: MaterialId }
 type EnumField = { readonly kind: 'enum'; readonly values: readonly string[]; readonly default?: string }
 type BoolField = { readonly kind: 'bool'; readonly default?: boolean }
-type Field = NumField | MatField | EnumField | BoolField
+type Field = { kind: 'bores'; default: string } | NumField | MatField | EnumField | BoolField
 type Schema = Readonly<Record<string, Field>>
 
 const num = (min: number, max: number, def?: number): NumField => ({ kind: 'num', min, max, default: def })
@@ -220,6 +220,9 @@ function validate(type: string, schema: Schema, input: Readonly<Record<string, u
         if (!isMaterialId(v)) throw new Error(`${type}.${key}: unknown material "${String(v)}"`)
         if (f.families?.length && !f.families.includes(material(v).family))
           throw new Error(`${type}.${key}: ${v} is not ${f.families.join(' or ')}`)
+        break
+      case 'bores':
+        if (typeof v !== 'string' || v.length > 4096) throw new Error('Invalid drill pattern')
         break
       case 'enum':
         if (typeof v !== 'string' || !f.values.includes(v)) throw new Error(`${type}.${key}: expected one of ${f.values.join(', ')}`)
@@ -418,23 +421,59 @@ export const squareTube = define<{ sideMm: number; wallMm: number; lengthM: numb
   },
 )
 
+// Millimetres from plate centre, in drilling order. Port names stay stable when
+// the next hole is drilled. Old drawings omit this field and keep their gross mass.
+export function drillPattern(data: string): [number, number, number][] {
+  const rows: unknown = JSON.parse(data)
+  if (!Array.isArray(rows) || rows.length > 64) throw Error('Up to 64 extra holes per plate')
+  return rows.map(row => {
+    if (!Array.isArray(row) || row.length !== 3 || !row.every(Number.isFinite) || row[2] < 1 || row[2] > 100)
+      throw Error('Expected X, Z and a 1–100 mm drill diameter')
+    return [row[0], row[1], row[2]]
+  })
+}
+
 /** Flat sheet or plate in the X-Z plane, normal +Y, with a bolt hole inset at each corner. */
-export const sheetPlate = define<{ widthM: number; heightM: number; thicknessMm: number; material: MaterialId; holeMm: number }>(
+export const sheetPlate = define<{ bores: string; widthM: number; heightM: number; thicknessMm: number; material: MaterialId; holeMm: number }>(
   'sheet-plate',
-  { widthM: num(0.005, 10), heightM: num(0.005, 10), thicknessMm: num(0.2, 200), material: mat(), holeMm: num(2, 40, 6.35) },
+  { bores: { kind: 'bores', default: '[]' }, widthM: num(0.005, 10), heightM: num(0.005, 10), thicknessMm: num(0.2, 200), material: mat(), holeMm: num(2, 40, 6.35) },
   (p) => {
     const t = p.thicknessMm * MM
     const w = p.widthM, h = p.heightM
     const mat0 = material(p.material)
-    const mass = mat0.density * w * h * t
+    let mass = mat0.density * w * h * t
+    const geometry = box(mass, [w, t, h])
+    const inertia = geometry.inertia
+    const com: Vec3 = [0, 0, 0]
     const inset = Math.min(w, h) * 0.25 > 2.5 * p.holeMm * MM ? 2.5 * p.holeMm * MM : Math.min(w, h) * 0.25
     const holes = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz], i) =>
       port(`hole-${i + 1}`, 'bolt-hole', [sx * (w / 2 - inset), 0, sz * (h / 2 - inset)], Y, { boltDiameterMm: p.holeMm, thicknessMm: p.thicknessMm, tangent: X }),
     )
+    for (const [mmX, mmZ, diameter] of drillPattern(p.bores)) {
+      const x = mmX * MM, z = mmZ * MM, r = diameter * MM / 2
+      if (Math.abs(x) + r >= w / 2 || Math.abs(z) + r >= h / 2) throw Error('Drill breaks through plate edge')
+      if (holes.some(hole => Math.hypot(x - hole.position[0], z - hole.position[2]) <= r + hole.boltDiameterMm! * MM / 2))
+        throw Error('Drill overlaps an existing hole')
+      holes.push(port('drill-' + (holes.length - 3), 'bolt-hole', [x, 0, z], Y, { boltDiameterMm: diameter, thicknessMm: p.thicknessMm, tangent: X }))
+      const m = mat0.density * Math.PI * r * r * t
+      mass -= m
+      com[0] -= m * x
+      com[2] -= m * z
+      inertia[0] -= m * (r * r / 4 + t * t / 12 + z * z)
+      inertia[4] -= m * (r * r / 2 + x * x + z * z)
+      inertia[8] -= m * (r * r / 4 + t * t / 12 + x * x)
+      inertia[2] += m * x * z
+    }
+    com[0] /= mass
+    com[2] /= mass
+    inertia[0] -= mass * com[2] ** 2
+    inertia[4] -= mass * (com[0] ** 2 + com[2] ** 2)
+    inertia[8] -= mass * com[0] ** 2
+    inertia[6] = inertia[2] += mass * com[0] * com[2]
     return {
       name: `${p.thicknessMm} mm ${mat0.name} plate, ${w} × ${h} m`,
-      material: p.material, bought: false, massKg: mass, com: [0, 0, 0],
-      ...box(mass, [w, t, h]),
+      material: p.material, bought: false, massKg: mass, com,
+      ...geometry,
       specificHeat: mat0.specificHeat,
       ports: [
         port('top', 'face', [0, t / 2, 0], Y, { areaM2: w * h, tangent: X }),
@@ -817,6 +856,34 @@ export const hingeLeaf = define<{ pinDiameterMm: number; leafLengthMm: number; l
         port('knuckle', 'bolt-hole', [0, 0, 0], X, { boltDiameterMm: p.pinDiameterMm, thicknessMm: p.leafLengthMm, seatM: 0 }),
         port('leaf', 'face', [0, -t / 2, W / 2], NY, { areaM2: L * W, tangent: X }),
         port('screw', 'bolt-hole', [0, 0, W * 0.6], Y, { boltDiameterMm: 4.8, thicknessMm: p.thicknessMm }),
+      ],
+    }
+  },
+)
+
+/** Self-contained hand pump with reservoir and a release valve. */
+export const handPump = define<{ flowLpm: number; reliefMPa: number }>(
+  'hand-pump', { flowLpm: num(0.1, 3, 1.5), reliefMPa: num(1, 30, 8) },
+  () => ({
+    name: 'Hydraulic hand pump', bought: true, specificHeat: material('steel-4130').specificHeat, material: 'steel-4130',
+    massKg: 3.6, com: [0, 0, 0], ...box(3.6, [0.28, 0.1, 0.1]),
+    ports: [port('out', 'fluid', [0.14, 0, 0], X, { diameterMm: 6 }), port('base', 'face', [0, -0.05, 0], NY)],
+  }),
+)
+
+/** Single acting cylinder with integral guide. Carriage slides along local X. */
+export const hydraulicSlide = define<{ lengthM: number; boreMm: number }>(
+  'hydraulic-slide', { lengthM: num(0.15, 3, 0.9), boreMm: num(8, 80, 20) },
+  p => {
+    const d = (p.boreMm + 12) * MM
+    const mass = material('steel-4130').density * (d * d - Math.PI * (p.boreMm * MM / 2) ** 2) * p.lengthM
+    return {
+      name: 'Hydraulic lift rail', bought: true, specificHeat: material('steel-4130').specificHeat, material: 'steel-4130',
+      massKg: mass, com: [0, 0, 0], ...box(mass, [p.lengthM, d, d]),
+      ports: [
+        port('in', 'fluid', [-p.lengthM / 2 + 0.04, 0, d / 2], Z, { diameterMm: 6 }),
+        port('track', 'face', [0, d / 2, 0], Y, { tangent: X }),
+        port('base', 'face', [0, -d / 2, 0], NY, { tangent: X }),
       ],
     }
   },
@@ -1462,7 +1529,7 @@ export const rimHalf = define<{ diameterM: number; widthM: number; thicknessMm: 
 export type PartType =
   | 'round-tube' | 'square-tube' | 'sheet-plate' | 'lumber' | 'corrugated-sheet' | 'insulated-panel'
   | 'hex-bolt' | 'ball-bearing' | 'bushing' | 'pillow-block' | 'shaft' | 'spur-gear' | 'pulley' | 'coil-spring' | 'cable-drum'
-  | 'hinge-leaf' | 'linear-rail' | 'linear-carriage'
+  | 'hand-pump' | 'hydraulic-slide' | 'hinge-leaf' | 'linear-rail' | 'linear-carriage'
   | 'battery' | 'dc-motor' | 'dc-generator' | 'wind-rotor' | 'solar-panel' | 'copper-wire' | 'toggle-switch'
   | 'relay' | 'fuse' | 'shunt-regulator' | 'electric-heater' | 'halogen-lamp' | 'thermistor' | 'pressure-sensor' | 'anemometer'
   | 'voltage-sensor' | 'rpm-sensor' | 'comparator' | 'timer' | 'pid-controller' | 'vhf-beacon'

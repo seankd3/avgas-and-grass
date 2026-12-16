@@ -24,6 +24,24 @@ export function join(
     const result = E.snapNode(a, from, to, kind, { axialOffsetM: 0 })
     if (!result.ok) throw Error(result.issues.map((i) => i.message).join(' · '))
     a = E.setPose(a, from.node, result.pose)
+    // A flush face may be anywhere in the mating plane. A rail needs
+    // its centreline and direction to coincide with the carriage too.
+    if (behavior === 'slider' && A.partPort === 'track' && B.partPort === 'track') {
+      const snapped = E.resolvePort(a, from)!
+      const ma = E.portFrame(snapped.partPose, snapped.port)
+      const mb = E.portFrame(B.partPose, B.port)
+      const twist = Math.atan2(
+        E.dot(mb.normal, E.cross(ma.tangent, mb.tangent)),
+        E.dot(ma.tangent, mb.tangent),
+      )
+      const q = E.quatFromAxisAngle(mb.normal, twist)
+      const delta = E.sub(result.pose.position, ma.position)
+      a = E.setPose(
+        a,
+        from.node,
+        E.pose(E.add(mb.position, E.rotate(q, delta)), E.quatMul(q, result.pose.quaternion)),
+      )
+    }
   }
   const gap = E.distance(E.portFrame(A.partPose, A.port).position, E.portFrame(B.partPose, B.port).position)
   return E.connect(a, {

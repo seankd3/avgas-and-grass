@@ -4,6 +4,8 @@ import { Xbox, button, controllers } from '../gamepad'
 import { presets, resize, stock, unique, type Course } from './design'
 import { join, pullTest } from './joins'
 import { Trial, step } from './trial'
+import { drill, drillPlan, saw } from './tools'
+import type { Field } from './ground'
 import { viewport } from './view'
 
 const $ = (id: string) => document.getElementById(id)!
@@ -133,11 +135,12 @@ function refresh(reframe = false) {
   )
   ;($('undo') as HTMLButtonElement).disabled = !undo.length
   ;($('redo') as HTMLButtonElement).disabled = !redo.length
+  ;($('valley') as HTMLButtonElement).disabled = !c.parts.length || site.value === 'bench'
   ;($('run') as HTMLButtonElement).disabled = !c.parts.length
   select(ids)
 }
 function edit(next: E.Assembly, selection: string[] = [], reframe = false, record = true) {
-  if (testing) return
+  if (testing || loading) return
   const c = E.compileAssembly(next)
   if (c.parts.length > 300 || c.connections.length > 750)
     throw Error('Workshop capacity is 300 parts and 750 connections')
@@ -158,7 +161,7 @@ function load(next: E.Assembly, course: Course = 'bench') {
   edit(next, [], true)
 }
 function history(source: E.Assembly[], dest: E.Assembly[]) {
-  if (testing || !source.length) return
+  if (testing || loading || !source.length) return
   dest.push(a)
   edit(source.pop()!, [], true, false)
 }
@@ -222,6 +225,8 @@ function select(next: string[]) {
   ids = next
   view.select(ids, testing ? 'select' : tool)
   list()
+  $('plan').hidden = true
+  $('plan').replaceChildren()
   panel.replaceChildren()
   panel.scrollTop = 0
   const node = a.nodes.find((n) => n.id === ids[0])
@@ -244,7 +249,7 @@ function select(next: string[]) {
     el('h3', 'Field trials')
     el(
       'p',
-      'Test a rigid layout on the runway, lake or in the air. Hold W for power. Switch to Test bench for stationary loads and circuits.',
+      'Choose Runway, Lake or Air launch. Test here or take a Field run into the valley. Hold W for power. The test bench measures loads and circuits.',
     )
     el('p', 'Forward +X   /   Up +Y   /   Right +Z')
     return
@@ -292,6 +297,7 @@ function select(next: string[]) {
   if (node.kind === 'part') {
     const part = node.part
     el('p', part.name + ' · ' + part.massKg.toFixed(3) + ' kg')
+    handTools(node)
     const update = (key: string, v: E.ParamValue) => {
       try {
         edit(resize(a, node.id, { [key]: v }), ids)
@@ -303,6 +309,7 @@ function select(next: string[]) {
     for (const [k, f] of Object.entries(E.partSchema(part.type))) {
       const v = part.params[k],
         label = pretty(k)
+      if (f.kind === 'bores') continue
       if (f.kind === 'num') {
         const e = field(label, Number(v), (n) => update(k, n))
         e.min = String(f.min)
@@ -330,11 +337,18 @@ function select(next: string[]) {
     if (link.fastener) {
       const f = link.fastener,
         bolt = f.bolt.fastener!
+      const adjust = (k: string, n: number) => {
+        const fastener = { ...f, bolt: E.hexBolt({ ...f.bolt.params, [k]: n }) }
+        const scroll = panel.scrollTop
+        edit(E.connect(E.disconnect(a, link.id), { ...link, fastener }), ids)
+        panel.scrollTop = scroll
+      }
+      el('h3', 'Torque wrench')
+      const wrench = row()
+      cmd('− 1 N·m', () => adjust('torqueNm', Math.max(0, bolt.torqueNm - 1)), wrench)
+      cmd('+ 1 N·m', () => adjust('torqueNm', bolt.torqueNm + 1), wrench)
       for (const k of ['torqueNm', 'diameterMm', 'lengthMm'] as const)
-        field(pretty(k), bolt[k], (n) => {
-          const fastener = { ...f, bolt: E.hexBolt({ ...f.bolt.params, [k]: n }) }
-          edit(E.connect(E.disconnect(a, link.id), { ...link, fastener }), ids)
-        })
+        field(pretty(k), bolt[k], (n) => adjust(k, n))
       el('output', bolt.preloadN.toFixed(0) + ' N clamp · ' + bolt.pitchMm + ' mm pitch')
     }
   }
@@ -347,6 +361,100 @@ function select(next: string[]) {
     }),
   )
 }
+function handTools(node: E.PartNode) {
+  const part = node.part
+  const bar = row()
+  function begin(name: string) {
+    panel.replaceChildren()
+    panel.scrollTop = 0
+    el('small', node.id)
+    el('h2', name)
+    choose('select')
+  }
+  const done = () => cmd('Done', () => select(ids))
+  if (part.type === 'sheet-plate')
+    cmd(
+      'Drill',
+      () => {
+        begin('Hand drill')
+        $('hint').textContent =
+          'Click to mark   ·   Enter exact dimensions in the inspector   ·   Esc to close'
+        el('p', 'Mark the plate or enter millimetres from centre. +X runs right and +Z runs down.')
+        const x = field('X · mm', 0),
+          z = field('Z · mm', 0),
+          bit = field('Bit Ø · mm', 8.5)
+        drillPlan($('plan'), part, x, z, bit)
+        cmd('Drill through', () => {
+          edit(drill(a, node, x.valueAsNumber, z.valueAsNumber, bit.valueAsNumber), ids)
+          message(
+            'Drilled ' + bit.value + ' mm through ' + node.id + '   /   Use Join ports to fit hardware.',
+          )
+        }).className = 'key'
+        done()
+        el('h3', 'Hole centres · mm')
+        for (const p of part.ports)
+          if (p.kind === 'bolt-hole')
+            el(
+              'output',
+              p.id + '   ' + (p.position[0] * 1000).toFixed(2) + '   ' + (p.position[2] * 1000).toFixed(2),
+            )
+      },
+      bar,
+    )
+  if (['square-tube', 'round-tube', 'shaft', 'lumber'].includes(part.type))
+    cmd(
+      'Saw',
+      () => {
+        begin(part.type === 'lumber' ? 'Hand saw' : 'Hacksaw')
+        const mm = Number(part.params.lengthM) * 1000
+        el('p', 'Measure from the −X end. Trim the far end and discard the offcut.')
+        el('output', 'Stock   ' + mm.toFixed(1) + ' mm')
+        const cut = field('Keep · mm', mm / 2)
+        const result = el('output')
+        const show = () => {
+          result.textContent =
+            'Removed   ' + (part.massKg * (1 - cut.valueAsNumber / mm) * 1000).toFixed(1) + ' g'
+        }
+        cut.oninput = show
+        show()
+        cmd('Cut stock', () => edit(saw(a, node, cut.valueAsNumber), ids)).className = 'key'
+        done()
+      },
+      bar,
+    )
+  if (part.ports.length)
+    cmd(
+      'Measure',
+      () => {
+        begin('Calipers')
+        const ends = runtime.compiled.parts.flatMap((p) =>
+          p.spec.ports.map((port) => ({
+            name: p.path + ' · ' + port.id,
+            at: E.worldPort(p, port.id).position,
+          })),
+        )
+        const names = ends.map((e) => e.name)
+        const first = ends.findIndex((e) => e.name === node.id + ' · ' + part.ports[0].id)
+        const from = options(names, names[first], 'From')
+        const to = options(names, names[(first + 1) % names.length], 'To')
+        const output = el('output')
+        function read() {
+          const delta = E.sub(ends[to.selectedIndex].at, ends[from.selectedIndex].at)
+          output.textContent =
+            'Span   ' +
+            (E.length(delta) * 1000).toFixed(2) +
+            ' mm\n' +
+            delta.map((v, i) => 'XYZ'[i] + '   ' + (v * 1000).toFixed(2)).join('\n')
+        }
+        from.onchange = to.onchange = read
+        read()
+        done()
+      },
+      bar,
+    )
+  if (!bar.childElementCount) bar.remove()
+}
+
 function connect(node: E.ComponentNode) {
   panel.replaceChildren()
   panel.scrollTop = 0
@@ -378,6 +486,12 @@ function connect(node: E.ComponentNode) {
       add('Length mm', 38)
       add('Torque N·m', 10)
     }
+    if (method.value === 'slider' || method.value === 'hinge')
+      el(
+        'p',
+        'The From part and its fixed connections move together. Choose the stationary support as Target.',
+        fields,
+      )
     if (method.value === 'wire') add('Wire AWG', 12)
   }
   function methods() {
@@ -422,7 +536,10 @@ function connect(node: E.ComponentNode) {
   cmd('Cancel', () => select(ids))
 }
 function instrument(n?: E.ComponentNode) {
-  el('h2', site.selectedOptions[0].text)
+  el(
+    'h2',
+    trial?.field ? (trial.site === 'water' ? 'Loon Lake' : 'Spruce Creek') : site.selectedOptions[0].text,
+  )
   const bar = row()
   cmd(
     playing ? 'Pause' : 'Resume',
@@ -435,11 +552,13 @@ function instrument(n?: E.ComponentNode) {
   cmd(
     'Reset test',
     () => {
+      const field = trial?.field
       stop()
-      start()
+      start(field)
     },
     bar,
   )
+  if (trial?.field) cmd('Full view · H', toggleFull).disabled = !playing
   status = el('output')
   el('h3', 'Live probe')
   display = el('output')
@@ -479,7 +598,10 @@ function instrument(n?: E.ComponentNode) {
     })
   }
   $('hint').textContent = trial
-    ? 'W power   A/D steer   ↑/↓ pitch   Space brake   Esc stop'
+    ? 'W power   A/D steer   ↑/↓ pitch   Space brake   ' +
+      (trial.rig.lifts.length ? 'E lift   Q lower   ' : '') +
+      (trial.field ? 'H view   ' : '') +
+      'Esc stop'
     : 'Select any part to probe it. Flip switches under Conditions.'
   probe()
 }
@@ -495,6 +617,13 @@ function probe() {
       ' m travelled\n' +
       trial.body.worldCom().y.toFixed(2) +
       ' m elevation'
+    for (const lift of trial.rig.lifts)
+      status.textContent +=
+        '\n' +
+        (lift.stroke * 1000).toFixed(0) +
+        ' mm   ' +
+        (lift.connected ? lift.pressure.toFixed(2) + ' MPa' : 'Uncoupled')
+    $('gauges').textContent = status.textContent.trim()
   }
   const id = ids[0]
   const probeable = id && runtime.compiled.parts.some((p) => p.path === id || p.path.startsWith(id + '/'))
@@ -520,7 +649,47 @@ function changeList(parts: boolean) {
   list()
   $('list').scrollTop = 0
 }
-function start() {
+let sequence = 0,
+  loading = 0
+function toggleFull() {
+  if (trial?.field && playing) document.body.classList.toggle('full')
+}
+function lock(locked: boolean) {
+  for (const id of [
+    'drawing',
+    'import',
+    'course',
+    'stock',
+    'undo',
+    'redo',
+    'translate',
+    'rotate',
+    'select',
+    'valley',
+  ])
+    ($(id) as HTMLButtonElement).disabled = locked
+}
+async function fieldRun() {
+  const ticket = (loading = ++sequence)
+  lock(true)
+  select([])
+  panel.replaceChildren()
+  el('h2', 'Field run')
+  el('p', 'Loading the landscape…')
+  $('run').textContent = 'Cancel'
+  message('Preparing the valley…')
+  try {
+    const field = await view.launch(site.value === 'water')
+    if (loading !== ticket) return
+    start(field)
+    loading = 0
+  } catch (e) {
+    if (ticket !== sequence || (!loading && !testing)) return
+    stop()
+    message(String(e), true)
+  }
+}
+function start(field?: Field) {
   if (testing) return
   const machine = E.createMachineRuntime(a, { env })
   const course = site.value as Course
@@ -529,13 +698,12 @@ function start() {
 
   if (!machine.compiled.parts.length) throw Error('Add a part to test')
   acc = 0
-  trial = course === 'bench' ? undefined : new Trial(machine, course)
+  trial = course === 'bench' ? undefined : new Trial(machine, course, field)
   runtime = machine
   testing = playing = true
   keys.clear()
   $('run').textContent = '■ Stop'
-  for (const id of ['drawing', 'import', 'course', 'stock', 'undo', 'redo', 'translate', 'rotate', 'select'])
-    ($(id) as HTMLButtonElement).disabled = true
+  lock(true)
   changeList(false)
   view.build(a, runtime.compiled, true, trial)
   select(ids.length ? [ids[0]] : [a.nodes[0].id])
@@ -545,17 +713,20 @@ function start() {
   else
     message(
       trial
-        ? 'All parts held in one rigid layout. W closes the switches.'
+        ? (field
+            ? (course === 'water' ? 'Loon Lake' : 'Spruce Creek') + '   /   Field run'
+            : 'Proving ground') + '   ·   W closes the switches.'
         : 'Bench running · click a part to inspect live measurements',
     )
 }
 function stop() {
+  loading = 0
+  document.body.classList.remove('full')
   trial?.dispose()
   trial = undefined
   testing = playing = false
   $('run').textContent = '▶ Test'
-  for (const id of ['drawing', 'import', 'course', 'stock', 'undo', 'redo', 'translate', 'rotate', 'select'])
-    ($(id) as HTMLButtonElement).disabled = false
+  lock(false)
   refresh(true)
 }
 function save(d: E.Assembly) {
@@ -568,7 +739,12 @@ function save(d: E.Assembly) {
   list()
 }
 click('save', () => save(a))
-click('run', () => (testing ? stop() : start()))
+click('run', () => (testing || loading ? stop() : start()))
+site.onchange = () => {
+  ;($('valley') as HTMLButtonElement).disabled = !a.nodes.length || site.value === 'bench'
+  remember()
+}
+click('valley', () => void fieldRun())
 click('fit', () => view.frame())
 click('focus', () => view.frame(ids[0]))
 click('undo', () => history(undo, redo))
@@ -585,7 +761,7 @@ open.onchange = () =>
     else if (k)
       load(
         presets[k as keyof typeof presets](),
-        k === 'Trail buggy' || k === 'Lifter'
+        k === 'Trail buggy' || k === 'Lift truck' || k === 'Bush trailer' || k === 'Lifter'
           ? 'runway'
           : k === 'Lake skimmer'
             ? 'water'
@@ -616,9 +792,10 @@ file.onchange = async () => {
   }
 }
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') return testing ? stop() : select([])
+  if (e.key === 'Escape') return testing || loading ? stop() : select([])
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
   keys.add(e.code)
+  if (!e.repeat && e.code === 'KeyH') toggleFull()
   if (testing && e.code === 'Space') e.preventDefault()
   if (e.code === 'KeyF') view.frame(ids[0])
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
@@ -631,6 +808,7 @@ window.addEventListener('blur', () => {
   keys.clear()
   if (playing) {
     playing = false
+    document.body.classList.remove('full')
     select(ids)
   }
 })
@@ -647,6 +825,7 @@ function loop(now: number) {
       power: keys.has('KeyW') || pad.throttle > 0.1,
       steer: E.clamp(+keys.has('KeyD') - +keys.has('KeyA') + pad.moveX, -1, 1),
       pitch: E.clamp(+keys.has('ArrowUp') - +keys.has('ArrowDown') - pad.moveY, -1, 1),
+      valve: +keys.has('KeyE') - +keys.has('KeyQ'),
       brake: keys.has('Space') || pad.down(button.a),
     }
     acc += dt

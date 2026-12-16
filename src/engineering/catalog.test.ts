@@ -3,6 +3,8 @@ import * as E from './index'
 
 // One sample of every catalogue part, by type.
 const samples: Record<E.PartType, E.PartSpec> = {
+  'hand-pump': E.handPump(),
+  'hydraulic-slide': E.hydraulicSlide(),
   'round-tube': E.roundTube({ odMm: 25.4, wallMm: 0.89, lengthM: 1, material: 'steel-4130' }),
   'square-tube': E.squareTube({ sideMm: 25.4, wallMm: 1.65, lengthM: 1, material: 'al-6061-t6' }),
   'sheet-plate': E.sheetPlate({ widthM: 1, heightM: 0.5, thicknessMm: 1.6, material: 'al-2024-t3' }),

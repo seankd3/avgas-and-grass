@@ -8,7 +8,7 @@ Use Node 22.12+ and npm. Run `npm ci`, then `npm run dev`. Open [the game](http:
 
 ## Vehicle workshop
 
-Choose **Vehicle workshop** or [open the workshop directly](http://127.0.0.1:5177/workshop.html). Try the electric buggy, lake skimmer, survey glider or Lifter, or start with an empty bench. [Workshop controls and simulation limits](docs/WORKSHOP.md).
+Choose **Vehicle workshop** or [open the workshop directly](http://127.0.0.1:5177/workshop.html). Drill a hitch, tow the Bush trailer or pump the Lift truck platform. Choose **Field run** to drive or fly your own build at Spruce Creek or launch on Loon Lake. [Workshop controls and simulation limits](docs/WORKSHOP.md).
 
 ## Xbox controller
 

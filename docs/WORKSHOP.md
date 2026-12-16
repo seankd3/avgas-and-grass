@@ -20,10 +20,26 @@ The first drawing is an electric buggy. Pick the battery, press **Test** and hol
 
 **Range.** The buggy and four-rotor Lifter start on the runway. The skimmer starts on the lake. The glider launches at 21 m/s above the runway. Hold W for the master switch, A/D to steer, arrows up/down to pitch and Space for wheel brakes. Xbox uses RT, left stick and A in range tests. Editing uses keyboard and mouse. Escape stops the test.
 
+## Hand tools
+
+- Select a plate and choose **Drill**. Click the drawing to mark a centre or enter exact coordinates. The bit removes material, shifts the centre of mass and creates a numbered port for hardware. Dimensions are in millimetres. The four original mounting holes remain part of the stock definition. The 64 additional holes must fit without touching.
+- **Measure** reads the separation between two ports anywhere on the machine, including inside kits. **Saw** shortens tubes, shafts and lumber from the positive X end. The other end stays put. The offcut is discarded and stock mounting patterns recalculate.
+- Use the **Torque wrench** on a fastened connection and watch the clamp load. A turn too far can exceed the bolt's yield limit. Undo reverses tool operations.
+
+## Moving machinery
+
+**Bush trailer.** Hold W and steer through a turn. The trailer follows on its own tires. Inspect the tongue and hitch to see how two drilled plates form a hinge.
+
+**Lift truck.** Hold E to pump the rear platform up, release to hold, and hold Q to open the return valve. Watch stroke and pressure. Disconnect the hose or try a heavier platform and lower the relief pressure. A single acting jack needs gravity or another load to bring it back down.
+
+For a custom build, select the moving part first. Join its port to the support using **hinge** or **slider**. Fixed and fastened parts travel with it. For a guided lift, join a linear carriage's track to a hydraulic slide's track and hose the hand pump outlet to the slide inlet. The slide travels along the rail's local X axis. The carriage must start within the rail ends. Each powered slide needs its own pump. E and Q operate all pumps together.
+
+## Into the valley
+
+Choose **Runway** or **Air launch** for Spruce Creek, or **Lake** for Loon Lake. **Test** runs the drawing on the simple range. **Field run** takes the current drawing into the valley. Drag to look around and zoom with the wheel. H toggles the full view. Escape returns to the bench. Field runs use a separate clear afternoon in the game's landscape. Terrain, water, trees and buildings affect the vehicle. Career progress, placed camps and inventory stay separate.
+
 ## Simulation limits
 
-The bench uses the engineering graph for static strength, power, shafts, heat and signals. The proving ground holds the layout together as one rigid fixture, including parts without structural connections. Links do not articulate or break the chassis apart during driving. Drawing errors such as a binding axle block range launch.
+The bench uses the engineering graph for static strength, power, shafts, heat and signals. Driving keeps loose parts on the main jig. Each moving branch has one parent joint. Closed linkages are rejected. Directly linked bodies ignore mutual collisions. Joints do not fracture. Hydraulic flow, fluid compliance and pressure relief are approximations for a pump and one cylinder. The tools work through measurements and drawings. Machining is limited to stock cuts and round bores.
 
-Rapier integrates the body and non-wheel contacts. Tires use spring contact with slip-limited traction. Front wheels steer. A motor attached to a tire hub or fan drives the shared shaft. Range switches close together. A powered wind rotor approximates a reversible fan. Tilt and steering act on vertical fans and lake propulsion. A flat plate model samples both halves of each sheet for lift and drag. Aft sheets act as tail controls and wide forward panels bank. Box parts on the lake displace water at four sample points. These are experimental game models. They have no aircraft performance or structural certification. Hardware is a combined bolt, washer and nut. The component meshes simplify some internal shapes.
-
-The shop is a prototype for developing vehicles independently of the live world. Freeform machining, individual hand tools, hydraulic circuits, moving structural joints and using the resulting vehicles in the valley remain future work.
+Rapier integrates each body and its non-wheel contacts. Collision shapes and aerodynamic surfaces approximate the stock envelope. Tires use spring contact with slip-limited traction. Front wheels steer. A motor attached to a tire hub or fan drives the shared shaft. Range switches close together. A powered wind rotor approximates a reversible fan. Tilt and steering act on vertical fans and lake propulsion. A flat plate model samples both halves of each sheet for lift and drag. Aft sheets act as tail controls and wide forward panels bank. Box parts in water displace water at four sample points. These are experimental game models. They have no aircraft performance or structural certification. Hardware is a combined bolt, washer and nut. The component meshes simplify some internal shapes.

@@ -1,9 +1,11 @@
 import R from '@dimforge/rapier3d-compat'
 import { Quaternion, Vector3 } from 'three'
 import * as E from '../engineering'
+import { chassis } from './chassis'
+import { ground, type Field } from './ground'
 import type { Course } from './design'
 
-export type Input = { power: boolean; steer: number; pitch: number; brake: boolean }
+export type Input = { power: boolean; steer: number; pitch: number; brake: boolean; valve?: number }
 export const step = 1 / 120
 const up = new Vector3(0, 1, 0)
 const v = (a: E.Vec3) => new Vector3(...a)
@@ -12,13 +14,11 @@ export function size(s: E.Shape): E.Vec3 {
   return s.kind === 'box' ? s.size : [s.length, s.radius * 2, s.radius * 2]
 }
 
-// A rigid jig holds the layout. Components own mass and contact geometry. The
-// same electrical/mechanical runtime runs free on the bench and under load here.
 export class Trial {
   world = new R.World({ x: 0, y: -E.STANDARD_GRAVITY, z: 0 })
-  body = this.world.createRigidBody(
-    R.RigidBodyDesc.dynamic().setAngularDamping(0.15).setLinearDamping(0.01).setCanSleep(false),
-  )
+  readonly rig
+  readonly body
+  readonly terrain: ReturnType<typeof ground> | undefined
   distance = 0
   private readonly points
   private readonly tires
@@ -26,6 +26,7 @@ export class Trial {
   constructor(
     readonly machine: E.MachineRuntime,
     readonly site: Exclude<Course, 'bench'>,
+    readonly field?: Field,
   ) {
     this.world.timestep = step
     const { compiled, model } = machine
@@ -34,95 +35,124 @@ export class Trial {
       this.world.free()
       throw Error('Repair before testing · ' + problem)
     }
-    const ground = site === 'water' ? -20 : 0
-    this.world.createCollider(R.ColliderDesc.cuboid(5000, 1, 5000).setTranslation(0, ground - 1, 0))
-    let lowest = Infinity
-    this.points = compiled.parts
-      .filter((p) => p.massKg > 0)
-      .map((p) => {
-        const pos = v(p.com),
-          q = new Quaternion(...p.pose.quaternion)
-        const spec = p.spec,
-          [x, y, z] = size(spec.shape)
-        const axis = new Vector3(1, 0, 0).applyQuaternion(q),
-          normal = up.clone().applyQuaternion(q)
-        const span = new Vector3(0, 0, 1).applyQuaternion(q)
-        const tire = spec.type === 'tire',
-          disc = spec.type === 'wind-rotor'
-        const desc =
-          spec.shape.kind === 'box'
-            ? R.ColliderDesc.cuboid(x / 2, y / 2, z / 2)
-            : R.ColliderDesc.cylinder(x / 2, y / 2)
-        const cq = q.clone()
-        if (spec.shape.kind === 'cylinder')
-          cq.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 2))
+    try {
+      this.rig = chassis(this.world, compiled)
+      this.body = this.rig.root
+      this.terrain = field && ground(this.world, field)
+      if (!field)
         this.world.createCollider(
-          desc
-            .setTranslation(...p.com)
-            .setRotation(cq)
-            .setMass(p.massKg)
-            .setSensor(tire || disc),
-          this.body,
+          R.ColliderDesc.cuboid(5000, 1, 5000).setTranslation(0, site === 'water' ? -21 : -1, 0),
         )
-        lowest = Math.min(
-          lowest,
-          pos.y - (Math.abs(axis.y) * x + Math.abs(normal.y) * y + Math.abs(span.y) * z) / 2,
+      this.terrain?.update(0, 0)
+      let lowest = Infinity
+      this.points = compiled.parts
+        .filter((p) => p.massKg > 0)
+        .map((p) => {
+          const pos = v(p.com),
+            q = new Quaternion(...p.pose.quaternion)
+          const spec = p.spec,
+            [x, y, z] = size(spec.shape)
+          const axis = new Vector3(1, 0, 0).applyQuaternion(q),
+            normal = up.clone().applyQuaternion(q)
+          const span = new Vector3(0, 0, 1).applyQuaternion(q)
+          const tire = spec.type === 'tire',
+            disc = spec.type === 'wind-rotor'
+          const desc =
+            spec.shape.kind === 'box'
+              ? R.ColliderDesc.cuboid(x / 2, y / 2, z / 2)
+              : R.ColliderDesc.cylinder(x / 2, y / 2)
+          const cq = q.clone()
+          if (spec.shape.kind === 'cylinder')
+            cq.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 2))
+          this.world.createCollider(
+            desc
+              .setTranslation(...p.com)
+              .setRotation(cq)
+              .setMass(p.massKg)
+              .setSensor(tire || disc),
+            this.rig.of(p.path),
+          )
+          lowest = Math.min(
+            lowest,
+            pos.y - (Math.abs(axis.y) * x + Math.abs(normal.y) * y + Math.abs(span.y) * z) / 2,
+          )
+          const group = model.groups[model.groupOf.get(p.path) ?? -1]
+          const sign = group?.members.find((m) => m.part === p.path)?.sign ?? 1
+          const samples = []
+          if ((field || site === 'water') && spec.shape.kind === 'box') {
+            for (const i of [-1, 1])
+              for (const k of [-1, 1])
+                samples.push(
+                  pos
+                    .clone()
+                    .addScaledVector(axis, i * x * 0.32)
+                    .addScaledVector(span, k * z * 0.32),
+                )
+          }
+          return { p, pos, axis, normal, group, sign, tire, disc, x, y, z, samples }
+        })
+      if (!Number.isFinite(lowest)) throw Error('Add parts with mass to test')
+      for (const h of compiled.hardware)
+        this.world.createCollider(
+          R.ColliderDesc.ball(0.005)
+            .setTranslation(...h.at)
+            .setSensor(true)
+            .setMass(h.massKg),
+          this.rig.of(compiled.connections.find((c) => c.id === h.connection)!.a.part),
         )
-        const group = model.groups[model.groupOf.get(p.path) ?? -1]
-        const sign = group?.members.find((m) => m.part === p.path)?.sign ?? 1
-        const samples = []
-        if (site === 'water' && spec.shape.kind === 'box') {
-          for (const i of [-1, 1])
-            for (const k of [-1, 1])
-              samples.push(
-                pos
-                  .clone()
-                  .addScaledVector(axis, i * x * 0.32)
-                  .addScaledVector(span, k * z * 0.32),
-              )
-        }
-        return { p, pos, axis, normal, group, sign, tire, disc, x, y, z, samples }
-      })
-    if (!Number.isFinite(lowest)) {
+      const surface = this.terrain?.sample(0, 0)
+      const height = (site === 'water' ? surface?.top : surface?.bed) ?? 0
+      for (const b of this.rig.bodies) {
+        b.recomputeMassPropertiesFromColliders()
+        if (!b.mass()) throw Error('Each moving branch needs mass')
+        b.setTranslation({ x: 0, y: height + (site === 'air' ? 85 : 0.01) - lowest, z: 0 }, true)
+        if (field) b.setRotation(new Quaternion().setFromAxisAngle(up, Math.PI / 2), true)
+        if (site === 'air') b.setLinvel(field ? { x: 0, y: 0, z: -21 } : { x: 21, y: 0, z: 0 }, true)
+      }
+      this.tires = this.points.filter((p) => p.tire).length
+      this.initial = this.body.worldCom()
+    } catch (error) {
       this.world.free()
-      throw Error('Add parts with mass to test')
+      throw error
     }
-    for (const h of compiled.hardware)
-      this.world.createCollider(
-        R.ColliderDesc.ball(0.005)
-          .setTranslation(...h.at)
-          .setSensor(true)
-          .setMass(h.massKg),
-        this.body,
-      )
-    this.body.recomputeMassPropertiesFromColliders()
-    this.tires = this.points.filter((p) => p.tire).length
-    this.body.setTranslation({ x: 0, y: (site === 'air' ? 85 : 0.01) - lowest, z: 0 }, true)
-    this.initial = this.body.worldCom()
-    if (site === 'air') this.body.setLinvel({ x: 21, y: 0, z: 0 }, true)
   }
 
   tick(input: Input, env: Partial<E.Env> = {}) {
-    const { machine: m, body: b, site } = this
+    const { machine: m, site } = this
     for (const e of m.model.elements) if (e.spec.kind === 'switch') m.setSwitch(e.part, input.power)
     m.step(step, env)
-    b.resetForces(true)
-    b.resetTorques(true)
-    const rot = new Quaternion().copy(b.rotation()),
-      origin = new Vector3().copy(b.translation())
+    const center = this.body.worldCom()
+    this.terrain?.update(center.x, center.z)
+    for (const body of this.rig.bodies) {
+      body.resetForces(true)
+      body.resetTorques(true)
+    }
+    for (const lift of this.rig.lifts) lift.tick(input.valve ?? 0, step)
     const mass = m.compiled.massKg
     const rho = E.airDensity(env.ambientTempC ?? 15)
     for (const { p, pos, normal, axis, group, sign, x, y, z, samples, tire, disc } of this.points) {
+      const b = this.rig.of(p.path)
+      const rot = new Quaternion().copy(b.rotation()),
+        origin = new Vector3().copy(b.translation())
       const point = pos.clone().applyQuaternion(rot).add(origin)
       const vel = new Vector3().copy(b.velocityAtPoint(point))
-      if (tire && site !== 'water' && point.y < y / 2) {
+      const road = tire ? (this.terrain?.sample(point.x, point.z).bed ?? (site === 'water' ? -20 : 0)) : 0
+      if (tire && point.y - road < y / 2) {
+        const contact = this.terrain?.sample
+        const N = contact
+          ? new Vector3(
+              contact(point.x - 0.25, point.z).bed - contact(point.x + 0.25, point.z).bed,
+              0.5,
+              contact(point.x, point.z - 0.25).bed - contact(point.x, point.z + 0.25).bed,
+            ).normalize()
+          : up
         const axle = axis.clone()
         if (pos.x > m.compiled.cg[0]) axle.applyAxisAngle(up, -input.steer * 0.32)
         axle.applyQuaternion(rot)
-        const forward = axle.cross(up).normalize(),
-          side = up.clone().cross(forward)
+        const forward = axle.cross(N).normalize(),
+          side = N.clone().cross(forward)
         const load = mass / this.tires
-        const support = load * Math.max(0, (y / 2 - point.y) * 1100 - vel.y * 40)
+        const support = load * Math.max(0, (y / 2 - point.y + road) * 1100 - vel.dot(N) * 40)
         const r = y / 2,
           I = group.inertia,
           id = group.id
@@ -138,8 +168,8 @@ export class Trial {
         grip.clampLength(0, 0.84 * support)
         const rolling = forward
         m.state.omega[id] -= (sign * step * r * grip.dot(rolling)) / I
-        point.y = 0
-        b.addForceAtPoint(grip.addScaledVector(up, support), point, true)
+        point.y = road
+        b.addForceAtPoint(grip.addScaledVector(N, support), point, true)
       }
       if (disc) {
         const w = m.state.omega[group.id] * sign
@@ -184,7 +214,9 @@ export class Trial {
       }
       for (const local of samples) {
         const at = local.clone().applyQuaternion(rot).add(origin)
-        const wet = E.clamp(0.5 - at.y / y, 0, 1)
+        const waterline = this.terrain?.sample(at.x, at.z)
+        if (waterline && waterline.top <= waterline.bed) continue
+        const wet = E.clamp(0.5 + ((waterline?.top ?? 0) - at.y) / y, 0, 1)
         if (!wet) continue
         const water = new Vector3().copy(b.velocityAtPoint(at))
         const along = axis.clone().applyQuaternion(rot)
@@ -195,9 +227,13 @@ export class Trial {
       }
     }
     this.world.step()
-    const at = b.worldCom()
+    const at = this.body.worldCom()
     this.distance = Math.hypot(at.x - this.initial.x, at.z - this.initial.z)
-    if (!Number.isFinite(this.distance) || Math.abs(at.y) > 5000 || this.distance > 4900)
+    if (
+      !Number.isFinite(this.distance) ||
+      Math.abs(at.y) > 5000 ||
+      this.distance > (this.field ? 30000 : 4900)
+    )
       throw Error('Outside the test range')
   }
   dispose() {

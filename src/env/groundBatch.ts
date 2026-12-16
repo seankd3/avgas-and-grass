@@ -12,6 +12,8 @@ import {
   strips,
   waterWidth,
 } from '../land'
+import { clearFootprint, dryVertex } from './alpine/footprint'
+import { barDeposit } from './water/barSurface'
 import { dressShore, lakeMargin } from './water/lakeMargin'
 import { inland } from '../worldsim'
 import { canopy } from './canopy'
@@ -35,7 +37,11 @@ export function groundBatch(left: number, top: number, size: number) {
     uv.push(u, v)
     return positions.length / 3 - 1
   }
-  const sink = { color, vertex, indices }
+  // Admit complete pieces only. Reserve space for later brush cards while
+  // staying in the existing 16-bit plot batch, even on a crowded fan.
+  const fits = (vertices: number, triangles: number) =>
+    positions.length / 3 + vertices <= 54000 && indices.length + triangles * 3 <= 72000
+  const sink = { color, vertex, indices, fits }
   const stones = random(Math.imul(left, 2971) ^ Math.imul(top, 6113) ^ 389)
   function brush(x: number, y: number, z: number, h: number, tile: number, draw = rng) {
     const angle = draw() * Math.PI
@@ -47,6 +53,7 @@ export function groundBatch(left: number, top: number, size: number) {
       const u = tile / 4,
         i = positions.length / 3
       const lean = h * (draw() - 0.5) * 0.44
+      if (i + 4 >= 65536 || indices.length + 6 > 96000) continue
       vertex(x - dx, y, z - dz, 0.2, u + 0.012, 0.014)
       vertex(x + dx, y, z + dz, 0.24, u + 0.238, 0.014)
       vertex(x + dx + lean, y + h, z + dz, 1.18, u + 0.238, 0.489)
@@ -59,6 +66,19 @@ export function groundBatch(left: number, top: number, size: number) {
     const i = positions.length / 3,
       dx = Math.cos(a),
       dz = Math.sin(a)
+    if (!fits(10, 16)) return false
+    const steps = Math.ceil(len)
+    const reach = Math.hypot(r, len / (2 * steps))
+    for (let k = 0; k < steps; k++) {
+      const t = (k + 0.5) * len / steps
+      if (!clearFootprint(x + dx * t, z + dz * t, reach)) return false
+    }
+    // Validate both end rings, including the taper, before emitting anything.
+    for (let k = 0; k < 5; k++) {
+      const f = Math.cos(k * 1.257) * r
+      if (!dryVertex(x - dz * f, z + dx * f) ||
+          !dryVertex(x + dx * len - dz * f * 0.45, z + dz * len + dx * f * 0.45)) return false
+    }
     for (let k = 0; k < 5; k++) {
       const f = Math.cos(k * 1.257) * r,
         g = Math.sin(k * 1.257) * r
@@ -74,7 +94,9 @@ export function groundBatch(left: number, top: number, size: number) {
         c = i + ((k + 1) % 5) * 2
       indices.push(b, c, b + 1, b + 1, c, c + 1)
     }
-    indices.push(i, i + 2, i + 4, i, i + 4, i + 6, i, i + 6, i + 8)
+    for (const end of [i, i + 1])
+      indices.push(end, end + 2, end + 4, end, end + 4, end + 6, end, end + 6, end + 8)
+    return true
   }
   // Eroded turf along broken stretches of the river. The foot is buried in dry
   // gravel, keeping the tidal intersection and the flight surface intact.
@@ -122,7 +144,15 @@ export function groundBatch(left: number, top: number, size: number) {
     for (let i = 0; i < n; i++) rng()
   }
   const margin = lakeMargin(left, top, size)
-  const shoreSink = { ...sink, brush, limb }
+  // Each dressShore call emits the trunk before its optional root fan.
+  let blocked = false
+  const shoreSink = {
+    ...sink, brush,
+    limb(...args: Parameters<typeof limb>) {
+      if (!blocked) blocked = !limb(...args)
+    },
+  }
+  const deposits = random(Math.imul(left, 1171) ^ Math.imul(top, 8713) ^ 229)
   const candidates = Math.ceil((size * size) / 18)
   for (let k = 0; k < candidates; k++) {
     const x = left + rng() * size,
@@ -133,8 +163,10 @@ export function groundBatch(left: number, top: number, size: number) {
     const high = y > 575
     if (y < 0.08 || (high && !fall)) continue
     const shore = margin?.(x, z, d)
-    if (!shore) scatter(x, y, z, d, high)
-    else {
+    if (!shore) {
+      scatter(x, y, z, d, high)
+      if (d > 5 && d < 68 && y < 6) gravelBar(x, y, z, d)
+    } else {
       // Replay the original candidate so variable-size stones, talus and
       // brush keep their exact draw sequences at all subsequent sites.
       const start = positions.length, first = indices.length
@@ -142,6 +174,7 @@ export function groundBatch(left: number, top: number, size: number) {
       positions.length = colors.length = start
       uv.length = start / 3 * 2
       indices.length = first
+      blocked = false
       if (!pads.some(s => stripDistance(s, x, z) < 12)) dressShore(shoreSink, x, y, z, shore)
     }
   }
@@ -154,15 +187,6 @@ export function groundBatch(left: number, top: number, size: number) {
     apron(u, v) > 7 &&
     !barren(u, v) &&
     !pads.some((s) => stripDistance(s, u, v) < 18)
-  const propSafeFootprint = (cx: number, cz: number, rad: number) => {
-    if (!propSafe(cx, cz)) return false
-    const reach = rad * 1.25
-    for (let i = 0; i < 8; i++) {
-      const a = (i * Math.PI) / 4
-      if (!propSafe(cx + Math.cos(a) * reach, cz + Math.sin(a) * reach)) return false
-    }
-    return true
-  }
   for (let k = 0; k < 28 && positions.length / 3 < 54000; k++) {
     const x = left + propRng() * size
     const z = top + propRng() * size
@@ -171,8 +195,7 @@ export function groundBatch(left: number, top: number, size: number) {
     if (y < 1.6 || y > 430) continue
     if (propRng() < 0.58) {
       const r = 0.62 + propRng() * 0.78
-      if (!propSafeFootprint(x, z, r)) continue
-      scatterStone(sink, propRng, x, z, r, 'boulder')
+      if (!scatterStone(sink, propRng, x, z, r, 'boulder')) continue
       const sat = 1 + Math.floor(propRng() * 2)
       for (let j = 0; j < sat; j++) {
         const a = propRng() * Math.PI * 2
@@ -180,7 +203,7 @@ export function groundBatch(left: number, top: number, size: number) {
         const u = x + Math.cos(a) * dist
         const v = z + Math.sin(a) * dist
         const cr = 0.16 + propRng() * 0.28
-        if (propSafeFootprint(u, v, cr)) scatterStone(sink, propRng, u, v, cr, 'cobble')
+        if (propSafe(u, v)) scatterStone(sink, propRng, u, v, cr, 'cobble')
       }
     } else if (y < 360 && bank(x, z) > 6 && canopy(x, z) > 0.12) {
       const a = propRng() * Math.PI * 2
@@ -191,12 +214,12 @@ export function groundBatch(left: number, top: number, size: number) {
       const mz = z + dz * 0.5
       const ex = x + dx
       const ez = z + dz
-      if (!propSafeFootprint(x, z, 0.3) || !propSafeFootprint(mx, mz, 0.9) || !propSafeFootprint(ex, ez, 0.3)) continue
+      if (!propSafe(mx, mz) || !propSafe(ex, ez)) continue
       const ey = altitude(ex, ez)
       const my = altitude(mx, mz)
       if (Math.abs(ey - y) > 0.85 || Math.abs(my - 0.5 * (y + ey)) > 0.35) continue
       color.setHex(propRng() < 0.5 ? 0x5c4b37 : 0x4c4a34)
-      limb(x, y + 0.12, z, a, len, 0.13 + len * 0.012, ey - y)
+      if (!limb(x, y + 0.12, z, a, len, 0.13 + len * 0.012, ey - y)) continue
       for (let j = 0; j < 2; j++) {
         const t = 0.28 + j * 0.38 + propRng() * 0.12
         const sa = a + (j ? -1 : 1) * (0.45 + propRng() * 0.65)
@@ -204,6 +227,29 @@ export function groundBatch(left: number, top: number, size: number) {
         const sx = x + dx * t, sz = z + dz * t
         if (!propSafe(sx + Math.cos(sa) * slen, sz + Math.sin(sa) * slen)) continue
         limb(sx, y + 0.12 + (ey - y) * t, sz, sa, slen, 0.05, 0.12 + propRng() * 0.36)
+      }
+    }
+  }
+  function gravelBar(x: number, y: number, z: number, d: number) {
+    const bar = barDeposit(x, z, d)
+    if (!bar) return
+    const tangent = Math.atan2(bank(x + 1, z) - d, d - bank(x, z + 1))
+    if (bar.drift && deposits() < 0.32) {
+      const a = tangent + (deposits() - 0.5) * 0.46
+      const len = 3 + deposits() * 5, r = 0.12 + deposits() * 0.12
+      const end = altitude(x + Math.cos(a) * len, z + Math.sin(a) * len)
+      color.setHex(deposits() < 0.7 ? 0xdbc4a0 : 0xc2b497)
+      if (limb(x, y + 0.7 * r, z, a, len, r, end - y - 0.4 * r)) {
+        color.multiplyScalar(0.65)
+        limb(x, y + 0.7 * r, z, a + 2.4, 0.6 + deposits(), r * 0.54, 0.26)
+      }
+    } else if (deposits() < 0.38 * bar.coarse) {
+      // A coarse nose tails off along the flow, leaving the sand spit bare.
+      const r = 0.21 + 0.52 * bar.coarse * deposits()
+      for (let k = 0; k < 4; k++) {
+        const t = k * (r + 0.3), offset = (deposits() - 0.5) * r
+        scatterStone(sink, deposits, x + t * Math.cos(tangent) - offset * Math.sin(tangent),
+          z + t * Math.sin(tangent) + offset * Math.cos(tangent), r / (1 + k * 0.67), 'cobble')
       }
     }
   }
@@ -215,24 +261,19 @@ export function groundBatch(left: number, top: number, size: number) {
         const len = 3.5 + rng() * 7.8
         const dx = Math.cos(a) * len,
           dz = Math.sin(a) * len
-        const lift = Math.max(-y, altitude(x + dx, z + dz) - y) + rng() ** 3 * 0.44
+        const radius = 0.108 + len * 0.016
+        const lift = altitude(x + dx, z + dz) - y - 0.11 + radius * (0.18 + rng() * 0.18)
         color.setHex(rng() < 0.56 ? 0xbfa88a : 0x80614b)
-        limb(x, y + 0.11, z, a, len, 0.108 + len * 0.016, lift)
+        const lodged = limb(x, y + 0.11, z, a, len, radius, lift)
         for (let j = 1; j <= 4; j++) {
           const t = (j + 0.65 * rng()) / 6
-          limb(
-            x + dx * t,
-            y + 0.11 + lift * t,
-            z + dz * t,
-            a + (j % 2 ? 1 : -1) * (0.35 + 0.83 * rng()),
-            len * (0.07 + 0.16 * rng()),
-            0.055,
-            rng() * 0.84,
-          )
+          const angle = a + (j % 2 ? 1 : -1) * (0.35 + 0.83 * rng())
+          const length = len * (0.07 + 0.16 * rng()), rise = rng() * 0.84
+          if (lodged) limb(x + dx * t, y + 0.11 + lift * t, z + dz * t, angle, length, 0.055, rise)
         }
       }
       if (patch + rng() > 0.63) {
-        const radius = 0.26 + rng() ** 2 * (0.65 + patch * 1.22)
+        const radius = 0.18 + rng() ** 2 * (0.36 + patch * 0.66)
         scatterStone(sink, stones, x, z, radius, 'cobble')
         advance(8)
         for (let j = 0; j < 2; j++) {

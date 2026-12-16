@@ -23,6 +23,7 @@ export function transition(parent: BufferGeometry, child: BufferGeometry) {
   let radius2 = bounds.radius ** 2
   const source = new Float32Array(count * 4)
   const target = new Float32Array(count * 4)
+  let active = false
   for (let k = 0; k < count; k++) {
     const x = (pos.getX(k) - coarse.getX(0)) / step
     const z = (pos.getZ(k) - coarse.getZ(0)) / step
@@ -41,6 +42,7 @@ export function transition(parent: BufferGeometry, child: BufferGeometry) {
     const base = 4 * k
     source[base] = pos.getY(k)
     target[base] = source[base] + fade * (height - skirt - source[base])
+    if (fade > 0 && target[base] !== source[base]) active = true
     radius2 = Math.max(radius2,
       (pos.getX(k) - bounds.center.x) ** 2 +
       (target[base] - bounds.center.y) ** 2 +
@@ -50,17 +52,25 @@ export function transition(parent: BufferGeometry, child: BufferGeometry) {
       source[t] = normal.getComponent(k, c)
       const average = (face.getComponent(lo, c) + face.getComponent(hi, c)) * 0.5
       target[t] = source[t] + fade * (average - source[t])
+      if (fade > 0 && target[t] !== source[t]) active = true
     }
   }
   bounds.radius = Math.sqrt(radius2)
+  if (!active) return () => {}
+  const posArr = pos.array as Float32Array
+  const normArr = normal.array as Float32Array
   let previous = 0
   return (amount: number) => {
     if (amount === previous) return
+    if (amount > 0 && amount < 1 && Math.abs(amount - previous) < 0.02) return
     previous = amount
-    const blend = (i: number) => source[i] + amount * (target[i] - source[i])
     for (let k = 0; k < count; k++) {
-      pos.setY(k, blend(k * 4))
-      normal.setXYZ(k, blend(k * 4 + 1), blend(k * 4 + 2), blend(k * 4 + 3))
+      const b = k * 4
+      const v = k * 3
+      posArr[v + 1] = source[b] + amount * (target[b] - source[b])
+      normArr[v] = source[b + 1] + amount * (target[b + 1] - source[b + 1])
+      normArr[v + 1] = source[b + 2] + amount * (target[b + 2] - source[b + 2])
+      normArr[v + 2] = source[b + 3] + amount * (target[b + 3] - source[b + 3])
     }
     pos.needsUpdate = normal.needsUpdate = true
   }

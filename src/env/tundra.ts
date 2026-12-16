@@ -53,8 +53,8 @@ export function groundRelief() {
     const stamps = gravel ? 31000 : 13400
     for (let i = 0; i < stamps; i++) {
       const x = Math.floor(rng() * size), y = Math.floor(rng() * size)
-      const needle = !gravel && rng() < 0.969
-      const length = gravel ? 1.1 + 12 * rng() ** 12 : needle ? 3 + rng() * 6 : 5 + rng() * 9
+      const needle = !gravel && rng() < 0.948
+      const length = gravel ? 1.1 + 12 * rng() ** 12 : needle ? 3 + rng() * 6 : 7 + rng() * 11
       const width = needle ? 0.54 + rng() * 0.61 : length * (0.3 + 0.57 * rng())
       const angle = Math.PI * rng(), c = Math.cos(angle), s = Math.sin(angle)
       const skew = rng() - 0.5
@@ -75,11 +75,14 @@ export function groundRelief() {
           const k = start + 4 * index
           const cover = clamp(edge + 0.45)
           const face = gravel ? Math.min(1, 2.1 * (1 - d)) : 1 - Math.abs(b) * 0.62
-          const rib = !gravel && !needle && Math.abs(b) * width < 0.65 ? 38 : 0
+          // A raised midrib and a curled, scalloped edge on fallen birch leaves.
+          const leaf = !gravel && !needle
+          const rib = leaf && Math.abs(b) * width < 0.65 ? 38 : 0
+          const curl = leaf ? b * b * (0.47 + 0.17 * Math.sin(19 * a)) : 0
           const shade = 1 - 0.39 * (1 - Math.abs(Math.min(0, edge)))
           data[k + 2] = blend(data[k + 2] * shade, value * (0.78 + 0.32 * face) + 23 * dust[index] + rib, cover)
           data[k + 3] = blend(data[k + 3], tint, cover)
-          height[index] = blend(height[index], rise * face + 0.09 * dust[index], cover)
+          height[index] = blend(height[index], rise * face + curl + rib * 0.009 + 0.09 * dust[index], cover)
         }
       }
     }

@@ -1,7 +1,7 @@
 import { blend, clamp, noise } from '../../land'
 
 // Indices in groundModels().cover. Three sprays for upright plants,
-// five for cushions, and 22 for the close blades.
+// five for cushions, and a fan of arched blades up close.
 export const plant = {
   grass: 0, sedge: 1, dwarf: 2, berry: 3, fireweed: 4,
   moss: 5, lichen: 6, reindeer: 7, blades: 8,
@@ -62,6 +62,7 @@ export function groundGroup(site: {
   wet: boolean
   rise: number
   fallen: boolean
+  verge?: boolean
   habitat?: { burnAge: number; dwarfBirch: number }
 }) {
   const { x, z, inner, roll, patch, heath, shade, wet, rise, fallen, habitat } = site
@@ -82,6 +83,11 @@ export function groundGroup(site: {
     if (fallen || light < 0.27) return
     return plant.grass
   }
+  // Trade existing coarse grass slots for flowering drifts and wet tussocks.
+  // Leave the fine grid, litter gaps and shaded forest interior intact.
+  if (light > 0.34 && wet && patch > 0.54 && heath > 0.46 && roll > 0.66) return plant.sedge
+  if (site.verge && light > 0.36 && !wet && patch > 0.49 && roll < 0.31)
+    return heath > 0.56 ? plant.fireweed : plant.dwarf
   if (light > 0.39 && light < 0.64 && roll < 0.5) {
     // A dry burn flowers most after the first few years, before the
     // returning hardwoods shade it out. Keep a few old stands elsewhere.

@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { transmission } from './flora/transmission'
+import { stemHeight, stemMatrix } from './flora/standForm'
 import { crownColor, crownGeometry, crownSampling, sideUV } from './crowns'
 import { scatter } from './scatter'
 import { capacity, coverReach, groundPlots } from './flora/cover'
@@ -28,6 +30,7 @@ function populate(surface: Surface, obstacles: Obstacle[]) {
   scatter(flyway.left, flyway.top, flyway.right, flyway.bottom, 9, (x, z) => {
     const stem = sampleStem(x, z, surface, rng)
     if (!stem) return
+    stem.h = stemHeight(stem.y, stem.id, stem.angle, stem.h)
     const a = Math.floor(x / cellSize),
       b = Math.floor(z / cellSize),
       key = a + ',' + b
@@ -52,7 +55,7 @@ export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, prev
     const vars = 'varying vec2 secondUV; varying vec3 above; varying vec3 weights; varying float visibility;\n'
     shader.vertexShader =
       vars +
-      'uniform float wind; uniform vec3 sun;\n' +
+      'uniform float wind; uniform vec3 sun, wxSun;\n' + transmission +
       sideUV + `
       uniform float previousWind;
       vec3 cardOffset(vec3 view, vec3 right, float w, float h, out vec3 up) {
@@ -143,12 +146,23 @@ export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, prev
           priorCrown=cardOffset(normalize(oldEye),cardRight(oldEye),w,h,oldUp);
         }
         if(dist<260.) priorCrown.x+=sway(previousWind,h,root);
+        priorCrown.xz+=instanceMatrix[1].xz*(priorCrown.y/h);
         priorCrown+=root;
       #endif
       if(dist<260.) offset.x+=sway(wind,h,root);
       vec3 transformed=offset/vec3(w,h,w);
       vec3 tint=vec3(instanceColor.g,instanceColor.b,instanceColor.b*.88);
-      vColor.rgb=tint*clamp(.38+.69*offset.y/h,.38,1.07)*light;
+      vec3 radiance=vec3(light);
+      if(id>=8. && id<14.) {
+        float through=leafTransmission(dot(outward,wxSun),-dot(eye/dist,wxSun));
+        radiance+=vec3(.99,.73,.32)*through*smoothstep(.0,.12,wxSun.y)*smoothstep(.26,.66,offset.y/h);
+      } else if(id<8.) {
+        radiance*=mix(vec3(.77,.89,1.04),vec3(1.),smoothstep(.32,1.,light));
+      } else {
+        // The weathered bole has no chlorophyll tint.
+        tint=vec3(instanceColor.b);
+      }
+      vColor.rgb=tint*clamp(.38+.69*offset.y/h,.38,1.07)*radiance;
     `,
       )
     shader.fragmentShader =
@@ -205,6 +219,17 @@ export function branchMaterial(
           }
         `,
       ).replace(
+        '#include <defaultnormal_vertex>',
+        ground ? '#include <defaultnormal_vertex>' : `
+          // Three's scale-only normal transform omits stem lean. Solve
+          // transpose(instanceMatrix) * n = objectNormal for this basis.
+          mat3 basis = mat3(instanceMatrix);
+          vec2 lateral = (basis[0].xz*objectNormal.x + basis[2].xz*objectNormal.z)
+            / dot(basis[0],basis[0]);
+          float up = (objectNormal.y-dot(basis[1].xz,lateral))/basis[1].y;
+          vec3 transformedNormal = normalMatrix*vec3(lateral.x,up,lateral.y);
+        `,
+      ).replace(
         '#include <begin_vertex>',
         `
       #include <begin_vertex>
@@ -212,7 +237,7 @@ export function branchMaterial(
       vec3 offset = mat3(instanceMatrix)*position;
       float phase = dot(root.xz,vec2(.15,.21));
       float gust = sin(wind*1.9+phase) + .32*sin(.81*wind+phase*.34);
-      leaf = step(0.,flex);
+      leaf = step(0.,flex) * mix(.13,1.,step(.5,flex));
       ${
         ground
           ? `
@@ -222,9 +247,12 @@ export function branchMaterial(
       fade = fine ? smoothstep(9.,${coverReach.inner}.,dist) : smoothstep(21.,${coverReach.outer}.,dist);
       float shade = textureLod(treeShade,root.xz/${shadeSpan}.,0.).r;
       float variation = fract(phase*81.74);
-      vColor.rgb *= mix(vec3(.72,.86,.91),vec3(1.39,1.12,.83),variation)
-        * (.37+.63*shade)*(.18+.78*max(0.,position.y));
-      transformed.x += position.y*position.y*(.061*gust+.028*sin(4.1*wind+phase*7.+offset.z*5.));
+      bool fallen = flex < -1.;
+      float heightLight = fallen ? .87 : .22+.83*max(0.,position.y);
+      leaf *= shade;
+      vColor.rgb *= mix(vec3(.82,.87,.96),vec3(1.34,1.09,.88),variation)
+        * (.37+.63*shade)*heightLight;
+      if(!fallen) transformed.x += position.y*position.y*(.061*gust+.028*sin(4.1*wind+phase*7.+offset.z*5.));
       if (fade >= 1.) {
         gl_Position = vec4(2.,2.,2.,1.);
         return;
@@ -242,6 +270,7 @@ export function branchMaterial(
       transformed.x += .026*position.y*position.y*gust;
       transformed.y += .004*reach*sin(3.4*wind+phase+offset.y*2.);
       if(flex<0.) vColor.rgb = color.rgb;
+      if(flex==0.) vColor.rgb *= mix(vec3(.72,.83,1.06),vec3(1.),smoothstep(.08,.36,reach));
       if(flex>0.5) {
         float flutter = sin(13.*wind + phase + dot(offset,vec3(5.,9.,7.)));
         transformed.z += flutter*.009;
@@ -252,7 +281,7 @@ export function branchMaterial(
     `,
       )
     shader.fragmentShader =
-      vars +
+      vars + transmission +
       shader.fragmentShader
         .replace(
           '#include <map_fragment>',
@@ -276,7 +305,7 @@ export function branchMaterial(
           float aspect=area/max(1.e-12,dot(dx,dx)+dot(dy,dy));
           vec4 sprig=texture2D(map,vMapUv,.32);
           diffuseColor.rgb*=sprig.rgb;
-          diffuseColor.a*=sprig.a*(1.3-.3*sprig.a)*mix(1.,smoothstep(.04,.19,aspect),leaf)*fadeAlpha;
+          diffuseColor.a*=sprig.a*(1.3-.3*sprig.a)*mix(1.,smoothstep(.04,.19,aspect),step(.01,leaf))*fadeAlpha;
         `,
         )
         .replace(
@@ -299,13 +328,14 @@ export function branchMaterial(
           #include <lights_fragment_end>
           #if NUM_DIR_LIGHTS > 0
             vec3 sunward = directionalLights[0].direction;
-            float backlit = max(0., dot(-normalize(vViewPosition),sunward));
-            float through = max(0.,-dot(normal,sunward)) + .42*backlit*backlit;
+            float through = leafTransmission(dot(normal,sunward), -dot(geometryViewDir,sunward));
+            through *= leaf;
             #ifdef WX_CLOUD_LIGHT
+              through *= smoothstep(0.,.12,wxSun.y);
               through *= wxDirect(cameraPosition+wxRay);
             #endif
-            totalEmissiveRadiance += leaf * diffuseColor.rgb * directionalLights[0].color
-              * through * vec3(.13,.14,.085);
+            totalEmissiveRadiance += diffuseColor.rgb * directionalLights[0].color
+              * through * vec3(.28,.24,.15);
           #endif
         `,
         )
@@ -346,8 +376,8 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
     stand.trees.sort((a, b) => b.h - a.h)
     const mesh = batch(cards, far, stand.trees.length)
     stand.trees.forEach((tree, i) => {
-      const { x, y, z, h, width } = tree
-      mesh.setMatrixAt(i, matrix.makeScale(width, h, width).setPosition(x, y, z))
+      const { x, y, z, h, width, id, angle } = tree
+      mesh.setMatrixAt(i, stemMatrix(matrix, x, y, z, h, width, id, angle, false))
       mesh.setColorAt(i, crownColor(color, tree))
     })
     mesh.computeBoundingSphere()
@@ -368,7 +398,6 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   const floor = [...cover, logs, alder, willow]
   const dynamic = [...near, ...floor]
   const last = new T.Vector3(Infinity, 0, 0)
-  const obj = new T.Object3D()
   return {
     tint(color: number) {
       for (const mat of [far, close, ground]) mat.color.setHex(color)
@@ -403,12 +432,8 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
         if ((x - camera.x) ** 2 + (y - camera.y) ** 2 + (z - camera.z) ** 2 > nearRadius ** 2)
           return
         const mesh = near[id]
-        obj.position.set(x, y, z)
-        obj.rotation.set(0, angle, 0)
-        obj.scale.set(width, h, width)
-        obj.updateMatrix()
         mesh.setColorAt(mesh.count, tint)
-        mesh.setMatrixAt(mesh.count++, obj.matrix)
+        mesh.setMatrixAt(mesh.count++, stemMatrix(matrix, x, y, z, h, width, id, angle, true))
       })
       surrounding.close(camera)
       scatter(camera)

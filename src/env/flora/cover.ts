@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { apron, bank, barren, ecology, noise, random, stripDistance, strips } from '../../land'
+import { inland, region } from '../../worldsim'
 import { plotCache } from '../../render/plots'
 import { canopy } from '../canopy'
 import { besideLimb, cushionSlot, exposedLitter, groundGroup, localRelief, plant, wetSite, type Limb } from './groundGroups'
@@ -37,19 +38,19 @@ export function groundPlots(
       // Half a plot diagonal + half the longest log + the moss fringe.
       const nearby = inner && limbs.filter((l) => (l.x - u * 8 - 4) ** 2 + (l.z - v * 8 - 4) ** 2 < 11 ** 2)
       const rng = random(Math.imul(u, 23849) ^ Math.imul(v, 513943) ^ (inner ? 7483 : 0))
-      const pads = strips.filter((s) => stripDistance(s, u * 8 + 4, v * 8 + 4) < 62)
+      const pads = strips.filter((s) => stripDistance(s, u * 8 + 4, v * 8 + 4) < 66)
+      const freshwater = region?.hasFreshwater(u * 8 - 4, v * 8 - 4, 16, 0)
+      function clear(x: number, z: number) {
+        return apron(x, z) >= 3 && !barren(x, z) && !(freshwater && inland(x, z)) &&
+          !pads.some((s) => stripDistance(s, x, z) < (s.surface === 'sand' ? 55 : 5))
+      }
       for (let i = 0; i < count; i++) {
         const x = (u + rng()) * 8,
           z = (v + rng()) * 8
         const roll = rng(),
           scale = rng(),
           angle = rng() * Math.PI * 2
-        if (
-          apron(x, z) < 3 ||
-          barren(x, z) ||
-          pads.some((s) => stripDistance(s, x, z) < (s.surface === 'sand' ? 55 : 5))
-        )
-          continue
+        if (!clear(x, z)) continue
         const shore = bank(x, z)
         if (shore < 4) continue
         const patch = noise(x / 4, z / 4)
@@ -70,12 +71,18 @@ export function groundPlots(
           const length = 2.85 + scale ** 1.55 * 4.35
           const dx = Math.cos(angle) * length * 0.5,
             dz = -Math.sin(angle) * length * 0.5
+          // A clear midpoint alone can leave a long bole crossing a bank.
+          if ([-1, -0.5, 0.5, 1].some(t => {
+            const a = x + t * dx, b = z + t * dz
+            return !clear(a, b) || bank(a, b) < 4
+          })) continue
           limb = { x, z, dx, dz }
           const left = surface(x - dx, z - dz),
             right = surface(x + dx, z + dz)
-          obj.position.set(x, (left + right) * 0.5 + 0.015 * length, z)
+          const span = Math.hypot(length, right - left)
+          obj.position.set(x, (left + right) * 0.5 + 0.015 * span, z)
           obj.rotation.z = Math.atan2(right - left, length)
-          obj.scale.setScalar(length)
+          obj.scale.set(span, length, length)
         } else if (!inner && i < 6 && (habitat
           ? roll < habitat.alder + habitat.willow
           : shore < 88 && y < 145 && heath + roll * 0.27 > 0.63)) {
@@ -88,6 +95,7 @@ export function groundPlots(
           if (bare) continue
           const group = groundGroup({
             x, z, inner, roll, patch, heath, habitat, fallen,
+            verge: !inner && pads.some(s => stripDistance(s, x, z) < 23),
             shade: habitat?.canopy ?? canopy(x, z),
             wet: wetSite(x, z, shore, habitat),
             rise: relief ? relief(x, z, y) : 0,
@@ -97,7 +105,7 @@ export function groundPlots(
           const cushion = group === plant.moss || group === plant.lichen || group === plant.reindeer
           const blades = group === plant.blades
           const flower = group === plant.fireweed
-          const bush = flower || group === plant.dwarf || group === plant.berry
+          const bush = group === plant.dwarf || group === plant.berry
           const h = cushion
             ? 0.074 + scale * 0.14
             : flower
@@ -109,7 +117,7 @@ export function groundPlots(
             ? 0.8 + scale * 0.59
             : cushion
               ? 0.44 + scale * 0.43
-              : h * (bush ? 1.12 : inner ? 2.3 : 1.7)
+              : h * (flower ? 0.88 : bush ? 1.36 : inner ? 2.3 : 1.7)
           obj.position.set(x, y - (cushionSlot(inner, roll) ? 0.02 : 0.045), z)
           obj.scale.set(width, h, width)
         }

@@ -537,11 +537,13 @@ describe('weather in the mix', () => {
     expect(rainCalls.at(-1)?.args[0]).toBe(0)
     const aglCalls = audio.calls.filter((c) => c.node.startsWith('worklet') && c.param === 'agl')
     expect(aglCalls.at(-1)?.args[0]).toBe(400)
-    sound.settle({ power: 0.5, speed: -Infinity })
-    clock.currentTime += 1 / 30
-    sound.update({ power: 0.5, speed: 20 })
-    expect(Number.isFinite(sound.engineState?.rpm)).toBe(true)
-    expect(sound.engineState?.rpm).toBeGreaterThan(1000)
+    for (const badSpeed of [NaN, Infinity, -Infinity]) {
+      sound.settle({ power: 0.5, speed: badSpeed })
+      clock.currentTime += 1 / 30
+      sound.update({ power: 0.5, speed: 20 })
+      expect(Number.isFinite(sound.engineState?.rpm)).toBe(true)
+      expect(sound.engineState?.rpm).toBeGreaterThan(1000)
+    }
   })
   it('clears pending rough-running coughs on recovery and engine shutdown', () => {
     const Synth = aircraftSynth(controls)

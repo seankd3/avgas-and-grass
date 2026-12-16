@@ -1388,6 +1388,13 @@ export async function onFoot(d: Deps) {
       d.cabin(true)
     },
     // For main.ts: A from the seat climbs out when the dot is on the door.
+    drawFuel(litres: number) {
+      const can = held()
+      if (can?.kind !== 'jerrycan') return 0
+      const taken = Math.min(can.fuel, litres)
+      can.fuel -= taken
+      return taken
+    },
     heldFreight: () => held()?.kind === 'freight' ? held()?.id : undefined,
     hasToolbox: () => held()?.kind === 'toolbox',
     // The body against the cold: its state and the cues it shows, for main.ts's frost at the edge of sight.

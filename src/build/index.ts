@@ -23,10 +23,13 @@
 // in the career (src/career/save.ts), so it survives reloads, swaps and restarts of the walk.
 
 import * as T from 'three'
+import { createPlant, range, type Action } from './plant'
+import { manual, type Station } from './power'
+import { shopEffects, type ShopAudio } from './shopEffects'
 import { equipment, fixture, machineType, requirements, toolId, type Job } from './equipment'
 import { availableTools, consume, issue, nearby, packed, packTool, shopAt, shortage, unpack, type Order, type Outfit } from './outfit'
 import { button, type Xbox } from '../gamepad'
-import { addNode, compileAssembly, type CompiledAssembly, emptyAssembly, identityPose, partNode, type Quat, type Vec3 } from '../engineering'
+import { addNode, rotate, compileAssembly, type CompiledAssembly, emptyAssembly, identityPose, partNode, type Quat, type Vec3 } from '../engineering'
 import { stripDistance, strips as liveStrips } from '../land'
 import { contact } from '../wilderness/water'
 import type { Season } from '../wilderness/seasons'
@@ -37,9 +40,9 @@ import { createMeter, lcd } from './meter'
 import { createFieldRenderer, solidsOf, type Solid } from './render'
 import {
   addStrip, assemblyOf, type Blueprint, BLUEPRINTS, bounds, compiledOf, type CustomStrip, dismantle, emptyField, type FieldState,
-  type PlacedBuild, place, radiusOf, remember, toWorld,
+  type PlacedBuild, place, radiusOf, remember, toLocal, toWorld, yawQuat,
 } from './state'
-import { type Extent, extentOf, footprintsOverlap } from './shop'
+import { type Extent, extentOf, footprintsOverlap, raycastShopModel, shopMachineId } from './shop'
 import { gradeSite, STAKE, stripName, syncStrips } from './strips'
 import { fitPart, partOrder, replacePart } from './repair'
 import { addWorkshopDrawing, type WorkshopBlueprint, workshopBlueprints } from './workshop'
@@ -71,6 +74,7 @@ export type FieldDeps = {
   timber?: (x: number, z: number, r: number) => number
   keepClear?: () => readonly { x: number; z: number; radius: number; name: string }[]
   /** The Vehicle Workshop's drawing file (src/build/workshop.ts) as text, null when there is none. */
+  shopAudio?: ShopAudio
   outfit?: Outfit
   workshop?: { read: () => string | null; write: (text: string) => void }
 }
@@ -96,7 +100,9 @@ const HOLD = 0.35 // D-pad → held this long takes out the multimeter, s
 const worn = (r: Reading | undefined) => !!(r?.damaged || r?.braced)
 
 export function createField(d: FieldDeps) {
-  const machines = createMachines()
+  const plant = d.outfit && createPlant(d.outfit)
+  const effects = plant && shopEffects(d.scene, plant, d.altitude, d.shopAudio)
+  const machines = createMachines(plant)
   const view = createFieldRenderer(d.scene)
   const meter = createMeter()
   d.scene.add(meter.rig)
@@ -113,7 +119,7 @@ export function createField(d: FieldDeps) {
 
   // ── weather where a build stands, sampled there about once a second ──
   const sampled = new WeakMap<PlacedBuild['pose'], { at: number; w: Weather }>()
-  function weather(b: PlacedBuild): Weather {
+  function weather(b: Pick<PlacedBuild, 'pose'>): Weather {
     const had = sampled.get(b.pose)
     if (had && clock - had.at < 1) return had.w
     const l = d.weatherAt(b.pose)
@@ -138,6 +144,8 @@ export function createField(d: FieldDeps) {
     return r
   }
   function refresh() {
+    plant?.sync(field.builds)
+    effects?.sync()
     machines.sync(field, weather)
     view.sync(field)
     const key = field.builds.map((b) => b.id + '#' + revision(b)).join(',')
@@ -195,6 +203,33 @@ export function createField(d: FieldDeps) {
     d.camera.getWorldPosition(eye)
     d.camera.getWorldDirection(dir)
     return raycastField(field, [eye.x, eye.y, eye.z], [dir.x, dir.y, dir.z], range)
+  }
+  // The fixed machines are already part of the hangar mesh. Pick their
+  // castings without creating a duplicate field assembly or collision body.
+  function fixedAim(distance: number) {
+    if (!d.outfit?.hangarPose || !plant || range(d.camera.position, d.outfit.home) > 20) return
+    d.camera.getWorldPosition(eye)
+    d.camera.getWorldDirection(dir)
+    let target: Station | undefined
+    for (const s of plant.devices.values()) {
+      if (!s.fixed || range(s.pose, eye) > distance + 2) continue
+      const hit = raycastShopModel(
+        s.tool,
+        toLocal(s.pose, [eye.x, eye.y, eye.z]),
+        rotate(yawQuat(-s.pose.yaw), [dir.x, dir.y, dir.z]),
+        distance,
+      )
+      if (hit) {
+        distance = hit.t
+        target = s
+      }
+    }
+    return target
+  }
+  function inspectAt(hit: PartHit | undefined, distance: number) {
+    if (hit) return machines.read(hit.build.id, hit.path)
+    const unit = fixedAim(distance)
+    if (unit) return machines.read(unit.id, shopMachineId(unit.tool))
   }
   /** Where the view meets the ground within reach. */
   function groundAt(range: number) {
@@ -344,7 +379,8 @@ export function createField(d: FieldDeps) {
     }
     if (p.kind === 'blueprint') {
       const { bp } = p.item
-      const r = place(field, bp.id.slice(0, BUILD_FROM), bp.name.slice(0, BUILD_NAME), bp.make(), p.pose)
+      const state = machineType(bp.id) && d.outfit ? nearby(d.outfit, d.feet()).find((c) => c.spec.job === bp.id)?.drive : undefined
+      const r = place(field, bp.id.slice(0, BUILD_FROM), bp.name.slice(0, BUILD_NAME), bp.make(), p.pose, state)
       if (d.outfit) {
         let reason: string | undefined
         if (bp.id.startsWith('workshop:')) reason = consume(d.outfit, d.feet(), field.builds, job(compiledBlueprint(p.item)))
@@ -390,7 +426,8 @@ export function createField(d: FieldDeps) {
     const tool = machineType(b.blueprint)
     if (tool && d.outfit) {
       if (Math.hypot(b.pose.x - d.feet().x, b.pose.z - d.feet().z) > AIM) return { ok: false, reason: 'Move closer to the equipment' }
-      packTool(d.outfit.model(), tool, b.pose)
+      if (b.drive?.batch) return { ok: false, reason: 'Finish the workpiece before packing the bench' }
+      packTool(d.outfit.model(), tool, b.pose, b.drive)
     }
     commit(dismantle(field, b.id))
     if (tool) restock()
@@ -422,8 +459,14 @@ export function createField(d: FieldDeps) {
   function use(): string | undefined {
     adopt()
     const hit = aim(REACH)
+    const id = hit?.build.id ?? fixedAim(REACH)?.id
+    if (!id) return
+    if (plant?.devices.has(id)) {
+      const note = plant.command(d.feet(), id, 'operate')
+      rememberAll(true)
+      return note
+    }
     if (!hit) return
-    const id = hit.build.id
     const stoves = machines.stoves(id), switches = machines.switches(id)
     let words: string | undefined
     if (stoves.includes(hit.path) || (!switches.length && stoves.length)) {
@@ -439,8 +482,23 @@ export function createField(d: FieldDeps) {
   }
   function useLabel(pad: boolean): string {
     const hit = aim(REACH)
-    if (!hit) return ''
     const x = pad ? 'A' : 'E'
+    const unit = hit ? plant?.devices.get(hit.build.id) : fixedAim(REACH)
+    if (unit && plant) {
+      const action = unit.drive.trip
+        ? 'Reset'
+        : manual(unit.tool)
+          ? 'Pump'
+          : unit.tool === 'bench'
+            ? 'Feed'
+            : unit.tool === 'generator'
+              ? unit.drive.on
+                ? 'Stop'
+                : 'Start'
+              : 'Switch'
+      return x + ' ' + action + ' · ' + plant.status(unit) + ' · ' + (pad ? 'Menu' : 'O') + ' Workshop'
+    }
+    if (!hit) return ''
     const stoves = machines.stoves(hit.build.id), switches = machines.switches(hit.build.id)
     if (stoves.includes(hit.path) || (!switches.length && stoves.length)) return x + ' Stoke the stove'
     if (switches.length) {
@@ -619,16 +677,17 @@ export function createField(d: FieldDeps) {
     /** The Workshop saved in another tab. */
     restock,
     use,
-    usable: () => !building && !!aim(REACH),
+    usable: () => !building && !!(aim(REACH) ?? fixedAim(REACH)),
+    notice: say,
     orders() {
       const out = d.outfit
-      if (!out) throw Error('Field supplies unavailable')
+      if (!out || !plant) throw Error('Field supplies unavailable')
       adopt()
       restock()
       const at = d.feet().clone()
       const site = shopAt(out, at, field.builds)
       const hit = aim(REACH)
-      const inspect = hit && machines.read(hit.build.id, hit.path)
+      const inspect = inspectAt(hit, REACH)
       const spare = hit && machines.service(hit.build.id, hit.path)
       const splint = hit && machines.brace(hit.build.id, hit.path)
       const quotedBrace = splint?.quote
@@ -659,6 +718,19 @@ export function createField(d: FieldDeps) {
         ready,
         workshop,
         all: field.builds,
+        plant,
+        operate(id: string, action: Action) {
+          adopt()
+          const result = plant.command(d.feet(), id, action)
+          rememberAll(true)
+          return result
+        },
+        machine(id: string, order: Blueprint) {
+          adopt()
+          const result = plant.start(d.feet(), id, order)
+          rememberAll(true)
+          return result
+        },
         inspect,
         spare,
         swaps,
@@ -732,7 +804,7 @@ export function createField(d: FieldDeps) {
       }
     },
     /** Each frame, after the camera is placed. */
-    frame(dt: number) {
+    frame(dt: number, workshopDt = dt) {
       clock += dt
       adopt()
       const walking = d.walking()
@@ -745,9 +817,23 @@ export function createField(d: FieldDeps) {
         rightHeld = 0
         rightHold = false
       }
+      if (
+        workshopDt > 0 &&
+        plant?.update(
+          workshopDt,
+          (s) => weather(s).ambientTempC,
+          (message, s) => {
+            if (range(d.feet(), s.pose) < 65) say(message)
+          },
+        )
+      ) {
+        rememberAll(true)
+        if (building) restock()
+      }
       // Something gave way: keep it in the save now, not at the next 15 s fold.
       if (machines.step(dt, weather, (b) => Math.hypot(b.pose.x - d.camera.position.x, b.pose.z - d.camera.position.z) < 400)) rememberAll(true)
       const c = d.conditions()
+      effects?.update(workshopDt, d.camera.position)
       view.update(dt, machines, { x: c.wx, z: c.wz }, d.camera.position)
       if ((rememberAt -= dt) <= 0) {
         rememberAt = 15
@@ -759,7 +845,7 @@ export function createField(d: FieldDeps) {
         if ((readAt -= dt) <= 0) {
           readAt = 0.25
           const hit = aim(PROBE)
-          reading = hit ? machines.read(hit.build.id, hit.path) ?? null : null
+          reading = inspectAt(hit, PROBE) ?? null
         }
       } else reading = null
       meter.update(d.camera, metering && walking, reading)
@@ -843,10 +929,11 @@ export function createField(d: FieldDeps) {
       },
       use: () => use() ?? null,
       hint: () => (clock < said.until ? said.text : ''),
-      machines,
+      machines, plant,
     },
     dispose() {
       d.canvas.removeEventListener('pointerdown', click)
+      effects?.dispose()
       view.dispose()
       meter.dispose()
       machines.clear()

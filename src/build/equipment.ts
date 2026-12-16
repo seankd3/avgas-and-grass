@@ -33,41 +33,59 @@ export const machineType = (id: string) => tools.find((t) => toolId(t) === id)
 export const stockKg = 25
 export const stockPrice = 4
 
-export function requirements(c: E.CompiledAssembly) {
-  const needed = new Set<Tool>(['bench'])
+// Work is normalized to seconds at rated spindle power, or joules of ram work
+// for a manual stage. The setup allowance and cutting rates compress shop time.
+export type Operation = { tool: Tool; work: number }
+export function operations(c: E.CompiledAssembly): Operation[] {
+  const steps = new Map<Tool, number>()
+  function add(t: Tool, work: number) {
+    steps.set(t, (steps.get(t) ?? 0) + work)
+  }
   for (const { spec: s, massKg } of c.parts) {
-    if (massKg > 25) needed.add('hoist')
+    if (massKg > 25) add('hoist', massKg * E.STANDARD_GRAVITY * 0.12)
+    const hardness = Math.max(0.4, Math.min(2.5, E.material(s.material).yieldMPa / 250))
     switch (s.type) {
       case 'sheet-plate':
-        if (s.ports.some((p) => p.id.startsWith('drill-'))) needed.add('drill')
+        for (const p of s.ports)
+          if (p.id.startsWith('drill-')) {
+            const volume = Math.PI * ((p.boltDiameterMm ?? 6) / 2) ** 2 * (p.thicknessMm ?? 4)
+            add('drill', 1.2 + (hardness * volume) / 80)
+          }
         break
       case 'shaft':
       case 'bushing':
-        needed.add('lathe')
+        add('lathe', 3 + hardness * Math.sqrt(massKg) * 2)
         break
       case 'spur-gear':
       case 'linear-rail':
       case 'linear-carriage':
-        needed.add('mill')
+        add('mill', 4 + hardness * Math.sqrt(massKg) * 3)
         break
       case 'ball-bearing':
       case 'pillow-block':
       case 'pulley':
-        needed.add('press')
+        add('press', 30 + 12 * Math.sqrt(massKg))
         break
     }
   }
   const frame = (path: string) => {
     const { spec } = c.byPath.get(path)!
-    return ['square-tube', 'round-tube', 'sheet-plate'].includes(spec.type) && E.material(spec.material).family === 'metal'
+    return (
+      ['square-tube', 'round-tube', 'sheet-plate'].includes(spec.type) &&
+      E.material(spec.material).family === 'metal'
+    )
   }
-  if (c.connections.some((j) => j.behavior === 'fixed' && frame(j.a.part) && frame(j.b.part)))
-    needed.add('welder')
-  // Fabrication is sequential. Size the supply for the largest operation.
-  const watts = Math.max(...[...needed].map((t) => equipment[t].watts))
-  const kg = Math.max(1, Math.ceil(c.massKg))
-  return { needed: [...needed], watts, kg }
+  for (const j of c.connections)
+    if (j.behavior === 'fixed' && frame(j.a.part) && frame(j.b.part)) add('welder', 3.5)
+  return [...steps].map(([tool, work]) => ({ tool, work }))
 }
+
+export function requirements(c: E.CompiledAssembly) {
+  const needed: Tool[] = ['bench', ...operations(c).map((o) => o.tool)]
+  const watts = Math.max(...needed.map((t) => equipment[t].watts))
+  return { needed, watts, kg: Math.max(1, Math.ceil(c.massKg)) }
+}
+export const needsMachining = (job: Job) => job.needed.some((t) => t !== 'bench')
 export type Job = ReturnType<typeof requirements>
 export function workList({ needed, watts, kg }: Job) {
   return [kg + ' kg stock', ...needed.map((t) => equipment[t].name), ...(watts ? [watts + ' W'] : [])].join(

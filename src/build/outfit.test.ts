@@ -3,7 +3,15 @@ import { Career, freshState } from '../career/model'
 import { flat, places } from '../career/test/fixtures'
 import { migrate } from '../career/save'
 import { aboard } from '../career/aboard'
-import { blueprint, compileAssembly, deserializeAssembly, sheetPlate, toDocument, type MaterialId } from '../engineering'
+import {
+  blueprint,
+  compileAssembly,
+  deserializeAssembly,
+  sheetPlate,
+  toDocument,
+  type MaterialId,
+} from '../engineering'
+import { createPlant } from './plant'
 import { presets } from '../workshop/design'
 import { drill } from '../workshop/tools'
 import { equipment, fixture, machineType, requirements, toolId, tools } from './equipment'
@@ -34,11 +42,13 @@ function rig() {
 }
 describe('workshop freight', () => {
   it('requires welding only between two metal frame parts', () => {
-    const plate = (material: MaterialId) => sheetPlate({ material, widthM: 0.15, heightM: 0.1, thicknessMm: 4 })
-    const pair = (material: MaterialId) => blueprint('fixed plates')
-      .part('a', plate('al-6061-t6'))
-      .part('b', plate(material), [0, 0.004, 0])
-      .join('a.top', 'b.bottom', 'fixed').assembly
+    const plate = (material: MaterialId) =>
+      sheetPlate({ material, widthM: 0.15, heightM: 0.1, thicknessMm: 4 })
+    const pair = (material: MaterialId) =>
+      blueprint('fixed plates')
+        .part('a', plate('al-6061-t6'))
+        .part('b', plate(material), [0, 0.004, 0])
+        .join('a.top', 'b.bottom', 'fixed').assembly
     expect(requirements(compileAssembly(pair('al-6061-t6'))).watts).toBe(2100)
     expect(requirements(compileAssembly(pair('birch-ply'))).needed).toEqual(['bench'])
   })
@@ -47,7 +57,19 @@ describe('workshop freight', () => {
     expect(issue(d, home, home, 'bench', true)).toBe(true)
     expect(issue(d, home, home, 'stock', false)).toBe(true)
     const id = parcels(d).find((c) => c.at === 'aboard')!.spec.id
-    m.observe({ mode: 'flight', ...home, agl: 0, ground: true, speed: 0, crash: 'Wing strike', touchdown: 0, throttle: 0 }, 0.1)
+    m.observe(
+      {
+        mode: 'flight',
+        ...home,
+        agl: 0,
+        ground: true,
+        speed: 0,
+        crash: 'Wing strike',
+        touchdown: 0,
+        throttle: 0,
+      },
+      0.1,
+    )
     expect(m.events).toContainEqual({ type: 'remove', id })
     expect(m.state.cargo[id]).toBeUndefined()
     expect(shopAt(d, home, []).kg).toBe(25)
@@ -82,7 +104,7 @@ describe('workshop freight', () => {
     m.pay(-m.money, 'Expenses')
     expect(issue(d, home, home, 'stock', false)).toMatch(/funds/)
   })
-  it('checks tools and peak power at the bench, consumes exact stock once and saves the balance', () => {
+  it('requires a live circuit, reserves stock once and saves the balance', () => {
     const { m, d, move } = rig()
     const a = presets['Bolted plates']()
     const n = a.nodes[0]
@@ -93,12 +115,22 @@ describe('workshop freight', () => {
     move(away)
     let field = emptyField()
     for (const t of ['bench', 'drill', 'generator'] as const) {
-      expect(consume(d, away, field.builds, cost)).toMatch(/Need/)
+      expect(consume(d, away, field.builds, cost)).toMatch(/Need|Machine a kit/)
       expect(m.sheet().payloadKg).toBe(25)
       field = place(field, toolId(t), t, fixture(t), pose).field
     }
     expect(shortage(cost, shopAt(d, home, field.builds))).toMatch(/stock/)
-    expect(consume(d, away, field.builds, cost)).toBeUndefined()
+    expect(consume(d, away, field.builds, cost)).toMatch(/Machine a kit/)
+    const plant = createPlant(d)
+    plant.sync(field.builds)
+    const [bench, press, gen] = field.builds
+    const drawing = { name: 'Bored plates', id: 'workshop:Bored plates', make: () => drill(a, n, 20, 0, 6) }
+    expect(plant.start(away, bench.id, drawing)).toMatch(/Connect Drill press/)
+    for (const b of [press, gen]) plant.command(away, b.id, { bench: bench.id, kind: 'heavy' })
+    expect(plant.start(away, bench.id, drawing)).toMatch(/start a generator/)
+    plant.command(away, gen.id, 'operate')
+    expect(plant.start(away, bench.id, drawing)).toMatch(/Queued/)
+    expect(plant.start(away, bench.id, drawing)).toMatch(/occupied/)
     expect(m.sheet().payloadKg).toBe(24)
     expect(consume(d, away, field.builds, { ...cost, kg: 25 })).toMatch(/1 kg/)
     expect(consume(d, { ...away, x: 320 }, field.builds, cost)).toMatch(/bench/i)
@@ -106,7 +138,8 @@ describe('workshop freight', () => {
     const saved = migrate(JSON.parse(JSON.stringify(m.state)), 7)
     expect(saved.builds).toHaveLength(3)
     expect(Object.values(saved.cargo)[0].spec.kg).toBe(24)
-    expect(consume(d, away, field.builds, { ...cost, kg: 24 })).toBeUndefined()
+    expect(saved.builds[0].drive?.batch?.name).toBe('Bored plates')
+    expect(consume(d, away, field.builds, { needed: ['bench'], watts: 0, kg: 24 })).toBeUndefined()
     expect(parcels(d)).toHaveLength(0)
   })
   it('ships a drawing as its own snapshot, even if the original is deleted or changed', () => {

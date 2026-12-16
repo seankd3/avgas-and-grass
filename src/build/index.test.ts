@@ -8,7 +8,7 @@ import { strips } from '../land'
 import { createField, type FieldDeps } from './index'
 import { type Solid } from './render'
 import { lcd } from './meter'
-import { addNode, battery, cabinPowerHeatingBlueprint, squareTube, cargoRackBlueprint, cargoWinchBlueprint, compileAssembly, emptyAssembly, partNode, rotate, toDocument, type Vec3 } from '../engineering'
+import { addNode, battery, cabinPowerHeatingBlueprint, squareTube, cargoRackBlueprint, cargoWinchBlueprint, compileAssembly, emptyAssembly, partNode, rotate, shaft, toDocument, type Vec3 } from '../engineering'
 import { button, Xbox } from '../gamepad'
 import { presets } from '../workshop/design'
 import { sampleFront } from '../weather/fronts'
@@ -460,6 +460,66 @@ describe('building in the field', () => {
 // The Workshop's file as /workshop.html leaves it: the bench drawing, the named drawings and the course.
 const workshopFile = (slots: [string, unknown][]) =>
   JSON.stringify({ draft: toDocument(cargoRackBlueprint()), slots, course: 'bench' })
+
+test('a remote cut needs a live lead, survives packing its generator and produces one kit', () => {
+  const career = new Career(places, freshState(42), { altitude: flat })
+  const home = { x: 3000, z: 3000 }
+  const plane = { ...home }
+  const axle = addNode(emptyAssembly('Axle'), partNode('axle', shaft({ diameterMm: 20, lengthM: 0.35 })))
+  const r = rig(
+    undefined,
+    { text: workshopFile([['Axle', toDocument(axle)]]) },
+    { model: () => career, plane: () => plane, home, held: () => undefined },
+  )
+  const { field, feet, store } = r
+  const { api } = field
+  for (const item of ['stock', 'bench', 'lathe', 'generator'] as const) expect(field.orders().buy(item, true)).toBe(true)
+  plane.x += 300
+  feet.x = plane.x
+  const setup = (name: string, dx: number) => {
+    const result = api.place('outfit:' + name, { x: feet.x + dx, z: feet.z - 2 })
+    expect(result.ok, result.reason).toBe(true)
+    return result.id!
+  }
+  const bench = setup('bench', 0)
+  const lathe = setup('lathe', -2.5)
+  const generator = setup('generator', 2)
+  const desk = field.orders()
+  const drawing = desk.workshop.find((d) => d.name === 'Axle')!
+  expect(api.place(drawing.id, { x: feet.x, z: feet.z + 3 }).reason).toMatch(/Machine a kit/)
+  const wire = (id: string) => desk.operate(id, { bench, kind: 'heavy' })
+  wire(lathe)
+  wire(generator)
+  desk.operate(generator, 'operate')
+  expect(desk.machine(bench, drawing)).toMatch(/Queued/)
+  expect(api.dismantle(bench).reason).toMatch(/workpiece/)
+  const advance = (seconds: number) => {
+    for (let i = 0; i < seconds * 20; i++) field.frame(0.05)
+  }
+  advance(3)
+  const read = () => api.probe(lathe, 'lathe')!
+  expect(read().currentA).toBeGreaterThan(4)
+  expect(read().rpm).toBeGreaterThan(600)
+  const fuel = api.probe(generator, 'generator')!.fuelL!
+  expect(fuel).toBeLessThan(2)
+  expect(api.dismantle(generator).ok).toBe(true)
+  const progress = () => store.builds.find((b) => b.id === bench)!.drive!.batch!.done
+  const part = progress()
+  expect(part).toBeGreaterThan(0)
+  store.builds = fieldFromJSON(fieldToJSON(store)).builds
+  advance(6)
+  expect(read().voltageV).toBe(0)
+  expect(progress()).toBe(part)
+  field.orders()
+  const replacement = setup('generator', 2)
+  expect(api.probe(replacement, 'generator')!.fuelL).toBe(fuel)
+  wire(replacement)
+  desk.operate(replacement, 'operate')
+  advance(12)
+  expect(field.orders().site.kg).toBe(24)
+  expect(field.orders().ready.map((p) => p.name)).toEqual(['Axle'])
+  field.dispose()
+})
 
 describe('a damaged rack takes one new rail', () => {
   const broke = { status: 'failed', cause: '6061-T6 aluminium broke in bending: 428 MPa past its 319 MPa ultimate strength' } as const

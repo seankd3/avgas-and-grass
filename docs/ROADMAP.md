@@ -46,7 +46,7 @@ The direction lives in [VISION.md](VISION.md), and lessons from Vehicle Build La
 
 ## Workshop progression
 
-[Field workshops](WORKSHOP.md#set-up-a-second-workshop) let players fly a finished kit or bring equipment to make repeated jobs cheaper. Moving a machine moves that capability with it. Design tools remain available everywhere. Stock, generator capacity and electrical replacements are the first pass.
+[Field workshops](WORKSHOP.md#set-up-a-second-workshop) let players fly a finished kit or bring equipment to make repeated jobs cheaper. Moving a machine moves that capability with it. Design tools remain available everywhere. [Power and machinery](WORKSHOP.md#power-and-machinery) now make each bench an independent circuit. Try interrupting a cut, moving the generator and finishing the same workpiece after restoring power.
 
 **Ready for playtest.** Snow now loads what is built: a storm's weight depends on how wet it falls, and the snowpack above the snowline adds more in winter. The starter shelter and cabin roofs carry an ordinary wet lowland snowfall but give way under a severe storm or an alpine winter pack. A damaged part can take a single replacement from a Workshop drawing or a temporary brace from stock, and everything the player leaves in place keeps its condition.
 

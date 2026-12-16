@@ -24,9 +24,25 @@ Try **Bolted plates**. Save a named copy, return to Spruce Creek and walk over t
 4. Stand within 12 m of the bench and stock, or leave the stock aboard and work beside the Cub. Choose **Build from drawings → Fabricate here**. This bracket uses 1 kg. Blocked previews cost nothing. Dismantling a finished build returns no stock.
 5. Drill an extra hole in the drawing and check its new requirements. Fly in a drill press and generator, or order the new version as a kit. Leave equipment at any number of sites. **Freight & outposts** gives bearings and distances. **Pack up a machine** returns it to a crate and removes its capability there.
 
-Spruce Creek supplies every tool and mains power within 65 m of the hangar. Elsewhere, each job needs a bench. Custom plate bores need a drill press, shafts and bushings a lathe, gears and guides a mill, and bearings and pulleys a press. Fixed tube and plate frames need a welder. A single part over 25 kg needs a hoist.
+Spruce Creek supplies every tool and mains power within 65 m of the hangar. Elsewhere, each job needs a bench. Custom plate bores need a drill press, shafts and bushings a lathe, gears and guides a mill, and bearings and pulleys a press. Fixed joints between metal tubes and plates need a welder. A single part over 25 kg needs a hoist.
 
-Stock is pooled by weight, rounded up once per drawing to whole kg. Work runs one operation at a time. Each nearby generator supplies 1,500 W, so a 2,100 W welder needs two. Machines are stationary fixtures. Their ratings and packed weights are gameplay values. Fabrication abstracts cutting, fuel and power connections. Starter blueprints and loose snap-on parts remain free.
+Stock is pooled by weight, rounded up once per drawing to whole kg. Bench-only drawings still go straight into placement. Starter blueprints and loose snap-on parts remain free.
+
+## Power and machinery
+
+Try the bracket again with a custom bore. Open **O → Power & machinery** on foot. Each portable bench has its own isolated 120 V panel with two generator inlets and four tool outlets. Spruce Creek's permanent machines are already wired to mains. Portable equipment there still needs its own connections.
+
+1. Select the drill press and connect its lead to the bench. Connect a generator to that same bench and choose **Start generator**. The heavy cord is shorter. The light cord reaches farther but drops more voltage and trips at lower current. Allow 1.5 m for the drops. Each machine includes both leads.
+2. Choose **Build from drawings**, the drilled bracket and **Start at** your bench. This reserves the stock once and starts a workpiece. Leave the menu to run time. Look at a machine with **M** for readings. Use **E** or controller **A** on a generator to stop or start it, or on the working machine or bench to pause and resume feed.
+3. Collect the finished crate beside the bench with **Set up equipment & kits**. A replacement made through **Inspect → Machine spare** also arrives as a crate. Carry it to the damaged part and use **Fit from crate**. Changing a saved drawing leaves work already in progress alone.
+
+**Try an overload.** Put a 2,100 W welder on one 1,500 W generator. Check the tripped breaker in **Power & machinery**. Add a second generator to the same panel, use a heavy lead for the welder, reset the breaker and restart the set. A motor can draw extra current during run-up. An idle machine can be test-run while other work is under way. Use the panel readings to decide what to turn off.
+
+**Refuelling.** A generator ships with 2 L in a 4 L tank. It burns fuel even while idling. Stop it and hold a filled jerry can to transfer fuel, or pay for fuel at Spruce Creek. Packed weight follows fuel remaining. Disconnecting a tool, moving it or running out of fuel leaves progress on the bench. Finish its workpiece before packing the bench.
+
+**Manual operations.** Assign the press or hoist to the bench. When the work reaches that stage, pump at the machine with **E** or **A** or choose **Pump one stroke**. Each stroke delivers a fixed volume of oil. A heavier lift takes more strokes.
+
+**Simulation limits.** This is a game model. A single-phase RMS circuit solves source sharing, lead resistance, losses and current each step. It assumes compatible inverter generators. The shop circuit is independent of the DC circuits inside drawings. Motors use a lumped torque and heat model. Stroke work, machining rates and trip curves are tuned for play. Stock combines materials by mass. Cords follow the ground visually and have no collision. The controls menu pauses time.
 
 ## Repair a machine
 

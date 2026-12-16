@@ -1,0 +1,183 @@
+// Vite playtest. The development handle shortens the trip to a clear strip.
+// All purchases, wiring, starting, fabrication and collection use the game controls.
+import { mkdir, writeFile } from 'node:fs/promises'
+import { chromium } from 'playwright'
+import assert from 'node:assert/strict'
+await mkdir('artifacts', { recursive: true })
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME,
+  args:
+    process.env.ANGLE === 'vulkan'
+      ? [
+          '--use-angle=vulkan',
+          '--enable-features=Vulkan',
+          '--disable-vulkan-surface',
+          '--enable-gpu',
+          '--disable-gpu-watchdog',
+          '--disable-gpu-compositing',
+          '--ignore-gpu-blocklist',
+        ]
+      : [],
+})
+const baseline = process.env.BASELINE === '1'
+const base = process.env.BASE_URL ?? 'http://127.0.0.1:5177'
+const errors = []
+try {
+  const p = await browser.newPage({ colorScheme: 'dark', viewport: { width: 1920, height: 1080 } })
+  p.setDefaultTimeout(120000)
+  p.on('pageerror', (e) => {
+    console.error(e.message)
+    errors.push(e.message)
+  })
+  p.on('console', (m) => {
+    if (m.type() === 'error' || /context lost/i.test(m.text())) errors.push(m.text().slice(0, 145))
+  })
+  const key = (k) => p.keyboard.press(k)
+  const click = async (text) => {
+    const button = p.locator('#options button').filter({ hasText: text }).first()
+    if (!(await button.count()))
+      throw Error('Missing ' + text + ' in ' + (await p.locator('#overlay').innerText()))
+    await button.click()
+  }
+  const shot = async (name) => {
+    await p.evaluate(() => window.__gg.stage.waitFrames(2))
+    await p.screenshot({ path: 'artifacts/shop-' + name + '.png' })
+    assert.equal(await p.evaluate(() => window.__gg.renderer.getContext().isContextLost()), false)
+  }
+  await p.goto(base + '/workshop.html')
+  await p.selectOption('#drawing', 'Bolted plates')
+  await p.locator('#list button').first().click()
+  await p.getByRole('button', { name: 'Drill', exact: true }).click()
+  await p.locator('#plan svg').click()
+  await p.getByLabel('X · mm', { exact: true }).fill('20')
+  await p.getByRole('button', { name: 'Drill through', exact: true }).click()
+  p.once('dialog', (d) => d.accept('Bearing plate'))
+  await p.click('#save')
+  await p.goto(base)
+  await p.waitForSelector('#loading', { state: 'hidden' })
+  await p.click('#walk')
+  await key('o')
+  for (const purchase of ['Workshop stock', 'Folding workbench', 'Drill press', 'Generator']) {
+    await click('Order equipment')
+    await click(purchase)
+    await click('Load into Cub')
+  }
+  console.log('loaded', await p.locator('#detail').innerText())
+  await key('Escape')
+  const location = await p.evaluate(() => {
+    const { build, plane, onFoot, career, stage } = window.__gg
+    const z = plane.z - 105
+    let x = plane.x - 32
+    for (const [tool, dx, dz] of [
+      ['bench', 0, 0],
+      ['drill', -1.8, 0.32],
+      ['generator', 1.85, 1.05],
+    ]) {
+      const placed = build.place('outfit:' + tool, { x: x + dx, z: z + dz })
+      if (!placed.ok) throw Error(tool + ' ' + placed.reason)
+    }
+    const y = build.list()[0].pose.y
+    const stock = Object.values(career.model().state.cargo).find((c) => c.spec.job === 'outfit:stock')
+    career.model().unload(stock.spec.id, x + 2, z + 2.7)
+    onFoot.restore({ ...onFoot.snapshot(), feet: [x, y + 0.12, z + 3.2], yaw: 0, pitch: -0.22 })
+    stage.lock({
+      hour: 13,
+      preset: 'clear',
+      scale: 0.8,
+      fixedDt: 1 / 24,
+      afterCamera(camera) {
+        camera.position.set(x + 0.45, y + 1.53, z + 4.75)
+        camera.lookAt(x, y + 0.78, z + 0.35)
+        camera.updateMatrixWorld()
+      },
+    })
+    return { x, y, z }
+  })
+  console.log('shop', location)
+  async function sample(label) {
+    for (const [width, height, scale] of [
+      [1920, 1080, 0.8],
+      [3456, 2160, 0.5],
+    ]) {
+      await p.setViewportSize({ width, height })
+      const raw = await p.evaluate(
+        async ({ x, y, z, scale }) => {
+          const { stage } = window.__gg
+          stage.lock({
+            hour: 13,
+            preset: 'clear',
+            scale,
+            fixedDt: 1 / 24,
+            afterCamera(camera) {
+              camera.position.set(x + 0.45, y + 1.53, z + 4.75)
+              camera.lookAt(x, y + 0.78, z + 0.35)
+              camera.updateMatrixWorld()
+            },
+          })
+          await stage.waitFrames(18)
+          stage.record(true)
+          await stage.waitFrames(45)
+          return stage.record(false)
+        },
+        { ...location, scale },
+      )
+      await writeFile('artifacts/shop-' + label + '-' + width + '.json', JSON.stringify(raw))
+      console.log(label, width, raw.calls, raw.tris, raw.cpuMs.length, raw.gpuMs.length)
+      await shot(label + '-' + width)
+    }
+    await p.setViewportSize({ width: 1920, height: 1080 })
+  }
+  if (baseline) await sample('before')
+  else {
+    await key('o')
+    await click('Build from drawings')
+    await click('Bearing plate')
+    assert.match(await p.locator('#detail').innerText(), /Connect Drill press/)
+    await click('Power & machinery')
+    await click(/^Drill press №/)
+    await click('Connect Folding')
+    await click('Power & machinery')
+    await click(/^Generator №/)
+    await click('Connect Folding')
+    await click('Start generator')
+    await key('Escape')
+    await p.evaluate(() => window.__gg.stage.waitFrames(35))
+    await shot('wired')
+    if (process.env.PERF) await sample('powered')
+    await key('o')
+    await click('Build from drawings')
+    await click('Bearing plate')
+    await click('Start at Folding')
+    await p.waitForFunction(() => window.__gg.build.plant.readings.get('outfit:drill-2')?.watts > 300)
+    await shot('machining')
+    await key('o')
+    await click('Power & machinery')
+    await click(/^Drill press №/)
+    const details = await p.locator('#detail').innerText()
+    console.log(details)
+    assert.match(details, /rpm.*breaker heat/)
+    await shot('cut')
+    await key('Escape')
+    await p.waitForFunction(() =>
+      Object.values(window.__gg.career.model().state.cargo).some((c) => c.spec.job === 'outfit:kit'),
+    )
+    await shot('done')
+    await key('o')
+    await click('Set up equipment')
+    await click('Bearing plate')
+    await key('Enter')
+    const result = await p.evaluate(() => ({
+      cargo: Object.values(window.__gg.career.model().state.cargo).map((c) => [c.spec.job, c.spec.kg]),
+      builds: window.__gg.build.list().map((v) => v.name),
+      fuel: window.__gg.build.plant.devices.get('outfit:generator-3').drive.fuelL,
+    }))
+    console.log(result)
+    assert.deepEqual(result.cargo, [['outfit:stock', 24]])
+    assert.ok(result.builds.includes('Bearing plate'))
+    assert.ok(result.fuel < 2)
+  }
+  assert.deepEqual(errors, [])
+  console.log('Shop passed')
+} finally {
+  await browser.close()
+}

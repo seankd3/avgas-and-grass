@@ -9,6 +9,7 @@ import {
   type CompiledAssembly, createMachineRuntime, type Env, type LoadReport, type MachineRuntime, type Probe, rotate, STANDARD_GRAVITY, type Vec3,
 } from '../engineering'
 import type { Season } from '../wilderness/seasons'
+import type { Plant } from './plant'
 import { equipment, machineType } from './equipment'
 import { shopMachineId } from './shop'
 import { type ElectricalCondition, type StructuralDamage, assemblyOf, isStructuralLocation, touches, type FieldState, FIREBOX_KG, halfExtents, type PlacedBuild, toLocal, toWorld } from './state'
@@ -69,6 +70,7 @@ export type Reading = {
   readonly heatW?: number
   readonly stateOfCharge?: number
   readonly lumens?: number
+  readonly fuelL?: number
   readonly fuelKg?: number
   readonly burning?: boolean
   readonly closed?: boolean
@@ -121,7 +123,7 @@ function carry(from: MachineRuntime, to: MachineRuntime) {
   })
 }
 
-export function createMachines() {
+export function createMachines(plant?: Plant) {
   const live = new Map<string, Live>()
   let turn = 0
 
@@ -229,20 +231,29 @@ export function createMachines() {
     /** The multimeter on one part of one build. */
     read(id: string, path: string): Reading | undefined {
       const m = live.get(id)
-      if (!m) return
-      const tool = machineType(m.build.blueprint)
+      const station = plant?.devices.get(id)
+      const tool = station?.tool ?? (m && machineType(m.build.blueprint))
       if (tool && path === shopMachineId(tool)) {
-        const loads = check(m)
+        const loads = m && check(m)
+        const drive = station?.drive ?? m?.build.drive
+        const sample = plant?.readings.get(id)
+        const electrical = equipment[tool].watts !== 0 || tool === 'bench'
         return {
           build: id,
           path,
           name: equipment[tool].name,
-          temperatureC: m.env.ambientTempC,
-          safetyFactor: loads.minSafetyFactor,
-          failure: loads.failures[0]?.cause,
+          temperatureC: drive?.tempC ?? m?.env.ambientTempC ?? 15,
+          voltageV: electrical ? sample?.volts ?? 0 : undefined,
+          currentA: electrical ? sample?.amps ?? 0 : undefined,
+          powerW: electrical ? sample?.watts ?? 0 : undefined,
+          rpm: electrical && tool !== 'bench' && tool !== 'welder' ? drive?.rpm : undefined,
+          heatW: sample?.heat,
+          fuelL: tool === 'generator' ? drive?.fuelL : undefined,
+          safetyFactor: loads?.minSafetyFactor ?? Infinity,
+          failure: drive?.trip ?? loads?.failures[0]?.cause,
         }
       }
-      if (!m.rt.compiled.byPath.has(path)) return
+      if (!m || !m.rt.compiled.byPath.has(path)) return
       const p = m.rt.probe(path) as Probe
       const spec = m.rt.compiled.byPath.get(path)!.spec
       const loads = check(m)

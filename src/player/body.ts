@@ -221,29 +221,38 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
       } else stalls = 0
       nextPos.copy(feet).add(out)
       // Deep water stops walking in, while frozen lake shorelines remain crossable in both
-      // directions and a pilot caught by a thaw or flood can always wade toward shallower water.
+      // directions and a pilot caught by a thaw or flood floats at chest depth and can swim out.
+      const deepWater = (w: ReturnType<typeof contact>) => !w.ice && w.top - w.bed > 0.21
       const blockedByWater = (w: ReturnType<typeof contact>, x: number, z: number) => {
         if (w.ice) return false
-        if (w.top - w.bed > 0.21) return true
+        if (deepWater(w)) return true
         if (season.frozenLakes && tidalLake(x, z)) return false
-        return w.bed < 0.1 + Math.max(0, season.riverStageM)
+        return w.bed < 0.1 + season.riverStageM
       }
       const nextWater = contact(nextPos.x, nextPos.z, season)
+      let activeWater = nextWater
       if (blockedByWater(nextWater, nextPos.x, nextPos.z)) {
         const curWater = contact(feet.x, feet.z, season)
         const curDepth = Math.max(0, curWater.top - curWater.bed)
         const nextDepth = Math.max(0, nextWater.top - nextWater.bed)
+        // Already in deep open water (e.g. ice thawed underfoot): allow swimming in any
+        // horizontal direction so flat lakebeds never trap the pilot. In the shallow shore
+        // margin, allow stepping only toward shallower/higher ground.
         const escaping =
-          blockedByWater(curWater, feet.x, feet.z) &&
-          (nextDepth < curDepth - 1e-4 || (nextDepth <= curDepth + 1e-4 && nextWater.bed > curWater.bed + 1e-4))
+          deepWater(curWater) ||
+          (blockedByWater(curWater, feet.x, feet.z) &&
+            (nextDepth < curDepth - 1e-4 || (nextDepth <= curDepth + 1e-4 && nextWater.bed > curWater.bed + 1e-4)))
         if (!escaping) {
           nextPos.x = feet.x
           nextPos.z = feet.z
           out.x = out.z = 0
+          activeWater = curWater
         }
       }
-      // Never sink below the terrain, even outside the sampled patch.
-      const floor = floorAt(nextPos.x, nextPos.z)
+      // Never sink below the terrain, and keep a pilot caught in deep open water buoyant
+      // with their head cleanly above the water surface while swimming back to shore.
+      const swimFloor = deepWater(activeWater) ? activeWater.top - (body.standing - body.eye - 0.5) : -Infinity
+      const floor = Math.max(floorAt(nextPos.x, nextPos.z), swimFloor)
       let grounded = controller.computedGrounded()
       if (nextPos.y < floor) {
         out.y += floor - nextPos.y

@@ -82,7 +82,7 @@ The airplane's condition is airframe, gear, tires and prop (0–1), plus engine 
 
 ## Wilderness field notes
 
-On foot, listen for two quick yips. Within 65 m of an unrecorded site the dog can run up to 18 m ahead and look back. Whistling takes precedence, and wildlife alerts interrupt a search. Come within 12 m to pencil the location, year and parts onto the cockpit chart. Only site IDs are saved in `CareerState.discoveries`. The site histories are fictional. The parts list records what remains on site and adds no cargo or cash.
+On foot, listen for two quick yips. Within 65 m of an unrecorded site (or its nearest dry shore vantage when an open lake hides the wreck) the dog can run up to 18 m ahead and look back. Whistling takes precedence, and wildlife alerts interrupt a search. Come within 12 m to pencil the location, year and parts onto the cockpit chart. Only site IDs are saved in `CareerState.discoveries`. The site histories are fictional. The parts list records what remains on site and adds no cargo or cash.
 
 The world starts in autumn at the surveyed water level. In a development build, `window.__gg.season()` reports the current conditions. Pass `'spring-breakup'` for a 0.85 m flood, `'summer'` for normal warm water, `'autumn'` to restore the baseline, or `'winter'` for lake ice. Use `window.__gg.season('autumn', true)` for the optional 0.35 m drawdown. The same calls work on the running world's `world.season` and `career.season`. The override lasts for that world and leaves the story clock alone.
 

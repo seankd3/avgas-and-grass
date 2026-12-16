@@ -130,13 +130,14 @@ export function discoveryNear(
 ) {
   for (const site of sites) {
     if (known.includes(site.id)) continue
-    const siteDist = Math.hypot(site.x - pilot.x, site.z - pilot.z)
-    const shoreDist = site.vantage ? Math.hypot(site.vantage.x - pilot.x, site.vantage.z - pilot.z) : Infinity
-    const distance = Math.min(siteDist, shoreDist)
+    const target = site.vantage && !season.frozenLakes ? site.vantage : site
+    const distance = Math.min(
+      Math.hypot(target.x - pilot.x, target.z - pilot.z),
+      Math.hypot(site.x - pilot.x, site.z - pilot.z),
+    )
     if (distance > 65) continue
     if (site.kind === 'bank' && contact(site.x, site.z, season).top > site.y) continue
     if (distance <= 12) return { found: site }
-    const target = site.vantage && !season.frozenLakes ? site.vantage : site
     return { lead: site, target }
   }
 }

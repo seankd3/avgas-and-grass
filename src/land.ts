@@ -302,11 +302,20 @@ export function tidalLake(x: number, z: number) {
     }
     return false
   }
-  for (const source of headwaters) {
-    if (source.kind !== 'lake') continue
-    const u = x - source.x, v = z - source.z
-    if (Math.abs(u) > source.radius * 2 + 120 || Math.abs(v) > source.radius * 1.2 + 120) continue
-    if (basinRim(source, x, z) <= 120) return true
+  for (const w of watersheds) {
+    for (const source of [w.main, w.fork]) {
+      if (source.kind !== 'lake') continue
+      const u = x - source.x, v = z - source.z
+      if (Math.abs(u) > source.radius * 2 + 120 || Math.abs(v) > source.radius * 1.2 + 120) continue
+      const rim = basinRim(source, x, z)
+      if (rim <= 0) return true
+      if (rim < 120) {
+        // Keep flowing headwater outlet creeks classified as river, not lake.
+        const c = creek(w, source, z)
+        const outlet = Math.max(Math.abs(x - c.x) - c.width, -v)
+        if (rim < outlet) return true
+      }
+    }
   }
   return false
 }

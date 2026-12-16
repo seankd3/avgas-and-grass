@@ -127,7 +127,7 @@ function cache(y: Yard) {
     const x = 1 + rng() * 3,
       z = rng() * 56 - 28
     const h = altitude(y.s.x + x, y.s.z + z) - y.s.y
-    y.box(i % 2 ? 0x625a4c : 0x6d6455, x, h - 0.035, z, 2.2 + rng() * 2.4, 0.06, 0.9 + rng() * 2.1, f.gravel).rotation.y =
+    y.box(i % 2 ? 0x625a4c : 0x6d6455, x, h - 0.01, z, 2.2 + rng() * 2.4, 0.09, 0.9 + rng() * 2.1, f.gravel).rotation.y =
       rng() * 0.44 - 0.22
   }
   for (const k of sides) {

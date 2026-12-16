@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { altitude, approach, bank, stripDistance, strips } from '../land'
+import { altitude, approach, bank, stripDistance, strips, tidalLake } from '../land'
 import { freshwaterKind, inland, loadRegion } from '../worldsim'
 import { terrainPatch } from '../env/perimeter'
 import { channelGeometry } from '../env/water/channel'
@@ -12,8 +12,9 @@ import { plant, size } from '../env/plant'
 import { collisions } from '../collision'
 import { siding } from '../places/materials'
 import { Plane, neutral } from '../flight'
-import { physics } from '../player/body'
+import { body, physics } from '../player/body'
 import { createEffects } from '../fx'
+import { drop as waterDrop } from '../fx/particles'
 import { Atmosphere } from '../weather/atmosphere'
 import type { Obstacle } from '../world'
 import { discoveryNear, generateSites, siteClearing } from './sites'
@@ -114,29 +115,67 @@ describe('surveyed valley', () => {
     const shoreWater = contact(shore.x, shore.z, baseline)
     expect(shoreWater.top - shoreWater.bed).toBeLessThanOrEqual(0.05)
     expect(discoveryNear(sites, [], shore, baseline)?.found).toBe(lake)
+    // In winter the ice is walkable, so discovery strictly uses the 12 m / 65 m site distances.
+    const winterSeason = seasonModifiers('winter')
+    expect(discoveryNear(sites, [], shore, winterSeason)?.found).toBeUndefined()
+    expect(discoveryNear(sites, [], { x: lake.x + 80, z: lake.z }, winterSeason)).toBeUndefined()
 
-    // Spring must not raise a +0.85 m water ring around tidal Loon Lake's dry bank.
+    // Spring must not raise a +0.85 m water ring around tidal Loon Lake's dry bank,
+    // while flowing headwater creeks keep river classification and full spring flood response.
     const spring = seasonModifiers('spring-breakup')
     expect(contact(-8920, -1174, spring).top).toBeLessThanOrEqual(0.05)
     expect(contact(-8920, -1172, spring).top - contact(-8920, -1172, spring).bed).toBe(0)
+    for (const [cx, cz] of [
+      [1344, -18014],
+      [-7870, -16054],
+    ]) {
+      expect(tidalLake(cx, cz)).toBe(false)
+      expect(contact(cx, cz, spring).top).toBeCloseTo(0.85, 2)
+      expect(contact(cx, cz, winterSeason).ice).toBe(false)
+    }
 
-    // Thawing under a standing pilot must allow horizontal escape toward shallower water,
-    // and winter Loon Lake shorelines must be crossable from both directions.
-    let season = seasonModifiers('winter')
+    // Thawing under a standing pilot over flat deep Loon Lake with gravity and 60 Hz Rapier
+    // stepping must keep eyes cleanly above water and allow swimming in all four directions.
+    let season = winterSeason
     const hull = new T.Group()
     hull.position.set(0, 100, 0)
     const phys = await physics([], hull, () => season)
     try {
-      const level = lake.y + inland(lake.x, lake.z)
-      phys.place(new T.Vector3(lake.x, level, lake.z))
+      const stepGravity = (vx: number, vz: number, steps: number) => {
+        let vy = 0
+        const dt = 1 / 60
+        for (let i = 0; i < steps; i++) {
+          vy -= 9.81 * dt
+          const r = phys.move(new T.Vector3(vx * dt, vy * dt, vz * dt))
+          if (r.grounded && vy < 0) vy = 0
+          phys.step(dt)
+        }
+      }
+      phys.place(new T.Vector3(-8920, 0, -4650))
       season = baseline
-      const dir = new T.Vector3(shore.x - lake.x, 0, shore.z - lake.z).normalize().multiplyScalar(0.08)
-      const startX = phys.feet.x, startZ = phys.feet.z
-      for (let i = 0; i < 120; i++) phys.move(dir)
-      expect(Math.hypot(phys.feet.x - startX, phys.feet.z - startZ)).toBeGreaterThan(2)
+      stepGravity(0, 0, 120)
+      const eyes = phys.feet.y + body.standing - body.eye
+      expect(eyes).toBeGreaterThan(0.35)
+      for (const [dx, dz] of [
+        [2.5, 0],
+        [-2.5, 0],
+        [0, 2.5],
+        [0, -2.5],
+      ]) {
+        const sx = phys.feet.x, sz = phys.feet.z
+        stepGravity(dx, dz, 30)
+        expect(Math.hypot(phys.feet.x - sx, phys.feet.z - sz)).toBeGreaterThan(0.5)
+        expect(phys.feet.y + body.standing - body.eye).toBeGreaterThan(0.35)
+      }
+
+      // Exposed autumn low-water gravel around cutbank must remain walkable.
+      season = seasonModifiers('autumn', true)
+      phys.place(new T.Vector3(-77, altitude(-77, 6160), 6160))
+      stepGravity(-2.5, 0, 120)
+      expect(phys.feet.x).toBeLessThan(-80)
 
       // Winter Loon Lake shore crossing around x=-8920 (z=-1170 dry -> z=-1180 ice and back).
-      season = seasonModifiers('winter')
+      season = winterSeason
       phys.place(new T.Vector3(-8920, altitude(-8920, -1165), -1165))
       const south = new T.Vector3(0, 0, -0.15)
       for (let i = 0; i < 140; i++) phys.move(south)
@@ -148,7 +187,7 @@ describe('surveyed valley', () => {
       phys.dispose()
     }
 
-    // Wheel FX on winter Loon Lake must not emit water foam, and elevated lake tracks sit on ice.
+    // Wheel FX on winter Loon Lake must not emit water drops, and elevated lake tracks sit on ice.
     const scene = new T.Scene(), root = new T.Group(), air = new Atmosphere()
     const left = new T.Object3D(), right = new T.Object3D()
     left.name = 'Left axle'
@@ -168,12 +207,20 @@ describe('surveyed valley', () => {
     fx.update(1 / 60, p, { rpm: 1200, running: true }, false, false)
     expect(p.wheelContacts[0].surface?.kind).toBe('ice')
     expect(p.wheelContacts[0].water).toBe(0)
-    // Water foam/spray mesh should have zero foam drawn while rolling on dry winter Loon Lake ice.
-    const sprayMesh = scene.children.find((c) => c instanceof T.Points) as T.Points | undefined
-    if (sprayMesh) {
-      const ages = sprayMesh.geometry.attributes.age as T.BufferAttribute | undefined
-      if (ages) expect(Array.from(ages.array).some((a) => a > 0)).toBe(false)
+    // Inspect the actual instanced particle pools on scene.children (non-vacuous).
+    const pools = scene.children.filter(
+      (c): c is T.Mesh => c instanceof T.Mesh && c.geometry instanceof T.InstancedBufferGeometry && !!c.geometry.attributes.shape,
+    )
+    expect(pools.length).toBeGreaterThan(0)
+    let waterDrops = 0
+    for (const m of pools) {
+      const g = m.geometry as T.InstancedBufferGeometry
+      const shape = g.attributes.shape as T.InterleavedBufferAttribute
+      for (let i = 0; i < g.instanceCount; i++) {
+        if (Math.abs(shape.getZ(i) - waterDrop) < 0.01) waterDrops++
+      }
     }
+    expect(waterDrops).toBe(0)
     // On the elevated frozen lake (~749.4 m over 746 m bed), ice contact elevation sits at lake surface.
     expect(contact(lake.x, lake.z, winter).bed).toBeCloseTo(lake.y + inland(lake.x, lake.z), 2)
     fx.dispose()

@@ -753,7 +753,7 @@ describe('a damaged rack takes one new rail', () => {
   })
 
   test('a stale, replayed or restored brace callback spends no stock, and a malformed saved record offers none', () => {
-    const { career, r, go, home, away, rack, look } = setup()
+    const { career, r, sky, go, home, away, rack, look } = setup()
     go(home)
     expect(r.field.orders().buy('stock', true)).toBe(true)
     go(away)
@@ -796,6 +796,25 @@ describe('a damaged rack takes one new rail', () => {
     expect(r.field.api.machines.brace('rack-1', 'battery-1')).toBeUndefined()
     expect(r.field.api.machines.read('rack-1', 'battery-1')?.damaged).toBe(false)
     expect(career.sheet().payloadKg).toBe(25)
+    // Without any document reload: brace rail-right on a solar-loaded rack, break the brace in a wet storm,
+    // clear the storm, and replay the retained pre-storm desk callback — same document object, must refuse at 24 kg.
+    r.store.builds = [damagedRack({ x: away.x, z: away.z - 3 }, true)]
+    const preStorm = look('rail-right')
+    const docRef = rack().document
+    expect(preStorm.fitBrace()).toMatch(/^Braced rail-right with 1 kg of stock/)
+    expect(career.sheet().payloadKg).toBe(24)
+    sky.snow = 0.7
+    sky.temp = -1
+    for (let i = 0; i < 6; i++) r.field.frame(1.1)
+    expect(rack().structural!['rail-right'].status).toBe('failed')
+    sky.snow = 0
+    for (let i = 0; i < 4; i++) r.field.frame(1.1)
+    expect(rack().document).toBe(docRef)
+    expect(preStorm.fitBrace()).toBe('Inspect the part again')
+    expect(career.sheet().payloadKg).toBe(24)
+    // A fresh desk opened after the brace gave way can re-brace cleanly.
+    expect(look('rail-right').fitBrace()).toMatch(/^Braced rail-right with 1 kg of stock/)
+    expect(career.sheet().payloadKg).toBe(23)
     r.field.dispose()
   })
 })

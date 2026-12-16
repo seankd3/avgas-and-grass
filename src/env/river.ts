@@ -194,6 +194,7 @@ export function glacialRiver(
       )
       const handle: WaterHandle = { chunk, sphere: data.sphere }
       pooledPatches.add(handle)
+      if (visible) spray.track(handle, true)
       return handle
     }
     function addFromTerrain(tile: T.BufferGeometry, visible = true): WaterHandle | null {
@@ -215,12 +216,14 @@ export function glacialRiver(
       return handle
     }
     function setVisible(handle: WaterHandle, visible: boolean) {
+      if (handle.chunk.visible !== visible) spray.track(handle, visible)
       pool.setVisible(handle.chunk, visible)
     }
     function update(handle: WaterHandle) {
       pool.update(handle.chunk)
     }
     function remove(handle: WaterHandle) {
+      spray.track(handle, false)
       pooledPatches.delete(handle)
       pool.remove(handle.chunk)
     }
@@ -228,6 +231,7 @@ export function glacialRiver(
       pool.flush(mesh)
     }
     function disposePool() {
+      spray.clear()
       pooledPatches.clear()
       pool.dispose(mesh)
     }

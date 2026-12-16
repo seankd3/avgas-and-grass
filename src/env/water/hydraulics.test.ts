@@ -1,0 +1,120 @@
+import * as T from 'three'
+import { expect, it } from 'vitest'
+import { river, smooth } from '../../land'
+import { patch } from '../patch'
+import { channelGeometry } from './channel'
+import { fragmentShader, vertexShader } from './shader'
+
+// Evaluate the production scalar GLSL with the same inputs as the shader.
+function scalar(name: string) {
+  const [, args, body] = fragmentShader.match(new RegExp('float ' + name + '\\(([^)]*)\\)\\{([^}]+)\\}'))!
+  return new Function('smoothstep', 'clamp', 'time', ...args.replaceAll('float ', '').split(','),
+    'const {min,max,sin,abs}=Math, inversesqrt=x=>1/Math.sqrt(x);' + body.replaceAll('const float ', 'const ').replaceAll('float ', 'let '))
+    .bind(null, smooth, T.MathUtils.clamp)
+}
+
+it('resets only invisible parcels, with finite constant variance through each handover', () => {
+  const weight = scalar('parcelWeight').bind(null, 0)
+  expect(weight(0)).toBe(0)
+  expect(weight(1)).toBe(0)
+  expect(weight(.5)).toBe(1)
+  for (let i = 0; i <= 100; i++) {
+    const t = i / 100
+    const a = weight(t), b = weight((t + .5) % 1)
+    const norm = Math.hypot(a, b)
+    expect(a + b).toBeCloseTo(1)
+    expect((a / norm) ** 2 + (b / norm) ** 2).toBeCloseTo(1)
+  }
+  expect(fragmentShader).toContain('along(velocity,axis)*(sc/.19)')
+})
+
+it('breaks progressively on steeper beds, faster runs and shallower bar crossings', () => {
+  const energy = scalar('rapidEnergy').bind(null, 0)
+  const foam = scalar('rapidFoam').bind(null, 0)
+  for (const h of [-1, 0, .15, .4, 1, 4, 100]) {
+    for (const fall of [0, .03, .08, .16, .5]) {
+      let previous = 0
+      for (const speed of [0, .1, .4, .9, 1.6, 3, 9]) {
+        const e = energy(speed, h, fall, 0)
+        expect(e).toBeGreaterThanOrEqual(previous)
+        expect(e).toBeLessThanOrEqual(1)
+        expect(foam(e, 0, 1, 1, .5, .7, .65)).toBeGreaterThanOrEqual(foam(previous, 0, 1, 1, .5, .7, .65))
+        if (speed === 0 || h <= 0) expect(e).toBe(0)
+        previous = e
+      }
+    }
+  }
+  expect(energy(1.7, .4, 0, 0)).toBeGreaterThan(energy(1.7, 3, 0, 0))
+  expect(energy(1.7, 3, 0, 1)).toBeGreaterThan(energy(1.7, 3, 0, 0))
+  const slopes = [0, .03, .08, .16].map(fall => energy(1.4, 2, fall, 0))
+  expect(slopes.every((e, i) => !i || e > slopes[i - 1])).toBe(true)
+  expect(foam(0, 0, 0, 1, 1, 1, 1)).toBe(0)
+})
+
+it('keeps ice and windless still shores quiet and animates the wet line with either driver', () => {
+  const wash = scalar('swash')
+  const cover = scalar('foamCoverage').bind(null, 0)
+  for (const bubbles of [-.71, 0, .71]) {
+    expect(cover(0, bubbles, 0)).toBe(0)
+    expect(cover(2, bubbles, 1)).toBe(0)
+    expect(cover(.7, bubbles, .25)).toBeCloseTo(.5 * cover(.7, bubbles, 0))
+  }
+  for (const t of [0, 1, 125]) {
+    expect(wash(t, .5, 0, 0, 0)).toBe(0)
+    expect(wash(t, .5, 40, 1, 1)).toBe(0)
+    expect(wash(t, .5, 0, 1, 0)).toBeGreaterThan(0)
+    expect(wash(t, .5, 14, 0, 0)).toBeGreaterThan(0)
+  }
+  expect(wash(0, .5, 14, 0, 0)).not.toBe(wash(1, .5, 14, 0, 0))
+  expect(fragmentShader).toMatch(/else if\(frozen>\.5\)\{[^}]+\}else\{\s*color = surface\(/)
+  expect(vertexShader).toContain('if(flow.w>=0. && frozen==0. && lane.y>0.)')
+})
+
+it('keeps tributaries clear at equal speed while fast glacial water carries more flour', () => {
+  const load = scalar('flourLoad').bind(null, 0)
+  const scatter = scalar('flourScatter').bind(null, 0)
+  for (const thread of [-.71, 0, .71]) {
+    expect(load(0, 0, 0, thread)).toBe(0)
+    expect(load(1, 0, 2.7, thread)).toBeGreaterThan(load(1, 0, .3, thread))
+    expect(load(1, 1, 2.7, thread)).toBeLessThan(.031)
+  }
+  expect(scatter(-1)).toBeGreaterThan(scatter(1))
+  for (const angle of [-1.001, -1, 0, 1, 1.001]) expect(Number.isFinite(scatter(angle))).toBe(true)
+})
+
+it('accelerates downhill, pins the whole wet/dry triangle and keeps the LOD rim flat', () => {
+  const x = Math.floor(river(0)) - 16
+  for (const size of [32, 64]) {
+    const terrain = patch(x, 0, size)
+    const { position, normal } = terrain.attributes
+    const build = (grade: number) => {
+      for (let i = 0; i < position.count; i++) {
+        position.setY(i, i === 144 ? 1 : -2)
+        normal.setXYZ(i, 0, 1, grade)
+      }
+      return channelGeometry(terrain, () => -2)!
+    }
+    const level = build(0), steep = build(.22)
+    const { flow, lane, position: points } = steep.attributes
+    expect(flow.getY(0)).toBeGreaterThan(level.attributes.flow.getY(0))
+    let pinned = 0, free = 0
+    const indices = steep.index!.array
+    for (let i = 0; i < indices.length; i += 3) {
+      const tri = Array.from(indices.slice(i, i + 3))
+      if (flow.getW(tri[0]) < 0 || tri.every(v => flow.getZ(v) > 0)) continue
+      for (const v of tri) expect(lane.getY(v)).toBeLessThan(0)
+      pinned++
+    }
+    for (let i = 0; i < points.count; i++) {
+      if (lane.getY(i) <= 0) continue
+      const dx = points.getX(i) - x, dz = points.getZ(i)
+      expect(Math.min(dx, dz, size - dx, size - dz)).toBeGreaterThan(2)
+      free++
+    }
+    expect(pinned).toBeGreaterThan(0)
+    expect(free > 0).toBe(size === 32)
+    terrain.dispose()
+    level.dispose()
+    steep.dispose()
+  }
+})

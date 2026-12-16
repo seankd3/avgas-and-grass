@@ -47,3 +47,59 @@ it('keeps wind spray off the banks and culls it in light air or at altitude', ()
   update(eye, true)
   expect(spray.visible).toBe(false)
 })
+
+it('shares the wind instance budget with active, unfrozen hydraulic crests and follows stage', () => {
+  const scene = new T.Scene()
+  const water = new T.ShaderMaterial({
+    uniforms: { freeze: { value: false }, stageM: { value: 0 }, discharge: { value: 1 } },
+  })
+  const update = crestSpray(scene, water)
+  const spray = scene.children[0] as T.Mesh<T.InstancedBufferGeometry>
+  const { source, rapid } = spray.geometry.attributes
+  const eye = new T.Vector3(0, 102, 0)
+  const n = 200
+  const arrays = {
+    position: new Float32Array(n * 3),
+    flow: new Float32Array(n * 4),
+    lane: new Float32Array(n * 2),
+    response: new Float32Array(n).fill(1),
+  }
+  for (let i = 0; i < n; i++) {
+    arrays.position.set([i % 16, 100, Math.floor(i / 16)], i * 3)
+    arrays.flow.set([-2, 1, .6, .35], i * 4)
+    arrays.lane.set([1001, 1.12], i * 2)
+  }
+  const handle = {
+    sphere: new T.Sphere(eye, 24),
+    chunk: { arrays, vertCount: n, vOffset: 0, visible: true },
+  }
+  update.track(handle, true)
+  update(eye, false)
+  expect(spray.visible).toBe(true)
+  expect(source.count).toBe(1600)
+  expect(spray.geometry.instanceCount).toBe(96)
+  expect(rapid.getX(0)).toBe(-2)
+  expect(rapid.getW(0)).toBeCloseTo(.12)
+  water.uniforms.stageM.value = .85
+  update(eye, false)
+  expect(source.getZ(0)).toBeCloseTo(100.85)
+  expect(rapid.getZ(0)).toBeCloseTo(1.45)
+  water.uniforms.discharge.value = .4
+  update(eye, false)
+  expect(spray.visible).toBe(false)
+  water.uniforms.discharge.value = 1
+  water.uniforms.freeze.value = true
+  arrays.response.fill(-1)
+  update(eye, false)
+  expect(spray.visible).toBe(false)
+  arrays.response.fill(1)
+  update.track(handle, false)
+  update.track(handle, true)
+  update(eye, false)
+  expect(spray.visible).toBe(true)
+  update.track(handle, false)
+  update(eye, false)
+  expect(spray.visible).toBe(false)
+  update.dispose()
+  water.dispose()
+})

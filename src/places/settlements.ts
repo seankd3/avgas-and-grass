@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { altitude, localPoint, random } from '../land'
-import { cabin, drums, sign, type Flue } from './buildings'
-import { fuelLoad, woodpile, tarp, fishingNet } from './gear'
+import { cabin, drums, leanTo, sign, type Flue } from './buildings'
+import { fuelLoad, ground, woodpile, tarp, fishingNet } from './gear'
 import { finish as f } from './materials'
 import { dozer, pickup, runabout } from './vehicles'
 import { black, cream, iron, red, sides, timber, Yard } from './yard'
@@ -75,7 +75,7 @@ export function village(shell: Yard, near: Yard, smoke: Flue[]) {
   // Raised plank walk and short spurs along the houses.
   walk(near, -40, 0, 210, true)
   cabin(shell, near, smoke, -31, 0, 0xc69d72, iron, 8, 14, 'store', true)
-  cabin(shell, near, smoke, -31, -29, 0xd8d1b6, 0x695246, 7, 12, 'clinic')
+  cabin(shell, near, smoke, -31, -29, 0xd8d1b6, 0x695246, 7, 12, 'clinic', true)
   cabin(shell, near, smoke, -32, -68, 0xc68a43, 0x55666d, 10, 23, 'school', true)
   cabin(shell, near, smoke, -32, 63, 0xece1c7, 0x485953, 11, 8, 'church')
   sign(shell, f.village, -26.8, 4.81, -68, 6.4, 0.87)
@@ -89,7 +89,7 @@ export function village(shell: Yard, near: Yard, smoke: Flue[]) {
   }
   shell.solid(-31, 13, 2.5, 3.04, 6)
   runabout(near, -26, 4, false)
-  runabout(near, -26, -5, true)
+  runabout(near, -25.3, -5, true)
   for (let j = -3; j <= 3; j++) {
     const z = j * 32 + 5
     shell.rod(timber, [-38, 0, z], [-38, 8.7, z], 0.166, 0.099)
@@ -194,8 +194,8 @@ export function lodge(shell: Yard, near: Yard, smoke: Flue[]) {
   sign(shell, f.lodge, -29.21, 3.61, 0, 6.63, 0.84)
   for (const k of sides) {
     for (let i = 0; i < 2; i++)
-      cabin(shell, near, smoke, -36 - i * 6, k * (21 + i * 15), 0x996e4c, i ? iron : red, 6, 7, 'log')
-    near.box(timber, -28.31, 0.554, 5 * k, 2.61, 0.21, 6.7, f.boards)
+      cabin(shell, near, smoke, -36 - i * 6, k * (21 + i * 15), 0x996e4c, i ? iron : red, 6, 7, 'log', i === 0 && k > 0)
+    near.box(timber, -28.31, 0.554, 5 * k, 2.61, 0.21, 6.7, f.porch)
     for (let j = 2; j <= 8; j++) near.box(timber, -27.09, 1.04, j * k, 0.126, 0.95, 0.124)
     near.box(timber, -27.09, 1.54, 5 * k, 0.164, 0.12, 6.23)
     shell.solid(-28.31, k * 5, 2.61, 1.56, 6.7)
@@ -218,9 +218,7 @@ export function lodge(shell: Yard, near: Yard, smoke: Flue[]) {
     shell.box(timber, x, y, 6, 1.9, 0.31, 10.1, f.boards)
     shell.solid(x, 6, 1.9, 0.31, 10.1, y - 0.155)
     for (const z of [-1.57, 1.6, 10.64]) {
-      shell.rod(timber, [x, -11, z], [x, y + 1, z], 0.172)
-      shell.solid(x, z, 0.35, 1.56, 0.35, y - 0.56)
-      near.rod(cream, [x, y + 0.78, z], [x, y + 1.04, z], 0.185)
+      mooring(shell, near, x, y, z)
       near.shape(black, new T.TorusGeometry(0.362, 0.107, 7, 16), x + 0.98, y - 0.114, z).rotation.y =
         Math.PI / 2
       near.box(iron, x + 0.57, y + 0.264, z, 0.12, 0.15, 0.443)
@@ -265,4 +263,60 @@ export function homestead(shell: Yard, near: Yard, smoke: Flue[]) {
   tarp(near, -30.48, 1.18, -13.27, 1.49, 3.57)
   runabout(near, -27.5, -1.3, true, true)
   pickup(shell, near, -26, 6, true)
+}
+
+// Drive cedar piles into the sampled bed, with a painted tide cap,
+// rusted through-pin and a few turns of manila line for the skiff.
+function mooring(shell: Yard, near: Yard, x: number, y: number, z: number) {
+  const foot = ground(shell, x, z) - 0.42
+  shell.rod(timber, [x, foot, z], [x, y + 1, z], 0.172, 0.16, 10, f.bark)
+  near.rod(cream, [x, y + 0.78, z], [x, y + 1.04, z], 0.175)
+  near.rod(iron, [x - 0.29, y + 0.71, z], [x + 0.29, y + 0.71, z], 0.038, 0.038, 8, f.rust)
+  for (let i = 0; i < 3; i++)
+    near.shape(0xb19c75, new T.TorusGeometry(0.186, 0.025, 5, 12), x, y + 0.39 + 0.05 * i, z)
+      .rotation.x = Math.PI / 2
+  shell.solid(x, z, 0.35, y + 1.04 - foot, 0.35, foot)
+}
+
+function jetty(shell: Yard, near: Yard, side: number) {
+  const y = 0.47 - shell.s.y
+  // Stop on firm ground at deck height. A steep bank or short slough
+  // without room for the outer pair of pilings gets no dock.
+  let start = 65
+  const bed = (u: number) => ground(shell, side * u, 0)
+  while (start < 235 && bed(start + 0.5) > y) start += 0.5
+  const length = 14
+  if (start === 235 || bed(start) < y - 0.16 || bed(start + length) > y - 1.1) return
+  const x = side * (start + length / 2)
+  for (const k of sides) {
+    shell.box(0x513c2c, x, y - 0.09, k * 0.76, length, 0.28, 0.18, f.boards)
+    for (const u of [0.6, 6.9, 13.4])
+      mooring(shell, near, side * (start + u), y, 1.01 * k)
+  }
+  for (let i = 0; i < 56; i++) {
+    const u = side * (start + 0.125 + i * 0.25)
+    shell.box(i % 7 ? 0x93816b : 0x776659, u, y + 0.093, 0, 0.237, 0.086, 2.08, f.boards)
+    for (const k of sides) near.box(iron, u, y + 0.137, k * 0.76, 0.027, 0.005, 0.027)
+  }
+  shell.solid(x, 0, length, 0.37, 2.08, y - 0.23)
+}
+
+// Keep outlying freight beyond the approach reserve, off the graded strip.
+const supplyShelters: Record<string, [number, number, 'wood' | 'fuel'][]> = {
+  outpost: [[-66, -6, 'fuel']],
+  village: [[-66, -33, 'wood'], [-66, 23, 'fuel']],
+  mine: [[-66, -11, 'fuel']],
+  lodge: [[-66, 30, 'wood']],
+  sandbar: [[-66, 4, 'fuel']],
+  mountain: [[-66, -7, 'fuel']],
+  beach: [[66, -12, 'wood']],
+  homestead: [[-66, -9, 'wood']],
+}
+
+export function supplies(shell: Yard, near: Yard) {
+  const type = shell.s.type
+  for (const [x, z, load] of supplyShelters[type] ?? []) leanTo(shell, near, x, z, load)
+  if (type === 'glacier') fuelLoad(near, -66, 0, true, ground(shell, -66, 0))
+  if (type === 'outpost' || type === 'beach' || type === 'sandbar')
+    jetty(shell, near, type === 'sandbar' ? -1 : 1)
 }

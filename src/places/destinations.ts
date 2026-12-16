@@ -7,7 +7,7 @@ import { turned } from './hardware'
 import { fuelLoad, fishingNet, tarp } from './gear'
 import { lighting, patina } from './light'
 import { finish as f, siding } from './materials'
-import { homestead, lodge, mine, village } from './settlements'
+import { homestead, lodge, mine, supplies, village } from './settlements'
 import { pickup, wreck } from './vehicles'
 import { black, cream, iron, red, sides, timber, Yard } from './yard'
 
@@ -26,6 +26,7 @@ function skiff(shell: Yard, near: Yard, x: number, z: number) {
 }
 
 export function camp(shell: Yard, near: Yard, smoke: Flue[]) {
+  supplies(shell, near)
   switch (shell.s.type) {
     case 'base':
       hangar(shell, near)
@@ -175,7 +176,7 @@ export function markers(shell: Yard) {
   return { x, z }
 }
 
-function smokePlumes(parent: T.Group, stacks: Flue[]) {
+function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUniform<number>) {
   const perStack = 24
   const puffs = new T.BufferAttribute(new Float32Array(stacks.length * perStack * 3), 3)
   const age = new T.BufferAttribute(new Float32Array(puffs.count), 1)
@@ -202,19 +203,23 @@ function smokePlumes(parent: T.Group, stacks: Flue[]) {
     }),
   )
   smoke.material.onBeforeCompile = (shader) => {
+    shader.uniforms.afterDark = afterDark
     shader.vertexShader =
-      'attribute float age; varying float density;\n' +
+      'attribute float age; varying float density, warmth;\n' +
       shader.vertexShader.replace(
         'gl_PointSize = size;',
         `
-      gl_PointSize = size*(1.+5.6*age);
+      gl_PointSize = size*(.52+6.4*age);
+      warmth = 1.-smoothstep(.03,.38,age);
       density = (1.-smoothstep(.12,1.,age))*smoothstep(0.,.036,age);`,
       )
     shader.fragmentShader =
-      'varying float density;\n' +
+      'varying float density, warmth; uniform float afterDark;\n' +
       shader.fragmentShader.replace(
         '#include <color_fragment>',
-        '#include <color_fragment>\n diffuseColor.a*=density;',
+        `#include <color_fragment>
+         diffuseColor.rgb*=mix(vec3(1.),vec3(.13,.16,.21)+vec3(.49,.21,.05)*warmth,afterDark);
+         diffuseColor.a*=density;`,
       )
   }
   smoke.frustumCulled = false
@@ -224,11 +229,15 @@ function smokePlumes(parent: T.Group, stacks: Flue[]) {
       const [x, y, z] = stacks[Math.floor(i / perStack)],
         a = (i / perStack + t * 0.138 + x * 0.013 + 2) % 1
       age.setX(i, a)
+      // A coherent curl travels up the stack. Start vertically, then
+      // carry the thinning smoke downwind without a fixed compass bias.
+      const phase = t * 1.24 - a * 9 + x + z
+      const drift = a * a * (4.6 - 1.45 * a)
       puffs.setXYZ(
         i,
-        x + (dx * 0.49 + 0.27) * a * a * 6 + Math.sin(t + i) * a * 0.36,
-        y + 0.13 + 7.9 * a - 2.4 * a * a,
-        z + dz * a * a * 3 + Math.cos(t + i) * a * 0.47,
+        x + dx * drift + a * (0.57 * Math.sin(phase) + 0.18 * Math.cos(i)),
+        y + 0.15 + 8.4 * a - 2.8 * a * a + 0.21 * a * Math.cos(phase),
+        z + dz * drift + a * (0.49 * Math.cos(phase) + 0.21 * Math.sin(i)),
       )
     }
     puffs.needsUpdate = age.needsUpdate = true
@@ -250,7 +259,7 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
     const stacks: Flue[] = []
     const { x, z } = markers(shell)
     camp(shell, near, stacks)
-    shell.shade(details, field, near)
+    shell.shade(details, field, near, updateLights.afterDark)
     shell.bake(root, material, trim, true)
     near.bake(details, material, trim, false)
     const sock = group(root, x, 6.92, z)
@@ -271,7 +280,7 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
     near.shape(iron, new T.TorusGeometry(0.406, 0.015, 6, 24), 0, 0, 0).rotation.y = Math.PI / 2
     for (const k of sides) near.rod(iron, [0, 0, 0], [0, 0, k * 0.41], 0.012)
     near.bake(sock, material, trim, false)
-    const smoke = stacks.length ? smokePlumes(details, stacks) : null
+    const smoke = stacks.length ? smokePlumes(details, stacks, updateLights.afterDark) : null
     root.updateMatrixWorld(true)
     root.traverse((o) => {
       if (o !== sock && o.parent !== sock) {

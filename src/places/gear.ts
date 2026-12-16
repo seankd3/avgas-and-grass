@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { turned } from './hardware'
-import { random } from '../land'
+import { altitude, localPoint, random } from '../land'
 import { finish as f } from './materials'
 import { black, cream, iron, red, sides, timber, type Parts, Yard } from './yard'
 
@@ -33,13 +33,20 @@ export function fuelLoad(y: Yard, x: number, z: number, covered = false, floor =
 }
 
 function pallet(y: Parts, x: number, z: number, covered: boolean) {
-  for (const i of [-1, 0, 1]) y.box(0x604a39, x + 0.45 * i, 0.073, z, 0.104, 0.142, 1.18, f.ply)
+  for (const i of [-1, 0, 1]) y.box(0x604a39, x + 0.45 * i, 0.071, z, 0.104, 0.142, 1.18, f.ply)
   for (let i = 0; i < 7; i++)
     y.box(i === 3 ? 0xbe9966 : 0x89765e, x, 0.159, z - 0.51 + i * 0.17, 1.12, 0.049, 0.139, f.ply)
   if (covered) {
     y.box(0x795b3c, x, 0.552, z, 0.94, 0.745, 1.05, f.boards)
     tarp(y, x, 0.99, z, 1.36, 1.46)
   } else {
+    // A slatted oil case tucked beside the three jerry cans.
+    y.box(0x715137, x - 0.3, 0.372, z, 0.37, 0.38, 0.9, f.boards)
+    for (const k of sides) {
+      y.box(iron, x - 0.3, 0.377, z + k * 0.31, 0.384, 0.39, 0.035, f.rust)
+      y.box(0xb38a5a, x - 0.3, 0.37, z + k * 0.454, 0.391, 0.073, 0.023, f.ply)
+    }
+    y.shape(cream, new T.PlaneGeometry(0.21, 0.116), x - 0.3, 0.47, z + 0.457, f.packing)
     for (let i = 0; i < 3; i++) {
       const v = z - 0.35 + 0.315 * i,
         c = i === 1 ? 0x566049 : red
@@ -88,18 +95,29 @@ function pallet(y: Parts, x: number, z: number, covered: boolean) {
 }
 
 export function woodpile(y: Yard, x: number, z: number) {
+  splitLogs(y, x, z)
+  y.solid(x, z, 0.76, 0.81, 1.77)
+}
+
+export function splitLogs(y: Parts, x: number, z: number) {
   const rng = random(Math.floor(x * 13 + z * 100))
   for (let j = 0; j < 5; j++)
     for (let i = 0; i < 10 - j; i++) {
       const v = z + (i - (9 - j) / 2) * 0.178,
-        h = 0.097 + j * 0.154,
+        h = 0.086 + j * 0.154,
         end = x + 0.34 + rng() * 0.084
       y.rod(i % 3 === 0 ? 0x71604a : 0x523723, [x - 0.34, h, v], [end, h, v], 0.092, 0.089, 9, f.bark)
       const cut = new T.CircleGeometry(0.077, 9)
       cut.rotateZ(rng() * 6.28).rotateY(Math.PI / 2)
       y.shape(rng() > 0.5 ? 0xf3dca5 : 0xd2b580, cut, end + 0.001, h, v, f.endGrain)
     }
-  y.solid(x, z, 0.76, 0.81, 1.77)
+}
+
+// Sample in world space, build in the strip's frame. Beyond the graded
+// apron even the four feet of a small shed can be at different heights.
+export function ground(y: Yard, x: number, z: number) {
+  const p = localPoint(y.s, x, z)
+  return altitude(p.x, p.z) - y.s.y
 }
 
 export function rack(y: Yard, x: number, h: number, z: number) {

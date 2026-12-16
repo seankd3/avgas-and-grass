@@ -3,9 +3,9 @@ import { random } from '../land'
 import { hangarBay, pendants, shopStations } from './hangar'
 import { emitShopMachine } from './machines'
 import { barrel, lid, turned } from './hardware'
-import { rack, fuelLoad } from './gear'
+import { rack, fuelLoad, ground, splitLogs } from './gear'
 import { finish as f } from './materials'
-import { black, cream, iron, red, sides, timber, Yard } from './yard'
+import { black, cream, iron, red, sides, timber, type Parts, Yard } from './yard'
 
 export type Flue = [number, number, number]
 
@@ -184,6 +184,7 @@ function eaves(
 }
 
 function windowFrame(
+  shell: Yard,
   yard: Yard,
   x: number,
   y: number,
@@ -202,12 +203,15 @@ function windowFrame(
     d: number,
     tile?: number,
   ) {
-    if (side) yard.box(c, x + u, y + v, z + side * offset, w, h, d, tile)
-    else yard.box(c, x + offset, y + v, z + u, d, h, w, tile)
+    // Keep glass in the distant silhouette. Only the joinery fades out.
+    const batch = tile === f.curtain || tile === f.bayGlass ? shell : yard
+    if (side) batch.box(c, x + u, y + v, z + side * offset, w, h, d, tile)
+    else batch.box(c, x + offset, y + v, z + u, d, h, w, tile)
   }
   pane(black, 0.03, 0, 0, width + 0.21, height + 0.22, 0.09)
   pane(cream, 0.065, 0, 0, width + 0.15, height + 0.14, 0.08)
-  pane(0xb9c4ce, 0.109, 0, 0, width, height, 0.025, yard.s.type === 'base' ? f.bayGlass : f.curtain)
+  const tint = Math.round(180 + 62 * Math.sin(3.73 * x + 1.63 * z))
+  pane((tint << 16) | 0xc4ce, 0.109, 0, 0, width, height, 0.025, yard.s.type === 'base' ? f.bayGlass : f.curtain)
   // Projecting stops, putty line and flashing catch the sky at grazing angles.
   for (const k of sides) {
     pane(0x534a3b, 0.124, k * (width / 2 - 0.008), 0, 0.018, height, 0.011)
@@ -317,6 +321,7 @@ export function cabin(
         0.16,
       )
       windowFrame(
+        shell,
         near,
         x + k * depth * 0.26,
         floor + 1.59,
@@ -362,6 +367,7 @@ export function cabin(
       }
     if (width > 5.4)
       windowFrame(
+        shell,
         near,
         front + (log ? 0.121 : 0),
         floor + 1.55,
@@ -370,7 +376,7 @@ export function cabin(
         1.23,
       )
     if (width > 14)
-      windowFrame(near, front + (log ? 0.121 : 0), floor + 1.55, z + side * width * 0.15, 1.9, 1.23)
+      windowFrame(shell, near, front + (log ? 0.121 : 0), floor + 1.55, z + side * width * 0.15, 1.9, 1.23)
   }
   if (!log && !church) {
     // Tacked-on sheathing below a leaking sill, cut short of the corner trim.
@@ -394,12 +400,14 @@ export function cabin(
   if (log && width < 15) rack(near, step + 0.06, floor + 2.29, z)
   if (entry && lit) rack(near, front + 0.063, floor + 2.99, z)
   door(near, step, z, floor, kind === 'clinic' ? red : 0x385449)
+  near.spill(step + 1.66, z, 3.22, 2.7)
+  for (const k of sides) near.spill(front + 1.14, z + k * width * 0.32, 2.8, width > 10 ? 3.3 : 2.1)
   const count = floor > 0.3 ? 4 : 1
   for (let j = 0; j < count; j++) {
     const u = step + 0.29 + j * 0.33,
       h = floor * (1 - j / count)
     for (const k of sides) {
-      near.box(k === 1 ? 0x927253 : timber, u + 0.084 * k, h - 0.043, z, 0.161, 0.086, 1.65, f.ply)
+      near.box(k === 1 ? 0x927253 : timber, u + 0.084 * k, h - 0.043, z, 0.161, 0.086, 1.65, f.porch)
       near.box(iron, u + 0.08, h + 0.001, z + k * 0.645, 0.017, 0.004, 0.017)
     }
     near.box(0x48362a, u + 0.146, h - 0.09, z, 0.026, 0.035, 1.63)
@@ -429,6 +437,12 @@ export function cabin(
 
 export function drums(shell: Yard, near: Yard, x: number, z: number, n: number, pump = false) {
   const base = shell.s.type === 'base' && !pump ? hangarBay.floor : 0
+  drumRow(shell, near, x, z, n, base, pump)
+  shell.solid(x, z + (n - 1) * 0.36, 0.61, 0.91, (n - 1) * 0.72 + 0.61, base)
+  if (pump) shell.solid(x + 0.2, z, 0.76, 0.75, 0.29, base + 0.91)
+}
+
+function drumRow(shell: Yard, near: Yard, x: number, z: number, n: number, base: number, pump: boolean) {
   for (let i = 0; i < n; i++) {
     const v = z + i * 0.72
     const blue = i % 3 === 1,
@@ -463,8 +477,10 @@ export function drums(shell: Yard, near: Yard, x: number, z: number, n: number, 
       near.box(0x998978, u, base + 0.891, t, r * 1.39, 0.008, r * 0.32, f.plain).rotation.y = angle + 0.4 * k
     }
   }
-  shell.solid(x, z + (n - 1) * 0.36, 0.61, 0.91, (n - 1) * 0.72 + 0.61, base)
-  if (!pump) return
+  if (pump) near.place(0, base, 0, 0, parts => handPump(parts, x, z))
+}
+
+function handPump(near: Parts, x: number, z: number) {
   near.rod(iron, [x + 0.19, 0.89, z], [x + 0.19, 0.997, z], 0.035)
   near.rod(iron, [x + 0.19, 0.997, z], [x, 0.997, z], 0.035)
   near.rod(iron, [x, 0.968, z], [x, 1.48, z], 0.036)
@@ -554,7 +570,7 @@ export function hangar(shell: Yard, near: Yard) {
     shell.box(0x523b31, x, 0.35, wall + side * 0.11, 19, 0.7, 0.09, f.rust)
     for (let i = -3; i <= 3; i++) {
       const u = x + i * pendants.pitch / 2
-      windowFrame(near, u, 4.72, wall + side * 0.1, 1.99, 1.28, side)
+      windowFrame(shell, near, u, 4.72, wall + side * 0.1, 1.99, 1.28, side)
       near.box(iron, u, 3.16, wall - side * 0.23, 0.16, 6.32, 0.22)
       near.box(iron, u, 7.74, z + side * 5.65, 0.15, 0.24, 11.76).rotation.x = side * 0.235
       if (side === 1) near.box(iron, u, 6.25, z, 0.13, 0.17, 22.8)
@@ -578,7 +594,7 @@ export function hangar(shell: Yard, near: Yard) {
       near.box(0x692f24, front + 0.115, 3.16, z + side * (2.36 + j * 2.25), 0.09, 6.3, 0.09)
     for (const y of [0.45, 3.68, 5.28]) near.box(0x843628, front + 0.12, y, center, 0.11, 0.11, 9.23)
     for (let j = 0; j < 4; j++)
-      windowFrame(near, front + 0.12, 4.5, z + side * (3.47 + j * 2.25), 1.58, 0.86)
+      windowFrame(shell, near, front + 0.12, 4.5, z + side * (3.47 + j * 2.25), 1.58, 0.86)
     shell.box(cream, front + 0.15, 3.18, z + side * 2.33, 0.16, 6.36, 0.16)
     near.rod(iron, [front + 0.28, 1, z + side * 2.7], [front + 0.28, 1.62, z + side * 2.7], 0.035)
     near.box(iron, front + 0.23, 1.31, z + side * 2.7, 0.12, 0.09, 0.08)
@@ -706,7 +722,9 @@ export function fuelShed(shell: Yard, near: Yard, x: number, z: number) {
   shell.box(iron, x + 0.45, 2.84, z, 5.53, 0.14, 5.84, f.roof).rotation.z = -0.074
   shell.solid(x, z, 3.8, 2.82, 5.3)
   for (const k of sides) {
-    near.box(iron, x + 3.05, 1.33, z + k * 2.55, 0.105, 2.66, 0.105)
+    near.box(timber, x + 3.05, 1.33, z + k * 2.55, 0.105, 2.66, 0.105, f.boards)
+    near.rod(timber, [x + 3.05, 2.07, z + k * 2.55], [x + 2.4, 2.64, z + k * 2.55], 0.065, 0.065, 5, f.bark)
+    near.box(iron, x + 3.05, 0.147, z + k * 2.55, 0.12, 0.294, 0.12, f.rust)
     shell.solid(x + 3.05, z + k * 2.55, 0.105, 2.66, 0.105)
   }
   door(near, x + 1.9, z - 1.59, 0.03, red)
@@ -715,4 +733,40 @@ export function fuelShed(shell: Yard, near: Yard, x: number, z: number) {
   drums(shell, near, x + 2.68, z - 0.35, 4, true)
   fuelLoad(near, x + 1.5, z + 3.56)
   fuelLoad(near, x - 0.12, z + 3.6, true)
+}
+
+// A low wood crib or a taller four-drum cache, boarded against the
+// prevailing wind. The packed rack and its shelter share one collision box.
+export function leanTo(shell: Yard, near: Yard, x: number, z: number, load: 'wood' | 'fuel') {
+  const fuel = load === 'fuel'
+  const w = fuel ? 1.64 : 1.27, d = fuel ? 3.69 : 2.34
+  const feet = sides.flatMap(i => sides.map(j => {
+    const u = x + i * (w / 2 - 0.09), v = z + j * (d / 2 - 0.09)
+    return { u, v, grade: ground(shell, u, v), i }
+  }))
+  const base = Math.min(...feet.map(p => p.grade)) - 0.08
+  const floor = Math.max(...feet.map(p => p.grade)) + 0.18
+  const roof = floor + (fuel ? 2.24 : 1.36)
+  const pitch = 0.17
+  for (const { u, v, grade, i } of feet) {
+    const top = roof + (u - x) * pitch - 0.04, foot = grade - 0.08
+    shell.box(timber, u, (foot + top) / 2, v, 0.14, top - foot, 0.14, f.boards)
+    near.rod(iron, [u, top - 0.14, v], [u + i * 0.081, top - 0.14, v], 0.023)
+  }
+  shell.box(0x67503c, x, floor - 0.08, z, w, 0.16, d, f.boards)
+  shell.box(0x82715d, x - w / 2 + 0.036, (floor + roof - 0.24) / 2, z, 0.072, roof - floor - 0.24, d, f.ply)
+  shell.box(fuel ? 0x758282 : 0x875338, x, roof, z, w + 0.46, 0.094, d + 0.42, f.roof).rotation.z = Math.atan(pitch)
+  for (const k of sides) {
+    const edge = x + k * (w / 2 - 0.09)
+    near.box(0x725339, edge, roof + (edge - x) * pitch - 0.12, z, 0.12, 0.16, d + 0.18)
+    const v = z + k * (d / 2 - 0.09)
+    near.rod(timber, [edge, roof - 0.69, v], [edge, roof - 0.13, v - k * 0.48], 0.051, 0.051, 5, f.bark)
+  }
+  if (fuel) {
+    drumRow(shell, near, x, z - 0.98, 4, floor, true)
+    sign(near, f.warning, x + w / 2 - 0.012, roof - 0.06, z, 1.72, 0.27)
+  } else {
+    near.place(0, floor, 0, 0, parts => splitLogs(parts, x, z))
+  }
+  shell.solid(x, z, w + 0.46, roof + (w / 2 + 0.23) * pitch + 0.05 - base, d + 0.42, base)
 }

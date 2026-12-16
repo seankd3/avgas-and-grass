@@ -447,17 +447,15 @@ function plan(seeds: Float32Array, lake: Float32Array, rho: number[]) {
 }
 
 // Use native binary16 conversion when available, including in software WebGL.
-const HalfArray = (
-  globalThis as {
-    Float16Array?: new (buffer: ArrayBufferLike) => {
-      set(values: ArrayLike<number>): void
-      readonly length: number
-      [i: number]: number
-    }
-  }
-).Float16Array
+type HalfArrayCtor = new (buffer: ArrayBufferLike) => {
+  set(values: ArrayLike<number>): void
+  readonly length: number
+  [i: number]: number
+}
+const halfArrayCtor = () => (globalThis as { Float16Array?: HalfArrayCtor }).Float16Array
 type Samples = Float32Array | Float64Array
 function packer(data: Uint16Array) {
+  const HalfArray = halfArrayCtor()
   if (HalfArray) {
     const half = new HalfArray(data.buffer)
     return (f: Samples) => half.set(f)
@@ -471,6 +469,7 @@ function packer(data: Uint16Array) {
 // each mip explicitly so filtering never requires float renderability.
 function writeSurface(texture: T.DataTexture) {
   // The GPU rounds both heights to RG16F before differentiating.
+  const HalfArray = halfArrayCtor()
   const heights = new Uint16Array(2 * size),
     packHeights = packer(heights)
   const rounded = HalfArray ? new HalfArray(heights.buffer) : null

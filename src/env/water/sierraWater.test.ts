@@ -108,6 +108,7 @@ it('publishes FFT slopes matching a direct Fourier sum, with all seven half-floa
         variance += 0.5 * (seed[j] ** 2 + seed[j + 1] ** 2) * (Math.sin(x) ** 2 + Math.sin(z) ** 2)
       }
       const gain = ([0.081, 0.051][band] * periods[band]) / (n * Math.sqrt(variance))
+      const q16 = (v: number) => T.DataUtils.fromHalfFloat(T.DataUtils.toHalfFloat(v))
       const height = (x: number, z: number) => {
         let h = 0
         for (let i = 0; i < n * n; i++) {
@@ -118,7 +119,7 @@ it('publishes FFT slopes matching a direct Fourier sum, with all seven half-floa
           const phase = (tau * (u * x + v * z)) / n - time * dispersion(k)
           h += seed[j] * Math.cos(phase) - seed[j + 1] * Math.sin(phase)
         }
-        return h * gain
+        return q16(h * gain)
       }
       for (const [x, z] of [
         [0, 0],
@@ -128,11 +129,11 @@ it('publishes FFT slopes matching a direct Fourier sum, with all seven half-floa
         const j = 4 * (x + z * n) + band * 2,
           k = (1.1 * n) / periods[band]
         expect(T.DataUtils.fromHalfFloat(data[j])).toBeCloseTo(
-          0.5 + k * (height(x - 1, z) - height(x + 1, z)),
+          q16(0.5 + k * (height(x - 1, z) - height(x + 1, z))),
           3,
         )
         expect(T.DataUtils.fromHalfFloat(data[j + 1])).toBeCloseTo(
-          0.5 + k * (height(x, z - 1) - height(x, z + 1)),
+          q16(0.5 + k * (height(x, z - 1) - height(x, z + 1))),
           3,
         )
       }
@@ -143,6 +144,43 @@ it('publishes FFT slopes matching a direct Fourier sum, with all seven half-floa
   texture.addEventListener('dispose', released)
   dispose()
   expect(released).toHaveBeenCalledTimes(1)
+
+  // Also verify the Node 22 DataUtils.toHalfFloat fallback path when Float16Array is absent.
+  const g = globalThis as { Float16Array?: unknown }
+  const savedHalf = g.Float16Array
+  try {
+    g.Float16Array = undefined
+    const fallback = createPortableSpectrum({ capabilities: { getMaxAnisotropy: () => 4 } } as never)
+    fallback.update(0, 0)
+    const fbData = (fallback.texture.mipmaps as { data: Uint16Array }[])[0].data
+    const q16 = (v: number) => T.DataUtils.fromHalfFloat(T.DataUtils.toHalfFloat(v))
+    const seed = waveSeeds(n, false)
+    let variance = 0
+    for (let i = 0; i < n * n; i++) {
+      const j = 4 * i
+      const x = (tau * (i % n)) / n, z = (tau * Math.floor(i / n)) / n
+      variance += 0.5 * (seed[j] ** 2 + seed[j + 1] ** 2) * (Math.sin(x) ** 2 + Math.sin(z) ** 2)
+    }
+    const gain = (0.081 * periods[0]) / (n * Math.sqrt(variance))
+    const hAt = (x: number, z: number) => {
+      let h = 0
+      for (let i = 0; i < n * n; i++) {
+        const u = mode(i % n), v = mode(Math.floor(i / n)), j = 4 * i
+        const phase = (tau * (u * x + v * z)) / n
+        h += seed[j] * Math.cos(phase) - seed[j + 1] * Math.sin(phase)
+      }
+      return q16(h * gain)
+    }
+    const k = (1.1 * n) / periods[0]
+    for (const [x, z] of [[0, 0], [13, 7], [63, 59]]) {
+      const j = 4 * (x + z * n)
+      expect(T.DataUtils.fromHalfFloat(fbData[j])).toBeCloseTo(q16(0.5 + k * (hAt(x - 1, z) - hAt(x + 1, z))), 3)
+      expect(T.DataUtils.fromHalfFloat(fbData[j + 1])).toBeCloseTo(q16(0.5 + k * (hAt(x, z - 1) - hAt(x, z + 1))), 3)
+    }
+    fallback.dispose()
+  } finally {
+    g.Float16Array = savedHalf
+  }
 })
 
 it('refracts the solar beam and preserves irradiance on a horizontal bed', () => {

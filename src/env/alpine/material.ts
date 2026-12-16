@@ -157,11 +157,12 @@ export const highCountry = /* glsl */ `
     // or expanding snow texture fetches into previously bare pixels.
     float windward = crest*(1.-lee);
     float baseDrifts = .82*(.62-midPbr.a)+.62*(.60-macroPbr.a)+.48*chute-.62*crest-.54*cliff;
-    float baseSnow = smoothstep(.38,.62,snow+1.75*snow*(1.-snow)*baseDrifts);
+    float cliffShed = .88*cliff*smoothstep(.08,.56,crest+.58*midPbr.a);
+    float baseSnow = smoothstep(.38,.62,snow+1.75*snow*(1.-snow)*baseDrifts)*(1.-cliffShed);
     float leeBias = .55*hollow+.65*cornice-.33*windward;
     snow = clamp(baseSnow+smoothstep(.02,.22,baseSnow)*(1.-baseSnow)*leeBias,0.,1.);
     float bareRib = smoothstep(.18,.77,windward+.36*(bedding-.5));
-    snow *= 1.-max(.91*bareRib,.88*cliff*smoothstep(.08,.56,crest+.58*midPbr.a));
+    snow *= min(1.,(1.-.91*bareRib)/max(1.-cliffShed,.001));
     stone *= 1.-.22*bareRib;
     float wetRock = dampSlope*chute;
     float firn = smoothstep(930.,1530.,line);

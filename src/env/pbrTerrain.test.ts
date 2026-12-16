@@ -160,20 +160,22 @@ it('increases bedding and micro-normal contrast on steep diagonal rock, leaving 
 
 it('scours windward rock even under deep snow, keeps lee pockets bright, and never expands snow texture fetches', () => {
   const drift = highCountry.match(/float windward = [^]*?snow \*= [^;]+;/)![0]
-  const cover = new Function('smoothstep', 'clamp', 'lee', 'snow', 'crest', 'hollow', 'chute', `
-    const cornice = crest * lee, bedding = .6, cliff = 0;
-    const midPbr = { a: .66 }, macroPbr = { a: .62 }, max = Math.max;
+  const cover = new Function('smoothstep', 'clamp', 'lee', 'snow', 'crest', 'hollow', 'chute', 'cliff', `
+    const cornice = crest * lee, bedding = .6;
+    const midPbr = { a: .66 }, macroPbr = { a: .62 }, max = Math.max, min = Math.min;
     ${drift.replaceAll('float ', 'const ')}
     return snow;
   `)
   const cl = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
-  expect(cover(smooth, cl, 0, 1, 1, 0, .3)).toBeLessThan(.12)
-  expect(cover(smooth, cl, 1, .72, 1, 0, .3)).toBeGreaterThan(.85)
-  expect(cover(smooth, cl, 1, 0, 1, 0, .3)).toBe(0)
+  expect(cover(smooth, cl, 0, 1, 1, 0, .3, 0)).toBeLessThan(.12)
+  expect(cover(smooth, cl, 1, .72, 1, 0, .3, 0)).toBeGreaterThan(.85)
+  expect(cover(smooth, cl, 1, 0, 1, 0, .3, 0)).toBe(0)
   // Incoming snow 0.21 in a bare hollow/chute must stay 0 so snow PBR texture fetches never expand.
-  expect(cover(smooth, cl, 1, .21, 0, 1, 1)).toBe(0)
+  expect(cover(smooth, cl, 1, .21, 0, 1, 1, 0)).toBe(0)
   // Even a pixel just below the 0.02 snow-texture threshold must never cross 0.02 under max lee/hollow bias.
-  expect(cover(smooth, cl, 1, .39, 0, 1, .1)).toBeLessThanOrEqual(.02)
+  expect(cover(smooth, cl, 1, .39, 0, 1, .1, 0)).toBeLessThanOrEqual(.02)
+  // Steep cliff-attenuated hollow whose baseline post-attenuation snow is <= 0.02 must never cross 0.02.
+  expect(cover(smooth, cl, 1, .442526, 0, 1, 1, .941777)).toBeLessThanOrEqual(.02)
 })
 
 it('separates ochre flats, red heath, pale convex ribs and darker wet hollows before crown blending', () => {

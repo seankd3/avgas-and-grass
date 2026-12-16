@@ -102,32 +102,22 @@ function separation(
   b: FlatPart,
   wb: { port: { kind: string }; normal: Vec3 },
 ): { nrm: Vec3; bidirectionalAxial: boolean } {
-  const towardB = sub(b.com, a.com)
-  const flat = [FLAT.has(wa.port.kind), FLAT.has(wb.port.kind)]
-  const hasFlat = flat[0] || flat[1]
-  const contribution = (w: typeof wa, outOfA: boolean): { dir: Vec3; ambiguous: boolean } => {
-    const n = normalize(w.normal)
-    if (FLAT.has(w.port.kind)) return { dir: outOfA ? n : scale(n, -1), ambiguous: false }
-    const proj = dot(towardB, n)
-    if (Math.abs(proj) <= 1e-9) return { dir: n, ambiguous: true }
-    return { dir: proj > 0 ? n : scale(n, -1), ambiguous: false }
+  const flatA = FLAT.has(wa.port.kind), flatB = FLAT.has(wb.port.kind)
+  if (flatA || flatB) {
+    // A mating face defines the contact plane: outward from a, inward into b.
+    let sum: Vec3 = [0, 0, 0]
+    if (flatA) sum = add(sum, normalize(wa.normal))
+    if (flatB) sum = add(sum, scale(normalize(wb.normal), -1))
+    if (length(sum) > 1e-9) return { nrm: normalize(sum), bidirectionalAxial: false }
+    return { nrm: normalize(wa.normal), bidirectionalAxial: true }
   }
-  // A mating face defines the contact plane; hole axes are used only where no face is involved.
-  const use = hasFlat ? flat : [true, true]
-  let sum: Vec3 = [0, 0, 0]
-  let ambiguous = !hasFlat
-  if (use[0]) {
-    const c = contribution(wa, true)
-    sum = add(sum, c.dir)
-    if (!c.ambiguous) ambiguous = false
-  }
-  if (use[1]) {
-    const c = contribution(wb, false)
-    sum = add(sum, c.dir)
-    if (!c.ambiguous) ambiguous = false
-  }
-  if (length(sum) > 1e-9) return { nrm: normalize(sum), bidirectionalAxial: ambiguous }
-  return { nrm: normalize(wa.normal), bidirectionalAxial: true }
+  // Two bores/holes have no intrinsic inside: align their axes into one half-space first so they
+  // average cleanly without cancellation, then orient the single averaged axis from a toward b.
+  const na = normalize(wa.normal), nb = normalize(wb.normal)
+  const axis = normalize(add(na, dot(na, nb) >= 0 ? nb : scale(nb, -1)))
+  const proj = dot(sub(b.com, a.com), axis)
+  if (Math.abs(proj) <= 1e-9) return { nrm: axis, bidirectionalAxial: true }
+  return { nrm: proj > 0 ? axis : scale(axis, -1), bidirectionalAxial: false }
 }
 
 const skew = (r: Vec3) => [0, -r[2], r[1], r[2], 0, -r[0], -r[1], r[0], 0]

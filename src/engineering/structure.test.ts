@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
   blueprint, cargoRackBlueprint, compileAssembly, evaluateLoads, hardpoint, hexBolt, hingeLeaf, lumber, material, type PartSpec, roundTube,
-  quatFromAxisAngle, sheetPlate, squareTube, windsockMastBlueprint, woodStoveShelterBlueprint,
+  quatFromAxisAngle, quatMul, sheetPlate, squareTube, windsockMastBlueprint, woodStoveShelterBlueprint,
 } from './index'
 
 /** A beam bolted at both ends to ground hardpoints, 1.9 m between bolts, loaded at mid-span. */
@@ -184,5 +184,34 @@ describe('static load cases, failure by cause', () => {
     expect(j1.status).toBe('failed')
     expect(j2.status).toBe('failed')
     expect(j1.tensionN).toBeCloseTo(j2.tensionN, 3)
+
+    // Slightly tilted opposing hinge leaf (only one bore perpendicular to COM separation):
+    // averaging the two bore axes before orienting keeps the load axis aligned in both orders.
+    const tiltedQ = quatMul(quatFromAxisAngle([1, 0, 0], (120 * Math.PI) / 180), quatFromAxisAngle([0, 0, 1], (0.1 * Math.PI) / 180))
+    const buildTilted = (reverse: boolean) => {
+      const b = blueprint('tilted knuckle bolt')
+        .part('wall', anchor)
+        .part('a', leaf, [0, 0.2, 0])
+        .snap('a.leaf', 'wall.face', 'flush')
+        .join('a.leaf', 'wall.face', 'fixed')
+      const aPose = b.assembly.nodes.find((n) => n.id === 'a')!.pose
+      b.part('b', leaf, aPose.position, quatMul(aPose.quaternion, tiltedQ))
+      if (reverse) b.bolt('b.knuckle', 'a.knuckle', pin)
+      else b.bolt('a.knuckle', 'b.knuckle', pin)
+      return b.assembly
+    }
+    const tc1 = compileAssembly(buildTilted(false))
+    const tc2 = compileAssembly(buildTilted(true))
+    expect(tc1.issues).toEqual([])
+    expect(tc2.issues).toEqual([])
+    const tLoad = { gravity: 0, pointLoads: [{ part: 'b', forceN: [20000, 0, 0] as [number, number, number] }] }
+    const tr1 = evaluateLoads(tc1, tLoad)
+    const tr2 = evaluateLoads(tc2, tLoad)
+    const tj1 = tr1.joints.find((j) => j.behavior === 'fastened')!
+    const tj2 = tr2.joints.find((j) => j.behavior === 'fastened')!
+    expect(tj1.shearN).toBeCloseTo(tj2.shearN, 3)
+    expect(tj1.shearN).toBeLessThan(100)
+    expect(tj1.tensionN).toBeCloseTo(tj2.tensionN, 3)
+    expect(tj1.status).toBe(tj2.status)
   })
 })

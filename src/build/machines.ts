@@ -4,7 +4,7 @@
 // air is as warm as its heat balance makes it. A member or joint the load check finds yielded or
 // broken stays damaged until its part is replaced, whatever the weather does next. Headless and pure.
 
-import { type CompiledAssembly, createMachineRuntime, type Env, type MachineRuntime, type Probe, rotate, type Vec3 } from '../engineering'
+import { type CompiledAssembly, createMachineRuntime, type Env, type LoadReport, type MachineRuntime, type Probe, rotate, type Vec3 } from '../engineering'
 import { equipment, machineType } from './equipment'
 import { shopMachineId } from './shop'
 import { type ElectricalCondition, type StructuralDamage, assemblyOf, touches, type FieldState, FIREBOX_KG, halfExtents, type PlacedBuild, toLocal, toWorld } from './state'
@@ -37,6 +37,8 @@ export type Reading = {
   /** The worst structural check on this part (or on the whole build, if it carries no load itself). */
   readonly safetyFactor: number
   readonly failure?: string
+  /** True only for real electrical or structural damage on this part (not general design diagnostics). */
+  readonly damaged?: boolean
 }
 
 /** A hot thing in the world: where it is and the heat it radiates, W. */
@@ -101,13 +103,23 @@ export function createMachines() {
     return { build: b, rt, lag: 0, env, damage }
   }
 
+  /** Real yielded/broken member or joint results from the load solver, never unsupported/mechanism notes. */
+  function structuralDamageOf(r: LoadReport) {
+    const out: { where: string; status: 'yielded' | 'failed'; cause: string }[] = []
+    for (const mem of r.members)
+      if ((mem.status === 'yielded' || mem.status === 'failed') && mem.cause)
+        out.push({ where: mem.part, status: mem.status, cause: mem.cause })
+    for (const jnt of r.joints)
+      if ((jnt.status === 'yielded' || jnt.status === 'failed') && jnt.cause)
+        out.push({ where: jnt.connection, status: jnt.status, cause: jnt.cause })
+    return out
+  }
+
   /** Record what the load check finds yielded or broken now. True when something new gave way. */
   function audit(m: Live) {
     const r = check(m)
     let broke = false
-    for (const f of r.failures) {
-      // An unanchored or free-to-move design is how it was drawn, not damage done to it.
-      if ((f.status !== 'yielded' && f.status !== 'failed') || r.unsupported.includes(f.where) || r.mechanisms.includes(f.where)) continue
+    for (const f of structuralDamageOf(r)) {
       const had = m.damage.get(f.where)
       if (had && (had.status === 'failed' || f.status === 'yielded')) continue
       m.damage.set(f.where, { status: f.status, cause: f.cause })
@@ -177,14 +189,17 @@ export function createMachines() {
       const heatW = c ? (p.burning ? ((c.burnRateKgPerHr / 3600) * c.heatValueJPerKg * c.efficiency) : 0) : p.powerW
       const near = (where: string) => touches(m.rt.compiled, where, path)
       const damaged = [...m.damage].find(([where]) => near(where))?.[1]
+      const liveDamage = structuralDamageOf(loads).find((f) => near(f.where))
       const structural = loads.failures.find((f) => near(f.where))
-      const failure = p.failed?.[0] ?? damaged?.cause ?? structural?.cause ?? m.rt.failures.find((f) => f.part === path)?.cause
+      const electricalFailure = p.failed?.[0] ?? m.rt.failures.find((f) => f.part === path)?.cause
+      const failure = electricalFailure ?? damaged?.cause ?? liveDamage?.cause ?? structural?.cause
       return {
         build: id, path, name: p.name, temperatureC: p.temperatureC,
         voltageV: p.voltageV, currentA: p.currentA, powerW: p.powerW, rpm: p.rpm, heatW,
         stateOfCharge: p.stateOfCharge, lumens: p.lumens, fuelKg: p.fuelKg, burning: p.burning, closed: p.closed,
         safetyFactor: Number.isFinite(p.safetyFactor ?? NaN) ? p.safetyFactor! : loads.minSafetyFactor,
         failure,
+        damaged: Boolean(electricalFailure || damaged || liveDamage),
       }
     },
     /** Throw a switch by path, or every toggle switch in the build if none is named. Returns what changed. */

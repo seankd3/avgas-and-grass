@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'vitest'
-import { addNode, type Assembly, emptyAssembly, type MaterialId, partNode, type PartSpec, roundTube, squareTube } from '../engineering'
+import {
+  addNode, type Assembly, battery, connect, emptyAssembly, evaluateLoads, exposePort, hardpoint, type MaterialId, partNode,
+  type PartSpec, roundTube, solarPanel, squareTube, subAssemblyNode, windsockMastBlueprint, woodStove,
+} from '../engineering'
 import { attach, partKit, raycastBuild } from './attach'
 import { createMachines, type Weather } from './machines'
 import { fitPart, replacePart } from './repair'
-import { blueprint, emptyField, fieldFromJSON, fieldToJSON, type FieldState, place, readBuild, remember, toWorld } from './state'
+import { blueprint, compiledOf, emptyField, fieldFromJSON, fieldToJSON, type FieldState, place, readBuild, remember, toWorld } from './state'
 import { addWorkshopDrawing, workshopBlueprints } from './workshop'
 
 const down: [number, number, number] = [0, -1, 0]
@@ -188,5 +191,85 @@ describe('a damaged part takes a single replacement from a Workshop drawing', ()
     expect(fitPart(b, 'no-such-part', single('r', rail('steel-4130', 2.1)))).toEqual({ ok: false, reason: 'nothing to replace there' })
     expect(b.document).toBe(doc)
     expect(fieldToJSON(f)).toBe(text)
+  })
+
+  test('enforces exposed ports in nested assemblies and full 2 mm diameter/width tolerances', () => {
+    // 1. Nested sub-assembly exposing rail-right.hole-4 must refuse a 2-hole rail that would fail deserialization.
+    let sub = addNode(emptyAssembly('sub'), partNode('rail-right', rail('al-6061-t6', 1.5, { holes: 4 }), { position: [0, 0.5, 0], quaternion: [0, 0, 0, 1] }))
+    sub = exposePort(sub, 'ext-4', 'rail-right', 'hole-4')
+    const nested = addNode(emptyAssembly('nested'), subAssemblyNode('mod', sub, { position: [0, 0, 0], quaternion: [0, 0, 0, 1] }))
+    const nf = place(emptyField(), 'nested', 'Nested', nested, { x: 0, y: 0, z: 0, yaw: 0 }).field
+    const twoHole = single('two-hole', rail('steel-4130', 2.1, { holes: 2 }))
+    const badExposed = fitPart(nf.builds[0], 'mod/rail-right', twoHole)
+    expect(badExposed.ok).toBe(false)
+
+    // 2. Cylinder compares outside diameter (50.8 -> 54.7 mm OD is +3.9 mm -> refused; 50.8 -> 52.8 mm -> accepted).
+    const mastField = place(emptyField(), 'windsock', 'Windsock mast', windsockMastBlueprint(), { x: 0, y: 0, z: 0, yaw: 0 }).field
+    const mast = mastField.builds[0]
+    const mastPart = compiledOf(mast).parts.find((p) => p.spec.shape.kind === 'cylinder' && p.spec.type === 'round-tube')!
+    const mastLen = mastPart.spec.shape.kind === 'cylinder' ? mastPart.spec.shape.length : 4
+    const mastOdMm = mastPart.spec.shape.kind === 'cylinder' ? mastPart.spec.shape.radius * 2000 : 50.8
+    const wideMast = single('wide-mast', roundTube({ odMm: mastOdMm + 3.9, wallMm: 2.1, lengthM: mastLen, material: 'steel-4130' }))
+    expect(fitPart(mast, mastPart.path, wideMast).ok).toBe(false)
+    const okMast = single('ok-mast', roundTube({ odMm: mastOdMm + 2.0, wallMm: 2.1, lengthM: mastLen, material: 'steel-4130' }))
+    expect(fitPart(mast, mastPart.path, okMast).ok).toBe(true)
+
+    // 3. Exact +2 mm square tube (25.4 -> 27.4 mm, IEEE-754 0.0020000000000000018) is accepted.
+    const f = loadedRack()
+    const rail274 = single('27.4', squareTube({ sideMm: 27.4, wallMm: 2.1, lengthM: 1.2, material: 'steel-4130', holeMm: 6.35, holes: 4 }))
+    expect(fitPart(f.builds[0], 'rail-right', rail274).ok).toBe(true)
+  })
+
+  test('records genuine bending failure on a hinged mechanism member and preserves same-build stove state on swap', () => {
+    // 1. Hinged 17 mm aluminium beam carrying a solar panel breaks in bending at 25 m/s wind even though it is also a mechanism.
+    const anchor = hardpoint({ widthMm: 50, thicknessMm: 6, holeMm: 6.35, material: 'steel-4130' })
+    const arm = squareTube({ sideMm: 17, wallMm: 1.0, lengthM: 1.2, material: 'al-6061-t6', holeMm: 6.35, holes: 2 })
+    const panel = solarPanel({ watts: 100, nominalV: 12 })
+    let hinged = emptyAssembly('hinged-panel')
+    hinged = addNode(hinged, partNode('anchor', anchor, { position: [0, 0, 0], quaternion: [0, 0, 0, 1] }))
+    hinged = addNode(hinged, partNode('arm', arm, { position: [0, 0.02, 0.55], quaternion: [0, -Math.SQRT1_2, 0, Math.SQRT1_2] }))
+    hinged = addNode(hinged, partNode('panel', panel, { position: [0, 0.05, 1.1], quaternion: [0, 0, 0, 1] }))
+    hinged = connect(hinged, { id: 'hinge-1', a: { node: 'anchor', port: 'hole' }, b: { node: 'arm', port: 'hole-1' }, behavior: 'hinge' })
+    hinged = connect(hinged, { id: 'mount-1', a: { node: 'arm', port: 'hole-2' }, b: { node: 'panel', port: 'mount' }, behavior: 'fixed' })
+    const hf = place(emptyField(), 'hinged', 'Hinged panel', hinged, { x: 0, y: 0, z: 0, yaw: 0 }).field
+    const hm = createMachines()
+    const stormy: Weather = { ...calm, windSpeedMs: 25, snowLoadPa: 5000 }
+    hm.sync(hf, () => stormy)
+    expect(evaluateLoads(hm.runtime('hinged-1')!.compiled, { windSpeedMs: 25, snowLoadPa: 5000, tempC: -10 }).mechanisms).toContain('arm')
+    expect(settle(hm, () => stormy)).toBe(true)
+    expect(hm.remembered('hinged-1')!.structural!.arm?.status).toBe('failed')
+    // Persists after load drops back to calm.
+    settle(hm, () => calm)
+    expect(hm.read('hinged-1', 'arm')!.damaged).toBe(true)
+    expect(hm.read('hinged-1', 'arm')!.failure).toMatch(/bending/)
+
+    // 2. Same-runtime stove carry-over when swapping another part in the same build.
+    let combo = emptyAssembly('stove-and-rail')
+    combo = addNode(combo, partNode('stove', woodStove(), { position: [0, 0.4, 0], quaternion: [0, 0, 0, 1] }))
+    combo = addNode(combo, partNode('rail', rail('al-6061-t6', 1.5), { position: [1.2, 0.5, 0], quaternion: [0, 0, 0, 1] }))
+    let cf = place(emptyField(), 'combo', 'Stove & rail', combo, { x: 0, y: 0, z: 0, yaw: 0 }).field
+    const cm = createMachines()
+    cm.sync(cf, () => calm)
+    cm.stoke('combo-1', 'stove', 8)
+    settle(cm, () => calm, 5)
+    const beforeStove = cm.remembered('combo-1')!.stoves.stove
+    expect(beforeStove.lit).toBe(true)
+    expect(beforeStove.fuelKg).toBeGreaterThan(7)
+    cf = remember(cf, 'combo-1', cm.remembered('combo-1')!)
+    const fit = fitPart(cf.builds[0], 'rail', single('steel-rail', rail('steel-4130', 2.1)))
+    if (!fit.ok) throw Error(fit.reason)
+    cf = replacePart(cf, 'combo-1', 'rail', fit.assembly)
+    cm.sync(cf, () => calm)
+    cm.renew('combo-1', 'rail')
+    expect(cm.remembered('combo-1')!.stoves.stove).toEqual(beforeStove)
+
+    // 3. Standalone unanchored battery has diagnostic failure string but damaged === false.
+    const lone = addNode(emptyAssembly('lone-batt'), partNode('batt', battery({ capacityAh: 50, nominalV: 12 }), { position: [0, 0.15, 0], quaternion: [0, 0, 0, 1] }))
+    const bf = place(emptyField(), 'lone', 'Lone battery', lone, { x: 0, y: 0, z: 0, yaw: 0 }).field
+    const bm = createMachines()
+    bm.sync(bf, () => calm)
+    settle(bm, () => calm)
+    const read = bm.read('lone-1', 'batt')!
+    expect(read.damaged).toBe(false)
   })
 })

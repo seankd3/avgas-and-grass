@@ -625,11 +625,14 @@ export function createField(d: FieldDeps) {
       const ready = items.filter((it) => machineType(it.id) || it.id.startsWith('packed:'))
       // A damaged part takes a new one: made here from a Workshop drawing, ordered made, or out of a crate.
       const swaps: { id: string; name: string; kind: 'drawing' | 'crate'; job?: Job; why?: string; order?: Blueprint }[] = []
-      if (hit && inspect?.failure) {
+      const quotedDoc = hit?.build.document
+      const quotedVersion = new Map<string, string>()
+      if (hit && inspect?.damaged) {
         for (const bp of workshop) {
           const fit = fitPart(hit.build, hit.path, bp.make())
           if (!fit.ok) continue
           const work = requirements(compileAssembly(fit.alone))
+          quotedVersion.set(bp.id, bp.version)
           swaps.push({ id: bp.id, name: bp.name, kind: 'drawing', job: work, why: shortage(work, site), order: partOrder(fit) })
         }
         for (const c of nearby(out, at)) {
@@ -649,16 +652,18 @@ export function createField(d: FieldDeps) {
         /** Fit a new part in place of the one inspected, from a Workshop drawing (made here) or a crate. */
         swap(id: string): string {
           if (!hit) return 'Inspect the part again'
-          rememberAll(false)
           const b = field.builds.find((x) => x.id === hit.build.id)
-          if (!b) return 'Inspect the part again'
+          if (!b || b.document !== quotedDoc || !machines.read(b.id, hit.path)?.damaged) return 'Inspect the part again'
           const crate = nearby(out, at).find((c) => 'packed:' + c.spec.id === id)
           const bp = crate ? packed(crate) : workshop.find((w) => w.id === id)
           if (!bp) return 'Crate or drawing unavailable'
+          if (!crate && (!quotedVersion.has(id) || workshop.find((w) => w.id === id)?.version !== quotedVersion.get(id)))
+            return 'The drawing changed — reopen the desk to check the fit'
           const fit = fitPart(b, hit.path, bp.make())
           if (!fit.ok) return "It won't fit: " + fit.reason
           const why = crate ? unpack(out, at, id) : consume(out, at, field.builds, requirements(compileAssembly(fit.alone)))
           if (why) return why
+          rememberAll(false)
           commit(replacePart(field, b.id, hit.path, fit.assembly))
           machines.renew(b.id, hit.path)
           rememberAll(true)

@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { altitude, localPoint, random } from '../land'
+import { altitude, localPoint, random, strips } from '../land'
+import type { Obstacle } from '../world'
 import { cabin, drums, leanTo, sign, type Flue } from './buildings'
 import { fuelLoad, ground, woodpile, tarp, fishingNet } from './gear'
 import { finish as f } from './materials'
@@ -279,7 +280,9 @@ function mooring(shell: Yard, near: Yard, x: number, y: number, z: number) {
 }
 
 function jetty(shell: Yard, near: Yard, side: number) {
-  const y = 0.47 - shell.s.y
+  // Keep freshwater river docks dry above the 0.85 m spring breakup flood stage,
+  // and tidal coastal docks clear of sea level.
+  const y = (shell.s.type === 'beach' ? 0.55 : 1.05) - shell.s.y
   // Stop on firm ground at deck height. A steep bank or short slough
   // without room for the outer pair of pilings gets no dock.
   let start = 65
@@ -319,4 +322,28 @@ export function supplies(shell: Yard, near: Yard) {
   if (type === 'glacier') fuelLoad(near, -66, 0, true, ground(shell, -66, 0))
   if (type === 'outpost' || type === 'beach' || type === 'sandbar')
     jetty(shell, near, type === 'sandbar' ? -1 : 1)
+}
+
+// Single authoritative footprint reserve for every outlying supply cache and dock,
+// derived directly from supplies() so terrain props and riverbank turf never drift.
+let supplyBoxes: Obstacle[] | undefined
+function cachedSupplyBoxes(): readonly Obstacle[] {
+  if (!supplyBoxes) {
+    const out: Obstacle[] = []
+    for (const s of strips) {
+      const shell = new Yard(s, out)
+      const near = new Yard(s, out)
+      supplies(shell, near)
+    }
+    supplyBoxes = out
+  }
+  return supplyBoxes
+}
+
+export function nearSupply(x: number, z: number, radius = 0): boolean {
+  const pad = radius + 0.5
+  for (const o of cachedSupplyBoxes()) {
+    if (Math.abs(x - o.x) < o.w / 2 + pad && Math.abs(z - o.z) < o.d / 2 + pad) return true
+  }
+  return false
 }

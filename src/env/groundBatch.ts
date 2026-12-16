@@ -13,6 +13,7 @@ import {
   waterWidth,
 } from '../land'
 import { clearFootprint, dryVertex } from './alpine/footprint'
+import { nearSupply } from '../places/settlements'
 import { barDeposit } from './water/barSurface'
 import { dressShore, lakeMargin } from './water/lakeMargin'
 import { inland } from '../worldsim'
@@ -142,7 +143,9 @@ export function groundBatch(left: number, top: number, size: number) {
         x >= left + size ||
         bank(x, z) < 1 ||
         bank(x, z) > 12 ||
-        pads.some((s) => stripDistance(s, x, z) < 12)
+        pads.some((s) => stripDistance(s, x, z) < 12) ||
+        nearSupply(x, z, 2) ||
+        nearSupply(edge(z + 2), z + 2, 2)
       )
         continue
       const strength = (v: number) =>

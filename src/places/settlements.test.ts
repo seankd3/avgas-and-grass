@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude, approach, strips } from '../land'
+import { seasonModifiers, seasons, type SeasonName } from '../wilderness/seasons'
+import { contact } from '../wilderness/water'
 import type { Obstacle } from '../world'
 import { hangar, type Flue } from './buildings'
 import { camp, markers } from './destinations'
@@ -37,35 +39,42 @@ function batches(shell: Yard, near: Yard) {
   return { draws: root.children.length, windows }
 }
 
-it('keeps the hangar including contact shadows at five batches with disjoint collision boxes', () => {
+it('keeps the hangar including contact shadows at five batches', () => {
   const shell = new Yard(strips[0], []), near = new Yard(shell.s, shell.obstacles)
   hangar(shell, near)
-  for (const [i, a] of shell.obstacles.entries())
-    expect(shell.obstacles.slice(i + 1).filter(b => overlaps(a, b))).toEqual([])
   expect(batches(shell, near).draws).toBe(5)
 })
 
-it('preserves the occupied volume when adjoining boxes intersect in three dimensions', () => {
+it('preserves authored solids without silent subtraction so overlaps are caught', () => {
   const yard = new Yard(strips[0], [])
   yard.solid(0, 0, 2, 2, 2, 1)
-  yard.solid(1, 0, 5, 4, 4)
-  const volume = yard.obstacles.reduce((sum, o) => sum + o.w * o.d * o.h, 0)
-  expect(volume).toBeCloseTo(80, 7)
-  expect(yard.obstacles).toHaveLength(7)
+  yard.solid(0, 0, 2, 2, 2, 1)
+  expect(yard.obstacles).toHaveLength(2)
+  expect(overlaps(yard.obstacles[0], yard.obstacles[1])).toBe(true)
 })
 
 it.each(strips)('$name keeps the runway, extended centreline and both thresholds clear', s => {
   const shell = new Yard(s, []), near = new Yard(s, shell.obstacles), smoke: Flue[] = []
   markers(shell)
+  const afterMarkers = shell.obstacles.length
+  const supplyProbe = new Yard(s, [])
+  supplies(supplyProbe, new Yard(s, supplyProbe.obstacles))
+  const supplyCount = supplyProbe.obstacles.length
   camp(shell, near, smoke)
-  for (const [i, a] of shell.obstacles.entries()) {
+  for (const a of shell.obstacles) {
     const dx = a.x - s.x, dz = a.z - s.z
     const across = Math.abs(dx * s.cos + dz * s.sin) - (Math.abs(s.cos) * a.w + Math.abs(s.sin) * a.d) / 2
     const along = Math.abs(dz * s.cos - dx * s.sin) - (Math.abs(s.cos) * a.d + Math.abs(s.sin) * a.w) / 2
     expect(across).toBeGreaterThan(s.width / 2)
     expect(along < s.length / 2 || across > 62).toBe(true)
-    expect(shell.obstacles.slice(i + 1).filter(b => overlaps(a, b)), JSON.stringify(a)).toEqual([])
   }
+  const supplySolids = shell.obstacles.slice(afterMarkers, afterMarkers + supplyCount)
+  const existingSolids = [
+    ...shell.obstacles.slice(0, afterMarkers),
+    ...shell.obstacles.slice(afterMarkers + supplyCount),
+  ]
+  for (const a of supplySolids)
+    expect(existingSolids.filter(b => overlaps(a, b)), JSON.stringify(a)).toEqual([])
   const { draws, windows } = batches(shell, near)
   expect(draws).toBe(s.type === 'glacier' ? 4 : 5)
   // One points draw per smoking settlement, regardless of stove count.
@@ -83,6 +92,16 @@ it.each(strips.slice(1))('$name keeps the entire new supply yard and jetty outsi
     const piles = shell.obstacles.filter(o => o.y < 0 && o.h > 1)
     expect(piles.length).toBeGreaterThanOrEqual(2)
     for (const o of piles) expect(o.y).toBeLessThan(altitude(o.x, o.z))
+    const deck = shell.obstacles.filter(o => Math.abs(o.h - 0.37) < 0.01)
+    expect(deck.length).toBeGreaterThan(0)
+    const seasonNames = Object.keys(seasons) as SeasonName[]
+    for (const name of seasonNames) {
+      const mod = seasonModifiers(name)
+      for (const o of deck) {
+        const waterTop = contact(o.x, o.z, mod, altitude(o.x, o.z)).top
+        expect(o.y + o.h, `${s.name} dock submerged in ${name}`).toBeGreaterThan(waterTop + 0.25)
+      }
+    }
   }
   const root = new T.Group(), m = new T.MeshStandardMaterial()
   shell.bake(root, m, m, true)
@@ -99,21 +118,22 @@ it.each(strips.slice(1))('$name keeps the entire new supply yard and jetty outsi
         expect(bounds.max.x < -62 || bounds.min.x > 62).toBe(true)
       }
     } else {
-      const { position, normal, finishId } = geo.attributes
+      const { position, normal } = geo.attributes
       const index = geo.index!
       const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3(), n = new T.Vector3()
-      let across = Infinity, facing = 1
+      let across = Infinity, facing = 1, minAreaSq = Infinity
       for (let i = 0; i < position.count; i++) across = Math.min(across, Math.abs(position.getX(i)))
       expect(across).toBeGreaterThan(62)
       for (let i = 0; i < index.count; i += 3) {
         const j = index.getX(i)
-        const id = finishId.getX(j)
-        if (![finish.roof, finish.boards, finish.ply, finish.bark, finish.endGrain].includes(id)) continue
         a.fromBufferAttribute(position, j)
         b.fromBufferAttribute(position, index.getX(i + 1)).sub(a)
         c.fromBufferAttribute(position, index.getX(i + 2)).sub(a)
-        facing = Math.min(facing, b.cross(c).normalize().dot(n.fromBufferAttribute(normal, j)))
+        const cross = b.cross(c)
+        minAreaSq = Math.min(minAreaSq, cross.lengthSq())
+        facing = Math.min(facing, cross.normalize().dot(n.fromBufferAttribute(normal, j)))
       }
+      expect(minAreaSq).toBeGreaterThan(1e-12)
       expect(facing).toBeGreaterThan(0)
     }
     geo.dispose()

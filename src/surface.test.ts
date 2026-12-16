@@ -5,7 +5,7 @@ import { aircraftSynth, controls, outputs, wheelSuffixes, type Control } from '.
 import { Xbox } from './gamepad'
 import { Plane, neutral, step } from './flight'
 import { localPoint, river, strips, waterWidth, type Strip } from './land'
-import { sampleSurface } from './surface'
+import { displacement, sampleSurface } from './surface'
 
 const [spruce, , , copper, loon, split, blue, , , last] = strips
 
@@ -242,4 +242,51 @@ it('does not replay historical touchdowns into fresh consumers after landing, ye
   expect(wheelSuffixes.some((side) => values[`impact${side}`] > 0)).toBe(true)
   synth.render(out, 128, values)
   expect(Math.max(...out[4].flatMap((ch) => [...ch].map(Math.abs)))).toBeGreaterThan(0.05)
+})
+
+it('shapes micro-terrain displacement per surface, damps wet sand, and stays zero when parked or non-finite', () => {
+  const gravelTrack = sample(spruce, 1.07)
+  const gravelLoose = sample(spruce, 16.5)
+  const tundra = sample(spruce, 45)
+  const rock = sample(copper, 25)
+  const drySand = sample(split, 0, 0)
+  const wetSand = sample(split, 0, 1)
+  const ice = sample(blue, 30)
+
+  // Parked or non-finite inputs always return 0.
+  for (const s of [gravelTrack, tundra, rock, drySand, ice]) {
+    expect(displacement(s, 12, -34, 0)).toBe(0)
+    expect(displacement(s, 12, -34, 0.05)).toBe(0)
+    expect(displacement(s, NaN, 0, 10)).toBe(0)
+    expect(displacement(s, 0, Infinity, 10)).toBe(0)
+    expect(displacement(s, 0, 0, NaN)).toBe(0)
+  }
+
+  // Amplitude stays bounded within +/- 0.5 * s.bump across all surfaces.
+  const roughnessOf = (s: ReturnType<typeof sampleSurface>) => {
+    let sumSq = 0, prev = displacement(s, 0, 0, 12), diffSq = 0
+    for (let i = 1; i <= 400; i++) {
+      const y = displacement(s, i * 0.2, i * 0.07, 12)
+      expect(Math.abs(y)).toBeLessThanOrEqual(0.5 * s.bump + 1e-12)
+      sumSq += y * y
+      diffSq += (y - prev) ** 2
+      prev = y
+    }
+    return { rms: Math.sqrt(sumSq / 400), stepRms: Math.sqrt(diffSq / 400) }
+  }
+
+  const mTrack = roughnessOf(gravelTrack)
+  const mLoose = roughnessOf(gravelLoose)
+  const mTundra = roughnessOf(tundra)
+  const mRock = roughnessOf(rock)
+  const mDrySand = roughnessOf(drySand)
+  const mWetSand = roughnessOf(wetSand)
+  const mIce = roughnessOf(ice)
+
+  // Loose gravel shoulder chatters much harder than compacted tracks; wet sand damps dry sand; ice stays smoothest.
+  expect(mLoose.stepRms).toBeGreaterThan(mTrack.stepRms * 4)
+  expect(mWetSand.rms).toBeLessThan(mDrySand.rms * 0.7)
+  expect(mIce.rms).toBeLessThan(mTrack.rms * 0.5)
+  // Rock has sharper step-to-RMS ratio (angular ridged scree) than broader rolling tundra hummocks.
+  expect(mRock.stepRms / mRock.rms).toBeGreaterThan((mTundra.stepRms / mTundra.rms) * 1.4)
 })

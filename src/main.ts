@@ -183,7 +183,7 @@ const career = createCareer(scene, {
 })
 career.attachCockpit(aircraftModel.root)
 if (carried.career) career.restore(carried.career)
-const collision = keepWorld ? carried.collision! : await collisions([...world.obstacles, ...career.obstacles])
+const collision = keepWorld ? carried.collision! : await collisions(world.obstacles, career.obstacles)
 const sky = carried.sky ?? { preset: 'clear', next: 0 }
 if (forecast !== 'auto') sky.preset = forecast
 world.weather.stripWind = (strip) => {

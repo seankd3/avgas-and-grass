@@ -16,6 +16,7 @@ import { clearFootprint, dryVertex } from './alpine/footprint'
 import { barDeposit } from './water/barSurface'
 import { dressShore, lakeMargin } from './water/lakeMargin'
 import { inland } from '../worldsim'
+import { dryPlant } from './flora/clearance'
 import { canopy } from './canopy'
 import { scatterStone, talus } from './alpine/talus'
 
@@ -56,20 +57,29 @@ export function groundBatch(left: number, top: number, size: number) {
   function brush(x: number, y: number, z: number, h: number, tile: number, draw = rng) {
     const angle = draw() * Math.PI
     const radius = h * (0.48 + draw() * 0.53)
-    for (let j = 0; j < 2; j++) {
-      const a = angle + j * 1.57,
-        dx = Math.cos(a) * radius,
-        dz = Math.sin(a) * radius
+    // Consume both lean draws even when the offset shoot is wet. Reject
+    // the whole plant before emitting either of its two crossed cards.
+    const first = h * (draw() - 0.5) * 0.44, second = h * (draw() - 0.5) * 0.44
+    if (!dryPlant(x, z)) return
+    const dx = Math.cos(angle) * radius, dz = Math.sin(angle) * radius
+    const ex = Math.cos(angle + 1.57) * radius, ez = Math.sin(angle + 1.57) * radius
+    function clear(dx: number, dz: number, lean: number) {
+      return dryPlant(x - dx, z - dz) && dryPlant(x + dx, z + dz) &&
+        dryPlant(x + dx + lean, z + dz) && dryPlant(x - dx + lean, z - dz)
+    }
+    if (!clear(dx, dz, first) || !clear(ex, ez, second)) return
+    if (positions.length / 3 + 8 >= 65536 || indices.length + 12 > 96000) return
+    function card(dx: number, dz: number, lean: number) {
       const u = tile / 4,
         i = positions.length / 3
-      const lean = h * (draw() - 0.5) * 0.44
-      if (i + 4 >= 65536 || indices.length + 6 > 96000) continue
       vertex(x - dx, y, z - dz, 0.2, u + 0.012, 0.014)
       vertex(x + dx, y, z + dz, 0.24, u + 0.238, 0.014)
       vertex(x + dx + lean, y + h, z + dz, 1.18, u + 0.238, 0.489)
       vertex(x - dx + lean, y + h, z - dz, 1.65, u + 0.012, 0.489)
       indices.push(i, i + 1, i + 2, i, i + 2, i + 3)
     }
+    card(dx, dz, first)
+    card(ex, ez, second)
   }
   // Driftwood lodged along the wash line and occasional leaning sweepers.
   function limb(

@@ -11,9 +11,9 @@ import { terrain } from './env/terrain'
 import { destinations } from './places/destinations'
 import { surfaceNoise, weather } from './env/weather'
 
-export type Obstacle = { x: number; z: number; y: number; w: number; d: number; h: number }
+export type Obstacle = { x: number; z: number; y: number; w: number; d: number; h: number; lean?: { x: number; z: number } }
 export type Obstacles = Obstacle[] & {
-  nearby?: (pos: T.Vector3, test: (tree: Obstacle) => boolean) => boolean
+  nearby?: (pos: T.Vector3, test: (tree: Obstacle) => boolean, includeLean?: boolean) => boolean
 }
 export function landscape(scene: T.Scene, reflectionWidth?: number) {
   const obstacles: Obstacles = []

@@ -1,4 +1,5 @@
 import R from '@dimforge/rapier3d-compat'
+import { obstacleCollider } from '../collision'
 import { Vector3 } from 'three'
 import type { Obstacle, Obstacles } from '../world'
 
@@ -37,11 +38,7 @@ export function ground(world: R.World, field: Field) {
       const dx = o.x - field.x,
         dz = o.z - field.z
       if (Math.abs(dx - cx) > size / 2 + o.w / 2 || Math.abs(dz - cz) > size / 2 + o.d / 2) return false
-      const tree = o.w === o.d && o.w < 4.5 && o.h > 4
-      const desc = tree
-        ? R.ColliderDesc.cylinder(o.h / 2, Math.min(o.w / 2, 0.14 + o.h * 0.011))
-        : R.ColliderDesc.cuboid(o.w / 2, o.h / 2, o.d / 2)
-      geometry.push(world.createCollider(desc.setTranslation(dx, o.y + o.h / 2, dz)))
+      geometry.push(world.createCollider(obstacleCollider(o, true, field.x, field.z)))
       return false
     }
     for (const o of field.obstacles) obstacle(o)

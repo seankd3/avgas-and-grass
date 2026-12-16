@@ -7,3 +7,11 @@ export const transmission = /* glsl */ `
     return .31 * wrap + (.32 + .67 * wrap) * forwardScatter * forwardScatter;
   }
 `
+
+// Unlit cards pass a relative boost to the weather pass. It applies the
+// current direct beam and the same cloud sample used for diffuse shade.
+export const cardTransmission = /* glsl */ `
+  #define LEAF_TRANSMISSION
+  varying vec3 leafGlow;
+  uniform float wxSolar;
+`

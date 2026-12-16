@@ -80,3 +80,59 @@ export function gravel() {
   }
   return tile(bytes, n)
 }
+
+// Keep the existing packed gravel and wave noise usable while the images
+// decode, on network failure, and in simulations without a DOM.
+export function waterTextures() {
+  const fallback = gravel(), waves = waveSlopes()
+  const uniforms = {
+    waves: { value: waves },
+    stones: { value: fallback as T.Texture },
+    stoneNormal: { value: fallback as T.Texture },
+    pebblesReady: { value: false },
+    frothMap: { value: waves as T.Texture },
+  }
+  const owned = new Set<T.Texture>([fallback, waves])
+  let disposed = false
+  if (typeof document !== 'undefined') {
+    const loader = new T.TextureLoader()
+    function load(file: string, ready: (texture: T.Texture) => void) {
+      const texture = loader.load(`${import.meta.env.BASE_URL}textures/water/${file}.webp`, map => {
+        if (!disposed) ready(map)
+      })
+      texture.wrapS = texture.wrapT = T.RepeatWrapping
+      texture.generateMipmaps = true
+      texture.minFilter = T.LinearMipmapLinearFilter
+      texture.anisotropy = 4 // Three clamps this to the device limit.
+      owned.add(texture)
+    }
+    // Swap the pair together. Never use a packed fallback as an RGB normal.
+    let diffuse: T.Texture | undefined, normal: T.Texture | undefined
+    function bindPair() {
+      if (!diffuse || !normal) return
+      uniforms.stones.value = diffuse
+      uniforms.stoneNormal.value = normal
+      uniforms.pebblesReady.value = true
+      owned.delete(fallback)
+      fallback.dispose()
+    }
+    load('pebbles-diff', map => {
+      diffuse = map
+      map.colorSpace = T.SRGBColorSpace
+      bindPair()
+    })
+    load('pebbles-nor', map => {
+      normal = map
+      bindPair()
+    })
+    load('froth', map => { uniforms.frothMap.value = map })
+  }
+  return {
+    uniforms,
+    dispose() {
+      disposed = true
+      for (const texture of owned) texture.dispose()
+      owned.clear()
+    },
+  }
+}

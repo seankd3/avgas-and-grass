@@ -11,13 +11,13 @@ export function depthRow(projection: T.Matrix4, out: T.Vector4) {
 }
 
 export const reflectionUV = /* glsl */ `
-  vec2 reproject(vec4 ray) {
+  vec2 reproject(vec4 ray, out float shift) {
     vec2 uv = ray.xy / max(.001, ray.w);
     float depth = textureLod(mirrorDepth, clamp(uv, .001, .999), 0.).r;
     vec4 ndc = vec4(vec3(uv, depth) * 2. - 1., 1.);
     // A point on the water stays fixed. A point at infinity follows the
     // eye completely. Reconstruct the parallax of intermediate features.
-    float shift = depth >= .999999 ? 1. : clamp(1. - ray.w * dot(inverseRow, ndc), 0., 1.);
+    shift = depth >= .999999 ? 1. : clamp(1. - ray.w * dot(inverseRow, ndc), 0., 1.);
     ray += shift * eyeOffset;
     return ray.xy / max(.001, ray.w);
   }`

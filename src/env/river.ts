@@ -6,7 +6,10 @@ import { Reflector } from 'three/addons/objects/Reflector.js'
 import { mergedGeometryPool, type MergedChunk } from './geometryPool'
 import { channelGeometry } from './water/channel'
 import { vertexShader, fragmentShader } from './water/shader'
-import { gravel, waveSlopes } from './water/textures'
+import { waterTextures } from './water/textures'
+import { sierraControls, type WaterSettings } from './water/sierraControls'
+import { createSpectrum } from './water/sierraSpectrum'
+import { waterLight } from './water/sierraOptics'
 import { crestSpray } from './water/spray'
 import { waterWind } from './water/wind'
 import type { Atmosphere } from '../weather/atmosphere'
@@ -81,10 +84,22 @@ export function glacialRiver(
   material.blending = T.CustomBlending
   material.polygonOffset = true
   material.polygonOffsetUnits = -1
-  const stones = gravel(),
-    waves = waveSlopes()
-  material.uniforms.stones = { value: stones }
-  material.uniforms.waves = { value: waves }
+  const textures = waterTextures()
+  const climate = new T.Vector4(), sunWater = new T.Vector4(), bedSun = new T.Vector4()
+  const windScale = { value: 1 }, discharge = { value: 1 }, headSea = { value: 0 }
+  const windMap: T.IUniform<T.Texture> = { value: textures.uniforms.waves.value }
+  let spectrum: ReturnType<typeof createSpectrum> | undefined
+  let settings: Readonly<WaterSettings>, storm = 0
+  const waterControls = sierraControls(next => {
+    settings = next
+    windScale.value = next.wind / 50
+    discharge.value = next.flow / 60
+    waterLight(next, sunlight, storm, climate, sunWater, bedSun)
+  })
+  Object.assign(material.uniforms, textures.uniforms, {
+    windMap, windScale, discharge, headSea,
+    climate: { value: climate }, sunWater: { value: sunWater }, bedSun: { value: bedSun },
+  })
   material.uniforms.field = { value: field }
   const sun = scene.children.find((o) => o instanceof T.DirectionalLight)
   const clear = sun?.intensity || 1
@@ -112,8 +127,8 @@ export function glacialRiver(
     poolDisposer?.()
     poolDisposer = undefined
     spray.dispose()
-    stones.dispose()
-    waves.dispose()
+    textures.dispose()
+    spectrum?.dispose()
     target.dispose()
   }
   material.addEventListener('dispose', dispose)
@@ -143,6 +158,11 @@ export function glacialRiver(
   // avoids breaking out of the MSAA HDR world render target mid-pass.
   function prepare(renderer: T.WebGLRenderer, targetScene: T.Scene, camera: T.Camera) {
     if (!hasVisiblePatch(camera)) return
+    if (windScale.value > 0) {
+      spectrum ??= createSpectrum(renderer)
+      spectrum.update(material.uniforms.time.value, headSea.value)
+      windMap.value = spectrum.texture
+    }
     renderReflection(renderer, targetScene, camera)
   }
   function createPool(): WaterPool {
@@ -243,12 +263,17 @@ export function glacialRiver(
   if (observeTiles) scene.addEventListener('childadded', added)
   function update(time: number, eye?: T.Vector3, weather?: Atmosphere) {
     if (eye && weather) {
-      sea.update(time, eye, weather)
+      sea.update(time, eye, weather, windScale.value)
+      // Project the local ten-metre wind onto the spectrum's dominant heading.
+      const local = sea.wind[4]
+      headSea.value = .5 - .5 * T.MathUtils.clamp((.46 * local.x + .89 * local.y) / Math.max(1, local.length()), -1, 1)
+      storm = Math.max(weather.conditions.rain, weather.conditions.snow)
       spray(eye, sea.wind.some(w => w.lengthSq() > 100))
     }
+    waterLight(settings, sunlight, storm, climate, sunWater, bedSun)
     advance()
     material.uniforms.time.value = time
     if (sun) material.uniforms.direct.value = sun.intensity / clear
   }
-  return Object.assign(update, { attach, createPool, prepare, season, submergedSite })
+  return Object.assign(update, { attach, createPool, prepare, season, submergedSite, waterControls })
 }

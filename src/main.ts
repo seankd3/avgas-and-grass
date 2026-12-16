@@ -478,6 +478,8 @@ function home() {
   world.weather.resetAircraft()
   career.resetFlight()
   p.reset()
+  dog.reset()
+  syncLoad()
   cockpit = false
   practice = false
   from = 0
@@ -492,6 +494,8 @@ function launch(origin = 0, approach = false, how = start) {
   world.weather.resetAircraft()
   career.resetFlight()
   p.reset(from, practice)
+  dog.reset()
+  syncLoad()
   Object.assign(cockpitControls.state, cockpitState(), configurations[start])
   systems.reset(start, p)
   nav.setJob(from, p.destination)
@@ -1747,7 +1751,8 @@ function restore(s: Snapshot | null | undefined) {
   if (s.systems) systems.restore(s.systems)
   else systems.reset('running', p)
   setMode(s.mode)
-  cockpit = s.cockpit
+  // onFoot snapshots drop any in-flight climb transition, so a restored walk is always outside.
+  cockpit = s.mode === 'walk' ? false : s.cockpit
   usingPad = s.usingPad
   for (const k of s.keys) keys.add(k)
   orbit = s.orbit

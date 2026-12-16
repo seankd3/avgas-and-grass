@@ -47,6 +47,14 @@ export class Companion {
     this.enter(this.stay ? 'resting' : 'following')
   }
 
+  reset() {
+    this.mode = 'aboard'
+    this.x = this.y = this.z = this.yaw = 0
+    this.speed = this.stride = this.time = this.age = this.idle = 0
+    this.wetness = this.heel = this.cooldown = this.lastX = this.lastZ = this.turn = 0
+    this.stay = this.shake = this.bark = false
+  }
+
   private enter(mode: Mode) {
     if (this.mode !== mode) this.age = 0
     this.mode = mode

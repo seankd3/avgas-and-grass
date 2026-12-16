@@ -1,0 +1,105 @@
+import { describe, expect, test } from 'vitest'
+import {
+  blueprint, cargoRackBlueprint, compileAssembly, evaluateLoads, hardpoint, hexBolt, lumber, type PartSpec, roundTube,
+  sheetPlate, windsockMastBlueprint, woodStoveShelterBlueprint,
+} from './index'
+
+/** A beam bolted at both ends to ground hardpoints, 1.9 m between bolts, loaded at mid-span. */
+function beamOnHardpoints(beam: PartSpec) {
+  const anchor = hardpoint({ widthMm: 80, thicknessMm: 10, holeMm: 9.525, material: 'steel-4130' })
+  const bolt = hexBolt({ diameterMm: 9.525, lengthMm: 76, torqueNm: 40 })
+  return blueprint('beam test')
+    .part('beam', beam, [0, 0.5, 0])
+    .part('left', anchor, [-1, 0.4, -0.1])
+    .part('right', anchor, [1, 0.4, -0.1])
+    .snap('left.hole', 'beam.hole-1', 'coaxial-bolts')
+    .snap('right.hole', 'beam.hole-2', 'coaxial-bolts')
+    .bolt('left.hole', 'beam.hole-1', bolt)
+    .bolt('right.hole', 'beam.hole-2', bolt)
+    .assembly
+}
+
+describe('static load cases, failure by cause', () => {
+  test('a thin spruce beam snaps in bending; a 4130 chromoly tube of the same span holds', () => {
+    const load = { pointLoads: [{ part: 'beam', forceN: [0, -2000, 0] as [number, number, number] }] }
+    const spruce = compileAssembly(beamOnHardpoints(lumber({ widthMm: 19, depthMm: 38, lengthM: 2, material: 'sitka-spruce', holeMm: 9.525 })))
+    expect(spruce.issues).toEqual([])
+    const weak = evaluateLoads(spruce, load)
+    expect(weak.ok).toBe(false)
+    const member = weak.members.find((m) => m.part === 'beam')!
+    // Mid-span moment PL/4 = 2000 × 1.9 / 4 = 950 N·m on S = b·d²/6 = 4.573e-6 m³ → 208 MPa.
+    expect(member.maxStressMPa).toBeGreaterThan(200)
+    expect(member.maxStressMPa).toBeLessThan(215)
+    expect(Math.abs(member.atM)).toBeLessThan(0.05)
+    expect(member.status).toBe('failed')
+    expect(member.cause).toMatch(/Sitka spruce snapped in bending: .* against its .* modulus of rupture/)
+    expect(weak.failures.map((f) => f.where)).toContain('beam')
+    // The bolts were never the problem.
+    expect(weak.joints.every((j) => j.status === 'ok')).toBe(true)
+
+    // 2" × 0.065" 4130: S = π(D⁴ − d⁴)/(32 D) = 3.03e-6 m³ → 313 MPa against a 435 MPa yield.
+    const tube = compileAssembly(beamOnHardpoints(roundTube({ odMm: 50.8, wallMm: 1.65, lengthM: 2, material: 'steel-4130', holeMm: 9.525 })))
+    expect(tube.issues).toEqual([])
+    const strong = evaluateLoads(tube, load)
+    expect(strong.ok).toBe(true)
+    expect(strong.failures).toEqual([])
+    const t = strong.members.find((m) => m.part === 'beam')!
+    expect(t.status).toBe('ok')
+    expect(t.safetyFactor).toBeGreaterThan(1.2)
+  })
+
+  test('an undersized bolt shears in a lap joint; a larger, properly torqued bolt holds', () => {
+    const lap = (bolt: PartSpec, holeMm: number) => {
+      const asm = blueprint('lap joint')
+        .part('anchor', hardpoint({ widthMm: 100, thicknessMm: 10, holeMm, material: 'steel-4130' }))
+        .part('bracket', sheetPlate({ widthM: 0.2, heightM: 0.1, thicknessMm: 10, material: 'al-6061-t6', holeMm }), [0.1, 0.05, 0.05])
+        .snap('bracket.hole-1', 'anchor.hole', 'coaxial-bolts')
+        .bolt('bracket.hole-1', 'anchor.hole', bolt)
+        .assembly
+      const c = compileAssembly(asm)
+      expect(c.issues).toEqual([])
+      // 10 kN pulling the bracket sideways, applied right at the bolt (pure shear).
+      const at = c.byPath.get('bracket')!.spec.ports.find((p) => p.id === 'hole-1')!.position
+      return evaluateLoads(c, { gravity: 0, pointLoads: [{ part: 'bracket', forceN: [10000, 0, 0], at }] })
+    }
+    const small = lap(hexBolt({ diameterMm: 5, lengthMm: 30, torqueNm: 2 }), 5)
+    expect(small.ok).toBe(false)
+    const joint = small.joints[0]
+    expect(joint.status).toBe('failed')
+    // Friction from a 2 kN preload can't carry it; the shank then sees 10 kN on 19.6 mm².
+    expect(joint.bolt!.slipCapacityN).toBeLessThan(1000)
+    expect(joint.cause).toMatch(/^bolt sheared: 10.00 kN per bolt against 9.74 kN/)
+
+    const big = lap(hexBolt({ diameterMm: 12, lengthMm: 40, torqueNm: 85 }), 12)
+    expect(big.ok).toBe(true)
+    expect(big.joints[0].status).toBe('ok') // 35 kN preload: friction alone carries it
+    expect(big.joints[0].safetyFactor).toBeGreaterThan(1)
+  })
+
+  test('the cargo rack carries a 100 kg load, and spreads it over all four mounts', () => {
+    const rack = compileAssembly(cargoRackBlueprint())
+    const r = evaluateLoads(rack, { pointLoads: [{ part: 'bar-front', forceN: [0, -500, 0] }, { part: 'bar-rear', forceN: [0, -500, 0] }] })
+    expect(r.ok).toBe(true)
+    const mounts = r.joints.filter((j) => j.connection.startsWith('mount-'))
+    expect(mounts).toHaveLength(4)
+    const total = mounts.reduce((s, j) => s + j.forceN[1], 0)
+    // The mounts push up with the cargo plus the rack's own weight (equilibrium).
+    expect(total).toBeCloseTo(1000 + rack.parts.filter((p) => !p.spec.anchor).reduce((s, p) => s + p.massKg, 0) * 9.80665, 0)
+    for (const j of mounts) expect(Math.abs(j.forceN[1])).toBeGreaterThan(100)
+  })
+
+  test('snow on the shelter roof and a gale on the windsock load the structure, by cause', () => {
+    const shelter = compileAssembly(woodStoveShelterBlueprint())
+    const calm = evaluateLoads(shelter)
+    const snowed = evaluateLoads(shelter, { snowLoadPa: 2000 })
+    expect(calm.ok).toBe(true)
+    expect(snowed.minSafetyFactor).toBeLessThan(calm.minSafetyFactor)
+
+    const mast = compileAssembly(windsockMastBlueprint())
+    const gale = evaluateLoads(mast, { windSpeedMs: 30 })
+    const base = gale.joints.find((j) => j.connection.startsWith('mast.end-a'))!
+    // Sock drag ½ρv²·CdA on a 6.2 m lever bends the base.
+    expect(Math.hypot(...base.momentNm)).toBeGreaterThan(1000)
+    expect(gale.ok).toBe(true)
+  })
+})

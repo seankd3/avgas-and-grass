@@ -7,28 +7,45 @@ import { runTube } from './runs'
 type End = ReturnType<typeof E.worldPort> & { part: E.FlatPart; object: T.Group }
 const depth = (p: E.Port) => (p.gripMm ?? p.thicknessMm ?? 0) / 1000
 
+// Face ports lie on the mating plane. Only infer a through-grip for
+// stock the bolt can cross. A motor housing or the full length of a mast
+// behind a mounting face is not part of the bolt stack.
+function gripDepth({ port, part }: End, length: number) {
+  if (port.kind !== 'face' || port.gripMm != null || port.thicknessMm != null) return depth(port)
+  const shape = part.spec.shape
+  const [x, y, z] = port.normal.map(Math.abs)
+  const thickness =
+    shape.kind === 'box'
+      ? E.dot(shape.size, [x, y, z])
+      : shape.length * x + 2 * shape.radius * Math.hypot(y, z)
+  return thickness <= length ? thickness : 0
+}
+
 function fastening(root: T.Group, finish: Palette, f: E.Fastening, a: End, b: End) {
   const spec = f.bolt.fastener!
   const d = spec.diameterMm / 1000
-  const grip = depth(a.port) + depth(b.port)
+  const length = spec.lengthMm / 1000
+  const headDepth = gripDepth(a, length)
+  const grip = headDepth + gripDepth(b, length)
   const side = E.dot(E.sub(a.position, b.position), a.normal)
-  // A rim port is on the mating plane. A plate port is at mid-thickness.
+  // Faces and rim holes sit on the mating plane. Ordinary holes sit at mid-depth.
   const sign = Math.abs(side) < 1e-8 ? -1 : Math.sign(side)
   const outward = new T.Vector3(...a.port.normal).multiplyScalar(sign)
-  const seat = depth(a.port) - (a.port.seatM ?? depth(a.port) / 2)
+  const seat = headDepth - (a.port.seatM ?? (a.port.kind === 'face' ? 0 : headDepth / 2))
   const along = new T.Vector3(...a.port.tangent)
   const across = new T.Vector3().crossVectors(outward, along)
   const spacing = f.spacingM ?? 4 * d
-  // The graph stores pitch and count, but no individual offsets for a
-  // multi-bolt face. Centre the pattern on its port, along the port tangent.
-  const columns = f.count <= 2 ? f.count : Math.ceil(Math.sqrt(f.count))
-  const rows = Math.ceil(f.count / columns)
+  // Centre a bounded pattern on the port. Engineering still uses
+  // the full imported count for mass and strength.
+  const count = Math.min(f.count, 24)
+  const columns = count <= 2 ? count : Math.ceil(Math.sqrt(count))
+  const rows = Math.ceil(count / columns)
   const template = bolt(root, finish, spec, grip)
-  for (let i = 0; i < f.count; i++) {
+  for (let i = 0; i < count; i++) {
     const group = i === 0 ? template : template.clone()
     if (i) root.add(group)
     const row = Math.floor(i / columns)
-    const width = Math.min(columns, f.count - row * columns)
+    const width = Math.min(columns, count - row * columns)
     group.position
       .fromArray(a.port.position)
       .addScaledVector(outward, seat + 0.18 * d)
@@ -123,9 +140,20 @@ function carriage(root: T.Group, finish: Palette, a: End, b: End) {
   const collar = ring(guide, w * 0.55, radius, w * 0.8, finish('bronze'))
   collar.position.y = y
   const anchor = new T.Vector3()
+  const railAxis = new T.Vector3(),
+    slideAxis = new T.Vector3()
+  const forward = guide.quaternion.clone()
+  const reverse = forward
+    .clone()
+    .multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI))
   return () => {
     anchor.fromArray(a.port.position)
     b.object.worldToLocal(a.object.localToWorld(anchor))
+    // The prismatic joint accepts either carriage orientation. Use
+    // current tangents so guide +X follows the rail during edits too.
+    railAxis.fromArray(b.port.tangent).transformDirection(b.object.matrixWorld)
+    slideAxis.copy(along).transformDirection(a.object.matrixWorld)
+    guide.quaternion.copy(railAxis.dot(slideAxis) < 0 ? reverse : forward)
     const stroke = Math.max(0, anchor.x + rail.size[0] / 2)
     rod.visible = stroke > 0
     rod.scale.x = Math.max(1e-6, stroke)

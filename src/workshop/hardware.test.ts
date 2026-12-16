@@ -479,12 +479,12 @@ it('bounds visual objects without changing the imported count of 100 bolts', () 
   clearMeshes(model)
 })
 
-it('physically threads starter shelter and cabin roof fasteners through both connected parts with exposed locknuts', () => {
-  const cases: readonly [string, E.Assembly, (id: string) => boolean][] = [
-    ['Heated shelter', presets['Heated shelter'](), (id) => id.includes('roof') || id.includes('post-w') || id.includes('post-e')],
-    ['Cabin power', presets['Cabin power'](), (id) => id.startsWith('cabin/')],
+it('physically threads starter shelter and cabin roof fasteners through both connected parts with exposed heads and locknuts', () => {
+  const cases: readonly [string, E.Assembly, readonly string[], number][] = [
+    ['Heated shelter', presets['Heated shelter'](), ['roof.hole-a~beam-south.top', 'roof.hole-b~beam-north.top'], 8],
+    ['Cabin power', presets['Cabin power'](), ['cabin/roof.bottom~ceiling.outside'], 4],
   ]
-  for (const [label, assembly, include] of cases) {
+  for (const [label, assembly, expectedIds, expectedBolts] of cases) {
     const c = E.compileAssembly(assembly)
     const model = new T.Group()
     const parts = new Map<string, T.Group>()
@@ -500,9 +500,11 @@ it('physically threads starter shelter and cabin roof fasteners through both con
     for (const [path, g] of parts) boxes.set(path, new T.Box3().setFromObject(g))
     hardware(model, c, parts, cache.palette())
     model.updateMatrixWorld(true)
+    const found: string[] = []
     let bolts = 0
     for (const link of c.connections) {
-      if (link.behavior !== 'fastened' || !include(link.id)) continue
+      if (link.behavior !== 'fastened' || !expectedIds.includes(link.id)) continue
+      found.push(link.id)
       const boxA = boxes.get(link.a.part)!
       const boxB = boxes.get(link.b.part)!
       const group = model.getObjectByName(link.id)!
@@ -512,14 +514,17 @@ it('physically threads starter shelter and cabin roof fasteners through both con
         const studBox = new T.Box3().setFromObject(bolt.getObjectByName('stud')!, true)
         expect(studBox.intersectsBox(boxA), `${label} ${link.id} stud hits ${link.a.part}`).toBe(true)
         expect(studBox.intersectsBox(boxB), `${label} ${link.id} stud hits ${link.b.part}`).toBe(true)
-        const nutBox = new T.Box3().setFromObject(bolt.getObjectByName('locknut')!, true)
-        for (const [pName, pb] of boxes) {
-          if (pName === 'air' || pName.endsWith('/air')) continue
-          expect(nutBox.intersectsBox(pb.clone().expandByScalar(-0.0005)), `${label} ${link.id} locknut clear of ${pName}`).toBe(false)
+        for (const end of ['head', 'locknut'] as const) {
+          const endBox = new T.Box3().setFromObject(bolt.getObjectByName(end)!, true)
+          for (const [pName, pb] of boxes) {
+            if (pName === 'air' || pName.endsWith('/air')) continue
+            expect(endBox.intersectsBox(pb.clone().expandByScalar(-0.0005)), `${label} ${link.id} ${end} clear of ${pName}`).toBe(false)
+          }
         }
       }
     }
-    expect(bolts, label).toBeGreaterThanOrEqual(8)
+    expect(found, label).toEqual(expectedIds)
+    expect(bolts, label).toBe(expectedBolts)
     clearMeshes(model)
   }
 })

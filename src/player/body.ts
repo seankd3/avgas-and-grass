@@ -250,8 +250,8 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
         }
       }
       // Never sink below the terrain, and keep a pilot caught in deep open water buoyant
-      // with their head cleanly above the water surface while swimming back to shore.
-      const swimFloor = deepWater(activeWater) ? activeWater.top - (body.standing - body.eye - 0.5) : -Infinity
+      // with their head cleanly above the water surface (standing or crouched) while swimming back to shore.
+      const swimFloor = deepWater(activeWater) ? activeWater.top - (height - body.eye - 0.5) : -Infinity
       const floor = Math.max(floorAt(nextPos.x, nextPos.z), swimFloor)
       let grounded = controller.computedGrounded()
       if (nextPos.y < floor) {

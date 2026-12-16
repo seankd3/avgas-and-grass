@@ -4,7 +4,7 @@ import { canvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
 import { hinge, loft, sheet, type Point } from './skin'
 import type { ControlMotion } from './controls'
-import { jamb, type Clamshell } from './door'
+import { doorHardware, jamb, type Clamshell } from './door'
 import { feather, insignia } from './tail'
 import { anchors } from './lights'
 import { rad } from '../flight'
@@ -95,7 +95,8 @@ function livery(m: Finishes, s: number, frames: number[][]) {
   return side
 }
 
-export function fuselage(body: T.Group, m: Finishes, { doorLower }: Clamshell) {
+export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
+  const { doorLower } = doors
   // Each stringer has a narrow crown and a shallow hollow on either side.
   // The heel wraps around the cockpit floor before rising to the tail post.
   // z, half-width, sill/upper longeron, lower longeron, spine height
@@ -170,7 +171,7 @@ export function fuselage(body: T.Group, m: Finishes, { doorLower }: Clamshell) {
     loft(body, m.yellow, 2, profile.length, (i, j) => {
       const [x, y, z] = skin(0, j, s)
       return [i * x, y, z - 0.0005, i, j / profile.length]
-    })
+    }, s > 0)
     const side = livery(m, s, frames)
     side.roughness = 0.695
     side.bumpScale = 0.00015
@@ -184,7 +185,7 @@ export function fuselage(body: T.Group, m: Finishes, { doorLower }: Clamshell) {
     loft(body, belly, frames.length, 5, (i, j) => {
       const [x, y, z] = skin(i, j, s)
       return [x, y, z, 0.5 + x, 1 - (z + 0.92) / 5.12]
-    })
+    }, s > 0)
     // The curved shoulder and ridge are part of the same loft as the
     // registration. Sharing normals across the longerons keeps the skylight
     // fairing from looking like a second, flat piece of sheet metal.
@@ -215,12 +216,12 @@ export function fuselage(body: T.Group, m: Finishes, { doorLower }: Clamshell) {
     const sill = (i: number) => skin(i, profile.length - 1, s)
     if (s < 0) loft(body, side, 6, profile.length - 4, (i, j) => uv(skin(i, j + 4, s)))
     else {
-      loft(body, side, 2, profile.length - 4, (i, j) => uv(skin(i, j + 4, s)))
-      loft(body, side, 4, profile.length - 4, (i, j) => uv(skin(i + 2, j + 4, s)))
-      loft(body, side, 2, 4, (i, j) => uv(skin(i + 1, j + 4, s)))
-      loft(doorLower, side, 2, profile.length - 7, (i, j) => uv(skin(i + 1, j + 7, s)))
+      loft(body, side, 2, profile.length - 4, (i, j) => uv(skin(i, j + 4, s)), true)
+      loft(body, side, 4, profile.length - 4, (i, j) => uv(skin(i + 2, j + 4, s)), true)
+      loft(body, side, 2, 4, (i, j) => uv(skin(i + 1, j + 4, s)), true)
+      loft(doorLower, side, 2, profile.length - 7, (i, j) => uv(skin(i + 1, j + 7, s)), true)
     }
-    loft(body, side, 3, deck.length, (i, j) => uv(roof(i + 3, j)))
+    loft(body, side, 3, deck.length, (i, j) => uv(roof(i + 3, j)), s < 0)
     const cheeks = [0.16, 0.49, 0.541, 0.562, 0.61, 0.82]
     const count = profile.length - 4
     loft(body, side, frames.length - 5, count + cheeks.length + deck.length, (row, j) => {
@@ -234,7 +235,7 @@ export function fuselage(body: T.Group, m: Finishes, { doorLower }: Clamshell) {
       const bow =
         [0.008, 0.019, 0.025, 0.026, 0.021, 0.015][k] * T.MathUtils.smoothstep(z, 1.36, 2.12)
       return uv([T.MathUtils.lerp(x, a, t) + bow * x, T.MathUtils.lerp(y, b, t), z])
-    })
+    }, s > 0)
     for (let i = 3; i < 5; i++) {
       sheet(body, m.glass, sill(i), sill(i + 1), shoulder(i + 1), shoulder(i))
       rod(body, m.yellow, sill(i), sill(i + 1), 0.014)
@@ -263,28 +264,11 @@ export function fuselage(body: T.Group, m: Finishes, { doorLower }: Clamshell) {
     for (let j = 6; j < profile.length - 1; j++)
       rod(body, m.rim, skin(i, j, 1), skin(i, j + 1, 1), 0.0012, 0.0012, 5)
     rod(body, m.metal, [0.404, -0.328, z], [0.565, -0.51, z], 0.014)
-    for (const y of [0.99, -0.329])
-      rod(body, m.metal, [0.405, y, z - 0.058], [0.405, y, z + 0.058], 0.013)
   }
-  rod(body, m.rim, [0.402, -0.322, -0.46], [0.402, -0.322, 0.36], 0.002)
-  for (let i = 0; i < 26; i++) {
-    const z = -0.46 + i * 0.0315
-    rod(
-      body,
-      i % 2 ? m.metal : m.yellow,
-      [0.405, -0.325, z],
-      [0.405, -0.325, z + 0.03],
-      0.005,
-      0.005,
-      7,
-    )
-  }
-  rod(doorLower, m.rim, [0.409, 0.243, 0.246], [0.418, 0.243, 0.246], 0.025, 0.023, 16)
+  doorHardware(body, doors, m)
   rod(body, m.yellow, [0.402, 0.12, 0.51], [0.459, 0.12, 0.51], 0.011)
   rod(body, m.yellow, [0.459, 0.12, 0.51], [0.459, 0.277, 0.51], 0.011)
   rod(body, m.yellow, [0.459, 0.277, 0.51], [0.402, 0.277, 0.51], 0.011)
-  rod(doorLower, m.metal, [0.41, 0.243, 0.246], [0.451, 0.243, 0.246], 0.016)
-  rod(doorLower, m.metal, [0.451, 0.243, 0.246], [0.449, 0.235, 0.111], 0.014, 0.01)
   box(body, m.rim, 0.564, -0.51, -0.05, 0.112, 0.026, 0.88)
   for (let i = 0; i < 30; i++)
     box(body, m.metal, 0.564, -0.493, -0.46 + 0.028 * i, 0.106, 0.007, 0.011)

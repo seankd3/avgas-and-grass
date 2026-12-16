@@ -69,8 +69,12 @@ const dial = /* glsl */ `
   vec3 roof = at + ray*((1.036-at.y)/max(.001,ray.y));
   float top = (1.-smoothstep(.28,.32,abs(roof.x)))*(1.-smoothstep(.62,.68,roof.z));
   float f = .04+.96*pow(1.-clamp(dot(eye,curved),0.,1.),5.);
-  diffuseColor.a = min(.36,f*(.24+2.3*max(top,side)));
-  outgoingLight = cabinSky * cabinBeam.z * vec3(.58,.76,1.) + reflectedLight.directSpecular;
+  // Anti-reflection coating keeps the centre clear of window glare.
+  // Limit the sun glint separately, before the transparent pass blends it.
+  float rim = smoothstep(.27,.50,length(vUv-.5));
+  diffuseColor.a = min(.16,f*(.19+max(top,side)*(.64+1.35*rim)));
+  outgoingLight = cabinSky * cabinBeam.z * vec3(.58,.76,1.)
+                + min(reflectedLight.directSpecular, vec3(.85)) * cabinDirect;
 `
 
 export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {

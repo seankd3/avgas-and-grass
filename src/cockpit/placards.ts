@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { mesh } from '../shapes'
 import { canvas, texture } from './materials'
+import { limits, tanks } from '../sim/parts/n72ak'
 import { random } from '../land'
 
 // One sheet of enamel, stamped alloy and paper. Keep the marks on the same
@@ -8,7 +9,8 @@ import { random } from '../land'
 export const magnetoAngles = { OFF: 1.4, R: 0.7, L: 0, BOTH: -0.7, START: -1.25 }
 export const selectorAngles = { OFF: Math.PI, L: 0.94, BOTH: 0, R: -0.94 }
 export function placards() {
-  const c = canvas(1024)
+  const height = 1200
+  const c = canvas(1024, height)
   c.textAlign = 'center'
   c.textBaseline = 'middle'
   const ink = '#232420',
@@ -40,7 +42,11 @@ export function placards() {
       c.fillRect(-4, -137, 8, 33)
       c.restore()
     }
-    text(name, x + 200, name === 'FUEL' ? 316 : 358, 24, 148)
+    if (name === 'FUEL') {
+      text('FUEL', x + 82, 302, 28, 120)
+      text('U.S. GAL', x + 82, 339, 18, 120)
+      text(tanks.map((tank) => tank.gal).join(' + '), x + 314, 320, 26, 116)
+    } else text(name, x + 200, 358, 24, 148)
     return area
   }
   const areas = {
@@ -56,6 +62,7 @@ export function placards() {
     cargo: tile(448, 816, 576, 96),
     trim: tile(0, 912, 512, 112),
     door: tile(512, 912, 512, 112, true),
+    limits: tile(0, 1024, 512, 176),
   }
   for (let i = 0; i <= 12; i++) {
     const y = 462 - i * 34.33
@@ -70,8 +77,12 @@ export function placards() {
     c.fillRect(99 + 20 * i, i % 5 ? 490 : 474, 3, i % 5 ? 11 : 27)
   }
   text('−   FRICTION   +', 192, 563, 39, 344)
-  text('FLAPS      0°    15°    30°    50°', 704, 563, 41, 590)
-  text('COMPASS CORRECTION     •     N72AK', 256, 634, 23, 470, ink)
+  text('FLAPS      0°    15°    30°    50°', 704, 544, 35, 590)
+  text('MAX EXTENDED     ' + limits.flapSpeed + ' MPH', 704, 583, 27, 530, '#ffc784')
+  text('N72AK    •    NORMAL CATEGORY', 256, 1056, 28, 460)
+  text('GROSS WT   ' + limits.gross + ' LB      BAGGAGE   ' + limits.baggage + ' LB', 256, 1101, 26, 465)
+  text('NEVER EXCEED    ' + limits.neverExceed + ' MPH', 256, 1153, 30, 451, '#ffc784')
+  text('N72AK    MAG COMPASS    JUN 97', 256, 634, 23, 470, ink)
   for (let row = 0; row < 4; row++) {
     const y = 669 + row * 37
     c.fillStyle = '#73654f'
@@ -81,13 +92,13 @@ export function placards() {
       const x = 145 + i * 64
       c.fillRect(x - 32, y - 19, 1, 37)
       const bearing = (i + 6 * Math.floor(row / 2)) * 30
-      text(String(bearing || 360), x, y, 24, 52, row % 2 ? '#294467' : ink)
+      text(String(bearing || 360).padStart(3, '0'), x, y, 24, 52, row % 2 ? '#294467' : ink)
     }
   }
   text('LOCK HAVEN  AIRCRAFT  WORKS', 768, 642, 28, 455)
   text('MODEL     PA–18–150', 768, 689, 36, 445)
   text('REG.    N72AK          ENGINE    O–320', 768, 737, 25, 450)
-  text('FUEL     2 × 18 U.S. GAL      100 LL', 768, 780, 24, 430)
+  text('FUEL     ' + tanks.length + ' × ' + tanks[0].gal + ' U.S. GAL      100 LL', 768, 780, 24, 430)
   text('LOCK     /     RELEASE  ↗', 224, 866, 37, 407)
   text('SECURE BAGGAGE BEFORE FLIGHT', 736, 865, 35, 525)
   text('◀    NOSE  TRIM    ▶', 256, 967, 43, 468)
@@ -95,7 +106,7 @@ export function placards() {
   const rng = random(93)
   for (let i = 0; i < 6000; i++) {
     c.fillStyle = i % 3 ? '#362d2033' : '#fbdfa738'
-    c.fillRect(rng() * 1024, rng() * 1024, 1 + rng() ** 6 * 8, 1)
+    c.fillRect(rng() * 1024, rng() * height, 1 + rng() ** 6 * 8, 1)
   }
   const map = texture(c)
   const material = new T.MeshStandardMaterial({
@@ -114,14 +125,14 @@ export function placards() {
     y: number,
     z: number,
   ) => {
-    const [u, v, width, height] = areas[name]
+    const [u, v, width, tileHeight] = areas[name]
     const g = new T.PlaneGeometry(w, h)
     const uv = g.attributes.uv
     for (let i = 0; i < 4; i++)
       uv.setXY(
         i,
         (u + 2 + (width - 4) * uv.getX(i)) / 1024,
-        1 - (v + 2 + (height - 4) * (1 - uv.getY(i))) / 1024,
+        1 - (v + 2 + (tileHeight - 4) * (1 - uv.getY(i))) / height,
       )
     return mesh(parent, g, material, x, y, z)
   }

@@ -229,6 +229,8 @@ function vinylLining(c: CanvasRenderingContext2D, rand: () => number) {
   c.setLineDash([])
 }
 
+export const stringerHeights = [-0.145, 0.112] as const
+
 // The cloth: a sun-faded tan lining laced to the longerons at the top and bottom of each panel and
 // sewn at two seams near the uprights. Between laces the edge sags; from each lace short draw
 // lines pull into the cloth, and a few long tension lines run across the field.
@@ -275,6 +277,25 @@ function clothLining(c: CanvasRenderingContext2D, rand: () => number) {
         lit.addColorStop(1, '#fff4dc00')
         line(lit, 1.2, [x + s * 1.5, y0, x + spread * 0.4 + s * 1.5, y0 + dir * reach * 0.5, x + spread + s * 1.5, y0 + dir * reach])
       }
+  // Double lockstitch either side of each raised stringer. The face
+  // of the sidewall box runs from y = .315 to -.347 in cabin space.
+  for (const height of stringerHeights) {
+    const y = (0.315 - height) * 512 / 0.662
+    const ridge = c.createLinearGradient(0, y - 16, 0, y + 16)
+    ridge.addColorStop(0, '#261b1200')
+    ridge.addColorStop(0.35, '#fff5d435')
+    ridge.addColorStop(0.69, '#24170b52')
+    ridge.addColorStop(1, '#261b1200')
+    c.fillStyle = ridge
+    c.fillRect(0, y - 16, 512, 32)
+    for (const edge of [y - 8, y + 8])
+      for (let x = 0; x < 512; x += 4) {
+        c.fillStyle = '#27191388'
+        c.fillRect(x, edge, 3.4, 1.9)
+        c.fillStyle = '#f8e6bdad'
+        c.fillRect(x, edge - 0.4, 2.8, 1.1)
+      }
+  }
   // Long tension lines between the seams.
   for (let i = 0; i < 9; i++) {
     const x = 150 + rand() * 60,

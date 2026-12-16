@@ -10,6 +10,7 @@ export function loft(
   rows: number,
   cols: number,
   sample: (row: number, col: number) => [...Point, number, number],
+  reverse = false,
 ) {
   const pos: number[] = [],
     uv: number[] = [],
@@ -20,7 +21,12 @@ export function loft(
       pos.push(x, y, z)
       uv.push(u, v)
       const k = i * cols + j
-      if (i && j) index.push(k - cols - 1, k - 1, k, k - cols - 1, k, k - cols)
+      if (i && j) {
+        // Mirroring a side reverses winding. Keep the same diagonal and UVs.
+        const a = k - cols - 1, b = k - 1, d = k - cols
+        if (reverse) index.push(a, k, b, a, d, k)
+        else index.push(a, b, k, a, k, d)
+      }
     }
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))

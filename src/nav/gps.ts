@@ -5,7 +5,7 @@ import { kt } from '../flight'
 import { clamp, random, strips } from '../land'
 import { bake, box, group, mesh, rod, sphere } from '../shapes'
 import { chart, chartGrid } from './chart'
-import { angle, course, crossTrack, eteMinutes, formatEte, margin, nearestStrips, top, nm, type Field, type Point } from './course'
+import { angle, course, crossTrack, eteMinutes, formatEte, headingDeg, margin, nearestStrips, top, nm, type Field, type Point } from './course'
 
 // A reflective 1990s LCD: near-black segments on a grey olive backing, lit by the cabin.
 const dark = '#1d2119', lit = '#9da488'
@@ -70,7 +70,7 @@ function movingMap(c: CanvasRenderingContext2D, p: Fix, target: Field, miles: nu
   c.fillText(miles.toFixed(2), 61, 305, 105)
 }
 
-function deviation(c: CanvasRenderingContext2D, dtk: number, track: number | undefined, xtk: number, ete: number | null) {
+function deviation(c: CanvasRenderingContext2D, dtk: number | undefined, track: number | undefined, xtk: number, ete: number | null) {
   // The needle shows where the course lies. Right of track calls for a left correction.
   c.lineWidth = 4
   for (let dot = -2; dot <= 2; dot++) {
@@ -79,10 +79,12 @@ function deviation(c: CanvasRenderingContext2D, dtk: number, track: number | und
     if (dot) c.fill()
     else c.stroke()
   }
-  c.fillRect(175 - Math.round(clamp(xtk, -1, 1) * 124), 149, 10, 60)
-  if (Math.abs(xtk) > 1) {
-    c.font = 'bold 32px monospace'
-    c.fillText(xtk > 0 ? '◄' : '►', xtk > 0 ? 21 : 339, 190, 32)
+  if (dtk !== undefined) {
+    c.fillRect(175 - Math.round(clamp(xtk, -1, 1) * 124), 149, 10, 60)
+    if (Math.abs(xtk) > 1) {
+      c.font = 'bold 32px monospace'
+      c.fillText(xtk > 0 ? '◄' : '►', xtk > 0 ? 21 : 339, 190, 32)
+    }
   }
 
   c.font = 'bold 30px monospace'
@@ -91,10 +93,11 @@ function deviation(c: CanvasRenderingContext2D, dtk: number, track: number | und
   c.fillText('XTK NM', 90, 242)
   c.fillText('ETE', 270, 242)
   c.font = 'bold 54px monospace'
-  c.fillText(angle(dtk), 90, 135)
+  c.fillText(dtk === undefined ? '---' : angle(dtk), 90, 135)
   c.fillText(track === undefined ? '---' : angle(track), 270, 135)
   const side = xtk > 0 ? 'R' : 'L'
-  c.fillText(Math.abs(xtk) < 0.005 ? 'ON CRS' : Math.abs(xtk).toFixed(2) + side, 90, 299, 161)
+  const xtkLabel = dtk === undefined ? '---' : Math.abs(xtk) < 0.005 ? 'ON CRS' : Math.abs(xtk).toFixed(2) + side
+  c.fillText(xtkLabel, 90, 299, 161)
   c.fillText(formatEte(ete), 270, 299, 161)
 }
 
@@ -151,6 +154,7 @@ function display() {
     const groundSpeed = motion ? motion.distance * nm / dt * kt : 0
     const speed = Math.round(groundSpeed)
     const track = speed && motion ? motion.bearing : undefined
+    const exactTrack = speed && previous && motion ? headingDeg(previous, p) : undefined
     previous = { x: p.x, z: p.z, heading: p.heading, time: p.time }
     c.fillStyle = lit
     c.fillRect(0, 0, w, h)
@@ -173,10 +177,10 @@ function display() {
       c.fillText('▶ ' + target.name.toUpperCase(), 222, 39, 246)
       const { bearing, distance } = course(p, target)
       if (page === 'map') {
-        movingMap(c, p, target, distance, track === undefined ? p.heading : track * Math.PI / 180, water)
+        movingMap(c, p, target, distance, exactTrack === undefined ? p.heading : exactTrack * Math.PI / 180, water)
       } else if (page === 'cdi') {
         const { dtk, xtk } = crossTrack(leg, target, p)
-        deviation(c, dtk, track, xtk, eteMinutes(distance, groundSpeed, bearing, track))
+        deviation(c, dtk, track, xtk, eteMinutes(distance, groundSpeed, headingDeg(p, target), exactTrack))
       } else {
         c.fillRect(178, 54, 4, h - 54)
         c.fillRect(0, 190, w, 4)

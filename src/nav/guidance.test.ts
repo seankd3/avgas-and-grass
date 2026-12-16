@@ -16,8 +16,8 @@ it.each([
   expect(crossTrack(start, to, at(-side)).xtk).toBeCloseTo(-0.25)
 })
 
-it('returns finite guidance for coincident endpoints and an empty chart', () => {
-  expect(crossTrack(start, { ...start }, offset(1, 1))).toEqual({ dtk: 0, xtk: 0 })
+it('returns unavailable DTK for coincident endpoints and finite projection for an empty chart', () => {
+  expect(crossTrack(start, { ...start }, offset(1, 1))).toEqual({ dtk: undefined, xtk: 0 })
   const { x, y } = projection([]).project(start)
   expect([x, y].every(Number.isFinite)).toBe(true)
 })
@@ -34,7 +34,7 @@ it('uses closing speed across north and rounds to whole seconds with carry', () 
 
 it.each<[number, number, number | undefined]>([
   [1, 0, 0], [1, 2.99, 0], [1, 60, undefined], [1, 60, 88],
-  [1, 60, 90], [1, 60, 180], [100, 60, 0],
+  [1, 60, 90], [1, 60, 180], [100, 60, 0], [1, Infinity, 0],
 ])('blanks ETE for %s NM at %s kt tracking %s to a north fix', (distance, speed, track) => {
   const minutes = eteMinutes(distance, speed, 0, track)
   expect(minutes).toBeNull()

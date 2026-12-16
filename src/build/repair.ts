@@ -5,7 +5,7 @@
 // one's did; the build must then still compile clean. Headless and pure.
 
 import {
-  addNode, type Assembly, compileAssembly, type CompiledAssembly, emptyAssembly, type PartSpec, partNode, type Port,
+  addNode, type Assembly, compileAssembly, type CompiledAssembly, deserializeAssembly, emptyAssembly, type PartSpec, partNode, type Port, toDocument,
 } from '../engineering'
 import { levelOf, replaceLevel } from './attach'
 import { type Blueprint, assemblyOf, bounds, compiledOf, type FieldState, type PlacedBuild, rebuild, remember, solid, touches } from './state'
@@ -38,7 +38,7 @@ const close = (a: number | undefined, b: number | undefined, tol: number) => (a 
 /** Why a port of the new part would not take the old one's joint, if it would not. */
 function misfit(old: Port, now: Port | undefined): string | undefined {
   if (!now || now.kind !== old.kind) return `it has no ${old.kind} “${old.id}”`
-  if (Math.hypot(...old.position.map((v, i) => v - now.position[i])) > MM) return `its ${old.id} is not where the old one's was`
+  if (Math.hypot(...old.position.map((v, i) => v - now.position[i])) > MM + 1e-9) return `its ${old.id} is not where the old one's was`
   if (old.normal.reduce((s, v, i) => s + v * now.normal[i], 0) < 0.999) return `its ${old.id} faces another way`
   for (const k of ['boltDiameterMm', 'boreMm', 'diameterMm'] as const)
     if (!close(old[k], now[k], 0.01)) return `its ${old.id} is sized for another fit`
@@ -55,8 +55,8 @@ export function fitPart(b: PlacedBuild, path: string, drawing: Assembly): Fit {
   if (typeof part === 'string') return { ok: false, reason: part }
   if (part.type !== was.spec.type) return { ok: false, reason: `a ${part.type} cannot stand in for a ${was.spec.type}` }
   const [s, t] = [was.spec.shape, part.shape]
-  const size = (x: typeof s) => (x.kind === 'box' ? x.size : [x.length, x.radius, x.radius])
-  if (s.kind !== t.kind || size(s).some((v, i) => Math.abs(v - size(t)[i]) > 2 * MM))
+  const size = (x: typeof s) => (x.kind === 'box' ? x.size : [x.length, x.radius * 2, x.radius * 2])
+  if (s.kind !== t.kind || size(s).some((v, i) => Math.abs(v - size(t)[i]) > 2 * MM + 1e-9))
     return { ok: false, reason: `it is not the size of the ${was.spec.name}` }
   const c = compiledOf(b)
   for (const j of c.connections)
@@ -67,10 +67,19 @@ export function fitPart(b: PlacedBuild, path: string, drawing: Assembly): Fit {
     }
   const lv = levelOf(assemblyOf(b), path)
   if (!lv) return { ok: false, reason: 'nothing to replace there' }
+  for (const ep of lv.level.asm.ports) {
+    if (ep.node !== lv.node) continue
+    const oldPort = was.spec.ports.find((p) => p.id === ep.port)
+    if (!oldPort) continue
+    const why = misfit(oldPort, part.ports.find((p) => p.id === ep.port))
+    if (why) return { ok: false, reason: why }
+  }
   const inner = { ...lv.level.asm, nodes: lv.level.asm.nodes.map((n) => (n.id === lv.node && n.kind === 'part' ? { ...n, part } : n)) }
   const assembly = replaceLevel(assemblyOf(b), lv.level.path, inner)
   let after: CompiledAssembly
   try {
+    // Verify the serialized document also round-trips cleanly so reload can never drop the build.
+    deserializeAssembly(toDocument(assembly))
     after = compileAssembly(assembly)
   } catch (e) {
     return { ok: false, reason: (e as Error).message }

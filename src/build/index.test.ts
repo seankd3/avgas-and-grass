@@ -483,7 +483,8 @@ describe('a damaged rack takes one new rail', () => {
     const home = { x: 3000, z: 3000 }
     const plane = { ...home }
     const out: Outfit = { model: () => career, plane: () => plane, home, held: () => undefined }
-    const r = rig(undefined, steelRail(), out)
+    const shop = steelRail()
+    const r = rig(undefined, shop, out)
     const away = { x: home.x + 500, z: home.z }
     const go = (p: { x: number; z: number }) => ((plane.x = p.x), (plane.z = p.z), (r.feet.x = p.x), (r.feet.z = p.z))
     const rack = () => r.store.builds.find((b) => b.blueprint === 'rack')!
@@ -497,7 +498,7 @@ describe('a damaged rack takes one new rail', () => {
       r.field.frame(1 / 60)
       return r.field.orders()
     }
-    return { career, r, go, home, away, rack, look, out }
+    return { career, r, shop, go, home, away, rack, look, out }
   }
 
   test('made from a Workshop drawing: refused at a bare strip, fitted at an equipped outpost, and nothing else changes', () => {
@@ -569,6 +570,62 @@ describe('a damaged rack takes one new rail', () => {
     expect(parcels(out)).toEqual([])
     expect(rack().structural).toEqual({ 'rail-left': bent })
     expect(compiledOf(rack()).byPath.get('rail-right')!.spec.material).toBe('steel-4130')
+    r.field.dispose()
+  })
+
+  test('guards stale Workshop quotes, replay double-spends, undamaged diagnostics and exercises partOrder()', () => {
+    const { career, r, shop, go, home, away, rack, look } = setup()
+    // 1. At Spruce Creek, order via desk.swaps[0].order! (the partOrder() menu route).
+    go(home)
+    r.store.builds = [damagedRack({ x: home.x, z: home.z - 3 })]
+    let desk = look('rail-right')
+    const orderBp = desk.swaps.find((s) => s.kind === 'drawing')!.order!
+    expect(orderBp.id).toMatch(/^part:/)
+    expect(desk.buy(orderBp, true)).toBe(true)
+    expect(career.sheet().payloadKg).toBe(2)
+
+    // 2. Stale Workshop quote: changing the drawing under the same name after opening the desk refuses the old swap.
+    expect(r.field.orders().buy('bench', true)).toBe(true)
+    expect(r.field.orders().buy('stock', true)).toBe(true)
+    go(away)
+    r.store.builds = [damagedRack({ x: away.x, z: away.z - 3 })]
+    expect(r.field.api.place('outfit:bench', { x: away.x + 3, z: away.z, yaw: 0 }).ok).toBe(true)
+    const stockBefore = career.sheet().payloadKg
+    desk = look('rail-right')
+    const heavier = addNode(emptyAssembly('4130 rail'), partNode('r', squareTube({ sideMm: 25.4, wallMm: 5.0, lengthM: 1.2, material: 'steel-4130', holeMm: 6.35, holes: 4 }), { position: [0, 0, 0], quaternion: [0, 0, 0, 1] }))
+    shop.text = workshopFile([['4130 rail', toDocument(heavier)]])
+    r.field.restock()
+    const beforeDoc = rack().document
+    expect(desk.swap('workshop:4130 rail')).toMatch(/drawing changed/i)
+    expect(career.sheet().payloadKg).toBe(stockBefore)
+    expect(rack().document).toBe(beforeDoc)
+
+    // 3. Replaying a completed swap callback refuses the second call and never spends stock twice.
+    desk = look('rail-right')
+    expect(desk.swap('workshop:4130 rail')).toMatch(/^Fitted a .* as rail-right$/)
+    const stockAfterOne = career.sheet().payloadKg
+    expect(stockAfterOne).toBeLessThan(stockBefore)
+    expect(desk.swap('workshop:4130 rail')).toBe('Inspect the part again')
+    expect(career.sheet().payloadKg).toBe(stockAfterOne)
+
+    // 4. Undamaged standalone battery offers zero swaps and refuses replacement.
+    const loneDoc = toDocument(addNode(emptyAssembly('Lone batt'), partNode('batt', battery({ capacityAh: 50, nominalV: 12 }), { position: [0, 0.15, 0], quaternion: [0, 0, 0, 1] })))
+    shop.text = workshopFile([['Lone batt', loneDoc]])
+    r.field.restock()
+    expect(r.field.api.place('workshop:Lone batt', { x: away.x - 4, z: away.z, yaw: 0 }).ok).toBe(true)
+    const stockAfterBatt = career.sheet().payloadKg
+    const batt = r.store.builds.find((b) => b.name === 'Lone batt')!
+    const bp = toWorld(batt.pose, compiledOf(batt).byPath.get('batt')!.pose.position)
+    r.camera.position.set(bp[0], bp[1] + 0.5, bp[2] + 1.5)
+    r.camera.lookAt(bp[0], bp[1], bp[2])
+    r.camera.updateMatrixWorld()
+    r.field.frame(1 / 60)
+    const battDesk = r.field.orders()
+    expect(battDesk.inspect?.path).toBe('batt')
+    expect(battDesk.inspect?.damaged).toBe(false)
+    expect(battDesk.swaps).toEqual([])
+    expect(battDesk.swap('workshop:Lone batt')).toBe('Inspect the part again')
+    expect(career.sheet().payloadKg).toBe(stockAfterBatt)
     r.field.dispose()
   })
 })

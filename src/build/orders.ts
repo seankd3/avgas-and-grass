@@ -98,7 +98,7 @@ export function orders(field: Field, out: Outfit, show: Show, close: () => void,
           else readings.push(s.name + ' · ' + s.why)
           if (site.home) service.push(['Order made · ' + s.name + ' · ' + item.kg + ' kg / $' + item.price, () => purchase(s.order!)])
         }
-        if (r.failure && !desk.swaps.length && !desk.spare)
+        if (r.damaged && !desk.swaps.length && !desk.spare)
           readings.push('No Workshop drawing fits here. Draw the part with the same size and holes, or draw the whole build again.')
         page(r.name, readings.join('\n'), service)
       },

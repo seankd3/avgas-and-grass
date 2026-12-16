@@ -4,6 +4,10 @@ import { reflectionUV } from '../../render/reflection'
 export const vertexShader = /* glsl */ `
   uniform mat4 textureMatrix;
   attribute vec4 flow;
+  attribute float response;
+  uniform float stageM;
+  uniform bool freeze;
+  varying float frozen, stage;
   attribute vec2 lane;
   varying vec4 mirror, channel;
   varying vec3 world;
@@ -14,14 +18,18 @@ export const vertexShader = /* glsl */ `
   void main(){
     wind = windAt(position.xz);
     world = position;
+    frozen = freeze && response < 0. ? 1. : 0.;
+    stage = max(0.,response) * stageM;
+    if(flow.w>=0.) world.y += stage;
     // Displace only the near, two-metre grid. Keep the LOD seam and
     // the exact shoreline flat, including the submerged gravel decal.
-    float lift = smoothstep(3.,16.,length(wind))*smoothstep(.25,1.6,flow.z)
+    float lift = smoothstep(3.,16.,length(wind))*smoothstep(.25,1.6,flow.z+stage)
                * (1.-smoothstep(20.,39.,distance(position,cameraPosition)));
-    if(flow.w>=0. && lift>0.) world.y += breakers(position.xz).b * lift * .88;
+    if(flow.w>=0. && frozen==0. && lift>0.) world.y += breakers(position.xz).b * lift * .88;
     // Reflector has local +Z up, terrain patches have world +Y up.
-    mirror = textureMatrix * vec4(position.x,-position.z,position.y,1.);
+    mirror = textureMatrix * vec4(position.x,-position.z,position.y+stage,1.);
     channel = flow;
+    channel.z += stage;
     across = lane;
     gl_Position = projectionMatrix * (modelViewMatrix * vec4(world,1.));
   }
@@ -36,6 +44,8 @@ export const fragmentShader = /* glsl */ `
   varying vec2 across, wind;
   varying vec4 mirror, channel;
 
+  varying float frozen, stage;
+  uniform vec2 submergedSite;
   uniform sampler2D mirrorDepth;
   uniform vec4 inverseRow, eyeOffset;
   ${reflectionUV}
@@ -401,6 +411,15 @@ export const fragmentShader = /* glsl */ `
     float edge = min(.17,.068+.5*depthPixel);
     float ripple = clamp(.055*chop.b+.074*wave.b,-.06,.06);
     float opacity = smoothstep(.0,edge,depth+min(1.,depth/.068)*ripple);
+    // The usual bed is procedural. Near a real submerged hull, admit the
+    // opaque pass along the transmitted ray, fading to full reflection at
+    // grazing angles. The canopy and wing stand about 1.5 m above the bed.
+    float rangeToHull = length(p-submergedSite);
+    if(rangeToHull < 13.){
+      float hullPath = max(.12,depth-1.5)/max(.4,-transmitted.y);
+      vec3 hullTrans = exp(-extinction*(hullPath+max(.12,depth-1.5)*invCosSun));
+      opacity *= 1.-(1.-smoothstep(7.,13.,rangeToHull))*(1.-fresnel)*hullTrans.b;
+    }
     return vec4(water,opacity);
   }
 
@@ -425,9 +444,12 @@ export const fragmentShader = /* glsl */ `
     vec4 reach = texture2D(field,world.xz/156.);
     vec4 color;
     if(channel.w<0.){
-      float wet = 1.-smoothstep(.02,.46+min(.02,.5*depthPixel),world.y+.34*(reach.b-.5));
+      float wet = 1.-smoothstep(.02,.46+min(.02,.5*depthPixel),world.y-stage+.34*(reach.b-.5));
       vec3 shore = gravel(world.xz,pDx,pDy)*mix(1.43,.74,wet);
-      color = vec4(shore,wet*smoothstep(-.18,-.02,world.y)*(1.-smoothstep(16.,64.,dist)));
+      color = vec4(shore,wet*smoothstep(-.18,-.02,world.y-stage)*(1.-smoothstep(16.,64.,dist)));
+    }else if(frozen>.5){
+      vec3 frost = mix(vec3(.24,.37,.43),vec3(.63,.74,.77),smoothstep(.27,.72,reach.r));
+      color = vec4(frost*(.47+.53*beam),smoothstep(0.,.06,depth));
     }else{
       color = surface(eye/max(.001,dist),dist,max(0.,depth),reach,depthPixel,grade,pDx,pDy,aDx,aDy);
     }

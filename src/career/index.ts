@@ -1,3 +1,4 @@
+import type { Season, SeasonName } from '../wilderness/seasons'
 // Career and missions for Gravel & Gasoline. One entry point for main.ts:
 //
 //   const career = createCareer(scene, { strips, altitude, storage: localStorage })
@@ -49,6 +50,7 @@ export interface CareerDeps {
   people?: () => People | undefined // where people beside the player are heard
   radioPowered?: () => boolean // the aircraft radio has bus power (master on); always on otherwise
   engineRunning?: () => boolean
+  season?: (name?: SeasonName, lowWater?: boolean) => Season
   fixedWeather?: () => Conditions | undefined
   weather?: () => Weather
   legs?: boolean // draw the pilot's legs under the kneeboard (default true)
@@ -138,6 +140,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     pad: (p: (typeof places)[number], n: number) => (p.home ? home.pad(n) : awayLayout(p).pad(n)),
     weather: deps.weather,
     fixedWeather: deps.fixedWeather,
+    temperatureBias: () => deps.season?.().seasonalTempBiasC ?? 0,
   }
   let model = new Career(places, loaded.state, options)
   const timeScale = deps.timeScale ?? 6
@@ -506,6 +509,13 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
 
   return {
     model: () => model,
+    season: deps.season,
+    discover(id: string) {
+      const notes = model.state.discoveries ??= []
+      if (notes.includes(id)) return
+      notes.push(id)
+      saves.save(deps.storage ?? undefined, model.state)
+    },
     flightService(waypoint: number, action: 'report' | 'hold' | 'return') {
       const place = places[waypoint]
       if (!plane || !place || radio.ear.kind !== 'cockpit' || deps.radioPowered?.() === false) return

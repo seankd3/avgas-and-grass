@@ -13,11 +13,11 @@ const materials = {
   tundra: { roll: 1, brake: 0.76, grip: 1, roughness: 0.54 },
 }
 
-export function sampleSurface(x: number, z: number, wetness = 0, height = altitude(x, z), water = 0) {
+export function sampleSurface(x: number, z: number, wetness = 0, height = altitude(x, z), water = 0, frozen = false) {
   const strip = runway(x, z)
   const ramp = apron(x, z)
   const submerged = water > 0
-  const kind: SurfaceKind = strip?.surface ?? (ramp < 0 ? 'gravel'
+  const kind: SurfaceKind = frozen ? 'ice' : strip?.surface ?? (ramp < 0 ? 'gravel'
     : ice(x, z) > 0.3 ? 'ice' : submerged || height < 2.5 ? 'sand' : height > 550 ? 'rock' : 'tundra')
   const damp = smooth(35, 0, bank(x, z)) * smooth(12, 2, height)
   const moisture = submerged ? 1 : clamp(wetness + (1 - wetness) * damp * 0.6)

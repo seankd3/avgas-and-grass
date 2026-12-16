@@ -1,3 +1,4 @@
+import { discoveryNear } from './wilderness/sites'
 import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
 import { createQualityGovernor } from './render/qualityGovernor'
@@ -94,7 +95,7 @@ if (keepWorld && !keepAircraft && carried.aircraftModel) {
   release(carried.aircraftModel.root)
 }
 const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
-  p = new Plane()
+  p = new Plane(world.season)
 const effects = createEffects(scene, aircraftModel.root, world.weather)
 const nav = createNavigation(aircraftModel.root)
 // Engine, fuel, electrics, pitot and exterior lights. The gauges read `systems.read`, passed to
@@ -161,6 +162,7 @@ const career = createCareer(scene, {
   engineRunning: () => systems.running,
   // Hold radio lines while the crew radio is recording the player.
   quiet: () => !(live as unknown as { note?: unknown } | undefined)?.note,
+  season: world.season,
   fixedWeather: () => autoWeather() ? undefined : world.weather.conditions,
   // The weather the pilot is flying in: fares and story scenes read it.
   weather: () => {
@@ -242,6 +244,7 @@ function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) 
 // Bears, moose, caribou, sheep and birds, spawned by habitat around the player.
 const wildlife = createWildlife(scene, { altitude, obstacles: world.obstacles, sound })
 const dog = createDog(scene, aircraftModel.root, {
+  season: world.season,
   blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, sound,
 })
 type Mode = 'home' | 'flight' | 'walk'
@@ -1672,8 +1675,13 @@ function frame(now: number) {
   sound.update(audioState)
   wildlife.update(freeze ? 0 : dt, camera, p, mode === 'walk')
   const priorDogMass = dog.payload
+  const known = career.model().state.discoveries
+  const discovery = !stageLock && !freeze && mode === 'walk' && !cockpit
+    ? discoveryNear(world.sites, known ?? [], camera.position, world.season()) : undefined
+  if (discovery?.found) career.discover(discovery.found.id)
+  nav.notes(world.sites, stageLock ? undefined : career.model().state.discoveries)
   dog.update(freeze ? 0 : dt, camera, p, mode === 'walk' && !cockpit, !cockpitControls.state.doorLatched,
-    world.weather.conditions, world.weather.wetness, !!stageLock)
+    world.weather.conditions, world.weather.wetness, !!stageLock, discovery?.lead)
   if (dog.payload !== priorDogMass || !loaded) syncLoad()
   // ── A bear that reaches the pilot on foot hits them (wildlife.threat); enough blows end the walk. ──
   if (mode === 'walk' && !modal && wildlife.threat > 0 && onFoot.hurt(wildlife.threat) <= 0) mauled()
@@ -1788,6 +1796,7 @@ if (import.meta.env.DEV)
     home,
     collision,
     perf: () => lastPerf,
+    season: world.season,
     aov: (mode: string | number) => world.setAov?.(mode) ?? 0,
     inspect(nx = 0.5, ny = 0.5) {
       camera.updateMatrixWorld()

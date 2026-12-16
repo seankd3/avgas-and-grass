@@ -9,6 +9,7 @@ import { ridgeLighting, ridgeMap } from './alpine/horizon'
 import { highCountry, slabs } from './alpine/material'
 import { groundRelief } from './tundra'
 import { createPbrTerrain, pbrTerrainLib } from './pbrTerrain'
+import { baseline } from '../wilderness/seasons'
 import type { WaterPool } from './river'
 import { barFrame, barShore } from './water/barSurface'
 import { succession } from './flora/succession'
@@ -28,6 +29,7 @@ export function terrain(
   shadows: T.Texture,
   branches: T.Texture,
   waterPool: WaterPool,
+  season = () => baseline,
 ) {
   const devAov = import.meta.env.DEV ? { value: 0 } : undefined
   const material = new T.MeshLambertMaterial()
@@ -49,6 +51,8 @@ export function terrain(
   }
   material.addEventListener('dispose', release)
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.snowlineShiftM = { get value() { return season().snowlineShiftM } }
+    shader.uniforms.riverStageM = { get value() { return season().riverStageM } }
     shader.uniforms.ridges = { value: ridges.map }
     if (fields) {
       shader.uniforms.hydro = { value: fields.hydro }
@@ -100,6 +104,7 @@ export function terrain(
       #endif
       uniform highp sampler2DArray bed;
       uniform vec3 sunDir;
+      uniform float snowlineShiftM, riverStageM;
       ${devAov ? 'uniform float uAov;' : ''}
       ${pbrTerrainLib}
       ${slabs}
@@ -111,7 +116,7 @@ export function terrain(
           `
         // Partial sample coverage at grazing angles can expose the bed.
         // Skip its land layers, but keep Lambert lighting and weather output.
-        bool submerged = ground.y + 10.*land.z < -.24;
+        bool submerged = ground.y + 10.*land.z < -.24+min(riverStageM,0.);
         float heightPixel = min(1.,fwidth(ground.y));
         vec2 p = ground.xz;
         float dist = length(vViewPosition);

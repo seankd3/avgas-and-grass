@@ -135,7 +135,7 @@ export const highCountry = /* glsl */ `
     float line = ground.y+233.*m-121.16*(grain.b-.5)-181.*axis.z+205.*hollow+135.*chute
                - 355.*(1.-slope)-245.*crest+335.*cornice+125.*(midPbr.a-.55)+85.*(macroPbr.a-.55);
     float lip = slope+.22*blocks+.22*cornice+.24*hollow-.14*ledge+.20*(midPbr.a-.55);
-    snow = smoothstep(855.,952.,line+64.*blocks-56.*ledge)
+    snow = smoothstep(855.,952.,line+64.*blocks-56.*ledge-snowlineShiftM)
          * smoothstep(.52,.73,lip+.24*(rough.b-.5)+.22*(midPbr.a-.55)-.12*fault);
     #ifdef TERRAIN_FIELDS
       // Keep blurry 40 m snow survey off steep sheer cliffs so rock ribs stay sharp.

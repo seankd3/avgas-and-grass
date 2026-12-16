@@ -76,7 +76,7 @@ export const strips = [
   strip('Cape Seal', 'beach', 'sand', -14600, 15800, 620, 35, 1.6, -4),
   strip('Last Light', 'homestead', 'grass', 14200, 6100, 390, 24, 48, 10),
 ]
-export function localPoint(s: Strip, across: number, along: number) {
+export function localPoint(s: Pick<Strip, 'x' | 'z' | 'cos' | 'sin'>, across: number, along: number) {
   return { x: s.x + across * s.cos - along * s.sin, z: s.z + across * s.sin + along * s.cos }
 }
 export function stripDistance(s: Strip, x: number, z: number) {
@@ -180,23 +180,27 @@ export const river = (z: number) =>
 export const waterWidth = (z: number) =>
   z < central.join ? creek(central, central.main, z).width : lowerWidth(z)
 
+function basinRim(source: Source, x: number, z: number) {
+  const u = x - source.x, v = z - source.z
+  const stretch = source.kind === 'lake' ? 0.52 : 0.81
+  const radial = Math.sqrt(u * u * stretch + (v + 0.18 * u) * (v + 0.18 * u))
+  const ripple =
+    radial < source.radius * 2
+      ? smooth(2, 1.2, radial / source.radius) *
+        Math.min(1, Math.abs(u) * 0.016) *
+        (noise(x / 84, z / 103) - 0.5)
+      : 0
+  return radial - source.radius + ripple * source.radius * 0.48
+}
+
 function headBank(w: Watershed, x: number, z: number) {
   function branch(source: Source) {
     const c = creek(w, source, z)
     const channel = Math.abs(x - c.x) - c.width
-    const u = x - source.x,
-      v = z - source.z
+    const v = z - source.z
     // Lobed tarn or plunge pool. End the narrowing ribbon deep inside
     // the pool, so the exposed shoreline is entirely the basin contour.
-    const stretch = source.kind === 'lake' ? 0.52 : 0.81
-    const radial = Math.sqrt(u * u * stretch + (v + 0.18 * u) * (v + 0.18 * u))
-    const ripple =
-      radial < source.radius * 2
-        ? smooth(2, 1.2, radial / source.radius) *
-          Math.min(1, Math.abs(u) * 0.016) *
-          (noise(x / 84, z / 103) - 0.5)
-        : 0
-    const rim = radial - source.radius + ripple * source.radius * 0.48
+    const rim = basinRim(source, x, z)
     if (source.kind === 'glacier' && v > 0 && z < w.join) {
       // Gravel islands separate two threads of meltwater, rejoining the
       // trunk at both the fan toe and the pool above it.
@@ -275,6 +279,26 @@ export function bank(x: number, z: number) {
   return Math.max(shore, Math.min(strait, land))
 }
 
+function loonShore(x: number, z: number) {
+  return (
+    (Math.sqrt(((x + 8920) / 2130) ** 2 + ((z + 4650) / 3660) ** 2) - 1) * 2130 +
+    320 * (noise(x / 920, z / 710) - 0.5) +
+    84 * sin(z / 350)
+  )
+}
+
+// Tidal lakes share the channel datum, but freeze independently of flowing water.
+export function tidalLake(x: number, z: number) {
+  if (x < -2500 && z >= western.join) return loonShore(x, z) <= 0
+  for (const source of headwaters) {
+    if (source.kind !== 'lake') continue
+    const u = x - source.x, v = z - source.z
+    if (Math.abs(u) > source.radius * 2 || Math.abs(v) > source.radius * 1.2) continue
+    if (basinRim(source, x, z) <= 0) return true
+  }
+  return false
+}
+
 function surveyBank(x: number, z: number) {
   const trunk =
     z < central.join ? headBank(central, x, z) : Math.abs(x - lowerRiver(z)) - lowerWidth(z)
@@ -282,10 +306,7 @@ function surveyBank(x: number, z: number) {
   const coast = 17500 + 1400 * sin(x / 2700) + 490 * sin(x / 670) - z
   const cape = Math.max(-14520 - x + 36 * sin((z - 15800) / 360), 14100 - z + 460 * sin(x / 810))
   if (x < -2500) {
-    const lake =
-      (Math.sqrt(((x + 8920) / 2130) ** 2 + ((z + 4650) / 3660) ** 2) - 1) * 2130 +
-      320 * (noise(x / 920, z / 710) - 0.5) +
-      84 * sin(z / 350)
+    const lake = loonShore(x, z)
     if (z < western.join) return Math.min(trunk, headBank(western, x, z))
     const [east, west, middle] = braidCenters(z)
     const braids = Math.min(

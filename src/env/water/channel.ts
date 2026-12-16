@@ -1,5 +1,7 @@
 import * as T from 'three'
-import { region, runoff } from '../../worldsim'
+import { seasons } from '../../wilderness/seasons'
+import { tidalResponse } from '../../wilderness/water'
+import { freshwaterKind, region, runoff } from '../../worldsim'
 import { cells, row } from '../patch'
 import { bank, clamp, river, smooth, waterWidth } from '../../land'
 import { hasRaisedFreshwater, raisedFreshwaterDepth } from './shoreline'
@@ -69,6 +71,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
   const position: number[] = [],
     flow: number[] = [],
     lane: number[] = [],
+    response: number[] = [],
     shore: number[] = [],
     indices: number[] = []
   // Raised lakes and tributaries share the water draw and the terrain
@@ -79,14 +82,18 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
   const beachVisible = !region || spacing < 8
   const raised = hasRaisedFreshwater(positions[0], positions[2], spacing * cells, spacing)
     ? new Float32Array(positions.length / 3) : undefined
-  let borderWet: Uint8Array | undefined
+  let potentiallyWet: Uint8Array | undefined
+  const flood = seasons['spring-breakup'].riverStageM
   if (raised) {
-    for (let i = 0; i < raised.length; i++)
-      raised[i] = raisedFreshwaterDepth(positions[3 * i], positions[3 * i + 2], spacing)
+    potentiallyWet = new Uint8Array(row * row)
+    for (let i = 0; i < raised.length; i++) {
+      const x = positions[3 * i], z = positions[3 * i + 2]
+      raised[i] = raisedFreshwaterDepth(x, z, spacing)
+      if (raised[i] <= 0 && raised[i] > -flood && freshwaterKind(x, z) === 'stream') potentiallyWet[i] = 1
+    }
     // Emit perimeter triangles whose boundary vertex can be raised above dry
     // when stitched onto a coarser neighbor's wet edge.
     if (spacing < 32) {
-      borderWet = new Uint8Array(row * row)
       for (let step = 2; spacing * step <= 32 && step <= cells; step *= 2) {
         const coarse = spacing * step
         for (let side = 0; side < 4; side++) {
@@ -100,7 +107,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
             for (let k = k0 + 1; k < k1; k++) {
               if (d0 + ((d1 - d0) * (k - k0)) / step > 0) {
                 const idx = side === 0 ? k * row : side === 1 ? k * row + cells : side === 2 ? k : cells * row + k
-                borderWet[idx] = 1
+                potentiallyWet[idx] = 1
               }
             }
           }
@@ -120,6 +127,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
         z = positions[3 * i + 2]
       // Keep terrain coordinates so the wet gravel rasterizes at the same depth.
       position.push(x, beach ? y : 0, z)
+      response.push(tidalResponse(x, z))
       if (beach) {
         lane.push(0, 0)
         flow.push(0, 0, -y, -1)
@@ -145,6 +153,8 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     const speed = sample?.stream ? Math.min(3, 0.025 * Math.sqrt(sample.area)) : 0
     const angle = sample?.angle ?? 0
     position.push(x, positions[i * 3 + 1] + depth, z)
+    const kind = freshwaterKind(x, z)
+    response.push(kind === 'lake' ? -1 : kind === 'stream' ? 1 : 0)
     lane.push(2, 0)
     flow.push(Math.cos(angle) * speed, Math.sin(angle) * speed, depth, speed ? 0.45 : 0)
     return index
@@ -156,8 +166,9 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     const low = Math.min(ya, yb, yc)
     // Keep the last centimetres through the zero crossing. Dropping a
     // partly wet triangle opens a gap when all its vertices are shallow.
-    const stream = raised && (Math.max(raised[a], raised[b], raised[c]) > 0 || !!(borderWet && (borderWet[a] || borderWet[b] || borderWet[c])))
-    if (!stream && low > (beachVisible ? 0.65 : 0)) return
+    const stream = raised && (Math.max(raised[a], raised[b], raised[c]) > 0 || !!(potentiallyWet && (potentiallyWet[a] || potentiallyWet[b] || potentiallyWet[c])))
+    // Include the flood fringe even on tiles built before the season changes.
+    if (!stream && low > flood) return
     // The vertical skirts that hide cracks between tiles have no plan area.
     const abX = positions[b * 3] - positions[a * 3],
       abZ = positions[b * 3 + 2] - positions[a * 3 + 2]
@@ -169,7 +180,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
       return
     }
     if (beachVisible && Math.max(ya, yb, yc) > 0) shore.push(vertex(a, true), vertex(b, true), vertex(c, true))
-    if (low <= 0) indices.push(vertex(a, false), vertex(b, false), vertex(c, false))
+    indices.push(vertex(a, false), vertex(b, false), vertex(c, false))
   }
   for (let k = 0; k < triangles.length; k += 3)
     triangle(triangles[k], triangles[k + 1], triangles[k + 2])
@@ -177,6 +188,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
   const geometry = new T.BufferGeometry()
   geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3))
   geometry.setAttribute('flow', new T.Float32BufferAttribute(flow, 4))
+  geometry.setAttribute('response', new T.Float32BufferAttribute(response, 1))
   geometry.setAttribute('lane', new T.Float32BufferAttribute(lane, 2))
   // Draw the entire gravel band first. Its submerged triangles may project
   // across several neighbouring water triangles at grazing angles.

@@ -1,6 +1,8 @@
 import R from '@dimforge/rapier3d-compat'
 import * as T from 'three'
 import { altitude } from '../land'
+import { baseline, type Season } from '../wilderness/seasons'
+import { contact } from '../wilderness/water'
 import type { Obstacle } from '../world'
 import { anchors } from './anchors'
 
@@ -18,7 +20,7 @@ export const body = {
 }
 const chunk = { size: 64, cells: 32, recenter: 14, snap: 8, reach: 110 } // reach: obstacles loaded around the patch, for shots
 
-export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
+export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeason: () => Season = () => baseline) {
   await R.init()
   const world = new R.World({ x: 0, y: -9.81, z: 0 })
   world.timestep = 1 / 120
@@ -115,15 +117,18 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
   // Terrain: a heightfield sampled from altitude() around the player, rebuilt as they walk.
   let ground: R.Collider | undefined
   const center = new T.Vector2(Infinity, Infinity)
+  let season = readSeason()
+  const floorAt = (x: number, z: number) => season.frozenLakes ? contact(x, z, season).bed : altitude(x, z)
   function terrainAround(x: number, z: number) {
-    if (Math.hypot(x - center.x, z - center.y) < chunk.recenter) return false
+    if (season === readSeason() && Math.hypot(x - center.x, z - center.y) < chunk.recenter) return false
+    season = readSeason()
     center.set(Math.round(x / chunk.snap) * chunk.snap, Math.round(z / chunk.snap) * chunk.snap)
     const n = chunk.cells,
       size = chunk.size
     const heights = new Float32Array((n + 1) * (n + 1))
     for (let col = 0; col <= n; col++)
       for (let row = 0; row <= n; row++)
-        heights[row + col * (n + 1)] = altitude(center.x - size / 2 + (col * size) / n, center.y - size / 2 + (row * size) / n)
+        heights[row + col * (n + 1)] = floorAt(center.x - size / 2 + (col * size) / n, center.y - size / 2 + (row * size) / n)
     if (ground) {
       tags.delete(ground.handle)
       world.removeCollider(ground, false)
@@ -164,8 +169,8 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
   const centerOf = (f: T.Vector3, h = height) => ({ x: f.x, y: f.y + h / 2, z: f.z })
   function place(f: T.Vector3) {
     feet.copy(f)
-    feet.y = Math.max(feet.y, altitude(f.x, f.z))
     terrainAround(feet.x, feet.z)
+    feet.y = Math.max(feet.y, floorAt(f.x, f.z))
     // Teleport: also replace the kinematic target, or the next step drags the capsule back.
     person.setTranslation(centerOf(feet), true)
     person.setNextKinematicTranslation(centerOf(feet))
@@ -216,13 +221,14 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D) {
       } else stalls = 0
       nextPos.copy(feet).add(out)
       // Deep water stops the walk.
-      if (altitude(nextPos.x, nextPos.z) < 0.1) {
+      const water = contact(nextPos.x, nextPos.z, season)
+      if (!water.ice && (water.bed < 0.1 + season.riverStageM || water.top - water.bed > 0.21)) {
         nextPos.x = feet.x
         nextPos.z = feet.z
         out.x = out.z = 0
       }
       // Never sink below the terrain, even outside the sampled patch.
-      const floor = altitude(nextPos.x, nextPos.z)
+      const floor = floorAt(nextPos.x, nextPos.z)
       let grounded = controller.computedGrounded()
       if (nextPos.y < floor) {
         out.y += floor - nextPos.y

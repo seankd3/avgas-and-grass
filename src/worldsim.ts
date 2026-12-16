@@ -149,6 +149,23 @@ function channelRow(w: Uint8Array, i: number, t: number) {
   return coverage(channel(w[i-1]), channel(w[i]), channel(w[i+1]), channel(w[i+2]), t)
 }
 
+function lake(code: number) {
+  return code > 0 && code <= 220
+}
+
+function lakeCell(w: Uint8Array, i: number) {
+  return lake(w[i]) || lake(w[i+1]) || lake(w[i+width]) || lake(w[i+width+1])
+}
+
+// Match signedInland at mixed outlets.
+export function freshwaterKind(x: number, z: number) {
+  if (!region || Math.abs(x) >= limit || Math.abs(z) >= limit) return
+  const i = Math.floor((z + limit) / 20) * width + Math.floor((x + limit) / 20)
+  const w = region.water
+  if (lakeCell(w, i)) return 'lake'
+  if (channel(w[i]) || channel(w[i+1]) || channel(w[i+width]) || channel(w[i+width+1])) return 'stream'
+}
+
 // Continue the water plane below the bank. Clamping here would snap the
 // shoreline to the next dry vertex of the terrain mesh.
 export function signedInland(x: number, z: number) {
@@ -161,8 +178,7 @@ export function signedInland(x: number, z: number) {
   if (!(nw || ne || sw || se)) return -0.25
   const h = (1-tz)*((1-tx)*nw+tx*ne) + tz*((1-tx)*sw+tx*se)
   // Lake depths are measured from a common level. Preserve that level.
-  if ((nw && w[i] <= 220) || (ne && w[i+1] <= 220)
-    || (sw && w[i+width] <= 220) || (se && w[i+width+1] <= 220)) return h * 0.1
+  if (lakeCell(w, i)) return h * 0.1
   const cover = coverage(channelRow(w, i-width, tx), channelRow(w, i, tx),
     channelRow(w, i+width, tx), channelRow(w, i+2*width, tx), tz)
   const bank = (cover - 0.31) / 0.35

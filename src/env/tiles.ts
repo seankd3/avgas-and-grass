@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { lowStage } from '../wilderness/seasons'
 import { altitude, watersheds, worldReady } from '../land'
 import { reflectLayer } from '../render/reflection'
 import { rootSize as root } from './alpine/horizon'
@@ -331,6 +332,7 @@ export function stream(
             position: w.position,
             flow: w.flow,
             lane: w.lane,
+            response: w.response,
             index: result.water.index!,
             sphere: new T.Sphere(new T.Vector3().fromArray(result.water.center!), result.water.radius),
           },
@@ -358,7 +360,7 @@ export function stream(
       const pos = landArrays.position
       submerged = true
       for (let k = 0; k < row * row; k++)
-        if (pos[k * 3 + 1] >= -0.24) {
+        if (pos[k * 3 + 1] >= lowStage - 0.24) {
           submerged = false
           break
         }

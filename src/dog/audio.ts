@@ -24,25 +24,30 @@ function synth(ctx: AudioContext, whistle: boolean) {
 
 export function dogAudio(sound?: Sound) {
   const active = new Set<AudioBufferSourceNode>(), buffers = new Map<boolean, AudioBuffer>()
+  function play(whistle: boolean, distance = 0, bearing = 0, delay = 0, rate = delay ? 1.23 : 1) {
+    const ctx = sound?.context, bus = sound?.bus('effects')
+    if (!ctx || !bus || sound?.muted || ctx.state !== 'running' || active.size >= 4) return
+    if (!buffers.has(whistle)) buffers.set(whistle, synth(ctx, whistle))
+    const source = ctx.createBufferSource(), gain = ctx.createGain(), pan = ctx.createStereoPanner()
+    source.buffer = buffers.get(whistle)!
+    source.playbackRate.value = rate
+    gain.gain.value = (whistle ? 0.32 : 0.83) / (1 + distance * 0.12)
+    pan.pan.value = clamp(bearing, -1, 1)
+    source.connect(gain).connect(pan).connect(bus)
+    active.add(source)
+    source.onended = () => {
+      source.disconnect()
+      gain.disconnect()
+      pan.disconnect()
+      active.delete(source)
+    }
+    source.start(ctx.currentTime + delay)
+  }
   return {
-    play(whistle: boolean, distance = 0, bearing = 0, delay = 0) {
-      const ctx = sound?.context, bus = sound?.bus('effects')
-      if (!ctx || !bus || sound?.muted || ctx.state !== 'running' || active.size >= 4) return
-      if (!buffers.has(whistle)) buffers.set(whistle, synth(ctx, whistle))
-      const source = ctx.createBufferSource(), gain = ctx.createGain(), pan = ctx.createStereoPanner()
-      source.buffer = buffers.get(whistle)!
-      source.playbackRate.value = delay ? 1.23 : 1
-      gain.gain.value = (whistle ? 0.32 : 0.83) / (1 + distance * 0.12)
-      pan.pan.value = clamp(bearing, -1, 1)
-      source.connect(gain).connect(pan).connect(bus)
-      active.add(source)
-      source.onended = () => {
-        source.disconnect()
-        gain.disconnect()
-        pan.disconnect()
-        active.delete(source)
-      }
-      source.start(ctx.currentTime + delay)
+    play,
+    yip(distance: number, bearing: number) {
+      play(false, distance, bearing, 0, 1.72)
+      play(false, distance, bearing, 0.21, 2.04)
     },
     stop() {
       for (const voice of active) voice.stop()

@@ -1,6 +1,6 @@
 // Metres, seconds, +Z forward. Only plain state goes through the live reload snapshot.
 export const dogKg = 28
-export type Mode = 'aboard' | 'following' | 'exploring' | 'alert' | 'resting' | 'shaking'
+export type Mode = 'aboard' | 'following' | 'exploring' | 'finding' | 'alert' | 'resting' | 'shaking'
 export type Point = { x: number; z: number }
 export type Ground = {
   height(x: number, z: number): number
@@ -16,6 +16,7 @@ export type Frame = {
   walking: boolean
   weather: Conditions
   danger?: Readonly<Point>
+  discovery?: Readonly<Point>
 }
 
 export class Companion {
@@ -35,6 +36,7 @@ export class Companion {
   bark = false
   private shake = false
   private cooldown = 0
+  private yipDelay = 0
   private lastX = 0
   private lastZ = 0
   private turn = 0
@@ -51,7 +53,7 @@ export class Companion {
     this.mode = 'aboard'
     this.x = this.y = this.z = this.yaw = 0
     this.speed = this.stride = this.time = this.age = this.idle = 0
-    this.wetness = this.heel = this.cooldown = this.lastX = this.lastZ = this.turn = 0
+    this.wetness = this.heel = this.cooldown = this.yipDelay = this.lastX = this.lastZ = this.turn = 0
     this.stay = this.shake = this.bark = false
   }
 
@@ -93,10 +95,11 @@ export class Companion {
   }
 
   step(dt: number, frame: Frame, ground: Ground) {
-    const { player, exit, weather, danger } = frame
+    const { player, exit, weather, danger, discovery } = frame
     this.bark = false
     this.time += dt
     this.age += dt
+    this.yipDelay = Math.max(0, this.yipDelay - dt)
     this.cooldown = Math.max(0, this.cooldown - dt)
     this.heel = Math.max(0, this.heel - dt)
     this.speed = 0
@@ -150,6 +153,24 @@ export class Companion {
       return
     }
     const dx = player.x - this.x, dz = player.z - this.z
+    if (discovery && !danger && !this.heel) {
+      const east = discovery.x - player.x, south = discovery.z - player.z
+      const range = Math.hypot(east, south)
+      if (range > 12 && range <= 65) {
+        this.bark = this.mode !== 'finding' && !this.yipDelay
+        if (this.bark) this.yipDelay = 8
+        this.enter('finding')
+        // Wait short of the wreck or 18 m ahead, then turn back to
+        // check on the pilot. Use the same obstacle fan as following.
+        const lead = Math.min(18, range - 7) / range
+        this.walk(dt, ground, dx + east * lead, dz + south * lead, 0.15)
+        if (!this.speed) {
+          const back = Math.atan2(dx, dz) - this.yaw
+          this.yaw += Math.atan2(Math.sin(back), Math.cos(back)) * (1 - Math.exp(-dt * 6))
+        }
+        return
+      }
+    }
     if (this.idle > 7 && !this.heel && shelter && (weather.temp - Math.max(0, this.y) * 0.0065 < 4 || weather.rain > 0.1 || this.wetness > 0.3)) {
       const sx = shelter.x - this.x, sz = shelter.z - this.z
       if (Math.hypot(sx, sz) < 0.25) this.enter('resting')

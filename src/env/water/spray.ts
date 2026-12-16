@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { bank } from '../../land'
+import { tidalResponse } from '../../wilderness/water'
 import { localWind, windSea } from './wind'
 
 // Spawn in world coordinates, independently of streamed tile LOD and
@@ -9,7 +10,7 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
   const geometry = new T.InstancedBufferGeometry()
   geometry.index = quad.index
   geometry.attributes = quad.attributes
-  const sources = new T.InstancedBufferAttribute(new Float32Array(20 * 20 * 4 * 2), 2)
+  const sources = new T.InstancedBufferAttribute(new Float32Array(20 * 20 * 4 * 3), 3)
   sources.setUsage(T.DynamicDrawUsage)
   geometry.setAttribute('source', sources)
   const { field, waves, winds, windDrift, axes, sector, time, direct } = water.uniforms
@@ -19,7 +20,7 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
     transparent: true, depthWrite: false, fog: true,
     vertexShader: /* glsl */ `
       #include <fog_pars_vertex>
-      attribute vec2 source;
+      attribute vec3 source;
       uniform sampler2D waves, field;
       uniform float time;
       varying vec2 st, vUv;
@@ -27,18 +28,18 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
       ${localWind}
       ${windSea}
       void main(){
-        vec2 wind = windAt(source);
-        float seed = fract(dot(source,vec2(.37217,.18463)));
+        vec2 wind = windAt(source.xy);
+        float seed = fract(dot(source.xy,vec2(.37217,.18463)));
         float age = fract(time*1.67 + seed);
         // Launch from the crest's position at emission, then travel
         // downwind faster than the wave. Each puff lives 0.6 seconds.
-        vec4 crest = breakers(source + wind*age*.144);
+        vec4 crest = breakers(source.xy + wind*age*.144);
         float breaking = smoothstep(.12,.29,crest.b+.34*crest.g);
-        float distanceToEye = length(vec3(source.x,0.,source.y)-cameraPosition);
+        float distanceToEye = length(source.xzy-cameraPosition);
         density = breaking * smoothstep(10.,16.,length(wind))
                 * (1.-smoothstep(31.,58.,distanceToEye)) * (1.-age) * smoothstep(.0,.12,age);
-        vec2 p = source + wind*(age*.26 + uv.y*.052);
-        float h = .15+(.32+seed*.31)*age*(2.-age)+uv.y*(.3+age*.52);
+        vec2 p = source.xy + wind*(age*.26 + uv.y*.052);
+        float h = source.z+.15+(.32+seed*.31)*age*(2.-age)+uv.y*(.3+age*.52);
         vec4 mvPosition = viewMatrix*vec4(p.x,h,p.y,1.);
         mvPosition.x += position.x*(.88+age*1.5);
         gl_Position = density<.002 ? vec4(2.,2.,2.,1.) : projectionMatrix*mvPosition;
@@ -69,14 +70,18 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
   mesh.visible = false
   mesh.renderOrder = 4
   scene.add(mesh)
-  let lastX = Infinity, lastZ = Infinity
+  let lastX = Infinity, lastZ = Infinity, lastFreeze = false, lastStage = 0
   function update(eye: T.Vector3, strong: boolean) {
     if (!strong || eye.y > 58) {
       mesh.visible = false
       return
     }
     const cx = Math.round(eye.x / 6), cz = Math.round(eye.z / 6)
-    if (cx !== lastX || cz !== lastZ) {
+    const frozen = water.uniforms.freeze?.value ?? false
+    const stage = water.uniforms.stageM?.value ?? 0
+    if (cx !== lastX || cz !== lastZ || frozen !== lastFreeze || lastStage !== stage) {
+      lastStage = stage
+      lastFreeze = frozen
       lastX = cx
       lastZ = cz
       let count = 0
@@ -86,10 +91,13 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
         for (let j = -10; j < 10; j++) {
           const x = (i + cx) * 6 + 3, z = (j + cz) * 6 + 3
           if (bank(x, z) > -7) continue
-          sources.setXY(count++, x - 1.5, z - 1.5)
-          sources.setXY(count++, x + 1.5, z - 1.5)
-          sources.setXY(count++, x - 1.5, z + 1.5)
-          sources.setXY(count++, x + 1.5, z + 1.5)
+          const response = frozen || stage ? tidalResponse(x, z) : 0
+          if (frozen && response < 0) continue
+          const height = Math.max(0, response) * stage
+          sources.setXYZ(count++, x - 1.5, z - 1.5, height)
+          sources.setXYZ(count++, x + 1.5, z - 1.5, height)
+          sources.setXYZ(count++, x - 1.5, z + 1.5, height)
+          sources.setXYZ(count++, x + 1.5, z + 1.5, height)
         }
       }
       geometry.instanceCount = count

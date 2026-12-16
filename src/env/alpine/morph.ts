@@ -6,6 +6,26 @@ export function transitionWeight(distance: number, altitude: number, size: numbe
   return smooth(0.93, 1.28, Math.max(distance, altitude * 0.5) / size)
 }
 
+// Fast pre-check sharing the exact 70 m lowland floor of transition().
+// Returns false whenever fade === 0 for every vertex, letting callers avoid
+// allocating temporary geometries and array copies on lowland tiles.
+export function needsTransition(childPos: Float32Array, parentPos: Float32Array, step: number) {
+  const rim = row * row
+  const skirt = step * 2.5
+  let childHigh = false
+  for (let k = 0; k < count; k++) {
+    if (childPos[k * 3 + 1] + (k < rim ? 0 : skirt) > 70) {
+      childHigh = true
+      break
+    }
+  }
+  if (!childHigh) return false
+  for (let k = 0; k < rim; k++) {
+    if (parentPos[k * 3 + 1] > 70) return true
+  }
+  return false
+}
+
 // Each fine vertex is either a parent sample or the midpoint of one
 // parent edge. Keep the original height and normal for exact restoration.
 // The skirt shares the same x,z and follows its corresponding rim height.

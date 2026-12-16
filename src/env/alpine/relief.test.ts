@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { patch, row } from '../patch'
 import { connectCrests } from './crest'
 import { ridgeMap, rootSize } from './horizon'
-import { transition } from './morph'
+import { needsTransition, transition } from './morph'
 
 it('stores shared root heights once across negative coordinates and ignores skirts', () => {
   const { map, record } = ridgeMap()
@@ -94,4 +94,37 @@ it('skips uploads on lowland tiles (<70 m) and quantizes deterministically witho
   expect(c.version).toBe(vAtOne)
   alpineA(0)
   expect(c.getY(1)).toBe(1060)
+})
+
+it('needsTransition matches the 70 m lowland floor and skirt lift of transition()', () => {
+  const parent = patch(-1024, 0, 512)
+  const child = patch(-1024, 0, 256)
+  const p = parent.getAttribute('position') as BufferAttribute
+  const c = child.getAttribute('position') as BufferAttribute
+  const step = c.getX(1) - c.getX(0)
+  const pArr = p.array as Float32Array
+  const cArr = c.array as Float32Array
+
+  // Both strictly below 70 m -> false
+  for (let k = 0; k < p.count; k++) p.setY(k, 20)
+  for (let k = 0; k < c.count; k++) c.setY(k, 20)
+  expect(needsTransition(cArr, pArr, step)).toBe(false)
+
+  // Parent high (>70 m), child lowland -> false
+  p.setY(0, 120)
+  expect(needsTransition(cArr, pArr, step)).toBe(false)
+
+  // Child high (>70 m), parent lowland -> false
+  p.setY(0, 20)
+  c.setY(0, 120)
+  expect(needsTransition(cArr, pArr, step)).toBe(false)
+
+  // Both >70 m -> true
+  p.setY(0, 120)
+  expect(needsTransition(cArr, pArr, step)).toBe(true)
+
+  // Rim below 70 m, but skirt vertex lifted by step*2.5 crosses 70 m -> true
+  c.setY(0, 20)
+  c.setY(row * row, 71 - step * 2.5)
+  expect(needsTransition(cArr, pArr, step)).toBe(true)
 })

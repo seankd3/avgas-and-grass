@@ -369,6 +369,11 @@ export function groundBatch(left: number, top: number, size: number) {
   g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
   g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
   g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-  g.setIndex(indices)
+  g.setIndex(
+    new T.BufferAttribute(
+      positions.length / 3 > 65535 ? new Uint32Array(indices) : new Uint16Array(indices),
+      1,
+    ),
+  )
   return g
 }

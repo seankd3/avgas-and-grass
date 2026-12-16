@@ -1,10 +1,36 @@
+// @ts-ignore The browser project excludes Node typings. Only the offline shader test uses this.
+import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { describe, expect, it } from 'vitest'
+import { grainTexture, underfur } from './coat'
 import { Behavior } from './behavior'
 import { plumage } from './flight'
 import { packCoat, unpackCoat } from './parts'
 import { anatomy, buildParts } from './rig'
 import { batch, previousPoses, silhouette } from './distance'
+
+function checkGeometry(g: T.BufferGeometry) {
+  const { position, normal, color } = g.attributes
+  const index = g.index!
+  expect(index.count % 3).toBe(0)
+  expect(normal.count).toBe(position.count)
+  expect(color.count).toBe(position.count)
+  const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3()
+  for (let i = 0; i < position.count; i++) {
+    const n = a.fromBufferAttribute(normal, i).lengthSq()
+    if (!(Math.abs(n - 1) < 1e-5)) throw new Error(`Invalid normal at vertex ${i}`)
+  }
+  for (let i = 0; i < index.count; i += 3) {
+    // Work on the actual Float32 positions. Invalid indices also give non-finite area.
+    a.fromBufferAttribute(position, index.getX(i))
+    b.fromBufferAttribute(position, index.getX(i + 1))
+    c.fromBufferAttribute(position, index.getX(i + 2))
+    const area = b.sub(a).cross(c.sub(a)).lengthSq()
+    if (!(Number.isFinite(area) && area > 0)) throw new Error(`Invalid triangle at index ${i}`)
+  }
+  expect(position.array.every(Number.isFinite)).toBe(true)
+  expect(color.array.every(Number.isFinite)).toBe(true)
+}
 
 describe('worker wildlife meshes', () => {
   it('keeps skin ranges, tip weights and wet surfaces across worker transfer', () => {
@@ -64,7 +90,17 @@ describe('worker wildlife meshes', () => {
   it.each(['raven', 'eagle'] as const)(
     'keeps %s flight and wrist phases independent at both distances',
     (species) => {
-      for (const { g, motion } of [plumage(species === 'eagle'), silhouette(species)]) {
+      const detail = plumage(species === 'eagle'), distant = silhouette(species)
+      expect(detail.g.index!.count / 3).toBeLessThanOrEqual(21200)
+      expect(distant.g.index!.count / 3).toBeLessThanOrEqual(720)
+      for (const { g, motion } of [detail, distant]) {
+        checkGeometry(g)
+        g.computeBoundingBox()
+        const bounds = g.boundingBox!
+        expect(bounds.max.x).toBeCloseTo(species === 'eagle' ? 3.49 : 3.34, 1)
+        expect(bounds.min.x).toBeCloseTo(-bounds.max.x, 1)
+        expect(bounds.min.z).toBeCloseTo(species === 'eagle' ? -1.46 : -1.79, 1)
+        expect(motion.every(w => w >= 0 && w <= 1)).toBe(true)
         expect(motion.length).toBe(g.attributes.position.count)
         expect(motion.includes(1)).toBe(true)
         expect(motion.includes(0)).toBe(true)
@@ -153,15 +189,78 @@ it.each([
 ] as const)('keeps the %s close rig within its triangle budget', (species, skinBudget, fibreBudget) => {
   const parts = buildParts(species)
   const model = anatomy(species, parts)
+  for (const g of parts) {
+    checkGeometry(g)
+    expect(g.userData.skin).toBeGreaterThan(0)
+    expect(g.userData.skin % 3).toBe(0)
+    expect(g.userData.skin).toBeLessThanOrEqual(g.index!.count)
+    expect(g.attributes.surface.count).toBe(g.attributes.position.count)
+  }
+  for (const g of parts.slice(0, 2)) {
+    expect(g.userData.skin).toBeLessThan(g.index!.count)
+    expect(g.attributes.surface.array.some((v, i) => i % 2 === 1 && v > 0)).toBe(true)
+  }
+  expect(parts[1].attributes.surface.array.some((v, i) => i % 2 === 0 && v === 255)).toBe(true)
+  let draws = 0
   let skin = 0,
     fibre = 0
   model.rig().root.traverse((o) => {
     if (!(o instanceof T.Mesh) || !(o.material instanceof T.MeshPhongMaterial)) return
     const g = o.geometry as T.BufferGeometry
+    draws++
     skin += g.userData.skin / 3
     fibre += (g.index!.count - g.userData.skin) / 3
   })
+  expect(draws).toBe(species === 'bear' ? 16 : 14)
   expect(skin).toBeLessThanOrEqual(skinBudget)
   expect(fibre).toBeLessThanOrEqual(fibreBudget)
   model.dispose()
 })
+
+function expand(source: string): string {
+  return source.replace(/#include <(\w+)>/g, (_, name: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[name]))
+}
+
+it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
+  .each(['coat', 'wing'])('compiles the %s shader as GLSL ES 3.00 with and without sun', (kind) => {
+    const coat = kind === 'coat'
+    const texture = grainTexture()
+    const flock = batch(new T.Group(), 'eagle', 1, new T.BufferGeometry())
+    const material = coat ? underfur(texture, new T.Vector4()) : flock.mesh.material
+    const base = coat ? T.ShaderLib.phong : T.ShaderLib.lambert
+    const shader = { ...base, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+    material.onBeforeCompile(shader, {} as T.WebGLRenderer)
+    if (coat) expect(shader.fragmentShader.match(/texture2D\(peltNoise/g)).toHaveLength(3)
+    else expect(shader.vertexShader).toContain('wingOffset(')
+    for (const stage of ['vert', 'frag']) {
+      const vertex = stage === 'vert'
+      const source = expand(vertex ? shader.vertexShader : shader.fragmentShader)
+      for (const sun of [0, 1]) {
+        const input = `#version 300 es
+          precision highp float;
+          precision highp int;
+          #define texture2D texture
+          #define average threeAverage
+          #define USE_COLOR
+          #define ${coat ? 'DOUBLE_SIDED' : 'USE_INSTANCING'}
+          #define varying ${vertex ? 'out' : 'in'}
+          #define attribute in
+          uniform mat4 viewMatrix, modelViewMatrix, projectionMatrix, modelMatrix;
+          uniform mat3 normalMatrix;
+          uniform vec3 cameraPosition;
+          uniform bool isOrthographic;
+          ${vertex ? `in vec3 position, normal, color;
+            in vec2 uv;
+            in mat4 instanceMatrix;` : `#define gl_FragColor fragColor
+            out vec4 fragColor;
+            vec4 linearToOutputTexel(vec4 c){return c;}`}
+          ${source.replace(/\bNUM_DIR_LIGHTS\b/g, String(sun)).replace(/\bNUM_\w+\b/g, '0')}
+        `
+        const result = spawnSync('glslangValidator', ['--stdin', '-S', stage], { input, encoding: 'utf8' })
+        expect(result.status, stage + result.stdout + result.stderr).toBe(0)
+      }
+    }
+    if (coat) material.dispose()
+    texture.dispose()
+    flock.dispose()
+  })

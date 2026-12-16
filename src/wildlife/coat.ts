@@ -68,18 +68,18 @@ export class Coat {
     )
   }
   // Curved, tapering section with a continuous frame. Used for horns, claws and velvet.
-  sweep(path: Point[], radii: number[], color: number, ridges = 0, gloss = 0.24, flatAxis?: Point) {
+  sweep(path: Point[], radii: number[], color: number, ridges = 0, gloss = 0.24, flatAxis?: Point, sides = 10) {
     const curve = new T.CatmullRomCurve3(path.map(v), false, 'catmullrom')
-    const steps = (path.length - 1) * (ridges ? 6 : 3)
+    const steps = ridges ? ridges * 4 : (path.length - 1) * 3
     const frames = curve.computeFrenetFrames(steps, false)
     const axis = flatAxis && v(flatAxis).normalize()
-    const sides = 10
     for (let i = 0; i <= steps; i++) {
       const t = i / steps,
         f = t * (path.length - 1)
       const j = Math.min(path.length - 2, Math.floor(f))
-      const groove = ridges ? Math.pow(Math.cos(t * ridges * Math.PI), 6) : 0
-      const radius = (radii[j] + (radii[j + 1] - radii[j]) * (f - j)) * (1 - groove * 0.055)
+      // Four stations per growth ring keep the grooves in phase along the curl.
+      const groove = ridges ? [1, 0.22, 0, 0.08][i % 4] : 0
+      const radius = (radii[j] + (radii[j + 1] - radii[j]) * (f - j)) * (1 - groove * 0.103)
       const center = curve.getPoint(t),
         base = this.positions.length / 3
       for (let k = 0; k < sides; k++) {
@@ -88,10 +88,15 @@ export class Coat {
           .clone()
           .multiplyScalar(Math.cos(a))
           .addScaledVector(frames.binormals[i], Math.sin(a))
-        const c = new T.Color(color).multiplyScalar((0.75 + t * 0.43 + n.y * 0.18) * (1 - groove * 0.28))
+        const c = new T.Color(color).multiplyScalar((0.75 + t * 0.43 + n.y * 0.18) * (1 - groove * 0.4))
         const p = center.clone().addScaledVector(n, radius)
+        if (ridges) n.addScaledVector(frames.tangents[i], [0, -0.28, 0, 0.36][i % 4]).normalize()
         if (axis) {
-          // Flatten the palm of an antler. Normals use the inverse scale.
+          // Flatten antler palms and feather vanes. Darken the thin margin
+          // and leave a narrow highlight along the centre of each vane.
+          const face = Math.abs(n.dot(axis))
+          c.multiplyScalar(0.74 + 0.23 * face + 0.24 * face ** 12)
+          // Normals use the inverse scale.
           p.addScaledVector(axis, -0.82 * radius * n.dot(axis))
           n.addScaledVector(axis, (1 / 0.18 - 1) * n.dot(axis)).normalize()
         }
@@ -109,9 +114,9 @@ export class Coat {
     vertical = false,
     pattern?: (p: T.Vector3, n: T.Vector3, c: T.Color) => void,
     silver = false,
+    { sides = 24, density = 1, mantle = false } = {},
   ) {
-    const sides = 24,
-      rows = (rings.length - 1) * 3
+    const rows = (rings.length - 1) * 3
     const base = this.positions.length / 3
     const curves = [0, 1].map(
       (k) =>
@@ -171,7 +176,7 @@ export class Coat {
       const count =
         points[i].distanceTo(points[j]) *
           points[i].distanceTo(points[i + sides]) *
-          (length > 0.045 ? 3650 : 9700) +
+          (length > 0.045 ? 3650 : 9700) * density +
         random()
       for (let k = 1; k <= count; k++) {
         const u = random(),
@@ -184,8 +189,9 @@ export class Coat {
           .lerp(tip.copy(normals[i + sides]).lerp(normals[j + sides], u), w)
           .normalize()
         const clump = noise(p.x * 15 + p.z * 9, p.y * 19 - p.z * 12)
-        const guard = random() < 0.32
-        const h = length * (0.42 + 0.47 * random() + 0.34 * clump) * (guard ? 1.43 : 1)
+        const ruff = mantle ? smooth(-0.84, 0.31, p.z) * smooth(0.94, 0.58, p.z) * smooth(-0.6, 0.15, n.y) : 0
+        const guard = random() < 0.32 + 0.22 * ruff
+        const h = length * (1 + 0.36 * ruff) * (0.42 + 0.47 * random() + 0.34 * clump) * (guard ? 1.43 : 1)
         const c = colors[i]
           .clone()
           .lerp(colors[j], u)
@@ -208,7 +214,9 @@ export class Coat {
         this.vertex(p.addScaledVector(tangent, -2), n, c)
         c.multiplyScalar(1.34)
         if (silver && guard) {
-          const frost = smooth(-0.4, 0.65, n.y) * smooth(-0.77, 0.36, p.z)
+          const frost = mantle
+            ? ruff * (0.59 + 0.41 * smooth(-0.1, 0.74, n.y))
+            : smooth(-0.4, 0.65, n.y) * smooth(-0.77, 0.36, p.z)
           c.lerp(new T.Color(0xdac6a4), frost * (0.24 + random() * 0.64))
         }
         this.vertex(tip, n, c, 0, Math.min(1, h * 10))
@@ -258,7 +266,7 @@ export function underfur(texture: T.DataTexture, motion: T.Vector4) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.peltNoise = { value: texture }
     shader.uniforms.peltMotion = { value: motion }
-    const varyings = 'varying vec3 localCoat; varying vec2 coatFinish;\n'
+    const varyings = 'varying vec3 localCoat; varying vec3 coatFinish;\n'
     shader.vertexShader =
       varyings +
       'attribute vec2 surface; uniform vec4 peltMotion;\n' +
@@ -269,7 +277,7 @@ export function underfur(texture: T.DataTexture, motion: T.Vector4) {
         localCoat = position;
         float above = (modelMatrix * vec4(position,1.)).y - peltMotion.w;
         float wet = peltMotion.z * (1. - smoothstep(.28, .94, above));
-        coatFinish = vec2(surface.x,wet);
+        coatFinish = vec3(surface.x,wet,surface.y);
         transformed.xy += surface.y * (peltMotion.xy - vec2(0., .018 * wet));
         transformed -= normal * (.022 * surface.y * wet);
       `,
@@ -282,13 +290,17 @@ export function underfur(texture: T.DataTexture, motion: T.Vector4) {
           '#include <color_fragment>',
           `
         #include <color_fragment>
+        // Comb the fine grain along the same down-and-back lay as the fins.
+        // Offset each lock by the coarse noise in object space so it moves with the joint.
         vec2 st = localCoat.xy + localCoat.z * vec2(-.69,.48);
-        float clump = texture2D(peltNoise, st * .17).r;
-        float strand = texture2D(peltNoise, (st+clump*.009)*vec2(2.7,.39)).r;
+        float clump = texture2D(peltNoise, st * .083).r;
+        vec2 lay = vec2(localCoat.x + localCoat.y*.74 - localCoat.z*.57, localCoat.y + localCoat.z);
+        float strand = texture2D(peltNoise, (lay+clump*.014)*vec2(3.25,.21)).r;
         float fuzz = texture2D(peltNoise, st*3.6).r;
         float keratin = smoothstep(.05,.28,coatFinish.x);
         float damp = coatFinish.y * (1.-keratin);
-        float fleck = .25 + .38*clump + .79*strand + .53*fuzz;
+        float fleck = (.35 + .92*strand + .38*fuzz) * (.65 + .7*clump);
+        diffuseColor.rgb *= mix(vec3(.92,.91,.89),vec3(1.08,1.09,1.11),clump);
         diffuseColor.rgb *= mix(fleck, .89+.22*fuzz, keratin) * (1.-.59*damp);
       `,
         )
@@ -305,19 +317,27 @@ export function underfur(texture: T.DataTexture, motion: T.Vector4) {
           `
         #include <lights_phong_fragment>
         float gloss = max(coatFinish.x, damp*.4);
-        material.specularShininess = 9.+gloss*gloss*155.;
-        material.specularColor = vec3(.014 + .13*gloss);
+        material.specularShininess = 9.+gloss*gloss*214.;
+        material.specularColor = vec3(.012 + .074*gloss*gloss);
         material.specularStrength = .3 + gloss*.7;
       `,
         )
         .replace(
           '#include <opaque_fragment>',
           `
-        float rim = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
-        vec3 skyRay = inverseTransformDirection(reflect(-normalize(vViewPosition),normal),viewMatrix);
-        outgoingLight += vec3(.53,.72,.93) * smoothstep(-.1,.38,skyRay.y)
-          * (.021+.15*pow(rim,4.)) * gloss * gloss;
-        outgoingLight += diffuseColor.rgb * rim*rim * (.36-.29*gloss);
+        float rim = 1.-min(1.,abs(dot(normal,geometryViewDir)));
+        vec3 skyRay = inverseTransformDirection(reflect(-geometryViewDir,normal),viewMatrix);
+        float sky = smoothstep(.02,.19,skyRay.y);
+        outgoingLight += vec3(.60,.77,.97) * sky * (.035+.19*pow(rim,4.)) * gloss * gloss;
+        float scatter = rim*rim * (1.-keratin) * (1.-.72*damp) * (.65 + coatFinish.z + .45*strand);
+        outgoingLight += reflectedLight.indirectDiffuse * scatter * .52;
+        #if NUM_DIR_LIGHTS > 0
+          // Three evaluates directional lights last. Reuse the sun after cloud and shadow attenuation.
+          float backlit = smoothstep(-.2,.88,-dot(geometryViewDir,directLight.direction));
+          float wrap = smoothstep(-.55,.32,dot(normal,directLight.direction));
+          outgoingLight += directLight.color * scatter * wrap * (.006+.036*backlit)
+            * (vec3(.36,.29,.23)+sqrt(diffuseColor.rgb));
+        #endif
         #include <opaque_fragment>
       `,
         )

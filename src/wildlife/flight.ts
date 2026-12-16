@@ -1,13 +1,14 @@
+import { primaries, tailEdge } from './wing'
 import { Coat, type Point } from './coat'
 
 // Dimensions in stature units, +Z forward. The two wings share a vertex mask
 // so that even a flock beating out of phase only costs one instanced draw.
 export function plumage(eagle: boolean) {
   const body = new Coat()
-  const mantle = eagle ? 0x43352b : 0x313644
+  const mantle = eagle ? 0x43352b : 0x222637
   const crown = eagle ? 0xedeadb : 0x20232b
-  const beak = eagle ? 0xd69a32 : 0x11121b
-  const primary = eagle ? 0x302823 : 0x252a34
+  const beak = eagle ? 0xe5aa30 : 0x11121b
+  const primary = eagle ? 0x302823 : 0x191e2b
   body.loft([
     [-1, 0, 0.03, 0.04, mantle],
     [-0.73, 0, 0.21, 0.227, mantle],
@@ -22,21 +23,22 @@ export function plumage(eagle: boolean) {
     [
       [0, 0.046, 1.013],
       [0, 0.066, 1.171],
-      [0, 0.035, 1.303],
-      [0, eagle ? -0.089 : 0.003, 1.347],
+      [0, 0.045, 1.303],
+      [0, eagle ? -0.02 : 0.016, 1.352],
+      [0, eagle ? -0.127 : -0.018, eagle ? 1.323 : 1.407],
     ],
-    [0.113, 0.096, 0.057, 0.006],
+    [0.113, 0.096, 0.071, 0.044, 0.004],
     beak,
   )
   for (let i = -5; i <= 5; i++) {
     const x = i * 0.103,
-      z = (eagle ? -1.42 : -1.66) + (eagle ? 0.27 : 1.46) * x * x
+      z = tailEdge(eagle, x)
     body.sweep(
       [
         [0, 0.028, -0.58],
         [x * 0.61, 0.023, -1],
-        [x, 0.007, z + 0.062],
-        [x, 0.005, z],
+        [x, 0.007 - Math.abs(x) * 0.062, z + 0.062],
+        [x, 0.005 - Math.abs(x) * 0.072, z],
       ],
       [0.043, 0.113, 0.077, 0.011],
       eagle ? 0xe5e0d2 : primary,
@@ -46,19 +48,31 @@ export function plumage(eagle: boolean) {
     )
   }
   for (const d of [-1, 1]) {
-    body.oval([d * 0.179, 0.092, 1.004], [0.038, 0.031, 0.04], beak)
-    body.oval([d * 0.204, 0.096, 1.021], [0.022, 0.024, 0.022], 0x0c0b08)
+    body.oval([d * 0.179, 0.092, 1.004], [0.038, 0.031, 0.04], beak, 0, 0, 0, [10, 7])
+    body.oval([d * 0.204, 0.096, 1.021], [0.022, 0.024, 0.022], 0x0c0b08, 0, 0, 0, [10, 7])
     body.oval([d * 0.177, 0.141, 0.976], [0.061, 0.036, 0.111], crown, 0.15)
     body.oval([d * 0.112, -0.191, -0.64], [0.065, 0.053, 0.192], beak, 0.36)
+    if (eagle) {
+      // Three tucked toes per foot with recurved dark hooks.
+      for (let j = -1; j <= 1; j++) {
+        const x = d * (0.114 + j * 0.038)
+        body.tine([x, -0.208, -0.601], [x, -0.271, -0.708], 0.024, 0.017, beak)
+        body.sweep(
+          [[x, -0.27, -0.705], [x, -0.317, -0.693], [x, -0.331, -0.621]],
+          [0.018, 0.012, 0.001], 0x241e19,
+        )
+      }
+    }
     for (let i = 0; i < 12; i++) {
-      const angle = i * 0.27
+      const angle = (i + 0.5) * Math.PI / 12
       const x = d * Math.sin(angle),
         y = Math.cos(angle)
+      const hackle = eagle ? 0 : Math.max(0, -y) ** 3
       body.sweep(
         [
           [x * 0.187, 0.042 + y * 0.172, 0.837],
           [x * 0.233, 0.012 + y * 0.231, 0.62],
-          [x * 0.277, y * 0.287, 0.408 - 0.041 * Math.sin(i * 11)],
+          [x * 0.294, y * 0.342 - 0.129 * hackle, 0.398 - 0.041 * Math.sin(i * 11) - 0.099 * hackle],
         ],
         [0.025, 0.044, 0.002],
         crown,
@@ -73,7 +87,7 @@ export function plumage(eagle: boolean) {
   for (const d of [-1, 1]) {
     const point = (x: number, y: number, z: number): Point => [x * d, y, z]
     const vane = (path: Point[], widths: number[], color: number) =>
-      body.sweep(path, widths, color, 0, 0, [0, 1, 0])
+      body.sweep(path, widths, color, 0, 0, [0, 1, 0], 8)
     vane(
       [
         point(0.12, 0.08, 0.105),
@@ -106,18 +120,18 @@ export function plumage(eagle: boolean) {
         eagle ? 0x594537 : 0x394357,
       )
     }
-    for (let j = 0; j < 10; j++) {
-      const u = j / 9,
-        x = 2.12 + 1.26 * Math.sin(u * 2.1),
-        z = -0.727 + u * 1.17
+    for (const [j, [x, z]] of primaries(eagle).entries()) {
+      const u = j / 9
+      const curl = 0.015 + 0.13 * u * u
       vane(
         [
           point(1.62 + 0.23 * u, 0.082, 0.23),
-          point(1.95 + 0.35 * u, 0.071, z * 0.51),
-          point(x - 0.21, 0.014 + u * 0.12, z - 0.011),
-          point(x, 0.05 + u * 0.131, z),
+          point(1.931 + 0.34 * u, 0.071, z * 0.56),
+          point(0.65 * x + 0.35 * (1.931 + 0.34 * u), 0.049 + curl * 0.3, z * 0.79),
+          point(x - Math.min(0.106, (x - 1.93) * 0.17), curl, z * 0.96),
+          point(x, curl + 0.046, z),
         ],
-        [0.061, 0.165, 0.075, 0.007],
+        [0.061, 0.174, 0.125, j < 4 ? 0.084 : 0.047, 0.005],
         j % 3 ? primary : mantle,
       )
     }

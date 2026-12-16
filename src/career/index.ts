@@ -15,7 +15,7 @@ import { callsign } from './cast'
 import type { Conditions } from '../weather/atmosphere'
 import { chatter, type Weather } from './chatter'
 import { clockText, dark, dateText, daylight, day, hour } from './clock'
-import { engineHealth, squawks, type Upgrade, upgrades } from './economy'
+import { engineHealth, squawks, type Upgrade, upgrades, workOrder } from './economy'
 import type { FieldWork } from '../sim/damage'
 import * as machine from './machine'
 import { kneeboard } from './kneeboard'
@@ -480,7 +480,12 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     if (deps.machine && world.mode !== 'flight' && wearIn <= 0) {
       wearIn = 2
       pull()
-      const key = JSON.stringify([squawks(model.state.plane), systemsNotes(model.state.plane.wear, shopCelsius(model))])
+      const p = model.state.plane
+      const due = squawks(p)
+      const key = JSON.stringify([
+        due.map((w) => [w, workOrder(p, w)]),
+        systemsNotes(p.wear, shopCelsius(model), { charge: p.charge, line: p.lineWater }),
+      ])
       if (key !== lastWear) dirty.plane = true
       lastWear = key
     }

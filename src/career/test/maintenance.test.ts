@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { delivered, drumDose, squawks, workOrder, type Condition } from '../economy'
 import * as machine from '../machine'
 import { Career, freshState } from '../model'
-import { systemsNotes } from '../paper'
+import { squawkSheet, systemsNotes } from '../paper'
 import { load, migrate, save, saveKey } from '../save'
 import { createSystems, healthy, type SystemsWear } from '../../systems'
 import { flat, places } from './fixtures'
@@ -188,5 +188,122 @@ describe('drum fuel', () => {
     // Without a live machine the career's own record takes the dose.
     c.refuel(50, 'nikolai-village')
     expect(c.state.plane.wear.water).toBeCloseTo(0.02)
+  })
+})
+
+describe('Pass 1 regressions: annual priority, live charge/line water, persistence and sheet layout', () => {
+  it('prioritizes the 100-hour annual ahead of individual systems jobs so signing once gets the annual rate', () => {
+    const c = make()
+    const systems = createSystems()
+    systems.wear = worn()
+    c.state.plane = { ...c.state.plane, sinceInspection: 104 }
+    machine.pull(c, systems)
+    const due = squawks(c.state.plane)
+    expect(due[0]).toBe('inspection')
+    const moneyBefore = c.money
+    const minBefore = c.state.minutes
+    expect(machine.repair(c, due[0], systems)).toBe(true)
+    expect(moneyBefore - c.money).toBe(660 + 233)
+    expect(c.state.minutes - minBefore).toBe(5 * 60)
+    expect(squawks(c.state.plane)).toEqual([])
+  })
+
+  it('does not bill replacement battery parts for sub-threshold micro-sulfation', () => {
+    const plane: Condition = {
+      ...delivered,
+      sinceInspection: 104,
+      wear: { ...healthy(), battery: 7.38e-9 },
+    }
+    expect(squawks(plane)).toEqual(['inspection'])
+    expect(workOrder(plane, 'inspection')).toEqual({ cost: 660, hours: 5 })
+  })
+
+  it('diagnoses and services a discharged healthy battery and line-only water', () => {
+    const c = make()
+    const systems = createSystems()
+    systems.electrics.charge = 37.98
+    systems.fuel.water = 0.02
+    machine.pull(c, systems)
+    const due = squawks(c.state.plane)
+    expect(due).toContain('battery')
+    expect(due).toContain('fuel-sump')
+    const notes = systemsNotes(c.state.plane.wear, -10, { charge: c.state.plane.charge, line: c.state.plane.lineWater })
+    expect(notes.battery).toMatch(/Discharged.*starter only clicks/)
+    expect(notes['fuel-sump']).toBe('20 cc water in the sumps, past the gascolator')
+    // Charging a healthy flat battery is labor only ($48), not a $165 replacement.
+    expect(workOrder(c.state.plane, 'battery')).toEqual({ cost: 48, hours: 1 })
+    expect(machine.repair(c, 'battery', systems)).toBe(true)
+    expect(systems.electrics.charge).toBeGreaterThan(200)
+    expect(machine.repair(c, 'fuel-sump', systems)).toBe(true)
+    expect(systems.fuel.water).toBe(0)
+    expect(squawks(c.state.plane)).toEqual([])
+  })
+
+  it('persists fuel-line water and battery charge across reload and clears both on career reset', () => {
+    const store = new Memory()
+    const c = make()
+    const systems = createSystems()
+    systems.fuel.water = 0.02
+    systems.electrics.charge = 37.98
+    machine.pull(c, systems)
+    expect(save(store, c.state)).toBe(true)
+
+    const loaded = new Career(places, load(store, 99).state, { altitude: flat, story: false })
+    const freshSys = createSystems()
+    machine.push(loaded, freshSys)
+    expect(freshSys.fuel.water).toBeCloseTo(0.02)
+    expect(freshSys.electrics.charge).toBeCloseTo(37.98)
+
+    // Career reset delivers a clean plane with dry fuel line and full battery.
+    const resetCareer = new Career(places, freshState(100), { altitude: flat, story: false })
+    machine.push(resetCareer, freshSys)
+    expect(freshSys.fuel.water).toBe(0)
+    expect(freshSys.electrics.charge).toBeGreaterThan(200)
+  })
+
+  it('keeps crowded squawk sheet entries and overflow clear of the signature and prints 1.5 hrs', () => {
+    const c = make()
+    c.state.plane = { ...c.state.plane, airframe: 0.7, gear: 0.6, prop: 0.7, wear: worn() }
+    const calls: { text: string; y: number }[] = []
+    let tx = 0, ty = 0
+    const ctx = {
+      canvas: { width: 512, height: 704 },
+      fillStyle: '',
+      strokeStyle: '',
+      font: '',
+      lineWidth: 1,
+      createRadialGradient() { return { addColorStop() {} } },
+      save() {},
+      restore() {},
+      translate(x: number, y: number) { tx += x; ty += y },
+      rotate() {},
+      fillRect() {},
+      strokeRect() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      stroke() {},
+      fillText(t: string, _x: number, y: number) {
+        calls.push({ text: String(t), y: y + ty })
+      },
+      measureText(t: string) { return { width: t.length * 8 } },
+    } as unknown as CanvasRenderingContext2D
+    const savedTranslate = ctx.translate
+    ctx.save = () => { (ctx as any)._s = [tx, ty] }
+    ctx.restore = () => { const s = (ctx as any)._s; if (s) [tx, ty] = s }
+    void savedTranslate
+    squawkSheet(ctx, c)
+    const sig = calls.find((x) => x.text.includes('Sign here'))!
+    expect(sig).toBeDefined()
+    const body = calls.filter((x) => x !== sig && x.y > 340)
+    expect(Math.max(...body.map((x) => x.y))).toBeLessThanOrEqual(sig.y - 24)
+    expect(body.some((x) => x.text.includes('+ ') && x.text.includes('more'))).toBe(true)
+
+    // Verify 1.5-hour formatting on plugs.
+    calls.length = 0
+    tx = ty = 0
+    c.state.plane = { ...delivered, wear: { ...healthy(), plugs: worn().plugs } }
+    squawkSheet(ctx, c)
+    expect(calls.some((x) => x.text.includes('SPARK PLUGS') && x.text.includes('1.5 hrs'))).toBe(true)
   })
 })

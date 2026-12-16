@@ -4,6 +4,7 @@ import { deliveredCount, freshState, scenario, type CareerState } from './model'
 import { startMinutes } from './clock'
 import { freshStory } from './plot'
 import { normalize } from '../sim/damage'
+import { capacity } from '../systems/electrics'
 import { readWear } from '../systems/maintenance'
 import { validParcel } from '../build/outfit'
 import { readBuilds, readStrips } from '../build/state'
@@ -108,7 +109,23 @@ function validate(s: CareerState): CareerState {
   s.customStrips = readStrips(s.customStrips)
   // Fields added within a version default from a fresh career. Saves from before systems wear was
   // kept hold a machine fresh from its annual.
-  return { ...fresh, ...s, plane: { ...fresh.plane, ...s.plane, damage: normalize(s.plane?.damage), wear: readWear(s.plane?.wear) }, story: { ...fresh.story, ...s.story, flags: { ...s.story?.flags } } }
+  const wear = readWear(s.plane?.wear)
+  const rawLine = s.plane?.lineWater
+  const lineWater = typeof rawLine === 'number' && Number.isFinite(rawLine) && rawLine > 0 ? Math.min(100, rawLine) : 0
+  const rawCharge = s.plane?.charge
+  const charge =
+    typeof rawCharge === 'number' && Number.isFinite(rawCharge) ? Math.min(capacity(wear), Math.max(0, rawCharge)) : undefined
+  const plane = { ...fresh.plane, ...s.plane, damage: normalize(s.plane?.damage), wear }
+  if (lineWater > 0) plane.lineWater = lineWater
+  else delete plane.lineWater
+  if (charge !== undefined) plane.charge = charge
+  else delete plane.charge
+  return {
+    ...fresh,
+    ...s,
+    plane,
+    story: { ...fresh.story, ...s.story, flags: { ...s.story?.flags } },
+  }
 }
 
 function legacy(store: Store): Legacy | undefined {

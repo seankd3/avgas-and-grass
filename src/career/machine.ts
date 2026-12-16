@@ -5,20 +5,46 @@
 // own record is the airplane's.
 import { serviceTarget, type Work } from './economy'
 import type { Career } from './model'
+import { capacity } from '../systems/electrics'
 import { readWear, type ServiceJob, type ServiceTarget, type SystemsWear } from '../systems/maintenance'
 
 export interface Machine {
   wear: SystemsWear
+  electrics?: { charge: number }
+  fuel?: { water: number }
   serviceSystem(target: ServiceTarget): ServiceJob[]
 }
 
-/** The career's record takes the machine's wear. */
-export function pull(career: Career, machine?: Machine) {
-  if (machine) career.state.plane = { ...career.state.plane, wear: readWear(machine.wear) }
+const cleanWater = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(100, v) : 0)
+const cleanCharge = (v: unknown, wear: SystemsWear) => {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return undefined
+  const full = capacity(wear)
+  return Math.min(full, Math.max(0, v))
 }
-/** The machine takes the career's wear: a career loaded, restored or started over. */
+
+/** The career's record takes the machine's wear, live line water and battery charge. */
+export function pull(career: Career, machine?: Machine) {
+  if (!machine) return
+  const wear = readWear(machine.wear)
+  const lineWater = machine.fuel ? cleanWater(machine.fuel.water) : cleanWater(career.state.plane.lineWater)
+  const charge = machine.electrics ? cleanCharge(machine.electrics.charge, wear) : career.state.plane.charge
+  const plane = { ...career.state.plane, wear }
+  if (lineWater > 0) plane.lineWater = lineWater
+  else delete plane.lineWater
+  if (charge !== undefined && charge < capacity(wear) - 1e-6) plane.charge = charge
+  else delete plane.charge
+  career.state.plane = plane
+}
+/** The machine takes the career's wear, line water and battery charge: loaded, restored or reset. */
 export function push(career: Career, machine?: Machine) {
-  if (machine) machine.wear = readWear(career.state.plane.wear)
+  if (!machine) return
+  const wear = readWear(career.state.plane.wear)
+  machine.wear = wear
+  if (machine.fuel) machine.fuel.water = cleanWater(career.state.plane.lineWater)
+  if (machine.electrics) {
+    const c = cleanCharge(career.state.plane.charge, wear)
+    machine.electrics.charge = c ?? capacity(wear)
+  }
 }
 
 /** Buys `liters` of avgas at `placeId`, its drum's water and dirt going into the machine's sumps. */

@@ -4,15 +4,22 @@ import { Plane, neutral } from '../flight'
 import { altitude, river, strips } from '../land'
 import { Atmosphere } from '../weather/atmosphere'
 import { propeller } from '../sim/gear'
+import { sampleSurface } from '../surface'
+import { seasonModifiers, type Season } from '../wilderness/seasons'
 import { createEffects } from '.'
 import { rotation } from './engine'
-import { drop, exhaust, particles, sprayMist, washDust } from './particles'
-import { puddles } from './trails'
+import { chip, drop, exhaust, particles, sprayMist, vapor, washDust } from './particles'
+import { probe, wakeAngle, waterProbe } from './stream'
+import { puddles, trails } from './trails'
 
-function rig() {
+const winter = seasonModifiers('winter')
+// A tidal tarn below the datum: open water in autumn, ice in winter.
+const tarn = { x: 1540, z: -18350 }
+
+function rig(season?: Season) {
   const scene = new T.Scene(),
     root = new T.Group(),
-    p = new Plane(),
+    p = new Plane(season && (() => season)),
     weather = new Atmosphere()
   scene.add(root)
   p.reset()
@@ -38,7 +45,42 @@ function rig() {
       )
       .map((o) => o.geometry)
   }
-  return { scene, root, p, weather, effects, tick, instances }
+  // Pools by role: the 1024-quad spray, and the ribbon pools by capacity.
+  function pool(capacity: number, ribbon: boolean) {
+    return scene.children.find(
+      (o): o is T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial> =>
+        o instanceof T.Mesh &&
+        o.geometry instanceof T.InstancedBufferGeometry &&
+        (o.geometry.getAttribute('birth') as T.InterleavedBufferAttribute).data.count === capacity &&
+        'foam' in o.material.uniforms === ribbon,
+    )!.geometry
+  }
+  return { scene, root, p, weather, effects, tick, instances, spray: () => pool(1024, false), air: () => pool(1024, true), tires: () => pool(1536, true) }
+}
+
+// Live instances of one kind, with their attributes unpacked.
+function live(g: T.InstancedBufferGeometry, kind: number) {
+  const out = []
+  for (let i = 0; i < g.instanceCount; i++) {
+    if (g.getAttribute('shape').getZ(i) !== kind) continue
+    const [tint, shape, motion] = ['tint', 'shape', 'motion'].map((a) => g.getAttribute(a))
+    out.push({
+      rgb: [tint.getX(i), tint.getY(i), tint.getZ(i)],
+      alpha: tint.getW(i),
+      width: shape.getX(i),
+      lateral: shape.getY(i),
+      life: motion.getW(i),
+    })
+  }
+  return out
+}
+
+function finite(scene: T.Scene) {
+  return scene.children.every(
+    (o) =>
+      !(o instanceof T.Mesh && o.geometry instanceof T.InstancedBufferGeometry) ||
+      (o.geometry.getAttribute('birth') as T.InterleavedBufferAttribute).data.array.every(Number.isFinite),
+  )
 }
 
 it('leaves a print for the loaded wheel only, breaks it on liftoff and clears on reset', () => {
@@ -63,8 +105,8 @@ it('leaves a print for the loaded wheel only, breaks it on liftoff and clears on
   effects.dispose()
 })
 
-it('makes a wake near the water with unloaded gear and stops above it', () => {
-  const { p, tick, instances, effects } = rig()
+it('leaves Kelvin arms and whitewater on the river that carry its current, and stops above it', () => {
+  const { p, tick, effects, air, instances } = rig()
   p.x = river(0)
   p.z = 0
   expect(altitude(p.x, p.z)).toBeLessThan(0)
@@ -73,15 +115,215 @@ it('makes a wake near the water with unloaded gear and stops above it', () => {
   p.speed = 26
   p.gearCompression.fill(0)
   tick()
-  p.z -= 0.45
+  p.z -= 1.2
   tick()
-  expect(instances().some((g) => g.getAttribute('motion').getW(0) === 2.5 && g.instanceCount === 2)).toBe(
-    true,
-  )
+  const wakes = live(air(), 1)
+  // Two outboard arms and two whitewater tracks.
+  expect(wakes).toHaveLength(4)
+  const arms = wakes.filter((w) => w.lateral !== 0)
+  expect(arms.map((w) => Math.sign(w.lateral)).sort()).toEqual([-1, 1])
+  expect(wakes.filter((w) => w.lateral === 0).every((w) => w.life > arms[0].life)).toBe(true)
+  // The trunk runs toward +z; every wake carries it.
+  for (const w of wakes) {
+    expect(w.rgb[1]).toBeGreaterThan(0.8)
+    expect(Math.abs(w.rgb[0])).toBeLessThan(w.rgb[1])
+  }
   effects.reset()
   p.y += 0.32
   tick()
+  p.z -= 1.2
+  tick()
   expect(instances()).toHaveLength(0)
+  effects.dispose()
+})
+
+it('widens and brightens the wake with speed and narrows it to a wedge over shallow bars', () => {
+  function arm(speed: number, depth: number) {
+    const scene = new T.Scene(),
+      lines = trails(scene, new T.Texture())
+    const at = new T.Vector3()
+    lines.wake(1, at, 0, speed, depth, 0, 0)
+    at.z -= 2
+    lines.wake(1, at, 0.1, speed, depth, 0, 0)
+    lines.update(0.1)
+    const g = (scene.children[1] as T.Mesh<T.InstancedBufferGeometry>).geometry
+    const [w] = live(g, 1).filter((w) => w.lateral)
+    lines.dispose()
+    return w
+  }
+  // Deep water: Kelvin's cusp at taxi speed, a wider bow wave fast.
+  const slow = arm(8, 12),
+    fast = arm(22, 12)
+  expect(fast.width).toBeGreaterThan(slow.width)
+  expect(fast.alpha).toBeGreaterThan(slow.alpha)
+  expect(fast.lateral).toBeGreaterThan(slow.lateral)
+  // Supercritical over a 15 cm bar: a narrower wedge, less water to mark.
+  const bar = arm(15, 0.15),
+    pool = arm(15, 3)
+  expect(bar.lateral).toBeLessThan(pool.lateral * 0.5)
+  expect(bar.alpha).toBeLessThan(pool.alpha)
+  expect(wakeAngle(2, 10)).toBeCloseTo(Math.asin(1 / 3))
+  expect(wakeAngle(15, 0.15)).toBeLessThan(0.15)
+  for (const v of [NaN, -1, Infinity]) expect(Number.isFinite(wakeAngle(v, v))).toBe(true)
+})
+
+it('throws a rooster tail and sunlit mist that grow with speed and water depth', () => {
+  function throw_(speed: number, depth: number) {
+    const { p, tick, effects, spray, scene } = rig()
+    p.x = river(0)
+    p.z = 0
+    p.ground = false
+    p.gearCompression.fill(0)
+    p.y = p.clearance + 0.03
+    for (const wheel of p.wheelContacts.slice(0, 2)) {
+      wheel.surface = sampleSurface(p.x, p.z, 0, -depth, depth)
+      wheel.water = depth
+      wheel.waterLevel = 0
+      wheel.speed = speed
+    }
+    p.speed = speed
+    p.vz = -speed
+    for (let i = 0; i < 30; i++) {
+      p.z -= speed / 60
+      tick()
+    }
+    const g = spray()
+    const drops = live(g, drop).length
+    const mist = live(g, sprayMist)
+    const sunlit = mist.filter((m) => m.rgb[0] > m.rgb[2]).length
+    expect(finite(scene)).toBe(true)
+    effects.dispose()
+    return { drops, sunlit }
+  }
+  const taxi = throw_(5, 0.3),
+    run = throw_(18, 0.3),
+    film = throw_(18, 0.015)
+  expect(run.drops).toBeGreaterThan(taxi.drops * 1.5)
+  expect(run.sunlit).toBeGreaterThan(taxi.sunlit)
+  expect(run.drops).toBeGreaterThan(film.drops * 1.3)
+})
+
+it('skates, chips crystals and kicks powder on lake ice, never a liquid wake', () => {
+  const { p, tick, effects, spray, air, tires, scene, weather } = rig(winter)
+  weather.set({ temp: -15 }, 0)
+  p.place(tarn.x, tarn.z, 0)
+  p.throttle = 1
+  p.tick(neutral)
+  expect(p.wheelContacts[0].surface?.kind).toBe('ice')
+  expect(p.wheelContacts[0].water).toBe(0)
+  for (let i = 0; i < 40; i++) {
+    p.vz = -12
+    p.tick({ ...neutral, power: 1 })
+    tick(2450)
+  }
+  expect(live(tires(), 5).length).toBeGreaterThan(0)
+  expect(live(tires(), 0)).toHaveLength(0)
+  const chips = live(spray(), chip)
+  expect(chips.length).toBeGreaterThan(0)
+  expect(chips.every((c) => c.rgb[2] > 0.8)).toBe(true)
+  expect(live(spray(), vapor).length).toBeGreaterThan(0)
+  expect(live(spray(), drop)).toHaveLength(0)
+  expect(live(spray(), sprayMist)).toHaveLength(0)
+  expect(live(air(), 1)).toHaveLength(0)
+  expect(live(air(), 4)).toHaveLength(0)
+  expect(finite(scene)).toBe(true)
+  effects.dispose()
+})
+
+it('skims no liquid wake over ice before the first physics step either', () => {
+  const { p, tick, effects, instances } = rig(winter)
+  p.x = tarn.x
+  p.z = tarn.z
+  p.ground = false
+  p.gearCompression.fill(0)
+  p.y = p.clearance + 0.03
+  p.speed = 20
+  for (let i = 0; i < 10; i++) {
+    p.z -= 0.5
+    tick()
+  }
+  expect(instances()).toHaveLength(0)
+  effects.dispose()
+})
+
+it('rings and blows mist off open water under a low running prop, and nowhere else', () => {
+  function blast(rpm: number, height: number, season?: Season, x = river(0), z = 0, throttle = 1) {
+    const { p, tick, effects, spray, air, scene } = rig(season)
+    p.x = x
+    p.z = z
+    p.ground = false
+    p.gearCompression.fill(0)
+    p.y = height
+    p.speed = 3
+    p.throttle = throttle
+    for (let i = 0; i < 60; i++) {
+      p.z -= 0.05
+      tick(rpm)
+    }
+    const rings = live(air(), 4)
+    const mist = live(spray(), sprayMist).length
+    expect(finite(scene)).toBe(true)
+    effects.dispose()
+    return { rings, mist }
+  }
+  const low = blast(2450, 3)
+  expect(low.rings.length).toBeGreaterThan(3)
+  expect(low.mist).toBeGreaterThan(10)
+  // Rings expand and ride the current downstream.
+  for (const r of low.rings) {
+    expect(r.lateral).toBeGreaterThan(0)
+    expect(r.rgb[1]).toBeGreaterThan(0.8)
+  }
+  const high = blast(2450, 10),
+    cruise = blast(1400, 3, undefined, river(0), 0, 0.2)
+  expect(high.mist).toBeLessThan(low.mist)
+  expect(high.rings.length).toBeLessThan(low.rings.length)
+  expect(cruise.mist).toBeLessThan(low.mist)
+  // Still water on the tarn: rings, but nothing to carry them.
+  const tarnRings = blast(2450, 3, undefined, tarn.x, tarn.z).rings
+  expect(tarnRings.length).toBeGreaterThan(0)
+  expect(tarnRings.every((r) => r.rgb[0] === 0 && r.rgb[1] === 0)).toBe(true)
+  for (const quiet of [blast(0, 3), blast(650, 3, undefined, river(0), 0, 0), blast(2450, 20), blast(2450, 3, winter, tarn.x, tarn.z)]) {
+    expect(quiet.rings).toHaveLength(0)
+    expect(quiet.mist).toBe(0)
+  }
+})
+
+it('samples liquid depth and current, and none on ice or dry land', () => {
+  const water = waterProbe()
+  probe(water, river(0), 0, seasonModifiers())
+  expect(water.depth).toBeGreaterThan(5)
+  expect(water.flowZ).toBeGreaterThan(1)
+  const lake = probe(waterProbe(), tarn.x, tarn.z, seasonModifiers())
+  expect(lake.depth).toBeGreaterThan(5)
+  expect([lake.flowX, lake.flowZ]).toEqual([0, 0])
+  const ice = probe(waterProbe(), tarn.x, tarn.z, winter)
+  expect([ice.ice, ice.depth, ice.flowZ]).toEqual([true, 0, 0])
+  const dry = probe(waterProbe(), strips[0].x, strips[0].z, seasonModifiers())
+  expect([dry.depth, dry.flowX, dry.flowZ]).toEqual([0, 0, 0])
+  expect(probe(waterProbe(), NaN, 0, winter).depth).toBe(0)
+})
+
+it('clears wakes, ripples and spray on reset and stays finite through bad frame times', () => {
+  const { p, tick, effects, instances, scene } = rig()
+  p.x = river(0)
+  p.z = 0
+  p.ground = false
+  p.gearCompression.fill(0)
+  p.y = p.clearance + 0.03
+  p.speed = 20
+  for (const dt of [1 / 60, NaN, -0.5, 0, Infinity, 1 / 60, 1 / 60]) {
+    p.z -= 0.4
+    tick(2450, dt)
+  }
+  expect(finite(scene)).toBe(true)
+  expect(instances().length).toBeGreaterThan(1)
+  effects.reset()
+  expect(instances()).toHaveLength(0)
+  // Nothing old is joined to the first new segment after a reset.
+  p.y = 3
+  tick(2450)
+  expect(finite(scene)).toBe(true)
   effects.dispose()
 })
 

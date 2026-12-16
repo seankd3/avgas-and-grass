@@ -356,12 +356,27 @@ describe('a temporary brace of raw stock carries a damaged part until the weathe
     expect(at(1490)).toBeGreaterThan(at(1600))
   })
 
-  test('a saved brace loads back, and a malformed one is dropped', () => {
-    const old = JSON.parse(fieldToJSON(loadedRack()))
+  test('a saved brace loads back, and malformed or non-structural records are dropped', () => {
+    const f = loadedRack()
+    const old = JSON.parse(fieldToJSON(f))
+    const wire = compiledOf(f.builds[0]).connections.find((c) => c.behavior !== 'fastened')?.id
     const b = readBuild({
       ...old.builds[0],
-      structural: { 'rail-left': { status: 'braced', cause: 'bent' }, 'rail-right': { status: 'braced', cause: 5 }, 'bar-front': { status: 'splinted', cause: 'x' } },
+      structural: {
+        'rail-left': { status: 'braced', cause: 'bent' },
+        'rail-right': { status: 'braced', cause: 5 },
+        'bar-front': { status: 'splinted', cause: 'x' },
+        'battery-1': { status: 'failed', cause: 'bogus' },
+        ...(wire ? { [wire]: { status: 'failed', cause: 'bogus' } } : {}),
+      },
     })!
     expect(b.structural).toEqual({ 'rail-left': { status: 'braced', cause: 'bent' } })
+    // Direct runtime injection of a non-structural record is also rejected by machines.
+    const m = createMachines()
+    const injected = remember(f, 'rack-1', { structural: { 'battery-1': { status: 'failed', cause: 'bogus' } } })
+    m.sync(injected, () => calm)
+    expect(m.brace('rack-1', 'battery-1')).toBeUndefined()
+    expect(m.read('rack-1', 'battery-1')?.damaged).toBe(false)
+    expect(m.remembered('rack-1')!.structural).toEqual({})
   })
 })

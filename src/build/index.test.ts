@@ -678,7 +678,8 @@ describe('a damaged rack takes one new rail', () => {
     go(home)
     expect(r.field.orders().buy('stock', true)).toBe(true)
     go(away)
-    desk = look('rail-right')
+    const firstDesk = look('rail-right')
+    desk = firstDesk
     expect(desk.brace?.why).toBeUndefined()
     expect(desk.swaps.find((s) => s.kind === 'drawing')!.why).toMatch(/workbench/)
     expect(desk.fitBrace()).toMatch(/^Braced rail-right with 1 kg of stock · temporary, braced SF \d+\.\d\d$/)
@@ -724,9 +725,12 @@ describe('a damaged rack takes one new rail', () => {
     expect(gave).toMatchObject({ status: 'failed', cause: expect.stringMatching(/^the temporary brace gave way/) })
     expect(rack().structural!['rail-left']).toEqual(bent)
 
-    // The snow stops. Brace the bent rail too, then fit a Workshop rail there: the brace is gone, and its full strength back.
+    // The snow stops. Replaying the original pre-storm desk callback spends nothing even after the brace failed.
     sky.snow = 0
     for (let i = 0; i < 4; i++) r.field.frame(1.1)
+    expect(firstDesk.fitBrace()).toBe('Inspect the part again')
+    expect(career.sheet().payloadKg).toBe(24)
+    // Brace the bent rail too, then fit a Workshop rail there: the brace is gone, and its full strength back.
     desk = look('rail-left', -1)
     expect(desk.inspect?.path).toBe('rail-left')
     expect(desk.fitBrace()).toMatch(/^Braced rail-left/)
@@ -772,15 +776,25 @@ describe('a damaged rack takes one new rail', () => {
     r.store.builds = [{ ...original, structural: { ...original.structural, 'rail-right': { status: 'braced', cause: broke.cause } } }]
     expect(again.fitBrace()).toBe('Inspect the part again')
     expect(career.sheet().payloadKg).toBe(25)
-    // A saved record that is not a real status or cause is dropped on load: that rail reads sound and takes no brace.
+    // A saved record that is not a real status or cause, or targets a non-structural part (e.g. battery-1),
+    // is dropped on load and in live machines: it reads sound and takes no brace.
     const saved = JSON.parse(fieldToJSON({ builds: [original], strips: [] }))
-    saved.builds[0].structural = { 'rail-right': { status: 'braced' }, 'rail-left': bent }
+    saved.builds[0].structural = {
+      'rail-right': { status: 'braced' },
+      'rail-left': bent,
+      'battery-1': { status: 'failed', cause: 'bogus' },
+    }
     r.store.builds = fieldFromJSON(JSON.stringify(saved)).builds
     const desk = look('rail-right')
     expect(rack().structural).toEqual({ 'rail-left': bent })
     expect(desk.inspect?.damaged).toBe(false)
     expect(desk.brace).toBeUndefined()
     expect(desk.fitBrace()).toBe('Inspect the part again')
+    // Even if injected directly without JSON round-trip, battery-1 cannot be braced.
+    r.store.builds = [{ ...original, structural: { 'battery-1': { status: 'failed', cause: 'bogus' } } }]
+    r.field.frame(0.1)
+    expect(r.field.api.machines.brace('rack-1', 'battery-1')).toBeUndefined()
+    expect(r.field.api.machines.read('rack-1', 'battery-1')?.damaged).toBe(false)
     expect(career.sheet().payloadKg).toBe(25)
     r.field.dispose()
   })

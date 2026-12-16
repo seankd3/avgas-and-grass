@@ -125,6 +125,11 @@ function bed(data: Region, i: number) {
   return data.head[i] - depth(data.water[i])
 }
 
+function lakeWeight(w: Uint8Array, i: number, tx: number, tz: number) {
+  return (1 - tx) * (1 - tz) * +lake(w[i]) + tx * (1 - tz) * +lake(w[i + 1])
+    + (1 - tx) * tz * +lake(w[i + width]) + tx * tz * +lake(w[i + width + 1])
+}
+
 export function elevation(data: Region, x: number, z: number, waterDepth = Math.max(0, signedInland(x, z, data))) {
   const u = (x + limit) / 20, v = (z + limit) / 20
   const a = Math.floor(u), b = Math.floor(v)
@@ -144,9 +149,7 @@ export function elevation(data: Region, x: number, z: number, waterDepth = Math.
   const b0 = (1-tx)*tz*channel(w[i+width]), b1 = tx*tz*channel(w[i+width+1])
   const weight = a0 + a1 + b0 + b1
   if (!weight) return terrain
-  const lw = (1-tx)*(1-tz)*+lake(w[i]) + tx*(1-tz)*+lake(w[i+1])
-    + (1-tx)*tz*+lake(w[i+width]) + tx*tz*+lake(w[i+width+1])
-  const lakeFade = Math.max(0, 1 - lw / .15)
+  const lakeFade = Math.max(0, 1 - lakeWeight(w, i, tx, tz) / .15)
   if (!lakeFade) return terrain
   const head = data.head
   const level = .1 * (a0*head[i] + a1*head[i+1] + b0*head[i+width] + b1*head[i+width+1]) / weight
@@ -198,12 +201,22 @@ export function signedInland(x: number, z: number, data = region) {
   const nw = depth(w[i]), ne = depth(w[i+1]), sw = depth(w[i+width]), se = depth(w[i+width+1])
   if (!(nw || ne || sw || se)) return -0.25
   const h = (1-tz)*((1-tx)*nw+tx*ne) + tz*((1-tx)*sw+tx*se)
-  // Lake depths are measured from a common level. Preserve that level.
-  if (lakeCell(w, i)) return h * 0.1
+  // Lake depths are measured from a common level. Preserve that level once
+  // inside the lake cell, while matching the stream spline across a shared
+  // stream-only cell boundary so bed elevation stays continuous everywhere.
+  const lakeFade = Math.max(0, 1 - lakeWeight(w, i, tx, tz) / .15)
+  if (!lakeFade) return h * 0.1
   const cover = coverage(channelRow(w, i-width, tx), channelRow(w, i, tx),
     channelRow(w, i+width, tx), channelRow(w, i+2*width, tx), tz)
   const bank = (cover - 0.31) / 0.35
-  return Math.min(h, bank * Math.max(nw,ne,sw,se)) * 0.1
+  const a0 = (1-tx)*(1-tz)*channel(w[i]), a1 = tx*(1-tz)*channel(w[i+1])
+  const b0 = (1-tx)*tz*channel(w[i+width]), b1 = tx*tz*channel(w[i+width+1])
+  const weight = a0 + a1 + b0 + b1
+  const peak = weight ? (a0*nw + a1*ne + b0*sw + b1*se) / weight : 0
+  const streamDepth = Math.min(h, bank * peak) * 0.1
+  if (!lakeCell(w, i)) return streamDepth
+  const s = lakeFade * lakeFade * (3 - 2 * lakeFade)
+  return h * 0.1 + (streamDepth - h * 0.1) * s
 }
 
 export function inland(x: number, z: number) {

@@ -415,6 +415,9 @@ it('keeps the muskeg diagonal level through dry-corner cells and feathers only t
   }
   expect(0.5 * (syNorth + sySouth)).toBeCloseTo(streamY, 3)
   expect(streamY).toBeCloseTo(1059.9, 2)
+  // Bed elevation and signed depth must stay continuous across the shared z = -21040 cell edge.
+  expect(Math.abs(altitude(streamX, -21040 - 1e-4) - altitude(streamX, -21040 + 1e-4))).toBeLessThan(1e-3)
+  expect(Math.abs(signedInland(streamX, -21040 - 1e-4) - signedInland(streamX, -21040 + 1e-4))).toBeLessThan(1e-3)
   streamTile.dispose()
   streamWater.dispose()
 })

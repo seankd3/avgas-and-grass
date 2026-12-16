@@ -620,10 +620,11 @@ describe('the controller on foot', () => {
     r.field.dispose()
   })
 
-  test('handles 72 V snap preview without throwing, grounds thin plates above ground, raycasts offset parts, and plans freshly on same-frame Y+A', () => {
+  test('handles 72 V snap preview without throwing, grounds thin plates above ground, raycasts offset parts and open doors, and plans freshly on same-frame Y+A', () => {
+    // Flip the 72 V battery so its flat `base` mount port faces +Y, exercising kit.make(72) in snapOn.
     const highV = addNode(
       emptyAssembly('HighV'),
-      partNode('bat', battery({ nominalV: 72, capacityAh: 20, chemistry: 'lead-acid' }), { position: [0, 0.15, 0], quaternion: [0, 0, 0, 1] }),
+      partNode('bat', battery({ nominalV: 72, capacityAh: 20, chemistry: 'lead-acid' }), { position: [0, 0.3, 0], quaternion: [1, 0, 0, 0] }),
     )
     const offset = addNode(
       emptyAssembly('Offset'),
@@ -651,13 +652,24 @@ describe('the controller on foot', () => {
     const placedThin = r.store.builds[r.store.builds.length - 1]
     expect(placedThin.pose.y).toBeGreaterThanOrEqual(30)
 
-    // Aiming a solar kit at a 72 V battery must never throw from field.frame().
+    // Aiming a solar kit at the 72 V battery's base mount port invokes kit.make(72) and reports rejection cleanly.
     r.field.api.place('workshop:HighV', { x: r.at.x, z: r.at.z - 2, yaw: 0 })
     r.field.api.select('solar')
     r.camera.position.set(r.at.x, 31.2, r.at.z - 2)
     r.camera.lookAt(r.at.x, 30.15, r.at.z - 2)
     r.camera.updateMatrixWorld()
-    expect(() => r.field.frame(1 / 60)).not.toThrow()
+    expect(() => r.field.frame(4)).not.toThrow()
+    expect(r.field.hint(true)).toMatch(/outside \[6, 48\]/)
+
+    // A swung-open shelter door outside its closed-door bounds must remain raycastable via standingDisk.
+    const shRes = r.field.api.place('shelter', { x: r.at.x + 15, z: r.at.z, yaw: 0 })
+    expect(shRes.ok).toBe(true)
+    const shBuild = r.store.builds.find((b) => b.id === shRes.id)!
+    const doorPath = [...doorsOf(compiledOf(shBuild))][0]
+    const doorPart = compiledOf(shBuild).parts.find((p) => p.path === doorPath)!
+    const openAt = toWorld(shBuild.pose, openDoorPose(doorPart).position)
+    const doorHit = raycastField(r.store, [openAt[0], openAt[1] + 2, openAt[2]], [0, -1, 0], 4.5)
+    expect(doorHit?.path).toBe(doorPath)
 
     // An assembly whose part sits 20 m from its origin must still be raycastable & dismantlable.
     const offRes = r.field.api.place('workshop:Offset', { x: r.at.x, z: r.at.z - 40, yaw: 0 })

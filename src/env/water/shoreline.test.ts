@@ -335,3 +335,37 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
       }
     }
   })
+
+it('keeps the muskeg diagonal level through dry-corner cells and feathers only the wet channel', async () => {
+  await loadRegion(async (r, c) =>
+    gunzipSync(await readFile(`public/worldsim/${r}-${c}.bin`)), undefined, true)
+  // The westbound scorecard sees four successive 20 m diagonal links.
+  for (let x = 12660; x <= 12740; x++) {
+    const z = x - 6860
+    expect(signedInland(x, z)).toBeGreaterThan(.2)
+    expect(contactHeight(x, z)).toBeCloseTo(75.7, 4)
+  }
+  for (const size of [64, 128]) {
+    const tile = terrainPatch(12672, 5760, size)
+    const water = channelGeometry(tile, altitude)!
+    const { position, flow } = water.attributes
+    let wet = 0
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i), z = position.getZ(i)
+      if (x > 12740 || Math.abs(z - x + 6860) > 8 || flow.getZ(i) < .14) continue
+      expect(flow.getW(i)).toBeGreaterThan(0)
+      expect(position.getY(i)).toBeCloseTo(75.7, 3)
+      wet++
+    }
+    expect(wet).toBeGreaterThan(6)
+    tile.dispose()
+    water.dispose()
+  }
+  const body = fragmentShader.match(/float creekCoverage\([^)]*\)\{([^}]+)\}/)![1]
+  const coverage = new Function('smoothstep', 'depth', 'depthPixel', body)
+  expect(coverage(smooth, -.1, .1)).toBe(0)
+  expect(coverage(smooth, 0, .1)).toBe(0)
+  expect(coverage(smooth, .1, .1)).toBeGreaterThan(0)
+  expect(coverage(smooth, .1, .1)).toBeLessThan(.4)
+  expect(coverage(smooth, .33, .05)).toBe(1)
+})

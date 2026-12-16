@@ -13,7 +13,7 @@ export const reconstruct = /* glsl */ `
   uniform vec2 texel;
   varying vec2 vUv;
   float luma(vec3 c) { return dot(c, vec3(.25,.625,.125)); }
-  vec3 tap(vec2 offset) { return texture2D(frame, vUv + offset * texel).rgb; }
+  vec3 tap(vec2 offset) { return textureLod(frame, vUv + offset * texel, 0.).rgb; }
   vec3 resolveImage(float sharpness) {
     vec3 c = tap(vec2(0.));
     vec3 n = tap(vec2(0.,1.)), s = tap(vec2(0.,-1.));

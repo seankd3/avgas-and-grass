@@ -35,19 +35,29 @@ export function cascadeGeometry(source: Source) {
   const positions: number[] = [],
     uv: number[] = [],
     span: number[] = [],
+    curtain: number[] = [],
     indices: number[] = []
   const lip = source.z - source.radius
   const columns = 18
+  // Resolve the rock ribs on the existing columns. A mip-filtered noise
+  // threshold alone collapses to one solid sheet from across the valley.
+  const ribs = Array.from({ length: columns + 1 }, (_, j) => {
+    const gap = Math.min(Math.abs(j - (4 + form.seed)), Math.abs(j - (11 - 2 * form.seed)), Math.abs(j - 15))
+    return form.rope ? 1 : smooth(.35, 1.65, gap)
+  })
   function row(z: number, half: number, y: (bed: number) => number, distance: number, wave: number) {
     const start = positions.length / 3
     const center = feeder(source, lip - z)
+    const split = smooth(-12, 1, distance) * (1 - .45 * smooth(.75, 1, wave))
     for (let j = 0; j <= columns; j++) {
       const u = j / columns
-      const x = center + (2 * u - 1) * half
+      const drift = Math.sin(8 * wave + form.seed * 17 + 3 * u)
+      const x = center + half * (2 * u - 1 + .09 * wave * drift)
       const v = z + Math.sin(u * 17 + source.z) * 3.1 * wave
       positions.push(x, y(altitude(x, v)), v)
       uv.push(u, distance)
       span.push(half)
+      curtain.push(1 - split * (1 - ribs[j]), wave)
       if (start && j) {
         const a = start + j - 1,
           b = a - columns - 1
@@ -81,6 +91,7 @@ export function cascadeGeometry(source: Source) {
   geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
   geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
   geometry.setAttribute('span', new T.Float32BufferAttribute(span, 1))
+  geometry.setAttribute('curtain', new T.Float32BufferAttribute(curtain, 2))
   geometry.setIndex(indices)
   return geometry
 }
@@ -121,11 +132,13 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
   const vertexShader = `
       #include <fog_pars_vertex>
       attribute float span;
-      varying vec2 along;
+      attribute vec2 curtain;
+      varying vec2 along, veilProfile;
       varying float width;
       varying vec3 world;
       void main(){
         along=uv;
+        veilProfile=curtain;
         width=span;
         world=(modelMatrix*vec4(position,1.)).xyz;
         vec4 mvPosition=viewMatrix*vec4(world,1.);
@@ -138,9 +151,13 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
       uniform float time;
       uniform vec4 form;
       ${lighting}
-      varying vec2 along;
+      varying vec2 along, veilProfile;
       varying float width;
       varying vec3 world;
+      float veilEdge(float side,float streak,float grain,float fall){
+        float fray=fall*(.11+.44*(streak-.5)+.27*(grain-.5));
+        return 1.-smoothstep(.56,1.,side+max(0.,fray));
+      }
       void main(){
         float rope=form.x, lip=form.y, v0=form.w;
         float d=along.y;
@@ -151,10 +168,14 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         // texture stays locked to the ballistic curtain geometry.
         float tau=d<0.?d/mix(1.3,v0,smoothstep(-40.,0.,d)):sqrt(2.*d/${gravity});
         float phase=time-tau;
-        float profile=texture2D(field,vec2(across/110.+form.z,d*.0008)).b;
-        float streak=texture2D(field,vec2(across/23.+form.z,phase*.31)).b;
-        float grain=texture2D(field,vec2(across/7.5-form.z,phase*1.13)).b;
+        float fall=veilProfile.y;
+        // Follow a fixed lip coordinate as the sheet fans out. The
+        // broad threads survive minification, finer strands run faster.
         float air=smoothstep(0.,6.,d);
+        float lane=mix(across,(2.*along.x-1.)*lip,air);
+        float profile=texture2D(field,vec2(lane/86.+form.z,phase*.026)).b;
+        float streak=texture2D(field,vec2(lane/39.+form.z,phase*.105)).b;
+        float grain=texture2D(field,vec2(lane/13.-form.z,phase*.44)).b;
         // The rope stays dense for its first tens of metres, then breaks
         // into comets and translucent veils that spread to the mesh edge.
         float frays=smoothstep(14.,80.,d);
@@ -163,11 +184,10 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         rod*=1.-.6*frays*smoothstep(.48,.66,grain);
         float veil=frays*smoothstep(.42,.58,profile+.5*(streak-.5))*(1.-smoothstep(.55,1.,side));
         float ropeBody=d<0.?1.-smoothstep(.7,1.,side):max(rod,.9*veil);
-        // Cataract: rock ribs open irregular gaps from the crest down; the
-        // streams spread and almost close again just above the pool.
-        float ribs=smoothstep(.5,.55,profile+.05*(streak-.5)+.03*smoothstep(20.,120.,d));
-        float streams=mix(1.,ribs,smoothstep(-9.,1.,d))*(1.-smoothstep(.72,1.,side+.15*(grain-.5)));
-        float body=mix(streams,ropeBody,rope);
+        float threads=smoothstep(.32,.65,.55*profile+.45*streak+.28*(grain-.5));
+        float ribs=smoothstep(.08,.91,veilProfile.x+.36*(streak-.5));
+        float streams=ribs*mix(1.,.28+.72*threads,air);
+        float body=mix(streams,ropeBody,rope)*veilEdge(side,streak,grain,fall);
         // Upstream the feeder is dark and quiet. Foam starts where it quickens
         // over the lip, then the glassy tongue breaks to white below it.
         float quick=smoothstep(-34.,0.,d);
@@ -180,7 +200,10 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         // Foam scatters light through itself; the dark water only reflects.
         float facing=mix(max(dot(n,sun),0.),.3+.7*abs(dot(n,sun)),white);
         vec3 lit=albedo*(direct*facing*mix(.6,1.,gorge(world.y))+ambient(n.y,world.y))+.15*(1.-white)*skyLight;
-        float alpha=body*mix(.86,.3+.65*white,air)*smoothstep(-342.,-305.,d)*smoothstep(1.,24.,world.y+30.*(1.-air));
+        // As the falling sheet accelerates its optical thickness drops.
+        // The thinnest strands dissolve into spray above the impact.
+        float thickness=mix(.86,(.47+.44*white)*(1.-.37*fall),air);
+        float alpha=body*thickness*smoothstep(-342.,-305.,d)*(1.-smoothstep(.87,1.,fall));
         gl_FragColor=vec4(lit,alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -218,10 +241,11 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         vec2 p=vec2(plume.x*2.-1.,plume.y*1.2);
         float eddy=texture2D(field,plume*vec2(1.21,.61)-vec2(.023,.056)*time).b;
         float foam=texture2D(field,plume*vec2(3.,1.)+vec2(.041,-.132)*time).b;
-        float cloud=1.-smoothstep(.1,.95,length(p)+.58*(eddy-.5));
+        float cloud=1.-smoothstep(.08,1.,length(p)+.64*(eddy-.5));
+        float splash=1.-smoothstep(.06,.86,length(p*vec2(.94,2.8))+.35*(foam-.5));
         float rim=smoothstep(0.,.12,plume.y)*(1.-smoothstep(.5,.92,plume.y))*(1.-smoothstep(.72,.97,abs(p.x)));
         vec3 lit=vec3(.8)*(direct*(.25+.35*sun.y)*gorge(world.y)+ambient(.6,world.y));
-        gl_FragColor=vec4(lit,min(1.,1.4*cloud*rim*(.42+.58*foam)));
+        gl_FragColor=vec4(lit,rim*(.72*cloud*(.42+.58*foam)+.36*splash));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
@@ -251,7 +275,7 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
     mesh.renderOrder = 4
     scene.add(mesh)
     // The mist gathers low over the impact, as wide as the falling water.
-    const r = form.rope ? 0.42 * source.rise : 2.2 * form.lip
+    const r = form.rope ? 0.42 * source.rise : 2.65 * form.lip
     const spray = new T.Mesh(new T.PlaneGeometry(2 * r, r * 0.66), mist)
     spray.position.set(source.x, r * 0.33 - 0.5, source.z - source.radius - crest + reach + 6)
     spray.renderOrder = 5

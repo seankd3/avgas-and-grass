@@ -140,7 +140,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
       const wet = ground ? groundRain : ''
       // The first few metres include the shifted cockpit and instruments.
       shader.fragmentShader =
-        vars + (debug ? air : airSurface) + shadowSampling + '#define WX_CLOUD_LIGHT 1\n' +
+        vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (debug ? air : airSurface) + shadowSampling + '#define WX_CLOUD_LIGHT 1\n' +
         shader.fragmentShader
           .replace('#include <fog_fragment>', '')
           .replace('#include <tonemapping_fragment>', `
@@ -242,6 +242,9 @@ export function skyDome(
     wxInvRes: { value: new T.Vector2(1, 1) },
   }
   const surfaceUniforms = {
+    skyView: uniforms.skyView,
+    solar: uniforms.solar,
+    gain: uniforms.gain,
     wxCloudShadow: uniforms.wxCloudShadow,
     wxShadowOrigin: uniforms.wxShadowOrigin,
     wxVolume: uniforms.wxVolume,

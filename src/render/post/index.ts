@@ -77,6 +77,8 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       closeBloom: { value: close.texture }, wideBloom: { value: wide.texture },
       sharpness: { value: 0 }, sunUV: { value: sunUV }, aspect: { value: 1 },
       previousClip: { value: previousClip },
+      wxSnow: { value: 0 },
+      wxSkyCloud: { value: null as T.Texture | null },
       wxSceneCloud: { value: null as T.Texture | null },
       wxHasSceneCloud: { value: 0 },
       wxMinBound: { value: 0 },
@@ -139,6 +141,8 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       const jitter = history?.shared.jitter.value
       const active = clouds.renderScene(renderer, camera, world.depthTexture!, world.width, world.height, jitter)
       if (active) {
+        finish.uniforms.wxSnow.value = clouds.whiteout
+        finish.uniforms.wxSkyCloud.value = clouds.skyTexture
         finish.uniforms.wxSceneCloud.value = clouds.sceneTexture
         finish.uniforms.wxHasSceneCloud.value = 1
         finish.uniforms.wxMinBound.value = clouds.minBound

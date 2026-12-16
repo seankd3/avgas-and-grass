@@ -1,9 +1,22 @@
+// Sample the same smooth background along a dome or a distant surface ray.
+// The lookup is single-level and may run inside a distance branch.
+export const scattering = /* glsl */ `
+  uniform sampler2D skyView;
+  uniform vec3 solar;
+  uniform float gain;
+  vec3 skyScatter(vec3 d){
+    float az=dot(d.xz,solar.xz)*inversesqrt(max(1.e-8,dot(d.xz,d.xz)*dot(solar.xz,solar.xz)));
+    vec2 uv=sqrt(max(vec2(0.),vec2(.5-.5*az,d.y)));
+    return textureLod(skyView,uv*(31./32.)+.5/32.,0.).rgb;
+  }
+`
+
 // The sky table contains only the smooth scattering terms. Resolve the
 // half-degree bodies, point sources and auroral curtains at screen scale.
 export const dome = /* glsl */ `
-  uniform sampler2D skyView;
-  uniform vec3 solar, lunar, pole, disc;
-  uniform float sidereal, gain, aurora, seconds;
+  ${scattering}
+  uniform vec3 lunar, pole, disc;
+  uniform float sidereal, aurora, seconds;
   varying vec3 ray;
 
   // One star per cell. Brightness follows a steep power law, so a few
@@ -61,9 +74,7 @@ export const dome = /* glsl */ `
   }
 
   vec3 radiance(vec3 d){
-    float az=dot(d.xz,solar.xz)*inversesqrt(max(1.e-8,dot(d.xz,d.xz)*dot(solar.xz,solar.xz)));
-    vec2 uv=sqrt(max(vec2(0.),vec2(.5-.5*az,d.y)));
-    vec3 sky=texture2D(skyView,uv*(31./32.)+.5/32.).rgb;
+    vec3 sky=skyScatter(d);
     float pixel=length(dFdy(d));
     float edge=clamp(pixel*.6,.00004,.002);
     float angle=length(d-solar);

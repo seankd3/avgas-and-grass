@@ -1,3 +1,4 @@
+import { scattering } from '../sky/dome'
 import { cumulus } from './clouds'
 
 const sharedUniforms = /* glsl */ `
@@ -45,9 +46,17 @@ const sharedUniforms = /* glsl */ `
     return exp(-.00015*wxHaze.w*depth);
   }
 
+  float wxClearAir(float limit,float slope){
+    float height=max(cameraPosition.y+slope*limit,0.);
+    return exp(-limit*.000099*exp(-height*.00042))*(1.-smoothstep(19000.,23500.,limit));
+  }
+
   float wxLowTau(vec3 eye,vec3 d,float base,float rim,float path,out vec2 low){
     float lo=cameraPosition.y<0. ? -(base+rim) : -80.;
     low=wxInterval(lo,base+rim,d.y,path);
+    // Clear rays entirely above the valley miss even the tallest mist
+    // lobes (eight scale heights). Leave both legs of mirror rays intact.
+    if(wxHaze.x==0. && wxHaze.y<=.05 && min(eye.y,eye.y+d.y*path)>720.) return 0.;
     float lowLen=low.y-low.x;
     float tau=0.;
     if(lowLen>0. && (wxHaze.x+wxHaze.y)>1e-5){
@@ -76,6 +85,7 @@ const sharedUniforms = /* glsl */ `
 export const airSurface = /* glsl */ `
   uniform highp sampler3D wxVolume;
   ${sharedUniforms}
+  ${scattering}
 
   vec4 wxIntegrate(vec3 surface,vec3 d,float limit){
     vec3 eye=cameraPosition-vec3(wxDrift.x,0.,wxDrift.y);
@@ -85,18 +95,23 @@ export const airSurface = /* glsl */ `
     float rim=wxRim();
     vec3 haze=wxAir*vec3(.75,.88,1.08)+vec3(.16,.115,.062)*sunward;
     float aerial=wxAerial(limit,d.y);
-    vec3 scatter=haze*(1.-aerial);
-    // Clear-air perspective for world surfaces.
-    float clearAir=exp(-limit*.000099*exp(-max(cameraPosition.y+d.y*limit,0.)*.00042));
-    vec3 clearTint=vec3(.157,.227,.323);
-    if(limit>4000.){
-      vec3 horizon=mix(vec3(.68,.72,.76),vec3(1.,.66,.37),.35+.65*mu);
-      vec3 sky=mix(vec3(.036,.145,.34),vec3(.29,.54,.79),exp(-2.9*max(d.y,0.)));
-      vec3 airCol=mix(sky,horizon,exp(-7.2*max(d.y,0.)))+vec3(1.,.65,.32)*.34*pow(mu,7.);
-      clearTint=mix(clearTint,airCol,smoothstep(4000.,21000.,limit));
-      clearAir*=1.-smoothstep(19000.,23500.,limit);
+    // The sky table carries its own exposure. Only the near blue air
+    // and weather palettes need conversion by the incident light.
+    float clearAir=wxClearAir(limit,d.y);
+    vec3 clearTint=wxLight*vec3(.157,.227,.323);
+    if(limit>4000. || (solar.y<.12 && limit>2500.)){
+      vec3 background=skyScatter(d)*gain;
+      clearTint=mix(clearTint,background,smoothstep(4000.,21000.,limit));
+      // Bound the warm fill against the anti-solar sky by the start of
+      // the far blend. Only terrain gets a ceiling on its own radiance:
+      // lamps and the mirror's reflected sky must stay independent.
+      float dusk=(1.-smoothstep(.015,.12,solar.y))*smoothstep(2500.,4000.,limit);
+      clearTint=mix(clearTint,min(clearTint,background),dusk);
+      #ifdef WX_TERRAIN
+        surface=mix(surface,min(surface,background),dusk);
+      #endif
     }
-    scatter+=clearTint*(1.-clearAir)*aerial;
+    vec3 scatter=wxLight*haze*(1.-aerial)+clearTint*(1.-clearAir)*aerial;
     aerial*=clearAir;
     // Apply low-altitude mist/shower up to the cloud-slab entry so the surface
     // result stays C0-continuous across the slab boundary; the quarter-res
@@ -118,7 +133,7 @@ export const airSurface = /* glsl */ `
     }
     float lowTrans=exp(-tau);
     float trans=aerial*lowTrans;
-    return vec4(surface*trans+wxLight*mix(haze,scatter,lowTrans),trans);
+    return vec4(surface*trans+mix(wxLight*haze,scatter,lowTrans),trans);
   }
 `
 
@@ -237,17 +252,8 @@ export const air = /* glsl */ `
     vec3 scatter=haze*(1.-aerial)*cloud.a;
     if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));
     #ifndef WX_SKY
-      float clearAir=exp(-limit*.000099*exp(-max(cameraPosition.y+d.y*limit,0.)*.00042));
-      vec3 clearTint=vec3(.157,.227,.323);
-      if(limit>4000.){
-        vec3 horizon=mix(vec3(.68,.72,.76),vec3(1.,.66,.37),.35+.65*mu);
-        vec3 sky=mix(vec3(.036,.145,.34),vec3(.29,.54,.79),exp(-2.9*max(d.y,0.)));
-        vec3 airCol=mix(sky,horizon,exp(-7.2*max(d.y,0.)))+vec3(1.,.65,.32)*.34*pow(mu,7.);
-        clearTint=mix(clearTint,airCol,smoothstep(4000.,21000.,limit));
-        clearAir*=1.-smoothstep(19000.,23500.,limit);
-      }
-      scatter+=clearTint*(1.-clearAir)*aerial*cloud.a;
-      aerial*=clearAir;
+      // The only non-sky caller of the full march is transmission debug.
+      aerial*=wxClearAir(limit,d.y);
     #endif
     vec2 low;
     float tau=wxLowTau(eye,d,base,rim,path,low);

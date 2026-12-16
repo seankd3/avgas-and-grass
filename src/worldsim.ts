@@ -125,12 +125,27 @@ function bed(data: Region, i: number) {
   return data.head[i] - depth(data.water[i])
 }
 
-export function elevation(data: Region, x: number, z: number) {
+export function elevation(data: Region, x: number, z: number, waterDepth = Math.max(0, signedInland(x, z, data))) {
   const u = (x + limit) / 20, v = (z + limit) / 20
   const a = Math.floor(u), b = Math.floor(v)
   const i = b * width + a, tx = u - a, tz = v - b
-  return ((1 - tz) * ((1 - tx) * bed(data, i) + tx * bed(data, i + 1))
+  const terrain = ((1 - tz) * ((1 - tx) * bed(data, i) + tx * bed(data, i + 1))
     + tz * ((1 - tx) * bed(data, i + width) + tx * bed(data, i + width + 1))) * 0.1
+  const w = data.water
+  if (!(channel(w[i]) || channel(w[i+1]) || channel(w[i+width]) || channel(w[i+width+1]))) return terrain
+
+  // A diagonal stream crosses a cell between two high, dry corners. Using
+  // the bilinear bed there sends the river uphill every 20 m. Interpolate
+  // hydraulic head only between stream nodes, then cut the same signed
+  // channel used by contact and the renderer. Ease back into the dry bank.
+  const a0 = (1-tx)*(1-tz)*channel(w[i]), a1 = tx*(1-tz)*channel(w[i+1])
+  const b0 = (1-tx)*tz*channel(w[i+width]), b1 = tx*tz*channel(w[i+width+1])
+  const weight = a0 + a1 + b0 + b1
+  if (!weight) return terrain
+  const head = data.head
+  const level = .1 * (a0*head[i] + a1*head[i+1] + b0*head[i+width] + b1*head[i+width+1]) / weight
+  const t = Math.min(1, weight / .3)
+  return terrain + (level - waterDepth - terrain) * t*t*(3-2*t)
 }
 
 function channel(code: number) {
@@ -168,12 +183,12 @@ export function freshwaterKind(x: number, z: number) {
 
 // Continue the water plane below the bank. Clamping here would snap the
 // shoreline to the next dry vertex of the terrain mesh.
-export function signedInland(x: number, z: number) {
-  if (!region || Math.abs(x) >= limit || Math.abs(z) >= limit) return -0.25
+export function signedInland(x: number, z: number, data = region) {
+  if (!data || Math.abs(x) >= limit || Math.abs(z) >= limit) return -0.25
   const u = (x + limit) / 20, v = (z + limit) / 20
   const a = Math.floor(u), b = Math.floor(v)
   const i = b * width + a, tx = u - a, tz = v - b
-  const w = region.water
+  const w = data.water
   const nw = depth(w[i]), ne = depth(w[i+1]), sw = depth(w[i+width]), se = depth(w[i+width+1])
   if (!(nw || ne || sw || se)) return -0.25
   const h = (1-tz)*((1-tx)*nw+tx*ne) + tz*((1-tx)*sw+tx*se)
@@ -189,9 +204,23 @@ export function inland(x: number, z: number) {
   return Math.max(0, signedInland(x, z))
 }
 
-export function runoff(x: number, z: number) {
+export function runoff(x: number, z: number, followStream = false) {
   if (!region || Math.abs(x) > limit || Math.abs(z) > limit) return
-  const i = Math.round((z + limit) / 20) * width + Math.round((x + limit) / 20)
+  const u = (x + limit) / 20, v = (z + limit) / 20
+  let i = Math.round(v) * width + Math.round(u)
+  // The reconstructed bank can be nearer a dry corner than either
+  // stream node. Do not switch off the current halfway down each link.
+  if (followStream && !channel(region.water[i])) {
+    const a = Math.floor(u), b = Math.floor(v)
+    let best = Infinity
+    for (let j = b; j <= b + 1; j++) for (let k = a; k <= a + 1; k++) {
+      const d = (u-k)**2 + (v-j)**2
+      if (d < best && channel(region.water[j*width+k])) {
+        i = j*width+k
+        best = d
+      }
+    }
+  }
   const flow = region.flow[i], water = region.water[i]
   return { angle: (flow & 7) * Math.PI / 4, area: 2 ** ((flow >> 3) / 2), stream: water > 220 && water < 255 }
 }

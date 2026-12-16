@@ -1,3 +1,6 @@
+import { smooth } from '../land'
+import { scattering } from '../sky/dome'
+import { cameraImage } from '../render/post/camera'
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { shoulders } from '../env/shoulders'
@@ -290,4 +293,72 @@ it('integrates mirrored aerial legs accurately, eliminates whiteout wind leak, a
     (o) => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry,
   ) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
   sky.material.dispose()
+})
+
+it('bounds the 20.75 h mountains by the exposed dome along each clear ray, including the anti-solar belt', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const ground = new T.MeshLambertMaterial()
+  scene.add(new T.Mesh(new T.BufferGeometry().setAttribute('biome', new T.Float32BufferAttribute([], 4)), ground))
+  camera.position.set(-2350, 810, 21850)
+  camera.lookAt(-600, 250, 25900)
+  system.clock.setTime(20.75)
+  system.update(camera)
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as
+    T.Mesh<T.SphereGeometry, T.ShaderMaterial>
+  const { uniforms, fragmentShader: source } = compile(ground, T.ShaderLib.lambert)
+  for (const key of ['skyView', 'solar', 'gain']) expect(uniforms[key]).toBe(sky.material.uniforms[key])
+  expect(source).toContain('#define WX_TERRAIN')
+  expect(source).toContain(scattering)
+  expect(sky.material.fragmentShader).toContain(scattering)
+  // Run the compiled clear-air blend channel by channel, at actual texel
+  // centres of the warped sky table. No clouds or low fog at this height.
+  const clear = source.match(/float wxClearAir\([^)]*\)\{([^}]+)\}/)![1]
+  const blend = source.slice(source.indexOf('float clearAir='), source.indexOf('// Apply low-altitude'))
+  const evaluate = new Function('smoothstep', 'limit', 'd', 'solar', 'gain', 'skyScatter', 'surface', 'wxLight', 'blue',
+    `const {exp,max,min}=Math, mix=(a,b,t)=>a+(b-a)*t, cameraPosition={y:810}, haze=0;
+     let aerial=1;
+     function wxClearAir(limit,slope){${clear.replaceAll('float ', 'let ')}}
+     ${blend.replace(/#(ifdef WX_TERRAIN|endif)/g, '').replace(/(float|vec3) /g, 'let ').replace('vec3(.157,.227,.323)', 'blue')}
+     return surface*aerial+scatter;`)
+  const data = uniforms.skyView.value.image.data as Uint16Array
+  const gain = uniforms.gain.value, solar = uniforms.solar.value
+  let excess = -Infinity, error = 0
+  for (const distance of [4000, 6500, 12000, 19000, 23500]) for (let j = 0; j <= 12; j++) for (let i = 0; i < 32; i++) {
+    const ray = { y: (j / 31) ** 2 }
+    let difference = 0
+    for (const [c, weight] of [.2126, .7152, .0722].entries()) {
+      const texel = T.DataUtils.fromHalfFloat(data[4 * (j * 32 + i) + c])
+      const result = evaluate(smooth, distance, ray, solar, gain, () => texel, 1, uniforms.wxLight.value.toArray()[c], [.157,.227,.323][c])
+      difference += weight * (result - texel * gain)
+    }
+    excess = Math.max(excess, difference)
+    if (distance === 23500) error = Math.max(error, Math.abs(difference))
+  }
+  expect(excess).toBeLessThan(1e-6)
+  expect(error).toBeLessThan(1e-6)
+  sky.material.dispose()
+})
+
+it('closes residual sky and ridge contrast only in an opaque snow deck', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system, clouds } = weather(scene, new T.Texture())
+  const volume = clouds.volumetric
+  const renderer = { getRenderTarget: () => null, setRenderTarget() {}, render() {} } as unknown as T.WebGLRenderer
+  const body = cameraImage(false).match(/float whiteout\([^)]*\)\{([^}]+)\}/)![1]
+  const weight = new Function('smoothstep', 'snow', 'z', 'trans', body)
+  function cover(y: number, z: number, trans: number) {
+    camera.position.set(12, y, -264)
+    camera.updateMatrixWorld()
+    system.update(camera)
+    volume.renderSky(renderer, camera, 800, 600)
+    return weight(smooth, volume.whiteout, z, trans)
+  }
+  system.set('snow', 0)
+  for (const z of [900, 8000, 26000]) expect(cover(320, z, .0119)).toBe(1)
+  expect(cover(320, 100, .01)).toBe(0)
+  expect(cover(320, 8000, .15)).toBe(0)
+  expect(cover(1300, 8000, .01)).toBe(0)
+  system.set('clear', 0)
+  expect(cover(1700, 8000, .01)).toBe(0)
 })

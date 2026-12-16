@@ -3,8 +3,8 @@ import { reconstruct } from '../upscale'
 import { bilateral, depth } from './occlusion'
 
 export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstruct) + depth + (temporal ? 'uniform sampler2D contact;\n' : bilateral) + /* glsl */ `
-  uniform sampler2D closeBloom, wideBloom, wxSceneCloud;
-  uniform float sharpness, wxHasSceneCloud, wxMinBound;
+  uniform sampler2D closeBloom, wideBloom, wxSceneCloud, wxSkyCloud;
+  uniform float sharpness, wxHasSceneCloud, wxMinBound, wxSnow;
   uniform vec2 wxSlabRel;
   uniform vec3 sunUV, wxViewY;
   uniform float aspect;
@@ -54,17 +54,17 @@ export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstr
     ivec2 c01 = clamp(cell + ivec2(0, 1), ivec2(0), qMax);
     ivec2 c11 = clamp(cell + ivec2(1, 1), ivec2(0), qMax);
     vec2 stepQ = 1. / qSize;
-    float z00 = texture2D(contact, (vec2(c00) + .5) * stepQ).g;
-    float z10 = texture2D(contact, (vec2(c10) + .5) * stepQ).g;
-    float z01 = texture2D(contact, (vec2(c01) + .5) * stepQ).g;
-    float z11 = texture2D(contact, (vec2(c11) + .5) * stepQ).g;
+    float z00 = textureLod(contact, (vec2(c00) + .5) * stepQ, 0.).g;
+    float z10 = textureLod(contact, (vec2(c10) + .5) * stepQ, 0.).g;
+    float z01 = textureLod(contact, (vec2(c01) + .5) * stepQ, 0.).g;
+    float z11 = textureLod(contact, (vec2(c11) + .5) * stepQ, 0.).g;
     float tol = .08 * z + 12.;
     float zMax = max(max(z00, z10), max(z01, z11));
     float dMax = max(max(abs(z00 - z), abs(z10 - z)), max(abs(z01 - z), abs(z11 - z)));
     // On smooth terrain interiors all four bilateral weights are ~1, so one
     // hardware bilinear tap replaces four RGBA16F fetches.
     if (zMax < skyCut && dMax < .25 * tol) {
-      vec4 sc = texture2D(wxSceneCloud, uv);
+      vec4 sc = textureLod(wxSceneCloud, uv, 0.);
       return c * sc.a + sc.rgb;
     }
     float invTol = 1. / tol;
@@ -94,6 +94,23 @@ export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstr
     vec4 sc = sum / wSum;
     return c * sc.a + sc.rgb;
   }
+  // At an opaque snow horizon the reconstruction filter can mix sky
+  // and terrain before the bilateral pass rejects all four depth taps.
+  // Resolve both sides from the same unoccluded cloud integral instead.
+  float whiteout(float snow, float z, float trans){
+    return smoothstep(.7,1.,snow)*smoothstep(450.,900.,z)*(1.-smoothstep(.012,.035,trans));
+  }
+  vec3 atmosphere(vec3 c, vec2 uv, float z){
+    if(wxHasSceneCloud>.5 && wxSnow>.7 && z>450.){
+      vec4 sky=textureLod(wxSkyCloud,uv,0.);
+      float weight=whiteout(wxSnow,z,sky.a);
+      // Close the small residual left by the stratus early exit.
+      vec3 opaque=sky.rgb/max(.001,1.-sky.a);
+      if(weight>=1.) return opaque;
+      return mix(applySceneCloud(c,uv,z),opaque,weight);
+    }
+    return applySceneCloud(c,uv,z);
+  }
   void main() {
     vec3 c = resolveImage(sharpness);
     #ifdef MOTION
@@ -102,7 +119,7 @@ export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstr
     vec2 sourceUV = ${temporal ? 'vUv-jitter' : 'vUv'};
     float z = distanceAt(sourceUV);
     ${temporal ? '' : 'c *= 1. - obscurance(sourceUV, z);'}
-    c = applySceneCloud(c, sourceUV, z);
+    c = atmosphere(c, sourceUV, z);
     vec3 spill = mix(texture2D(closeBloom,sourceUV).rgb, texture2D(wideBloom,sourceUV).rgb,.64);
     c += .095 * spill + glare();
     // Cool skylight in the shade, straw-coloured sun on the gravel. Retain

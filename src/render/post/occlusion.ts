@@ -65,7 +65,7 @@ export const occlusion = depth + /* glsl */ `
 export const bilateral = /* glsl */ `
   uniform sampler2D contact;
   vec2 weightAO(vec2 uv, float z, float w) {
-    vec2 sampleAO = texture2D(contact, uv).rg;
+    vec2 sampleAO = textureLod(contact, uv, 0.).rg;
     float dz = (sampleAO.g - z) / (.035 + .012 * z);
     return vec2(sampleAO.r, 1.) * w / (1. + dz * dz);
   }

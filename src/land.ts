@@ -458,9 +458,10 @@ export function altitude(x: number, z: number) {
       const end = Math.abs(dz * s.cos - dx * s.sin) - s.length / 2
       weight *= smooth(0, 120, Math.max(across - 92, end - 780))
     }
-    const h = elevation(region, x, z)
+    const depth = inland(x, z)
+    const h = elevation(region, x, z, depth)
     const detail = (noise(x / 13, z / 13) - 0.5) * (0.08 + 1.6 * smooth(80, 800, h))
-    const y = Math.max(0.05, h + (inland(x, z) ? 0 : detail))
+    const y = Math.max(0.05, h + (depth ? 0 : detail))
     if (weight === 1) return y
     return blend(graded(x, z, d === Infinity ? bank(x, z) : d), y, weight)
   }

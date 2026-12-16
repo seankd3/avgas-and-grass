@@ -4,7 +4,7 @@
 // src/player needs to change.
 import { cap, chord, leadingZ, liftStruts, sightZ, span } from '../airframe/planform'
 import { jamb } from '../airframe/door'
-import { compile } from '../sim/parts/compile'
+import { compile, toBody } from '../sim/parts/compile'
 
 export type Point = readonly [number, number, number]
 export type Box = { at: Point; half: Point }
@@ -12,6 +12,11 @@ export type Rod = { a: Point; b: Point; r: number }
 
 const { main, tail, track, width, radius, tailwheelRadius } = compile().gear
 const wheels: Point[] = [-track, track].map((x) => [x, main[1], -main[0]])
+// A station [arm, waterline, buttline] in inches (src/sim/parts/n72ak.ts) in this frame.
+const at = (station: [number, number, number]): Point => {
+  const [forward, up, right] = toBody(station)
+  return [right, up, -forward]
+}
 export const anchors = {
   // The right clamshell door's opening (the airplane's hinged panels are in src/airframe/door.ts),
   // and the handle on its lower half, closed.
@@ -54,6 +59,9 @@ export const anchors = {
   },
   // Main wheels, for swapping tires on foot.
   wheels,
+  // The gascolator's quick drain, poking out under the lower cowl just right of centre and ahead
+  // of the firewall (station −24): clear of the gear legs, the prop, the door and the cargo pod.
+  sump: at([-27, -17.5, 4]),
   // Collision hull for walking around the aircraft.
   hull: [
     { at: [0, 0.33, -0.5], half: [0.4, 0.72, 1.38] }, // engine and cabin

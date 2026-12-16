@@ -1,0 +1,192 @@
+import { describe, expect, it } from 'vitest'
+import { delivered, drumDose, squawks, workOrder, type Condition } from '../economy'
+import * as machine from '../machine'
+import { Career, freshState } from '../model'
+import { systemsNotes } from '../paper'
+import { load, migrate, save, saveKey } from '../save'
+import { createSystems, healthy, type SystemsWear } from '../../systems'
+import { flat, places } from './fixtures'
+
+class Memory {
+  data = new Map<string, string>()
+  getItem(k: string) {
+    return this.data.get(k) ?? null
+  }
+  setItem(k: string, v: string) {
+    this.data.set(k, v)
+  }
+  removeItem(k: string) {
+    this.data.delete(k)
+  }
+}
+
+const make = (seed = 7) => new Career(places, freshState(seed), { altitude: flat, story: false })
+// Every system worn enough to show: fouled plugs (leaded on the left), a glazed belt, a sulfated
+// battery, water in the sumps and a part-blocked screen.
+const worn = (): SystemsWear => ({
+  plugs: { left: { carbon: 0.3, lead: 0.2 }, right: { carbon: 0.25, lead: 0 } },
+  belt: 0.6,
+  battery: 0.5,
+  water: 0.04,
+  filter: 0.3,
+  hours: 812,
+})
+const jobs = ['plugs', 'alternator', 'battery', 'fuel-sump', 'fuel-filter'] as const
+
+describe('systems wear in the save', () => {
+  it('round-trips the wear through a save', () => {
+    const store = new Memory()
+    const c = make()
+    c.state.plane = { ...c.state.plane, wear: worn() }
+    expect(save(store, c.state)).toBe(true)
+    const back = load(store, 99)
+    expect(back.note).toBe('loaded')
+    expect(back.state.plane.wear).toEqual(worn())
+  })
+  it('loads a version 3 save from before wear was kept as a healthy machine', () => {
+    const old = JSON.parse(JSON.stringify(freshState(4)))
+    delete old.plane.wear
+    const store = new Memory()
+    store.setItem(saveKey, JSON.stringify(old))
+    const back = load(store, 4)
+    expect(back.note).toBe('loaded')
+    expect(back.state.version).toBe(3)
+    expect(back.state.plane.wear).toEqual(healthy())
+    expect(back.state.plane.airframe).toBe(old.plane.airframe)
+  })
+  it('reads malformed wear back as new, field by field', () => {
+    const old = JSON.parse(JSON.stringify(freshState(4)))
+    old.plane.wear = { belt: 'slipping', battery: 0.4, water: -3, plugs: null }
+    const s = migrate(old, 4)
+    expect(s.plane.wear).toEqual({ ...healthy(), battery: 0.4 })
+  })
+  it('starts each new career with its own healthy machine', () => {
+    const a = freshState(1),
+      b = freshState(2)
+    expect(a.plane.wear).toEqual(healthy())
+    expect(a.plane.wear).not.toBe(b.plane.wear)
+    expect(a.plane.wear).not.toBe(delivered.wear)
+  })
+})
+
+describe("Hank's squawk sheet", () => {
+  it('lists every diagnosed system and nothing on a healthy one', () => {
+    expect(squawks(delivered)).toEqual([])
+    const plane: Condition = { ...delivered, wear: worn() }
+    const due = squawks(plane)
+    for (const j of jobs) expect(due).toContain(j)
+    const notes = systemsNotes(plane.wear, 5)
+    expect(notes.plugs).toMatch(/^Mag drop L \d+ R \d+ rpm, leaded, pull them$/)
+    expect(notes.alternator).toMatch(/Belt/)
+    expect(notes.battery).toMatch(/^Holds 6\d%, (\d+\.\d V cranking|starter only clicks)$/)
+    expect(notes['fuel-sump']).toBe('40 cc water in the sumps')
+    expect(notes['fuel-filter']).toMatch(/^Screen 30% blocked, passes \d+ L\/h$/)
+    expect(systemsNotes(healthy(), 5)).toEqual({})
+  })
+  it('notes water past the gascolator', () => {
+    expect(systemsNotes({ ...healthy(), water: 0.25 }, 5)['fuel-sump']).toBe('250 cc water in the sumps, past the gascolator')
+  })
+  it('prices systems work at shop rates, and nothing when it is in order', () => {
+    const plane: Condition = { ...delivered, wear: worn() }
+    expect(workOrder(plane, 'battery')).toEqual({ cost: 213, hours: 1 })
+    expect(workOrder(plane, 'fuel-sump')).toEqual({ cost: 24, hours: 0.5 })
+    for (const j of jobs) expect(workOrder(delivered, j)).toEqual({ cost: 0, hours: 0 })
+    // The 100-hour bills the parts of what it finds; on a healthy machine it is the plain inspection.
+    const inspection = { ...plane, sinceInspection: 104 }
+    expect(workOrder({ ...inspection, wear: healthy() }, 'inspection').cost).toBe(660)
+    expect(workOrder(inspection, 'inspection').cost).toBe(660 + 24 + 38 + 165 + 0 + 6)
+  })
+  it('clears each job, charging money, taking time and leaving the rest', () => {
+    const c = make()
+    c.state.plane = { ...c.state.plane, wear: worn() }
+    for (const j of jobs) {
+      const before = c.state.plane.wear
+      const m = c.money,
+        t = c.state.minutes
+      expect(c.repair(j)).toBe(true)
+      expect(c.state.plane.wear).not.toBe(before)
+      expect(squawks(c.state.plane)).not.toContain(j)
+      expect(c.money).toBeLessThan(m)
+      expect(c.state.minutes).toBeGreaterThan(t)
+      expect(c.repair(j)).toBe(false)
+    }
+    expect(c.state.plane.wear).toEqual({ ...healthy(), hours: 812 })
+    expect(c.state.ledger.at(-1)?.memo).toMatch(/^Hank: gascolator screen cleaned/)
+  })
+  it('services every worn system at the 100-hour', () => {
+    const c = make()
+    c.state.plane = { ...c.state.plane, sinceInspection: 104, wear: worn() }
+    const m = c.money
+    expect(c.repair('inspection')).toBe(true)
+    expect(c.money).toBe(m - (660 + 233))
+    expect(c.state.plane.sinceInspection).toBe(0)
+    expect(squawks(c.state.plane)).toEqual([])
+  })
+  it('services the live machine with the career, battery charge and line water too', () => {
+    const c = make()
+    const systems = createSystems()
+    systems.wear = worn()
+    systems.electrics.charge = 1
+    systems.fuel.water = 0.05
+    expect(squawks(c.state.plane)).toEqual([])
+    expect(machine.repair(c, 'battery', systems)).toBe(true)
+    expect(systems.wear.battery).toBe(0)
+    expect(systems.electrics.charge).toBeGreaterThan(100)
+    expect(c.state.plane.wear).toEqual(systems.wear)
+    // The squawk sheet's top line is what the career sees on the live machine.
+    machine.pull(c, systems)
+    expect(squawks(c.state.plane)).toEqual(expect.arrayContaining(['plugs', 'alternator', 'fuel-sump', 'fuel-filter']))
+    c.state.plane = { ...c.state.plane, sinceInspection: 104 }
+    expect(machine.repair(c, 'inspection', systems)).toBe(true)
+    expect(systems.wear).toEqual({ ...healthy(), hours: 812 })
+    expect(systems.fuel.water).toBe(0)
+    expect(c.state.plane.wear).toEqual(systems.wear)
+    // Airframe work leaves the machine alone.
+    systems.wear.belt = 0.4
+    c.state.plane = { ...c.state.plane, gear: 0.5 }
+    expect(machine.repair(c, 'gear', systems)).toBe(true)
+    expect(systems.wear.belt).toBe(0.4)
+  })
+  it('puts a loaded career on the machine and saves what the flight wore', () => {
+    const c = make()
+    c.state.plane = { ...c.state.plane, wear: worn() }
+    const systems = createSystems()
+    machine.push(c, systems)
+    expect(systems.wear).toEqual(worn())
+    expect(systems.wear).not.toBe(c.state.plane.wear)
+    systems.wear.belt = 0.9
+    expect(c.state.plane.wear.belt).toBe(0.6)
+    machine.pull(c, systems)
+    expect(c.state.plane.wear.belt).toBe(0.9)
+  })
+})
+
+describe('drum fuel', () => {
+  it("comes clean from Hank's drums and brings water and dirt from the bush", () => {
+    const c = make()
+    const systems = createSystems()
+    machine.push(c, systems)
+    machine.refuel(c, 60, 'spruce-creek', systems)
+    expect(systems.wear).toEqual(healthy())
+    machine.refuel(c, 60, 'nikolai-village', systems)
+    expect(systems.wear.water).toBeCloseTo(0.024)
+    expect(systems.wear.filter).toBeCloseTo(0.03)
+    expect(c.state.plane.wear).toEqual(systems.wear)
+    // One fill shows in the sump; it takes several before water gets past the gascolator.
+    expect(squawks(c.state.plane)).toEqual(['fuel-sump'])
+    machine.refuel(c, 60, 'kettle-river-lodge', systems)
+    expect(systems.wear.water).toBeCloseTo(0.048)
+    expect(squawks(c.state.plane)).toEqual(['fuel-sump', 'fuel-filter'])
+    expect(systemsNotes(c.state.plane.wear, 10)['fuel-sump']).toBe('48 cc water in the sumps')
+  })
+  it('doses in proportion to the litres, and nothing where no fuel is sold', () => {
+    expect(drumDose('village', 30)).toEqual({ water: 0.012, sediment: 0.015 })
+    expect(drumDose('base', 200)).toEqual({ water: 0, sediment: 0 })
+    const c = make()
+    expect(c.refuel(40, 'caribou-bench-mine')).toBe(0)
+    expect(c.state.plane.wear).toEqual(healthy())
+    // Without a live machine the career's own record takes the dose.
+    c.refuel(50, 'nikolai-village')
+    expect(c.state.plane.wear.water).toBeCloseTo(0.02)
+  })
+})

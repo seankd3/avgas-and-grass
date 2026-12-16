@@ -3,6 +3,8 @@
 import type { CustomerId } from './cast'
 import { cub, type Equipment } from './loadsheet'
 import { damaged, estimate, intact, type State as Damage } from '../sim/damage'
+import { diagnoseSystems, healthy, readWear, serviceSystem, type ServiceJob, type ServiceTarget, type SystemsWear } from '../systems/maintenance'
+import type { PlaceType } from './places'
 
 export interface Entry {
   at: number // game minutes
@@ -104,6 +106,8 @@ export function outcomeDelta(r: { late: boolean; damage: number; failed: boolean
 
 // The airplane's condition. Each part is 0 (failed) to 1 (new); the engine wears by the hour.
 // `damage` is what it has hit, part by part (src/sim/damage): the flight model flies with it.
+// `wear` is its systems' wear by cause (src/systems/maintenance): the flight wears it in place, and
+// the career keeps the copy that is saved.
 export interface Condition {
   airframe: number
   gear: number
@@ -112,16 +116,38 @@ export interface Condition {
   smoh: number // engine hours since major overhaul
   sinceInspection: number // hours since the last 100-hour inspection
   damage: Damage
+  wear: SystemsWear
 }
-// A new career's airplane. Copy its damage too: the flight model changes that in place.
-export const delivered: Condition = { airframe: 0.94, gear: 0.9, tires: 0.72, prop: 0.95, smoh: 1460, sinceInspection: 71, damage: intact() }
+// A new career's airplane. Copy its damage and wear too: the flight model changes them in place.
+export const delivered: Condition = { airframe: 0.94, gear: 0.9, tires: 0.72, prop: 0.95, smoh: 1460, sinceInspection: 71, damage: intact(), wear: healthy() }
 export const tbo = 2000
 export const engineHealth = (c: Condition) => clamp(1 - Math.max(0, c.smoh - 1200) / (tbo * 0.75), 0.25, 1)
 
-export type Work = 'damage' | 'airframe' | 'gear' | 'tires' | 'prop' | 'overhaul' | 'inspection'
+// Hank's systems work (src/systems/maintenance's jobs): parts in 1997 dollars, his hours, what
+// the squawk sheet calls it and how it reads on the ledger.
+export const service = {
+  plugs: { title: 'SPARK PLUGS', parts: 24, hours: 1.5, memo: 'plugs pulled, cleaned, gapped and rotated' },
+  alternator: { title: 'ALTERNATOR BELT', parts: 38, hours: 1, memo: 'alternator belt replaced and tensioned' },
+  battery: { title: 'BATTERY', parts: 165, hours: 1, memo: 'Gill G-35 battery, replaced and charged' },
+  'fuel-sump': { title: 'WATER IN FUEL', parts: 0, hours: 0.5, memo: 'sumps and gascolator drained' },
+  'fuel-filter': { title: 'GASCOLATOR SCREEN', parts: 6, hours: 1, memo: 'gascolator screen cleaned, new bowl gasket' },
+} as const satisfies Record<ServiceJob, { title: string; parts: number; hours: number; memo: string }>
+export const isService = (w: Work): w is ServiceJob => w in service
+// The systems target a work order services on the airplane: its own job, or all of them at the
+// 100-hour, which Hank does as an annual.
+export function serviceTarget(w: Work): ServiceTarget | undefined {
+  return w === 'inspection' ? 'all' : isService(w) ? w : undefined
+}
+// The work done on a copy of the wear: the airplane's own record is never changed in place.
+function serviced(wear: SystemsWear, target: ServiceTarget) {
+  const copy = readWear(wear)
+  return { wear: copy, done: serviceSystem(copy, target) }
+}
+
+export type Work = 'damage' | 'airframe' | 'gear' | 'tires' | 'prop' | 'overhaul' | 'inspection' | ServiceJob
+const shop = 48 // $/h
 // Parts and labor in 1997 dollars, and how many hours Hank needs.
 export function workOrder(c: Condition, w: Work) {
-  const shop = 48 // $/h
   switch (w) {
     case 'damage': {
       const e = estimate(c.damage)
@@ -143,8 +169,17 @@ export function workOrder(c: Condition, w: Work) {
     }
     case 'overhaul':
       return { cost: c.smoh < 50 ? 0 : 14500, hours: c.smoh < 50 ? 0 : 40 }
-    case 'inspection':
-      return { cost: c.sinceInspection < 1 ? 0 : 420 + 5 * shop, hours: c.sinceInspection < 1 ? 0 : 5 }
+    case 'inspection': {
+      if (c.sinceInspection < 1) return { cost: 0, hours: 0 }
+      // The labor of whatever systems work it finds is in the inspection's hours; the parts are billed.
+      const parts = serviced(c.wear, 'all').done.reduce((t, j) => t + service[j].parts, 0)
+      return { cost: 420 + 5 * shop + parts, hours: 5 }
+    }
+    default: {
+      if (!serviced(c.wear, w).done.length) return { cost: 0, hours: 0 }
+      const s = service[w]
+      return { cost: Math.round(s.parts + s.hours * shop), hours: s.hours }
+    }
   }
 }
 export function repaired(c: Condition, w: Work): Condition {
@@ -152,12 +187,23 @@ export function repaired(c: Condition, w: Work): Condition {
     case 'overhaul':
       return { ...c, smoh: 0 }
     case 'inspection':
-      return { ...c, sinceInspection: 0 }
+      return { ...c, sinceInspection: 0, wear: serviced(c.wear, 'all').wear }
     case 'damage':
       return { ...c, damage: intact() }
-    default:
+    case 'airframe':
+    case 'gear':
+    case 'tires':
+    case 'prop':
       return { ...c, [w]: 1 }
+    default:
+      return { ...c, wear: serviced(c.wear, w).wear }
   }
+}
+// The systems work the airplane's wear calls for, worst first (src/systems/maintenance's findings,
+// in standard air: which jobs are due does not depend on the weather, only how they show).
+export function systemsDue(wear: SystemsWear): ServiceJob[] {
+  const findings = diagnoseSystems(wear).findings.sort((a, b) => b.severity - a.severity)
+  return [...new Set(findings.map((f) => f.job))]
 }
 // What the squawk sheet asks for, worst first.
 export function squawks(c: Condition): Work[] {
@@ -166,11 +212,34 @@ export function squawks(c: Condition): Work[] {
     ['airframe', c.airframe < 0.85],
     ['gear', c.gear < 0.8],
     ['prop', c.prop < 0.85],
+    ...systemsDue(c.wear).map((j): [Work, boolean] => [j, true]),
     ['tires', c.tires < 0.45],
     ['inspection', c.sinceInspection >= 100],
     ['overhaul', c.smoh >= tbo],
   ]
   return list.filter(([, due]) => due).map(([w]) => w)
+}
+
+// Avgas from a drum brings water and dirt aboard with it, per litre drawn: none from Hank's
+// filtered drums at the base, a little from a town's fuel truck, more from a village's or a
+// lodge's drums standing out in the weather. Water is litres per litre; sediment is the share of
+// the gascolator screen it blocks. A full 60 L fill from a drum leaves about 0.025 L in the sumps,
+// a quarter of what the gascolator traps, so it shows on the sump drain long before the engine coughs.
+export const drumFuel: Record<PlaceType, { water: number; sediment: number }> = {
+  base: { water: 0, sediment: 0 },
+  town: { water: 0.00008, sediment: 0.0001 },
+  village: { water: 0.0004, sediment: 0.0005 },
+  lodge: { water: 0.0004, sediment: 0.0005 },
+  mine: { water: 0.0006, sediment: 0.0008 },
+  camp: { water: 0.0006, sediment: 0.0008 },
+  bar: { water: 0.0006, sediment: 0.0008 },
+  strip: { water: 0.0006, sediment: 0.0008 },
+  lake: { water: 0.0006, sediment: 0.0008 },
+}
+export function drumDose(type: PlaceType, liters: number) {
+  const d = drumFuel[type]
+  const l = Math.max(0, liters)
+  return { water: d.water * l, sediment: d.sediment * l }
 }
 
 // Landing loads: vertical speed at touchdown in m/s.

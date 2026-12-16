@@ -217,6 +217,80 @@ it.each([
   model.dispose()
 })
 
+function triIntersects(a0: T.Vector3, a1: T.Vector3, a2: T.Vector3, b0: T.Vector3, b1: T.Vector3, b2: T.Vector3) {
+  const segTri = (p: T.Vector3, q: T.Vector3, v0: T.Vector3, v1: T.Vector3, v2: T.Vector3) => {
+    const dir = q.clone().sub(p)
+    const e1 = v1.clone().sub(v0), e2 = v2.clone().sub(v0)
+    const h = dir.clone().cross(e2)
+    const a = e1.dot(h)
+    if (Math.abs(a) < 1e-10) return false
+    const f = 1 / a
+    const s = p.clone().sub(v0)
+    const u = f * s.dot(h)
+    if (u <= 1e-6 || u >= 1 - 1e-6) return false
+    const r = s.clone().cross(e1)
+    const v = f * dir.dot(r)
+    if (v <= 1e-6 || u + v >= 1 - 1e-6) return false
+    const t = f * e2.dot(r)
+    return t > 1e-6 && t < 1 - 1e-6
+  }
+  return (
+    segTri(a0, a1, b0, b1, b2) || segTri(a1, a2, b0, b1, b2) || segTri(a2, a0, b0, b1, b2) ||
+    segTri(b0, b1, a0, a1, a2) || segTri(b1, b2, a0, a1, a2) || segTri(b2, b0, a0, a1, a2)
+  )
+}
+
+function selfIntersections(g: T.BufferGeometry, indexCount = g.index!.count) {
+  const p = g.getAttribute('position'), idx = g.index!.array
+  const parent = Int32Array.from({ length: p.count }, (_, i) => i)
+  const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])))
+  for (let i = 0; i < indexCount; i += 3) {
+    parent[find(idx[i])] = find(idx[i + 1])
+    parent[find(idx[i + 1])] = find(idx[i + 2])
+  }
+  const comps = new Map<number, number[]>()
+  for (let i = 0; i < indexCount; i += 3) {
+    const r = find(idx[i])
+    let list = comps.get(r)
+    if (!list) comps.set(r, (list = []))
+    list.push(i)
+  }
+  let hits = 0
+  for (const starts of comps.values()) {
+    const tris = starts.map((i) => {
+      const a = idx[i], b = idx[i + 1], c = idx[i + 2]
+      const va = new T.Vector3().fromBufferAttribute(p, a)
+      const vb = new T.Vector3().fromBufferAttribute(p, b)
+      const vc = new T.Vector3().fromBufferAttribute(p, c)
+      return [a, b, c, va, vb, vc, new T.Box3().setFromPoints([va, vb, vc])] as const
+    })
+    for (let i = 0; i < tris.length; i++) {
+      const t1 = tris[i]
+      for (let j = i + 1; j < tris.length; j++) {
+        const t2 = tris[j]
+        if (!t1[6].intersectsBox(t2[6])) continue
+        if (t1[0] === t2[0] || t1[0] === t2[1] || t1[0] === t2[2] ||
+            t1[1] === t2[0] || t1[1] === t2[1] || t1[1] === t2[2] ||
+            t1[2] === t2[0] || t1[2] === t2[1] || t1[2] === t2[2]) continue
+        if (triIntersects(t1[3], t1[4], t1[5], t2[3], t2[4], t2[5])) hits++
+      }
+    }
+  }
+  return hits
+}
+
+it('keeps swept moose antlers and bird feathers free of intra-component self-intersections', () => {
+  const eagle = plumage(true).g
+  const raven = plumage(false).g
+  const mooseHead = buildParts('moose')[1]
+  expect(selfIntersections(eagle)).toBe(0)
+  expect(selfIntersections(raven)).toBe(0)
+  expect(selfIntersections(mooseHead, mooseHead.userData.skin)).toBe(0)
+  eagle.dispose()
+  raven.dispose()
+  mooseHead.dispose()
+})
+
 function expand(source: string): string {
   return source.replace(/#include <(\w+)>/g, (_, name: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[name]))
 }
@@ -230,34 +304,42 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     const base = coat ? T.ShaderLib.phong : T.ShaderLib.lambert
     const shader = { ...base, uniforms: {} } as T.WebGLProgramParametersWithUniforms
     material.onBeforeCompile(shader, {} as T.WebGLRenderer)
-    if (coat) expect(shader.fragmentShader.match(/texture2D\(peltNoise/g)).toHaveLength(3)
-    else expect(shader.vertexShader).toContain('wingOffset(')
+    if (coat) {
+      expect(shader.fragmentShader.match(/texture2D\(peltNoise/g)).toHaveLength(3)
+      // Wet catchlights must scale by available sky/ambient light so unlit scenes stay dark.
+      expect(shader.fragmentShader).toContain('skyLight * vec3(')
+    } else expect(shader.vertexShader).toContain('wingOffset(')
     for (const stage of ['vert', 'frag']) {
       const vertex = stage === 'vert'
       const source = expand(vertex ? shader.vertexShader : shader.fragmentShader)
       for (const sun of [0, 1]) {
-        const input = `#version 300 es
-          precision highp float;
-          precision highp int;
-          #define texture2D texture
-          #define average threeAverage
-          #define USE_COLOR
-          #define ${coat ? 'DOUBLE_SIDED' : 'USE_INSTANCING'}
-          #define varying ${vertex ? 'out' : 'in'}
-          #define attribute in
-          uniform mat4 viewMatrix, modelViewMatrix, projectionMatrix, modelMatrix;
-          uniform mat3 normalMatrix;
-          uniform vec3 cameraPosition;
-          uniform bool isOrthographic;
-          ${vertex ? `in vec3 position, normal, color;
-            in vec2 uv;
-            in mat4 instanceMatrix;` : `#define gl_FragColor fragColor
-            out vec4 fragColor;
-            vec4 linearToOutputTexel(vec4 c){return c;}`}
-          ${source.replace(/\bNUM_DIR_LIGHTS\b/g, String(sun)).replace(/\bNUM_\w+\b/g, '0')}
-        `
-        const result = spawnSync('glslangValidator', ['--stdin', '-S', stage], { input, encoding: 'utf8' })
-        expect(result.status, stage + result.stdout + result.stderr).toBe(0)
+        for (const hemi of [0, 1]) {
+          const input = `#version 300 es
+            precision highp float;
+            precision highp int;
+            #define texture2D texture
+            #define average threeAverage
+            #define USE_COLOR
+            #define ${coat ? 'DOUBLE_SIDED' : 'USE_INSTANCING'}
+            #define varying ${vertex ? 'out' : 'in'}
+            #define attribute in
+            uniform mat4 viewMatrix, modelViewMatrix, projectionMatrix, modelMatrix;
+            uniform mat3 normalMatrix;
+            uniform vec3 cameraPosition;
+            uniform bool isOrthographic;
+            ${vertex ? `in vec3 position, normal, color;
+              in vec2 uv;
+              in mat4 instanceMatrix;` : `#define gl_FragColor fragColor
+              out vec4 fragColor;
+              vec4 linearToOutputTexel(vec4 c){return c;}`}
+            ${source
+              .replace(/\bNUM_DIR_LIGHTS\b/g, String(sun))
+              .replace(/\bNUM_HEMI_LIGHTS\b/g, String(hemi))
+              .replace(/\bNUM_\w+\b/g, '0')}
+          `
+          const result = spawnSync('glslangValidator', ['--stdin', '-S', stage], { input, encoding: 'utf8' })
+          expect(result.status, stage + result.stdout + result.stderr).toBe(0)
+        }
       }
     }
     if (coat) material.dispose()

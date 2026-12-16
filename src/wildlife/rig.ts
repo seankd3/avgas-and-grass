@@ -187,12 +187,15 @@ function quadruped(s: Mammal) {
         [0.579, 0.455, 0.255, 0.669, 0.661, 0.417],
       ]
       for (const [x, y, z, tx, ty, tz] of fingers) {
+        const dx = tx - x,
+          dy = ty - y,
+          dz = tz - z
         head.sweep(
           [
             point(x, y, z),
-            point(x + 0.087, y + 0.133, z + 0.25 * (tz - z)),
-            point(tx - 0.024, ty - 0.111, tz - 0.29 * (tz - z)),
-            point(tx - 0.031, ty + 0.017 * d, tz),
+            point(x + 0.42 * dx + 0.032, y + 0.38 * dy + 0.014, z + 0.28 * dz),
+            point(x + 0.8 * dx + 0.01, y + 0.76 * dy - 0.012, z + 0.72 * dz),
+            point(tx - 0.025, ty + 0.017 * d, tz),
           ],
           [0.055, 0.039, 0.022, 0.002],
           0xc2a77b,

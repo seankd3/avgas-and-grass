@@ -6,6 +6,10 @@ export function degrees(radians: number) {
   return (Math.round(radians * 180 / Math.PI) % 360 + 360) % 360
 }
 
+export function headingDeg(a: Point, b: Point) {
+  return ((Math.atan2(b.x - a.x, a.z - b.z) * 180 / Math.PI) % 360 + 360) % 360
+}
+
 export function course(a: Point, b: Point) {
   const east = b.x - a.x, north = a.z - b.z
   return { bearing: degrees(Math.atan2(east, north)), distance: Math.hypot(east, north) / nm }
@@ -15,7 +19,7 @@ export function course(a: Point, b: Point) {
 export function crossTrack(from: Point, to: Point, at: Point) {
   const dx = to.x - from.x, dz = to.z - from.z
   const length = Math.hypot(dx, dz)
-  if (!length) return { xtk: 0, dtk: 0 }
+  if (!length) return { xtk: 0, dtk: undefined as number | undefined }
   const xtk = (dx * (at.z - from.z) - dz * (at.x - from.x)) / (length * nm)
   return { xtk: xtk || 0, dtk: degrees(Math.atan2(dx, -dz)) }
 }
@@ -23,11 +27,18 @@ export function crossTrack(from: Point, to: Point, at: Point) {
 const maxEte = 99 + 59 / 60
 
 export function eteMinutes(distanceNm: number, groundSpeedKt: number, bearingDeg: number, trackDeg: number | undefined) {
-  if (trackDeg === undefined || groundSpeedKt < 3) return null
+  if (
+    trackDeg === undefined ||
+    !Number.isFinite(distanceNm) ||
+    !Number.isFinite(groundSpeedKt) ||
+    !Number.isFinite(bearingDeg) ||
+    !Number.isFinite(trackDeg) ||
+    groundSpeedKt < 3
+  ) return null
   const closing = Math.cos((trackDeg - bearingDeg) * Math.PI / 180)
   if (closing <= 0.05) return null
   const minutes = distanceNm * 60 / (groundSpeedKt * closing)
-  return minutes >= 0 && minutes <= maxEte ? minutes : null
+  return Number.isFinite(minutes) && minutes >= 0 && minutes <= maxEte ? minutes : null
 }
 
 export function formatEte(minutes: number | null) {

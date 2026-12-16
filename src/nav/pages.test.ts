@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { afterEach, expect, it, vi } from 'vitest'
 import { syncStrips } from '../build/strips'
+import { kt } from '../flight'
 import type { Plane } from '../flight'
 import { strips } from '../land'
 import * as charts from './chart'
@@ -95,16 +96,64 @@ it('projects closing speed on the job leg and gives fly-to guidance beyond full 
   next()
   plane.z = 0
   expect(update(1)).toEqual(expect.arrayContaining(['01:00', 'ON CRS']))
+  expect(rectangles.find(r => r[2] === 10 && r[3] === 60)?.[0]).toBe(175)
   plane.x = nm
   const fullScale = update(1)
   expect(fullScale).toContain('1.00R')
   expect(fullScale).not.toContain('◄')
+  // Right of track commands a left correction: needle deflects to x = 175 - 124 = 51.
+  expect(rectangles.find(r => r[2] === 10 && r[3] === 60)?.[0]).toBe(51)
   const full = rectangles.map(r => r.slice())
   plane.x = 2 * nm
   expect(update(1)).toEqual(expect.arrayContaining(['2.00R', '◄', '--:--']))
   expect(rectangles).toEqual(full)
   plane.x = -2 * nm
   expect(update(1)).toEqual(expect.arrayContaining(['2.00L', '►']))
+  // Left of track commands a right correction: needle deflects to x = 175 + 124 = 299.
+  expect(rectangles.find(r => r[2] === 10 && r[3] === 60)?.[0]).toBe(299)
+})
+
+it.each([
+  [0.49, 86.51, '28:49'],
+  [0.49, 87.51, '38:28'],
+  [359.51, 87.49, '--:--'],
+])('projects unrounded bearing %s° and track %s° for CDI ETE (%s)', (bearingDeg, trackDeg, expectedEte) => {
+  const { plane, update, next } = instrument(1)
+  const brg = bearingDeg * Math.PI / 180
+  const trk = trackDeg * Math.PI / 180
+  const distM = 3 * nm
+  const stepM = 90 / kt
+  const target = strips[1]
+  // End 3 NM from target on the requested bearing, arriving along trackDeg at 90 kt over 1 s.
+  const endX = target.x - Math.sin(brg) * distM
+  const endZ = target.z + Math.cos(brg) * distM
+  plane.x = endX - Math.sin(trk) * stepM
+  plane.z = endZ + Math.cos(trk) * stepM
+  update()
+  next()
+  next()
+  plane.x = endX
+  plane.z = endZ
+  expect(update(1)).toContain(expectedEte)
+})
+
+it('blanks CDI guidance on a zero-length coincident leg and tracks direct-to for away waypoints', () => {
+  const { nav, plane, update, next, rectangles } = instrument(1)
+  plane.x = strips[0].x
+  plane.z = strips[0].z
+  update()
+  nav.setWaypoint(0)
+  plane.x = strips[0].x + 0.5 * nm
+  next()
+  const coincident = next()
+  expect(coincident).toContain('---')
+  expect(coincident).not.toContain('ON CRS')
+  expect(rectangles.find(r => r[2] === 10 && r[3] === 60)).toBeUndefined()
+  // Direct-to an away waypoint uses the origin-to-target leg when origin differs from target.
+  nav.setWaypoint(2)
+  const away = update(1, 0)
+  expect(away).toContain('▶ ' + strips[2].name.toUpperCase())
+  expect(rectangles.find(r => r[2] === 10 && r[3] === 60)).toBeDefined()
 })
 
 it('shows staked strips on MAP and NEAREST, then recovers from losing the active strip', () => {

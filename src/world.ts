@@ -38,7 +38,7 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
             !!region?.surface,
             ground.pendingTiles(),
             ground.pendingGroves() + trees.pendingGroves(),
-            !!ground.texturesReady?.(),
+            ground.textureStatus ? ground.textureStatus() : !!ground.texturesReady?.(),
           )
         },
         setAov(mode: string | number) {

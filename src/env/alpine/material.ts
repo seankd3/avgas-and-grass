@@ -153,11 +153,13 @@ export const highCountry = /* glsl */ `
       snow = mix(snow,surveySnow,.64*region);
     #endif
     // Carve dark rocky arêtes and steep buttresses boldly through the snowpack,
-    // packing crisp drifts into couloirs and rock ledges without fuzzy grey halos.
+    // packing crisp drifts into couloirs and rock ledges without fuzzy grey halos
+    // or expanding snow texture fetches into previously bare pixels.
     float windward = crest*(1.-lee);
-    float drifts = .82*(.62-midPbr.a)+.62*(.60-macroPbr.a)+.48*chute
-                 + .38*hollow+.42*cornice-.95*windward-.54*cliff;
-    snow = smoothstep(.36,.64,snow+1.55*snow*(1.-snow)*drifts);
+    float baseDrifts = .82*(.62-midPbr.a)+.62*(.60-macroPbr.a)+.48*chute-.62*crest-.54*cliff;
+    float baseSnow = smoothstep(.38,.62,snow+1.75*snow*(1.-snow)*baseDrifts);
+    float leeBias = .55*hollow+.65*cornice-.33*windward;
+    snow = clamp(baseSnow+smoothstep(.02,.22,baseSnow)*(1.-baseSnow)*leeBias,0.,1.);
     float bareRib = smoothstep(.18,.77,windward+.36*(bedding-.5));
     snow *= 1.-max(.91*bareRib,.88*cliff*smoothstep(.08,.56,crest+.58*midPbr.a));
     stone *= 1.-.22*bareRib;

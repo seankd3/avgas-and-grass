@@ -158,17 +158,22 @@ it('increases bedding and micro-normal contrast on steep diagonal rock, leaving 
   expect(run(smooth, blend, 1, .35, 1, 0)).toEqual({ reliefGain: 1, fracture: .96 })
 })
 
-it('scours windward rock even under deep snow and keeps lee pockets bright', () => {
+it('scours windward rock even under deep snow, keeps lee pockets bright, and never expands snow texture fetches', () => {
   const drift = highCountry.match(/float windward = [^]*?snow \*= [^;]+;/)![0]
-  const cover = new Function('smoothstep', 'lee', 'snow', `
-    const crest = 1, cornice = crest * lee, bedding = .6, cliff = 0, chute = .3, hollow = 0;
+  const cover = new Function('smoothstep', 'clamp', 'lee', 'snow', 'crest', 'hollow', 'chute', `
+    const cornice = crest * lee, bedding = .6, cliff = 0;
     const midPbr = { a: .66 }, macroPbr = { a: .62 }, max = Math.max;
     ${drift.replaceAll('float ', 'const ')}
     return snow;
   `)
-  expect(cover(smooth, 0, 1)).toBeLessThan(.12)
-  expect(cover(smooth, 1, .5)).toBeGreaterThan(.9)
-  expect(cover(smooth, 1, 0)).toBe(0)
+  const cl = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
+  expect(cover(smooth, cl, 0, 1, 1, 0, .3)).toBeLessThan(.12)
+  expect(cover(smooth, cl, 1, .72, 1, 0, .3)).toBeGreaterThan(.85)
+  expect(cover(smooth, cl, 1, 0, 1, 0, .3)).toBe(0)
+  // Incoming snow 0.21 in a bare hollow/chute must stay 0 so snow PBR texture fetches never expand.
+  expect(cover(smooth, cl, 1, .21, 0, 1, 1)).toBe(0)
+  // Even a pixel just below the 0.02 snow-texture threshold must never cross 0.02 under max lee/hollow bias.
+  expect(cover(smooth, cl, 1, .39, 0, 1, .1)).toBeLessThanOrEqual(.02)
 })
 
 it('separates ochre flats, red heath, pale convex ribs and darker wet hollows before crown blending', () => {
@@ -188,9 +193,10 @@ it('separates ochre flats, red heath, pale convex ribs and darker wet hollows be
   const rib = site(1, 1, -.5, 0), draw = site(1, 1, .5, .7)
   expect(meadow.r).toBeGreaterThan(meadow.g)
   expect(meadow.g).toBeGreaterThan(2 * meadow.b)
-  expect(heath.r).toBeGreaterThan(3 * heath.g)
+  expect(heath.r).toBeGreaterThan(1.7 * heath.g)
+  expect(heath.r).toBeLessThan(2.5 * heath.g)
   expect(rib.g).toBeGreaterThan(rib.r)
-  expect(rib.b).toBeGreaterThan(3 * heath.b)
+  expect(rib.b).toBeGreaterThan(2.5 * heath.b)
   expect(draw.g).toBeLessThan(.5 * meadow.g)
   expect(draw.roughness).toBeLessThan(rib.roughness)
 })

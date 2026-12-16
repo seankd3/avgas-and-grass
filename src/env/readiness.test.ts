@@ -6,24 +6,27 @@ import { sceneReadiness } from './readiness'
 
 it('counts consecutive rendered frames after survey, texture and stream completion', () => {
   const scene = sceneReadiness(true)
-  for (let i = 0; i < 5; i++) scene.rendered(false, 0, 0, true)
-  expect(scene.ready()).toEqual({ settled: false, surveyLoaded: false, pendingTiles: 0, pendingGroves: 0, frames: 0 })
-  scene.rendered(true, 0, 0, false)
+  for (let i = 0; i < 5; i++) scene.rendered(false, 0, 0, 'ready')
+  expect(scene.ready()).toEqual({ settled: false, surveyLoaded: false, pendingTiles: 0, pendingGroves: 0, frames: 0, error: null })
+  scene.rendered(true, 0, 0, 'pending')
   expect(scene.ready().frames).toBe(0)
-  const clear = () => scene.rendered(true, 0, 0, true)
+  const clear = () => scene.rendered(true, 0, 0, 'ready')
   for (const [tiles, groves] of [[4, 0], [0, 2]]) {
     clear()
     clear()
     for (let poll = 0; poll < 5; poll++) expect(scene.ready().settled).toBe(false)
-    scene.rendered(true, tiles, groves, true)
-    expect(scene.ready()).toEqual({ settled: false, surveyLoaded: true, pendingTiles: tiles, pendingGroves: groves, frames: 0 })
+    scene.rendered(true, tiles, groves, 'ready')
+    expect(scene.ready()).toEqual({ settled: false, surveyLoaded: true, pendingTiles: tiles, pendingGroves: groves, frames: 0, error: null })
   }
   clear()
   clear()
   clear()
-  expect(scene.ready()).toMatchObject({ settled: true, frames: 3 })
+  expect(scene.ready()).toMatchObject({ settled: true, frames: 3, error: null })
   scene.reset()
-  expect(scene.ready()).toMatchObject({ settled: false, frames: 0 })
+  expect(scene.ready()).toMatchObject({ settled: false, frames: 0, error: null })
+  // Failed terrain PBR textures must never report settled.
+  for (let i = 0; i < 5; i++) scene.rendered(true, 0, 0, 'failed')
+  expect(scene.ready()).toMatchObject({ settled: false, frames: 0, error: expect.stringMatching(/failed/i) })
 })
 
 it('allows analytic scenes to settle without claiming a loaded survey', () => {

@@ -1,5 +1,10 @@
+// @ts-ignore Node typings are omitted from the browser project.
+import { readFile } from 'node:fs/promises'
+// @ts-ignore Node typings are omitted from the browser project.
+import { gunzipSync } from 'node:zlib'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { altitude, bank, strips } from '../land'
+import { loadRegion } from '../worldsim'
 import { seasonModifiers } from '../wilderness/seasons'
 import { ambience, gale, riverNear, type Cover } from './ambience'
 import { Atmosphere, presets } from './atmosphere'
@@ -157,5 +162,23 @@ describe('ambience', () => {
       expect(heard[key]).toBeLessThanOrEqual(1)
     }
     expect(riverNear(NaN, 0, autumn)).toBe(0)
+  })
+
+  it('stays quiet beside surveyed alpine lakes and hears surveyed creeks continuously', async () => {
+    await loadRegion(async (row, col) => gunzipSync(await readFile(`public/worldsim/${row}-${col}.bin`)))
+    // Calm alpine lake near (-8290, -16120): no flowing water within 225 m.
+    for (const season of [spring, summer, autumn, winter]) {
+      expect(riverNear(-8290, -16120, season)).toBe(0)
+      expect(riverNear(-8289, -16120, season)).toBe(0)
+    }
+    // Surveyed creek 36 m from (3067, -9350) near Needle Pass is audible in all four seasons.
+    for (const season of [spring, summer, autumn, winter]) {
+      expect(riverNear(3067, -9350, season)).toBeGreaterThan(0.05)
+    }
+    // Continuous response across x = 3025 at z = -9400 (no probe-ring step jump).
+    const left = riverNear(3024.999, -9400, autumn)
+    const right = riverNear(3025.001, -9400, autumn)
+    expect(left).toBeGreaterThan(0.1)
+    expect(Math.abs(right - left)).toBeLessThan(0.001)
   })
 })

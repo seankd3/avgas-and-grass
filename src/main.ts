@@ -351,14 +351,23 @@ on('storage', (e) => (e.key === WORKSHOP_KEY || e.key === null) && field.restock
 // built shelter's air, the hangar, or the open weather; water to wade in; radiant heat from stoves
 // and heaters that are really burning and powered.
 const chest = new T.Vector3()
+// A built shelter or the hangar over a 3D point (including roof height).
+function coverAt(point: T.Vector3) {
+  const shelter = field.shelterAt(point)
+  if (shelter) return shelter
+  if (
+    Math.abs(point.x - hangarAt.x) < hangarBay.width / 2 &&
+    Math.abs(point.z - hangarAt.z) < hangarBay.depth / 2 &&
+    point.y >= strips[0].y - 0.5 &&
+    point.y <= strips[0].y + 6.5
+  )
+    return 'hangar' as const
+}
 // A built shelter or the hangar over someone standing at `feet`, shared by the body and the ears.
 // Leaves `chest` at their chest.
 function cover(feet: T.Vector3) {
   chest.set(feet.x, feet.y + 1.1, feet.z)
-  const shelter = field.shelterAt(chest)
-  if (shelter) return shelter
-  if (Math.abs(feet.x - hangarAt.x) < hangarBay.width / 2 && Math.abs(feet.z - hangarAt.z) < hangarBay.depth / 2)
-    return 'hangar' as const
+  return coverAt(chest)
 }
 function exposure(feet: T.Vector3, seated: boolean): Omit<Exposure, 'activity'> {
   const c = world.weather.conditions
@@ -1806,8 +1815,15 @@ function frame(now: number) {
   audioState.heading = p.heading
   audioState.inside = mode === 'flight' && cockpit
   // Rain, snow, wind in the spruce and the river where the listener is, muffled under a roof: on
-  // foot at their feet, and for the airplane parked in the hangar.
-  const roof = mode === 'walk' ? cover(onFoot.feet()) : p.ground ? cover(aircraftModel.root.position) : undefined
+  // foot at their feet, in the cockpit when parked in the hangar, and in exterior view at the camera.
+  const roof =
+    mode === 'walk'
+      ? cover(onFoot.feet())
+      : cockpit
+        ? p.ground
+          ? cover(aircraftModel.root.position)
+          : undefined
+        : coverAt(camera.position)
   Object.assign(audioState, ambience(world.weather, world.season(), camera.position, !roof ? 'open' : roof === 'hangar' ? roof : 'shelter', heard))
   sound.headset = cockpitControls.state.headset
   sound.update(audioState)

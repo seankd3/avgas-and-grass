@@ -1,6 +1,6 @@
 import { Vector3 } from 'three'
 import { altitude, bank, clamp, smooth } from '../land'
-import { freshwaterKind } from '../worldsim'
+import { freshwaterKind, region } from '../worldsim'
 import { tidalResponse } from '../wilderness/water'
 import type { Season } from '../wilderness/seasons'
 import type { Atmosphere } from './atmosphere'
@@ -19,9 +19,6 @@ export const gale = 16
 const riverReach = 220
 const creekReach = 50
 const creek = 0.7
-// Probe rings around the listener for surveyed creeks, m.
-const rings = [0, 15, 30, 50]
-const spokes = 8
 // What still comes through overhead and around: a shelter's walls muffle more than the hangar.
 const muffle: Record<Cover, Omit<Ambience, 'altitudeAgl'>> = {
   open: { rain: 1, snow: 1, wind: 1, river: 1 },
@@ -41,27 +38,42 @@ export function riverNear(x: number, z: number, season: Season) {
   let level = 0
   const d = bank(x, z)
   if (d < riverReach) {
-    // Step down the shore distance field to the nearest water, then ask what water it is.
+    // Follow the shore distance field down into actual water before asking whether it flows.
     let wx = x,
-      wz = z
-    if (d > 0) {
-      const gx = bank(x + 2, z) - bank(x - 2, z),
-        gz = bank(x, z + 2) - bank(x, z - 2)
+      wz = z,
+      wd = d
+    for (let step = 0; step < 4 && wd > 0; step++) {
+      const gx = bank(wx + 2, wz) - bank(wx - 2, wz),
+        gz = bank(wx, wz + 2) - bank(wx, wz - 2)
       const g = Math.hypot(gx, gz)
-      if (g > 1e-6) {
-        wx -= (gx / g) * (d + 8)
-        wz -= (gz / g) * (d + 8)
+      if (g < 1e-6) break
+      const move = Math.min(wd + 4, riverReach)
+      wx -= (gx / g) * move
+      wz -= (gz / g) * move
+      wd = bank(wx, wz)
+    }
+    // Require confirmed water within riverReach: dry terrain must never classify as a river.
+    if (wd <= 0 && Math.hypot(wx - x, wz - z) < riverReach) {
+      // The tidal response flows 1 in the rivers, fades to 0 out in the gulf and is -1 in the lakes.
+      level = clamp(tidalResponse(wx, wz)) * (1 - smooth(0, riverReach, Math.max(0, d)))
+    }
+  }
+  if (!region || region.hasFreshwater(x - creekReach, z - creekReach, 2 * creekReach, 0)) {
+    const cell = region ? 20 : 10
+    const u0 = Math.floor((x - creekReach) / cell) * cell
+    const v0 = Math.floor((z - creekReach) / cell) * cell
+    let nearest = creekReach
+    for (let u = u0; u <= x + creekReach; u += cell) {
+      const dx = Math.max(u - x, 0, x - (u + cell))
+      if (dx >= nearest) continue
+      for (let v = v0; v <= z + creekReach; v += cell) {
+        const dz = Math.max(v - z, 0, z - (v + cell))
+        const dist = Math.hypot(dx, dz)
+        if (dist >= nearest) continue
+        if (freshwaterKind(u + cell / 2, v + cell / 2) === 'stream') nearest = dist
       }
     }
-    // The tidal response flows 1 in the rivers, fades to 0 out in the gulf and is -1 in the lakes.
-    level = clamp(tidalResponse(wx, wz)) * (1 - smooth(0, riverReach, Math.max(0, d)))
-  }
-  for (const r of rings) {
-    for (let k = 0; k < (r ? spokes : 1); k++) {
-      const a = (k / spokes) * 2 * Math.PI
-      if (freshwaterKind(x + r * Math.cos(a), z + r * Math.sin(a)) === 'stream')
-        level = Math.max(level, creek * (1 - smooth(0, creekReach, r)))
-    }
+    if (nearest < creekReach) level = Math.max(level, creek * (1 - smooth(0, creekReach, nearest)))
   }
   const flow = (season.frozenLakes ? 0.6 : 0.85) + 0.15 * clamp(season.riverStageM / 0.85, -1, 1)
   return clamp(level * flow)

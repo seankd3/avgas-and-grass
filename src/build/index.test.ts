@@ -169,6 +169,42 @@ describe('building in the field', () => {
     expect(field.orders().buy('press', false)).toBe(true)
     expect(field.api.place('outfit:press', { x: mill.x + 1, z: mill.z, yaw: 0 }).reason).toMatch(/runs into the milling machine/)
     expect(field.api.place('outfit:press', { x: mill.x + 1.4, z: mill.z, yaw: 0 }).ok).toBe(true)
+
+    // Oriented footprint overlap: two 2.12 x 1.02 m benches reject a 12 cm X overlap, accept 78 cm Z clearance, and check yawed overlaps.
+    expect(field.orders().buy('bench', false)).toBe(true)
+    expect(field.orders().buy('bench', false)).toBe(true)
+    const b0 = { x: r.at.x - 4, z: r.at.z }
+    expect(field.api.place('outfit:bench', { ...b0, yaw: 0 })).toMatchObject({ ok: true })
+    expect(field.api.place('outfit:bench', { x: b0.x + 2, z: b0.z, yaw: 0 }).reason).toMatch(/runs into the folding workbench/)
+    expect(field.api.place('outfit:bench', { x: b0.x, z: b0.z + 1.4, yaw: Math.PI / 2 }).reason).toMatch(/runs into the folding workbench/)
+    expect(field.api.place('outfit:bench', { x: b0.x + 1.2, z: b0.z + 0.9, yaw: 0.7 }).reason).toMatch(/runs into the folding workbench/)
+    expect(field.api.place('outfit:bench', { x: b0.x, z: b0.z + 1.8, yaw: 0 }).ok).toBe(true)
+    // Two benches both rotated 0.7 rad and spaced 2.0 m along their long axis still overlap by 12 cm.
+    expect(field.orders().buy('bench', false)).toBe(true)
+    expect(field.orders().buy('bench', false)).toBe(true)
+    const bRot = { x: r.at.x - 4, z: r.at.z - 5, yaw: 0.7 }
+    expect(field.api.place('outfit:bench', bRot)).toMatchObject({ ok: true })
+    expect(
+      field.api.place('outfit:bench', { x: bRot.x + 2 * Math.cos(0.7), z: bRot.z - 2 * Math.sin(0.7), yaw: 0.7 }).reason,
+    ).toMatch(/runs into the folding workbench/)
+
+    // Aiming through an open hydraulic press packs the workbench behind it, and inspecting reports honest machine identity.
+    expect(field.orders().buy('press', false)).toBe(true)
+    const pressRes = field.api.place('outfit:press', { x: r.at.x, z: r.at.z - 1.52, yaw: 0 })
+    const benchRes = field.api.place('outfit:bench', { x: r.at.x, z: r.at.z - 2.9, yaw: 0 })
+    expect(pressRes.ok).toBe(true)
+    expect(benchRes.ok).toBe(true)
+    r.camera.position.set(r.at.x, 29.98 + 0.22, r.at.z - 0.3)
+    r.camera.lookAt(r.at.x, 29.98 + 0.22, r.at.z - 5)
+    r.camera.updateMatrixWorld(true)
+    expect(field.orders().inspect?.name).toBe('Folding workbench')
+    expect(field.orders().inspect?.path).toBe('workbench')
+    r.camera.position.set(r.at.x, 29.98 + 0.22, r.at.z)
+    r.camera.lookAt(r.at.x, 29.98 + 0.22, r.at.z - 5)
+    r.camera.updateMatrixWorld(true)
+    expect(field.api.dismantle()).toMatchObject({ ok: true })
+    expect(field.api.list().some((x) => x.id === pressRes.id)).toBe(true)
+    expect(field.api.list().some((x) => x.id === benchRes.id)).toBe(false)
     field.dispose()
   })
 

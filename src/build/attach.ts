@@ -13,7 +13,7 @@ import {
 } from './state'
 import { doorsOf, standingPose } from './door'
 import { machineType, type Tool } from './equipment'
-import { machineExtent } from './shop'
+import { machineExtent, raycastShopModel, shopMachineId } from './shop'
 
 // ───────────────────────────── ray against parts ─────────────────────────────
 
@@ -53,7 +53,7 @@ export function raycastBuild(b: PlacedBuild, origin: Vec3, dir: Vec3, maxDist: n
   const o = toLocal(b.pose, origin)
   const d = rotate(yawQuat(-b.pose.yaw), dir)
   const tool = machineType(b.blueprint)
-  if (tool) return raycastMachine(b, tool, c, o, d, maxDist)
+  if (tool) return raycastMachine(b, tool, o, d, maxDist)
   let best: PartHit | undefined
   for (const p of c.parts) {
     if (!solid(p)) continue
@@ -74,25 +74,21 @@ export function raycastBuild(b: PlacedBuild, origin: Vec3, dir: Vec3, maxDist: n
 }
 
 /**
- * A field machine is met on its shop model's envelope. The fixture part nearest that point stands
- * for it, since the multimeter and repairs work part by part.
+ * A field machine is broad-phased against its shop envelope, then refined against the actual
+ * 3D shop geometry so rays pass through open frames. Hits identify the whole shop machine.
  */
-function raycastMachine(b: PlacedBuild, tool: Tool, c: CompiledAssembly, o: Vec3, d: Vec3, maxDist: number): PartHit | undefined {
+function raycastMachine(b: PlacedBuild, tool: Tool, o: Vec3, d: Vec3, maxDist: number): PartHit | undefined {
   const { max } = machineExtent(tool)
-  const r = rayBox([o[0], o[1] - max[1] / 2, o[2]], d, [max[0], max[1] / 2, max[2]], maxDist)
-  if (!r) return
-  const local: Vec3 = [o[0] + d[0] * r.t, o[1] + d[1] * r.t, o[2] + d[2] * r.t]
-  let path: string | undefined, near = Infinity
-  for (const p of c.parts) {
-    if (!solid(p)) continue
-    const [x, y, z] = p.pose.position
-    const gap = Math.hypot(x - local[0], y - local[1], z - local[2])
-    if (gap < near) (near = gap), (path = p.path)
+  if (!rayBox([o[0], o[1] - max[1] / 2, o[2]], d, [max[0], max[1] / 2, max[2]], maxDist)) return
+  const hit = raycastShopModel(tool, o, d, maxDist)
+  if (!hit) return
+  return {
+    build: b,
+    path: shopMachineId(tool),
+    distance: hit.t,
+    point: toWorld(b.pose, hit.point),
+    normal: rotate(yawQuat(b.pose.yaw), hit.normal),
   }
-  if (!path) return
-  const n: Vec3 = [0, 0, 0]
-  n[r.axis] = r.sign
-  return { build: b, path, distance: r.t, point: toWorld(b.pose, local), normal: rotate(yawQuat(b.pose.yaw), n) }
 }
 
 /** A circle on the ground, in the build's frame, that holds everything a ray can meet. */

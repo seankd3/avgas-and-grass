@@ -161,21 +161,33 @@ it('keeps a shared model while another machine uses it, and frees it once with t
   expect(freed).toHaveBeenCalledTimes(1)
 })
 
-it('meets a machine on its shop model where the old fixture had nothing to hit', () => {
+it('raycasts real 3D shop geometry, lets rays pass through open frames, and reports honest machine identity', () => {
   // The workbench's back board stands 1.4 m up, above any part of the folding fixture.
   const field = fieldOf(['bench'], Math.PI / 2)
   const b = field.builds[0]
-  const { depth } = shopMachineFootprint('workbench')
   const hit = raycastField(field, [b.pose.x - 3, b.pose.y + 1.4, b.pose.z], [1, 0, 0], 5)!
   expect(hit).toBeDefined()
   expect(hit.build).toBe(b)
-  // Turned a quarter, its back (−Z) faces −X.
-  expect(hit.distance).toBeCloseTo(3 - depth / 2, 9)
-  expect(hit.normal[0]).toBeCloseTo(-1, 9)
-  expect(compiledOf(b).byPath.has(hit.path)).toBe(true)
+  expect(hit.path).toBe('workbench')
+  expect(hit.normal[0]).toBeCloseTo(-1, 6)
   expect(raycastField(field, [b.pose.x - 3, b.pose.y + 1.9, b.pose.z], [1, 0, 0], 5)).toBeUndefined()
-  // From above, the vise end is met on the bench top and named by the nearest fixture part.
-  const top = raycastField(fieldOf(['bench']), [at(0).x + 0.6, 40, at(0).z + 0.3], [0, -1, 0], 20)!
-  expect(top.distance).toBeCloseTo(10 - machineExtent('bench').max[1], 9)
-  expect(top.path).toMatch(/vise|jaw|plank/)
+
+  // Front-facing ray on the visible vise (X = -0.72) and bare timber top (X = +0.60) both identify the workbench, never bogus fixture parts.
+  const frontBench = fieldOf(['bench'])
+  const fb = frontBench.builds[0]
+  const viseHit = raycastField(frontBench, [fb.pose.x - 0.72, fb.pose.y + 1.06, fb.pose.z + 2], [0, 0, -1], 5)!
+  expect(viseHit).toBeDefined()
+  expect(viseHit.path).toBe('workbench')
+  const topHit = raycastField(frontBench, [fb.pose.x + 0.6, fb.pose.y + 3, fb.pose.z], [0, -1, 0], 5)!
+  expect(topHit).toBeDefined()
+  expect(topHit.path).toBe('workbench')
+  expect(topHit.point[1]).toBeCloseTo(fb.pose.y + 0.92, 2)
+
+  // Aiming through the open H-frame of a hydraulic press hits the workbench behind it, not the press.
+  const pressFirst = place(emptyField(), 'outfit:press', 'Hydraulic press', fixture('press'), { x: 0, y: 30, z: -1.52, yaw: 0 }).field
+  const both = place(pressFirst, 'outfit:bench', 'Folding workbench', fixture('bench'), { x: 0, y: 30, z: -2.9, yaw: 0 }).field
+  const through = raycastField(both, [0, 30.22, 0], [0, 0, -1], 5)!
+  expect(through).toBeDefined()
+  expect(through.build.blueprint).toBe('outfit:bench')
+  expect(through.path).toBe('workbench')
 })

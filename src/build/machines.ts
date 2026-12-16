@@ -4,6 +4,8 @@
 // air is as warm as its heat balance makes it. Headless and pure.
 
 import { createMachineRuntime, type Env, type MachineRuntime, type Probe, rotate, type Vec3 } from '../engineering'
+import { equipment, machineType } from './equipment'
+import { shopMachineId } from './shop'
 import { type ElectricalCondition, assemblyOf, type FieldState, FIREBOX_KG, halfExtents, type PlacedBuild, toLocal, toWorld } from './state'
 
 const SIGMA = 5.670374e-8
@@ -127,7 +129,20 @@ export function createMachines() {
     /** The multimeter on one part of one build. */
     read(id: string, path: string): Reading | undefined {
       const m = live.get(id)
-      if (!m || !m.rt.compiled.byPath.has(path)) return
+      if (!m) return
+      const tool = machineType(m.build.blueprint)
+      if (tool && path === shopMachineId(tool)) {
+        const loads = m.rt.loads({ windSpeedMs: Math.round((m.env.windSpeedMs ?? 0) * 2) / 2 })
+        return {
+          build: id,
+          path,
+          name: equipment[tool].name,
+          temperatureC: m.env.ambientTempC,
+          safetyFactor: loads.minSafetyFactor,
+          failure: loads.failures[0]?.cause,
+        }
+      }
+      if (!m.rt.compiled.byPath.has(path)) return
       const p = m.rt.probe(path) as Probe
       const spec = m.rt.compiled.byPath.get(path)!.spec
       const loads = m.rt.loads({ windSpeedMs: Math.round((m.env.windSpeedMs ?? 0) * 2) / 2 })

@@ -37,6 +37,39 @@ export function extentOf(blueprint: string, c: CompiledAssembly): Extent {
   return t ? machineExtent(t) : bounds(c)
 }
 
+type PlanPose = { readonly x: number; readonly z: number; readonly yaw: number }
+
+// Project a 2D oriented box (local X/Z axes matching toWorld's +Y rotation) onto an axis.
+function obbOf(e: Extent, p: PlanPose) {
+  const c = Math.cos(p.yaw), s = Math.sin(p.yaw)
+  const lx = (e.min[0] + e.max[0]) * 0.5, lz = (e.min[2] + e.max[2]) * 0.5
+  const hx = (e.max[0] - e.min[0]) * 0.5, hz = (e.max[2] - e.min[2]) * 0.5
+  // toWorld rotates [x, 0, z] about +Y by yaw -> [x*c + z*s, -x*s + z*c]
+  return {
+    cx: p.x + lx * c + lz * s,
+    cz: p.z - lx * s + lz * c,
+    ux: c, uz: -s, hx,
+    vx: s, vz: c, hz,
+  }
+}
+
+/** True when two oriented XZ footprints overlap (exact 2D separating-axis test). */
+export function footprintsOverlap(a: Extent, poseA: PlanPose, b: Extent, poseB: PlanPose): boolean {
+  const A = obbOf(a, poseA), B = obbOf(b, poseB)
+  const dx = B.cx - A.cx, dz = B.cz - A.cz
+  const axes: readonly [number, number][] = [
+    [A.ux, A.uz], [A.vx, A.vz],
+    [B.ux, B.uz], [B.vx, B.vz],
+  ]
+  for (const [ax, az] of axes) {
+    const dist = Math.abs(dx * ax + dz * az)
+    const rA = A.hx * Math.abs(A.ux * ax + A.uz * az) + A.hz * Math.abs(A.vx * ax + A.vz * az)
+    const rB = B.hx * Math.abs(B.ux * ax + B.uz * az) + B.hz * Math.abs(B.vx * ax + B.vz * az)
+    if (dist >= rA + rB - 1e-6) return false
+  }
+  return true
+}
+
 // The model's parts in no settlement: an unrotated strip at the origin keeps them in build space.
 const origin = { x: 0, y: 0, z: 0, cos: 1, sin: 0, type: 'strip', width: 10, length: 10 }
 
@@ -60,4 +93,48 @@ export function machineGeometry(t: Tool): T.BufferGeometry {
   mesh.geometry.computeBoundingBox()
   mesh.geometry.computeBoundingSphere()
   return mesh.geometry
+}
+
+// Read-only raycast meshes per tool, built lazily so aiming tests real geometry without extra draws.
+const pickMeshes = new Map<Tool, T.Mesh>()
+const pickMaterial = new T.MeshBasicMaterial()
+const raycaster = new T.Raycaster()
+const rayOrigin = new T.Vector3()
+const rayDir = new T.Vector3()
+
+function pickMesh(t: Tool): T.Mesh {
+  let m = pickMeshes.get(t)
+  if (!m) {
+    m = new T.Mesh(machineGeometry(t), pickMaterial)
+    m.updateMatrixWorld(true)
+    pickMeshes.set(t, m)
+  }
+  return m
+}
+
+/** Ray against a shop machine's real 3D geometry in its build frame (broad-phase box, then mesh). */
+export function raycastShopModel(
+  t: Tool,
+  o: Vec3,
+  d: Vec3,
+  maxDist: number,
+): { t: number; point: Vec3; normal: Vec3 } | undefined {
+  const len = Math.hypot(d[0], d[1], d[2])
+  if (len < 1e-12 || maxDist < 0) return
+  rayOrigin.set(o[0], o[1], o[2])
+  rayDir.set(d[0] / len, d[1] / len, d[2] / len)
+  raycaster.ray.set(rayOrigin, rayDir)
+  raycaster.near = 0
+  raycaster.far = maxDist * len
+  const hits = raycaster.intersectObject(pickMesh(t), false)
+  if (!hits.length) return
+  const h = hits[0]
+  const n = h.face?.normal
+  const nx = n ? n.x : -rayDir.x, ny = n ? n.y : -rayDir.y, nz = n ? n.z : -rayDir.z
+  const nLen = Math.hypot(nx, ny, nz) || 1
+  return {
+    t: h.distance / len,
+    point: [h.point.x, h.point.y, h.point.z],
+    normal: [nx / nLen, ny / nLen, nz / nLen],
+  }
 }

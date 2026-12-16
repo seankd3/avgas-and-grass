@@ -37,7 +37,7 @@ import {
   addStrip, assemblyOf, type Blueprint, BLUEPRINTS, bounds, compiledOf, type CustomStrip, dismantle, emptyField, type FieldState,
   type PlacedBuild, place, radiusOf, remember, toWorld,
 } from './state'
-import { type Extent, extentOf } from './shop'
+import { type Extent, extentOf, footprintsOverlap } from './shop'
 import { gradeSite, STAKE, stripName, syncStrips } from './strips'
 import { addWorkshopDrawing, type WorkshopBlueprint, workshopBlueprints } from './workshop'
 
@@ -245,8 +245,8 @@ export function createField(d: FieldDeps) {
     const r = radiusOf(box)
     for (const b of field.builds) {
       if (b.id === self) continue
-      const gap = Math.hypot(b.pose.x - pose.x, b.pose.z - pose.z) - r - radiusOf(extent(b))
-      if (gap < -0.4) return { ok: false, y: lo, reason: `it runs into the ${b.name.toLowerCase()}` }
+      if (footprintsOverlap(box, pose, extent(b), b.pose))
+        return { ok: false, y: lo, reason: `it runs into the ${b.name.toLowerCase()}` }
     }
     for (const s of liveStrips) if (stripDistance(s, pose.x, pose.z) < r) return { ok: false, y: lo, reason: `it would stand on the runway at ${s.name}` }
     return { ok: true, y: lo }

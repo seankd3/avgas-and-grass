@@ -49,14 +49,17 @@ function current(
   const inv = 1 / Math.hypot(slope, 1)
   const dx = slope * inv,
     dz = inv
-  const across = clamp(
-    (surface(x - 7 * dz, z + 7 * dx) - surface(x + 7 * dz, z - 7 * dx)) / 4,
-    -1,
-    1,
-  )
+  const leftBed = surface(x - 7 * dz, z + 7 * dx)
+  const rightBed = surface(x + 7 * dz, z - 7 * dx)
+  const across = clamp((leftBed - rightBed) / 4, -1, 1)
+  const throat = smooth(.12, 1.4, depth + Math.min(leftBed, rightBed))
   const wake = smooth(0.35, 1.8, depth) * smooth(-1.3, 0.1, surface(x - 18 * dx, z - 18 * dz))
 
-  const speed = channel * (0.32 + 1.25 * smooth(0, 1.7, depth) + 0.87 * smooth(1, 4, depth)) * rate
+  // A thin run over gravel can break before it reaches the deep pool.
+  // Use the two samples already taken for steering to detect a pinch.
+  const run = .32 + 1.25 * smooth(0, 1.7, depth) + .87 * smooth(1, 4, depth)
+  const shoal = smooth(.08, .46, depth) * (1 - smooth(.5, 1.65, depth))
+  const speed = channel * (run + .86 * shoal) * rate * (1 + .35 * throat)
   const forward = speed * (1 - 1.24 * wake)
   const side = speed * across * (0.29 + 0.46 * wake)
   return [dx * forward + dz * side, dz * forward - dx * side, depth, channel * (0.35 + wake)]
@@ -66,6 +69,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
   const positions = terrain.getAttribute('position').array
   const triangles = terrain.index!.array
   const biome = terrain.getAttribute('biome')
+  const normal = terrain.getAttribute('normal')
   // Reuse the terrain diagonal and signed heights. Interpolation now finds the
   // exact shoreline even on islands, away from the river and at changes of LOD.
   const position: number[] = [],
@@ -115,6 +119,22 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
       }
     }
   }
+  // Project the bed gradient onto the surveyed heading. A side slope
+  // alone must not turn a level reach into a rapid. The sign of lane.y
+  // marks vertices safe to displace, decoded before raster interpolation.
+  function waterFlow(i: number, across: number, vx: number, vz: number, depth: number, strength: number) {
+    const speed = Math.hypot(vx, vz)
+    const fall = normal && speed > 0
+      ? clamp((normal.getX(i) * vx + normal.getZ(i) * vz) / (speed * Math.max(.01, normal.getY(i))), 0, .5)
+      : 0
+    const gain = 1 + .55 * smooth(.01, .16, fall)
+    const ix = i % row, iz = Math.floor(i / row)
+    // Leave the stitched rim and its incident triangles flat, even if a
+    // coarse neighbour subsequently changes the sign of a boundary depth.
+    const interior = spacing <= 2 && ix > 1 && iz > 1 && ix < cells - 1 && iz < cells - 1
+    lane.push(across, interior ? 1 + fall : -1 - fall)
+    flow.push(vx * gain, vz * gain, depth, strength)
+  }
   const vertices = new Map<number, number>()
   function vertex(i: number, beach: boolean) {
     const key = beach ? ~i : i
@@ -127,16 +147,21 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
         z = positions[3 * i + 2]
       // Keep terrain coordinates so the wet gravel rasterizes at the same depth.
       position.push(x, beach ? y : 0, z)
-      response.push(tidalResponse(x, z))
+      const tide = tidalResponse(x, z)
+      response.push(tide)
       if (beach) {
         lane.push(0, 0)
-        flow.push(0, 0, -y, -1)
+        // Share the current with the wet-line decal, including reversals.
+        const water = vertices.get(i)!
+        flow.push(flow[4 * water], flow[4 * water + 1], -y, -1)
       } else {
         const offset = x - river(z),
           width = waterWidth(z),
           distance = biome ? biome.getX(i) : bank(x, z)
-        lane.push(offset / width, distance)
-        flow.push(...current(x, z, -y, surface, distance, width, offset))
+        const [vx, vz, depth, strength] = tide < 0
+          ? [0, 0, -y, 0]
+          : current(x, z, -y, surface, distance, width, offset)
+        waterFlow(i, offset / width, vx, vz, depth, strength)
       }
     }
     return index
@@ -150,14 +175,22 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     const x = positions[i * 3], z = positions[i * 3 + 2]
     const depth = raised![i]
     const kind = freshwaterKind(x, z)
-    const sample = runoff(x, z, kind === 'stream')
+    const sample = kind === 'stream' ? runoff(x, z, true) : undefined
     const speed = sample?.stream ? Math.min(3, 0.025 * Math.sqrt(sample.area)) : 0
     const angle = sample?.angle ?? 0
     position.push(x, positions[i * 3 + 1] + depth, z)
     response.push(kind === 'lake' ? -1 : kind === 'stream' ? 1 : 0)
-    lane.push(kind === 'stream' ? 1001 : 1000, 0)
-    flow.push(Math.cos(angle) * speed, Math.sin(angle) * speed, depth, speed ? 0.45 : 0)
+    waterFlow(i, kind === 'stream' ? 1001 : 1000, Math.cos(angle) * speed, Math.sin(angle) * speed, depth, speed ? .35 : 0)
     return index
+  }
+  function waterTriangle(a: number, b: number, c: number) {
+    indices.push(a, b, c)
+    // Pin the entire triangle crossing the waterline, not just dry
+    // vertices. Otherwise interpolation moves the zero crossing.
+    if (spacing > 2) return
+    const deep = Math.min(flow[4 * a + 2], flow[4 * b + 2], flow[4 * c + 2]) > .25
+    if (deep && (response[a] < 0) === (response[b] < 0) && (response[b] < 0) === (response[c] < 0)) return
+    for (const v of [a, b, c]) lane[2 * v + 1] = -Math.abs(lane[2 * v + 1])
   }
   function triangle(a: number, b: number, c: number) {
     const ya = positions[a * 3 + 1],
@@ -176,11 +209,11 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
       acZ = positions[c * 3 + 2] - positions[a * 3 + 2]
     if (abX * acZ === abZ * acX) return
     if (stream && low > 0) {
-      indices.push(fresh(a), fresh(b), fresh(c))
+      waterTriangle(fresh(a), fresh(b), fresh(c))
       return
     }
+    waterTriangle(vertex(a, false), vertex(b, false), vertex(c, false))
     if (beachVisible && Math.max(ya, yb, yc) > 0) shore.push(vertex(a, true), vertex(b, true), vertex(c, true))
-    indices.push(vertex(a, false), vertex(b, false), vertex(c, false))
   }
   for (let k = 0; k < triangles.length; k += 3)
     triangle(triangles[k], triangles[k + 1], triangles[k + 2])

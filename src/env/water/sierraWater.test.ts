@@ -14,6 +14,7 @@ import { fragmentShader, vertexShader } from './shader'
 import { sierraControls } from './sierraControls'
 import { airWaterSun, refractedSun } from './sierraOptics'
 import { createPortableSpectrum, createSpectrum, dispersion, periods, waveSeeds } from './sierraSpectrum'
+import { crestSpray } from './spray'
 import { waterTextures } from './textures'
 
 it('round-trips Patch presets and resets to Alaskan defaults without exposing mutable state', () => {
@@ -322,6 +323,8 @@ it('couples controls to local wind and optics while preserving frozen and submer
     T.BufferGeometry,
     T.ShaderMaterial
   >
+  expect(mesh.renderOrder).toBe(3)
+  expect(scene.children.filter(o => o instanceof T.Mesh && o.geometry.hasAttribute('flow'))).toEqual([mesh])
   const u = mesh.material.uniforms
   const wx = new Atmosphere(),
     eye = new T.Vector3()
@@ -406,6 +409,17 @@ function validate(shader: { vertexShader: string; fragmentShader: string }) {
   }
 }
 
+// Production switches both paths with uniforms. Specialize their values
+// here in addition to validating the actual dynamic programs below.
+function validateWaterVariants(shader: { vertexShader: string; fragmentShader: string }) {
+  for (const freeze of [false, true]) for (const ready of [false, true]) {
+    validate({
+      vertexShader: shader.vertexShader.replace('uniform bool freeze;', `const bool freeze = ${freeze};`),
+      fragmentShader: shader.fragmentShader.replace('uniform bool pebblesReady;', `const bool pebblesReady = ${ready};`),
+    })
+  }
+}
+
 it('takes derivatives only in the uniform prefix of main and uses explicit texture footprints', () => {
   const [helpers, main] = fragmentShader.split('void main()')
   const derivative = /\b(dFdx|dFdy|fwidth)\s*\(/
@@ -418,6 +432,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)(
   'compiles base, weather-patched and Stockham shader stages in GLSL ES 3.00',
   () => {
     validate({ vertexShader, fragmentShader })
+    validateWaterVariants({ vertexShader, fragmentShader })
     const scene = new T.Scene()
     weather(scene, new T.Texture()).system.update(new T.PerspectiveCamera())
     const material = new T.ShaderMaterial({ vertexShader, fragmentShader })
@@ -446,8 +461,30 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     const scene = new T.Scene(), field = new T.Texture()
     vi.stubGlobal('location', { search: debug ? '?debug=fog' : '' })
     try {
+      const water = new T.ShaderMaterial({ vertexShader, fragmentShader })
+      const tile = new T.BufferGeometry().setAttribute('flow', new T.Float32BufferAttribute([], 4))
+      scene.add(new T.Mesh(tile, water))
+      const spray = crestSpray(scene, water)
+      const mist = scene.children.find(o => o instanceof T.Mesh && o.geometry.hasAttribute('rapid')) as T.Mesh<
+        T.InstancedBufferGeometry, T.ShaderMaterial
+      >
+      validate(mist.material)
       cascades(scene, field, { value: 0 })
       weather(scene, field).system.update(new T.PerspectiveCamera())
+      const river = { vertexShader, fragmentShader, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+      water.onBeforeCompile(river, {} as T.WebGLRenderer)
+      expect(river.fragmentShader).toContain('#define WX_CLOUD_LIGHT')
+      expect(river.fragmentShader.includes('vec3(fogged.a)')).toBe(debug)
+      validateWaterVariants(river)
+      const plumes = {
+        vertexShader: mist.material.vertexShader, fragmentShader: mist.material.fragmentShader, uniforms: {},
+      } as T.WebGLProgramParametersWithUniforms
+      mist.material.onBeforeCompile(plumes, {} as T.WebGLRenderer)
+      expect(plumes.fragmentShader).toContain('gl_FragColor.rgb *= wxLight')
+      validate(plumes)
+      spray.dispose()
+      tile.dispose()
+      water.dispose()
       const programs = new Set<string>()
       for (const mesh of scene.children) {
         if (!(mesh instanceof T.Mesh && mesh.material instanceof T.ShaderMaterial)) continue

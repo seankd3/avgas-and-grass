@@ -391,12 +391,21 @@ it('keeps the muskeg diagonal level through dry-corner cells and feathers only t
   const outletTile = terrainPatch(Math.floor(outletX / 32) * 32, Math.floor(outletZ / 32) * 32, 32)
   const outletWater = channelGeometry(outletTile, altitude)!
   const op = outletWater.attributes.position
-  let ySouth = NaN, yNorth = NaN
+  const { flow: outletFlow, response } = outletWater.attributes
+  let ySouth = NaN, yNorth = NaN, lakeSamples = 0
   for (let i = 0; i < op.count; i++) {
+    // Mixed outlet cells can have a stream as their nearest runoff node.
+    // The lake side still receives only wind, even outside winter.
+    if (response.getX(i) < 0 && outletFlow.getZ(i) > 0) {
+      expect(outletFlow.getX(i) ** 2 + outletFlow.getY(i) ** 2).toBe(0)
+      expect(outletFlow.getW(i)).toBe(0)
+      lakeSamples++
+    }
     if (Math.abs(op.getX(i) - outletX) > 1e-3) continue
     if (Math.abs(op.getZ(i) - (outletZ - 1)) < 1e-3) yNorth = op.getY(i)
     if (Math.abs(op.getZ(i) - (outletZ + 1)) < 1e-3) ySouth = op.getY(i)
   }
+  expect(lakeSamples).toBeGreaterThan(0)
   expect(0.5 * (yNorth + ySouth)).toBeCloseTo(outletY, 3)
   expect(outletY).toBeCloseTo(1051.05, 3)
   outletTile.dispose()

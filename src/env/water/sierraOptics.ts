@@ -53,6 +53,21 @@ export const sierraOptics = /* glsl */ `
     return (lakeAbsorption*(path+incoming)+${beamLoss}*path+${diffuseLoss}*drop)/climate.z;
   }
 
+  // Fast water entrains flour only where the catchment supplies it.
+  // Surveyed mountain tributaries run clear even at the same velocity.
+  float flourLoad(float river, float tributary, float speed, float stream){
+    float suspension = .22+.69*smoothstep(.18,2.6,speed)+.24*stream;
+    return river*(1.-.97*tributary)*clamp(suspension,0.,1.);
+  }
+
+  // Broad backward lobe of a Mie approximation. The incoming
+  // ray travels opposite bedSun and the exit ray opposite transmitted.
+  float flourScatter(float cosine){
+    const float g = -.32;
+    float d = 1.+g*g-2.*g*clamp(cosine,-1.,1.);
+    return (1.-g*g)*inversesqrt(d*d*d);
+  }
+
   // The long and short fields share the FFT clock, but have distinct periods.
   // Always anchor phase in world metres. Wind reversals blend seed populations
   // instead of rotating the texture around the origin of the 44 km map.

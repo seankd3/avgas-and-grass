@@ -78,7 +78,7 @@ export function lighting(
             `#include <roughnessmap_fragment>
 #ifdef USE_MAP
   if(coat>=${f.drum} && coat<=${f.lid}){
-    roughnessFactor=.31+.42*texture2D(wear,pos.xz*2.+pos.y).b;
+    roughnessFactor=clamp(roughnessFactor*(.76+.48*texture2D(wear,pos.xz*2.+pos.y).b),.2,.96);
   }
 #endif`,
           )

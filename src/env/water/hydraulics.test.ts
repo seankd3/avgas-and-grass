@@ -1,8 +1,9 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { river, smooth } from '../../land'
+import { lowStage } from '../../wilderness/seasons'
 import { patch } from '../patch'
-import { channelGeometry } from './channel'
+import { channelGeometry, surfaceCurrent } from './channel'
 import { fragmentShader, vertexShader } from './shader'
 
 // Evaluate the production scalar GLSL with the same inputs as the shader.
@@ -82,28 +83,32 @@ it('keeps tributaries clear at equal speed while fast glacial water carries more
   for (const angle of [-1.001, -1, 0, 1, 1.001]) expect(Number.isFinite(scatter(angle))).toBe(true)
 })
 
-it('accelerates downhill, pins the whole wet/dry triangle and keeps the LOD rim flat', () => {
+it('accelerates downhill, pins seasonal low-water shorelines and agrees across LOD edges', () => {
   const x = Math.floor(river(0)) - 16
   for (const size of [32, 64]) {
     const terrain = patch(x, 0, size)
-    const { position, normal } = terrain.attributes
+    const { position } = terrain.attributes
     const build = (grade: number) => {
       for (let i = 0; i < position.count; i++) {
-        position.setY(i, i === 144 ? 1 : -2)
-        normal.setXYZ(i, 0, 1, grade)
+        // Vertex 144 is dry at baseline; vertex 146 is 0.45 m deep (dry/shallow at -0.35 m autumn stage).
+        position.setY(i, i === 144 ? 1 : i === 146 ? -0.45 : -2)
       }
-      return channelGeometry(terrain, () => -2)!
+      return channelGeometry(terrain, (_sx, sz) => -6 - grade * sz)!
     }
     const level = build(0), steep = build(.22)
-    const { flow, lane, position: points } = steep.attributes
+    const { flow, lane, position: points, response } = steep.attributes
     expect(flow.getY(0)).toBeGreaterThan(level.attributes.flow.getY(0))
-    let pinned = 0, free = 0
+    let pinned = 0, pinnedLowStage = 0, free = 0
     const indices = steep.index!.array
     for (let i = 0; i < indices.length; i += 3) {
       const tri = Array.from(indices.slice(i, i + 3))
-      if (flow.getW(tri[0]) < 0 || tri.every(v => flow.getZ(v) > 0)) continue
+      if (flow.getW(tri[0]) < 0) continue
+      const crossesBaseline = tri.some(v => flow.getZ(v) <= 0.25)
+      const crossesLowStage = !crossesBaseline && tri.some(v => flow.getZ(v) + Math.max(0, response.getX(v)) * lowStage <= 0.25)
+      if (!crossesBaseline && !crossesLowStage) continue
       for (const v of tri) expect(lane.getY(v)).toBeLessThan(0)
-      pinned++
+      if (crossesBaseline) pinned++
+      else pinnedLowStage++
     }
     for (let i = 0; i < points.count; i++) {
       if (lane.getY(i) <= 0) continue
@@ -112,9 +117,42 @@ it('accelerates downhill, pins the whole wet/dry triangle and keeps the LOD rim 
       free++
     }
     expect(pinned).toBeGreaterThan(0)
+    expect(pinnedLowStage).toBeGreaterThan(0)
     expect(free > 0).toBe(size === 32)
     terrain.dispose()
     level.dispose()
     steep.dispose()
   }
+
+  // Adjacent 32 m and 64 m tiles sharing a boundary vertex must match flow velocity and fall exactly.
+  const surface = (sx: number, sz: number) => -2 - 0.14 * Math.sin(sz * 0.05) - 0.08 * sz + 0.01 * sx
+  const fineTile = patch(x, 0, 32)
+  const coarseTile = patch(x, 32, 64)
+  for (const tile of [fineTile, coarseTile]) {
+    const pos = tile.getAttribute('position')
+    for (let i = 0; i < pos.count; i++) pos.setY(i, surface(pos.getX(i), pos.getZ(i)))
+  }
+  const fine = channelGeometry(fineTile, surface)!
+  const coarse = channelGeometry(coarseTile, surface)!
+  const sampleAt = (g: T.BufferGeometry, tx: number, tz: number) => {
+    const p = g.getAttribute('position'), f = g.getAttribute('flow'), l = g.getAttribute('lane')
+    for (let i = 0; i < p.count; i++) {
+      if (f.getW(i) >= 0 && p.getX(i) === tx && p.getZ(i) === tz) {
+        return { vx: f.getX(i), vz: f.getY(i), fall: Math.abs(l.getY(i)) - 1 }
+      }
+    }
+    throw new Error(`vertex (${tx}, ${tz}) not found`)
+  }
+  const a = sampleAt(fine, x + 16, 32)
+  const b = sampleAt(coarse, x + 16, 32)
+  expect(a.vx).toBe(b.vx)
+  expect(a.vz).toBe(b.vz)
+  expect(a.fall).toBe(b.fall)
+  const shared = surfaceCurrent(x + 16, 32, -surface(x + 16, 32), surface)
+  expect(shared[0]).toBeCloseTo(a.vx, 6)
+  expect(shared[1]).toBeCloseTo(a.vz, 6)
+  fineTile.dispose()
+  coarseTile.dispose()
+  fine.dispose()
+  coarse.dispose()
 })

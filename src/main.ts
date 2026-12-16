@@ -1797,6 +1797,7 @@ if (import.meta.env.DEV)
     home,
     collision,
     perf: () => lastPerf,
+    water: world.waterControls,
     season: world.season,
     aov: (mode: string | number) => world.setAov?.(mode) ?? 0,
     inspect(nx = 0.5, ny = 0.5) {

@@ -10,14 +10,14 @@ export function waterWind() {
   const axes = new T.Vector4(1, 0, 0, 1)
   const blend = { value: 0 }
   let last = 0
-  function update(time: number, eye: T.Vector3, weather: Atmosphere) {
+  function update(time: number, eye: T.Vector3, weather: Atmosphere, scale = 1) {
     const dt = Math.min(.25, Math.max(0, time - last))
     last = time
     for (let i = 0; i < 9; i++) {
       const x = eye.x + (i % 3 - 1) * 220
       const z = eye.z + (Math.floor(i / 3) - 1) * 220
       weather.windAt(x, 10, z, weather.time, sample)
-      wind[i].set(sample.x, sample.z)
+      wind[i].set(sample.x * scale, sample.z * scale)
     }
     offset.addScaledVector(wind[4], dt)
     // Crossfade two fixed wave trains instead of rotating kilometres of
@@ -54,14 +54,14 @@ export const windSea = /* glsl */ `
     return vec2(dot(p,vec2(dir.y,-dir.x)),dot(p,dir));
   }
   vec4 swellTrain(vec2 p, vec2 dir){
-    vec4 h = texture2D(waves,along(p,dir)*vec2(.0047,.018))-.5;
+    vec4 h = textureLod(waves,along(p,dir)*vec2(.0047,.018),0.)-.5;
     h.rg = h.r*vec2(dir.y,-dir.x)*.54 + h.g*dir;
     return h;
   }
   vec4 breakers(vec2 p){
     vec2 q = p-windDrift*.24;
     // Refract the two periodic trains around longer, irregular swells.
-    q += (texture2D(field,(p-windDrift*.08)*.0028).gb-.5)*6.;
+    q += (textureLod(field,(p-windDrift*.08)*.0028,0.).gb-.5)*6.;
     if(sector<.01) return swellTrain(q,axes.xy);
     if(sector>.99) return swellTrain(q,axes.zw);
     return mix(swellTrain(q,axes.xy),swellTrain(q,axes.zw),sector);

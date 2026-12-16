@@ -48,6 +48,7 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
     },
     weather: light.system,
     clouds: light.clouds,
+    waterControls: river.waterControls,
     prepareReflection: river.prepare,
     ...devAov,
     update(camera: T.Camera, focus: T.Vector3) {

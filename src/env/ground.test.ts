@@ -5,17 +5,18 @@ import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { altitude, approach, apron, bank, localPoint, stripDistance, strips } from '../land'
-import { inland, loadRegion } from '../worldsim'
+import { freshwaterKind, inland, loadRegion, signedInland } from '../worldsim'
 import { camp } from '../places/destinations'
-import { supplies } from '../places/settlements'
+import { nearSupply, supplies } from '../places/settlements'
 import { Yard } from '../places/yard'
-import { clearFootprint } from './alpine/footprint'
+import { clearFootprint, dryVertex } from './alpine/footprint'
+import { dryPlant } from './flora/clearance'
 import { groundModels } from './boughs'
 import { capacity, groundPlots } from './flora/cover'
 import { shadeField } from './shade'
 import { sunlight } from './weather'
 import { plotSize } from './stands'
-import { groundBatch } from './groundBatch'
+import { groundBatch, type MicroPiece } from './groundBatch'
 import { groundRelief } from './tundra'
 
 it('casts shadows across plot seams and clears the reused slot after travelling', () => {
@@ -257,6 +258,138 @@ describe('surveyed ground props', () => {
     expect(trunks).toBeGreaterThan(0)
     g.dispose()
   })
+
+  // Micro-terrain pieces carry their own vertex and triangle ranges in the
+  // real plot batch, so each check reads the buffer the GPU receives.
+  function micro(left: number, top: number) {
+    const pieces: MicroPiece[] = []
+    const g = groundBatch(left, top, 128, pieces) ?? new T.BufferGeometry().setIndex([])
+      .setAttribute('position', new T.Float32BufferAttribute([], 3))
+    const p = g.getAttribute('position'), color = g.getAttribute('color'), index = g.index!.array
+    const point = (i: number) => new T.Vector3().fromBufferAttribute(p, i)
+    return { g, p, color, index, pieces, point }
+  }
+
+  it.each([
+    ['Split Tail gravel bar', -8448, 3712, ['cobble', 'shingle']],
+    ['open tundra', 10752, -7040, ['hummock']],
+    ['tundra bench', -4096, 8192, ['hummock']],
+    ['forest bench', 16384, -8192, ['root']],
+  ] as const)('seats outward-wound micro-terrain on the 2 m mesh at the %s', (_, left, top, kinds) => {
+    const { g, p, color, index, pieces, point } = micro(left, top)
+    // One existing 16-bit batch: no new draw call, and the clusters stop at
+    // the brush reserve.
+    expect(index).toBeInstanceOf(Uint16Array)
+    expect(p.count).toBeLessThanOrEqual(65535)
+    for (const kind of kinds) expect(pieces.filter(q => q.kind === kind).length, kind).toBeGreaterThan(8)
+    const last = pieces[pieces.length - 1]
+    expect(last.vertices[1]).toBeLessThanOrEqual(54000)
+    expect(last.triangles[1] * 3).toBeLessThanOrEqual(72000)
+    for (const piece of pieces) {
+      const [v0, v1] = piece.vertices
+      const mound = piece.kind === 'hummock' || piece.kind === 'root'
+      for (let i = v0; i < v1; i++) {
+        const x = p.getX(i), z = p.getZ(i)
+        expect(clearFootprint(x, z, 0), `${piece.kind} vertex in a clearance at ${x}, ${z}`).toBe(true)
+        expect(dryVertex(x, z)).toBe(true)
+        if (mound) expect(dryPlant(x, z), `wet ${piece.kind} at ${x}, ${z}`).toBe(true)
+      }
+      // The visible foot never floats over a 2 m triangle, along its edges as
+      // well as at its corners. The skirt is buried below both surfaces.
+      for (let k = 0; k < piece.rim.length; k++) {
+        const a = point(piece.rim[k]), b = point(piece.rim[(k + 1) % piece.rim.length])
+        for (const t of [0, 0.25, 0.5, 0.75]) {
+          const q = a.clone().lerp(b, t)
+          expect(q.y, `floating ${piece.kind} rim at ${q.x}, ${q.z}`).toBeLessThanOrEqual(fineMeshY(q.x, q.z))
+        }
+      }
+      const sink = mound ? 0.04 : 0.03
+      for (const i of piece.skirt) {
+        const v = point(i)
+        expect(v.y, `shallow ${piece.kind} skirt at ${v.x}, ${v.z}`).toBeLessThanOrEqual(fineMeshY(v.x, v.z) - sink)
+        expect(v.y).toBeLessThan(altitude(v.x, v.z) - sink)
+      }
+      expect(piece.skirt.length).toBeGreaterThan(0)
+      // Every face has area and winds away from the buried centre. Compare
+      // heights above the 2 m mesh, a unit-determinant map that keeps each
+      // face's orientation while flattening the bank or bench it sits on.
+      const flat = (v: T.Vector3) => v.setY(v.y - fineMeshY(v.x, v.z))
+      const centre = flat(new T.Vector3(piece.x, piece.y, piece.z))
+      for (let t = piece.triangles[0]; t < piece.triangles[1]; t++) {
+        const corners = [index[3 * t], index[3 * t + 1], index[3 * t + 2]]
+        for (const i of corners) expect(i >= v0 && i < v1).toBe(true)
+        const [a, b, c] = corners.map(point)
+        const area = b.clone().sub(a).cross(c.clone().sub(a)).length()
+        expect(area, `degenerate ${piece.kind} face`).toBeGreaterThan(1e-7)
+        const [fa, fb, fc] = [a, b, c].map(flat)
+        const normal = fb.clone().sub(fa).cross(fc.clone().sub(fa))
+        const mid = fa.clone().add(fb).add(fc).divideScalar(3).sub(centre)
+        expect(normal.dot(mid), `inverted ${piece.kind} face ${t}`).toBeGreaterThan(0)
+      }
+      if (!mound) continue
+      // 12-28 cm tall, 0.45-1.1 m across, with a dark recessed peat skirt.
+      const apex = point(v0)
+      const height = apex.y - fineMeshY(apex.x, apex.z)
+      expect(height).toBeGreaterThan(0.119)
+      expect(height).toBeLessThan(0.281)
+      let span = 0
+      for (const i of piece.rim)
+        for (const j of piece.rim) span = Math.max(span, Math.hypot(p.getX(i) - p.getX(j), p.getZ(i) - p.getZ(j)))
+      expect(span).toBeGreaterThan(0.42)
+      expect(span).toBeLessThanOrEqual(1.1)
+      const light = (i: number) => color.getX(i) + color.getY(i) + color.getZ(i)
+      for (const i of piece.skirt) expect(light(i)).toBeLessThan(0.5 * light(v0))
+      // Moss, sedge, lichen and peat: never grey-blue against the terrain.
+      for (let i = v0; i < v1; i++) expect(color.getY(i)).toBeGreaterThanOrEqual(color.getZ(i))
+    }
+    g.dispose()
+  }, 30000)
+
+  it('keeps micro-terrain off Needle Pass and Tamarack approaches, yards, fuel shelters and fresh water', () => {
+    const obstacles = strips.flatMap(s => {
+      const shell = new Yard(s, [])
+      camp(shell, new Yard(s, shell.obstacles), [])
+      supplies(shell, new Yard(s, shell.obstacles))
+      return shell.obstacles
+    })
+    const plots = new Set<string>()
+    for (const name of ['Needle Pass', 'Tamarack']) {
+      const strip = strips.find(s => s.name === name)!
+      // The approach envelope and a plot either side of it.
+      for (let along = -strip.length / 2 - 600; along <= strip.length / 2 + 600; along += 64)
+        for (const across of [-180, -60, 0, 60, 180]) {
+          const { x, z } = localPoint(strip, across, along)
+          plots.add(`${Math.floor(x / 128) * 128},${Math.floor(z / 128) * 128}`)
+        }
+    }
+    // Tamarack store and the stream and lake plots.
+    for (const plot of ['384,8576', '13312,-14080', '-11040,-4700']) plots.add(plot)
+    let pieces = 0, nearApproach = 0, nearWater = 0
+    for (const plot of plots) {
+      const [left, top] = plot.split(',').map(Number)
+      const { g, p, pieces: found } = micro(left, top)
+      for (const piece of found) {
+        pieces++
+        if (approach(piece.x, piece.z, 40)) nearApproach++
+        for (let i = piece.vertices[0]; i < piece.vertices[1]; i++) {
+          const x = p.getX(i), z = p.getZ(i)
+          if (approach(x, z) || nearSupply(x, z)) throw Error(`${piece.kind} in approach or supply at ${x}, ${z}`)
+          if (bank(x, z) <= 0 || inland(x, z) > 0 || freshwaterKind(x, z) || signedInland(x, z) >= 0)
+            throw Error(`${piece.kind} in water at ${x}, ${z}`)
+          for (const o of obstacles)
+            if (Math.abs(x - o.x) <= o.w / 2 && Math.abs(z - o.z) <= o.d / 2)
+              throw Error(`${piece.kind} inside a settlement box at ${x}, ${z}`)
+        }
+        if (freshwaterKind(piece.x + 20, piece.z) || freshwaterKind(piece.x - 20, piece.z) ||
+            freshwaterKind(piece.x, piece.z + 20) || freshwaterKind(piece.x, piece.z - 20)) nearWater++
+      }
+      g.dispose()
+    }
+    // Clusters reach the edges of both the approach and the fresh water.
+    expect(pieces).toBeGreaterThan(100)
+    expect(nearApproach).toBeGreaterThan(0)
+    expect(nearWater).toBeGreaterThan(0)
+  }, 60000)
 
   function check(left: number, top: number, minFeet = 100) {
     const g = groundBatch(left, top, 128)!

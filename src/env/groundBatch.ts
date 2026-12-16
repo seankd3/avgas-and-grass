@@ -4,6 +4,7 @@ import {
   apron,
   bank,
   barren,
+  clamp,
   noise,
   random,
   river,
@@ -16,22 +17,48 @@ import { clearFootprint, dryVertex } from './alpine/footprint'
 import { nearSupply } from '../places/settlements'
 import { barDeposit } from './water/barSurface'
 import { dressShore, lakeMargin } from './water/lakeMargin'
-import { inland } from '../worldsim'
+import { ecology, inland } from '../worldsim'
 import { dryPlant } from './flora/clearance'
 import { canopy } from './canopy'
-import { scatterStone, talus } from './alpine/talus'
+import { bedStone, scatterStone, talus } from './alpine/talus'
 
-// Height of the finest (32 m, 2 m pitch) terrain mesh triangle at (x, z), matching patch.ts.
-function terrainMeshY(x: number, z: number) {
+// Height of the finest (32 m, 2 m pitch) terrain mesh triangle at (x, z),
+// matching patch.ts. `node` samples the 2 m lattice.
+function terrainMeshY(x: number, z: number, node = altitude) {
   const x0 = Math.floor(x / 2) * 2, z0 = Math.floor(z / 2) * 2
   const u = (x - x0) / 2, v = (z - z0) / 2
-  const h00 = altitude(x0, z0), h11 = altitude(x0 + 2, z0 + 2)
+  const h00 = node(x0, z0), h11 = node(x0 + 2, z0 + 2)
   return u <= v
-    ? h00 + (altitude(x0, z0 + 2) - h00) * v + (h11 - altitude(x0, z0 + 2)) * u
-    : h00 + (altitude(x0 + 2, z0) - h00) * u + (h11 - altitude(x0 + 2, z0)) * v
+    ? h00 + (node(x0, z0 + 2) - h00) * v + (h11 - node(x0, z0 + 2)) * u
+    : h00 + (node(x0 + 2, z0) - h00) * u + (h11 - node(x0 + 2, z0)) * v
 }
 
-export function groundBatch(left: number, top: number, size: number) {
+// One ground-matched micro-terrain piece. `rim` is the visible foot that
+// meets the terrain line, `skirt` the buried ring beneath it.
+export type MicroPiece = {
+  kind: 'cobble' | 'shingle' | 'hummock' | 'root'
+  x: number
+  y: number
+  z: number
+  vertices: [number, number]
+  triangles: [number, number]
+  rim: number[]
+  skirt: number[]
+}
+
+type Tint = readonly [number, number, number]
+const mix = (a: Tint, b: Tint, t: number): Tint =>
+  [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+// Linear albedos from the terrain shader's tundra and muskeg floor.
+const moss: Tint = [0.074, 0.128, 0.034], sedge: Tint = [0.224, 0.134, 0.052],
+  lichen: Tint = [0.227, 0.246, 0.181], feather: Tint = [0.064, 0.095, 0.037],
+  peat: Tint = [0.027, 0.026, 0.021], humus: Tint = [0.062, 0.046, 0.03]
+// The baked afternoon light of the stones in alpine/stone.ts.
+const bake = (nx: number, ny: number, nz: number) =>
+  0.55 + 0.38 * Math.max(-0.4, -0.3 * nx + 0.47 * ny + 0.83 * nz) + 0.22 * Math.max(0, ny)
+const sides = 7
+
+export function groundBatch(left: number, top: number, size: number, pieces?: MicroPiece[]) {
   const rng = random(Math.imul(left, 49653) ^ Math.imul(top, 97441) ^ 941)
   const positions: number[] = [],
     colors: number[] = [],
@@ -268,6 +295,183 @@ export function groundBatch(left: number, top: number, size: number) {
         const sx = x + dx * t, sz = z + dz * t
         if (!propSafe(sx + Math.cos(sa) * slen, sz + Math.sin(sa) * slen)) continue
         limb(sx, trunk(t), sz, sa, slen, 0.05, 0.12 + propRng() * 0.36, 'branch')
+      }
+    }
+  }
+  // Ground-matched micro-terrain on two more streams, appended after the
+  // brush so it neither shifts a plant nor starves the brush cards.
+  const nodes = new Map<number, number>()
+  const node = (x: number, z: number) => {
+    const key = x * 100000 + z
+    let y = nodes.get(key)
+    if (y === undefined) nodes.set(key, (y = altitude(x, z)))
+    return y
+  }
+  const meshY = (x: number, z: number) => terrainMeshY(x, z, node)
+  const seat = (x: number, z: number) => Math.min(meshY(x, z), altitude(x, z))
+  const open = (x: number, z: number, margin: number) =>
+    !pads.some((s) => stripDistance(s, x, z) < margin)
+  function record(kind: MicroPiece['kind'], x: number, y: number, z: number,
+    v0: number, i0: number, rim: number[], skirt: number[]) {
+    pieces?.push({ kind, x, y, z, vertices: [v0, positions.length / 3],
+      triangles: [i0 / 3, indices.length / 3], rim, skirt })
+  }
+  // Half-buried cobble clusters and imbricated shingle pockets on dry banks
+  // and gravel bars. Each stone sinks a little into the 2 m mesh.
+  const beds = random(Math.imul(left, 30553) ^ Math.imul(top, 81239) ^ 1777)
+  function bed(kind: 'cobble' | 'shingle', x: number, z: number, r: number, flow: number) {
+    if (!open(x, z, 18)) return
+    const depth = r * (0.08 + 0.12 * beds())
+    const ground = (u: number, v: number) => seat(u, v) - depth
+    const v0 = positions.length / 3, i0 = indices.length
+    const n = bedStone(sink, beds, x, z, r, kind === 'cobble' ? 'cobble' : 'slab', flow, ground)
+    if (!n || !pieces) return
+    // block() closes every stone with one buried quad per side.
+    const skirt: number[] = []
+    for (let q = positions.length / 3 - 4 * n; q < positions.length / 3; q += 4) skirt.push(q, q + 1)
+    record(kind, x, ground(x, z), z, v0, i0, [], skirt)
+  }
+  for (let k = 0; k < 40; k++) {
+    const x = left + beds() * size, z = top + beds() * size
+    const roll = beds(), pick = beds(), count = beds(), r = beds()
+    const d = bank(x, z)
+    if (d < 2.5 || d > 22) continue
+    const y = altitude(x, z)
+    if (y < 0.08 || y > 12) continue
+    const bar = barDeposit(x, z, d)
+    const chance = bar ? 0.35 + 0.5 * bar.coarse : 0.4 * smooth(0.42, 0.72, noise(x / 9 + 3, z / 11 - 5))
+    if (roll > chance) continue
+    const flow = Math.atan2(bank(x + 1, z) - d, d - bank(x, z + 1))
+    const ca = Math.cos(flow), sa = Math.sin(flow)
+    if (pick < (bar ? 0.45 : 0.3)) {
+      // Flat stones overlap downstream like roof tiles.
+      const s = 0.16 + 0.14 * r
+      for (let j = 0, n = 4 + Math.floor(count * 4); j < n; j++) {
+        const along = j * s * 1.25, across = (beds() - 0.5) * s * 1.6
+        bed('shingle', x + along * ca - across * sa, z + along * sa + across * ca,
+          s * (0.75 + 0.35 * beds()), flow)
+      }
+    } else {
+      const s = 0.14 + 0.2 * r
+      bed('cobble', x, z, s, flow)
+      for (let j = 0, n = 3 + Math.floor(count * 4); j < n; j++) {
+        const a = beds() * Math.PI * 2, dist = s + 0.12 + beds() * 0.6
+        bed('cobble', x + Math.cos(a) * dist, z + Math.sin(a) * dist, s * (0.35 + 0.5 * beds()), flow)
+      }
+    }
+  }
+  // A closed, outward-wound mound: apex, crown, flank, a rim seated on the
+  // 2 m mesh along each edge, and a dark skirt recessed beneath it.
+  function mound(kind: 'hummock' | 'root', cx: number, cz: number, angle: number,
+    rx: number, rz: number, h: number, tints: readonly Tint[], value: number, draw: () => number) {
+    const turn = Array.from({ length: sides }, () => draw()), swell = turn.map(() => draw())
+    const lean = draw()
+    if (!fits(1 + 4 * sides, 7 * sides) || !open(cx, cz, 18) || !clearFootprint(cx, cz, rx + 0.02)) return
+    const ca = Math.cos(angle), sa = Math.sin(angle)
+    const ring = (f: number) => turn.map((j, k) => {
+      const t = (k + 0.25 * (j - 0.5)) * 2 * Math.PI / sides, s = f * (0.94 + 0.06 * swell[k])
+      const u = Math.cos(t) * rx * s, v = Math.sin(t) * rz * s
+      return [Math.fround(cx + u * ca - v * sa), Math.fround(cz + u * sa + v * ca)]
+    })
+    const o = 0.12 * rx * (lean - 0.5)
+    const apex = [Math.fround(cx + o * ca), Math.fround(cz + o * sa)]
+    const rings = [ring(0.42), ring(0.76), ring(1), ring(0.86)]
+    for (const [x, z] of [apex, ...rings.flat()]) if (!dryPlant(x, z) || nearSupply(x, z)) return
+    // Lower the rim until every edge between its corners clears the mesh.
+    const rim = rings[2], foot = rim.map(([x, z]) => meshY(x, z) - 0.015)
+    for (let k = 0; k < sides; k++) {
+      const j = (k + 1) % sides
+      let worst = -Infinity
+      for (let q = 1; q < 8; q++) {
+        const t = q / 8
+        const y = meshY(rim[k][0] + (rim[j][0] - rim[k][0]) * t, rim[k][1] + (rim[j][1] - rim[k][1]) * t)
+        worst = Math.max(worst, y - foot[k] - (foot[j] - foot[k]) * t)
+      }
+      if (worst > -0.005) {
+        foot[k] -= worst + 0.005
+        foot[j] -= worst + 0.005
+      }
+    }
+    // Mounds heave on benches. Leave the steeper pitches of a field bare.
+    if (Math.max(...foot) - Math.min(...foot) > 0.68 * rx) return
+    const heights = [
+      rings[0].map(([x, z]) => meshY(x, z) + 0.86 * h),
+      rings[1].map(([x, z]) => meshY(x, z) + 0.5 * h),
+      foot,
+      rings[3].map(([x, z], k) => Math.min(seat(x, z), foot[k] + 0.015) - 0.05),
+    ]
+    // Radial normals for the crown, flank and rim. The skirt stays dark.
+    const slopes = [[0.38, 0.92], [0.72, 0.69], [0.86, 0.5]]
+    const light = (ring: number, x: number, z: number) => {
+      if (ring === 3) return 0.35
+      const [out, up] = slopes[ring], m = Math.hypot(x - cx, z - cz) || 1
+      return bake(out * (x - cx) / m, up, out * (z - cz) / m)
+    }
+    const v0 = positions.length / 3, i0 = indices.length
+    color.setRGB(...tints[0])
+    const top = vertex(apex[0], meshY(apex[0], apex[1]) + h, apex[1], value * bake(0, 1, 0))
+    rings.forEach((points, ring) => {
+      color.setRGB(...tints[ring])
+      points.forEach(([x, z], k) => vertex(x, heights[ring][k], z, value * light(ring, x, z)))
+    })
+    for (let k = 0; k < sides; k++) {
+      const j = (k + 1) % sides
+      indices.push(top, v0 + 1 + j, v0 + 1 + k)
+    }
+    // Rings run crown, flank, rim, then the skirt under the rim.
+    for (const [upper, lower] of [[0, 1], [1, 2], [2, 3]]) {
+      const U = v0 + 1 + upper * sides, L = v0 + 1 + lower * sides
+      for (let k = 0; k < sides; k++) {
+        const j = (k + 1) % sides
+        indices.push(L + j, L + k, U + k, L + j, U + k, U + j)
+      }
+    }
+    if (pieces) {
+      const span = (ring: number) => Array.from({ length: sides }, (_, k) => v0 + 1 + ring * sides + k)
+      record(kind, cx, meshY(cx, cz), cz, v0, i0, span(2), span(3))
+    }
+  }
+  // Frost-heave hummock fields in open tundra and along muskeg margins, and
+  // moss-covered root flares on forest benches, below the barren rock line.
+  const heave = random(Math.imul(left, 62989) ^ Math.imul(top, 24697) ^ 2381)
+  for (let k = 0; k < 44; k++) {
+    const x = left + heave() * size, z = top + heave() * size, roll = heave()
+    const y = altitude(x, z)
+    if (y < 2 || y > 540 || bank(x, z) < 9 || apron(x, z) < 9 || !open(x, z, 20) || barren(x, z)) continue
+    const grade = Math.hypot(altitude(x + 1.5, z) - altitude(x - 1.5, z),
+      altitude(x, z + 1.5) - altitude(x, z - 1.5)) / 3
+    if (grade > 0.34) continue
+    const eco = ecology(x, z)
+    const woods = eco ? eco.canopy : canopy(x, z), wet = eco ? eco.wetness : 0
+    // Saturated flats belong to the muskeg pools, not their margins.
+    if (wet > 0.75 && grade < 0.08) continue
+    const forest = woods > 0.35
+    const tundra = eco
+      ? clamp(eco.tussock + 0.6 * eco.permafrost + 0.4 * eco.heath + 0.3 * wet)
+      : smooth(0.3, 0.75, noise(x / 31 + 9, z / 27 - 4))
+    const chance = forest ? (grade < 0.22 ? 0.06 + 0.12 * woods : 0) : tundra * (1 - woods)
+    if (roll > chance) continue
+    const base = heave() * Math.PI * 2, value = 0.95 + 0.3 * heave(), bloom = heave()
+    if (forest) {
+      // A rotted stump hump with radial root flares under the feather moss.
+      const crown = mix(mix(feather, moss, 0.6), lichen, 0.15 * bloom)
+      const tints = [crown, feather, mix(humus, feather, 0.3), mix(peat, humus, 0.2)]
+      const hump = 0.28 + 0.12 * heave()
+      mound('root', x, z, base, hump, hump * 0.85, 0.2 + 0.08 * heave(), tints, value, heave)
+      for (let j = 0, n = 3 + Math.floor(heave() * 3); j < n; j++) {
+        const a = base + (j + 0.4 * (heave() - 0.5)) * 2 * Math.PI / n, dist = 0.55 + 0.3 * heave()
+        const rx = 0.38 + 0.17 * heave(), rz = rx * (0.45 + 0.15 * heave()), h = 0.12 + 0.06 * heave()
+        mound('root', x + Math.cos(a) * dist, z + Math.sin(a) * dist, a, rx, rz, h, tints, value, heave)
+      }
+    } else {
+      // Sedge and pale lichen crowns over a moss flank and wet peat seams.
+      const tints = [mix(sedge, lichen, 0.7 * bloom), mix(moss, sedge, 0.25), mix(peat, moss, 0.55), peat]
+      for (let j = 0, n = 4 + Math.floor(heave() * 6); j < n; j++) {
+        const a = base + j * 2.39996, dist = 0.95 * Math.sqrt(j + 0.35)
+        const rx = 0.25 + 0.3 * heave() ** 1.3, rz = rx * (0.78 + 0.22 * heave())
+        const h = Math.min(0.28, 0.12 + 0.11 * (rx - 0.25) / 0.3 + 0.05 * heave())
+        mound('hummock', x + Math.cos(a) * dist, z + Math.sin(a) * dist, heave() * Math.PI,
+          rx, rz, h, tints, value * (0.9 + 0.2 * heave()), heave)
       }
     }
   }

@@ -180,3 +180,14 @@ export function scatterStone(out: Sink, rng: () => number, x: number, z: number,
   const stone = tone(x, z, 0.5, kind === 'cobble' ? 0.7 : 0.4, rng)
   return block(out, rng, x, z, altitude, kind, r * 2, strike(x, z) + rng() * 1.2, stone)
 }
+
+// Half-buried river cobbles and imbricated shingle. The long axis follows
+// the current, and the caller's ground seats every skirt corner under the
+// rendered terrain mesh rather than the smooth altitude field.
+export function bedStone(
+  out: Sink, rng: () => number, x: number, z: number, r: number,
+  kind: 'cobble' | 'slab', flow: number, ground: (x: number, z: number) => number,
+) {
+  const stone = tone(x, z, 0.5, kind === 'cobble' ? 0.7 : 0.55, rng)
+  return block(out, rng, x, z, ground, kind, r * 2, flow + (rng() - 0.5) * 0.5, stone)
+}

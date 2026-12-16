@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
+import { surfaceCurrent } from '../env/water/channel'
 import { Plane, neutral } from '../flight'
 import { altitude, river, strips } from '../land'
 import { Atmosphere } from '../weather/atmosphere'
@@ -76,11 +77,13 @@ function live(g: T.InstancedBufferGeometry, kind: number) {
 }
 
 function finite(scene: T.Scene) {
-  return scene.children.every(
-    (o) =>
-      !(o instanceof T.Mesh && o.geometry instanceof T.InstancedBufferGeometry) ||
-      (o.geometry.getAttribute('birth') as T.InterleavedBufferAttribute).data.array.every(Number.isFinite),
-  )
+  return scene.children.every((o) => {
+    if (o instanceof T.InstancedMesh) return o.instanceMatrix.array.every(Number.isFinite)
+    if (o instanceof T.Mesh && o.geometry instanceof T.InstancedBufferGeometry) {
+      return (o.geometry.getAttribute('birth') as T.InterleavedBufferAttribute).data.array.every(Number.isFinite)
+    }
+    return true
+  })
 }
 
 it('leaves a print for the loaded wheel only, breaks it on liftoff and clears on reset', () => {
@@ -230,20 +233,99 @@ it('skates, chips crystals and kicks powder on lake ice, never a liquid wake', (
   effects.dispose()
 })
 
-it('skims no liquid wake over ice before the first physics step either', () => {
-  const { p, tick, effects, instances } = rig(winter)
-  p.x = tarn.x
-  p.z = tarn.z
+it('skims no liquid wake over ice before the first physics step, even straddling a frozen shore', () => {
+  for (const [x, z] of [[tarn.x, tarn.z], [1946.25, -18350]] as const) {
+    const { p, tick, effects, instances } = rig(winter)
+    p.x = x
+    p.z = z
+    p.ground = false
+    p.gearCompression.fill(0)
+    p.y = p.clearance + 0.03
+    p.speed = 20
+    for (let i = 0; i < 10; i++) {
+      p.z -= 0.5
+      tick()
+    }
+    expect(instances()).toHaveLength(0)
+    effects.dispose()
+  }
+})
+
+it('keeps banked propwash ripple rings flat on the water surface', () => {
+  const { p, tick, effects, air, scene } = rig()
+  p.x = river(0)
+  p.z = 0
   p.ground = false
   p.gearCompression.fill(0)
-  p.y = p.clearance + 0.03
-  p.speed = 20
-  for (let i = 0; i < 10; i++) {
-    p.z -= 0.5
+  p.y = 3
+  p.bank = Math.PI / 6
+  p.speed = 3
+  p.throttle = 1
+  for (let i = 0; i < 60; i++) {
+    p.z -= 0.05
+    tick(2450)
+  }
+  const g = air()
+  const birth = g.getAttribute('birth')
+  const shape = g.getAttribute('shape')
+  let rings = 0
+  for (let i = 0; i < g.instanceCount; i++) {
+    if (shape.getZ(i) !== 4) continue
+    rings++
+    expect(birth.getY(i)).toBeCloseTo(0.02, 4)
+  }
+  expect(rings).toBeGreaterThan(3)
+  expect(finite(scene)).toBe(true)
+  effects.dispose()
+})
+
+it('matches the shared channel current sampler and tracks snow-covered ice vs liquid-to-ground transitions', () => {
+  const water = probe(waterProbe(), river(0), 0, seasonModifiers())
+  const shared = surfaceCurrent(river(0), 0, water.depth, altitude)
+  expect(water.flowX).toBeCloseTo(shared[0], 6)
+  expect(water.flowZ).toBeCloseTo(shared[1], 6)
+
+  // Snow-covered ice uses the wider packed-snow track rather than a narrow bare-ice skate mark.
+  const { p, weather, tick, effects, tires } = rig(winter)
+  p.place(tarn.x, tarn.z, 0)
+  p.vz = -12
+  weather.slush = 0.6
+  for (let i = 0; i < 8; i++) {
+    p.tick(neutral)
     tick()
   }
-  expect(instances()).toHaveLength(0)
+  const snowTracks = live(tires(), 0)
+  expect(snowTracks.length).toBeGreaterThan(0)
+  expect(live(tires(), 5)).toHaveLength(0)
+  expect(snowTracks.every((t) => t.width > p.gear.radius * 0.3)).toBe(true)
   effects.dispose()
+
+  // Moving from liquid river water onto dry ground within 24 m breaks the wake trail cleanly without reset.
+  const run = rig()
+  let wetX = river(0)
+  while (altitude(wetX + 2, 0) < -0.15) wetX += 2
+  let dryX = wetX
+  while (altitude(dryX, 0) <= 0.3) dryX += 1
+  run.p.x = wetX - 2
+  run.p.z = 0
+  run.p.ground = false
+  run.p.gearCompression.fill(0)
+  run.p.y = run.p.clearance + 0.03
+  run.p.speed = 20
+  for (let i = 0; i < 6; i++) {
+    run.p.z -= 0.4
+    run.tick()
+  }
+  const wakesBefore = live(run.air(), 1).length
+  expect(wakesBefore).toBeGreaterThan(0)
+  run.p.x = dryX + 2
+  run.p.y = altitude(run.p.x, run.p.z) + run.p.clearance
+  run.p.ground = true
+  run.p.gearCompression = run.p.gearRest
+  run.p.z -= 0.8
+  run.tick()
+  expect(live(run.air(), 1).length).toBe(wakesBefore)
+  run.effects.dispose()
 })
 
 it('rings and blows mist off open water under a low running prop, and nowhere else', () => {
@@ -304,17 +386,45 @@ it('samples liquid depth and current, and none on ice or dry land', () => {
   expect(probe(waterProbe(), NaN, 0, winter).depth).toBe(0)
 })
 
-it('clears wakes, ripples and spray on reset and stays finite through bad frame times', () => {
-  const { p, tick, effects, instances, scene } = rig()
+it('clears wakes, ripples and spray on reset and stays finite and quiet through bad frame times', () => {
+  // Active bird flock stays finite across a NaN frame and emits no wakes/spray on invalid dt.
+  const takeoff = rig()
+  takeoff.p.speed = 25
+  takeoff.p.throttle = 1
+  for (let i = 0; i < 8; i++) takeoff.tick(2400, 0.1)
+  const flock = takeoff.scene.children.find((o) => o instanceof T.InstancedMesh) as T.InstancedMesh
+  expect(flock.count).toBe(7)
+  takeoff.tick(2400, NaN)
+  expect(finite(takeoff.scene)).toBe(true)
+  takeoff.tick(2400, 1 / 60)
+  expect(finite(takeoff.scene)).toBe(true)
+  takeoff.effects.dispose()
+
+  const { p, tick, effects, instances, air, spray, scene } = rig()
   p.x = river(0)
   p.z = 0
   p.ground = false
   p.gearCompression.fill(0)
   p.y = p.clearance + 0.03
   p.speed = 20
-  for (const dt of [1 / 60, NaN, -0.5, 0, Infinity, 1 / 60, 1 / 60]) {
+  p.crash = 'water'
+  for (let i = 0; i < 4; i++) {
+    p.z -= 0.4
+    tick(2450, 1 / 60)
+  }
+  const wakes0 = live(air(), 1).length
+  const spray0 = spray().instanceCount
+  expect(wakes0).toBeGreaterThan(0)
+  for (const dt of [NaN, -0.5, 0, Infinity]) {
     p.z -= 0.4
     tick(2450, dt)
+  }
+  expect(live(air(), 1).length).toBe(wakes0)
+  expect(spray().instanceCount).toBe(spray0)
+  p.crash = ''
+  for (let i = 0; i < 2; i++) {
+    p.z -= 0.4
+    tick(2450, 1 / 60)
   }
   expect(finite(scene)).toBe(true)
   expect(instances().length).toBeGreaterThan(1)

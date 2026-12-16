@@ -42,7 +42,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
   const frameTravel = new T.Vector3()
   // Water under the wheels and under the prop blast, and the current that
   // carries whatever is thrown from it.
-  const below = waterProbe(),
+  const wheelProbes = [waterProbe(), waterProbe()],
     blast = waterProbe()
   const carry = new T.Vector3(),
     flat = new T.Vector3(),
@@ -60,7 +60,8 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     time = pulse = started = previous = 0
     running = false
     fractions.fill(0)
-    clear(below)
+    clear(wheelProbes[0])
+    clear(wheelProbes[1])
     clear(blast)
     carry.set(0, 0, 0)
     spray.reset()
@@ -156,7 +157,14 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     aft.set(0, 0, 1).applyQuaternion(root.quaternion)
     right.set(1, 0, 0).applyQuaternion(root.quaternion)
     blades?.update(root.position, aft, p.ground ? power : 0, time)
-    flock.update(dt, strip, root, p.speed, power)
+    if (frameDt === 0) {
+      breath.update(time)
+      breath.mesh.visible &&= seated
+      lines.update(time)
+      spray.update(time)
+      return
+    }
+    flock.update(frameDt, strip, root, p.speed, power)
 
     if (running) {
       world(outlet)
@@ -214,11 +222,13 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       // Posed aircraft (before their first physics step) have only the axle transform.
       const patch = wheel.surface ?? sampleSurface(point.x, point.z, wet, h)
       const surface = patch.kind
-      const groundY = surface === 'ice' ? waterContact(point.x, point.z, p.season, h).bed : h
+      const wheelWater = !wheel.surface || surface === 'ice' ? waterContact(point.x, point.z, p.season, h) : undefined
+      const groundY = surface === 'ice' ? wheelWater!.bed : h
       const scatter = 1 - patch.compaction * 0.48
-      // Before their first step, posed aircraft read the datum, unless it froze.
-      const posedOnWater = !wheel.surface && surface !== 'ice' && h <= 0 && !probe(below, root.position.x, root.position.z, p.season).ice
-      const waterTop = wheel.water > 0 ? wheel.waterLevel : posedOnWater ? 0 : -Infinity
+      // Before their first step, posed aircraft read the wheel's own water contact, unless it froze.
+      const posedOnWater =
+        !wheel.surface && surface !== 'ice' && !wheelWater!.ice && wheelWater!.top - wheelWater!.bed > 0
+      const waterTop = wheel.water > 0 ? wheel.waterLevel : posedOnWater ? wheelWater!.top : -Infinity
       const clearance = point.y - p.gear.radius - (waterTop > -Infinity ? waterTop : 0)
       const load = clamp(wheel.surface ? wheel.load / 3200 : p.gearCompression[i] / 0.105)
       const contact = p.ground && load > 0
@@ -238,9 +248,9 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
         const depth = skim ? Math.max(0, wheel.water > 0 ? wheel.water : waterTop - groundY) : 0
         const body = skim ? 0.45 + 0.55 * smooth(0.01, 0.3, depth) : 1
         if (skim) {
-          probe(below, root.position.x, root.position.z, p.season)
-          carry.set(below.flowX, 0, below.flowZ)
-          lines.wake(i, point, time, velocity, depth, below.flowX, below.flowZ)
+          const under = probe(wheelProbes[i], point.x, point.z, p.season)
+          carry.set(under.flowX, 0, under.flowZ)
+          lines.wake(i, point, time, velocity, depth, under.flowX, under.flowZ)
         } else if (puddle) lines.breakTrail(i)
         const force = skim || puddle
           ? (skim ? body : 0.62 * scatter) * clamp(0.19 + speed + 0.16 * Math.abs(p.vy))
@@ -412,7 +422,10 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       point.y = blast.top + 0.02
       carry.set(blast.flowX, 0, blast.flowZ)
       for (let j = count(8, 7 * blow); j > 0; j--) {
-        ring.copy(point).addScaledVector(right, spread() * 0.8).addScaledVector(flat, spread() * 0.8)
+        // Keep the ring footprint strictly horizontal on the sampled water surface regardless of bank angle.
+        const lat = spread() * 0.8,
+          lon = spread() * 0.8
+        ring.set(point.x - flat.z * lat + flat.x * lon, point.y, point.z + flat.x * lat + flat.z * lon)
         lines.ripple(
           ring,
           time,

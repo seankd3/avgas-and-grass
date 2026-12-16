@@ -1,3 +1,5 @@
+import { braidCenters, smooth } from '../../land'
+
 // Gravel bars between Split Tail's three braids. The channel alignment is
 // the one land.ts uses for the signed bank (see braidCenters), so every bar
 // is measured from the same water edge the terrain and water meshes use.
@@ -35,8 +37,38 @@ const bankOf = (b: (typeof braids)[number], i: number) => `
     float d${i} = p.x-(center+spread*(${f(b.offset)}+${f(b.amp)}*s${i}));
     float b${i} = abs(d${i})-${f(b.half)}-mouth;`
 // Per braid: bend wavelength, sign of the swing, bar width, older margin.
-const shape = (b: (typeof braids)[number]) =>
-  `vec4(${[2 * Math.PI * b.period, Math.sign(b.amp), 24 + 0.12 * b.half, 4 + 0.06 * b.half].map((n) => f(+n.toFixed(2))).join(',')})`
+const shapes = braids.map(b =>
+  [2 * Math.PI * b.period, Math.sign(b.amp), 24 + 0.12 * b.half, 4 + 0.06 * b.half].map(n => +n.toFixed(2)))
+const shape = (i: number) => `vec4(${shapes[i].map(f).join(',')})`
+
+// Sample the same bend and mean high-water lines as barFrame for the
+// sparse 3D deposits. Leave the shader's sub-metre grain jitter to shading.
+export function barDeposit(x: number, z: number, distance: number) {
+  if (Math.abs(x - braidAxis.x) > 1700 || z < braidAxis.rise[0] || z > braidAxis.fall[1]) return
+  const centers = braidCenters(z)
+  let i = 0
+  for (let j = 1; j < centers.length; j++)
+    if (Math.abs(x - centers[j]) - braids[j].half < Math.abs(x - centers[i]) - braids[i].half) i = j
+  const [period, sign, width, margin] = shapes[i]
+  const side = x < centers[i] ? sign : -sign
+  const warp = 40 * Math.sin(z / 730 + x / 410) + 15 * Math.sin(z / 190 - x / 260)
+  const q = (z + warp) / period + (side > 0 ? 0 : 0.5)
+  const t = ((q - Math.floor(q)) * 2 - 0.3) / 0.95
+  if (t <= 0 || t >= 1) return
+  const seed = (Math.floor(q) * 2 + (side > 0 ? 1 : 0) + i * 17) * 0.618034 + 0.9
+  const h = seed - Math.floor(seed)
+  const spread = smooth(braidAxis.rise[0], braidAxis.rise[1], z) * (1 - smooth(braidAxis.fall[0], braidAxis.fall[1], z))
+  const center = braidAxis.x + (1 - spread) * braidAxis.swing * Math.sin(z / braidAxis.period)
+  const zone = spread * (1 - smooth(780, 1020, Math.abs(x - center)))
+  const w = width * (0.7 + 0.6 * h) * Math.sqrt(smooth(0, 0.12, t)) * (1 - t * t)
+  const fresh = h < 0.2 ? 0 : zone * w
+  const old = zone * smooth(0, 0.05, t) * (1 - smooth(0.93, 1, t)) * (1.2 * w + margin * Math.sqrt(1 - t))
+  if (distance > old) return
+  const gap = distance - fresh
+  const drift = Math.min(Math.abs(gap - 0.4 * (old - fresh)), Math.abs(gap - 0.85 * (old - fresh)))
+  return { coarse: gap < 0 ? 1 - smooth(0.1, 0.5, t) : 0, drift: gap > 0 && drift < 1.3 }
+}
+
 // The braid plain: x its weight, y the centre line, z the braids' spread.
 const plain = /* glsl */ `
   vec3 barPlain(vec2 p){
@@ -58,10 +90,10 @@ export const barFrame = /* glsl */ `${plain}
     float mouth = ${f(braidMouth.widen)}*smoothstep(${f(braidMouth.start)},${f(braidMouth.end)},z);
     ${braids.map(bankOf).join('')}
     float d = d0, swing = s0, bank = b0, id = 0.;
-    vec4 k = ${shape(braids[0])};
+    vec4 k = ${shape(0)};
     ${braids
       .slice(1)
-      .map((b, i) => `if(b${i + 1}<bank){ d = d${i + 1}; swing = s${i + 1}; bank = b${i + 1}; id = ${f((i + 1) * 17)}; k = ${shape(b)}; }`)
+      .map((_, i) => `if(b${i + 1}<bank){ d = d${i + 1}; swing = s${i + 1}; bank = b${i + 1}; id = ${f((i + 1) * 17)}; k = ${shape(i + 1)}; }`)
       .join('\n    ')}
     if(bank>80.) return vec4(0.);
     // The bend curves toward this bank, making it the inside bank,

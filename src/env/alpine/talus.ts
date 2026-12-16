@@ -1,20 +1,7 @@
-import type * as T from 'three'
 import { altitude, barren, clamp, noise, random, smooth } from '../../land'
-
-export type Sink = {
-  color: T.Color
-  vertex(x: number, y: number, z: number, value: number): number
-  indices: number[]
-}
-export type Stone = 'slab' | 'wedge' | 'chip' | 'cobble' | 'boulder'
-
-// Bake the 14:00 sun from the south-south-west, softened so the same faces
-// still read under overcast. Top facets stay brightest.
-const sun = [-0.3, 0.47, 0.83]
-function shade(nx: number, ny: number, nz: number) {
-  const d = nx * sun[0] + ny * sun[1] + nz * sun[2]
-  return 0.55 + 0.38 * Math.max(-0.4, d) + 0.22 * Math.max(0, ny)
-}
+import { scatter } from '../scatter'
+import { block, type Sink, type Stone } from './stone'
+export { block, type Sink, type Stone } from './stone'
 
 // One strike per outcrop. Blocks broken from the same face share it.
 export function strike(x: number, z: number) {
@@ -34,128 +21,6 @@ export function tone(x: number, z: number, south: number, fan: number, rng: () =
     v * response[1] * (g + (0.168 - g) * fan),
     v * response[2] * (b + (0.137 - b) * fan),
   ] as const
-}
-
-// A buried, broken block on an irregular footprint. The base follows the
-// ground below every corner, so the skirt never shows. Large blocks get a
-// faceted top, small ones one warped lid. Tops are weathered, sides freshly
-// broken and darker toward the ground. Returns the number of sides.
-export function block(
-  out: Sink,
-  rng: () => number,
-  x: number,
-  z: number,
-  ground: (x: number, z: number) => number,
-  kind: Stone,
-  size: number,
-  angle: number,
-  stone: readonly [number, number, number],
-) {
-  const len = size,
-    wid = size * (kind === 'slab' ? 0.4 + 0.3 * rng() : kind === 'cobble' ? 0.62 + 0.3 * rng() : 0.56 + 0.34 * rng())
-  const tall =
-    kind === 'slab'
-      ? 0.22 + 0.18 * rng()
-      : kind === 'cobble'
-        ? 0.17 + 0.1 * rng()
-        : kind === 'boulder'
-          ? 0.40 + 0.22 * rng()
-          : 0.34 + 0.24 * rng()
-  const graniteDome = kind === 'boulder' && size >= 1.1
-  const exposed = Math.min(graniteDome ? 1.55 : 0.95, size * tall)
-  const n = graniteDome ? 7 : size > 0.7 ? (rng() < 0.4 ? 6 : 5) : 4
-  const ca = Math.cos(angle), sa = Math.sin(angle)
-  // Slab ends and wedges break out of the slope at one end only.
-  const raised = rng() < 0.5 ? 1 : -1
-  const low = kind === 'wedge' || kind === 'slab' ? 0.05 + 0.35 * rng() : 0.55 + 0.35 * rng()
-  const inset = kind === 'cobble' ? 0.3 : graniteDome ? 0.28 + 0.12 * rng() : 0.1 + 0.14 * rng()
-  const turn = (rng() * 6.28) / n
-  const base: number[][] = [],
-    shoulder: number[][] = [],
-    rim: number[][] = []
-  let floor = Infinity
-  for (let k = 0; k < n; k++) {
-    const t = turn + (k * 6.283) / n + (rng() - 0.5) * (2.2 / n)
-    const a = (Math.cos(t) * len) / 2 * (0.8 + 0.3 * rng()),
-      b = (Math.sin(t) * wid) / 2 * (0.8 + 0.3 * rng())
-    const u = x + a * ca - b * sa,
-      v = z + a * sa + b * ca
-    const y = ground(u, v)
-    floor = Math.min(floor, y)
-    base.push([u, y, v])
-    const end = low + ((1 - low) * (Math.cos(t) * raised + 1)) / 2
-    const h = exposed * end * (0.85 + 0.3 * rng())
-    const k2 = 1 - inset * (0.6 + 0.8 * rng())
-    rim.push([x + (u - x) * k2, y + h, z + (v - z) * k2])
-    if (graniteDome) {
-      const ks = 0.92 + 0.10 * rng()
-      shoulder.push([x + (u - x) * ks, y + h * (0.52 + 0.12 * rng()), z + (v - z) * ks])
-    }
-  }
-  const bury = 0.12 + 0.3 * exposed
-  const mid = floor + exposed * 0.3
-  for (const p of base) p[1] = Math.min(p[1], floor + exposed * 0.5) - bury
-  const shift = raised * len * 0.12 * rng()
-  const apex = [x + ca * shift, 0, z + sa * shift]
-  apex[1] = rim.reduce((y, p) => y + p[1], 0) / n + exposed * (kind === 'slab' ? 0.03 : graniteDome ? 0.14 + 0.10 * rng() : 0.05 + 0.12 * rng())
-  const [r, g, b] = stone
-  // Lichen, moss caps, and old weathering tint tops; waterlines darken wet feet.
-  const crust = rng() < 0.25 ? 0.72 : 1
-  const mossCap = graniteDome && floor < 350 && rng() < 0.55 ? 0.28 + 0.22 * rng() : 0
-  function face(points: number[][], fresh: number, foot: boolean[]) {
-    const [p, q, s] = points
-    const ux = q[0] - p[0], uy = q[1] - p[1], uz = q[2] - p[2]
-    const vx = s[0] - p[0], vy = s[1] - p[1], vz = s[2] - p[2]
-    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
-    // Point the normal away from the block's centre.
-    let cx = -x, cy = -mid, cz = -z
-    for (const p of points) {
-      cx += p[0] / points.length
-      cy += p[1] / points.length
-      cz += p[2] / points.length
-    }
-    const m = (nx * cx + ny * cy + nz * cz < 0 ? -1 : 1) * (Math.hypot(nx, ny, nz) || 1)
-    nx /= m; ny /= m; nz /= m
-    const cool = fresh * 0.35, dark = fresh ? 1 : crust
-    const moss = !fresh && mossCap > 0 && ny > 0.55 ? mossCap * smooth(0.55, 0.92, ny) : 0
-    let cr = dark * (r + (0.085 * response[0] - r) * cool)
-    let cg = dark * (g + (0.09 * response[1] - g) * cool)
-    let cb = dark * (b + (0.1 * response[2] - b) * cool)
-    if (moss > 0) {
-      cr = cr + (0.085 - cr) * moss
-      cg = cg + (0.115 - cg) * moss
-      cb = cb + (0.048 - cb) * moss
-    }
-    out.color.setRGB(cr, cg, cb)
-    const light = shade(nx, ny, nz) * (1 + 0.1 * fresh)
-    const first = points.map((p, k) => {
-      // Darken the wet splash band within 0.45 m of water level (Sierra rock-film look).
-      const wetFilm = graniteDome && p[1] < 0.55 ? 0.54 + 0.46 * smooth(0.05, 0.52, p[1]) : 1
-      return out.vertex(p[0], p[1], p[2], (foot[k] ? light * 0.22 : light * (0.88 + 0.24 * rng())) * wetFilm)
-    })
-    for (let k = 1; k + 1 < first.length; k++) out.indices.push(first[0], first[k], first[k + 1])
-  }
-  const lid = [false, false, false]
-  if (size > 0.7) for (let k = 0; k < n; k++) face([apex, rim[k], rim[(k + 1) % n]], 0, lid)
-  else face([apex, ...rim, rim[0]], 0, [apex, ...rim, rim[0]].map(() => false))
-  if (graniteDome) {
-    // Emit upper shoulder->rim bevel before the final base->shoulder skirt so
-    // the last 4*n vertices remain the buried skirt quads.
-    for (let k = 0; k < n; k++) {
-      const j = (k + 1) % n
-      face([shoulder[j], shoulder[k], rim[k], rim[j]], 0.35, [false, false, false, false])
-    }
-    for (let k = 0; k < n; k++) {
-      const j = (k + 1) % n
-      face([base[j], base[k], shoulder[k], shoulder[j]], 1, [true, true, false, false])
-    }
-  } else {
-    for (let k = 0; k < n; k++) {
-      const j = (k + 1) % n
-      face([base[j], base[k], rim[k], rim[j]], 1, [true, true, false, false])
-    }
-  }
-  return n
 }
 
 const step = 16,
@@ -228,6 +93,36 @@ export function talus(
 ) {
   const slope = survey(left, top, size)
   if (!slope) return undefined
+  // A coarse, world-anchored lattice keeps the ribs apart. Separate draws
+  // from the fall below so an exposed crest never rearranges its apron.
+  scatter(left, top, left + size, top + size, 27, (x, z) => {
+    const up = slope.up(x, z)
+    const { gx, gz, bend } = slope.at(x, z)
+    const y = altitude(x, z)
+    if (y < 380 || barren(x, z) || (allowed && !allowed(x, z))) return
+    const rng = random(Math.imul(Math.floor(x * 100), 1913) ^ Math.imul(Math.floor(z * 100), 8101))
+    const wall = smooth(0.86, 0.65, up)
+    const crest = smooth(0.008, 0.045, -bend) * smooth(0.97, 0.83, up)
+    const strength = Math.max(wall, crest) * smooth(380, 680, y)
+    if (up > 0.94 && y < 855 && rng() < 0.19) {
+      // Erratics stranded on open benches above the treeline.
+      block(out, rng, x, z, altitude, 'boulder', 2.6 + 3.2 * rng(), strike(x, z), tone(x, z, 0.5, 0, rng))
+      return
+    }
+    if (rng() >= strength * (0.38 + 0.6 * noise(x / 94, z / 94))) return
+    const angle = Math.atan2(gz, gx) + 0.48 * Math.sin(strike(x, z))
+    const span = (8 + rng() * 11) * (0.65 + 0.35 * strength)
+    const stone = tone(x, z, clamp(0.5 - gz * up), 0, rng)
+    if (!block(out, rng, x, z, altitude, 'rib', span, angle, stone)) return
+    // Offset parallel splinters down the face, leaving deep vertical slots.
+    for (const side of [-1, 1]) {
+      const across = side * span * (0.27 + 0.15 * rng()), down = span * (0.1 + 0.32 * rng())
+      const u = x - down * Math.cos(angle) - across * Math.sin(angle)
+      const v = z - down * Math.sin(angle) + across * Math.cos(angle)
+      if (barren(u, v) || (allowed && !allowed(u, v))) continue
+      block(out, rng, u, v, altitude, 'rib', span * (0.44 + 0.32 * rng()), angle + (rng() - 0.5) * 0.27, stone)
+    }
+  })
   const rng = random(Math.imul(left, 7919) ^ Math.imul(top, 104729) ^ 5813)
   let blocks = 0
   // Returns true when the site belongs to the rock fall.
@@ -245,8 +140,8 @@ export function talus(
     let kind: Stone, size: number, count: number, chance: number
     if (below < far - 1) {
       const fan = smooth(6, 68, below)
-      kind = fan < 0.35 && hollow > 0.3 ? 'wedge' : 'chip'
-      size = (kind === 'wedge' ? 1.1 + 1.3 * rng() : 0.24 + 0.9 * (1 - fan) * rng() + 0.2 * rng()) * (0.75 + 0.5 * hollow)
+      kind = fan < 0.35 ? (hollow > 0.3 ? 'boulder' : 'wedge') : 'chip'
+      size = (0.3 + (1 - fan) ** 2 * (0.8 + 2.4 * rng())) * (0.8 + 0.5 * hollow)
       count = 1 + Math.floor(rng() * (4.5 - 2.5 * fan))
       chance = (0.5 - 0.36 * fan) * (0.55 + 0.9 * hollow)
     } else if (shoulder > 0.2) {
@@ -266,15 +161,12 @@ export function talus(
     const angle = strike(x, z) + (rng() - 0.5) * 0.5
     let px = x, pz = z
     for (let k = 0; k < count; k++) {
-      const s = k ? size * (0.35 + 0.5 * rng()) : size
+      const s = k ? size * (0.28 + 0.48 * rng()) / Math.sqrt(k) : size
       if (k > 0 && (barren(px, pz) || (allowed && !allowed(px, pz)))) break
-      // Large blocks sample every corner. Chips use the local plane.
-      const y0 = k ? altitude(px, pz) : y, cx = px, cz = pz
-      const ground = s > 0.7 ? altitude : (u: number, v: number) => y0 + (u - cx) * gx + (v - cz) * gz
-      block(out, rng, px, pz, ground, k ? 'chip' : kind, s, angle + (rng() - 0.5) * 0.35, stone)
-      blocks++
+      const fragment = k ? (s > 0.8 ? 'slab' : 'chip') : kind
+      if (block(out, rng, px, pz, altitude, fragment, s, angle + (rng() - 0.5) * 0.35, stone)) blocks++
       // Leave daylight between neighbours, downhill of the first.
-      const a = rng() * 6.28, r = (s + size) * (0.7 + 0.6 * rng())
+      const a = rng() * 6.28, r = size * (0.8 + 0.4 * k + 0.6 * rng())
       px = x + Math.cos(a) * r - gx * r
       pz = z + Math.sin(a) * r - gz * r
     }
@@ -286,5 +178,5 @@ export function talus(
 // Sample terrain at every skirt corner so small cobbles on slopes stay buried.
 export function scatterStone(out: Sink, rng: () => number, x: number, z: number, r: number, kind: Stone) {
   const stone = tone(x, z, 0.5, kind === 'cobble' ? 0.7 : 0.4, rng)
-  block(out, rng, x, z, altitude, kind, r * 2, strike(x, z) + rng() * 1.2, stone)
+  return block(out, rng, x, z, altitude, kind, r * 2, strike(x, z) + rng() * 1.2, stone)
 }

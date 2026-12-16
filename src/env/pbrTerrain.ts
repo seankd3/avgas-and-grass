@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { highCountry as alpine } from './alpine/material'
 
 export const PBR_LAYERS = 5
 
@@ -139,6 +140,31 @@ export const pbrTerrainLib = /* glsl */ `
   uniform highp sampler2DArray pbrAlbedo;
   uniform highp sampler2DArray pbrNormal;
 
+  // Bias only the transition. A layer with zero coverage cannot appear,
+  // and fully covered ground stays covered even on the tallest stone.
+  float heightSplat(float cover, float rise, float fade){
+    float edge = cover + clamp(rise,-.26,.26);
+    return mix(cover,smoothstep(.27,.73,edge),fade);
+  }
+
+  // Trace from the top of a 9 mm relief slab to its floor. The original
+  // surface is halfway through it, so neutral mips have no displacement.
+  vec2 bedHit(vec2 uv, vec2 dx, vec2 dy, float layer, vec2 ray){
+    float above = 1.-textureGrad(bed,vec3(uv+.5*ray,layer),dx,dy).b;
+    if(above<=0.) return uv+.5*ray;
+    for(int i=1; i<=4; ++i){
+      float plane = 1.-float(i)*.25;
+      vec2 probe = uv+(plane-.5)*ray;
+      float below = textureGrad(bed,vec3(probe,layer),dx,dy).b-plane;
+      if(below>=0.){
+        // Refine the first crossing between the two bracketing samples.
+        return probe + ray*(.25*below/max(above+below,1e-5));
+      }
+      above = -below;
+    }
+    return uv-.5*ray;
+  }
+
   vec3 pbrHash(vec2 p){
     vec3 q = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
     q += dot(q, q.yzx + 33.33);
@@ -245,6 +271,18 @@ export const pbrTerrainLib = /* glsl */ `
     return clamp(tone,0.,1.);
   }
 `
+
+// The alpine chunk owns the triplanar samples. Resolve both masks there,
+// after its snow fetch gate and before it composites any material channel.
+export const highCountry = alpine.replace(/\bsurfaceRoughness\s*=/, `
+    if(dist<28.){
+      float stoneRise = rockCav-.65 + .6*(grit.b-.5);
+      rock = heightSplat(rock,stoneRise-(groundHeight-.5),nearGround);
+      rockBase = rock;
+      snow = heightSplat(snow,.16*hollow-stoneRise,nearGround);
+      groundHeight = mix(groundHeight,rockCav-.15,rock);
+    }
+    $&`)
 
 // Keep Three's light loop so cloud transmission, shadow maps and local
 // lights all reach the same dielectric BRDF. Visibility is the fast

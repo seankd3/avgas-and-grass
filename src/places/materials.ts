@@ -39,8 +39,10 @@ export const finish = {
   cloth: 33,
   rubber: 34,
   bayGlass: 35,
+  porch: 36,
 }
 export function panelUV(id: number, uv: T.BufferAttribute | T.InterleavedBufferAttribute) {
+  if (id === finish.porch) id = finish.boards
   if (id === finish.bayGlass) id = finish.glass
   if (id === finish.rubber) id = finish.plain
   if (id >= finish.drum) {

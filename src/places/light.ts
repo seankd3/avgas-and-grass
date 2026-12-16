@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { random, strips } from '../land'
+import { random, smooth, strips } from '../land'
 import { hangarBay, pendants } from './hangar'
 import { finish as f } from './materials'
 
@@ -43,8 +43,8 @@ export function patina() {
   return map
 }
 
-// The office switches its porch lamp from the career clock. Reacquire it
-// when a hot swap replaces the office but retains the landscape.
+// Use the sky dome's solar elevation. The directional light switches to
+// the moon at night, and cloud cover alone must never switch on a lamp.
 export function lighting(
   scene: T.Scene,
   material: T.MeshStandardMaterial,
@@ -52,7 +52,12 @@ export function lighting(
   field: T.Texture,
 ) {
   const dark = { value: 0 }
+  const sky = scene.children.find((o): o is T.Mesh<T.BufferGeometry, T.ShaderMaterial> =>
+    o instanceof T.Mesh && o.material instanceof T.ShaderMaterial && o.material.defines.WX_SKY === 1,
+  )
+  const solar = sky?.material.uniforms.wxSun
   let porch: T.PointLight | undefined
+  const bulbs: T.Mesh<T.SphereGeometry, T.MeshStandardMaterial>[] = []
   const base = strips[0]
   const origin = new T.Vector3(base.x + hangarBay.x, base.y, base.z + hangarBay.z)
   for (const m of [material, trim]) {
@@ -91,13 +96,28 @@ export function lighting(
     field.dispose()
   }
   material.addEventListener('dispose', releaseField)
-  return () => {
+  function update() {
+    // The office can be hot-swapped independently of the landscape.
     if (!porch?.parent?.parent) {
       const office = scene.children.find((c) => c.name === 'career-office')
       porch = office?.children.find((o): o is T.PointLight => o instanceof T.PointLight)
+      bulbs.length = 0
+      for (const o of office?.children ?? [])
+        if (o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry &&
+            o.material instanceof T.MeshStandardMaterial && o.material.emissive.getHex() !== 0)
+          bulbs.push(o)
     }
-    dark.value = porch && porch.intensity > 0 ? 1 : 0
+    // Without a sky clock, follow the career switch. Otherwise fade the
+    // existing porch light and both physical bulbs along with the village.
+    dark.value = solar ? smooth(0.14, -0.075, solar.value.y) : smooth(0, 7, porch?.intensity ?? 0)
+    if (solar && porch) {
+      porch.intensity = 7 * dark.value
+      porch.visible = dark.value > 0
+      for (const bulb of bulbs)
+        bulb.material.emissiveIntensity = (bulb.position.equals(porch.position) ? 3 : 2) * dark.value
+    }
   }
+  return Object.assign(update, { afterDark: dark })
 }
 
 const declarations = /*glsl*/ `
@@ -141,7 +161,7 @@ vec3 pos=sight+cameraPosition;
 vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
 #ifdef USE_MAP
   int coat=int(coating+.5);
-  bool wood=coat==${f.ply} || coat==${f.logs} || coat==${f.boards} || coat==${f.bark};
+  bool wood=coat==${f.ply} || coat==${f.logs} || coat==${f.boards} || coat==${f.porch} || coat==${f.bark};
   bool tin=coat==${f.roof} || coat==${f.tin} || coat==${f.rust} || coat==${f.paint};
   if(coat==${f.rubber}){
     vec2 st=fract(vMapUv*vec2(6.,4.));
@@ -160,12 +180,19 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
     vec4 chips=texture2D(wear,st*1.53);
     float v=fract(vMapUv.y*4.);
     float damp=coat==${f.bark}?0.:(1.-smoothstep(.03,.31,v))*.35+.28*smoothstep(.84,1.,v);
+    // Fine vertical tracks run farther down from leaking seams. Wet
+    // timber darkens and greens where splashback reaches the bottom course.
+    float run=smoothstep(.55,.81,grit.g+.13*(chips.g-.5));
+    float drip=run*smoothstep(.54,.98,v)*max(0.,1.-abs(face.y));
+    float foot=(1.-smoothstep(.04,.22,v)) * smoothstep(.37,.76,grit.a);
     float stain=.43*grit.r+.32*grit.g+.25*chips.b+damp*.48;
+    if(coat!=${f.bark}) stain+=.24*drip+.11*foot;
     diffuseColor.rgb*=clamp(1.38-.81*stain-.48*damp+.32*(chips.g-.5),.4,1.35);
     if(wood){
       vec3 silver=vec3(.34,.32,.275)*(.54+chips.g*.7);
       diffuseColor.rgb=mix(diffuseColor.rgb,silver,smoothstep(.52,.85,grit.g*.48+grit.a*.24+chips.b*.28)*.61);
       float moss=smoothstep(.53,.82,stain+.14*(grit.a-.5))*max(0.,-face.z);
+      if(coat!=${f.bark}) moss=max(moss,.52*foot);
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.066,.081,.023)*(.4+chips.b),moss*.88);
     }else{
       float corrosion=smoothstep(.61,.81,stain+.13*(chips.g-.5));
@@ -188,7 +215,7 @@ vec3 skyTint=vec3(.48,.65,.86);
   skyTint=hemisphereLights[0].skyColor;
   day=smoothstep(.03,.73,max(skyTint.b,skyTint.r));
 #endif
-float night=max(afterDark,1.-day);
+float night=afterDark;
 #ifdef USE_MAP
   if(coat==${f.glass} || coat==${f.curtain} || coat==${f.bayGlass}){
     vec3 ray=normalize(sight), r=reflect(ray,face);
@@ -209,24 +236,35 @@ float night=max(afterDark,1.-day);
     float dirty=(1.-smoothstep(.0,.095,min(d.x,d.y)))*(.35+.6*film.g);
     dirty+=.27*smoothstep(.54,.86,film.g*.8+film.a*.2);
     vec3 room=vec3(.009,.012,.014);
-    vec2 back=pane+.19*ray.xy+.19*vec2(ray.z,0.);
+    // Project the sightline along the actual pane tangent. Opposite
+    // elevations have opposite parallax, even on rotated strips.
+    vec2 view=vec2(dot(ray.xz,vec2(face.z,-face.x)),ray.y);
+    vec2 back=pane+.21*view;
     if(coat==${f.bayGlass}){
       float truss=step(.455,abs(fract(back.x*2.+back.y)-.5));
-      room+=day*vec3(.09,.086,.074)*smoothstep(.28,.92,back.y)*(1.-.76*truss);
+      float reflector=1.-smoothstep(.04,.43,length((back-vec2(.48,.61))*vec2(1.,1.6)));
+      room+=(day*vec3(.09,.086,.074)*smoothstep(.28,.92,back.y)
+            +night*vec3(.62,.32,.12)*(.26+.74*reflector))*(1.-.76*truss);
     }
     if(coat==${f.curtain}){
       float shelf=step(.24,back.y)*step(back.y,.263);
       float books=step(.265,back.y)*step(back.y,.31+.12*fract(floor(back.x*21.)*.381));
       room+=day*vec3(.032,.021,.013)*(shelf+books*.8);
-      float edge=abs(pane.x-.5+.049*(r.x+r.z)+.04*sin(pos.x+pos.z));
+      // A different draw of the curtains and lamp position in each room.
+      float shift=0.;
+      #ifdef USE_COLOR
+        shift=.5-vColor.r;
+      #endif
+      float edge=abs(pane.x-.5+.055*view.x+.19*shift);
       float fold=.65+.25*cos(edge*110.)+.1*sin(edge*188.);
       float cloth=smoothstep(.27,.28,edge+.066*cos(pane.y*6.));
       // Backlight the book silhouettes and let the curtain folds dim the lamp.
-      vec2 offset=back-vec2(.61,.66);
+      vec2 offset=back-vec2(.5+.54*shift,.66);
       float bulb=.54+.76*exp(-12.*dot(offset,offset));
-      float shade=1.-.68*shelf-.49*books;
+      float stile=min(abs(back.x-.5),abs(back.y-.68));
+      float shade=(1.-.68*shelf-.49*books)*(.61+.39*smoothstep(.008,.041,stile));
       room+=vec3(.106,.073,.046)*fold*cloth*day;
-      room+=vec3(1.,.51,.19)*night*mix(bulb*shade,fold*.36,cloth)*(.46+.73*pane.y);
+      room+=vec3(1.,.49,.16)*night*mix(bulb*shade,fold*.38,cloth)*(.54+.69*pane.y)*(.92+shift);
     }
     outgoingLight=(room*(1.-fresnel)+sky*(.19+.68*fresnel))*(.84+.24*texture2D(wear,vec2(pos.x+pos.z,pos.y)).g);
     outgoingLight=mix(outgoingLight,vec3(.125,.108,.082)*day,dirty*.72);
@@ -243,7 +281,12 @@ float night=max(afterDark,1.-day);
     outgoingLight=.39*outgoingLight+reflection*(.6+.37*texture2D(wear,pos.xy*2.).b);
   }
   if(coat==${f.diffuser}) outgoingLight=skyTint*1.6;
-  if(coat==${f.lamp}) outgoingLight=mix(vec3(1.32,1.16,.92),vec3(4.3,2.73,1.29),night);
+  if(coat==${f.lamp}) outgoingLight+=vec3(3.1,1.83,.82)*night;
+  if(coat==${f.porch}){
+    float across=abs(fract(vMapUv.y*4.)-.5);
+    outgoingLight+=night*vec3(1.17,.56,.18)*diffuseColor.rgb*(.42+.58*max(0.,face.y))
+                  *(1.-smoothstep(.12,.5,across));
+  }
 #endif
 vec3 bay=pos-bayOrigin;
 if(all(lessThan(abs(bay-vec3(0.,4.6,0.)),vec3(9.46,4.61,11.4)))){
@@ -251,13 +294,19 @@ if(all(lessThan(abs(bay-vec3(0.,4.6,0.)),vec3(9.46,4.61,11.4)))){
   float len=length(sight);
   vec3 top=roofRay(bay), from=roofRay(eye);
   vec3 gate=doorRay(bay);
+  // Cool indirect skylight gives way to a low amber beam at sunset.
+  float golden=4.*night*(1.-night);
+  vec3 sunlight=mix(vec3(.79,.86,.92),vec3(1.,.58,.24),golden)*day*(1.-night);
   float dust=shaft(doorRay(eye),gate,vec3(4.75,3.14,2.27),len)*.006;
   float pool=(1.-smoothstep(1.87,2.8,abs(gate.z)))*smoothstep(-1.,7.,bay.x);
   for(int i=-1;i<=1;i+=2){
     vec3 offset=vec3(4.155*float(i),0.,-3.3);
-    dust+=shaft(from-offset,top-offset,vec3(.96,4.215,1.34),len)*.012;
+    // A soft penumbra around the two panes, split by the centre rail.
+    dust+=shaft(from-offset,top-offset,vec3(1.08,4.215,1.45),len)*.005;
+    dust+=shaft(from-offset,top-offset,vec3(.88,4.215,1.23),len)*.012;
+    dust-=shaft(from-offset,top-offset,vec3(.045,4.215,1.31),len)*.009;
     vec2 d=abs((top-offset).xz);
-    pool+=(1.-smoothstep(.82,1.25,d.x))*(1.-smoothstep(1.13,1.61,d.y));
+    pool+=(.45+.55*smoothstep(.02,.12,d.x))*(1.-smoothstep(.82,1.25,d.x))*(1.-smoothstep(1.13,1.61,d.y));
   }
   // The nearest pendant lights the surface. Any of the six can lie
   // between it and the camera, including when looking across the bay.
@@ -269,7 +318,7 @@ if(all(lessThan(abs(bay-vec3(0.,4.6,0.)),vec3(9.46,4.61,11.4)))){
       haze+=pendantGlow(eye,sight,vec2(pitch*float(i),row));
       haze+=pendantGlow(eye,sight,vec2(pitch*float(i),-row));
     }
-    outgoingLight+=night*vec3(.074,.044,.019)*haze*smoothstep(0.,1.,len);
+    outgoingLight+=night*vec3(.094,.051,.018)*min(haze,1.15)*smoothstep(0.,1.,len);
     // Warm bounce reaches the wall stations beyond the direct pools.
     outgoingLight+=night*vec3(.46,.29,.15)*diffuseColor.rgb*(1.-smoothstep(1.8,5.6,bay.y));
   }
@@ -284,7 +333,7 @@ if(all(lessThan(abs(bay-vec3(0.,4.6,0.)),vec3(9.46,4.61,11.4)))){
     diffuseColor.rgb*=.71+.52*grit.b-scuff;
     outgoingLight*=1.-scuff;
   }
-  outgoingLight+=diffuseColor.rgb*(vec3(.95,.61,.29)*spill+vec3(.78,.89,1.)*pool*day);
-  outgoingLight+=vec3(.79,.86,.92)*dust*day;
+  outgoingLight+=diffuseColor.rgb*(vec3(.95,.61,.29)*spill*night+sunlight*pool);
+  outgoingLight+=sunlight*clamp(dust*(1.+golden*.45),0.,.15);
 }
 `

@@ -22,10 +22,14 @@ const instancedDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADep
 export class Yard {
   private parts: Part[] = []
   private footprints: T.PlaneGeometry[] = []
+  private readonly firstSolid: number
   constructor(
     readonly s: Pick<Strip, 'x' | 'y' | 'z' | 'cos' | 'sin' | 'type' | 'width' | 'length'>,
     readonly obstacles: Obstacle[],
-  ) {}
+  ) {
+    // Wilderness sites manage their own removable solids separately.
+    this.firstSolid = s.type === 'wilderness' ? Infinity : obstacles.length
+  }
 
   box(color: number, x: number, y: number, z: number, w: number, h: number, d: number, tile?: number) {
     const pose = new T.Object3D()
@@ -75,6 +79,34 @@ export class Yard {
     }
   }
 
+  // Adjoining walls, chimney penetrations and the world-aligned slices
+  // of a rotated structure can cover the same volume. Peel off exposed
+  // slabs, discarding only the common interior. The siblings are disjoint
+  // by construction, so compare only with previously authored obstacles.
+  private insert(box: Obstacle, start = this.firstSolid, end = this.obstacles.length) {
+    const x0 = box.x - box.w / 2, x1 = box.x + box.w / 2
+    const z0 = box.z - box.d / 2, z1 = box.z + box.d / 2
+    for (let i = start; i < end; i++) {
+      const other = this.obstacles[i]
+      const left = Math.max(x0, other.x - other.w / 2), right = Math.min(x1, other.x + other.w / 2)
+      const back = Math.max(z0, other.z - other.d / 2), front = Math.min(z1, other.z + other.d / 2)
+      const bottom = Math.max(box.y, other.y), top = Math.min(box.y + box.h, other.y + other.h)
+      if (Math.min(right - left, front - back, top - bottom) < 1e-8) continue
+      const add = (a: number, b: number, y: number, h: number, c: number, d: number) => {
+        if (Math.min(b - a, h, d - c) > 1e-8)
+          this.insert({ x: (a + b) / 2, y, z: (c + d) / 2, w: b - a, h, d: d - c }, i + 1, end)
+      }
+      add(x0, x1, box.y, bottom - box.y, z0, z1)
+      add(x0, x1, top, box.y + box.h - top, z0, z1)
+      add(x0, left, bottom, top - bottom, z0, z1)
+      add(right, x1, bottom, top - bottom, z0, z1)
+      add(left, right, bottom, top - bottom, z0, back)
+      add(left, right, bottom, top - bottom, front, z1)
+      return
+    }
+    this.obstacles.push(box)
+  }
+
   // Rapier consumes world-axis boxes. Slice long rotated objects along
   // their length so the collision envelope follows the wall on foot.
   solid(x: number, z: number, w: number, h: number, d: number, y = 0, contact = y === 0 && w * d > 1) {
@@ -101,7 +133,7 @@ export class Yard {
     for (let i = 0; i < nx; i++)
       for (let j = 0; j < nz; j++) {
         const pos = localPoint(s, x + w * ((i + 0.5) / nx - 0.5), z + d * ((j + 0.5) / nz - 0.5))
-        this.obstacles.push({
+        this.insert({
           ...pos,
           y: s.y + y,
           w: (w / nx) * a + (d / nz) * b,
@@ -124,7 +156,18 @@ export class Yard {
     this.footprints.push(patch)
   }
 
-  shade(parent: T.Group, field: T.Texture, near: Yard) {
+  // Share the contact draw. Red above .5 distinguishes light from dark mud
+  // and shadow. The patch falls to zero before the edge of the quad.
+  spill(x: number, z: number, w: number, d: number, y = 0.028) {
+    const patch = new T.PlaneGeometry(w, d)
+    patch.rotateX(-Math.PI / 2).translate(x, y, z)
+    const color = new T.BufferAttribute(new Float32Array(16), 4)
+    for (let i = 0; i < 4; i++) color.setXYZW(i, 1, 0.48, 0.14, 0.24)
+    patch.setAttribute('color', color)
+    this.footprints.push(patch)
+  }
+
+  shade(parent: T.Group, field: T.Texture, near: Yard, afterDark: T.IUniform<number> = { value: 0 }) {
     this.footprints.push(...near.footprints)
     near.footprints = []
     if (!this.footprints.length) return
@@ -138,19 +181,28 @@ export class Yard {
     })
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.wear = { value: field }
+      shader.uniforms.afterDark = afterDark
       shader.vertexShader =
-        'varying vec2 dirtUV;\n' +
+        'varying vec2 dirtUV, spillUV;\n' +
         shader.vertexShader.replace(
           '#include <begin_vertex>',
-          '#include <begin_vertex>\n dirtUV=position.xz;',
+          '#include <begin_vertex>\n dirtUV=position.xz; spillUV=uv-.5;',
         )
       shader.fragmentShader =
-        'varying vec2 dirtUV; uniform sampler2D wear;\n' +
+        'varying vec2 dirtUV, spillUV; uniform sampler2D wear; uniform float afterDark;\n' +
         shader.fragmentShader.replace(
           '#include <color_fragment>',
           `
       #include <color_fragment>
-      if(diffuseColor.r>0.){
+      if(diffuseColor.r>.5){
+        float falloff=1.-smoothstep(.04,.5,length(spillUV));
+        diffuseColor.a*=afterDark*falloff*(.52+.65*texture2D(wear,dirtUV).b);
+        // The weather pass multiplies unlit vertex colours by ambient sky.
+        // Keep the artificial light independent of that daylight correction.
+        #ifdef WX_CLOUD_LIGHT
+          diffuseColor.rgb/=max(wxLight,vec3(.008));
+        #endif
+      }else if(diffuseColor.r>0.){
         vec4 dirt=texture2D(wear,dirtUV*.29);
         vec4 fleck=texture2D(wear,dirtUV*1.42);
         float wet=dirt.r*.52+fleck.b*.22+dirt.g*.26;

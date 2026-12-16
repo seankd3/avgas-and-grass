@@ -154,7 +154,7 @@ describe('surveyed valley', () => {
       phys.place(new T.Vector3(-8920, 0, -4650))
       season = baseline
       stepGravity(0, 0, 120)
-      const eyes = phys.feet.y + body.standing - body.eye
+      const eyes = phys.feet.y + phys.height - body.eye
       expect(eyes).toBeGreaterThan(0.35)
       for (const [dx, dz] of [
         [2.5, 0],
@@ -165,8 +165,13 @@ describe('surveyed valley', () => {
         const sx = phys.feet.x, sz = phys.feet.z
         stepGravity(dx, dz, 30)
         expect(Math.hypot(phys.feet.x - sx, phys.feet.z - sz)).toBeGreaterThan(0.5)
-        expect(phys.feet.y + body.standing - body.eye).toBeGreaterThan(0.35)
+        expect(phys.feet.y + phys.height - body.eye).toBeGreaterThan(0.35)
       }
+      // Crouched pilot thawed over deep lake must also keep eyes cleanly above water.
+      expect(phys.resize(body.crouching)).toBe(true)
+      stepGravity(0, 0, 120)
+      expect(phys.feet.y + phys.height - body.eye).toBeGreaterThan(0.35)
+      expect(phys.resize(body.standing)).toBe(true)
 
       // Exposed autumn low-water gravel around cutbank must remain walkable.
       season = seasonModifiers('autumn', true)

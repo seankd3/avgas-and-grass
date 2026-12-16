@@ -129,3 +129,41 @@ it('centres an off-axis carriage on a rotated track', () => {
   const run = new Trial(E.createMachineRuntime(connect(true)), 'runway')
   run.dispose()
 })
+
+it('removes mass asymmetrically while keeping the stock collision envelope in place', () => {
+  const sheet = E.sheetPlate({
+    widthM: 0.3,
+    heightM: 0.14,
+    thicknessMm: 6,
+    material: 'al-6061-t6',
+    bores: '[[80,10,100]]',
+  })
+  const run = new Trial(E.createMachineRuntime(E.blueprint('Cutout').part('plate', sheet).assembly), 'runway')
+  try {
+    const box = run.body.collider(0)
+    expect(run.body.worldCom().x).toBeCloseTo(sheet.com[0], 6)
+    expect(box.translation().x).toBeCloseTo(0, 6)
+    expect(box.translation().z).toBeCloseTo(0, 6)
+    const inertia = run.body.effectiveAngularInertia()
+    expect(inertia.m11).toBeCloseTo(sheet.inertia[0], 6)
+    expect(inertia.m13).toBeCloseTo(sheet.inertia[2], 6)
+  } finally {
+    run.dispose()
+  }
+})
+
+it('launches an offset kit at the field datum', () => {
+  const a = E.blueprint('Kit').sub('offset', presets['Trail buggy'](), [10, 4, 2]).assembly
+  const run = new Trial(E.createMachineRuntime(a), 'runway', {
+    x: 0,
+    z: 0,
+    obstacles: [],
+    sample: () => ({ bed: 8, top: 8 }),
+  })
+  try {
+    expect(run.body.worldCom().z).toBeCloseTo(0, 4)
+    expect(run.body.worldCom().x).toBeCloseTo(0, 4)
+  } finally {
+    run.dispose()
+  }
+})

@@ -340,7 +340,9 @@ function select(next: string[]) {
       const adjust = (k: string, n: number) => {
         const fastener = { ...f, bolt: E.hexBolt({ ...f.bolt.params, [k]: n }) }
         const scroll = panel.scrollTop
-        edit(E.connect(E.disconnect(a, link.id), { ...link, fastener }), ids)
+        const updated = { ...link, fastener }
+        E.validateConnection(a, updated)
+        edit({ ...a, connections: a.connections.map((c) => (c.id === link.id ? updated : c)) }, ids)
         panel.scrollTop = scroll
       }
       el('h3', 'Torque wrench')

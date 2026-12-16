@@ -48,7 +48,9 @@ export class Trial {
       this.points = compiled.parts
         .filter((p) => p.massKg > 0)
         .map((p) => {
-          const pos = v(p.com),
+          const plate = p.spec.type === 'sheet-plate'
+          const center = plate ? p.pose.position : p.com
+          const pos = v(center),
             q = new Quaternion(...p.pose.quaternion)
           const spec = p.spec,
             [x, y, z] = size(spec.shape)
@@ -64,14 +66,20 @@ export class Trial {
           const cq = q.clone()
           if (spec.shape.kind === 'cylinder')
             cq.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 2))
-          this.world.createCollider(
-            desc
-              .setTranslation(...p.com)
-              .setRotation(cq)
-              .setMass(p.massKg)
-              .setSensor(tire || disc),
-            this.rig.of(p.path),
-          )
+          desc
+            .setTranslation(...center)
+            .setRotation(cq)
+            .setSensor(tire || disc)
+          if (plate) {
+            // Drill cuts change the mass frame, not the stock envelope. Through
+            // holes leave Y principal, so diagonalise just the XZ plane.
+            const [xx, , xz, , yy, , , , zz] = spec.inertia
+            const mean = (xx + zz) / 2,
+              spread = Math.hypot((xx - zz) / 2, xz)
+            const axes = new Quaternion().setFromAxisAngle(up, -Math.atan2(2 * xz, xx - zz) / 2)
+            desc.setMassProperties(p.massKg, v(spec.com), { x: mean + spread, y: yy, z: mean - spread }, axes)
+          } else desc.setMass(p.massKg)
+          this.world.createCollider(desc, this.rig.of(p.path))
           lowest = Math.min(
             lowest,
             pos.y - (Math.abs(axis.y) * x + Math.abs(normal.y) * y + Math.abs(span.y) * z) / 2,
@@ -105,7 +113,14 @@ export class Trial {
       for (const b of this.rig.bodies) {
         b.recomputeMassPropertiesFromColliders()
         if (!b.mass()) throw Error('Each moving branch needs mass')
-        b.setTranslation({ x: 0, y: height + (site === 'air' ? 85 : 0.01) - lowest, z: 0 }, true)
+        b.setTranslation(
+          {
+            x: field ? -compiled.cg[2] : 0,
+            y: height + (site === 'air' ? 85 : 0.01) - lowest,
+            z: field ? compiled.cg[0] : 0,
+          },
+          true,
+        )
         if (field) b.setRotation(new Quaternion().setFromAxisAngle(up, Math.PI / 2), true)
         if (site === 'air') b.setLinvel(field ? { x: 0, y: 0, z: -21 } : { x: 21, y: 0, z: 0 }, true)
       }

@@ -111,6 +111,15 @@ try {
   await click('Measure')
   await p.getByLabel('To', { exact: true }).selectOption('plate-a · drill-1')
   assert.match(await out(), /Span +20.10 mm/)
+  await choice('Cargo rack')
+  await pick('bar-front')
+  const torques = p.getByLabel('Torque · N·m')
+  const initial = Number(await torques.first().inputValue())
+  const tighten = p.getByRole('button', { name: '+ 1 N·m', exact: true }).first()
+  await tighten.click()
+  await tighten.click()
+  assert.equal(Number(await torques.first().inputValue()), initial + 2)
+  assert.equal(Number(await torques.nth(1).inputValue()), initial)
   await choice('Lift truck')
   await p.click('#run')
   await p.keyboard.down('e')
@@ -130,6 +139,12 @@ try {
         document.querySelector('#valley').click()
         document.querySelector('#run').click()
       })
+    }
+    if (name === 'Bush trailer') {
+      await click('Select all parts')
+      await click('Pack assembly')
+      await p.getByLabel('X', { exact: true }).fill('10')
+      await p.keyboard.press('Tab')
     }
     const before = await p.innerText('#stats')
     await p.click('#valley')

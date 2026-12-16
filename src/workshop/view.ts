@@ -342,9 +342,11 @@ export function viewport(
         heading = angle
       }
       for (const update of flex) update()
-      camera.position.sub(travel).add(model.position)
-      orbit.target.sub(travel).add(model.position)
-      travel.copy(model.position)
+      // Follow the framed centre even if a kit was built away from the origin.
+      const offset = eye.clone().applyQuaternion(model.quaternion).add(model.position).sub(eye)
+      camera.position.sub(travel).add(offset)
+      orbit.target.sub(travel).add(offset)
+      travel.copy(offset)
     }
     sun.target.position.copy(eye).add(travel)
     sun.position.set(2, 4, 1).multiplyScalar(radius).add(sun.target.position)

@@ -62,7 +62,10 @@ export function groundBatch(left: number, top: number, size: number) {
     }
   }
   // Driftwood lodged along the wash line and occasional leaning sweepers.
-  function limb(x: number, y: number, z: number, a: number, len: number, r: number, rise: number) {
+  function limb(
+    x: number, y: number, z: number, a: number, len: number, r: number, rise: number,
+    kind: 'trunk' | 'branch' = 'trunk',
+  ) {
     const i = positions.length / 3,
       dx = Math.cos(a),
       dz = Math.sin(a)
@@ -73,30 +76,39 @@ export function groundBatch(left: number, top: number, size: number) {
       const t = (k + 0.5) * len / steps
       if (!clearFootprint(x + dx * t, z + dz * t, reach)) return false
     }
-    // Validate both end rings, including the taper, before emitting anything.
+    // Seat both lower vertices of each trunk ring at the emitted XZ precision.
+    // Move the whole ring together so the cap stays planar and the taper survives.
+    let start = y, end = y + rise
+    const taper = 0.45, burial = 0.01
     for (let k = 0; k < 5; k++) {
-      const f = Math.cos(k * 1.257) * r
-      if (!dryVertex(x - dz * f, z + dx * f) ||
-          !dryVertex(x + dx * len - dz * f * 0.45, z + dz * len + dx * f * 0.45)) return false
+      const f = Math.cos(k * 1.257) * r, g = Math.sin(k * 1.257) * r
+      const ax = Math.fround(x - dz * f), az = Math.fround(z + dx * f)
+      const bx = Math.fround(x + dx * len - dz * f * taper), bz = Math.fround(z + dz * len + dx * f * taper)
+      if (!dryVertex(ax, az) || !dryVertex(bx, bz)) return false
+      if (kind === 'trunk' && g < 0) {
+        start = Math.min(start, altitude(ax, az) - g - burial)
+        end = Math.min(end, altitude(bx, bz) - g * taper - burial)
+      }
     }
     for (let k = 0; k < 5; k++) {
       const f = Math.cos(k * 1.257) * r,
         g = Math.sin(k * 1.257) * r
       const tone = 0.68 + (0.47 * g) / r
-      vertex(x - dz * f, y + g, z + dx * f, tone)
+      vertex(x - dz * f, start + g, z + dx * f, tone)
       vertex(
-        x + dx * len - dz * f * 0.45,
-        y + rise + g * 0.45,
-        z + dz * len + dx * f * 0.45,
+        x + dx * len - dz * f * taper,
+        end + g * taper,
+        z + dz * len + dx * f * taper,
         tone * 0.85,
       )
       const b = i + k * 2,
         c = i + ((k + 1) % 5) * 2
       indices.push(b, c, b + 1, b + 1, c, c + 1)
     }
-    for (const end of [i, i + 1])
-      indices.push(end, end + 2, end + 4, end, end + 4, end + 6, end, end + 6, end + 8)
-    return true
+    for (let j = i + 2; j <= i + 6; j += 2) indices.push(i, j, j + 2)
+    for (let j = i + 3; j <= i + 7; j += 2) indices.push(i + 1, j + 2, j)
+    // Attach raised branches to the seated trunk, even on a cross-slope.
+    return (t: number) => start + (end - start) * t
   }
   // Eroded turf along broken stretches of the river. The foot is buried in dry
   // gravel, keeping the tidal intersection and the flight surface intact.
@@ -145,11 +157,15 @@ export function groundBatch(left: number, top: number, size: number) {
   }
   const margin = lakeMargin(left, top, size)
   // Each dressShore call emits the trunk before its optional root fan.
-  let blocked = false
+  let shoreTrunk: ReturnType<typeof limb> | undefined
   const shoreSink = {
     ...sink, brush,
     limb(...args: Parameters<typeof limb>) {
-      if (!blocked) blocked = !limb(...args)
+      if (shoreTrunk === undefined) shoreTrunk = limb(...args)
+      else if (shoreTrunk) {
+        const [x, , z, a, len, r, rise] = args
+        if (!limb(x, shoreTrunk(0), z, a, len, r, rise, 'branch')) shoreTrunk = false
+      }
     },
   }
   const deposits = random(Math.imul(left, 1171) ^ Math.imul(top, 8713) ^ 229)
@@ -174,7 +190,7 @@ export function groundBatch(left: number, top: number, size: number) {
       positions.length = colors.length = start
       uv.length = start / 3 * 2
       indices.length = first
-      blocked = false
+      shoreTrunk = undefined
       if (!pads.some(s => stripDistance(s, x, z) < 12)) dressShore(shoreSink, x, y, z, shore)
     }
   }
@@ -219,14 +235,15 @@ export function groundBatch(left: number, top: number, size: number) {
       const my = altitude(mx, mz)
       if (Math.abs(ey - y) > 0.85 || Math.abs(my - 0.5 * (y + ey)) > 0.35) continue
       color.setHex(propRng() < 0.5 ? 0x5c4b37 : 0x4c4a34)
-      if (!limb(x, y + 0.12, z, a, len, 0.13 + len * 0.012, ey - y)) continue
+      const trunk = limb(x, y + 0.12, z, a, len, 0.13 + len * 0.012, ey - y)
+      if (!trunk) continue
       for (let j = 0; j < 2; j++) {
         const t = 0.28 + j * 0.38 + propRng() * 0.12
         const sa = a + (j ? -1 : 1) * (0.45 + propRng() * 0.65)
         const slen = 0.45 + propRng() * 0.65
         const sx = x + dx * t, sz = z + dz * t
         if (!propSafe(sx + Math.cos(sa) * slen, sz + Math.sin(sa) * slen)) continue
-        limb(sx, y + 0.12 + (ey - y) * t, sz, sa, slen, 0.05, 0.12 + propRng() * 0.36)
+        limb(sx, trunk(t), sz, sa, slen, 0.05, 0.12 + propRng() * 0.36, 'branch')
       }
     }
   }
@@ -239,9 +256,10 @@ export function groundBatch(left: number, top: number, size: number) {
       const len = 3 + deposits() * 5, r = 0.12 + deposits() * 0.12
       const end = altitude(x + Math.cos(a) * len, z + Math.sin(a) * len)
       color.setHex(deposits() < 0.7 ? 0xdbc4a0 : 0xc2b497)
-      if (limb(x, y + 0.7 * r, z, a, len, r, end - y - 0.4 * r)) {
+      const trunk = limb(x, y + 0.7 * r, z, a, len, r, end - y - 0.4 * r)
+      if (trunk) {
         color.multiplyScalar(0.65)
-        limb(x, y + 0.7 * r, z, a + 2.4, 0.6 + deposits(), r * 0.54, 0.26)
+        limb(x, trunk(0), z, a + 2.4, 0.6 + deposits(), r * 0.54, 0.26, 'branch')
       }
     } else if (deposits() < 0.38 * bar.coarse) {
       // A coarse nose tails off along the flow, leaving the sand spit bare.
@@ -269,7 +287,7 @@ export function groundBatch(left: number, top: number, size: number) {
           const t = (j + 0.65 * rng()) / 6
           const angle = a + (j % 2 ? 1 : -1) * (0.35 + 0.83 * rng())
           const length = len * (0.07 + 0.16 * rng()), rise = rng() * 0.84
-          if (lodged) limb(x + dx * t, y + 0.11 + lift * t, z + dz * t, angle, length, 0.055, rise)
+          if (lodged) limb(x + dx * t, lodged(t), z + dz * t, angle, length, 0.055, rise, 'branch')
         }
       }
       if (patch + rng() > 0.63) {

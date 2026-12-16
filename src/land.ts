@@ -97,13 +97,13 @@ export function stripDistance(s: Strip, x: number, z: number) {
 export function runway(x: number, z: number) {
   return strips.find((s) => stripDistance(s, x, z) < 0)
 }
-export function approach(x: number, z: number) {
+export function approach(x: number, z: number, radius = 0) {
   return strips.some((s) => {
     const dx = x - s.x,
       dz = z - s.z
     return (
-      Math.abs(dx * s.cos + dz * s.sin) < 62 &&
-      Math.abs(dz * s.cos - dx * s.sin) < s.length / 2 + 440
+      Math.abs(dx * s.cos + dz * s.sin) < 62 + radius &&
+      Math.abs(dz * s.cos - dx * s.sin) < s.length / 2 + 440 + radius
     )
   })
 }

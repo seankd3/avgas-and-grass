@@ -3,9 +3,12 @@ import { readFile } from 'node:fs/promises'
 // @ts-ignore Node typings are omitted from the browser project.
 import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
-import { expect, it } from 'vitest'
-import { altitude, apron, bank, stripDistance, strips } from '../land'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { altitude, approach, apron, bank, localPoint, stripDistance, strips } from '../land'
 import { inland, loadRegion } from '../worldsim'
+import { camp } from '../places/destinations'
+import { Yard } from '../places/yard'
+import { clearFootprint } from './alpine/footprint'
 import { shadeField } from './shade'
 import { plotSize } from './stands'
 import { groundBatch } from './groundBatch'
@@ -77,9 +80,77 @@ it('filters grit and litter independently, with no tilt in the distant mip', () 
   map.dispose()
 })
 
-it('grounds the complete rock and driftwood batches on surveyed slopes, bars and coasts', async () => {
-  await loadRegion(async (row, col) => gunzipSync(await readFile(`public/worldsim/${row}-${col}.bin`)))
-  function check(left: number, top: number) {
+describe('surveyed ground props', () => {
+  beforeAll(async () => {
+    await loadRegion(async (row, col) => gunzipSync(await readFile(`public/worldsim/${row}-${col}.bin`)))
+  })
+
+  it('protects the entire prop radius at the sides and ends of the Needle Pass approach', () => {
+    const strip = strips.find(s => s.name === 'Needle Pass')!
+    for (const [across, along] of [[63, -400], [0, -strip.length / 2 - 441]]) {
+      const { x, z } = localPoint(strip, across, along)
+      expect(clearFootprint(x, z, 0.5)).toBe(true)
+      expect(clearFootprint(x, z, 2)).toBe(false)
+    }
+  })
+
+  it('leaves room for the Loon Lake pier beyond the approach', () => {
+    const lodge = strips.find(s => s.type === 'lodge')!
+    const { x, z } = localPoint(lodge, 100, 24)
+    expect(clearFootprint(x, z, 0.5)).toBe(true)
+    expect(clearFootprint(x, z, 2)).toBe(false)
+  })
+
+  it('excludes the collision footprints of every settlement, including the Tamarack store', () => {
+    for (const s of strips) {
+      const shell = new Yard(s, [])
+      camp(shell, new Yard(s, shell.obstacles), [])
+      expect(shell.obstacles.length).toBeGreaterThan(0)
+      for (const o of shell.obstacles)
+        for (const x of [o.x - o.w / 2, o.x + o.w / 2])
+          for (const z of [o.z - o.d / 2, o.z + o.d / 2])
+            if (clearFootprint(x, z, 0)) throw Error(`unprotected ${s.name} yard at ${x}, ${z}`)
+    }
+  })
+
+  it.each([
+    ['Loon Lake', -11008, -4736],
+    ['Split Tail', -8448, 3712],
+  ] as const)('seats both log ends and winds every cap outward at %s', (_, left, top) => {
+    const g = groundBatch(left, top, 128)!
+    const p = g.getAttribute('position'), index = g.index!.array
+    const point = (i: number) => new T.Vector3().fromBufferAttribute(p, i)
+    let trunks = 0
+    for (let k = 0; k < index.length; k += 3) {
+      // Five side quads join interleaved rings, followed by two cap fans.
+      const a = index[k]
+      if (index[k + 1] !== a + 2 || index[k + 2] !== a + 1 ||
+          index[k + 24] !== a + 8 || index[k + 25] !== a) continue
+      const rings = [0, 1].map(end => [0, 2, 4, 6, 8].map(j => point(a + end + j)))
+      const centers = rings.map(ring => ring.reduce((sum, p) => sum.add(p), new T.Vector3()).multiplyScalar(0.2))
+      const axis = centers[1].sub(centers[0]).setY(0)
+      // Branches and roots may project upward. Free trunks start at 3 m.
+      if (axis.length() >= 2.99) {
+        trunks++
+        for (const ring of rings) {
+          const gaps = ring.map(v => v.y - altitude(v.x, v.z))
+          expect(Math.min(...gaps), `floating log at vertex ${a}`).toBeLessThan(0)
+          expect(Math.max(...gaps), `buried log at vertex ${a}`).toBeGreaterThan(0)
+        }
+      }
+      axis.normalize()
+      for (let j = k + 30; j < k + 48; j += 3) {
+        const face = new T.Triangle(point(index[j]), point(index[j + 1]), point(index[j + 2]))
+        const sign = (index[j] - a) % 2 ? 1 : -1
+        expect(sign * face.getNormal(new T.Vector3()).dot(axis)).toBeGreaterThan(0.99)
+      }
+      k += 45
+    }
+    expect(trunks).toBeGreaterThan(0)
+    g.dispose()
+  })
+
+  function check(left: number, top: number, minFeet = 100) {
     const g = groundBatch(left, top, 128)!
     const p = g.getAttribute('position'), uv = g.getAttribute('uv'), color = g.getAttribute('color')
     const index = g.index!.array
@@ -89,7 +160,7 @@ it('grounds the complete rock and driftwood batches on surveyed slopes, bars and
     let feet = 0, relief = 0, snow = 0, drift = 0
     function dry(x: number, z: number) {
       if (bank(x, z) <= 0 || inland(x, z) > 0) throw Error(`wet footprint at ${x}, ${z}`)
-      if (apron(x, z) < 4 || strips.some(s => stripDistance(s, x, z) < 8))
+      if (approach(x, z) || apron(x, z) < 4 || strips.some(s => stripDistance(s, x, z) < 8))
         throw Error(`obstructed landing area at ${x}, ${z}`)
     }
     for (let i = 0; i < p.count; i++) {
@@ -121,20 +192,29 @@ it('grounds the complete rock and driftwood batches on surveyed slopes, bars and
         feet++
       }
     }
-    expect(feet).toBeGreaterThan(100)
+    expect(feet).toBeGreaterThan(minFeet)
     g.dispose()
     return { relief, snow, drift }
   }
 
-  check(10752, -7040)
-  check(-11392, -8192)
-  check(-11040, -4700) // Loon Lake
-  check(-14592, 15744) // Cape Seal
-  check(-64, -256) // Spruce Creek ramp
-  check(-8832, 3456) // Split Tail strip
-  check(-8448, 3328) // braid with wet satellite cobbles before footprint checks
-  expect(check(-8448, 3712).drift).toBeGreaterThan(0)
-  const cliff = check(3072, -9856)
-  expect(cliff.relief).toBeGreaterThan(6)
-  expect(cliff.snow).toBeGreaterThan(0)
-}, 15000)
+  it('keeps the Tamarack store and Needle Pass approach clear while preserving the cliff', () => {
+    check(384, 8576)
+    const cliff = check(3072, -9856)
+    expect(cliff.relief).toBeGreaterThan(6)
+    expect(cliff.snow).toBeGreaterThan(0)
+  })
+
+  it('grounds the complete rock and driftwood batches on surveyed slopes, bars and coasts', () => {
+    check(10752, -7040)
+    check(-11392, -8192)
+    check(-11040, -4700) // Loon Lake
+    check(-14592, 15744) // Cape Seal
+    // Only 2 m at either edge of the ramp plot lie outside the approach.
+    // Check those remaining feet and the full plot alongside it.
+    check(-64, -256, 20)
+    check(64, -256)
+    check(-8832, 3456) // Split Tail strip
+    check(-8448, 3328) // braid with wet satellite cobbles before footprint checks
+    expect(check(-8448, 3712).drift).toBeGreaterThan(0)
+  }, 15000)
+})

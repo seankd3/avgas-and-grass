@@ -168,7 +168,7 @@ export function standalone(kit: PartKit): Assembly {
 type Level = { readonly path: readonly string[]; readonly asm: Assembly; readonly frame: Pose }
 
 /** The (sub-)assembly that directly holds a part, and that assembly's pose in the top frame. */
-function levelOf(asm: Assembly, partPath: string): { level: Level; node: string } | undefined {
+export function levelOf(asm: Assembly, partPath: string): { level: Level; node: string } | undefined {
   const parts = partPath.split('/')
   let cur = asm, frame = identityPose()
   for (let i = 0; i < parts.length - 1; i++) {
@@ -181,7 +181,7 @@ function levelOf(asm: Assembly, partPath: string): { level: Level; node: string 
 }
 
 /** Put an edited inner assembly back where it came from. */
-function replaceLevel(asm: Assembly, path: readonly string[], inner: Assembly): Assembly {
+export function replaceLevel(asm: Assembly, path: readonly string[], inner: Assembly): Assembly {
   if (!path.length) return inner
   const [head, ...rest] = path
   return {

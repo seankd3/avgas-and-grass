@@ -87,6 +87,19 @@ export function orders(field: Field, out: Outfit, show: Show, close: () => void,
             () => orders(field, out, show, close, desk.repair()),
           ])
         }
+        const swap = (id: string) => () => orders(field, out, show, close, desk.swap(id))
+        for (const s of desk.swaps) {
+          if (s.kind === 'crate') {
+            service.push(['Fit from crate · ' + s.name, swap(s.id)])
+            continue
+          }
+          const item = orderInfo(s.order!)
+          if (!s.why) service.push(['Make and fit · ' + s.name + ' · ' + workList(s.job!), swap(s.id)])
+          else readings.push(s.name + ' · ' + s.why)
+          if (site.home) service.push(['Order made · ' + s.name + ' · ' + item.kg + ' kg / $' + item.price, () => purchase(s.order!)])
+        }
+        if (r.failure && !desk.swaps.length && !desk.spare)
+          readings.push('No Workshop drawing fits here. Draw the part with the same size and holes, or draw the whole build again.')
         page(r.name, readings.join('\n'), service)
       },
     ])

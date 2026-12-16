@@ -1,7 +1,8 @@
 // What the pilot has built in the field and the strips they have staked: plain, validated data.
 // A placed build is a real engineering assembly saved through src/engineering/serialize.ts, at a
 // free pose in the world (no grid), plus the few facts about it that change while it stands:
-// wood in its stoves and how its switches are set. Headless and pure: no rendering or storage.
+// wood in its stoves, how its switches are set, charge and electrical faults, and structural
+// damage. Headless and pure: no rendering or storage.
 
 import {
   type Assembly, type AssemblyDocument, cabinPowerHeatingBlueprint, cargoRackBlueprint, cargoWinchBlueprint, compileAssembly,
@@ -17,9 +18,13 @@ export type StoveState = { readonly fuelKg: number; readonly lit: boolean }
 export const FIREBOX_KG = 40
 
 export type ElectricalCondition = { ah?: number; open?: boolean; welded?: boolean; cause?: string }
+/** A member or joint the structure check found yielded or broken. It stays so until its part is replaced. */
+export type StructuralDamage = { readonly status: 'yielded' | 'failed'; readonly cause: string }
 export type PlacedBuild = {
   /** Charge and electrical damage follow the fitted part through saves and snap edits. */
   readonly electrical?: Readonly<Record<string, ElectricalCondition>>
+  /** Structural damage by part path (a member) or connection id (a joint), as the load check names them. */
+  readonly structural?: Readonly<Record<string, StructuralDamage>>
   readonly id: string
   readonly name: string
   /** The blueprint or part it started from (later snap-on parts are in the document itself). */
@@ -173,7 +178,7 @@ export function dismantle(field: FieldState, id: string): FieldState {
   return { ...field, builds: field.builds.filter((b) => b.id !== id) }
 }
 
-export function remember(field: FieldState, id: string, what: Partial<Pick<PlacedBuild, 'stoves' | 'switches' | 'electrical'>>): FieldState {
+export function remember(field: FieldState, id: string, what: Partial<Pick<PlacedBuild, 'stoves' | 'switches' | 'electrical' | 'structural'>>): FieldState {
   return { ...field, builds: field.builds.map((b) => (b.id === id ? { ...b, ...what } : b)) }
 }
 
@@ -232,6 +237,10 @@ export function readBuild(v: unknown): PlacedBuild | undefined {
         cause: text(e.cause, 256) ? e.cause : undefined,
       }
     }
+  const structural: Record<string, StructuralDamage> = Object.create(null)
+  if (isObj(v.structural))
+    for (const [key, e] of Object.entries(v.structural))
+      if (isObj(e) && (e.status === 'yielded' || e.status === 'failed') && text(e.cause, 256)) structural[key] = { status: e.status, cause: e.cause }
   return {
     id: v.id,
     name: v.name,
@@ -241,6 +250,7 @@ export function readBuild(v: unknown): PlacedBuild | undefined {
     stoves,
     switches,
     ...(Object.keys(electrical).length ? { electrical } : {}),
+    ...(Object.keys(structural).length ? { structural } : {}),
   }
 }
 
@@ -271,6 +281,13 @@ export const fieldToJSON = (f: FieldState) => JSON.stringify(f)
 export function fieldFromJSON(json: string): FieldState {
   const v = JSON.parse(json) as unknown
   return isObj(v) ? { builds: readBuilds(v.builds), strips: readStrips(v.strips) } : emptyField()
+}
+
+/** Whether a load-check location (a part path or a connection id) is this part or one of its joints. */
+export function touches(c: CompiledAssembly, where: string, path: string) {
+  if (where === path) return true
+  const j = c.connections.find((x) => x.id === where)
+  return !!j && (j.a.part === path || j.b.part === path)
 }
 
 /** Compile a build's assembly, cached per document. */

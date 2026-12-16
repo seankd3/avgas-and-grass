@@ -54,6 +54,8 @@ describe('placed builds run live in the weather where they stand', () => {
     const hot = m.emitters()
     expect(hot.find((e) => e.path === 'stove')!.radiantW).toBeGreaterThan(500)
     expect(hot.some((e) => e.path === 'cabin/heater')).toBe(true)
+    // Standing in that weather breaks nothing: no structural damage to remember.
+    for (const b of f.builds) expect(m.remembered(b.id)!.structural).toEqual({})
   })
 
   test('the winch switch runs the motor and the drum; its state is remembered and carried into a rebuilt runtime', () => {

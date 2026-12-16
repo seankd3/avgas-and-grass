@@ -153,18 +153,20 @@ it('keeps the entire skinned dog mesh out of solid Spruce Creek hangar walls whi
     aircraft.updateMatrixWorld(true)
     scene.add(aircraft)
     const camera = new T.PerspectiveCamera()
-    camera.position.set(-36, strips[0].y + 1.7, 6)
+    camera.position.set(-36, strips[0].y + 1.7, 4.5)
     const dog = createDog(scene, aircraft, { blocked: world.blocked, danger: () => undefined })
     const mild = { temp: 12, rain: 0, snow: 0 }
-    // Start inside the hangar near the pilot and explore for 12 s at 60 Hz.
+    // Start inside the hangar near the pilot and explore for 18 s at 60 Hz across
+    // both the outer walls and the shop machines lining the bay.
     dog.brain.mode = 'following'
     dog.brain.x = -36
-    dog.brain.z = 4
+    dog.brain.z = 3
     dog.brain.y = strips[0].y + 0.085
-    const v = new T.Vector3()
     const pos = dog.mesh.geometry.attributes.position
-    const walls = obstacles.filter(o => o.h > 4 && Math.abs(o.x + 36) < 12 && Math.abs(o.z + 4) < 14)
-    expect(walls.length).toBeGreaterThan(0)
+    const solids = obstacles.filter(
+      o => o.h > 0.3 && o.y < strips[0].y + 2 && Math.abs(o.x + 36) < 12 && Math.abs(o.z + 4) < 14,
+    )
+    expect(solids.length).toBeGreaterThan(0)
     const skinIndex = dog.mesh.geometry.attributes.skinIndex
     const skinWeight = dog.mesh.geometry.attributes.skinWeight
     const worldBones = dog.mesh.skeleton.bones.map(() => new T.Matrix4())
@@ -172,10 +174,10 @@ it('keeps the entire skinned dog mesh out of solid Spruce Creek hangar walls whi
     let checkedFrames = 0
     for (let step = 0; step < 1080; step++) {
       dog.update(1 / 60, camera, plane, true, false, mild, 0, false)
-      const nearWalls = walls.filter(o =>
+      const nearSolids = solids.filter(o =>
         Math.abs(dog.brain.x - o.x) < o.w / 2 + 1.2 && Math.abs(dog.brain.z - o.z) < o.d / 2 + 1.2,
       )
-      if (!nearWalls.length) continue
+      if (!nearSolids.length) continue
       checkedFrames++
       dog.mesh.skeleton.update()
       for (let b = 0; b < worldBones.length; b++) {
@@ -197,7 +199,7 @@ it('keeps the entire skinned dog mesh out of solid Spruce Creek hangar walls whi
           y += (m1[1] * vx.x + m1[5] * vx.y + m1[9] * vx.z + m1[13]) * w1
           z += (m1[2] * vx.x + m1[6] * vx.y + m1[10] * vx.z + m1[14]) * w1
         }
-        for (const o of nearWalls) {
+        for (const o of nearSolids) {
           if (
             Math.abs(x - o.x) < o.w / 2 - 0.01 &&
             Math.abs(z - o.z) < o.d / 2 - 0.01 &&

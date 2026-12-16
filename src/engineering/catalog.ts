@@ -537,8 +537,8 @@ export const corrugatedSheet = define<{ widthM: number; lengthM: number; thickne
       ports: [
         port('top', 'face', [0, depth / 2, 0], Y, { areaM2: p.lengthM * p.widthM, tangent: X }),
         port('bottom', 'face', [0, -depth / 2, 0], NY, { areaM2: p.lengthM * p.widthM, tangent: X }),
-        port('hole-a', 'bolt-hole', [-p.lengthM / 2 + 0.05, 0, 0], Y, { boltDiameterMm: 6.35, thicknessMm: p.thicknessMm }),
-        port('hole-b', 'bolt-hole', [p.lengthM / 2 - 0.05, 0, 0], Y, { boltDiameterMm: 6.35, thicknessMm: p.thicknessMm }),
+        port('hole-a', 'bolt-hole', [-p.lengthM / 2 + 0.05, 0, 0], Y, { boltDiameterMm: 6.35, thicknessMm: p.thicknessMm, gripMm: depth / MM }),
+        port('hole-b', 'bolt-hole', [p.lengthM / 2 - 0.05, 0, 0], Y, { boltDiameterMm: 6.35, thicknessMm: p.thicknessMm, gripMm: depth / MM }),
       ],
       section: { lengthM: p.lengthM, areaM2: p.widthM * 1.13 * t, iyM4: (t * p.widthM ** 3) / 12, izM4: iz, yMaxM: depth / 2, zMaxM: p.widthM / 2 },
       envelope: { areaM2: p.lengthM * p.widthM, conductanceWPerM2K: mat0.thermalConductivity / t },

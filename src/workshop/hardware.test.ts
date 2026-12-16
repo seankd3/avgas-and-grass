@@ -478,3 +478,48 @@ it('bounds visual objects without changing the imported count of 100 bolts', () 
   expect(joint.children.length).toBeGreaterThan(0)
   clearMeshes(model)
 })
+
+it('physically threads starter shelter and cabin roof fasteners through both connected parts with exposed locknuts', () => {
+  const cases: readonly [string, E.Assembly, (id: string) => boolean][] = [
+    ['Heated shelter', presets['Heated shelter'](), (id) => id.includes('roof') || id.includes('post-w') || id.includes('post-e')],
+    ['Cabin power', presets['Cabin power'](), (id) => id.startsWith('cabin/')],
+  ]
+  for (const [label, assembly, include] of cases) {
+    const c = E.compileAssembly(assembly)
+    const model = new T.Group()
+    const parts = new Map<string, T.Group>()
+    const boxes = new Map<string, T.Box3>()
+    for (const p of c.parts) {
+      const g = part(p.spec, cache.palette())
+      g.position.fromArray(p.pose.position)
+      g.quaternion.fromArray(p.pose.quaternion)
+      parts.set(p.path, g)
+      model.add(g)
+    }
+    model.updateMatrixWorld(true)
+    for (const [path, g] of parts) boxes.set(path, new T.Box3().setFromObject(g))
+    hardware(model, c, parts, cache.palette())
+    model.updateMatrixWorld(true)
+    let bolts = 0
+    for (const link of c.connections) {
+      if (link.behavior !== 'fastened' || !include(link.id)) continue
+      const boxA = boxes.get(link.a.part)!
+      const boxB = boxes.get(link.b.part)!
+      const group = model.getObjectByName(link.id)!
+      for (const bolt of group.children) {
+        if (bolt.name !== 'bolt') continue
+        bolts++
+        const studBox = new T.Box3().setFromObject(bolt.getObjectByName('stud')!, true)
+        expect(studBox.intersectsBox(boxA), `${label} ${link.id} stud hits ${link.a.part}`).toBe(true)
+        expect(studBox.intersectsBox(boxB), `${label} ${link.id} stud hits ${link.b.part}`).toBe(true)
+        const nutBox = new T.Box3().setFromObject(bolt.getObjectByName('locknut')!, true)
+        for (const [pName, pb] of boxes) {
+          if (pName === 'air' || pName.endsWith('/air')) continue
+          expect(nutBox.intersectsBox(pb.clone().expandByScalar(-0.0005)), `${label} ${link.id} locknut clear of ${pName}`).toBe(false)
+        }
+      }
+    }
+    expect(bolts, label).toBeGreaterThanOrEqual(8)
+    clearMeshes(model)
+  }
+})

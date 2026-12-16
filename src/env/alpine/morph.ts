@@ -61,16 +61,16 @@ export function transition(parent: BufferGeometry, child: BufferGeometry) {
   const normArr = normal.array as Float32Array
   let previous = 0
   return (amount: number) => {
-    if (amount === previous) return
-    if (amount > 0 && amount < 1 && Math.abs(amount - previous) < 0.02) return
-    previous = amount
+    const q = Math.round(amount * 50) / 50
+    if (q === previous) return
+    previous = q
     for (let k = 0; k < count; k++) {
       const b = k * 4
       const v = k * 3
-      posArr[v + 1] = source[b] + amount * (target[b] - source[b])
-      normArr[v] = source[b + 1] + amount * (target[b + 1] - source[b + 1])
-      normArr[v + 1] = source[b + 2] + amount * (target[b + 2] - source[b + 2])
-      normArr[v + 2] = source[b + 3] + amount * (target[b + 3] - source[b + 3])
+      posArr[v + 1] = source[b] + q * (target[b] - source[b])
+      normArr[v] = source[b + 1] + q * (target[b + 1] - source[b + 1])
+      normArr[v + 1] = source[b + 2] + q * (target[b + 2] - source[b + 2])
+      normArr[v + 2] = source[b + 3] + q * (target[b + 3] - source[b + 3])
     }
     pos.needsUpdate = normal.needsUpdate = true
   }

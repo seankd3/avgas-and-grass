@@ -33,7 +33,6 @@ export function createMeter() {
   const rig = new T.Group()
   rig.name = 'multimeter'
   rig.visible = false
-  rig.matrixWorldAutoUpdate = false
   rig.raycast = () => {}
   const body = new T.Group()
   rig.add(body)

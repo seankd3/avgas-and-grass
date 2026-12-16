@@ -381,7 +381,7 @@ it('ignores isolated GPU spikes, demotes under sustained load, and applies promo
   expect(gov.status().scale).toBe(SCALE_STEPS[SCALE_STEPS.length - 2])
 })
 
-it('shares shadowLayer and reflectLayer even on lights that already enable cabin, and preserves cabin on dispose', () => {
+it('shares shadowLayer and reflectLayer even on lights that already enable cabin, and preserves cabin on dispose', async () => {
   const scene = new T.Scene(), root = new T.Group(), sun = new T.DirectionalLight()
   const beam = new T.SpotLight()
   beam.layers.enable(1) // cabin already enabled before createPipeline (as in systems/lights.ts)
@@ -396,7 +396,13 @@ it('shares shadowLayer and reflectLayer even on lights that already enable cabin
     expect(l.layers.isEnabled(3)).toBe(true) // reflectLayer
     expect(l.layers.isEnabled(4)).toBe(true) // shadowLayer
   }
+  const lateGroup = new T.Group()
+  scene.add(lateGroup)
+  const lateLight = new T.PointLight()
+  lateGroup.add(lateLight)
   pipeline.dispose()
+  await Promise.resolve()
+  expect(lateLight.layers.mask).toBe(1)
   expect(beam.layers.isEnabled(1)).toBe(true)
   expect(beam.layers.isEnabled(3)).toBe(false)
   expect(beam.layers.isEnabled(4)).toBe(false)

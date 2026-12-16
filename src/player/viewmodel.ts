@@ -35,7 +35,6 @@ export function viewModel(scene: T.Scene, m: Materials) {
   const rig = Object.assign(new T.Group(), { viewFov: undefined as number | undefined })
   rig.name = 'onfoot-viewmodel'
   rig.visible = false
-  rig.matrixWorldAutoUpdate = false
   rig.raycast = () => false
   scene.add(rig)
   const motion = new T.Group()
@@ -296,7 +295,6 @@ export function viewModel(scene: T.Scene, m: Materials) {
       if (!shown) reach = s.hidden ? Math.max(0, reach - dt * 6) : Math.min(s.reach, reach + dt * 7)
       else if (equip >= 0.58) reach = 0
       rig.visible = shown !== null || reach > 0.01
-      rig.matrixWorldAutoUpdate = rig.visible
       const armed = shown === 'shotgun' || shown === 'revolver'
       rig.viewFov = armed ? 52 : undefined
       // Base pose for the held thing.

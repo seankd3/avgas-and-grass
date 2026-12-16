@@ -53,7 +53,7 @@ it('follows the parent diagonal, keeps the skirt attached and restores the fine 
   expect(n.array).toEqual(normals)
 })
 
-it('skips uploads on lowland tiles (<70 m) and quantizes micro-steps while preserving exact 0 and 1 endpoints', () => {
+it('skips uploads on lowland tiles (<70 m) and quantizes deterministically without history-dependent edge drift', () => {
   const parent = patch(-1024, 0, 512)
   const child = patch(-1024, 0, 256)
   const p = parent.getAttribute('position') as BufferAttribute
@@ -72,17 +72,26 @@ it('skips uploads on lowland tiles (<70 m) and quantizes micro-steps while prese
   p.setY(0, 990)
   p.setY(1, 1030)
   c.setY(1, 1060)
-  const alpine = transition(parent, child)
-  alpine(0.5)
+  const childB = child.clone()
+  const cB = childB.getAttribute('position') as BufferAttribute
+  const nB = childB.getAttribute('normal') as BufferAttribute
+  const alpineA = transition(parent, child)
+  const alpineB = transition(parent, childB)
+  alpineA(0.5)
   const vAfter = c.version
-  alpine(0.505) // micro-step below 0.02 deadband should skip upload
+  alpineA(0.505) // same 1/50 quantization bucket as 0.5 -> skips upload
   expect(c.version).toBe(vAfter)
-  alpine(1)
+  // Different history arriving at the exact same weight must match byte-for-byte.
+  alpineB(1)
+  alpineB(0.505)
+  expect(c.array).toEqual(cB.array)
+  expect(n.array).toEqual(nB.array)
+  alpineA(1)
   expect(c.version).toBeGreaterThan(vAfter)
   expect(c.getY(1)).toBe(1010)
   const vAtOne = c.version
-  alpine(0.995) // micro-step below 0.02 from 1 should skip upload
+  alpineA(0.995) // same quantization bucket as 1 -> skips upload
   expect(c.version).toBe(vAtOne)
-  alpine(0)
+  alpineA(0)
   expect(c.getY(1)).toBe(1060)
 })

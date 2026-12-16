@@ -104,7 +104,6 @@ it('grips both crate handles, releases the dropped item once and excludes the ri
   })
   // InstancedMesh materials must not be shared with plain Meshes (avoids per-frame program variant thrash).
   for (const mat of instMats) expect(plainMats.has(mat)).toBe(false)
-  expect(vm.rig.matrixWorldAutoUpdate).toBe(false)
   vm.dispose()
   expect(scene.children).toHaveLength(0)
   expect(disposed).toBe(meshes)

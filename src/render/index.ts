@@ -80,10 +80,13 @@ export function createPipeline(
     }
   }
   scene.traverse(shareLight)
+  let disposed = false
   const onSceneAdd = ({ child }: { child: T.Object3D }) => {
     child?.traverse(shareLight)
     // Catch lights added to a group right after scene.add(group) (Three's childadded does not bubble).
-    queueMicrotask(() => child?.traverse(shareLight))
+    queueMicrotask(() => {
+      if (!disposed) child?.traverse(shareLight)
+    })
   }
   scene.addEventListener('childadded', onSceneAdd)
   scene.add(nearSun, nearSun.target)
@@ -394,6 +397,7 @@ export function createPipeline(
     }
   }
   function dispose() {
+    disposed = true
     scene.removeEventListener('childadded', onSceneAdd)
     for (const light of sharedLights) light.layers.disable(cabin)
     for (const light of shadowLights) light.layers.disable(shadowLayer)

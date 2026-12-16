@@ -150,7 +150,7 @@ export function bearLeg(front: boolean) {
     const length = (front ? 0.135 : 0.093) - i * i * 0.004
     paw.sweep(
       [
-        [x, -0.024, z + 0.046],
+        [x, -0.024, z + (front ? 0.046 : 0.025)],
         [x * 1.05, -0.017, z + length * 0.67],
         [x * 1.11, -0.034, z + length * 0.91],
         [x * 1.14, -0.076, z + length],

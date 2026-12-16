@@ -279,16 +279,22 @@ function selfIntersections(g: T.BufferGeometry, indexCount = g.index!.count) {
   return hits
 }
 
-it('keeps swept moose antlers and bird feathers free of intra-component self-intersections', () => {
+it('keeps swept antlers, horns, claws and bird feathers free of intra-component self-intersections', () => {
   const eagle = plumage(true).g
   const raven = plumage(false).g
-  const mooseHead = buildParts('moose')[1]
   expect(selfIntersections(eagle)).toBe(0)
   expect(selfIntersections(raven)).toBe(0)
-  expect(selfIntersections(mooseHead, mooseHead.userData.skin)).toBe(0)
   eagle.dispose()
   raven.dispose()
-  mooseHead.dispose()
+  for (const species of ['moose', 'caribou', 'sheep', 'fox', 'bear'] as const) {
+    const parts = buildParts(species)
+    expect(selfIntersections(parts[1], parts[1].userData.skin), `${species} head`).toBe(0)
+    if (species === 'bear') {
+      expect(selfIntersections(parts[4], parts[4].userData.skin), 'bear rear paw').toBe(0)
+      expect(selfIntersections(parts[7], parts[7].userData.skin), 'bear front paw').toBe(0)
+    }
+    for (const g of parts) g.dispose()
+  }
 })
 
 function expand(source: string): string {

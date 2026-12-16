@@ -6,6 +6,7 @@ import { slabs } from './alpine/material'
 import terrainSource from './terrain.ts?raw'
 import { buildReliefBytes } from './fields'
 import { createPbrTerrain, highCountry, PBR_LAYERS, pbrTerrainLib, terrainLighting } from './pbrTerrain'
+import { groundRelief } from './tundra'
 
 describe('buildReliefBytes', () => {
   it('encodes flat terrain as vertical normals and zero concavity', () => {
@@ -185,18 +186,49 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
   }
 })
 
-it('interpolates the first bed crossing and anchors a neutral mip even at grazing incidence', () => {
-  // Execute one component of the GLSL ray against a controlled height field.
+it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipping raised gravel', () => {
+  // Execute the GLSL bedHit ray marcher directly in 1D against controlled and
+  // real generated gravel height fields.
   const body = pbrTerrainLib.match(/vec2 bedHit\([^]*?\)\{([^]*?)\n  \}/)![1]
-  const hit = new Function('uv', 'ray', 'textureGrad', `
-    const bed = 0, dx = 0, dy = 0, layer = 0, vec3 = x => x, max = Math.max;
-    ${body.replace(/\b(float|int|vec2) /g, 'let ').replace('float(i)', 'i')}
+  const hit = new Function('uv', 'dx', 'dy', 'ray', 'textureGrad', `
+    const bed = 0, layer = 0, vec3 = x => x, max = Math.max, min = Math.min;
+    const length = Math.abs, ceil = Math.ceil, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    ${body
+      .replace(/\b(float|int|vec2) /g, 'let ')
+      .replaceAll('float(', 'Number(')
+      .replaceAll('int(', 'Math.trunc(')}
   `)
-  for (const ray of [-.018, 0, .018]) for (const b of [0, .18, .5, .73, 1]) {
-    expect(hit(.5, ray, () => ({ b }))).toBeCloseTo(.5 + ray * (b - .5), 7)
+  // Constant height field across realistic grazing mip footprints and mip 0.
+  for (const [ray, foot] of [[-.018, .004], [0, 0], [.018, .004], [.004, 0]] as const) {
+    for (const b of [0, .18, .5, .73, 1]) {
+      expect(hit(.5, foot, 0, ray, () => ({ b }))).toBeCloseTo(.5 + ray * (b - .5), 7)
+    }
   }
-  const crown = hit(.5, .018, (_: number, uv: number) => ({ b: uv > .503 ? .8 : .1 }))
+  const crown = hit(.5, .004, 0, .018, (_: number, uv: number) => ({ b: uv > .503 ? .8 : .1 }))
   expect(crown).toBeCloseTo(.5054, 7)
+
+  // Regression: generated gravel texture, row 2, texel-center 74.125, ray
+  // advancing from 4.06 to 4.10 texels must stay on the raised gravel stone
+  // instead of jumping from 73.638 to 75.154.
+  const tex = groundRelief()
+  const size = 1024
+  const data = tex.image.data as Uint8Array
+  const start = 4 * size * size
+  const texel = (ix: number, iy: number) => data[start + 4 * (((ix & 1023) + (iy & 1023) * size)) + 2] / 255
+  const sampleRow2 = (_: number, u: number) => {
+    const x = u * size - 0.5
+    const x0 = Math.floor(x)
+    const fx = x - x0
+    return { b: texel(x0, 2) * (1 - fx) + texel(x0 + 1, 2) * fx }
+  }
+  const u0 = (74.125 + 0.5) / size
+  const h406 = hit(u0, 0, 0, 4.06 / size, sampleRow2)
+  const h410 = hit(u0, 0, 0, 4.10 / size, sampleRow2)
+  expect(h406 * size - 0.5).toBeCloseTo(75.132, 1)
+  expect(h410 * size - 0.5).toBeCloseTo(75.156, 1)
+  expect(Math.abs((h410 - h406) * size)).toBeLessThan(0.08)
+  expect(Math.abs(sampleRow2(0, h410).b - sampleRow2(0, h406).b)).toBeLessThan(0.02)
+  tex.dispose()
 })
 
 it('fills fractures before crowns while preserving full, absent and distant layer coverage', () => {
@@ -249,15 +281,23 @@ it('keeps both layer-four reads strictly inside the post-attenuation snow branch
   expect(all.map(tap => tap.split(',')[0])).toEqual(['textureGrad(pbrAlbedo', 'textureGrad(pbrNormal'])
 })
 
-function groundFilm({ rain = 0, wet = 0, wear = 0, damp = 0, gravel = 1, height = .5, slope = 1,
-  worldCurv = 0, cavity = 0, rutDepth = 0, snow = 0, ice = 0, dist = 10, pool = 0, crownWeight = 0 } = {}) {
+function groundFilm({ rain = 0, wet = 0, wear = 0, damp = 0, gravel = 1, rock = 0,
+  baseRoughness, height = .5, slope = 1, worldCurv = 0, cavity = 0, rutDepth = 0,
+  snow = 0, ice = 0, dist = 10, pool = 0, crownWeight = 0 }: {
+    rain?: number; wet?: number; wear?: number; damp?: number; gravel?: number; rock?: number
+    baseRoughness?: number; height?: number; slope?: number; worldCurv?: number; cavity?: number
+    rutDepth?: number; snow?: number; ice?: number; dist?: number; pool?: number; crownWeight?: number
+  } = {}) {
   const aggregate = terrainSource.match(/surfaceRoughness = mix\(surfaceRoughness,[^;]*,gravel\);/)![0]
   const film = terrainSource.match(/float groundShare = [^]*?float sheen = [^;]*;/)![0]
   const flatten = terrainSource.match(/bump \*= [^;]*puddle[^;]*;/)![0]
-  const site = { rain, wet, wear, damp, gravel, height, slope, worldCurv, cavity, rutDepth, snow, ice, dist, pool, crownWeight }
+  const site = {
+    rain, wet, wear, damp, gravel, rock, height, slope, worldCurv, cavity, rutDepth, snow, ice, dist, pool, crownWeight,
+    initRoughness: baseRoughness ?? (.94 - .04 * damp),
+  }
   const run = new Function('mix', 'smoothstep', 'clamp', 'site', `
     const { ${Object.keys(site).join(', ')} } = site;
-    let surfaceRoughness = .94-.04*damp, bump = 1;
+    let surfaceRoughness = initRoughness, bump = 1;
     const land = { w: ice }, iceCover = ice, wxHaze = { z: rain }, diffuseColor = { rgb: 1 };
     const grit = { b: height }, grain = { b: .5 }, groundHeight = .5, submerged = false;
     const wxDust = 0, nearGround = 1-smoothstep(16,28,dist), { min, max } = Math;
@@ -275,6 +315,28 @@ it('keeps dry tundra and gravel strictly matte, including depressions and worn t
     expect(dry.perceptual).toBeGreaterThanOrEqual(.88)
     expect(dry.perceptual).toBeLessThanOrEqual(.94)
     expect(dry).toMatchObject({ sheen: 0, puddle: 0, bump: 1, albedo: 1 })
+  }
+})
+
+it('preserves native wet-rock sheen and blends snow and ice continuously near the camera', () => {
+  // Wet alpine rock (roughness 0.42) at 16 m in dry weather must keep its sheen.
+  const wetRock = groundFilm({ gravel: 0, rock: 1, baseRoughness: .42, dist: 16 })
+  expect(wetRock.perceptual).toBeCloseTo(.42, 6)
+  expect(wetRock.sheen).toBeCloseTo(clamp((.88 - .42) * 1.8), 6)
+  expect(wetRock.puddle).toBe(0)
+
+  // Mixed rock/snow across snow = 0.5 must have no sheen discontinuity.
+  const before = groundFilm({ gravel: 0, rock: .5, baseRoughness: .57, snow: .49, dist: 16 })
+  const after = groundFilm({ gravel: 0, rock: .5, baseRoughness: .57, snow: .51, dist: 16 })
+  expect(Math.abs(before.sheen - after.sheen)).toBeLessThan(1e-6)
+  expect(before.sheen).toBeCloseTo(clamp((.88 - .57) * 1.8), 6)
+
+  // Rainy mixed ground across snow/ice transitions blends puddle and sheen smoothly.
+  for (const field of ['snow', 'ice'] as const) {
+    const s48 = groundFilm({ gravel: 0, rain: 1, height: .2, dist: 16, [field]: .48 })
+    const s52 = groundFilm({ gravel: 0, rain: 1, height: .2, dist: 16, [field]: .52 })
+    expect(Math.abs(s48.sheen - s52.sheen)).toBeLessThan(.05)
+    expect(Math.abs(s48.puddle - s52.puddle)).toBeLessThan(.05)
   }
 })
 

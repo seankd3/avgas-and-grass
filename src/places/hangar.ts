@@ -1,2 +1,17 @@
 // Spruce Creek, in strip-local metres. The roof covers the full raised slab.
 export const hangarBay = { x: -36, z: 186, width: 19, depth: 23, floor: 0.085 }
+
+// Offsets from the bay centre. Keep the wing sweep, door track and rear
+// access to the racks free. Face both banks of controls into the shop.
+export const shopStations = [
+  ['workbench', -4.45, -10.23, 0],
+  ['drill-press', -2.42, -10.28, 0],
+  ['lathe', -0.32, -10.31, 0],
+  ['milling-machine', 2.3, -10.08, 0],
+  ['welder', -3.8, 10.37, 2],
+  ['hydraulic-press', -1.95, 10.36, 2],
+  ['engine-hoist', 0.25, 9.91, 2],
+  ['generator', 2.55, 10.35, 2],
+] as const
+
+export const pendants = { pitch: 5.54, row: 4.9, height: 5.603 }

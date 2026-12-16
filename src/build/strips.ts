@@ -23,6 +23,8 @@ export type Ground = {
   readonly keepClear?: readonly { readonly x: number; readonly z: number; readonly radius: number; readonly name: string }[]
   /** The strips already in the world (default: the live list). */
   readonly strips?: readonly Strip[]
+  /** What the pilot has built: each as the box the airplane would hit (centre, east-west and north-south size). */
+  readonly built?: readonly { readonly x: number; readonly z: number; readonly w: number; readonly d: number; readonly name: string }[]
 }
 
 export type Grading =
@@ -113,6 +115,14 @@ export function gradeSite(x: number, z: number, heading: number, ground: Ground,
         if (Math.abs(dx * s.cos + dz * s.sin) < 62 && Math.abs(dz * s.cos - dx * s.sin) < s.length / 2 + 440)
           return { ok: false, reason: `it lies across the approach to ${s.name}` }
       }
+  }
+  // Anything built in the corridor: the runway's rectangle against each build's box.
+  for (const b of ground.built ?? []) {
+    const dx = b.x - x, dz = b.z - z
+    const apart = (nx: number, nz: number, runway: number) => Math.abs(dx * nx + dz * nz) > runway + (b.w / 2) * Math.abs(nx) + (b.d / 2) * Math.abs(nz)
+    const runway = (nx: number, nz: number) => half * Math.abs(sin * nx - cos * nz) + side * Math.abs(cos * nx + sin * nz)
+    if (![[sin, -cos], [cos, sin], [1, 0], [0, 1]].some(([nx, nz]) => apart(nx, nz, runway(nx, nz))))
+      return { ok: false, reason: `it runs into the ${b.name}` }
   }
   for (const k of ground.keepClear ?? []) {
     for (let i = 0; i <= stations; i++) {

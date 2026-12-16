@@ -4,7 +4,7 @@
 // air is as warm as its heat balance makes it. Headless and pure.
 
 import { createMachineRuntime, type Env, type MachineRuntime, type Probe, rotate, type Vec3 } from '../engineering'
-import { assemblyOf, type FieldState, halfExtents, type PlacedBuild, toLocal, toWorld } from './state'
+import { assemblyOf, type FieldState, FIREBOX_KG, halfExtents, type PlacedBuild, toLocal, toWorld } from './state'
 
 const SIGMA = 5.670374e-8
 /** Longest interval one machine step advances, s (a frame hitch must not leap an hour of physics). */
@@ -108,6 +108,8 @@ export function createMachines() {
       }
     },
     runtime: (id: string) => live.get(id)?.rt,
+    /** The weather a build last ran in. */
+    weather: (id: string): Weather | undefined => live.get(id)?.env,
     /** The multimeter on one part of one build. */
     read(id: string, path: string): Reading | undefined {
       const m = live.get(id)
@@ -147,9 +149,14 @@ export function createMachines() {
       const m = live.get(id)
       return m ? m.rt.compiled.parts.filter((p) => p.spec.combustion).map((p) => p.path) : []
     },
-    /** Load wood into a stove and light it. */
-    stoke(id: string, path: string, kg: number) {
-      live.get(id)?.rt.stoke(path, kg)
+    /** Load wood into a stove, as much as its firebox has room for, and light it. Returns the kg that went in. */
+    stoke(id: string, path: string, kg: number): number {
+      const rt = live.get(id)?.rt
+      if (!rt) return 0
+      const room = Math.max(0, FIREBOX_KG - (rt.state.fuelKg.get(path) ?? 0))
+      const add = Math.min(Math.max(0, kg), room)
+      rt.stoke(path, add)
+      return add
     },
     /** What each build would save of itself: its stoves and switches as they are now. */
     remembered(id: string): Pick<PlacedBuild, 'stoves' | 'switches'> | undefined {

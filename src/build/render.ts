@@ -11,6 +11,7 @@ import { finish, panelUV, siding } from '../places/materials'
 import type { Machines } from './machines'
 import { compiledOf, type CustomStrip, type FieldState, halfExtents, type PlacedBuild, solid } from './state'
 import { stripMarks } from './strips'
+import { doorsOf, openDoorPose } from './door'
 
 type Look = { color: number; finish: number }
 
@@ -165,21 +166,13 @@ export function createFieldRenderer(scene: T.Scene) {
     const v: View = { build: b, group, spinners: [], lamps: [], fires: [], socks: [] }
     for (const p of c.parts) {
       if (!doors.has(p.path)) continue
-      // Hung on its edge at local −X and swung 75° outward about its height (local Z).
-      const h = halfExtents(p.spec.shape)
-      const pivot = new T.Group()
-      pivot.position.set(...p.pose.position)
-      pivot.quaternion.set(...p.pose.quaternion)
-      const hinge = new T.Group()
-      hinge.position.set(-h[0], 0, 0)
-      hinge.rotation.z = 1.3
-      const g = partGeometry(p, p.pose)
-      g.translate(h[0], 0, 0)
-      const m = new T.Mesh(own(g), stock)
+      // Standing open on its hinge, exactly where the view ray meets it (door.ts).
+      const open = openDoorPose(p)
+      const m = new T.Mesh(own(partGeometry(p, p.pose)), stock)
+      m.position.set(...open.position)
+      m.quaternion.set(...open.quaternion)
       m.castShadow = m.receiveShadow = true
-      hinge.add(m)
-      pivot.add(hinge)
-      group.add(pivot)
+      group.add(m)
     }
     for (const p of c.parts) {
       if (turns(p) || sock(p)) {
@@ -392,30 +385,6 @@ export function createFieldRenderer(scene: T.Scene) {
 }
 
 export type Solid = { readonly id: string; readonly half: [number, number, number]; readonly position: T.Vector3; readonly quaternion: T.Quaternion }
-
-/**
- * A shelter's door: of the walls closing in an air space, the one on its front (−Z) side. It stands
- * open on its hinge so the pilot can step in out of the weather.
- */
-export function doorsOf(c: CompiledAssembly): Set<string> {
-  const best = new Map<string, { path: string; facing: number }>()
-  for (const k of c.connections) {
-    const zoneEnd = [k.a, k.b].find((e) => e.port === 'envelope' && c.byPath.get(e.part)?.spec.zone)
-    if (!zoneEnd) continue
-    const wall = c.byPath.get(zoneEnd === k.a ? k.b.part : k.a.part)
-    const zone = c.byPath.get(zoneEnd.part)!
-    if (!wall) continue
-    const h = halfExtents(wall.spec.shape)
-    const n: [number, number, number] = [0, 0, 0]
-    n[h.indexOf(Math.min(...h))] = 1
-    const w = new T.Vector3(...n).applyQuaternion(new T.Quaternion(...wall.pose.quaternion))
-    if (Math.abs(w.y) > 0.5) continue // a roof or a floor
-    const facing = (zone.pose.position[2] - wall.pose.position[2]) * Math.abs(w.z)
-    const b = best.get(zone.path)
-    if (!b || facing > b.facing) best.set(zone.path, { path: wall.path, facing })
-  }
-  return new Set([...best.values()].map((d) => d.path))
-}
 
 /**
  * The solid boxes of a build that a walking pilot cannot pass through; a shelter's door stands open.

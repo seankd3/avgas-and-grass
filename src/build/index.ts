@@ -34,8 +34,10 @@ export type FieldDeps = {
   canvas: HTMLCanvasElement
   altitude: (x: number, z: number) => number
   season: () => Season
-  /** The weather now: sea-level temperature, wind, precipitation and cloud cover, and the sun's direction. */
+  /** The weather around the pilot now: sea-level temperature, wind, precipitation and cloud cover, and the sun's direction. */
   conditions: () => { temp: number; wx: number; wz: number; rain: number; snow: number; cover: number; sun: T.Vector3 }
+  /** The weather where a build stands: the air temperature there, the wind a few metres up, and the cloud cover overhead. */
+  weatherAt: (at: { x: number; y: number; z: number }) => { temp: number; wx: number; wz: number; cover: number }
   /** The career's record of the field, and a way to change it. */
   load: () => { builds: readonly PlacedBuild[]; strips: readonly CustomStrip[] }
   save: (builds: PlacedBuild[], strips: CustomStrip[], persist: boolean) => void
@@ -74,16 +76,20 @@ export function createField(d: FieldDeps) {
   let clock = 0, rememberAt = 15
   const say = (text: string) => (said = { text, until: clock + 3.5 })
 
-  // ── weather where a build stands ──
-  function weatherAt(y: number): Weather {
-    const c = d.conditions()
-    return {
-      ambientTempC: c.temp - 0.0065 * Math.max(0, y),
-      windSpeedMs: Math.hypot(c.wx, c.wz),
-      sunIrradiance: 1000 * Math.max(0, c.sun.y) * (1 - 0.75 * Math.min(1, c.cover)),
+  // ── weather where a build stands, sampled there about once a second ──
+  const sampled = new WeakMap<PlacedBuild['pose'], { at: number; w: Weather }>()
+  function weather(b: PlacedBuild): Weather {
+    const had = sampled.get(b.pose)
+    if (had && clock - had.at < 1) return had.w
+    const l = d.weatherAt(b.pose)
+    const w: Weather = {
+      ambientTempC: l.temp,
+      windSpeedMs: Math.hypot(l.wx, l.wz),
+      sunIrradiance: 1000 * Math.max(0, d.conditions().sun.y) * (1 - 0.75 * Math.min(1, l.cover)),
     }
+    sampled.set(b.pose, { at: clock, w })
+    return w
   }
-  const weather = (b: PlacedBuild) => weatherAt(b.pose.y)
 
   // ── keeping everything in line with the field ──
   let solidKey = ''
@@ -123,16 +129,22 @@ export function createField(d: FieldDeps) {
     d.save(builds, strips, persist)
     refresh()
   }
-  /** Adopt the career's field when it changed under us (a load, a restore, a new career). */
+  /**
+   * Adopt the career's field when it changed under us (a load, a restore, a new career). Every
+   * machine starts again from the record: what a restored build remembers is what it has.
+   */
   function adopt() {
     const src = d.load()
     if (written && src.builds === written.builds && src.strips === written.strips) return
     field = { builds: [...src.builds], strips: [...src.strips] }
     written = src
+    machines.clear()
+    snapCache = undefined
     refresh()
   }
   /** Fold what the machines remember (wood, switches) back into the saved builds. */
   function rememberAll(persist: boolean) {
+    adopt()
     let next = field
     for (const b of field.builds) {
       const r = machines.remembered(b.id)
@@ -255,6 +267,7 @@ export function createField(d: FieldDeps) {
 
   // ── actions ──
   function put(): { ok: boolean; reason?: string; id?: string } {
+    adopt()
     const p = plan
     if (!p) return { ok: false, reason: 'nowhere to put it' }
     if (!p.ok) {
@@ -287,6 +300,7 @@ export function createField(d: FieldDeps) {
     return { ok: true, id: p.hit.build.id }
   }
   function takeDown(id?: string): { ok: boolean; reason?: string } {
+    adopt()
     const b = id ? field.builds.find((x) => x.id === id) : aim(AIM)?.build
     if (!b) return { ok: false, reason: 'nothing built there' }
     commit(dismantle(field, b.id))
@@ -294,11 +308,13 @@ export function createField(d: FieldDeps) {
     return { ok: true }
   }
   function stake(at?: { x: number; z: number; heading: number }): { ok: boolean; reason?: string; strip?: CustomStrip } {
+    adopt()
     const heading = at?.heading ?? d.yaw()
     const feet = d.feet()
     const half = STAKE.lengthM / 2 + 4
     const x = at?.x ?? feet.x + Math.sin(heading) * half, z = at?.z ?? feet.z - Math.cos(heading) * half
-    const g = gradeSite(x, z, heading, { altitude: d.altitude, season: d.season(), timber: d.timber, keepClear: d.keepClear?.() })
+    const built = field.builds.map((b) => ({ ...obstacle(b), name: b.name.toLowerCase() }))
+    const g = gradeSite(x, z, heading, { altitude: d.altitude, season: d.season(), timber: d.timber, keepClear: d.keepClear?.(), built })
     if (!g.ok) {
       say("Can't stake a strip here: " + g.reason)
       return { ok: false, reason: g.reason }
@@ -314,6 +330,7 @@ export function createField(d: FieldDeps) {
   }
   /** Work what is under the dot: stoke a stove, throw a switch. Undefined when nothing built is there. */
   function use(): string | undefined {
+    adopt()
     const hit = aim(REACH)
     if (!hit) return
     const id = hit.build.id
@@ -321,8 +338,8 @@ export function createField(d: FieldDeps) {
     let words: string | undefined
     if (stoves.includes(hit.path) || (!switches.length && stoves.length)) {
       const s = stoves.includes(hit.path) ? hit.path : stoves[0]
-      machines.stoke(id, s, 4)
-      words = 'Stoked the stove with 4 kg of spruce'
+      const kg = machines.stoke(id, s, 4)
+      words = kg > 0.05 ? `Stoked the stove with ${Math.round(kg * 10) / 10} kg of spruce` : 'The firebox is full'
     } else if (switches.length) {
       const changed = machines.toggle(id, switches.includes(hit.path) ? hit.path : undefined)
       words = changed.length ? `Switched ${changed[0].on ? 'on' : 'off'}` : undefined
@@ -432,8 +449,7 @@ export function createField(d: FieldDeps) {
       const note = clock < said.until ? said.text : ''
       if (building) {
         const what = ITEMS[selected].name
-        const why = plan && !plan.ok && plan.reason ? " · can't: " + plan.reason : ''
-        return note || `${what}${why} · Q E turn · [ ] change · click put down · ⌫ take down · X stake strip`
+        return note || (plan && !plan.ok && plan.reason ? `${what}: ${plan.reason}` : what)
       }
       return note || useLabel(pad)
     },
@@ -507,6 +523,8 @@ export function createField(d: FieldDeps) {
       machines.clear()
       d.solids([])
       d.built?.([])
+      // The staked strips go with the field: the next one puts back what the career holds.
+      syncStrips([])
     },
   }
 }

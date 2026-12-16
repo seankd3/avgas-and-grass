@@ -310,6 +310,11 @@ const field = createField({
     const c = world.weather.conditions
     return { temp: c.temp, wx: c.wx, wz: c.wz, rain: c.rain, snow: c.snow, cover: c.cover, sun: world.weather.clock.sun }
   },
+  // Each build stands in its own weather: the regional front the airplane's weather follows, sampled where it is.
+  weatherAt: (at) => {
+    const w = career.model().weatherAt(at)
+    return { temp: w.temperatureC, wx: w.windX, wz: w.windZ, cover: w.cover }
+  },
   load: () => career.field.get(),
   save: (builds, strips, persist) => career.field.set(builds, strips, persist),
   walking: () => mode === 'walk' && !modal,

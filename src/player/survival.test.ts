@@ -70,7 +70,8 @@ describe('heat from what the pilot built', () => {
   function sit(m: ReturnType<typeof createMachines>, at: [number, number, number], start: Survival, seconds: number) {
     let s = start
     for (let t = 0; t < seconds; t += 1) {
-      m.step(0.25, () => weather, () => true)
+      // The machines and the body share one clock: four quarter-second machine steps per body second.
+      for (let k = 0; k < 4; k++) m.step(0.25, () => weather, () => true)
       s = stepSurvival(s, exposureAt(m, at, s), 1)
     }
     return s

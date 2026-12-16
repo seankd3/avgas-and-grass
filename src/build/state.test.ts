@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { compileAssembly, serializeAssembly } from '../engineering'
 import {
-  addStrip, assemblyOf, blueprint, BLUEPRINTS, bounds, compiledOf, dismantle, emptyField, fieldFromJSON, fieldToJSON, footprintRadius,
+  addStrip, assemblyOf, blueprint, BLUEPRINTS, bounds, compiledOf, dismantle, emptyField, fieldFromJSON, fieldToJSON, FIREBOX_KG, footprintRadius,
   place, readBuild, readBuilds, readStrips, remember, toLocal, toWorld,
 } from './state'
 
@@ -67,6 +67,8 @@ describe('placed builds', () => {
     ]
     expect(readBuilds([json, ...bad, json]).map((b) => b.id)).toEqual([good.id])
     expect(readBuild(bad[2])).toBeUndefined()
+    // A save from before the firebox had a size (212 kg after 50 stokes) keeps the build, with a full firebox.
+    expect(readBuild({ ...json, stoves: { stove: { fuelKg: 212, lit: true } } })!.stoves).toEqual({ stove: { fuelKg: FIREBOX_KG, lit: true } })
     expect(readBuilds('nope')).toEqual([])
     const strip = { id: 'strip-1', name: 'Bush Strip 1', x: 1, z: 2, y: 3, heading: 0, lengthM: 120, widthM: 18, surface: 'grass' }
     expect(readStrips([strip, { ...strip, id: 'strip-2', surface: 'lava' }, { ...strip, id: 'strip-3', lengthM: Infinity }, { ...strip, id: 'strip-4', widthM: 2 }])).toEqual([strip])

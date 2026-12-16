@@ -11,6 +11,7 @@ import {
 import {
   assemblyOf, compiledOf, type FieldState, halfExtents, type PlacedBuild, rebuild, solid, toLocal, toWorld, yawQuat,
 } from './state'
+import { doorsOf, standingPose } from './door'
 
 // ───────────────────────────── ray against parts ─────────────────────────────
 
@@ -52,8 +53,10 @@ export function raycastBuild(b: PlacedBuild, origin: Vec3, dir: Vec3, maxDist: n
   let best: PartHit | undefined
   for (const p of c.parts) {
     if (!solid(p)) continue
-    const inv = conj(p.pose.quaternion)
-    const po = rotate(inv, [o[0] - p.pose.position[0], o[1] - p.pose.position[1], o[2] - p.pose.position[2]])
+    // An open door is met where it hangs on its hinge, not across the doorway.
+    const at = standingPose(c, p)
+    const inv = conj(at.quaternion)
+    const po = rotate(inv, [o[0] - at.position[0], o[1] - at.position[1], o[2] - at.position[2]])
     const pd = rotate(inv, d)
     const h = halfExtents(p.spec.shape)
     const r = rayBox(po, pd, [Math.max(h[0], 0.01), Math.max(h[1], 0.01), Math.max(h[2], 0.01)], best?.distance ?? maxDist)
@@ -61,7 +64,7 @@ export function raycastBuild(b: PlacedBuild, origin: Vec3, dir: Vec3, maxDist: n
     const n: Vec3 = [0, 0, 0]
     n[r.axis] = r.sign
     const local: Vec3 = [o[0] + d[0] * r.t, o[1] + d[1] * r.t, o[2] + d[2] * r.t]
-    best = { build: b, path: p.path, distance: r.t, point: toWorld(b.pose, local), normal: rotate(yawQuat(b.pose.yaw), rotate(p.pose.quaternion, n)) }
+    best = { build: b, path: p.path, distance: r.t, point: toWorld(b.pose, local), normal: rotate(yawQuat(b.pose.yaw), rotate(at.quaternion, n)) }
   }
   return best
 }
@@ -153,6 +156,7 @@ export type Attachment = {
  */
 export function snapOn(hit: PartHit, kit: PartKit): Attachment {
   const b = hit.build
+  if (doorsOf(compiledOf(b)).has(hit.path)) return { ok: false, reason: 'the door swings; fit it to a wall' }
   const asm = assemblyOf(b)
   const lv = levelOf(asm, hit.path)
   if (!lv) return { ok: false, reason: 'nothing to mount on there' }

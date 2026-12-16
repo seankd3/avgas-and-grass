@@ -101,6 +101,19 @@ export function part(p: E.PartSpec) {
           .rotateX(-Math.PI / 2),
         wood ? amber : silver,
       )
+    } else if (type === 'hinge-leaf') {
+      box(x, y, z, mat, 0, 0, z / 2)
+      const bore = Number(p.params.pinDiameterMm) * 0.0005
+      ring(root, bore + y, bore, x, mat)
+    } else if (type === 'hand-pump') {
+      box(x, y * 0.33, z, dark, 0, -y / 3)
+      ring(root, z * 0.37, 0, x * 0.72, amber, -x * 0.1)
+      box(x * 0.24, y * 0.8, z * 0.92, silver, x * 0.36)
+      box(x * 0.78, 0.014, 0.014, dark, 0, y * 0.44)
+    } else if (type === 'hydraulic-slide') {
+      box(x, y, z, dark)
+      box(x, y * 0.18, z * 0.6, silver, 0, y * 0.42)
+      for (const sign of [-1, 1]) box(y, y * 1.12, z * 1.12, amber, (sign * (x - y)) / 2)
     } else box(x, y, z, mat)
     if (type === 'battery') {
       box(x * 1.04, y * 0.12, z * 1.04, amber, 0, y * 0.43)

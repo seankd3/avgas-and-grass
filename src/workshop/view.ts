@@ -12,12 +12,20 @@ export function viewport(
   move: (id: string, pose: E.Pose) => void,
 ) {
   const canvas = document.createElement('canvas')
-  const context = canvas.getContext('webgl2', { antialias: true, alpha: true }) ?? canvas.getContext('webgl2')
+  const context =
+    canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance', alpha: true }) ??
+    canvas.getContext('webgl2')
   if (!context) {
     host.textContent = 'The workshop needs WebGL 2. Enable hardware acceleration, then reload.'
     throw Error('WebGL 2 unavailable')
   }
-  const renderer = new T.WebGLRenderer({ canvas, context, antialias: true, alpha: true })
+  const renderer = new T.WebGLRenderer({
+    canvas,
+    context,
+    antialias: true,
+    powerPreference: 'high-performance',
+    alpha: true,
+  })
   host.append(canvas)
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
   renderer.shadowMap.enabled = true
@@ -50,6 +58,21 @@ export function viewport(
   const model = new T.Group(),
     floor = new T.Group()
   scene.add(model, floor)
+  let outdoors: Awaited<ReturnType<typeof import('./valley').valley>> | undefined
+  let pending: Promise<NonNullable<typeof outdoors>> | undefined
+  async function launch(lake: boolean) {
+    pending ??= import('./valley')
+      .then((m) => m.valley(renderer, model))
+      .catch((error) => {
+        pending = undefined
+        throw error
+      })
+    outdoors = await pending
+    return outdoors.launch(lake)
+  }
+  const branches = new Map<Trial['body'], T.Group>()
+  const flex: (() => void)[] = []
+  let heading = 0
   const nodes = new Map<string, T.Group>(),
     parts = new Map<string, T.Group>()
   let eye = new T.Vector3(),
@@ -98,15 +121,26 @@ export function viewport(
     root.clear()
   }
   function frame(id?: string) {
-    const target = id ? nodes.get(id) : model
-    if (!target) return
-    const sphere = new T.Box3().setFromObject(target).getBoundingSphere(new T.Sphere())
+    const box = new T.Box3()
+    model.updateWorldMatrix(true, true)
+    if (id) {
+      // Running meshes belong to their moving bodies, including kit children.
+      for (const g of parts.values()) if (g.userData.node === id) box.expandByObject(g)
+      if (box.isEmpty()) return
+    } else box.setFromObject(model)
+    const sphere = box.getBoundingSphere(new T.Sphere())
     const r = Math.max(0.03, sphere.radius)
     orbit.target.copy(sphere.center)
     camera.position
       .copy(orbit.target)
       .addScaledVector(new T.Vector3(1, 0.69, 1.35).normalize(), (r * 3.65) / Math.min(1, camera.aspect))
-    camera.near = Math.max(0.0001, r / 600)
+    if (trial?.field) {
+      camera.position
+        .copy(orbit.target)
+        .add(new T.Vector3(0, 0.32, 1).multiplyScalar(Math.max(id ? 0.18 : 2, r * 2.55)))
+      heading = 0
+    }
+    camera.near = trial?.field ? 0.045 : Math.max(0.0001, r / 600)
     camera.updateProjectionMatrix()
     orbit.update()
   }
@@ -130,6 +164,26 @@ export function viewport(
   function build(a: E.Assembly, c: E.CompiledAssembly, reframe: boolean, run?: Trial) {
     gizmo.detach()
     trial = run
+    const field = trial?.field
+    renderer.toneMapping = field ? T.ACESFilmicToneMapping : T.NoToneMapping
+    renderer.toneMappingExposure = field ? 0.93 : 1
+    camera.fov = field ? 55 : 34
+    camera.far = field ? 30000 : 2000
+    orbit.maxPolarAngle = field ? Math.PI * 0.505 : Math.PI
+    ;(field ? outdoors!.scene : scene).add(model)
+    branches.clear()
+    flex.length = 0
+    const branch = (path: string) => {
+      if (!run) return model
+      const b = run.rig.of(path)
+      if (b === run.body) return model
+      if (!branches.has(b)) {
+        const g = new T.Group()
+        model.add(g)
+        branches.set(b, g)
+      }
+      return branches.get(b)!
+    }
     clear(model)
     clear(floor)
     nodes.clear()
@@ -150,11 +204,11 @@ export function viewport(
     for (const p of c.parts) {
       const id = p.path.split('/')[0],
         g = part(p.spec)
-      const pose = E.composePose(E.invertPose(a.nodes.find((n) => n.id === id)!.pose), p.pose)
+      const pose = run ? p.pose : E.composePose(E.invertPose(a.nodes.find((n) => n.id === id)!.pose), p.pose)
       g.position.fromArray(pose.position)
       g.quaternion.fromArray(pose.quaternion)
       g.userData.node = id
-      nodes.get(id)!.add(g)
+      ;(run ? branch(p.path) : nodes.get(id)!).add(g)
       parts.set(p.path, g)
     }
     for (const link of c.connections) {
@@ -167,16 +221,18 @@ export function viewport(
         const grip =
           ((u.port.gripMm ?? u.port.thicknessMm ?? 0) + (v.port.gripMm ?? v.port.thicknessMm ?? 0)) / 1000
         bolt(
-          model,
+          branch(link.a.part),
           u.position,
           E.scale(u.normal, side),
           hardware,
           u.port.seatM ?? (u.port.thicknessMm ?? 0) / 2000,
           grip,
         )
-      } else if (['wire', 'signal', 'cable', 'belt'].includes(link.behavior)) {
+      } else if (['wire', 'signal', 'cable', 'belt', 'hose'].includes(link.behavior)) {
         const aa = new T.Vector3(...u.position),
           bb = new T.Vector3(...v.position)
+        const first = branch(link.a.part),
+          second = branch(link.b.part)
         const mid = aa.clone().lerp(bb, 0.5)
         mid.y += Math.min(0.11, aa.distanceTo(bb) * 0.12)
         const color =
@@ -187,11 +243,35 @@ export function viewport(
               : u.port.kind === 'wire-neg'
                 ? 0x141617
                 : 0xcb3521
-        mesh(
-          model,
-          new T.TubeGeometry(new T.CatmullRomCurve3([aa, mid, bb]), 18, 0.005, 6),
+        const line = mesh(
+          first,
+          new T.TubeGeometry(
+            new T.CatmullRomCurve3([aa, mid, bb]),
+            18,
+            link.behavior === 'hose' ? 0.009 : 0.005,
+            6,
+          ),
           new T.MeshStandardMaterial({ color }),
         )
+        if (first !== second) {
+          // Deform the cable smoothly between the two moving terminals.
+          const attr = line.geometry.attributes.position
+          const rest = attr.clone()
+          line.frustumCulled = false
+          flex.push(() => {
+            const delta = first.worldToLocal(second.localToWorld(bb.clone())).sub(bb)
+            for (let i = 0; i < attr.count; i++) {
+              const t = Math.floor(i / 7) / 18
+              attr.setXYZ(
+                i,
+                rest.getX(i) + t * delta.x,
+                rest.getY(i) + t * delta.y,
+                rest.getZ(i) + t * delta.z,
+              )
+            }
+            attr.needsUpdate = true
+          })
+        }
       }
     }
     bounds.setFromObject(model)
@@ -252,14 +332,34 @@ export function viewport(
     if (trial) {
       model.position.copy(trial.body.translation())
       model.quaternion.copy(trial.body.rotation())
-      camera.position.sub(travel).add(model.position)
-      orbit.target.sub(travel).add(model.position)
-      travel.copy(model.position)
+      for (const [b, g] of branches) {
+        const inv = model.quaternion.clone().invert()
+        g.position.copy(b.translation()).sub(model.position).applyQuaternion(inv)
+        g.quaternion.copy(b.rotation()).premultiply(inv)
+      }
+      if (trial.field) {
+        model.position.x += trial.field.x
+        model.position.z += trial.field.z
+        const front = new T.Vector3(1, 0, 0).applyQuaternion(model.quaternion)
+        const angle = Math.atan2(-front.x, -front.z)
+        camera.position
+          .sub(orbit.target)
+          .applyAxisAngle(new T.Vector3(0, 1, 0), angle - heading)
+          .add(orbit.target)
+        heading = angle
+      }
+      for (const update of flex) update()
+      // Follow the framed centre even if a kit was built away from the origin.
+      const offset = eye.clone().applyQuaternion(model.quaternion).add(model.position).sub(eye)
+      camera.position.sub(travel).add(offset)
+      orbit.target.sub(travel).add(offset)
+      travel.copy(offset)
     }
     sun.target.position.copy(eye).add(travel)
     sun.position.set(2, 4, 1).multiplyScalar(radius).add(sun.target.position)
     orbit.update()
-    renderer.render(scene, camera)
+    if (trial?.field) outdoors!.render(camera)
+    else renderer.render(scene, camera)
   }
-  return { build, select, frame, draw }
+  return { launch, build, select, frame, draw }
 }

@@ -2,6 +2,8 @@ import * as E from '../engineering'
 
 export const presets = {
   'Trail buggy': () => vehicle('runway'),
+  'Lift truck': () => vehicle('runway', 'lift'),
+  'Bush trailer': () => vehicle('runway', 'trailer'),
   'Lake skimmer': () => vehicle('water'),
   'Survey glider': () => vehicle('air'),
   Lifter: lifter,
@@ -38,10 +40,20 @@ function plates() {
 }
 
 // +X is forward, +Y up. Every example is an ordinary editable assembly.
-function vehicle(site: Course) {
+function vehicle(site: Course, equipment?: 'lift' | 'trailer') {
   const road = site === 'runway',
     air = site === 'air'
-  const b = E.blueprint(road ? 'Trail buggy' : air ? 'Survey glider' : 'Lake skimmer')
+  const b = E.blueprint(
+    equipment === 'trailer'
+      ? 'Bush trailer'
+      : equipment === 'lift'
+        ? 'Lift truck'
+        : road
+          ? 'Trail buggy'
+          : air
+            ? 'Survey glider'
+            : 'Lake skimmer',
+  )
   const wood = (lengthM: number, widthMm: number, depthMm: number) => E.lumber({ lengthM, widthMm, depthMm })
   const plate = (widthM: number, heightM: number, thicknessMm: number) =>
     E.sheetPlate({ widthM, heightM, thicknessMm, material: 'birch-ply' })
@@ -62,6 +74,53 @@ function vehicle(site: Course) {
   }
   if (road) {
     b.part('bed', plate(2, 1, 22))
+    if (equipment === 'trailer') {
+      const drawbar = (widthM: number, at: number) =>
+        E.sheetPlate({
+          widthM,
+          heightM: 0.11,
+          thicknessMm: 12,
+          material: 'al-6061-t6',
+          bores: JSON.stringify([[at, 0, 16]]),
+        })
+      b.part('hitch', drawbar(0.32, -100), [-1.16, 0, 0])
+        .part('tongue', drawbar(0.8, 340), [-1.6, 0.012, 0])
+        .part('trailer', plate(1.48, 1, 24), [-2.55, 0.03, 0])
+        .part(
+          'crossbeam',
+          E.squareTube({ sideMm: 158, wallMm: 2, lengthM: 1.26, material: 'al-6061-t6' }),
+          [-2.68, -0.061, 0],
+          turn(Y, Math.PI / 2),
+        )
+        .join('hitch.edge-b', 'bed.edge-a', 'fixed')
+        .join('tongue.drill-1', 'hitch.drill-1', 'hinge')
+        .join('tongue.top', 'trailer.bottom', 'fixed')
+        .join('crossbeam.top', 'trailer.bottom', 'fixed')
+      for (const side of [-1, 1]) {
+        const id = 'trailer-wheel' + side
+        b.part(
+          id,
+          E.tire({ outerDiameterM: 0.818, widthM: 0.2, rimDiameterM: 0.32 }),
+          [-2.68, -0.061, side * 0.63],
+          turn(Y, Math.PI / 2),
+        ).join(`${id}.hub`, side > 0 ? 'crossbeam.end-a' : 'crossbeam.end-b', 'fixed')
+      }
+    }
+    if (equipment === 'lift') {
+      const upright = turn(Z, Math.PI / 2)
+      b.part('pump', E.handPump(), [-0.68, 0.061, 0.22], turn(Y, Math.PI))
+        .part(
+          'mast-foot',
+          E.squareTube({ lengthM: 0.18, sideMm: 50, wallMm: 3, material: 'al-6061-t6' }),
+          [-1.025, -0.014, 0],
+        )
+        .part('mast', E.hydraulicSlide(), [-1.066, 0.461, 0], upright)
+        .part('carrier', E.linearCarriage({ lengthMm: 100 }), [-1.088, 0.1, 0], upright)
+        .part('platform', plate(0.56, 0.86, 24), [-1.374, 0.1, 0])
+        .join('carrier.track', 'mast.track', 'slider')
+        .join('platform.edge-b', 'carrier.top', 'fixed')
+        .join('pump.out', 'mast.in', 'hose')
+    }
     for (const s of [-1, 1]) {
       b.part('rail' + s, wood(2.1, 65, 95), [0, -0.06, 0.4 * s]).part('sill' + s, tube(1.6), [
         0,

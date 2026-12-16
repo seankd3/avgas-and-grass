@@ -320,3 +320,40 @@ footer {
     grid-template-rows: auto minmax(430px, 1fr) auto;
   }
 }
+#gauges {
+  display: none;
+}
+body.full {
+  display: block;
+}
+.full :is(header, aside, footer, #tools, #legend) {
+  display: none;
+}
+.full main {
+  height: 100dvh;
+}
+.full #gauges {
+  display: block;
+  white-space: pre;
+  position: absolute;
+  top: 18px;
+  left: 18px;
+  color: #f2eddc;
+  background: #181c19de;
+  padding: 12px 16px;
+  font-size: 14px;
+  border-left: 2px solid var(--gold);
+}
+#plan {
+  position: absolute;
+  inset: 60px 0 85px;
+  background: #1c2828f5;
+  border-block: 1px solid var(--line);
+}
+#plan svg {
+  position: absolute;
+  inset: 8%;
+  height: 84%;
+  width: 84%;
+  cursor: crosshair;
+}

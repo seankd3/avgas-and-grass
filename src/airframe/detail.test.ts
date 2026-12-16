@@ -171,23 +171,26 @@ function checkJuryBoots(root: T.Group) {
       const dzDy = (end[2] - joint[2]) / (attach.y - joint[1])
       const lipY = attach.y - 0.063
       const strutZ = end[2] - 0.063 * dzDy
-      // Cast along +Z from ahead of the strut: the fairing's front lip must
-      // lie strictly ahead of the 12 mm strut cylinder.
-      const fwdOrigin = root.localToWorld(new T.Vector3(joint[0], lipY, strutZ - 0.12))
+      const strutHalfZ = 0.012 * Math.hypot(1, dzDy)
+      const strutFront = strutZ - strutHalfZ
+      const strutBack = strutZ + strutHalfZ
+      // Cast along +Z starting just ahead of the boot lip (never reaching unrelated struts):
+      // the boot's front wall must lie strictly ahead of the tilted 12 mm strut cylinder.
+      const fwdOrigin = root.localToWorld(new T.Vector3(joint[0], lipY, strutFront - 0.006))
       const fwdDir = new T.Vector3(0, 0, 1).transformDirection(root.matrixWorld)
-      const fwdHit = new T.Raycaster(fwdOrigin, fwdDir, 0, 0.24).intersectObjects(colorMeshes, false)[0]
+      const fwdHit = new T.Raycaster(fwdOrigin, fwdDir, 0, 0.012).intersectObjects(colorMeshes, false)[0]
       expect(fwdHit, `assembled boot front s=${s} t=${t}`).toBeDefined()
       const frontZ = root.worldToLocal(fwdHit.point.clone()).z
-      expect(frontZ, `boot front encloses strut s=${s} t=${t}`).toBeLessThan(strutZ - 0.0125)
-      // Cast along -Z from just behind the boot (ahead of the diagonal jury brace):
-      // the fairing's trailing edge sits ~29 mm aft of the strut centerline.
-      const aftOrigin = root.localToWorld(new T.Vector3(joint[0], lipY, strutZ + 0.04))
+      expect(frontZ, `boot front not unrelated geometry s=${s} t=${t}`).toBeGreaterThan(strutFront - 0.004)
+      expect(frontZ, `boot front encloses strut s=${s} t=${t}`).toBeLessThan(strutFront - 0.0005)
+      // Cast along -Z from just behind the boot's trailing seam: it must sit 12-20 mm aft of the strut's back face.
+      const aftOrigin = root.localToWorld(new T.Vector3(joint[0], lipY, strutBack + 0.025))
       const aftDir = new T.Vector3(0, 0, -1).transformDirection(root.matrixWorld)
-      const aftHit = new T.Raycaster(aftOrigin, aftDir, 0, 0.08).intersectObjects(colorMeshes, false)[0]
+      const aftHit = new T.Raycaster(aftOrigin, aftDir, 0, 0.03).intersectObjects(colorMeshes, false)[0]
       expect(aftHit, `assembled boot aft s=${s} t=${t}`).toBeDefined()
       const backZ = root.worldToLocal(aftHit.point.clone()).z
-      expect(backZ, `boot aft encloses strut s=${s} t=${t}`).toBeGreaterThan(strutZ + 0.02)
-      expect(backZ, `boot aft aligned to strut s=${s} t=${t}`).toBeLessThan(strutZ + 0.035)
+      expect(backZ, `boot aft encloses strut s=${s} t=${t}`).toBeGreaterThan(strutBack + 0.012)
+      expect(backZ, `boot aft aligned to strut s=${s} t=${t}`).toBeLessThan(strutBack + 0.02)
     }
   }
 }
@@ -222,38 +225,60 @@ function checkDoors(model: ReturnType<typeof aircraft>, p: Plane) {
     const ray = new T.Raycaster(target.addScaledVector(dir, -Math.abs(from)), dir, 0, Math.abs(from) * 2)
     return ray.intersectObjects(batches, false)
   }
+  // At closed pose (t = 0), identify the exact BatchedMesh + instance ID for the
+  // lower door skin, lower hinge leaf, and handle escutcheon so interior fabric
+  // liners or stationary fuselage tubes can never satisfy or shadow any angle check.
+  doorLower.rotation.z = 0
+  doorUpper.rotation.z = 0
+  root.updateMatrixWorld(true)
+  model.pose(p, panel, 0, false, false)
+  root.updateMatrixWorld(true)
+  const probeHit = (pt: T.Vector3, targets: T.Object3D[]) => {
+    const o = doorLower.localToWorld(pt.clone().setX(0.43).sub(doorLower.position))
+    const d = new T.Vector3(-1, 0, 0).transformDirection(doorLower.matrixWorld)
+    return new T.Raycaster(o, d, 0, 0.05).intersectObjects(targets, false)[0]
+  }
+  const skinRef = probeHit(new T.Vector3(0.43, 0, 0), batches)
+  expect(skinRef, 'lower door skin instance').toBeDefined()
+  const nonSkinBatches = batches.filter((b) => b !== skinRef!.object)
+  const doorParts = (
+    [
+      ['lower hinge leaf', new T.Vector3(0.406, -0.292, -0.357)],
+      ['handle escutcheon', new T.Vector3(0.408, 0.267, 0.246)],
+    ] as const
+  ).map(([label, pt]) => {
+    const ref = probeHit(pt, nonSkinBatches)
+    expect(ref, `${label} closed instance`).toBeDefined()
+    return { label, pt, batch: ref!.object, id: ref!.batchId }
+  })
   for (const t of [0, 0.5, 1, 0]) {
     doorLower.rotation.z = -1.68 * t
     doorUpper.rotation.z = 1.49 * t
+    root.updateMatrixWorld(true)
     model.pose(p, panel, 0, false, false)
     root.updateMatrixWorld(true)
     expect(hits(doorLower, new T.Vector3(...anchors.door.handle).setX(0.45), 0.023).length).toBeGreaterThan(0)
     expect(hits(doorLower, new T.Vector3(0.313, 0.242, -0.061), -0.023).length).toBeGreaterThan(0)
     expect(hits(doorUpper, new T.Vector3(0.404, 0.342, 0), 0.025).length).toBeGreaterThan(0)
-    // Identify the lower door skin batch at a bare center point, then verify
-    // the separate hardware batches penetrate strictly behind the actual skin hit.
-    const skinProbe = doorLower.localToWorld(new T.Vector3(0.45, 0, 0).sub(doorLower.position))
-    const probeIn = new T.Vector3(-1, 0, 0).transformDirection(doorLower.matrixWorld)
-    const skinBatch = new T.Raycaster(skinProbe, probeIn, 0, 0.1).intersectObjects(batches, false)[0]?.object
-    expect(skinBatch, `lower door skin batch t=${t}`).toBeDefined()
-    const hardwareBatches = batches.filter((b) => b !== skinBatch)
-    for (const [label, pt] of [
-      ['lower hinge leaf', new T.Vector3(0.406, -0.297, -0.338)],
-      ['handle escutcheon', new T.Vector3(0.408, 0.243, 0.246)],
-    ] as const) {
+    for (const { label, pt, batch, id } of doorParts) {
       const outside = doorLower.localToWorld(pt.clone().setX(0.43).sub(doorLower.position))
       const inDir = new T.Vector3(-1, 0, 0).transformDirection(doorLower.matrixWorld)
-      const skinHit = new T.Raycaster(outside, inDir, 0, 0.05).intersectObject(skinBatch!, false)[0]
+      const skinHit = new T.Raycaster(outside, inDir, 0, 0.05)
+        .intersectObject(skinRef!.object, false)
+        .find((hit) => hit.batchId === skinRef!.batchId)
       expect(skinHit, `${label} skin hit t=${t}`).toBeDefined()
-      const skinX = doorLower.worldToLocal(skinHit.point.clone()).x + doorLower.position.x
-      const hwOuterHit = new T.Raycaster(outside, inDir, 0, 0.05).intersectObjects(hardwareBatches, false)[0]
+      const skinX = doorLower.worldToLocal(skinHit!.point.clone()).x + doorLower.position.x
+      const hwOuterHit = new T.Raycaster(outside, inDir, 0, 0.05)
+        .intersectObject(batch, false)
+        .find((hit) => hit.batchId === id)
       expect(hwOuterHit, `${label} outer hit t=${t}`).toBeDefined()
-      const hwOuterX = doorLower.worldToLocal(hwOuterHit.point.clone()).x + doorLower.position.x
+      const hwOuterX = doorLower.worldToLocal(hwOuterHit!.point.clone()).x + doorLower.position.x
       expect(hwOuterX, `${label} exposed outside skin t=${t}`).toBeGreaterThan(skinX + 0.008)
       const inside = doorLower.localToWorld(pt.clone().setX(0.38).sub(doorLower.position))
       const outDir = new T.Vector3(1, 0, 0).transformDirection(doorLower.matrixWorld)
       const hwInnerHits = new T.Raycaster(inside, outDir, 0, 0.05)
-        .intersectObjects(hardwareBatches, false)
+        .intersectObject(batch, false)
+        .filter((hit) => hit.batchId === id)
         .map((hit) => doorLower.worldToLocal(hit.point.clone()).x + doorLower.position.x)
       expect(hwInnerHits.length, `${label} inner hit t=${t}`).toBeGreaterThan(0)
       expect(Math.min(...hwInnerHits), `${label} penetrates skin t=${t}`).toBeLessThan(skinX - 0.002)

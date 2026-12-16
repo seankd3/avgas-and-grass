@@ -78,4 +78,27 @@ describe('the Workshop drawing file', () => {
     expect(fresh).toMatchObject({ ok: true, name: 'cargo rack' })
     for (const raw of ['{', '[]', '{"slots":"x"}']) expect(addWorkshopDrawing(raw, 'Rack', E.cargoRackBlueprint())).toEqual({ ok: false, reason: 'the Workshop file is unreadable' })
   })
+
+  test('skips air-space-only drawings, grounds rotated cylinders accurately, and enforces Workshop 300-part cap', () => {
+    const airOnly = E.addNode(E.emptyAssembly('Air'), E.partNode('z', E.airSpace({ volumeM3: 8, airChangesPerHour: 0.5 }), E.identityPose()))
+    expect(workshopBlueprints(file([['Air', E.toDocument(airOnly)]]))).toEqual([])
+
+    // A tire rotated 45° about its axle must sit flush on y = 0 (not float by sqrt(2) box-corner inflation).
+    const tireSpec = E.tire({ outerDiameterM: 0.7, rimDiameterM: 0.25, widthM: 0.28 })
+    const tilted = E.addNode(
+      E.emptyAssembly('TiltedTire'),
+      E.partNode('t', tireSpec, { position: [0, 0, 0], quaternion: E.quatFromAxisAngle([1, 0, 0], Math.PI / 4) }),
+    )
+    const bp = workshopBlueprints(file([['TiltedTire', E.toDocument(tilted)]]))[0]
+    const compiled = E.compileAssembly(bp.make())
+    expect(compiled.parts[0].pose.position[1]).toBeCloseTo(0.35, 6)
+    expect(bounds(compiled).min[1]).toBeCloseTo(0, 6)
+
+    // Saving a 301-part assembly back to Workshop must be rejected cleanly instead of creating an unopenable file.
+    let huge = E.emptyAssembly('Huge')
+    const boltTube = E.roundTube({ odMm: 20, wallMm: 2, lengthM: 0.2, material: 'al-6061-t6' })
+    for (let i = 0; i < 301; i++) huge = E.addNode(huge, E.partNode(`p-${i}`, boltTube, { position: [i * 0.25, 0.05, 0], quaternion: [0, 0, 0, 1] }))
+    const denied = addWorkshopDrawing(null, 'Huge', huge)
+    expect(denied.ok).toBe(false)
+  })
 })

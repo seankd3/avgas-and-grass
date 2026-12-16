@@ -4,7 +4,7 @@ import { baseline } from '../wilderness/seasons'
 import { strips } from '../land'
 import { createField, type FieldDeps } from './index'
 import { type Solid } from './render'
-import { cabinPowerHeatingBlueprint, cargoRackBlueprint, cargoWinchBlueprint, compileAssembly, rotate, toDocument, type Vec3 } from '../engineering'
+import { addNode, battery, cabinPowerHeatingBlueprint, cargoRackBlueprint, cargoWinchBlueprint, compileAssembly, emptyAssembly, partNode, rotate, toDocument, type Vec3 } from '../engineering'
 import { button, Xbox } from '../gamepad'
 import { presets } from '../workshop/design'
 import { sampleFront } from '../weather/fronts'
@@ -610,6 +610,77 @@ describe('the controller on foot', () => {
     c.hold(button.right)
     r.field.pad(c.x, 0.5)
     expect(r.field.metering).toBe(false)
+    // Resuming while D-pad → is STILL held, then releasing it, must not trigger a stray tap.
+    r.setWalking(true)
+    c.hold(button.right)
+    r.field.pad(c.x, 0.1)
+    c.hold()
+    r.field.pad(c.x, 1 / 60)
+    expect(r.field.building).toBe(false)
+    r.field.dispose()
+  })
+
+  test('handles 72 V snap preview without throwing, grounds thin plates above ground, raycasts offset parts, and plans freshly on same-frame Y+A', () => {
+    const highV = addNode(
+      emptyAssembly('HighV'),
+      partNode('bat', battery({ nominalV: 72, capacityAh: 20, chemistry: 'lead-acid' }), { position: [0, 0.15, 0], quaternion: [0, 0, 0, 1] }),
+    )
+    const offset = addNode(
+      emptyAssembly('Offset'),
+      partNode('bat', battery({ nominalV: 12, capacityAh: 20, chemistry: 'lead-acid' }), { position: [20, 0.15, 0], quaternion: [0, 0, 0, 1] }),
+    )
+    const thin = presets['Bolted plates']()
+    const raw = JSON.stringify({
+      slots: [
+        ['HighV', toDocument(highV)],
+        ['Offset', toDocument(offset)],
+        ['Plates', toDocument(thin)],
+      ],
+    })
+    const r = rig(undefined, { text: raw })
+    r.field.api.mode(true)
+    // Thin Bolted plates must rest ON flat 30 m ground, never buried underground.
+    r.field.api.select('workshop:Plates')
+    r.field.frame(1 / 60)
+    expect(r.field.api.place('workshop:Plates', { x: r.at.x + 2, z: r.at.z, yaw: 0 }).ok).toBe(true)
+    r.field.api.select('workshop:Plates')
+    r.field.frame(1 / 60)
+    const c = controller()
+    c.hold(button.a)
+    r.field.pad(c.x, 1 / 60)
+    const placedThin = r.store.builds[r.store.builds.length - 1]
+    expect(placedThin.pose.y).toBeGreaterThanOrEqual(30)
+
+    // Aiming a solar kit at a 72 V battery must never throw from field.frame().
+    r.field.api.place('workshop:HighV', { x: r.at.x, z: r.at.z - 2, yaw: 0 })
+    r.field.api.select('solar')
+    r.camera.position.set(r.at.x, 31.2, r.at.z - 2)
+    r.camera.lookAt(r.at.x, 30.15, r.at.z - 2)
+    r.camera.updateMatrixWorld()
+    expect(() => r.field.frame(1 / 60)).not.toThrow()
+
+    // An assembly whose part sits 20 m from its origin must still be raycastable & dismantlable.
+    const offRes = r.field.api.place('workshop:Offset', { x: r.at.x, z: r.at.z - 40, yaw: 0 })
+    expect(offRes.ok).toBe(true)
+    r.camera.position.set(r.at.x + 20, 31.5, r.at.z - 40)
+    r.camera.lookAt(r.at.x + 20, 30.15, r.at.z - 40)
+    r.camera.updateMatrixWorld()
+    r.field.frame(1 / 60)
+    expect(r.field.api.dismantle().ok).toBe(true)
+
+    // Pressing Y + A in the same frame must place the newly selected item, not the stale previous plan.
+    r.camera.position.set(r.at.x - 10, 31.6, r.at.z + 10)
+    r.feet.set(r.at.x - 10, 30, r.at.z + 10)
+    r.camera.lookAt(r.at.x, 30, r.at.z - 5)
+    r.camera.updateMatrixWorld()
+    r.field.api.select('shelter')
+    r.field.frame(1 / 60)
+    c.hold()
+    r.field.pad(c.x, 1 / 60)
+    c.hold(button.y, button.a)
+    r.field.pad(c.x, 1 / 60)
+    const last = r.store.builds[r.store.builds.length - 1]
+    expect(last.blueprint).toBe('cabin')
     r.field.dispose()
   })
 })

@@ -9,7 +9,7 @@ import {
   quatFromTo, quatMul, rotate, roundTube, setPose, snapNode, solarPanel, toggleSwitch, transformPoint, type Vec3,
 } from '../engineering'
 import {
-  assemblyOf, compiledOf, type FieldState, halfExtents, type PlacedBuild, rebuild, solid, toLocal, toWorld, yawQuat,
+  assemblyOf, bounds, compiledOf, type FieldState, halfExtents, type PlacedBuild, rebuild, solid, toLocal, toWorld, yawQuat,
 } from './state'
 import { doorsOf, standingPose } from './door'
 
@@ -73,9 +73,13 @@ export function raycastBuild(b: PlacedBuild, origin: Vec3, dir: Vec3, maxDist: n
 export function raycastField(field: FieldState, origin: Vec3, dir: Vec3, maxDist: number): PartHit | undefined {
   let best: PartHit | undefined
   for (const b of field.builds) {
-    // Cheap reject: the build's footprint against the ray's closest approach.
-    const dx = b.pose.x - origin[0], dz = b.pose.z - origin[2]
-    if (Math.hypot(dx, dz) > maxDist + 12) continue
+    // Cheap reject using the build's true solid bounds center & radius so offset parts remain reachable.
+    const bb = bounds(compiledOf(b))
+    const cx = (bb.min[0] + bb.max[0]) * 0.5, cz = (bb.min[2] + bb.max[2]) * 0.5
+    const center = toWorld(b.pose, [cx, 0, cz])
+    const radius = Math.hypot(bb.max[0] - cx, bb.max[2] - cz)
+    const dx = center[0] - origin[0], dz = center[2] - origin[2]
+    if (Math.hypot(dx, dz) > maxDist + radius + 2) continue
     const h = raycastBuild(b, origin, dir, best?.distance ?? maxDist)
     if (h && (!best || h.distance < best.distance)) best = h
   }
@@ -177,7 +181,12 @@ export function snapOn(hit: PartHit, kit: PartKit): Attachment {
   if (!face || face.dot < 0.6) return { ok: false, reason: `no flat face on the ${target.part.name} there` }
   const bank = level.asm.nodes.find((n): n is Extract<ComponentNode, { kind: 'part' }> => n.kind === 'part' && n.part.electrical?.kind === 'battery')
   const busV = bank?.part.electrical?.kind === 'battery' ? bank.part.electrical.nominalV : 12
-  const spec = kit.make(busV)
+  let spec: PartSpec
+  try {
+    spec = kit.make(busV)
+  } catch (e) {
+    return { ok: false, reason: (e as Error).message }
+  }
   const mountPort = spec.ports.find((p) => p.id === kit.mount)!
   const id = freeId(level.asm, kit.id)
   // Start it just off the surface, already turned to face it; the solver does the rest.

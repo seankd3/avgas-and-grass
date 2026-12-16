@@ -105,6 +105,17 @@ export function kneeboard(parent: T.Group) {
   let print: ImageBitmap | undefined
   let entries: readonly SiteDiscovery[] = []
   let stamped = ''
+  // Strips the pilot staked in the field (src/build/strips.ts), pencilled onto the printed chart.
+  type Stake = { name: string; x: number; z: number; heading: number; lengthM: number }
+  let staked: readonly Stake[] = []
+  let stakedKey = ''
+  function stakes(list: readonly Stake[]) {
+    const next = list.map((s) => `${s.name}@${s.x},${s.z},${s.heading}`).join('|')
+    if (next === stakedKey) return
+    stakedKey = next
+    staked = list
+    if (print) redraw(print)
+  }
   function notes(sites: readonly SiteDiscovery[], ids?: readonly string[]) {
     const next = ids?.join(',') ?? ''
     if (next === stamped) return
@@ -115,7 +126,7 @@ export function kneeboard(parent: T.Group) {
   function redraw(bitmap: ImageBitmap) {
     // Never write pencil marks onto the shared GPS print.
     let map: T.Texture
-    if (!entries.length) map = new T.Texture(bitmap)
+    if (!entries.length && !staked.length) map = new T.Texture(bitmap)
     else {
       const c = canvas(width, height)
       c.drawImage(bitmap, 0, 0)
@@ -132,6 +143,28 @@ export function kneeboard(parent: T.Group) {
         c.fillText(site.name + ' · ' + site.year, x + side * 23, y, 320)
         c.font = 'italic 18px serif'
         c.fillText(site.salvageParts.join(', '), x + side * 23, y + 21, 390)
+      }
+      // A staked strip: a heavy pencil bar along its heading, ticked at the ends, and its name.
+      c.strokeStyle = c.fillStyle = '#2f2b25d8'
+      for (const s of staked) {
+        const { x, y } = project(s)
+        const half = Math.max(9, (s.lengthM / 2) * chartGrid.scale * 6)
+        const dx = Math.sin(s.heading) * half, dy = -Math.cos(s.heading) * half
+        c.lineWidth = 5
+        c.beginPath()
+        c.moveTo(x - dx, y - dy)
+        c.lineTo(x + dx, y + dy)
+        c.stroke()
+        c.lineWidth = 2
+        for (const k of [-1, 1]) {
+          c.beginPath()
+          c.moveTo(x + k * dx - dy * 0.5, y + k * dy + dx * 0.5)
+          c.lineTo(x + k * dx + dy * 0.5, y + k * dy - dx * 0.5)
+          c.stroke()
+        }
+        c.textAlign = 'left'
+        c.font = 'italic bold 20px serif'
+        c.fillText(s.name, x + 16, y - 10, 260)
       }
       map = texture(c)
     }
@@ -173,5 +206,5 @@ export function kneeboard(parent: T.Group) {
     // windshield, so the pilot can keep flying while glancing down at it.
     lapPose(board, lift)
   }
-  return { pose, route, notes }
+  return { pose, route, notes, stakes }
 }

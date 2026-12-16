@@ -6,7 +6,7 @@ import { temporalAA } from './render/post/surface'
 import type { PostQuality } from './render/post'
 import { createGpuTimer, createPerfTelemetry } from './render/telemetry'
 import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
-import { altitude, bank, clamp, ecology, runway, smooth, strips, worldReady } from './land'
+import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, worldReady } from './land'
 import { createNavigation } from './nav'
 import { createEffects } from './fx'
 import { aircraft } from './aircraft'
@@ -20,6 +20,10 @@ import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
+import type { Exposure } from './player/survival'
+import { createField } from './build'
+import { contact } from './wilderness/water'
+import { hangarBay } from './places/hangar'
 import type { Live } from './live'
 import { presets, type Preset } from './weather/atmosphere'
 import { cloudDrift } from './weather/fronts'
@@ -280,8 +284,11 @@ const onFoot = await walkAround({
   // The use button falls through to field repairs with the toolbox, then to the career (slips,
   // passengers, the office), when nothing of the on-foot module's is under the dot. Job freight
   // is carried and loaded on foot.
-  use: () => fieldRepair() ?? career.interact(),
-  usable: () => canFieldRepair() || !!career.hovered(),
+  // Before them, what the pilot has built: a switch to throw or a stove to stoke (src/build).
+  use: () => field.use() ?? fieldRepair() ?? career.interact(),
+  usable: () => field.usable() || canFieldRepair() || !!career.hovered(),
+  exposure: (feet, seated) => exposure(feet, seated),
+  busy: () => field.busy(),
   // Avgas pumped from the drums into a can is bought like any other fuel at this strip.
   fueled: (liters) => career.notify({ type: 'refueled', liters }),
   freight: career.freight,
@@ -292,6 +299,67 @@ onFoot.addTarget(wildlife.target)
 onFoot.onHit(wildlife.onHit)
 Object.assign(tanks, onFoot.tanks)
 // ── end on foot ──
+// ── Building in the field (src/build): real assemblies placed anywhere, staked strips, the multimeter. ──
+const field = createField({
+  scene,
+  camera,
+  canvas,
+  altitude,
+  season: () => world.season(),
+  conditions: () => {
+    const c = world.weather.conditions
+    return { temp: c.temp, wx: c.wx, wz: c.wz, rain: c.rain, snow: c.snow, cover: c.cover, sun: world.weather.clock.sun }
+  },
+  load: () => career.field.get(),
+  save: (builds, strips, persist) => career.field.set(builds, strips, persist),
+  walking: () => mode === 'walk' && !modal,
+  feet: () => onFoot.feet(),
+  yaw: () => onFoot.yaw(),
+  solids: (list) => onFoot.solids(list),
+  built: (list) => (collision as { setBuilt?: (l: typeof list) => void }).setBuilt?.(list),
+  stakes: (list) => nav.stakes(list),
+  // Standing trees: the forest's stems are obstacles, as are the streamed stands near the camera.
+  timber: (x, z, r) => {
+    let n = 0
+    for (const o of world.obstacles) if (o.w === o.d && o.w < 4.5 && o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r) n++
+    if (!n && world.obstacles.nearby?.(new T.Vector3(x, 0, z), (o) => o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r)) n++
+    return n
+  },
+  keepClear: () => world.sites.map((s) => ({ x: s.x, z: s.z, radius: s.radius, name: s.name })),
+})
+// What the pilot's body is exposed to (src/player/survival.ts): the Cub's cabin when seated, a
+// built shelter's air, the hangar, or the open weather; water to wade in; radiant heat from stoves
+// and heaters that are really burning and powered.
+const hangarAt = localPoint(strips[0], hangarBay.x, hangarBay.z)
+const chest = new T.Vector3()
+function exposure(feet: T.Vector3, seated: boolean): Omit<Exposure, 'activity'> {
+  const c = world.weather.conditions
+  const y = seated ? p.y : feet.y
+  const air = c.temp - 0.0065 * Math.max(0, y)
+  const water = 3 // glacial meltwater
+  if (seated) {
+    // Out of the wind and wet; the exhaust-shroud heater warms the cabin once the engine is warm.
+    return { airTempC: air + 3 + 26 * systems.read.defrost, windMs: 0.3, rain: 0, snow: 0, immersion: 0, waterTempC: water, radiantWm2: 0 }
+  }
+  chest.set(feet.x, feet.y + 1.1, feet.z)
+  const radiant = field.radiantAt(chest)
+  const w = contact(feet.x, feet.z, world.season(), altitude(feet.x, feet.z))
+  const immersion = w.ice ? 0 : clamp((w.top - feet.y) / 1.7)
+  const inside = field.shelterAt(chest)
+  if (inside) return { airTempC: inside.airTempC, windMs: 0, rain: 0, snow: 0, immersion, waterTempC: water, radiantWm2: radiant }
+  if (Math.abs(feet.x - hangarAt.x) < hangarBay.width / 2 && Math.abs(feet.z - hangarAt.z) < hangarBay.depth / 2)
+    return { airTempC: air + 2, windMs: 0.4, rain: 0, snow: 0, immersion: 0, waterTempC: water, radiantWm2: radiant }
+  const sun = 1000 * Math.max(0, world.weather.clock.sun.y) * (1 - 0.75 * Math.min(1, c.cover))
+  return { airTempC: air, windMs: Math.hypot(c.wx, c.wz), rain: c.rain, snow: c.snow, immersion, waterTempC: water, radiantWm2: radiant + 0.35 * sun }
+}
+// Frost creeping in at the edge of sight, only when the pilot is dangerously cold.
+const frost =
+  document.getElementById('frost') ??
+  Object.assign(document.body.appendChild(document.createElement('div')), { id: 'frost' })
+frost.style.cssText =
+  'position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;' +
+  'background:radial-gradient(ellipse 78% 74% at 50% 50%, transparent 58%, rgba(214,232,244,0.22) 80%, rgba(236,246,252,0.55) 100%);'
+let frostShown = -1
 let lens = 84 // cockpit field of view in degrees; the mouse wheel changes it
 let spot = 1 // eased magnification, 1 to 1.3 while the binoculars are up: mostly a terrain lock, barely a zoom
 let binoculars = false // right stick click or Z raises and lowers them
@@ -477,6 +545,7 @@ function footer() {
   if (el && text !== footerText) el.textContent = footerText = text
 }
 function home() {
+  onFoot.body.reset()
   effects.reset()
   world.weather.resetAircraft()
   career.resetFlight()
@@ -489,6 +558,7 @@ function home() {
   setMode('home')
 }
 function launch(origin = 0, approach = false, how = start) {
+  onFoot.body.reset()
   from = origin
   practice = approach
   // A landing approach always begins with the engine running.
@@ -793,6 +863,8 @@ on('keydown', (e) => {
   if (k === 'Space' || k.startsWith('Arrow')) e.preventDefault()
   if (e.repeat) return
   inputDevice(false)
+  // On foot, V builds and M takes out the multimeter (src/build); in the air they mute and talk.
+  if (mode === 'walk' && !modal && field.key(k)) return e.preventDefault()
   if (k === 'KeyM') return mute()
   if (k === 'KeyV' && live) return live.toggleMic()
   if (modal) {
@@ -1626,7 +1698,7 @@ function frame(now: number) {
   nav.update(modal ? 0 : dt, p, from, seated)
   if (!modal) moveHead(dt)
   dot.style.display = mode !== 'home' && !modal ? 'block' : 'none'
-  const words = mode === 'walk' && !modal ? onFoot.hint(usingPad) : ''
+  const words = mode === 'walk' && !modal ? onFoot.hint(usingPad) || field.hint(usingPad) : ''
   if (hint.textContent !== words) hint.textContent = words
   weatherDirector()
   if (mode !== 'home' && !modal) binocularStep(dt)
@@ -1640,6 +1712,9 @@ function frame(now: number) {
   }
   updateCamera()
   stageLock?.afterCamera?.(camera)
+  field.frame(modal ? 0 : dt)
+  const frostNow = mode === 'home' || modal ? 0 : Math.round(onFoot.body.cues.frost * 100) / 100
+  if (frostNow !== frostShown) frost.style.opacity = String((frostShown = frostNow))
   onFoot.posePilot(mode === 'flight' && cockpit, mode === 'walk', modal ? 0 : dt)
   if (live && !modal) {
     live.radio.frame(dt, mode === 'walk' && !binoculars, seated, onFoot, aircraftModel.root,
@@ -1792,6 +1867,7 @@ let raf = 0
 if (import.meta.env.DEV)
   (globalThis as { __gg?: object }).__gg = {
     plane: p, scene, camera, renderer, aircraftModel, career, systems, nav, world, wildlife, dog, cockpitControls, onFoot,
+    build: { ...field.api, body: () => ({ ...onFoot.body.state, cues: { ...onFoot.body.cues } }) },
     state: () => ({ mode, cockpit, modal, from, practice, scale }),
     launch,
     home,
@@ -1955,6 +2031,8 @@ if (live && import.meta.hot) {
     systems.dispose()
     release(nav.root)
     for (const remove of off) remove()
+    field.flush()
+    field.dispose()
     const careerState = career.snapshot()
     career.dispose()
     hot.off('vite:beforeFullReload', saveForReload)

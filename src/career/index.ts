@@ -9,6 +9,7 @@ import type { Season, SeasonName } from '../wilderness/seasons'
 //
 // Everything the player sees is in the world: slips on the office corkboard, the kneeboard in
 // the cockpit, the logbook and cash box on the counter, loads on the pad, and the radio.
+import type { CustomStrip, PlacedBuild } from '../build/state'
 import * as T from 'three'
 import { callsign } from './cast'
 import type { Conditions } from '../weather/atmosphere'
@@ -515,6 +516,16 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       if (notes.includes(id)) return
       notes.push(id)
       saves.save(deps.storage ?? undefined, model.state)
+    },
+    // What the pilot has built in the field and the strips they staked (src/build), kept and saved
+    // with the career. Read it again after a restore or a new career: the model is replaced.
+    field: {
+      get: () => ({ builds: model.state.builds, strips: model.state.customStrips }),
+      set(builds: PlacedBuild[], strips: CustomStrip[], persist = true) {
+        model.state.builds = builds
+        model.state.customStrips = strips
+        if (persist) saves.save(deps.storage ?? undefined, model.state)
+      },
     },
     flightService(waypoint: number, action: 'report' | 'hold' | 'return') {
       const place = places[waypoint]

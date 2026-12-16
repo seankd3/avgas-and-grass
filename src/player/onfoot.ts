@@ -17,6 +17,8 @@ import { busy, newGun, rounds, specs, update as updateGun, type Gun, type GunKin
 import { Controls, type Intent } from './input'
 import * as I from './inventory'
 import * as H from './health'
+import * as S from './survival'
+import { breath } from './breath'
 import { aimAssist, lookForward, shotDirection, pitchLimit, StickLook, mouse, zoomScale, type AimPoint } from './look'
 import { itemModel, materials, modelOffset, shellModel, tarp as tarpModel } from './models'
 import { oneShots } from './oneshots'
@@ -51,6 +53,11 @@ export type Deps = {
   usable?: () => boolean // whether `use` has something under the dot (the career's slips and loads)
   fueled?: (liters: number) => void // avgas drawn from a drum into a can, to be paid for
   freight?: FreightPort // the career's job freight, carried, loaded and set down by hand
+  // What the pilot's body is exposed to where it is: the weather, a shelter's air, the cabin, water
+  // and radiant heat from what has been built (src/build). Seated: the airplane's cabin.
+  exposure?: (feet: T.Vector3, seated: boolean) => Omit<S.Exposure, 'activity'> | undefined
+  // The hands are on the field-build tool (src/build): Q, E, the fire button and the use button are its.
+  busy?: () => boolean
 }
 
 export type Hit = {
@@ -105,6 +112,7 @@ export type Saved = {
   door: boolean
   serial: number
   health?: number
+  body?: S.Survival
 }
 
 type Focus =
@@ -176,6 +184,10 @@ export async function onFoot(d: Deps) {
     horizontal = new T.Vector3()
   let inv = I.empty()
   let health = H.fresh()
+  // The body against the cold (src/player/survival.ts), and what it shows.
+  let survival = S.fresh()
+  let cue = { shiver: 0, breath: 0, frost: 0, steam: 0 }
+  const puffs = breath(d.scene)
   // The wing tanks belong to the aircraft's systems (src/systems); pouring and the career's fuel
   // stand change them in place. Read through the getter, since a systems reset replaces them.
   const tanks = () => d.tanks()
@@ -834,6 +846,15 @@ export async function onFoot(d: Deps) {
   function frame(dt: number, walking: boolean, zoom: number) {
     clock += dt
     tend()
+    const exposed = d.exposure?.(phys.feet, !walking)
+    const activity = walking && !transition ? Math.min(1, (horizontal.length() / move.walk) * (sprinting ? 1.3 : 1)) : 0
+    if (exposed) {
+      const e = { ...exposed, activity }
+      survival = S.stepSurvival(survival, e, dt)
+      cue = S.cues(survival, e)
+    }
+    if (walking && !transition) puffs.update(dt, d.camera, cue.breath, cue.steam, activity, { x: 0, z: 0 })
+    else puffs.hide()
     if (walking) health = H.recover(health, dt)
     fit.update(dt)
     fx.update(dt)
@@ -883,6 +904,8 @@ export async function onFoot(d: Deps) {
     phys.syncPlane()
     const i = input()
     sampled = false
+    // The field-build tool is in hand: its own keys place and turn things, so the hands do nothing else.
+    if (d.busy?.()) i.interact = i.interactHeld = i.drop = i.fire = i.fireHeld = i.aim = i.reload = i.useHeld = false
     const h = held()
     const gun = h?.gun ?? null
     const binoculars = zoom > 1.03
@@ -1228,7 +1251,14 @@ export async function onFoot(d: Deps) {
     if (transition) worldPose(sample(transition.keys, transition.t), camera.position, camera.quaternion)
     else {
       const roll = walkingEye(camera.position)
-      camera.rotation.set(pitch + kickPitch, -(yaw + kickYaw), roll, 'YXZ')
+      // Shivering: a fine, irregular tremor of the head, only when the body is really cold.
+      const tremor = cue.shiver * 0.0032
+      camera.rotation.set(
+        pitch + kickPitch + tremor * Math.sin(clock * 47) * Math.sin(clock * 3.1),
+        -(yaw + kickYaw) + tremor * 0.7 * Math.sin(clock * 39 + 1),
+        roll + tremor * Math.sin(clock * 31 + 2),
+        'YXZ',
+      )
     }
     camera.updateMatrixWorld()
     cameraProxy.position.copy(camera.position)
@@ -1259,6 +1289,7 @@ export async function onFoot(d: Deps) {
       door: fit.opening,
       serial,
       health: health.points,
+      body: survival,
     }
   }
   function restore(s: Saved | null | undefined) {
@@ -1266,6 +1297,7 @@ export async function onFoot(d: Deps) {
     clearItems()
     serial = s.serial
     health = { points: s.health ?? H.full, since: H.recoverDelay }
+    survival = S.readSurvival(s.body) ?? S.fresh()
     // Freight comes back only if the career still has the load; sync() settles where it is.
     refresh()
     loadOrder = 0
@@ -1306,6 +1338,7 @@ export async function onFoot(d: Deps) {
     spawn() {
       transition = null
       health = H.fresh()
+      survival = S.fresh()
       d.root.updateMatrixWorld()
       const at = d.root.localToWorld(new T.Vector3(5.6, 0, 5.0))
       phys.place(at.setY(altitude(at.x, at.z)))
@@ -1345,6 +1378,23 @@ export async function onFoot(d: Deps) {
     },
     // For main.ts: A from the seat climbs out when the dot is on the door.
     hasToolbox: () => held()?.kind === 'toolbox',
+    // The body against the cold: its state and the cues it shows, for main.ts's frost at the edge of sight.
+    body: {
+      get state() {
+        return survival
+      },
+      get cues() {
+        return cue
+      },
+      reset() {
+        survival = S.fresh()
+        cue = { shiver: 0, breath: 0, frost: 0, steam: 0 }
+      },
+    },
+    feet: () => phys.feet,
+    yaw: () => yaw,
+    // What the pilot has built: solid to walk into.
+    solids: (list: Parameters<typeof phys.solids>[0]) => phys.solids(list),
     cargoThud: () => sfx.thud(1),
     doorUnderDot: () => stopped() && doorUnderDot(d.camera),
     get boarding() {
@@ -1392,6 +1442,7 @@ export async function onFoot(d: Deps) {
         aim: Math.round(aim * 100) / 100,
         lock: spot.locked,
         health: Math.round(health.points),
+        body: { wetness: Math.round(survival.wetness * 100) / 100, chill: Math.round(survival.chill * 100) / 100, coreC: Math.round(survival.coreTempC * 100) / 100 },
         yawDeg: Math.round((yaw * 180) / Math.PI),
         pitchDeg: Math.round((pitch * 180) / Math.PI),
       }
@@ -1436,6 +1487,7 @@ export async function onFoot(d: Deps) {
     dispose() {
       sfx.pour(false)
       resetDot()
+      puffs.dispose()
       controls.dispose()
       sfx.dispose()
       audio.dispose()

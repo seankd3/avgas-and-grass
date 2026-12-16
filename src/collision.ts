@@ -1,5 +1,5 @@
 import R from '@dimforge/rapier3d-compat'
-import type { Obstacles } from './world'
+import type { Obstacle, Obstacles } from './world'
 import * as T from 'three'
 import { chord, leadingZ, span } from './airframe/planform'
 
@@ -19,9 +19,19 @@ export async function collisions(obstacles: Obstacles) {
   const rotation = new T.Quaternion(),
     point = new T.Vector3()
   const center = new T.Vector3()
+  const identity = new T.Quaternion()
+  // What the pilot has built in the field (src/build): a short list, checked directly.
+  let built: readonly Obstacle[] = []
   function overlaps(pos: T.Vector3, q: T.Quaternion, shape: R.Shape) {
     return (
       !!world.intersectionWithShape(pos, q, shape) ||
+      built.some((o) => {
+        if (Math.abs(o.x - pos.x) > o.w / 2 + 12 || Math.abs(o.z - pos.z) > o.d / 2 + 12) return false
+        obstacleBox.halfExtents.x = o.w / 2
+        obstacleBox.halfExtents.y = o.h / 2
+        obstacleBox.halfExtents.z = o.d / 2
+        return shape.intersectsShape(pos, q, obstacleBox, center.set(o.x, o.y + o.h / 2, o.z), identity)
+      }) ||
       !!obstacles.nearby?.(pos, (o) => {
         obstacleBox.halfExtents.x = o.w / 2
         obstacleBox.halfExtents.y = o.h / 2
@@ -39,6 +49,10 @@ export async function collisions(obstacles: Obstacles) {
   return {
     dispose() {
       world.free()
+    },
+    /** Replace the field's builds as axis-aligned solids. */
+    setBuilt(list: readonly Obstacle[]) {
+      built = list
     },
     blocked(pos: T.Vector3) {
       return overlaps(pos, rotation, person)

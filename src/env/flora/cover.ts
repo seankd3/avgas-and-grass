@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { apron, bank, barren, ecology, noise, random, stripDistance, strips } from '../../land'
+import { nearSupply } from '../../places/settlements'
 import { region } from '../../worldsim'
 import { plotCache } from '../../render/plots'
 import { dryPlant } from './clearance'
@@ -27,11 +28,11 @@ export function groundPlots(
   const limbs: Limb[] = []
   const obj = new T.Object3D()
   const packed = new T.Matrix4(), point = new T.Vector3()
-  function dryFootprint(mesh: T.InstancedMesh) {
+  function clearFootprint(mesh: T.InstancedMesh, checkDry: boolean, checkSupply: boolean) {
     const p = mesh.geometry.getAttribute('position')
     for (let i = 0; i < p.count; i++) {
       point.fromBufferAttribute(p, i).applyMatrix4(packed)
-      if (!dryPlant(point.x, point.z)) return false
+      if ((checkDry && !dryPlant(point.x, point.z)) || (checkSupply && nearSupply(point.x, point.z))) return false
     }
     return true
   }
@@ -52,6 +53,7 @@ export function groundPlots(
       const freshwater = region?.hasFreshwater(u * 8 - 4, v * 8 - 4, 16, 0)
       function clear(x: number, z: number) {
         return apron(x, z) >= 3 && !barren(x, z) && (!freshwater || dryPlant(x, z)) &&
+          !nearSupply(x, z, 0.4) &&
           !pads.some((s) => stripDistance(s, x, z) < (s.surface === 'sand' ? 55 : 5))
       }
       for (let i = 0; i < count; i++) {
@@ -133,11 +135,13 @@ export function groundPlots(
         }
         obj.updateMatrix()
         scratchMat.set(obj.matrix.elements, n * 16)
-        // Only shoreline plots need vertex checks. Use the packed basis
+        // Only shoreline or near-supply plots need vertex checks. Use the packed basis
         // as well as the packed root for rotated sprays and fallen limbs.
-        if (freshwater || shore < 16) {
+        const checkDry = Boolean(freshwater || shore < 16)
+        const checkSupply = nearSupply(x, z, 3.5)
+        if (checkDry || checkSupply) {
           packed.fromArray(scratchMat, n * 16)
-          if (!dryFootprint(allMeshes[meshIdx])) {
+          if (!clearFootprint(allMeshes[meshIdx], checkDry, checkSupply)) {
             if (meshIdx === iLogs) limb = undefined
             continue
           }

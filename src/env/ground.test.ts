@@ -7,8 +7,11 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { altitude, approach, apron, bank, localPoint, stripDistance, strips } from '../land'
 import { inland, loadRegion } from '../worldsim'
 import { camp } from '../places/destinations'
+import { supplies } from '../places/settlements'
 import { Yard } from '../places/yard'
 import { clearFootprint } from './alpine/footprint'
+import { groundModels } from './boughs'
+import { capacity, groundPlots } from './flora/cover'
 import { shadeField } from './shade'
 import { sunlight } from './weather'
 import { plotSize } from './stands'
@@ -156,6 +159,56 @@ describe('surveyed ground props', () => {
         }
         g.dispose()
       }
+  })
+
+  it('keeps brush cards and close-range flora clear of Tamarack supply shelters', () => {
+    const village = strips.find(s => s.type === 'village')!
+    const shell = new Yard(village, [])
+    supplies(shell, new Yard(village, shell.obstacles))
+    expect(shell.obstacles.length).toBeGreaterThan(0)
+    const minX = Math.min(...shell.obstacles.map(o => o.x - o.w / 2))
+    const maxX = Math.max(...shell.obstacles.map(o => o.x + o.w / 2))
+    const minZ = Math.min(...shell.obstacles.map(o => o.z - o.d / 2))
+    const maxZ = Math.max(...shell.obstacles.map(o => o.z + o.d / 2))
+    const inside = (x: number, z: number) =>
+      shell.obstacles.some(o => Math.abs(x - o.x) <= o.w / 2 && Math.abs(z - o.z) <= o.d / 2)
+    // 1. Check groundBatch brush cards & props across every plot covering Tamarack supply shelters.
+    for (let gx = Math.floor(minX / 128) * 128; gx <= maxX; gx += 128)
+      for (let gz = Math.floor(minZ / 128) * 128; gz <= maxZ; gz += 128) {
+        const g = groundBatch(gx, gz, 128)
+        if (!g) continue
+        const p = g.getAttribute('position')
+        for (let i = 0; i < p.count; i++) {
+          const x = p.getX(i), z = p.getZ(i)
+          expect(inside(x, z), `groundBatch vertex inside Tamarack shelter at (${x.toFixed(2)}, ${z.toFixed(2)})`).toBe(false)
+        }
+        g.dispose()
+      }
+    // 2. Check close-range groundPlots flora (grass, shrubs, fallen logs, river brush) around each shelter.
+    const { cover, log } = groundModels()
+    const material = new T.MeshBasicMaterial()
+    const batch = (geometry: T.BufferGeometry) => new T.InstancedMesh(geometry, material, capacity)
+    const plants = cover.map(batch)
+    const logs = batch(log), alder = batch(cover[0]), willow = batch(cover[0])
+    const meshes = [...plants, logs, alder, willow]
+    const scatter = groundPlots(altitude, plants, logs, alder, willow)
+    const mat = new T.Matrix4(), v = new T.Vector3()
+    for (const o of shell.obstacles) {
+      for (const m of meshes) m.count = 0
+      scatter(new T.Vector3(o.x, altitude(o.x, o.z) + 1.7, o.z))
+      for (const m of meshes) {
+        const p = m.geometry.getAttribute('position')
+        for (let i = 0; i < m.count; i++) {
+          m.getMatrixAt(i, mat)
+          for (let j = 0; j < p.count; j++) {
+            v.fromBufferAttribute(p, j).applyMatrix4(mat)
+            expect(inside(v.x, v.z), `close-range flora vertex inside Tamarack shelter at (${v.x.toFixed(2)}, ${v.z.toFixed(2)})`).toBe(false)
+          }
+        }
+      }
+    }
+    material.dispose()
+    for (const g of [...cover, log]) g.dispose()
   })
 
   function fineMeshY(x: number, z: number) {

@@ -61,12 +61,13 @@ export function groundBatch(left: number, top: number, size: number) {
     // Consume both lean draws even when the offset shoot is wet. Reject
     // the whole plant before emitting either of its two crossed cards.
     const first = h * (draw() - 0.5) * 0.44, second = h * (draw() - 0.5) * 0.44
-    if (!dryPlant(x, z)) return
+    if (!dryPlant(x, z) || nearSupply(x, z)) return
     const dx = Math.cos(angle) * radius, dz = Math.sin(angle) * radius
     const ex = Math.cos(angle + 1.57) * radius, ez = Math.sin(angle + 1.57) * radius
+    const clearPoint = (u: number, v: number) => dryPlant(u, v) && !nearSupply(u, v)
     function clear(dx: number, dz: number, lean: number) {
-      return dryPlant(x - dx, z - dz) && dryPlant(x + dx, z + dz) &&
-        dryPlant(x + dx + lean, z + dz) && dryPlant(x - dx + lean, z - dz)
+      return clearPoint(x - dx, z - dz) && clearPoint(x + dx, z + dz) &&
+        clearPoint(x + dx + lean, z + dz) && clearPoint(x - dx + lean, z - dz)
     }
     if (!clear(dx, dz, first) || !clear(ex, ez, second)) return
     if (positions.length / 3 + 8 >= 65536 || indices.length + 12 > 96000) return

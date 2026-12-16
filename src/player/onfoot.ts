@@ -601,6 +601,7 @@ export async function onFoot(d: Deps) {
     toItem = new T.Matrix4(),
     itemBox = new T.Box3()
   function dotOn(it: Item, e: T.Vector3, dir: T.Vector3) {
+    it.mesh.updateWorldMatrix(true, false)
     toItem.copy(it.mesh.matrixWorld).invert()
     boxRay.set(e, dir).applyMatrix4(toItem)
     const [x, y, z] = it.spec.half

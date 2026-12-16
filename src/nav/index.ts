@@ -2,7 +2,8 @@ import type * as T from 'three'
 import type { Plane } from '../flight'
 import { clamp, smooth, strips } from '../land'
 import { group } from '../shapes'
-import { gps } from './gps'
+import type { Point } from './course'
+import { gps, pages } from './gps'
 import { kneeboard } from './kneeboard'
 
 export function createNavigation(aircraft: T.Group) {
@@ -18,28 +19,31 @@ export function createNavigation(aircraft: T.Group) {
     for (const part of unit) part.visible = !stowed
   }
   root.traverse(o => { o.castShadow = false })
-  let raised = false, lift = 0, plotted = true, scope = false, drawn = false
+  let raised = false, lift = 0, plotted = true, pageIndex = 0, drawn = false
   let waypoint = 0, origin = -1, job = -1, refresh = 0, held = 0
 
+  let position: Point | undefined, selectedAt: Point | undefined
   function setWaypoint(index: number) {
-    if (!strips[index]) return
+    if (index !== 0 && !strips[index]) return
     waypoint = index
+    // Freeze the direct-to leg here, even if the CDI is hidden or the GPS is stowed.
+    selectedAt = position && { x: position.x, z: position.z }
     refresh = 0
   }
   /** The waypoint in use. A staked strip can be taken up under it (a career reset): then it is home. */
   function current() {
-    if (!strips[waypoint]) setWaypoint(0)
+    if (waypoint !== 0 && !strips[waypoint]) setWaypoint(0)
     return waypoint
   }
   function nextWaypoint() {
-    setWaypoint((current() + 1) % strips.length)
+    if (strips.length) setWaypoint((current() + 1) % strips.length)
   }
   function toggleBoard() {
     raised = !raised
     return raised
   }
   function page() {
-    scope = !scope
+    pageIndex = (pageIndex + 1) % pages.length
     refresh = 0
   }
   function plotCourse() {
@@ -50,8 +54,8 @@ export function createNavigation(aircraft: T.Group) {
     origin = from
     job = destination
     plotted = true
-    board.route(from, destination)
-    setWaypoint(destination)
+    if (strips[from] && strips[destination]) board.route(from, destination)
+    setWaypoint(strips[destination] ? destination : 0)
   }
   // A short click acts on the tool in hand. A hold advances exactly one waypoint.
   function stick(dt: number, down: boolean) {
@@ -64,6 +68,7 @@ export function createNavigation(aircraft: T.Group) {
     }
   }
   function update(dt: number, plane: Plane, from: number, seated: boolean) {
+    position = plane
     if (origin !== from || job !== plane.destination) setJob(from, plane.destination)
     pilot.visible = seated
     if (!seated) {
@@ -72,20 +77,17 @@ export function createNavigation(aircraft: T.Group) {
     }
     if (!seated || !dt) held = 0
     lift = clamp(lift + (raised ? 1 : -1) * dt * 3.4)
-    board.pose(smooth(0, 1, lift), plotted)
-    if (!seated || stowed) {
-      if (!drawn) {
-        draw(plane, strips[current()], scope)
-        drawn = true
-      }
-      refresh = 0
-      return
-    }
-    refresh -= dt
-    if (refresh <= 0) {
-      draw(plane, strips[current()], scope)
+    board.pose(smooth(0, 1, lift), plotted && !!strips[origin] && !!strips[job])
+    const target = strips[current()]
+    selectedAt ??= { x: plane.x, z: plane.z }
+    const visible = seated && !stowed
+    refresh = visible ? refresh - dt : 0
+    if (!drawn || (visible && refresh <= 0)) {
+      const start = strips[origin]
+      const leg = start && (start.x !== target?.x || start.z !== target?.z) ? start : selectedAt
+      draw(plane, target, pages[pageIndex], leg)
       drawn = true
-      refresh = 0.2
+      refresh = visible ? 0.2 : 0
     }
   }
   return { root, update, notes: board.notes, stakes: board.stakes, waypoint: current, setJob, setWaypoint, nextWaypoint, page, plotCourse, toggleBoard, toggleGps, stick }

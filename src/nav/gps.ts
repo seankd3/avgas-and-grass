@@ -2,14 +2,16 @@ import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { canvas, texture } from '../cockpit/materials'
 import { kt } from '../flight'
-import { random, strips } from '../land'
+import { clamp, random, strips } from '../land'
 import { bake, box, group, mesh, rod, sphere } from '../shapes'
 import { chart, chartGrid } from './chart'
-import { angle, course, margin, top, nm, type Field, type Point } from './course'
+import { angle, course, crossTrack, eteMinutes, formatEte, margin, nearestStrips, top, nm, type Field, type Point } from './course'
 
 // A reflective 1990s LCD: near-black segments on a grey olive backing, lit by the cabin.
 const dark = '#1d2119', lit = '#9da488'
 const w = 360, h = 320
+export const pages = ['nav', 'map', 'cdi', 'nrst'] as const
+type Page = typeof pages[number]
 type Fix = Point & { time: number; heading: number }
 
 function movingMap(c: CanvasRenderingContext2D, p: Fix, target: Field, miles: number, track: number,
@@ -38,7 +40,7 @@ function movingMap(c: CanvasRenderingContext2D, p: Fix, target: Field, miles: nu
   c.lineTo((target.x - p.x) * zoom, (target.z - p.z) * zoom)
   c.stroke()
   c.setLineDash([])
-  for (const field of strips as Field[]) {
+  for (const field of strips) {
     const x = (field.x - p.x) * zoom, y = (field.z - p.z) * zoom
     c.save()
     c.translate(x, y)
@@ -68,6 +70,54 @@ function movingMap(c: CanvasRenderingContext2D, p: Fix, target: Field, miles: nu
   c.fillText(miles.toFixed(2), 61, 305, 105)
 }
 
+function deviation(c: CanvasRenderingContext2D, dtk: number, track: number | undefined, xtk: number, ete: number | null) {
+  // The needle shows where the course lies. Right of track calls for a left correction.
+  c.lineWidth = 4
+  for (let dot = -2; dot <= 2; dot++) {
+    c.beginPath()
+    c.arc(180 + 62 * dot, 179, dot ? 7 : 13, 0, Math.PI * 2)
+    if (dot) c.fill()
+    else c.stroke()
+  }
+  c.fillRect(175 - Math.round(clamp(xtk, -1, 1) * 124), 149, 10, 60)
+  if (Math.abs(xtk) > 1) {
+    c.font = 'bold 32px monospace'
+    c.fillText(xtk > 0 ? '◄' : '►', xtk > 0 ? 21 : 339, 190, 32)
+  }
+
+  c.font = 'bold 30px monospace'
+  c.fillText('DTK', 90, 84)
+  c.fillText('TRK', 270, 84)
+  c.fillText('XTK NM', 90, 242)
+  c.fillText('ETE', 270, 242)
+  c.font = 'bold 54px monospace'
+  c.fillText(angle(dtk), 90, 135)
+  c.fillText(track === undefined ? '---' : angle(track), 270, 135)
+  const side = xtk > 0 ? 'R' : 'L'
+  c.fillText(Math.abs(xtk) < 0.005 ? 'ON CRS' : Math.abs(xtk).toFixed(2) + side, 90, 299, 161)
+  c.fillText(formatEte(ete), 270, 299, 161)
+}
+
+const surfaces = { gravel: 'GRVL', grass: 'GRAS', rock: 'ROCK', sand: 'SAND', ice: 'ICE' }
+
+function nearest(c: CanvasRenderingContext2D, p: Point) {
+  c.save()
+  for (const [i, { field, bearing, distance }] of nearestStrips(p, strips).entries()) {
+    const y = 54 + i * 66
+    if (i) c.fillRect(8, y, w - 16, 2)
+    c.textAlign = 'left'
+    c.font = 'bold 32px monospace'
+    c.fillText(field.name.toUpperCase(), 12, y + 29, 212)
+    c.font = 'bold 26px monospace'
+    c.fillText(Math.round(field.length) + 'M ' + surfaces[field.surface], 12, y + 57, 212)
+    c.textAlign = 'right'
+    c.font = 'bold 32px monospace'
+    c.fillText(angle(bearing), 348, y + 29)
+    c.fillText(distance.toFixed(1) + 'NM', 348, y + 59, 114)
+  }
+  c.restore()
+}
+
 function display() {
   const c = canvas(w, h)
   const map = texture(c)
@@ -94,12 +144,12 @@ function display() {
   let water: ImageBitmap | undefined
   chart().then(data => { water = data.water }).catch(() => { /* Bearings still work without the chart. */ })
   let previous: Fix | undefined
-  function draw(p: Fix, target: Field, scope: boolean) {
-    const { bearing, distance } = course(p, target)
+  function draw(p: Fix, target: Field | undefined, page: Page, leg: Point) {
     // Use successive ground fixes, so a crosswind or sideslip changes TRK independently of HDG.
     const dt = previous ? p.time - previous.time : 0
     const motion = previous && dt > 0 && dt < 2 ? course(previous, p) : undefined
-    const speed = motion ? Math.round(motion.distance * nm / dt * kt) : 0
+    const groundSpeed = motion ? motion.distance * nm / dt * kt : 0
+    const speed = Math.round(groundSpeed)
     const track = speed && motion ? motion.bearing : undefined
     previous = { x: p.x, z: p.z, heading: p.heading, time: p.time }
     c.fillStyle = lit
@@ -108,23 +158,39 @@ function display() {
     // Dark segments read best on a reflective face. Rule the destination off from the page.
     c.fillStyle = c.strokeStyle = dark
     c.fillRect(0, 50, w, 4)
-    c.font = 'bold 40px monospace'
-    c.fillText('▶ ' + target.name.toUpperCase(), 180, 40, 335)
-    if (scope) {
-      movingMap(c, p, target, distance, track === undefined ? p.heading : track * Math.PI / 180, water)
+    c.fillRect(9, 8, 84, 36)
+    c.fillStyle = lit
+    c.font = 'bold 30px monospace'
+    c.fillText(page.toUpperCase(), 51, 37, 78)
+    c.fillStyle = dark
+    c.font = 'bold 38px monospace'
+    if (!target) {
+      c.fillText('NO STRIPS', 222, 39, 246)
+    } else if (page === 'nrst') {
+      c.fillText('NEAREST', 222, 39)
+      nearest(c, p)
     } else {
-      c.fillRect(178, 54, 4, h - 54)
-      c.fillRect(0, 190, w, 4)
-      const cell = (x: number, y: number, label: string, value: string) => {
-        c.font = 'bold 36px monospace'
-        c.fillText(label, x, y, 161)
-        c.font = 'bold 76px monospace'
-        c.fillText(value, x, y + 76, 161)
+      c.fillText('▶ ' + target.name.toUpperCase(), 222, 39, 246)
+      const { bearing, distance } = course(p, target)
+      if (page === 'map') {
+        movingMap(c, p, target, distance, track === undefined ? p.heading : track * Math.PI / 180, water)
+      } else if (page === 'cdi') {
+        const { dtk, xtk } = crossTrack(leg, target, p)
+        deviation(c, dtk, track, xtk, eteMinutes(distance, groundSpeed, bearing, track))
+      } else {
+        c.fillRect(178, 54, 4, h - 54)
+        c.fillRect(0, 190, w, 4)
+        const cell = (x: number, y: number, label: string, value: string) => {
+          c.font = 'bold 36px monospace'
+          c.fillText(label, x, y, 161)
+          c.font = 'bold 76px monospace'
+          c.fillText(value, x, y + 76, 161)
+        }
+        cell(90, 98, 'BRG', distance < 0.001 ? '---' : angle(bearing))
+        cell(270, 98, 'DIS NM', distance.toFixed(distance < 10 ? 2 : 1))
+        cell(90, 234, 'GS KT', String(speed))
+        cell(270, 234, 'TRK', track === undefined ? '---' : angle(track))
       }
-      cell(90, 98, 'BRG', distance < 0.001 ? '---' : angle(bearing))
-      cell(270, 98, 'DIS NM', distance.toFixed(distance < 10 ? 2 : 1))
-      cell(90, 234, 'GS KT', String(speed))
-      cell(270, 234, 'TRK', track === undefined ? '---' : angle(track))
     }
     c.drawImage(glass.canvas, 0, 0)
     map.needsUpdate = true

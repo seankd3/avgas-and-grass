@@ -11,6 +11,37 @@ export function course(a: Point, b: Point) {
   return { bearing: degrees(Math.atan2(east, north)), distance: Math.hypot(east, north) / nm }
 }
 
+/** Signed NM right of the directed course. World +Z points south. */
+export function crossTrack(from: Point, to: Point, at: Point) {
+  const dx = to.x - from.x, dz = to.z - from.z
+  const length = Math.hypot(dx, dz)
+  if (!length) return { xtk: 0, dtk: 0 }
+  const xtk = (dx * (at.z - from.z) - dz * (at.x - from.x)) / (length * nm)
+  return { xtk: xtk || 0, dtk: degrees(Math.atan2(dx, -dz)) }
+}
+
+const maxEte = 99 + 59 / 60
+
+export function eteMinutes(distanceNm: number, groundSpeedKt: number, bearingDeg: number, trackDeg: number | undefined) {
+  if (trackDeg === undefined || groundSpeedKt < 3) return null
+  const closing = Math.cos((trackDeg - bearingDeg) * Math.PI / 180)
+  if (closing <= 0.05) return null
+  const minutes = distanceNm * 60 / (groundSpeedKt * closing)
+  return minutes >= 0 && minutes <= maxEte ? minutes : null
+}
+
+export function formatEte(minutes: number | null) {
+  if (minutes === null || !Number.isFinite(minutes) || minutes < 0 || minutes > maxEte) return '--:--'
+  const seconds = Math.round(minutes * 60)
+  return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0')
+}
+
+export function nearestStrips<T extends Field>(at: Point, list: readonly T[], count = 4) {
+  return list.map(field => ({ field, ...course(at, field) }))
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, Math.max(0, count))
+}
+
 export function angle(n: number) {
   return String(n).padStart(3, '0') + '°'
 }
@@ -23,7 +54,8 @@ export function runwayHeadings(field: Field) {
 // North up. A single isotropic projection for the printed relief, fields and course plot.
 export const width = 1440, height = 1800
 export const margin = 40, top = 146, bottom = 1620
-export function projection(fields: Field[]) {
+export function projection(fields: readonly Point[]) {
+  if (!fields.length) fields = [{ x: 0, z: 0 }]
   const xs = fields.map(s => s.x), zs = fields.map(s => s.z)
   const left = Math.min(...xs), right = Math.max(...xs)
   const near = Math.max(...zs), far = Math.min(...zs)

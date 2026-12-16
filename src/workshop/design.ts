@@ -49,14 +49,16 @@ function vehicle(site: Course) {
   b.part('pack', E.battery({ nominalV: 48, capacityAh: air ? 5 : 14, internalOhm: 0.035 }), [0, 0.14, 0])
     .part('breaker', E.toggleSwitch({ ratingA: 500 }), [0.24, 0.09, 0])
     .wire('pack.pos', 'breaker.in', 4, 0.5)
-  function drive(id: string, at: E.Vec3, q: E.Quat, wheel: boolean) {
+  function drive(id: string, at: E.Vec3, q: E.Quat, wheel: boolean, reverse = false) {
     const motor = E.dcMotor({
       kvRpmPerV: wheel ? 8 : 65,
       armatureOhm: wheel ? 0.8 : 0.15,
       maxCurrentA: 350,
       massKg: wheel ? 6 : 4,
     })
-    b.part(id, motor, at, q).wire('breaker.out', `${id}.pos`, 4, 1.4).wire(`${id}.neg`, 'pack.neg', 4, 1.4)
+    b.part(id, motor, at, q)
+      .wire('breaker.out', `${id}.${reverse ? 'neg' : 'pos'}`, 4, 1.4)
+      .wire(`${id}.${reverse ? 'pos' : 'neg'}`, 'pack.neg', 4, 1.4)
   }
   if (road) {
     b.part('bed', plate(2, 1, 22))
@@ -75,7 +77,8 @@ function vehicle(site: Course) {
           turn(Y, Math.PI / 2),
         ).part('post-' + id, tube(0.23), [x, 0.11, 0.46 * s], turn(Z, Math.PI / 2))
         if (x < 0) {
-          drive('drive' + s, [x, -0.14, 0.46 * s], turn(Y, Math.PI / 2), true)
+          drive('drive' + s, [x, -0.14, 0.46 * s], turn(Y, (-s * Math.PI) / 2), true, s > 0)
+          b.snap(`drive${s}.shaft`, `${id}.hub`, 'concentric', { axialOffsetM: 0 })
           b.join(`drive${s}.shaft`, `${id}.hub`, 'fixed')
         }
       }

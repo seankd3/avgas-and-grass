@@ -22,8 +22,7 @@ let ids: string[] = [],
   playing = false,
   tool: 'select' | 'translate' | 'rotate' = 'select'
 const env = { ...E.defaultEnv() }
-let status: HTMLElement,
-  display: HTMLElement
+let status: HTMLElement, display: HTMLElement
 const undo: E.Assembly[] = [],
   redo: E.Assembly[] = []
 const keys = new Set<string>(),
@@ -525,6 +524,8 @@ function start() {
   if (testing) return
   const machine = E.createMachineRuntime(a, { env })
   const course = site.value as Course
+  const issue = machine.compiled.issues.find((i) => i.severity === 'error')
+  if (issue) throw Error('Repair before testing · ' + issue.message)
 
   if (!machine.compiled.parts.length) throw Error('Add a part to test')
   acc = 0

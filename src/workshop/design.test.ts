@@ -11,6 +11,7 @@ it('stocks buildable parts and reloadable drawings', () => {
   for (const t of E.partTypes()) expect(stock(t).type).toBe(t)
   for (const make of Object.values(presets)) {
     const a = make()
+    expect(E.compileAssembly(a).issues.filter((i) => i.severity === 'error')).toEqual([])
     expect(E.serializeAssembly(E.deserializeAssembly(E.serializeAssembly(a)))).toBe(E.serializeAssembly(a))
   }
 })
@@ -76,4 +77,16 @@ it('changes mass with stock and can align, bolt and load two loose plates', () =
   const back = join(loose, c.a, c.b, 'fastened', true, c.fastener!.bolt)
   expect(test(back)).toContain('N shear')
   expect(E.compileAssembly(back).issues.filter((i) => i.severity === 'error')).toEqual([])
+})
+it('rejects a hub or clamped surface displaced along its axis', () => {
+  const move = (a: E.Assembly, id: string, delta: E.Vec3) => {
+    const p = a.nodes.find((n) => n.id === id)!.pose
+    return E.setPose(a, id, E.pose(E.add(p.position, delta), p.quaternion))
+  }
+  const buggy = move(presets['Trail buggy'](), 'rear-right', [0, 0, 2])
+  expect(() => new Trial(E.createMachineRuntime(buggy), 'runway')).toThrow(/shaft end/)
+  const plates = move(presets['Bolted plates'](), 'plate-b', [0, 1, 0])
+  expect(() =>
+    pullTest(E.compileAssembly(plates), 'plate-a', 'plate-b', [500, 0, 0], E.defaultEnv()),
+  ).toThrow(/separated/)
 })

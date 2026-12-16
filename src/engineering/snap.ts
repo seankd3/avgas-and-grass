@@ -88,6 +88,12 @@ export function checkConnection(c: Pick<FlatConnection, 'id' | 'behavior' | 'sou
     const [s, h] = axial
     const bore = boreOf(h.port)
     if (s.port.diameterMm !== undefined && bore !== undefined) issues.push(...shaftFit(s.port.diameterMm, bore))
+    // Direct-drive hub centres meet the shaft end. A sliding collar or
+    // ordinary journal may instead sit anywhere along its shaft.
+    if (c.behavior === 'fixed' && h.port.id === 'hub') {
+      const gap = Math.abs(dot(sub(h.position, s.position), s.normal))
+      if (gap > 0.001) issues.push({ severity: 'error', message: `hub is ${fmt(gap * 1000)} mm from shaft end` })
+    }
     const tilt = axisAngle(s.normal, h.normal)
     if (tilt > 0.5 * DEG) issues.push({ severity: 'error', message: `binding: shaft ${fmt(tilt / DEG)}° out of line with its bore` })
     const off = offAxis(s.position, h.position, h.normal)
@@ -106,6 +112,9 @@ export function checkConnection(c: Pick<FlatConnection, 'id' | 'behavior' | 'sou
       if (bolt) {
         const depth = (p: Port) => p.gripMm ?? p.thicknessMm ?? 0
         const grip = depth(a.port) + depth(b.port)
+        const seat = (p: Port) => p.seatM ?? depth(p) / 2000
+        const gap = Math.abs(dot(sub(a.position, b.position), a.normal)) - seat(a.port) - seat(b.port)
+        if (gap > 0.00025) issues.push({ severity: 'error', message: `bolt seats separated by ${fmt(gap * 1000)} mm` })
         const needed = grip + 0.85 * bolt.diameterMm + 0.18 * bolt.diameterMm * 2
         if (bolt.lengthMm < needed) issues.push({ severity: 'error', message: `bolt too short: ${fmt(bolt.lengthMm)} mm for a ${fmt(grip)} mm grip plus nut and washers (${fmt(needed)} mm)` })
       }

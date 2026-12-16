@@ -401,4 +401,20 @@ it('keeps the muskeg diagonal level through dry-corner cells and feathers only t
   expect(outletY).toBeCloseTo(1051.05, 3)
   outletTile.dispose()
   outletWater.dispose()
+  // Adjacent stream boundary north of that mixed lake cell must stay continuous with no 3.2 m jump.
+  const streamX = -4888, streamZ = -21041
+  const streamY = contact(streamX, streamZ, { name: 'winter', ...seasons.winter }).height
+  const streamTile = terrainPatch(Math.floor(streamX / 32) * 32, Math.floor(streamZ / 32) * 32, 32)
+  const streamWater = channelGeometry(streamTile, altitude)!
+  const sp = streamWater.attributes.position
+  let syNorth = NaN, sySouth = NaN
+  for (let i = 0; i < sp.count; i++) {
+    if (Math.abs(sp.getX(i) - streamX) > 1e-3) continue
+    if (Math.abs(sp.getZ(i) - (streamZ - 1)) < 1e-3) syNorth = sp.getY(i)
+    if (Math.abs(sp.getZ(i) - (streamZ + 1)) < 1e-3) sySouth = sp.getY(i)
+  }
+  expect(0.5 * (syNorth + sySouth)).toBeCloseTo(streamY, 3)
+  expect(streamY).toBeCloseTo(1059.9, 2)
+  streamTile.dispose()
+  streamWater.dispose()
 })

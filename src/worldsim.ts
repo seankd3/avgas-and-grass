@@ -132,19 +132,25 @@ export function elevation(data: Region, x: number, z: number, waterDepth = Math.
   const terrain = ((1 - tz) * ((1 - tx) * bed(data, i) + tx * bed(data, i + 1))
     + tz * ((1 - tx) * bed(data, i + width) + tx * bed(data, i + width + 1))) * 0.1
   const w = data.water
-  if (lakeCell(w, i) || !(channel(w[i]) || channel(w[i+1]) || channel(w[i+width]) || channel(w[i+width+1]))) return terrain
+  if (!(channel(w[i]) || channel(w[i+1]) || channel(w[i+width]) || channel(w[i+width+1]))) return terrain
 
   // A diagonal stream crosses a cell between two high, dry corners. Using
   // the bilinear bed there sends the river uphill every 20 m. Interpolate
   // hydraulic head only between stream nodes, then cut the same signed
-  // channel used by contact and the renderer. Ease back into the dry bank.
+  // channel used by contact and the renderer. Ease back into the dry bank
+  // and fade out continuously toward any lake corner so mixed lake outlets
+  // keep their common lake level without jumping across shared stream edges.
   const a0 = (1-tx)*(1-tz)*channel(w[i]), a1 = tx*(1-tz)*channel(w[i+1])
   const b0 = (1-tx)*tz*channel(w[i+width]), b1 = tx*tz*channel(w[i+width+1])
   const weight = a0 + a1 + b0 + b1
   if (!weight) return terrain
+  const lw = (1-tx)*(1-tz)*+lake(w[i]) + tx*(1-tz)*+lake(w[i+1])
+    + (1-tx)*tz*+lake(w[i+width]) + tx*tz*+lake(w[i+width+1])
+  const lakeFade = Math.max(0, 1 - lw / .15)
+  if (!lakeFade) return terrain
   const head = data.head
   const level = .1 * (a0*head[i] + a1*head[i+1] + b0*head[i+width] + b1*head[i+width+1]) / weight
-  const t = Math.min(1, weight / .3)
+  const t = Math.min(1, weight / .3) * lakeFade
   return terrain + (level - waterDepth - terrain) * t*t*(3-2*t)
 }
 

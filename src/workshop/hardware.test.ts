@@ -169,7 +169,14 @@ it('places hitch and slide hardware on their respective moving members', () => {
     const extension = ram?.scale.x ?? 0
     parts.get(target)!.position.y += 0.25
     update()
-    if (name === 'Lift truck') expect(ram!.scale.x - extension).toBeCloseTo(0.25, 6)
+    if (name === 'Lift truck') {
+      expect(ram!.scale.x - extension).toBeCloseTo(0.25, 6)
+      const base = () => ram!.localToWorld(new T.Vector3(-0.5, 0, 0))
+      const beforeFlip = base()
+      parts.get(target)!.rotateY(Math.PI)
+      update()
+      expect(base().distanceTo(beforeFlip)).toBeLessThan(1e-6)
+    }
     expect(fitting.getWorldPosition(new T.Vector3()).y - before.y).toBeCloseTo(0.25)
     clearMeshes(model)
   }
@@ -223,6 +230,7 @@ for (const kind of ['hose', 'wire'] as const)
       expect(geometry.attributes.position).toBe(position)
       expect(position.array.every(Number.isFinite)).toBe(true)
       expect(normal.array.every(Number.isFinite)).toBe(true)
+      expect(tubeDefects(tube)).toEqual({ collapsed: 0, inverted: 0 })
       expect(geometry.boundingBox!.containsPoint(new T.Vector3().fromBufferAttribute(position, 0))).toBe(true)
       expect(center(tubularSegments).distanceTo(start.clone().add(offset))).toBeLessThan(1e-6)
     }
@@ -292,4 +300,149 @@ it('tracks a pump and breaker mounted on the moving lift in a field trial', asyn
     run.dispose()
     clearMeshes(model)
   }
+})
+
+function tubeDefects(tube: T.Mesh<T.TubeGeometry>) {
+  expect(tube.visible).toBe(true)
+  const { position, normal } = tube.geometry.attributes
+  const index = tube.geometry.getIndex()!
+  const a = new T.Vector3(),
+    b = new T.Vector3(),
+    c = new T.Vector3()
+  const outward = new T.Vector3(),
+    n = new T.Vector3()
+  let collapsed = 0,
+    inverted = 0
+  for (let i = 0; i < index.count; i += 3) {
+    const x = index.getX(i),
+      y = index.getX(i + 1),
+      z = index.getX(i + 2)
+    a.fromBufferAttribute(position, x)
+    b.fromBufferAttribute(position, y).sub(a)
+    c.fromBufferAttribute(position, z).sub(a)
+    const face = b.cross(c)
+    outward
+      .fromBufferAttribute(normal, x)
+      .add(n.fromBufferAttribute(normal, y))
+      .add(n.fromBufferAttribute(normal, z))
+    if (!(face.lengthSq() > 1e-24)) collapsed++
+    else if (!(face.dot(outward) > 0)) inverted++
+  }
+  return { collapsed, inverted }
+}
+
+it('winds every run outwards with nonzero area across all workshop presets', () => {
+  for (const [name, make] of Object.entries(presets)) {
+    const { model, c } = rig(make())
+    let collapsed = 0,
+      inverted = 0
+    for (const link of c.connections) {
+      if (!['hose', 'wire', 'signal', 'belt', 'cable'].includes(link.behavior)) continue
+      const tube = model.getObjectByName(link.id)!.getObjectByName(link.behavior) as T.Mesh<T.TubeGeometry>
+      const defects = tubeDefects(tube)
+      collapsed += defects.collapsed
+      inverted += defects.inverted
+    }
+    expect.soft({ collapsed, inverted }, name).toEqual({ collapsed: 0, inverted: 0 })
+    clearMeshes(model)
+  }
+})
+
+it('keeps a sound wire when identical switch terminals coincide, separate and meet again', () => {
+  const assembly = E.blueprint('Switches')
+    .part('a', E.toggleSwitch())
+    .part('b', E.toggleSwitch())
+    .wire('a.in', 'b.in', 12, 0.1).assembly
+  const { model, parts, update } = rig(assembly)
+  const tube = model.getObjectByName('wire') as T.Mesh<T.TubeGeometry>
+  for (const offset of [0, 0.00005, 0.0001, 0.15, 0]) {
+    parts.get('b')!.position.x = offset
+    update()
+    expect(tubeDefects(tube)).toEqual({ collapsed: 0, inverted: 0 })
+    expect(ringCentre(tube, 0).x).toBeCloseTo(-0.015, 6)
+    expect(ringCentre(tube, tube.geometry.parameters.tubularSegments).x).toBeCloseTo(offset - 0.015, 6)
+  }
+  clearMeshes(model)
+})
+
+it('keeps the ram base on the mast throughout a lift with a reversed carriage', async () => {
+  await R.init()
+  const truck = presets['Lift truck']()
+  const { position, quaternion } = truck.nodes.find((node) => node.id === 'carrier')!.pose
+  const reversed = E.quatMul(quaternion, E.quatFromAxisAngle([0, 1, 0], Math.PI))
+  const assembly = E.setPose(truck, 'carrier', E.pose(position, reversed))
+  const { model, parts, update, c } = rig(assembly)
+  const run = new Trial(E.createMachineRuntime(assembly), 'runway')
+  try {
+    const root = new T.Group(),
+      branch = new T.Group()
+    model.add(root, branch)
+    for (const [path, g] of parts) (run.rig.of(path) === run.body ? root : branch).add(g)
+    const mast = c.byPath.get('mast')!.spec.shape
+    if (mast.kind !== 'box') throw Error('Expected a lift rail')
+    const [length, height, width] = mast.size
+    const base = new T.Vector3(-length / 2, height / 2 - width * 1.37, 0)
+    const ram = model.getObjectByName('ram')!
+    let maxError = 0
+    for (let tick = 0; tick < 240; tick++) {
+      run.tick({ power: false, steer: 0, pitch: 0, brake: false, valve: 1 })
+      for (const [group, body] of [
+        [root, run.body],
+        [branch, run.rig.of('carrier')],
+      ] as const) {
+        group.position.copy(body.translation())
+        group.quaternion.copy(body.rotation())
+      }
+      update()
+      const end = ram.localToWorld(new T.Vector3(-0.5, 0, 0))
+      maxError = Math.max(maxError, parts.get('mast')!.worldToLocal(end).distanceTo(base))
+    }
+    expect(run.rig.lifts[0].stroke).toBeGreaterThan(0.15)
+    expect(maxError).toBeLessThan(0.001)
+  } finally {
+    run.dispose()
+    clearMeshes(model)
+  }
+})
+
+it('seats the winch motor heads above the plate and both locknuts below it', () => {
+  const { c, model } = rig(presets['Cargo winch']())
+  const joint = c.connections.find((l) => l.a.part === 'motor' && l.a.port === 'mount')!
+  const bolts = model.getObjectByName(joint.id)!.children
+  expect(bolts).toHaveLength(2)
+  model.updateMatrixWorld()
+  for (const bolt of bolts) {
+    const bounds = (name: string) => new T.Box3().setFromObject(bolt.getObjectByName(name)!, true)
+    expect(bounds('head').min.y).toBeGreaterThan(0.004)
+    expect(bounds('locknut').max.y).toBeLessThan(-0.004)
+  }
+  clearMeshes(model)
+})
+
+it('uses the whole depth on each side of a flush face joint', () => {
+  const sheet = E.sheetPlate({ widthM: 0.12, heightM: 0.1, thicknessMm: 6, material: 'al-6061-t6' })
+  const assembly = E.blueprint('Stack')
+    .part('upper', sheet, [0, 0.006, 0])
+    .part('lower', sheet)
+    .bolt('upper.bottom', 'lower.top', E.hexBolt({ diameterMm: 8, lengthMm: 30, torqueNm: 12 })).assembly
+  const { model } = rig(assembly)
+  model.updateMatrixWorld()
+  const washers = model.getObjectByName('bolt')!.children.filter((o) => o.name === 'washer')
+  const [top, bottom] = washers.map((o) => new T.Box3().setFromObject(o, true))
+  expect(top.min.y).toBeCloseTo(0.009, 6)
+  expect(bottom.max.y).toBeCloseTo(-0.003, 6)
+  clearMeshes(model)
+})
+
+it('bounds visual objects without changing the imported count of 100 bolts', () => {
+  const doc = E.toDocument(presets['Bolted plates']())
+  doc.assembly.connections[0].fastener!.count = 100
+  const { c, model } = rig(E.deserializeAssembly(doc))
+  expect(c.connections[0].source.fastener!.count).toBe(100)
+  const joint = model.getObjectByName(c.connections[0].id)!
+  let objects = 0
+  joint.traverse(() => objects++)
+  expect(objects).toBeLessThanOrEqual(1 + 24 * 8)
+  expect(joint.children.length).toBeGreaterThan(0)
+  clearMeshes(model)
 })

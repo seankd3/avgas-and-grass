@@ -165,29 +165,49 @@ it('keeps the entire skinned dog mesh out of solid Spruce Creek hangar walls whi
     const pos = dog.mesh.geometry.attributes.position
     const walls = obstacles.filter(o => o.h > 4 && Math.abs(o.x + 36) < 12 && Math.abs(o.z + 4) < 14)
     expect(walls.length).toBeGreaterThan(0)
+    const skinIndex = dog.mesh.geometry.attributes.skinIndex
+    const skinWeight = dog.mesh.geometry.attributes.skinWeight
+    const worldBones = dog.mesh.skeleton.bones.map(() => new T.Matrix4())
+    const vx = new T.Vector3()
+    let checkedFrames = 0
     for (let step = 0; step < 1080; step++) {
       dog.update(1 / 60, camera, plane, true, false, mild, 0, false)
-      if (step % 20 !== 0) continue
       const nearWalls = walls.filter(o =>
         Math.abs(dog.brain.x - o.x) < o.w / 2 + 1.2 && Math.abs(dog.brain.z - o.z) < o.d / 2 + 1.2,
       )
       if (!nearWalls.length) continue
+      checkedFrames++
       dog.mesh.skeleton.update()
+      for (let b = 0; b < worldBones.length; b++) {
+        worldBones[b].multiplyMatrices(dog.mesh.matrixWorld, dog.mesh.skeleton.bones[b].matrixWorld)
+          .multiply(dog.mesh.skeleton.boneInverses[b])
+      }
       let hits = 0
       for (let i = 0; i < pos.count; i++) {
-        v.fromBufferAttribute(pos, i)
-        dog.mesh.applyBoneTransform(i, v)
-        v.applyMatrix4(dog.mesh.matrixWorld)
+        vx.fromBufferAttribute(pos, i)
+        const b0 = skinIndex.getX(i), w0 = skinWeight.getX(i)
+        const b1 = skinIndex.getY(i), w1 = skinWeight.getY(i)
+        const m0 = worldBones[b0].elements
+        let x = (m0[0] * vx.x + m0[4] * vx.y + m0[8] * vx.z + m0[12]) * w0
+        let y = (m0[1] * vx.x + m0[5] * vx.y + m0[9] * vx.z + m0[13]) * w0
+        let z = (m0[2] * vx.x + m0[6] * vx.y + m0[10] * vx.z + m0[14]) * w0
+        if (w1 > 0) {
+          const m1 = worldBones[b1].elements
+          x += (m1[0] * vx.x + m1[4] * vx.y + m1[8] * vx.z + m1[12]) * w1
+          y += (m1[1] * vx.x + m1[5] * vx.y + m1[9] * vx.z + m1[13]) * w1
+          z += (m1[2] * vx.x + m1[6] * vx.y + m1[10] * vx.z + m1[14]) * w1
+        }
         for (const o of nearWalls) {
           if (
-            Math.abs(v.x - o.x) < o.w / 2 - 0.01 &&
-            Math.abs(v.z - o.z) < o.d / 2 - 0.01 &&
-            v.y > o.y + 0.02 && v.y < o.y + o.h - 0.02
+            Math.abs(x - o.x) < o.w / 2 - 0.01 &&
+            Math.abs(z - o.z) < o.d / 2 - 0.01 &&
+            y > o.y + 0.02 && y < o.y + o.h - 0.02
           ) hits++
         }
       }
       expect(hits, `step ${step} dog at (${dog.brain.x.toFixed(2)}, ${dog.brain.z.toFixed(2)})`).toBe(0)
     }
+    expect(checkedFrames).toBeGreaterThan(0)
     dog.dispose()
   } finally {
     world.dispose()

@@ -300,16 +300,37 @@ it('shapes micro-terrain displacement per surface, keeps rock zero-mean, blends 
   for (let i = 0; i < 4000; i++) rockSum += displacement(rock, (i % 80) * 0.37, Math.floor(i / 80) * 0.41, 12)
   expect(Math.abs(rockSum / 4000)).toBeLessThan(0.015 * rock.bump)
 
-  // Crossing the Otter Bar strip edge on Standard tires at 4 m/s stays continuous and never unloads a main wheel.
-  const p = new Plane()
-  p.wheels = 'Standard'
-  p.place(125.5, -2385.35, Math.PI / 2)
-  p.vx = 4
-  let minLeftLoad = Infinity
+  // Crossing both Otter Bar's side edge and runway end on Standard tires at 4 m/s stays continuous and never unloads a main wheel.
+  const sideCross = new Plane()
+  sideCross.wheels = 'Standard'
+  sideCross.place(125.5, -2385.35, Math.PI / 2)
+  sideCross.vx = 4
+  let minSideLoad = Infinity
   for (let i = 0; i < 160; i++) {
-    p.tick({ ...neutral, engine: 0, rpm: 0 })
-    if (p.x >= 126.5 && p.x <= 129.5) minLeftLoad = Math.min(minLeftLoad, p.wheelContacts[0].load)
+    sideCross.tick({ ...neutral, engine: 0, rpm: 0 })
+    if (sideCross.x >= 126.5 && sideCross.x <= 129.5) minSideLoad = Math.min(minSideLoad, sideCross.wheelContacts[0].load)
   }
-  expect(p.x).toBeGreaterThan(129.5)
-  expect(minLeftLoad).toBeGreaterThan(1500)
+  expect(sideCross.x).toBeGreaterThan(129.5)
+  expect(minSideLoad).toBeGreaterThan(1500)
+
+  const endCross = new Plane()
+  endCross.wheels = 'Standard'
+  endCross.place(111.936, -2267.5, Math.PI)
+  endCross.vz = 4
+  let minEndLoad = Infinity
+  for (let i = 0; i < 140; i++) {
+    endCross.tick({ ...neutral, engine: 0, rpm: 0 })
+    if (endCross.z >= -2266.5 && endCross.z <= -2263.5) minEndLoad = Math.min(minEndLoad, endCross.wheelContacts[0].load)
+  }
+  expect(endCross.z).toBeGreaterThan(-2263.5)
+  expect(minEndLoad).toBeGreaterThan(1500)
+
+  // Wet sand stays continuous across Split Tail's border (no sandDamp discontinuity).
+  const pIn = localPoint(split, 14.99, 143.46)
+  const pOut = localPoint(split, 15.01, 143.46)
+  const splitJump = Math.abs(
+    displacement(sampleSurface(pOut.x, pOut.z, 1), pOut.x, pOut.z, 12) -
+    displacement(sampleSurface(pIn.x, pIn.z, 1), pIn.x, pIn.z, 12),
+  )
+  expect(splitJump).toBeLessThan(0.003)
 })

@@ -36,10 +36,22 @@ function mixProfile(
   return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t), lerp(a[3], b[3], t)]
 }
 
-function offStripProfile(height: number, glacial: number): [number, number, number, number] {
-  let p = mixProfile(spectrum.tundra, spectrum.rock, smooth(540, 560, height))
-  p = mixProfile(p, spectrum.ice, smooth(0.2, 0.4, glacial))
-  return p
+const bumpOf = (roughness: number) => roughness * (0.05 + 0.16 * roughness)
+
+function offStripMicro(height: number, glacial: number, submerged: boolean) {
+  const sandW = submerged ? 1 : 1 - smooth(2, 3, height)
+  const rockW = smooth(540, 560, height)
+  const iceW = smooth(0.2, 0.4, glacial)
+  let profile = mixProfile(spectrum.tundra, spectrum.rock, rockW)
+  profile = mixProfile(profile, spectrum.ice, iceW)
+  let rough = lerp(1, 0.78, sandW)
+  rough = lerp(rough, 0.95, rockW)
+  rough = lerp(rough, 0.035, iceW)
+  return {
+    profile,
+    sandDamp: sandW * (1 - iceW),
+    bump: bumpOf(rough),
+  }
 }
 
 export function sampleSurface(x: number, z: number, wetness = 0, height = altitude(x, z), water = 0, frozen = false) {
@@ -61,33 +73,40 @@ export function sampleSurface(x: number, z: number, wetness = 0, height = altitu
     const track = 1 - smooth(0.15, 0.65, Math.abs(across - 1.07))
     const shoulder = smooth(strip.width / 2 - 4, strip.width / 2, across)
     compaction = Math.max(compaction, (1 - shoulder) * (0.92 + 0.08 * track - 0.15 * smooth(2, 5, across)))
-    edge = smooth(-2, 0, Math.max(across - strip.width / 2, along - strip.length / 2))
+    const stripDist = Math.max(across - strip.width / 2, along - strip.length / 2)
+    edge = smooth(-2, 0, ramp < 0 ? Math.min(stripDist, ramp) : stripDist)
   } else if (ramp < 0) {
     edge = smooth(-2, 0, ramp)
   }
   const base = materials[kind]
   const loose = kind === 'ice' ? 0 : 1 - compaction
   const roughness = clamp(base.roughness + loose * 0.46)
+  const bump = bumpOf(roughness)
   const wetLoss = moisture * (kind === 'grass' ? 0.8 : kind === 'rock' ? 0.48 : 0.15)
   // Loose aggregate shears on the shoulders. Intact sod still holds a steering tyre.
   const traction = (1 - wetLoss) * (kind === 'tundra' ? 1 : 1 - loose * 0.28)
   let micro: [number, number, number, number]
   let sandDamp = 0
+  let microBump = bump
   if (frozen) {
     micro = [...spectrum.ice]
-  } else if (strip || ramp < 0) {
-    const inside = [...spectrum[kind]] as [number, number, number, number]
-    if (kind === 'gravel') {
-      inside[0] -= 0.2 * loose
-      inside[1] -= 0.15 * loose
-      inside[2] += 0.35 * loose
-    }
-    const outside = offStripProfile(height, glacial)
-    micro = mixProfile(inside, outside, edge)
-    sandDamp = kind === 'sand' ? 1 - edge : 0
   } else {
-    micro = offStripProfile(height, glacial)
-    sandDamp = submerged ? 1 : 1 - smooth(2, 3, height)
+    const outside = offStripMicro(height, glacial, submerged)
+    if (strip || ramp < 0) {
+      const inside = [...spectrum[kind]] as [number, number, number, number]
+      if (kind === 'gravel') {
+        inside[0] -= 0.2 * loose
+        inside[1] -= 0.15 * loose
+        inside[2] += 0.35 * loose
+      }
+      micro = mixProfile(inside, outside.profile, edge)
+      sandDamp = lerp(kind === 'sand' ? 1 : 0, outside.sandDamp, edge)
+      microBump = lerp(bump, outside.bump, edge)
+    } else {
+      micro = outside.profile
+      sandDamp = outside.sandDamp
+      microBump = outside.bump
+    }
   }
   return {
     kind, moisture, compaction, roughness,
@@ -95,9 +114,10 @@ export function sampleSurface(x: number, z: number, wetness = 0, height = altitu
     roll: base.roll * (1 + loose * 0.56) * (kind === 'sand' ? 1 - 0.25 * moisture : 1),
     brake: base.brake * traction,
     grip: base.grip * traction,
-    bump: roughness * (0.05 + 0.16 * roughness),
+    bump,
     micro,
     sandDamp,
+    microBump,
   }
 }
 
@@ -113,7 +133,7 @@ const ridge = (u: number) => u / (0.35 + 1.3 * Math.abs(u))
 export function displacement(s: Surface, x: number, z: number, speed: number) {
   if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(speed)) return 0
   const pace = smooth(0.1, 3, speed)
-  if (pace <= 0 || s.bump <= 0) return 0
+  if (pace <= 0 || s.microBump <= 0) return 0
   let broad = noise(x / 2.4, z / 2.4) - 0.5
   let mid = noise(x / 1.1 + 13, z / 1.1 + 19) - 0.5
   let fine = noise(x / 0.35 + 31, z / 0.35 + 7) - 0.5
@@ -124,5 +144,5 @@ export function displacement(s: Surface, x: number, z: number, speed: number) {
     fine = lerp(fine, ridge(fine), sharp)
   }
   const damp = 1 - 0.35 * clamp(s.moisture) * s.sandDamp
-  return pace * s.bump * damp * (wb * broad + wm * mid + wf * fine)
+  return pace * s.microBump * damp * (wb * broad + wm * mid + wf * fine)
 }

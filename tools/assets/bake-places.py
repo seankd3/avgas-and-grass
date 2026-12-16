@@ -164,9 +164,10 @@ def oxide():
 def felt():
     bead = bell(repeat(X, 73), 2.2)
     grit = noise()
+    # Callers tint tar with dark charcoal/iron vertex colors; keep the base tintable.
     p = Panel(.23 * grit + 1.6 * bead + 2 * (X % 73) / 73,
-              (93, 92, 89), .87 - .22 * bead)
-    p.rgb += (12 * grit + 6 * noise(35, 35) - 26 * bead)[..., None]
+              (226, 224, 220), .87 - .22 * bead)
+    p.rgb += (14 * grit + 8 * noise(35, 35) - 58 * bead)[..., None]
     return p
 
 
@@ -351,10 +352,17 @@ def enamel(p, band):
     return p
 
 
+# Physical drum hoop/chime centers (metres) from src/places/hardware.ts barrel()
+# profile (height 0.892 m), projected through panelUV's 0.009..0.991 vertical inset.
+DRUM_HEIGHT_M = .892
+DRUM_HOOP_M = (.0105, .282, .586, .880)
+
+
 def drum(blue):
     y, x = np.mgrid[:N, :2*N].astype('f') + .5
-    band = np.minimum.reduce([abs(y - 1.6 * k) for k in (5, 109, 212, 312)])
-    hoop = unit((10 - band) / 7)
+    hoops = [N * (.991 - (h / DRUM_HEIGHT_M) * .982) for h in DRUM_HOOP_M]
+    band = np.minimum.reduce([abs(y - hy) for hy in hoops])
+    hoop = unit((11.5 - band) / 8)
     weld = bell(x - 74, 2)
     dents = noise(18, 9, (2*N, N))
     z = 5.2 * hoop + 1.7 * weld + 1.4 * dents
@@ -367,7 +375,8 @@ def drum(blue):
         placard = abs(x - cx - 166) + abs(y - 256)
         p.coat(unit(43 - placard), (142, 39, 27))
         p.lettering('1203', cx + 166, 256, 49, 15, (255, 242, 204), True)
-    runs = unit(noise(364, 6, (2*N, N)) - 1.42) * np.exp(-((y - 8) % 164) / 50)
+    below = np.maximum.reduce([np.where(y >= hy, np.exp(-(y - hy) / 50), 0.0) for hy in hoops])
+    runs = unit(noise(364, 6, (2*N, N)) - 1.42) * below
     p.coat(.65 * runs + .32 * weld, (91, 45, 26), .85)
     return enamel(p, hoop + .52 * weld)
 

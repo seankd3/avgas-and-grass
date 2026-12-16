@@ -324,19 +324,29 @@ export function calendar(c: CanvasRenderingContext2D, minutes: number) {
 
 // What Hank found on the systems, in a mechanic's shorthand: the run-up's mag drops, the meter on
 // the battery and the belt, the sump cup and the screen, in `celsius`, the air at the shop.
-export function systemsNotes(wear: SystemsWear, celsius: number): Partial<Record<ServiceJob, string>> {
-  const d = diagnoseSystems(wear, { celsius })
+export function systemsNotes(
+  wear: SystemsWear,
+  celsius: number,
+  live?: { charge?: number; line?: number },
+): Partial<Record<ServiceJob, string>> {
+  const d = diagnoseSystems(wear, { celsius, charge: live?.charge, line: live?.line })
   const { magCheck: m, battery: b, charging: c, fuel: f } = d
   const rpm = (n: number) => Math.round(n / 5) * 5
   const carbon = d.findings.every((x) => x.job !== 'plugs' || x.remedy === 'run-up')
+  const starter = b.cranks ? b.crankingVolts.toFixed(1) + ' V cranking' : 'starter only clicks'
+  const totalWater = f.water + f.line
   const note: Record<ServiceJob, () => string> = {
     plugs: () => `Mag drop L ${rpm(m.dropLeft)} R ${rpm(m.dropRight)} rpm, ${carbon ? 'carbon, a lean run-up may clear it' : 'leaded, pull them'}`,
     alternator: () =>
       c.slipping
         ? `Belt slips: ${Math.round(c.watts)} of ${Math.round(c.rated)} W at 2000${c.ammeter < 0 ? ', discharging w/ lights' : ''}`
         : 'Belt glazed at the pulley, still charging',
-    battery: () => `Holds ${Math.round(b.capacity * 100)}%, ${b.cranks ? b.crankingVolts.toFixed(1) + ' V cranking' : 'starter only clicks'}`,
-    'fuel-sump': () => `${Math.round(f.water * 1000)} cc water in the sumps${f.water > TRAP ? ', past the gascolator' : ''}`,
+    battery: () =>
+      wear.battery >= 0.05
+        ? `Holds ${Math.round(b.capacity * 100)}%, ${starter}`
+        : `Discharged (${b.restingVolts.toFixed(1)} V), ${starter}`,
+    'fuel-sump': () =>
+      `${Math.round(totalWater * 1000)} cc water in the sumps${f.water > TRAP || f.line > 0 ? ', past the gascolator' : ''}`,
     'fuel-filter': () => `Screen ${Math.round(f.filter * 100)}% blocked, passes ${Math.round(f.feed)} L/h`,
   }
   const notes: Partial<Record<ServiceJob, string>> = {}
@@ -369,13 +379,24 @@ export function squawkSheet(c: CanvasRenderingContext2D, career: Career) {
   })
   let y = 340
   const due = squawks(p)
-  const notes = systemsNotes(p.wear, shopCelsius(career))
-  const hours = (h: number) => (h > 0 && h < 1 ? h.toFixed(1) : h.toFixed(0))
+  const notes = systemsNotes(p.wear, shopCelsius(career), { charge: p.charge, line: p.lineWater })
+  const hours = (h: number) => (Math.abs(h - Math.round(h)) < 0.05 ? Math.round(h).toFixed(0) : h.toFixed(1))
   text(c, 'WORK DUE', 20, y, `bold 18px ${type}`)
   if (!due.length) scrawl(c, r, 'Nothing. Go fly. - H', 30, (y += 40), 26)
+  const signatureY = 664
   for (const [i, w] of due.entries()) {
-    // Leave room for the signature; what doesn't fit waits its turn.
-    if (y > 590) {
+    const details =
+      w === 'damage'
+        ? estimate(p.damage)
+            .lines.slice(0, 3)
+            .map((line) => `  ${names[line.part]}  $${line.cost.toLocaleString()}`)
+        : isService(w) && notes[w]
+          ? ['  ' + notes[w]]
+          : []
+    const rowHeight = 38 + details.length * 26
+    const limit = i + 1 < due.length ? signatureY - 58 : signatureY - 30
+    // Reserve the complete row height before drawing so nothing collides with Hank's signature.
+    if (y + rowHeight > limit) {
       text(c, `  + ${due.length - i} more`, 44, (y += 26), `16px ${type}`, '#555')
       break
     }
@@ -383,12 +404,9 @@ export function squawkSheet(c: CanvasRenderingContext2D, career: Career) {
     const title = w === 'damage' ? 'ACCIDENT DAMAGE' : isService(w) ? service[w].title : w.toUpperCase()
     scrawl(c, r, `${title}  $${o.cost.toLocaleString()}  ${hours(o.hours)} hrs`, 30, (y += 38), 24, w === due[0] ? red : pencil, 460)
     // Hank lists the worst of the damage under its line, and what he found on the systems.
-    if (w === 'damage')
-      for (const line of estimate(p.damage).lines.slice(0, 3))
-        text(c, `  ${names[line.part]}  $${line.cost.toLocaleString()}`, 44, (y += 26), `16px ${type}`, '#555')
-    else if (isService(w) && notes[w]) text(c, '  ' + notes[w], 44, (y += 26), `16px ${type}`, '#555', 440)
+    for (const line of details) text(c, line, 44, (y += 26), `16px ${type}`, '#555', 440)
   }
-  if (due.length) scrawl(c, r, 'Sign here and I start on the top one.', 30, 650, 22, blue)
+  if (due.length) scrawl(c, r, 'Sign here and I start on the top one.', 30, signatureY, 22, blue)
 }
 
 // The parts catalog lying open on the counter, showing the next thing worth buying, 512 × 640.

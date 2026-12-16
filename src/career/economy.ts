@@ -3,6 +3,7 @@
 import type { CustomerId } from './cast'
 import { cub, type Equipment } from './loadsheet'
 import { damaged, estimate, intact, type State as Damage } from '../sim/damage'
+import { capacity } from '../systems/electrics'
 import { diagnoseSystems, healthy, readWear, serviceSystem, type ServiceJob, type ServiceTarget, type SystemsWear } from '../systems/maintenance'
 import type { PlaceType } from './places'
 
@@ -117,6 +118,8 @@ export interface Condition {
   sinceInspection: number // hours since the last 100-hour inspection
   damage: Damage
   wear: SystemsWear
+  lineWater?: number // L of free water already past the gascolator (systems.fuel.water)
+  charge?: number // Wh remaining in the battery (systems.electrics.charge); undefined = full capacity
 }
 // A new career's airplane. Copy its damage and wear too: the flight model changes them in place.
 export const delivered: Condition = { airframe: 0.94, gear: 0.9, tires: 0.72, prop: 0.95, smoh: 1460, sinceInspection: 71, damage: intact(), wear: healthy() }
@@ -142,6 +145,15 @@ export function serviceTarget(w: Work): ServiceTarget | undefined {
 function serviced(wear: SystemsWear, target: ServiceTarget) {
   const copy = readWear(wear)
   return { wear: copy, done: serviceSystem(copy, target) }
+}
+
+function liveConditions(c: Condition) {
+  return { charge: c.charge, line: c.lineWater ?? 0 }
+}
+// Charging a healthy flat battery is labor only; sulfation replaces the battery.
+function serviceParts(c: Condition, job: ServiceJob) {
+  if (job === 'battery' && c.wear.battery < 0.05) return 0
+  return service[job].parts
 }
 
 export type Work = 'damage' | 'airframe' | 'gear' | 'tires' | 'prop' | 'overhaul' | 'inspection' | ServiceJob
@@ -171,14 +183,22 @@ export function workOrder(c: Condition, w: Work) {
       return { cost: c.smoh < 50 ? 0 : 14500, hours: c.smoh < 50 ? 0 : 40 }
     case 'inspection': {
       if (c.sinceInspection < 1) return { cost: 0, hours: 0 }
-      // The labor of whatever systems work it finds is in the inspection's hours; the parts are billed.
-      const parts = serviced(c.wear, 'all').done.reduce((t, j) => t + service[j].parts, 0)
+      // The labor of whatever systems work it finds is in the inspection's hours; parts are billed
+      // only for diagnosed faults, matching what the squawk sheet reports.
+      const due = systemsDue(c.wear, liveConditions(c))
+      const parts = due.reduce((t, j) => t + serviceParts(c, j), 0)
       return { cost: 420 + 5 * shop + parts, hours: 5 }
     }
     default: {
-      if (!serviced(c.wear, w).done.length) return { cost: 0, hours: 0 }
+      const due = systemsDue(c.wear, liveConditions(c)).includes(w)
+      const liveEligible =
+        due ||
+        serviced(c.wear, w).done.length > 0 ||
+        (w === 'fuel-sump' && (c.lineWater ?? 0) > 0) ||
+        (w === 'battery' && c.charge !== undefined && c.charge < capacity(c.wear) - 1e-6)
+      if (!liveEligible) return { cost: 0, hours: 0 }
       const s = service[w]
-      return { cost: Math.round(s.parts + s.hours * shop), hours: s.hours }
+      return { cost: Math.round(serviceParts(c, w) + s.hours * shop), hours: s.hours }
     }
   }
 }
@@ -186,8 +206,12 @@ export function repaired(c: Condition, w: Work): Condition {
   switch (w) {
     case 'overhaul':
       return { ...c, smoh: 0 }
-    case 'inspection':
-      return { ...c, sinceInspection: 0, wear: serviced(c.wear, 'all').wear }
+    case 'inspection': {
+      const next = { ...c, sinceInspection: 0, wear: serviced(c.wear, 'all').wear }
+      delete next.lineWater
+      delete next.charge
+      return next
+    }
     case 'damage':
       return { ...c, damage: intact() }
     case 'airframe':
@@ -195,26 +219,37 @@ export function repaired(c: Condition, w: Work): Condition {
     case 'tires':
     case 'prop':
       return { ...c, [w]: 1 }
+    case 'battery': {
+      const next = { ...c, wear: serviced(c.wear, 'battery').wear }
+      delete next.charge
+      return next
+    }
+    case 'fuel-sump': {
+      const next = { ...c, wear: serviced(c.wear, 'fuel-sump').wear }
+      delete next.lineWater
+      return next
+    }
     default:
       return { ...c, wear: serviced(c.wear, w).wear }
   }
 }
-// The systems work the airplane's wear calls for, worst first (src/systems/maintenance's findings,
-// in standard air: which jobs are due does not depend on the weather, only how they show).
-export function systemsDue(wear: SystemsWear): ServiceJob[] {
-  const findings = diagnoseSystems(wear).findings.sort((a, b) => b.severity - a.severity)
+// The systems work the airplane's wear and live charge/line state call for, worst first
+// (in standard air: which jobs are due does not depend on the weather, only how they show).
+export function systemsDue(wear: SystemsWear, live?: { charge?: number; line?: number }): ServiceJob[] {
+  const findings = diagnoseSystems(wear, live).findings.sort((a, b) => b.severity - a.severity)
   return [...new Set(findings.map((f) => f.job))]
 }
-// What the squawk sheet asks for, worst first.
+// What the squawk sheet asks for, worst first. When the 100-hour annual is due, it sits ahead
+// of the individual systems jobs it includes so signing the top line gets the annual price.
 export function squawks(c: Condition): Work[] {
   const list: [Work, boolean][] = [
     ['damage', damaged(c.damage)],
     ['airframe', c.airframe < 0.85],
     ['gear', c.gear < 0.8],
     ['prop', c.prop < 0.85],
-    ...systemsDue(c.wear).map((j): [Work, boolean] => [j, true]),
-    ['tires', c.tires < 0.45],
     ['inspection', c.sinceInspection >= 100],
+    ...systemsDue(c.wear, liveConditions(c)).map((j): [Work, boolean] => [j, true]),
+    ['tires', c.tires < 0.45],
     ['overhaul', c.smoh >= tbo],
   ]
   return list.filter(([, due]) => due).map(([w]) => w)

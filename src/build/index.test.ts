@@ -839,24 +839,34 @@ describe('snow on what is built, where it stands', () => {
       snow: r.field.api.machines.weather('rack-1')!.snowLoadPa,
       rack: r.store.builds[0].structural ?? {},
       shelter: r.store.builds[1].structural ?? {},
+      roofSF: r.field.api.machines.read(r.store.builds[1].id, 'roof-sw')!.safetyFactor,
     }
     r.field.dispose()
     return out
   }
 
   test('a summer lowland with no snow carries none, and nothing gives way', () => {
-    expect(run(seasonModifiers('summer'), 30, { temp: 16, snow: 0 })).toEqual({ snow: 0, rack: {}, shelter: {} })
+    expect(run(seasonModifiers('summer'), 30, { temp: 16, snow: 0 })).toEqual({ snow: 0, rack: {}, shelter: {}, roofSF: expect.any(Number) })
   })
 
-  test('the same storm as cold powder the shelter carries; as wet snow near freezing its roof breaks', () => {
+  test('the shelter roof carries a storm as cold powder or ordinary wet snow; a severe wet storm bends it', () => {
     const powder = run(baseline, 30, { temp: -15, snow: 0.6 })
     expect(powder.snow).toBe(500)
     expect(powder.shelter).toEqual({})
+    // The same storm falling wet near freezing weighs over three times as much.
     const wet = run(baseline, 30, { temp: -0.5, snow: 0.6 })
     expect(wet.snow).toBe(1700)
-    expect(wet.shelter['roof-west']).toMatchObject({ status: 'failed' })
+    expect(wet.shelter).toEqual({})
+    expect(wet.roofSF).toBeGreaterThan(1.2)
+    expect(wet.roofSF).toBeLessThan(powder.roofSF / 2.5)
     // The rack's rails carry 1.7 kPa on its panels.
     expect(wet.rack).toEqual({})
+    // A heavier wet storm takes the sheets past yield between the beams and the purlin.
+    const severe = run(baseline, 30, { temp: -0.5, snow: 0.9 })
+    expect(severe.snow).toBe(2600)
+    expect(severe.roofSF).toBeLessThan(1)
+    for (const sheet of ['roof-sw', 'roof-se', 'roof-nw', 'roof-ne'])
+      expect(severe.shelter[sheet]).toMatchObject({ status: 'yielded', cause: expect.stringMatching(/yielded in bending/) })
   })
 
   test('high in winter the snowpack alone, 4.7 kPa, breaks the rack rails and the shelter roof', () => {
@@ -864,9 +874,9 @@ describe('snow on what is built, where it stands', () => {
     expect(alpine.snow).toBe(4700)
     expect(alpine.rack['rail-right']).toMatchObject({ status: 'failed', cause: expect.stringMatching(/broke in bending/) })
     expect(alpine.rack['rail-left']).toMatchObject({ status: 'failed' })
-    expect(alpine.shelter['roof-east']).toMatchObject({ status: 'failed' })
+    expect(alpine.shelter['roof-ne']).toMatchObject({ status: 'failed', cause: expect.stringMatching(/broke in bending/) })
     // The same bench in autumn stands below the snowline.
-    expect(run(baseline, 900, { temp: -12, snow: 0 })).toEqual({ snow: 0, rack: {}, shelter: {} })
+    expect(run(baseline, 900, { temp: -12, snow: 0 })).toEqual({ snow: 0, rack: {}, shelter: {}, roofSF: expect.any(Number) })
   })
 })
 

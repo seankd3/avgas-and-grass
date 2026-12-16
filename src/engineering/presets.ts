@@ -320,9 +320,13 @@ export function cabinBlueprint(opts: CabinOptions = {}): Assembly {
   b.part('ceiling', panel(W, W), [0, wallTop + t / 2 + 0.01, 0])
     .snap('ceiling.inside', 'wall-south.top', 'flush')
   for (const [id] of walls) b.join(`${id}.top`, 'ceiling.inside', 'fixed')
+  // The roof sheet lies on the ceiling panel, screwed down along both eaves and through the middle.
+  const roofScrews = { bolt: hexBolt({ diameterMm: 6.35, lengthMm: 25, torqueNm: 5 }), count: 6, spacingM: 0.4 }
   b.part('roof', corrugatedSheet({ widthM: 2.4, lengthM: 2.4, thicknessMm: 0.48, material: 'steel-4130' }), [0, wallTop + 0.3, 0])
     .snap('roof.bottom', 'ceiling.outside', 'flush')
-    .join('roof.hole-a', 'ceiling.outside', 'fastened', { fastener: { bolt: hexBolt({ diameterMm: 6.35, lengthMm: 25, torqueNm: 5 }), count: 6, spacingM: 0.4 } })
+    .join('roof.hole-a', 'ceiling.outside', 'fastened', { fastener: roofScrews })
+    .join('roof.hole-b', 'ceiling.outside', 'fastened', { fastener: roofScrews })
+    .join('roof.bottom', 'ceiling.outside', 'fastened', { fastener: roofScrews })
   for (const id of ['floor', 'ceiling', ...walls.map((w) => w[0])]) b.join(`${id}.inside` as Ref, 'air.envelope', 'fixed')
 
   // Interior equipment on the floor, in the cabin's air.
@@ -373,8 +377,9 @@ export function cabinBlueprint(opts: CabinOptions = {}): Assembly {
 // ───────────────────────────── wood-stove shelter ─────────────────────────────
 
 /**
- * A 3 m timber-frame shelter: four 4×4 Sitka spruce posts on ground plates, two 2×6 beams,
- * corrugated steel roof, birch-ply walls, and a cast-iron wood stove inside.
+ * A 3 m timber-frame shelter: four 4×4 Sitka spruce posts on ground plates, two 2×6 beams, 2×6
+ * edge joists and a mid-span purlin under a 24-gauge corrugated steel roof, birch-ply walls, and a
+ * cast-iron wood stove inside. The roof carries an ordinary wet lowland snowfall (about 1.7 kPa).
  */
 export function woodStoveShelterBlueprint(opts: { fuelKg?: number; burnRateKgPerHr?: number } = {}): Assembly {
   const S = 3, H = 2.2, half = S / 2
@@ -394,12 +399,34 @@ export function woodStoveShelterBlueprint(opts: { fuelKg?: number; burnRateKgPer
     for (const c of z < 0 ? ['sw', 'se'] : ['nw', 'ne']) b.bolt(`post-${c}.end-b`, `${id}.bottom`, hexBolt({ diameterMm: 12.7, lengthMm: 200, torqueNm: 50 }), 2, 0.05)
   }
   const roofY = b.where('beam-south.top').position[1]
-  for (const [id, x] of [['roof-west', -0.8], ['roof-east', 0.8]] as const) {
-    b.part(id, corrugatedSheet({ widthM: 1.6, lengthM: S + 0.2, thicknessMm: 0.48, material: 'steel-4130' }), [x, roofY + 0.05, 0], rot(Y, -90))
+  // Roof framing flush with the beam tops: a 2×6 edge joist over each side wall, hung between the
+  // beams, and a 2×6 purlin across mid-span between the joists. Each side is roofed in two sheets
+  // that meet over the purlin, so every sheet spans 1.5 m from a beam to the purlin.
+  const framing = lumber({ widthMm: 38, depthMm: 140, lengthM: S - 0.038, material: 'sitka-spruce', holeMm: 12.7 })
+  const hanger = bolt38(150)
+  const frameY = roofY - 0.07
+  for (const [id, x] of [['joist-west', -half], ['joist-east', half]] as const)
+    b.part(id, framing, [x, frameY, 0], rot(Y, -90)) // its length runs north
+      .snap(`${id}.end-a`, 'beam-south.side-b', 'flush')
+      .bolt(`${id}.end-a`, 'beam-south.side-b', hanger, 4, 0.1)
+      .bolt(`${id}.end-b`, 'beam-north.side-a', hanger, 4, 0.1)
+  b.part('purlin', framing, [0, frameY, 0])
+    .snap('purlin.end-a', 'joist-west.side-a', 'flush')
+    .bolt('purlin.end-a', 'joist-west.side-a', hanger, 4, 0.1)
+    .bolt('purlin.end-b', 'joist-east.side-b', hanger, 4, 0.1)
+  const roofScrew = hexBolt({ diameterMm: 6.35, lengthMm: 64, torqueNm: 5 })
+  const sheetL = (S + 0.2) / 2
+  const sheets: [string, number, number, Ref, Ref][] = [
+    ['roof-sw', -0.8, -sheetL / 2, 'beam-south.top', 'purlin.top'],
+    ['roof-se', 0.8, -sheetL / 2, 'beam-south.top', 'purlin.top'],
+    ['roof-nw', -0.8, sheetL / 2, 'purlin.top', 'beam-north.top'],
+    ['roof-ne', 0.8, sheetL / 2, 'purlin.top', 'beam-north.top'],
+  ]
+  for (const [id, x, z, south, north] of sheets) // each sheet's length runs north
+    b.part(id, corrugatedSheet({ widthM: 1.6, lengthM: sheetL, thicknessMm: 0.61, material: 'steel-4130' }), [x, roofY + 0.05, z], rot(Y, -90))
       .snap(`${id}.bottom`, 'beam-south.top', 'flush')
-      .bolt(`${id}.hole-a`, 'beam-south.top', hexBolt({ diameterMm: 6.35, lengthMm: 64, torqueNm: 5 }), 4, 0.4)
-      .bolt(`${id}.hole-b`, 'beam-north.top', hexBolt({ diameterMm: 6.35, lengthMm: 64, torqueNm: 5 }), 4, 0.4)
-  }
+      .bolt(`${id}.hole-a`, south, roofScrew, 4, 0.4)
+      .bolt(`${id}.hole-b`, north, roofScrew, 4, 0.4)
   // Ply walls between the posts, screwed to the posts' faces.
   const wallW = S - 0.089
   const ply = sheetPlate({ widthM: wallW, heightM: H, thicknessMm: 12, material: 'birch-ply', holeMm: 6.35 })
@@ -429,7 +456,7 @@ export function woodStoveShelterBlueprint(opts: { fuelKg?: number; burnRateKgPer
       .join(`${id}.edge-b`, faceToward(postB, eb.normal), 'fixed')
       .join(`${id}.top`, 'air.envelope', 'fixed')
   }
-  for (const id of ['roof-west', 'roof-east']) b.join(`${id}.bottom` as Ref, 'air.envelope', 'fixed')
+  for (const [id] of sheets) b.join(`${id}.bottom` as Ref, 'air.envelope', 'fixed')
   return b
     .part('hearth', hardpoint({ widthMm: 600, thicknessMm: 10, holeMm: 12.7, material: 'steel-4130' }), [0, 0.005, 0])
     .part('stove', woodStove({ fuelKg: opts.fuelKg ?? 12, burnRateKgPerHr: opts.burnRateKgPerHr ?? 2.5, lit: true }), [0, 0.4, 0])

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
-  blueprint, cargoRackBlueprint, compileAssembly, evaluateLoads, hardpoint, hexBolt, hingeLeaf, lumber, material, type PartSpec, roundTube,
+  blueprint, cabinPowerHeatingBlueprint, cargoRackBlueprint, compileAssembly, evaluateLoads, hardpoint, hexBolt, hingeLeaf, lumber, material, type PartSpec, roundTube,
   quatFromAxisAngle, quatMul, sheetPlate, squareTube, windsockMastBlueprint, woodStoveShelterBlueprint,
 } from './index'
 
@@ -101,6 +101,24 @@ describe('static load cases, failure by cause', () => {
     // Sock drag ½ρv²·CdA on a 6.2 m lever bends the base.
     expect(Math.hypot(...base.momentNm)).toBeGreaterThan(1000)
     expect(gale.ok).toBe(true)
+  })
+
+  test('the starter roofs carry an ordinary wet snowfall and give way under an alpine snowpack', () => {
+    const roofs = [[woodStoveShelterBlueprint(), 'roof-sw'], [cabinPowerHeatingBlueprint(), 'cabin/roof']] as const
+    for (const [asm, roof] of roofs) {
+      const c = compileAssembly(asm)
+      const at = (pa: number) => evaluateLoads(c, { snowLoadPa: pa, tempC: -0.5 })
+      const sf = (pa: number) => at(pa).members.find((m) => m.part === roof)!.safetyFactor
+      // 1.7 kPa of wet lowland snow stands with margin; the roof sheet is still the weakest part.
+      const wet = at(1700)
+      expect(wet.ok).toBe(true)
+      expect(wet.minSafetyFactor).toBeGreaterThan(1.3)
+      expect(sf(1700)).toBeCloseTo(wet.minSafetyFactor, 6)
+      // Its sheet yields somewhere between 2.2 and 2.7 kPa and breaks at 4.7 kPa.
+      expect(sf(2200)).toBeGreaterThan(1)
+      expect(sf(2700)).toBeLessThan(1)
+      expect(at(4700).failures).toContainEqual(expect.objectContaining({ where: roof, status: 'failed' }))
+    }
   })
 
   test('a joint fails the same whichever part the connection names first', () => {

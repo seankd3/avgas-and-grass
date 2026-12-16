@@ -50,10 +50,11 @@ export type MicroPiece = {
 type Tint = readonly [number, number, number]
 const mix = (a: Tint, b: Tint, t: number): Tint =>
   [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
-// Linear albedos from the terrain shader's tundra and muskeg floor.
-const moss: Tint = [0.074, 0.128, 0.034], sedge: Tint = [0.224, 0.134, 0.052],
-  lichen: Tint = [0.227, 0.246, 0.181], feather: Tint = [0.064, 0.095, 0.037],
-  peat: Tint = [0.027, 0.026, 0.021], humus: Tint = [0.062, 0.046, 0.03]
+// Muted linear earth albedos calibrated for the unlit understory batch so
+// mounds blend with shaded tundra and forest floor rather than glowing.
+const moss: Tint = [0.044, 0.066, 0.024], sedge: Tint = [0.098, 0.072, 0.032],
+  lichen: Tint = [0.108, 0.112, 0.084], feather: Tint = [0.038, 0.056, 0.024],
+  peat: Tint = [0.022, 0.020, 0.016], humus: Tint = [0.046, 0.035, 0.023]
 const sides = 7
 
 export function groundBatch(left: number, top: number, size: number, pieces?: MicroPiece[]) {
@@ -358,22 +359,23 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       }
     }
   }
-  // A closed, outward-wound mound: apex, crown, flank, a rim seated on the
-  // 2 m mesh along each edge, and a dark skirt recessed beneath it.
+  // A closed, outward-wound mound: irregular organic crown, flank, a rim
+  // seated on the 2 m mesh along each edge, and a dark peat skirt beneath it.
   function mound(kind: 'hummock' | 'root', cx: number, cz: number, angle: number,
     rx: number, rz: number, h: number, tints: readonly Tint[], value: number, draw: () => number) {
     const turn = Array.from({ length: sides }, () => draw()), swell = turn.map(() => draw())
     const lean = draw()
-    if (!fits(1 + 4 * sides, 7 * sides) || !open(cx, cz, 18) || !clearFootprint(cx, cz, rx + 0.02)) return
+    if (!fits(1 + 4 * sides, 7 * sides) || !open(cx, cz, 18) || !clearFootprint(cx, cz, rx * 1.08 + 0.02)) return
+    const lump = swell.map((s, k) => (s * 3.7 + turn[k] * 2.3) % 1)
     const ca = Math.cos(angle), sa = Math.sin(angle)
     const ring = (f: number) => turn.map((j, k) => {
-      const t = (k + 0.25 * (j - 0.5)) * 2 * Math.PI / sides, s = f * (0.94 + 0.06 * swell[k])
+      const t = (k + 0.3 * (j - 0.5)) * 2 * Math.PI / sides, s = f * (0.82 + 0.24 * swell[k])
       const u = Math.cos(t) * rx * s, v = Math.sin(t) * rz * s
       return [Math.fround(cx + u * ca - v * sa), Math.fround(cz + u * sa + v * ca)]
     })
-    const o = 0.12 * rx * (lean - 0.5)
+    const o = 0.16 * rx * (lean - 0.5)
     const apex = [Math.fround(cx + o * ca), Math.fround(cz + o * sa)]
-    const rings = [ring(0.42), ring(0.76), ring(1), ring(0.86)]
+    const rings = [ring(0.45), ring(0.78), ring(1), ring(0.86)]
     for (const [x, z] of [apex, ...rings.flat()]) if (!dryPlant(x, z) || nearSupply(x, z)) return
     // Lower the rim only where a chord bridges a dip in the 2 m mesh.
     // Because terrainMeshY is piecewise linear on 2 m cells and their x - z = 2d
@@ -406,24 +408,24 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     // Mounds heave on benches. Leave the steeper pitches of a field bare.
     if (Math.max(...foot) - Math.min(...foot) > 0.68 * rx) return
     const heights = [
-      rings[0].map(([x, z]) => meshY(x, z) + 0.86 * h),
-      rings[1].map(([x, z]) => meshY(x, z) + 0.5 * h),
+      rings[0].map(([x, z], k) => meshY(x, z) + (0.72 + 0.2 * lump[k]) * h),
+      rings[1].map(([x, z], k) => meshY(x, z) + (0.34 + 0.22 * lump[(k + 2) % sides]) * h),
       foot,
       rings[3].map(([x, z], k) => Math.min(seat(x, z), foot[k] + 0.015) - 0.05),
     ]
     // Radial normals for the crown, flank and rim. The skirt stays dark.
     const slopes = [[0.38, 0.92], [0.72, 0.69], [0.86, 0.5]]
-    const light = (ring: number, x: number, z: number) => {
+    const light = (ring: number, x: number, z: number, k: number) => {
       if (ring === 3) return 0.35
       const [out, up] = slopes[ring], m = Math.hypot(x - cx, z - cz) || 1
-      return shade(out * (x - cx) / m, up, out * (z - cz) / m)
+      return shade(out * (x - cx) / m, up, out * (z - cz) / m) * (0.86 + 0.24 * lump[k])
     }
     const v0 = positions.length / 3, i0 = indices.length
     color.setRGB(...tints[0])
     const top = vertex(apex[0], meshY(apex[0], apex[1]) + h, apex[1], value * shade(0, 1, 0))
     rings.forEach((points, ring) => {
       color.setRGB(...tints[ring])
-      points.forEach(([x, z], k) => vertex(x, heights[ring][k], z, value * light(ring, x, z)))
+      points.forEach(([x, z], k) => vertex(x, heights[ring][k], z, value * light(ring, x, z, k)))
     })
     for (let k = 0; k < sides; k++) {
       const j = (k + 1) % sides
@@ -449,8 +451,9 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const x = left + heave() * size, z = top + heave() * size, roll = heave()
     const y = altitude(x, z)
     if (y < 2 || y > 540 || bank(x, z) < 9 || apron(x, z) < 9 || !open(x, z, 20) || barren(x, z)) continue
-    const grade = Math.hypot(altitude(x + 1.5, z) - altitude(x - 1.5, z),
-      altitude(x, z + 1.5) - altitude(x, z - 1.5)) / 3
+    const gx = (altitude(x + 1.5, z) - altitude(x - 1.5, z)) / 3
+    const gz = (altitude(x, z + 1.5) - altitude(x, z - 1.5)) / 3
+    const grade = Math.hypot(gx, gz)
     if (grade > 0.34) continue
     const eco = ecology(x, z)
     const woods = eco ? eco.canopy : canopy(x, z), wet = eco ? eco.wetness : 0
@@ -462,25 +465,27 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       : smooth(0.3, 0.75, noise(x / 31 + 9, z / 27 - 4))
     const chance = forest ? (grade < 0.22 ? 0.06 + 0.12 * woods : 0) : tundra * (1 - woods)
     if (roll > chance) continue
-    const base = heave() * Math.PI * 2, value = 0.95 + 0.3 * heave(), bloom = heave()
+    const invN = 1 / Math.hypot(gx, 1, gz)
+    const aspect = clamp(shade(-gx * invN, invN, -gz * invN) / shade(0, 1, 0), 0.58, 1.05)
+    const base = heave() * Math.PI * 2, value = (0.74 + 0.22 * heave()) * aspect, bloom = heave()
     if (forest) {
       // A rotted stump hump with radial root flares under the feather moss.
-      const crown = mix(mix(feather, moss, 0.6), lichen, 0.15 * bloom)
-      const tints = [crown, feather, mix(humus, feather, 0.3), mix(peat, humus, 0.2)]
-      const hump = 0.28 + 0.12 * heave()
-      mound('root', x, z, base, hump, hump * 0.85, 0.2 + 0.08 * heave(), tints, value, heave)
+      const crown = mix(mix(feather, moss, 0.55), lichen, 0.12 * bloom)
+      const tints = [crown, feather, mix(humus, feather, 0.3), mix(peat, humus, 0.25)]
+      const hump = 0.28 + 0.14 * heave()
+      mound('root', x, z, base, hump, hump * 0.85, 0.14 + 0.07 * heave(), tints, value, heave)
       for (let j = 0, n = 3 + Math.floor(heave() * 3); j < n; j++) {
         const a = base + (j + 0.4 * (heave() - 0.5)) * 2 * Math.PI / n, dist = 0.55 + 0.3 * heave()
-        const rx = 0.38 + 0.17 * heave(), rz = rx * (0.45 + 0.15 * heave()), h = 0.12 + 0.06 * heave()
+        const rx = 0.38 + 0.18 * heave(), rz = rx * (0.4 + 0.14 * heave()), h = 0.085 + 0.05 * heave()
         mound('root', x + Math.cos(a) * dist, z + Math.sin(a) * dist, a, rx, rz, h, tints, value, heave)
       }
     } else {
-      // Sedge and pale lichen crowns over a moss flank and wet peat seams.
-      const tints = [mix(sedge, lichen, 0.7 * bloom), mix(moss, sedge, 0.25), mix(peat, moss, 0.55), peat]
+      // Low frost-heave earth pillows: muted moss, sedge and wet peat seams.
+      const tints = [mix(mix(moss, sedge, 0.55), lichen, 0.35 * bloom), mix(peat, moss, 0.55), mix(peat, humus, 0.45), peat]
       for (let j = 0, n = 4 + Math.floor(heave() * 6); j < n; j++) {
         const a = base + j * 2.39996, dist = 0.95 * Math.sqrt(j + 0.35)
-        const rx = 0.25 + 0.3 * heave() ** 1.3, rz = rx * (0.78 + 0.22 * heave())
-        const h = Math.min(0.28, 0.12 + 0.11 * (rx - 0.25) / 0.3 + 0.05 * heave())
+        const rx = 0.28 + 0.3 * heave() ** 1.25, rz = rx * (0.76 + 0.22 * heave())
+        const h = Math.min(0.18, 0.085 + 0.07 * (rx - 0.28) / 0.3 + 0.025 * heave())
         mound('hummock', x + Math.cos(a) * dist, z + Math.sin(a) * dist, heave() * Math.PI,
           rx, rz, h, tints, value * (0.9 + 0.2 * heave()), heave)
       }

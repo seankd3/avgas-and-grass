@@ -274,6 +274,7 @@ describe('surveyed ground props', () => {
     ['Split Tail gravel bar', -8448, 3712, ['cobble', 'shingle']],
     ['open tundra', 10752, -7040, ['hummock']],
     ['tundra bench', -4096, 8192, ['hummock']],
+    ['creased tundra slope', 10624, -7296, ['hummock']],
     ['forest bench', 16384, -8192, ['root']],
   ] as const)('seats outward-wound micro-terrain on the 2 m mesh at the %s', (_, left, top, kinds) => {
     const { g, p, color, index, pieces, point } = micro(left, top)
@@ -361,12 +362,12 @@ describe('surveyed ground props', () => {
         expect(normal.dot(mid), `inverted ${piece.kind} face ${t}`).toBeGreaterThan(0)
       }
       if (!mound) continue
-      // 12-28 cm tall, 0.45-1.1 m across at the visible terrain intersection,
+      // 8-22 cm tall, 0.44-1.2 m across at the visible terrain intersection,
       // with bounded 1.5 cm rim burial on planar terrain and a dark peat skirt.
       const apex = point(v0)
       const height = apex.y - fineMeshY(apex.x, apex.z)
-      expect(height).toBeGreaterThan(0.119)
-      expect(height).toBeLessThan(0.281)
+      expect(height).toBeGreaterThan(0.08)
+      expect(height).toBeLessThan(0.225)
       const rimPts = piece.rim.map(point)
       const planar = new Set(rimPts.map(v => cellTri(v.x, v.z))).size === 1
       if (planar) {
@@ -396,13 +397,17 @@ describe('surveyed ground props', () => {
       for (const [ax, az] of exposed)
         for (const [bx, bz] of exposed) span = Math.max(span, Math.hypot(ax - bx, az - bz))
       expect(span, `narrow exposed ${piece.kind} at ${piece.x}, ${piece.z}`).toBeGreaterThan(0.42)
-      expect(span).toBeLessThanOrEqual(1.1)
+      expect(span).toBeLessThanOrEqual(1.25)
       const light = (i: number) => color.getX(i) + color.getY(i) + color.getZ(i)
-      for (const i of piece.skirt) expect(light(i)).toBeLessThan(0.5 * light(v0))
+      for (const i of piece.skirt) expect(light(i)).toBeLessThan(0.65 * light(v0))
       // Moss, sedge, lichen and peat: never grey-blue against the terrain.
       for (let i = v0; i < v1; i++) expect(color.getY(i)).toBeGreaterThanOrEqual(color.getZ(i))
     }
     if (left === -4096 && top === 8192) expect(planarMounds).toBeGreaterThan(10)
+    if (left === 10624 && top === -7296) {
+      const lowered = pieces.filter(q => q.rim.some(i => fineMeshY(p.getX(i), p.getZ(i)) - p.getY(i) > 0.017))
+      expect(lowered.length).toBeGreaterThan(0)
+    }
     g.dispose()
   }, 30000)
 

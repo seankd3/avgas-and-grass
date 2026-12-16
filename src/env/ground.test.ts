@@ -132,6 +132,32 @@ describe('surveyed ground props', () => {
     }
   })
 
+  it('keeps riverbank turf and rocks clear of shoreline supply docks', () => {
+    const otter = strips.find(s => s.type === 'outpost')!
+    const shell = new Yard(otter, [])
+    camp(shell, new Yard(otter, shell.obstacles), [])
+    const deck = shell.obstacles.filter(o => Math.abs(o.h - 0.37) < 0.01)
+    expect(deck.length).toBeGreaterThan(0)
+    const minX = Math.min(...deck.map(o => o.x - o.w / 2))
+    const maxX = Math.max(...deck.map(o => o.x + o.w / 2))
+    const minZ = Math.min(...deck.map(o => o.z - o.d / 2))
+    const maxZ = Math.max(...deck.map(o => o.z + o.d / 2))
+    const left = Math.floor(minX / 128) * 128
+    const top = Math.floor(minZ / 128) * 128
+    for (let gx = left; gx <= maxX; gx += 128)
+      for (let gz = top; gz <= maxZ; gz += 128) {
+        const g = groundBatch(gx, gz, 128)
+        if (!g) continue
+        const p = g.getAttribute('position')
+        for (let i = 0; i < p.count; i++) {
+          const x = p.getX(i), y = p.getY(i), z = p.getZ(i)
+          if (x >= minX && x <= maxX && z >= minZ && z <= maxZ)
+            expect(y, `turf/rock inside Otter Bar dock at (${x.toFixed(2)}, ${z.toFixed(2)})`).toBeLessThan(deck[0].y)
+        }
+        g.dispose()
+      }
+  })
+
   function fineMeshY(x: number, z: number) {
     const x0 = Math.floor(x / 2) * 2, z0 = Math.floor(z / 2) * 2
     const u = (x - x0) / 2, v = (z - z0) / 2

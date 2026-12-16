@@ -70,6 +70,17 @@ export function lid() {
   )
   const { position: p, uv } = g.attributes
   for (let i = 0; i < p.count; i++) uv.setXY(i, 0.5 + p.getX(i) / 0.57, 0.5 - p.getZ(i) / 0.57)
+  // Drop degenerate zero-area pole triangles emitted by LatheGeometry at r = 0.
+  const src = g.index!.array
+  const keep: number[] = []
+  const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3()
+  for (let i = 0; i < src.length; i += 3) {
+    a.fromBufferAttribute(p, src[i])
+    b.fromBufferAttribute(p, src[i + 1]).sub(a)
+    c.fromBufferAttribute(p, src[i + 2]).sub(a)
+    if (b.cross(c).lengthSq() > 1e-12) keep.push(src[i], src[i + 1], src[i + 2])
+  }
+  g.setIndex(keep)
   return g
 }
 

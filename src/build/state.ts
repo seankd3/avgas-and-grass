@@ -101,6 +101,14 @@ export function halfExtents(shape: CompiledAssembly['parts'][number]['spec']['sh
 /** Parts that are solid things (not the air inside a shelter). */
 export const solid = (p: CompiledAssembly['parts'][number]) => !p.spec.zone && p.spec.massKg > 0
 
+/** True iff `where` names a structural member (with a cross-section) or fastened joint in `c`. */
+export function isStructuralLocation(c: CompiledAssembly, where: string): boolean {
+  const part = c.byPath.get(where)
+  if (part) return !!part.spec.section
+  const conn = c.connections.find((x) => x.id === where)
+  return !!conn && conn.behavior === 'fastened' && !!conn.source.fastener?.bolt.fastener
+}
+
 const boundsCache = new WeakMap<CompiledAssembly, { min: Vec3; max: Vec3 }>()
 /** Axis-aligned bounds of the solid parts, in the assembly frame. */
 export function bounds(c: CompiledAssembly): { min: Vec3; max: Vec3 } {
@@ -242,10 +250,20 @@ export function readBuild(v: unknown): PlacedBuild | undefined {
       }
     }
   const structural: Record<string, StructuralDamage> = Object.create(null)
-  if (isObj(v.structural))
-    for (const [key, e] of Object.entries(v.structural))
-      if (isObj(e) && (e.status === 'yielded' || e.status === 'failed' || e.status === 'braced') && text(e.cause, 256))
-        structural[key] = { status: e.status, cause: e.cause }
+  if (isObj(v.structural)) {
+    const entries = Object.entries(v.structural)
+    if (entries.length) {
+      const c = compileAssembly(asm)
+      for (const [key, e] of entries)
+        if (
+          isObj(e) &&
+          (e.status === 'yielded' || e.status === 'failed' || e.status === 'braced') &&
+          text(e.cause, 256) &&
+          isStructuralLocation(c, key)
+        )
+          structural[key] = { status: e.status, cause: e.cause }
+    }
+  }
   return {
     id: v.id,
     name: v.name,

@@ -11,7 +11,7 @@ import {
 import type { Season } from '../wilderness/seasons'
 import { equipment, machineType } from './equipment'
 import { shopMachineId } from './shop'
-import { type ElectricalCondition, type StructuralDamage, assemblyOf, touches, type FieldState, FIREBOX_KG, halfExtents, type PlacedBuild, toLocal, toWorld } from './state'
+import { type ElectricalCondition, type StructuralDamage, assemblyOf, isStructuralLocation, touches, type FieldState, FIREBOX_KG, halfExtents, type PlacedBuild, toLocal, toWorld } from './state'
 
 const SIGMA = 5.670374e-8
 /** Longest interval one machine step advances, s (a frame hitch must not leap an hour of physics). */
@@ -89,7 +89,9 @@ export type Shelter = { readonly build: string; readonly airTempC: number }
 
 type Live = { readonly build: PlacedBuild; readonly rt: MachineRuntime; lag: number; env: Weather; readonly damage: Map<string, StructuralDamage> }
 
-const present = (c: CompiledAssembly, where: string) => c.byPath.has(where) || c.connections.some((x) => x.id === where)
+/** True iff the load solver actually evaluates `where` as a member or joint. */
+const hasLoadCheck = (r: LoadReport, where: string) =>
+  r.members.some((x) => x.part === where) || r.joints.some((x) => x.connection === where)
 /** The weather as a machine runs in it: snow load to 50 Pa (none when left out), so a flicker does not redo its load check. */
 const settled = (w: Weather): Weather => ({ ...w, snowLoadPa: Math.round((w.snowLoadPa ?? 0) / 50) * 50 })
 /** The structure check as the meter reads it: the build's own weather, wind to the half metre per second. */
@@ -127,7 +129,13 @@ export function createMachines() {
     const env = settled(weather)
     const rt = createMachineRuntime(assemblyOf(b), { maxSubstepS: SUBSTEP_S, env })
     const damage = new Map<string, StructuralDamage>()
-    for (const [where, d] of old ? old.damage : Object.entries(b.structural ?? {})) if (present(rt.compiled, where)) damage.set(where, d)
+    const m: Live = { build: b, rt, lag: 0, env, damage }
+    const saved = old ? [...old.damage] : Object.entries(b.structural ?? {})
+    if (saved.length) {
+      const loads = check(m)
+      for (const [where, d] of saved)
+        if (isStructuralLocation(rt.compiled, where) && hasLoadCheck(loads, where)) damage.set(where, d)
+    }
     if (old) carry(old.rt, rt)
     else {
       for (const [path, condition] of Object.entries(b.electrical ?? {})) {
@@ -146,7 +154,7 @@ export function createMachines() {
       const i = rt.model.elementOf.get(path)
       if (i !== undefined && rt.model.elements[i].spec.kind === 'switch') rt.state.closed[i] = on ? 1 : 0
     }
-    return { build: b, rt, lag: 0, env, damage }
+    return m
   }
 
   /** Real yielded/broken member or joint results from the load solver, never unsupported/mechanism notes. */
@@ -313,12 +321,23 @@ export function createMachines() {
       const m = live.get(id)
       const part = m?.rt.compiled.byPath.get(path)
       if (!m || !part) return
-      const under = [...m.damage].filter(([where, d]) => d.status !== 'braced' && touches(m.rt.compiled, where, path))
-      if (!under.length) return
       const loads = check(m)
+      const under = [...m.damage].filter(
+        ([where, d]) =>
+          d.status !== 'braced' &&
+          touches(m.rt.compiled, where, path) &&
+          isStructuralLocation(m.rt.compiled, where) &&
+          hasLoadCheck(loads, where),
+      )
+      if (!under.length) return
+      const quote = under
+        .map(([where, d]) => `${where}\0${d.status}\0${d.cause}`)
+        .sort()
+        .join('\n')
       return {
         kg: Math.max(1, Math.ceil(part.massKg)),
         safetyFactor: Math.min(...under.map(([where]) => safetyAt(loads, where) * BRACE_SHARE)),
+        quote,
         fit() {
           for (const [where, d] of under) if (m.damage.get(where) === d) m.damage.set(where, { status: 'braced', cause: d.cause })
         },

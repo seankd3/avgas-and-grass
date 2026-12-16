@@ -631,6 +631,8 @@ export function createField(d: FieldDeps) {
       const inspect = hit && machines.read(hit.build.id, hit.path)
       const spare = hit && machines.service(hit.build.id, hit.path)
       const splint = hit && machines.brace(hit.build.id, hit.path)
+      const quotedBrace = splint?.quote
+      let bracedDone = false
       // A temporary brace takes raw stock by hand: no drawing, no bench.
       const brace = splint ? { kg: splint.kg, safetyFactor: splint.safetyFactor, why: shortage({ kg: splint.kg, watts: 0, needed: [] }, site) } : undefined
       const ready = items.filter((it) => machineType(it.id) || it.id.startsWith('packed:'))
@@ -685,13 +687,14 @@ export function createField(d: FieldDeps) {
         },
         /** Brace the inspected part's damage with raw stock where it stands. Everything else stays as it is. */
         fitBrace(): string {
-          if (!hit) return 'Inspect the part again'
+          if (!hit || !quotedBrace || bracedDone) return 'Inspect the part again'
           adopt()
           const b = field.builds.find((x) => x.id === hit.build.id)
           const now = b && b.document === quotedDoc ? machines.brace(b.id, hit.path) : undefined
-          if (!now) return 'Inspect the part again'
+          if (!now || now.quote !== quotedBrace) return 'Inspect the part again'
           const why = consume(out, at, field.builds, { kg: now.kg, watts: 0, needed: [] })
           if (why) return why
+          bracedDone = true
           now.fit()
           rememberAll(true)
           return `Braced ${hit.path} with ${now.kg} kg of stock · temporary, braced SF ${now.safetyFactor.toFixed(2)}`

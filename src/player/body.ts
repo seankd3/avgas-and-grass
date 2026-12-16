@@ -1,4 +1,5 @@
 import R from '@dimforge/rapier3d-compat'
+import { obstacleCollider } from '../collision'
 import * as T from 'three'
 import { altitude, tidalLake } from '../land'
 import { baseline, type Season } from '../wilderness/seasons'
@@ -56,11 +57,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   let nearby: R.Collider[] = []
   function addObstacle(o: Obstacle, x: number, z: number) {
     if (Math.abs(o.x - x) > chunk.reach + o.w / 2 || Math.abs(o.z - z) > chunk.reach + o.d / 2) return
-    const tree = o.w === o.d && o.w < 4.5 && o.h > 4
-    const desc = tree
-      ? R.ColliderDesc.cylinder(o.h / 2, Math.min(o.w / 2, 0.14 + o.h * 0.011))
-      : R.ColliderDesc.cuboid(o.w / 2, o.h / 2, o.d / 2)
-    nearby.push(tag(world.createCollider(desc.setTranslation(o.x, o.y + o.h / 2, o.z)), 'obstacle'))
+    nearby.push(tag(world.createCollider(obstacleCollider(o, true)), 'obstacle'))
   }
   function obstaclesAround(x: number, z: number) {
     for (const c of nearby) {

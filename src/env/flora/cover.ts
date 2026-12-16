@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { apron, bank, barren, ecology, noise, random, stripDistance, strips } from '../../land'
-import { inland, region } from '../../worldsim'
+import { region } from '../../worldsim'
 import { plotCache } from '../../render/plots'
+import { dryPlant } from './clearance'
 import { canopy } from '../canopy'
 import { besideLimb, cushionSlot, exposedLitter, groundGroup, localRelief, plant, wetSite, type Limb } from './groundGroups'
 
@@ -25,6 +26,15 @@ export function groundPlots(
   const [iLogs, iAlder, iWillow] = [9, 10, 11]
   const limbs: Limb[] = []
   const obj = new T.Object3D()
+  const packed = new T.Matrix4(), point = new T.Vector3()
+  function dryFootprint(mesh: T.InstancedMesh) {
+    const p = mesh.geometry.getAttribute('position')
+    for (let i = 0; i < p.count; i++) {
+      point.fromBufferAttribute(p, i).applyMatrix4(packed)
+      if (!dryPlant(point.x, point.z)) return false
+    }
+    return true
+  }
   type PackedPlot = { count: number; meshIdx: Uint8Array; matrices: Float32Array; limb?: Limb }
   function grid(inner: boolean) {
     const radius = inner ? 2 : 5
@@ -41,12 +51,12 @@ export function groundPlots(
       const pads = strips.filter((s) => stripDistance(s, u * 8 + 4, v * 8 + 4) < 66)
       const freshwater = region?.hasFreshwater(u * 8 - 4, v * 8 - 4, 16, 0)
       function clear(x: number, z: number) {
-        return apron(x, z) >= 3 && !barren(x, z) && !(freshwater && inland(x, z)) &&
+        return apron(x, z) >= 3 && !barren(x, z) && (!freshwater || dryPlant(x, z)) &&
           !pads.some((s) => stripDistance(s, x, z) < (s.surface === 'sand' ? 55 : 5))
       }
       for (let i = 0; i < count; i++) {
-        const x = (u + rng()) * 8,
-          z = (v + rng()) * 8
+        const x = Math.fround((u + rng()) * 8),
+          z = Math.fround((v + rng()) * 8)
         const roll = rng(),
           scale = rng(),
           angle = rng() * Math.PI * 2
@@ -122,8 +132,17 @@ export function groundPlots(
           obj.scale.set(width, h, width)
         }
         obj.updateMatrix()
-        scratchIdx[n] = meshIdx
         scratchMat.set(obj.matrix.elements, n * 16)
+        // Only shoreline plots need vertex checks. Use the packed basis
+        // as well as the packed root for rotated sprays and fallen limbs.
+        if (freshwater || shore < 16) {
+          packed.fromArray(scratchMat, n * 16)
+          if (!dryFootprint(allMeshes[meshIdx])) {
+            if (meshIdx === iLogs) limb = undefined
+            continue
+          }
+        }
+        scratchIdx[n] = meshIdx
         n++
       }
       return {

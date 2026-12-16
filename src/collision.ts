@@ -3,13 +3,36 @@ import type { Obstacle, Obstacles } from './world'
 import * as T from 'three'
 import { chord, leadingZ, span } from './airframe/planform'
 
-export async function collisions(obstacles: Obstacles) {
+// The rendered height is vertical. Rotate the solid about its midpoint and
+// use the full sloping length so both ends lie on the instance axis.
+function pose(o: Obstacle, center: T.Vector3, rotation: T.Quaternion) {
+  const dx = o.lean?.x ?? 0, dz = o.lean?.z ?? 0
+  center.set(o.x + dx / 2, o.y + o.h / 2, o.z + dz / 2)
+  if (!dx && !dz) {
+    rotation.identity()
+    return o.h / 2
+  }
+  const length = Math.hypot(dx, o.h, dz)
+  rotation.set(dz, 0, -dx, length + o.h).normalize()
+  return length / 2
+}
+
+export function obstacleCollider(o: Obstacle, narrow = false, originX = 0, originZ = 0) {
+  const center = new T.Vector3(), rotation = new T.Quaternion()
+  const half = pose(o, center, rotation)
+  // Walking and workshop physics use the trunk rather than the crown.
+  const tree = narrow && o.w === o.d && o.w < 4.5 && o.h > 4
+  const desc = tree
+    ? R.ColliderDesc.cylinder(half, Math.min(o.w / 2, 0.14 + o.h * 0.011))
+    : R.ColliderDesc.cuboid(o.w / 2, half, o.d / 2)
+  return desc.setTranslation(center.x - originX, center.y, center.z - originZ).setRotation(rotation)
+}
+
+export async function collisions(obstacles: Obstacles, extra: readonly Obstacle[] = []) {
   await R.init()
   const world = new R.World({ x: 0, y: 0, z: 0 })
-  for (const o of obstacles)
-    world.createCollider(
-      R.ColliderDesc.cuboid(o.w / 2, o.h / 2, o.d / 2).setTranslation(o.x, o.y + o.h / 2, o.z),
-    )
+  for (const o of obstacles) world.createCollider(obstacleCollider(o))
+  for (const o of extra) world.createCollider(obstacleCollider(o))
   world.step()
   const person = new R.Ball(0.31),
     wing = new R.Cuboid(span + 0.02, 0.12, chord / 2),
@@ -34,16 +57,10 @@ export async function collisions(obstacles: Obstacles) {
       }) ||
       !!obstacles.nearby?.(pos, (o) => {
         obstacleBox.halfExtents.x = o.w / 2
-        obstacleBox.halfExtents.y = o.h / 2
+        obstacleBox.halfExtents.y = pose(o, center, rotation)
         obstacleBox.halfExtents.z = o.d / 2
-        return shape.intersectsShape(
-          pos,
-          q,
-          obstacleBox,
-          center.set(o.x, o.y + o.h / 2, o.z),
-          rotation,
-        )
-      })
+        return shape.intersectsShape(pos, q, obstacleBox, center, rotation)
+      }, true)
     )
   }
   return {
@@ -55,7 +72,7 @@ export async function collisions(obstacles: Obstacles) {
       built = list
     },
     blocked(pos: T.Vector3) {
-      return overlaps(pos, rotation, person)
+      return overlaps(pos, identity, person)
     },
     hits(position: T.Vector3, q: T.Quaternion) {
       return (

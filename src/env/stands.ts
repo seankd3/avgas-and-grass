@@ -1,11 +1,12 @@
 import * as T from 'three'
-import { stemHeight, stemMatrix } from './flora/standForm'
+import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
 import { worldReady } from '../land'
 import { reflectLayer } from '../render/reflection'
 import type { Obstacle, Obstacles } from '../world'
 import { plantPacked, size, STEM_STRIDE, crownRange } from './plant'
 export { flyway, crownRange, size as plotSize } from './plant'
 
+const rootSink = 0.28
 const CELL_PLOTS = 3
 const CELL_SIZE = size * CELL_PLOTS
 const INITIAL_CAPACITY = 2048
@@ -154,7 +155,7 @@ export function streamStands(
         angle = data[b + 6],
         r = data[b + 7],
         g = data[b + 8]
-      mesh.setMatrixAt(offset + k, stemMatrix(matrix, x, y - 0.28, z, h, width, id, angle, false))
+      mesh.setMatrixAt(offset + k, stemMatrix(matrix, x, y - rootSink, z, h, width, id, angle, false))
       mesh.setColorAt(offset + k, color.setRGB(id + angle / 8, r, g))
     }
     if (mesh.instanceColor) trackUpload(mesh.instanceColor)
@@ -252,6 +253,7 @@ export function streamStands(
     }
     dirtyCells.clear()
   }
+  let maxWidth = 0
   function load(i: number, j: number, data: Float32Array) {
     const id = key(i, j)
     const ci = cellCoord(i),
@@ -267,6 +269,7 @@ export function streamStands(
       // admission, for both worker replies and synchronous plots.
       data[b + 3] = stemHeight(y, data[b + 5], data[b + 6], data[b + 3])
       const h = data[b + 3]
+      maxWidth = Math.max(maxWidth, data[b + 4])
       if (y < minY) minY = y
       if (y + h > maxY) maxY = y + h
     }
@@ -313,9 +316,12 @@ export function streamStands(
   // Rapier's static broad phase is built once. Narrow-phase queries need only
   // test the few solid stems that overlap a wing, cockpit or walking player.
   const hitTree: Obstacle = { x: 0, y: 0, z: 0, h: 0, w: 0, d: 0 }
-  obstacles.nearby = (p, test) => {
-    for (let i = Math.floor((p.x - 9) / size); i <= Math.floor((p.x + 9) / size); i++)
-      for (let j = Math.floor((p.z - 9) / size); j <= Math.floor((p.z + 9) / size); j++) {
+  obstacles.nearby = (p, test, includeLean = false) => {
+    // Lean is less than one crown diameter. Include roots across plot seams
+    // for flight, retaining the 9 m root grid used by ground queries.
+    const reach = 9 + (includeLean ? maxWidth : 0)
+    for (let i = Math.floor((p.x - reach) / size); i <= Math.floor((p.x + reach) / size); i++)
+      for (let j = Math.floor((p.z - reach) / size); j <= Math.floor((p.z + reach) / size); j++) {
         const plot = plots.get(key(i, j))
         if (!plot) continue
         const data = plot.data
@@ -324,16 +330,19 @@ export function streamStands(
             y = data[b + 1],
             z = data[b + 2],
             h = data[b + 3]
+          const width = data[b + 4]
+          const radius = includeLean ? 9 + width : 9
           if (
-            Math.abs(p.x - x) > 9 ||
-            Math.abs(p.z - z) > 9 ||
+            Math.abs(p.x - x) > radius ||
+            Math.abs(p.z - z) > radius ||
             p.y > y + h + 7 ||
             p.y < y - 7
           )
             continue
           const core = data[b + 10]
           hitTree.x = x
-          hitTree.y = y
+          hitTree.y = y - rootSink
+          hitTree.lean = stemLean(hitTree.y, width, data[b + 5], data[b + 6])
           hitTree.z = z
           hitTree.h = h
           hitTree.w = core
@@ -441,7 +450,7 @@ export function streamStands(
               angle = data[b + 6]
             const mesh = near[id]
             mesh.setColorAt(mesh.count, color.setRGB(data[b + 7], data[b + 8], data[b + 9]))
-            mesh.setMatrixAt(mesh.count++, stemMatrix(matrix, x, y - 0.28, z, h, width, id, angle, true))
+            mesh.setMatrixAt(mesh.count++, stemMatrix(matrix, x, y - rootSink, z, h, width, id, angle, true))
           }
         }
     },

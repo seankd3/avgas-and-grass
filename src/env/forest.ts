@@ -1,6 +1,6 @@
 import * as T from 'three'
-import { transmission } from './flora/transmission'
-import { stemHeight, stemMatrix } from './flora/standForm'
+import { cardTransmission, transmission } from './flora/transmission'
+import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
 import { crownColor, crownGeometry, crownSampling, sideUV } from './crowns'
 import { scatter } from './scatter'
 import { capacity, coverReach, groundPlots } from './flora/cover'
@@ -37,6 +37,7 @@ function populate(surface: Surface, obstacles: Obstacle[]) {
     if (!stands.has(key))
       stands.set(key, { x: (a + 0.5) * cellSize, z: (b + 0.5) * cellSize, trees: [] })
     stands.get(key)!.trees.push(stem)
+    stem.lean = stemLean(stem.y, stem.width, stem.id, stem.angle)
     obstacles.push(stem)
   })
   return [...stands.values()]
@@ -52,7 +53,7 @@ export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, prev
     shader.uniforms.previousWind = previousTime
     shader.uniforms.wind = time
     shader.uniforms.sun = { value: sunlight }
-    const vars = 'varying vec2 secondUV; varying vec3 above; varying vec3 weights; varying float visibility;\n'
+    const vars = cardTransmission + 'varying vec2 secondUV; varying vec3 above; varying vec3 weights; varying float visibility;\n'
     shader.vertexShader =
       vars +
       'uniform float wind; uniform vec3 sun, wxSun;\n' + transmission +
@@ -153,9 +154,10 @@ export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, prev
       vec3 transformed=offset/vec3(w,h,w);
       vec3 tint=vec3(instanceColor.g,instanceColor.b,instanceColor.b*.88);
       vec3 radiance=vec3(light);
+      leafGlow=vec3(0.);
       if(id>=8. && id<14.) {
         float through=leafTransmission(dot(outward,wxSun),-dot(eye/dist,wxSun));
-        radiance+=vec3(.99,.73,.32)*through*smoothstep(.0,.12,wxSun.y)*smoothstep(.26,.66,offset.y/h);
+        leafGlow=vec3(.99,.73,.32)*(through/light)*smoothstep(.0,.12,wxSun.y)*smoothstep(.26,.66,offset.y/h);
       } else if(id<8.) {
         radiance*=mix(vec3(.77,.89,1.04),vec3(1.),smoothstep(.32,1.,light));
       } else {

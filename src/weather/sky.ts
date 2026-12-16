@@ -106,8 +106,12 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
           shader.fragmentShader.replaceAll('directionalLights[0].color.g', '(directionalLights[0].color.g*wxDirect(wxAircraft))')
       } else if (m instanceof T.MeshBasicMaterial && m.alphaToCoverage) {
         shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
+          float cloud = wxDirect(cameraPosition+wxRay);
+          #ifdef LEAF_TRANSMISSION
+            diffuseColor.rgb *= 1. + leafGlow * wxSolar * cloud;
+          #endif
           #include <color_fragment>
-          diffuseColor.rgb *= mix(.45,1.,wxDirect(cameraPosition+wxRay));`)
+          diffuseColor.rgb *= mix(.45,1.,cloud);`)
       }
       if (noFog) {
         shader.fragmentShader = 'uniform vec4 wxDeck; uniform vec3 wxSun;\n' + shadowSampling + shader.fragmentShader
@@ -227,6 +231,7 @@ export function skyDome(
     wxVolume: { value: volume },
     wxField: { value: field },
     wxSun: { value: clock.sun },
+    wxSolar: { value: 0 },
     wxAir: { value: tint },
     wxDeck: { value: new T.Vector4(base, depth, cover, 0) },
     wxHaze: { value: new T.Vector4(0, atmosphere.conditions.mist, 0, 0) },
@@ -250,6 +255,7 @@ export function skyDome(
     wxVolume: uniforms.wxVolume,
     wxField: uniforms.wxField,
     wxSun: uniforms.wxSun,
+    wxSolar: uniforms.wxSolar,
     wxAir: uniforms.wxAir,
     wxDeck: uniforms.wxDeck,
     wxHaze: uniforms.wxHaze,
@@ -328,6 +334,9 @@ export function skyDome(
       .lerp(dark, c.rain)
       .lerp(white, Math.max(c.snow, c.mist ** 5))
     lighting.update(camera, atmosphere.time, shade, atmosphere.wetness, rain, snow, visibility)
+    // Basic foliage has no Three light uniforms. Normalize the warm direct
+    // channel to a clear afternoon beam, independently of diffuse wxLight.
+    uniforms.wxSolar.value = Math.min(1, sun.intensity * sun.color.r / 3)
     bound.update()
     uniforms.wxDeck.value.set(c.base, c.depth, c.cover, smooth(0.56, 0.91, c.cover))
     uniforms.wxHaze.value.set(Math.max(0, 2.3 / c.range - 0.00039), c.mist, atmosphere.wetness, overcast)

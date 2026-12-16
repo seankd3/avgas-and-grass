@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { transmission } from './flora/transmission'
+import { cardTransmission, transmission } from './flora/transmission'
 import { shadeSpan } from './shade'
 
 // Low brush, snag debris and rocks share one static batch per 128 m plot.
@@ -15,7 +15,7 @@ export function understory(branches: T.Texture, shadows: T.Texture) {
     shader.uniforms.treeShade = { value: shadows }
     shader.vertexShader =
       'uniform sampler2D treeShade; uniform vec3 wxSun; varying float coverFade; varying vec3 wPos;\n' +
-      transmission +
+      cardTransmission + transmission +
       shader.vertexShader.replace(
         '#include <color_vertex>',
         `
@@ -27,14 +27,15 @@ export function understory(branches: T.Texture, shadows: T.Texture) {
         vColor.rgb *= .29+.71*shade;
         // UV zero is reserved for opaque rock and wood. Only the raised
         // ends of the crossed sprays catch the low sun.
+        leafGlow = vec3(0.);
         if(uv.y>.25) {
           float sunCos = dot(position-cameraPosition,wxSun)/max(.001,d);
           float through = leafTransmission(wxSun.y,sunCos)*smoothstep(0.,.12,wxSun.y);
-          vColor.rgb *= 1.+vec3(.89,.68,.31)*through*shade;
+          leafGlow = vec3(.89,.68,.31)*through*shade;
         }
       `,
       )
-    shader.fragmentShader =
+    shader.fragmentShader = cardTransmission +
       `varying float coverFade; varying vec3 wPos;
       float rockGrain(vec3 p){
         vec3 i = floor(p), f = fract(p);

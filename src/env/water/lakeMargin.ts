@@ -1,6 +1,7 @@
 import { altitude, bank, braidCenters, clamp, noise, random } from '../../land'
 import { inland, region } from '../../worldsim'
 import { nearPier } from '../alpine/footprint'
+import { nearSupply } from '../../places/settlements'
 import { scatterStone, type Sink } from '../alpine/talus'
 
 const band = 16
@@ -13,7 +14,7 @@ function loon(x: number, z: number, d: number): Shore | undefined {
   // Where the western stem enters and leaves the lake, bank is the
   // minimum of the two fields. Leave the entire channel collar alone.
   if (braidCenters(z).some(c => Math.abs(x - c) < 130)) return
-  if (nearPier(x, z)) return empty
+  if (nearPier(x, z) || nearSupply(x, z)) return empty
   const gx = bank(x + 2, z) - bank(x - 2, z)
   const gz = bank(x, z + 2) - bank(x, z - 2)
   const scale = Math.hypot(gx, gz)

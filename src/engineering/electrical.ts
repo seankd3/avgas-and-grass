@@ -1,6 +1,7 @@
 // DC circuits by nodal analysis (Kirchhoff's current law, Ohm's law) over the machine's nets.
-// Every element is linearised to a Norton pair i = G·v − J each iteration; diodes, solar knees and
-// hot lamp filaments are iterated to consistency. Then the slow states advance: battery charge,
+// Every element is a continuous rising current-voltage curve made of straight pieces (Norton pairs
+// i = G·v − J); diodes, regulators, gassing batteries and solar knees switch piece at breakpoints, and
+// the network is solved by walking from piece to piece to the true operating point. Then the slow states advance: battery charge,
 // fuse heating, wire temperature, contact welding and electrolyte freezing.
 //
 // Battery behaviour: Linden & Reddy, Handbook of Batteries (3rd ed. 2002). Lead-acid capacity vs
@@ -64,18 +65,28 @@ export function machineOmega(model: MachineModel, state: MachineState, part: str
   return m.sign * state.omega[g]
 }
 
+/**
+ * An element's current-voltage curve, i = g·v − j on each piece, v across its terminals (pos − neg).
+ * Pieces are separated by rising breakpoints and meet continuously, so every curve is continuous and
+ * rising. A piece may depend on v (a tangent of a smooth curve) when `smooth` is set.
+ */
+type Curve = { readonly breaks: readonly number[]; readonly smooth?: boolean; piece(seg: number, v: number): readonly [g: number, j: number] }
+const line = (g: number, j: number): Curve => ({ breaks: [], piece: () => [g, j] })
+const pieces = (breaks: number[], ps: (readonly [number, number])[]): Curve => ({ breaks, piece: (k) => ps[k] })
+/** The piece a voltage falls on (a voltage exactly on a breakpoint takes the lower piece). */
+const locate = (c: Curve, v: number) => {
+  let k = 0
+  while (k < c.breaks.length && v > c.breaks[k]) k++
+  return k
+}
+
+const MAX_ITERATIONS = 400
+
 export function stepElectrical(model: MachineModel, state: MachineState, dt: number, env: Env) {
   const nNets = model.nets
   if (nNets === 0) return
   const els = model.elements
   const temp = (p: string) => state.temp.get(p) ?? env.ambientTempC
-  // Per-element iteration state.
-  const diodeOn = new Uint8Array(els.length).fill(1)
-  const solarKnee = new Uint8Array(els.length)
-  const shuntMode = new Uint8Array(els.length) // 0 off, 1 regulating, 2 at its limit
-  const batteryMode = new Uint8Array(els.length) // 0 discharging, 1 charging, 2 floating between
-  const lampOhm = new Float64Array(els.length)
-  els.forEach((e, i) => e.spec.kind === 'load' && (lampOhm[i] = e.spec.hotOhms))
 
   // Ground one net per connected island (a battery's negative where there is one).
   const parent = Array.from({ length: nNets }, (_, i) => i)
@@ -92,60 +103,84 @@ export function stepElectrical(model: MachineModel, state: MachineState, dt: num
   const m = unknown.length
 
   const wireOhms = model.wires.map((w, k) => copperOhms(w.awg, w.lengthM, state.wireTempC[k]))
-  const norton = (i: number): [number, number] => {
-    const e = els[i]
+  // Each element's curve for this step: charge, temperatures, speeds and light are held while solving.
+  const curves: Curve[] = els.map((e, i) => {
     const s = e.spec
-    if (state.open[i]) return [OPEN, 0]
+    if (state.open[i]) return line(OPEN, 0)
     switch (s.kind) {
       case 'battery': {
         const soc = usableSoc(s, state.chargeAh[i], temp(e.part))
         const r = batteryOhms(s, soc, temp(e.part))
         // An empty battery has nothing left to push: its EMF collapses with the last of the charge.
-        const left = smoothstep(0, 0.02, state.chargeAh[i] / s.capacityAh)
+        const emf = openCircuitV(s, soc) * smoothstep(0, 0.02, state.chargeAh[i] / s.capacityAh)
         // Charging into a nearly full battery meets the gassing overpotential: between its open-circuit
         // voltage and that, it floats and takes almost nothing.
-        const emf = openCircuitV(s, soc) * left
-        if (batteryMode[i] === 1) return [1 / r, (emf + chargeOverpotential(s, state.chargeAh[i] / s.capacityAh)) / r]
-        if (batteryMode[i] === 2) return [1e-3 / r, (1e-3 * emf) / r]
-        return [1 / r, emf / r]
+        const over = chargeOverpotential(s, state.chargeAh[i] / s.capacityAh)
+        if (over <= 1e-6) return line(1 / r, emf / r)
+        const f = 1e-3
+        return pieces([emf, emf + over], [[1 / r, emf / r], [f / r, (f * emf) / r], [1 / r, (emf + over - f * over) / r]])
       }
       case 'machine': {
-        const cu = material('copper')
-        const r = s.armatureOhm * (1 + cu.resistivityTempCoeff * (temp(e.part) - 20))
+        const r = s.armatureOhm * (1 + material('copper').resistivityTempCoeff * (temp(e.part) - 20))
         const emf = torqueConstant(s.kvRpmPerV) * machineOmega(model, state, e.part)
-        if (s.blockingDiode) return diodeOn[i] ? [1 / r, (emf - DIODE) / r] : [OPEN, 0]
-        return [1 / r, emf / r]
+        // A generator's cut-out diode conducts only once its EMF beats the line by the diode drop.
+        if (s.blockingDiode) return pieces([emf - DIODE], [[1 / r, (emf - DIODE) / r], [OPEN, OPEN * (emf - DIODE)]])
+        return line(1 / r, emf / r)
       }
-      case 'load':
-        return [1 / lampOhm[i], 0]
+      case 'load': {
+        if (s.role !== 'lamp') return line(1 / s.hotOhms, 0)
+        // Tungsten: R ∝ V^0.42 near rated, i ∝ V^0.58; a cold filament is about a twelfth of hot.
+        const k = Math.pow(s.nominalV, 0.42) / s.hotOhms
+        const vb = s.nominalV * Math.pow(1 / 12, 1 / 0.42)
+        return {
+          breaks: [-vb, vb],
+          smooth: true,
+          piece: (seg, v) => {
+            if (seg === 1) return [12 / s.hotOhms, 0]
+            const a = Math.max(Math.abs(v), vb)
+            const g = 0.58 * k * Math.pow(a, -0.42)
+            const i = Math.sign(seg - 1) * k * Math.pow(a, 0.58)
+            return [g, g * Math.sign(seg - 1) * a - i]
+          },
+        }
+      }
       case 'conductor':
-        return [1 / copperOhms(s.awg, s.lengthM, temp(e.part)), 0]
+        return line(1 / copperOhms(s.awg, s.lengthM, temp(e.part)), 0)
       case 'switch':
       case 'relay':
-        return state.closed[i] || state.welded[i] ? [1 / CONTACT, 0] : [OPEN, 0]
+        return state.closed[i] || state.welded[i] ? line(1 / CONTACT, 0) : line(OPEN, 0)
       case 'fuse':
-        return [1 / s.coldOhm, 0]
+        return line(1 / s.coldOhm, 0)
       case 'electronics':
-        return [s.supplyW / (s.nominalV * s.nominalV), 0]
-      case 'shunt':
-        return shuntMode[i] === 0 ? [OPEN, 0] : shuntMode[i] === 1 ? [s.slopeAPerV, s.slopeAPerV * s.setV] : [OPEN, -s.maxA]
+        return line(s.supplyW / (s.nominalV * s.nominalV), 0)
+      case 'shunt': {
+        const top = s.setV + s.maxA / s.slopeAPerV
+        return pieces([s.setV, top], [[OPEN, OPEN * s.setV], [s.slopeAPerV, s.slopeAPerV * s.setV], [OPEN, OPEN * top - s.maxA]])
+      }
       case 'solar': {
         const T = temp(e.part)
         const iph = s.iscA * (env.sunIrradiance / 1000) * (1 + 0.0005 * (T - 25))
         const voc = s.vocV * (1 - 0.0037 * (T - 25))
         const vk = s.vmpV * (1 - 0.0037 * (T - 25))
+        // Below the knee a weak slope off the short-circuit current; above it falling to zero at Voc.
         const g1 = (0.08 * iph) / vk + 1e-6
-        if (!solarKnee[i]) return [g1, iph]
         const ik = iph - g1 * vk
-        const g2 = ik / Math.max(voc - vk, 0.1) + 1e-6
-        return [g2, g2 * voc]
+        const g2 = Math.max(ik / Math.max(voc - vk, 0.1), 1e-6)
+        return pieces([vk], [[g1, iph], [g2, g2 * vk + ik]])
       }
     }
-  }
+  })
 
-  const v = new Float64Array(nNets)
-  const vAcross = (i: number) => v[els[i].pos] - v[els[i].neg]
-  for (let iter = 0; iter < 40; iter++) {
+  // Piecewise-linear path following (Katzenelson): solve the network on each element's present piece,
+  // then walk toward that solution only as far as the first breakpoint any element reaches, switch
+  // that element to the piece beyond and solve again. Every curve is continuous and rising, so the
+  // walk ends on the true operating point with every element on the piece its voltage lies on: the
+  // currents then satisfy Kirchhoff's current law exactly, however stiff the regulator or diode.
+  const v = Float64Array.from(state.netV)
+  const vAcross = (x: Float64Array, i: number) => x[els[i].pos] - x[els[i].neg]
+  const seg = els.map((_, i) => locate(curves[i], vAcross(v, i)))
+  const next = new Float64Array(nNets)
+  for (let iter = 0; iter < MAX_ITERATIONS; iter++) {
     const Y = new Float64Array(m * m)
     const rhs = new Float64Array(m)
     const stamp = (p: number, n: number, g: number, j: number) => {
@@ -155,57 +190,58 @@ export function stepElectrical(model: MachineModel, state: MachineState, dt: num
       if (a >= 0 && b >= 0) (Y[a * m + b] -= g), (Y[b * m + a] -= g)
     }
     els.forEach((e, i) => {
-      const [g, j] = norton(i)
+      const [g, j] = curves[i].piece(seg[i], vAcross(v, i))
       stamp(e.pos, e.neg, g, j)
     })
     model.wires.forEach((w, k) => stamp(w.a, w.b, 1 / wireOhms[k], 0))
     for (let k = 0; k < m; k++) Y[k * m + k] += 1e-12
     const x = m > 0 ? luSolve(luFactor(Y, m), rhs) : new Float64Array(0)
-    v.fill(0)
-    unknown.forEach((n, k) => (v[n] = x[k]))
-    // Re-check the nonlinear states.
-    let changed = false
-    els.forEach((e, i) => {
-      const s = e.spec
-      const va = vAcross(i)
-      if (s.kind === 'machine' && s.blockingDiode && !state.open[i]) {
-        const emf = torqueConstant(s.kvRpmPerV) * machineOmega(model, state, e.part)
-        const want = va < emf - DIODE ? 1 : 0
-        if (want !== diodeOn[i]) (diodeOn[i] = want), (changed = true)
+    next.fill(0)
+    unknown.forEach((n, k) => (next[n] = x[k]))
+    // The first breakpoint on the way there.
+    let t = 1, hit = -1, dir = 0
+    els.forEach((_, i) => {
+      const b = curves[i].breaks
+      if (!b.length) return
+      const v0 = vAcross(v, i), v1 = vAcross(next, i)
+      const k = seg[i]
+      if (k < b.length && v1 > b[k] && v1 !== v0) {
+        const ti = Math.max(0, (b[k] - v0) / (v1 - v0))
+        if (ti < t) (t = ti), (hit = i), (dir = 1)
       }
-      if (s.kind === 'battery' && !state.open[i]) {
-        const T = temp(e.part)
-        const left = smoothstep(0, 0.02, state.chargeAh[i] / s.capacityAh)
-        const emf = openCircuitV(s, usableSoc(s, state.chargeAh[i], T)) * left
-        const over = chargeOverpotential(s, state.chargeAh[i] / s.capacityAh)
-        const want = va > emf + over ? 1 : va >= emf && over > 1e-6 ? 2 : 0
-        if (want !== batteryMode[i]) (batteryMode[i] = want), (changed = true)
-      }
-      if (s.kind === 'shunt') {
-        const want = va <= s.setV ? 0 : va < s.setV + s.maxA / s.slopeAPerV ? 1 : 2
-        if (want !== shuntMode[i]) (shuntMode[i] = want), (changed = true)
-      }
-      if (s.kind === 'solar') {
-        const vk = s.vmpV * (1 - 0.0037 * (temp(e.part) - 25))
-        const want = va > vk ? 1 : 0
-        if (want !== solarKnee[i]) (solarKnee[i] = want), (changed = true)
-      }
-      if (s.kind === 'load' && s.role === 'lamp') {
-        // Tungsten: R ∝ V^0.42 near rated (cold filament about a twelfth of hot).
-        const r = s.hotOhms * Math.max(1 / 12, Math.pow(Math.max(Math.abs(va), 1e-3) / s.nominalV, 0.42))
-        if (Math.abs(r - lampOhm[i]) > 1e-4 * s.hotOhms) (lampOhm[i] = 0.5 * (lampOhm[i] + r)), (changed = true)
+      if (k > 0 && v1 < b[k - 1] && v1 !== v0) {
+        const ti = Math.max(0, (b[k - 1] - v0) / (v1 - v0))
+        if (ti < t) (t = ti), (hit = i), (dir = -1)
       }
     })
-    if (!changed) break
+    let moved = 0
+    for (let n = 0; n < nNets; n++) {
+      const d = t * (next[n] - v[n])
+      moved = Math.max(moved, Math.abs(d))
+      v[n] += d
+    }
+    if (hit >= 0) {
+      seg[hit] += dir
+      continue
+    }
+    // On every element's own piece. Smooth curves (lamp filaments) iterate their tangent to rest.
+    const smoothActive = els.some((_, i) => curves[i].smooth && seg[i] !== 1)
+    if (!smoothActive || moved <= 1e-10 * (1 + Math.max(...v.map(Math.abs)))) break
   }
   state.netV.set(v)
 
   // Currents, heat and slow states.
   els.forEach((e, i) => {
     const s = e.spec
-    const [g, j] = norton(i)
-    const va = vAcross(i)
-    const cur = g * va - j
+    const va = vAcross(v, i)
+    // The true curve: exact on a straight piece, and the filament's own law (not its tangent) on a lamp.
+    let cur: number
+    if (s.kind === 'load' && s.role === 'lamp' && !state.open[i] && seg[i] !== 1)
+      cur = Math.sign(va) * (Math.pow(s.nominalV, 0.42) / s.hotOhms) * Math.pow(Math.abs(va), 0.58)
+    else {
+      const [g, j] = curves[i].piece(seg[i], va)
+      cur = g * va - j
+    }
     state.current[i] = cur
     let heat = 0
     switch (s.kind) {
@@ -225,8 +261,9 @@ export function stepElectrical(model: MachineModel, state: MachineState, dt: num
         break
       }
       case 'machine': {
-        const r = 1 / g
-        heat = state.open[i] ? 0 : cur * cur * r + (s.blockingDiode && diodeOn[i] ? DIODE * Math.abs(cur) : 0)
+        const r = s.armatureOhm * (1 + material('copper').resistivityTempCoeff * (temp(e.part) - 20))
+        const conducting = !s.blockingDiode || seg[i] === 0
+        heat = state.open[i] || !conducting ? 0 : cur * cur * r + (s.blockingDiode ? DIODE * Math.abs(cur) : 0)
         break
       }
       case 'load':

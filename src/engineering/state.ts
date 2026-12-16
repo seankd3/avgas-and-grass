@@ -38,7 +38,7 @@ export type MachineState = {
   heatIn: Map<string, number> // W into each part this step, from every domain
   // controls
   signal: Map<string, Signal>
-  integral: Map<string, number>
+  integral: Map<string, number> // PID integral term ki·∫e dt, in output units
   previous: Map<string, number>
   held: Map<string, number>
   // combustion

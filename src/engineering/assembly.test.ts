@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import {
-  addNode, type Assembly, blueprint, cabinBlueprint, cargoWinchBlueprint, cloneAssembly, compileAssembly, connect,
-  extractNode, findNode, hardpoint, nodePorts, packSubAssembly, pillowBlock, quatFromAxisAngle, setPose, shaft,
-  snapNode, subAssemblyNode, unpackSubAssembly, wheelAssemblyBlueprint,
+  addNode, type Assembly, battery, blueprint, cabinBlueprint, cargoWinchBlueprint, cloneAssembly, compileAssembly, connect,
+  createMachineRuntime, electricHeater, extractNode, findNode, hardpoint, nodePorts, packSubAssembly, pillowBlock, pose,
+  type Probe, quatFromAxisAngle, rotate, setPose, shaft, transformPoint,
+  snapNode, subAssemblyNode, unpackSubAssembly, wheelAssemblyBlueprint, wireRunMassKg,
 } from './index'
 
 /** A main-gear leg: a 4130 axle on a hardpoint, with the whole wheel assembly mounted on it. */
@@ -95,9 +96,12 @@ describe('a part and an assembly are the same thing', () => {
   test('the same edits move a battery from the winch into the cabin', () => {
     const winch = cargoWinchBlueprint()
     const cabin = cabinBlueprint()
-    const { assembly: winchLeft, node } = extractNode(winch, 'battery')
+    const { assembly: winchLeft, node, connections } = extractNode(winch, 'battery')
     const cabinPlus = addNode(cabin, { ...node, id: 'spare-battery' })
-    expect(compileAssembly(winchLeft).massKg + compileAssembly(cabinPlus).massKg).toBeCloseTo(
+    // The battery's cables come off with it: their copper is no longer in either machine.
+    const cables = connections.reduce((s, c) => s + (c.wire ? wireRunMassKg(c.wire.awg, c.wire.lengthM) : 0), 0)
+    expect(cables).toBeGreaterThan(0.9)
+    expect(compileAssembly(winchLeft).massKg + compileAssembly(cabinPlus).massKg + cables).toBeCloseTo(
       compileAssembly(winch).massKg + compileAssembly(cabin).massKg,
       9,
     )
@@ -122,5 +126,47 @@ describe('a part and an assembly are the same thing', () => {
     expect(() => b.join('s.end-a', 't.end-a', 'gear')).toThrow(/cannot join shaft to shaft/)
     expect(() => b.join('s.end-a', 't.end-a', 'fastened')).toThrow(/bolt hardware|cannot join/)
     expect(() => b.join('s.nope', 't.end-a', 'fixed')).toThrow(/no port/)
+  })
+
+  test("a sub-assembly's ports are where its parts put them, however deep", () => {
+    const wheel = wheelAssemblyBlueprint()
+    const ports = nodePorts(subAssemblyNode('w', wheel, pose([5, 6, 7], quatFromAxisAngle([0, 0, 1], 1))))
+    const at = (id: string) => ports.find((p) => p.id === id)!
+    // In the node's own frame (as a part's ports are): the bearing bores sit 62.5 mm either side.
+    at('bore-outer').position.forEach((v, i) => expect(v).toBeCloseTo([0.0625, 0, 0][i], 12))
+    at('bore-inner').position.forEach((v, i) => expect(v).toBeCloseTo([-0.0625, 0, 0][i], 12))
+    // Both bores turn about the wheel's axle (local X).
+    for (const id of ['bore-outer', 'bore-inner']) expect(Math.abs(at(id).normal[0])).toBeCloseTo(1, 12)
+    // One level further down, through the wheel's own pose inside a hub.
+    const tilt = pose([0.1, 0.2, 0.3], quatFromAxisAngle([0, 1, 0], 0.4))
+    const hub = blueprint('hub').sub('wheel', wheel, tilt.position, tilt.quaternion).expose('axle-bore', 'wheel.bore-outer').assembly
+    const [deep] = nodePorts(subAssemblyNode('hub', hub))
+    transformPoint(tilt, [0.0625, 0, 0]).forEach((v, i) => expect(deep.position[i]).toBeCloseTo(v, 12))
+    rotate(tilt.quaternion, [1, 0, 0]).forEach((v, i) => expect(deep.normal[i]).toBeCloseTo(v, 12))
+  })
+
+  test('packing never aliases two inner ports onto one exposed port', () => {
+    // "a" is a sub-assembly exposing its heater b's terminals as "b.in"/"b.out"; beside it sits a
+    // second heater whose id is "a.b". Both names flatten to "a.b.in".
+    const inner = blueprint('inner').part('b', electricHeater({ ohms: 2, nominalV: 12 })).expose('b.in', 'b.in').expose('b.out', 'b.out').assembly
+    let asm = blueprint('two heaters')
+      .part('bat', battery({ chemistry: 'lead-acid', nominalV: 12, capacityAh: 70 }), [0, 0, 1])
+      .sub('a', inner, [1, 0, 0])
+      .part('a.b', electricHeater({ ohms: 2, nominalV: 12 }), [2, 0, 0]).assembly
+    for (const [node, inPort, outPort] of [['a', 'b.in', 'b.out'], ['a.b', 'in', 'out']]) {
+      asm = connect(asm, { a: { node: 'bat', port: 'pos' }, b: { node, port: inPort }, behavior: 'wire', wire: { awg: 10, lengthM: 1 } })
+      asm = connect(asm, { a: { node, port: outPort }, b: { node: 'bat', port: 'neg' }, behavior: 'wire', wire: { awg: 10, lengthM: 1 } })
+    }
+    const packed = packSubAssembly(asm, ['a', 'a.b'], 'sub')
+    const sub = findNode(packed, 'sub')!
+    const ids = sub.kind === 'assembly' ? sub.assembly.ports.map((p) => p.id) : []
+    expect(new Set(ids).size).toBe(4)
+    const fed = compileAssembly(packed).connections.filter((c) => c.a.part === 'bat').map((c) => `${c.b.part}.${c.b.port}`)
+    expect(fed.sort()).toEqual(['sub/a.b.in', 'sub/a/b.in'])
+    // Both heaters still run, each on its own circuit.
+    const rt = createMachineRuntime(packed, { maxSubstepS: 0.1 })
+    rt.step(0.1)
+    for (const path of ['sub/a/b', 'sub/a.b']) expect((rt.probe(path) as Probe).powerW!).toBeGreaterThan(50)
+    expectSame(props(asm), props(packed))
   })
 })

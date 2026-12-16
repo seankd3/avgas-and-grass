@@ -47,6 +47,13 @@ export type Port = {
   readonly areaM2?: number
   /** Bolt holes: distance from the port point to the mating surface along the normal, m. */
   readonly seatM?: number
+  /**
+   * Bolt holes: length of bolt this part takes up, mm. The full depth crossed, which for a hollow
+   * tube is its whole outside dimension (thicknessMm stays the wall that bears on the bolt).
+   */
+  readonly gripMm?: number
+  /** Gear teeth: face width along the axis, mm (the port sits at the middle of the face). */
+  readonly faceWidthMm?: number
 }
 
 type PortExtra = Omit<Port, 'id' | 'kind' | 'position' | 'normal' | 'tangent'> & { tangent?: Vec3 }
@@ -196,11 +203,12 @@ const bool = (def?: boolean): BoolField => ({ kind: 'bool', default: def })
 
 function validate(type: string, schema: Schema, input: Readonly<Record<string, unknown>>): Record<string, ParamValue> {
   const out: Record<string, ParamValue> = {}
+  // Own keys only, on both sides: "__proto__" or "constructor" are never params.
   for (const key of Object.keys(input)) {
-    if (!(key in schema)) throw new Error(`${type}: unknown param "${key}"`)
+    if (!Object.hasOwn(schema, key)) throw new Error(`${type}: unknown param "${key}"`)
   }
   for (const [key, f] of Object.entries(schema)) {
-    const v = input[key] ?? f.default
+    const v = (Object.hasOwn(input, key) ? input[key] : undefined) ?? f.default
     if (v === undefined) throw new Error(`${type}: missing param "${key}"`)
     switch (f.kind) {
       case 'num':
@@ -245,9 +253,16 @@ export function buildPart(type: string, params: Readonly<Record<string, unknown>
   const key = type + JSON.stringify(Object.keys(full).sort().map((k) => [k, full[k]]))
   const hit = cache.get(key)
   if (hit) return hit
-  const spec = Object.freeze({ type: type as PartType, params: Object.freeze(full), ...def.build(full) }) as PartSpec
+  const spec = deepFreeze({ type: type as PartType, params: full, ...def.build(full) }) as PartSpec
   cache.set(key, spec)
   return spec
+}
+
+/** Freeze an object and everything it holds: a cached spec is shared by every document that uses it. */
+function deepFreeze<T>(value: T): T {
+  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return value
+  for (const v of Object.values(value)) deepFreeze(v)
+  return Object.freeze(value)
 }
 
 export const partTypes = () => [...registry.keys()] as PartType[]
@@ -289,6 +304,14 @@ const Z: Vec3 = [0, 0, 1]
 /** American Wire Gauge diameter, m (ASTM B258): d = 0.127 mm × 92^((36 − n)/39). 0 = 1/0, −1 = 2/0... */
 export const awgDiameterM = (awg: number) => 0.127e-3 * Math.pow(92, (36 - awg) / 39)
 export const awgAreaM2 = (awg: number) => (Math.PI / 4) * awgDiameterM(awg) ** 2
+/** Wire gauges the catalogue stocks: 4/0 (−3) to 40 AWG. */
+export const AWG_RANGE = { min: -3, max: 40 } as const
+export const isAwg = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= AWG_RANGE.min && (n as number) <= AWG_RANGE.max
+/** Copper and its 0.8 mm PVC jacket for a run of stranded wire, kg. */
+export function wireRunMassKg(awg: number, lengthM: number) {
+  const d = awgDiameterM(awg)
+  return (material('copper').density * awgAreaM2(awg) + 1400 * Math.PI * (d + 0.0008) * 0.0008) * lengthM
+}
 /** Resistance of a copper conductor at a temperature, Ω. */
 export function copperOhms(awg: number, lengthM: number, tempC = 20) {
   const cu = material('copper')
@@ -339,7 +362,8 @@ function beamPorts(lengthM: number, outerY: number, areaEnd: number, holeMm: num
   return [
     port('end-a', 'face', [-h, 0, 0], NX, { areaM2: areaEnd }),
     port('end-b', 'face', [h, 0, 0], X, { areaM2: areaEnd }),
-    ...holesAlong(lengthM, holes, inset, Y, { boltDiameterMm: holeMm, thicknessMm: 2 * wallMm, seatM: outerY }),
+    // A through-bolt crosses both walls (they bear on it) and the whole hollow between them (its grip).
+    ...holesAlong(lengthM, holes, inset, Y, { boltDiameterMm: holeMm, thicknessMm: 2 * wallMm, gripMm: 2 * outerY / MM, seatM: outerY }),
     port('top', 'face', [0, outerY, 0], Y, { areaM2: lengthM * faceZ, tangent: X }),
     port('bottom', 'face', [0, -outerY, 0], NY, { areaM2: lengthM * faceZ, tangent: X }),
   ]
@@ -686,7 +710,7 @@ export const spurGear = define<{ teeth: number; moduleMm: number; faceWidthMm: n
       specificHeat: mat0.specificHeat,
       ports: [
         port('bore', 'bearing', [0, 0, 0], X, { boreMm: p.boreMm }),
-        port('teeth', 'gear-tooth', [0, 0, 0], X, { pitchRadiusM: rp, moduleMm: p.moduleMm, teeth: p.teeth }),
+        port('teeth', 'gear-tooth', [0, 0, 0], X, { pitchRadiusM: rp, moduleMm: p.moduleMm, teeth: p.teeth, faceWidthMm: p.faceWidthMm }),
       ],
       mechanical: {
         kind: 'rotor', spinInertia: geo.inertia[0], rotorPorts: ['bore', 'teeth'],
@@ -989,11 +1013,10 @@ export const solarPanel = define<{ watts: number; nominalV: number }>(
 /** Stranded copper wire with PVC jacket (rated 105 °C). R = ρL/A from AWG. */
 export const copperWire = define<{ awg: number; lengthM: number }>(
   'copper-wire',
-  { awg: int(-3, 40), lengthM: num(0.01, 1000) },
+  { awg: int(AWG_RANGE.min, AWG_RANGE.max), lengthM: num(0.01, 1000) },
   (p) => {
-    const a = awgAreaM2(p.awg)
     const d = awgDiameterM(p.awg)
-    const mass = (material('copper').density * a + 1400 * Math.PI * (d + 0.0008) * 0.0008) * p.lengthM
+    const mass = wireRunMassKg(p.awg, p.lengthM)
     return {
       name: `${p.awg} AWG copper wire, ${p.lengthM} m`,
       material: 'copper', bought: true, massKg: mass, com: [0, 0, 0],
@@ -1163,9 +1186,12 @@ export const timer = define<{ mode: string; periodS: number; onS: number; nomina
 export const pidController = define<{ setpoint: number; kp: number; ki: number; kd: number; outMin: number; outMax: number; nominalV: number }>(
   'pid-controller',
   { setpoint: num(-1e9, 1e9), kp: num(-1e6, 1e6), ki: num(-1e6, 1e6, 0), kd: num(-1e6, 1e6, 0), outMin: num(-1e9, 1e9, 0), outMax: num(-1e9, 1e9, 1), nominalV: num(3, 48, 12) },
-  (p) => electronics(`PID controller, setpoint ${p.setpoint}`, p.nominalV, 0.3, [inp('pv'), out()], {
-    control: { kind: 'pid', setpoint: p.setpoint, kp: p.kp, ki: p.ki, kd: p.kd, outMin: p.outMin, outMax: p.outMax },
-  }),
+  (p) => {
+    if (!(p.outMin < p.outMax)) throw new Error('pid-controller: outMin must be below outMax')
+    return electronics(`PID controller, setpoint ${p.setpoint}`, p.nominalV, 0.3, [inp('pv'), out()], {
+      control: { kind: 'pid', setpoint: p.setpoint, kp: p.kp, ki: p.ki, kd: p.kd, outMin: p.outMin, outMax: p.outMax },
+    })
+  },
 )
 
 /** VHF homing beacon: transmits while powered (and keyed, if its key input is wired). */

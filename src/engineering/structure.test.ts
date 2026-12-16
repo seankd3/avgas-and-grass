@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
-  blueprint, cargoRackBlueprint, compileAssembly, evaluateLoads, hardpoint, hexBolt, lumber, type PartSpec, roundTube,
-  sheetPlate, windsockMastBlueprint, woodStoveShelterBlueprint,
+  blueprint, cargoRackBlueprint, compileAssembly, evaluateLoads, hardpoint, hexBolt, lumber, material, type PartSpec, roundTube,
+  quatFromAxisAngle, sheetPlate, squareTube, windsockMastBlueprint, woodStoveShelterBlueprint,
 } from './index'
 
 /** A beam bolted at both ends to ground hardpoints, 1.9 m between bolts, loaded at mid-span. */
@@ -101,5 +101,56 @@ describe('static load cases, failure by cause', () => {
     // Sock drag ½ρv²·CdA on a 6.2 m lever bends the base.
     expect(Math.hypot(...base.momentNm)).toBeGreaterThan(1000)
     expect(gale.ok).toBe(true)
+  })
+
+  test('a joint fails the same whichever part the connection names first', () => {
+    // 20 kN pulling a plate straight up off a hardpoint through one 5 mm bolt.
+    const bolt = hexBolt({ diameterMm: 5, lengthMm: 30, torqueNm: 2 })
+    const pullOff = (plateFirst: boolean) => {
+      const b = blueprint('pull-off')
+        .part('anchor', hardpoint({ widthMm: 100, thicknessMm: 10, holeMm: 5, material: 'steel-4130' }))
+        .part('plate', sheetPlate({ widthM: 0.2, heightM: 0.1, thicknessMm: 10, material: 'al-6061-t6', holeMm: 5 }), [0.1, 0.05, 0.05])
+        .snap('plate.hole-1', 'anchor.hole', 'coaxial-bolts')
+      if (plateFirst) b.bolt('plate.hole-1', 'anchor.hole', bolt)
+      else b.bolt('anchor.hole', 'plate.hole-1', bolt)
+      const c = compileAssembly(b.assembly)
+      expect(c.issues).toEqual([])
+      const at = c.byPath.get('plate')!.spec.ports.find((p) => p.id === 'hole-1')!.position
+      return evaluateLoads(c, { gravity: 0, pointLoads: [{ part: 'plate', forceN: [0, 20000, 0], at }] })
+    }
+    const anchorFirst = pullOff(false), plateFirst = pullOff(true)
+    const [x, y] = [anchorFirst.joints[0], plateFirst.joints[0]]
+    expect(x.tensionN).toBeCloseTo(20000, 0)
+    expect(y.tensionN).toBeCloseTo(x.tensionN, 6)
+    expect(y.shearN).toBeCloseTo(x.shearN, 6)
+    expect(y.safetyFactor).toBeCloseTo(x.safetyFactor, 9)
+    expect(y.bolt!.tensionN).toBeCloseTo(x.bolt!.tensionN, 6)
+    expect([x.status, y.status]).toEqual(['failed', 'failed'])
+    expect(anchorFirst.ok).toBe(false)
+    expect(plateFirst.ok).toBe(false)
+    // The message gives the bolt's real strength: S_ut × A_t, in kN (11.7 kN for M5 Grade 5).
+    const strengthKN = (material('steel-grade5').ultimateMPa * 1e6 * bolt.fastener!.tensileStressAreaM2) / 1000
+    expect(strengthKN).toBeGreaterThan(10)
+    expect(strengthKN).toBeLessThan(13)
+    expect(x.cause).toBe(`bolt snapped in tension: ${(x.bolt!.tensionN / 1000).toFixed(2)} kN against ${strengthKN.toFixed(2)} kN`)
+    expect(y.cause).toBe(x.cause)
+  })
+
+  test('a through-bolt must span the whole tube, not just its walls', () => {
+    const tube = squareTube({ sideMm: 25.4, wallMm: 1.65, lengthM: 0.5, material: 'al-6061-t6', holeMm: 6.35 })
+    const crossed = (lengthMm: number) =>
+      compileAssembly(
+        blueprint('crossed tubes')
+          .part('lower', tube)
+          .part('upper', tube, [0, 0.05, 0], quatFromAxisAngle([0, 1, 0], Math.PI / 2))
+          .snap('upper.hole-1', 'lower.hole-1', 'coaxial-bolts')
+          .bolt('upper.hole-1', 'lower.hole-1', hexBolt({ diameterMm: 6.35, lengthMm, torqueNm: 12 })).assembly,
+      ).issues
+    // Two 1" tubes are 50.8 mm of grip; with washers and nut a 1/4" bolt needs 58.5 mm.
+    const short = crossed(38)
+    expect(short).toHaveLength(1)
+    expect(short[0].message).toMatch(/^bolt too short: 38 mm for a 50.8 mm grip plus nut and washers \(58.48 mm\)/)
+    expect(crossed(70)).toEqual([])
+    expect(compileAssembly(cargoRackBlueprint()).issues).toEqual([])
   })
 })

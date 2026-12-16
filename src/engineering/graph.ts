@@ -5,12 +5,13 @@
 // Every edit is a pure function returning a new document, so dismantling a wheel, packing a battery
 // bank into a module or moving a battery from the aeroplane to the cabin all use the same operations.
 
-import type { PartSpec, Port, PortKind } from './catalog'
+import { AWG_RANGE, isAwg, type PartSpec, type Port, type PortKind } from './catalog'
 import {
   composePose, identityPose, invertPose, type Pose, transformDir, transformPoint, type Vec3,
 } from './math'
 
-export type Behavior = 'fixed' | 'fastened' | 'hinge' | 'slider' | 'gear' | 'belt' | 'cable' | 'wire' | 'hose' | 'signal'
+export const BEHAVIORS = ['fixed', 'fastened', 'hinge', 'slider', 'gear', 'belt', 'cable', 'wire', 'hose', 'signal'] as const
+export type Behavior = (typeof BEHAVIORS)[number]
 
 export type PortRef = { readonly node: string; readonly port: string }
 
@@ -98,12 +99,16 @@ export function portFrame(partPose: Pose, port: Port): { position: Vec3; normal:
   }
 }
 
-/** The ports a node offers, with their kinds and dimensions. */
+/**
+ * The ports a node offers, with their kinds and dimensions, in the node's own frame (as a part's
+ * ports are): a sub-assembly's exposed ports carry every inner pose down to the part that owns them.
+ */
 export function nodePorts(node: ComponentNode): Port[] {
   if (node.kind === 'part') return [...node.part.ports]
+  const local: ComponentNode = { ...node, pose: identityPose() }
   return node.assembly.ports.flatMap((e) => {
-    const r = resolveNodePort(node, e.id)
-    return r ? [{ ...r.port, id: e.id }] : []
+    const r = resolveNodePort(local, e.id)
+    return r ? [{ ...r.port, ...portFrame(r.partPose, r.port), id: e.id }] : []
   })
 }
 
@@ -187,8 +192,18 @@ export function setPose(asm: Assembly, id: string, pose: Pose): Assembly {
 
 export type ConnectInput = Omit<Connection, 'id'> & { readonly id?: string }
 
-/** Join two ports. Checks the ports exist, their kinds suit the behaviour and the hardware is there. */
-export function connect(asm: Assembly, input: ConnectInput): Assembly {
+const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
+const positive = (x: unknown): x is number => finite(x) && x > 0
+const wholeAtLeast1 = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 1
+
+/**
+ * The one check every connection passes, however it was made (an edit, a loaded document or a
+ * document assembled by hand and compiled): its ports exist and suit the behaviour, and its hardware
+ * is physically real (strictly positive, finite lengths, spacings and counts). Returns the ends in
+ * their canonical order (a signal runs from its output to its input).
+ */
+export function validateConnection(asm: Assembly, input: ConnectInput): { a: PortRef; b: PortRef } {
+  if (!(BEHAVIORS as readonly string[]).includes(input.behavior)) throw new Error(`connect: unknown behaviour "${String(input.behavior)}"`)
   const ra = resolvePort(asm, input.a)
   const rb = resolvePort(asm, input.b)
   if (!ra) throw new Error(`connect: no port ${input.a.node}.${input.a.port}`)
@@ -201,14 +216,32 @@ export function connect(asm: Assembly, input: ConnectInput): Assembly {
     ;[ka, kb] = [kb, ka]
   }
   if (!compatible(input.behavior, ka, kb)) throw new Error(`connect: ${input.behavior} cannot join ${ka} to ${kb}`)
+  const { fastener, wire, belt } = input
+  if (fastener && input.behavior !== 'fastened') throw new Error('connect: only a fastened joint takes bolts')
+  if (wire && input.behavior !== 'wire') throw new Error('connect: only a wire connection takes a wire run')
+  if (belt && input.behavior !== 'belt') throw new Error('connect: only a belt connection takes belt data')
   if (input.behavior === 'fastened') {
-    if (!input.fastener?.bolt.fastener) throw new Error('connect: a fastened joint needs bolt hardware')
-    if (!(input.fastener.count >= 1) || !Number.isInteger(input.fastener.count)) throw new Error('connect: bolt count must be a whole number ≥ 1')
+    if (!fastener?.bolt?.fastener) throw new Error('connect: a fastened joint needs bolt hardware')
+    if (!wholeAtLeast1(fastener.count)) throw new Error('connect: bolt count must be a whole number ≥ 1')
+    if (fastener.spacingM !== undefined && !positive(fastener.spacingM)) throw new Error('connect: bolt spacing must be a finite length > 0 m')
+    if (fastener.shearPlanes !== undefined && !wholeAtLeast1(fastener.shearPlanes)) throw new Error('connect: shear planes must be a whole number ≥ 1')
   }
-  if (input.fastener && input.behavior !== 'fastened') throw new Error('connect: only a fastened joint takes bolts')
-  if (input.wire && input.behavior !== 'wire') throw new Error('connect: only a wire connection takes a wire run')
-  if (input.belt && input.behavior !== 'belt') throw new Error('connect: only a belt connection takes belt data')
-  if (input.behavior === 'belt' && !input.belt) throw new Error('connect: a belt needs its tension and friction')
+  if (wire) {
+    if (!isAwg(wire.awg)) throw new Error(`connect: wire gauge must be a whole AWG from ${AWG_RANGE.min} to ${AWG_RANGE.max}`)
+    if (!positive(wire.lengthM)) throw new Error('connect: wire length must be a finite length > 0 m')
+  }
+  if (input.behavior === 'belt') {
+    if (!belt) throw new Error('connect: a belt needs its tension and friction')
+    if (!finite(belt.pretensionN) || belt.pretensionN < 0) throw new Error('connect: belt pretension must be a finite force ≥ 0 N')
+    if (!positive(belt.frictionCoeff)) throw new Error('connect: belt friction coefficient must be finite and > 0')
+    if (!positive(belt.wrapRad)) throw new Error('connect: belt wrap angle must be finite and > 0 rad')
+  }
+  return { a, b }
+}
+
+/** Join two ports. Checks the ports exist, their kinds suit the behaviour and the hardware is there. */
+export function connect(asm: Assembly, input: ConnectInput): Assembly {
+  const { a, b } = validateConnection(asm, input)
   const id = input.id ?? nextId(asm, `${a.node}.${a.port}~${b.node}.${b.port}`)
   checkId(id, 'connection')
   if (asm.connections.some((c) => c.id === id)) throw new Error(`connection "${id}" already exists`)
@@ -256,8 +289,14 @@ export function packSubAssembly(
   const innerNodes = asm.nodes.filter((n) => inside.has(n.id)).map((n) => ({ ...n, pose: composePose(toLocal, n.pose) }))
   const exposed: ExposedPort[] = []
   const expose = (ref: PortRef): PortRef => {
-    const id = `${ref.node}.${ref.port}`
-    if (!exposed.some((e) => e.id === id)) exposed.push({ id, node: ref.node, port: ref.port })
+    // One exposed port per inner port. Ids are "node.port", which can collide ("a" + "b.pos" and
+    // "a.b" + "pos"); a clash with a different inner port gets a numbered id instead.
+    const same = exposed.find((e) => e.node === ref.node && e.port === ref.port)
+    if (same) return { node: subId, port: same.id }
+    const base = `${ref.node}.${ref.port}`
+    let id = base
+    for (let k = 2; exposed.some((e) => e.id === id); k++) id = `${base}#${k}`
+    exposed.push({ id, node: ref.node, port: ref.port })
     return { node: subId, port: id }
   }
   const innerConns: Connection[] = []

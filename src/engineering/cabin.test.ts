@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
-  type Assembly, cabinPowerHeatingBlueprint, connect, createMachineRuntime, type Probe, unpackSubAssembly,
+  type Assembly, cabinBlueprint, cabinPowerHeatingBlueprint, connect, createMachineRuntime, type Probe, unpackSubAssembly,
 } from './index'
 
 const cold = { ambientTempC: -30, windSpeedMs: 10 }
@@ -97,5 +97,26 @@ describe('cabin power and heating at −30 °C', () => {
     expect(f!.t).toBeGreaterThan(0.5)
     expect(f!.t).toBeLessThan(10)
     expect(probe(over, 'cabin/heater').powerW!).toBeLessThan(1)
+  })
+
+  test('a pure-integral thermostat saturates to full heat at once, and never winds up past it', () => {
+    // kp = 0, ki = 1 at −30 °C: 45 K of error integrates past full output in the first second. Clamping
+    // used to throw the whole increment away and leave the output at 0 for ever.
+    const rt = createMachineRuntime(cabinBlueprint({ kp: 0, ki: 1 }), { maxSubstepS: 1, env: { ambientTempC: -30 } })
+    rt.step(2)
+    expect(probe(rt, 'thermostat').signal).toEqual({ value: 1, valid: true })
+    expect(rt.state.integral.get('thermostat')).toBe(1)
+    expect(probe(rt, 'heater').powerW!).toBeGreaterThan(1000)
+    let warmest = -Infinity
+    for (let k = 0; k < 60; k++) {
+      rt.step(60)
+      expect(rt.state.integral.get('thermostat')!).toBeLessThanOrEqual(1)
+      expect(rt.state.integral.get('thermostat')!).toBeGreaterThanOrEqual(0)
+      warmest = Math.max(warmest, probe(rt, 'air').temperatureC)
+    }
+    expect(warmest).toBeGreaterThan(10)
+    // Once past the set point, the clamped integral unwinds at once and the heater backs off.
+    rt.step(4 * 3600)
+    expect(probe(rt, 'air').temperatureC).toBeLessThan(20)
   })
 })

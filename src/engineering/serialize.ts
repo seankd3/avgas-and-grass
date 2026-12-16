@@ -5,7 +5,7 @@
 
 import { buildPart, type ParamValue, type PartSpec } from './catalog'
 import {
-  addNode, type Assembly, type Behavior, type ComponentNode, connect, emptyAssembly, exposePort, partNode, subAssemblyNode,
+  addNode, type Assembly, type Behavior, BEHAVIORS, type ComponentNode, connect, emptyAssembly, exposePort, partNode, subAssemblyNode,
 } from './graph'
 import type { Pose } from './math'
 
@@ -73,14 +73,12 @@ function obj(v: unknown, path: string, required: string[], optional: string[] = 
   if (typeof v !== 'object' || v === null || Array.isArray(v)) bad(path, 'expected an object')
   const o = v as Record<string, unknown>
   for (const k of Object.keys(o)) if (!required.includes(k) && !optional.includes(k)) bad(path, `unknown key "${k}"`)
-  for (const k of required) if (!(k in o)) bad(path, `missing "${k}"`)
+  for (const k of required) if (!Object.hasOwn(o, k)) bad(path, `missing "${k}"`)
   return o
 }
 const str = (v: unknown, path: string) => (typeof v === 'string' && v.length > 0 ? v : bad(path, 'expected a non-empty string'))
 const fin = (v: unknown, path: string) => (typeof v === 'number' && Number.isFinite(v) ? v : bad(path, 'expected a finite number'))
 const arr = (v: unknown, path: string) => (Array.isArray(v) ? v : bad(path, 'expected an array'))
-
-const BEHAVIORS: readonly Behavior[] = ['fixed', 'fastened', 'hinge', 'slider', 'gear', 'belt', 'cable', 'wire', 'hose', 'signal']
 
 function loadPose(v: unknown, path: string): Pose {
   const o = obj(v, path, ['position', 'quaternion'])
@@ -131,7 +129,7 @@ function load(v: unknown, path: string): Assembly {
     const cp = `${path}.connections[${i}]`
     const c = obj(cv, cp, ['id', 'a', 'b', 'behavior'], ['fastener', 'wire', 'belt'])
     const behavior = c.behavior as Behavior
-    if (!BEHAVIORS.includes(behavior)) bad(`${cp}.behavior`, `unknown behaviour "${String(c.behavior)}"`)
+    if (!(BEHAVIORS as readonly unknown[]).includes(behavior)) bad(`${cp}.behavior`, `unknown behaviour "${String(c.behavior)}"`)
     const input: Parameters<typeof connect>[1] & { fastener?: unknown } = {
       id: str(c.id, `${cp}.id`), a: loadRef(c.a, `${cp}.a`), b: loadRef(c.b, `${cp}.b`), behavior,
     }

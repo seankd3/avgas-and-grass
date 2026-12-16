@@ -77,10 +77,35 @@ type Joint = {
   a: FlatPart
   b: FlatPart
   point: Vec3
+  /** n points from the a side toward the b side, so pulling b away from a along n is tension. */
   frame: [Vec3, Vec3, Vec3] // n, t1, t2
   kt: Vec3
   kr: Vec3
   conn: CompiledAssembly['connections'][number]
+}
+
+const FLAT = new Set(['face', 'mount'])
+
+/**
+ * The joint's separation direction, from the a side toward the b side, decided by the physical parts
+ * and never by which one the connection names first: a face's outward normal points at what it
+ * touches, and a hole or bore axis (which has no inside) is turned toward the side b's body sits on.
+ * Writing the joint (b, a) gives exactly the opposite direction.
+ */
+function separation(a: FlatPart, wa: { port: { kind: string }; normal: Vec3 }, b: FlatPart, wb: { port: { kind: string }; normal: Vec3 }): Vec3 {
+  const towardB = sub(b.com, a.com)
+  const contribution = (w: typeof wa, outOfA: boolean): Vec3 => {
+    const n = normalize(w.normal)
+    if (FLAT.has(w.port.kind)) return outOfA ? n : scale(n, -1)
+    return dot(towardB, n) >= 0 ? n : scale(n, -1)
+  }
+  // A mating face defines the contact plane; hole axes are used only where no face is involved.
+  const flat = [FLAT.has(wa.port.kind), FLAT.has(wb.port.kind)]
+  const use = flat[0] || flat[1] ? flat : [true, true]
+  let sum: Vec3 = [0, 0, 0]
+  if (use[0]) sum = add(sum, contribution(wa, true))
+  if (use[1]) sum = add(sum, contribution(wb, false))
+  return length(sum) > 1e-9 ? normalize(sum) : contribution(wa, true)
 }
 
 const skew = (r: Vec3) => [0, -r[2], r[1], r[2], 0, -r[0], -r[1], r[0], 0]
@@ -167,9 +192,11 @@ export function evaluateLoads(compiled: CompiledAssembly, lc: LoadCase = {}): Lo
   for (const c of structural) {
     const a = compiled.byPath.get(c.a.part)!, b = compiled.byPath.get(c.b.part)!
     if (!reached.has(a.path) || !reached.has(b.path)) continue
-    const wa = worldPort(a, c.a.port)
-    const nrm = normalize(wa.normal)
-    const t1 = normalize(sub(wa.tangent, scale(nrm, dot(wa.tangent, nrm))))
+    const wa = worldPort(a, c.a.port), wb = worldPort(b, c.b.port)
+    const nrm = separation(a, wa, b, wb)
+    let t1 = sub(wa.tangent, scale(nrm, dot(wa.tangent, nrm)))
+    if (length(t1) < 1e-6) t1 = sub(wb.tangent, scale(nrm, dot(wb.tangent, nrm)))
+    t1 = normalize(t1)
     const t2 = cross(nrm, t1)
     const bolts = c.source.fastener?.count ?? 1
     let kt: Vec3 = [1e9, 1e9, 1e9], kr: Vec3 = [1e8, 1e8, 1e8]
@@ -180,7 +207,8 @@ export function evaluateLoads(compiled: CompiledAssembly, lc: LoadCase = {}): Lo
       kt = axial ? [1e-3, 1e9, 1e9] : [1e9, 1e-3, 1e9]
     }
     joints.push({
-      id: c.id, i: index.get(a.path) ?? -1, j: index.get(b.path) ?? -1, a, b, point: wa.position,
+      // Midway between the two ports, so the moments are the same whichever end is named first.
+      id: c.id, i: index.get(a.path) ?? -1, j: index.get(b.path) ?? -1, a, b, point: scale(add(wa.position, wb.position), 0.5),
       frame: [nrm, t1, t2], kt, kr, conn: c,
     })
   }
@@ -307,6 +335,7 @@ const isWood = (p: FlatPart) => materialAtTemp(p.spec.material, 20).family === '
 
 function checkJoint(jt: Joint, force: Vec3, moment: Vec3, tempC: number): JointReport {
   const [nrm] = jt.frame
+  // `force` acts on b; nrm points from a to b, so a pull on b back toward a is a tension.
   const axial = dot(force, nrm)
   const tension = Math.max(0, -axial)
   const shear = length(sub(force, scale(nrm, axial)))
@@ -363,7 +392,7 @@ function checkJoint(jt: Joint, force: Vec3, moment: Vec3, tempC: number): JointR
   if (slipping && shearSF < 1)
     return { ...report, status: 'failed', cause: `bolt sheared: ${(vBolt / 1000).toFixed(2)} kN per bolt against ${(shearCapacity / 1000).toFixed(2)} kN shank shear strength${brittle}` }
   if (boltTension > boltMat.ultimateMPa * 1e6 * at)
-    return { ...report, status: 'failed', cause: `bolt snapped in tension: ${(boltTension / 1000).toFixed(2)} kN against ${(boltMat.ultimateMPa * at).toFixed(2)} kN${brittle}` }
+    return { ...report, status: 'failed', cause: `bolt snapped in tension: ${(boltTension / 1000).toFixed(2)} kN against ${((boltMat.ultimateMPa * 1e6 * at) / 1000).toFixed(2)} kN${brittle}` }
   if (slipping && bearingSF < 1)
     return { ...report, status: 'failed', cause: `hole tore out: bolt bearing crushed ${bearingPart}` }
   if (boltTension > yieldTension)

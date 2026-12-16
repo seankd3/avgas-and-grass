@@ -100,4 +100,30 @@ describe('catalogue', () => {
     expect(() => E.spurGear({ teeth: 10, moduleMm: 1, faceWidthMm: 5, boreMm: 12 })).toThrow(/bore larger than the root circle/)
     expect(() => E.buildPart('warp-core', {})).toThrow(/unknown part type/)
   })
+
+  test('only real materials and declared params get in: prototype keys are not names', () => {
+    for (const name of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+      expect(E.isMaterialId(name), name).toBe(false)
+      expect(() => E.material(name as E.MaterialId), name).toThrow(/unknown material/)
+      expect(() => E.insulatedPanel({ widthM: 1, heightM: 1, core: name as E.MaterialId }), name).toThrow(/unknown material/)
+      expect(() => E.buildPart('shaft', { diameterMm: 25, lengthM: 0.5, [name]: 1 }), name).toThrow(new RegExp(`unknown param "${name}"`))
+    }
+    // JSON makes "__proto__" an own key; it is refused like any other stray key.
+    expect(() => E.buildPart('shaft', JSON.parse('{"diameterMm": 25, "lengthM": 0.5, "__proto__": {"material": "copper"}}'))).toThrow(/unknown param "__proto__"/)
+  })
+
+  test('a shared part spec cannot be changed by anyone holding it', () => {
+    const spec = E.spurGear({ teeth: 30, moduleMm: 2, faceWidthMm: 20, boreMm: 20 })
+    const before = JSON.stringify(spec)
+    expect(() => (spec.ports as E.Port[]).push(spec.ports[0])).toThrow(TypeError)
+    expect(() => ((spec.ports[0].position as number[])[0] = 5)).toThrow(TypeError)
+    expect(() => ((spec.ports[1] as { pitchRadiusM: number }).pitchRadiusM = 1)).toThrow(TypeError)
+    expect(() => ((spec.inertia as number[])[0] = 1)).toThrow(TypeError)
+    expect(() => ((spec.com as number[])[1] = 1)).toThrow(TypeError)
+    expect(() => (spec.mechanical as unknown as { rotorPorts: string[] }).rotorPorts.push('x')).toThrow(TypeError)
+    expect(() => ((spec.params as Record<string, unknown>).teeth = 31)).toThrow(TypeError)
+    const again = E.spurGear({ teeth: 30, moduleMm: 2, faceWidthMm: 20, boreMm: 20 })
+    expect(again).toBe(spec)
+    expect(JSON.stringify(again)).toBe(before)
+  })
 })

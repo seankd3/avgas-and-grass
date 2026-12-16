@@ -104,7 +104,8 @@ export function checkConnection(c: Pick<FlatConnection, 'id' | 'behavior' | 'sou
       const slack = Math.max(0, Math.min(a.port.boltDiameterMm ?? 0, b.port.boltDiameterMm ?? 0) - (bolt?.diameterMm ?? 0))
       if (off * 1000 > slack + 0.25) issues.push({ severity: 'error', message: `holes miss each other by ${fmt(off * 1000)} mm` })
       if (bolt) {
-        const grip = ((a.port.thicknessMm ?? 0) + (b.port.thicknessMm ?? 0))
+        const depth = (p: Port) => p.gripMm ?? p.thicknessMm ?? 0
+        const grip = depth(a.port) + depth(b.port)
         const needed = grip + 0.85 * bolt.diameterMm + 0.18 * bolt.diameterMm * 2
         if (bolt.lengthMm < needed) issues.push({ severity: 'error', message: `bolt too short: ${fmt(bolt.lengthMm)} mm for a ${fmt(grip)} mm grip plus nut and washers (${fmt(needed)} mm)` })
       }
@@ -116,23 +117,42 @@ export function checkConnection(c: Pick<FlatConnection, 'id' | 'behavior' | 'sou
     const gap = Math.abs(dot(sub(b.position, a.position), a.normal))
     if (gap > 1e-3) issues.push({ severity: 'warning', message: `faces ${fmt(gap * 1000)} mm apart` })
   }
-  if (c.behavior === 'gear') {
-    const ma = a.port.moduleMm, mb = b.port.moduleMm
-    if (ma !== undefined && mb !== undefined && Math.abs(ma - mb) > 1e-6)
-      issues.push({ severity: 'error', message: `gears will not mesh: module ${fmt(ma)} against ${fmt(mb)}` })
-    const tilt = axisAngle(a.normal, b.normal)
-    if (tilt > 0.5 * DEG) issues.push({ severity: 'error', message: `binding: gear axes ${fmt(tilt / DEG)}° out of parallel` })
-    const want = (a.port.pitchRadiusM ?? 0) + (b.port.pitchRadiusM ?? 0)
-    const have = length(reject(sub(b.position, a.position), normalize(a.normal)))
-    const tol = 0.1 * (ma ?? 1) * 1e-3
-    if (have < want - tol) issues.push({ severity: 'error', message: `binding: gear centres ${fmt((want - have) * 1000)} mm too close` })
-    else if (have > want + tol) issues.push({ severity: 'error', message: `teeth will skip: gear centres ${fmt((have - want) * 1000)} mm too far apart` })
-  }
+  if (c.behavior === 'gear') issues.push(...gearMeshIssues(a, b))
   if (c.behavior === 'belt') {
     const tilt = axisAngle(a.normal, b.normal)
     if (tilt > 1 * DEG) issues.push({ severity: 'warning', message: `belt runs off: pulleys ${fmt(tilt / DEG)}° out of parallel` })
   }
   return tag(issues)
+}
+
+/**
+ * Whether two spur gears really mesh: one module, parallel axes, centres one pitch radius each apart,
+ * and faces that overlap along the axis. Any error here means the teeth do not engage at all.
+ */
+export function gearMeshIssues(a: WorldPort, b: WorldPort): Issue[] {
+  const issues: Issue[] = []
+  const ma = a.port.moduleMm, mb = b.port.moduleMm
+  if (ma !== undefined && mb !== undefined && Math.abs(ma - mb) > 1e-6)
+    issues.push({ severity: 'error', message: `gears will not mesh: module ${fmt(ma)} against ${fmt(mb)}` })
+  const tilt = axisAngle(a.normal, b.normal)
+  if (tilt > 0.5 * DEG) issues.push({ severity: 'error', message: `binding: gear axes ${fmt(tilt / DEG)}° out of parallel` })
+  const axis = normalize(a.normal)
+  const apart = sub(b.position, a.position)
+  const want = (a.port.pitchRadiusM ?? 0) + (b.port.pitchRadiusM ?? 0)
+  const have = length(reject(apart, axis))
+  const tol = 0.1 * (ma ?? 1) * 1e-3
+  if (have < want - tol) issues.push({ severity: 'error', message: `binding: gear centres ${fmt((want - have) * 1000)} mm too close` })
+  else if (have > want + tol) issues.push({ severity: 'error', message: `teeth will skip: gear centres ${fmt((have - want) * 1000)} mm too far apart` })
+  // Each port sits mid-face: the faces overlap where the axial offset is under half their widths' sum.
+  const wa = a.port.faceWidthMm, wb = b.port.faceWidthMm
+  if (wa !== undefined && wb !== undefined) {
+    const offsetMm = Math.abs(dot(apart, axis)) * 1000
+    const overlapMm = Math.min((wa + wb) / 2 - offsetMm, wa, wb)
+    if (overlapMm <= 0) issues.push({ severity: 'error', message: `gears will not mesh: faces ${fmt(-overlapMm)} mm apart along the axis` })
+    else if (overlapMm < Math.min(wa, wb) - 1e-6)
+      issues.push({ severity: 'warning', message: `partial mesh: only ${fmt(overlapMm)} mm of face engaged` })
+  }
+  return issues
 }
 
 // ───────────────────────────── snapping ─────────────────────────────

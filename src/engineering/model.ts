@@ -8,6 +8,7 @@ import type { CompiledAssembly, FlatPart } from './compile'
 import { worldPort } from './compile'
 import { material } from './materials'
 import { dot, normalize, rotate, type Vec3 } from './math'
+import { gearMeshIssues } from './snap'
 
 export type Env = {
   readonly ambientTempC: number
@@ -216,6 +217,14 @@ export function buildModel(compiled: CompiledAssembly): MachineModel {
     }
     const pa = part(c.a.part), pb = part(c.b.part)
     const wa = worldPort(pa, c.a.port), wb = worldPort(pb, c.b.port)
+    if (c.behavior === 'gear') {
+      // Teeth that do not engage (wrong module, skewed, off centre, faces apart) transmit nothing.
+      const miss = gearMeshIssues(wa, wb).filter((i) => i.severity === 'error')
+      if (miss.length) {
+        issues.push(`${c.id}: no mesh, no drive: ${miss.map((i) => i.message).join('; ')}`)
+        continue
+      }
+    }
     const ra = wa.port.pitchRadiusM ?? 0, rb = wb.port.pitchRadiusM ?? 0
     // Spin about each port's own axis, expressed in its group's axis.
     const sa = Math.sign(dot(wa.normal, groups[ga].axis) || 1)

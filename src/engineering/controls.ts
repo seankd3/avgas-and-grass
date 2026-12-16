@@ -90,13 +90,16 @@ export function stepControls(model: MachineModel, state: MachineState, dt: numbe
           const err = s.setpoint - x.value
           const prevPv = state.previous.get(c.part) ?? x.value
           const deriv = -(x.value - prevPv) / dt
-          let integral = (state.integral.get(c.part) ?? 0) + err * dt
-          let u = s.kp * err + s.ki * integral + s.kd * deriv
-          // Anti-windup: stop integrating into a saturated output.
-          if (u > s.outMax || u < s.outMin) {
-            integral -= err * dt
-            u = Math.max(s.outMin, Math.min(s.outMax, s.kp * err + s.ki * integral + s.kd * deriv))
-          }
+          // The integral term itself (ki·∫e dt) is the state, so it can be clamped in output units.
+          const pd = s.kp * err + s.kd * deriv
+          const before = state.integral.get(c.part) ?? 0
+          let integral = before + s.ki * err * dt
+          // Anti-windup by clamping: integrate only up to where the output saturates (never push it
+          // further in), and never let the integral term alone leave the output range.
+          if (pd + integral > s.outMax) integral = Math.min(integral, Math.max(before, s.outMax - pd))
+          else if (pd + integral < s.outMin) integral = Math.max(integral, Math.min(before, s.outMin - pd))
+          integral = Math.max(s.outMin, Math.min(s.outMax, integral))
+          const u = Math.max(s.outMin, Math.min(s.outMax, pd + integral))
           state.integral.set(c.part, integral)
           state.previous.set(c.part, x.value)
           state.signal.set(c.part, { value: u, valid: true })

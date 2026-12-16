@@ -73,16 +73,119 @@ export function stepMechanical(model: MachineModel, state: MachineState, dt: num
     loads[p.group].coulomb += p.massKg * g0 * p.frictionCoeff * Math.cos(p.slopeRad) * p.radiusM
     loads[p.group].inertia += p.massKg * p.radiusM ** 2
   })
-  // Slipping belts rub at their limit, opposing the slip.
+  // Slipping belts rub at their limit, opposing the slip. `rubbing` is the torque each puts on pulley b.
+  const rubbing = new Float64Array(model.couplings.length)
+  const rub = (k: number, torqueOnB: number) => {
+    const c = model.couplings[k]
+    rubbing[k] = torqueOnB
+    loads[c.b].tau += torqueOnB
+    loads[c.a].tau -= c.ratio * torqueOnB
+  }
   model.couplings.forEach((c, k) => {
-    if (!state.slipping[k] || state.broken[k]) return
-    const slip = state.omega[c.b] - c.ratio * state.omega[c.a]
-    const s = Math.sign(slip)
-    loads[c.b].tau -= s * c.limitNm
-    loads[c.a].tau += c.ratio * s * c.limitNm
+    if (state.slipping[k] && !state.broken[k]) rub(k, -Math.sign(state.omega[c.b] - c.ratio * state.omega[c.a]) * c.limitNm)
   })
 
-  // Drives: groups joined by locked couplings, each with ω_g = n_g·ω_root.
+  // Solve the drives with the belts that grip. A gripping belt asked for more than it can carry slips
+  // on this very step, rubbing at its limit in the direction it was asked to drive, and the drives are
+  // solved again without it: a belt never transmits more than its capstan limit, even for one step.
+  const old = Float64Array.from(state.omega)
+  const wasSlipping = Uint8Array.from(state.slipping)
+  let plan = solveDrives(model, state, loads, old, dt)
+  for (;;) {
+    let slipped = false
+    model.couplings.forEach((c, k) => {
+      if (c.kind !== 'belt' || !plan.locked[k]) return
+      const needed = transmitted(model, plan, loads, old, k, dt)
+      if (Math.abs(needed) <= c.limitNm) return
+      state.slipping[k] = 1
+      rub(k, Math.sign(needed) * c.limitNm)
+      slipped = true
+    })
+    if (!slipped) break
+    plan = solveDrives(model, state, loads, old, dt)
+  }
+  for (const id of plan.binding)
+    for (const g of plan.drives[id]) for (const m of G[g].members) fail(state, m.part, 'drivetrain binds: its gear ratios disagree around a loop')
+  state.omega.set(plan.omega)
+
+  // Bearing losses become heat.
+  model.bearings.forEach((b, k) => {
+    const loss = bearingTorque[k] * Math.abs(state.omega[b.group])
+    state.bearingLossW.set(b.part, loss)
+    if (loss > 0) addHeat(state, b.part, loss)
+  })
+
+  // What each coupling transmits: a locked one the torque the far side needs to follow (J·α − Q);
+  // a slipping belt its rubbing torque, until the pulleys come back into step and it grips again.
+  model.couplings.forEach((c, k) => {
+    if (!plan.locked[k]) {
+      state.couplingTorque[k] = state.slipping[k] && !state.broken[k] ? rubbing[k] : 0
+      const slip = state.omega[c.b] - c.ratio * state.omega[c.a]
+      const before = old[c.b] - c.ratio * old[c.a]
+      // A belt that slipped on an earlier step grips again once the pulleys are back in step.
+      if (wasSlipping[k] && state.slipping[k] && (Math.abs(slip) < 0.05 || Math.sign(slip) !== Math.sign(before))) state.slipping[k] = 0
+      return
+    }
+    const torque = transmitted(model, plan, loads, old, k, dt)
+    state.couplingTorque[k] = torque
+    if (c.kind === 'gear' && Math.abs(torque) > c.limitNm) {
+      state.broken[k] = 1
+      fail(state, c.partB, `gear tooth broke: ${Math.abs(torque).toFixed(0)} N·m past its ${c.limitNm.toFixed(0)} N·m Lewis bending limit`)
+    }
+  })
+
+  // Payloads follow the drum: reel-in speed, cable tension, breaking load. The rope is only so long:
+  // fully reeled in, the sled is hard against the drum and the stop's reaction is the rope's tension.
+  model.payloads.forEach((p, k) => {
+    if (state.snapped[k]) return
+    const reel = p.sign * state.omega[p.group]
+    const a = (p.sign * (state.omega[p.group] - old[p.group]) / dt) * p.radiusM
+    const v = reel * p.radiusM
+    const fr = p.massKg * g0 * p.frictionCoeff * Math.cos(p.slopeRad)
+    const along = p.massKg * g0 * Math.sin(p.slopeRad)
+    const stop = plan.stops.get(k)
+    // Reeled fully in, the drum's pull against the stop is the tension; paid fully out, the rope's
+    // anchored end holds the sled where it stands.
+    const tension = stop?.end === 'in'
+      ? Math.max(0, along - (p.sign * stop.reactionNm) / p.radiusM)
+      : stop?.end === 'out'
+        ? Math.max(0, along)
+        : Math.max(0, p.massKg * (g0 * Math.sin(p.slopeRad) + a) + (v !== 0 ? Math.sign(v) * fr : 0))
+    state.payloadSpeed[k] = v
+    state.payloadM[k] = Math.max(0, Math.min(p.cableLengthM, state.payloadM[k] + v * dt))
+    state.cableTension[k] = tension
+    if (tension > p.breakN) {
+      state.snapped[k] = 1
+      state.cableTension[k] = 0
+      fail(state, p.drum, `cable snapped: ${(tension / 1000).toFixed(1)} kN past its ${(p.breakN / 1000).toFixed(1)} kN breaking strength`)
+    }
+  })
+}
+
+type DrivePlan = {
+  readonly locked: readonly boolean[]
+  /** Each group's speed as a multiple of its drive's root speed. */
+  readonly n: Float64Array
+  readonly drive: Int32Array
+  readonly drives: readonly number[][]
+  readonly binding: ReadonlySet<number>
+  /** Group speeds at the end of the step. */
+  readonly omega: Float64Array
+  /** Torque each group takes from a cable end-stop, about its own axis. */
+  readonly stopTau: Float64Array
+  /** Payloads held at a cable end this step, with the stop's torque on their drum (drum axis). */
+  readonly stops: ReadonlyMap<number, { end: 'in' | 'out'; reactionNm: number }>
+  /** Drives held at a cable end-stop this step: they carry steady torques, not their arrest. */
+  readonly atStop: ReadonlySet<number>
+}
+
+/**
+ * Groups joined by gripping couplings turn as one drive (ω_g = n_g·ω_root); integrate each drive
+ * linearly-implicitly, holding it at a cable's end-stop if it would reel past one. Pure: the state's
+ * speeds are not touched, so the caller can re-plan after a belt slips.
+ */
+function solveDrives(model: MachineModel, state: MachineState, loads: readonly GroupLoad[], old: Float64Array, dt: number): DrivePlan {
+  const G = model.groups
   const locked = model.couplings.map((_, k) => !state.slipping[k] && !state.broken[k])
   const n = new Float64Array(G.length)
   const drive = new Int32Array(G.length).fill(-1)
@@ -113,14 +216,13 @@ export function stepMechanical(model: MachineModel, state: MachineState, dt: num
     drives.push(members)
   }
 
-  const old = Float64Array.from(state.omega)
+  const omega = new Float64Array(G.length)
+  const stopTau = new Float64Array(G.length)
+  const stops = new Map<number, { end: 'in' | 'out'; reactionNm: number }>()
+  const atStop = new Set<number>()
   drives.forEach((members, id) => {
+    if (binding.has(id)) return // jammed: every member stays at 0
     const root = members[0]
-    if (binding.has(id)) {
-      for (const g of members) state.omega[g] = 0
-      for (const g of members) for (const m of G[g].members) fail(state, m.part, 'drivetrain binds: its gear ratios disagree around a loop')
-      return
-    }
     let J = 0, Q = 0, B = 0, C = 0
     for (const g of members) {
       const l = loads[g]
@@ -129,7 +231,7 @@ export function stepMechanical(model: MachineModel, state: MachineState, dt: num
       B += l.damping * n[g] * n[g]
       C += l.coulomb * Math.abs(n[g])
     }
-    const w = state.omega[root]
+    const w = old[root]
     const denom = Math.max(J + dt * B, 1e-12)
     let next: number
     if (w === 0 && Math.abs(Q) <= C) next = 0
@@ -138,68 +240,55 @@ export function stepMechanical(model: MachineModel, state: MachineState, dt: num
       next = w + (dt * (Q - dir * C)) / denom
       if (w !== 0 && Math.sign(next) !== Math.sign(w) && Math.abs(Q) <= C) next = 0
     }
-    for (const g of members) state.omega[g] = n[g] * next
+    // Cable end-stops: reeled fully in, or paid fully out, the drum turns no further that way.
+    let held: { k: number; end: 'in' | 'out' } | undefined
+    model.payloads.forEach((p, k) => {
+      if (state.snapped[k] || drive[p.group] !== id) return
+      const perRoot = p.sign * n[p.group] * p.radiusM // reel-in speed per unit root speed
+      if (perRoot === 0) return
+      const v = perRoot * next
+      const most = (p.cableLengthM - state.payloadM[k]) / dt
+      const least = -state.payloadM[k] / dt
+      if (v > most) (next = most / perRoot), (held = { k, end: 'in' })
+      else if (v < least) (next = least / perRoot), (held = { k, end: 'out' })
+    })
+    if (held) {
+      // The hook's buffer takes the drive's run-on into the stop; what the stop, rope and gears then
+      // carry is the drive's steady pull against it (a stalled winch), not a one-step impact that
+      // would depend on the step length.
+      const reaction = -Q
+      const g = model.payloads[held.k].group
+      stopTau[g] = reaction / n[g]
+      stops.set(held.k, { end: held.end, reactionNm: reaction / n[g] })
+      atStop.add(id)
+    }
+    for (const g of members) omega[g] = n[g] * next
   })
-
-  // Bearing losses become heat.
-  model.bearings.forEach((b, k) => {
-    const loss = bearingTorque[k] * Math.abs(state.omega[b.group])
-    state.bearingLossW.set(b.part, loss)
-    if (loss > 0) addHeat(state, b.part, loss)
-  })
-
-  // What each locked coupling transmits: the torque the far side needs to follow (J·α − Q).
-  model.couplings.forEach((c, k) => {
-    if (!locked[k]) {
-      state.couplingTorque[k] = state.slipping[k] ? Math.sign(state.omega[c.b] - c.ratio * state.omega[c.a]) * -c.limitNm : 0
-      if (state.slipping[k] && Math.abs(state.omega[c.b] - c.ratio * state.omega[c.a]) < 0.05) state.slipping[k] = 0
-      return
-    }
-    const id = drive[c.b]
-    const side = new Set([c.b])
-    const queue = [c.b]
-    while (queue.length) {
-      const g = queue.pop()!
-      model.couplings.forEach((d, j) => {
-        if (j === k || !locked[j]) return
-        const other = d.a === g ? d.b : d.b === g ? d.a : -1
-        if (other >= 0 && !side.has(other) && drive[other] === id) side.add(other), queue.push(other)
-      })
-    }
-    const root = drives[id][0]
-    const alpha = (state.omega[root] - old[root]) / dt
-    let JS = 0, QS = 0
-    for (const g of side) {
-      JS += loads[g].inertia * n[g] * n[g]
-      QS += loads[g].tau * n[g] - Math.sign(state.omega[root]) * loads[g].coulomb * Math.abs(n[g])
-    }
-    const torque = (JS * alpha - QS) / n[c.b]
-    state.couplingTorque[k] = torque
-    if (Math.abs(torque) > c.limitNm) {
-      if (c.kind === 'belt') state.slipping[k] = 1
-      else {
-        state.broken[k] = 1
-        fail(state, c.partB, `gear tooth broke: ${Math.abs(torque).toFixed(0)} N·m past its ${c.limitNm.toFixed(0)} N·m Lewis bending limit`)
-      }
-    }
-  })
-
-  // Payloads follow the drum: reel-in speed, cable tension, breaking load.
-  model.payloads.forEach((p, k) => {
-    if (state.snapped[k]) return
-    const reel = p.sign * state.omega[p.group]
-    const a = (p.sign * (state.omega[p.group] - old[p.group]) / dt) * p.radiusM
-    const v = reel * p.radiusM
-    const fr = p.massKg * g0 * p.frictionCoeff * Math.cos(p.slopeRad)
-    const tension = Math.max(0, p.massKg * (g0 * Math.sin(p.slopeRad) + a) + (v !== 0 ? Math.sign(v) * fr : 0))
-    state.payloadSpeed[k] = v
-    state.payloadM[k] += v * dt
-    state.cableTension[k] = tension
-    if (tension > p.breakN) {
-      state.snapped[k] = 1
-      state.cableTension[k] = 0
-      fail(state, p.drum, `cable snapped: ${(tension / 1000).toFixed(1)} kN past its ${(p.breakN / 1000).toFixed(1)} kN breaking strength`)
-    }
-  })
+  return { locked, n, drive, drives, binding, omega, stopTau, stops, atStop }
 }
 
+/** Torque a gripping coupling must put into its b side for the far side to follow the plan (J·α − Q). */
+function transmitted(model: MachineModel, plan: DrivePlan, loads: readonly GroupLoad[], old: Float64Array, k: number, dt: number): number {
+  const c = model.couplings[k]
+  const id = plan.drive[c.b]
+  if (plan.binding.has(id)) return 0
+  const side = new Set([c.b])
+  const queue = [c.b]
+  while (queue.length) {
+    const g = queue.pop()!
+    model.couplings.forEach((d, j) => {
+      if (j === k || !plan.locked[j]) return
+      const other = d.a === g ? d.b : d.b === g ? d.a : -1
+      if (other >= 0 && !side.has(other) && plan.drive[other] === id) side.add(other), queue.push(other)
+    })
+  }
+  const root = plan.drives[id][0]
+  const alpha = plan.atStop.has(id) ? 0 : (plan.omega[root] - old[root]) / dt
+  const dir = Math.sign(plan.omega[root])
+  let JS = 0, QS = 0
+  for (const g of side) {
+    JS += loads[g].inertia * plan.n[g] * plan.n[g]
+    QS += (loads[g].tau + plan.stopTau[g]) * plan.n[g] - dir * loads[g].coulomb * Math.abs(plan.n[g])
+  }
+  return (JS * alpha - QS) / plan.n[c.b]
+}

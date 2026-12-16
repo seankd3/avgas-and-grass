@@ -94,16 +94,19 @@ export function cargoRackBlueprint(): Assembly {
     .part('bar-rear', bar, [-0.58, 0.03, 0], across)
     .snap('bar-front.hole-1', 'rail-left.hole-4', 'coaxial-bolts')
     .snap('bar-rear.hole-1', 'rail-left.hole-1', 'coaxial-bolts')
-    .bolt('bar-front.hole-1', 'rail-left.hole-4', bolt14())
-    .bolt('bar-front.hole-2', 'rail-right.hole-4', bolt14())
-    .bolt('bar-rear.hole-1', 'rail-left.hole-1', bolt14())
-    .bolt('bar-rear.hole-2', 'rail-right.hole-1', bolt14())
+  // A through-bolt spans both 1" tubes (50.8 mm) plus washers and nut: 2¾" (70 mm) bolts. The hardpoint
+  // mounts span one tube and a 6 mm plate: 1¾" (45 mm).
+  const through = bolt14(70)
+  b.bolt('bar-front.hole-1', 'rail-left.hole-4', through)
+    .bolt('bar-front.hole-2', 'rail-right.hole-4', through)
+    .bolt('bar-rear.hole-1', 'rail-left.hole-1', through)
+    .bolt('bar-rear.hole-2', 'rail-right.hole-1', through)
   for (const side of ['left', 'right'] as const)
     for (const h of [2, 3]) {
       const id = `mount-${side}-${h}`
       b.part(id, hardpoint({ widthMm: 50, thicknessMm: 6, holeMm: 6.35, material: 'steel-4130' }), [0, -0.05, side === 'left' ? -0.3 : 0.3])
         .snap(`${id}.hole`, `rail-${side}.hole-${h}`, 'coaxial-bolts')
-        .bolt(`${id}.hole`, `rail-${side}.hole-${h}`, bolt14())
+        .bolt(`${id}.hole`, `rail-${side}.hole-${h}`, bolt14(45))
     }
   return b.assembly
 }

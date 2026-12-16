@@ -60,12 +60,16 @@ export type MachineRuntime = {
   loads(env?: Partial<Env>): LoadReport
 }
 
+/** Most sub-steps one `step` call may take; a longer interval has to be advanced in parts. */
+export const MAX_SUBSTEPS_PER_STEP = 1_000_000
+
 export function createMachineRuntime(assembly: Assembly, opts: { maxSubstepS?: number; env?: Partial<Env> } = {}): MachineRuntime {
+  const maxSub = opts.maxSubstepS ?? 0.01
+  if (!Number.isFinite(maxSub) || maxSub <= 0) throw new RangeError(`createMachineRuntime: maxSubstepS must be a finite time > 0 s, not ${maxSub}`)
   const compiled = compileAssembly(assembly)
   const model = buildModel(compiled)
   let env: Env = { ...defaultEnv(), ...opts.env }
   const state = createState(model, env)
-  const maxSub = opts.maxSubstepS ?? 0.01
   let loadCache: { key: string; report: LoadReport } | undefined
 
   const loads = (e: Partial<Env> = {}) => {
@@ -133,9 +137,12 @@ export function createMachineRuntime(assembly: Assembly, opts: { maxSubstepS?: n
       return state.failures
     },
     step(dt, e = {}) {
-      env = { ...env, ...e }
-      if (!(dt > 0)) return
+      if (typeof dt !== 'number' || !Number.isFinite(dt) || dt < 0) throw new RangeError(`step: dt must be a finite time ≥ 0 s, not ${dt}`)
       const steps = Math.max(1, Math.ceil(dt / maxSub - 1e-9))
+      if (steps > MAX_SUBSTEPS_PER_STEP)
+        throw new RangeError(`step: ${dt} s at ${maxSub} s sub-steps is ${steps} sub-steps, over the ${MAX_SUBSTEPS_PER_STEP} limit; advance it in parts`)
+      env = { ...env, ...e }
+      if (dt === 0) return
       const h = dt / steps
       for (let k = 0; k < steps; k++) {
         state.heatIn.clear()

@@ -208,12 +208,12 @@ export const MATERIALS: Readonly<Record<MaterialId, Material>> = {
 }
 
 export const MATERIAL_IDS = Object.keys(MATERIALS) as MaterialId[]
-export const isMaterialId = (s: unknown): s is MaterialId => typeof s === 'string' && s in MATERIALS
+// Own keys only: "__proto__", "constructor" or "toString" are not materials.
+export const isMaterialId = (s: unknown): s is MaterialId => typeof s === 'string' && Object.hasOwn(MATERIALS, s)
 
 export function material(id: MaterialId): Material {
-  const mat = MATERIALS[id]
-  if (!mat) throw new Error(`unknown material "${id}"`)
-  return mat
+  if (!isMaterialId(id)) throw new Error(`unknown material "${String(id)}"`)
+  return MATERIALS[id]
 }
 
 export type MaterialAtTemp = Material & {

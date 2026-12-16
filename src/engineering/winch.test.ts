@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
-  battery, blueprint, cableDrum, cargoSled, cargoWinchBlueprint, compileAssembly, createMachineRuntime, dcMotor, type Probe,
-  pillowBlock, pulley, shaft,
+  add, type Assembly, battery, blueprint, cableDrum, cargoSled, cargoWinchBlueprint, compileAssembly, createMachineRuntime, dcMotor,
+  deserializeAssembly, findNode, type Probe, pillowBlock, pulley, rotate, serializeAssembly, setPose, shaft, wireRunMassKg,
 } from './index'
 
 const run = (sledKg: number, seconds = 3, opts: Parameters<typeof cargoWinchBlueprint>[0] = {}) => {
@@ -108,5 +108,139 @@ describe('belt drive', () => {
     const sm = slack.probe('motor') as Probe, sl = slack.probe('large') as Probe
     expect(sm.rpm! / Math.max(Math.abs(sl.rpm!), 1e-9)).toBeGreaterThan(10)
     expect((slack.probe('drum') as Probe).payloadSpeedMs!).toBeLessThanOrEqual(0)
+  })
+})
+
+describe('gears transmit only when their teeth engage', () => {
+  const drive = (asm: Assembly) => {
+    const rt = createMachineRuntime(asm, { maxSubstepS: 0.002, env: { ambientTempC: 15 } })
+    rt.setSwitch('switch', true)
+    rt.step(2)
+    return rt
+  }
+
+  test('a gear slid a metre along its axis meshes with nothing and drives nothing', () => {
+    const winch = cargoWinchBlueprint()
+    const gear = findNode(winch, 'gear-1')!
+    const axis = rotate(gear.pose.quaternion, [1, 0, 0])
+    const slid = setPose(winch, 'gear-1', { position: add(gear.pose.position, axis), quaternion: gear.pose.quaternion })
+    const issues = compileAssembly(slid).issues
+    expect(issues).toHaveLength(1)
+    expect(issues[0]).toMatchObject({ severity: 'error', connection: expect.stringContaining('gear-1.teeth') })
+    expect(issues[0].message).toMatch(/^gears will not mesh: faces 98[01](\.\d+)? mm apart along the axis/)
+    const rt = drive(slid)
+    expect(rt.model.couplings.map((c) => c.partB)).not.toContain('gear-1')
+    expect(rt.model.issues.some((i) => /pinion-1\.teeth.*no mesh, no drive/.test(i))).toBe(true)
+    expect(Math.abs((rt.probe('drum') as Probe).rpm!)).toBe(0)
+    expect(Math.abs((rt.probe('gear-1') as Probe).rpm!)).toBe(0)
+    expect(Math.abs((rt.probe('drum') as Probe).payloadSpeedMs!)).toBe(0)
+    expect(Math.abs((rt.probe('motor') as Probe).rpm!)).toBeGreaterThan(1000) // spinning free
+  })
+
+  test('a gear of the wrong module logs its mesh error and drives nothing', () => {
+    const doc = JSON.parse(serializeAssembly(cargoWinchBlueprint()))
+    doc.assembly.nodes.find((n: { id: string }) => n.id === 'gear-1').part.params.moduleMm = 2.1
+    const odd = deserializeAssembly(JSON.stringify(doc))
+    expect(compileAssembly(odd).issues.map((i) => i.message)).toContain('gears will not mesh: module 2 against 2.1')
+    const rt = drive(odd)
+    expect(rt.model.issues.some((i) => /no mesh, no drive: gears will not mesh: module 2 against 2.1/.test(i))).toBe(true)
+    expect(Math.abs((rt.probe('drum') as Probe).rpm!)).toBe(0)
+    expect(Math.abs((rt.probe('drum') as Probe).payloadSpeedMs!)).toBe(0)
+  })
+})
+
+describe('belt grip', () => {
+  // A motor and a driven idler, each with a 100 mm (r = 50 mm) pulley, joined by a belt.
+  const beltPair = (pretensionN: number) =>
+    blueprint('belt pair')
+      .part('battery', battery({ chemistry: 'lead-acid', nominalV: 12, capacityAh: 70 }), [0, 0, -0.5])
+      .part('motor', dcMotor({ kvRpmPerV: 420, armatureOhm: 0.03, maxCurrentA: 400, massKg: 6, shaftMm: 12.7 }))
+      .part('drive', pulley({ radiusM: 0.05, widthMm: 20, boreMm: 12.7 }))
+      .snap('drive.bore', 'motor.shaft', 'concentric', { axialOffsetM: 0 })
+      .join('drive.bore', 'motor.shaft', 'fixed')
+      .part('shaft', shaft({ diameterMm: 19.05, lengthM: 0.3, material: 'steel-4130' }), [0.25, 0, 0.3])
+      .part('driven', pulley({ radiusM: 0.05, widthMm: 20, boreMm: 19.05 }))
+      .snap('driven.bore', 'shaft.end-b', 'concentric', { axialOffsetM: 0 })
+      .join('driven.bore', 'shaft.end-b', 'fixed')
+      .part('block', pillowBlock({ boreMm: 19.05 }))
+      .snap('block.bore', 'shaft.mid', 'concentric', { axialOffsetM: 0 })
+      .join('block.bore', 'shaft.mid', 'hinge')
+      .join('drive.groove', 'driven.groove', 'belt', { belt: { pretensionN, frictionCoeff: 0.5, wrapRad: Math.PI } })
+      .wire('battery.pos', 'motor.pos', 2, 1)
+      .wire('motor.neg', 'battery.neg', 2, 1).assembly
+  const capstan = (t: number) => 2 * t * ((Math.exp(0.5 * Math.PI) - 1) / (Math.exp(0.5 * Math.PI) + 1)) * 0.05
+
+  test('a belt asked for more than its grip slips on the very first step, never overshooting', () => {
+    const limit = capstan(1)
+    expect(limit).toBeCloseTo(0.06558, 5)
+    const rt = createMachineRuntime(beltPair(1), { maxSubstepS: 0.01 })
+    const driven = rt.model.groupOf.get('driven')!
+    rt.step(0.01)
+    expect(rt.state.slipping[0]).toBe(1)
+    expect(Math.abs(rt.state.couplingTorque[0])).toBeLessThanOrEqual(limit * (1 + 1e-12))
+    expect(Math.abs(rt.state.couplingTorque[0])).toBeCloseTo(limit, 12)
+    // The idler gains no more speed than the belt's limit torque can give it in one step.
+    expect(Math.abs(rt.state.omega[driven])).toBeLessThanOrEqual((limit * 0.01) / rt.model.groups[driven].inertia)
+    for (let k = 0; k < 100; k++) {
+      rt.step(0.01)
+      expect(Math.abs(rt.state.couplingTorque[0])).toBeLessThanOrEqual(limit * (1 + 1e-12))
+    }
+  })
+
+  test('a belt with no tension transmits nothing at all', () => {
+    const rt = createMachineRuntime(beltPair(0), { maxSubstepS: 0.01 })
+    rt.step(0.01)
+    expect(Math.abs(rt.state.couplingTorque[0])).toBe(0)
+    rt.step(1)
+    expect(Math.abs(rt.state.couplingTorque[0])).toBe(0)
+    expect(Math.abs((rt.probe('driven') as Probe).rpm!)).toBe(0)
+    expect(Math.abs((rt.probe('motor') as Probe).rpm!)).toBeGreaterThan(1000)
+  })
+})
+
+describe('winch rope length', () => {
+  test('reeled fully in, the drum stops at the end of its 30 m of rope and the motor stalls into it', () => {
+    const rt = createMachineRuntime(cargoWinchBlueprint({ sledKg: 300 }), { maxSubstepS: 0.002, env: { ambientTempC: 15 } })
+    rt.state.payloadM[0] = 29.9
+    rt.setSwitch('switch', true)
+    for (let k = 0; k < 30; k++) {
+      rt.step(0.1)
+      expect(rt.state.payloadM[0]).toBeLessThanOrEqual(30)
+    }
+    expect(rt.state.payloadM[0]).toBe(30)
+    const drum = rt.probe('drum') as Probe
+    expect(Math.abs(drum.rpm!)).toBe(0)
+    expect(Math.abs(drum.payloadSpeedMs!)).toBe(0)
+    // Pulling against the stop, the rope carries more than the sled's weight down the slope.
+    expect(drum.cableTensionN!).toBeGreaterThan(300 * 9.80665 * Math.sin(Math.PI / 12))
+    expect(Math.abs((rt.probe('motor') as Probe).currentA!)).toBeGreaterThan(200) // stalled
+  })
+
+  test('paid fully out, the drum unwinds no further', () => {
+    // 60° and switched off: the sled drags the drum backwards until the rope runs out.
+    const rt = createMachineRuntime(cargoWinchBlueprint({ sledKg: 300, slopeDeg: 60 }), { maxSubstepS: 0.002, env: { ambientTempC: 15 } })
+    rt.state.payloadM[0] = 0.05
+    for (let k = 0; k < 20; k++) {
+      rt.step(0.1)
+      expect(rt.state.payloadM[0]).toBeGreaterThanOrEqual(0)
+    }
+    expect(rt.state.payloadM[0]).toBe(0)
+    expect(Math.abs((rt.probe('drum') as Probe).rpm!)).toBe(0)
+    expect(rt.state.snapped[0]).toBe(0)
+  })
+})
+
+describe('mass of the wiring', () => {
+  test('the winch counts the copper in its 3.8 m of 2 AWG cable', () => {
+    const c = compileAssembly(cargoWinchBlueprint())
+    const runs = c.connections.filter((x) => x.source.wire)
+    expect(runs).toHaveLength(3)
+    const expected = wireRunMassKg(2, 1) + wireRunMassKg(2, 1) + wireRunMassKg(2, 1.8)
+    expect(expected).toBeCloseTo(1.24, 2)
+    const wires = c.hardware.filter((h) => runs.some((r) => r.id === h.connection))
+    expect(wires.reduce((s, h) => s + h.massKg, 0)).toBeCloseTo(expected, 12)
+    const parts = c.parts.reduce((s, p) => s + p.massKg, 0)
+    const bolts = c.hardware.filter((h) => !wires.includes(h)).reduce((s, h) => s + h.massKg, 0)
+    expect(c.massKg - parts - bolts).toBeCloseTo(1.24, 2)
   })
 })

@@ -3,9 +3,9 @@
 // mass, centre of gravity and inertia tensor (parallel-axis theorem) from the parts' own numbers.
 // Pure: the same document always compiles to the same numbers.
 
-import type { PartSpec, Port } from './catalog'
+import { type PartSpec, type Port, wireRunMassKg } from './catalog'
 import {
-  PATH_SEPARATOR, type Assembly, type Behavior, type ComponentNode, type Connection, portFrame, resolveNodePort,
+  PATH_SEPARATOR, type Assembly, type Behavior, type ComponentNode, type Connection, portFrame, resolveNodePort, validateConnection,
 } from './graph'
 import {
   add, composePose, identityPose, type Mat3, mat3Add, type Pose, rotateInertia, scale, steiner, sub, transformPoint, type Vec3,
@@ -34,7 +34,10 @@ export type FlatConnection = {
   readonly source: Connection
 }
 
-/** Bolts, nuts and washers the joints carry: counted in the mass, placed at their joint. */
+/**
+ * What the connections themselves weigh: bolts, nuts and washers placed at their joint, and wire runs
+ * (copper and jacket) placed midway between their terminals. Counted in the mass, CG and inertia.
+ */
 export type Hardware = { readonly connection: string; readonly massKg: number; readonly at: Vec3 }
 
 export type MassProperties = { readonly massKg: number; readonly cg: Vec3; readonly inertia: Mat3 }
@@ -73,6 +76,12 @@ function flattenNodes(
 
 function flattenConnections(asm: Assembly, prefix: string, out: FlatConnection[]) {
   for (const c of asm.connections) {
+    // A document assembled by hand meets the same rules as one built with connect().
+    try {
+      validateConnection(asm, c)
+    } catch (e) {
+      throw new Error(`compile: connection ${prefix}${c.id}: ${(e as Error).message}`)
+    }
     const end = (ref: Connection['a']): FlatEnd => {
       const node = asm.nodes.find((n) => n.id === ref.node)
       const r = node && resolveNodePort(node, ref.port)
@@ -125,7 +134,10 @@ export function compileAssembly(asm: Assembly, root: Pose = identityPose()): Com
       if (f.bolt.fastener?.overTorqued)
         issues.push({ severity: 'error', connection: c.id, message: `bolt yielded while tightening: ${f.bolt.fastener.torqueNm} N·m is past its yield preload` })
     }
-    issues.push(...checkConnection(c, worldPort(pa, c.a.port), worldPort(pb, c.b.port)))
+    const wa = worldPort(pa, c.a.port), wb = worldPort(pb, c.b.port)
+    const w = c.source.wire
+    if (w) hardware.push({ connection: c.id, massKg: wireRunMassKg(w.awg, w.lengthM), at: scale(add(wa.position, wb.position), 0.5) })
+    issues.push(...checkConnection(c, wa, wb))
   }
   const totals = massProperties([...parts, ...hardware.map((h) => ({ massKg: h.massKg, com: h.at }))])
   return { name: asm.name, parts, byPath, connections, hardware, issues, ...totals }

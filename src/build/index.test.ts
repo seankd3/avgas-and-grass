@@ -839,7 +839,7 @@ describe('snow on what is built, where it stands', () => {
       snow: r.field.api.machines.weather('rack-1')!.snowLoadPa,
       rack: r.store.builds[0].structural ?? {},
       shelter: r.store.builds[1].structural ?? {},
-      roofSF: r.field.api.machines.read(r.store.builds[1].id, 'roof-sw')!.safetyFactor,
+      roofSF: r.field.api.machines.read(r.store.builds[1].id, 'roof')!.safetyFactor,
     }
     r.field.dispose()
     return out
@@ -861,12 +861,11 @@ describe('snow on what is built, where it stands', () => {
     expect(wet.roofSF).toBeLessThan(powder.roofSF / 2.5)
     // The rack's rails carry 1.7 kPa on its panels.
     expect(wet.rack).toEqual({})
-    // A heavier wet storm takes the sheets past yield between the beams and the purlin.
+    // A heavier wet storm takes the sheet past yield between the beams and the purlin.
     const severe = run(baseline, 30, { temp: -0.5, snow: 0.9 })
     expect(severe.snow).toBe(2600)
     expect(severe.roofSF).toBeLessThan(1)
-    for (const sheet of ['roof-sw', 'roof-se', 'roof-nw', 'roof-ne'])
-      expect(severe.shelter[sheet]).toMatchObject({ status: 'yielded', cause: expect.stringMatching(/yielded in bending/) })
+    expect(severe.shelter.roof).toMatchObject({ status: 'yielded', cause: expect.stringMatching(/yielded in bending/) })
   })
 
   test('high in winter the snowpack alone, 4.7 kPa, breaks the rack rails and the shelter roof', () => {
@@ -874,7 +873,7 @@ describe('snow on what is built, where it stands', () => {
     expect(alpine.snow).toBe(4700)
     expect(alpine.rack['rail-right']).toMatchObject({ status: 'failed', cause: expect.stringMatching(/broke in bending/) })
     expect(alpine.rack['rail-left']).toMatchObject({ status: 'failed' })
-    expect(alpine.shelter['roof-ne']).toMatchObject({ status: 'failed', cause: expect.stringMatching(/broke in bending/) })
+    expect(alpine.shelter.roof).toMatchObject({ status: 'failed', cause: expect.stringMatching(/broke in bending/) })
     // The same bench in autumn stands below the snowline.
     expect(run(baseline, 900, { temp: -12, snow: 0 })).toEqual({ snow: 0, rack: {}, shelter: {}, roofSF: expect.any(Number) })
   })

@@ -104,7 +104,7 @@ describe('static load cases, failure by cause', () => {
   })
 
   test('the starter roofs carry an ordinary wet snowfall and give way under an alpine snowpack', () => {
-    const roofs = [[woodStoveShelterBlueprint(), 'roof-sw'], [cabinPowerHeatingBlueprint(), 'cabin/roof']] as const
+    const roofs = [[woodStoveShelterBlueprint(), 'roof'], [cabinPowerHeatingBlueprint(), 'cabin/roof']] as const
     for (const [asm, roof] of roofs) {
       const c = compileAssembly(asm)
       const at = (pa: number) => evaluateLoads(c, { snowLoadPa: pa, tempC: -0.5 })

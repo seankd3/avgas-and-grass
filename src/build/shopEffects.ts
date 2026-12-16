@@ -219,8 +219,9 @@ export function shopEffects(
       v.motor.visible = !!active || d.rpm > 0
       if (s.tool === 'lathe') v.motor.rotation.x += ((d.rpm * Math.PI) / 30) * dt
       else v.motor.rotation.y += ((d.rpm * Math.PI) / 30) * dt
-      if (s.tool === 'welder') {
-        const bench = plant.panelOf(s)!
+      // A tripped lamp stays live even after the lead has been pulled.
+      const bench = active && s.tool === 'welder' && plant.panelOf(s)
+      if (bench) {
         v.work.position
           .set(bench.pose.x - s.pose.x, bench.pose.y - s.pose.y, bench.pose.z - s.pose.z)
           .applyAxisAngle(T.Object3D.DEFAULT_UP, -s.pose.yaw)

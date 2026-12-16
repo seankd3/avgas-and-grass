@@ -461,6 +461,30 @@ describe('building in the field', () => {
 const workshopFile = (slots: [string, unknown][]) =>
   JSON.stringify({ draft: toDocument(cargoRackBlueprint()), slots, course: 'bench' })
 
+test('an unplugged welder still shows its tripped breaker without drawing an arc at a missing bench', () => {
+  const career = new Career(places, freshState(42), { altitude: flat })
+  const home = { x: 3000, z: 3000 }
+  const r = rig(undefined, undefined, { model: () => career, plane: () => home, home, held: () => undefined })
+  const { field } = r
+  const { api } = field
+  for (const t of ['bench', 'welder'] as const) expect(field.orders().buy(t, false)).toBe(true)
+  const bench = api.place('outfit:bench', { x: home.x - 2, z: home.z - 2 }).id!
+  const putWelder = () => api.place('outfit:welder', { x: home.x, z: home.z - 2 }).id!
+  const welder = putWelder()
+  const desk = field.orders()
+  expect(desk.operate(welder, { bench, kind: 'light' })).toMatch(/Connected/)
+  desk.plant.devices.get(welder)!.drive.trip = 'Overload'
+  field.frame(0.05)
+  expect(desk.operate(welder, 'unplug')).toBe('Disconnected')
+  field.frame(0.05)
+  expect(api.dismantle(welder).ok).toBe(true)
+  const placed = putWelder()
+  field.frame(0.05)
+  expect(api.probe(placed, 'welder')?.failure).toBe('Overload')
+  expect(desk.operate(placed, 'operate')).toMatch(/reset/)
+  field.dispose()
+})
+
 test('a remote cut needs a live lead, survives packing its generator and produces one kit', () => {
   const career = new Career(places, freshState(42), { altitude: flat })
   const home = { x: 3000, z: 3000 }

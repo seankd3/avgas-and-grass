@@ -1,0 +1,684 @@
+import R from '@dimforge/rapier3d-compat'
+import * as E from '../engineering'
+import { Xbox, button, controllers } from '../gamepad'
+import { presets, resize, stock, unique, type Course } from './design'
+import { join, pullTest } from './joins'
+import { Trial, step } from './trial'
+import { viewport } from './view'
+
+const $ = (id: string) => document.getElementById(id)!
+const panel = $('inspect'),
+  search = $('search') as HTMLInputElement,
+  site = $('course') as HTMLSelectElement
+const open = $('drawing') as HTMLSelectElement
+const saveKey = 'gg-workshop-v1'
+const slots = new Map<string, E.Assembly>()
+let a = presets['Trail buggy'](),
+  runtime = E.createMachineRuntime(a),
+  trial: Trial | undefined
+let ids: string[] = [],
+  catalog = false,
+  testing = false,
+  playing = false,
+  tool: 'select' | 'translate' | 'rotate' = 'select'
+const env = { ...E.defaultEnv() }
+let status: HTMLElement,
+  display: HTMLElement
+const undo: E.Assembly[] = [],
+  redo: E.Assembly[] = []
+const keys = new Set<string>(),
+  pad = new Xbox()
+const view = viewport($('scene'), pick, (id, pose) => guard(() => edit(E.setPose(a, id, pose), [id])))
+function pretty(k: string) {
+  return k
+    .replace(
+      /(Mm|Nm|Kg|Mm2|M|V|W|Ah|A|Ohm|MPa|N|S|C)$/,
+      (unit) => ' · ' + ({ Mm: 'mm', Nm: 'N·m', Kg: 'kg', M: 'm', Ohm: 'Ω', S: 's', C: '°C' }[unit] ?? unit),
+    )
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/^./, (x) => x.toUpperCase())
+}
+function message(value: string, warn = false) {
+  $('message').textContent = value
+  $('message').classList.toggle('warn', warn)
+}
+function guard(f: () => void) {
+  try {
+    f()
+  } catch (e) {
+    message(e instanceof Error ? e.message : String(e), true)
+  }
+}
+function click(id: string, f: () => void) {
+  $(id).onclick = () => guard(f)
+}
+function el<K extends keyof HTMLElementTagNameMap>(k: K, text = '', parent: HTMLElement = panel) {
+  const e = document.createElement(k)
+  e.textContent = text
+  parent.append(e)
+  return e
+}
+function cmd(text: string, f: () => void, parent = panel) {
+  const b = el('button', text, parent)
+  b.onclick = () => guard(f)
+  return b
+}
+function row() {
+  const r = el('div')
+  r.className = 'row'
+  return r
+}
+function options(list: readonly string[], value?: string, label?: string) {
+  const s = el('select', '', label ? el('label', label) : panel)
+  s.ariaLabel = label ?? list[0] ?? 'Pick'
+  for (const v of list) s.add(new Option(v, v))
+  if (value !== undefined) s.value = value
+  return s
+}
+function field(label: string, value: number, onchange?: (n: number) => void) {
+  const e = el('input', '', el('label', label))
+  e.type = 'number'
+  e.step = 'any'
+  e.value = String(+value.toFixed(6))
+  if (onchange)
+    e.onchange = () =>
+      guard(() => {
+        if (!Number.isFinite(e.valueAsNumber)) throw Error('Enter a number')
+        onchange(e.valueAsNumber)
+      })
+  return e
+}
+function check(text: string, value: boolean, change?: (on: boolean) => void) {
+  const e = el('input', '', el('label', text))
+  e.type = 'checkbox'
+  e.checked = value
+  e.onchange = () => guard(() => change?.(e.checked))
+  return e
+}
+function drawings() {
+  open.replaceChildren(new Option('Open drawing…', ''))
+  for (const k of Object.keys(presets)) open.add(new Option(k, k))
+  for (const k of slots.keys()) open.add(new Option('Saved · ' + k, '/' + k))
+}
+function remember() {
+  try {
+    localStorage.setItem(
+      saveKey,
+      JSON.stringify({
+        draft: E.toDocument(a),
+        slots: Array.from(slots, ([k, v]) => [k, E.toDocument(v)]),
+        course: site.value,
+      }),
+    )
+    $('state').textContent = '● Saved locally'
+  } catch {
+    $('state').textContent = 'Unsaved · export to file'
+  }
+}
+function refresh(reframe = false) {
+  runtime = E.createMachineRuntime(a, { env })
+  view.build(a, runtime.compiled, reframe, trial)
+  const c = runtime.compiled
+  $('name').textContent = a.name
+  $('stats').textContent =
+    c.parts.length +
+    ' PCS   /   ' +
+    c.massKg.toFixed(2) +
+    ' kg   /   ' +
+    c.connections.length +
+    (c.connections.length === 1 ? ' JOINT' : ' JOINTS')
+  const errors = [...c.issues.map((i) => i.message), ...runtime.model.issues]
+  message(
+    errors.join(' · ') || 'Ready   /   Select a part to inspect it. Shift-click several to group them.',
+    !!errors.length,
+  )
+  ;($('undo') as HTMLButtonElement).disabled = !undo.length
+  ;($('redo') as HTMLButtonElement).disabled = !redo.length
+  ;($('run') as HTMLButtonElement).disabled = !c.parts.length
+  select(ids)
+}
+function edit(next: E.Assembly, selection: string[] = [], reframe = false, record = true) {
+  if (testing) return
+  const c = E.compileAssembly(next)
+  if (c.parts.length > 300 || c.connections.length > 750)
+    throw Error('Workshop capacity is 300 parts and 750 connections')
+  if (record) {
+    undo.push(a)
+    if (undo.length > 80) undo.shift()
+    redo.length = 0
+  }
+  a = next
+  ids = selection
+  catalog = false
+  search.value = ''
+  refresh(reframe)
+  remember()
+}
+function load(next: E.Assembly, course: Course = 'bench') {
+  site.value = course
+  edit(next, [], true)
+}
+function history(source: E.Assembly[], dest: E.Assembly[]) {
+  if (testing || !source.length) return
+  dest.push(a)
+  edit(source.pop()!, [], true, false)
+}
+function add(n: E.ComponentNode) {
+  const c = runtime.compiled
+  const pos: E.Vec3 = [...c.cg]
+  if (c.parts.length) pos[1] = Math.max(...c.parts.map((p) => p.com[1])) + 0.25
+  edit(E.addNode(a, { ...n, pose: E.pose(pos, n.pose.quaternion) }), [n.id], true)
+  choose('translate')
+}
+function list() {
+  const host = $('list')
+  host.replaceChildren()
+  $('tree').classList.toggle('active', !catalog)
+  $('stock').classList.toggle('active', catalog)
+  const q = search.value.toLowerCase()
+  function item(label: string, i: number, f: () => void, tag: string, chosen = false) {
+    if (!label.toLowerCase().includes(q)) return
+    const b = cmd('', f, host)
+    if (chosen) b.className = 'chosen'
+    el('b', String(i + 1).padStart(2, '0'), b)
+    el('span', label, b)
+    el('small', tag, b)
+    return b
+  }
+  if (catalog) {
+    E.partTypes().forEach((t, i) =>
+      item(t.replaceAll('-', ' '), i, () => add(E.partNode(unique(a, t), stock(t))), '+'),
+    )
+    for (const [k, v] of slots)
+      item(k, host.childElementCount, () => add(E.subAssemblyNode(unique(a, 'module'), v)), '+ KIT')
+    item(
+      'Tundra wheel',
+      host.childElementCount,
+      () => add(E.subAssemblyNode(unique(a, 'wheel'), E.wheelAssemblyBlueprint())),
+      '+ KIT',
+    )
+  } else {
+    a.nodes.forEach((n, i) => {
+      const b = item(
+        n.id,
+        i,
+        () => pick(n.id, false),
+        n.kind === 'assembly' ? 'KIT' : n.part.massKg.toFixed(2),
+        ids.includes(n.id),
+      )
+      if (b) b.onclick = (e) => pick(n.id, e.shiftKey)
+    })
+    if (!a.nodes.length) el('p', 'Add a part or a saved assembly from + Parts.', host)
+  }
+}
+function pick(id: string, more: boolean) {
+  select(more && !testing ? (ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id]) : [id])
+}
+function choose(t: typeof tool) {
+  tool = t
+  for (const x of ['select', 'translate', 'rotate']) $(x).classList.toggle('active', x === tool)
+  view.select(ids, tool)
+}
+function select(next: string[]) {
+  ids = next
+  view.select(ids, testing ? 'select' : tool)
+  list()
+  panel.replaceChildren()
+  panel.scrollTop = 0
+  const node = a.nodes.find((n) => n.id === ids[0])
+  if (testing) {
+    instrument(node)
+    return
+  }
+  $('hint').textContent = 'Drag to orbit   ·   Right-drag to pan   ·   Scroll to zoom   ·   F to focus'
+  if (!node) {
+    el('small', 'SPRUCE CREEK   /   1997')
+    el('h2', 'Build sheet')
+    el(
+      'p',
+      'Pick a component in the drawing or assembly list. Use Move and Rotate to place it, or join matching ports.',
+    )
+    cmd('+ Add component', () => changeList(true))
+    cmd('Select all parts', () => select(a.nodes.map((n) => n.id))).disabled = a.nodes.length < 2
+    el('h3', 'Centre of mass · m')
+    el('output', runtime.compiled.cg.map((x, i) => 'XYZ'[i] + ' ' + x.toFixed(3)).join('    '))
+    el('h3', 'Field trials')
+    el(
+      'p',
+      'Test a rigid layout on the runway, lake or in the air. Hold W for power. Switch to Test bench for stationary loads and circuits.',
+    )
+    el('p', 'Forward +X   /   Up +Y   /   Right +Z')
+    return
+  }
+  el(
+    'small',
+    ids.length > 1
+      ? ids.length + ' SELECTED'
+      : node.kind === 'part'
+        ? node.part.type.toUpperCase()
+        : 'SUBASSEMBLY',
+  )
+  el('h2', node.id)
+  if (ids.length > 1) {
+    cmd('Pack assembly', () => {
+      const id = unique(a, 'module')
+      edit(E.packSubAssembly(a, ids, id, { origin: node.pose }), [id])
+    })
+    el('p', 'Pack these parts to move or duplicate them as a unit. Internal wiring stays connected.')
+    cmd('Clear selection', () => select([]))
+    return
+  }
+  const bar = row()
+  cmd(
+    'Duplicate',
+    () => {
+      const id = unique(a, node.kind === 'part' ? node.part.type : 'module')
+      edit(
+        E.addNode(a, {
+          ...node,
+          id,
+          pose: E.pose(E.add(node.pose.position, [0, 0.1, 0]), node.pose.quaternion),
+        }),
+        [id],
+      )
+      choose('translate')
+    },
+    bar,
+  )
+  cmd('Remove', () => edit(E.removeNode(a, node.id)), bar)
+  if (node.kind === 'assembly') {
+    cmd('Unpack', () => edit(E.unpackSubAssembly(a, node.id)))
+    cmd('Save module', () => save(node.assembly))
+  }
+  if (node.kind === 'part') {
+    const part = node.part
+    el('p', part.name + ' · ' + part.massKg.toFixed(3) + ' kg')
+    const update = (key: string, v: E.ParamValue) => {
+      try {
+        edit(resize(a, node.id, { [key]: v }), ids)
+      } catch (e) {
+        select(ids)
+        throw e
+      }
+    }
+    for (const [k, f] of Object.entries(E.partSchema(part.type))) {
+      const v = part.params[k],
+        label = pretty(k)
+      if (f.kind === 'num') {
+        const e = field(label, Number(v), (n) => update(k, n))
+        e.min = String(f.min)
+        e.max = String(f.max)
+        e.title = f.min + ' … ' + f.max
+      } else if (f.kind === 'bool') check(k, Boolean(v), (n) => update(k, n))
+      else {
+        const values =
+          f.kind === 'enum'
+            ? f.values
+            : E.MATERIAL_IDS.filter((i) => !f.families?.length || f.families.includes(E.material(i).family))
+        const s = options(values, String(v), label)
+        s.onchange = () => guard(() => update(k, s.value))
+      }
+    }
+  }
+  const links = a.connections.filter((c) => c.a.node === node.id || c.b.node === node.id)
+  el('h3', 'Connections · ' + links.length)
+  if (E.nodePorts(node).length && a.nodes.length > 1) cmd('+ Join ports', () => connect(node))
+  for (const link of links) {
+    const to = link.a.node === node.id ? link.b : link.a
+    cmd('×  ' + link.behavior + '   /   ' + to.node + ' · ' + to.port, () =>
+      edit(E.disconnect(a, link.id), ids),
+    ).title = 'Disconnect'
+    if (link.fastener) {
+      const f = link.fastener,
+        bolt = f.bolt.fastener!
+      for (const k of ['torqueNm', 'diameterMm', 'lengthMm'] as const)
+        field(pretty(k), bolt[k], (n) => {
+          const fastener = { ...f, bolt: E.hexBolt({ ...f.bolt.params, [k]: n }) }
+          edit(E.connect(E.disconnect(a, link.id), { ...link, fastener }), ids)
+        })
+      el('output', bolt.preloadN.toFixed(0) + ' N clamp · ' + bolt.pitchMm + ' mm pitch')
+    }
+  }
+  el('h3', 'Position · m')
+  node.pose.position.forEach((n, i) =>
+    field('XYZ'[i], n, (x) => {
+      const position: E.Vec3 = [...node.pose.position]
+      position[i] = x
+      edit(E.setPose(a, node.id, { ...node.pose, position }), ids)
+    }),
+  )
+}
+function connect(node: E.ComponentNode) {
+  panel.replaceChildren()
+  panel.scrollTop = 0
+  el('h2', 'Join ports')
+  el('p', node.id + ' moves to the target. Clear Align to keep the current pose.')
+  const start = options(
+    E.nodePorts(node).map((p) => p.id),
+    undefined,
+    'From',
+  )
+  const targets = a.nodes.filter((n) => n !== node && E.nodePorts(n).length)
+  const end = options(
+    targets.map((n) => n.id),
+    undefined,
+    'Target',
+  )
+  const port = options([], undefined, 'Port'),
+    method = options([], undefined, 'Joint')
+  const snap = check('Align', true)
+  const fields = el('div')
+  const details = () => {
+    fields.replaceChildren()
+    const add = (k: string, x: number) => {
+      const e = field(k, x)
+      fields.append(e.parentElement!)
+    }
+    if (method.value === 'fastened') {
+      add('Diameter mm', E.resolveNodePort(node, start.value)?.port.boltDiameterMm ?? 6.35)
+      add('Length mm', 38)
+      add('Torque N·m', 10)
+    }
+    if (method.value === 'wire') add('Wire AWG', 12)
+  }
+  function methods() {
+    const k1 = E.resolveNodePort(node, start.value)!.port.kind
+    const k2 = E.resolveNodePort(targets[end.selectedIndex], port.value)!.port.kind
+    method.replaceChildren()
+    for (const t of E.BEHAVIORS)
+      if (E.compatible(t, k1, k2) || (t === 'signal' && E.compatible(t, k2, k1))) method.add(new Option(t, t))
+    if (k1 === 'bolt-hole' && k2 === 'bolt-hole') method.value = 'fastened'
+    details()
+  }
+  const ports = () => {
+    port.replaceChildren()
+    for (const p of E.nodePorts(targets[end.selectedIndex])) port.add(new Option(p.id, p.id))
+    methods()
+  }
+  if (targets.length) {
+    ports()
+    end.onchange = ports
+    start.onchange = port.onchange = methods
+    method.onchange = details
+    cmd('Make joint', () => {
+      if (!method.value) throw Error('Incompatible ports. Choose matching features.')
+      const [diameterMm, lengthMm, torqueNm] = Array.from(
+        fields.querySelectorAll('input'),
+        (e) => e.valueAsNumber,
+      )
+      edit(
+        join(
+          a,
+          { node: node.id, port: start.value },
+          { node: end.value, port: port.value },
+          method.value as E.Behavior,
+          snap.checked,
+          method.value === 'fastened' ? E.hexBolt({ diameterMm, lengthMm, torqueNm }) : undefined,
+          diameterMm,
+        ),
+        ids,
+      )
+    }).className = 'key'
+  }
+  cmd('Cancel', () => select(ids))
+}
+function instrument(n?: E.ComponentNode) {
+  el('h2', site.selectedOptions[0].text)
+  const bar = row()
+  cmd(
+    playing ? 'Pause' : 'Resume',
+    () => {
+      playing = !playing
+      select(ids)
+    },
+    bar,
+  )
+  cmd(
+    'Reset test',
+    () => {
+      stop()
+      start()
+    },
+    bar,
+  )
+  status = el('output')
+  el('h3', 'Live probe')
+  display = el('output')
+  el('h3', 'Conditions')
+  field('Air °C', env.ambientTempC, (v) => (env.ambientTempC = E.clamp(v, -70, 60)))
+  field('Wind m/s', env.windSpeedMs, (v) => (env.windSpeedMs = E.clamp(v, 0, 65)))
+  field('Sun W/m²', env.sunIrradiance, (v) => (env.sunIrradiance = E.clamp(v, 0, 1500)))
+  field('Snow Pa', env.snowLoadPa, (v) => (env.snowLoadPa = E.clamp(v, 0, 20000)))
+  if (!trial)
+    for (const e of runtime.model.elements)
+      if (e.spec.kind === 'switch') {
+        const p = runtime.probe(e.part) as E.Probe
+        check(e.part, !!p.closed, (on) => runtime.setSwitch(e.part, on))
+      }
+  if (!trial && n) {
+    el('h3', 'Static pull test')
+    const fixture = options(
+      runtime.compiled.parts.map((p) => p.path),
+      undefined,
+      'Clamp',
+    )
+    const target = options(
+      runtime.compiled.parts.map((p) => p.path),
+      undefined,
+      'Pull',
+    )
+    if (runtime.compiled.byPath.has(n.id)) target.value = n.id
+    if (fixture.value === target.value && fixture.length > 1) fixture.selectedIndex = 1
+    const load = field('Force N', 500)
+    const axis = options(['X', 'Y', 'Z'], 'X', 'Axis')
+    const result = el('output')
+    cmd('Apply load', () => {
+      if (fixture.value === target.value) throw Error('Clamp one part and pull another')
+      const force: E.Vec3 = [0, 0, 0]
+      force[axis.selectedIndex] = load.valueAsNumber
+      result.textContent = pullTest(runtime.compiled, fixture.value, target.value, force, env)
+    })
+  }
+  $('hint').textContent = trial
+    ? 'W power   A/D steer   ↑/↓ pitch   Space brake   Esc stop'
+    : 'Select any part to probe it. Flip switches under Conditions.'
+  probe()
+}
+function probe() {
+  status.textContent = '\n' + runtime.time.toFixed(1) + ' s'
+  if (trial) {
+    const v = trial.body.linvel()
+    status.textContent +=
+      '   ' +
+      Math.hypot(v.x, v.y, v.z).toFixed(2) +
+      ' m/s\n' +
+      trial.distance.toFixed(1) +
+      ' m travelled\n' +
+      trial.body.worldCom().y.toFixed(2) +
+      ' m elevation'
+  }
+  const id = ids[0]
+  const probeable = id && runtime.compiled.parts.some((p) => p.path === id || p.path.startsWith(id + '/'))
+  display.textContent = probeable
+    ? Object.entries(runtime.probe(ids[0]))
+        .map(([k, v]) =>
+          typeof v === 'number'
+            ? pretty(k) + '   ' + (Number.isFinite(v) ? v.toFixed(2) : '—')
+            : k === 'signal'
+              ? JSON.stringify(v)
+              : k === 'parts'
+                ? 'Unpack to probe children'
+                : String(v),
+        )
+        .join('\n')
+    : 'Select a component'
+  if (runtime.failures.length)
+    message(runtime.failures.map((f) => f.part + ' · ' + f.cause).join(' / '), true)
+}
+function changeList(parts: boolean) {
+  catalog = parts
+  search.value = ''
+  list()
+  $('list').scrollTop = 0
+}
+function start() {
+  if (testing) return
+  const machine = E.createMachineRuntime(a, { env })
+  const course = site.value as Course
+
+  if (!machine.compiled.parts.length) throw Error('Add a part to test')
+  acc = 0
+  trial = course === 'bench' ? undefined : new Trial(machine, course)
+  runtime = machine
+  testing = playing = true
+  keys.clear()
+  $('run').textContent = '■ Stop'
+  for (const id of ['drawing', 'import', 'course', 'stock', 'undo', 'redo', 'translate', 'rotate', 'select'])
+    ($(id) as HTMLButtonElement).disabled = true
+  changeList(false)
+  view.build(a, runtime.compiled, true, trial)
+  select(ids.length ? [ids[0]] : [a.nodes[0].id])
+  const problem =
+    runtime.compiled.issues.find((i) => i.severity === 'error')?.message ?? runtime.model.issues[0]
+  if (problem) message(problem, true)
+  else
+    message(
+      trial
+        ? 'All parts held in one rigid layout. W closes the switches.'
+        : 'Bench running · click a part to inspect live measurements',
+    )
+}
+function stop() {
+  trial?.dispose()
+  trial = undefined
+  testing = playing = false
+  $('run').textContent = '▶ Test'
+  for (const id of ['drawing', 'import', 'course', 'stock', 'undo', 'redo', 'translate', 'rotate', 'select'])
+    ($(id) as HTMLButtonElement).disabled = false
+  refresh(true)
+}
+function save(d: E.Assembly) {
+  if (!E.compileAssembly(d).parts.length) throw Error('Add a component before saving a kit')
+  const name = prompt('Drawing name', d.name)?.trim()
+  if (!name || (slots.has(name) && !confirm('Replace ' + name + '?'))) return
+  slots.set(name, { ...d, name })
+  drawings()
+  remember()
+  list()
+}
+click('save', () => save(a))
+click('run', () => (testing ? stop() : start()))
+click('fit', () => view.frame())
+click('focus', () => view.frame(ids[0]))
+click('undo', () => history(undo, redo))
+click('redo', () => history(redo, undo))
+click('tree', () => changeList(false))
+click('stock', () => changeList(true))
+for (const t of ['select', 'translate', 'rotate'] as const) click(t, () => choose(t))
+search.oninput = list
+open.onchange = () =>
+  guard(() => {
+    const k = open.value
+    open.value = ''
+    if (k.startsWith('/')) load(slots.get(k.slice(1))!)
+    else if (k)
+      load(
+        presets[k as keyof typeof presets](),
+        k === 'Trail buggy' || k === 'Lifter'
+          ? 'runway'
+          : k === 'Lake skimmer'
+            ? 'water'
+            : k === 'Survey glider'
+              ? 'air'
+              : 'bench',
+      )
+  })
+click('export', () => {
+  const link = document.createElement('a')
+  link.download = a.name + '.json'
+  link.href = URL.createObjectURL(new Blob([E.serializeAssembly(a)], { type: 'application/json' }))
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000)
+})
+const file = $('file') as HTMLInputElement
+click('import', () => file.click())
+file.onchange = async () => {
+  const f = file.files?.[0]
+  if (!f) return
+  file.value = ''
+  if (f.size > 500000) return message('Drawing exceeds 500 kB', true)
+  try {
+    const d = E.deserializeAssembly(await f.text())
+    if (!testing) load(d)
+  } catch (e) {
+    message(String(e), true)
+  }
+}
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') return testing ? stop() : select([])
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
+  keys.add(e.code)
+  if (testing && e.code === 'Space') e.preventDefault()
+  if (e.code === 'KeyF') view.frame(ids[0])
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
+    e.preventDefault()
+    $(e.shiftKey ? 'redo' : 'undo').click()
+  }
+})
+window.addEventListener('keyup', (e) => keys.delete(e.code))
+window.addEventListener('blur', () => {
+  keys.clear()
+  if (playing) {
+    playing = false
+    select(ids)
+  }
+})
+let last = performance.now(),
+  acc = 0,
+  lastProbe = 0
+function loop(now: number) {
+  const dt = E.clamp((now - last) / 1000, 0, 0.08)
+  last = now
+  let elapsed = 0
+  if (testing && playing) {
+    pad.read(controllers())
+    const control = {
+      power: keys.has('KeyW') || pad.throttle > 0.1,
+      steer: E.clamp(+keys.has('KeyD') - +keys.has('KeyA') + pad.moveX, -1, 1),
+      pitch: E.clamp(+keys.has('ArrowUp') - +keys.has('ArrowDown') - pad.moveY, -1, 1),
+      brake: keys.has('Space') || pad.down(button.a),
+    }
+    acc += dt
+    try {
+      while (acc >= step) {
+        if (trial) trial.tick(control, env)
+        else runtime.step(step, env)
+        acc -= step
+        elapsed += step
+      }
+      if (now - lastProbe > 100) {
+        probe()
+        lastProbe = now
+      }
+    } catch (e) {
+      stop()
+      message(String(e), true)
+    }
+  }
+  view.draw(elapsed, testing ? runtime : undefined)
+  requestAnimationFrame(loop)
+}
+await R.init()
+site.value = 'runway'
+guard(() => {
+  const raw = localStorage.getItem(saveKey)
+  if (raw) {
+    const d = JSON.parse(raw)
+    for (const [k, v] of d.slots) slots.set(k, E.deserializeAssembly(v))
+    a = E.deserializeAssembly(d.draft)
+    site.value = d.course
+  }
+})
+drawings()
+refresh(true)
+requestAnimationFrame(loop)

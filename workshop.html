@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Vehicle workshop · Gravel &amp; Gasoline</title>
+    <link rel="stylesheet" href="/src/workshop/shop.css" />
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <header>
+      <a href="./" title="Return to the airfield">‹ &nbsp; SPRUCE CREEK</a>
+      <h1>Vehicle workshop</h1>
+      <select id="drawing" aria-label="Open blueprint"></select>
+      <button id="save">Save as</button>
+      <button id="export">Export</button>
+      <button id="import">Import</button>
+      <input type="file" id="file" hidden accept=".json" />
+      <div class="end">
+        <select id="course" aria-label="Test site">
+          <option value="bench">Test bench</option>
+          <option value="runway">Runway</option>
+          <option value="water">Lake</option>
+          <option value="air">Air launch</option>
+        </select>
+        <button class="key" id="run">▶ Test</button>
+      </div>
+    </header>
+    <aside>
+      <nav><button id="tree" class="active">Assembly</button><button id="stock">+ Parts</button></nav>
+      <input id="search" type="search" placeholder="Filter components" aria-label="Filter components" />
+      <section id="list"></section>
+    </aside>
+    <main>
+      <div id="tools">
+        <button id="undo" title="Undo (Ctrl Z)">Undo</button><button id="redo">Redo</button>
+        <button id="select" class="active">Pick</button><button id="translate">Move</button
+        ><button id="rotate">Rotate</button> <button id="fit">Fit</button><button id="focus">Focus</button>
+      </div>
+      <div id="scene"></div>
+      <div id="legend"><span id="name"></span><span id="stats"></span></div>
+      <div id="hint"></div>
+    </main>
+    <aside id="inspect"></aside>
+    <footer><span id="message" role="status"></span><span id="state"></span></footer>
+    <script type="module" src="/src/workshop/main.ts"></script>
+  </body>
+</html>

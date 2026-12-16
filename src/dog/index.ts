@@ -110,7 +110,7 @@ export function createDog(scene: T.Scene, aircraft: T.Object3D, env: Environment
         frame.player = aircraft.position
         frame.walking = true
         frame.weather = conditions
-        frame.danger = env.danger(exit, 55)
+        frame.danger = undefined
         brain.step(0, frame, ground)
       }
     }

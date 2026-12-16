@@ -5,6 +5,7 @@ import { lapPose } from '../cockpit/pilot'
 import { random, strips } from '../land'
 import { bake, box, group, mesh, rod } from '../shapes'
 import { chart, chartGrid } from './chart'
+import type { SiteDiscovery } from '../wilderness/sites'
 import { height, width } from './course'
 
 // Worn cotton canvas, folded over the outboard edge and bar-tacked to the leather, stencilled
@@ -101,21 +102,58 @@ export function kneeboard(parent: T.Group) {
   const mark = mesh(plot, new T.RingGeometry(35, 41, 48), magenta)
   const { project } = chartGrid
   let disposed = false
+  let print: ImageBitmap | undefined
+  let entries: readonly SiteDiscovery[] = []
+  let stamped = ''
+  function notes(sites: readonly SiteDiscovery[], ids?: readonly string[]) {
+    const next = ids?.join(',') ?? ''
+    if (next === stamped) return
+    stamped = next
+    entries = sites.filter(s => ids?.includes(s.id))
+    if (print) redraw(print)
+  }
+  function redraw(bitmap: ImageBitmap) {
+    // Never write pencil marks onto the shared GPS print.
+    let map: T.Texture
+    if (!entries.length) map = new T.Texture(bitmap)
+    else {
+      const c = canvas(width, height)
+      c.drawImage(bitmap, 0, 0)
+      c.lineWidth = 3
+      c.strokeStyle = c.fillStyle = '#38342eca'
+      for (const site of entries) {
+        const { x, y } = project(site)
+        const side = x > width * 0.6 ? -1 : 1
+        c.beginPath()
+        c.ellipse(x, y, 17, 13, -0.28, 0, 6.5)
+        c.stroke()
+        c.textAlign = side === 1 ? 'left' : 'right'
+        c.font = 'italic bold 21px serif'
+        c.fillText(site.name + ' · ' + site.year, x + side * 23, y, 320)
+        c.font = 'italic 18px serif'
+        c.fillText(site.salvageParts.join(', '), x + side * 23, y + 21, 390)
+      }
+      map = texture(c)
+    }
+    map.flipY = false
+    map.colorSpace = T.SRGBColorSpace
+    map.anisotropy = 4
+    map.needsUpdate = true
+    paper.map?.dispose()
+    paper.map = map
+    paper.needsUpdate = true
+  }
   paper.addEventListener('dispose', () => { disposed = true })
   face.visible = false
   chart().then(({ sheet: bitmap }) => {
     if (disposed) return
-    const map = new T.Texture(bitmap)
-    map.colorSpace = T.SRGBColorSpace
-    map.anisotropy = 4
-    map.needsUpdate = true
+    print = bitmap
+    redraw(bitmap)
     // ImageBitmap is top-down and ignores WebGL's UNPACK_FLIP_Y.
     const uv = face.geometry.getAttribute('uv')
     for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i))
     // Bring the printed sheet into the uncoated paper range.
     paper.color.set(0xf2f2f2)
-    paper.map = map
-    paper.needsUpdate = true
     face.visible = true
   }).catch(error => console.error('Sectional printing failed', error))
 
@@ -135,5 +173,5 @@ export function kneeboard(parent: T.Group) {
     // windshield, so the pilot can keep flying while glancing down at it.
     lapPose(board, lift)
   }
-  return { pose, route }
+  return { pose, route, notes }
 }

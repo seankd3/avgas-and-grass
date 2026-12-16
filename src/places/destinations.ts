@@ -300,9 +300,10 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
     }
   }
   const sites = strips.map(site)
-  return (camera: T.Vector3) => {
+  function update(camera: T.Vector3) {
     updateLights()
     const t = performance.now() * 0.001
     for (const update of sites) update(camera, t)
   }
+  return Object.assign(update, { material, trim })
 }

@@ -1,3 +1,4 @@
+import { siteClearing } from '../wilderness/sites'
 import * as T from 'three'
 import { scatter } from './scatter'
 import { altitude, bank, noise, random } from '../land'
@@ -86,7 +87,7 @@ export function plant(i: number, j: number) {
   scatter(i * size, j * size, (i + 1) * size, (j + 1) * size, 12.5, (x, z) => {
     if (x >= flyway.left && x < flyway.right && z >= flyway.top && z < flyway.bottom) return
     const stem = sampleStem(x, z, altitude, rng)
-    if (stem) trees.push(stem)
+    if (stem && !siteClearing(x, z)) trees.push(stem)
   })
   return trees
 }

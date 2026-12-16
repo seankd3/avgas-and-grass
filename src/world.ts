@@ -1,3 +1,5 @@
+import { wilderness } from './wilderness/wrecks'
+import { baseline, seasonModifiers, type Season, type SeasonName } from './wilderness/seasons'
 import * as T from 'three'
 import { altitude, type Strip } from './land'
 import { shoulders } from './env/shoulders'
@@ -17,8 +19,12 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
   const light = weather(scene, detail)
   const trees = forest(scene, obstacles, altitude)
   const river = glacialRiver(scene, detail, altitude, false, reflectionWidth)
-  const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool())
+  let current: Season = baseline
+  const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current)
   const places = destinations(scene, obstacles, (s: Strip) => light.system.stripWind?.(s) ?? light.system.wind)
+  const wild = wilderness(scene, obstacles, places)
+  const submerged = wild.sites.find(s => s.kind === 'lake')!
+  river.submergedSite(submerged.x, submerged.z)
   const grass = shoulders(scene)
   const devAov = import.meta.env.DEV
     ? {
@@ -31,6 +37,15 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
     : {}
   return {
     obstacles,
+    sites: wild.sites,
+    season(name?: SeasonName, lowWater = false) {
+      if (name === undefined) return current
+      current = seasonModifiers(name, lowWater)
+      river.season(current)
+      trees.tint(current.foliageTint)
+      light.system.setTemperatureBias(current.seasonalTempBiasC)
+      return current
+    },
     weather: light.system,
     clouds: light.clouds,
     prepareReflection: river.prepare,
@@ -40,6 +55,7 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
       grass(camera.position)
       ground(camera.position)
       places(camera.position)
+      wild.update(camera.position)
       light(focus)
       trees.update(seconds, camera.position)
       river(seconds, camera.position, light.system)

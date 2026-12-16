@@ -467,10 +467,11 @@ export function dozer(shell: Yard, near: Yard, x: number, z: number) {
   shell.solid(x - 0.96, z, 2.03, 1.48, 2.02, 1.81)
 }
 
-export function wreck(y: Yard, x: number, z: number) {
+export function wreck(y: Yard, x: number, z: number, fabric?: number) {
   // Broken strut, starboard wing detached and resting on the gravel.
-  const alloy = 0xccc6b7
-  y.rod(alloy, [x - 3.3, 1.1, z], [x + 2.92, 0.67, z], 0.21, 0.697, 12, f.rust)
+  const alloy = fabric ?? 0xccc6b7
+  const skin = fabric === undefined ? f.rust : f.paint
+  y.rod(alloy, [x - 3.3, 1.1, z], [x + 2.92, 0.67, z], 0.21, 0.697, 12, skin)
   y.rod(iron, [x + 2.91, 0.67, z], [x + 3.49, 0.579, z], 0.681, 0.51, 12, f.rust)
   y.box(0x485457, x + 1.256, 1.316, z, 2.05, 0.742, 1.131, f.glass).rotation.z = -0.12
   y.box(alloy, x + 1.27, 1.714, z, 2.2, 0.116, 1.35, f.rust).rotation.z = -0.12
@@ -484,15 +485,15 @@ export function wreck(y: Yard, x: number, z: number) {
       -0.412
   }
   y.rod(alloy, [x + 3.48, 0.58, z], [x + 3.89, 0.57, z], 0.184, 0.057, 12, f.rust)
-  y.box(alloy, x + 1.15, 1.322, z - 2.829, 1.74, 0.218, 5.667, f.rust).rotation.x = -0.185
-  const wing = y.box(alloy, x - 1, 0.113, z + 3.52, 1.73, 0.226, 5.16, f.rust)
+  y.box(alloy, x + 1.15, 1.322, z - 2.829, 1.74, 0.218, 5.667, skin).rotation.x = -0.185
+  const wing = y.box(alloy, x - 1, 0.113, z + 3.52, 1.73, 0.226, 5.16, skin)
   wing.rotation.y = -0.36
   y.box(red, x - 3, 1.789, z, 0.93, 1.593, 0.136, f.rust).rotation.z = 0.317
   y.box(alloy, x - 2.92, 1.207, z, 1.143, 0.137, 3.426, f.paint)
-  y.box(red, x + 1.15, 0.871, z - 5.351, 1.75, 0.228, 0.651).rotation.x = -0.185
+  y.box(red, x + 1.15, 0.871, z - 5.351, 1.75, 0.228, 0.651, fabric === undefined ? undefined : f.paint).rotation.x = -0.185
   y.rod(iron, [x + 0.84, 0.57, z - 0.51], [x + 1.11, 1.084, z - 3.94], 0.047)
-  y.shape(cream, new T.PlaneGeometry(1.319, 0.314), x - 0.809, 1.025, z + 0.439, f.tail).rotation.z =
-    -0.07
+  if (fabric === undefined)
+    y.shape(cream, new T.PlaneGeometry(1.319, 0.314), x - 0.809, 1.025, z + 0.439, f.tail).rotation.z = -0.07
   y.solid(x, z, 6.88, 1.71, 1.35)
   y.solid(x + 1.15, z - 2.82, 1.74, 1.54, 5.67)
   // Follow the broken panel with short boxes on the sand.

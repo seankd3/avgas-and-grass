@@ -80,6 +80,12 @@ PA-18-150 on tundra tires: empty 476 kg, max gross 794 kg (907 kg with the gross
 
 The airplane's condition is airframe, gear, tires and prop (0–1), plus engine hours since overhaul and hours since the last inspection. Hard touchdowns wear the gear and airframe and break fragile freight. A crash wrecks the prop and airframe and loses everything aboard.
 
+## Wilderness field notes
+
+On foot, listen for two quick yips. Within 65 m of an unrecorded site the dog can run up to 18 m ahead and look back. Whistling takes precedence, and wildlife alerts interrupt a search. Come within 12 m to pencil the location, year and parts onto the cockpit chart. Only site IDs are saved in `CareerState.discoveries`. The site histories are fictional. The parts list records what remains on site and adds no cargo or cash.
+
+The world starts in autumn at the surveyed water level. In a development build, `window.__gg.season()` reports the current conditions. Pass `'spring-breakup'` for a 0.85 m flood, `'summer'` for normal warm water, `'autumn'` to restore the baseline, or `'winter'` for lake ice. Use `window.__gg.season('autumn', true)` for the optional 0.35 m drawdown. The same calls work on the running world's `world.season` and `career.season`. The override lasts for that world and leaves the story clock alone.
+
 ## Saves
 
 `localStorage['gg-career']` holds the whole `CareerState` with `version`. `save.ts` runs migrations in order (`migrations[n]` turns version n into n+1). Version 0 is the pre-career game, whose `gg-time-*` best times are imported into the logbook. Version 2 adds `story`. A version 1 career starts the story on the day it loads. Fields missing from a save default from a fresh career. An unreadable or future-version save is kept under `gg-career-unreadable-<time>`, and a new career starts. The game saves every 30 s and right after jobs settle and flights end. `snapshot()`/`restore()` carry state and queued radio lines across a live code swap.

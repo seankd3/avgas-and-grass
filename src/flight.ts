@@ -1,5 +1,6 @@
-import { inland } from './worldsim'
-import { contactHeight, clamp, runway, smooth, strips, worldBounds } from './land'
+import { baseline, type Season } from './wilderness/seasons'
+import { contact } from './wilderness/water'
+import { clamp, runway, smooth, strips, worldBounds } from './land'
 import { displacement, sampleSurface, type Surface } from './surface'
 import * as Gear from './sim/gear'
 import { g, tires, type Wheels } from './sim/gear'
@@ -81,15 +82,6 @@ function solve3(J: number[][], e: number[]) {
   const D = det(J[0], J[1], J[2]) || 1
   return [det(e, J[1], J[2]) / D, det(J[0], e, J[2]) / D, det(J[0], J[1], e) / D]
 }
-// The bed under a point and the surface over it (src/sim/damage's Water), from the height a wheel
-// meets there: the glacial river below sea level, a lake or stream inland (src/worldsim, whose
-// level contactHeight gives), or dry ground.
-function surfaces(h: number, x: number, z: number): Damage.Water {
-  if (h < 0) return [h, 0]
-  const depth = h > 0 ? inland(x, z) : 0
-  return depth > 0.05 ? [h - depth, h] : [h, h]
-}
-const water = (x: number, z: number) => surfaces(contactHeight(x, z), x, z)
 const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI))
 
 // The stick's travel to the elevator's: a light expo, so that small corrections around the trimmed
@@ -192,7 +184,7 @@ export class Plane {
   load: Load = defaultLoad()
   // The air model's working state, kept off the airplane's own fields so that copying them (the
   // live game's snapshot and reload) carries only plain data; it rebuilds itself from those.
-  private declare sim: { aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker }
+  private declare sim: { readSeason: () => Season; lastSeason?: Season; aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker }
   // This flight's contacts: sounds and splashes owed, how wet, the pilot's injuries.
   get impacts() {
     return this.sim.track
@@ -224,7 +216,7 @@ export class Plane {
     return this.gear.clearance
   }
   get agl() {
-    return this.y - this.clearance - Math.max(0, contactHeight(this.x, this.z))
+    return this.y - this.clearance - contact(this.x, this.z, this.season).top
   }
   get groundSpeed() {
     return Math.hypot(this.vx, this.vy, this.vz)
@@ -251,11 +243,15 @@ export class Plane {
   get stallWarning() {
     return !this.ground && this.stallMargin > -0.06
   }
-  constructor() {
+  get season() {
+    return this.sim.readSeason()
+  }
+  constructor(readSeason: () => Season = () => baseline) {
     Object.defineProperty(this, 'sim', {
       enumerable: false,
       writable: true,
       value: {
+        readSeason,
         aero: new Aero(compile('Tundra')),
         mass: massProperties(compile('Tundra'), this.load),
         air: { density: 1.225, pressure: 101325, temperature: 288.15 },
@@ -398,13 +394,13 @@ export class Plane {
   place(x: number, z: number, heading: number) {
     Object.assign(this, { x, z, heading, pitch: this.gear.threePoint, bank: 0, vx: 0, vy: 0, vz: 0 })
     this.rollRate = this.pitchRate = this.yawRate = 0
-    this.y = Math.max(0, contactHeight(x, z)) + this.clearance
+    this.y = contact(x, z, this.season).top + this.clearance
     const struts = Gear.gear(this.wheels)
     const error = (y: number, pitch: number, bank: number) => {
       const b = axes(heading, pitch, bank)
       return struts.map((s) => {
         const at = toWorld(b, s.at)
-        return Math.max(0, contactHeight(x + at[0], z + at[2])) - (y + at[1]) + s.radius - s.rest
+        return contact(x + at[0], z + at[2], this.season).top - (y + at[1]) + s.radius - s.rest
       })
     }
     // A few Newton steps on height, pitch and bank.
@@ -496,7 +492,7 @@ export class Plane {
       pq = this.pitchRate,
       yr = this.yawRate
 
-    const reach = this.y - this.clearance - Math.max(0, contactHeight(this.x, this.z)) // height above the terrain
+    const reach = this.y - this.clearance - contact(this.x, this.z, this.season).top // height above the terrain
     const o = this.sim.aero.evaluate({
       velocity: [along, up, side],
       rates: [p, -yr, pq],
@@ -588,7 +584,8 @@ export class Plane {
     if (reach < 4) {
       const points = struts.map((s) => world(s.at))
       const centre = world(ms.cg)
-      const heights = points.map((at) => contactHeight(this.x + at[0], this.z + at[2]))
+      const samples = points.map((at) => contact(this.x + at[0], this.z + at[2], this.season))
+      const heights = samples.map(s => s.height)
       floor = Math.max(floor, ...heights)
       // The ground's slope across the three wheels, without the bumps.
       const a = sub([points[1][0], heights[1], points[1][2]], [points[0][0], heights[0], points[0][2]])
@@ -598,15 +595,14 @@ export class Plane {
       if (!(n[1] > 0.3)) n = [0, 1, 0]
       for (let i = 0; i < 3; i++) {
         const s = struts[i],
-          at = points[i],
-          h = heights[i]
+          at = points[i]
         // On the river or a lake the tyre floats on the water and stands on the bed only where it's
         // shallow.
         const wx = this.x + at[0], wz = this.z + at[2]
-        const [bed, top] = surfaces(h, wx, wz)
+        const { bed, top, ice } = samples[i]
         const wheel = this.wheelContacts[i]
         const waterDepth = Math.max(0, top - bed)
-        const surface = sampleSurface(wx, wz, this.surfaceWetness, bed, waterDepth)
+        const surface = sampleSurface(wx, wz, this.surfaceWetness, bed, waterDepth, ice)
         wheel.surface = surface
         wheel.water = waterDepth
         wheel.waterLevel = top
@@ -630,7 +626,7 @@ export class Plane {
           wading = true
           track.wet = Math.max(track.wet, Math.min(1, Math.hypot(vw[0], vw[2]) / 15))
         } else track.touching.delete('wheel' + i)
-        const ground = top > bed ? bed : h + displacement(surface, wx, wz, this.groundSpeed) * this.gear.bumps
+        const ground = top > bed ? bed : top + displacement(surface, wx, wz, this.groundSpeed) * this.gear.bumps
         const x = (ground - (this.y + at[1])) * n[1] + s.radius
         const was = this.gearCompression[i] > 0
         this.gearCompression[i] = Math.max(0, x)
@@ -663,6 +659,10 @@ export class Plane {
     }
     // The rest of the airframe: tail, belly, nose, wingtips, top and the propeller's arc, against
     // the ground and the water. Far above everything, nothing can touch.
+    if (this.sim.lastSeason !== this.season) {
+      track.invalidateHeights()
+      this.sim.lastSeason = this.season
+    }
     const airframe = reach < 7
     const cg = world(ms.cg)
     if (airframe)
@@ -675,7 +675,10 @@ export class Plane {
           torque(sub(arm, cg), force)
         },
         effective: (arm, dir) => effective(sub(arm, cg), dir),
-        ground: water,
+        ground: (x, z) => {
+          const { bed, top } = contact(x, z, this.season)
+          return [bed, top]
+        },
         floor,
         rpm: this.rpm,
         dt,

@@ -97,7 +97,7 @@ export function dogModel() {
     head.rotation.set(sniff + 0.019 * breath + 0.15 * curl + (aboard ? 0.07 * clamp(ride.load, -1, 1) : 0),
       glance, lean + shake * 0.67 * Math.sin(t * 38 + 1.1), 'YXZ')
     jaw.rotation.x = (alert || resting ? 0.012 : 0.105 + 0.095 * gait + 0.041 * Math.sin(t * 11))
-    const perk = alert ? 1 : aboard ? ride.perk : gait
+    const perk = alert || b.mode === 'finding' ? 1 : aboard ? ride.perk : gait
     for (let i = 0; i < 2; i++) {
       const s = sides[i]
       ears[i].rotation.set(-0.3 + 0.29 * perk - 0.67 * curl,
@@ -137,7 +137,8 @@ export function dogModel() {
     const tuck = Math.max(sit, curl)
     for (let i = 0; i <= 8; i++) {
       const link = bones[tail + i], f = i / 8
-      const wag = (alert ? 0.055 : 0.42) * Math.sin(t * 5.3 - f * 1.6)
+      const wag = b.mode === 'finding' ? 0.58 * Math.sin(t * 12 - f * 1.6) :
+        (alert ? 0.055 : 0.42) * Math.sin(t * 5.3 - f * 1.6)
       const a = blend(0.21 + 3.62 * f + (alert ? 0.49 : 0), 0.14 + 0.25 * f, tuck)
       const turn = blend(Math.PI + wag, 0.58 - 1.36 * f, tuck)
       link.position.copy(tip)

@@ -1,3 +1,4 @@
+import type { Season } from '../wilderness/seasons'
 import { cascades } from './water/cascades'
 import { reflection } from '../render/reflection'
 import * as T from 'three'
@@ -15,6 +16,7 @@ export type WaterPatchData = {
   position: Float32Array
   flow: Float32Array
   lane: Float32Array
+  response: Float32Array
   index: ArrayLike<number>
   sphere: T.Sphere
 }
@@ -89,6 +91,16 @@ export function glacialRiver(
   material.uniforms.sun = { value: sunlight }
   material.uniforms.direct = { value: 1 }
   material.uniforms.time = { value: 0 }
+  material.uniforms.stageM = { value: 0 }
+  material.uniforms.freeze = { value: false }
+  material.uniforms.submergedSite = { value: new T.Vector2(1e6, 1e6) }
+  function season(next: Season) {
+    material.uniforms.stageM.value = next.riverStageM
+    material.uniforms.freeze.value = next.frozenLakes
+  }
+  function submergedSite(x: number, z: number) {
+    material.uniforms.submergedSite.value.set(x, z)
+  }
   const sea = waterWind()
   Object.assign(material.uniforms, sea.uniforms)
   const spray = crestSpray(scene, material)
@@ -139,6 +151,7 @@ export function glacialRiver(
         ['position', 3],
         ['flow', 4],
         ['lane', 2],
+        ['response', 1],
       ],
       true,
       32768,
@@ -154,7 +167,7 @@ export function glacialRiver(
     function add(data: WaterPatchData, visible = true): WaterHandle {
       const splitAt = splitShoreCount(data.flow, data.index)
       const chunk = pool.add(
-        { position: data.position, flow: data.flow, lane: data.lane },
+        { position: data.position, flow: data.flow, lane: data.lane, response: data.response },
         data.index,
         visible,
         splitAt,
@@ -172,6 +185,7 @@ export function glacialRiver(
           position: geometry.getAttribute('position').array as Float32Array,
           flow: geometry.getAttribute('flow').array as Float32Array,
           lane: geometry.getAttribute('lane').array as Float32Array,
+          response: geometry.getAttribute('response').array as Float32Array,
           index: geometry.getIndex()!.array,
           sphere: geometry.boundingSphere!,
         },
@@ -236,5 +250,5 @@ export function glacialRiver(
     material.uniforms.time.value = time
     if (sun) material.uniforms.direct.value = sun.intensity / clear
   }
-  return Object.assign(update, { attach, createPool, prepare })
+  return Object.assign(update, { attach, createPool, prepare, season, submergedSite })
 }

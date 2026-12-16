@@ -370,6 +370,9 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   const last = new T.Vector3(Infinity, 0, 0)
   const obj = new T.Object3D()
   return {
+    tint(color: number) {
+      for (const mat of [far, close, ground]) mat.color.setHex(color)
+    },
     shadows: shadows.texture,
     branches,
     update(seconds: number, camera: T.Vector3) {

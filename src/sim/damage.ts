@@ -304,6 +304,7 @@ export class Tracker {
   private v?: V3
   private owed = new Map<string, number>()
   private heights = new Map<string, [number, number, Water]>()
+  invalidateHeights() { this.heights.clear() }
   // The ground and water under a contact point, sampled again only once the point has moved
   // 20 cm: the terrain is smooth at that scale and the hard points don't feel the gravel's bumps.
   height(key: string, x: number, z: number, ground: (x: number, z: number) => Water) {

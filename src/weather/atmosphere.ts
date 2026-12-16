@@ -170,12 +170,21 @@ export class Atmosphere {
   // Console and stage presets hold even as the career clock advances.
   // Setting 'auto' releases the override on the next director sample.
   private manual = false
+  private temperatureBias = 0
+  setTemperatureBias(bias: number) {
+    const delta = bias - this.temperatureBias
+    this.temperatureBias = bias
+    this.conditions.temp += delta
+    this.start.temp += delta
+    this.target = { ...this.target, temp: this.target.temp + delta }
+  }
   automatic(locked: boolean) {
     return !locked && !this.manual
   }
   snapshotMode() {
     return {
       manual: this.manual,
+      temperatureBias: this.temperatureBias,
       conditions: { ...this.conditions },
       start: { ...this.start },
       target: { ...this.target },
@@ -199,13 +208,20 @@ export class Atmosphere {
       this.targetAltimeter = saved.targetAltimeter
       this.elapsed = saved.elapsed
       this.duration = saved.duration
+      const bias = this.temperatureBias
+      this.temperatureBias = saved.temperatureBias
+      this.setTemperatureBias(bias)
     }
   }
   pressureAt(y: number) {
     return staticPressurePa(y, this.altimeter)
   }
   set(next: Preset | 'auto' | Partial<Conditions>, seconds = 120) {
-    if (next !== 'auto') this.transition(next, seconds, standardAltimeter)
+    if (next !== 'auto') {
+      const preset = typeof next === 'string' ? presets[next] : next
+      this.transition(preset?.temp !== undefined && this.temperatureBias
+        ? { ...preset, temp: preset.temp + this.temperatureBias } : next, seconds, standardAltimeter)
+    }
     this.manual = next !== 'auto'
   }
   followFront(

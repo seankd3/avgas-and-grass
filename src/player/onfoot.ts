@@ -121,7 +121,7 @@ const move = { walk: 4.1, sprint: 6.6, crouch: 1.9, aim: 2.3, jump: 3.9, gravity
 
 export async function onFoot(d: Deps) {
   const mats = materials()
-  const phys = await physics(d.obstacles, d.root)
+  const phys = await physics(d.obstacles, d.root, () => d.plane.season)
   const fit = fittings(d.root, mats, d.doors)
   // Opening the door works the cockpit latch too: unlatched while open, latched once shut.
   const setDoor = (open: boolean) => {

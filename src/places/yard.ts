@@ -22,7 +22,7 @@ export class Yard {
   private parts: Part[] = []
   private footprints: T.PlaneGeometry[] = []
   constructor(
-    readonly s: Strip,
+    readonly s: Pick<Strip, 'x' | 'y' | 'z' | 'cos' | 'sin' | 'type' | 'width' | 'length'>,
     readonly obstacles: Obstacle[],
   ) {}
 

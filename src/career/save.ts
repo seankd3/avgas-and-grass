@@ -86,6 +86,7 @@ function validate(s: CareerState): CareerState {
   for (const cargo of Object.values(s.cargo)) {
     if (cargo.at === 'aboard') cargo.secured ??= true
   }
+  if (!Array.isArray(s.discoveries) || !s.discoveries.every(id => typeof id === 'string')) delete s.discoveries
   // Fields added within a version default from a fresh career.
   return { ...fresh, ...s, plane: { ...fresh.plane, ...s.plane, damage: normalize(s.plane?.damage) }, story: { ...fresh.story, ...s.story, flags: { ...s.story?.flags } } }
 }

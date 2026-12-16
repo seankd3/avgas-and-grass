@@ -32,11 +32,11 @@ export const cloudDrift = (seed: number, minutes: number) => ({
 // Cloud deck in MSL for the renderer; surface wind, cloud-extinguished visibility,
 // ceiling and temperature at station elevation for pilots and windsocks.
 export function sampleFront(seed: number, minutes: number, x: number, z: number, elevationM: number,
-  cue?: FrontCue, fixed?: Conditions, nextCue: FrontCue | undefined = cue) {
+  cue?: FrontCue, fixed?: Conditions, nextCue: FrontCue | undefined = cue, temperatureBias = 0) {
   const { gulf, divide, valley, forced, intensity: f } = field(seed, minutes, x, z, cue)
   const delta = fixed ? 0 : field(seed, minutes + 60, x, z, nextCue).intensity - f
   const trend: 'improving' | 'steady' | 'deteriorating' = delta > 0.08 ? 'deteriorating' : delta < -0.08 ? 'improving' : 'steady'
-  const temp = (13 - 5 * gulf - 7 * divide - 16 * valley) * (1 - forced) - (cue?.cue === 'freeze' ? 12 : 5) * forced
+  const temp = (13 - 5 * gulf - 7 * divide - 16 * valley) * (1 - forced) - (cue?.cue === 'freeze' ? 12 : 5) * forced + temperatureBias
   const precip = clamp((f - 0.48) / 0.52)
   const ice = clamp((2 - temp + 0.0065 * elevationM) / 3)
   const c = fixed ?? {

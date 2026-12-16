@@ -82,6 +82,7 @@ export interface Result extends Outcome {
 export interface CareerState {
   version: 2
   seed: number
+  discoveries?: string[]
   frontCue?: FrontCue
   minutes: number
   ledger: Entry[]
@@ -163,6 +164,7 @@ export interface Options {
   // Where the n-th load waits at a place. The 3D layer may supply its own layout.
   pad?: (place: Place, n: number) => { x: number; z: number }
   fixedWeather?: () => Conditions | undefined
+  temperatureBias?: () => number
   weather?: () => Weather // for story scenes that wait on the weather
   story?: boolean // run the story (default true)
 }
@@ -487,6 +489,7 @@ export class Career {
       this.cueAt(minutes),
       this.opts.fixedWeather?.(),
       this.cueAt(minutes + 60),
+      this.opts.temperatureBias?.(),
     )
   }
   resetFlight() {

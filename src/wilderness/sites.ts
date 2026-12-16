@@ -1,0 +1,115 @@
+import { altitude, approach, bank, stripDistance, strips } from '../land'
+import { inland, region } from '../worldsim'
+import { contact } from './water'
+import { baseline, type Season } from './seasons'
+
+type Point = { x: number; z: number }
+export type SiteDiscovery = Readonly<
+  Point & {
+    id: string
+    name: string
+    year: number
+    kind: 'woods' | 'lake' | 'survey' | 'bank'
+    y: number
+    radius: number
+    historyNote: string
+    salvageParts: readonly string[]
+  }
+>
+
+// Authored locations keep field notes stable across saves. The analytic
+// valley lacks the surveyed high lake, so use the northern tarn there.
+const clearing = { x: 213, z: 2000 }
+const bench = { x: -8730, z: 1800 }
+
+// Exclude stems after sampling so the rest of each stand keeps its RNG sequence.
+export function siteClearing(x: number, z: number) {
+  return (
+    (Math.abs(x - clearing.x) < 6 && Math.abs(z - clearing.z) < 7) ||
+    (Math.abs(x - bench.x) < 8 && Math.abs(z - bench.z) < 32)
+  )
+}
+
+export function generateSites(): SiteDiscovery[] {
+  const records: Omit<SiteDiscovery, 'y'>[] = [
+    {
+      ...clearing,
+      id: 'n4182c',
+      kind: 'woods',
+      name: 'Airplane in the Woods',
+      year: 1964,
+      radius: 7,
+      historyNote:
+        'N4182C clipped spruce carrying relief stores after the 1964 quake. The crew walked out along the river.',
+      salvageParts: ['tundra wheel hub', 'lift strut', 'steel fuel can'],
+    },
+    {
+      ...(region ? { x: 12764, z: -6192 } : { x: 1540, z: -18078 }),
+      id: 'tarn',
+      kind: 'lake',
+      name: 'Sunken Floatplane',
+      year: 1958,
+      radius: 7,
+      historyNote: 'A leaking float pulled the charter under at its mooring. One pontoon drifted ashore at thaw.',
+      salvageParts: ['aluminium float', 'float spreader bars', 'wing spar'],
+    },
+    {
+      ...bench,
+      id: 'bench',
+      kind: 'survey',
+      name: 'Survey Strip & Cache',
+      year: 1967,
+      radius: 32,
+      historyNote:
+        'A triangulation crew cut this bench for supply flights. Snow broke the cache roof the following winter.',
+      salvageParts: ['DC generator', 'steel tubing bundle', 'cast-iron stove'],
+    },
+    {
+      x: -78.33,
+      z: 6160,
+      id: 'cutbank',
+      kind: 'bank',
+      name: 'Cutbank Gear',
+      year: 1972,
+      radius: 3,
+      historyNote:
+        'Spring ice took the bar where a mail pilot ground-looped. The river still uncovers pieces each fall.',
+      salvageParts: ['landing gear strut', 'axle', 'wingtip ribs'],
+    },
+  ]
+  return records.map((site) => {
+    const { x, z, radius, kind } = site
+    const y = altitude(x, z)
+    if (approach(x, z) || strips.some((s) => stripDistance(s, x, z) < radius + 500))
+      throw Error('Site encroaches on airfield or dock: ' + site.id)
+    for (const dx of [-1, 0, 1])
+      for (const dz of [-1, 0, 1]) {
+        const u = x + dx * Math.min(6, radius),
+          v = z + dz * radius
+        const bed = altitude(u, v)
+        const depth = Math.max(-bed, inland(u, v))
+        const wet = kind === 'lake'
+        if (!Number.isFinite(bed) || Math.abs(bed - y) > 2 || (wet ? depth <= 1.2 : kind !== 'bank' && depth > 0))
+          throw Error('Invalid wilderness footprint: ' + site.id)
+      }
+    if (kind === 'bank' && !(bank(x, z) > 0 && y > 0 && y < 0.35)) throw Error('Cutbank has moved')
+    return { ...site, y }
+  })
+}
+
+// Called only for a live walk. A record goes into the pilot's book before
+// the dog chooses a lead. Do not point at gear under floodwater.
+export function discoveryNear(
+  sites: readonly SiteDiscovery[],
+  known: readonly string[],
+  pilot: Point,
+  season: Season = baseline,
+) {
+  for (const site of sites) {
+    const distance = Math.hypot(site.x - pilot.x, site.z - pilot.z)
+    if (distance > 65 || known.includes(site.id)) continue
+    if (site.kind === 'bank' && contact(site.x, site.z, season).top > site.y) continue
+    if (distance <= 12) return { found: site }
+    return { lead: site }
+  }
+}

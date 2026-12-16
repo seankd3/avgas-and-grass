@@ -375,23 +375,15 @@ export function cabinBlueprint(opts: CabinOptions = {}): Assembly {
 // ───────────────────────────── wood-stove shelter ─────────────────────────────
 
 /**
- * A 3 m timber-frame shelter: six 4×4 Sitka spruce posts on ground plates, three 2×6 beams (south,
- * mid-span purlin, north) under a 21-gauge corrugated steel roof, birch-ply walls, and a cast-iron
- * wood stove inside. The roof carries an ordinary wet lowland snowfall (about 1.7 kPa).
+ * A 3 m timber-frame shelter: four 4×4 Sitka spruce posts on ground plates, two 2×6 beams under a
+ * heavy 14-gauge corrugated steel roof, birch-ply walls, and a cast-iron wood stove inside. The
+ * roof carries an ordinary wet lowland snowfall (about 1.7 kPa).
  */
 export function woodStoveShelterBlueprint(opts: { fuelKg?: number; burnRateKgPerHr?: number } = {}): Assembly {
   const S = 3, H = 2.2, half = S / 2
   const up = rot(Z, 90) // post length up; its local +Y (top) faces −X
   const b = blueprint('wood-stove shelter')
-  const corners: [string, number, number][] = [
-    ['sw', -half, -half],
-    ['se', half, -half],
-    ['ne', half, half],
-    ['nw', -half, half],
-    // Mid-span purlin posts just outside the east/west ply walls, clear of the roof sheet and walls.
-    ['w', -(half + 0.055), 0],
-    ['e', half + 0.055, 0],
-  ]
+  const corners: [string, number, number][] = [['sw', -half, -half], ['se', half, -half], ['ne', half, half], ['nw', -half, half]]
   for (const [c, x, z] of corners) {
     b.part(`plate-${c}`, hardpoint({ widthMm: 150, thicknessMm: 6, holeMm: 12.7, material: 'steel-4130' }), [x, -0.003, z])
       .part(`post-${c}`, lumber({ widthMm: 89, depthMm: 89, lengthM: H, material: 'sitka-spruce', holeMm: 12.7 }), [x, H / 2 + 0.01, z], up)
@@ -399,26 +391,20 @@ export function woodStoveShelterBlueprint(opts: { fuelKg?: number; burnRateKgPer
       .bolt(`post-${c}.end-a`, `plate-${c}.face`, hexBolt({ diameterMm: 12.7, lengthMm: 150, torqueNm: 50 }), 2, 0.06)
   }
   const top = b.where('post-sw.end-b').position[1]
-  const beams: [string, number, readonly [string, string]][] = [
-    ['beam-south', -half, ['sw', 'se']],
-    ['beam-north', half, ['nw', 'ne']],
-    ['purlin', 0, ['w', 'e']],
-  ]
-  for (const [id, z, posts] of beams) {
+  for (const [id, z] of [['beam-south', -half], ['beam-north', half]] as const) {
     b.part(id, lumber({ widthMm: 38, depthMm: 140, lengthM: S + 0.4, material: 'sitka-spruce', holeMm: 12.7 }), [0, top + 0.1, z])
-      .snap(`${id}.bottom`, `post-${posts[0]}.end-b`, 'flush')
-    for (const c of posts) b.bolt(`post-${c}.end-b`, `${id}.bottom`, hexBolt({ diameterMm: 12.7, lengthMm: 200, torqueNm: 50 }), 1)
+      .snap(`${id}.bottom`, `post-${z < 0 ? 'sw' : 'nw'}.end-b`, 'flush')
+    for (const c of z < 0 ? ['sw', 'se'] : ['nw', 'ne'])
+      b.bolt(`post-${c}.end-b`, `${id}.bottom`, hexBolt({ diameterMm: 12.7, lengthMm: 200, torqueNm: 50 }), 2, 0.05)
   }
   const roofY = b.where('beam-south.top').position[1]
-  // Full-width 21 ga roof sheet spanning south beam, mid-span purlin and north beam.
-  // Length 3.1 m places hole-a (-1.50 m), bottom (0.00 m) and hole-b (+1.50 m) dead centre on each 38 mm beam.
-  // 25 mm 2×2 bolt groups straddle the 12 mm ply wall below while staying inside the 38 mm beam.
+  // Full-width 14 ga roof sheet spanning south and north beams.
+  // Length 3.1 m places hole-a (-1.50 m) and hole-b (+1.50 m) dead centre on each 38 mm beam.
+  // 25 mm 2×2 bolt groups straddle the 12 mm ply wall below while staying inside each 38 mm beam.
   const roofScrew = hexBolt({ diameterMm: 6.35, lengthMm: 175, torqueNm: 5 })
-  const sheetL = S + 0.1
-  b.part('roof', corrugatedSheet({ widthM: S, lengthM: sheetL, thicknessMm: 0.85, material: 'steel-4130' }), [0, roofY + 0.05, 0], rot(Y, -90))
+  b.part('roof', corrugatedSheet({ widthM: S, lengthM: S + 0.1, thicknessMm: 2.1, material: 'steel-4130' }), [0, roofY + 0.05, 0], rot(Y, -90))
     .snap('roof.bottom', 'beam-south.top', 'flush')
     .bolt('roof.hole-a', 'beam-south.top', roofScrew, 4, 0.025)
-    .bolt('roof.bottom', 'purlin.top', roofScrew, 4, 0.025)
     .bolt('roof.hole-b', 'beam-north.top', roofScrew, 4, 0.025)
   // Ply walls between the posts, screwed to the posts' faces.
   const wallW = S - 0.089

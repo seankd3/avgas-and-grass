@@ -4,14 +4,14 @@ import { bearLeg, grizzly } from './bear'
 import { type Behavior, type Mammal } from './behavior'
 import { Coat, grainTexture, underfur, type Point } from './coat'
 
-function ungulate(s: Mammal) {
+function quadruped(s: Mammal) {
   const trunk = new Coat(),
     head = new Coat()
   const moose = s === 'moose',
     sheep = s === 'sheep',
     fox = s === 'fox'
   const coat = fox ? 0xb8531e : sheep ? 0xeae6da : moose ? 0x493326 : 0x74513d
-  const neck = moose ? 0x37251d : sheep ? 0xe1dccd : 0xd2c5ab,
+  const neck = moose ? 0x37251d : sheep ? 0xe1dccd : fox ? 0xc15e27 : 0xd2c5ab,
     horn = 0xac8a60
   trunk.loft(
     [
@@ -30,18 +30,45 @@ function ungulate(s: Mammal) {
     (p, n, c) => {
       if (s === 'caribou') {
         // Cream rump, ventral bib and belly broken by a dark lateral stripe.
-        const rump = smooth(-0.79, -1.08, p.z)
+        const rump = smooth(-0.73, -0.99, p.z + 0.08 * n.y)
         const bib = smooth(0.42, 0.89, p.z) * smooth(0.84, -0.26, n.y)
         const belly = smooth(-0.32, -0.69, n.y)
         c.multiplyScalar(1 - 0.61 * Math.exp(-((n.y + 0.28) ** 2) * 46))
         c.lerp(new T.Color(0xe5dccc), Math.max(rump, bib, belly))
       }
       if (moose) c.multiplyScalar(0.81 + 0.19 * n.y)
+      if (fox) c.lerp(new T.Color(0xe6d4b4), smooth(-0.12, -0.7, n.y) * smooth(-0.91, 0.48, p.z))
     },
+    false,
+    { density: fox ? 0.71 : s === 'caribou' ? 0.83 : moose ? 0.98 : 1 },
   )
   if (fox) {
-    trunk.tine([0, 1.55, -1], [0, 0.8, -1.79], 0.12, 0.23, coat)
-    trunk.tine([0, 0.8, -1.79], [0, 0.74, -2.29], 0.23, 0.024, neck)
+    // Build the brush tip-first so its guard hairs lie away from the rump.
+    trunk.loft(
+      [
+        [-2.49, 0.68, 0.009, 0.012, 0xfaf4de],
+        [-2.32, 0.643, 0.143, 0.155, 0xf1e8d1],
+        [-2.17, 0.683, 0.194, 0.22, 0xe6d8bb],
+        [-2.09, 0.718, 0.22, 0.244, 0x5b3424],
+        [-1.81, 0.89, 0.235, 0.281, 0xaa481b],
+        [-1.5, 1.16, 0.197, 0.246, 0x983a17],
+        [-1.22, 1.41, 0.119, 0.18, coat],
+        [-0.96, 1.51, 0.098, 0.128, coat],
+      ],
+      0.109, false, undefined, false, { sides: 16, density: 0.78 },
+    )
+  }
+  if (s === 'caribou') {
+    trunk.loft(
+      [
+        [1.93, 1.047, 0.151, 0.132, neck],
+        [1.68, 0.992, 0.184, 0.171, 0xe9dfc8],
+        [1.43, 0.873, 0.164, 0.201, 0xe1d6bb],
+        [1.21, 0.773, 0.072, 0.113, 0xc9b99b],
+        [1.12, 0.722, 0.01, 0.015, 0xbaa586],
+      ],
+      0.105, true, undefined, false, { sides: 16 },
+    )
   }
   // A moose's long nose droops past a shorter lower jaw.
   const snout: Parameters<Coat['loft']>[0] = moose
@@ -51,7 +78,11 @@ function ungulate(s: Mammal) {
         [0.67, -0.26, 0.132, 0.16, 0x735140],
         [0.72, -0.31, 0.03, 0.03, 0x2c211b],
       ]
-    : [
+    : fox ? [
+        [0.33, -0.056, 0.143, 0.148, coat],
+        [0.47, -0.084, 0.096, 0.092, 0xe9ba87],
+        [0.635, -0.097, 0.061, 0.058, 0x44332b],
+      ] : [
         [0.44, -0.16, 0.14, 0.174, coat],
         [0.61, -0.22, 0.104, 0.089, 0x271f19],
         [0.69, -0.25, 0.02, 0.018, 0x2c211b],
@@ -64,45 +95,61 @@ function ungulate(s: Mammal) {
       ...snout,
     ],
     0.018,
+    false,
+    (p, n, c) => {
+      if (fox) c.lerp(new T.Color(0xf2dfbf), smooth(-0.05, -0.56, n.y))
+    },
   )
+  if (fox) head.oval([0, -0.084, 0.634], [0.065, 0.052, 0.053], 0x181418, 0, 0, 0.86, [12, 8])
   if (moose) {
     head.loft(
       [
         [-0.115, 0.103, 0.104, 0.16, 0x412c21],
         [-0.256, 0.138, 0.066, 0.145, 0x33201a],
-        [-0.42, 0.137, 0.048, 0.095, 0x241612],
-        [-0.58, 0.083, 0.012, 0.016, 0x211914],
+        [-0.47, 0.164, 0.057, 0.103, 0x241612],
+        [-0.697, 0.109, 0.012, 0.019, 0x211914],
       ],
-      0.048,
+      0.071,
       true,
     )
     // The lower jaw sits back under the pendulous upper lip.
     head.oval([0, -0.335, 0.41], [0.1, 0.07, 0.15], 0x3f2a20)
-    head.oval([0, -0.372, 0.622], [0.118, 0.072, 0.092], 0x6a4a3a, 0.35)
+    head.oval([0, -0.372, 0.622], [0.118, 0.072, 0.092], 0x54352a, 0.35, 0, 0.39)
   }
   for (const d of [-1, 1]) {
-    if (moose) {
-      // A wet eye set into the skull under a heavy lid. Specular supplies the catchlight.
-      head.oval([d * 0.177, 0.032, 0.196], [0.027, 0.022, 0.031], 0x131111, 0, 0, 0.78, [14, 10])
-      head.oval([d * 0.182, 0.049, 0.194], [0.031, 0.013, 0.037], coat, -0.12)
-      head.oval([d * 0.113, -0.235, 0.655], [0.017, 0.042, 0.03], 0x1d1411, 0.25, -d * 0.5, 0.4)
-    } else {
-      head.oval([d * 0.19, 0.03, 0.2], [0.032, 0.03, 0.038], 0x131111, 0, 0, 0.92)
-      head.oval([d * 0.218, 0.042, 0.213], [0.005, 0.006, 0.006], 0xe0dcdb)
-      head.oval([d * 0.12, -0.212, 0.631], [0.026, 0.032, 0.042], 0x251915, 0, 0, 0.54)
-    }
-    head.oval([d * 0.246, 0.202, -0.06], [0.094, 0.219, 0.061], coat, 0.06, -d * 0.91)
-    head.oval([d * 0.26, 0.214, -0.02], [0.064, 0.158, 0.04], 0x56362a, 0.06, -d * 0.91)
-    if (fox) continue
     const point = (x: number, y: number, z: number): Point => [x * d, y, z]
+    if (fox) {
+      head.sweep(
+        [point(0.139, 0.132, 0), point(0.198, 0.314, -0.04), point(0.245, 0.51, -0.088)],
+        [0.134, 0.098, 0.005], 0x271c1c, 0, 0, [0, 0, 1],
+      )
+      head.sweep(
+        [point(0.145, 0.179, 0.026), point(0.19, 0.31, -0.015), point(0.229, 0.441, -0.053)],
+        [0.089, 0.067, 0.003], 0xcba98b, 0, 0, [0, 0, 1],
+      )
+      head.oval(point(0.14, 0.044, 0.307), [0.039, 0.034, 0.038], 0xb2752b, 0, d * 0.25, 0.78, [14, 9])
+      head.oval(point(0.157, 0.045, 0.332), [0.013, 0.027, 0.014], 0x100d0b, 0, 0, 1, [12, 8])
+      continue
+    }
+    // Wet corneas and raised lids catch light from the scene as the head turns.
+    head.oval(point(0.198, 0.026, 0.203), [0.027, 0.026, 0.037], 0x21140e, 0, 0, 1, [16, 10])
+    head.oval(point(0.191, 0.055, 0.198), [0.034, 0.018, 0.053], coat, -0.12, 0, 0, [12, 8])
+    if (moose) {
+      head.oval(point(0.16, 0.089, 0.194), [0.059, 0.04, 0.116], 0x362116, 0.27)
+      head.oval(point(0.119, -0.235, 0.655), [0.022, 0.042, 0.034], 0x1d1411, 0.25, -d * 0.5, 0.67, [12, 8])
+    } else {
+      head.oval(point(0.081, -0.212, 0.617), [0.026, 0.032, 0.042], 0x251915, 0, 0, 0.64, [12, 8])
+    }
+    head.oval(point(0.246, 0.202, -0.06), [0.094, 0.219, 0.061], coat, 0.06, -d * 0.91)
+    head.oval(point(0.26, 0.214, -0.02), [0.064, 0.158, 0.04], 0x56362a, 0.06, -d * 0.91)
     if (sheep) {
       const spiral: Point[] = [],
         radii = []
       for (let i = 0; i <= 22; i++) {
-        const a = i * 0.284 - 0.34,
-          r = 0.32 - i * 0.0077
+        const a = i * 0.294 - 0.34,
+          r = 0.343 - i * 0.0083
         spiral.push(point(0.151 + 0.012 * i, Math.cos(a) * r - 0.04, 0.075 - Math.sin(a) * r))
-        radii.push(0.111 - 0.0049 * i)
+        radii.push(0.118 - 0.0052 * i)
       }
       head.sweep(spiral, radii, 0xb79a70, 34)
     } else if (moose) {
@@ -127,18 +174,27 @@ function ungulate(s: Mammal) {
         0.2,
         point(-0.84, 0.56, 0),
       )
-      for (let j = 0; j < 8; j++) {
-        const z = j * 0.089 - 0.37,
-          x = 0.651 + 0.039 * Math.cos(7 * z)
-        const y = 0.508 + z * z * 0.41
+      // Each root starts inside the blade. The rear tines rake back,
+      // while the shorter front fingers curl in toward the brow.
+      const fingers = [
+        [0.63, 0.49, -0.34, 0.75, 0.79, -0.59],
+        [0.612, 0.46, -0.26, 0.836, 0.834, -0.41],
+        [0.59, 0.426, -0.174, 0.874, 0.779, -0.261],
+        [0.567, 0.402, -0.08, 0.887, 0.855, -0.115],
+        [0.56, 0.391, 0.012, 0.83, 0.761, 0.031],
+        [0.557, 0.396, 0.102, 0.802, 0.797, 0.153],
+        [0.563, 0.418, 0.183, 0.724, 0.693, 0.283],
+        [0.579, 0.455, 0.255, 0.669, 0.661, 0.417],
+      ]
+      for (const [x, y, z, tx, ty, tz] of fingers) {
         head.sweep(
           [
-            point(x - 0.067, y - 0.101, z * 0.86),
             point(x, y, z),
-            point(x + 0.058, y + 0.112, z * 1.12),
-            point(x + 0.085, y + 0.21 + 0.057 * Math.sin(2 * j + d), z * 1.35),
+            point(x + 0.087, y + 0.133, z + 0.25 * (tz - z)),
+            point(tx - 0.024, ty - 0.111, tz - 0.29 * (tz - z)),
+            point(tx - 0.031, ty + 0.017 * d, tz),
           ],
-          [0.043, 0.04, 0.024, 0.002],
+          [0.055, 0.039, 0.022, 0.002],
           0xc2a77b,
         )
       }
@@ -190,7 +246,7 @@ function ungulate(s: Mammal) {
         0,
         0.03,
       )
-      if (d === 1)
+      if (d === 1) {
         head.sweep(
           [
             point(0.134, 0.175, 0.037),
@@ -204,17 +260,22 @@ function ungulate(s: Mammal) {
           0.03,
           point(1, 0, 0),
         )
+        for (let i = -1; i <= 1; i++)
+          head.tine(point(0.044, 0.171 + i * 0.039, 0.523), point(0.04, 0.19 + i * 0.113, 0.718 - i * i * 0.04),
+            0.029, 0.003, velvet, 0.03)
+      }
     }
   }
   return { trunk, head }
 }
 
-function hoof(front: boolean, s: Mammal) {
+function legParts(front: boolean, s: Mammal) {
   const upper = new Coat(),
     lower = new Coat(),
     paw = new Coat()
-  const h = s === 'sheep' ? 0xe7decd : s === 'caribou' ? 0x644737 : 0x4c392e
-  const sock = s === 'sheep' || s === 'caribou' ? 0xded5c2 : 0x968572
+  const fox = s === 'fox'
+  const h = fox ? 0xa74b20 : s === 'sheep' ? 0xe7decd : s === 'caribou' ? 0x644737 : 0x4c392e
+  const sock = fox ? 0x211918 : s === 'moose' ? 0x30231e : 0xded5c2
   upper.loft(
     [
       [0.33, 0, 0.01, 0.01, h],
@@ -243,6 +304,12 @@ function hoof(front: boolean, s: Mammal) {
     0,
     true,
   )
+  if (fox) {
+    paw.oval([0, -0.035, 0.057], [0.096, 0.061, 0.124], sock, 0, 0, 0, [10, 7])
+    for (const i of [-1.5, -0.5, 0.5, 1.5])
+      paw.oval([i * 0.043, -0.057, 0.162 - i * i * 0.013], [0.032, 0.039, 0.059], 0x191314, 0, 0, 0, [8, 5])
+    return { upper, lower, paw }
+  }
   for (const sign of [-1, 1]) {
     if (!moose) {
       paw.oval([sign * 0.037, -0.041, 0.083], [0.039, 0.061, 0.091], 0x302820, 0.37, -sign * 0.06, 0.28)
@@ -260,9 +327,9 @@ function hoof(front: boolean, s: Mammal) {
 export function buildParts(s: Mammal) {
   const bear = s === 'bear'
   const grizz = bear ? grizzly() : undefined
-  const body = grizz ?? ungulate(s)
+  const body = grizz ?? quadruped(s)
   const limbs = [false, true].map((front) => {
-    const leg = bear ? bearLeg(front) : hoof(front, s)
+    const leg = bear ? bearLeg(front) : legParts(front, s)
     return [leg.upper.geometry(), leg.lower.geometry(), leg.paw.geometry()]
   })
   const headParts = grizz ? [grizz.jaw.geometry(), grizz.teeth.geometry()] : []
@@ -391,7 +458,7 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
           material.color.setScalar(0.78 + b.nerve * 0.46)
           root.scale.setScalar(scale * size)
           back.position.set(0.037 * sway, hip + bob + pant * 0.007, -reach)
-          back.rotation.z = sway * 0.052
+          back.rotation.z = sway * (bear ? 0.068 : 0.052)
           back.rotation.x = -up * 1.24 + gallop * Math.sin(a + 0.3) * 0.115
           neck.rotation.x =
             up * 1.08 +
@@ -399,6 +466,15 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
             0.032 * gait * Math.sin(a * 2 - 0.55) +
             (b.action === 'graze' ? 0.36 + 0.102 * pant : charge ? -0.135 : 0.05)
           neck.rotation.y = b.alert ? 0 : 0.17 * Math.sin(time * 1.37 + b.nerve * 11)
+          if (bear) {
+            // Counter-roll against the loaded shoulder. The nose trails the stride,
+            // then sweeps in short arcs while scenting. Leave the leg pivots alone.
+            const sniff = b.action === 'graze' ? Math.sin(2.2 * time + b.nerve * 5) : 0
+            neck.rotation.z = -0.72 * back.rotation.z
+            neck.rotation.y += 0.045 * sway + 0.105 * sniff
+            neck.rotation.x += 0.035 * sniff + (charge ? 0.19 - 0.083 * gallop * Math.sin(a - 0.23) : 0)
+            neck.position.y = 1.046 - 0.024 * gait * Math.cos(2 * a - 0.7) - (charge ? 0.061 : 0)
+          }
           if (chin)
             chin.rotation.x = charge
               ? 0.61 + 0.109 * pant

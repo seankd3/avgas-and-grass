@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { temporalAA, temporalSurface } from '../render/post/surface'
+import { primaries, tailEdge } from './wing'
 import { bird, stature, type Species } from './behavior'
 
 // Volumetric impostors keep their silhouettes when seen vertically from a plane.
@@ -19,8 +20,9 @@ export function silhouette(s: Species) {
     pitch = 0,
     move = 0,
     roll = 0,
+    detail = move ? 0 : 1,
   ) {
-    const p = new T.IcosahedronGeometry(1, move ? 0 : 1)
+    const p = new T.IcosahedronGeometry(1, detail)
       .scale(w, h, l)
       .rotateX(pitch)
       .rotateZ(roll)
@@ -38,11 +40,39 @@ export function silhouette(s: Species) {
     part(wing, 0, 0, 0, 0.34, 0.36, 1.06)
     part(eagle ? 0xf2eddb : wing, 0, 0.08, 1, 0.235, 0.238, 0.31)
     part(eagle ? 0xc69336 : 0x13131b, 0, 0.03, 1.21, 0.102, 0.103, 0.182)
-    part(eagle ? 0xe9e6d5 : wing, 0, 0, -1, 0.58, 0.11, 0.66)
+    // Closed, cambered vanes retain their thickness edge-on. A wide base
+    // overlaps the neighbouring vane but the tips have clear air between them.
+    function vane(x: number, z: number, tx: number, ty: number, tz: number, width: number, tail = false) {
+      const c = new T.Color(tail && eagle ? 0xe9e6d5 : wing)
+      const dx = tx - x, dz = tz - z
+      const k = width / Math.hypot(dx, dz)
+      const mx = x + dx * 0.56, mz = z + dz * 0.56
+      const y = tail ? 0 : 0.059
+      const points = [
+        [x, y, z], [mx - k * dz, y, mz + k * dx], [mx, y + 0.035, mz],
+        [mx + k * dz, y, mz - k * dx], [mx, y - 0.035, mz], [tx, ty, tz],
+      ]
+      for (const i of [0,1,2, 2,1,5, 0,2,3, 3,2,5, 0,3,4, 4,3,5, 0,4,1, 1,4,5]) {
+        xyz.push(...points[i])
+        rgb.push(c.r, c.g, c.b)
+        motion.push(tail ? 0 : 1)
+      }
+    }
+    for (let j = -5; j <= 5; j++) {
+      const x = j * 0.103
+      vane(0, -0.49, x, -0.034, tailEdge(eagle, x), 0.14, true)
+    }
     for (const d of [-1, 1]) {
-      part(wing, d * 1.16, 0.06, 0, 1.26, 0.114, 0.81, 0, 1)
-      for (let j = 0; j < 7; j++)
-        part(wing, d * (1.95 + j * 0.096), 0, -0.49 + 0.118 * j, 0.87, 0.054, 0.167, 0, 1)
+      part(wing, d * 0.93, 0.084, -0.014, 1.09, 0.108, 0.762, 0, 1)
+      part(wing, d * 1.78, 0.072, 0.141, 0.86, 0.081, 0.482, 0, 1)
+      for (let j = 0; j < 8; j++) {
+        const x = d * (0.32 + 0.212 * j)
+        vane(x, 0.31, x + d * 0.237, -0.054, -0.708, 0.219)
+      }
+      for (const [j, [x, z]] of primaries(eagle).entries()) {
+        const u = j / 9
+        vane(d * (1.54 + u * 0.28), 0.19, d * x, 0.061 + 0.13 * u * u, z, 0.179)
+      }
     }
   } else {
     const bear = s === 'bear',
@@ -50,10 +80,14 @@ export function silhouette(s: Species) {
     const pale = s === 'caribou' ? 0xd1c4aa : coat
     part(coat, 0, 0.64, 0, bear ? 0.325 : 0.19, bear ? 0.34 : 0.227, bear ? 0.76 : 0.51)
     if (bear) {
-      part(0x917155, 0, 0.753, 0.294, 0.309, 0.362, 0.31)
+      part(0x917155, 0, 0.782, 0.31, 0.31, 0.368, 0.291)
       part(0x816650, 0, 0.706, 0.903, 0.11, 0.094, 0.144)
     }
-    if (s === 'moose') part(0x32211b, 0, 0.725, 0.547, 0.052, 0.131, 0.059)
+    if (s === 'moose') part(0x32211b, 0, 0.688, 0.547, 0.052, 0.169, 0.059)
+    if (s === 'fox') {
+      part(coat, 0, 0.568, -0.737, 0.123, 0.137, 0.442, -0.67)
+      part(0xf3e9d4, 0, 0.332, -1.142, 0.083, 0.092, 0.158, -0.21, 0, 0, 0)
+    }
     part(pale, 0, bear ? 0.72 : 0.808, 0.387, bear ? 0.248 : 0.121, 0.17, 0.274, bear ? 0 : -0.83)
     part(
       coat,
@@ -69,10 +103,17 @@ export function silhouette(s: Species) {
     for (const d of [-1, 1]) {
       for (const f of [-1, 1])
         part(coat, d * 0.135, 0.327, f * 0.365, bear ? 0.114 : 0.053, 0.4, bear ? 0.16 : 0.075, 0, f * d)
+      if (s === 'fox') part(0x291b18, d * 0.072, 0.952, 0.539, 0.051, 0.134, 0.053, 0, 0, -d * 0.31, 0)
       if (s === 'sheep') part(0xb19566, d * 0.132, 0.886, 0.515, 0.068, 0.132, 0.138)
-      if (s === 'moose' || s === 'caribou') {
+      if (s === 'moose') {
+        part(0xb39972, d * 0.159, 0.96, 0.49, 0.032, 0.154, 0.032, -0.22, 0, -d * 1.08, 0)
+        part(0xb49a73, d * 0.269, 1.059, 0.46, 0.026, 0.118, 0.172, 0, 0, -d * 0.61)
+        for (const z of [0.33, 0.44, 0.55])
+          part(0xc9ac7c, d * 0.328, 1.15, z, 0.015, 0.102, 0.022, 0, 0, -d * 0.42, 0)
+      }
+      if (s === 'caribou') {
         part(0xb39972, d * 0.153, 1.078, 0.61, 0.024, 0.187, 0.036, -0.39, 0, -d * 0.68)
-        part(0xc2ac84, d * 0.24, 1.243, 0.59, 0.022, 0.139, s === 'moose' ? 0.134 : 0.029, 0.58, 0, d * 0.26)
+        part(0xc2ac84, d * 0.24, 1.243, 0.59, 0.022, 0.139, 0.029, 0.58, 0, d * 0.26)
         part(0xbda07f, d * 0.185, 1.16, 0.678, 0.02, 0.115, 0.018, 0.93)
       }
     }
@@ -101,8 +142,11 @@ export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T
     if (bird(s)) {
       shader.vertexShader = `
         vec3 wingOffset(float side, float span, float wrist, float flap, float bend) {
-          return vec3(side*((span-wrist)*(cos(flap)-1.) + wrist*(cos(flap-bend)-1.)),
-                      (span-wrist)*sin(flap) + wrist*sin(flap-bend), -wrist*max(bend,0.)*.41);
+          float hand = flap - bend;
+          float sweep = max(bend,0.) * .41;
+          float reach = wrist * cos(sweep);
+          return vec3(side*((span-wrist)*cos(flap) + reach*cos(hand) - span),
+                      (span-wrist)*sin(flap) + reach*sin(hand), -wrist*sin(sweep));
         }
       ` + shader.vertexShader
         .replace(
@@ -113,10 +157,12 @@ export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T
         // shading frame too, so highlights travel across the primary vanes.
         float side = sign(position.x);
         float span = max(0., abs(position.x)-.19);
-        float wrist = max(0., span-1.32);
+        // Integrate a linear bend over the joint to avoid a hard crease.
+        float joint = clamp((span-1.12)/.4,0.,1.);
+        float wrist = .2*joint*joint + max(0.,span-1.52);
         float bend = motion * phase.y;
         float flap = motion * phase.x;
-        float tilt = side * (flap - bend * smoothstep(1.15,1.67,span));
+        float tilt = side * (flap - bend * joint);
         objectNormal.xy = mat2(cos(tilt),sin(tilt),-sin(tilt),cos(tilt)) * objectNormal.xy;
       `,
         )

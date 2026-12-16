@@ -168,10 +168,14 @@ export function createWildlife(scene: T.Scene, options: Options) {
     } else {
       if (bird(s)) {
         const raven = s === 'raven'
-        const phase = time * (raven ? 22 : 10.6) + b.nerve * 6.28
-        const effort = raven ? 0.86 : smooth(0.16, 0.79, Math.sin(time * 0.73 + b.nerve * 5))
-        const wing = 0.084 + 0.68 * effort * Math.sin(phase)
-        const bend = effort * (0.38 * Math.cos(phase) + 0.14)
+        // Alternate powered strokes with a shallow V. The fingertips trail
+        // the shoulders on recovery and flatten out on the power stroke.
+        const cycle = time * (raven ? 22 : 10.6) + b.nerve * 6.28
+        const air = time * (raven ? 1.47 : 0.73) + b.nerve * 5
+        const effort = raven ? 0.89 * smooth(-0.91, -0.18, Math.sin(air)) : smooth(0.16, 0.79, Math.sin(air))
+        const glide = (raven ? 0.073 : 0.104) + 0.021 * Math.sin(air * 2)
+        const wing = glide + 0.68 * effort * Math.sin(cycle)
+        const bend = -0.034 + effort * (0.357 * Math.cos(cycle - 0.19) + 0.19)
         const detailed = p.distanceToSquared(playerPosition) < 32 ** 2 ? feathered.get(s) : undefined
         const group = detailed ?? batches.get(s)
         group?.add(p, yaw, scale, b.hp ? wing : 0, !b.hp, b.hp ? bend : 0)

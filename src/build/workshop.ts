@@ -4,9 +4,11 @@
 // Headless and pure: the caller reads and writes browser storage.
 
 import { type Assembly, type AssemblyDocument, compileAssembly, deserializeAssembly, toDocument } from '../engineering'
-import { bounds } from './state'
+import { bounds, solid } from './state'
 
 export const WORKSHOP_KEY = 'gg-workshop-v1'
+export const MAX_WORKSHOP_PARTS = 300
+export const MAX_WORKSHOP_CONNECTIONS = 750
 
 /** The workshop's file as saved. Named drawings are [name, document] pairs in the order made. */
 export type WorkshopFile = { draft?: AssemblyDocument; slots: [string, AssemblyDocument][]; course?: string }
@@ -39,7 +41,7 @@ function version(text: string) {
 /** A drawing moved so its lowest solid part rests on the ground plane (the bench centres them). */
 function grounded(asm: Assembly): Assembly | undefined {
   const c = compileAssembly(asm)
-  if (!c.parts.length || c.issues.some((i) => i.severity === 'error')) return
+  if (!c.parts.some(solid) || c.issues.some((i) => i.severity === 'error')) return
   const lift = -bounds(c).min[1]
   if (!Number.isFinite(lift)) return
   if (lift === 0) return asm
@@ -77,6 +79,9 @@ export function workshopBlueprints(raw: string | null): WorkshopBlueprint[] {
 export function addWorkshopDrawing(raw: string | null, name: string, asm: Assembly): { ok: true; text: string; name: string } | { ok: false; reason: string } {
   const file = parse(raw)
   if (!file) return { ok: false, reason: 'the Workshop file is unreadable' }
+  const compiled = compileAssembly(asm)
+  if (compiled.parts.length > MAX_WORKSHOP_PARTS || compiled.connections.length > MAX_WORKSHOP_CONNECTIONS)
+    return { ok: false, reason: `Workshop capacity is ${MAX_WORKSHOP_PARTS} parts and ${MAX_WORKSHOP_CONNECTIONS} connections` }
   const base = name.trim() || asm.name
   const taken = new Set(file.slots.map((s) => (Array.isArray(s) ? s[0] : undefined)))
   let free = base

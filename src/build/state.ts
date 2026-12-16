@@ -100,6 +100,17 @@ function measure(c: CompiledAssembly): { min: Vec3; max: Vec3 } {
   const min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity]
   for (const p of c.parts) {
     if (!solid(p)) continue
+    if (p.spec.shape.kind === 'cylinder') {
+      const hl = p.spec.shape.length / 2, rad = p.spec.shape.radius
+      const ax = rotate(p.pose.quaternion, [1, 0, 0])
+      for (let i = 0; i < 3; i++) {
+        const ext = hl * Math.abs(ax[i]) + rad * Math.sqrt(Math.max(0, 1 - ax[i] * ax[i]))
+        const lo = p.pose.position[i] - ext, hi = p.pose.position[i] + ext
+        if (lo < min[i]) min[i] = lo
+        if (hi > max[i]) max[i] = hi
+      }
+      continue
+    }
     const h = halfExtents(p.spec.shape)
     for (let k = 0; k < 8; k++) {
       const corner: Vec3 = [k & 1 ? h[0] : -h[0], k & 2 ? h[1] : -h[1], k & 4 ? h[2] : -h[2]]

@@ -805,11 +805,21 @@ window.addEventListener('keydown', (e) => {
   }
 })
 window.addEventListener('keyup', (e) => keys.delete(e.code))
-// A build saved from the field in another tab joins the named drawings, so the next save keeps it.
+// A build saved from the field in another tab joins or updates the named drawings, so the next save keeps it.
 window.addEventListener('storage', (e) => {
   if (e.key !== saveKey || !e.newValue) return
   guard(() => {
-    for (const [k, v] of (JSON.parse(e.newValue!) as WorkshopFile).slots) if (!slots.has(k)) slots.set(k, E.deserializeAssembly(v))
+    const parsed = JSON.parse(e.newValue!) as Partial<WorkshopFile>
+    if (Array.isArray(parsed.slots)) {
+      for (const entry of parsed.slots) {
+        if (!Array.isArray(entry) || typeof entry[0] !== 'string' || !entry[0].trim()) continue
+        try {
+          slots.set(entry[0], E.deserializeAssembly(entry[1]))
+        } catch {
+          // Skip one malformed slot so valid field drawings still load.
+        }
+      }
+    }
     drawings()
     list()
   })
@@ -864,9 +874,24 @@ guard(() => {
   const raw = localStorage.getItem(saveKey)
   if (raw) {
     const d = JSON.parse(raw)
-    for (const [k, v] of d.slots) slots.set(k, E.deserializeAssembly(v))
-    a = E.deserializeAssembly(d.draft)
-    site.value = d.course
+    if (Array.isArray(d.slots)) {
+      for (const entry of d.slots) {
+        if (!Array.isArray(entry) || typeof entry[0] !== 'string' || !entry[0].trim()) continue
+        try {
+          slots.set(entry[0], E.deserializeAssembly(entry[1]))
+        } catch {
+          // Skip corrupt slots individually instead of dropping later valid drawings.
+        }
+      }
+    }
+    if (d.draft !== undefined) {
+      try {
+        a = E.deserializeAssembly(d.draft)
+      } catch {
+        // Keep starter draft if saved draft is malformed.
+      }
+    }
+    if (typeof d.course === 'string') site.value = d.course
   }
 })
 drawings()

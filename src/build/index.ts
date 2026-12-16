@@ -93,7 +93,7 @@ export function createField(d: FieldDeps) {
   let workshop: WorkshopBlueprint[] = [], items = catalog(workshop), selected = 0, turn = 0
   // The controller: how long D-pad → has been down (and whether that hold already worked the meter),
   // and whether this frame's B or D-pad → was the field's, so on foot does not crouch on it too.
-  let rightHeld = 0, rightHold = false, padTook = false
+  let rightHeld = 0, rightHold = false, rightIgnore = false, padTook = false
   let said = { text: '', until: 0 }
   let clock = 0, rememberAt = 15
   const say = (text: string) => (said = { text, until: clock + 3.5 })
@@ -245,6 +245,10 @@ export function createField(d: FieldDeps) {
     | { kind: 'free'; kit: PartKit; pose: { x: number; y: number; z: number; yaw: number }; ok: boolean; reason?: string }
   let plan: Plan | null = null
   let snapCache: { key: string; doc: PlacedBuild['document']; result: ReturnType<typeof snapOn> } | undefined
+  const sinkFor = (c: CompiledAssembly) => {
+    const bb = bounds(c)
+    return Math.min(0.02, Math.max(0, bb.max[1] - bb.min[1] - 0.15) * 0.2)
+  }
   function planFor(item: Item): Plan | null {
     const facing = d.yaw()
     const fwd = new T.Vector3(Math.sin(facing), 0, -Math.cos(facing))
@@ -254,7 +258,7 @@ export function createField(d: FieldDeps) {
       const c = compiledBlueprint(item)
       const at = feet.clone().addScaledVector(fwd, footprintRadius(c) + 1.2)
       const s = site(c, { x: at.x, z: at.z, yaw })
-      return { kind: 'blueprint', item, pose: { x: at.x, y: s.y - 0.02, z: at.z, yaw }, ok: s.ok, reason: s.reason }
+      return { kind: 'blueprint', item, pose: { x: at.x, y: s.y - sinkFor(c), z: at.z, yaw }, ok: s.ok, reason: s.reason }
     }
     const hit = aim(AIM)
     if (hit) {
@@ -288,9 +292,9 @@ export function createField(d: FieldDeps) {
   }
 
   // ── actions ──
-  function put(): { ok: boolean; reason?: string; id?: string } {
+  function put(explicit?: Plan | null): { ok: boolean; reason?: string; id?: string } {
     adopt()
-    const p = plan
+    const p = explicit !== undefined ? (plan = explicit) : building && d.walking() ? (plan = planFor(items[selected])) : plan
     if (!p) return { ok: false, reason: 'nowhere to put it' }
     if (!p.ok) {
       say("Can't put it there: " + (p.reason ?? 'it does not fit'))
@@ -480,13 +484,23 @@ export function createField(d: FieldDeps) {
    */
   function pad(x: Xbox, dt: number) {
     padTook = false
-    if (!d.walking()) return
+    if (!d.walking()) {
+      if (x.down(button.right)) rightIgnore = true
+      rightHeld = 0
+      rightHold = false
+      return
+    }
     let tap = false
     if (x.down(button.right)) {
+      if (rightIgnore) return
       rightHeld += dt
       if (!rightHold && rightHeld >= HOLD) (rightHold = true), (metering = !metering), (padTook = true)
     } else {
-      tap = rightHeld > 0 && !rightHold
+      if (rightIgnore) {
+        rightIgnore = false
+      } else {
+        tap = rightHeld > 0 && !rightHold
+      }
       rightHeld = 0
       rightHold = false
     }
@@ -541,9 +555,10 @@ export function createField(d: FieldDeps) {
       const walking = d.walking()
       padTook = false
       // Off foot (in the airplane, a menu, a restart), the tools are put away.
-      if (!walking && (building || metering || rightHeld)) {
+      if (!walking && (building || metering || rightHeld || rightHold)) {
         if (building) setBuilding(false)
         metering = false
+        if (rightHeld > 0 || rightHold) rightIgnore = true
         rightHeld = 0
         rightHold = false
       }
@@ -625,9 +640,9 @@ export function createField(d: FieldDeps) {
           if (item.kind !== 'blueprint') return { ok: false, reason: 'parts snap on where you look' }
           const c = compiledBlueprint(item)
           const s = site(c, { x: at.x, z: at.z, yaw: at.yaw ?? 0 })
-          plan = { kind: 'blueprint', item, pose: { x: at.x, y: s.y - 0.02, z: at.z, yaw: at.yaw ?? 0 }, ok: s.ok, reason: s.reason }
-        } else plan = planFor(items[selected])
-        return put()
+          return put({ kind: 'blueprint', item, pose: { x: at.x, y: s.y - sinkFor(c), z: at.z, yaw: at.yaw ?? 0 }, ok: s.ok, reason: s.reason })
+        }
+        return put(planFor(items[selected]))
       },
       dismantle: (id?: string) => takeDown(id),
       stake: (at?: { x: number; z: number; heading: number }) => stake(at),

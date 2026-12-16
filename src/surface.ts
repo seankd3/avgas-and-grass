@@ -47,10 +47,29 @@ export function sampleSurface(x: number, z: number, wetness = 0, height = altitu
 
 export type Surface = ReturnType<typeof sampleSurface>
 
-// Spatial texture, in metres. Fade out at walking pace so a parked
-// suspension rests on the same plane used to position the aircraft.
+const profiles: Record<SurfaceKind, { readonly broad: number; readonly fine: number; readonly fineWeight: number }> = {
+  tundra: { broad: 2.2, fine: 0.72, fineWeight: 0.35 },
+  gravel: { broad: 1.35, fine: 0.32, fineWeight: 0.25 },
+  rock: { broad: 0.95, fine: 0.32, fineWeight: 0.45 },
+  sand: { broad: 2.4, fine: 0.75, fineWeight: 0.2 },
+  grass: { broad: 1.5, fine: 0.52, fineWeight: 0.33 },
+  ice: { broad: 3.6, fine: 1.1, fineWeight: 0.15 },
+}
+
+// Spatial micro-relief in metres, shaped per surface (tundra frost hummocks,
+// loose gravel chatter, ridged scree, damped wet sand, subtle ice sastrugi).
+// Fades out at walking pace so parked gear rests on the exact ground plane.
 export function displacement(s: Surface, x: number, z: number, speed: number) {
-  const long = noise(x / 1.4, z / 1.4) - 0.5
-  const short = noise(x / 0.45 + 31, z / 0.45 + 7) - 0.5
-  return smooth(0.1, 3, speed) * s.bump * (2 * long + short) / 3
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(speed)) return 0
+  const pace = smooth(0.1, 3, speed)
+  if (pace <= 0 || s.bump <= 0) return 0
+  const p = profiles[s.kind]
+  const rawBroad = noise(x / p.broad, z / p.broad)
+  const rawFine = noise(x / p.fine + 31, z / p.fine + 7)
+  // Ridged facets on rock give sharper angular scree steps than smooth rolling swells.
+  const broad = s.kind === 'rock' ? 0.5 - 2 * Math.abs(rawBroad - 0.5) : rawBroad - 0.5
+  const fine = s.kind === 'rock' ? 0.5 - 2 * Math.abs(rawFine - 0.5) : rawFine - 0.5
+  const fineWeight = s.kind === 'gravel' ? p.fineWeight + 0.3 * (1 - s.compaction) : p.fineWeight
+  const damp = s.kind === 'sand' ? 1 - 0.35 * s.moisture : 1
+  return pace * s.bump * damp * ((1 - fineWeight) * broad + fineWeight * fine)
 }

@@ -614,7 +614,6 @@ function dialog(
 ) {
   modal = name
   $('overlay').classList.toggle('manual', name === 'help')
-  $('overlay').querySelector('article')!.scrollTop = 0
   keys.clear()
   drag = false
   visible('overlay', true)
@@ -630,6 +629,8 @@ function dialog(
       return el
     }),
   )
+  // A hidden article has no scroll box. Reset it after showing the new contents.
+  $('overlay').querySelector('article')!.scrollTop = 0
   selectButton()
 }
 let backToPause = false

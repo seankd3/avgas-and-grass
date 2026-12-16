@@ -53,6 +53,8 @@ export async function testController(page, shot) {
     await page.locator('.pad-selected').filter({ hasText: label }).waitFor({ timeout: 3500 })
   }
   await press(13)
+  await selected('Cold and dark')
+  await press(13)
   await selected('Walk around')
   await shot('xbox-menu')
   await press(0)

@@ -548,7 +548,10 @@ h2 {
 }
 #overlay.manual article {
   width: min(62rem, 94vw);
-  padding-bottom: 0;
+  padding-block: 0;
+}
+.manual #eyebrow {
+  padding-top: min(1.9rem, 5vw);
 }
 .manual #detail {
   color: var(--linen);

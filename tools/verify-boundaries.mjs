@@ -121,7 +121,7 @@ const srcFiles = listFiles('src').filter(
 
 const errors = []
 const runtimeGraph = new Map()
-const headlessModules = new Set(['flight.ts', 'sim', 'career'])
+const headlessModules = new Set(['flight.ts', 'sim', 'career', 'engineering'])
 const browserStores = new Set(['localStorage', 'sessionStorage', 'indexedDB', 'caches'])
 const storageAllowed = new Set(['src/main.ts', 'src/live.ts', 'src/career/save.ts'])
 

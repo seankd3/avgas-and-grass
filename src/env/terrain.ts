@@ -8,7 +8,7 @@ import { jointMap } from './alpine/joints'
 import { ridgeLighting, ridgeMap } from './alpine/horizon'
 import { highCountry, slabs } from './alpine/material'
 import { groundRelief } from './tundra'
-import { createPbrTerrain, pbrTerrainLib } from './pbrTerrain'
+import { createPbrTerrain, pbrTerrainLib, terrainLighting } from './pbrTerrain'
 import { baseline } from '../wilderness/seasons'
 import type { WaterPool } from './river'
 import { barFrame, barShore } from './water/barSurface'
@@ -32,6 +32,8 @@ export function terrain(
   season = () => baseline,
 ) {
   const devAov = import.meta.env.DEV ? { value: 0 } : undefined
+  // Use the small Lambert shader template for Three's light, weather and
+  // shadow plumbing. Both render equations are replaced with terrainLighting.
   const material = new T.MeshLambertMaterial()
   const crowns = crownAtlas()
   const bed = groundRelief()
@@ -111,18 +113,18 @@ export function terrain(
       ${barShore}
     ` +
       shader.fragmentShader
+        .replace('#include <lights_lambert_pars_fragment>', terrainLighting)
         .replace(
           '#include <color_fragment>',
           `
         // Partial sample coverage at grazing angles can expose the bed.
-        // Skip its land layers, but keep Lambert lighting and weather output.
+        // Skip its land layers, but keep terrain lighting and weather output.
         bool submerged = ground.y + 10.*land.z < -.24+min(riverStageM,0.);
         float heightPixel = min(1.,fwidth(ground.y));
         vec2 p = ground.xz;
         float dist = length(vViewPosition);
         vec3 axis = normalize(up);
         float worldCurv = species.z;
-        float reliefBlend = 0.;
         float kind = floor(strip.w*.001);
         vec2 delta = abs(strip.xy);
         vec2 edge = delta - vec2(strip.z,strip.w-kind*1000.);
@@ -135,6 +137,8 @@ export function terrain(
         vec2 stDx = dFdx(st), stDy = dFdy(st);
         vec2 pDx = dFdx(p), pDy = dFdy(p);
         float yDx = dFdx(ground.y), yDy = dFdy(ground.y);
+        vec3 gDx = vec3(pDx.x,yDx,pDx.y), gDy = vec3(pDy.x,yDy,pDy.y);
+        float footprint = max(length(gDx),length(gDy));
         #ifdef TERRAIN_FIELDS
           vec2 reliefUV = (p+22020.)/44040.;
           float reliefRegion = 1.-smoothstep(21920.,22000.,max(abs(p.x),abs(p.y)));
@@ -144,7 +148,7 @@ export function terrain(
             float wNy = sqrt(max(.01,1.-dot(wNxz,wNxz)));
             vec3 wAxis = normalize(vec3(wNxz.x,wNy,wNxz.y));
             float flatStrip = kind>.5 ? (1.-smoothstep(-2.,18.,max(edge.x,edge.y))) : 0.;
-            reliefBlend = reliefRegion*smoothstep(180.,640.,dist)*(1.-flatStrip);
+            float reliefBlend = reliefRegion*smoothstep(180.,640.,dist)*(1.-flatStrip);
             axis = normalize(mix(axis,wAxis,reliefBlend));
             float c20 = wRel.b*2.-1.;
             float c80 = wRel.a*2.-1.;
@@ -164,22 +168,29 @@ export function terrain(
           grain = mix(textureGrad(field,habitat/vec2(24.7,38.9),pDx/vec2(24.7,38.9),pDy/vec2(24.7,38.9)),grain,smoothstep(220.,1100.,dist));
         }
         float gravel = submerged ? 0. : 1.-smoothstep(-1.1,3.8,boundary+5.*(grain.b-.5)+.71*(grain.a-.5));
-        if(!submerged && dist<86.){
+        // The 2 m bed resolves needles and aggregate. A second, independently
+        // rotated octave fills the gap up to the 25–39 m habitat pattern.
+        if(!submerged && dist<235. && footprint<.65){
           vec2 scatter = vec2(2.4,-1.3)*(rough.b-.5)+vec2(.18,.44)*(grain.b-.5);
           mat2 turn = mat2(.8,.6,-.6,.8);
           vec2 uv = turn*(p+scatter)*.5;
           bool bare = land.x<9. || ground.y>265. || (kind>=3. && max(edge.x,edge.y)<1.);
           float mineral = bare ? 1. : gravel;
-          grit = textureGrad(bed,vec3(uv,mineral),(turn*pDx)*.5,(turn*pDy)*.5);
+          if(dist<86.) grit = textureGrad(bed,vec3(uv,mineral),(turn*pDx)*.5,(turn*pDy)*.5);
           grit.rg = (grit.rg-.5)*turn+.5;
           // Array layers round at .5. Fade the fine texture through that
           // crossover while the metre-scale colours blend across the shoulder.
-          float contrast = smoothstep(.0,.22,abs(mineral-.5))*(1.-smoothstep(38.,86.,dist));
-          grit = mix(vec4(.5),grit,contrast);
+          float contrast = smoothstep(.0,.22,abs(mineral-.5))*(1.-smoothstep(.18,.65,footprint));
+          mat2 stonesUV = mat2(.28,-.96,.96,.28)/8.7;
+          vec4 chips = textureGrad(bed,vec3(stonesUV*(p-scatter*1.6),mineral),stonesUV*pDx,stonesUV*pDy);
+          chips.rg = (chips.rg-.5)*(stonesUV*8.7)+.5;
+          grit = clamp(.5 + contrast*((grit-.5)*(1.-smoothstep(38.,86.,dist))
+                + (chips-.5)*(.55+.25*mineral)*(1.-smoothstep(75.,235.,dist))),0.,1.);
         }
         float pool = 0., bog = 0., hummock = 0., shore = 0., wet = 0.;
         float rock = 0., snow = 0., glint = 0.;
         float surfaceRoughness = .94;
+        float cavity = 0.;
         vec3 fracture = vec3(0.), soil = vec3(0.);
         float canopy = 0., crownWeight = 0.;
         vec3 crown = vec3(0.);
@@ -251,7 +262,8 @@ export function terrain(
               vec4 mNormS = textureGrad(pbrNormal,vec3(mUv,3.),pDx/165.,pDy/165.);
               vec3 mRel = clamp(mPhoto.rgb/vec3(.219,.147,.106),vec3(.45),vec3(1.75));
               vec3 groundMod = mRel*(.78+.44*mPhoto.a);
-              vec2 mN = vec2(mNormS.r-.5,.5-mNormS.g)*2.;
+              // Remove the measured mean normal of the packed outwash layer.
+              vec2 mN = vec2(mNormS.r-.461,.477-mNormS.g)*2.8;
               float openGround = 1.-smoothstep(.52,.82,land.z)*smoothstep(65.,150.,dist);
               float nearVis = (1.-smoothstep(950.,1950.,dist))*openGround;
               if(nearVis>0.){
@@ -274,7 +286,12 @@ export function terrain(
               carpet = mix(carpet,vec3(.225,.11,.032),clamp((grit.a-.6)*2.8,0.,1.));
               moss = mix(moss,carpet,.77*(1.-smoothstep(26.,175.,dist)));
             }
+            // Drainage separates dark peat seams from the dry, raised
+            // lichen before tree colours enter the composite.
+            float peat = smoothstep(.34,.83,dampSlope+.31*hollowGround-.38*mosaic);
+            moss *= mix(vec3(1.09,1.06,1.),vec3(.73,.80,.87),peat);
             ${muskegFloor}
+            surfaceRoughness = mix(surfaceRoughness,.48,bog*(1.-hummock));
             // Low spruce and riparian brush fill the gaps between the upright
             // cards. Rise into the sunlit crown layer as their coverage recedes.
             if(land.z>0. || species.y>0.){
@@ -333,6 +350,8 @@ export function terrain(
               float barMoss = 0.;
               soil = mix(moss,barShore(braid,land,dist,strand,moss,stones,rough,ground.y,grain,grit,wet,barMoss),shore);
               crownWeight *= mix(1.,barMoss,shore);
+              float wash = clamp(wet+.56*cut+.28*dampSlope-.23*bar,0.,1.);
+              surfaceRoughness = mix(surfaceRoughness,.83-.47*wash,shore*(1.-barMoss));
             }
             ${muskegPool}
             crownWeight *= 1.-pool;
@@ -351,7 +370,8 @@ export function terrain(
             vec3 runwayColor = kind==2. ? vec3(.215,.198,.078) : kind==3. ? vec3(.39,.319,.21) :
               kind==4. ? vec3(.505,.661,.723) : stones*1.34;
             soil = mix(soil,runwayColor*(1.-wear-.23*rut),runway);
-            surfaceRoughness = mix(surfaceRoughness,.9,runway);
+            surfaceRoughness = mix(surfaceRoughness,kind==4. ? .43 : .9,runway);
+            cavity *= 1.-runway;
             rock *= 1.-runway;
             glint *= 1.-runway;
             crownWeight *= 1.-runway;
@@ -377,7 +397,8 @@ export function terrain(
           base *= 1.-.47*(rough.b-.5)-.26*damp-.18*traffic-.30*wear;
           soil = mix(soil,base,gravel);
           detail = mix(detail,1.+(.22*(grain.a-.5)+1.4*(grit.b-.5))*(1.-.37*wear),gravel);
-          surfaceRoughness = mix(surfaceRoughness,.91-.39*damp,gravel);
+          surfaceRoughness = mix(surfaceRoughness,.87-.46*damp-.06*wear,gravel);
+          cavity *= 1.-gravel;
           rock *= 1.-gravel;
           pool *= 1.-gravel;
           crownWeight *= 1.-gravel;
@@ -406,39 +427,51 @@ export function terrain(
         bump -= axis*dot(axis,bump);
         float bLen = length(bump);
         if(bLen>.85) bump *= .85/bLen;
-        vec3 baseNorm = reliefBlend>0. ? normalize(mat3(viewMatrix)*axis) : normal;
-        normal = normalize(baseNorm+mat3(viewMatrix)*bump*mix(.72,1.38,rock));
+        vec3 wNorm = normalize(axis+bump*mix(.86,1.38,rock));
+        normal = mat3(viewMatrix)*wNorm;
+      `,
+        )
+        .replace(
+          '#include <lights_lambert_fragment>',
+          `
+        float groundShare = (1.-crownWeight)*(1.-pool);
+        float moisture = wet;
+        #ifdef WX_CLOUD_LIGHT
+          moisture = max(moisture,wxHaze.z*(1.-max(land.w,snow))*(1.-wxDust));
+        #endif
+        surfaceRoughness = mix(surfaceRoughness,min(.42,surfaceRoughness),moisture);
+        // Fold unresolved micro-slopes into the lobe at oblique angles
+        // and in flight. Mip-filtered normals alone get too glossy there.
+        float minRoughness = .32+.19*smoothstep(.025,1.9,footprint);
+        float perceptual = clamp(surfaceRoughness,minRoughness,1.);
+        float f0 = mix(.04,.021,clamp(moisture+glint*2.+snow,0.,1.));
+        // A lip occludes the low sun before it closes off the sky.
+        // Exposed facets retain their directional skylight in ridge shadow.
+        float facing = dot(axis,sunDir);
+        float recess = clamp(cavity+(.5-grit.b)*.72*(1.-rock)
+                       +.26*max(worldCurv,0.),0.,1.)*groundShare;
+        float litFace = smoothstep(-.12,.1+.34*recess,facing);
+        float sunlit = (1.-species.w)*litFace;
+        float selfShade = 1.-recess*(.76-.46*max(facing,0.));
+        TerrainMaterial material = TerrainMaterial(diffuseColor.rgb,perceptual*perceptual,f0,
+          groundShare*(submerged ? 0. : 1.),sunlit*selfShade);
       `,
         )
         .replace(
           '#include <lights_fragment_end>',
           `
         #include <lights_fragment_end>
-        // Screen the direct lobe against the terrain horizon and the
-        // unperturbed face. A bright chip cannot light a back-facing wall,
-        // while shadowed rock faces still pick up directional skylight relief.
-        float facing = dot(axis,sunDir);
-        float litFace = smoothstep(-.20,.12,facing);
-        float sunlit = (1.-species.w)*litFace;
-        vec3 wNorm = normalize(axis+bump*mix(.68,1.24,rock));
+        reflectedLight.directSpecular *= exposure;
         float skyView = clamp(.5+.5*wNorm.y,0.,1.);
-        float shadowBounce = clamp(.5-.5*dot(wNorm,sunDir),0.,1.);
-        float skyRelief = mix(1.,(.44+.88*skyView)*(.86+.28*shadowBounce),rock*(1.-sunlit*.72));
-        // Lambert has no specular map. Narrow the existing half-vector
-        // lobe as the surface wets, using the same horizon and sky light.
-        float gloss = (1.-surfaceRoughness)*(1.-crownWeight)*(1.-pool);
-        float highlight = lightResponse.y*mix(1.,1.33*lightResponse.y,gloss);
-        reflectedLight.directDiffuse *= (1.-species.w)*mix(1.,litFace,rock)
-          * (1.+1.38*gloss*highlight);
-        reflectedLight.indirectDiffuse *= lightResponse.x * skyRelief
+        float skyAO = lightResponse.x*(1.-.50*recess);
+        float wall = rock*(1.-sunlit*.84);
+        vec3 bounce = mix(vec3(1.),vec3(.68,.83,1.06)*(.38+.91*skyView),wall);
+        reflectedLight.indirectDiffuse *= skyAO*bounce
           * (1.+vec3(.12,.24,.36)*snow*lightResponse.z);
-        if(gloss>.2){
-          float grazing = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
-          reflectedLight.indirectDiffuse *= 1.+vec3(.48,.72,1.)*(gloss-.2)*grazing*grazing*skyView;
-        }
+        reflectedLight.indirectSpecular *= skyAO*skyView*exposure;
         if(glint>0.){
           float back = max(0.,dot(normalize(ground-cameraPosition),sunDir));
-          reflectedLight.indirectDiffuse += glint*vec3(.018,.098,.142)
+          reflectedLight.indirectDiffuse += glint*irradiance*vec3(.018,.098,.142)
             * (.41+.59*sunlit)*(.52+back*back);
         }
       `,
@@ -447,6 +480,7 @@ export function terrain(
         .replace(
           '#include <opaque_fragment>',
           `
+        outgoingLight += reflectedLight.directSpecular + reflectedLight.indirectSpecular;
         if(pool>0.){
           float grazing = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
           float fresnel = grazing*grazing;
@@ -459,7 +493,8 @@ export function terrain(
           else if(uAov<2.5) outgoingLight = wNorm * .5 + .5;
           else if(uAov<3.5) outgoingLight = vec3(rock, snow, canopy);
           else if(uAov<4.5) outgoingLight = vec3(bog, shore, upland);
-          else outgoingLight = vec3(dot(reflectedLight.directDiffuse,vec3(.3,.6,.1)), dot(reflectedLight.indirectDiffuse,vec3(.3,.6,.1)), species.w);
+          else outgoingLight = vec3(dot(reflectedLight.directDiffuse+reflectedLight.directSpecular,vec3(.3,.6,.1)),
+                                    dot(reflectedLight.indirectDiffuse+reflectedLight.indirectSpecular,vec3(.3,.6,.1)),species.w);
         }`
             : ''
         }

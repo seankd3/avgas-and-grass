@@ -62,12 +62,12 @@ export type PbrTerrain = {
 // Loads 5 channel-packed CC0 photogrammetry layers asynchronously into two
 // linear RGBA8 DataArrayTextures:
 //   albedo: RGB = linearized albedo, A = cavity/height
-//   normal: RG  = tangent normal XY, B = cavity/height, A = 255
+//   normal: RG  = tangent normal XY, B = cavity/height, A = linear luminance for single-fetch detail
 // Layers: 0 cliff rock, 1 scree/mossy talus, 2 forest moss, 3 alluvial/tundra, 4 aerial snow.
 // Starts with 1x1x5 neutral placeholders so Node/Vitest and frame 0 never block.
 export function createPbrTerrain(): PbrTerrain {
   const albedo = { value: makePlaceholder(128, 128, 128, 128) }
-  const normal = { value: makePlaceholder(128, 128, 128, 255) }
+  const normal = { value: makePlaceholder(128, 128, 128, 40) }
   let disposed = false
 
   let ready: Promise<boolean> = Promise.resolve(true)
@@ -102,7 +102,7 @@ export function createPbrTerrain(): PbrTerrain {
           nBytes[o] = nSrc[o]
           nBytes[o + 1] = nSrc[o + 1]
           nBytes[o + 2] = cavity
-          nBytes[o + 3] = 255
+          nBytes[o + 3] = (54 * aBytes[o] + 183 * aBytes[o + 1] + 19 * aBytes[o + 2] + 128) >> 8
         }
         const nextAlbedo = makeArrayTexture(aBytes, size, PBR_LAYERS)
         const nextNormal = makeArrayTexture(nBytes, size, PBR_LAYERS)
@@ -216,29 +216,95 @@ export const pbrTerrainLib = /* glsl */ `
     return alb;
   }
 
-  // Fast 1-tap-per-active-plane triplanar PBR for secondary detail octaves
-  // (macro hex-tiling already breaks any large-scale repetition).
-  vec4 triDetailPbr(vec3 q, vec3 dqx, vec3 dqy, vec3 w, float layer, out vec3 grad){
-    vec4 alb = vec4(0.);
-    grad = vec3(0.);
-    if(w.x > .05){
-      vec4 a = textureGrad(pbrAlbedo, vec3(q.zy, layer), dqx.zy, dqy.zy);
-      vec4 n = textureGrad(pbrNormal, vec3(q.zy, layer), dqx.zy, dqy.zy);
-      alb += w.x * a;
-      grad += w.x * vec3(0., 1. - 2. * n.g, 2. * n.r - 1.);
+  // Pack both detail octaves into the old albedo + normal budget. A layer
+  // zero texel averages .159 linear luminance and .666 cavity. Turn the
+  // close projection independently and rotate the gradient back with it.
+  vec4 rockDetail(vec2 uv, vec2 dx, vec2 dy, float nearWeight){
+    vec4 d = textureGrad(pbrNormal,vec3(uv,0.),dx,dy);
+    d.xy = vec2(d.r-.5,.5-d.g)*2.;
+    if(nearWeight>0.){
+      mat2 turn = mat2(.6,.8,-.8,.6);
+      mat2 zoom = turn*6.73;
+      vec4 n = textureGrad(pbrNormal,vec3(zoom*uv,0.),zoom*dx,zoom*dy);
+      // Micro-cracks darken the stone without changing the B channel
+      // used to place snow. A camera-dependent cavity would move its edge.
+      d.xy += (vec2(n.r-.51,.5-n.g)*turn)*(2.*nearWeight);
+      d.a += (n.a-.159+.09*(n.b-.666))*nearWeight;
     }
-    if(w.y > .05){
-      vec4 a = textureGrad(pbrAlbedo, vec3(q.xz, layer), dqx.xz, dqy.xz);
-      vec4 n = textureGrad(pbrNormal, vec3(q.xz, layer), dqx.xz, dqy.xz);
-      alb += w.y * a;
-      grad += w.y * vec3(2. * n.r - 1., 0., 1. - 2. * n.g);
-    }
-    if(w.z > .05){
-      vec4 a = textureGrad(pbrAlbedo, vec3(q.xy, layer), dqx.xy, dqy.xy);
-      vec4 n = textureGrad(pbrNormal, vec3(q.xy, layer), dqx.xy, dqy.xy);
-      alb += w.z * a;
-      grad += w.z * vec3(2. * n.r - 1., 1. - 2. * n.g, 0.);
-    }
-    return alb;
+    return d;
   }
+
+  // BA are cavity and luminance. The main hex layer carries mineral colour.
+  vec2 triDetailPbr(vec3 q, vec3 dqx, vec3 dqy, vec3 w, float nearWeight, out vec3 grad){
+    vec2 tone = vec2(0.);
+    grad = vec3(0.);
+    if(w.x>.05){
+      vec4 n = rockDetail(q.zy,dqx.zy,dqy.zy,nearWeight);
+      tone += w.x*n.ba;
+      grad += w.x*vec3(0.,n.y,n.x);
+    }
+    if(w.y>.05){
+      vec4 n = rockDetail(q.xz,dqx.xz,dqy.xz,nearWeight);
+      tone += w.y*n.ba;
+      grad += w.y*vec3(n.x,0.,n.y);
+    }
+    if(w.z>.05){
+      vec4 n = rockDetail(q.xy,dqx.xy,dqy.xy,nearWeight);
+      tone += w.z*n.ba;
+      grad += w.z*vec3(n.x,n.y,0.);
+    }
+    return clamp(tone,0.,1.);
+  }
+`
+
+// Keep Three's light loop so cloud transmission, shadow maps and local
+// lights all reach the same dielectric BRDF. Visibility is the fast
+// height-correlated Smith approximation. alpha is perceptual roughness².
+export const terrainLighting = /* glsl */ `
+  varying vec3 vViewPosition;
+  struct TerrainMaterial {
+    vec3 diffuseColor;
+    float alpha;
+    float f0;
+    float specular;
+    float sunVisibility;
+  };
+
+  float terrainGGX(float alpha, float nl, float nv, float nh){
+    float a2 = alpha*alpha;
+    float d = 1.-nh*nh*(1.-a2);
+    float visibility = .5/max(.0001,mix(2.*nl*nv,nl+nv,alpha));
+    return a2*visibility/(d*d);
+  }
+
+  void RE_Direct_Terrain(IncidentLight light, vec3 pos, vec3 n, vec3 v, vec3 coat,
+                         TerrainMaterial mat, inout ReflectedLight reflected){
+    float nl = saturate(dot(n,light.direction));
+    float nv = saturate(dot(n,v));
+    vec3 halfDir = light.direction+v;
+    halfDir *= inversesqrt(max(1e-6,dot(halfDir,halfDir)));
+    float nh = saturate(dot(n,halfDir));
+    float fresnel = F_Schlick(mat.f0,1.,saturate(dot(v,halfDir)))*mat.specular;
+    vec3 flux = light.color*(nl*RECIPROCAL_PI);
+    // The ridge map follows the single celestial light. Keep a landing
+    // light on the runway even when the sun is behind a mountain.
+    #if NUM_DIR_LIGHTS > 0
+      if(all(equal(light.direction,directionalLights[0].direction))) flux *= mat.sunVisibility;
+    #endif
+    reflected.directDiffuse += flux*mat.diffuseColor*(1.-fresnel);
+    reflected.directSpecular += flux*(fresnel*terrainGGX(mat.alpha,nl,nv,nh)*smoothstep(0.,.12,nv));
+  }
+
+  void RE_Indirect_Terrain(vec3 irradiance, vec3 pos, vec3 n, vec3 v, vec3 coat,
+                           TerrainMaterial mat, inout ReflectedLight reflected){
+    // Broad sky reflection is driven by live hemisphere irradiance, so
+    // glancing ice and wet shingle go dark with the rest of the valley.
+    float grazing = 1.-saturate(dot(n,v));
+    float sky = mat.specular*(1.-mat.alpha)*(mat.f0+.48*pow2(pow2(grazing)));
+    vec3 flux = irradiance*RECIPROCAL_PI;
+    reflected.indirectDiffuse += flux*mat.diffuseColor*(1.-sky);
+    reflected.indirectSpecular += flux*sky;
+  }
+  #define RE_Direct RE_Direct_Terrain
+  #define RE_IndirectDiffuse RE_Indirect_Terrain
 `

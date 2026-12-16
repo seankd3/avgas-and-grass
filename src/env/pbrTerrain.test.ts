@@ -1,11 +1,11 @@
 // @ts-ignore Node typings are omitted from the browser project.
 import { existsSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { blend, smooth } from '../land'
 import { highCountry, slabs } from './alpine/material'
 import terrainSource from './terrain.ts?raw'
 import { buildReliefBytes } from './fields'
-import { createPbrTerrain, PBR_LAYERS, pbrTerrainLib } from './pbrTerrain'
+import { createPbrTerrain, PBR_LAYERS, pbrTerrainLib, terrainLighting } from './pbrTerrain'
 
 describe('buildReliefBytes', () => {
   it('encodes flat terrain as vertical normals and zero concavity', () => {
@@ -75,6 +75,46 @@ describe('createPbrTerrain', () => {
     pbr.dispose()
   })
 
+  it('packs linear luminance beside unchanged normal and cavity bytes in all five layers', async () => {
+    // Use one texel per layer and pass both strips through the real decode
+    // and placeholder replacement path, including the asynchronous swap.
+    const close = vi.fn()
+    vi.stubGlobal('document', {})
+    vi.stubGlobal('fetch', async (url: string) => ({ ok: true, blob: () => url }))
+    vi.stubGlobal('createImageBitmap', async (url: string) => ({ width: 1, height: PBR_LAYERS, url, close }))
+    vi.stubGlobal('OffscreenCanvas', class {
+      getContext() {
+        let data: number[]
+        return {
+          drawImage({ url }: { url: string }) {
+            data = Array.from({ length: PBR_LAYERS }, (_, i) =>
+              url.endsWith('normal.webp') ? [106, 171, 70 + i, 255] : [255, 128, 0, 255]).flat()
+          },
+          getImageData: () => ({ data }),
+        }
+      }
+    })
+    try {
+      const pbr = createPbrTerrain()
+      const old = pbr.normal.value
+      expect(await pbr.ready).toBe(true)
+      expect(pbr.normal.value).not.toBe(old)
+      expect(close).toHaveBeenCalledTimes(2)
+      const albedo = pbr.albedo.value.image.data
+      const normal = pbr.normal.value.image.data
+      expect(albedo).toBeInstanceOf(Uint8Array)
+      expect(normal).toBeInstanceOf(Uint8Array)
+      for (let i = 0; i < PBR_LAYERS; i++) {
+        const start = i * 4
+        expect(albedo?.slice(start, start + 4)).toEqual(Uint8Array.of(255, 55, 0, 70 + i))
+        expect(normal?.slice(start, start + 4)).toEqual(Uint8Array.of(106, 171, 70 + i, 93))
+      }
+      pbr.dispose()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('uses explicit textureGrad everywhere and ships packed CC0 assets', () => {
     expect(pbrTerrainLib).not.toMatch(/\btexture(2D)?\s*\(/)
     expect(pbrTerrainLib).toContain('textureGrad(')
@@ -126,12 +166,40 @@ describe('createPbrTerrain', () => {
 
 it('keeps the existing terrain tap budget and takes derivatives before branching', () => {
   const fragment = terrainSource.slice(terrainSource.indexOf('bool submerged'))
-  const branches = fragment.slice(fragment.indexOf('if(!submerged')) + highCountry + slabs + pbrTerrainLib
+  const branches = fragment.slice(fragment.indexOf('if(!submerged')) + highCountry + slabs + pbrTerrainLib + terrainLighting
   expect(branches).not.toMatch(/\b(?:texture2D|texture|fwidth|dFdx|dFdy)\s*\(/)
   expect(branches.match(/\btexture(?:Grad|Lod)\s*\(/g)!.length).toBeLessThanOrEqual(13 + 8 + 8)
   for (const sample of ['hexPbr', 'triHexPbr', 'triDetailPbr', 'slabField']) {
     expect((fragment + highCountry).split(sample + '(')).toHaveLength(2)
   }
+})
+
+it('concentrates the GGX reflection on wet rock and stays finite at grazing angles', () => {
+  const body = terrainLighting.match(/float terrainGGX\([^)]*\)\s*\{([^}]+)\}/)![1]
+  const ggx = new Function('alpha', 'nl', 'nv', 'nh', 'mix', 'max', body.replaceAll('float ', 'const '))
+  const response = (roughness: number, nl: number, nv: number, nh: number) =>
+    ggx(roughness ** 2, nl, nv, nh, blend, Math.max)
+  for (const roughness of [.32, .46, .7, .94, 1]) {
+    expect(response(roughness, 1, 1, 1)).toBeCloseTo(.25 / roughness ** 4, 6)
+    for (const nl of [0, .001, .5, 1]) for (const nv of [0, .001, .5, 1]) {
+      const value = response(roughness, nl, nv, 1)
+      expect(Number.isFinite(value) && value >= 0).toBe(true)
+      expect(value).toBeCloseTo(response(roughness, nv, nl, 1), 6)
+    }
+  }
+  expect(response(.42, 1, 1, 1)).toBeGreaterThan(10 * response(.9, 1, 1, 1))
+  expect(response(.42, 1, 1, .6)).toBeLessThan(response(.9, 1, 1, .6))
+})
+
+it('keeps the two snow taps behind the final mask and the close octave out of snow placement', () => {
+  const snowGate = highCountry.indexOf('if(snow>.02)')
+  expect(snowGate).toBeGreaterThan(highCountry.indexOf('snow *= min('))
+  const snowSamples = highCountry.match(/textureGrad\(pbr[^;]*?,4\.\)[^;]*;/g)!
+  expect(snowSamples).toHaveLength(2)
+  for (const tap of snowSamples) expect(highCountry.indexOf(tap)).toBeGreaterThan(snowGate)
+  const detail = pbrTerrainLib.split('vec4 rockDetail(')[1].split('return d;')[0]
+  expect(detail.match(/textureGrad\(/g)).toHaveLength(2)
+  expect(detail.split('if(nearWeight>0.)')[1].match(/\bd(?:\.\w+)?\s*[+]*=/g)).toEqual(['d.xy +=', 'd.a +='])
 })
 
 it('increases bedding and micro-normal contrast on steep diagonal rock, leaving flats unchanged', () => {

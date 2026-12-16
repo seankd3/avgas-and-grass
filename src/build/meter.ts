@@ -40,6 +40,7 @@ export function createMeter() {
   const rubber = new T.MeshStandardMaterial({ color: 0x1f1f1d, roughness: 0.9 })
   const red = new T.MeshStandardMaterial({ color: 0x9e1b14, roughness: 0.5 })
   const black = new T.MeshStandardMaterial({ color: 0x151515, roughness: 0.5 })
+  const steel = new T.MeshStandardMaterial({ color: 0xc9ccd0, roughness: 0.28, metalness: 1 })
   const canvas = document.createElement('canvas')
   canvas.width = W
   canvas.height = H
@@ -62,11 +63,20 @@ export function createMeter() {
   add(new T.PlaneGeometry(0.064, 0.042), glass, 0, 0.042, 0.0172)
   const dial = add(new T.CylinderGeometry(0.019, 0.019, 0.006, 24), rubber, 0, -0.022, 0.018)
   dial.rotation.x = Math.PI / 2
+  // Each lead carries its probe on its own axis: the tapered grip on the lead's end, the steel needle
+  // on the grip's, so they stay joined however the lead is splayed.
+  const child = (parent: T.Object3D, g: T.BufferGeometry, m: T.Material, y: number) => {
+    geos.push(g)
+    const mesh = new T.Mesh(g, m)
+    mesh.position.y = y
+    parent.add(mesh)
+    return mesh
+  }
   for (const [m, x] of [[red, 0.016], [black, -0.016]] as const) {
     const lead = add(new T.CylinderGeometry(0.0022, 0.0022, 0.12, 8), m, x, 0.13, 0.004)
     lead.rotation.z = x > 0 ? -0.25 : 0.25
-    const tip = add(new T.CylinderGeometry(0.0009, 0.0035, 0.05, 8), m, x + (x > 0 ? 0.03 : -0.03), 0.205, 0.004)
-    tip.rotation.z = lead.rotation.z
+    const tip = child(lead, new T.CylinderGeometry(0.0009, 0.0035, 0.05, 8), m, 0.06 + 0.025)
+    child(tip, new T.CylinderGeometry(0.00045, 0.0006, 0.016, 6), steel, 0.025 + 0.008)
   }
   // Held low in the right hand, tilted up toward the eye.
   body.position.set(0.15, -0.16, -0.34)
@@ -105,7 +115,7 @@ export function createMeter() {
     dispose() {
       rig.removeFromParent()
       for (const g of geos) g.dispose()
-      for (const m of [casing, rubber, red, black, glass]) m.dispose()
+      for (const m of [casing, rubber, red, black, steel, glass]) m.dispose()
       screen.dispose()
     },
   }

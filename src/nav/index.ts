@@ -26,8 +26,13 @@ export function createNavigation(aircraft: T.Group) {
     waypoint = index
     refresh = 0
   }
+  /** The waypoint in use. A staked strip can be taken up under it (a career reset): then it is home. */
+  function current() {
+    if (!strips[waypoint]) setWaypoint(0)
+    return waypoint
+  }
   function nextWaypoint() {
-    setWaypoint((waypoint + 1) % strips.length)
+    setWaypoint((current() + 1) % strips.length)
   }
   function toggleBoard() {
     raised = !raised
@@ -70,7 +75,7 @@ export function createNavigation(aircraft: T.Group) {
     board.pose(smooth(0, 1, lift), plotted)
     if (!seated || stowed) {
       if (!drawn) {
-        draw(plane, strips[waypoint], scope)
+        draw(plane, strips[current()], scope)
         drawn = true
       }
       refresh = 0
@@ -78,10 +83,10 @@ export function createNavigation(aircraft: T.Group) {
     }
     refresh -= dt
     if (refresh <= 0) {
-      draw(plane, strips[waypoint], scope)
+      draw(plane, strips[current()], scope)
       drawn = true
       refresh = 0.2
     }
   }
-  return { root, update, notes: board.notes, stakes: board.stakes, waypoint: () => waypoint, setJob, setWaypoint, nextWaypoint, page, plotCourse, toggleBoard, toggleGps, stick }
+  return { root, update, notes: board.notes, stakes: board.stakes, waypoint: current, setJob, setWaypoint, nextWaypoint, page, plotCourse, toggleBoard, toggleGps, stick }
 }

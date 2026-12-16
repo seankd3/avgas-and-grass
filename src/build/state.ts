@@ -13,6 +13,9 @@ export type WorldPose = { readonly x: number; readonly y: number; readonly z: nu
 
 export type StoveState = { readonly fuelKg: number; readonly lit: boolean }
 
+/** Split spruce a field stove's firebox holds when packed full, kg. */
+export const FIREBOX_KG = 40
+
 export type PlacedBuild = {
   readonly id: string
   readonly name: string
@@ -191,8 +194,9 @@ export function readBuild(v: unknown): PlacedBuild | undefined {
   }
   const stoves: Record<string, StoveState> = {}
   for (const [k, s] of Object.entries(v.stoves)) {
-    if (!isObj(s) || !finite(s.fuelKg) || s.fuelKg < 0 || s.fuelKg > 200 || typeof s.lit !== 'boolean') return
-    stoves[k] = { fuelKg: s.fuelKg, lit: s.lit }
+    if (!isObj(s) || !finite(s.fuelKg) || s.fuelKg < 0 || typeof s.lit !== 'boolean') return
+    // No more wood than the firebox holds (an older save may have overfilled it).
+    stoves[k] = { fuelKg: Math.min(s.fuelKg, FIREBOX_KG), lit: s.lit }
   }
   const switches: Record<string, boolean> = {}
   for (const [k, s] of Object.entries(v.switches)) {

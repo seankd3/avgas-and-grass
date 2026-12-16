@@ -2,12 +2,14 @@ import * as T from 'three'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { baseline } from '../wilderness/seasons'
 import { strips } from '../land'
-import { createField } from './index'
-import { doorsOf, type Solid } from './render'
-import { compileAssembly } from '../engineering'
-import { blueprint } from './state'
+import { createField, type FieldDeps } from './index'
+import { type Solid } from './render'
+import { compileAssembly, rotate, type Vec3 } from '../engineering'
+import { sampleFront } from '../weather/fronts'
+import { partKit, raycastField, snapOn } from './attach'
+import { doorsOf, openDoorPose } from './door'
+import { blueprint, compiledOf, fieldFromJSON, fieldToJSON, FIREBOX_KG, halfExtents, toWorld } from './state'
 import type { CustomStrip, PlacedBuild } from './state'
-import { syncStrips } from './strips'
 
 // Node has no DOM: just enough canvas for the meter's LCD and the breath sprites.
 const ctx2d = new Proxy({}, { get: (_t, k) => (k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {}), set: () => true })
@@ -19,10 +21,9 @@ beforeAll(() => {
 })
 afterAll(() => {
   if (!hadDocument) delete (globalThis as { document?: unknown }).document
-  syncStrips([])
 })
 
-function rig() {
+function rig(weatherAt: FieldDeps['weatherAt'] = (at) => ({ temp: -12 - 0.0065 * at.y, wx: 6, wz: 0, cover: 0.5 })) {
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(62, 1, 0.05, 1000)
   const store: { builds: readonly PlacedBuild[]; strips: readonly CustomStrip[] } = { builds: [], strips: [] }
@@ -37,6 +38,7 @@ function rig() {
     altitude: () => 30,
     season: () => baseline,
     conditions: () => ({ temp: -12, wx: 6, wz: 0, rain: 0, snow: 0, cover: 0.5, sun: new T.Vector3(0, -1, 0) }),
+    weatherAt,
     load: () => store,
     save: (builds, s) => ((store.builds = builds), (store.strips = s), saves++),
     walking: () => true,
@@ -109,11 +111,19 @@ describe('building in the field', () => {
     expect(lamp.voltageV!).toBeGreaterThan(11)
     expect(lamp.lumens!).toBeGreaterThan(700)
     expect(lamp.lcd[1]).toMatch(/V .* A/)
-    // The multimeter on the same lamp, through the dot.
+    // The multimeter on the same lamp, through the dot: look down onto the lamp itself.
+    const b = r.store.builds[0]
+    const lampAt = toWorld(b.pose, compiledOf(b).byPath.get('lamp-1')!.pose.position)
+    r.camera.position.set(lampAt[0], lampAt[1] + 0.5, lampAt[2])
+    r.camera.lookAt(lampAt[0], lampAt[1], lampAt[2])
+    r.camera.updateMatrixWorld()
     r.field.api.mode(false)
     r.field.api.meter(true)
     r.field.frame(0.3)
-    expect(r.field.api.reading()?.path).toMatch(/^(lamp-1|plate|lamp-1-switch-1)$/)
+    const probed = r.field.api.reading()!
+    expect(probed.path).toBe('lamp-1')
+    expect(probed.voltageV!).toBeGreaterThan(11)
+    expect(probed.lumens!).toBeGreaterThan(700)
     r.field.dispose()
   })
 
@@ -169,7 +179,121 @@ describe('building in the field', () => {
     const twice = r.field.api.stake()
     expect(twice.ok).toBe(false)
     expect(twice.reason).toMatch(/Bush Strip 1/)
+    // Disposing the field takes its staked strips off the live list with it.
     r.field.dispose()
-    syncStrips([])
+    expect(strips).toHaveLength(count)
+    expect(strips.some((s) => s.staked)).toBe(false)
+  })
+
+  test('a strip cannot be staked through a build', () => {
+    const r = rig()
+    expect(r.field.api.place('shelter', { x: 3000, z: 2936, yaw: 0 }).ok).toBe(true)
+    r.setYaw(0)
+    r.field.api.mode(true)
+    const s = r.field.api.stake()
+    expect(s.ok).toBe(false)
+    expect(s.reason).toBe('it runs into the wood-stove shelter')
+    expect(r.store.strips).toHaveLength(0)
+    // With the shelter taken down, the same line is fit for a strip.
+    r.field.api.dismantle('shelter-1')
+    expect(r.field.api.stake().ok).toBe(true)
+    r.field.dispose()
+  })
+
+  test('stoking over and over fills the firebox and no more, and the shelter survives the save', () => {
+    const r = rig()
+    r.field.api.place('shelter', { x: r.at.x, z: r.at.z - 6, yaw: 0 })
+    r.field.frame(1 / 60)
+    for (let i = 0; i < 60; i++) r.field.api.stoke('shelter-1', 4)
+    expect(r.field.api.machines.stoke('shelter-1', 'stove', 4)).toBe(0)
+    r.field.flush()
+    expect(r.store.builds[0].stoves.stove.fuelKg).toBe(FIREBOX_KG)
+    const back = fieldFromJSON(fieldToJSON({ builds: r.store.builds, strips: r.store.strips }))
+    expect(back.builds.map((b) => b.id)).toEqual(['shelter-1'])
+    expect(back.builds[0].stoves.stove).toEqual({ fuelKg: FIREBOX_KG, lit: true })
+    r.field.dispose()
+  })
+
+  test('a restored career brings its builds back as they were saved, not as they last ran', () => {
+    const r = rig()
+    r.field.api.place('shelter', { x: r.at.x, z: r.at.z - 6, yaw: 0 })
+    r.field.frame(1 / 60)
+    r.field.api.stoke('shelter-1', 4)
+    r.field.frame(1 / 60)
+    expect(r.field.api.probe('shelter-1', 'stove')).toMatchObject({ burning: true })
+    expect(r.field.api.probe('shelter-1', 'stove')!.fuelKg!).toBeGreaterThan(15)
+    const cold = { stove: { fuelKg: 0, lit: false } }
+    // A restore from a save: the same build, deserialized afresh, with a cold empty stove. Flushed
+    // before any frame sees it (a swap right after the restore).
+    const saved = JSON.parse(fieldToJSON({ builds: r.store.builds, strips: [] }))
+    saved.builds[0].stoves = cold
+    r.store.builds = fieldFromJSON(JSON.stringify(saved)).builds
+    r.field.flush()
+    expect(r.store.builds[0].stoves).toEqual(cold)
+    r.field.frame(1)
+    r.field.flush()
+    expect(r.store.builds[0].stoves).toEqual(cold)
+    expect(r.field.api.probe('shelter-1', 'stove')).toMatchObject({ burning: false, fuelKg: 0 })
+    // An in-memory restore that shares the document object is re-hydrated the same way.
+    r.field.api.stoke('shelter-1', 4)
+    r.field.frame(1)
+    r.store.builds = [{ ...r.store.builds[0], stoves: cold }]
+    r.field.frame(1)
+    r.field.flush()
+    expect(r.store.builds[0].stoves).toEqual(cold)
+    r.field.dispose()
+  })
+
+  test('the open door is where it is drawn: the doorway is open, the leaf is the door, and nothing mounts on it', () => {
+    const r = rig()
+    const pose = { x: r.at.x, y: 29.98, z: r.at.z - 6, yaw: 0 }
+    r.field.api.place('shelter', { x: pose.x, z: pose.z, yaw: 0 })
+    r.field.frame(1 / 60)
+    const field = { builds: r.store.builds, strips: [] }
+    const c = compiledOf(r.store.builds[0])
+    const door = c.byPath.get('wall-south')!
+    const doorway = door.pose.position
+    // Straight through the middle of the doorway, from outside: the ray goes in past where the door would close.
+    const from = toWorld(r.store.builds[0].pose, [0, doorway[1], doorway[2] - 2])
+    const inside = raycastField(field, from, [0, 0, 1], 8)!
+    expect(inside.path).not.toBe('wall-south')
+    expect(inside.point[2]).toBeGreaterThan(pose.z + doorway[2] + 0.2)
+    // So a lamp aimed through the doorway goes on what is really there, not on the air in the doorway.
+    const snapped = snapOn(inside, partKit('lamp')!)
+    if (snapped.ok) expect(snapped.world!.position[2]).toBeGreaterThan(pose.z + doorway[2] + 0.2)
+    // Square onto the swung-open leaf: that is the door, and it swings, so nothing mounts on it.
+    const open = openDoorPose(door)
+    const h = halfExtents(door.spec.shape)
+    const thin: Vec3 = [0, 0, 0]
+    thin[h.indexOf(Math.min(...h))] = 1
+    const n = rotate(open.quaternion, thin)
+    const leaf = toWorld(r.store.builds[0].pose, open.position)
+    const eye: Vec3 = [leaf[0] + 1.5 * n[0], leaf[1] + 1.5 * n[1], leaf[2] + 1.5 * n[2]]
+    const onLeaf = raycastField(field, eye, [-n[0], -n[1], -n[2]], 4)!
+    expect(onLeaf.path).toBe('wall-south')
+    expect(onLeaf.distance).toBeCloseTo(1.5 - Math.max(Math.min(...h), 0.01), 6) // the ray meets panels at least 1 cm thick
+    expect(snapOn(onLeaf, partKit('lamp')!)).toMatchObject({ ok: false, reason: 'the door swings; fit it to a wall' })
+    r.field.dispose()
+  })
+
+  test('each machine runs in the weather where it stands: a front 20 km away blows differently', () => {
+    const seed = 1997, minutes = 9 * 60
+    const r = rig((at) => {
+      const w = sampleFront(seed, minutes, at.x, at.z, at.y)
+      return { temp: w.temperatureC, wx: w.windX, wz: w.windZ, cover: w.cover }
+    })
+    r.field.api.place('windsock', { x: r.at.x, z: r.at.z - 6, yaw: 0 })
+    r.field.api.place('windsock', { x: r.at.x - 20000, z: r.at.z - 6, yaw: 0 })
+    r.field.frame(1 / 60)
+    const [near, far] = r.store.builds
+    expect(near.pose.y).toBe(far.pose.y)
+    const wind = (b: PlacedBuild) => {
+      const w = sampleFront(seed, minutes, b.pose.x, b.pose.z, b.pose.y)
+      return Math.hypot(w.windX, w.windZ)
+    }
+    expect(r.field.api.machines.weather(near.id)!.windSpeedMs).toBeCloseTo(wind(near), 9)
+    expect(r.field.api.machines.weather(far.id)!.windSpeedMs).toBeCloseTo(wind(far), 9)
+    expect(Math.abs(wind(near) - wind(far))).toBeGreaterThan(0.5)
+    r.field.dispose()
   })
 })

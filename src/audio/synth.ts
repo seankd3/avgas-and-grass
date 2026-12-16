@@ -31,6 +31,12 @@ export const controls = [
   ...wheelSuffixes.flatMap(side => wheelParams.map(key => `${key}${side}` as const)),
   'stall', // stall warning vane, 0..1
   'reed', // 0 electric horn, 1 reed whistle
+  'rain', // rainfall, 0 dry to 1 a downpour
+  'snow', // snowfall, 0..1: hushes the wind and the river
+  'wind', // wind over the land, 0 calm to 1 a gale in the spruce
+  'river', // a braided river nearby, 0..1
+  'agl', // height above the ground, m: trees, river and splashes fade with it
+  'shelter', // 1 in the cabin under the wing, 0 in the open away from the airplane
 ] as const
 export type Control = (typeof controls)[number]
 
@@ -42,6 +48,7 @@ export const outputs = [
   ['air', 2], // wind, fabric, whistles, open door
   ['ground', 3], // tires, gravel, gear rattle, brakes, touchdown
   ['warning', 1], // stall horn
+  ['weather', 2], // rain on the airframe and in the open, wind in the trees, the river
 ] as const
 
 export type Synth = {
@@ -55,6 +62,22 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     const t = clamp((x - a) / (b - a))
     return t * t * (3 - 2 * t)
   }
+
+  // Every control is held to a physical range, and anything not a number reads as 0, so a bad
+  // value from the game can never put NaN into a filter's state, where it would stay for good.
+  // Controls not listed run 0..1; the suffixed wheel controls share their base name's range.
+  const ranges: Record<string, [number, number]> = {
+    rpm: [0, 6000],
+    cooling: [0, 60],
+    airspeed: [0, 120],
+    wheel: [0, 100],
+    impact: [-1e9, 1e9],
+    impactLevel: [0, 20],
+    textureHz: [0, 20000],
+    textureQ: [0, 30],
+    agl: [0, 1e5],
+  }
+  const rangeOf = (name: string) => ranges[name.replace(/(Right|Tail)$/, '')] ?? [0, 1]
 
   // xorshift32. The state lives in a typed array so the audio thread never allocates.
   class Rng {
@@ -382,6 +405,210 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     }
   }
 
+  // The weather and the wilderness around the airplane, as a stereo bed for the environment bus
+  // (the mixer puts it in the cabin or outside):
+  //  - rain on the airframe: sharp ticks on the Plexiglas windshield and skylight and the
+  //    aluminium leading edges, harder the faster the airplane flies into it; a drum patter on the
+  //    taut doped fabric of the wing overhead and the fuselage; a roar when it pours
+  //  - rain in the open: a wash of drops on gravel, moss and spruce, with plinks in the puddles
+  //  - wind soughing through the spruce in gusts, and the trunks' low rumble
+  //  - snow: a faint whisper of flakes, and a hush that dulls the wind and the river
+  //  - a braided river over its gravel bars: a broad rush with bubbling in the riffles
+  // Trees, river and ground splashes are heard near the ground and fade with height. It has its
+  // own noise generator, so the airplane sounds sample for sample the same in any weather, and it
+  // writes exact zeros and does no work once everything is at rest.
+  class Weather {
+    rng: Rng
+    rate: number
+    active = 0
+    // Rain on the airframe
+    glass: Mode[]
+    glassPan = new Float64Array(8)
+    nextGlass = 0
+    panels: Mode[]
+    panelPan = [0.25, 0.75, 0.35, 0.65, 0.15, 0.85, 0.45, 0.55]
+    tick: Biquad[]
+    tickEnv = 0
+    sheet: Biquad[]
+    // Rain in the open
+    washHp: Biquad[]
+    washLp: Biquad[]
+    plinks: Mode[]
+    plinkPan = new Float64Array(6)
+    nextPlink = 0
+    // Wind in the spruce
+    pink: Pink[]
+    needles: Biquad[]
+    trunks: Biquad[]
+    gusts: Wander[]
+    swirl: Wander
+    // Snow
+    flakes: Biquad[]
+    // River
+    riverBody: Biquad[]
+    riverMid: Biquad[]
+    riverTop: Biquad[]
+    bubbles: Mode[]
+    bubblePan = new Float64Array(6)
+    nextBubble = 0
+    lap: Wander
+    // Struck panels all start the same way and would leave the bed a little off centre.
+    dcGain: number
+    dc = [0, 0, 0, 0] // last input and output, left then right
+
+    constructor(rate: number, rng: Rng) {
+      this.rate = rate
+      this.rng = rng
+      const bq = (type: string, f: number, q: number) => new Biquad(rate, type, f, q)
+      const pair = (type: string, f: number, q: number) => [bq(type, f, q), bq(type, f * 1.04, q)]
+      this.glass = Array.from({ length: 8 }, () => new Mode(rate, 3000, 0.002))
+      // Fabric panels between the wing ribs and the fuselage stringers, tight from the dope.
+      this.panels = [128, 161, 196, 237, 282, 333, 391, 452].map((f, i) => new Mode(rate, f, 0.042 - i * 0.003))
+      this.tick = pair('highpass', 1800, 0.7)
+      this.sheet = pair('bandpass', 620, 0.6)
+      this.washHp = pair('highpass', 420, 0.7)
+      this.washLp = pair('lowpass', 6200, 0.6)
+      this.plinks = Array.from({ length: 6 }, () => new Mode(rate, 2000, 0.01))
+      this.pink = [new Pink(rng), new Pink(rng)]
+      this.needles = pair('bandpass', 500, 0.7)
+      this.trunks = pair('lowpass', 150, 0.8)
+      this.gusts = [new Wander(rng, 0.11, rate), new Wander(rng, 0.13, rate)]
+      this.swirl = new Wander(rng, 0.6, rate)
+      this.flakes = pair('bandpass', 5200, 0.9)
+      this.riverBody = pair('lowpass', 240, 0.7)
+      this.riverMid = pair('bandpass', 720, 0.7)
+      this.riverTop = pair('bandpass', 2600, 0.9)
+      this.bubbles = Array.from({ length: 6 }, () => new Mode(rate, 900, 0.012))
+      this.lap = new Wander(rng, 0.35, rate)
+      this.dcGain = 1 - (TAU * 20) / rate
+    }
+
+    render(L: Float32Array, R: Float32Array, frames: number, v: Record<string, number>) {
+      const { rng, rate } = this
+      const { rain, snow, wind, river, agl, shelter, airspeed } = v
+      if (rain > 1e-4 || snow > 1e-4 || wind > 1e-4 || river > 1e-4) this.active = rate * 2
+      if (this.active <= 0) {
+        L.fill(0)
+        R.fill(0)
+        return
+      }
+      this.active -= frames
+      // The ground, the trees and the river are heard only low; the airframe's rain anywhere.
+      const low = 1 - smoothstep(20, 150, agl)
+      const hush = 1 - 0.35 * snow
+      const open = low * (1 - 0.75 * shelter)
+      // Drops strike the airframe at their fall speed (about 8 m/s) combined with the airspeed.
+      const strike = Math.sqrt(Math.hypot(8, airspeed) / 8)
+      const glassRate = rain * (90 + 32 * airspeed)
+      const panelRate = rain * (650 + 8 * airspeed)
+      const plinkRate = rain * 160 * open
+      const bubbleRate = river * 140 * (1 - smoothstep(10, 120, agl))
+      const sheet = rain ** 1.6 * 0.07 * shelter
+      const wash = rain ** 1.2 * 0.06 * open
+      const riverLevel = river * (1 - smoothstep(10, 120, agl)) * hush * 0.05
+      for (const w of this.gusts) w.step()
+      this.swirl.step()
+      this.lap.step()
+      const gustBlock = 0.6 * this.gusts[0].to + 0.4 * this.swirl.to
+      // The needles sing higher in a gust; snow on the boughs dulls them.
+      this.needles[0].set('bandpass', (320 + 900 * gustBlock * wind) * hush, 0.7)
+      this.needles[1].set('bandpass', (340 + 930 * gustBlock * wind) * hush, 0.7)
+      const windLevel = wind ** 1.5 * low * hush * 0.16
+      const snowLevel = snow * low * 0.01
+      for (let i = 0; i < frames; i++) {
+        const frac = i / frames
+        let l = 0,
+          r = 0
+        if (rain > 1e-4) {
+          if (rng.next() < glassRate / rate) {
+            const m = this.glass[this.nextGlass]
+            this.glassPan[this.nextGlass] = rng.next()
+            this.nextGlass = (this.nextGlass + 1) & 7
+            // Plexiglas pings high and short; aluminium a little lower and longer.
+            m.tune(2200 + 3800 * rng.next(), 0.0012 + 0.0035 * rng.next())
+            m.strike((0.15 + 0.85 * rng.next() ** 3) * 0.05 * strike * shelter)
+          }
+          if (rng.next() < panelRate / rate) {
+            const k = Math.floor(rng.next() * 8)
+            const a = (0.15 + 0.85 * rng.next() ** 3) * 0.06 * shelter
+            this.panels[k].pluck(a)
+            this.tickEnv += a * 0.35
+          }
+          if (rng.next() < plinkRate / rate) {
+            const m = this.plinks[this.nextPlink]
+            this.plinkPan[this.nextPlink] = rng.next()
+            this.nextPlink = (this.nextPlink + 1) % 6
+            m.tune(900 + 2600 * rng.next(), 0.004 + 0.01 * rng.next())
+            m.pluck((0.2 + 0.8 * rng.next() ** 2) * 0.02 * open)
+          }
+          const nl = rng.bi(),
+            nr = rng.bi()
+          l += this.sheet[0].run(nl) * sheet + this.washLp[0].run(this.washHp[0].run(nl)) * wash
+          r += this.sheet[1].run(nr) * sheet + this.washLp[1].run(this.washHp[1].run(nr)) * wash
+        }
+        for (let k = 0; k < 8; k++) {
+          const g = this.glass[k].run()
+          const p = this.panels[k].run()
+          const gp = this.glassPan[k],
+            pp = this.panelPan[k]
+          l += g * (1 - gp) + p * (1 - pp)
+          r += g * gp + p * pp
+        }
+        if (this.tickEnv > 1e-5) {
+          l += this.tick[0].run(rng.bi()) * this.tickEnv
+          r += this.tick[1].run(rng.bi()) * this.tickEnv
+          this.tickEnv *= 0.97
+        }
+        for (let k = 0; k < 6; k++) {
+          const p = this.plinks[k].run()
+          const b = this.bubbles[k].run()
+          l += p * (1 - this.plinkPan[k]) + b * (1 - this.bubblePan[k])
+          r += p * this.plinkPan[k] + b * this.bubblePan[k]
+        }
+        if (windLevel > 1e-6 || snowLevel > 1e-6) {
+          const swirl = this.swirl.at(frac)
+          const gl = 0.6 * this.gusts[0].at(frac) + 0.4 * swirl
+          const gr = 0.6 * this.gusts[1].at(frac) + 0.4 * swirl
+          const pl = this.pink[0].run(),
+            pr = this.pink[1].run()
+          const wl = windLevel * (0.12 + 0.88 * gl * gl),
+            wr = windLevel * (0.12 + 0.88 * gr * gr)
+          l += (this.needles[0].run(pl) + this.trunks[0].run(pl) * 0.8) * wl
+          r += (this.needles[1].run(pr) + this.trunks[1].run(pr) * 0.8) * wr
+          if (snowLevel > 1e-6) {
+            l += this.flakes[0].run(rng.bi()) * snowLevel * (0.6 + 0.4 * gl)
+            r += this.flakes[1].run(rng.bi()) * snowLevel * (0.6 + 0.4 * gr)
+          }
+        }
+        if (riverLevel > 1e-6) {
+          if (rng.next() < bubbleRate / rate) {
+            const m = this.bubbles[this.nextBubble]
+            this.bubblePan[this.nextBubble] = rng.next()
+            this.nextBubble = (this.nextBubble + 1) % 6
+            m.tune((450 + 1300 * rng.next()) * hush, 0.005 + 0.012 * rng.next())
+            m.pluck((0.3 + 0.7 * rng.next()) * riverLevel * 0.5)
+          }
+          // Water lapping moves the rush a little from side to side.
+          const lap = 0.25 * this.lap.at(frac)
+          const nl = rng.bi(),
+            nr = rng.bi()
+          l += (this.riverBody[0].run(nl) * 0.9 + this.riverMid[0].run(nl) + this.riverTop[0].run(nl) * 0.35 * hush) * riverLevel * (0.75 + lap)
+          r += (this.riverBody[1].run(nr) * 0.9 + this.riverMid[1].run(nr) + this.riverTop[1].run(nr) * 0.35 * hush) * riverLevel * (1 - lap)
+        }
+        // Centred, and bounded however hard it rains.
+        const dc = this.dc
+        const cl = l - dc[0] + this.dcGain * dc[1],
+          cr = r - dc[2] + this.dcGain * dc[3]
+        dc[0] = l
+        dc[1] = cl
+        dc[2] = r
+        dc[3] = cr
+        L[i] = Math.tanh(cl)
+        R[i] = Math.tanh(cr)
+      }
+    }
+  }
+
   // Firing order 1-3-2-4. The odd cylinders breathe through the right stack, the even ones the
   // left. Each cylinder has its own strength, pulse width and timing so the engine never sounds
   // like a perfect pulse train.
@@ -389,11 +616,14 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
   const cylinderGain = [1.0, 0.91, 1.07, 0.95]
   const cylinderWidth = [1.0, 1.12, 0.92, 1.05]
   const cylinderStack = [1, 0, 1, 0]
+  // The cylinder whose plug fouls first when the engine runs rough (number 2, on the left stack).
+  const weakCylinder = 1
 
   class Aircraft implements Synth {
     rate: number
     rng: Rng
     v: Record<string, number> = {}
+    range: Record<string, [number, number]> = {}
     // Engine
     toFire = 0
     toValve = 0.37
@@ -424,6 +654,14 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     gearPhase = 0
     lastStarter = 0
     pop = 0
+    // Misfires: coughing strokes left, the crank's stumble after a skipped stroke, and the engine
+    // rocking on its mounts and rattling the cowling.
+    cough = 0
+    bang = false
+    stumble = 0
+    stumbleDecay: number
+    shudder: Mode
+    cowl: Mode[]
     // Prop
     propNoise: Biquad
     propLow: Biquad
@@ -452,12 +690,16 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     hornGate = 0
     chatter: Wander
     reedPhase = 0
+    weather: Weather
     t = 0
 
     constructor(rate: number, seed = 7341) {
       this.rate = rate
       const rng = (this.rng = new Rng(seed))
-      for (const name of names) this.v[name] = 0
+      for (const name of names) {
+        this.v[name] = 0
+        this.range[name] = rangeOf(name)
+      }
       const bq = (type: string, f: number, q?: number, g?: number) => new Biquad(rate, type, f, q, g)
       // Short stacks: a quarter-wave pipe resonance in hot gas plus its third harmonic, a little
       // different left and right.
@@ -501,6 +743,10 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
       this.wheels = ['', 'Right', 'Tail'].map((side, i) => new Wheel(rate, new Rng(seed + 17 + i), side))
       this.hornRes = bq('bandpass', 2750, 3)
       this.chatter = new Wander(rng, 6, rate)
+      this.stumbleDecay = Math.exp(-1 / (0.12 * rate))
+      this.shudder = new Mode(rate, 36, 0.11)
+      this.cowl = [176, 263, 341].map((f) => new Mode(rate, f, 0.025))
+      this.weather = new Weather(rate, new Rng(seed + 101))
     }
 
     // One power stroke into its stack. Without combustion it is just the compression puff.
@@ -510,10 +756,44 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
       const rough = v.rough
       const s = cylinderStack[c]
       let a = 0
-      const misfire = rough * rough * 0.32 + (v.combustion > 0 && v.combustion < 0.3 ? 0.06 * rough : 0)
+      let misfire = rough * rough * 0.32 + (v.combustion > 0 && v.combustion < 0.3 ? 0.06 * rough : 0)
+      let weak = 1,
+        bang = false
+      if (rough > 0 && v.combustion > 0) {
+        // A fouled plug: its cylinder fires late and weak on the other plug, and skips outright
+        // more and more often, once every two turns: the lope you hear and feel in the seat.
+        if (c === weakCylinder) {
+          misfire = Math.max(misfire, 0.85 * smoothstep(0.08, 0.7, rough))
+          weak = 1 - 0.45 * smoothstep(0.05, 0.6, rough)
+        }
+        // Water or ice in the induction: every cylinder skips for a few strokes, then the engine
+        // catches with a bang.
+        if (this.cough > 0) {
+          misfire = 1
+          if (--this.cough === 0) this.bang = true
+        } else if (rng.next() < 0.03 * smoothstep(0.3, 1, rough)) {
+          this.cough = 1 + Math.floor(rng.next() * 4)
+          misfire = 1
+        } else if (this.bang) {
+          this.bang = false
+          bang = true
+          misfire = 0
+        }
+      }
       if (v.combustion > 0 && rng.next() > misfire) {
         const spread = 0.07 + 0.45 * rough
-        a = v.combustion * cylinderGain[c] * (1 + spread * rng.bi())
+        a = v.combustion * cylinderGain[c] * (1 + spread * rng.bi()) * weak
+        if (bang) {
+          a *= 1.4
+          if (v.throttle > 0.15) this.pop = Math.max(this.pop, 0.5 * rough)
+        }
+      } else if (v.combustion > 0 && rough > 0) {
+        // The missing power stroke: the crank slows, the engine rocks on its mounts and the cowl
+        // rattles, and now and then the unburnt charge goes off in the hot stack.
+        this.stumble = Math.min(0.12, this.stumble + 0.015 + 0.04 * rough)
+        this.shudder.pluck(0.18 * rough * (0.6 + 0.4 * v.throttle))
+        for (const m of this.cowl) m.strike(0.025 * rough * rng.next())
+        if (v.throttle > 0.2 && rng.next() < 0.06 * rough) this.pop = Math.max(this.pop, 0.25 + 0.35 * rng.next())
       }
       const puff = 0.05 * clamp(v.rpm / 400)
       a = Math.max(a, puff)
@@ -551,7 +831,11 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
         rng = this.rng,
         rate = this.rate
       // Controls hold for the block (128 samples); the AudioParams ease them between blocks.
-      for (const k in next) v[k] = next[k as Control]
+      for (const k in next) {
+        const x = next[k as Control]
+        const [lo, hi] = (this.range[k] ??= rangeOf(k))
+        v[k] = x > lo ? (x < hi ? x : hi) : x === x ? lo : 0
+      }
       const exL = out[0][0],
         exR = out[0][1] ?? out[0][0],
         mech = out[1][0],
@@ -560,6 +844,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
         airR = out[3][1] ?? out[3][0],
         warn = out[5][0]
       for (let i = 0; i < this.wheels.length; i++) this.wheels[i].render(out[4][i], frames, v, rate, this.t)
+      if (out[6]) this.weather.render(out[6][0], out[6][1] ?? out[6][0], frames, v)
       this.retune()
       const strutGate = smoothstep(18, 28, v.airspeed) * (1 - smoothstep(55, 70, v.airspeed))
       // Prop harmonic weights: richer as the tips near Mach 0.8 and the blades load up.
@@ -577,7 +862,9 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
         // Cranking: compression strokes slow the crank and the starter labours.
         const cranking = starter * (1 - clamp(combustion * 2))
         const firePhase = 1 - this.toFire
-        const rev = (rpm / 60) * (1 + 0.38 * cranking * Math.sin(TAU * firePhase))
+        const rev = (rpm / 60) * (1 + 0.38 * cranking * Math.sin(TAU * firePhase)) * (1 - this.stumble)
+        if (this.stumble > 1e-5) this.stumble *= this.stumbleDecay
+        else this.stumble = 0
         const fires = (rev * 2) / rate // power strokes this sample
         this.toFire -= fires
         if (this.toFire <= 0 && rpm > 1) {
@@ -657,7 +944,9 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
         }
         let cool = 0
         for (const m of this.coolModes) cool += m.run()
-        mech[i] = roar + hiss + block + valves + whine + cool + this.clack.run()
+        let shake = this.shudder.run()
+        for (const m of this.cowl) shake += m.run()
+        mech[i] = roar + hiss + block + valves + whine + cool + this.clack.run() + shake
 
         // ---------- Propeller ----------
         // Rotational (loading and thickness) noise at blade-pass harmonics, richer as the tips

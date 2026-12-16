@@ -124,6 +124,73 @@ export const scenarios: Record<string, Scenario> = {
       }
     },
   },
+  // Idling on a gravel bar as a squall comes through: rain builds on the fabric overhead, the
+  // pilot climbs out into it and walks toward the river.
+  rainstorm: {
+    seconds: 20,
+    running: true,
+    state: (t) => {
+      const out = t > 11
+      const walk = Math.max(0, t - 12) * 1.3
+      return {
+        ...onStrip,
+        power: 0,
+        speed: 0,
+        rain: ramp(t, 0, 8, 0.05, 1),
+        wind: ramp(t, 0, 8, 0.15, 0.55),
+        river: 0.35,
+        door: ramp(t, 10, 11, 0, 1),
+        inside: !out,
+        listener: out ? { position: { x: 1.4 + walk, y: 1.65, z: -0.5 - walk * 0.3 }, quaternion: yawed(-Math.PI / 2) } : head(0),
+      }
+    },
+  },
+  // Engine off on a braided river's gravel bar: gusts in the spruce, the water, snow beginning.
+  wilderness: {
+    seconds: 20,
+    state: (t) => ({
+      ...onStrip,
+      power: 0,
+      speed: 0,
+      engine: false,
+      inside: false,
+      listener: { position: { x: 6, y: 1.65, z: 2 }, quaternion: yawed(0.4) },
+      wind: 0.5,
+      river: 0.7,
+      snow: ramp(t, 10, 16, 0, 0.8),
+    }),
+  },
+  // Low over the river and climbing away: the water and the trees fade below.
+  departure: {
+    seconds: 16,
+    running: true,
+    state: (t) => ({
+      power: 1,
+      speed: 26,
+      ground: false,
+      pitch: 0.16,
+      vy: 3.6,
+      aircraft: parked,
+      wind: 0.6,
+      river: 1,
+      altitudeAgl: 10 + t * 12,
+      inside: true,
+    }),
+  },
+  // Cruise as a plug fouls and the engine starts to miss, then coughs on water in the fuel.
+  misfire: {
+    seconds: 16,
+    running: true,
+    state: (t) => ({
+      power: 0.75,
+      speed: 46,
+      ground: false,
+      pitch: 0.02,
+      aircraft: parked,
+      inside: true,
+      roughness: ramp(t, 2, 8, 0, 0.45) + ramp(t, 11, 13, 0, 0.5),
+    }),
+  },
   // Mixture to idle cutoff: the prop winds down and stops, the hot engine ticks.
   shutdown: { seconds: 22, running: true, state: (t) => ({ ...onStrip, power: 0, speed: 0, engine: t < 2 }) },
   // On foot, engine idling: walk from the left wing tip round the tail, past the nose, then away.

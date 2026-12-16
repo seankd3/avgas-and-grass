@@ -50,7 +50,8 @@ export function targetRpm(throttle: number, airspeed: number, running = true, m:
   const v = Math.max(0, airspeed)
   if (!running) return Math.max(0, 34 * (v - 12))
   const lean = leanness(m.mixture)
-  const loss = 1 - 0.32 * clamp01(m.icing ?? 0) - (m.carbHeat ? 0.065 : 0) - 0.25 * lean
+  // A cylinder that misfires gives up its share of the power: barely running is about a quarter.
+  const loss = 1 - 0.32 * clamp01(m.icing ?? 0) - (m.carbHeat ? 0.065 : 0) - 0.25 * lean - 0.22 * clamp01(m.roughness ?? 0)
   const torque = (0.08 + 0.92 * clamp01(throttle)) * Math.max(0.05, loss)
   const power = Math.sqrt(torque) * staticRpm * (1 + 0.0032 * v)
   const wind = 34 * v
@@ -225,6 +226,7 @@ function approach(value: number, target: number, dt: number, tau: number) {
   return target + (value - target) * Math.exp(-dt / tau)
 }
 
+/** Clamps to 0..1; NaN reads as 0. */
 export function clamp01(x: number) {
-  return x < 0 ? 0 : x > 1 ? 1 : x
+  return x > 0 ? (x < 1 ? x : 1) : 0
 }

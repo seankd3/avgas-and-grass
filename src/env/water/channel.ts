@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { seasons } from '../../wilderness/seasons'
+import { lowStage, seasons } from '../../wilderness/seasons'
 import { tidalResponse } from '../../wilderness/water'
 import { freshwaterKind, region, runoff } from '../../worldsim'
 import { cells, row } from '../patch'
@@ -65,11 +65,51 @@ function current(
   return [dx * forward + dz * side, dz * forward - dx * side, depth, channel * (0.35 + wake)]
 }
 
+function bedFall(x: number, z: number, vx: number, vz: number, surface: Surface) {
+  const speed = Math.hypot(vx, vz)
+  if (speed <= 0) return 0
+  const ux = vx / speed,
+    uz = vz / speed
+  return clamp((surface(x - 4 * ux, z - 4 * uz) - surface(x + 4 * ux, z + 4 * uz)) / 8, 0, 0.5)
+}
+
+function rapidGain(fall: number) {
+  return 1 + 0.55 * smooth(0.01, 0.16, fall)
+}
+
+// Single source of truth for surface water velocity (world x, z in m/s),
+// shared by river geometry (channelGeometry) and aircraft water/spray effects.
+export function surfaceCurrent(
+  x: number,
+  z: number,
+  depth: number,
+  surface: Surface,
+  y = surface(x, z),
+): [number, number] {
+  if (depth <= 0) return [0, 0]
+  let vx = 0,
+    vz = 0
+  if (y > 0) {
+    if (freshwaterKind(x, z) !== 'stream') return [0, 0]
+    const sample = runoff(x, z, true)
+    if (!sample?.stream) return [0, 0]
+    const speed = Math.min(3, 0.025 * Math.sqrt(sample.area))
+    vx = Math.cos(sample.angle) * speed
+    vz = Math.sin(sample.angle) * speed
+  } else {
+    if (tidalResponse(x, z) < 0) return [0, 0]
+    const offset = x - river(z),
+      width = waterWidth(z)
+    ;[vx, vz] = current(x, z, depth, surface, bank(x, z), width, offset)
+  }
+  const gain = rapidGain(bedFall(x, z, vx, vz, surface))
+  return [vx * gain, vz * gain]
+}
+
 export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
   const positions = terrain.getAttribute('position').array
   const triangles = terrain.index!.array
   const biome = terrain.getAttribute('biome')
-  const normal = terrain.getAttribute('normal')
   // Reuse the terrain diagonal and signed heights. Interpolation now finds the
   // exact shoreline even on islands, away from the river and at changes of LOD.
   const position: number[] = [],
@@ -119,15 +159,21 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
       }
     }
   }
-  // Project the bed gradient onto the surveyed heading. A side slope
-  // alone must not turn a level reach into a rapid. The sign of lane.y
-  // marks vertices safe to displace, decoded before raster interpolation.
-  function waterFlow(i: number, across: number, vx: number, vz: number, depth: number, strength: number) {
-    const speed = Math.hypot(vx, vz)
-    const fall = normal && speed > 0
-      ? clamp((normal.getX(i) * vx + normal.getZ(i) * vz) / (speed * Math.max(.01, normal.getY(i))), 0, .5)
-      : 0
-    const gain = 1 + .55 * smooth(.01, .16, fall)
+  // Project the bed gradient onto the surveyed heading using a fixed 8 m
+  // baseline so adjacent LOD tiles agree exactly at shared edges. The sign
+  // of lane.y marks vertices safe to displace, decoded before interpolation.
+  function waterFlow(
+    i: number,
+    x: number,
+    z: number,
+    across: number,
+    vx: number,
+    vz: number,
+    depth: number,
+    strength: number,
+  ) {
+    const fall = bedFall(x, z, vx, vz, surface)
+    const gain = rapidGain(fall)
     const ix = i % row, iz = Math.floor(i / row)
     // Leave the stitched rim and its incident triangles flat, even if a
     // coarse neighbour subsequently changes the sign of a boundary depth.
@@ -161,7 +207,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
         const [vx, vz, depth, strength] = tide < 0
           ? [0, 0, -y, 0]
           : current(x, z, -y, surface, distance, width, offset)
-        waterFlow(i, offset / width, vx, vz, depth, strength)
+        waterFlow(i, x, z, offset / width, vx, vz, depth, strength)
       }
     }
     return index
@@ -180,15 +226,16 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     const angle = sample?.angle ?? 0
     position.push(x, positions[i * 3 + 1] + depth, z)
     response.push(kind === 'lake' ? -1 : kind === 'stream' ? 1 : 0)
-    waterFlow(i, kind === 'stream' ? 1001 : 1000, Math.cos(angle) * speed, Math.sin(angle) * speed, depth, speed ? .35 : 0)
+    waterFlow(i, x, z, kind === 'stream' ? 1001 : 1000, Math.cos(angle) * speed, Math.sin(angle) * speed, depth, speed ? .35 : 0)
     return index
   }
   function waterTriangle(a: number, b: number, c: number) {
     indices.push(a, b, c)
-    // Pin the entire triangle crossing the waterline, not just dry
-    // vertices. Otherwise interpolation moves the zero crossing.
+    // Pin any triangle that can cross or approach the waterline in any season,
+    // including low autumn water. Otherwise displacement shifts the shoreline.
     if (spacing > 2) return
-    const deep = Math.min(flow[4 * a + 2], flow[4 * b + 2], flow[4 * c + 2]) > .25
+    const minDepth = (v: number) => flow[4 * v + 2] + Math.max(0, response[v]) * lowStage
+    const deep = Math.min(minDepth(a), minDepth(b), minDepth(c)) > .25
     if (deep && (response[a] < 0) === (response[b] < 0) && (response[b] < 0) === (response[c] < 0)) return
     for (const v of [a, b, c]) lane[2 * v + 1] = -Math.abs(lane[2 * v + 1])
   }

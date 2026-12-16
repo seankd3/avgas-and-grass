@@ -84,6 +84,12 @@ it('shares the wind instance budget with active, unfrozen hydraulic crests and f
   update(eye, false)
   expect(source.getZ(0)).toBeCloseTo(100.85)
   expect(rapid.getZ(0)).toBeCloseTo(1.45)
+  // Low autumn stage that dries out rapid vertices must reject them instead of emitting negative-depth spray.
+  water.uniforms.stageM.value = -0.65
+  update(eye, false)
+  expect(spray.visible).toBe(false)
+  expect(spray.geometry.instanceCount).toBe(0)
+  water.uniforms.stageM.value = 0
   water.uniforms.discharge.value = .4
   update(eye, false)
   expect(spray.visible).toBe(false)

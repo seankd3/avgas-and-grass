@@ -671,6 +671,7 @@ $('start').onclick = () => launch(0, false, 'running')
 $('cold').onclick = () => launch(0, false, 'cold')
 $('practice').onclick = () => launch(0, true)
 $('walk').onclick = startWalk
+$('workshop').onclick = () => location.assign('./workshop.html')
 $('pause').onclick = pause
 document.querySelectorAll<HTMLButtonElement>('.help').forEach((btn) => (btn.onclick = help))
 $('fullscreen').onclick = () => {

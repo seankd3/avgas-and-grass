@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import { live } from './live/plugin.ts'
 
 export default defineConfig({
+  build: { rolldownOptions: { input: ['index.html', 'workshop.html'] } },
   plugins: [live()],
   worker: { format: 'es' },
   server: { watch: { ignored: ['**/.live/**', '**/artifacts/**'] } },

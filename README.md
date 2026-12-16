@@ -6,6 +6,10 @@ Fly N72AK from Spruce Creek to Otter Bar in a fictional Alaskan valley in 1997. 
 
 Use Node 22.12+ and npm. Run `npm ci`, then `npm run dev`. Open [the game](http://127.0.0.1:5177/) in a WebGL 2 browser. Everything needed at runtime ships locally.
 
+## Vehicle workshop
+
+Choose **Vehicle workshop** or [open the workshop directly](http://127.0.0.1:5177/workshop.html). Try the electric buggy, lake skimmer, survey glider or Lifter, or start with an empty bench. [Workshop controls and simulation limits](docs/WORKSHOP.md).
+
 ## Xbox controller
 
 Connect the controller, focus the game and press a button. Press **A** to start the selected flight or **View** for the control chart. Use the D-pad or left stick to move through menus, **A** to select and **B** to go back. Disconnecting the active controller pauses play.

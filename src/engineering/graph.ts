@@ -348,6 +348,8 @@ export function unpackSubAssembly(asm: Assembly, subId: string): Assembly {
   const innerConns = sub.assembly.connections.map((c) => {
     let id = c.id
     if (connIds.has(id)) id = `${subId}-${c.id}`
+    let suffix = 2
+    while (connIds.has(id)) id = `${subId}-${c.id}-${suffix++}`
     connIds.add(id)
     return { ...c, id, a: mapRef(c.a), b: mapRef(c.b) }
   })

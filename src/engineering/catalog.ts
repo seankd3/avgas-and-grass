@@ -265,6 +265,8 @@ function deepFreeze<T>(value: T): T {
   return Object.freeze(value)
 }
 
+/** Same parameter limits for the workshop and the compiler. */
+export const partSchema = (type: PartType): Schema => registry.get(type)!.schema
 export const partTypes = () => [...registry.keys()] as PartType[]
 
 // ───────────────────────────────── geometry helpers ─────────────────────────────────
@@ -1405,10 +1407,12 @@ export const tire = define<{ outerDiameterM: number; widthM: number; rimDiameter
     return {
       name: `${(p.outerDiameterM / 0.0254).toFixed(0)} in tundra tyre`,
       material: 'natural-rubber', bought: true, massKg: mass, com: [0, 0, 0], ...geo,
+      mechanical: { kind: 'rotor', spinInertia: (mass * (ro * ro + ri * ri)) / 2, rotorPorts: ['hub'] },
       // A thin shell of rubber: inertia mostly at the tread.
       inertia: diag3(mass * (ro * ro + ri * ri) / 2, mass * (3 * (ro * ro + ri * ri) + p.widthM ** 2) / 12, mass * (3 * (ro * ro + ri * ri) + p.widthM ** 2) / 12),
       specificHeat: material('natural-rubber').specificHeat,
       ports: [
+        port('hub', 'bearing', [0, 0, 0], X),
         port('bead-a', 'face', [-p.widthM / 2, ri, 0], NX, { diameterMm: p.rimDiameterM * 1000 }),
         port('bead-b', 'face', [p.widthM / 2, ri, 0], X, { diameterMm: p.rimDiameterM * 1000 }),
         port('tread', 'face', [0, -ro, 0], NY, { areaM2: p.widthM * 0.1 }),

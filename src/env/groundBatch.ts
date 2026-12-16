@@ -21,6 +21,7 @@ import { ecology, inland } from '../worldsim'
 import { dryPlant } from './flora/clearance'
 import { canopy } from './canopy'
 import { bedStone, scatterStone, talus } from './alpine/talus'
+import { shade } from './alpine/stone'
 
 // Height of the finest (32 m, 2 m pitch) terrain mesh triangle at (x, z),
 // matching patch.ts. `node` samples the 2 m lattice.
@@ -53,9 +54,6 @@ const mix = (a: Tint, b: Tint, t: number): Tint =>
 const moss: Tint = [0.074, 0.128, 0.034], sedge: Tint = [0.224, 0.134, 0.052],
   lichen: Tint = [0.227, 0.246, 0.181], feather: Tint = [0.064, 0.095, 0.037],
   peat: Tint = [0.027, 0.026, 0.021], humus: Tint = [0.062, 0.046, 0.03]
-// The baked afternoon light of the stones in alpine/stone.ts.
-const bake = (nx: number, ny: number, nz: number) =>
-  0.55 + 0.38 * Math.max(-0.4, -0.3 * nx + 0.47 * ny + 0.83 * nz) + 0.22 * Math.max(0, ny)
 const sides = 7
 
 export function groundBatch(left: number, top: number, size: number, pieces?: MicroPiece[]) {
@@ -377,16 +375,29 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const apex = [Math.fround(cx + o * ca), Math.fround(cz + o * sa)]
     const rings = [ring(0.42), ring(0.76), ring(1), ring(0.86)]
     for (const [x, z] of [apex, ...rings.flat()]) if (!dryPlant(x, z) || nearSupply(x, z)) return
-    // Lower the rim until every edge between its corners clears the mesh.
+    // Lower the rim only where a chord bridges a dip in the 2 m mesh.
+    // Because terrainMeshY is piecewise linear on 2 m cells and their x - z = 2d
+    // diagonals, checking those exact crossings finds the true maximum height above terrain.
     const rim = rings[2], foot = rim.map(([x, z]) => meshY(x, z) - 0.015)
     for (let k = 0; k < sides; k++) {
       const j = (k + 1) % sides
+      const [ax, az] = rim[k], [bx, bz] = rim[j]
+      const dx = bx - ax, dz = bz - az
       let worst = -Infinity
-      for (let q = 1; q < 8; q++) {
-        const t = q / 8
-        const y = meshY(rim[k][0] + (rim[j][0] - rim[k][0]) * t, rim[k][1] + (rim[j][1] - rim[k][1]) * t)
-        worst = Math.max(worst, y - foot[k] - (foot[j] - foot[k]) * t)
+      const probe = (t: number) => {
+        if (t <= 0 || t >= 1) return
+        const y = meshY(ax + dx * t, az + dz * t)
+        worst = Math.max(worst, foot[k] + (foot[j] - foot[k]) * t - y)
       }
+      const crossings = (a: number, d: number) => {
+        if (!d) return
+        const lo = Math.floor(Math.min(a, a + d) / 2) + 1
+        const hi = Math.ceil(Math.max(a, a + d) / 2) - 1
+        for (let m = lo; m <= hi; m++) probe((2 * m - a) / d)
+      }
+      crossings(ax, dx)
+      crossings(az, dz)
+      crossings(ax - az, dx - dz)
       if (worst > -0.005) {
         foot[k] -= worst + 0.005
         foot[j] -= worst + 0.005
@@ -405,11 +416,11 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const light = (ring: number, x: number, z: number) => {
       if (ring === 3) return 0.35
       const [out, up] = slopes[ring], m = Math.hypot(x - cx, z - cz) || 1
-      return bake(out * (x - cx) / m, up, out * (z - cz) / m)
+      return shade(out * (x - cx) / m, up, out * (z - cz) / m)
     }
     const v0 = positions.length / 3, i0 = indices.length
     color.setRGB(...tints[0])
-    const top = vertex(apex[0], meshY(apex[0], apex[1]) + h, apex[1], value * bake(0, 1, 0))
+    const top = vertex(apex[0], meshY(apex[0], apex[1]) + h, apex[1], value * shade(0, 1, 0))
     rings.forEach((points, ring) => {
       color.setRGB(...tints[ring])
       points.forEach(([x, z], k) => vertex(x, heights[ring][k], z, value * light(ring, x, z)))

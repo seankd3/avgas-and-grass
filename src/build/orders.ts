@@ -98,6 +98,14 @@ export function orders(field: Field, out: Outfit, show: Show, close: () => void,
           else readings.push(s.name + ' · ' + s.why)
           if (site.home) service.push(['Order made · ' + s.name + ' · ' + item.kg + ' kg / $' + item.price, () => purchase(s.order!)])
         }
+        if (desk.brace) {
+          const b = desk.brace
+          readings.push(
+            'A temporary brace of raw stock carries a third of the sound part\'s load · braced SF ' + b.safetyFactor.toFixed(2) + ' in this weather' +
+              (b.why ? ' · ' + b.why : ''),
+          )
+          if (!b.why) service.push(['Improvise a temporary brace · ' + b.kg + ' kg stock · no drawing', () => orders(field, out, show, close, desk.fitBrace())])
+        }
         if (r.damaged && !desk.swaps.length && !desk.spare)
           readings.push('No Workshop drawing fits here. Draw the part with the same size and holes, or draw the whole build again.')
         page(r.name, readings.join('\n'), service)

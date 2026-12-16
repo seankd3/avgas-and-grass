@@ -2,7 +2,9 @@
 // up standing on the real ground in front of you, turn it, put it down. Snap a lamp, a panel, a
 // battery, a heater or a tube onto what is already there. Probe anything with the multimeter. Stake
 // a strip where the ground is fit for one. Every build is a real engineering assembly running live
-// in the weather where it stands, and its heat is real heat to a cold, wet pilot.
+// in the weather where it stands (wind, and the snow falling and lying there), and its heat is real
+// heat to a cold, wet pilot. A damaged part takes a new one from a Workshop drawing or a crate, or a
+// temporary brace of raw stock that holds until the weather asks more of it.
 //
 //   V  build mode on foot          Q / E   turn the ghost        [ / ]  previous / next thing
 //   click or Enter  put it down     Backspace  take down the build under the dot
@@ -30,7 +32,7 @@ import { contact } from '../wilderness/water'
 import type { Season } from '../wilderness/seasons'
 import type { Obstacle } from '../world'
 import { attach, PART_KITS, type PartHit, type PartKit, partKit, raycastField, snapOn, standalone } from './attach'
-import { createMachines, type Reading, type Weather } from './machines'
+import { createMachines, type Reading, snowLoadPa, type Weather } from './machines'
 import { createMeter, lcd } from './meter'
 import { createFieldRenderer, solidsOf, type Solid } from './render'
 import {
@@ -50,8 +52,11 @@ export type FieldDeps = {
   season: () => Season
   /** The weather around the pilot now: sea-level temperature, wind, precipitation and cloud cover, and the sun's direction. */
   conditions: () => { temp: number; wx: number; wz: number; rain: number; snow: number; cover: number; sun: T.Vector3 }
-  /** The weather where a build stands: the air temperature there, the wind a few metres up, and the cloud cover overhead. */
-  weatherAt: (at: { x: number; y: number; z: number }) => { temp: number; wx: number; wz: number; cover: number }
+  /**
+   * The weather where a build stands: the air temperature there, the wind a few metres up, the cloud
+   * cover overhead, and the snow falling (0–1, none when left out).
+   */
+  weatherAt: (at: { x: number; y: number; z: number }) => { temp: number; wx: number; wz: number; cover: number; snow?: number }
   /** The career's record of the field, and a way to change it. */
   load: () => { builds: readonly PlacedBuild[]; strips: readonly CustomStrip[] }
   save: (builds: PlacedBuild[], strips: CustomStrip[], persist: boolean) => void
@@ -87,6 +92,8 @@ const PROBE = 3.2 // how far the probe leads reach, m
 const AIM = 4.5 // how far a part can be snapped on, m
 const TURN = Math.PI / 12 // Q / E turn 15°
 const HOLD = 0.35 // D-pad → held this long takes out the multimeter, s
+/** A part that takes a new one: damaged, or carried by a temporary brace. */
+const worn = (r: Reading | undefined) => !!(r?.damaged || r?.braced)
 
 export function createField(d: FieldDeps) {
   const machines = createMachines()
@@ -114,6 +121,7 @@ export function createField(d: FieldDeps) {
       ambientTempC: l.temp,
       windSpeedMs: Math.hypot(l.wx, l.wz),
       sunIrradiance: 1000 * Math.max(0, d.conditions().sun.y) * (1 - 0.75 * Math.min(1, l.cover)),
+      snowLoadPa: snowLoadPa({ snow: l.snow, tempC: l.temp, y: b.pose.y }, d.season()),
     }
     sampled.set(b.pose, { at: clock, w })
     return w
@@ -622,12 +630,15 @@ export function createField(d: FieldDeps) {
       const hit = aim(REACH)
       const inspect = hit && machines.read(hit.build.id, hit.path)
       const spare = hit && machines.service(hit.build.id, hit.path)
+      const splint = hit && machines.brace(hit.build.id, hit.path)
+      // A temporary brace takes raw stock by hand: no drawing, no bench.
+      const brace = splint ? { kg: splint.kg, safetyFactor: splint.safetyFactor, why: shortage({ kg: splint.kg, watts: 0, needed: [] }, site) } : undefined
       const ready = items.filter((it) => machineType(it.id) || it.id.startsWith('packed:'))
       // A damaged part takes a new one: made here from a Workshop drawing, ordered made, or out of a crate.
       const swaps: { id: string; name: string; kind: 'drawing' | 'crate'; job?: Job; why?: string; order?: Blueprint }[] = []
       const quotedDoc = hit?.build.document
       const quotedVersion = new Map<string, string>()
-      if (hit && inspect?.damaged) {
+      if (hit && worn(inspect)) {
         for (const bp of workshop) {
           const fit = fitPart(hit.build, hit.path, bp.make())
           if (!fit.ok) continue
@@ -649,12 +660,13 @@ export function createField(d: FieldDeps) {
         inspect,
         spare,
         swaps,
+        brace,
         /** Fit a new part in place of the one inspected, from a Workshop drawing (made here) or a crate. */
         swap(id: string): string {
           if (!hit) return 'Inspect the part again'
           adopt()
           const b = field.builds.find((x) => x.id === hit.build.id)
-          if (!b || b.document !== quotedDoc || !machines.read(b.id, hit.path)?.damaged) return 'Inspect the part again'
+          if (!b || b.document !== quotedDoc || !worn(machines.read(b.id, hit.path))) return 'Inspect the part again'
           const crate = nearby(out, at).find((c) => 'packed:' + c.spec.id === id)
           const bp = crate ? packed(crate) : workshop.find((w) => w.id === id)
           if (!bp) return 'Crate or drawing unavailable'
@@ -670,6 +682,19 @@ export function createField(d: FieldDeps) {
           rememberAll(true)
           if (crate) restock()
           return `Fitted a ${fit.part.name} as ${hit.path}`
+        },
+        /** Brace the inspected part's damage with raw stock where it stands. Everything else stays as it is. */
+        fitBrace(): string {
+          if (!hit) return 'Inspect the part again'
+          adopt()
+          const b = field.builds.find((x) => x.id === hit.build.id)
+          const now = b && b.document === quotedDoc ? machines.brace(b.id, hit.path) : undefined
+          if (!now) return 'Inspect the part again'
+          const why = consume(out, at, field.builds, { kg: now.kg, watts: 0, needed: [] })
+          if (why) return why
+          now.fit()
+          rememberAll(true)
+          return `Braced ${hit.path} with ${now.kg} kg of stock · temporary, braced SF ${now.safetyFactor.toFixed(2)}`
         },
         repair() {
           if (!spare || !hit || !field.builds.includes(hit.build)) return 'Inspect the part again'

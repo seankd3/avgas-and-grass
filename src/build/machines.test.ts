@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { createMachines, type Weather } from './machines'
+import { createMachines, freshSnowDensity, SNOWLINE_M, snowLoadPa, type Weather } from './machines'
+import { seasonModifiers } from '../wilderness/seasons'
 import { blueprint, emptyField, fieldFromJSON, fieldToJSON, rebuild, place, remember, toWorld, type FieldState } from './state'
 
 const cold: Weather = { ambientTempC: -25, windSpeedMs: 9, sunIrradiance: 0 }
@@ -132,4 +133,42 @@ test('a depleted and failed battery survives a rebuild and save until the mechan
   expect(rebuilt.state.open[i]).toBe(0)
   expect(machines.service('winch-3', path)).toBeUndefined()
   expect(machines.remembered('winch-3')!.electrical![path].cause).toBeUndefined()
+})
+
+describe('snow on what is built', () => {
+  const summer = seasonModifiers('summer'), autumn = seasonModifiers('autumn'), winter = seasonModifiers('winter')
+  test('a summer lowland with no snow falling carries none', () => {
+    expect(snowLoadPa({ snow: 0, tempC: 14, y: 30 }, summer)).toBe(0)
+    expect(snowLoadPa({ tempC: 14, y: 30 }, summer)).toBe(0)
+    expect(snowLoadPa({ snow: NaN, tempC: -5, y: 30 }, autumn)).toBe(0)
+  })
+
+  test('wet storm snow at the thaw weighs several times cold powder from the same storm', () => {
+    expect(freshSnowDensity(-20)).toBeCloseTo(70, 0)
+    expect(freshSnowDensity(0)).toBe(300)
+    expect(freshSnowDensity(3)).toBe(300)
+    const powder = snowLoadPa({ snow: 0.6, tempC: -15, y: 30 }, autumn)
+    const wet = snowLoadPa({ snow: 0.6, tempC: -0.5, y: 30 }, autumn)
+    expect(powder).toBeGreaterThan(450)
+    expect(powder).toBeLessThan(550)
+    expect(wet).toBeGreaterThan(3 * powder)
+    // The heaviest storm the front makes (all of it snow, just below freezing): about 2.6 kPa.
+    const peak = snowLoadPa({ snow: 1, tempC: -1, y: 30 }, autumn)
+    expect(peak).toBeGreaterThan(2500)
+    expect(peak).toBeLessThan(2800)
+    // Snow falls the same everywhere below the snowline: height alone adds nothing.
+    expect(snowLoadPa({ snow: 0.6, tempC: -15, y: SNOWLINE_M - 50 }, autumn)).toBe(powder)
+  })
+
+  test('above the season\'s snowline the lying snowpack adds its weight, up to about 4.9 kPa high in winter', () => {
+    const line = SNOWLINE_M + winter.snowlineShiftM
+    expect(snowLoadPa({ snow: 0, tempC: -18, y: line - 10 }, winter)).toBe(0)
+    expect(snowLoadPa({ snow: 0, tempC: -18, y: line + 200 }, winter)).toBeCloseTo(9.80665 * 150, 3)
+    expect(snowLoadPa({ snow: 0, tempC: -18, y: 900 }, winter)).toBeGreaterThan(4500)
+    expect(snowLoadPa({ snow: 0, tempC: -18, y: 3000 }, winter)).toBeCloseTo(9.80665 * 500, 3)
+    // The same bench in summer stands below the snowline.
+    expect(snowLoadPa({ snow: 0, tempC: 4, y: 900 }, summer)).toBe(0)
+    // A storm adds to the pack.
+    expect(snowLoadPa({ snow: 0.5, tempC: -18, y: 900 }, winter)).toBeGreaterThan(snowLoadPa({ snow: 0, tempC: -18, y: 900 }, winter) + 300)
+  })
 })

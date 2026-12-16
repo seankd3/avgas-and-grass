@@ -97,7 +97,7 @@ export function createField(d: FieldDeps) {
   let workshop: WorkshopBlueprint[] = [], items = catalog(workshop), selected = 0, turn = 0
   // The controller: how long D-pad → has been down (and whether that hold already worked the meter),
   // and whether this frame's B or D-pad → was the field's, so on foot does not crouch on it too.
-  let rightHeld = 0, rightHold = false, rightIgnore = false, padTook = false
+  let rightHeld = 0, rightHold = false, rightIgnore = false, inputTaken = false
   let said = { text: '', until: 0 }
   let clock = 0, rememberAt = 15
   const say = (text: string) => (said = { text, until: clock + 3.5 })
@@ -345,6 +345,8 @@ export function createField(d: FieldDeps) {
       commit(r.field)
       if (d.outfit && (machineType(bp.id) || bp.id.startsWith('packed:'))) {
         restock()
+        // The on-foot handler still sees this press before field.frame clears it.
+        inputTaken = true
         setBuilding(false)
       }
       say('Put up the ' + bp.name.toLowerCase())
@@ -542,7 +544,6 @@ export function createField(d: FieldDeps) {
    * bumpers and triggers are the build tool's; B or D-pad → puts it away.
    */
   function pad(x: Xbox, dt: number) {
-    padTook = false
     if (!d.walking()) {
       if (x.down(button.right)) rightIgnore = true
       rightHeld = 0
@@ -553,7 +554,7 @@ export function createField(d: FieldDeps) {
     if (x.down(button.right)) {
       if (rightIgnore) return
       rightHeld += dt
-      if (!rightHold && rightHeld >= HOLD) (rightHold = true), (metering = !metering), (padTook = true)
+      if (!rightHold && rightHeld >= HOLD) (rightHold = true), (metering = !metering), (inputTaken = true)
     } else {
       if (rightIgnore) {
         rightIgnore = false
@@ -564,14 +565,14 @@ export function createField(d: FieldDeps) {
       rightHold = false
     }
     if (tap) {
-      padTook = true
+      inputTaken = true
       if (building) setBuilding(false)
       else if (metering) metering = false
       else setBuilding(true)
       return
     }
     if (x.pressed(button.b) && (building || metering)) {
-      padTook = true
+      inputTaken = true
       if (building) setBuilding(false)
       else metering = false
       return
@@ -599,8 +600,8 @@ export function createField(d: FieldDeps) {
     get metering() {
       return metering
     },
-    /** Hands on the build tool, or the controller button just pressed was the field's: on foot ignores its own. */
-    busy: () => (building && d.walking()) || padTook,
+    /** Hands on the build tool, or the input just consumed was the field's: on foot ignores its own. */
+    busy: () => (building && d.walking()) || inputTaken,
     key,
     pad,
     /** The Workshop saved in another tab. */
@@ -663,7 +664,7 @@ export function createField(d: FieldDeps) {
       clock += dt
       adopt()
       const walking = d.walking()
-      padTook = false
+      inputTaken = false
       // Off foot (in the airplane, a menu, a restart), the tools are put away.
       if (!walking && (building || metering || rightHeld || rightHold)) {
         if (building) setBuilding(false)

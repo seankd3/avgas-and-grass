@@ -86,7 +86,13 @@ describe('building in the field', () => {
     const draw = () => field.api.place('workshop:Bracket', stand)
     expect(draw().reason).toMatch(/workbench/i)
     field.orders().preview('outfit:bench')
-    expect(field.key('Enter')).toBe(true)
+    const c = controller()
+    c.hold(button.a)
+    field.pad(c.x, 1 / 60)
+    expect(field.building).toBe(false)
+    expect(field.busy()).toBe(true) // the same press must not also pick up freight
+    field.frame(1 / 60)
+    expect(field.busy()).toBe(false)
     const bench = field.api.list()[0]
     expect(bench.blueprint).toBe('outfit:bench')
     expect(career.sheet().payloadKg).toBe(25)

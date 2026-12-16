@@ -610,6 +610,11 @@ export class Career {
     this.events.push({ type: 'job', job: a.job, status: 'abandoned' })
   }
 
+  // A spent crate, a closed job and unassigned freight lost in a crash all leave the physical world.
+  removeCargo(id: string) {
+    delete this.state.cargo[id]
+    this.events.push({ type: 'remove', id })
+  }
   // Cargo moves. The physical layer reports these; each returns a reason when it can't happen.
   load(id: string, target?: Station, secured = true): true | string {
     const c = this.state.cargo[id]
@@ -781,8 +786,7 @@ export class Career {
     this.state.active = this.state.active.filter((x) => x !== a)
     for (const [k, c] of Object.entries(this.state.cargo)) {
       if (c.spec?.job !== a.job.id) continue
-      delete this.state.cargo[k]
-      this.events.push({ type: 'remove', id: k })
+      this.removeCargo(k)
     }
     if (a.job.search) this.events.push({ type: 'site', job: a.job, on: false })
   }
@@ -1020,6 +1024,7 @@ export class Career {
       c.at = 'lost'
       const a = this.activeJob(c.spec.job)
       if (a) a.damage = 1
+      else this.removeCargo(c.spec.id)
     }
     for (const a of [...st.active]) if (a.damage >= 1) this.fail(a, 'Lost in the accident')
   }

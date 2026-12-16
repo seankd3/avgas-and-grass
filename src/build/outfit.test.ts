@@ -3,7 +3,7 @@ import { Career, freshState } from '../career/model'
 import { flat, places } from '../career/test/fixtures'
 import { migrate } from '../career/save'
 import { aboard } from '../career/aboard'
-import { compileAssembly, deserializeAssembly, toDocument } from '../engineering'
+import { blueprint, compileAssembly, deserializeAssembly, sheetPlate, toDocument, type MaterialId } from '../engineering'
 import { presets } from '../workshop/design'
 import { drill } from '../workshop/tools'
 import { equipment, fixture, machineType, requirements, toolId, tools } from './equipment'
@@ -33,6 +33,25 @@ function rig() {
   return { d, m, move: (p: typeof home) => (aircraft = p), hold: (id: string) => (held = id) }
 }
 describe('workshop freight', () => {
+  it('requires welding only between two metal frame parts', () => {
+    const plate = (material: MaterialId) => sheetPlate({ material, widthM: 0.15, heightM: 0.1, thicknessMm: 4 })
+    const pair = (material: MaterialId) => blueprint('fixed plates')
+      .part('a', plate('al-6061-t6'))
+      .part('b', plate(material), [0, 0.004, 0])
+      .join('a.top', 'b.bottom', 'fixed').assembly
+    expect(requirements(compileAssembly(pair('al-6061-t6'))).watts).toBe(2100)
+    expect(requirements(compileAssembly(pair('birch-ply'))).needed).toEqual(['bench'])
+  })
+  it('removes wrecked workshop freight from the cabin even without a delivery job', () => {
+    const { d, m } = rig()
+    expect(issue(d, home, home, 'bench', true)).toBe(true)
+    expect(issue(d, home, home, 'stock', false)).toBe(true)
+    const id = parcels(d).find((c) => c.at === 'aboard')!.spec.id
+    m.observe({ mode: 'flight', ...home, agl: 0, ground: true, speed: 0, crash: 'Wing strike', touchdown: 0, throttle: 0 }, 0.1)
+    expect(m.events).toContainEqual({ type: 'remove', id })
+    expect(m.state.cargo[id]).toBeUndefined()
+    expect(shopAt(d, home, []).kg).toBe(25)
+  })
   it.each(tools)('erects %s as a real, portable assembly', (t) => {
     const a = fixture(t)
     expect(compileAssembly(deserializeAssembly(toDocument(a))).parts.length).toBeGreaterThan(2)

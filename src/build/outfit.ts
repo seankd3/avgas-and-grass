@@ -54,10 +54,6 @@ export function shortage(job: Job, shop: ReturnType<typeof shopAt>) {
   return missing.length ? 'Need ' + missing.join(' · ') : undefined
 }
 
-function remove(m: Career, id: string) {
-  delete m.state.cargo[id]
-  m.events.push({ type: 'remove', id })
-}
 function crate(m: Career, at: Point, job: string, label: string, kg: number, m3: number, drawing?: Assembly) {
   let n = m.state.outfitSerial ?? 0
   while (m.state.cargo['shop-' + ++n]) continue
@@ -116,7 +112,7 @@ export function consume(d: Outfit, at: Point, builds: readonly PlacedBuild[], jo
     if (!left) break
     const rest = Math.max(0, c.spec.kg - left)
     left -= c.spec.kg - rest
-    remove(m, c.spec.id)
+    m.removeCargo(c.spec.id)
     if (rest) {
       const remainder = crate(m, c, stock, c.spec.label, rest, c.spec.m3)
       if (c.at === 'aboard') {
@@ -131,7 +127,7 @@ export function consume(d: Outfit, at: Point, builds: readonly PlacedBuild[], jo
 export function unpack(d: Outfit, at: Point, blueprint: string) {
   const c = nearby(d, at).find((c) => blueprint === c.spec.job || blueprint === 'packed:' + c.spec.id)
   if (!c) return 'Bring the crate closer and set it down'
-  remove(d.model(), c.spec.id)
+  d.model().removeCargo(c.spec.id)
 }
 export const availableTools = (d: Outfit, at: Point) => {
   const list = nearby(d, at)

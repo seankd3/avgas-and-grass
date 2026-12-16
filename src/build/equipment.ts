@@ -57,8 +57,10 @@ export function requirements(c: E.CompiledAssembly) {
         break
     }
   }
-  const frame = (path: string) =>
-    ['square-tube', 'round-tube', 'sheet-plate'].includes(c.byPath.get(path)!.spec.type)
+  const frame = (path: string) => {
+    const { spec } = c.byPath.get(path)!
+    return ['square-tube', 'round-tube', 'sheet-plate'].includes(spec.type) && E.material(spec.material).family === 'metal'
+  }
   if (c.connections.some((j) => j.behavior === 'fixed' && frame(j.a.part) && frame(j.b.part)))
     needed.add('welder')
   // Fabrication is sequential. Size the supply for the largest operation.

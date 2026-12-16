@@ -281,7 +281,7 @@ export function viewport(
     const step = Math.pow(10, Math.round(Math.log10(radius / 5)))
     const grid = new T.GridHelper(step * 100, 100, 0x98b3ae, 0x779090)
     grid.material.transparent = true
-    grid.material.opacity = 0.18
+    grid.material.opacity = trial ? 0.18 : 0.105
     floor.add(grid)
     const tile = mesh(
       floor,

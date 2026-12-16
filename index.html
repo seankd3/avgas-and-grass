@@ -56,25 +56,51 @@
     </div>
     <main id="home">
       <section id="hero">
-        <div class="kicker">
-          <svg viewBox="0 0 68 24" aria-hidden="true">
-            <path d="M1 21 15 9l4 3L29 2l9 8 6-4 21 15H1M9 21l9-6 5 1 6-14 2 10 6 4-2-9m2 9 7-10 3 8 9 7"/>
-          </svg>
-          Alaska &nbsp; / &nbsp; 1997
-        </div>
-        <h1>Gravel<br /><span>&amp;</span> Gasoline</h1>
-        <div class="actions">
-          <button id="start">Start flight</button>
-          <button id="cold">Cold and dark</button>
-          <button id="walk">Walk around</button>
-          <button id="practice">Landing practice</button>
-          <button id="workshop">Vehicle workshop</button>
-          <button class="help">Controls</button>
-        </div>
+        <div class="kicker"><img src="/src/ui/air-service.svg" alt="" />Spruce Creek Air Service</div>
+        <h1>Gravel <span>&amp;</span><br />Gasoline</h1>
+        <nav class="actions" aria-label="Main menu">
+          <button id="start">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M3 11 1.5 7h2L7 10l5-1-4-6 2-.4 7 5.2 3-.5q3-.3 2.6 1.7Q22 10 20 10.5L17 11l-5 8-2 .5 2-7.5-5 1-3 2H2z"
+              /></svg
+            >Start flight
+          </button>
+          <button id="cold">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="8" cy="8" r="5" />
+              <path d="m12 11 9 9-2 2-3-3-1.5 1.5-2-2L14 17l-4-4M6 7l1-1" /></svg
+            >Cold and dark
+          </button>
+          <button id="walk">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M5 12Q3 6 6 3q3-2 4 2l-.5 7zm.6 3h4v2a2 2 0 0 1-4 0zm9.4 1-.6-7q.8-4 4-2 3 3 1 9zm0 3h4v1a2 2 0 0 1-4 0z"
+              /></svg
+            >Walk around
+          </button>
+          <button id="practice">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2 21h20M3 5l2 6 15 5q2 .4 2-1.2T20 12l-5-2-3-7-2-.5.5 6L6 7 4.5 5z" /></svg
+            >Landing practice
+          </button>
+          <button id="workshop">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M21 6a6 6 0 0 1-7.6 7.3L6 21a2.1 2.1 0 0 1-3-3l7.5-7.5A6 6 0 0 1 18 3l-4 4 3 3Z"
+              /></svg
+            >Vehicle workshop
+          </button>
+          <button class="help">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14" /></svg
+            >Controls
+          </button>
+        </nav>
       </section>
       <footer>
         <span
-          ><svg><use href="#pin" /></svg> Spruce Creek Air Service</span
+          ><svg><use href="#pin" /></svg> Alaska &nbsp; / &nbsp; 1997</span
         ><i></i
         ><span
           ><svg><use href="#sun" /></svg> <em id="when">07:00 &nbsp;·&nbsp; CLEAR</em></span
@@ -93,7 +119,7 @@
       </div>
     </div>
     <div id="overlay" hidden>
-      <article>
+      <article aria-labelledby="heading">
         <small id="eyebrow"></small>
         <h2 id="heading"></h2>
         <div id="detail"></div>

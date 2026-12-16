@@ -44,6 +44,31 @@ try {
 async function testKeyboard(page, shot) {
   const key = async (k) => page.keyboard.press(k)
   await shot('menu')
+  const desktop = page.viewportSize()
+  for (const [width, height] of [
+    [390, 844],
+    [844, 390],
+  ]) {
+    await page.setViewportSize({ width, height })
+    const menu = await page.locator('.actions').boundingBox()
+    const title = await page.locator('#hero h1').boundingBox()
+    assert.ok(title.y >= 0 && title.y + title.height <= menu.y)
+    assert.ok(menu.x >= 0 && menu.x + menu.width <= width && menu.y + menu.height <= height)
+    await shot('menu-' + width)
+  }
+  await page.setViewportSize(desktop)
+  await page.click('#home .help')
+  const manual = page.locator('#overlay article')
+  await manual.evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+  })
+  const bounds = await manual.boundingBox()
+  const labels = await manual.locator('#detail p:first-child').boundingBox()
+  const back = manual.getByRole('button', { name: 'Back', exact: true })
+  const button = await back.boundingBox()
+  assert.ok(labels.y >= bounds.y && labels.y + labels.height < button.y)
+  assert.ok(button.y + button.height <= bounds.y + bounds.height)
+  await back.click()
   await page.click('#walk')
   await key('t')
   await hud(page, 'route', /Standard/)

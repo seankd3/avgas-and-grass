@@ -6,6 +6,7 @@ import { join, pullTest } from './joins'
 import { Trial, step } from './trial'
 import { drill, drillPlan, saw } from './tools'
 import type { Field } from './ground'
+import { elevation } from './elevation'
 import { viewport } from './view'
 
 const $ = (id: string) => document.getElementById(id)!
@@ -111,7 +112,7 @@ function remember() {
         course: site.value,
       }),
     )
-    $('state').textContent = '● Saved locally'
+    $('state').textContent = 'Saved locally'
   } catch {
     $('state').textContent = 'Unsaved · export to file'
   }
@@ -175,6 +176,7 @@ function add(n: E.ComponentNode) {
 function list() {
   const host = $('list')
   host.replaceChildren()
+  $('columns').hidden = catalog
   $('tree').classList.toggle('active', !catalog)
   $('stock').classList.toggle('active', catalog)
   const q = search.value.toLowerCase()
@@ -236,12 +238,10 @@ function select(next: string[]) {
   }
   $('hint').textContent = 'Drag to orbit   ·   Right-drag to pan   ·   Scroll to zoom   ·   F to focus'
   if (!node) {
-    el('small', 'SPRUCE CREEK   /   1997')
+    el('small', 'Spruce Creek   /   1997')
     el('h2', 'Build sheet')
-    el(
-      'p',
-      'Pick a component in the drawing or assembly list. Use Move and Rotate to place it, or join matching ports.',
-    )
+    if (runtime.compiled.parts.length) panel.append(elevation(runtime.compiled))
+    el('p', 'Pick a part to inspect it. Join matching ports or place parts by hand.')
     cmd('+ Add component', () => changeList(true))
     cmd('Select all parts', () => select(a.nodes.map((n) => n.id))).disabled = a.nodes.length < 2
     el('h3', 'Centre of mass · m')
@@ -249,9 +249,9 @@ function select(next: string[]) {
     el('h3', 'Field trials')
     el(
       'p',
-      'Choose Runway, Lake or Air launch. Test here or take a Field run into the valley. Hold W for power. The test bench measures loads and circuits.',
+      'Use Test for the range or bench. Choose Field run to take this build into the valley. Hold W for power.',
     )
-    el('p', 'Forward +X   /   Up +Y   /   Right +Z')
+    el('small', '+X forward   /   +Y up   /   +Z right')
     return
   }
   el(
@@ -703,6 +703,7 @@ function start(field?: Field) {
   trial = course === 'bench' ? undefined : new Trial(machine, course, field)
   runtime = machine
   testing = playing = true
+  document.body.classList.add('testing')
   keys.clear()
   $('run').textContent = '■ Stop'
   lock(true)
@@ -723,7 +724,7 @@ function start(field?: Field) {
 }
 function stop() {
   loading = 0
-  document.body.classList.remove('full')
+  document.body.classList.remove('full', 'testing')
   trial?.dispose()
   trial = undefined
   testing = playing = false

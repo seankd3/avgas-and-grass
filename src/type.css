@@ -7,3 +7,15 @@
   --book: 'IBM Plex Serif', Georgia, serif;
   --sans: 'IBM Plex Sans', sans-serif;
 }
+
+/* Spruce Creek stationery, shared by the flight desk and workshop. */
+:root {
+  --canvas: #141c1c;
+  --graphite: #1b2525;
+  --linen: #f0ecdf;
+  --brass: #e1ba84;
+  --silver: #b2bfba;
+  --hairline: #cad8cc30;
+  --technical: 'IBM Plex Mono', ui-monospace, monospace;
+  --wings: url('./ui/air-service.svg');
+}

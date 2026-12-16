@@ -236,11 +236,23 @@ function torqueAt(e: Engine, s: Settings, air: Air, rpm: number, wet = 0) {
 }
 
 /**
+ * The fuel the carburettor would meter now from a full bowl, kg/s: what the engine asks of the
+ * fuel system before it fires. Pass back the share it got as `Settings.fuel`.
+ */
+export function demand(e: Engine, s: Settings, air: Air) {
+  if (e.rpm < 1) return 0
+  const now = torqueAt(e, { ...s, fuel: 1 }, air, e.rpm)
+  return now.flow * now.metered
+}
+
+/**
  * One step of `dt` s: the charge burns or doesn't, the crank speeds or slows against the
  * propeller and the starter, the primer puddle is drawn in, ice builds or melts, and the
  * heads and oil warm and cool. Mutates `e`.
  */
 export function step(e: Engine, s: Settings, air: Air, airspeed: number, dt: number): Output {
+  if (!Number.isFinite(dt) || dt <= 0)
+    return { torque: 0, power: 0, fuelFlow: 0, fuelAir: 0, burning: false, roughness: 0, iceRisk: 0, charge: 0, metered: 0 }
   const intake = intakeOf(air, s.carbHeat)
   const iceRisk = icing(intake, s.throttle)
   const turning = e.rpm >= 1
@@ -353,7 +365,7 @@ export function plugNose(e: Engine, charge: number) {
  * off, faster leaned. Mutates `plugs`.
  */
 export function foul(plugs: { left: Plugs; right: Plugs }, e: Engine, out: Output, dt: number) {
-  if (!out.burning || dt <= 0) return
+  if (!out.burning || !Number.isFinite(dt) || dt <= 0) return
   const nose = plugNose(e, out.charge)
   const rich = clamp((out.metered - SOOT_LEAN) / (FULL_RICH - SOOT_LEAN), 0, 1.5)
   const wet = 1 + 2 * (1 - vaporised(e.oil, e.rpm))

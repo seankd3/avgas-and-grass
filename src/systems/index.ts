@@ -34,6 +34,7 @@ export {
 
 const P0 = 101_325
 const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
+const finite = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
 /**
  * What the systems need from the airplane: where it is, its true airspeed (m/s) and throttle,
@@ -146,8 +147,9 @@ export class Systems {
   // or a restored snapshot changes it.
   wear = maintenance.healthy()
   private reported = false
-  private slug = 0 // share of the carburettor's last draw that was water
-  private celsius = 15 // the air the airplane last stood in, °C
+  // The air the airplane last stood in, °C and Pa, for the diagnosis.
+  private celsius = 15
+  private pressure = P0
   time = 0
   // What damage does to the engine and tanks (src/sim/damage's effects): set each frame.
   faults = { load: 1, seized: false, water: 0, leak: [0, 0] as [number, number] }
@@ -191,8 +193,8 @@ export class Systems {
     this.fuel = fuel.fuel(startFuel)
     this.electrics.charge = electrics.capacity(this.wear)
     this.pitotIce = 0
-    this.slug = 0
     this.celsius = air.temperature - 273.15
+    this.pressure = air.pressure
     this.primerOut = undefined
     if (start === 'running' && plane && plane.throttle > 0) {
       const settings = this.settings(configurations.running as CockpitState, plane.throttle, 0)
@@ -225,20 +227,22 @@ export class Systems {
       sparks,
       carbHeat: c.carbHeat,
       starter,
-      fuel: this.fuel.bowl > 0 ? 1 : 0,
+      fuel: 1,
       load: this.faults.load,
       seized: this.faults.seized,
-      water: Math.max(this.faults.water, this.slug),
+      water: this.faults.water,
       ignition: maintenance.ignition(this.wear.plugs, left, right),
     }
   }
 
   update(dt: number, plane: Flying, c: CockpitState) {
-    if (dt <= 0) return
+    // A NaN or infinite step would write itself into the tanks, battery and wear for good.
+    if (!Number.isFinite(dt) || dt <= 0) return
     this.time += dt
     const air = this.air(plane)
     const celsius = air.temperature - 273.15
     this.celsius = celsius
+    this.pressure = air.pressure
 
     // The primer squirts a stroke as its plunger goes back in, from the fuel in the line.
     if (this.primerOut && !c.primer) {
@@ -270,14 +274,17 @@ export class Systems {
       this.wear,
     )
     const powered = bus.powered ? bus.granted : 0
-    // Below about a third of its watts the solenoid chatters and the pinion won't turn the crank.
-    const starter = wantStarter && powered >= 0.35 ? powered : 0
+    const starter = wantStarter && powered >= electrics.STARTER_ENGAGE ? powered : 0
 
-    // Act: the engine runs on what the bowl gives, and the bowl refills from the selected tanks.
+    // Request and allocate fuel: the carburettor asks what it would meter, the bowl refills from
+    // the selected tanks and gives what it holds, water first. Act: the engine burns only that.
+    const settings = this.settings(c, plane.throttle, starter)
+    const want = engine.demand(this.engine, settings, air) / engine.FUEL_DENSITY
+    const given = fuel.supply(this.fuel, c.fuelSelector, want, dt, this.wear)
+    settings.fuel = given.share
+    settings.water = Math.max(this.faults.water, given.water)
     const before = this.engine.head
-    const out = engine.step(this.engine, this.settings(c, plane.throttle, starter), air, plane.speed, dt)
-    const { share, water } = fuel.supply(this.fuel, c.fuelSelector, out.fuelFlow / engine.FUEL_DENSITY, dt, this.wear)
-    this.slug = water
+    const out = engine.step(this.engine, settings, air, plane.speed, dt)
     engine.foul(this.wear.plugs, this.engine, out, dt)
     if (out.burning && this.engine.rpm > 350) this.wear.hours += dt / 3600
     // A split tank seam drains overboard whatever the selector says.
@@ -299,7 +306,7 @@ export class Systems {
     r.rpm = this.engine.rpm
     r.power = clamp(out.power / engine.STATIC_POWER, 0, 1.2)
     r.roughness = out.roughness
-    r.fuelFlow = (out.fuelFlow * share * 3600) / engine.FUEL_DENSITY
+    r.fuelFlow = (given.litres / dt) * 3600
     r.oilTemp = this.engine.oil - 273.15
     r.oilPressure = engine.oilPressure(this.engine.rpm, this.engine.oil)
     r.cht = this.engine.head - 273.15
@@ -368,13 +375,16 @@ export class Systems {
       altimeter: this.read.altimeter,
       climb: this.read.climb,
       wear: maintenance.readWear(this.wear),
+      celsius: this.celsius,
+      pressure: this.pressure,
     }
   }
 
   restore(s?: Partial<Snapshot> | null) {
     if (!s) return
     if (s.engine) Object.assign(this.engine, s.engine)
-    if (s.fuel) Object.assign(this.fuel, s.fuel)
+    // Saves from before the line's water was tracked hold a dry line.
+    if (s.fuel) Object.assign(this.fuel, { water: 0 }, s.fuel)
     if (s.charge !== undefined) this.electrics.charge = s.charge
     this.pitotIce = s.pitotIce ?? 0
     this.time = s.time ?? 0
@@ -385,22 +395,27 @@ export class Systems {
     this.staticAltitude = undefined
     // Snapshots from before wear was tracked restore a healthy machine.
     this.wear = maintenance.readWear(s.wear)
-    this.slug = 0
+    // Saves from before the air was kept stood in standard air.
+    this.celsius = finite(s.celsius) ?? 15
+    this.pressure = finite(s.pressure) ?? P0
   }
 
   /** What a mechanic would find now: the mag check, battery and charging in this air, the fuel. */
   diagnose(): maintenance.SystemsDiagnosis {
-    return maintenance.diagnoseSystems(this.wear, { celsius: this.celsius, charge: this.electrics.charge })
+    return maintenance.diagnoseSystems(this.wear, {
+      celsius: this.celsius,
+      pressure: this.pressure,
+      charge: this.electrics.charge,
+      line: this.fuel.water,
+    })
   }
 
   /**
    * Services `target` and returns the jobs that found something to fix. Servicing the battery
-   * also charges it, as a hangar's charger or a new battery would.
+   * also charges it, as a hangar's charger would; sumping drains the water in the line too.
    */
   serviceSystem(target: maintenance.ServiceTarget) {
-    const done = maintenance.serviceSystem(this.wear, target)
-    if (target === 'battery' || target === 'all') this.electrics.charge = electrics.capacity(this.wear)
-    return done
+    return maintenance.serviceSystem(this.wear, target, { electrics: this.electrics, fuel: this.fuel })
   }
 
   /** Removes the lamps and sight columns this instance added to the airframe and scene. */

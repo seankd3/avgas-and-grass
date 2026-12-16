@@ -71,7 +71,7 @@ export function terrain(
     shader.uniforms.sunDir = { value: sunlight }
     if (devAov) shader.uniforms.uAov = devAov
     const varyings =
-      'varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up; varying vec4 land, strip, braid;\n'
+      'varying vec4 species; varying vec2 lightResponse; varying vec3 ground, up; varying vec4 land, strip, braid;\n'
     shader.vertexShader =
       'uniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove; attribute vec4 biome, airfield;\n' +
       varyings +
@@ -84,9 +84,7 @@ export function terrain(
         // A near-vertical lip can have tens of metres of curvature per
         // metre. Limit the signal before interpolation across a whole face.
         species.z = clamp(grove.z,-1.,1.);
-        vec3 ray = position-cameraPosition;
-        float range = max(.01,length(ray));
-        ray /= range;
+        float range = distance(position,cameraPosition);
         ${ridgeLighting}
         float distant = smoothstep(350.,980.,range);
         transformed.y += distant * biome.z * (11. + 8.*min(0.,grove.x));
@@ -137,8 +135,6 @@ export function terrain(
         vec2 stDx = dFdx(st), stDy = dFdy(st);
         vec2 pDx = dFdx(p), pDy = dFdy(p);
         float yDx = dFdx(ground.y), yDy = dFdy(ground.y);
-        vec3 gDx = vec3(pDx.x,yDx,pDx.y), gDy = vec3(pDy.x,yDy,pDy.y);
-        float footprint = max(length(gDx),length(gDy));
         #ifdef TERRAIN_FIELDS
           vec2 reliefUV = (p+22020.)/44040.;
           float reliefRegion = 1.-smoothstep(21920.,22000.,max(abs(p.x),abs(p.y)));
@@ -168,24 +164,18 @@ export function terrain(
           grain = mix(textureGrad(field,habitat/vec2(24.7,38.9),pDx/vec2(24.7,38.9),pDy/vec2(24.7,38.9)),grain,smoothstep(220.,1100.,dist));
         }
         float gravel = submerged ? 0. : 1.-smoothstep(-1.1,3.8,boundary+5.*(grain.b-.5)+.71*(grain.a-.5));
-        // The 2 m bed resolves needles and aggregate. A second, independently
-        // rotated octave fills the gap up to the 25–39 m habitat pattern.
-        if(!submerged && dist<235. && footprint<.65){
+        if(!submerged && dist<86.){
           vec2 scatter = vec2(2.4,-1.3)*(rough.b-.5)+vec2(.18,.44)*(grain.b-.5);
           mat2 turn = mat2(.8,.6,-.6,.8);
           vec2 uv = turn*(p+scatter)*.5;
           bool bare = land.x<9. || ground.y>265. || (kind>=3. && max(edge.x,edge.y)<1.);
           float mineral = bare ? 1. : gravel;
-          if(dist<86.) grit = textureGrad(bed,vec3(uv,mineral),(turn*pDx)*.5,(turn*pDy)*.5);
+          grit = textureGrad(bed,vec3(uv,mineral),(turn*pDx)*.5,(turn*pDy)*.5);
           grit.rg = (grit.rg-.5)*turn+.5;
           // Array layers round at .5. Fade the fine texture through that
           // crossover while the metre-scale colours blend across the shoulder.
-          float contrast = smoothstep(.0,.22,abs(mineral-.5))*(1.-smoothstep(.18,.65,footprint));
-          mat2 stonesUV = mat2(.28,-.96,.96,.28)/8.7;
-          vec4 chips = textureGrad(bed,vec3(stonesUV*(p-scatter*1.6),mineral),stonesUV*pDx,stonesUV*pDy);
-          chips.rg = (chips.rg-.5)*(stonesUV*8.7)+.5;
-          grit = clamp(.5 + contrast*((grit-.5)*(1.-smoothstep(38.,86.,dist))
-                + (chips-.5)*(.55+.25*mineral)*(1.-smoothstep(75.,235.,dist))),0.,1.);
+          float contrast = smoothstep(.0,.22,abs(mineral-.5))*(1.-smoothstep(38.,86.,dist));
+          grit = mix(vec4(.5),grit,contrast);
         }
         float pool = 0., bog = 0., hummock = 0., shore = 0., wet = 0.;
         float rock = 0., snow = 0., glint = 0.;
@@ -252,7 +242,7 @@ export function terrain(
             moss = mix(moss,vec3(.227,.246,.181),lichen*(.54+.46*openings));
             moss = mix(moss,vec3(.032,.058,.035),draw);
             moss *= (.86+.27*south+.56*mosaic)*(1.-.28*hollowGround);
-            surfaceRoughness -= .28*draw;
+            surfaceRoughness -= .04*draw;
             // Stochastic hex-tiled CC0 photogrammetry gives open clearings, meadows,
             // and low hills real organic detail while skipping dense overhead canopy.
             float macroVis = 1.-smoothstep(1800.,3200.,dist);
@@ -291,7 +281,6 @@ export function terrain(
             float peat = smoothstep(.34,.83,dampSlope+.31*hollowGround-.38*mosaic);
             moss *= mix(vec3(1.09,1.06,1.),vec3(.73,.80,.87),peat);
             ${muskegFloor}
-            surfaceRoughness = mix(surfaceRoughness,.48,bog*(1.-hummock));
             // Low spruce and riparian brush fill the gaps between the upright
             // cards. Rise into the sunlit crown layer as their coverage recedes.
             if(land.z>0. || species.y>0.){
@@ -350,8 +339,6 @@ export function terrain(
               float barMoss = 0.;
               soil = mix(moss,barShore(braid,land,dist,strand,moss,stones,rough,ground.y,grain,grit,wet,barMoss),shore);
               crownWeight *= mix(1.,barMoss,shore);
-              float wash = clamp(wet+.56*cut+.28*dampSlope-.23*bar,0.,1.);
-              surfaceRoughness = mix(surfaceRoughness,.83-.47*wash,shore*(1.-barMoss));
             }
             ${muskegPool}
             crownWeight *= 1.-pool;
@@ -397,7 +384,9 @@ export function terrain(
           base *= 1.-.47*(rough.b-.5)-.26*damp-.18*traffic-.30*wear;
           soil = mix(soil,base,gravel);
           detail = mix(detail,1.+(.22*(grain.a-.5)+1.4*(grit.b-.5))*(1.-.37*wear),gravel);
-          surfaceRoughness = mix(surfaceRoughness,.87-.46*damp-.06*wear,gravel);
+          // The dark aggregate pattern is present in dry weather too.
+          // Only water at the shore or the live rain film can polish it.
+          surfaceRoughness = mix(surfaceRoughness,.94-.04*wear,gravel);
           cavity *= 1.-gravel;
           rock *= 1.-gravel;
           pool *= 1.-gravel;
@@ -440,11 +429,10 @@ export function terrain(
           moisture = max(moisture,wxHaze.z*(1.-max(land.w,snow))*(1.-wxDust));
         #endif
         surfaceRoughness = mix(surfaceRoughness,min(.42,surfaceRoughness),moisture);
-        // Fold unresolved micro-slopes into the lobe at oblique angles
-        // and in flight. Mip-filtered normals alone get too glossy there.
-        float minRoughness = .32+.19*smoothstep(.025,1.9,footprint);
-        float perceptual = clamp(surfaceRoughness,minRoughness,1.);
-        float f0 = mix(.04,.021,clamp(moisture+glint*2.+snow,0.,1.));
+        // Suppress unresolved glints in flight. Dry ground (.88 and up)
+        // skips the direct lobe and contributes no sky reflection.
+        float perceptual = max(surfaceRoughness,.34+.17*smoothstep(75.,850.,dist));
+        float sheen = clamp((.88-perceptual)*1.8,0.,1.)*groundShare;
         // A lip occludes the low sun before it closes off the sky.
         // Exposed facets retain their directional skylight in ridge shadow.
         float facing = dot(axis,sunDir);
@@ -453,8 +441,8 @@ export function terrain(
         float litFace = smoothstep(-.12,.1+.34*recess,facing);
         float sunlit = (1.-species.w)*litFace;
         float selfShade = 1.-recess*(.76-.46*max(facing,0.));
-        TerrainMaterial material = TerrainMaterial(diffuseColor.rgb,perceptual*perceptual,f0,
-          groundShare*(submerged ? 0. : 1.),sunlit*selfShade);
+        TerrainMaterial material = TerrainMaterial(diffuseColor.rgb,perceptual*perceptual,
+          submerged ? 0. : sheen,sunlit*selfShade);
       `,
         )
         .replace(
@@ -467,7 +455,7 @@ export function terrain(
         float wall = rock*(1.-sunlit*.84);
         vec3 bounce = mix(vec3(1.),vec3(.68,.83,1.06)*(.38+.91*skyView),wall);
         reflectedLight.indirectDiffuse *= skyAO*bounce
-          * (1.+vec3(.12,.24,.36)*snow*lightResponse.z);
+          * (1.+vec3(.12,.24,.36)*snow*lightResponse.y);
         reflectedLight.indirectSpecular *= skyAO*skyView*exposure;
         if(glint>0.){
           float back = max(0.,dot(normalize(ground-cameraPosition),sunDir));

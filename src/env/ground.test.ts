@@ -10,6 +10,7 @@ import { camp } from '../places/destinations'
 import { Yard } from '../places/yard'
 import { clearFootprint } from './alpine/footprint'
 import { shadeField } from './shade'
+import { sunlight } from './weather'
 import { plotSize } from './stands'
 import { groundBatch } from './groundBatch'
 import { groundRelief } from './tundra'
@@ -31,6 +32,24 @@ it('casts shadows across plot seams and clears the reused slot after travelling'
   field.update(pos.set(0, 0, 0))
   expect(shade()).toBeLessThan(128)
   field.texture.dispose()
+})
+
+it('limits the length of a low-sun tree stamp without raising the terrain light', () => {
+  const saved = sunlight.clone()
+  const tree = { x: 6, z: 12, h: 8, width: 5 }
+  const field = shadeField(() => {}, (x, z) => x === 0 && z === 0 ? [tree] : [])
+  try {
+    sunlight.set(-1, .059, 0).normalize()
+    field.update(new T.Vector3())
+    const { data, width } = field.texture.image
+    // At 1.5 m per pixel, the 8 m tree casts about 50 m of shade, not 136 m.
+    expect(data![8 * width + 20]).toBeLessThan(255)
+    expect(data![8 * width + 60]).toBe(255)
+    expect(sunlight.y).toBeCloseTo(.059, 3)
+  } finally {
+    sunlight.copy(saved)
+    field.texture.dispose()
+  }
 })
 
 it('keeps rocks, scrub and woody debris deterministic and off the landing roll', () => {

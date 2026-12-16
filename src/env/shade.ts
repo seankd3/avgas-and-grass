@@ -23,6 +23,7 @@ export function shadeField(
   texture.generateMipmaps = true
   texture.minFilter = T.LinearMipmapLinearFilter
   texture.magFilter = T.LinearFilter
+  const shadow = new T.Vector3()
   const owners = new Map<number, number>()
   const slotHasShade = new Uint8Array(side * side)
   const offsets: { i: number; j: number; distance: number }[] = []
@@ -39,9 +40,10 @@ export function shadeField(
       for (let y = 0; y < pixels; y++) bytes.fill(255, base + y * width, base + y * width + pixels)
     }
     const scale = pixels / plotSize
-    const sx = sunlight.x,
-      sy = sunlight.y,
-      sz = sunlight.z
+    // Only this raster divides by elevation. Limit the reach of low-angle
+    // stamps without lifting the light used by the terrain horizon.
+    shadow.set(sunlight.x, Math.max(0.16, sunlight.y), sunlight.z).normalize()
+    const { x: sx, y: sy, z: sz } = shadow
     let stamped = false
     function stamp(tree: Crown) {
       const x = (tree.x - left) * scale,

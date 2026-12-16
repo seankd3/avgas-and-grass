@@ -89,7 +89,7 @@ it('holds narrow peach light on the solar horizon without a magenta shelf', () =
   sky.map.dispose()
 })
 
-it('keeps weather seconds, tree shadows, materials and environment lifetime independent of clock jumps', () => {
+it('keeps the celestial direction in sync across clock jumps without resetting weather or materials', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const previous = new T.CubeTexture()
   scene.environment = previous
@@ -102,7 +102,7 @@ it('keeps weather seconds, tree shadows, materials and environment lifetime inde
     system.clock.setTime(hour)
     light(focus)
     system.update(camera)
-    expect(sunlight.y).toBeGreaterThan(0.15)
+    expect(sunlight).toEqual(system.clock.sun.y < -0.015 ? system.clock.moon : system.clock.sun)
     expect(system.time).toBe(123)
   }
   draw(38)

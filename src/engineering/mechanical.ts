@@ -171,6 +171,8 @@ type DrivePlan = {
   readonly binding: ReadonlySet<number>
   /** Group speeds at the end of the step. */
   readonly omega: Float64Array
+  /** Friction sign applied to each drive during the solve (0 if held statically at rest). */
+  readonly driveDir: Float64Array
   /** Torque each group takes from a cable end-stop, about its own axis. */
   readonly stopTau: Float64Array
   /** Payloads held at a cable end this step, with the stop's torque on their drum (drum axis). */
@@ -217,6 +219,7 @@ function solveDrives(model: MachineModel, state: MachineState, loads: readonly G
   }
 
   const omega = new Float64Array(G.length)
+  const driveDir = new Float64Array(drives.length)
   const stopTau = new Float64Array(G.length)
   const stops = new Map<number, { end: 'in' | 'out'; reactionNm: number }>()
   const atStop = new Set<number>()
@@ -237,8 +240,9 @@ function solveDrives(model: MachineModel, state: MachineState, loads: readonly G
     if (w === 0 && Math.abs(Q) <= C) next = 0
     else {
       const dir = w !== 0 ? Math.sign(w) : Math.sign(Q)
+      driveDir[id] = dir
       next = w + (dt * (Q - dir * C)) / denom
-      if (w !== 0 && Math.sign(next) !== Math.sign(w) && Math.abs(Q) <= C) next = 0
+      if (w !== 0 && Math.sign(next) !== Math.sign(w) && Math.abs(Q) <= C) (next = 0), (driveDir[id] = 0)
     }
     // Cable end-stops: reeled fully in, or paid fully out, the drum turns no further that way.
     let held: { k: number; end: 'in' | 'out' } | undefined
@@ -264,10 +268,10 @@ function solveDrives(model: MachineModel, state: MachineState, loads: readonly G
     }
     for (const g of members) omega[g] = n[g] * next
   })
-  return { locked, n, drive, drives, binding, omega, stopTau, stops, atStop }
+  return { locked, n, drive, drives, binding, omega, driveDir, stopTau, stops, atStop }
 }
 
-/** Torque a gripping coupling must put into its b side for the far side to follow the plan (J·α − Q). */
+/** Torque a gripping coupling must put into its b side for the far side to follow the plan ((J + dt·B)·α − Q). */
 function transmitted(model: MachineModel, plan: DrivePlan, loads: readonly GroupLoad[], old: Float64Array, k: number, dt: number): number {
   const c = model.couplings[k]
   const id = plan.drive[c.b]
@@ -284,10 +288,10 @@ function transmitted(model: MachineModel, plan: DrivePlan, loads: readonly Group
   }
   const root = plan.drives[id][0]
   const alpha = plan.atStop.has(id) ? 0 : (plan.omega[root] - old[root]) / dt
-  const dir = Math.sign(plan.omega[root])
+  const dir = plan.atStop.has(id) ? 0 : plan.driveDir[id]
   let JS = 0, QS = 0
   for (const g of side) {
-    JS += loads[g].inertia * plan.n[g] * plan.n[g]
+    JS += (loads[g].inertia + dt * loads[g].damping) * plan.n[g] * plan.n[g]
     QS += (loads[g].tau + plan.stopTau[g]) * plan.n[g] - dir * loads[g].coulomb * Math.abs(plan.n[g])
   }
   return (JS * alpha - QS) / plan.n[c.b]

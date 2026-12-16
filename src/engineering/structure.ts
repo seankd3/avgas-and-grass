@@ -79,6 +79,8 @@ type Joint = {
   point: Vec3
   /** n points from the a side toward the b side, so pulling b away from a along n is tension. */
   frame: [Vec3, Vec3, Vec3] // n, t1, t2
+  /** True when neither a mating face nor axial COM separation distinguishes compression from pull. */
+  bidirectionalAxial: boolean
   kt: Vec3
   kr: Vec3
   conn: CompiledAssembly['connections'][number]
@@ -90,22 +92,42 @@ const FLAT = new Set(['face', 'mount'])
  * The joint's separation direction, from the a side toward the b side, decided by the physical parts
  * and never by which one the connection names first: a face's outward normal points at what it
  * touches, and a hole or bore axis (which has no inside) is turned toward the side b's body sits on.
- * Writing the joint (b, a) gives exactly the opposite direction.
+ * Writing the joint (b, a) gives exactly the opposite direction. When neither a mating face nor axial
+ * COM separation distinguishes the two sides (e.g. concentric hinge knuckles on a bolt), both axial
+ * pull directions load the bolt in tension (`bidirectionalAxial = true`).
  */
-function separation(a: FlatPart, wa: { port: { kind: string }; normal: Vec3 }, b: FlatPart, wb: { port: { kind: string }; normal: Vec3 }): Vec3 {
+function separation(
+  a: FlatPart,
+  wa: { port: { kind: string }; normal: Vec3 },
+  b: FlatPart,
+  wb: { port: { kind: string }; normal: Vec3 },
+): { nrm: Vec3; bidirectionalAxial: boolean } {
   const towardB = sub(b.com, a.com)
-  const contribution = (w: typeof wa, outOfA: boolean): Vec3 => {
+  const flat = [FLAT.has(wa.port.kind), FLAT.has(wb.port.kind)]
+  const hasFlat = flat[0] || flat[1]
+  const contribution = (w: typeof wa, outOfA: boolean): { dir: Vec3; ambiguous: boolean } => {
     const n = normalize(w.normal)
-    if (FLAT.has(w.port.kind)) return outOfA ? n : scale(n, -1)
-    return dot(towardB, n) >= 0 ? n : scale(n, -1)
+    if (FLAT.has(w.port.kind)) return { dir: outOfA ? n : scale(n, -1), ambiguous: false }
+    const proj = dot(towardB, n)
+    if (Math.abs(proj) <= 1e-9) return { dir: n, ambiguous: true }
+    return { dir: proj > 0 ? n : scale(n, -1), ambiguous: false }
   }
   // A mating face defines the contact plane; hole axes are used only where no face is involved.
-  const flat = [FLAT.has(wa.port.kind), FLAT.has(wb.port.kind)]
-  const use = flat[0] || flat[1] ? flat : [true, true]
+  const use = hasFlat ? flat : [true, true]
   let sum: Vec3 = [0, 0, 0]
-  if (use[0]) sum = add(sum, contribution(wa, true))
-  if (use[1]) sum = add(sum, contribution(wb, false))
-  return length(sum) > 1e-9 ? normalize(sum) : contribution(wa, true)
+  let ambiguous = !hasFlat
+  if (use[0]) {
+    const c = contribution(wa, true)
+    sum = add(sum, c.dir)
+    if (!c.ambiguous) ambiguous = false
+  }
+  if (use[1]) {
+    const c = contribution(wb, false)
+    sum = add(sum, c.dir)
+    if (!c.ambiguous) ambiguous = false
+  }
+  if (length(sum) > 1e-9) return { nrm: normalize(sum), bidirectionalAxial: ambiguous }
+  return { nrm: normalize(wa.normal), bidirectionalAxial: true }
 }
 
 const skew = (r: Vec3) => [0, -r[2], r[1], r[2], 0, -r[0], -r[1], r[0], 0]
@@ -193,7 +215,7 @@ export function evaluateLoads(compiled: CompiledAssembly, lc: LoadCase = {}): Lo
     const a = compiled.byPath.get(c.a.part)!, b = compiled.byPath.get(c.b.part)!
     if (!reached.has(a.path) || !reached.has(b.path)) continue
     const wa = worldPort(a, c.a.port), wb = worldPort(b, c.b.port)
-    const nrm = separation(a, wa, b, wb)
+    const { nrm, bidirectionalAxial } = separation(a, wa, b, wb)
     let t1 = sub(wa.tangent, scale(nrm, dot(wa.tangent, nrm)))
     if (length(t1) < 1e-6) t1 = sub(wb.tangent, scale(nrm, dot(wb.tangent, nrm)))
     t1 = normalize(t1)
@@ -209,7 +231,7 @@ export function evaluateLoads(compiled: CompiledAssembly, lc: LoadCase = {}): Lo
     joints.push({
       // Midway between the two ports, so the moments are the same whichever end is named first.
       id: c.id, i: index.get(a.path) ?? -1, j: index.get(b.path) ?? -1, a, b, point: scale(add(wa.position, wb.position), 0.5),
-      frame: [nrm, t1, t2], kt, kr, conn: c,
+      frame: [nrm, t1, t2], bidirectionalAxial, kt, kr, conn: c,
     })
   }
 
@@ -336,8 +358,9 @@ const isWood = (p: FlatPart) => materialAtTemp(p.spec.material, 20).family === '
 function checkJoint(jt: Joint, force: Vec3, moment: Vec3, tempC: number): JointReport {
   const [nrm] = jt.frame
   // `force` acts on b; nrm points from a to b, so a pull on b back toward a is a tension.
+  // For coplanar bore/knuckle joints with no contact plane separating the parts, either axial pull loads the bolt.
   const axial = dot(force, nrm)
-  const tension = Math.max(0, -axial)
+  const tension = jt.bidirectionalAxial ? Math.abs(axial) : Math.max(0, -axial)
   const shear = length(sub(force, scale(nrm, axial)))
   const torsion = Math.abs(dot(moment, nrm))
   const bending = length(sub(moment, scale(nrm, dot(moment, nrm))))

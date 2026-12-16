@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
-  blueprint, cargoRackBlueprint, compileAssembly, evaluateLoads, hardpoint, hexBolt, lumber, material, type PartSpec, roundTube,
+  blueprint, cargoRackBlueprint, compileAssembly, evaluateLoads, hardpoint, hexBolt, hingeLeaf, lumber, material, type PartSpec, roundTube,
   quatFromAxisAngle, sheetPlate, squareTube, windsockMastBlueprint, woodStoveShelterBlueprint,
 } from './index'
 
@@ -152,5 +152,37 @@ describe('static load cases, failure by cause', () => {
     expect(short[0].message).toMatch(/^bolt too short: 38 mm for a 50.8 mm grip plus nut and washers \(58.48 mm\)/)
     expect(crossed(70)).toEqual([])
     expect(compileAssembly(cargoRackBlueprint()).issues).toEqual([])
+  })
+
+  test('opposing hinge leaves bolted through concentric knuckles fail identically in either connection order', () => {
+    const leaf = hingeLeaf({ pinDiameterMm: 5, leafLengthMm: 20, leafWidthMm: 40, thicknessMm: 3, material: 'steel-4130' })
+    const pin = hexBolt({ diameterMm: 5, lengthMm: 60, torqueNm: 5 })
+    const anchor = hardpoint({ widthMm: 60, thicknessMm: 8, holeMm: 5, material: 'steel-4130' })
+    const build = (reverse: boolean) => {
+      const b = blueprint('knuckle bolt')
+        .part('wall', anchor)
+        .part('a', leaf, [0, 0.2, 0])
+        .part('b', leaf, [0, 0.2, 0.2], quatFromAxisAngle([1, 0, 0], Math.PI))
+        .snap('a.leaf', 'wall.face', 'flush')
+        .join('a.leaf', 'wall.face', 'fixed')
+        .snap('b.knuckle', 'a.knuckle', 'coaxial-bolts')
+      if (reverse) b.bolt('b.knuckle', 'a.knuckle', pin)
+      else b.bolt('a.knuckle', 'b.knuckle', pin)
+      return b.assembly
+    }
+    const c1 = compileAssembly(build(false))
+    const c2 = compileAssembly(build(true))
+    expect(c1.issues).toEqual([])
+    expect(c2.issues).toEqual([])
+    const load = { pointLoads: [{ part: 'b', forceN: [20000, 0, 0] as [number, number, number] }] }
+    const r1 = evaluateLoads(c1, load)
+    const r2 = evaluateLoads(c2, load)
+    expect(r1.ok).toBe(false)
+    expect(r2.ok).toBe(false)
+    const j1 = r1.joints.find((j) => j.behavior === 'fastened')!
+    const j2 = r2.joints.find((j) => j.behavior === 'fastened')!
+    expect(j1.status).toBe('failed')
+    expect(j2.status).toBe('failed')
+    expect(j1.tensionN).toBeCloseTo(j2.tensionN, 3)
   })
 })

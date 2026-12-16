@@ -31,7 +31,7 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
         /* glsl */ `
       varying vec2 groundUV;
       void main() {
-        float t = now-birth.w;
+        float t = max(0.,now-birth.w);
         float f = t/motion.w;
         if (f >= 1.) { gl_Position=vec4(2.,2.,2.,1.); return; }
         vec3 axis = motion.xyz;
@@ -40,18 +40,21 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
         color = tint;
         color.a *= 1.-smoothstep(kind<.5?.68:.04,1.,f);
         vec3 p = birth.xyz + along*axis;
-        vec3 side = normalize(vec3(-axis.z,0.,axis.x));
+        vec3 side = dot(axis.xz,axis.xz)>.000001 ? normalize(vec3(-axis.z,0.,axis.x)) : vec3(1.,0.,0.);
         float width = shape.x;
         if (kind == 1.) {
           float age = t+(1.-along)*shape.w;
-          p += side*shape.y*age*2.16;
-          width += age*1.18;
+          float spread = 1.-exp(-.86*age);
+          p += side*shape.y*spread*3.1;
+          width += spread*1.85;
+          color.a *= 1.-.42*spread;
         } else if (kind == 2.) {
           float age = t+(1.-along)*shape.w;
           float spin = 10.*age+1.4*p.z+.7*p.x;
           p += side*shape.y*age*(.4+.15*sin(spin));
           p.y += age*(.12*cos(spin)-.52);
-          side = normalize(cross(axis,cameraPosition-p));
+          vec3 face = cross(axis,cameraPosition-p);
+          if(dot(face,face)>.000001) side = normalize(face);
           width += age*.23;
         }
         p += side * position.x * width;
@@ -73,9 +76,10 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
           a *= (.45+.87*grit)*(.75+.25*smoothstep(.34,.62,lateral));
         } else if (kind == 1.) {
           float bubbles = texture2D(field,groundUV*.23).r;
-          float ridge = lateral+.94*(bubbles-.5);
-          a = (1.-smoothstep(.12,1.,ridge))*(.49+.51*grit);
-          a *= smoothstep(.16,.69,bubbles*.63+grit*.53);
+          float ridge = lateral+.54*(bubbles-.5);
+          float crest = 1.-smoothstep(.04,.31,abs(ridge-.37));
+          float froth = smoothstep(.33,.72,bubbles*.63+grit*.53);
+          a = (1.-smoothstep(.52,1.,lateral))*(.14+.86*froth)*(.58+.42*crest);
         } else if (kind == 2.) {
           a = (1.-smoothstep(.0,1.,lateral))*(.64+.65*grit);
         } else {
@@ -144,8 +148,8 @@ export function trails(scene: T.Scene, field: T.Texture) {
     tire(i: number, point: T.Vector3, time: number, width: number, skid: number, snow: boolean) {
       segment(i, track, point, time, width, 0.28 + 0.47 * skid, snow ? packed : rubber, 86)
     },
-    foam(i: number, point: T.Vector3, time: number) {
-      segment(i, wake, point, time, 0.36, 0.85, foam, 2.5)
+    foam(i: number, point: T.Vector3, time: number, speed = 1) {
+      segment(i, wake, point, time, 0.16 + 0.2 * speed, 0.22 + 0.63 * speed, foam, 2.5)
     },
     tip(i: number, point: T.Vector3, time: number, strength: number) {
       segment(i + 2, vortex, point, time, 0.065, 0.48 * strength, cloud, 1.05)

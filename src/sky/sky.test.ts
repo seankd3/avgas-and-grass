@@ -278,3 +278,32 @@ it('follows the sky level every frame and rebakes the probe without stepping the
   expect(worst).toBeLessThan(0.06)
   sky.material.dispose()
 })
+
+it('reveals stars and northern curtains only after twilight and through clear air', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
+  const { starLight, aurora } = sky.material.uniforms
+  function sample(hour: number, preset: 'clear' | 'overcast' | 'freezingFog', altitude = 60) {
+    system.clock.setTime(hour)
+    system.set(preset, 0)
+    camera.position.y = altitude
+    system.update(camera)
+    return [starLight.value, aurora.value]
+  }
+  expect(sample(38, 'clear')).toEqual([0, 0])
+  expect(sample(46, 'clear')).toEqual([0, 0])
+  expect(system.clock.sun.y).toBeLessThan(0)
+  const clear = sample(50, 'clear')
+  expect(clear[0]).toBeGreaterThan(0.95)
+  expect(clear[1]).toBeGreaterThan(0)
+  expect(sample(50, 'overcast')).toEqual([0, 0])
+  expect(sample(50, 'freezingFog')).toEqual([0, 0])
+  expect(sample(50, 'overcast', 2400)).toEqual(clear)
+  expect(sample(26, 'clear')).toEqual([clear[0], 0])
+  const source = sky.material.fragmentShader
+  expect(source).toMatch(/aurora>0\. && d\.z<0\. && d\.y>\.22\) sky\+=curtains/)
+  expect(source).toContain('outCol=sky*c.a+c.rgb')
+  expect(source).toContain('wxIntegrate(sky,d,26000.)')
+  sky.material.dispose()
+})

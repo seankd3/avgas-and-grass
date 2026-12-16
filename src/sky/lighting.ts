@@ -25,6 +25,7 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     pole: { value: clock.pole },
     disc: { value: sky.direct },
     sidereal: { value: 0 },
+    starLight: { value: 0 },
     aurora: { value: 0 },
     seconds: { value: 0 },
     gain,
@@ -38,13 +39,17 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     solar.y += 0.009 * smooth(0.12, 0, Math.abs(y))
     solar.normalize()
     uniforms.sidereal.value = clock.sidereal
-    uniforms.aurora.value = clock.aurora
     uniforms.seconds.value = seconds
 
     // Below the deck a shorter optical range also removes the solar
     // beam. Above it the local visibility and clear sky recover together.
     const fog = 1 - smooth(140, 1350, visibility)
     const cloud = 1 - (1 - shade) * (1 - fog)
+    // Only the dome resolves point sources. Keep them out of the diffuse
+    // table and fog, and let local cloud transmittance cut individual holes.
+    const dark = smooth(-0.24, -0.32, y)
+    uniforms.starLight.value = dark * smooth(0.90, 0.32, cloud)
+    uniforms.aurora.value = clock.aurora * dark * smooth(0.56, 0.08, cloud)
     const transmission = (1 - .48 * shade) * (1 - .39 * fog) * (1 - .24 * rain)
 
     // Meter one sky, as a light meter held level reads the dome and the sun.

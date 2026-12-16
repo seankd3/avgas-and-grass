@@ -7,7 +7,7 @@ import { contact as waterContact } from '../wilderness/water'
 import type { Atmosphere } from '../weather/atmosphere'
 import { flush, grass } from './brush'
 import { heat, outlet, rotation } from './engine'
-import { chip, drop, particles, turbulence, vapor } from './particles'
+import { chip, drop, exhaust, particles, sprayMist, turbulence, vapor, washDust } from './particles'
 import { puddles, trails } from './trails'
 
 const gravel = new T.Color(0xb9a48a),
@@ -35,21 +35,69 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
   const aft = new T.Vector3(),
     right = new T.Vector3(),
     last = new T.Vector3()
+  const air = weather.sample(root.position)
+  const frameTravel = new T.Vector3()
   const rng = random(813),
     spread = () => rng() * 2 - 1
   let time = 0,
+    frameDt = 0,
+    pulse = 0,
     running = false,
     started = 0,
     previous = 0
   const fractions = new Float64Array(8)
   function reset() {
-    time = started = previous = 0
+    time = pulse = started = previous = 0
     running = false
     fractions.fill(0)
     spray.reset()
     breath.reset()
     lines.reset()
     flock.reset()
+  }
+
+  function world(local: T.Vector3) {
+    return point.copy(local).applyQuaternion(root.quaternion).add(root.position)
+  }
+  function count(i: number, rate: number) {
+    fractions[i] += frameDt * rate
+    const n = Math.floor(fractions[i])
+    fractions[i] -= n
+    return n
+  }
+  // Interpolate births through the frame so the plume stays continuous
+  // through irregular physics steps. Inherit wind at the emission point.
+  function emit(
+    kind: number,
+    shade: T.Color,
+    alpha: number,
+    radius: number,
+    growth: number,
+    life: number,
+    side: number,
+    up: number,
+    back: number,
+    floor: number,
+  ) {
+    const sub = rng()
+    origin.copy(point).addScaledVector(frameTravel, -sub)
+    velocity.copy(right).multiplyScalar(side).addScaledVector(aft, back)
+    velocity.y = up
+    if (kind <= vapor) velocity.addScaledVector(weather.wind, 0.66)
+    spray.add(
+      origin,
+      time - sub * frameDt,
+      velocity.x,
+      velocity.y,
+      velocity.z,
+      life,
+      shade,
+      alpha,
+      radius,
+      growth,
+      kind,
+      floor,
+    )
   }
 
   function update(
@@ -60,6 +108,8 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     walking: boolean,
   ) {
     if (p.time < previous || last.distanceToSquared(root.position) > 24 ** 2) reset()
+    frameDt = dt
+    frameTravel.set(p.vx, p.vy, p.vz).multiplyScalar(dt)
     previous = p.time
     last.copy(root.position)
     const rpm = engine.rpm
@@ -70,80 +120,42 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     prop?.update(dt, rpm, seated, walking, started)
     jet.update(time, running ? rpm : 0, seated)
     const power = smooth(420, 2450, rpm) * (0.36 + 0.64 * p.throttle)
-    const air = weather.sample(root.position)
+    weather.sample(root.position, air)
     const cold = smooth(5, -8, air.temp)
     const ground = p.ground || root.position.y < 2.2
     const strip = ground ? runway(root.position.x, root.position.z) : undefined
     const wet = Math.max(weather.wetness, air.rain)
     // Keep standing water in view through short final and liftoff.
-    const nearby =
-      wet > 0.18 && air.temp > 0
-        ? (strip ?? strips.find((s) => stripDistance(s, root.position.x, root.position.z) < 320))
-        : undefined
+    let nearby = strip
+    if (wet <= 0.18 || air.temp <= 0) nearby = undefined
+    else if (!nearby) {
+      for (const s of strips) {
+        if (stripDistance(s, root.position.x, root.position.z) < 320) {
+          nearby = s
+          break
+        }
+      }
+    }
     rain.update(nearby, nearby ? wet : 0)
     aft.set(0, 0, 1).applyQuaternion(root.quaternion)
     right.set(1, 0, 0).applyQuaternion(root.quaternion)
     blades?.update(root.position, aft, p.ground ? power : 0, time)
     flock.update(dt, strip, root, p.speed, power)
 
-    function world(local: T.Vector3) {
-      return point.copy(local).applyQuaternion(root.quaternion).add(root.position)
-    }
-    function count(i: number, rate: number) {
-      fractions[i] += dt * rate
-      const n = Math.floor(fractions[i])
-      fractions[i] -= n
-      return n
-    }
-    // Interpolate births through the frame so the plume stays continuous
-    // through irregular physics steps. Inherit wind at the emission point.
-    function emit(
-      kind: number,
-      shade: T.Color,
-      alpha: number,
-      radius: number,
-      growth: number,
-      life: number,
-      side: number,
-      up: number,
-      back: number,
-      floor: number,
-    ) {
-      const sub = rng() * dt
-      origin.copy(point)
-      origin.x -= p.vx * sub
-      origin.y -= p.vy * sub
-      origin.z -= p.vz * sub
-      velocity.copy(right).multiplyScalar(side).addScaledVector(aft, back)
-      velocity.y = up
-      if (kind === vapor) velocity.addScaledVector(weather.wind, 0.66)
-      spray.add(
-        origin,
-        time - sub,
-        velocity.x,
-        velocity.y,
-        velocity.z,
-        life,
-        shade,
-        alpha,
-        radius,
-        growth,
-        kind,
-        floor,
-      )
-    }
-
     if (running) {
       world(outlet)
       const at = root.position.y - (p.ground ? p.clearance : 50)
+      // Resolve groups of exhaust strokes as puffs, independent of frame rate.
+      pulse = (pulse + dt * (2.4 + 3.8 * power)) % 1
+      const puff = 0.5 + 0.5 * Math.cos(2 * Math.PI * pulse)
       for (let j = count(0, started * 62 + cold * (10 + 19 * power)); j > 0; j--)
         emit(
-          vapor,
+          exhaust,
           started > 0.25 ? smoke : frost,
-          0.11 + started * 0.23,
-          0.055,
-          0.32 + rng() * 0.36,
-          0.68 + rng() * 0.9,
+          cold * (0.1 + 0.21 * puff) + started * 0.33,
+          0.048 + 0.038 * puff,
+          0.24 + rng() * 0.25 + 0.15 * puff,
+          0.59 + rng() * 0.42 + 0.38 * cold,
           0.46 + spread() * 0.49,
           -0.33 + rng() * 0.84,
           2 + power * 6 + spread(),
@@ -176,13 +188,13 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     for (let i = 0; i < 2; i++) {
       const sign = i ? 1 : -1
       const axle = axles[i]
-      if (!ground || !axle) {
+      const wheel = p.wheelContacts[i]
+      if ((!ground && !wheel.water) || !axle) {
         lines.breakTrail(i)
         continue
       }
       world(axle.position)
       const h = altitude(point.x, point.z)
-      const wheel = p.wheelContacts[i]
       // Posed aircraft (before their first physics step) have only the axle transform.
       const patch = wheel.surface ?? sampleSurface(point.x, point.z, wet, h)
       const surface = patch.kind
@@ -195,13 +207,19 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const velocity = wheel.surface ? (contact ? wheel.speed : p.groundSpeed) : p.speed
       const speed = clamp(velocity / 24)
       const skim = waterTop > -Infinity && clearance < 0.105 && clearance > -0.85
-      const splash = skim || (contact && rain.touches(point))
+      const puddle = contact && rain.touches(point)
+      // A saturated bar throws a low fan even between standing pools.
+      const film = contact && air.temp > 0 && !snow && (surface === 'sand' || surface === 'gravel')
+        ? smooth(0.48, 0.94, patch.moisture) * speed * load
+        : 0
       const surfaceY = waterTop > -Infinity ? Math.max(groundY, waterTop) : groundY
       point.y = surfaceY + 0.014
-      if (splash && velocity > 0.45) {
-        if (skim) lines.foam(i, point, time)
-        else lines.breakTrail(i)
-        const force = (skim ? 1 : 0.62 * scatter) * clamp(0.19 + speed + 0.16 * Math.abs(p.vy))
+      if ((skim || puddle || film > 0) && velocity > 0.45) {
+        if (skim) lines.foam(i, point, time, speed)
+        else if (puddle) lines.breakTrail(i)
+        const force = skim || puddle
+          ? (skim ? 1 : 0.62 * scatter) * clamp(0.19 + speed + 0.16 * Math.abs(p.vy))
+          : 0.32 * film
         const burst = p.crash && skim ? 32 : 0
         for (let j = count(2 + i, force * 221) + burst; j > 0; j--) {
           const v = rng() * force
@@ -220,18 +238,18 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
         }
         for (let j = count(4 + i, force * 88) + burst / 4; j > 0; j--)
           emit(
-            vapor,
+            sprayMist,
             water,
-            0.42,
-            0.21,
-            0.56 + rng() * 0.55,
+            0.22 + 0.21 * force,
+            0.055 + 0.12 * rng(),
+            0.27 + force * (0.22 + rng() * 0.46),
             0.53 + rng() * 0.65,
             sign * (1 + rng() * 2.4),
             force * (1.2 + 2.1 * rng()),
             1 + rng() * 2 - velocity * 0.29,
             point.y - 0.02,
           )
-        continue
+        if (skim || puddle) continue
       }
       const powder = snow || surface === 'ice'
       const loose = powder || surface === 'sand' || surface === 'gravel'
@@ -252,7 +270,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
         if (blown) point.addScaledVector(right, -sign * rng() * 0.91).addScaledVector(aft, spread() * 0.75)
         point.y = groundY + 0.072
         emit(
-          vapor,
+          blown ? washDust : vapor,
           dust,
           0.18 + rng() * 0.18,
           0.18 + rng() * 0.24,

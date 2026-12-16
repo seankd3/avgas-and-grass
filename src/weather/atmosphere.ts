@@ -120,7 +120,10 @@ export const staticPressurePa = (y: number, altimeterInHg = standardAltimeter) =
 export const windShear = (y: number, h: number) =>
   0.5 + 0.5 * (1 - Math.exp(-h / 70)) + 0.27 * smooth(100, 1400, y)
 
-export function surfaceVisibility(c: Conditions, x: number, y: number, z: number, driftX = 0, driftZ = 0) {
+const visibilitySample = () => ({ cloud: 0, above: 0, valley: 0, mist: 0, scud: 0, visibility: 0 })
+export function surfaceVisibility(
+  c: Conditions, x: number, y: number, z: number, driftX = 0, driftZ = 0, out = visibilitySample(),
+) {
   const u = x - driftX,
     w = z - driftZ
   const cell = noise(u / 490, w / 490)
@@ -133,10 +136,22 @@ export function surfaceVisibility(c: Conditions, x: number, y: number, z: number
   const valley = Math.exp(-Math.max(0, y) / 65)
   const mist = valley * (1 - smooth(0, 135, bank(x, z))) * c.mist
   const range = blend(c.range * (1 + 0.48 * (cell - 0.5)), 9200, above)
-  return { cloud, above, valley, mist, scud, visibility: 1 / (1 / range + cloud / 76 + mist / 275) }
+  out.cloud = cloud
+  out.above = above
+  out.valley = valley
+  out.mist = mist
+  out.scud = scud
+  out.visibility = 1 / (1 / range + cloud / 76 + mist / 275)
+  return out
 }
 
+const airSample = () => ({ cloud: 0, above: 0, rain: 0, snow: 0, liquid: 0, visibility: 0, temp: 0 })
+
 export class Atmosphere {
+  private readonly visibilitySample = visibilitySample()
+  private readonly aircraftAir = airSample()
+  get localRain() { return this.aircraftAir.rain }
+  slip = 0
   readonly conditions = { ...presets.clear }
   private start = { ...presets.clear }
   private target = { ...presets.clear }
@@ -262,6 +277,7 @@ export class Atmosphere {
   }
 
   resetAircraft() {
+    this.slip = this.aircraftAir.rain = 0
     this.icing = this.icingRate = this.slush = this.film = this.condensation = 0
   }
 
@@ -297,17 +313,26 @@ export class Atmosphere {
     )
   }
 
-  sample({ x, y, z }: Position) {
+  sample({ x, y, z }: Position, out = airSample()) {
     const c = this.conditions
-    const { cloud, above, valley, mist, scud, visibility } = surfaceVisibility(c, x, y, z, this.driftX, this.driftZ)
+    const { cloud, above, valley, mist, scud, visibility } = surfaceVisibility(
+      c, x, y, z, this.driftX, this.driftZ, this.visibilitySample,
+    )
     const shower = (1 - above) * (0.72 + 0.28 * scud)
     const rain = c.rain * shower,
       snow = c.snow * shower
     const liquid = Math.max(cloud, rain, (1 - above) * Math.max(mist, c.mist ** 4 * valley), snow * 0.13)
-    return { cloud, above, rain, snow, liquid, visibility, temp: c.temp - 0.0065 * y }
+    out.cloud = cloud
+    out.above = above
+    out.rain = rain
+    out.snow = snow
+    out.liquid = liquid
+    out.visibility = visibility
+    out.temp = c.temp - 0.0065 * y
+    return out
   }
 
-  advance(dt: number, plane: Position & { speed: number }) {
+  advance(dt: number, plane: Position & { speed: number; slip?: number }) {
     const c = this.conditions
     if (this.elapsed < this.duration) {
       this.elapsed = Math.min(this.duration, this.elapsed + dt)
@@ -319,8 +344,9 @@ export class Atmosphere {
     this.advectionX += c.wx * dt
     this.advectionZ += c.wz * dt
     this.speed = plane.speed
+    this.slip = plane.slip ?? 0
     this.windAt(plane.x, plane.y, plane.z, this.time, this.wind)
-    const { temp, liquid, rain, snow } = this.sample(plane)
+    const { temp, liquid, rain, snow } = this.sample(plane, this.aircraftAir)
     this.icingRate = icingRate(temp, liquid, plane.speed)
     this.icing = iceAfter(this.icing, this.icingRate, temp, dt)
     const follow = (a: number, b: number, rise: number, fall: number) =>

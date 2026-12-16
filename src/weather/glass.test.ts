@@ -1,6 +1,11 @@
+// @ts-ignore Browser project excludes Node typings. Only the offline compiler uses this import.
+import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { sheet } from '../airframe/skin'
+import { weather } from '../env/weather'
+import { particles } from '../fx/particles'
+import { trails } from '../fx/trails'
 import { bake, rod } from '../shapes'
 import { Atmosphere } from './atmosphere'
 import { windshield } from './glass'
@@ -125,3 +130,95 @@ it('moves drops at the same speed through a rain-to-snow front early or late in 
     expect(late[k]).toBeCloseTo(early[k], 6)
   }
 })
+
+it('skips dry panes and drives draining, ram flow and crossflow from the local air mass', () => {
+  const w = new Atmosphere(), glass = windshield(new T.Texture(), w)
+  const { root, panes, wing } = cub()
+  const plane = { x: 0, y: 50, z: 0, speed: 0, slip: 0.25 }
+  glass(root)
+  const layer = panes.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>
+  const { flow, wet, streak } = layer.material.uniforms
+  expect(layer.visible).toBe(false)
+  expect(wet.value.lengthSq()).toBe(0)
+  const step = () => {
+    w.advance(0.25, plane)
+    glass(root)
+  }
+  w.set('drizzle', 0)
+  step()
+  expect(layer.visible).toBe(true)
+  expect(flow.value.y).toBeLessThan(0)
+  expect(streak.value.y).toBe(0)
+  const drizzle = streak.value.x, parked = flow.value.y
+  plane.speed = 34
+  step()
+  expect(flow.value.z).toBe(1)
+  expect(streak.value.y).toBeGreaterThan(0)
+  const lightTravel = flow.value.y - parked, start = flow.value.y
+  expect(lightTravel).toBeGreaterThan(0)
+  w.set('rain', 0)
+  plane.slip *= -1
+  step()
+  expect(streak.value.x).toBeGreaterThan(drizzle)
+  expect(streak.value.y).toBeLessThan(0)
+  expect(flow.value.y - start).toBeGreaterThan(lightTravel)
+  expect(flow.value.w).toBeGreaterThan(0)
+  plane.y = 2500
+  step()
+  expect(streak.value.x).toBe(0)
+  expect(wet.value.x).toBeGreaterThan(0) // runoff persists above the deck
+  w.set('clear', 0)
+  w.resetAircraft()
+  glass(root)
+  expect(layer.visible).toBe(false)
+  expect(wing.renderOrder).toBe(1)
+})
+
+it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)(
+  'compiles both GLSL ES 3.00 stages of the glass, sky and weather-bound particles and ribbons', () => {
+    const scene = new T.Scene(), field = new T.Texture()
+    const { system } = weather(scene, field)
+    const { root, panes } = cub()
+    scene.add(root)
+    const spray = particles(scene, 8, field), lines = trails(scene, field)
+    system.film = 1
+    system.update(new T.PerspectiveCamera(), root)
+    const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
+    const ribbon = scene.children.find(o => o instanceof T.Mesh && o.geometry.getAttribute('birth')?.count === 448) as T.Mesh
+    const meshes = { glass: panes.children[0], sky, particles: spray.mesh, ribbon }
+    for (const [name, mesh] of Object.entries(meshes)) {
+      const m = (mesh as T.Mesh).material as T.ShaderMaterial
+      const shader = { vertexShader: m.vertexShader, fragmentShader: m.fragmentShader, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+      m.onBeforeCompile(shader, {} as T.WebGLRenderer)
+      const prefix = `#version 300 es
+        precision highp float;
+        precision highp int;
+        #define texture2D texture
+        uniform vec3 cameraPosition;
+        uniform mat4 viewMatrix;
+        ${Object.entries(m.defines).map(([k, v]) => '#define ' + k + ' ' + v).join('\n')}
+      `
+      const vert = `
+        #define varying out
+        #define attribute in
+        uniform mat4 projectionMatrix, modelViewMatrix, modelMatrix;
+        in vec3 position, normal;
+        in vec2 uv;
+        ${shader.vertexShader}`
+      const frag = `
+        #define varying in
+        #define gl_FragColor fragColor
+        out vec4 fragColor;
+        vec4 linearToOutputTexel(vec4 value){ return value; }
+        ${shader.fragmentShader}`
+      for (const [stage, source] of [['vert', vert], ['frag', frag]]) {
+        const input = prefix + source.replace(/#include <(\w+)>/g, (_, k: keyof typeof T.ShaderChunk) => T.ShaderChunk[k])
+        const result = spawnSync('glslangValidator', ['--stdin', '-S', stage], { input, encoding: 'utf8' })
+        expect(result.status, `${name} ${stage} ${result.stdout}${result.stderr}`).toBe(0)
+      }
+    }
+    spray.dispose()
+    lines.dispose()
+    sky.material.dispose()
+  },
+)

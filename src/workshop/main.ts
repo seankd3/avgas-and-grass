@@ -1,12 +1,14 @@
 import R from '@dimforge/rapier3d-compat'
-import { WORKSHOP_KEY as saveKey, type WorkshopFile } from '../build/workshop'
+import { MAX_WORKSHOP_PARTS, MAX_WORKSHOP_CONNECTIONS, WORKSHOP_KEY as saveKey, type WorkshopFile } from '../build/workshop'
 import * as E from '../engineering'
 import { Xbox, button, controllers } from '../gamepad'
 import { presets, resize, stock, unique, type Course } from './design'
+import { fillHoles, pattern } from './pattern'
 import { join, pullTest } from './joins'
 import { Trial, step } from './trial'
 import { drill, drillPlan, saw } from './tools'
 import type { Field } from './ground'
+import { requirements, workList } from '../build/equipment'
 import { elevation } from './elevation'
 import { viewport } from './view'
 
@@ -141,8 +143,8 @@ function refresh(reframe = false) {
 function edit(next: E.Assembly, selection: string[] = [], reframe = false, record = true) {
   if (testing || loading) return
   const c = E.compileAssembly(next)
-  if (c.parts.length > 300 || c.connections.length > 750)
-    throw Error('Workshop capacity is 300 parts and 750 connections')
+  if (c.parts.length > MAX_WORKSHOP_PARTS || c.connections.length > MAX_WORKSHOP_CONNECTIONS)
+    throw Error(`Workshop capacity is ${MAX_WORKSHOP_PARTS} parts and ${MAX_WORKSHOP_CONNECTIONS} connections`)
   if (record) {
     undo.push(a)
     if (undo.length > 80) undo.shift()
@@ -244,6 +246,14 @@ function select(next: string[]) {
     cmd('Select all parts', () => select(a.nodes.map((n) => n.id))).disabled = a.nodes.length < 2
     el('h3', 'Centre of mass · m')
     el('output', runtime.compiled.cg.map((x, i) => 'XYZ'[i] + ' ' + x.toFixed(3)).join('    '))
+    if (runtime.compiled.parts.length) {
+      el('h3', 'Field fabrication')
+      el('p', workList(requirements(runtime.compiled)))
+      el(
+        'p',
+        'Save as a named drawing. On foot, press O to fabricate it or order a packed kit at Spruce Creek.',
+      )
+    }
     el('h3', 'Field trials')
     el(
       'p',
@@ -261,6 +271,9 @@ function select(next: string[]) {
         : 'SUBASSEMBLY',
   )
   el('h2', node.id)
+  const layout = row()
+  cmd('Repeat', () => patternPanel(false), layout)
+  cmd('Mirror', () => patternPanel(true), layout)
   if (ids.length > 1) {
     cmd('Pack assembly', () => {
       const id = unique(a, 'module')
@@ -343,6 +356,13 @@ function select(next: string[]) {
         edit({ ...a, connections: a.connections.map((c) => (c.id === link.id ? updated : c)) }, ids)
         panel.scrollTop = scroll
       }
+      cmd('Fill matching holes', () => {
+        const next = fillHoles(a, link)
+        const added = next.connections.length - a.connections.length
+        if (!added) return message('No other empty holes fit this bolt between these two parts.')
+        edit(next, ids)
+        message('Fitted ' + added + ' more bolts at ' + bolt.torqueNm + ' N·m')
+      })
       el('h3', 'Torque wrench')
       const wrench = row()
       cmd('− 1 N·m', () => adjust('torqueNm', Math.max(0, bolt.torqueNm - 1)), wrench)
@@ -360,6 +380,34 @@ function select(next: string[]) {
       edit(E.setPose(a, node.id, { ...node.pose, position }), ids)
     }),
   )
+}
+function patternPanel(mirror: boolean) {
+  panel.replaceChildren()
+  panel.scrollTop = 0
+  el('small', ids.length + ' selected')
+  el('h2', mirror ? 'Mirror placement' : 'Repeat selection')
+  el(
+    'p',
+    mirror
+      ? 'Reflect positions and orientations about a plane. Parts keep their original handedness.'
+      : 'Copies keep internal joints and wiring. Enter a negative pitch to reverse the row.',
+  )
+  const axis = options(['X', 'Y', 'Z'], mirror ? 'Z' : 'X', 'Axis')
+  const distance = field(mirror ? 'Plane · mm' : 'Pitch · mm', mirror ? 0 : 250)
+  const count = mirror ? null : field('Additional copies', 2)
+  cmd(mirror ? 'Mirror selection' : 'Make row', () => {
+    const k = axis.selectedIndex as 0 | 1 | 2
+    const m = distance.valueAsNumber / 1000
+    const result = pattern(
+      a,
+      ids,
+      count
+        ? { mode: 'row', axis: k, step: m, copies: count.valueAsNumber }
+        : { mode: 'mirror', axis: k, plane: m },
+    )
+    edit(result.next, result.selection)
+  }).className = 'key'
+  cmd('Cancel', () => select(ids))
 }
 function handTools(node: E.PartNode) {
   const part = node.part

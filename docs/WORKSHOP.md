@@ -1,6 +1,6 @@
 # Vehicle workshop
 
-Open **Vehicle workshop** on the title screen or go to `/workshop.html`. The shop has its own drawing file and test range. Nothing you do there changes your career, the Cub or its flight model.
+Open **Vehicle workshop** on the title screen or go to `/workshop.html`. The shop has its own drawing file and test range. Design and testing are free. Save a drawing by name to see what it takes to build in your career.
 
 ## Take a machine apart
 
@@ -10,7 +10,27 @@ The first drawing is an electric buggy. Pick the battery, press **Test** and hol
 - Use **+ Parts** to add stock, equipment and saved kits. Edit stock dimensions and material in the inspector. Use Move or Rotate and drag the axes. Numeric positions are in metres. Forward is +X, up is +Y and right is +Z.
 - Choose **Join ports** on the moving part. Pick both ports and the joint. Alignment fits bores, faces, bolt holes or gears when supported. Clear Align if you've already placed the parts. Select a connection marked × to disconnect it. Moving a part independently can break alignment.
 - Shift-click to select multiple parts. Pack them, then save the module. Add it from **+ Parts** to reuse it, or unpack to edit the pieces. Connections across the group boundary become exposed ports.
+- **Repeat** places a row along X, Y or Z. Negative pitch reverses the direction. **Mirror** copies across a plane at the chosen coordinate. Both use millimetres and copy internal joints and wiring. Real parts keep their handedness. Leave parts on the plane out of the selection.
+- Choose an existing bolted connection and **Fill matching holes** to reuse its hardware and torque on other empty, aligned holes between the same two parts. Undo takes the whole operation back in one step.
 - Use Ctrl/Cmd Z and Shift Ctrl/Cmd Z for drawing history. The current drawing and named copies save locally in this browser. Export and import use engineering assembly JSON. Running test state resets on Stop.
+
+## Set up a second workshop
+
+Try **Bolted plates**. Save a named copy, return to Spruce Creek and walk over to the Cub. Press **O** on foot or choose **Field workshop** in the pause menu.
+
+1. Open **Build from drawings**. A packed kit costs $15 plus $6 per kg. It travels as a fixed copy of this drawing and takes no tools to place. For a one-off job, fly that.
+2. To make a supply of brackets instead, **Order equipment & stock**. Load a folding workbench and a 25 kg crate of stock ($100) into the Cub. Both take space and count toward weight and balance. You can also collect crates on the ground and carry them by hand.
+3. At another strip, get out and open **Set up equipment & kits** within 8 m of the Cub or 4 m of a crate you set down. Turn with Q/E or LB/RB. Place with Enter or A on clear ground off the runway.
+4. Stand within 12 m of the bench and stock, or leave the stock aboard and work beside the Cub. Choose **Build from drawings → Fabricate here**. This bracket uses 1 kg. Blocked previews cost nothing. Dismantling a finished build returns no stock.
+5. Drill an extra hole in the drawing and check its new requirements. Fly in a drill press and generator, or order the new version as a kit. Leave equipment at any number of sites. **Freight & outposts** gives bearings and distances. **Pack up a machine** returns it to a crate and removes its capability there.
+
+Spruce Creek supplies every tool and mains power within 65 m of the hangar. Elsewhere, each job needs a bench. Custom plate bores need a drill press, shafts and bushings a lathe, gears and guides a mill, and bearings and pulleys a press. Fixed tube and plate frames need a welder. A single part over 25 kg needs a hoist.
+
+Stock is pooled by weight, rounded up once per drawing to whole kg. Work runs one operation at a time. Each nearby generator supplies 1,500 W, so a 2,100 W welder needs two. Machines are stationary fixtures. Their ratings and packed weights are gameplay values. Fabrication abstracts cutting, fuel and power connections. Starter blueprints and loose snap-on parts remain free.
+
+## Repair a machine
+
+Use M to probe a field build. Stand within reach, point at a part and press **O → Inspect**. Replace an electrically failed part or depleted battery using stock and a bench or a toolbox in hand. Fix the cause or it may fail again. Electrical faults and charge stay with the placed machine through snap edits and career saves. Drawings store the design only. Heat and transient motion reset on reload.
 
 ## Build it in the field
 

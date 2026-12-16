@@ -4,6 +4,7 @@ import { deliveredCount, freshState, scenario, type CareerState } from './model'
 import { startMinutes } from './clock'
 import { freshStory } from './plot'
 import { normalize } from '../sim/damage'
+import { validParcel } from '../build/outfit'
 import { readBuilds, readStrips } from '../build/state'
 
 export const saveKey = 'gg-career'
@@ -90,6 +91,11 @@ function validate(s: CareerState): CareerState {
   for (const a of s.active) {
     if (a.extension && a.extended === undefined) a.extended = 120
     if (a.flewFreight === undefined && a.job && deliveredCount(s.cargo, a.job) > 0) a.flewFreight = true
+  }
+  if (!Number.isSafeInteger(s.outfitSerial) || (s.outfitSerial ?? 0) < 0 || (s.outfitSerial ?? 0) > 1e9)
+    delete s.outfitSerial
+  for (const [id, c] of Object.entries(s.cargo)) {
+    if (id.startsWith('shop-') && !validParcel(id, c)) delete s.cargo[id]
   }
   // Before tie-downs, freight rode fixed at its station. Preserve that on reload.
   for (const cargo of Object.values(s.cargo)) {

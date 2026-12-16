@@ -1,6 +1,6 @@
 # Gravel & Gasoline: roadmap
 
-The direction lives in [VISION.md](VISION.md), and lessons from Vehicle Build Lab are in [BUILDLAB-LESSONS.md](BUILDLAB-LESSONS.md). This doc turns them into tracks, quality bars and agent assignments. The workshop progression proposal was added on 2026-12-16.
+The direction lives in [VISION.md](VISION.md), and lessons from Vehicle Build Lab are in [BUILDLAB-LESSONS.md](BUILDLAB-LESSONS.md). This doc turns them into tracks, quality bars and agent assignments.
 
 **Where we are:** a playable 44 km Alaska with ten strips, a Super Cub with working controls and surfaces, a realistic flight model, weather, water, wildlife, a career with rescue scenarios, a physical chart and GPS, and live development with no reloads. Sean: "Controls are great. Now everything else." Everything else means graphics, performance, missions, story, flight dynamics, buildings and ground.
 
@@ -44,11 +44,11 @@ The direction lives in [VISION.md](VISION.md), and lessons from Vehicle Build La
 3. **Engineering:** parts-based airframe and engine, maintenance and repairs in the hangar, upgrades with real effects (Build Lab R1 to R6).
 4. **The world:** more regions and seasons (freeze-up, winter skis, spring breakup), more aircraft, more wildlife behavior.
 
-## Workshop progression proposal
+## Workshop progression
 
-Let players establish several workshops wherever they can bring equipment and supplies. Keep drawing, mirroring and templates available from the start. Each site can make what its tools, power and stock allow. Moving a machine moves that capability with it.
+[Field workshops](WORKSHOP.md#set-up-a-second-workshop) let players fly a finished kit or bring equipment to make repeated jobs cheaper. Moving a machine moves that capability with it. Design tools remain available everywhere. Stock, generator capacity and electrical replacements are the first pass.
 
-For example, a damaged cargo rack at a lakeside strip gives you a choice. Fly in a finished bracket, make a temporary brace from the stock on hand, or bring a drill press and a jig so you can turn out matching brackets there. The press takes up cargo space on this trip. Once the press is there, you can use it for the next project too.
+**Next experiment.** Let a damaged rack accept a single replacement bracket from a drawing. Compare that trip with flying in a complete rack or improvising a temporary brace. Preserve the condition of everything the player leaves in place.
 
 **First playtest.** Try the same repair at a bare strip and an equipped outpost. Does the difference change what you pack, where you land or what you build? If it only adds clicks, revisit the [workshop and field rule](VISION.md#2026-12-16-workshop-and-field).
 

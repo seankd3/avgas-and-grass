@@ -760,3 +760,20 @@ h2 {
     transition: none;
   }
 }
+
+/* Work orders use the same paper, type and controller focus as the manual. */
+#overlay.orders article {
+  width: min(39rem, 94vw);
+  overflow-wrap: anywhere;
+}
+.orders #detail {
+  white-space: pre-line;
+  line-height: 1.65;
+}
+.orders #options {
+  grid-template-columns: minmax(0, 1fr);
+}
+.orders #options button {
+  white-space: pre-wrap;
+  font-variant-numeric: tabular-nums;
+}

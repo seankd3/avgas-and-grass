@@ -21,6 +21,8 @@
 // in the career (src/career/save.ts), so it survives reloads, swaps and restarts of the walk.
 
 import * as T from 'three'
+import { equipment, fixture, machineType, requirements, toolId, type Job } from './equipment'
+import { availableTools, consume, issue, nearby, packed, packTool, shopAt, shortage, unpack, type Order, type Outfit } from './outfit'
 import { button, type Xbox } from '../gamepad'
 import { addNode, compileAssembly, type CompiledAssembly, emptyAssembly, identityPose, partNode, type Quat, type Vec3 } from '../engineering'
 import { stripDistance, strips as liveStrips } from '../land'
@@ -62,6 +64,7 @@ export type FieldDeps = {
   timber?: (x: number, z: number, r: number) => number
   keepClear?: () => readonly { x: number; z: number; radius: number; name: string }[]
   /** The Vehicle Workshop's drawing file (src/build/workshop.ts) as text, null when there is none. */
+  outfit?: Outfit
   workshop?: { read: () => string | null; write: (text: string) => void }
 }
 
@@ -69,9 +72,10 @@ export type FieldDeps = {
 type Item =
   | { kind: 'blueprint'; id: string; key: string; name: string; bp: Blueprint }
   | { kind: 'part'; id: string; key: string; name: string; kit: PartKit }
-const catalog = (workshop: readonly WorkshopBlueprint[]): readonly Item[] => [
+const catalog = (workshop: readonly WorkshopBlueprint[], freight: Blueprint[] = []): readonly Item[] => [
   ...BLUEPRINTS.map((bp): Item => ({ kind: 'blueprint', id: bp.id, key: bp.id, name: bp.name, bp })),
   ...workshop.map((bp): Item => ({ kind: 'blueprint', id: bp.id, key: bp.id + '#' + bp.version, name: 'Workshop · ' + bp.name, bp })),
+  ...freight.map((bp): Item => ({ kind: 'blueprint', id: bp.id, key: bp.id, name: bp.name, bp })),
   ...PART_KITS.map((kit): Item => ({ kind: 'part', id: kit.id, key: kit.id, name: kit.name, kit })),
 ]
 // A placed build's id and record stay inside what a saved field accepts (state.ts readBuild).
@@ -93,7 +97,7 @@ export function createField(d: FieldDeps) {
   let workshop: WorkshopBlueprint[] = [], items = catalog(workshop), selected = 0, turn = 0
   // The controller: how long D-pad → has been down (and whether that hold already worked the meter),
   // and whether this frame's B or D-pad → was the field's, so on foot does not crouch on it too.
-  let rightHeld = 0, rightHold = false, rightIgnore = false, padTook = false
+  let rightHeld = 0, rightHold = false, rightIgnore = false, inputTaken = false
   let said = { text: '', until: 0 }
   let clock = 0, rememberAt = 15
   const say = (text: string) => (said = { text, until: clock + 3.5 })
@@ -195,6 +199,12 @@ export function createField(d: FieldDeps) {
   }
 
   // ── where a blueprint would stand ──
+  const jobs = new WeakMap<CompiledAssembly, Job>()
+  function job(c: CompiledAssembly) {
+    let cost = jobs.get(c)
+    if (!cost) jobs.set(c, (cost = requirements(c)))
+    return cost
+  }
   const blueprints = new Map<string, CompiledAssembly>()
   const compiledBlueprint = (item: Extract<Item, { kind: 'blueprint' }>) => {
     let c = blueprints.get(item.key)
@@ -240,7 +250,13 @@ export function createField(d: FieldDeps) {
 
   // Each frame in build mode: the ghost, and what putting it down would do.
   type Plan =
-    | { kind: 'blueprint'; item: Extract<Item, { kind: 'blueprint' }>; pose: { x: number; y: number; z: number; yaw: number }; ok: boolean; reason?: string }
+    | {
+        kind: 'blueprint'
+        item: Extract<Item, { kind: 'blueprint' }>
+        pose: { x: number; y: number; z: number; yaw: number }
+        ok: boolean
+        reason?: string
+      }
     | { kind: 'snap'; kit: PartKit; hit: PartHit; ok: boolean; reason?: string; world?: { readonly position: Vec3; readonly quaternion: Quat } }
     | { kind: 'free'; kit: PartKit; pose: { x: number; y: number; z: number; yaw: number }; ok: boolean; reason?: string }
   let plan: Plan | null = null
@@ -248,6 +264,16 @@ export function createField(d: FieldDeps) {
   const sinkFor = (c: CompiledAssembly) => {
     const bb = bounds(c)
     return Math.min(0.02, Math.max(0, bb.max[1] - bb.min[1] - 0.15) * 0.2)
+  }
+  // Recheck eligibility at the instant of placement, even if the preview was green.
+  function quote(bp: Blueprint, c: CompiledAssembly) {
+    const out = d.outfit
+    if (!out) return
+    const feet = d.feet()
+    if (bp.id.startsWith('workshop:')) return shortage(job(c), shopAt(out, feet, field.builds))
+    if (machineType(bp.id) || bp.id.startsWith('packed:')) {
+      if (!nearby(out, feet).some((c) => bp.id === c.spec.job || bp.id === 'packed:' + c.spec.id)) return 'Set the crate down nearby'
+    }
   }
   function planFor(item: Item): Plan | null {
     const facing = d.yaw()
@@ -258,14 +284,18 @@ export function createField(d: FieldDeps) {
       const c = compiledBlueprint(item)
       const at = feet.clone().addScaledVector(fwd, footprintRadius(c) + 1.2)
       const s = site(c, { x: at.x, z: at.z, yaw })
-      return { kind: 'blueprint', item, pose: { x: at.x, y: s.y - sinkFor(c), z: at.z, yaw }, ok: s.ok, reason: s.reason }
+      const reason = s.reason ?? quote(item.bp, c)
+      return { kind: 'blueprint', item, pose: { x: at.x, y: s.y - sinkFor(c), z: at.z, yaw }, ok: !reason, reason }
     }
     const hit = aim(AIM)
     if (hit) {
       // Re-snap only when the dot moves a few centimetres, or the build changed.
       const key = `${hit.build.id}|${hit.path}|${hit.point.map((v) => Math.round(v * 20)).join(',')}|${item.kit.id}|${solidKey}`
-      if (snapCache?.key !== key || snapCache.doc !== hit.build.document) snapCache = { key, doc: hit.build.document, result: snapOn(hit, item.kit) }
-      const r = snapCache.result
+      if (snapCache?.key !== key || snapCache.doc !== hit.build.document)
+        snapCache = { key, doc: hit.build.document, result: snapOn(hit, item.kit) }
+      const r = machineType(hit.build.blueprint)
+        ? { ok: false, reason: 'Pack the machine before moving it', world: undefined }
+        : snapCache.result
       return { kind: 'snap', kit: item.kit, hit, ok: r.ok, reason: r.reason, world: r.world }
     }
     const g = groundAt(6)
@@ -303,7 +333,22 @@ export function createField(d: FieldDeps) {
     if (p.kind === 'blueprint') {
       const { bp } = p.item
       const r = place(field, bp.id.slice(0, BUILD_FROM), bp.name.slice(0, BUILD_NAME), bp.make(), p.pose)
+      if (d.outfit) {
+        let reason: string | undefined
+        if (bp.id.startsWith('workshop:')) reason = consume(d.outfit, d.feet(), field.builds, job(compiledBlueprint(p.item)))
+        else if (machineType(bp.id) || bp.id.startsWith('packed:')) reason = unpack(d.outfit, d.feet(), bp.id)
+        if (reason) {
+          say(reason)
+          return { ok: false, reason }
+        }
+      }
       commit(r.field)
+      if (d.outfit && (machineType(bp.id) || bp.id.startsWith('packed:'))) {
+        restock()
+        // The on-foot handler still sees this press before field.frame clears it.
+        inputTaken = true
+        setBuilding(false)
+      }
       say('Put up the ' + bp.name.toLowerCase())
       return { ok: true, id: r.build.id }
     }
@@ -330,7 +375,13 @@ export function createField(d: FieldDeps) {
     adopt()
     const b = id ? field.builds.find((x) => x.id === id) : aim(AIM)?.build
     if (!b) return { ok: false, reason: 'nothing built there' }
+    const tool = machineType(b.blueprint)
+    if (tool && d.outfit) {
+      if (Math.hypot(b.pose.x - d.feet().x, b.pose.z - d.feet().z) > AIM) return { ok: false, reason: 'Move closer to the equipment' }
+      packTool(d.outfit.model(), tool, b.pose)
+    }
     commit(dismantle(field, b.id))
+    if (tool) restock()
     say('Took down the ' + b.name.toLowerCase())
     return { ok: true }
   }
@@ -399,7 +450,17 @@ export function createField(d: FieldDeps) {
     }
     const was = items[selected]?.id
     workshop = workshopBlueprints(raw)
-    items = catalog(workshop)
+    const freight: Blueprint[] = []
+    if (d.outfit) {
+      for (const t of availableTools(d.outfit, d.feet())) freight.push({ id: toolId(t), name: equipment[t].name, make: () => fixture(t) })
+      for (const c of nearby(d.outfit, d.feet())) {
+        const bp = packed(c)
+        if (bp) freight.push(bp)
+      }
+    }
+    items = catalog(workshop, freight)
+    const keep = new Set(items.map((i) => i.key))
+    for (const key of blueprints.keys()) if (!keep.has(key)) blueprints.delete(key)
     const i = items.findIndex((it) => it.id === was)
     selected = i >= 0 ? i : Math.min(selected, items.length - 1)
     snapCache = undefined
@@ -483,7 +544,6 @@ export function createField(d: FieldDeps) {
    * bumpers and triggers are the build tool's; B or D-pad → puts it away.
    */
   function pad(x: Xbox, dt: number) {
-    padTook = false
     if (!d.walking()) {
       if (x.down(button.right)) rightIgnore = true
       rightHeld = 0
@@ -494,7 +554,7 @@ export function createField(d: FieldDeps) {
     if (x.down(button.right)) {
       if (rightIgnore) return
       rightHeld += dt
-      if (!rightHold && rightHeld >= HOLD) (rightHold = true), (metering = !metering), (padTook = true)
+      if (!rightHold && rightHeld >= HOLD) (rightHold = true), (metering = !metering), (inputTaken = true)
     } else {
       if (rightIgnore) {
         rightIgnore = false
@@ -505,14 +565,14 @@ export function createField(d: FieldDeps) {
       rightHold = false
     }
     if (tap) {
-      padTook = true
+      inputTaken = true
       if (building) setBuilding(false)
       else if (metering) metering = false
       else setBuilding(true)
       return
     }
     if (x.pressed(button.b) && (building || metering)) {
-      padTook = true
+      inputTaken = true
       if (building) setBuilding(false)
       else metering = false
       return
@@ -540,20 +600,71 @@ export function createField(d: FieldDeps) {
     get metering() {
       return metering
     },
-    /** Hands on the build tool, or the controller button just pressed was the field's: on foot ignores its own. */
-    busy: () => (building && d.walking()) || padTook,
+    /** Hands on the build tool, or the input just consumed was the field's: on foot ignores its own. */
+    busy: () => (building && d.walking()) || inputTaken,
     key,
     pad,
     /** The Workshop saved in another tab. */
     restock,
     use,
     usable: () => !building && !!aim(REACH),
+    orders() {
+      const out = d.outfit
+      if (!out) throw Error('Field supplies unavailable')
+      adopt()
+      restock()
+      const at = d.feet().clone()
+      const site = shopAt(out, at, field.builds)
+      const hit = aim(REACH)
+      const inspect = hit && machines.read(hit.build.id, hit.path)
+      const spare = hit && machines.service(hit.build.id, hit.path)
+      const ready = items.filter((it) => machineType(it.id) || it.id.startsWith('packed:'))
+      return {
+        site,
+        at,
+        ready,
+        workshop,
+        all: field.builds,
+        inspect,
+        spare,
+        repair() {
+          if (!spare || !hit || !field.builds.includes(hit.build)) return 'Inspect the part again'
+          const needed: Job = { kg: spare.kg, watts: 0, needed: out.toolbox?.() ? [] : ['bench'] }
+          const why = consume(out, at, field.builds, needed)
+          if (why) return why
+          spare.replace()
+          rememberAll(true)
+          return 'Replaced ' + hit.path
+        },
+        pack: (id: string) => takeDown(id),
+        buy(order: Order, aboard: boolean) {
+          const drop = at.clone().addScaledVector(new T.Vector3(Math.sin(d.yaw()), 0, -Math.cos(d.yaw())), 1.5)
+          const result = issue(out, at, drop, order, aboard)
+          if (result === true) {
+            commit(field)
+            restock()
+          }
+          return result
+        },
+        preview(id: string) {
+          setBuilding(true)
+          const i = items.findIndex((it) => it.id === id)
+          if (i < 0) {
+            setBuilding(false)
+            say('Crate or drawing unavailable')
+            return
+          }
+          selected = i
+          say(items[i].name + ' · Q/E or LB/RB to turn · Enter or A to place')
+        },
+      }
+    },
     /** Each frame, after the camera is placed. */
     frame(dt: number) {
       clock += dt
       adopt()
       const walking = d.walking()
-      padTook = false
+      inputTaken = false
       // Off foot (in the airplane, a menu, a restart), the tools are put away.
       if (!walking && (building || metering || rightHeld || rightHold)) {
         if (building) setBuilding(false)

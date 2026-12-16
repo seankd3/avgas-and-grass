@@ -130,8 +130,10 @@ function measure(c: CompiledAssembly): { min: Vec3; max: Vec3 } {
 }
 
 /** The footprint on the ground: a circle about the build's origin that holds all of it, m. */
-export function footprintRadius(c: CompiledAssembly) {
-  const { min, max } = bounds(c)
+export const footprintRadius = (c: CompiledAssembly) => radiusOf(bounds(c))
+
+/** A circle about the origin that holds a box's footprint, m. */
+export function radiusOf({ min, max }: { readonly min: Vec3; readonly max: Vec3 }) {
   return Math.max(Math.hypot(min[0], min[2]), Math.hypot(max[0], min[2]), Math.hypot(min[0], max[2]), Math.hypot(max[0], max[2]))
 }
 

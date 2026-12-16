@@ -12,6 +12,8 @@ import {
   assemblyOf, compiledOf, type FieldState, halfExtents, type PlacedBuild, rebuild, solid, toLocal, toWorld, yawQuat,
 } from './state'
 import { doorsOf, standingPose } from './door'
+import { machineType, type Tool } from './equipment'
+import { machineExtent } from './shop'
 
 // ───────────────────────────── ray against parts ─────────────────────────────
 
@@ -50,6 +52,8 @@ export function raycastBuild(b: PlacedBuild, origin: Vec3, dir: Vec3, maxDist: n
   const c = compiledOf(b)
   const o = toLocal(b.pose, origin)
   const d = rotate(yawQuat(-b.pose.yaw), dir)
+  const tool = machineType(b.blueprint)
+  if (tool) return raycastMachine(b, tool, c, o, d, maxDist)
   let best: PartHit | undefined
   for (const p of c.parts) {
     if (!solid(p)) continue
@@ -67,6 +71,36 @@ export function raycastBuild(b: PlacedBuild, origin: Vec3, dir: Vec3, maxDist: n
     best = { build: b, path: p.path, distance: r.t, point: toWorld(b.pose, local), normal: rotate(yawQuat(b.pose.yaw), rotate(at.quaternion, n)) }
   }
   return best
+}
+
+/**
+ * A field machine is met on its shop model's envelope. The fixture part nearest that point stands
+ * for it, since the multimeter and repairs work part by part.
+ */
+function raycastMachine(b: PlacedBuild, tool: Tool, c: CompiledAssembly, o: Vec3, d: Vec3, maxDist: number): PartHit | undefined {
+  const { max } = machineExtent(tool)
+  const r = rayBox([o[0], o[1] - max[1] / 2, o[2]], d, [max[0], max[1] / 2, max[2]], maxDist)
+  if (!r) return
+  const local: Vec3 = [o[0] + d[0] * r.t, o[1] + d[1] * r.t, o[2] + d[2] * r.t]
+  let path: string | undefined, near = Infinity
+  for (const p of c.parts) {
+    if (!solid(p)) continue
+    const [x, y, z] = p.pose.position
+    const gap = Math.hypot(x - local[0], y - local[1], z - local[2])
+    if (gap < near) (near = gap), (path = p.path)
+  }
+  if (!path) return
+  const n: Vec3 = [0, 0, 0]
+  n[r.axis] = r.sign
+  return { build: b, path, distance: r.t, point: toWorld(b.pose, local), normal: rotate(yawQuat(b.pose.yaw), n) }
+}
+
+/** A circle on the ground, in the build's frame, that holds everything a ray can meet. */
+function diskOf(b: PlacedBuild): { cx: number; cz: number; radius: number } {
+  const tool = machineType(b.blueprint)
+  if (!tool) return standingDisk(compiledOf(b))
+  const { max } = machineExtent(tool)
+  return { cx: 0, cz: 0, radius: Math.hypot(max[0], max[2]) }
 }
 
 const standingDiskCache = new WeakMap<CompiledAssembly, { cx: number; cz: number; radius: number }>()
@@ -96,7 +130,7 @@ export function raycastField(field: FieldState, origin: Vec3, dir: Vec3, maxDist
   let best: PartHit | undefined
   for (const b of field.builds) {
     // Cheap reject using standing-pose bounds (including swung-open doors) so offset parts and open doors remain reachable.
-    const d = standingDisk(compiledOf(b))
+    const d = diskOf(b)
     const center = toWorld(b.pose, [d.cx, 0, d.cz])
     const dx = center[0] - origin[0], dz = center[2] - origin[2]
     if (Math.hypot(dx, dz) > maxDist + d.radius + 2) continue

@@ -15,6 +15,7 @@ import { partKit, raycastField, snapOn } from './attach'
 import { doorsOf, openDoorPose } from './door'
 import { blueprint, bounds, compiledOf, fieldFromJSON, fieldToJSON, FIREBOX_KG, halfExtents, toWorld } from './state'
 import { type WorkshopFile } from './workshop'
+import { shopMachineFootprint } from '../places/machines'
 import type { CustomStrip, PlacedBuild } from './state'
 
 // Node has no DOM: just enough canvas for the meter's LCD and the breath sprites.
@@ -150,6 +151,27 @@ describe('building in the field', () => {
     expect(career.sheet().payloadKg).toBe(24)
     field.dispose()
   })
+  test('an unpacked machine stands, collides and keeps others clear as its whole shop model', () => {
+    const career = new Career(places, freshState(42), { altitude: flat })
+    const home = { x: 3000, z: 3000 }
+    const out = { model: () => career, plane: () => home, home, held: () => undefined }
+    const r = rig(undefined, undefined, out)
+    const field = r.field
+    expect(field.orders().buy('mill', false)).toBe(true)
+    const mill = { x: r.at.x + 3, z: r.at.z }
+    expect(field.api.place('outfit:mill', { ...mill, yaw: 0 })).toMatchObject({ ok: true, id: 'outfit:mill-1' })
+    const { width, height, depth } = shopMachineFootprint('milling-machine')
+    const solid = r.solids().filter((s) => s.id.startsWith('outfit:mill-1:'))
+    expect(solid.map((s) => s.id)).toEqual(['outfit:mill-1:milling-machine'])
+    expect(solid[0].half).toEqual([width / 2, height / 2, depth / 2])
+    expect(solid[0].position.y).toBeCloseTo(29.98 + height / 2, 6)
+    // A press 1 m off would have cleared the old folding fixture, but not the mill's knee and head.
+    expect(field.orders().buy('press', false)).toBe(true)
+    expect(field.api.place('outfit:press', { x: mill.x + 1, z: mill.z, yaw: 0 }).reason).toMatch(/runs into the milling machine/)
+    expect(field.api.place('outfit:press', { x: mill.x + 1.4, z: mill.z, yaw: 0 }).ok).toBe(true)
+    field.dispose()
+  })
+
   test('a blueprint goes down in front of the pilot, at the turn they gave it, on no grid', () => {
     const r = rig()
     r.setYaw(0.37)

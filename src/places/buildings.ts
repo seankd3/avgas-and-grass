@@ -640,16 +640,16 @@ export function hangar(shell: Yard, near: Yard) {
   for (const [id, dx, dz, turns] of shopStations)
     emitShopMachine(near, id, x + dx, floor, z + dz, turns)
 
-  // Rolling chest along the north shop wall beside the milling machine, clear of the Cub tail.
-  const cx = -30.5, cz = 175.6
+  // Rolling chest along the south shop wall east of the used-oil drums, clear of the Cub tail and racks.
+  const cx = -28.35, cz = 196.2
   near.box(0x8b3024, cx, 0.683, cz, 2.55, 1.34, 1.13, f.paint)
   for (let i = 0; i < 6; i++) {
     const h = 0.19 + i * 0.196
-    near.box(black, cx, h, cz + 0.58, 2.45, 0.193, 0.05)
-    near.box(0xa83621, cx, h, cz + 0.61, 2.42, 0.174, 0.044, f.paint)
-    near.box(iron, cx, h + 0.027, cz + 0.658, 2.36, 0.042, 0.06)
-    near.box(0xb3b2ab, cx, h + 0.042, cz + 0.69, 2.36, 0.021, 0.013, f.chrome)
-    near.box(cream, cx + 0.9, h - 0.043, cz + 0.635, 0.24, 0.044, 0.01)
+    near.box(black, cx, h, cz - 0.58, 2.45, 0.193, 0.05)
+    near.box(0xa83621, cx, h, cz - 0.61, 2.42, 0.174, 0.044, f.paint)
+    near.box(iron, cx, h + 0.027, cz - 0.658, 2.36, 0.042, 0.06)
+    near.box(0xb3b2ab, cx, h + 0.042, cz - 0.69, 2.36, 0.021, 0.013, f.chrome)
+    near.box(cream, cx - 0.9, h - 0.043, cz - 0.635, 0.24, 0.044, 0.01)
   }
   near.box(black, cx, 1.371, cz, 2.61, 0.057, 1.15)
   // A pair of loose chocks and recessed lashing eyes beside the bay stripe.
@@ -675,7 +675,7 @@ export function hangar(shell: Yard, near: Yard) {
         v - k * 0.26,
       ).rotation.z = Math.PI / 2
   }
-  shell.solid(cx, cz + 0.05, 2.61, 1.32, 1.31, floor)
+  shell.solid(cx, cz - 0.05, 2.61, 1.32, 1.31, floor)
   // Keep the avgas and pallet loads in the rear corners, off the bay stripes.
   drums(shell, near, -44.52, z + 6.98, 5)
   fuelLoad(near, -44.42, z - 9.96, true, floor)

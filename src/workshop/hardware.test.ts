@@ -434,6 +434,38 @@ it('uses the whole depth on each side of a flush face joint', () => {
   clearMeshes(model)
 })
 
+it('keeps every locknut and nylon insert seated on its stud across all workshop presets', () => {
+  let checked = 0
+  for (const [name, make] of Object.entries(presets)) {
+    const { c, model } = rig(make())
+    for (const link of c.connections) {
+      if (!link.source.fastener) continue
+      const bolts = model.getObjectByName(link.id)!.children
+      for (const bolt of bolts) {
+        const stud = bolt.getObjectByName('stud') as T.Mesh
+        const locknut = bolt.getObjectByName('locknut') as T.Mesh
+        const nylon = bolt.getObjectByName('nylon') as T.Mesh
+        const span = (m: T.Mesh) => {
+          m.geometry.computeBoundingBox()
+          return {
+            min: m.geometry.boundingBox!.min.x + m.position.x,
+            max: m.geometry.boundingBox!.max.x + m.position.x,
+          }
+        }
+        const s = span(stud)
+        const n = span(locknut)
+        const y = span(nylon)
+        expect(n.min, `${name} ${link.id} locknut min`).toBeGreaterThanOrEqual(s.min - 1e-6)
+        expect(n.max, `${name} ${link.id} locknut max`).toBeLessThanOrEqual(s.max + 1e-6)
+        expect(y.min, `${name} ${link.id} nylon min`).toBeGreaterThanOrEqual(s.min - 1e-6)
+        checked++
+      }
+    }
+    clearMeshes(model)
+  }
+  expect(checked).toBeGreaterThan(40)
+})
+
 it('bounds visual objects without changing the imported count of 100 bolts', () => {
   const doc = E.toDocument(presets['Bolted plates']())
   doc.assembly.connections[0].fastener!.count = 100

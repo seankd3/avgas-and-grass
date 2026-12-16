@@ -1,32 +1,58 @@
 import * as T from 'three'
 import * as E from '../engineering'
-import { axis, bolt, mesh, ring } from './machining'
+import { axis, BOLT_NUT, BOLT_WASHER, bolt, mesh, ring } from './machining'
 import type { Palette } from './materials'
 import { runTube } from './runs'
 
 type End = ReturnType<typeof E.worldPort> & { part: E.FlatPart; object: T.Group }
 const depth = (p: E.Port) => (p.gripMm ?? p.thicknessMm ?? 0) / 1000
 
-// Face ports lie on the mating plane. Only infer a through-grip for
-// stock the bolt can cross. A motor housing or the full length of a mast
-// behind a mounting face is not part of the bolt stack.
-function gripDepth({ port, part }: End, length: number) {
-  if (port.kind !== 'face' || port.gripMm != null || port.thicknessMm != null) return depth(port)
+function faceThickness({ port, part }: End) {
   const shape = part.spec.shape
   const [x, y, z] = port.normal.map(Math.abs)
-  const thickness =
-    shape.kind === 'box'
-      ? E.dot(shape.size, [x, y, z])
-      : shape.length * x + 2 * shape.radius * Math.hypot(y, z)
-  return thickness <= length ? thickness : 0
+  return shape.kind === 'box'
+    ? E.dot(shape.size, [x, y, z])
+    : shape.length * x + 2 * shape.radius * Math.hypot(y, z)
+}
+
+function isInferredFace({ port }: End) {
+  return port.kind === 'face' && port.gripMm == null && port.thicknessMm == null
+}
+
+// Face ports lie on the mating plane. Only infer a through-grip for stock
+// the bolt stack can actually cross with room left for both washers and the
+// locknut. A motor housing, pillow-block body, or mast behind a mounting
+// face is not part of the bolt stack.
+function gripStack(a: End, b: End, maxGrip: number): [number, number] {
+  const inferA = isInferredFace(a)
+  const inferB = isInferredFace(b)
+  const expA = inferA ? 0 : depth(a.port)
+  const expB = inferB ? 0 : depth(b.port)
+  const budget = Math.max(0, maxGrip - expA - expB)
+  if (!inferA && !inferB) return [expA, expB]
+  if (inferA && !inferB) {
+    const t = faceThickness(a)
+    return [t <= budget ? t : 0, expB]
+  }
+  if (!inferA && inferB) {
+    const t = faceThickness(b)
+    return [expA, t <= budget ? t : 0]
+  }
+  const ta = faceThickness(a)
+  const tb = faceThickness(b)
+  if (ta + tb <= budget) return [ta, tb]
+  if (ta < tb && ta <= budget) return [ta, 0]
+  if (tb < ta && tb <= budget) return [0, tb]
+  return [0, 0]
 }
 
 function fastening(root: T.Group, finish: Palette, f: E.Fastening, a: End, b: End) {
   const spec = f.bolt.fastener!
   const d = spec.diameterMm / 1000
   const length = spec.lengthMm / 1000
-  const headDepth = gripDepth(a, length)
-  const grip = headDepth + gripDepth(b, length)
+  const maxGrip = Math.max(0, length - (2 * BOLT_WASHER + BOLT_NUT) * d)
+  const [headDepth, tailDepth] = gripStack(a, b, maxGrip)
+  const grip = headDepth + tailDepth
   const side = E.dot(E.sub(a.position, b.position), a.normal)
   // Faces and rim holes sit on the mating plane. Ordinary holes sit at mid-depth.
   const sign = Math.abs(side) < 1e-8 ? -1 : Math.sign(side)

@@ -62,6 +62,9 @@ export function ring(
   return mesh(parent, g, m, x)
 }
 
+export const BOLT_WASHER = 0.18
+export const BOLT_NUT = 0.85
+
 export function bolt(parent: T.Object3D, finish: Palette, spec: FastenerSpec, grip: number) {
   const group = new T.Group()
   group.name = 'bolt'
@@ -70,8 +73,8 @@ export function bolt(parent: T.Object3D, finish: Palette, spec: FastenerSpec, gr
     l = spec.lengthMm * 0.001,
     pitch = spec.pitchMm * 0.001
   const metal = finish(spec.overTorqued ? 'red' : spec.material)
-  const washer = 0.18 * d,
-    nut = 0.85 * d
+  const washer = BOLT_WASHER * d,
+    nut = BOLT_NUT * d
   const hex = (d * 0.75) / Math.cos(Math.PI / 6)
   ring(group, hex, 0, d * 0.65, metal, d * 0.325, 6).name = 'head'
   for (const x of [washer / 2, grip + washer * 1.5])

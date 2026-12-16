@@ -380,3 +380,28 @@ it('ignores isolated GPU spikes, demotes under sustained load, and applies promo
   for (let i = 0; i < 20; i++) gov.observe(220, 16)
   expect(gov.status().scale).toBe(SCALE_STEPS[SCALE_STEPS.length - 2])
 })
+
+it('shares shadowLayer and reflectLayer even on lights that already enable cabin, and preserves cabin on dispose', () => {
+  const scene = new T.Scene(), root = new T.Group(), sun = new T.DirectionalLight()
+  const beam = new T.SpotLight()
+  beam.layers.enable(1) // cabin already enabled before createPipeline (as in systems/lights.ts)
+  const porch = new T.PointLight()
+  porch.layers.enable(1) // cabin already enabled (as in career/office.ts)
+  const hemi = new T.HemisphereLight()
+  scene.add(root, sun, sun.target, beam, porch, hemi)
+  const renderer = { autoClearColor: true, render() {} }
+  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, root, sun)
+  for (const l of [beam, porch, hemi]) {
+    expect(l.layers.isEnabled(1)).toBe(true) // cabin
+    expect(l.layers.isEnabled(3)).toBe(true) // reflectLayer
+    expect(l.layers.isEnabled(4)).toBe(true) // shadowLayer
+  }
+  pipeline.dispose()
+  expect(beam.layers.isEnabled(1)).toBe(true)
+  expect(beam.layers.isEnabled(3)).toBe(false)
+  expect(beam.layers.isEnabled(4)).toBe(false)
+  expect(porch.layers.isEnabled(1)).toBe(true)
+  expect(porch.layers.isEnabled(3)).toBe(false)
+  expect(porch.layers.isEnabled(4)).toBe(false)
+  expect(hemi.layers.mask).toBe(1)
+})

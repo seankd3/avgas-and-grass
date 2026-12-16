@@ -57,6 +57,7 @@ export function createPipeline(
   // Keep non-directional scene lights visible across reflection, world,
   // shadow-only, and cockpit passes so all share one light count and never thrash lights.state.version.
   const sharedLights = new Set<T.Light>()
+  const shadowLights = new Set<T.Light>()
   const reflectedLights = new Set<T.Light>()
   function shareLight(o: T.Object3D) {
     if (
@@ -67,8 +68,11 @@ export function createPipeline(
       return
     if (!o.layers.isEnabled(cabin)) {
       o.layers.enable(cabin)
-      o.layers.enable(shadowLayer)
       sharedLights.add(o)
+    }
+    if (!o.layers.isEnabled(shadowLayer)) {
+      o.layers.enable(shadowLayer)
+      shadowLights.add(o)
     }
     if (!o.layers.isEnabled(reflectLayer)) {
       o.layers.enable(reflectLayer)
@@ -391,12 +395,11 @@ export function createPipeline(
   }
   function dispose() {
     scene.removeEventListener('childadded', onSceneAdd)
-    for (const light of sharedLights) {
-      light.layers.disable(cabin)
-      light.layers.disable(shadowLayer)
-    }
+    for (const light of sharedLights) light.layers.disable(cabin)
+    for (const light of shadowLights) light.layers.disable(shadowLayer)
     for (const light of reflectedLights) light.layers.disable(reflectLayer)
     sharedLights.clear()
+    shadowLights.clear()
     reflectedLights.clear()
     sun.shadow.camera.layers.disable(cabin)
     sun.shadow.camera.layers.disable(casterLayer)

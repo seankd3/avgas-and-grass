@@ -35,6 +35,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
   const rig = Object.assign(new T.Group(), { viewFov: undefined as number | undefined })
   rig.name = 'onfoot-viewmodel'
   rig.visible = false
+  rig.matrixWorldAutoUpdate = false
   rig.raycast = () => false
   scene.add(rig)
   const motion = new T.Group()
@@ -86,7 +87,9 @@ export function viewModel(scene: T.Scene, m: Materials) {
     [9, 17], [11, 18], [11, 26], [9, 28], [0, 28],
   ].map(([r, y]) => new T.Vector2(r / 1000, y / 1000)), 24), m.parkerized)
   cap.rotation.x = Math.PI / 2
-  const cartridges = new T.InstancedMesh(new T.CylinderGeometry(0.0056, 0.0056, 0.04, 12), m.brass, 6)
+  // Own material clone so this InstancedMesh doesn't flip m.brass's instancing flag every frame.
+  const cartridgeBrass = m.brass.clone()
+  const cartridges = new T.InstancedMesh(new T.CylinderGeometry(0.0056, 0.0056, 0.04, 12), cartridgeBrass, 6)
   const instance = new T.Matrix4().makeRotationX(Math.PI / 2)
   loader.add(cap)
   holder.add(loader, cartridges)
@@ -293,6 +296,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
       if (!shown) reach = s.hidden ? Math.max(0, reach - dt * 6) : Math.min(s.reach, reach + dt * 7)
       else if (equip >= 0.58) reach = 0
       rig.visible = shown !== null || reach > 0.01
+      rig.matrixWorldAutoUpdate = rig.visible
       const armed = shown === 'shotgun' || shown === 'revolver'
       rig.viewFov = armed ? 52 : undefined
       // Base pose for the held thing.
@@ -491,6 +495,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
     dispose() {
       scene.remove(rig)
       cartridges.dispose()
+      cartridgeBrass.dispose()
       rig.traverse((o) => (o as T.Mesh).geometry?.dispose())
     },
   }

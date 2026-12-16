@@ -687,21 +687,21 @@ export async function onFoot(d: Deps) {
     euler = new T.Euler(0, 0, 0, 'YXZ')
   // A world camera pose expressed in the aircraft's frame.
   function localPose(pos: T.Vector3, q: T.Quaternion): Pose {
-    d.root.updateMatrixWorld()
+    d.root.updateWorldMatrix(true, false)
     const p = d.root.worldToLocal(pos.clone())
     d.root.getWorldQuaternion(rootQ)
     euler.setFromQuaternion(turnQ.copy(rootQ).invert().multiply(q), 'YXZ')
     return { p: [p.x, p.y, p.z], yaw: -euler.y, pitch: euler.x, roll: euler.z }
   }
   function worldPose(pose: Pose, pos: T.Vector3, q: T.Quaternion) {
-    d.root.updateMatrixWorld()
+    d.root.updateWorldMatrix(true, false)
     d.root.localToWorld(pos.set(...pose.p))
     d.root.getWorldQuaternion(q)
     q.multiply(turnQ.setFromEuler(euler.set(pose.pitch, -pose.yaw, pose.roll, 'YXZ')))
   }
   // The ground (or frozen lake ice) below the door, in the aircraft's frame.
   function groundBelowDoor() {
-    d.root.updateMatrixWorld()
+    d.root.updateWorldMatrix(true, false)
     const at = d.root.localToWorld(new T.Vector3(...anchors.outside))
     const surface = contact(at.x, at.z, d.plane.season)
     at.y = surface.ice ? surface.bed : altitude(at.x, at.z)
@@ -714,7 +714,7 @@ export async function onFoot(d: Deps) {
     new T.Vector3(0.5, anchors.door.hingeTop, anchors.door.back),
   )
   function doorUnderDot(camera: T.Camera) {
-    d.root.updateMatrixWorld()
+    d.root.updateWorldMatrix(true, false)
     const o = d.root.worldToLocal(camera.getWorldPosition(new T.Vector3()))
     d.root.getWorldQuaternion(rootQ)
     const dir = camera.getWorldDirection(new T.Vector3()).applyQuaternion(turnQ.copy(rootQ).invert())
@@ -737,7 +737,7 @@ export async function onFoot(d: Deps) {
     sfx.handle()
   }
   function outsidePose(pos: T.Vector3) {
-    d.root.updateMatrixWorld()
+    d.root.updateWorldMatrix(true, false)
     d.root.localToWorld(pos.set(...anchors.outside))
     pos.y = altitude(pos.x, pos.z)
     return pos
@@ -1349,7 +1349,7 @@ export async function onFoot(d: Deps) {
       transition = null
       health = H.fresh()
       survival = S.fresh()
-      d.root.updateMatrixWorld()
+      d.root.updateWorldMatrix(true, false)
       const at = d.root.localToWorld(new T.Vector3(5.6, 0, 5.0))
       phys.place(at.setY(altitude(at.x, at.z)))
       const kit = d.root.localToWorld(new T.Vector3(3.0, 0, 2.2))

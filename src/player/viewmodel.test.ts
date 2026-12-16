@@ -89,12 +89,22 @@ it('grips both crate handles, releases the dropped item once and excludes the ri
   step(0.2)
   expect(vm.rig.visible).toBe(false)
   let meshes = 0, disposed = 0, instances = 0
+  const instMats = new Set<T.Material>()
+  const plainMats = new Set<T.Material>()
   vm.rig.traverse(o => {
-    if (o instanceof T.InstancedMesh) o.addEventListener('dispose', () => instances++)
+    if (o instanceof T.InstancedMesh) {
+      o.addEventListener('dispose', () => instances++)
+      instMats.add(o.material as T.Material)
+    } else if (o instanceof T.Mesh) {
+      for (const mat of [o.material].flat()) plainMats.add(mat)
+    }
     if (!(o instanceof T.Mesh)) return
     meshes++
     o.geometry.addEventListener('dispose', () => disposed++)
   })
+  // InstancedMesh materials must not be shared with plain Meshes (avoids per-frame program variant thrash).
+  for (const mat of instMats) expect(plainMats.has(mat)).toBe(false)
+  expect(vm.rig.matrixWorldAutoUpdate).toBe(false)
   vm.dispose()
   expect(scene.children).toHaveLength(0)
   expect(disposed).toBe(meshes)

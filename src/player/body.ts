@@ -98,7 +98,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   const hullPos = new T.Vector3(),
     hullQuat = new T.Quaternion()
   function syncPlane(teleport = false) {
-    plane.updateMatrixWorld()
+    plane.updateWorldMatrix(true, false)
     plane.getWorldPosition(hullPos)
     plane.getWorldQuaternion(hullQuat)
     if (teleport) {

@@ -4,7 +4,7 @@ import {
   type PartSpec, roundTube, solarPanel, squareTube, subAssemblyNode, windsockMastBlueprint, woodStove,
 } from '../engineering'
 import { attach, partKit, raycastBuild } from './attach'
-import { createMachines, type Weather } from './machines'
+import { BRACE_SHARE, createMachines, type Weather } from './machines'
 import { fitPart, replacePart } from './repair'
 import { blueprint, compiledOf, emptyField, fieldFromJSON, fieldToJSON, type FieldState, place, readBuild, remember, toWorld } from './state'
 import { addWorkshopDrawing, workshopBlueprints } from './workshop'
@@ -271,5 +271,97 @@ describe('a damaged part takes a single replacement from a Workshop drawing', ()
     settle(bm, () => calm)
     const read = bm.read('lone-1', 'batt')!
     expect(read.damaged).toBe(false)
+  })
+})
+
+describe('a temporary brace of raw stock carries a damaged part until the weather asks too much of it', () => {
+  // 1.5 kPa of snow on the panels: a sound 6061 rail holds it at SF 2.3, a braced one cannot.
+  const storm: Weather = { ...calm, snowLoadPa: 1500 }
+  const stormOnRack = (b: { id: string }) => (b.id === 'rack-1' ? storm : calm)
+  test('braced rails hold in calm, give way in a storm a sound rail carries, and a new part clears the brace', () => {
+    const m = createMachines()
+    let f = loadedRack()
+    m.sync(f, snowOnRack)
+    settle(m, snowOnRack)
+    const broke = m.remembered('rack-1')!.structural!
+    expect(broke['rail-right'].status).toBe('failed')
+    settle(m, () => calm)
+    const sound = m.read('rack-1', 'rail-right')!.safetyFactor
+
+    // Brace the right rail: only its own damage is braced, keeping the cause underneath.
+    const quote = m.brace('rack-1', 'rail-right')!
+    expect(quote.kg).toBe(1)
+    expect(quote.safetyFactor).toBeCloseTo(sound * BRACE_SHARE, 6)
+    expect(m.brace('rack-1', 'battery-1')).toBeUndefined()
+    quote.fit()
+    expect(m.brace('rack-1', 'rail-right')).toBeUndefined()
+    expect(m.remembered('rack-1')!.structural).toEqual({ ...broke, 'rail-right': { status: 'braced', cause: broke['rail-right'].cause } })
+    const braced = m.read('rack-1', 'rail-right')!
+    expect(braced).toMatchObject({ braced: true, damaged: false })
+    expect(braced.failure).toBe('Temporary brace over: ' + broke['rail-right'].cause)
+    expect(braced.safetyFactor).toBeCloseTo(sound * BRACE_SHARE, 6)
+    expect(braced.safetyFactor).toBeGreaterThan(1)
+    expect(m.read('rack-1', 'rail-left')!.damaged).toBe(true)
+
+    // Calm weather: the brace holds, through a save and reload too.
+    expect(settle(m, () => calm, 30)).toBe(false)
+    f = remember(f, 'rack-1', m.remembered('rack-1')!)
+    const back = fieldFromJSON(fieldToJSON(f))
+    expect(back.builds[0].structural!['rail-right']).toEqual({ status: 'braced', cause: broke['rail-right'].cause })
+    const reloaded = createMachines()
+    reloaded.sync(back, () => calm)
+    expect(settle(reloaded, () => calm)).toBe(false)
+    expect(reloaded.read('rack-1', 'rail-right')).toMatchObject({ braced: true, damaged: false })
+
+    // A storm a sound rail carries (SF > 1) is past the brace: it gives way, from the load check alone.
+    const fresh = createMachines()
+    fresh.sync(loadedRack(), stormOnRack)
+    expect(settle(fresh, stormOnRack)).toBe(false)
+    expect(fresh.read('rack-1', 'rail-right')!.safetyFactor).toBeGreaterThan(1)
+    expect(settle(reloaded, stormOnRack)).toBe(true)
+    const gave = reloaded.remembered('rack-1')!.structural!['rail-right']
+    expect(gave.status).toBe('failed')
+    expect(gave.cause).toMatch(/^the temporary brace gave way \(braced SF 0\.\d\d\)$/)
+    expect(reloaded.read('rack-1', 'rail-right')).toMatchObject({ damaged: true, failure: gave.cause })
+    // Failed again, it can be braced again.
+    expect(reloaded.brace('rack-1', 'rail-right')).toBeDefined()
+
+    // A new rail from a drawing clears the brace and the full strength is back.
+    reloaded.brace('rack-1', 'rail-left')!.fit()
+    const now = remember(back, 'rack-1', reloaded.remembered('rack-1')!)
+    expect(now.builds[0].structural!['rail-left'].status).toBe('braced')
+    const fit = fitPart(now.builds[0], 'rail-left', drawn('6061 rail', single('6061 rail', rail('al-6061-t6', 1.65))).make())
+    if (!fit.ok) throw Error(fit.reason)
+    const swapped = replacePart(now, 'rack-1', 'rail-left', fit.assembly)
+    expect(swapped.builds[0].structural).toEqual({ 'rail-right': gave })
+    reloaded.sync(swapped, () => calm)
+    reloaded.renew('rack-1', 'rail-left')
+    settle(reloaded, () => calm)
+    const renewed = reloaded.read('rack-1', 'rail-left')!
+    expect(renewed.braced).toBeUndefined()
+    expect(renewed.damaged).toBe(false)
+    expect(renewed.safetyFactor).toBeGreaterThan(sound * BRACE_SHARE * 2)
+  })
+
+  test('snow load reaches the load check in 50 Pa steps, so a flicker does not move the reading', () => {
+    const m = createMachines()
+    const f = loadedRack()
+    const at = (pa: number) => {
+      const w: Weather = { ...calm, snowLoadPa: pa }
+      m.sync(f, () => w)
+      settle(m, () => w)
+      return m.read('rack-1', 'rail-right')!.safetyFactor
+    }
+    expect(at(1490)).toBe(at(1510))
+    expect(at(1490)).toBeGreaterThan(at(1600))
+  })
+
+  test('a saved brace loads back, and a malformed one is dropped', () => {
+    const old = JSON.parse(fieldToJSON(loadedRack()))
+    const b = readBuild({
+      ...old.builds[0],
+      structural: { 'rail-left': { status: 'braced', cause: 'bent' }, 'rail-right': { status: 'braced', cause: 5 }, 'bar-front': { status: 'splinted', cause: 'x' } },
+    })!
+    expect(b.structural).toEqual({ 'rail-left': { status: 'braced', cause: 'bent' } })
   })
 })

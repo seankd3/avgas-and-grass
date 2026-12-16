@@ -3,10 +3,11 @@ import { Career, freshState } from '../career/model'
 import { places, flat } from '../career/test/fixtures'
 import { parcels, type Outfit } from './outfit'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
-import { baseline } from '../wilderness/seasons'
+import { baseline, type Season, seasonModifiers } from '../wilderness/seasons'
 import { strips } from '../land'
 import { createField, type FieldDeps } from './index'
 import { type Solid } from './render'
+import { lcd } from './meter'
 import { addNode, battery, cabinPowerHeatingBlueprint, squareTube, cargoRackBlueprint, cargoWinchBlueprint, compileAssembly, emptyAssembly, partNode, rotate, toDocument, type Vec3 } from '../engineering'
 import { button, Xbox } from '../gamepad'
 import { presets } from '../workshop/design'
@@ -35,6 +36,7 @@ function rig(
   weatherAt: FieldDeps['weatherAt'] = (at) => ({ temp: -12 - 0.0065 * at.y, wx: 6, wz: 0, cover: 0.5 }),
   workshop?: { text: string | null },
   outfit?: Outfit,
+  season: Season = baseline,
 ) {
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(62, 1, 0.05, 1000)
@@ -52,7 +54,7 @@ function rig(
     camera,
     canvas: fakeCanvas() as unknown as HTMLCanvasElement,
     altitude: () => 30,
-    season: () => baseline,
+    season: () => season,
     conditions: () => ({ temp: -12, wx: 6, wz: 0, rain: 0, snow: 0, cover: 0.5, sun: new T.Vector3(0, -1, 0) }),
     weatherAt,
     load: () => store,
@@ -462,10 +464,12 @@ const workshopFile = (slots: [string, unknown][]) =>
 describe('a damaged rack takes one new rail', () => {
   const broke = { status: 'failed', cause: '6061-T6 aluminium broke in bending: 428 MPa past its 319 MPa ultimate strength' } as const
   const bent = { status: 'yielded', cause: '6061-T6 aluminium yielded in bending (permanent bend): 290 MPa past its 276 MPa yield' } as const
-  /** A cargo rack with a battery and a switched-off lamp, both rails damaged by snow. */
-  function damagedRack(at: { x: number; z: number }): PlacedBuild {
+  /** A cargo rack with a battery and a switched-off lamp (and two solar panels to catch snow), both rails damaged by snow. */
+  function damagedRack(at: { x: number; z: number }, solar = false): PlacedBuild {
     let f = place(emptyField(), 'rack', 'Cargo rack', blueprint('rack')!.make(), { x: at.x, y: 30.06, z: at.z, yaw: 0 }).field
-    for (const [kit, x, z] of [['battery', 0.58, 0], ['lamp', -0.58, 0.15]] as const) {
+    const kits: [string, number, number][] = [['battery', 0.58, 0], ['lamp', -0.58, 0.15]]
+    if (solar) kits.push(['solar', 0.1, 0.3], ['solar', -0.1, -0.3])
+    for (const [kit, x, z] of kits) {
       const b = f.builds[0]
       const a = attach(f, raycastBuild(b, toWorld(b.pose, [x, 0.8, z]), [0, -1, 0], 2)!, partKit(kit)!)
       expect(a.attachment.ok).toBe(true)
@@ -484,21 +488,23 @@ describe('a damaged rack takes one new rail', () => {
     const plane = { ...home }
     const out: Outfit = { model: () => career, plane: () => plane, home, held: () => undefined }
     const shop = steelRail()
-    const r = rig(undefined, shop, out)
+    // The weather over the field: −12 °C at sea level and 6 m/s, and the snow falling now.
+    const sky = { temp: -12, snow: 0 }
+    const r = rig((at) => ({ temp: sky.temp - 0.0065 * at.y, wx: 6, wz: 0, cover: 0.5, snow: sky.snow }), shop, out)
     const away = { x: home.x + 500, z: home.z }
     const go = (p: { x: number; z: number }) => ((plane.x = p.x), (plane.z = p.z), (r.feet.x = p.x), (r.feet.z = p.z))
     const rack = () => r.store.builds.find((b) => b.blueprint === 'rack')!
-    /** Look at a part of the rack from 1.5 m off its right side. */
-    const look = (path: string) => {
+    /** Look at a part of the rack from 1.5 m off its right side (or its left, side −1). */
+    const look = (path: string, side = 1) => {
       const b = rack()
       const p = toWorld(b.pose, compiledOf(b).byPath.get(path)!.pose.position)
-      r.camera.position.set(p[0], p[1], p[2] + 1.5)
+      r.camera.position.set(p[0], p[1], p[2] + 1.5 * side)
       r.camera.lookAt(p[0], p[1], p[2])
       r.camera.updateMatrixWorld()
       r.field.frame(1 / 60)
       return r.field.orders()
     }
-    return { career, r, shop, go, home, away, rack, look, out }
+    return { career, r, shop, go, home, away, rack, look, out, sky }
   }
 
   test('made from a Workshop drawing: refused at a bare strip, fitted at an equipped outpost, and nothing else changes', () => {
@@ -648,6 +654,186 @@ describe('a damaged rack takes one new rail', () => {
     expect(career.sheet().payloadKg).toBe(stockBeforeRestore)
     expect(r.store.builds[0].document).toBe(freshDoc)
     r.field.dispose()
+  })
+  test('a temporary brace of raw stock: no drawing or bench, holds in calm and through a reload, gives way in a storm, and a Workshop rail clears it', () => {
+    const { career, r, go, home, away, rack, look, sky } = setup()
+    go(away)
+    // The damaged rack with its panels, a sound one beside it, and a shelter with its stove burning.
+    const shelter = { ...place(emptyField(), 'shelter', 'Wood-stove shelter', blueprint('shelter')!.make(), { x: away.x - 9, y: 30, z: away.z - 3, yaw: 0 }).build, stoves: { stove: { fuelKg: 20, lit: true } } }
+    const sound: PlacedBuild = { ...damagedRack({ x: away.x + 6, z: away.z - 3 }, true), id: 'rack-9', structural: undefined }
+    r.store.builds = [damagedRack({ x: away.x, z: away.z - 3 }, true), sound, shelter]
+    r.field.frame(1 / 60)
+    const charge = r.field.api.machines.remembered('rack-1')!.electrical!['battery-1'].ah!
+
+    // A bare strip with no stock: the brace is offered, and refused for want of stock.
+    let desk = look('rail-right')
+    expect(desk.inspect?.path).toBe('rail-right')
+    expect(desk.brace).toMatchObject({ kg: 1, why: 'Need 1 kg more stock' })
+    expect(desk.brace!.safetyFactor).toBeGreaterThan(1)
+    const before = rack()
+    expect(desk.fitBrace()).toBe('Need 1 kg more stock')
+    expect(rack().structural).toEqual(before.structural)
+
+    // One crate of stock flown in: no bench and no drawing, where the Workshop rail still needs a bench.
+    go(home)
+    expect(r.field.orders().buy('stock', true)).toBe(true)
+    go(away)
+    desk = look('rail-right')
+    expect(desk.brace?.why).toBeUndefined()
+    expect(desk.swaps.find((s) => s.kind === 'drawing')!.why).toMatch(/workbench/)
+    expect(desk.fitBrace()).toMatch(/^Braced rail-right with 1 kg of stock · temporary, braced SF \d+\.\d\d$/)
+    expect(career.sheet().payloadKg).toBe(24)
+    // A replayed callback spends nothing more.
+    expect(desk.fitBrace()).toBe('Inspect the part again')
+    expect(career.sheet().payloadKg).toBe(24)
+    const braced = rack()
+    expect(braced.document).toBe(before.document)
+    expect(braced.pose).toEqual(before.pose)
+    expect(braced.structural).toEqual({ 'rail-right': { status: 'braced', cause: broke.cause }, 'rail-left': bent })
+    expect(braced.switches).toEqual({ 'lamp-1-switch-1': false })
+    expect(braced.electrical!['battery-1'].ah).toBeCloseTo(charge, 3)
+    expect(r.store.builds.find((b) => b.id === shelter.id)!.stoves.stove.lit).toBe(true)
+
+    // The meter and the desk mark it braced: it still takes a Workshop rail, but not a second brace.
+    desk = look('rail-right')
+    expect(desk.inspect).toMatchObject({ braced: true, damaged: false })
+    expect(lcd(desk.inspect!)).toContain('! Temporary brace over: ' + broke.cause)
+    expect(desk.brace).toBeUndefined()
+    expect(desk.swaps.map((s) => s.id)).toContain('workshop:4130 rail')
+
+    // Saved, restored, and a minute in calm weather: the brace holds, and everything else is as it was.
+    r.store.builds = fieldFromJSON(fieldToJSON({ builds: r.store.builds, strips: [] })).builds
+    for (let i = 0; i < 60; i++) r.field.frame(1.1)
+    expect(r.field.api.machines.weather('rack-1')!.snowLoadPa).toBe(0)
+    expect(rack().structural).toEqual(braced.structural)
+    expect(rack().switches).toEqual(braced.switches)
+    expect(rack().electrical!['battery-1'].ah).toBeCloseTo(charge, 3)
+    const stove = r.store.builds.find((b) => b.id === shelter.id)!.stoves.stove
+    expect(stove.lit).toBe(true)
+    expect(stove.fuelKg).toBeGreaterThan(19)
+    expect(look('rail-right').inspect).toMatchObject({ braced: true, damaged: false })
+
+    // Wet snow, 1.75 kPa on the panels: the sound rack carries it, the brace gives way.
+    sky.snow = 0.7
+    sky.temp = -1
+    for (let i = 0; i < 6; i++) r.field.frame(1.1)
+    expect(r.field.api.machines.weather('rack-1')!.snowLoadPa).toBe(1750)
+    expect(r.field.api.machines.read('rack-9', 'rail-right')!.safetyFactor).toBeGreaterThan(1)
+    expect(r.store.builds.find((b) => b.id === 'rack-9')!.structural).toEqual({})
+    const gave = rack().structural!['rail-right']
+    expect(gave).toMatchObject({ status: 'failed', cause: expect.stringMatching(/^the temporary brace gave way/) })
+    expect(rack().structural!['rail-left']).toEqual(bent)
+
+    // The snow stops. Brace the bent rail too, then fit a Workshop rail there: the brace is gone, and its full strength back.
+    sky.snow = 0
+    for (let i = 0; i < 4; i++) r.field.frame(1.1)
+    desk = look('rail-left', -1)
+    expect(desk.inspect?.path).toBe('rail-left')
+    expect(desk.fitBrace()).toMatch(/^Braced rail-left/)
+    expect(career.sheet().payloadKg).toBe(23)
+    const weak = look('rail-left', -1).inspect!
+    expect(weak.braced).toBe(true)
+    go(home)
+    expect(r.field.orders().buy('bench', true)).toBe(true)
+    go(away)
+    expect(r.field.api.place('outfit:bench', { x: away.x + 3, z: away.z, yaw: 0 }).ok).toBe(true)
+    desk = look('rail-left', -1)
+    expect(desk.swap('workshop:4130 rail')).toMatch(/^Fitted a .*4130.* as rail-left$/)
+    expect(career.sheet().payloadKg).toBe(21)
+    expect(rack().structural).toEqual({ 'rail-right': gave })
+    const whole = look('rail-left', -1).inspect!
+    expect(whole.braced).toBeUndefined()
+    expect(whole.damaged).toBe(false)
+    expect(whole.safetyFactor).toBeGreaterThan(2 * weak.safetyFactor)
+    r.field.dispose()
+  })
+
+  test('a stale, replayed or restored brace callback spends no stock, and a malformed saved record offers none', () => {
+    const { career, r, go, home, away, rack, look } = setup()
+    go(home)
+    expect(r.field.orders().buy('stock', true)).toBe(true)
+    go(away)
+    const original = damagedRack({ x: away.x, z: away.z - 3 })
+    r.store.builds = [original]
+    const stale = look('rail-right')
+    expect(stale.brace?.why).toBeUndefined()
+    // The build taken away before the callback runs.
+    r.store.builds = []
+    expect(() => stale.fitBrace()).not.toThrow()
+    expect(stale.fitBrace()).toBe('Inspect the part again')
+    // A sound rack of the same id restored in its place.
+    const fresh = place(emptyField(), 'rack', 'Cargo rack', blueprint('rack')!.make(), { x: away.x, y: 30.06, z: away.z - 3, yaw: 0 }).build
+    r.store.builds = [fresh]
+    expect(stale.fitBrace()).toBe('Inspect the part again')
+    expect(r.store.builds[0]).toBe(fresh)
+    // The same rack restored from a later save, already braced there.
+    r.store.builds = [original]
+    const again = look('rail-right')
+    r.store.builds = [{ ...original, structural: { ...original.structural, 'rail-right': { status: 'braced', cause: broke.cause } } }]
+    expect(again.fitBrace()).toBe('Inspect the part again')
+    expect(career.sheet().payloadKg).toBe(25)
+    // A saved record that is not a real status or cause is dropped on load: that rail reads sound and takes no brace.
+    const saved = JSON.parse(fieldToJSON({ builds: [original], strips: [] }))
+    saved.builds[0].structural = { 'rail-right': { status: 'braced' }, 'rail-left': bent }
+    r.store.builds = fieldFromJSON(JSON.stringify(saved)).builds
+    const desk = look('rail-right')
+    expect(rack().structural).toEqual({ 'rail-left': bent })
+    expect(desk.inspect?.damaged).toBe(false)
+    expect(desk.brace).toBeUndefined()
+    expect(desk.fitBrace()).toBe('Inspect the part again')
+    expect(career.sheet().payloadKg).toBe(25)
+    r.field.dispose()
+  })
+})
+
+describe('snow on what is built, where it stands', () => {
+  /** A cargo rack with two solar panels on it, and a stove shelter beside it, at height y. */
+  function builds(at: { x: number; z: number }, y: number): readonly PlacedBuild[] {
+    let f = place(emptyField(), 'rack', 'Cargo rack', blueprint('rack')!.make(), { x: at.x, y, z: at.z, yaw: 0 }).field
+    for (const [x, z] of [[0.1, 0.3], [-0.1, -0.3]]) {
+      const b = f.builds[0]
+      const a = attach(f, raycastBuild(b, toWorld(b.pose, [x, 0.8, z]), [0, -1, 0], 2)!, partKit('solar')!)
+      expect(a.attachment.ok).toBe(true)
+      f = a.field
+    }
+    return place(f, 'shelter', 'Wood-stove shelter', blueprint('shelter')!.make(), { x: at.x + 10, y, z: at.z, yaw: 0 }).field.builds
+  }
+  function run(season: Season, y: number, sky: { temp: number; snow: number }) {
+    const r = rig((at) => ({ temp: sky.temp - 0.0065 * at.y, wx: 3, wz: 0, cover: 0.8, snow: sky.snow }), undefined, undefined, season)
+    r.store.builds = builds({ x: r.at.x, z: r.at.z - 5 }, y)
+    for (let i = 0; i < 6; i++) r.field.frame(1.1)
+    const out = {
+      snow: r.field.api.machines.weather('rack-1')!.snowLoadPa,
+      rack: r.store.builds[0].structural ?? {},
+      shelter: r.store.builds[1].structural ?? {},
+    }
+    r.field.dispose()
+    return out
+  }
+
+  test('a summer lowland with no snow carries none, and nothing gives way', () => {
+    expect(run(seasonModifiers('summer'), 30, { temp: 16, snow: 0 })).toEqual({ snow: 0, rack: {}, shelter: {} })
+  })
+
+  test('the same storm as cold powder the shelter carries; as wet snow near freezing its roof breaks', () => {
+    const powder = run(baseline, 30, { temp: -15, snow: 0.6 })
+    expect(powder.snow).toBe(500)
+    expect(powder.shelter).toEqual({})
+    const wet = run(baseline, 30, { temp: -0.5, snow: 0.6 })
+    expect(wet.snow).toBe(1700)
+    expect(wet.shelter['roof-west']).toMatchObject({ status: 'failed' })
+    // The rack's rails carry 1.7 kPa on its panels.
+    expect(wet.rack).toEqual({})
+  })
+
+  test('high in winter the snowpack alone, 4.7 kPa, breaks the rack rails and the shelter roof', () => {
+    const alpine = run(seasonModifiers('winter'), 900, { temp: -12, snow: 0 })
+    expect(alpine.snow).toBe(4700)
+    expect(alpine.rack['rail-right']).toMatchObject({ status: 'failed', cause: expect.stringMatching(/broke in bending/) })
+    expect(alpine.rack['rail-left']).toMatchObject({ status: 'failed' })
+    expect(alpine.shelter['roof-east']).toMatchObject({ status: 'failed' })
+    // The same bench in autumn stands below the snowline.
+    expect(run(baseline, 900, { temp: -12, snow: 0 })).toEqual({ snow: 0, rack: {}, shelter: {} })
   })
 })
 

@@ -2,9 +2,13 @@
 // where it stands. This is where the field's physics meets the pilot: the multimeter reads its
 // probe, a stove or heater warms whoever stands near it by what it really radiates, and a shelter's
 // air is as warm as its heat balance makes it. A member or joint the load check finds yielded or
-// broken stays damaged until its part is replaced, whatever the weather does next. Headless and pure.
+// broken stays damaged until its part is replaced, whatever the weather does next; a temporary
+// brace over it carries a third of the sound part's load until a storm asks for more. Headless and pure.
 
-import { type CompiledAssembly, createMachineRuntime, type Env, type LoadReport, type MachineRuntime, type Probe, rotate, type Vec3 } from '../engineering'
+import {
+  type CompiledAssembly, createMachineRuntime, type Env, type LoadReport, type MachineRuntime, type Probe, rotate, STANDARD_GRAVITY, type Vec3,
+} from '../engineering'
+import type { Season } from '../wilderness/seasons'
 import { equipment, machineType } from './equipment'
 import { shopMachineId } from './shop'
 import { type ElectricalCondition, type StructuralDamage, assemblyOf, touches, type FieldState, FIREBOX_KG, halfExtents, type PlacedBuild, toLocal, toWorld } from './state'
@@ -16,6 +20,40 @@ export const MAX_STEP_S = 0.25
 export const SUBSTEP_S = 0.05
 
 export type Weather = Pick<Env, 'ambientTempC' | 'windSpeedMs' | 'sunIrradiance'> & Partial<Pick<Env, 'snowLoadPa'>>
+
+// ── snow on what is built ──
+/** Where lying snow starts in an ordinary autumn, m: the terrain's snow edge (src/env/alpine/material.ts), moved by the season. */
+export const SNOWLINE_M = 900
+/** Snow a storm at full strength lays on a flat roof or rack, m. */
+const STORM_DEPTH_M = 1.2
+/** The lying snowpack above the snowline: water equivalent per metre of height, and the most it holds, m. */
+const PACK_SWE_PER_M = 0.00075, PACK_SWE_MAX_M = 0.5
+
+/**
+ * Density of newly fallen snow, kg/m³: about 70 for dry powder in hard cold, rising steeply near the
+ * thaw to 300 for wet, heavy snow (the shape of Hedstrom & Pomeroy 1998, run up to wet-snow densities).
+ */
+export const freshSnowDensity = (tempC: number) => Math.min(300, 70 + 230 * Math.exp(Math.min(0, tempC) / 2.5))
+
+/**
+ * Snow load on a build, Pa: what the storm falling now lays on it (snowfall 0–1, as the weather
+ * front gives it, at its density in the air temperature there), on top of the lying snowpack where
+ * the build stands above the season's snowline.
+ */
+export function snowLoadPa(at: { snow?: number; tempC: number; y: number }, season: Pick<Season, 'snowlineShiftM'>) {
+  const falling = Number.isFinite(at.snow) ? Math.min(1, Math.max(0, at.snow!)) : 0
+  const storm = falling * STORM_DEPTH_M * freshSnowDensity(at.tempC)
+  const above = Math.max(0, at.y - (SNOWLINE_M + season.snowlineShiftM))
+  const pack = 1000 * Math.min(PACK_SWE_MAX_M, PACK_SWE_PER_M * above)
+  return STANDARD_GRAVITY * (storm + pack)
+}
+
+/**
+ * A temporary brace (raw stock clamped along a damaged member or over a damaged joint) carries this
+ * share of what the sound part did: it holds while the load check leaves the sound part a safety
+ * factor above 1 / BRACE_SHARE, and gives way below it.
+ */
+export const BRACE_SHARE = 1 / 3
 
 /** What the handheld multimeter shows for the part under its probe. */
 export type Reading = {
@@ -39,6 +77,8 @@ export type Reading = {
   readonly failure?: string
   /** True only for real electrical or structural damage on this part (not general design diagnostics). */
   readonly damaged?: boolean
+  /** A temporary brace carries this part (or one of its joints): its safety factor is the brace's. */
+  readonly braced?: boolean
 }
 
 /** A hot thing in the world: where it is and the heat it radiates, W. */
@@ -50,8 +90,13 @@ export type Shelter = { readonly build: string; readonly airTempC: number }
 type Live = { readonly build: PlacedBuild; readonly rt: MachineRuntime; lag: number; env: Weather; readonly damage: Map<string, StructuralDamage> }
 
 const present = (c: CompiledAssembly, where: string) => c.byPath.has(where) || c.connections.some((x) => x.id === where)
+/** The weather as a machine runs in it: snow load to 50 Pa (none when left out), so a flicker does not redo its load check. */
+const settled = (w: Weather): Weather => ({ ...w, snowLoadPa: Math.round((w.snowLoadPa ?? 0) / 50) * 50 })
 /** The structure check as the meter reads it: the build's own weather, wind to the half metre per second. */
-const check = (m: Live) => m.rt.loads({ windSpeedMs: Math.round((m.env.windSpeedMs ?? 0) * 2) / 2 })
+const check = (m: Live) => m.rt.loads({ windSpeedMs: Math.round((m.env.windSpeedMs ?? 0) * 2) / 2, snowLoadPa: m.env.snowLoadPa })
+/** The safety factor the load check gives the sound member or joint at `where`. */
+const safetyAt = (r: LoadReport, where: string) =>
+  r.members.find((x) => x.part === where)?.safetyFactor ?? r.joints.find((x) => x.connection === where)?.safetyFactor ?? Infinity
 
 /** The parts of a runtime that can be lifted onto a rebuilt one, by part path. */
 function carry(from: MachineRuntime, to: MachineRuntime) {
@@ -78,7 +123,8 @@ export function createMachines() {
   const live = new Map<string, Live>()
   let turn = 0
 
-  function start(b: PlacedBuild, env: Weather, old?: Live): Live {
+  function start(b: PlacedBuild, weather: Weather, old?: Live): Live {
+    const env = settled(weather)
     const rt = createMachineRuntime(assemblyOf(b), { maxSubstepS: SUBSTEP_S, env })
     const damage = new Map<string, StructuralDamage>()
     for (const [where, d] of old ? old.damage : Object.entries(b.structural ?? {})) if (present(rt.compiled, where)) damage.set(where, d)
@@ -115,13 +161,20 @@ export function createMachines() {
     return out
   }
 
-  /** Record what the load check finds yielded or broken now. True when something new gave way. */
+  /** Record what the load check finds yielded or broken now, braces that gave way included. True when something new gave way. */
   function audit(m: Live) {
     const r = check(m)
     let broke = false
+    for (const [where, d] of m.damage) {
+      if (d.status !== 'braced') continue
+      const braced = safetyAt(r, where) * BRACE_SHARE
+      if (braced >= 1) continue
+      m.damage.set(where, { status: 'failed', cause: `the temporary brace gave way (braced SF ${braced.toFixed(2)})` })
+      broke = true
+    }
     for (const f of structuralDamageOf(r)) {
       const had = m.damage.get(f.where)
-      if (had && (had.status === 'failed' || f.status === 'yielded')) continue
+      if (had && (had.status !== 'yielded' || f.status === 'yielded')) continue
       m.damage.set(f.where, { status: f.status, cause: f.cause })
       broke = true
     }
@@ -155,7 +208,7 @@ export function createMachines() {
         m.lag += Math.min(dt, MAX_STEP_S)
         const due = near(m.build) || m.lag >= 1 - 1e-9 ? m.lag : 0
         if (!due) continue
-        m.env = weather(m.build)
+        m.env = settled(weather(m.build))
         m.rt.step(due, m.env)
         m.lag = 0
       }
@@ -188,18 +241,23 @@ export function createMachines() {
       const c = spec.combustion
       const heatW = c ? (p.burning ? ((c.burnRateKgPerHr / 3600) * c.heatValueJPerKg * c.efficiency) : 0) : p.powerW
       const near = (where: string) => touches(m.rt.compiled, where, path)
-      const damaged = [...m.damage].find(([where]) => near(where))?.[1]
+      const records = [...m.damage].filter(([where]) => near(where))
+      const damaged = records.find(([, d]) => d.status !== 'braced')?.[1]
+      const braces = records.filter(([, d]) => d.status === 'braced')
       const liveDamage = structuralDamageOf(loads).find((f) => near(f.where))
       const structural = loads.failures.find((f) => near(f.where))
       const electricalFailure = p.failed?.[0] ?? m.rt.failures.find((f) => f.part === path)?.cause
-      const failure = electricalFailure ?? damaged?.cause ?? liveDamage?.cause ?? structural?.cause
+      const brace = braces.length ? 'Temporary brace over: ' + braces[0][1].cause : undefined
+      const failure = electricalFailure ?? damaged?.cause ?? liveDamage?.cause ?? structural?.cause ?? brace
+      const sound = Number.isFinite(p.safetyFactor ?? NaN) ? p.safetyFactor! : loads.minSafetyFactor
       return {
         build: id, path, name: p.name, temperatureC: p.temperatureC,
         voltageV: p.voltageV, currentA: p.currentA, powerW: p.powerW, rpm: p.rpm, heatW,
         stateOfCharge: p.stateOfCharge, lumens: p.lumens, fuelKg: p.fuelKg, burning: p.burning, closed: p.closed,
-        safetyFactor: Number.isFinite(p.safetyFactor ?? NaN) ? p.safetyFactor! : loads.minSafetyFactor,
+        safetyFactor: Math.min(sound, ...braces.map(([where]) => safetyAt(loads, where) * BRACE_SHARE)),
         failure,
         damaged: Boolean(electricalFailure || damaged || liveDamage),
+        braced: braces.length > 0 || undefined,
       }
     },
     /** Throw a switch by path, or every toggle switch in the build if none is named. Returns what changed. */
@@ -245,6 +303,26 @@ export function createMachines() {
         return
       const kg = Math.max(1, Math.ceil(compiled.byPath.get(path)!.massKg))
       return { kg, replace: () => machines.renew(id, path) }
+    },
+    /**
+     * Raw stock to brace the damaged member and joints of the part at `path` where they stand: the
+     * stock it takes (about the part's own weight), the safety factor the brace would have in this
+     * weather, and the bracing. Undefined when nothing there is damaged and unbraced.
+     */
+    brace(id: string, path: string) {
+      const m = live.get(id)
+      const part = m?.rt.compiled.byPath.get(path)
+      if (!m || !part) return
+      const under = [...m.damage].filter(([where, d]) => d.status !== 'braced' && touches(m.rt.compiled, where, path))
+      if (!under.length) return
+      const loads = check(m)
+      return {
+        kg: Math.max(1, Math.ceil(part.massKg)),
+        safetyFactor: Math.min(...under.map(([where]) => safetyAt(loads, where) * BRACE_SHARE)),
+        fit() {
+          for (const [where, d] of under) if (m.damage.get(where) === d) m.damage.set(where, { status: 'braced', cause: d.cause })
+        },
+      }
     },
     /**
      * A new part stands at this path: its own faults, damage, charge and temperature start fresh, and

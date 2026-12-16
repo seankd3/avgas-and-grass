@@ -18,8 +18,12 @@ export type StoveState = { readonly fuelKg: number; readonly lit: boolean }
 export const FIREBOX_KG = 40
 
 export type ElectricalCondition = { ah?: number; open?: boolean; welded?: boolean; cause?: string }
-/** A member or joint the structure check found yielded or broken. It stays so until its part is replaced. */
-export type StructuralDamage = { readonly status: 'yielded' | 'failed'; readonly cause: string }
+/**
+ * A member or joint the structure check found yielded or broken. It stays so until its part is
+ * replaced. A temporary field brace over it ('braced') carries part of the load again, keeping the
+ * cause of the damage underneath, until the brace gives way or the part is replaced.
+ */
+export type StructuralDamage = { readonly status: 'yielded' | 'failed' | 'braced'; readonly cause: string }
 export type PlacedBuild = {
   /** Charge and electrical damage follow the fitted part through saves and snap edits. */
   readonly electrical?: Readonly<Record<string, ElectricalCondition>>
@@ -240,7 +244,8 @@ export function readBuild(v: unknown): PlacedBuild | undefined {
   const structural: Record<string, StructuralDamage> = Object.create(null)
   if (isObj(v.structural))
     for (const [key, e] of Object.entries(v.structural))
-      if (isObj(e) && (e.status === 'yielded' || e.status === 'failed') && text(e.cause, 256)) structural[key] = { status: e.status, cause: e.cause }
+      if (isObj(e) && (e.status === 'yielded' || e.status === 'failed' || e.status === 'braced') && text(e.cause, 256))
+        structural[key] = { status: e.status, cause: e.cause }
   return {
     id: v.id,
     name: v.name,

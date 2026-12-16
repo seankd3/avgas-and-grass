@@ -1,8 +1,10 @@
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { span } from '../airframe/planform'
+import { feather } from '../airframe/tail'
 import { collisions } from '../collision'
 import { localPoint, strips } from '../land'
+import { tires } from '../sim/gear'
 import { hangar } from './buildings'
 import { hangarBay, shopStations } from './hangar'
 import { lighting } from './light'
@@ -134,13 +136,42 @@ it('keeps the Cub, approach and door track clear while blocking each station and
         expect(gap, id).toBeGreaterThan(0)
       }
     }
-    // The sliding doors are partly shut. Test the inside wing sweep and
-    // the actual 4.6 m opening separately, including low obstacles.
+    // The sliding doors are partly shut. Test the inside wing sweep, the
+    // real elevator mesh at Tundra three-point attitude, and the actual 4.6 m opening.
     const noseOut = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), -Math.PI / 2)
     for (let x = -3; x <= 6; x += 0.5)
       for (const dz of [-1.9, 0, 1.9]) expect(world.hits(point(x, dz, 1.2), noseOut)).toBe(false)
     for (let x = -5; x <= 13; x += 0.5)
       for (const dz of [-1.95, 0, 1.95]) expect(world.blocked(point(x, dz))).toBe(false)
+    const tailMat = new T.MeshBasicMaterial()
+    const elevator = feather(new T.Group(), tailMat, 'elevator')
+    const attitude = noseOut
+      .clone()
+      .multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), tires.Tundra.threePoint))
+    const pos = elevator.attributes.position
+    const v = new T.Vector3()
+    let penetrations = 0
+    for (let x = -2.5; x <= 6; x += 0.5) {
+      for (const dz of [-1.9, 0, 1.9]) {
+        const origin = point(x, dz, tires.Tundra.clearance)
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i).applyQuaternion(attitude).add(origin)
+          for (const o of shell.obstacles) {
+            if (
+              Math.abs(v.x - o.x) < o.w / 2 &&
+              Math.abs(v.z - o.z) < o.d / 2 &&
+              v.y >= o.y &&
+              v.y <= o.y + o.h
+            ) {
+              penetrations++
+            }
+          }
+        }
+      }
+    }
+    expect(penetrations).toBe(0)
+    elevator.dispose()
+    tailMat.dispose()
   } finally {
     world.dispose()
   }

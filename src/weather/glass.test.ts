@@ -200,7 +200,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)(
     system.film = 1
     system.update(new T.PerspectiveCamera(), root)
     const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
-    const ribbon = scene.children.find(o => o instanceof T.Mesh && o.geometry.getAttribute('birth')?.count === 448) as T.Mesh
+    const ribbon = scene.children.find(o => o instanceof T.Mesh && 'foam' in ((o.material as T.ShaderMaterial).uniforms ?? {})) as T.Mesh
     const meshes = { glass: panes.children[0], sky, particles: spray.mesh, ribbon }
     for (const [name, mesh] of Object.entries(meshes)) {
       const m = (mesh as T.Mesh).material as T.ShaderMaterial

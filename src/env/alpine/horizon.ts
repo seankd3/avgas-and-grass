@@ -52,9 +52,7 @@ export const ridgeLighting = /* glsl */ `
                max((ridge-position.y)/1280.,
                max((summit-position.y)/3072.,(massif-position.y)/5800.))));
   species.w = smoothstep(-.038,.062,rise-sunDir.y/azimuthLength);
-  // Keep the broad wet-stone lobe off the high-frequency normal map.
   float facing = dot(normal,sunDir);
-  lightResponse.y = .75*pow(max(0.,dot(normal,normalize(sunDir-ray))),16.);
   // Snow scatters blue skylight through the terminator.
-  lightResponse.z = smoothstep(-.45,.21,facing)*(1.-smoothstep(.02,.60,facing))*(1.-species.w);
+  lightResponse.y = smoothstep(-.45,.21,facing)*(1.-smoothstep(.02,.60,facing))*(1.-species.w);
 `

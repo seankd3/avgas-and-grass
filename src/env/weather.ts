@@ -59,8 +59,8 @@ export function surfaceNoise() {
   return map
 }
 
-// Terrain, tree cards and water retain this vector by reference. The tree
-// shadow raster divides by y, so only that shared approximation has a floor.
+// Terrain, tree cards and water retain this vector by reference. Keep the
+// celestial elevation intact even when the light skims a nearby ridge.
 export const sunlight = new T.Vector3(-1, 0.39, -0.58).normalize()
 
 export function weather(scene: T.Scene, field: T.Texture) {
@@ -95,8 +95,6 @@ export function weather(scene: T.Scene, field: T.Texture) {
   const light = (focus: T.Vector3) => {
     const source = clock.sun.y < -0.015 ? clock.moon : clock.sun
     sunlight.copy(source)
-    sunlight.y = Math.max(0.16, source.y)
-    sunlight.normalize()
     sun.position.copy(focus).addScaledVector(source, 115)
     sun.target.position.copy(focus)
   }

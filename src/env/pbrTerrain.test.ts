@@ -1,7 +1,7 @@
 // @ts-ignore Node typings are omitted from the browser project.
 import { existsSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { blend, smooth } from '../land'
+import { blend, clamp, smooth } from '../land'
 import { highCountry, slabs } from './alpine/material'
 import terrainSource from './terrain.ts?raw'
 import { buildReliefBytes } from './fields'
@@ -164,11 +164,14 @@ describe('createPbrTerrain', () => {
   })
 })
 
-it('keeps the existing terrain tap budget and takes derivatives before branching', () => {
+it('takes derivatives before branching and keeps a single bed and detail sample per projection', () => {
   const fragment = terrainSource.slice(terrainSource.indexOf('bool submerged'))
   const branches = fragment.slice(fragment.indexOf('if(!submerged')) + highCountry + slabs + pbrTerrainLib + terrainLighting
   expect(branches).not.toMatch(/\b(?:texture2D|texture|fwidth|dFdx|dFdy)\s*\(/)
-  expect(branches.match(/\btexture(?:Grad|Lod)\s*\(/g)!.length).toBeLessThanOrEqual(13 + 8 + 8)
+  // groundResponse.test runs the compiled material with per-path fetch counters.
+  expect(branches.match(/textureGrad\(bed,/g)).toHaveLength(1)
+  const detail = pbrTerrainLib.split('vec4 rockDetail(')[1].split('return d;')[0]
+  expect(detail.match(/textureGrad\(/g)).toHaveLength(1)
   for (const sample of ['hexPbr', 'triHexPbr', 'triDetailPbr', 'slabField']) {
     expect((fragment + highCountry).split(sample + '(')).toHaveLength(2)
   }
@@ -191,15 +194,37 @@ it('concentrates the GGX reflection on wet rock and stays finite at grazing angl
   expect(response(.42, 1, 1, .6)).toBeLessThan(response(.9, 1, 1, .6))
 })
 
-it('keeps the two snow taps behind the final mask and the close octave out of snow placement', () => {
-  const snowGate = highCountry.indexOf('if(snow>.02)')
-  expect(snowGate).toBeGreaterThan(highCountry.indexOf('snow *= min('))
-  const snowSamples = highCountry.match(/textureGrad\(pbr[^;]*?,4\.\)[^;]*;/g)!
-  expect(snowSamples).toHaveLength(2)
-  for (const tap of snowSamples) expect(highCountry.indexOf(tap)).toBeGreaterThan(snowGate)
-  const detail = pbrTerrainLib.split('vec4 rockDetail(')[1].split('return d;')[0]
-  expect(detail.match(/textureGrad\(/g)).toHaveLength(2)
-  expect(detail.split('if(nearWeight>0.)')[1].match(/\bd(?:\.\w+)?\s*[+]*=/g)).toEqual(['d.xy +=', 'd.a +='])
+it('keeps both layer-four reads strictly inside the post-attenuation snow branch', () => {
+  const source = highCountry.replace(/\/\/[^\n]*/g, '')
+  const gate = /if\s*\(snow\s*>\s*\.02\)\s*\{([^{}]*)\}/.exec(source)!
+  const attenuation = source.indexOf('snow *= min(')
+  expect(attenuation).toBeGreaterThan(0)
+  expect(gate.index).toBeGreaterThan(attenuation)
+  const reads = /textureGrad\(pbr(?:Albedo|Normal),[^;]*?,4\.\)[^;]*;/g
+  const all = source.match(reads)!
+  expect(all).toHaveLength(2)
+  expect(gate[1].match(reads)).toEqual(all)
+  expect(all.map(tap => tap.split(',')[0])).toEqual(['textureGrad(pbrAlbedo', 'textureGrad(pbrNormal'])
+})
+
+it('keeps dry gravel matte across the entire aggregate and wear pattern, with sheen only after rain', () => {
+  const gravel = terrainSource.match(/surfaceRoughness = mix\(surfaceRoughness,[^;]*,gravel\);/)![0]
+  const film = terrainSource.match(/float moisture = wet;[^]*?float sheen = [^;]*;/)![0]
+  const run = new Function('mix', 'smoothstep', 'clamp', 'damp', 'wear', 'rain', `
+    let surfaceRoughness = .94;
+    const gravel = 1, wet = 0, snow = 0, land = { w: 0 }, wxHaze = { z: rain };
+    const wxDust = 0, groundShare = 1, dist = 10, { min, max } = Math;
+    ${gravel}
+    ${film.replace(/#.*$/gm, '').replaceAll('float ', 'let ')}
+    return { perceptual, sheen };
+  `)
+  for (const damp of [0, .5, 1]) for (const wear of [0, .5, 1]) {
+    const dry = run(blend, smooth, clamp, damp, wear, 0)
+    expect(dry.perceptual).toBeGreaterThanOrEqual(.88)
+    expect(dry.perceptual).toBeLessThanOrEqual(.96)
+    expect(dry.sheen).toBe(0)
+    expect(run(blend, smooth, clamp, damp, wear, 1).sheen).toBeGreaterThan(.5)
+  }
 })
 
 it('increases bedding and micro-normal contrast on steep diagonal rock, leaving flats unchanged', () => {
@@ -209,7 +234,7 @@ it('increases bedding and micro-normal contrast on steep diagonal rock, leaving 
   const fracture = highCountry.match(/fracture = midGrad[^;]+;/)![0]
   const run = new Function('smoothstep', 'mix', 'slope', 'rockCav', 'midGrad', 'fineGrad', `
     const midPbr = { a: rockCav }, macroGrad = 0, rough = {}, vec3 = () => 0;
-    const cliff = 0, subalpine = 0, farBoost = 1, fan = 0, cutbank = 0;
+    const wallRock = 0, cleft = 0, fan = 0, cutbank = 0;
     let fracture;
     ${gain.replaceAll('float ', 'const ')}
     ${fracture}
@@ -228,22 +253,30 @@ it('increases bedding and micro-normal contrast on steep diagonal rock, leaving 
 
 it('scours windward rock even under deep snow, keeps lee pockets bright, and never expands snow texture fetches', () => {
   const drift = highCountry.match(/float windward = [^]*?snow \*= [^;]+;/)![0]
-  const cover = new Function('smoothstep', 'clamp', 'lee', 'snow', 'crest', 'hollow', 'chute', 'cliff', `
+  const mask = new Function('smoothstep', 'clamp', 'lee', 'snow', 'crest', 'hollow', 'chute', 'cliff', `
     const cornice = crest * lee, bedding = .6;
     const midPbr = { a: .66 }, macroPbr = { a: .62 }, max = Math.max, min = Math.min;
     ${drift.replaceAll('float ', 'const ')}
-    return snow;
+    return { baseSnow, snow };
   `)
-  const cl = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
-  expect(cover(smooth, cl, 0, 1, 1, 0, .3, 0)).toBeLessThan(.12)
-  expect(cover(smooth, cl, 1, .72, 1, 0, .3, 0)).toBeGreaterThan(.85)
-  expect(cover(smooth, cl, 1, 0, 1, 0, .3, 0)).toBe(0)
+  const cover = (...args: number[]) => mask(smooth, clamp, ...args).snow
+  expect(cover(0, 1, 1, 0, .3, 0)).toBeLessThan(.12)
+  expect(cover(1, .72, 1, 0, .3, 0)).toBeGreaterThan(.85)
+  expect(cover(1, 0, 1, 0, .3, 0)).toBe(0)
   // Incoming snow 0.21 in a bare hollow/chute must stay 0 so snow PBR texture fetches never expand.
-  expect(cover(smooth, cl, 1, .21, 0, 1, 1, 0)).toBe(0)
+  expect(cover(1, .21, 0, 1, 1, 0)).toBe(0)
   // Even a pixel just below the 0.02 snow-texture threshold must never cross 0.02 under max lee/hollow bias.
-  expect(cover(smooth, cl, 1, .39, 0, 1, .1, 0)).toBeLessThanOrEqual(.02)
+  expect(cover(1, .39, 0, 1, .1, 0)).toBeLessThanOrEqual(.02)
   // Steep cliff-attenuated hollow whose baseline post-attenuation snow is <= 0.02 must never cross 0.02.
-  expect(cover(smooth, cl, 1, .442526, 0, 1, 1, .941777)).toBeLessThanOrEqual(.02)
+  const cliff = .941777, incoming = .442526
+  const drifts = .82*(.62-.66)+.62*(.60-.62)+.48-.54*cliff
+  const before = smooth(.38, .62, incoming+1.75*incoming*(1-incoming)*drifts)
+  const after = before*(1-.88*cliff*smooth(.08, .56, .58*.66))
+  expect(before).toBeGreaterThan(.02)
+  expect(after).toBeLessThanOrEqual(.02)
+  const result = mask(smooth, clamp, 1, incoming, 0, 1, 1, cliff)
+  expect(result.baseSnow).toBeCloseTo(after, 8)
+  expect(result.snow).toBeLessThanOrEqual(.02)
 })
 
 it('separates ochre flats, red heath, pale convex ribs and darker wet hollows before crown blending', () => {
@@ -268,5 +301,6 @@ it('separates ochre flats, red heath, pale convex ribs and darker wet hollows be
   expect(rib.g).toBeGreaterThan(rib.r)
   expect(rib.b).toBeGreaterThan(2.5 * heath.b)
   expect(draw.g).toBeLessThan(.5 * meadow.g)
+  expect(draw.roughness).toBeGreaterThanOrEqual(.88)
   expect(draw.roughness).toBeLessThan(rib.roughness)
 })

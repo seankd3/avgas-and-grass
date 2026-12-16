@@ -1,4 +1,7 @@
 import * as T from 'three'
+import { Career, freshState } from '../career/model'
+import { places, flat } from '../career/test/fixtures'
+import { parcels, type Outfit } from './outfit'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { baseline } from '../wilderness/seasons'
 import { strips } from '../land'
@@ -29,6 +32,7 @@ afterAll(() => {
 function rig(
   weatherAt: FieldDeps['weatherAt'] = (at) => ({ temp: -12 - 0.0065 * at.y, wx: 6, wz: 0, cover: 0.5 }),
   workshop?: { text: string | null },
+  outfit?: Outfit,
 ) {
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(62, 1, 0.05, 1000)
@@ -41,7 +45,10 @@ function rig(
   // A dry gravel bench at 30 m, well away from every surveyed strip.
   const at = { x: 3000, z: 3000 }
   const field = createField({
-    scene, camera, canvas: fakeCanvas() as unknown as HTMLCanvasElement,
+    outfit,
+    scene,
+    camera,
+    canvas: fakeCanvas() as unknown as HTMLCanvasElement,
     altitude: () => 30,
     season: () => baseline,
     conditions: () => ({ temp: -12, wx: 6, wz: 0, rain: 0, snow: 0, cover: 0.5, sun: new T.Vector3(0, -1, 0) }),
@@ -63,6 +70,39 @@ function rig(
 }
 
 describe('building in the field', () => {
+  test('a second workshop spends local stock only after a successful placement and loses tools when packed', () => {
+    const career = new Career(places, freshState(42), { altitude: flat })
+    const home = { x: 3000, z: 3000 }
+    const plane = { ...home }
+    const out = { model: () => career, plane: () => plane, home, held: () => undefined }
+    const doc = toDocument(presets['Bolted plates']())
+    const r = rig(undefined, { text: JSON.stringify({ slots: [['Bracket', doc]] }) }, out)
+    const field = r.field
+    expect(field.orders().buy('bench', true)).toBe(true)
+    expect(field.orders().buy('stock', true)).toBe(true)
+    plane.x += 500
+    r.feet.x = plane.x
+    const stand = { x: plane.x, z: plane.z - 2 }
+    const draw = () => field.api.place('workshop:Bracket', stand)
+    expect(draw().reason).toMatch(/workbench/i)
+    field.orders().preview('outfit:bench')
+    expect(field.key('Enter')).toBe(true)
+    const bench = field.api.list()[0]
+    expect(bench.blueprint).toBe('outfit:bench')
+    expect(career.sheet().payloadKg).toBe(25)
+    expect(draw().reason).toMatch(/runs into/)
+    expect(career.sheet().payloadKg).toBe(25)
+    stand.x += 2
+    expect(draw().ok).toBe(true)
+    expect(career.sheet().payloadKg).toBe(24)
+    expect(field.orders().pack(bench.id).ok).toBe(true)
+    expect(field.orders().pack(bench.id).ok).toBe(false)
+    expect(parcels(out).filter((c) => c.spec.job === 'outfit:bench')).toHaveLength(1)
+    stand.x += 2
+    expect(draw().reason).toMatch(/workbench/i)
+    expect(career.sheet().payloadKg).toBe(24)
+    field.dispose()
+  })
   test('a blueprint goes down in front of the pilot, at the turn they gave it, on no grid', () => {
     const r = rig()
     r.setYaw(0.37)

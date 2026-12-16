@@ -10,7 +10,7 @@ Design decisions, newest first.
 - **In the field, make the machine tangible.** Open a panel, trace a fault and work out what you can reach, replace or improvise with the tools and spares you brought. A repair stays on the machine when you get home.
 - **Keep a manual step when it calls for judgment or skill, or changes the outcome.** Choosing where to put a bolt and how tightly to fasten it matters. Repeating the same input for every identical bolt adds little.
 
-See the [workshop progression proposal](ROADMAP.md#workshop-progression-proposal) for one way to connect building and exploration.
+See the [workshop progression](ROADMAP.md#workshop-progression) for one way to connect building and exploration.
 
 ## 2026-12-13 live session
 

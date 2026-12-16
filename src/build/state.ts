@@ -16,7 +16,10 @@ export type StoveState = { readonly fuelKg: number; readonly lit: boolean }
 /** Split spruce a field stove's firebox holds when packed full, kg. */
 export const FIREBOX_KG = 40
 
+export type ElectricalCondition = { ah?: number; open?: boolean; welded?: boolean; cause?: string }
 export type PlacedBuild = {
+  /** Charge and electrical damage follow the fitted part through saves and snap edits. */
+  readonly electrical?: Readonly<Record<string, ElectricalCondition>>
   readonly id: string
   readonly name: string
   /** The blueprint or part it started from (later snap-on parts are in the document itself). */
@@ -168,7 +171,7 @@ export function dismantle(field: FieldState, id: string): FieldState {
   return { ...field, builds: field.builds.filter((b) => b.id !== id) }
 }
 
-export function remember(field: FieldState, id: string, what: Partial<Pick<PlacedBuild, 'stoves' | 'switches'>>): FieldState {
+export function remember(field: FieldState, id: string, what: Partial<Pick<PlacedBuild, 'stoves' | 'switches' | 'electrical'>>): FieldState {
   return { ...field, builds: field.builds.map((b) => (b.id === id ? { ...b, ...what } : b)) }
 }
 
@@ -216,7 +219,27 @@ export function readBuild(v: unknown): PlacedBuild | undefined {
   }
   const document = toDocument(asm)
   assemblies.set(document, asm)
-  return { id: v.id, name: v.name, blueprint: v.blueprint, pose: at, document, stoves, switches }
+  const electrical: Record<string, ElectricalCondition> = Object.create(null)
+  if (isObj(v.electrical))
+    for (const [key, e] of Object.entries(v.electrical)) {
+      if (!isObj(e)) continue
+      electrical[key] = {
+        ah: finite(e.ah) && e.ah >= 0 ? e.ah : undefined,
+        open: e.open === true || undefined,
+        welded: e.welded === true || undefined,
+        cause: text(e.cause, 256) ? e.cause : undefined,
+      }
+    }
+  return {
+    id: v.id,
+    name: v.name,
+    blueprint: v.blueprint,
+    pose: at,
+    document,
+    stoves,
+    switches,
+    ...(Object.keys(electrical).length ? { electrical } : {}),
+  }
 }
 
 export function readStrip(v: unknown): CustomStrip | undefined {

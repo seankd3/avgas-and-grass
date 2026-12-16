@@ -4,7 +4,7 @@
 // air is as warm as its heat balance makes it. Headless and pure.
 
 import { createMachineRuntime, type Env, type MachineRuntime, type Probe, rotate, type Vec3 } from '../engineering'
-import { assemblyOf, type FieldState, FIREBOX_KG, halfExtents, type PlacedBuild, toLocal, toWorld } from './state'
+import { type ElectricalCondition, assemblyOf, type FieldState, FIREBOX_KG, halfExtents, type PlacedBuild, toLocal, toWorld } from './state'
 
 const SIGMA = 5.670374e-8
 /** Longest interval one machine step advances, s (a frame hitch must not leap an hour of physics). */
@@ -54,7 +54,11 @@ function carry(from: MachineRuntime, to: MachineRuntime) {
     if (j === undefined) return
     to.state.chargeAh[j] = from.state.chargeAh[i]
     to.state.closed[j] = from.state.closed[i]
+    to.state.open[j] = from.state.open[i]
+    to.state.welded[j] = from.state.welded[i]
+    to.state.fuseHeat[j] = from.state.fuseHeat[i]
   })
+  for (const fault of from.failures) if (to.model.elementOf.has(fault.part)) to.state.failures.push(fault)
   from.model.zones.forEach((z, i) => {
     const j = to.model.zones.findIndex((k) => k.part === z.part)
     if (j >= 0) to.state.zoneTemp[j] = from.state.zoneTemp[i]
@@ -68,6 +72,16 @@ export function createMachines() {
     const rt = createMachineRuntime(assemblyOf(b), { maxSubstepS: SUBSTEP_S, env })
     if (old) carry(old.rt, rt)
     else {
+      for (const [path, condition] of Object.entries(b.electrical ?? {})) {
+        const i = rt.model.elementOf.get(path)
+        if (i === undefined) continue
+        const spec = rt.model.elements[i].spec
+        if (spec.kind === 'battery' && condition.ah !== undefined)
+          rt.state.chargeAh[i] = Math.min(spec.capacityAh, condition.ah)
+        if (condition.open) rt.state.open[i] = 1
+        if (condition.welded) rt.state.welded[i] = 1
+        if (condition.cause) rt.state.failures.push({ part: path, cause: condition.cause, t: 0 })
+      }
       for (const [path, s] of Object.entries(b.stoves)) if (rt.state.fuelKg.has(path)) rt.state.fuelKg.set(path, s.fuelKg), rt.state.lit.set(path, s.lit)
     }
     for (const [path, on] of Object.entries(b.switches)) {
@@ -158,17 +172,50 @@ export function createMachines() {
       rt.stoke(path, add)
       return add
     },
-    /** What each build would save of itself: its stoves and switches as they are now. */
-    remembered(id: string): Pick<PlacedBuild, 'stoves' | 'switches'> | undefined {
+    service(id: string, path: string) {
+      const m = live.get(id)
+      const i = m?.rt.model.elementOf.get(path)
+      if (!m || i === undefined) return
+      const { state, model, compiled } = m.rt
+      const spec = model.elements[i].spec
+      if (
+        !state.open[i] &&
+        !state.welded[i] &&
+        !(spec.kind === 'battery' && state.chargeAh[i] < spec.capacityAh * 0.99)
+      )
+        return
+      const kg = Math.max(1, Math.ceil(compiled.byPath.get(path)!.massKg))
+      return {
+        kg,
+        replace() {
+          state.open[i] = state.welded[i] = state.fuseHeat[i] = 0
+          if (spec.kind === 'battery') state.chargeAh[i] = spec.capacityAh
+          state.failures = state.failures.filter((f) => f.part !== path)
+          state.temp.set(path, m.env.ambientTempC)
+        },
+      }
+    },
+    /** What each build would save of itself: its stoves, switches, charge and electrical faults. */
+    remembered(id: string): Pick<PlacedBuild, 'stoves' | 'switches' | 'electrical'> | undefined {
       const m = live.get(id)
       if (!m) return
       const stoves: Record<string, { fuelKg: number; lit: boolean }> = {}
-      for (const [path, kg] of m.rt.state.fuelKg) stoves[path] = { fuelKg: Math.round(kg * 1000) / 1000, lit: !!m.rt.state.lit.get(path) }
+      for (const [path, kg] of m.rt.state.fuelKg)
+        stoves[path] = { fuelKg: Math.round(kg * 1000) / 1000, lit: !!m.rt.state.lit.get(path) }
       const switches: Record<string, boolean> = {}
+      const electrical: Record<string, ElectricalCondition> = Object.create(null)
+      const state = m.rt.state
       m.rt.model.elements.forEach((e, i) => {
+        if (state.open[i] || state.welded[i] || e.spec.kind === 'battery')
+          electrical[e.part] = {
+            ah: e.spec.kind === 'battery' ? state.chargeAh[i] : undefined,
+            open: !!state.open[i] || undefined,
+            welded: !!state.welded[i] || undefined,
+            cause: state.failures.find((f) => f.part === e.part)?.cause,
+          }
         if (e.spec.kind === 'switch') switches[e.part] = !!m.rt.state.closed[i]
       })
-      return { stoves, switches }
+      return { stoves, switches, electrical }
     },
     /** Hot surfaces (stoves, heaters, lamps) and the heat they radiate to their surroundings. */
     emitters(): Emitter[] {

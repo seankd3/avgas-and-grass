@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { createMachines, type Weather } from './machines'
-import { blueprint, emptyField, place, remember, toWorld, type FieldState } from './state'
+import { blueprint, emptyField, fieldFromJSON, fieldToJSON, rebuild, place, remember, toWorld, type FieldState } from './state'
 
 const cold: Weather = { ambientTempC: -25, windSpeedMs: 9, sunIrradiance: 0 }
 const weather = () => cold
@@ -103,4 +103,31 @@ describe('placed builds run live in the weather where they stand', () => {
     m.step(30, weather, everywhere)
     expect(m.runtime('shelter-1')!.time).toBeLessThan(4.6)
   })
+})
+
+test('a depleted and failed battery survives a rebuild and save until the mechanic replaces it', () => {
+  const machines = createMachines()
+  let f = field()
+  machines.sync(f, weather)
+  const rt = machines.runtime('winch-3')!
+  const i = rt.model.elements.findIndex((e) => e.spec.kind === 'battery')
+  const path = rt.model.elements[i].part
+  rt.state.chargeAh[i] = 1.2
+  rt.state.open[i] = 1
+  rt.state.failures.push({ t: 1, part: path, cause: 'Frozen battery' })
+  f = rebuild(f, 'winch-3', blueprint('winch')!.make())
+  machines.sync(f, weather)
+  f = remember(f, 'winch-3', machines.remembered('winch-3')!)
+  const restored = fieldFromJSON(fieldToJSON(f))
+  machines.clear()
+  machines.sync(restored, weather)
+  const rebuilt = machines.runtime('winch-3')!
+  expect(rebuilt.state.chargeAh[i]).toBeCloseTo(1.2)
+  expect(rebuilt.state.open[i]).toBe(1)
+  expect(machines.read('winch-3', path)?.failure).toMatch(/Frozen/)
+  machines.service('winch-3', path)!.replace()
+  expect(rebuilt.state.chargeAh[i]).toBeGreaterThan(1.2)
+  expect(rebuilt.state.open[i]).toBe(0)
+  expect(machines.service('winch-3', path)).toBeUndefined()
+  expect(machines.remembered('winch-3')!.electrical![path].cause).toBeUndefined()
 })

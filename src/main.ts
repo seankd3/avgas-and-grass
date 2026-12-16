@@ -22,6 +22,7 @@ import { configurations, createSystems, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
 import type { Exposure } from './player/survival'
 import { createField } from './build'
+import { orders } from './build/orders'
 import { WORKSHOP_KEY } from './build/workshop'
 import { contact } from './wilderness/water'
 import { hangarBay } from './places/hangar'
@@ -301,7 +302,10 @@ onFoot.onHit(wildlife.onHit)
 Object.assign(tanks, onFoot.tanks)
 // ── end on foot ──
 // ── Building in the field (src/build): real assemblies placed anywhere, staked strips, the multimeter. ──
+const hangarAt = localPoint(strips[0], hangarBay.x, hangarBay.z)
+const outfit = { model: career.model, plane: () => p, home: hangarAt, held: onFoot.heldFreight, toolbox: onFoot.hasToolbox }
 const field = createField({
+  outfit,
   scene,
   camera,
   canvas,
@@ -340,7 +344,6 @@ on('storage', (e) => (e.key === WORKSHOP_KEY || e.key === null) && field.restock
 // What the pilot's body is exposed to (src/player/survival.ts): the Cub's cabin when seated, a
 // built shelter's air, the hangar, or the open weather; water to wade in; radiant heat from stoves
 // and heaters that are really burning and powered.
-const hangarAt = localPoint(strips[0], hangarBay.x, hangarBay.z)
 const chest = new T.Vector3()
 function exposure(feet: T.Vector3, seated: boolean): Omit<Exposure, 'activity'> {
   const c = world.weather.conditions
@@ -618,13 +621,16 @@ function dialog(
   choices: [string, () => void][],
 ) {
   modal = name
+  if (name === 'orders' && document.pointerLockElement === canvas) document.exitPointerLock()
   $('overlay').classList.toggle('manual', name === 'help')
+  $('overlay').classList.toggle('orders', name === 'orders')
   keys.clear()
   drag = false
   visible('overlay', true)
   $('eyebrow').textContent = subtitle
   $('heading').textContent = title
-  $('detail').innerHTML = detail
+  if (name === 'orders') $('detail').textContent = detail
+  else $('detail').innerHTML = detail
   $('options').replaceChildren(
     ...choices.map(([caption, action], i) => {
       const el = document.createElement('button')
@@ -671,6 +677,7 @@ function help() {
       ['Aim / fire', 'Right / left mouse', 'LT / RT'],
       ['Reload or pour / drop', 'R / Q', 'X / D-pad ↓'],
       ['Switch what you hold', '1 – 3', 'Y'],
+      ['On foot: field workshop', 'O', 'Menu → Field workshop'],
       ['On foot: build / multimeter', 'V / M', 'Tap / hold D-pad →'],
       ['Building: put down / turn', 'Click or Enter / Q E', 'A or RT / LB RB'],
       ['Building: previous / next thing', '[ / ]', 'LT / Y'],
@@ -697,6 +704,10 @@ function help() {
     [['Back', dismiss]],
   )
 }
+function workOrders() {
+  orders(field, outfit, (title, detail, choices) =>
+    dialog('orders', 'Workshop  /  Work orders', title, detail, choices), resume)
+}
 function pause() {
   if (modal || mode === 'home') return
   dialog(
@@ -706,6 +717,7 @@ function pause() {
     'Land on the gravel and brake to a full stop. Walk up to the main gear to try a different set of tires.',
     [
       ['Resume', resume],
+      ...(mode === 'walk' ? [['Field workshop', workOrders] as [string, () => void]] : []),
       ['Controls', help],
       ['Restart', () => launch(from, practice)],
       ['Restart cold and dark', () => launch(from, false, 'cold')],
@@ -893,6 +905,7 @@ on('keydown', (e) => {
     if (k === 'KeyH' && modal === 'help') dismiss()
     return
   }
+  if (mode === 'walk' && k === 'KeyO') return workOrders()
   if (k === 'KeyH') return help()
   if (mode === 'home') {
     if (k === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) launch()
@@ -1721,7 +1734,7 @@ function frame(now: number) {
   nav.update(modal ? 0 : dt, p, from, seated)
   if (!modal) moveHead(dt)
   dot.style.display = mode !== 'home' && !modal ? 'block' : 'none'
-  const words = mode === 'walk' && !modal ? onFoot.hint(usingPad) || field.hint(usingPad) : ''
+  const words = mode === 'walk' && !modal ? (field.building ? field.hint(usingPad) : onFoot.hint(usingPad) || field.hint(usingPad)) : ''
   if (hint.textContent !== words) hint.textContent = words
   weatherDirector()
   if (mode !== 'home' && !modal) binocularStep(dt)
@@ -1827,7 +1840,7 @@ function snapshot() {
     cockpit,
     practice,
     from,
-    paused: modal === 'pause' || modal === 'help',
+    paused: modal === 'pause' || modal === 'help' || modal === 'orders',
     plane: { ...p },
     switches: { ...cockpitControls.state },
     start,
@@ -1873,8 +1886,15 @@ function restore(s: Snapshot | null | undefined) {
 }
 // A full reload (an HTML or server change) still loses fullscreen, so keep those rare.
 const hotKey = 'gg-hot'
+function saveField() {
+  field.flush()
+  career.save()
+}
+on('pagehide', () => {
+  if (mode !== 'home') saveField()
+})
 const saveForReload = () => {
-  career.save() // the career saves every 30 s; a reload must not drop a load just put aboard
+  saveField()
   sessionStorage.setItem(hotKey, JSON.stringify(snapshot()))
 }
 function fromReload() {

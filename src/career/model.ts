@@ -26,6 +26,8 @@ export const scenario = (id: string | undefined) => rescue(id) ?? chapter(id)
 
 export type Where = 'waiting' | 'pad' | 'aboard' | 'ground' | 'following' | 'delivered' | 'lost'
 export interface Cargo {
+  /** A prefabricated workshop kit travels with the freight, independent of the drawing library. */
+  drawing?: import('../engineering').AssemblyDocument
   spec: CargoSpec
   at: Where
   x: number
@@ -103,6 +105,7 @@ export interface CareerState {
   pending: { id: string; at: number } | null
   story: StoryState
   // What the pilot has built in the field and the strips they have staked (src/build).
+  outfitSerial?: number
   builds: PlacedBuild[]
   customStrips: CustomStrip[]
 }

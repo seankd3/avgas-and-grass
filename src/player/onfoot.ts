@@ -445,7 +445,7 @@ export async function onFoot(d: Deps) {
   }
   // The job is over or the load was lost. Something lying nearby stays until the player walks off.
   function collect(it: Item) {
-    if (it.place === 'world' && d.camera.position.distanceToSquared(it.mesh.position) < 40 ** 2) it.collected = true
+    if (!it.id.startsWith('shop-') && it.place === 'world' && d.camera.position.distanceToSquared(it.mesh.position) < 40 ** 2) it.collected = true
     else {
       if (it.place === 'carried') inv = I.remove(inv, it.id)
       discard(it)
@@ -1378,6 +1378,7 @@ export async function onFoot(d: Deps) {
       d.cabin(true)
     },
     // For main.ts: A from the seat climbs out when the dot is on the door.
+    heldFreight: () => held()?.kind === 'freight' ? held()?.id : undefined,
     hasToolbox: () => held()?.kind === 'toolbox',
     // The body against the cold: its state and the cues it shows, for main.ts's frost at the edge of sight.
     body: {

@@ -524,7 +524,10 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       set(builds: PlacedBuild[], strips: CustomStrip[], persist = true) {
         model.state.builds = builds
         model.state.customStrips = strips
-        if (persist) saves.save(deps.storage ?? undefined, model.state)
+        if (persist) {
+          drain()
+          saves.save(deps.storage ?? undefined, model.state)
+        }
       },
     },
     flightService(waypoint: number, action: 'report' | 'hold' | 'return') {

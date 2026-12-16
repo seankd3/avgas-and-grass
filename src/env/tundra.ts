@@ -28,8 +28,8 @@ function fines(rng: () => number) {
   return dust
 }
 
-// Two 2 m squares, one fetch per fragment. RG are signed height differences,
-// B is diffuse value including contact shade, A is warm/cool mineral or litter
+// Two 2 m squares. RG are signed height differences, B combines relief
+// with diffuse value and contact shade, A is warm/cool mineral or litter
 // tint. Linear mip filtering averages slopes and colour together.
 export function groundRelief() {
   const rng = random(24921)
@@ -39,6 +39,8 @@ export function groundRelief() {
   const dust = fines(rng)
   for (const gravel of [false, true]) {
     const start = gravel ? 4 * count : 0
+    const base = gravel ? 40 : 47
+    const gain = gravel ? 47 : 77
     for (let i = 0; i < count; i++) {
       const k = start + 4 * i
       const fleck = rng() - 0.5
@@ -89,9 +91,13 @@ export function groundRelief() {
 
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
-        const k = start + 4 * at(x, y)
+        const index = at(x, y)
+        const k = start + 4 * index
         data[k] = 127.5 + 102 * (height[at(x - 1, y)] - height[at(x + 1, y)])
         data[k + 1] = 127.5 + 102 * (height[at(x, y - 1)] - height[at(x, y + 1)])
+        // Keep contact rims dark but lift even dark aggregate above the
+        // fines. Reuse the slope pass and keep the mean near half grey.
+        data[k + 2] = base + .52 * data[k + 2] + gain * height[index]
       }
     }
   }

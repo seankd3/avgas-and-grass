@@ -1,6 +1,6 @@
 import R from '@dimforge/rapier3d-compat'
 import * as T from 'three'
-import { altitude } from '../land'
+import { altitude, tidalLake } from '../land'
 import { baseline, type Season } from '../wilderness/seasons'
 import { contact } from '../wilderness/water'
 import type { Obstacle } from '../world'
@@ -220,12 +220,27 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
         }
       } else stalls = 0
       nextPos.copy(feet).add(out)
-      // Deep water stops the walk.
-      const water = contact(nextPos.x, nextPos.z, season)
-      if (!water.ice && (water.bed < 0.1 + season.riverStageM || water.top - water.bed > 0.21)) {
-        nextPos.x = feet.x
-        nextPos.z = feet.z
-        out.x = out.z = 0
+      // Deep water stops walking in, while frozen lake shorelines remain crossable in both
+      // directions and a pilot caught by a thaw or flood can always wade toward shallower water.
+      const blockedByWater = (w: ReturnType<typeof contact>, x: number, z: number) => {
+        if (w.ice) return false
+        if (w.top - w.bed > 0.21) return true
+        if (season.frozenLakes && tidalLake(x, z)) return false
+        return w.bed < 0.1 + Math.max(0, season.riverStageM)
+      }
+      const nextWater = contact(nextPos.x, nextPos.z, season)
+      if (blockedByWater(nextWater, nextPos.x, nextPos.z)) {
+        const curWater = contact(feet.x, feet.z, season)
+        const curDepth = Math.max(0, curWater.top - curWater.bed)
+        const nextDepth = Math.max(0, nextWater.top - nextWater.bed)
+        const escaping =
+          blockedByWater(curWater, feet.x, feet.z) &&
+          (nextDepth < curDepth - 1e-4 || (nextDepth <= curDepth + 1e-4 && nextWater.bed > curWater.bed + 1e-4))
+        if (!escaping) {
+          nextPos.x = feet.x
+          nextPos.z = feet.z
+          out.x = out.z = 0
+        }
       }
       // Never sink below the terrain, even outside the sampled patch.
       const floor = floorAt(nextPos.x, nextPos.z)

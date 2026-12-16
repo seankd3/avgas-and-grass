@@ -569,6 +569,32 @@ export class Plane {
       return [this.vx + c[0], this.vy + c[1], this.vz + c[2]]
     }
 
+    // Reconcile season changes before evaluating gear springs so refreezing a lake
+    // under submerged wheels settles the aircraft onto the ice instead of launching it.
+    if (this.sim.lastSeason !== this.season) {
+      track.invalidateHeights()
+      if (this.season.frozenLakes) {
+        const settleStruts = Gear.gear(this.wheels).map((s, i) => Damage.strut(s, i, this.damage))
+        let lift = 0
+        for (const s of settleStruts) {
+          const at = world(s.at)
+          const c = contact(this.x + at[0], this.z + at[2], this.season)
+          if (!c.ice) continue
+          const pen = c.bed - (this.y + at[1] - s.radius)
+          if (pen > lift) lift = pen
+        }
+        if (lift > 0.02) {
+          this.y += lift
+          this.vy = 0
+          p = pq = yr = 0
+          this.rollRate = this.pitchRate = this.yawRate = 0
+          this.gearCompression.fill(0)
+          for (let i = 0; i < 3; i++) track.touching.delete('wheel' + i)
+        }
+      }
+      this.sim.lastSeason = this.season
+    }
+
     // Each wheel meets the terrain under it, plus the rocks and tussocks off the strips. The strut
     // pushes along the ground's normal; the tire grips along and across the way it rolls.
     const struts = Gear.gear(this.wheels).map((s, i) => Damage.strut(s, i, this.damage))
@@ -659,10 +685,6 @@ export class Plane {
     }
     // The rest of the airframe: tail, belly, nose, wingtips, top and the propeller's arc, against
     // the ground and the water. Far above everything, nothing can touch.
-    if (this.sim.lastSeason !== this.season) {
-      track.invalidateHeights()
-      this.sim.lastSeason = this.season
-    }
     const airframe = reach < 7
     const cg = world(ms.cg)
     if (airframe)

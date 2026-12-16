@@ -121,14 +121,14 @@ function floatplane(y: Yard) {
 }
 
 function cache(y: Yard) {
-  // Gravel remnants follow the sampled bench, broken up by recovering brush.
+  // Weathered gravel remnants follow the sampled bench, toned to blend into recovering tundra.
   const rng = random(67)
-  for (let i = 0; i < 58; i++) {
+  for (let i = 0; i < 42; i++) {
     const x = 1 + rng() * 3,
-      z = rng() * 58 - 29
+      z = rng() * 56 - 28
     const h = altitude(y.s.x + x, y.s.z + z) - y.s.y
-    y.box(i % 2 ? 0x928877 : 0xa29888, x, h - 0.04, z, 3 + rng() * 4, 0.12, 0.7 + rng() * 3, f.gravel).rotation.y =
-      rng() * 0.34 - 0.17
+    y.box(i % 2 ? 0x625a4c : 0x6d6455, x, h - 0.035, z, 2.2 + rng() * 2.4, 0.06, 0.9 + rng() * 2.1, f.gravel).rotation.y =
+      rng() * 0.44 - 0.22
   }
   for (const k of sides) {
     y.box(timber, -1.6 + k * 1.98, 1.12, -1.45, 0.17, 2.38, 0.17, f.logs)

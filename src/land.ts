@@ -288,13 +288,25 @@ function loonShore(x: number, z: number) {
 }
 
 // Tidal lakes share the channel datum, but freeze independently of flowing water.
+// Include the dry shoreline rim (up to 120 m, where closer to the lake than any braid)
+// so spring flood stage does not raise a water ring around tidal lakes and winter
+// shorelines remain walkable across the 0..0.1 m margin.
 export function tidalLake(x: number, z: number) {
-  if (x < -2500 && z >= western.join) return loonShore(x, z) <= 0
+  if (x < -2500 && z >= western.join) {
+    const lake = loonShore(x, z)
+    if (lake <= 0) return true
+    if (lake < 120) {
+      const [east, west, middle] = braidCenters(z)
+      const braids = Math.min(Math.abs(x - east) - 97, Math.abs(x - west) - 67, Math.abs(x - middle) - 39)
+      if (lake < braids) return true
+    }
+    return false
+  }
   for (const source of headwaters) {
     if (source.kind !== 'lake') continue
     const u = x - source.x, v = z - source.z
-    if (Math.abs(u) > source.radius * 2 || Math.abs(v) > source.radius * 1.2) continue
-    if (basinRim(source, x, z) <= 0) return true
+    if (Math.abs(u) > source.radius * 2 + 120 || Math.abs(v) > source.radius * 1.2 + 120) continue
+    if (basinRim(source, x, z) <= 120) return true
   }
   return false
 }

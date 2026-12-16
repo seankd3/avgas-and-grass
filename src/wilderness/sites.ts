@@ -12,10 +12,31 @@ export type SiteDiscovery = Readonly<
     kind: 'woods' | 'lake' | 'survey' | 'bank'
     y: number
     radius: number
+    vantage?: Readonly<Point>
     historyNote: string
     salvageParts: readonly string[]
   }
 >
+
+function nearestDryShore(x: number, z: number): Point | undefined {
+  for (let r = 8; r <= 240; r += 4) {
+    const steps = Math.max(16, Math.round((2 * Math.PI * r) / 6))
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2
+      const u = x + Math.cos(a) * r,
+        v = z + Math.sin(a) * r
+      const y = altitude(u, v)
+      if (!Number.isFinite(y) || y < 0.18) continue
+      const c = contact(u, v, baseline, y)
+      if (c.top - c.bed > 0.05) continue
+      const sx = Math.abs(altitude(u + 2, v) - altitude(u - 2, v)) / 4
+      const sz = Math.abs(altitude(u, v + 2) - altitude(u, v - 2)) / 4
+      if (Math.hypot(sx, sz) > 0.55) continue
+      return { x: Math.round(u * 10) / 10, z: Math.round(v * 10) / 10 }
+    }
+  }
+  return undefined
+}
 
 // Authored locations keep field notes stable across saves. The analytic
 // valley lacks the surveyed high lake, so use the northern tarn there.
@@ -93,7 +114,9 @@ export function generateSites(): SiteDiscovery[] {
           throw Error('Invalid wilderness footprint: ' + site.id)
       }
     if (kind === 'bank' && !(bank(x, z) > 0 && y > 0 && y < 0.35)) throw Error('Cutbank has moved')
-    return { ...site, y }
+    const vantage = kind === 'lake' ? nearestDryShore(x, z) : undefined
+    if (kind === 'lake' && !vantage) throw Error('No reachable shore vantage for lake site: ' + site.id)
+    return { ...site, y, ...(vantage ? { vantage } : {}) }
   })
 }
 
@@ -106,10 +129,14 @@ export function discoveryNear(
   season: Season = baseline,
 ) {
   for (const site of sites) {
-    const distance = Math.hypot(site.x - pilot.x, site.z - pilot.z)
-    if (distance > 65 || known.includes(site.id)) continue
+    if (known.includes(site.id)) continue
+    const siteDist = Math.hypot(site.x - pilot.x, site.z - pilot.z)
+    const shoreDist = site.vantage ? Math.hypot(site.vantage.x - pilot.x, site.vantage.z - pilot.z) : Infinity
+    const distance = Math.min(siteDist, shoreDist)
+    if (distance > 65) continue
     if (site.kind === 'bank' && contact(site.x, site.z, season).top > site.y) continue
     if (distance <= 12) return { found: site }
-    return { lead: site }
+    const target = site.vantage && !season.frozenLakes ? site.vantage : site
+    return { lead: site, target }
   }
 }

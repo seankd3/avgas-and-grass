@@ -150,6 +150,19 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   // The saved wear follows the live machine's, which the flight wears in place.
   const pull = () => machine.pull(model, deps.machine)
   const push = () => machine.push(model, deps.machine)
+  const topSquawk = () => {
+    const p = model.state.plane
+    const work = squawks(p)[0]
+    return { work, cost: work ? workOrder(p, work).cost : 0 }
+  }
+  const wearKey = () => {
+    const p = model.state.plane
+    const due = squawks(p)
+    return JSON.stringify([
+      due.map((w) => [w, workOrder(p, w)]),
+      systemsNotes(p.wear, shopCelsius(model), { charge: p.charge, line: p.lineWater }),
+    ])
+  }
   const persist = () => {
     pull()
     return saves.save(deps.storage ?? undefined, model.state)
@@ -183,7 +196,8 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   let saveIn = 0
   let lastDay = -1
   let wearIn = 0,
-    lastWear = ''
+    lastWear = '',
+    shownSquawk = topSquawk()
   // Counts changes to where loads are, so the on-foot layer knows when to look again.
   let revision = 0
 
@@ -408,8 +422,19 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       }
       case 'squawk': {
         pull()
-        const work = squawks(model.state.plane)[0]
-        result = !work ? 'Hank has nothing to do' : machine.repair(model, work, deps.machine) ? true : 'Bring N72AK back to Spruce Creek'
+        const current = topSquawk()
+        if (current.work !== shownSquawk.work || current.cost !== shownSquawk.cost) {
+          shack.refresh(model, false, { plane: true })
+          shownSquawk = current
+          lastWear = wearKey()
+          result = current.work ? 'Hank updated the squawk sheet — check the quote' : 'Hank has nothing to do'
+          break
+        }
+        result = !current.work
+          ? 'Hank has nothing to do'
+          : machine.repair(model, current.work, deps.machine)
+            ? true
+            : 'Bring N72AK back to Spruce Creek'
         dirty.plane = dirty.calendar = true
         break
       }
@@ -480,12 +505,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     if (deps.machine && world.mode !== 'flight' && wearIn <= 0) {
       wearIn = 2
       pull()
-      const p = model.state.plane
-      const due = squawks(p)
-      const key = JSON.stringify([
-        due.map((w) => [w, workOrder(p, w)]),
-        systemsNotes(p.wear, shopCelsius(model), { charge: p.charge, line: p.lineWater }),
-      ])
+      const key = wearKey()
       if (key !== lastWear) dirty.plane = true
       lastWear = key
     }
@@ -497,6 +517,10 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     }
     if (dirty.board || dirty.money || dirty.log || dirty.plane || dirty.memory || dirty.calendar) {
       shack.refresh(model, false, dirty)
+      if (dirty.plane) {
+        shownSquawk = topSquawk()
+        lastWear = wearKey()
+      }
       if (dirty.board) shack.hover((hovered = undefined))
     }
     // Check wind and fuel twice a second, repaint only when the figures change.

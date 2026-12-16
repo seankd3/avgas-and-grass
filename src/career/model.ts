@@ -1056,7 +1056,12 @@ export class Career {
     if (!this.atShop) return false
     const order = workOrder(this.state.plane, work)
     if (!order.cost) return false
-    const memo = isService(work) ? service[work].memo : work + (work === 'overhaul' ? ' (O-320 major)' : '')
+    const memo =
+      work === 'battery' && this.state.plane.wear.battery < 0.05
+        ? 'battery charged on the shop charger'
+        : isService(work)
+          ? service[work].memo
+          : work + (work === 'overhaul' ? ' (O-320 major)' : '')
     this.charge(-order.cost, 'Hank: ' + memo)
     this.state.plane = repaired(this.state.plane, work)
     this.advance(order.hours * 60)

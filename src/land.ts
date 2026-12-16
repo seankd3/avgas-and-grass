@@ -45,6 +45,7 @@ function strip(
   y: number,
   degrees: number,
   oneWay = false,
+  staked = false,
 ) {
   // Clockwise from -Z in radians, matching Plane.heading.
   const heading = (degrees * Math.PI) / 180
@@ -59,10 +60,16 @@ function strip(
     y,
     heading,
     oneWay,
+    // Staked by the pilot in the field (src/build/strips.ts): flown to and landed on like any
+    // other strip, but the surveyed terrain under it is never regraded.
+    staked,
     sin: Math.sin(heading),
     cos: Math.cos(heading),
   }
 }
+/** A strip the pilot staked out where the ground was already fit to land on. */
+export const stakedStrip = (name: string, surface: Surface, x: number, z: number, length: number, width: number, y: number, headingRad: number) =>
+  strip(name, 'bush strip', surface, x, z, length, width, y, (headingRad * 180) / Math.PI, false, true)
 export type Strip = ReturnType<typeof strip>
 export const strips = [
   strip('Spruce Creek', 'base', 'gravel', 0, -190, 500, 34, 8, 0),
@@ -445,7 +452,7 @@ export function altitude(x: number, z: number) {
     // The lattice already contains those earthworks at 20 m spacing.
     let weight = smooth(8, 40, d) * smooth(0, 400, edge)
     for (const s of strips) {
-      if (Math.abs(x - s.x) > 1400 || Math.abs(z - s.z) > 1550) continue
+      if (s.staked || Math.abs(x - s.x) > 1400 || Math.abs(z - s.z) > 1550) continue
       const dx = x - s.x, dz = z - s.z
       const across = Math.abs(dx * s.cos + dz * s.sin)
       const end = Math.abs(dz * s.cos - dx * s.sin) - s.length / 2
@@ -465,7 +472,7 @@ function graded(x: number, z: number, d: number) {
   for (const s of strips) {
     const dx = x - s.x,
       dz = z - s.z
-    if (Math.abs(dx) > 1400 || Math.abs(dz) > 1550) continue
+    if (s.staked || Math.abs(dx) > 1400 || Math.abs(dz) > 1550) continue
     let distance = stripDistance(s, x, z)
     if (s === strips[0]) distance = Math.min(apron(x, z), distance)
     if (s === strips[0] || s === strips[1]) {

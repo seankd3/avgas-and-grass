@@ -19,6 +19,7 @@ import { fieldMinutes, fieldRepair, fieldWork, intact, type FieldWork } from '..
 import type { Conditions } from '../weather/atmosphere'
 import { sampleFront, type FrontCue, type Station as WeatherStation } from '../weather/fronts'
 import { weatherReport, type Weather } from './chatter'
+import type { CustomStrip, PlacedBuild } from '../build/state'
 
 // A scenario or a story chapter: both are built and played the same way.
 export const scenario = (id: string | undefined) => rescue(id) ?? chapter(id)
@@ -80,7 +81,7 @@ export interface Result extends Outcome {
   pay: number
 }
 export interface CareerState {
-  version: 2
+  version: 3
   seed: number
   discoveries?: string[]
   frontCue?: FrontCue
@@ -101,6 +102,9 @@ export interface CareerState {
   calls: Record<string, number> // scenario id → day it last called
   pending: { id: string; at: number } | null
   story: StoryState
+  // What the pilot has built in the field and the strips they have staked (src/build).
+  builds: PlacedBuild[]
+  customStrips: CustomStrip[]
 }
 
 export type Transmitter = { x: number; z: number } | 'sky' | 'person'
@@ -136,7 +140,7 @@ export interface Sample {
 
 export function freshState(seed: number): CareerState {
   return {
-    version: 2,
+    version: 3,
     seed: seed >>> 0,
     minutes: startMinutes,
     ledger: [{ at: startMinutes, amount: openingBalance, memo: 'Opening balance, First National line of credit' }],
@@ -155,6 +159,8 @@ export function freshState(seed: number): CareerState {
     calls: {},
     pending: null,
     story: freshStory(startMinutes),
+    builds: [],
+    customStrips: [],
   }
 }
 

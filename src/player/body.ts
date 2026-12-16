@@ -191,10 +191,28 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   // Pre-build the initial heightfield and obstacle colliders around the aircraft
   // during startup so the first climbOut never stalls building Rapier colliders.
   terrainAround(hullPos.x, hullPos.z)
+  // What the pilot has built (src/build): fixed boxes, replaced as a set whenever the field changes.
+  let built: R.Collider[] = []
   return {
     feet,
     place,
     syncPlane,
+    solids(list: readonly { half: readonly [number, number, number]; position: T.Vector3; quaternion: T.Quaternion }[]) {
+      for (const c of built) {
+        tags.delete(c.handle)
+        world.removeCollider(c, false)
+      }
+      built = list.map((s) =>
+        tag(
+          world.createCollider(
+            R.ColliderDesc.cuboid(s.half[0], s.half[1], s.half[2])
+              .setTranslation(s.position.x, s.position.y, s.position.z)
+              .setRotation({ x: s.quaternion.x, y: s.quaternion.y, z: s.quaternion.z, w: s.quaternion.w }),
+          ),
+          'obstacle',
+        ),
+      )
+    },
     get height() {
       return height
     },

@@ -4,9 +4,10 @@ import { deliveredCount, freshState, scenario, type CareerState } from './model'
 import { startMinutes } from './clock'
 import { freshStory } from './plot'
 import { normalize } from '../sim/damage'
+import { readBuilds, readStrips } from '../build/state'
 
 export const saveKey = 'gg-career'
-export const currentVersion = 2
+export const currentVersion = 3
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> & { key?(i: number): string | null; length?: number }
 
 // Version 0 is the game before the career: it kept only best times per route under gg-time-*.
@@ -36,10 +37,18 @@ const migrations: Record<number, (old: any, seed: number) => any> = {
   },
   // Version 2 adds the story. A career already under way starts it from where the pilot is now,
   // so the opening week plays from today instead of being skipped or crammed into the past.
-  1: (old: Omit<CareerState, 'version' | 'story'> & { version: 1 }): CareerState => ({
+  1: (old: Omit<CareerState, 'version' | 'story' | 'builds' | 'customStrips'> & { version: 1 }) => ({
     ...old,
     version: 2,
     story: freshStory(Number.isFinite(old.minutes) ? old.minutes : startMinutes),
+  }),
+  // Version 3 adds what the pilot builds in the field and the strips they stake. Nothing was built
+  // before it, so an older career starts with an empty field.
+  2: (old: Omit<CareerState, 'version' | 'builds' | 'customStrips'> & { version: 2 }): CareerState => ({
+    ...old,
+    version: 3,
+    builds: [],
+    customStrips: [],
   }),
 }
 
@@ -87,6 +96,9 @@ function validate(s: CareerState): CareerState {
     if (cargo.at === 'aboard') cargo.secured ??= true
   }
   if (!Array.isArray(s.discoveries) || !s.discoveries.every(id => typeof id === 'string')) delete s.discoveries
+  // Each build's assembly is re-validated part by part; a malformed build or strip is dropped, not the save.
+  s.builds = readBuilds(s.builds)
+  s.customStrips = readStrips(s.customStrips)
   // Fields added within a version default from a fresh career.
   return { ...fresh, ...s, plane: { ...fresh.plane, ...s.plane, damage: normalize(s.plane?.damage) }, story: { ...fresh.story, ...s.story, flags: { ...s.story?.flags } } }
 }

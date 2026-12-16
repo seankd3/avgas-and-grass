@@ -472,7 +472,7 @@ describe('story: saves', () => {
     const v1 = JSON.parse(JSON.stringify({ ...c.state, version: 1 }))
     delete v1.story
     const s = migrate(v1, 4)
-    expect(s.version).toBe(2)
+    expect(s.version).toBe(3)
     expect(s.story).toEqual({ began: v1.minutes, flags: {} })
     const { story: _s, version: _v, ...rest } = s
     const { version: _v1, ...old } = v1
@@ -492,7 +492,7 @@ describe('story: saves', () => {
     expect(back.note).toBe('loaded')
     expect(back.state.story).toEqual(c.state.story)
     expect(back.state.board.find((j) => j.scenario === 'first-mail')).toBeDefined()
-    expect(JSON.parse(store.getItem(saveKey)!).version).toBe(2)
+    expect(JSON.parse(store.getItem(saveKey)!).version).toBe(3)
   })
   it('loads a version 1 save from storage and still imports pre-career best times', () => {
     const store = new Store()

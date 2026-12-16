@@ -150,17 +150,33 @@ it('skips dry panes and drives draining, ram flow and crossflow from the local a
   expect(flow.value.y).toBeLessThan(0)
   expect(streak.value.y).toBe(0)
   const drizzle = streak.value.x, parked = flow.value.y
+  // Taxi speed below the gravity/ram balance point still drains down while moving downwind (-X for +slip).
+  plane.speed = 3.4
+  plane.slip = 0.4
+  const beforeTaxiY = flow.value.y, beforeTaxiX = streak.value.y
+  step()
+  expect(flow.value.y - beforeTaxiY).toBeLessThan(0)
+  expect(-(streak.value.y - beforeTaxiX)).toBeLessThan(0)
+  // At the exact vertical balance speed (~6.592 m/s), lateral crossflow still pushes downwind (-X).
+  plane.speed = (0.095 / 0.49) * 34
+  const beforeBalY = flow.value.y, beforeBalX = streak.value.y
+  step()
+  expect(Math.abs(flow.value.y - beforeBalY)).toBeLessThan(1e-6)
+  expect(-(streak.value.y - beforeBalX)).toBeLessThan(0)
   plane.speed = 34
+  plane.slip = 0.25
+  const beforeCruiseX = streak.value.y
   step()
   expect(flow.value.z).toBe(1)
-  expect(streak.value.y).toBeGreaterThan(0)
-  const lightTravel = flow.value.y - parked, start = flow.value.y
+  expect(-(streak.value.y - beforeCruiseX)).toBeLessThan(0)
+  const lightTravel = flow.value.y - beforeBalY, start = flow.value.y
   expect(lightTravel).toBeGreaterThan(0)
   w.set('rain', 0)
   plane.slip *= -1
+  const beforeFlipX = streak.value.y
   step()
   expect(streak.value.x).toBeGreaterThan(drizzle)
-  expect(streak.value.y).toBeLessThan(0)
+  expect(-(streak.value.y - beforeFlipX)).toBeGreaterThan(0)
   expect(flow.value.y - start).toBeGreaterThan(lightTravel)
   expect(flow.value.w).toBeGreaterThan(0)
   plane.y = 2500

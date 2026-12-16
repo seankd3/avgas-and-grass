@@ -7,8 +7,17 @@ import { load, migrate, save, saveKey } from '../save'
 import { createSystems, healthy, type SystemsWear } from '../../systems'
 import { flat, places } from './fixtures'
 
-class Memory {
+class Memory implements Storage {
   data = new Map<string, string>()
+  get length() {
+    return this.data.size
+  }
+  clear() {
+    this.data.clear()
+  }
+  key(i: number) {
+    return [...this.data.keys()][i] ?? null
+  }
   getItem(k: string) {
     return this.data.get(k) ?? null
   }
@@ -233,6 +242,7 @@ describe('Pass 1 regressions: annual priority, live charge/line water, persisten
     // Charging a healthy flat battery is labor only ($48), not a $165 replacement.
     expect(workOrder(c.state.plane, 'battery')).toEqual({ cost: 48, hours: 1 })
     expect(machine.repair(c, 'battery', systems)).toBe(true)
+    expect(c.state.ledger.at(-1)?.memo).toBe('Hank: battery charged on the shop charger')
     expect(systems.electrics.charge).toBeGreaterThan(200)
     expect(machine.repair(c, 'fuel-sump', systems)).toBe(true)
     expect(systems.fuel.water).toBe(0)
@@ -305,5 +315,89 @@ describe('Pass 1 regressions: annual priority, live charge/line water, persisten
     c.state.plane = { ...delivered, wear: { ...healthy(), plugs: worn().plugs } }
     squawkSheet(ctx, c)
     expect(calls.some((x) => x.text.includes('SPARK PLUGS') && x.text.includes('1.5 hrs'))).toBe(true)
+  })
+
+  it('refuses to debit a stale squawk quote until Hank redraws the sheet, and resets live charge/line water via career.reset()', async () => {
+    const T = await import('three')
+    const { createCareer } = await import('../index')
+    const { strips } = await import('../../land')
+    const stubCanvas = () => {
+      const canvas = { width: 512, height: 704 }
+      const base: Record<string | symbol, any> = {
+        canvas,
+        createRadialGradient: () => ({ addColorStop() {} }),
+        createLinearGradient: () => ({ addColorStop() {} }),
+        measureText: (t: string) => ({ width: String(t).length * 8 }),
+      }
+      const ctx = new Proxy(base, { get: (t, p) => (p in t ? t[p] : () => {}) })
+      return Object.assign(canvas, { getContext: () => ctx })
+    }
+    const prevDoc = globalThis.document
+    const prevAdd = (globalThis as any).addEventListener
+    const prevRem = (globalThis as any).removeEventListener
+    ;(globalThis as any).document = { createElement: () => stubCanvas() }
+    ;(globalThis as any).addEventListener = () => {}
+    ;(globalThis as any).removeEventListener = () => {}
+    try {
+      const store = new Memory()
+      const seedState = freshState(7)
+      seedState.plane.sinceInspection = 104
+      save(store, seedState)
+      const systems = createSystems()
+      const scene = new T.Scene()
+      const api = createCareer(scene, { strips, altitude: flat, storage: store, machine: systems })
+      const base = strips[0]
+      const officeGroup = scene.getObjectByName('career-office')!
+      officeGroup.updateMatrixWorld(true)
+      let squawkMesh: InstanceType<typeof T.Mesh> | undefined
+      officeGroup.traverse((o) => {
+        if (
+          o instanceof T.Mesh &&
+          o.geometry instanceof T.PlaneGeometry &&
+          Math.abs((o.geometry.parameters as any).width - 0.2) < 0.01 &&
+          Math.abs((o.geometry.parameters as any).height - 0.275) < 0.01
+        )
+          squawkMesh = o
+      })
+      const targetPos = new T.Vector3()
+      const targetQuat = new T.Quaternion()
+      squawkMesh!.getWorldPosition(targetPos)
+      squawkMesh!.getWorldQuaternion(targetQuat)
+      const normal = new T.Vector3(0, 0, 1).applyQuaternion(targetQuat)
+      const cam = new T.PerspectiveCamera(70, 1, 0.1, 100)
+      cam.position.copy(targetPos).addScaledVector(normal, 1.0)
+      cam.lookAt(targetPos)
+      cam.updateMatrixWorld(true)
+      const world = {
+        mode: 'walk' as const,
+        plane: { x: base.x, y: base.y, z: base.z, heading: 0, speed: 0, ground: true, crash: '', gear: 'tundra' as const, touchdown: 0, throttle: 0, agl: 0 },
+        camera: cam,
+        eye: cam.position.clone(),
+      }
+      // Frame 1 paints the corkboard ($660 inspection); frame 2 hovers the squawk sheet.
+      api.update(0.1, world)
+      api.update(0.1, world)
+      const startMoney = api.money()
+      // Before the 2-second redraw fires, battery sulfation crosses 0.05 (raising inspection to $825).
+      systems.wear.battery = 0.06
+      const first = api.interact()
+      expect(first).toMatch(/updated the squawk sheet/i)
+      expect(api.money()).toBe(startMoney)
+      // Signing again accepts the updated $825 quote.
+      expect(api.interact()).toBeNull()
+      expect(startMoney - api.money()).toBe(825)
+
+      // Actual career.reset() clears live fuel-line water and restores full battery charge.
+      systems.fuel.water = 0.02
+      systems.electrics.charge = 37.98
+      api.reset(123)
+      expect(systems.fuel.water).toBe(0)
+      expect(systems.electrics.charge).toBeGreaterThan(200)
+      api.dispose()
+    } finally {
+      ;(globalThis as any).document = prevDoc
+      ;(globalThis as any).addEventListener = prevAdd
+      ;(globalThis as any).removeEventListener = prevRem
+    }
   })
 })

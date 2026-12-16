@@ -578,6 +578,11 @@ function home() {
   from = 0
   setMode('home')
 }
+function resetSystems(how: Start) {
+  const savedCharge = systems.electrics.charge
+  systems.reset(how, p)
+  if (Number.isFinite(savedCharge)) systems.electrics.charge = Math.min(systems.electrics.charge, savedCharge)
+}
 function launch(origin = 0, approach = false, how = start) {
   onFoot.body.reset()
   from = origin
@@ -591,7 +596,7 @@ function launch(origin = 0, approach = false, how = start) {
   dog.reset()
   syncLoad()
   Object.assign(cockpitControls.state, cockpitState(), configurations[start])
-  systems.reset(start, p)
+  resetSystems(start)
   nav.setJob(from, p.destination)
   // The game is flown from the pilot's seat. C toggles chase view. Y stows the GPS.
   cockpit = true
@@ -610,7 +615,7 @@ function startWalk() {
   // Walking up to the airplane, it is parked cold and dark: switches off, engine cold.
   start = 'cold'
   Object.assign(cockpitControls.state, cockpitState(), configurations.cold)
-  systems.reset('cold', p)
+  resetSystems('cold')
   setMode('walk')
   onFoot.spawn()
 }
@@ -1877,7 +1882,7 @@ function restore(s: Snapshot | null | undefined) {
   Object.assign(cockpitControls.state, s.switches)
   start = s.start ?? 'running'
   if (s.systems) systems.restore(s.systems)
-  else systems.reset('running', p)
+  else resetSystems('running')
   setMode(s.mode)
   // onFoot snapshots drop any in-flight climb transition, so a restored walk is always outside.
   cockpit = s.mode === 'walk' ? false : s.cockpit

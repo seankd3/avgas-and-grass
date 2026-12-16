@@ -34,6 +34,7 @@ The browser must expose the pad with its standard gamepad mapping. If audio stay
 | Look around / chase zoom | Drag / wheel | Right stick / D-pad ↑ ↓ |
 | Leave stopped plane / board nearby | F | X |
 | Walk / run | WASD / hold left Shift | Left stick / hold stick click |
+| Whistle for the dog on foot (call from afar, stay or release up close) | B | |
 | Change both main tires near a wheel | T | Y |
 | Reset current flight / pause | R / Esc | Menu → Restart / Menu |
 | Controls / sound | H / M | View / on-screen audio button |

@@ -308,6 +308,20 @@ export function createWildlife(scene: T.Scene, options: Options) {
   }
   return {
     update,
+    // Include living animals behind the camera, independently of visual LOD.
+    nearestDanger(origin: T.Vector3, range: number): Readonly<T.Vector3> | undefined {
+      let nearest = range * range, result: T.Vector3 | undefined
+      for (const animals of plots.values())
+        for (const { brain, p } of animals) {
+          if (!brain.hp || (brain.species !== 'bear' && brain.species !== 'moose')) continue
+          const d = origin.distanceToSquared(p)
+          if (d <= nearest) {
+            nearest = d
+            result = p
+          }
+        }
+      return result
+    },
     hit,
     target,
     onHit,

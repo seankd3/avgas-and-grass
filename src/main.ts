@@ -11,6 +11,7 @@ import { createEffects } from './fx'
 import { aircraft } from './aircraft'
 import { cockpitState } from './cockpit/interaction'
 import { landscape } from './world'
+import { createDog } from './dog'
 import { createWildlife } from './wildlife'
 import { collisions } from './collision'
 import { Xbox, button, controllers, easeRudder } from './gamepad'
@@ -138,7 +139,8 @@ const career = createCareer(scene, {
     const { wx, wz, temp } = world.weather.conditions
     const faults = p.faults
     return {
-      ...p.balance, grossKg: p.mass, baggageKg: onFoot.stowed().reduce((sum, item) => sum + item.kg, 0),
+      ...p.balance, grossKg: p.mass, companionKg: p.load.passenger,
+      baggageKg: onFoot.stowed().reduce((sum, item) => sum + item.kg, 0),
       wx, wz, wetness: p.surfaceWetness, temperatureC: temp - 0.0065 * Math.max(0, p.y),
       power: faults.power * faults.thrust, grounded: faults.seized,
     }
@@ -239,6 +241,9 @@ function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) 
 }
 // Bears, moose, caribou, sheep and birds, spawned by habitat around the player.
 const wildlife = createWildlife(scene, { altitude, obstacles: world.obstacles, sound })
+const dog = createDog(scene, aircraftModel.root, {
+  blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, sound,
+})
 type Mode = 'home' | 'flight' | 'walk'
 let mode: Mode = 'home',
   modal = '',
@@ -796,6 +801,7 @@ on('keydown', (e) => {
   if (k === 'Escape') return pause()
   if (mode === 'walk') {
     // On foot, src/player handles its own keys; the binoculars stay here.
+    if (k === 'KeyB' && !stageLock) dog.whistle(camera)
     if (k === 'KeyJ') live?.radio.toggle()
     if (k === 'KeyZ') binoculars = !binoculars
     return
@@ -851,7 +857,11 @@ canvas.onwheel = (e) => {
 let loaded: Partial<Load> | undefined // the load last given to the flight model
 let footRudder = 0 // the bumpers' or Q/E's rudder, eased in like a foot (src/gamepad.ts)
 function syncLoad() {
-  const load = aboard(career.payload(), [systems.read.fuelLeft, systems.read.fuelRight], onFoot.stowed())
+  const sheet = career.payload()
+  const load = aboard(sheet, [systems.read.fuelLeft, systems.read.fuelRight], onFoot.stowed(), dog.payload)
+  // Loaded freight has a visible mesh on the cushion. As with career passengers,
+  // keep the rider in the mass calculation without drawing through the freight.
+  dog.mesh.visible = !dog.payload || !sheet.stowed.some(item => item.station === 'rear' && !item.passenger)
   if (changed(loaded, load)) p.setLoad((loaded = load))
 }
 function tick() {
@@ -1657,6 +1667,10 @@ function frame(now: number) {
   sound.headset = cockpitControls.state.headset
   sound.update(audioState)
   wildlife.update(freeze ? 0 : dt, camera, p, mode === 'walk')
+  const priorDogMass = dog.payload
+  dog.update(freeze ? 0 : dt, camera, p, mode === 'walk' && !cockpit, !cockpitControls.state.doorLatched,
+    world.weather.conditions, world.weather.wetness, !!stageLock)
+  if (dog.payload !== priorDogMass || !loaded) syncLoad()
   // ── A bear that reaches the pilot on foot hits them (wildlife.threat); enough blows end the walk. ──
   if (mode === 'walk' && !modal && wildlife.threat > 0 && onFoot.hurt(wildlife.threat) <= 0) mauled()
   world.weather.update(
@@ -1707,6 +1721,7 @@ function snapshot() {
     start,
     systems: systems.snapshot(),
     onFoot: onFoot.snapshot(),
+    dog: dog.snapshot(),
     tilt,
     orbit,
     zoom,
@@ -1719,6 +1734,7 @@ function snapshot() {
 function restore(s: Snapshot | null | undefined) {
   onFoot.restore(s?.onFoot)
   if (!s || Date.now() - s.at > 60000 || s.mode === 'home') return false
+  dog.restore(s.dog)
   from = s.from
   practice = s.practice
   Object.assign(p, s.plane)
@@ -1761,7 +1777,7 @@ let raf = 0
 // ── Development inspection handle for playtests (like src/player's __onFoot). ──
 if (import.meta.env.DEV)
   (globalThis as { __gg?: object }).__gg = {
-    plane: p, scene, camera, renderer, aircraftModel, career, systems, nav, world, wildlife, cockpitControls, onFoot,
+    plane: p, scene, camera, renderer, aircraftModel, career, systems, nav, world, wildlife, dog, cockpitControls, onFoot,
     state: () => ({ mode, cockpit, modal, from, practice, scale }),
     launch,
     home,
@@ -1918,6 +1934,7 @@ if (live && import.meta.hot) {
     nav.root.removeFromParent()
     effects.dispose()
     damageSound.dispose()
+    dog.dispose()
     wildlife.dispose()
     systems.dispose()
     release(nav.root)

@@ -1,0 +1,106 @@
+import { expect, it } from 'vitest'
+import { Companion, type Frame, type Ground } from './behavior'
+
+function walk(overrides: Partial<Ground> = {}) {
+  const dog = new Companion()
+  const ground: Ground = {
+    height: () => 8, depth: () => 0, clear: () => true, shelter: () => undefined, ...overrides,
+  }
+  const frame: Frame = {
+    player: { x: 0, z: 0 }, exit: { x: 1, z: 0 }, walking: true,
+    weather: { temp: 10, rain: 0, snow: 0 },
+  }
+  const advance = (frames = 1) => {
+    for (let i = 0; i < frames; i++) dog.step(1 / 30, frame, ground)
+  }
+  expect(dog.mode).toBe('aboard')
+  advance()
+  expect(dog.mode).toBe('following')
+  return { dog, frame, ground, advance }
+}
+
+it('explores, points at a nearby animal and calls once, then returns to the plane', () => {
+  const { dog, frame, advance } = walk()
+  advance(135)
+  expect(dog.mode).toBe('exploring')
+  expect(dog.stride).toBeGreaterThan(0)
+  frame.danger = { x: dog.x + 56, z: dog.z }
+  advance()
+  expect(dog.mode).toBe('exploring')
+  frame.danger = { x: dog.x - 40, z: dog.z + 30 }
+  advance()
+  expect(dog.mode).toBe('alert')
+  expect(dog.speed).toBe(0)
+  expect(dog.yaw).toBeCloseTo(Math.atan2(-40, 30))
+  expect(dog.bark).toBe(true)
+  advance()
+  expect(dog.bark).toBe(false)
+  frame.walking = false
+  advance()
+  expect(dog.mode).toBe('aboard')
+  frame.walking = true
+  frame.danger = undefined
+  advance()
+  expect(dog.mode).toBe('following')
+})
+
+it('sits on command, stays when left behind, and runs back to a whistle', () => {
+  const { dog, frame, advance } = walk()
+  dog.whistle(frame.player)
+  frame.player.x = 15
+  advance(200)
+  expect(dog.mode).toBe('resting')
+  expect(dog.x).toBe(1)
+  dog.whistle(frame.player)
+  advance()
+  expect(dog.speed).toBeGreaterThan(5)
+  advance(140)
+  expect(dog.mode).toBe('following')
+  expect(frame.player.x - dog.x).toBeCloseTo(0.95, 1)
+  dog.whistle(frame.player)
+  expect(dog.stay).toBe(true)
+  dog.whistle(frame.player)
+  expect(dog.stay).toBe(false)
+})
+
+it.each(['water', 'rain'])('shakes once after leaving %s, then dries', source => {
+  const { dog, frame, advance, ground } = walk()
+  if (source === 'rain') frame.weather.rain = 1
+  else ground.depth = () => 0.13
+  advance(90)
+  expect(dog.wetness).toBeGreaterThan(0.55)
+  expect(dog.mode).not.toBe('shaking')
+  ground.depth = () => 0
+  frame.weather.rain = 0
+  advance()
+  expect(dog.mode).toBe('shaking')
+  advance(50)
+  expect(dog.mode).not.toBe('shaking')
+  expect(dog.wetness).toBeLessThan(0.36)
+})
+
+it.each([{ temp: -6, rain: 0 }, { temp: 9, rain: 0.75 }])('settles by a sheltered wall in $temp C', weather => {
+  const bed = { x: -4, z: 2 }
+  const { dog, frame, advance } = walk({ shelter: () => bed })
+  Object.assign(frame.weather, weather)
+  advance(510)
+  expect(dog.mode).toBe('resting')
+  expect(Math.hypot(dog.x - bed.x, dog.z - bed.z)).toBeLessThan(0.26)
+  frame.player.x = 9
+  advance()
+  expect(dog.mode).toBe('following')
+})
+
+it('grounds every step on the slope, going around a trunk and refusing deep water', () => {
+  const height = (x: number, z: number) => 5 + 0.3 * x + 0.15 * z
+  const clear = (x: number, z: number) => Math.hypot(x - 3, z) > 0.85
+  const { dog, frame, advance } = walk({ height, clear, depth: x => x > 7 ? 0.7 : 0 })
+  frame.player.x = 14
+  for (let i = 0; i < 110; i++) {
+    advance()
+    expect(dog.y).toBe(height(dog.x, dog.z))
+    expect(clear(dog.x, dog.z)).toBe(true)
+    expect(dog.x).toBeLessThanOrEqual(7)
+  }
+  expect(dog.x).toBeGreaterThan(6)
+})

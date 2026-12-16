@@ -478,7 +478,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       }) : undefined
       const fuel = fuelL()
       const key = JSON.stringify([Math.round(fuel), live?.arm.toFixed(1), live && Math.round(live.grossKg),
-        live?.baggageKg, live?.grounded, roll])
+        live?.baggageKg, live?.companionKg, live?.grounded, roll])
       if (dirty.pad || dirty.money || key !== lastPaper) pad.refresh(model, fuel, live && { ...live, roll })
       lastPaper = key
     }

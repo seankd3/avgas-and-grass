@@ -200,7 +200,8 @@ export function loadRows(sheet: Sheet, fuelL: number, live?: LiveLoad): [string,
   const arm = live?.arm ?? sheet.cg / 0.0254
   const cg = arm < (live?.forward ?? cub.cgFwd / 0.0254) ? 'FWD' : arm > (live?.aft ?? cub.cgAft / 0.0254) ? 'AFT' : 'OK'
   const loose = sheet.stowed.some(i => i.secured === false)
-  const { rear, baggage, pod } = sheet.stationKg
+  const { baggage, pod } = sheet.stationKg
+  const rear = sheet.stationKg.rear + (live?.companionKg ?? 0)
   const bags = baggage + (live?.baggageKg ?? 0)
   const overload = rear > cub.stations.rear.maxKg || bags > cub.stations.baggage.maxKg || pod > cub.stations.pod.maxKg
   const roll = live?.roll

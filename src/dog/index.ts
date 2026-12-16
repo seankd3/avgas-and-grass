@@ -1,0 +1,144 @@
+import * as T from 'three'
+import { altitude, bank, clamp, localPoint, strips } from '../land'
+import { inland } from '../worldsim'
+import type { Plane } from '../flight'
+import type { Obstacles } from '../world'
+import { hangarBay } from '../places/hangar'
+import { anchors } from '../player/anchors'
+import { dogAudio, type Sound } from './audio'
+import { Companion, dogKg, type Conditions, type Frame, type Ground } from './behavior'
+import { breath, tracks } from './effects'
+import { dogModel, type Ride } from './model'
+
+type Environment = {
+  blocked(p: T.Vector3): boolean
+  nearby?: Obstacles['nearby']
+  danger(origin: T.Vector3, range: number): Readonly<T.Vector3> | undefined
+  sound?: Sound
+}
+
+// Spruce Creek's open bay, in strip coordinates (places/buildings.ts).
+const bay = localPoint(strips[0], hangarBay.x, hangarBay.z)
+const bed = localPoint(strips[0], hangarBay.x - 7.4, hangarBay.z)
+const inside = (x: number, z: number) => Math.abs(x - bay.x) < hangarBay.width / 2 && Math.abs(z - bay.z) < hangarBay.depth / 2
+
+export function terrain(plane: T.Object3D, env: Environment): Ground {
+  const sample = new T.Vector3(), local = new T.Vector3()
+  const trunk = (o: Obstacles[number]) =>
+    Math.abs(o.x - sample.x) < o.w / 2 + 0.34 && Math.abs(o.z - sample.z) < o.d / 2 + 0.34
+  return {
+    height: (x, z) => inside(x, z) ? strips[0].y + hangarBay.floor : altitude(x, z),
+    depth: (x, z, y) => y <= 0 ? -y : inland(x, z),
+    clear(x, z, y) {
+      sample.set(x, y + 0.36, z)
+      if (env.blocked(sample) || env.nearby?.(sample, trunk)) return false
+      local.copy(sample)
+      plane.worldToLocal(local)
+      for (const { at, half } of anchors.hull) {
+        if (Math.abs(local.x - at[0]) < half[0] + 0.4 && Math.abs(local.z - at[2]) < half[2] + 0.4 &&
+          Math.abs(local.y - at[1]) < half[1] + 0.78) return false
+      }
+      return true
+    },
+    sheltered: inside,
+    shelter: player => inside(player.x, player.z) ? bed : undefined,
+  }
+}
+
+export function createDog(scene: T.Scene, aircraft: T.Object3D, env: Environment) {
+  const brain = new Companion(), model = dogModel(), { mesh } = model
+  const ground = terrain(aircraft, env), prints = tracks(scene), puff = breath(scene), audio = dogAudio(env.sound)
+  const right = new T.Vector3(), relative = new T.Vector3(), exit = new T.Vector3()
+  const ride: Ride = { bank: 0, load: 0, door: false, perk: 0 }
+  const frame: Frame = { player: exit, exit, walking: false, weather: { temp: 0, rain: 0, snow: 0 } }
+  let throttle = 0, vy = 0, hop = 0, disposed = false
+  const planted = [false, false, false, false]
+  // Bind to the world weather patch first. Reparenting into the cockpit must
+  // not pin the roaming animal's cloud shadow to the aircraft's location.
+  scene.add(mesh)
+  function woof(camera: T.Camera, delay = 0) {
+    relative.set(brain.x, brain.y + 0.6, brain.z).sub(camera.position)
+    const distance = relative.length()
+    right.set(1, 0, 0).applyQuaternion(camera.quaternion)
+    audio.play(false, distance, right.dot(relative) / Math.max(1, distance), delay)
+  }
+
+  function update(dt: number, camera: T.Camera, plane: Plane, walking: boolean, door: boolean,
+    conditions: Conditions, wetness: number, staged: boolean) {
+    if (disposed) return
+    if (staged) dt = 0
+    if (!dt || env.sound?.muted) audio.stop()
+    const wasAboard = brain.mode === 'aboard'
+    if (dt || wasAboard === walking) {
+      if (walking && wasAboard) aircraft.localToWorld(exit.set(2, 0, 1.28))
+      frame.player = camera.position
+      frame.walking = walking
+      frame.weather = conditions
+      frame.danger = walking ? env.danger(wasAboard ? exit : relative.set(brain.x, brain.y, brain.z), 55) : undefined
+      brain.step(dt, frame, ground)
+      if (dt && brain.bark) woof(camera)
+    }
+    const aboard = brain.mode === 'aboard'
+    if (dt) {
+      ride.load = clamp((plane.vy - vy) / (dt * 9.81), -1, 1)
+      ride.perk = Math.max(ride.perk * Math.exp(-dt * 3), clamp(Math.abs(plane.throttle - throttle) / dt))
+      throttle = plane.throttle
+      vy = plane.vy
+    }
+    ride.bank = plane.bank
+    ride.door = door && plane.ground && plane.groundSpeed < 0.1
+    if (aboard) {
+      if (mesh.parent !== aircraft) aircraft.add(mesh)
+      hop = 0
+      prints.clear()
+    } else {
+      if (mesh.parent !== scene) scene.add(mesh)
+      if (wasAboard && door && dt) hop = 0.52
+      hop = Math.max(0, hop - dt)
+      const { x, y, z, yaw } = brain
+      const dx = Math.sin(yaw) * 0.24, dz = Math.cos(yaw) * 0.24
+      const pitch = Math.atan2(ground.height(x - dx, z - dz) - ground.height(x + dx, z + dz), 0.48)
+      const bank = Math.atan2(ground.height(x + dz, z - dx) - ground.height(x - dz, z + dx), 0.48)
+      mesh.rotation.set(pitch, yaw, bank, 'YXZ')
+      mesh.position.set(x, y, z)
+      if (hop) {
+        aircraft.localToWorld(exit.set(0.86, 0.1, 0.38))
+        mesh.position.lerp(exit, hop / 0.52)
+        mesh.position.y += 4.9 * hop * (0.52 - hop)
+      }
+    }
+    const sheltered = !aboard && inside(brain.x, brain.z)
+    model.pose(brain, ride, sheltered ? 0 : conditions.snow, dt)
+    mesh.updateWorldMatrix(true, false)
+    const temp = conditions.temp - Math.max(0, brain.y) * 0.0065
+    puff.update(mesh, model.muzzle, brain.time, aboard ? Infinity : temp)
+    for (let i = 0; i < 4; i++) {
+      const leg = model.legs[i]
+      if (dt && leg.planted && !planted[i] && !hop && !sheltered &&
+          (conditions.snow > 0.06 || wetness > 0.32 || brain.y > 930 || Math.abs(bank(brain.x, brain.z)) < 2))
+        prints.mark(mesh, leg.paw.position, ground.height)
+      planted[i] = leg.planted
+    }
+  }
+
+  return {
+    brain, mesh, update,
+    get payload() { return brain.mode === 'aboard' ? dogKg : 0 },
+    whistle(camera: T.Camera) {
+      if (disposed || brain.mode === 'aboard') return
+      brain.whistle(camera.position)
+      audio.play(true)
+      woof(camera, 0.62)
+    },
+    snapshot: () => ({ ...brain }),
+    restore(state?: Partial<Companion>) { Object.assign(brain, state) },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      audio.stop()
+      puff.dispose()
+      prints.dispose()
+      model.dispose()
+    },
+  }
+}

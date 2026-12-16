@@ -1,0 +1,160 @@
+// Metres, seconds, +Z forward. Only plain state goes through the live reload snapshot.
+export const dogKg = 28
+export type Mode = 'aboard' | 'following' | 'exploring' | 'alert' | 'resting' | 'shaking'
+export type Point = { x: number; z: number }
+export type Ground = {
+  height(x: number, z: number): number
+  depth(x: number, z: number, y: number): number
+  clear(x: number, z: number, y: number): boolean
+  sheltered?(x: number, z: number): boolean
+  shelter(player: Point): Point | undefined
+}
+export type Conditions = { temp: number; rain: number; snow: number }
+export type Frame = {
+  player: Point
+  exit: Point
+  walking: boolean
+  weather: Conditions
+  danger?: Readonly<Point>
+}
+
+export class Companion {
+  mode: Mode = 'aboard'
+  x = 0
+  y = 0
+  z = 0
+  yaw = 0
+  speed = 0
+  stride = 0
+  time = 0
+  age = 0
+  idle = 0
+  wetness = 0
+  stay = false
+  heel = 0
+  bark = false
+  private shake = false
+  private cooldown = 0
+  private lastX = 0
+  private lastZ = 0
+  private turn = 0
+
+  whistle(player: Point) {
+    if (this.mode === 'aboard') return
+    this.stay = !this.stay && Math.hypot(player.x - this.x, player.z - this.z) < 2.1
+    this.heel = this.stay ? 0 : 12
+    this.idle = 0
+    this.enter(this.stay ? 'resting' : 'following')
+  }
+
+  private enter(mode: Mode) {
+    if (this.mode !== mode) this.age = 0
+    this.mode = mode
+  }
+
+  private land(x: number, z: number, ground: Ground, distance?: number) {
+    const y = ground.height(x, z)
+    if (distance !== undefined && Math.abs(y - this.y) > 0.095 + distance * 0.8) return false
+    if (ground.depth(x, z, y) > 0.21 || !ground.clear(x, z, y)) return false
+    this.x = x
+    this.y = y
+    this.z = z
+    return true
+  }
+
+  private walk(dt: number, ground: Ground, dx: number, dz: number, stop: number) {
+    const gap = Math.hypot(dx, dz) - stop
+    if (!dt || gap < 0.035) return
+    const target = Math.atan2(dx, dz)
+    const distance = Math.min(gap, dt * Math.min(8, 0.55 + gap * 1.3))
+    // Fan out on both sides of the direct line. Keep the chosen side while
+    // skirting a wall so a head-on approach doesn't alternate left and right.
+    for (let i = 0; i <= 10; i++) {
+      const side = (this.turn || 1) * (i % 2 ? 1 : -1)
+      const heading = target + side * Math.ceil(i / 2) * 0.38
+      const x = this.x + Math.sin(heading) * distance
+      const z = this.z + Math.cos(heading) * distance
+      if (!this.land(x, z, ground, distance)) continue
+      this.turn = i ? side : 0
+      const angle = heading - this.yaw
+      this.yaw += Math.atan2(Math.sin(angle), Math.cos(angle)) * (1 - Math.exp(-dt * 12))
+      this.speed = distance / dt
+      this.stride += Math.PI * 2 * distance / Math.min(1.55, 0.63 + this.speed * 0.13)
+      return
+    }
+  }
+
+  step(dt: number, frame: Frame, ground: Ground) {
+    const { player, exit, weather, danger } = frame
+    this.bark = false
+    this.time += dt
+    this.age += dt
+    this.cooldown = Math.max(0, this.cooldown - dt)
+    this.heel = Math.max(0, this.heel - dt)
+    this.speed = 0
+    if (!frame.walking) {
+      this.enter('aboard')
+      this.stay = this.shake = false
+      this.idle = this.heel = 0
+      this.wetness = Math.max(0, this.wetness - dt / 90)
+      return
+    }
+    if (this.mode === 'aboard') {
+      // Look for a safe landing beside the door, including when parked at the waterline.
+      let found = this.land(exit.x, exit.z, ground)
+      for (let i = 1; !found && i <= 48; i++) {
+        const r = Math.sqrt(i) * 0.56
+        found = this.land(exit.x + r * Math.sin(i * 2.4), exit.z + r * Math.cos(i * 2.4), ground)
+      }
+      if (!found) return
+      this.enter('following')
+      this.yaw = Math.atan2(player.x - this.x, player.z - this.z)
+      this.lastX = player.x
+      this.lastZ = player.z
+    }
+    if (Math.hypot(player.x - this.lastX, player.z - this.lastZ) > 0.22) {
+      this.lastX = player.x
+      this.lastZ = player.z
+      this.idle = 0
+    } else this.idle += dt
+    const wading = ground.depth(this.x, this.z, this.y) > 0.025
+    const shelter = ground.shelter(player)
+    const covered = ground.sheltered?.(this.x, this.z) ?? (shelter && Math.hypot(shelter.x - this.x, shelter.z - this.z) < 1)
+    const rain = covered ? 0 : weather.rain
+    this.wetness = wading ? 1 : Math.min(1, Math.max(0, this.wetness + dt * (rain * 0.24 - 0.016)))
+    if (this.wetness > 0.54) this.shake = true
+
+    if (danger && this.heel < 9 && Math.hypot(danger.x - this.x, danger.z - this.z) <= 55) {
+      this.bark = this.mode !== 'alert' && !this.cooldown
+      if (this.bark) this.cooldown = 6
+      this.enter('alert')
+      this.yaw = Math.atan2(danger.x - this.x, danger.z - this.z)
+      return
+    }
+    if (this.shake && !wading && rain < 0.1) {
+      this.enter('shaking')
+      if (this.age < 1.25) return
+      this.shake = false
+      this.wetness *= 0.35
+    }
+    if (this.stay) {
+      this.enter('resting')
+      return
+    }
+    const dx = player.x - this.x, dz = player.z - this.z
+    if (this.idle > 7 && !this.heel && shelter && (weather.temp - Math.max(0, this.y) * 0.0065 < 4 || weather.rain > 0.1 || this.wetness > 0.3)) {
+      const sx = shelter.x - this.x, sz = shelter.z - this.z
+      if (Math.hypot(sx, sz) < 0.25) this.enter('resting')
+      else {
+        this.enter('following')
+        this.walk(dt, ground, sx, sz, 0.14)
+      }
+    } else if (!this.heel && this.idle > 4 && Math.hypot(dx, dz) < 6) {
+      this.enter('exploring')
+      this.walk(dt, ground, dx + 3.5 * Math.sin(this.time * 0.41), dz + 2.8 * Math.cos(this.time * 0.41), 0.45)
+    } else {
+      this.enter('following')
+      this.walk(dt, ground, dx, dz, this.heel ? 0.95 : 1.7)
+    }
+  }
+}

@@ -43,7 +43,17 @@ export function emitShopMachine(
   yard.solid(x, z, width, height, depth, y, true)
 }
 
+// The cable ends and the cast panel use the same socket centres.
+export const panelSockets = { inputs: [0.17, 0.26], outputs: [0.44, 0.53, 0.62, 0.71] }
+
 function workbench(p: Parts) {
+  p.box(enamel, 0.49, 0.746, 0.31, 0.76, 0.14, 0.067, f.paint)
+  p.box(red, 0.35, 0.746, 0.35, 0.05, 0.074, 0.032, f.paint)
+  for (const x of [...panelSockets.inputs, ...panelSockets.outputs]) {
+    const rim = panelSockets.inputs.includes(x) ? ochre : cream
+    p.rod(rim, [x, 0.746, 0.343], [x, 0.746, 0.353], 0.038, 0.038, 8, f.paint)
+    p.rod(black, [x, 0.746, 0.353], [x, 0.746, 0.36], 0.028, 0.028, 8)
+  }
   for (const k of sides) {
     for (const j of sides) p.box(iron, k * 0.94, 0.41, -0.08 + j * 0.33, 0.08, 0.82, 0.08, f.paint)
     p.box(iron, k * 0.94, 1.32, -0.46, 0.055, 1.04, 0.055, f.paint)

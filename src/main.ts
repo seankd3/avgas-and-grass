@@ -309,9 +309,28 @@ Object.assign(tanks, onFoot.tanks)
 // ── end on foot ──
 // ── Building in the field (src/build): real assemblies placed anywhere, staked strips, the multimeter. ──
 const hangarAt = localPoint(strips[0], hangarBay.x, hangarBay.z)
-const outfit = { model: career.model, plane: () => p, home: hangarAt, held: onFoot.heldFreight, toolbox: onFoot.hasToolbox }
+const outfit = {
+  model: career.model,
+  plane: () => p,
+  home: hangarAt,
+  held: onFoot.heldFreight,
+  toolbox: onFoot.hasToolbox,
+  drawFuel: onFoot.drawFuel,
+  hangarPose(x: number, z: number, turns: number) {
+    const strip = strips[0]
+    return {
+      ...localPoint(strip, hangarBay.x + x, hangarBay.z + z),
+      y: strip.y + hangarBay.floor,
+      yaw: (turns * Math.PI) / 2 - Math.atan2(strip.sin, strip.cos),
+    }
+  },
+}
 const field = createField({
   outfit,
+  shopAudio: () => {
+    const ctx = sound.context, bus = sound.bus('environment')
+    return ctx && bus ? { ctx, bus } : undefined
+  },
   scene,
   camera,
   canvas,
@@ -1780,7 +1799,8 @@ function frame(now: number) {
   }
   updateCamera()
   stageLock?.afterCamera?.(camera)
-  field.frame(modal ? 0 : dt)
+  // The title scene still animates. Leave production and fuel use frozen.
+  field.frame(modal ? 0 : dt, freeze ? 0 : dt)
   const frostNow = mode === 'home' || modal ? 0 : Math.round(onFoot.body.cues.frost * 100) / 100
   if (frostNow !== frostShown) frost.style.opacity = String((frostShown = frostNow))
   onFoot.posePilot(mode === 'flight' && cockpit, mode === 'walk', modal ? 0 : dt)

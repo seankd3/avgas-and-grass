@@ -24,7 +24,7 @@ export function lcd(r: Reading | null): string[] {
   if (r.powerW !== undefined || r.rpm !== undefined) lines.push(`${fmt(r.powerW, ' W', 0)}  ${fmt(r.rpm, ' rpm', 0)}`)
   lines.push(`${fmt(r.temperatureC, '°C', 1)}  heat ${fmt(r.heatW ?? 0, ' W', 0)}`)
   lines.push(`SF ${Number.isFinite(r.safetyFactor) ? (r.safetyFactor > 99 ? '>99' : r.safetyFactor.toFixed(2)) : '∞'}` +
-    (r.fuelKg !== undefined ? `  wood ${r.fuelKg.toFixed(1)} kg` : r.stateOfCharge !== undefined ? `  SOC ${Math.round(r.stateOfCharge * 100)}%` : ''))
+    (r.fuelL !== undefined ? `  fuel ${r.fuelL.toFixed(2)} L` : r.fuelKg !== undefined ? `  wood ${r.fuelKg.toFixed(1)} kg` : r.stateOfCharge !== undefined ? `  SOC ${Math.round(r.stateOfCharge * 100)}%` : ''))
   if (r.failure) lines.push('! ' + r.failure)
   return lines
 }

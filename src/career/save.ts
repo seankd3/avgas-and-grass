@@ -6,6 +6,7 @@ import { freshStory } from './plot'
 import { normalize } from '../sim/damage'
 import { capacity } from '../systems/electrics'
 import { readWear } from '../systems/maintenance'
+import { readFloor } from '../build/power'
 import { validParcel } from '../build/outfit'
 import { readBuilds, readStrips } from '../build/state'
 
@@ -106,6 +107,7 @@ function validate(s: CareerState): CareerState {
   if (!Array.isArray(s.discoveries) || !s.discoveries.every(id => typeof id === 'string')) delete s.discoveries
   // Each build's assembly is re-validated part by part; a malformed build or strip is dropped, not the save.
   s.builds = readBuilds(s.builds)
+  if (s.shopFloor) s.shopFloor = readFloor(s.shopFloor)
   s.customStrips = readStrips(s.customStrips)
   // Fields added within a version default from a fresh career. Saves from before systems wear was
   // kept hold a machine fresh from its annual.

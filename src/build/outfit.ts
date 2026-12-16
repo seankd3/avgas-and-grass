@@ -1,9 +1,21 @@
 // A packed machine is ordinary freight. Once erected, the field assembly is
 // the only record of it. No global unlocks or second inventory to reconcile.
+import { readDrive, suppliedL, type Drive } from './power'
+import { avgasKgPerL } from '../player/fuel'
 import { stationFor } from '../career/loadsheet'
 import type { Career, Cargo } from '../career/model'
 import { compileAssembly, deserializeAssembly, toDocument, type Assembly } from '../engineering'
-import { equipment, machineType, stockKg, stockPrice, toolId, tools, type Tool, type Job } from './equipment'
+import {
+  equipment,
+  machineType,
+  needsMachining,
+  stockKg,
+  stockPrice,
+  toolId,
+  tools,
+  type Tool,
+  type Job,
+} from './equipment'
 import type { Blueprint, PlacedBuild } from './state'
 
 type Point = { x: number; z: number }
@@ -17,6 +29,8 @@ export type Outfit = {
   home: Point
   held: () => string | undefined
   toolbox?: () => boolean
+  drawFuel?: (litres: number) => number
+  hangarPose?: (x: number, z: number, turns: number) => import('./state').WorldPose
 }
 export const inHangar = (d: Outfit, at: Point) => distance(d.home, at) < 65
 export const atPlane = (d: Outfit, at: Point) => distance(d.plane(), at) < 8
@@ -35,7 +49,6 @@ export function shopAt(d: Outfit, at: Point, builds: readonly PlacedBuild[]) {
   const home = inHangar(d, at)
   const local = builds.filter((b) => machineType(b.blueprint) && distance(b.pose, at) <= 12)
   const present = local.map((b) => machineType(b.blueprint)!)
-  const watts = present.filter((t) => t === 'generator').length * -equipment.generator.watts
   const supply = parcels(d).filter(
     (c) =>
       c.spec.job === stock &&
@@ -43,15 +56,15 @@ export function shopAt(d: Outfit, at: Point, builds: readonly PlacedBuild[]) {
       (c.at === 'ground' ? distance(at, c) <= 12 : c.at === 'aboard' && atPlane(d, at)),
   )
   const kg = supply.reduce((total, c) => total + c.spec.kg, 0)
-  return { home, local, present, watts, supply, kg }
+  return { home, local, present, supply, kg }
 }
 export function shortage(job: Job, shop: ReturnType<typeof shopAt>) {
   const missing = shop.home
     ? []
     : job.needed.filter((t) => !shop.present.includes(t)).map((t) => equipment[t].name)
-  if (!shop.home && job.watts > shop.watts) missing.push(job.watts - shop.watts + ' W more power')
   if (job.kg > shop.kg) missing.push(job.kg - shop.kg + ' kg more stock')
-  return missing.length ? 'Need ' + missing.join(' · ') : undefined
+  if (missing.length) return 'Need ' + missing.join(' · ')
+  if (needsMachining(job)) return 'Machine a kit first · O → Build from drawings'
 }
 
 function crate(m: Career, at: Point, job: string, label: string, kg: number, m3: number, drawing?: Assembly) {
@@ -65,9 +78,27 @@ function crate(m: Career, at: Point, job: string, label: string, kg: number, m3:
   m.events.push({ type: 'spawn', cargo: c })
   return c
 }
-export function packTool(m: Career, t: Tool, at: Point) {
+// The generator's catalog weight includes the two litres shipped in its tank.
+function weight(t: Tool, d?: Drive) {
+  return equipment[t].kg + (t === 'generator' && d ? (d.fuelL - suppliedL) * avgasKgPerL : 0)
+}
+function transport(t: Tool, d?: Drive) {
+  const packed = readDrive(t, d)
+  delete packed.batch
+  delete packed.lead
+  packed.on = false
+  packed.rpm = 0
+  return packed
+}
+export function packTool(m: Career, t: Tool, at: Point, drive?: Drive) {
   const item = equipment[t]
-  return crate(m, at, toolId(t), item.name, item.kg, item.m3)
+  const c = crate(m, at, toolId(t), item.name, weight(t, drive), item.m3)
+  c.drive = transport(t, drive)
+  return c
+}
+export function finishedKit(m: Career, at: Point, name: string, drawing: Assembly) {
+  const item = orderInfo({ name, id: 'finished', make: () => drawing })
+  return crate(m, at, kit, item.name, item.kg, item.m3, drawing)
 }
 export type Order = Tool | 'stock' | Blueprint
 export function orderInfo(order: Order) {
@@ -146,6 +177,7 @@ export function validParcel(id: string, c: Cargo) {
     )
       return false
     const t = machineType(c.spec.job)
+    if (t && c.drive) c.drive = transport(t, c.drive)
     const plan = packed(c)
     if (!t && !plan && c.spec.job !== stock) return false
     if (plan) {
@@ -160,7 +192,7 @@ export function validParcel(id: string, c: Cargo) {
       item.m3 === c.spec.m3 &&
       (c.spec.job === stock
         ? Number.isInteger(c.spec.kg) && c.spec.kg > 0 && c.spec.kg <= stockKg
-        : c.spec.kg === item.kg)
+        : c.spec.kg === (t ? weight(t, c.drive) : item.kg))
     )
   } catch {
     return false

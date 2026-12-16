@@ -1,6 +1,8 @@
 import { compileAssembly } from '../engineering'
 import type { Field } from './index'
-import { equipment, machineType, requirements, tools, workList } from './equipment'
+import { label, range, type Action } from './plant'
+import { leads, manual, off, reach, stage, steps, tankL, type Station } from './power'
+import { equipment, machineType, needsMachining, requirements, tools, workList, type Job } from './equipment'
 import { atPlane, orderInfo, parcels, shortage, type Order, type Outfit } from './outfit'
 
 type Choice = [string, () => void]
@@ -8,14 +10,28 @@ type Show = (title: string, copy: string, choices: Choice[]) => void
 
 /** The pilot's work order. Read location, cargo and the actual saved drawings
  * on each visit. The only way to erect a machine is through the normal ghost. */
-export function orders(field: Field, out: Outfit, show: Show, close: () => void, message = '') {
+export function orders(
+  field: Field,
+  out: Outfit,
+  show: Show,
+  close: () => void,
+  message = '',
+  focus?: string,
+) {
   const desk = field.orders()
   const { at, site } = desk
   const account = out.model()
   const plane = atPlane(out, at)
   const total = account.sheet()
   const stock = site.kg + ' kg stock'
-  const power = site.home ? 'Mains' : site.watts + ' W'
+  const plant = desk.plant
+  const localMachines = plant.local(at)
+  const panels = localMachines.filter((s) => s.tool === 'bench')
+  const power = site.home
+    ? 'Mains'
+    : panels.length
+      ? panels.length + ' panel' + (panels.length === 1 ? '' : 's')
+      : 'No panel'
   const status = [
     site.home ? 'Spruce Creek' : 'Field site',
     stock,
@@ -67,8 +83,164 @@ export function orders(field: Field, out: Outfit, show: Show, close: () => void,
       actions,
     )
   }
+  function batchText(s: Station) {
+    const b = s.drive.batch
+    if (!b) return ''
+    const op = stage(b)
+    const done = Math.floor((b.done / op.work) * 100)
+    return (
+      b.name +
+      ' · ' +
+      (b.stage + 1) +
+      '/' +
+      steps(b).length +
+      ' · ' +
+      equipment[op.tool].name +
+      ' ' +
+      done +
+      '% · ' +
+      plant.status(s)
+    )
+  }
+  function panel() {
+    const summary = panels.map((s) => {
+      const r = plant.readings.get(s.id) ?? off()
+      return [
+        label(s) +
+          ' · ' +
+          r.volts.toFixed(1) +
+          ' V / ' +
+          r.amps.toFixed(1) +
+          ' A / ' +
+          Math.round(r.watts) +
+          ' W',
+        batchText(s),
+      ]
+        .filter(Boolean)
+        .join('\n')
+    })
+    page(
+      'Power & machinery',
+      [
+        ...summary,
+        'Connect each tool and generator to the same bench. Start the generator, then return to the field to run time.',
+      ].join('\n'),
+      localMachines.map((s) => [label(s) + ' · ' + plant.status(s), () => machine(s)]),
+    )
+  }
+  function machine(s: Station) {
+    const d = s.drive
+    const r = plant.readings.get(s.id) ?? off()
+    const parent = plant.panelOf(s)
+    const active = plant.workpiece(s)
+    const line = [plant.status(s), message]
+    const buttons: Choice[] = []
+    const act = (action: Action) => () => orders(field, out, show, close, desk.operate(s.id, action), s.id)
+    if (!manual(s.tool)) {
+      line.push(
+        r.volts.toFixed(1) +
+          ' V  /  ' +
+          r.amps.toFixed(2) +
+          ' A  /  ' +
+          Math.round(r.watts) +
+          ' W  /  ' +
+          Math.round(d.tempC) +
+          ' °C',
+      )
+      if (s.tool !== 'bench')
+        line.push(
+          (s.tool === 'welder' ? '' : Math.round(d.rpm) + ' rpm · ') +
+            Math.round(d.overload * 100) +
+            '% breaker heat · ' +
+            r.loss.toFixed(1) +
+            ' W lead loss',
+        )
+    }
+    if (s.tool === 'generator') {
+      line.push('Tank ' + d.fuelL.toFixed(3) + ' / ' + tankL + ' L · 1.5 kW inverter')
+      if (!d.on)
+        buttons.push([site.home ? 'Fill from can or buy fuel · $3/L' : 'Fill from held can', act('refuel')])
+    }
+    if (d.trip) buttons.push(['Reset breaker', act('operate')])
+    else if (manual(s.tool)) {
+      if (active)
+        buttons.push(active.paused ? ['Resume feed', act('pause')] : ['Pump one stroke', act('operate')])
+    } else if (s.tool === 'bench' || active) {
+      if (active) buttons.push([active.paused ? 'Resume feed' : 'Pause feed', act('pause')])
+    } else
+      buttons.push([d.on ? 'Stop' : s.tool === 'generator' ? 'Start generator' : 'Test run', act('operate')])
+    if (s.tool === 'bench') {
+      line.push(batchText(s), ...plant.panels.get(s.id)!.map((v) => label(v) + ' · ' + plant.status(v)))
+    } else if (parent) {
+      line.push(
+        'To ' + label(parent) + (manual(s.tool) ? '' : ' · ' + leads[d.lead!.kind].awg + ' AWG'),
+        batchText(parent),
+      )
+      if (!s.fixed) buttons.push([manual(s.tool) ? 'Unassign' : 'Unplug', act('unplug')])
+    } else {
+      for (const b of panels.filter((p) => !p.fixed)) {
+        const dist = range(s.pose, b.pose).toFixed(1) + ' m'
+        if (manual(s.tool)) {
+          if (reach(s, b, 'heavy'))
+            buttons.push(['Assign to ' + label(b), act({ bench: b.id, kind: 'heavy' })])
+          continue
+        }
+        if (plant.outlet(s, b) === undefined) {
+          line.push(
+            label(b) + (s.tool === 'generator' ? ' · both inlets occupied' : ' · all outlets occupied'),
+          )
+          continue
+        }
+        for (const kind of ['heavy', 'light'] as const) {
+          const l = leads[kind]
+          if (reach(s, b, kind))
+            buttons.push([
+              'Connect ' + label(b) + ' · ' + l.awg + ' AWG / ' + l.length + ' m / ' + l.amps + ' A',
+              act({ bench: b.id, kind }),
+            ])
+        }
+        line.push(label(b) + ' · ' + dist + ' away')
+      }
+      line.push(
+        manual(s.tool)
+          ? 'Place within 12 m of a portable bench.'
+          : 'Keep 1.5 m of cord for the drops. Both leads come with the machine.',
+      )
+    }
+    buttons.push(['Power & machinery', panel], ['Return to field', close])
+    page(label(s), line.filter(Boolean).join('\n'), buttons)
+  }
+  const focused = localMachines.find((s) => s.id === focus)
+  if (focused) return machine(focused)
+  function machining(bp: NonNullable<(typeof desk.swaps)[number]['order']>, job: Job) {
+    const lines = [workList(job), status]
+    const choices: Choice[] = []
+    for (const bench of panels) {
+      const reason = plant.check(at, bench.id, job)
+      if (reason) lines.push(label(bench) + ' · ' + reason)
+      else
+        choices.push([
+          'Start at ' + label(bench),
+          () => {
+            const result = desk.machine(bench.id, bp)
+            close()
+            field.notice(result)
+          },
+        ])
+    }
+    if (!panels.length) lines.push('Set up a folding workbench first.')
+    if (localMachines.length) choices.push(['Power & machinery', panel])
+    if (site.home) choices.push(['Order as a packed kit', () => purchase(bp)])
+    lines.push(
+      'Stock is charged once at start. Collect your finished kit beside the bench. Time runs in the field.',
+    )
+    page(bp.name, lines.join('\n'), choices)
+  }
   const actions: Choice[] = []
-  if (desk.inspect) {
+  if (localMachines.length) actions.push(['Power & machinery', panel])
+  const target = localMachines.find((s) => s.id === desk.inspect?.build)
+  if (target) actions.unshift(['Operate · ' + label(target), () => machine(target)])
+  if (desk.inspect && !target) {
     const r = desk.inspect
     actions.push([
       'Inspect · ' + r.name,
@@ -94,20 +266,36 @@ export function orders(field: Field, out: Outfit, show: Show, close: () => void,
             continue
           }
           const item = orderInfo(s.order!)
+          if (needsMachining(s.job!)) {
+            service.push(['Machine spare · ' + s.name, () => machining(s.order!, s.job!)])
+            continue
+          }
           if (!s.why) service.push(['Make and fit · ' + s.name + ' · ' + workList(s.job!), swap(s.id)])
           else readings.push(s.name + ' · ' + s.why)
-          if (site.home) service.push(['Order made · ' + s.name + ' · ' + item.kg + ' kg / $' + item.price, () => purchase(s.order!)])
+          if (site.home)
+            service.push([
+              'Order made · ' + s.name + ' · ' + item.kg + ' kg / $' + item.price,
+              () => purchase(s.order!),
+            ])
         }
         if (desk.brace) {
           const b = desk.brace
           readings.push(
-            'A temporary brace of raw stock carries a third of the sound part\'s load · braced SF ' + b.safetyFactor.toFixed(2) + ' in this weather' +
+            "A temporary brace of raw stock carries a third of the sound part's load · braced SF " +
+              b.safetyFactor.toFixed(2) +
+              ' in this weather' +
               (b.why ? ' · ' + b.why : ''),
           )
-          if (!b.why) service.push(['Improvise a temporary brace · ' + b.kg + ' kg stock · no drawing', () => orders(field, out, show, close, desk.fitBrace())])
+          if (!b.why)
+            service.push([
+              'Improvise a temporary brace · ' + b.kg + ' kg stock · no drawing',
+              () => orders(field, out, show, close, desk.fitBrace()),
+            ])
         }
         if (r.damaged && !desk.swaps.length && !desk.spare)
-          readings.push('No Workshop drawing fits here. Draw the part with the same size and holes, or draw the whole build again.')
+          readings.push(
+            'No Workshop drawing fits here. Draw the part with the same size and holes, or draw the whole build again.',
+          )
         page(r.name, readings.join('\n'), service)
       },
     ])
@@ -147,6 +335,7 @@ export function orders(field: Field, out: Outfit, show: Show, close: () => void,
           bp.name,
           () => {
             const job = requirements(compileAssembly(bp.make()))
+            if (needsMachining(job)) return machining(bp, job)
             const why = shortage(job, site)
             const jobs: Choice[] = []
             if (!why) jobs.push(['Fabricate here', () => place(bp.id)])
@@ -214,7 +403,7 @@ export function orders(field: Field, out: Outfit, show: Show, close: () => void,
   actions.push(['Return to field', close])
   const note = site.home
     ? 'All shop tools available. Order stock to make a drawing here, or load a kit for the next strip.'
-    : 'Set up a bench. Keep machines, generators and stock within 12 m of your work position. Two generators can share the load.'
-  const used = site.present.map((t) => equipment[t].name).join(' · ')
+    : 'Wire a generator and tools to a bench under Power & machinery. Keep stock within 12 m.'
+  const used = panels.map(batchText).filter(Boolean).join('\n')
   show('Field workshop', [status, message, used, note].filter(Boolean).join('\n'), actions)
 }

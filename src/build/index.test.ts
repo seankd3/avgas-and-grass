@@ -7,13 +7,14 @@ import { baseline } from '../wilderness/seasons'
 import { strips } from '../land'
 import { createField, type FieldDeps } from './index'
 import { type Solid } from './render'
-import { addNode, battery, cabinPowerHeatingBlueprint, cargoRackBlueprint, cargoWinchBlueprint, compileAssembly, emptyAssembly, partNode, rotate, toDocument, type Vec3 } from '../engineering'
+import { addNode, battery, cabinPowerHeatingBlueprint, squareTube, cargoRackBlueprint, cargoWinchBlueprint, compileAssembly, emptyAssembly, partNode, rotate, toDocument, type Vec3 } from '../engineering'
 import { button, Xbox } from '../gamepad'
 import { presets } from '../workshop/design'
 import { sampleFront } from '../weather/fronts'
-import { partKit, raycastField, snapOn } from './attach'
+import { attach, partKit, raycastBuild, raycastField, snapOn } from './attach'
 import { doorsOf, openDoorPose } from './door'
-import { blueprint, bounds, compiledOf, fieldFromJSON, fieldToJSON, FIREBOX_KG, halfExtents, toWorld } from './state'
+import { blueprint, bounds, compiledOf, emptyField, fieldFromJSON, fieldToJSON, FIREBOX_KG, halfExtents, place, toWorld } from './state'
+import { orderInfo } from './outfit'
 import { type WorkshopFile } from './workshop'
 import { shopMachineFootprint } from '../places/machines'
 import type { CustomStrip, PlacedBuild } from './state'
@@ -457,6 +458,120 @@ describe('building in the field', () => {
 // The Workshop's file as /workshop.html leaves it: the bench drawing, the named drawings and the course.
 const workshopFile = (slots: [string, unknown][]) =>
   JSON.stringify({ draft: toDocument(cargoRackBlueprint()), slots, course: 'bench' })
+
+describe('a damaged rack takes one new rail', () => {
+  const broke = { status: 'failed', cause: '6061-T6 aluminium broke in bending: 428 MPa past its 319 MPa ultimate strength' } as const
+  const bent = { status: 'yielded', cause: '6061-T6 aluminium yielded in bending (permanent bend): 290 MPa past its 276 MPa yield' } as const
+  /** A cargo rack with a battery and a switched-off lamp, both rails damaged by snow. */
+  function damagedRack(at: { x: number; z: number }): PlacedBuild {
+    let f = place(emptyField(), 'rack', 'Cargo rack', blueprint('rack')!.make(), { x: at.x, y: 30.06, z: at.z, yaw: 0 }).field
+    for (const [kit, x, z] of [['battery', 0.58, 0], ['lamp', -0.58, 0.15]] as const) {
+      const b = f.builds[0]
+      const a = attach(f, raycastBuild(b, toWorld(b.pose, [x, 0.8, z]), [0, -1, 0], 2)!, partKit(kit)!)
+      expect(a.attachment.ok).toBe(true)
+      f = a.field
+    }
+    return { ...f.builds[0], switches: { 'lamp-1-switch-1': false }, structural: { 'rail-right': broke, 'rail-left': bent } }
+  }
+  /** A single 4130 rail, 2.1 mm wall, saved in the Workshop as a named drawing. */
+  const steelRail = () => {
+    const spec = squareTube({ sideMm: 25.4, wallMm: 2.1, lengthM: 1.2, material: 'steel-4130', holeMm: 6.35, holes: 4 })
+    return { text: JSON.stringify({ slots: [['4130 rail', toDocument(addNode(emptyAssembly('4130 rail'), partNode('rail', spec)))]] }) }
+  }
+  function setup() {
+    const career = new Career(places, freshState(42), { altitude: flat })
+    const home = { x: 3000, z: 3000 }
+    const plane = { ...home }
+    const out: Outfit = { model: () => career, plane: () => plane, home, held: () => undefined }
+    const r = rig(undefined, steelRail(), out)
+    const away = { x: home.x + 500, z: home.z }
+    const go = (p: { x: number; z: number }) => ((plane.x = p.x), (plane.z = p.z), (r.feet.x = p.x), (r.feet.z = p.z))
+    const rack = () => r.store.builds.find((b) => b.blueprint === 'rack')!
+    /** Look at a part of the rack from 1.5 m off its right side. */
+    const look = (path: string) => {
+      const b = rack()
+      const p = toWorld(b.pose, compiledOf(b).byPath.get(path)!.pose.position)
+      r.camera.position.set(p[0], p[1], p[2] + 1.5)
+      r.camera.lookAt(p[0], p[1], p[2])
+      r.camera.updateMatrixWorld()
+      r.field.frame(1 / 60)
+      return r.field.orders()
+    }
+    return { career, r, go, home, away, rack, look, out }
+  }
+
+  test('made from a Workshop drawing: refused at a bare strip, fitted at an equipped outpost, and nothing else changes', () => {
+    const { career, r, go, home, away, rack, look } = setup()
+    go(away)
+    r.store.builds = [damagedRack({ x: away.x, z: away.z - 3 })]
+    r.field.frame(1 / 60)
+    const charge = r.field.api.machines.remembered(rack().id)!.electrical!['battery-1'].ah!
+    let desk = look('rail-right')
+    expect(desk.inspect?.path).toBe('rail-right')
+    expect(desk.inspect?.failure).toBe(broke.cause)
+    expect(desk.swaps.map((s) => [s.name, s.kind])).toEqual([['4130 rail', 'drawing']])
+    // A bare strip: no bench, no stock. Refused, and nothing moves.
+    expect(desk.swaps[0].job).toEqual({ needed: ['bench'], watts: 0, kg: 2 })
+    expect(desk.swaps[0].why).toBe('Need Folding workbench · 2 kg more stock')
+    const before = rack()
+    expect(desk.swap('workshop:4130 rail')).toBe('Need Folding workbench · 2 kg more stock')
+    expect(rack().document).toBe(before.document)
+    expect(rack().structural).toEqual({ 'rail-right': broke, 'rail-left': bent })
+    expect(career.sheet().payloadKg).toBe(0)
+
+    // Fly in a bench and a crate of stock, and set the bench up beside the rack.
+    go(home)
+    expect(r.field.orders().buy('bench', true)).toBe(true)
+    expect(r.field.orders().buy('stock', true)).toBe(true)
+    go(away)
+    expect(r.field.api.place('outfit:bench', { x: away.x + 3, z: away.z, yaw: 0 }).ok).toBe(true)
+    expect(career.sheet().payloadKg).toBe(25)
+    desk = look('rail-right')
+    expect(desk.swaps[0].why).toBeUndefined()
+    expect(desk.swap('workshop:4130 rail')).toMatch(/^Fitted a .*4130.* as rail-right$/)
+    expect(career.sheet().payloadKg).toBe(23)
+    const now = rack()
+    expect(compiledOf(now).issues.filter((i) => i.severity === 'error')).toEqual([])
+    expect(compiledOf(now).byPath.get('rail-right')!.spec.material).toBe('steel-4130')
+    expect(compiledOf(now).byPath.get('rail-left')!.spec.material).toBe('al-6061-t6')
+    expect(now.pose).toEqual(before.pose)
+    expect(now.structural).toEqual({ 'rail-left': bent })
+    expect(now.switches).toEqual({ 'lamp-1-switch-1': false })
+    expect(now.electrical!['battery-1'].ah).toBeCloseTo(charge, 6)
+    // The new rail is sound, so the desk offers no more swaps for it; the bent one still reads bent.
+    expect(look('rail-right').inspect?.failure).toBeUndefined()
+    expect(look('rail-right').swaps).toEqual([])
+    expect(fieldFromJSON(fieldToJSON({ builds: r.store.builds, strips: [] })).builds.find((b) => b.blueprint === 'rack')!.structural).toEqual({ 'rail-left': bent })
+    r.field.dispose()
+  })
+
+  test('ordered made at Spruce Creek: a 2 kg rail flies in lighter than a whole rack or the shop to make it', () => {
+    const { career, r, go, home, away, rack, look, out } = setup()
+    go(home)
+    const drawing = r.field.orders().workshop[0]
+    const one = orderInfo(drawing), whole = orderInfo(blueprint('rack')!)
+    expect(one.kg).toBe(2)
+    expect(whole.kg).toBe(3)
+    expect(one.price).toBeLessThan(whole.price)
+    // Making it on site means carrying the shop: a 14 kg bench and a 25 kg crate of stock.
+    expect(orderInfo('bench').kg + orderInfo('stock').kg).toBe(39)
+    expect(r.field.orders().buy(drawing, true)).toBe(true)
+    expect(career.sheet().payloadKg).toBe(2)
+
+    go(away)
+    r.store.builds = [damagedRack({ x: away.x, z: away.z - 3 })]
+    const desk = look('rail-right')
+    const crate = desk.swaps.find((s) => s.kind === 'crate')!
+    expect(crate.name).toBe('4130 rail')
+    expect(desk.swaps.find((s) => s.kind === 'drawing')!.why).toMatch(/workbench/)
+    expect(desk.swap(crate.id)).toMatch(/^Fitted a .* as rail-right$/)
+    expect(career.sheet().payloadKg).toBe(0)
+    expect(parcels(out)).toEqual([])
+    expect(rack().structural).toEqual({ 'rail-left': bent })
+    expect(compiledOf(rack()).byPath.get('rail-right')!.spec.material).toBe('steel-4130')
+    r.field.dispose()
+  })
+})
 
 describe('Workshop drawings in the field', () => {
   test('a Workshop drawing goes up like a blueprint: grounded, live in the weather, switched, probed and kept', () => {

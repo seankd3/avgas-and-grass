@@ -39,6 +39,7 @@ import {
 } from './state'
 import { type Extent, extentOf, footprintsOverlap } from './shop'
 import { gradeSite, STAKE, stripName, syncStrips } from './strips'
+import { fitPart, partOrder, replacePart } from './repair'
 import { addWorkshopDrawing, type WorkshopBlueprint, workshopBlueprints } from './workshop'
 
 export type FieldDeps = {
@@ -622,6 +623,20 @@ export function createField(d: FieldDeps) {
       const inspect = hit && machines.read(hit.build.id, hit.path)
       const spare = hit && machines.service(hit.build.id, hit.path)
       const ready = items.filter((it) => machineType(it.id) || it.id.startsWith('packed:'))
+      // A damaged part takes a new one: made here from a Workshop drawing, ordered made, or out of a crate.
+      const swaps: { id: string; name: string; kind: 'drawing' | 'crate'; job?: Job; why?: string; order?: Blueprint }[] = []
+      if (hit && inspect?.failure) {
+        for (const bp of workshop) {
+          const fit = fitPart(hit.build, hit.path, bp.make())
+          if (!fit.ok) continue
+          const work = requirements(compileAssembly(fit.alone))
+          swaps.push({ id: bp.id, name: bp.name, kind: 'drawing', job: work, why: shortage(work, site), order: partOrder(fit) })
+        }
+        for (const c of nearby(out, at)) {
+          const bp = packed(c)
+          if (bp && fitPart(hit.build, hit.path, bp.make()).ok) swaps.push({ id: bp.id, name: c.spec.label, kind: 'crate' })
+        }
+      }
       return {
         site,
         at,
@@ -630,6 +645,26 @@ export function createField(d: FieldDeps) {
         all: field.builds,
         inspect,
         spare,
+        swaps,
+        /** Fit a new part in place of the one inspected, from a Workshop drawing (made here) or a crate. */
+        swap(id: string): string {
+          if (!hit) return 'Inspect the part again'
+          rememberAll(false)
+          const b = field.builds.find((x) => x.id === hit.build.id)
+          if (!b) return 'Inspect the part again'
+          const crate = nearby(out, at).find((c) => 'packed:' + c.spec.id === id)
+          const bp = crate ? packed(crate) : workshop.find((w) => w.id === id)
+          if (!bp) return 'Crate or drawing unavailable'
+          const fit = fitPart(b, hit.path, bp.make())
+          if (!fit.ok) return "It won't fit: " + fit.reason
+          const why = crate ? unpack(out, at, id) : consume(out, at, field.builds, requirements(compileAssembly(fit.alone)))
+          if (why) return why
+          commit(replacePart(field, b.id, hit.path, fit.assembly))
+          machines.renew(b.id, hit.path)
+          rememberAll(true)
+          if (crate) restock()
+          return `Fitted a ${fit.part.name} as ${hit.path}`
+        },
         repair() {
           if (!spare || !hit || !field.builds.includes(hit.build)) return 'Inspect the part again'
           const needed: Job = { kg: spare.kg, watts: 0, needed: out.toolbox?.() ? [] : ['bench'] }
@@ -676,7 +711,8 @@ export function createField(d: FieldDeps) {
         rightHeld = 0
         rightHold = false
       }
-      machines.step(dt, weather, (b) => Math.hypot(b.pose.x - d.camera.position.x, b.pose.z - d.camera.position.z) < 400)
+      // Something gave way: keep it in the save now, not at the next 15 s fold.
+      if (machines.step(dt, weather, (b) => Math.hypot(b.pose.x - d.camera.position.x, b.pose.z - d.camera.position.z) < 400)) rememberAll(true)
       const c = d.conditions()
       view.update(dt, machines, { x: c.wx, z: c.wz }, d.camera.position)
       if ((rememberAt -= dt) <= 0) {

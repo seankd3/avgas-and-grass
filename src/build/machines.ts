@@ -1,12 +1,13 @@
 // Every placed build runs as one live engineering machine (createMachineRuntime), fed the weather
 // where it stands. This is where the field's physics meets the pilot: the multimeter reads its
 // probe, a stove or heater warms whoever stands near it by what it really radiates, and a shelter's
-// air is as warm as its heat balance makes it. Headless and pure.
+// air is as warm as its heat balance makes it. A member or joint the load check finds yielded or
+// broken stays damaged until its part is replaced, whatever the weather does next. Headless and pure.
 
-import { createMachineRuntime, type Env, type MachineRuntime, type Probe, rotate, type Vec3 } from '../engineering'
+import { type CompiledAssembly, createMachineRuntime, type Env, type MachineRuntime, type Probe, rotate, type Vec3 } from '../engineering'
 import { equipment, machineType } from './equipment'
 import { shopMachineId } from './shop'
-import { type ElectricalCondition, assemblyOf, type FieldState, FIREBOX_KG, halfExtents, type PlacedBuild, toLocal, toWorld } from './state'
+import { type ElectricalCondition, type StructuralDamage, assemblyOf, touches, type FieldState, FIREBOX_KG, halfExtents, type PlacedBuild, toLocal, toWorld } from './state'
 
 const SIGMA = 5.670374e-8
 /** Longest interval one machine step advances, s (a frame hitch must not leap an hour of physics). */
@@ -44,7 +45,11 @@ export type Emitter = { readonly build: string; readonly path: string; readonly 
 /** Inside a shelter: its air temperature, and the build. */
 export type Shelter = { readonly build: string; readonly airTempC: number }
 
-type Live = { readonly build: PlacedBuild; readonly rt: MachineRuntime; lag: number; env: Weather }
+type Live = { readonly build: PlacedBuild; readonly rt: MachineRuntime; lag: number; env: Weather; readonly damage: Map<string, StructuralDamage> }
+
+const present = (c: CompiledAssembly, where: string) => c.byPath.has(where) || c.connections.some((x) => x.id === where)
+/** The structure check as the meter reads it: the build's own weather, wind to the half metre per second. */
+const check = (m: Live) => m.rt.loads({ windSpeedMs: Math.round((m.env.windSpeedMs ?? 0) * 2) / 2 })
 
 /** The parts of a runtime that can be lifted onto a rebuilt one, by part path. */
 function carry(from: MachineRuntime, to: MachineRuntime) {
@@ -69,9 +74,12 @@ function carry(from: MachineRuntime, to: MachineRuntime) {
 
 export function createMachines() {
   const live = new Map<string, Live>()
+  let turn = 0
 
   function start(b: PlacedBuild, env: Weather, old?: Live): Live {
     const rt = createMachineRuntime(assemblyOf(b), { maxSubstepS: SUBSTEP_S, env })
+    const damage = new Map<string, StructuralDamage>()
+    for (const [where, d] of old ? old.damage : Object.entries(b.structural ?? {})) if (present(rt.compiled, where)) damage.set(where, d)
     if (old) carry(old.rt, rt)
     else {
       for (const [path, condition] of Object.entries(b.electrical ?? {})) {
@@ -90,7 +98,22 @@ export function createMachines() {
       const i = rt.model.elementOf.get(path)
       if (i !== undefined && rt.model.elements[i].spec.kind === 'switch') rt.state.closed[i] = on ? 1 : 0
     }
-    return { build: b, rt, lag: 0, env }
+    return { build: b, rt, lag: 0, env, damage }
+  }
+
+  /** Record what the load check finds yielded or broken now. True when something new gave way. */
+  function audit(m: Live) {
+    const r = check(m)
+    let broke = false
+    for (const f of r.failures) {
+      // An unanchored or free-to-move design is how it was drawn, not damage done to it.
+      if ((f.status !== 'yielded' && f.status !== 'failed') || r.unsupported.includes(f.where) || r.mechanisms.includes(f.where)) continue
+      const had = m.damage.get(f.where)
+      if (had && (had.status === 'failed' || f.status === 'yielded')) continue
+      m.damage.set(f.where, { status: f.status, cause: f.cause })
+      broke = true
+    }
+    return broke
   }
 
   const machines = {
@@ -110,10 +133,12 @@ export function createMachines() {
     /**
      * Advance every machine by dt in its own weather. Near ones step every call; far ones gather
      * their time and step once a second, in capped pieces, so a cabin left with its heater on keeps
-     * burning charge while the pilot is away.
+     * burning charge while the pilot is away. One build a call has its structure checked, in turn:
+     * a check costs a few milliseconds, so a field of builds never lands in one frame. True when a
+     * member or joint newly gave way.
      */
     step(dt: number, weather: (b: PlacedBuild) => Weather, near: (b: PlacedBuild) => boolean) {
-      if (!(dt > 0)) return
+      if (!(dt > 0)) return false
       for (const m of live.values()) {
         m.lag += Math.min(dt, MAX_STEP_S)
         const due = near(m.build) || m.lag >= 1 - 1e-9 ? m.lag : 0
@@ -122,6 +147,8 @@ export function createMachines() {
         m.rt.step(due, m.env)
         m.lag = 0
       }
+      const all = [...live.values()]
+      return all.length > 0 && audit(all[turn++ % all.length])
     },
     runtime: (id: string) => live.get(id)?.rt,
     /** The weather a build last ran in. */
@@ -132,7 +159,7 @@ export function createMachines() {
       if (!m) return
       const tool = machineType(m.build.blueprint)
       if (tool && path === shopMachineId(tool)) {
-        const loads = m.rt.loads({ windSpeedMs: Math.round((m.env.windSpeedMs ?? 0) * 2) / 2 })
+        const loads = check(m)
         return {
           build: id,
           path,
@@ -145,11 +172,13 @@ export function createMachines() {
       if (!m.rt.compiled.byPath.has(path)) return
       const p = m.rt.probe(path) as Probe
       const spec = m.rt.compiled.byPath.get(path)!.spec
-      const loads = m.rt.loads({ windSpeedMs: Math.round((m.env.windSpeedMs ?? 0) * 2) / 2 })
+      const loads = check(m)
       const c = spec.combustion
       const heatW = c ? (p.burning ? ((c.burnRateKgPerHr / 3600) * c.heatValueJPerKg * c.efficiency) : 0) : p.powerW
-      const structural = loads.failures.find((f) => f.where === path || f.where.includes(path))
-      const failure = p.failed?.[0] ?? structural?.cause ?? m.rt.failures.find((f) => f.part === path)?.cause
+      const near = (where: string) => touches(m.rt.compiled, where, path)
+      const damaged = [...m.damage].find(([where]) => near(where))?.[1]
+      const structural = loads.failures.find((f) => near(f.where))
+      const failure = p.failed?.[0] ?? damaged?.cause ?? structural?.cause ?? m.rt.failures.find((f) => f.part === path)?.cause
       return {
         build: id, path, name: p.name, temperatureC: p.temperatureC,
         voltageV: p.voltageV, currentA: p.currentA, powerW: p.powerW, rpm: p.rpm, heatW,
@@ -200,18 +229,28 @@ export function createMachines() {
       )
         return
       const kg = Math.max(1, Math.ceil(compiled.byPath.get(path)!.massKg))
-      return {
-        kg,
-        replace() {
-          state.open[i] = state.welded[i] = state.fuseHeat[i] = 0
-          if (spec.kind === 'battery') state.chargeAh[i] = spec.capacityAh
-          state.failures = state.failures.filter((f) => f.part !== path)
-          state.temp.set(path, m.env.ambientTempC)
-        },
-      }
+      return { kg, replace: () => machines.renew(id, path) }
     },
-    /** What each build would save of itself: its stoves, switches, charge and electrical faults. */
-    remembered(id: string): Pick<PlacedBuild, 'stoves' | 'switches' | 'electrical'> | undefined {
+    /**
+     * A new part stands at this path: its own faults, damage, charge and temperature start fresh, and
+     * the joints it was bolted into are fresh hardware. Everything else in the build is left as it is.
+     */
+    renew(id: string, path: string) {
+      const m = live.get(id)
+      if (!m || !m.rt.compiled.byPath.has(path)) return
+      const { state, model, compiled } = m.rt
+      for (const where of [...m.damage.keys()]) if (touches(compiled, where, path)) m.damage.delete(where)
+      const i = model.elementOf.get(path)
+      if (i !== undefined) {
+        const spec = model.elements[i].spec
+        state.open[i] = state.welded[i] = state.fuseHeat[i] = 0
+        if (spec.kind === 'battery') state.chargeAh[i] = spec.capacityAh
+      }
+      state.failures = state.failures.filter((f) => f.part !== path)
+      state.temp.set(path, m.env.ambientTempC)
+    },
+    /** What each build would save of itself: its stoves, switches, charge, electrical faults and structural damage. */
+    remembered(id: string): Pick<PlacedBuild, 'stoves' | 'switches' | 'electrical' | 'structural'> | undefined {
       const m = live.get(id)
       if (!m) return
       const stoves: Record<string, { fuelKg: number; lit: boolean }> = {}
@@ -230,7 +269,9 @@ export function createMachines() {
           }
         if (e.spec.kind === 'switch') switches[e.part] = !!m.rt.state.closed[i]
       })
-      return { stoves, switches, electrical }
+      const structural: Record<string, StructuralDamage> = Object.create(null)
+      for (const [where, d] of m.damage) structural[where] = d
+      return { stoves, switches, electrical, structural }
     },
     /** Hot surfaces (stoves, heaters, lamps) and the heat they radiate to their surroundings. */
     emitters(): Emitter[] {

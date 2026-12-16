@@ -19,6 +19,16 @@ import { inland } from '../worldsim'
 import { canopy } from './canopy'
 import { scatterStone, talus } from './alpine/talus'
 
+// Height of the finest (32 m, 2 m pitch) terrain mesh triangle at (x, z), matching patch.ts.
+function terrainMeshY(x: number, z: number) {
+  const x0 = Math.floor(x / 2) * 2, z0 = Math.floor(z / 2) * 2
+  const u = (x - x0) / 2, v = (z - z0) / 2
+  const h00 = altitude(x0, z0), h11 = altitude(x0 + 2, z0 + 2)
+  return u <= v
+    ? h00 + (altitude(x0, z0 + 2) - h00) * v + (h11 - altitude(x0, z0 + 2)) * u
+    : h00 + (altitude(x0 + 2, z0) - h00) * u + (h11 - altitude(x0 + 2, z0)) * v
+}
+
 export function groundBatch(left: number, top: number, size: number) {
   const rng = random(Math.imul(left, 49653) ^ Math.imul(top, 97441) ^ 941)
   const positions: number[] = [],
@@ -76,8 +86,8 @@ export function groundBatch(left: number, top: number, size: number) {
       const t = (k + 0.5) * len / steps
       if (!clearFootprint(x + dx * t, z + dz * t, reach)) return false
     }
-    // Seat both lower vertices of each trunk ring at the emitted XZ precision.
-    // Move the whole ring together so the cap stays planar and the taper survives.
+    // Seat both lower vertices of each trunk ring against the actual finest
+    // terrain mesh at the emitted XZ precision so tips never float over convex banks.
     let start = y, end = y + rise
     const taper = 0.45, burial = 0.01
     for (let k = 0; k < 5; k++) {
@@ -86,8 +96,8 @@ export function groundBatch(left: number, top: number, size: number) {
       const bx = Math.fround(x + dx * len - dz * f * taper), bz = Math.fround(z + dz * len + dx * f * taper)
       if (!dryVertex(ax, az) || !dryVertex(bx, bz)) return false
       if (kind === 'trunk' && g < 0) {
-        start = Math.min(start, altitude(ax, az) - g - burial)
-        end = Math.min(end, altitude(bx, bz) - g * taper - burial)
+        start = Math.min(start, terrainMeshY(ax, az) - g - burial)
+        end = Math.min(end, terrainMeshY(bx, bz) - g * taper - burial)
       }
     }
     for (let k = 0; k < 5; k++) {

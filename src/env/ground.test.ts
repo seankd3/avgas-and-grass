@@ -113,10 +113,20 @@ describe('surveyed ground props', () => {
     }
   })
 
+  function fineMeshY(x: number, z: number) {
+    const x0 = Math.floor(x / 2) * 2, z0 = Math.floor(z / 2) * 2
+    const u = (x - x0) / 2, v = (z - z0) / 2
+    const h00 = altitude(x0, z0), h11 = altitude(x0 + 2, z0 + 2)
+    return u <= v
+      ? h00 + (altitude(x0, z0 + 2) - h00) * v + (h11 - altitude(x0, z0 + 2)) * u
+      : h00 + (altitude(x0 + 2, z0) - h00) * u + (h11 - altitude(x0 + 2, z0)) * v
+  }
+
   it.each([
     ['Loon Lake', -11008, -4736],
     ['Split Tail', -8448, 3712],
-  ] as const)('seats both log ends and winds every cap outward at %s', (_, left, top) => {
+    ['West Braids', -8960, 3072],
+  ] as const)('seats both log ends on the finest terrain mesh and winds every cap outward at %s', (_, left, top) => {
     const g = groundBatch(left, top, 128)!
     const p = g.getAttribute('position'), index = g.index!.array
     const point = (i: number) => new T.Vector3().fromBufferAttribute(p, i)
@@ -133,7 +143,7 @@ describe('surveyed ground props', () => {
       if (axis.length() >= 2.99) {
         trunks++
         for (const ring of rings) {
-          const gaps = ring.map(v => v.y - altitude(v.x, v.z))
+          const gaps = ring.map(v => v.y - fineMeshY(v.x, v.z))
           expect(Math.min(...gaps), `floating log at vertex ${a}`).toBeLessThan(0)
           expect(Math.max(...gaps), `buried log at vertex ${a}`).toBeGreaterThan(0)
         }

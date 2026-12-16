@@ -285,6 +285,28 @@ describe('surveyed ground props', () => {
     const last = pieces[pieces.length - 1]
     expect(last.vertices[1]).toBeLessThanOrEqual(54000)
     expect(last.triangles[1] * 3).toBeLessThanOrEqual(72000)
+    function edgeCrossings(a: T.Vector3, b: T.Vector3) {
+      const ts = [0, 0.25, 0.5, 0.75, 1]
+      const dx = b.x - a.x, dz = b.z - a.z
+      const add = (start: number, delta: number) => {
+        if (!delta) return
+        const lo = Math.floor(Math.min(start, start + delta) / 2) + 1
+        const hi = Math.ceil(Math.max(start, start + delta) / 2) - 1
+        for (let m = lo; m <= hi; m++) {
+          const t = (2 * m - start) / delta
+          if (t > 0 && t < 1) ts.push(t)
+        }
+      }
+      add(a.x, dx)
+      add(a.z, dz)
+      add(a.x - a.z, dx - dz)
+      return ts
+    }
+    const cellTri = (x: number, z: number) => {
+      const x0 = Math.floor(x / 2) * 2, z0 = Math.floor(z / 2) * 2
+      return `${x0},${z0},${x - x0 <= z - z0 ? 0 : 1}`
+    }
+    let planarMounds = 0
     for (const piece of pieces) {
       const [v0, v1] = piece.vertices
       const mound = piece.kind === 'hummock' || piece.kind === 'root'
@@ -294,11 +316,11 @@ describe('surveyed ground props', () => {
         expect(dryVertex(x, z)).toBe(true)
         if (mound) expect(dryPlant(x, z), `wet ${piece.kind} at ${x}, ${z}`).toBe(true)
       }
-      // The visible foot never floats over a 2 m triangle, along its edges as
-      // well as at its corners. The skirt is buried below both surfaces.
+      // The visible foot never floats over a 2 m triangle, along its edges and
+      // exact grid/diagonal crossings as well as at its corners.
       for (let k = 0; k < piece.rim.length; k++) {
         const a = point(piece.rim[k]), b = point(piece.rim[(k + 1) % piece.rim.length])
-        for (const t of [0, 0.25, 0.5, 0.75]) {
+        for (const t of edgeCrossings(a, b)) {
           const q = a.clone().lerp(b, t)
           expect(q.y, `floating ${piece.kind} rim at ${q.x}, ${q.z}`).toBeLessThanOrEqual(fineMeshY(q.x, q.z))
         }
@@ -308,6 +330,18 @@ describe('surveyed ground props', () => {
         const v = point(i)
         expect(v.y, `shallow ${piece.kind} skirt at ${v.x}, ${v.z}`).toBeLessThanOrEqual(fineMeshY(v.x, v.z) - sink)
         expect(v.y).toBeLessThan(altitude(v.x, v.z) - sink)
+      }
+      // Cobble and shingle pieces emit buried bottom edges as consecutive pairs
+      // in skirt; verify their interiors stay below the 2 m mesh too.
+      if (!mound) {
+        for (let k = 0; k < piece.skirt.length; k += 2) {
+          const a = point(piece.skirt[k]), b = point(piece.skirt[k + 1])
+          for (const t of edgeCrossings(a, b)) {
+            const q = a.clone().lerp(b, t)
+            expect(q.y, `shallow ${piece.kind} skirt edge at ${q.x}, ${q.z}`)
+              .toBeLessThanOrEqual(fineMeshY(q.x, q.z) - sink)
+          }
+        }
       }
       expect(piece.skirt.length).toBeGreaterThan(0)
       // Every face has area and winds away from the buried centre. Compare
@@ -327,34 +361,59 @@ describe('surveyed ground props', () => {
         expect(normal.dot(mid), `inverted ${piece.kind} face ${t}`).toBeGreaterThan(0)
       }
       if (!mound) continue
-      // 12-28 cm tall, 0.45-1.1 m across, with a dark recessed peat skirt.
+      // 12-28 cm tall, 0.45-1.1 m across at the visible terrain intersection,
+      // with bounded 1.5 cm rim burial on planar terrain and a dark peat skirt.
       const apex = point(v0)
       const height = apex.y - fineMeshY(apex.x, apex.z)
       expect(height).toBeGreaterThan(0.119)
       expect(height).toBeLessThan(0.281)
+      const rimPts = piece.rim.map(point)
+      const planar = new Set(rimPts.map(v => cellTri(v.x, v.z))).size === 1
+      if (planar) {
+        planarMounds++
+        for (const v of rimPts) {
+          const burial = fineMeshY(v.x, v.z) - v.y
+          expect(burial, `over-buried planar ${piece.kind} rim at ${v.x}, ${v.z}`).toBeGreaterThan(0.014)
+          expect(burial, `over-buried planar ${piece.kind} rim at ${v.x}, ${v.z}`).toBeLessThan(0.016)
+        }
+      }
+      const n = piece.rim.length
+      const exposed = piece.rim.map((rimIdx, k) => {
+        const flank = point(v0 + 1 + n + k), foot = point(rimIdx)
+        let lo = 0, hi = 1
+        for (let iter = 0; iter < 18; iter++) {
+          const mid = 0.5 * (lo + hi)
+          const x = flank.x + (foot.x - flank.x) * mid
+          const y = flank.y + (foot.y - flank.y) * mid
+          const z = flank.z + (foot.z - flank.z) * mid
+          if (y > fineMeshY(x, z)) lo = mid
+          else hi = mid
+        }
+        const t = 0.5 * (lo + hi)
+        return [flank.x + (foot.x - flank.x) * t, flank.z + (foot.z - flank.z) * t] as const
+      })
       let span = 0
-      for (const i of piece.rim)
-        for (const j of piece.rim) span = Math.max(span, Math.hypot(p.getX(i) - p.getX(j), p.getZ(i) - p.getZ(j)))
-      expect(span).toBeGreaterThan(0.42)
+      for (const [ax, az] of exposed)
+        for (const [bx, bz] of exposed) span = Math.max(span, Math.hypot(ax - bx, az - bz))
+      expect(span, `narrow exposed ${piece.kind} at ${piece.x}, ${piece.z}`).toBeGreaterThan(0.42)
       expect(span).toBeLessThanOrEqual(1.1)
       const light = (i: number) => color.getX(i) + color.getY(i) + color.getZ(i)
       for (const i of piece.skirt) expect(light(i)).toBeLessThan(0.5 * light(v0))
       // Moss, sedge, lichen and peat: never grey-blue against the terrain.
       for (let i = v0; i < v1; i++) expect(color.getY(i)).toBeGreaterThanOrEqual(color.getZ(i))
     }
+    if (left === -4096 && top === 8192) expect(planarMounds).toBeGreaterThan(10)
     g.dispose()
   }, 30000)
 
-  it('keeps micro-terrain off Needle Pass and Tamarack approaches, yards, fuel shelters and fresh water', () => {
+  it('keeps micro-terrain off all ten approaches, yards, fuel shelters and fresh water', () => {
     const obstacles = strips.flatMap(s => {
       const shell = new Yard(s, [])
       camp(shell, new Yard(s, shell.obstacles), [])
-      supplies(shell, new Yard(s, shell.obstacles))
       return shell.obstacles
     })
     const plots = new Set<string>()
-    for (const name of ['Needle Pass', 'Tamarack']) {
-      const strip = strips.find(s => s.name === name)!
+    for (const strip of strips) {
       // The approach envelope and a plot either side of it.
       for (let along = -strip.length / 2 - 600; along <= strip.length / 2 + 600; along += 64)
         for (const across of [-180, -60, 0, 60, 180]) {

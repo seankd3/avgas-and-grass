@@ -12,7 +12,7 @@ export type Stone = 'slab' | 'wedge' | 'chip' | 'cobble' | 'boulder' | 'rib'
 type Point = [number, number, number]
 
 // Baked south-south-west afternoon light, softened for overcast.
-function shade(nx: number, ny: number, nz: number) {
+export function shade(nx: number, ny: number, nz: number) {
   const d = -0.3 * nx + 0.47 * ny + 0.83 * nz
   return 0.55 + 0.38 * Math.max(-0.4, d) + 0.22 * Math.max(0, ny)
 }

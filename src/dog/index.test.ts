@@ -6,7 +6,11 @@ import { loadSheet, stock } from '../career/loadsheet'
 import { loadRows } from '../career/paper'
 import { createWildlife } from '../wildlife'
 import { clearings, populate } from '../wildlife/habitat'
-import { altitude } from '../land'
+import { altitude, strips } from '../land'
+import { collisions } from '../collision'
+import { camp, markers } from '../places/destinations'
+import { Yard } from '../places/yard'
+import type { Obstacles } from '../world'
 import { createDog, terrain } from './index'
 import { tracks } from './effects'
 
@@ -66,8 +70,8 @@ it('constructs headlessly, stays deterministic while locked, and releases every 
   expect(prints.count).toBeGreaterThan(0)
   expect(dog.brain.y).toBeCloseTo(altitude(dog.brain.x, dog.brain.z))
   expect(mesh.parent).toBe(scene)
-  const snapshot = dog.snapshot()
   update(true, true)
+  const snapshot = dog.snapshot()
   const matrices = () => mesh.skeleton.bones.map(b => b.matrixWorld.toArray())
   const pose = matrices()
   camera.position.x += 9
@@ -82,6 +86,94 @@ it('constructs headlessly, stays deterministic while locked, and releases every 
   expect(disposed).toHaveBeenCalledTimes(1)
   expect(scene.children).toHaveLength(1)
   expect(mesh.parent).toBeNull()
+})
+
+it('makes staged locks independent of prior strip, stay state, or mid-sit pose', () => {
+  const fresh = setup()
+  fresh.aircraft.position.set(110, 3.8, -2311)
+  fresh.aircraft.updateMatrixWorld(true)
+  fresh.camera.position.set(114, 5.2, -2307)
+  fresh.dog.update(1 / 30, fresh.camera, fresh.plane, true, false, weather, 0.2, true)
+  const expectedPose = fresh.dog.mesh.skeleton.bones.map(b => b.matrixWorld.toArray())
+  const expectedSnap = fresh.dog.snapshot()
+
+  const carried = setup()
+  // Walk at Spruce Creek, command stay so the dog sits, then jump to a staged Otter Bar walk.
+  carried.dog.update(1 / 30, carried.camera, carried.plane, true, false, weather, 0.2, false)
+  carried.camera.position.set(carried.dog.brain.x + 0.5, carried.dog.brain.y + 1.5, carried.dog.brain.z)
+  carried.dog.whistle(carried.camera)
+  carried.dog.update(0.05, carried.camera, carried.plane, true, false, weather, 0.2, false)
+  carried.aircraft.position.set(110, 3.8, -2311)
+  carried.aircraft.updateMatrixWorld(true)
+  carried.camera.position.set(114, 5.2, -2307)
+  carried.dog.update(1 / 30, carried.camera, carried.plane, true, false, weather, 0.2, true)
+
+  expect(carried.dog.snapshot()).toEqual(expectedSnap)
+  expect(carried.dog.mesh.skeleton.bones.map(b => b.matrixWorld.toArray())).toEqual(expectedPose)
+  fresh.dog.dispose()
+  carried.dog.dispose()
+})
+
+it('resets location, stay command and payload cleanly when restarting a walk', () => {
+  const { dog, plane, camera, aircraft } = setup()
+  dog.update(1 / 30, camera, plane, true, false, weather, 0, false)
+  camera.position.set(dog.brain.x + 0.4, dog.brain.y + 1.5, dog.brain.z)
+  dog.whistle(camera)
+  expect(dog.brain.stay).toBe(true)
+  expect(dog.payload).toBe(0)
+  dog.reset()
+  expect(dog.brain.mode).toBe('aboard')
+  expect(dog.brain.stay).toBe(false)
+  expect(dog.payload).toBe(28)
+  expect(dog.mesh.parent).toBe(aircraft)
+  dog.dispose()
+})
+
+it('keeps the entire skinned dog mesh out of solid Spruce Creek hangar walls while exploring', async () => {
+  const obstacles: Obstacles = []
+  const shell = new Yard(strips[0], obstacles), near = new Yard(strips[0], obstacles)
+  markers(shell)
+  camp(shell, near, [])
+  const world = await collisions(obstacles)
+  try {
+    const scene = new T.Scene(), aircraft = new T.Group(), plane = new Plane()
+    aircraft.position.set(0, strips[0].y, 0)
+    aircraft.updateMatrixWorld(true)
+    scene.add(aircraft)
+    const camera = new T.PerspectiveCamera()
+    camera.position.set(-36, strips[0].y + 1.7, 6)
+    const dog = createDog(scene, aircraft, { blocked: world.blocked, danger: () => undefined })
+    const mild = { temp: 12, rain: 0, snow: 0 }
+    // Start inside the hangar near the pilot and explore for 12 s at 60 Hz.
+    dog.brain.mode = 'following'
+    dog.brain.x = -36
+    dog.brain.z = 4
+    dog.brain.y = strips[0].y + 0.085
+    const v = new T.Vector3()
+    const pos = dog.mesh.geometry.attributes.position
+    const walls = obstacles.filter(o => o.h > 4 && Math.abs(o.x + 36) < 12 && Math.abs(o.z + 4) < 14)
+    expect(walls.length).toBeGreaterThan(0)
+    for (let step = 0; step < 720; step++) {
+      dog.update(1 / 60, camera, plane, true, false, mild, 0, false)
+      if (step % 20 !== 0) continue
+      dog.mesh.skeleton.update()
+      for (let i = 0; i < pos.count; i += 8) {
+        v.fromBufferAttribute(pos, i)
+        dog.mesh.applyBoneTransform(i, v)
+        v.applyMatrix4(dog.mesh.matrixWorld)
+        for (const o of walls) {
+          const insideWall =
+            Math.abs(v.x - o.x) < o.w / 2 - 0.01 &&
+            Math.abs(v.z - o.z) < o.d / 2 - 0.01 &&
+            v.y > o.y + 0.02 && v.y < o.y + o.h - 0.02
+          expect(insideWall, `step ${step} vertex (${v.x.toFixed(2)}, ${v.y.toFixed(2)}, ${v.z.toFixed(2)}) inside wall`).toBe(false)
+        }
+      }
+    }
+    dog.dispose()
+  } finally {
+    world.dispose()
+  }
 })
 
 it('uses the raised bay floor, streamed trunks, static obstacles and the aircraft hull', () => {

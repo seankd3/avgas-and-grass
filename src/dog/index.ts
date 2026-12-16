@@ -22,20 +22,32 @@ const bay = localPoint(strips[0], hangarBay.x, hangarBay.z)
 const bed = localPoint(strips[0], hangarBay.x - 7.4, hangarBay.z)
 const inside = (x: number, z: number) => Math.abs(x - bay.x) < hangarBay.width / 2 && Math.abs(z - bay.z) < hangarBay.depth / 2
 
+// Sweep a 0.36 m perimeter ring around the 0.31 m Rapier person ball so the dog's
+// forward skull/muzzle (~0.56 m from center) never penetrates walls or posts.
+const clearanceRing: readonly [number, number][] = [
+  [0, 0],
+  [0.36, 0], [-0.36, 0], [0, 0.36], [0, -0.36],
+  [0.255, 0.255], [-0.255, 0.255], [0.255, -0.255], [-0.255, -0.255],
+]
+
 export function terrain(plane: T.Object3D, env: Environment): Ground {
   const sample = new T.Vector3(), local = new T.Vector3()
   const trunk = (o: Obstacles[number]) =>
-    Math.abs(o.x - sample.x) < o.w / 2 + 0.34 && Math.abs(o.z - sample.z) < o.d / 2 + 0.34
+    Math.abs(o.x - sample.x) < o.w / 2 + 0.58 && Math.abs(o.z - sample.z) < o.d / 2 + 0.58
   return {
     height: (x, z) => inside(x, z) ? strips[0].y + hangarBay.floor : altitude(x, z),
     depth: (x, z, y) => y <= 0 ? -y : inland(x, z),
     clear(x, z, y) {
+      for (const [ox, oz] of clearanceRing) {
+        sample.set(x + ox, y + 0.36, z + oz)
+        if (env.blocked(sample)) return false
+      }
       sample.set(x, y + 0.36, z)
-      if (env.blocked(sample) || env.nearby?.(sample, trunk)) return false
+      if (env.nearby?.(sample, trunk)) return false
       local.copy(sample)
       plane.worldToLocal(local)
       for (const { at, half } of anchors.hull) {
-        if (Math.abs(local.x - at[0]) < half[0] + 0.4 && Math.abs(local.z - at[2]) < half[2] + 0.4 &&
+        if (Math.abs(local.x - at[0]) < half[0] + 0.55 && Math.abs(local.z - at[2]) < half[2] + 0.55 &&
           Math.abs(local.y - at[1]) < half[1] + 0.78) return false
       }
       return true
@@ -63,13 +75,48 @@ export function createDog(scene: T.Scene, aircraft: T.Object3D, env: Environment
     audio.play(false, distance, right.dot(relative) / Math.max(1, distance), delay)
   }
 
+  function reset() {
+    brain.reset()
+    model.reset()
+    hop = 0
+    throttle = 0
+    vy = 0
+    ride.bank = ride.load = ride.perk = 0
+    ride.door = false
+    planted.fill(false)
+    prints.clear()
+    audio.stop()
+    if (!disposed && mesh.parent !== aircraft) aircraft.add(mesh)
+  }
+
   function update(dt: number, camera: T.Camera, plane: Plane, walking: boolean, door: boolean,
     conditions: Conditions, wetness: number, staged: boolean) {
     if (disposed) return
-    if (staged) dt = 0
+    if (staged) {
+      // Staged captures must depend solely on the current lock, never prior walks or mid-sit poses.
+      dt = 0
+      brain.reset()
+      model.reset()
+      hop = 0
+      ride.load = ride.perk = 0
+      planted.fill(false)
+      prints.clear()
+      audio.stop()
+      if (walking) {
+        aircraft.updateMatrixWorld()
+        aircraft.localToWorld(exit.set(2, 0, 1.28))
+        // Face the aircraft rather than camera so staged walks stay invariant to camera orbit
+        // and completely independent of any prior walk or strip.
+        frame.player = aircraft.position
+        frame.walking = true
+        frame.weather = conditions
+        frame.danger = env.danger(exit, 55)
+        brain.step(0, frame, ground)
+      }
+    }
     if (!dt || env.sound?.muted) audio.stop()
     const wasAboard = brain.mode === 'aboard'
-    if (dt || wasAboard === walking) {
+    if (!staged && (dt || wasAboard === walking)) {
       if (walking && wasAboard) aircraft.localToWorld(exit.set(2, 0, 1.28))
       frame.player = camera.position
       frame.walking = walking
@@ -122,7 +169,7 @@ export function createDog(scene: T.Scene, aircraft: T.Object3D, env: Environment
   }
 
   return {
-    brain, mesh, update,
+    brain, mesh, update, reset,
     get payload() { return brain.mode === 'aboard' ? dogKg : 0 },
     whistle(camera: T.Camera) {
       if (disposed || brain.mode === 'aboard') return

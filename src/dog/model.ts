@@ -151,6 +151,10 @@ export function dogModel() {
 
   return {
     mesh, pose, legs, muzzle,
+    reset() {
+      sit = 1
+      curl = 0
+    },
     dispose() {
       if (disposed) return
       disposed = true

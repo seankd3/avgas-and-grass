@@ -132,7 +132,7 @@ export function elevation(data: Region, x: number, z: number, waterDepth = Math.
   const terrain = ((1 - tz) * ((1 - tx) * bed(data, i) + tx * bed(data, i + 1))
     + tz * ((1 - tx) * bed(data, i + width) + tx * bed(data, i + width + 1))) * 0.1
   const w = data.water
-  if (!(channel(w[i]) || channel(w[i+1]) || channel(w[i+width]) || channel(w[i+width+1]))) return terrain
+  if (lakeCell(w, i) || !(channel(w[i]) || channel(w[i+1]) || channel(w[i+width]) || channel(w[i+width+1]))) return terrain
 
   // A diagonal stream crosses a cell between two high, dry corners. Using
   // the bilinear bed there sends the river uphill every 20 m. Interpolate

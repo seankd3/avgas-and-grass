@@ -7,6 +7,8 @@ import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { altitude, contactHeight, river, smooth, waterWidth } from '../../land'
+import { seasons } from '../../wilderness/seasons'
+import { contact } from '../../wilderness/water'
 import { loadRegion, signedInland } from '../../worldsim'
 import { cells, row } from '../patch'
 import { terrainPatch } from '../perimeter'
@@ -205,17 +207,20 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
   const readVisibleAt = (tx: number, tz: number) => {
     const pos = waterMesh.geometry.getAttribute('position')
     const flow = waterMesh.geometry.getAttribute('flow')
+    const lane = waterMesh.geometry.getAttribute('lane')
     const idx = waterMesh.geometry.getIndex()!
     const count = waterMesh.geometry.drawRange.count
     const seen = new Set<number>()
-    const hits: { y: number; d: number }[] = []
+    const hits: { y: number; d: number; t: number }[] = []
     for (let k = 0; k < count; k++) {
       const v = idx.getX(k)
       if (seen.has(v)) continue
       seen.add(v)
       if (flow.getW(v) < 0) continue
-      if (Math.abs(pos.getX(v) - tx) < 1e-3 && Math.abs(pos.getZ(v) - tz) < 1e-3)
-        hits.push({ y: pos.getY(v), d: flow.getZ(v) })
+      if (Math.abs(pos.getX(v) - tx) < 1e-3 && Math.abs(pos.getZ(v) - tz) < 1e-3) {
+        const lx = lane.getX(v)
+        hits.push({ y: pos.getY(v), d: flow.getZ(v), t: lx >= 999.5 ? Math.max(0, Math.min(1, lx - 1000)) : 0 })
+      }
     }
     return hits
   }
@@ -290,6 +295,17 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
       expect(Math.abs(sharedCorner[i].y - sharedCorner[0].y)).toBeLessThan(1e-3)
       expect(Math.abs(sharedCorner[i].d - sharedCorner[0].d)).toBeLessThan(1e-3)
     }
+
+    // 32 m / 64 m creek seam: tributary shading weight must stitch alongside height and depth.
+    const creekCam = new T.Vector3(-20736, 320, -4210)
+    settle(creekCam)
+    const creekA = readVisibleAt(-20824, -4288)
+    const creekB = readVisibleAt(-20820, -4288)
+    const creekMid = readVisibleAt(-20822, -4288)
+    expect(creekA.length).toBeGreaterThanOrEqual(2)
+    expect(creekB.length).toBeGreaterThanOrEqual(2)
+    expect(creekMid.length).toBe(1)
+    expect(Math.abs(creekMid[0].t - 0.5 * (creekA[0].t + creekB[0].t))).toBeLessThan(1e-3)
   } finally {
     clock.mockRestore()
     mat.dispose()
@@ -297,7 +313,7 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
     waterPool.dispose()
     field.dispose()
   }
-}, 15000) // Five full synchronous survey traversals on shared test workers.
+}, 30000) // Six full synchronous survey traversals on shared test workers.
 
 function expand(source: string): string {
   return source.replace(/#include <(\w+)>/g, (_, key: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[key]))
@@ -368,4 +384,21 @@ it('keeps the muskeg diagonal level through dry-corner cells and feathers only t
   expect(coverage(smooth, .1, .1)).toBeGreaterThan(0)
   expect(coverage(smooth, .1, .1)).toBeLessThan(.4)
   expect(coverage(smooth, .33, .05)).toBe(1)
+  // Mixed lake/stream outlet must preserve lake-level reconstruction so winter contact matches ice.
+  const outletX = -4880, outletZ = -21025
+  const outletY = altitude(outletX, outletZ) + signedInland(outletX, outletZ)
+  expect(contact(outletX, outletZ, { name: 'winter', ...seasons.winter }).height).toBeCloseTo(outletY, 4)
+  const outletTile = terrainPatch(Math.floor(outletX / 32) * 32, Math.floor(outletZ / 32) * 32, 32)
+  const outletWater = channelGeometry(outletTile, altitude)!
+  const op = outletWater.attributes.position
+  let ySouth = NaN, yNorth = NaN
+  for (let i = 0; i < op.count; i++) {
+    if (Math.abs(op.getX(i) - outletX) > 1e-3) continue
+    if (Math.abs(op.getZ(i) - (outletZ - 1)) < 1e-3) yNorth = op.getY(i)
+    if (Math.abs(op.getZ(i) - (outletZ + 1)) < 1e-3) ySouth = op.getY(i)
+  }
+  expect(0.5 * (yNorth + ySouth)).toBeCloseTo(outletY, 3)
+  expect(outletY).toBeCloseTo(1051.05, 3)
+  outletTile.dispose()
+  outletWater.dispose()
 })

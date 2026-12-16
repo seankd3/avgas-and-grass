@@ -1,5 +1,5 @@
 import { altitude } from '../../land'
-import { region, signedInland } from '../../worldsim'
+import { freshwaterKind, region, signedInland } from '../../worldsim'
 import { cells, row } from '../patch'
 
 export function hasRaisedFreshwater(x: number, z: number, size: number, spacing: number) {
@@ -39,6 +39,7 @@ export type RaisedEdgeVertex = {
   v: number
   y0: number
   d0: number
+  t0: number
 }
 
 export function raisedWaterEdges(
@@ -56,11 +57,11 @@ export function raisedWaterEdges(
   for (let v = 0; v < count; v++) {
     if (flow[v * 4 + 3] < 0) continue
     const y = position[v * 3 + 1]
-    if (y === 0 && (lane[v * 2] !== 2 || lane[v * 2 + 1] !== 0)) continue
+    if (y === 0 && lane[v * 2] < 999.5) continue
     const ix = Math.round((position[v * 3] - x) / spacing)
     const iz = Math.round((position[v * 3 + 2] - z) / spacing)
     if (ix === 0 || ix === cells || iz === 0 || iz === cells)
-      edges.push({ ix, iz, v, y0: y, d0: flow[v * 4 + 2] })
+      edges.push({ ix, iz, v, y0: y, d0: flow[v * 4 + 2], t0: lane[v * 2] })
   }
   return edges.length ? edges : null
 }
@@ -101,6 +102,7 @@ export function applyRaisedStitch(
   sS: number,
   position: Float32Array,
   flow: Float32Array,
+  lane: Float32Array,
   cNW = Math.max(sW, sN),
   cNE = Math.max(sE, sN),
   cSW = Math.max(sW, sS),
@@ -121,11 +123,13 @@ export function applyRaisedStitch(
         if (dC !== e.d0 && coarseTouchesWater(px, pz, 4, coarseSpacing, dC)) {
           position[e.v * 3 + 1] = Math.fround(Math.fround(altitude(px, pz)) + dC)
           flow[e.v * 4 + 2] = dC
+          lane[e.v * 2] = e.t0
           continue
         }
       }
       position[e.v * 3 + 1] = e.y0
       flow[e.v * 4 + 2] = e.d0
+      lane[e.v * 2] = e.t0
       continue
     }
     const side: 0 | 1 | 2 | 3 = e.ix === 0 ? 0 : e.ix === cells ? 1 : e.iz === 0 ? 2 : 3
@@ -134,6 +138,7 @@ export function applyRaisedStitch(
     if (step <= 1) {
       position[e.v * 3 + 1] = e.y0
       flow[e.v * 4 + 2] = e.d0
+      lane[e.v * 2] = e.t0
       continue
     }
     const coarseSpacing = spacing * step
@@ -144,11 +149,13 @@ export function applyRaisedStitch(
         if (dC !== e.d0 && coarseTouchesWater(px, pz, side, coarseSpacing, dC)) {
           position[e.v * 3 + 1] = Math.fround(Math.fround(altitude(px, pz)) + dC)
           flow[e.v * 4 + 2] = dC
+          lane[e.v * 2] = e.t0
           continue
         }
       }
       position[e.v * 3 + 1] = e.y0
       flow[e.v * 4 + 2] = e.d0
+      lane[e.v * 2] = e.t0
       continue
     }
     const k0 = k - (k % step)
@@ -160,13 +167,17 @@ export function applyRaisedStitch(
     if (d0 <= 0 && d1 <= 0) {
       position[e.v * 3 + 1] = e.y0
       flow[e.v * 4 + 2] = e.d0
+      lane[e.v * 2] = e.t0
       continue
     }
     const y0 = Math.fround(Math.fround(altitude(x0, z0)) + d0)
     const y1 = Math.fround(Math.fround(altitude(x1, z1)) + d1)
+    const t0 = freshwaterKind(x0, z0) === 'stream' ? 1001 : 1000
+    const t1 = freshwaterKind(x1, z1) === 'stream' ? 1001 : 1000
     const u = (k - k0) / step
     position[e.v * 3 + 1] = y0 + (y1 - y0) * u
     flow[e.v * 4 + 2] = Math.fround(d0) + (Math.fround(d1) - Math.fround(d0)) * u
+    lane[e.v * 2] = t0 + (t1 - t0) * u
   }
 }
 

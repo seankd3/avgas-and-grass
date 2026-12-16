@@ -155,7 +155,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     const angle = sample?.angle ?? 0
     position.push(x, positions[i * 3 + 1] + depth, z)
     response.push(kind === 'lake' ? -1 : kind === 'stream' ? 1 : 0)
-    lane.push(2, 0)
+    lane.push(kind === 'stream' ? 1001 : 1000, 0)
     flow.push(Math.cos(angle) * speed, Math.sin(angle) * speed, depth, speed ? 0.45 : 0)
     return index
   }

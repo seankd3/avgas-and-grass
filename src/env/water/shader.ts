@@ -20,9 +20,9 @@ export const vertexShader = /* glsl */ `
     wind = windAt(position.xz);
     world = position;
     frozen = freeze && response < 0. ? 1. : 0.;
-    // Raised water has a reserved lane. Positive response separates
-    // flowing tributaries from lakes even when the river stage is zero.
-    tributary = lane.x==2. && lane.y==0. && response>0. ? 1. : 0.;
+    // Raised water encodes tributary shading weight in lane.x [1000, 1001]
+    // so applyRaisedStitch can interpolate it cleanly across LOD boundaries.
+    tributary = lane.x >= 999.5 ? clamp(lane.x - 1000., 0., 1.) : 0.;
     stage = max(0.,response) * stageM;
     if(flow.w>=0.) world.y += stage;
     // Displace only the near, two-metre grid. Keep the LOD seam and

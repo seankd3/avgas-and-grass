@@ -147,33 +147,42 @@ export const pbrTerrainLib = /* glsl */ `
     return mix(cover,smoothstep(.27,.73,edge),fade);
   }
 
-  // Trace from the top of a 9 mm relief slab to its floor. The original
-  // surface is halfway through it, so neutral mips have no displacement.
-  // Keep every step within a quarter of the filtered texel footprint so thin
-  // raised aggregate cannot be skipped under camera motion.
+  // Trace from the top of a 9 mm relief slab to its floor along the filtered
+  // texel-center lattice (2D DDA). Visiting every texel-center grid line makes
+  // axis-aligned intersections exact on the bilinear height field and avoids
+  // discrete step-count transitions under camera motion.
   vec2 bedHit(vec2 uv, vec2 dx, vec2 dy, float layer, vec2 ray){
     float span = length(ray);
     if(span <= 1e-6) return uv;
     float foot = max(1./1024., max(length(dx), length(dy)));
     float limit = 5.*foot;
-    if(span > limit){
-      ray *= limit/span;
-      span = limit;
-    }
-    int steps = clamp(int(ceil(span/(.25*foot))), 4, 20);
-    float inv = 1./float(steps);
-    float above = 1.-textureGrad(bed,vec3(uv+.5*ray,layer),dx,dy).b;
-    if(above<=0.) return uv+.5*ray;
-    for(int i=1; i<=20; ++i){
-      if(i > steps) break;
-      float plane = 1.-float(i)*inv;
-      vec2 probe = uv+(plane-.5)*ray;
+    if(span > limit) ray *= limit/span;
+    vec2 p0 = uv + .5*ray;
+    vec2 dir = -ray;
+    float above = 1.-textureGrad(bed,vec3(p0,layer),dx,dy).b;
+    if(above<=0.) return p0;
+    vec2 g = p0/foot - .5;
+    vec2 dg = dir/foot;
+    vec2 adg = abs(dg);
+    float dtX = adg.x>1e-6 ? 1./adg.x : 1e9;
+    float dtY = adg.y>1e-6 ? 1./adg.y : 1e9;
+    float tX = dg.x>1e-6 ? (floor(g.x)+1.-g.x)/dg.x : (dg.x<-1e-6 ? (g.x-(ceil(g.x)-1.))/(-dg.x) : 1e9);
+    float tY = dg.y>1e-6 ? (floor(g.y)+1.-g.y)/dg.y : (dg.y<-1e-6 ? (g.y-(ceil(g.y)-1.))/(-dg.y) : 1e9);
+    float sPrev = 0.;
+    for(int i=0; i<13; ++i){
+      float s = min(min(tX,tY),1.);
+      if(tX <= s+1e-6) tX += dtX;
+      if(tY <= s+1e-6) tY += dtY;
+      float plane = 1.-s;
+      vec2 probe = p0 + dir*s;
       float below = textureGrad(bed,vec3(probe,layer),dx,dy).b-plane;
       if(below>=0.){
-        // Refine the first crossing between the two bracketing samples.
-        return probe + ray*(inv*below/max(above+below,1e-5));
+        float sHit = s - (s-sPrev)*below/max(above+below,1e-6);
+        return p0 + dir*sHit;
       }
       above = -below;
+      sPrev = s;
+      if(s >= 1.) break;
     }
     return uv-.5*ray;
   }

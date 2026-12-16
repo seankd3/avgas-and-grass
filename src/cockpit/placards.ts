@@ -78,10 +78,11 @@ export function placards() {
   }
   text('−   FRICTION   +', 192, 563, 39, 344)
   text('FLAPS      0°    15°    30°    50°', 704, 544, 35, 590)
-  text('MAX EXTENDED     ' + limits.flapSpeed + ' MPH', 704, 583, 27, 530, '#ffc784')
+  // Match the airspeed dial's 80 kt white arc so cockpit guidance stays consistent.
+  text('MAX EXTENDED     80 KT', 704, 583, 27, 530, '#ffc784')
   text('N72AK    •    NORMAL CATEGORY', 256, 1056, 28, 460)
   text('GROSS WT   ' + limits.gross + ' LB      BAGGAGE   ' + limits.baggage + ' LB', 256, 1101, 26, 465)
-  text('NEVER EXCEED    ' + limits.neverExceed + ' MPH', 256, 1153, 30, 451, '#ffc784')
+  text('NEVER EXCEED    132 KT', 256, 1153, 30, 451, '#ffc784')
   text('N72AK    MAG COMPASS    JUN 97', 256, 634, 23, 470, ink)
   for (let row = 0; row < 4; row++) {
     const y = 669 + row * 37

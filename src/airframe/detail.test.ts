@@ -2,7 +2,7 @@ import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { aircraft } from '../aircraft'
 import { fairing } from './wing'
-import { section, span } from './planform'
+import { liftStruts, section, span } from './planform'
 import { Plane } from '../flight'
 import { readout } from '../systems'
 import { anchors } from '../player/anchors'
@@ -116,7 +116,7 @@ function checkReach(model: ReturnType<typeof aircraft>, bindings: Parameters<Coc
   model.root.updateMatrixWorld(true)
   const eye = model.root.localToWorld(new T.Vector3(...anchors.seat.eye))
   camera.position.copy(eye)
-  for (const [key, part, center] of bindings) {
+  for (const [key, part, center, radius] of bindings) {
     const point = part.localToWorld(new T.Vector3(...center))
     camera.lookAt(point)
     controls.look(camera)
@@ -126,14 +126,26 @@ function checkReach(model: ReturnType<typeof aircraft>, bindings: Parameters<Coc
     controls.release('mouse', true)
     // The headset target is the open space between its ear cups.
     if (key !== 'headset') {
-      const ray = new T.Raycaster(eye, point.sub(eye).normalize())
+      const target = point.clone()
+      const ray = new T.Raycaster(eye, target.clone().sub(eye).normalize())
       expect(ray.intersectObject(part).length, key).toBeGreaterThan(0)
+      // Verify the first opaque hit on the visible layer lands on the control itself, not intervening geometry.
+      const opaque: T.Object3D[] = []
+      model.root.traverseVisible((o) => {
+        if (!(o instanceof T.Mesh) || !o.layers.isEnabled(0)) return
+        const mats = Array.isArray(o.material) ? o.material : [o.material]
+        if (mats.every((m) => !m.transparent)) opaque.push(o)
+      })
+      const first = ray.intersectObjects(opaque, false)[0]
+      expect(first, `assembled hit ${key}`).toBeDefined()
+      expect(first.point.distanceTo(target), `unobstructed ${key}`).toBeLessThanOrEqual(radius + 0.01)
     }
   }
 }
 
-it('winds the formed fairing outwards around the strut, including the trailing seam', () => {
-  const part = fairing(new T.Group(), new T.MeshStandardMaterial(), 0, 0, 0, 1)
+it('winds the formed fairing outwards and centers the lower lip on sloped aft jury struts', () => {
+  const mat = new T.MeshStandardMaterial()
+  const part = fairing(new T.Group(), mat, 0, 0, 0, 1)
   const { index, attributes: { position, normal } } = part.geometry
   const vertex = (i: number) => new T.Vector3().fromBufferAttribute(position, index!.getX(i))
   for (let i = 0; i < index!.count; i += 3) {
@@ -144,6 +156,28 @@ it('winds the formed fairing outwards around the strut, including the trailing s
     expect(n.dot(center)).toBeGreaterThan(0)
     expect(n.dot(new T.Vector3().fromBufferAttribute(normal, index!.getX(i)))).toBeGreaterThan(0)
   }
+  part.geometry.dispose()
+  // Every lift-strut jury boot (especially the sloped aft strut) must enclose the strut centerline at its lower lip.
+  for (const s of [-1, 1]) {
+    for (const { t, anchor, end } of liftStruts(s)) {
+      const joint = anchor.map((v, i) => v + (end[i] - v) * 0.485)
+      const attach = section(Math.abs(joint[0]), t, -1)
+      const dzDy = (end[2] - joint[2]) / (attach.y - joint[1])
+      const boot = fairing(new T.Group(), mat, joint[0], attach.y, end[2], 1, dzDy)
+      const pos = boot.geometry.attributes.position
+      let minZ = Infinity, maxZ = -Infinity
+      for (let j = 0; j < 17; j++) {
+        const z = pos.getZ(j)
+        minZ = Math.min(minZ, z)
+        maxZ = Math.max(maxZ, z)
+      }
+      const strutZ = end[2] - 0.064 * dzDy
+      expect(strutZ).toBeGreaterThan(minZ + 0.008)
+      expect(strutZ).toBeLessThan(maxZ - 0.015)
+      boot.geometry.dispose()
+    }
+  }
+  mat.dispose()
 })
 
 // CPU-side raycast against the colour batches themselves, with cabin
@@ -167,5 +201,25 @@ function checkDoors(model: ReturnType<typeof aircraft>, p: Plane) {
     expect(hits(doorLower, new T.Vector3(...anchors.door.handle).setX(0.45), 0.023).length).toBeGreaterThan(0)
     expect(hits(doorLower, new T.Vector3(0.313, 0.242, -0.061), -0.023).length).toBeGreaterThan(0)
     expect(hits(doorUpper, new T.Vector3(0.404, 0.342, 0), 0.025).length).toBeGreaterThan(0)
+    // Lower-door hinge leaf and handle escutcheon must seat into the door skin with zero air gap.
+    for (const [label, pt, skinX] of [
+      ['lower hinge leaf', new T.Vector3(0.406, -0.297, -0.338), 0.401746],
+      ['handle escutcheon', new T.Vector3(0.408, 0.243, 0.246), 0.404798],
+    ] as const) {
+      // Cast outward (+X) from just inside the door skin to confirm hardware starts behind the skin.
+      const inside = doorLower.localToWorld(pt.clone().setX(0.39).sub(doorLower.position))
+      const outDir = new T.Vector3(1, 0, 0).transformDirection(doorLower.matrixWorld)
+      const outHits = new T.Raycaster(inside, outDir, 0, 0.03)
+        .intersectObjects(batches, false)
+        .map((hit) => doorLower.worldToLocal(hit.point.clone()).x + doorLower.position.x)
+      expect(outHits.some((x) => x > 0.392 && x < skinX), `${label} embedded behind skin t=${t}`).toBe(true)
+      // Cast inward (-X) from outside to confirm the exposed outer hardware face is present.
+      const outside = doorLower.localToWorld(pt.clone().setX(0.425).sub(doorLower.position))
+      const inDir = new T.Vector3(-1, 0, 0).transformDirection(doorLower.matrixWorld)
+      const inHits = new T.Raycaster(outside, inDir, 0, 0.03)
+        .intersectObjects(batches, false)
+        .map((hit) => doorLower.worldToLocal(hit.point.clone()).x + doorLower.position.x)
+      expect(inHits.some((x) => x > skinX + 0.008), `${label} outer face t=${t}`).toBe(true)
+    }
   }
 }

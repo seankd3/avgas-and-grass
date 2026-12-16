@@ -121,13 +121,13 @@ export function doorHardware(body: T.Group, { doorUpper, doorLower }: Clamshell,
       rod(body, m.rim, at(-0.073), at(0.073), 0.006, 0.006, 8)
       for (const end of [-1, 1]) {
         rod(body, m.metal, at(0.035 * end), at(0.068 * end), 0.014, 0.014, 10)
-        box(body, m.metal, x + 0.011, y - sign * 0.016, z + end * 0.051, 0.004, 0.031, 0.032)
+        box(body, m.metal, x + 0.002, y - sign * 0.016, z + end * 0.051, 0.02, 0.031, 0.032)
       }
       rod(panel, m.metal, at(-0.032), at(0.032), 0.015, 0.015, 12)
-      box(panel, m.metal, x + 0.012, y + sign * 0.023, z, 0.004, 0.043, 0.064)
+      box(panel, m.metal, x + 0.002, y + sign * 0.023, z, 0.02, 0.043, 0.064)
       for (const d of [-0.019, 0.019]) {
         const h = y + sign * 0.032
-        rod(panel, m.rim, [x + 0.014, h, z + d], [x + 0.018, h, z + d], 0.005, 0.004, 6)
+        rod(panel, m.rim, [x + 0.011, h, z + d], [x + 0.016, h, z + d], 0.005, 0.004, 6)
       }
     }
   }
@@ -136,7 +136,7 @@ export function doorHardware(body: T.Group, { doorUpper, doorLower }: Clamshell,
   rod(doorLower, m.seal, [x, sill + 0.012, front], [x, sill + 0.012, back], 0.005)
   // The outside lever spans the on-foot handle target. A rubber sleeve,
   // turned end stop and escutcheon all fold down with the lower skin.
-  rod(doorLower, m.seal, [0.408, 0.243, 0.246], [0.418, 0.243, 0.246], 0.032, 0.029, 20)
+  rod(doorLower, m.seal, [0.398, 0.243, 0.246], [0.418, 0.243, 0.246], 0.032, 0.029, 20)
   rod(doorLower, m.metal, [0.418, 0.243, 0.246], [0.451, 0.243, 0.246], 0.021, 0.014, 16)
   rod(doorLower, m.metal, [0.451, 0.243, 0.246], [0.449, 0.235, 0.111], 0.014, 0.01)
   rod(doorLower, m.seal, [0.451, 0.241, 0.216], [0.449, 0.236, 0.126], 0.015, 0.014)

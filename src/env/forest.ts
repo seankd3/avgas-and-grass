@@ -416,7 +416,6 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
       // fades. Reuse instance buffers between steps, including in a turn.
       if (last.distanceToSquared(camera) < 1) return
       last.copy(camera)
-      for (const mesh of dynamic) mesh.count = 0
       for (const { stand, mesh } of distant) {
         const distance = Math.hypot(camera.x - stand.x, camera.z - stand.z)
         const minHeight = (distance - cellSize * Math.SQRT1_2 - farBase) / metresPerHeight
@@ -430,6 +429,18 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
         mesh.count = lo
         mesh.visible = lo > 0
       }
+      // Close 3D trees (<=54 m, y <=425) and ground cover (<=33 m, y <=575) are strictly empty above 610 m.
+      if (camera.y > 610) {
+        for (let i = 0; i < dynamic.length; i++) {
+          const mesh = dynamic[i]
+          if (mesh.visible) {
+            mesh.count = 0
+            mesh.visible = false
+          }
+        }
+        return
+      }
+      for (const mesh of dynamic) mesh.count = 0
       nearby(camera.x, camera.z, nearRadius, ({ x, y, z, h, width, id, angle, tint }) => {
         if ((x - camera.x) ** 2 + (y - camera.y) ** 2 + (z - camera.z) ** 2 > nearRadius ** 2)
           return

@@ -3,7 +3,7 @@ import { lowStage } from '../wilderness/seasons'
 import { altitude, watersheds, worldReady } from '../land'
 import { reflectLayer } from '../render/reflection'
 import { rootSize as root } from './alpine/horizon'
-import { transition, transitionWeight } from './alpine/morph'
+import { needsTransition, transition, transitionWeight } from './alpine/morph'
 import { crestIndices } from './alpine/crest'
 import { fixedTilePool, mergedGeometryPool, type FixedTileHandle, type MergedChunk } from './geometryPool'
 import { terrainPatch, exteriorTile } from './perimeter'
@@ -34,11 +34,17 @@ const terrainAttrs = [
 ] as const
 
 type TerrainPool = ReturnType<typeof fixedTilePool>
+type TerrainBucket = {
+  pool: TerrainPool
+  cx: number
+  cz: number
+}
 type TerrainEntry = {
   bucketKey: number
   pool: TerrainPool
   handle: FixedTileHandle
 }
+const noopMorph = () => {}
 
 function unpackArrays(data: Packed) {
   const arrays: Record<string, Float32Array> = {}
@@ -71,7 +77,7 @@ export function stream(
   brushMaterial: T.Material,
   recordRoot: (geometry: T.BufferGeometry) => void,
 ) {
-  const terrainBuckets = new Map<number, TerrainPool>()
+  const terrainBuckets = new Map<number, TerrainBucket>()
   const dirtyTerrainBuckets = new Set<number>()
   function terrainBucket(x: number, z: number, size: number) {
     const fine = size <= 1024
@@ -79,21 +85,24 @@ export function stream(
     const bx = Math.floor(x / span)
     const bz = Math.floor(z / span)
     const key = ((bx * 4096 + bz) * 2) + (fine ? 1 : 0)
-    let pool = terrainBuckets.get(key)
-    if (!pool) {
+    let bucket = terrainBuckets.get(key)
+    if (!bucket) {
       const half = span * 0.5
+      const cx = (bx + 0.5) * span
+      const cz = (bz + 0.5) * span
       const sphere = new T.Sphere(
-        new T.Vector3((bx + 0.5) * span, 800, (bz + 0.5) * span),
+        new T.Vector3(cx, 800, cz),
         Math.hypot(half, half, 2600),
       )
-      pool = fixedTilePool(material, patchVerts, patchIndicesCount, terrainAttrs, fine ? 32 : 16, sphere)
+      const pool = fixedTilePool(material, patchVerts, patchIndicesCount, terrainAttrs, fine ? 32 : 16, sphere)
       pool.mesh.receiveShadow = true
       pool.mesh.renderOrder = 1
       pool.mesh.layers.enable(reflectLayer)
       scene.add(pool.mesh)
-      terrainBuckets.set(key, pool)
+      bucket = { pool, cx, cz }
+      terrainBuckets.set(key, bucket)
     }
-    return { key, pool }
+    return { key, pool: bucket.pool }
   }
 
   const brushPool = mergedGeometryPool(
@@ -156,7 +165,7 @@ export function stream(
     crownRequested.clear()
     crownResults.clear()
     visibleRaised.clear()
-    for (const pool of terrainBuckets.values()) pool.dispose()
+    for (const { pool } of terrainBuckets.values()) pool.dispose()
     terrainBuckets.clear()
     dirtyTerrainBuckets.clear()
     brushPool.dispose(brushMesh)
@@ -235,11 +244,14 @@ export function stream(
     }
   }
   function createMorph(parent: TerrainEntry, child: TerrainEntry) {
+    const parentPos = parent.pool.readAttr(parent.handle, 'position')
+    const childPos = child.pool.readAttr(child.handle, 'position')
+    if (!needsTransition(childPos, parentPos, childPos[3] - childPos[0])) return noopMorph
     const parentGeo = new T.BufferGeometry()
-    parentGeo.setAttribute('position', new T.BufferAttribute(parent.pool.readAttr(parent.handle, 'position'), 3))
+    parentGeo.setAttribute('position', new T.BufferAttribute(parentPos, 3))
     parentGeo.setAttribute('normal', new T.BufferAttribute(parent.pool.readAttr(parent.handle, 'normal'), 3))
     parentGeo.setIndex(new T.BufferAttribute(parent.handle.localIndices, 1))
-    const posBuf = child.pool.readAttr(child.handle, 'position').slice()
+    const posBuf = childPos.slice()
     const normBuf = child.pool.readAttr(child.handle, 'normal').slice()
     const posAttr = new T.BufferAttribute(posBuf, 3)
     const normAttr = new T.BufferAttribute(normBuf, 3)
@@ -609,16 +621,23 @@ export function stream(
       pendingGroves += crownJobs.size
       if (dirtyTerrainBuckets.size) {
         for (const key of dirtyTerrainBuckets) {
-          const pool = terrainBuckets.get(key)
-          if (!pool) continue
-          if (pool.resident === 0) {
-            pool.dispose()
+          const bucket = terrainBuckets.get(key)
+          if (!bucket) continue
+          if (bucket.pool.resident === 0) {
+            bucket.pool.dispose()
             terrainBuckets.delete(key)
           } else {
-            pool.flush()
+            bucket.pool.flush()
           }
         }
         dirtyTerrainBuckets.clear()
+      }
+      // All world-space terrain pools share identity matrices (z=0 in Three's opaque sort).
+      // Band renderOrder inside [1.0, 1.95] by distance so near valleys write depth before far ridges.
+      for (const { pool, cx, cz } of terrainBuckets.values()) {
+        if (!pool.mesh.visible) continue
+        const band = Math.min(19, Math.floor(Math.hypot(cx - p.x, cz - p.z) / 1000))
+        pool.mesh.renderOrder = 1 + band * 0.05
       }
       brushPool.flush(brushMesh)
       treelinePool.flush(treelinePoints)

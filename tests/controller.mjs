@@ -79,7 +79,10 @@ export async function testController(page, shot) {
   await press(1)
   await page.evaluate(() => (window.pad.device.connected = false))
   await page.getByText('Paused', { exact: true }).waitFor()
-  await page.evaluate(() => (window.pad.device.connected = true))
+  await page.evaluate(() => {
+    window.pad.device.connected = true
+    window.dispatchEvent(new Event('gamepadconnected'))
+  })
   await press(9)
   await page.locator('#overlay').waitFor({ state: 'hidden' })
   await press(9)

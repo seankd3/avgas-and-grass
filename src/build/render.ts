@@ -2,7 +2,8 @@
 // settlement PBR atlas (src/places/materials.ts) with its stock's colour, merged into one mesh per
 // build. Only what moves or glows is kept apart: wind rotors and winch drums turn at the rpm the
 // machine reports, lamps light by their lumens, a stove's firebox by its fire, and a windsock swings
-// downwind. Also the translucent ghost of what is about to be placed, and staked strips' cones.
+// downwind. A field machine is drawn as its 1997 shop model instead (shop.ts), one shared geometry per
+// kind in the same atlas. Also the translucent ghost of what is about to be placed, and staked strips' cones.
 
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -12,6 +13,8 @@ import type { Machines } from './machines'
 import { compiledOf, type CustomStrip, type FieldState, halfExtents, type PlacedBuild, solid } from './state'
 import { stripMarks } from './strips'
 import { doorsOf, openDoorPose } from './door'
+import { machineType, type Tool } from './equipment'
+import { machineExtent, machineGeometry, shopMachineId } from './shop'
 
 type Look = { color: number; finish: number }
 
@@ -148,6 +151,14 @@ export function createFieldRenderer(scene: T.Scene) {
   const owned = new Set<T.BufferGeometry>()
   const own = <G extends T.BufferGeometry>(g: G) => (owned.add(g), g)
   const drop = (g: T.BufferGeometry) => (owned.delete(g), g.dispose())
+  // One geometry per kind of machine, shared by every placed one and the ghost, freed with the renderer.
+  const machines = new Map<Tool, T.BufferGeometry>()
+  const shared = new Set<T.BufferGeometry>()
+  function machine(t: Tool) {
+    let g = machines.get(t)
+    if (!g) machines.set(t, (g = own(machineGeometry(t)))), shared.add(g)
+    return g
+  }
 
   function view(b: PlacedBuild): View {
     const c = compiledOf(b)
@@ -156,10 +167,10 @@ export function createFieldRenderer(scene: T.Scene) {
     group.position.set(b.pose.x, b.pose.y, b.pose.z)
     group.rotation.y = b.pose.yaw
     const doors = doorsOf(c)
-    const fixed = c.parts.filter((p) => solid(p) && !turns(p) && !sock(p) && !doors.has(p.path))
-    const g = merged(fixed)
+    const tool = machineType(b.blueprint)
+    const g = tool ? machine(tool) : merged(c.parts.filter((p) => solid(p) && !turns(p) && !sock(p) && !doors.has(p.path)))
     if (g) {
-      const m = new T.Mesh(own(g), stock)
+      const m = new T.Mesh(tool ? g : own(g), stock)
       m.castShadow = m.receiveShadow = true
       group.add(m)
     }
@@ -232,7 +243,7 @@ export function createFieldRenderer(scene: T.Scene) {
     v.group.removeFromParent()
     v.group.traverse((o) => {
       const m = o as T.Mesh
-      if (m.geometry) drop(m.geometry)
+      if (m.geometry && !shared.has(m.geometry)) drop(m.geometry)
       if (m.material && m.material !== stock) (m.material as T.Material).dispose()
     })
   }
@@ -244,7 +255,9 @@ export function createFieldRenderer(scene: T.Scene) {
   ghost.renderOrder = 3
   ghost.raycast = () => {}
   scene.add(ghost)
-  function ghostShape(key: string, c: CompiledAssembly) {
+  function ghostShape(key: string, c: CompiledAssembly, blueprint?: string) {
+    const tool = blueprint && machineType(blueprint)
+    if (tool) return machine(tool)
     let g = ghostGeometry.get(key)
     if (!g) {
       g = merged(c.parts.filter(solid)) ?? new T.BufferGeometry()
@@ -297,10 +310,10 @@ export function createFieldRenderer(scene: T.Scene) {
       for (const s of stripSocks) swing(s, wind, 0, dt)
     },
     /** Show what is about to be placed, where it would go: pale if it fits, rust-red if not. */
-    ghost(show: { key: string; compiled: CompiledAssembly; position: T.Vector3; quaternion: T.Quaternion; ok: boolean } | null) {
+    ghost(show: { key: string; compiled: CompiledAssembly; blueprint?: string; position: T.Vector3; quaternion: T.Quaternion; ok: boolean } | null) {
       ghost.visible = !!show
       if (!show) return
-      ghost.geometry = ghostShape(show.key, show.compiled)
+      ghost.geometry = ghostShape(show.key, show.compiled, show.blueprint)
       ghost.material = show.ok ? ghostOk : ghostBad
       ghost.position.copy(show.position)
       ghost.quaternion.copy(show.quaternion)
@@ -379,6 +392,8 @@ export function createFieldRenderer(scene: T.Scene) {
       for (const g of owned) g.dispose()
       owned.clear()
       ghostGeometry.clear()
+      machines.clear()
+      shared.clear()
       for (const m of [stock, lens, ember, ghostOk, ghostBad]) m.dispose()
     },
   }
@@ -392,6 +407,13 @@ export type Solid = { readonly id: string; readonly half: [number, number, numbe
 export function solidsOf(c: CompiledAssembly, b: PlacedBuild): Solid[] {
   const turn = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), b.pose.yaw)
   const origin = new T.Vector3(b.pose.x, b.pose.y, b.pose.z)
+  const tool = machineType(b.blueprint)
+  if (tool) {
+    // The shop model's whole envelope, as the hangar's own copy is solid (src/places/machines.ts).
+    const { max } = machineExtent(tool)
+    const half: [number, number, number] = [max[0], max[1] / 2, max[2]]
+    return [{ id: b.id + ':' + shopMachineId(tool), half, position: new T.Vector3(0, half[1], 0).applyQuaternion(turn).add(origin), quaternion: turn }]
+  }
   const doors = doorsOf(c)
   const out: Solid[] = []
   for (const p of c.parts) {

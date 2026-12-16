@@ -34,9 +34,10 @@ import { createMachines, type Reading, type Weather } from './machines'
 import { createMeter, lcd } from './meter'
 import { createFieldRenderer, solidsOf, type Solid } from './render'
 import {
-  addStrip, assemblyOf, type Blueprint, BLUEPRINTS, bounds, compiledOf, type CustomStrip, dismantle, emptyField, type FieldState, footprintRadius,
-  type PlacedBuild, place, remember, toWorld,
+  addStrip, assemblyOf, type Blueprint, BLUEPRINTS, bounds, compiledOf, type CustomStrip, dismantle, emptyField, type FieldState,
+  type PlacedBuild, place, radiusOf, remember, toWorld,
 } from './state'
+import { type Extent, extentOf } from './shop'
 import { gradeSite, STAKE, stripName, syncStrips } from './strips'
 import { addWorkshopDrawing, type WorkshopBlueprint, workshopBlueprints } from './workshop'
 
@@ -142,7 +143,7 @@ export function createField(d: FieldDeps) {
   }
   // The airplane meets a build as one box around it.
   function obstacle(b: PlacedBuild): Obstacle {
-    const { min, max } = bounds(compiledOf(b))
+    const { min, max } = extent(b)
     const corners = [toWorld(b.pose, [min[0], 0, min[2]]), toWorld(b.pose, [max[0], 0, min[2]]), toWorld(b.pose, [min[0], 0, max[2]]), toWorld(b.pose, [max[0], 0, max[2]])]
     const xs = corners.map((c) => c[0]), zs = corners.map((c) => c[2])
     const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs)
@@ -224,9 +225,12 @@ export function createField(d: FieldDeps) {
     return c
   }
 
+  const extent = (b: PlacedBuild) => extentOf(b.blueprint, compiledOf(b))
+  const blueprintExtent = (item: Extract<Item, { kind: 'blueprint' }>) => extentOf(item.bp.id, compiledBlueprint(item))
+
   /** Whether a footprint can stand here, or the physical reason it cannot. */
-  function site(c: CompiledAssembly, pose: { x: number; z: number; yaw: number }, self?: string): { ok: boolean; y: number; reason?: string } {
-    const { min, max } = bounds(c)
+  function site(box: Extent, pose: { x: number; z: number; yaw: number }, self?: string): { ok: boolean; y: number; reason?: string } {
+    const { min, max } = box
     const pts = [[0, 0], [min[0], min[2]], [max[0], min[2]], [min[0], max[2]], [max[0], max[2]]].map(([x, z]) => toWorld({ ...pose, y: 0 }, [x, 0, z]))
     const season = d.season()
     let lo = Infinity, hi = -Infinity
@@ -238,10 +242,10 @@ export function createField(d: FieldDeps) {
       hi = Math.max(hi, y)
     }
     if (hi - lo > 0.8) return { ok: false, y: lo, reason: `the ground falls ${(hi - lo).toFixed(1)} m across it` }
-    const r = footprintRadius(c)
+    const r = radiusOf(box)
     for (const b of field.builds) {
       if (b.id === self) continue
-      const gap = Math.hypot(b.pose.x - pose.x, b.pose.z - pose.z) - r - footprintRadius(compiledOf(b))
+      const gap = Math.hypot(b.pose.x - pose.x, b.pose.z - pose.z) - r - radiusOf(extent(b))
       if (gap < -0.4) return { ok: false, y: lo, reason: `it runs into the ${b.name.toLowerCase()}` }
     }
     for (const s of liveStrips) if (stripDistance(s, pose.x, pose.z) < r) return { ok: false, y: lo, reason: `it would stand on the runway at ${s.name}` }
@@ -261,10 +265,7 @@ export function createField(d: FieldDeps) {
     | { kind: 'free'; kit: PartKit; pose: { x: number; y: number; z: number; yaw: number }; ok: boolean; reason?: string }
   let plan: Plan | null = null
   let snapCache: { key: string; doc: PlacedBuild['document']; result: ReturnType<typeof snapOn> } | undefined
-  const sinkFor = (c: CompiledAssembly) => {
-    const bb = bounds(c)
-    return Math.min(0.02, Math.max(0, bb.max[1] - bb.min[1] - 0.15) * 0.2)
-  }
+  const sinkFor = (bb: Extent) => Math.min(0.02, Math.max(0, bb.max[1] - bb.min[1] - 0.15) * 0.2)
   // Recheck eligibility at the instant of placement, even if the preview was green.
   function quote(bp: Blueprint, c: CompiledAssembly) {
     const out = d.outfit
@@ -282,10 +283,11 @@ export function createField(d: FieldDeps) {
     const yaw = -facing + turn
     if (item.kind === 'blueprint') {
       const c = compiledBlueprint(item)
-      const at = feet.clone().addScaledVector(fwd, footprintRadius(c) + 1.2)
-      const s = site(c, { x: at.x, z: at.z, yaw })
+      const box = blueprintExtent(item)
+      const at = feet.clone().addScaledVector(fwd, radiusOf(box) + 1.2)
+      const s = site(box, { x: at.x, z: at.z, yaw })
       const reason = s.reason ?? quote(item.bp, c)
-      return { kind: 'blueprint', item, pose: { x: at.x, y: s.y - sinkFor(c), z: at.z, yaw }, ok: !reason, reason }
+      return { kind: 'blueprint', item, pose: { x: at.x, y: s.y - sinkFor(box), z: at.z, yaw }, ok: !reason, reason }
     }
     const hit = aim(AIM)
     if (hit) {
@@ -300,7 +302,7 @@ export function createField(d: FieldDeps) {
     }
     const g = groundAt(6)
     if (!g) return null
-    const s = site(standaloneShape(item.kit), { x: g.x, z: g.z, yaw })
+    const s = site(bounds(standaloneShape(item.kit)), { x: g.x, z: g.z, yaw })
     return { kind: 'free', kit: item.kit, pose: { x: g.x, y: s.y, z: g.z, yaw }, ok: s.ok, reason: s.reason }
   }
   const yAxis = new T.Vector3(0, 1, 0)
@@ -310,6 +312,7 @@ export function createField(d: FieldDeps) {
       const c = plan.kind === 'blueprint' ? compiledBlueprint(plan.item) : standaloneShape(plan.kit)
       return view.ghost({
         key: plan.kind === 'blueprint' ? 'bp:' + plan.item.key : 'free:' + plan.kit.id, compiled: c, ok: plan.ok,
+        blueprint: plan.kind === 'blueprint' ? plan.item.bp.id : undefined,
         position: new T.Vector3(plan.pose.x, plan.pose.y, plan.pose.z), quaternion: new T.Quaternion().setFromAxisAngle(yAxis, plan.pose.yaw),
       })
     }
@@ -749,9 +752,9 @@ export function createField(d: FieldDeps) {
         if (at) {
           const item = items[selected]
           if (item.kind !== 'blueprint') return { ok: false, reason: 'parts snap on where you look' }
-          const c = compiledBlueprint(item)
-          const s = site(c, { x: at.x, z: at.z, yaw: at.yaw ?? 0 })
-          return put({ kind: 'blueprint', item, pose: { x: at.x, y: s.y - sinkFor(c), z: at.z, yaw: at.yaw ?? 0 }, ok: s.ok, reason: s.reason })
+          const box = blueprintExtent(item)
+          const s = site(box, { x: at.x, z: at.z, yaw: at.yaw ?? 0 })
+          return put({ kind: 'blueprint', item, pose: { x: at.x, y: s.y - sinkFor(box), z: at.z, yaw: at.yaw ?? 0 }, ok: s.ok, reason: s.reason })
         }
         return put(planFor(items[selected]))
       },

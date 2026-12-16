@@ -455,21 +455,25 @@ export function terrain(
         #ifdef WX_CLOUD_LIGHT
           moisture = max(moisture,wxHaze.z*(1.-max(land.w,snow))*(1.-wxDust));
         #endif
-        // Keep the broad, filtered rain response in flight. Up close the
-        // water level cuts through the aggregate instead of polishing it all.
+        // Keep the broad, filtered rain response in flight. Up close on loose
+        // ground, water pools in cavities while raised aggregate keeps its native
+        // matte roughness; exposed rock, snow and ice keep their own response.
         float filmRoughness = mix(surfaceRoughness,min(.42,surfaceRoughness),moisture);
-        float perceptual = max(filmRoughness,.34+.17*smoothstep(75.,850.,dist));
+        float dryFloor = .34+.17*smoothstep(75.,850.,dist);
+        float perceptual = max(filmRoughness,dryFloor);
         float puddle = 0.;
-        if(dist<28. && !submerged && snow<.5 && iceCover<.5){
-          if(moisture>0.){
+        if(dist<28. && !submerged){
+          float loose = (1.-rock)*(1.-smoothstep(.1,.5,max(snow,iceCover)));
+          float nearLoose = nearGround*loose;
+          if(nearLoose>0. && moisture>0.){
             float depression = .5-grit.b+.26*(.5-groundHeight)+.24*cavity
                              +.14*worldCurv+.20*rutDepth+.16*(.5-grain.b);
             float filled = smoothstep(.17,.24,depression+.10*moisture);
             float basin = smoothstep(.96,.997,slope)*(1.-smoothstep(.49,.59,grit.b));
             puddle = filled*basin*smoothstep(0.,.55,moisture)*groundShare;
           }
-          perceptual = mix(perceptual,mix(max(surfaceRoughness,.88),.09,puddle),nearGround);
-          puddle *= nearGround;
+          perceptual = mix(perceptual,mix(max(surfaceRoughness,dryFloor),.09,puddle),nearLoose);
+          puddle *= nearLoose;
           diffuseColor.rgb *= 1.-.12*puddle;
         }
         float sheen = clamp((.88-perceptual)*1.8,0.,1.)*groundShare;

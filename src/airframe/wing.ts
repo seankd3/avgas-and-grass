@@ -195,15 +195,23 @@ function tankLid(m: Finishes) {
 }
 
 // A pressed teardrop boot, flared at the skin and drawn out behind
-// the fitting. Sections run up the strut, with the seam on the aft edge.
-export function fairing(body: T.Group, paint: T.Material, x: number, y: number, z: number, size: number) {
+// the fitting. Sections run along the strut axis, with the seam on the aft edge.
+export function fairing(
+  body: T.Group,
+  paint: T.Material,
+  x: number,
+  y: number,
+  z: number,
+  size: number,
+  dzDy = 0,
+) {
   const profile = [[-0.064, 0.013], [-0.038, 0.017], [-0.017, 0.026], [-0.008, 0.04], [0.006, 0.045]]
   return loft(body, paint, profile.length, 17, (i, j) => {
     const [h, r] = profile[i]
     const a = j * Math.PI / 8
     const aft = Math.cos(a)
     return [x - size * r * Math.sin(a) * (1 - 0.32 * aft),
-      y + h * size, z + size * r * (1.72 * aft + 0.53), j / 16, i / 4]
+      y + h * size, z + h * size * dzDy + size * r * (1.72 * aft + 0.53), j / 16, i / 4]
   })
 }
 
@@ -365,7 +373,7 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
       joints.push(joint)
       const attach = section(Math.abs(joint[0]), t, -1)
       rod(body, m.yellow, joint, [joint[0], attach.y, z], 0.012)
-      fairing(body, m.yellow, joint[0], attach.y, z, 1)
+      fairing(body, m.yellow, joint[0], attach.y, z, 1, (z - joint[2]) / (attach.y - joint[1]))
       rod(body, m.metal, at(0.478), at(0.493), 0.03).scale.z = 1.55
       const far = section(1.946, 0.845 - t, -1)
       rod(body, m.yellow, joint, [joint[0], far.y, far.z], 0.008)

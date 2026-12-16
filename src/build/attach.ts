@@ -4,12 +4,12 @@
 // there. Headless and pure.
 
 import {
-  addNode, type Assembly, battery, type ComponentNode, compileAssembly, composePose, connect, electricHeater, findNode,
+  addNode, type Assembly, battery, type CompiledAssembly, type ComponentNode, compileAssembly, composePose, connect, electricHeater, findNode,
   halogenLamp, hexBolt, identityPose, invertPose, normalize, partNode, type PartSpec, type Pose, portFrame, type Quat,
   quatFromTo, quatMul, rotate, roundTube, setPose, snapNode, solarPanel, toggleSwitch, transformPoint, type Vec3,
 } from '../engineering'
 import {
-  assemblyOf, bounds, compiledOf, type FieldState, halfExtents, type PlacedBuild, rebuild, solid, toLocal, toWorld, yawQuat,
+  assemblyOf, compiledOf, type FieldState, halfExtents, type PlacedBuild, rebuild, solid, toLocal, toWorld, yawQuat,
 } from './state'
 import { doorsOf, standingPose } from './door'
 
@@ -69,17 +69,37 @@ export function raycastBuild(b: PlacedBuild, origin: Vec3, dir: Vec3, maxDist: n
   return best
 }
 
+const standingDiskCache = new WeakMap<CompiledAssembly, { cx: number; cz: number; radius: number }>()
+function standingDisk(c: CompiledAssembly): { cx: number; cz: number; radius: number } {
+  const cached = standingDiskCache.get(c)
+  if (cached) return cached
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+  for (const p of c.parts) {
+    if (!solid(p)) continue
+    const at = standingPose(c, p)
+    const h = halfExtents(p.spec.shape)
+    const r = Math.hypot(Math.max(h[0], 0.01), Math.max(h[1], 0.01), Math.max(h[2], 0.01))
+    if (at.position[0] - r < minX) minX = at.position[0] - r
+    if (at.position[0] + r > maxX) maxX = at.position[0] + r
+    if (at.position[2] - r < minZ) minZ = at.position[2] - r
+    if (at.position[2] + r > maxZ) maxZ = at.position[2] + r
+  }
+  const disk = minX === Infinity
+    ? { cx: 0, cz: 0, radius: 0 }
+    : { cx: (minX + maxX) * 0.5, cz: (minZ + maxZ) * 0.5, radius: Math.hypot((maxX - minX) * 0.5, (maxZ - minZ) * 0.5) }
+  standingDiskCache.set(c, disk)
+  return disk
+}
+
 /** The nearest part of any build on a world ray. */
 export function raycastField(field: FieldState, origin: Vec3, dir: Vec3, maxDist: number): PartHit | undefined {
   let best: PartHit | undefined
   for (const b of field.builds) {
-    // Cheap reject using the build's true solid bounds center & radius so offset parts remain reachable.
-    const bb = bounds(compiledOf(b))
-    const cx = (bb.min[0] + bb.max[0]) * 0.5, cz = (bb.min[2] + bb.max[2]) * 0.5
-    const center = toWorld(b.pose, [cx, 0, cz])
-    const radius = Math.hypot(bb.max[0] - cx, bb.max[2] - cz)
+    // Cheap reject using standing-pose bounds (including swung-open doors) so offset parts and open doors remain reachable.
+    const d = standingDisk(compiledOf(b))
+    const center = toWorld(b.pose, [d.cx, 0, d.cz])
     const dx = center[0] - origin[0], dz = center[2] - origin[2]
-    if (Math.hypot(dx, dz) > maxDist + radius + 2) continue
+    if (Math.hypot(dx, dz) > maxDist + d.radius + 2) continue
     const h = raycastBuild(b, origin, dir, best?.distance ?? maxDist)
     if (h && (!best || h.distance < best.distance)) best = h
   }

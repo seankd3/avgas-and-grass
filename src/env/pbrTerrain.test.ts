@@ -188,11 +188,13 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
 
 it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipping raised gravel', () => {
   // Execute the actual GLSL bedHit body along the x axis (y=0) against
-  // controlled and real generated gravel height fields.
+  // controlled and real generated gravel height fields (including trilinear mips).
   const body = pbrTerrainLib.match(/vec2 bedHit\([^]*?\)\{([^]*?)\n  \}/)![1]
   const hit1D = new Function('uv', 'dx', 'dy', 'ray', 'textureGrad', `
     const bed = 0, layer = 0, vec3 = x => x, max = Math.max, min = Math.min;
     const length = Math.abs, abs = Math.abs, floor = Math.floor, ceil = Math.ceil;
+    const log2 = Math.log2, exp2 = x => Math.pow(2, x);
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
     ${body
       .replace(/\b(float|int|vec2) /g, 'let ')
       .replace(/\b(g|dg|adg)\.y\b/g, '0')
@@ -210,32 +212,67 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
   // Regressions on the real generated gravel texture:
   // 1) Row 2, texel-center 74.125, ray 4.06 -> 4.10 texels (Pass 1 skip).
   // 2) Row 9, texel-center 557, ray 3.999 -> 4.001 texels (Pass 2 step-count skip).
+  // 3) Row 9, texel-center 557, ray 3.999 across fractional footprints 1.0000 -> 1.0005
+  //    and mip-1 crossover 1.999 -> 2.001 under trilinear mip filtering (Pass 3 skip).
   const tex = groundRelief()
   const size = 1024
   const data = tex.image.data as Uint8Array
   const start = 4 * size * size
-  const texel = (ix: number, iy: number) => data[start + 4 * (((ix & 1023) + (iy & 1023) * size)) + 2] / 255
-  const sampleRow = (row: number) => (_: number, u: number) => {
-    const x = u * size - 0.5
-    const x0 = Math.floor(x)
-    const fx = x - x0
-    return { b: texel(x0, row) * (1 - fx) + texel(x0 + 1, row) * fx }
+  const m0 = new Float32Array(size * size)
+  for (let i = 0; i < size * size; i++) m0[i] = data[start + 4 * i + 2] / 255
+  const mips: { n: number; d: Float32Array }[] = [{ n: size, d: m0 }]
+  while (mips[mips.length - 1].n > 1) {
+    const prev = mips[mips.length - 1], n = prev.n >> 1, d = new Float32Array(n * n)
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < n; x++)
+        d[y * n + x] = 0.25 * (
+          prev.d[(2 * y) * prev.n + 2 * x] + prev.d[(2 * y) * prev.n + 2 * x + 1] +
+          prev.d[(2 * y + 1) * prev.n + 2 * x] + prev.d[(2 * y + 1) * prev.n + 2 * x + 1]
+        )
+    mips.push({ n, d })
   }
-  const r2 = sampleRow(2)
+  const sampleMip = (level: number, u: number, v: number) => {
+    const { n, d } = mips[level], mask = n - 1
+    const x = u * n - 0.5, y = v * n - 0.5
+    const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0
+    const g = (ix: number, iy: number) => d[(ix & mask) + (iy & mask) * n]
+    const a = g(x0, y0) * (1 - fx) + g(x0 + 1, y0) * fx
+    const b = g(x0, y0 + 1) * (1 - fx) + g(x0 + 1, y0 + 1) * fx
+    return a * (1 - fy) + b * fy
+  }
+  const sampleTrilinear = (row: number) => (_: number, u: number, dx: number, dy: number) => {
+    const v = (row + 0.5) / size
+    const lod = Math.max(0, Math.log2(Math.max(1, Math.max(Math.abs(dx), Math.abs(dy)) * size)))
+    const l0 = Math.min(mips.length - 1, Math.floor(lod))
+    const l1 = Math.min(mips.length - 1, l0 + 1)
+    const f = lod - l0
+    return { b: sampleMip(l0, u, v) * (1 - f) + sampleMip(l1, u, v) * f }
+  }
+  const r2 = sampleTrilinear(2)
   const u2 = (74.125 + 0.5) / size
   const h406 = hit1D(u2, 0, 0, 4.06 / size, r2)
   const h410 = hit1D(u2, 0, 0, 4.10 / size, r2)
   expect(h406 * size - 0.5).toBeCloseTo(75.13217, 4)
   expect(h410 * size - 0.5).toBeCloseTo(75.15573, 4)
-  expect(Math.abs(r2(0, h410).b - r2(0, h406).b)).toBeLessThan(0.01)
+  expect(Math.abs(r2(0, h410, 0, 0).b - r2(0, h406, 0, 0).b)).toBeLessThan(0.01)
 
-  const r9 = sampleRow(9)
+  const r9 = sampleTrilinear(9)
   const u9 = (557 + 0.5) / size
   const h3999 = hit1D(u9, 0, 0, 3.999 / size, r9)
   const h4001 = hit1D(u9, 0, 0, 4.001 / size, r9)
   expect(h3999 * size - 0.5).toBeCloseTo(558.03962, 4)
   expect(h4001 * size - 0.5).toBeCloseTo(558.04038, 4)
-  expect(Math.abs(r9(0, h4001).b - r9(0, h3999).b)).toBeLessThan(0.005)
+  expect(Math.abs(r9(0, h4001, 0, 0).b - r9(0, h3999, 0, 0).b)).toBeLessThan(0.005)
+
+  const f10000 = hit1D(u9, 1.0000 / size, 0, 3.999 / size, r9)
+  const f10005 = hit1D(u9, 1.0005 / size, 0, 3.999 / size, r9)
+  expect(f10000 * size - 0.5).toBeCloseTo(558.03962, 4)
+  expect(f10005 * size - 0.5).toBeCloseTo(558.03921, 4)
+  expect(r9(0, f10005, 1.0005 / size, 0).b).toBeGreaterThan(0.75)
+
+  const f1999 = hit1D(u9, 1.999 / size, 0, 3.999 / size, r9)
+  const f2001 = hit1D(u9, 2.001 / size, 0, 3.999 / size, r9)
+  expect(Math.abs((f2001 - f1999) * size)).toBeLessThan(0.01)
   tex.dispose()
 })
 

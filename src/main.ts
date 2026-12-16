@@ -30,6 +30,7 @@ import { hangarBay } from './places/hangar'
 import type { Live } from './live'
 import { presets, type Preset } from './weather/atmosphere'
 import { cloudDrift } from './weather/fronts'
+import { ambience, type Ambience } from './weather/ambience'
 import { createCareer } from './career'
 import { cargoJolt } from './career/loadsheet'
 import { aboard, changed } from './career/aboard'
@@ -350,6 +351,15 @@ on('storage', (e) => (e.key === WORKSHOP_KEY || e.key === null) && field.restock
 // built shelter's air, the hangar, or the open weather; water to wade in; radiant heat from stoves
 // and heaters that are really burning and powered.
 const chest = new T.Vector3()
+// A built shelter or the hangar over someone standing at `feet`, shared by the body and the ears.
+// Leaves `chest` at their chest.
+function cover(feet: T.Vector3) {
+  chest.set(feet.x, feet.y + 1.1, feet.z)
+  const shelter = field.shelterAt(chest)
+  if (shelter) return shelter
+  if (Math.abs(feet.x - hangarAt.x) < hangarBay.width / 2 && Math.abs(feet.z - hangarAt.z) < hangarBay.depth / 2)
+    return 'hangar' as const
+}
 function exposure(feet: T.Vector3, seated: boolean): Omit<Exposure, 'activity'> {
   const c = world.weather.conditions
   const y = seated ? p.y : feet.y
@@ -359,14 +369,13 @@ function exposure(feet: T.Vector3, seated: boolean): Omit<Exposure, 'activity'> 
     // Out of the wind and wet; the exhaust-shroud heater warms the cabin once the engine is warm.
     return { airTempC: air + 3 + 26 * systems.read.defrost, windMs: 0.3, rain: 0, snow: 0, immersion: 0, waterTempC: water, radiantWm2: 0 }
   }
-  chest.set(feet.x, feet.y + 1.1, feet.z)
+  const roof = cover(feet)
   const radiant = field.radiantAt(chest)
   const w = contact(feet.x, feet.z, world.season(), altitude(feet.x, feet.z))
   const immersion = w.ice ? 0 : clamp((w.top - feet.y) / 1.7)
-  const inside = field.shelterAt(chest)
-  if (inside) return { airTempC: inside.airTempC, windMs: 0, rain: 0, snow: 0, immersion, waterTempC: water, radiantWm2: radiant }
-  if (Math.abs(feet.x - hangarAt.x) < hangarBay.width / 2 && Math.abs(feet.z - hangarAt.z) < hangarBay.depth / 2)
+  if (roof === 'hangar')
     return { airTempC: air + 2, windMs: 0.4, rain: 0, snow: 0, immersion: 0, waterTempC: water, radiantWm2: radiant }
+  if (roof) return { airTempC: roof.airTempC, windMs: 0, rain: 0, snow: 0, immersion, waterTempC: water, radiantWm2: radiant }
   const sun = 1000 * Math.max(0, world.weather.clock.sun.y) * (1 - 0.75 * Math.min(1, c.cover))
   return { airTempC: air, windMs: Math.hypot(c.wx, c.wz), rain: c.rain, snow: c.snow, immersion, waterTempC: water, radiantWm2: radiant + 0.35 * sun }
 }
@@ -1654,6 +1663,7 @@ const audioState: AudioState = {
   listener: camera,
   aircraft: aircraftModel.root,
 }
+const heard: Ambience = { rain: 0, snow: 0, wind: 0, river: 0, altitudeAgl: 0 }
 function engineSound(): EngineOutput {
   const r = systems.read
   const turning = r.rpm > 0
@@ -1795,6 +1805,10 @@ function frame(now: number) {
   audioState.stallMargin = p.stallMargin
   audioState.heading = p.heading
   audioState.inside = mode === 'flight' && cockpit
+  // Rain, snow, wind in the spruce and the river where the listener is, muffled under a roof: on
+  // foot at their feet, and for the airplane parked in the hangar.
+  const roof = mode === 'walk' ? cover(onFoot.feet()) : p.ground ? cover(aircraftModel.root.position) : undefined
+  Object.assign(audioState, ambience(world.weather, world.season(), camera.position, !roof ? 'open' : roof === 'hangar' ? roof : 'shelter', heard))
   sound.headset = cockpitControls.state.headset
   sound.update(audioState)
   wildlife.update(freeze ? 0 : dt, camera, p, mode === 'walk')

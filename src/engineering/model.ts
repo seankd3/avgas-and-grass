@@ -236,8 +236,8 @@ export function buildModel(compiled: CompiledAssembly): MachineModel {
     let limitNm = Infinity
     if (c.behavior === 'belt') {
       const belt = c.source.belt!
-      const e = Math.exp(belt.frictionCoeff * belt.wrapRad)
-      limitNm = 2 * belt.pretensionN * ((e - 1) / (e + 1)) * rb
+      // Exact algebraic identity: (e^(μθ) - 1) / (e^(μθ) + 1) === tanh(μθ / 2), overflow-free for any finite wrap.
+      limitNm = 2 * belt.pretensionN * Math.tanh(0.5 * belt.frictionCoeff * belt.wrapRad) * rb
     } else {
       // Lewis bending at the weaker tooth: W_t = σ_y·F·m·Y (Shigley eq. 14-3).
       // Both gears carry the same tangential load; express the weaker one's limit as torque at b.

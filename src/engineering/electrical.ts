@@ -180,7 +180,10 @@ export function stepElectrical(model: MachineModel, state: MachineState, dt: num
   const vAcross = (x: Float64Array, i: number) => x[els[i].pos] - x[els[i].neg]
   const seg = els.map((_, i) => locate(curves[i], vAcross(v, i)))
   const next = new Float64Array(nNets)
-  for (let iter = 0; iter < MAX_ITERATIONS; iter++) {
+  const maxIter = Math.max(MAX_ITERATIONS, 4 * els.length + 100)
+  const hits: { i: number; dir: number }[] = []
+  const TIE_EPS = 1e-12
+  for (let iter = 0; iter < maxIter; iter++) {
     const Y = new Float64Array(m * m)
     const rhs = new Float64Array(m)
     const stamp = (p: number, n: number, g: number, j: number) => {
@@ -198,8 +201,10 @@ export function stepElectrical(model: MachineModel, state: MachineState, dt: num
     const x = m > 0 ? luSolve(luFactor(Y, m), rhs) : new Float64Array(0)
     next.fill(0)
     unknown.forEach((n, k) => (next[n] = x[k]))
-    // The first breakpoint on the way there.
-    let t = 1, hit = -1, dir = 0
+    // Advance to the first breakpoint on the way there, switching all elements tied at that t
+    // together so large parallel banks (e.g. hundreds of lamps across one bus) cross in one step.
+    let t = 1
+    hits.length = 0
     els.forEach((_, i) => {
       const b = curves[i].breaks
       if (!b.length) return
@@ -207,11 +212,13 @@ export function stepElectrical(model: MachineModel, state: MachineState, dt: num
       const k = seg[i]
       if (k < b.length && v1 > b[k] && v1 !== v0) {
         const ti = Math.max(0, (b[k] - v0) / (v1 - v0))
-        if (ti < t) (t = ti), (hit = i), (dir = 1)
+        if (ti < t - TIE_EPS) (t = ti), (hits.length = 0), hits.push({ i, dir: 1 })
+        else if (ti <= t + TIE_EPS) hits.push({ i, dir: 1 })
       }
       if (k > 0 && v1 < b[k - 1] && v1 !== v0) {
         const ti = Math.max(0, (b[k - 1] - v0) / (v1 - v0))
-        if (ti < t) (t = ti), (hit = i), (dir = -1)
+        if (ti < t - TIE_EPS) (t = ti), (hits.length = 0), hits.push({ i, dir: -1 })
+        else if (ti <= t + TIE_EPS) hits.push({ i, dir: -1 })
       }
     })
     let moved = 0
@@ -220,8 +227,8 @@ export function stepElectrical(model: MachineModel, state: MachineState, dt: num
       moved = Math.max(moved, Math.abs(d))
       v[n] += d
     }
-    if (hit >= 0) {
-      seg[hit] += dir
+    if (hits.length) {
+      for (const h of hits) seg[h.i] += h.dir
       continue
     }
     // On every element's own piece. Smooth curves (lamp filaments) iterate their tangent to rest.

@@ -68,4 +68,25 @@ describe('DC network solve', () => {
       expect(kclResidual(rt)).toBeLessThan(1e-4)
     }
   })
+
+  test('400 parallel lamps with solar panel, shunt regulator and battery satisfy KCL on step 1', () => {
+    const b = blueprint('400 parallel lamps')
+      .part('panel', solarPanel({ watts: 100, nominalV: 12 }))
+      .part('regulator', shuntRegulator({ setV: 14.1, maxA: 20, nominalV: 12 }), [1, 0, 0])
+      .part('battery', battery({ chemistry: 'lead-acid', nominalV: 12, capacityAh: 70 }), [2, 0, 0])
+      .wire('panel.pos', 'regulator.pos', 10, 1)
+      .wire('panel.neg', 'regulator.neg', 10, 1)
+      .wire('regulator.pos', 'battery.pos', 10, 1)
+      .wire('regulator.neg', 'battery.neg', 10, 1)
+    const lampSpec = halogenLamp({ watts: 1, nominalV: 12 })
+    for (let i = 0; i < 400; i++) {
+      const id = `lamp_${i}`
+      b.part(id, lampSpec, [3 + (i % 20) * 0.1, Math.floor(i / 20) * 0.1, 0])
+        .wire('battery.pos', `${id}.in`, 16, 1)
+        .wire(`${id}.out`, 'battery.neg', 16, 1)
+    }
+    const rt = createMachineRuntime(b.assembly, { maxSubstepS: 0.01, env: sunny })
+    rt.step(0.01)
+    expect(kclResidual(rt)).toBeLessThan(1e-4)
+  })
 })

@@ -151,8 +151,8 @@ describe('gears transmit only when their teeth engage', () => {
 
 describe('belt grip', () => {
   // A motor and a driven idler, each with a 100 mm (r = 50 mm) pulley, joined by a belt.
-  const beltPair = (pretensionN: number) =>
-    blueprint('belt pair')
+  const beltPair = (pretensionN: number, opts?: { reverse?: boolean; wrapRad?: number; frictionCoeff?: number }) => {
+    const b = blueprint('belt pair')
       .part('battery', battery({ chemistry: 'lead-acid', nominalV: 12, capacityAh: 70 }), [0, 0, -0.5])
       .part('motor', dcMotor({ kvRpmPerV: 420, armatureOhm: 0.03, maxCurrentA: 400, massKg: 6, shaftMm: 12.7 }))
       .part('drive', pulley({ radiusM: 0.05, widthMm: 20, boreMm: 12.7 }))
@@ -165,9 +165,13 @@ describe('belt grip', () => {
       .part('block', pillowBlock({ boreMm: 19.05 }))
       .snap('block.bore', 'shaft.mid', 'concentric', { axialOffsetM: 0 })
       .join('block.bore', 'shaft.mid', 'hinge')
-      .join('drive.groove', 'driven.groove', 'belt', { belt: { pretensionN, frictionCoeff: 0.5, wrapRad: Math.PI } })
+    const belt = { pretensionN, frictionCoeff: opts?.frictionCoeff ?? 0.5, wrapRad: opts?.wrapRad ?? Math.PI }
+    if (opts?.reverse) b.join('driven.groove', 'drive.groove', 'belt', { belt })
+    else b.join('drive.groove', 'driven.groove', 'belt', { belt })
+    return b
       .wire('battery.pos', 'motor.pos', 2, 1)
       .wire('motor.neg', 'battery.neg', 2, 1).assembly
+  }
   const capstan = (t: number) => 2 * t * ((Math.exp(0.5 * Math.PI) - 1) / (Math.exp(0.5 * Math.PI) + 1)) * 0.05
 
   test('a belt asked for more than its grip slips on the very first step, never overshooting', () => {
@@ -195,6 +199,26 @@ describe('belt grip', () => {
     expect(Math.abs(rt.state.couplingTorque[0])).toBe(0)
     expect(Math.abs((rt.probe('driven') as Probe).rpm!)).toBe(0)
     expect(Math.abs((rt.probe('motor') as Probe).rpm!)).toBeGreaterThan(1000)
+  })
+
+  test('reversing belt endpoints produces identical grip/slip and shaft RPMs', () => {
+    const fwd = createMachineRuntime(beltPair(25), { maxSubstepS: 0.01 })
+    const rev = createMachineRuntime(beltPair(25, { reverse: true }), { maxSubstepS: 0.01 })
+    for (let k = 0; k < 5; k++) {
+      fwd.step(0.01)
+      rev.step(0.01)
+      expect(rev.state.slipping[0]).toBe(fwd.state.slipping[0])
+      expect((rev.probe('motor') as Probe).rpm!).toBeCloseTo((fwd.probe('motor') as Probe).rpm!, 9)
+      expect((rev.probe('driven') as Probe).rpm!).toBeCloseTo((fwd.probe('driven') as Probe).rpm!, 9)
+    }
+  })
+
+  test('large finite belt wrap angle never overflows exp() to NaN', () => {
+    const rt = createMachineRuntime(beltPair(25, { wrapRad: 1500, frictionCoeff: 0.5 }), { maxSubstepS: 0.01 })
+    rt.step(0.01)
+    expect(Number.isFinite((rt.probe('motor') as Probe).rpm!)).toBe(true)
+    expect(Number.isFinite((rt.probe('driven') as Probe).rpm!)).toBe(true)
+    expect((rt.probe('driven') as Probe).rpm!).toBeGreaterThan(100)
   })
 })
 

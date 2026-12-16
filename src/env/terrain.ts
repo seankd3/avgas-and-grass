@@ -233,11 +233,11 @@ export function terrain(
             float openings = 1.-smoothstep(.24,.78,land.z);
             float mosaic = .62*(broad.b-.5)+.84*(rough.b-.5)+.22*(grain.b-.5);
             float draw = smoothstep(.42,.84,dampSlope+.48*hollowGround-.24*mosaic);
-            float heath = smoothstep(.04,.33,mosaic+.21*south+.16*upland-.16*dampSlope);
+            float heath = smoothstep(.08,.38,mosaic+.21*south+.16*upland-.18*dampSlope)*smoothstep(.78,.92,slope);
             float sedge = smoothstep(.88,.99,slope)*smoothstep(-.19,.08,mosaic+.12*dampSlope);
             float lichen = smoothstep(.10,.39,-worldCurv+.28*mosaic+.12*upland-.22*dampSlope);
             vec3 moss = mix(vec3(.064,.095,.037),vec3(.246,.155,.046),sedge*openings);
-            moss = mix(moss,vec3(.211,.052,.029),heath*(.36+.64*openings));
+            moss = mix(moss,vec3(.132,.058,.031),heath*(.24+.42*openings));
             moss = mix(moss,vec3(.227,.246,.181),lichen*(.54+.46*openings));
             moss = mix(moss,vec3(.032,.058,.035),draw);
             moss *= (.86+.27*south+.56*mosaic)*(1.-.28*hollowGround);
@@ -475,9 +475,17 @@ export function terrain(
       }
     : undefined
   if (setAov && update) {
-    let texturesReady = false
-    pbr.ready.then(() => { texturesReady = true })
-    return Object.assign(update, { setAov, texturesReady: () => texturesReady })
+    let textureStatus: 'pending' | 'ready' | 'failed' = 'pending'
+    pbr.ready.then(ok => { textureStatus = ok ? 'ready' : 'failed' })
+    return Object.assign(update, {
+      setAov,
+      texturesReady: () => textureStatus === 'ready',
+      textureStatus: () => textureStatus,
+    })
   }
-  return update as typeof update & { setAov?: (mode: number) => number; texturesReady?: () => boolean }
+  return update as typeof update & {
+    setAov?: (mode: number) => number
+    texturesReady?: () => boolean
+    textureStatus?: () => 'pending' | 'ready' | 'failed'
+  }
 }

@@ -55,7 +55,7 @@ async function decodeStrip(url: string) {
 export type PbrTerrain = {
   albedo: { value: T.DataArrayTexture }
   normal: { value: T.DataArrayTexture }
-  ready: Promise<void>
+  ready: Promise<boolean>
   dispose(): void
 }
 
@@ -70,14 +70,14 @@ export function createPbrTerrain(): PbrTerrain {
   const normal = { value: makePlaceholder(128, 128, 128, 255) }
   let disposed = false
 
-  let ready = Promise.resolve()
+  let ready: Promise<boolean> = Promise.resolve(true)
   if (typeof document !== 'undefined' && typeof createImageBitmap === 'function' && typeof fetch === 'function') {
     ready = Promise.all([
       decodeStrip('/textures/terrain/albedo.webp'),
       decodeStrip('/textures/terrain/normal.webp'),
     ])
       .then(([aStrip, nStrip]) => {
-        if (disposed) return
+        if (disposed) return false
         const size = aStrip.width
         if (
           size <= 0 ||
@@ -112,9 +112,11 @@ export function createPbrTerrain(): PbrTerrain {
         normal.value = nextNormal
         oldAlbedo.dispose()
         oldNormal.dispose()
+        return true
       })
       .catch(() => {
-        // Keep neutral 1x1 placeholders if offline or assets absent.
+        // Keep neutral 1x1 placeholders if offline or assets absent, but report failure to readiness checks.
+        return false
       })
   }
 

@@ -27,14 +27,26 @@ it('requires both a settled scene and the requested eye warmup, with a deadline'
   expect(poll(minimum)).toBe(true)
 })
 
-it('holds a benchmark approach outside sampling, releases it and propagates timeouts', async () => {
-  const lock = vi.fn()
-  const page = mockPage({ ready: () => ({ settled: false, frames: 0 }), stage: { lock } })
+it('rejects immediately when scene readiness reports a texture failure', async () => {
+  const state = { frames: 0, settled: false, error: 'Terrain PBR textures failed to load' }
+  const page = mockPage({ ready: () => state })
+  page.waitForFunction.mockImplementation(poll => {
+    expect(poll(0)).toBe(true)
+  })
+  await expect(waitForScene(page)).rejects.toThrow(/Terrain PBR textures failed/)
+})
+
+it('holds a benchmark approach BEFORE clicking, releases it and propagates timeouts', async () => {
+  const order = []
+  const lock = vi.fn(spec => order.push(spec ? 'lock' : 'unlock'))
+  const page = mockPage({ ready: () => ({ settled: false, frames: 0, error: null }), stage: { lock } })
+  page.click.mockImplementation(() => order.push('click'))
   page.waitForFunction.mockImplementation(() => {
     expect(lock).toHaveBeenCalledWith({ holdPlane: expect.any(Function) })
     throw Error('timeout')
   })
   await expect(prepareScenario(page, '#practice', 1200)).rejects.toThrow('timeout')
+  expect(order).toEqual(['lock', 'click', 'unlock'])
   expect(lock).toHaveBeenLastCalledWith(null)
   expect(page.waitForTimeout).not.toHaveBeenCalled()
 })

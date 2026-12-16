@@ -7,14 +7,15 @@ export async function waitForScene(page, { warmup = 0, legacyMs, legacyFrames = 
   }
   await page.waitForFunction(minimum => {
     const state = window.__gg?.ready?.()
-    return state?.settled && state.frames >= minimum
+    return Boolean(state?.error || (state?.settled && state.frames >= minimum))
   }, warmup, { timeout: 120000 })
+  const error = await page.evaluate(() => window.__gg?.ready?.()?.error ?? null)
+  if (error) throw new Error(error)
 }
 
 // A moving practice approach can outrun the queues or land during warmup.
-// Hold the spawn only until the scene settles, outside the timed sample.
+// Install the spawn hold BEFORE clicking so no physics frame advances first.
 export async function prepareScenario(page, selector, legacyMs) {
-  await page.click(selector)
   const held = await page.evaluate(() => {
     const gg = window.__gg
     if (!gg?.ready || !gg.stage?.lock) return false
@@ -22,6 +23,7 @@ export async function prepareScenario(page, selector, legacyMs) {
     return true
   })
   try {
+    await page.click(selector)
     await waitForScene(page, { legacyMs })
   } finally {
     if (held) await page.evaluate(() => window.__gg.stage.lock(null))

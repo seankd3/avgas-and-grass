@@ -3,7 +3,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import * as E from '../engineering'
-import { bolt, mesh, part } from './parts'
+import { part } from './parts'
+import { mesh } from './machining'
+import { hardware } from './hardware'
+import { clearMeshes, WorkshopMaterials } from './materials'
 import type { Trial } from './trial'
 
 export function viewport(
@@ -34,7 +37,8 @@ export function viewport(
     camera = new T.PerspectiveCamera(34, 1, 0.001, 2000)
   const pm = new T.PMREMGenerator(renderer),
     room = new RoomEnvironment()
-  scene.environment = pm.fromScene(room).texture
+  const environment = pm.fromScene(room)
+  scene.environment = environment.texture
   scene.environmentIntensity = 0.72
   room.dispose()
   pm.dispose()
@@ -71,7 +75,8 @@ export function viewport(
     return outdoors.launch(lake)
   }
   const branches = new Map<Trial['body'], T.Group>()
-  const flex: (() => void)[] = []
+  const materials = new WorkshopMaterials()
+  let updateHardware: (() => void) | undefined
   let heading = 0
   const nodes = new Map<string, T.Group>(),
     parts = new Map<string, T.Group>()
@@ -111,15 +116,13 @@ export function viewport(
     while (obj && !obj.userData.node) obj = obj.parent
     if (obj) pick(obj.userData.node, e.shiftKey)
   })
-  function clear(root: T.Group) {
-    root.traverse((o) => {
-      if (o instanceof T.Mesh || o instanceof T.Line) {
-        o.geometry.dispose()
-        o.material.dispose()
-      }
-    })
-    root.clear()
-  }
+  window.addEventListener('pagehide', (event) => {
+    if (event.persisted) return
+    clearMeshes(model)
+    clearMeshes(floor)
+    materials.dispose()
+    environment.dispose()
+  })
   function frame(id?: string) {
     const box = new T.Box3()
     model.updateWorldMatrix(true, true)
@@ -152,7 +155,9 @@ export function viewport(
     gizmo.detach()
     for (const [id, node] of nodes) {
       node.traverse((o) => {
-        if (o instanceof T.Mesh) o.material.emissive?.set(!trial && ids.includes(id) ? 0x49300c : 0)
+        if (o instanceof T.Mesh)
+          for (const material of [o.material].flat())
+            material.emissive?.set(!trial && ids.includes(id) ? 0x49300c : 0)
       })
     }
     const target = nodes.get(ids[0])
@@ -172,7 +177,7 @@ export function viewport(
     orbit.maxPolarAngle = field ? Math.PI * 0.505 : Math.PI
     ;(field ? outdoors!.scene : scene).add(model)
     branches.clear()
-    flex.length = 0
+    updateHardware = undefined
     const branch = (path: string) => {
       if (!run) return model
       const b = run.rig.of(path)
@@ -184,8 +189,8 @@ export function viewport(
       }
       return branches.get(b)!
     }
-    clear(model)
-    clear(floor)
+    clearMeshes(model)
+    clearMeshes(floor)
     nodes.clear()
     parts.clear()
     camera.position.sub(travel)
@@ -201,9 +206,14 @@ export function viewport(
       nodes.set(n.id, obj)
       model.add(obj)
     }
+    const splitRims = new Set<string>()
+    for (const { a, b } of c.connections) {
+      if (a.port.startsWith('bead-') && b.port === 'bead') splitRims.add(a.part)
+      if (b.port.startsWith('bead-') && a.port === 'bead') splitRims.add(b.part)
+    }
     for (const p of c.parts) {
       const id = p.path.split('/')[0],
-        g = part(p.spec)
+        g = part(p.spec, materials.palette(), splitRims.has(p.path))
       const pose = run ? p.pose : E.composePose(E.invertPose(a.nodes.find((n) => n.id === id)!.pose), p.pose)
       g.position.fromArray(pose.position)
       g.quaternion.fromArray(pose.quaternion)
@@ -211,69 +221,7 @@ export function viewport(
       ;(run ? branch(p.path) : nodes.get(id)!).add(g)
       parts.set(p.path, g)
     }
-    for (const link of c.connections) {
-      const port = (e: E.FlatEnd) => E.worldPort(c.byPath.get(e.part)!, e.port)
-      const u = port(link.a),
-        v = port(link.b)
-      const hardware = link.source.fastener?.bolt.fastener
-      if (hardware) {
-        const side = E.dot(E.sub(u.position, v.position), u.normal) >= 0 ? 1 : -1
-        const grip =
-          ((u.port.gripMm ?? u.port.thicknessMm ?? 0) + (v.port.gripMm ?? v.port.thicknessMm ?? 0)) / 1000
-        bolt(
-          branch(link.a.part),
-          u.position,
-          E.scale(u.normal, side),
-          hardware,
-          u.port.seatM ?? (u.port.thicknessMm ?? 0) / 2000,
-          grip,
-        )
-      } else if (['wire', 'signal', 'cable', 'belt', 'hose'].includes(link.behavior)) {
-        const aa = new T.Vector3(...u.position),
-          bb = new T.Vector3(...v.position)
-        const first = branch(link.a.part),
-          second = branch(link.b.part)
-        const mid = aa.clone().lerp(bb, 0.5)
-        mid.y += Math.min(0.11, aa.distanceTo(bb) * 0.12)
-        const color =
-          link.behavior === 'signal'
-            ? 0x62dcbb
-            : link.behavior !== 'wire'
-              ? 0x596064
-              : u.port.kind === 'wire-neg'
-                ? 0x141617
-                : 0xcb3521
-        const line = mesh(
-          first,
-          new T.TubeGeometry(
-            new T.CatmullRomCurve3([aa, mid, bb]),
-            18,
-            link.behavior === 'hose' ? 0.009 : 0.005,
-            6,
-          ),
-          new T.MeshStandardMaterial({ color }),
-        )
-        if (first !== second) {
-          // Deform the cable smoothly between the two moving terminals.
-          const attr = line.geometry.attributes.position
-          const rest = attr.clone()
-          line.frustumCulled = false
-          flex.push(() => {
-            const delta = first.worldToLocal(second.localToWorld(bb.clone())).sub(bb)
-            for (let i = 0; i < attr.count; i++) {
-              const t = Math.floor(i / 7) / 18
-              attr.setXYZ(
-                i,
-                rest.getX(i) + t * delta.x,
-                rest.getY(i) + t * delta.y,
-                rest.getZ(i) + t * delta.z,
-              )
-            }
-            attr.needsUpdate = true
-          })
-        }
-      }
-    }
+    updateHardware = hardware(model, c, parts, materials.palette())
     bounds.setFromObject(model)
     eye = bounds.getCenter(new T.Vector3())
     radius = Math.max(0.08, bounds.getSize(new T.Vector3()).length() / 2)
@@ -348,13 +296,13 @@ export function viewport(
           .add(orbit.target)
         heading = angle
       }
-      for (const update of flex) update()
       // Follow the framed centre even if a kit was built away from the origin.
       const offset = eye.clone().applyQuaternion(model.quaternion).add(model.position).sub(eye)
       camera.position.sub(travel).add(offset)
       orbit.target.sub(travel).add(offset)
       travel.copy(offset)
     }
+    updateHardware?.()
     sun.target.position.copy(eye).add(travel)
     sun.position.set(2, 4, 1).multiplyScalar(radius).add(sun.target.position)
     orbit.update()

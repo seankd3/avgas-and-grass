@@ -1,76 +1,15 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import * as E from '../engineering'
+import type * as E from '../engineering'
+import { axis, bolt, mesh, ring } from './machining'
+import type { Palette } from './materials'
+import { tire } from './tires'
 
-function finish(color: number, metalness = 0.25, roughness = 0.58) {
-  return new T.MeshStandardMaterial({ color, metalness, roughness })
-}
-export function mesh(parent: T.Object3D, g: T.BufferGeometry, m: T.Material, x = 0, y = 0, z = 0) {
-  const a = new T.Mesh(g, m)
-  a.position.set(x, y, z)
-  a.castShadow = true
-  a.receiveShadow = true
-  parent.add(a)
-  return a
-}
-function ring(parent: T.Object3D, r: number, h: number, w: number, m: T.Material, x = 0, n = 48) {
-  const a = new T.Shape()
-  a.moveTo(r, 0)
-  for (let i = 1; i <= n; i++)
-    a.lineTo(r * Math.cos((i * 2 * Math.PI) / n), r * Math.sin((i * 2 * Math.PI) / n))
-  if (h > 0) {
-    const inner = new T.Path()
-    inner.absarc(0, 0, h, 0, 2 * Math.PI, true)
-    a.holes.push(inner)
-  }
-  const bevel = Math.min(w * 0.08, (r - h) * 0.18)
-  const g = new T.ExtrudeGeometry(a, {
-    depth: w - 2 * bevel,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelSegments: 2,
-  })
-  g.translate(0, 0, bevel - w / 2).rotateY(Math.PI / 2)
-  return mesh(parent, g, m, x)
-}
-export function bolt(
-  parent: T.Object3D,
-  point: E.Vec3,
-  normal: E.Vec3,
-  bolt: E.FastenerSpec,
-  seat: number,
-  grip: number,
-) {
-  const group = new T.Group()
-  group.position.fromArray(point).addScaledVector(new T.Vector3(...normal), seat)
-  group.quaternion.setFromUnitVectors(new T.Vector3(1, 0, 0), new T.Vector3(...normal))
-  parent.add(group)
-  const d = bolt.diameterMm * 0.001,
-    l = bolt.lengthMm * 0.001
-  const m = finish(bolt.overTorqued ? 0xb63a20 : 0xd8c397, 0.74, 0.3)
-  ring(group, d * 0.89, 0, d * 0.65, m, d * 0.33, 6)
-  ring(group, d * 0.49, 0, l, m, -l * 0.5)
-  ring(group, d * 1.08, d * 0.5, d * 0.18, m, -grip - d * 0.09)
-  ring(group, d * 0.88, d * 0.5, d * 0.8, m, -grip - d * 0.58, 6)
-  for (let i = grip + d; i < l; i += Math.max(bolt.pitchMm * 0.001, l / 42))
-    ring(group, d * 0.505, d * 0.46, d * 0.05, m, -i, 18)
-}
-
-export function part(p: E.PartSpec) {
+export function part(p: E.PartSpec, finish: Palette, splitRim = false) {
   const root = new T.Group(),
     { type, shape: s } = p
-  const dark = finish(0x1a2123, 0.4),
-    silver = finish(0xc6d1cc, 0.79, 0.35),
-    amber = finish(0xb27636, 0.3, 0.36)
-  const wood = E.material(p.material).family === 'wood'
-  const mat = wood
-    ? finish(0xb37642, 0)
-    : p.electrical
-      ? dark
-      : p.material === 'copper'
-        ? finish(0xb45a2e, 0.72)
-        : silver
-  const box = (x: number, y: number, z: number, m: T.Material, a = 0, b = 0, c = 0) =>
+  const mat = finish(type === 'battery' || type === 'toggle-switch' ? 'casing' : p.material)
+  const box = (x: number, y: number, z: number, m: T.Material | T.Material[], a = 0, b = 0, c = 0) =>
     mesh(root, new RoundedBoxGeometry(x, y, z, 2, Math.min(x, y, z) * 0.08), m, a, b, c)
   if (s.kind === 'box') {
     const [x, y, z] = s.size
@@ -94,33 +33,73 @@ export function part(p: E.PartSpec) {
           )
           shape.holes.push(h)
         }
-      mesh(
-        root,
-        new T.ExtrudeGeometry(shape, { depth: y, bevelEnabled: false })
-          .translate(0, 0, -y / 2)
-          .rotateX(-Math.PI / 2),
-        wood ? amber : silver,
-      )
+      const g = new T.ExtrudeGeometry(shape, { depth: y, bevelEnabled: false })
+        .translate(0, 0, -y / 2)
+        .rotateX(-Math.PI / 2)
+      // Extrude emits the two caps, four perimeter quads, then the bore walls.
+      const sides = g.groups[1]
+      sides.count = 4 * 6
+      const holes = sides.start + sides.count
+      const { position, uv } = g.attributes
+      g.addGroup(holes, position.count - holes, 2)
+      for (let i = sides.start; i < position.count; i++)
+        uv.setXY(i, uv.getX(i) * 4, position.getY(i) / y + 0.5)
+      const edge =
+        p.material === 'birch-ply' ? 'laminate' : p.material === 'sitka-spruce' ? 'endgrain' : 'cut'
+      mesh(root, g, [mat, finish(edge), finish('bore')])
+    } else if (type === 'square-tube') {
+      const wall = Number(p.params.wallMm) / 1000
+      const profile = new T.Shape()
+      profile
+        .moveTo(-z / 2, -y / 2)
+        .lineTo(z / 2, -y / 2)
+        .lineTo(z / 2, y / 2)
+        .lineTo(-z / 2, y / 2)
+        .closePath()
+      const a = z / 2 - wall,
+        b = y / 2 - wall
+      const hole = new T.Path()
+      hole.moveTo(-a, -b).lineTo(-a, b).lineTo(a, b).lineTo(a, -b).closePath()
+      profile.holes.push(hole)
+      const g = new T.ExtrudeGeometry(profile, { depth: x, bevelEnabled: false })
+        .translate(0, 0, -x / 2)
+        .rotateY(Math.PI / 2)
+      const { position, uv } = g.attributes
+      for (let i = g.groups[1].start; i < position.count; i++)
+        uv.setXY(i, position.getX(i) * 3, uv.getX(i) / y)
+      mesh(root, g, [finish('cut'), mat])
+    } else if (type === 'lumber') {
+      const end = finish(p.material === 'birch-ply' ? 'laminate' : 'endgrain')
+      const side = p.material === 'birch-ply' ? end : mat
+      const stock = box(x, y, z, [end, end, mat, mat, side, side])
+      const { uv, position } = stock.geometry.attributes
+      for (const group of stock.geometry.groups.slice(2))
+        for (let i = group.start; i < group.start + group.count; i++)
+          uv.setXY(i, position.getX(i) / 1.5, uv.getY(i) * (group.materialIndex! < 4 ? z : y) * 3)
+    } else if (type === 'pillow-block') {
+      const h = Number(p.params.boreMm) * 0.0005
+      box(x, y * 0.27, z, mat, 0, -y * 0.49)
+      ring(root, y * 0.47, h, x, mat)
     } else if (type === 'hinge-leaf') {
       box(x, y, z, mat, 0, 0, z / 2)
       const bore = Number(p.params.pinDiameterMm) * 0.0005
       ring(root, bore + y, bore, x, mat)
     } else if (type === 'hand-pump') {
-      box(x, y * 0.33, z, dark, 0, -y / 3)
-      ring(root, z * 0.37, 0, x * 0.72, amber, -x * 0.1)
-      box(x * 0.24, y * 0.8, z * 0.92, silver, x * 0.36)
-      box(x * 0.78, 0.014, 0.014, dark, 0, y * 0.44)
+      box(x, y * 0.33, z, finish('casing'), 0, -y / 3)
+      ring(root, z * 0.37, 0, x * 0.72, finish('ochre'), -x * 0.1)
+      box(x * 0.24, y * 0.8, z * 0.92, finish('steel-304'), x * 0.36)
+      box(x * 0.78, 0.014, 0.014, finish('casing'), 0, y * 0.44)
     } else if (type === 'hydraulic-slide') {
-      box(x, y, z, dark)
-      box(x, y * 0.18, z * 0.6, silver, 0, y * 0.42)
-      for (const sign of [-1, 1]) box(y, y * 1.12, z * 1.12, amber, (sign * (x - y)) / 2)
+      box(x, y, z, mat)
+      box(x, y * 0.18, z * 0.6, finish('chrome'), 0, y * 0.42)
+      for (const sign of [-1, 1]) box(y, y * 1.12, z * 1.12, finish('ochre'), (sign * (x - y)) / 2)
     } else box(x, y, z, mat)
     if (type === 'battery') {
-      box(x * 1.04, y * 0.12, z * 1.04, amber, 0, y * 0.43)
-      for (let i = -3; i <= 3; i++) box(x * 0.04, y * 0.76, z * 1.03, dark, i * x * 0.13)
+      box(x * 1.04, y * 0.12, z * 1.04, finish('ochre'), 0, y * 0.43)
+      for (let i = -3; i <= 3; i++) box(x * 0.04, y * 0.76, z * 1.03, finish('casing'), i * x * 0.13)
     }
-    if (type === 'toggle-switch') ring(root, 0.004, 0, 0.03, amber).rotation.z = 1.2
-    if (type === 'solar-panel') box(x * 0.98, y * 0.1, z * 0.98, finish(0x214260), 0, y / 2)
+    if (type === 'toggle-switch') ring(root, 0.004, 0, 0.03, finish('ochre')).rotation.z = 1.2
+    if (type === 'solar-panel') box(x * 0.98, y * 0.1, z * 0.98, finish('solar'), 0, y / 2)
     if (type === 'air-space') {
       mat.transparent = true
       mat.opacity = 0.09
@@ -129,31 +108,15 @@ export function part(p: E.PartSpec) {
   } else {
     const { radius: r, innerRadius: h, length: w } = s
     if (type === 'tire') {
-      const rubber = finish(0x1e2223, 0.03, 0.86)
-      ring(root, r * 0.94, h, w * 0.94, rubber)
-      for (const d of [-1, 1]) {
-        ring(root, r * 0.86, h, w * 0.04, rubber, d * w * 0.475)
-        ring(root, r * 0.75, r * 0.73, w * 0.015, dark, d * w * 0.5)
-        ring(root, h, h * 0.83, w * 0.08, silver, d * w * 0.445)
-        ring(root, h * 0.83, 0, w * 0.08, dark, d * w * 0.38)
-        ring(root, h * 0.44, 0, w * 0.12, amber, d * w * 0.45, 12)
-        for (let i = 0; i < 6; i++) {
-          const a = (i * Math.PI) / 3
-          ring(root, h * 0.07, 0, w * 0.07, silver, d * w * 0.515, 6)
-            .position.setY(h * 0.31 * Math.sin(a))
-            .setZ(h * 0.31 * Math.cos(a))
-        }
-        const tread = new T.BoxGeometry(w * 0.52, r * 0.09, r * 0.122)
-        for (let i = 0; i < 36; i++) {
-          const a = ((i + d * 0.14) * Math.PI) / 18
-          const t = mesh(root, tread, rubber, w * 0.241 * d, r * 0.955 * Math.cos(a), r * 0.955 * Math.sin(a))
-          t.rotation.order = 'XYZ'
-          t.rotation.x = a
-          t.rotation.y = d * 0.3
-        }
-      }
+      tire(root, finish, r, h, w, splitRim)
+    } else if (type === 'rim-half') {
+      const t = Number(p.params.thicknessMm) / 1000
+      ring(root, r, Math.max(h, r - t), w, mat, w / 2)
+      if (r - t > h) ring(root, r - t, h, t, mat, t / 2)
+      ring(root, h + t, h, w, mat, w / 2)
     } else if (type === 'wind-rotor') {
-      ring(root, r * 0.13, 0.01, w, amber)
+      const bore = Number(p.params.boreMm) * 0.0005
+      ring(root, Math.max(r * 0.13, bore * 1.3), bore, w, finish('steel-4130'))
       for (let i = 0; i < Number(p.params.blades); i++) {
         const a = (i * 2 * Math.PI) / Number(p.params.blades)
         const blade = box(w * 0.2, r * 0.92, w * 1.38, mat, 0, r * 0.54 * Math.cos(a), r * 0.54 * Math.sin(a))
@@ -168,12 +131,16 @@ export function part(p: E.PartSpec) {
       mesh(
         root,
         new T.TubeGeometry(new T.CatmullRomCurve3(points), 200, Number(p.params.wireDiameterMm) * 0.0005, 8),
-        silver,
+        mat,
       )
     } else if (p.fastener) {
-      bolt(root, [w / 2, 0, 0], [1, 0, 0], p.fastener, 0, w * 0.55)
+      const hardware = bolt(root, finish, p.fastener, w * 0.55)
+      hardware.rotation.y = Math.PI
+      hardware.position.x = -w / 2
     } else {
-      ring(root, r, h, w, mat)
+      if (type === 'round-tube' || type === 'shaft') ring(root, r, h, w, [finish('cut'), mat])
+      else if (type === 'copper-wire') ring(root, r, h, w, [mat, finish('red')])
+      else ring(root, r, h, w, mat)
       if (type === 'spur-gear') {
         const n = Number(p.params.teeth),
           tooth = new T.BoxGeometry(w, (r * 3.6) / n, (r * 3) / n)
@@ -183,18 +150,18 @@ export function part(p: E.PartSpec) {
         }
       }
       if (type === 'dc-motor' || type === 'dc-generator') {
-        for (let i = -3; i <= 3; i++) ring(root, r * 1.05, r * 0.98, w * 0.04, silver, i * w * 0.11)
-        ring(root, r * 0.18, 0, 0.03, silver, w * 0.5 + 0.015)
+        for (let i = -3; i <= 3; i++)
+          ring(root, r * 1.05, r * 0.98, w * 0.04, finish('steel-304'), i * w * 0.11)
+        ring(root, Number(p.params.shaftMm) * 0.0005, 0, 0.03, finish('steel-304'), w * 0.5 + 0.015)
       }
     }
   }
   for (const port of p.ports)
-    if (port.kind.startsWith('wire-'))
-      mesh(
-        root,
-        new T.SphereGeometry(0.007, 12, 8),
-        port.kind === 'wire-pos' ? finish(0xe45836) : silver,
-        ...port.position,
-      )
+    if (port.kind.startsWith('wire-')) {
+      const terminal = ring(root, 0.004, 0, 0.009, finish(type === 'battery' ? 'lead' : 'copper'), 0, 12)
+      const normal = new T.Vector3(...port.normal)
+      terminal.position.fromArray(port.position).addScaledVector(normal, 0.0045)
+      terminal.quaternion.setFromUnitVectors(axis, normal)
+    }
   return root
 }

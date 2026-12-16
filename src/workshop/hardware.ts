@@ -1,0 +1,242 @@
+import * as T from 'three'
+import * as E from '../engineering'
+import { axis, bolt, mesh, ring } from './machining'
+import type { Palette } from './materials'
+import { runTube } from './runs'
+
+type End = ReturnType<typeof E.worldPort> & { part: E.FlatPart; object: T.Group }
+const depth = (p: E.Port) => (p.gripMm ?? p.thicknessMm ?? 0) / 1000
+
+function fastening(root: T.Group, finish: Palette, f: E.Fastening, a: End, b: End) {
+  const spec = f.bolt.fastener!
+  const d = spec.diameterMm / 1000
+  const grip = depth(a.port) + depth(b.port)
+  const side = E.dot(E.sub(a.position, b.position), a.normal)
+  // A rim port is on the mating plane. A plate port is at mid-thickness.
+  const sign = Math.abs(side) < 1e-8 ? -1 : Math.sign(side)
+  const outward = new T.Vector3(...a.port.normal).multiplyScalar(sign)
+  const seat = depth(a.port) - (a.port.seatM ?? depth(a.port) / 2)
+  const along = new T.Vector3(...a.port.tangent)
+  const across = new T.Vector3().crossVectors(outward, along)
+  const spacing = f.spacingM ?? 4 * d
+  // The graph stores pitch and count, but no individual offsets for a
+  // multi-bolt face. Centre the pattern on its port, along the port tangent.
+  const columns = f.count <= 2 ? f.count : Math.ceil(Math.sqrt(f.count))
+  const rows = Math.ceil(f.count / columns)
+  const template = bolt(root, finish, spec, grip)
+  for (let i = 0; i < f.count; i++) {
+    const group = i === 0 ? template : template.clone()
+    if (i) root.add(group)
+    const row = Math.floor(i / columns)
+    const width = Math.min(columns, f.count - row * columns)
+    group.position
+      .fromArray(a.port.position)
+      .addScaledVector(outward, seat + 0.18 * d)
+      .addScaledVector(along, spacing * ((i % columns) - (width - 1) / 2))
+      .addScaledVector(across, spacing * (row - (rows - 1) / 2))
+    group.quaternion.setFromUnitVectors(axis, outward)
+  }
+}
+
+function zerk(root: T.Group, finish: Palette, radius: number, x: number) {
+  const fitting = new T.Group()
+  fitting.name = 'zerk'
+  fitting.rotation.z = Math.PI / 2
+  fitting.position.set(x, radius, 0)
+  root.add(fitting)
+  ring(fitting, 0.004, 0, 0.004, finish('steel-304'), 0.001, 6)
+  ring(fitting, 0.002, 0, 0.005, finish('bronze'), 0.005, 10)
+  mesh(fitting, new T.SphereGeometry(0.0028, 10, 6), finish('steel-304'), 0.008)
+}
+
+function pivot(root: T.Group, finish: Palette, a: End, b: End) {
+  const shaft = b.port.kind === 'shaft'
+  const d = (a.port.boreMm ?? a.port.boltDiameterMm ?? b.port.diameterMm ?? 12) / 1000
+  const seat = new T.Group()
+  root.add(seat)
+  seat.position.fromArray(a.port.position)
+  seat.quaternion.setFromUnitVectors(axis, new T.Vector3(...a.port.normal))
+  const s = a.part.spec.shape
+  const half = a.port.kind === 'bearing' ? (s.kind === 'box' ? s.size[0] : s.length) / 2 : depth(a.port) / 2
+  const offset = E.dot(E.sub(b.position, a.position), a.normal)
+  const left = shaft ? -half : Math.min(-half, offset - depth(b.port) / 2)
+  const right = shaft ? half : Math.max(half, offset + depth(b.port) / 2)
+  if (!shaft) ring(seat, d * 0.49, 0, right - left + d, finish('chrome'), (right + left) / 2).name = 'pin'
+  for (const x of [left - d * 0.14, right + d * 0.14]) {
+    ring(seat, d * 0.93, d * 0.49, d * 0.28, finish('bronze'), x).name = 'flange'
+    ring(seat, d * 0.68, d * 0.48, d * 0.44, finish('steel-52100'), x)
+  }
+  zerk(seat, finish, d * 0.93, right + d * 0.14)
+}
+
+function carriage(root: T.Group, finish: Palette, a: End, b: End) {
+  const rail = b.part.spec.shape
+  const follower = a.part.spec.shape
+  if (rail.kind !== 'box' || follower.kind !== 'box') return
+  const guide = new T.Group()
+  guide.position.fromArray(a.port.position)
+  const along = new T.Vector3(...a.port.tangent)
+  const down = new T.Vector3(...a.port.normal)
+  guide.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(along, down, along.clone().cross(down)))
+  root.add(guide)
+  const w = rail.size[2],
+    length = follower.size[0]
+  const hydraulic = b.part.spec.type === 'hydraulic-slide' && b.port.id === 'track'
+  const reach = hydraulic ? 1.42 : 0.74
+  for (const sign of [-1, 1]) {
+    mesh(
+      guide,
+      new T.BoxGeometry(length, w * reach, w * 0.18),
+      finish('steel-4130'),
+      0,
+      w * (reach / 2 - 0.05),
+      sign * w * 0.6,
+    ).name = 'bracket'
+    mesh(
+      guide,
+      new T.BoxGeometry(length * 0.94, w * 0.23, w * 0.06),
+      finish('bronze'),
+      0,
+      w * 0.3,
+      sign * w * 0.51,
+    )
+  }
+  const port = new T.Group()
+  port.rotation.x = Math.PI / 2
+  guide.add(port)
+  zerk(port, finish, w * 0.69, length * 0.31)
+  port.position.y = w * 0.3
+  if (!hydraulic) return
+  // The ram sits behind the guide. Measure extension along the rail in
+  // its own frame, so tilting the entire truck cannot change the stroke.
+  const radius = Number(b.part.spec.params.boreMm) / 2000
+  const y = w * 1.37
+  mesh(guide, new T.BoxGeometry(w * 0.44, w * 0.35, w * 1.38), finish('steel-4130'), 0, y)
+  const rod = mesh(
+    guide,
+    new T.CylinderGeometry(radius, radius, 1, 24).rotateZ(Math.PI / 2),
+    finish('chrome'),
+    0,
+    y,
+  )
+  rod.name = 'ram'
+  const collar = ring(guide, w * 0.55, radius, w * 0.8, finish('bronze'))
+  collar.position.y = y
+  const anchor = new T.Vector3()
+  return () => {
+    anchor.fromArray(a.port.position)
+    b.object.worldToLocal(a.object.localToWorld(anchor))
+    const stroke = Math.max(0, anchor.x + rail.size[0] / 2)
+    rod.visible = stroke > 0
+    rod.scale.x = Math.max(1e-6, stroke)
+    rod.position.x = -stroke / 2
+    collar.position.x = -stroke + w * 0.4
+  }
+}
+
+// Keep hardware out of selectable part subtrees. Each rigid detail is
+// expressed in one part's local axes, while flexible runs use both current
+// part matrices. This also follows gizmo edits and nested kit transforms.
+export function hardware(
+  model: T.Group,
+  compiled: E.CompiledAssembly,
+  parts: Map<string, T.Group>,
+  finish: Palette,
+) {
+  const updates: (() => void)[] = []
+  const inverse = new T.Matrix4()
+  const up = new T.Vector3()
+  function end(e: E.FlatEnd): End {
+    const part = compiled.byPath.get(e.part)!
+    return { ...E.worldPort(part, e.port), part, object: parts.get(e.part)! }
+  }
+  function local(matrix: T.Matrix4, e: End) {
+    e.object.updateWorldMatrix(true, false)
+    return matrix.multiplyMatrices(inverse, e.object.matrixWorld)
+  }
+  for (const link of compiled.connections) {
+    const a = end(link.a),
+      b = end(link.b)
+    const group = new T.Group()
+    group.name = link.id
+    group.userData.connection = link.id
+    let owner = a
+    if (['wire', 'signal', 'hose', 'belt', 'cable'].includes(link.behavior)) {
+      const update = runTube(group, link, finish, a.port, b.port)
+      const first = new T.Matrix4(),
+        second = new T.Matrix4()
+      updates.push(() => update(local(first, a), local(second, b), up))
+      model.add(group)
+      continue
+    }
+    if (link.source.fastener) fastening(group, finish, link.source.fastener, a, b)
+    else if (link.behavior === 'slider' && a.port.kind === 'face') {
+      const extend = carriage(group, finish, a, b)
+      if (extend) updates.push(extend)
+    } else if (
+      link.behavior === 'hinge' ||
+      link.behavior === 'slider' ||
+      (link.behavior === 'fixed' && (a.port.kind === 'bearing' || b.port.kind === 'bearing'))
+    ) {
+      owner = a.port.kind === 'shaft' || b.port.kind === 'bearing' ? b : a
+      pivot(group, finish, owner, owner === a ? b : a)
+    } else if (
+      link.behavior === 'fixed' &&
+      a.port.kind === 'face' &&
+      b.port.kind === 'face' &&
+      a.part.spec.material.startsWith('steel-') &&
+      b.part.spec.material.startsWith('steel-')
+    ) {
+      // Only put a seam on an actual mating surface. Follow the smaller
+      // face's outline instead of placing a stock weld at every port.
+      if (
+        Math.abs(E.dot(E.sub(a.position, b.position), a.normal)) > 0.00025 ||
+        E.dot(a.normal, b.normal) > -0.999
+      )
+        continue
+      owner = (a.port.areaM2 ?? Infinity) <= (b.port.areaM2 ?? Infinity) ? a : b
+      const shape = owner.part.spec.shape
+      const port = owner.port
+      if (shape.kind === 'cylinder' && Math.abs(port.normal[0]) === 1) {
+        const weld = mesh(
+          group,
+          new T.TorusGeometry(shape.radius, 0.002, 6, 40),
+          finish('heat'),
+          ...port.position,
+        )
+        weld.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), new T.Vector3(...port.normal))
+      } else if (shape.kind === 'box') {
+        const edges = shape.size.map((_, i) => i).filter((i) => !port.normal[i])
+        if (edges.length !== 2) continue
+        for (const i of edges) {
+          const j = edges[0] === i ? edges[1] : edges[0]
+          const dir = new T.Vector3().setComponent(i, 1)
+          for (const sign of [-1, 1]) {
+            const weld = mesh(
+              group,
+              new T.CylinderGeometry(0.002, 0.002, shape.size[i], 8),
+              finish('heat'),
+              ...port.position,
+            )
+            weld.position.setComponent(j, port.position[j] + (sign * shape.size[j]) / 2)
+            weld.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), dir)
+          }
+        }
+      } else continue
+    } else continue
+    model.add(group)
+    group.matrixAutoUpdate = false
+    updates.push(() => {
+      local(group.matrix, owner)
+      group.matrixWorldNeedsUpdate = true
+    })
+  }
+  function update() {
+    model.updateWorldMatrix(true, false)
+    inverse.copy(model.matrixWorld).invert()
+    up.set(0, 1, 0).transformDirection(inverse)
+    for (const pose of updates) pose()
+  }
+  update()
+  return update
+}

@@ -180,5 +180,12 @@ describe('ambience', () => {
     const right = riverNear(3025.001, -9400, autumn)
     expect(left).toBeGreaterThan(0.1)
     expect(Math.abs(right - left)).toBeLessThan(0.001)
+    // Consistent reach and attenuation near (-7650.29, -15994): no abrupt dropout to zero across 2 mm.
+    for (const season of [spring, summer, autumn, winter]) {
+      const a = riverNear(-7650.292, -15994, season)
+      const b = riverNear(-7650.29, -15994, season)
+      expect(a).toBeGreaterThan(0.2)
+      expect(Math.abs(b - a)).toBeLessThan(0.001)
+    }
   })
 })

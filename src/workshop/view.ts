@@ -11,8 +11,13 @@ export function viewport(
   pick: (id: string, more: boolean) => void,
   move: (id: string, pose: E.Pose) => void,
 ) {
-  const renderer = new T.WebGLRenderer({ antialias: true, alpha: true })
-  const canvas = renderer.domElement
+  const canvas = document.createElement('canvas')
+  const context = canvas.getContext('webgl2', { antialias: true, alpha: true }) ?? canvas.getContext('webgl2')
+  if (!context) {
+    host.textContent = 'The workshop needs WebGL 2. Enable hardware acceleration, then reload.'
+    throw Error('WebGL 2 unavailable')
+  }
+  const renderer = new T.WebGLRenderer({ canvas, context, antialias: true, alpha: true })
   host.append(canvas)
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
   renderer.shadowMap.enabled = true

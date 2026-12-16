@@ -38,6 +38,8 @@ export function join(
 
 // Temporarily hold the chosen part in the vise. The drawing is never changed.
 export function pullTest(c: E.CompiledAssembly, clamp: string, target: string, force: E.Vec3, env: E.Env) {
+  const issue = c.issues.find((i) => i.severity === 'error')
+  if (issue) throw Error(issue.message)
   if (!force.every(Number.isFinite)) throw Error('Enter a finite load')
   const parts = c.parts.map((p) => (p.path === clamp ? { ...p, spec: { ...p.spec, anchor: true } } : p))
   const report = E.evaluateLoads(

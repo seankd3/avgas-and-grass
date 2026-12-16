@@ -351,6 +351,7 @@ export function streamStands(
     visY = Infinity,
     visZ = Infinity
   return {
+    pending: () => offsets.length - next + waiting.size + ready.size,
     stems: (i: number, j: number) => plots.get(key(i, j))?.data,
     update(p: T.Vector3) {
       const i = Math.floor(p.x / size),

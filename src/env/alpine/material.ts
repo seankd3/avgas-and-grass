@@ -24,8 +24,7 @@ export const slabs = /* glsl */ `
   }
   // Coverage of a band of half width w at distance d. Bands narrower than
   // a pixel fade to their mean instead of breaking into crawling dashes.
-  float strand(float d, float w){
-    float f = fwidth(d)+.001;
+  float strand(float d, float w, float f){
     return (1.-smoothstep(w-f,w+f,d))*min(1.,w/f);
   }
 `
@@ -86,7 +85,11 @@ export const highCountry = /* glsl */ `
     // and warm iron-oxide ribs modulated by real photogrammetry rock albedo.
     float cutbank = (1.-upland)*(1.-smoothstep(.66,.92,slope));
     float chute = smoothstep(.34,.66,seams+.28*blocks+.38*hollow+.34*(1.-macroPbr.a)+.20*(1.-midPbr.a));
-    float fan = (1.-cliff)*(1.-smoothstep(.85,.992,slope))*(.41+.59*chute);
+    // Loose fans spread below the wall. Older, flatter shoulders hold
+    // lichen on the tops of stable blocks, away from the active chutes.
+    float apronSlope = slope+.055*(rough.b-.5);
+    float fan = (1.-cliff)*(1.-smoothstep(.83,.965,apronSlope))*(.26+.74*chute)*(1.-cutbank);
+    float bench = smoothstep(.82,.96,apronSlope)*(1.-dampSlope)*(1.-cutbank);
     float oxide = clamp(.14+.44*south+.58*(broad.b-.5)+.62*(midPbr.a-.55)+.36*blocks-.26*dampSlope,0.,1.);
 
     // Normalize photogrammetry rock layers relative to their linear means so
@@ -110,21 +113,28 @@ export const highCountry = /* glsl */ `
     // River cutbanks and talus fans.
     vec3 bluffSoil = mix(vec3(.098,.078,.056),vec3(.225,.180,.126),clamp(.45+.75*(midPbr.a-.5)+.5*(finePbr.a-.5),0.,1.)) * fineRel;
     stone = mix(stone,bluffSoil*(.76+.42*finePbr.a),cutbank*.84);
-    stone = mix(stone,vec3(.162,.140,.114)*(.64+.68*rough.b)*photoRock,fan*(1.-cutbank*.65));
+    vec3 scree = vec3(.278,.251,.211)*(.74+.46*rough.b)*mix(vec3(1.),photoRock,.54);
+    stone = mix(stone,scree,fan);
+    stone = mix(stone,vec3(.194,.207,.152)*macroLum,bench*ledge*.82);
 
     // Cavity AO from both photogrammetry crevices and terrain concavities.
     float macroAO = mix(.66+.42*macroPbr.a,.44+.64*macroPbr.a,cliff);
     float creviceAO = clamp(macroAO*(.62+.46*midPbr.a)*(.74+.32*finePbr.a)*(1.-.28*fault*cliff)*(1.-.22*hollow),.24,1.22);
-    stone *= creviceAO*(1.-.14*dampSlope+.22*crest);
+    // Shape the sampled bedding around the packed cavity midpoint. Keep
+    // the floor under deep cracks and lift the sun-facing broken edges.
+    float facets = 1.-smoothstep(.65,.94,slope);
+    float bedding = smoothstep(.43,.78,rockCav+.24*(midPbr.a-.66));
+    float reliefGain = mix(1.,.68+.52*bedding,facets);
+    stone *= creviceAO*reliefGain*(1.-.14*dampSlope+.22*crest);
 
     // Dark undercut turf lip where forest floor meets a steep river cutbank.
     float turfLip = cutbank*smoothstep(.58,.86,slope)*smoothstep(.15,.7,land.z);
     stone *= 1.-.38*turfLip;
 
     float farBoost = 1.+.42*smoothstep(2500.,9500.,dist);
-    fracture = midGrad*(.96+.72*cliff)
+    fracture = midGrad*(.96+1.08*facets)
              + macroGrad*(.76+.68*cliff+.30*subalpine)*farBoost
-             + fineGrad*(.66+.42*fan+.44*cutbank)
+             + fineGrad*(.66+.74*facets+.48*fan+.44*cutbank)
              + vec3(rough.r-.5,0.,rough.g-.5)*.32;
 
     // Prevailing westerlies scour exposed crests and load the lee lip.
@@ -144,11 +154,17 @@ export const highCountry = /* glsl */ `
     #endif
     // Carve dark rocky arêtes and steep buttresses boldly through the snowpack,
     // packing crisp drifts into couloirs and rock ledges without fuzzy grey halos.
-    float drifts = .82*(.62-midPbr.a)+.62*(.60-macroPbr.a)+.48*chute-.62*crest-.54*cliff;
-    snow = smoothstep(.38,.62,snow+1.75*snow*(1.-snow)*drifts);
-    snow *= 1.-.88*cliff*smoothstep(.08,.56,crest+.58*midPbr.a);
-    wetRock = dampSlope*chute*(1.-snow)*(1.-extent);
+    float windward = crest*(1.-lee);
+    float drifts = .82*(.62-midPbr.a)+.62*(.60-macroPbr.a)+.48*chute
+                 + .38*hollow+.42*cornice-.95*windward-.54*cliff;
+    snow = smoothstep(.36,.64,snow+1.55*snow*(1.-snow)*drifts);
+    float bareRib = smoothstep(.18,.77,windward+.36*(bedding-.5));
+    snow *= 1.-max(.91*bareRib,.88*cliff*smoothstep(.08,.56,crest+.58*midPbr.a));
+    stone *= 1.-.22*bareRib;
+    float wetRock = dampSlope*chute;
     float firn = smoothstep(930.,1530.,line);
+    float stoneRoughness = .92-.10*fan-.38*wetRock;
+    surfaceRoughness = mix(surfaceRoughness,mix(stoneRoughness,.76+.08*firn,snow),rock);
 
     vec3 crust = mix(vec3(.62,.69,.76),vec3(.88,.92,.96),firn);
     vec3 snowGrad = vec3(0.);
@@ -163,7 +179,8 @@ export const highCountry = /* glsl */ `
       float scoured = (1.-firn*.75)*smoothstep(.15,.85,1.-snowPbr.a);
       crust *= mix(.84+.24*sLum,.64+.46*sLum,1.-firn*.6);
       crust = mix(crust,stone*1.15,scoured*.32*(1.-snow*.55));
-      crust *= .88+.14*rough.b+.10*cornice-.16*hollow;
+      crust *= .88+.14*rough.b+.09*cornice-.06*hollow;
+      snowGrad *= 1.+.65*max(cornice,hollow);
     }
     vec2 cups = (rough.rg-.5)*.18-(grain.rg-.5)*(.20-.14*firn)+(grit.rg-.5)*.06;
     vec3 snowNormal = vec3(cups.x,0.,cups.y) + snowGrad*(.72-.28*firn) + fracture*.22*(1.-.45*firn);
@@ -204,9 +221,11 @@ export const highCountry = /* glsl */ `
     float wobble = 23.*sin(p.y*.0019+1.3)+9.*sin(p.y*.0071)+16.*(broad.b-.5);
     float wide = max(1.5,(3.5+44.*below)*(.55+.9*flutes.a)+9.*(flutes.b-.5));
     float ragged = 13.*(flutes.b-.5)+7.*(rough.b-.5);
-    float medial = max(strand(abs(s+305.*squeeze+wobble)+ragged,wide),
-                       strand(abs(s-255.*squeeze+.7*wobble)+ragged,.8*wide));
-    medial = max(medial,strand(abs(s-640.*squeeze-.5*wobble)+ragged,.6*wide)*smoothstep(-12600.,-11400.,p.y));
+    // Approximate band footprint from the pre-branch world derivatives.
+    float pixel = abs(sGrad.x)+abs(sGrad.y)+.001;
+    float medial = max(strand(abs(s+305.*squeeze+wobble)+ragged,wide,pixel),
+                       strand(abs(s-255.*squeeze+.7*wobble)+ragged,.8*wide,pixel));
+    medial = max(medial,strand(abs(s-640.*squeeze-.5*wobble)+ragged,.6*wide,pixel)*smoothstep(-12600.,-11400.,p.y));
     // Icefalls shed their debris. Lateral moraines line the walls and the
     // last kilometre of the tongue turns grey.
     float steep = 1.-smoothstep(.9,.975,slope);
@@ -234,7 +253,7 @@ export const highCountry = /* glsl */ `
     }
     // Supraglacial streams run only on bare ice.
     float rill = abs(s-136.-51.*sin(p.y*.0041)-14.*sin(p.y*.016)-11.*(flutes.b-.5));
-    float stream = strand(rill,1.3)*smoothstep(-14900.,-12500.,p.y)*(1.-neve)*(1.-apron)*(1.-debris);
+    float stream = strand(rill,1.3,pixel)*smoothstep(-14900.,-12500.,p.y)*(1.-neve)*(1.-apron)*(1.-debris);
     // Dirt bands arch downstream and crowd together around each bend.
     float phase = (flow.y*1.18-487.*sin(2.*bend))/138.;
     float bands = smoothstep(.2,.9,.5+.5*sin(6.2832*phase+3.*(flutes.b-.5)))
@@ -252,6 +271,8 @@ export const highCountry = /* glsl */ `
     ice = mix(ice,vec3(.02,.085,.105),stream);
     ice = mix(ice,stones*(.75+.4*(flutes.b-.5)+.2*(rough.b-.5)),debris*(1.-.85*neve));
     soil = mix(soil,ice,extent);
+    float iceRoughness = mix(.47-.16*blue-.09*stream,.82,neve);
+    surfaceRoughness = mix(surfaceRoughness,mix(iceRoughness,.9,debris),extent);
     vec2 facets = ((flutes.rg-.5)*.14+(grain.rg-.5)*.22+(rough.rg-.5)*.16)*(1.-.45*neve);
     facets = mix(facets*(1.-stream),grain.rg-.5,debris);
     fracture = mix(fracture,vec3(facets.x,0.,facets.y)+frost*fall*.71*(1.-debris),extent);

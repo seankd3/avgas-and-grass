@@ -1,0 +1,72 @@
+import * as T from 'three'
+import { expect, it, vi } from 'vitest'
+import { streamStands } from './stands'
+import { shadeField } from './shade'
+import { sceneReadiness } from './readiness'
+
+it('counts consecutive rendered frames after survey, texture and stream completion', () => {
+  const scene = sceneReadiness(true)
+  for (let i = 0; i < 5; i++) scene.rendered(false, 0, 0, true)
+  expect(scene.ready()).toEqual({ settled: false, surveyLoaded: false, pendingTiles: 0, pendingGroves: 0, frames: 0 })
+  scene.rendered(true, 0, 0, false)
+  expect(scene.ready().frames).toBe(0)
+  const clear = () => scene.rendered(true, 0, 0, true)
+  for (const [tiles, groves] of [[4, 0], [0, 2]]) {
+    clear()
+    clear()
+    for (let poll = 0; poll < 5; poll++) expect(scene.ready().settled).toBe(false)
+    scene.rendered(true, tiles, groves, true)
+    expect(scene.ready()).toEqual({ settled: false, surveyLoaded: true, pendingTiles: tiles, pendingGroves: groves, frames: 0 })
+  }
+  clear()
+  clear()
+  clear()
+  expect(scene.ready()).toMatchObject({ settled: true, frames: 3 })
+  scene.reset()
+  expect(scene.ready()).toMatchObject({ settled: false, frames: 0 })
+})
+
+it('allows analytic scenes to settle without claiming a loaded survey', () => {
+  const scene = sceneReadiness(false)
+  for (let i = 0; i < 3; i++) scene.rendered(false, 0, 0, true)
+  expect(scene.ready()).toMatchObject({ settled: true, surveyLoaded: false })
+  scene.rendered(false, 1, 0, true)
+  expect(scene.ready().settled).toBe(false)
+})
+
+it('waits for undispatched plots, worker replies, attachment and the final shadow upload', () => {
+  const replies: (() => void)[] = []
+  vi.stubGlobal('Worker', class {
+    onmessage!: (event: { data: { id: number; data: Float32Array } }) => void
+    postMessage({ id }: { id: number }) {
+      replies.push(() => this.onmessage({ data: { id, data: new Float32Array() } }))
+    }
+    terminate() {}
+  })
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+  const cards = new T.PlaneGeometry()
+  try {
+    const stands = streamStands(new T.Scene(), [], cards, new T.MeshBasicMaterial(), [])
+    const shadows = shadeField(() => {}, stands.stems)
+    const camera = new T.Vector3(0, 100, 0)
+    stands.update(camera)
+    expect(replies.length).toBeGreaterThan(0)
+    expect(stands.pending()).toBeGreaterThan(replies.length)
+    for (let frame = 0; frame < 100 && replies.length; frame++) {
+      const pending = stands.pending()
+      replies.splice(0).forEach(reply => reply())
+      expect(stands.pending()).toBe(pending)
+      stands.update(camera)
+    }
+    expect(stands.pending()).toBe(0)
+    shadows.update(camera)
+    expect(shadows.pending()).toBeGreaterThan(0)
+    for (let i = 0; i < 50; i++) shadows.update(camera)
+    expect(shadows.pending()).toBe(0)
+    shadows.texture.dispose()
+  } finally {
+    cards.dispose()
+    clock.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})

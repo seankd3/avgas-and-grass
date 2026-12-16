@@ -107,9 +107,14 @@ vi.mock('../tiles', () => ({
 vi.mock('../tundra', () => ({ groundRelief: () => new T.Texture() }))
 vi.mock('../alpine/joints', () => ({ jointMap: () => new T.Texture() }))
 
-function patched() {
+function patched(debug = false) {
   const scene = new T.Scene(), field = new T.Texture()
-  weather(scene, field).system.update(new T.PerspectiveCamera())
+  vi.stubGlobal('location', { search: debug ? '?debug=fog' : '' })
+  try {
+    weather(scene, field).system.update(new T.PerspectiveCamera())
+  } finally {
+    vi.unstubAllGlobals()
+  }
   terrain(scene, field, field, field, {} as Parameters<typeof terrain>[4])
   const ground = scene.children.find(o => o instanceof T.Mesh && o.geometry.hasAttribute('biome')) as T.Mesh
   const water = new T.ShaderMaterial({ vertexShader, fragmentShader })
@@ -178,13 +183,20 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
   const waterPool = river.createPool()
   const update = stream(scene, mat, waterPool, brushMat, () => {})
 
-  // Freeze the frame clock so the synchronous stream settles completely.
+  // With no worker and a frozen frame budget, each jump must drain
+  // terrain and crown demand and remain idle on the next traversal.
+  function settle(camera: T.Vector3) {
+    for (let frame = 0; frame < 2; frame++) {
+      update(camera)
+      expect(update.pendingTiles()).toBe(0)
+      expect(update.pendingGroves()).toBe(0)
+    }
+  }
   const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
   try {
     // At (8000, 529.04, -6300), [8192..8320] refines to 64 m while [8320..8448] stays 128 m.
     const far = new T.Vector3(8000, 529.04, -6300)
-    update(far)
-    update(far)
+    settle(far)
   const waterMesh = scene.children.find(
     (o): o is T.Mesh => o instanceof T.Mesh && o.geometry.hasAttribute('flow'),
   )!
@@ -222,8 +234,7 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
 
     // Moving closer splits the eastern 128 m tile too; both 64 m sides restore native gully height.
     const near = new T.Vector3(8320, 350, -6300)
-    update(near)
-    update(near)
+    settle(near)
     const nativeD = signedInland(8320, -6300)
     const nativeY = Math.fround(Math.fround(altitude(8320, -6300)) + nativeD)
     const restored = readVisibleAt(8320, -6300)
@@ -235,8 +246,7 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
 
     // 128 m / 256 m seam: aligned vertices adopt coarse depth filtering so shared edges stay continuous.
     const ridgeCam = new T.Vector3(2612, 2200, -12240)
-    update(ridgeCam)
-    update(ridgeCam)
+    settle(ridgeCam)
     const edgeA = readVisibleAt(3072, -12240)
     const edgeB = readVisibleAt(3072, -12224)
     const edgeMid = readVisibleAt(3072, -12232)
@@ -249,8 +259,7 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
 
     // 256 m / 512 m seam: when stitching raises a dry perimeter vertex wet, both adjoining fine triangles exist.
     const farCam = new T.Vector3(-21400, 1050, -4544)
-    update(farCam)
-    update(farCam)
+    settle(farCam)
     const pos = waterMesh.geometry.getAttribute('position')
     const flow = waterMesh.geometry.getAttribute('flow')
     const idx = waterMesh.geometry.getIndex()!
@@ -274,8 +283,7 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
 
     // Adjacent 128 m tiles sharing a corner next to a 256 m tile must agree symmetrically.
     const cornerCam = new T.Vector3(-20684, 1127, -14464)
-    update(cornerCam)
-    update(cornerCam)
+    settle(cornerCam)
     const sharedCorner = readVisibleAt(-20224, -14464)
     expect(sharedCorner.length).toBeGreaterThanOrEqual(2)
     for (let i = 1; i < sharedCorner.length; i++) {
@@ -289,15 +297,16 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
     waterPool.dispose()
     field.dispose()
   }
-})
+}, 15000) // Five full synchronous survey traversals on shared test workers.
 
 function expand(source: string): string {
   return source.replace(/#include <(\w+)>/g, (_, key: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[key]))
 }
 
 it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
-  ('compiles both weather-patched shoreline programs in GLSL ES 3.00', () => {
-    const [land, water] = patched()
+  .each([false, true])('compiles weather-patched terrain and water in GLSL ES 3.00 with fog debug=%s', debug => {
+    const [land, water] = patched(debug)
+    expect(land.fragmentShader.includes('vec3 result=vec3(fogged.a)')).toBe(debug)
     for (const shader of [land, water]) for (const fields of shader === land ? [false, true] : [false]) {
       for (const stage of ['vert', 'frag']) {
         const vertex = stage === 'vert'
@@ -319,7 +328,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
             #define gl_FragColor fragColor
             out vec4 fragColor;
             vec4 linearToOutputTexel(vec4 c){return c;}`}
-          ${expand(vertex ? shader.vertexShader : shader.fragmentShader).replace(/\bNUM_\w+\b/g, '0')}
+          ${expand(vertex ? shader.vertexShader : shader.fragmentShader).replace(/\bNUM_DIR_LIGHTS\b/g, '1').replace(/\bNUM_\w+\b/g, '0')}
         `
         const result = spawnSync('glslangValidator', ['--stdin', '-S', stage], { input, encoding: 'utf8' })
         expect(result.status, result.stdout + result.stderr).toBe(0)

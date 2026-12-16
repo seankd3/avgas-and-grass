@@ -521,6 +521,7 @@ function visible(id: string, show: boolean) {
   $(id).hidden = !show
 }
 function setMode(next: Mode) {
+  world.resetReadiness?.()
   frozen = false
   mode = next
   modal = ''
@@ -1778,6 +1779,7 @@ function frame(now: number) {
   const renderStart = performance.now()
   const worldMs = renderStart - worldStart
   timedRender()
+  world.rendered?.()
   const liveStart = performance.now()
   const renderMs = liveStart - renderStart
   live?.afterRender()
@@ -1878,6 +1880,7 @@ if (import.meta.env.DEV)
     home,
     collision,
     perf: () => lastPerf,
+    ready: world.ready,
     water: world.waterControls,
     season: world.season,
     aov: (mode: string | number) => world.setAov?.(mode) ?? 0,
@@ -1932,6 +1935,7 @@ if (import.meta.env.DEV)
     },
     stage: {
       lock(spec: StageLock & { mode?: Mode; cockpit?: boolean; day?: number } | null) {
+        world.resetReadiness?.()
         const hadScaleLock = stageLock?.scale !== undefined
         const wasLocked = !!stageLock
         if (spec && !wasLocked) {

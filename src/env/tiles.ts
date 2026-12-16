@@ -457,21 +457,27 @@ export function stream(
   // Keep parents resident until all four replacements are ready. A turn or
   // a cancelled split never exposes a hole. Hysteresis avoids rebuilding on
   // every frame when orbiting close to a boundary.
-  let pending = false
-  return (p: T.Vector3) => {
-    if (!pending && last.distanceToSquared(p) < 36) return
+  // Count outstanding demand, including work beyond the worker limit and
+  // finished results not yet attached. Cached off-camera crowns need no work.
+  let pendingTiles = 0, pendingGroves = 0
+  function update(p: T.Vector3) {
+    if (!pendingTiles && !pendingGroves && last.distanceToSquared(p) < 36) return
     const initial = !Number.isFinite(last.x)
     last.copy(p)
     const budget = performance.now() + (worker ? 0.8 : 1.6)
     const height = Math.max(0, p.y - altitude(p.x, p.z))
-    pending = false
-    let crownsCommitted = 0
+    pendingTiles = pendingGroves = 0
+    let crownsCommitted = 0, brushCommitted = 0
     const queue: Tile[] = []
     function visit(t: Tile) {
       const d = distance(t, p)
       if (t.size === 128 && d < 345 && t.brush === undefined && height < 340 && !exteriorTile(t.x, t.z, t.size)) {
-        if (!initial && performance.now() > budget) pending = true
-        else attachBrushGeometry(t, groundBatch(t.x, t.z, t.size))
+        // A slow traversal must still drain stationary brush work.
+        if (!initial && brushCommitted && performance.now() > budget) pendingTiles++
+        else {
+          attachBrushGeometry(t, groundBatch(t.x, t.z, t.size))
+          brushCommitted++
+        }
       }
       if (t.brush) brushPool.setVisible(t.brush, d < 295 && height < 520)
       if (t.size === 2048 && !exteriorTile(t.x, t.z, t.size)) {
@@ -481,15 +487,16 @@ export function stream(
             crownResults.delete(t)
             attachCrowns(t, readyCrowns, d < groveVisibleRange)
           } else if (worker && !initial) {
-            pending = true
-            if (!crownRequested.has(t) && jobs.size + crownJobs.size < 10) {
-              const id = ++sequence
-              crownJobs.set(id, t)
-              crownRequested.set(t, id)
-              worker.postMessage({ id, x: t.x, z: t.z, size: t.size, crownsOnly: true })
+            if (!crownRequested.has(t)) {
+              if (jobs.size + crownJobs.size < 10) {
+                const id = ++sequence
+                crownJobs.set(id, t)
+                crownRequested.set(t, id)
+                worker.postMessage({ id, x: t.x, z: t.z, size: t.size, crownsOnly: true })
+              } else pendingGroves++
             }
           } else if (crownsCommitted && !initial && performance.now() > budget) {
-            pending = true
+            pendingGroves++
           } else {
             attachCrowns(t, tileGroves(t.x, t.z), d < groveVisibleRange)
             crownsCommitted++
@@ -519,6 +526,7 @@ export function stream(
       const ready = t.children.every((c) => c.built)
       setTileVisible(t, !ready)
       if (!ready) {
+        for (const child of t.children) if (!child.built) pendingTiles++
         queue.push(t)
         return
       }
@@ -549,6 +557,7 @@ export function stream(
           release(t)
           roots.delete(id)
         }
+      let rootsCommitted = 0
       const a = Math.floor(p.x / root),
         b = Math.floor(p.z / root)
       for (let i = a - 6; i <= a + 6; i++)
@@ -556,10 +565,11 @@ export function stream(
           const id = i * 128 + j
           const t: Tile = { x: i * root, z: j * root, size: root }
           if (roots.has(id) || distance(t, p) > horizon) continue
-          if (!initial && performance.now() > budget) {
-            pending = true
+          if (!initial && rootsCommitted && performance.now() > budget) {
+            pendingTiles++
             continue
           }
+          rootsCommitted++
           roots.set(id, t)
           build(t, undefined, true)
         }
@@ -572,13 +582,9 @@ export function stream(
         for (const child of t.children!) {
           if (child.built) continue
           // The title screen renders once. Finish its foreground immediately.
-          if (committed && (!initial || distance(t, p) > 160) && performance.now() > budget) {
-            pending = true
-            return
-          }
+          if (committed && (!initial || distance(t, p) > 160) && performance.now() > budget) return
           const result = results.get(child)
           if (worker && !initial && !result) {
-            pending = true
             if (!requested.has(child) && jobs.size < 8) {
               const id = ++sequence
               jobs.set(id, child)
@@ -592,11 +598,15 @@ export function stream(
           }
           results.delete(child)
           build(child, result, false)
+          pendingTiles--
           committed++
         }
         if (t.children!.every((child) => child.built)) visit(t)
       }
     } finally {
+      // Count in-flight crown work once, including jobs that just moved
+      // outside the prefetch range. Completion still needs a traversal.
+      pendingGroves += crownJobs.size
       if (dirtyTerrainBuckets.size) {
         for (const key of dirtyTerrainBuckets) {
           const pool = terrainBuckets.get(key)
@@ -616,4 +626,8 @@ export function stream(
       waterPool.flush()
     }
   }
+  return Object.assign(update, {
+    pendingTiles: () => pendingTiles,
+    pendingGroves: () => pendingGroves,
+  })
 }

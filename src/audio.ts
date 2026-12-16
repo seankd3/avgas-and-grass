@@ -41,6 +41,12 @@ export type AudioState = Mixture & {
   inside?: boolean // seated in the cabin; defaults to whether the listener is at the seat
   listener?: Pose // the camera; defaults to the pilot's seat looking ahead
   aircraft?: Pose // the airplane's model root; needed with `listener`
+  // Weather and the land around the listener. All default to 0: dry, calm and far from water.
+  rain?: number // rainfall, 0 dry to 1 a downpour
+  snow?: number // snowfall, 0..1
+  wind?: number // wind over the land, 0 calm to 1 a gale in the spruce
+  river?: number // running water nearby, 0..1
+  altitudeAgl?: number // the listener's height above the ground, m: the land fades above ~120 m
 }
 
 // Centre frequency, resonance and level of the tyre noise under the gear rattle.
@@ -55,7 +61,7 @@ const textures: Record<SurfaceKind, [number, number, number]> = {
 
 // Output levels for each synth bus into the mix, tuned so cruise sits near -17 dBFS RMS in the
 // cabin, idle about 13 dB lower, and only a hard landing reaches the limiter.
-const level = { exhaust: 0.5, mechanical: 0.45, prop: 0.45, air: 0.5, ground: 0.65, warning: 0.3 }
+const level = { exhaust: 0.5, mechanical: 0.45, prop: 0.45, air: 0.5, ground: 0.65, warning: 0.3, weather: 1 }
 const panned: { source: Source; output: number; channel: number; bus: Bus; gain: number }[] = [
   { source: 'stackLeft', output: 0, channel: 0, bus: 'engine', gain: level.exhaust },
   { source: 'stackRight', output: 0, channel: 1, bus: 'engine', gain: level.exhaust },
@@ -66,6 +72,10 @@ const panned: { source: Source; output: number; channel: number; bus: Bus; gain:
   { source: 'tailwheel', output: 4, channel: 2, bus: 'environment', gain: level.ground },
   { source: 'stallHorn', output: 5, channel: 0, bus: 'effects', gain: level.warning },
 ]
+
+const finite = (x: number | undefined) => (Number.isFinite(x) ? x! : 0)
+// Omitted is 0; NaN or an infinity passes through for setParam to drop, holding the last value.
+const weatherLevel = (x: number | undefined) => (x === undefined ? 0 : Number.isFinite(x) ? clamp01(x) : NaN)
 
 type Voice = {
   source: Source
@@ -238,6 +248,8 @@ export class Sound {
   // Controls arrive once per frame. Each glides toward its new value over at least half a frame,
   // so at 15 fps rpm and wheel speed sweep smoothly instead of stepping 15 times a second.
   private setParam(name: Control, value: number, t: number, tau: number, eps: number) {
+    // An AudioParam throws on NaN or Infinity; hold the last good value instead.
+    if (!Number.isFinite(value)) return
     const prev = this.paramLast[name]
     if (prev !== undefined && Math.abs(value - prev) <= eps) return
     this.paramLast[name] = value
@@ -278,7 +290,7 @@ export class Sound {
     }
     if (!playing || !this.synth) return
 
-    const air = Math.max(0, state.speed)
+    const air = Math.max(0, finite(state.speed))
     const ground = state.ground ?? air < 1
     let out: EngineOutput
     if (state.drive) {
@@ -353,6 +365,12 @@ export class Sound {
     }
     this.setParam('stall', stallWarning(air, ground, state.pitch ?? 0, state.vy ?? 0, state.stallMargin), t, 0.04, 0.002)
     this.setExact('reed', this.stallWarning === 'reed' ? 1 : 0, t)
+    // Weather changes over seconds; a sudden jump (a new preset, a reload) swells in, not clicks.
+    this.setParam('rain', weatherLevel(state.rain), t, 0.4, 0.002)
+    this.setParam('snow', weatherLevel(state.snow), t, 0.4, 0.002)
+    this.setParam('wind', weatherLevel(state.wind), t, 0.4, 0.002)
+    this.setParam('river', weatherLevel(state.river), t, 0.4, 0.002)
+    this.setParam('agl', Math.max(0, state.altitudeAgl ?? 0), t, 0.3, 0.5)
 
     this.place(state, t, dt)
   }
@@ -386,6 +404,10 @@ export class Sound {
     const open = clamp01(state.door ?? 0)
     const cabin = inside ? 1 - 0.35 * open : 0
     mix.set(cabin, inside && this._headset)
+    // Rain drums on the airframe over the seat; standing beside the airplane you still hear it
+    // on the wing, and a few steps away only the rain in the open.
+    const shelter = inside ? 1 : 0.6 * clamp01(1 - (Math.sqrt(seatWorld.distanceToSquared(headAt)) - 1.5) / 6)
+    this.setParam('shelter', shelter, t, 0.15, 0.005)
     // HRTF places the airplane around you outside. In the seat every source is within arm's reach
     // and goes through the cabin anyway; equal-power panning costs a fraction of the audio thread.
     const panning: PanningModelType = inside ? 'equalpower' : 'HRTF'
@@ -524,5 +546,8 @@ export class Sound {
     this.lastAirGain = level.air
     this.lastPlaying = undefined
     synth.connect(airGain, 3).connect(groupFor('environment'))
+    const weather = ctx.createGain()
+    weather.gain.value = level.weather
+    synth.connect(weather, 6).connect(groupFor('environment'))
   }
 }

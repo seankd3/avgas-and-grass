@@ -365,3 +365,182 @@ describe('synth', () => {
     for (const bus of out) for (const ch of bus) expect(ch.reduce((m, x) => Math.max(m, Math.abs(x)), 0)).toBeLessThan(1e-6)
   })
 })
+
+// The weather bed, channels summed, after a second to settle.
+function weather(values: Partial<Record<Control, number>>, seconds = 2.5) {
+  const [left, right] = render(values, seconds)[6]
+  return left.map((x, i) => x + right[i]).subarray(48000)
+}
+const rms = (x: Float32Array) => Math.sqrt(power(x))
+const peakOf = (x: Float32Array) => {
+  let peak = 0
+  for (const v of x) peak = Number.isFinite(v) ? Math.max(peak, Math.abs(v)) : Infinity
+  return peak
+}
+const meanOf = (x: Float32Array) => x.reduce((s, v) => s + v, 0) / x.length
+
+describe('rain', () => {
+  it('is exactly silent and costs nothing when dry, even in flight', () => {
+    const out = render({ rpm: 2550, combustion: 0.9, throttle: 0.75, airspeed: 46, shelter: 1, agl: 300 }, 0.5)[6]
+    for (const ch of out) expect(ch.every((x) => x === 0)).toBe(true)
+  })
+  it('grows with the rainfall, bounded and centred', () => {
+    const levels = [0.1, 0.5, 1].map((rain) => weather({ rain, shelter: 1 }))
+    for (const x of levels) {
+      expect(peakOf(x)).toBeLessThan(2) // tanh per channel
+      expect(Math.abs(meanOf(x))).toBeLessThan(0.02 * rms(x))
+    }
+    const [light, steady, pour] = levels.map((x) => db(power(x)))
+    expect(light).toBeGreaterThan(-60)
+    expect(steady).toBeGreaterThan(light + 3)
+    expect(pour).toBeGreaterThan(steady + 2)
+    // A downpour on the fabric stays well under cruise (-17 dBFS in the cabin).
+    expect(pour).toBeLessThan(-22)
+  }, renderTimeout * 2)
+  it('strikes the windshield harder and faster flying into it', () => {
+    const parked = weather({ rain: 1, shelter: 1 })
+    const cruise = weather({ rain: 1, shelter: 1, airspeed: 46 })
+    expect(db(power(cruise) / power(parked))).toBeGreaterThan(2)
+    // The Plexiglas and aluminium ticks are what grows: the band above 2 kHz.
+    const ticks = (x: Float32Array) => power(filtered(x, ['highpass', 2000], ['highpass', 2000]))
+    expect(db(ticks(cruise) / ticks(parked))).toBeGreaterThan(4)
+  }, renderTimeout)
+  it('drums on the fabric in the cabin and washes over the ground in the open', () => {
+    const cabin = weather({ rain: 1, shelter: 1 })
+    const open = weather({ rain: 1, shelter: 0 })
+    expect(db(power(open))).toBeGreaterThan(-50)
+    // The taut fabric panels ring between about 120 and 460 Hz.
+    const drum = (x: Float32Array) => power(filtered(x, ['highpass', 110], ['lowpass', 480])) / power(x)
+    expect(db(drum(cabin) / drum(open))).toBeGreaterThan(6)
+    // High above the ground, away from the airplane, there is nothing for the rain to hit.
+    const aloft = render({ rain: 1, shelter: 0, agl: 400 }, 0.5)[6]
+    for (const ch of aloft) expect(peakOf(ch)).toBe(0)
+  }, renderTimeout * 2)
+})
+
+describe('wilderness', () => {
+  it('is exactly silent when calm and far from water', () => {
+    const out = render({ agl: 0, shelter: 0 }, 0.5)[6]
+    for (const ch of out) expect(ch.every((x) => x === 0)).toBe(true)
+  })
+  it('sighs in the spruce and rushes in the river on the ground, fading with height', () => {
+    const at = (agl: number) => weather({ wind: 0.5, river: 0.5, agl })
+    const ground = at(0)
+    expect(peakOf(ground)).toBeLessThan(2)
+    expect(Math.abs(meanOf(ground))).toBeLessThan(0.02 * rms(ground))
+    const levels = [0, 60, 120].map((agl) => db(power(at(agl))))
+    expect(levels[0]).toBeGreaterThan(-55)
+    // Alive on a gravel bar with the engine off, but well under an idling engine.
+    expect(levels[0]).toBeLessThan(-35)
+    expect(levels[1]).toBeLessThan(levels[0] - 3)
+    expect(levels[2]).toBeLessThan(levels[1] - 6)
+    expect(peakOf(at(200))).toBe(0)
+  }, renderTimeout * 2)
+  it('grows with the wind and the river, and snow alone is only a whisper', () => {
+    expect(db(power(weather({ wind: 1 })) / power(weather({ wind: 0.3 })))).toBeGreaterThan(6)
+    expect(db(power(weather({ river: 1 })) / power(weather({ river: 0.3 })))).toBeGreaterThan(6)
+    const snow = db(power(weather({ snow: 1 })))
+    expect(snow).toBeGreaterThan(-70)
+    expect(snow).toBeLessThan(-45)
+    // Snow hushes the river.
+    expect(power(weather({ river: 1, snow: 1 }))).toBeLessThan(power(weather({ river: 1 })))
+  }, renderTimeout * 3)
+})
+
+describe('rough running', () => {
+  // How much each full engine cycle (two revolutions, all four power strokes) differs from the
+  // next in the exhaust: smooth running repeats closely, a fouled plug and coughs do not.
+  function cycles(rough: number) {
+    const rpm = 2300
+    const [[left, right], [mech]] = render({ rpm, combustion: 0.9, throttle: 0.8, load: 0.6, rough }, 4)
+    const exhaust = left.map((x, i) => x + right[i]).subarray(24000)
+    const span = Math.round((48000 * 120) / rpm)
+    const energy: number[] = []
+    for (let i = 0; i + span <= exhaust.length; i += span) energy.push(rms(exhaust.subarray(i, i + span)))
+    const mean = energy.reduce((a, b) => a + b) / energy.length
+    const spread = Math.sqrt(energy.reduce((a, b) => a + (b - mean) ** 2, 0) / energy.length) / mean
+    return { spread, exhaust, mech: mech.subarray(24000) }
+  }
+  it('skips and stumbles unmistakably when rough, and repeats closely when smooth', () => {
+    const smooth = cycles(0)
+    const fouled = cycles(0.6)
+    const failing = cycles(1)
+    expect(smooth.spread).toBeLessThan(0.03)
+    expect(fouled.spread).toBeGreaterThan(5 * smooth.spread)
+    expect(failing.spread).toBeGreaterThan(fouled.spread)
+    for (const { exhaust, mech } of [smooth, fouled, failing]) {
+      expect(peakOf(exhaust)).toBeLessThan(2)
+      expect(peakOf(mech)).toBeLessThan(2)
+    }
+    // The skipped strokes shake the block: more in the mechanical bus below 400 Hz.
+    const shake = (x: Float32Array) => power(filtered(x, ['lowpass', 400], ['lowpass', 400]))
+    expect(shake(fouled.mech)).toBeGreaterThan(shake(smooth.mech))
+  }, renderTimeout * 3)
+})
+
+describe('malformed input', () => {
+  it('keeps every bus finite and bounded through NaN, infinities, negatives and sudden jumps', () => {
+    const Synth = aircraftSynth(controls)
+    const synth = new Synth(48000)
+    const block = 128
+    const buffers = outputs.map(([, channels]) => Array.from({ length: channels }, () => new Float32Array(block)))
+    const healthy = {
+      rpm: 2700, combustion: 1, rough: 0.8, throttle: 1, airspeed: 45, load: 0.8, wheel: 20, gravel: 1, bumpy: 1,
+      rain: 1, snow: 1, wind: 1, river: 1, shelter: 1, stall: 1, door: 1,
+    } as Partial<Record<Control, number>>
+    for (const bad of [NaN, Infinity, -Infinity, -50, 1e9, 0, 7]) {
+      const values = Object.fromEntries(controls.map((c, i) => [c, i % 2 ? bad : (healthy[c] ?? bad)]))
+      for (const set of [Object.fromEntries(controls.map((c) => [c, bad])), values, { ...healthy }]) {
+        const all = Object.fromEntries(controls.map((c) => [c, set[c] ?? 0])) as Record<Control, number>
+        for (let b = 0; b < 40; b++) {
+          synth.render(buffers, block, all)
+          for (const bus of buffers) for (const ch of bus) expect(peakOf(ch)).toBeLessThan(16)
+        }
+      }
+    }
+  }, renderTimeout)
+})
+
+describe('weather in the mix', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  async function attached() {
+    const audio = fakeAudio()
+    for (const [name, value] of Object.entries(audio.globals)) vi.stubGlobal(name, value)
+    const sound = new Sound()
+    await sound.attach(audio.ctx)
+    return { sound, audio, clock: audio.ctx as unknown as { currentTime: number } }
+  }
+  const weatherParams = ['rain', 'snow', 'wind', 'river', 'agl']
+  it('leaves callers that never mention the weather exactly as they were', async () => {
+    const { sound, audio, clock } = await attached()
+    for (let frame = 0; frame < 20; frame++) {
+      clock.currentTime += 1 / 30
+      sound.update({ power: 0.5, speed: 30, ground: false })
+    }
+    const touched = audio.calls.filter((c) => c.node.startsWith('worklet') && weatherParams.includes(c.param))
+    expect(touched).toEqual([])
+  })
+  it('glides the weather in, holds the last good value through NaN, and never passes one on', async () => {
+    const { sound, audio, clock } = await attached()
+    for (let frame = 0; frame < 30; frame++) {
+      clock.currentTime += 1 / 30
+      const bad = frame % 3 === 2
+      sound.update({
+        power: bad ? NaN : 0.2,
+        speed: bad ? NaN : 20,
+        rain: bad ? NaN : 2,
+        wind: bad ? Infinity : 0.4,
+        river: bad ? -1 : 0.6,
+        snow: 0.3,
+        altitudeAgl: bad ? NaN : 40,
+      })
+    }
+    const calls = audio.calls.filter((c) => c.node.startsWith('worklet'))
+    for (const c of calls) for (const x of c.args) expect(Number.isFinite(x)).toBe(true)
+    const last = (param: string) => calls.filter((c) => c.param === param).at(-1)!
+    expect(last('rain').method).toBe('setTargetAtTime')
+    expect(last('rain').args[0]).toBe(1)
+    expect(last('agl').args[0]).toBe(40)
+    expect(calls.filter((c) => weatherParams.includes(c.param)).every((c) => c.method === 'setTargetAtTime')).toBe(true)
+  })
+})

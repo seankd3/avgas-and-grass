@@ -24,6 +24,41 @@ other field has a sensible default, so the old `update(power, speed, run)` still
 | `mixture`, `carbHeat`, `icing`, `roughness` | optional engine health; default smooth |
 | `inside` | seated in the cabin; defaults to whether the listener is at the pilot's seat |
 | `listener`, `aircraft` | `{ position, quaternion }` of the camera and the airplane root (any `Object3D`) |
+| `rain`, `snow`, `wind`, `river` | weather and land around the listener, 0..1 each; default 0 (dry, calm, no water) |
+| `altitudeAgl` | the listener's height above the ground, m (default 0) |
+
+NaN or an infinity in any weather field holds its last value; an AudioParam never sees one.
+
+## Weather and the wilderness
+
+The worklet also renders a stereo bed for the `environment` bus, so the cabin shapes it like
+everything else outside. It has its own noise generator: with every weather field at 0 the
+airplane's sound is sample for sample what it was, and the bed writes exact zeros and does no
+work.
+
+- **Rain on the airframe** follows how close the listener is to the seat: full in the cabin,
+  partly standing beside the wing, gone a few steps away. Sharp ticks on the Plexiglas and the
+  aluminium leading edges come faster and harder with airspeed (drops strike at their fall speed
+  combined with the airspeed); the taut fabric panels of the wing and fuselage drum between about
+  120 and 460 Hz; a downpour roars.
+- **Rain in the open** is a wash of drops on gravel and moss with plinks in the puddles.
+- **Wind** sighs through the spruce in slow gusts, higher in pitch as they build, with the trunks'
+  low rumble. **Snow** is a faint whisper of flakes and a hush that dulls the wind and the river.
+- **A river** rushes over its gravel bars with bubbling in the riffles.
+
+Trees, river and ground splashes fade with `altitudeAgl` and are gone by 120 to 150 m. Levels
+before the cabin: a downpour in the cabin about 8 dB under cruise, wind and river at half strength
+around -44 dBFS, below an idling engine. Offline scenarios: `rainstorm`, `wilderness`,
+`departure`.
+
+## Rough running
+
+`roughness` (and lean mixture or carb ice through the engine model) makes the engine miss. A
+fouled plug picks one cylinder: it burns late and weak on its other plug and skips more often as
+roughness rises, once every two turns, which you hear as a lope. Water or ice makes every
+cylinder skip for a few strokes before the engine catches with a bang. Each skipped stroke slows
+the crank for a moment, rocks the engine on its mounts and rattles the cowling, and the unburnt
+charge sometimes pops in the hot stack. At roughness 0 none of this runs. Offline: `misfire`.
 
 `settle(state)` jumps the engine to warm steady running for a state (live reloads).
 `engineState` reports phase (`off`, `cranking`, `running`, `stopping`), rpm and warmth.

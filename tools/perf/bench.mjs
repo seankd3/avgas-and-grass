@@ -10,6 +10,7 @@ import { chromium } from 'playwright'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pilotScript } from '../../tests/browser-pilot.mjs'
+import { prepareScenario } from '../capture/readiness.mjs'
 import { instrumentScript } from './instrument.mjs'
 
 function parseArgs(argv) {
@@ -335,7 +336,7 @@ async function runSuite(url, opts, tag) {
       }
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 })
       await page.waitForSelector('#loading', { state: 'hidden', timeout: 120000 })
-      await page.waitForTimeout(800)
+      if (!await page.evaluate(() => !!window.__gg?.ready)) await page.waitForTimeout(800)
       if (opts.cpuThrottle > 1) {
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: opts.cpuThrottle })
       }
@@ -344,8 +345,7 @@ async function runSuite(url, opts, tag) {
     // 1. Flight scenario: 60 s scripted cockpit flight over forest, river, and mountains.
     if (opts.scenarios.includes('flight')) {
       await loadFresh()
-      await page.click('#start')
-      await page.waitForTimeout(1500)
+      await prepareScenario(page, '#start', 1500)
       await page.evaluate(() => window.autopilot.start({ device: 'keys', runwayHalf: 205 }))
       const shot = opts.shots ? join(opts.outDir, `${tag}-flight.png`) : null
       results.flight = await runScenario(
@@ -377,8 +377,7 @@ async function runSuite(url, opts, tag) {
     // 2. Cockpit look-around: airborne in cockpit sweeping across panel, side windows, kneeboard, binoculars.
     if (opts.scenarios.includes('look')) {
       await loadFresh()
-      await page.click('#practice')
-      await page.waitForTimeout(1200)
+      await prepareScenario(page, '#practice', 1200)
       // Keep steady cruise power so the plane stays airborne over the river valley during look-around.
       await page.keyboard.down('KeyW')
       await page.waitForTimeout(700)
@@ -427,8 +426,7 @@ async function runSuite(url, opts, tag) {
     // 3. Walk scenario: 30 s scripted walk around plane, office shack, hangar, forest edge.
     if (opts.scenarios.includes('walk')) {
       await loadFresh()
-      await page.click('#walk')
-      await page.waitForTimeout(1200)
+      await prepareScenario(page, '#walk', 1200)
       const shot = opts.shots ? join(opts.outDir, `${tag}-walk.png`) : null
       results.walk = await runScenario(
         page,

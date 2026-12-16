@@ -228,12 +228,21 @@ it('streams groves forward even when synchronous updates exceed the frame budget
     return found
   }
   expect(countBefore()).toBe(0)
+  expect(update.pendingTiles()).toBe(0)
+  expect(update.pendingGroves()).toBe(0)
   // Now exhaust the 1.6 ms synchronous budget on every frame and fly north so those
   // already-built 2048 m tiles enter grovePrefetchRange and must use the fallback path.
   stepMs = 10
   const target = new T.Vector3(0, 120, -2500)
-  for (let i = 0; i < 16; i++) update(target)
+  update(target)
+  expect(update.pendingTiles()).toBeGreaterThan(0)
+  expect(update.pendingGroves()).toBeGreaterThan(0)
+  for (let i = 1; i < 16; i++) update(target)
   expect(countBefore()).toBeGreaterThan(0)
+  stepMs = 0
+  update(target)
+  expect(update.pendingTiles()).toBe(0)
+  expect(update.pendingGroves()).toBe(0)
   mat.dispose()
   brushMat.dispose()
 })

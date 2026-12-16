@@ -1,7 +1,9 @@
 // @ts-ignore Node typings are omitted from the browser project.
 import { existsSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { highCountry } from './alpine/material'
+import { blend, smooth } from '../land'
+import { highCountry, slabs } from './alpine/material'
+import terrainSource from './terrain.ts?raw'
 import { buildReliefBytes } from './fields'
 import { createPbrTerrain, PBR_LAYERS, pbrTerrainLib } from './pbrTerrain'
 
@@ -107,6 +109,8 @@ describe('createPbrTerrain', () => {
     const cases: [number, number, number][] = [
       [1, 1, 1],
       [-1, 1, -1],
+      [-1, 0, 1],
+      [1, .05, -1],
       [1, 1, 0],
       [0, 1, 0],
       [0.6, 0.57, 0.56],
@@ -114,7 +118,79 @@ describe('createPbrTerrain', () => {
     for (const [x, y, z] of cases) {
       const w = evalPlanes(x, y, z)
       expect(w[0] + w[1] + w[2]).toBeCloseTo(1, 5)
+      if (Math.abs(x) === Math.abs(z)) expect(w[0]).toBeCloseTo(w[2], 5)
       expect(Math.max(...w)).toBeGreaterThanOrEqual(1 / 3 - 1e-5)
     }
   })
+})
+
+it('keeps the existing terrain tap budget and takes derivatives before branching', () => {
+  const fragment = terrainSource.slice(terrainSource.indexOf('bool submerged'))
+  const branches = fragment.slice(fragment.indexOf('if(!submerged')) + highCountry + slabs + pbrTerrainLib
+  expect(branches).not.toMatch(/\b(?:texture2D|texture|fwidth|dFdx|dFdy)\s*\(/)
+  expect(branches.match(/\btexture(?:Grad|Lod)\s*\(/g)!.length).toBeLessThanOrEqual(13 + 8 + 8)
+  for (const sample of ['hexPbr', 'triHexPbr', 'triDetailPbr', 'slabField']) {
+    expect((fragment + highCountry).split(sample + '(')).toHaveLength(2)
+  }
+})
+
+it('increases bedding and micro-normal contrast on steep diagonal rock, leaving flats unchanged', () => {
+  // Execute the shader arithmetic on one tangent component, isolating
+  // each octave with a unit impulse and neutral procedural relief.
+  const gain = highCountry.match(/float facets = [^]*?float reliefGain = [^;]+;/)![0]
+  const fracture = highCountry.match(/fracture = midGrad[^;]+;/)![0]
+  const run = new Function('smoothstep', 'mix', 'slope', 'rockCav', 'midGrad', 'fineGrad', `
+    const midPbr = { a: rockCav }, macroGrad = 0, rough = {}, vec3 = () => 0;
+    const cliff = 0, subalpine = 0, farBoost = 1, fan = 0, cutbank = 0;
+    let fracture;
+    ${gain.replaceAll('float ', 'const ')}
+    ${fracture}
+    return { reliefGain, fracture };
+  `)
+  for (const slope of [0.35, 1 / Math.sqrt(3), Math.SQRT1_2]) {
+    const cavity = run(smooth, blend, slope, .35, 1, 0)
+    const high = run(smooth, blend, slope, .85, 0, 1)
+    expect(cavity.reliefGain).toBeGreaterThan(.6)
+    expect(high.reliefGain / cavity.reliefGain).toBeGreaterThan(1.5)
+    expect(cavity.fracture).toBeGreaterThan(1.68)
+    expect(high.fracture).toBeGreaterThan(1.1)
+  }
+  expect(run(smooth, blend, 1, .35, 1, 0)).toEqual({ reliefGain: 1, fracture: .96 })
+})
+
+it('scours windward rock even under deep snow and keeps lee pockets bright', () => {
+  const drift = highCountry.match(/float windward = [^]*?snow \*= [^;]+;/)![0]
+  const cover = new Function('smoothstep', 'lee', 'snow', `
+    const crest = 1, cornice = crest * lee, bedding = .6, cliff = 0, chute = .3, hollow = 0;
+    const midPbr = { a: .66 }, macroPbr = { a: .62 }, max = Math.max;
+    ${drift.replaceAll('float ', 'const ')}
+    return snow;
+  `)
+  expect(cover(smooth, 0, 1)).toBeLessThan(.12)
+  expect(cover(smooth, 1, .5)).toBeGreaterThan(.9)
+  expect(cover(smooth, 1, 0)).toBe(0)
+})
+
+it('separates ochre flats, red heath, pale convex ribs and darker wet hollows before crown blending', () => {
+  const body = terrainSource.match(/float openings = [^]*?surfaceRoughness -= [^;]+;/)![0]
+  const run = new Function('smoothstep', 'mix', 'vec3', 'upland', 'south', 'worldCurv', 'dampSlope', `
+    const broad = { b: .5 }, rough = broad, grain = broad, land = { z: 0 }, slope = 1;
+    const hollowGround = Math.max(0, worldCurv);
+    let surfaceRoughness = .94;
+    ${body.replace(/\b(float|vec3)\s+/g, 'let ')}
+    return [moss, surfaceRoughness];
+  `)
+  function site(height: number, south: number, curvature: number, damp: number) {
+    const rgb = [0, 1, 2].map(i => run(smooth, blend, (...rgb: number[]) => rgb[i], height, south, curvature, damp))
+    return { r: rgb[0][0], g: rgb[1][0], b: rgb[2][0], roughness: rgb[0][1] }
+  }
+  const meadow = site(0, 0, 0, .3), heath = site(1, 1, 0, 0)
+  const rib = site(1, 1, -.5, 0), draw = site(1, 1, .5, .7)
+  expect(meadow.r).toBeGreaterThan(meadow.g)
+  expect(meadow.g).toBeGreaterThan(2 * meadow.b)
+  expect(heath.r).toBeGreaterThan(3 * heath.g)
+  expect(rib.g).toBeGreaterThan(rib.r)
+  expect(rib.b).toBeGreaterThan(3 * heath.b)
+  expect(draw.g).toBeLessThan(.5 * meadow.g)
+  expect(draw.roughness).toBeLessThan(rib.roughness)
 })

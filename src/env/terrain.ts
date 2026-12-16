@@ -178,7 +178,8 @@ export function terrain(
           grit = mix(vec4(.5),grit,contrast);
         }
         float pool = 0., bog = 0., hummock = 0., shore = 0., wet = 0.;
-        float rock = 0., snow = 0., glint = 0., wetRock = 0.;
+        float rock = 0., snow = 0., glint = 0.;
+        float surfaceRoughness = .94;
         vec3 fracture = vec3(0.), soil = vec3(0.);
         float canopy = 0., crownWeight = 0.;
         vec3 crown = vec3(0.);
@@ -226,19 +227,21 @@ export function terrain(
           // Fully exposed stone or solid glacier ice replaces the entire organic layer.
           if(rock<1. && extent<1.){
             ${muskegBog}
-            float rusty = smoothstep(.43,.68,broad.b+.9*(rough.b-.5)+.15*south);
-            vec3 moss = mix(vec3(.063,.089,.029),vec3(.174,.118,.052),rusty);
-            float lichens = smoothstep(.58,.82,grain.b*.32+rough.b*.53+.24*broad.b);
-            moss = mix(moss,vec3(.219,.222,.143),lichens*.53);
-            moss *= (.85+.26*south)*(1.-.36*hollowGround);
-            // On the slopes the same water that greens gullies leaves
-            // exposed ribs dry and tawny. Mix dark alder draws and rust tundra
-            // across subalpine benches so bare hills keep rich macro contrast.
-            vec3 heath = mix(vec3(.205,.124,.058),vec3(.038,.066,.030),dampSlope);
-            float bearberry = smoothstep(.42,.74,broad.b*.58+rough.b*.42+.22*south)*(1.-dampSlope*.7);
-            heath = mix(heath,vec3(.176,.074,.044),bearberry*.46);
-            float drawShade = 1.-.34*hollowGround*upland;
-            moss = mix(moss,heath,.82*upland)*(1.+upland*(.86*(rough.b-.5)+.42*(grain.b-.5)+.38*(broad.b-.5)))*drawShade;
+            // Warm, open benches carry crimson dwarf birch and bearberry.
+            // Sedge follows level ground. Convex ribs drain to pale lichen,
+            // leaving the concave spruce draws cool and dark.
+            float openings = 1.-smoothstep(.24,.78,land.z);
+            float mosaic = .62*(broad.b-.5)+.84*(rough.b-.5)+.22*(grain.b-.5);
+            float draw = smoothstep(.42,.84,dampSlope+.48*hollowGround-.24*mosaic);
+            float heath = smoothstep(.04,.33,mosaic+.21*south+.16*upland-.16*dampSlope);
+            float sedge = smoothstep(.88,.99,slope)*smoothstep(-.19,.08,mosaic+.12*dampSlope);
+            float lichen = smoothstep(.10,.39,-worldCurv+.28*mosaic+.12*upland-.22*dampSlope);
+            vec3 moss = mix(vec3(.064,.095,.037),vec3(.246,.155,.046),sedge*openings);
+            moss = mix(moss,vec3(.211,.052,.029),heath*(.36+.64*openings));
+            moss = mix(moss,vec3(.227,.246,.181),lichen*(.54+.46*openings));
+            moss = mix(moss,vec3(.032,.058,.035),draw);
+            moss *= (.86+.27*south+.56*mosaic)*(1.-.28*hollowGround);
+            surfaceRoughness -= .28*draw;
             // Stochastic hex-tiled CC0 photogrammetry gives open clearings, meadows,
             // and low hills real organic detail while skipping dense overhead canopy.
             float macroVis = 1.-smoothstep(1800.,3200.,dist);
@@ -348,6 +351,7 @@ export function terrain(
             vec3 runwayColor = kind==2. ? vec3(.215,.198,.078) : kind==3. ? vec3(.39,.319,.21) :
               kind==4. ? vec3(.505,.661,.723) : stones*1.34;
             soil = mix(soil,runwayColor*(1.-wear-.23*rut),runway);
+            surfaceRoughness = mix(surfaceRoughness,.9,runway);
             rock *= 1.-runway;
             glint *= 1.-runway;
             crownWeight *= 1.-runway;
@@ -373,6 +377,7 @@ export function terrain(
           base *= 1.-.47*(rough.b-.5)-.26*damp-.18*traffic-.30*wear;
           soil = mix(soil,base,gravel);
           detail = mix(detail,1.+(.22*(grain.a-.5)+1.4*(grit.b-.5))*(1.-.37*wear),gravel);
+          surfaceRoughness = mix(surfaceRoughness,.91-.39*damp,gravel);
           rock *= 1.-gravel;
           pool *= 1.-gravel;
           crownWeight *= 1.-gravel;
@@ -419,10 +424,18 @@ export function terrain(
         float skyView = clamp(.5+.5*wNorm.y,0.,1.);
         float shadowBounce = clamp(.5-.5*dot(wNorm,sunDir),0.,1.);
         float skyRelief = mix(1.,(.44+.88*skyView)*(.86+.28*shadowBounce),rock*(1.-sunlit*.72));
+        // Lambert has no specular map. Narrow the existing half-vector
+        // lobe as the surface wets, using the same horizon and sky light.
+        float gloss = (1.-surfaceRoughness)*(1.-crownWeight)*(1.-pool);
+        float highlight = lightResponse.y*mix(1.,1.33*lightResponse.y,gloss);
         reflectedLight.directDiffuse *= (1.-species.w)*mix(1.,litFace,rock)
-          * (1.+lightResponse.y*(wetRock*rock + .22*snow*rock));
+          * (1.+1.38*gloss*highlight);
         reflectedLight.indirectDiffuse *= lightResponse.x * skyRelief
           * (1.+vec3(.12,.24,.36)*snow*lightResponse.z);
+        if(gloss>.2){
+          float grazing = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+          reflectedLight.indirectDiffuse *= 1.+vec3(.48,.72,1.)*(gloss-.2)*grazing*grazing*skyView;
+        }
         if(glint>0.){
           float back = max(0.,dot(normalize(ground-cameraPosition),sunDir));
           reflectedLight.indirectDiffuse += glint*vec3(.018,.098,.142)
@@ -461,6 +474,10 @@ export function terrain(
         return devAov.value
       }
     : undefined
-  if (setAov && update) return Object.assign(update, { setAov })
-  return update as typeof update & { setAov?: (mode: number) => number }
+  if (setAov && update) {
+    let texturesReady = false
+    pbr.ready.then(() => { texturesReady = true })
+    return Object.assign(update, { setAov, texturesReady: () => texturesReady })
+  }
+  return update as typeof update & { setAov?: (mode: number) => number; texturesReady?: () => boolean }
 }

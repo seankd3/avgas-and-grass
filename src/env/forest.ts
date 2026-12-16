@@ -373,6 +373,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
     tint(color: number) {
       for (const mat of [far, close, ground]) mat.color.setHex(color)
     },
+    pendingGroves: () => surrounding.pending() + shadows.pending(),
     shadows: shadows.texture,
     branches,
     update(seconds: number, camera: T.Vector3) {

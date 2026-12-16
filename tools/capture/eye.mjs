@@ -15,6 +15,7 @@ import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
+import { waitForScene } from './readiness.mjs'
 import { VIEWS } from './scorecard.mjs'
 
 export function buildWorldUrl(baseUrl, world) {
@@ -123,7 +124,7 @@ async function stageView(page, view, warmupFrames, aov) {
     },
     { view, aov },
   )
-  await page.evaluate((n) => window.__gg.stage.waitFrames(n), warmupFrames)
+  await waitForScene(page, { warmup: warmupFrames })
 }
 
 async function loadGame(page, url) {
@@ -135,7 +136,7 @@ async function loadGame(page, url) {
     undefined,
     { timeout: 120000 },
   )
-  await page.evaluate(() => window.__gg.stage.waitFrames(45))
+  await waitForScene(page, { legacyFrames: 45 })
 }
 
 async function runServe(opts) {

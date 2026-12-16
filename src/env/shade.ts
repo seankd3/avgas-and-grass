@@ -127,6 +127,7 @@ export function shadeField(
     dirtyOuter = 0
   return {
     texture,
+    pending: () => offsets.length - cursor + Number(dirtyOuter > 0),
     update(p: T.Vector3) {
       const u = Math.floor(p.x / plotSize),
         v = Math.floor(p.z / plotSize)

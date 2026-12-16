@@ -2,6 +2,8 @@ import { wilderness } from './wilderness/wrecks'
 import { baseline, seasonModifiers, type Season, type SeasonName } from './wilderness/seasons'
 import * as T from 'three'
 import { altitude, type Strip } from './land'
+import { region, worldReady } from './worldsim'
+import { sceneReadiness } from './env/readiness'
 import { shoulders } from './env/shoulders'
 import { forest } from './env/forest'
 import { glacialRiver } from './env/river'
@@ -26,8 +28,19 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
   const submerged = wild.sites.find(s => s.kind === 'lake')!
   river.submergedSite(submerged.x, submerged.z)
   const grass = shoulders(scene)
-  const devAov = import.meta.env.DEV
+  const readiness = import.meta.env.DEV ? sceneReadiness(!!worldReady) : undefined
+  const inspection = readiness
     ? {
+        ready: readiness.ready,
+        resetReadiness: readiness.reset,
+        rendered() {
+          readiness.rendered(
+            !!region?.surface,
+            ground.pendingTiles(),
+            ground.pendingGroves() + trees.pendingGroves(),
+            !!ground.texturesReady?.(),
+          )
+        },
         setAov(mode: string | number) {
           const aovModes: Record<string, number> = { off: 0, albedo: 1, normal: 2, masks: 3, biomes: 4, lighting: 5 }
           const next = typeof mode === 'number' ? mode : (aovModes[mode] ?? 0)
@@ -50,7 +63,7 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
     clouds: light.clouds,
     waterControls: river.waterControls,
     prepareReflection: river.prepare,
-    ...devAov,
+    ...inspection,
     update(camera: T.Camera, focus: T.Vector3) {
       const seconds = performance.now() * 0.001
       grass(camera.position)

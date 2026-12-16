@@ -165,7 +165,7 @@ export function createField(d: FieldDeps) {
     const src = d.load()
     if (written && src.builds === written.builds && src.strips === written.strips) return
     field = { builds: [...src.builds], strips: [...src.strips] }
-    written = src
+    written = { builds: src.builds, strips: src.strips }
     machines.clear()
     snapCache = undefined
     refresh()
@@ -652,6 +652,7 @@ export function createField(d: FieldDeps) {
         /** Fit a new part in place of the one inspected, from a Workshop drawing (made here) or a crate. */
         swap(id: string): string {
           if (!hit) return 'Inspect the part again'
+          adopt()
           const b = field.builds.find((x) => x.id === hit.build.id)
           if (!b || b.document !== quotedDoc || !machines.read(b.id, hit.path)?.damaged) return 'Inspect the part again'
           const crate = nearby(out, at).find((c) => 'packed:' + c.spec.id === id)

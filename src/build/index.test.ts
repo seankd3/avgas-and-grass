@@ -626,6 +626,27 @@ describe('a damaged rack takes one new rail', () => {
     expect(battDesk.swaps).toEqual([])
     expect(battDesk.swap('workshop:Lone batt')).toBe('Inspect the part again')
     expect(career.sheet().payloadKg).toBe(stockAfterBatt)
+
+    // 5. Restoring a field (either dropping the rack or replacing it with an undamaged rack of the same ID)
+    //    before the next frame must refuse the old swap callback without spending stock or throwing.
+    shop.text = workshopFile([['4130 rail', toDocument(addNode(emptyAssembly('4130 rail'), partNode('r', squareTube({ sideMm: 25.4, wallMm: 2.1, lengthM: 1.2, material: 'steel-4130', holeMm: 6.35, holes: 4 }), { position: [0, 0, 0], quaternion: [0, 0, 0, 1] })))]])
+    r.field.restock()
+    r.store.builds = [damagedRack({ x: away.x, z: away.z - 3 })]
+    r.field.frame(1 / 60)
+    const staleMissing = look('rail-right')
+    const staleUndamaged = look('rail-right')
+    expect(staleMissing.swaps.some((s) => s.id === 'workshop:4130 rail')).toBe(true)
+    const stockBeforeRestore = career.sheet().payloadKg
+    r.store.builds = []
+    expect(() => staleMissing.swap('workshop:4130 rail')).not.toThrow()
+    expect(staleMissing.swap('workshop:4130 rail')).toBe('Inspect the part again')
+    expect(career.sheet().payloadKg).toBe(stockBeforeRestore)
+    const freshRack = place(emptyField(), 'rack', 'Cargo rack', blueprint('rack')!.make(), { x: away.x, y: 0, z: away.z - 3, yaw: 0 }).field.builds[0]
+    const freshDoc = freshRack.document
+    r.store.builds = [freshRack]
+    expect(staleUndamaged.swap('workshop:4130 rail')).toBe('Inspect the part again')
+    expect(career.sheet().payloadKg).toBe(stockBeforeRestore)
+    expect(r.store.builds[0].document).toBe(freshDoc)
     r.field.dispose()
   })
 })

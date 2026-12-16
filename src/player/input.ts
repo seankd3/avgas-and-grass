@@ -6,7 +6,9 @@ import type { Slot } from './inventory'
 //         pour, stow, the career's slips and loads). X reloads or uses the held thing (hold to
 //         pour a jerry can), Y swaps (hold to holster), B crouches and cancels, LB jumps,
 //         D-pad ↓ drops or throws, LT aims, RT fires, LS click sprints, RS looks.
-//         (RS click binoculars and D-pad ← mic stay in main.ts.) With the binoculars up, A locks
+//         (RS click binoculars, D-pad ↑ radio and D-pad ← mic stay in main.ts; D-pad → builds and
+//         takes out the multimeter in src/build, whose tool owns the buttons while it is in hand.)
+//         With the binoculars up, A locks
 //         onto the animal under the dot and A again lets go; a hard flick of RS breaks the lock.
 //         E or F does the same on the keyboard.
 //   Keys: WASD, mouse (pointer lock), Shift sprint, Space jump, C crouch, E or F interact,
@@ -133,9 +135,13 @@ export class Controls {
     return tap
   }
 
-  frame(pad: Xbox): Intent {
+  /** `tool`: the field-build tool has the controller's buttons (src/build), so they jump, crouch and swap nothing. */
+  frame(pad: Xbox, tool = false): Intent {
     const k = this.held,
       e = this.edges
+    const cycle = this.cycleTap(pad)
+    // A Y that was the tool's is not a swap or a holster when it comes up after the tool is put away.
+    if (tool && pad.down(button.y)) this.yUsed = true
     const key = (c: string) => Number(k.has(c))
     const usePad = pad.active
     let moveX = key('KeyD') - key('KeyA') + pad.moveX,
@@ -158,12 +164,12 @@ export class Controls {
       mouseX: this.dx,
       mouseY: this.dy,
       sprint,
-      jump: pad.pressed(button.lb) || e.has('Space'),
-      crouch: pad.pressed(button.b) || e.has('KeyC') || e.has('ControlLeft'),
+      jump: (!tool && pad.pressed(button.lb)) || e.has('Space'),
+      crouch: (!tool && pad.pressed(button.b)) || e.has('KeyC') || e.has('ControlLeft'),
       interact: pad.pressed(button.a) || e.has('KeyE') || e.has('KeyF'),
       interactHeld: pad.down(button.a) || k.has('KeyE') || k.has('KeyF'),
       useHeld: pad.down(button.x),
-      cycle: this.cycleTap(pad),
+      cycle: cycle && !tool,
       holster: this.yHeld > 0.45 && !this.yUsed ? (this.yUsed = true) : false,
       select: select as Slot | undefined,
       aim: pad.down(button.lt) || k.has('Mouse2'),

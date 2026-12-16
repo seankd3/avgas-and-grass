@@ -1,4 +1,5 @@
 import R from '@dimforge/rapier3d-compat'
+import { WORKSHOP_KEY as saveKey, type WorkshopFile } from '../build/workshop'
 import * as E from '../engineering'
 import { Xbox, button, controllers } from '../gamepad'
 import { presets, resize, stock, unique, type Course } from './design'
@@ -14,7 +15,6 @@ const panel = $('inspect'),
   search = $('search') as HTMLInputElement,
   site = $('course') as HTMLSelectElement
 const open = $('drawing') as HTMLSelectElement
-const saveKey = 'gg-workshop-v1'
 const slots = new Map<string, E.Assembly>()
 let a = presets['Trail buggy'](),
   runtime = E.createMachineRuntime(a),
@@ -104,14 +104,12 @@ function drawings() {
 }
 function remember() {
   try {
-    localStorage.setItem(
-      saveKey,
-      JSON.stringify({
-        draft: E.toDocument(a),
-        slots: Array.from(slots, ([k, v]) => [k, E.toDocument(v)]),
-        course: site.value,
-      }),
-    )
+    const file: WorkshopFile = {
+      draft: E.toDocument(a),
+      slots: Array.from(slots, ([k, v]) => [k, E.toDocument(v)]),
+      course: site.value,
+    }
+    localStorage.setItem(saveKey, JSON.stringify(file))
     $('state').textContent = 'Saved locally'
   } catch {
     $('state').textContent = 'Unsaved · export to file'
@@ -807,6 +805,15 @@ window.addEventListener('keydown', (e) => {
   }
 })
 window.addEventListener('keyup', (e) => keys.delete(e.code))
+// A build saved from the field in another tab joins the named drawings, so the next save keeps it.
+window.addEventListener('storage', (e) => {
+  if (e.key !== saveKey || !e.newValue) return
+  guard(() => {
+    for (const [k, v] of (JSON.parse(e.newValue!) as WorkshopFile).slots) if (!slots.has(k)) slots.set(k, E.deserializeAssembly(v))
+    drawings()
+    list()
+  })
+})
 window.addEventListener('blur', () => {
   keys.clear()
   if (playing) {

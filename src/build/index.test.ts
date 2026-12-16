@@ -4,11 +4,14 @@ import { baseline } from '../wilderness/seasons'
 import { strips } from '../land'
 import { createField, type FieldDeps } from './index'
 import { type Solid } from './render'
-import { compileAssembly, rotate, type Vec3 } from '../engineering'
+import { cabinPowerHeatingBlueprint, cargoRackBlueprint, cargoWinchBlueprint, compileAssembly, rotate, toDocument, type Vec3 } from '../engineering'
+import { button, Xbox } from '../gamepad'
+import { presets } from '../workshop/design'
 import { sampleFront } from '../weather/fronts'
 import { partKit, raycastField, snapOn } from './attach'
 import { doorsOf, openDoorPose } from './door'
-import { blueprint, compiledOf, fieldFromJSON, fieldToJSON, FIREBOX_KG, halfExtents, toWorld } from './state'
+import { blueprint, bounds, compiledOf, fieldFromJSON, fieldToJSON, FIREBOX_KG, halfExtents, toWorld } from './state'
+import { type WorkshopFile } from './workshop'
 import type { CustomStrip, PlacedBuild } from './state'
 
 // Node has no DOM: just enough canvas for the meter's LCD and the breath sprites.
@@ -23,12 +26,16 @@ afterAll(() => {
   if (!hadDocument) delete (globalThis as { document?: unknown }).document
 })
 
-function rig(weatherAt: FieldDeps['weatherAt'] = (at) => ({ temp: -12 - 0.0065 * at.y, wx: 6, wz: 0, cover: 0.5 })) {
+function rig(
+  weatherAt: FieldDeps['weatherAt'] = (at) => ({ temp: -12 - 0.0065 * at.y, wx: 6, wz: 0, cover: 0.5 }),
+  workshop?: { text: string | null },
+) {
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(62, 1, 0.05, 1000)
   const store: { builds: readonly PlacedBuild[]; strips: readonly CustomStrip[] } = { builds: [], strips: [] }
   const feet = new T.Vector3(0, 0, 0)
   let yaw = 0
+  let walking = true
   let solids: Solid[] = []
   let saves = 0
   // A dry gravel bench at 30 m, well away from every surveyed strip.
@@ -41,14 +48,18 @@ function rig(weatherAt: FieldDeps['weatherAt'] = (at) => ({ temp: -12 - 0.0065 *
     weatherAt,
     load: () => store,
     save: (builds, s) => ((store.builds = builds), (store.strips = s), saves++),
-    walking: () => true,
+    walking: () => walking,
     feet: () => feet,
     yaw: () => yaw,
     solids: (list) => (solids = list),
+    workshop: workshop && { read: () => workshop.text, write: (text) => (workshop.text = text) },
   })
   feet.set(at.x, 30, at.z)
   camera.position.set(at.x, 31.7, at.z)
-  return { scene, camera, store, feet, field, at, solids: () => solids, saves: () => saves, setYaw: (y: number) => (yaw = y) }
+  return {
+    scene, camera, store, feet, field, at, solids: () => solids, saves: () => saves, setYaw: (y: number) => (yaw = y),
+    setWalking: (on: boolean) => (walking = on),
+  }
 }
 
 describe('building in the field', () => {
@@ -294,6 +305,311 @@ describe('building in the field', () => {
     expect(r.field.api.machines.weather(near.id)!.windSpeedMs).toBeCloseTo(wind(near), 9)
     expect(r.field.api.machines.weather(far.id)!.windSpeedMs).toBeCloseTo(wind(far), 9)
     expect(Math.abs(wind(near) - wind(far))).toBeGreaterThan(0.5)
+    r.field.dispose()
+  })
+})
+
+// The Workshop's file as /workshop.html leaves it: the bench drawing, the named drawings and the course.
+const workshopFile = (slots: [string, unknown][]) =>
+  JSON.stringify({ draft: toDocument(cargoRackBlueprint()), slots, course: 'bench' })
+
+describe('Workshop drawings in the field', () => {
+  test('a Workshop drawing goes up like a blueprint: grounded, live in the weather, switched, probed and kept', () => {
+    const shop = { text: workshopFile([['My cabin', toDocument(cabinPowerHeatingBlueprint())]]) }
+    const r = rig(undefined, shop)
+    expect(r.field.api.workshopList()).toEqual([{ id: 'workshop:My cabin', name: 'My cabin' }])
+    expect(r.field.api.place('workshop:My cabin', { x: r.at.x + 6, z: r.at.z, yaw: 0 })).toMatchObject({ ok: true, id: 'workshop:My cabin-1' })
+    const b = r.store.builds[0]
+    expect(b).toMatchObject({ name: 'My cabin', blueprint: 'workshop:My cabin' })
+    // Its lowest part on the ground, like the starter blueprints.
+    expect(b.pose.y + bounds(compiledOf(b)).min[1]).toBeCloseTo(29.98, 6)
+    for (let k = 0; k < 20; k++) r.field.frame(1 / 10)
+    expect(r.scene.getObjectByName('build:workshop:My cabin-1')).toBeDefined()
+    expect(r.solids().some((s) => s.id.startsWith('workshop:My cabin-1:'))).toBe(true)
+    expect(r.field.api.machines.weather(b.id)!.windSpeedMs).toBeCloseTo(6, 9)
+    expect(r.field.api.probe(b.id, 'cabin/battery')!.voltageV!).toBeGreaterThan(11)
+    expect(r.field.api.probe(b.id, 'cabin/lamp')!.lumens!).toBeGreaterThan(700)
+    // Its lamp switch, thrown as on foot.
+    expect(r.field.api.toggle(b.id, 'cabin/lamp-switch')).toEqual([{ path: 'cabin/lamp-switch', on: false }])
+    for (let k = 0; k < 5; k++) r.field.frame(1 / 10)
+    expect(r.field.api.probe(b.id, 'cabin/lamp')!.lumens!).toBeLessThan(1)
+    // Through the career's save and back, switches and all.
+    r.field.flush()
+    const back = fieldFromJSON(fieldToJSON({ builds: r.store.builds, strips: [] })).builds
+    expect(back.map((x) => [x.id, x.name, x.blueprint])).toEqual([[b.id, 'My cabin', 'workshop:My cabin']])
+    expect(back[0].switches['cabin/lamp-switch']).toBe(false)
+    expect(compiledOf(back[0]).parts.length).toBe(compiledOf(b).parts.length)
+    r.field.dispose()
+  })
+
+  test('a lamp snaps onto a Workshop winch, and the changed build saves back to the Workshop as a new drawing', () => {
+    const shop = { text: workshopFile([['Shop winch', toDocument(cargoWinchBlueprint())]]) }
+    const r = rig(undefined, shop)
+    expect(r.field.api.place('workshop:Shop winch', { x: r.at.x + 3, z: r.at.z, yaw: 0 }).ok).toBe(true)
+    r.field.frame(1 / 60)
+    r.field.api.mode(true)
+    r.field.api.select('lamp')
+    let ok = false
+    for (let x = -0.22; x <= 0.22 && !ok; x += 0.04)
+      for (let z = -0.18; z <= 0.18 && !ok; z += 0.04) {
+        r.camera.position.set(r.at.x + 3 + x, 31.2, r.at.z + z)
+        r.camera.lookAt(r.at.x + 3 + x, 0, r.at.z + z)
+        r.camera.updateMatrixWorld()
+        r.field.frame(1 / 60)
+        ok = r.field.api.place().ok
+      }
+    expect(ok).toBe(true)
+    for (let k = 0; k < 30; k++) r.field.frame(1 / 30)
+    const id = r.store.builds[0].id
+    expect(r.field.api.probe(id, 'lamp-1')!.lumens!).toBeGreaterThan(700)
+    // Saved back: a new name beside the original, the rest of the Workshop's file untouched.
+    const before = JSON.parse(shop.text) as WorkshopFile
+    expect(r.field.api.saveToWorkshop(id)).toEqual({ ok: true, name: 'Shop winch 2' })
+    const after = JSON.parse(shop.text!) as WorkshopFile
+    expect(after.draft).toEqual(before.draft)
+    expect(after.course).toBe('bench')
+    expect(after.slots[0]).toEqual(before.slots[0])
+    expect(JSON.stringify(after.slots[1][1])).toContain('"halogen-lamp"')
+    expect(r.field.api.workshopList().map((w) => w.name)).toEqual(['Shop winch', 'Shop winch 2'])
+    // Without a Workshop file to write, or with nothing there, it says why.
+    expect(r.field.api.saveToWorkshop('nothing-1')).toEqual({ ok: false, reason: 'nothing built there' })
+    r.field.dispose()
+    const bare = rig()
+    bare.field.api.place('rack', { x: bare.at.x + 3, z: bare.at.z, yaw: 0 })
+    expect(bare.field.api.saveToWorkshop('rack-1')).toEqual({ ok: false, reason: 'no Workshop here' })
+    bare.field.dispose()
+  })
+
+  test('the build list follows the Workshop file, and the selection stays on what it was', () => {
+    const shop: { text: string | null } = {
+      text: workshopFile([['Rack A', toDocument(cargoRackBlueprint())], ['Winch B', toDocument(cargoWinchBlueprint())]]),
+    }
+    const r = rig(undefined, shop)
+    expect(r.field.api.select('workshop:Winch B')).toBe(true)
+    // Saved in the Workshop in another tab: Rack A gone, a new drawing in, a broken one ignored.
+    shop.text = workshopFile([['Winch B', toDocument(cargoWinchBlueprint())], ['C', toDocument(cargoRackBlueprint())], ['Bad', { nope: 1 }]])
+    r.field.restock()
+    expect(r.field.api.workshopList().map((w) => w.id)).toEqual(['workshop:Winch B', 'workshop:C'])
+    expect(r.field.api.selected()).toBe('workshop:Winch B')
+    // The selected drawing goes away: the selection moves to what is now in its place.
+    r.field.api.select('workshop:C')
+    shop.text = workshopFile([])
+    r.field.restock()
+    expect(r.field.api.workshopList()).toEqual([])
+    expect([...r.field.api.blueprints(), ...r.field.api.parts()]).toContain(r.field.api.selected())
+    // A corrupt file, or storage that throws, is only the starter blueprints and the parts.
+    shop.text = '{"slots":'
+    r.field.api.mode(true)
+    r.field.frame(1 / 60)
+    expect(r.field.api.workshopList()).toEqual([])
+    r.field.dispose()
+  })
+
+  test('every Workshop starter drawing goes up and is drawn from finite geometry', () => {
+    const names = Object.keys(presets).filter((k) => k !== 'Empty bench')
+    const shop = { text: workshopFile(names.map((k) => [k, toDocument(presets[k as keyof typeof presets]())])) }
+    const r = rig(undefined, shop)
+    expect(r.field.api.workshopList().map((w) => w.name)).toEqual(names)
+    names.forEach((k, i) => expect(r.field.api.place('workshop:' + k, { x: r.at.x + 30 * (i + 1), z: r.at.z, yaw: 0.3 * i }).ok).toBe(true))
+    for (let k = 0; k < 10; k++) r.field.frame(1 / 10)
+    let vertices = 0
+    r.scene.getObjectByName('field-builds')!.traverse((o) => {
+      const pos = (o as T.Mesh).geometry?.getAttribute('position')
+      if (!pos) return
+      vertices += pos.count
+      expect((pos.array as Float32Array).every(Number.isFinite)).toBe(true)
+    })
+    expect(vertices).toBeGreaterThan(1000)
+    for (const b of r.store.builds) expect(r.scene.getObjectByName('build:' + b.id)).toBeDefined()
+    r.field.dispose()
+  })
+
+  test('storage that throws is no Workshop drawings, not a crash', () => {
+    const shop = {
+      get text(): string | null {
+        throw new Error('SecurityError')
+      },
+      set text(_: string | null) {
+        throw new Error('SecurityError')
+      },
+    }
+    const r = rig(undefined, shop)
+    expect(r.field.api.workshopList()).toEqual([])
+    r.field.api.place('rack', { x: r.at.x + 3, z: r.at.z, yaw: 0 })
+    expect(r.field.api.saveToWorkshop('rack-1')).toEqual({ ok: false, reason: 'the Workshop file could not be saved' })
+    r.field.dispose()
+  })
+})
+
+// An Xbox controller with these buttons held.
+function controller() {
+  const x = new Xbox()
+  return {
+    x,
+    hold(...ids: number[]) {
+      x.read([{ index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: ids.includes(i), value: Number(ids.includes(i)), touched: false })) }])
+    },
+  }
+}
+
+describe('the controller on foot', () => {
+  test('D-pad → tapped builds: LT / Y change, LB / RB turn, A puts down, X stakes, D-pad ↓ takes down, B puts it away', () => {
+    const r = rig()
+    const c = controller()
+    const tap = (id: number) => {
+      c.hold(id)
+      r.field.pad(c.x, 1 / 60)
+      c.hold()
+      r.field.pad(c.x, 1 / 60)
+      r.field.frame(1 / 60)
+    }
+    tap(button.right)
+    expect(r.field.building).toBe(true)
+    expect(r.field.metering).toBe(false)
+    expect(r.field.busy()).toBe(true)
+    const first = r.field.api.selected()
+    tap(button.y)
+    expect(r.field.api.selected()).not.toBe(first)
+    tap(button.lt)
+    expect(r.field.api.selected()).toBe(first)
+    // Two right, one left: 15° to the right of square on.
+    r.field.api.select('shelter')
+    tap(button.rb)
+    tap(button.rb)
+    tap(button.lb)
+    r.field.frame(1 / 60)
+    tap(button.a)
+    expect(r.store.builds).toHaveLength(1)
+    expect(r.store.builds[0].pose.yaw).toBeCloseTo(Math.PI / 12, 9)
+    // RT puts down too: a windsock to one side of the shelter.
+    r.setYaw(Math.PI / 2)
+    r.field.api.select('windsock')
+    r.field.frame(1 / 60)
+    tap(button.rt)
+    expect(r.store.builds.map((b) => b.blueprint)).toEqual(['shelter', 'windsock'])
+    // X stakes a strip the other way, away from both.
+    r.setYaw(Math.PI)
+    tap(button.x)
+    expect(r.store.strips).toHaveLength(1)
+    // D-pad ↓ takes down the shelter under the dot.
+    r.camera.position.set(r.at.x, 31.7, r.at.z)
+    r.camera.lookAt(r.at.x, 31.2, r.at.z - 10)
+    r.camera.updateMatrixWorld()
+    tap(button.down)
+    expect(r.store.builds.map((b) => b.blueprint)).toEqual(['windsock'])
+    // B puts the tool away, and that B is the field's, not a crouch.
+    c.hold(button.b)
+    r.field.pad(c.x, 1 / 60)
+    expect(r.field.building).toBe(false)
+    expect(r.field.busy()).toBe(true)
+    r.field.frame(1 / 60)
+    expect(r.field.busy()).toBe(false)
+    // D-pad → tapped again opens it, and tapped once more puts it away.
+    c.hold()
+    r.field.pad(c.x, 1 / 60)
+    tap(button.right)
+    tap(button.right)
+    expect(r.field.building).toBe(false)
+    // Out of build mode the build buttons are the walk's.
+    tap(button.a)
+    tap(button.down)
+    expect(r.store.builds).toHaveLength(1)
+    r.field.dispose()
+  })
+
+  test('D-pad → held takes out the multimeter; B or a tap puts it away without a crouch', () => {
+    const r = rig()
+    const c = controller()
+    c.hold(button.right)
+    r.field.pad(c.x, 0.2)
+    expect(r.field.metering).toBe(false)
+    r.field.pad(c.x, 0.2)
+    expect(r.field.metering).toBe(true)
+    // Letting go after the hold is not a tap.
+    r.field.pad(c.x, 0.2)
+    c.hold()
+    r.field.pad(c.x, 1 / 60)
+    r.field.frame(1 / 60)
+    expect(r.field).toMatchObject({ metering: true, building: false })
+    expect(r.field.busy()).toBe(false)
+    expect(r.field.hint(true)).toBe('B Put the meter away')
+    expect(r.field.hint(false)).toBe('')
+    c.hold(button.b)
+    r.field.pad(c.x, 1 / 60)
+    expect(r.field.metering).toBe(false)
+    expect(r.field.busy()).toBe(true)
+    r.field.frame(1 / 60)
+    // With nothing in hand, B is the walk's crouch.
+    c.hold()
+    r.field.pad(c.x, 1 / 60)
+    c.hold(button.b)
+    r.field.pad(c.x, 1 / 60)
+    expect(r.field.busy()).toBe(false)
+    // Held out again, a tap puts it away.
+    c.hold(button.right)
+    r.field.pad(c.x, 0.4)
+    c.hold()
+    r.field.pad(c.x, 1 / 60)
+    expect(r.field.metering).toBe(true)
+    c.hold(button.right)
+    r.field.pad(c.x, 0.1)
+    c.hold()
+    r.field.pad(c.x, 1 / 60)
+    expect(r.field).toMatchObject({ metering: false, building: false })
+    r.field.dispose()
+  })
+
+  test('the hint names the Xbox buttons on a controller and stays the same on the keyboard', () => {
+    const r = rig()
+    r.field.api.mode(true)
+    r.field.api.select('shelter')
+    r.field.frame(4) // past the "Building:" note
+    expect(r.field.hint(false)).toBe('Wood-stove shelter')
+    expect(r.field.hint(true)).toBe('Wood-stove shelter · A Put down · LB RB Turn · LT Y Change · B Done')
+    // A part on the bare ground is put down; aimed at a build, it is fitted.
+    r.field.api.select('lamp')
+    r.field.frame(1 / 60)
+    expect(r.field.hint(true)).toBe('Halogen work lamp · A Put down · LB RB Turn · LT Y Change · B Done')
+    r.field.api.place('winch', { x: r.at.x + 3, z: r.at.z, yaw: 0 })
+    r.field.api.select('lamp')
+    const fits = []
+    for (let x = -0.22; x <= 0.22; x += 0.04) {
+      r.camera.position.set(r.at.x + 3 + x, 30.9, r.at.z)
+      r.camera.lookAt(r.at.x + 3 + x, 0, r.at.z)
+      r.camera.updateMatrixWorld()
+      r.field.frame(4)
+      fits.push(r.field.hint(true))
+    }
+    expect(fits).toContain('Halogen work lamp · A Fit · LB RB Turn · LT Y Change · B Done')
+    r.field.dispose()
+  })
+
+  test('leaving the walk puts the build tool and the meter away and forgets a half-held D-pad →', () => {
+    const r = rig()
+    const c = controller()
+    r.field.api.mode(true)
+    r.field.api.meter(true)
+    r.field.frame(1 / 60)
+    r.setWalking(false)
+    r.field.frame(1 / 60)
+    expect(r.field).toMatchObject({ building: false, metering: false })
+    expect(r.field.busy()).toBe(false)
+    expect(r.field.hint(true)).toBe('')
+    // Climbed back out with D-pad → already down: its release is not a tap.
+    r.setWalking(true)
+    c.hold(button.right)
+    r.field.pad(c.x, 0.1)
+    r.setWalking(false)
+    r.field.frame(1 / 60)
+    r.setWalking(true)
+    c.hold()
+    r.field.pad(c.x, 1 / 60)
+    expect(r.field.building).toBe(false)
+    // Nor do controller presses do anything off foot.
+    r.setWalking(false)
+    c.hold(button.right)
+    r.field.pad(c.x, 0.5)
+    expect(r.field.metering).toBe(false)
     r.field.dispose()
   })
 })

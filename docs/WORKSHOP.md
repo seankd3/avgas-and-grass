@@ -12,6 +12,10 @@ The first drawing is an electric buggy. Pick the battery, press **Test** and hol
 - Shift-click to select multiple parts. Pack them, then save the module. Add it from **+ Parts** to reuse it, or unpack to edit the pieces. Connections across the group boundary become exposed ports.
 - Use Ctrl/Cmd Z and Shift Ctrl/Cmd Z for drawing history. The current drawing and named copies save locally in this browser. Export and import use engineering assembly JSON. Running test state resets on Stop.
 
+## Build it in the field
+
+Every named drawing that compiles without a drawing error is in the field's build list, after the starter blueprints, as **Workshop · name**. On foot, press **V** (Xbox: tap **D-pad →**) and step through with **[ / ]** (**LT / Y**). The drawing stands on its lowest part and runs live in the weather where you put it. Switches, stoves, lamps, batteries, rotors and the multimeter work as they do on the starter builds, and you can snap parts onto it. A drawing saved in the Workshop in another tab shows up at once. To keep a build you changed in the field, point at it in build mode and press **K**. It saves as a new named drawing and never replaces one. The field builds it standing still. Wheels, joints and range driving stay in the Workshop.
+
 ## Experiments
 
 **Bolted plates.** Inspect the clamp force, change the torque and try the static pull test on the bench. Pick a part to hold in the vise and apply a force to another. Try disconnecting the fastener. The load path should disappear.

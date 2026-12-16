@@ -136,6 +136,20 @@ it('keeps the Cub, approach and door track clear while blocking each station and
         expect(gap, id).toBeGreaterThan(0)
       }
     }
+    // The relocated rolling chest must not overlap any wall, rack, barrel, or machine solid.
+    const chestPos = localPoint(base, -28.35, 196.15)
+    const chest = shell.obstacles.find(
+      (o) => Math.abs(o.x - chestPos.x) < 1e-4 && Math.abs(o.z - chestPos.z) < 1e-4,
+    )
+    expect(chest).toBeDefined()
+    for (const other of shell.obstacles) {
+      if (other === chest || other.y >= floor + chest!.h || other.y + other.h <= floor) continue
+      const gap = Math.max(
+        Math.abs(other.x - chest!.x) - (chest!.w + other.w) / 2,
+        Math.abs(other.z - chest!.z) - (chest!.d + other.d) / 2,
+      )
+      expect(gap, 'rolling chest clearance').toBeGreaterThan(0)
+    }
     // The sliding doors are partly shut. Test the inside wing sweep, the
     // real elevator mesh at Tundra three-point attitude, and the actual 4.6 m opening.
     const noseOut = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), -Math.PI / 2)

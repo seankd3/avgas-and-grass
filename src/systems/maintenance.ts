@@ -5,7 +5,7 @@
 // it back from a save, diagnoses it through the same physics the flight runs, and services it.
 import * as engine from './engine'
 import * as electrics from './electrics'
-import { FEED, TRAP } from './fuel'
+import { FEED, TRAP, type Fuel } from './fuel'
 
 const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
 
@@ -65,7 +65,14 @@ export const SERVICE_TARGETS = ['plugs', 'alternator', 'battery', 'fuel-sump', '
 export type ServiceTarget = (typeof SERVICE_TARGETS)[number]
 export type ServiceJob = Exclude<ServiceTarget, 'all'>
 
-const jobs: Record<ServiceJob, { worn: (w: SystemsWear) => boolean; fix: (w: SystemsWear) => void }> = {
+/**
+ * What a job can reach besides the wear: the battery's charge, which the hangar's charger fills,
+ * and the fuel in the line, whose water sumping drains.
+ */
+export type Machine = { electrics?: electrics.Electrics; fuel?: Fuel }
+
+type Job = { worn: (w: SystemsWear, m: Machine) => boolean; fix: (w: SystemsWear, m: Machine) => void }
+const jobs: Record<ServiceJob, Job> = {
   // Pull, clean, gap and rotate the plugs (top to bottom, as Lycoming SI 1042 has it).
   plugs: {
     worn: (w) => w.plugs.left.carbon + w.plugs.left.lead + w.plugs.right.carbon + w.plugs.right.lead > 0,
@@ -75,10 +82,22 @@ const jobs: Record<ServiceJob, { worn: (w: SystemsWear) => boolean; fix: (w: Sys
   },
   // A new belt, tensioned.
   alternator: { worn: (w) => w.belt > 0, fix: (w) => void (w.belt = 0) },
-  // A new battery; the Systems' own `serviceSystem` also charges it.
-  battery: { worn: (w) => w.battery > 0, fix: (w) => void (w.battery = 0) },
-  // Drain the wing sumps and the gascolator until the fuel runs clear.
-  'fuel-sump': { worn: (w) => w.water > 0, fix: (w) => void (w.water = 0) },
+  // A sulfated battery is replaced, and whatever is fitted goes on the charger until full.
+  battery: {
+    worn: (w, m) => w.battery > 0 || (!!m.electrics && m.electrics.charge < electrics.capacity(w)),
+    fix: (w, m) => {
+      w.battery = 0
+      if (m.electrics) m.electrics.charge = electrics.capacity(w)
+    },
+  },
+  // Drain the wing sumps, the gascolator and the line until the fuel runs clear.
+  'fuel-sump': {
+    worn: (w, m) => w.water > 0 || (m.fuel?.water ?? 0) > 0,
+    fix: (w, m) => {
+      w.water = 0
+      if (m.fuel) m.fuel.water = 0
+    },
+  },
   // Clean the gascolator screen; the bowl comes off, so its water goes too.
   'fuel-filter': {
     worn: (w) => w.filter > 0,
@@ -90,15 +109,16 @@ const jobs: Record<ServiceJob, { worn: (w: SystemsWear) => boolean; fix: (w: Sys
 }
 
 /**
- * Services `target` on `wear` and returns the jobs that found something to fix. Deterministic,
- * and repeatable: servicing a healthy system does nothing. Mutates `wear`.
+ * Services `target` on `wear` (and the battery and fuel line in `machine`, when given) and returns
+ * the jobs that found something to fix. Deterministic, and repeatable: servicing a healthy system
+ * does nothing. Mutates `wear` and `machine`.
  */
-export function serviceSystem(wear: SystemsWear, target: ServiceTarget): ServiceJob[] {
+export function serviceSystem(wear: SystemsWear, target: ServiceTarget, machine: Machine = {}): ServiceJob[] {
   const todo = target === 'all' ? (Object.keys(jobs) as ServiceJob[]) : [target]
   const done: ServiceJob[] = []
   for (const job of todo) {
-    if (!jobs[job].worn(wear)) continue
-    jobs[job].fix(wear)
+    if (!jobs[job].worn(wear, machine)) continue
+    jobs[job].fix(wear, machine)
     done.push(job)
   }
   return done
@@ -122,16 +142,39 @@ export type SystemsDiagnosis = {
   findings: Finding[]
   // A run-up at RUNUP_THROTTLE, warm, in this air: rpm on both magnetos and the drop on each.
   magCheck: { both: number; left: number; right: number; dropLeft: number; dropRight: number }
-  // A multimeter across the battery, and the starter's pull on it.
-  battery: { charge: number; capacity: number; restingVolts: number; crankingVolts: number }
-  // What the alternator can put on the bus at 2,000 rpm, W, and whether its belt slips doing it.
-  charging: { watts: number; rated: number; slipping: boolean }
-  fuel: { water: number; filter: number; feed: number } // L, 0..1, L/h the line can pass
+  // A multimeter across the battery, then the key turned to START with the radio on: the bus
+  // volts the starter pulls it to (0 dead) and whether the pinion turns the crank or only clicks.
+  // `charge` is the state of charge of what it holds now, `capacity` what it holds against new.
+  battery: {
+    charge: number
+    capacity: number
+    restingVolts: number
+    crankingVolts: number
+    cranks: boolean
+  }
+  // At CHECK_RPM: what the alternator's belt can carry up to its rating, W, and, with the lights
+  // and radio on (LIGHTS), whether it slips and what the ammeter and bus show.
+  charging: { watts: number; rated: number; slipping: boolean; ammeter: number; volts: number }
+  // L of free water in the sumps and gascolator and of it past them in the line (`line`), the
+  // screen's blockage 0..1, and the L/h the line can pass.
+  fuel: { water: number; line: number; filter: number; feed: number }
+}
+
+/** The air, battery and fuel line a diagnosis is made in. Missing: standard air, a full battery, a dry line. */
+export type Conditions = {
+  celsius?: number // °C
+  pressure?: number // Pa, the static pressure where it stands
+  charge?: number // Wh in the battery
+  line?: number // L of water past the gascolator (`Fuel.water`)
 }
 
 /** The throttle of a run-up: about 1,800 rpm on a warm engine standing in standard air. */
 export const RUNUP_THROTTLE = 0.64
 const CHECK_RPM = 2000
+// The loads on the charging check: the lights and radio of a night's taxi.
+const LIGHTS = { nav: true, strobe: true, landing: true, pitot: false, radio: true, starter: false }
+// The bus is balanced over one physics step, as in flight.
+const STEP = 1 / 60
 
 /** Ignition for a magneto switch position on these plugs. */
 export function ignition(plugs: SystemsWear['plugs'], left: boolean, right: boolean) {
@@ -142,12 +185,18 @@ export function ignition(plugs: SystemsWear['plugs'], left: boolean, right: bool
 }
 
 /**
- * What a mechanic would find: the mag check, the battery and charging, the fuel. `celsius` is the
- * air the airplane stands in, `charge` the battery's Wh (a full one if not given).
+ * What a mechanic would find: the mag check, the battery and charging, the fuel. Each check runs
+ * the flight's own engine and bus on copies, in `conditions`, so what it predicts is what the
+ * airplane does there.
  */
-export function diagnoseSystems(wear: SystemsWear, conditions: { celsius?: number; charge?: number } = {}) {
+export function diagnoseSystems(wear: SystemsWear, conditions: Conditions = {}) {
   const celsius = conditions.celsius ?? 15
-  const air: engine.Air = { ...engine.standardAir, temperature: celsius + 273.15 }
+  const line = Math.max(0, conditions.line ?? 0)
+  const air: engine.Air = {
+    ...engine.standardAir,
+    temperature: celsius + 273.15,
+    pressure: conditions.pressure ?? engine.standardAir.pressure,
+  }
   const runup = (left: boolean, right: boolean) =>
     engine.steadyRpm(
       engine.warm(),
@@ -167,21 +216,34 @@ export function diagnoseSystems(wear: SystemsWear, conditions: { celsius?: numbe
     left = runup(true, false),
     right = runup(false, true)
   const full = electrics.capacity(wear)
-  const cell: electrics.Electrics = { charge: Math.min(conditions.charge ?? full, full) }
-  const cranking = Math.min(electrics.LOADS.starter, electrics.crankingWatts(cell, celsius, wear))
+  const charge = clamp(conditions.charge ?? full, 0, full)
+  const bench = (on: Record<electrics.Load, boolean>, rpm: number) =>
+    electrics.balance({ charge }, { master: true, alternator: true, on }, rpm, celsius, STEP, undefined, {
+      belt: wear.belt,
+      battery: wear.battery,
+    })
+  const crank = bench({ ...LIGHTS, nav: false, strobe: false, landing: false, starter: true }, 0)
+  const lit = bench(LIGHTS, CHECK_RPM)
   const rated = electrics.alternatorWatts(CHECK_RPM)
   const carried = electrics.beltWatts(CHECK_RPM, celsius, wear)
   const diagnosis: SystemsDiagnosis = {
     findings: [],
     magCheck: { both, left, right, dropLeft: both - left, dropRight: both - right },
     battery: {
-      charge: cell.charge / electrics.BATTERY,
+      charge: full > 0 ? charge / full : 0,
       capacity: full / electrics.BATTERY,
-      restingVolts: electrics.restingVolts(cell, wear),
-      crankingVolts: electrics.terminalVolts(cell, celsius, cranking, wear),
+      restingVolts: electrics.restingVolts({ charge }, wear),
+      crankingVolts: crank.volts,
+      cranks: crank.powered && crank.granted >= electrics.STARTER_ENGAGE,
     },
-    charging: { watts: Math.min(rated, carried), rated, slipping: carried < rated },
-    fuel: { water: wear.water, filter: wear.filter, feed: FEED * (1 - wear.filter) * 3600 },
+    charging: {
+      watts: Math.min(rated, carried),
+      rated,
+      slipping: lit.slip > 0,
+      ammeter: lit.ammeter,
+      volts: lit.volts,
+    },
+    fuel: { water: wear.water, line, filter: wear.filter, feed: FEED * (1 - wear.filter) * 3600 },
   }
   const f = diagnosis.findings
   for (const side of ['left', 'right'] as const) {
@@ -197,38 +259,45 @@ export function diagnoseSystems(wear: SystemsWear, conditions: { celsius?: numbe
       remedy: p.lead >= 0.05 ? 'field' : 'run-up',
     })
   }
+  const c = diagnosis.charging
   if (wear.belt >= 0.05)
     f.push({
       job: 'alternator',
       cause: 'belt glazed by slipping under load',
-      symptom: diagnosis.charging.slipping
-        ? `alternator gives ${Math.round(diagnosis.charging.watts)} of ${Math.round(rated)} W at ${CHECK_RPM} rpm; ammeter shows discharge with the lights on`
-        : 'belt shiny at the pulley; charging still holds',
+      symptom: !c.slipping
+        ? 'belt shiny at the pulley; charging still holds'
+        : c.ammeter < 0
+          ? `belt carries ${Math.round(c.watts)} of ${Math.round(rated)} W at ${CHECK_RPM} rpm; ammeter shows discharge with the lights on`
+          : `belt carries ${Math.round(c.watts)} of ${Math.round(rated)} W at ${CHECK_RPM} rpm; the battery charges slowly`,
       severity: wear.belt,
       remedy: 'field',
     })
+  const b = diagnosis.battery
+  const starter = b.cranks ? `${b.crankingVolts.toFixed(1)} V cranking` : 'the starter only clicks'
   if (wear.battery >= 0.05)
     f.push({
       job: 'battery',
       cause: 'plates sulfated standing discharged',
-      symptom: `holds ${Math.round(diagnosis.battery.capacity * 100)} % of its charge; ${diagnosis.battery.crankingVolts.toFixed(1)} V cranking`,
+      symptom: `holds ${Math.round(b.capacity * 100)} % of a new battery's charge; ${starter}`,
       severity: wear.battery,
       remedy: 'hangar',
     })
-  if (diagnosis.battery.charge < 0.5)
+  if (b.charge < 0.5)
     f.push({
       job: 'battery',
       cause: 'discharged',
-      symptom: `${diagnosis.battery.restingVolts.toFixed(1)} V resting`,
-      severity: clamp(1 - 2 * diagnosis.battery.charge),
+      symptom: `${b.restingVolts.toFixed(1)} V resting; ${starter}`,
+      severity: clamp(1 - 2 * b.charge),
       remedy: 'field',
     })
-  if (wear.water >= 0.01)
+  const water = wear.water + line
+  if (water >= 0.01)
     f.push({
       job: 'fuel-sump',
       cause: 'water in the fuel',
-      symptom: wear.water > TRAP ? 'water past the gascolator: the engine will cough and quit' : 'water in the sump drains',
-      severity: clamp(wear.water / (2 * TRAP)),
+      symptom:
+        wear.water > TRAP || line > 0 ? 'water past the gascolator: the engine will cough and quit' : 'water in the sump drains',
+      severity: clamp(water / (2 * TRAP)),
       remedy: 'field',
     })
   if (wear.filter >= 0.05)

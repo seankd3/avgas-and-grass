@@ -12,6 +12,8 @@ const ALTERNATOR = 490 // W: 35 A at 14 V
 const CUT_IN = 950, // engine rpm where the alternator starts to give
   FULL_AT = 1500 // and where it reaches its rating
 export const BUS_VOLTS = 14 // only for the ammeter's scale
+// Below about a third of its watts the starter solenoid chatters and the pinion won't turn the crank.
+export const STARTER_ENGAGE = 0.35
 
 // Rated draw of each load, W (incandescent nav lights, a Whelen strobe pack, a
 // 100 W PAR-36 landing lamp, a 10 A heated pitot, the radio and GPS, the starter).
@@ -148,6 +150,8 @@ export function balance(
   wear?: ElectricWear,
 ) {
   Object.assign(bus, dead())
+  // A bad step must not write NaN into the battery or the wear for good.
+  if (!Number.isFinite(dt) || dt <= 0) return bus
   const full = capacity(wear)
   e.charge = Math.min(e.charge, full)
   if (wear) wear.battery = clamp(wear.battery + SULFATE * clamp(1 - (2 * e.charge) / full) * dt)

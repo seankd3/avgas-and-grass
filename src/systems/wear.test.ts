@@ -293,7 +293,7 @@ describe('fuel contamination', () => {
     let starved = false
     run(60, () => (starved ||= read.starved))
     expect(starved).toBe(true)
-    // It surges as the bowl empties and refills: on average well down on power.
+    // The line passes less than full throttle meters, so the engine runs lean and well down on power.
     let power = 0,
       flow = 0
     const steps = Math.round(60 / step)
@@ -403,5 +403,195 @@ describe('backwards compatibility', () => {
     expect(bus.volts).toBe(electrics.SETPOINT)
     const f = fuel.fuel(10)
     expect(typeof fuel.draw(f, 'BOTH', 0.01, 1)).toBe('number')
+  })
+})
+
+describe('review regressions', () => {
+  test('a nearly shut screen gives no more power than the fuel it passes', () => {
+    const full = rig('running')
+    full.plane.throttle = 1
+    full.run(30)
+    const power = full.read.power,
+      flow = full.read.fuelFlow
+    for (const blocked of [0.95, 0.99, 0.9999]) {
+      const { systems, plane, run, read } = rig('running')
+      plane.throttle = 1
+      run(30)
+      contaminate(systems.wear, { sediment: blocked })
+      run(120)
+      let p = 0,
+        f = 0
+      const steps = Math.round(60 / step)
+      run(60, () => {
+        p += read.power / steps
+        f += read.fuelFlow / steps
+      })
+      expect(f).toBeLessThanOrEqual(fuel.FEED * (1 - blocked) * 3600 * 1.001)
+      // Leaned, an engine gets a little more from each litre, never a third of its power from none.
+      expect(p).toBeLessThanOrEqual(1.25 * power * (f / flow) + 1e-6)
+      if (blocked >= 0.99) expect(p).toBeLessThan(0.01)
+    }
+  })
+
+  test('water drawn into an empty line on the ground stays water until it is drained', () => {
+    const { systems, controls, run } = rig('cold')
+    controls.fuelSelector = 'OFF'
+    systems.fuel.bowl = 0
+    contaminate(systems.wear, { water: 0.24 })
+    const tanks = systems.fuel.left + systems.fuel.right
+    controls.fuelSelector = 'BOTH'
+    run(10)
+    // The line fills, water first: none of it turns into fuel, and the tanks give only the rest.
+    expect(systems.wear.water + systems.fuel.water).toBeCloseTo(0.24, 9)
+    expect(systems.fuel.water).toBeCloseTo(0.14, 9)
+    expect(systems.fuel.bowl).toBeCloseTo(0.01, 9)
+    expect(tanks - systems.fuel.left - systems.fuel.right).toBeCloseTo(systems.fuel.bowl, 9)
+    const d = systems.diagnose()
+    expect(d.fuel.line).toBeCloseTo(0.14, 9)
+    expect(d.findings.find((f) => f.job === 'fuel-sump')!.symptom).toMatch(/past the gascolator/)
+    expect(systems.serviceSystem('fuel-sump')).toEqual(['fuel-sump'])
+    expect(systems.wear.water + systems.fuel.water).toBe(0)
+    expect(systems.serviceSystem('fuel-sump')).toEqual([])
+  })
+
+  test('water in the line and the air stood in survive a save', () => {
+    const a = rig('running')
+    a.plane.throttle = 0.75
+    a.plane.speed = 45
+    a.run(10)
+    a.systems.fuel.water = 0.1
+    a.systems.fuel.bowl = 0.05
+    const b = rig('cold')
+    b.systems.restore(JSON.parse(JSON.stringify(a.systems.snapshot())))
+    Object.assign(b.controls, a.controls)
+    Object.assign(b.plane, a.plane)
+    a.systems.update(step, a.plane, a.controls)
+    b.systems.update(step, b.plane, b.controls)
+    expect(a.read.power).toBeLessThan(0.05) // the jet draws the water first
+    expect(b.read.power).toBeCloseTo(a.read.power, 9)
+    expect(b.systems.fuel).toEqual(a.systems.fuel)
+
+    // A cold-soaked airplane high up: the restored one diagnoses it in that air, not standard air.
+    const c = rig('cold', weather(-40))
+    c.plane.y = 2000
+    c.systems.wear.plugs.left = { carbon: 0, lead: 0.5 }
+    c.run(1)
+    const saved = JSON.parse(JSON.stringify(c.systems.snapshot()))
+    const restored = createSystems()
+    restored.restore(saved)
+    expect(restored.diagnose()).toEqual(c.systems.diagnose())
+    expect(restored.diagnose().battery.crankingVolts).toBeLessThan(diagnoseSystems(healthy()).battery.crankingVolts - 1)
+
+    // Saves from before carry a dry line and standard air.
+    const legacy = createSystems()
+    legacy.restore({ fuel: { left: 20, right: 20, bowl: 0.15 } as never })
+    expect(legacy.fuel.water).toBe(0)
+    expect(legacy.diagnose()).toEqual(diagnoseSystems(healthy()))
+  })
+
+  test('the battery diagnosis tells charge from capacity, and service reports the charging it does', () => {
+    const { systems } = rig('cold')
+    systems.electrics.charge = 100
+    let d = systems.diagnose()
+    expect(d.battery.charge).toBeCloseTo(100 / electrics.BATTERY, 9)
+    expect(d.findings.map((f) => f.cause)).toEqual(['discharged'])
+    expect(systems.serviceSystem('battery')).toEqual(['battery'])
+    expect(systems.electrics.charge).toBe(electrics.BATTERY)
+    expect(systems.serviceSystem('battery')).toEqual([])
+    systems.electrics.charge = 100
+    expect(systems.serviceSystem('all')).toEqual(['battery'])
+    expect(systems.serviceSystem('all')).toEqual([])
+
+    // Fully charged but sulfated through: it holds little, and all of that is there.
+    systems.wear.battery = 1
+    systems.electrics.charge = electrics.capacity(systems.wear)
+    d = systems.diagnose()
+    expect(d.battery.charge).toBeCloseTo(1, 9)
+    expect(d.battery.capacity).toBeCloseTo(0.3, 9)
+    expect(d.battery.restingVolts).toBeCloseTo(12.8, 9)
+    expect(d.findings.map((f) => f.cause)).toEqual(['plates sulfated standing discharged'])
+  })
+
+  test('the diagnosed cranking is what the key does: a dead cold battery only clicks', () => {
+    for (const [celsius, charge] of [
+      [-40, 1],
+      [-20, electrics.BATTERY],
+      [20, electrics.BATTERY * 0.6],
+    ] as const) {
+      const { systems, controls, read } = rig('cold', weather(celsius))
+      systems.electrics.charge = charge
+      systems.update(step, { x: 0, y: 100, z: 0, speed: 0, throttle: 0 }, controls)
+      const d = systems.diagnose()
+      controls.master = true
+      controls.mags = 'START'
+      systems.update(step, { x: 0, y: 100, z: 0, speed: 0, throttle: 0 }, controls)
+      expect(d.battery.cranks).toBe(!read.clicking)
+      expect(d.battery.crankingVolts).toBeCloseTo(read.busVolts, 6)
+      if (celsius === -40) {
+        expect(read.clicking).toBe(true)
+        expect(d.battery.crankingVolts).toBe(0)
+        expect(d.findings.find((f) => f.cause === 'discharged')!.symptom).toMatch(/only clicks/)
+      }
+    }
+  })
+
+  test('a glazed belt that still carries the lights is not diagnosed as discharging', () => {
+    for (const belt of [0.6, 0.85]) {
+      const { systems, plane, run, read } = rig('running')
+      systems.wear.belt = belt
+      plane.throttle = 0.8 // about 2,000 rpm standing
+      run(10)
+      const d = systems.diagnose()
+      expect(Math.abs(read.rpm - 2000)).toBeLessThan(30)
+      expect(d.charging.slipping).toBe(read.ammeter < 0)
+      expect(d.charging.ammeter).toBeCloseTo(read.ammeter, 0)
+      expect(d.charging.volts).toBeCloseTo(read.busVolts, 1)
+      const symptom = d.findings.find((f) => f.job === 'alternator')!.symptom
+      if (belt === 0.6) {
+        expect(read.ammeter).toBeGreaterThanOrEqual(0)
+        expect(read.busVolts).toBeCloseTo(electrics.SETPOINT, 6)
+        expect(symptom).toMatch(/charging still holds/)
+      } else expect(symptom).toMatch(/discharge with the lights on/)
+    }
+  })
+
+  test('the mag check is made in the air the airplane stands in', () => {
+    const { systems, plane, controls, run, read } = rig('running')
+    plane.y = 2000
+    systems.wear.plugs.left = { carbon: 0, lead: 0.5 }
+    plane.throttle = 0.64
+    run(10)
+    const d = systems.diagnose()
+    const both = read.rpm
+    controls.mags = 'L'
+    run(10)
+    expect(d.magCheck.dropLeft).toBeCloseTo(both - read.rpm, -1)
+    expect(d.magCheck.both).toBeCloseTo(both, -1)
+    expect(diagnoseSystems(systems.wear).magCheck.dropLeft - d.magCheck.dropLeft).toBeGreaterThan(30)
+  })
+
+  test('a NaN or infinite step leaves every system as it was', () => {
+    const { systems, plane, controls, run, read } = rig('running')
+    plane.throttle = 0.6
+    run(5)
+    systems.wear.belt = 0.3
+    const before = JSON.stringify(systems.snapshot())
+    for (const dt of [NaN, Infinity, -Infinity, -1, 0]) systems.update(dt, plane, controls)
+    expect(JSON.stringify(systems.snapshot())).toBe(before)
+    run(5)
+    expect(Number.isFinite(read.rpm) && Number.isFinite(read.power)).toBe(true)
+    expect(Object.values(systems.snapshot().fuel).every(Number.isFinite)).toBe(true)
+
+    const e = { charge: 200 },
+      wear = { belt: 0.2, battery: 0.2 }
+    const on = { nav: true, strobe: true, landing: true, pitot: true, radio: true, starter: false }
+    for (const dt of [NaN, Infinity]) electrics.balance(e, { master: true, alternator: true, on }, 2000, -20, dt, undefined, wear)
+    expect(e).toEqual({ charge: 200 })
+    expect(wear).toEqual({ belt: 0.2, battery: 0.2 })
+    const f = fuel.fuel(10),
+      w = { water: 0.3, filter: 0.2 }
+    for (const dt of [NaN, Infinity]) fuel.supply(f, 'BOTH', 0.01, dt, w)
+    expect(f).toEqual(fuel.fuel(10))
+    expect(w).toEqual({ water: 0.3, filter: 0.2 })
   })
 })

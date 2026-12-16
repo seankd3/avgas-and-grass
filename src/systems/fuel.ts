@@ -13,14 +13,16 @@ export type Selector = 'L' | 'BOTH' | 'R' | 'OFF'
 export type Fuel = {
   left: number // L
   right: number // L
-  bowl: number // L below the valve
+  bowl: number // L of fuel below the valve
+  water: number // L of water past the gascolator, in the line and float bowl: it reaches the jet first
 }
 
 export function fuel(left = TANK, right = left): Fuel {
-  return { left, right, bowl: BOWL }
+  return { left, right, bowl: BOWL, water: 0 }
 }
 
 const usable = (litres: number) => Math.max(0, litres - UNUSABLE)
+const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
 
 /**
  * What is in the fuel that shouldn't be. `water`: litres of free water settled in the tank sumps
@@ -35,32 +37,41 @@ export type FuelWear = { water: number; filter: number }
 export const TRAP = 0.1 // L
 
 /**
- * One step: the line refills the bowl from the tanks the selector reaches (both in
- * proportion to their head on BOTH), then the carburettor asks for `demand` L/s. A
- * blocked screen slows the refill and water past the gascolator rides in with it.
- * Returns the share of the demand the bowl could give and the share of what reached
- * the carburettor that was water. Mutates `f` and `wear`.
+ * One step, request and allocate: the line refills the bowl from the tanks the selector reaches
+ * (both in proportion to their head on BOTH), then the carburettor asks for `demand` L/s. A
+ * blocked screen slows the refill, and water past the gascolator comes down the line ahead of
+ * the fuel and settles in the bowl, where the jet draws it first. Returns `share`, the share of
+ * the demand that was fuel (with no demand, 1 if the bowl holds fuel), `water`, the share that
+ * was water, and `litres` of fuel given. Mutates `f` and `wear`.
  */
 export function supply(f: Fuel, selector: Selector, demand: number, dt: number, wear?: FuelWear) {
+  if (!Number.isFinite(dt) || dt <= 0) return { share: f.bowl > 0 ? 1 : 0, water: 0, litres: 0 }
+  const want = Number.isFinite(demand) ? Math.max(0, demand) * dt : 0
   const left = selector === 'L' || selector === 'BOTH' ? usable(f.left) : 0
   const right = selector === 'R' || selector === 'BOTH' ? usable(f.right) : 0
   const reach = left + right
-  const open = 1 - Math.min(1, Math.max(0, wear?.filter ?? 0))
-  const inflow = Math.min(FEED * open * dt, BOWL - f.bowl + demand * dt, reach)
-  let water = 0
-  if (inflow > 0) {
-    // What water there is past the trap comes down the line ahead of the fuel.
-    const slug = wear && wear.water > TRAP ? Math.min(inflow, wear.water - TRAP) : 0
-    if (wear) wear.water -= slug
-    water = slug / inflow
-    f.left -= ((inflow - slug) * left) / reach
-    f.right -= ((inflow - slug) * right) / reach
-    f.bowl += inflow
+  // Water past the trap waits at the outlets of the tanks the valve opens onto.
+  const sump = selector !== 'OFF' && wear ? Math.max(0, wear.water - TRAP) : 0
+  const open = 1 - clamp(wear?.filter ?? 0)
+  const inflow = Math.max(0, Math.min(FEED * open * dt, BOWL - f.bowl - f.water + want, reach + sump))
+  const slug = Math.min(inflow, sump)
+  const gas = inflow - slug
+  if (wear) wear.water -= slug
+  if (gas > 0) {
+    f.left -= (gas * left) / reach
+    f.right -= (gas * right) / reach
   }
-  const want = demand * dt
-  const given = Math.min(want, f.bowl)
+  f.water += slug
+  f.bowl += gas
+  const water = Math.min(want, f.water)
+  f.water -= water
+  const given = Math.min(want - water, f.bowl)
   f.bowl -= given
-  return { share: want > 0 ? given / want : 1, water }
+  return {
+    share: want > 0 ? given / want : f.bowl > 0 ? 1 : 0,
+    water: want > 0 ? water / want : 0,
+    litres: given,
+  }
 }
 
 /** `supply` without wear: returns the share of the demand the bowl could give. Mutates `f`. */

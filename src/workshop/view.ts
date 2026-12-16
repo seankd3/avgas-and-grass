@@ -121,16 +121,23 @@ export function viewport(
     root.clear()
   }
   function frame(id?: string) {
-    const target = id && !trial ? nodes.get(id) : model
-    if (!target) return
-    const sphere = new T.Box3().setFromObject(target).getBoundingSphere(new T.Sphere())
+    const box = new T.Box3()
+    model.updateWorldMatrix(true, true)
+    if (id) {
+      // Running meshes belong to their moving bodies, including kit children.
+      for (const g of parts.values()) if (g.userData.node === id) box.expandByObject(g)
+      if (box.isEmpty()) return
+    } else box.setFromObject(model)
+    const sphere = box.getBoundingSphere(new T.Sphere())
     const r = Math.max(0.03, sphere.radius)
     orbit.target.copy(sphere.center)
     camera.position
       .copy(orbit.target)
       .addScaledVector(new T.Vector3(1, 0.69, 1.35).normalize(), (r * 3.65) / Math.min(1, camera.aspect))
     if (trial?.field) {
-      camera.position.copy(orbit.target).add(new T.Vector3(0, 0.32, 1).multiplyScalar(Math.max(2, r * 2.55)))
+      camera.position
+        .copy(orbit.target)
+        .add(new T.Vector3(0, 0.32, 1).multiplyScalar(Math.max(id ? 0.18 : 2, r * 2.55)))
       heading = 0
     }
     camera.near = trial?.field ? 0.045 : Math.max(0.0001, r / 600)

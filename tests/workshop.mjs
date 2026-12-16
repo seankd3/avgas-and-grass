@@ -12,6 +12,7 @@ const browser = await chromium.launch({
           '--disable-vulkan-surface',
           '--enable-gpu',
           '--disable-gpu-watchdog',
+          '--disable-gpu-compositing',
           '--ignore-gpu-blocklist',
         ]
       : ['--enable-unsafe-swiftshader'],
@@ -51,6 +52,14 @@ try {
   await p.keyboard.down('w')
   await p.waitForFunction(() => parseFloat(document.querySelector('#inspect output')?.textContent) > 1)
   await p.keyboard.up('w')
+  await click('Pause')
+  await pick('front-right')
+  await click('Fit')
+  const full = await p.locator('#scene').screenshot()
+  await p.keyboard.press('f')
+  const close = await p.locator('#scene').screenshot()
+  assert.ok(!full.equals(close), 'Focus should frame the selected wheel')
+  await capture('workshop-focus')
   assert.match(await out(), /[1-9][\d.]* m travelled/)
   await p.click('#run')
   await choice('Bolted plates')

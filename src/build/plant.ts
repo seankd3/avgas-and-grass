@@ -11,6 +11,7 @@ import { equipment, machineType, needsMachining, requirements, tools, type Job }
 import { consume, finishedKit, homeFuelPrice, inHangar, shopAt, type Outfit } from './outfit'
 import { advanceDrive, inspectDrive, rpm } from './homebuilt'
 import { shopMachineId } from './shop'
+import { selfPowered } from './homebuilt'
 import {
   assigned,
   connect,
@@ -164,7 +165,17 @@ export function createPlant(out: Outfit) {
       (t) => t !== 'bench' && !branches.some((b) => b.tool === t && !b.drive.trip),
     )
     if (missing.length) return 'Connect ' + missing.map((t) => equipment[t].name).join(' · ')
-    if (job.watts && !s.fixed && !branches.some((b) => b.tool === 'generator' && b.drive.on && !b.drive.trip))
+    if (
+      job.watts &&
+      !s.fixed &&
+      !branches.some((b) => b.tool === 'generator' && b.drive.on && !b.drive.trip) &&
+      job.needed.some(
+        (t) =>
+          t !== 'bench' &&
+          equipment[t].watts > 0 &&
+          !branches.some((b) => b.tool === t && !b.drive.trip && b.custom && selfPowered(b.custom)),
+      )
+    )
       return 'Connect and start a generator'
     const remaining = job.kg - shopAt(out, at, field).kg
     if (remaining > 0) return 'Need ' + remaining + ' kg more stock'
@@ -220,7 +231,7 @@ export function createPlant(out: Outfit) {
     const panel = panelOf(s)
     if (action === 'pause' && panel) return control(panel)
     if (manual(s.tool)) return pump(s, workpiece(s) ? panel : undefined)
-    if (!d.trip && panel && workpiece(s)) return control(panel)
+    if (!d.trip && panel && workpiece(s) && !(s.custom && selfPowered(s.custom) && !d.on)) return control(panel)
     return control(s)
   }
   function update(

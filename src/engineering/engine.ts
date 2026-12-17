@@ -70,6 +70,8 @@ export type EngineCylinder = {
   readonly deckClearanceMm: number
   /** How far either side of top dead centre the crown would be in the head, rad (0: it clears). */
   readonly strikeRad: number
+  /** Crank angle past TDC where a rod shorter than the crank throw geometrically locks (0: it clears). */
+  readonly bindRad: number
   readonly chamberCc: number
   readonly valveMm: number
   readonly gapMm: number
@@ -162,18 +164,25 @@ export function findEngines(c: CompiledAssembly): Engine[] {
   return cases.map((p) => inspect(c, p, joined, cases.length > 1 ? `${p.path}: ` : ''))
 }
 
+/** Crank angle past TDC where a connecting rod shorter than the crank throw locks (0: clears 90°). */
+function bindAngle(r: number, L: number) {
+  if (!Number.isFinite(r) || !Number.isFinite(L) || r <= 0 || L > r + 1e-3) return 0
+  return Math.asin(clamp(Math.max(0, L - 1e-4) / r, 0, 1))
+}
+
 /** Crank angle either side of TDC over which a crown `deckM` too tall stays in the head. */
 function strikeAngle(r: number, L: number, deckM: number) {
   if (deckM >= 0) return 0
   // Wrist height x(θ) = r·cos θ + √(L² − r²·sin² θ) falls from r + L at TDC to L − r at BDC.
   const reach = r + L + deckM
-  if (reach <= L - r) return Math.PI
+  const bind = bindAngle(r, L)
+  if (bind === 0 && reach <= L - r) return Math.PI
   let lo = 0
-  let hi = Math.PI
+  let hi = bind > 0 ? bind : Math.PI
   for (let k = 0; k < 60; k++) {
     const mid = (lo + hi) / 2
     const s = Math.sin(mid)
-    if (r * Math.cos(mid) + Math.sqrt(L * L - r * r * s * s) > reach) lo = mid
+    if (r * Math.cos(mid) + Math.sqrt(Math.max(0, L * L - r * r * s * s)) > reach) lo = mid
     else hi = mid
   }
   return lo
@@ -289,6 +298,7 @@ function inspect(
       compressionRatio: (sweptCc + clearanceCc) / clearanceCc,
       deckClearanceMm: deck * 1000,
       strikeRad: compresses ? strikeAngle(r, rodMm * 1e-3, deck) : 0,
+      bindRad: rod !== undefined && Number.isFinite(rodMm) ? bindAngle(r, rodMm * 1e-3) : 0,
       chamberCc,
       valveMm: param(head, 'valveMm'),
       gapMm: param(plug, 'gapMm'),
@@ -400,7 +410,8 @@ const misses = (k: number, i: number, rate: number) => rate > 0 && ((((k + 1) * 
 function slider(r: number, L: number, theta: number) {
   const s = Math.sin(theta)
   const c = Math.cos(theta)
-  const root = Math.sqrt(Math.max(L * L - r * r * s * s, 1e-12))
+  const sinTerm = clamp(r * s, -0.99 * L, 0.99 * L)
+  const root = Math.sqrt(Math.max(L * L - sinTerm * sinTerm, (0.05 * L) ** 2))
   return { drop: r + L - (r * c + root), rate: r * s * (1 + (r * c) / root) }
 }
 
@@ -468,6 +479,10 @@ export function fire(model: MachineModel, state: MachineState, index: number, dt
     run.symptom = 'Seized in the bore'
     return { path: crank, resistanceNm: 1e9 }
   }
+  if (run.struck) {
+    run.phase = 'struck'
+    return { path: crank, resistanceNm: 1e9 }
+  }
 
   const temp = (path: string | undefined) => (path ? (state.temp.get(path) ?? env.ambientTempC) : env.ambientTempC)
   const working = engine.cylinders.filter((c) => c.moves)
@@ -498,7 +513,7 @@ export function fire(model: MachineModel, state: MachineState, index: number, dt
   const fuelled = run.fuelL > 0
   // An electric-start set keeps cranking until it runs, and again whenever it stalls.
   const starting = run.crank || (run.autoStart && run.on && fuelled && (run.phase !== 'running' || rpm < AUTO_START_RPM))
-  const starterNm = starting ? 9 * size * clamp(1 - rpm / 1000, 0, 1) : 0
+  const starterNm = starting ? 9 * size * clamp(1 - rpm / 500, 0, 1) : 0
   run.sensedRpm = ema(run.sensedRpm, rpm, dt, GOVERNOR_LAG_S)
   const governor = Number.isFinite(engine.governorRpm) ? clamp((1.03 - run.sensedRpm / engine.governorRpm) / 0.08, 0, 1) : 1
   const opening = Math.min(clamp(run.throttle, 0, 1), governor)
@@ -619,7 +634,7 @@ function describe(
         : 'stopped'
   if (run.struck) {
     run.phase = 'struck'
-    run.symptom = 'Piston struck the head at top dead centre'
+    if (!run.symptom) run.symptom = 'Piston struck the head at top dead centre'
     return
   }
   const leaky = cycles.some((c) => c.leak > 0.25)
@@ -703,8 +718,25 @@ export function turnCranks(model: MachineModel, state: MachineState, dt: number,
     const run = state.engines[i]
     let delta = (sign * (before[g] + state.omega[g]) * dt) / 2
     const strike = engine.cylinders.reduce((most, c) => Math.max(most, c.strikeRad), 0)
-    if (delta !== 0) run.struck = false
-    if (strike > 0 && delta !== 0) {
+    const bindCyl = engine.cylinders.reduce<EngineCylinder | undefined>(
+      (best, c) => (c.bindRad > 0 && (!best || c.bindRad < best.bindRad) ? c : best),
+      undefined,
+    )
+    if (run.struck) return
+    if (bindCyl && delta !== 0) {
+      // A connecting rod shorter than the crank throw cannot cross 90°: lock at ±bindRad around TDC.
+      const a = ((run.angle + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI
+      const room = delta > 0 ? Math.max(0, bindCyl.bindRad - a) : Math.max(0, a + bindCyl.bindRad)
+      if (Math.abs(delta) >= room) {
+        delta = Math.sign(delta) * room
+        for (const k of driveOf(model, g)) state.omega[k] = 0
+        run.struck = true
+        run.phase = 'struck'
+        run.symptom = 'Connecting rod is too short for the crank throw'
+        fail(state, bindCyl.rod!, `binds: ${bindCyl.rodMm} mm rod cannot clear a ${engine.strokeMm} mm stroke`)
+      }
+    }
+    if (!run.struck && strike > 0 && delta !== 0) {
       // Every turn the pistons rise to top dead centre, and the crown meets the head `strike` short
       // of it: going forward at 2πm − strike, going back at 2πm + strike. They can leave, not enter.
       const a = run.angle
@@ -768,11 +800,12 @@ export function crankMotion(engine: Engine, angle: number): PartMotion[] {
   for (const cyl of engine.cylinders) {
     if (!cyl.rod || !Number.isFinite(cyl.rodMm)) continue
     const L = cyl.rodMm * 1e-3
-    if (L <= r) continue
+    if (L <= 0) continue
     const centre = sub(cyl.pin, scale(engine.up, r))
-    const pin = add(centre, add(scale(engine.up, r * c), scale(side, r * s)))
-    const wrist = r * c + Math.sqrt(L * L - r * r * s * s)
-    const tilt = Math.atan2(-r * s, wrist - r * c)
+    const off = clamp(r * s, -0.999 * L, 0.999 * L)
+    const pin = add(centre, add(scale(engine.up, r * c), scale(side, off)))
+    const wrist = r * c + Math.sqrt(Math.max(0, L * L - off * off))
+    const tilt = Math.atan2(-off, wrist - r * c)
     const rod = engine.rest.get(cyl.rod)!
     const q = quatFromAxisAngle(engine.axis, tilt)
     out.push({

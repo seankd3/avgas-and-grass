@@ -1,7 +1,9 @@
 import { Career, freshState } from '../career/model'
 import { places, flat } from '../career/test/fixtures'
-import { packDrawing, packed } from './outfit'
+import { fixture, toolId } from './equipment'
+import { issue, packDrawing, packed, type Outfit } from './outfit'
 import { createMachines } from './machines'
+import { createPlant } from './plant'
 import { readDrive, off } from './power'
 import { place, emptyField, fieldFromJSON, fieldToJSON } from './state'
 import { it, expect } from 'vitest'
@@ -210,4 +212,88 @@ it('lets an engine turn a drill and a motor turn a welder; an induction motor ca
     .snap('coil.hub', 'motor.shaft', 'concentric', { axialOffsetM: 0 })
     .join('motor.shaft', 'coil.hub', 'fixed').assembly
   expect(inspectDrive(E.createMachineRuntime(motored))).toMatch(/induction motor runs from the panel/)
+})
+
+it('fuels petrol shop tools on the stand, preserves fuel on save, and blocks free starter electricity', () => {
+  const drill = presets['Belt drill']()
+  const engined = {
+    ...drill,
+    nodes: drill.nodes.map((n) =>
+      n.id === 'motor' && n.kind === 'part' ? { ...n, part: E.petrolEngine({ shaftMm: 20 }) } : n,
+    ),
+  }
+  const { stand, h, run } = rig(engined)
+  run(4)
+  expect(rpm(h)).toBeGreaterThan(1000)
+  expect(stand.read()).not.toMatch(/0\.000 L/)
+  expect(readDrive('drill', { fuelL: 1.25 }).fuelL).toBe(1.25)
+
+  // A carb-less kit generator with a 600 rpm alternator cannot supply free power on its starter.
+  const kit = presets['Kit-engine generator']()
+  const noCarb: E.Assembly = {
+    ...kit,
+    nodes: kit.nodes
+      .filter((n) => n.id !== 'carb-1')
+      .map((n) =>
+        n.id === 'alternator' && n.kind === 'part'
+          ? { ...n, part: E.inverterAlternator({ ratingW: 1800, ratedRpm: 600, boreMm: 20 }) }
+          : n,
+      ),
+    connections: kit.connections.filter((c) => c.a.node !== 'carb-1' && c.b.node !== 'carb-1'),
+  }
+  const dead = rig(noCarb)
+  dead.run(12)
+  expect(dead.rt.state.engines[0].symptom).toBe('Cranking: no fuel')
+  expect(dead.stand.read()).toMatch(/· 0 W/)
+})
+
+it('rejects axially detached motors and perpendicular belt pulleys', () => {
+  const lathe = presets['Bench turning lathe']()
+  const motor = lathe.nodes.find((n) => n.id === 'motor')!
+  const far = E.setPose(lathe, 'motor', E.pose(E.add(motor.pose.position, [-1.87, 0, 0]), motor.pose.quaternion))
+  expect(inspectDrive(E.createMachineRuntime(far))).toMatch(/No drive to the head/)
+
+  const q90 = E.quatFromAxisAngle([0, 1, 0], Math.PI / 2)
+  let twisted = lathe
+  for (const id of ['driven', 'arbor', 'spindle']) {
+    const n = twisted.nodes.find((x) => x.id === id)!
+    twisted = E.setPose(twisted, id, E.pose(n.pose.position, E.quatMul(q90, n.pose.quaternion)))
+  }
+  expect(inspectDrive(E.createMachineRuntime(twisted))).toMatch(/out of parallel|out of plane/)
+})
+
+it('queues and starts a self-powered engine lathe without needing a generator', () => {
+  const m = new Career(places, freshState(1), { altitude: flat })
+  const home = { x: places[0].x, z: places[0].z }
+  const at = { x: 2000, z: 2000 }
+  const out: Outfit = { model: () => m, plane: () => home, held: () => undefined, home }
+  issue(out, home, at, 'stock', false)
+  const lathe = {
+    ...presets['Bench turning lathe'](),
+    nodes: presets['Bench turning lathe']().nodes.map((n) =>
+      n.id === 'motor' && n.kind === 'part' ? { ...n, part: E.petrolEngine({ shaftMm: 20 }) } : n,
+    ),
+  }
+  let field = emptyField()
+  field = place(field, toolId('bench'), 'bench', fixture('bench'), { ...at, y: 0, yaw: 0 }).field
+  field = place(field, 'workshop:EngineLathe', 'Engine lathe', lathe, { x: at.x + 1.8, y: 0, z: at.z, yaw: 0 }, readDrive('lathe', { fuelL: 2 }, true)).field
+  m.state.builds = [...field.builds]
+  const machines = createMachines()
+  machines.sync(field, () => ({ ambientTempC: 15, windSpeedMs: 0, sunIrradiance: 0 }))
+  const plant = createPlant(out)
+  plant.sync(m.state.builds, (b) => machines.runtime(b.id))
+  const benchId = field.builds[0].id
+  const latheId = field.builds[1].id
+  expect(plant.command(at, latheId, { bench: benchId, kind: 'heavy' })).toMatch(/Connected/)
+  const shaftBp = {
+    id: 'workshop:TestShaft',
+    name: 'Test shaft',
+    make: () => E.blueprint('Test shaft').part('s', E.shaft({ diameterMm: 20, lengthM: 0.35, material: 'steel-4130' })).assembly,
+  }
+  expect(plant.start(at, benchId, shaftBp)).toMatch(/Queued/)
+  // Operating a stopped self-powered lathe starts its engine rather than pausing the feed.
+  expect(plant.command(at, latheId, 'operate')).toMatch(/Started/)
+  expect(plant.devices.get(latheId)!.drive.on).toBe(true)
+  for (let i = 0; i < 40; i++) plant.update(0.1, () => 15, () => {})
+  expect(plant.devices.get(benchId)!.drive.batch!.done).toBeGreaterThan(0)
 })

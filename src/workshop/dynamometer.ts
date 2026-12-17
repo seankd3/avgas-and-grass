@@ -1,6 +1,9 @@
 // A temporary bench circuit. Runs the field solver against a switchable
 // resistive load or mains, without touching any career inventory.
-import type { Homebuilt } from '../build/homebuilt'
+import {
+  petrol,
+  type Homebuilt,
+} from '../build/homebuilt'
 import {
   control,
   fuelled,
@@ -15,7 +18,7 @@ export function dynamometer(h: Homebuilt) {
   const pose = { x: 0, y: 0, z: 0, yaw: 0 }
   const source = h.tool === 'generator'
   const panel: Station = { id: 'test', tool: 'bench', drive: readDrive('bench'), pose, fixed: !source }
-  const s: Station = { id: 'unit', tool: h.tool, drive: readDrive(h.tool), custom: h, pose }
+  const s: Station = { id: 'unit', tool: h.tool, drive: readDrive(h.tool, undefined, petrol(h)), custom: h, pose }
   s.drive.lead = { panel: panel.id, kind: 'heavy' }
   s.drive.on = true
   const samples = new Map<string, Sample>()

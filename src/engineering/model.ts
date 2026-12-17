@@ -8,7 +8,7 @@ import type { CompiledAssembly, FlatPart } from './compile'
 import { worldPort } from './compile'
 import { material } from './materials'
 import { type Engine, findEngines } from './engine'
-import { dot, normalize, rotate, type Vec3 } from './math'
+import { angleBetween, distance, dot, normalize, rotate, scale, type Vec3 } from './math'
 import { gearMeshIssues } from './snap'
 
 export type Env = {
@@ -185,7 +185,16 @@ export function buildModel(compiled: CompiledAssembly): MachineModel {
   }
   for (const c of conns) {
     if (c.behavior !== 'fixed' && c.behavior !== 'fastened') continue
-    if (isRotorPort(c.a.part, c.a.port) && isRotorPort(c.b.part, c.b.port)) ruf.union(rIndex.get(c.a.part)!, rIndex.get(c.b.part)!)
+    if (isRotorPort(c.a.part, c.a.port) && isRotorPort(c.b.part, c.b.port)) {
+      const pa = part(c.a.part), pb = part(c.b.part)
+      const wa = worldPort(pa, c.a.port), wb = worldPort(pb, c.b.port)
+      const span = (p: FlatPart, wp: ReturnType<typeof worldPort>) =>
+        p.spec.type === 'shaft' && wp.port.id === 'mid' && p.spec.shape.kind === 'cylinder'
+          ? p.spec.shape.length / 2 + 0.012
+          : 0.04
+      if (distance(wa.position, wb.position) <= Math.max(span(pa, wa), span(pb, wb)))
+        ruf.union(rIndex.get(c.a.part)!, rIndex.get(c.b.part)!)
+    }
   }
   const byRoot = new Map<number, FlatPart[]>()
   for (const p of rotors) {
@@ -227,6 +236,13 @@ export function buildModel(compiled: CompiledAssembly): MachineModel {
       const miss = gearMeshIssues(wa, wb).filter((i) => i.severity === 'error')
       if (miss.length) {
         issues.push(`${c.id}: no mesh, no drive: ${miss.map((i) => i.message).join('; ')}`)
+        continue
+      }
+    }
+    if (c.behavior === 'belt') {
+      const tilt = Math.min(angleBetween(wa.normal, wb.normal), angleBetween(wa.normal, scale(wb.normal, -1)))
+      if (tilt > Math.PI / 180) {
+        issues.push(`${c.id}: belt runs off: pulleys out of parallel`)
         continue
       }
     }

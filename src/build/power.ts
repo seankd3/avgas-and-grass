@@ -70,10 +70,17 @@ export function steps(b: Batch) {
 export const stage = (b: Batch) => steps(b)[b.stage]
 const within = (v: unknown, min: number, max: number): v is number =>
   typeof v === 'number' && v >= min && v <= max
-export function readDrive(t: Tool, v?: unknown): Drive {
+export function readDrive(t: Tool, v?: unknown, hasTank = false): Drive {
   const d = (v ?? {}) as Partial<Drive>
   const drive: Drive = {
-    fuelL: t !== 'generator' ? 0 : within(d.fuelL, 0, tankL) ? d.fuelL : suppliedL,
+    fuelL:
+      t === 'generator' || hasTank
+        ? within(d.fuelL, 0, tankL)
+          ? d.fuelL
+          : suppliedL
+        : within(d.fuelL, 0, tankL)
+          ? d.fuelL
+          : 0,
     on: d.on === true,
     rpm: within(d.rpm, 0, 4000) ? d.rpm : 0,
     tempC: within(d.tempC, -100, 300) ? d.tempC : 15,
@@ -147,7 +154,8 @@ export function control(s: Station) {
     return d.batch.paused ? 'Feed paused' : 'Feed resumed'
   }
   if (fuelled(s) && !d.on && !d.fuelL) return 'Tank empty · bring a fuel can'
-  if (!d.on && s.tool !== 'generator' && !d.lead) return 'Connect to a bench first'
+  if (!d.on && s.tool !== 'generator' && !d.lead && !(s.custom && selfPowered(s.custom)))
+    return 'Connect to a bench first'
   d.on = !d.on
   return d.on ? 'Started ' + equipment[s.tool].name : 'Stopped ' + equipment[s.tool].name
 }
@@ -161,7 +169,10 @@ export const speed: Partial<Record<Tool, number>> = {
 const V = 120
 export const fuelled = (s: Station) => (s.custom ? petrol(s.custom) : s.tool === 'generator')
 export const online = (s: Station) =>
-  s.drive.on && !s.drive.trip && s.drive.rpm > (s.custom ? pickupRpm(s.custom) : 3500)
+  s.drive.on &&
+  !s.drive.trip &&
+  (s.custom?.engine === undefined || s.custom.rt.state.engines[s.custom.engine].phase === 'running') &&
+  s.drive.rpm > (s.custom ? pickupRpm(s.custom) : 3500)
 const ratedA = (s: Station) => (s.custom?.watts ?? Math.abs(equipment[s.tool].watts)) / V
 const resistance = (s: Station) => {
   if (!s.drive.lead) return 0

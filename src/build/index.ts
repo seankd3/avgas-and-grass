@@ -23,7 +23,7 @@
 // in the career (src/career/save.ts), so it survives reloads, swaps and restarts of the walk.
 
 import * as T from 'three'
-import { createPlant, range, type Action } from './plant'
+import { createPlant, label, range, type Action } from './plant'
 import { fuelled, manual, tankL, type Station } from './power'
 import { shopEffects, type ShopAudio } from './shopEffects'
 import { equipment, fixture, machineType, requirements, toolId, type Job } from './equipment'
@@ -34,7 +34,7 @@ import { stripDistance, strips as liveStrips } from '../land'
 import { contact } from '../wilderness/water'
 import type { Season } from '../wilderness/seasons'
 import type { Obstacle } from '../world'
-import { attach, PART_KITS, type PartHit, type PartKit, partKit, raycastField, snapOn, standalone } from './attach'
+import { attach, PART_KITS, type PartHit, type PartKit, raycastField, snapOn, standalone } from './attach'
 import { createMachines, type Reading, snowLoadPa, type Weather } from './machines'
 import { createMeter, lcd } from './meter'
 import { createFieldRenderer, solidsOf, type Solid } from './render'
@@ -207,16 +207,19 @@ export function createField(d: FieldDeps) {
   // The fixed machines are already part of the hangar mesh. Pick their
   // castings without creating a duplicate field assembly or collision body.
   function fixedAim(distance: number) {
-    if (!d.outfit?.hangarPose || !plant || range(d.camera.position, d.outfit.home) > 20) return
     d.camera.getWorldPosition(eye)
     d.camera.getWorldDirection(dir)
+    return fixedHit(eye, dir, distance)?.station
+  }
+  function fixedHit(from: T.Vector3, look: T.Vector3, distance: number) {
+    if (!d.outfit?.hangarPose || !plant || range(from, d.outfit.home) > 20) return
     let target: Station | undefined
     for (const s of plant.devices.values()) {
-      if (!s.fixed || range(s.pose, eye) > distance + 2) continue
+      if (!s.fixed || range(s.pose, from) > distance + 2) continue
       const hit = raycastShopModel(
         s.tool,
-        toLocal(s.pose, [eye.x, eye.y, eye.z]),
-        rotate(yawQuat(-s.pose.yaw), [dir.x, dir.y, dir.z]),
+        toLocal(s.pose, [from.x, from.y, from.z]),
+        rotate(yawQuat(-s.pose.yaw), [look.x, look.y, look.z]),
         distance,
       )
       if (hit) {
@@ -224,7 +227,7 @@ export function createField(d: FieldDeps) {
         target = s
       }
     }
-    return target
+    return target && { station: target, distance }
   }
   function inspectAt(hit: PartHit | undefined, distance: number) {
     if (hit) return machines.read(hit.build.id, hit.path)
@@ -793,9 +796,10 @@ export function createField(d: FieldDeps) {
           return 'Replaced ' + hit.path
         },
         pack: (id: string) => takeDown(id),
-        buy(order: Order, aboard: boolean) {
+        /** Set an ordered crate down on the floor ahead, to be carried and loaded by hand. */
+        buy(order: Order) {
           const drop = at.clone().addScaledVector(new T.Vector3(Math.sin(d.yaw()), 0, -Math.cos(d.yaw())), 1.5)
-          const result = issue(out, at, drop, order, aboard)
+          const result = issue(out, at, drop, order)
           if (result === true) {
             commit(field)
             restock()
@@ -835,7 +839,7 @@ export function createField(d: FieldDeps) {
           workshopDt,
           (s) => weather(s).ambientTempC,
           (message, s) => {
-            if (range(d.feet(), s.pose) < 65) say(message)
+            if (range(d.feet(), s.pose) < 24) say(message)
           },
         )
       ) {
@@ -876,22 +880,24 @@ export function createField(d: FieldDeps) {
       }
       return note || useLabel(pad) || (pad && metering ? 'B Put the meter away' : '')
     },
-    /** A fuelled generator under the aim ray that can take fuel from a jerry can. */
+    /** A fuelled generator under the aim ray, built in the field or standing in the hangar, that can take fuel from a jerry can. */
     pourTarget(from: T.Vector3, lookDir: T.Vector3) {
       if (!plant) return undefined
       adopt()
       const hit = raycastField(field, [from.x, from.y, from.z], [lookDir.x, lookDir.y, lookDir.z], REACH)
-      const s = hit ? plant.devices.get(hit.build.id) : undefined
-      if (!hit || !s || !fuelled(s)) return undefined
+      const fixed = fixedHit(from, lookDir, hit?.distance ?? REACH)
+      const s = fixed?.station ?? (hit && plant.devices.get(hit.build.id))
+      const distance = fixed?.distance ?? hit?.distance
+      if (!s || distance === undefined || !fuelled(s)) return undefined
       // Full tank yields back to ordinary generator controls (E to start).
       if (tankL - s.drive.fuelL < 0.001) return undefined
-      const name = s.name ?? equipment[s.tool].name
-      if (s.drive.on) return { id: hit.build.id, name, distance: hit.distance, blocked: 'Stop the generator first', add: () => 0 }
+      const name = s.fixed ? label(s) : (s.name ?? equipment[s.tool].name)
+      if (s.drive.on) return { id: s.id, name, distance, blocked: 'Stop the generator first', add: () => 0 }
       const target = s
       return {
-        id: hit.build.id,
+        id: s.id,
         name,
-        distance: hit.distance,
+        distance,
         add(litres: number) {
           const room = Math.max(0, tankL - target.drive.fuelL)
           const into = Math.min(room, Math.max(0, litres))

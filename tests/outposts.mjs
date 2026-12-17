@@ -1,4 +1,5 @@
-// Run against the production build or Vite in a fresh browser context.
+// Run against Vite in a fresh browser context. The development handle (window.__gg) stands in
+// for walking into the hangar and carrying crates between the hangar floor and the Cub.
 import { mkdir } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
@@ -45,6 +46,31 @@ try {
     p.locator('#options button').filter({ hasText: name }).first().click({ timeout: 7000 })
   const career = () => p.evaluate(() => JSON.parse(localStorage.getItem('gg-career')))
   const print = async () => console.log(await p.locator('#detail').innerText())
+  // B or Escape climbs one page at a time. Leave the clipboard from wherever it is.
+  const leave = async () => {
+    while (await p.locator('#overlay').isVisible()) await key('Escape')
+  }
+  const feet = () => p.evaluate(() => window.__gg.onFoot.snapshot().feet)
+  const stand = (at) =>
+    p.evaluate((at) => {
+      const { onFoot } = window.__gg
+      onFoot.restore({ ...onFoot.snapshot(), feet: at })
+    }, at)
+  // Everything ordered and still on the ground goes aboard the Cub, or comes off it at the feet.
+  const stow = () =>
+    p.evaluate(() => {
+      const m = window.__gg.career.model()
+      for (const c of Object.values(m.state.cargo))
+        if (c.at === 'ground' && c.spec.id.startsWith('shop-') && m.load(c.spec.id) !== true)
+          throw Error('No room for ' + c.spec.label)
+    })
+  const unload = (job) =>
+    p.evaluate((job) => {
+      const { career, onFoot } = window.__gg
+      const [x, , z] = onFoot.snapshot().feet
+      const c = Object.values(career.model().state.cargo).find((c) => c.spec.job === job && c.at === 'aboard')
+      career.model().unload(c.spec.id, x + 1, z + 1)
+    }, job)
   await p.goto(new URL('/workshop.html', url).href)
   await p.selectOption('#drawing', 'Bolted plates')
   p.once('dialog', (d) => d.accept('Lake bracket'))
@@ -66,24 +92,39 @@ try {
   await p.goto(url)
   await p.waitForSelector('#loading', { state: 'hidden', timeout: 95000 })
   await p.click('#walk')
+  const besideCub = await feet()
+  // The stores are in the hangar.
+  await stand(
+    await p.evaluate(() => {
+      const bench = window.__gg.build.plant.devices.get('hangar:bench').pose
+      return [bench.x, bench.y + 0.12, bench.z + 2.5]
+    }),
+  )
   await key('o')
   await print()
   await shot('orders')
-  await click('Order equipment')
-  await shot('catalog')
-  await click('Drill press')
-  await click('Load into Cub')
+  for (const item of ['Drill press', 'Workshop stock', 'Folding workbench']) {
+    await click('Order equipment')
+    if (item === 'Drill press') await shot('catalog')
+    await click(item)
+    await click('Order')
+  }
   await print()
-  assert.equal(Object.values((await career()).cargo).find((c) => c.spec.job === 'outfit:drill').at, 'aboard')
+  assert.equal(Object.values((await career()).cargo).find((c) => c.spec.job === 'outfit:drill').at, 'ground')
   await click('Build from drawings')
   await click('Lake bracket')
   await shot('quote')
   await click('Order as a packed kit')
-  await click('Load into Cub')
-  await click('Freight & outposts')
+  await click('Order')
+  await leave()
+  await stow()
+  await stand(besideCub)
+  assert.equal(Object.values((await career()).cargo).find((c) => c.spec.job === 'outfit:drill').at, 'aboard')
+  await key('o')
+  await click('Freight')
   await print()
   await shot('manifest')
-  await key('Escape')
+  await leave()
   // Follow the placement preview off the runway onto the apron. Host FPS varies.
   await key('v')
   await p.keyboard.down('a')
@@ -94,49 +135,49 @@ try {
   )
   await p.keyboard.up('a')
   await key('v')
+  // Carry the bench and stock off the Cub and set the bench up behind the pilot.
+  await unload('outfit:bench')
+  await unload('outfit:stock')
+  const bench = await p.evaluate(() => {
+    const { build, onFoot } = window.__gg
+    const [x, , z] = onFoot.snapshot().feet
+    return build.place('outfit:bench', { x: x + 1.5, z: z + 3 })
+  })
+  assert.ok(bench.ok, bench.reason)
+  await shot('bench')
+  console.log('tip', await p.locator('#aim-hint').textContent())
   await key('o')
   await print()
-  await click('Order equipment')
-  await click('Workshop stock')
-  await click('Collect on ground')
   await click('Build from drawings')
   await click('Lake bracket')
   await click('Fabricate here')
   await key('Enter')
-  assert.equal((await career()).builds.length, 1)
+  assert.equal((await career()).builds.length, 2)
   assert.equal(Object.values((await career()).cargo).find((c) => c.spec.job === 'outfit:stock').spec.kg, 24)
+  const apron = await feet()
+  await key('o')
+  await click('Pack up a machine')
+  await click('Folding workbench')
+  assert.equal((await career()).builds.length, 1)
+  await leave()
+  // Step clear of the bracket before setting the bench up again ahead.
   await key('v')
   await p.keyboard.down('a')
   await p.waitForTimeout(2000)
   await p.keyboard.up('a')
   await key('o')
-  await click('Order equipment')
-  await click('Folding workbench')
-  await click('Collect on ground')
-  await print()
   await click('Set up equipment')
   await click('Folding workbench')
   await shot('ghost')
-  await key('Enter')
-  await p.waitForTimeout(500)
-  await shot('bench')
-  console.log('tip', await p.locator('#aim-hint').textContent())
-  const built = (await career()).builds.find((c) => c.blueprint === 'outfit:bench')
-  assert.ok(built)
-  await key('o')
-  await click('Pack up a machine')
-  await click('Folding workbench')
-  assert.equal((await career()).builds.length, 1)
-  await click('Set up equipment')
-  await click('Folding workbench')
   await key('Enter')
   assert.equal((await career()).builds.length, 2)
   assert.deepEqual(errors, [])
   await p.reload({ timeout: 95000 })
   await p.waitForSelector('#loading', { state: 'hidden', timeout: 110000 })
   await p.click('#walk')
+  await stand(apron)
   await key('o')
-  await click('Freight & outposts')
+  await click('Freight')
   const inventory = await p.locator('#detail').innerText()
   for (const label of [
     'Lake bracket · 1 kg',
@@ -146,9 +187,10 @@ try {
   ])
     assert.ok(inventory.includes(label), inventory)
   await shot('reload')
+  assert.doesNotMatch(inventory, /km|°/)
   await print()
   assert.deepEqual(errors, [])
-  await key('Escape')
+  await leave()
   // Inject a repeatable failure through the development inspection handle.
   // Leaving via the title must save it even before the next machine tick or autosave.
   if (await p.evaluate(() => !!window.__gg)) {

@@ -3,6 +3,7 @@
 import * as T from 'three'
 import type { Plant } from './plant'
 import { feedRate, manual, stage, type Station } from './power'
+import { petrol, rpm } from './homebuilt'
 import { toWorld } from './state'
 
 export type ShopAudio = () => { ctx: AudioContext; bus: AudioNode } | undefined
@@ -44,41 +45,150 @@ function cable(source: Station, bench: Station, x: number, ground: (x: number, z
   return new T.TubeGeometry(new T.CatmullRomCurve3(trace), 4 * n + 16, 0.014, 6, false)
 }
 
-function voice(audio: ShopAudio) {
-  let source: OscillatorNode | undefined, gain: GainNode | undefined, filter: BiquadFilterNode | undefined
-  function stop() {
-    if (source) {
-      source.stop()
-      source.disconnect()
-      gain?.disconnect()
-      filter?.disconnect()
-    }
-    source = undefined
+// One looped second of white noise per audio context, shared by every voice: exhaust, chips, arc.
+const noises = new WeakMap<BaseAudioContext, AudioBuffer>()
+function noise(ctx: BaseAudioContext) {
+  let buffer = noises.get(ctx)
+  if (!buffer) {
+    buffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
+    const data = buffer.getChannelData(0)
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+    noises.set(ctx, buffer)
   }
-  function update(hz: number, volume: number) {
+  return buffer
+}
+
+/** A running sound: its output gain, every node to disconnect, and how it follows the machine. */
+type Graph = {
+  out: GainNode
+  sources: AudioScheduledSourceNode[]
+  nodes: AudioNode[]
+  /** `hz` the firing or spindle frequency, `load` 0..1 how hard it works. */
+  follow(hz: number, load: number, now: number): void
+}
+function parts(ctx: AudioContext, bus: AudioNode) {
+  const out = ctx.createGain()
+  out.gain.value = 0
+  out.connect(bus)
+  const sources: AudioScheduledSourceNode[] = []
+  const nodes: AudioNode[] = [out]
+  const gain = (value: number, to: AudioNode = out) => {
+    const g = ctx.createGain()
+    g.gain.value = value
+    g.connect(to)
+    nodes.push(g)
+    return g
+  }
+  const filter = (type: BiquadFilterType, hz: number, q: number, to: AudioNode) => {
+    const f = ctx.createBiquadFilter()
+    f.type = type
+    f.frequency.value = hz
+    f.Q.value = q
+    f.connect(to)
+    nodes.push(f)
+    return f
+  }
+  const tone = (type: OscillatorType, to: AudioNode) => {
+    const o = ctx.createOscillator()
+    o.type = type
+    o.connect(to)
+    o.start()
+    sources.push(o)
+    nodes.push(o)
+    return o
+  }
+  // Swings a parameter about its own value: an oscillator into this moves it by ±depth.
+  const swing = (param: AudioParam, depth: number) => {
+    const g = ctx.createGain()
+    g.gain.value = depth
+    g.connect(param)
+    nodes.push(g)
+    return g
+  }
+  const hiss = (to: AudioNode) => {
+    const n = ctx.createBufferSource()
+    n.buffer = noise(ctx)
+    n.loop = true
+    // Each voice starts somewhere else in the loop, so two machines don't hiss in unison.
+    n.start(0, Math.random())
+    n.connect(to)
+    sources.push(n)
+    nodes.push(n)
+    return n
+  }
+  return { graph: { out, sources, nodes }, gain, filter, tone, swing, hiss }
+}
+
+/** A small petrol engine: a warm, low-passed firing note, a sub-harmonic thump, and exhaust
+ * noise pulsed at the firing rate. Labour opens the filter and leans on the thump. */
+function engineSound(ctx: AudioContext, bus: AudioNode): Graph {
+  const p = parts(ctx, bus)
+  const body = p.filter('lowpass', 200, 0.9, p.gain(0.55))
+  const firing = p.tone('triangle', body)
+  const thump = p.gain(0.5)
+  const sub = p.tone('sine', thump)
+  // The exhaust: band-passed noise whose level swings with each firing stroke.
+  const pulse = p.gain(0.5, p.gain(0.22))
+  const exhaust = p.filter('bandpass', 420, 0.8, pulse)
+  p.hiss(exhaust)
+  const stroke = p.tone('sine', p.swing(pulse.gain, 0.45))
+  return {
+    ...p.graph,
+    follow(hz, load, now) {
+      firing.frequency.setTargetAtTime(hz, now, 0.05)
+      sub.frequency.setTargetAtTime(hz / 2, now, 0.05)
+      stroke.frequency.setTargetAtTime(hz / 2, now, 0.05)
+      body.frequency.setTargetAtTime(hz * (3 + 3 * load), now, 0.08)
+      thump.gain.setTargetAtTime(0.4 + 0.35 * load, now, 0.08)
+      exhaust.frequency.setTargetAtTime(260 + hz * 6, now, 0.08)
+    },
+  }
+}
+
+/** A motor and its cutter: a soft, low-passed hum with its second harmonic, and band-passed
+ * chip or arc crackle that rises only while the tool is cutting. */
+function spindleSound(ctx: AudioContext, bus: AudioNode, arc: boolean): Graph {
+  const p = parts(ctx, bus)
+  const hum = p.filter('lowpass', 600, 0.7, p.gain(0.6))
+  const motor = p.tone('triangle', hum)
+  const whine = p.tone('sine', p.gain(0.12))
+  const bite = p.gain(0)
+  const chips = p.filter('bandpass', arc ? 3200 : 1800, arc ? 0.7 : 1.3, bite)
+  p.hiss(chips)
+  return {
+    ...p.graph,
+    follow(hz, load, now) {
+      motor.frequency.setTargetAtTime(hz, now, 0.05)
+      whine.frequency.setTargetAtTime(hz * 2, now, 0.05)
+      hum.frequency.setTargetAtTime(Math.max(300, hz * 5), now, 0.08)
+      bite.gain.setTargetAtTime(load * (arc ? 0.9 : 0.6), now, load > 0 ? 0.03 : 0.12)
+    },
+  }
+}
+
+/** One voice that follows the loudest machine of its kind and fades out and lets go when silent. */
+function voice(audio: ShopAudio, build: (ctx: AudioContext, bus: AudioNode) => Graph) {
+  let graph: Graph | undefined
+  function stop() {
+    if (!graph) return
+    for (const s of graph.sources) s.stop()
+    for (const n of graph.nodes) n.disconnect()
+    graph = undefined
+  }
+  function update(volume: number, hz: number, load: number) {
     const sink = volume > 0 ? audio() : undefined
     if (!sink) {
-      if (gain && source) {
-        const now = gain.context.currentTime
-        gain.gain.setTargetAtTime(0, now, 0.03)
-        if (gain.gain.value < 0.00001) stop()
+      if (graph) {
+        graph.out.gain.setTargetAtTime(0, graph.out.context.currentTime, 0.03)
+        if (graph.out.gain.value < 0.00001) stop()
       }
       return
     }
     const { ctx, bus } = sink
-    if (source && source.context !== ctx) stop()
-    if (!source) {
-      source = ctx.createOscillator()
-      source.type = 'sawtooth'
-      filter = ctx.createBiquadFilter()
-      filter.frequency.value = 410
-      gain = ctx.createGain()
-      gain.gain.value = 0
-      source.connect(filter).connect(gain).connect(bus)
-      source.start()
-    }
-    source.frequency.setTargetAtTime(hz, ctx.currentTime, 0.04)
-    gain!.gain.setTargetAtTime(volume, ctx.currentTime, 0.04)
+    if (graph && graph.out.context !== ctx) stop()
+    graph ??= build(ctx, bus)
+    graph.follow(hz, load, ctx.currentTime)
+    graph.out.gain.setTargetAtTime(volume, ctx.currentTime, 0.04)
   }
   return { stop, update }
 }
@@ -112,8 +222,10 @@ export function shopEffects(
   group.add(arcLight)
   scene.add(group)
   let arcTime = 0
-  const engine = voice(audio),
-    cutter = voice(audio)
+  // The loudest engine and the loudest spindle within earshot each get one voice.
+  const engine = voice(audio, engineSound)
+  const cutter = voice(audio, (ctx, bus) => spindleSound(ctx, bus, false))
+  const welder = voice(audio, (ctx, bus) => spindleSound(ctx, bus, true))
   function sync() {
     const keep = new Set<string>()
     for (const s of plant.devices.values()) {
@@ -231,11 +343,11 @@ export function shopEffects(
   }
   function update(dt: number, camera: T.Vector3) {
     arcTime += dt
-    let power = 0,
-      freq = 0,
-      tool = 0,
-      pitch = 0,
-      bestArcDist2 = Infinity,
+    const loudest = { engine: { volume: 0, hz: 0, load: 0 }, cutter: { volume: 0, hz: 0, load: 0 }, welder: { volume: 0, hz: 0, load: 0 } }
+    const hear = (kind: keyof typeof loudest, volume: number, hz: number, load: number) => {
+      if (volume > loudest[kind].volume) loudest[kind] = { volume, hz, load }
+    }
+    let bestArcDist2 = Infinity,
       bestArcIntensity = 0
     for (const s of plant.devices.values()) {
       const d = s.drive,
@@ -294,23 +406,23 @@ export function shopEffects(
         else if (s.tool === 'press') v.work.position.y = -progress * 0.013
       }
       const dist = 1 / (1 + distance2 * 0.045)
-      if (s.tool === 'generator') {
-        const volume = (dist * (0.046 + (0.035 * (r?.watts ?? 0)) / 1500) * d.rpm) / 3600
-        if (volume > power) {
-          power = volume
-          freq = Math.max(20, d.rpm / 60)
-        }
-      } else if (r?.watts) {
-        const volume = dist * (r.load ? 0.048 : 0.019)
-        if (volume > tool) {
-          tool = volume
-          pitch = s.tool === 'welder' ? 120 : Math.max(30, d.rpm / 10)
-        }
+      const cutting = r?.load ? 1 : 0
+      // A petrol engine is heard by its crankshaft, whatever it drives: a generator's alternator
+      // or a self-powered drill, lathe, mill or welder that draws nothing from the panel.
+      const petrolDriven = s.custom ? petrol(s.custom) : s.tool === 'generator'
+      const crank = (s.custom && petrolDriven && rpm(s.custom, s.custom.driver)) || d.rpm
+      if (petrolDriven && crank > 0) {
+        const labour = s.tool === 'generator' ? Math.min(1, (r?.watts ?? 0) / 1500) : cutting
+        hear('engine', dist * (0.046 + 0.035 * labour) * Math.min(1.2, crank / 3600), Math.max(20, crank / 60), labour)
       }
+      // Hand pumps and the bench itself make no running noise.
+      if (s.tool === 'generator' || s.tool === 'bench' || manual(s.tool)) continue
+      if (s.tool === 'welder' && (r?.watts || cutting)) hear('welder', dist * (cutting ? 0.048 : 0.019), 120, cutting)
+      else if (d.rpm > 0 || cutting) hear('cutter', dist * (cutting ? 0.048 : 0.019), Math.max(30, d.rpm / 10), cutting)
     }
     arcLight.intensity = bestArcIntensity
-    engine.update(freq, dt > 0 ? power : 0)
-    cutter.update(pitch, dt > 0 ? tool : 0)
+    for (const [sound, v] of [[engine, loudest.engine], [cutter, loudest.cutter], [welder, loudest.welder]] as const)
+      sound.update(dt > 0 ? v.volume : 0, v.hz, v.load)
   }
   return {
     sync,
@@ -319,6 +431,7 @@ export function shopEffects(
       scene.remove(group)
       engine.stop()
       cutter.stop()
+      welder.stop()
       arcLight.dispose()
       for (const m of leads.values()) m.geometry.dispose()
       for (const r of [sphere, block, round, orange, black, steel, brass, green, amber, arc]) r.dispose()

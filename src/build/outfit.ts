@@ -2,7 +2,6 @@
 // the only record of it. No global unlocks or second inventory to reconcile.
 import { readDrive, suppliedL, type Drive } from './power'
 import { avgasKgPerL } from '../player/fuel'
-import { stationFor } from '../career/loadsheet'
 import type { Career, Cargo } from '../career/model'
 import { compileAssembly, deserializeAssembly, toDocument, type Assembly } from '../engineering'
 import {
@@ -37,12 +36,28 @@ export type Outfit = {
   home: Point
   held: () => string | undefined
   toolbox?: () => boolean
-  drawFuel?: (litres: number) => number
+  /** Standing on the Spruce Creek hangar floor or at its open door. */
+  inHangar?: (at: Point) => boolean
   hangarPose?: (x: number, z: number, turns: number) => import('./state').WorldPose
 }
-export const inHangar = (d: Outfit, at: Point) => distance(d.home, at) < 65
+// Without the real floor plan, the bay's half-diagonal from its centre.
+export const inHangar = (d: Outfit, at: Point) => d.inHangar?.(at) ?? distance(d.home, at) <= 15
+/** The hangar bay's floor plus an apron in front of its open door, which faces the runway (+across). */
+export function bayFloor(
+  strip: { x: number; z: number; cos: number; sin: number },
+  bay: { x: number; z: number; width: number; depth: number },
+  apron = 2.5,
+) {
+  return (at: Point) => {
+    const dx = at.x - strip.x,
+      dz = at.z - strip.z
+    const across = dx * strip.cos + dz * strip.sin - bay.x
+    const along = dz * strip.cos - dx * strip.sin - bay.z
+    return Math.abs(along) <= bay.depth / 2 && across >= -bay.width / 2 && across <= bay.width / 2 + apron
+  }
+}
 export const homeFuelPrice = (m: Career) => m.fuelPrice(m.base.id) ?? 1.05
-export const atPlane = (d: Outfit, at: Point) => distance(d.plane(), at) < 8
+const atPlane = (d: Outfit, at: Point) => distance(d.plane(), at) < 8
 export const reachable = (d: Outfit, at: Point, c: Cargo) =>
   c.spec.id !== d.held() && (c.at === 'aboard' ? atPlane(d, at) : c.at === 'ground' && distance(c, at) < 4)
 export const parcels = (d: Outfit) => Object.values(d.model().state.cargo).filter((c) => isOutfit(c.spec.job))
@@ -128,19 +143,14 @@ export function orderInfo(order: Order) {
   const kg = Math.max(1, Math.ceil(compileAssembly(order.make()).massKg))
   return { name: order.name.slice(0, 70), kg, price: kg * 6 + 15, m3: Math.max(0.035, kg * 0.003) }
 }
-// Issue a load already secured at a free station, or collect it on foot.
-// Reject a full aircraft before spending anything or publishing a spawn event.
-export function issue(d: Outfit, at: Point, drop: Point, order: Order, aboard: boolean) {
+// An order is set down on the hangar floor at `drop`. The pilot carries it to the Cub like any freight.
+export function issue(d: Outfit, at: Point, drop: Point, order: Order) {
   const m = d.model()
-  if (!inHangar(d, at)) return 'Order at Spruce Creek'
-  if (aboard && !atPlane(d, at)) return 'Move closer to the Cub'
+  if (!inHangar(d, at)) return 'Order in the Spruce Creek hangar'
   const item = orderInfo(order)
   if (item.price > m.money) return 'Insufficient funds'
   const job = typeof order === 'string' ? (order === 'stock' ? stock : toolId(order)) : kit
-  const station = aboard ? stationFor(m.stowed(), { id: '', kg: item.kg, m3: item.m3 }, m.kit) : undefined
-  if (station !== undefined && station !== 'rear' && station !== 'baggage' && station !== 'pod')
-    return station
-  const c = crate(
+  crate(
     m,
     drop,
     job,
@@ -149,7 +159,6 @@ export function issue(d: Outfit, at: Point, drop: Point, order: Order, aboard: b
     item.m3,
     typeof order === 'string' ? undefined : order.make(),
   )
-  if (station) m.load(c.spec.id, station)
   m.pay(-item.price, 'Spruce Creek · ' + item.name)
   return true
 }

@@ -213,19 +213,17 @@ export function createPlant(out: Outfit) {
       sync(field)
       return 'Disconnected'
     }
+    // Hangar fuel is bought at the hangar, standing at the tank. Anywhere else, pour from a can.
     if (action === 'refuel') {
       if (!fuelled(s)) return 'No fuel tank'
+      if (!inHangar(out, at) || range(at, s.pose) > 3) return 'Pour from a fuel can'
       if (d.on) return 'Stop the generator first'
       const room = tankL - d.fuelL
       if (room < 0.001) return 'Tank full'
-      const taken = out.drawFuel?.(room) ?? 0
-      if (taken > 0) d.fuelL += taken
-      else if (inHangar(out, at)) {
-        const cost = Math.round(room * homeFuelPrice(out.model()) * 100) / 100
-        if (out.model().money < cost) return 'Insufficient funds'
-        out.model().pay(-cost, 'Generator fuel')
-        d.fuelL = tankL
-      } else return 'Hold a filled fuel can'
+      const cost = Math.round(room * homeFuelPrice(out.model()) * 100) / 100
+      if (out.model().money < cost) return 'Insufficient funds'
+      out.model().pay(-cost, 'Generator fuel')
+      d.fuelL = tankL
       return 'Tank · ' + d.fuelL.toFixed(2) + ' L'
     }
     const panel = panelOf(s)

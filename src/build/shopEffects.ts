@@ -91,7 +91,6 @@ export function shopEffects(
 ) {
   const group = new T.Group()
   group.name = 'Workshop leads and workpieces'
-  scene.add(group)
   const orange = new T.MeshStandardMaterial({ color: 0xe4731e, roughness: 0.85 })
   const black = new T.MeshStandardMaterial({ color: 0x282725, roughness: 0.84 })
   const steel = new T.MeshStandardMaterial({ color: 0xb0b9bd, metalness: 0.55, roughness: 0.38 })
@@ -105,8 +104,13 @@ export function shopEffects(
   const leads = new Map<string, T.Mesh>()
   const parts = new Map<
     string,
-    { root: T.Group; motor: T.Group; lamp: T.Mesh; work: T.Group; arcFlash?: { mesh: T.Mesh; light: T.PointLight } }
+    { root: T.Group; motor: T.Group; lamp: T.Mesh; work: T.Group; arcBead?: T.Mesh }
   >()
+  // One constant PointLight mounted before scene.add(group) so createPipeline's shareLight
+  // registers it on every pass once and NUM_POINT_LIGHTS never changes at runtime.
+  const arcLight = new T.PointLight(0xd8f0ff, 0, 4.5, 2)
+  group.add(arcLight)
+  scene.add(group)
   let arcTime = 0
   const engine = voice(audio),
     cutter = voice(audio)
@@ -141,7 +145,6 @@ export function shopEffects(
       }
     for (const [id, v] of parts)
       if (!plant.devices.has(id)) {
-        v.arcFlash?.light.dispose()
         group.remove(v.root)
         parts.delete(id)
       }
@@ -180,7 +183,7 @@ export function shopEffects(
       else if (s.tool !== 'generator' && s.tool !== 'welder')
         piece(work, 0.161, 0, 0, 0.055, 0.12, 0.11, false, brass)
     } else if (!manual(s.tool)) lamp.position.fromArray(points[s.tool as keyof typeof points])
-    let arcFlash: { mesh: T.Mesh; light: T.PointLight } | undefined
+    let arcBead: T.Mesh | undefined
     if (!s.custom || s.tool === 'welder')
       switch (s.tool) {
         case 'drill':
@@ -215,17 +218,14 @@ export function shopEffects(
           break
         case 'welder': {
           piece(work, 0.3, 0.958, 0.09, 0.4, 0.072, 0.17)
-          const bead = new T.Mesh(sphere, arc)
-          bead.position.set(0.3, 1, 0.09)
-          bead.visible = false
-          const light = new T.PointLight(0xd8f0ff, 0, 4.5, 2)
-          light.position.copy(bead.position)
-          work.add(bead, light)
-          arcFlash = { mesh: bead, light }
+          arcBead = new T.Mesh(sphere, arc)
+          arcBead.position.set(0.3, 1, 0.09)
+          arcBead.visible = false
+          work.add(arcBead)
           break
         }
       }
-    const v = { root, motor, lamp, work, arcFlash }
+    const v = { root, motor, lamp, work, arcBead }
     parts.set(s.id, v)
     return v
   }
@@ -234,7 +234,9 @@ export function shopEffects(
     let power = 0,
       freq = 0,
       tool = 0,
-      pitch = 0
+      pitch = 0,
+      bestArcDist2 = Infinity,
+      bestArcIntensity = 0
     for (const s of plant.devices.values()) {
       const d = s.drive,
         r = plant.readings.get(s.id)
@@ -244,10 +246,7 @@ export function shopEffects(
       const live = d.rpm > 0 || d.trip || active || (!s.fixed && r?.volts)
       let v = parts.get(s.id)
       if (!live || distance2 > 50 ** 2) {
-        if (v) {
-          v.root.visible = false
-          if (v.arcFlash) v.arcFlash.light.intensity = 0
-        }
+        if (v) v.root.visible = false
         continue
       }
       if (!v) v = motion(s)
@@ -268,23 +267,24 @@ export function shopEffects(
           .set(bench.pose.x - s.pose.x, bench.pose.y - s.pose.y, bench.pose.z - s.pose.z)
           .applyAxisAngle(T.Object3D.DEFAULT_UP, -s.pose.yaw)
         v.work.rotation.y = bench.pose.yaw - s.pose.yaw
-        if (v.arcFlash) {
+        if (v.arcBead) {
           const strike = !!r?.load && feedRate(s, r) > 0
           const x = 0.13 + 0.34 * progress
-          v.arcFlash.mesh.visible = strike
-          v.arcFlash.mesh.position.x = x
-          v.arcFlash.light.position.x = x
+          v.arcBead.visible = strike
+          v.arcBead.position.x = x
           if (strike) {
             const flicker = 0.5 + 0.5 * Math.sin(arcTime * 73) * Math.cos(arcTime * 41)
-            v.arcFlash.mesh.scale.setScalar(0.45 + 0.5 * flicker)
-            v.arcFlash.light.intensity = 1.8 + 2.8 * flicker
-          } else v.arcFlash.light.intensity = 0
+            v.arcBead.scale.setScalar(0.45 + 0.5 * flicker)
+            if (distance2 < bestArcDist2) {
+              bestArcDist2 = distance2
+              bestArcIntensity = 1.8 + 2.8 * flicker
+              const worldPos = toWorld(bench.pose, [x, 1, 0.09])
+              arcLight.position.set(worldPos[0], worldPos[1], worldPos[2])
+            }
+          }
         }
       } else {
-        if (v.arcFlash) {
-          v.arcFlash.mesh.visible = false
-          v.arcFlash.light.intensity = 0
-        }
+        if (v.arcBead) v.arcBead.visible = false
         if (s.custom) {
           v.work.position.fromArray(s.custom.head.pose.position)
           if (s.custom.ram) v.work.translateY(progress * 0.12)
@@ -308,6 +308,7 @@ export function shopEffects(
         }
       }
     }
+    arcLight.intensity = bestArcIntensity
     engine.update(freq, dt > 0 ? power : 0)
     cutter.update(pitch, dt > 0 ? tool : 0)
   }
@@ -318,7 +319,7 @@ export function shopEffects(
       scene.remove(group)
       engine.stop()
       cutter.stop()
-      for (const v of parts.values()) v.arcFlash?.light.dispose()
+      arcLight.dispose()
       for (const m of leads.values()) m.geometry.dispose()
       for (const r of [sphere, block, round, orange, black, steel, brass, green, amber, arc]) r.dispose()
     },

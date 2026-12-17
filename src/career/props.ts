@@ -254,7 +254,8 @@ export function builtinCargo(scene: T.Scene, altitude: Altitude): CargoPort {
       group.rotation.y = (mix(c.spec.id) % 628) / 100
       root.add(group)
       const seated = figure(mix(c.spec.name ?? c.spec.id), true)
-      seated.position.set(0, -0.42, 0.72)
+      seated.scale.setScalar(0.88)
+      seated.position.set(0, -0.318, 0.56)
       cabin.add(seated)
       const entry = { group, seated, cargo: c, leaving: 0 }
       items.set(c.spec.id, entry)

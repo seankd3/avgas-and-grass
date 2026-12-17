@@ -876,19 +876,21 @@ export function createField(d: FieldDeps) {
       }
       return note || useLabel(pad) || (pad && metering ? 'B Put the meter away' : '')
     },
-    /** A fuelled generator under the aim ray, for pouring directly from a jerry can. */
+    /** A fuelled generator under the aim ray that can take fuel from a jerry can. */
     pourTarget(from: T.Vector3, lookDir: T.Vector3) {
       if (!plant) return undefined
+      adopt()
       const hit = raycastField(field, [from.x, from.y, from.z], [lookDir.x, lookDir.y, lookDir.z], REACH)
-      let s = hit ? plant.devices.get(hit.build.id) : undefined
-      if (!s) s = fixedAim(REACH)
-      if (!s || !fuelled(s)) return undefined
+      const s = hit ? plant.devices.get(hit.build.id) : undefined
+      if (!hit || !s || !fuelled(s)) return undefined
+      // Full tank yields back to ordinary generator controls (E to start).
+      if (tankL - s.drive.fuelL < 0.001) return undefined
       const name = s.name ?? equipment[s.tool].name
-      if (s.drive.on) return { name, blocked: 'Stop the generator first', add: () => 0 }
-      if (tankL - s.drive.fuelL < 0.001) return { name, blocked: 'Tank full', add: () => 0 }
+      if (s.drive.on) return { name, distance: hit.distance, blocked: 'Stop the generator first', add: () => 0 }
       const target = s
       return {
         name,
+        distance: hit.distance,
         add(litres: number) {
           const room = Math.max(0, tankL - target.drive.fuelL)
           const into = Math.min(room, Math.max(0, litres))

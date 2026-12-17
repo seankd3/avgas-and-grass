@@ -349,7 +349,7 @@ export function massProperties(craft: Craft, load: Load): MassState {
   if (load.baggage) items.push({ name: 'baggage', kg: load.baggage, at: s.baggage })
   if (load.oil) items.push({ name: 'oil', kg: (load.oil / 4) * GAL * OIL, at: s.oil })
   craft.tanks.forEach((t, i) => {
-    const litres = Math.max(0, Math.min(t.litres, load.fuel[i] ?? 0))
+    const litres = Math.max(0, load.fuel[i] ?? 0)
     if (litres) items.push({ name: t.name, kg: litres * AVGAS, at: t.at })
   })
   for (const c of load.cargo) items.push({ name: c.name ?? 'cargo', kg: c.kg, at: toBody(c.at, craft.doc) })

@@ -641,8 +641,8 @@ function resetSystems(how: Start, ensureFuel = false) {
   if (Number.isFinite(savedCharge)) systems.electrics.charge = Math.min(systems.electrics.charge, savedCharge)
   if (Number.isFinite(savedFuel.left) && Number.isFinite(savedFuel.right)) {
     if (ensureFuel && savedFuel.left + savedFuel.right < 15) {
-      systems.fuel.left = Math.max(savedFuel.left, 15)
-      systems.fuel.right = Math.max(savedFuel.right, 15)
+      systems.fuel.left = Math.max(savedFuel.left, 7.5)
+      systems.fuel.right = Math.max(savedFuel.right, 7.5)
     } else {
       systems.fuel.left = savedFuel.left
       systems.fuel.right = savedFuel.right

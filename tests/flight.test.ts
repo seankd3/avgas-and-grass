@@ -391,4 +391,13 @@ describe('ground handling', () => {
     expect(vg.calibrated).toBeLessThan(stock.calibrated * 0.96)
     expect(vg.calibrated).toBeGreaterThan(stock.calibrated * 0.88)
   })
+  it('weighs long-range tip-tank fuel above 18 gal per wing in massProperties', async () => {
+    const { compile, defaultLoad, massProperties } = await import('../src/sim/parts/compile')
+    const craft = compile('Tundra')
+    const stock = massProperties(craft, { ...defaultLoad(), fuel: [68.1, 68.1] })
+    const longRange = massProperties(craft, { ...defaultLoad(), fuel: [94.5, 94.5] })
+    // Extra 52.8 L of avgas (~0.72 kg/L) adds ~38 kg to aircraft gross mass.
+    expect(longRange.mass - stock.mass).toBeGreaterThan(35)
+    expect(longRange.mass - stock.mass).toBeLessThan(41)
+  })
 })

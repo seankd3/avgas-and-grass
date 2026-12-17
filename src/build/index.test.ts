@@ -1449,4 +1449,41 @@ describe('the controller on foot', () => {
     expect(last.blueprint).toBe('cabin')
     r.field.dispose()
   })
+
+  test('pourTarget yields undefined when full, blocks while running, and pours fuel when stopped', () => {
+    const career = new Career(places, freshState(19), { altitude: () => 30 })
+    const home = { x: 3000, z: 3000 }
+    const out: Outfit = { model: () => career, plane: () => home, held: () => undefined, home }
+    const r = rig(undefined, undefined, out)
+    r.feet.set(home.x, 30, home.z)
+    expect(r.field.orders().buy('generator', false)).toBe(true)
+    const genPos = { x: home.x, z: home.z - 1.5 }
+    const placed = r.field.api.place('outfit:generator', { ...genPos, yaw: 0 })
+    expect(placed.ok).toBe(true)
+    const station = r.field.api.plant!.devices.get(placed.id!)!
+    const eye = new T.Vector3(genPos.x, 31.6, genPos.z)
+    const down = new T.Vector3(0, -1, 0)
+
+    // Unpacked generator starts half-full (2 L): ready to pour fuel into.
+    const startFuel = station.drive.fuelL
+    const dry = r.field.pourTarget(eye, down)
+    expect(dry?.blocked).toBeUndefined()
+    expect(dry?.distance).toBeGreaterThan(0)
+    expect(dry!.add(1)).toBeCloseTo(1, 4)
+    expect(station.drive.fuelL).toBeCloseTo(startFuel + 1, 4)
+
+    // Partially empty & running returns blocked (so E falls through to stop it).
+    station.drive.on = true
+    const running = r.field.pourTarget(eye, down)
+    expect(running?.blocked).toMatch(/Stop the generator/i)
+
+    // Stopped & partially empty pours cleanly up to tank capacity (4 L), then yields undefined.
+    station.drive.on = false
+    const ready = r.field.pourTarget(eye, down)
+    expect(ready?.blocked).toBeUndefined()
+    expect(ready!.add(10)).toBeCloseTo(4 - (startFuel + 1), 4)
+    expect(station.drive.fuelL).toBeCloseTo(4, 4)
+    expect(r.field.pourTarget(eye, down)).toBeUndefined()
+    r.field.dispose()
+  })
 })

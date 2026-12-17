@@ -50,7 +50,7 @@ export type Deps = {
   pause: () => void
   tanks: () => Tanks // the aircraft's wing tanks in litres, owned by src/systems
   tankCapacityL?: () => number // per-wing tank capacity in litres (long-range tip tanks expand this)
-  pourTarget?: (eye: T.Vector3, dir: T.Vector3) => { name: string; add(litres: number): number; blocked?: string } | undefined
+  pourTarget?: (eye: T.Vector3, dir: T.Vector3) => { name: string; distance: number; add(litres: number): number; blocked?: string } | undefined
   use?: () => string | null | void // the use button when nothing here is under the dot; a reason when it fails
   usable?: () => boolean // whether `use` has something under the dot (the career's slips and loads)
   fueled?: (liters: number) => void // avgas drawn from a drum into a can, to be paid for
@@ -126,7 +126,7 @@ type Focus =
   | { kind: 'board' }
   | { kind: 'stow' }
   | { kind: 'cap'; tank: 0 | 1 }
-  | { kind: 'pourTarget'; name: string; blocked?: string }
+  | { kind: 'pourTarget'; name: string; blocked?: string; add: (litres: number) => number }
   | { kind: 'drum' }
   | { kind: 'wheel' }
   | { kind: 'sump' }
@@ -603,14 +603,23 @@ export async function onFoot(d: Deps) {
         if (Math.hypot(cap.x - e.x, cap.z - e.z) < 1.9) consider({ kind: 'cap', tank: i }, cap, 0.45, 2.6, 'plane')
       }
       for (const drum of drums) consider({ kind: 'drum' }, tmp2.set(...drum).clone(), 0.45, 2.2, 'obstacle')
-      if (!best) {
-        const pt = d.pourTarget?.(e, dir)
-        if (pt) best = { kind: 'pourTarget', name: pt.name, blocked: pt.blocked }
-      }
     }
     for (const w of anchors.wheels) consider({ kind: 'wheel' }, d.root.localToWorld(tmp2.set(...w)).clone(), 0.42, 2.2, 'plane')
     // The gascolator drain, low under the cowl: arms full of a load can't reach it.
     if (d.sump && h?.kind !== 'freight') consider({ kind: 'sump' }, d.root.localToWorld(tmp2.set(...anchors.sump)).clone(), 0.25, 2.2, 'plane')
+    if (h?.kind === 'jerrycan' && h.fuel > 0) {
+      const pt = d.pourTarget?.(e, dir)
+      if (pt) {
+        const s = pt.distance * 0.15
+        if (s < score) {
+          const hit = phys.ray(e, dir, pt.distance)
+          if (!hit || hit.distance >= pt.distance - 0.12) {
+            best = { kind: 'pourTarget', name: pt.name, blocked: pt.blocked, add: pt.add }
+            score = s
+          }
+        }
+      }
+    }
     return best
   }
   // How far along the view a freight item's box is, if the dot is on it.
@@ -629,8 +638,8 @@ export async function onFoot(d: Deps) {
   }
   function interact() {
     const f = focus
-    if (!f) {
-      // The career says why when it can't: shown for a moment in the tip by the dot.
+    if (!f || (f.kind === 'pourTarget' && f.blocked)) {
+      // The career or field says why when it can't: shown for a moment in the tip by the dot.
       const why = d.use?.()
       if (why) say(why)
       return
@@ -691,7 +700,7 @@ export async function onFoot(d: Deps) {
       case 'cap':
         return 'Hold ' + x + ' Pour fuel'
       case 'pourTarget':
-        return f.blocked ?? 'Hold ' + x + ' Pour fuel into ' + f.name
+        return f.blocked ? x + ' ' + f.blocked : 'Hold ' + x + ' Pour fuel into ' + f.name
       case 'drum':
         return 'Hold ' + x + ' Fill can'
       case 'wheel':
@@ -1045,11 +1054,8 @@ export async function onFoot(d: Deps) {
     } else if ((i.interactHeld || i.useHeld) && h2?.kind === 'jerrycan' && focus?.kind === 'pourTarget' && !focus.blocked && h2.fuel > 0) {
       pouring = 2
       if (pourBlend > 0.7) {
-        const pt = d.pourTarget?.(eye, lookDir(rayDir))
-        if (pt && !pt.blocked) {
-          const added = pt.add(Math.min(h2.fuel, pourRate * dt))
-          h2.fuel = Math.max(0, h2.fuel - added)
-        }
+        const added = focus.add(Math.min(h2.fuel, pourRate * dt))
+        h2.fuel = Math.max(0, h2.fuel - added)
       }
     }
     const filling = (i.interactHeld || i.useHeld) && h2?.kind === 'jerrycan' && focus?.kind === 'drum' && h2.fuel < canCapacity

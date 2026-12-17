@@ -22,6 +22,13 @@ export const tankLimit = (longRange: boolean) => (longRange ? cub.longRangeFuelL
 const cleanWater = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(100, v) : 0)
 const cleanTank = (v: unknown, max: number) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(0, v)) : undefined
+export function readFuel(raw: unknown, longRange: boolean): [number, number] | undefined {
+  if (!Array.isArray(raw) || raw.length !== 2) return undefined
+  const max = tankLimit(longRange)
+  const left = cleanTank(raw[0], max)
+  const right = cleanTank(raw[1], max)
+  return left !== undefined && right !== undefined ? [left, right] : undefined
+}
 const cleanCharge = (v: unknown, wear: SystemsWear) => {
   if (typeof v !== 'number' || !Number.isFinite(v)) return undefined
   const full = capacity(wear)
@@ -34,17 +41,18 @@ export function pull(career: Career, machine?: Machine) {
   const wear = readWear(machine.wear)
   const lineWater = machine.fuel ? cleanWater(machine.fuel.water) : cleanWater(career.state.plane.lineWater)
   const charge = machine.electrics ? cleanCharge(machine.electrics.charge, wear) : career.state.plane.charge
-  const maxTank = tankLimit(career.kit.longRange)
-  const left = cleanTank(machine.fuel?.left, maxTank)
-  const right = cleanTank(machine.fuel?.right, maxTank)
+  const hasTanks = machine.fuel !== undefined && typeof machine.fuel.left === 'number' && typeof machine.fuel.right === 'number'
+  const fuel = hasTanks
+    ? readFuel([machine.fuel!.left, machine.fuel!.right], career.kit.longRange)
+    : readFuel(career.state.plane.fuel, career.kit.longRange)
   const plane = { ...career.state.plane, wear }
   if (lineWater > 0) plane.lineWater = lineWater
   else delete plane.lineWater
   if (charge !== undefined && charge < capacity(wear) - 1e-6) plane.charge = charge
   else delete plane.charge
-  if (left !== undefined && right !== undefined) {
-    plane.fuel = [left, right]
-    career.state.fuelL = left + right
+  if (fuel !== undefined) {
+    plane.fuel = fuel
+    if (hasTanks) career.state.fuelL = fuel[0] + fuel[1]
   } else delete plane.fuel
   career.state.plane = plane
 }
@@ -56,13 +64,12 @@ export function push(career: Career, machine?: Machine) {
   if (machine.fuel) {
     machine.fuel.water = cleanWater(career.state.plane.lineWater)
     if (typeof machine.fuel.left === 'number' && typeof machine.fuel.right === 'number') {
-      const maxTank = tankLimit(career.kit.longRange)
-      const saved = career.state.plane.fuel
+      const saved = readFuel(career.state.plane.fuel, career.kit.longRange)
       if (saved) {
-        machine.fuel.left = cleanTank(saved[0], maxTank) ?? machine.fuel.left
-        machine.fuel.right = cleanTank(saved[1], maxTank) ?? machine.fuel.right
+        machine.fuel.left = saved[0]
+        machine.fuel.right = saved[1]
       } else if (Number.isFinite(career.state.fuelL)) {
-        const half = Math.min(maxTank, Math.max(0, career.state.fuelL / 2))
+        const half = Math.min(tankLimit(career.kit.longRange), Math.max(0, career.state.fuelL / 2))
         machine.fuel.left = half
         machine.fuel.right = half
       }
@@ -79,6 +86,7 @@ export function refuel(career: Career, liters: number, placeId: string, machine?
   pull(career, machine)
   const cost = career.refuel(liters, placeId)
   push(career, machine)
+  pull(career, machine)
   return cost
 }
 

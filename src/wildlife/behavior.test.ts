@@ -321,4 +321,26 @@ describe('herds, scavengers and robustness', () => {
     ravens.forEach((a, k) => expect(Math.abs(a.yaw - yaw[k])).toBeGreaterThan(Math.PI * 2))
     wildlife.dispose()
   })
+  it('wraps continuous multi-day hours for daylight eagles and twilight spawns', () => {
+    expect(habitat(20, 40, 0.05, 0.4, 19, 0.02)).toBe('eagle')
+    expect(habitat(20, 40, 0.05, 0.4, 43, 0.02)).toBe('eagle')
+    expect(habitat(20, 10, 0.05, 0.5, 19, 0.55)).toBe('bear')
+    expect(habitat(20, 10, 0.05, 0.5, 43, 0.55)).toBe('bear')
+  })
+  it('waits for notifyShot rather than startling during pellet ray tests', () => {
+    const herd = Array.from({ length: 40 }, (_, i) => populate(i + 50, 0, 18, land, clearings())).find(
+      (a) => a.length > 6,
+    )!
+    const view = camera()
+    view.position.copy(herd[0].p).add(new T.Vector3(0, 1.7, 90))
+    const wildlife = createWildlife(scene(), land)
+    wildlife.update(0, view, plane, true, 18)
+    const origin = new T.Vector3(herd[0].p.x + 60, herd[0].p.y + 1.5, herd[0].p.z)
+    wildlife.target.test(origin, new T.Vector3(0, 1, 0), 120)
+    const band = loaded(wildlife, view.position).filter((a) => a.p.distanceTo(herd[0].p) < 40)
+    expect(band.some((a) => a.brain.action === 'flee')).toBe(false)
+    wildlife.notifyShot(origin.x, origin.z)
+    expect(band.every((a) => a.brain.action === 'flee')).toBe(true)
+    wildlife.dispose()
+  })
 })

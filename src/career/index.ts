@@ -192,6 +192,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   let hovered: Target | undefined
   let chatterIn = 40
   const heard = new Set<string>()
+  const recent: string[] = [] // the last few chatter calls, so the next says something else
   let dirty = { board: true, money: true, log: true, plane: true, memory: true, calendar: true, pad: true }
   let saveIn = 0
   let lastDay = -1
@@ -493,8 +494,10 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       if (chatterIn < 0) {
         const r = rng(mix(model.state.seed, 'chatter', Math.floor(model.state.minutes)))
         chatterIn = 45 + r() * 70
-        const line = chatter(r, places, model.state.minutes, model.weatherAt.bind(model), model.state.memory, squawks(model.state.plane).length > 0, heard)
+        const line = chatter(r, places, model.state.minutes, model.weatherAt.bind(model), model.state.memory, squawks(model.state.plane), heard, recent)
         if (line.once) heard.add(line.once)
+        recent.push(line.key)
+        if (recent.length > 6) recent.shift()
         const from = typeof line.from === 'object' ? line.from : line.from === 'base' ? { x: model.base.x, z: model.base.z } : 'sky'
         radio.say({ speaker: line.speaker, text: line.text, from, urgent: false })
       }

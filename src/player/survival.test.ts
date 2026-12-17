@@ -1,6 +1,8 @@
-import { describe, expect, test } from 'vitest'
+import * as T from 'three'
+import { describe, expect, test, vi } from 'vitest'
 import { createMachines, type Weather } from '../build/machines'
 import { blueprint, emptyField, place, remember, toWorld, type FieldState } from '../build/state'
+import { breath } from './breath'
 import { body, coldHarm, cues, effort, type Exposure, fresh, healing, heatFlows, readSurvival, rested, sheltered, stepSurvival, type Survival, warmth } from './survival'
 
 const open = (over: Partial<Exposure> = {}): Exposure => ({
@@ -266,5 +268,46 @@ describe('heat from what the pilot built', () => {
     expect(warm.coreTempC).toBeGreaterThan(cold.coreTempC + 0.2)
     expect(warm.wetness).toBeLessThan(cold.wetness - 0.1)
     expect(warm.chill).toBeLessThan(cold.chill)
+  })
+
+  test('wading in cold water never qualifies as warm shelter even in calm sunlight', () => {
+    const wading = open({ airTempC: 14.5, windMs: 0, rain: 0, snow: 0, immersion: 0.2, waterTempC: 3, radiantWm2: 140 })
+    const hypothermic: Survival = { wetness: 1, chill: 0.9, coreTempC: 34.7, exertion: 0 }
+    expect(warmth(wading)).toBe(0)
+    expect(coldHarm(hypothermic, wading)).toBeGreaterThan(0.1)
+    expect(healing(hypothermic, wading)).toBeLessThan(0.2)
+    expect(warmth({ ...wading, immersion: Number.NaN })).toBe(0)
+  })
+
+  test('breath cycle ignores non-finite and non-positive dt without poisoning subsequent frames', () => {
+    vi.stubGlobal('document', {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          createRadialGradient: () => ({ addColorStop() {} }),
+          fillStyle: null,
+          fillRect() {},
+        }),
+      }),
+    })
+    try {
+      const scene = new T.Scene()
+      const cam = new T.PerspectiveCamera()
+      const puffs = breath(scene)
+      const wind = { x: 0, z: 0 }
+      puffs.update(0.5, cam, 0.5, 0, 24, 0.5, wind)
+      const before = puffs.cycle
+      expect(before).toBeCloseTo(0.2, 6)
+      for (const bad of [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN, 0, -1]) {
+        puffs.update(bad, cam, 0.5, 0, 24, 0.5, wind)
+        expect(puffs.cycle).toBe(before)
+      }
+      puffs.update(0.5, cam, 0.5, 0, 24, 0.5, wind)
+      expect(puffs.cycle).toBeCloseTo(0.4, 6)
+      puffs.dispose()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

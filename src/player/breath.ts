@@ -53,23 +53,27 @@ export function breath(scene: T.Scene) {
      * minute; heave: 0–1 how deep each one is, from the work and the debt from it.
      */
     update(dt: number, camera: T.Camera, breathe: number, steam: number, rate: number, heave: number, wind: { x: number; z: number }) {
+      if (!Number.isFinite(dt) || dt <= 0) return
       camera.getWorldDirection(fwd)
       // About sixteen breaths a minute at rest, near forty spent; each exhale lasts about a second.
-      if (dt > 0 && rate > 0) cycle = (cycle + (dt * rate) / 60) % 1
-      if (breathe > 0.02 && cycle < 0.3 && Math.random() < dt * 14) {
+      if (Number.isFinite(rate) && rate > 0) cycle = (cycle + (dt * rate) / 60) % 1
+      const safeHeave = Number.isFinite(heave) ? Math.max(0, Math.min(1, heave)) : 0
+      const safeBreathe = Number.isFinite(breathe) ? breathe : 0
+      const safeSteam = Number.isFinite(steam) ? steam : 0
+      if (safeBreathe > 0.02 && cycle < 0.3 && Math.random() < dt * 14) {
         const at = camera.position.clone().addScaledVector(fwd, 0.16).add(down.set(0, -0.07, 0))
-        const vel = fwd.clone().multiplyScalar(0.5 + 0.4 * heave).add(new T.Vector3(wind.x * 0.3, 0.06, wind.z * 0.3))
+        const vel = fwd.clone().multiplyScalar(0.5 + 0.4 * safeHeave).add(new T.Vector3(wind.x * 0.3, 0.06, wind.z * 0.3))
         // A hard-breathing pilot blows bigger, denser clouds.
-        emit(at, vel, 1.1 + 0.6 * Math.random(), 0.06 * (1 + 0.5 * heave), 0.32 * (1 + 0.4 * heave), 0.22 * breathe * (1 + 0.5 * heave), 0xe8edf0)
+        emit(at, vel, 1.1 + 0.6 * Math.random(), 0.06 * (1 + 0.5 * safeHeave), 0.32 * (1 + 0.4 * safeHeave), 0.22 * safeBreathe * (1 + 0.5 * safeHeave), 0xe8edf0)
       }
       // Steam curls up off the chest and arms, into the bottom of the view.
       steamClock += dt
-      if (steam > 0.02 && steamClock > 0.12 / steam) {
+      if (safeSteam > 0.02 && steamClock > 0.12 / safeSteam) {
         steamClock = 0
         const side = (Math.random() - 0.5) * 0.5
         const right = new T.Vector3(-fwd.z, 0, fwd.x).normalize()
         const at = camera.position.clone().addScaledVector(fwd, 0.3).addScaledVector(right, side).add(down.set(0, -0.5, 0))
-        emit(at, new T.Vector3(wind.x * 0.1, 0.25 + Math.random() * 0.15, wind.z * 0.1), 1.6, 0.08, 0.25, 0.14 * steam, 0xf4f1ea)
+        emit(at, new T.Vector3(wind.x * 0.1, 0.25 + Math.random() * 0.15, wind.z * 0.1), 1.6, 0.08, 0.25, 0.14 * safeSteam, 0xf4f1ea)
       }
       for (const p of puffs) {
         if (!p.sprite.visible) continue

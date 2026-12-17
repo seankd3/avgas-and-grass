@@ -188,10 +188,16 @@ export type Cues = ReturnType<typeof cues>
 /** The cues of a warm, rested body. */
 export const rested = (): Cues => cues(fresh(), { airTempC: 20, radiantWm2: 0 })
 
-/** Out of the wind and the wet, and warmed: 0 in the open, 1 in a heated cabin or beside a stove. */
-export function warmth(e: Pick<Exposure, 'airTempC' | 'windMs' | 'rain' | 'snow' | 'radiantWm2'>): number {
+/** Out of the wind and the wet, and warmed: 0 in the open or in water, 1 in a heated cabin or beside a stove. */
+export function warmth(
+  e: Pick<Exposure, 'airTempC' | 'windMs' | 'rain' | 'snow' | 'radiantWm2'> & { immersion?: number },
+): number {
   if (!Number.isFinite(e.airTempC)) return 0
-  const roofed = finite(e.windMs, Infinity) < 0.6 && !(finite(e.rain, 1) > 0.01) && !(finite(e.snow, 1) > 0.01)
+  const roofed =
+    finite(e.windMs, Infinity) < 0.6 &&
+    !(finite(e.rain, 1) > 0.01) &&
+    !(finite(e.snow, 1) > 0.01) &&
+    !(finite(e.immersion ?? 0, 1) > 0.01)
   return roofed ? Math.max(smooth(10, 20, e.airTempC), smooth(60, 200, finite(e.radiantWm2, 0))) : 0
 }
 

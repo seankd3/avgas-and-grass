@@ -121,9 +121,8 @@ export function readDrive(t: Tool, v?: unknown, hasTank = false): Drive {
 export function readFloor(v: unknown): Floor {
   const floor: Floor = {}
   for (const t of tools) {
-    if (t === 'generator') continue
     const d = readDrive(t, (v as Floor | null)?.[t])
-    if (t !== 'bench') d.lead = { panel: mains, kind: 'heavy' }
+    if (t !== 'bench' && t !== 'generator') d.lead = { panel: mains, kind: 'heavy' }
     floor[t] = d
   }
   return floor

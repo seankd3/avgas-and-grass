@@ -42,18 +42,21 @@ export type Outfit = {
 }
 // Without the real floor plan, the bay's half-diagonal from its centre.
 export const inHangar = (d: Outfit, at: Point) => d.inHangar?.(at) ?? distance(d.home, at) <= 15
-/** The hangar bay's floor plus an apron in front of its open door, which faces the runway (+across). */
+/** The hangar bay's floor plus an apron in front of its open central doorway (+across). */
 export function bayFloor(
   strip: { x: number; z: number; cos: number; sin: number },
-  bay: { x: number; z: number; width: number; depth: number },
+  bay: { x: number; z: number; width: number; depth: number; doorWidth?: number },
   apron = 2.5,
 ) {
+  const halfDoor = (bay.doorWidth ?? 4.6) / 2
   return (at: Point) => {
     const dx = at.x - strip.x,
       dz = at.z - strip.z
     const across = dx * strip.cos + dz * strip.sin - bay.x
     const along = dz * strip.cos - dx * strip.sin - bay.z
-    return Math.abs(along) <= bay.depth / 2 && across >= -bay.width / 2 && across <= bay.width / 2 + apron
+    const inside = Math.abs(along) <= bay.depth / 2 && across >= -bay.width / 2 && across <= bay.width / 2
+    const doorway = apron > 0 && Math.abs(along) <= halfDoor && across > bay.width / 2 && across <= bay.width / 2 + apron
+    return inside || doorway
   }
 }
 export const homeFuelPrice = (m: Career) => m.fuelPrice(m.base.id) ?? 1.05

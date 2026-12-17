@@ -406,7 +406,7 @@ export function shopEffects(
         else if (s.tool === 'press') v.work.position.y = -progress * 0.013
       }
       const dist = 1 / (1 + distance2 * 0.045)
-      const cutting = r?.load ? 1 : 0
+      const cutting = r?.load && (s.tool === 'welder' ? feedRate(s, r) > 0 : d.rpm > 0) ? 1 : 0
       // A petrol engine is heard by its crankshaft, whatever it drives: a generator's alternator
       // or a self-powered drill, lathe, mill or welder that draws nothing from the panel.
       const petrolDriven = s.custom ? petrol(s.custom) : s.tool === 'generator'

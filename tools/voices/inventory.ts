@@ -169,8 +169,15 @@ export function inventory(): Item[] {
       for (let i = 0; i < 120; i++) {
         const r = rng(70001 + w * 997 + t * 131 + i * 17)
         const work = allWork.slice((i * 3) % allWork.length, ((i * 3) % allWork.length) + 3)
-        // Vary whether pass/mine/base are included or filtered by shifting place emphasis.
-        const observe = (p: Place) => (i % 3 === 0 && /\bpass\b/i.test(p.name) ? baseObs : obs)
+        // Vary whether pass/mine/base are isolated so place-specific lines (pass rotor, mine lifting/cold) are all hit.
+        const observe = (p: Place) =>
+          i % 4 === 0 && /\bpass\b/i.test(p.name)
+            ? baseObs
+            : i % 4 === 1
+              ? p.type === 'mine'
+                ? obs
+                : baseObs
+              : obs
         recordChatter(chatter(r, places, times[t], observe, [], work))
       }
     }

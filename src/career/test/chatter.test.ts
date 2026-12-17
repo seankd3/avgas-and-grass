@@ -133,7 +133,16 @@ describe('chatter', () => {
 
   it('copes with no places and with weather it cannot read', () => {
     expect(chatter(rng(1), [], noon, weather(), [], true)).toMatchObject({ speaker: 'marge', from: 'base' })
-    const broken = weather({}, { windX: NaN, windZ: Infinity, gusts: NaN, visibilityM: NaN, ceilingM: NaN, temperatureC: NaN, rain: NaN })
+    const broken = weather({}, { windX: NaN, windZ: Infinity, gusts: NaN, visibilityM: NaN, ceilingM: NaN, temperatureC: NaN, rain: NaN, trend: undefined as never })
     for (const c of calls(broken, noon, true, 200)) expect(c.text).not.toMatch(/NaN|undefined|Infinity/)
+  })
+
+  it('does not report fair skies in haze and never claims false visibility miles', () => {
+    const hazy = weather({}, { visibilityM: 6563, cover: 0.2, windX: 2, windZ: 1, rain: 0, snow: 0 })
+    expect(topic(calls(hazy, noon, false, 300), 'fair')).toEqual([])
+    const crisp = weather({}, { visibilityM: 15000, cover: 0.1, windX: 2, windZ: 1, rain: 0, snow: 0 })
+    const fairCalls = topic(calls(crisp, noon, false, 300), 'fair')
+    expect(fairCalls.length).toBeGreaterThan(0)
+    for (const c of fairCalls) expect(c.text).not.toMatch(/fifty miles/i)
   })
 })

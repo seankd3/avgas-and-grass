@@ -217,6 +217,7 @@ export const highCountry = /* glsl */ `
     fracture = mix(fracture,snowNormal,snow);
     stone = mix(stone,crust,snow)*(1.-.18*hollow)*(1.-.24*chute*(1.-snow));
     soil = mix(soil,stone,rock);
+    snow *= rock;
   }
   if(extent>0.){
     // Follow the valley bend in land.ts. Bow the transverse bands

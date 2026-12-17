@@ -9,15 +9,10 @@ import { silhouette } from '../wildlife/distance'
 // coordinates. Only the third vertex bends. The roots stay fixed.
 export function grass(scene: T.Scene) {
   const plots = scene.children.filter(
-    (o): o is T.Mesh<T.BufferGeometry, T.MeshBasicMaterial> =>
+    (o): o is T.Mesh<T.BufferGeometry, T.MeshLambertMaterial> =>
       o instanceof T.Mesh &&
-      o.renderOrder === 2 &&
-      o.material instanceof T.MeshBasicMaterial &&
-      o.material.vertexColors &&
-      !o.geometry.index &&
-      !o.geometry.hasAttribute('normal') &&
-      !!o.geometry.boundingSphere &&
-      !o.geometry.hasAttribute('uv'),
+      o.userData.shoulderGrass === true &&
+      o.material instanceof T.MeshLambertMaterial,
   )
   const original = plots[0]?.material
   if (!original) return

@@ -156,12 +156,6 @@ export function ignitionWork(left: number, right: number, charge: number) {
   return a * b + (a * (1 - b) + b * (1 - a)) * sparkPower(1, charge)
 }
 
-/** Relative humidity from a temperature and dew point, °C (Magnus, Alduchov and Eskridge 1996). */
-export function humidity(temperature: number, dewPoint: number) {
-  const e = (c: number) => Math.exp((17.625 * c) / (c + 243.04))
-  return clamp(e(Math.min(dewPoint, temperature)) / e(temperature))
-}
-
 /**
  * How hard ice builds in the carburettor, 0..1, for the air reaching it: the FAA carburettor
  * icing chart read as bands, worse at glide power where the throttle plate is coldest.

@@ -88,6 +88,7 @@ export function weather(scene: T.Scene, field: T.Texture) {
   const sound = weatherAudio(system)
   // main disposes scene materials when live play replaces this world.
   dome.sky.material.addEventListener('dispose', () => {
+    glass.dispose()
     sound.dispose()
     field.dispose()
     sun.shadow.dispose()

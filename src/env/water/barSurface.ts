@@ -1,16 +1,5 @@
-import { braidCenters, smooth } from '../../land'
-
-// Gravel bars between Split Tail's three braids. The channel alignment is
-// the one land.ts uses for the signed bank (see braidCenters), so every bar
-// is measured from the same water edge the terrain and water meshes use.
-// barSurface.test.ts keeps the two in step.
-export const braidAxis = { x: -8700, swing: 530, period: 850, rise: [-800, 2200], fall: [5200, 10000] }
-export const braidMouth = { start: 9600, end: 16000, widen: 860 }
-export const braids = [
-  { offset: 330, amp: 175, period: 345, half: 97 },
-  { offset: -305, amp: -166, period: 490, half: 67 },
-  { offset: -175, amp: 100, period: 510, half: 39 },
-]
+import { braidAxis, braidCenters, braidMouth, braids, smooth } from '../../land'
+export { braidAxis, braidMouth, braids }
 
 // GLSL float literals. Negatives get parentheses so `x-${f(-1)}` never
 // becomes a decrement.

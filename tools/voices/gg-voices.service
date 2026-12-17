@@ -9,8 +9,8 @@ After=network-online.target tailscaled.service
 
 [Service]
 WorkingDirectory=%h/gg/voices
-Environment=GG_TTS_THREADS=3 HF_HUB_OFFLINE=1 GG_TTS_DEVICE=cuda GG_TTS_IDLE=90
-ExecStart=%h/gg/voices/.venv/bin/python -I %h/gg/voices/tools/kokoro.py serve 100.102.150.104 8796
+Environment=GG_TTS_THREADS=3 HF_HUB_OFFLINE=1 GG_TTS_DEVICE=cuda GG_TTS_IDLE=90 GG_TTS_HOST=127.0.0.1 GG_TTS_PORT=8796
+ExecStart=%h/gg/voices/.venv/bin/python -I %h/gg/voices/tools/kokoro.py serve ${GG_TTS_HOST} ${GG_TTS_PORT}
 Nice=5
 MemoryMax=3G
 Restart=on-failure

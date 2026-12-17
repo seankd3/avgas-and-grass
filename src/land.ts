@@ -263,14 +263,18 @@ export function barren(x: number, z: number) {
     )
   })
 }
+export const braidAxis = { x: -8700, swing: 530, period: 850, rise: [-800, 2200], fall: [5200, 10000] } as const
+export const braidMouth = { start: 9600, end: 16000, widen: 860 } as const
+export const braids = [
+  { offset: 330, amp: 175, period: 345, half: 97 },
+  { offset: -305, amp: -166, period: 490, half: 67 },
+  { offset: -175, amp: 100, period: 510, half: 39 },
+] as const
+
 export function braidCenters(z: number) {
-  const spread = smooth(-800, 2200, z) * smooth(10000, 5200, z)
-  const center = blend(westernRiver(z), -8700, spread)
-  return [
-    center + spread * (330 + 175 * sin(z / 345)),
-    center - spread * (305 + 166 * sin(z / 490)),
-    center + spread * (100 * sin(z / 510) - 175),
-  ]
+  const spread = smooth(braidAxis.rise[0], braidAxis.rise[1], z) * smooth(braidAxis.fall[1], braidAxis.fall[0], z)
+  const center = blend(westernRiver(z), braidAxis.x, spread)
+  return braids.map((b) => center + spread * (b.offset + b.amp * sin(z / b.period)))
 }
 
 export function bank(x: number, z: number) {
@@ -304,8 +308,8 @@ export function tidalLake(x: number, z: number) {
     if (lake <= 0) return true
     if (lake < 120) {
       const [east, west, middle] = braidCenters(z)
-      const braids = Math.min(Math.abs(x - east) - 97, Math.abs(x - west) - 67, Math.abs(x - middle) - 39)
-      if (lake < braids) return true
+      const braided = Math.min(Math.abs(x - east) - braids[0].half, Math.abs(x - west) - braids[1].half, Math.abs(x - middle) - braids[2].half)
+      if (lake < braided) return true
     }
     return false
   }
@@ -337,12 +341,12 @@ function surveyBank(x: number, z: number) {
     const lake = loonShore(x, z)
     if (z < western.join) return Math.min(trunk, headBank(western, x, z))
     const [east, west, middle] = braidCenters(z)
-    const braids = Math.min(
-      Math.abs(x - east) - 97,
-      Math.abs(x - west) - 67,
-      Math.abs(x - middle) - 39,
+    const braided = Math.min(
+      Math.abs(x - east) - braids[0].half,
+      Math.abs(x - west) - braids[1].half,
+      Math.abs(x - middle) - braids[2].half,
     )
-    return Math.min(coast, cape, lake, trunk, braids - smooth(9600, 16000, z) * 860)
+    return Math.min(coast, cape, lake, trunk, braided - smooth(braidMouth.start, braidMouth.end, z) * braidMouth.widen)
   }
   if (z < eastern.join) return Math.min(trunk, headBank(eastern, x, z))
   return Math.min(coast, trunk, Math.abs(x - easternRiver(z)) - 74 - 980 * smooth(10300, 17400, z))

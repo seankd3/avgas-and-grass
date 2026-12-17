@@ -24,6 +24,7 @@ export function shadeField(
   texture.minFilter = T.LinearMipmapLinearFilter
   texture.magFilter = T.LinearFilter
   const shadow = new T.Vector3()
+  const bakedSun = new T.Vector3(NaN, NaN, NaN)
   const owners = new Map<number, number>()
   const slotHasShade = new Uint8Array(side * side)
   const offsets: { i: number; j: number; distance: number }[] = []
@@ -131,6 +132,12 @@ export function shadeField(
     texture,
     pending: () => offsets.length - cursor + Number(dirtyOuter > 0),
     update(p: T.Vector3) {
+      shadow.set(sunlight.x, Math.max(0.16, sunlight.y), sunlight.z).normalize()
+      if (!(bakedSun.dot(shadow) >= 0.999)) {
+        bakedSun.copy(shadow)
+        owners.clear()
+        cursor = 0
+      }
       const u = Math.floor(p.x / plotSize),
         v = Math.floor(p.z / plotSize)
       if (last !== u * 1024 + v) {

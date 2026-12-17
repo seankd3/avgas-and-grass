@@ -36,7 +36,7 @@ git -C ~/Projects/gravel-and-gasoline-live bundle create /tmp/gg.bundle refs/hea
 ssh sean-desktop 'mkdir -p ~/gg/evolution'
 scp /tmp/gg.bundle sean-desktop:gg/evolution/
 ssh sean-desktop 'cd ~/gg/evolution && rm -rf repo && git clone -q gg.bundle repo && cd repo && git checkout -q live && ln -s ~/gg/base/node_modules node_modules'
-rsync -a ~/.t3/worktrees/gg-evolution/tools/ sean-desktop:gg/evolution/repo/tools/
+rsync -a tools/ sean-desktop:gg/evolution/repo/tools/
 rsync -a ~/Projects/gravel-and-gasoline-live/.live/tracks/ sean-desktop:gg/evolution/repo/.live/tracks/
 ```
 

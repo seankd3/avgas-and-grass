@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { altitude, approach, bank, stripDistance, strips, tidalLake } from '../land'
+import { altitude, approach, bank, stakedStrip, stripDistance, strips, tidalLake } from '../land'
 import { freshwaterKind, inland, loadRegion } from '../worldsim'
 import { terrainPatch } from '../env/perimeter'
 import { channelGeometry } from '../env/water/channel'
@@ -294,6 +294,18 @@ describe('surveyed valley', () => {
       batch.dispose()
       material.dispose()
       trim.dispose()
+    }
+  })
+
+  it('ignores user-staked strips when validating wilderness site footprints', () => {
+    const first = generateSites()[0]
+    const staked = stakedStrip('Field Clearing', 'grass', first.x + 80, first.z, 220, 20, first.y, 0)
+    strips.push(staked)
+    try {
+      expect(() => generateSites()).not.toThrow()
+    } finally {
+      const idx = strips.indexOf(staked)
+      if (idx >= 0) strips.splice(idx, 1)
     }
   })
 })

@@ -291,9 +291,10 @@ export class Plane {
     this.sim.track.reset()
   }
   reset(from = 0, approach = false) {
-    const s = strips[from] ?? strips[0]
-    this.destination = from === 0 ? 1 : 0
-    const sign = from === 0 ? 1 : -1
+    const origin = strips[from] ? from : 0
+    const s = strips[origin]
+    this.destination = origin === 0 ? 1 : 0
+    const sign = origin === 0 ? 1 : -1
     const start = localPoint(s, 0, sign * (s.length / 2 - 46))
     this.x = start.x
     this.z = start.z
@@ -339,6 +340,8 @@ export class Plane {
       this.vz = -horiz * Math.cos(this.heading)
       this.vy = this.speed * Math.sin(path)
       this.pitch = path + t.alpha
+    } else if (s.staked) {
+      this.place(start.x, start.z, this.heading)
     }
   }
   // The steady state for straight flight at true airspeed `speed` (m/s) on flight path `path` (rad)

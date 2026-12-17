@@ -368,7 +368,16 @@ describe('ground handling', () => {
       p.reset(i, true)
       expect(p.destination).toBe(0)
       expect(p.target).toBe(strips[0])
-      expect(Number.isFinite(p.x) && Number.isFinite(p.z) && Number.isFinite(p.vx) && Number.isFinite(p.vz)).toBe(true)
+      // Approach velocity points toward the destination strip along its centerline.
+      const toDestX = strips[0].x - p.x,
+        toDestZ = strips[0].z - p.z
+      expect(p.vx * toDestX + p.vz * toDestZ).toBeGreaterThan(0)
     }
+    // Out-of-bounds strip index (e.g. a dismantled staked strip) falls back cleanly to Spruce Creek -> Otter Bar.
+    p.reset(999, false)
+    expect(p.destination).toBe(1)
+    expect(p.target).toBe(strips[1])
+    expect(p.heading).toBeCloseTo(strips[0].heading, 6)
+    expect(p.z).toBeGreaterThan(strips[0].z)
   })
 })

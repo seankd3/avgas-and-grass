@@ -573,9 +573,13 @@ on('resize', resize)
 function visible(id: string, show: boolean) {
   $(id).hidden = !show
 }
+let interpolate = false,
+  lag = 0
 function setMode(next: Mode) {
   world.resetReadiness?.()
   frozen = false
+  interpolate = false
+  lag = 0
   mode = next
   modal = ''
   keys.clear()
@@ -611,6 +615,7 @@ function home() {
   world.weather.resetAircraft()
   career.resetFlight()
   p.reset()
+  aircraftModel.place(p)
   dog.reset()
   syncLoad()
   cockpit = false
@@ -625,7 +630,7 @@ function resetSystems(how: Start) {
 }
 function launch(origin = 0, approach = false, how = start) {
   onFoot.body.reset()
-  from = origin
+  from = strips[origin] ? origin : 0
   practice = approach
   // A landing approach always begins with the engine running.
   start = approach ? 'running' : how
@@ -1666,9 +1671,7 @@ let fps = 60,
   cpuMs = 0 // time spent in frame() on the main thread, to tell CPU-bound from GPU-bound
 const prevRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() },
   physRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() }
-let interpolate = false
 let last = performance.now(),
-  lag = 0,
   hudTimer = 0
 // The sound follows the systems' engine: its rpm, firing, starter and warmth.
 const engineOut: EngineOutput = {
@@ -1753,17 +1756,22 @@ function frame(now: number) {
       lag += dt
       while (lag >= step && !modal) {
         // Keep the last two physics poses; the drawn pose from the previous frame is interpolated.
-        prevRoot.position.copy(physRoot.position)
-        prevRoot.quaternion.copy(physRoot.quaternion)
-        tick()
-        physRoot.position.copy(aircraftModel.root.position)
-        physRoot.quaternion.copy(aircraftModel.root.quaternion)
-        if (!interpolate) {
+        const flying = mode === 'flight'
+        if (flying) {
           prevRoot.position.copy(physRoot.position)
           prevRoot.quaternion.copy(physRoot.quaternion)
         }
+        tick()
+        if (flying && mode === 'flight') {
+          physRoot.position.copy(aircraftModel.root.position)
+          physRoot.quaternion.copy(aircraftModel.root.quaternion)
+          if (!interpolate) {
+            prevRoot.position.copy(physRoot.position)
+            prevRoot.quaternion.copy(physRoot.quaternion)
+          }
+          interpolate = true
+        }
         lag -= step
-        interpolate = true
       }
     }
   } else lag = 0

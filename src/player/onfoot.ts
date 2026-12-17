@@ -12,7 +12,7 @@ import { particles, sounds } from './effects'
 import { fittings, type Doors } from './fittings'
 import { shiftIn, type Station } from '../career/loadsheet'
 import { kitAboard, layout, reconcile, type FreightPort, type Load } from './freight'
-import { avgasKgPerL, canCapacity, fill, fillTanks, gallon, pour, tankCapacity, type Tanks } from './fuel'
+import { avgasKgPerL, canCapacity, fill, fillTanks, gallon, pour, pourRate, tankCapacity, type Tanks } from './fuel'
 import { busy, newGun, rounds, specs, update as updateGun, type Gun, type GunKind } from './guns'
 import { Controls, type Intent } from './input'
 import * as I from './inventory'
@@ -49,6 +49,8 @@ export type Deps = {
   cabin: (inside: boolean) => void // show the cabin interior instead of the exterior
   pause: () => void
   tanks: () => Tanks // the aircraft's wing tanks in litres, owned by src/systems
+  tankCapacityL?: () => number // per-wing tank capacity in litres (long-range tip tanks expand this)
+  pourTarget?: (eye: T.Vector3, dir: T.Vector3) => { name: string; add(litres: number): number; blocked?: string } | undefined
   use?: () => string | null | void // the use button when nothing here is under the dot; a reason when it fails
   usable?: () => boolean // whether `use` has something under the dot (the career's slips and loads)
   fueled?: (liters: number) => void // avgas drawn from a drum into a can, to be paid for
@@ -124,6 +126,7 @@ type Focus =
   | { kind: 'board' }
   | { kind: 'stow' }
   | { kind: 'cap'; tank: 0 | 1 }
+  | { kind: 'pourTarget'; name: string; blocked?: string }
   | { kind: 'drum' }
   | { kind: 'wheel' }
   | { kind: 'sump' }
@@ -197,6 +200,7 @@ export async function onFoot(d: Deps) {
   // The wing tanks belong to the aircraft's systems (src/systems); pouring and the career's fuel
   // stand change them in place. Read through the getter, since a systems reset replaces them.
   const tanks = () => d.tanks()
+  const tankCap = () => d.tankCapacityL?.() ?? tankCapacity
   const items = new Map<string, Item>()
   // The career's freight as it last listed it, and the revision of that list.
   const loads = new Map<string, Load>()
@@ -599,6 +603,10 @@ export async function onFoot(d: Deps) {
         if (Math.hypot(cap.x - e.x, cap.z - e.z) < 1.9) consider({ kind: 'cap', tank: i }, cap, 0.45, 2.6, 'plane')
       }
       for (const drum of drums) consider({ kind: 'drum' }, tmp2.set(...drum).clone(), 0.45, 2.2, 'obstacle')
+      if (!best) {
+        const pt = d.pourTarget?.(e, dir)
+        if (pt) best = { kind: 'pourTarget', name: pt.name, blocked: pt.blocked }
+      }
     }
     for (const w of anchors.wheels) consider({ kind: 'wheel' }, d.root.localToWorld(tmp2.set(...w)).clone(), 0.42, 2.2, 'plane')
     // The gascolator drain, low under the cowl: arms full of a load can't reach it.
@@ -682,6 +690,8 @@ export async function onFoot(d: Deps) {
       }
       case 'cap':
         return 'Hold ' + x + ' Pour fuel'
+      case 'pourTarget':
+        return f.blocked ?? 'Hold ' + x + ' Pour fuel into ' + f.name
       case 'drum':
         return 'Hold ' + x + ' Fill can'
       case 'wheel':
@@ -1028,9 +1038,18 @@ export async function onFoot(d: Deps) {
       pouring = focus.tank
       if (pourBlend > 0.7) {
         const side = focus.tank === 0 ? 'left' : 'right'
-        const r = pour(h2.fuel, tanks()[side], dt)
+        const r = pour(h2.fuel, tanks()[side], dt, undefined, tankCap())
         h2.fuel = r.can
         tanks()[side] = r.tank
+      }
+    } else if ((i.interactHeld || i.useHeld) && h2?.kind === 'jerrycan' && focus?.kind === 'pourTarget' && !focus.blocked && h2.fuel > 0) {
+      pouring = 2
+      if (pourBlend > 0.7) {
+        const pt = d.pourTarget?.(eye, lookDir(rayDir))
+        if (pt && !pt.blocked) {
+          const added = pt.add(Math.min(h2.fuel, pourRate * dt))
+          h2.fuel = Math.max(0, h2.fuel - added)
+        }
       }
     }
     const filling = (i.interactHeld || i.useHeld) && h2?.kind === 'jerrycan' && focus?.kind === 'drum' && h2.fuel < canCapacity
@@ -1502,11 +1521,13 @@ export async function onFoot(d: Deps) {
     },
     // Both wing tanks as one fuel port (litres), for the career's load sheet and fuel stands.
     tanks: {
-      capacityL: 2 * tankCapacity,
+      get capacityL() {
+        return 2 * tankCap()
+      },
       level: () => tanks().left + tanks().right,
       add(liters: number) {
         const t = tanks()
-        const r = fillTanks(t, liters)
+        const r = fillTanks(t, liters, tankCap())
         t.left = r.tanks.left
         t.right = r.tanks.right
         return r.into

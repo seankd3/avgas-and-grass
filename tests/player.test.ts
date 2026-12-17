@@ -121,6 +121,15 @@ describe('fuel', () => {
     const full = fillTanks({ left: tankCapacity, right: tankCapacity - 1 }, 50)
     expect(full.into).toBeCloseTo(1)
     expect(full.tanks.right).toBeCloseTo(tankCapacity)
+    // Expanded tip tanks accept fuel past the stock 68.1 L limit.
+    const tipCap = 94.5
+    const poured = pour(20, 80, 4, undefined, tipCap)
+    expect(poured.tank).toBeCloseTo(86)
+    expect(poured.spilled).toBe(0)
+    const filled = fillTanks({ left: 80, right: 80 }, 40, tipCap)
+    expect(filled.into).toBeCloseTo(29)
+    expect(filled.tanks.left).toBeCloseTo(tipCap)
+    expect(filled.tanks.right).toBeCloseTo(tipCap)
   })
 })
 

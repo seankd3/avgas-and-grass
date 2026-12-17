@@ -103,7 +103,11 @@ export function shopEffects(
   const block = new T.BoxGeometry()
   const round = new T.CylinderGeometry(1, 1, 1, 16)
   const leads = new Map<string, T.Mesh>()
-  const parts = new Map<string, { root: T.Group; motor: T.Group; lamp: T.Mesh; work: T.Group }>()
+  const parts = new Map<
+    string,
+    { root: T.Group; motor: T.Group; lamp: T.Mesh; work: T.Group; arcFlash?: { mesh: T.Mesh; light: T.PointLight } }
+  >()
+  let arcTime = 0
   const engine = voice(audio),
     cutter = voice(audio)
   function sync() {
@@ -137,6 +141,7 @@ export function shopEffects(
       }
     for (const [id, v] of parts)
       if (!plant.devices.has(id)) {
+        v.arcFlash?.light.dispose()
         group.remove(v.root)
         parts.delete(id)
       }
@@ -175,6 +180,7 @@ export function shopEffects(
       else if (s.tool !== 'generator' && s.tool !== 'welder')
         piece(work, 0.161, 0, 0, 0.055, 0.12, 0.11, false, brass)
     } else if (!manual(s.tool)) lamp.position.fromArray(points[s.tool as keyof typeof points])
+    let arcFlash: { mesh: T.Mesh; light: T.PointLight } | undefined
     if (!s.custom || s.tool === 'welder')
       switch (s.tool) {
         case 'drill':
@@ -207,16 +213,24 @@ export function shopEffects(
         case 'hoist':
           piece(work, 0, 1.25, 0.777, 0.42, 0.36, 0.36, false, brass)
           break
-        case 'welder':
+        case 'welder': {
           piece(work, 0.3, 0.958, 0.09, 0.4, 0.072, 0.17)
-          piece(work, 0.3, 1, 0.09, 0.028, 0.025, 0.025, false, arc)
+          const bead = new T.Mesh(sphere, arc)
+          bead.position.set(0.3, 1, 0.09)
+          bead.visible = false
+          const light = new T.PointLight(0xd8f0ff, 0, 4.5, 2)
+          light.position.copy(bead.position)
+          work.add(bead, light)
+          arcFlash = { mesh: bead, light }
           break
+        }
       }
-    const v = { root, motor, lamp, work }
+    const v = { root, motor, lamp, work, arcFlash }
     parts.set(s.id, v)
     return v
   }
   function update(dt: number, camera: T.Vector3) {
+    arcTime += dt
     let power = 0,
       freq = 0,
       tool = 0,
@@ -230,7 +244,10 @@ export function shopEffects(
       const live = d.rpm > 0 || d.trip || active || (!s.fixed && r?.volts)
       let v = parts.get(s.id)
       if (!live || distance2 > 50 ** 2) {
-        if (v) v.root.visible = false
+        if (v) {
+          v.root.visible = false
+          if (v.arcFlash) v.arcFlash.light.intensity = 0
+        }
         continue
       }
       if (!v) v = motion(s)
@@ -251,15 +268,31 @@ export function shopEffects(
           .set(bench.pose.x - s.pose.x, bench.pose.y - s.pose.y, bench.pose.z - s.pose.z)
           .applyAxisAngle(T.Object3D.DEFAULT_UP, -s.pose.yaw)
         v.work.rotation.y = bench.pose.yaw - s.pose.yaw
-        v.work.children[1].visible = !!r?.load && feedRate(s, r) > 0
-        v.work.children[1].position.x = 0.13 + 0.34 * progress
-      } else if (s.custom) {
-        v.work.position.fromArray(s.custom.head.pose.position)
-        if (s.custom.ram) v.work.translateY(progress * 0.12)
-        else v.work.translateX(-progress * 0.025)
-      } else if (s.tool === 'mill') v.work.position.x = (progress - 0.5) * 0.31
-      else if (s.tool === 'hoist') v.work.position.y = progress * 0.12
-      else if (s.tool === 'press') v.work.position.y = -progress * 0.013
+        if (v.arcFlash) {
+          const strike = !!r?.load && feedRate(s, r) > 0
+          const x = 0.13 + 0.34 * progress
+          v.arcFlash.mesh.visible = strike
+          v.arcFlash.mesh.position.x = x
+          v.arcFlash.light.position.x = x
+          if (strike) {
+            const flicker = 0.5 + 0.5 * Math.sin(arcTime * 73) * Math.cos(arcTime * 41)
+            v.arcFlash.mesh.scale.setScalar(0.45 + 0.5 * flicker)
+            v.arcFlash.light.intensity = 1.8 + 2.8 * flicker
+          } else v.arcFlash.light.intensity = 0
+        }
+      } else {
+        if (v.arcFlash) {
+          v.arcFlash.mesh.visible = false
+          v.arcFlash.light.intensity = 0
+        }
+        if (s.custom) {
+          v.work.position.fromArray(s.custom.head.pose.position)
+          if (s.custom.ram) v.work.translateY(progress * 0.12)
+          else v.work.translateX(-progress * 0.025)
+        } else if (s.tool === 'mill') v.work.position.x = (progress - 0.5) * 0.31
+        else if (s.tool === 'hoist') v.work.position.y = progress * 0.12
+        else if (s.tool === 'press') v.work.position.y = -progress * 0.013
+      }
       const dist = 1 / (1 + distance2 * 0.045)
       if (s.tool === 'generator') {
         const volume = (dist * (0.046 + (0.035 * (r?.watts ?? 0)) / 1500) * d.rpm) / 3600
@@ -285,6 +318,7 @@ export function shopEffects(
       scene.remove(group)
       engine.stop()
       cutter.stop()
+      for (const v of parts.values()) v.arcFlash?.light.dispose()
       for (const m of leads.values()) m.geometry.dispose()
       for (const r of [sphere, block, round, orange, black, steel, brass, green, amber, arc]) r.dispose()
     },

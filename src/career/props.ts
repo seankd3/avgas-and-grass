@@ -23,6 +23,7 @@ export interface CargoPort {
   spawn(c: Cargo, to: string, serial: number): void
   move(c: Cargo): void
   remove(id: string): void
+  attachAircraft?(root: T.Object3D): void
   targets(): Target[]
   update(dt: number, s: { eye?: T.Vector3 }): { id: string; x: number; z: number }[] // walkers' new positions
   dispose(): void
@@ -224,17 +225,24 @@ export function cargoMesh(c: Cargo, to: string, serial: number) {
   return g
 }
 
-// Built-in passengers: they stand where the career says and walk after the player when asked.
+// Built-in passengers: they stand where the career says, walk after the player when asked, and
+// sit visibly in the rear seat once aboard.
 export function builtinCargo(scene: T.Scene, altitude: Altitude): CargoPort {
   const root = new T.Group()
   root.name = 'career-cargo'
   scene.add(root)
-  const items = new Map<string, { group: T.Group; cargo: Cargo; leaving: number }>()
-  const place = (g: T.Group, c: Cargo) => {
-    g.position.set(c.x, Math.max(0, altitude(c.x, c.z)), c.z)
-    g.visible = c.at !== 'aboard' && c.at !== 'waiting' && c.at !== 'lost'
+  const cabin = new T.Group()
+  cabin.name = 'career-passengers'
+  const items = new Map<string, { group: T.Group; seated: T.Group; cargo: Cargo; leaving: number }>()
+  const place = (it: { group: T.Group; seated: T.Group }, c: Cargo) => {
+    it.group.position.set(c.x, Math.max(0, altitude(c.x, c.z)), c.z)
+    it.group.visible = c.at !== 'aboard' && c.at !== 'waiting' && c.at !== 'lost'
+    it.seated.visible = c.at === 'aboard'
   }
   return {
+    attachAircraft(aircraftRoot) {
+      aircraftRoot.add(cabin)
+    },
     spawn(c, to, serial) {
       if (!c.spec.passenger) return
       const had = items.get(c.spec.id)
@@ -245,22 +253,28 @@ export function builtinCargo(scene: T.Scene, altitude: Altitude): CargoPort {
       const group = cargoMesh(c, to, serial)
       group.rotation.y = (mix(c.spec.id) % 628) / 100
       root.add(group)
-      items.set(c.spec.id, { group, cargo: c, leaving: 0 })
-      place(group, c)
+      const seated = figure(mix(c.spec.name ?? c.spec.id), true)
+      seated.position.set(0, -0.42, 0.72)
+      cabin.add(seated)
+      const entry = { group, seated, cargo: c, leaving: 0 }
+      items.set(c.spec.id, entry)
+      place(entry, c)
     },
     move(c) {
       const it = items.get(c.spec.id)
       if (!it) return
       it.cargo = c
-      place(it.group, c)
+      place(it, c)
     },
     remove(id) {
       const it = items.get(id)
       if (!it) return
+      it.seated.visible = false
       // People walk off.
       if (it.group.visible) it.leaving = 0.001
       else {
         release(it.group)
+        release(it.seated)
         items.delete(id)
       }
     },
@@ -280,6 +294,7 @@ export function builtinCargo(scene: T.Scene, altitude: Altitude): CargoPort {
           g.position.y = Math.max(0, altitude(g.position.x, g.position.z))
           if (it.leaving > 9) {
             release(g)
+            release(it.seated)
             items.delete(id)
           }
           continue
@@ -301,6 +316,7 @@ export function builtinCargo(scene: T.Scene, altitude: Altitude): CargoPort {
     },
     dispose() {
       release(root)
+      release(cabin)
       items.clear()
     },
   }

@@ -120,6 +120,7 @@ export interface Condition {
   wear: SystemsWear
   lineWater?: number // L of free water already past the gascolator (systems.fuel.water)
   charge?: number // Wh remaining in the battery (systems.electrics.charge); undefined = full capacity
+  fuel?: [number, number] // L in the left and right wing tanks (systems.fuel.{left, right})
 }
 // A new career's airplane. Copy its damage and wear too: the flight model changes them in place.
 export const delivered: Condition = { airframe: 0.94, gear: 0.9, tires: 0.72, prop: 0.95, smoh: 1460, sinceInspection: 71, damage: intact(), wear: healthy() }

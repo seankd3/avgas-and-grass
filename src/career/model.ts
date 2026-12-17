@@ -902,7 +902,8 @@ export class Career {
     const st = this.state
     this.atShop = s.ground && (s.groundSpeed ?? s.speed) < 1 && stripDistance(this.base, s.x, s.z) <= 80
     this.plot.observe(s)
-    if (s.mode === 'flight' && (s.throttle > 0.02 || s.speed > 1)) {
+    const ticking = s.running !== undefined ? s.running : s.mode === 'flight' && (s.throttle > 0.02 || s.speed > 1)
+    if (ticking) {
       st.plane = { ...st.plane, smoh: st.plane.smoh + dtMin / 60, sinceInspection: st.plane.sinceInspection + dtMin / 60 }
       const burn = (cub.burnLph * (0.3 + 0.7 * s.throttle) * dtMin) / 60
       if (st.fuelL > 0 && st.fuelL - burn <= 0) this.events.push({ type: 'fuel-out' })

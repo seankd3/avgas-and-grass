@@ -6,6 +6,7 @@ import { freshStory } from './plot'
 import { normalize } from '../sim/damage'
 import { capacity } from '../systems/electrics'
 import { readWear } from '../systems/maintenance'
+import { tankLimit } from './machine'
 import { readFloor } from '../build/power'
 import { validParcel } from '../build/outfit'
 import { readBuilds, readStrips } from '../build/state'
@@ -117,11 +118,24 @@ function validate(s: CareerState): CareerState {
   const rawCharge = s.plane?.charge
   const charge =
     typeof rawCharge === 'number' && Number.isFinite(rawCharge) ? Math.min(capacity(wear), Math.max(0, rawCharge)) : undefined
+  const rawFuel = s.plane?.fuel
+  const maxTank = tankLimit(Array.isArray(s.upgrades) && s.upgrades.includes('longRange'))
+  const fuel: [number, number] | undefined =
+    Array.isArray(rawFuel) &&
+    rawFuel.length === 2 &&
+    typeof rawFuel[0] === 'number' &&
+    Number.isFinite(rawFuel[0]) &&
+    typeof rawFuel[1] === 'number' &&
+    Number.isFinite(rawFuel[1])
+      ? [Math.min(maxTank, Math.max(0, rawFuel[0])), Math.min(maxTank, Math.max(0, rawFuel[1]))]
+      : undefined
   const plane = { ...fresh.plane, ...s.plane, damage: normalize(s.plane?.damage), wear }
   if (lineWater > 0) plane.lineWater = lineWater
   else delete plane.lineWater
   if (charge !== undefined) plane.charge = charge
   else delete plane.charge
+  if (fuel !== undefined) plane.fuel = fuel
+  else delete plane.fuel
   return {
     ...fresh,
     ...s,

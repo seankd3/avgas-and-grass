@@ -30,6 +30,7 @@ export type AeroInput = {
   cg: V3
   air: Air
   ice: number // airframe ice 0..1
+  vgs?: boolean // leading-edge vortex generators fitted on the wing
   height: number // the wing's height above the ground, m
   surfaces: Surfaces
   omega: number // propeller speed, rad/s
@@ -314,7 +315,7 @@ export class Aero {
         else if (ctl.kind === 'elevator') deflection = elevator
         else deflection = travel.rudder * s.rudder
       }
-      coefficients(strip.section, alpha, ctl?.share ?? 0, deflection, input.ice, c, undefined, this.flaps[si])
+      coefficients(strip.section, alpha, ctl?.share ?? 0, deflection, input.ice, c, undefined, this.flaps[si], strip.kind === 'wing' && !!input.vgs)
       const V2 = vc * vc + vn * vn
       const q = 0.5 * rho * V2 * strip.area
       if (V2 > 1e-4) {

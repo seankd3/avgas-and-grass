@@ -178,6 +178,7 @@ export function coefficients(
   out: Coefficients = { lift: 0, drag: 0, moment: 0 },
   plate = 1.11 + 0.018 * 7,
   cache: FlapShift = scratch,
+  vgs = false,
 ) {
   if (cache.section !== s || cache.share !== share || cache.deflection !== deflection) shift(s, share, deflection, cache)
   const dLift = cache.lift,
@@ -186,7 +187,7 @@ export function coefficients(
     dDrag = cache.drag,
     dMoment = cache.moment
   const a = s.slope
-  const max = Math.max(s.maxLift * (1 - 0.33 * ice) + dMax, MARGIN)
+  const max = Math.max(s.maxLift * (vgs ? 1.14 : 1) * (1 - 0.33 * ice) + dMax, MARGIN)
   const min = Math.min(s.minLift * (1 - 0.33 * ice) + dMin, -MARGIN)
   const minDrag = s.minDrag * (1 + ice)
   const over = Math.min(s.rounding, 0.5 * max),

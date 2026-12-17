@@ -271,6 +271,41 @@ describe('Pass 1 regressions: annual priority, live charge/line water, persisten
     expect(freshSys.electrics.charge).toBeGreaterThan(200)
   })
 
+  it('persists wing tank fuel across reload, respects longRange tip tank capacity, and resets on new career', () => {
+    const store = new Memory()
+    const c = make()
+    const systems = createSystems()
+    systems.fuel.left = 18.5
+    systems.fuel.right = 42.25
+    machine.pull(c, systems)
+    expect(c.state.plane.fuel).toEqual([18.5, 42.25])
+    expect(c.state.fuelL).toBeCloseTo(60.75)
+    expect(save(store, c.state)).toBe(true)
+
+    const loaded = new Career(places, load(store, 99).state, { altitude: flat, story: false })
+    const freshSys = createSystems()
+    machine.push(loaded, freshSys)
+    expect(freshSys.fuel.left).toBeCloseTo(18.5)
+    expect(freshSys.fuel.right).toBeCloseTo(42.25)
+
+    // Long-range tip tanks expand per-wing limit to 94.5 L (189 L total).
+    loaded.state.upgrades.push('longRange')
+    freshSys.fuel.left = 90
+    freshSys.fuel.right = 94.5
+    machine.pull(loaded, freshSys)
+    expect(save(store, loaded.state)).toBe(true)
+    const lrLoaded = new Career(places, load(store, 99).state, { altitude: flat, story: false })
+    const lrSys = createSystems()
+    machine.push(lrLoaded, lrSys)
+    expect(lrSys.fuel.left).toBeCloseTo(90)
+    expect(lrSys.fuel.right).toBeCloseTo(94.5)
+
+    // Career reset restores fresh starting fuel.
+    const resetCareer = new Career(places, freshState(100), { altitude: flat, story: false })
+    machine.push(resetCareer, lrSys)
+    expect(lrSys.fuel.left + lrSys.fuel.right).toBeCloseTo(resetCareer.state.fuelL)
+  })
+
   it('keeps crowded squawk sheet entries and overflow clear of the signature and prints 1.5 hrs', () => {
     const c = make()
     c.state.plane = { ...c.state.plane, airframe: 0.7, gear: 0.6, prop: 0.7, wear: worn() }

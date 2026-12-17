@@ -24,7 +24,7 @@
 
 import * as T from 'three'
 import { createPlant, range, type Action } from './plant'
-import { manual, type Station } from './power'
+import { fuelled, manual, tankL, type Station } from './power'
 import { shopEffects, type ShopAudio } from './shopEffects'
 import { equipment, fixture, machineType, requirements, toolId, type Job } from './equipment'
 import { availableTools, consume, issue, nearby, packed, packDrawing, packTool, shopAt, shortage, unpack, type Order, type Outfit } from './outfit'
@@ -875,6 +875,30 @@ export function createField(d: FieldDeps) {
         return `${what} · A ${verb} · LB RB Turn · LT Y Change · B Done`
       }
       return note || useLabel(pad) || (pad && metering ? 'B Put the meter away' : '')
+    },
+    /** A fuelled generator under the aim ray, for pouring directly from a jerry can. */
+    pourTarget(from: T.Vector3, lookDir: T.Vector3) {
+      if (!plant) return undefined
+      const hit = raycastField(field, [from.x, from.y, from.z], [lookDir.x, lookDir.y, lookDir.z], REACH)
+      let s = hit ? plant.devices.get(hit.build.id) : undefined
+      if (!s) s = fixedAim(REACH)
+      if (!s || !fuelled(s)) return undefined
+      const name = s.name ?? equipment[s.tool].name
+      if (s.drive.on) return { name, blocked: 'Stop the generator first', add: () => 0 }
+      if (tankL - s.drive.fuelL < 0.001) return { name, blocked: 'Tank full', add: () => 0 }
+      const target = s
+      return {
+        name,
+        add(litres: number) {
+          const room = Math.max(0, tankL - target.drive.fuelL)
+          const into = Math.min(room, Math.max(0, litres))
+          if (into > 0) {
+            target.drive.fuelL += into
+            rememberAt = Math.min(rememberAt, 1)
+          }
+          return into
+        },
+      }
     },
     /** The shelter a point is inside, and the radiant heat reaching it from everything built, W/m². */
     shelterAt: (at: T.Vector3) => machines.shelterAt([at.x, at.y, at.z]),

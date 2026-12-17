@@ -54,6 +54,7 @@ export interface CareerDeps {
   people?: () => People | undefined // where people beside the player are heard
   radioPowered?: () => boolean // the aircraft radio has bus power (master on); always on otherwise
   engineRunning?: () => boolean
+  doorOpen?: () => boolean // the cabin door is open; always open when omitted (headless tests)
   season?: (name?: SeasonName, lowWater?: boolean) => Season
   fixedWeather?: () => Conditions | undefined
   weather?: () => Weather
@@ -392,13 +393,17 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
         if (!c) break
         // Only passengers are career targets: asked to come along, or into the seat by the airplane.
         if (c.at !== 'following' && !nearPlane(c.x, c.z, 6)) result = model.follow(t.id) ? true : 'They stay put'
-        else if (nearPlane(c.x, c.z, 15)) result = model.load(t.id)
+        else if (nearPlane(c.x, c.z, 15)) result = deps.doorOpen && !deps.doorOpen() ? 'Open the door first' : model.load(t.id)
         else result = 'Bring the airplane closer'
         break
       }
       case 'door': {
         const who = passengerAtDoor()
         if (!plane || !who) break
+        if (deps.doorOpen && !deps.doorOpen()) {
+          result = 'Open the door first'
+          break
+        }
         if (who.board) {
           result = model.load(who.board.spec.id)
           break
@@ -608,6 +613,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       door.position.set(0.55, 0.55, 0.15)
       doorTarget = { object: door, kind: 'door', id: 'door', reach: 3 }
       root.add(door)
+      port.attachAircraft?.(root)
     },
     update,
     interact,

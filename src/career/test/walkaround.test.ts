@@ -169,3 +169,34 @@ it('reads prototype groundSpeed getter from Plane into career observe() in headw
   c.observe(sample, 0)
   expect(c.repair('damage')).toBe(true)
 })
+
+it('shows seated passengers in the rear cabin when aboard and hides them on the ground', async () => {
+  const T = await import('three')
+  const { builtinCargo } = await import('../props')
+  const scene = new T.Scene()
+  const aircraft = new T.Group()
+  const port = builtinCargo(scene, flat)
+  port.attachAircraft?.(aircraft)
+  const cargo = {
+    spec: { id: 'pax-1', job: 'j1', label: 'Ada', name: 'Ada', kind: 'passenger' as const, passenger: true, kg: 72, m3: 0.25 },
+    at: 'pad' as const,
+    x: 4,
+    z: 6,
+  }
+  port.spawn(cargo, 'Otter Bar', 1)
+  const standing = scene.getObjectByName('career-cargo')!.children[0]
+  const cabin = aircraft.getObjectByName('career-passengers')!
+  expect(cabin.children).toHaveLength(1)
+  const seated = cabin.children[0]
+  expect(standing.visible).toBe(true)
+  expect(seated.visible).toBe(false)
+
+  port.move({ ...cargo, at: 'aboard' })
+  expect(standing.visible).toBe(false)
+  expect(seated.visible).toBe(true)
+
+  port.move({ ...cargo, at: 'ground', x: 10, z: 12 })
+  expect(standing.visible).toBe(true)
+  expect(seated.visible).toBe(false)
+  port.dispose()
+})

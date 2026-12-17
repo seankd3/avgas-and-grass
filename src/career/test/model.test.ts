@@ -287,4 +287,17 @@ describe('scenarios', () => {
     novice.state.history = Array.from({ length: 10 }, () => ({ at: 0, job: 'x', title: 'x', customer: 'mail' as const, place: 'x', delta: -8, result: 'failed' as const, pay: 0 }))
     expect(novice.nextCall(3)).toBeNull()
   })
+  it('ticks engine tach hours only while the engine is running when running state is reported', () => {
+    const c = make(7)
+    const startSmoh = c.state.plane.smoh
+    const startInsp = c.state.plane.sinceInspection
+    // Gliding engine-off with airspeed > 1 m/s must not add tach hours.
+    c.observe({ mode: 'flight', running: false, x: base.x, z: base.z, agl: 200, ground: false, speed: 30, throttle: 0.5, crash: '', touchdown: 0 }, 30)
+    expect(c.state.plane.smoh).toBe(startSmoh)
+    expect(c.state.plane.sinceInspection).toBe(startInsp)
+    // Engine running adds exact hours.
+    c.observe({ mode: 'flight', running: true, x: base.x, z: base.z, agl: 200, ground: false, speed: 30, throttle: 0.5, crash: '', touchdown: 0 }, 30)
+    expect(c.state.plane.smoh).toBeCloseTo(startSmoh + 0.5, 6)
+    expect(c.state.plane.sinceInspection).toBeCloseTo(startInsp + 0.5, 6)
+  })
 })

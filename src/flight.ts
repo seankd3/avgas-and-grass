@@ -169,6 +169,7 @@ export class Plane {
   time = 0
   destination = 1
   wheels: Wheels = 'Tundra'
+  vgs = false // leading-edge vortex generators fitted
   trim = 0 // pitch trim, -1 nose down to 1 nose up
   input: Controls = { ...neutral } // the latest controls, for the cockpit to animate
   rpm = 0 // propeller speed
@@ -508,6 +509,7 @@ export class Plane {
       cg: ms.cg,
       air,
       ice: this.weather.ice ?? 0,
+      vgs: this.vgs,
       height: Math.max(0, reach) + this.clearance + craft.wing.height,
       surfaces: {
         aileron: this.aileron * broken.aileron,

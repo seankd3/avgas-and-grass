@@ -380,4 +380,15 @@ describe('ground handling', () => {
     expect(p.heading).toBeCloseTo(strips[0].heading, 6)
     expect(p.z).toBeGreaterThan(strips[0].z)
   })
+  it('lowers stall speed when leading-edge vortex generators are installed', async () => {
+    const H = await import('./handbook')
+    const stock = H.stall(H.gross(), 0)
+    const p = H.gross()
+    p.vgs = true
+    const vg = H.stall(p, 0)
+    expect(stock.stalled).toBeGreaterThan(0.5)
+    expect(vg.stalled).toBeGreaterThan(0.5)
+    expect(vg.calibrated).toBeLessThan(stock.calibrated * 0.96)
+    expect(vg.calibrated).toBeGreaterThan(stock.calibrated * 0.88)
+  })
 })

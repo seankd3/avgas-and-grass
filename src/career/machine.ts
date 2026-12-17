@@ -4,43 +4,70 @@
 // (fuel from a drum, Hank's work) is done to the machine as well. Without a machine the career's
 // own record is the airplane's.
 import { serviceTarget, type Work } from './economy'
+import { cub } from './loadsheet'
 import type { Career } from './model'
 import { capacity } from '../systems/electrics'
+import { TANK } from '../systems/fuel'
 import { readWear, type ServiceJob, type ServiceTarget, type SystemsWear } from '../systems/maintenance'
 
 export interface Machine {
   wear: SystemsWear
   electrics?: { charge: number }
-  fuel?: { water: number }
+  fuel?: { left?: number; right?: number; water: number }
   serviceSystem(target: ServiceTarget): ServiceJob[]
 }
 
+export const tankLimit = (longRange: boolean) => (longRange ? cub.longRangeFuelL / 2 : TANK)
+
 const cleanWater = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(100, v) : 0)
+const cleanTank = (v: unknown, max: number) =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(0, v)) : undefined
 const cleanCharge = (v: unknown, wear: SystemsWear) => {
   if (typeof v !== 'number' || !Number.isFinite(v)) return undefined
   const full = capacity(wear)
   return Math.min(full, Math.max(0, v))
 }
 
-/** The career's record takes the machine's wear, live line water and battery charge. */
+/** The career's record takes the machine's wear, live line water, wing fuel and battery charge. */
 export function pull(career: Career, machine?: Machine) {
   if (!machine) return
   const wear = readWear(machine.wear)
   const lineWater = machine.fuel ? cleanWater(machine.fuel.water) : cleanWater(career.state.plane.lineWater)
   const charge = machine.electrics ? cleanCharge(machine.electrics.charge, wear) : career.state.plane.charge
+  const maxTank = tankLimit(career.kit.longRange)
+  const left = cleanTank(machine.fuel?.left, maxTank)
+  const right = cleanTank(machine.fuel?.right, maxTank)
   const plane = { ...career.state.plane, wear }
   if (lineWater > 0) plane.lineWater = lineWater
   else delete plane.lineWater
   if (charge !== undefined && charge < capacity(wear) - 1e-6) plane.charge = charge
   else delete plane.charge
+  if (left !== undefined && right !== undefined) {
+    plane.fuel = [left, right]
+    career.state.fuelL = left + right
+  } else delete plane.fuel
   career.state.plane = plane
 }
-/** The machine takes the career's wear, line water and battery charge: loaded, restored or reset. */
+/** The machine takes the career's wear, line water, wing fuel and battery charge: loaded, restored or reset. */
 export function push(career: Career, machine?: Machine) {
   if (!machine) return
   const wear = readWear(career.state.plane.wear)
   machine.wear = wear
-  if (machine.fuel) machine.fuel.water = cleanWater(career.state.plane.lineWater)
+  if (machine.fuel) {
+    machine.fuel.water = cleanWater(career.state.plane.lineWater)
+    if (typeof machine.fuel.left === 'number' && typeof machine.fuel.right === 'number') {
+      const maxTank = tankLimit(career.kit.longRange)
+      const saved = career.state.plane.fuel
+      if (saved) {
+        machine.fuel.left = cleanTank(saved[0], maxTank) ?? machine.fuel.left
+        machine.fuel.right = cleanTank(saved[1], maxTank) ?? machine.fuel.right
+      } else if (Number.isFinite(career.state.fuelL)) {
+        const half = Math.min(maxTank, Math.max(0, career.state.fuelL / 2))
+        machine.fuel.left = half
+        machine.fuel.right = half
+      }
+    }
+  }
   if (machine.electrics) {
     const c = cleanCharge(career.state.plane.charge, wear)
     machine.electrics.charge = c ?? capacity(wear)

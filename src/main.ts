@@ -31,7 +31,8 @@ import type { Live } from './live'
 import { presets, type Preset } from './weather/atmosphere'
 import { cloudDrift } from './weather/fronts'
 import { ambience, type Ambience } from './weather/ambience'
-import { createCareer } from './career'
+import { createCareer, type FuelPort } from './career'
+import { tankLimit } from './career/machine'
 import { cargoJolt } from './career/loadsheet'
 import { aboard, changed } from './career/aboard'
 import * as Damage from './sim/damage'
@@ -130,7 +131,14 @@ const pipeline = createPipeline(
 // The career: jobs on the office corkboard, the kneeboard, cargo, the radio and the logbook.
 // The wing tanks are owned by the on-foot module (src/player), which is created below; until then
 // they read empty. The career's load sheet, fuel stands and gauge all go through this port.
-const tanks = { capacityL: 0, level: () => 0, add: (_liters: number) => 0 }
+let fuelPort: FuelPort | undefined
+const tanks: FuelPort = {
+  get capacityL() {
+    return fuelPort?.capacityL ?? 0
+  },
+  level: () => fuelPort?.level() ?? 0,
+  add: (liters: number) => fuelPort?.add(liters) ?? 0,
+}
 // A manual preset holds until switched back to auto. Stage locks take priority.
 const requestedWeather = new URLSearchParams(location.search).get('weather')
 const forecast: Preset | 'auto' =
@@ -170,6 +178,7 @@ const career = createCareer(scene, {
   },
   radioPowered: () => systems.read.busPowered,
   engineRunning: () => systems.running,
+  doorOpen: () => !aircraftModel.cockpitControls.state.doorLatched,
   // Hold radio lines while the crew radio is listening or speaking.
   quiet: () => !live?.talking,
   season: world.season,
@@ -287,6 +296,8 @@ const onFoot = await walkAround({
   cabin: (inside) => (cockpit = inside),
   pause: () => pause(),
   tanks: () => systems.fuel,
+  tankCapacityL: () => tankLimit(career.model().kit.longRange),
+  pourTarget: (eye, dir) => field.pourTarget(eye, dir),
   // The use button falls through to field repairs with the toolbox, then to the career (slips,
   // passengers, the office), when nothing of the on-foot module's is under the dot. Job freight
   // is carried and loaded on foot.
@@ -307,7 +318,7 @@ pipeline.setViewModel(onFoot.viewRig)
 onFoot.addTarget(wildlife.target)
 onFoot.onHit(wildlife.onHit)
 onFoot.onShot(wildlife.notifyShot)
-Object.assign(tanks, onFoot.tanks)
+fuelPort = onFoot.tanks
 // ── end on foot ──
 // ── Building in the field (src/build): real assemblies placed anywhere, staked strips, the multimeter. ──
 const hangarAt = localPoint(strips[0], hangarBay.x, hangarBay.z)
@@ -623,10 +634,27 @@ function home() {
   from = 0
   setMode('home')
 }
-function resetSystems(how: Start) {
+function resetSystems(how: Start, ensureFuel = false) {
   const savedCharge = systems.electrics.charge
+  const savedFuel = { left: systems.fuel.left, right: systems.fuel.right, bowl: systems.fuel.bowl }
   systems.reset(how, p)
   if (Number.isFinite(savedCharge)) systems.electrics.charge = Math.min(systems.electrics.charge, savedCharge)
+  if (Number.isFinite(savedFuel.left) && Number.isFinite(savedFuel.right)) {
+    if (ensureFuel && savedFuel.left + savedFuel.right < 15) {
+      systems.fuel.left = Math.max(savedFuel.left, 15)
+      systems.fuel.right = Math.max(savedFuel.right, 15)
+    } else {
+      systems.fuel.left = savedFuel.left
+      systems.fuel.right = savedFuel.right
+      if (
+        savedFuel.left <= UNUSABLE_FUEL &&
+        savedFuel.right <= UNUSABLE_FUEL &&
+        Number.isFinite(savedFuel.bowl)
+      ) {
+        systems.fuel.bowl = Math.min(systems.fuel.bowl, savedFuel.bowl)
+      }
+    }
+  }
 }
 function launch(origin = 0, approach = false, how = start) {
   onFoot.body.reset()
@@ -641,7 +669,7 @@ function launch(origin = 0, approach = false, how = start) {
   dog.reset()
   syncLoad()
   Object.assign(cockpitControls.state, cockpitState(), configurations[start])
-  resetSystems(start)
+  resetSystems(start, approach)
   nav.setJob(from, p.destination)
   // The game is flown from the pilot's seat. C toggles chase view. Y stows the GPS.
   cockpit = true
@@ -1035,9 +1063,10 @@ function syncLoad() {
     onFoot.stowed(),
     dog.payload,
   )
-  // Loaded freight has a visible mesh on the cushion. As with career passengers,
-  // keep the rider in the mass calculation without drawing through the freight.
-  dog.mesh.visible = !dog.payload || !sheet.stowed.some(item => item.station === 'rear' && !item.passenger)
+  // Loaded freight and passengers occupy the rear cushion. Keep the dog in the mass
+  // calculation without drawing through whatever is riding in the rear seat.
+  dog.mesh.visible = !dog.payload || !sheet.stowed.some(item => item.station === 'rear')
+  p.vgs = career.model().kit.vgs
   if (changed(loaded, load)) p.setLoad((loaded = load))
 }
 function tick() {

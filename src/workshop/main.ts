@@ -640,8 +640,9 @@ function engineCard(engine: E.Engine, run: E.EngineRun, driven: boolean) {
   const dl = el('dl', '', card)
   const cells = new Map<string, HTMLElement>()
   for (const k of ['Torque', 'Power', 'Fuel', 'Head', 'Barrel', 'Throttle']) {
-    el('dt', k, dl)
-    cells.set(k, el('dd', '—', dl))
+    const cell = el('div', '', dl)
+    el('dt', k, cell)
+    cells.set(k, el('dd', '—', cell))
   }
   el('div', engineLine(engine), card).className = 'spec'
   if (!driven) {

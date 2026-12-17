@@ -703,7 +703,7 @@ export function turnCranks(model: MachineModel, state: MachineState, dt: number,
     const run = state.engines[i]
     let delta = (sign * (before[g] + state.omega[g]) * dt) / 2
     const strike = engine.cylinders.reduce((most, c) => Math.max(most, c.strikeRad), 0)
-    run.struck = false
+    if (delta !== 0) run.struck = false
     if (strike > 0 && delta !== 0) {
       // Every turn the pistons rise to top dead centre, and the crown meets the head `strike` short
       // of it: going forward at 2πm − strike, going back at 2πm + strike. They can leave, not enter.
@@ -718,6 +718,8 @@ export function turnCranks(model: MachineModel, state: MachineState, dt: number,
         delta = Math.sign(delta) * Math.max(0, room)
         for (const k of driveOf(model, g)) state.omega[k] = 0
         run.struck = true
+        run.phase = 'struck'
+        run.symptom = 'Piston struck the head at top dead centre'
         const cyl = engine.cylinders.find((c) => c.strikeRad === strike)!
         fail(state, cyl.piston!, `struck the head: ${(-cyl.deckClearanceMm).toFixed(1)} mm too tall at top dead centre`)
       }

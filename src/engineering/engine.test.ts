@@ -146,6 +146,8 @@ describe('on the stand', () => {
     expect(trace.some((r) => r.phase === 'struck')).toBe(true)
     expect(peak(trace)).toBeLessThan(700)
     expect(run.rpm).toBe(0)
+    expect(run.struck).toBe(true)
+    expect(run.symptom).toBe('Piston struck the head at top dead centre')
     // Stopped where the crown meets the head, short of top dead centre.
     expect(run.angle % (2 * Math.PI)).toBeCloseTo(2 * Math.PI - engine.cylinders[0].strikeRad, 6)
     expect(rt.failures.map((f) => f.cause).join()).toMatch(/struck the head: 1\.1 mm too tall/)

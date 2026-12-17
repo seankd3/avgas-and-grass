@@ -1,13 +1,23 @@
-import { compileAssembly, deserializeAssembly, toDocument } from '../engineering'
+import {
+  type MachineRuntime,
+  type Env,
+  compileAssembly,
+  deserializeAssembly,
+  toDocument,
+} from '../engineering'
 import { panelSockets } from '../places/machines'
 import { shopStations } from '../places/hangar'
 import { equipment, machineType, needsMachining, requirements, tools, type Job } from './equipment'
 import { consume, finishedKit, inHangar, shopAt, type Outfit } from './outfit'
+import { advanceDrive, inspectDrive, rpm } from './homebuilt'
 import { shopMachineId } from './shop'
 import {
   assigned,
   connect,
   control,
+  fuelled,
+  feedRate,
+  online,
   manual,
   off,
   pump,
@@ -26,7 +36,9 @@ import type { Blueprint, PlacedBuild } from './state'
 type Point = { x: number; z: number }
 export const range = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 export const label = (s: Station) =>
-  s.fixed ? 'Hangar · ' + equipment[s.tool].name : equipment[s.tool].name + ' №' + s.id.split('-').at(-1)
+  s.fixed
+    ? 'Hangar · ' + equipment[s.tool].name
+    : (s.name ?? equipment[s.tool].name) + ' №' + s.id.split('-').at(-1)
 export type Action = 'operate' | 'unplug' | 'refuel' | 'pause' | { bench: string; kind: Lead }
 export function createPlant(out: Outfit) {
   const devices = new Map<string, Station>()
@@ -34,7 +46,11 @@ export function createPlant(out: Outfit) {
   const readings = new Map<string, Sample>()
   let field: readonly PlacedBuild[] = []
   let lag = 0
-  function sync(builds: readonly PlacedBuild[]) {
+  let resolve: ((b: PlacedBuild) => MachineRuntime | undefined) | undefined
+  let weatherAt: ((b: PlacedBuild) => Partial<Env>) | undefined
+  function sync(builds: readonly PlacedBuild[], runtime = resolve, weather = weatherAt) {
+    resolve = runtime
+    weatherAt = weather
     field = builds
     const state = out.model().state
     const floor = (state.shopFloor ??= readFloor(undefined))
@@ -50,7 +66,15 @@ export function createPlant(out: Outfit) {
     }
     for (const b of builds) {
       const tool = machineType(b.blueprint)
-      if (tool && b.drive) devices.set(b.id, { id: b.id, tool, drive: b.drive, pose: b.pose })
+      if (!b.drive) continue
+      if (tool) devices.set(b.id, { id: b.id, tool, drive: b.drive, pose: b.pose })
+      else {
+        const rt = runtime?.(b)
+        const custom = rt && inspectDrive(rt, () => weather?.(b) ?? {})
+        if (!custom || typeof custom === 'string') continue
+        b.drive.rpm = rpm(custom)
+        devices.set(b.id, { id: b.id, name: b.name, tool: custom.tool, drive: b.drive, pose: b.pose, custom })
+      }
     }
     for (const s of devices.values()) if (s.tool === 'bench') panels.set(s.id, [])
     for (const s of devices.values()) {
@@ -72,7 +96,7 @@ export function createPlant(out: Outfit) {
     for (const s of devices.values())
       if (s.tool === 'generator' && !s.drive.lead) {
         const r = off()
-        if (s.drive.on && s.drive.rpm > 3500 && !s.drive.trip) r.volts = 120
+        if (online(s)) r.volts = 120
         readings.set(s.id, r)
       }
   }
@@ -98,11 +122,13 @@ export function createPlant(out: Outfit) {
   function status(s: Station) {
     const d = s.drive
     if (d.trip) return d.trip + ' · reset breaker'
+    if (s.custom && d.brokenGears?.length) return 'Broken gear · inspect ' + d.brokenGears[0]
+    if (s.custom?.rt.state.slipping.some(Boolean)) return 'Belt slipping'
     const bench = panelOf(s)
     if (s.tool === 'generator') {
-      if (!d.fuelL) return 'Tank empty'
+      if (fuelled(s) && !d.fuelL) return 'Tank empty'
       if (!d.on) return 'Stopped'
-      if (d.rpm < 3500) return 'Starting'
+      if (!online(s)) return s.custom ? 'Below cut-in speed' : 'Starting'
       return bench ? 'Online' : 'Running unplugged'
     }
     if (!bench) return manual(s.tool) ? 'Unassigned' : 'Unplugged'
@@ -119,6 +145,10 @@ export function createPlant(out: Outfit) {
       )
         return 'Restore power'
       if (!readings.get(bench.id)?.volts) return 'Waiting for power'
+      const unit = assigned(b, branches)!
+      const reading = readings.get(unit.id)
+      if (unit.custom && reading?.load && feedRate(unit, reading) < 0.35)
+        return 'Below working speed · ' + label(unit)
       return 'Working · ' + equipment[t].name
     }
     if (d.on && !readings.get(s.id)?.volts) return 'Waiting for power'
@@ -173,7 +203,7 @@ export function createPlant(out: Outfit) {
       return 'Disconnected'
     }
     if (action === 'refuel') {
-      if (s.tool !== 'generator') return 'No fuel tank'
+      if (!fuelled(s)) return 'No fuel tank'
       if (d.on) return 'Stop the generator first'
       const room = tankL - d.fuelL
       if (room < 0.001) return 'Tank full'
@@ -229,8 +259,11 @@ export function createPlant(out: Outfit) {
             changed = true
           }
           readings.set(s.id, sample)
+        } else if (s.custom?.ram) {
+          advanceDrive(s.custom, s.drive, off(), 0.05, 0)
         } else if (!s.drive.lead && s.tool !== 'bench') {
-          s.drive.rpm = Math.max(0, s.drive.rpm - 75)
+          if (s.custom) advanceDrive(s.custom, s.drive, off(), 0.05, 0)
+          else s.drive.rpm = Math.max(0, s.drive.rpm - 75)
           s.drive.overload = Math.max(0, s.drive.overload - 0.008)
           s.drive.tempC += (ambient(s) - s.drive.tempC) * 0.0002
           readings.delete(s.id)

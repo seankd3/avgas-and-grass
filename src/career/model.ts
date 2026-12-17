@@ -29,6 +29,7 @@ export type Where = 'waiting' | 'pad' | 'aboard' | 'ground' | 'following' | 'del
 export interface Cargo {
   /** A prefabricated workshop kit travels with the freight, independent of the drawing library. */
   drive?: import('../build/power').Drive
+  condition?: import('../build/state').PackedCondition
   drawing?: import('../engineering').AssemblyDocument
   spec: CargoSpec
   at: Where

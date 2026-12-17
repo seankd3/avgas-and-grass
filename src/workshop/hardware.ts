@@ -1,3 +1,4 @@
+import { beltGeometry } from '../build/driveMesh'
 import * as T from 'three'
 import * as E from '../engineering'
 import { axis, BOLT_NUT, BOLT_WASHER, bolt, mesh, ring } from './machining'
@@ -215,6 +216,20 @@ export function hardware(
     group.name = link.id
     group.userData.connection = link.id
     let owner = a
+    if (link.behavior === 'belt') {
+      const path = beltGeometry(
+        new T.Vector3(...a.position),
+        new T.Vector3(...b.position),
+        new T.Vector3(...a.normal),
+        a.port.pitchRadiusM!,
+        b.port.pitchRadiusM!,
+      )
+      if (path) {
+        mesh(group, path, finish('natural-rubber')).name = 'belt'
+        model.add(group)
+        continue
+      }
+    }
     if (['wire', 'signal', 'hose', 'belt', 'cable'].includes(link.behavior)) {
       const update = runTube(group, link, finish, a.port, b.port)
       const first = new T.Matrix4(),

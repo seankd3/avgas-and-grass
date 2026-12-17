@@ -1,3 +1,4 @@
+import { skidGenerator, beltMachine, hydraulicRig, motorWelder } from './shopDrawings'
 import * as E from '../engineering'
 
 export const presets = {
@@ -8,6 +9,12 @@ export const presets = {
   'Survey glider': () => vehicle('air'),
   Lifter: lifter,
   'Bolted plates': plates,
+  'Skid generator': skidGenerator,
+  'Belt drill': () => beltMachine('drill'),
+  'Bench turning lathe': () => beltMachine('lathe'),
+  'Vertical mill': () => beltMachine('mill'),
+  'Shop press': hydraulicRig,
+  'Motor welder': motorWelder,
   'Cargo winch': () => E.cargoWinchBlueprint(),
   'Tundra wheel': E.wheelAssemblyBlueprint,
   'Cargo rack': E.cargoRackBlueprint,

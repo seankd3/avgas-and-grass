@@ -274,7 +274,11 @@ export function viewport(
         for (const member of group.members) {
           const el = parts.get(member.part)!
           const type = m.compiled.byPath.get(member.part)!.spec.type
-          if (!type.startsWith('dc-')) el.rotateX(dt * m.state.omega[group.id] * member.sign)
+          if (
+            !type.startsWith('dc-') &&
+            !['petrol-engine', 'induction-motor', 'inverter-alternator', 'welding-dynamo'].includes(type)
+          )
+            el.rotateX(dt * m.state.omega[group.id] * member.sign)
         }
     }
     if (trial) {

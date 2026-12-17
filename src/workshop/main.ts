@@ -1,5 +1,10 @@
 import R from '@dimforge/rapier3d-compat'
-import { MAX_WORKSHOP_PARTS, MAX_WORKSHOP_CONNECTIONS, WORKSHOP_KEY as saveKey, type WorkshopFile } from '../build/workshop'
+import {
+  MAX_WORKSHOP_PARTS,
+  MAX_WORKSHOP_CONNECTIONS,
+  WORKSHOP_KEY as saveKey,
+  type WorkshopFile,
+} from '../build/workshop'
 import * as E from '../engineering'
 import { Xbox, button, controllers } from '../gamepad'
 import { presets, resize, stock, unique, type Course } from './design'
@@ -8,7 +13,9 @@ import { join, pullTest } from './joins'
 import { Trial, step } from './trial'
 import { drill, drillPlan, saw } from './tools'
 import type { Field } from './ground'
-import { requirements, workList } from '../build/equipment'
+import { equipment, requirements, workList } from '../build/equipment'
+import { inspectDrive, describe } from '../build/homebuilt'
+import { dynamometer } from './dynamometer'
 import { elevation } from './elevation'
 import { viewport } from './view'
 
@@ -27,6 +34,7 @@ let ids: string[] = [],
   playing = false,
   tool: 'select' | 'translate' | 'rotate' = 'select'
 const env = { ...E.defaultEnv() }
+let stand: ReturnType<typeof dynamometer> | undefined
 let status: HTMLElement, display: HTMLElement
 const undo: E.Assembly[] = [],
   redo: E.Assembly[] = []
@@ -129,10 +137,16 @@ function refresh(reframe = false) {
     ' kg   /   ' +
     c.connections.length +
     (c.connections.length === 1 ? ' JOINT' : ' JOINTS')
+  const drive = inspectDrive(runtime)
   const errors = [...c.issues.map((i) => i.message), ...runtime.model.issues]
   message(
-    errors.join(' · ') || 'Ready   /   Select a part to inspect it. Shift-click several to group them.',
-    !!errors.length,
+    errors.join(' · ') ||
+      (typeof drive === 'string'
+        ? drive
+        : drive
+          ? equipment[drive.tool].name + '   /   ' + describe(drive)
+          : 'Ready   /   Select a part to inspect it. Shift-click several to group them.'),
+    !!errors.length || typeof drive === 'string',
   )
   ;($('undo') as HTMLButtonElement).disabled = !undo.length
   ;($('redo') as HTMLButtonElement).disabled = !redo.length
@@ -144,7 +158,9 @@ function edit(next: E.Assembly, selection: string[] = [], reframe = false, recor
   if (testing || loading) return
   const c = E.compileAssembly(next)
   if (c.parts.length > MAX_WORKSHOP_PARTS || c.connections.length > MAX_WORKSHOP_CONNECTIONS)
-    throw Error(`Workshop capacity is ${MAX_WORKSHOP_PARTS} parts and ${MAX_WORKSHOP_CONNECTIONS} connections`)
+    throw Error(
+      `Workshop capacity is ${MAX_WORKSHOP_PARTS} parts and ${MAX_WORKSHOP_CONNECTIONS} connections`,
+    )
   if (record) {
     undo.push(a)
     if (undo.length > 80) undo.shift()
@@ -241,6 +257,13 @@ function select(next: string[]) {
     el('small', 'Spruce Creek   /   1997')
     el('h2', 'Build sheet')
     if (runtime.compiled.parts.length) panel.append(elevation(runtime.compiled))
+    const drive = inspectDrive(runtime)
+    if (drive) {
+      el('h3', 'Workshop machine')
+      el('p', typeof drive === 'string' ? drive : equipment[drive.tool].name + ' · ' + describe(drive))
+      if (typeof drive !== 'string' && !drive.ram)
+        el('p', 'Test on the bench under load. Save a named copy to use it in the field.')
+    }
     el('p', 'Pick a part to inspect it. Join matching ports or place parts by hand.')
     cmd('+ Add component', () => changeList(true))
     cmd('Select all parts', () => select(a.nodes.map((n) => n.id))).disabled = a.nodes.length < 2
@@ -608,6 +631,19 @@ function instrument(n?: E.ComponentNode) {
   )
   if (trial?.field) cmd('Full view · H', toggleFull).disabled = !playing
   status = el('output')
+  if (stand) {
+    const rig = stand
+    if (rig.source) {
+      const load = field('Load bank · W', rig.loadW, (v) => {
+        rig.loadW = E.clamp(v, 0, 6000)
+        load.value = String(rig.loadW)
+      })
+    } else
+      check(rig.welding ? 'Strike arc' : 'Engage cutter', rig.cut, (on) => {
+        rig.cut = on
+      })
+    cmd('Reset breaker', () => rig.reset())
+  }
   el('h3', 'Live probe')
   display = el('output')
   el('h3', 'Conditions')
@@ -655,6 +691,7 @@ function instrument(n?: E.ComponentNode) {
 }
 function probe() {
   status.textContent = '\n' + runtime.time.toFixed(1) + ' s'
+  if (stand) status.textContent += '\n' + stand.read()
   if (trial) {
     const v = trial.body.linvel()
     status.textContent +=
@@ -747,6 +784,8 @@ function start(field?: Field) {
   if (!machine.compiled.parts.length) throw Error('Add a part to test')
   acc = 0
   trial = course === 'bench' ? undefined : new Trial(machine, course, field)
+  const drive = !trial && inspectDrive(machine, () => env)
+  stand = drive && typeof drive !== 'string' && !drive.ram ? dynamometer(drive) : undefined
   runtime = machine
   testing = playing = true
   document.body.classList.add('testing')
@@ -758,7 +797,8 @@ function start(field?: Field) {
   select(ids.length ? [ids[0]] : [a.nodes[0].id])
   const problem =
     runtime.compiled.issues.find((i) => i.severity === 'error')?.message ?? runtime.model.issues[0]
-  if (problem) message(problem, true)
+  if (typeof drive === 'string') message(drive, true)
+  else if (problem) message(problem, true)
   else
     message(
       trial
@@ -773,6 +813,7 @@ function stop() {
   document.body.classList.remove('full', 'testing')
   trial?.dispose()
   trial = undefined
+  stand = undefined
   testing = playing = false
   $('run').textContent = '▶ Test'
   lock(false)
@@ -900,6 +941,7 @@ function loop(now: number) {
     try {
       while (acc >= step) {
         if (trial) trial.tick(control, env)
+        else if (stand) stand.tick(step, env.ambientTempC)
         else runtime.step(step, env)
         acc -= step
         elapsed += step

@@ -964,6 +964,101 @@ export const battery = define<{ chemistry: string; nominalV: number; capacityAh:
   },
 )
 
+// Workshop drives. The shaft and the housing are distinct ports. Inertia includes
+// the flywheel or chuck. The 120 V cord goes to the shop panel, outside the DC nets.
+function rotatingUnit(
+  name: string,
+  massKg: number,
+  length: number,
+  radius: number,
+  journal: number,
+  input: boolean,
+  inertia: number,
+): Built {
+  const face = (length / 2 + 0.02) * (input ? -1 : 1)
+  return {
+    name,
+    material: 'steel-4130',
+    bought: true,
+    massKg,
+    com: [0, 0, 0],
+    ...cylinder(massKg, radius, 0, length),
+    specificHeat: 470,
+    ports: [
+      input
+        ? port('hub', 'bearing', [face, 0, 0], X, { boreMm: journal })
+        : port('shaft', 'shaft', [face, 0, 0], X, { diameterMm: journal }),
+      port('foot', 'face', [0, -radius, 0], NY, { areaM2: length * radius }),
+    ],
+    mechanical: { kind: 'rotor', spinInertia: inertia, rotorPorts: [input ? 'hub' : 'shaft'] },
+  }
+}
+
+export const petrolEngine = define<{ displacementCc: number; governorRpm: number; shaftMm: number }>(
+  'petrol-engine',
+  { displacementCc: num(35, 300, 140), governorRpm: num(1200, 4200, 3600), shaftMm: num(8, 40, 20) },
+  (p) =>
+    rotatingUnit(
+      `${p.displacementCc} cc four-stroke`,
+      3 + p.displacementCc * 0.06,
+      0.26,
+      0.135,
+      p.shaftMm,
+      false,
+      p.displacementCc * 0.000085,
+    ),
+)
+export const inverterAlternator = define<{ ratingW: number; ratedRpm: number; boreMm: number }>(
+  'inverter-alternator',
+  { ratingW: num(200, 3000, 1800), ratedRpm: num(600, 6000, 3200), boreMm: num(8, 40, 20) },
+  (p) => rotatingUnit(`${p.ratingW} W inverter alternator`, 1.8 + p.ratingW * 0.003, 0.2, 0.105, p.boreMm, true, p.ratingW * 0.000003),
+)
+export const inductionMotor = define<{ ratingW: number; polePairs: number; shaftMm: number }>(
+  'induction-motor',
+  { ratingW: num(150, 2400, 650), polePairs: int(1, 6, 2), shaftMm: num(8, 40, 20) },
+  (p) =>
+    rotatingUnit(
+      `${p.ratingW} W · ${p.polePairs * 2} pole motor`,
+      2 + p.ratingW * 0.006,
+      0.22,
+      0.09,
+      p.shaftMm,
+      false,
+      p.ratingW * 0.000006,
+    ),
+)
+export const toolSpindle = define<{ operation: 'drill' | 'mill' | 'lathe'; boreMm: number; chuckMm: number }>(
+  'tool-spindle',
+  { operation: oneOf(['drill', 'mill', 'lathe'], 'drill'), boreMm: num(8, 40, 20), chuckMm: num(50, 200, 90) },
+  (p) => {
+    const r = p.chuckMm / 2000,
+      mass = 1.3 + 900 * r * r
+    return rotatingUnit(`${p.chuckMm} mm ${p.operation} spindle`, mass, 0.17, r, p.boreMm, true, (mass * r * r) / 2)
+  },
+)
+export const weldingDynamo = define<{ boreMm: number; arcAmps: number }>(
+  'welding-dynamo',
+  { boreMm: num(8, 40, 20), arcAmps: num(45, 110, 70) },
+  (p) => rotatingUnit(`${p.arcAmps} A welding dynamo`, 3 + p.arcAmps * 0.075, 0.24, 0.105, p.boreMm, true, 0.005),
+)
+export const shopRam = define<{ operation: 'press' | 'hoist'; boreMm: number }>(
+  'shop-ram',
+  { operation: oneOf(['press', 'hoist'], 'press'), boreMm: num(12, 70, 40) },
+  (p) => {
+    const massKg = 2 + p.boreMm * 0.08
+    return {
+      name: `${p.boreMm} mm ${p.operation} ram`,
+      material: 'steel-4130',
+      bought: true,
+      massKg,
+      com: [0, 0, 0],
+      ...box(massKg, [0.12, 0.36, 0.12]),
+      specificHeat: 470,
+      ports: [port('in', 'fluid', [0, 0.12, 0.06], Z, { diameterMm: 6 }), port('mount', 'face', [0, -0.18, 0], NY)],
+    }
+  },
+)
+
 function machineBody(massKg: number, shaftMm: number, extraPorts: Port[]) {
   // A permanent-magnet machine: about 4,500 kg/m³ overall, length 1.6 × diameter.
   const vol = massKg / 4500
@@ -1527,6 +1622,7 @@ export const rimHalf = define<{ diameterM: number; widthM: number; thicknessMm: 
 )
 
 export type PartType =
+  | 'petrol-engine' | 'inverter-alternator' | 'induction-motor' | 'tool-spindle' | 'shop-ram' | 'welding-dynamo'
   | 'round-tube' | 'square-tube' | 'sheet-plate' | 'lumber' | 'corrugated-sheet' | 'insulated-panel'
   | 'hex-bolt' | 'ball-bearing' | 'bushing' | 'pillow-block' | 'shaft' | 'spur-gear' | 'pulley' | 'coil-spring' | 'cable-drum'
   | 'hand-pump' | 'hydraulic-slide' | 'hinge-leaf' | 'linear-rail' | 'linear-carriage'

@@ -1,8 +1,9 @@
 import { compileAssembly } from '../engineering'
 import type { Field } from './index'
 import { label, range, type Action } from './plant'
-import { leads, manual, off, reach, stage, steps, tankL, type Station } from './power'
-import { equipment, machineType, needsMachining, requirements, tools, workList, type Job } from './equipment'
+import { describe, rpm } from './homebuilt'
+import { fuelled, leads, manual, off, reach, stage, steps, tankL, type Station } from './power'
+import { equipment, needsMachining, requirements, tools, workList, type Job } from './equipment'
 import { atPlane, orderInfo, parcels, shortage, type Order, type Outfit } from './outfit'
 
 type Choice = [string, () => void]
@@ -134,6 +135,13 @@ export function orders(
     const parent = plant.panelOf(s)
     const active = plant.workpiece(s)
     const line = [plant.status(s), message]
+    if (s.custom) {
+      const h = s.custom
+      line.push(equipment[s.tool].name + ' · ' + describe(h))
+      if (!h.ram) line.push(h.driver.spec.name + ' · ' + Math.round(rpm(h, h.driver)) + ' rpm')
+      if (h.rt.state.slipping.some(Boolean)) line.push('Belt slipping')
+      if (h.rt.state.broken.some(Boolean)) line.push('Broken gear train')
+    }
     const buttons: Choice[] = []
     const act = (action: Action) => () => orders(field, out, show, close, desk.operate(s.id, action), s.id)
     if (!manual(s.tool)) {
@@ -149,15 +157,15 @@ export function orders(
       )
       if (s.tool !== 'bench')
         line.push(
-          (s.tool === 'welder' ? '' : Math.round(d.rpm) + ' rpm · ') +
+          (s.tool === 'welder' && !s.custom ? '' : Math.round(d.rpm) + ' rpm · ') +
             Math.round(d.overload * 100) +
             '% breaker heat · ' +
             r.loss.toFixed(1) +
             ' W lead loss',
         )
     }
-    if (s.tool === 'generator') {
-      line.push('Tank ' + d.fuelL.toFixed(3) + ' / ' + tankL + ' L · 1.5 kW inverter')
+    if (fuelled(s)) {
+      line.push('Tank ' + d.fuelL.toFixed(3) + ' / ' + tankL + ' L' + (s.custom ? '' : ' · 1.5 kW inverter'))
       if (!d.on)
         buttons.push([site.home ? 'Fill from can or buy fuel · $3/L' : 'Fill from held can', act('refuel')])
     }
@@ -240,7 +248,7 @@ export function orders(
   if (localMachines.length) actions.push(['Power & machinery', panel])
   const target = localMachines.find((s) => s.id === desk.inspect?.build)
   if (target) actions.unshift(['Operate · ' + label(target), () => machine(target)])
-  if (desk.inspect && !target) {
+  if (desk.inspect && (!target || target.custom)) {
     const r = desk.inspect
     actions.push([
       'Inspect · ' + r.name,
@@ -389,7 +397,7 @@ export function orders(
           ' kg   /   ' +
           (c.at === 'aboard' ? 'Cub · ' + c.station : here(c)),
       )
-      for (const b of desk.all) if (machineType(b.blueprint)) list.push(b.name + '   /   ' + here(b.pose))
+      for (const b of desk.all) if (b.drive) list.push(b.name + '   /   ' + here(b.pose))
       page(
         'Freight & outposts',
         'Cub payload · ' +

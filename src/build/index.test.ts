@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { Career, freshState } from '../career/model'
 import { places, flat } from '../career/test/fixtures'
-import { parcels, type Outfit } from './outfit'
+import { parcels, validParcel, type Outfit } from './outfit'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { baseline, type Season, seasonModifiers } from '../wilderness/seasons'
 import { strips } from '../land'
@@ -460,6 +460,105 @@ describe('building in the field', () => {
 // The Workshop's file as /workshop.html leaves it: the bench drawing, the named drawings and the course.
 const workshopFile = (slots: [string, unknown][]) =>
   JSON.stringify({ draft: toDocument(cargoRackBlueprint()), slots, course: 'bench' })
+
+test('the hangar fabricates a working generator from raw stock and a saved drawing', () => {
+  const career = new Career(places, freshState(42), { altitude: flat })
+  const home = { x: 3000, z: 3000 }
+  const shop = { text: workshopFile([['Homemade', toDocument(presets['Skid generator']())]]) }
+  const { field } = rig(undefined, shop, { model: () => career, plane: () => home, home, held: () => undefined })
+  const desk = field.orders()
+  for (let i = 0; i < 2; i++) expect(desk.buy('stock', false)).toBe(true)
+  expect(desk.machine('hangar:bench', desk.workshop[0])).toMatch(/Queued/)
+  expect(field.orders().site.kg).toBeLessThan(50)
+  for (let i = 0; i < 320; i++) field.frame(0.05)
+  const kit = field.orders().ready.find((item) => item.name === 'Homemade')!
+  expect(kit).toBeDefined()
+  const placed = field.api.place(kit.id, { x: home.x, z: home.z - 2 })
+  expect(placed.ok, placed.reason).toBe(true)
+  expect(desk.operate(placed.id!, 'refuel')).toContain('4.00 L')
+  desk.operate(placed.id!, 'operate')
+  for (let i = 0; i < 50; i++) field.frame(0.05)
+  expect(field.api.probe(placed.id!, 'alternator')!.voltageV).toBe(120)
+  field.dispose()
+})
+
+test('a built generator runs a custom lathe, retains its fuel in freight and resumes a saved job', () => {
+  const career = new Career(places, freshState(42), { altitude: flat })
+  const home = { x: 3000, z: 3000 }
+  const plane = { ...home }
+  let can = 1.5
+  const out: Outfit = {
+    model: () => career,
+    plane: () => plane,
+    home,
+    held: () => undefined,
+    drawFuel: (room) => {
+      const n = Math.min(can, room)
+      can -= n
+      return n
+    },
+  }
+  const axle = addNode(emptyAssembly('Axle'), partNode('axle', shaft({ diameterMm: 20, lengthM: 0.35 })))
+  const shop = {
+    text: workshopFile([
+      ['Field set', toDocument(presets['Skid generator']())],
+      ['South Bend', toDocument(presets['Bench turning lathe']())],
+      ['Axle', toDocument(axle)],
+    ]),
+  }
+  const { field, feet, camera, store } = rig(undefined, shop, out)
+  const { api } = field
+  for (const t of ['bench', 'stock'] as const) expect(field.orders().buy(t, true)).toBe(true)
+  for (const drawing of field.orders().workshop.slice(0, 2)) expect(field.orders().buy(drawing, true)).toBe(true)
+  plane.x += 300
+  feet.x = plane.x
+  camera.position.x = plane.x
+  const setup = (name: string, dx: number) => {
+    const item = field.orders().ready.find((i) => i.name === name)!
+    const placed = api.place(item.id, { x: feet.x + dx, z: feet.z - 2 })
+    expect(placed.ok, placed.reason).toBe(true)
+    return placed.id!
+  }
+  const bench = setup('Folding workbench', 0)
+  const lathe = setup('South Bend', -2)
+  const gen = setup('Field set', 2)
+  const desk = field.orders()
+  const wire = (id: string) => desk.operate(id, { bench, kind: 'heavy' })
+  const toggle = (id: string) => desk.operate(id, 'operate')
+  expect(toggle(gen)).toMatch(/Tank empty/)
+  desk.operate(gen, 'refuel')
+  expect(can).toBe(0)
+  expect(wire(gen)).toMatch(/Connected/)
+  expect(wire(lathe)).toMatch(/Connected/)
+  toggle(gen)
+  expect(desk.machine(bench, desk.workshop[2])).toMatch(/Queued/)
+  const run = (n: number) => {
+    for (let i = 0; i < n * 20; i++) field.frame(0.05)
+  }
+  run(3)
+  const progress = () => desk.plant.devices.get(bench)!.drive.batch?.done
+  expect(progress()).toBeGreaterThan(0)
+  expect(api.probe(lathe, 'spindle')!.rpm).toBeGreaterThan(700)
+  expect(api.probe(gen, 'alternator')!.currentA).toBeGreaterThan(3)
+  const fuel = api.probe(gen, 'alternator')!.fuelL!
+  expect(fuel).toBeLessThan(1.5)
+  expect(api.dismantle(gen).ok).toBe(true)
+  const packed = parcels(out).find((c) => c.spec.label === 'Field set')!
+  expect(validParcel(packed.spec.id, JSON.parse(JSON.stringify(packed)))).toBe(true)
+  const cut = progress()
+  store.builds = fieldFromJSON(fieldToJSON(store)).builds
+  run(3)
+  expect(progress()).toBe(cut)
+  expect(api.probe(lathe, 'spindle')!.voltageV).toBe(0)
+  const restored = setup('Field set', 2)
+  expect(api.probe(restored, 'alternator')!.fuelL).toBe(fuel)
+  expect(wire(restored)).toMatch(/Connected/)
+  toggle(restored)
+  run(12)
+  expect(field.orders().ready.map((i) => i.name)).toEqual(['Axle'])
+  expect(field.orders().site.kg).toBe(24)
+  field.dispose()
+})
 
 test('an unplugged welder still shows its tripped breaker without drawing an arc at a missing bench', () => {
   const career = new Career(places, freshState(42), { altitude: flat })

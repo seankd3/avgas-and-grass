@@ -1,3 +1,4 @@
+import { casting } from '../build/driveMesh'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import type * as E from '../engineering'
@@ -8,6 +9,11 @@ import { tire } from './tires'
 export function part(p: E.PartSpec, finish: Palette, splitRim = false) {
   const root = new T.Group(),
     { type, shape: s } = p
+  const details = casting(p)
+  if (details) {
+    for (const { g, shade } of details) mesh(root, g, finish(shade))
+    return root
+  }
   const mat = finish(type === 'battery' || type === 'toggle-switch' ? 'casing' : p.material)
   const box = (x: number, y: number, z: number, m: T.Material | T.Material[], a = 0, b = 0, c = 0) =>
     mesh(root, new RoundedBoxGeometry(x, y, z, 2, Math.min(x, y, z) * 0.08), m, a, b, c)

@@ -29,7 +29,10 @@ export function rotorTorque(radiusM: number, cpMax: number, tsrOpt: number, wind
   return { tau: k * cq, slope: (k * cpMax * radiusM) / (wind * tsrOpt * tsrOpt) }
 }
 
-export function stepMechanical(model: MachineModel, state: MachineState, dt: number, env: Env) {
+// Applied at a real rotor port before solving the whole train. The resistance
+// opposes rotation in either direction, including across a reversing gear.
+export type ShaftLoad = { path: string; torqueNm?: number; resistanceNm?: number; limitRadS?: number }
+export function stepMechanical(model: MachineModel, state: MachineState, dt: number, env: Env, external?: readonly ShaftLoad[]) {
   const G = model.groups
   if (G.length === 0) return
   const temp = (p: string) => state.temp.get(p) ?? env.ambientTempC
@@ -48,6 +51,19 @@ export function stepMechanical(model: MachineModel, state: MachineState, dt: num
     loads[g].tau += sign * tau
     if (!state.open[i]) loads[g].damping += (kt * kt) / e.spec.armatureOhm
   })
+  if (external) for (const x of external) {
+    const g = model.groupOf.get(x.path)
+    if (g === undefined) continue
+    const sign = G[g].members.find(m => m.part === x.path)!.sign
+    const resistance = x.resistanceNm ?? 0
+    const torque = x.torqueNm ?? 0
+    const omega = state.omega[g] * sign
+    // Reduce applied torque near governed or synchronous speed.
+    const drive = x.limitRadS ? torque * Math.max(0, Math.min(1, (1 - omega / x.limitRadS) * 12)) : torque
+    loads[g].tau += drive * sign
+    loads[g].coulomb += resistance
+    state.partTorque.set(x.path, (state.partTorque.get(x.path) ?? 0) + drive - Math.sign(omega) * resistance)
+  }
   // Wind rotors.
   const rho = airDensity(env.ambientTempC, env.pressurePa)
   G.forEach((g, k) => {

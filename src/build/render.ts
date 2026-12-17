@@ -7,7 +7,9 @@
 
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { compileAssembly, type CompiledAssembly, type FlatPart, windsockMastBlueprint } from '../engineering'
+import { drawingTool } from './homebuilt'
+import { casting, paints, beltGeometry } from './driveMesh'
+import { worldPort, compileAssembly, type CompiledAssembly, type FlatPart, windsockMastBlueprint } from '../engineering'
 import { finish, panelUV, siding } from '../places/materials'
 import type { Machines } from './machines'
 import { compiledOf, type CustomStrip, type FieldState, halfExtents, type PlacedBuild, solid } from './state'
@@ -55,7 +57,7 @@ function look(p: FlatPart): Look {
 }
 
 /** Is this part drawn apart from the rest, because it moves or glows? */
-const turns = (p: FlatPart) => p.spec.mechanical?.kind === 'rotor' && !!(p.spec.mechanical.turbine || p.spec.mechanical.drum)
+const turns = (p: FlatPart) => p.spec.mechanical?.kind === 'rotor' && !!(p.spec.mechanical.turbine || p.spec.mechanical.drum || p.spec.type === 'tool-spindle')
 const lamp = (p: FlatPart) => p.spec.electrical?.kind === 'load' && p.spec.electrical.role === 'lamp'
 const stove = (p: FlatPart) => !!p.spec.combustion
 const sock = (p: FlatPart) => p.spec.type === 'windsock'
@@ -99,10 +101,18 @@ function shapeGeometry(p: FlatPart): T.BufferGeometry {
 
 /** A part's geometry posed in its assembly, with its atlas panel and stock colour baked in. */
 function partGeometry(p: FlatPart, origin?: FlatPart['pose']): T.BufferGeometry {
-  const g0 = shapeGeometry(p)
+  const details=casting(p.spec)
+  if(details){
+    const pieces=details.map(({g,shade})=>tint(g,{finish:finish.paint,color:paints[shade]}))
+    const result=mergeGeometries(pieces)!
+    for(const g of pieces)g.dispose()
+    return posePart(result,p,origin)
+  }
+  return posePart(tint(shapeGeometry(p),look(p)),p,origin)
+}
+function tint(g0:T.BufferGeometry,lk:Look){
   const g = g0.index ? g0.toNonIndexed() : g0
   if (g !== g0) g0.dispose()
-  const lk = look(p)
   panelUV(lk.finish, g.getAttribute('uv') as T.BufferAttribute)
   const c = new T.Color(lk.color)
   const n = g.getAttribute('position').count
@@ -116,6 +126,9 @@ function partGeometry(p: FlatPart, origin?: FlatPart['pose']): T.BufferGeometry 
     col[3 * i + 2] = c.b * shade
   }
   g.setAttribute('color', new T.BufferAttribute(col, 3))
+  return g
+}
+function posePart(g:T.BufferGeometry,p:FlatPart,origin?:FlatPart['pose']){
   const m = new T.Matrix4().compose(
     new T.Vector3(...p.pose.position),
     new T.Quaternion(...p.pose.quaternion),
@@ -126,9 +139,34 @@ function partGeometry(p: FlatPart, origin?: FlatPart['pose']): T.BufferGeometry 
   return g
 }
 
-function merged(parts: readonly FlatPart[]): T.BufferGeometry | null {
+function merged(parts: readonly FlatPart[], assembly?: CompiledAssembly): T.BufferGeometry | null {
   if (!parts.length) return null
   const gs = parts.map((p) => partGeometry(p))
+  if (assembly)
+    for (const link of assembly.connections) {
+      if (link.behavior !== 'belt' && link.behavior !== 'hose') continue
+      const a = worldPort(assembly.byPath.get(link.a.part)!, link.a.port)
+      const b = worldPort(assembly.byPath.get(link.b.part)!, link.b.port)
+      const start = new T.Vector3(...a.position),
+        end = new T.Vector3(...b.position)
+      const path =
+        link.behavior === 'belt'
+          ? beltGeometry(start, end, new T.Vector3(...a.normal), a.port.pitchRadiusM!, b.port.pitchRadiusM!)
+          : new T.TubeGeometry(
+              new T.CatmullRomCurve3([
+                start,
+                start
+                  .clone()
+                  .lerp(end, 0.5)
+                  .add(new T.Vector3(0, -0.04, 0.1)),
+                end,
+              ]),
+              24,
+              0.007,
+              6,
+            )
+      if (path) gs.push(tint(path, { finish: finish.rubber, color: 0x262729 }))
+    }
   const out = mergeGeometries(gs)
   for (const g of gs) g.dispose()
   out?.computeBoundingSphere()
@@ -168,7 +206,7 @@ export function createFieldRenderer(scene: T.Scene) {
     group.rotation.y = b.pose.yaw
     const doors = doorsOf(c)
     const tool = machineType(b.blueprint)
-    const g = tool ? machine(tool) : merged(c.parts.filter((p) => solid(p) && !turns(p) && !sock(p) && !doors.has(p.path)))
+    const g = tool ? machine(tool) : merged(c.parts.filter((p) => solid(p) && !turns(p) && !sock(p) && !doors.has(p.path)),b.drive?c:undefined)
     if (g) {
       const m = new T.Mesh(tool ? g : own(g), stock)
       m.castShadow = m.receiveShadow = true
@@ -260,7 +298,7 @@ export function createFieldRenderer(scene: T.Scene) {
     if (tool) return machine(tool)
     let g = ghostGeometry.get(key)
     if (!g) {
-      g = merged(c.parts.filter(solid)) ?? new T.BufferGeometry()
+      g = merged(c.parts.filter(solid),drawingTool(c)?c:undefined) ?? new T.BufferGeometry()
       ghostGeometry.set(key, own(g))
     }
     return g

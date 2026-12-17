@@ -27,7 +27,7 @@ import { createPlant, range, type Action } from './plant'
 import { manual, type Station } from './power'
 import { shopEffects, type ShopAudio } from './shopEffects'
 import { equipment, fixture, machineType, requirements, toolId, type Job } from './equipment'
-import { availableTools, consume, issue, nearby, packed, packTool, shopAt, shortage, unpack, type Order, type Outfit } from './outfit'
+import { availableTools, consume, issue, nearby, packed, packDrawing, packTool, shopAt, shortage, unpack, type Order, type Outfit } from './outfit'
 import { button, type Xbox } from '../gamepad'
 import { addNode, rotate, compileAssembly, type CompiledAssembly, emptyAssembly, identityPose, partNode, type Quat, type Vec3 } from '../engineering'
 import { stripDistance, strips as liveStrips } from '../land'
@@ -144,9 +144,9 @@ export function createField(d: FieldDeps) {
     return r
   }
   function refresh() {
-    plant?.sync(field.builds)
-    effects?.sync()
     machines.sync(field, weather)
+    plant?.sync(field.builds, b => machines.runtime(b.id), weather)
+    effects?.sync()
     view.sync(field)
     const key = field.builds.map((b) => b.id + '#' + revision(b)).join(',')
     if (key !== solidKey) {
@@ -379,8 +379,10 @@ export function createField(d: FieldDeps) {
     }
     if (p.kind === 'blueprint') {
       const { bp } = p.item
-      const state = machineType(bp.id) && d.outfit ? nearby(d.outfit, d.feet()).find((c) => c.spec.job === bp.id)?.drive : undefined
-      const r = place(field, bp.id.slice(0, BUILD_FROM), bp.name.slice(0, BUILD_NAME), bp.make(), p.pose, state)
+      const crate = d.outfit && (machineType(bp.id) || bp.id.startsWith('packed:'))
+        ? nearby(d.outfit, d.feet()).find((c) => c.spec.job === bp.id || 'packed:' + c.spec.id === bp.id)
+        : undefined
+      const r = place(field, bp.id.slice(0, BUILD_FROM), bp.name.slice(0, BUILD_NAME), bp.make(), p.pose, crate?.drive, crate?.condition)
       if (d.outfit) {
         let reason: string | undefined
         if (bp.id.startsWith('workshop:')) reason = consume(d.outfit, d.feet(), field.builds, job(compiledBlueprint(p.item)))
@@ -424,13 +426,14 @@ export function createField(d: FieldDeps) {
     const b = id ? field.builds.find((x) => x.id === id) : aim(AIM)?.build
     if (!b) return { ok: false, reason: 'nothing built there' }
     const tool = machineType(b.blueprint)
-    if (tool && d.outfit) {
+    if (b.drive && d.outfit) {
       if (Math.hypot(b.pose.x - d.feet().x, b.pose.z - d.feet().z) > AIM) return { ok: false, reason: 'Move closer to the equipment' }
       if (b.drive?.batch) return { ok: false, reason: 'Finish the workpiece before packing the bench' }
-      packTool(d.outfit.model(), tool, b.pose, b.drive)
+      if (tool) packTool(d.outfit.model(), tool, b.pose, b.drive)
+      else packDrawing(d.outfit.model(), b, machines.remembered(b.id))
     }
     commit(dismantle(field, b.id))
-    if (tool) restock()
+    if (b.drive) restock()
     say('Took down the ' + b.name.toLowerCase())
     return { ok: true }
   }
@@ -456,12 +459,15 @@ export function createField(d: FieldDeps) {
     return { ok: true, strip: r.strip }
   }
   /** Work what is under the dot: stoke a stove, throw a switch. Undefined when nothing built is there. */
+  function partControl(hit: PartHit) {
+    return machines.switches(hit.build.id).includes(hit.path) || machines.stoves(hit.build.id).includes(hit.path)
+  }
   function use(): string | undefined {
     adopt()
     const hit = aim(REACH)
     const id = hit?.build.id ?? fixedAim(REACH)?.id
     if (!id) return
-    if (plant?.devices.has(id)) {
+    if (plant?.devices.has(id) && !(hit && partControl(hit))) {
       const note = plant.command(d.feet(), id, 'operate')
       rememberAll(true)
       return note
@@ -484,7 +490,7 @@ export function createField(d: FieldDeps) {
     const hit = aim(REACH)
     const x = pad ? 'A' : 'E'
     const unit = hit ? plant?.devices.get(hit.build.id) : fixedAim(REACH)
-    if (unit && plant) {
+    if (unit && plant && !(hit && partControl(hit))) {
       const action = unit.drive.trip
         ? 'Reset'
         : manual(unit.tool)

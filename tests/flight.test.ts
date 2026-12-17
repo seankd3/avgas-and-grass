@@ -355,4 +355,20 @@ describe('ground handling', () => {
     expect(p.damage.parts.tipRight > 0).toBe(strikes)
     expect(p.crash).toBe('')
   })
+  it('resets onto rotated strips with index >= 2 and approaches Spruce Creek without crashing', () => {
+    const p = new Plane()
+    for (let i = 2; i < strips.length; i++) {
+      const s = strips[i]
+      p.reset(i, false)
+      expect(p.destination).toBe(0)
+      expect(p.target).toBe(strips[0])
+      // Spawned squarely on the rotated runway centerline.
+      const across = (p.x - s.x) * s.cos + (p.z - s.z) * s.sin
+      expect(Math.abs(across)).toBeLessThan(1e-6)
+      p.reset(i, true)
+      expect(p.destination).toBe(0)
+      expect(p.target).toBe(strips[0])
+      expect(Number.isFinite(p.x) && Number.isFinite(p.z) && Number.isFinite(p.vx) && Number.isFinite(p.vz)).toBe(true)
+    }
+  })
 })

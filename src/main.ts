@@ -170,8 +170,8 @@ const career = createCareer(scene, {
   },
   radioPowered: () => systems.read.busPowered,
   engineRunning: () => systems.running,
-  // Hold radio lines while the crew radio is recording the player.
-  quiet: () => !(live as unknown as { note?: unknown } | undefined)?.note,
+  // Hold radio lines while the crew radio is listening or speaking.
+  quiet: () => !live?.talking,
   season: world.season,
   fixedWeather: () => autoWeather() ? undefined : world.weather.conditions,
   // The weather the pilot is flying in: fares and story scenes read it.
@@ -954,7 +954,7 @@ on('keydown', (e) => {
   if (modal) {
     if (k === 'Escape') return modal === 'result' ? home() : dismiss()
     if (k === 'KeyR' && mode !== 'home' && (modal === 'pause' || modal === 'result'))
-      return launch(from, practice)
+      return mode === 'walk' && modal === 'result' ? startWalk() : launch(from, practice)
     if (k === 'KeyH' && modal === 'help') dismiss()
     return
   }
@@ -1069,7 +1069,7 @@ function tick() {
       clamp(axis('KeyW', 'KeyS') + pad.throttle, -1, 1) * (1.15 - 0.3 * cockpitControls.state.throttleFriction) -
       (systems.running && p.throttle > 0 ? clamp((0.5 - cockpitControls.state.throttleFriction) * 2, 0, 1) * 0.06 : 0),
     pitch: clamp(axis('ArrowDown', 'ArrowUp') + (adjustingLever ? 0 : pad.moveY), -1, 1),
-    roll: clamp(axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft') + pad.moveX, -1, 1),
+    roll: clamp(axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft') + (adjustingLever ? 0 : pad.moveX), -1, 1),
     rudder: (footRudder = easeRudder(footRudder, bumper, step)),
     brake: keys.has('Space') || pad.brake,
     engine: systems.power,
@@ -1220,12 +1220,12 @@ function groundHit() {
   // Only visible, opaque parts count: you look through the glass, and hidden hit volumes for
   // cockpit controls or a stowed GPS don't block the view.
   const shown = (o: T.Object3D | null): boolean => !o || (o.visible && !o.userData.pilot && shown(o.parent))
-  const solid = picker
+  const hit = picker
     .intersectObjects([aircraftModel.root, nav.root], true)
-    .some(
-      (hit) =>
-        shown(hit.object) &&
-        [(hit.object as T.Mesh).material]
+    .find(
+      (h) =>
+        shown(h.object) &&
+        [(h.object as T.Mesh).material]
           .flat()
           .some(
             (m) =>
@@ -1236,17 +1236,17 @@ function groundHit() {
               m.colorWrite !== false &&
               m.depthWrite !== false &&
               !((m as T.MeshPhysicalMaterial).transmission > 0) &&
-              !/glass|glaz|window|screen/i.test(m.name + (hit.object.name || '')),
+              !/glass|glaz|window|screen/i.test(m.name + (h.object.name || '')),
           ),
     )
-  if (solid) {
-    const hit = picker.intersectObjects([aircraftModel.root, nav.root], true).find((h) => shown(h.object))!
+  if (hit) {
     const chain: string[] = []
     for (let o: T.Object3D | null = hit.object; o && chain.length < 5; o = o.parent) chain.push(o.name || o.type)
     const m = [(hit.object as T.Mesh).material].flat()[0] as T.Material | undefined
     lockBlocker = `${hit.distance.toFixed(2)}m ${m?.type}${m?.transparent ? ' transparent' : ''} ${chain.join('<')}`
-  } else lockBlocker = ''
-  if (solid) return undefined
+    return undefined
+  }
+  lockBlocker = ''
   return spotAlong(camera.position, ray)
 }
 // The ground where a world direction from the eye lands, or a far point if it meets only sky.
@@ -1389,7 +1389,6 @@ function lookAround(dt: number) {
 // turbulence) on a damped spring, and the gear rattles it on rough ground.
 const head = new T.Vector3(),
   headSpeed = new T.Vector3(),
-  lastPos = new T.Vector3(),
   lastVel = new T.Vector3(),
   vel = new T.Vector3(),
   push = new T.Vector3(),
@@ -1779,8 +1778,8 @@ function frame(now: number) {
   if (interpolate && mode === 'flight' && !modal) {
     const root = aircraftModel.root
     const a = clamp(lag / step)
-    root.position.lerpVectors(prevRoot.position, root.position, a)
-    root.quaternion.slerpQuaternions(prevRoot.quaternion, root.quaternion, a)
+    root.position.lerpVectors(prevRoot.position, physRoot.position, a)
+    root.quaternion.slerpQuaternions(prevRoot.quaternion, physRoot.quaternion, a)
   }
   const seated = mode === 'flight' && cockpit
   // ── Career routing: the GPS, the chart and arrival follow the work in hand (career.leg). ──
@@ -1939,7 +1938,6 @@ function snapshot() {
     lens,
     binoculars,
     usingPad,
-    keys: [...keys],
   }
 }
 function restore(s: Snapshot | null | undefined) {
@@ -1961,7 +1959,6 @@ function restore(s: Snapshot | null | undefined) {
   // onFoot snapshots drop any in-flight climb transition, so a restored walk is always outside.
   cockpit = s.mode === 'walk' ? false : s.cockpit
   usingPad = s.usingPad
-  for (const k of s.keys) keys.add(k)
   orbit = s.orbit
   zoom = s.zoom
   lens = s.lens ?? lens

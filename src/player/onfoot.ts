@@ -1436,6 +1436,7 @@ export async function onFoot(d: Deps) {
       reset() {
         survival = S.fresh()
         cue = S.rested()
+        health = H.fresh()
       },
     },
     feet: () => phys.feet,

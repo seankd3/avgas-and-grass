@@ -441,7 +441,11 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       }
       case 'catalog': {
         const next = (Object.keys(upgrades) as Upgrade[]).find((u) => !model.state.upgrades.includes(u))
-        result = next && model.money >= upgrades[next].price && model.buy(next) ? true : 'Not enough money'
+        result = !next
+          ? 'All upgrades installed'
+          : model.money >= upgrades[next].price && model.buy(next)
+            ? true
+            : 'Not enough money'
         dirty.pad = true
         break
       }
@@ -460,7 +464,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
         break
       case 'logbook':
       case 'cash':
-        result = 'You read it'
+        result = true
         break
     }
     drain()

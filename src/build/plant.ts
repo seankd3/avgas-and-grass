@@ -142,19 +142,18 @@ export function createPlant(out: Outfit) {
       const branches = panels.get(bench.id)!
       if (!branches.some((v) => v.tool === t && !v.drive.trip)) return 'Check ' + equipment[t].name
       if (manual(t)) return 'Pump ' + equipment[t].name
-      if (
-        bench.drive.trip ||
-        (!bench.fixed && !branches.some((v) => v.tool === 'generator' && v.drive.on && !v.drive.trip))
-      )
-        return 'Restore power'
-      const unit = assigned(b, branches, panelPowered(bench, branches))!
-      if (!readings.get(bench.id)?.volts && !(unit?.custom && selfPowered(unit.custom))) return 'Waiting for power'
+      const powered = panelPowered(bench, branches)
+      const unit = assigned(b, branches, powered)!
+      const own = !!(unit?.custom && selfPowered(unit.custom))
+      if (bench.drive.trip || (!own && !powered)) return 'Restore power'
+      if (!own && !readings.get(bench.id)?.volts) return 'Waiting for power'
+      if (own && !unit.drive.on) return 'Start ' + label(unit)
       const reading = readings.get(unit.id)
       if (unit.custom && reading?.load && feedRate(unit, reading) < 0.35)
         return 'Below working speed · ' + label(unit)
       return 'Working · ' + equipment[t].name
     }
-    if (d.on && !readings.get(s.id)?.volts) return 'Waiting for power'
+    if (d.on && !(s.custom && selfPowered(s.custom)) && !readings.get(s.id)?.volts) return 'Waiting for power'
     return d.on ? 'Running' : 'Standby'
   }
   function check(at: Point, id: string, job: Job) {

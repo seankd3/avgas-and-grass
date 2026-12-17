@@ -294,9 +294,12 @@ it('queues and starts a self-powered engine lathe without needing a generator', 
     make: () => E.blueprint('Test shaft').part('s', E.shaft({ diameterMm: 20, lengthM: 0.35, material: 'steel-4130' })).assembly,
   }
   expect(plant.start(at, benchId, shaftBp)).toMatch(/Queued/)
+  expect(plant.status(plant.devices.get(benchId)!)).toMatch(/Start Engine lathe/)
   // Operating a stopped self-powered lathe starts its engine rather than pausing the feed.
   expect(plant.command(at, latheId, 'operate')).toMatch(/Started/)
   expect(plant.devices.get(latheId)!.drive.on).toBe(true)
   for (let i = 0; i < 40; i++) plant.update(0.1, () => 15, () => {})
   expect(plant.devices.get(benchId)!.drive.batch!.done).toBeGreaterThan(0)
+  expect(plant.status(plant.devices.get(benchId)!)).toBe('Working · Bench lathe')
+  expect(plant.status(plant.devices.get(latheId)!)).toBe('Working · Bench lathe')
 })

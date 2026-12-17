@@ -50,7 +50,7 @@ export type Deps = {
   pause: () => void
   tanks: () => Tanks // the aircraft's wing tanks in litres, owned by src/systems
   tankCapacityL?: () => number // per-wing tank capacity in litres (long-range tip tanks expand this)
-  pourTarget?: (eye: T.Vector3, dir: T.Vector3) => { name: string; distance: number; add(litres: number): number; blocked?: string } | undefined
+  pourTarget?: (eye: T.Vector3, dir: T.Vector3) => { id: string; name: string; distance: number; add(litres: number): number; blocked?: string } | undefined
   use?: () => string | null | void // the use button when nothing here is under the dot; a reason when it fails
   usable?: () => boolean // whether `use` has something under the dot (the career's slips and loads)
   fueled?: (liters: number) => void // avgas drawn from a drum into a can, to be paid for
@@ -613,7 +613,8 @@ export async function onFoot(d: Deps) {
         const s = pt.distance * 0.15
         if (s < score) {
           const hit = phys.ray(e, dir, pt.distance)
-          if (!hit || hit.distance >= pt.distance - 0.12) {
+          const own = !!hit?.solid?.startsWith(pt.id + ':')
+          if (!hit || own || hit.distance >= pt.distance - 0.12) {
             best = { kind: 'pourTarget', name: pt.name, blocked: pt.blocked, add: pt.add }
             score = s
           }

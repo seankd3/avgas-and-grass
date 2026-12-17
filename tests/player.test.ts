@@ -378,4 +378,21 @@ describe('walking around the aircraft', () => {
     }
     expect(trapped).toEqual([])
   }, 60000)
+
+  it('tags registered field solids with their build id on ray hits', async () => {
+    const plane = new T.Group()
+    plane.position.set(100, altitude(100, 100) + tires.Tundra.clearance, 100)
+    const phys = await physics([], plane)
+    try {
+      const y = altitude(0, 14)
+      phys.place(new T.Vector3(0, y, 14))
+      phys.solids([{ id: 'gen-1:generator', half: [0.5, 0.4, 0.3], position: new T.Vector3(0, y + 0.4, 12), quaternion: new T.Quaternion() }])
+      phys.step()
+      const hit = phys.ray(new T.Vector3(0, y + 0.4, 14), new T.Vector3(0, 0, -1), 3)
+      expect(hit?.what).toBe('obstacle')
+      expect(hit?.solid).toBe('gen-1:generator')
+    } finally {
+      phys.dispose()
+    }
+  })
 })

@@ -886,9 +886,10 @@ export function createField(d: FieldDeps) {
       // Full tank yields back to ordinary generator controls (E to start).
       if (tankL - s.drive.fuelL < 0.001) return undefined
       const name = s.name ?? equipment[s.tool].name
-      if (s.drive.on) return { name, distance: hit.distance, blocked: 'Stop the generator first', add: () => 0 }
+      if (s.drive.on) return { id: hit.build.id, name, distance: hit.distance, blocked: 'Stop the generator first', add: () => 0 }
       const target = s
       return {
+        id: hit.build.id,
         name,
         distance: hit.distance,
         add(litres: number) {

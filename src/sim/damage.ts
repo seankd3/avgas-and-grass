@@ -155,6 +155,7 @@ export type Effects = {
   rudder: number
   thrust: number // share of the propeller's thrust left
   load: number // the propeller's torque as a share of a straight one's: bent blades drag
+  engine: number // share of the engine's power left from internal mechanical damage alone
   power: number // share of the engine's power left
   seized: boolean // the engine will not turn
   drowned: number // share of the cylinders' work lost to water through the intake
@@ -165,7 +166,7 @@ export type Effects = {
 }
 const none: Effects = {
   drag: 0, dragLeft: 0, dragRight: 0, liftLeft: 0, liftRight: 0, aileron: 1, elevator: 1, rudder: 1, thrust: 1, load: 1,
-  power: 1, seized: false, drowned: 0, vibration: 0, leak: [0, 0], roll: 0, strut: Infinity,
+  engine: 1, power: 1, seized: false, drowned: 0, vibration: 0, leak: [0, 0], roll: 0, strut: Infinity,
 }
 // Taped fabric still costs a quarter of a torn panel's drag; the tears list says which are taped.
 function fabric(s: State, side: 'Left' | 'Right' | 'Body') {
@@ -191,6 +192,8 @@ export function effects(s: State): Effects {
   const lift = (side: 'Left' | 'Right') => clamp(0.4 * fabric(s, side) + 0.14 * p[`tip${side}`] + 0.06 * p[`strut${side}`], 0, 0.6)
   const authority = (d: number) => clamp(1 - 1.1 * smooth(0.1, 0.95, d))
   const strut = Math.max(p.strutLeft, p.strutRight)
+  const engine = 1 - 0.7 * smooth(0.1, 0.85, p.engine)
+  const drowned = smooth(0.05, 0.4, s.water)
   return {
     drag,
     dragLeft,
@@ -204,9 +207,10 @@ export function effects(s: State): Effects {
     // down about 10 % at full bend (judgement, from prop-strike reports: rough and down on rpm).
     thrust: 1 - 0.55 * p.prop,
     load: 1 + 0.35 * p.prop,
-    power: 1 - 0.7 * smooth(0.1, 0.85, p.engine) - 0.5 * smooth(0.05, 0.4, s.water),
+    engine,
+    power: engine - 0.5 * drowned,
     seized: p.engine >= 0.85 || s.water >= 0.4,
-    drowned: smooth(0.05, 0.4, s.water),
+    drowned,
     vibration: clamp(1.6 * p.prop + 0.6 * smooth(0.3, 0.85, p.engine)),
     // A split seam drains a full tank in about 20 minutes (judgement).
     leak: [0.06 * smooth(0.15, 0.8, p.tankLeft), 0.06 * smooth(0.15, 0.8, p.tankRight)],
@@ -588,8 +592,8 @@ export function obstacle(s: State, t: Tracker, what: 'cabin' | 'left' | 'right',
   const energy = 0.5 * mass * speed * speed
   const before = { ...s.parts }
   if (what === 'cabin') {
-    const crush = energy / hard.nose.strength
-    s.crush.nose += crush
+    const crush = Math.max(0, Math.min(hard.nose.most - s.crush.nose, energy / hard.nose.strength))
+    s.crush.nose = Math.min(hard.nose.most, s.crush.nose + crush)
     for (const [part, perMetre] of hard.nose.parts) hurt(s, part, crush * perMetre)
     hurt(s, 'prop', crush * 3)
     dent(s, hard.nose.at, [-1, 0, 0], crush, 0.5)

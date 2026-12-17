@@ -18,7 +18,7 @@ import { collisions } from './collision'
 import { Xbox, button, controllers, easeRudder } from './gamepad'
 import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
-import { configurations, createSystems, type Start } from './systems'
+import { configurations, createSystems, UNUSABLE_FUEL, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
 import { drainSump } from './player/sump'
 import type { Exposure } from './player/survival'
@@ -1029,7 +1029,12 @@ let loaded: Partial<Load> | undefined // the load last given to the flight model
 let footRudder = 0 // the bumpers' or Q/E's rudder, eased in like a foot (src/gamepad.ts)
 function syncLoad() {
   const sheet = career.payload()
-  const load = aboard(sheet, [systems.read.fuelLeft, systems.read.fuelRight], onFoot.stowed(), dog.payload)
+  const load = aboard(
+    sheet,
+    [Math.max(0, systems.read.fuelLeft - UNUSABLE_FUEL), Math.max(0, systems.read.fuelRight - UNUSABLE_FUEL)],
+    onFoot.stowed(),
+    dog.payload,
+  )
   // Loaded freight has a visible mesh on the cushion. As with career passengers,
   // keep the rider in the mass calculation without drawing through the freight.
   dog.mesh.visible = !dog.payload || !sheet.stowed.some(item => item.station === 'rear' && !item.passenger)
@@ -1040,7 +1045,13 @@ function tick() {
   // a crash no one survived leaves the engine dead.
   p.damage = career.damage
   const faults = p.faults
-  Object.assign(systems.faults, { load: faults.load, seized: faults.seized || !!p.crash, water: faults.drowned, leak: faults.leak })
+  Object.assign(systems.faults, {
+    load: faults.load,
+    seized: faults.seized || !!p.crash,
+    power: faults.engine,
+    water: faults.drowned,
+    leak: faults.leak,
+  })
   world.weather.syncDrift(cloudDrift(career.model().state.seed, career.time().minutes))
   world.weather.advance(step, p)
   // The engine keeps running, burning fuel and charging while the pilot is out of the plane.
@@ -1818,8 +1829,15 @@ function frame(now: number) {
   if (frostNow !== frostShown) frost.style.opacity = String((frostShown = frostNow))
   onFoot.posePilot(mode === 'flight' && cockpit, mode === 'walk', modal ? 0 : dt)
   if (live && !modal) {
-    live.radio.frame(dt, mode === 'walk' && !binoculars, seated, onFoot, aircraftModel.root,
-      sound.muted ? undefined : sound.context)
+    live.radio.frame(
+      dt,
+      mode === 'walk' && !binoculars,
+      seated,
+      onFoot,
+      aircraftModel.root,
+      sound.muted ? undefined : sound.context,
+      sound.bus('effects') ?? sound.mixer?.input,
+    )
     watchCamera(dt)
   }
   if (!modal) career.update(dt, { mode, plane: p, camera, eye: camera.position })

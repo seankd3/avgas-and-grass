@@ -145,10 +145,11 @@ const wrap = (a: number) => a - 2 * Math.PI * Math.floor((a + Math.PI) / (2 * Ma
 // tunnel reports for rime on a general-aviation section). `out` is filled and returned.
 // What a turned flap does to the section: kept per caller, so a control strip whose surface hasn't
 // moved since its last step doesn't read the tables again.
-export type FlapShift = { share: number; deflection: number; lift: number; max: number; min: number; drag: number; moment: number }
+export type FlapShift = { section?: Section; share: number; deflection: number; lift: number; max: number; min: number; drag: number; moment: number }
 export const flapCache = (): FlapShift => ({ share: -1, deflection: NaN, lift: 0, max: 0, min: 0, drag: 0, moment: 0 })
 
 function shift(s: Section, share: number, deflection: number, out: FlapShift) {
+  out.section = s
   out.share = share
   out.deflection = deflection
   out.lift = out.max = out.min = out.drag = out.moment = 0
@@ -178,7 +179,7 @@ export function coefficients(
   plate = 1.11 + 0.018 * 7,
   cache: FlapShift = scratch,
 ) {
-  if (cache.share !== share || cache.deflection !== deflection) shift(s, share, deflection, cache)
+  if (cache.section !== s || cache.share !== share || cache.deflection !== deflection) shift(s, share, deflection, cache)
   const dLift = cache.lift,
     dMax = cache.max,
     dMin = cache.min,

@@ -85,8 +85,7 @@ export function rotation(root: T.Group) {
 // never the reflection target or the second (camera-relative) cabin pass.
 export function heat(root: T.Group, field: T.Texture) {
   const size = 192
-  const image = new T.FramebufferTexture(size, size)
-  image.magFilter = image.minFilter = T.LinearFilter
+  let image: T.FramebufferTexture | null = null
   const origin = new T.Vector2(),
     viewport = new T.Vector4(),
     eye = new T.Vector3()
@@ -96,7 +95,7 @@ export function heat(root: T.Group, field: T.Texture) {
     side: T.DoubleSide,
     forceSinglePass: true,
     uniforms: {
-      source: { value: image },
+      source: { value: null },
       offsetPx: { value: origin },
       field: { value: field },
       seconds: { value: 0 },
@@ -114,6 +113,7 @@ export function heat(root: T.Group, field: T.Texture) {
       uniform float seconds, intensity;
       varying vec2 point;
       void main(){
+        if (intensity <= 0.001) discard;
         vec2 st = (gl_FragCoord.xy-offsetPx)/${size}.;
         float edge = max(abs(st.x-.5),abs(st.y-.5));
         float heat = (1.-smoothstep(.36,.48,edge))*(1.-smoothstep(.05,.5,abs(point.y-.5)))
@@ -136,6 +136,11 @@ export function heat(root: T.Group, field: T.Texture) {
     if (renderer.getRenderTarget()) return
     renderer.getCurrentViewport(viewport)
     if (viewport.z < size || viewport.w < size) return
+    if (!image) {
+      image = new T.FramebufferTexture(size, size)
+      image.magFilter = image.minFilter = T.LinearFilter
+      material.uniforms.source.value = image
+    }
     eye.setFromMatrixPosition(mesh.matrixWorld).project(camera)
     origin.set(
       Math.floor(clamp((eye.x + 1) * viewport.z * 0.5 - size / 2, 0, viewport.z - size)),
@@ -154,7 +159,7 @@ export function heat(root: T.Group, field: T.Texture) {
       mesh.removeFromParent()
       geometry.dispose()
       material.dispose()
-      image.dispose()
+      image?.dispose()
     },
   }
 }

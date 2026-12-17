@@ -55,7 +55,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     running = false,
     started = 0,
     previous = 0
-  const fractions = new Float64Array(16)
+  const fractions = new Float64Array(18)
   function reset() {
     time = pulse = started = previous = 0
     running = false
@@ -139,7 +139,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     const power = smooth(420, 2450, rpm) * (0.36 + 0.64 * p.throttle)
     weather.sample(root.position, air)
     const cold = smooth(5, -8, air.temp)
-    const ground = p.ground || root.position.y < 2.2
+    const ground = p.ground || p.agl < 2.2
     const strip = ground ? runway(root.position.x, root.position.z) : undefined
     const wet = Math.max(weather.wetness, air.rain)
     // Keep standing water in view through short final and liftoff.
@@ -336,7 +336,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const wash = power * (1 - 0.42 * speed)
       const force = dry * scatter * (roll + wash)
       const dust = powder ? frost : surface === 'sand' ? sand : gravel
-      for (let j = count(4 + i, force * 59); j > 0; j--) {
+      for (let j = count(14 + i, force * 59); j > 0; j--) {
         world(axle.position)
         const blown = rng() * Math.max(0.001, roll + wash) < wash
         if (blown) point.addScaledVector(right, -sign * rng() * 0.91).addScaledVector(aft, spread() * 0.75)
@@ -389,7 +389,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       if (surface === 'gravel' && !powder) {
         world(axle.position)
         point.y = h + 0.045
-        for (let j = count(2 + i, force * 58); j > 0; j--)
+        for (let j = count(16 + i, force * 58); j > 0; j--)
           emit(
             chip,
             stone,

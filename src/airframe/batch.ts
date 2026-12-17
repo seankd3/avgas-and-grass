@@ -66,13 +66,15 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
     }
     if (depth) batch.layers.set(casterLayer)
     root.add(batch)
-    // Auxiliary materials created for the batch share the BatchedMesh's lifetime.
+    const ownedGeometries: T.BufferGeometry[] = []
+    // Auxiliary materials and copied geometries created for the batch share its lifetime.
     // BatchedMesh.dispose() disposes its geometry, which fires this listener once;
     // do not call batch.dispose() again here.
     function release() {
       batch.geometry.removeEventListener('dispose', release)
       depthMaterial?.dispose()
-      if (!depth) ownMaterial.dispose()
+      ownMaterial.dispose()
+      for (const g of ownedGeometries) g.dispose()
     }
     batch.geometry.addEventListener('dispose', release)
     for (const source of set) {
@@ -80,6 +82,8 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
       const geometry = depth
         ? new T.BufferGeometry().setAttribute('position', g.attributes.position)
         : g
+      if (g !== source.geometry && g !== geometry) g.dispose()
+      if (geometry !== source.geometry) ownedGeometries.push(geometry)
       const geometryId = batch.addGeometry(geometry)
       const id = batch.addInstance(geometryId)
       parts.push({

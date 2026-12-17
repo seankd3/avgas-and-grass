@@ -216,10 +216,10 @@ export class Sound {
     this.loading = ctx.audioWorklet
       .addModule(url)
       .then(() => {
-        URL.revokeObjectURL(url)
         if (this.ctx === ctx) this.build(ctx, mix)
       })
       .catch((error: unknown) => console.warn('Engine sound unavailable', error))
+      .finally(() => URL.revokeObjectURL(url))
     return this.loading
   }
 
@@ -234,9 +234,17 @@ export class Sound {
 
   stop() {
     this.synth?.disconnect()
+    for (const v of this.voices) {
+      v.panner.disconnect()
+      v.air.disconnect()
+      v.gain.disconnect()
+    }
+    this.airGain?.disconnect()
+    this.structure?.disconnect()
+    for (const g of this.group) g.disconnect()
     this.mix?.dispose()
     if (this.ctx instanceof AudioContext) void this.ctx.close()
-    this.ctx = this.mix = this.synth = undefined
+    this.ctx = this.mix = this.synth = this.airGain = this.structure = undefined
     this.params = {}
     this.paramLast = {}
     this.voices = []

@@ -116,6 +116,10 @@ export function transmit(ctx: BaseAudioContext, out: AudioNode, buffers: AudioBu
   bed.stop(at + 0.4)
   const nodes = [...chain.nodes, band, hiss]
   let stopped = false
+  let finish!: () => void
+  const done = new Promise<void>((resolve) => {
+    finish = resolve
+  })
   const stop = () => {
     if (stopped) return
     stopped = true
@@ -126,7 +130,8 @@ export function transmit(ctx: BaseAudioContext, out: AudioNode, buffers: AudioBu
         /* already stopped */
       }
     for (const n of nodes) n.disconnect()
+    finish()
   }
-  const done = new Promise<void>((resolve) => (bed.onended = () => (stop(), resolve())))
+  bed.onended = stop
   return { stop, done }
 }

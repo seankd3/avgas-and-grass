@@ -91,7 +91,7 @@ export class Inbox {
 
 // Short two-note selective call. Use the existing game audio context even
 // with the mic off. No additional audio device, timer or synthesis queue.
-function chirp(ctx: AudioContext) {
+function chirp(ctx: AudioContext, dest: AudioNode = ctx.destination) {
   const osc = ctx.createOscillator(), gain = ctx.createGain(), now = ctx.currentTime
   osc.frequency.setValueAtTime(1080, now)
   osc.frequency.setValueAtTime(1570, now + 0.095)
@@ -100,7 +100,11 @@ function chirp(ctx: AudioContext) {
   gain.gain.linearRampToValueAtTime(0, now + 0.085)
   gain.gain.linearRampToValueAtTime(0.065, now + 0.105)
   gain.gain.linearRampToValueAtTime(0, now + 0.235)
-  osc.connect(gain).connect(ctx.destination)
+  osc.connect(gain).connect(dest)
+  osc.onended = () => {
+    osc.disconnect()
+    gain.disconnect()
+  }
   osc.start(now)
   osc.stop(now + 0.24)
 }
@@ -116,9 +120,9 @@ export class CrewRadio extends Inbox {
     this.set = transceiver(mats)
   }
 
-  frame(dt: number, walking: boolean, seated: boolean, pilot: Pilot, aircraft: T.Group, audio?: AudioContext) {
+  frame(dt: number, walking: boolean, seated: boolean, pilot: Pilot, aircraft: T.Group, audio?: AudioContext, dest?: AudioNode) {
     if (this.alert && audio?.state === 'running') {
-      chirp(audio)
+      chirp(audio, dest)
       this.alert = false
     }
     if (!seated && (!walking || !pilot.handsFree)) {

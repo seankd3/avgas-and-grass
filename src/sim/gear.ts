@@ -97,4 +97,8 @@ export const wingtips: [number, number, number][] = [
   [-tipZ, tipY, -span],
   [-tipZ, tipY, span],
 ]
-export const propeller = { hub: [1.95, -0.05, 0] as [number, number, number], radius: 0.95 }
+const compiledProp = compile('Tundra').propeller
+export const propeller = {
+  hub: [...compiledProp.hub] as [number, number, number],
+  radius: compiledProp.radius,
+}

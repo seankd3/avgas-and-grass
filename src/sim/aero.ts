@@ -354,7 +354,7 @@ export class Aero {
     for (let i = 0; i < this.sums.length; i++) {
       const sum = this.sums[i]
       const cl = sum.q > 1e-3 ? sum.lift / sum.q : 0
-      this.groupLift[i] += (Math.max(-2.5, Math.min(2.5, cl)) - this.groupLift[i]) * (input.dt > 0 ? 0.7 : 0.7)
+      this.groupLift[i] += (Math.max(-2.5, Math.min(2.5, cl)) - this.groupLift[i]) * 0.7
     }
 
     // The fuselage: its drag, the crossflow's drag across it and Munk's moment turning it across

@@ -17,6 +17,7 @@ import * as maintenance from './maintenance'
 
 export { anchors } from '../airframe/lights'
 export { RATED_RPM } from './engine'
+export { UNUSABLE as UNUSABLE_FUEL } from './fuel'
 export {
   contaminate,
   diagnoseSystems,
@@ -152,7 +153,7 @@ export class Systems {
   private pressure = P0
   time = 0
   // What damage does to the engine and tanks (src/sim/damage's effects): set each frame.
-  faults = { load: 1, seized: false, water: 0, leak: [0, 0] as [number, number] }
+  faults = { load: 1, seized: false, power: 1, water: 0, leak: [0, 0] as [number, number] }
   private primerOut?: boolean
   private staticAltitude?: number // the last step's pressure altitude, for the VSI
   private bus = electrics.dead()
@@ -233,6 +234,7 @@ export class Systems {
       fuel: 1,
       load: this.faults.load,
       seized: this.faults.seized,
+      power: this.faults.power,
       water: this.faults.water,
       ignition: maintenance.ignition(this.wear.plugs, left, right),
     }

@@ -281,3 +281,49 @@ it('charges the Spruce Creek base fuel price when refuelling a generator in the 
   expect(r.p.command(home, gen.build.id, 'refuel')).toMatch(/4\.00 L/)
   expect(before - r.out.model().money).toBeCloseTo(Math.round(3 * rate * 100) / 100, 2)
 })
+
+it('mounts one constant welding arc PointLight at startup and lights it only during an active weld', async () => {
+  const T = await import('three')
+  const { shopEffects } = await import('./shopEffects')
+  const r = rig(['bench', 'generator', 'generator', 'welder'])
+  const scene = new T.Scene()
+  let lightsAtMount = 0
+  scene.addEventListener('childadded', (e) => {
+    ;(e as unknown as { child: InstanceType<typeof T.Object3D> }).child.traverse((o) => {
+      if (o instanceof T.PointLight) lightsAtMount++
+    })
+  })
+  const fx = shopEffects(scene, r.p, () => 0)
+  expect(lightsAtMount).toBe(1)
+  const lights = () => {
+    const out: InstanceType<typeof T.PointLight>[] = []
+    scene.traverse((o) => {
+      if (o instanceof T.PointLight) out.push(o)
+    })
+    return out
+  }
+  expect(lights()).toHaveLength(1)
+  expect(lights()[0].intensity).toBe(0)
+
+  // Connect generators + welder and start a weld so the arc strikes.
+  for (const i of [1, 2, 3]) r.connect(i, 'heavy')
+  r.toggle(1)
+  r.toggle(2)
+  r.run(2)
+  r.p.start(at, r.unit(0).id, weld)
+  r.run(1)
+  fx.sync()
+  fx.update(0.05, new T.Vector3(at.x, 1.5, at.z))
+  // Still exactly one PointLight (never dynamically added/removed), now illuminated during welding.
+  expect(lights()).toHaveLength(1)
+  expect(lights()[0].visible).toBe(true)
+  expect(lights()[0].intensity).toBeGreaterThan(0)
+
+  // Finish the weld: intensity returns to 0 while the light stays mounted and visible.
+  r.run(15)
+  fx.update(0.05, new T.Vector3(at.x, 1.5, at.z))
+  expect(lights()).toHaveLength(1)
+  expect(lights()[0].visible).toBe(true)
+  expect(lights()[0].intensity).toBe(0)
+  fx.dispose()
+})

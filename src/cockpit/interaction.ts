@@ -218,16 +218,7 @@ export class CockpitControls {
         })
     }
     // Follow the moving chart itself, including the transition onto the lap.
-    // Its paper is a separate plane, unlike the baked leather and clip.
-    let board: T.Object3D | undefined
-    nav.root.traverse((o) => {
-      if (
-        o instanceof T.Mesh &&
-        o.geometry instanceof T.PlaneGeometry &&
-        o.geometry.parameters.width === 0.216
-      )
-        board = o.parent ?? undefined
-    })
+    const board = nav.root.getObjectByName('Kneeboard') ?? undefined
     this.chart = undefined
     if (board) {
       const chart = board

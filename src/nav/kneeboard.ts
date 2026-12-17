@@ -65,6 +65,7 @@ export function kneeboard(parent: T.Group) {
   const strap = new T.MeshStandardMaterial({ color: 0x282521, roughness: 0.94, fog: false })
   const alloy = new T.MeshStandardMaterial({ color: 0xb6b5a8, roughness: 0.42, metalness: 0.45, fog: false })
   const board = group(parent)
+  board.name = 'Kneeboard'
   const fixed = group(board)
   const leather = new T.MeshStandardMaterial({ color: 0x613a25, roughness: 0.75, fog: false })
   const thread = new T.MeshStandardMaterial({ color: 0xb09b71, fog: false })

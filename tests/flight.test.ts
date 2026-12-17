@@ -380,4 +380,24 @@ describe('ground handling', () => {
     expect(p.heading).toBeCloseTo(strips[0].heading, 6)
     expect(p.z).toBeGreaterThan(strips[0].z)
   })
+  it('lowers stall speed when leading-edge vortex generators are installed', async () => {
+    const H = await import('./handbook')
+    const stock = H.stall(H.gross(), 0)
+    const p = H.gross()
+    p.vgs = true
+    const vg = H.stall(p, 0)
+    expect(stock.stalled).toBeGreaterThan(0.5)
+    expect(vg.stalled).toBeGreaterThan(0.5)
+    expect(vg.calibrated).toBeLessThan(stock.calibrated * 0.96)
+    expect(vg.calibrated).toBeGreaterThan(stock.calibrated * 0.88)
+  })
+  it('weighs long-range tip-tank fuel above 18 gal per wing in massProperties', async () => {
+    const { compile, defaultLoad, massProperties } = await import('../src/sim/parts/compile')
+    const craft = compile('Tundra')
+    const stock = massProperties(craft, { ...defaultLoad(), fuel: [68.1, 68.1] })
+    const longRange = massProperties(craft, { ...defaultLoad(), fuel: [94.5, 94.5] })
+    // Extra 52.8 L of avgas (~0.72 kg/L) adds ~38 kg to aircraft gross mass.
+    expect(longRange.mass - stock.mass).toBeGreaterThan(35)
+    expect(longRange.mass - stock.mass).toBeLessThan(41)
+  })
 })

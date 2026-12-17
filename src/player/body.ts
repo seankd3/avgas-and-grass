@@ -11,7 +11,7 @@ import { anchors } from './anchors'
 // heightfield that follows the player, trees and buildings, the aircraft as a moving hull, and
 // loose items as dynamic bodies. Each `physics()` owns its own Rapier world and frees it in dispose.
 export type Surface = 'terrain' | 'obstacle' | 'plane' | 'item'
-export type RayHit = { point: T.Vector3; normal: T.Vector3; distance: number; what: Surface; item?: string }
+export type RayHit = { point: T.Vector3; normal: T.Vector3; distance: number; what: Surface; item?: string; solid?: string }
 
 export const body = {
   radius: 0.3,
@@ -25,9 +25,9 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   await R.init()
   const world = new R.World({ x: 0, y: -9.81, z: 0 })
   world.timestep = 1 / 120
-  const tags = new Map<number, { what: Surface; item?: string }>()
-  const tag = (c: R.Collider, what: Surface, item?: string) => {
-    tags.set(c.handle, { what, item })
+  const tags = new Map<number, { what: Surface; item?: string; solid?: string }>()
+  const tag = (c: R.Collider, what: Surface, item?: string, solid?: string) => {
+    tags.set(c.handle, { what, item, solid })
     return c
   }
 
@@ -194,7 +194,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
     feet,
     place,
     syncPlane,
-    solids(list: readonly { half: readonly [number, number, number]; position: T.Vector3; quaternion: T.Quaternion }[]) {
+    solids(list: readonly { id?: string; half: readonly [number, number, number]; position: T.Vector3; quaternion: T.Quaternion }[]) {
       for (const c of built) {
         tags.delete(c.handle)
         world.removeCollider(c, false)
@@ -207,6 +207,8 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
               .setRotation({ x: s.quaternion.x, y: s.quaternion.y, z: s.quaternion.z, w: s.quaternion.w }),
           ),
           'obstacle',
+          undefined,
+          s.id,
         ),
       )
     },
@@ -381,6 +383,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
           distance: hit.timeOfImpact,
           what: t.what,
           item: t.item,
+          solid: t.solid,
         }
       }
       const limit = best ? best.distance : max

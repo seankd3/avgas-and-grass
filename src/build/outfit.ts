@@ -238,12 +238,11 @@ export function validParcel(id: string, c: Cargo) {
     )
       return false
     if (c.spec.job === stock) {
-      if (!Number.isInteger(c.spec.kg) || c.spec.kg > stockKg || c.spec.m3 > item.m3 + 1e-6) return false
+      if (!Number.isInteger(c.spec.kg) || c.spec.kg > stockKg) return false
       const m3 = stockVolume(c.spec.kg)
       if (c.spec.m3 !== m3) c.spec = { ...c.spec, m3 }
       return true
     }
-    if (c.spec.kg > 2000 || c.spec.m3 > 5) return false
     // Recompute weight and volume from the current catalog and tank level so
     // float round-trips or catalog balance tweaks never silently delete saves.
     const kg = t ? weight(t, c.drive) : item.kg + fuelKg

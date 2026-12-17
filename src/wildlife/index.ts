@@ -356,7 +356,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
   }
 
   // On foot, each ray is tested before physics decides which surface was first.
-  // Startle on misses too, but apply damage only to a confirmed wildlife impact.
+  // Damage applies on confirmed wildlife impact, then onFoot fires notifyShot once per discharge.
   const shot = new T.Ray()
   const candidates = new WeakMap<T.Vector3, Animal>()
   const target = {
@@ -367,7 +367,6 @@ export function createWildlife(scene: T.Scene, options: Options) {
       // match, since a startled bear can drop from standing to all fours.
       if (result) candidates.set(direction, result.victim)
       else candidates.delete(direction)
-      startle(origin.x, origin.z)
       return result?.distance ?? null
     },
     sight,

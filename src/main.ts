@@ -1868,7 +1868,7 @@ function frame(now: number) {
     camera,
     p,
     mode === 'walk',
-    stageLock?.hour ?? career.time().minutes / 60,
+    ((world.weather.clock.time % 24) + 24) % 24,
     wildlifeEnv,
   )
   const priorDogMass = dog.payload

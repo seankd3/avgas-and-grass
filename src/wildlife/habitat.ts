@@ -36,8 +36,9 @@ export function habitat(
   hour: number,
   roll: number,
 ): Species | undefined {
-  const twilight = Math.abs(hour - 6) < 2 || Math.abs(hour - 19) < 2
-  if (roll < 0.046) return shore < 145 && hour >= 5 && hour < 22 ? 'eagle' : 'raven'
+  const h = ((hour % 24) + 24) % 24
+  const twilight = Math.abs(h - 6) < 2 || Math.abs(h - 19) < 2
+  if (roll < 0.046) return shore < 145 && h >= 5 && h < 22 ? 'eagle' : 'raven'
   if (y < 0.6 || y > 1370 || slope > 0.74 || shore < 3) return
   if (y > 630 || (y > 360 && slope > 0.36)) return roll < 0.26 ? 'sheep' : undefined
   if (roll < 0.09) return 'fox'

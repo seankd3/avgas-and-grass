@@ -7,9 +7,10 @@
 // Run by tools/voices/build.mjs. src/voice/coverage.test.ts checks real generated traffic against
 // the rendered manifest, so a new line or a changed template shows up as a test failure.
 import { cast, customers, callsign, shortCall, type SpeakerId } from '../../src/career/cast'
-import { sampleFront } from '../../src/weather/fronts'
+import { sampleFront, type Observation } from '../../src/weather/fronts'
 import { chatter, digit, directions, phonetic, types } from '../../src/career/chatter'
 import { at, number } from '../../src/career/clock'
+import type { Work } from '../../src/career/economy'
 import { stock } from '../../src/career/loadsheet'
 import { firstNames, generateBoard, lastNames } from '../../src/career/missions'
 import { dispatch } from '../../src/career/model'
@@ -83,15 +84,44 @@ const vocab: Record<string, () => string[]> = {
 // Flight Service weather and other pilots' position reports are built from parts (chatter.ts).
 const spokenDigits = [...digit, 'Zero', 'Niner']
 const weatherWords = () => [
-  ...places.map((p) => `${p.name} weather,`),
+  ...places.map((p) => `${p.name} weather,`), ...places.map((p) => p.name),
   ...spokenDigits, 'local.', 'Wind calm.', 'Wind', 'zero at', ...numbers(0, 59), 'Visibility', 'one zero', 'one quarter',
   'meters.', 'feet.', 'Rain.', 'Snow.', 'Rain and snow.', 'Dry.', 'Altimeter', 'In one hour,', 'improving.', 'steady.', 'deteriorating.',
   'Ceiling', 'thousand broken.', 'Sky clear.', 'Temperature', 'minus', 'Altimeter two niner',
+  ...directions, 'hundred', 'thousand', 'miles', 'a quarter mile', 'half a mile', 'about a mile',
 ]
 const trafficWords = () => [
   ...places.map((p) => `${p.name} traffic,`), ...places.map((p) => p.name),
-  ...types, ...digit, ...phonetic, ...numbers(1, 12), 'miles', ...directions, 'inbound for landing,', 'departing',
+  ...types, ...digit, ...phonetic, ...numbers(0, 59), 'miles', ...directions, 'inbound for landing,', 'departing',
   ...directions.map((d) => d + 'bound.'), 'on the ground at', 'clear of the strip.', 'over the river at', 'thousand five hundred,',
+  'short final,', 'landing upstream.', 'on the step, departing',
+  'hundred', 'thousand', 'a quarter mile', 'half a mile', 'about a mile',
+]
+const allWork: Work[] = [
+  'damage', 'airframe', 'gear', 'prop', 'inspection', 'plugs',
+  'alternator', 'battery', 'fuel-sump', 'fuel-filter', 'tires', 'overhaul',
+]
+const callTail = new RegExp(`^(?:${types.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')}) `)
+const dynamicBlank = (part: string) =>
+  callTail.test(part) ||
+  /^(?:a quarter mile|half a mile|about a mile|\w+(?: \w+)* (?:miles|hundred|thousand(?: \w+ hundred)?))$/.test(part) ||
+  directions.includes(part) ||
+  places.some((p) => p.name === part) ||
+  numbers(0, 59).includes(part)
+
+const baseObs: Observation = {
+  windX: 2, windZ: 1, gusts: 0, visibilityM: 12000, ceilingM: 2500, temperatureC: 8,
+  rain: 0, snow: 0, cover: 0.2, icingRisk: 0, altimeterInHg: 29.92, trend: 'steady',
+}
+const forcedWeathers: Observation[] = [
+  { ...baseObs, windX: 12, windZ: 4, gusts: 8, trend: 'deteriorating' }, // gale + gusty
+  { ...baseObs, windX: 10, windZ: 0, gusts: 0, trend: 'improving' }, // steady wind
+  { ...baseObs, visibilityM: 1200, ceilingM: 240, cover: 1, trend: 'deteriorating' }, // fog scud
+  { ...baseObs, visibilityM: 2000, ceilingM: 320, rain: 0.6, cover: 0.9, temperatureC: 5, trend: 'deteriorating' }, // rain + carb ice
+  { ...baseObs, visibilityM: 2200, ceilingM: 350, snow: 0.5, temperatureC: -1, icingRisk: 0.5, cover: 0.9, trend: 'steady' }, // wet snow + freezing
+  { ...baseObs, temperatureC: -18, cover: 0.2, trend: 'improving' }, // deep cold + lifting
+  { ...baseObs, temperatureC: -2, cover: 0.1, windX: 1, windZ: 0, trend: 'steady' }, // morning frost / clear night
+  { ...baseObs, temperatureC: 12, cover: 0.1, windX: 2, windZ: 1, trend: 'steady' }, // fair
 ]
 
 export function inventory(): Item[] {
@@ -115,18 +145,49 @@ export function inventory(): Item[] {
   const story = { ...constants, ...named(places) }
   for (const s of scenes) lines(s.say, [story])
 
-  // Chatter: the fixed calls whole, weather and traffic from parts.
+  // Chatter: fixed calls whole, templated lines by their fixed parts, weather and traffic from vocabulary.
+  const recordChatter = (c: ReturnType<typeof chatter>) => {
+    if (c.speaker === 'fss' && / weather, /.test(c.text)) return
+    if (types.some((t) => c.text.includes(' traffic, ' + t + ' ')) && !c.parts) return // a position report
+    if (c.parts) {
+      for (const part of c.parts) if (!dynamicBlank(part)) add(c.speaker, part)
+    } else {
+      add(c.speaker, c.text)
+    }
+  }
   for (let i = 0; i < 6000; i++) {
     const r = rng(i * 31 + 7)
     const memory = i % 3 ? [] : [{ at: 0, scenario: ['pass-antibiotics', 'fish-camp-medevac', 'x'][i % 9 % 3], saved: true, text: '', place: '' }]
-    const c = chatter(r, places, 2000 + (i % 1440) + (i % 3) * 1440, (p, t) => sampleFront(i, t, p.x, p.z, p.y), memory, i % 2 === 0)
-    if (c.speaker === 'fss' && / weather, /.test(c.text)) continue
-    if (types.some((t) => c.text.includes(' traffic, ' + t + ' '))) continue // a position report
-    add(c.speaker, c.text)
+    const work = i % 4 === 0 ? allWork.slice((i / 4 * 3) % allWork.length, ((i / 4 * 3) % allWork.length) + 3) : i % 2 === 0
+    recordChatter(chatter(r, places, 2000 + (i % 1440) + (i % 3) * 1440, (p, t) => sampleFront(i, t, p.x, p.z, p.y), memory, work))
+  }
+  // Forced weather regimes + times of day (morning frost, dusk, night aurora) so every weather PIREP is inventoried.
+  const times = [1440 + 7 * 60, 1440 + 14 * 60, 1440 + 21 * 60 + 20, 1440 + 22 * 60 + 10, 1440 + 23 * 60 + 30]
+  for (let w = 0; w < forcedWeathers.length; w++) {
+    const obs = forcedWeathers[w]
+    for (let t = 0; t < times.length; t++) {
+      for (let i = 0; i < 120; i++) {
+        const r = rng(70001 + w * 997 + t * 131 + i * 17)
+        const work = allWork.slice((i * 3) % allWork.length, ((i * 3) % allWork.length) + 3)
+        // Vary whether pass/mine/base are included or filtered by shifting place emphasis.
+        const observe = (p: Place) => (i % 3 === 0 && /\bpass\b/i.test(p.name) ? baseObs : obs)
+        recordChatter(chatter(r, places, times[t], observe, [], work))
+      }
+    }
   }
   for (const w of Object.values(dispatch)) add('marge', w)
   for (const w of weatherWords()) add('fss', w)
   for (const s of ['pilotA', 'pilotB', 'pilotC'] as const) for (const w of trafficWords()) add(s, w)
+  for (const p of places) {
+    add('marge', p.name)
+    add('bev', p.name)
+    add('lloyd', p.name)
+  }
+  for (const n of numbers(0, 59)) {
+    add('marge', n)
+    add('lloyd', n)
+  }
+  for (const d of directions) add('hank', d)
 
   // Words for the blanks each speaker fills.
   for (const [speaker, set] of blanks) for (const k of set) for (const w of vocab[k]()) add(speaker, w)

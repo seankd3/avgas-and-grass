@@ -234,7 +234,8 @@ export async function onFoot(d: Deps) {
   type Transition = { dir: 'in' | 'out'; t: number; keys: Key[]; cabin: boolean }
   let transition: Transition | null = null
   const targets = new Set<Target>(),
-    listeners = new Set<(h: Hit) => void>()
+    listeners = new Set<(h: Hit) => void>(),
+    shotListeners = new Set<(x: number, z: number) => void>()
   const tmp = new T.Vector3(),
     tmp2 = new T.Vector3(),
     wishScratch = new T.Vector3(),
@@ -789,6 +790,7 @@ export async function onFoot(d: Deps) {
       }
     }
     view.fire(kind)
+    for (const fn of shotListeners) fn(e.x, e.z)
     // The muzzle flips the view up on the frame of the shot; it peaks within about 40 ms and is
     // back on target in about a fifth of a second.
     const k = kind === 'shotgun' ? 3.2 : 2.4
@@ -1527,6 +1529,10 @@ export async function onFoot(d: Deps) {
       listeners.add(fn)
       return () => listeners.delete(fn)
     },
+    onShot(fn: (x: number, z: number) => void) {
+      shotListeners.add(fn)
+      return () => shotListeners.delete(fn)
+    },
     addTarget(t: Target) {
       targets.add(t)
       return () => targets.delete(t)
@@ -1552,6 +1558,7 @@ export async function onFoot(d: Deps) {
       for (const m of Object.values(mats)) if (m instanceof T.Material) m.dispose()
       phys.dispose()
       listeners.clear()
+      shotListeners.clear()
       targets.clear()
       if (debug.__onFoot === api) delete debug.__onFoot
     },

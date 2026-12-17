@@ -302,9 +302,11 @@ const onFoot = await walkAround({
   freight: career.freight,
 })
 pipeline.setViewModel(onFoot.viewRig)
-// Shots on foot reach the animals: each pellet is tested against them, and hits are reported back.
+// Shots on foot reach the animals: each pellet is tested against them, hits are reported back,
+// and the report of the gun startles nearby wildlife even on a warning shot.
 onFoot.addTarget(wildlife.target)
 onFoot.onHit(wildlife.onHit)
+onFoot.onShot(wildlife.notifyShot)
 Object.assign(tanks, onFoot.tanks)
 // ── end on foot ──
 // ── Building in the field (src/build): real assemblies placed anywhere, staked strips, the multimeter. ──
@@ -1692,6 +1694,9 @@ const audioState: AudioState = {
   listener: camera,
   aircraft: aircraftModel.root,
 }
+const wildlifeWind = { x: 0, z: 0 }
+const wildlifeDog = { x: 0, z: 0, alert: false }
+const wildlifeEnv: { wind: typeof wildlifeWind; dog?: typeof wildlifeDog } = { wind: wildlifeWind }
 const heard: Ambience = { rain: 0, snow: 0, wind: 0, river: 0, altitudeAgl: 0 }
 function engineSound(): EngineOutput {
   const r = systems.read
@@ -1848,7 +1853,24 @@ function frame(now: number) {
   Object.assign(audioState, ambience(world.weather, world.season(), camera.position, !roof ? 'open' : roof === 'hangar' ? roof : 'shelter', heard))
   sound.headset = cockpitControls.state.headset
   sound.update(audioState)
-  wildlife.update(freeze ? 0 : dt, camera, p, mode === 'walk')
+  wildlifeWind.x = world.weather.conditions.wx
+  wildlifeWind.z = world.weather.conditions.wz
+  if (dog.brain.mode !== 'aboard') {
+    wildlifeDog.x = dog.brain.x
+    wildlifeDog.z = dog.brain.z
+    wildlifeDog.alert = dog.brain.mode === 'alert'
+    wildlifeEnv.dog = wildlifeDog
+  } else {
+    wildlifeEnv.dog = undefined
+  }
+  wildlife.update(
+    freeze ? 0 : dt,
+    camera,
+    p,
+    mode === 'walk',
+    stageLock?.hour ?? career.time().minutes / 60,
+    wildlifeEnv,
+  )
   const priorDogMass = dog.payload
   const known = career.model().state.discoveries
   const discovery = !stageLock && !freeze && mode === 'walk' && !cockpit

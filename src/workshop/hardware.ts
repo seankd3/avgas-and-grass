@@ -225,7 +225,33 @@ export function hardware(
         b.port.pitchRadiusM!,
       )
       if (path) {
-        mesh(group, path, finish('natural-rubber')).name = 'belt'
+        const belt = mesh(group, path, finish('natural-rubber'))
+        belt.name = 'belt'
+        const matA = new T.Matrix4(),
+          matB = new T.Matrix4(),
+          prevA = new T.Matrix4(),
+          prevB = new T.Matrix4(),
+          posA = new T.Vector3(),
+          posB = new T.Vector3(),
+          normA = new T.Vector3()
+        let primed = false
+        updates.push(() => {
+          local(matA, a)
+          local(matB, b)
+          if (primed && matA.equals(prevA) && matB.equals(prevB)) return
+          primed = true
+          prevA.copy(matA)
+          prevB.copy(matB)
+          posA.fromArray(a.port.position).applyMatrix4(matA)
+          posB.fromArray(b.port.position).applyMatrix4(matB)
+          normA.fromArray(a.port.normal).transformDirection(matA)
+          const next = beltGeometry(posA, posB, normA, a.port.pitchRadiusM!, b.port.pitchRadiusM!)
+          if (next) {
+            belt.geometry.dispose()
+            belt.geometry = next
+            belt.visible = true
+          } else belt.visible = false
+        })
         model.add(group)
         continue
       }

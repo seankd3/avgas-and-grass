@@ -122,6 +122,7 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
   gizmo.addEventListener('change', invalidate)
   canvas.addEventListener('webglcontextrestored', invalidate)
   const resize = () => {
+    if (!host.clientWidth || !host.clientHeight) return
     invalidate()
     camera.aspect = host.clientWidth / host.clientHeight
     camera.updateProjectionMatrix()
@@ -146,9 +147,11 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
         kind: 'carry'
         lead: string
         fresh?: E.ComponentNode
+        origin: Map<string, E.Pose>
         start: Map<string, E.Pose>
         plane: T.Plane
         grab: T.Vector3
+        last: { clientX: number; clientY: number }
         dock?: Dock
       }
     | { kind: 'link'; from: Mark; targets: Set<string>; to?: Mark; line: T.Line }
@@ -227,15 +230,22 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
     readout.style.left = e.clientX + 'px'
     readout.style.top = e.clientY + 'px'
   }
-  function beginCarry(lead: string, ids: string[], at: T.Vector3, fresh?: E.ComponentNode) {
+  function beginCarry(
+    lead: string,
+    ids: string[],
+    at: T.Vector3,
+    last: { clientX: number; clientY: number },
+    fresh?: E.ComponentNode,
+  ) {
     orbit.enabled = false
     gizmo.detach()
     const start = new Map(ids.map((id) => [id, fresh && id === lead ? fresh.pose : poseOf(id)]))
-    session = { kind: 'carry', lead, fresh, start, plane: facing(at), grab: at.clone() }
+    session = { kind: 'carry', lead, fresh, origin: new Map(start), start, plane: facing(at), grab: at.clone(), last }
     marks.clear()
   }
   function carryTo(e: { clientX: number; clientY: number }) {
     if (session?.kind !== 'carry') return
+    session.last = { clientX: e.clientX, clientY: e.clientY }
     const at = pointer(e).ray.intersectPlane(session.plane, new T.Vector3())
     if (!at) return
     const delta = at.sub(session.grab).toArray() as E.Vec3
@@ -276,7 +286,7 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
     model.add(ghost)
     const centre = bounds.isEmpty() ? new T.Vector3() : bounds.getCenter(new T.Vector3())
     const at = pointer(e).ray.intersectPlane(facing(centre), new T.Vector3()) ?? centre
-    beginCarry(node.id, [node.id], at, { ...node, pose: E.pose(at.toArray()) })
+    beginCarry(node.id, [node.id], at, { clientX: e.clientX, clientY: e.clientY }, { ...node, pose: E.pose(at.toArray()) })
     carryTo(e)
   }
   function endSession(e?: PointerEvent, cancel = false) {
@@ -300,7 +310,7 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
         if (!cancel && over) hands.place({ ...s.fresh, pose }, s.dock)
       } else if (!cancel) {
         hands.drop(new Map([...s.start.keys()].map((id) => [id, poseOf(id)])), s.dock)
-      } else for (const [id, p] of s.start) setPose(nodes.get(id)!, p)
+      } else for (const [id, p] of s.origin) setPose(nodes.get(id)!, p)
     }
     if (s?.kind === 'link' && s.to && !cancel)
       s.targets.has(key(s.to.ref)) ? hands.link(s.from.ref, s.to.ref) : hands.measure(s.from.ref, s.to.ref)
@@ -345,7 +355,7 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
         return
       }
       const { id, at, alt } = session
-      beginCarry(id, hands.carried(id, alt), at)
+      beginCarry(id, hands.carried(id, alt), at, { clientX: e.clientX, clientY: e.clientY })
     }
     if (session.kind === 'carry') carryTo(e)
     if (session.kind === 'link') {
@@ -378,12 +388,13 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
       e.stopImmediatePropagation()
       endSession(undefined, true)
     }
-    // R turns what you carry a quarter turn about the vertical.
+    // R turns what you carry a quarter turn about the vertical, pivoting around the lead part.
     if (session.kind === 'carry' && e.code === 'KeyR') {
       const turn = E.quatFromAxisAngle([0, 1, 0], Math.PI / 2)
-      const pivot = session.grab.toArray() as E.Vec3
+      const pivot = session.start.get(session.lead)!.position
       for (const [id, p] of session.start)
         session.start.set(id, E.pose(E.add(pivot, E.rotate(turn, E.sub(p.position, pivot))), E.quatMul(turn, p.quaternion)))
+      carryTo(session.last)
     }
   })
   function xray(on: boolean) {
@@ -406,8 +417,15 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
     if (event.persisted) return
     clearMeshes(model)
     clearMeshes(floor)
+    dotGeometry.dispose()
+    for (const m of Object.values(dotMaterials)) m.dispose()
+    halo.geometry.dispose()
+    ;(halo.material as T.Material).dispose()
+    orbit.dispose()
+    gizmo.dispose()
     materials.dispose()
     environment.dispose()
+    renderer.dispose()
   })
   function frame(id?: string) {
     const box = new T.Box3()
@@ -538,8 +556,18 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
       scene.background = new T.Color(0xacc6c9)
       scene.fog = new T.FogExp2(0xacc6c9, 0.006)
       const paint = new T.MeshStandardMaterial({ color: 0xfce0a3 })
+      const stripeGeo = new T.BoxGeometry(0.15, 0.04, 0.8)
+      const stripes = new T.InstancedMesh(stripeGeo, paint, 51 * 2)
+      stripes.receiveShadow = true
+      const m = new T.Matrix4()
+      let idx = 0
       for (let x = -10; x < 500; x += 10)
-        for (const z of [-4, 4]) mesh(floor, new T.BoxGeometry(0.15, 0.04, 0.8), paint, x, 0, z)
+        for (const z of [-4, 4]) {
+          m.makeTranslation(x, 0, z)
+          stripes.setMatrixAt(idx++, m)
+        }
+      stripes.instanceMatrix.needsUpdate = true
+      floor.add(stripes)
     } else {
       scene.background = null
       scene.fog = null

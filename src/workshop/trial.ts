@@ -8,11 +8,32 @@ import type { Course } from './design'
 export type Input = { power: boolean; steer: number; pitch: number; brake: boolean; valve?: number }
 export const step = 1 / 120
 const up = new Vector3(0, 1, 0)
+const axisX = new Vector3(1, 0, 0)
+const axisZ = new Vector3(0, 0, 1)
 const v = (a: E.Vec3) => new Vector3(...a)
 const clamp = (x: number) => E.clamp(x, -1, 1)
-export function size(s: E.Shape): E.Vec3 {
+function size(s: E.Shape): E.Vec3 {
   return s.kind === 'box' ? s.size : [s.length, s.radius * 2, s.radius * 2]
 }
+// Scratch temporaries reused across 120 Hz physics ticks to avoid per-step allocations.
+const sRot = new Quaternion()
+const sOrigin = new Vector3()
+const sPoint = new Vector3()
+const sVel = new Vector3()
+const sNormal = new Vector3()
+const sAxle = new Vector3()
+const sForward = new Vector3()
+const sSide = new Vector3()
+const sGrip = new Vector3()
+const sDir = new Vector3()
+const sSpanLocal = new Vector3()
+const sSpan = new Vector3()
+const sAt = new Vector3()
+const sFlow = new Vector3()
+const sLiftN = new Vector3()
+const sForce = new Vector3()
+const sAlong = new Vector3()
+const sDrag = new Vector3()
 
 export class Trial {
   world = new R.World({ x: 0, y: -E.STANDARD_GRAVITY, z: 0 })
@@ -21,7 +42,8 @@ export class Trial {
   readonly terrain: ReturnType<typeof ground> | undefined
   distance = 0
   private readonly points
-  private readonly tires
+  private readonly bodyTires = new Map<R.RigidBody, number>()
+  private readonly rootCgX: number
   private readonly initial
   constructor(
     readonly machine: E.MachineRuntime,
@@ -65,7 +87,7 @@ export class Trial {
               : R.ColliderDesc.cylinder(x / 2, y / 2)
           const cq = q.clone()
           if (spec.shape.kind === 'cylinder')
-            cq.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 2))
+            cq.multiply(new Quaternion().setFromAxisAngle(axisZ, Math.PI / 2))
           desc
             .setTranslation(...center)
             .setRotation(cq)
@@ -97,7 +119,10 @@ export class Trial {
                     .addScaledVector(span, k * z * 0.32),
                 )
           }
-          return { p, pos, axis, normal, group, sign, tire, disc, x, y, z, samples }
+          // Open hollow tubing displaces only its solid wall volume, not enclosed air.
+          const displacedVolume = spec.type === 'square-tube' && spec.section ? spec.section.areaM2 * x : x * y * z
+          const aeroPlate = plate && y <= 0.01
+          return { p, pos, axis, normal, group, sign, tire, disc, aeroPlate, x, y, z, displacedVolume, samples }
         })
       if (!Number.isFinite(lowest)) throw Error('Add parts with mass to test')
       for (const h of compiled.hardware)
@@ -113,6 +138,14 @@ export class Trial {
       for (const b of this.rig.bodies) {
         b.recomputeMassPropertiesFromColliders()
         if (!b.mass()) throw Error('Each moving branch needs mass')
+      }
+      this.rootCgX = this.body.localCom().x
+      for (const pt of this.points) {
+        if (!pt.tire) continue
+        const b = this.rig.of(pt.p.path)
+        this.bodyTires.set(b, (this.bodyTires.get(b) ?? 0) + 1)
+      }
+      for (const b of this.rig.bodies) {
         b.setTranslation(
           {
             x: field ? -compiled.cg[2] : 0,
@@ -124,7 +157,6 @@ export class Trial {
         if (field) b.setRotation(new Quaternion().setFromAxisAngle(up, Math.PI / 2), true)
         if (site === 'air') b.setLinvel(field ? { x: 0, y: 0, z: -21 } : { x: 21, y: 0, z: 0 }, true)
       }
-      this.tires = this.points.filter((p) => p.tire).length
       this.initial = this.body.worldCom()
     } catch (error) {
       this.world.free()
@@ -143,102 +175,107 @@ export class Trial {
       body.resetTorques(true)
     }
     for (const lift of this.rig.lifts) lift.tick(input.valve ?? 0, step)
-    const mass = m.compiled.massKg
     const rho = E.airDensity(env.ambientTempC ?? 15)
-    for (const { p, pos, normal, axis, group, sign, x, y, z, samples, tire, disc } of this.points) {
+    for (const { p, pos, normal, axis, group, sign, x, y, z, displacedVolume, samples, tire, disc, aeroPlate } of this.points) {
       const b = this.rig.of(p.path)
-      const rot = new Quaternion().copy(b.rotation()),
-        origin = new Vector3().copy(b.translation())
-      const point = pos.clone().applyQuaternion(rot).add(origin)
-      const vel = new Vector3().copy(b.velocityAtPoint(point))
-      const road = tire ? (this.terrain?.sample(point.x, point.z).bed ?? (site === 'water' ? -20 : 0)) : 0
-      if (tire && point.y - road < y / 2) {
+      sRot.copy(b.rotation())
+      sOrigin.copy(b.translation())
+      sPoint.copy(pos).applyQuaternion(sRot).add(sOrigin)
+      sVel.copy(b.velocityAtPoint(sPoint))
+      const road = tire ? (this.terrain?.sample(sPoint.x, sPoint.z).bed ?? (site === 'water' ? -20 : 0)) : 0
+      if (tire && sPoint.y - road < y / 2) {
         const contact = this.terrain?.sample
-        const N = contact
-          ? new Vector3(
-              contact(point.x - 0.25, point.z).bed - contact(point.x + 0.25, point.z).bed,
+        if (contact) {
+          sNormal
+            .set(
+              contact(sPoint.x - 0.25, sPoint.z).bed - contact(sPoint.x + 0.25, sPoint.z).bed,
               0.5,
-              contact(point.x, point.z - 0.25).bed - contact(point.x, point.z + 0.25).bed,
-            ).normalize()
-          : up
-        const axle = axis.clone()
-        if (pos.x > m.compiled.cg[0]) axle.applyAxisAngle(up, -input.steer * 0.32)
-        axle.applyQuaternion(rot)
-        const forward = axle.cross(N).normalize(),
-          side = N.clone().cross(forward)
-        const load = mass / this.tires
-        const support = load * Math.max(0, (y / 2 - point.y + road) * 1100 - vel.dot(N) * 40)
+              contact(sPoint.x, sPoint.z - 0.25).bed - contact(sPoint.x, sPoint.z + 0.25).bed,
+            )
+            .normalize()
+        } else sNormal.copy(up)
+        sAxle.copy(axis)
+        if (b === this.body && pos.x > this.rootCgX) sAxle.applyAxisAngle(up, -input.steer * 0.32)
+        sAxle.applyQuaternion(sRot)
+        sForward.crossVectors(sAxle, sNormal).normalize()
+        sSide.crossVectors(sNormal, sForward)
+        const load = b.mass() / (this.bodyTires.get(b) ?? 1)
+        const support = load * Math.max(0, (y / 2 - sPoint.y + road) * 1100 - sVel.dot(sNormal) * 40)
         const r = y / 2,
           I = group.inertia,
           id = group.id
-        const speed = vel.dot(forward)
-        if (input.brake) m.state.omega[id] *= 0.5
+        const speed = sVel.dot(sForward)
+        if (input.brake) {
+          const brakeDecel = (load * E.STANDARD_GRAVITY * r * 1.2 * step) / I
+          const w0 = m.state.omega[id]
+          m.state.omega[id] = Math.abs(w0) <= brakeDecel ? 0 : w0 - Math.sign(w0) * brakeDecel
+        }
         // Equal and opposite wheel/ground impulse, limited by normal force.
         const slip = sign * m.state.omega[id] * r - speed
         const drive = slip / (step * (1 / load + (r * r) / I))
-        const grip = forward
-          .clone()
+        sGrip
+          .copy(sForward)
           .multiplyScalar(drive - load * 0.14 * clamp(speed))
-          .addScaledVector(side, -vel.dot(side) * load * 22)
-        grip.clampLength(0, 0.84 * support)
-        const rolling = forward
-        m.state.omega[id] -= (sign * step * r * grip.dot(rolling)) / I
-        point.y = road
-        b.addForceAtPoint(grip.addScaledVector(N, support), point, true)
+          .addScaledVector(sSide, -sVel.dot(sSide) * load * 22)
+        sGrip.clampLength(0, 0.84 * support)
+        m.state.omega[id] -= (sign * step * r * sGrip.dot(sForward)) / I
+        sPoint.y = road
+        b.addForceAtPoint(sGrip.addScaledVector(sNormal, support), sPoint, true)
       }
       if (disc) {
         const w = m.state.omega[group.id] * sign
-        const direction = axis.clone()
-        if (Math.abs(direction.y) > 0.8) {
-          direction.applyAxisAngle(new Vector3(0, 0, 1), -0.12 * input.pitch)
-          direction.applyAxisAngle(new Vector3(1, 0, 0), 0.12 * input.steer)
-        } else if (site === 'water') direction.applyAxisAngle(up, input.steer * 0.35)
-        direction.applyQuaternion(rot)
+        sDir.copy(axis)
+        if (Math.abs(sDir.y) > 0.8) {
+          sDir.applyAxisAngle(axisZ, -0.12 * input.pitch)
+          sDir.applyAxisAngle(axisX, 0.12 * input.steer)
+        } else if (site === 'water') sDir.applyAxisAngle(up, input.steer * 0.35)
+        sDir.applyQuaternion(sRot)
         // Reversible fan approximation. Disc loading takes energy out of the shaft.
         const n = Math.abs(w) / (2 * Math.PI)
-        const advance = E.clamp(1 - (Math.sign(w) * vel.dot(direction)) / (0.9 * n * y + 0.01), 0, 1.2)
+        const advance = E.clamp(1 - (Math.sign(w) * sVel.dot(sDir)) / (0.9 * n * y + 0.01), 0, 1.2)
         const thrust = 0.105 * rho * n * n * y ** 4 * advance * Math.sign(w)
         const torque = 0.011 * rho * n * n * y ** 5
         m.state.omega[group.id] *= Math.max(0, 1 - (step * torque) / (Math.abs(w) * group.inertia + 1e-9))
-        b.addForceAtPoint(direction.multiplyScalar(thrust), point, true)
+        b.addForceAtPoint(sDir.multiplyScalar(thrust), sPoint, true)
       }
-      if (p.spec.type === 'sheet-plate') {
+      if (aeroPlate) {
         const aft = pos.x < m.compiled.cg[0] - 0.2
-        const deflection = aft ? (Math.abs(normal.y) > 0.6 ? input.pitch : input.steer) * 0.18 : 0
-        // Resolve each half-wing separately so roll changes its local incidence.
         const horizontal = Math.abs(normal.y) > 0.6
-        const span = new Vector3().crossVectors(axis, normal).applyQuaternion(rot)
+        const deflection = aft ? (horizontal ? input.pitch : input.steer) * 0.18 : 0
+        // Resolve each half-wing separately so roll changes its local incidence.
+        sSpanLocal.crossVectors(axis, normal).normalize()
+        sSpan.copy(sSpanLocal).applyQuaternion(sRot)
         for (const side of [-1, 1]) {
-          const at = point.clone().addScaledVector(span, side * z * 0.25)
-          const flow = new Vector3().copy(b.velocityAtPoint(at))
+          sAt.copy(sPoint).addScaledVector(sSpan, side * z * 0.25)
+          sFlow.copy(b.velocityAtPoint(sAt))
           const angle = !aft && horizontal && z > x * 2 ? -0.07 * side * input.steer : deflection
-          const N = normal
-            .clone()
-            .applyAxisAngle(horizontal ? new Vector3(0, 0, 1) : up, angle)
-            .applyQuaternion(rot)
-          const speed = flow.length()
-          const alpha = -flow.dot(N) / (speed + 0.001)
+          sLiftN
+            .copy(normal)
+            .applyAxisAngle(horizontal ? sSpanLocal : up, angle)
+            .applyQuaternion(sRot)
+          const speed = sFlow.length()
+          const alpha = -sFlow.dot(sLiftN) / (speed + 0.001)
           const lift = (4.8 * alpha) / (1 + 8 * alpha * alpha)
           const pressure = 0.25 * rho * speed * speed * x * z
-          const force = N.multiplyScalar(pressure * lift).addScaledVector(
-            flow,
-            (-pressure * (0.018 + 0.05 * lift * lift)) / (speed + 0.001),
-          )
-          b.addForceAtPoint(force, at, true)
+          sForce
+            .copy(sLiftN)
+            .multiplyScalar(pressure * lift)
+            .addScaledVector(sFlow, (-pressure * (0.018 + 0.05 * lift * lift)) / (speed + 0.001))
+          b.addForceAtPoint(sForce, sAt, true)
         }
       }
       for (const local of samples) {
-        const at = local.clone().applyQuaternion(rot).add(origin)
-        const waterline = this.terrain?.sample(at.x, at.z)
+        sAt.copy(local).applyQuaternion(sRot).add(sOrigin)
+        const waterline = this.terrain?.sample(sAt.x, sAt.z)
         if (waterline && waterline.top <= waterline.bed) continue
-        const wet = E.clamp(0.5 + ((waterline?.top ?? 0) - at.y) / y, 0, 1)
+        const wet = E.clamp(0.5 + ((waterline?.top ?? 0) - sAt.y) / y, 0, 1)
         if (!wet) continue
-        const water = new Vector3().copy(b.velocityAtPoint(at))
-        const along = axis.clone().applyQuaternion(rot)
-        const volume = (wet * x * y * z) / 4
-        const drag = water.clone().addScaledVector(along, -0.94 * along.dot(water))
-        drag.multiplyScalar(-volume * Math.min(4500, 1100 * water.length() + 520))
-        b.addForceAtPoint(drag.addScaledVector(up, volume * 9810), at, true)
+        sFlow.copy(b.velocityAtPoint(sAt))
+        sAlong.copy(axis).applyQuaternion(sRot)
+        const volume = (wet * displacedVolume) / 4
+        sDrag.copy(sFlow).addScaledVector(sAlong, -0.94 * sAlong.dot(sFlow))
+        sDrag.multiplyScalar(-volume * Math.min(4500, 1100 * sFlow.length() + 520))
+        b.addForceAtPoint(sDrag.addScaledVector(up, volume * 9810), sAt, true)
       }
     }
     this.world.step()

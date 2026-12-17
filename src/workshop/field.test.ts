@@ -167,3 +167,23 @@ it('launches an offset kit at the field datum', () => {
     run.dispose()
   }
 })
+
+it('enforces rail limits and lifts when a slider connection is declared rail-to-carriage', () => {
+  const truck = presets['Lift truck']()
+  const slide = truck.connections.find((c) => c.behavior === 'slider')!
+  const reversed = E.connect(E.disconnect(truck, slide.id), {
+    a: slide.b,
+    b: slide.a,
+    behavior: 'slider',
+  })
+  const run = new Trial(E.createMachineRuntime(reversed), 'runway')
+  try {
+    const lift = run.rig.lifts[0]
+    expect(lift.connected).toBe(true)
+    for (let i = 0; i < 360; i++) run.tick({ ...drive, power: false, valve: 1 })
+    expect(lift.stroke).toBeGreaterThan(0.2)
+    expect(lift.stroke).toBeLessThanOrEqual(0.82)
+  } finally {
+    run.dispose()
+  }
+})

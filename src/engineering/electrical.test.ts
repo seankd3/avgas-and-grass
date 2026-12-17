@@ -89,4 +89,19 @@ describe('DC network solve', () => {
     rt.step(0.01)
     expect(kclResidual(rt)).toBeLessThan(1e-4)
   })
+
+  test('a hot solar panel keeps positive voltage and finite currents', () => {
+    const asm = blueprint('hot panel')
+      .part('panel', solarPanel({ watts: 100, nominalV: 12 }))
+      .part('lamp', halogenLamp({ watts: 55, nominalV: 12 }), [1, 0, 0])
+      .wire('panel.pos', 'lamp.in', 12, 1)
+      .wire('lamp.out', 'panel.neg', 12, 1)
+      .assembly
+    const rt = createMachineRuntime(asm, { maxSubstepS: 0.01, env: { ambientTempC: 350, sunIrradiance: 1000 } })
+    rt.step(0.01)
+    const panel = rt.probe('panel') as Probe
+    expect(Number.isFinite(panel.voltageV!)).toBe(true)
+    expect(panel.voltageV!).toBeGreaterThan(0)
+    expect(kclResidual(rt)).toBeLessThan(1e-4)
+  })
 })

@@ -25,6 +25,10 @@ type Frame = { port: E.Port; position: E.Vec3; normal: E.Vec3; tangent: E.Vec3 }
 const MOVING: ReadonlySet<E.Behavior> = new Set(['fixed', 'fastened', 'hinge', 'slider'])
 const RIGID: ReadonlySet<E.Behavior> = new Set(['fixed', 'fastened'])
 
+/** Ports that accept multiple connections (electrical rails, signal outputs, open mounting faces). */
+export const openPort = (p: E.Port) =>
+  p.kind.startsWith('wire-') || p.kind === 'signal-out' || (p.kind === 'face' && !p.fits)
+
 const used = (a: E.Assembly, node: string, port: string) =>
   a.connections.some((c) => (c.a.node === node && c.a.port === port) || (c.b.node === node && c.b.port === port))
 
@@ -97,13 +101,14 @@ export function findDock(
   const carried = a.nodes.find((n) => n.id === nodeId)
   if (!carried) return
   let best: (Dock & { score: number }) | undefined
-  const mine = E.nodePorts(carried).filter((p) => !used(a, nodeId, p.id))
+  const mine = E.nodePorts(carried).filter((p) => openPort(p) || !used(a, nodeId, p.id))
   for (const other of a.nodes) {
     if (other.id === nodeId || others.has(other.id)) continue
     for (const theirs of E.nodePorts(other)) {
-      if (used(a, other.id, theirs.id)) continue
+      if (!openPort(theirs) && used(a, other.id, theirs.id)) continue
       const target: Frame = { port: theirs, ...E.portFrame(other.pose, theirs) }
       for (const port of mine) {
+        if (linked(a, { node: nodeId, port: port.id }, { node: other.id, port: theirs.id })) continue
         const gap = reachTo(E.transformPoint(pose, port.position), port, target)
         if (gap > reachM) continue
         const plan = pairing(carried, port, other, theirs)
@@ -162,8 +167,17 @@ function holds(a: E.Assembly, c: E.Connection, toleranceM: number) {
   const apart = E.sub(pb.position, pa.position)
   const seat = ra.port.fits !== undefined || rb.port.fits !== undefined || ra.port.id === 'seat' || rb.port.id === 'seat'
   if (seat || (c.behavior === 'fixed' && !kinds.includes('face'))) return E.length(apart) <= toleranceM
-  // Faces may slide over each other, sliding collars along their shafts; neither may come apart.
-  if (kinds.includes('face')) return Math.abs(E.dot(apart, pa.normal)) <= toleranceM
+  // Faces may slide over each other while still overlapping, sliding collars along their shafts; neither may come apart.
+  if (kinds.includes('face')) {
+    if (Math.abs(E.dot(apart, pa.normal)) > toleranceM) return false
+    const extent = (r: E.ResolvedPort) => {
+      const n = E.findNode(a, r.partPath)
+      if (!n || n.kind !== 'part') return r.port.areaM2 ? Math.sqrt(r.port.areaM2) : 0.25
+      const s = n.part.shape
+      return s.kind === 'box' ? Math.hypot(s.size[0], s.size[1], s.size[2]) / 2 : Math.hypot(s.length / 2, s.radius)
+    }
+    return E.length(E.reject(apart, pa.normal)) <= extent(ra) + extent(rb) + toleranceM
+  }
   if (kinds.every((k) => k === 'mount')) return E.length(apart) <= toleranceM
   return E.length(E.reject(apart, pa.normal)) <= toleranceM
 }
@@ -199,7 +213,6 @@ export function cluster(a: E.Assembly, id: string): string[] {
 /** Behaviours for stringing two ports together where they stand, most likely first. */
 const PREFERENCE: readonly E.Behavior[] = ['wire', 'hose', 'signal', 'belt', 'cable', 'gear', 'fastened', 'fixed', 'hinge', 'slider']
 
-const multiPort = (k: E.PortKind) => k.startsWith('wire-') || k === 'signal-out'
 const linked = (a: E.Assembly, x: E.PortRef, y: E.PortRef) =>
   a.connections.some(
     (c) =>
@@ -210,11 +223,11 @@ const linked = (a: E.Assembly, x: E.PortRef, y: E.PortRef) =>
 /** How two ports can be strung together without moving either part, or undefined. */
 export function linkBehavior(a: E.Assembly, from: E.PortRef, to: E.PortRef): E.Behavior | undefined {
   if (from.node === to.node || linked(a, from, to)) return
-  const ka = E.resolvePort(a, from)?.port.kind
-  const kb = E.resolvePort(a, to)?.port.kind
-  if (!ka || !kb) return
-  if ((!multiPort(ka) && used(a, from.node, from.port)) || (!multiPort(kb) && used(a, to.node, to.port))) return
-  return PREFERENCE.find((b) => E.compatible(b, ka, kb) || (b === 'signal' && E.compatible(b, kb, ka)))
+  const pa = E.resolvePort(a, from)?.port
+  const pb = E.resolvePort(a, to)?.port
+  if (!pa || !pb) return
+  if ((!openPort(pa) && used(a, from.node, from.port)) || (!openPort(pb) && used(a, to.node, to.port))) return
+  return PREFERENCE.find((b) => E.compatible(b, pa.kind, pb.kind) || (b === 'signal' && E.compatible(b, pb.kind, pa.kind)))
 }
 
 /** Every free port on another node that `from` can be strung to. */

@@ -34,10 +34,13 @@ export function ground(world: R.World, field: Field) {
         R.ColliderDesc.heightfield(n, n, heights, { x: size, y: 1, z: size }).setTranslation(cx, 0, cz),
       ),
     )
+    const added = new Set<Obstacle>()
     function obstacle(o: Obstacle) {
+      if (added.has(o)) return false
       const dx = o.x - field.x,
         dz = o.z - field.z
       if (Math.abs(dx - cx) > size / 2 + o.w / 2 || Math.abs(dz - cz) > size / 2 + o.d / 2) return false
+      added.add(o)
       geometry.push(world.createCollider(obstacleCollider(o, true, field.x, field.z)))
       return false
     }

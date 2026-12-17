@@ -2,6 +2,16 @@ import R from '@dimforge/rapier3d-compat'
 import { Quaternion, Vector3 } from 'three'
 import * as E from '../engineering'
 
+const sBaseRot = new Quaternion()
+const sChildRot = new Quaternion()
+const sDir = new Vector3()
+const sPoint = new Vector3()
+const sZero = new Vector3()
+const sRelVel = new Vector3()
+const sBaseVel = new Vector3()
+const sImpulse = new Vector3()
+const isRail = (t: E.PartType) => t === 'linear-rail' || t === 'hydraulic-slide'
+
 // Fixed links form rigid islands. The first end of each moving joint
 // leaves the jig along with everything bolted or welded to it.
 export function chassis(world: R.World, c: E.CompiledAssembly) {
@@ -62,28 +72,47 @@ export function chassis(world: R.World, c: E.CompiledAssembly) {
     joint.setContactsEnabled(false)
     if (hinge) continue
     const slide = joint as R.PrismaticImpulseJoint
-    const rail = target.spec
-    if ((rail.type !== 'linear-rail' && rail.type !== 'hydraulic-slide') || l.b.port !== 'track') continue
+    // Support sliders joined in either direction (carriage -> rail or rail -> carriage).
+    const bIsRail = isRail(target.spec.type) && l.b.port === 'track'
+    const aIsRail = !bIsRail && isRail(follower.spec.type) && l.a.port === 'track'
+    if (!bIsRail && !aIsRail) continue
+    const railPart = bIsRail ? target : follower
+    const carrPart = bIsRail ? follower : target
+    const railPort = bIsRail ? port : end
+    const carrPort = bIsRail ? end : port
+    const railPortId = bIsRail ? l.b.port : l.a.port
+    const carrPortId = bIsRail ? l.a.port : l.b.port
+    const rail = railPart.spec
+    const railBody = bIsRail ? base : child
+    const carrBody = bIsRail ? child : base
+    const railAxis = new Vector3(...(railPort.port.kind !== 'face' ? railPort.normal : railPort.tangent))
+    const carrAnchor = new Vector3(...carrPort.position)
     if (
-      follower.spec.type === 'linear-carriage' &&
-      (l.a.port !== 'track' ||
-        E.dot(port.normal, end.normal) > -0.9999 ||
-        Math.abs(E.dot(port.tangent, end.tangent)) < 0.9999 ||
-        new Vector3(...port.position).sub(anchor).cross(axis).length() > 0.00025)
+      carrPart.spec.type === 'linear-carriage' &&
+      (carrPortId !== 'track' ||
+        E.dot(railPort.normal, carrPort.normal) > -0.9999 ||
+        Math.abs(E.dot(railPort.tangent, carrPort.tangent)) < 0.9999 ||
+        new Vector3(...railPort.position).sub(carrAnchor).cross(railAxis).length() > 0.00025)
     )
-      throw Error('Realign the carriage with the track · ' + l.a.part)
-    const half = (Number(rail.params.lengthM) - Number(follower.spec.params.lengthMm ?? 0) / 1000) / 2
-    const offset = anchor
+      throw Error('Realign the carriage with the track · ' + carrPart.path)
+    const half = (Number(rail.params.lengthM) - Number(carrPart.spec.params.lengthMm ?? 0) / 1000) / 2
+    const offset = carrAnchor
       .clone()
-      .sub(new Vector3(...port.position))
-      .dot(axis)
-    if (Math.abs(offset) > half + 1e-6 || half <= 0) throw Error('Carriage outside rail · ' + l.a.part)
-    slide.setLimits(-half - offset, half - offset)
+      .sub(new Vector3(...railPort.position))
+      .dot(railAxis)
+    if (Math.abs(offset) > half + 1e-6 || half <= 0) throw Error('Carriage outside rail · ' + carrPart.path)
+    // Rapier prismatic limits are expressed as translation of `child` relative to `base` along `axis`.
+    const sign = railAxis.dot(axis) >= 0 ? 1 : -1
+    const lo = bIsRail ? -half - offset : offset - half
+    const hi = bIsRail ? half - offset : offset + half
+    if (sign > 0) slide.setLimits(lo, hi)
+    else slide.setLimits(-hi, -lo)
+    void railPortId
     if (rail.type !== 'hydraulic-slide') continue
     const hoses = c.connections.filter(
-      (h) => h.behavior === 'hose' && [h.a.part, h.b.part].includes(target.path),
+      (h) => h.behavior === 'hose' && [h.a.part, h.b.part].includes(railPart.path),
     )
-    const pumps = hoses.map((h) => c.byPath.get(h.a.part === target.path ? h.b.part : h.a.part)!)
+    const pumps = hoses.map((h) => c.byPath.get(h.a.part === railPart.path ? h.b.part : h.a.part)!)
     const pump = pumps[0]
     if (pumps.length && (pumps.length > 1 || pump.spec.type !== 'hand-pump' || used.has(pump.path)))
       throw Error('Connect one hand pump per hydraulic slide')
@@ -95,34 +124,28 @@ export function chassis(world: R.World, c: E.CompiledAssembly) {
       stroke: 0,
       pressure: 0,
       tick(valve: number, dt: number) {
-        const dir = axis.clone().applyQuaternion(new Quaternion().copy(base.rotation()))
-        const point = anchor
-          .clone()
-          .applyQuaternion(new Quaternion().copy(child.rotation()))
-          .add(child.translation())
-        const zero = anchor
-          .clone()
-          .applyQuaternion(new Quaternion().copy(base.rotation()))
-          .add(base.translation())
-        this.stroke = point.clone().sub(zero).dot(dir) + offset + half
+        sBaseRot.copy(railBody.rotation())
+        sChildRot.copy(carrBody.rotation())
+        sDir.copy(railAxis).applyQuaternion(sBaseRot)
+        sPoint.copy(carrAnchor).applyQuaternion(sChildRot).add(carrBody.translation())
+        sZero.copy(carrAnchor).applyQuaternion(sBaseRot).add(railBody.translation())
+        this.stroke = sRelVel.subVectors(sPoint, sZero).dot(sDir) + offset + half
         if (!pump) return
         // A single acting jack can push, hold or bleed down under load.
         // The relief valve caps force and pump displacement caps extension speed.
-        const speed = new Vector3()
-          .copy(child.velocityAtPoint(point))
-          .sub(base.velocityAtPoint(point))
-          .dot(dir)
+        sRelVel.copy(carrBody.velocityAtPoint(sPoint)).sub(sBaseVel.copy(railBody.velocityAtPoint(sPoint)))
+        const speed = sRelVel.dot(sDir)
         const flow = Number(pump.spec.params.flowLpm) / 60000
         const limit = Number(pump.spec.params.reliefMPa) * 1e6 * area
-        const mass = 1 / (child.invMass() + base.invMass())
+        const mass = 1 / (carrBody.invMass() + railBody.invMass())
         // Trapped fluid holds the load after the pump stops. Allow at most
         // 4 mm of compliance before the relief valve discharges excess oil.
         fill = E.clamp(Math.min(fill + (valve * flow * dt) / area, this.stroke + 0.004), 0, half * 2)
         const force = E.clamp(((((fill - this.stroke) * 0.35) / dt - speed) * mass * 0.85) / dt, 0, limit)
         this.pressure = force / area / 1e6
-        const impulse = dir.multiplyScalar(force * dt)
-        child.applyImpulseAtPoint(impulse, point, true)
-        base.applyImpulseAtPoint(impulse.negate(), point, true)
+        sImpulse.copy(sDir).multiplyScalar(force * dt)
+        carrBody.applyImpulseAtPoint(sImpulse, sPoint, true)
+        railBody.applyImpulseAtPoint(sImpulse.negate(), sPoint, true)
       },
     }
     lifts.push(lift)

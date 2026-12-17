@@ -37,31 +37,6 @@ import {
 } from './graph'
 import { composePose, type Pose, rotate, sub, transformPoint } from './math'
 
-/** Short names for one-click fitting. */
-const FIT_LABELS: Partial<Record<PartType, string>> = {
-  crankshaft: 'Crankshaft',
-  'engine-flywheel': 'Flywheel',
-  'connecting-rod': 'Rod',
-  piston: 'Piston',
-  'cylinder-barrel': 'Barrel',
-  'cylinder-head': 'Head',
-  'spark-plug': 'Plug',
-  carburettor: 'Carburettor',
-  camshaft: 'Camshaft',
-  magneto: 'Magneto',
-}
-/** Node ids a fitted part takes, before any number. */
-const FIT_IDS: Partial<Record<PartType, string>> = {
-  'engine-flywheel': 'flywheel',
-  'connecting-rod': 'rod',
-  'cylinder-barrel': 'barrel',
-  'cylinder-head': 'head',
-  'spark-plug': 'plug',
-  carburettor: 'carb',
-}
-/** Cylinder-numbered parts. */
-const NUMBERED = new Set<PartType>(['connecting-rod', 'piston', 'cylinder-barrel', 'cylinder-head', 'spark-plug', 'carburettor'])
-
 /** An unused node id: `base`, else `base-2`, `base-3`... */
 function freshId(asm: Assembly, base: string) {
   if (!asm.nodes.some((n) => n.id === base)) return base

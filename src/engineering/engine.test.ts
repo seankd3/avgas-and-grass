@@ -425,6 +425,14 @@ describe('building engines', () => {
     const poses = new Map(E.crankMotion(engine, run.angle).map((p) => [p.path, p.pose]))
     expect(poses.has('rod-1')).toBe(true)
     expect(poses.has('piston-1')).toBe(true)
+
+    // A geometrically valid rod just 1 mm longer than the crank throw still clears 90° and runs.
+    let valid = resize(single(), 'crankshaft', { strokeMm: 100 })
+    valid = resize(valid, 'rod-1', { lengthMm: 51 })
+    const ok = bench(valid, 4)
+    expect(ok.engine.cylinders[0].bindRad).toBe(0)
+    expect(ok.run.struck).toBe(false)
+    expect(ok.run.phase).toBe('running')
   })
 
   it('does not lend inertia from a flywheel shifted a metre off its journal', () => {

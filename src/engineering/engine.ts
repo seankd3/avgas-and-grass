@@ -164,9 +164,9 @@ export function findEngines(c: CompiledAssembly): Engine[] {
   return cases.map((p) => inspect(c, p, joined, cases.length > 1 ? `${p.path}: ` : ''))
 }
 
-/** Crank angle past TDC where a connecting rod shorter than the crank throw locks (0: clears 90°). */
+/** Crank angle past TDC where a connecting rod shorter than or equal to the crank throw locks (0: clears 90°). */
 function bindAngle(r: number, L: number) {
-  if (!Number.isFinite(r) || !Number.isFinite(L) || r <= 0 || L > r + 1e-3) return 0
+  if (!Number.isFinite(r) || !Number.isFinite(L) || r <= 0 || L > r) return 0
   return Math.asin(clamp(Math.max(0, L - 1e-4) / r, 0, 1))
 }
 

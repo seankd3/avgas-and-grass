@@ -9,9 +9,8 @@ import { panelSockets } from '../places/machines'
 import { shopStations } from '../places/hangar'
 import { equipment, machineType, needsMachining, requirements, tools, type Job } from './equipment'
 import { consume, finishedKit, homeFuelPrice, inHangar, shopAt, type Outfit } from './outfit'
-import { advanceDrive, inspectDrive, rpm } from './homebuilt'
+import { advanceDrive, inspectDrive, rpm, selfPowered } from './homebuilt'
 import { shopMachineId } from './shop'
-import { selfPowered } from './homebuilt'
 import {
   assigned,
   connect,
@@ -19,6 +18,7 @@ import {
   fuelled,
   feedRate,
   online,
+  panelPowered,
   manual,
   off,
   pump,
@@ -118,7 +118,9 @@ export function createPlant(out: Outfit) {
   function workpiece(s: Station) {
     const bench = panelOf(s)
     const b = bench?.drive.batch
-    if (bench && b && (s === bench || assigned(b, panels.get(bench.id)!) === s)) return b
+    const branches = bench ? panels.get(bench.id)! : undefined
+    if (bench && b && branches && (s === bench || assigned(b, branches, panelPowered(bench, branches)) === s))
+      return b
   }
   function status(s: Station) {
     const d = s.drive
@@ -145,8 +147,8 @@ export function createPlant(out: Outfit) {
         (!bench.fixed && !branches.some((v) => v.tool === 'generator' && v.drive.on && !v.drive.trip))
       )
         return 'Restore power'
-      if (!readings.get(bench.id)?.volts) return 'Waiting for power'
-      const unit = assigned(b, branches)!
+      const unit = assigned(b, branches, panelPowered(bench, branches))!
+      if (!readings.get(bench.id)?.volts && !(unit?.custom && selfPowered(unit.custom))) return 'Waiting for power'
       const reading = readings.get(unit.id)
       if (unit.custom && reading?.load && feedRate(unit, reading) < 0.35)
         return 'Below working speed · ' + label(unit)
@@ -167,8 +169,7 @@ export function createPlant(out: Outfit) {
     if (missing.length) return 'Connect ' + missing.map((t) => equipment[t].name).join(' · ')
     if (
       job.watts &&
-      !s.fixed &&
-      !branches.some((b) => b.tool === 'generator' && b.drive.on && !b.drive.trip) &&
+      !panelPowered(s, branches) &&
       job.needed.some(
         (t) =>
           t !== 'bench' &&

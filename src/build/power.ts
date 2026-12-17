@@ -221,10 +221,15 @@ function demand(s: Station, working: boolean) {
   return rated * ((working ? 0.93 : 0.1) + 1.05 * slip)
 }
 
+export const panelPowered = (panel: Station, branches: Station[]) =>
+  !!panel.fixed || branches.some((s) => isSource(s) && s.drive.on && !s.drive.trip)
+
 // One workpiece can be on only one spindle, even with identical tools plugged in.
-export function assigned(batch: Batch, branches: Station[]) {
+// Without panel power, prefer a self-powered tool that can cut on its own.
+export function assigned(batch: Batch, branches: Station[], powered = true) {
   const tool = stage(batch).tool
-  return branches.find((s) => s.tool === tool && !s.drive.trip)
+  const ready = branches.filter((s) => s.tool === tool && !s.drive.trip)
+  return (!powered ? ready.find((s) => s.custom && selfPowered(s.custom)) : undefined) ?? ready[0]
 }
 
 // One node after reducing the branch leads in series with their loads.
@@ -241,8 +246,8 @@ export function stepPanel(
   const bench = panel.drive
   const batch = bench.batch
   const op = batch && !batch.paused ? stage(batch) : undefined
-  const selected = batch && !batch.paused && assigned(batch, branches)
   const supply = branches.filter((s) => isSource(s) && online(s))
+  const selected = batch && !batch.paused && assigned(batch, branches, panelPowered(panel, branches))
   const loads = branches.filter((s) => equipment[s.tool].watts > 0)
   let g = panel.fixed ? 1 / 0.08 : 0
   for (const s of supply) g += 1 / (0.23 + resistance(s))

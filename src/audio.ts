@@ -105,6 +105,7 @@ export class Sound {
   private airGain?: GainNode
   private structure?: GainNode
   private group: GainNode[] = []
+  private nodes: AudioNode[] = []
   private lastPlaying?: boolean
   private lastAirGain = NaN
   private lastStructure = NaN
@@ -216,10 +217,10 @@ export class Sound {
     this.loading = ctx.audioWorklet
       .addModule(url)
       .then(() => {
-        URL.revokeObjectURL(url)
         if (this.ctx === ctx) this.build(ctx, mix)
       })
       .catch((error: unknown) => console.warn('Engine sound unavailable', error))
+      .finally(() => URL.revokeObjectURL(url))
     return this.loading
   }
 
@@ -234,13 +235,15 @@ export class Sound {
 
   stop() {
     this.synth?.disconnect()
+    for (const n of this.nodes) n.disconnect()
     this.mix?.dispose()
     if (this.ctx instanceof AudioContext) void this.ctx.close()
-    this.ctx = this.mix = this.synth = undefined
+    this.ctx = this.mix = this.synth = this.airGain = this.structure = undefined
     this.params = {}
     this.paramLast = {}
     this.voices = []
     this.group = []
+    this.nodes = []
     this.lastPlaying = undefined
     this.panning = undefined
     this.lastAirGain = this.lastStructure = NaN
@@ -489,39 +492,40 @@ export class Sound {
       this.params[name] = param
       this.paramLast[name] = 0
     }
+    const track = <T extends AudioNode>(n: T) => (this.nodes.push(n), n)
     const groups: Partial<Record<Bus, GainNode>> = {}
     const groupFor = (bus: Bus) => {
       if (!groups[bus]) {
-        const g = ctx.createGain()
+        const g = track(ctx.createGain())
         g.connect(mix.bus[bus])
         groups[bus] = g
         this.group.push(g)
       }
       return groups[bus]!
     }
-    const exhaust = ctx.createChannelSplitter(2)
+    const exhaust = track(ctx.createChannelSplitter(2))
     synth.connect(exhaust, 0)
-    const gear = ctx.createChannelSplitter(3)
+    const gear = track(ctx.createChannelSplitter(3))
     synth.connect(gear, 4)
     for (const p of panned) {
-      const gain = ctx.createGain()
+      const gain = track(ctx.createGain())
       gain.gain.value = p.gain
       gain.channelCount = 1
       gain.channelCountMode = 'explicit'
       if (p.output === 0) exhaust.connect(gain, p.channel)
       else if (p.output === 4) gear.connect(gain, p.channel)
       else synth.connect(gain, p.output)
-      const air = ctx.createBiquadFilter()
+      const air = track(ctx.createBiquadFilter())
       air.type = 'lowpass'
       air.frequency.value = 20000
       air.Q.value = 0.5
-      const panner = new PannerNode(ctx, {
+      const panner = track(new PannerNode(ctx, {
         panningModel: 'HRTF',
         distanceModel: 'inverse',
         refDistance: 3,
         rolloffFactor: 1,
         maxDistance: 10000,
-      })
+      }))
       gain.connect(air).connect(panner).connect(groupFor(p.bus))
       this.voices.push({
         source: p.source,
@@ -537,21 +541,21 @@ export class Sound {
       })
     }
     // The airframe shakes with the engine: low rumble felt through the seat, not from a direction.
-    const structure = (this.structure = ctx.createGain())
+    const structure = (this.structure = track(ctx.createGain()))
     structure.gain.value = 0.25
     this.lastStructure = 0.25
-    const rumble = ctx.createBiquadFilter()
+    const rumble = track(ctx.createBiquadFilter())
     rumble.type = 'lowpass'
     rumble.frequency.value = 160
     exhaust.connect(rumble, 0)
     exhaust.connect(rumble, 1)
     rumble.connect(structure).connect(groupFor('engine'))
-    const airGain = (this.airGain = ctx.createGain())
+    const airGain = (this.airGain = track(ctx.createGain()))
     airGain.gain.value = level.air
     this.lastAirGain = level.air
     this.lastPlaying = undefined
     synth.connect(airGain, 3).connect(groupFor('environment'))
-    const weather = ctx.createGain()
+    const weather = track(ctx.createGain())
     weather.gain.value = level.weather
     synth.connect(weather, 6).connect(groupFor('environment'))
   }

@@ -24,10 +24,18 @@ export class VoiceBank {
   }
 
   manifest() {
-    return (this.library ??= this.fetch(this.opts.base + 'manifest.json')
-      .then((r) => (r.ok ? (r.json() as Promise<Manifest>) : undefined))
-      .then((m) => (m?.version === 1 ? new Library(m) : undefined))
-      .catch(() => undefined))
+    if (!this.library) {
+      const load = this.fetch(this.opts.base + 'manifest.json')
+        .then((r) => (r.ok ? (r.json() as Promise<Manifest>) : undefined))
+        .then((m) => (m?.version === 1 ? new Library(m) : undefined))
+        .catch(() => undefined)
+        .then((lib) => {
+          if (!lib && this.library === load) this.library = undefined
+          return lib
+        })
+      this.library = load
+    }
+    return this.library
   }
 
   // The buffers to play in order, or undefined when only speech synthesis can say it.

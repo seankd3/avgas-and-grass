@@ -12,8 +12,8 @@ const clamp = (x: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x))
 export class DamageSound {
   private noise?: AudioBuffer
   private ctx?: AudioContext
-  private scrape?: { gain: GainNode; filter: BiquadFilterNode; src: AudioBufferSourceNode }
-  private rush?: { gain: GainNode; filter: BiquadFilterNode; src: AudioBufferSourceNode }
+  private scrape?: { gain: GainNode; filter: BiquadFilterNode; src: AudioBufferSourceNode; silentAt?: number }
+  private rush?: { gain: GainNode; filter: BiquadFilterNode; src: AudioBufferSourceNode; silentAt?: number }
   private last = new Map<Event['kind'], number>()
 
   constructor(private out: () => Out | undefined) {}
@@ -55,7 +55,7 @@ export class DamageSound {
   }
   // A burst of filtered noise.
   private hiss(o: Out, type: BiquadFilterType, f: number, q: number, peak: number, attack: number, decay: number, at = o.ctx.currentTime) {
-    const s = this.source(o)
+    const s = this.source(o, true)
     const g = this.env(o, peak, attack, decay, at)
     s.connect(this.filter(o, type, f, q)).connect(g).connect(o.bus)
     s.start(at, Math.random() * 1.5)
@@ -169,7 +169,14 @@ export class DamageSound {
     const now = o.ctx.currentTime
     const loop = (key: 'scrape' | 'rush', level: number, type: BiquadFilterType, f: number, q: number) => {
       let l = this[key]
-      if (!l && level < 0.01) return
+      if (level < 0.01) {
+        if (!l) return
+        if (l.silentAt === undefined) {
+          l.silentAt = now
+          l.gain.gain.setTargetAtTime(0, now, 0.05)
+        } else if (now - l.silentAt > 0.35) this.stopLoop(key)
+        return
+      }
       if (!l) {
         const src = this.source(o, true)
         const filter = this.filter(o, type, f, q)
@@ -179,6 +186,7 @@ export class DamageSound {
         src.start()
         l = this[key] = { src, filter, gain }
       }
+      l.silentAt = undefined
       l.gain.gain.setTargetAtTime(level, now, 0.05)
       return l
     }
@@ -188,18 +196,22 @@ export class DamageSound {
     loop('rush', 0.5 * clamp(wet), 'lowpass', 2200, 0.5)
   }
 
-  private stopLoops() {
-    for (const key of ['scrape', 'rush'] as const) {
-      const l = this[key]
-      if (!l) continue
-      try {
-        l.src.stop()
-      } catch {
-        /* already stopped */
-      }
-      l.gain.disconnect()
-      this[key] = undefined
+  private stopLoop(key: 'scrape' | 'rush') {
+    const l = this[key]
+    if (!l) return
+    try {
+      l.src.stop()
+    } catch {
+      /* already stopped */
     }
+    l.src.disconnect()
+    l.filter.disconnect()
+    l.gain.disconnect()
+    this[key] = undefined
+  }
+  private stopLoops() {
+    this.stopLoop('scrape')
+    this.stopLoop('rush')
   }
   dispose() {
     this.stopLoops()

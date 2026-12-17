@@ -72,7 +72,7 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
     function release() {
       batch.geometry.removeEventListener('dispose', release)
       depthMaterial?.dispose()
-      if (!depth) ownMaterial.dispose()
+      ownMaterial.dispose()
     }
     batch.geometry.addEventListener('dispose', release)
     for (const source of set) {

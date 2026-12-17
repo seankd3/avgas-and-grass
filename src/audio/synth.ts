@@ -117,8 +117,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     set(type: string, f: number, q: number, gain = 0) {
       const w = (TAU * clamp(f, 5, this.rate * 0.45)) / this.rate
       const cos = Math.cos(w),
-        alpha = Math.sin(w) / (2 * q),
-        A = Math.pow(10, gain / 40)
+        alpha = Math.sin(w) / (2 * q)
       let b0 = 0,
         b1 = 0,
         b2 = 0,
@@ -145,6 +144,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
         a1 = -2 * cos
         a2 = 1 - alpha
       } else if (type === 'peak') {
+        const A = Math.pow(10, gain / 40)
         b0 = 1 + alpha * A
         b1 = -2 * cos
         b2 = 1 - alpha * A
@@ -263,6 +263,8 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     return 0
   }
 
+  const THUMP_GAINS = [1, 0.6, 0.35]
+
   class Wheel {
     // Ground
     rumble: Biquad
@@ -288,10 +290,48 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     rng: Rng
     side: string
     active = 0
+    // Precomputed control keys and rate-scaled envelope decays (zero alloc per render block).
+    kWheel: string
+    kImpact: string
+    kImpactLevel: string
+    kGravel: string
+    kBumpy: string
+    kBrake: string
+    kMoisture: string
+    kScrub: string
+    kTextureGain: string
+    kTextureHz: string
+    kTextureQ: string
+    kPressure: string
+    crunchDecay: number
+    tickDecay: number
+    thumpDecay: number
+    chirpDecay: number
+    lastTexHz = NaN
+    lastTexQ = NaN
+    lastRoll = NaN
+    lastBumpy = NaN
 
     constructor(rate: number, rng: Rng, side: string) {
       this.rng = rng
       this.side = side
+      this.kWheel = 'wheel' + side
+      this.kImpact = 'impact' + side
+      this.kImpactLevel = 'impactLevel' + side
+      this.kGravel = 'gravel' + side
+      this.kBumpy = 'bumpy' + side
+      this.kBrake = 'brake' + side
+      this.kMoisture = 'moisture' + side
+      this.kScrub = 'scrub' + side
+      this.kTextureGain = 'textureGain' + side
+      this.kTextureHz = 'textureHz' + side
+      this.kTextureQ = 'textureQ' + side
+      this.kPressure = 'pressure' + side
+      const scale = 44100 / rate
+      this.crunchDecay = Math.pow(0.9975, scale)
+      this.tickDecay = Math.pow(0.985, scale)
+      this.thumpDecay = Math.pow(0.9992, scale)
+      this.chirpDecay = Math.pow(0.9994, scale)
       const bq = (type: string, f: number, q: number) => new Biquad(rate, type, f, q)
       this.wet = bq('bandpass', 4600, 0.75)
       this.rumble = bq('lowpass', 60, 0.9)
@@ -314,7 +354,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
 
     render(ground: Float32Array, frames: number, v: Record<string, number>, rate: number, time: number) {
       const { side, rng } = this
-      const roll = v['wheel' + side], impact = v['impact' + side]
+      const roll = v[this.kWheel], impact = v[this.kImpact]
       // Let resonances die away, then skip unloaded wheels in flight.
       if (roll > 0.05 || impact !== this.lastImpact) this.active = rate * 1.5
       if (this.active <= 0) {
@@ -322,19 +362,31 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
         return
       }
       this.active -= frames
-      const gravel = v['gravel' + side], bumpy = v['bumpy' + side], brake = v['brake' + side]
-      const moisture = v['moisture' + side], scrub = v['scrub' + side]
-      const textureGain = v['textureGain' + side]
-      const pressure = v['textureHz' + side] ? v['pressure' + side] : 1
+      const gravel = v[this.kGravel], bumpy = v[this.kBumpy], brake = v[this.kBrake]
+      const moisture = v[this.kMoisture], scrub = v[this.kScrub]
+      const textureGain = v[this.kTextureGain]
+      const texHz = v[this.kTextureHz]
+      const texQ = v[this.kTextureQ]
+      const pressure = texHz ? v[this.kPressure] : 1
       const { throttle, load } = v
-      this.swish.set('bandpass', v['textureHz' + side] || 3200, v['textureQ' + side] || 0.9)
+      const swishHz = texHz || 3200
+      const swishQ = texQ || 0.9
+      if (swishHz !== this.lastTexHz || swishQ !== this.lastTexQ) {
+        this.lastTexHz = swishHz
+        this.lastTexQ = swishQ
+        this.swish.set('bandpass', swishHz, swishQ)
+      }
       this.squealOn.step()
-      this.rumble.set('lowpass', 45 + roll * 4 + bumpy * 30, 0.9)
-      this.crunch.set('highpass', 350 + roll * 15, 0.7)
+      if (roll !== this.lastRoll || bumpy !== this.lastBumpy) {
+        this.lastRoll = roll
+        this.lastBumpy = bumpy
+        this.rumble.set('lowpass', 45 + roll * 4 + bumpy * 30, 0.9)
+        this.crunch.set('highpass', 350 + roll * 15, 0.7)
+      }
       if (impact !== this.lastImpact) {
         this.lastImpact = impact
-        const level = clamp(v['impactLevel' + side] / 2.5, 0, 1.6)
-        for (let i = 0; i < 3; i++) this.thumpModes[i].strike(level * [1, 0.6, 0.35][i])
+        const level = clamp(v[this.kImpactLevel] / 2.5, 0, 1.6)
+        for (let i = 0; i < 3; i++) this.thumpModes[i].strike(level * THUMP_GAINS[i])
         this.thumpNoise = level
         for (const m of this.rattle) m.strike(level * 0.25 * rng.next())
         this.chirpEnv = level * clamp(roll / 20) * (1 - gravel * 0.6)
@@ -366,7 +418,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
             m.pluck(a)
             this.tickEnv += a * 0.7
           }
-          this.crunchEnv *= 0.9975
+          this.crunchEnv *= this.crunchDecay
           const crunch = this.crunchLp.run(this.crunch.run(rng.bi())) * this.crunchEnv * 0.5
           const grain = this.swish.run(rng.bi()) * textureGain * (1 + scrub * 1.5)
           const spray = this.wet.run(rng.bi()) * moisture * clamp(roll / 22) * 0.115
@@ -377,7 +429,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
         for (const m of this.stones) g += m.run()
         if (this.tickEnv > 1e-4) {
           g += this.tick.run(rng.bi()) * this.tickEnv
-          this.tickEnv *= 0.985
+          this.tickEnv *= this.tickDecay
         }
         // Brakes squeal near walking pace and grind faster.
         if (brake > 0.01 && roll > 0.2) {
@@ -393,11 +445,11 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
         for (const m of this.thumpModes) thump += m.run()
         if (this.thumpNoise > 1e-4) {
           thump += this.thumpLp.run(rng.bi()) * this.thumpNoise
-          this.thumpNoise *= 0.9992
+          this.thumpNoise *= this.thumpDecay
         }
         if (this.chirpEnv > 1e-4) {
           thump += this.chirp.run(rng.bi()) * this.chirpEnv * 0.5
-          this.chirpEnv *= 0.9994
+          this.chirpEnv *= this.chirpDecay
         }
         // Bound simultaneous hard impacts before the three sources reach the cabin mix.
         ground[i] = Math.tanh(g * pressure + thump * (side === 'Tail' ? 0.19 : 0.42))
@@ -689,8 +741,11 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     hornRes: Biquad
     hornGate = 0
     chatter: Wander
+    wanders: Wander[]
     reedPhase = 0
     weather: Weather
+    lastRetuneRpm = NaN
+    lastRetuneAir = NaN
     t = 0
 
     constructor(rate: number, seed = 7341) {
@@ -743,6 +798,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
       this.wheels = ['', 'Right', 'Tail'].map((side, i) => new Wheel(rate, new Rng(seed + 17 + i), side))
       this.hornRes = bq('bandpass', 2750, 3)
       this.chatter = new Wander(rng, 6, rate)
+      this.wanders = [this.wobble, this.gust, this.flutter, this.lockStrut, this.lockWire, this.chatter]
       this.stumbleDecay = Math.exp(-1 / (0.12 * rate))
       this.shudder = new Mode(rate, 36, 0.11)
       this.cowl = [176, 263, 341].map((f) => new Mode(rate, f, 0.025))
@@ -814,19 +870,25 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     retune() {
       const v = this.v
       const rpm = v.rpm
-      this.induction.set('bandpass', 230 + rpm * 0.09, 1.3)
-      const mach = (Math.PI * 1.88 * (rpm / 60)) / 343
-      this.propNoise.set('bandpass', 700 + 2100 * mach, 0.8)
+      if (!(this.lastRetuneRpm === this.lastRetuneRpm) || Math.abs(rpm - this.lastRetuneRpm) > 0.5) {
+        this.lastRetuneRpm = rpm
+        this.induction.set('bandpass', 230 + rpm * 0.09, 1.3)
+        const mach = (Math.PI * 1.88 * (rpm / 60)) / 343
+        this.propNoise.set('bandpass', 700 + 2100 * mach, 0.8)
+      }
       const air = v.airspeed
-      const fc = 400 + air * 90
-      this.windL.set('lowpass', fc, 0.6)
-      this.windR.set('lowpass', fc * 1.06, 0.6)
-      // Vortex shedding: frequency follows airspeed over the strut and wire diameters.
-      this.strut[0].set('bandpass', 5.6 * air + 20, 22)
-      this.strut[1].set('bandpass', 6.3 * air + 25, 22)
-      this.wire.set('bandpass', 38 * air + 100, 28)
-      this.gap.set('bandpass', 1500 + 30 * air, 14)
-      this.doorRush.set('lowpass', 900 + 45 * air, 0.6)
+      if (!(this.lastRetuneAir === this.lastRetuneAir) || Math.abs(air - this.lastRetuneAir) > 0.05) {
+        this.lastRetuneAir = air
+        const fc = 400 + air * 90
+        this.windL.set('lowpass', fc, 0.6)
+        this.windR.set('lowpass', fc * 1.06, 0.6)
+        // Vortex shedding: frequency follows airspeed over the strut and wire diameters.
+        this.strut[0].set('bandpass', 5.6 * air + 20, 22)
+        this.strut[1].set('bandpass', 6.3 * air + 25, 22)
+        this.wire.set('bandpass', 38 * air + 100, 28)
+        this.gap.set('bandpass', 1500 + 30 * air, 14)
+        this.doorRush.set('lowpass', 900 + 45 * air, 0.6)
+      }
     }
 
     render(out: Float32Array[][], frames: number, next: Record<Control, number>) {
@@ -854,8 +916,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
       const blockMach = (Math.PI * 1.88 * (v.rpm / 60)) / 343
       const tilt = 2.3 - (1.4 * clamp(blockMach - 0.45, 0, 0.4)) / 0.4 - 0.4 * v.load
       for (let h = 1; h <= 10; h++) this.harmonics[h - 1] = Math.pow(h, -tilt)
-      const wanders = [this.wobble, this.gust, this.flutter, this.lockStrut, this.lockWire, this.chatter]
-      for (const w of wanders) w.step()
+      for (const w of this.wanders) w.step()
       const { rpm, combustion, rough, starter, cooling, throttle, airspeed, load, asym, door, stall, reed } = v
       if (rough <= 0 || combustion <= 0 || rpm <= 1) {
         this.cough = 0

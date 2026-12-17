@@ -101,9 +101,10 @@ export type Settings = {
   starter: number // share of the starter's power the bus grants, 0..1
   fuel: number // share of the metered fuel the float bowl can give, 0..1
   // Damage (src/sim/damage): the propeller's torque against a straight one's, a crank that will not
-  // turn, and the share of the cylinders' work lost to water drawn in through the intake.
+  // turn, mechanical power share from internal damage (0..1), and the share of cylinders' work lost to water.
   load?: number
   seized?: boolean
+  power?: number
   water?: number
   // The share of each magneto's plugs that fire, 0 for a magneto switched off. Fouled plugs
   // misfire (`misfire`). Without it, `sparks` decides: every plug on the live magnetos fires.
@@ -228,7 +229,7 @@ function torqueAt(e: Engine, s: Settings, air: Air, rpm: number, wet = 0) {
   const firing = lit > 0 && rpm >= FIRING_RPM
   const work = firing ? mixturePower(fuelAir) * lit * (1 - wet) : 0
   const omega = rpm * RAD
-  const indicated = INDICATED * charge * mass * work
+  const indicated = INDICATED * charge * mass * work * clamp(s.power ?? 1)
   const friction = (FRICTION + FRICTION_SLOPE * omega) * viscous(e.oil)
   const pumping = PUMPING * (1 - charge) * (air.pressure / P0)
   const torque = rpm > 0 ? indicated - friction - pumping : 0
@@ -317,12 +318,14 @@ export function prime(e: Engine, kg = PRIMER_STROKE) {
 
 /** The steady crank speed for these settings, by halving net torque (rpm). */
 export function steadyRpm(e: Engine, s: Settings, air: Air, airspeed: number) {
+  if (s.seized) return 0
+  const wet = clamp(s.water ?? 0)
   let lo = 0,
     hi = 3400
   for (let i = 0; i < 50; i++) {
     const mid = (lo + hi) / 2
     const omega = mid * RAD
-    const net = torqueAt(e, s, air, mid).torque + starterTorque(omega, s.starter) - propeller(omega, airspeed)
+    const net = torqueAt(e, s, air, mid, wet).torque + starterTorque(omega, s.starter) - propeller(omega, airspeed) * (s.load ?? 1)
     if (net > 0) lo = mid
     else hi = mid
   }

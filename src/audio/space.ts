@@ -11,9 +11,9 @@ export const sources = {
   stackRight: { x: 0.26, y: -0.42, z: -1.3 },
   engine: { x: 0, y: 0.05, z: -1.5 },
   prop: { x: 0, y: 0.03, z: -2.12 },
-  gearLeft: { x: -0.32, y: -0.95, z: -0.62 },
-  gearRight: { x: 0.32, y: -0.95, z: -0.62 },
-  tailwheel: { x: 0, y: -0.6, z: 4.1 },
+  gearLeft: { x: -0.99, y: -0.95, z: -0.62 },
+  gearRight: { x: 0.99, y: -0.95, z: -0.62 },
+  tailwheel: { x: 0, y: -0.385, z: 4.47 },
   stallHorn: { x: -0.32, y: 0.78, z: -0.55 }, // left side of the panel
 } satisfies Record<string, Vec>
 export type Source = keyof typeof sources

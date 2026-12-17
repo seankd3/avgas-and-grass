@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { fakeAudio } from '../../tests/fake-audio'
 import { callsign, customers, shortCall } from '../career/cast'
 import { sampleFront } from '../weather/fronts'
 import { chatter } from '../career/chatter'
@@ -10,7 +11,7 @@ import { routineBeats, scenarios, type World } from '../career/scenarios'
 import { chapters, named, scenes } from '../career/story'
 import { altitude, strips } from '../land'
 import { VoiceBank } from './bank'
-import { dropouts } from './fx'
+import { dropouts, transmit } from './fx'
 import { key, Library, words, type Manifest } from './library'
 
 const clip = (file: string, text: string) => ({ file, text, seconds: 1 })
@@ -99,6 +100,28 @@ describe('voice bank', () => {
     // A failed render isn't cached: the next try asks again.
     await bank.line(ctx, 'marge', voice, 'Something new.')
     expect(s.calls.filter((c) => c === 'POST /__live/tts')).toHaveLength(2)
+  })
+
+  it('retries the manifest after a transient fetch failure', async () => {
+    let attempts = 0
+    const fetch = async (url: string) => {
+      if (url.endsWith('manifest.json')) {
+        attempts++
+        return attempts === 1 ? new Response('', { status: 503 }) : new Response(JSON.stringify(manifest))
+      }
+      return new Response(new Uint8Array(3))
+    }
+    const bank = new VoiceBank({ base: '/voices/', fetch })
+    expect(await bank.line(ctx, 'marge', voice, 'Copy, Tamarack signed for it.')).toBeUndefined()
+    expect((await bank.line(ctx, 'marge', voice, 'Copy, Tamarack signed for it.'))?.length).toBe(1)
+    expect(attempts).toBe(2)
+  })
+
+  it('resolves transmit().done when stop() interrupts playback', async () => {
+    const { ctx } = fakeAudio()
+    const handle = transmit(ctx, ctx.destination, [{ duration: 2 } as AudioBuffer])
+    handle.stop()
+    await expect(handle.done).resolves.toBeUndefined()
   })
 })
 

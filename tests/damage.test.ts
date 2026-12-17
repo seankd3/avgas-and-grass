@@ -193,6 +193,34 @@ describe('flying with damage', () => {
     expect(s.rpm).toBe(0)
     expect(left - s.fuel.left).toBeGreaterThan(2)
   })
+  it('reduces engine power and rpm from mechanical engine damage before seizure', () => {
+    const healthy = new Systems(),
+      hurt = new Systems()
+    const fly = { x: 0, y: 100, z: 0, speed: 30, throttle: 0.8 }
+    const c = { ...cockpitState(), ...configurations.running }
+    healthy.reset('running', fly)
+    hurt.reset('running', fly)
+    const d = Damage.intact()
+    d.parts.engine = 0.55
+    const f = Damage.effects(d)
+    expect(f.seized).toBe(false)
+    expect(f.engine).toBeLessThan(0.75)
+    hurt.faults.power = f.engine
+    for (let i = 0; i < 6 / step; i++) {
+      healthy.update(step, fly, c)
+      hurt.update(step, fly, c)
+    }
+    expect(hurt.running).toBe(true)
+    expect(hurt.rpm).toBeLessThan(healthy.rpm - 200)
+    expect(hurt.power).toBeLessThan(healthy.power * 0.75)
+  })
+  it('clamps nose crush in repeated high-energy cabin obstacle impacts', () => {
+    const d = Damage.intact()
+    const t = new Damage.Tracker()
+    Damage.obstacle(d, t, 'cabin', 60, 800)
+    Damage.obstacle(d, t, 'cabin', 60, 800)
+    expect(d.crush.nose).toBeLessThanOrEqual(Damage.points.nose.most)
+  })
 })
 
 describe('the river', () => {

@@ -249,29 +249,61 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   root.add(crack)
 
   let applied: State | undefined
-  let dentDepths: number[] = []
+  const appliedDents = new Map<Dent, number>()
   let time = 0,
     pressed = -1
-  return Object.assign(view, { update })
+  let released = false
+  // Unattached tear materials share the damage view's lifetime with `shield` (which is always
+  // attached under `root`), so `release(root)` cleans them up automatically on hot-swap.
+  function release() {
+    if (released) return
+    released = true
+    shield.removeEventListener('dispose', release)
+    for (const o of [...tearGroup.children]) {
+      tearGroup.remove(o)
+      o.traverse((x) => (x as T.Mesh).geometry?.dispose())
+    }
+    hole.dispose()
+    tape.dispose()
+    linen.dispose()
+  }
+  shield.addEventListener('dispose', release)
+  function dispose() {
+    release()
+    tearGroup.removeFromParent()
+    crack.removeFromParent()
+    shield.dispose()
+    glassCrack.map?.dispose()
+    glassCrack.dispose()
+  }
+  return Object.assign(view, { update, dispose })
   function update(p: Plane, dt: number) {
     const d = p.damage
     time += dt
-    // A different damage object (a repair, a loaded save, a code reload) redraws from the skin as
-    // built; otherwise only the dents that deepened press in further, a few times a second at
-    // most so a tumbling wreck doesn't re-upload the skin every frame.
-    if (d !== applied || d.dents.length < dentDepths.length) {
-      if (dentDepths.length) restoreSkins()
-      dentDepths = []
+    // A different damage object or evicted dents (after maxDents = 40 shifts the array)
+    // redraws from the skin as built; otherwise only dents that deepened press in further.
+    let reset = d !== applied
+    if (!reset && appliedDents.size > 0) {
+      for (const dent of appliedDents.keys()) {
+        if (!d.dents.includes(dent)) {
+          reset = true
+          break
+        }
+      }
+    }
+    if (reset) {
+      if (appliedDents.size) restoreSkins()
+      appliedDents.clear()
       applied = d
       tearKey = ''
       pressed = -1
     }
     if (time - pressed > 0.12)
-      for (let i = 0; i < d.dents.length; i++) {
-        const done = dentDepths[i] ?? 0
-        if (d.dents[i].depth - done > 0.002) {
-          press(d.dents[i], d.dents[i].depth - done)
-          dentDepths[i] = d.dents[i].depth
+      for (const dent of d.dents) {
+        const done = appliedDents.get(dent) ?? 0
+        if (dent.depth - done > 0.002) {
+          press(dent, dent.depth - done)
+          appliedDents.set(dent, dent.depth)
           pressed = time
         }
       }

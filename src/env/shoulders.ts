@@ -2,6 +2,19 @@ import * as T from 'three'
 import { altitude, apron, localPoint, random, strips } from '../land'
 import type { Season } from '../wilderness/seasons'
 
+function uprightGrass(shader: T.WebGLProgramParametersWithUniforms) {
+  shader.vertexShader = shader.vertexShader.replace(
+    '#include <beginnormal_vertex>',
+    'vec3 objectNormal = vec3( 0.0, 1.0, 0.0 );',
+  )
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <normal_fragment_maps>',
+    `#include <normal_fragment_maps>
+    // Both faces of every grass blade share the upward ground normal.
+    normal *= faceDirection;`,
+  )
+}
+
 // Fill a single buffer per strip in small increments on approach. Leave
 // bare rock, coastal sand and the glacier free of grasses.
 export function shoulders(scene: T.Scene) {
@@ -9,6 +22,9 @@ export function shoulders(scene: T.Scene) {
     vertexColors: true,
     side: T.DoubleSide,
   })
+  material.customProgramCacheKey = () => 'shoulder-grass'
+  material.userData.baseCompile = uprightGrass
+  material.onBeforeCompile = uprightGrass
   const tint = new T.Color()
   let buried = false
   const meshes: T.Mesh[] = []
@@ -30,19 +46,16 @@ export function shoulders(scene: T.Scene) {
       scene.add(mesh)
       meshes.push(mesh)
       let positions: T.BufferAttribute | undefined,
-        normals: T.BufferAttribute | undefined,
         hues: T.BufferAttribute | undefined
       let i = 0,
         k = 0
       return (p: T.Vector3) => {
         mesh.visible = !buried && center.distanceToSquared(p) < 740 ** 2
         if (!mesh.visible || i === count) return
-        if (!positions || !normals || !hues) {
+        if (!positions || !hues) {
           positions = new T.BufferAttribute(new Float32Array(count * 27), 3)
-          normals = new T.BufferAttribute(new Float32Array(count * 27), 3)
           hues = new T.BufferAttribute(new Float32Array(count * 27), 3)
           blades.setAttribute('position', positions)
-          blades.setAttribute('normal', normals)
           blades.setAttribute('color', hues)
         }
         const start = k,
@@ -60,14 +73,11 @@ export function shoulders(scene: T.Scene) {
             positions.setXYZ(k, x - dx, y, z - dz)
             positions.setXYZ(k + 1, x + dx, y, z + dz)
             positions.setXYZ(k + 2, x + j * h * 0.48, y + h, z + dz * 4)
-            normals.setXYZ(k, 0, 1, 0)
-            normals.setXYZ(k + 1, 0, 1, 0)
-            normals.setXYZ(k + 2, 0, 1, 0)
             for (const b of [0.26, 0.26, 1.16]) hues.setXYZ(k++, tint.r * b, tint.g * b, tint.b * b)
           }
         }
         blades.setDrawRange(0, k)
-        for (const a of [positions, normals, hues]) {
+        for (const a of [positions, hues]) {
           a.addUpdateRange(start * 3, (k - start) * 3)
           a.needsUpdate = true
         }

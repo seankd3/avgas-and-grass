@@ -17,10 +17,13 @@ export function grass(scene: T.Scene) {
   const original = plots[0]?.material
   if (!original) return
   const bent = original.clone()
+  const baseCompile = original.userData.baseCompile as ((shader: T.WebGLProgramParametersWithUniforms) => void) | undefined
   const wash = new T.Vector4(),
     direction = new T.Vector2()
   temporalSurface(bent, { reactive: .35 })
+  bent.customProgramCacheKey = () => 'shoulder-grass-wash'
   bent.onBeforeCompile = (shader) => {
+    baseCompile?.(shader)
     shader.uniforms.wash = { value: wash }
     shader.uniforms.aft = { value: direction }
     shader.vertexShader =

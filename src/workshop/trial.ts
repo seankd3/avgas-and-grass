@@ -251,7 +251,7 @@ export class Trial {
           const angle = !aft && horizontal && z > x * 2 ? -0.07 * side * input.steer : deflection
           sLiftN
             .copy(normal)
-            .applyAxisAngle(horizontal ? sSpanLocal : up, angle)
+            .applyAxisAngle(horizontal ? axisZ : up, angle)
             .applyQuaternion(sRot)
           const speed = sFlow.length()
           const alpha = -sFlow.dot(sLiftN) / (speed + 0.001)

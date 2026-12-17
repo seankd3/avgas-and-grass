@@ -178,11 +178,45 @@ it('enforces rail limits and lifts when a slider connection is declared rail-to-
   })
   const run = new Trial(E.createMachineRuntime(reversed), 'runway')
   try {
+    expect(run.rig.of('mast')).toBe(run.body)
+    expect(run.rig.of('platform')).toBe(run.rig.of('carrier'))
     const lift = run.rig.lifts[0]
     expect(lift.connected).toBe(true)
     for (let i = 0; i < 360; i++) run.tick({ ...drive, power: false, valve: 1 })
     expect(lift.stroke).toBeGreaterThan(0.2)
     expect(lift.stroke).toBeLessThanOrEqual(0.82)
+  } finally {
+    run.dispose()
+  }
+})
+
+it('preserves distinct obstacles returned via a reused mutable scratch object while deduplicating repeats', () => {
+  const scratch = { x: 0, y: 0, z: 0, w: 0.6, d: 0.6, h: 8 }
+  const stems = [
+    { x: 10, y: 8, z: -20 },
+    { x: 14, y: 8, z: -20 },
+    { x: 10, y: 8, z: -20 },
+  ]
+  const obstacles = Object.assign([], {
+    nearby: (_at: unknown, visit: (o: typeof scratch) => boolean) => {
+      for (const s of stems) {
+        scratch.x = s.x
+        scratch.y = s.y
+        scratch.z = s.z
+        visit(scratch)
+      }
+      return false
+    },
+  })
+  const run = new Trial(E.createMachineRuntime(presets['Trail buggy']()), 'runway', {
+    x: 0,
+    z: 0,
+    obstacles,
+    sample: () => ({ bed: 8, top: 8 }),
+  })
+  try {
+    // 1 heightfield + 2 distinct stems (the duplicate 3rd stem and 3x3 sweep repeats are deduplicated).
+    expect(run.world.colliders.len() - run.machine.compiled.parts.length - run.machine.compiled.hardware.length).toBe(3)
   } finally {
     run.dispose()
   }

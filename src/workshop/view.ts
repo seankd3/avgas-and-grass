@@ -387,6 +387,7 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
     if (e.key === 'Escape') {
       e.stopImmediatePropagation()
       endSession(undefined, true)
+      return
     }
     // R turns what you carry a quarter turn about the vertical, pivoting around the lead part.
     if (session.kind === 'carry' && e.code === 'KeyR') {

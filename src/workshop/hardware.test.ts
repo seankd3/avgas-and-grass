@@ -423,6 +423,20 @@ it('seats the winch motor heads above the plate and both locknuts below it', () 
   clearMeshes(model)
 })
 
+it('keeps belt geometry stable while pulleys spin in place and rebuilds when a pulley moves', () => {
+  const { c, model, parts, update } = rig(presets['Belt drill']())
+  const belt = model.getObjectByName('belt') as T.Mesh
+  const initial = belt.geometry
+  const pulley = parts.get(c.connections.find((l) => l.behavior === 'belt')!.a.part)!
+  pulley.rotateX(0.7)
+  update()
+  expect(belt.geometry).toBe(initial)
+  pulley.position.y += 0.05
+  update()
+  expect(belt.geometry).not.toBe(initial)
+  clearMeshes(model)
+})
+
 it('uses the whole depth on each side of a flush face joint', () => {
   const sheet = E.sheetPlate({ widthM: 0.12, heightM: 0.1, thicknessMm: 6, material: 'al-6061-t6' })
   const assembly = E.blueprint('Stack')

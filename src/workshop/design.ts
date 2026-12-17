@@ -177,12 +177,12 @@ function vehicle(site: Course, equipment?: 'lift' | 'trailer') {
   } else {
     if (air) {
       b.part('spar', wood(2.74, 52, 70), [-0.41, 0, 0])
-        .snap('pack.base', 'spar.top', 'flush')
-        .join('pack.base', 'spar.top', 'fixed')
-        .snap('breaker.mount', 'spar.top', 'flush')
-        .join('breaker.mount', 'spar.top', 'fixed')
         .part('wing', plate(0.82, 5, 3), [0.06, 0.0365, 0])
         .join('wing.bottom', 'spar.top', 'fixed')
+        .snap('pack.base', 'wing.top', 'flush')
+        .join('pack.base', 'wing.top', 'fixed')
+        .snap('breaker.mount', 'wing.top', 'flush')
+        .join('breaker.mount', 'wing.top', 'fixed')
         .part('stabilizer', plate(0.42, 1.9, 3), [-1.6, 0.0365, 0])
         .join('stabilizer.bottom', 'spar.top', 'fixed')
         .part('fin', plate(0.68, 0.52, 3), [-1.53, 0.378, 0], E.quatMul(turn(X, Math.PI / 2), turn(Y, Math.PI / 2)))

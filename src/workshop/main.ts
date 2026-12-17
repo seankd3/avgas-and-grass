@@ -310,6 +310,7 @@ function edit(next: E.Assembly, selection: string[] = [], reframe = false, recor
   remember()
 }
 function load(next: E.Assembly, course: Course = 'bench') {
+  if (testing || loading) return
   site.value = course
   edit(next, [], true)
 }
@@ -1006,8 +1007,7 @@ file.onchange = async () => {
   file.value = ''
   if (f.size > 500000) return message('Drawing exceeds 500 kB', true)
   try {
-    const d = E.deserializeAssembly(await f.text())
-    if (!testing && !loading) load(d)
+    load(E.deserializeAssembly(await f.text()))
   } catch (e) {
     message(String(e), true)
   }

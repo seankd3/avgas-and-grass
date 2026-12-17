@@ -27,7 +27,7 @@ const RIGID: ReadonlySet<E.Behavior> = new Set(['fixed', 'fastened'])
 
 /** Ports that accept multiple connections (electrical rails, signal outputs, open mounting faces). */
 export const openPort = (p: E.Port) =>
-  p.kind.startsWith('wire-') || p.kind === 'signal-out' || (p.kind === 'face' && !p.fits)
+  p.kind.startsWith('wire-') || p.kind === 'signal-out' || (p.kind === 'face' && !p.fits && p.id !== 'seat')
 
 const used = (a: E.Assembly, node: string, port: string) =>
   a.connections.some((c) => (c.a.node === node && c.a.port === port) || (c.b.node === node && c.b.port === port))
@@ -101,14 +101,15 @@ export function findDock(
   const carried = a.nodes.find((n) => n.id === nodeId)
   if (!carried) return
   let best: (Dock & { score: number }) | undefined
-  const mine = E.nodePorts(carried).filter((p) => openPort(p) || !used(a, nodeId, p.id))
+  const live = pullApart(E.setPose(a, nodeId, pose), [nodeId, ...others]).assembly
+  const mine = E.nodePorts(carried).filter((p) => !used(live, nodeId, p.id))
   for (const other of a.nodes) {
     if (other.id === nodeId || others.has(other.id)) continue
     for (const theirs of E.nodePorts(other)) {
-      if (!openPort(theirs) && used(a, other.id, theirs.id)) continue
+      if (!openPort(theirs) && used(live, other.id, theirs.id)) continue
       const target: Frame = { port: theirs, ...E.portFrame(other.pose, theirs) }
       for (const port of mine) {
-        if (linked(a, { node: nodeId, port: port.id }, { node: other.id, port: theirs.id })) continue
+        if (linked(live, { node: nodeId, port: port.id }, { node: other.id, port: theirs.id })) continue
         const gap = reachTo(E.transformPoint(pose, port.position), port, target)
         if (gap > reachM) continue
         const plan = pairing(carried, port, other, theirs)

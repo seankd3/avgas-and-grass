@@ -93,6 +93,7 @@ it('rejects a hub or clamped surface displaced along its axis', () => {
 })
 
 it('compiles all vehicle presets cleanly into connected structures', () => {
+  const structural = new Set<E.Behavior>(['fixed', 'fastened', 'hinge', 'slider'])
   for (const name of [
     'Trail buggy',
     'Lift truck',
@@ -103,6 +104,17 @@ it('compiles all vehicle presets cleanly into connected structures', () => {
   ] as const) {
     const a = presets[name]()
     expect(E.compileAssembly(a).issues, name).toEqual([])
+    const seen = new Set([a.nodes[0].id])
+    const queue = [a.nodes[0].id]
+    while (queue.length) {
+      const id = queue.pop()!
+      for (const c of a.connections) {
+        if (!structural.has(c.behavior)) continue
+        const other = c.a.node === id ? c.b.node : c.b.node === id ? c.a.node : undefined
+        if (other && !seen.has(other)) seen.add(other), queue.push(other)
+      }
+    }
+    expect([...seen].sort(), name).toEqual(a.nodes.map((n) => n.id).sort())
     if (name !== 'Lift truck' && name !== 'Bush trailer') {
       expect(cluster(a, a.nodes[0].id).sort(), name).toEqual(a.nodes.map((n) => n.id).sort())
     }

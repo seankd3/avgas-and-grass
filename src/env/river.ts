@@ -267,7 +267,7 @@ export function glacialRiver(
   if (observeTiles) scene.addEventListener('childadded', added)
   function update(time: number, eye?: T.Vector3, weather?: Atmosphere) {
     if (eye && weather) {
-      sea.update(time, eye, weather, windScale.value)
+      sea.update(time, eye, weather, windScale.value, surface)
       // Project the local ten-metre wind onto the spectrum's dominant heading.
       const local = sea.wind[4]
       headSea.value = .5 - .5 * T.MathUtils.clamp((.46 * local.x + .89 * local.y) / Math.max(1, local.length()), -1, 1)

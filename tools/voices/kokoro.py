@@ -1,7 +1,7 @@
 """Kokoro-82M speech for Gravel & Gasoline, run locally on the home desktop.
 
     python kokoro.py render job.json out/ [s]  # batch: render a job file's lines, for up to s seconds
-    python kokoro.py serve 100.102.150.104 8796  # on demand, for `npm run live`
+    python kokoro.py serve <host> 8796  # on demand, for `npm run live`
 
 A voice is {"blend": "am_fenrir:0.6,am_onyx:0.4", "speed": 0.95, "pitch": 0.92}. The blend mixes
 Kokoro's voice embeddings. `pitch` resamples the finished audio, which moves pitch and formants

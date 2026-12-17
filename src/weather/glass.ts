@@ -211,7 +211,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
     masked = active
   }
   let last = weather.time
-  return (root?: T.Object3D) => {
+  function update(root?: T.Object3D) {
     if (root && aircraft !== root) {
       mask(false)
       opaque.clear()
@@ -253,4 +253,16 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
     flow.set(weather.time, flow.y + travel * (0.49 * ram - 0.095), ram, flow.w + travel * ram * 0.58)
     streak.set(rain, streak.y + travel * cross * 0.49)
   }
+  function dispose() {
+    mask(false)
+    opaque.clear()
+    aircraft = undefined
+    for (const pane of panes) {
+      pane.geometry.dispose()
+      pane.removeFromParent()
+    }
+    panes.length = 0
+    material.dispose()
+  }
+  return Object.assign(update, { dispose })
 }

@@ -117,9 +117,11 @@ it('keeps the wind and spinning disc inside the fog when effects restart on reta
   for (let pass = 0; pass < 2; pass++) {
     const blades = grass(scene)!, prop = rotation(root)!
     system.update(camera)
-    const brush = compile(plot.material as T.Material, T.ShaderLib.basic)
+    const brush = compile(plot.material as T.Material, T.ShaderLib.lambert)
     const spinning = compile(disc.material as T.Material, disc.material as T.ShaderMaterial)
     expect(brush.vertexShader).toContain('uniform vec4 wash')
+    expect(brush.vertexShader).toContain('vec3 objectNormal = vec3( 0.0, 1.0, 0.0 );')
+    expect(brush.fragmentShader).toContain('normal *= faceDirection;')
     expect(spinning.vertexShader).toContain('vec4 mvPosition')
     expect(brush.uniforms.wxDeck).toBeDefined()
     expect(spinning.uniforms.wxDeck).toBe(brush.uniforms.wxDeck)

@@ -130,18 +130,3 @@ export function propellerLoad(
   out.power = Q * omega
   return out
 }
-
-// The speed (rad/s) at which the propeller, held still in the air, absorbs `torque` (bisection).
-export function staticSpeed(craft: Craft, torque: (omega: number) => number, density = 1.225) {
-  let lo = 50,
-    hi = 400
-  for (let i = 0; i < 40; i++) {
-    const mid = (lo + hi) / 2
-    const s = new PropellerState(craft.propeller.annuli.length)
-    let load = propellerLoad(craft, s, mid, [0, 0, 0], density, 40)
-    load = propellerLoad(craft, s, mid, [0, 0, 0], density, 20)
-    if (torque(mid) > load.torque) lo = mid
-    else hi = mid
-  }
-  return (lo + hi) / 2
-}

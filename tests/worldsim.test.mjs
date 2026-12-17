@@ -185,3 +185,27 @@ it('keeps the freshwater index conservative at seams and the chart free of habit
   expect(checked).toBeGreaterThan(50)
   expect(region.hasFreshwater(23000,0,128,0)).toBe(false)
 })
+
+it('does not wrap coast halo or water lookups across region boundaries', async () => {
+  const { Region, signedInland, elevation, runoff } = await import('../src/worldsim')
+  const synthetic = new Region(true)
+  // Put coast (255) on the west edge of row 10 (x=0, z=80); east edge of row 9 must stay 0.
+  synthetic.water[80 * 2201 + 0] = 255
+  synthetic.indexWater()
+  expect(synthetic.nearTide(-22000, -22000 + 80 * 20)).toBe(2)
+  expect(synthetic.nearTide(21999, -22000 + 72 * 20)).toBe(0)
+  expect(synthetic.nearTide(-23000, 0)).toBe(0)
+  expect(synthetic.nearTide(23000, 0)).toBe(0)
+  expect(Number.isFinite(signedInland(-21999, -21999, synthetic))).toBe(true)
+  expect(Number.isFinite(signedInland(21999, 21999, synthetic))).toBe(true)
+  expect(Number.isFinite(elevation(synthetic, 22000, 22000))).toBe(true)
+  expect(runoff(22000, 0, true)).toBeUndefined()
+  // Channel on west edge of row 5 must not bleed into east edge of row 4 via channelRow wrap.
+  synthetic.water[5 * 2201 + 0] = 235
+  synthetic.water[5 * 2201 + 1] = 235
+  synthetic.water[4 * 2201 + 2200] = 235
+  const east = signedInland(21995, -22000 + 4 * 20 + 10, synthetic)
+  const control = new Region(true)
+  control.water[4 * 2201 + 2200] = 235
+  expect(east).toBeCloseTo(signedInland(21995, -22000 + 4 * 20 + 10, control), 6)
+})

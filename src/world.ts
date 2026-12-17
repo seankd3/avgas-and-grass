@@ -56,6 +56,7 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
       current = seasonModifiers(name, lowWater)
       river.season(current)
       trees.tint(current.foliageTint)
+      grass.season(current)
       light.system.setTemperatureBias(current.seasonalTempBiasC)
       return current
     },

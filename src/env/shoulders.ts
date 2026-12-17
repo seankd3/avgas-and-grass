@@ -1,34 +1,63 @@
 import * as T from 'three'
 import { altitude, apron, localPoint, random, strips } from '../land'
+import type { Season } from '../wilderness/seasons'
+
+function uprightGrass(shader: T.WebGLProgramParametersWithUniforms) {
+  shader.vertexShader = shader.vertexShader.replace(
+    '#include <beginnormal_vertex>',
+    'vec3 objectNormal = vec3( 0.0, 1.0, 0.0 );',
+  )
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <normal_fragment_maps>',
+    `#include <normal_fragment_maps>
+    // Both faces of every grass blade share the upward ground normal.
+    normal *= faceDirection;`,
+  )
+}
 
 // Fill a single buffer per strip in small increments on approach. Leave
 // bare rock, coastal sand and the glacier free of grasses.
 export function shoulders(scene: T.Scene) {
-  const material = new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide })
+  const material = new T.MeshLambertMaterial({
+    vertexColors: true,
+    side: T.DoubleSide,
+  })
+  material.customProgramCacheKey = () => 'shoulder-grass'
+  material.userData.baseCompile = uprightGrass
+  material.onBeforeCompile = uprightGrass
   const tint = new T.Color()
+  let buried = false
+  const meshes: T.Mesh[] = []
   const plots = strips
-    .filter((s) => s.surface === 'grass' || s.surface === 'gravel')
+    .filter((s) => !s.staked && (s.surface === 'grass' || s.surface === 'gravel'))
     .map((strip) => {
       const count = 13000,
         rng = random(strip.z + 713)
       const blades = new T.BufferGeometry()
-      const positions = new T.BufferAttribute(new Float32Array(count * 27), 3)
-      const hues = new T.BufferAttribute(new Float32Array(count * 27), 3)
-      blades.setAttribute('position', positions)
-      blades.setAttribute('color', hues)
       blades.setDrawRange(0, 0)
       const center = new T.Vector3(strip.x, strip.y, strip.z)
       blades.boundingSphere = new T.Sphere(center, strip.length / 2 + 75)
       const mesh = new T.Mesh(blades, material)
       mesh.renderOrder = 2
+      mesh.userData.shoulderGrass = true
       mesh.matrixAutoUpdate = false
       mesh.matrixWorldAutoUpdate = false
+      mesh.visible = false
       scene.add(mesh)
+      meshes.push(mesh)
+      let positions: T.BufferAttribute | undefined,
+        hues: T.BufferAttribute | undefined
       let i = 0,
         k = 0
       return (p: T.Vector3) => {
-        mesh.visible = center.distanceToSquared(p) < 740 ** 2
+        mesh.visible = !buried && center.distanceToSquared(p) < 740 ** 2
         if (!mesh.visible || i === count) return
+        if (!positions || !hues) {
+          positions = new T.BufferAttribute(new Float32Array(count * 27), 3)
+          hues = new T.BufferAttribute(new Float32Array(count * 27), 3)
+          blades.setAttribute('position', positions)
+          blades.setAttribute('color', hues)
+        }
         const start = k,
           end = Math.min(count, i + 360)
         for (; i < end; i++) {
@@ -54,7 +83,16 @@ export function shoulders(scene: T.Scene) {
         }
       }
     })
-  return (p: T.Vector3) => {
+  const update = (p: T.Vector3) => {
     for (const plot of plots) plot(p)
   }
+  const season = (s: Season) => {
+    buried = s.frozenLakes
+    material.color.setHex(s.foliageTint)
+    for (const mesh of meshes) {
+      if (buried) mesh.visible = false
+      if (mesh.material instanceof T.MeshLambertMaterial) mesh.material.color.setHex(s.foliageTint)
+    }
+  }
+  return Object.assign(update, { season })
 }

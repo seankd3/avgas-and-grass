@@ -101,7 +101,7 @@ export function generateSites(): SiteDiscovery[] {
   return records.map((site) => {
     const { x, z, radius, kind } = site
     const y = altitude(x, z)
-    if (approach(x, z) || strips.some((s) => stripDistance(s, x, z) < radius + 500))
+    if (approach(x, z) || strips.some((s) => !s.staked && stripDistance(s, x, z) < radius + 500))
       throw Error('Site encroaches on airfield or dock: ' + site.id)
     for (const dx of [-1, 0, 1])
       for (const dz of [-1, 0, 1]) {

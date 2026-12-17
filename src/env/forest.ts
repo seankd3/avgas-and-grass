@@ -445,6 +445,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
         if ((x - camera.x) ** 2 + (y - camera.y) ** 2 + (z - camera.z) ** 2 > nearRadius ** 2)
           return
         const mesh = near[id]
+        if (mesh.count >= mesh.instanceMatrix.count) return
         mesh.setColorAt(mesh.count, tint)
         mesh.setMatrixAt(mesh.count++, stemMatrix(matrix, x, y, z, h, width, id, angle, true))
       })

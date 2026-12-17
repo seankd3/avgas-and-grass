@@ -449,6 +449,7 @@ export function streamStands(
               id = data[b + 5],
               angle = data[b + 6]
             const mesh = near[id]
+            if (mesh.count >= mesh.instanceMatrix.count) continue
             mesh.setColorAt(mesh.count, color.setRGB(data[b + 7], data[b + 8], data[b + 9]))
             mesh.setMatrixAt(mesh.count++, stemMatrix(matrix, x, y - rootSink, z, h, width, id, angle, true))
           }

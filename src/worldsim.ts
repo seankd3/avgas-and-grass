@@ -34,17 +34,27 @@ export class Region {
         else this.freshwater[block] = Math.max(this.freshwater[block], depth(water))
       }
     }
-    for (let i = 0; i < this.coast.length; i++) {
-      if (this.coast[i] !== 2) continue
-      for (let j = -1; j <= 1; j++)
-        for (let k = -1; k <= 1; k++) {
-          const at = i + j * blocks + k
-          if (this.coast[at] === 0) this.coast[at] = 1
+    for (let row = 0; row < blocks; row++) {
+      for (let col = 0; col < blocks; col++) {
+        if (this.coast[row * blocks + col] !== 2) continue
+        for (let j = -1; j <= 1; j++) {
+          const r = row + j
+          if (r < 0 || r >= blocks) continue
+          for (let k = -1; k <= 1; k++) {
+            const c = col + k
+            if (c < 0 || c >= blocks) continue
+            const at = r * blocks + c
+            if (this.coast[at] === 0) this.coast[at] = 1
+          }
         }
+      }
     }
   }
   nearTide(x: number, z: number) {
-    return this.coast[Math.floor((z + limit) / 160) * blocks + Math.floor((x + limit) / 160)]
+    const col = Math.floor((x + limit) / 160),
+      row = Math.floor((z + limit) / 160)
+    if (col < 0 || col >= blocks || row < 0 || row >= blocks) return 0
+    return this.coast[row * blocks + col]
   }
 
   // Include both sides of the reconstruction kernel, also across tile seams.
@@ -132,8 +142,9 @@ function lakeWeight(w: Uint8Array, i: number, tx: number, tz: number) {
 
 export function elevation(data: Region, x: number, z: number, waterDepth = Math.max(0, signedInland(x, z, data))) {
   const u = (x + limit) / 20, v = (z + limit) / 20
-  const a = Math.floor(u), b = Math.floor(v)
-  const i = b * width + a, tx = u - a, tz = v - b
+  const a = Math.max(0, Math.min(width - 2, Math.floor(u)))
+  const b = Math.max(0, Math.min(width - 2, Math.floor(v)))
+  const i = b * width + a, tx = Math.max(0, Math.min(1, u - a)), tz = Math.max(0, Math.min(1, v - b))
   const terrain = ((1 - tz) * ((1 - tx) * bed(data, i) + tx * bed(data, i + 1))
     + tz * ((1 - tx) * bed(data, i + width) + tx * bed(data, i + width + 1))) * 0.1
   const w = data.water
@@ -169,8 +180,20 @@ function coverage(left: number, a: number, b: number, right: number, t: number) 
     + b*(4 - 6*u*u + 3*u*u*u) + right*t*t*t) / 6
 }
 
-function channelRow(w: Uint8Array, i: number, t: number) {
-  return coverage(channel(w[i-1]), channel(w[i]), channel(w[i+1]), channel(w[i+2]), t)
+function channelAt(w: Uint8Array, row: number, col: number) {
+  const r = row < 0 ? 0 : row >= width ? width - 1 : row
+  const c = col < 0 ? 0 : col >= width ? width - 1 : col
+  return channel(w[r * width + c])
+}
+
+function channelRow(w: Uint8Array, row: number, col: number, t: number) {
+  return coverage(
+    channelAt(w, row, col - 1),
+    channelAt(w, row, col),
+    channelAt(w, row, col + 1),
+    channelAt(w, row, col + 2),
+    t,
+  )
 }
 
 function lake(code: number) {
@@ -184,7 +207,9 @@ function lakeCell(w: Uint8Array, i: number) {
 // Match signedInland at mixed outlets.
 export function freshwaterKind(x: number, z: number) {
   if (!region || Math.abs(x) >= limit || Math.abs(z) >= limit) return
-  const i = Math.floor((z + limit) / 20) * width + Math.floor((x + limit) / 20)
+  const a = Math.min(width - 2, Math.floor((x + limit) / 20))
+  const b = Math.min(width - 2, Math.floor((z + limit) / 20))
+  const i = b * width + a
   const w = region.water
   if (lakeCell(w, i)) return 'lake'
   if (channel(w[i]) || channel(w[i+1]) || channel(w[i+width]) || channel(w[i+width+1])) return 'stream'
@@ -195,8 +220,8 @@ export function freshwaterKind(x: number, z: number) {
 export function signedInland(x: number, z: number, data = region) {
   if (!data || Math.abs(x) >= limit || Math.abs(z) >= limit) return -0.25
   const u = (x + limit) / 20, v = (z + limit) / 20
-  const a = Math.floor(u), b = Math.floor(v)
-  const i = b * width + a, tx = u - a, tz = v - b
+  const a = Math.min(width - 2, Math.floor(u)), b = Math.min(width - 2, Math.floor(v))
+  const i = b * width + a, tx = Math.min(1, u - a), tz = Math.min(1, v - b)
   const w = data.water
   const nw = depth(w[i]), ne = depth(w[i+1]), sw = depth(w[i+width]), se = depth(w[i+width+1])
   if (!(nw || ne || sw || se)) return -0.25
@@ -206,8 +231,13 @@ export function signedInland(x: number, z: number, data = region) {
   // stream-only cell boundary so bed elevation stays continuous everywhere.
   const lakeFade = Math.max(0, 1 - lakeWeight(w, i, tx, tz) / .15)
   if (!lakeFade) return h * 0.1
-  const cover = coverage(channelRow(w, i-width, tx), channelRow(w, i, tx),
-    channelRow(w, i+width, tx), channelRow(w, i+2*width, tx), tz)
+  const cover = coverage(
+    channelRow(w, b - 1, a, tx),
+    channelRow(w, b, a, tx),
+    channelRow(w, b + 1, a, tx),
+    channelRow(w, b + 2, a, tx),
+    tz,
+  )
   const bank = (cover - 0.31) / 0.35
   const a0 = (1-tx)*(1-tz)*channel(w[i]), a1 = tx*(1-tz)*channel(w[i+1])
   const b0 = (1-tx)*tz*channel(w[i+width]), b1 = tx*tz*channel(w[i+width+1])
@@ -224,13 +254,13 @@ export function inland(x: number, z: number) {
 }
 
 export function runoff(x: number, z: number, followStream = false) {
-  if (!region || Math.abs(x) > limit || Math.abs(z) > limit) return
+  if (!region || Math.abs(x) >= limit || Math.abs(z) >= limit) return
   const u = (x + limit) / 20, v = (z + limit) / 20
   let i = Math.round(v) * width + Math.round(u)
   // The reconstructed bank can be nearer a dry corner than either
   // stream node. Do not switch off the current halfway down each link.
   if (followStream && !channel(region.water[i])) {
-    const a = Math.floor(u), b = Math.floor(v)
+    const a = Math.min(width - 2, Math.floor(u)), b = Math.min(width - 2, Math.floor(v))
     let best = Infinity
     for (let j = b; j <= b + 1; j++) for (let k = a; k <= a + 1; k++) {
       const d = (u-k)**2 + (v-j)**2

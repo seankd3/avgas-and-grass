@@ -26,8 +26,3 @@ export function airAt(height: number, temperature?: number, pressure?: number, o
   out.density = p / (R * t)
   return out
 }
-
-// Air's kinematic viscosity (m²/s) by Sutherland's law at temperature t (K) and density rho.
-export function kinematicViscosity(t: number, rho: number) {
-  return (1.458e-6 * t ** 1.5) / (t + 110.4) / rho
-}

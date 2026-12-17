@@ -43,11 +43,12 @@ export function patch(x: number, z: number, size: number) {
   // coordinates so the fragment shader doesn't loop over the entire gazetteer.
   const s =
     size <= 1024 &&
-    strips.find(
-      (s) =>
-        Math.abs(x + size / 2 - s.x) < size / 2 + 150 &&
-        Math.abs(z + size / 2 - s.z) < size / 2 + 390,
-    )
+    strips.find((s) => {
+      if (s.staked) return false
+      const halfX = Math.abs(s.cos) * (s.width / 2) + Math.abs(s.sin) * (s.length / 2) + 80
+      const halfZ = Math.abs(s.sin) * (s.width / 2) + Math.abs(s.cos) * (s.length / 2) + 80
+      return Math.abs(x + size / 2 - s.x) < size / 2 + halfX && Math.abs(z + size / 2 - s.z) < size / 2 + halfZ
+    })
   const surface = s && { gravel: 1, grass: 2, sand: 3, ice: 4, rock: 5 }[s.surface]
   const n = new T.Vector3()
   for (let j = 0; j < row; j++)

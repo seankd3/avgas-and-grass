@@ -66,6 +66,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
   const color = new T.Color()
   const pads = strips.filter(
     (s) =>
+      !s.staked &&
       Math.abs(s.x - left - size / 2) < size / 2 + 430 &&
       Math.abs(s.z - top - size / 2) < size / 2 + 430,
   )

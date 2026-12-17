@@ -10,13 +10,14 @@ export function waterWind() {
   const axes = new T.Vector4(1, 0, 0, 1)
   const blend = { value: 0 }
   let last = 0
-  function update(time: number, eye: T.Vector3, weather: Atmosphere, scale = 1) {
+  function update(time: number, eye: T.Vector3, weather: Atmosphere, scale = 1, surface?: (x: number, z: number) => number) {
     const dt = Math.min(.25, Math.max(0, time - last))
     last = time
     for (let i = 0; i < 9; i++) {
       const x = eye.x + (i % 3 - 1) * 220
       const z = eye.z + (Math.floor(i / 3) - 1) * 220
-      weather.windAt(x, 10, z, weather.time, sample)
+      const y = (surface ? Math.max(0, surface(x, z)) : 0) + 10
+      weather.windAt(x, y, z, weather.time, sample)
       wind[i].set(sample.x * scale, sample.z * scale)
     }
     offset.addScaledVector(wind[4], dt)

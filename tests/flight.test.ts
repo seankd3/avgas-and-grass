@@ -355,4 +355,29 @@ describe('ground handling', () => {
     expect(p.damage.parts.tipRight > 0).toBe(strikes)
     expect(p.crash).toBe('')
   })
+  it('resets onto rotated strips with index >= 2 and approaches Spruce Creek without crashing', () => {
+    const p = new Plane()
+    for (let i = 2; i < strips.length; i++) {
+      const s = strips[i]
+      p.reset(i, false)
+      expect(p.destination).toBe(0)
+      expect(p.target).toBe(strips[0])
+      // Spawned squarely on the rotated runway centerline.
+      const across = (p.x - s.x) * s.cos + (p.z - s.z) * s.sin
+      expect(Math.abs(across)).toBeLessThan(1e-6)
+      p.reset(i, true)
+      expect(p.destination).toBe(0)
+      expect(p.target).toBe(strips[0])
+      // Approach velocity points toward the destination strip along its centerline.
+      const toDestX = strips[0].x - p.x,
+        toDestZ = strips[0].z - p.z
+      expect(p.vx * toDestX + p.vz * toDestZ).toBeGreaterThan(0)
+    }
+    // Out-of-bounds strip index (e.g. a dismantled staked strip) falls back cleanly to Spruce Creek -> Otter Bar.
+    p.reset(999, false)
+    expect(p.destination).toBe(1)
+    expect(p.target).toBe(strips[1])
+    expect(p.heading).toBeCloseTo(strips[0].heading, 6)
+    expect(p.z).toBeGreaterThan(strips[0].z)
+  })
 })

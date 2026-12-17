@@ -1,6 +1,6 @@
 import { baseline, type Season } from './wilderness/seasons'
 import { contact } from './wilderness/water'
-import { clamp, runway, smooth, strips, worldBounds } from './land'
+import { clamp, localPoint, runway, smooth, strips, worldBounds } from './land'
 import { displacement, sampleSurface, type Surface } from './surface'
 import * as Gear from './sim/gear'
 import { g, tires, type Wheels } from './sim/gear'
@@ -291,14 +291,17 @@ export class Plane {
     this.sim.track.reset()
   }
   reset(from = 0, approach = false) {
-    const s = strips[from]
-    this.destination = 1 - from
-    this.x = s.x
-    this.z = s.z + (from ? -1 : 1) * (s.length / 2 - 46)
+    const origin = strips[from] ? from : 0
+    const s = strips[origin]
+    this.destination = origin === 0 ? 1 : 0
+    const sign = origin === 0 ? 1 : -1
+    const start = localPoint(s, 0, sign * (s.length / 2 - 46))
+    this.x = start.x
+    this.z = start.z
     this.y = s.y + this.clearance
     this.pitch = this.gear.threePoint
     this.bank = 0
-    this.heading = from ? Math.PI : 0
+    this.heading = sign > 0 ? s.heading : s.heading + Math.PI
     this.vx = this.vy = this.vz = this.speed = 0
     this.rollRate = this.pitchRate = this.yawRate = 0
     this.elevator = this.aileron = this.pedal = 0
@@ -318,21 +321,27 @@ export class Plane {
     this.sim.last = undefined
     if (approach) {
       // A stabilised approach: 55 kt on a 4° path toward the threshold, trimmed hands off.
+      const dest = this.target
       const out = 900
       const path = -4 * rad
-      this.x = this.target.x
-      this.z = this.target.z + (from ? -1 : 1) * out
-      this.y = this.target.y + this.clearance + (out - this.target.length / 2) * Math.tan(-path)
+      const ap = localPoint(dest, 0, sign * out)
+      this.x = ap.x
+      this.z = ap.z
+      this.y = dest.y + this.clearance + (out - dest.length / 2) * Math.tan(-path)
+      this.heading = sign > 0 ? dest.heading : dest.heading + Math.PI
       this.ground = false
       const t = this.trimFor(55 / kt, path)
       this.trim = t.trim
       this.throttle = t.throttle
       this.alpha = t.alpha
       this.speed = 55 / kt
-      this.vx = 0
-      this.vz = (from ? 1 : -1) * this.speed * Math.cos(path)
+      const horiz = this.speed * Math.cos(path)
+      this.vx = horiz * Math.sin(this.heading)
+      this.vz = -horiz * Math.cos(this.heading)
       this.vy = this.speed * Math.sin(path)
       this.pitch = path + t.alpha
+    } else if (s.staked) {
+      this.place(start.x, start.z, this.heading)
     }
   }
   // The steady state for straight flight at true airspeed `speed` (m/s) on flight path `path` (rad)

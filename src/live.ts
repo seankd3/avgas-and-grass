@@ -100,6 +100,9 @@ export class Live {
   private readonly cleanup: (() => void)[] = []
   // Game state sent with the audio. The game replaces it when its code is swapped.
   state: () => unknown = () => null
+  get talking() {
+    return this.hearing || this.speaking > 0
+  }
 
   constructor(private readonly canvas: HTMLCanvasElement, pilot: Pilot) {
     this.radio = new CrewRadio(pilot.finishes)
@@ -420,8 +423,9 @@ export class Live {
   private shotCanvas?: HTMLCanvasElement
 
   private grab(width: number, quality: number) {
+    if (!this.canvas.width || !this.canvas.height) return Promise.resolve(null)
     const w = Math.min(width, this.canvas.width),
-      h = Math.round((w * this.canvas.height) / this.canvas.width)
+      h = Math.max(1, Math.round((w * this.canvas.height) / this.canvas.width))
     const copy = (this.shotCanvas ??= document.createElement('canvas'))
     if (copy.width !== w) copy.width = w
     if (copy.height !== h) copy.height = h

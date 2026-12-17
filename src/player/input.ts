@@ -1,4 +1,4 @@
-import { button, controllers, type Xbox } from '../gamepad'
+import { button, type Xbox } from '../gamepad'
 import type { Slot } from './inventory'
 
 // One frame of on-foot intent from the Xbox controller or the keyboard and mouse.
@@ -45,10 +45,6 @@ export class Controls {
   private sprintLatch = false
   private off: (() => void)[] = []
   private releasing = false
-  // A trigger pull shorter than a frame (easy at 15 fps) still fires: between frames the
-  // controller is read again, and a pull that came and went is kept for the next frame.
-  private pulled = false
-  private pulling = false
   locked = false
 
   constructor(
@@ -89,13 +85,6 @@ export class Controls {
         this.dy += e.movementY
       }
     })
-    const poll = setInterval(() => {
-      if (!this.active()) return
-      const down = this.triggerDown()
-      if (down && !this.pulling) this.pulled = true
-      this.pulling = down
-    }, 8)
-    this.off.push(() => clearInterval(poll))
     on(document, 'pointerlockchange', () => {
       const was = this.locked
       this.locked = document.pointerLockElement === canvas
@@ -103,11 +92,6 @@ export class Controls {
       this.releasing = false
       if (!this.locked) for (const k of [...this.held]) if (k.startsWith('Mouse')) this.held.delete(k)
     })
-  }
-
-  // RT on any controller, the same way between frames and at each frame.
-  private triggerDown() {
-    return controllers().some((p) => p?.connected && p.mapping === 'standard' && !!p.buttons[button.rt]?.pressed)
   }
 
   // Lets go of the mouse when leaving the walk, without pausing.
@@ -173,15 +157,13 @@ export class Controls {
       holster: this.yHeld > 0.45 && !this.yUsed ? (this.yUsed = true) : false,
       select: select as Slot | undefined,
       aim: pad.down(button.lt) || k.has('Mouse2'),
-      fire: pad.pressed(button.rt) || this.pulled || e.has('Mouse0'),
+      fire: pad.pressed(button.rt) || e.has('Mouse0'),
       fireHeld: pad.down(button.rt) || k.has('Mouse0'),
       reload: pad.pressed(button.x) || pad.pressed(button.rb) || e.has('KeyR'),
       drop: pad.pressed(button.down) || e.has('KeyQ'),
       pad: usePad,
     }
     this.dx = this.dy = 0
-    this.pulled = false
-    this.pulling = this.triggerDown()
     e.clear()
     return intent
   }
@@ -189,7 +171,6 @@ export class Controls {
   // Edges seen while not walking are stale by the time the walk resumes.
   clear() {
     this.edges.clear()
-    this.pulled = false
     this.dx = this.dy = 0
     this.sprintLatch = false
   }

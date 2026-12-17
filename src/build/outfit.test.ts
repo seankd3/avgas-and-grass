@@ -5,6 +5,7 @@ import { migrate } from '../career/save'
 import { aboard } from '../career/aboard'
 import {
   blueprint,
+  cargoSled,
   compileAssembly,
   deserializeAssembly,
   sheetPlate,
@@ -157,5 +158,44 @@ describe('workshop freight', () => {
     expect(m.sheet().payloadKg).toBe(0)
     delete saved.cargo[c.spec.id].drawing
     expect(migrate(saved, 7).cargo).toEqual({})
+  })
+  it('scales partial stock crate volume and keeps saved equipment across catalog weight or float drift', () => {
+    const { m, d } = rig()
+    expect(issue(d, home, home, 'stock', true)).toBe(true)
+    expect(issue(d, home, home, 'drill', false)).toBe(true)
+    expect(consume(d, home, [], { needed: ['bench'], watts: 0, kg: 20 })).toBeUndefined()
+    const [stockCrate] = parcels(d).filter((c) => c.spec.job === 'outfit:stock')
+    expect(stockCrate.spec.kg).toBe(5)
+    expect(stockCrate.spec.m3).toBeCloseTo(0.045 * (5 / 25), 4)
+    expect(validParcel(stockCrate.spec.id, stockCrate)).toBe(true)
+    // Legacy full-volume partial stock crates normalize cleanly instead of being dropped.
+    const legacyStock = JSON.parse(JSON.stringify(stockCrate))
+    legacyStock.spec.m3 = 0.045
+    expect(validParcel(legacyStock.spec.id, legacyStock)).toBe(true)
+    expect(legacyStock.spec.m3).toBeCloseTo(0.045 * (5 / 25), 4)
+    // Heavy valid Workshop drawing crates (> 2000 kg / > 5 m3) also survive save/reload.
+    const heavyBp = {
+      id: 'workshop:Heavy sled',
+      name: 'Heavy sled',
+      make: () => blueprint('Heavy sled').part('sled', cargoSled({ massKg: 2500 })).assembly,
+    }
+    m.pay(20000, 'Grant')
+    expect(issue(d, home, home, heavyBp, false)).toBe(true)
+    const heavyCrate = parcels(d).find((c) => c.spec.label === 'Heavy sled')!
+    expect(heavyCrate.spec.kg).toBeGreaterThan(2000)
+    expect(heavyCrate.spec.m3).toBeGreaterThan(5)
+    expect(validParcel(heavyCrate.spec.id, JSON.parse(JSON.stringify(heavyCrate)))).toBe(true)
+    // A saved machine whose kg/m3 drifted slightly from current catalog values is normalized, not deleted.
+    const drillCrate = parcels(d).find((c) => c.spec.job === 'outfit:drill')!
+    const drifted = JSON.parse(JSON.stringify(drillCrate))
+    drifted.spec.kg = equipment.drill.kg + 0.0001
+    drifted.spec.m3 = equipment.drill.m3 + 0.01
+    expect(validParcel(drifted.spec.id, drifted)).toBe(true)
+    expect(drifted.spec.kg).toBe(equipment.drill.kg)
+    expect(drifted.spec.m3).toBe(equipment.drill.m3)
+    // Corrupt or negative weights are still rejected.
+    const bogus = JSON.parse(JSON.stringify(drillCrate))
+    bogus.spec.kg = -5
+    expect(validParcel(bogus.spec.id, bogus)).toBe(false)
   })
 })

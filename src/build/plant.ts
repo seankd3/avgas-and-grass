@@ -8,7 +8,7 @@ import {
 import { panelSockets } from '../places/machines'
 import { shopStations } from '../places/hangar'
 import { equipment, machineType, needsMachining, requirements, tools, type Job } from './equipment'
-import { consume, finishedKit, inHangar, shopAt, type Outfit } from './outfit'
+import { consume, finishedKit, homeFuelPrice, inHangar, shopAt, type Outfit } from './outfit'
 import { advanceDrive, inspectDrive, rpm } from './homebuilt'
 import { shopMachineId } from './shop'
 import {
@@ -210,7 +210,7 @@ export function createPlant(out: Outfit) {
       const taken = out.drawFuel?.(room) ?? 0
       if (taken > 0) d.fuelL += taken
       else if (inHangar(out, at)) {
-        const cost = Math.ceil(room * 3)
+        const cost = Math.round(room * homeFuelPrice(out.model()) * 100) / 100
         if (out.model().money < cost) return 'Insufficient funds'
         out.model().pay(-cost, 'Generator fuel')
         d.fuelL = tankL

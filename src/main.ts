@@ -953,7 +953,8 @@ on('keydown', (e) => {
   if (k === 'KeyV' && live) return live.toggleMic()
   if (modal) {
     if (k === 'Escape') return modal === 'result' ? home() : dismiss()
-    if (k === 'KeyR' && mode !== 'home') return launch(from, practice)
+    if (k === 'KeyR' && mode !== 'home' && (modal === 'pause' || modal === 'result'))
+      return launch(from, practice)
     if (k === 'KeyH' && modal === 'help') dismiss()
     return
   }

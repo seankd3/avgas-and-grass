@@ -335,13 +335,13 @@ export function createField(d: FieldDeps) {
     }
     const hit = aim(AIM)
     if (hit) {
+      if (machineType(hit.build.blueprint))
+        return { kind: 'snap', kit: item.kit, hit, ok: false, reason: "shop machines don't take add-on parts", world: undefined }
       // Re-snap only when the dot moves a few centimetres, or the build changed.
       const key = `${hit.build.id}|${hit.path}|${hit.point.map((v) => Math.round(v * 20)).join(',')}|${item.kit.id}|${solidKey}`
       if (snapCache?.key !== key || snapCache.doc !== hit.build.document)
         snapCache = { key, doc: hit.build.document, result: snapOn(hit, item.kit) }
-      const r = machineType(hit.build.blueprint)
-        ? { ok: false, reason: 'Pack the machine before moving it', world: undefined }
-        : snapCache.result
+      const r = snapCache.result
       return { kind: 'snap', kit: item.kit, hit, ok: r.ok, reason: r.reason, world: r.world }
     }
     const g = groundAt(6)
@@ -426,15 +426,16 @@ export function createField(d: FieldDeps) {
     const b = id ? field.builds.find((x) => x.id === id) : aim(AIM)?.build
     if (!b) return { ok: false, reason: 'nothing built there' }
     const tool = machineType(b.blueprint)
-    if (b.drive && d.outfit) {
+    const out = b.drive && d.outfit
+    if (out) {
       if (Math.hypot(b.pose.x - d.feet().x, b.pose.z - d.feet().z) > AIM) return { ok: false, reason: 'Move closer to the equipment' }
       if (b.drive?.batch) return { ok: false, reason: 'Finish the workpiece before packing the bench' }
-      if (tool) packTool(d.outfit.model(), tool, b.pose, b.drive)
-      else packDrawing(d.outfit.model(), b, machines.remembered(b.id))
+      if (tool) packTool(out.model(), tool, b.pose, b.drive)
+      else packDrawing(out.model(), b, machines.remembered(b.id))
     }
     commit(dismantle(field, b.id))
     if (b.drive) restock()
-    say('Took down the ' + b.name.toLowerCase())
+    say((out ? 'Packed the ' : 'Took down the ') + b.name.toLowerCase())
     return { ok: true }
   }
   function stake(at?: { x: number; z: number; heading: number }): { ok: boolean; reason?: string; strip?: CustomStrip } {
@@ -547,6 +548,11 @@ export function createField(d: FieldDeps) {
     adopt()
     const b = id ? field.builds.find((x) => x.id === id) : aim(AIM)?.build
     if (!b) return { ok: false, reason: 'nothing built there' }
+    if (machineType(b.blueprint)) {
+      const reason = 'store-bought shop machines cannot be edited in the Workshop'
+      say("Can't save it to the Workshop: " + reason)
+      return { ok: false, reason }
+    }
     if (!d.workshop) return { ok: false, reason: 'no Workshop here' }
     let r: ReturnType<typeof addWorkshopDrawing>
     try {

@@ -140,6 +140,10 @@ describe('building in the field', () => {
     expect(field.busy()).toBe(false)
     const bench = field.api.list()[0]
     expect(bench.blueprint).toBe('outfit:bench')
+    expect(field.api.saveToWorkshop(bench.id)).toEqual({
+      ok: false,
+      reason: 'store-bought shop machines cannot be edited in the Workshop',
+    })
     expect(career.sheet().payloadKg).toBe(25)
     expect(draw().reason).toMatch(/runs into/)
     expect(career.sheet().payloadKg).toBe(25)
@@ -147,6 +151,7 @@ describe('building in the field', () => {
     expect(draw().ok).toBe(true)
     expect(career.sheet().payloadKg).toBe(24)
     expect(field.orders().pack(bench.id).ok).toBe(true)
+    expect(field.hint(false)).toBe('Packed the folding workbench')
     expect(field.orders().pack(bench.id).ok).toBe(false)
     expect(parcels(out).filter((c) => c.spec.job === 'outfit:bench')).toHaveLength(1)
     stand.x += 2

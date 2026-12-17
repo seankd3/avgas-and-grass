@@ -2,7 +2,9 @@
 // into the settlement atlas. The drawing bench uses its close-up finishes.
 import * as T from 'three'
 import type { PartSpec } from '../engineering'
+import { engineCasting } from './engineMesh'
 
+// Each shade is also a workshop finish (workshop/materials.ts), so the bench and the field agree.
 export const paints = {
   red: 0xb5412c,
   ochre: 0xd29637,
@@ -11,9 +13,19 @@ export const paints = {
   nylon: 0x191d21,
   insert: 0x375976,
   'steel-304': 0x8b9391,
+  'steel-4130': 0x7d8584,
+  'steel-52100': 0xa3a8a8,
+  'al-6061-t6': 0xc4c7c2,
+  'cast-iron': 0x57534d,
+  bronze: 0xc28a45,
+  copper: 0xd07c48,
+  ptfe: 0xece6d6,
+  heat: 0x9c8c78,
 }
-type Shade = keyof typeof paints
+export type Shade = keyof typeof paints
 export function casting(p: PartSpec) {
+  const engine = engineCasting(p)
+  if (engine) return engine
   const pieces: { g: T.BufferGeometry; shade: Shade }[] = []
   const block = (shade: Shade, x: number, y: number, z: number, w: number, h: number, d: number) =>
     pieces.push({ shade, g: new T.BoxGeometry(w, h, d).translate(x, y, z) })

@@ -76,7 +76,8 @@ try {
       console.log((await p.locator('#inspect').innerText()).split('LIVE PROBE')[0])
       await p.screenshot({ path: 'artifacts/' + prefix + (source ? 'generator' : 'drill') + '.png' })
       await p.click('#run')
-      p.once('dialog', (d) => d.accept(name))
+      await p.click('#more')
+      await p.fill('#save-name', name)
       await p.click('#save')
     }
   }
@@ -86,7 +87,8 @@ try {
   await p.locator('#plan svg').click()
   await p.getByLabel('X · mm', { exact: true }).fill('20')
   await p.getByRole('button', { name: 'Drill through', exact: true }).click()
-  p.once('dialog', (d) => d.accept('Bearing plate'))
+  await p.click('#more')
+  await p.fill('#save-name', 'Bearing plate')
   await p.click('#save')
   await p.goto(base)
   await p.waitForSelector('#loading', { state: 'hidden' })

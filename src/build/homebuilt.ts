@@ -20,16 +20,34 @@ export function drawingTool(c: E.CompiledAssembly | E.Assembly): Tool | undefine
   }
 }
 
+/**
+ * What turns the head. An engine (catalogue or parts-built) burns its own fuel, a wind rotor or a
+ * battery-fed DC motor brings its own power, a hand pump is worked by hand, and an induction motor
+ * runs from the bench panel.
+ */
+export type Driver = 'engine' | 'petrol' | 'motor' | 'wind' | 'dc' | 'manual'
+
 export type Homebuilt = {
   rt: E.MachineRuntime
   tool: Tool
   head: E.FlatPart
   driver: E.FlatPart
+  /** How the driver is powered. */
+  kind: Driver
   socket: E.Vec3
   watts: number
   ratio: number
   ram?: { area: number; pressure: number; displacement: number }
+  /** A parts-built engine driving the head: its index in rt.engines and rt.state.engines. */
+  engine?: number
   weather: () => Partial<E.Env>
+}
+
+const DRIVERS: Partial<Record<E.PartType, Driver>> = {
+  'petrol-engine': 'petrol',
+  'induction-motor': 'motor',
+  'wind-rotor': 'wind',
+  'dc-motor': 'dc',
 }
 
 export function inspectDrive(
@@ -42,6 +60,8 @@ export function inspectDrive(
   if (heads.length !== 1) return 'Use one working head per drawing. Connect separate machines at the bench.'
   const head = heads[0],
     tool = headTool(head.spec)!
+  // Seating and alignment are the compiler's: a hub off its shaft end, a bore off its shaft's axis
+  // or a belt off its pulleys' plane is a drawing error before it is a drive.
   const issue = c.issues.find((i) => i.severity === 'error')?.message ?? m.issues[0]
   if (issue) return issue
   if (head.spec.type === 'shop-ram') {
@@ -57,45 +77,29 @@ export function inspectDrive(
       pressure: Number(driver.spec.params.reliefMPa) * 1e6,
       displacement: (Number(driver.spec.params.flowLpm) / 60000) * 0.2,
     }
-    return { rt, head, driver, tool, ram, weather, ratio: 0, watts: 0, socket: head.pose.position }
+    return {
+      rt,
+      head,
+      driver,
+      kind: 'manual',
+      tool,
+      ram,
+      weather,
+      ratio: 0,
+      watts: 0,
+      socket: head.pose.position,
+    }
   }
+  // Any shaft driver can turn any rotating head; a parts-built engine drives through its crank.
+  const cranks = new Set(rt.engines.flatMap((e) => (e.crank ? [e.crank] : [])))
+  const kindOf = (p: E.FlatPart): Driver | undefined => (cranks.has(p.path) ? 'engine' : DRIVERS[p.spec.type])
+  const movers = c.parts.filter((p) => kindOf(p))
+  if (movers.length !== 1) return 'Fit one engine or motor to drive the ' + equipment[tool].name.toLowerCase() + '.'
+  const driver = movers[0],
+    kind = kindOf(driver)!
   const generator = tool === 'generator'
-  const movers = c.parts.filter((p) =>
-    generator
-      ? ['petrol-engine', 'wind-rotor', 'dc-motor'].includes(p.spec.type)
-      : p.spec.type === 'induction-motor',
-  )
-  if (movers.length !== 1)
-    return generator
-      ? 'Fit one petrol engine, wind rotor or DC motor to drive the alternator.'
-      : 'Fit one induction motor to drive the working head.'
-  const driver = movers[0]
-  // A concentric fit alone permits arbitrary axial slide. A hub must actually
-  // reach its journal. A belt has to run in the plane of both sheaves.
-  for (const j of c.connections) {
-    const end = (v: E.FlatEnd) => {
-      const p = c.byPath.get(v.part)!,
-        mech = p.spec.mechanical
-      if (mech?.kind === 'rotor' && mech.rotorPorts.includes(v.port)) {
-        const port = E.portOf(p.spec, v.port)!
-        return { ...E.portFrame(p.pose, port), port }
-      }
-    }
-    const a = end(j.a),
-      b = end(j.b)
-    if (!a || !b) continue
-    if (j.behavior === 'fixed') {
-      if (![a.port.kind, b.port.kind].includes('shaft') || E.distance(a.position, b.position) > 0.012)
-        return 'Seat the shaft in its hub. Use Fixed with Align enabled.'
-    }
-    if (
-      j.behavior === 'belt' &&
-      (Math.abs(E.dot(a.normal, b.normal)) < 0.999 ||
-        Math.abs(E.dot(E.sub(b.position, a.position), a.normal)) > 0.005 ||
-        E.distance(a.position, b.position) < (a.port.pitchRadiusM ?? 0) + (b.port.pitchRadiusM ?? 0))
-    )
-      return 'Align the pulleys in one plane and leave room between their rims.'
-  }
+  if (generator && kind === 'motor')
+    return 'An induction motor runs from the panel the alternator would feed. Drive it with an engine, wind rotor or DC motor.'
   const ratios = new Map([[m.groupOf.get(driver.path)!, 1]])
   for (const [k, n] of ratios)
     for (const link of m.couplings) {
@@ -108,11 +112,23 @@ export function inspectDrive(
     }
   const ratio = Math.abs(ratios.get(m.groupOf.get(head.path)!) ?? 0)
   if (!ratio)
-    return 'No drive to the head. Join shaft to hub with Fixed, or couple the shafts with gears or a belt.'
-  const terminal = generator ? head : driver
+    return 'No drive to the head. Seat the shaft in its hub, or couple the shafts with gears or a belt.'
+  const terminal = generator || kind !== 'motor' ? head : driver
   const shape = terminal.spec.shape
   const socket = E.transformPoint(terminal.pose, [0, 0, shape.kind === 'cylinder' ? shape.radius : 0])
-  return { rt, tool, driver, head, ratio, watts: Number(terminal.spec.params.ratingW), socket, weather }
+  const engine = rt.engines.findIndex((e) => e.crank === driver.path)
+  return {
+    rt,
+    tool,
+    driver,
+    kind,
+    head,
+    ratio,
+    watts: Number(terminal.spec.params.ratingW ?? equipment[tool].watts),
+    socket,
+    weather,
+    engine: engine >= 0 ? engine : undefined,
+  }
 }
 
 const rad = Math.PI / 30
@@ -122,7 +138,12 @@ export function rpm(h: Homebuilt, p = h.head) {
 }
 export const syncRpm = (h: Homebuilt) => 3600 / Number(h.driver.spec.params.polePairs)
 export const pickupRpm = (h: Homebuilt) => Number(h.head.spec.params.ratedRpm) * 0.9
-export const petrol = (h: Homebuilt) => h.driver.spec.type === 'petrol-engine'
+/** Burns fuel from its own tank: a catalogue or a parts-built engine. */
+export const petrol = (h: Homebuilt) => h.kind === 'petrol' || h.kind === 'engine'
+/** Brings its own power, so it draws nothing from the bench panel. */
+export const selfPowered = (h: Homebuilt) => h.kind !== 'motor'
+const governed = (h: Homebuilt) =>
+  h.engine !== undefined ? h.rt.engines[h.engine].governorRpm : Number(h.driver.spec.params.governorRpm)
 // Approximate four-stroke brake torque at 650 kPa mean effective pressure.
 const engineTorque = (h: Homebuilt) => (0.65 * Number(h.driver.spec.params.displacementCc)) / (4 * Math.PI)
 export function describe(h: Homebuilt) {
@@ -133,12 +154,14 @@ export function describe(h: Homebuilt) {
       ((1000 * h.ram.displacement) / h.ram.area).toFixed(1) +
       ' mm per stroke'
     )
-  const drive = petrol(h) ? Number(h.driver.spec.params.governorRpm) : h.tool === 'generator' ? 0 : syncRpm(h)
+  const drive = petrol(h) ? governed(h) : h.kind === 'motor' ? syncRpm(h) : 0
   const speeds = drive ? Math.round(drive * h.ratio) + ' rpm unloaded' : 'external drive'
   const pickup = h.tool === 'generator' ? ' · cut-in ' + Math.round(pickupRpm(h)) + ' rpm' : ''
   return h.watts + ' W · ' + h.ratio.toFixed(2) + '× · ' + speeds + pickup
 }
+/** What the station draws from its panel, W. */
 export function motorDemand(h: Homebuilt) {
+  if (selfPowered(h)) return 0
   const slip = 1 - rpm(h, h.driver) / syncRpm(h)
   return h.watts * (0.08 + 1.72 * E.clamp(slip * 6, 0, 1))
 }
@@ -149,35 +172,46 @@ export function advanceDrive(h: Homebuilt, d: Drive, r: Sample, dt: number, targ
   if (!dt) return
   const { rt, driver, head } = h
   if (h.ram) {
-    rt.step(dt, h.weather())
+    rt.step(dt, h.weather(), [])
     return
   }
   const input = rpm(h, driver) * rad
+  const source = h.tool === 'generator'
+  const live = d.on && !d.trip
+  // A parts-built engine fires itself inside the step: switch it on, give it the tank, and let
+  // its electric starter crank whenever it is below running speed.
+  const run = h.engine === undefined ? undefined : rt.state.engines[h.engine]
+  if (run) {
+    run.on = live && d.fuelL > 0
+    run.autoStart = true
+    run.fuelL = d.fuelL
+  }
   let torqueNm = 0,
     limitRadS = 0,
     brake = 0
-  const source = h.tool === 'generator'
+  if (h.kind === 'petrol' && live && d.fuelL > 0) {
+    torqueNm = engineTorque(h)
+    limitRadS = governed(h) * rad
+  } else if (h.kind === 'motor') {
+    limitRadS = syncRpm(h) * rad
+    torqueNm = (r.watts * 0.88) / limitRadS
+  }
   if (source) {
-    if (petrol(h) && d.on && d.fuelL > 0 && !d.trip) {
-      torqueNm = engineTorque(h)
-      limitRadS = Number(driver.spec.params.governorRpm) * rad
-    }
     // Inverter input includes winding and conversion losses.
     brake = (120 * r.amps) / (0.87 * Math.max(1, rpm(h) * rad))
     r.heat = 0.15 * r.watts
-  } else {
-    limitRadS = syncRpm(h) * rad
-    torqueNm = (r.watts * 0.88) / limitRadS
-    if (r.load && (h.tool !== 'welder' || rpm(h) > targetRpm * 0.75)) {
-      const work =
-        h.tool === 'welder' ? Number(h.head.spec.params.arcAmps) * 22 : equipment[h.tool].watts * 0.68
-      brake = work / (targetRpm * rad)
-    }
+  } else if (r.load && (h.tool !== 'welder' || rpm(h) > targetRpm * 0.75)) {
+    const work = h.tool === 'welder' ? Number(h.head.spec.params.arcAmps) * 22 : equipment[h.tool].watts * 0.68
+    brake = work / (targetRpm * rad)
   }
-  rt.step(dt, h.weather(), [
-    { path: driver.path, torqueNm, limitRadS, resistanceNm: 0.045 + 0.00028 * input },
-    { path: head.path, resistanceNm: brake + 0.03 },
-  ])
+  const headLoad = { path: head.path, resistanceNm: brake + 0.03 }
+  rt.step(
+    dt,
+    h.weather(),
+    run
+      ? [headLoad]
+      : [{ path: driver.path, torqueNm, limitRadS, resistanceNm: 0.045 + 0.00028 * input }, headLoad],
+  )
   // The gear solver reports tooth failure on the driven part. Keep that
   // part path across repacking and runtime rebuilds until it is replaced.
   for (const [i, link] of rt.model.couplings.entries()) {
@@ -187,8 +221,10 @@ export function advanceDrive(h: Homebuilt, d: Drive, r: Sample, dt: number, targ
   }
   d.rpm = rpm(h)
   const power = Math.max(0, (rt.state.partTorque.get(driver.path) ?? 0) * input)
-  if (source && torqueNm) {
+  if (run) d.fuelL = run.fuelL
+  else if (h.kind === 'petrol' && torqueNm) {
     const litresPerHour = Number(driver.spec.params.displacementCc) * 0.0017 + power / (8800 * 0.22)
     d.fuelL = Math.max(0, d.fuelL - (dt * litresPerHour) / 3600)
-  } else if (!source) r.heat = Math.max(0, r.watts - power)
+  }
+  if (h.kind === 'motor' && !source) r.heat = Math.max(0, r.watts - power)
 }

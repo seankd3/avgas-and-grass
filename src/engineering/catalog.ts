@@ -8,7 +8,7 @@
 // Local frame conventions: lengths, spin axes and beam axes run along local +X. Plates lie in the
 // X-Z plane with their face normal on +Y. The origin is the part's centre unless noted.
 
-import { cross, diag3, type Mat3, normalize, perpendicular, type Vec3 } from './math'
+import { clamp, cross, diag3, type Mat3, normalize, perpendicular, type Vec3 } from './math'
 import { isMaterialId, material, type MaterialFamily, type MaterialId } from './materials'
 
 // ───────────────────────────────── ports ─────────────────────────────────
@@ -54,6 +54,11 @@ export type Port = {
   readonly gripMm?: number
   /** Gear teeth: face width along the axis, mm (the port sits at the middle of the face). */
   readonly faceWidthMm?: number
+  /**
+   * An assembly seat: the one part type this port receives on that part's own `seat` port. The
+   * single source for engine validation, one-click fitting and saved drawings alike.
+   */
+  readonly fits?: PartType
 }
 
 type PortExtra = Omit<Port, 'id' | 'kind' | 'position' | 'normal' | 'tangent'> & { tangent?: Vec3 }
@@ -305,6 +310,7 @@ const NX: Vec3 = [-1, 0, 0]
 const Y: Vec3 = [0, 1, 0]
 const NY: Vec3 = [0, -1, 0]
 const Z: Vec3 = [0, 0, 1]
+const NZ: Vec3 = [0, 0, -1]
 
 /** American Wire Gauge diameter, m (ASTM B258): d = 0.127 mm × 92^((36 − n)/39). 0 = 1/0, −1 = 2/0... */
 export const awgDiameterM = (awg: number) => 0.127e-3 * Math.pow(92, (36 - awg) / 39)
@@ -1621,6 +1627,372 @@ export const rimHalf = define<{ diameterM: number; widthM: number; thicknessMm: 
   },
 )
 
+// ───────────────────────────────── four-stroke engine components ─────────────────────────────────
+//
+// A small air-cooled OHV four-stroke, built up part by part. The crankcase frame is the engine
+// frame: the crank axis runs along local +X through its origin and the cylinders stand on +Y, so a
+// drawing shows the crank at top dead centre of cylinder 1. Every seat names the part type it takes
+// (`fits`), and that part's own `seat` port (only these parts have one) lands exactly on it
+// (fitOffset in engine.ts): faces meet face to face, journals and mounts run coaxial. Proportions follow 1990s industrial singles and
+// twins (Honda GX, Briggs I/C): 64 mm bore, 44 mm stroke, 80 mm rod, 8.4:1, governed at 3,600 rpm.
+
+/** Height of a cylinder barrel from its base to its head face, m. */
+export const barrelHeightM = (boreMm: number) => 1.2 * boreMm * MM
+/** Wrist pin centre to piston crown (compression height), m. */
+export const pistonCrownM = (diameterMm: number) => 0.42 * diameterMm * MM
+/** Wrist pin centre to the bottom of the skirt, m. */
+export const pistonSkirtM = (diameterMm: number) => 0.43 * diameterMm * MM
+/** Position along the crank axis of cylinder `i` (0-based) of `n`, centred on the main bearing, m. */
+export const cylinderX = (i: number, n: number, pitchMm: number) => (i - (n - 1) / 2) * pitchMm * MM
+/** Crankcase envelope: length along the crank, width across it, deck height and sump depth, m. */
+export function crankcaseSize(cylinders: number, pitchMm: number, deckMm: number, footMm: number) {
+  const deck = deckMm * MM
+  return {
+    length: (cylinders - 1) * pitchMm * MM + 0.11,
+    width: 0.11 + 0.45 * deck,
+    deck,
+    foot: footMm * MM,
+  }
+}
+/** Rear flywheel journal and front output journal along the crank, m. */
+export function crankEnds(throws: number, pitchMm: number) {
+  const half = ((throws - 1) * pitchMm * MM) / 2
+  return { rear: -(half + 0.075), front: half + 0.1 }
+}
+/** Head width across the flats and the height of its finned body, m. */
+export const headSize = (valveMm: number) => {
+  const side = 3.6 * valveMm * MM
+  return { side, body: 0.45 * side, cover: 0.18 * side }
+}
+const CAM_JOURNAL_MM = 14
+const AL_DENSITY = material('al-6061-t6').density
+const IRON_DENSITY = material('cast-iron').density
+const STEEL_DENSITY = material('steel-4130').density
+
+/** Ribbed cast crankcase and oil sump: main bearing, cam bore, one deck per cylinder, magneto pad. */
+export const crankcase = define<{
+  cylinders: number
+  deckMm: number
+  footMm: number
+  mainMm: number
+  pitchMm: number
+  material: MaterialId
+}>(
+  'crankcase',
+  {
+    cylinders: int(1, 2, 1),
+    deckMm: num(30, 200, 53),
+    footMm: num(60, 260, 120),
+    mainMm: num(10, 40, 20),
+    pitchMm: num(60, 200, 100),
+    material: mat('al-6061-t6', 'metal'),
+  },
+  (p) => {
+    const n = p.cylinders
+    const { length, width, deck, foot } = crankcaseSize(n, p.pitchMm, p.deckMm, p.footMm)
+    const size: Vec3 = [length, deck + foot, width]
+    const mat0 = material(p.material)
+    // A 6 mm cast shell, plus a third again for ribs, bosses and bearing housings.
+    const shell = 2 * (size[0] * size[1] + size[1] * size[2] + size[2] * size[0])
+    const massKg = mat0.density * shell * 0.006 * 1.35
+    const decks = Array.from({ length: n }, (_, i) =>
+      port(`deck-${i + 1}`, 'face', [cylinderX(i, n, p.pitchMm), deck, 0], Y, {
+        tangent: X,
+        areaM2: (p.pitchMm * MM) ** 2 * 0.5,
+        fits: 'cylinder-barrel',
+      }),
+    )
+    return {
+      name: `${n === 1 ? 'Single' : 'Inline twin'} crankcase, ${p.mainMm} mm main`,
+      material: p.material,
+      bought: false,
+      massKg,
+      com: [0, (deck - foot) / 2, 0],
+      ...box(massKg, size),
+      surfaceAreaM2: shell * 1.6,
+      specificHeat: mat0.specificHeat,
+      ports: [
+        port('main', 'bearing', [0, 0, 0], X, { tangent: Y, boreMm: p.mainMm, fits: 'crankshaft' }),
+        ...decks,
+        port('cam', 'bearing', [0, 0.5 * deck, -0.28 * width], X, {
+          tangent: Y,
+          boreMm: CAM_JOURNAL_MM,
+          fits: 'camshaft',
+        }),
+        port('ignition', 'face', [-length / 2 + 0.04, 0, -width / 2], NZ, {
+          tangent: X,
+          areaM2: 0.003,
+          fits: 'magneto',
+        }),
+        port('foot', 'face', [0, -foot, 0], NY, { tangent: X, areaM2: length * width }),
+      ],
+    }
+  },
+)
+
+/** Forged, counterweighted crankshaft: one throw per cylinder (a 360° twin fires on alternate turns). */
+export const crankshaft = define<{ throws: number; strokeMm: number; shaftMm: number; pitchMm: number }>(
+  'crankshaft',
+  { throws: int(1, 2, 1), strokeMm: num(20, 120, 44), shaftMm: num(10, 40, 20), pitchMm: num(60, 200, 100) },
+  (p) => {
+    const n = p.throws
+    const r = (p.strokeMm / 2) * MM
+    const rj = (p.shaftMm / 2) * MM
+    const webR = r + 0.75 * p.shaftMm * MM
+    const web = Math.max(8, 0.55 * p.shaftMm) * MM
+    const pin = 0.8 * p.shaftMm * MM
+    const { rear, front } = crankEnds(n, p.pitchMm)
+    const len = front - rear
+    // Journals end to end, two counterweighted webs (about 62 % of a full disc) and a pin per throw.
+    const journals = STEEL_DENSITY * Math.PI * rj * rj * len
+    const webs = 2 * n * STEEL_DENSITY * Math.PI * webR * webR * web * 0.62
+    const pinMass = n * STEEL_DENSITY * Math.PI * rj * rj * pin
+    const massKg = journals + webs + pinMass
+    const spinInertia = 0.5 * journals * rj * rj + 0.45 * webs * webR * webR + pinMass * r * r
+    const geo = cylinder(massKg, webR, 0, len)
+    const pins = Array.from({ length: n }, (_, i) =>
+      port(`pin-${i + 1}`, 'shaft', [cylinderX(i, n, p.pitchMm), r, 0], X, {
+        tangent: Y,
+        diameterMm: p.shaftMm,
+        fits: 'connecting-rod',
+      }),
+    )
+    return {
+      name: `${p.strokeMm} mm stroke ${n === 1 ? 'single' : 'twin'} crankshaft`,
+      material: 'steel-4130',
+      bought: false,
+      massKg,
+      com: [(front + rear) / 2, 0, 0],
+      ...geo,
+      inertia: diag3(spinInertia, geo.inertia[4], geo.inertia[8]),
+      specificHeat: material('steel-4130').specificHeat,
+      ports: [
+        port('seat', 'shaft', [0, 0, 0], X, { tangent: Y, diameterMm: p.shaftMm }),
+        port('shaft', 'shaft', [front, 0, 0], X, { tangent: Y, diameterMm: p.shaftMm }),
+        port('rear', 'shaft', [rear, 0, 0], X, { tangent: Y, diameterMm: p.shaftMm, fits: 'engine-flywheel' }),
+        ...pins,
+      ],
+      mechanical: { kind: 'rotor', spinInertia, rotorPorts: ['shaft', 'rear'] },
+    }
+  },
+)
+
+/** Cast-iron flywheel with a heavy rim and a ring of cooling-fan fins on its outboard face. */
+export const engineFlywheel = define<{ massKg: number; radiusMm: number; boreMm: number }>(
+  'engine-flywheel',
+  { massKg: num(1, 30, 4), radiusMm: num(50, 250, 105), boreMm: num(10, 40, 20) },
+  (p) => {
+    const R = p.radiusMm * MM
+    const t = clamp(p.massKg / (IRON_DENSITY * Math.PI * R * R * 0.5), 0.012, 0.08)
+    const geo = cylinder(p.massKg, R, (p.boreMm / 2) * MM, t)
+    // Most of the iron is in the rim: k ≈ 0.79 R.
+    const spinInertia = 0.62 * p.massKg * R * R
+    return {
+      name: `${p.massKg} kg cast-iron flywheel, ${p.radiusMm} mm radius`,
+      material: 'cast-iron',
+      bought: false,
+      massKg: p.massKg,
+      com: [-(t / 2 + 0.006), 0, 0],
+      ...geo,
+      // A thin disc: the two diameters share the spin moment (perpendicular axis theorem).
+      inertia: diag3(spinInertia, spinInertia / 2 + (p.massKg * t * t) / 12, spinInertia / 2 + (p.massKg * t * t) / 12),
+      surfaceAreaM2: geo.surfaceAreaM2 * 1.6,
+      specificHeat: material('cast-iron').specificHeat,
+      ports: [port('seat', 'bearing', [0, 0, 0], X, { tangent: Y, boreMm: p.boreMm })],
+      mechanical: { kind: 'rotor', spinInertia, rotorPorts: ['seat'] },
+    }
+  },
+)
+
+/** Forged I-beam connecting rod: big end on the crankpin, wrist pin at `lengthMm` along +Y. */
+export const connectingRod = define<{ lengthMm: number; bigEndMm: number }>(
+  'connecting-rod',
+  { lengthMm: num(50, 250, 80), bigEndMm: num(10, 40, 20) },
+  (p) => {
+    const L = p.lengthMm * MM
+    const be = p.bigEndMm * MM
+    const eye = 0.8 * be
+    const small = 0.45 * be
+    const w = 0.6 * be
+    const massKg =
+      STEEL_DENSITY *
+      (0.3 * be * be * L + Math.PI * (eye * eye - (be / 2) ** 2) * w + Math.PI * (small * small - (0.3 * be) ** 2) * w)
+    const size: Vec3 = [w, L + eye + small, 2 * eye]
+    return {
+      name: `${p.lengthMm} mm connecting rod`,
+      material: 'steel-4130',
+      bought: false,
+      massKg,
+      com: [0, (L + small - eye) / 2, 0],
+      ...box(massKg, size),
+      specificHeat: material('steel-4130').specificHeat,
+      ports: [
+        port('seat', 'bearing', [0, 0, 0], X, { tangent: Y, boreMm: p.bigEndMm }),
+        port('wrist', 'mount', [0, L, 0], Y, { tangent: X, fits: 'piston' }),
+      ],
+    }
+  },
+)
+
+/** Cast flat-top piston with two compression rings and an oil ring, on its wrist pin. */
+export const piston = define<{ diameterMm: number }>(
+  'piston',
+  { diameterMm: num(30, 120, 63.94) },
+  (p) => {
+    const D = p.diameterMm * MM
+    const crown = pistonCrownM(p.diameterMm)
+    const skirt = pistonSkirtM(p.diameterMm)
+    // A hollow skirt: about 28 % of the solid, with rings and pin.
+    const massKg = AL_DENSITY * (Math.PI / 4) * D * D * (crown + skirt) * 0.28
+    return {
+      name: `${p.diameterMm} mm piston`,
+      material: 'al-6061-t6',
+      bought: true,
+      massKg,
+      com: [0, (crown - skirt) / 2, 0],
+      ...box(massKg, [D, crown + skirt, D]),
+      specificHeat: material('al-6061-t6').specificHeat,
+      ports: [
+        port('seat', 'mount', [0, 0, 0], Y, { tangent: X }),
+        port('crown', 'face', [0, crown, 0], Y, { tangent: X, areaM2: (Math.PI / 4) * D * D }),
+      ],
+    }
+  },
+)
+
+/** Finned aluminium cylinder barrel with a cast-iron liner. */
+export const cylinderBarrel = define<{ boreMm: number }>(
+  'cylinder-barrel',
+  { boreMm: num(30, 120, 64) },
+  (p) => {
+    const rb = (p.boreMm / 2) * MM
+    const rw = rb + 0.005
+    const finR = 0.72 * p.boreMm * MM
+    const h = barrelHeightM(p.boreMm)
+    const fins = Math.max(4, Math.floor(h / 0.0075))
+    const finArea = Math.PI * (finR * finR - rw * rw)
+    const liner = IRON_DENSITY * Math.PI * ((rb + 0.0025) ** 2 - rb * rb) * h
+    const wall = AL_DENSITY * Math.PI * (rw * rw - (rb + 0.0025) ** 2) * h
+    const massKg = liner + wall + AL_DENSITY * fins * finArea * 0.0022
+    return {
+      name: `${p.boreMm} mm finned cylinder barrel`,
+      material: 'al-6061-t6',
+      bought: false,
+      massKg,
+      com: [0, h / 2, 0],
+      ...box(massKg, [2 * finR, h, 2 * finR]),
+      surfaceAreaM2: 2 * fins * finArea + 2 * Math.PI * finR * h,
+      specificHeat: 820,
+      ports: [
+        port('seat', 'face', [0, 0, 0], NY, { tangent: X, areaM2: Math.PI * (rw * rw - rb * rb) }),
+        port('head', 'face', [0, h, 0], Y, { tangent: X, areaM2: Math.PI * (rw * rw - rb * rb), fits: 'cylinder-head' }),
+      ],
+    }
+  },
+)
+
+/** Finned OHV cylinder head: combustion chamber, two valves under a rocker cover, plug boss, intake. */
+export const cylinderHead = define<{ chamberCc: number; valveMm: number }>(
+  'cylinder-head',
+  { chamberCc: num(3, 80, 16), valveMm: num(12, 45, 26) },
+  (p) => {
+    const { side, body, cover } = headSize(p.valveMm)
+    const height = body + cover
+    const massKg = AL_DENSITY * side * side * body * 0.55 + AL_DENSITY * side * 0.5 * side * cover * 0.2
+    return {
+      name: `OHV cylinder head, ${p.chamberCc} cc chamber, ${p.valveMm} mm valves`,
+      material: 'al-6061-t6',
+      bought: false,
+      massKg,
+      com: [0, height / 2, 0],
+      ...box(massKg, [side, height, side]),
+      surfaceAreaM2: side * side * 28,
+      specificHeat: material('al-6061-t6').specificHeat,
+      ports: [
+        port('seat', 'face', [0, 0, 0], NY, { tangent: X, areaM2: side * side * 0.5 }),
+        port('spark', 'mount', [0, body, 0.27 * side], Y, { tangent: X, fits: 'spark-plug' }),
+        port('intake', 'face', [-0.22 * side, 0.5 * body, -side / 2], NZ, {
+          tangent: X,
+          areaM2: 0.0012,
+          fits: 'carburettor',
+        }),
+      ],
+    }
+  },
+)
+
+/** 14 mm spark plug: ceramic insulator, hex and a side electrode set to `gapMm`. */
+export const sparkPlug = define<{ gapMm: number }>(
+  'spark-plug',
+  { gapMm: num(0.2, 2, 0.7) },
+  (p) => ({
+    name: `Spark plug, ${p.gapMm} mm gap`,
+    material: 'steel-4130',
+    bought: true,
+    massKg: 0.045,
+    com: [0, 0.0185, 0],
+    ...box(0.045, [0.022, 0.075, 0.022]),
+    specificHeat: 600,
+    ports: [port('seat', 'mount', [0, 0, 0], Y, { tangent: X })],
+  }),
+)
+
+/** Float-bowl carburettor with choke plate and oiled-foam air cleaner; air flows along +Z. */
+export const carburettor = define<{ venturiMm: number; airFuelRatio: number }>(
+  'carburettor',
+  { venturiMm: num(8, 40, 18), airFuelRatio: num(8, 22, 12.8) },
+  (p) => {
+    const massKg = 0.35 + p.venturiMm * 0.008
+    return {
+      name: `${p.venturiMm} mm float carburettor, ${p.airFuelRatio}:1`,
+      material: 'al-6061-t6',
+      bought: true,
+      massKg,
+      com: [0, -0.012, -0.05],
+      ...box(massKg, [0.075, 0.09, 0.1]),
+      specificHeat: 900,
+      ports: [port('seat', 'face', [0, 0, 0], Z, { tangent: X, areaM2: 0.0012 })],
+    }
+  },
+)
+
+/** Ground camshaft: an intake and an exhaust lobe, turned at half crank speed. */
+export const camshaft = define<{ liftMm: number; durationDeg: number }>(
+  'camshaft',
+  { liftMm: num(2, 14, 6), durationDeg: num(180, 320, 240) },
+  (p) => {
+    const r = (CAM_JOURNAL_MM / 2) * MM
+    const massKg = STEEL_DENSITY * Math.PI * r * r * 0.1 + 2 * STEEL_DENSITY * 0.012 * (0.02 + p.liftMm * MM) ** 2
+    const geo = cylinder(massKg, r + p.liftMm * MM, 0, 0.1)
+    return {
+      name: `Camshaft, ${p.liftMm} mm lift, ${p.durationDeg}° duration`,
+      material: 'steel-4130',
+      bought: false,
+      massKg,
+      com: [0, 0, 0],
+      ...geo,
+      specificHeat: material('steel-4130').specificHeat,
+      ports: [port('seat', 'shaft', [0, 0, 0], X, { tangent: Y, diameterMm: CAM_JOURNAL_MM })],
+    }
+  },
+)
+
+/** Flywheel magneto and its flyweight governor: sets ignition timing and the governed speed. */
+export const magneto = define<{ advanceDeg: number; governorRpm: number }>(
+  'magneto',
+  { advanceDeg: num(0, 40, 22), governorRpm: num(1200, 6000, 3600) },
+  (p) => ({
+    name: `Magneto, ${p.advanceDeg}° advance, governed ${p.governorRpm} rpm`,
+    material: 'steel-4130',
+    bought: true,
+    massKg: 0.6,
+    com: [0, 0, -0.025],
+    ...box(0.6, [0.075, 0.07, 0.05]),
+    specificHeat: 460,
+    ports: [port('seat', 'face', [0, 0, 0], Z, { tangent: X, areaM2: 0.003 })],
+  }),
+)
+
 export type PartType =
   | 'petrol-engine' | 'inverter-alternator' | 'induction-motor' | 'tool-spindle' | 'shop-ram' | 'welding-dynamo'
   | 'round-tube' | 'square-tube' | 'sheet-plate' | 'lumber' | 'corrugated-sheet' | 'insulated-panel'
@@ -1631,5 +2003,7 @@ export type PartType =
   | 'voltage-sensor' | 'rpm-sensor' | 'comparator' | 'timer' | 'pid-controller' | 'vhf-beacon'
   | 'wood-stove' | 'air-space' | 'canvas-tent' | 'windsock' | 'runway-cone' | 'fuel-drum' | 'cargo-sled'
   | 'hardpoint' | 'tire' | 'rim-half'
+  | 'crankcase' | 'crankshaft' | 'engine-flywheel' | 'connecting-rod' | 'piston' | 'cylinder-barrel'
+  | 'cylinder-head' | 'spark-plug' | 'carburettor' | 'camshaft' | 'magneto'
 
 export const STANDARD_GRAVITY = G

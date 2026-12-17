@@ -6,6 +6,7 @@
 import { compileAssembly, type CompiledAssembly } from './compile'
 import { stepControls } from './controls'
 import { stepElectrical, usableSoc } from './electrical'
+import { type Engine, fireEngines, turnCranks } from './engine'
 import type { Assembly } from './graph'
 import { stepMechanical, type ShaftLoad } from './mechanical'
 import { buildModel, defaultEnv, type Env, type MachineModel } from './model'
@@ -50,6 +51,10 @@ export type MachineRuntime = {
   readonly state: MachineState
   readonly time: number
   readonly failures: readonly FailureEvent[]
+  /** Parts-built engines; their controls and readings are state.engines[i]. */
+  readonly engines: readonly Engine[]
+  /** What keeps any of them from running. */
+  readonly engineIssues: readonly string[]
   step(dt: number, env?: Partial<Env>, loads?: readonly ShaftLoad[]): void
   probe(path: string): Probe | AssemblyProbe
   /** Flip a toggle switch. */
@@ -63,11 +68,15 @@ export type MachineRuntime = {
 /** Most sub-steps one `step` call may take; a longer interval has to be advanced in parts. */
 export const MAX_SUBSTEPS_PER_STEP = 1_000_000
 
+/** Engines take finer sub-steps: a light crank gains a lot of speed in one firing stroke. */
+export const ENGINE_SUBSTEP_S = 0.002
+
 export function createMachineRuntime(assembly: Assembly, opts: { maxSubstepS?: number; env?: Partial<Env> } = {}): MachineRuntime {
-  const maxSub = opts.maxSubstepS ?? 0.01
-  if (!Number.isFinite(maxSub) || maxSub <= 0) throw new RangeError(`createMachineRuntime: maxSubstepS must be a finite time > 0 s, not ${maxSub}`)
+  if (opts.maxSubstepS !== undefined && (!Number.isFinite(opts.maxSubstepS) || opts.maxSubstepS <= 0))
+    throw new RangeError(`createMachineRuntime: maxSubstepS must be a finite time > 0 s, not ${opts.maxSubstepS}`)
   const compiled = compileAssembly(assembly)
   const model = buildModel(compiled)
+  const maxSub = opts.maxSubstepS ?? (model.engines.length ? ENGINE_SUBSTEP_S : 0.01)
   let env: Env = { ...defaultEnv(), ...opts.env }
   const state = createState(model, env)
   let loadCache: { key: string; report: LoadReport } | undefined
@@ -136,6 +145,8 @@ export function createMachineRuntime(assembly: Assembly, opts: { maxSubstepS?: n
     get failures() {
       return state.failures
     },
+    engines: model.engines,
+    engineIssues: model.engineIssues,
     step(dt, e = {}, shaftLoads) {
       if (typeof dt !== 'number' || !Number.isFinite(dt) || dt < 0) throw new RangeError(`step: dt must be a finite time ≥ 0 s, not ${dt}`)
       const steps = Math.max(1, Math.ceil(dt / maxSub - 1e-9))
@@ -148,7 +159,12 @@ export function createMachineRuntime(assembly: Assembly, opts: { maxSubstepS?: n
         state.heatIn.clear()
         stepControls(model, state, h, env)
         stepElectrical(model, state, h, env)
-        stepMechanical(model, state, h, env, shaftLoads)
+        if (model.engines.length) {
+          const before = Float64Array.from(state.omega)
+          const fired = fireEngines(model, state, h, env)
+          stepMechanical(model, state, h, env, shaftLoads ? [...shaftLoads, ...fired] : fired)
+          turnCranks(model, state, h, before)
+        } else stepMechanical(model, state, h, env, shaftLoads)
         stepThermal(model, state, h, env)
         state.t += h
       }

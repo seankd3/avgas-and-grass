@@ -6,10 +6,11 @@ Open **Vehicle workshop** on the title screen or go to `/workshop.html`. The sho
 
 The first drawing is an electric buggy. Pick the battery, press **Test** and hold W. Watch its voltage and current. Stop, remove the battery, and run the same test. Undo restores the part and its wiring. Use **Open drawing** for a clean copy of a starter or an empty bench. Save any build you want to keep by name before switching drawings.
 
-- Drag to orbit, right-drag to pan, scroll to zoom. F frames the selected component. Fit frames the whole machine.
-- Use **+ Parts** to add stock, equipment and saved kits. Edit stock dimensions and material in the inspector. Use Move or Rotate and drag the axes. Numeric positions are in metres. Forward is +X, up is +Y and right is +Z.
-- Choose **Join ports** on the moving part. Pick both ports and the joint. Alignment fits bores, faces, bolt holes or gears when supported. Clear Align if you've already placed the parts. Select a connection marked × to disconnect it. Moving a part independently can break alignment.
-- Shift-click to select multiple parts. Pack them, then save the module. Add it from **+ Parts** to reuse it, or unpack to edit the pieces. Connections across the group boundary become exposed ports.
+- Drag empty space to orbit, right-drag to pan, scroll to zoom. F frames the selected component. Fit frames the whole machine. **Parts** in the top bar shows or hides the parts tray. Save, export and import are under **•••** (Ctrl S to save).
+- Drag a part from **+ Parts** onto the bench, or click it to add it above the machine. Edit dimensions and material in the inspector. Move and Rotate give precise gizmo moves, and the numeric position is under **Position**. Positions are in metres. Forward is +X, up is +Y and right is +Z.
+- To join parts, pick one up and carry it toward a free port on another part. A brass ring shows where it will seat. Let go and it aligns and joins: a shaft drops into its bore, bolt holes line up and take a bolt, faces meet flush and gears mesh. R turns what you carry a quarter turn. Alt-drag carries everything rigidly joined to the part. Carry a part away from its joints and it comes off them. Each joint in the inspector shows its kind: click it to switch, say from fixed to hinge, or × to disconnect.
+- Wires, hoses, belts and signals run port to port. Select a part to show its free ports as brass dots, then drag from a dot to another port. A port it can't join gives you the span between them instead.
+- Shift-click or Ctrl A to select several parts. Pack them, then save the module. Add it from **+ Parts** to reuse it, or unpack to edit the pieces. Connections across the group boundary become exposed ports.
 - **Repeat** places a row along X, Y or Z. Negative pitch reverses the direction. **Mirror** copies across a plane at the chosen coordinate. Both use millimetres and copy internal joints and wiring. Real parts keep their handedness. Leave parts on the plane out of the selection.
 - Choose an existing bolted connection and **Fill matching holes** to reuse its hardware and torque on other empty, aligned holes between the same two parts. Undo takes the whole operation back in one step.
 - Use Ctrl/Cmd Z and Shift Ctrl/Cmd Z for drawing history. The current drawing and named copies save locally in this browser. Export and import use engineering assembly JSON. Running test state resets on Stop.
@@ -32,7 +33,7 @@ Stock is pooled by weight, rounded up once per drawing to whole kg. Bench-only d
 
 Open **Vehicle workshop → Open drawing → Skid generator**. Change the engine displacement, press **Test** on the bench and turn up **Load bank · W**. Watch the rpm, output, fuel and temperature. If the engine bogs below cut-in, try a bigger engine or a different ratio. If the breaker opens, reduce the load and reset it.
 
-Start from an empty bench with **+ Parts**, or modify a starter. Use **Join ports → Fixed** with **Align** to seat a matching shaft and hub. For a belt drive, fix each pulley to its shaft, line up the grooves and join them with a belt. The build sheet checks the drive path, including parts inside kits.
+Start from an empty bench with **+ Parts**, or modify a starter. Carry a hub onto a matching shaft end to seat it. For a belt drive, fix each pulley to its shaft, line up the grooves and join them with a belt. The build sheet checks the drive path, including parts inside kits.
 
 - **Generator.** Drive an inverter alternator with a petrol engine, a wind rotor or a wired DC motor. Wind and battery sets can keep turning when the panel output is off. Fit a switch in a motor circuit to save charge.
 - **Belt drill, Bench turning lathe and Vertical mill.** Drive a tool spindle with an induction motor. Try a larger driven pulley, then compare speed with the cutter engaged. Choose the operation on the spindle.
@@ -41,7 +42,24 @@ Start from an empty bench with **+ Parts**, or modify a starter. Use **Join port
 
 Save a named copy. On foot, use **O → Build from drawings** to assemble it from stock, machine it at an equipped bench or order a packed kit. Set it up beside a folding workbench and use **Power & machinery** to connect it. A new petrol build starts dry. Fuel it before starting. Packing preserves the drawing, remaining fuel, battery charge and broken gears. Point at a stripped gear and use **O → Inspect** to replace it.
 
-Each drawing supports one working head and one driver. Connect more machines at the panel. Motors, engines and heads are configurable components. The game models their behavior at the shaft and terminals. It does not simulate internal engine parts, alignment of frame supports or clearance between all moving parts.
+Each drawing supports one working head and one driver. Any engine, wind rotor or DC motor can turn any head, and an induction motor can turn any head but an alternator, since it runs from the panel the alternator would feed. Connect more machines at the panel. Motors and heads are configurable components modeled at the shaft and terminals. The game does not check alignment of frame supports or clearance between all moving parts.
+
+## Build an engine from parts
+
+Open **Single-cylinder engine** or **Inline twin engine**, or select the engine in **Skid generator** and choose **Open into parts**. The drawing keeps the shaft and foot joined. Press **Test**, then hold **S** or the **Crank** button to turn it over on the starter. Press X to see through the crankcase, barrel and head while it runs.
+
+Take it apart and put it back by hand. Each seat takes one part: the crankshaft goes in the main bearing, the flywheel on the rear journal, a rod on each crank pin and a piston on each rod. A barrel goes on each deck, a head on each barrel, then a plug and a carburettor on each head. The camshaft and magneto go on the side of the crankcase. Drop a part from the tray onto its seat and its journal is sized to match. Its fit is yours to set.
+
+Nothing stops you from testing a bad engine. It behaves the way its parts make it:
+
+- A piston too tall for its deck strikes the head and stops the crank short of top dead centre.
+- Under 0.02 mm of piston clearance, the piston drags and heats the barrel. As the barrel grows hot the clearance closes and it seizes. Over about 0.18 mm, it blows by and runs weak.
+- A plug gap outside about 0.35 to 1.1 mm, or a mixture richer than about 10:1 or leaner than about 18:1, cranks without catching. Near those edges it misfires.
+- A light flywheel runs lumpy. Without one the crank stalls between compressions.
+- A cylinder with no rod or piston turns over free. A drawing with no crankshaft gives the starter nothing to turn.
+- The magneto sets the governed speed and the spark timing. A longer cam duration breathes better at speed. A smaller venturi chokes it.
+
+Changing a part's size keeps what is fitted to it on its seats. A longer rod lifts its piston, and a taller deck raises the barrel and everything on it. A parts-built engine in a generator starts on its own electric starter and burns fuel from the set's tank, like the catalogue engine.
 
 ## Power and machinery
 
@@ -78,8 +96,8 @@ Every named drawing that compiles without a drawing error is in the field's buil
 ## Hand tools
 
 - Select a plate and choose **Drill**. Click the drawing to mark a centre or enter exact coordinates. The bit removes material, shifts the centre of mass and creates a numbered port for hardware. Dimensions are in millimetres. The four original mounting holes remain part of the stock definition. The 64 additional holes must fit without touching.
-- **Measure** reads the separation between two ports anywhere on the machine, including inside kits. **Saw** shortens tubes, shafts and lumber from the positive X end. The other end stays put. The offcut is discarded and stock mounting patterns recalculate.
-- Use the **Torque wrench** on a fastened connection and watch the clamp load. A turn too far can exceed the bolt's yield limit. Undo reverses tool operations.
+- Drag from one port to another to read the span between them, anywhere on the machine. **Saw** shortens tubes, shafts and lumber from the positive X end. The other end stays put. The offcut is discarded and stock mounting patterns recalculate.
+- Set the torque on a fastened connection in the inspector. Hover it to read the clamp load. Too much torque can yield the bolt. Undo reverses tool operations.
 
 ## Moving machinery
 

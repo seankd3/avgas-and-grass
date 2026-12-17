@@ -8,7 +8,7 @@ import { it, expect } from 'vitest'
 import * as E from '../engineering'
 import { presets, resize } from '../workshop/design'
 import { dynamometer } from '../workshop/dynamometer'
-import { inspectDrive, rpm, advanceDrive } from './homebuilt'
+import { inspectDrive, rpm, advanceDrive, describe, motorDemand, petrol, selfPowered, type Homebuilt } from './homebuilt'
 
 function rig(a: E.Assembly) {
   const rt = E.createMachineRuntime(a)
@@ -127,4 +127,87 @@ it('keeps a stripped tooth through freight and a reload until the gear is replac
   m.service(id, 'drive')!.replace()
   expect(m.runtime(id)!.state.broken[0]).toBe(0)
   expect(reloaded.builds[0].drive?.brokenGears).toEqual([])
+})
+
+it('drives the alternator from a parts-built engine exactly as from the catalogue engine', () => {
+  const kit = rig(presets['Kit-engine generator']())
+  const stock = rig(presets['Skid generator']())
+  expect(kit.h.engine).toBe(0)
+  expect(kit.h.driver.path).toBe('crankshaft')
+  expect(petrol(kit.h)).toBe(true)
+  expect(describe(kit.h)).toBe(describe(stock.h))
+  for (const r of [kit, stock]) {
+    r.stand.loadW = 900
+    r.run(8)
+  }
+  const reading = kit.stand.read()
+  expect(reading).toMatch(/^3[45]\d\d rpm · (8[5-9]|9\d)\d W/)
+  expect(reading).toMatch(/1\.99\d L/)
+  expect(stock.stand.read()).toMatch(/ (8[5-9]|9\d)\d W/)
+  expect(kit.rt.state.engines[0].phase).toBe('running')
+  expect(kit.rt.state.engines[0].powerW).toBeGreaterThan(869)
+  expect(kit.rt.failures).toEqual([])
+  // Overload trips its own breaker; a lighter load and a reset bring it back.
+  kit.stand.loadW = 2400
+  kit.run(5)
+  expect(kit.stand.read()).toContain('Overload')
+  kit.stand.loadW = 600
+  kit.stand.reset()
+  kit.run(6)
+  expect(kit.stand.read()).toMatch(/^3[4-6]\d\d rpm · 5\d\d W/)
+})
+it('switches a parts-built engine with the drive and burns the drive’s own tank', () => {
+  const rt = E.createMachineRuntime(presets['Kit-engine generator']())
+  const h = inspectDrive(rt) as Homebuilt
+  const d = readDrive('generator', { on: true, fuelL: 0.4 })
+  for (let i = 0; i < 100; i++) advanceDrive(h, d, off(), 0.05, 0)
+  const run = rt.state.engines[0]
+  expect(run.on).toBe(true)
+  expect(d.rpm).toBeGreaterThan(3400)
+  expect(d.fuelL).toBeLessThan(0.4)
+  expect(d.fuelL).toBeCloseTo(run.fuelL, 12)
+  d.on = false
+  for (let i = 0; i < 240; i++) advanceDrive(h, d, off(), 0.05, 0)
+  expect(run.on).toBe(false)
+  expect(d.rpm).toBe(0)
+  // A dry tank will not start it.
+  const dry = readDrive('generator', { on: true, fuelL: 0 })
+  for (let i = 0; i < 40; i++) advanceDrive(h, dry, off(), 0.05, 0)
+  expect(dry.rpm).toBe(0)
+})
+it('cranks a faulty parts-built engine on the stand instead of refusing it', () => {
+  const a = presets['Kit-engine generator']()
+  const wide = {
+    ...a,
+    nodes: a.nodes.map((n) => (n.id === 'plug-1' && n.kind === 'part' ? { ...n, part: E.sparkPlug({ gapMm: 1.5 }) } : n)),
+  }
+  const { stand, rt, run } = rig(wide)
+  run(4)
+  expect(rt.state.engines[0].symptom).toBe('Cranking: no spark')
+  expect(stand.read()).toMatch(/^\d{1,3} rpm · 0 W/)
+})
+it('lets an engine turn a drill and a motor turn a welder; an induction motor cannot feed its own panel', () => {
+  const drill = presets['Belt drill']()
+  const engined = {
+    ...drill,
+    nodes: drill.nodes.map((n) =>
+      n.id === 'motor' && n.kind === 'part' ? { ...n, part: E.petrolEngine({ shaftMm: 20 }) } : n,
+    ),
+  }
+  const { h, rt } = rig(engined)
+  expect(h.kind).toBe('petrol')
+  expect(selfPowered(h)).toBe(true)
+  expect(motorDemand(h)).toBe(0)
+  const d = readDrive('drill', { on: true })
+  d.fuelL = 1
+  for (let i = 0; i < 100; i++) advanceDrive(h, d, { ...off(), load: true }, 0.05, 1725)
+  expect(rpm(h)).toBeGreaterThan(1000)
+  expect(d.fuelL).toBeLessThan(1)
+  expect(rt.failures).toEqual([])
+  const motored = E.blueprint('Motor set')
+    .part('motor', E.inductionMotor())
+    .part('coil', E.inverterAlternator())
+    .snap('coil.hub', 'motor.shaft', 'concentric', { axialOffsetM: 0 })
+    .join('motor.shaft', 'coil.hub', 'fixed').assembly
+  expect(inspectDrive(E.createMachineRuntime(motored))).toMatch(/induction motor runs from the panel/)
 })

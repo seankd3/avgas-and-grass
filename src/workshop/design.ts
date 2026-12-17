@@ -1,4 +1,4 @@
-import { skidGenerator, beltMachine, hydraulicRig, motorWelder } from './shopDrawings'
+import { skidGenerator, beltMachine, benchEngine, hydraulicRig, kitGenerator, motorWelder } from './shopDrawings'
 import * as E from '../engineering'
 
 export const presets = {
@@ -10,6 +10,9 @@ export const presets = {
   Lifter: lifter,
   'Bolted plates': plates,
   'Skid generator': skidGenerator,
+  'Single-cylinder engine': () => benchEngine(1),
+  'Inline twin engine': () => benchEngine(2),
+  'Kit-engine generator': kitGenerator,
   'Belt drill': () => beltMachine('drill'),
   'Bench turning lathe': () => beltMachine('lathe'),
   'Vertical mill': () => beltMachine('mill'),
@@ -233,7 +236,8 @@ export function resize(a: E.Assembly, id: string, changes: E.PartParams) {
       ? n
       : { ...n, part: E.buildPart(n.part.type, { ...n.part.params, ...changes }) },
   )
-  const next = { ...a, nodes }
+  // Whatever is seated on the part goes with its seats: a longer rod lifts its piston.
+  const next = E.reseat({ ...a, nodes }, id)
   if (a.ports.some((p) => !E.resolvePort(next, p))) throw Error('Disconnect the exposed port first')
   E.compileAssembly(next)
   return next

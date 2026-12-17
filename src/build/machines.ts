@@ -1,3 +1,4 @@
+import {fuelled} from './power'
 // Every placed build runs as one live engineering machine (createMachineRuntime), fed the weather
 // where it stands. This is where the field's physics meets the pilot: the multimeter reads its
 // probe, a stove or heater warms whoever stands near it by what it really radiates, and a shelter's
@@ -129,7 +130,7 @@ export function createMachines(plant?: Plant) {
 
   function start(b: PlacedBuild, weather: Weather, old?: Live): Live {
     const env = settled(weather)
-    const rt = createMachineRuntime(assemblyOf(b), { maxSubstepS: SUBSTEP_S, env })
+    const rt = createMachineRuntime(assemblyOf(b), { maxSubstepS: b.drive && !machineType(b.blueprint) ? 0.01 : SUBSTEP_S, env })
     const damage = new Map<string, StructuralDamage>()
     const m: Live = { build: b, rt, lag: 0, env, damage }
     const saved = old ? [...old.damage] : Object.entries(b.structural ?? {})
@@ -137,6 +138,14 @@ export function createMachines(plant?: Plant) {
       const loads = check(m)
       for (const [where, d] of saved)
         if (isStructuralLocation(rt.compiled, where) && hasLoadCheck(loads, where)) damage.set(where, d)
+    }
+    if (b.drive?.brokenGears) {
+      const broken = new Set(b.drive.brokenGears)
+      rt.model.couplings.forEach((link, i) => {
+        if (link.kind !== 'gear' || !broken.has(link.partB)) return
+        rt.state.broken[i] = 1
+        rt.state.failures.push({ part: link.partB, cause: 'Broken gear tooth', t: 0 })
+      })
     }
     if (old) carry(old.rt, rt)
     else {
@@ -219,7 +228,8 @@ export function createMachines(plant?: Plant) {
         const due = near(m.build) || m.lag >= 1 - 1e-9 ? m.lag : 0
         if (!due) continue
         m.env = settled(weather(m.build))
-        m.rt.step(due, m.env)
+        // Connected and unplugged custom drives advance on the panel clock.
+        if (!plant?.devices.get(m.build.id)?.custom) m.rt.step(due, m.env)
         m.lag = 0
       }
       const all = [...live.values()]
@@ -233,7 +243,7 @@ export function createMachines(plant?: Plant) {
       const m = live.get(id)
       const station = plant?.devices.get(id)
       const tool = station?.tool ?? (m && machineType(m.build.blueprint))
-      if (tool && path === shopMachineId(tool)) {
+      if (tool && (station?.custom ? path === station.custom.head.path : path === shopMachineId(tool))) {
         const loads = m && check(m)
         const drive = station?.drive ?? m?.build.drive
         const sample = plant?.readings.get(id)
@@ -241,14 +251,14 @@ export function createMachines(plant?: Plant) {
         return {
           build: id,
           path,
-          name: equipment[tool].name,
+          name: station?.name ?? equipment[tool].name,
           temperatureC: drive?.tempC ?? m?.env.ambientTempC ?? 15,
           voltageV: electrical ? sample?.volts ?? 0 : undefined,
           currentA: electrical ? sample?.amps ?? 0 : undefined,
           powerW: electrical ? sample?.watts ?? 0 : undefined,
-          rpm: electrical && tool !== 'bench' && tool !== 'welder' ? drive?.rpm : undefined,
+          rpm: electrical && tool !== 'bench' && (tool !== 'welder' || station?.custom) ? drive?.rpm : undefined,
           heatW: sample?.heat,
-          fuelL: tool === 'generator' ? drive?.fuelL : undefined,
+          fuelL: station && fuelled(station) ? drive?.fuelL : undefined,
           safetyFactor: loads?.minSafetyFactor ?? Infinity,
           failure: drive?.trip ?? loads?.failures[0]?.cause,
         }
@@ -311,15 +321,14 @@ export function createMachines(plant?: Plant) {
     service(id: string, path: string) {
       const m = live.get(id)
       const i = m?.rt.model.elementOf.get(path)
-      if (!m || i === undefined) return
+      if (!m) return
       const { state, model, compiled } = m.rt
-      const spec = model.elements[i].spec
-      if (
-        !state.open[i] &&
-        !state.welded[i] &&
-        !(spec.kind === 'battery' && state.chargeAh[i] < spec.capacityAh * 0.99)
-      )
-        return
+      if (i === undefined) {
+        if (!m.build.drive || !model.couplings.some((c, k) => c.kind === 'gear' && c.partB === path && state.broken[k])) return
+      } else {
+        const spec = model.elements[i].spec
+        if (!state.open[i] && !state.welded[i] && !(spec.kind === 'battery' && state.chargeAh[i] < spec.capacityAh * 0.99)) return
+      }
       const kg = Math.max(1, Math.ceil(compiled.byPath.get(path)!.massKg))
       return { kg, replace: () => machines.renew(id, path) }
     },
@@ -368,6 +377,12 @@ export function createMachines(plant?: Plant) {
         const spec = model.elements[i].spec
         state.open[i] = state.welded[i] = state.fuseHeat[i] = 0
         if (spec.kind === 'battery') state.chargeAh[i] = spec.capacityAh
+      }
+      if (m.build.drive?.brokenGears?.includes(path)) {
+        m.build.drive.brokenGears = m.build.drive.brokenGears.filter(p => p !== path)
+        model.couplings.forEach((c, k) => {
+          if (c.kind === 'gear' && c.partB === path) state.broken[k] = 0
+        })
       }
       state.failures = state.failures.filter((f) => f.part !== path)
       state.temp.set(path, m.env.ambientTempC)

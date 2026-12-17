@@ -4,6 +4,7 @@
 // wood in its stoves, how its switches are set, charge and electrical faults, and structural
 // damage. Headless and pure: no rendering or storage.
 
+import { drawingTool } from './homebuilt'
 import { machineType } from './equipment'
 import { readDrive, type Drive } from './power'
 import {
@@ -26,6 +27,7 @@ export type ElectricalCondition = { ah?: number; open?: boolean; welded?: boolea
  * cause of the damage underneath, until the brace gives way or the part is replaced.
  */
 export type StructuralDamage = { readonly status: 'yielded' | 'failed' | 'braced'; readonly cause: string }
+export type PackedCondition = Pick<PlacedBuild,'stoves'|'switches'|'structural'|'electrical'>
 export type PlacedBuild = {
   readonly drive?: Drive
   /** Charge and electrical damage follow the fitted part through saves and snap edits. */
@@ -173,12 +175,22 @@ function nextId(field: FieldState, base: string) {
 }
 
 /** Put a new build into the field at a pose. */
-export function place(field: FieldState, from: string, name: string, asm: Assembly, pose: WorldPose, drive?: Drive): { field: FieldState; build: PlacedBuild } {
+export function place(field: FieldState, from: string, name: string, asm: Assembly, pose: WorldPose, drive?: Drive, condition?: PackedCondition): { field: FieldState; build: PlacedBuild } {
   if (![pose.x, pose.y, pose.z, pose.yaw].every(Number.isFinite)) throw new Error('place: pose must be finite')
   const document = toDocument(asm)
   assemblies.set(document, asm)
-  const t = machineType(from)
-  const build: PlacedBuild = { ...(t ? { drive: drive ?? readDrive(t) } : {}), id: nextId(field, from), name, blueprint: from, pose: { ...pose }, document, stoves: {}, switches: {} }
+  const t = machineType(from) ?? drawingTool(asm)
+  const build: PlacedBuild = {
+    ...(t ? { drive: drive ?? readDrive(t, machineType(from) ? undefined : { fuelL: 0 }) } : {}),
+    id: nextId(field, from),
+    name,
+    blueprint: from,
+    pose: { ...pose },
+    document,
+    stoves: {},
+    switches: {},
+    ...condition,
+  }
   return { field: { ...field, builds: [...field.builds, build] }, build }
 }
 
@@ -268,9 +280,9 @@ export function readBuild(v: unknown): PlacedBuild | undefined {
           structural[key] = { status: e.status, cause: e.cause }
     }
   }
-  const tool = machineType(v.blueprint)
+  const tool = machineType(v.blueprint) ?? drawingTool(asm)
   return {
-    ...(tool ? { drive: readDrive(tool, v.drive) } : {}),
+    ...(tool ? { drive: readDrive(tool, v.drive ?? (machineType(v.blueprint) ? undefined : {fuelL:0})) } : {}),
     id: v.id,
     name: v.name,
     blueprint: v.blueprint,

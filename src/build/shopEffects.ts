@@ -2,7 +2,7 @@
 // workpieces are separate from the shared, static 1997 machine castings.
 import * as T from 'three'
 import type { Plant } from './plant'
-import { manual, stage, type Station } from './power'
+import { feedRate, manual, stage, type Station } from './power'
 import { toWorld } from './state'
 
 export type ShopAudio = () => { ctx: AudioContext; bus: AudioNode } | undefined
@@ -15,11 +15,11 @@ const points = {
   welder: [-0.15, 0.54, 0.21],
 } as const
 function socket(s: Station) {
-  const xyz = points[s.tool as keyof typeof points]
+  const xyz = s.custom?.socket ?? points[s.tool as keyof typeof points]
   return new T.Vector3(...toWorld(s.pose, [...xyz]))
 }
 function cable(source: Station, bench: Station, x: number, ground: (x: number, z: number) => number) {
-  const drill = source.tool === 'drill'
+  const drill = !source.custom && source.tool === 'drill'
   const a = drill ? new T.Vector3(...toWorld(source.pose, [0, 1.34, -0.37])) : socket(source)
   const b = new T.Vector3(...toWorld(bench.pose, [x, 0.746, 0.36]))
   const dir = new T.Vector3().subVectors(b, a).setY(0).normalize()
@@ -113,9 +113,15 @@ export function shopEffects(
       if (s.fixed || manual(s.tool) || !link) continue
       const panel = plant.panelOf(s)!
       const x = plant.outlet(s, panel)
-      const key = [s.id, x, link.kind, panel.id, ...Object.values(s.pose), ...Object.values(panel.pose)].join(
-        '/',
-      )
+      const key = [
+        s.id,
+        x,
+        link.kind,
+        panel.id,
+        ...(s.custom?.socket ?? []),
+        ...Object.values(s.pose),
+        ...Object.values(panel.pose),
+      ].join('/')
       keep.add(key)
       if (leads.has(key)) continue
       const mesh = new T.Mesh(cable(s, panel, x, ground), link.kind === 'heavy' ? orange : black)
@@ -159,34 +165,53 @@ export function shopEffects(
       parent.add(m)
       return m
     }
-    if (!manual(s.tool))
-      lamp.position.set(...(points[s.tool as keyof typeof points] as [number, number, number]))
-    switch (s.tool) {
-      case 'drill':
-      case 'mill': {
-        const drill = s.tool === 'drill'
-        motor.position.set(0, drill ? 1.207 : 1.29, drill ? 0.16 : 0.327)
-        piece(motor, 0.038, 0, 0, 0.019, 0.022, 0.012, false, brass)
-        if (!drill) piece(motor, 0, -0.11, 0, 0.018, 0.2, 0.018, true)
-        piece(work, 0, drill ? 1.045 : 1.08, motor.position.z, drill ? 0.24 : 0.42, 0.09, 0.19, false, brass)
-        break
+    if (s.custom) {
+      lamp.position.fromArray(s.custom.socket)
+      lamp.scale.setScalar(0.58)
+      const head = s.custom.head.pose
+      work.position.fromArray(head.position)
+      work.quaternion.fromArray(head.quaternion)
+      if (s.custom.ram) piece(work, 0, 0.209, 0, 0.075, 0.055, 0.075, false, brass)
+      else if (s.tool !== 'generator' && s.tool !== 'welder')
+        piece(work, 0.161, 0, 0, 0.055, 0.12, 0.11, false, brass)
+    } else if (!manual(s.tool)) lamp.position.fromArray(points[s.tool as keyof typeof points])
+    if (!s.custom || s.tool === 'welder')
+      switch (s.tool) {
+        case 'drill':
+        case 'mill': {
+          const drill = s.tool === 'drill'
+          motor.position.set(0, drill ? 1.207 : 1.29, drill ? 0.16 : 0.327)
+          piece(motor, 0.038, 0, 0, 0.019, 0.022, 0.012, false, brass)
+          if (!drill) piece(motor, 0, -0.11, 0, 0.018, 0.2, 0.018, true)
+          piece(
+            work,
+            0,
+            drill ? 1.045 : 1.08,
+            motor.position.z,
+            drill ? 0.24 : 0.42,
+            0.09,
+            0.19,
+            false,
+            brass,
+          )
+          break
+        }
+        case 'lathe':
+          motor.position.set(-0.25, 1.166, -0.04)
+          piece(motor, 0.18, 0, 0, 0.054, 0.43, 0.054, true, brass).rotation.z = Math.PI / 2
+          piece(motor, 0.12, 0.054, 0, 0.29, 0.004, 0.012)
+          break
+        case 'press':
+          piece(work, 0, 1.036, 0, 0.044, 0.085, 0.044, true, brass)
+          break
+        case 'hoist':
+          piece(work, 0, 1.25, 0.777, 0.42, 0.36, 0.36, false, brass)
+          break
+        case 'welder':
+          piece(work, 0.3, 0.958, 0.09, 0.4, 0.072, 0.17)
+          piece(work, 0.3, 1, 0.09, 0.028, 0.025, 0.025, false, arc)
+          break
       }
-      case 'lathe':
-        motor.position.set(-0.25, 1.166, -0.04)
-        piece(motor, 0.18, 0, 0, 0.054, 0.43, 0.054, true, brass).rotation.z = Math.PI / 2
-        piece(motor, 0.12, 0.054, 0, 0.29, 0.004, 0.012)
-        break
-      case 'press':
-        piece(work, 0, 1.036, 0, 0.044, 0.085, 0.044, true, brass)
-        break
-      case 'hoist':
-        piece(work, 0, 1.25, 0.777, 0.42, 0.36, 0.36, false, brass)
-        break
-      case 'welder':
-        piece(work, 0.3, 0.958, 0.09, 0.4, 0.072, 0.17)
-        piece(work, 0.3, 1, 0.09, 0.028, 0.025, 0.025, false, arc)
-        break
-    }
     const v = { root, motor, lamp, work }
     parts.set(s.id, v)
     return v
@@ -226,8 +251,12 @@ export function shopEffects(
           .set(bench.pose.x - s.pose.x, bench.pose.y - s.pose.y, bench.pose.z - s.pose.z)
           .applyAxisAngle(T.Object3D.DEFAULT_UP, -s.pose.yaw)
         v.work.rotation.y = bench.pose.yaw - s.pose.yaw
-        v.work.children[1].visible = !!r?.load
+        v.work.children[1].visible = !!r?.load && feedRate(s, r) > 0
         v.work.children[1].position.x = 0.13 + 0.34 * progress
+      } else if (s.custom) {
+        v.work.position.fromArray(s.custom.head.pose.position)
+        if (s.custom.ram) v.work.translateY(progress * 0.12)
+        else v.work.translateX(-progress * 0.025)
       } else if (s.tool === 'mill') v.work.position.x = (progress - 0.5) * 0.31
       else if (s.tool === 'hoist') v.work.position.y = progress * 0.12
       else if (s.tool === 'press') v.work.position.y = -progress * 0.013

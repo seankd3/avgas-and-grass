@@ -28,6 +28,21 @@ Spruce Creek supplies every tool and mains power within 65 m of the hangar. Else
 
 Stock is pooled by weight, rounded up once per drawing to whole kg. Bench-only drawings still go straight into placement. Starter blueprints and loose snap-on parts remain free.
 
+## Build your own machinery
+
+Open **Vehicle workshop → Open drawing → Skid generator**. Change the engine displacement, press **Test** on the bench and turn up **Load bank · W**. Watch the rpm, output, fuel and temperature. If the engine bogs below cut-in, try a bigger engine or a different ratio. If the breaker opens, reduce the load and reset it.
+
+Start from an empty bench with **+ Parts**, or modify a starter. Use **Join ports → Fixed** with **Align** to seat a matching shaft and hub. For a belt drive, fix each pulley to its shaft, line up the grooves and join them with a belt. The build sheet checks the drive path, including parts inside kits.
+
+- **Generator.** Drive an inverter alternator with a petrol engine, a wind rotor or a wired DC motor. Wind and battery sets can keep turning when the panel output is off. Fit a switch in a motor circuit to save charge.
+- **Belt drill, Bench turning lathe and Vertical mill.** Drive a tool spindle with an induction motor. Try a larger driven pulley, then compare speed with the cutter engaged. Choose the operation on the spindle.
+- **Motor welder.** Couple the motor to a welding dynamo. Higher arc current takes more torque. The arc strikes once the dynamo comes up to speed.
+- **Shop press.** Hose the hand pump to a shop ram. Change the ram operation to make a hoist. A larger bore gives more force and less travel per stroke.
+
+Save a named copy. On foot, use **O → Build from drawings** to assemble it from stock, machine it at an equipped bench or order a packed kit. Set it up beside a folding workbench and use **Power & machinery** to connect it. A new petrol build starts dry. Fuel it before starting. Packing preserves the drawing, remaining fuel, battery charge and broken gears. Point at a stripped gear and use **O → Inspect** to replace it.
+
+Each drawing supports one working head and one driver. Connect more machines at the panel. Motors, engines and heads are configurable components. The game models their behavior at the shaft and terminals. It does not simulate internal engine parts, alignment of frame supports or clearance between all moving parts.
+
 ## Power and machinery
 
 Try the bracket again with a custom bore. Open **O → Power & machinery** on foot. Each portable bench has its own isolated 120 V panel with two generator inlets and four tool outlets. Spruce Creek's permanent machines are already wired to mains. Portable equipment there still needs its own connections.
@@ -38,11 +53,11 @@ Try the bracket again with a custom bore. Open **O → Power & machinery** on fo
 
 **Try an overload.** Put a 2,100 W welder on one 1,500 W generator. Check the tripped breaker in **Power & machinery**. Add a second generator to the same panel, use a heavy lead for the welder, reset the breaker and restart the set. A motor can draw extra current during run-up. An idle machine can be test-run while other work is under way. Use the panel readings to decide what to turn off.
 
-**Refuelling.** A generator ships with 2 L in a 4 L tank. It burns fuel even while idling. Stop it and hold a filled jerry can to transfer fuel, or pay for fuel at Spruce Creek. Packed weight follows fuel remaining. Disconnecting a tool, moving it or running out of fuel leaves progress on the bench. Finish its workpiece before packing the bench.
+**Refuelling.** A catalog generator ships with 2 L in a 4 L tank. It burns fuel even while idling. Stop it and hold a filled jerry can to transfer fuel, or pay for fuel at Spruce Creek. Packed weight follows fuel remaining. Disconnecting a tool, moving it or running out of fuel leaves progress on the bench. Finish its workpiece before packing the bench.
 
 **Manual operations.** Assign the press or hoist to the bench. When the work reaches that stage, pump at the machine with **E** or **A** or choose **Pump one stroke**. Each stroke delivers a fixed volume of oil. A heavier lift takes more strokes.
 
-**Simulation limits.** This is a game model. A single-phase RMS circuit solves source sharing, lead resistance, losses and current each step. It assumes compatible inverter generators. The shop circuit is independent of the DC circuits inside drawings. Motors use a lumped torque and heat model. Stroke work, machining rates and trip curves are tuned for play. Stock combines materials by mass. Cords follow the ground visually and have no collision. The controls menu pauses time.
+**Simulation limits.** This is a game model. A single-phase RMS circuit solves source sharing, lead resistance, losses and current each step. It assumes compatible inverter generators. DC circuits transfer power to the shop through a motor shaft and inverter alternator. Motors use a lumped torque and heat model. Stroke work, machining rates and trip curves are tuned for play. Stock combines materials by mass. Cords follow the ground visually and have no collision. The controls menu pauses time.
 
 ## Repair a machine
 

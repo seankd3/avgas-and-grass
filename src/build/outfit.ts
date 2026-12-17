@@ -16,7 +16,15 @@ import {
   type Tool,
   type Job,
 } from './equipment'
-import type { Blueprint, PlacedBuild } from './state'
+import {
+  assemblyOf,
+  compiledOf,
+  readBuild,
+  type Blueprint,
+  type PackedCondition,
+  type PlacedBuild,
+} from './state'
+import { drawingTool } from './homebuilt'
 
 type Point = { x: number; z: number }
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
@@ -47,8 +55,8 @@ export function packed(c: Cargo): Blueprint | undefined {
 }
 export function shopAt(d: Outfit, at: Point, builds: readonly PlacedBuild[]) {
   const home = inHangar(d, at)
-  const local = builds.filter((b) => machineType(b.blueprint) && distance(b.pose, at) <= 12)
-  const present = local.map((b) => machineType(b.blueprint)!)
+  const local = builds.filter((b) => b.drive && distance(b.pose, at) <= 12)
+  const present = local.map((b) => machineType(b.blueprint) ?? drawingTool(compiledOf(b)))
   const supply = parcels(d).filter(
     (c) =>
       c.spec.job === stock &&
@@ -99,6 +107,15 @@ export function packTool(m: Career, t: Tool, at: Point, drive?: Drive) {
 export function finishedKit(m: Career, at: Point, name: string, drawing: Assembly) {
   const item = orderInfo({ name, id: 'finished', make: () => drawing })
   return crate(m, at, kit, item.name, item.kg, item.m3, drawing)
+}
+// Recovered workshop equipment keeps the exact drawing and its field wear.
+export function packDrawing(m: Career, b: PlacedBuild, condition?: PackedCondition) {
+  const t = drawingTool(compiledOf(b))!
+  const c = finishedKit(m, b.pose, b.name, assemblyOf(b))
+  c.drive = transport(t, b.drive)
+  c.condition = condition
+  c.spec = { ...c.spec, kg: c.spec.kg + c.drive.fuelL * avgasKgPerL }
+  return c
 }
 export type Order = Tool | 'stock' | Blueprint
 export function orderInfo(order: Order) {
@@ -180,9 +197,31 @@ export function validParcel(id: string, c: Cargo) {
     if (t && c.drive) c.drive = transport(t, c.drive)
     const plan = packed(c)
     if (!t && !plan && c.spec.job !== stock) return false
+    let fuelKg = 0
     if (plan) {
       const assembly = compileAssembly(plan.make())
       if (!assembly.parts.length || assembly.issues.some((i) => i.severity === 'error')) return false
+      if (c.drive || c.condition) {
+        const tool = drawingTool(assembly)
+        if (!tool || !c.drive) return false
+        c.drive = transport(tool, c.drive)
+        fuelKg = c.drive.fuelL * avgasKgPerL
+        if (c.condition) {
+          const saved = readBuild({
+            ...c.condition,
+            id,
+            blueprint: 'packed:' + id,
+            name: c.spec.label,
+            document: c.drawing,
+            pose: { x: 0, y: 0, z: 0, yaw: 0 },
+          })
+          if (!saved) return false
+          const { switches, stoves, structural, electrical } = saved
+          c.condition = { switches, stoves, structural, electrical }
+        }
+      }
+    } else if (c.condition || (!t && c.drive)) {
+      return false
     }
     const item = orderInfo(t ?? plan ?? 'stock')
     return (
@@ -192,7 +231,7 @@ export function validParcel(id: string, c: Cargo) {
       item.m3 === c.spec.m3 &&
       (c.spec.job === stock
         ? Number.isInteger(c.spec.kg) && c.spec.kg > 0 && c.spec.kg <= stockKg
-        : c.spec.kg === (t ? weight(t, c.drive) : item.kg))
+        : c.spec.kg === (t ? weight(t, c.drive) : item.kg + fuelKg))
     )
   } catch {
     return false

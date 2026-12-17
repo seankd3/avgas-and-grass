@@ -3,6 +3,7 @@
 // The drawing's own DC wiring remains in engineering/electrical.ts.
 import { compileAssembly, copperOhms, deserializeAssembly, type AssemblyDocument } from '../engineering'
 import { equipment, operations, tools, type Operation, type Tool } from './equipment'
+import { advanceDrive, motorDemand, pickupRpm, petrol, type Homebuilt } from './homebuilt'
 import type { WorldPose } from './state'
 
 export const leads = {
@@ -33,10 +34,19 @@ export type Drive = {
   rpm: number
   tempC: number
   overload: number
+  brokenGears?: string[]
   trip?: 'Overload' | 'Overheated'
 }
 export type Floor = Partial<Record<Tool, Drive>>
-export type Station = { id: string; tool: Tool; pose: WorldPose; drive: Drive; fixed?: boolean }
+export type Station = {
+  custom?: Homebuilt
+  name?: string
+  id: string
+  tool: Tool
+  pose: WorldPose
+  drive: Drive
+  fixed?: boolean
+}
 export type Sample = {
   volts: number
   amps: number
@@ -69,6 +79,10 @@ export function readDrive(t: Tool, v?: unknown): Drive {
     tempC: within(d.tempC, -100, 300) ? d.tempC : 15,
     overload: within(d.overload, 0, 1) ? d.overload : 0,
   }
+  if (Array.isArray(d.brokenGears))
+    drive.brokenGears = [
+      ...new Set(d.brokenGears.filter((p) => typeof p === 'string' && p.length > 0 && p.length <= 1024)),
+    ]
   if (d.trip === 'Overload' || d.trip === 'Overheated') drive.trip = d.trip
   const l = d.lead
   if (
@@ -132,14 +146,23 @@ export function control(s: Station) {
     d.batch.paused = !d.batch.paused
     return d.batch.paused ? 'Feed paused' : 'Feed resumed'
   }
-  if (s.tool === 'generator' && !d.on && !d.fuelL) return 'Tank empty · bring a fuel can'
+  if (fuelled(s) && !d.on && !d.fuelL) return 'Tank empty · bring a fuel can'
   if (!d.on && s.tool !== 'generator' && !d.lead) return 'Connect to a bench first'
   d.on = !d.on
   return d.on ? 'Started ' + equipment[s.tool].name : 'Stopped ' + equipment[s.tool].name
 }
-export const speed: Partial<Record<Tool, number>> = { drill: 1725, lathe: 900, mill: 1200, generator: 3600 }
+export const speed: Partial<Record<Tool, number>> = {
+  drill: 1725,
+  lathe: 900,
+  mill: 1200,
+  welder: 3300,
+  generator: 3600,
+}
 const V = 120
-const ratedA = (s: Station) => Math.abs(equipment[s.tool].watts) / V
+export const fuelled = (s: Station) => s.tool === 'generator' && (!s.custom || petrol(s.custom))
+export const online = (s: Station) =>
+  s.drive.on && !s.drive.trip && s.drive.rpm > (s.custom ? pickupRpm(s.custom) : 3500)
+const ratedA = (s: Station) => (s.custom?.watts ?? Math.abs(equipment[s.tool].watts)) / V
 const resistance = (s: Station) => {
   if (!s.drive.lead) return 0
   const l = leads[s.drive.lead.kind]
@@ -180,6 +203,7 @@ function spindle(s: Station, r: Sample, dt: number) {
 function demand(s: Station, working: boolean) {
   const d = s.drive
   if (d.trip || (!working && !d.on)) return 0
+  if (s.custom) return motorDemand(s.custom)
   const rated = equipment[s.tool].watts
   if (s.tool === 'welder') return working ? rated : 30
   const slip = Math.max(0, 1 - d.rpm / speed[s.tool]!)
@@ -201,22 +225,23 @@ export function stepPanel(
   samples: Map<string, Sample>,
   ambient: number,
   dt: number,
+  test?: { loadW: number; cut: boolean },
 ) {
   const bench = panel.drive
   const batch = bench.batch
   const op = batch && !batch.paused ? stage(batch) : undefined
   const selected = batch && !batch.paused && assigned(batch, branches)
-  const supply = branches.filter((s) => isSource(s) && s.drive.on && !s.drive.trip && s.drive.rpm > 3500)
+  const supply = branches.filter((s) => isSource(s) && online(s))
   const loads = branches.filter((s) => equipment[s.tool].watts > 0)
   let g = panel.fixed ? 1 / 0.08 : 0
   for (const s of supply) g += 1 / (0.23 + resistance(s))
   const currents = loads.map((s) => {
-    const working = s === selected
+    const working = s === selected || !!test?.cut
     const p = demand(s, working)
     const wire = resistance(s)
     return { s, working, wire, conductance: p ? 1 / (wire + (V * V) / p) : 0 }
   })
-  const admittance = currents.reduce((n, l) => n + l.conductance, 0)
+  const admittance = currents.reduce((n, l) => n + l.conductance, (test?.loadW ?? 0) / (V * V))
   const bus = !bench.trip && g ? (V * g) / (g + admittance) : 0
   const total = bus * admittance
   const meter = { ...off(), volts: bus, amps: total, watts: total * bus, load: !!op }
@@ -241,16 +266,26 @@ export function stepPanel(
     const volts = s.drive.trip ? 0 : bus - amps * wire
     const load = working && volts >= 100
     const r = { volts, amps, watts: volts * amps, loss: amps * amps * wire, load, heat: 0 }
-    if (s.tool === 'welder') r.heat = r.watts * (load ? 0.18 : 1)
+    if (s.custom) advanceDrive(s.custom, s.drive, r, dt, speed[s.tool]!)
+    else if (s.tool === 'welder') r.heat = r.watts * (load ? 0.18 : 1)
     else spindle(s, r, dt)
     cool(s.drive, r.heat, ambient, dt)
     samples.set(s.id, r)
     if (protect(s, amps, dt)) tripped = s
     if (!batch || !load || s.drive.trip || bench.trip) continue
-    const fraction = s.tool === 'welder' ? r.watts / equipment.welder.watts : s.drive.rpm / speed[s.tool]!
-    if (fraction >= 0.65) batch.done += fraction * dt
+    const fraction = feedRate(s, r)
+    if (fraction >= (s.custom ? 0.35 : 0.65)) batch.done += Math.min(fraction, 1.5) * dt
   }
   return tripped
+}
+
+export function feedRate(s: Station, r: Sample) {
+  if (s.tool === 'welder') {
+    if (!s.custom) return r.watts / equipment.welder.watts
+    if (s.drive.rpm < speed.welder! * 0.75) return 0
+    return ((s.drive.rpm / speed.welder!) * Number(s.custom.head.spec.params.arcAmps)) / 70
+  }
+  return s.drive.rpm / speed[s.tool]!
 }
 
 // One stroke moves oil through a check valve. F = pA, travel = displaced volume/A.
@@ -259,7 +294,7 @@ export function pump(s: Station, panel: Station | undefined) {
   const b = panel?.drive.batch
   if (!b || stage(b).tool !== s.tool || b.paused || (s.tool !== 'press' && s.tool !== 'hoist'))
     return 'No workpiece in position'
-  const h = hydraulic[s.tool]
+  const h = s.custom?.ram ?? hydraulic[s.tool]
   const force = h.pressure * h.area
   const travel = h.displacement / h.area
   b.done = Math.min(stage(b).work, b.done + force * travel * 0.85)
@@ -269,17 +304,18 @@ export function pump(s: Station, panel: Station | undefined) {
 export function stepSource(s: Station, r: Sample, ambient: number, dt: number) {
   const d = s.drive
   const run = d.on && d.fuelL > 0 && !d.trip
-  d.rpm = Math.max(0, Math.min(3600, d.rpm + (run ? 2900 : -1800) * dt))
-  if (run || r.watts > 0) {
+  if (s.custom) advanceDrive(s.custom, d, r, dt, 0)
+  else d.rpm = Math.max(0, Math.min(3600, d.rpm + (run ? 2900 : -1800) * dt))
+  if (!s.custom && (run || r.watts > 0)) {
     // Fuel energy at 8.8 kWh/L, 22% conversion plus idling losses.
     const used = (dt * (0.26 + (V * r.amps) / (8800 * 0.22))) / 3600
     d.fuelL = Math.max(0, d.fuelL - used)
     r.heat = 220 + 0.22 * r.watts
-    if (d.rpm > 3500 && !d.lead) r.volts = V
   }
+  if (online(s) && !d.lead) r.volts = V
   cool(d, r.heat, ambient, dt)
   if (d.trip || !d.on) d.overload = Math.max(0, d.overload - 0.16 * dt)
-  if (d.on && !d.fuelL) {
+  if (fuelled(s) && d.on && !d.fuelL) {
     d.on = false
     return true
   }

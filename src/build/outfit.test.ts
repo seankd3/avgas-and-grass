@@ -18,7 +18,9 @@ import { drill } from '../workshop/tools'
 import { equipment, fixture, machineType, requirements, toolId, tools } from './equipment'
 import {
   availableTools,
+  bayFloor,
   consume,
+  inHangar,
   issue,
   nearby,
   packed,
@@ -41,6 +43,9 @@ function rig() {
   const d: Outfit = { model: () => m, home, plane: () => aircraft, held: () => held }
   return { d, m, move: (p: typeof home) => (aircraft = p), hold: (id: string) => (held = id) }
 }
+/** The pilot carries the crate just ordered to the Cub and secures it. */
+const stow = (m: Career) => m.load('shop-' + m.state.outfitSerial)
+
 describe('workshop freight', () => {
   it('requires welding only between two metal frame parts', () => {
     const plate = (material: MaterialId) =>
@@ -55,8 +60,9 @@ describe('workshop freight', () => {
   })
   it('removes wrecked workshop freight from the cabin even without a delivery job', () => {
     const { d, m } = rig()
-    expect(issue(d, home, home, 'bench', true)).toBe(true)
-    expect(issue(d, home, home, 'stock', false)).toBe(true)
+    expect(issue(d, home, home, 'bench')).toBe(true)
+    expect(stow(m)).toBe(true)
+    expect(issue(d, home, home, 'stock')).toBe(true)
     const id = parcels(d).find((c) => c.at === 'aboard')!.spec.id
     m.observe(
       {
@@ -81,10 +87,42 @@ describe('workshop freight', () => {
     const b = place(emptyField(), toolId(t), equipment[t].name, a, pose).build
     expect(machineType(readBuild(b)!.blueprint)).toBe(t)
   })
-  it('checks money and room before charging, counts cargo in the Cub and follows it to a new site', () => {
+  it('sets an order down on the hangar floor, never aboard the Cub', () => {
+    const { d, m } = rig()
+    const drop = { x: 1.5, z: 0 }
+    expect(issue(d, home, drop, 'drill')).toBe(true)
+    const [crate] = parcels(d)
+    expect(crate).toMatchObject({ at: 'ground', x: drop.x, z: drop.z })
+    expect(m.sheet().payloadKg).toBe(0)
+  })
+  it('sells only inside the hangar: 15 m from the bay without a floor plan', () => {
+    const { d } = rig()
+    expect(inHangar(d, { x: 10, z: 10 })).toBe(true)
+    expect(inHangar(d, { x: 40, z: 0 })).toBe(false)
+    expect(issue(d, { x: 40, z: 0 }, home, 'stock')).toMatch(/Spruce Creek hangar/)
+  })
+  it('bounds the hangar by its bay and a short apron at the open door', () => {
+    // A bay 19 m across and 23 m along, centred 36 m left of a strip that runs north.
+    const strip = { x: 0, z: -190, cos: 1, sin: 0 }
+    const floor = bayFloor(strip, { x: -36, z: 186, width: 19, depth: 23 })
+    const bay = { x: -36, z: -4 }
+    expect(floor(bay)).toBe(true)
+    expect(floor({ x: bay.x - 9, z: bay.z + 11 })).toBe(true) // the back corner
+    expect(floor({ x: bay.x + 9.5 + 2, z: bay.z })).toBe(true) // just out of the door
+    expect(floor({ x: bay.x + 9.5 + 4, z: bay.z })).toBe(false) // out on the apron
+    expect(floor({ x: bay.x - 9.5 - 1, z: bay.z })).toBe(false) // behind the back wall
+    expect(floor({ x: bay.x, z: bay.z + 13 })).toBe(false) // beside a side wall
+    expect(floor({ x: 0, z: bay.z })).toBe(false) // the runway centreline
+    // The same bay on a strip turned a quarter turn.
+    const turned = bayFloor({ x: 0, z: 0, cos: 0, sin: 1 }, { x: -36, z: 186, width: 19, depth: 23 })
+    expect(turned({ x: -186, z: -36 })).toBe(true)
+    expect(turned({ x: -36, z: 186 })).toBe(false)
+  })
+  it('checks money before charging, counts cargo in the Cub and follows it to a new site', () => {
     const { d, m, move, hold } = rig()
     const start = m.money
-    expect(issue(d, home, home, 'mill', true)).toBe(true)
+    expect(issue(d, home, home, 'mill')).toBe(true)
+    expect(stow(m)).toBe(true)
     expect(m.money).toBe(start - equipment.mill.price)
     expect(aboard(m.sheet(), [30, 30]).cargo![0].kg).toBe(equipment.mill.kg)
     expect(availableTools(d, home)).toEqual(['mill'])
@@ -92,18 +130,21 @@ describe('workshop freight', () => {
     move(away)
     expect(availableTools(d, home)).toEqual([])
     expect(availableTools(d, away)).toEqual(['mill'])
-    expect(issue(d, away, away, 'stock', true)).toMatch(/Spruce Creek/)
+    expect(issue(d, away, away, 'stock')).toMatch(/Spruce Creek/)
     expect(unpack(d, home, 'outfit:mill')).toMatch(/closer/)
     const parcel = nearby(d, away)[0]
     hold(parcel.spec.id)
     expect(nearby(d, away)).toHaveLength(0)
     move(home)
-    expect(issue(d, home, home, 'mill', true)).toBe(true)
+    expect(issue(d, home, home, 'mill')).toBe(true)
+    expect(stow(m)).toBe(true)
+    // A third mill is set down, but the full Cub has no room for it.
+    expect(issue(d, home, home, 'mill')).toBe(true)
     const snapshot = JSON.stringify(m.state)
-    expect(issue(d, home, home, 'mill', true)).toMatch(/room/)
+    expect(stow(m)).toMatch(/room/)
     expect(JSON.stringify(m.state)).toBe(snapshot)
     m.pay(-m.money, 'Expenses')
-    expect(issue(d, home, home, 'stock', false)).toMatch(/funds/)
+    expect(issue(d, home, home, 'stock')).toMatch(/funds/)
   })
   it('requires a live circuit, reserves stock once and saves the balance', () => {
     const { m, d, move } = rig()
@@ -112,7 +153,8 @@ describe('workshop freight', () => {
     if (n.kind !== 'part') throw Error()
     const cost = requirements(compileAssembly(drill(a, n, 20, 0, 6)))
     expect(cost).toEqual({ needed: ['bench', 'drill'], kg: 1, watts: 450 })
-    expect(issue(d, home, home, 'stock', true)).toBe(true)
+    expect(issue(d, home, home, 'stock')).toBe(true)
+    expect(stow(m)).toBe(true)
     move(away)
     let field = emptyField()
     for (const t of ['bench', 'drill', 'generator'] as const) {
@@ -146,7 +188,8 @@ describe('workshop freight', () => {
   it('ships a drawing as its own snapshot, even if the original is deleted or changed', () => {
     const { m, d, move } = rig()
     const bp = { id: 'workshop:Test', name: 'Test', make: presets['Bolted plates'] }
-    expect(issue(d, home, home, bp, true)).toBe(true)
+    expect(issue(d, home, home, bp)).toBe(true)
+    expect(stow(m)).toBe(true)
     bp.make = presets['Cargo rack']
     const c = parcels(d)[0]
     expect(validParcel(c.spec.id, c)).toBe(true)
@@ -161,8 +204,9 @@ describe('workshop freight', () => {
   })
   it('scales partial stock crate volume and keeps saved equipment across catalog weight or float drift', () => {
     const { m, d } = rig()
-    expect(issue(d, home, home, 'stock', true)).toBe(true)
-    expect(issue(d, home, home, 'drill', false)).toBe(true)
+    expect(issue(d, home, home, 'stock')).toBe(true)
+    expect(stow(m)).toBe(true)
+    expect(issue(d, home, home, 'drill')).toBe(true)
     expect(consume(d, home, [], { needed: ['bench'], watts: 0, kg: 20 })).toBeUndefined()
     const [stockCrate] = parcels(d).filter((c) => c.spec.job === 'outfit:stock')
     expect(stockCrate.spec.kg).toBe(5)
@@ -180,7 +224,7 @@ describe('workshop freight', () => {
       make: () => blueprint('Heavy sled').part('sled', cargoSled({ massKg: 2500 })).assembly,
     }
     m.pay(20000, 'Grant')
-    expect(issue(d, home, home, heavyBp, false)).toBe(true)
+    expect(issue(d, home, home, heavyBp)).toBe(true)
     const heavyCrate = parcels(d).find((c) => c.spec.label === 'Heavy sled')!
     expect(heavyCrate.spec.kg).toBeGreaterThan(2000)
     expect(heavyCrate.spec.m3).toBeGreaterThan(5)

@@ -16,6 +16,7 @@ import { attach, partKit, raycastBuild, raycastField, snapOn } from './attach'
 import { doorsOf, openDoorPose } from './door'
 import { blueprint, bounds, compiledOf, emptyField, fieldFromJSON, fieldToJSON, FIREBOX_KG, halfExtents, place, toWorld } from './state'
 import { orderInfo } from './outfit'
+import { orders, type Show } from './orders'
 import { type WorkshopFile } from './workshop'
 import { shopMachineFootprint } from '../places/machines'
 import type { CustomStrip, PlacedBuild } from './state'
@@ -73,6 +74,12 @@ function rig(
   }
 }
 
+/** The pilot carries the crate just ordered from the hangar floor to the Cub and secures it. */
+function carry(ordered: true | string, career: Career) {
+  expect(ordered).toBe(true)
+  expect(career.load('shop-' + career.state.outfitSerial)).toBe(true)
+}
+
 describe('building in the field', () => {
   test('on-foot repair reads the targeted electrical fault, checks the toolkit and persists only one spend', () => {
     const career = new Career(places, freshState(42), { altitude: flat })
@@ -81,7 +88,7 @@ describe('building in the field', () => {
     let toolbox = false
     const out = { model: () => career, plane: () => plane, home, held: () => undefined, toolbox: () => toolbox }
     const r = rig(undefined, undefined, out)
-    expect(r.field.orders().buy('stock', true)).toBe(true)
+    carry(r.field.orders().buy('stock'), career)
     plane.x += 300
     r.feet.x = plane.x
     const a = addNode(emptyAssembly('power'), partNode('bat', battery({ nominalV: 12, capacityAh: 20, chemistry: 'lead-acid' })))
@@ -123,8 +130,8 @@ describe('building in the field', () => {
     const doc = toDocument(presets['Bolted plates']())
     const r = rig(undefined, { text: JSON.stringify({ slots: [['Bracket', doc]] }) }, out)
     const field = r.field
-    expect(field.orders().buy('bench', true)).toBe(true)
-    expect(field.orders().buy('stock', true)).toBe(true)
+    carry(field.orders().buy('bench'), career)
+    carry(field.orders().buy('stock'), career)
     plane.x += 500
     r.feet.x = plane.x
     const stand = { x: plane.x, z: plane.z - 2 }
@@ -165,7 +172,7 @@ describe('building in the field', () => {
     const out = { model: () => career, plane: () => home, home, held: () => undefined }
     const r = rig(undefined, undefined, out)
     const field = r.field
-    expect(field.orders().buy('mill', false)).toBe(true)
+    expect(field.orders().buy('mill')).toBe(true)
     const mill = { x: r.at.x + 3, z: r.at.z }
     expect(field.api.place('outfit:mill', { ...mill, yaw: 0 })).toMatchObject({ ok: true, id: 'outfit:mill-1' })
     const { width, height, depth } = shopMachineFootprint('milling-machine')
@@ -174,13 +181,13 @@ describe('building in the field', () => {
     expect(solid[0].half).toEqual([width / 2, height / 2, depth / 2])
     expect(solid[0].position.y).toBeCloseTo(29.98 + height / 2, 6)
     // A press 1 m off would have cleared the old folding fixture, but not the mill's knee and head.
-    expect(field.orders().buy('press', false)).toBe(true)
+    expect(field.orders().buy('press')).toBe(true)
     expect(field.api.place('outfit:press', { x: mill.x + 1, z: mill.z, yaw: 0 }).reason).toMatch(/runs into the milling machine/)
     expect(field.api.place('outfit:press', { x: mill.x + 1.4, z: mill.z, yaw: 0 }).ok).toBe(true)
 
     // Oriented footprint overlap: two 2.12 x 1.02 m benches reject a 12 cm X overlap, accept 78 cm Z clearance, and check yawed overlaps.
-    expect(field.orders().buy('bench', false)).toBe(true)
-    expect(field.orders().buy('bench', false)).toBe(true)
+    expect(field.orders().buy('bench')).toBe(true)
+    expect(field.orders().buy('bench')).toBe(true)
     const b0 = { x: r.at.x - 4, z: r.at.z }
     expect(field.api.place('outfit:bench', { ...b0, yaw: 0 })).toMatchObject({ ok: true })
     expect(field.api.place('outfit:bench', { x: b0.x + 2, z: b0.z, yaw: 0 }).reason).toMatch(/runs into the folding workbench/)
@@ -188,8 +195,8 @@ describe('building in the field', () => {
     expect(field.api.place('outfit:bench', { x: b0.x + 1.2, z: b0.z + 0.9, yaw: 0.7 }).reason).toMatch(/runs into the folding workbench/)
     expect(field.api.place('outfit:bench', { x: b0.x, z: b0.z + 1.8, yaw: 0 }).ok).toBe(true)
     // Two benches both rotated 0.7 rad and spaced 2.0 m along their long axis still overlap by 12 cm.
-    expect(field.orders().buy('bench', false)).toBe(true)
-    expect(field.orders().buy('bench', false)).toBe(true)
+    expect(field.orders().buy('bench')).toBe(true)
+    expect(field.orders().buy('bench')).toBe(true)
     const bRot = { x: r.at.x - 4, z: r.at.z - 5, yaw: 0.7 }
     expect(field.api.place('outfit:bench', bRot)).toMatchObject({ ok: true })
     expect(
@@ -197,7 +204,7 @@ describe('building in the field', () => {
     ).toMatch(/runs into the folding workbench/)
 
     // Aiming through an open hydraulic press packs the workbench behind it, and inspecting reports honest machine identity.
-    expect(field.orders().buy('press', false)).toBe(true)
+    expect(field.orders().buy('press')).toBe(true)
     const pressRes = field.api.place('outfit:press', { x: r.at.x, z: r.at.z - 1.52, yaw: 0 })
     const benchRes = field.api.place('outfit:bench', { x: r.at.x, z: r.at.z - 2.9, yaw: 0 })
     expect(pressRes.ok).toBe(true)
@@ -472,7 +479,7 @@ test('the hangar fabricates a working generator from raw stock and a saved drawi
   const shop = { text: workshopFile([['Homemade', toDocument(presets['Skid generator']())]]) }
   const { field } = rig(undefined, shop, { model: () => career, plane: () => home, home, held: () => undefined })
   const desk = field.orders()
-  for (let i = 0; i < 2; i++) expect(desk.buy('stock', false)).toBe(true)
+  for (let i = 0; i < 2; i++) expect(desk.buy('stock')).toBe(true)
   expect(desk.machine('hangar:bench', desk.workshop[0])).toMatch(/Queued/)
   expect(field.orders().site.kg).toBeLessThan(50)
   for (let i = 0; i < 320; i++) field.frame(0.05)
@@ -491,18 +498,7 @@ test('a built generator runs a custom lathe, retains its fuel in freight and res
   const career = new Career(places, freshState(42), { altitude: flat })
   const home = { x: 3000, z: 3000 }
   const plane = { ...home }
-  let can = 1.5
-  const out: Outfit = {
-    model: () => career,
-    plane: () => plane,
-    home,
-    held: () => undefined,
-    drawFuel: (room) => {
-      const n = Math.min(can, room)
-      can -= n
-      return n
-    },
-  }
+  const out: Outfit = { model: () => career, plane: () => plane, home, held: () => undefined }
   const axle = addNode(emptyAssembly('Axle'), partNode('axle', shaft({ diameterMm: 20, lengthM: 0.35 })))
   const shop = {
     text: workshopFile([
@@ -513,8 +509,8 @@ test('a built generator runs a custom lathe, retains its fuel in freight and res
   }
   const { field, feet, camera, store } = rig(undefined, shop, out)
   const { api } = field
-  for (const t of ['bench', 'stock'] as const) expect(field.orders().buy(t, true)).toBe(true)
-  for (const drawing of field.orders().workshop.slice(0, 2)) expect(field.orders().buy(drawing, true)).toBe(true)
+  for (const t of ['bench', 'stock'] as const) carry(field.orders().buy(t), career)
+  for (const drawing of field.orders().workshop.slice(0, 2)) carry(field.orders().buy(drawing), career)
   plane.x += 300
   feet.x = plane.x
   camera.position.x = plane.x
@@ -531,8 +527,12 @@ test('a built generator runs a custom lathe, retains its fuel in freight and res
   const wire = (id: string) => desk.operate(id, { bench, kind: 'heavy' })
   const toggle = (id: string) => desk.operate(id, 'operate')
   expect(toggle(gen)).toMatch(/Tank empty/)
-  desk.operate(gen, 'refuel')
-  expect(can).toBe(0)
+  // Away from the hangar there is no fuel to buy: the pilot pours from a can held over the tank.
+  expect(desk.operate(gen, 'refuel')).toMatch(/fuel can/)
+  const tank = desk.plant.devices.get(gen)!
+  const over = new T.Vector3(tank.pose.x, tank.pose.y + 1.6, tank.pose.z)
+  expect(field.pourTarget(over, new T.Vector3(0, -1, 0))!.add(1.5)).toBeCloseTo(1.5, 6)
+  expect(tank.drive.fuelL).toBeCloseTo(1.5, 6)
   expect(wire(gen)).toMatch(/Connected/)
   expect(wire(lathe)).toMatch(/Connected/)
   toggle(gen)
@@ -571,7 +571,7 @@ test('an unplugged welder still shows its tripped breaker without drawing an arc
   const r = rig(undefined, undefined, { model: () => career, plane: () => home, home, held: () => undefined })
   const { field } = r
   const { api } = field
-  for (const t of ['bench', 'welder'] as const) expect(field.orders().buy(t, false)).toBe(true)
+  for (const t of ['bench', 'welder'] as const) expect(field.orders().buy(t)).toBe(true)
   const bench = api.place('outfit:bench', { x: home.x - 2, z: home.z - 2 }).id!
   const putWelder = () => api.place('outfit:welder', { x: home.x, z: home.z - 2 }).id!
   const welder = putWelder()
@@ -601,7 +601,7 @@ test('a remote cut needs a live lead, survives packing its generator and produce
   )
   const { field, feet, store } = r
   const { api } = field
-  for (const item of ['stock', 'bench', 'lathe', 'generator'] as const) expect(field.orders().buy(item, true)).toBe(true)
+  for (const item of ['stock', 'bench', 'lathe', 'generator'] as const) carry(field.orders().buy(item), career)
   plane.x += 300
   feet.x = plane.x
   const setup = (name: string, dx: number) => {
@@ -716,8 +716,8 @@ describe('a damaged rack takes one new rail', () => {
 
     // Fly in a bench and a crate of stock, and set the bench up beside the rack.
     go(home)
-    expect(r.field.orders().buy('bench', true)).toBe(true)
-    expect(r.field.orders().buy('stock', true)).toBe(true)
+    carry(r.field.orders().buy('bench'), career)
+    carry(r.field.orders().buy('stock'), career)
     go(away)
     expect(r.field.api.place('outfit:bench', { x: away.x + 3, z: away.z, yaw: 0 }).ok).toBe(true)
     expect(career.sheet().payloadKg).toBe(25)
@@ -750,7 +750,7 @@ describe('a damaged rack takes one new rail', () => {
     expect(one.price).toBeLessThan(whole.price)
     // Making it on site means carrying the shop: a 14 kg bench and a 25 kg crate of stock.
     expect(orderInfo('bench').kg + orderInfo('stock').kg).toBe(39)
-    expect(r.field.orders().buy(drawing, true)).toBe(true)
+    carry(r.field.orders().buy(drawing), career)
     expect(career.sheet().payloadKg).toBe(2)
 
     go(away)
@@ -775,12 +775,12 @@ describe('a damaged rack takes one new rail', () => {
     let desk = look('rail-right')
     const orderBp = desk.swaps.find((s) => s.kind === 'drawing')!.order!
     expect(orderBp.id).toMatch(/^part:/)
-    expect(desk.buy(orderBp, true)).toBe(true)
+    carry(desk.buy(orderBp), career)
     expect(career.sheet().payloadKg).toBe(2)
 
     // 2. Stale Workshop quote: changing the drawing under the same name after opening the desk refuses the old swap.
-    expect(r.field.orders().buy('bench', true)).toBe(true)
-    expect(r.field.orders().buy('stock', true)).toBe(true)
+    carry(r.field.orders().buy('bench'), career)
+    carry(r.field.orders().buy('stock'), career)
     go(away)
     r.store.builds = [damagedRack({ x: away.x, z: away.z - 3 })]
     expect(r.field.api.place('outfit:bench', { x: away.x + 3, z: away.z, yaw: 0 }).ok).toBe(true)
@@ -864,7 +864,7 @@ describe('a damaged rack takes one new rail', () => {
 
     // One crate of stock flown in: no bench and no drawing, where the Workshop rail still needs a bench.
     go(home)
-    expect(r.field.orders().buy('stock', true)).toBe(true)
+    carry(r.field.orders().buy('stock'), career)
     go(away)
     const firstDesk = look('rail-right')
     desk = firstDesk
@@ -926,7 +926,7 @@ describe('a damaged rack takes one new rail', () => {
     const weak = look('rail-left', -1).inspect!
     expect(weak.braced).toBe(true)
     go(home)
-    expect(r.field.orders().buy('bench', true)).toBe(true)
+    carry(r.field.orders().buy('bench'), career)
     go(away)
     expect(r.field.api.place('outfit:bench', { x: away.x + 3, z: away.z, yaw: 0 }).ok).toBe(true)
     desk = look('rail-left', -1)
@@ -943,7 +943,7 @@ describe('a damaged rack takes one new rail', () => {
   test('a stale, replayed or restored brace callback spends no stock, and a malformed saved record offers none', () => {
     const { career, r, sky, go, home, away, rack, look } = setup()
     go(home)
-    expect(r.field.orders().buy('stock', true)).toBe(true)
+    carry(r.field.orders().buy('stock'), career)
     go(away)
     const original = damagedRack({ x: away.x, z: away.z - 3 })
     r.store.builds = [original]
@@ -1456,7 +1456,7 @@ describe('the controller on foot', () => {
     const out: Outfit = { model: () => career, plane: () => home, held: () => undefined, home }
     const r = rig(undefined, undefined, out)
     r.feet.set(home.x, 30, home.z)
-    expect(r.field.orders().buy('generator', false)).toBe(true)
+    expect(r.field.orders().buy('generator')).toBe(true)
     const genPos = { x: home.x, z: home.z - 1.5 }
     const placed = r.field.api.place('outfit:generator', { ...genPos, yaw: 0 })
     expect(placed.ok).toBe(true)
@@ -1484,6 +1484,72 @@ describe('the controller on foot', () => {
     expect(ready!.add(10)).toBeCloseTo(4 - (startFuel + 1), 4)
     expect(station.drive.fuelL).toBeCloseTo(4, 4)
     expect(r.field.pourTarget(eye, down)).toBeUndefined()
+    r.field.dispose()
+  })
+})
+
+describe('work orders', () => {
+  test('go back one page at a time, set orders on the floor, list only local freight and leave the machines to the hands', () => {
+    const career = new Career(places, freshState(42), { altitude: flat })
+    const home = { x: 3000, z: 3000 }
+    const out: Outfit = { model: () => career, plane: () => home, home, held: () => undefined }
+    const r = rig(undefined, undefined, out)
+    let shown = { title: '', copy: '', choices: [] as [string, () => void][], back: undefined as (() => void) | undefined }
+    const show: Show = (title, copy, choices, back) => (shown = { title, copy, choices, back })
+    const captions = () => shown.choices.map(([c]) => c)
+    const pick = (start: string) => {
+      const choice = shown.choices.find(([c]) => c.startsWith(start))
+      if (!choice) throw Error(start + ' not in ' + captions().join(', '))
+      choice[1]()
+    }
+    orders(r.field, out, show, () => {})
+    expect(shown.title).toBe('Field workshop')
+    expect(shown.back).toBeUndefined()
+    // B or Escape on a page goes up one page, not out of the clipboard.
+    pick('Order equipment')
+    pick('Drill press')
+    expect(captions()).toEqual(['Order', 'Back'])
+    shown.back!()
+    expect(shown.title).toBe('Spruce Creek stores')
+    shown.back!()
+    expect(shown.title).toBe('Field workshop')
+    // An order is set down on the floor ahead: the pilot carries it to the Cub.
+    for (const item of ['Folding workbench', 'Generator', 'Workshop stock']) {
+      pick('Order equipment')
+      pick(item)
+      pick('Order')
+      expect(shown.copy).toContain(item + ' set down ahead')
+    }
+    expect(parcels(out).map((c) => c.at)).toEqual(['ground', 'ground', 'ground'])
+    expect(career.sheet().payloadKg).toBe(0)
+    // The freight sheet lists what is here and aboard, never a bearing to something across the map.
+    const stock = parcels(out).find((c) => c.spec.job === 'outfit:stock')!
+    stock.x += 900
+    pick('Freight')
+    expect(shown.copy).toContain('Folding workbench')
+    expect(shown.copy).toContain('Crate here')
+    expect(shown.copy).not.toContain('Workshop stock')
+    expect(shown.copy).not.toMatch(/km|°/)
+    shown.back!()
+    // A machine's page is a plain status and its cords: started, stopped, pumped and fuelled by hand.
+    const gen = r.field.api.place('outfit:generator', { x: home.x, z: home.z - 2 })
+    expect(gen.ok, gen.reason).toBe(true)
+    orders(r.field, out, show, () => {})
+    pick('Power & machinery')
+    pick('Generator №')
+    shown.back!()
+    expect(shown.title).toBe('Power & machinery')
+    pick('Generator №')
+    expect(shown.copy).toMatch(/^Stopped\n/)
+    expect(shown.copy).toContain('Tank about half')
+    expect(shown.copy).not.toMatch(/\d (V|A|W|°C)\b|rpm|breaker heat|lead loss|inverter/)
+    expect(captions().some((c) => /Pump|Start|Stop|Test run|Fill from|Reset/.test(c))).toBe(false)
+    // In the hangar, standing at the tank, hangar fuel can still be bought.
+    pick('Buy hangar fuel')
+    expect(shown.copy).toContain('Tank full')
+    expect(captions().some((c) => c.startsWith('Buy hangar fuel'))).toBe(false)
+    shown.back!()
+    expect(shown.title).toBe('Field workshop')
     r.field.dispose()
   })
 })

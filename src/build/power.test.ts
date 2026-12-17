@@ -27,7 +27,7 @@ const shaft = {
 function rig(list: Tool[]) {
   let m = new Career(places, freshState(32), { altitude: flat })
   const out: Outfit = { model: () => m, plane: () => home, held: () => undefined, home }
-  issue(out, home, at, 'stock', false)
+  issue(out, home, at, 'stock')
   let field: FieldState = emptyField()
   for (const [i, t] of list.entries())
     field = place(field, toolId(t), t, fixture(t), { ...at, x: at.x + i * 1.8, y: 0, yaw: 0 }).field
@@ -145,15 +145,9 @@ it('keeps buses isolated, coasts on disconnect and remembers fuel through a pack
   expect(r.unit(2).drive.fuelL).toBe(0)
   expect(r.read(1).volts).toBe(0)
   expect(r.toggle(2)).toMatch(/empty/)
-  expect(r.p.command(at, r.ids[2], 'refuel')).toMatch(/can/)
-  let litres = 1.5
-  r.out.drawFuel = (room) => {
-    const amount = Math.min(litres, room)
-    litres -= amount
-    return amount
-  }
-  r.p.command(at, r.ids[2], 'refuel')
-  expect(litres).toBe(0)
+  // Out in the field the tank only fills from a can poured by hand.
+  expect(r.p.command(at, r.ids[2], 'refuel')).toMatch(/fuel can/)
+  r.unit(2).drive.fuelL = 1.5
   const c = packTool(r.out.model(), 'generator', at, r.unit(2).drive)
   expect(c.spec.kg).toBeCloseTo(27 - 0.5 * 0.72)
   r.save()
@@ -162,7 +156,7 @@ it('keeps buses isolated, coasts on disconnect and remembers fuel through a pack
 })
 it('runs the same stages on permanent hangar mains and resumes after reload', () => {
   const r = rig([])
-  issue(r.out, home, home, 'stock', false)
+  issue(r.out, home, home, 'stock')
   expect(r.p.start(home, mains, shaft)).toMatch(/Queued/)
   r.run(1)
   const b = r.p.devices.get(mains)!.drive.batch!
@@ -175,7 +169,7 @@ it('runs the same stages on permanent hangar mains and resumes after reload', ()
 })
 it('uses real ram work and requires individual pump strokes without electrical power', () => {
   const r = rig(['bench', 'hoist', 'press'])
-  issue(r.out, home, at, 'stock', false)
+  issue(r.out, home, at, 'stock')
   const lift = {
     ...shaft,
     make: () =>
@@ -280,6 +274,22 @@ it('charges the Spruce Creek base fuel price when refuelling a generator in the 
   const rate = r.out.model().fuelPrice(r.out.model().base.id)!
   expect(r.p.command(home, gen.build.id, 'refuel')).toMatch(/4\.00 L/)
   expect(before - r.out.model().money).toBeCloseTo(Math.round(3 * rate * 100) / 100, 2)
+})
+
+it('sells hangar fuel only inside the hangar, standing at the tank', () => {
+  const r = rig([])
+  // The runway, 40 m from the bay: close enough for the old 65 m aura, but outside the hangar.
+  const runway = { x: home.x + 40, z: home.z }
+  const gen = place(emptyField(), toolId('generator'), 'generator', fixture('generator'), { ...runway, y: 0, yaw: 0 })
+  r.out.model().state.builds = [...gen.field.builds]
+  r.p.sync(r.out.model().state.builds)
+  r.p.devices.get(gen.build.id)!.drive.fuelL = 1
+  const before = r.out.model().money
+  expect(r.p.command(runway, gen.build.id, 'refuel')).toMatch(/fuel can/)
+  expect(r.out.model().money).toBe(before)
+  // Fixed hangar machines are worked only from the hangar floor, not from the runway.
+  expect(r.p.local(runway).some((s) => s.fixed)).toBe(false)
+  expect(r.p.local(home).some((s) => s.fixed)).toBe(true)
 })
 
 it('mounts one constant welding arc PointLight at startup and lights it only during an active weld', async () => {

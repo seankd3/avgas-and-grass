@@ -24,6 +24,7 @@ import { drainSump } from './player/sump'
 import type { Exposure } from './player/survival'
 import { createField } from './build'
 import { orders } from './build/orders'
+import { bayFloor } from './build/outfit'
 import { WORKSHOP_KEY } from './build/workshop'
 import { contact } from './wilderness/water'
 import { hangarBay } from './places/hangar'
@@ -328,7 +329,8 @@ const outfit = {
   home: hangarAt,
   held: onFoot.heldFreight,
   toolbox: onFoot.hasToolbox,
-  drawFuel: onFoot.drawFuel,
+  // The bay itself, or its open door: not the runway or the apron beyond it.
+  inHangar: bayFloor(strips[0], hangarBay),
   hangarPose(x: number, z: number, turns: number) {
     const strip = strips[0]
     return {
@@ -731,6 +733,7 @@ function dialog(
 }
 let backToPause = false
 function dismiss() {
+  if (modal === 'orders' && ordersBack) return ordersBack()
   const paused = modal === 'help' && backToPause
   resume()
   if (paused) pause()
@@ -789,9 +792,18 @@ function help() {
     [['Back', dismiss]],
   )
 }
+// Where B or Escape goes from the work order page on show: one page up, or out from the first page.
+let ordersBack: (() => void) | undefined
 function workOrders() {
-  orders(field, outfit, (title, detail, choices) =>
-    dialog('orders', 'Workshop  /  Work orders', title, detail, choices), resume)
+  orders(
+    field,
+    outfit,
+    (title, detail, choices, back) => {
+      dialog('orders', 'Workshop  /  Work orders', title, detail, choices)
+      ordersBack = back
+    },
+    resume,
+  )
 }
 function pause() {
   if (modal || mode === 'home') return

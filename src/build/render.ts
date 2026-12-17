@@ -101,16 +101,16 @@ function shapeGeometry(p: FlatPart): T.BufferGeometry {
 
 /** A part's geometry posed in its assembly, with its atlas panel and stock colour baked in. */
 function partGeometry(p: FlatPart, origin?: FlatPart['pose']): T.BufferGeometry {
-  const details=casting(p.spec)
-  if(details){
-    const pieces=details.map(({g,shade})=>tint(g,{finish:finish.paint,color:paints[shade]}))
-    const result=mergeGeometries(pieces)!
-    for(const g of pieces)g.dispose()
-    return posePart(result,p,origin)
+  const details = casting(p.spec)
+  if (details) {
+    const pieces = details.map(({ g, shade }) => tint(g, { finish: finish.paint, color: paints[shade] }))
+    const result = mergeGeometries(pieces)!
+    for (const g of pieces) g.dispose()
+    return posePart(result, p, origin)
   }
-  return posePart(tint(shapeGeometry(p),look(p)),p,origin)
+  return posePart(tint(shapeGeometry(p), look(p)), p, origin)
 }
-function tint(g0:T.BufferGeometry,lk:Look){
+function tint(g0: T.BufferGeometry, lk: Look) {
   const g = g0.index ? g0.toNonIndexed() : g0
   if (g !== g0) g0.dispose()
   panelUV(lk.finish, g.getAttribute('uv') as T.BufferAttribute)
@@ -128,7 +128,7 @@ function tint(g0:T.BufferGeometry,lk:Look){
   g.setAttribute('color', new T.BufferAttribute(col, 3))
   return g
 }
-function posePart(g:T.BufferGeometry,p:FlatPart,origin?:FlatPart['pose']){
+function posePart(g: T.BufferGeometry, p: FlatPart, origin?: FlatPart['pose']) {
   const m = new T.Matrix4().compose(
     new T.Vector3(...p.pose.position),
     new T.Quaternion(...p.pose.quaternion),
@@ -206,7 +206,7 @@ export function createFieldRenderer(scene: T.Scene) {
     group.rotation.y = b.pose.yaw
     const doors = doorsOf(c)
     const tool = machineType(b.blueprint)
-    const g = tool ? machine(tool) : merged(c.parts.filter((p) => solid(p) && !turns(p) && !sock(p) && !doors.has(p.path)),b.drive?c:undefined)
+    const g = tool ? machine(tool) : merged(c.parts.filter((p) => solid(p) && !turns(p) && !sock(p) && !doors.has(p.path)), b.drive ? c : undefined)
     if (g) {
       const m = new T.Mesh(tool ? g : own(g), stock)
       m.castShadow = m.receiveShadow = true
@@ -298,7 +298,7 @@ export function createFieldRenderer(scene: T.Scene) {
     if (tool) return machine(tool)
     let g = ghostGeometry.get(key)
     if (!g) {
-      g = merged(c.parts.filter(solid),drawingTool(c)?c:undefined) ?? new T.BufferGeometry()
+      g = merged(c.parts.filter(solid), drawingTool(c) ? c : undefined) ?? new T.BufferGeometry()
       ghostGeometry.set(key, own(g))
     }
     return g
@@ -467,5 +467,3 @@ export function solidsOf(c: CompiledAssembly, b: PlacedBuild): Solid[] {
   }
   return out
 }
-
-export type FieldRenderer = ReturnType<typeof createFieldRenderer>

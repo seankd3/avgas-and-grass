@@ -267,7 +267,7 @@ it('queues and starts a self-powered engine lathe without needing a generator', 
   const home = { x: places[0].x, z: places[0].z }
   const at = { x: 2000, z: 2000 }
   const out: Outfit = { model: () => m, plane: () => home, held: () => undefined, home }
-  issue(out, home, at, 'stock', false)
+  issue(out, home, at, 'stock')
   const lathe = {
     ...presets['Bench turning lathe'](),
     nodes: presets['Bench turning lathe']().nodes.map((n) =>

@@ -632,11 +632,6 @@ function describe(
       : was === 'running' || was === 'stalled'
         ? 'stalled'
         : 'stopped'
-  if (run.struck) {
-    run.phase = 'struck'
-    if (!run.symptom) run.symptom = 'Piston struck the head at top dead centre'
-    return
-  }
   const leaky = cycles.some((c) => c.leak > 0.25)
   if (running) {
     const misfiring = cycles.some((c) => c.misfire > 0.08)

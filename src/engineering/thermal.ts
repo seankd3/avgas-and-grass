@@ -15,7 +15,10 @@ import { fail, type MachineState } from './state'
 
 const SIGMA = 5.670374e-8
 const H_INSIDE = 8
-export const windFilm = (v: number) => 10.45 - Math.max(0, v) + 10 * Math.sqrt(Math.max(0, v))
+export const windFilm = (v: number) => {
+  const w = Math.max(0, v)
+  return 10.45 - Math.min(25, w) + 10 * Math.sqrt(w)
+}
 const radiative = (a: number, b: number) => 4 * 0.85 * SIGMA * ((a + b) / 2 + 273.15) ** 3
 
 export function stepThermal(model: MachineModel, state: MachineState, dt: number, env: Env) {

@@ -3,6 +3,7 @@ import R from '@dimforge/rapier3d-compat'
 import * as E from '../engineering'
 import { join, pullTest } from './joins'
 import { presets, stock, resize } from './design'
+import { cluster } from './dock'
 import { Trial } from './trial'
 beforeAll(async () => {
   await R.init()
@@ -89,4 +90,63 @@ it('rejects a hub or clamped surface displaced along its axis', () => {
   expect(() =>
     pullTest(E.compileAssembly(plates), 'plate-a', 'plate-b', [500, 0, 0], E.defaultEnv()),
   ).toThrow(/separated/)
+})
+
+it('compiles all vehicle presets cleanly into connected structures', () => {
+  const structural = new Set<E.Behavior>(['fixed', 'fastened', 'hinge', 'slider'])
+  for (const name of [
+    'Trail buggy',
+    'Lift truck',
+    'Bush trailer',
+    'Lake skimmer',
+    'Survey glider',
+    'Lifter',
+  ] as const) {
+    const a = presets[name]()
+    expect(E.compileAssembly(a).issues, name).toEqual([])
+    const seen = new Set([a.nodes[0].id])
+    const queue = [a.nodes[0].id]
+    while (queue.length) {
+      const id = queue.pop()!
+      for (const c of a.connections) {
+        if (!structural.has(c.behavior)) continue
+        const other = c.a.node === id ? c.b.node : c.b.node === id ? c.a.node : undefined
+        if (other && !seen.has(other)) seen.add(other), queue.push(other)
+      }
+    }
+    expect([...seen].sort(), name).toEqual(a.nodes.map((n) => n.id).sort())
+    if (name !== 'Lift truck' && name !== 'Bush trailer') {
+      expect(cluster(a, a.nodes[0].id).sort(), name).toEqual(a.nodes.map((n) => n.id).sort())
+    }
+  }
+})
+
+it('sinks open hollow tubing in water and ignores thick structural plates as aero surfaces', () => {
+  const tube = E.blueprint('Hollow')
+    .part('tube', E.squareTube({ sideMm: 100, wallMm: 2, lengthM: 1, material: 'al-6061-t6' }))
+    .assembly
+  const wet = new Trial(E.createMachineRuntime(tube), 'water')
+  try {
+    for (let i = 0; i < 240; i++) wet.tick({ power: false, steer: 0, pitch: 0, brake: false })
+    expect(wet.body.worldCom().y).toBeLessThan(-1)
+  } finally {
+    wet.dispose()
+  }
+
+  const slab = E.blueprint('Deck')
+    .part('bed', E.sheetPlate({ widthM: 2, heightM: 1, thicknessMm: 22, material: 'birch-ply' }))
+    .assembly
+  const neutral = new Trial(E.createMachineRuntime(slab), 'air')
+  const pitched = new Trial(E.createMachineRuntime(slab), 'air')
+  try {
+    for (let i = 0; i < 60; i++) {
+      neutral.tick({ power: false, steer: 0, pitch: 0, brake: false })
+      pitched.tick({ power: false, steer: 1, pitch: 1, brake: false })
+    }
+    expect(pitched.body.worldCom().y).toBeCloseTo(neutral.body.worldCom().y, 4)
+    expect(pitched.body.worldCom().z).toBeCloseTo(neutral.body.worldCom().z, 4)
+  } finally {
+    neutral.dispose()
+    pitched.dispose()
+  }
 })

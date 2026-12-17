@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'vitest'
 import { compileAssembly, createMachineRuntime, type Probe, woodStoveShelterBlueprint } from './index'
+import { windFilm } from './thermal'
 
 describe('wood-stove shelter', () => {
+  test('wind convection stays monotonic past 25 m/s', () => {
+    expect(windFilm(60)).toBeGreaterThan(windFilm(25))
+    expect(windFilm(100)).toBeGreaterThan(windFilm(60))
+  })
   test('it compiles clean and stands on its four posts', () => {
     const c = compileAssembly(woodStoveShelterBlueprint())
     expect(c.issues).toEqual([])

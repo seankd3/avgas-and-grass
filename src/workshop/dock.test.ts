@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import * as E from '../engineering'
-import { alternatives, boltFor, cluster, dock, findDock, link, linkBehavior, pullApart, rejoin } from './dock'
+import { alternatives, boltFor, cluster, dock, findDock, link, linkBehavior, openPort, pullApart, rejoin } from './dock'
 import { stock } from './design'
 
 /** Carry a node to within a few millimetres and a few degrees of a pose, as a hand would. */
@@ -94,6 +94,27 @@ it('pulls a carried part off its joints, but lets faces slide and units move who
   const slid = E.setPose(box, 'top', E.pose([0.05, 0.01, 0.02]))
   expect(pullApart(slid, ['top']).detached).toEqual([])
   expect(pullApart(E.setPose(box, 'top', E.pose([0, 0.02, 0])), ['top']).detached).toHaveLength(1)
+  // Sliding a face-joined part far past the host plate detaches it.
+  expect(pullApart(E.setPose(box, 'top', E.pose([1.5, 0.01, 0])), ['top']).detached).toHaveLength(1)
+
+  // Multiple parts can dock onto the same open mounting face.
+  const deck = E.sheetPlate({ widthM: 1, heightM: 0.6, thicknessMm: 10, material: 'al-6061-t6' })
+  let bench = E.blueprint('Deck')
+    .part('bed', deck)
+    .part('a', E.toggleSwitch(), [-0.15, 0.02, 0])
+    .part('b', E.toggleSwitch(), [0.15, 0.02, 0]).assembly
+  const d1 = findDock(bench, 'a', bench.nodes[1].pose, 0.05)!
+  expect(d1.target).toEqual({ node: 'bed', port: 'top' })
+  bench = dock(bench, d1)
+  const d2 = findDock(bench, 'b', bench.nodes[2].pose, 0.05)!
+  expect(d2.target).toEqual({ node: 'bed', port: 'top' })
+  bench = dock(bench, d2)
+  expect(E.compileAssembly(bench).issues).toEqual([])
+  // Sliding a mounted part laterally across a thin plate must not flip it onto bed.bottom.
+  const aPose = bench.nodes.find((n) => n.id === 'a')!.pose
+  expect(findDock(bench, 'a', E.pose(E.add(aPose.position, [0.04, 0, 0]), aPose.quaternion), 0.05)).toBeUndefined()
+  // Engine seat faces remain single-use, never open mounting faces.
+  expect(openPort(E.portOf(E.cylinderBarrel({}), 'seat')!)).toBe(false)
 
   // Dragging a fixed flywheel axially off its crank journal detaches the joint.
   const fw = kit.nodes.find((n) => n.id === 'flywheel')!

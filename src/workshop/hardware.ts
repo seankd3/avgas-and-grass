@@ -225,7 +225,38 @@ export function hardware(
         b.port.pitchRadiusM!,
       )
       if (path) {
-        mesh(group, path, finish('natural-rubber')).name = 'belt'
+        const belt = mesh(group, path, finish('natural-rubber'))
+        belt.name = 'belt'
+        const matA = new T.Matrix4(),
+          matB = new T.Matrix4(),
+          prevPosA = new T.Vector3(...a.position),
+          prevPosB = new T.Vector3(...b.position),
+          prevNormA = new T.Vector3(...a.normal),
+          posA = new T.Vector3(),
+          posB = new T.Vector3(),
+          normA = new T.Vector3()
+        updates.push(() => {
+          local(matA, a)
+          local(matB, b)
+          posA.fromArray(a.port.position).applyMatrix4(matA)
+          posB.fromArray(b.port.position).applyMatrix4(matB)
+          normA.fromArray(a.port.normal).transformDirection(matA)
+          if (
+            posA.distanceToSquared(prevPosA) <= 1e-12 &&
+            posB.distanceToSquared(prevPosB) <= 1e-12 &&
+            normA.distanceToSquared(prevNormA) <= 1e-12
+          )
+            return
+          prevPosA.copy(posA)
+          prevPosB.copy(posB)
+          prevNormA.copy(normA)
+          const next = beltGeometry(posA, posB, normA, a.port.pitchRadiusM!, b.port.pitchRadiusM!)
+          if (next) {
+            belt.geometry.dispose()
+            belt.geometry = next
+            belt.visible = true
+          } else belt.visible = false
+        })
         model.add(group)
         continue
       }
@@ -240,7 +271,11 @@ export function hardware(
     }
     if (link.source.fastener) fastening(group, finish, link.source.fastener, a, b)
     else if (link.behavior === 'slider' && a.port.kind === 'face') {
-      const extend = carriage(group, finish, a, b)
+      const rail = (e: End) =>
+        (e.part.spec.type === 'linear-rail' || e.part.spec.type === 'hydraulic-slide') && e.port.id === 'track'
+      const swap = rail(a) && !rail(b)
+      owner = swap ? b : a
+      const extend = carriage(group, finish, swap ? b : a, swap ? a : b)
       if (extend) updates.push(extend)
     } else if (
       link.behavior === 'hinge' ||

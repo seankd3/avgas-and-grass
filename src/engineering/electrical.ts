@@ -160,8 +160,9 @@ export function stepElectrical(model: MachineModel, state: MachineState, dt: num
       case 'solar': {
         const T = temp(e.part)
         const iph = s.iscA * (env.sunIrradiance / 1000) * (1 + 0.0005 * (T - 25))
-        const voc = s.vocV * (1 - 0.0037 * (T - 25))
-        const vk = s.vmpV * (1 - 0.0037 * (T - 25))
+        const thermalFactor = Math.max(0.1, 1 - 0.0037 * (T - 25))
+        const voc = s.vocV * thermalFactor
+        const vk = s.vmpV * thermalFactor
         // Below the knee a weak slope off the short-circuit current; above it falling to zero at Voc.
         const g1 = (0.08 * iph) / vk + 1e-6
         const ik = iph - g1 * vk

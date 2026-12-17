@@ -247,6 +247,10 @@ export function buildModel(compiled: CompiledAssembly): MachineModel {
       }
     }
     const ra = wa.port.pitchRadiusM ?? 0, rb = wb.port.pitchRadiusM ?? 0
+    if (ra <= 0 || rb <= 0) {
+      issues.push(`${c.id}: drive coupling has non-positive pitch radius`)
+      continue
+    }
     // Spin about each port's own axis, expressed in its group's axis.
     const sa = Math.sign(dot(wa.normal, groups[ga].axis) || 1)
     const sb = Math.sign(dot(wb.normal, groups[gb].axis) || 1)

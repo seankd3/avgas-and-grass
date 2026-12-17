@@ -2,6 +2,16 @@ import R from '@dimforge/rapier3d-compat'
 import { Quaternion, Vector3 } from 'three'
 import * as E from '../engineering'
 
+const sBaseRot = new Quaternion()
+const sChildRot = new Quaternion()
+const sDir = new Vector3()
+const sPoint = new Vector3()
+const sZero = new Vector3()
+const sRelVel = new Vector3()
+const sBaseVel = new Vector3()
+const sImpulse = new Vector3()
+const isRail = (t: E.PartType) => t === 'linear-rail' || t === 'hydraulic-slide'
+
 // Fixed links form rigid islands. The first end of each moving joint
 // leaves the jig along with everything bolted or welded to it.
 export function chassis(world: R.World, c: E.CompiledAssembly) {
@@ -13,7 +23,12 @@ export function chassis(world: R.World, c: E.CompiledAssembly) {
       b = group(link.b.part)
     if (a !== b) parent.set(a, b)
   }
-  const moving = c.connections.filter((l) => l.behavior === 'hinge' || l.behavior === 'slider')
+  const isRailTrack = (end: E.FlatEnd) => isRail(c.byPath.get(end.part)!.spec.type) && end.port === 'track'
+  const moving = c.connections
+    .filter((l) => l.behavior === 'hinge' || l.behavior === 'slider')
+    .map((l) =>
+      l.behavior === 'slider' && isRailTrack(l.a) && !isRailTrack(l.b) ? { ...l, a: l.b, b: l.a } : l,
+    )
   const mount = new Map<string, string>()
   for (const l of moving) {
     const a = group(l.a.part),
@@ -63,7 +78,7 @@ export function chassis(world: R.World, c: E.CompiledAssembly) {
     if (hinge) continue
     const slide = joint as R.PrismaticImpulseJoint
     const rail = target.spec
-    if ((rail.type !== 'linear-rail' && rail.type !== 'hydraulic-slide') || l.b.port !== 'track') continue
+    if (!isRail(rail.type) || l.b.port !== 'track') continue
     if (
       follower.spec.type === 'linear-carriage' &&
       (l.a.port !== 'track' ||
@@ -95,23 +110,17 @@ export function chassis(world: R.World, c: E.CompiledAssembly) {
       stroke: 0,
       pressure: 0,
       tick(valve: number, dt: number) {
-        const dir = axis.clone().applyQuaternion(new Quaternion().copy(base.rotation()))
-        const point = anchor
-          .clone()
-          .applyQuaternion(new Quaternion().copy(child.rotation()))
-          .add(child.translation())
-        const zero = anchor
-          .clone()
-          .applyQuaternion(new Quaternion().copy(base.rotation()))
-          .add(base.translation())
-        this.stroke = point.clone().sub(zero).dot(dir) + offset + half
+        sBaseRot.copy(base.rotation())
+        sChildRot.copy(child.rotation())
+        sDir.copy(axis).applyQuaternion(sBaseRot)
+        sPoint.copy(anchor).applyQuaternion(sChildRot).add(child.translation())
+        sZero.copy(anchor).applyQuaternion(sBaseRot).add(base.translation())
+        this.stroke = sRelVel.subVectors(sPoint, sZero).dot(sDir) + offset + half
         if (!pump) return
         // A single acting jack can push, hold or bleed down under load.
         // The relief valve caps force and pump displacement caps extension speed.
-        const speed = new Vector3()
-          .copy(child.velocityAtPoint(point))
-          .sub(base.velocityAtPoint(point))
-          .dot(dir)
+        sRelVel.copy(child.velocityAtPoint(sPoint)).sub(sBaseVel.copy(base.velocityAtPoint(sPoint)))
+        const speed = sRelVel.dot(sDir)
         const flow = Number(pump.spec.params.flowLpm) / 60000
         const limit = Number(pump.spec.params.reliefMPa) * 1e6 * area
         const mass = 1 / (child.invMass() + base.invMass())
@@ -120,9 +129,9 @@ export function chassis(world: R.World, c: E.CompiledAssembly) {
         fill = E.clamp(Math.min(fill + (valve * flow * dt) / area, this.stroke + 0.004), 0, half * 2)
         const force = E.clamp(((((fill - this.stroke) * 0.35) / dt - speed) * mass * 0.85) / dt, 0, limit)
         this.pressure = force / area / 1e6
-        const impulse = dir.multiplyScalar(force * dt)
-        child.applyImpulseAtPoint(impulse, point, true)
-        base.applyImpulseAtPoint(impulse.negate(), point, true)
+        sImpulse.copy(sDir).multiplyScalar(force * dt)
+        child.applyImpulseAtPoint(sImpulse, sPoint, true)
+        base.applyImpulseAtPoint(sImpulse.negate(), sPoint, true)
       },
     }
     lifts.push(lift)

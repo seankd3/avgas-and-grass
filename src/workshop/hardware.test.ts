@@ -250,6 +250,10 @@ it('tracks a pump and breaker mounted on the moving lift in a field trial', asyn
     ['pump', 'base', 0.162, 0.18],
     ['breaker', 'mount', 0.127, -0.18],
   ] as const) {
+    for (const c of assembly.connections.filter(
+      (c) => c.behavior === 'fixed' && (c.a.node === node || c.b.node === node),
+    ))
+      assembly = E.disconnect(assembly, c.id)
     assembly = E.setPose(assembly, node, E.pose([-1.38, y, z]))
     assembly = E.connect(assembly, {
       behavior: 'fixed',
@@ -416,6 +420,20 @@ it('seats the winch motor heads above the plate and both locknuts below it', () 
     expect(bounds('head').min.y).toBeGreaterThan(0.004)
     expect(bounds('locknut').max.y).toBeLessThan(-0.004)
   }
+  clearMeshes(model)
+})
+
+it('keeps belt geometry stable while pulleys spin in place and rebuilds when a pulley moves', () => {
+  const { c, model, parts, update } = rig(presets['Belt drill']())
+  const belt = model.getObjectByName('belt') as T.Mesh
+  const initial = belt.geometry
+  const pulley = parts.get(c.connections.find((l) => l.behavior === 'belt')!.a.part)!
+  pulley.rotateX(0.7)
+  update()
+  expect(belt.geometry).toBe(initial)
+  pulley.position.y += 0.05
+  update()
+  expect(belt.geometry).not.toBe(initial)
   clearMeshes(model)
 })
 

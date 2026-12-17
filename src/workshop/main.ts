@@ -16,7 +16,7 @@ import type { Field } from './ground'
 import { equipment } from '../build/equipment'
 import { inspectDrive, describe } from '../build/homebuilt'
 import { dynamometer } from './dynamometer'
-import { alternatives, cluster, dock, findDock, link, linkTargets, pullApart, rejoin } from './dock'
+import { alternatives, cluster, dock, findDock, link, linkTargets, openPort, pullApart, rejoin } from './dock'
 import { type Mark, viewport } from './view'
 
 const $ = (id: string) => document.getElementById(id)!
@@ -132,7 +132,7 @@ function marks(id?: string): Mark[] {
       E.nodePorts(n).map((p) => ({
         ref: { node: n.id, port: p.id },
         at: E.portFrame(n.pose, p).position,
-        free: !used.has(n.id + '.' + p.id),
+        free: openPort(p) || !used.has(n.id + '.' + p.id),
       })),
     )
 }
@@ -310,6 +310,7 @@ function edit(next: E.Assembly, selection: string[] = [], reframe = false, recor
   remember()
 }
 function load(next: E.Assembly, course: Course = 'bench') {
+  if (testing || loading) return
   site.value = course
   edit(next, [], true)
 }
@@ -1006,8 +1007,7 @@ file.onchange = async () => {
   file.value = ''
   if (f.size > 500000) return message('Drawing exceeds 500 kB', true)
   try {
-    const d = E.deserializeAssembly(await f.text())
-    if (!testing) load(d)
+    load(E.deserializeAssembly(await f.text()))
   } catch (e) {
     message(String(e), true)
   }

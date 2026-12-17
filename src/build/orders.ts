@@ -4,7 +4,7 @@ import { label, range, type Action } from './plant'
 import { describe, rpm } from './homebuilt'
 import { fuelled, leads, manual, off, reach, stage, steps, tankL, type Station } from './power'
 import { equipment, needsMachining, requirements, tools, workList, type Job } from './equipment'
-import { atPlane, orderInfo, parcels, shortage, type Order, type Outfit } from './outfit'
+import { atPlane, homeFuelPrice, orderInfo, parcels, shortage, type Order, type Outfit } from './outfit'
 
 type Choice = [string, () => void]
 type Show = (title: string, copy: string, choices: Choice[]) => void
@@ -167,7 +167,12 @@ export function orders(
     if (fuelled(s)) {
       line.push('Tank ' + d.fuelL.toFixed(3) + ' / ' + tankL + ' L' + (s.custom ? '' : ' · 1.5 kW inverter'))
       if (!d.on)
-        buttons.push([site.home ? 'Fill from can or buy fuel · $3/L' : 'Fill from held can', act('refuel')])
+        buttons.push([
+          site.home
+            ? 'Fill from can or buy fuel · $' + homeFuelPrice(account).toFixed(2) + '/L'
+            : 'Fill from held can',
+          act('refuel'),
+        ])
     }
     if (d.trip) buttons.push(['Reset breaker', act('operate')])
     else if (manual(s.tool)) {

@@ -340,7 +340,7 @@ export function createField(d: FieldDeps) {
       if (snapCache?.key !== key || snapCache.doc !== hit.build.document)
         snapCache = { key, doc: hit.build.document, result: snapOn(hit, item.kit) }
       const r = machineType(hit.build.blueprint)
-        ? { ok: false, reason: 'Pack the machine before moving it', world: undefined }
+        ? { ok: false, reason: "Can't fit parts to a shop machine", world: undefined }
         : snapCache.result
       return { kind: 'snap', kit: item.kit, hit, ok: r.ok, reason: r.reason, world: r.world }
     }
@@ -426,15 +426,16 @@ export function createField(d: FieldDeps) {
     const b = id ? field.builds.find((x) => x.id === id) : aim(AIM)?.build
     if (!b) return { ok: false, reason: 'nothing built there' }
     const tool = machineType(b.blueprint)
-    if (b.drive && d.outfit) {
+    const packed = !!(b.drive && d.outfit)
+    if (packed) {
       if (Math.hypot(b.pose.x - d.feet().x, b.pose.z - d.feet().z) > AIM) return { ok: false, reason: 'Move closer to the equipment' }
       if (b.drive?.batch) return { ok: false, reason: 'Finish the workpiece before packing the bench' }
-      if (tool) packTool(d.outfit.model(), tool, b.pose, b.drive)
-      else packDrawing(d.outfit.model(), b, machines.remembered(b.id))
+      if (tool) packTool(d.outfit!.model(), tool, b.pose, b.drive)
+      else packDrawing(d.outfit!.model(), b, machines.remembered(b.id))
     }
     commit(dismantle(field, b.id))
     if (b.drive) restock()
-    say('Took down the ' + b.name.toLowerCase())
+    say((packed ? 'Packed the ' : 'Took down the ') + b.name.toLowerCase())
     return { ok: true }
   }
   function stake(at?: { x: number; z: number; heading: number }): { ok: boolean; reason?: string; strip?: CustomStrip } {
@@ -547,6 +548,11 @@ export function createField(d: FieldDeps) {
     adopt()
     const b = id ? field.builds.find((x) => x.id === id) : aim(AIM)?.build
     if (!b) return { ok: false, reason: 'nothing built there' }
+    if (machineType(b.blueprint)) {
+      const reason = 'store-bought shop machines cannot be edited in the Workshop'
+      say("Can't save it to the Workshop: " + reason)
+      return { ok: false, reason }
+    }
     if (!d.workshop) return { ok: false, reason: 'no Workshop here' }
     let r: ReturnType<typeof addWorkshopDrawing>
     try {

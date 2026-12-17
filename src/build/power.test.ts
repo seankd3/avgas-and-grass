@@ -269,3 +269,15 @@ it('keeps a single workpiece through a feed hold, a tool change and a second mac
   r.run(8)
   expect(r.kits()).toHaveLength(1)
 })
+
+it('charges the Spruce Creek base fuel price when refuelling a generator in the hangar', () => {
+  const r = rig([])
+  const gen = place(emptyField(), toolId('generator'), 'generator', fixture('generator'), { ...home, y: 0, yaw: 0 })
+  r.out.model().state.builds = [...gen.field.builds]
+  r.p.sync(r.out.model().state.builds)
+  r.p.devices.get(gen.build.id)!.drive.fuelL = 1
+  const before = r.out.model().money
+  const rate = r.out.model().fuelPrice(r.out.model().base.id)!
+  expect(r.p.command(home, gen.build.id, 'refuel')).toMatch(/4\.00 L/)
+  expect(before - r.out.model().money).toBeCloseTo(Math.round(3 * rate * 100) / 100, 2)
+})

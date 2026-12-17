@@ -41,6 +41,7 @@ export type Outfit = {
   hangarPose?: (x: number, z: number, turns: number) => import('./state').WorldPose
 }
 export const inHangar = (d: Outfit, at: Point) => distance(d.home, at) < 65
+export const homeFuelPrice = (m: Career) => m.fuelPrice(m.base.id) ?? 1.05
 export const atPlane = (d: Outfit, at: Point) => distance(d.plane(), at) < 8
 export const reachable = (d: Outfit, at: Point, c: Cargo) =>
   c.spec.id !== d.held() && (c.at === 'aboard' ? atPlane(d, at) : c.at === 'ground' && distance(c, at) < 4)
@@ -118,9 +119,11 @@ export function packDrawing(m: Career, b: PlacedBuild, condition?: PackedConditi
   return c
 }
 export type Order = Tool | 'stock' | Blueprint
+const stockM3 = 0.045
+const stockVolume = (kg: number) => Math.max(0.002, Math.round(stockM3 * (kg / stockKg) * 10000) / 10000)
 export function orderInfo(order: Order) {
   if (order === 'stock')
-    return { name: 'Workshop stock', kg: stockKg, price: stockKg * stockPrice, m3: 0.045 }
+    return { name: 'Workshop stock', kg: stockKg, price: stockKg * stockPrice, m3: stockM3 }
   if (typeof order === 'string') return equipment[order]
   const kg = Math.max(1, Math.ceil(compileAssembly(order.make()).massKg))
   return { name: order.name.slice(0, 70), kg, price: kg * 6 + 15, m3: Math.max(0.035, kg * 0.003) }
@@ -162,7 +165,7 @@ export function consume(d: Outfit, at: Point, builds: readonly PlacedBuild[], jo
     left -= c.spec.kg - rest
     m.removeCargo(c.spec.id)
     if (rest) {
-      const remainder = crate(m, c, stock, c.spec.label, rest, c.spec.m3)
+      const remainder = crate(m, c, stock, c.spec.label, rest, stockVolume(rest))
       if (c.at === 'aboard') {
         remainder.at = 'aboard'
         remainder.station = c.station
@@ -224,15 +227,28 @@ export function validParcel(id: string, c: Cargo) {
       return false
     }
     const item = orderInfo(t ?? plan ?? 'stock')
-    return (
-      typeof c.spec.label === 'string' &&
-      c.spec.kind === 'crate' &&
-      !c.spec.passenger &&
-      item.m3 === c.spec.m3 &&
-      (c.spec.job === stock
-        ? Number.isInteger(c.spec.kg) && c.spec.kg > 0 && c.spec.kg <= stockKg
-        : c.spec.kg === (t ? weight(t, c.drive) : item.kg + fuelKg))
+    if (
+      typeof c.spec.label !== 'string' ||
+      c.spec.kind !== 'crate' ||
+      c.spec.passenger ||
+      !Number.isFinite(c.spec.kg) ||
+      c.spec.kg <= 0 ||
+      !Number.isFinite(c.spec.m3) ||
+      c.spec.m3 <= 0
     )
+      return false
+    if (c.spec.job === stock) {
+      if (!Number.isInteger(c.spec.kg) || c.spec.kg > stockKg || c.spec.m3 > item.m3 + 1e-6) return false
+      const m3 = stockVolume(c.spec.kg)
+      if (c.spec.m3 !== m3) c.spec = { ...c.spec, m3 }
+      return true
+    }
+    if (c.spec.kg > 2000 || c.spec.m3 > 5) return false
+    // Recompute weight and volume from the current catalog and tank level so
+    // float round-trips or catalog balance tweaks never silently delete saves.
+    const kg = t ? weight(t, c.drive) : item.kg + fuelKg
+    if (c.spec.kg !== kg || c.spec.m3 !== item.m3) c.spec = { ...c.spec, kg, m3: item.m3 }
+    return true
   } catch {
     return false
   }

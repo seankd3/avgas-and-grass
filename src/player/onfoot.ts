@@ -182,15 +182,18 @@ export async function onFoot(d: Deps) {
     wall = 9,
     pouringTank: number | null = null,
     drawn = 0,
-    walkingBefore = false
+    walkingBefore = false,
+    grade = 0 // the rise over the run being walked, smoothed: uphill is harder work
   const vel = new T.Vector3(),
     horizontal = new T.Vector3()
   let inv = I.empty()
   let health = H.fresh()
-  // The body against the cold (src/player/survival.ts), and what it shows.
+  // The body against the cold and the work (src/player/survival.ts), and what it shows.
   let survival = S.fresh()
-  let cue = { shiver: 0, breath: 0, frost: 0, steam: 0 }
+  let cue = S.rested()
   const puffs = breath(d.scene)
+  // The deep cold wears the pilot down to this, not past it: it leaves them to a bear.
+  const coldFloor = 10
   // The wing tanks belong to the aircraft's systems (src/systems); pouring and the career's fuel
   // stand change them in place. Read through the getter, since a systems reset replaces them.
   const tanks = () => d.tanks()
@@ -393,6 +396,11 @@ export async function onFoot(d: Deps) {
     return c ? items.get(c.id) ?? null : null
   }
   const burden = () => I.burden(inv, inv.hands ? (items.get(inv.hands.id)?.spec.mass ?? 0) : 0)
+  // What is in the arms, kg: a jerry can weighs its fuel too.
+  const handLoad = () => {
+    const h = held()
+    return h ? h.spec.mass + (h.kind === 'jerrycan' ? h.fuel * avgasKgPerL : 0) : 0
+  }
 
   // Job freight. The career says where each load is; these keep the items in step with it.
   function refresh() {
@@ -802,8 +810,14 @@ export async function onFoot(d: Deps) {
     }
     knockPitch *= Math.exp(-dt * 7.5)
     knockYaw *= Math.exp(-dt * 7.5)
-    kickPitch = springPitch + knockPitch
-    kickYaw = springYaw + knockYaw
+    // Cold hands tremble and a winded chest heaves with each breath: the sight drifts, more with a
+    // gun to the eye. Still when warm and rested.
+    const hold = 0.35 + 0.65 * aim
+    const shake = cue.tremor * 0.004 * hold,
+      heave = cue.winded * 0.008 * hold,
+      chest = 2 * Math.PI * puffs.cycle
+    kickPitch = springPitch + knockPitch + shake * Math.sin(clock * 23) * Math.sin(clock * 2.3 + 1) + heave * Math.sin(chest)
+    kickYaw = springYaw + knockYaw + shake * 0.8 * Math.sin(clock * 19 + 2) + heave * 0.35 * Math.sin(chest + 1)
   }
   // Animals near the dot for aim assist, and whether the view to something is clear of terrain
   // and obstacles, for the binocular lock.
@@ -858,15 +872,20 @@ export async function onFoot(d: Deps) {
     clock += dt
     tend()
     const exposed = d.exposure?.(phys.feet, !walking)
-    const activity = walking && !transition ? Math.min(1, (horizontal.length() / move.walk) * (sprinting ? 1.3 : 1)) : 0
+    // The work of getting about: the pace, what is in the arms, the climb and the water.
+    const afoot = walking && !transition
+    const activity = afoot ? S.effort(horizontal.length() / move.walk, handLoad(), grounded ? grade : 0, exposed?.immersion ?? 0) : 0
     if (exposed) {
       const e = { ...exposed, activity }
       survival = S.stepSurvival(survival, e, dt)
       cue = S.cues(survival, e)
-    }
-    if (walking && !transition) puffs.update(dt, d.camera, cue.breath, cue.steam, activity, { x: 0, z: 0 })
+      // Deep hypothermia wears the pilot down until the core warms back up or they reach warm
+      // shelter; otherwise wounds mend, at the pace the body's warmth and dryness allow.
+      const harm = Math.min(S.coldHarm(survival, e) * dt, health.points - coldFloor)
+      health = harm > 0 ? H.wound(health, harm) : H.recover(health, dt, S.healing(survival, e))
+    } else if (walking) health = H.recover(health, dt)
+    if (afoot) puffs.update(dt, d.camera, cue.breath, cue.steam, cue.breathRate, cue.heave, { x: 0, z: 0 })
     else puffs.hide()
-    if (walking) health = H.recover(health, dt)
     fit.update(dt)
     fx.update(dt)
     // Game time only. A paused or hot-swapped scene cannot emit a late case.
@@ -1027,7 +1046,9 @@ export async function onFoot(d: Deps) {
     pouringTank = pouring !== null && pourBlend > 0.7 ? pouring : null
     if (filling) sfx.pour(true)
     else if (pouringTank === null) sfx.pour(false)
-    pourBlend += ((pouring !== null ? 1 : 0) - pourBlend) * Math.min(1, dt * 6)
+    // Numb fingers are slow at the cap, the pump and the loading gate.
+    const deft = 1 - 0.35 * cue.stiffness
+    pourBlend += ((pouring !== null ? 1 : 0) - pourBlend) * Math.min(1, dt * 6 * deft)
     // Guns.
     const g = h2?.gun ?? null
     fx.setArmed(!!g)
@@ -1047,7 +1068,7 @@ export async function onFoot(d: Deps) {
       const fire = i.fire && !binoculars
       if (fire) sprinting = false
       const spentBefore = g.kind === 'revolver' ? g.spent : 0
-      const r = updateGun(g, { fire, reload: i.reload && view.ready, raised: view.ready && !binoculars }, dt)
+      const r = updateGun(g, { fire, reload: i.reload && view.ready, raised: view.ready && !binoculars }, dt * deft)
       h2.gun = r.gun
       gunEvents(g.kind, r.events, spentBefore)
     }
@@ -1193,7 +1214,9 @@ export async function onFoot(d: Deps) {
     const b = burden()
     // Standing up fails under a wing or the tail; stay crouched until there is room.
     if (!phys.resize(crouched ? body.crouching : body.standing)) crouched = true
-    const top = (crouched ? move.crouch : sprinting ? move.sprint : move.walk) * b.speed * (1 - 0.45 * aim)
+    // Winded or deeply cold, the legs are heavy: the run shortens toward a walk and the walk slows.
+    const run = move.walk + (move.sprint - move.walk) * cue.sprint
+    const top = (crouched ? move.crouch : sprinting ? run : move.walk) * cue.pace * b.speed * (1 - 0.45 * aim)
     const f = forward(tmp)
     const r = tmp2.set(Math.cos(yaw), 0, Math.sin(yaw))
     const wish = wishScratch.set(0, 0, 0).addScaledVector(f, i.moveY).addScaledVector(r, i.moveX)
@@ -1232,6 +1255,9 @@ export async function onFoot(d: Deps) {
       sfx.land(Math.min(1, impact / 6))
     }
     horizontal.set(result.moved.x / stepDt, 0, result.moved.z / stepDt)
+    const travelled = Math.hypot(result.moved.x, result.moved.z)
+    const rise = grounded && travelled > 1e-4 ? result.moved.y / travelled : 0
+    grade += (rise - grade) * Math.min(1, stepDt * 3)
     // Sliding along a wall drops the speed into it.
     if (horizontal.lengthSq() < vel.lengthSq() * 0.8) vel.set(horizontal.x, 0, horizontal.z)
     phys.step(stepDt)
@@ -1407,7 +1433,7 @@ export async function onFoot(d: Deps) {
       },
       reset() {
         survival = S.fresh()
-        cue = { shiver: 0, breath: 0, frost: 0, steam: 0 }
+        cue = S.rested()
       },
     },
     feet: () => phys.feet,
@@ -1461,7 +1487,12 @@ export async function onFoot(d: Deps) {
         aim: Math.round(aim * 100) / 100,
         lock: spot.locked,
         health: Math.round(health.points),
-        body: { wetness: Math.round(survival.wetness * 100) / 100, chill: Math.round(survival.chill * 100) / 100, coreC: Math.round(survival.coreTempC * 100) / 100 },
+        body: {
+          wetness: Math.round(survival.wetness * 100) / 100,
+          chill: Math.round(survival.chill * 100) / 100,
+          coreC: Math.round(survival.coreTempC * 100) / 100,
+          exertion: Math.round(survival.exertion * 100) / 100,
+        },
         yawDeg: Math.round((yaw * 180) / Math.PI),
         pitchDeg: Math.round((pitch * 180) / Math.PI),
       }

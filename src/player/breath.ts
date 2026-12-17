@@ -44,15 +44,23 @@ export function breath(scene: T.Scene) {
     p.sprite.visible = true
   }
   return {
-    /** breathe: 0–1 how visible the breath is; steam: 0–1 how hard wet cloth steams; heave: faster breathing when working. */
-    update(dt: number, camera: T.Camera, breathe: number, steam: number, heave: number, wind: { x: number; z: number }) {
+    /** Where the breath is: the exhale is the first 30 % of each whole turn. */
+    get cycle() {
+      return cycle
+    },
+    /**
+     * breathe: 0–1 how visible the breath is; steam: 0–1 how hard wet cloth steams; rate: breaths a
+     * minute; heave: 0–1 how deep each one is, from the work and the debt from it.
+     */
+    update(dt: number, camera: T.Camera, breathe: number, steam: number, rate: number, heave: number, wind: { x: number; z: number }) {
       camera.getWorldDirection(fwd)
-      // Exhale every 3.6 s at rest, faster at work; each lasts about a second.
-      cycle += dt * (1 + 1.4 * heave) / 3.6
-      if (breathe > 0.02 && cycle % 1 < 0.3 && Math.random() < dt * 14) {
+      // About sixteen breaths a minute at rest, near forty spent; each exhale lasts about a second.
+      if (dt > 0 && rate > 0) cycle = (cycle + (dt * rate) / 60) % 1
+      if (breathe > 0.02 && cycle < 0.3 && Math.random() < dt * 14) {
         const at = camera.position.clone().addScaledVector(fwd, 0.16).add(down.set(0, -0.07, 0))
-        const vel = fwd.clone().multiplyScalar(0.5 + 0.3 * heave).add(new T.Vector3(wind.x * 0.3, 0.06, wind.z * 0.3))
-        emit(at, vel, 1.1 + 0.6 * Math.random(), 0.06, 0.32, 0.22 * breathe, 0xe8edf0)
+        const vel = fwd.clone().multiplyScalar(0.5 + 0.4 * heave).add(new T.Vector3(wind.x * 0.3, 0.06, wind.z * 0.3))
+        // A hard-breathing pilot blows bigger, denser clouds.
+        emit(at, vel, 1.1 + 0.6 * Math.random(), 0.06 * (1 + 0.5 * heave), 0.32 * (1 + 0.4 * heave), 0.22 * breathe * (1 + 0.5 * heave), 0xe8edf0)
       }
       // Steam curls up off the chest and arms, into the bottom of the view.
       steamClock += dt

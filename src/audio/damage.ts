@@ -174,17 +174,7 @@ export class DamageSound {
         if (l.silentAt === undefined) {
           l.silentAt = now
           l.gain.gain.setTargetAtTime(0, now, 0.05)
-        } else if (now - l.silentAt > 0.35) {
-          try {
-            l.src.stop()
-          } catch {
-            /* already stopped */
-          }
-          l.src.disconnect()
-          l.filter.disconnect()
-          l.gain.disconnect()
-          this[key] = undefined
-        }
+        } else if (now - l.silentAt > 0.35) this.stopLoop(key)
         return
       }
       if (!l) {
@@ -206,18 +196,22 @@ export class DamageSound {
     loop('rush', 0.5 * clamp(wet), 'lowpass', 2200, 0.5)
   }
 
-  private stopLoops() {
-    for (const key of ['scrape', 'rush'] as const) {
-      const l = this[key]
-      if (!l) continue
-      try {
-        l.src.stop()
-      } catch {
-        /* already stopped */
-      }
-      l.gain.disconnect()
-      this[key] = undefined
+  private stopLoop(key: 'scrape' | 'rush') {
+    const l = this[key]
+    if (!l) return
+    try {
+      l.src.stop()
+    } catch {
+      /* already stopped */
     }
+    l.src.disconnect()
+    l.filter.disconnect()
+    l.gain.disconnect()
+    this[key] = undefined
+  }
+  private stopLoops() {
+    this.stopLoop('scrape')
+    this.stopLoop('rush')
   }
   dispose() {
     this.stopLoops()

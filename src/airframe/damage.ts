@@ -249,23 +249,32 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   root.add(crack)
 
   let applied: State | undefined
-  let appliedDents = new WeakMap<Dent, number>()
-  let appliedList: Dent[] = []
+  const appliedDents = new Map<Dent, number>()
   let time = 0,
     pressed = -1
-  function dispose() {
+  let released = false
+  // Unattached tear materials share the damage view's lifetime with `shield` (which is always
+  // attached under `root`), so `release(root)` cleans them up automatically on hot-swap.
+  function release() {
+    if (released) return
+    released = true
+    shield.removeEventListener('dispose', release)
     for (const o of [...tearGroup.children]) {
       tearGroup.remove(o)
       o.traverse((x) => (x as T.Mesh).geometry?.dispose())
     }
+    hole.dispose()
+    tape.dispose()
+    linen.dispose()
+  }
+  shield.addEventListener('dispose', release)
+  function dispose() {
+    release()
     tearGroup.removeFromParent()
     crack.removeFromParent()
     shield.dispose()
     glassCrack.map?.dispose()
     glassCrack.dispose()
-    hole.dispose()
-    tape.dispose()
-    linen.dispose()
   }
   return Object.assign(view, { update, dispose })
   function update(p: Plane, dt: number) {
@@ -273,11 +282,18 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     time += dt
     // A different damage object or evicted dents (after maxDents = 40 shifts the array)
     // redraws from the skin as built; otherwise only dents that deepened press in further.
-    const evicted = appliedList.some((dent) => !d.dents.includes(dent))
-    if (d !== applied || evicted) {
-      if (appliedList.length) restoreSkins()
-      appliedDents = new WeakMap()
-      appliedList = []
+    let reset = d !== applied
+    if (!reset && appliedDents.size > 0) {
+      for (const dent of appliedDents.keys()) {
+        if (!d.dents.includes(dent)) {
+          reset = true
+          break
+        }
+      }
+    }
+    if (reset) {
+      if (appliedDents.size) restoreSkins()
+      appliedDents.clear()
       applied = d
       tearKey = ''
       pressed = -1
@@ -287,7 +303,6 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
         const done = appliedDents.get(dent) ?? 0
         if (dent.depth - done > 0.002) {
           press(dent, dent.depth - done)
-          if (done === 0) appliedList.push(dent)
           appliedDents.set(dent, dent.depth)
           pressed = time
         }

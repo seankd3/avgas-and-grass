@@ -55,7 +55,29 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     running = false,
     started = 0,
     previous = 0
-  const fractions = new Float64Array(18)
+  let slotCount = 0
+  const alloc = (n = 1) => {
+    const base = slotCount
+    slotCount += n
+    return base
+  }
+  const slot = {
+    exhaust: alloc(),
+    breather: alloc(),
+    filmDrop: alloc(2),
+    filmMist: alloc(2),
+    skimSpray: alloc(2),
+    skimMist: alloc(2),
+    dust: alloc(2),
+    iceSpray: alloc(2),
+    iceMist: alloc(2),
+    gravel: alloc(2),
+    washRing: alloc(),
+    washMist: alloc(),
+    washDrop: alloc(),
+    wingtip: alloc(2),
+  }
+  const fractions = new Float64Array(slotCount)
   function reset() {
     time = pulse = started = previous = 0
     running = false
@@ -172,7 +194,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       // Resolve groups of exhaust strokes as puffs, independent of frame rate.
       pulse = (pulse + frameDt * (2.4 + 3.8 * power)) % 1
       const puff = 0.5 + 0.5 * Math.cos(2 * Math.PI * pulse)
-      for (let j = count(0, started * 62 + cold * (10 + 19 * power)); j > 0; j--)
+      for (let j = count(slot.exhaust, started * 62 + cold * (10 + 19 * power)); j > 0; j--)
         emit(
           exhaust,
           started > 0.25 ? smoke : frost,
@@ -187,7 +209,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
         )
     }
     if (seated && cold && time % 3.65 < 1.24) {
-      for (let j = count(1, 16 * cold); j > 0; j--) {
+      for (let j = count(slot.breather, 16 * cold); j > 0; j--) {
         point.set(0.022 * spread(), 0.707, -0.18)
         breath.add(
           point,
@@ -256,7 +278,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
           ? (skim ? body : 0.62 * scatter) * clamp(0.19 + speed + 0.16 * Math.abs(p.vy))
           : 0.32 * film
         const burst = p.crash && skim ? 32 : 0
-        for (let j = count(2 + i, force * 221) + burst; j > 0; j--) {
+        for (let j = count(slot.filmDrop + i, force * 221) + burst; j > 0; j--) {
           const v = rng() * force
           emit(
             drop,
@@ -271,7 +293,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
             surfaceY,
           )
         }
-        for (let j = count(4 + i, force * 88) + burst / 4; j > 0; j--)
+        for (let j = count(slot.filmMist + i, force * 88) + burst / 4; j > 0; j--)
           emit(
             sprayMist,
             water,
@@ -291,7 +313,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
           const tail = smooth(3, 16, velocity) * body
           world(axle.position).addScaledVector(aft, p.gear.radius * 0.8)
           point.y = surfaceY + 0.03
-          for (let j = count(10 + i, tail * 170); j > 0; j--) {
+          for (let j = count(slot.skimSpray + i, tail * 170); j > 0; j--) {
             const leave = 0.26 + 0.6 * rng()
             emit(
               drop,
@@ -306,7 +328,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
               surfaceY,
             )
           }
-          for (let j = count(12 + i, tail * 60); j > 0; j--)
+          for (let j = count(slot.skimMist + i, tail * 60); j > 0; j--)
             emit(
               sprayMist,
               sunlit,
@@ -336,7 +358,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const wash = power * (1 - 0.42 * speed)
       const force = dry * scatter * (roll + wash)
       const dust = powder ? frost : surface === 'sand' ? sand : gravel
-      for (let j = count(14 + i, force * 59); j > 0; j--) {
+      for (let j = count(slot.dust + i, force * 59); j > 0; j--) {
         world(axle.position)
         const blown = rng() * Math.max(0.001, roll + wash) < wash
         if (blown) point.addScaledVector(right, -sign * rng() * 0.91).addScaledVector(aft, spread() * 0.75)
@@ -359,7 +381,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
         const shave = clamp(speed * (0.5 + 0.5 * load) + skid)
         world(axle.position).addScaledVector(aft, p.gear.radius * 0.7)
         point.y = groundY + 0.03
-        for (let j = count(10 + i, shave * 90); j > 0; j--)
+        for (let j = count(slot.iceSpray + i, shave * 90); j > 0; j--)
           emit(
             chip,
             crystal,
@@ -372,7 +394,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
             1 - velocity * (0.08 + 0.3 * rng()),
             groundY,
           )
-        for (let j = count(12 + i, shave * 48); j > 0; j--)
+        for (let j = count(slot.iceMist + i, shave * 48); j > 0; j--)
           emit(
             vapor,
             frost,
@@ -389,7 +411,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       if (surface === 'gravel' && !powder) {
         world(axle.position)
         point.y = h + 0.045
-        for (let j = count(16 + i, force * 58); j > 0; j--)
+        for (let j = count(slot.gravel + i, force * 58); j > 0; j--)
           emit(
             chip,
             stone,
@@ -421,7 +443,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     if (blow > 0.01) {
       point.y = blast.top + 0.02
       carry.set(blast.flowX, 0, blast.flowZ)
-      for (let j = count(8, 7 * blow); j > 0; j--) {
+      for (let j = count(slot.washRing, 7 * blow); j > 0; j--) {
         // Keep the ring footprint strictly horizontal on the sampled water surface regardless of bank angle.
         const lat = spread() * 0.8,
           lon = spread() * 0.8
@@ -438,7 +460,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
           blow,
         )
       }
-      for (let j = count(9, blow * blow * 140); j > 0; j--)
+      for (let j = count(slot.washMist, blow * blow * 140); j > 0; j--)
         emit(
           sprayMist,
           sunlit,
@@ -451,7 +473,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
           (3 + 11 * thrust) * (0.5 + 0.5 * rng()),
           blast.top,
         )
-      for (let j = count(14, Math.max(0, blow - 0.45) * 80); j > 0; j--)
+      for (let j = count(slot.washDrop, Math.max(0, blow - 0.45) * 80); j > 0; j--)
         emit(
           drop,
           water,
@@ -477,7 +499,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       }
       world(tips[i])
       lines.tip(i, point, time, strength)
-      for (let j = count(6 + i, 84 * strength); j > 0; j--) {
+      for (let j = count(slot.wingtip + i, 84 * strength); j > 0; j--) {
         world(tips[i]).addScaledVector(right, (i ? -1 : 1) * (0.38 + rng() * 3.6))
         point.y += 0.12
         emit(

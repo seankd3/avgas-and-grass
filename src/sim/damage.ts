@@ -208,7 +208,7 @@ export function effects(s: State): Effects {
     thrust: 1 - 0.55 * p.prop,
     load: 1 + 0.35 * p.prop,
     engine,
-    power: engine - 0.5 * drowned,
+    power: Math.max(0, engine - 0.5 * drowned),
     seized: p.engine >= 0.85 || s.water >= 0.4,
     drowned,
     vibration: clamp(1.6 * p.prop + 0.6 * smooth(0.3, 0.85, p.engine)),

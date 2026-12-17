@@ -318,12 +318,14 @@ export function prime(e: Engine, kg = PRIMER_STROKE) {
 
 /** The steady crank speed for these settings, by halving net torque (rpm). */
 export function steadyRpm(e: Engine, s: Settings, air: Air, airspeed: number) {
+  if (s.seized) return 0
+  const wet = clamp(s.water ?? 0)
   let lo = 0,
     hi = 3400
   for (let i = 0; i < 50; i++) {
     const mid = (lo + hi) / 2
     const omega = mid * RAD
-    const net = torqueAt(e, s, air, mid).torque + starterTorque(omega, s.starter) - propeller(omega, airspeed) * (s.load ?? 1)
+    const net = torqueAt(e, s, air, mid, wet).torque + starterTorque(omega, s.starter) - propeller(omega, airspeed) * (s.load ?? 1)
     if (net > 0) lo = mid
     else hi = mid
   }

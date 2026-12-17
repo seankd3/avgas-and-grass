@@ -138,6 +138,16 @@ describe.runIf(shipped)('shipped voices', () => {
       const c = chatter(r, places, 1440 * 3 + (i * 13) % 4320, (p, t) => sampleFront(i, t, p.x, p.z, p.y), [], i % 2 === 0)
       if (!lib.plan(c.speaker, c.text)) missing.add(c.speaker + ': ' + c.text)
     }
+    // Mine-only improving trend (Copper Jack trend:open) must also be covered by shipped clips.
+    const mine = places.find((p) => p.type === 'mine')!
+    const steady = { ...sampleFront(1997, 1440 * 3 + 12 * 60, mine.x, mine.z, mine.y), windX: 2, windZ: 1, gusts: 0, visibilityM: 12000, ceilingM: 2500, temperatureC: 8, rain: 0, snow: 0, cover: 0.2, icingRisk: 0, trend: 'steady' as const }
+    let sawMineOpen = false
+    for (let i = 0; i < 200; i++) {
+      const c = chatter(rng(500 + i), places, 1440 * 3 + 12 * 60, (p) => (p === mine ? { ...steady, trend: 'improving' as const } : steady), [], false)
+      if (c.key === 'trend:open') sawMineOpen = true
+      if (!lib.plan(c.speaker, c.text)) missing.add(c.speaker + ': ' + c.text)
+    }
+    expect(sawMineOpen).toBe(true)
     expect([...missing].slice(0, 5)).toEqual([])
   })
 

@@ -62,12 +62,13 @@ export function weatherReport(place: Place, minutes: number, observe: Observe) {
   const temp = Math.max(-59, Math.min(59, Math.round(finite(w.temperatureC, 0))))
   const precip = w.rain && w.snow ? 'Rain and snow' : w.snow ? 'Snow' : w.rain ? 'Rain' : 'Dry'
   const visibility = (meters: number) => 'Visibility ' + spell(Math.round(Math.max(0, finite(meters, 9999)))) + ' meters.'
+  const trend = w.trend === 'improving' || w.trend === 'deteriorating' ? w.trend : 'steady'
   return (
     `${place.name} weather, ${spell(clockText(minutes))} local. ` +
     (wind < 1 ? 'Wind calm. ' : `Wind ${spell(String(dir).padStart(2, '0'))} zero at ${number(wind)}. `) +
     `${visibility(w.visibilityM)} Ceiling ${spell(Math.round(Math.max(0, finite(w.ceilingM, 3000)) * 3.281))} feet. ${precip}. ` +
     `Temperature ${temp < 0 ? 'minus ' : ''}${number(Math.abs(temp))}. Altimeter ${spell(Math.round(finite(w.altimeterInHg, 29.92) * 100))}. ` +
-    `In one hour, ${w.trend}. ${visibility(next.visibilityM)}`
+    `In one hour, ${trend}. ${visibility(next.visibilityM)}`
   )
 }
 
@@ -195,7 +196,7 @@ export function chatter(r: Rng, places: readonly Place[], minutes: number, obser
   const freezing = worst((s) => (wet(s) && s.temperatureC <= 2) || s.icing > 0.3, (s) => s.icing - s.temperatureC / 10)
   const carb = worst((s) => s.rain > 0.1 && s.temperatureC > 0 && s.temperatureC < 12, (s) => s.rain)
   const cold = worst((s) => s.temperatureC <= -12, (s) => -s.temperatureC)
-  const fair = worst((s) => clear(s) && s.windKt < 12, (s) => s.visibilityM)
+  const fair = worst((s) => clear(s) && s.windKt < 12 && s.visibilityM >= 10000, (s) => s.visibilityM)
   const turning = worst((s) => s.trend !== 'steady', (s) => (s.trend === 'deteriorating' ? 1 : 0), pass)
   const home = sky(base)
   const { sunset, dusk } = daylight(minutes)
@@ -398,7 +399,7 @@ export function chatter(r: Rng, places: readonly Place[], minutes: number, obser
     })
   }
   if (fair && !night)
-    topics.push({ topic: 'fair', weight: 1, lines: () => ({ smooth: { speaker: 'pilotB', say: say`Smooth air and fifty miles over ${fair.name}. Doesn't happen often this time of year.`, from: near(fair) } }) })
+    topics.push({ topic: 'fair', weight: 1, lines: () => ({ smooth: { speaker: 'pilotB', say: say`Smooth air and clear skies over ${fair.name}. Doesn't happen often this time of year.`, from: near(fair) } }) })
   // Pilots notice which way it's going.
   if (turning) {
     const s = sky(turning), p = turning.name

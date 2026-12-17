@@ -60,6 +60,17 @@ const samples: Record<E.PartType, E.PartSpec> = {
   hardpoint: E.hardpoint({}),
   tire: E.tire({ outerDiameterM: 0.74, widthM: 0.25, rimDiameterM: 0.152 }),
   'rim-half': E.rimHalf({ diameterM: 0.152, widthM: 0.125 }),
+  crankcase: E.crankcase({ cylinders: 2 }),
+  crankshaft: E.crankshaft({ throws: 2, strokeMm: 50 }),
+  'engine-flywheel': E.engineFlywheel({ massKg: 6 }),
+  'connecting-rod': E.connectingRod({ lengthMm: 90 }),
+  piston: E.piston({ diameterMm: 70 }),
+  'cylinder-barrel': E.cylinderBarrel({ boreMm: 70 }),
+  'cylinder-head': E.cylinderHead({ chamberCc: 20 }),
+  'spark-plug': E.sparkPlug({ gapMm: 0.6 }),
+  carburettor: E.carburettor({ venturiMm: 20 }),
+  camshaft: E.camshaft({ liftMm: 7 }),
+  magneto: E.magneto({ governorRpm: 3000 }),
 }
 
 describe('catalogue', () => {
@@ -98,6 +109,35 @@ describe('catalogue', () => {
     expect(part.com[1]).toBeLessThan(empty.com[1])
     // Insulated walls: 140 mm of mineral wool between 12 mm birch ply skins, U ≈ 0.27 W/m²K.
     expect(E.insulatedPanel({ widthM: 1, heightM: 1 }).envelope!.conductanceWPerM2K).toBeCloseTo(1 / (0.024 / 0.15 + 0.14 / 0.04), 9)
+  })
+
+  test('engine seats name the one part type they take, and every fitted part has a seat', () => {
+    const seats = (spec: E.PartSpec) => Object.fromEntries(spec.ports.filter((p) => p.fits).map((p) => [p.id, p.fits]))
+    expect(seats(E.crankcase({ cylinders: 2 }))).toEqual({
+      main: 'crankshaft',
+      'deck-1': 'cylinder-barrel',
+      'deck-2': 'cylinder-barrel',
+      cam: 'camshaft',
+      ignition: 'magneto',
+    })
+    expect(seats(E.crankshaft({ throws: 2 }))).toEqual({
+      rear: 'engine-flywheel',
+      'pin-1': 'connecting-rod',
+      'pin-2': 'connecting-rod',
+    })
+    expect(seats(E.connectingRod({}))).toEqual({ wrist: 'piston' })
+    expect(seats(E.cylinderBarrel({}))).toEqual({ head: 'cylinder-head' })
+    expect(seats(E.cylinderHead({}))).toEqual({ spark: 'spark-plug', intake: 'carburettor' })
+    const fitted = new Set(Object.values(samples).flatMap((s) => s.ports.flatMap((p) => (p.fits ? [p.fits] : []))))
+    for (const type of fitted) expect(E.portOf(samples[type], 'seat'), type).toBeDefined()
+    // A twin's crank pins sit under its decks, one stroke radius off the axis.
+    const crank = E.crankshaft({ throws: 2, strokeMm: 50, pitchMm: 110 })
+    const pins = crank.ports.filter((p) => p.id.startsWith('pin-')).map((p) => p.position)
+    expect(pins).toEqual([
+      [-0.055, 0.025, 0],
+      [0.055, 0.025, 0],
+    ])
+    expect(E.crankcase({ cylinders: 2, pitchMm: 110 }).ports.filter((p) => p.fits === 'cylinder-barrel').map((p) => p.position[0])).toEqual([-0.055, 0.055])
   })
 
   test('bad parameters are refused with a reason', () => {

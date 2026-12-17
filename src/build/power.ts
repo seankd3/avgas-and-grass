@@ -3,7 +3,7 @@
 // The drawing's own DC wiring remains in engineering/electrical.ts.
 import { compileAssembly, copperOhms, deserializeAssembly, type AssemblyDocument } from '../engineering'
 import { equipment, operations, tools, type Operation, type Tool } from './equipment'
-import { advanceDrive, motorDemand, pickupRpm, petrol, type Homebuilt } from './homebuilt'
+import { advanceDrive, motorDemand, pickupRpm, petrol, selfPowered, type Homebuilt } from './homebuilt'
 import type { WorldPose } from './state'
 
 export const leads = {
@@ -159,7 +159,7 @@ export const speed: Partial<Record<Tool, number>> = {
   generator: 3600,
 }
 const V = 120
-export const fuelled = (s: Station) => s.tool === 'generator' && (!s.custom || petrol(s.custom))
+export const fuelled = (s: Station) => (s.custom ? petrol(s.custom) : s.tool === 'generator')
 export const online = (s: Station) =>
   s.drive.on && !s.drive.trip && s.drive.rpm > (s.custom ? pickupRpm(s.custom) : 3500)
 const ratedA = (s: Station) => (s.custom?.watts ?? Math.abs(equipment[s.tool].watts)) / V
@@ -264,7 +264,8 @@ export function stepPanel(
   for (const { s, working, wire, conductance } of currents) {
     const amps = bus * conductance
     const volts = s.drive.trip ? 0 : bus - amps * wire
-    const load = working && volts >= 100
+    // A machine with its own engine or rotor cuts without the panel's voltage.
+    const load = working && (volts >= 100 || (s.custom !== undefined && selfPowered(s.custom)))
     const r = { volts, amps, watts: volts * amps, loss: amps * amps * wire, load, heat: 0 }
     if (s.custom) advanceDrive(s.custom, s.drive, r, dt, speed[s.tool]!)
     else if (s.tool === 'welder') r.heat = r.watts * (load ? 0.18 : 1)

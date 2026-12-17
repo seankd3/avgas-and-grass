@@ -130,6 +130,12 @@ export function checkConnection(c: Pick<FlatConnection, 'id' | 'behavior' | 'sou
   if (c.behavior === 'belt') {
     const tilt = axisAngle(a.normal, b.normal)
     if (tilt > 1 * DEG) issues.push({ severity: 'warning', message: `belt runs off: pulleys ${fmt(tilt / DEG)}° out of parallel` })
+    // The grooves must share a plane, and the sheaves must clear each other for the belt to wrap.
+    const apart = sub(b.position, a.position)
+    const offPlane = Math.abs(dot(apart, normalize(a.normal)))
+    if (offPlane > 0.005) issues.push({ severity: 'error', message: `belt runs off: grooves ${fmt(offPlane * 1000)} mm out of plane` })
+    const rims = (a.port.pitchRadiusM ?? 0) + (b.port.pitchRadiusM ?? 0)
+    if (length(apart) < rims) issues.push({ severity: 'error', message: `belt cannot wrap: pulley rims overlap by ${fmt((rims - length(apart)) * 1000)} mm` })
   }
   return tag(issues)
 }

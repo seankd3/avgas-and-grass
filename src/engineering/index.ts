@@ -10,7 +10,9 @@ export * from './snap'
 export * from './compile'
 export * from './structure'
 export { buildModel, defaultEnv, type Env, type MachineModel } from './model'
-export type { FailureEvent, MachineState, Signal } from './state'
+export type { EngineRun, FailureEvent, MachineState, Signal } from './state'
+export * from './engine'
+export * from './engineKit'
 export {
   batteryCapacityFactor, batteryFreezeC, batteryOhms, batteryResistanceFactor, machineOmega, openCircuitV, torqueConstant,
   usableSoc,

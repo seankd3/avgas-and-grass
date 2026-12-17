@@ -7,6 +7,7 @@ import { STANDARD_GRAVITY } from './catalog'
 import type { CompiledAssembly, FlatPart } from './compile'
 import { worldPort } from './compile'
 import { material } from './materials'
+import { type Engine, findEngines } from './engine'
 import { dot, normalize, rotate, type Vec3 } from './math'
 import { gearMeshIssues } from './snap'
 
@@ -91,6 +92,10 @@ export type MachineModel = {
   /** rpm sensor part → the rotating group it reads. */
   readonly rpmTarget: ReadonlyMap<string, number>
   readonly issues: readonly string[]
+  /** Every crankcase and what is fitted to it, checked as a mechanic would. */
+  readonly engines: readonly Engine[]
+  /** What stops those engines from running, in plain words. */
+  readonly engineIssues: readonly string[]
 }
 
 const key = (part: string, port: string) => `${part}:${port}`
@@ -325,9 +330,11 @@ export function buildModel(compiled: CompiledAssembly): MachineModel {
     }
   }
 
+  const engines = findEngines(compiled)
   return {
     compiled, nets: netIndex.size, terminal: finalTerminal, elements, elementOf, wires,
     groups, groupOf, couplings, bearings, payloads, zones, inZone, envelopeOf, controls, signalSource, rpmTarget, issues,
+    engines, engineIssues: engines.flatMap((e) => e.issues),
   }
 }
 

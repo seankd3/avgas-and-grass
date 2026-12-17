@@ -7,6 +7,71 @@ import type { Env, MachineModel } from './model'
 export type Signal = { value: number; valid: boolean }
 export type FailureEvent = { readonly t: number; readonly part: string; readonly cause: string }
 
+/** A parts-built engine's controls and what it is doing (see engine.ts). */
+export type EngineRun = {
+  /** Crank angle from top dead centre of cylinder 1 on its firing stroke, rad, 0 to 4π. */
+  angle: number
+  /** Whole four-stroke cycles turned since the test began. */
+  cycle: number
+  /** Ignition switch: the magneto only sparks with it on. */
+  on: boolean
+  /** The starter motor, held by the operator. */
+  crank: boolean
+  /** An electric-start set cranks by itself whenever it is on and below running speed. */
+  autoStart: boolean
+  /** Operator's throttle lever, 0 to 1. The governor closes it further near governed speed. */
+  throttle: number
+  /** Fuel the carburettor can draw, L. Infinity runs on the shop supply. */
+  fuelL: number
+  /** Bench brake on the crank, N·m, taken up through a centrifugal clutch (engine.ts). */
+  loadNm: number
+  rpm: number
+  /** The flyweight governor's speed: crank speed averaged over a few firing strokes, rpm. */
+  sensedRpm: number
+  /** Throttle opening after the governor, 0 to 1. */
+  opening: number
+  /** Mean brake torque at the crank over the last few strokes, after friction and pumping, N·m. */
+  torqueNm: number
+  powerW: number
+  flowLph: number
+  fuelUsedL: number
+  /** Share of recent strokes that fired, 0 to 1. */
+  fired: number
+  /** Speed ripple about the governor's mean, as a fraction of it. */
+  ripple: number
+  /** A piston bound in its bore: the crank will not turn again. */
+  seized: boolean
+  /** A piston is up against the head and the crank cannot pass top dead centre. */
+  struck: boolean
+  phase: 'stopped' | 'cranking' | 'running' | 'stalled' | 'seized' | 'struck'
+  /** What the engine is doing, as a mechanic at the stand would say it. */
+  symptom: string
+}
+
+export const restingEngine = (): EngineRun => ({
+  angle: 0,
+  cycle: 0,
+  on: false,
+  crank: false,
+  autoStart: false,
+  throttle: 1,
+  fuelL: Infinity,
+  loadNm: 0,
+  rpm: 0,
+  sensedRpm: 0,
+  opening: 0,
+  torqueNm: 0,
+  powerW: 0,
+  flowLph: 0,
+  fuelUsedL: 0,
+  fired: 0,
+  ripple: 0,
+  seized: false,
+  struck: false,
+  phase: 'stopped',
+  symptom: 'Stopped',
+})
+
 export type MachineState = {
   t: number
   // electrical, per net / element / wire run
@@ -44,6 +109,8 @@ export type MachineState = {
   // combustion
   fuelKg: Map<string, number>
   lit: Map<string, boolean>
+  /** One per engine in model.engines. */
+  engines: EngineRun[]
   // failures, by cause
   failures: FailureEvent[]
 }
@@ -82,6 +149,7 @@ export function createState(model: MachineModel, env: Env): MachineState {
     held: new Map(),
     fuelKg: new Map(),
     lit: new Map(),
+    engines: model.engines.map(restingEngine),
     failures: [],
   }
   model.elements.forEach((e, i) => {

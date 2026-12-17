@@ -29,6 +29,29 @@ export function skidGenerator() {
   return b.assembly
 }
 
+// A parts-built engine standing on a steel bed plate, crank at top dead centre of cylinder 1.
+export function benchEngine(cylinders: 1 | 2) {
+  const design = E.engineDesign(cylinders === 1 ? 140 : 280, { cylinders })
+  const kit = E.engineKit(design)
+  const bed = E.sheetPlate({ widthM: 0.42, heightM: 0.3, thicknessMm: 12, material: 'steel-4130' })
+  const base = E.blueprint(kit.name).part('bed', bed, [0, 0.006, 0]).assembly
+  const block = kit.nodes.find((n) => n.id === 'crankcase')
+  const footM = block?.kind === 'part' ? Number(block.part.params.footMm) / 1000 : 0
+  const at = E.pose([0, 0.012 + footM, 0])
+  const { assembly } = E.mergeAssembly(base, kit, at, 'engine')
+  return E.connect(assembly, {
+    a: { node: 'crankcase', port: 'foot' },
+    b: { node: 'bed', port: 'top' },
+    behavior: 'fixed',
+  })
+}
+
+// The skid generator with its catalogue engine opened up into parts.
+export function kitGenerator() {
+  const { assembly } = E.openEngine(skidGenerator(), 'engine')
+  return { ...assembly, name: 'Kit-engine generator' }
+}
+
 export function beltMachine(operation: 'drill' | 'lathe' | 'mill') {
   const lathe = operation === 'lathe'
   const name = { drill: 'Belt drill', lathe: 'Bench turning lathe', mill: 'Vertical mill' }[operation]

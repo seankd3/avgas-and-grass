@@ -400,4 +400,40 @@ describe('building engines', () => {
     expect(joints).toContain('crankcase.foot~skid.top')
     expect(() => E.openEngine(before, 'alternator')).toThrow(/not a petrol engine/)
   })
+
+  it('opens an 8 mm catalogue engine into parts without failing crankcase/crank bounds', () => {
+    const small = E.blueprint('Small set')
+      .part('engine', E.petrolEngine({ displacementCc: 80, shaftMm: 8, governorRpm: 3600 }))
+      .assembly
+    const { assembly } = E.openEngine(small, 'engine')
+    const rt = E.createMachineRuntime(assembly)
+    expect(rt.compiled.issues).toEqual([])
+    expect(rt.engineIssues).toEqual([])
+  })
+
+  it('physically locks a rod shorter than the crank throw without numerical blowup', () => {
+    let a = resize(single(), 'crankshaft', { strokeMm: 120 })
+    a = resize(a, 'rod-1', { lengthMm: 50 })
+    a = resize(a, 'crankcase', { deckMm: 80 })
+    const { rt, run, trace, engine } = bench(a, 1)
+    expect(engine.cylinders[0].bindRad).toBeGreaterThan(0.5)
+    expect(peak(trace)).toBeLessThan(1000)
+    expect(run.rpm).toBe(0)
+    expect(run.struck).toBe(true)
+    expect(run.symptom).toBe('Connecting rod is too short for the crank throw')
+    expect((rt.probe('crankcase') as E.Probe).temperatureC).toBeLessThan(50)
+    const poses = new Map(E.crankMotion(engine, run.angle).map((p) => [p.path, p.pose]))
+    expect(poses.has('rod-1')).toBe(true)
+    expect(poses.has('piston-1')).toBe(true)
+  })
+
+  it('does not lend inertia from a flywheel shifted a metre off its journal', () => {
+    const a = single()
+    const fw = a.nodes.find((n) => n.id === 'flywheel')!
+    const shifted = E.setPose(a, 'flywheel', E.pose(E.add(fw.pose.position, [-1, 0, 0]), fw.pose.quaternion))
+    const { run, rt } = bench(shifted, 4)
+    expect(rt.engines[0].flywheel).toBeUndefined()
+    expect(rt.model.groupOf.get('flywheel')).not.toBe(rt.model.groupOf.get('crankshaft'))
+    expect(run.phase).not.toBe('running')
+  })
 })

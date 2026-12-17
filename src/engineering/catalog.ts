@@ -1683,7 +1683,7 @@ export const crankcase = define<{
     cylinders: int(1, 2, 1),
     deckMm: num(30, 200, 53),
     footMm: num(60, 260, 120),
-    mainMm: num(10, 40, 20),
+    mainMm: num(8, 40, 20),
     pitchMm: num(60, 200, 100),
     material: mat('al-6061-t6', 'metal'),
   },
@@ -1733,7 +1733,7 @@ export const crankcase = define<{
 /** Forged, counterweighted crankshaft: one throw per cylinder (a 360° twin fires on alternate turns). */
 export const crankshaft = define<{ throws: number; strokeMm: number; shaftMm: number; pitchMm: number }>(
   'crankshaft',
-  { throws: int(1, 2, 1), strokeMm: num(20, 120, 44), shaftMm: num(10, 40, 20), pitchMm: num(60, 200, 100) },
+  { throws: int(1, 2, 1), strokeMm: num(20, 120, 44), shaftMm: num(8, 40, 20), pitchMm: num(60, 200, 100) },
   (p) => {
     const n = p.throws
     const r = (p.strokeMm / 2) * MM
@@ -1780,7 +1780,7 @@ export const crankshaft = define<{ throws: number; strokeMm: number; shaftMm: nu
 /** Cast-iron flywheel with a heavy rim and a ring of cooling-fan fins on its outboard face. */
 export const engineFlywheel = define<{ massKg: number; radiusMm: number; boreMm: number }>(
   'engine-flywheel',
-  { massKg: num(1, 30, 4), radiusMm: num(50, 250, 105), boreMm: num(10, 40, 20) },
+  { massKg: num(1, 30, 4), radiusMm: num(50, 250, 105), boreMm: num(8, 40, 20) },
   (p) => {
     const R = p.radiusMm * MM
     const t = clamp(p.massKg / (IRON_DENSITY * Math.PI * R * R * 0.5), 0.012, 0.08)
@@ -1807,7 +1807,7 @@ export const engineFlywheel = define<{ massKg: number; radiusMm: number; boreMm:
 /** Forged I-beam connecting rod: big end on the crankpin, wrist pin at `lengthMm` along +Y. */
 export const connectingRod = define<{ lengthMm: number; bigEndMm: number }>(
   'connecting-rod',
-  { lengthMm: num(50, 250, 80), bigEndMm: num(10, 40, 20) },
+  { lengthMm: num(50, 250, 80), bigEndMm: num(8, 40, 20) },
   (p) => {
     const L = p.lengthMm * MM
     const be = p.bigEndMm * MM

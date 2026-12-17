@@ -160,7 +160,9 @@ function holds(a: E.Assembly, c: E.Connection, toleranceM: number) {
   const tilt = Math.min(E.angleBetween(pa.normal, pb.normal), E.angleBetween(pa.normal, E.scale(pb.normal, -1)))
   if (tilt > (2 * Math.PI) / 180) return false
   const apart = E.sub(pb.position, pa.position)
-  // Faces may slide over each other, shafts along their bores; neither may come apart.
+  const seat = ra.port.fits !== undefined || rb.port.fits !== undefined || ra.port.id === 'seat' || rb.port.id === 'seat'
+  if (seat || (c.behavior === 'fixed' && !kinds.includes('face'))) return E.length(apart) <= toleranceM
+  // Faces may slide over each other, sliding collars along their shafts; neither may come apart.
   if (kinds.includes('face')) return Math.abs(E.dot(apart, pa.normal)) <= toleranceM
   if (kinds.every((k) => k === 'mount')) return E.length(apart) <= toleranceM
   return E.length(E.reject(apart, pa.normal)) <= toleranceM
@@ -197,12 +199,21 @@ export function cluster(a: E.Assembly, id: string): string[] {
 /** Behaviours for stringing two ports together where they stand, most likely first. */
 const PREFERENCE: readonly E.Behavior[] = ['wire', 'hose', 'signal', 'belt', 'cable', 'gear', 'fastened', 'fixed', 'hinge', 'slider']
 
+const multiPort = (k: E.PortKind) => k.startsWith('wire-') || k === 'signal-out'
+const linked = (a: E.Assembly, x: E.PortRef, y: E.PortRef) =>
+  a.connections.some(
+    (c) =>
+      (c.a.node === x.node && c.a.port === x.port && c.b.node === y.node && c.b.port === y.port) ||
+      (c.a.node === y.node && c.a.port === y.port && c.b.node === x.node && c.b.port === x.port),
+  )
+
 /** How two ports can be strung together without moving either part, or undefined. */
 export function linkBehavior(a: E.Assembly, from: E.PortRef, to: E.PortRef): E.Behavior | undefined {
-  if (from.node === to.node || used(a, from.node, from.port) || used(a, to.node, to.port)) return
+  if (from.node === to.node || linked(a, from, to)) return
   const ka = E.resolvePort(a, from)?.port.kind
   const kb = E.resolvePort(a, to)?.port.kind
   if (!ka || !kb) return
+  if ((!multiPort(ka) && used(a, from.node, from.port)) || (!multiPort(kb) && used(a, to.node, to.port))) return
   return PREFERENCE.find((b) => E.compatible(b, ka, kb) || (b === 'signal' && E.compatible(b, kb, ka)))
 }
 

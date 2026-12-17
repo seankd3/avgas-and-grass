@@ -94,6 +94,11 @@ it('pulls a carried part off its joints, but lets faces slide and units move who
   const slid = E.setPose(box, 'top', E.pose([0.05, 0.01, 0.02]))
   expect(pullApart(slid, ['top']).detached).toEqual([])
   expect(pullApart(E.setPose(box, 'top', E.pose([0, 0.02, 0])), ['top']).detached).toHaveLength(1)
+
+  // Dragging a fixed flywheel axially off its crank journal detaches the joint.
+  const fw = kit.nodes.find((n) => n.id === 'flywheel')!
+  const pulledFw = E.setPose(kit, 'flywheel', E.pose(E.add(fw.pose.position, [-0.1, 0, 0]), fw.pose.quaternion))
+  expect(pullApart(pulledFw, ['flywheel']).detached).toHaveLength(1)
 })
 
 it('strings wires, hoses and joints in place, and switches a joint between what fits', () => {
@@ -103,8 +108,9 @@ it('strings wires, hoses and joints in place, and switches a joint between what 
   expect(linkBehavior(a, { node: 'cell', port: 'pos' }, { node: 'motor', port: 'pos' })).toBe('wire')
   a = link(a, { node: 'cell', port: 'pos' }, { node: 'motor', port: 'pos' })
   expect(a.connections[0].wire!.lengthM).toBeGreaterThan(0.15)
-  // A used port takes nothing more.
-  expect(linkBehavior(a, { node: 'cell', port: 'pos' }, { node: 'motor', port: 'neg' })).toBeUndefined()
+  // Electrical terminals allow parallel branches, but never duplicate the exact same wire.
+  expect(linkBehavior(a, { node: 'cell', port: 'pos' }, { node: 'motor', port: 'pos' })).toBeUndefined()
+  expect(linkBehavior(a, { node: 'cell', port: 'pos' }, { node: 'motor', port: 'neg' })).toBe('wire')
 
   const shafted = E.blueprint('Pivot')
     .part('block', E.pillowBlock({ boreMm: 20 }))

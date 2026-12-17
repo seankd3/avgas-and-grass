@@ -1,13 +1,27 @@
 import { describe, expect, it } from 'vitest'
 import * as T from 'three'
-import { Behavior } from './behavior'
-import { habitat, clearings, populate } from './habitat'
+import { Behavior, type Sense } from './behavior'
+import { habitat, clearings, populate, type Animal } from './habitat'
 import { createWildlife } from './index'
 
-function advance(b: Behavior, distance: number, seconds: number, engine = false) {
+function advance(b: Behavior, distance: number, seconds: number, engine = false, sense?: Sense) {
   let damage = 0
-  for (let i = 0; i < seconds * 60; i++) damage += b.step(1 / 60, distance, engine)
+  for (let i = 0; i < seconds * 60; i++) damage += b.step(1 / 60, distance, engine, sense)
   return damage
+}
+// Close the gap the way the game does: the alert bear runs at the pilot, who moves at `approach`.
+function encounter(b: Behavior, distance: number, seconds: number, approach: (b: Behavior) => number) {
+  let damage = 0,
+    closest = distance
+  const seen = new Set<string>()
+  for (let i = 0; i < seconds * 60; i++) {
+    seen.add(b.action)
+    const pace = approach(b)
+    damage += b.step(1 / 60, distance, false, { approach: pace })
+    distance = Math.max(1, distance - ((b.alert ? b.speed : -b.speed) + pace) / 60)
+    closest = Math.min(closest, distance)
+  }
+  return { damage, closest, distance, seen }
 }
 
 describe('defensive grizzly', () => {
@@ -107,5 +121,204 @@ describe('habitat and encounters', () => {
     expect(wildlife.hit(ray, 70, 5)).toBeNull()
     wildlife.dispose()
     expect(scene.children).toHaveLength(0)
+  })
+})
+
+describe('bushcraft grizzly', () => {
+  const wind = { x: 4, z: 0 }
+  it('winds a pilot from far downwind but is surprised close in from upwind', () => {
+    const downwind = new Behavior('bear', 0.3)
+    advance(downwind, 58, 0.5, false, { wind, offset: { x: 58, z: 0 }, approach: 0 })
+    expect(downwind.action).toBe('stand')
+    expect(downwind.call).toBe('huff')
+    // Having winded a pilot who keeps their distance, it moves off instead of closing.
+    advance(downwind, 58, 2, false, { wind, offset: { x: 58, z: 0 }, approach: 0 })
+    expect(downwind.action).toBe('flee')
+
+    const calm = new Behavior('bear', 0.3)
+    advance(calm, 58, 1, false, { offset: { x: 58, z: 0 } })
+    expect(calm.alert).toBe(false)
+
+    const upwind = new Behavior('bear', 0.3)
+    advance(upwind, 30, 1, false, { wind, offset: { x: -30, z: 0 } })
+    expect(upwind.alert).toBe(false)
+    advance(upwind, 11, 0.1, false, { wind, offset: { x: -11, z: 0 } })
+    expect(upwind.action).toBe('warn')
+  })
+  it('brakes a bluff short and breaks off for a pilot who holds their ground', () => {
+    const b = new Behavior('bear', 0.5)
+    const { damage, closest, seen } = encounter(b, 14, 9, () => 0)
+    expect([...seen]).toEqual(expect.arrayContaining(['stand', 'warn', 'bluff']))
+    expect(damage).toBe(0)
+    expect(closest).toBeGreaterThan(4)
+    expect(b.action).toBe('flee')
+  })
+  it('commits to a charge when the pilot turns and sprints or crowds in', () => {
+    const sprint = new Behavior('bear', 0.5)
+    const run = encounter(sprint, 14, 8, (b) => (b.action === 'bluff' || b.action === 'charge' ? -6.6 : 0))
+    expect(run.seen.has('bluff')).toBe(true)
+    expect(sprint.action).toBe('charge')
+    expect(run.damage).toBeGreaterThan(0)
+
+    const crowd = new Behavior('bear', 0.5)
+    encounter(crowd, 20, 2, () => 2)
+    expect(crowd.action).toBe('charge')
+  })
+  it('is turned by a warning shot unless it is bold and already coming', () => {
+    const timid = new Behavior('bear', 0.4)
+    advance(timid, 11, 0.5)
+    expect(timid.action).toBe('warn')
+    timid.startle(11)
+    expect(timid.action).toBe('flee')
+
+    const far = new Behavior('bear', 0.4)
+    advance(far, 11, 0.5)
+    far.startle(400)
+    expect(far.action).toBe('warn')
+
+    const bold = new Behavior('bear', 0.9)
+    advance(bold, 11, 2)
+    expect(bold.action).toBe('charge')
+    bold.startle(11)
+    expect(bold.action).toBe('charge')
+    bold.shot(40)
+    expect(bold.action).toBe('charge')
+  })
+  it('hesitates longer while a barking dog works between it and the pilot', () => {
+    const alone = new Behavior('bear', 0.3),
+      dogged = new Behavior('bear', 0.3)
+    advance(alone, 25, 2.5)
+    advance(dogged, 25, 2.5, false, { dog: 1 })
+    expect(alone.action).toBe('warn')
+    expect(dogged.action).toBe('stand')
+    advance(dogged, 25, 1.5, false, { dog: 1 })
+    expect(dogged.action).toBe('warn')
+  })
+})
+
+describe('moose temper', () => {
+  it('stands its ground, grunts a warning when crowded and settles when given room', () => {
+    const b = new Behavior('moose', 0.3)
+    advance(b, 15, 1, false, { approach: 0 })
+    expect(b.action).toBe('stand')
+    advance(b, 11, 0.5, false, { approach: 0 })
+    expect(b.action).toBe('warn')
+    expect(b.call).toBe('grunt')
+    expect(b.speed).toBe(0)
+    advance(b, 20, 0.5, false, { approach: -1.5 })
+    expect(b.action).toBe('walk')
+  })
+  it('charges when pushed closer or crowded for long', () => {
+    const pushed = new Behavior('moose', 0.3)
+    advance(pushed, 11, 0.5, false, { approach: 0 })
+    advance(pushed, 6, 0.1, false, { approach: 1 })
+    expect(pushed.action).toBe('charge')
+    expect(advance(pushed, 1, 1)).toBeGreaterThan(0)
+
+    const crowded = new Behavior('moose', 0.3)
+    advance(crowded, 11, 4, false, { approach: 0 })
+    expect(crowded.action).toBe('charge')
+  })
+})
+
+describe('herds, scavengers and robustness', () => {
+  it('ignores invalid time and range without corrupting state', () => {
+    const b = new Behavior('bear', 0.4)
+    advance(b, 20, 1)
+    const before = JSON.stringify(b)
+    for (const dt of [NaN, 0, -1, -Infinity]) expect(b.step(dt, 20, false)).toBe(0)
+    b.startle(NaN)
+    b.startle(10, NaN)
+    b.shot(NaN)
+    expect(JSON.stringify(b)).toBe(before)
+    b.step(Infinity, NaN, false, { wind: { x: NaN, z: 1 }, offset: { x: 0, z: 0 }, approach: NaN, dog: NaN })
+    b.step(1 / 60, -5, false, { approach: Infinity })
+    for (const v of [b.age, b.speed, b.stride, b.hp, b.cooldown, b.callDelay]) expect(Number.isFinite(v)).toBe(true)
+  })
+  it('croaks often over a carcass', () => {
+    const croaks = (carcass?: number) => {
+      const b = new Behavior('raven', 0.5)
+      let n = 0
+      for (let i = 0; i < 60 * 60; i++) {
+        b.step(1 / 60, Infinity, false, { carcass })
+        if (b.call === 'croak') n++
+        b.call = undefined
+      }
+      return n
+    }
+    expect(croaks(40)).toBeGreaterThan(3 * croaks())
+  })
+  const land = { altitude: () => 388 }
+  const scene = () => new T.Scene()
+  const camera = () => new T.PerspectiveCamera(60, 1, 0.1, 900)
+  const plane = { x: 0, y: 0, z: 0, throttle: 0 }
+  function loaded(wildlife: ReturnType<typeof createWildlife>, origin: T.Vector3) {
+    const all: Animal[] = []
+    wildlife.target.sight(origin, 1e4, (key) => all.push(key as Animal))
+    return all
+  }
+  it('bolts a caribou band together when the nearest one spooks', () => {
+    const herd = Array.from({ length: 40 }, (_, i) => populate(i + 50, 0, 18, land, clearings())).find(
+      (a) => a.length > 6 && a[0].brain.species === 'caribou',
+    )!
+    const centre = herd.reduce((c, a) => c.add(a.p), new T.Vector3()).divideScalar(herd.length)
+    const edge = herd.reduce((a, b) => (a.p.distanceTo(centre) > b.p.distanceTo(centre) ? a : b))
+    const out = edge.p.clone().sub(centre).setY(0).normalize()
+    const view = camera()
+    view.position.copy(edge.p).addScaledVector(out, 24).setY(edge.p.y + 1.7)
+    const near = herd.filter((a) => Math.hypot(a.p.x - view.position.x, a.p.z - view.position.z) < 29)
+    expect(near.length).toBeLessThan(herd.length)
+    const wildlife = createWildlife(scene(), land)
+    wildlife.update(1 / 60, view, plane, true, 18)
+    const band = loaded(wildlife, view.position).filter((a) => a.p.distanceTo(centre) < 40)
+    expect(band.length).toBe(herd.length)
+    expect(band.every((a) => a.brain.action === 'flee')).toBe(true)
+    wildlife.dispose()
+  })
+  it('spooks a herd with a warning shot', () => {
+    const herd = Array.from({ length: 40 }, (_, i) => populate(i + 50, 0, 18, land, clearings())).find(
+      (a) => a.length > 6,
+    )!
+    const view = camera()
+    view.position.copy(herd[0].p).add(new T.Vector3(0, 1.7, 90))
+    const wildlife = createWildlife(scene(), land)
+    wildlife.update(0, view, plane, true, 18)
+    wildlife.notifyShot(herd[0].p.x + 60, herd[0].p.z)
+    const band = loaded(wildlife, view.position).filter((a) => a.p.distanceTo(herd[0].p) < 40)
+    expect(band.every((a) => a.brain.action === 'flee')).toBe(true)
+    wildlife.dispose()
+  })
+  it('draws ravens in to circle a carcass', () => {
+    let site: { ravens: Animal[]; prey: Animal } | undefined
+    for (let i = 0; i < 600 && !site; i++) {
+      const ravens = populate(i, 0, 23, land, clearings())
+      if (ravens[0]?.brain.species !== 'raven') continue
+      for (const [u, v] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+        const prey = populate(i + u, v, 23, land, clearings()).find((a) => !a.flight)
+        if (prey && Math.hypot(prey.p.x - ravens[0].p.x, prey.p.z - ravens[0].p.z) < 150) site = { ravens, prey }
+      }
+    }
+    const { prey } = site!
+    const view = camera()
+    view.position.copy(prey.p).add(new T.Vector3(0, 1.7, 0))
+    const wildlife = createWildlife(scene(), land)
+    wildlife.update(0, view, plane, false, 23)
+    const all = loaded(wildlife, view.position)
+    const carcass = all.find((a) => a.p.equals(prey.p))!
+    carcass.brain.shot(Infinity)
+    const ravens = all.filter((a) => a.brain.species === 'raven' && a.p.distanceTo(prey.p) < 180)
+    expect(ravens.length).toBeGreaterThan(0)
+    const reach = (a: Animal) => Math.hypot(a.p.x - prey.p.x, a.p.z - prey.p.z)
+    const yaw = ravens.map((a) => a.yaw)
+    let farthest = 0
+    for (let t = 0; t < 70 * 30; t++) {
+      wildlife.update(1 / 30, view, plane, false, 23)
+      if (t === 40 * 30) ravens.forEach((a, k) => (yaw[k] = a.yaw))
+      if (t > 40 * 30) farthest = Math.max(farthest, ...ravens.map(reach))
+    }
+    expect(farthest).toBeLessThan(45)
+    // Wheeling, not hovering: each bird turns through more than a full circle.
+    ravens.forEach((a, k) => expect(Math.abs(a.yaw - yaw[k])).toBeGreaterThan(Math.PI * 2))
+    wildlife.dispose()
   })
 })

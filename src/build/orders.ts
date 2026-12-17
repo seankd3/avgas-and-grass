@@ -108,6 +108,8 @@ export function orders(
         batchText(parent),
       )
       if (!s.fixed) buttons.push([manual(s.tool) ? 'Unassign' : 'Unplug', act('unplug')])
+    } else if (s.fixed) {
+      line.push('Independent of hangar mains.')
     } else {
       for (const b of panels.filter((p) => !p.fixed)) {
         if (manual(s.tool)) {

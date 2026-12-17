@@ -108,7 +108,8 @@ describe('workshop freight', () => {
     const bay = { x: -36, z: -4 }
     expect(floor(bay)).toBe(true)
     expect(floor({ x: bay.x - 9, z: bay.z + 11 })).toBe(true) // the back corner
-    expect(floor({ x: bay.x + 9.5 + 2, z: bay.z })).toBe(true) // just out of the door
+    expect(floor({ x: bay.x + 9.5 + 2, z: bay.z })).toBe(true) // just out of the central door opening
+    expect(floor({ x: bay.x + 9.5 + 1.5, z: bay.z + 8 })).toBe(false) // outside a closed door panel
     expect(floor({ x: bay.x + 9.5 + 4, z: bay.z })).toBe(false) // out on the apron
     expect(floor({ x: bay.x - 9.5 - 1, z: bay.z })).toBe(false) // behind the back wall
     expect(floor({ x: bay.x, z: bay.z + 13 })).toBe(false) // beside a side wall

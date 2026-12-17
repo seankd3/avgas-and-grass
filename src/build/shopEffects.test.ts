@@ -87,3 +87,47 @@ it('voices a petrol-driven lathe with its engine and its cut, without leaking no
   for (const n of [...kinds('oscillator'), ...kinds('buffer-source')]) expect(stopped.has(n)).toBe(true)
   expect(released.size).toBe(audio.nodes.filter((n) => n !== (bus as unknown) && n.kind !== 'destination').length)
 })
+
+it('stays silent when a queued petrol lathe has not been started yet', () => {
+  const m = new Career(places, freshState(1), { altitude: flat })
+  const home = { x: places[0].x, z: places[0].z }
+  const at = { x: 2000, z: 2000 }
+  const out: Outfit = { model: () => m, plane: () => home, held: () => undefined, home }
+  issue(out, home, at, 'stock')
+  const drawing = presets['Bench turning lathe']()
+  const lathe = {
+    ...drawing,
+    nodes: drawing.nodes.map((n) =>
+      n.id === 'motor' && n.kind === 'part' ? { ...n, part: E.petrolEngine({ shaftMm: 20 }) } : n,
+    ),
+  }
+  let field = emptyField()
+  field = place(field, toolId('bench'), 'bench', fixture('bench'), { ...at, y: 0, yaw: 0 }).field
+  field = place(field, 'workshop:EngineLathe', 'Engine lathe', lathe, { x: at.x + 1.5, y: 0, z: at.z, yaw: 0 }, readDrive('lathe', { fuelL: 2 }, true)).field
+  m.state.builds = [...field.builds]
+  const machines = createMachines()
+  machines.sync(field, () => ({ ambientTempC: 15, windSpeedMs: 0, sunIrradiance: 0 }))
+  const plant = createPlant(out)
+  plant.sync(m.state.builds, (b) => machines.runtime(b.id))
+  const [bench, engine] = field.builds.map((b) => b.id)
+  plant.command(at, engine, { bench, kind: 'heavy' })
+  const shaft = {
+    id: 'workshop:Shaft',
+    name: 'Shaft',
+    make: () => E.blueprint('Shaft').part('s', E.shaft({ diameterMm: 20, lengthM: 0.35, material: 'steel-4130' })).assembly,
+  }
+  expect(plant.start(at, bench, shaft)).toMatch(/Queued/)
+  plant.update(0.1, () => 15, () => {})
+  expect(plant.devices.get(engine)!.drive.on).toBe(false)
+  expect(plant.devices.get(engine)!.drive.rpm).toBe(0)
+  expect(plant.readings.get(engine)!.load).toBe(true)
+
+  const audio = fakeAudio()
+  const bus = audio.ctx.createGain()
+  const fx = shopEffects(new T.Scene(), plant, () => 0, () => ({ ctx: audio.ctx, bus }))
+  fx.sync()
+  fx.update(0.05, new T.Vector3(at.x + 1.5, 1.5, at.z + 1))
+  expect(audio.nodes.filter((n) => n.kind === 'oscillator')).toHaveLength(0)
+  expect(audio.nodes.filter((n) => n.kind === 'buffer-source')).toHaveLength(0)
+  fx.dispose()
+})

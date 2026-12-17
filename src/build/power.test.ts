@@ -290,6 +290,18 @@ it('sells hangar fuel only inside the hangar, standing at the tank', () => {
   // Fixed hangar machines are worked only from the hangar floor, not from the runway.
   expect(r.p.local(runway).some((s) => s.fixed)).toBe(false)
   expect(r.p.local(home).some((s) => s.fixed)).toBe(true)
+  // The fixed hangar generator is registered, persists its tank on reload, and stays off hangar mains.
+  const hgen = r.p.devices.get('hangar:generator')!
+  expect(hgen).toBeDefined()
+  expect(hgen.fixed).toBe(true)
+  expect(hgen.drive.lead).toBeUndefined()
+  expect(r.p.panels.get('hangar:bench')!.includes(hgen)).toBe(false)
+  hgen.drive.fuelL = 3.75
+  expect(r.p.command(home, hgen.id, 'operate')).toMatch(/Started/)
+  expect(hgen.drive.on).toBe(true)
+  expect(r.p.command(home, hgen.id, 'operate')).toMatch(/Stopped/)
+  r.save()
+  expect(r.p.devices.get('hangar:generator')!.drive.fuelL).toBeCloseTo(3.75, 6)
 })
 
 it('mounts one constant welding arc PointLight at startup and lights it only during an active weld', async () => {

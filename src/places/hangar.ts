@@ -1,5 +1,6 @@
 // Spruce Creek, in strip-local metres. The roof covers the full raised slab.
-export const hangarBay = { x: -36, z: 186, width: 19, depth: 23, floor: 0.085 }
+// Retracted door panels leave a 4.6 m central opening on the runway side (+x).
+export const hangarBay = { x: -36, z: 186, width: 19, depth: 23, doorWidth: 4.6, floor: 0.085 }
 
 // Offsets from the bay centre. Keep the wing sweep, door track and rear
 // access to the racks free. Face both banks of controls into the shop.

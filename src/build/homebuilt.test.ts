@@ -276,14 +276,17 @@ it('queues and starts a self-powered engine lathe without needing a generator', 
   }
   let field = emptyField()
   field = place(field, toolId('bench'), 'bench', fixture('bench'), { ...at, y: 0, yaw: 0 }).field
-  field = place(field, 'workshop:EngineLathe', 'Engine lathe', lathe, { x: at.x + 1.8, y: 0, z: at.z, yaw: 0 }, readDrive('lathe', { fuelL: 2 }, true)).field
+  field = place(field, toolId('lathe'), 'electric lathe', fixture('lathe'), { x: at.x + 1.5, y: 0, z: at.z, yaw: 0 }).field
+  field = place(field, 'workshop:EngineLathe', 'Engine lathe', lathe, { x: at.x + 3.0, y: 0, z: at.z, yaw: 0 }, readDrive('lathe', { fuelL: 2 }, true)).field
   m.state.builds = [...field.builds]
   const machines = createMachines()
   machines.sync(field, () => ({ ambientTempC: 15, windSpeedMs: 0, sunIrradiance: 0 }))
   const plant = createPlant(out)
   plant.sync(m.state.builds, (b) => machines.runtime(b.id))
   const benchId = field.builds[0].id
-  const latheId = field.builds[1].id
+  const electricId = field.builds[1].id
+  const latheId = field.builds[2].id
+  expect(plant.command(at, electricId, { bench: benchId, kind: 'heavy' })).toMatch(/Connected/)
   expect(plant.command(at, latheId, { bench: benchId, kind: 'heavy' })).toMatch(/Connected/)
   const shaftBp = {
     id: 'workshop:TestShaft',

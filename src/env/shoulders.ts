@@ -8,13 +8,12 @@ export function shoulders(scene: T.Scene) {
   const material = new T.MeshLambertMaterial({
     vertexColors: true,
     side: T.DoubleSide,
-    flatShading: true,
   })
   const tint = new T.Color()
   let buried = false
   const meshes: T.Mesh[] = []
   const plots = strips
-    .filter((s) => s.surface === 'grass' || s.surface === 'gravel')
+    .filter((s) => !s.staked && (s.surface === 'grass' || s.surface === 'gravel'))
     .map((strip) => {
       const count = 13000,
         rng = random(strip.z + 713)
@@ -31,16 +30,19 @@ export function shoulders(scene: T.Scene) {
       scene.add(mesh)
       meshes.push(mesh)
       let positions: T.BufferAttribute | undefined,
+        normals: T.BufferAttribute | undefined,
         hues: T.BufferAttribute | undefined
       let i = 0,
         k = 0
       return (p: T.Vector3) => {
         mesh.visible = !buried && center.distanceToSquared(p) < 740 ** 2
         if (!mesh.visible || i === count) return
-        if (!positions || !hues) {
+        if (!positions || !normals || !hues) {
           positions = new T.BufferAttribute(new Float32Array(count * 27), 3)
+          normals = new T.BufferAttribute(new Float32Array(count * 27), 3)
           hues = new T.BufferAttribute(new Float32Array(count * 27), 3)
           blades.setAttribute('position', positions)
+          blades.setAttribute('normal', normals)
           blades.setAttribute('color', hues)
         }
         const start = k,
@@ -58,11 +60,14 @@ export function shoulders(scene: T.Scene) {
             positions.setXYZ(k, x - dx, y, z - dz)
             positions.setXYZ(k + 1, x + dx, y, z + dz)
             positions.setXYZ(k + 2, x + j * h * 0.48, y + h, z + dz * 4)
+            normals.setXYZ(k, 0, 1, 0)
+            normals.setXYZ(k + 1, 0, 1, 0)
+            normals.setXYZ(k + 2, 0, 1, 0)
             for (const b of [0.26, 0.26, 1.16]) hues.setXYZ(k++, tint.r * b, tint.g * b, tint.b * b)
           }
         }
         blades.setDrawRange(0, k)
-        for (const a of [positions, hues]) {
+        for (const a of [positions, normals, hues]) {
           a.addUpdateRange(start * 3, (k - start) * 3)
           a.needsUpdate = true
         }

@@ -207,7 +207,9 @@ function lakeCell(w: Uint8Array, i: number) {
 // Match signedInland at mixed outlets.
 export function freshwaterKind(x: number, z: number) {
   if (!region || Math.abs(x) >= limit || Math.abs(z) >= limit) return
-  const i = Math.floor((z + limit) / 20) * width + Math.floor((x + limit) / 20)
+  const a = Math.min(width - 2, Math.floor((x + limit) / 20))
+  const b = Math.min(width - 2, Math.floor((z + limit) / 20))
+  const i = b * width + a
   const w = region.water
   if (lakeCell(w, i)) return 'lake'
   if (channel(w[i]) || channel(w[i+1]) || channel(w[i+width]) || channel(w[i+width+1])) return 'stream'
@@ -218,8 +220,8 @@ export function freshwaterKind(x: number, z: number) {
 export function signedInland(x: number, z: number, data = region) {
   if (!data || Math.abs(x) >= limit || Math.abs(z) >= limit) return -0.25
   const u = (x + limit) / 20, v = (z + limit) / 20
-  const a = Math.floor(u), b = Math.floor(v)
-  const i = b * width + a, tx = u - a, tz = v - b
+  const a = Math.min(width - 2, Math.floor(u)), b = Math.min(width - 2, Math.floor(v))
+  const i = b * width + a, tx = Math.min(1, u - a), tz = Math.min(1, v - b)
   const w = data.water
   const nw = depth(w[i]), ne = depth(w[i+1]), sw = depth(w[i+width]), se = depth(w[i+width+1])
   if (!(nw || ne || sw || se)) return -0.25

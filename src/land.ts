@@ -99,6 +99,7 @@ export function runway(x: number, z: number) {
 }
 export function approach(x: number, z: number, radius = 0) {
   return strips.some((s) => {
+    if (s.staked) return false
     const dx = x - s.x,
       dz = z - s.z
     return (
@@ -120,7 +121,14 @@ const lowerRiver = (z: number) =>
   smooth(3600, 8500, Math.abs(z)) * 640 * sin(z / 1540)
 const lowerWidth = (z: number) =>
   62 + 23 * Math.cos(z * 0.007) + smooth(5900, 13800, z) * (1450 + 470 * sin(z / 800))
-const westernRiver = (z: number) => -8700 + 530 * sin(z / 850)
+export const braidAxis = { x: -8700, swing: 530, period: 850, rise: [-800, 2200], fall: [5200, 10000] } as const
+export const braidMouth = { start: 9600, end: 16000, widen: 860 } as const
+export const braids = [
+  { offset: 330, amp: 175, period: 345, half: 97 },
+  { offset: -305, amp: -166, period: 490, half: 67 },
+  { offset: -175, amp: 100, period: 510, half: 39 },
+] as const
+const westernRiver = (z: number) => braidAxis.x + braidAxis.swing * sin(z / braidAxis.period)
 export const easternRiver = (z: number) => 8780 + 610 * sin((z + 8000) / 930) + 102 * sin(z / 190)
 
 export type Source = {
@@ -263,14 +271,6 @@ export function barren(x: number, z: number) {
     )
   })
 }
-export const braidAxis = { x: -8700, swing: 530, period: 850, rise: [-800, 2200], fall: [5200, 10000] } as const
-export const braidMouth = { start: 9600, end: 16000, widen: 860 } as const
-export const braids = [
-  { offset: 330, amp: 175, period: 345, half: 97 },
-  { offset: -305, amp: -166, period: 490, half: 67 },
-  { offset: -175, amp: 100, period: 510, half: 39 },
-] as const
-
 export function braidCenters(z: number) {
   const spread = smooth(braidAxis.rise[0], braidAxis.rise[1], z) * smooth(braidAxis.fall[1], braidAxis.fall[0], z)
   const center = blend(westernRiver(z), braidAxis.x, spread)

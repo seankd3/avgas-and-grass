@@ -1,4 +1,4 @@
-import { altitude, bank, stripDistance, strips } from '../land'
+import { altitude, approach, bank, stripDistance, strips } from '../land'
 import { inland, region } from '../worldsim'
 import { contact } from './water'
 import { baseline, type Season } from './seasons'
@@ -101,13 +101,7 @@ export function generateSites(): SiteDiscovery[] {
   return records.map((site) => {
     const { x, z, radius, kind } = site
     const y = altitude(x, z)
-    const authored = strips.filter((s) => !s.staked)
-    const inApproach = authored.some((s) => {
-      const dx = x - s.x,
-        dz = z - s.z
-      return Math.abs(dx * s.cos + dz * s.sin) < 62 && Math.abs(dz * s.cos - dx * s.sin) < s.length / 2 + 440
-    })
-    if (inApproach || authored.some((s) => stripDistance(s, x, z) < radius + 500))
+    if (approach(x, z) || strips.some((s) => !s.staked && stripDistance(s, x, z) < radius + 500))
       throw Error('Site encroaches on airfield or dock: ' + site.id)
     for (const dx of [-1, 0, 1])
       for (const dz of [-1, 0, 1]) {

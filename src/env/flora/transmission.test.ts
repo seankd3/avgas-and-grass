@@ -27,7 +27,7 @@ it('dims brush and hardwood transmission with the direct beam under a full deck'
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system } = weather(scene, new T.Texture())
   const map = new T.Texture(), time = { value: 0 }
-  const cards = [understory(map, map), crownsMaterial(map, time, time)]
+  const cards = [understory(map, map, { value: new T.DataArrayTexture() }), crownsMaterial(map, time, time)]
   for (const mat of cards) scene.add(new T.Mesh(new T.BufferGeometry(), mat))
   system.clock.setTime(14)
   system.conditions.cover = 0
@@ -58,13 +58,35 @@ it('dims brush and hardwood transmission with the direct beam under a full deck'
   expect(shaders[1].uniforms.wxSolar.value).toBeGreaterThan(0.8)
 })
 
+it('shares the streaming cliff relief and moving sun with the same ground material', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const map = new T.Texture(), normal = { value: new T.DataArrayTexture() }
+  const mat = understory(map, map, normal)
+  scene.add(new T.Mesh(new T.BufferGeometry(), mat))
+  system.clock.setTime(8.25)
+  system.update(camera)
+  const shader = { ...T.ShaderLib.basic, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+  mat.onBeforeCompile(shader, {} as T.WebGLRenderer)
+  const morning = shader.uniforms.wxSun.value.clone()
+  const loaded = new T.DataArrayTexture()
+  normal.value = loaded
+  system.clock.setTime(14)
+  system.update(camera)
+  expect(shader.uniforms.pbrNormal.value).toBe(loaded)
+  expect(shader.uniforms.wxSun.value).toBe(system.clock.sun)
+  expect(morning.dot(system.clock.sun)).toBeLessThan(.9)
+  expect(shader.fragmentShader).toContain('dot(face,wxSun)')
+  expect(shader.fragmentShader).toContain('triDetailPbr(wPos/scale')
+})
+
 it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
   .each(['branches', 'ground', 'crowns', 'brush'])('compiles weather-patched %s with directional light and atlas UVs', kind => {
     const scene = new T.Scene()
     weather(scene, new T.Texture()).system.update(new T.PerspectiveCamera())
     const time = { value: 0 }, map = new T.CanvasTexture({} as HTMLCanvasElement)
     const material = kind === 'crowns' ? crownsMaterial(map, time, time)
-      : kind === 'brush' ? understory(map, map)
+      : kind === 'brush' ? understory(map, map, { value: new T.DataArrayTexture() })
       : branchMaterial({ map }, time, kind === 'ground' ? map : undefined)
     const mesh = new T.Mesh(new T.BufferGeometry(), material)
     scene.add(mesh)

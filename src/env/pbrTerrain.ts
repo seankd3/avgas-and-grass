@@ -134,12 +134,61 @@ export function createPbrTerrain(): PbrTerrain {
   }
 }
 
+// Shared by distant cliff faces and individual stones in the ground batch.
+export const rockDetailLib = /* glsl */ `
+  uniform highp sampler2DArray pbrNormal;
+
+  // Ease each weak tap to zero at its existing fetch cutoff and redistribute
+  // its contribution. Simply skipping taps lost colour and cavity in rings at
+  // the cell edges, which could also flip the snow mask above the treeline.
+  vec3 trimWeights(vec3 weights, float cutoff){
+    vec3 activeWeights = max(vec3(0.),weights-cutoff*dot(weights,vec3(1.)));
+    return activeWeights / dot(activeWeights,vec3(1.));
+  }
+
+  // Packed rock and litter normals have a small mean tilt. Remove it before
+  // rotating the tangent frame so flat mips don't reveal the hex pattern.
+  vec2 photoNormal(vec2 rg, float layer){
+    vec2 mean = layer==2. ? vec2(.5412,.5384) : vec2(.5097,.4994);
+    return (rg-mean)*vec2(2.,-2.);
+  }
+
+  // One packed normal per active plane carries both cavity and
+  // luminance. The main hex layer supplies mineral colour.
+  vec4 rockDetail(vec2 uv, vec2 dx, vec2 dy){
+    vec4 d = textureGrad(pbrNormal,vec3(uv,0.),dx,dy);
+    d.xy = photoNormal(d.rg,0.);
+    return d;
+  }
+
+  vec2 triDetailPbr(vec3 q, vec3 dqx, vec3 dqy, vec3 w, out vec3 grad){
+    vec2 tone = vec2(0.);
+    grad = vec3(0.);
+    if(w.x>0.){
+      vec4 n = rockDetail(q.zy,dqx.zy,dqy.zy);
+      tone += w.x*n.ba;
+      grad += w.x*vec3(0.,n.y,n.x);
+    }
+    if(w.y>0.){
+      vec4 n = rockDetail(q.xz,dqx.xz,dqy.xz);
+      tone += w.y*n.ba;
+      grad += w.y*vec3(n.x,0.,n.y);
+    }
+    if(w.z>0.){
+      vec4 n = rockDetail(q.xy,dqx.xy,dqy.xy);
+      tone += w.z*n.ba;
+      grad += w.z*vec3(n.x,n.y,0.);
+    }
+    return clamp(tone,0.,1.);
+  }
+`
+
 // Derivative-safe Mikkelsen-style stochastic hex-tiling over DataArrayTexture.
 // Rotates UVs and explicit gradients per hex cell and un-rotates sampled
 // tangent-space normals back into projection space. Zero implicit texture().
 export const pbrTerrainLib = /* glsl */ `
   uniform highp sampler2DArray pbrAlbedo;
-  uniform highp sampler2DArray pbrNormal;
+  ${rockDetailLib}
 
   // Bias only the transition. A layer with zero coverage cannot appear,
   // and fully covered ground stays covered even on the tallest stone.
@@ -193,21 +242,6 @@ export const pbrTerrainLib = /* glsl */ `
     vec3 q = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
     q += dot(q, q.yzx + 33.33);
     return fract((q.xxy + q.yzz) * q.zyx);
-  }
-
-  // Ease each weak tap to zero at its existing fetch cutoff and redistribute
-  // its contribution. Simply skipping taps lost colour and cavity in rings at
-  // the cell edges, which could also flip the snow mask above the treeline.
-  vec3 trimWeights(vec3 weights, float cutoff){
-    vec3 activeWeights = max(vec3(0.),weights-cutoff*dot(weights,vec3(1.)));
-    return activeWeights / dot(activeWeights,vec3(1.));
-  }
-
-  // Packed rock and litter normals have a small mean tilt. Remove it before
-  // rotating the tangent frame so flat mips don't reveal the hex pattern.
-  vec2 photoNormal(vec2 rg, float layer){
-    vec2 mean = layer==2. ? vec2(.5412,.5384) : vec2(.5097,.4994);
-    return (rg-mean)*vec2(2.,-2.);
   }
 
   void hexTap(vec2 uv, vec2 dx, vec2 dy, vec2 cell, float layer, float w,
@@ -279,35 +313,6 @@ export const pbrTerrainLib = /* glsl */ `
       grad += w.z * vec3(n.x, n.y, 0.);
     }
     return alb;
-  }
-
-  // One packed normal per active plane carries both cavity and
-  // luminance. The main hex layer supplies mineral colour.
-  vec4 rockDetail(vec2 uv, vec2 dx, vec2 dy){
-    vec4 d = textureGrad(pbrNormal,vec3(uv,0.),dx,dy);
-    d.xy = photoNormal(d.rg,0.);
-    return d;
-  }
-
-  vec2 triDetailPbr(vec3 q, vec3 dqx, vec3 dqy, vec3 w, out vec3 grad){
-    vec2 tone = vec2(0.);
-    grad = vec3(0.);
-    if(w.x>0.){
-      vec4 n = rockDetail(q.zy,dqx.zy,dqy.zy);
-      tone += w.x*n.ba;
-      grad += w.x*vec3(0.,n.y,n.x);
-    }
-    if(w.y>0.){
-      vec4 n = rockDetail(q.xz,dqx.xz,dqy.xz);
-      tone += w.y*n.ba;
-      grad += w.y*vec3(n.x,0.,n.y);
-    }
-    if(w.z>0.){
-      vec4 n = rockDetail(q.xy,dqx.xy,dqy.xy);
-      tone += w.z*n.ba;
-      grad += w.z*vec3(n.x,n.y,0.);
-    }
-    return clamp(tone,0.,1.);
   }
 `
 

@@ -44,7 +44,7 @@ it('keeps both shrub fans dry around the offset shoot at (13339.256, -13983.971)
   const p = batch.getAttribute('position'), uv = batch.getAttribute('uv')
   let vertices = 0, wet = 0
   for (let i = 0; i < p.count; i++) {
-    if (!uv.getX(i)) continue
+    if (uv.getX(i) <= 0) continue
     vertices++
     if (inland(p.getX(i), p.getZ(i)) || bank(p.getX(i), p.getZ(i)) <= 0) wet++
   }

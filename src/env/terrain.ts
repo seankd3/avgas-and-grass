@@ -630,7 +630,7 @@ export function terrain(
       `,
         )
   }
-  const update = stream(scene, material, waterPool, understory(branches, shadows), ridges.record)
+  const update = stream(scene, material, waterPool, understory(branches, shadows, pbr.normal), ridges.record)
   const setAov = devAov
     ? (mode: number) => {
         devAov.value = mode

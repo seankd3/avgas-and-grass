@@ -135,7 +135,6 @@ function parseArgs(argv) {
     views: Object.keys(VIEWS),
     width: 1920,
     height: 1080,
-    scale: 1,
     frames: 300,
     warmup: 60,
     rounds: 1,
@@ -151,7 +150,7 @@ function parseArgs(argv) {
     else if (a === '--views') opts.views = argv[++i].split(',').filter(Boolean)
     else if (a === '--width') opts.width = Number(argv[++i])
     else if (a === '--height') opts.height = Number(argv[++i])
-    else if (a === '--scale') opts.scale = Number(argv[++i])
+    else if (a === '--scale' && Number(argv[++i]) !== 1) throw new Error('Only native scale is supported')
     else if (a === '--frames') opts.frames = Number(argv[++i])
     else if (a === '--warmup') opts.warmup = Number(argv[++i])
     else if (a === '--rounds') opts.rounds = Number(argv[++i])
@@ -160,7 +159,6 @@ function parseArgs(argv) {
   if (opts.mode === 'abba' && !argv.includes('--width')) {
     opts.width = 3456
     opts.height = 2160
-    opts.scale = 0.5
   }
   return opts
 }
@@ -211,9 +209,9 @@ async function openReadyPage(browser, url, width, height) {
   return { page, errors }
 }
 
-async function applyView(page, name, view, scale, warmupFrames) {
+async function applyView(page, name, view, warmupFrames) {
   await page.evaluate(
-    ({ view, scale }) => {
+    ({ view }) => {
       const gg = window.__gg
       if (!view.at) {
         gg.launch(0, false, 'running')
@@ -232,7 +230,7 @@ async function applyView(page, name, view, scale, warmupFrames) {
         cockpit: view.cockpit,
         hour: view.hour,
         preset: view.preset,
-        scale,
+        scale: 1,
         fixedDt: 1 / 60,
         gaze: view.gaze,
         holdPlane(p) {
@@ -261,7 +259,7 @@ async function applyView(page, name, view, scale, warmupFrames) {
         },
       })
     },
-    { view, scale },
+    { view },
   )
   await page.evaluate((n) => window.__gg.stage.waitFrames(n), warmupFrames)
 }
@@ -274,7 +272,7 @@ async function runShots(browser, opts) {
     for (const name of opts.views) {
       const view = VIEWS[name]
       if (!view) throw new Error(`Unknown view: ${name}`)
-      await applyView(page, name, view, opts.scale, opts.warmup)
+      await applyView(page, name, view, opts.warmup)
       await page.evaluate(() => window.__gg.stage.record(true))
       await page.evaluate(() => window.__gg.stage.waitFrames(30))
       const raw = await page.evaluate(() => window.__gg.stage.record(false))
@@ -354,7 +352,7 @@ export async function runAbba(browser, opts) {
           for (const name of opts.views) {
             const view = VIEWS[name]
             if (!view) throw new Error(`Unknown view: ${name}`)
-            await applyView(page, name, view, opts.scale, opts.warmup)
+            await applyView(page, name, view, opts.warmup)
             await page.evaluate(() => window.__gg.stage.record(true))
             await page.evaluate((n) => window.__gg.stage.waitFrames(n), opts.frames)
             const raw = await page.evaluate(() => window.__gg.stage.record(false))

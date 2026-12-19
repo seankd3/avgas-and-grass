@@ -6,6 +6,17 @@ Fly N72AK from Spruce Creek to Otter Bar in a fictional Alaskan valley in 1997. 
 
 Use Node 22.12+ and npm. Run `npm ci`, then `npm run dev`. Open [the game](http://127.0.0.1:5177/) in a WebGL 2 browser. Everything needed at runtime ships locally.
 
+### Display and performance
+
+The default preset is Ultra. The world, cockpit and workshop render at the physical
+pixel size of the browser viewport, including fractional display scaling. Use
+fullscreen for the full panel. The game requests each animation frame from the
+browser and keeps the same resolution when a frame runs long. The simulation
+still runs at 120 fixed steps per simulated second.
+
+See the [benchmark instructions](tools/perf/README.md) for measuring missed
+refresh intervals and checking the world and canvas dimensions separately.
+
 ## Vehicle workshop
 
 Choose **Vehicle workshop** or [open the workshop directly](http://127.0.0.1:5177/workshop.html). Drill a hitch, tow the Bush trailer or pump the Lift truck platform. Choose **Field run** to drive or fly your own build at Spruce Creek or launch on Loon Lake. Save a named drawing, then press **O** on foot to [equip a remote workshop](docs/WORKSHOP.md#set-up-a-second-workshop) or fly out a packed kit. [Workshop controls and simulation limits](docs/WORKSHOP.md).

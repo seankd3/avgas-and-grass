@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { casterLayer } from '../render/shadows'
+import { canBatchDepth, casterLayer, casterMaterial } from '../render/shadows'
 
 // The fixed skin is already merged by paint. Moving hardware can share a
 // multi-draw too, without merging pivots, control targets or highlight shells.
@@ -15,9 +15,7 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
       o.children.length ||
       (o.geometry.attributes.position as T.BufferAttribute).usage === T.DynamicDrawUsage ||
       o instanceof T.InstancedMesh ||
-      o.material.alphaTest ||
-      o.material.shadowSide !== null ||
-      o.material.transparent
+      !canBatchDepth(o.material)
     )
       return
     const set = hardware.get(o.material) ?? []
@@ -64,7 +62,10 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
       })
       batch.customDepthMaterial = depthMaterial
     }
-    if (depth) batch.layers.set(casterLayer)
+    if (depth) {
+      batch.layers.set(casterLayer)
+      batch.renderOrder = -1
+    }
     root.add(batch)
     // Auxiliary materials created for the batch share the BatchedMesh's lifetime.
     // BatchedMesh.dispose() disposes its geometry, which fires this listener once;
@@ -111,7 +112,7 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
       depthSets.set(material.side, depth)
     }
   }
-  for (const [side, set] of depthSets) build(new T.MeshBasicMaterial({ side }), set, true, true)
+  for (const [side, set] of depthSets) build(casterMaterial(side), set, true, true)
   for (const { source } of parts) source.removeFromParent()
   const matrix = new T.Matrix4()
   const update = (cockpit = true) => {

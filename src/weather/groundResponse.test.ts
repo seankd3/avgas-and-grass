@@ -19,7 +19,9 @@ vi.mock('../env/tiles', () => ({
     scene.add(new T.Mesh(geometry, material))
   },
 }))
-vi.mock('../env/tundra', () => ({ groundRelief: () => new T.Texture() }))
+vi.mock(import('../env/tundra'), async importOriginal => ({
+  ...await importOriginal(), groundRelief: () => new T.DataArrayTexture(),
+}))
 vi.mock('../env/alpine/joints', () => ({ jointMap: () => new T.Texture() }))
 
 function terrainProgram(withWeather = true) {
@@ -37,6 +39,22 @@ function terrainProgram(withWeather = true) {
 function expand(source: string): string {
   return source.replace(/#include <(\w+)>/g, (_, name: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[name]))
 }
+
+it('skips the full local light loop body only when that source has zero radiance', () => {
+  const source = terrainProgram().shader.fragmentShader
+  for (const light of ['pointLight', 'spotLight']) {
+    const assignment = `${light} = ${light}s[ i ];`
+    const start = source.indexOf(assignment)
+    expect(start).toBeGreaterThan(-1)
+    const body = source.slice(start, source.indexOf('#pragma unroll_loop_end', start))
+    const guard = `if ( ${light}.color != vec3( 0.0 ) ) {`
+    expect(body).toContain(guard)
+    expect(body.indexOf(guard)).toBeLessThan(body.indexOf('LightInfo('))
+    expect(body).toMatch(/RE_Direct\( directLight,[^;]+;\s*\}\s*\}\s*$/)
+    expect(body).not.toContain('wxDirect(')
+  }
+  expect(source.match(/\.color != vec3\( 0.0 \) \) \{/g)).toHaveLength(2)
+})
 
 it('patches Lambert terrain before normals and after lighting, preserving the pool hook', () => {
   const source = terrainProgram().shader.fragmentShader

@@ -141,7 +141,7 @@ function validate(source: string, defines = '') {
     uniform vec3 cameraPosition;
     uniform bool isOrthographic;
     vec4 linearToOutputTexel(vec4 value){ return value; }
-    ${expanded.replace(/\bNUM_(?!DIR_LIGHTS\b|SPOT_LIGHTS\b|HEMI_LIGHTS\b|DIR_LIGHT_SHADOWS\b)\w+\b/g, '0')}
+    ${expanded.replace(/\bNUM_(?!DIR_LIGHTS\b|SPOT_LIGHTS\b|POINT_LIGHTS\b|HEMI_LIGHTS\b|DIR_LIGHT_SHADOWS\b)\w+\b/g, '0')}
   `
   const result = spawnSync('glslangValidator', ['--stdin', '-S', 'frag'], { input, encoding: 'utf8' })
   expect(result.status, result.stdout + result.stderr).toBe(0)
@@ -154,10 +154,11 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     volume.renderSky(renderer, camera, 800, 600)
     volume.renderScene(renderer, camera, depth, 800, 600)
     expect(draws).toHaveLength(3)
-    const zeroLights = '#define NUM_DIR_LIGHTS 0\n#define NUM_SPOT_LIGHTS 0\n#define NUM_HEMI_LIGHTS 0\n#define NUM_DIR_LIGHT_SHADOWS 0\n'
+    const zeroLights = '#define NUM_POINT_LIGHTS 0\n#define NUM_DIR_LIGHTS 0\n#define NUM_SPOT_LIGHTS 0\n#define NUM_HEMI_LIGHTS 0\n#define NUM_DIR_LIGHT_SHADOWS 0\n'
     const fullLights = `
       #define NUM_DIR_LIGHTS 1
       #define NUM_SPOT_LIGHTS 1
+      #define NUM_POINT_LIGHTS 1
       #define NUM_HEMI_LIGHTS 1
       #define NUM_DIR_LIGHT_SHADOWS 1
       #define USE_SHADOWMAP

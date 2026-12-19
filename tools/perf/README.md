@@ -33,3 +33,12 @@ node tools/perf/bench.mjs --url http://127.0.0.1:5325/ --quick --profile
 ```
 
 Raw JSON outputs are written to `artifacts/perf/`.
+
+For the XPS panel use `--hz 60.001 --cpu-throttle 1` with the default viewport.
+The dimensions histogram counts each rendered frame by canvas/world pixel size.
+Older builds without the world inspection hook report `unknown`. The canvas
+scale alone cannot detect a reduced world pass. The cadence report divides
+draw intervals by elapsed time and counts skipped refresh periods by rounding
+each interval to the nearest multiple of the target period. The raw intervals
+remain in the JSON. These are browser callback timestamps. Neither headless
+runs nor callback timing establish physical display presentation.

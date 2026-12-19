@@ -5,7 +5,6 @@ import { depthRow } from './reflection'
 import { batchCasters, casterLayer, configureShadow, snapSun } from './shadows'
 import { plotCache, treeIndex } from './plots'
 import { packPart, unpackPart } from './geometry'
-import { createQualityGovernor, SCALE_STEPS } from './qualityGovernor'
 
 it('stabilizes the world grid and keeps the wing tips inside the airframe map', () => {
   const sun = new T.DirectionalLight()
@@ -59,6 +58,7 @@ it('isolates both passes, restores picking after a failed draw and releases the 
   const renderer = {
     autoClearColor: true,
     render() {
+      expect(camera.layers.isEnabled(casterLayer)).toBe(camera.near === 0.012)
       frames.push([camera.near, camera.far, root.layers.test(camera.layers), this.autoClearColor])
       if (camera.near === 0.012) throw new Error('interrupted')
     },
@@ -114,8 +114,40 @@ it('batches static depth by winding without duplicating colour draws or changing
     expect(proxy.geometry.attributes.position.count).toBe(72)
     expect(proxy.geometry.boundingSphere!.radius).toBeGreaterThan(2.5)
     expect(proxy.castShadow).toBe(true)
+    const depth = proxy.material as T.Material
+    expect(depth.colorWrite).toBe(false)
+    expect(depth.depthWrite).toBe(true)
+    expect(depth.polygonOffset && depth.polygonOffsetUnits > 0).toBe(true)
+    expect(proxy.renderOrder).toBeLessThan(body.children[0].renderOrder)
   }
   expect(body.children.slice(0, 4).every(o => !o.castShadow)).toBe(true)
+})
+
+it('keeps cutouts and non-depth-writing surfaces out of opaque cabin depth', () => {
+  const body = new T.Group()
+  for (const options of [{ alphaTest: .5 }, { alphaHash: true }, { alphaToCoverage: true },
+    { depthWrite: false }, { depthTest: false }, { colorWrite: false }, { transparent: true }, { visible: false }]) {
+    const mesh = new T.Mesh(new T.BoxGeometry().toNonIndexed(), new T.MeshBasicMaterial(options))
+    mesh.castShadow = true
+    body.add(mesh)
+  }
+  batchCasters(body)
+  expect(body.children).toHaveLength(8)
+  expect(body.children.every(o => o.castShadow && !o.layers.isEnabled(casterLayer))).toBe(true)
+})
+
+it('adds non-shadow-casting static opaque panels to casterLayer depth without altering shadows', () => {
+  const body = new T.Group()
+  const fascia = new T.Mesh(new T.PlaneGeometry().toNonIndexed(), new T.MeshStandardMaterial())
+  fascia.castShadow = false
+  body.add(fascia)
+  batchCasters(body)
+  const proxies = body.children.filter(o => o.layers.isEnabled(casterLayer)) as T.Mesh[]
+  expect(proxies).toHaveLength(1)
+  expect(proxies[0].castShadow).toBe(false)
+  expect(proxies[0].geometry.attributes.position.count).toBe(fascia.geometry.attributes.position.count)
+  expect((proxies[0].material as T.Material).colorWrite).toBe(false)
+  expect(fascia.castShadow).toBe(false)
 })
 
 it('uses the current local cabin transform at altitude, restoring world space on failure and descent', () => {
@@ -198,6 +230,7 @@ it('uses a separate foreground lens at world and binocular FOVs without touching
   const renderer = {
     autoClearColor: true,
     render(_scene: T.Scene, lens: T.PerspectiveCamera) {
+      expect(lens.layers.isEnabled(casterLayer)).toBe(false)
       passes.push(lens.fov)
       expect(lens === world).toBe(this.autoClearColor)
       expect(lens.position.equals(world.position)).toBe(true)
@@ -286,7 +319,7 @@ it('renders the cockpit shadow before postFinish so postFinish and cabin share o
     },
   }
   const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
-  pipeline.resize(1)
+  pipeline.resize()
   pipeline.render(camera, true)
   expect(events).toEqual([
     'scene:offscreen:shadowAuto=true:clear=true',
@@ -298,6 +331,55 @@ it('renders the cockpit shadow before postFinish so postFinish and cabin share o
     'scene:null:shadowAuto=false:clear=true',
   ])
   expect(renderer.shadowMap.autoUpdate).toBe(true)
+  expect(renderer.autoClear).toBe(true)
+  pipeline.dispose()
+})
+
+it('runs casterLayer depth before postFinish with EqualDepth and skips redrawing casterLayer in cabin', () => {
+  const scene = new T.Scene(), plane = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
+  const caster = new T.Mesh(new T.BoxGeometry(), new T.MeshBasicMaterial({ colorWrite: false }))
+  caster.layers.set(casterLayer)
+  plane.add(caster)
+  scene.add(plane, sun, sun.target)
+  sun.position.set(0, 0, -115)
+  const camera = new T.PerspectiveCamera(72, 1.6, 0.045, 17000)
+  let bound: T.WebGLRenderTarget | null = null
+  const events: string[] = []
+  const renderer = {
+    autoClear: true,
+    autoClearColor: true,
+    extensions: { get: () => true },
+    getContext: () => ({ getInternalformatParameter: () => new Int32Array([4, 2]) }),
+    getDrawingBufferSize: (size: T.Vector2) => size.set(1920, 1080),
+    getPixelRatio: () => 1,
+    setRenderTarget: (target: T.WebGLRenderTarget | null) => { bound = target },
+    getRenderTarget: () => bound,
+    clear: () => { events.push(`clear:${bound === null ? 'null' : 'offscreen'}`) },
+    clearDepth: () => {},
+    shadowMap: { enabled: true, autoUpdate: true, needsUpdate: false },
+    render(obj: T.Object3D, cam?: T.Camera) {
+      if (obj === scene) {
+        const layers = cam?.layers.mask ?? 0
+        if (bound === null && layers === (1 << casterLayer)) {
+          events.push(`preDepth:null:autoClear=${renderer.autoClear}`)
+        } else if (bound === null && (layers & (1 << 1))) {
+          events.push(`cabin:null:hasCaster=${Boolean(layers & (1 << casterLayer))}:autoClear=${renderer.autoClear}`)
+        }
+      } else if (bound === null) {
+        const m = (obj as T.Mesh).material as T.ShaderMaterial
+        events.push(`finish:null:depthTest=${m.depthTest}:equal=${m.depthFunc === T.EqualDepth}`)
+      }
+    },
+  }
+  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
+  pipeline.resize()
+  pipeline.render(camera, true)
+  expect(events).toEqual([
+    'clear:null',
+    'preDepth:null:autoClear=false',
+    'finish:null:depthTest=true:equal=true',
+    'cabin:null:hasCaster=false:autoClear=false',
+  ])
   expect(renderer.autoClear).toBe(true)
   pipeline.dispose()
 })
@@ -343,7 +425,7 @@ it('precompile warms world, cabin, and hands shader passes and restores all stat
   await pipeline.precompile(camera)
   expect(calls).toEqual([
     'scene:layer=1:tgt=self:rt=null',
-    'aircraft:layer=2:tgt=scene:rt=null',
+    'aircraft:layer=6:tgt=scene:rt=null',
     'rig:layer=2:tgt=scene:rt=null',
     'rig:layer=2:tgt=scene:rt=null',
   ])
@@ -352,33 +434,6 @@ it('precompile warms world, cabin, and hands shader passes and restores all stat
   expect(aircraft.layers.mask).toBe(1)
   expect(rig.layers.mask).toBe(1)
   pipeline.dispose()
-})
-
-it('ignores isolated GPU spikes, demotes under sustained load, and applies promotion hysteresis', () => {
-  const changes: number[] = []
-  const gov = createQualityGovernor((s) => changes.push(s), {
-    windowFrames: 20,
-    settleMs: 0,
-  })
-  // Isolated spikes (20% of window) must not change scale (p75 stays below targetHighMs).
-  for (let i = 0; i < 40; i++) gov.observe(i % 5 === 0 ? 25 : 8, 16)
-  expect(changes).toEqual([])
-  expect(gov.status().scale).toBe(1)
-  // Two sustained overloaded windows step down once and engage settle cooldown.
-  for (let i = 0; i < 40; i++) gov.observe(15, 16)
-  expect(changes).toEqual([SCALE_STEPS[SCALE_STEPS.length - 2]])
-  // Immediately after demotion, settleMs blocks rapid oscillation; even after settle,
-  // returning to the failed tier requires 12 clean headroom windows (3x normal).
-  for (let i = 0; i < 50; i++) gov.observe(6, 100) // clears 4000 ms settle
-  const beforePromo = changes.length
-  for (let i = 0; i < 20 * 11; i++) gov.observe(6, 16)
-  expect(changes.length).toBe(beforePromo)
-  for (let i = 0; i < 20; i++) gov.observe(6, 16)
-  expect(changes[changes.length - 1]).toBe(1)
-  // Extreme sustained overload (>180 ms) still demotes cleanly rather than being dropped.
-  for (let i = 0; i < 60; i++) gov.observe(220, 100)
-  for (let i = 0; i < 20; i++) gov.observe(220, 16)
-  expect(gov.status().scale).toBe(SCALE_STEPS[SCALE_STEPS.length - 2])
 })
 
 it('shares shadowLayer and reflectLayer even on lights that already enable cabin, and preserves cabin on dispose', async () => {

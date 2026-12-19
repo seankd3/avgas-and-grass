@@ -8,7 +8,7 @@ import { cameraImage } from './camera'
 import { occlusion, visibility } from './occlusion'
 
 export const postQuality = {
-  low: null, // Direct filmic output and the existing display-space upscaler.
+  low: null, // Direct filmic output.
   medium: { taps: 8, spread: 8, samples: 2 },
   high: { taps: 12, spread: 12, samples: 4 },
   ultra: { taps: 20, spread: 16, samples: 4 },
@@ -70,12 +70,15 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
   })
   const wxSlabRel = new T.Vector2(), wxViewY = new T.Vector3()
   const finish = new T.ShaderMaterial({
-    ...screen, toneMapped: true, fragmentShader: cameraImage(taau),
+    ...screen,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 1., 1.); }',
+    toneMapped: true,
+    fragmentShader: cameraImage(taau),
     defines: { CAMERA_HDR: 1, MOTION: motion },
     uniforms: {
       ...shared, ...history?.shared, frame: { value: world.texture }, contact: { value: contact.texture },
       closeBloom: { value: close.texture }, wideBloom: { value: wide.texture },
-      sharpness: { value: 0 }, sunUV: { value: sunUV }, aspect: { value: 1 },
+      sharpness: { value: .28 }, sunUV: { value: sunUV }, aspect: { value: 1 },
       previousClip: { value: previousClip },
       wxSnow: { value: 0 },
       wxSkyCloud: { value: null as T.Texture | null },
@@ -92,7 +95,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
     renderer.setRenderTarget(target)
     quad.render(renderer)
   }
-  function resize(width: number, height: number, scale: number) {
+  function resize(width: number, height: number) {
     world.setSize(width, height)
     history?.resize()
     contact.setSize(Math.ceil(width / 2), Math.ceil(height / 2))
@@ -100,7 +103,6 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
     wide.setSize(Math.ceil(width / spread), Math.ceil(height / spread))
     texel.set(1 / width, 1 / height)
     finish.uniforms.aspect.value = width / height
-    finish.uniforms.sharpness.value = .28 + .18 * T.MathUtils.clamp(2 * (1 - scale), 0, 1)
     lastCockpit = undefined
   }
   function render(
@@ -110,6 +112,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
     intensity: number,
     clouds?: VolumetricClouds,
     onPass?: (name: 'postAo' | 'postBloom' | 'postFinish') => void,
+    onBeforeFinish?: () => boolean,
   ) {
     shared.contactRange.value = Math.min(130, (visibility.get(camera) ?? Infinity) * .4)
     clipPlanes.set(camera.near, camera.far)
@@ -168,8 +171,16 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       pass(bright, close)
       pass(blur, wide)
       if (history) finish.uniforms.frame.value = history.accumulate(camera, cockpit, pass)
-      onPass?.('postFinish')
-      pass(finish, null)
+      const maskedFinish = onBeforeFinish?.() ?? false
+      finish.depthTest = maskedFinish
+      finish.depthFunc = maskedFinish ? T.EqualDepth : T.LessEqualDepth
+      try {
+        onPass?.('postFinish')
+        pass(finish, null)
+      } finally {
+        finish.depthTest = false
+        finish.depthFunc = T.LessEqualDepth
+      }
     } finally {
       renderer.autoClear = prevClear
     }

@@ -147,6 +147,22 @@ export const pbrTerrainLib = /* glsl */ `
     return mix(cover,smoothstep(.27,.73,edge),fade);
   }
 
+  // All probes use the same gradients. Query the GPU's mip blend once:
+  // log2(foot) alone can select a different blend near a raised edge.
+  // Scale Y to give the one-row lookup the bed's full texel footprint.
+  uniform highp sampler2D bedLevels;
+  float bedLod(vec2 dx, vec2 dy){
+    vec2 scale = vec2(1., float(textureSize(bed,0).y));
+    return textureGrad(bedLevels,vec2(.5),dx*scale,dy*scale).r;
+  }
+
+  // Exact isotropic trilinear mip level for square textures (anisotropy = 1).
+  // Replaces textureGrad across branched terrain reads, cutting live gradient
+  // registers and switching TEX.GRAD to full-rate TEX.LOD.
+  float isoLod(vec2 dx, vec2 dy, float logSize){
+    return .5 * log2(max(1e-12, max(dot(dx, dx), dot(dy, dy)))) + logSize;
+  }
+
   // Trace from the top of a 9 mm relief slab to its floor along half the finer
   // power-of-two mip grid (2D DDA). Half-cell lines hit both mip l0 centers
   // ((i+.5)*cell) and mip l0+1 centers ((2j+1)*cell), keeping trilinear
@@ -155,12 +171,13 @@ export const pbrTerrainLib = /* glsl */ `
     float span = length(ray);
     if(span <= 1e-6) return uv;
     float foot = max(1./1024., max(length(dx), length(dy)));
+    float level = bedLod(dx,dy);
     float limit = 5.*foot;
     if(span > limit) ray *= limit/span;
     float step = exp2(clamp(floor(log2(foot*1024.)), 0., 10.))/2048.;
     vec2 p0 = uv + .5*ray;
     vec2 dir = -ray;
-    float above = 1.-textureGrad(bed,vec3(p0,layer),dx,dy).b;
+    float above = 1.-textureLod(bed,vec3(p0,layer),level).b;
     if(above<=0.) return p0;
     vec2 g = p0/step;
     vec2 dg = dir/step;
@@ -176,7 +193,7 @@ export const pbrTerrainLib = /* glsl */ `
       if(tY <= s+1e-6) tY += dtY;
       float plane = 1.-s;
       vec2 probe = p0 + dir*s;
-      float below = textureGrad(bed,vec3(probe,layer),dx,dy).b-plane;
+      float below = textureLod(bed,vec3(probe,layer),level).b-plane;
       if(below>=0.){
         float sHit = s - (s-sPrev)*below/max(above+below,1e-6);
         return p0 + dir*sHit;
@@ -194,7 +211,7 @@ export const pbrTerrainLib = /* glsl */ `
     return fract((q.xxy + q.yzz) * q.zyx);
   }
 
-  void hexTap(vec2 uv, vec2 dx, vec2 dy, vec2 cell, float layer, float w,
+  void hexTap(vec2 uv, float lod, vec2 cell, float layer, float w,
               inout vec4 alb, inout vec2 normXY){
     if(w <= .025) return;
     vec3 h = pbrHash(cell);
@@ -202,10 +219,8 @@ export const pbrTerrainLib = /* glsl */ `
     float c = cos(ang), s = sin(ang);
     mat2 rot = mat2(c, s, -s, c);
     vec2 ruv = rot * uv + h.xy;
-    vec2 rdx = rot * dx;
-    vec2 rdy = rot * dy;
-    vec4 a = textureGrad(pbrAlbedo, vec3(ruv, layer), rdx, rdy);
-    vec4 n = textureGrad(pbrNormal, vec3(ruv, layer), rdx, rdy);
+    vec4 a = textureLod(pbrAlbedo, vec3(ruv, layer), lod);
+    vec4 n = textureLod(pbrNormal, vec3(ruv, layer), lod);
     // nor_gl has +R right (+u) and +G up-image (-v when flipY=false).
     vec2 tn = vec2(n.r - .5, .5 - n.g) * 2.;
     normXY += w * (tn * rot);
@@ -213,8 +228,8 @@ export const pbrTerrainLib = /* glsl */ `
   }
 
   // Samples albedo (rgb) + cavity (a) and tangent normal (normXY) on a 2D plane
-  // with seamless stochastic hex-tiling.
-  vec4 hexPbr(vec2 uv, vec2 dx, vec2 dy, float layer, out vec2 normXY){
+  // with seamless stochastic hex-tiling. Rotation preserves isotropic mip level.
+  vec4 hexPbr(vec2 uv, float lod, float layer, out vec2 normXY){
     // Skew into triangular/hexagonal lattice (Burley / Mikkelsen).
     vec2 sk = mat2(1., 0., -.57735027, 1.15470054) * (uv * 1.7320508);
     vec2 id = floor(sk);
@@ -235,31 +250,31 @@ export const pbrTerrainLib = /* glsl */ `
     bw /= max(1e-4, bw.x + bw.y + bw.z);
     vec4 alb = vec4(0.);
     normXY = vec2(0.);
-    hexTap(uv, dx, dy, v1, layer, bw.x, alb, normXY);
-    hexTap(uv, dx, dy, v2, layer, bw.y, alb, normXY);
-    hexTap(uv, dx, dy, v3, layer, bw.z, alb, normXY);
+    hexTap(uv, lod, v1, layer, bw.x, alb, normXY);
+    hexTap(uv, lod, v2, layer, bw.y, alb, normXY);
+    hexTap(uv, lod, v3, layer, bw.z, alb, normXY);
     return alb;
   }
 
   // Triplanar stochastic hex-tiling with world-space normal gradient output.
   // Drops negligible axes via sharpened weights w so flat/cardinal slopes only
   // evaluate 1-2 planes.
-  vec4 triHexPbr(vec3 q, vec3 dqx, vec3 dqy, vec3 w, float layer, out vec3 grad){
+  vec4 triHexPbr(vec3 q, vec3 dqx, vec3 dqy, vec3 w, float layer, float pbrLog, out vec3 grad){
     vec4 alb = vec4(0.);
     grad = vec3(0.);
     if(w.x > .05){
       vec2 n;
-      alb += w.x * hexPbr(q.zy, dqx.zy, dqy.zy, layer, n);
+      alb += w.x * hexPbr(q.zy, isoLod(dqx.zy, dqy.zy, pbrLog), layer, n);
       grad += w.x * vec3(0., n.y, n.x);
     }
     if(w.y > .05){
       vec2 n;
-      alb += w.y * hexPbr(q.xz, dqx.xz, dqy.xz, layer, n);
+      alb += w.y * hexPbr(q.xz, isoLod(dqx.xz, dqy.xz, pbrLog), layer, n);
       grad += w.y * vec3(n.x, 0., n.y);
     }
     if(w.z > .05){
       vec2 n;
-      alb += w.z * hexPbr(q.xy, dqx.xy, dqy.xy, layer, n);
+      alb += w.z * hexPbr(q.xy, isoLod(dqx.xy, dqy.xy, pbrLog), layer, n);
       grad += w.z * vec3(n.x, n.y, 0.);
     }
     return alb;
@@ -267,27 +282,27 @@ export const pbrTerrainLib = /* glsl */ `
 
   // One packed normal per active plane carries both cavity and
   // luminance. The main hex layer supplies mineral colour.
-  vec4 rockDetail(vec2 uv, vec2 dx, vec2 dy){
-    vec4 d = textureGrad(pbrNormal,vec3(uv,0.),dx,dy);
+  vec4 rockDetail(vec2 uv, vec2 dx, vec2 dy, float pbrLog){
+    vec4 d = textureLod(pbrNormal,vec3(uv,0.),isoLod(dx,dy,pbrLog));
     d.xy = vec2(d.r-.5,.5-d.g)*2.;
     return d;
   }
 
-  vec2 triDetailPbr(vec3 q, vec3 dqx, vec3 dqy, vec3 w, out vec3 grad){
+  vec2 triDetailPbr(vec3 q, vec3 dqx, vec3 dqy, vec3 w, float pbrLog, out vec3 grad){
     vec2 tone = vec2(0.);
     grad = vec3(0.);
     if(w.x>.05){
-      vec4 n = rockDetail(q.zy,dqx.zy,dqy.zy);
+      vec4 n = rockDetail(q.zy,dqx.zy,dqy.zy,pbrLog);
       tone += w.x*n.ba;
       grad += w.x*vec3(0.,n.y,n.x);
     }
     if(w.y>.05){
-      vec4 n = rockDetail(q.xz,dqx.xz,dqy.xz);
+      vec4 n = rockDetail(q.xz,dqx.xz,dqy.xz,pbrLog);
       tone += w.y*n.ba;
       grad += w.y*vec3(n.x,0.,n.y);
     }
     if(w.z>.05){
-      vec4 n = rockDetail(q.xy,dqx.xy,dqy.xy);
+      vec4 n = rockDetail(q.xy,dqx.xy,dqy.xy,pbrLog);
       tone += w.z*n.ba;
       grad += w.z*vec3(n.x,n.y,0.);
     }

@@ -6,17 +6,17 @@ export const slabs = /* glsl */ `
     gradient = vec3(0.);
     vec2 val = vec2(0.);
     if(w.x>0.){
-      vec4 side = textureGrad(relief,q.zy,dqx.zy,dqy.zy);
+      vec4 side = textureLod(relief,q.zy,isoLod(dqx.zy,dqy.zy,9.));
       gradient += w.x*vec3(0.,side.g-.5,side.r-.5);
       val += w.x*side.ba;
     }
     if(w.y>0.){
-      vec4 top = textureGrad(relief,q.xz,dqx.xz,dqy.xz);
+      vec4 top = textureLod(relief,q.xz,isoLod(dqx.xz,dqy.xz,9.));
       gradient += w.y*vec3(top.r-.5,0.,top.g-.5);
       val += w.y*top.ba;
     }
     if(w.z>0.){
-      vec4 front = textureGrad(relief,q.xy,dqx.xy,dqy.xy);
+      vec4 front = textureLod(relief,q.xy,isoLod(dqx.xy,dqy.xy,9.));
       gradient += w.z*vec3(front.r-.5,front.g-.5,0.);
       val += w.z*front.ba;
     }
@@ -51,11 +51,11 @@ export const highCountry = /* glsl */ `
     // Keep the 640 m talus and 220 m stochastic bedrock projections fixed.
     // Their cavity channels also drive snow cover and the treeline.
     vec2 macroUv = q.xz/640.;
-    vec4 macroPbr = textureGrad(pbrAlbedo,vec3(macroUv,1.),qDx.xz/640.,qDy.xz/640.);
+    vec4 macroPbr = textureLod(pbrAlbedo,vec3(macroUv,1.),isoLod(qDx.xz,qDy.xz,pbrLog-9.321928));
 
     vec3 midScale = vec3(220.,145.,220.);
     vec3 midGrad = vec3(0.);
-    vec4 midPbr = triHexPbr(q/midScale,qDx/midScale,qDy/midScale,planes,0.,midGrad);
+    vec4 midPbr = triHexPbr(q/midScale,qDx/midScale,qDy/midScale,planes,0.,pbrLog,midGrad);
 
     vec3 fineGrad = vec3(0.);
     vec2 finePbr = vec2(.67,.159);
@@ -65,7 +65,7 @@ export const highCountry = /* glsl */ `
       // and the post-attenuation snow fetch threshold below.
       vec3 fineScale = vec3(38.,26.,38.);
       vec3 fineQ = ground/fineScale+.03*(rough.b-.5);
-      vec2 fp = triDetailPbr(fineQ,gDx/fineScale,gDy/fineScale,planes,fineGrad);
+      vec2 fp = triDetailPbr(fineQ,gDx/fineScale,gDy/fineScale,planes,pbrLog,fineGrad);
       finePbr = mix(finePbr,fp,nearRock);
       fineGrad *= nearRock;
     }
@@ -100,8 +100,8 @@ export const highCountry = /* glsl */ `
     vec2 beds = vec2(dot(strike,ground),dot(dip,ground))
               + vec2(.41,-.31)*(broad.b-.5)+vec2(.023,.042)*(rough.b-.5);
     float wallRock = smoothstep(.08,.78,cliff+.35*cutbank+.35*(1.-slope));
-    vec4 joint = textureGrad(joints,beds,vec2(dot(strike,gDx),dot(dip,gDx)),
-                                        vec2(dot(strike,gDy),dot(dip,gDy)));
+    vec4 joint = textureLod(joints,beds,isoLod(vec2(dot(strike,gDx),dot(dip,gDx)),
+                                               vec2(dot(strike,gDy),dot(dip,gDy)),9.));
     vec3 macroGrad = strike*(487.*(joint.r-.5))+dip*(184.*(joint.g-.5));
     float cleft = (1.-smoothstep(.43,.85,joint.b+.19*(midPbr.a-.66)))*wallRock;
     float quartz = smoothstep(.47,.84,joint.a+.32*blocks)*wallRock;
@@ -192,11 +192,11 @@ export const highCountry = /* glsl */ `
     if(snow>.02){
       // Broad firn colour over narrow wind-parallel sastrugi. Use only the
       // existing two fetches, after attenuation on crests and bare ribs.
-      vec4 snowPbr = textureGrad(pbrAlbedo,vec3(q.xz/260.,4.),qDx.xz/260.,qDy.xz/260.);
+      vec4 snowPbr = textureLod(pbrAlbedo,vec3(q.xz/260.,4.),isoLod(qDx.xz,qDy.xz,pbrLog-8.022368));
       mat2 wind = mat2(.96,-.28,.28,.96);
       vec2 pitch = vec2(93.,19.);
       vec2 scour = (wind*q.xz+vec2(8.,3.)*(rough.b-.5))/pitch;
-      vec4 snowN = textureGrad(pbrNormal,vec3(scour,4.),(wind*qDx.xz)/pitch,(wind*qDy.xz)/pitch);
+      vec4 snowN = textureLod(pbrNormal,vec3(scour,4.),isoLod((wind*qDx.xz)/pitch,(wind*qDy.xz)/pitch,pbrLog));
       vec2 ripple = (vec2(snowN.r-.5,.5-snowN.g)*vec2(1.8,5.4))*wind;
       snowGrad = vec3(ripple.x,0.,ripple.y);
       crustRoughness -= .10*smoothstep(.63,.84,snowN.b)*(1.-.6*firn);
@@ -230,7 +230,7 @@ export const highCountry = /* glsl */ `
     vec2 sGrad = vec2(pDx.x+dsdy*pDx.y,pDy.x+dsdy*pDy.y);
     vec2 flowDx = vec2(sGrad.x,pDx.y+.00068*s*sGrad.x);
     vec2 flowDy = vec2(sGrad.y,pDy.y+.00068*s*sGrad.y);
-    vec4 flutes = textureGrad(field,flow/vec2(128.,885.),flowDx/vec2(128.,885.),flowDy/vec2(128.,885.));
+    vec4 flutes = textureLod(field,flow/vec2(128.,885.),isoLod(flowDx/vec2(128.,885.),flowDy/vec2(128.,885.),9.));
     // Only the main tongue has a known flow frame. Its moraines and bands
     // end at its walls; any other ice keeps the zones and crevasses.
     float trunk = (1.-smoothstep(1000.,1350.,abs(crossFlow)))*(1.-smoothstep(-7700.,-7300.,p.y));

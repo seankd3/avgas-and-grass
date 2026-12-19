@@ -17,6 +17,7 @@ function installPerf() {
       label: 'init',
       startTime: 0,
       frameIntervals: [],
+      dimensions: {},
       cpuMs: [],
       totalGpuMs: [],
       perPassGpuMs,
@@ -474,12 +475,14 @@ function installPerf() {
           if (glCtx) {
             state.drawingBuffer.width = glCtx.drawingBufferWidth
             state.drawingBuffer.height = glCtx.drawingBufferHeight
+            const world = window.__gg?.worldInfo?.()
+            const buffer = state.drawingBuffer
+            const key = `${buffer.width}x${buffer.height}/${world ? world.width + 'x' + world.height : 'unknown'}`
+            state.dimensions[key] = (state.dimensions[key] ?? 0) + 1
           }
           if (++heapEvery % 15 === 0 && performance.memory) {
             state.heapSamples.push(performance.memory.usedJSHeapSize / 1e6)
           }
-        } else if (state.recording) {
-          lastRaf = now
         }
       }
     })
@@ -508,6 +511,7 @@ function installPerf() {
         viewport: { width: window.innerWidth, height: window.innerHeight },
         drawingBuffer: state.drawingBuffer,
         frameIntervals: state.frameIntervals,
+        dimensions: state.dimensions,
         cpuMs: state.cpuMs,
         totalGpuMs: state.totalGpuMs,
         perPassGpuMs: state.perPassGpuMs,

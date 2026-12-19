@@ -11,6 +11,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pilotScript } from '../../tests/browser-pilot.mjs'
 import { prepareScenario } from '../capture/readiness.mjs'
+import { cadence } from './cadence.mjs'
 import { instrumentScript } from './instrument.mjs'
 
 function parseArgs(argv) {
@@ -25,6 +26,7 @@ function parseArgs(argv) {
     width: 2160,
     height: 1350,
     dpr: 1.6,
+    hz: 60,
     cpuThrottle: 2.5,
     profile: false,
     shots: false,
@@ -43,6 +45,7 @@ function parseArgs(argv) {
     else if (a === '--scenarios') opts.scenarios = argv[++i].split(',').filter(Boolean)
     else if (a === '--width') opts.width = Number(argv[++i])
     else if (a === '--height') opts.height = Number(argv[++i])
+    else if (a === '--hz') opts.hz = Number(argv[++i])
     else if (a === '--dpr') opts.dpr = Number(argv[++i])
     else if (a === '--cpu-throttle') opts.cpuThrottle = Number(argv[++i])
     else if (a === '--profile') opts.profile = true
@@ -66,6 +69,7 @@ function parseArgs(argv) {
   --quick                    Shortcut for --flight 20 --walk 12 --look 10
   --width <px>               CSS viewport width (default: 2160)
   --height <px>              CSS viewport height (default: 1350)
+  --hz <n>                   Target refresh rate for missed interval counts (default: 60)
   --dpr <n>                  deviceScaleFactor (default: 1.6)
   --cpu-throttle <rate>      CDP Emulation.setCPUThrottlingRate (default: 2.5)
   --profile                  Capture V8 CPU profile top self/total functions per scenario
@@ -205,7 +209,7 @@ async function startGcTrace(cdp) {
   }
 }
 
-function summarizeRaw(raw, gc, profileSummary) {
+function summarizeRaw(raw, gc, profileSummary, hz) {
   const fpsSamples = raw.frameIntervals.filter((d) => d > 0).map((d) => 1000 / d)
   const nativeW = Math.round(raw.viewport.width * raw.dpr)
   const nativeH = Math.round(raw.viewport.height * raw.dpr)
@@ -236,6 +240,10 @@ function summarizeRaw(raw, gc, profileSummary) {
     rendererInfo: raw.rendererInfo,
     drawingBuffer: `${raw.drawingBuffer.width}x${raw.drawingBuffer.height}`,
     effectiveScale,
+    dimensions: raw.dimensions,
+    nativeFrames: raw.dimensions[`${nativeW}x${nativeH}/${nativeW}x${nativeH}`] ?? 0,
+    cadence: cadence(raw.frameIntervals, hz),
+    frameIntervals: raw.frameIntervals,
     fps: stats(fpsSamples),
     frameMs: stats(raw.frameIntervals),
     frameHist: histogram(raw.frameIntervals),
@@ -295,7 +303,7 @@ async function runScenario(page, cdp, name, opts, action, shotPath) {
   }
   const gc = await stopGc()
   if (shotPath) await page.screenshot({ path: shotPath })
-  return summarizeRaw(raw, gc, profileSummary)
+  return summarizeRaw(raw, gc, profileSummary, opts.hz)
 }
 
 async function runSuite(url, opts, tag) {
@@ -469,6 +477,9 @@ async function runSuite(url, opts, tag) {
 function printScenario(name, r) {
   console.log(`\n=== ${name.toUpperCase()} (${r.frames} frames, ${(r.durationMs / 1000).toFixed(1)}s, buf=${r.drawingBuffer}, scale=${r.effectiveScale}) ===`)
   console.log(`  GPU: ${r.rendererInfo}`)
+  console.log(`  Native canvas + world: ${r.nativeFrames}/${r.frames} draws, ${JSON.stringify(r.dimensions)}`)
+  const c = r.cadence
+  console.log(`  ${c.hz} Hz: ${c.fps?.toFixed(2) ?? 'n/a'} fps, ${c.missed} estimated missed refreshes across ${c.intervals} intervals`)
   console.log(`  FPS        p10=${r.fps.p10}  p50=${r.fps.p50}  p90=${r.fps.p90}  mean=${r.fps.mean}`)
   console.log(`  Frame ms   p50=${r.frameMs.p50}  p95=${r.frameMs.p95}  p99=${r.frameMs.p99}  max=${r.frameMs.max}`)
   console.log(`  Histogram  ${Object.entries(r.frameHist).map(([k, v]) => `${k}:${v}`).join('  ')}`)

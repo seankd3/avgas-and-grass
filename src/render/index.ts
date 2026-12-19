@@ -315,6 +315,7 @@ export function createPipeline(
         lens.fov = fov
       }
       close.layers.set(cabin)
+      if (cockpit) close.layers.enable(casterLayer)
       close.near = 0.012
       close.far = 8
       close.updateProjectionMatrix()
@@ -403,7 +404,9 @@ export function createPipeline(
       nearSun.visible = true
       camera.layers.set(cabin)
       renderer.setRenderTarget(null)
+      camera.layers.enable(casterLayer)
       await renderer.compileAsync(aircraft, camera, scene)
+      camera.layers.disable(casterLayer)
       if (foreground) await renderer.compileAsync(foreground, camera, scene)
 
       // 3. On-foot hands pass (default FBO, cabin layer, world sun enabled on cabin, no nearSun)

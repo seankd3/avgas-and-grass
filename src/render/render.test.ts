@@ -58,6 +58,7 @@ it('isolates both passes, restores picking after a failed draw and releases the 
   const renderer = {
     autoClearColor: true,
     render() {
+      expect(camera.layers.isEnabled(casterLayer)).toBe(camera.near === 0.012)
       frames.push([camera.near, camera.far, root.layers.test(camera.layers), this.autoClearColor])
       if (camera.near === 0.012) throw new Error('interrupted')
     },
@@ -113,8 +114,26 @@ it('batches static depth by winding without duplicating colour draws or changing
     expect(proxy.geometry.attributes.position.count).toBe(72)
     expect(proxy.geometry.boundingSphere!.radius).toBeGreaterThan(2.5)
     expect(proxy.castShadow).toBe(true)
+    const depth = proxy.material as T.Material
+    expect(depth.colorWrite).toBe(false)
+    expect(depth.depthWrite).toBe(true)
+    expect(depth.polygonOffset && depth.polygonOffsetUnits > 0).toBe(true)
+    expect(proxy.renderOrder).toBeLessThan(body.children[0].renderOrder)
   }
   expect(body.children.slice(0, 4).every(o => !o.castShadow)).toBe(true)
+})
+
+it('keeps cutouts and non-depth-writing surfaces out of opaque cabin depth', () => {
+  const body = new T.Group()
+  for (const options of [{ alphaTest: .5 }, { alphaHash: true }, { alphaToCoverage: true },
+    { depthWrite: false }, { depthTest: false }, { colorWrite: false }, { transparent: true }, { visible: false }]) {
+    const mesh = new T.Mesh(new T.BoxGeometry().toNonIndexed(), new T.MeshBasicMaterial(options))
+    mesh.castShadow = true
+    body.add(mesh)
+  }
+  batchCasters(body)
+  expect(body.children).toHaveLength(8)
+  expect(body.children.every(o => o.castShadow && !o.layers.isEnabled(casterLayer))).toBe(true)
 })
 
 it('uses the current local cabin transform at altitude, restoring world space on failure and descent', () => {
@@ -197,6 +216,7 @@ it('uses a separate foreground lens at world and binocular FOVs without touching
   const renderer = {
     autoClearColor: true,
     render(_scene: T.Scene, lens: T.PerspectiveCamera) {
+      expect(lens.layers.isEnabled(casterLayer)).toBe(false)
       passes.push(lens.fov)
       expect(lens === world).toBe(this.autoClearColor)
       expect(lens.position.equals(world.position)).toBe(true)
@@ -342,7 +362,7 @@ it('precompile warms world, cabin, and hands shader passes and restores all stat
   await pipeline.precompile(camera)
   expect(calls).toEqual([
     'scene:layer=1:tgt=self:rt=null',
-    'aircraft:layer=2:tgt=scene:rt=null',
+    'aircraft:layer=6:tgt=scene:rt=null',
     'rig:layer=2:tgt=scene:rt=null',
     'rig:layer=2:tgt=scene:rt=null',
   ])

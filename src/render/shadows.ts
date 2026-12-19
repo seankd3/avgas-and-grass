@@ -37,11 +37,29 @@ export function snapSun(sun: T.DirectionalLight, direction: T.Vector3, texel: nu
 // Static parts are batched by paint for the colour pass. Depth only needs
 // position and winding, so the same parts can cast in at most two draws.
 export const casterLayer = 2
+
+// A position-only draw must never close a cutout or write depth for
+// something that the paint pass would leave open.
+export function canBatchDepth(m: T.Material) {
+  return m.visible && m.colorWrite && m.depthWrite && m.depthTest && !m.transparent &&
+    !m.alphaTest && !m.alphaHash && !m.alphaToCoverage && m.shadowSide === null
+}
+
+// The same position buffers also fill cabin depth before the expensive
+// paint shaders. Bias away from the eye so the colour surface always wins.
+// Three uses a separate depth material for the actual shadow map.
+export function casterMaterial(side: T.Side) {
+  return new T.MeshBasicMaterial({
+    side, fog: false, colorWrite: false,
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2,
+  })
+}
+
 export function batchCasters(body: T.Group) {
   const groups = new Map<T.Side, T.Mesh[]>()
   for (const mesh of body.children) {
     if (!(mesh instanceof T.Mesh) || !mesh.castShadow || mesh.geometry.index ||
-        mesh.material.alphaTest || mesh.material.transparent || mesh.material.shadowSide !== null) continue
+        !mesh.visible || !canBatchDepth(mesh.material)) continue
     const side = mesh.material.side as T.Side
     if (!groups.has(side)) groups.set(side, [])
     groups.get(side)!.push(mesh)
@@ -60,7 +78,8 @@ export function batchCasters(body: T.Group) {
     const geometry = new T.BufferGeometry()
     geometry.setAttribute('position', new T.BufferAttribute(xyz, 3))
     geometry.computeBoundingSphere()
-    const caster = new T.Mesh(geometry, new T.MeshBasicMaterial({ side }))
+    const caster = new T.Mesh(geometry, casterMaterial(side))
+    caster.renderOrder = -1
     caster.castShadow = true
     caster.layers.set(casterLayer)
     body.add(caster)

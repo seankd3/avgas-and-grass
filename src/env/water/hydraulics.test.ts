@@ -197,3 +197,12 @@ it('feathers the wet film to zero within the seasonal decal on either side of th
     }
   }
 })
+
+it('holds aerated water under falling jets and dissipates the wash before the pool edge', () => {
+  const foam = scalar('impactFoam')
+  for (const churn of [-.5, 0, .5]) for (let t = 0; t < 10; t += .2) {
+    expect(foam(0, 0, churn, t)).toBeGreaterThan(.8)
+    expect(foam(0, 2, churn, t)).toBe(0)
+  }
+  expect(foam(0, 1.3, 0, 0)).not.toBeCloseTo(foam(0, 1.3, 0, 3))
+})

@@ -1,3 +1,5 @@
+import { headwaters } from '../../land'
+import { impact } from './cascades'
 import { localWind, windSea } from './wind'
 import { wetLine } from './wetLine'
 import { hydraulics } from './hydraulics'
@@ -52,6 +54,11 @@ export const vertexShader = /* glsl */ `
     gl_Position = projectionMatrix * (modelViewMatrix * vec4(world,1.));
   }
 `
+
+const pools = headwaters.filter(s => s.rise > 0).map(impact)
+const footprints = pools.map(({x,z,width,length}) =>
+  `    impactR2 = min(impactR2, poolDistance(p,vec2(${x.toFixed(2)},${z.toFixed(2)}),vec2(${width.toFixed(2)},${length.toFixed(2)})));`
+).join('\n')
 
 export const fragmentShader = /* glsl */ `
   uniform sampler2D tDiffuse, field, waves, stones;
@@ -158,6 +165,17 @@ export const fragmentShader = /* glsl */ `
   float rapidFoam(float riffle, float wake, float river, float crest, float lace, float trail, float clump){
     float churn = riffle*(.32+.68*clump);
     return churn*crest*1.34 + trail*lace*(.59*churn+.44*wake*river);
+  }
+
+  float poolDistance(vec2 p, vec2 centre, vec2 radius){
+    vec2 q = (p-centre)/radius;
+    return dot(q,q);
+  }
+  float impactFoam(float radius, float churn, float phase){
+    float ring = sin(15.*radius - phase + 4.*churn);
+    float core = 1.-smoothstep(.34,1.26,radius+.43*churn);
+    float wash = (1.-smoothstep(.74,1.96,radius)) * smoothstep(-.32,.53,churn+.26*ring);
+    return .88*core + .58*wash;
   }
 
   float foamCoverage(float air, float bubbles, float ice){
@@ -398,6 +416,14 @@ export const fragmentShader = /* glsl */ `
       float residue = dot(opacity,smoothstep(vec2(threshold-.07),vec2(threshold+.06),old+.48*gust));
       float lace = clamp(.45+broken+bubbles+.9*lanes,.05,1.);
       air += white*(.82*cap+residue*lace*.61+smoothstep(.08,.31,lanes)*.21*gale);
+    }
+    // Plunge pools have a persistent core of aerated water, even at
+    // slack tide. Break up the expanding wash with the wind and waves.
+    float impactR2 = 4.;
+${footprints}
+    if(impactR2<4.){
+      float churn = 1.48*(shoal.b-.5)+.92*(swell.b-.5)+broken;
+      air += impactFoam(sqrt(impactR2),churn,time*1.8)*smoothstep(.05,.55,depth);
     }
     float windGain = 1.+breeze*(.48*lanes+.21*gust);
     water *= windGain;

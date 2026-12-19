@@ -31,6 +31,15 @@ export function fallForm(source: Source) {
   }
 }
 
+// Follow the landing row of each curtain, including the extra spread
+// of a broad sheet. The water shader uses these fixed ellipses in metres.
+export function impact(source: Source) {
+  const form = fallForm(source)
+  const z = source.z - source.radius - crest + reach
+  const width = form.rope ? 10 + .12 * form.height : 1.4 * form.lip
+  return { x: feeder(source, crest - reach), z, width, length: width * .64 }
+}
+
 // A quiet stream above the lip accelerates into free fall and lands in the
 // pool. The existing channel shader still owns the entire pool.
 export function cascadeGeometry(source: Source) {
@@ -108,7 +117,8 @@ function impactSpray(source: Source, sheet: T.BufferGeometry, mist: T.ShaderMate
   const position = sheet.getAttribute('position')
   const last = position.count - columns - 1
   const matrix = new T.Matrix4()
-  spray.position.set(source.x, 0, source.z - source.radius - crest + reach)
+  const pool = impact(source)
+  spray.position.set(pool.x, 0, pool.z)
   for (let i = 0; i < spray.count; i++) {
     const mid = last + Math.floor((edges[i] + edges[i + 1]) / 2)
     const span = position.getX(last + edges[i + 1]) - position.getX(last + edges[i])
@@ -287,7 +297,9 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         float foam=texture2D(field,offset+plume*vec2(1.8,1.3)+vec2(.041,-.19)*time).b;
         float cloud=1.-smoothstep(.08,1.,length(p)+1.1*(eddy-.5)+.45*(foam-.5));
         float splash=1.-smoothstep(.06,.89,length(p*vec2(1.55,2.5))+.55*(foam-.5));
-        float rim=smoothstep(0.,.05,plume.y)*(1.-smoothstep(.58,.98,plume.y))*(1.-smoothstep(.7,.99,abs(p.x)));
+        // Break up the contact line. The foam beneath fills the gaps.
+        float toe=.028+.085*smoothstep(.31,.67,foam+.55*(eddy-.5));
+        float rim=smoothstep(.0,toe,plume.y)*(1.-smoothstep(.58,.98,plume.y))*(1.-smoothstep(.7,.99,abs(p.x)));
         vec3 lit=vec3(.82,.87,.9)*(direct*(.3+.35*sun.y)*gorge(world.y)+ambient(.6,world.y));
         gl_FragColor=vec4(lit,rim*mix(.68*cloud,.95,splash));
         #include <tonemapping_fragment>

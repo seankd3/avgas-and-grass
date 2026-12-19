@@ -119,7 +119,7 @@ export function glacialRiver(
   const sea = waterWind()
   Object.assign(material.uniforms, sea.uniforms)
   const spray = crestSpray(scene, material)
-  cascades(scene, field, material.uniforms.time)
+  cascades(scene, field, material.uniforms.time, material.uniforms.stageM)
   let poolDisposer: (() => void) | undefined
   function dispose() {
     material.removeEventListener('dispose', dispose)

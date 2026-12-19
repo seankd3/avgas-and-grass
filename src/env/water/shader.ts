@@ -527,7 +527,9 @@ export const fragmentShader = /* glsl */ `
     if(influence>0.){
       float churn = 1.48*(shoal.b-.5)+.92*(swell.b-.5)+broken;
       float radius = sqrt(impactR2);
-      float lobes = sin(.62*strike.x+2.1*wave.b+.9*time+.12*strike.y);
+      // The edge follows local turbulence across three scales. A
+      // sinusoid across the strike stamps a regular comb into the wash.
+      float lobes = clamp(1.55*(shoal.r-.5)+1.2*(swell.g-.5)+1.7*(reach.g-.5)+.39*wave.b,-1.,1.);
       float boil = impactFoam(radius*(1.+.19*lobes),churn,time*1.8);
       float ring = sin(18.*radius-2.2*time+5.*churn);
       float skirt = smoothstep(.19,.53,churn+.16*ring+.14*bubbles)

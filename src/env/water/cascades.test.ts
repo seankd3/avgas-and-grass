@@ -140,9 +140,17 @@ it('batches spray over each landing stream within the original mist footprint', 
 })
 
 it('spreads spray over the pool in plan view, with the densest rows close to the water', () => {
-  const scene = new T.Scene()
-  cascades(scene, new T.Texture(), { value: 0 })
+  const scene = new T.Scene(), stageM = { value: 0 }
+  cascades(scene, new T.Texture(), { value: 0 }, stageM)
   const spray = scene.children.find(m => m instanceof T.InstancedMesh) as T.InstancedMesh<T.PlaneGeometry, T.ShaderMaterial>
+  expect(spray.material.uniforms.stageM).toBe(stageM)
+  const fade = spray.material.fragmentShader.match(/float mistBase\([^)]*\)\{([^}]+)\}/)![1]
+  const base = new Function('smoothstep', 'height', 'foam', 'eddy', fade.replace('float ', 'const '))
+  for (const noise of [0, .5, 1]) {
+    expect(base(smooth, 0, noise, noise)).toBe(0)
+    expect(base(smooth, .1, noise, noise)).toBeLessThan(.02)
+    expect(base(smooth, 3.1, noise, noise)).toBe(1)
+  }
   const shader = spray.material.vertexShader
   const rows = [...new Set(spray.geometry.getAttribute('uv').array.filter((_, i) => i % 2 === 1))].sort((a, b) => a - b)
   const profile = new Function('plume',

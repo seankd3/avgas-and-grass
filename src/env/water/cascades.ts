@@ -163,7 +163,7 @@ const lighting = /* glsl */ `
     return mix(groundLight,skyLight,.5+.5*up)*gorge(y)*1.3;
   }`
 
-export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<number>) {
+export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<number>, stageM: T.IUniform<number> = { value: 0 }) {
   const sun = scene.children.find((o) => o instanceof T.DirectionalLight) as
     | T.DirectionalLight
     | undefined
@@ -173,6 +173,7 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
   const shared = {
     field: { value: field },
     time,
+    stageM,
     sun: { value: sunlight },
     direct: { value: new T.Color() },
     skyLight: { value: new T.Color() },
@@ -328,10 +329,16 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
     fragmentShader: `
       #include <fog_pars_fragment>
       uniform sampler2D field;
-      uniform float time;
+      uniform float time, stageM;
       ${lighting}
       varying vec2 plume, offset;
       varying vec3 world;
+      // The water clips the foot of the plume. Fade from the current
+      // waterline in metres so it never slices a straight line in plan view.
+      float mistBase(float height, float foam, float eddy){
+        float toe=1.25+1.8*smoothstep(.31,.67,foam+.55*(eddy-.5));
+        return smoothstep(0.,toe,height);
+      }
       void main(){
         vec2 p=vec2(plume.x*2.-1.,plume.y);
         // A dense rebound at the foot fans out into slower rising billows.
@@ -341,9 +348,7 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         float foam=foamField.b;
         float cloud=1.-smoothstep(.06,.93,length(p-vec2(.1*(eddy-.5),.27))+1.25*(eddy-.5)+.68*(foam-.5));
         float splash=1.-smoothstep(.06,.84,length((p-vec2(0.,.31))*vec2(1.56,2.3))+.88*(foam-.5));
-        // Break up the contact line. The foam beneath fills the gaps.
-        float toe=.028+.085*smoothstep(.31,.67,foam+.55*(eddy-.5));
-        float rim=smoothstep(.0,toe,plume.y)*(1.-smoothstep(.58,.98,plume.y))*(1.-smoothstep(.7,.99,abs(p.x)));
+        float rim=mistBase(world.y-stageM,foam,eddy)*(1.-smoothstep(.58,.98,plume.y))*(1.-smoothstep(.7,.99,abs(p.x)));
         vec3 lit=vec3(.82,.87,.9)*(direct*(.3+.35*sun.y)*gorge(world.y)+ambient(.6,world.y));
         lit*=.89+.22*foam+.27*(foamField.g-.5);
         gl_FragColor=vec4(lit,rim*mix(.59*cloud,.92,splash));

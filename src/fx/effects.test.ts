@@ -9,7 +9,7 @@ import { sampleSurface } from '../surface'
 import { seasonModifiers, type Season } from '../wilderness/seasons'
 import { createEffects } from '.'
 import { rotation } from './engine'
-import { chip, drop, exhaust, particles, sprayMist, vapor, washDust } from './particles'
+import { chip, drop, exhaust, particles, rollDust, sprayMist, washDust } from './particles'
 import { probe, wakeAngle, waterProbe } from './stream'
 import { puddles, trails } from './trails'
 
@@ -70,6 +70,7 @@ function live(g: T.InstancedBufferGeometry, kind: number) {
       alpha: tint.getW(i),
       width: shape.getX(i),
       lateral: shape.getY(i),
+      floor: shape.getW(i),
       life: motion.getW(i),
     })
   }
@@ -224,7 +225,9 @@ it('skates, chips crystals and kicks powder on lake ice, never a liquid wake', (
   const chips = live(spray(), chip)
   expect(chips.length).toBeGreaterThan(0)
   expect(chips.every((c) => c.rgb[2] > 0.8)).toBe(true)
-  expect(live(spray(), vapor).length).toBeGreaterThan(0)
+  const powder = live(spray(), rollDust)
+  expect(powder.length).toBeGreaterThan(0)
+  expect([...powder, ...live(spray(), washDust)].every(puff => puff.floor === 0)).toBe(true)
   expect(live(spray(), drop)).toHaveLength(0)
   expect(live(spray(), sprayMist)).toHaveLength(0)
   expect(live(air(), 1)).toHaveLength(0)
@@ -552,6 +555,76 @@ it('throws more gravel and dust on the loose shoulder than on paired wheel track
   const packed = particles(0)
   expect(packed).toBeGreaterThan(0)
   expect(particles(15.8)).toBeGreaterThan(packed * 1.3)
+})
+
+it('anchors a sinking landing to the runway and briefly fans material from only the striking tyre', () => {
+  function run(wet: number, sink: number) {
+    const { p, weather, tick, spray, effects } = rig()
+    weather.wetness = wet
+    p.place(0, strips[0].z, 0)
+    p.vz = -20
+    p.vy = -3
+    const mains = p.wheelContacts.slice(0, 2)
+    for (const wheel of mains) {
+      wheel.surface = sampleSurface(1, p.z, wet)
+      wheel.load = 3200
+      wheel.speed = 20
+    }
+    tick()
+    mains[0].impacts++
+    mains[0].touchdown = sink
+    const g = spray()
+    function sample() {
+      const start = g.instanceCount
+      tick(0, 0.2)
+      const birth = g.getAttribute('birth'), motion = g.getAttribute('motion')
+      const jets: number[][] = [[], []]
+      for (let i = start; i < g.instanceCount; i++) {
+        const kind = g.getAttribute('shape').getZ(i)
+        if (kind !== (wet ? drop : rollDust)) continue
+        expect(birth.getY(i)).toBeCloseTo(strips[0].y + (wet ? 0.014 : 0.072), 4)
+        jets[Number(birth.getX(i) > 0)].push(motion.getY(i))
+      }
+      expect(jets.every(j => j.length > 0)).toBe(true)
+      return jets
+    }
+    const landing = sample()
+    tick(0, 0.2)
+    const roll = sample()
+    effects.reset()
+    const reset = sample()
+    effects.dispose()
+    return { landing, roll, reset }
+  }
+  for (const wet of [0, 1]) {
+    const gentle = run(wet, 0.1), firm = run(wet, 3)
+    expect(firm.landing[0].length).toBe(gentle.landing[0].length)
+    expect(firm.landing[0].every((up, i) => up > gentle.landing[0][i])).toBe(true)
+    expect(firm.landing[1]).toEqual(gentle.landing[1])
+    expect(firm.roll).toEqual(gentle.roll)
+    expect(firm.reset).toEqual(gentle.reset)
+  }
+})
+
+it('turns the plume gradually in a gust, freezes with the clock and clears wind history on reset', () => {
+  const { p, scene, weather, tick, spray, effects } = rig()
+  p.speed = 18
+  weather.wind.set(4, 0, 0)
+  tick(0, 0.2)
+  const mesh = scene.children.find(o => o instanceof T.Mesh && o.geometry === spray()) as T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial>
+  const drift = mesh.material.uniforms.drift.value as T.Vector3
+  expect(drift.x).toBe(4)
+  weather.wind.set(-8, 0, 3)
+  tick(0, 0)
+  expect(drift.x).toBe(4)
+  tick(0, 0.1)
+  expect(drift.x).toBeLessThan(4)
+  expect(drift.x).toBeGreaterThan(0)
+  expect(drift.z).toBeGreaterThan(0)
+  effects.reset()
+  tick()
+  expect(drift.toArray()).toEqual([-8, 0, 3])
+  effects.dispose()
 })
 
 it('shares one bounded particle pool between rolling dust, bar spray and cold exhaust', () => {

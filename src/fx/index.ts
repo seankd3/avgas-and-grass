@@ -7,7 +7,7 @@ import { contact as waterContact } from '../wilderness/water'
 import type { Atmosphere } from '../weather/atmosphere'
 import { flush, grass } from './brush'
 import { heat, outlet, rotation } from './engine'
-import { chip, drop, exhaust, particles, sprayMist, turbulence, vapor, washDust } from './particles'
+import { chip, drop, exhaust, particles, rollDust, sprayMist, turbulence, vapor, washDust } from './particles'
 import { clear, probe, waterProbe } from './stream'
 import { puddles, trails } from './trails'
 
@@ -24,7 +24,8 @@ const tips = [anchors.navLeft, anchors.navRight]
 export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere) {
   const axles = ['Left axle', 'Right axle'].map((name) => root.getObjectByName(name))
   const field = turbulence(),
-    spray = particles(scene, 1024, field),
+    drift = new T.Vector3(),
+    spray = particles(scene, 1024, field, drift),
     breath = particles(root, 32, field)
   const lines = trails(scene, field),
     rain = puddles(scene, field)
@@ -44,6 +45,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
   // carries whatever is thrown from it.
   const wheelProbes = [waterProbe(), waterProbe()],
     blast = waterProbe()
+  const impacts = [-1, -1], struck = [-Infinity, -Infinity]
   const carry = new T.Vector3(),
     flat = new T.Vector3(),
     ring = new T.Vector3()
@@ -82,6 +84,8 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     time = pulse = started = previous = 0
     running = false
     fractions.fill(0)
+    impacts.fill(-1)
+    struck.fill(-Infinity)
     clear(wheelProbes[0])
     clear(wheelProbes[1])
     clear(blast)
@@ -102,7 +106,8 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     return n
   }
   // Interpolate births through the frame so the plume stays continuous
-  // through irregular physics steps. Inherit wind at the emission point.
+  // through irregular physics steps. A wheel or prop wash source stays
+  // on the receiver even when the aircraft is descending rapidly.
   function emit(
     kind: number,
     shade: T.Color,
@@ -117,10 +122,12 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
   ) {
     const sub = rng()
     origin.copy(point).addScaledVector(frameTravel, -sub)
+    const airborne = kind === vapor || kind === exhaust
+    if (!airborne) origin.y = point.y
     velocity.copy(right).multiplyScalar(side).addScaledVector(aft, back)
     velocity.y = up
     velocity.add(carry)
-    if (kind <= vapor) velocity.addScaledVector(weather.wind, 0.66)
+    if (airborne) velocity.addScaledVector(weather.wind, 0.66)
     spray.add(
       origin,
       time - sub * frameDt,
@@ -154,6 +161,9 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     const rpm = engine.rpm
     if (engine.running && !running && time > 0) started = 0.85
     running = engine.running
+    // Filter gusts so already airborne fines turn gradually with the wind.
+    if (!time) drift.copy(weather.wind)
+    else if (frameDt) drift.lerp(weather.wind, 1 - Math.exp(-frameDt / 0.55))
     time += frameDt
     started = Math.max(0, started - frameDt)
     prop?.update(frameDt, rpm, seated, walking, started)
@@ -235,6 +245,12 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const sign = i ? 1 : -1
       const axle = axles[i]
       const wheel = p.wheelContacts[i]
+      // Physics can take several steps between draws. Consume each impact
+      // once and baseline the counters after repositioning.
+      if (wheel.impacts !== impacts[i]) {
+        if (impacts[i] >= 0) struck[i] = time
+        impacts[i] = wheel.impacts
+      }
       if ((!ground && !wheel.water) || !axle) {
         lines.breakTrail(i)
         continue
@@ -254,6 +270,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const clearance = point.y - p.gear.radius - (waterTop > -Infinity ? waterTop : 0)
       const load = clamp(wheel.surface ? wheel.load / 3200 : p.gearCompression[i] / 0.105)
       const contact = p.ground && load > 0
+      const kick = contact ? smooth(0.25, 3, wheel.touchdown) * (1 - smooth(0, 0.24, time - struck[i])) : 0
       const velocity = wheel.surface ? (contact ? wheel.speed : p.groundSpeed) : p.speed
       const speed = clamp(velocity / 24)
       const skim = waterTop > -Infinity && clearance < 0.105 && clearance > -0.85
@@ -279,16 +296,18 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
           : 0.32 * film
         const burst = p.crash && skim ? 32 : 0
         for (let j = count(slot.filmDrop + i, force * 221) + burst; j > 0; j--) {
-          const v = rng() * force
+          // The lightest drops break away at the crest of the sheet.
+          const size = rng()
+          const v = force * (0.35 + 0.65 * rng()) * (1 - 0.64 * size)
           emit(
             drop,
             water,
             0.78,
-            0.006 + rng() * 0.015,
+            0.006 + size * 0.015,
             0,
             0.43 + v * 0.58,
-            sign * (0.58 + v * 5.6),
-            1 + v * 5.3,
+            sign * (0.58 + v * 5.6 + 2.4 * kick),
+            1 + v * 5.3 + 1.6 * kick,
             1 + spread() * 2 - velocity * 0.29,
             surfaceY,
           )
@@ -301,8 +320,8 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
             0.055 + 0.12 * rng(),
             0.27 + force * (0.22 + rng() * 0.46),
             0.53 + rng() * 0.65,
-            sign * (1 + rng() * 2.4),
-            force * (1.2 + 2.1 * rng()),
+            sign * (1 + rng() * 2.4 + 1.6 * kick),
+            force * (1.2 + 2.1 * rng()) + kick,
             1 + rng() * 2 - velocity * 0.29,
             point.y - 0.02,
           )
@@ -358,22 +377,28 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const wash = power * (1 - 0.42 * speed)
       const force = dry * scatter * (roll + wash)
       const dust = powder ? frost : surface === 'sand' ? sand : gravel
+      const lift = 0.28 + 0.72 * clamp(speed + skid * 0.45 + p.rumble * 0.3)
       for (let j = count(slot.dust + i, force * 59); j > 0; j--) {
         world(axle.position)
         const blown = rng() * Math.max(0.001, roll + wash) < wash
         if (blown) point.addScaledVector(right, -sign * rng() * 0.91).addScaledVector(aft, spread() * 0.75)
         point.y = groundY + 0.072
+        // Fine material rises and hangs, heavier grains stay in a tight,
+        // low fan. Prop wash keeps its own roll even at a standstill.
+        const fine = rng()
+        const energy = blown ? power : lift + kick * scatter
+        const size = (0.55 + 0.45 * energy) * (powder ? 1.08 : 1)
         emit(
-          blown ? washDust : vapor,
+          blown ? washDust : rollDust,
           dust,
-          0.18 + rng() * 0.18,
-          0.18 + rng() * 0.24,
-          0.71 + rng() * 1.01,
-          1.4 + rng() * 1.95,
-          sign * (0.65 + rng() * 2.94),
-          0.26 + rng() * (1.35 + p.rumble),
+          (0.36 - 0.14 * fine) * (0.75 + 0.35 * energy),
+          size * (0.12 + rng() * 0.17),
+          size * (0.38 + 0.98 * fine + rng() * 0.24),
+          (0.68 + 1.32 * fine + rng() * 0.26) * (surface === 'sand' && !powder ? 0.76 : 1),
+          sign * energy * (0.8 + rng() * 2.8),
+          0.24 + energy * (0.32 + 1.36 * fine + rng() * 0.32),
           blown ? 2.5 + power * (6 + rng() * 12) : 2 - velocity * 0.32,
-          h,
+          groundY,
         )
       }
       if (surface === 'ice' && contact) {
@@ -396,7 +421,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
           )
         for (let j = count(slot.iceMist + i, shave * 48); j > 0; j--)
           emit(
-            vapor,
+            rollDust,
             frost,
             0.16 + 0.2 * rng(),
             0.1 + 0.16 * rng(),
@@ -419,8 +444,8 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
             0.009 + rng() * 0.017,
             0,
             0.6,
-            spread() * 2.2,
-            0.46 + rng() * 2.32,
+            spread() * (2.2 + kick),
+            0.46 + rng() * 2.32 + 1.2 * kick,
             1 + rng() * (3 + power * 6),
             h,
           )

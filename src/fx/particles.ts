@@ -120,14 +120,15 @@ export const attributes = /* glsl */ `
   flat varying float kind;
 `
 
-// Negative kinds share the wind drag and soft edges of vapor.
-export const exhaust = -3,
+// Negative kinds share the soft edges of vapor.
+export const rollDust = -4,
+  exhaust = -3,
   sprayMist = -2,
   washDust = -1,
   vapor = 0,
   chip = 1,
   drop = 2
-export function particles(parent: T.Object3D, count: number, field: T.Texture) {
+export function particles(parent: T.Object3D, count: number, field: T.Texture, drift = new T.Vector3()) {
   return pool(
     parent,
     count,
@@ -135,12 +136,13 @@ export function particles(parent: T.Object3D, count: number, field: T.Texture) {
       fog: true,
       transparent: true,
       depthWrite: false,
-      uniforms: { now: { value: 0 }, field: { value: field } },
+      uniforms: { now: { value: 0 }, field: { value: field }, drift: { value: drift } },
       vertexShader:
         attributes +
         /* glsl */ `
       varying vec2 sampleAt;
       varying float clearance;
+      uniform vec3 drift;
       void main() {
         float t = max(0., now - birth.w);
         float age = t / motion.w;
@@ -148,8 +150,25 @@ export function particles(parent: T.Object3D, count: number, field: T.Texture) {
         kind = shape.z;
         bool mist = kind < .5;
         float seed = fract(float(gl_InstanceID)*.618034);
-        vec3 p = birth.xyz + motion.xyz * (mist ? 1.-exp(-t) : t);
-        if (!mist) p.y -= 4.905*t*t;
+        bool dust = kind == ${rollDust}. || kind == ${washDust}.;
+        bool water = kind == ${drop}. || kind == ${sprayMist}.;
+        // Integrate horizontal drag toward the surface wind. The smallest
+        // droplets turn downwind first; launch velocity still sets the arc.
+        float drag = mist ? 1. : mix(.95,.24,smoothstep(.005,.021,shape.x));
+        float decay = exp(-drag*t);
+        float travel = (1.-decay)/drag;
+        vec2 wind = (dust || water) ? drift.xz*.72 : vec2(0.);
+        vec3 p = birth.xyz + motion.xyz*travel;
+        p.xz += wind*(t-travel);
+        if (!mist) p.y = birth.y + t*(motion.y-4.905*t);
+        if (kind == ${chip}.) {
+          // One inelastic skip, losing speed at the point of impact.
+          float hitSpeed = sqrt(motion.y*motion.y + 19.62*max(0.,birth.y-shape.w));
+          float hit = (motion.y+hitSpeed)/9.81;
+          float after = max(0.,t-hit);
+          p.xz = birth.xz + motion.xz*(t-.48*after);
+          if (after > 0.) p.y = shape.w + after*(.32*hitSpeed-4.905*after);
+        }
         if (kind == ${washDust}.) {
           // A widening roll about the slipstream, fading as drag takes over.
           vec2 across = vec2(motion.z,-motion.x) * inversesqrt(max(.01,dot(motion.xz,motion.xz)));
@@ -157,6 +176,12 @@ export function particles(parent: T.Object3D, count: number, field: T.Texture) {
           float radius = min(.72,.052*length(motion.xz))*age*(4.-4.*age);
           p.xz += across*radius*sin(spin);
           p.y += radius*(.58+.58*cos(spin));
+        } else if (kind == ${rollDust}.) {
+          // Short eddies fold the sides of the wheel plume before settling.
+          float turn = 6.283*seed + 5.*travel;
+          float curl = age*(1.-age)*shape.y;
+          p.xz += curl*vec2(cos(turn),sin(turn));
+          p.y += .6*curl*sin(turn) - .17*t*t;
         } else if (kind == ${exhaust}.) {
           p.y += .53*t*t;
         } else if (kind == ${sprayMist}.) {
@@ -166,7 +191,10 @@ export function particles(parent: T.Object3D, count: number, field: T.Texture) {
         vec4 mvPosition = modelViewMatrix * vec4(p,1.);
         vec2 delta = position.xy*size;
         if (kind > 1.5) {
-          vec2 v = (mat3(modelViewMatrix)*(motion.xyz-vec3(0.,9.81*t,0.))).xy;
+          vec3 velocity = motion.xyz;
+          velocity.xz = mix(wind,motion.xz,decay);
+          velocity.y -= 9.81*t;
+          vec2 v = (mat3(modelViewMatrix)*velocity).xy;
           vec2 along = dot(v,v)>.000001 ? normalize(v) : vec2(0.,1.);
           delta = vec2(along.y,-along.x)*position.x*size + along*position.y*(size+.0045*length(v));
         }

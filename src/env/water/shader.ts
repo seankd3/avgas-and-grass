@@ -1,4 +1,5 @@
 import { localWind, windSea } from './wind'
+import { wetLine } from './wetLine'
 import { hydraulics } from './hydraulics'
 import { sierraOptics } from './sierraOptics'
 import { reflectionUV } from '../../render/reflection'
@@ -40,7 +41,8 @@ export const vertexShader = /* glsl */ `
         float blend;
         currentAxes(flow.xy,axis,diagonal,blend);
         float energy = rapidEnergy(length(flow.xy)*discharge,depth,fall,max(0.,flow.w-.35));
-        world.y += .085*nearGrid*energy*standingTrain(position.xz,axis,diagonal,blend).z;
+        float reach = textureLod(field,position.xz/156.,0.).b;
+        world.y += .085*nearGrid*energy*standingTrain(position.xz,axis,diagonal,blend,reach,0.).z;
       }
     }
     // Reflector has local +Z up, terrain patches have world +Y up.
@@ -71,14 +73,15 @@ export const fragmentShader = /* glsl */ `
   float beam, wxReflW;
   vec3 wxReflCol;
   ${sierraOptics}
+  ${wetLine}
   uniform bool pebblesReady;
   uniform sampler2D stoneNormal, frothMap;
-  vec3 gravel(vec2 p, vec2 dx, vec2 dy, vec4 light){
+  vec3 gravel(vec2 p, vec2 dx, vec2 dy, vec4 light, out vec3 normal){
     vec4 sand = textureGrad(field,p*.36,dx*.36,dy*.36);
     vec2 scale = vec2(.35,-.35);
     vec2 uv = (p+.017*(sand.rg-.5))*scale;
     vec4 stone = textureGrad(stones,uv,dx*scale,dy*scale);
-    vec3 normal, rock;
+    vec3 rock;
     if(pebblesReady){
       vec3 tangent = textureGrad(stoneNormal,uv,dx*scale,dy*scale).xyz*2.-1.;
       normal = normalize(vec3(tangent.x,tangent.z,-tangent.y));
@@ -130,6 +133,26 @@ export const fragmentShader = /* glsl */ `
   float swash(float noise, float knots, float current, float ice){
     float drive = max(smoothstep(2.,18.,knots),.78*current);
     return drive*(1.-smoothstep(0.,.5,ice))*(.54+.46*sin(2.65*time+noise*14.));
+  }
+
+  // The last draining film picks up a broad, broken reflection between
+  // exposed stones. Keep the relief in the glints as the bank dries out.
+  vec4 wetGravel(vec3 view, float dist, float depthPixel, vec4 reach, vec2 dx, vec2 dy){
+    float wash = swash(reach.b,length(wind)*1.94384,smoothstep(.28,1.9,length(channel.xy)*discharge),frozen);
+    float height = world.y-stage;
+    float wet = beachWetness(height,depthPixel,reach.b,wash);
+    float coverage = wet*beachCoverage(height,dist);
+    if(coverage<=0.) return vec4(0.);
+    vec3 relief;
+    vec3 stone = gravel(world.xz,dx,dy,vec4(sun,1.),relief)*mix(1.43,.74,wet);
+    float film = wet*wet*(1.-smoothstep(.0,.5,frozen));
+    vec3 normal = normalize(mix(relief,vec3(0.,1.,0.),.62*film));
+    float glancing = clamp(dot(normal,view),0.,1.);
+    float gloss = film*(.022+.35*pow(1.-glancing,5.));
+    float alignment = clamp(dot(reflect(-view,normal),sun),0.,1.);
+    float shine = pow(alignment,92.)*beam*smoothstep(0.,.12,sun.y)*smoothstep(0.,.2,glancing);
+    vec3 light = vec3(.28,.36,.45)+shine*vec3(2.6,2.25,1.8);
+    return vec4(mix(stone,light,gloss),coverage);
   }
 
   float rapidFoam(float riffle, float wake, float river, float crest, float lace, float trail, float clump){
@@ -187,7 +210,7 @@ export const fragmentShader = /* glsl */ `
       stream = thread.z*river;
       if(riffle>0.){
         float footprint = max(dot(pDx,pDx),dot(pDy,pDy));
-        standing = standingTrain(p,axis,diagonal,blend)*(1.-smoothstep(1.,12.,footprint));
+        standing = standingTrain(p,axis,diagonal,blend,reach.b,footprint)*(1.-smoothstep(1.,12.,footprint));
       }
       vec2 ripples = p+.21*thread.xy;
       phase = time*.31+reach.b*.48;
@@ -202,12 +225,14 @@ export const fragmentShader = /* glsl */ `
     }
     // Wind-only detail is invisible in a fully flowing channel.
     float catspaw = 0.;
+    vec2 fetchSlope = vec2(0.);
     if(river<1. && windScale>0.){
       vec2 sc = vec2(.0021,.0036);
       vec2 catspawUv = (p-vec2(time*.9,-time*.45))*sc+(swell.rg-.5)*.16;
-      float puff = textureGrad(field,catspawUv,pDx*sc,pDy*sc).b;
+      vec3 puff = textureGrad(field,catspawUv,pDx*sc,pDy*sc).rgb;
+      fetchSlope = (puff.rg-.5)*(1.-river);
       catspaw = min(1.,windScale)*(1.-river)*smoothstep(.35,1.8,depth)
-              * smoothstep(.42,.64,.5+.95*(puff-.5)+.42*(swell.b-.5)+.38*lanes);
+              * smoothstep(.42,.64,.5+.95*(puff.b-.5)+.42*(swell.b-.5)+.38*lanes);
     }
     float force = min(1.65,.32*windScale+.55*catspaw+.82*breeze+.41*gale)
                 * (.55+.45*energy)*(1.-.32*river);
@@ -219,6 +244,9 @@ export const fragmentShader = /* glsl */ `
     tilt += train.rg * (.28*breeze+.37*gale)*energy;
     float variance = unresolvedWaves(dist,abs(view.y));
     tilt *= 1.-.38*variance;
+    // The wave spectrum mips to a flat normal when oblique pixels span
+    // several metres. Retain the broad slope of the same passing gust.
+    tilt += .15*fetchSlope*variance*min(1.,force);
     vec3 n = normalize(vec3(tilt.x,1.,tilt.y));
     float nv = clamp(dot(n,view),0.,1.);
 
@@ -249,6 +277,7 @@ export const fragmentShader = /* glsl */ `
     // riffles genuinely scatter the reflected rays.
     // Near-bank hits move less than the distant sky under the same tilt.
     float spread = .5*log2(1.+.32*mirrorSpread);
+    spread += variance*min(1.,1.9*force)*(1.-river)*1.45;
     float blur = min(3.6,spread+(.4+.6*hitRange)*(.58*riffle+.82*breeze+.46*catspaw+.32*surfaceRough)) + .40*variance;
     vec3 rawSky = textureLod(tDiffuse,clamp(uv,.001,.999),blur).rgb;
     float escape = smoothstep(-.067,.072,reflected.y);
@@ -308,7 +337,8 @@ export const fragmentShader = /* glsl */ `
         float lens = smoothstep(.09,.32,wave.b+.57*chop.b)-.16;
         caustic += lens*clearSun*fast*(1.-load)*.42*smoothstep(.04,.31,depth)
                  * (1.-smoothstep(1.3,3.,depth));
-        vec3 stone = gravel(bed,bedDx,bedDy,bedSun);
+        vec3 relief;
+        vec3 stone = gravel(bed,bedDx,bedDy,bedSun,relief);
         vec3 nearBed = mix(stone*.74,sand*(.78+.9*dot(stone,vec3(.3,.4,.3))),settle)
                      * mix(1., caustic, 1. - .55*settle);
         bottom = mix(nearBed,bottom,smoothstep(210.,320.,dist));
@@ -411,10 +441,7 @@ export const fragmentShader = /* glsl */ `
     vec4 reach = textureGrad(field,world.xz/156.,pDx/156.,pDy/156.);
     vec4 color;
     if(channel.w<0.){
-      float wash = swash(reach.b,length(wind)*1.94384,smoothstep(.28,1.9,length(channel.xy)*discharge),frozen);
-      float wet = 1.-smoothstep(.02,.46+min(.02,.5*depthPixel),world.y-stage+.34*(reach.b-.5)-.14*wash);
-      vec3 shore = gravel(world.xz,pDx,pDy,vec4(sun,1.))*mix(1.43,.74,wet);
-      color = vec4(shore,wet*smoothstep(-.18,-.02,world.y-stage)*(1.-smoothstep(16.,64.,dist)));
+      color = wetGravel(eye/max(.001,dist),dist,depthPixel,reach,pDx,pDy);
     }else if(frozen>.5){
       vec3 frost = mix(vec3(.24,.37,.43),vec3(.63,.74,.77),smoothstep(.27,.72,reach.r));
       color = vec4(frost*(.47+.53*beam),smoothstep(0.,.06,depth));

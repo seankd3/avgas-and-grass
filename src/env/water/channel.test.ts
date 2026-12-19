@@ -107,3 +107,40 @@ it('finds gravel between adjacent braids and leaves open lake water still', () =
     bank.mockRestore()
   }
 })
+
+it('covers the wet bank through low autumn water and spring flood without raising the surface', () => {
+  for (const height of [-.42, -.23, 1.02, 1.59]) {
+    const tile = patch(Array(4).fill(height))!
+    const { position, flow } = tile.attributes
+    const indices = Array.from(tile.index!.array)
+    const shore = indices.filter(i => flow.getW(i) < 0)
+    expect(shore).toHaveLength(6)
+    for (const i of shore) {
+      expect(position.getY(i)).toBeCloseTo(height)
+      expect(flow.getZ(i)).toBeCloseTo(-height)
+      expect(Number.isFinite(flow.getX(i) + flow.getY(i))).toBe(true)
+    }
+    expect(indices.length - shore.length).toBe(height > 0 ? 0 : 6)
+    tile.dispose()
+  }
+  expect(patch(Array(4).fill(1.66))).toBeUndefined()
+  const deep = patch(Array(4).fill(-.54))!
+  expect(Array.from(deep.index!.array).every(i => deep.attributes.flow.getW(i) >= 0)).toBe(true)
+  deep.dispose()
+})
+
+it('shares the swash velocity even when the first triangle only carries wet gravel', () => {
+  const tile = patch([1.15, -2, 1, 1.2], (_x, z) => -4 - .12*z)!
+  const { position, flow } = tile.attributes
+  const indices = Array.from(tile.index!.array)
+  expect(indices).toHaveLength(9)
+  const bank = indices[0], water = indices[6]
+  expect(flow.getW(bank)).toBe(-1)
+  expect(flow.getW(water)).toBeGreaterThanOrEqual(0)
+  expect(position.getX(bank)).toBe(position.getX(water))
+  expect(position.getZ(bank)).toBe(position.getZ(water))
+  expect(flow.getY(bank)).not.toBe(0)
+  expect(flow.getY(bank)).toBe(flow.getY(water))
+  expect(flow.getX(bank)).toBe(flow.getX(water))
+  tile.dispose()
+})

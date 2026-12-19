@@ -46,6 +46,10 @@ it('breaks progressively on steeper beds, faster runs and shallower bar crossing
     }
   }
   expect(energy(1.7, .4, 0, 0)).toBeGreaterThan(energy(1.7, 3, 0, 0))
+  // A fast but deep reach at low Froude number should not carry breaking
+  // crests from bank to bank. A bed step at the same speed still can.
+  expect(energy(3, 22, 0, 0)).toBe(0)
+  expect(energy(3, 22, .16, 0)).toBeGreaterThan(.5)
   expect(energy(1.7, 3, 0, 1)).toBeGreaterThan(energy(1.7, 3, 0, 0))
   const slopes = [0, .03, .08, .16].map(fall => energy(1.4, 2, fall, 0))
   expect(slopes.every((e, i) => !i || e > slopes[i - 1])).toBe(true)
@@ -155,4 +159,23 @@ it('accelerates downhill, pins seasonal low-water shorelines and agrees across L
   coarseTile.dispose()
   fine.dispose()
   coarse.dispose()
+})
+
+it('feathers the wet film to zero within the seasonal decal on either side of the bank', () => {
+  const wet = scalar('beachWetness').bind(null, 0)
+  const coverage = scalar('beachCoverage').bind(null, 0)
+  expect(coverage(-.18, 0)).toBe(0)
+  expect(coverage(0, 0)).toBe(1)
+  expect(coverage(0, 64)).toBe(0)
+  expect(wet(.8, .6, 0, 1)).toBe(0)
+  expect(wet(.1, .06, .5, 1)).toBeGreaterThan(wet(.1, .06, .5, 0))
+  for (const wash of [0, .5, 1]) for (const noise of [0, .5, 1]) {
+    let previous = 1
+    for (let i = -20; i <= 80; i++) {
+      const value = wet(i / 100, .04, noise, wash)
+      expect(value).toBeLessThanOrEqual(previous)
+      expect(value).toBeGreaterThanOrEqual(0)
+      previous = value
+    }
+  }
 })

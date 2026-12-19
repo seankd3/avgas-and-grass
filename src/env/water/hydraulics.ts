@@ -8,7 +8,9 @@ export const hydraulics = /* glsl */ `
     float shoal = smoothstep(.22,.93,froude);
     float chute = smoothstep(.012,.16,fall);
     float run = smoothstep(1.35,3.8,speed);
-    float broken = min(1.,.65*shoal+.68*chute+.42*run+.48*wake);
+    // Deep, level runs can be fast but rarely break across their full
+    // width. Keep the additional energy local to shoals and steep beds.
+    float broken = min(1.,.65*shoal+.68*chute+.42*run*max(shoal,chute)+.48*wake);
     return smoothstep(.06,.32,depth)*smoothstep(.12,1.25,speed)*broken;
   }
 
@@ -22,16 +24,18 @@ export const hydraulics = /* glsl */ `
     blend = smoothstep(0.,1.,min(a.x,a.y)/max(.001,max(a.x,a.y)));
   }
 
-  // Rounded, stationary pillows over a gravel step. The transverse bend
-  // breaks up the front. xy is the negative gradient, z is crest height.
-  vec3 pillow(vec2 p, vec2 axis){
+  // Sample a stationary height field stretched across the flow. The slope,
+  // displacement, spray and entrained air all follow the same local crest.
+  vec3 pillow(vec2 p, vec2 axis, float lod){
     vec2 crossAxis = vec2(axis.y,-axis.x);
-    float bend = dot(p,crossAxis)*.39;
-    float phase = dot(p,axis)*.86+1.45*sin(bend);
-    vec2 grad = .86*axis+.5655*cos(bend)*crossAxis;
-    return vec3(sin(phase)*grad,cos(phase));
+    vec2 uv = along(p,axis)*vec2(.010,.031);
+    vec3 h = textureLod(field,uv,lod).rgb-.5;
+    return vec3(-.82*h.r*crossAxis-2.55*h.g*axis,clamp(4.8*h.b,-1.,1.));
   }
-  vec3 standingTrain(vec2 p, vec2 axis, vec2 diagonal, float blend){
-    return mix(pillow(p,axis),pillow(p,diagonal),blend);
+  vec3 standingTrain(vec2 p, vec2 axis, vec2 diagonal, float blend, float reach, float footprint){
+    // Warp the noise tile with the much longer reach shared by the banks.
+    p += vec2(15.,-22.)*(reach-.5);
+    float lod = .5*log2(max(16.,256.*footprint));
+    return mix(pillow(p,axis,lod),pillow(p,diagonal,lod),blend);
   }
 `

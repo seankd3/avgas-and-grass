@@ -4,7 +4,7 @@ Use the same camera, weather, survey and render scale on both builds. Start a de
 
 ```sh
 node tools/capture/scorecard.mjs --url http://127.0.0.1:5177/ --out artifacts/valley \
-  --views G-trees,G-close,G-low,G-grove,G-boughs,G-canopy,G-bench,G-slope,G-overhead,G-shore,G-gravel,G-road,G-cub,G-store,G-hangar,G-apron,G-pass,G-falls,G-back,G-dawn,G-sunset,G-night,B-exterior,A-cockpit,A-rain,E-ramp,L-lake,N-twilight,S-snow
+  --views G-trees,G-close,G-low,G-grove,G-boughs,G-canopy,G-wrack,G-strand,G-erratic,G-erratic-low,G-shingle,G-bend,G-bench,G-slope,G-overhead,G-shore,G-gravel,G-road,G-cub,G-store,G-hangar,G-apron,G-pass,G-falls,G-back,G-dawn,G-sunset,G-night,B-exterior,A-cockpit,A-rain,E-ramp,L-lake,N-twilight,S-snow
 ```
 
 The G views leave the aircraft parked at Spruce Creek and move the eye after the game positions the camera. Ground views follow the terrain at 1.65 metres. The lookouts use fixed elevations. The original flight benchmark selection remains the default. On builds with a readiness signal, each shot waits for the terrain, trees and textures to settle. See `scorecard.json` alongside the dark-theme PNGs for errors, raw timing samples and geometry counts.
@@ -13,6 +13,8 @@ On a heavily loaded machine, set `GG_CAPTURE_TIMEOUT_MS=480000` to allow more ti
 
 - Compare the same stand at G-trees and G-low. Check for legible bark in shade, ground contact on slopes, doubled trunks and bright cutout edges. Walk through the stand to check the transition between blades and cards.
 - Check the same grove from the forest floor at G-grove, looking up at G-boughs and from above at G-canopy. Ground cameras use walk mode so the local shadow follows the pilot. In the raw samples, `shadowToEyeM` on foot and `shadowToPlaneM` in flight should each be less than one shadow texel in their respective modes.
+- At G-wrack follow the grain from the broken end to the attached branches. Look for a contact shadow on the gravel and a clear waterline. At G-strand look upstream at low sun. Use G-bend for the reverse view and check for strips of flat turf blocking the bank.
+- Compare the same boulder at G-erratic and G-erratic-low. The light should move across its faces while mineral detail stays fixed. Inspect the smaller stones from above at G-shingle for buried edges, contact shadows and gaps between patches.
 - Compare G-bench, G-slope and G-overhead at 145, 510 and 1,240 metres above sea level facing east across the same river bend. Follow the hardwoods up the drainage and check the transition to distant stands. The graded strip should stay visible through the scrub. Roll the camera looking down to check that clumps stay aligned to the river.
 - Use `?quality=medium` and `?quality=ultra` to exercise both tree texture sizes. Low and Medium use a 1792 × 1152 crown atlas. High and Ultra use 3584 × 2304. Post-processing overrides leave this choice unchanged.
 - At G-apron check the wheel marks through the turn, loose gravel beside the doors and shadows along the raised sill.

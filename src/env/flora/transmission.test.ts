@@ -23,6 +23,31 @@ it('concentrates transmission toward the sun and wraps past grazing incidence', 
   expect(beam(-1, 1)).toBeGreaterThan(beam(0, 1))
 })
 
+it('clears a spray at the eye while keeping the trunk solid and the next branch intact', () => {
+  const map = new T.CanvasTexture({} as HTMLCanvasElement)
+  const mat = branchMaterial({ map }, { value: 0 })
+  const shader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+  mat.onBeforeCompile(shader, {} as T.WebGLRenderer)
+  const source = shader.fragmentShader
+  const near = source.match(/spray\s*\*=\s*smoothstep\([^;]*range2\);/)![0]
+  const coverage = source.match(/diffuseColor\.a\s*\*=\s*sprig\.a[^;]*spray[^;]*;/)![0]
+  const alpha = new Function('smoothstep', 'leaf', 'range2', `
+    let spray = 1
+    const diffuseColor = {a:1}, sprig = {a:1}, fadeAlpha = 1
+    const step = (a,x) => Number(x>=a), mix = (a,b,t) => a + (b-a)*t
+    ${near}
+    ${coverage}
+    return diffuseColor.a
+  `)
+  expect(alpha(smooth, 0, .1 ** 2)).toBe(1)
+  expect(alpha(smooth, 1, .1 ** 2)).toBe(0)
+  expect(alpha(smooth, 1, .55 ** 2)).toBeGreaterThan(0)
+  expect(alpha(smooth, 1, .55 ** 2)).toBeLessThan(1)
+  expect(alpha(smooth, 1, 1)).toBe(1)
+  mat.dispose()
+  map.dispose()
+})
+
 it('dims brush and hardwood transmission with the direct beam under a full deck', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system } = weather(scene, new T.Texture())

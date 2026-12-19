@@ -419,9 +419,13 @@ export function branchMaterial(
           // Mip aspect misses foreshortened fans with an elongated UV
           // footprint. Fade those using the actual plane facing as well.
           vec3 plane=cross(dFdx(vViewPosition),dFdy(vViewPosition));
+          float range2=dot(vViewPosition,vViewPosition);
           float facing=abs(dot(plane,vViewPosition)) *
-            inversesqrt(max(1.e-24,dot(plane,plane)*dot(vViewPosition,vViewPosition)));
+            inversesqrt(max(1.e-24,dot(plane,plane)*range2));
           float spray=smoothstep(.04,.19,aspect)*smoothstep(.035,.16,facing);
+          // Ease individual sprays out as the eye brushes through them.
+          // Use radial distance so turning in place keeps the same gaps.
+          spray*=smoothstep(.28*.28,.84*.84,range2);
           // The atlas row immediately under the needles is opaque bark.
           // A grazing mip can read that row as a straight brown fringe.
           // Attenuate only where its filter crosses the cell boundary.

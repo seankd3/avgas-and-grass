@@ -47,8 +47,15 @@ const sharedUniforms = /* glsl */ `
   }
 
   float wxClearAir(float limit,float slope){
-    float height=max(cameraPosition.y+slope*limit,0.);
-    return exp(-limit*.000099*exp(-height*.00042))*(1.-smoothstep(19000.,23500.,limit));
+    // Sample both ends of the sightline. Looking down from a pass should
+    // cross the same air as looking up from the valley. A mirrored ray
+    // folds at the water instead of continuing into denser air below it.
+    float eye=abs(cameraPosition.y), target=abs(cameraPosition.y+slope*limit);
+    float mid=abs(cameraPosition.y+.5*slope*limit);
+    float air=exp(-.00042*(eye+4.*mid+target)/6.);
+    float aerosol=(exp(-eye/340.)+4.*exp(-mid/340.)+exp(-target/340.))/6.;
+    float tau=limit*(.000092*air+.000079*aerosol);
+    return exp(-tau)*(1.-smoothstep(19000.,23500.,limit));
   }
 
   float wxLowTau(vec3 eye,vec3 d,float base,float rim,float path,out vec2 low){

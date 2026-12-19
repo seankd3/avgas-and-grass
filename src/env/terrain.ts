@@ -274,20 +274,23 @@ export function terrain(
             surfaceRoughness -= .04*draw;
             // Stochastic hex-tiled CC0 photogrammetry gives open clearings, meadows,
             // and low hills real organic detail while skipping dense overhead canopy.
+            vec3 groundMod = vec3(1.);
             float macroVis = 1.-smoothstep(1800.,3200.,dist);
             if(macroVis>0.){
               vec2 mUv = (p+drift*.5)/165.;
               vec4 mPhoto = textureGrad(pbrAlbedo,vec3(mUv,3.),pDx/165.,pDy/165.);
               vec4 mNormS = textureGrad(pbrNormal,vec3(mUv,3.),pDx/165.,pDy/165.);
               vec3 mRel = clamp(mPhoto.rgb/vec3(.219,.147,.106),vec3(.45),vec3(1.75));
-              vec3 groundMod = mRel*(.78+.44*mPhoto.a);
+              groundMod = mRel*(.78+.44*mPhoto.a);
               // Remove the measured mean normal of the packed outwash layer.
               vec2 mN = vec2(mNormS.r-.461,.477-mNormS.g)*2.8;
               float openGround = 1.-smoothstep(.52,.82,land.z)*smoothstep(65.,150.,dist);
               float nearVis = (1.-smoothstep(950.,1950.,dist))*openGround;
               if(nearVis>0.){
                 vec2 gNorm = vec2(0.);
-                vec4 gPhoto = hexPbr(p/52.,pDx/52.,pDy/52.,2.,gNorm);
+                // Keep roots, leaves and bark at walking scale. The coarser
+                // outwash layer already carries variation across entire slopes.
+                vec4 gPhoto = hexPbr(p/5.2,pDx/5.2,pDy/5.2,2.,gNorm);
                 vec3 gRel = clamp(gPhoto.rgb/vec3(.290,.248,.116),vec3(.42),vec3(1.75));
                 float dryMix = clamp(.28+.48*upland+.28*(1.-dampSlope),0.,1.);
                 if(dist<28.){
@@ -310,7 +313,9 @@ export function terrain(
               vec3 carpet = mix(vec3(.036,.018,.009),vec3(.173,.207,.068),growth);
               carpet += vec3(.137,.163,.226)*max(0.,.5-grit.a);
               carpet = mix(carpet,vec3(.225,.11,.032),clamp((grit.a-.6)*2.8,0.,1.));
-              moss = mix(moss,carpet,.77*(1.-smoothstep(26.,175.,dist)));
+              // Tint the scanned relief without painting over its fine contrast.
+              carpet *= clamp(groundMod,vec3(.55),vec3(1.55));
+              moss = mix(moss,carpet,.58*(1.-smoothstep(26.,175.,dist)));
             }
             // Drainage separates dark peat seams from the dry, raised
             // lichen before tree colours enter the composite.
@@ -439,8 +444,18 @@ export function terrain(
           rutDepth = mix(rutDepth,wear,gravel);
           float traffic = 1.-smoothstep(.7,5.4,line);
           float damp = smoothstep(.54,.78,.5+.72*(grain.b-.5)+1.04*(rough.b-.5)+.075*(grain.a-.5));
-          vec3 base = vec3(.218,.184,.146)+vec3(.081,.028,-.042)*(grit.a-.5);
-          base *= 1.-.47*(rough.b-.5)-.26*damp-.18*traffic-.30*wear;
+          // Grading leaves long overlapping strips of compacted fines.
+          // Let their edges wander and break up across the runway. The
+          // apron sees turning traffic rather than parallel grader passes.
+          float runway = 1.-smoothstep(-1.,2.,max(edge.x,edge.y));
+          float pass = across/3.4+.27*(rough.b-.5)+.075*(grain.a-.5);
+          float ridge = abs(fract(pass)-.5);
+          float resolve = 1.-smoothstep(.1,1.6,max(length(pDx),length(pDy)));
+          float berm = (1.-smoothstep(.01,.092,ridge))*resolve*runway;
+          float compact = clamp(.16+.44*traffic+.42*wear-.32*berm,0.,1.);
+          vec3 base = mix(vec3(.248,.209,.163),vec3(.165,.148,.128),compact);
+          base += vec3(.081,.028,-.042)*(grit.a-.5);
+          base *= 1.-.35*(rough.b-.5)-.19*damp-.22*wear+.065*berm;
           soil = mix(soil,base,gravel);
           detail = mix(detail,1.+(.22*(grain.a-.5)+1.4*(grit.b-.5))*(1.-.37*wear),gravel);
           // The dark aggregate pattern is present in dry weather too.
@@ -492,9 +507,12 @@ export function terrain(
         }
         float sheen = clamp((.88-perceptual)*1.8,0.,1.)*groundShare;
         vec2 relief = (rough.rg-.5)*.78 + (broad.rg-.5)*.62*upland + groundPbrNorm*.68*(1.-canopy*.72)*(1.-gravel);
+        // Compaction levels the metre-scale relief, leaving individual
+        // stones and ruts to catch the light on the graded surface.
+        relief *= 1.-.76*gravel;
         if(dist<1100.){
           float roughness = .60+.28*shore+.22*grain.b-.38*bog*(1.-.85*hummock);
-          relief += ((grain.rg-.5)*1.05+(grit.rg-.5)*2.3)*roughness;
+          relief += ((grain.rg-.5)*(1.05-.82*gravel)+(grit.rg-.5)*2.3)*roughness;
         }
         relief = mix(relief,crownNormal*(.94+.43*rough.b),canopy*(1.-gravel));
         vec3 bump = mix(vec3(relief.x,0.,relief.y),fracture,rock);

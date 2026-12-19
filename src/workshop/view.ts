@@ -547,7 +547,7 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
       new T.PlaneGeometry(4000, 4000),
       trial
         ? new T.MeshStandardMaterial({ color: trial.site === 'water' ? 0x215a68 : 0x434949 })
-        : new T.ShadowMaterial({ opacity: 0.56 }),
+        : materials.workbench(radius),
     )
     tile.rotation.x = -Math.PI / 2
     tile.position.y = -radius * 0.003

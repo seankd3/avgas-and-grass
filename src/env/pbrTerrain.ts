@@ -16,6 +16,7 @@ function makeArrayTexture(data: Uint8Array, size: number, depth: number) {
   map.generateMipmaps = true
   map.minFilter = T.LinearMipmapLinearFilter
   map.magFilter = T.LinearFilter
+  map.anisotropy = 4
   map.needsUpdate = true
   return map
 }

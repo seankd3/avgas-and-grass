@@ -318,7 +318,7 @@ it('bounds the 20.75 h mountains by the exposed dome along each clear ray, inclu
   const clear = source.match(/float wxClearAir\([^)]*\)\{([^}]+)\}/)![1]
   const blend = source.slice(source.indexOf('float clearAir='), source.indexOf('// Apply low-altitude'))
   const evaluate = new Function('smoothstep', 'limit', 'd', 'solar', 'gain', 'skyScatter', 'surface', 'wxLight', 'blue',
-    `const {exp,max,min}=Math, mix=(a,b,t)=>a+(b-a)*t, cameraPosition={y:810}, haze=0;
+    `const {exp,max,min,abs}=Math, mix=(a,b,t)=>a+(b-a)*t, cameraPosition={y:810}, haze=0;
      let aerial=1;
      function wxClearAir(limit,slope){${clear.replaceAll('float ', 'let ')}}
      ${blend.replace(/#(ifdef WX_TERRAIN|endif)/g, '').replace(/(float|vec3) /g, 'let ').replace('vec3(.157,.227,.323)', 'blue')}
@@ -363,4 +363,21 @@ it('closes residual sky and ridge contrast only in an opaque snow deck', () => {
   expect(cover(1300, 8000, .01)).toBe(0)
   system.set('clear', 0)
   expect(cover(1700, 8000, .01)).toBe(0)
+})
+
+it('crosses the same clear air in both directions and thins above the valley', () => {
+  const scene = new T.Scene()
+  const { system } = weather(scene, new T.Texture())
+  const material = new T.MeshLambertMaterial()
+  scene.add(new T.Mesh(new T.BoxGeometry(), material))
+  system.update(new T.PerspectiveCamera())
+  const code = compile(material, T.ShaderLib.lambert).fragmentShader
+  const body = code.match(/float wxClearAir\([^)]*\)\{([^}]+)\}/)![1]
+  const trans = new Function('cameraPosition', 'limit', 'slope', 'smoothstep',
+    'const {exp,abs}=Math;' + body.replaceAll('float ', 'let '))
+  expect(trans({ y: 0 }, 4000, .4, smooth)).toBeCloseTo(trans({ y: 1600 }, 4000, -.4, smooth), 6)
+  expect(trans({ y: 0 }, 4000, 0, smooth)).toBeLessThan(trans({ y: 1600 }, 4000, 0, smooth))
+  expect(trans({ y: -500 }, 4000, .25, smooth)).toBeCloseTo(trans({ y: 500 }, 4000, -.25, smooth), 6)
+  expect(trans({ y: 0 }, 0, 0, smooth)).toBe(1)
+  expect(trans({ y: 0 }, 24000, 0, smooth)).toBe(0)
 })

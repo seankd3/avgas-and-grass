@@ -73,6 +73,8 @@ describe('createPbrTerrain', () => {
     await pbr.ready
     expect(pbr.albedo.value.image.depth).toBe(PBR_LAYERS)
     expect(pbr.normal.value.image.depth).toBe(PBR_LAYERS)
+    expect(pbr.albedo.value.anisotropy).toBe(4)
+    expect(pbr.normal.value.anisotropy).toBe(4)
     pbr.dispose()
   })
 

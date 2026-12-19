@@ -84,6 +84,8 @@ export function driftwood(
   const value = pale ? .68 + .28 * rng() : 1.07 + .32 * rng()
   return {
     joint(t) {
+      // Root fans start behind the chips on the butt, inside solid wood.
+      if (!t) t = .51 * radius / length
       const i = Math.min(spans - 1, Math.floor(t * spans))
       const a = centers[i], b = centers[i + 1], f = t * spans - i
       return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]

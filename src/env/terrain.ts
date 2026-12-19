@@ -12,6 +12,7 @@ import { createPbrTerrain, highCountry, pbrTerrainLib, terrainLighting } from '.
 import { baseline } from '../wilderness/seasons'
 import type { WaterPool } from './river'
 import { barFrame, barShore } from './water/barSurface'
+import { canopyLift } from './flora/distantMix'
 import { succession } from './flora/succession'
 import { muskegBog, muskegFloor, muskegPool } from './flora/muskeg'
 export { canopy } from './canopy'
@@ -75,7 +76,7 @@ export function terrain(
     shader.vertexShader =
       'uniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove; attribute vec4 biome, airfield;\n' +
       varyings +
-      barFrame +
+      canopyLift + barFrame +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
@@ -88,8 +89,7 @@ export function terrain(
         toEye = cameraPosition-position;
         float range = length(toEye);
         ${ridgeLighting}
-        float distant = smoothstep(350.,980.,range);
-        transformed.y += distant * biome.z * (11. + 8.*min(0.,grove.x));
+        transformed.y += canopyLift(range,biome.z,grove.x);
         ground = position;
         up = normal;
         land = biome;
@@ -213,6 +213,21 @@ export function terrain(
         float rock = 0., snow = 0., glint = 0.;
         float surfaceRoughness = .94;
         float cavity = 0.;
+        float skyCover = 0., beamVisibility = 1.;
+        if(dist<565.){
+          vec2 light = textureGrad(shadows,p/${shadeSpan}.,pDx/${shadeSpan}.,pDy/${shadeSpan}.).rg;
+          float nearStand = 1.-smoothstep(360.,565.,dist);
+          skyCover = (1.-light.g)*nearStand;
+          // The live map resolves gaps in individual branches. Hand the
+          // directional beam to the projected stand at its outer edge.
+          float live = 0.;
+          #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+            vec2 receiver = abs(vDirectionalShadowCoord[0].xy - .5);
+            float insideMap = 1.-smoothstep(.31,.49,max(receiver.x,receiver.y));
+            live = insideMap * (1.-smoothstep(17.,40.,dist)) * directionalLightShadows[0].shadowIntensity;
+          #endif
+          beamVisibility = 1.-.93*(1.-live)*nearStand*(1.-light.r);
+        }
         float groundHeight = .5, rutDepth = 0., iceCover = land.w;
         vec3 fracture = vec3(0.), soil = vec3(0.);
         float canopy = 0., crownWeight = 0., crownShade = 0.;
@@ -332,6 +347,13 @@ export function terrain(
               vec3 carpet = mix(vec3(.036,.018,.009),vec3(.173,.207,.068),growth);
               carpet += vec3(.137,.163,.226)*max(0.,.5-grit.a);
               carpet = mix(carpet,vec3(.225,.11,.032),clamp((grit.a-.6)*2.8,0.,1.));
+              // Fallen needles gather under the fixed canopy. Let the
+              // green moss show through on hummocks and around drip lines.
+              float needles = smoothstep(.16,.73,skyCover+.38*(grain.b-.5)+.50*(grit.a-.5));
+              float litter = needles*skyCover*(1.-smoothstep(.58,.87,groundHeight));
+              vec3 duff = mix(vec3(.064,.035,.019),vec3(.228,.139,.061),
+                smoothstep(.32,.77,grit.a+.38*(grain.a-.5)));
+              carpet = mix(carpet,duff,litter*.87);
               // Tint the scanned relief without painting over its fine contrast.
               carpet *= clamp(groundMod,vec3(.55),vec3(1.55));
               moss = mix(moss,carpet,.58*(1.-smoothstep(26.,175.,dist)));
@@ -500,23 +522,11 @@ export function terrain(
           pool *= 1.-gravel;
           crownWeight *= 1.-gravel;
         }
-        float exposure = 1.;
-        if(dist<565.){
-          float shade = textureGrad(shadows,p/${shadeSpan}.,pDx/${shadeSpan}.,pDy/${shadeSpan}.).r;
-          // Near the eye, the live map already resolves the direct beam
-          // through individual branches. Keep the softer sky occlusion and
-          // restore the broad projection as solid trees give way to cards.
-          float attenuation = .68;
-          #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
-            vec2 receiver = abs(vDirectionalShadowCoord[0].xy - .5);
-            float insideMap = 1.-smoothstep(.31,.49,max(receiver.x,receiver.y));
-            float live = insideMap * (1.-smoothstep(17.,40.,dist)) * directionalLightShadows[0].shadowIntensity;
-            attenuation = mix(attenuation,.21,live);
-          #endif
-          exposure = mix(1.-attenuation*(1.-shade),1.,smoothstep(360.,565.,dist));
-        }
+        // Ground wetness and snow retention use the fraction of open
+        // canopy. They must not follow the camera's live-shadow handoff.
+        float exposure = 1.-.68*skyCover;
         float shadeScale = mix(max(.16,detail),1.,max(pool,max(snow,land.w))*.82)
-          * (1.-wet*.64) * exposure;
+          * (1.-wet*.64);
         diffuseColor.rgb = soil * shadeScale;
       `,
         )
@@ -581,7 +591,7 @@ export function terrain(
         float selfShade = 1.-recess*(.76-.46*max(facing,0.));
         TerrainMaterial material = TerrainMaterial(diffuseColor.rgb,perceptual*perceptual,
           submerged ? 0. : sheen,sunlit*selfShade);
-        material.sunVisibility *= 1.-.62*crownWeight*crownShade;
+        material.sunVisibility *= beamVisibility*(1.-.62*crownWeight*crownShade);
         if(dist<24.) material.sunVisibility *= microShade;
       `,
         )
@@ -589,14 +599,13 @@ export function terrain(
           '#include <lights_fragment_end>',
           `
         #include <lights_fragment_end>
-        reflectedLight.directSpecular *= exposure;
         float skyView = clamp(.5+.5*wNorm.y,0.,1.);
-        float skyAO = lightResponse.x*(1.-.50*recess);
+        float skyAO = lightResponse.x*(1.-.50*recess)*(1.-.61*skyCover);
         float wall = rock*(1.-sunlit*.84);
         vec3 bounce = mix(vec3(1.),vec3(.68,.83,1.06)*(.38+.91*skyView),wall);
         reflectedLight.indirectDiffuse *= skyAO*bounce
           * (1.+vec3(.12,.24,.36)*snow*lightResponse.y);
-        reflectedLight.indirectSpecular *= skyAO*skyView*exposure;
+        reflectedLight.indirectSpecular *= skyAO*skyView;
         if(glint>0.){
           float back = max(0.,dot(normalize(ground-cameraPosition),sunDir));
           reflectedLight.indirectDiffuse += glint*irradiance*vec3(.018,.098,.142)

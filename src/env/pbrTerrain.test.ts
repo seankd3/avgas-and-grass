@@ -207,7 +207,11 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
   expect(fragment).toContain('if(dist<24.) material.sunVisibility *= microShade;')
   const detail = pbrTerrainLib.split('vec4 rockDetail(')[1].split('return d;')[0]
   expect(detail.match(/textureGrad\(/g)).toHaveLength(1)
-  for (const sample of ['hexPbr', 'triHexPbr', 'triDetailPbr', 'slabField']) {
+  const cliff = highCountry.match(/if\(closeWall>0\.\)\{[^{}]+\}/)![0]
+  expect(highCountry).toContain('facets*(1.-fan)*(1.-snow)*(1.-smoothstep(95.,280.,dist))')
+  expect(cliff.match(/triDetailPbr\(/g)).toHaveLength(1)
+  expect((fragment + highCountry.replace(cliff, '')).split('triDetailPbr(')).toHaveLength(2)
+  for (const sample of ['hexPbr', 'triHexPbr', 'slabField']) {
     expect((fragment + highCountry).split(sample + '(')).toHaveLength(2)
   }
 })

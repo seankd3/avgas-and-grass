@@ -216,6 +216,27 @@ export const highCountry = /* glsl */ `
     float wetRock = dampSlope*chute;
     float firn = smoothstep(930.,1530.,line);
     float stoneRoughness = .94-.52*wetRock*(1.-fan);
+    // On exposed faces the 38 m projection loses individual chips at
+    // walking distance. Follow dipping beds at a second scale, with a
+    // slight slip at the joints. Leave the snow and talus masks alone.
+    float closeWall = facets*(1.-fan)*(1.-snow)*(1.-smoothstep(95.,280.,dist));
+    if(closeWall>0.){
+      vec3 scale = vec3(8.2,5.7,8.2);
+      vec3 chips = ground/scale+.19*(joint.a-.5);
+      chips.y += .21*chips.x+.13*chips.z;
+      vec3 dx = gDx/scale, dy = gDy/scale;
+      dx.y += .21*dx.x+.13*dx.z;
+      dy.y += .21*dy.x+.13*dy.z;
+      vec3 chipGrad;
+      vec2 detail = triDetailPbr(chips,dx,dy,rockPlanes,chipGrad);
+      float fresh = smoothstep(.50,.83,detail.x+.48*(detail.y-.159));
+      float split = 1.-smoothstep(.26,.63,detail.x);
+      stone *= 1.+closeWall*clamp(.44*(detail.y/.159-1.)+.28*(fresh-.5)-.22*split,-.51,.73);
+      stone += vec3(.024,.023,.020)*closeWall*fresh*(.28+.72*quartz);
+      fracture += chipGrad*closeWall*(.87+.58*split);
+      pocketAO += (1.-pocketAO)*closeWall*.48*split;
+      stoneRoughness -= .16*closeWall*fresh;
+    }
     float crustRoughness = .72+.10*firn;
 
     vec3 crust = mix(vec3(.62,.69,.76),vec3(.88,.92,.96),firn);

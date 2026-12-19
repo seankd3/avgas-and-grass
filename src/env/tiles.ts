@@ -643,12 +643,9 @@ export function stream(
       }
       // All world-space terrain pools share identity matrices (z=0 in Three's opaque sort).
       // Band renderOrder inside [1.0, 1.95] by distance so near valleys write depth before far ridges.
-      for (const { pool, depth, cx, cz } of terrainBuckets.values()) {
+      for (const { pool, cx, cz } of terrainBuckets.values()) {
         if (!pool.mesh.visible) continue
         const band = Math.min(19, Math.floor(Math.hypot(cx - p.x, cz - p.z) / 1000))
-        // Beyond the nearby buckets, projected coverage is small compared
-        // with the extra vertex work of drawing the same patches twice.
-        depth.visible = band < 3
         pool.mesh.renderOrder = 1 + band * 0.05
       }
       brushPool.flush(brushMesh)

@@ -2,6 +2,7 @@ import * as T from 'three'
 import { altitude, smooth } from '../land'
 import type { VolumetricClouds } from '../weather/volumetric'
 import { createPost, type PostQuality } from './post'
+import { cabinFar, cabinMask, cabinNear } from './cabinMask'
 import { reflectLayer } from './reflection'
 import { casterLayer, configureShadow, snapSun } from './shadows'
 
@@ -89,6 +90,8 @@ export function createPipeline(
   }
   scene.addEventListener('childadded', onSceneAdd)
   scene.add(nearSun, nearSun.target)
+  const maskWorld = !settings.temporal ? cabinMask(aircraft) : undefined
+  if (maskWorld) scene.add(maskWorld.mesh)
   const direction = new T.Vector3()
   const buffer = new T.Vector2()
   let warmed = false
@@ -229,12 +232,14 @@ export function createPipeline(
         nearSun.shadow.autoUpdate = nearDirty
       }
       clouds?.volumetric.renderShadow(renderer, camera)
-      if (prepareReflection) {
-        onPhase?.('reflection')
-        sun.layers.enable(reflectLayer)
+      if (prepareReflection || (maskWorld && cockpit && post)) {
         if (update) scene.updateMatrixWorld()
         camera.updateMatrixWorld()
         scene.matrixWorldAutoUpdate = false
+      }
+      if (prepareReflection) {
+        onPhase?.('reflection')
+        sun.layers.enable(reflectLayer)
         prepareReflection(renderer, scene, camera)
       }
       onPhase?.('world')
@@ -244,7 +249,12 @@ export function createPipeline(
       }
       if (post) renderer.setRenderTarget(post.world)
       post?.history?.begin(camera, cockpit)
+      // Only mask the world. Reflections, cockpit shadows and the cabin itself
+      // must never inherit it. Temporal history needs the entire moving view.
+      if (maskWorld && cockpit && post)
+        maskWorld.mesh.visible = maskWorld.update(camera, direction, post.world.width, post.world.height)
       renderer.render(scene, camera)
+      if (maskWorld) maskWorld.mesh.visible = false
       if (strength > 0) {
         if (updateWorldShadow) {
           lastWorldFocus.copy(sun.target.position)
@@ -316,8 +326,8 @@ export function createPipeline(
       }
       close.layers.set(cabin)
       if (cockpit) close.layers.enable(casterLayer)
-      close.near = 0.012
-      close.far = 8
+      close.near = cabinNear
+      close.far = cabinFar
       close.updateProjectionMatrix()
       renderer.autoClearColor = false
       scene.background = null
@@ -337,6 +347,7 @@ export function createPipeline(
         }
       }
     } finally {
+      if (maskWorld) maskWorld.mesh.visible = false
       clouds?.volumetric.resetFlags()
       clouds?.setDeferredPrecip(false)
       post?.history?.end()
@@ -378,6 +389,7 @@ export function createPipeline(
     sun.shadow.autoUpdate = true
     sun.shadow.intensity = 1
     scene.remove(nearSun, nearSun.target)
+    maskWorld?.dispose()
     nearSun.dispose()
     post?.dispose()
   }

@@ -51,7 +51,7 @@ it('skips only fully clipped sprays and restores the shared range for the next c
   expect(draw(-50)).toBe(24)
 })
 
-it('shares the live terrain buffers with the nearby depth pass as the camera moves', () => {
+it('shares the live terrain buffers with the depth pass across terrain bands as the camera moves', () => {
   const scene = new T.Scene()
   const land = new T.MeshLambertMaterial()
   const brush = new T.MeshBasicMaterial()
@@ -71,11 +71,11 @@ it('shares the live terrain buffers with the nearby depth pass as the camera mov
         expect(depth.renderOrder).toBeLessThan(1)
         expect(depth.layers.isEnabled(0)).toBe(true)
         expect(depth.layers.isEnabled(reflectLayer)).toBe(false)
-        expect(depth.visible).toBe(mesh.renderOrder < 1.15)
+        expect(depth.visible).toBe(true)
         return depth
       })
     }
-    const initial = survey(0).filter(o => o.visible)
+    const initial = survey(0)
     expect(initial.length).toBeGreaterThan(0)
     const material = initial[0].material
     expect(material.colorWrite).toBe(false)
@@ -88,7 +88,7 @@ it('shares the live terrain buffers with the nearby depth pass as the camera mov
     const moved = survey(-6000)
     expect(moved.length).toBeGreaterThan(0)
     expect(moved.every(o => o.material === material)).toBe(true)
-    expect(initial.every(o => !o.visible || !moved.includes(o))).toBe(true)
+    expect(moved.some(o => o.parent!.renderOrder >= 1.15)).toBe(true)
     land.dispose()
     expect(active()).toHaveLength(0)
     expect(dispose).toHaveBeenCalledTimes(1)

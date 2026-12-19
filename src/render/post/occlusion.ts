@@ -15,6 +15,7 @@ export const depth = /* glsl */ `
     return clipPlanes.x / mix(1., clipPlanes.x / clipPlanes.y, d);
   }`
 
+export const contactRadius = 64
 export const occlusion = depth + /* glsl */ `
   uniform vec2 texel;
   uniform vec4 frustum;
@@ -39,7 +40,7 @@ export const occlusion = depth + /* glsl */ `
                                   slope(center, vec2(0., texel.y), ray, z)));
     // Fixed golden-angle spiral. No per-frame jitter or temporal history.
     // Cap the footprint near the eye so fine contacts still get samples.
-    float radius = min(1.65, 64. * texel.y * frustum.y * z);
+    float radius = min(1.65, ${contactRadius}. * texel.y * frustum.y * z);
     float invR2 = 1. / (radius * radius);
     vec2 stepScale = (radius / z) / frustum.xy;
     vec2 invTexel = 1. / texel;

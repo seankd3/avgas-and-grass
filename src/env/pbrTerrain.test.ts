@@ -473,6 +473,46 @@ it('distinguishes a mineral shelf from its recessed seam and fades both when unr
   for (const phase of [.37, .5, -1.5]) expect(sample(phase, .4)).toEqual([.15, 0, 0])
 })
 
+it('exposes rock on steep lowland scarps and keeps thin glacier ice in their joints', () => {
+  const scarp = highCountry.match(/float scarp = [^;]+;/)![0]
+  const face = highCountry.match(/float outcropFace = [^;]+;/)![0]
+  const loss = highCountry.match(/float rib = [^]*?iceBlend -= [^;]+;/)![0]
+  const run = new Function('smoothstep', 'slope', 'extent', 'wallRock', 'cavity', `
+    const { min, max } = Math, upland = 0, fan = 0, blocks = 0, fault = 0, rock = 1
+    const facets = 1, joint = { b: cavity }, cleft = 1 - cavity
+    let iceBlend = extent
+    ${[scarp, face, loss].join('\n').replaceAll('float ', 'const ')}
+    return { outcropFace, iceBlend }
+  `)
+  expect(run(smooth, .25, .5, 1, 1).outcropFace).toBe(1)
+  expect(run(smooth, .85, .5, 0, 1)).toEqual({ outcropFace: 0, iceBlend: .5 })
+  expect(run(smooth, .25, .5, 1, .3).iceBlend).toBe(.5)
+  expect(run(smooth, .25, .5, 1, 1).iceBlend).toBeLessThan(.3)
+  let prior = 0
+  for (let i = 0; i <= 100; i++) {
+    const extent = i / 100
+    const { iceBlend } = run(smooth, .25, extent, 1, 1)
+    expect(iceBlend).toBeGreaterThanOrEqual(prior)
+    expect(iceBlend).toBeLessThanOrEqual(extent)
+    prior = iceBlend
+  }
+  expect(prior).toBe(1)
+})
+
+it('filters unresolved ice splits when either pixel axis looks along the valley', () => {
+  const block = highCountry.match(/float span = [^]*?float splitWeight = [^;]+;/)![0]
+  const split = new Function('smoothstep', 'iceDx', 'iceDy', `
+    const { max, abs: length } = Math, fall = 1
+    ${block.replaceAll('float ', 'const ')}
+    return splitWeight
+  `)
+  expect(split(smooth, .001, .001)).toBe(1)
+  expect(split(smooth, .001, -.075)).toBe(0)
+  expect(split(smooth, .075, .001)).toBe(0)
+  expect(split(smooth, .001, .02)).toBeGreaterThan(0)
+  expect(split(smooth, .001, .02)).toBeLessThan(1)
+})
+
 it('scours windward rock even under deep snow, keeps lee pockets bright, and never expands snow texture fetches', () => {
   const drift = highCountry.match(/float windward = [^]*?snow \*= [^;]+;/)![0]
   const mask = new Function('smoothstep', 'clamp', 'lee', 'snow', 'crest', 'hollow', 'chute', 'cliff', `

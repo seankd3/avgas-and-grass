@@ -31,6 +31,7 @@ export const slabs = /* glsl */ `
 
 export const highCountry = /* glsl */ `
   float iceLight = 0.;
+  float iceBlend = extent;
   vec3 planes = abs(axis);
   vec3 planes2 = planes*planes;
   planes = planes2*planes2*planes2;
@@ -101,8 +102,13 @@ export const highCountry = /* glsl */ `
     vec2 beds = vec2(dot(strike,ground),dot(dip,ground))
               + vec2(.41,-.31)*(broad.b-.5)+vec2(.023,.042)*(rough.b-.5);
     float wallRock = smoothstep(.08,.78,cliff+.35*cutbank+.35*(1.-slope));
-    vec4 joint = textureGrad(joints,beds,vec2(dot(strike,gDx),dot(dip,gDx)),
-                                        vec2(dot(strike,gDy),dot(dip,gDy)));
+    // The broad fold stays continuous across the range. Within it, cleave
+    // the wall into roughly 14 x 6 m blocks (12 cells per repeat). Scale
+    // the footprint with the cells so distant joints filter away.
+    vec2 jointsPerBed = vec2(2.9,2.55);
+    vec4 joint = textureGrad(joints,beds*jointsPerBed,
+                             vec2(dot(strike,gDx),dot(dip,gDx))*jointsPerBed,
+                             vec2(dot(strike,gDy),dot(dip,gDy))*jointsPerBed);
     vec3 macroGrad = strike*(487.*(joint.r-.5))+dip*(184.*(joint.g-.5));
     float cleft = (1.-smoothstep(.43,.85,joint.b+.19*(midPbr.a-.66)))*wallRock;
     float quartz = smoothstep(.47,.84,joint.a+.32*blocks)*wallRock;
@@ -128,9 +134,11 @@ export const highCountry = /* glsl */ `
     float alderDraw = subalpine*smoothstep(.28,.76,dampSlope+.42*hollow+.32*(1.-macroPbr.a));
     stone = mix(stone,vec3(.044,.062,.028)*(.72+.55*midPbr.a),alderDraw*.55);
 
-    // River cutbanks and talus fans.
+    // Vertical walls shed the loose silt even below the treeline.
+    // Leave it caught in slots between projecting beds.
+    float scarp = (1.-smoothstep(.37,.73,slope+.10*blocks))*(1.-.62*cleft);
     vec3 bluffSoil = mix(vec3(.098,.078,.056),vec3(.225,.180,.126),clamp(.45+.75*(midPbr.a-.5)+.5*(finePbr.x-.5),0.,1.)) * fineRel;
-    stone = mix(stone,bluffSoil*(.76+.42*finePbr.x),cutbank*.84);
+    stone = mix(stone,bluffSoil*(.76+.42*finePbr.x),cutbank*(.84-.70*scarp));
     vec3 scree = vec3(.278,.251,.211)*(.74+.46*rough.b)*mix(vec3(1.),photoRock,.54);
     stone = mix(stone,scree,fan);
     stone = mix(stone,vec3(.194,.207,.152)*macroLum,bench*ledge*.82);
@@ -144,7 +152,7 @@ export const highCountry = /* glsl */ `
     float bedding = smoothstep(.43,.78,rockCav+.24*(midPbr.a-.66));
     float reliefGain = mix(1.,.68+.52*bedding,facets);
     stone *= creviceAO*reliefGain*(1.-.14*dampSlope+.22*crest);
-    stone *= 1.+wallRock*(.46*(joint.a-.5)-.32*cleft);
+    stone *= 1.+wallRock*(.62*(joint.a-.5)-.49*cleft);
     float pocketAO = clamp(.64*cleft+.42*fault+.56*(.68-rockCav),0.,1.);
 
     // Dark undercut turf lip where forest floor meets a steep river cutbank.
@@ -152,18 +160,20 @@ export const highCountry = /* glsl */ `
     stone *= 1.-.38*turfLip;
 
     fracture = midGrad*(.96+1.08*facets)
-             + macroGrad*(.18+wallRock*(.53+.47*cleft))*(1.-fan)
+             + macroGrad*(.18+wallRock*(.83+.56*cleft))*(1.-fan)
              + fineGrad*(.66+.74*facets+.48*fan+.44*cutbank)
              + vec3(rough.r-.5,0.,rough.g-.5)*.32;
 
     // A hard bed stands proud above softer slate. Follow the dipping joint
     // field across faces, breaking the lip where the rock has already split.
     // Lower ledges catch pale weathering, with a recessed seam just above.
-    float outcropFace = upland*facets*(1.-fan);
+    float outcropFace = max(upland,scarp)*facets*(1.-fan);
     if(outcropFace>0.){
       float fold = .16*sin(6.2832*(1.37*beds.y+.48*beds.x));
-      float phase = 5.3*beds.y+fold+.19*(midPbr.a-.66)+.08*(rough.b-.5);
-      float footprint = 5.3*(abs(dot(dip,gDx))+abs(dot(dip,gDy)));
+      // Slip along the fractures offsets neighbouring shelves. The packed
+      // mineral channel is constant on each slab beneath the broader folds.
+      float phase = 11.3*beds.y+fold+.33*(joint.a-.5)+.13*(midPbr.a-.66);
+      float footprint = 11.3*(abs(dot(dip,gDx))+abs(dot(dip,gDy)));
       float soften = .014+.6*footprint;
       float intact = smoothstep(.22,.71,joint.a+.34*blocks)*(1.-.76*cleft);
       float width = .031+.046*intact;
@@ -239,6 +249,13 @@ export const highCountry = /* glsl */ `
     stone = mix(stone,crust,snow)*(1.-.18*hollow)*(1.-.24*chute*(1.-snow));
     soil = mix(soil,stone,rock);
     snow *= rock;
+    // Thin marginal ice lodges in the joints but breaks away from the
+    // projecting faces. Only pull back ice where rock has already shaded.
+    // Leave the survey extent and its sampling thresholds unchanged.
+    if(extent>0.){
+      float rib = rock*wallRock*smoothstep(.42,.94,joint.b+.39*blocks-.24*fault);
+      iceBlend -= 2.6*extent*(1.-extent)*min(extent,.38)*rib;
+    }
   }
   if(extent>0.){
     // Follow the valley bend in land.ts. Bow the transverse bands
@@ -295,7 +312,9 @@ export const highCountry = /* glsl */ `
     vec3 frost = vec3(0.);
     float crack = 0., serac = 0., rim = 0.;
     if(fall>0.){
-      vec3 iceScale = vec3(426.,104.,118.);
+      // Keep the transverse splits broad compared to the upright seracs.
+      // One world scale avoids sliding seams between projections.
+      vec3 iceScale = vec3(172.,85.,106.);
       vec3 iceQ = vec3(flow.x,ground.y,flow.y)/iceScale + vec3(.026,.091,.058)*(rough.b-.5);
       vec3 iceDx = vec3(flowDx.x,yDx,flowDx.y)/iceScale;
       vec3 iceDy = vec3(flowDy.x,yDy,flowDy.y)/iceScale;
@@ -303,13 +322,18 @@ export const highCountry = /* glsl */ `
       // Steep blue slot, chalky broken lip and asymmetric facets share one
       // filtered height sample. Soften subpixel edges on oblique approaches.
       float opening = split.x+.18*(flutes.b-.5);
-      float soft = .065+.14*smoothstep(.3,5.,pixel);
+      // Across-flow width misses a long footprint when looking straight
+      // up the valley. Measure both pixel axes in 12-cell slab space.
+      float span = 12.*max(length(iceDx),length(iceDy));
+      float unresolved = smoothstep(.09,.58,span);
+      float soft = .065+.14*unresolved;
       float edgeIce = .53+.09*fall;
-      crack = (1.-smoothstep(edgeIce-soft,edgeIce+soft,opening))*fall;
-      rim = (1.-smoothstep(.015,.10+soft,abs(opening-edgeIce-.11)))*fall;
+      float splitWeight = fall*(1.-unresolved);
+      crack = (1.-smoothstep(edgeIce-soft,edgeIce+soft,opening))*splitWeight;
+      rim = (1.-smoothstep(.015,.10+soft,abs(opening-edgeIce-.11)))*splitWeight;
       serac = (split.y-.5)*fall;
       // Pull the gradient back through the curved flow projection.
-      frost *= vec3(.48,1.,1.);
+      frost *= vec3(.59,1.,1.);
       frost.x += .00068*s*frost.z;
       frost.z += dsdy*frost.x;
     }
@@ -335,15 +359,15 @@ export const highCountry = /* glsl */ `
     float rubble = clamp(.5+1.8*(flutes.b-.5)+1.4*(grain.b-.5)+.65*(grit.b-.5),0.,1.);
     vec3 moraine = mix(vec3(.053,.06,.066),stones*1.14,rubble);
     ice = mix(ice,moraine,debris*(1.-.85*neve));
-    cavity = mix(cavity,.69*crack+.51*debris*(1.-rubble),extent);
-    soil = mix(soil,ice,extent);
+    cavity = mix(cavity,.69*crack+.51*debris*(1.-rubble),iceBlend);
+    soil = mix(soil,ice,iceBlend);
     float iceRoughness = mix(.47-.16*blue-.09*stream,.82,neve);
-    surfaceRoughness = mix(surfaceRoughness,mix(iceRoughness,.9,debris),extent);
+    surfaceRoughness = mix(surfaceRoughness,mix(iceRoughness,.9,debris),iceBlend);
     vec2 facets = ((flutes.rg-.5)*.14+(grain.rg-.5)*.22+(rough.rg-.5)*.16)*(1.-.45*neve);
     facets = mix(facets*(1.-stream),(flutes.rg-.5)*.86+(grain.rg-.5)*1.2+(grit.rg-.5),debris);
-    fracture = mix(fracture,vec3(facets.x,0.,facets.y)+frost*(1.16*fall+.55*rim),extent);
-    iceLight = extent*(1.-debris)*(1.-.7*neve)*(.12+.45*crack+.2*blue+.2*stream);
-    snow = mix(snow,neve*(1.-debris),extent);
+    fracture = mix(fracture,vec3(facets.x,0.,facets.y)+frost*(1.16*fall+.55*rim),iceBlend);
+    iceLight = iceBlend*(1.-debris)*(1.-.7*neve)*(.12+.45*crack+.2*blue+.2*stream);
+    snow = mix(snow,neve*(1.-debris),iceBlend);
     rock = max(rock,extent);
   }
 `

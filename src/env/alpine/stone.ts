@@ -41,7 +41,8 @@ export function block(
   stone: readonly [number, number, number],
 ) {
   const rib = kind === 'rib', round = kind === 'cobble'
-  const bevel = rib || (kind === 'boulder' && size >= 1.1)
+  const erratic = kind === 'boulder' && size >= 1.1
+  const bevel = rib || erratic
   const shingle = kind === 'shingle'
   const flat = kind === 'slab' || kind === 'wedge' || shingle
   // Local erosion must not spend the plot's next draw. In particular, a
@@ -52,9 +53,14 @@ export function block(
     flat ? 0.19 + 0.19 * rng() : (rib ? 0.41 : 0.31) + 0.28 * rng())
   // The current knocks the corners off thin shingle before it rounds
   // the faces. Keep the six draws and the footprint of the parent slab.
-  const sides = round ? (size > 0.7 ? 8 : 6) : shingle ? 6 : 4
-  const corners = round || shingle || kind === 'chip'
+  const sides = round ? (size > 0.7 ? 8 : 6) : shingle || erratic ? 6 : 4
+  const corners = round || shingle || erratic || kind === 'chip'
     ? Array.from({ length: sides }, (_, i) => {
+        if (erratic) {
+          // One draw per sector, in place of the six split-slab corners.
+          const t = (i - 0.5 + (rng() - 0.5) * 0.16) * 2 * Math.PI / sides
+          return [Math.cos(t), Math.sin(t)]
+        }
         const t = (i + (round ? (shape() - 0.5) * 0.3 : rng() * 0.36)) * 2 * Math.PI / sides
         const radius = 1 - shape() * (round ? 0.12 : 0.27)
         return [Math.cos(t) * radius, Math.sin(t) * radius]
@@ -90,13 +96,41 @@ export function block(
   let floor = center
   apex[1] = center + height * (ridge + peakU * tilt + peakV * dip)
   for (const [u, v] of corners) {
-    const wear = rib || flat || round ? 1 : 0.78 + 0.22 * shape()
+    const wear = erratic ? 0.87 + 0.13 * shape() : rib || flat || round ? 1 : 0.78 + 0.22 * shape()
     const a = u * wear, b = v * wear
     const foot = project(a, b, 0)
     if (!dryVertex(foot[0], foot[2])) return 0
     foot[1] = ground(foot[0], foot[2])
     floor = Math.min(floor, foot[1])
     base.push(foot)
+    if (erratic) {
+      // Ice rolls the block onto successive edges. Stagger the widest
+      // shoulder between the feet, then roll the crown further round.
+      // This breaks the long parallel bevels without adding a ring.
+      const turn = 0.37 + 0.2 * shape()
+      const c = Math.cos(turn), s = Math.sin(turn)
+      const belly = 0.88 + 0.16 * shape()
+      const ex = (u * c - v * s) * belly, ez = (u * s + v * c) * belly
+      const rise = 0.27 + 0.25 * rng() + 0.42 * (ex * tilt + ez * dip)
+      const edge = project(ex, ez, center + height * rise)
+      if (!dryVertex(edge[0], edge[2])) return 0
+      edge[1] = Math.max(edge[1], ground(edge[0], edge[2]) + height * 0.04)
+      shoulder.push(edge)
+
+      // A weathered dome flattens toward the displaced crest. Vary its
+      // radius by sector so one flank can be chipped much deeper.
+      const roll = turn + 0.35 + 0.29 * shape()
+      const rc = Math.cos(roll), rs = Math.sin(roll)
+      const reach = inset * (0.62 + 0.27 * shape())
+      const lx = (u * rc - v * rs) * reach + 0.34 * peakU
+      const lz = (u * rs + v * rc) * reach + 0.34 * peakV
+      const lift = ridge - 0.66 * reach * reach + 0.72 * (lx * tilt + lz * dip)
+      const lid = project(lx, lz, center + height * lift)
+      if (!dryVertex(lid[0], lid[2])) return 0
+      lid[1] = Math.max(lid[1], ground(lid[0], lid[2]) + height * 0.08)
+      rim.push(lid)
+      continue
+    }
     const taper = inset * (rib ? 1 : 1 - shape() * (flat ? 0.06 : 0.18))
     const fall = flank * Math.abs(b - peakV)
     const lift = height * (ridge - fall + taper * (a * tilt + b * dip))
@@ -111,10 +145,9 @@ export function block(
       else lid[1] = Math.max(lid[1], surface + height * 0.08)
     }
     rim.push(lid)
-    if (bevel) {
+    if (rib) {
       const edge = project(a * 0.96, b * 0.96, lid[1] - height * (0.18 + 0.32 * rng()))
       if (!dryVertex(edge[0], edge[2])) return 0
-      if (!rib) edge[1] = Math.max(edge[1], ground(edge[0], edge[2]) + height * 0.04)
       shoulder.push(edge)
     }
   }

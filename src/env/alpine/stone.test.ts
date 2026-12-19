@@ -59,6 +59,28 @@ it('varies the crest between neighbouring cobbles and keeps their contact patche
   expect(Math.min(left, right)).toBeGreaterThan(3)
 })
 
+it('breaks up the slab-length bevel on large erratics and staggers the shoulders around the foot', () => {
+  const span = 2.18
+  let longest = 0, leastTurn = 1
+  for (let seed = 1; seed <= 128; seed++) {
+    const { points, indices, sides } = model('boulder', span, seed)
+    for (let i = 0; i < indices.length; i += 3) {
+      for (let j = 0; j < 3; j++) {
+        const a = points[indices[i + j]], b = points[indices[i + (j + 1) % 3]]
+        if (a.y > 0 && b.y > 0) longest = Math.max(longest, a.distanceTo(b))
+      }
+    }
+    for (let i = points.length - 4 * sides; i < points.length; i += 4) {
+      const foot = points[i + 1], shoulder = points[i + 2]
+      const area = foot.x * shoulder.z - foot.z * shoulder.x
+      const radii = Math.hypot(foot.x, foot.z) * Math.hypot(shoulder.x, shoulder.z)
+      leastTurn = Math.min(leastTurn, area / radii)
+    }
+  }
+  expect(longest).toBeLessThan(.67 * span)
+  expect(leastTurn).toBeGreaterThan(.18)
+})
+
 it('mixes dark slate, iron-stained pieces and pale stone on the same river bar', () => {
   const rng = random(7)
   const samples = Array.from({ length: 128 }, () => tone(346, -139, .5, .7, rng))

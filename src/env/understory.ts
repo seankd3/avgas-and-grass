@@ -16,13 +16,14 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
     shader.uniforms.pbrNormal = relief
     shader.uniforms.treeShade = { value: shadows }
     shader.vertexShader =
-      'uniform sampler2D treeShade; uniform vec3 wxSun; varying float coverFade; varying vec3 wPos;\n' +
+      'uniform sampler2D treeShade; uniform vec3 wxSun; varying float coverFade; varying vec3 wPos; varying vec3 vNrm;\n' +
       cardTransmission + transmission +
       shader.vertexShader.replace(
         '#include <color_vertex>',
         `
         #include <color_vertex>
         wPos = position;
+        vNrm = normal;
         float d = distance(cameraPosition,position);
         coverFade = 1.-smoothstep(185.,285.,d);
         vec2 light = textureLod(treeShade,position.xz/${shadeSpan}.,0.).rg;
@@ -36,7 +37,12 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
         if (uv.x>0.) {
           // Retire the two intersecting grass planes while the smaller
           // modelled blades and tussocks are fully resolved on foot.
-          if (uv.x<.5) coverFade*=smoothstep(2.4,7.2,d);
+          // Mid-range forest-floor tussocks (normal.y < 0.9) hand off from
+          // sward at 14..24 m and fade smoothly out across 75..120 m.
+          if (uv.x<.5) {
+            if (normal.y<.9) coverFade = smoothstep(14.,24.,d)*(1.-smoothstep(75.,120.,d));
+            else coverFade*=smoothstep(2.4,7.2,d);
+          }
           // The base stays put. Vary the sampled tip height and autumn
           // colour at each end, independently of the batch ordering.
           float ripeness=.5+.5*sin(dot(position.xz,vec2(1.29,.71)));
@@ -51,7 +57,7 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
       `,
       )
     shader.fragmentShader = cardTransmission + rockDetailLib +
-      `varying float coverFade; varying vec3 wPos;
+      `varying float coverFade; varying vec3 wPos; varying vec3 vNrm;
       float rockGrain(vec3 p){
         vec3 i = floor(p), f = fract(p);
         f = f * f * (3. - 2. * f);
@@ -87,66 +93,118 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
           // metres away. Thin only the leaves passing right by the eye.
           diffuseColor.a *= smoothstep(.48,1.18,length(wxRay));
         } else {
-          vec3 face = cross(dx,dy);
-          face *= inversesqrt(max(1e-24,dot(face,face)));
+          vec3 geoFace = cross(dx,dy);
+          geoFace *= inversesqrt(max(1e-24,dot(geoFace,geoFace)));
+          float nLen = dot(vNrm,vNrm);
+          vec3 face = nLen > 1e-4 ? vNrm * inversesqrt(nLen) : geoFace;
+          if(!gl_FrontFacing) face = -face;
           float coarse = rockGrain(wPos * 1.4 + vec3(3.1,1.7,5.3));
           float fine = rockGrain(wPos * 5.5);
           float grain = .74 + .32 * coarse + .20 * (fine - .5);
+          float wetFilm = 0., wetGloss = 28.;
           if(vMapUv.x<-.5){
             float film = max(wxHaze.z,1.-smoothstep(.15,.62,wPos.y+.14*(coarse-.5)));
-            float closeUp = 1.-smoothstep(25.,65.,length(wxRay));
+            wetFilm = film;
+            float dist = length(wxRay);
+            float closeUp = 1.-smoothstep(25.,65.,dist);
             if(vMapUv.x > -1.5){
               // Sample the same fractured granite as the parent cliff.
-              // Small rolled pebbles carry finer, less angular relief.
+              // Scale detail fade by stone span so large alpine ribs keep
+              // rock relief out to 240 m instead of reverting to flat polygons.
               float roundness = vMapUv.y<0. ? 1. : 0.;
-              if(closeUp>0.){
+              wetGloss = mix(36., 72., roundness);
+              float spanM = abs(vMapUv.y);
+              float rockNear = 1.-smoothstep(25.+spanM*5., 65.+spanM*18., dist);
+              if(rockNear>0.){
                 vec3 planes = face*face;
                 planes = trimWeights(planes*planes,.04);
-                float scale = clamp(abs(vMapUv.y)*1.65,.58,2.3);
+                float scale = clamp(spanM*1.65,.58,3.2);
                 vec3 bumps;
                 vec2 mineral = triDetailPbr(wPos/scale,dx/scale,dy/scale,planes,bumps);
                 bumps -= face * dot(face,bumps);
-                face = normalize(face + bumps * closeUp * mix(.92,.45,roundness));
-                float splits = clamp(.54+.50*mineral.x+1.35*mineral.y,.48,1.6);
-                grain *= mix(1.,splits,closeUp);
-                float lichen = smoothstep(.66,.83,coarse+.27*(fine-.5)+.18*(mineral.x-.5));
+                face = normalize(face + bumps * rockNear * mix(.85,.38,roundness));
+                float splits = clamp(.56+.48*mineral.x+1.25*mineral.y,.5,1.55);
+                grain *= mix(1.,splits,rockNear);
+                float lichen = smoothstep(.64,.82,coarse+.27*(fine-.5)+.18*(mineral.x-.5));
                 diffuseColor.rgb *= mix(vec3(1.),vec3(.95,1.17,.61),
-                  lichen*closeUp*max(0.,face.y)*(1.-roundness)*(1.-film));
+                  lichen*rockNear*max(0.,face.y)*(1.-roundness)*(1.-film));
+                // Subtle damp dark-green moss/algae on cool shaded bank boulders.
+                float dampMoss = smoothstep(1.35,.35,wPos.y)
+                  * smoothstep(.52,.78,coarse+.22*(fine-.5))
+                  * max(0.,face.y) * (1.-.4*roundness) * rockNear;
+                diffuseColor.rgb = mix(
+                  diffuseColor.rgb,
+                  diffuseColor.rgb * vec3(.52,.78,.42) + vec3(.006,.014,.004),
+                  dampMoss * (.35 + .35*film)
+                );
               }
             } else if(closeUp>0.){
-              // Bark follows each trunk's local axis. Broken ends use the
-              // cross-section instead. Filter fine checks before they alias.
+              // Multi-octave elongated longitudinal wood grain along trunk axis
+              // (p.x) and circumferential arc length (p.y). Broken ends use the
+              // 2D cross-section instead. Filter fine checks before they alias.
+              wetGloss = 24.;
               bool endGrain = vMapUv.x < -17.;
               vec2 p = vec2(-vMapUv.x-(endGrain ? 20. : 2.),vMapUv.y);
               float radius = endGrain ? length(p) : p.y;
               float pixel = endGrain ? length(abs(du)+abs(dv)) : abs(du.y)+abs(dv.y);
-              float grainLine = radius+.018*(fine-.5)+.038*(coarse-.5);
-              float fibre = rockGrain(vec3(p.x*3.7,grainLine*63.,coarse));
-              float check = 1.-smoothstep(.18,.38,fibre);
-              float rings = sin(grainLine*435.+fibre*2.);
-              float detail = (fibre-.5)*.65-.35*check;
-              detail += (endGrain ? .16 : .045)*rings*(1.-smoothstep(.003,.008,pixel));
-              // Remnants peel away along the grain. Cross-cut splinters
-              // carry radial checks instead of the dark bark patches.
+              float grainLine = radius + .024*(coarse-.5) + .011*(fine-.5);
               if(endGrain){
+                float fibre = rockGrain(vec3(p.x*18.,p.y*18.,coarse));
+                float rings = sin(grainLine*420.+fibre*2.2);
+                float detail = (fibre-.5)*.48 + .18*rings*(1.-smoothstep(.003,.009,pixel));
                 float split = abs(dot(p,vec2(.77,.64))+.008*(fine-.5));
-                detail -= .5*(1.-smoothstep(.002,.007,split))*smoothstep(.03,.14,radius);
+                detail -= .48*(1.-smoothstep(.002,.008,split))*smoothstep(.03,.14,radius);
+                grain *= 1.+detail*closeUp*(1.-smoothstep(.008,.026,pixel));
               } else {
-                float peel = rockGrain(vec3(p.x*1.8,grainLine*15.,fine*2.));
-                float weathered = smoothstep(.42,.63,peel+.27*(fibre-.5));
-                diffuseColor.rgb *= mix(vec3(1.),mix(vec3(.58,.49,.44),vec3(1.27,1.24,1.16),weathered),
-                  closeUp*(1.-smoothstep(.014,.048,pixel)));
+                float f1 = rockGrain(vec3(p.x*.48, grainLine*16., wPos.y*.65));
+                float f2 = rockGrain(vec3(p.x*1.25, grainLine*48. + f1*1.1, 2.3));
+                float f3 = rockGrain(vec3(p.x*3.2, grainLine*128. + f2*1.5, 5.7));
+                float filterFine = 1.-smoothstep(.009,.028,pixel);
+                float filterMed = 1.-smoothstep(.028,.085,pixel);
+                float check = (1.-smoothstep(.12,.30,f3)) * filterFine;
+                float furrow = (1.-smoothstep(.18,.38,f2)) * filterMed;
+                float fiber = ((f1-.5)*.54 + (f2-.5)*.46*filterMed + (f3-.5)*.30*filterFine) - .48*check - .24*furrow;
+                float barkPatch = smoothstep(.58,.82, f1*.62 + f2*.38 + .16*(coarse-.5));
+                float bleached = smoothstep(.18,.78, f1*.7 + .42*max(0.,face.y));
+                vec3 silver = vec3(1.18,1.16,1.14);
+                vec3 cedar = vec3(1.04,.86,.68);
+                vec3 barkTint = vec3(.52,.44,.38);
+                vec3 woodTone = mix(mix(cedar,silver,bleached),barkTint,barkPatch*.64);
+                diffuseColor.rgb *= mix(vec3(1.),woodTone,closeUp*filterMed);
+                grain *= 1. + fiber * closeUp;
+                // Fibrous circumferential normal perturbation along trunk grain.
+                vec3 along = dx * du.x + dy * dv.x;
+                vec3 circ = cross(face, along);
+                float cl = dot(circ, circ);
+                if(cl > 1e-10){
+                  float bump = ((f2-.5)*.72 + (f3-.5)*.52*filterFine - .80*check - .45*furrow) * closeUp * filterMed;
+                  face = normalize(face + circ * (inversesqrt(cl) * bump * .58));
+                }
               }
-              grain *= 1.+detail*closeUp*(1.-smoothstep(.008,.024,pixel));
             }
             // Tree shade, cloud attenuation and sky colour are applied once
             // to the whole batch by the vertex and weather passes.
             float sky = .55+.26*face.y;
             float solar = .42+.21*face.y+.69*max(0.,dot(face,wxSun));
             float light = mix(sky,solar,clamp(wxSolar,0.,1.));
-            grain *= light*(1.-.28*film);
+            grain *= light*(1.-.22*film);
           }
           diffuseColor.rgb *= mix(1.,grain,coverFade);
+          // Dielectric wet-film sky Fresnel reflection + sun specular glint.
+          if(wetFilm > .01 && coverFade > .01){
+            vec3 viewDir = -wxRay * inversesqrt(max(1e-6,dot(wxRay,wxRay)));
+            float nv = clamp(dot(face,viewDir),0.,1.);
+            float g1 = 1.-nv;
+            float g2 = g1*g1;
+            float fres = (.022 + .42*g2*g2) * wetFilm * coverFade;
+            vec3 skyRefl = mix(vec3(.24,.30,.38), vec3(.52,.60,.70), clamp(face.y*.5+.5,0.,1.));
+            vec3 halfDir = wxSun + viewDir;
+            halfDir *= inversesqrt(max(1e-6,dot(halfDir,halfDir)));
+            float nh = max(1e-4,dot(face,halfDir));
+            float sunHit = max(0.,dot(face,wxSun)) * smoothstep(0.,.12,wxSun.y);
+            float spec = pow(nh, wetGloss) * (.18 + .55*clamp(wxSolar,0.,1.)) * sunHit * wetFilm * coverFade;
+            diffuseColor.rgb = mix(diffuseColor.rgb, skyRefl, fres * .58) + vec3(1.05,1.0,.92) * spec;
+          }
         }
         diffuseColor.a *= coverFade;
         if(diffuseColor.a < .07) discard;

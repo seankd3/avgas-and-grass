@@ -108,6 +108,7 @@ export function stream(
   const brushPool = mergedGeometryPool(
     [
       ['position', 3],
+      ['normal', 3],
       ['color', 3],
       ['uv', 2],
     ],
@@ -230,6 +231,7 @@ export function stream(
     t.brush = brushPool.add(
       {
         position: geometry.getAttribute('position').array as Float32Array,
+        normal: geometry.getAttribute('normal').array as Float32Array,
         color: geometry.getAttribute('color').array as Float32Array,
         uv: geometry.getAttribute('uv').array as Float32Array,
       },

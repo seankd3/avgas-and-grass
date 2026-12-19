@@ -106,3 +106,26 @@ it('lays river shingle against the inclined bed while retaining a thin exposed c
     expect(Math.max(elevation[i], elevation[i + 1])).toBeLessThan(-.05)
   }
 })
+
+it('emits smooth unit ellipsoidal normals on large rounded cobbles and outward-wound mid-shoulder rings', () => {
+  const x = -540, z = -1120, span = 1.15
+  const points: T.Vector3[] = [], normals: T.Vector3[] = [], indices: number[] = []
+  const sides = block({
+    color: new T.Color(), indices,
+    vertex(px, py, pz, _value, _u, _v, nx = 0, ny = 1, nz = 0) {
+      normals.push(new T.Vector3(nx, ny, nz))
+      return points.push(new T.Vector3(Math.fround(px) - x, Math.fround(py), Math.fround(pz) - z)) - 1
+    },
+  }, random(11), x, z, () => 0, 'cobble', span, .4, [.14, .12, .11])
+  expect(sides).toBe(10)
+  expect(points.length).toBe(1 + 6 * sides)
+  expect(indices.length / 3).toBe(5 * sides)
+  for (const n of normals) expect(n.length()).toBeCloseTo(1, 4)
+  // Apex normal points mostly upward; rim normals tilt smoothly outward.
+  expect(normals[0].y).toBeGreaterThan(.95)
+  for (let k = 1; k <= sides; k++) expect(normals[k].y).toBeLessThan(normals[0].y)
+  for (let i = 0; i < indices.length; i += 3) {
+    const [a, b, c] = indices.slice(i, i + 3).map(j => points[j])
+    expect(b.clone().sub(a).cross(c.clone().sub(a)).dot(a)).toBeGreaterThan(0)
+  }
+})

@@ -61,6 +61,7 @@ const sides = 7
 export function groundBatch(left: number, top: number, size: number, pieces?: MicroPiece[]) {
   const rng = random(Math.imul(left, 49653) ^ Math.imul(top, 97441) ^ 941)
   const positions: number[] = [],
+    normals: number[] = [],
     colors: number[] = [],
     uv: number[] = [],
     indices: number[] = []
@@ -71,8 +72,19 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       Math.abs(s.x - left - size / 2) < size / 2 + 430 &&
       Math.abs(s.z - top - size / 2) < size / 2 + 430,
   )
-  function vertex(x: number, y: number, z: number, value: number, u = 0, v = 0) {
+  function vertex(
+    x: number,
+    y: number,
+    z: number,
+    value: number,
+    u = 0,
+    v = 0,
+    nx = 0,
+    ny = 1,
+    nz = 0,
+  ) {
     positions.push(x, y, z)
+    normals.push(nx, ny, nz)
     colors.push(color.r * value, color.g * value, color.b * value)
     uv.push(u, v)
     return positions.length / 3 - 1
@@ -96,7 +108,15 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     vertexCount() + vertices <= 54000 && indexCount() + triangles * 3 <= 72000
   const sink = { color, vertex, indices, fits }
   const stones = random(Math.imul(left, 2971) ^ Math.imul(top, 6113) ^ 389)
-  function brush(x: number, y: number, z: number, h: number, tile: number, draw = rng) {
+  function brush(
+    x: number,
+    y: number,
+    z: number,
+    h: number,
+    tile: number,
+    draw = rng,
+    midRange = false,
+  ) {
     const angle = draw() * Math.PI
     const radius = h * (0.48 + draw() * 0.53)
     // Keep the plot seed stable, even when a spray would overhang water.
@@ -104,6 +124,9 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     if (!dryPlant(x, z) || nearSupply(x, z)) return
     if (vertexCount() + 8 >= 65536 || indexCount() + 12 > 96000) return
     const u = tile / 4, i = positions.length / 3
+    // Mid-range forest-floor grass tussocks encode their 14..120 m fade window
+    // via a unit tilted normal (ny = 0.8 < 0.9), keeping full-range brush intact.
+    const ny = midRange ? 0.8 : 1, nz = midRange ? 0.6 : 0
     function card(a: number, rise: number, spread: number, lean: number) {
       // A narrow base opens into an inclined fan. The opposite face
       // grows away from the same root at a different height and azimuth.
@@ -111,10 +134,10 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       const width = tile === 1 ? .74 : .49
       const tipX = x - dz * lean, tipZ = z + dx * lean
       const j = positions.length / 3
-      vertex(x - dx * width, y, z - dz * width, .39, u + .012, .014)
-      vertex(x + dx * width, y, z + dz * width, .45, u + .238, .014)
-      vertex(tipX + dx * spread, y + h * rise, tipZ + dz * spread, 1.44, u + .238, .489)
-      vertex(tipX - dx * spread, y + h * rise, tipZ - dz * spread, 1.7, u + .012, .489)
+      vertex(x - dx * width, y, z - dz * width, .39, u + .012, .014, 0, ny, nz)
+      vertex(x + dx * width, y, z + dz * width, .45, u + .238, .014, 0, ny, nz)
+      vertex(tipX + dx * spread, y + h * rise, tipZ + dz * spread, 1.44, u + .238, .489, 0, ny, nz)
+      vertex(tipX - dx * spread, y + h * rise, tipZ - dz * spread, 1.7, u + .012, .489, 0, ny, nz)
       indices.push(j, j + 1, j + 2, j, j + 2, j + 3)
     }
     card(angle, 1, .85, .4 + .24 * shape)
@@ -124,7 +147,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     for (let j = i * 3; j < positions.length; j += 3) {
       const px = Math.fround(positions[j]), pz = Math.fround(positions[j + 2])
       if (!dryPlant(px, pz) || nearSupply(px, pz)) {
-        positions.length = colors.length = i * 3
+        positions.length = normals.length = colors.length = i * 3
         uv.length = i * 2
         indices.length -= 12
         return
@@ -179,7 +202,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       // brush keep their exact draw sequences at all subsequent sites.
       const start = positions.length, first = indices.length, limbs = wood.length
       scatter(x, y, z, d, high)
-      positions.length = colors.length = start
+      positions.length = normals.length = colors.length = start
       uv.length = start / 3 * 2
       indices.length = first
       wood.length = limbs
@@ -380,18 +403,19 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       rings[3].map(([x, z], k) => Math.min(seat(x, z), foot[k] + 0.015) - 0.05),
     ]
     // Radial normals for the crown, flank and rim. The skirt stays dark.
-    const slopes = [[0.38, 0.92], [0.72, 0.69], [0.86, 0.5]]
-    const light = (ring: number, x: number, z: number, k: number) => {
-      if (ring === 3) return 0.35
-      const [out, up] = slopes[ring], m = Math.hypot(x - cx, z - cz) || 1
-      return shade(out * (x - cx) / m, up, out * (z - cz) / m) * (0.86 + 0.24 * lump[k])
-    }
+    const slopes = [[0.38, 0.92], [0.72, 0.69], [0.86, 0.5], [0.95, 0.31]]
     const v0 = positions.length / 3, i0 = indices.length
     color.setRGB(...tints[0])
-    const top = vertex(apex[0], meshY(apex[0], apex[1]) + h, apex[1], value * shade(0, 1, 0))
+    const top = vertex(apex[0], meshY(apex[0], apex[1]) + h, apex[1], value * shade(0, 1, 0), 0, 0, 0, 1, 0)
     rings.forEach((points, ring) => {
       color.setRGB(...tints[ring])
-      points.forEach(([x, z], k) => vertex(x, heights[ring][k], z, value * light(ring, x, z, k)))
+      const [out, up] = slopes[ring]
+      points.forEach(([x, z], k) => {
+        const m = Math.hypot(x - cx, z - cz) || 1
+        const nx = (out * (x - cx)) / m, nz = (out * (z - cz)) / m
+        const lit = ring === 3 ? 0.35 : shade(nx, up, nz) * (0.86 + 0.24 * lump[k])
+        vertex(x, heights[ring][k], z, value * lit, 0, 0, nx, up, nz)
+      })
     })
     for (let k = 0; k < sides; k++) {
       const j = (k + 1) % sides
@@ -584,9 +608,45 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       }
     }
   }
+  // Mid-range forest-floor and meadow grass/sedge tussock cards on a dedicated
+  // post-pass RNG stream. Fades in 14..24 m and out 75..120 m in understory.ts
+  // so grass groundcover bridges seamlessly past sward's 21.5 m cutoff.
+  const tussocks = random(Math.imul(left, 41227) ^ Math.imul(top, 73819) ^ 3109)
+  for (
+    let k = 0;
+    k < 210 && positions.length / 3 + 24 < 65000 && indices.length + 36 <= 94500;
+    k++
+  ) {
+    const x = left + tussocks() * size, z = top + tussocks() * size
+    const roll = tussocks(), toneRoll = tussocks(), clump = tussocks()
+    if (bank(x, z) < 3.5 || apron(x, z) < 5 || barren(x, z) || !open(x, z, 10) || !clearFootprint(x, z, 1.0)) continue
+    const y = altitude(x, z)
+    if (y < 1.2 || y > 460) continue
+    if (Math.hypot(altitude(x + 2, z) - y, altitude(x, z + 2) - y) > 0.85) continue
+    const woods = canopy(x, z)
+    const chance = woods > 0.05
+      ? 0.55 + 0.35 * smooth(0.05, 0.45, woods)
+      : y < 220
+        ? 0.42 * smooth(0.28, 0.68, noise(x / 18 + 5, z / 18 - 3))
+        : 0
+    if (roll > chance) continue
+    color.setHex(toneRoll < 0.45 ? 0x627343 : toneRoll < 0.8 ? 0x52653b : 0x847a4f)
+    color.multiplyScalar(0.56 + 0.36 * tussocks())
+    const h = 0.28 + tussocks() * 0.26
+    brush(x, y - 0.05, z, h, 1, tussocks, true)
+    if (clump < 0.55 && positions.length / 3 + 8 < 65000 && indices.length + 12 <= 94500) {
+      const a = tussocks() * Math.PI * 2, dist = 0.65 + tussocks() * 1.4
+      const u = x + Math.cos(a) * dist, v = z + Math.sin(a) * dist
+      if (bank(u, v) > 3.5 && apron(u, v) > 5 && !barren(u, v) && open(u, v, 10) && clearFootprint(u, v, 0.8)) {
+        const uy = altitude(u, v)
+        if (uy >= 1.2 && uy <= 460) brush(u, uy - 0.05, v, h * (0.72 + tussocks() * 0.36), 1, tussocks, true)
+      }
+    }
+  }
   if (!positions.length) return
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  g.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
   g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
   g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
   g.setIndex(

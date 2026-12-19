@@ -27,6 +27,7 @@ it('bakes overlapping crowns, distinct elevated silhouettes and normalized relie
     for (let face = 0; face < 3; face++) {
       let changed = 0
       let area = 0, maxNormal = 0, low = 255, high = 0
+      const colours = new Set<number>()
       const tops = new Array<number>(128).fill(0)
       for (let b = 0; b < 128; b++) for (let a = 0; a < 128; a++) {
         const p = 4 * (((face * 2 + (id >> 3)) * 128 + b) * 1024 + id % 8 * 128 + a)
@@ -34,6 +35,9 @@ it('bakes overlapping crowns, distinct elevated silhouettes and normalized relie
         if (!rgba[p + 3]) continue
         area++
         tops[a] = b
+        // A change in brightness alone leaves the red/green ratio
+        // unchanged. Disregard quantisation in the deepest shadows.
+        if (rgba[p + 1] > 8) colours.add(Math.round(10 * rgba[p] / rgba[p + 1]))
         maxNormal = Math.max(maxNormal, Math.hypot(shape[p] / 127.5 - 1, shape[p + 1] / 127.5 - 1))
         low = Math.min(low, shape[p + 3])
         high = Math.max(high, shape[p + 3])
@@ -44,6 +48,7 @@ it('bakes overlapping crowns, distinct elevated silhouettes and normalized relie
       expect(low).toBeGreaterThan(0)
       expect(high - low).toBeGreaterThan(70)
       if (!face) {
+        if (id < 12) expect(colours.size).toBeGreaterThanOrEqual(3)
         const peaks = tops.filter((h, i) => h > tops[i - 1] && h >= tops[i + 1])
         expect(new Set(peaks).size).toBeGreaterThanOrEqual(3)
       }

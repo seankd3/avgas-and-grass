@@ -87,6 +87,12 @@ export function crownsMaterial(
       vec3 cardRight(vec3 eye) {
         return normalize(vec3(eye.z,0.,-eye.x)+vec3(.0001,0.,0.));
       }
+      // The projected sprays lose breadth as they collapse onto one
+      // plane. Open out the crown after its mesh transition, keeping its
+      // foot fixed. Old and current positions use the same growth axis.
+      vec2 spread(vec3 p, vec3 habit, float h, float d) {
+        return smoothstep(42.,166.,d)*(habit.x*p.xz+habit.yz*(p.y/h));
+      }
       ` +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
@@ -106,6 +112,17 @@ export function crownsMaterial(
       float angle=fract(instanceColor.r)*8.;
       mat2 rotate=mat2(cos(angle),-sin(angle),sin(angle),cos(angle));
       float relief=1.-smoothstep(86.,168.,dist);
+      // Perennial growth variation from the stem's fixed yaw and tint.
+      // Open-grown spruce recover a wider skirt. Suppressed stems keep
+      // a thin leader and the occasional snag retains its exact profile.
+      float vigour=fract(3.73*angle+instanceColor.b*11.43);
+      float shelter=fract(1.79*angle+instanceColor.g*7.31);
+      vec3 habit=vec3(0.);
+      if(id<14.) {
+        float extent=id<8. ? mix(-.08,.54,vigour) : mix(-.12,.17,vigour);
+        vec2 bend=rotate[1]*(shelter-.5)*w*(id<8. ? .43 : .23);
+        habit=vec3(extent,bend);
+      }
       float fade=${fade};
       visibility=smoothstep(0.,.56,fade)*(1.-smoothstep(.52*reach,reach,dist));
       if(visibility<.03) {
@@ -144,7 +161,10 @@ export function crownsMaterial(
         light=.87+.52*dot(outward,sun);
         vMapUv=crownUV(id,${sprayRow}.,vec2(u,uv.y),${crownHeight}.);
         weights=vec3(1.,0.,0.);
-        visibility*=relief*(.69+.31*uv.y)*smoothstep(.12,.42,facing);
+        // Avoid blade-like streaks from vertical sprays viewed from
+        // above. The overhead layer takes over as their footprint shrinks.
+        float overhead=smoothstep(.54,.92,eye.y/dist);
+        visibility*=relief*(.69+.31*uv.y)*smoothstep(.12,.42,facing)*(1.-.88*overhead);
       } else {
         vec3 view=eye/dist;
         vec3 right=cardRight(eye);
@@ -188,10 +208,12 @@ export function crownsMaterial(
           priorCrown=cardOffset(normalize(oldEye),cardRight(oldEye),w,h,oldUp);
         }
         float oldDist=length(taaEye-root);
+        priorCrown.xz+=spread(priorCrown,habit,h,oldDist);
         if(oldDist<260.) priorCrown.xz+=sway(previousWind,h,priorCrown.y/h,root,previousBreeze)*(1.-smoothstep(168.,260.,oldDist));
         priorCrown.xz+=instanceMatrix[1].xz*(priorCrown.y/h);
         priorCrown+=root;
       #endif
+      offset.xz+=spread(offset,habit,h,dist);
       if(dist<260.) offset.xz+=sway(wind,h,offset.y/h,root,breeze)*(1.-smoothstep(168.,260.,dist));
       vec3 transformed=offset/vec3(w,h,w);
       vec3 tint=vec3(instanceColor.g,instanceColor.b,instanceColor.b*.88);
@@ -202,7 +224,10 @@ export function crownsMaterial(
         leafGlow=vec3(.99,.73,.32)*(through/light)*smoothstep(.0,.12,wxSun.y)*smoothstep(.26,.66,offset.y/h);
       } else if(id<8.) {
         needleNormal=outward;
-        radiance=vec3(1.);
+        // Blue-green spruce in shade and warmer outer growth. Carry
+        // existing instance tint through the walking-distance handoff.
+        vec3 needles=mix(vec3(.69,.81,1.01),vec3(1.16,1.09,.78),shelter);
+        radiance=mix(vec3(1.),needles,smoothstep(35.,130.,dist));
       } else {
         // The weathered bole has no chlorophyll tint.
         tint=vec3(instanceColor.b);
@@ -391,6 +416,12 @@ export function branchMaterial(
           float facing=abs(dot(plane,vViewPosition)) *
             inversesqrt(max(1.e-24,dot(plane,plane)*dot(vViewPosition,vViewPosition)));
           float spray=smoothstep(.04,.19,aspect)*smoothstep(.035,.16,facing);
+          // The atlas row immediately under the needles is opaque bark.
+          // A grazing mip can read that row as a straight brown fringe.
+          // Attenuate only where its filter crosses the cell boundary.
+          float edge=abs(fract(vMapUv.y*4.)-.5);
+          float footprint=clamp(4.*max(abs(dx.y),abs(dy.y)),.006,.12);
+          spray*=smoothstep(.42*footprint,1.32*footprint,.5-edge);
           // Small bark scales track metres up the bole across segment
           // boundaries. Mirror within the bark cell, keeping mip gradients
           // continuous at the folds and clear of the adjacent paper bark.

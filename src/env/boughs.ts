@@ -622,9 +622,17 @@ function prototype(
       } else {
         ctx.translate(64 + start.x * 128, 64 + start.z * 128)
         ctx.rotate(angle)
-        // Look down onto separated fans. An over-wide projection fills
-        // every gap between tiers and turns the crown into a disc.
-        ctx.scale(128 * length, 128 * length * (spruce ? 1.29 : 1.62))
+        // Look down onto exposed forks, not a solid disk of leaves
+        // centred on the stem. Tip clusters follow the same outer twigs
+        // as the side projection, with gaps between neighbouring leaders.
+        if (spruce) {
+          const fan = .82 + .37 * Math.cos(angle + t * 7.)
+          ctx.transform(128 * length, 0, 26 * length * Math.sin(angle), 128 * length * fan, 0, 0)
+        } else {
+          const half = Math.min(.16, length * .43)
+          ctx.translate(128 * (length * .66 - half), 0)
+          ctx.scale(256 * half, 128 * Math.min(.39, length * 1.35))
+        }
       }
       ctx.globalAlpha = 0.89 + 0.11 * t
       if (spruce && ctx !== overhead) {
@@ -639,7 +647,12 @@ function prototype(
           ctx.globalAlpha = alpha
           ctx.drawImage(atlas(shelf ? 1.55 : 0.95), projection * spraySize, 0, spraySize, spraySize / 2, 0, -0.5, 1, 0.5)
         })
-      } else ctx.drawImage(atlas(spruce ? (shelf ? 1.55 : 0.7) : 1), projection * spraySize, 0, spraySize, spraySize, 0, -0.5, 1, 1)
+      } else {
+        // Exposed high forks sit above darker, older growth. The same
+        // group of leaves receives that value on all four side views.
+        const tone = spruce ? (shelf ? 1.55 : .7) : end.y < .68 ? .7 : end.y > .89 ? 1.55 : 1
+        ctx.drawImage(atlas(tone), projection * spraySize, 0, spraySize, spraySize, 0, -.5, 1, 1)
+      }
       ctx.restore()
     }
   })

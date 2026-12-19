@@ -91,11 +91,16 @@ export function treelineMaterial() {
           vec2 slope=ray.xy/max(.001,ray.z);
           upright=normalize(viewMatrix[1].xy-slope*viewMatrix[1].z+vec2(0.,.0001));
           vec2 north=normalize(slope*viewMatrix[2].z-viewMatrix[2].xy+vec2(0.,.0001));
-          upperAxis=mix(upright,north,upper);
+          // Each distant stand has its own horizontal orientation.
+          // Rotate the overhead relief and light together in world space.
+          float bearing=(fract(tree.x*19.37)-.5)*1.48;
+          float c=cos(bearing), s=sin(bearing);
+          vec2 along=c*north+s*vec2(north.y,-north.x);
+          upperAxis=mix(upright,along,upper);
           vec3 right=normalize(vec3(eye.z,0.,-eye.x)+vec3(.0001,0.,0.));
           vec3 sun=normalize(vec3(wxSun.x,max(.16,wxSun.y),wxSun.z));
           lit=vec3(mirrorX*dot(right,sun),dot(cross(eye,right),sun),dot(eye,sun));
-          upperLight=mix(lit,vec3(mirrorX*sun.x,-sun.z,sun.y),upper);
+          upperLight=mix(lit,vec3(mirrorX*(sun.x*c+sun.z*s),sun.x*s-sun.z*c,sun.y),upper);
           transformed.y+=tree.y*.5;
         `)
         .replace('gl_PointSize = size;', `gl_PointSize = tree.y * ${groveSpan} * projectionMatrix[1][1];`)

@@ -33,10 +33,12 @@ export function crownGeometry() {
   return geometry.setIndex(indices)
 }
 
+// Four azimuths, one overhead view and one trunk-free foliage layer.
+export const crownHeight = 4 * 256 + 2 * 128
 export const sideUV = /* glsl */ `
   vec2 sideUV(float id, float face, vec2 uv) {
     vec2 p=vec2(128.*id+16.+96.*uv.x,256.*face+32.+192.*(1.-uv.y));
-    return vec2(p.x/2048.,1.-p.y/1152.);
+    return vec2(p.x/2048.,1.-p.y/${crownHeight}.);
   }
 `
 
@@ -46,7 +48,7 @@ export const sideUV = /* glsl */ `
 export const crownSampling = /* glsl */ `
   ${sideUV}
   vec4 crown(sampler2D atlas, vec2 uv) {
-    vec2 footprint = fwidth(uv) * vec2(2048.,1152.);
+    vec2 footprint = fwidth(uv) * vec2(2048.,${crownHeight}.);
     float lod = min(5., log2(max(1., 1.34 * max(footprint.x,footprint.y))));
     return textureLod(atlas, uv, lod);
   }

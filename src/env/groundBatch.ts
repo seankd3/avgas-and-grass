@@ -571,7 +571,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       dwarf = !willow && patch > 0.53
     const tile = willow || dwarf ? 2 : rng() < 0.18 ? 3 : 1
     const h = (0.42 + rng() ** 1.45 * 1.63) * (1 + 0.92 * riparian) * (1 - smooth(280, 620, y))
-    color.setHex(willow ? 0xa1af9c : dwarf ? 0xe49960 : 0xd0c08a)
+    color.setHex(willow ? 0xbbbca8 : dwarf ? 0xe3c694 : 0xd6cba6)
     color.multiplyScalar(0.55 + rng() * 0.81)
     if (!rocked) brush(x, y - 0.11, z, h, tile)
     else advance(4)

@@ -84,3 +84,18 @@ it('fans willow low and wide while alder stands as a leaning stool', () => {
 it('builds the same form every time', () => {
   for (const [kind, id] of ids) expect(form(kind, id)).toEqual(form(kind, id))
 })
+
+it('keeps the paired spruce projections on one leader and feathers the white spruce tips', () => {
+  for (let id = 0; id < 8; id++) {
+    const { limbs, boughs } = form(id < 4 ? 'white' : 'black', id)
+    // The two side projections can differ by twice the radial bow.
+    // Keep their top centres within a texel or so of the 96 px card.
+    const [x, , z] = limbs[0].points.at(-1)!
+    expect(2 * 96 * Math.hypot(x, z)).toBeLessThan(3)
+    if (id < 4) {
+      const leaders = boughs.filter(b => b.t >= 0.94 && !b.bare)
+      expect(leaders.length).toBeGreaterThanOrEqual(2)
+      expect(leaders.some(b => b.start[1] + b.rise > 0.96)).toBe(true)
+    }
+  }
+})

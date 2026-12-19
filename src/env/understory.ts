@@ -54,7 +54,9 @@ export function understory(branches: T.Texture, shadows: T.Texture) {
         vec4 spray = texture2D(map,vMapUv);
         if(vMapUv.x>0.) {
           diffuseColor.rgb *= spray.rgb / max(.38,spray.a);
-          diffuseColor.a *= smoothstep(.06,.69,spray.a);
+          // Break up the straight root edge where the card enters the soil.
+          float blades = smoothstep(.015,.12, vMapUv.y + (spray.g - .13) * .32);
+          diffuseColor.a *= smoothstep(.06,.69,spray.a)*mix(.23,1.,blades);
         } else {
           // Procedural granite mineral speckle and bark grain on close boulders/logs.
           float fine = rockGrain(wPos * 5.5);

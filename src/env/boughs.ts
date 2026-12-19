@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { random } from '../land'
-import { closeAtlas, scarRect, tile } from './flora/atlas'
+import { crownHeight } from './crowns'
+import { closeAtlas, scarRect, shrub, tile, tuft } from './flora/atlas'
 import { treeForm } from './flora/treeForm'
 
 // Each row is a family of silhouettes. Width is crown diameter / height.
@@ -100,53 +101,26 @@ function spray(c: Context, tile: number) {
   }
 }
 
-function understory(c: Context, tile: number) {
-  const rng = random(448 + tile)
-  const stems = tile === 1 ? 99 : tile === 2 ? 38 : 13
-  for (let i = 0; i < stems; i++) {
-    const x = 47 + rng() * 418,
-      y = 38 + Math.abs(x - 256) * 0.8 + rng() * 246
-    const base = x + (256 - x) * rng() * 0.55
-    const flower = tile === 3 && i % 2 === 0
-    const hue = tile === 2 ? (i % 3 ? 27 + rng() * 28 : 348 + rng() * 22) : 49 + rng() * 27
-    const tone = 12 + rng() * 18
-    if (tile === 1) {
-      // Bent blades of sedge, paler where the seed heads catch the light.
-      c.fillStyle = 'hsl(' + hue + ' 25% ' + (tone + 16) + '%)'
-      c.beginPath()
-      c.moveTo(base - 2, 512)
-      c.quadraticCurveTo(base, y, x, y)
-      c.quadraticCurveTo(base + 4, y, base + 2, 512)
-      c.fill()
-      if (i % 9 === 0) {
-        const tip = x + (x - base) * 0.14
-        line(c, x, y, tip, y - 21, 3, '#ac925d')
-        c.fillStyle = '#d8caa5'
-        c.beginPath()
-        c.ellipse(tip, y - 22, 5, 11, (x - base) * 0.006, 0, Math.PI * 2)
-        c.fill()
-      }
-      continue
-    }
-    line(c, base, 512, x, y, 3, '#615238')
-    for (let j = 0; j < 18; j++) {
-      const t = j / 18,
-        u = x + (1 - t) * (base - x),
-        v = 512 + (y - 512) * t
-      const bloom = flower && t > 0.67
-      c.fillStyle = bloom ? (j % 3 ? '#d84e94' : '#ec93b5') : `hsl(${hue} ${tile === 2 ? 54 : 32}% ${tone + t * 22 + rng() * 7}%)`
-      c.beginPath()
-      c.ellipse(
-        u + ((j % 2) * 2 - 1) * (bloom ? 5 : 10),
-        v,
-        bloom ? 6 : 3 + rng() * 5,
-        bloom ? 7 : 12 + rng() * 11,
-        ((j % 2) * 2 - 1) * (0.6 + rng() * 0.75),
-        0,
-        Math.PI * 2,
-      )
-      c.fill()
-    }
+// The plot cards extend the walking vegetation out to 285 m. Reuse its
+// species artwork at a different seed so the two layers agree in scale.
+function understory(c: Context, cell: number) {
+  const rng = random(448 + cell)
+  c.beginPath()
+  c.rect(0, 0, 512, 512)
+  c.clip()
+  // The same plot footprint can hold a tall willow or two shorter
+  // tussocks. Keep the original roots and the full shoreline clearance.
+  if (cell === 1) {
+    c.translate(28, 240)
+    c.scale(228 / 512, 272 / 512)
+    tuft(c, rng, true)
+    c.translate(512, 0)
+    tuft(c, rng, false)
+  } else {
+    const inset = cell === 2 ? 50 : 112
+    c.translate(0, inset)
+    c.scale(1, 1 - inset / 512)
+    shrub(c, rng, cell === 2 ? tile.dwarf : tile.fireweed)
   }
 }
 
@@ -285,6 +259,7 @@ function prototype(
   atlas: (tone: number) => HTMLCanvasElement,
   sides: Context[],
   overhead: Context,
+  layer: Context,
 ) {
   const tree = new Branches()
   const spruce = kind === 'white' || kind === 'black',
@@ -357,15 +332,23 @@ function prototype(
       for (let i = 1; i < points.length; i++) {
         const [a, b] = [points[i - 1], points[i]]
         const low = a[1] < 0.4
-        line(
-          side,
-          128 + (a[0] * dx + a[2] * dz) * 256,
-          (1 - a[1]) * 512,
-          128 + (b[0] * dx + b[2] * dz) * 256,
-          (1 - b[1]) * 512,
-          (radii[i - 1] + radii[i]) * (low ? 230 : 160),
-          dead ? (low ? '#777671' : '#a5aab2') : pale ? (kind === 'aspen' ? '#85aeb8' : low ? '#7faab0' : '#7398a4') : low ? '#584537' : '#534739',
-        )
+        // A constant-width stroke turns the upper half of a spruce
+        // into a pole. Taper the projection with its real branch radii.
+        const x0 = 128 + (a[0] * dx + a[2] * dz) * 256, y0 = (1 - a[1]) * 512
+        const x1 = 128 + (b[0] * dx + b[2] * dz) * 256, y1 = (1 - b[1]) * 512
+        if (spruce) {
+          const w0 = radii[i - 1] * 186, w1 = radii[i] * 186
+          side.beginPath()
+          side.moveTo(x0 - w0, y0)
+          side.lineTo(x0 + w0, y0)
+          side.lineTo(x1 + w1, y1)
+          side.lineTo(x1 - w1, y1)
+          side.fillStyle = low ? '#584537' : '#534739'
+          side.fill()
+        } else {
+          line(side, x0, y0, x1, y1, (radii[i - 1] + radii[i]) * (low ? 230 : 160),
+            dead ? (low ? '#777671' : '#a5aab2') : pale ? (kind === 'aspen' ? '#85aeb8' : low ? '#7faab0' : '#7398a4') : low ? '#584537' : '#534739')
+        }
       }
   })
   boughs.forEach(({ start: from, angle, t, length, rise, spread, shade, slump, bare, cone }) => {
@@ -565,6 +548,20 @@ function prototype(
         }
       }
     }
+    // Project the outer sprays separately. The three tangent planes
+    // turn with the tree. A copy of the whole silhouette on each plane
+    // would add three more trunks, especially obvious against the sky.
+    if (radial.z > -0.12) {
+      const u = 0.5 + (start.x + radial.x * length * 0.5) * 1.15
+      const v = spruce ? (0.92 - y) / 0.84 : (0.98 - end.y) / 0.7
+      const span = length * (spruce ? 0.78 : 1.16)
+      const drop = spruce ? spread * (0.6 + slump) - rise : -spread * 0.38
+      layer.save()
+      layer.translate(96 * u, 96 * v)
+      layer.transform(96 * span * Math.sign(radial.x), 96 * drop, 0, 96 * spread * (spruce ? 4 : 2.3), 0, 0)
+      layer.drawImage(atlas(spruce && shelf ? 1.55 : 1), projection * 64, 0, 64, 64, -0.5, -0.5, 1, 1)
+      layer.restore()
+    }
     // Project the same boughs in every view, preserving the fork heights
     // through a turn. A spray seen end-on still has some breadth.
     for (let face = 0; face <= sides.length; face++) {
@@ -641,7 +638,7 @@ export function treeModels() {
     }
     return copy
   }
-  const views = sheet(2048, 1152)
+  const views = sheet(2048, crownHeight)
   const models: T.BufferGeometry[] = []
   for (const kind of Object.keys(species) as Kind[]) {
     const { start, count } = species[kind]
@@ -652,7 +649,17 @@ export function treeModels() {
         return side
       })
       const top = sheet(128, 128)
-      models[id] = prototype(kind, id, tone, sides, top)
+      const layer = sheet(96, 96)
+      models[id] = prototype(kind, id, tone, sides, top, layer)
+      // The tangent layer is a slice of the crown. Feather its edges
+      // before building the mip chain to avoid rectangular cutoffs.
+      const fade = layer.createRadialGradient(48, 48, 28, 48, 48, 48)
+      fade.addColorStop(0, '#fff')
+      fade.addColorStop(1, 'transparent')
+      layer.globalCompositeOperation = 'destination-in'
+      layer.fillStyle = fade
+      layer.fillRect(0, 0, 96, 96)
+      views.drawImage(layer.canvas, id * 128 + 16, crownHeight - 112)
       sides.forEach(({ canvas }, face) => views.drawImage(canvas, id * 128 + 16, face * 256 + 32))
       views.drawImage(top.canvas, id * 128 + 16, 1040, 96, 96)
     }
@@ -690,17 +697,17 @@ export function groundModels() {
       const out = new V(dx, 0, dz)
       const edge = new V(-dz, 0, dx).multiplyScalar(mat ? 0.63 : blades ? 0.54 : 0.47)
       const plume = id === tile.fireweed
-      const base = out.clone().multiplyScalar(mat ? -0.23 : plume ? 0.12 : 0.04)
-      const top = out.clone().multiplyScalar(mat ? 0.42 : plume ? 0.16 : 0.12 + i * 0.115)
+      const base = out.clone().multiplyScalar(mat ? -0.23 : 0.02 + i * 0.035)
+      const top = out.clone().multiplyScalar(mat ? 0.42 : plume ? 0.16 : 0.11 + i * 0.09)
       top.y = 1 - (plume ? 0.09 : 0.15) * (i % 3)
-      const crown = edge.clone().multiplyScalar(mat ? 1 : blades ? 1.08 : 1.16)
-      if (!mat) edge.multiplyScalar(plume ? 0.88 : 0.71)
+      const crown = edge.clone().multiplyScalar(mat ? 1 : blades ? 1.08 : 1.03)
+      if (!mat) edge.multiplyScalar(blades ? 0.77 : 0.94)
       plant.quad(
         [
           base.clone().sub(edge),
           base.clone().add(edge),
-          top.clone().add(crown),
-          top.clone().sub(crown),
+          top.clone().add(crown).setY(top.y * (i % 2 ? 0.78 : 1)),
+          top.clone().sub(crown).setY(top.y * (i % 2 ? 1 : 0.81)),
         ],
         [new V(dx * (mat ? 0.39 : 1), 1, dz * (mat ? 0.39 : 1)).normalize()],
         id,
@@ -753,9 +760,9 @@ export function groundModels() {
     const x = j * 0.26 - 0.31
     const h = 0.029 - 0.004 * j
     log.quad(
-      [new V(x - 0.13, h, -h), new V(x + 0.08, h, -h),
-       new V(x + 0.11, h + 0.02, h), new V(x - 0.1, h + 0.02, h)],
-      [new V(0, 1, 0)], tile.moss, new T.Color(0.87, 0.91, 0.55),
+      [new V(x - 0.11, h * 0.62, -h), new V(x + 0.05 + j * 0.026, h * 0.67, -h),
+       new V(x + 0.10 - j * 0.021, h + 0.011, h), new V(x - 0.09, h + 0.008, h)],
+      [new V(0, 1, 0)], tile.moss, new T.Color(0.61, 0.56, 0.39),
     )
     log.stem(
       new V(x, 0, 0),

@@ -260,21 +260,30 @@ function leaves(c: Pen, rng: Dice, id: number) {
   }
 }
 
-function tuft(c: Pen, rng: Dice, sedge: boolean) {
-  for (let i = 0; i < 176; i++) {
-    const offset = (rng() - 0.5) * 427
-    const root = 256 + offset * (0.18 + rng() * 0.56)
-    const x = 256 + offset,
-      y = 40 + Math.abs(offset) * 0.91 + rng() * 232
-    const arc = sedge ? Math.abs(offset) * 0.83 : 0
-    const w = 1.4 + rng() * (sedge ? 4.8 : 3.5)
-    const hue = 37 + rng() * (sedge ? 37 : 49)
-    c.fillStyle = `hsl(${hue} 36% ${24 + rng() * 36}%)`
-    c.beginPath()
-    c.moveTo(root - w, 512)
-    c.quadraticCurveTo(root, y - arc, x, y)
-    c.quadraticCurveTo(root + w, y - arc, root + w, 512)
-    c.fill()
+export function tuft(c: Pen, rng: Dice, sedge: boolean) {
+  // Narrow fans arch to either side of tussock centres. Each group
+  // shares a fold and a colour, keeping the gaps between bunches open.
+  for (let group = 0; group < 12; group++) {
+    const center = 75 + rng() * 362
+    const bend = (center - 256) * 0.31 + (rng() - 0.5) * 62
+    const crest = 82 + Math.abs(center - 256) * 0.64 + rng() * 148
+    const hue = 36 + rng() * (sedge ? 30 : 40)
+    for (let i = 0; i < 17; i++) {
+      const root = center + (rng() - 0.5) * 43
+      const spread = (rng() - 0.5) * 158
+      const x = Math.max(8, Math.min(504, root + bend + spread))
+      const y = crest + Math.abs(spread) * 1.35 + rng() * 114
+      const fold = root + (x - root) * (0.22 + rng() * 0.39)
+      const arc = y - Math.abs(x - root) * (sedge ? 0.64 : 0.38)
+      const w = 1.1 + rng() * (sedge ? 2.9 : 2.4)
+      const l = 24 + rng() * 32
+      c.fillStyle = `hsl(${hue} 31% ${l}%)`
+      c.beginPath()
+      c.moveTo(root - w, 512)
+      c.quadraticCurveTo(fold - w, arc, x, y)
+      c.quadraticCurveTo(fold + w, arc, root + w, 512)
+      c.fill()
+    }
   }
   if (!sedge) return
 
@@ -296,16 +305,16 @@ function tuft(c: Pen, rng: Dice, sedge: boolean) {
   }
 }
 
-function shrub(c: Pen, rng: Dice, id: number) {
+export function shrub(c: Pen, rng: Dice, id: number) {
   const flower = id === tile.fireweed
-  for (let i = 0; i < (flower ? 5 : 25); i++) {
-    const x = 50 + rng() * 412,
-      y = 39 + rng() * 192 + Math.abs(x - 256) * 0.26
-    const base = 256 + (x - 256) * 0.56
-    stroke(c, base, 512, x, y, flower ? 4 : 6, flower ? '#9f4938' : '#603923')
+  for (let i = 0; i < (flower ? 6 : 17); i++) {
+    const x = 40 + rng() * 432,
+      y = 49 + rng() * 240 + Math.abs(x - 256) * 0.46
+    const base = 256 + (x - 256) * 0.52 + (rng() - 0.5) * 84
+    stroke(c, base, 512, x, y, flower ? 3 : 4, flower ? '#9f4938' : '#603923')
     // Each stem turns together, leaving a few green shoots in the clump.
-    const autumn = id === tile.dwarf || (id === tile.berry && i % 3 === 0)
-    const hue = autumn ? (i % 3 ? 348 : 27) + rng() * 18 : 65 + rng() * 33
+    const autumn = id === tile.dwarf ? i % 4 !== 1 : id === tile.berry && i % 4 === 0
+    const hue = autumn ? (i % 3 ? 14 : 350) + rng() * 24 : 59 + rng() * 31
     for (let j = 0; j < 34; j++) {
       const f = j / 34,
         u = base + (x - base) * f,
@@ -322,15 +331,24 @@ function shrub(c: Pen, rng: Dice, id: number) {
           c.fillRect(u + sign * r - 2, v - 7, 4, 4)
         }
       } else {
-        const size = 14 + rng() * 29
+        // Small sprays branch off the woody stems, leaving visible
+        // silhouettes and air between neighbouring clumps.
+        const size = flower ? 12 + rng() * 21 : 9 + rng() * 18
+        const dx = flower ? 0 : sign * (10 + rng() * 41) * (1 - f * 0.62)
+        const dy = -Math.abs(dx) * (0.26 + rng() * 0.62)
+        if (!flower) {
+          stroke(c, u, v, u + dx, v + dy, 2, '#6a482c')
+          leaf(c, u + dx * 0.65, v + dy * 0.65, -sign * 0.18, size * 0.57, size * 0.88,
+            `hsl(${hue + 12} 33% ${19 + f * 12 + rng() * 10}%)`)
+        }
         leaf(
           c,
-          u,
-          v,
+          u + dx,
+          v + dy,
           sign * (0.43 + rng() * 1.36),
           size * (flower ? 0.24 : 0.77),
           size * (flower ? 2.1 : 1),
-          `hsl(${hue} ${autumn ? 63 : 43}% ${19 + f * 14 + rng() * 17}%)`,
+          `hsl(${hue} ${autumn ? 47 : 34}% ${19 + f * 14 + rng() * 17}%)`,
         )
         if (id === tile.berry && rng() < 0.12) {
           c.fillStyle = '#522c45'
@@ -387,6 +405,7 @@ export function closeAtlas() {
     c.restore()
   }
   const map = new T.CanvasTexture(canvas)
+  map.anisotropy = 4
   map.colorSpace = T.SRGBColorSpace
   return { map }
 }

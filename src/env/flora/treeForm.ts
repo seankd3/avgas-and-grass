@@ -127,12 +127,18 @@ function shelter(angle: number, t: number, id: number) {
   return 1 - (0.22 + 0.06 * (id % 4)) * Math.max(0, wind) ** 2
 }
 
+// stemMatrix already carries the lean in world space. Constrain the
+// remaining local bow so two blended projections share a single leader.
+function spruceBow(rng: () => number) {
+  return (rng() - 0.5) * 0.012
+}
+
 // White spruce: whorls with open gaps between them. Lower tiers hold more
 // and longer boughs that droop into a broad skirt.
 function white(id: number, radius: number): Form {
   const rng = random(4163 + id * 712),
     form = random(7307 + 53 * id)
-  const lean = (rng() - 0.5) * 0.14
+  const lean = spruceBow(rng)
   const height = 0.992
   const limbs = [axis(lean, height, radius, 0.14, 7, 0)]
   const base = [0.03, 0.07, 0.12, 0.18][id % 4] + form() * 0.04
@@ -150,22 +156,29 @@ function white(id: number, radius: number): Form {
     const phase = form() * tau,
       reach = 0.86 + form() * 0.22
     for (let j = 0; j < counts[k]; j++)
-      stations.push({ t: t + (form() - 0.5) * 0.012, angle: phase + (j * tau) / counts[k] + (form() - 0.5) * 0.7, reach })
+      stations.push({ t: t + (form() - 0.5) * (0.012 + 0.017 * t), angle: phase + (j * tau) / counts[k] + (form() - 0.5) * 0.7, reach })
   })
-  for (let j = 0; j < between; j++)
-    stations.push({ t: (Math.floor(form() * (whorls - 1)) + 0.5 + (form() - 0.5) * 0.3) / whorls, angle: form() * tau, reach: 0.5 + 0.15 * form() })
+  for (let j = 0; j < between; j++) {
+    // Reserve two of the infill shoots for this year's leader.
+    const tier = Math.floor(form() * (whorls - 1)) + 0.5 + (form() - 0.5) * 0.3
+    const t = j < 2 ? 0.949 + 0.025 * j : tier / whorls
+    stations.push({ t, angle: form() * tau, reach: (j < 2 ? 0.78 : 0.5) + 0.15 * form() })
+  }
   stations.sort((a, b) => a.t - b.t)
   const boughs = stations.map(({ t: raw, angle, reach }) => {
     const t = Math.min(0.985, Math.max(0, raw))
     const y = base + t * (height - base)
     const start: Point = [lean * y * y, y, 0]
-    const length = Math.min(0.5, 0.5 * (0.08 + 0.92 * (1 - t) ** 0.78) * reach * (0.88 + rng() * 0.12))
+    const length = Math.min(0.5, 0.5 * (0.08 + 0.92 * (1 - t) ** 0.84) * reach * (0.88 + rng() * 0.12))
       * shelter(angle, t, id)
     // Stand-grown trees keep a few dead limbs below the live skirt.
     if (base > 0.1 && t < 0.07 && form() < 0.35)
       return bough(start, angle, t, length * 0.8, (form() - 0.53) * 0.15, { bare: true })
-    const rise = length * (-0.3 * (1 - t) ** 1.6 - 0.04 + 0.15 * t + rng() * 0.08)
-    return conifer(bough(start, angle, t, length, rise, { cone: t > 0.6 && form() < 0.16 }), rng, 0.3 + 0.3 * (1 - t))
+    // The upper whorls fan up around the
+    // leader. Keep their sprays thick enough to silhouette from the air.
+    const rise = Math.min(0.999 - y, length * (-0.27 * (1 - t) ** 1.6 - 0.10 + t * t * 0.27 + rng() * 0.21))
+    return conifer(bough(start, angle, t, length, rise, { cone: t > 0.6 && form() < 0.16 }),
+      rng, 0.3 + 0.3 * (1 - t), 1 + 0.69 * t * t)
   })
   return { limbs, boughs, marks: [] }
 }
@@ -175,7 +188,7 @@ function white(id: number, radius: number): Form {
 function black(id: number, radius: number): Form {
   const rng = random(4163 + id * 712),
     form = random(7307 + 53 * id)
-  const lean = (rng() - 0.5) * 0.14
+  const lean = spruceBow(rng)
   const height = 0.992
   const wobble = [0, 0, (form() - 0.5) * 0.02, (form() - 0.5) * 0.03, (form() - 0.5) * 0.03, (form() - 0.5) * 0.02]
   const limbs = [axis(lean, height, radius, 0.14, 7, 0, wobble)]

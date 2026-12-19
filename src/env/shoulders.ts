@@ -68,11 +68,15 @@ export function shoulders(scene: T.Scene) {
           const h = 0.11 + rng() ** 2 * 0.48
           tint.setHex(rng() < 0.25 ? 0xb39b54 : 0x777332).multiplyScalar(0.64 + rng() * 0.5)
           for (let j = -1; j <= 1; j++) {
-            const dx = 0.036 * Math.cos(i + j),
-              dz = 0.036 * Math.sin(i + j)
+            // Thin blades diverge at different heights. Preserve the
+            // third vertex as the free tip for the prop wash shader.
+            const phase = i * 2.4 + j * 1.73
+            const breadth = 0.012 + 0.004 * Math.sin(phase)
+            const dx = breadth * Math.cos(phase), dz = breadth * Math.sin(phase)
+            const length = h * (0.82 + 0.18 * Math.cos(phase * 3.7))
             positions.setXYZ(k, x - dx, y, z - dz)
             positions.setXYZ(k + 1, x + dx, y, z + dz)
-            positions.setXYZ(k + 2, x + j * h * 0.48, y + h, z + dz * 4)
+            positions.setXYZ(k + 2, x + j * length * 0.35, y + length, z + length * 0.31 * Math.sin(phase))
             for (const b of [0.26, 0.26, 1.16]) hues.setXYZ(k++, tint.r * b, tint.g * b, tint.b * b)
           }
         }

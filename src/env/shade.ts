@@ -44,63 +44,48 @@ export function shadeField(
     // Only this raster divides by elevation. Limit the reach of low-angle
     // stamps without lifting the light used by the terrain horizon.
     shadow.set(sunlight.x, Math.max(0.16, sunlight.y), sunlight.z).normalize()
-    const { x: sx, y: sy, z: sz } = shadow
+    // Sweep the long axis of the projected tree. Marching only along X
+    // collapses a north/south shadow to a single column at solar noon.
+    const alongX = Math.abs(shadow.x) >= Math.abs(shadow.z)
+    const du = -(alongX ? shadow.x : shadow.z) / shadow.y
+    const dv = -(alongX ? shadow.z : shadow.x) / shadow.y
+    const slope = du ? dv / du : 0
+    const spread = Math.sqrt(1 + slope * slope)
+    const uStride = alongX ? 1 : width, vStride = alongX ? width : 1
     let stamped = false
     function stamp(tree: Crown) {
-      const x = (tree.x - left) * scale,
-        z = (tree.z - top) * scale
-      const reach = (tree.h * scale) / sy
-      if (reach <= 0) return
-      const radius = tree.width * scale * 0.53
-      // Clip k directly to the exact sub-interval where both u and v overlap [0, pixels).
-      let lo = 0,
-        hi = reach
-      if (sx > 1e-6) {
-        const a = (x - pixels) / sx,
-          b = x / sx
-        if (a > lo) lo = a
-        if (b < hi) hi = b
-      } else if (sx < -1e-6) {
-        const a = x / sx,
-          b = (x - pixels) / sx
-        if (a > lo) lo = a
-        if (b < hi) hi = b
-      } else if (x < 0 || x >= pixels) return
-      if (lo > hi) return
-      const zMin = -radius - 1,
-        zMax = pixels + radius
-      if (sz > 1e-6) {
-        const a = (z - zMax) / sz,
-          b = (z - zMin) / sz
-        if (a > lo) lo = a
-        if (b < hi) hi = b
-      } else if (sz < -1e-6) {
-        const a = (z - zMin) / sz,
-          b = (z - zMax) / sz
-        if (a > lo) lo = a
-        if (b < hi) hi = b
-      } else if (z < zMin || z > zMax) return
-      const kLo = Math.max(0, Math.ceil(lo))
-      const kHi = Math.min(Math.floor(reach), Math.floor(hi))
-      if (kLo > kHi) return
-      const invReach = 1 / reach
-      for (let k = kLo; k <= kHi; k++) {
-        const u = Math.floor(x - sx * k)
-        if (u < 0 || u >= pixels) continue
-        const v = Math.floor(z - sz * k)
-        const f = k * invReach
-        const r = Math.round(radius * (1 - f * f))
-        const y0 = v - r > 0 ? v - r : 0
-        const y1 = v + r < pixels - 1 ? v + r : pixels - 1
-        if (y0 > y1) continue
-        const shade = 65 + Math.round(135 * f)
-        let index = base + y0 * width + u
-        for (let y = y0; y <= y1; y++) {
+      const h = tree.h * scale
+      if (h <= 0) return
+      const x = (tree.x - left) * scale - .5, z = (tree.z - top) * scale - .5
+      const u = alongX ? x : z, v = alongX ? z : x
+      const a = du * h, b = dv * h
+      const radius = tree.width * scale * .53, fringe = radius + .5
+      const start = Math.max(0, Math.ceil(u + Math.min(0, a) - fringe))
+      const end = Math.min(pixels - 1, Math.floor(u + Math.max(0, a) + fringe))
+      if (start > end || v + Math.max(0, b) < -fringe || v + Math.min(0, b) > pixels - 1 + fringe) return
+      const invLength2 = 1 / Math.max(.00001, a * a + b * b)
+      const halfSpan = fringe * spread
+      for (let col = start; col <= end; col++) {
+        const dx = col - u
+        const center = v + dx * slope
+        const lo = Math.max(0, Math.ceil(center - halfSpan))
+        const hi = Math.min(pixels - 1, Math.floor(center + halfSpan))
+        let index = base + col * uStride + lo * vStride
+        for (let row = lo; row <= hi; row++, index += vStride) {
+          // Project the texel centre onto the trunk. The crown tapers
+          // towards the tip and leaves a round pool at the base even
+          // with the sun overhead. Soften the outer half texel.
+          const dz = row - v
+          const t = Math.min(1, Math.max(0, (dx * a + dz * b) * invLength2))
+          const r = radius * (1 - t * t) + .5
+          const d2 = (dx - t * a) ** 2 + (dz - t * b) ** 2
+          if (d2 >= r * r) continue
+          const coverage = Math.min(1, (r * r - d2) / r)
+          const shade = 255 - Math.round((190 - 135 * t) * coverage)
           if (shade < bytes[index]) {
             bytes[index] = shade
             stamped = true
           }
-          index += width
         }
       }
     }

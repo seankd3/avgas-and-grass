@@ -38,6 +38,34 @@ it('casts shadows across plot seams and clears the reused slot after travelling'
   field.texture.dispose()
 })
 
+it('keeps the crown footprint when the sun crosses the meridian or moves overhead', () => {
+  const saved = sunlight.clone()
+  const tree = { x: 96, z: 96, h: 15, width: 9 }
+  const field = shadeField(() => {}, (x, z) => x === 0 && z === 0 ? [tree] : [])
+  function shade(x: number, z: number) {
+    sunlight.set(x, .5, z).normalize()
+    field.update(new T.Vector3())
+    const { data, width } = field.texture.image
+    let sum = 0
+    for (let j = 0; j < 128; j++)
+      for (let i = 0; i < 128; i++) sum += 255 - data![j * width + i]
+    return sum
+  }
+  try {
+    const east = shade(1, 0), south = shade(0, 1)
+    expect(east).toBeGreaterThan(10000)
+    expect(south).toBe(east)
+    const diagonal = shade(Math.SQRT1_2, Math.SQRT1_2)
+    expect(Math.abs(diagonal / east - 1)).toBeLessThan(.08)
+    const overhead = shade(0, 0)
+    expect(overhead).toBeGreaterThan(3000)
+    expect(overhead).toBeLessThan(south)
+  } finally {
+    sunlight.copy(saved)
+    field.texture.dispose()
+  }
+})
+
 it('limits the length of a low-sun tree stamp without raising the terrain light', () => {
   const saved = sunlight.clone()
   const tree = { x: 6, z: 12, h: 8, width: 5 }

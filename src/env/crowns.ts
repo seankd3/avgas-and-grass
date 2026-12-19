@@ -48,8 +48,13 @@ export const sideUV = /* glsl */ `
 export const crownSampling = /* glsl */ `
   ${sideUV}
   vec4 crown(sampler2D atlas, vec2 uv) {
-    vec2 footprint = fwidth(uv) * vec2(2048.,${crownHeight}.);
-    float lod = min(5., log2(max(1., 1.34 * max(footprint.x,footprint.y))));
+    // Measure each atlas axis in texels per screen pixel. The sum of
+    // absolute derivatives blurred the foliage by another half mip when
+    // the pilot banked 45 degrees, even with a fixed distance to the tree.
+    vec2 scale = vec2(2048.,${crownHeight}.);
+    vec2 dx = dFdx(uv) * scale, dy = dFdy(uv) * scale;
+    vec2 span2 = dx * dx + dy * dy;
+    float lod = min(5., .5 * log2(max(1., 1.12 * max(span2.x,span2.y))));
     return textureLod(atlas, uv, lod);
   }
   vec4 foliage(vec4 texel, float visibility) {

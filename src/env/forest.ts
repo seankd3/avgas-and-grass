@@ -472,6 +472,9 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
   const { cover: plants, log: wood } = groundModels()
   const cover = plants.map((g) => batch(g, ground, capacity))
   const logs = batch(wood, ground, 121)
+  // Fallen timber is solid, unlike the crossed leaf sprays. It can cast
+  // directly into the existing near map without an alpha-cutout pass.
+  logs.castShadow = logs.receiveShadow = true
   const alder = batch(models[species.alder.start], ground, 121 * 6)
   const willow = batch(models[species.willow.start], ground, 121 * 6)
   const scatter = groundPlots(surface, cover, logs, alder, willow)

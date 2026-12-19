@@ -1891,7 +1891,9 @@ function frame(now: number) {
   if (mode === 'home') footer()
   const worldStart = performance.now()
   const simMs = worldStart - simStart
-  world.update(camera, aircraftModel.root.position)
+  // The local shadow map covers only 36 m either side of its focus.
+  // Take it with the pilot when the parked Cub is left behind.
+  world.update(camera, mode === 'walk' ? camera.position : aircraftModel.root.position)
   // The Super Cub's sound: engine, prop, wind, gear and stall warning, panned with the pilot's head.
   audioState.power = p.throttle
   audioState.speed = p.speed

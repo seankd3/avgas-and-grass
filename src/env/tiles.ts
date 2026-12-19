@@ -87,14 +87,10 @@ export function stream(
     const key = ((bx * 4096 + bz) * 2) + (fine ? 1 : 0)
     let bucket = terrainBuckets.get(key)
     if (!bucket) {
-      const half = span * 0.5
       const cx = (bx + 0.5) * span
       const cz = (bz + 0.5) * span
-      const sphere = new T.Sphere(
-        new T.Vector3(cx, 800, cz),
-        Math.hypot(half, half, 2600),
-      )
-      const pool = fixedTilePool(material, patchVerts, patchIndicesCount, terrainAttrs, fine ? 32 : 16, sphere)
+      // The distant canopy in the terrain vertex shader lifts vertices by up to 11 m.
+      const pool = fixedTilePool(material, patchVerts, patchIndicesCount, terrainAttrs, fine ? 32 : 16, 11)
       pool.mesh.receiveShadow = true
       pool.mesh.renderOrder = 1
       pool.mesh.layers.enable(reflectLayer)

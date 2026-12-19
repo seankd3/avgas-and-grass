@@ -45,9 +45,22 @@ function populate(surface: Surface, obstacles: Obstacle[]) {
 
 // Let each LOD reach full MSAA coverage before its neighbour recedes.
 // Both write depth, so the overlap cannot reveal the ground through a crown.
+const sprayReach = 168
 const fade = `smoothstep(24., ${nearEnd}., distance(cameraPosition, instanceMatrix[3].xyz))`
 export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, previousTime: T.IUniform<number>) {
   const mat = new T.MeshBasicMaterial({ map: crowns, alphaToCoverage: true, side: T.DoubleSide })
+  // Every stand shares this geometry. Select the range at each draw, including
+  // reflections, so a distant cell cannot leave the next near cell cropped.
+  // The first quad is the crown. Beyond sprayReach the vertex shader would
+  // send all twelve remaining vertices to the same point outside the clip.
+  const eye = new T.Vector3()
+  const bounds = new T.Sphere()
+  mat.onBeforeRender = (_, _scene, camera, geometry, object) => {
+    const sphere = object instanceof T.InstancedMesh && object.boundingSphere
+    const distant = sphere && bounds.copy(sphere).applyMatrix4(object.matrixWorld)
+      .distanceToPoint(eye.setFromMatrixPosition(camera.matrixWorld)) > sprayReach + 1
+    geometry.setDrawRange(0, distant ? 6 : Infinity)
+  }
   temporalSurface(mat, { previousPosition: 'priorCrown', reactive: .015 })
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.previousWind = previousTime
@@ -81,14 +94,14 @@ export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, prev
       float w=instanceMatrix[0].x, h=instanceMatrix[1].y;
       float reach=min(${crownRange}.,${farBase}.+h*${metresPerHeight}.);
       bool spray=normal.y<.5;
-      if(dist<=24. || dist>=reach || (spray && (dist>=168. || id>=14.))) {
+      if(dist<=24. || dist>=reach || (spray && (dist>=${sprayReach}. || id>=14.))) {
         gl_Position=vec4(2.,2.,2.,1.);
         return;
       }
       // Match the real tree's rotation through the close transition.
       float angle=fract(instanceColor.r)*8.;
       mat2 rotate=mat2(cos(angle),-sin(angle),sin(angle),cos(angle));
-      float relief=1.-smoothstep(86.,168.,dist);
+      float relief=1.-smoothstep(86.,${sprayReach}.,dist);
       float fade=${fade};
       visibility=smoothstep(0.,.56,fade)*(1.-smoothstep(.52*reach,reach,dist));
       if(visibility<.03) {

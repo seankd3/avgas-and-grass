@@ -4,6 +4,7 @@ export type AttrSpec = readonly [name: string, itemSize: number]
 
 export type FixedTileHandle = {
   slot: number
+  bounds: T.Box3
   activePos: number
   localIndices: T.TypedArray
   visible: boolean
@@ -18,8 +19,11 @@ export function fixedTilePool(
   slotIndices: number,
   attrs: readonly AttrSpec[],
   initialCapacity = 64,
-  boundingSphere?: T.Sphere,
+  maxLift = 0,
 ) {
+  const boundingSphere = new T.Sphere()
+  const activeBounds = new T.Box3()
+  let boundsDirty = false
   let capacity = initialCapacity
   let arrays: Record<string, Float32Array> = {}
   let indexArray = new Uint32Array(capacity * slotIndices)
@@ -49,7 +53,7 @@ export function fixedTilePool(
     })
     g.setIndex(indexAttr)
     g.setDrawRange(0, activeCount * slotIndices)
-    if (boundingSphere) g.boundingSphere = boundingSphere
+    g.boundingSphere = boundingSphere
     if (!fresh && geometry) geometry.dispose()
     geometry = g
   }
@@ -65,7 +69,6 @@ export function fixedTilePool(
 
   buildGeometry(true)
   const mesh = new T.Mesh(geometry!, material)
-  mesh.frustumCulled = !!boundingSphere
   mesh.matrixAutoUpdate = false
   mesh.matrixWorldAutoUpdate = false
   mesh.visible = false
@@ -118,7 +121,8 @@ export function fixedTilePool(
         a.needsUpdate = true
       }
     }
-    const handle: FixedTileHandle = { slot, activePos: -1, localIndices, visible: false }
+    const bounds = new T.Box3().setFromArray(data.position)
+    const handle: FixedTileHandle = { slot, bounds, activePos: -1, localIndices, visible: false }
     if (visible) setVisible(handle, true)
     return handle
   }
@@ -126,6 +130,7 @@ export function fixedTilePool(
   function setVisible(handle: FixedTileHandle, visible: boolean) {
     if (handle.visible === visible) return
     handle.visible = visible
+    boundsDirty = true
     if (visible) {
       const pos = activeCount++
       activeHandles[pos] = handle
@@ -161,6 +166,15 @@ export function fixedTilePool(
   }
 
   function flush() {
+    // Bound only the submitted slots. Cached parent tiles and empty capacity
+    // must not keep an entire valley in the camera and reflection frusta.
+    if (boundsDirty) {
+      activeBounds.makeEmpty()
+      for (let i = 0; i < activeCount; i++) activeBounds.union(activeHandles[i]!.bounds)
+      activeBounds.max.y += maxLift
+      activeBounds.getBoundingSphere(boundingSphere)
+      boundsDirty = false
+    }
     if (dirtyMin === Infinity) {
       geometry.setDrawRange(0, activeCount * slotIndices)
       mesh.visible = activeCount > 0
@@ -199,6 +213,10 @@ export function fixedTilePool(
     const itemSize = attrObjs[name].itemSize
     const offset = handle.slot * slotVerts * itemSize
     arrays[name].set(src, offset)
+    if (name === 'position') {
+      handle.bounds.setFromArray(src)
+      if (handle.visible) boundsDirty = true
+    }
     if (attrUploaded[name]) {
       const a = attrObjs[name]
       a.addUpdateRange(offset, slotVerts * itemSize)

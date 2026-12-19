@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { altitude, feeder, headwaters, smooth, type Source } from '../../land'
+import { altitude, feeder, headwaters, type Source } from '../../land'
+import { smooth } from '../../math'
 import { sunlight } from '../weather'
 
 const gravity = 9.8

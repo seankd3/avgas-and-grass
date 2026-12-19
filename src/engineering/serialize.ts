@@ -10,7 +10,7 @@ import {
 import type { Pose } from './math'
 
 export const ASSEMBLY_FORMAT = 'gravel-and-gasoline/assembly'
-export const ASSEMBLY_VERSION = 1
+const ASSEMBLY_VERSION = 1
 
 type SPart = { type: string; params: Record<string, ParamValue> }
 type SPose = { position: [number, number, number]; quaternion: [number, number, number, number] }

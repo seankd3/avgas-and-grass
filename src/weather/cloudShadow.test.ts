@@ -1,4 +1,3 @@
-// @ts-ignore Browser project excludes Node typings. Only the offline compiler uses this import.
 import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
@@ -6,7 +5,7 @@ import { cabinLighting } from '../cockpit/lighting'
 import { branchMaterial } from '../env/forest'
 import { weather } from '../env/weather'
 import { fragmentShader, vertexShader } from '../env/water/shader'
-import { smooth } from '../land'
+import { smooth } from '../math'
 import { shadowSampling } from './cloudShadow'
 import { cloudCoverage } from './clouds'
 

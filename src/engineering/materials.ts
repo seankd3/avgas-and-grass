@@ -41,7 +41,7 @@ export type MaterialId =
 
 export type MaterialFamily = 'metal' | 'wood' | 'elastomer' | 'polymer' | 'fibre'
 
-export type Material = {
+type Material = {
   readonly id: MaterialId
   readonly name: string
   readonly family: MaterialFamily
@@ -216,7 +216,7 @@ export function material(id: MaterialId): Material {
   return MATERIALS[id]
 }
 
-export type MaterialAtTemp = Material & {
+type MaterialAtTemp = Material & {
   readonly tempC: number
   /** Linear thermal strain from 20 °C: negative is contraction. */
   readonly thermalStrain: number

@@ -1,18 +1,6 @@
 import * as T from 'three'
-import {
-  altitude,
-  apron,
-  bank,
-  barren,
-  clamp,
-  noise,
-  random,
-  river,
-  smooth,
-  stripDistance,
-  strips,
-  waterWidth,
-} from '../land'
+import { altitude, apron, bank, barren, noise, random, river, stripDistance, strips, waterWidth } from '../land'
+import { clamp, smooth } from '../math'
 import { clearFootprint, dryVertex } from './alpine/footprint'
 import { nearSupply } from '../places/settlements'
 import { barDeposit } from './water/barSurface'

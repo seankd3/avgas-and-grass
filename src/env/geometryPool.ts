@@ -1,6 +1,6 @@
 import * as T from 'three'
 
-export type AttrSpec = readonly [name: string, itemSize: number]
+type AttrSpec = readonly [name: string, itemSize: number]
 
 export type FixedTileHandle = {
   slot: number

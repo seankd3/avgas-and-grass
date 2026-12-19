@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { river, smooth } from '../../land'
+import { river } from '../../land'
+import { smooth } from '../../math'
 import { lowStage } from '../../wilderness/seasons'
 import { patch } from '../patch'
 import { channelGeometry, surfaceCurrent } from './channel'

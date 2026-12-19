@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { loft, type Point } from '../airframe/skin'
-import { blend, smooth } from '../land'
+import { blend, smooth } from '../math'
 import { mesh } from '../shapes'
 import { dye, sew } from './clothing'
 

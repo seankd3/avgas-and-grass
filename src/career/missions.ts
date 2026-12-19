@@ -1,6 +1,6 @@
 // Routine paid work: the economic backbone. Each day's board is generated from the career seed,
 // so the same career always sees the same slips.
-import { customers, type CustomerId } from './cast'
+import type { CustomerId } from './cast'
 import { at, day as dayOf } from './clock'
 import { fare, type Quote } from './economy'
 import { cub, maxTakeoffKg, usefulPayload, type Equipment } from './loadsheet'
@@ -63,7 +63,7 @@ export const firstNames = ['Dale', 'Gary', 'Wes', 'Earl', 'Norm', 'Curt', 'Lyle'
   'Linda', 'Carol', 'Darlene', 'Sue', 'Joanne', 'Marlys', 'Pete', 'Arnie', 'Randy', 'Glen']
 export const lastNames = ['Whitcomb', 'Lunde', 'Pruitt', 'Hagen', 'Sorensen', 'Tulley', 'Ostrander', 'Kessler', 'Brandt',
   'McAllister', 'Fenske', 'Iverson', 'Dahlquist', 'Petrie', 'Gustafson', 'Rasmussen', 'Nicolai', 'Esai', 'Demientieff']
-export const person = (r: Rng) => pick(r, firstNames) + ' ' + pick(r, lastNames)
+const person = (r: Rng) => pick(r, firstNames) + ' ' + pick(r, lastNames)
 
 export interface Context {
   seed: number
@@ -84,13 +84,13 @@ export function tripCapacity(from: Place, kit: Equipment) {
   return Math.max(40, Math.min(usefulPayload(fuelL, kit), byStrip, byCabin))
 }
 
-export function difficulty(p: Place) {
+function difficulty(p: Place) {
   const short = Math.max(0, Math.min(0.4, (320 - p.length) / 450))
   const rough = { tundra: 0.18, sand: 0.18, rock: 0.15, ice: 0.1, snow: 0.12, grass: 0.06, dirt: 0.05, gravel: 0, paved: 0, water: 0 }[p.surface]
   return 1 + short + rough
 }
 
-export function chooseDest(r: Rng, places: readonly Place[], types: readonly PlaceType[], not: Place) {
+function chooseDest(r: Rng, places: readonly Place[], types: readonly PlaceType[], not: Place) {
   const ok = places.filter((p) => p !== not && usable(p) && !p.home)
   const fit = ok.filter((p) => types.includes(p.type))
   return fit.length ? pick(r, fit) : ok.length ? pick(r, ok) : undefined
@@ -344,9 +344,6 @@ export function returnLeg(job: Job, now: number, serial: number, ctx: Context, p
     notes: [`${people.map((p) => p.name).join(', ')} waiting at ${from.name}.`, 'Do not leave them out there.'],
   }
 }
-
-export const describeCustomer = (c: CustomerId) => customers[c].name
-export const totalKg = (job: Job) => job.cargo.reduce((s, c) => s + c.kg, 0)
 
 // Monday's standing order. Both outbound loads leave home together. The second
 // customer has a return shipment ready only after signing for the supplies.

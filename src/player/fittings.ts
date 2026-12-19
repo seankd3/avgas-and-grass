@@ -1,6 +1,5 @@
 import * as T from 'three'
 import { anchors, type Point } from './anchors'
-import type { Materials } from './models'
 
 // What the player handles on the aircraft itself: the airplane's own clamshell door (opened and
 // closed through its two hinged panels), a glow on the door handle and fuel caps when they are
@@ -10,7 +9,7 @@ export type Doors = { doorUpper: T.Object3D; doorLower: T.Object3D }
 // Fully open: the window swings up under the wing, the lower half drops (see src/airframe/door.ts).
 const fullyOpen = { upper: 1.49, lower: -1.68 }
 
-export function fittings(root: T.Object3D, m: Materials, doors: Doors) {
+export function fittings(root: T.Object3D, doors: Doors) {
   const group = new T.Group()
   group.name = 'onfoot-fittings'
   root.add(group)
@@ -110,4 +109,3 @@ export function fittings(root: T.Object3D, m: Materials, doors: Doors) {
     },
   }
 }
-export type Fittings = ReturnType<typeof fittings>

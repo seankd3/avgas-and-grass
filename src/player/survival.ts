@@ -6,6 +6,8 @@
 // shiver, the breath, the heavy legs, the drifting sight and the frost at the edge of sight come
 // from these numbers (see cues()). Headless and pure.
 
+import { clamp, smooth } from '../math'
+
 export type Survival = {
   /** How soaked the clothing is, 0 dry to 1 wet through. */
   readonly wetness: number
@@ -57,11 +59,6 @@ export const sheltered = (airTempC: number): Exposure => ({
   airTempC, windMs: 0, rain: 0, snow: 0, immersion: 0, waterTempC: airTempC, radiantWm2: 0, activity: 0,
 })
 
-const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v))
-const smooth = (a: number, b: number, x: number) => {
-  const t = clamp((x - a) / (b - a))
-  return t * t * (3 - 2 * t)
-}
 const finite = (v: number | undefined, fallback: number) => (Number.isFinite(v) ? (v as number) : fallback)
 
 // The body as stepped: a field that is not a real number reads as a rested, dry, normal body's.
@@ -184,7 +181,7 @@ export function cues(s: Survival, e: Pick<Exposure, 'airTempC' | 'radiantWm2'> &
   const sprint = (1 - winded) * (1 - smooth(35.8, 34.5, b.coreTempC))
   return { shiver, breath, breathRate, heave, frost, steam, tremor, stiffness, winded, pace, sprint }
 }
-export type Cues = ReturnType<typeof cues>
+type Cues = ReturnType<typeof cues>
 /** The cues of a warm, rested body. */
 export const rested = (): Cues => cues(fresh(), { airTempC: 20, radiantWm2: 0 })
 

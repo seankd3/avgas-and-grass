@@ -7,7 +7,7 @@ import {fuelled} from './power'
 // brace over it carries a third of the sound part's load until a storm asks for more. Headless and pure.
 
 import {
-  type CompiledAssembly, createMachineRuntime, type Env, type LoadReport, type MachineRuntime, type Probe, rotate, STANDARD_GRAVITY, type Vec3,
+  createMachineRuntime, type Env, type LoadReport, type MachineRuntime, type Probe, rotate, STANDARD_GRAVITY, type Vec3,
 } from '../engineering'
 import type { Season } from '../wilderness/seasons'
 import type { Plant } from './plant'
@@ -17,9 +17,9 @@ import { type ElectricalCondition, type StructuralDamage, assemblyOf, isStructur
 
 const SIGMA = 5.670374e-8
 /** Longest interval one machine step advances, s (a frame hitch must not leap an hour of physics). */
-export const MAX_STEP_S = 0.25
+const MAX_STEP_S = 0.25
 /** Sub-step the machines are integrated at, s. */
-export const SUBSTEP_S = 0.05
+const SUBSTEP_S = 0.05
 
 export type Weather = Pick<Env, 'ambientTempC' | 'windSpeedMs' | 'sunIrradiance'> & Partial<Pick<Env, 'snowLoadPa'>>
 
@@ -85,10 +85,10 @@ export type Reading = {
 }
 
 /** A hot thing in the world: where it is and the heat it radiates, W. */
-export type Emitter = { readonly build: string; readonly path: string; readonly at: Vec3; readonly radiantW: number; readonly surfaceC: number }
+type Emitter = { readonly build: string; readonly path: string; readonly at: Vec3; readonly radiantW: number; readonly surfaceC: number }
 
 /** Inside a shelter: its air temperature, and the build. */
-export type Shelter = { readonly build: string; readonly airTempC: number }
+type Shelter = { readonly build: string; readonly airTempC: number }
 
 type Live = { readonly build: PlacedBuild; readonly rt: MachineRuntime; lag: number; env: Weather; readonly damage: Map<string, StructuralDamage> }
 

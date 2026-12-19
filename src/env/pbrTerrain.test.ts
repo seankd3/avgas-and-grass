@@ -1,7 +1,6 @@
-// @ts-ignore Node typings are omitted from the browser project.
 import { existsSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { blend, clamp, smooth } from '../land'
+import { blend, clamp, smooth } from '../math'
 import { slabs } from './alpine/material'
 import terrainSource from './terrain.ts?raw'
 import { buildReliefBytes } from './fields'

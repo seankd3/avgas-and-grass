@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { altitude, headwaters, smooth } from '../../land'
+import { altitude, headwaters } from '../../land'
+import { smooth } from '../../math'
 import { cascadeGeometry, cascades, fallForm } from './cascades'
 
 const falls = headwaters.filter((source) => source.rise > 0)

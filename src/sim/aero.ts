@@ -24,7 +24,7 @@ export type Surfaces = {
   trim: number // −1 nose down to 1 nose up
 }
 
-export type AeroInput = {
+type AeroInput = {
   velocity: V3 // the centre of gravity's velocity through the air, body frame (forward, up, right)
   rates: V3 // body angular velocity: (roll right, yaw left, pitch up), rad/s
   cg: V3
@@ -49,16 +49,16 @@ export type AeroOutput = {
 
 // Control travels (TCDS 1A2): elevator 25° up and 15° down, aileron 18° each way, rudder 25° each way
 // (PA-18 "150"), flaps to 50°, the stabiliser 2½° up and 4° down.
-export const travel = { elevatorUp: 25 * DEG, elevatorDown: 15 * DEG, aileron: 18 * DEG, rudder: 25 * DEG, stabUp: 2.5 * DEG, stabDown: 4 * DEG }
+const travel = { elevatorUp: 25 * DEG, elevatorDown: 15 * DEG, aileron: 18 * DEG, rudder: 25 * DEG, stabUp: 2.5 * DEG, stabDown: 4 * DEG }
 
 // The flap lever's travel to degrees as the drawn flap moves (src/airframe/controls.ts): 15° a notch
 // third, 50° at full.
-export const flapDegrees = (lever: number) => 15 * 3 * lever + 5 * Math.max(0, 3 * lever - 2)
+const flapDegrees = (lever: number) => 15 * 3 * lever + 5 * Math.max(0, 3 * lever - 2)
 
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 // The ground's image (McCormick): the induced angle at height h over span b falls by this factor.
-export const groundFactor = (h: number, b: number) => {
+const groundFactor = (h: number, b: number) => {
   const x = (16 * Math.max(0, h)) / b
   return (x * x) / (1 + x * x)
 }

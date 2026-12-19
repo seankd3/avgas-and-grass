@@ -1,6 +1,6 @@
 // Metres, seconds, +Z forward. Only plain state goes through the live reload snapshot.
 export const dogKg = 28
-export type Mode = 'aboard' | 'following' | 'exploring' | 'finding' | 'alert' | 'resting' | 'shaking'
+type Mode = 'aboard' | 'following' | 'exploring' | 'finding' | 'alert' | 'resting' | 'shaking'
 export type Point = { x: number; z: number }
 export type Ground = {
   height(x: number, z: number): number

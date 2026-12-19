@@ -33,7 +33,7 @@ export type Element = {
 export type WireRun = { readonly connection: string; readonly awg: number; readonly lengthM: number; readonly a: number; readonly b: number }
 
 // ── mechanical ──
-export type RotorMember = { readonly part: string; readonly sign: 1 | -1; readonly spec: Extract<MechanicalSpec, { kind: 'rotor' }> }
+type RotorMember = { readonly part: string; readonly sign: 1 | -1; readonly spec: Extract<MechanicalSpec, { kind: 'rotor' }> }
 export type Group = { readonly id: number; readonly members: readonly RotorMember[]; readonly axis: Vec3; readonly inertia: number; readonly weightN: number }
 export type Coupling = {
   readonly connection: string
@@ -358,4 +358,3 @@ export function buildModel(compiled: CompiledAssembly): MachineModel {
   }
 }
 
-export { key as terminalKey }

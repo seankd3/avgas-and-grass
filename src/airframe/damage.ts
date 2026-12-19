@@ -1,7 +1,8 @@
 import * as T from 'three'
 import type { Plane } from '../flight'
 import { canvas, texture, type Finishes } from '../cockpit/materials'
-import { clamp, random, smooth } from '../land'
+import { random } from '../land'
+import { clamp, smooth } from '../math'
 import { propeller as disc } from '../sim/gear'
 import type { Dent, State } from '../sim/damage'
 

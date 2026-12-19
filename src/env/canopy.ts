@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { noise, random, smooth } from '../land'
+import { noise, random } from '../land'
+import { smooth } from '../math'
 
 export function canopy(x: number, z: number) {
   return (

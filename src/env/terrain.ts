@@ -14,7 +14,6 @@ import type { WaterPool } from './river'
 import { barFrame, barShore } from './water/barSurface'
 import { succession } from './flora/succession'
 import { muskegBog, muskegFloor, muskegPool } from './flora/muskeg'
-export { canopy } from './canopy'
 
 // Standalone terrain builds have no regional data module. Vite resolves
 // this optional provider at build time, without a network request.

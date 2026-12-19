@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { smooth } from '../land'
+import { smooth } from '../math'
 import { visibility as viewVisibility } from '../render/post/occlusion'
 import { reflectLayer } from '../render/reflection'
 import type { SkyClock } from '../sky/clock'

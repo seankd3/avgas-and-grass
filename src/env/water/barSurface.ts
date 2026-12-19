@@ -1,4 +1,5 @@
-import { braidAxis, braidCenters, braidMouth, braids, smooth } from '../../land'
+import { braidAxis, braidCenters, braidMouth, braids } from '../../land'
+import { smooth } from '../../math'
 export { braidAxis, braidMouth, braids }
 
 // GLSL float literals. Negatives get parentheses so `x-${f(-1)}` never

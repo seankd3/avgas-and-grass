@@ -48,7 +48,7 @@ export class Controls {
   locked = false
 
   constructor(
-    private canvas: HTMLCanvasElement,
+    canvas: HTMLCanvasElement,
     private active: () => boolean,
     onUnlock: () => void,
   ) {

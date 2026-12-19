@@ -1,7 +1,7 @@
 import { placesFrom, type StripLike } from '../places'
 
 // A world like the one the map team is building: a base and a spread of named places.
-export const strips: StripLike[] = [
+const strips: StripLike[] = [
   { name: 'Spruce Creek', x: 0, z: -190, length: 500, width: 34, y: 8 },
   { name: 'Otter Bar', x: 110, z: -2470, length: 410, width: 36, y: 3.8 },
   { name: 'Nikolai Village', type: 'village', surface: 'gravel', x: 1800, z: -900, length: 600, width: 30, y: 40 },

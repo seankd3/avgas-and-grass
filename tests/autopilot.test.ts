@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Plane, ft, kt, rad, step, type Controls } from '../src/flight'
-import { clamp } from '../src/land'
+import { clamp } from '../src/math'
 import { createKeys, createPilot, type Hud, type Inputs } from './autopilot.mjs'
 
 // The browser tests fly the real game with this pilot through the keyboard or a gamepad. Fly it

@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { clamp, random, smooth } from '../../land'
+import { random } from '../../land'
+import { clamp, smooth } from '../../math'
 
 // Seamless stratified fractured rock. RG store the surface gradient, B stores
 // crevice/bedding cavity AO, and A stores mineral/strata lithology. Used both

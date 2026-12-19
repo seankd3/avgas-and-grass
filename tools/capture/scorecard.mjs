@@ -211,7 +211,7 @@ async function openReadyPage(browser, url, width, height) {
   return { page, errors }
 }
 
-async function applyView(page, name, view, scale, warmupFrames) {
+async function applyView(page, view, scale, warmupFrames) {
   await page.evaluate(
     ({ view, scale }) => {
       const gg = window.__gg
@@ -274,7 +274,7 @@ async function runShots(browser, opts) {
     for (const name of opts.views) {
       const view = VIEWS[name]
       if (!view) throw new Error(`Unknown view: ${name}`)
-      await applyView(page, name, view, opts.scale, opts.warmup)
+      await applyView(page, view, opts.scale, opts.warmup)
       await page.evaluate(() => window.__gg.stage.record(true))
       await page.evaluate(() => window.__gg.stage.waitFrames(30))
       const raw = await page.evaluate(() => window.__gg.stage.record(false))
@@ -354,7 +354,7 @@ export async function runAbba(browser, opts) {
           for (const name of opts.views) {
             const view = VIEWS[name]
             if (!view) throw new Error(`Unknown view: ${name}`)
-            await applyView(page, name, view, opts.scale, opts.warmup)
+            await applyView(page, view, opts.scale, opts.warmup)
             await page.evaluate(() => window.__gg.stage.record(true))
             await page.evaluate((n) => window.__gg.stage.waitFrames(n), opts.frames)
             const raw = await page.evaluate(() => window.__gg.stage.record(false))

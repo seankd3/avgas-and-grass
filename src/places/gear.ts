@@ -2,7 +2,7 @@ import * as T from 'three'
 import { turned } from './hardware'
 import { altitude, localPoint, random } from '../land'
 import { finish as f } from './materials'
-import { black, cream, iron, red, sides, timber, type Parts, Yard } from './yard'
+import { cream, iron, red, sides, timber, type Parts, Yard } from './yard'
 
 // The cover pulls tight at the lashings, slack between them. Wrap the
 // cut edge down over the load so it can be seen from below at the sides.

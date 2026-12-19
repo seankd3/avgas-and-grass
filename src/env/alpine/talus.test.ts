@@ -1,6 +1,4 @@
-// @ts-ignore Node typings are omitted from the browser project.
 import { readFile } from 'node:fs/promises'
-// @ts-ignore Node typings are omitted from the browser project.
 import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { expect, it } from 'vitest'

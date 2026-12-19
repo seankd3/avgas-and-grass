@@ -251,7 +251,7 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
     (a, v) => new T.Vector3(x + a, 1.46 + v, z - 0.497),
     new T.Vector3(0, 0, 1),
     [1.48, 0.42],
-    (a, v) => 0.12 + 0.6 * Math.max(0, -v / 0.21) ** 2,
+    (_, v) => 0.12 + 0.6 * Math.max(0, -v / 0.21) ** 2,
     Math.round(x * 11 + z * 5) + 1,
   )
   const roof = new T.BoxGeometry(1.88, 0.096, 1.23, 10, 1, 6)

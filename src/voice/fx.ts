@@ -2,7 +2,7 @@
 // aviation set, driven a little into the transmitter's limiter and squeezed by its compressor;
 // the static bed, key-up click and squelch tail are the receiver's (career/radio.ts). On the
 // intercom a passenger is cleaner but still headset-narrow. In person a voice is left alone.
-export type Path = 'vhf' | 'intercom' | 'air'
+type Path = 'vhf' | 'intercom' | 'air'
 
 export function voiceChain(ctx: BaseAudioContext, path: Path) {
   const nodes: AudioNode[] = []
@@ -54,7 +54,7 @@ export function voiceChain(ctx: BaseAudioContext, path: Path) {
 }
 
 // tanh saturation, normalised so full scale stays full scale.
-export function saturation(k: number, n = 1024) {
+function saturation(k: number, n = 1024) {
   const curve = new Float32Array(n)
   for (let i = 0; i < n; i++) {
     const x = (i / (n - 1)) * 2 - 1

@@ -14,7 +14,6 @@ import type { WheelContact } from './flight'
 import type { SurfaceKind } from './surface'
 import { controls, outputs, wheelSuffixes, processorName, workletSource, type Control } from './audio/synth'
 
-export type { Bus } from './audio/mixer'
 export type { Pose } from './audio/space'
 
 /** Everything the airplane's sound follows. Only `power` and `speed` are required. */

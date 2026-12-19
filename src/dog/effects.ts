@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { clamp } from '../land'
+import { clamp } from '../math'
 
 const capacity = 96
 

@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { clamp, random } from '../land'
+import { random } from '../land'
+import { clamp } from '../math'
 
 // One pattern for both gloves. The fingers occupy the lower half of the
 // atlas, the gauntlet and back the upper half. V follows the joint stations.

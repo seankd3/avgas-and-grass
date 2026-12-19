@@ -14,11 +14,6 @@ import { createState, type FailureEvent, type MachineState } from './state'
 import { evaluateLoads, type LoadReport } from './structure'
 import { stepThermal } from './thermal'
 
-export { stepControls } from './controls'
-export { stepElectrical } from './electrical'
-export { stepMechanical } from './mechanical'
-export { stepThermal } from './thermal'
-
 export type Probe = {
   readonly path: string
   readonly name: string
@@ -69,7 +64,7 @@ export type MachineRuntime = {
 export const MAX_SUBSTEPS_PER_STEP = 1_000_000
 
 /** Engines take finer sub-steps: a light crank gains a lot of speed in one firing stroke. */
-export const ENGINE_SUBSTEP_S = 0.002
+const ENGINE_SUBSTEP_S = 0.002
 
 export function createMachineRuntime(assembly: Assembly, opts: { maxSubstepS?: number; env?: Partial<Env> } = {}): MachineRuntime {
   if (opts.maxSubstepS !== undefined && (!Number.isFinite(opts.maxSubstepS) || opts.maxSubstepS <= 0))

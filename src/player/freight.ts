@@ -22,7 +22,7 @@ export type FreightPort = {
 }
 
 export type Place = 'world' | 'cargo' | 'carried'
-export type Step =
+type Step =
   | { do: 'create'; load: Load } // a load the on-foot layer has no item for yet, placed as the career has it
   | { do: 'stow'; load: Load } // aboard by the career's record, lying on the ground here
   | { do: 'unstow'; load: Load } // on the ground by the career's record, sitting in the cabin here
@@ -52,7 +52,7 @@ const stations: Record<Station, { at: [number, number, number]; hidden: boolean 
   baggage: { at: [0, -0.29, 1.22], hidden: false },
   pod: { at: [0, -0.6, 0.25], hidden: true },
 }
-export type Spot = { at: [number, number, number]; turn: boolean; hidden: boolean }
+type Spot = { at: [number, number, number]; turn: boolean; hidden: boolean }
 export function layout(stowed: readonly { id: string; station: Station; half: readonly [number, number, number] }[]) {
   const spots = new Map<string, Spot>()
   const piles: Record<Station, [number, number]> = { rear: [0, 0], baggage: [0, 0], pod: [0, 0] }

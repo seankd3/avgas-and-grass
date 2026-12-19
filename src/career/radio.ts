@@ -43,7 +43,7 @@ export interface People {
   intercom: AudioNode
   room: AudioNode
 }
-export interface RadioDeps {
+interface RadioDeps {
   altitude: (x: number, z: number) => number
   quiet?: () => boolean // false while the crew radio or the player is talking
   muted?: () => boolean
@@ -61,7 +61,7 @@ const maleNames = /\bmale|david|mark|daniel|alex|fred|george|ryan|guy|tom|aaron|
 const earshot = 40 // metres from where a person spoke
 const personWait = 90000 // ms a person's line waits for the player to be there
 
-export function segments(text: string, q: number, random: () => number): Segment[] {
+function segments(text: string, q: number, random: () => number): Segment[] {
   const words = text.split(/\s+/).filter(Boolean)
   const lose = Math.max(0, Math.min(0.75, (0.72 - q) * 1.3))
   const out: Segment[] = []

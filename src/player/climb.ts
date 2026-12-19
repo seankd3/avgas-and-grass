@@ -73,13 +73,13 @@ export function sample(keys: Key[], time: number): Pose {
     h01 = -2 * u ** 3 + 3 * u ** 2,
     h11 = u ** 3 - u ** 2
   // Tangents per second, zero at the first and last key so the move eases in and out.
-  const slope = (f: (k: Key) => number, a: Key, b: Key, c: Key, end: boolean) =>
+  const slope = (f: (k: Key) => number, a: Key, c: Key, end: boolean) =>
     end ? 0 : (f(c) - f(a)) / Math.max(1e-6, c.t - a.t)
   const value = (f: (k: Key) => number) =>
     h00 * f(k1) +
-    h10 * h * slope(f, k0, k1, k2, i === 0) +
+    h10 * h * slope(f, k0, k2, i === 0) +
     h01 * f(k2) +
-    h11 * h * slope(f, k1, k2, k3, i + 1 === n - 1)
+    h11 * h * slope(f, k1, k3, i + 1 === n - 1)
   return {
     p: [value((k) => k.p[0]), value((k) => k.p[1]), value((k) => k.p[2])],
     yaw: value((k) => k.yaw),

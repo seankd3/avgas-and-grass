@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { noise, random, smooth } from '../land'
+import { noise, random } from '../land'
+import { smooth } from '../math'
 
 export type Point = [number, number, number]
 // Longitudinal station, centre, half-width, half-depth, coat colour.

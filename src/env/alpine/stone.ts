@@ -1,5 +1,5 @@
 import type * as T from 'three'
-import { smooth } from '../../land'
+import { smooth } from '../../math'
 import { clearFootprint, dryVertex } from './footprint'
 
 export type Sink = {

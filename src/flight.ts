@@ -1,6 +1,7 @@
 import { baseline, type Season } from './wilderness/seasons'
 import { contact } from './wilderness/water'
-import { clamp, localPoint, runway, smooth, strips, worldBounds } from './land'
+import { localPoint, runway, strips, worldBounds } from './land'
+import { clamp, smooth } from './math'
 import { displacement, sampleSurface, type Surface } from './surface'
 import * as Gear from './sim/gear'
 import { g, tires, type Wheels } from './sim/gear'
@@ -40,7 +41,7 @@ export const neutral: Controls = { power: 0, pitch: 0, roll: 0, rudder: 0, brake
 type Vec = { x: number; y: number; z: number }
 // What the weather gives the airplane, all optional: the wind (a vector, or a field sampled at the
 // airplane), the temperature (°C) and pressure (Pa) where it is, and airframe ice (0 to 1).
-export type Weather = {
+type Weather = {
   wind?: Vec | ((x: number, y: number, z: number) => Vec)
   temperature?: number
   pressure?: number
@@ -87,13 +88,13 @@ const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI))
 // The stick's travel to the elevator's: a light expo, so that small corrections around the trimmed
 // attitude are fine on a gamepad's short stick while the full travel still reaches the stops.
 // (1 − e)·x + e·x³ with e 0.3, the RC curve Build Lab chose for a controller's stick.
-export const shapeStick = (x: number) => 0.7 * x + 0.3 * x * x * x
+const shapeStick = (x: number) => 0.7 * x + 0.3 * x * x * x
 // A gamepad stick stands for the pilot's pull, not the elevator's angle. The Cub's elevator is on
 // cables with no boost, so the air's load on it grows with speed and the same pull moves it less
 // the faster it flies: full deflection up to 55 kt, then as 55 kt / airspeed, down to half the
 // travel at 110 kt (judgement: chosen so the pitch rate a given stick gives stays about the same
 // at every speed, as the stick force per g does in the airplane and as the game felt before).
-export const stickFeel = (airspeed: number) => clamp(28.3 / Math.max(airspeed, 1), 0.5, 1)
+const stickFeel = (airspeed: number) => clamp(28.3 / Math.max(airspeed, 1), 0.5, 1)
 
 // The auto-coordination's gains, tuned on this model by rolling into and out of 30° banks with full
 // and part stick at 55 to 110 mph (tests/controls.test.ts): rudder per aileron and per roll rate

@@ -1,4 +1,5 @@
-import { altitude, bank, braidCenters, clamp, noise, random } from '../../land'
+import { altitude, bank, braidCenters, noise, random } from '../../land'
+import { clamp } from '../../math'
 import { inland, region } from '../../worldsim'
 import { nearPier } from '../alpine/footprint'
 import { nearSupply } from '../../places/settlements'

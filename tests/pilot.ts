@@ -1,5 +1,5 @@
 import { Plane, kt, neutral, step, type Controls } from '../src/flight'
-import { clamp } from '../src/land'
+import { clamp } from '../src/math'
 export const angle = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI))
 export function run(p: Plane, seconds: number, c: Partial<Controls>) {
   for (let i = 0; i < Math.round(seconds / step); i++) p.tick({ ...neutral, ...c })

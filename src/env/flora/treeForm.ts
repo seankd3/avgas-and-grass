@@ -5,7 +5,7 @@ import { random } from '../../land'
 // diameters. The near mesh and every impostor projection are built from
 // the same stations, so a silhouette survives the change of detail.
 export type Kind = 'white' | 'black' | 'birch' | 'aspen' | 'poplar' | 'alder' | 'willow' | 'snag'
-export type Point = [number, number, number]
+type Point = [number, number, number]
 // Tapered segments along a stem. The first `dark` segments take base bark.
 export type Limb = { points: Point[]; radii: number[]; sides: number; dark: number }
 export type Bough = {

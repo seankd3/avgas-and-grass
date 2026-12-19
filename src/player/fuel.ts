@@ -7,7 +7,7 @@ export const tankCapacity = TANK // each wing, from the aircraft's fuel system
 export const canCapacity = 20
 export const avgasKgPerL = 0.72
 export const pourRate = 1.5 // litres per second through the spout
-export const drumRate = 2.4 // litres per second from the drum pump
+const drumRate = 2.4 // litres per second from the drum pump
 
 export type Tanks = { left: number; right: number }
 

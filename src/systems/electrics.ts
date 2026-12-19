@@ -5,13 +5,15 @@
 // (ALT) that cuts in near 1,000 engine rpm, and the starter, lights, pitot heat
 // and radio drawing on the bus.
 
+import { clamp } from '../math'
+
 export const BATTERY = 412 // Wh: 33 Ah at 12.5 V
 const CRANK = 3000 // W the charged battery gives at 25 °C (about 250 A at 12 V)
 const ACCEPT = 250 // W it takes when flat, tapering as it fills
 const ALTERNATOR = 490 // W: 35 A at 14 V
 const CUT_IN = 950, // engine rpm where the alternator starts to give
   FULL_AT = 1500 // and where it reaches its rating
-export const BUS_VOLTS = 14 // only for the ammeter's scale
+const BUS_VOLTS = 14 // only for the ammeter's scale
 // Below about a third of its watts the starter solenoid chatters and the pinion won't turn the crank.
 export const STARTER_ENGAGE = 0.35
 
@@ -34,15 +36,15 @@ export type Electrics = { charge: number } // Wh in the battery
  * belt glazed by slipping, so it carries less. `battery`: plates sulfated by standing discharged,
  * so it holds and gives less.
  */
-export type ElectricWear = { belt: number; battery: number }
+type ElectricWear = { belt: number; battery: number }
 
-export type Switches = {
+type Switches = {
   master: boolean // BATT
   alternator: boolean // ALT
   on: Record<Load, boolean>
 }
 
-export type Bus = {
+type Bus = {
   powered: boolean // the master closed and the battery or alternator holding the bus up
   granted: number // share of every load's request it got, 0..1
   alternator: number // W given
@@ -69,20 +71,18 @@ export const dead = (): Bus => ({
 // still there; the cold battery just can't give the bottom of it until it warms.
 const chill = (celsius: number) => Math.min(1, Math.max(0, (25 - celsius) / 43))
 
-const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
-
 /** What the battery holds when full, Wh: sulfated plates hold up to 70 % less. */
 export function capacity(wear?: ElectricWear) {
   return BATTERY * (1 - 0.7 * clamp(wear?.battery ?? 0))
 }
 
 /** The charge the battery can give at this temperature, Wh. */
-export function usable(e: Electrics, celsius: number, wear?: ElectricWear) {
+function usable(e: Electrics, celsius: number, wear?: ElectricWear) {
   return Math.max(0, e.charge - capacity(wear) * 0.33 * chill(celsius))
 }
 
 /** What the battery can deliver now, W: less as it empties, as it chills and as it sulfates. */
-export function crankingWatts(e: Electrics, celsius: number, wear?: ElectricWear) {
+function crankingWatts(e: Electrics, celsius: number, wear?: ElectricWear) {
   const share = Math.min(1, e.charge / capacity(wear))
   return CRANK * Math.sqrt(share) * (1 - 0.5 * chill(celsius)) * (1 - 0.6 * clamp(wear?.battery ?? 0))
 }
@@ -99,13 +99,13 @@ export function restingVolts(e: Electrics, wear?: ElectricWear) {
 }
 
 /** The battery's internal resistance, ohm: higher cold, flat and sulfated. */
-export function resistance(e: Electrics, celsius: number, wear?: ElectricWear) {
+function resistance(e: Electrics, celsius: number, wear?: ElectricWear) {
   const v = restingVolts(e, wear)
   return (SAG * (1 - SAG) * v * v) / Math.max(1, crankingWatts(e, celsius, wear))
 }
 
 /** The battery's terminal voltage, V, giving `watts` (negative: taking them in). */
-export function terminalVolts(e: Electrics, celsius: number, watts: number, wear?: ElectricWear) {
+function terminalVolts(e: Electrics, celsius: number, watts: number, wear?: ElectricWear) {
   const v = restingVolts(e, wear),
     r = resistance(e, celsius, wear)
   if (watts <= 0) return v - (watts / v) * r

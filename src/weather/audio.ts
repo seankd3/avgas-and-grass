@@ -1,4 +1,4 @@
-import { clamp } from '../land'
+import { clamp } from '../math'
 import type { Atmosphere } from './atmosphere'
 
 // Hail on the airframe. Rain on the Plexiglas and fabric, and the wind, are synthesized with the

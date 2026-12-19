@@ -28,7 +28,8 @@ function parseArgs(argv) {
     3. Layer boundaries: domain/sim/world/render code never imports main.ts or live.ts;
        simulation modules stay decoupled from render/ and ui/.
     4. Browser storage access stays inside storage/entry modules.
-    5. Optional --base <ref> --allow <glob,...>: rejects changes outside owned paths.`)
+    5. Game code never touches Node built-ins or globals (tests may).
+    6. Optional --base <ref> --allow <glob,...>: rejects changes outside owned paths.`)
       process.exit(0)
     }
   }
@@ -124,9 +125,22 @@ const runtimeGraph = new Map()
 const headlessModules = new Set(['flight.ts', 'sim', 'career', 'engineering'])
 const browserStores = new Set(['localStorage', 'sessionStorage', 'indexedDB', 'caches'])
 const storageAllowed = new Set(['src/main.ts', 'src/live.ts', 'src/career/save.ts', 'src/workshop/main.ts'])
+const nodeGlobals = new Set(['process', 'Buffer', 'require', '__dirname', '__filename', 'global'])
+
+// An identifier that names a property or a declaration rather than reading a global.
+const declares = (node, parent) =>
+  (parent?.type === 'MemberExpression' && parent.property === node && !parent.computed) ||
+  (['Property', 'MethodDefinition', 'PropertyDefinition'].includes(parent?.type) && parent.key === node && !parent.computed) ||
+  parent?.type === 'TSPropertySignature' ||
+  parent?.type === 'TSMethodSignature' ||
+  parent?.type === 'FunctionDeclaration' ||
+  parent?.type === 'VariableDeclarator'
 
 function checkImport(file, specifier, eager) {
-  if (specifier.startsWith('node:')) return
+  if (specifier.startsWith('node:')) {
+    errors.push(`${file}: game code imports Node built-in "${specifier}"`)
+    return
+  }
   const pkgMatch = /^(@[^/]+\/[^/]+|[^./][^/]*)/.exec(specifier)
   if (pkgMatch) {
     const dep = pkgMatch[1]
@@ -210,17 +224,14 @@ for (const file of srcFiles) {
       !storageAllowed.has(file) &&
       !file.startsWith('src/record/') &&
       node.type === 'Identifier' &&
-      browserStores.has(node.name)
+      browserStores.has(node.name) &&
+      !declares(node, parent)
     ) {
-      const ignored =
-        (parent?.type === 'MemberExpression' && parent.property === node && !parent.computed) ||
-        (parent?.type === 'Property' && parent.key === node && !parent.computed) ||
-        parent?.type === 'TSPropertySignature' ||
-        parent?.type === 'FunctionDeclaration' ||
-        parent?.type === 'VariableDeclarator'
-      if (!ignored) {
-        errors.push(`${file}: direct browser storage access "${node.name}" outside save/live`)
-      }
+      errors.push(`${file}: direct browser storage access "${node.name}" outside save/live`)
+    }
+
+    if (node.type === 'Identifier' && nodeGlobals.has(node.name) && !declares(node, parent)) {
+      errors.push(`${file}: game code uses Node global "${node.name}"`)
     }
   })
 }

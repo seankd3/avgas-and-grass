@@ -30,7 +30,7 @@ import { viewModel } from './viewmodel'
 // The on-foot game: walking, looking, carrying, shooting, fueling, loading the aircraft and
 // climbing in and out of it. main.ts creates one per module instance and disposes it on a live
 // swap; everything that should survive the swap goes through snapshot() and restore().
-export type Deps = {
+type Deps = {
   scene: T.Scene
   root: T.Object3D // aircraftModel.root
   plane: Plane
@@ -64,7 +64,7 @@ export type Deps = {
   busy?: () => boolean
 }
 
-export type Hit = {
+type Hit = {
   point: T.Vector3
   normal: T.Vector3
   direction: T.Vector3
@@ -77,7 +77,7 @@ export type Hit = {
 }
 // Something that can be shot that is not in the on-foot physics world, like an animal. Targets
 // that can also be sighted give aim assist and the binocular lock something to work with.
-export type Target = { id: string; test(origin: T.Vector3, direction: T.Vector3, range: number): number | null } & Partial<Sighting>
+type Target = { id: string; test(origin: T.Vector3, direction: T.Vector3, range: number): number | null } & Partial<Sighting>
 
 type Place = 'world' | 'cargo' | 'carried'
 type Spec = { half: [number, number, number]; mass: number; name: string }
@@ -105,7 +105,7 @@ type SavedItem = {
   pos: number[]
   quat: number[]
 }
-export type Saved = {
+type Saved = {
   v: 1
   feet: number[]
   yaw: number
@@ -137,7 +137,7 @@ const move = { walk: 4.1, sprint: 6.6, crouch: 1.9, aim: 2.3, jump: 3.9, gravity
 export async function onFoot(d: Deps) {
   const mats = materials()
   const phys = await physics(d.obstacles, d.root, () => d.plane.season)
-  const fit = fittings(d.root, mats, d.doors)
+  const fit = fittings(d.root, d.doors)
   // Opening the door works the cockpit latch too: unlatched while open, latched once shut.
   const setDoor = (open: boolean) => {
     fit.set(open)
@@ -1189,7 +1189,6 @@ export async function onFoot(d: Deps) {
     for (const it of items.values()) if (it.place === 'world') phys.itemPose(it.id, it.mesh.position, it.mesh.quaternion)
   }
 
-
   function advanceTransition(dt: number) {
     const tr = transition!
     const total = tr.dir === 'in' ? climbTime.in : climbTime.out
@@ -1590,4 +1589,3 @@ export async function onFoot(d: Deps) {
   if (import.meta.env.DEV) debug.__onFoot = api
   return api
 }
-export type OnFoot = Awaited<ReturnType<typeof onFoot>>

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { bank, braidCenters, smooth } from '../../land'
+import { bank, braidCenters } from '../../land'
+import { smooth } from '../../math'
 import { barFrame, barShore, braidAxis, braidMouth, braids } from './barSurface'
 
 const spread = (z: number) =>

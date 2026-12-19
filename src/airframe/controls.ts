@@ -1,5 +1,5 @@
 import type { Controls, Plane } from '../flight'
-import { clamp } from '../land'
+import { clamp } from '../math'
 
 // During the flight-model transition some aircraft supply only pilot commands.
 // Use the actual linkage positions when physics already limits their travel.

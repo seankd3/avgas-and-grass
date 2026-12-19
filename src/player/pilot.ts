@@ -1,7 +1,7 @@
 import * as T from 'three'
 import type { CockpitControls, Contact } from '../cockpit/interaction'
 import { pilot } from '../cockpit/pilot'
-import { smooth } from '../land'
+import { smooth } from '../math'
 import { group } from '../shapes'
 import { anchors } from './anchors'
 import type { Grasp } from './glove'

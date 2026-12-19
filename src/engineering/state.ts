@@ -48,7 +48,7 @@ export type EngineRun = {
   symptom: string
 }
 
-export const restingEngine = (): EngineRun => ({
+const restingEngine = (): EngineRun => ({
   angle: 0,
   cycle: 0,
   on: false,

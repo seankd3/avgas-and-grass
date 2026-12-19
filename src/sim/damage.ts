@@ -10,7 +10,7 @@
 // to the force its structure holds, then yields, and the yield stays in it as a dent. That is the
 // light soft-body behaviour: a crumpled wingtip is shorter afterwards, a crushed nose sits lower.
 // Forces and positions use the flight model's body axes: forward, up, right (m, N).
-import { clamp, smooth } from '../land'
+import { clamp, smooth } from '../math'
 import { propeller as disc, wingtips, type Strut, type Wheels } from './gear'
 
 type V3 = [number, number, number]
@@ -112,7 +112,7 @@ export const points: Record<Point, Hard> = hard
 // about 22 kt; 8.00-6 standards at 24 psi need 44 kt. Lift and drag coefficients are judgement,
 // set so a tundra tyre skims at 50 kt and digs in at 15 (bush pilots skim rivers at near flying
 // speed; slow, the airplane noses over).
-export const waterDensity = 1000
+const waterDensity = 1000
 const pressure = { Tundra: 6, Standard: 24 } satisfies Record<Wheels, number>
 export const planingSpeed = (w: Wheels) => (9 * Math.sqrt(pressure[w])) / 1.94384 // m/s
 
@@ -144,7 +144,7 @@ export function waterForce(depth: number, v: V3, round: number, width: number, f
 }
 
 // ── What the damage does to the airplane ──────────────────────────────────────────────────────
-export type Effects = {
+type Effects = {
   drag: number // extra drag area, m²
   dragLeft: number // of which on each wing, for the yaw it brings
   dragRight: number
@@ -391,8 +391,8 @@ function tearing(s: State, t: Tracker, before: Record<Part, number>) {
 // airplane's pose and lets the contacts push on it. Mutates the damage state.
 // The bed under a point and the surface over it: the river's bed below sea level and the sea
 // level over it, a lake's or stream's bed and level inland, or the dry ground twice.
-export type Water = [bed: number, surface: number]
-export type Contact = {
+type Water = [bed: number, surface: number]
+type Contact = {
   world(b: V3): V3 // a body-axes offset to world axes
   position: V3 // the reference point, world
   velocity(arm: V3): V3 // world velocity of a point at world offset `arm` from the reference point
@@ -629,7 +629,7 @@ const shop: Record<Part, [number, number]> = {
   frame: [5200, 80], aileronLeft: [640, 8], aileronRight: [640, 8], elevator: [700, 9], rudder: [520, 7],
   windshield: [380, 4], doors: [300, 4], tankLeft: [600, 6], tankRight: [600, 6],
 }
-export const shopRate = 48 // $/h, as src/career/economy
+const shopRate = 48 // $/h, as src/career/economy
 export function estimate(s: State) {
   let cost = 0,
     hours = 0

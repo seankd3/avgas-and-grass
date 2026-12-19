@@ -295,7 +295,7 @@ export function readBuild(v: unknown): PlacedBuild | undefined {
   }
 }
 
-export function readStrip(v: unknown): CustomStrip | undefined {
+function readStrip(v: unknown): CustomStrip | undefined {
   if (!isObj(v) || !text(v.id) || !text(v.name, 40)) return
   if (![v.x, v.z, v.y, v.heading, v.lengthM, v.widthM].every(finite)) return
   const s = v as unknown as CustomStrip

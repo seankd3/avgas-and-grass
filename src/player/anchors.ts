@@ -7,8 +7,8 @@ import { jamb } from '../airframe/door'
 import { compile, toBody } from '../sim/parts/compile'
 
 export type Point = readonly [number, number, number]
-export type Box = { at: Point; half: Point }
-export type Rod = { a: Point; b: Point; r: number }
+type Box = { at: Point; half: Point }
+type Rod = { a: Point; b: Point; r: number }
 
 const { main, tail, track, width, radius, tailwheelRadius } = compile().gear
 const wheels: Point[] = [-track, track].map((x) => [x, main[1], -main[0]])

@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { smooth } from '../land'
+import { smooth } from '../math'
 import { box, group, mesh, rod, sphere } from '../shapes'
 import { loft, sheet, type Point } from '../airframe/skin'
 import type { Finishes } from './materials'

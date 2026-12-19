@@ -11,7 +11,7 @@ import * as print from './paper'
 import { block, canvasTexture, cylinder, paint, release, type Altitude, type Target } from './props'
 import { mix } from './rng'
 
-export interface Sheet {
+interface Sheet {
   mesh: T.Mesh
   draw(fn: (c: CanvasRenderingContext2D) => void): void
 }
@@ -475,4 +475,3 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
     },
   }
 }
-export type Office = ReturnType<typeof office>

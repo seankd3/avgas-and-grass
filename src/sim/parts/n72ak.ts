@@ -23,7 +23,7 @@ import { IN } from './units'
 
 export type Station = [arm: number, wl: number, bl: number]
 
-export type Mass = {
+type Mass = {
   name: string
   lb: number
   at: Station
@@ -54,7 +54,7 @@ export type Surface = {
   source: string
 }
 
-export type Blade = [rOverR: number, chordOverD: number, thicknessOverChord: number, pitchOverD: number]
+type Blade = [rOverR: number, chordOverD: number, thicknessOverChord: number, pitchOverD: number]
 
 export const datum = {
   // Where the TCDS datum, the wing's leading edge, sits in the game's body frame (metres forward

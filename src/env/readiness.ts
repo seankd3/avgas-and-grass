@@ -1,6 +1,6 @@
 // Count completed renders, never polls. A new view invalidates the previous
 // streak immediately, even before the first traversal at its new position.
-export type TextureStatus = 'pending' | 'ready' | 'failed'
+type TextureStatus = 'pending' | 'ready' | 'failed'
 
 export function sceneReadiness(surveyRequired: boolean) {
   let frames = 0

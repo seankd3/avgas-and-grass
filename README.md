@@ -47,7 +47,19 @@ The browser must expose the pad with its standard gamepad mapping. If audio stay
 
 Three.js draws the aircraft and procedural landscape. The flight model runs at 120 fixed steps per simulated second. It flies N72AK, a PA-18-150 Super Cub compiled from its parts list, by strip aerodynamics and a blade-element propeller, checked against the owner's handbook ([docs/FLIGHT-DYNAMICS.md](docs/FLIGHT-DYNAMICS.md)). Rapier queries check the airframe and walking player against obstacles. Terrain contact uses a shared height function. Wheel changes last for the current session. Best times are stored in the browser per direction and practice mode.
 
-This build covers one airplane and two strips. It has a tire swap, basic engine and wind audio, approximate collisions, and a limited walking area around the plane. Full aircraft assembly, structural damage, and weather are outside this prototype.
+The valley has ten strips, from the Spruce Creek base to a glacier, a sandbar and a beach (`src/land.ts`). Weather fronts move with the career clock. The airframe takes damage by part. The career runs Spruce Creek Air Service through autumn 1997.
+
+## Docs
+
+- [VISION.md](docs/VISION.md): design decisions, newest first.
+- [ROADMAP.md](docs/ROADMAP.md): tracks, quality bars and milestones.
+- [CAREER.md](docs/CAREER.md) and [STORY.md](docs/STORY.md): jobs, money, rescues and the story spine.
+- [FLIGHT-DYNAMICS.md](docs/FLIGHT-DYNAMICS.md): how the Cub is compiled and checked against the handbook.
+- [WORKSHOP.md](docs/WORKSHOP.md): building, field runs and remote workshops.
+- [VOICES.md](docs/VOICES.md): how the radio voices are rendered.
+- [TEMPORAL.md](docs/TEMPORAL.md): the optional temporal upscaling path (`?aa=taau`).
+- [BUILDLAB-LESSONS.md](docs/BUILDLAB-LESSONS.md): lessons carried over from Vehicle Build Lab.
+- [PLAYTEST-2026-12-14.md](docs/PLAYTEST-2026-12-14.md): an integration playtest report.
 
 ## Live play loop
 
@@ -64,6 +76,7 @@ Set up this machine once: `uv venv -p 3.12 ~/.local/share/gg-live/.venv && uv pi
 ## Verify
 
 - `npm test` exercises the flight model, landing surfaces, tires, obstacle collisions, reset and the full route.
-- `npm run build` type-checks and makes the production build.
+- `npm run build` type-checks every TypeScript file and makes the production build.
+- `npm run verify` checks imports, cycles and layer boundaries, and keeps Node APIs out of game code.
 - With the game running, set `CHROME` to a Chromium executable or install Playwright Chromium. Run `npm run playtest` to exercise keyboard and mouse actions, save dark-theme screenshots, and sample animation frame intervals under `artifacts/`. Set `ANGLE=vulkan` for a Vulkan headless GPU and `BASE_URL` for a different server. A short headless sample does not characterize an entire flight or native display performance.
 - Use `GAMEPAD=1 npm run playtest` for the Xbox path. The test supplies simulated Gamepad API values and uses the same rendering, collision checks and flight model as live play.

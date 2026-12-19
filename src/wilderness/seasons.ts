@@ -13,7 +13,7 @@ export const seasons = {
   winter: { riverStageM: 0, frozenLakes: true, seasonalTempBiasC: -22, snowlineShiftM: -640, foliageTint: 0xc7d4e3 },
 } as const
 export type SeasonName = keyof typeof seasons
-export const defaultSeason = 'autumn'
+const defaultSeason = 'autumn'
 export const lowStage = -0.35
 
 export function seasonModifiers(name: SeasonName = defaultSeason, lowWater = false) {

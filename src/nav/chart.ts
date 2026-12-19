@@ -2,7 +2,7 @@ import { strips, worldReady } from '../land'
 import { projection } from './course'
 
 export const chartGrid = projection(strips)
-export type Chart = { sheet: ImageBitmap; water: ImageBitmap }
+type Chart = { sheet: ImageBitmap; water: ImageBitmap }
 
 // The module is replaced with land.ts on a terrain edit. Share the print across
 // both instruments and reuse it on aircraft rebuilds.

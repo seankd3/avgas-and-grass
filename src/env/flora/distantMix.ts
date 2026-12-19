@@ -1,4 +1,5 @@
-import { noise, smooth } from '../../land'
+import { noise } from '../../land'
+import { smooth } from '../../math'
 import { species } from '../boughs'
 import { hardwoods, type Ecology } from '../ecology'
 

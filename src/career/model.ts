@@ -1,7 +1,7 @@
 // The career itself: clock, money, jobs, cargo, logbook, the airplane's condition and what the
 // world remembers. No three.js here, so it runs in tests and on the server alike. The 3D layer
 // feeds it samples and player actions and turns its events into props, paper and radio.
-import { callsign, cast, customers, shortCall, type CustomerId, type SpeakerId } from './cast'
+import { callsign, customers, shortCall, type CustomerId, type SpeakerId } from './cast'
 import { at, dark, day as dayOf, hour, spokenTime, startMinutes } from './clock'
 import {
   balance, compact, crashDamage, delivered as freshPlane, drumDose, equipment, isService, service, giveUpAfter, landingWear, openingBalance,
@@ -20,7 +20,9 @@ import { contaminate, healthy, readWear } from '../systems/maintenance'
 import type { Conditions } from '../weather/atmosphere'
 import { sampleFront, type FrontCue, type Station as WeatherStation } from '../weather/fronts'
 import { weatherReport, type Weather } from './chatter'
-import type { CustomStrip, PlacedBuild } from '../build/state'
+import type { Drive, Floor } from '../build/power'
+import type { CustomStrip, PackedCondition, PlacedBuild } from '../build/state'
+import type { AssemblyDocument } from '../engineering'
 
 // A scenario or a story chapter: both are built and played the same way.
 export const scenario = (id: string | undefined) => rescue(id) ?? chapter(id)
@@ -28,9 +30,9 @@ export const scenario = (id: string | undefined) => rescue(id) ?? chapter(id)
 export type Where = 'waiting' | 'pad' | 'aboard' | 'ground' | 'following' | 'delivered' | 'lost'
 export interface Cargo {
   /** A prefabricated workshop kit travels with the freight, independent of the drawing library. */
-  drive?: import('../build/power').Drive
-  condition?: import('../build/state').PackedCondition
-  drawing?: import('../engineering').AssemblyDocument
+  drive?: Drive
+  condition?: PackedCondition
+  drawing?: AssemblyDocument
   spec: CargoSpec
   at: Where
   x: number
@@ -108,7 +110,7 @@ export interface CareerState {
   pending: { id: string; at: number } | null
   story: StoryState
   // What the pilot has built in the field and the strips they have staked (src/build).
-  shopFloor?: import('../build/power').Floor
+  shopFloor?: Floor
   outfitSerial?: number
   builds: PlacedBuild[]
   customStrips: CustomStrip[]
@@ -171,7 +173,7 @@ export function freshState(seed: number): CareerState {
   }
 }
 
-export interface Options {
+interface Options {
   altitude: (x: number, z: number) => number
   crowd?: (x: number, z: number, r: number) => number
   // Where the n-th load waits at a place. The 3D layer may supply its own layout.
@@ -193,7 +195,7 @@ const deliverRadius = 80
 const findRadius = 10
 const maxActive = 3
 
-export function cargoForSpec(cargo: Record<string, Cargo>, jobId: string, specId: string): Cargo | undefined {
+function cargoForSpec(cargo: Record<string, Cargo>, jobId: string, specId: string): Cargo | undefined {
   const c = cargo[specId]
   return c && c.spec?.id === specId && c.spec?.job === jobId ? c : undefined
 }
@@ -1095,8 +1097,5 @@ export class Career {
     const minutes = Math.max(60, until - now)
     this.advance(minutes)
     return minutes
-  }
-  speakerName(id: SpeakerId) {
-    return cast[id].name
   }
 }

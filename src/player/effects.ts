@@ -189,7 +189,6 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
     },
   }
 }
-export type Sounds = ReturnType<typeof sounds>
 
 // Dust and debris where shots land, the muzzle flash light, and spent cases.
 export function particles(scene: T.Scene) {
@@ -331,4 +330,3 @@ export function particles(scene: T.Scene) {
     },
   }
 }
-export type Particles = ReturnType<typeof particles>

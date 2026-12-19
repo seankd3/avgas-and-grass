@@ -158,7 +158,7 @@ type Voice = {
   tail: number // s
   echo: number // level of the tail
 }
-export const voices: Record<'shotgun' | 'revolver', Voice> = {
+const voices: Record<'shotgun' | 'revolver', Voice> = {
   // A 12-gauge pump: a deep, wide boom, the forend and magazine tube rattling after it.
   shotgun: {
     pulse: 0.0017,

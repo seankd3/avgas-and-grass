@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { clamp, random } from '../../land'
+import { random } from '../../land'
+import { clamp } from '../../math'
 
 function tile(bytes: Uint8Array, size: number) {
   const texture = new T.DataTexture(bytes, size, size)
@@ -13,7 +14,7 @@ function tile(bytes: Uint8Array, size: number) {
 
 // Periodic wave trains with a spread of headings. Packing slopes rather than
 // normals lets unresolved capillary waves average out in the mip chain.
-export function waveSlopes() {
+function waveSlopes() {
   const n = 512,
     mask = n - 1,
     rng = random(709)
@@ -45,7 +46,7 @@ export function waveSlopes() {
 
 // Overlapping river stones. Pack albedo, warmth and relief, with fine sand
 // between stones. Light the relief in the shader using the actual sun.
-export function gravel() {
+function gravel() {
   const n = 512,
     rng = random(1926)
   const bytes = new Uint8Array(n * n * 4)

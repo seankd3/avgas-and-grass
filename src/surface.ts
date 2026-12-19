@@ -1,4 +1,5 @@
-import { altitude, apron, bank, clamp, ice, noise, runway, smooth, type Strip } from './land'
+import { altitude, apron, bank, ice, noise, runway, type Strip } from './land'
+import { blend, clamp, smooth } from './math'
 
 export type SurfaceKind = Strip['surface'] | 'tundra'
 
@@ -26,14 +27,12 @@ const spectrum: Record<SurfaceKind, readonly [number, number, number, number]> =
   ice: [0.75, 0.2, 0.05, 0],
 }
 
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t
-
 function mixProfile(
   a: readonly [number, number, number, number],
   b: readonly [number, number, number, number],
   t: number,
 ): [number, number, number, number] {
-  return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t), lerp(a[3], b[3], t)]
+  return [blend(a[0], b[0], t), blend(a[1], b[1], t), blend(a[2], b[2], t), blend(a[3], b[3], t)]
 }
 
 const bumpOf = (roughness: number) => roughness * (0.05 + 0.16 * roughness)
@@ -44,9 +43,9 @@ function offStripMicro(height: number, glacial: number, submerged: boolean) {
   const iceW = smooth(0.2, 0.4, glacial)
   let profile = mixProfile(spectrum.tundra, spectrum.rock, rockW)
   profile = mixProfile(profile, spectrum.ice, iceW)
-  let rough = lerp(1, 0.78, sandW)
-  rough = lerp(rough, 0.95, rockW)
-  rough = lerp(rough, 0.035, iceW)
+  let rough = blend(1, 0.78, sandW)
+  rough = blend(rough, 0.95, rockW)
+  rough = blend(rough, 0.035, iceW)
   return {
     profile,
     sandDamp: sandW * (1 - iceW),
@@ -100,8 +99,8 @@ export function sampleSurface(x: number, z: number, wetness = 0, height = altitu
         inside[2] += 0.35 * loose
       }
       micro = mixProfile(inside, outside.profile, edge)
-      sandDamp = lerp(kind === 'sand' ? 1 : 0, outside.sandDamp, edge)
-      microBump = lerp(bump, outside.bump, edge)
+      sandDamp = blend(kind === 'sand' ? 1 : 0, outside.sandDamp, edge)
+      microBump = blend(bump, outside.bump, edge)
     } else {
       micro = outside.profile
       sandDamp = outside.sandDamp
@@ -139,9 +138,9 @@ export function displacement(s: Surface, x: number, z: number, speed: number) {
   let fine = noise(x / 0.35 + 31, z / 0.35 + 7) - 0.5
   const [wb, wm, wf, sharp] = s.micro
   if (sharp > 0) {
-    broad = lerp(broad, ridge(broad), sharp)
-    mid = lerp(mid, ridge(mid), sharp)
-    fine = lerp(fine, ridge(fine), sharp)
+    broad = blend(broad, ridge(broad), sharp)
+    mid = blend(mid, ridge(mid), sharp)
+    fine = blend(fine, ridge(fine), sharp)
   }
   const damp = 1 - 0.35 * clamp(s.moisture) * s.sandDamp
   return pace * s.microBump * damp * (wb * broad + wm * mid + wf * fine)

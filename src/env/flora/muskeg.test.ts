@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { blend, clamp, smooth } from '../../land'
+import { blend, clamp, smooth } from '../../math'
 import terrain from '../terrain.ts?raw'
 import { muskegBog, muskegFloor, muskegPool } from './muskeg'
 

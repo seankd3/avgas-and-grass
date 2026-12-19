@@ -30,15 +30,12 @@ import { Radio, type Ear, type Listener, type People, type Transmission } from '
 import { mix, rng } from './rng'
 import * as saves from './save'
 
-export type { CargoPort, Target } from './props'
-export type { CareerEvent } from './model'
-
 export interface FuelPort {
   capacityL: number
   level(): number
   add(liters: number): number // returns what actually went in
 }
-export interface CareerDeps {
+interface CareerDeps {
   strips: readonly StripLike[]
   altitude: (x: number, z: number) => number
   storage?: Storage | null
@@ -81,7 +78,7 @@ function crowding(list: readonly { x: number; z: number }[]) {
     return n
   }
 }
-export interface PlaneState {
+interface PlaneState {
   x: number
   y: number
   z: number
@@ -112,7 +109,7 @@ export function departureStrip(
   })
   return strip && strip.surface !== 'water' ? strip : undefined
 }
-export interface WorldState {
+interface WorldState {
   mode: 'home' | 'flight' | 'walk'
   plane: PlaneState
   camera: T.Camera
@@ -128,8 +125,8 @@ export function planeSample(world: Pick<WorldState, 'mode' | 'plane' | 'eye'>, r
   }
 }
 // External facts the career listens for.
-export type Notice = { type: 'refueled'; liters: number; place?: string }
-export interface Snapshot {
+type Notice = { type: 'refueled'; liters: number; place?: string }
+interface Snapshot {
   state: CareerState
   radio: Transmission[]
 }
@@ -710,4 +707,3 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     fuelCapacity: () => deps.fuel?.capacityL ?? (model.kit.longRange ? cub.longRangeFuelL : cub.fuelL),
   }
 }
-export type CareerApi = ReturnType<typeof createCareer>

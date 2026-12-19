@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { anchors } from '../airframe/lights'
 
-export type Lamps = { nav: number; strobe: number; landing: number }
+type Lamps = { nav: number; strobe: number; landing: number }
 
 // A soft round glow drawn additively, so a lit lens blooms at dusk and all but
 // vanishes against a bright sky, as a real one does.

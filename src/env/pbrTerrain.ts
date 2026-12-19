@@ -53,7 +53,7 @@ async function decodeStrip(url: string) {
   }
 }
 
-export type PbrTerrain = {
+type PbrTerrain = {
   albedo: { value: T.DataArrayTexture }
   normal: { value: T.DataArrayTexture }
   ready: Promise<boolean>

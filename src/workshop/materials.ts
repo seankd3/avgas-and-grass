@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { clamp } from '../math'
 
 // Base tint, roughness and metalness multiply the family maps. All maps
 // share UVs. Green and blue pack roughness and metalness into one sampler.
@@ -41,7 +42,6 @@ const finishes = {
 type Finish = keyof typeof finishes
 type Surface = (typeof finishes)[Finish][0]
 const tau = 2 * Math.PI
-const clamp = (x: number) => Math.min(1, Math.max(0, x))
 
 // Periodic value noise, independent of part order, wall clock and DOM.
 function hash(x: number, y: number) {

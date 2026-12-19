@@ -8,7 +8,8 @@
 // Local frame conventions: lengths, spin axes and beam axes run along local +X. Plates lie in the
 // X-Z plane with their face normal on +Y. The origin is the part's centre unless noted.
 
-import { clamp, cross, diag3, type Mat3, normalize, perpendicular, type Vec3 } from './math'
+import { clamp } from '../math'
+import { cross, diag3, type Mat3, normalize, perpendicular, type Vec3 } from './math'
 import { isMaterialId, material, type MaterialFamily, type MaterialId } from './materials'
 
 // ───────────────────────────────── ports ─────────────────────────────────
@@ -314,7 +315,7 @@ const NZ: Vec3 = [0, 0, -1]
 
 /** American Wire Gauge diameter, m (ASTM B258): d = 0.127 mm × 92^((36 − n)/39). 0 = 1/0, −1 = 2/0... */
 export const awgDiameterM = (awg: number) => 0.127e-3 * Math.pow(92, (36 - awg) / 39)
-export const awgAreaM2 = (awg: number) => (Math.PI / 4) * awgDiameterM(awg) ** 2
+const awgAreaM2 = (awg: number) => (Math.PI / 4) * awgDiameterM(awg) ** 2
 /** Wire gauges the catalogue stocks: 4/0 (−3) to 40 AWG. */
 export const AWG_RANGE = { min: -3, max: 40 } as const
 export const isAwg = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= AWG_RANGE.min && (n as number) <= AWG_RANGE.max

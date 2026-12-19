@@ -172,7 +172,6 @@ export function shellModel(m: Materials) {
   return shell
 }
 
-export type Shotgun = ReturnType<typeof shotgun>
 export function shotgun(m: Materials, held = false) {
   const root = new T.Group(), g = new T.Group(), body = new T.Group()
   root.add(g)
@@ -295,7 +294,6 @@ export function shotgun(m: Materials, held = false) {
     support: marker(pump, 0, 34, -395), bead, ring, sight: line * unit + g.position.y, length: 0.84 }
 }
 
-export type Revolver = ReturnType<typeof revolver>
 export function revolver(m: Materials) {
   const root = new T.Group(), g = new T.Group(), body = new T.Group()
   root.add(g)

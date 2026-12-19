@@ -1,4 +1,5 @@
-import { noise, smooth, worldBounds } from '../land'
+import { noise, worldBounds } from '../land'
+import { smooth } from '../math'
 import { cells, patch, row } from './patch'
 
 // Only fully exterior tiles can drop the near LOD. Mixed tiles keep their

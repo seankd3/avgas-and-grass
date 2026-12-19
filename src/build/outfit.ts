@@ -29,7 +29,7 @@ type Point = { x: number; z: number }
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 const stock = 'outfit:stock'
 const kit = 'outfit:kit'
-export const isOutfit = (job: string) => job === stock || job === kit || !!machineType(job)
+const isOutfit = (job: string) => job === stock || job === kit || !!machineType(job)
 export type Outfit = {
   model: () => Career
   plane: () => Point
@@ -61,7 +61,7 @@ export function bayFloor(
 }
 export const homeFuelPrice = (m: Career) => m.fuelPrice(m.base.id) ?? 1.05
 const atPlane = (d: Outfit, at: Point) => distance(d.plane(), at) < 8
-export const reachable = (d: Outfit, at: Point, c: Cargo) =>
+const reachable = (d: Outfit, at: Point, c: Cargo) =>
   c.spec.id !== d.held() && (c.at === 'aboard' ? atPlane(d, at) : c.at === 'ground' && distance(c, at) < 4)
 export const parcels = (d: Outfit) => Object.values(d.model().state.cargo).filter((c) => isOutfit(c.spec.job))
 export function nearby(d: Outfit, at: Point) {

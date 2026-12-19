@@ -1,12 +1,13 @@
 import * as T from 'three'
-import { altitude, bank, random, smooth } from '../land'
+import { altitude, bank, random } from '../land'
+import { smooth } from '../math'
 import { ecology, hardwoods } from './ecology'
 import { crownSampling } from './crowns'
 import { distantCrown } from './flora/distantMix'
 import { groveAtlas, groveSpan, krummholz } from './flora/groves'
 import { exteriorTile } from './perimeter'
 
-export const groveFar = 3650
+const groveFar = 3650
 export const groveVisibleRange = 3700
 export const grovePrefetchRange = 3950
 

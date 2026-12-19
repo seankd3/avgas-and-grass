@@ -5,18 +5,14 @@
 // what is left after friction and pumping turns the propeller. Nothing is scripted: idle, the
 // static rpm, the spool-up, the cold start, flooding and carburettor ice all come from the parts.
 
-export const RATED_RPM = 2700
-export const RATED_POWER = 111_855 // W, 150 hp
+import { clamp, smooth } from '../math'
+
+const RATED_RPM = 2700
 const P0 = 101_325, // Pa, ISA sea level
   T0 = 288.15, // K
   R = 287.05, // J/(kg K), dry air
   RHO0 = P0 / (R * T0)
 const RAD = Math.PI / 30 // rad/s per rpm
-const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
-const smooth = (a: number, b: number, v: number) => {
-  const t = clamp((v - a) / (b - a))
-  return t * t * (3 - 2 * t)
-}
 
 // Torques, N m. Indicated torque at full throttle in standard air at best power, so that
 // friction leaves the rated 396 N m (150 hp at 2,700 rpm).
@@ -39,7 +35,7 @@ const PROP_KQ = 0.00688,
 // mixture that burns 11.5 US gal/h, the O-320's take-off flow.
 const AIR_FLOW = 0.1023
 // Fuel-air ratios (aviation.rs, after Taylor vol. 1 and Lycoming 60297-30).
-export const FULL_RICH = 0.085,
+const FULL_RICH = 0.085,
   BEST_POWER = 0.078,
   LEAN_LIMIT = 0.05,
   RICH_LIMIT = 0.17
@@ -85,7 +81,7 @@ export type Air = {
 }
 export const standardAir: Air = { pressure: P0, temperature: T0, humidity: 0.5 }
 
-export type Engine = {
+type Engine = {
   rpm: number
   head: number // cylinder heads, K
   oil: number // K
@@ -111,7 +107,7 @@ export type Settings = {
   ignition?: { left: number; right: number }
 }
 
-export type Output = {
+type Output = {
   torque: number // brake torque, N m
   power: number // brake power, W
   fuelFlow: number // fuel the carburettor takes from the bowl, kg/s
@@ -134,14 +130,14 @@ export function soaked(temperature: number): Engine {
 }
 
 /** Share of best power's work a fuel-air ratio does (aviation.rs, fitted to Taylor's curve). */
-export function mixturePower(fuelAir: number) {
+function mixturePower(fuelAir: number) {
   if (fuelAir < LEAN_LIMIT || fuelAir > RICH_LIMIT) return 0
   const off = fuelAir - BEST_POWER
   return Math.max(0, 1 - (off < 0 ? 400 : 103) * off * off)
 }
 
 /** One plug burns the charge slower than two: 3 % lost at full throttle, 13 % closed. */
-export function sparkPower(sparks: number, charge: number) {
+function sparkPower(sparks: number, charge: number) {
   return sparks >= 2 ? 1 : sparks === 1 ? 1 - (0.03 + 0.1 * (1 - clamp(charge))) : 0
 }
 
@@ -150,7 +146,7 @@ export function sparkPower(sparks: number, charge: number) {
  * share of each magneto's plugs that fire: a cylinder with both fires fully, with one burns slower
  * (`sparkPower(1)`), with neither does no work.
  */
-export function ignitionWork(left: number, right: number, charge: number) {
+function ignitionWork(left: number, right: number, charge: number) {
   const a = clamp(left),
     b = clamp(right)
   return a * b + (a * (1 - b) + b * (1 - a)) * sparkPower(1, charge)
@@ -160,7 +156,7 @@ export function ignitionWork(left: number, right: number, charge: number) {
  * How hard ice builds in the carburettor, 0..1, for the air reaching it: the FAA carburettor
  * icing chart read as bands, worse at glide power where the throttle plate is coldest.
  */
-export function icing(air: Air, throttle: number) {
+function icing(air: Air, throttle: number) {
   const c = air.temperature - 273.15
   const band = (serious: number, gone: number) =>
     clamp(Math.min((c + 10) / 5, (gone - c) / (gone - serious)))
@@ -350,7 +346,7 @@ const NOSE_RISE = 500, // °C at full charge
 // Each magneto fires the top plugs of one bank and the bottom plugs of the other. Bottom plugs
 // collect the oil and lead and foul faster, and the right-bank cylinders sit nearer the sump
 // carburettor's richer side (judgement). So the left magneto's plugs foul first.
-export const PLUG_BIAS = { left: 1.25, right: 0.8 } as const
+const PLUG_BIAS = { left: 1.25, right: 0.8 } as const
 
 /** Deposits on one magneto's set of plugs: carbon that burns off and lead that does not, 0..1 each. */
 export type Plugs = { carbon: number; lead: number }
@@ -361,7 +357,7 @@ export function misfire(p: Plugs) {
 }
 
 /** The plug nose's temperature, °C, from the heads and the charge burning against it. */
-export function plugNose(e: Engine, charge: number) {
+function plugNose(e: Engine, charge: number) {
   return e.head - 273.15 + NOSE_RISE * clamp(charge)
 }
 

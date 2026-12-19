@@ -61,7 +61,7 @@ export function sampleStem(
 // Flat Float32 layout per stem: [x, y, z, h, width, id, angle, r, g, b, core].
 export const STEM_STRIDE = 11
 
-export function packStems(trees: Stem[]) {
+function packStems(trees: Stem[]) {
   const out = new Float32Array(trees.length * STEM_STRIDE)
   for (let k = 0; k < trees.length; k++) {
     const t = trees[k]

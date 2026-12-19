@@ -1,5 +1,5 @@
 import type { Matrix4 } from 'three'
-import { smooth } from '../../land'
+import { smooth } from '../../math'
 import { species } from '../boughs'
 
 // Exposed spruce keep a broad skirt while the leader is stunted. Use the

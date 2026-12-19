@@ -12,7 +12,7 @@ You run Spruce Creek Air Service with one Super Cub, N72AK, starting Monday 8 Se
 
 ## Routine work (`src/career/missions.ts`)
 
-Generated each day from the career seed, so the same career always sees the same board. Each template picks destinations from the world's strips by type (`village`, `mine`, `lodge`, `camp`, `bar`, `strip`, `town`), with a fallback to any usable non-base strip. With today's two strips it still works.
+Generated each day from the career seed, so the same career always sees the same board. Each template picks destinations from the world's strips by type (`village`, `mine`, `lodge`, `camp`, `bar`, `strip`, `town`), with a fallback to any usable non-base strip.
 
 | Job | Customer | Load | Notes |
 | --- | --- | --- | --- |

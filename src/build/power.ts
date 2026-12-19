@@ -15,7 +15,7 @@ export const tankL = 4
 export const suppliedL = 2
 export const mains = 'hangar:bench'
 export const manual = (t: Tool) => t === 'press' || t === 'hoist'
-export const hydraulic = {
+const hydraulic = {
   press: { area: 0.002, pressure: 6e6, displacement: 3e-6 },
   hoist: { area: 0.0005, pressure: 3e6, displacement: 8e-6 },
 }
@@ -158,7 +158,7 @@ export function control(s: Station) {
   d.on = !d.on
   return d.on ? 'Started ' + equipment[s.tool].name : 'Stopped ' + equipment[s.tool].name
 }
-export const speed: Partial<Record<Tool, number>> = {
+const speed: Partial<Record<Tool, number>> = {
   drill: 1725,
   lathe: 900,
   mill: 1200,

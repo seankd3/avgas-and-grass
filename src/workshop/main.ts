@@ -18,6 +18,7 @@ import { inspectDrive, describe } from '../build/homebuilt'
 import { dynamometer } from './dynamometer'
 import { alternatives, cluster, dock, findDock, link, linkTargets, openPort, pullApart, rejoin } from './dock'
 import { type Mark, viewport } from './view'
+import { clamp } from '../math'
 
 const $ = (id: string) => document.getElementById(id)!
 const panel = $('inspect'),
@@ -694,7 +695,7 @@ function instrument(n?: E.ComponentNode) {
     const rig = stand
     if (rig.source) {
       const load = field('Load bank · W', rig.loadW, (v) => {
-        rig.loadW = E.clamp(v, 0, 6000)
+        rig.loadW = clamp(v, 0, 6000)
         load.value = String(rig.loadW)
       })
     } else
@@ -706,10 +707,10 @@ function instrument(n?: E.ComponentNode) {
   el('h3', 'Live probe' + (n ? ' · ' + n.id : ''))
   display = el('output')
   const conditions = fold('Conditions')
-  field('Air °C', env.ambientTempC, (v) => (env.ambientTempC = E.clamp(v, -70, 60)), conditions)
-  field('Wind m/s', env.windSpeedMs, (v) => (env.windSpeedMs = E.clamp(v, 0, 65)), conditions)
-  field('Sun W/m²', env.sunIrradiance, (v) => (env.sunIrradiance = E.clamp(v, 0, 1500)), conditions)
-  field('Snow Pa', env.snowLoadPa, (v) => (env.snowLoadPa = E.clamp(v, 0, 20000)), conditions)
+  field('Air °C', env.ambientTempC, (v) => (env.ambientTempC = clamp(v, -70, 60)), conditions)
+  field('Wind m/s', env.windSpeedMs, (v) => (env.windSpeedMs = clamp(v, 0, 65)), conditions)
+  field('Sun W/m²', env.sunIrradiance, (v) => (env.sunIrradiance = clamp(v, 0, 1500)), conditions)
+  field('Snow Pa', env.snowLoadPa, (v) => (env.snowLoadPa = clamp(v, 0, 20000)), conditions)
   if (!trial)
     for (const e of runtime.model.elements)
       if (e.spec.kind === 'switch') {
@@ -1071,15 +1072,15 @@ let last = performance.now(),
   acc = 0,
   lastProbe = 0
 function loop(now: number) {
-  const dt = E.clamp((now - last) / 1000, 0, 0.08)
+  const dt = clamp((now - last) / 1000, 0, 0.08)
   last = now
   let elapsed = 0
   if (testing && playing) {
     pad.read(controllers())
     const control = {
       power: keys.has('KeyW') || pad.throttle > 0.1,
-      steer: E.clamp(+keys.has('KeyD') - +keys.has('KeyA') + pad.moveX, -1, 1),
-      pitch: E.clamp(+keys.has('ArrowUp') - +keys.has('ArrowDown') - pad.moveY, -1, 1),
+      steer: clamp(+keys.has('KeyD') - +keys.has('KeyA') + pad.moveX, -1, 1),
+      pitch: clamp(+keys.has('ArrowUp') - +keys.has('ArrowDown') - pad.moveY, -1, 1),
       valve: +keys.has('KeyE') - +keys.has('KeyQ'),
       brake: keys.has('Space') || pad.down(button.a),
     }

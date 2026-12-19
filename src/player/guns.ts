@@ -9,13 +9,13 @@
 // A pull while the action is still cycling is remembered for `buffer` seconds and fires the
 // moment the gun is ready again, so a fast shooter never loses a press to the pump.
 export type GunKind = 'shotgun' | 'revolver'
-export type GunEvent = 'fire' | 'dry' | 'pump' | 'insert' | 'open' | 'eject' | 'load' | 'close'
+type GunEvent = 'fire' | 'dry' | 'pump' | 'insert' | 'open' | 'eject' | 'load' | 'close'
 
 export const specs = {
   shotgun: { capacity: 5, pellets: 9, spread: 0.032, damage: 11, range: 90, kick: 1 },
   revolver: { capacity: 6, pellets: 1, spread: 0.0035, damage: 70, range: 160, kick: 0.75 },
 }
-export const buffer = 0.45 // seconds a pull waits for the action: a whole pump cycle
+const buffer = 0.45 // seconds a pull waits for the action: a whole pump cycle
 
 type ShotgunPhase = 'ready' | 'recoil' | 'pump' | 'reloadIn' | 'insert' | 'reloadOut'
 type RevolverPhase = 'ready' | 'recoil' | 'open' | 'eject' | 'load' | 'close'
@@ -60,12 +60,12 @@ export function newGun(kind: GunKind): Gun {
 // Rounds ready to fire without reloading.
 export const rounds = (g: Gun) => (g.kind === 'shotgun' ? g.tube + Number(g.chambered) : g.live)
 export const busy = (g: Gun) => g.phase !== 'ready'
-export const reloading = (g: Gun) =>
+const reloading = (g: Gun) =>
   g.kind === 'shotgun' ? ['reloadIn', 'insert', 'reloadOut'].includes(g.phase) : ['open', 'eject', 'load', 'close'].includes(g.phase)
 
 // `fire` is a fresh pull this frame. `raised` is false while the gun cannot be fired yet (still
 // coming up, or the binoculars are up): a pull then waits in the buffer.
-export type Trigger = { fire: boolean; reload: boolean; raised?: boolean }
+type Trigger = { fire: boolean; reload: boolean; raised?: boolean }
 
 export function update(gun: Gun, input: Trigger, dt: number): { gun: Gun; events: GunEvent[] } {
   const events: GunEvent[] = []

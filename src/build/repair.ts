@@ -12,7 +12,7 @@ import { type Blueprint, assemblyOf, bounds, compiledOf, type FieldState, type P
 
 const MM = 0.001
 
-export type Fit =
+type Fit =
   | { readonly ok: true; readonly part: PartSpec; readonly assembly: Assembly; readonly alone: Assembly }
   | { readonly ok: false; readonly reason: string }
 

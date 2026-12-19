@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { clamp, smooth } from '../land'
+import { clamp, smooth } from '../math'
 import type { Atmosphere } from '../weather/atmosphere'
 
 // Area-averaged transmission through the side panes, skylight and screen.

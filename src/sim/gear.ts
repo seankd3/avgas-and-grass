@@ -22,7 +22,6 @@ export const tires = {
   Standard: { ...dimensions('Standard'), sink: 3.6, roll: 0.025, sinkDrag: 0.14, spring: 45000, travel: 0.18, bumps: 1 },
 }
 export type Wheels = keyof typeof tires
-export type Tire = (typeof tires)[Wheels]
 
 export type Strut = {
   at: [number, number, number] // free axle in body axes: forward, up, right

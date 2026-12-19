@@ -1,10 +1,11 @@
-import { altitude, barren, clamp, noise, random, smooth } from '../../land'
+import { altitude, barren, noise, random } from '../../land'
+import { clamp, smooth } from '../../math'
 import { scatter } from '../scatter'
 import { block, type Sink, type Stone } from './stone'
 export { block, type Sink, type Stone } from './stone'
 
 // One strike per outcrop. Blocks broken from the same face share it.
-export function strike(x: number, z: number) {
+function strike(x: number, z: number) {
   return 0.9 + 4.4 * noise(x / 430 + 7, z / 370 - 3)
 }
 

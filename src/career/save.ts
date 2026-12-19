@@ -17,7 +17,7 @@ type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> & { key?(i: num
 
 // Version 0 is the game before the career: it kept only best times per route under gg-time-*.
 // Those carry into the new logbook as remarks so a returning player keeps their records.
-export interface Legacy {
+interface Legacy {
   version: 0
   times: Record<string, number>
 }

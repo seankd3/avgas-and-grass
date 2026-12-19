@@ -5,13 +5,13 @@
 
 export const SCALE_STEPS = [0.5, 0.62, 0.75, 0.88, 1.0] as const
 
-export type GovernorStatus = {
+type GovernorStatus = {
   readonly scale: number
   readonly stepIndex: number
   readonly p75Ms: number | null
 }
 
-export type GovernorOptions = {
+type GovernorOptions = {
   readonly targetHighMs?: number
   readonly emergencyMs?: number
   readonly targetLowMs?: number

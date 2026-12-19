@@ -10,7 +10,8 @@
 
 import { awgDiameterM, copperOhms, type ElectricalSpec } from './catalog'
 import { material } from './materials'
-import { lerpTable, luFactor, luSolve, smoothstep } from './math'
+import { smooth } from '../math'
+import { lerpTable, luFactor, luSolve } from './math'
 import type { Env, MachineModel } from './model'
 import { addHeat, fail, type MachineState } from './state'
 
@@ -28,8 +29,8 @@ const FREEZE_LEAD_ACID: readonly [number, number][] = [[0, -8], [0.25, -16], [0.
 
 /** Fraction of rated capacity a battery can give at a temperature. */
 export const batteryCapacityFactor = (chem: Chem, tempC: number) => lerpTable(CAPACITY[chem], tempC)
-export const batteryResistanceFactor = (chem: Chem, tempC: number) => lerpTable(RESISTANCE[chem], tempC)
-export const batteryFreezeC = (chem: Chem, soc: number) => (chem === 'lead-acid' ? lerpTable(FREEZE_LEAD_ACID, soc) : -50)
+const batteryResistanceFactor = (chem: Chem, tempC: number) => lerpTable(RESISTANCE[chem], tempC)
+const batteryFreezeC = (chem: Chem, soc: number) => (chem === 'lead-acid' ? lerpTable(FREEZE_LEAD_ACID, soc) : -50)
 
 type Battery = Extract<ElectricalSpec, { kind: 'battery' }>
 /** The share of the charge the battery can still give at this temperature (the cold locks the bottom away). */
@@ -38,15 +39,15 @@ export function usableSoc(b: Battery, chargeAh: number, tempC: number) {
   return Math.max(0, Math.min(1, (chargeAh / b.capacityAh - (1 - f)) / f))
 }
 /** Open-circuit voltage: 1.95–2.12 V/cell lead-acid, 1.15–1.30 V/cell NiCd, sagging hard near empty. */
-export function openCircuitV(b: Battery, soc: number) {
+function openCircuitV(b: Battery, soc: number) {
   const flat = b.cells * 0.5 * Math.max(0, 1 - soc / 0.05)
   return b.cells * (b.chemistry === 'lead-acid' ? 1.95 + 0.17 * soc : 1.15 + 0.15 * soc) - flat
 }
 /** Extra voltage a nearly full battery pushes back with while charging (gassing, 2.4–2.5 V/cell lead-acid). */
-export function chargeOverpotential(b: Battery, rawSoc: number) {
-  return b.cells * (b.chemistry === 'lead-acid' ? 0.4 : 0.25) * smoothstep(0.8, 1, rawSoc)
+function chargeOverpotential(b: Battery, rawSoc: number) {
+  return b.cells * (b.chemistry === 'lead-acid' ? 0.4 : 0.25) * smooth(0.8, 1, rawSoc)
 }
-export function batteryOhms(b: Battery, soc: number, tempC: number) {
+function batteryOhms(b: Battery, soc: number, tempC: number) {
   return b.internalOhm * batteryResistanceFactor(b.chemistry, tempC) * (1 + 3 * (1 - soc) ** 3)
 }
 
@@ -58,7 +59,7 @@ const CONTACT = 0.002 // Ω, closed switch or relay contacts
 const DIODE = 0.7 // V, silicon cut-out diode
 
 /** ω of a machine's own shaft from its rotating group. */
-export function machineOmega(model: MachineModel, state: MachineState, part: string) {
+function machineOmega(model: MachineModel, state: MachineState, part: string) {
   const g = model.groupOf.get(part)
   if (g === undefined) return 0
   const m = model.groups[g].members.find((x) => x.part === part)!
@@ -112,7 +113,7 @@ export function stepElectrical(model: MachineModel, state: MachineState, dt: num
         const soc = usableSoc(s, state.chargeAh[i], temp(e.part))
         const r = batteryOhms(s, soc, temp(e.part))
         // An empty battery has nothing left to push: its EMF collapses with the last of the charge.
-        const emf = openCircuitV(s, soc) * smoothstep(0, 0.02, state.chargeAh[i] / s.capacityAh)
+        const emf = openCircuitV(s, soc) * smooth(0, 0.02, state.chargeAh[i] / s.capacityAh)
         // Charging into a nearly full battery meets the gassing overpotential: between its open-circuit
         // voltage and that, it floats and takes almost nothing.
         const over = chargeOverpotential(s, state.chargeAh[i] / s.capacityAh)

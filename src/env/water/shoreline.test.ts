@@ -1,12 +1,10 @@
-// @ts-ignore Node typings are omitted from the browser project.
 import { spawnSync } from 'node:child_process'
-// @ts-ignore Node typings are omitted from the browser project.
 import { readFile } from 'node:fs/promises'
-// @ts-ignore Node typings are omitted from the browser project.
 import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
-import { altitude, contactHeight, river, smooth, waterWidth } from '../../land'
+import { altitude, contactHeight, river, waterWidth } from '../../land'
+import { smooth } from '../../math'
 import { seasons } from '../../wilderness/seasons'
 import { contact } from '../../wilderness/water'
 import { loadRegion, signedInland } from '../../worldsim'

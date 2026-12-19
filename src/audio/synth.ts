@@ -51,7 +51,7 @@ export const outputs = [
   ['weather', 2], // rain on the airframe and in the open, wind in the trees, the river
 ] as const
 
-export type Synth = {
+type Synth = {
   render(out: Float32Array[][], frames: number, values: Record<Control, number>): void
 }
 

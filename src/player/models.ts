@@ -9,7 +9,7 @@ import { random } from '../land'
 import { bake } from '../shapes'
 import type { Kit } from './inventory'
 
-export { shotgun, revolver, shellModel, type Shotgun, type Revolver } from './weapons'
+export { shotgun, revolver, shellModel } from './weapons'
 
 type Paint = (ctx: CanvasRenderingContext2D, w: number, h: number) => void
 function canvasTexture(w: number, h: number, paint: Paint, srgb = true) {

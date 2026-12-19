@@ -2,7 +2,7 @@
 // crosswind take-off, spin entry and recovery, and the handling at an aft centre of gravity.
 import { describe, expect, it } from 'vitest'
 import { Plane, neutral, step, type Controls } from '../src/flight'
-import { clamp } from '../src/land'
+import { clamp } from '../src/math'
 import { GAL, MPH } from '../src/sim/parts/units'
 import { TestPilot, aloft, fly, standardDay, FT } from './handbook'
 
@@ -201,7 +201,7 @@ describe('centre of gravity', { timeout: 30_000 }, () => {
       aloft(p, 75, 0.6)
       let peak = 0
       const before = p.alpha
-      fly(p, 2, (p, t) => ({ pitch: t < 1 ? 0.3 : 0, power: 0 }), () => (peak = Math.max(peak, p.alpha - before)))
+      fly(p, 2, (_, t) => ({ pitch: t < 1 ? 0.3 : 0, power: 0 }), () => (peak = Math.max(peak, p.alpha - before)))
       return peak
     }
     const fwd = loaded(false),

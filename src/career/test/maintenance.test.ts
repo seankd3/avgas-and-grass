@@ -333,10 +333,8 @@ describe('Pass 1 regressions: annual priority, live charge/line water, persisten
       },
       measureText(t: string) { return { width: t.length * 8 } },
     } as unknown as CanvasRenderingContext2D
-    const savedTranslate = ctx.translate
     ctx.save = () => { (ctx as any)._s = [tx, ty] }
     ctx.restore = () => { const s = (ctx as any)._s; if (s) [tx, ty] = s }
-    void savedTranslate
     squawkSheet(ctx, c)
     const sig = calls.find((x) => x.text.includes('Sign here'))!
     expect(sig).toBeDefined()

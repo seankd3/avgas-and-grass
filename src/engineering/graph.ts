@@ -190,7 +190,7 @@ export function setPose(asm: Assembly, id: string, pose: Pose): Assembly {
   return { ...asm, nodes: asm.nodes.map((n) => (n.id === id ? { ...n, pose } : n)) }
 }
 
-export type ConnectInput = Omit<Connection, 'id'> & { readonly id?: string }
+type ConnectInput = Omit<Connection, 'id'> & { readonly id?: string }
 
 const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
 const positive = (x: unknown): x is number => finite(x) && x > 0

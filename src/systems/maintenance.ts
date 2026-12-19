@@ -6,8 +6,7 @@
 import * as engine from './engine'
 import * as electrics from './electrics'
 import { FEED, TRAP, type Fuel } from './fuel'
-
-const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
+import { clamp } from '../math'
 
 /** Everything worn on the airplane's systems. Plain numbers, so it saves as JSON. */
 export type SystemsWear = {
@@ -69,7 +68,7 @@ export type ServiceJob = Exclude<ServiceTarget, 'all'>
  * What a job can reach besides the wear: the battery's charge, which the hangar's charger fills,
  * and the fuel in the line, whose water sumping drains.
  */
-export type Machine = { electrics?: electrics.Electrics; fuel?: Fuel }
+type Machine = { electrics?: electrics.Electrics; fuel?: Fuel }
 
 type Job = { worn: (w: SystemsWear, m: Machine) => boolean; fix: (w: SystemsWear, m: Machine) => void }
 const jobs: Record<ServiceJob, Job> = {
@@ -128,7 +127,7 @@ export function serviceSystem(wear: SystemsWear, target: ServiceTarget, machine:
  * Where a fault can be put right. `run-up`: by flying it, leaned at power. `field`: with hand tools
  * and spares at a strip. `hangar`: needs parts or a bench a strip won't have.
  */
-export type Remedy = 'run-up' | 'field' | 'hangar'
+type Remedy = 'run-up' | 'field' | 'hangar'
 
 export type Finding = {
   job: ServiceJob
@@ -161,7 +160,7 @@ export type SystemsDiagnosis = {
 }
 
 /** The air, battery and fuel line a diagnosis is made in. Missing: standard air, a full battery, a dry line. */
-export type Conditions = {
+type Conditions = {
   celsius?: number // °C
   pressure?: number // Pa, the static pressure where it stands
   charge?: number // Wh in the battery
@@ -169,7 +168,7 @@ export type Conditions = {
 }
 
 /** The throttle of a run-up: about 1,800 rpm on a warm engine standing in standard air. */
-export const RUNUP_THROTTLE = 0.64
+const RUNUP_THROTTLE = 0.64
 const CHECK_RPM = 2000
 // The loads on the charging check: the lights and radio of a night's taxi.
 const LIGHTS = { nav: true, strobe: true, landing: true, pitot: false, radio: true, starter: false }

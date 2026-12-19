@@ -1,4 +1,4 @@
-import { smooth } from '../land'
+import { smooth } from '../math'
 import { scattering } from '../sky/dome'
 import { cameraImage } from '../render/post/camera'
 import * as T from 'three'

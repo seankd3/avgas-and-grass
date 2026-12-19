@@ -167,7 +167,7 @@ async function lockOn() {
   const candidates = await page.evaluate(() => {
     const gg = window.__gg, eye = gg.camera.position
     const found = []
-    gg.wildlife.target.sight(eye, 500, (k, p, r, alive) => {
+    gg.wildlife.target.sight(eye, 500, (k, p, _, alive) => {
       if (alive && !k.flight && p.distanceTo(eye) > 25) found.push({ k, d: p.distanceTo(eye), p: p.toArray(), species: k.brain.species })
     })
     found.sort((a, b) => a.d - b.d)

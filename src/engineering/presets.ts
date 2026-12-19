@@ -159,7 +159,7 @@ export function windsockMastBlueprint(): Assembly {
 
 // ───────────────────────────── cargo winch ─────────────────────────────
 
-export type WinchOptions = { readonly sledKg?: number; readonly slopeDeg?: number; readonly fuseA?: number }
+type WinchOptions = { readonly sledKg?: number; readonly slopeDeg?: number; readonly fuseA?: number }
 
 /**
  * 12 V winch: battery → 250 A fuse → contactor switch → DC motor → 12:60 and 12:60 spur reduction
@@ -230,7 +230,7 @@ export function cargoWinchBlueprint(opts: WinchOptions = {}): Assembly {
 
 // ───────────────────────────── cabin power and heating ─────────────────────────────
 
-export type CabinOptions = {
+type CabinOptions = {
   readonly heaterWireAwg?: number
   readonly heaterWireLengthM?: number
   readonly setpointC?: number

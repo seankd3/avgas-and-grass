@@ -14,7 +14,7 @@ import type { Dock } from './dock'
 export type Mark = { readonly ref: E.PortRef; readonly at: E.Vec3; readonly free: boolean }
 
 /** What the viewport's hands do to the drawing. The drawing itself belongs to main. */
-export type Hands = {
+type Hands = {
   pick(id: string, more: boolean): void
   /** A precise move with the gizmo. */
   move(id: string, pose: E.Pose): void

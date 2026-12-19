@@ -1,4 +1,5 @@
-import { blend, clamp, noise } from '../../land'
+import { noise } from '../../land'
+import { blend, clamp } from '../../math'
 
 // Indices in groundModels().cover. Three sprays for upright plants,
 // five for cushions, and a fan of arched blades up close.

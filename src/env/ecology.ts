@@ -1,5 +1,6 @@
 import * as land from '../land'
-import { altitude, approach, apron, bank, barren, clamp, noise, smooth } from '../land'
+import { altitude, approach, apron, bank, barren, noise } from '../land'
+import { clamp, smooth } from '../math'
 
 // Cover and species weights in [0,1]. The terrain already has a height
 // lattice. Accept its samples so the worker never needs to resurvey a tile.

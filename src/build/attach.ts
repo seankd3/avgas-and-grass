@@ -194,7 +194,7 @@ const freeId = (asm: Assembly, base: string) => {
   for (let i = 1; ; i++) if (!asm.nodes.some((n) => n.id === `${base}-${i}`)) return `${base}-${i}`
 }
 
-export type Attachment = {
+type Attachment = {
   readonly ok: boolean
   readonly reason?: string
   /** The new part's pose in the world (for the ghost), and its node path. */

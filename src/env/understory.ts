@@ -80,6 +80,9 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
           float tip = 1.-smoothstep(.446,.488,vMapUv.y);
           diffuseColor.a *= smoothstep(.06,.69,spray.a)*mix(.15,1.,root)
             *tip*(1.-smoothstep(.36,.452,edge));
+          // A tall spray can reach across the lens with its root two
+          // metres away. Thin only the leaves passing right by the eye.
+          diffuseColor.a *= smoothstep(.48,1.18,length(wxRay));
         } else {
           vec3 face = cross(dx,dy);
           face *= inversesqrt(max(1e-24,dot(face,face)));

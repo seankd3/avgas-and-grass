@@ -111,7 +111,9 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
             diffuseColor.rgb *= 1. + leafGlow * wxSolar * cloud;
           #endif
           #include <color_fragment>
-          diffuseColor.rgb *= mix(.45,1.,cloud);`)
+          // A complete deck already removed the beam from wxLight.
+          // Broken cloud still casts moving shadows across the leaves.
+          diffuseColor.rgb *= mix(.45,1.,mix(cloud,1.,wxDeck.w));`)
       }
       if (noFog) {
         shader.fragmentShader = 'uniform vec4 wxDeck; uniform vec3 wxSun;\n' + shadowSampling + shader.fragmentShader

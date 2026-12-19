@@ -15,6 +15,15 @@ export const postQuality = {
 } as const
 export type PostQuality = keyof typeof postQuality
 
+// A full deck removes the beam even at midday. Meter the diffuse sky
+// separately, using the actual sun (the shadow camera follows the moon
+// at night). Only the toe of the film curve receives this correction.
+export function deckRecovery(sky: Pick<VolumetricClouds, 'deck' | 'solarElevation'>, altitude: number) {
+  const { deck, solarElevation } = sky
+  const below = 1 - T.MathUtils.smoothstep(altitude - deck.x, 0, deck.y)
+  return 2.55 * below * deck.w * T.MathUtils.smoothstep(solarElevation, -.015, .15)
+}
+
 // Keep alpha-to-coverage for the trees. A packed linear HDR target costs
 // four bytes per sample, including highlights above display white.
 const hdr = { format: T.RGBFormat, type: T.UnsignedInt101111Type } as const
@@ -124,8 +133,9 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
     // Moonlight and lamps keep the original dark adaptation. In daylight
     // the strongest correction is for grazing light behind a ridge.
     // A fully exposed moon peaks at .029 × 6 in sky/lighting.
-    finish.uniforms.shadeRecovery.value = T.MathUtils.smoothstep(intensity, .18, .43) *
+    const directRecovery = T.MathUtils.smoothstep(intensity, .18, .43) *
       (1.65 - .83 * T.MathUtils.smoothstep(direction.y, .06, .50))
+    finish.uniforms.shadeRecovery.value = Math.max(directRecovery, clouds ? deckRecovery(clouds, camera.position.y) : 0)
     sunUV.copy(direction).transformDirection(camera.matrixWorldInverse)
     const facing = -sunUV.z
     if (cockpit && facing > 0) {

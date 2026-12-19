@@ -467,6 +467,7 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     get slabRel() { return compositeSlab },
     get minBound() { return minBound },
     get deck() { return uniforms.wxDeck.value as T.Vector4 },
+    get solarElevation() { return (uniforms.wxSun.value as T.Vector3).y },
     get haze() { return uniforms.wxHaze.value as T.Vector4 },
   }
 }

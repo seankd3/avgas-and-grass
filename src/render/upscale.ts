@@ -1,6 +1,3 @@
-import * as T from 'three'
-import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
-
 export const fullscreen = /* glsl */ `
   varying vec2 vUv;
   void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`
@@ -45,24 +42,3 @@ export const reconstruct = /* glsl */ `
     #endif
     return clamp(result,min(c,lo),max(c,hi));
   }`
-
-// Display-space fallback for low quality and devices without HDR targets.
-export function reconstruction() {
-  const texel = new T.Vector2()
-  const material = new T.ShaderMaterial({
-    uniforms: { frame: { value: null }, texel: { value: texel } },
-    depthTest: false, depthWrite: false, toneMapped: false,
-    vertexShader: fullscreen,
-    fragmentShader: reconstruct + `
-      void main() { gl_FragColor = vec4(resolveImage(.43),1.); }`,
-  })
-  const output = new FullScreenQuad(material)
-  return {
-    set(frame?: T.FramebufferTexture) {
-      material.uniforms.frame.value = frame ?? null
-      if (frame) texel.set(1 / frame.image.width, 1 / frame.image.height)
-    },
-    render(renderer: T.WebGLRenderer) { output.render(renderer) },
-    dispose() { material.dispose(); output.dispose() },
-  }
-}

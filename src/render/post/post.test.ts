@@ -28,7 +28,7 @@ function setup(hdr = true, temporal = false) {
     },
   }
   const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, aircraft, sun, { ...defaultQuality, temporal })
-  pipeline.resize(1)
+  pipeline.resize()
   return { pipeline, draws, camera, renderer, projections }
 }
 
@@ -36,7 +36,7 @@ it('resolves world depth at half size before drawing native instruments, and fre
   const { pipeline, draws, camera } = setup()
   pipeline.render(camera, true)
   const [world, contact, , , finish, cabin] = draws
-  expect([world.target!.width, world.target!.height, world.target!.samples]).toEqual([1729, 1081, 2])
+  expect([world.target!.width, world.target!.height, world.target!.samples]).toEqual([1729, 1081, 4])
   expect([contact.target!.width, contact.target!.height]).toEqual([865, 541])
   expect(contact.shader!.uniforms.sceneDepth.value).toBe(world.target!.depthTexture)
   expect(finish.shader!.uniforms.clipPlanes.value.toArray()).toEqual([.45, 17000])
@@ -71,7 +71,7 @@ it('resets shutter reprojection on cuts, resize and view changes, and disables g
   camera.position.x += 1000
   expect(expose(false)).toBe(true)
   expect(expose(true)).toBe(true)
-  pipeline.resize(.75)
+  pipeline.resize()
   expect(expose(true)).toBe(true)
   expect(draws[0].target!.samples).toBe(4)
   pipeline.dispose()
@@ -116,14 +116,14 @@ it.each([false, true])('limits both contact passes in snow (temporal = %s)', tem
 
 it('jitters only the temporal world and swaps native histories across continuous frames', () => {
   const { pipeline, camera, draws, projections } = setup(true, true)
-  pipeline.resize(.5)
+  pipeline.resize()
   camera.setViewOffset(1729, 1081, 31, 9, 1729, 1081)
   const p = camera.projectionMatrix.clone(), inverse = camera.projectionMatrixInverse.clone()
   function draw(cockpit = true) {
     projections.length = draws.length = 0
     pipeline.render(camera, cockpit)
     const [world, , , , history, finish] = draws
-    expect([world.target!.width, world.target!.height, world.target!.samples]).toEqual([865, 541, 0])
+    expect([world.target!.width, world.target!.height, world.target!.samples]).toEqual([1729, 1081, 0])
     expect(world.target!.textures[1]).toBe(history.shader!.uniforms.motionData.value)
     expect(world.target!.textures[1].type).toBe(T.HalfFloatType)
     expect([history.target!.width, history.target!.height]).toEqual([1729, 1081])
@@ -151,7 +151,7 @@ it('jitters only the temporal world and swaps native histories across continuous
   expect(draw(false)).toBe(true)
   camera.position.z += 120
   expect(draw(false)).toBe(false)
-  pipeline.resize(.5)
+  pipeline.resize()
   expect(draw(false)).toBe(false)
   pipeline.dispose()
 })

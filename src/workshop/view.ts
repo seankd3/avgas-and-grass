@@ -1,3 +1,4 @@
+import { watchDisplay } from '../render/display'
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
@@ -55,7 +56,7 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
     alpha: true,
   })
   host.append(canvas)
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+  canvas.style.width = canvas.style.height = '100%'
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = T.PCFShadowMap
   const scene = new T.Scene(),
@@ -121,15 +122,11 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
   orbit.addEventListener('change', invalidate)
   gizmo.addEventListener('change', invalidate)
   canvas.addEventListener('webglcontextrestored', invalidate)
-  const resize = () => {
-    if (!host.clientWidth || !host.clientHeight) return
+  const stopDisplay = watchDisplay(renderer, host, (aspect) => {
     invalidate()
-    camera.aspect = host.clientWidth / host.clientHeight
+    camera.aspect = aspect
     camera.updateProjectionMatrix()
-    renderer.setSize(host.clientWidth, host.clientHeight)
-  }
-  new ResizeObserver(resize).observe(host)
-  resize()
+  })
   // ── hands: pick, carry, string ports together ──
   const marks = new T.Group()
   const halo = new T.Mesh(
@@ -416,6 +413,7 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
   }
   window.addEventListener('pagehide', (event) => {
     if (event.persisted) return
+    stopDisplay()
     clearMeshes(model)
     clearMeshes(floor)
     dotGeometry.dispose()

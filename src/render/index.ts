@@ -3,7 +3,6 @@ import { altitude, smooth } from '../land'
 import type { VolumetricClouds } from '../weather/volumetric'
 import { createPost, type PostQuality } from './post'
 import { reflectLayer } from './reflection'
-import { reconstruction } from './upscale'
 import { casterLayer, configureShadow, snapSun } from './shadows'
 
 export const quality = {
@@ -12,7 +11,7 @@ export const quality = {
   high: { post: 'high', world: 1536, cockpit: 2560, reflection: 576 },
   ultra: { post: 'ultra', world: 2048, cockpit: 3072, reflection: 768 },
 } as const
-export const defaultQuality = quality.medium
+export const defaultQuality = quality.ultra
 
 // Use a separate view layer only during rendering. Camera picking, external
 // views and reflections keep their normal world-space depth and layers.
@@ -91,48 +90,28 @@ export function createPipeline(
   scene.addEventListener('childadded', onSceneAdd)
   scene.add(nearSun, nearSun.target)
   const direction = new T.Vector3()
-  const viewport = new T.Vector4()
   const buffer = new T.Vector2()
-  let frame: T.FramebufferTexture | undefined
-
-  const output = reconstruction()
   let warmed = false
   let post: ReturnType<typeof createPost>
-  let tier: PostQuality = settings.post, motion = false, currentScale = 0
+  let tier: PostQuality = settings.post, motion = false, initialized = false
   function setPostQuality(next: PostQuality, motionBlur = false) {
     if (next === tier && motionBlur === motion) return
     tier = next
     motion = motionBlur
     post?.dispose()
     post = undefined
-    if (currentScale) {
+    if (initialized) {
       post = createPost(renderer, tier, motion, settings.temporal)
-      resize(currentScale)
+      resize()
     }
   }
-  function resize(scale: number) {
-    if (!currentScale) post = createPost(renderer, tier, motion, settings.temporal)
-    currentScale = scale
+  function resize() {
+    if (!initialized) {
+      post = createPost(renderer, tier, motion, settings.temporal)
+      initialized = true
+    }
     renderer.getDrawingBufferSize(buffer)
-    const width = Math.max(1, Math.round(buffer.x * scale))
-    const height = Math.max(1, Math.round(buffer.y * scale))
-    if (post) {
-      frame?.dispose()
-      frame = undefined
-      output.set()
-      post.resize(width, height, scale * renderer.getPixelRatio() / (globalThis.devicePixelRatio || 1))
-      return
-    }
-    if (frame && frame.image.width === width && frame.image.height === height) return
-    frame?.dispose()
-    frame = undefined
-    // The compositor also enlarges a reduced presentation buffer. Restore
-    // detail there even when the world fills that buffer one-to-one.
-    if (scale < 1 || renderer.getPixelRatio() < globalThis.devicePixelRatio) {
-      frame = new T.FramebufferTexture(width, height)
-      frame.minFilter = frame.magFilter = T.LinearFilter
-    }
-    output.set(frame)
+    post?.resize(Math.max(1, buffer.x), Math.max(1, buffer.y))
   }
 
   const offset = new T.Vector3(), eye = new T.Vector3()
@@ -217,7 +196,6 @@ export function createPipeline(
       info.autoReset = false
       info.reset()
     }
-    if (frame) renderer.getViewport(viewport)
     try {
       if (!warmed && !cockpit && renderer.compileAsync) {
         // The menu sees only one side of the aircraft. Include hidden
@@ -258,10 +236,6 @@ export function createPipeline(
         camera.updateMatrixWorld()
         scene.matrixWorldAutoUpdate = false
         prepareReflection(renderer, scene, camera)
-      }
-      if (frame) {
-        const ratio = renderer.getPixelRatio()
-        renderer.setViewport(0, 0, frame.image.width / ratio, frame.image.height / ratio)
       }
       onPhase?.('world')
       if (post && clouds) {
@@ -313,12 +287,6 @@ export function createPipeline(
       }
       post?.render(camera, cockpit, direction, sun.intensity, clouds?.volumetric, onPhase)
       if (post && clouds) clouds.renderDeferredPrecip(renderer, camera, post.world.depthTexture!)
-      if (frame) {
-        onPhase?.('postFinish')
-        renderer.copyFramebufferToTexture(frame)
-        renderer.setViewport(viewport)
-        output.render(renderer)
-      }
       if (!cockpit && !hands) return
       if (hands) {
         sun.layers.enable(cabin)
@@ -374,7 +342,6 @@ export function createPipeline(
       if (shadowMap && prevShadowAutoUpdate !== undefined) shadowMap.autoUpdate = prevShadowAutoUpdate
       if (info && prevAutoReset !== undefined) info.autoReset = prevAutoReset
       if (post && renderer.getRenderTarget()) renderer.setRenderTarget(null)
-      if (frame) renderer.setViewport(viewport)
       scene.matrixWorldAutoUpdate = update
       sun.layers.mask = lightMask
       if (cockpit || hands) {
@@ -411,8 +378,6 @@ export function createPipeline(
     sun.shadow.intensity = 1
     scene.remove(nearSun, nearSun.target)
     nearSun.dispose()
-    frame?.dispose()
-    output.dispose()
     post?.dispose()
   }
   // Precompile world, cabin, hands, and post shader programs against their exact
@@ -463,8 +428,8 @@ export function createPipeline(
     if (post) return { width: post.world.width, height: post.world.height, samples: post.world.samples }
     renderer.getDrawingBufferSize?.(buffer)
     return {
-      width: frame ? frame.image.width : buffer.x,
-      height: frame ? frame.image.height : buffer.y,
+      width: buffer.x,
+      height: buffer.y,
       samples: 0,
     }
   }

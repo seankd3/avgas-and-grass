@@ -1,7 +1,7 @@
 import { discoveryNear } from './wilderness/sites'
 import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
-import { createQualityGovernor } from './render/qualityGovernor'
+import { watchDisplay } from './render/display'
 import { temporalAA } from './render/post/surface'
 import type { PostQuality } from './render/post'
 import { createGpuTimer, createPerfTelemetry } from './render/telemetry'
@@ -517,28 +517,21 @@ if (live)
     lockTried,
     lockBlocker,
     fps: Math.round(fps),
-    renderScale: Math.round(scale * 100) / 100,
+    renderScale: 1,
     cpuMs: Math.round(cpuMs * 10) / 10,
     gpuMs: Math.round(gpuMs * 10) / 10,
     gpu,
   })
 const axis = (positive: string, negative: string) => Number(keys.has(positive)) - Number(keys.has(negative))
 let frozen = false
-// The canvas always presents at the display's native resolution (the player plays at 4K and
-// won't accept less). Only the world pass scales, and only on GPU-timer evidence.
-let scale = 1
-const qualityGovernor = createQualityGovernor((nextScale) => {
-  scale = nextScale
-  pipeline.resize(scale)
-})
 const detailedPerf = !!live || new URLSearchParams(location.search).has('perf')
-const gpuTimer = createGpuTimer(renderer, detailedPerf)
-const perfTelemetry = createPerfTelemetry()
+// Only development captures and live telemetry consume these queries. Avoid
+// driver round trips and allocating sample windows in ordinary release play.
+const measure = import.meta.env.DEV || detailedPerf
+const gpuTimer = measure ? createGpuTimer(renderer, detailedPerf) : undefined
+const perfTelemetry = measure ? createPerfTelemetry() : undefined
 let gpuMs = 0
-let lastGpuSampleMs = 0
-let pendingGovernorDtMs = 0
 type StageLock = {
-  scale?: number
   hour?: number
   preset?: Preset
   fixedDt?: number
@@ -551,11 +544,11 @@ const stageCpu: number[] = []
 let stageRecording = false
 
 function timedRender() {
+  if (!gpuTimer) return pipeline.render(camera, mode === 'flight' && cockpit)
   const sample = gpuTimer.poll()
   if (sample) {
-    lastGpuSampleMs = sample.totalMs
     gpuMs += (sample.totalMs - gpuMs) * 0.2
-    perfTelemetry.recordGpu(sample)
+    perfTelemetry?.recordGpu(sample)
     if (stageRecording) stageGpu.push(sample.totalMs)
   }
   const active = gpuTimer.beginFrame()
@@ -565,24 +558,12 @@ function timedRender() {
     if (active) gpuTimer.endFrame()
   }
 }
-function adaptResolution(dt: number) {
-  if (stageLock?.scale !== undefined) return
-  if (!gpuTimer.supported) return
-  pendingGovernorDtMs += dt * 1000
-  if (lastGpuSampleMs <= 0) return
-  qualityGovernor.observe(lastGpuSampleMs, pendingGovernorDtMs)
-  lastGpuSampleMs = 0
-  pendingGovernorDtMs = 0
-}
-function resize() {
+off.push(watchDisplay(renderer, canvas, (aspect) => {
   frozen = false
-  renderer.setDrawingBufferSize(innerWidth, innerHeight, devicePixelRatio)
-  pipeline.resize(scale)
-  camera.aspect = innerWidth / innerHeight
+  pipeline.resize()
+  camera.aspect = aspect
   camera.updateProjectionMatrix()
-}
-resize()
-on('resize', resize)
+}))
 function visible(id: string, show: boolean) {
   $(id).hidden = !show
 }
@@ -1519,6 +1500,7 @@ let viewPrimed = false,
   lastPerf: Record<string, unknown> | null = null
 const bufSizeVec = new T.Vector2()
 function flushPerf(dt: number) {
+  if (!perfTelemetry) return
   perfClock += dt
   if (perfClock <= 2) return
   perfClock = 0
@@ -1530,8 +1512,8 @@ function flushPerf(dt: number) {
     fps: Math.round(fps),
     cpuMs: Math.round(cpuMs * 10) / 10,
     gpuMs: Math.round(gpuMs * 10) / 10,
-    scale: Math.round(scale * 100) / 100,
-    renderScale: Math.round(scale * 100) / 100,
+    scale: 1,
+    renderScale: 1,
     callbackDelayMs: Math.round(callbackDelayMs * 10) / 10,
     mode,
     cockpit,
@@ -1772,14 +1754,13 @@ function frame(now: number) {
   const rawRafMs = now - last
   const dt = stageLock?.fixedDt ?? Math.min(0.1, rawRafMs / 1000)
   if (dt > 0) fps += (1 / dt - fps) * 0.05
-  if (!document.hidden && !modal && mode !== 'home') adaptResolution(dt)
   last = now
   pollController(dt)
   adjustingLever = cockpitControls.update(canInteract(), pad, dt)
   const freeze = !!modal || mode === 'home'
   if (freeze && frozen && !live?.wantsShot) {
     if (!modal) {
-      perfTelemetry.recordFrame({
+      perfTelemetry?.recordFrame({
         rafMs: rawRafMs,
         callbackDelayMs: rawCallbackDelay,
         cpuMs: performance.now() - frameStart,
@@ -1970,7 +1951,7 @@ function frame(now: number) {
   const rawCpuMs = frameEnd - frameStart
   if (stageRecording) stageCpu.push(rawCpuMs)
   cpuMs += (rawCpuMs - cpuMs) * 0.05
-  perfTelemetry.recordFrame({
+  perfTelemetry?.recordFrame({
     rafMs: rawRafMs,
     callbackDelayMs: rawCallbackDelay,
     cpuMs: rawCpuMs,
@@ -2062,7 +2043,7 @@ if (import.meta.env.DEV)
   (globalThis as { __gg?: object }).__gg = {
     plane: p, scene, camera, renderer, aircraftModel, career, systems, nav, world, wildlife, dog, cockpitControls, onFoot,
     build: { ...field.api, body: () => ({ ...onFoot.body.state, cues: { ...onFoot.body.cues } }) },
-    state: () => ({ mode, cockpit, modal, from, practice, scale }),
+    state: () => ({ mode, cockpit, modal, from, practice, scale: 1 }),
     launch,
     home,
     collision,
@@ -2124,7 +2105,6 @@ if (import.meta.env.DEV)
     stage: {
       lock(spec: StageLock & { mode?: Mode; cockpit?: boolean; day?: number } | null) {
         world.resetReadiness?.()
-        const hadScaleLock = stageLock?.scale !== undefined
         const wasLocked = !!stageLock
         if (spec && !wasLocked) {
           preLockWeather = { mode: world.weather.snapshotMode(), preset: sky.preset }
@@ -2142,24 +2122,12 @@ if (import.meta.env.DEV)
             if (forecast !== 'auto') sky.preset = forecast
           }
         }
-        if (!spec || spec.scale === undefined) {
-          if (hadScaleLock) {
-            scale = qualityGovernor.status().scale
-            pipeline.resize(scale)
-            lastGpuSampleMs = 0
-            pendingGovernorDtMs = 0
-          }
-          if (!spec) return
-        }
+        if (!spec) return
         if (spec.mode && spec.mode !== mode) setMode(spec.mode)
         if (spec.cockpit !== undefined) cockpit = spec.cockpit
         if (spec.preset) {
           sky.preset = spec.preset
           world.weather.set(spec.preset, 0)
-        }
-        if (spec.scale !== undefined) {
-          scale = clamp(spec.scale, 0.25, 1)
-          pipeline.resize(scale)
         }
         if (spec.holdPlane) {
           spec.holdPlane(p)
@@ -2178,8 +2146,8 @@ if (import.meta.env.DEV)
           cpuMs: [...stageCpu],
           calls: renderer.info.render.calls,
           tris: renderer.info.render.triangles,
-          scale,
-          gpuSupported: gpuTimer.supported,
+          scale: 1,
+          gpuSupported: gpuTimer?.supported ?? false,
         }
       },
       waitFrames(count: number) {
@@ -2218,8 +2186,8 @@ if (live && import.meta.hot) {
     cancelAnimationFrame(raf)
     live.radio.detach()
     pipeline.dispose()
-    gpuTimer.dispose()
-    perfTelemetry.dispose()
+    gpuTimer?.dispose()
+    perfTelemetry?.dispose()
     nav.root.removeFromParent()
     effects.dispose()
     damageSound.dispose()

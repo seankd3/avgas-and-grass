@@ -4,9 +4,7 @@ import { bearLeg, grizzly } from './bear'
 import { type Behavior, type Mammal } from './behavior'
 import { Coat, grainTexture, underfur, type Point } from './coat'
 
-function quadruped(s: Mammal) {
-  const trunk = new Coat(),
-    head = new Coat()
+export function quadruped(s: Mammal, trunk = new Coat(), head = new Coat()) {
   const moose = s === 'moose',
     sheep = s === 'sheep',
     fox = s === 'fox'
@@ -379,12 +377,22 @@ function contactShadow(geometry: T.BufferGeometry, width: number, bear: boolean)
   return { mesh, feet }
 }
 
+// Both detail levels use the same rest pose before animation.
+export function proportions(s: Mammal) {
+  return s === 'bear'
+    ? { size: 1, width: 0.221, reach: 0.53, headY: 1.046, headZ: 0.759 }
+    : {
+        size: { moose: 1, caribou: 0.663, sheep: 0.49, fox: 0.246 }[s],
+        width: 0.177, reach: 0.737, headY: 1.946, headZ: 1.057,
+      }
+}
+
 export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
   const bear = s === 'bear'
   const texture = grainTexture(),
     materials: T.Material[] = []
-  const hip = bear ? 0.855 : 1.49,
-    reach = bear ? 0.53 : 0.737
+  const { size, width, reach, headY, headZ } = proportions(s)
+  const hip = bear ? 0.855 : 1.49
   const thigh = bear ? 0.425 : 0.704,
     shin = bear ? 0.346 : 0.7
   const ankle = bear ? 0.088 : 0.097
@@ -402,7 +410,6 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
         back = new T.Group()
       const motion = new T.Vector4()
       const material = underfur(texture, motion)
-      const width = bear ? 0.221 : 0.177
       const shadow = contactShadow(parts[parts.length - 1], width, bear)
       root.add(shadow.mesh)
       materials.push(material, shadow.mesh.material)
@@ -421,7 +428,7 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
       }
       root.add(back)
       const torso = mesh(back, 0, 0, -hip, reach)
-      const neck = mesh(torso, 1, 0, bear ? 1.046 : 1.946, bear ? 0.759 : 1.057)
+      const neck = mesh(torso, 1, 0, headY, headZ)
       const chin = bear ? mesh(neck, 8, 0, -0.181, 0.212) : undefined
       const teeth = bear ? mesh(neck, 9) : undefined
       const legs = [0, 1, 2, 3].map((i) => {
@@ -435,7 +442,6 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
         if (planted) upper.rotation.order = 'ZXY'
         return { upper, lower, paw, side, f, foot: shadow.feet[i] }
       })
-      const size = { bear: 1, moose: 1, caribou: 0.663, sheep: 0.49, fox: 0.246 }[s]
       return {
         root,
         pose(b: Behavior, time: number, scale: number, detail: boolean) {
@@ -476,7 +482,7 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
             neck.rotation.z = -0.72 * back.rotation.z
             neck.rotation.y += 0.045 * sway + 0.105 * sniff
             neck.rotation.x += 0.035 * sniff + (charge ? 0.19 - 0.083 * gallop * Math.sin(a - 0.23) : 0)
-            neck.position.y = 1.046 - 0.024 * gait * Math.cos(2 * a - 0.7) - (charge ? 0.061 : 0)
+            neck.position.y = headY - 0.024 * gait * Math.cos(2 * a - 0.7) - (charge ? 0.061 : 0)
           }
           if (chin)
             chin.rotation.x = charge

@@ -5,11 +5,7 @@ const dark = 0x38241b,
   silver = 0x90694a,
   black = 0x181418
 
-export function grizzly() {
-  const trunk = new Coat(),
-    head = new Coat(),
-    jaw = new Coat(),
-    teeth = new Coat()
+export function grizzly(trunk = new Coat(), head = new Coat(), jaw = new Coat(), teeth = new Coat()) {
   // The high scapular hump and sloping rump distinguish a brown bear in silhouette.
   trunk.loft(
     [

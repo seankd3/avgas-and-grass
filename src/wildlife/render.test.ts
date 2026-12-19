@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { describe, expect, it } from 'vitest'
 import { grainTexture, underfur } from './coat'
-import { Behavior } from './behavior'
+import { Behavior, stature } from './behavior'
 import { plumage } from './flight'
 import { packCoat, unpackCoat } from './parts'
 import { anatomy, buildParts } from './rig'
@@ -117,6 +117,33 @@ describe('worker wildlife meshes', () => {
   )
 })
 
+// Former per-animal costs of the instanced ellipsoids, including all limbs.
+it.each([
+  ['bear', 480],
+  ['moose', 720],
+  ['caribou', 880],
+  ['sheep', 480],
+  ['fox', 460],
+] as const)('keeps the %s outline grounded and within the distant mesh budget', (species, budget) => {
+  const { g, motion } = silhouette(species)
+  const { position } = g.attributes
+  checkGeometry(g)
+  expect(g.index!.count / 3).toBeLessThanOrEqual(budget)
+  expect(motion.length).toBe(position.count)
+  expect(selfIntersections(g)).toBe(0)
+  const feet = new Set<string>()
+  for (let i = 0; i < position.count; i++) {
+    const y = position.getY(i)
+    if (y >= 0.55) expect(Math.abs(motion[i])).toBe(0)
+    if (y !== 0) continue
+    const side = Math.sign(position.getX(i)), end = Math.sign(position.getZ(i))
+    expect(motion[i]).toBeCloseTo(side * end * 0.55)
+    feet.add([side, end].join())
+  }
+  expect(feet.size).toBe(4)
+  g.dispose()
+})
+
 it('tracks previous wing poses by animal across instance compaction, resetting after culling', () => {
   const geometry = new T.BufferGeometry()
   const history = previousPoses(geometry, 2)
@@ -204,13 +231,31 @@ it.each([
   let draws = 0
   let skin = 0,
     fibre = 0
-  model.rig().root.traverse((o) => {
+  const rig = model.rig()
+  const b = new Behavior(species, 0)
+  b.action = 'walk'
+  rig.pose(b, 0, 1, false)
+  rig.root.updateMatrixWorld()
+  const skinBounds = new T.Box3(), point = new T.Vector3()
+  rig.root.traverse((o) => {
     if (!(o instanceof T.Mesh) || !(o.material instanceof T.MeshPhongMaterial)) return
     const g = o.geometry as T.BufferGeometry
+    for (let i = 0; i < g.userData.skin; i++) {
+      point.fromBufferAttribute(g.attributes.position, g.index!.getX(i)).applyMatrix4(o.matrixWorld)
+      skinBounds.expandByPoint(point)
+    }
     draws++
     skin += g.userData.skin / 3
     fibre += (g.index!.count - g.userData.skin) / 3
   })
+  // Compare the actual skin in the neutral pose, excluding guard hairs and the contact plane.
+  const { g } = silhouette(species)
+  g.computeBoundingBox()
+  for (const end of ['min', 'max'] as const) {
+    const delta = g.boundingBox![end].multiplyScalar(stature[species]).distanceTo(skinBounds[end])
+    expect(delta).toBeLessThan(stature[species] * 0.05)
+  }
+  g.dispose()
   expect(draws).toBe(species === 'bear' ? 16 : 14)
   expect(skin).toBeLessThanOrEqual(skinBudget)
   expect(fibre).toBeLessThanOrEqual(fibreBudget)

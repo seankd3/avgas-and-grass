@@ -215,7 +215,7 @@ export function terrain(
         float cavity = 0.;
         float groundHeight = .5, rutDepth = 0., iceCover = land.w;
         vec3 fracture = vec3(0.), soil = vec3(0.);
-        float canopy = 0., crownWeight = 0.;
+        float canopy = 0., crownWeight = 0., crownShade = 0.;
         vec3 crown = vec3(0.);
         vec2 crownNormal = vec2(0.);
         vec2 groundPbrNorm = vec2(0.);
@@ -280,14 +280,29 @@ export function terrain(
             // and low hills real organic detail while skipping dense overhead canopy.
             vec3 groundMod = vec3(1.);
             float macroVis = 1.-smoothstep(1800.,3200.,dist);
+            // Both low heath and forest share this world-space repeat.
+            vec2 tipsUV = p + vec2(36.,-7.)*vec2(broad.b-.5,rough.b-.5) + vec2(.19,-.13)*ground.y;
+            vec2 tipsDx = (pDx+vec2(.19,-.13)*yDx)/215.;
+            vec2 tipsDy = (pDy+vec2(.19,-.13)*yDy)/215.;
+            vec4 lowHeath = vec4(.5,.5,.18,.43);
+            float margin = kind>0. ? min(boundary,max(edge.x,edge.y)) : boundary;
+            bool heathSurface = lightResponse.z>0. && margin>4.;
             if(macroVis>0.){
               vec2 mUv = (p+drift*.5)/165.;
               vec4 mPhoto = textureGrad(pbrAlbedo,vec3(mUv,3.),pDx/165.,pDy/165.);
-              vec4 mNormS = textureGrad(pbrNormal,vec3(mUv,3.),pDx/165.,pDy/165.);
               vec3 mRel = clamp(mPhoto.rgb/vec3(.219,.147,.106),vec3(.45),vec3(1.75));
               groundMod = mRel*(.78+.44*mPhoto.a);
-              // Remove the measured mean normal of the packed outwash layer.
-              vec2 mN = vec2(mNormS.r-.461,.477-mNormS.g)*2.8;
+              vec2 mN;
+              if(heathSurface){
+                // Reuse the outwash normal tap for low clumps inside a
+                // cleared flight path. Keep their relief below the trees.
+                lowHeath = textureGrad(crowns,tipsUV/215.,tipsDx,tipsDy);
+                mN = (lowHeath.rg-.5)*1.58;
+              }else{
+                // Remove the measured mean normal of the packed outwash layer.
+                vec4 mNormS = textureGrad(pbrNormal,vec3(mUv,3.),pDx/165.,pDy/165.);
+                mN = vec2(mNormS.r-.461,.477-mNormS.g)*2.8;
+              }
               float openGround = 1.-smoothstep(.52,.82,land.z)*smoothstep(65.,150.,dist);
               float nearVis = (1.-smoothstep(950.,1950.,dist))*openGround;
               if(nearVis>0.){
@@ -330,14 +345,14 @@ export function terrain(
             // The cleared approaches still support low heath. Recover the
             // site's ground colour without adding trees, shadows or height.
             // Keep the graded shoulder pale and let it fray into the scrub.
-            if(lightResponse.z>0.){
-              float margin = kind>0. ? min(boundary,max(edge.x,edge.y)) : boundary;
+            if(heathSurface){
               float tufts = .86*(rough.b-.5)+.48*(grain.b-.5)+.56*(broad.b-.5);
               float regrowth = smoothstep(4.,clamp(43.+68.*tufts,18.,72.),margin);
               regrowth *= smoothstep(0.,.43,lightResponse.z)*(1.-wet)*(1.-bog);
-              vec3 scrub = mix(vec3(.018,.035,.019),vec3(.082,.092,.036),
-                               smoothstep(-.09,.34,tufts-.13*draw));
+              vec3 scrub = mix(vec3(.017,.036,.026),vec3(.058,.087,.036),
+                               smoothstep(-.13,.35,tufts-.13*draw+.29*macroVis*(lowHeath.a-.43)));
               float litter = clamp(.47+3.*moss.g+.29*grain.a,.54,1.4);
+              litter *= 1.+macroVis*smoothstep(55.,250.,dist)*(1.75*(lowHeath.b-.18)-.45*(lowHeath.a-.43));
               moss = mix(moss,scrub*litter,regrowth);
             }
             // Low spruce and riparian brush fill the gaps between the upright
@@ -351,24 +366,39 @@ export function terrain(
                 // Rotate the large stands off the crown grid, then undo the rotation
                 // on their normals. Both projections stay fixed to the world.
                 mat2 turn = mat2(.8,.6,-.6,.8);
-                vec2 drift = vec2(broad.b-.5,rough.b-.5);
-                vec2 standUV = turn*p + vec2(-.27,.36)*ground.y + vec2(71.,43.)*drift.x;
+                vec2 standUV = turn*p + vec2(-.27,.36)*ground.y + vec2(71.,43.)*(broad.b-.5);
                 vec4 clump = textureGrad(crowns,standUV/577.,(turn*pDx+vec2(-.27,.36)*yDx)/577.,(turn*pDy+vec2(-.27,.36)*yDy)/577.);
-                moss *= 1.-cover*(.35+.32*clump.a);
-                canopy = cover * smoothstep(20.,94.,dist) * (.7+.29*forestLOD);
+                moss *= 1.-cover*(.34+.42*clump.a);
+                // Let the actual tree crowns and their ground shadows carry
+                // the close view before lifting the distant canopy into it.
+                canopy = cover * smoothstep(28.,148.,dist) * (.58+.41*forestLOD);
                 if(canopy>0.){
-                  vec2 tipsUV = p + vec2(36.,-7.)*drift + vec2(.19,-.13)*ground.y;
-                  vec4 tips = textureGrad(crowns,tipsUV/215.,(pDx+vec2(.19,-.13)*yDx)/215.,(pDy+vec2(.19,-.13)*yDy)/215.);
-                  float height = tips.b+.42*clump.b;
-                  crownNormal = (tips.rg-.5)*1.86 + ((clump.rg-.5)*turn)*.74;
-                  float occlusion = 1.-.50*tips.a*(1.-tips.b)-.30*clump.a;
-                  vec3 spruce = mix(vec3(.024,.044,.029),vec3(.076,.112,.054),rough.b);
-                  vec3 gold = vec3(.255,.156,.038)*(.56+.68*rough.b);
-                  float leaf = smoothstep(.24,.94,species.x+.34*(clump.b-.29));
-                  vec3 tree = mix(spruce,gold,leaf*.72);
+                  vec4 tips = heathSurface && macroVis>0. ? lowHeath : textureGrad(crowns,tipsUV/215.,tipsDx,tipsDy);
+                  // Neighbouring tree height survives mip filtering. Low
+                  // crowns inside a stand see less sky than its outer tips.
+                  float shelter = .57*tips.a+.43*clump.a;
+                  float height = tips.b+.52*clump.b;
+                  float pocket = smoothstep(.04,.67,shelter-.73*height);
+                  vec2 standNormal = (clump.rg-.5)*turn;
+                  crownNormal = (tips.rg-.5)*1.66 + standNormal*1.28;
+                  // Only attenuate the direct sun. The shaded flank follows
+                  // the live azimuth, including on the rotated stand layer.
+                  float facingSun = dot(standNormal+.36*crownNormal,sunDir.xz);
+                  crownShade = smoothstep(.08,.78,.64*pocket+.29*shelter-facingSun-.27*sunDir.y);
+
+                  // Cool, sheltered spruce draws alternate with lighter
+                  // benches. Group the surveyed hardwood share into stands
+                  // without planting autumn colour on pure conifer slopes.
+                  float vigour = smoothstep(.17,.79,.63*rough.b+.37*broad.b+.36*(clump.a-.43)-.16*draw);
+                  vec3 spruce = mix(vec3(.021,.046,.036),vec3(.091,.136,.057),vigour);
+                  vec3 gold = mix(vec3(.193,.091,.019),vec3(.338,.224,.045),vigour);
+                  float hardwood = max(0.,species.x);
+                  float standBias = 2.25*(clump.a-.43)+1.15*(rough.b-.5);
+                  float leaf = smoothstep(0.,.82,hardwood+standBias*hardwood*(1.-hardwood));
+                  vec3 tree = mix(spruce,gold,leaf*.78);
                   vec3 scrub = mix(vec3(.144,.145,.038),vec3(.091,.095,.032),smoothstep(15.,36.,toe));
                   tree = mix(tree,scrub,brush);
-                  tree *= (.39+1.49*height)*occlusion;
+                  tree *= (.31+1.23*height)*(1.-.49*pocket);
                   crown = tree;
                   crownWeight = canopy;
                   moss = mix(moss,tree,canopy);
@@ -551,6 +581,7 @@ export function terrain(
         float selfShade = 1.-recess*(.76-.46*max(facing,0.));
         TerrainMaterial material = TerrainMaterial(diffuseColor.rgb,perceptual*perceptual,
           submerged ? 0. : sheen,sunlit*selfShade);
+        material.sunVisibility *= 1.-.62*crownWeight*crownShade;
         if(dist<24.) material.sunVisibility *= microShade;
       `,
         )

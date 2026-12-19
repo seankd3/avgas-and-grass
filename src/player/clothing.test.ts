@@ -1,6 +1,73 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { cut, type Ring } from './clothing'
+import { cut, finish, type Ring } from './clothing'
+import { surface } from './finishes'
+import { glove } from './glove'
+
+it('keeps the palm lighting continuous across the leather pattern cut', () => {
+  const { cuff } = glove(new T.MeshStandardMaterial())
+  const { uv, normal, color } = (cuff.children[0] as T.Mesh).geometry.attributes
+  // The shell and the stud are batched. Only the shell spans the full atlas width.
+  const seam = new Map<number, number>()
+  for (let i = 0; i < uv.count; i++) if (uv.getX(i) === 0) seam.set(uv.getY(i), i)
+  expect(seam.size).toBeGreaterThan(0)
+  const matched = new Set<number>()
+  for (let i = 0; i < uv.count; i++) {
+    if (uv.getX(i) !== 1) continue
+    const j = seam.get(uv.getY(i))!
+    for (const field of [normal, color]) {
+      const a = new T.Vector3().fromBufferAttribute(field, i)
+      expect(a.distanceTo(new T.Vector3().fromBufferAttribute(field, j))).toBeLessThan(1e-6)
+    }
+    matched.add(j)
+  }
+  expect(matched.size).toBe(seam.size)
+})
+
+it('keeps distinct scuffs on the five knuckles through a grip change', () => {
+  const { palm, flex } = glove(new T.MeshStandardMaterial())
+  const { uv, color } = (palm.getObjectByName('Articulated leather') as T.Mesh).geometry.attributes
+  function scuffs() {
+    const shades = []
+    for (let i = 0; i < uv.count; i++)
+      if (uv.getX(i) === 0.5 && uv.getY(i) === 99 / 512) shades.push(color.getY(i))
+    return shades
+  }
+  const start = scuffs()
+  expect(new Set(start).size).toBe(5)
+  flex('open', 'pinch', 0.6)
+  expect(scuffs()).toEqual(start)
+})
+
+it('smooths the grain where oil darkens the boot leather without adding maps', () => {
+  const leather = finish(false)
+  expect(leather.roughnessMap).toBe(leather.map)
+  const dye = (leather.map as T.DataTexture).image.data as Uint8Array
+  const normal = (leather.normalMap as T.DataTexture).image.data as Uint8Array
+  const dark = [], light = []
+  for (let i = 0; i < dye.length; i += 4) {
+    const slope = Math.hypot(normal[i] - 128, normal[i + 1] - 128)
+    if (dye[i] < 200) dark.push(slope)
+    if (dye[i] > 228) light.push(slope)
+  }
+  expect(mean(dark)).toBeLessThan(mean(light) * 0.8)
+})
+
+it('polishes raised walnut diamonds more than their recessed cuts', () => {
+  const { roughnessMap } = surface(true)
+  const { width, height } = roughnessMap.image
+  const data = roughnessMap.image.data as Uint8Array
+  // Across the centre of the panel each diamond occupies 1/32 of the stock.
+  function roughness(offset: number) {
+    const samples = []
+    for (let i = 5; i < 27; i++) {
+      const x = (i + offset) * width / 32
+      samples.push(data[4 * (height / 2 * width + x) + 1])
+    }
+    return mean(samples)
+  }
+  expect(roughness(0)).toBeLessThan(roughness(0.5) - 8)
+})
 
 const sides = 28
 // One station between two caps. Returns the middle ring's points and shades.

@@ -264,18 +264,20 @@ export function tuft(c: Pen, rng: Dice, sedge: boolean) {
   // Narrow fans arch to either side of tussock centres. Each group
   // shares a fold and a colour, keeping the gaps between bunches open.
   for (let group = 0; group < 12; group++) {
-    const center = 75 + rng() * 362
-    const bend = (center - 256) * 0.31 + (rng() - 0.5) * 62
-    const crest = 82 + Math.abs(center - 256) * 0.64 + rng() * 148
+    // Separate root knots with air between them. Only the tips span
+    // the full clump, so a cut through the base cannot leave a fence.
+    const center = [142, 277, 344][group % 3] + (rng() - 0.5) * 65
+    const bend = (center - 256) * 0.49 + (rng() - 0.5) * 114
+    const crest = 76 + Math.abs(center - 256) * 0.77 + rng() * 137
     const hue = 36 + rng() * (sedge ? 30 : 40)
     for (let i = 0; i < 17; i++) {
-      const root = center + (rng() - 0.5) * 43
+      const root = center + (rng() - 0.5) * 26
       const spread = (rng() - 0.5) * 158
-      const x = Math.max(8, Math.min(504, root + bend + spread))
+      const x = 256 + 233 * Math.tanh((root + bend + spread - 256) / 212)
       const y = crest + Math.abs(spread) * 1.35 + rng() * 114
       const fold = root + (x - root) * (0.22 + rng() * 0.39)
       const arc = y - Math.abs(x - root) * (sedge ? 0.64 : 0.38)
-      const w = 1.1 + rng() * (sedge ? 2.9 : 2.4)
+      const w = 0.98 + rng() * (sedge ? 2.3 : 1.95)
       const l = 24 + rng() * 32
       c.fillStyle = `hsl(${hue} 31% ${l}%)`
       c.beginPath()
@@ -308,16 +310,23 @@ export function tuft(c: Pen, rng: Dice, sedge: boolean) {
 export function shrub(c: Pen, rng: Dice, id: number) {
   const flower = id === tile.fireweed
   for (let i = 0; i < (flower ? 6 : 17); i++) {
-    const x = 40 + rng() * 432,
-      y = 49 + rng() * 240 + Math.abs(x - 256) * 0.46
-    const base = 256 + (x - 256) * 0.52 + (rng() - 0.5) * 84
-    stroke(c, base, 512, x, y, flower ? 3 : 4, flower ? '#9f4938' : '#603923')
+    const x = 61 + rng() * 390,
+      y = 42 + rng() * 247 + Math.abs(x - 256) * 0.52
+    const base = 256 + (x - 256) * 0.36 + (rng() - 0.5) * 72
+    const bow = (rng() - 0.5) * (flower ? 43 : 91)
+    const stem = (t: number) => base + (x - base) * t + bow * t * (1 - t)
+    c.beginPath()
+    c.strokeStyle = flower ? '#9f4938' : '#603923'
+    c.lineWidth = flower ? 2.6 : 3
+    c.moveTo(base, 512)
+    c.quadraticCurveTo((base + x + bow) / 2, (512 + y) / 2, x, y)
+    c.stroke()
     // Each stem turns together, leaving a few green shoots in the clump.
     const autumn = id === tile.dwarf ? i % 4 !== 1 : id === tile.berry && i % 4 === 0
     const hue = autumn ? (i % 3 ? 14 : 350) + rng() * 24 : 59 + rng() * 31
     for (let j = 0; j < 34; j++) {
-      const f = j / 34,
-        u = base + (x - base) * f,
+      const f = (j + rng() * 0.72) / 34,
+        u = stem(f),
         v = 512 + (y - 512) * f
       const sign = j % 2 ? 1 : -1
       if (flower && f > 0.68) {
@@ -333,7 +342,7 @@ export function shrub(c: Pen, rng: Dice, id: number) {
       } else {
         // Small sprays branch off the woody stems, leaving visible
         // silhouettes and air between neighbouring clumps.
-        const size = flower ? 12 + rng() * 21 : 9 + rng() * 18
+        const size = flower ? 12 + rng() * 21 : 7 + rng() * 13
         const dx = flower ? 0 : sign * (10 + rng() * 41) * (1 - f * 0.62)
         const dy = -Math.abs(dx) * (0.26 + rng() * 0.62)
         if (!flower) {
@@ -348,7 +357,7 @@ export function shrub(c: Pen, rng: Dice, id: number) {
           sign * (0.43 + rng() * 1.36),
           size * (flower ? 0.24 : 0.77),
           size * (flower ? 2.1 : 1),
-          `hsl(${hue} ${autumn ? 47 : 34}% ${19 + f * 14 + rng() * 17}%)`,
+          `hsl(${hue} ${autumn ? 41 : 32}% ${19 + f * 14 + rng() * 17}%)`,
         )
         if (id === tile.berry && rng() < 0.12) {
           c.fillStyle = '#522c45'
@@ -369,7 +378,7 @@ function cushion(c: Pen, rng: Dice, id: number) {
     const x = 35 + rng() * 442,
       y = 512 - rng() * (421 - (x - 256) ** 2 * 0.005)
     const l = 19 + rng() * 28 + (512 - y) * 0.05
-    const color = `hsl(${moss ? 76 : 61} ${moss ? 52 : 18}% ${l + (moss ? 0 : 16)}%)`
+    const color = `hsl(${moss ? 68 + rng() * 21 : 61} ${moss ? 36 : 15}% ${l + (moss ? -3 : 13)}%)`
     if (id === tile.reindeer) {
       stroke(c, x, y, x + 3, y - 32, 5, color)
       for (let j = 0; j < 5; j++)

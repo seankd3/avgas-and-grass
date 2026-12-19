@@ -28,6 +28,16 @@ export function understory(branches: T.Texture, shadows: T.Texture) {
         // UV zero is reserved for opaque rock and wood. Only the raised
         // ends of the crossed sprays catch the low sun.
         leafGlow = vec3(0.);
+        if (uv.x>0.) {
+          // Retire the two intersecting grass planes while the smaller
+          // modelled blades and tussocks are fully resolved on foot.
+          if (uv.x<.5) coverFade*=smoothstep(2.4,7.2,d);
+          // The base stays put. Vary the sampled tip height and autumn
+          // colour at each end, independently of the batch ordering.
+          float ripeness=.5+.5*sin(dot(position.xz,vec2(1.29,.71)));
+          vColor.rgb*=mix(vec3(.64,.81,.73),vec3(1.05,.88,.71),ripeness);
+          if (uv.y>.25) vMapUv.y*=1.13+.13*sin(dot(position.xz,vec2(-1.42,2.18)));
+        }
         if(uv.y>.25) {
           float sunCos = dot(position-cameraPosition,wxSun)/max(.001,d);
           float through = leafTransmission(wxSun.y,sunCos)*smoothstep(0.,.12,wxSun.y);
@@ -51,12 +61,16 @@ export function understory(branches: T.Texture, shadows: T.Texture) {
       shader.fragmentShader.replace(
         '#include <map_fragment>',
         `
-        vec4 spray = texture2D(map,vMapUv);
+        vec4 spray = texture2D(map,vec2(vMapUv.x,min(.49,vMapUv.y)));
         if(vMapUv.x>0.) {
-          diffuseColor.rgb *= spray.rgb / max(.38,spray.a);
-          // Break up the straight root edge where the card enters the soil.
-          float blades = smoothstep(.015,.12, vMapUv.y + (spray.g - .13) * .32);
-          diffuseColor.a *= smoothstep(.06,.69,spray.a)*mix(.23,1.,blades);
+          // The atlas is straight alpha. Dividing by coverage makes
+          // thin sunlit leaves brighter than the surrounding canopy.
+          diffuseColor.rgb *= spray.rgb;
+          float edge = abs(fract(vMapUv.x*4.)-.5);
+          float root = smoothstep(.018,.105,vMapUv.y + (spray.g-.1)*.28);
+          float tip = 1.-smoothstep(.446,.488,vMapUv.y);
+          diffuseColor.a *= smoothstep(.06,.69,spray.a)*mix(.15,1.,root)
+            *tip*(1.-smoothstep(.36,.452,edge));
         } else {
           // Procedural granite mineral speckle and bark grain on close boulders/logs.
           float fine = rockGrain(wPos * 5.5);

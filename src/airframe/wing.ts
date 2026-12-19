@@ -103,6 +103,7 @@ export function ribFinish(m: Finishes) {
     gloss.fillRect(0, y, 64, h)
   }
   const paint = m.linen.clone()
+  paint.side = T.FrontSide
   paint.roughnessMap = new T.CanvasTexture(gloss.canvas)
   paint.roughnessMap.wrapS = paint.roughnessMap.wrapT = T.RepeatWrapping
   paint.map = texture(c)
@@ -190,6 +191,7 @@ function tankLid(m: Finishes) {
     c.fillText('AVGAS', 0, -63)
   }
   const paint = m.yellow.clone()
+  paint.side = T.FrontSide
   paint.map = texture(c)
   return paint
 }
@@ -215,10 +217,11 @@ export function fairing(
   })
 }
 
-export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Material) {
+export function wings(parent: T.Group, root: T.Group, m: Finishes, tape: T.Material) {
   const lid = tankLid(m)
   const moves: ((motion: ControlMotion) => void)[] = []
   for (const s of [-1, 1]) {
+    const body = group(parent)
     const stations: number[] = []
     for (let i = 0; i < 14; i++)
       for (const f of [0, 0.11, 0.5, 0.89]) {

@@ -165,7 +165,7 @@ const sceneFrag = /* glsl */ `
   ${valley}
   void main(){
     float z=distanceAt(vUv);
-    if(z>=clipPlanes.y*.97 || z<=wxMinBound){
+    if(z>=clipPlanes.y*.97 || z<=wxMinBound || z<=clipPlanes.x*1.001){
       gl_FragColor=vec4(0.,0.,0.,1.);
       return;
     }

@@ -39,10 +39,11 @@ function expand(source: string): string {
 }
 
 it('patches Lambert terrain before normals and after lighting, preserving the pool hook', () => {
-  const source = terrainProgram().shader.fragmentShader
+  const { vertexShader, fragmentShader: source } = terrainProgram().shader
   expect(source).toContain(groundDusting)
   expect(source).toContain(groundRain)
-  expect(source).toContain('directLight.color *= wxDirect(cameraPosition+wxRay);')
+  expect(vertexShader).toContain('wxVertDirect=wxDirect(cameraPosition+wxRay);')
+  expect(source).toContain('directLight.color *= wxVertDirect;')
   expect(source).not.toContain('reflectedLight.indirectDiffuse *= wxBeam')
   expect(source).toContain('pool*wxLight*vec3(')
   expect(source.indexOf(groundDusting)).toBeLessThan(source.indexOf('#include <normal_fragment_begin>'))
@@ -50,12 +51,26 @@ it('patches Lambert terrain before normals and after lighting, preserving the po
   expect(groundDusting + groundRain).not.toContain('texture')
 })
 
-// Exercise standalone and weather-patched terrain, with and without the regional survey.
+// Exercise standalone and weather-patched terrain across all 6 distance/glacier shader variants,
+// with and without the regional survey.
 it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
   .each([[false, false], [false, true], [true, false], [true, true]])(
     'compiles GLSL ES 3.00 terrain with fields=%s and weather=%s', (fields, withWeather) => {
       const { shader } = terrainProgram(withWeather)
-      const prefix = `#version 300 es
+      const variants = [
+        ['horizon', ''],
+        ['horizonShore', '#define TERRAIN_SHORE 1\n'],
+        ['horizonGlacier', '#define TERRAIN_GLACIER 1\n'],
+        ['farMacro', '#define TERRAIN_MACRO 1\n'],
+        ['midPlain', '#define TERRAIN_MACRO 1\n#define TERRAIN_MID 1\n'],
+        ['midAirfieldShore', '#define TERRAIN_MACRO 1\n#define TERRAIN_MID 1\n#define TERRAIN_AIRFIELD 1\n#define TERRAIN_SHORE 1\n'],
+        ['nearPlain', '#define TERRAIN_MACRO 1\n#define TERRAIN_MID 1\n#define TERRAIN_NEAR 1\n'],
+        ['parallaxPlain', '#define TERRAIN_MACRO 1\n#define TERRAIN_MID 1\n#define TERRAIN_NEAR 1\n#define TERRAIN_PARALLAX 1\n'],
+        ['parallaxAirfield', '#define TERRAIN_MACRO 1\n#define TERRAIN_MID 1\n#define TERRAIN_NEAR 1\n#define TERRAIN_PARALLAX 1\n#define TERRAIN_AIRFIELD 1\n'],
+        ['parallaxShore', '#define TERRAIN_MACRO 1\n#define TERRAIN_MID 1\n#define TERRAIN_NEAR 1\n#define TERRAIN_PARALLAX 1\n#define TERRAIN_SHORE 1\n'],
+        ['parallaxFull', '#define TERRAIN_MACRO 1\n#define TERRAIN_MID 1\n#define TERRAIN_NEAR 1\n#define TERRAIN_PARALLAX 1\n#define TERRAIN_GLACIER 1\n#define TERRAIN_AIRFIELD 1\n#define TERRAIN_SHORE 1\n'],
+      ] as const
+      const basePrefix = `#version 300 es
         precision highp float;
         precision highp int;
         precision highp sampler2DShadow;
@@ -80,17 +95,20 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
         out vec4 fragColor;
         vec4 linearToOutputTexel(vec4 value){ return value; }
         ${expand(shader.fragmentShader)}`
-      for (const [stage, source] of [['vert', vertex], ['frag', fragment]]) {
-        for (const lit of [false, true]) {
-          const lights = lit ? '#define USE_SHADOWMAP\n#define SHADOWMAP_TYPE_PCF\n' : ''
-          const input = prefix + lights + source
-            .replace(/\bNUM_(?:DIR_LIGHTS|HEMI_LIGHTS|SPOT_LIGHTS|DIR_LIGHT_SHADOWS)\b/g, lit ? '1' : '0')
-            .replace(/\bNUM_\w+\b/g, '0')
-            // Match Three's unrolling. ES 3.00 requires constant sampler indices.
-            .replace(/#pragma unroll_loop_start\s*for\s*\(\s*int i = 0; i < (\d+); i \+\+\s*\)\s*\{([^]*?)\}\s*#pragma unroll_loop_end/g,
-              (_, count, body: string) => count === '0' ? '' : `{ ${body.replaceAll('[ i ]', '[ 0 ]').replaceAll('UNROLLED_LOOP_INDEX', '0')} }`)
-          const result = spawnSync('glslangValidator', ['--stdin', '-S', stage], { input, encoding: 'utf8' })
-          expect(result.status, `${stage} lit=${lit} ${result.stdout}${result.stderr}`).toBe(0)
+      for (const [variantName, variantDefs] of variants) {
+        const prefix = basePrefix + variantDefs
+        for (const [stage, source] of [['vert', vertex], ['frag', fragment]]) {
+          for (const lit of [false, true]) {
+            const lights = lit ? '#define USE_SHADOWMAP\n#define SHADOWMAP_TYPE_PCF\n' : ''
+            const input = prefix + lights + source
+              .replace(/\bNUM_(?:DIR_LIGHTS|HEMI_LIGHTS|SPOT_LIGHTS|DIR_LIGHT_SHADOWS)\b/g, lit ? '1' : '0')
+              .replace(/\bNUM_\w+\b/g, '0')
+              // Match Three's unrolling. ES 3.00 requires constant sampler indices.
+              .replace(/#pragma unroll_loop_start\s*for\s*\(\s*int i = 0; i < (\d+); i \+\+\s*\)\s*\{([^]*?)\}\s*#pragma unroll_loop_end/g,
+                (_, count, body: string) => count === '0' ? '' : `{ ${body.replaceAll('[ i ]', '[ 0 ]').replaceAll('UNROLLED_LOOP_INDEX', '0')} }`)
+            const result = spawnSync('glslangValidator', ['--stdin', '-S', stage], { input, encoding: 'utf8' })
+            expect(result.status, `${variantName} ${stage} lit=${lit} ${result.stdout}${result.stderr}`).toBe(0)
+          }
         }
       }
     },

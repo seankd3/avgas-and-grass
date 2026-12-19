@@ -142,15 +142,13 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
   enamel.clearcoatRoughnessMap = peel.roughness
   enamel.normalMap = peel.normal
   enamel.normalScale = new T.Vector2(1, 1)
-  const linen = fogged(cabin.yellow)
+  const linen = fogged(cabin.linen)
   linen.color.setHex(0xffb51a)
   linen.envMap = envMap
   linen.envMapIntensity = 0.92
   linen.metalness = 0
   linen.roughness = 0.68
   linen.roughnessMap = cloth.roughness
-  linen.clearcoat = 0
-  linen.clearcoatRoughnessMap = null
   linen.normalMap = cloth.normal
   linen.normalScale = new T.Vector2(1, 1)
   return {

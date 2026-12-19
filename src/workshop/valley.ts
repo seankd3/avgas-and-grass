@@ -39,7 +39,7 @@ export async function valley(renderer: T.WebGLRenderer, model: T.Group) {
       renderer.getDrawingBufferSize(buffer)
       if (!size.equals(buffer)) {
         size.copy(buffer)
-        pipeline.resize(1)
+        pipeline.resize()
       }
       world.update(camera, model.position)
       world.weather.update(camera)

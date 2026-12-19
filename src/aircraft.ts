@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { batchCasters } from './render/shadows'
+import { batchCasters, casterLayer } from './render/shadows'
 import { bake, group } from './shapes'
 import type { Plane } from './flight'
 import type { Readout } from './systems'
@@ -26,32 +26,141 @@ export function aircraft(scene: T.Scene) {
   root.userData.aircraft = true
   const tape = ribFinish(m)
   const motion = new ControlMotion()
-  const wingsPose = wings(body, root, m, tape)
+  const wingsBody = group(body),
+    fuselageBody = group(body),
+    tailBody = group(body),
+    engineBody = group(body),
+    gearBody = group(body),
+    lining = group(body)
+  const wingsPose = wings(wingsBody, root, m, tape)
   const doors = clamshell(root)
-  fuselage(body, m, doors)
-  const tail = empennage(body, root, m, tape)
-  const prop = engine(body, root, m)
-  const tires = gear(body, root, m, tail.rudder)
+  fuselage(fuselageBody, m, doors)
+  const tail = empennage(tailBody, root, m, tape)
+  const prop = engine(engineBody, root, m)
+  const tires = gear(gearBody, root, m, tail.rudder)
   const cockpitControls = new CockpitControls()
-  const lining = group(body)
   const beforeInterior = root.children.length
   const instruments = cockpitInterior(root, lining, cabin, cockpitControls)
   for (let i = beforeInterior; i < root.children.length; i++) {
     root.children[i].userData.interior = true
   }
   hangDoors(lining, doors, cabin)
-  bake(body, true)
+  // Bake each structural sub-region (and each wing) separately and hoist into
+  // body so batchMovingParts keeps the same BatchedMesh draw calls while
+  // perObjectFrustumCulled culls the tail, offscreen wing, and gear.
+  // Static meshes that batchMovingParts skips (transparent, alphaTest, or
+  // custom shadowSide) merge into one shared group so they never add draw calls.
+  body.updateMatrixWorld(true)
+  const sharedBody = group(body)
+  const regions = [...wingsBody.children, fuselageBody, tailBody, engineBody, gearBody, lining]
+  for (const part of regions) {
+    const unbatchable: T.Mesh[] = []
+    part.traverse((o) => {
+      if (!(o instanceof T.Mesh) || o instanceof T.InstancedMesh || Array.isArray(o.material)) return
+      const mat = o.material as T.Material
+      if (mat.transparent || mat.alphaTest || mat.shadowSide !== null) unbatchable.push(o)
+    })
+    for (const o of unbatchable) sharedBody.attach(o)
+  }
+  for (const part of [...regions, sharedBody]) {
+    bake(part as T.Group, true)
+    const interiorPart = part === lining
+    for (const child of [...part.children]) {
+      if (interiorPart) child.userData.interior = true
+      else child.renderOrder = 0.5
+      child.matrixAutoUpdate = false
+      body.add(child)
+    }
+    part.removeFromParent()
+  }
+  body.matrixAutoUpdate = false
+  wingsBody.removeFromParent()
   root.traverse((o) => {
     if (!(o instanceof T.Mesh)) return
     // Keep tiny hardware out of the shadow pass. Glass has a baked environment reflection.
     if (o.material.transparent) o.receiveShadow = false
-    if (o.material.transparent || o.geometry.attributes.position.count < 750) o.castShadow = false
+    const triVerts = o.geometry.index?.count ?? o.geometry.attributes.position.count
+    if (o.material.transparent || triVerts < 750) o.castShadow = false
   })
   batchCasters(body)
+  // Collect the baked static opaque airframe meshes before batchMovingParts
+  // detaches shared-material pieces, so cockpit Early-Z pre-masking covers the
+  // full opaque cabin/cowling shell and tracks damageView dents/repairs.
+  const occluderSources: T.Mesh[] = []
+  for (const o of body.children) {
+    if (!(o instanceof T.Mesh) || o instanceof T.InstancedMesh || o.layers.isEnabled(casterLayer)) continue
+    const mats = Array.isArray(o.material) ? o.material : [o.material]
+    if (
+      mats.every(
+        (mat) =>
+          mat &&
+          mat.visible &&
+          !mat.transparent &&
+          mat.alphaTest <= 0 &&
+          mat.opacity >= 0.99 &&
+          mat.blending === T.NormalBlending &&
+          mat.depthWrite !== false &&
+          mat.colorWrite !== false &&
+          !(mat as T.MeshPhysicalMaterial).transmission,
+      )
+    ) {
+      occluderSources.push(o)
+    }
+  }
   // The damage view takes the skin as built, before the moving-parts batch copies it.
   const wreckage = damageView(root, body, m)
   const updateBatches = batchMovingParts(root, body)
-  wreckage.batches = updateBatches
+  let occluderVersion = 0
+  wreckage.batches = {
+    reshape(mesh: T.Mesh) {
+      updateBatches.reshape(mesh)
+      occluderVersion++
+    },
+  }
+  root.userData.cockpitOccluder = {
+    get version() {
+      return occluderVersion
+    },
+    build(): { front: Float32Array; double: Float32Array } {
+      const pack = (sources: T.Mesh[]) => {
+        let total = 0
+        for (const src of sources) {
+          const pos = src.geometry.getAttribute('position')
+          if (!pos || pos.count < 3) continue
+          total += (src.geometry.index ? src.geometry.index.count : pos.count) * 3
+        }
+        const out = new Float32Array(total)
+        let off = 0
+        for (const src of sources) {
+          const g = src.geometry
+          const pos = g.getAttribute('position')
+          if (!pos || pos.count < 3) continue
+          if (!g.index && pos.array instanceof Float32Array && pos.itemSize === 3) {
+            out.set(pos.array, off)
+            off += pos.array.length
+          } else {
+            const idx = g.index
+            const count = idx ? idx.count : pos.count
+            for (let i = 0; i < count; i++) {
+              const vi = idx ? idx.getX(i) : i
+              out[off++] = pos.getX(vi)
+              out[off++] = pos.getY(vi)
+              out[off++] = pos.getZ(vi)
+            }
+          }
+        }
+        return out
+      }
+      const front: T.Mesh[] = []
+      const double: T.Mesh[] = []
+      for (const src of occluderSources) {
+        const mats = Array.isArray(src.material) ? src.material : [src.material]
+        if (mats.some((mat) => mat.side === T.DoubleSide)) double.push(src)
+        else front.push(src)
+      }
+      return { front: pack(front), double: pack(double) }
+    },
+  }
   function place(p: Plane) {
     // The flight model now places the airplane physically on its wheels, so no ground offset here.
     root.position.set(p.x, p.y, p.z)

@@ -8,6 +8,8 @@ type Puff = { sprite: T.Sprite; mat: T.SpriteMaterial; age: number; life: number
 export function breath(scene: T.Scene) {
   const group = new T.Group()
   group.name = 'onfoot-breath'
+  group.visible = false
+  group.matrixWorldAutoUpdate = false
   scene.add(group)
   const c = document.createElement('canvas')
   c.width = c.height = 64
@@ -75,6 +77,7 @@ export function breath(scene: T.Scene) {
         const at = camera.position.clone().addScaledVector(fwd, 0.3).addScaledVector(right, side).add(down.set(0, -0.5, 0))
         emit(at, new T.Vector3(wind.x * 0.1, 0.25 + Math.random() * 0.15, wind.z * 0.1), 1.6, 0.08, 0.25, 0.14 * safeSteam, 0xf4f1ea)
       }
+      let anyVisible = false
       for (const p of puffs) {
         if (!p.sprite.visible) continue
         p.age += dt
@@ -83,15 +86,20 @@ export function breath(scene: T.Scene) {
           p.mat.opacity = 0
           continue
         }
+        anyVisible = true
         const t = p.age / p.life
         p.sprite.position.addScaledVector(p.vel, dt)
         p.vel.multiplyScalar(1 - Math.min(1, dt * 1.6))
         p.sprite.scale.addScalar(p.grow * dt)
         p.mat.opacity = p.peak * Math.min(1, t * 6) * (1 - t)
       }
+      group.visible = anyVisible
+      group.matrixWorldAutoUpdate = anyVisible
     },
     hide() {
       for (const p of puffs) (p.sprite.visible = false), (p.mat.opacity = 0)
+      group.visible = false
+      group.matrixWorldAutoUpdate = false
     },
     dispose() {
       scene.remove(group)

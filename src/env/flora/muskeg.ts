@@ -27,11 +27,15 @@ export const muskegFloor = /* glsl */ `
     // World-space braided strings of rust sedge separating dark peat hollows.
     // Fade the periodic ribs far away to avoid aliasing while keeping hummocks
     // locked across cruise (800 ft), low pass (150 ft) and walking views.
-    vec2 bogWarp = p * .16 + vec2(3.1, -2.7) * (rough.rg - .5) + vec2(1.4, 1.9) * (broad.rg - .5);
+    float ribSignal = 0.;
     float ribFade = 1. - smoothstep(850., 1650., dist);
-    float ribA = sin(bogWarp.x * 1.08 + bogWarp.y * .58 + 2.8 * (rough.b - .5) + 1.5 * (broad.b - .5));
-    float ribB = sin(bogWarp.x * -.44 + bogWarp.y * 1.27 + 2.3 * (broad.r - .5));
-    float stringField = clamp(.5 + (.31 * ribA + .14 * ribB) * ribFade
+    if(ribFade > 0.){
+      vec2 bogWarp = p * .16 + vec2(3.1, -2.7) * (rough.rg - .5) + vec2(1.4, 1.9) * (broad.rg - .5);
+      float ribA = sin(bogWarp.x * 1.08 + bogWarp.y * .58 + 2.8 * (rough.b - .5) + 1.5 * (broad.b - .5));
+      float ribB = sin(bogWarp.x * -.44 + bogWarp.y * 1.27 + 2.3 * (broad.r - .5));
+      ribSignal = (.31 * ribA + .14 * ribB) * ribFade;
+    }
+    float stringField = clamp(.5 + ribSignal
       + .38 * (grain.b - .5) + .22 * (grit.b - .5), 0., 1.);
     hummock = smoothstep(.45, .73, stringField);
     float mossRim = 4. * hummock * (1. - hummock);

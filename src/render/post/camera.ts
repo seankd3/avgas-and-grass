@@ -4,7 +4,7 @@ import { bilateral, depth } from './occlusion'
 
 export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstruct) + depth + (temporal ? 'uniform sampler2D contact;\n' : bilateral) + /* glsl */ `
   uniform sampler2D closeBloom, wideBloom, wxSceneCloud, wxSkyCloud;
-  uniform float sharpness, wxHasSceneCloud, wxMinBound, wxSnow;
+  uniform float sharpness, cockpitMask, wxHasSceneCloud, wxMinBound, wxSnow;
   uniform vec2 wxSlabRel;
   uniform vec3 sunUV, wxViewY;
   uniform float aspect;
@@ -112,12 +112,18 @@ export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstr
     return applySceneCloud(c,uv,z);
   }
   void main() {
+    vec2 sourceUV = ${temporal ? 'vUv-jitter' : 'vUv'};
+    ${temporal
+      ? 'float z = distanceAt(sourceUV);'
+      : `ivec2 depthMax = textureSize(sceneDepth, 0) - 1;
+    ivec2 depthPx = clamp(ivec2(gl_FragCoord.xy), ivec2(0), depthMax);
+    float rawDepth = texelFetch(sceneDepth, depthPx, 0).r;
+    if (cockpitMask > .5 && rawDepth <= .0001) discard;
+    float z = clipPlanes.x / mix(1., clipPlanes.x / clipPlanes.y, rawDepth);`}
     vec3 c = resolveImage(sharpness);
     #ifdef MOTION
       c = expose(c);
     #endif
-    vec2 sourceUV = ${temporal ? 'vUv-jitter' : 'vUv'};
-    float z = distanceAt(sourceUV);
     ${temporal ? '' : 'c *= 1. - obscurance(sourceUV, z);'}
     c = atmosphere(c, sourceUV, z);
     vec3 spill = mix(texture2D(closeBloom,sourceUV).rgb, texture2D(wideBloom,sourceUV).rgb,.64);

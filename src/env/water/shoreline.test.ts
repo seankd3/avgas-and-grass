@@ -139,7 +139,7 @@ it('cannot emit an unlit bed sample before weather and tone mapping at twilight'
   expect(river.fragmentShader).toContain('mix(body,sky/wxLight,fresnel)')
   const colorBlock = main.slice(main.indexOf('bool submerged ='), main.indexOf('diffuseColor.rgb = soil * shadeScale;'))
   expect(colorBlock).not.toMatch(/\btexture2D\(|\btexture\(/)
-  expect(colorBlock).toContain('textureGrad(')
+  expect(colorBlock).toMatch(/\btexture(?:Grad|Lod)\(/)
   const gravelFn = fragmentShader.slice(fragmentShader.indexOf('vec3 gravel('), fragmentShader.indexOf('vec4 drift('))
   expect(gravelFn).not.toContain('texture2D(')
   expect(gravelFn).toContain('textureGrad(')

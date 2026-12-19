@@ -39,19 +39,26 @@ const acrylic = /* glsl */ `
   vec3 outgoingLight = diffuseColor.rgb * cabinSky * cabinBeam.z;
   #if defined(USE_SHADOWMAP) && defined(SHADOWMAP_TYPE_PCF) && NUM_DIR_LIGHT_SHADOWS > 0
     if(cabinBeam.w > .5 && cabinBeam.x * directionalLights[0].color.g > .015){
-      vec3 stepRay = (vDirectionalShadowCoord[0].xyz-cabinEyeShadow)/6.;
-      vec3 sampleAt = cabinEyeShadow + stepRay*interleavedGradientNoise(gl_FragCoord.xy);
-      float path = 0.;
-      for(int i=0; i<6; ++i){
-        path += texture(directionalShadowMap[0],sampleAt);
-        sampleAt += stepRay;
+      float viewDist = length(vViewPosition);
+      float forward = max(0.,dot(-vViewPosition/max(viewDist,1e-4),directionalLights[0].direction));
+      float f2 = forward*forward;
+      float f4 = f2*f2;
+      float coeff = min(.95,viewDist) * (.002+.009*(f4*f4)) * cabinBeam.x * directionalLights[0].color.g;
+      if(coeff > .00016){
+        float taps = forward >= .5 ? 6. : 4.;
+        vec3 stepRay = (vDirectionalShadowCoord[0].xyz-cabinEyeShadow)/taps;
+        vec3 sampleAt = cabinEyeShadow + stepRay*interleavedGradientNoise(gl_FragCoord.xy);
+        float path = 0.;
+        for(int i=0; i<6; ++i){
+          if(float(i) >= taps) break;
+          path += texture(directionalShadowMap[0],sampleAt);
+          sampleAt += stepRay;
+        }
+        float haze = path * (6./taps) * coeff;
+        float alpha = diffuseColor.a + haze;
+        outgoingLight = (outgoingLight*diffuseColor.a + vec3(1.,.91,.74)*haze)/max(.001,alpha);
+        diffuseColor.a = min(1.,alpha);
       }
-      float forward = max(0.,dot(-normalize(vViewPosition),directionalLights[0].direction));
-      float haze = path * min(.95,length(vViewPosition)) * (.002+.009*pow(forward,8.))
-                 * cabinBeam.x * directionalLights[0].color.g;
-      float alpha = diffuseColor.a + haze;
-      outgoingLight = (outgoingLight*diffuseColor.a + vec3(1.,.91,.74)*haze)/max(.001,alpha);
-      diffuseColor.a = min(1.,alpha);
     }
   #endif
 `

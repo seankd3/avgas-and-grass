@@ -40,7 +40,7 @@ export const casterLayer = 2
 export function batchCasters(body: T.Group) {
   const groups = new Map<T.Side, T.Mesh[]>()
   for (const mesh of body.children) {
-    if (!(mesh instanceof T.Mesh) || !mesh.castShadow || mesh.geometry.index ||
+    if (!(mesh instanceof T.Mesh) || !mesh.castShadow ||
         mesh.material.alphaTest || mesh.material.transparent || mesh.material.shadowSide !== null) continue
     const side = mesh.material.side as T.Side
     if (!groups.has(side)) groups.set(side, [])
@@ -48,17 +48,33 @@ export function batchCasters(body: T.Group) {
   }
   for (const [side, meshes] of groups) {
     if (meshes.length < 2) continue
-    const count = meshes.reduce((sum, m) => sum + m.geometry.attributes.position.count, 0)
-    const xyz = new Float32Array(3 * count)
-    let start = 0
+    const anyIndexed = meshes.some((m) => m.geometry.index !== null)
+    const vertCount = meshes.reduce((sum, m) => sum + m.geometry.attributes.position.count, 0)
+    const xyz = new Float32Array(3 * vertCount)
+    let indexArr: Uint16Array | Uint32Array | null = null
+    if (anyIndexed) {
+      const idxCount = meshes.reduce((sum, m) => sum + (m.geometry.index?.count ?? m.geometry.attributes.position.count), 0)
+      indexArr = vertCount > 65535 ? new Uint32Array(idxCount) : new Uint16Array(idxCount)
+    }
+    let vertBase = 0
+    let idxOffset = 0
     for (const mesh of meshes) {
       const position = mesh.geometry.attributes.position
-      xyz.set(position.array, start)
-      start += position.count * 3
+      xyz.set(position.array, vertBase * 3)
+      if (indexArr) {
+        const srcIdx = mesh.geometry.index
+        if (srcIdx) {
+          for (let i = 0; i < srcIdx.count; i++) indexArr[idxOffset++] = srcIdx.getX(i) + vertBase
+        } else {
+          for (let i = 0; i < position.count; i++) indexArr[idxOffset++] = vertBase + i
+        }
+      }
+      vertBase += position.count
       mesh.castShadow = false
     }
     const geometry = new T.BufferGeometry()
     geometry.setAttribute('position', new T.BufferAttribute(xyz, 3))
+    if (indexArr) geometry.setIndex(new T.BufferAttribute(indexArr, 1))
     geometry.computeBoundingSphere()
     const caster = new T.Mesh(geometry, new T.MeshBasicMaterial({ side }))
     caster.castShadow = true

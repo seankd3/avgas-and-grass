@@ -33,6 +33,7 @@ export function createMeter() {
   const rig = new T.Group()
   rig.name = 'multimeter'
   rig.visible = false
+  rig.matrixWorldAutoUpdate = false
   rig.raycast = () => {}
   const body = new T.Group()
   rig.add(body)
@@ -106,6 +107,7 @@ export function createMeter() {
     /** Follow the camera and show a reading (null: the probes are on nothing). */
     update(camera: T.Camera, show: boolean, reading: Reading | null) {
       rig.visible = show
+      rig.matrixWorldAutoUpdate = show
       if (!show) return
       rig.position.copy(camera.position)
       rig.quaternion.copy(camera.quaternion)

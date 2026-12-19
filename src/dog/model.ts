@@ -73,6 +73,13 @@ export function dogModel() {
     if (aboard) {
       mesh.position.set(0, 0, 0.479)
       mesh.rotation.set(0, Math.PI / 2, 0)
+      // Tight seated envelope (y in [-0.02, 0.98], covering paws through ear tips at ~0.92 m)
+      // while staying behind the forward cockpit eye plane (z = -0.088) for frustum culling.
+      mesh.boundingSphere!.center.set(0, 0.48, 0.04)
+      mesh.boundingSphere!.radius = 0.50
+    } else {
+      mesh.boundingSphere!.center.set(0, 0.4, 0)
+      mesh.boundingSphere!.radius = 1.15
     }
     const t = b.time, gait = clamp(b.speed / 1.4), lope = smooth(3.6, 6, b.speed)
     const shake = b.mode === 'shaking' ? Math.sin(b.age * Math.PI / 1.25) : 0

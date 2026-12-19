@@ -458,9 +458,10 @@ export class Plane {
     const mass = ms.mass
     const weight = mass * g
     // The brakes work the wheels only; power against one held wheel pivots the plane around it.
-    const heels = [c.brakeLeft ?? Number(c.brake), c.brakeRight ?? Number(c.brake)]
-    this.brakes = this.brakes.map((b, i) => toward(b, clamp(heels[i]), dt * (heels[i] > b ? 4 : 6)))
-    const brakes = [...this.brakes, 0]
+    const heel0 = c.brakeLeft ?? Number(c.brake)
+    const heel1 = c.brakeRight ?? Number(c.brake)
+    this.brakes[0] = toward(this.brakes[0], clamp(heel0), dt * (heel0 > this.brakes[0] ? 4 : 6))
+    this.brakes[1] = toward(this.brakes[1], clamp(heel1), dt * (heel1 > this.brakes[1] ? 4 : 6))
     this.throttle = clamp(this.throttle + c.power * dt * 0.67)
     if (this.groundSpeed > 0.1 || !this.ground) this.time += dt
     this.elevator = toward(this.elevator, clamp(c.pitch, -1, 1), dt * 6)
@@ -562,23 +563,7 @@ export class Plane {
           track.emit('stress', [0, 1, side === 'Left' ? -2.5 : 2.5], 1)
           track.emit('tear', [0, 1, side === 'Left' ? -3 : 3], 1)
         }
-    const torque = (at: V3, force: V3) => {
-      const t = cross(at, force)
-      M[0] += dot(t, f)
-      M[1] += dot(t, r)
-      M[2] -= dot(t, u)
-    }
     const world = (b: V3) => toWorld([f, u, r], b)
-    // The airframe's mass as felt at a point `at` from the centre of gravity along `dir` (world).
-    const effective = (at: V3, dir: V3) => {
-      const a = cross(at, dir)
-      return 1 / (1 / mass + dot(a, f) ** 2 / Ixx + dot(a, r) ** 2 / Iyy + dot(a, u) ** 2 / Izz)
-    }
-    const spinning = (at: V3): V3 => {
-      const w: V3 = [p * f[0] + pq * r[0] - yr * u[0], p * f[1] + pq * r[1] - yr * u[1], p * f[2] + pq * r[2] - yr * u[2]]
-      const c = cross(w, at)
-      return [this.vx + c[0], this.vy + c[1], this.vz + c[2]]
-    }
 
     // Reconcile season changes before evaluating gear springs so refreezing a lake
     // under submerged wheels settles the aircraft onto the ice instead of launching it.
@@ -608,19 +593,38 @@ export class Plane {
 
     // Each wheel meets the terrain under it, plus the rocks and tussocks off the strips. The strut
     // pushes along the ground's normal; the tire grips along and across the way it rolls.
-    const struts = Gear.gear(this.wheels).map((s, i) => Damage.strut(s, i, this.damage))
     for (const wheel of this.wheelContacts) {
       wheel.load = wheel.compressionVel = wheel.speed = wheel.slip = wheel.brake = wheel.water = 0
     }
     track.wet = 0
-    const contacts: { at: V3; load: number; n: V3; strut: Gear.Strut; wheel: number; surface: Surface }[] = []
+    let contacts: { at: V3; load: number; n: V3; strut: Gear.Strut; wheel: number; surface: Surface }[] | undefined
     let working = 0,
       impact = 0, // how fast the wheels meet the ground
       wading = false,
       floor = this.y - this.clearance - reach // the ground or water under the airplane, highest guess
-    if (reach < 4) {
+    const airframe = reach < 10
+    const cg = world(ms.cg)
+    if (airframe) {
+      const torque = (at: V3, force: V3) => {
+        const t = cross(at, force)
+        M[0] += dot(t, f)
+        M[1] += dot(t, r)
+        M[2] -= dot(t, u)
+      }
+      // The airframe's mass as felt at a point `at` from the centre of gravity along `dir` (world).
+      const effective = (at: V3, dir: V3) => {
+        const a = cross(at, dir)
+        return 1 / (1 / mass + dot(a, f) ** 2 / Ixx + dot(a, r) ** 2 / Iyy + dot(a, u) ** 2 / Izz)
+      }
+      const spinning = (at: V3): V3 => {
+        const w: V3 = [p * f[0] + pq * r[0] - yr * u[0], p * f[1] + pq * r[1] - yr * u[1], p * f[2] + pq * r[2] - yr * u[2]]
+        const c = cross(w, at)
+        return [this.vx + c[0], this.vy + c[1], this.vz + c[2]]
+      }
+      contacts = []
+      const struts = Gear.gear(this.wheels).map((s, i) => Damage.strut(s, i, this.damage))
       const points = struts.map((s) => world(s.at))
-      const centre = world(ms.cg)
+      const centre = cg
       const samples = points.map((at) => contact(this.x + at[0], this.z + at[2], this.season))
       const heights = samples.map(s => s.height)
       floor = Math.max(floor, ...heights)
@@ -690,15 +694,6 @@ export class Plane {
         torque(arm, force)
         contacts.push({ at: arm, load, n, strut: s, wheel: i, surface })
       }
-    } else {
-      this.gearCompression.fill(0)
-      for (let i = 0; i < 3; i++) track.touching.delete('wheel' + i)
-    }
-    // The rest of the airframe: tail, belly, nose, wingtips, top and the propeller's arc, against
-    // the ground and the water. Far above everything, nothing can touch.
-    const airframe = reach < 7
-    const cg = world(ms.cg)
-    if (airframe)
       Damage.contacts(this.damage, track, {
         world,
         position: [this.x, this.y, this.z],
@@ -716,7 +711,12 @@ export class Plane {
         rpm: this.rpm,
         dt,
       })
-    else track.touching.clear()
+    } else {
+      this.gearCompression.fill(0)
+      track.stalled = false
+      track.scraping = 0
+      if (track.touching.size) track.touching.clear()
+    }
     if (track.stalled) this.omega = 0
 
     // Integrate everything but tire friction, then let each tire take out as much of its own
@@ -729,78 +729,81 @@ export class Plane {
     yr += ((M[2] - (Iyy - Ixx) * p * pq) / Izz) * dt
     // Tire friction as impulses solved together over a few passes, so the wheels act on one rigid
     // airframe: braked mains hold the plane on a slope while the tailwheel rolls free.
-    const rows: { at: V3; dir: V3; cap: number; mass: number; sum: number }[] = []
-    const omega = (): V3 => [p * f[0] + pq * r[0] - yr * u[0], p * f[1] + pq * r[1] - yr * u[1], p * f[2] + pq * r[2] - yr * u[2]]
-    const velocity = (at: V3): V3 => {
-      const c = cross(omega(), at)
-      return [this.vx + c[0], this.vy + c[1], this.vz + c[2]]
-    }
-    for (const { at, load, n, strut: s, wheel, surface } of contacts) {
-      if (!load) continue
-      let along = unit(sub(f, scale(n, dot(f, n))))
-      let across = cross(along, n)
-      const vc = velocity(at)
-      // Which way the wheel is travelling across the fuselage's line: a steerable tailwheel's arms
-      // hold it to the pedals while it travels within their reach, so pushing the opposite pedal
-      // scrubs it round and stops the turn; swung beyond that (a pivot on one brake, a ground loop)
-      // it breaks out and castors, its swivel still dragging.
-      const swing = Math.atan2(Math.abs(dot(vc, across)), Math.abs(dot(vc, along)) + 0.1)
-      if (s.steer) {
-        // The tailwheel steers with the pedals at taxi speeds.
-        const angle = this.pedal * 0.45 * (1 - smooth(8, 16, this.groundSpeed))
-        const c = Math.cos(angle),
-          sn = Math.sin(angle)
-        ;[along, across] = [sub(scale(along, c), scale(across, sn)), [across[0] * c + along[0] * sn, across[1] * c + along[1] * sn, across[2] * c + along[2] * sn]]
+    if (contacts && contacts.length > 0) {
+      const brakes = [this.brakes[0], this.brakes[1], 0]
+      const rows: { at: V3; dir: V3; cap: number; mass: number; sum: number }[] = []
+      const omega = (): V3 => [p * f[0] + pq * r[0] - yr * u[0], p * f[1] + pq * r[1] - yr * u[1], p * f[2] + pq * r[2] - yr * u[2]]
+      const velocity = (at: V3): V3 => {
+        const c = cross(omega(), at)
+        return [this.vx + c[0], this.vy + c[1], this.vz + c[2]]
       }
-      const slip = Math.atan2(dot(vc, across), Math.abs(dot(vc, along)) + 0.1)
-      Damage.sideLoad(this.damage, wheel, dot(vc, across), load, weight, dt)
-      const contact = this.wheelContacts[wheel]
-      contact.speed = Math.hypot(dot(vc, along), dot(vc, across))
-      contact.slip = Math.abs(dot(vc, across))
-      contact.brake = brakes[wheel]
-      const braking = contact.brake * Math.min(0.6 * surface.brake * load, this.gear.brake)
-      const castor = s.swivel ? smooth(0.6, 0.8, swing) : 0
-      const grip = surface.grip * s.grip * clamp(Math.abs(slip) / s.slip) * (1 - 0.8 * castor)
-      // On muskeg, preserve the difference in flotation between tyre sizes.
-      const resistance = this.gear.roll * surface.roll + this.gear.sinkDrag * surface.softness
-      const rolling = resistance * load * Damage.rolling(this.damage, wheel) + braking
-      for (const [dir, limit] of [[along, rolling], [across, grip * load]] as const) {
-        const arm = cross(at, dir)
-        const k = 1 / mass + dot(arm, f) ** 2 / Ixx + dot(arm, r) ** 2 / Iyy + dot(arm, u) ** 2 / Izz
-        rows.push({ at, dir, cap: limit * dt, mass: 1 / k, sum: 0 })
+      for (const { at, load, n, strut: s, wheel, surface } of contacts) {
+        if (!load) continue
+        let along = unit(sub(f, scale(n, dot(f, n))))
+        let across = cross(along, n)
+        const vc = velocity(at)
+        // Which way the wheel is travelling across the fuselage's line: a steerable tailwheel's arms
+        // hold it to the pedals while it travels within their reach, so pushing the opposite pedal
+        // scrubs it round and stops the turn; swung beyond that (a pivot on one brake, a ground loop)
+        // it breaks out and castors, its swivel still dragging.
+        const swing = Math.atan2(Math.abs(dot(vc, across)), Math.abs(dot(vc, along)) + 0.1)
+        if (s.steer) {
+          // The tailwheel steers with the pedals at taxi speeds.
+          const angle = this.pedal * 0.45 * (1 - smooth(8, 16, this.groundSpeed))
+          const c = Math.cos(angle),
+            sn = Math.sin(angle)
+          ;[along, across] = [sub(scale(along, c), scale(across, sn)), [across[0] * c + along[0] * sn, across[1] * c + along[1] * sn, across[2] * c + along[2] * sn]]
+        }
+        const slip = Math.atan2(dot(vc, across), Math.abs(dot(vc, along)) + 0.1)
+        Damage.sideLoad(this.damage, wheel, dot(vc, across), load, weight, dt)
+        const contact = this.wheelContacts[wheel]
+        contact.speed = Math.hypot(dot(vc, along), dot(vc, across))
+        contact.slip = Math.abs(dot(vc, across))
+        contact.brake = brakes[wheel]
+        const braking = contact.brake * Math.min(0.6 * surface.brake * load, this.gear.brake)
+        const castor = s.swivel ? smooth(0.6, 0.8, swing) : 0
+        const grip = surface.grip * s.grip * clamp(Math.abs(slip) / s.slip) * (1 - 0.8 * castor)
+        // On muskeg, preserve the difference in flotation between tyre sizes.
+        const resistance = this.gear.roll * surface.roll + this.gear.sinkDrag * surface.softness
+        const rolling = resistance * load * Damage.rolling(this.damage, wheel) + braking
+        for (const [dir, limit] of [[along, rolling], [across, grip * load]] as const) {
+          const arm = cross(at, dir)
+          const k = 1 / mass + dot(arm, f) ** 2 / Ixx + dot(arm, r) ** 2 / Iyy + dot(arm, u) ** 2 / Izz
+          rows.push({ at, dir, cap: limit * dt, mass: 1 / k, sum: 0 })
+        }
       }
-    }
-    // The fifth pass settles the two loaded mains after a bounce without
-    // declaring a tyre at its friction limit stationary.
-    for (let pass = 0; pass < 5; pass++)
-      for (const row of rows) {
-        const next = clamp(row.sum - dot(velocity(row.at), row.dir) * row.mass, -row.cap, row.cap)
-        const j = next - row.sum
-        row.sum = next
-        this.vx += (row.dir[0] * j) / mass
-        this.vy += (row.dir[1] * j) / mass
-        this.vz += (row.dir[2] * j) / mass
-        const t = cross(row.at, scale(row.dir, j))
-        p += dot(t, f) / Ixx
-        pq += dot(t, r) / Iyy
-        yr -= dot(t, u) / Izz
+      // The fifth pass settles the two loaded mains after a bounce without
+      // declaring a tyre at its friction limit stationary.
+      for (let pass = 0; pass < 5; pass++)
+        for (const row of rows) {
+          const next = clamp(row.sum - dot(velocity(row.at), row.dir) * row.mass, -row.cap, row.cap)
+          const j = next - row.sum
+          row.sum = next
+          this.vx += (row.dir[0] * j) / mass
+          this.vy += (row.dir[1] * j) / mass
+          this.vz += (row.dir[2] * j) / mass
+          const t = cross(row.at, scale(row.dir, j))
+          p += dot(t, f) / Ixx
+          pq += dot(t, r) / Iyy
+          yr -= dot(t, u) / Izz
+        }
+      // Each tyre's footprint resists being twisted on the spot (its bore torque, up to the grip
+      // times the footprint's radius), so a Cub spun on its wheels winds down instead of turning on
+      // and on about its main axle, where both mains only roll. Rolling, the footprint renews and
+      // twists easily, so it fades with the tyre's rolling speed.
+      let bore = 0
+      for (const { at, load, strut: s, surface } of contacts)
+        bore += (surface.grip * s.grip * load * s.patch) / (1 + Math.abs(dot(velocity(at), f)) / 0.5)
+      const twist = (bore * dt) / Izz
+      yr -= clamp(yr, -twist, twist)
+      // A plane resting on its wheels comes to rest exactly instead of creeping.
+      const still =
+        contacts.length === 3 &&
+        rows.every((row) => Math.abs(row.sum) < row.cap * 0.999 && Math.abs(dot(velocity(row.at), row.dir)) < 0.005)
+      if (still && Math.hypot(this.vx, this.vy, this.vz) < 0.02 && Math.abs(p) + Math.abs(pq) + Math.abs(yr) < 0.02) {
+        this.vx = this.vy = this.vz = 0
+        p = pq = yr = 0
       }
-    // Each tyre's footprint resists being twisted on the spot (its bore torque, up to the grip
-    // times the footprint's radius), so a Cub spun on its wheels winds down instead of turning on
-    // and on about its main axle, where both mains only roll. Rolling, the footprint renews and
-    // twists easily, so it fades with the tyre's rolling speed.
-    let bore = 0
-    for (const { at, load, strut: s, surface } of contacts)
-      bore += (surface.grip * s.grip * load * s.patch) / (1 + Math.abs(dot(velocity(at), f)) / 0.5)
-    const twist = (bore * dt) / Izz
-    yr -= clamp(yr, -twist, twist)
-    // A plane resting on its wheels comes to rest exactly instead of creeping.
-    const still =
-      contacts.length === 3 &&
-      rows.every((row) => Math.abs(row.sum) < row.cap * 0.999 && Math.abs(dot(velocity(row.at), row.dir)) < 0.005)
-    if (still && Math.hypot(this.vx, this.vy, this.vz) < 0.02 && Math.abs(p) + Math.abs(pq) + Math.abs(yr) < 0.02) {
-      this.vx = this.vy = this.vz = 0
-      p = pq = yr = 0
     }
 
     // Rotate the body, with the inertia coupling that matters in a spin.
@@ -839,7 +842,7 @@ export class Plane {
     this.rumble += (clamp(working / 1.2) - this.rumble) * Math.min(1, dt * 12)
     if (this.rumble < 1e-3) this.rumble = 0
 
-    const touching = contacts.length > 0 || wading || (airframe && track.touching.size > 0)
+    const touching = (contacts !== undefined && contacts.length > 0) || wading || (airframe && track.touching.size > 0)
     if (touching && !this.ground) this.touchdown = impact
     track.feel([this.vx, this.vy, this.vz], dt, touching)
     if (track.fatal && !this.crash) this.crash = 'Fatal crash'

@@ -292,6 +292,7 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
     if (s.type === 'base') center.z += 186
     return (camera: T.Vector3, t: number) => {
       root.visible = root.position.distanceToSquared(camera) < 2600 ** 2
+      root.matrixWorldAutoUpdate = root.visible
       if (!root.visible) return
       details.visible = center.distanceToSquared(camera) < (s.type === 'lodge' ? 410 : 270) ** 2
       const wind = windAt(s)

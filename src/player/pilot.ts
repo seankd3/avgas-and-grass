@@ -20,6 +20,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
   // before the binocular picker tests the remaining cabin hardware.
   body.raycast = () => false
   body.visible = false
+  body.matrixWorldAutoUpdate = false
   const { lap, belt, legs } = pilot(body, m.fabric, m.leather)
   const stick = aircraft.getObjectByName('Stick')!, throttle = aircraft.getObjectByName('Throttle')!
   const limbs = legs.map(leg => {
@@ -34,6 +35,155 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     return { leg, pedal, brake, hand, rest, elbow: new T.Vector3(), shoulder: new T.Vector3() }
   })
   const [left, right] = limbs
+  // Batch the 12 rigid fabric/leather limb meshes into 2 BatchedMeshes while
+  // keeping their Group pivots intact for pose/test inspection (-10 draws in cockpit).
+  type LimbBatchItem = {
+    batch: T.BatchedMesh
+    id: number
+    owner: T.Object3D
+    extra: T.Matrix4 | null
+    lastVisible: boolean | undefined
+    lastMatrix: Float32Array
+    hasMatrix: boolean
+  }
+  const limbBatches: T.BatchedMesh[] = []
+  const limbItems: LimbBatchItem[] = []
+  {
+    const byMat = new Map<T.Material, T.Mesh[]>()
+    body.traverse((o) => {
+      if (
+        !(o instanceof T.Mesh) ||
+        o instanceof T.SkinnedMesh ||
+        o instanceof T.BatchedMesh ||
+        (o.geometry.attributes.position as T.BufferAttribute).usage === T.DynamicDrawUsage ||
+        Array.isArray(o.material)
+      )
+        return
+      let list = byMat.get(o.material)
+      if (!list) {
+        list = []
+        byMat.set(o.material, list)
+      }
+      list.push(o)
+    })
+    const identity = new T.Matrix4()
+    for (const [mat, set] of byMat) {
+      if (set.length < 2) continue
+      const anyIndexed = set.some((o) => o.geometry.index !== null)
+      const vertCount = set.reduce((sum, o) => sum + o.geometry.attributes.position.count, 0)
+      const idxCount = anyIndexed
+        ? set.reduce((sum, o) => sum + (o.geometry.index?.count ?? o.geometry.attributes.position.count), 0)
+        : 0
+      const batch = new T.BatchedMesh(set.length, vertCount, idxCount, mat.clone())
+      batch.userData.pilot = true
+      batch.castShadow = false
+      batch.receiveShadow = true
+      batch.frustumCulled = false
+      batch.perObjectFrustumCulled = true
+      batch.sortObjects = false
+      batch.renderOrder = 0
+      // Skip redundant _indirectTexture uploads when the visible limb set is unchanged.
+      type InternalBatch = T.BatchedMesh & {
+        _multiDrawCount: number
+        _indirectTexture?: T.DataTexture | null
+      }
+      const b = batch as InternalBatch
+      let lastCount = -1
+      const lastIds = new Uint32Array(set.length)
+      const origBeforeRender = batch.onBeforeRender
+      batch.onBeforeRender = function (this: T.BatchedMesh, ...args) {
+        const tex = b._indirectTexture
+        const prevVersion = tex ? tex.version : 0
+        origBeforeRender.apply(this, args)
+        if (!tex || prevVersion === 0) {
+          const count = b._multiDrawCount
+          const data = b._indirectTexture?.image?.data as ArrayLike<number> | undefined
+          if (data) {
+            lastCount = count
+            for (let k = 0; k < count; k++) lastIds[k] = data[k]
+          }
+          return
+        }
+        const count = b._multiDrawCount
+        const data = tex.image.data as ArrayLike<number>
+        let same = count === lastCount
+        if (same) {
+          for (let k = 0; k < count; k++) {
+            if (data[k] !== lastIds[k]) {
+              same = false
+              break
+            }
+          }
+        }
+        if (same) tex.version = prevVersion
+        else {
+          lastCount = count
+          for (let k = 0; k < count; k++) lastIds[k] = data[k]
+        }
+      }
+      for (const src of set) {
+        const owner = src.parent!
+        src.updateMatrix()
+        const extra = src.matrix.equals(identity) ? null : src.matrix.clone()
+        const gid = batch.addGeometry(src.geometry)
+        const id = batch.addInstance(gid)
+        src.removeFromParent()
+        src.geometry.dispose()
+        limbItems.push({
+          batch,
+          id,
+          owner,
+          extra,
+          lastVisible: undefined,
+          lastMatrix: new Float32Array(16),
+          hasMatrix: false,
+        })
+      }
+      body.add(batch)
+      limbBatches.push(batch)
+    }
+  }
+  const syncMat = new T.Matrix4()
+  function syncLimbBatches() {
+    for (let i = 0; i < limbItems.length; i++) {
+      const item = limbItems[i]
+      let visible = true
+      for (let n: T.Object3D | null = item.owner; n && n !== body; n = n.parent) {
+        if (!n.visible) {
+          visible = false
+          break
+        }
+      }
+      if (item.lastVisible !== visible) {
+        item.batch.setVisibleAt(item.id, visible)
+        item.lastVisible = visible
+      }
+      if (!visible) continue
+      item.owner.updateMatrix()
+      syncMat.copy(item.owner.matrix)
+      for (let n = item.owner.parent; n && n !== body; n = n.parent) {
+        n.updateMatrix()
+        syncMat.premultiply(n.matrix)
+      }
+      if (item.extra) syncMat.multiply(item.extra)
+      const e = syncMat.elements
+      const last = item.lastMatrix
+      let same = item.hasMatrix
+      if (same) {
+        for (let k = 0; k < 16; k++) {
+          if (e[k] !== last[k]) {
+            same = false
+            break
+          }
+        }
+      }
+      if (!same) {
+        item.batch.setMatrixAt(item.id, syncMat)
+        last.set(e)
+        item.hasMatrix = true
+      }
+    }
+  }
   const rearStrut = anchors.rods.find(rod => rod.a[0] > 0 && rod.b[2] > 0)!
   const brace = new T.Vector3(...rearStrut.a).lerp(new T.Vector3(...rearStrut.b), 0.211)
   const axis = new T.Vector3(...rearStrut.b).sub(brace).normalize()
@@ -217,6 +367,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
   return {
     pose(seated: boolean, climb: Climb | null, camera: T.Camera, dt: number) {
       body.visible = seated || !!climb
+      body.matrixWorldAutoUpdate = body.visible
       if (!seated) reach = next = undefined
       if (!body.visible) return
       seatedPose()
@@ -231,11 +382,18 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
         leg.pose()
         hand.dress(elbow, shoulder)
       }
+      syncLimbBatches()
     },
     dispose() {
       controls.onReach = undefined
       body.removeFromParent()
-      body.traverse(o => { if (o instanceof T.Mesh) o.geometry.dispose() })
+      for (const batch of limbBatches) {
+        ;(batch.material as T.Material).dispose()
+        batch.dispose()
+      }
+      body.traverse(o => {
+        if (o instanceof T.Mesh && !(o instanceof T.BatchedMesh)) o.geometry.dispose()
+      })
     },
   }
 }

@@ -1,13 +1,12 @@
 import { scattering } from '../sky/dome'
 import { cumulus } from './clouds'
 
-const sharedUniforms = /* glsl */ `
+const lowTauChunk = /* glsl */ `
   uniform sampler2D wxField;
-  uniform vec3 wxAir, wxSun, wxLight;
   uniform vec4 wxDeck; // base, thickness, cover, stratus weight
   uniform vec4 wxHaze; // extinction below cloud, mist, wet ground, overcast
   uniform vec2 wxDrift;
-  uniform float wxSnow, wxPostCloud;
+  uniform float wxPostCloud;
 
   vec2 wxInterval(float lo,float hi,float slope,float limit){
     // Parallel rays inside the slab traverse the whole visible interval.
@@ -19,6 +18,72 @@ const sharedUniforms = /* glsl */ `
   float wxRim(){
     return min(min(240.,wxDeck.y*.55),max(16.+48.*wxHaze.y*wxHaze.y,.28*wxDeck.x));
   }
+
+  float wxLowTau(vec3 eye,vec3 d,float base,float rim,float path,out vec2 low){
+    if((wxHaze.x+wxHaze.y)<=1e-5){ low=vec2(0.); return 0.; }
+    // Clear rays entirely above the valley miss even the tallest mist
+    // lobes (eight scale heights). Leave both legs of mirror rays intact.
+    if(wxHaze.x==0. && wxHaze.y<=.05 && min(eye.y,eye.y+d.y*path)>720.){ low=vec2(0.); return 0.; }
+    float hi=wxHaze.x>0. ? base+rim : min(base+rim,720.);
+    float lo=cameraPosition.y<0. ? -hi : -80.;
+    low=wxInterval(lo,hi,d.y,path);
+    float lowLen=low.y-low.x;
+    float tau=0.;
+    if(lowLen>0.){
+      // Keep previous samples fixed as a ray lengthens. Switching the
+      // whole interval from one midpoint to two left a ring at 160 m.
+      float start=low.x;
+      float width=160.;
+      for(int i=0;i<4 && start<low.y;i++){
+        float stepM=i==3 ? low.y-start : min(width,low.y-start);
+        vec3 p=eye+d*(start+.5*stepM);
+        start+=stepM;
+        width*=2.5;
+        float n=textureLod(wxField,p.xz/2440.,1.).b;
+        float h=abs(p.y);
+        float mist=exp(-h/(23.+66.*n))*wxHaze.y*(.0004+.003*n*n);
+        float shower=wxHaze.x>0. ? wxHaze.x*(.56+.88*n)*(1.-smoothstep(base-rim,base+rim,h)) : 0.;
+        tau+=(mist+shower)*stepM;
+      }
+    }
+    return tau;
+  }
+`
+
+// Vertex-stage low-altitude mist/shower integration for dense terrain and
+// foliage meshes whose triangles/cards are tiny compared to the 2.44 km wxField
+// wavelength. Eliminates 4 dynamic texture fetches and register pressure from
+// fragment shaders while keeping slab-entry clipping identical.
+export const lowTauVertex = /* glsl */ `
+  ${lowTauChunk}
+  varying vec2 wxVertLow;
+  varying float wxVertTau;
+  void wxEvalVertexTau(vec3 ray){
+    float limit=length(ray);
+    if(limit>1e-4){
+      vec3 d=ray/limit;
+      float base=wxDeck.x, top=base+wxDeck.y;
+      float rim=wxRim();
+      float tauEnd=limit;
+      if(wxPostCloud>.5 && (wxDeck.z>.001 || wxDeck.w>.001)){
+        float pad=wxDeck.w>0. ? 1.8*rim : 0.;
+        vec2 bound=wxInterval(base-pad,top+pad,d.y,26000.);
+        if(min(limit,bound.y)>bound.x) tauEnd=bound.x;
+      }
+      vec2 low;
+      wxVertTau=wxLowTau(cameraPosition-vec3(wxDrift.x,0.,wxDrift.y),d,base,rim,tauEnd,low);
+      wxVertLow=low;
+    }else{
+      wxVertTau=0.;
+      wxVertLow=vec2(0.);
+    }
+  }
+`
+
+const sharedUniforms = /* glsl */ `
+  ${lowTauChunk}
+  uniform vec3 wxAir, wxSun, wxLight;
+  uniform float wxSnow;
 
   // Analytic integral of exponentially thinning mountain air along one leg
   // starting at altitude y0 with vertical slope.
@@ -50,40 +115,16 @@ const sharedUniforms = /* glsl */ `
     float height=max(cameraPosition.y+slope*limit,0.);
     return exp(-limit*.000099*exp(-height*.00042))*(1.-smoothstep(19000.,23500.,limit));
   }
-
-  float wxLowTau(vec3 eye,vec3 d,float base,float rim,float path,out vec2 low){
-    float lo=cameraPosition.y<0. ? -(base+rim) : -80.;
-    low=wxInterval(lo,base+rim,d.y,path);
-    // Clear rays entirely above the valley miss even the tallest mist
-    // lobes (eight scale heights). Leave both legs of mirror rays intact.
-    if(wxHaze.x==0. && wxHaze.y<=.05 && min(eye.y,eye.y+d.y*path)>720.) return 0.;
-    float lowLen=low.y-low.x;
-    float tau=0.;
-    if(lowLen>0. && (wxHaze.x+wxHaze.y)>1e-5){
-      // Keep previous samples fixed as a ray lengthens. Switching the
-      // whole interval from one midpoint to two left a ring at 160 m.
-      float start=low.x;
-      float width=160.;
-      for(int i=0;i<4 && start<low.y;i++){
-        float stepM=i==3 ? low.y-start : min(width,low.y-start);
-        vec3 p=eye+d*(start+.5*stepM);
-        start+=stepM;
-        width*=2.5;
-        float n=textureLod(wxField,p.xz/2440.,1.).b;
-        float h=abs(p.y);
-        float mist=exp(-h/(23.+66.*n))*wxHaze.y*(.0004+.003*n*n);
-        float shower=wxHaze.x*(.56+.88*n)*(1.-smoothstep(base-rim,base+rim,h));
-        tau+=(mist+shower)*stepM;
-      }
-    }
-    return tau;
-  }
 `
 
 // Lightweight aerial perspective, low-altitude mist/shower and snow scud for
 // opaque and foliage surfaces. Never compiles 3D cloud raymarching into surfaces.
 export const airSurface = /* glsl */ `
   uniform highp sampler3D wxVolume;
+  #ifdef WX_VERTEX_TAU
+    varying vec2 wxVertLow;
+    varying float wxVertTau;
+  #endif
   ${sharedUniforms}
   ${scattering}
 
@@ -91,8 +132,6 @@ export const airSurface = /* glsl */ `
     vec3 eye=cameraPosition-vec3(wxDrift.x,0.,wxDrift.y);
     float mu=max(0.,dot(d,wxSun));
     float sunward=pow(mu,5.);
-    float base=wxDeck.x, top=base+wxDeck.y;
-    float rim=wxRim();
     vec3 haze=wxAir*vec3(.75,.88,1.08)+vec3(.16,.115,.062)*sunward;
     float aerial=wxAerial(limit,d.y);
     // The sky table carries its own exposure. Only the near blue air
@@ -116,14 +155,21 @@ export const airSurface = /* glsl */ `
     // Apply low-altitude mist/shower up to the cloud-slab entry so the surface
     // result stays C0-continuous across the slab boundary; the quarter-res
     // volumetric pass contributes the remaining cloud + intra-slab tau.
-    float tauEnd=limit;
-    if(wxPostCloud>.5 && (wxDeck.z>.001 || wxDeck.w>.001)){
-      float pad=wxDeck.w>0. ? 1.8*rim : 0.;
-      vec2 bound=wxInterval(base-pad,top+pad,d.y,26000.);
-      if(min(limit,bound.y)>bound.x) tauEnd=bound.x;
-    }
-    vec2 low;
-    float tau=wxLowTau(eye,d,base,rim,tauEnd,low);
+    #ifdef WX_VERTEX_TAU
+      vec2 low=wxVertLow;
+      float tau=wxVertTau;
+    #else
+      float base=wxDeck.x, top=base+wxDeck.y;
+      float rim=wxRim();
+      float tauEnd=limit;
+      if(wxPostCloud>.5 && (wxDeck.z>.001 || wxDeck.w>.001)){
+        float pad=wxDeck.w>0. ? 1.8*rim : 0.;
+        vec2 bound=wxInterval(base-pad,top+pad,d.y,26000.);
+        if(min(limit,bound.y)>bound.x) tauEnd=bound.x;
+      }
+      vec2 low;
+      float tau=wxLowTau(eye,d,base,rim,tauEnd,low);
+    #endif
     float lowLen=low.y-low.x;
     if(wxSnow>0. && lowLen>0.){
       vec3 at=eye+d*(low.x+68.*(1.-exp(-lowLen/136.)));

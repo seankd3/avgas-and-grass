@@ -218,6 +218,7 @@ export function particles(scene: T.Scene) {
   for (let i = 0; i < 48; i++) {
     const sprite = new T.Sprite(new T.SpriteMaterial({ map: smoke, transparent: true, depthWrite: false, opacity: 0 }))
     sprite.visible = false
+    sprite.matrixWorldAutoUpdate = false
     group.add(sprite)
     puffs.push({ sprite, life: 1, age: 1, vel: new T.Vector3(), grow: 1 })
   }
@@ -237,6 +238,7 @@ export function particles(scene: T.Scene) {
     p.sprite.material.opacity = opacity
     p.sprite.material.rotation = Math.random() * 6.28
     p.sprite.visible = true
+    p.sprite.matrixWorldAutoUpdate = true
     p.vel.copy(vel)
     p.age = 0
     p.life = life
@@ -291,6 +293,7 @@ export function particles(scene: T.Scene) {
         const t = p.age / p.life
         if (t >= 1) {
           p.sprite.visible = false
+          p.sprite.matrixWorldAutoUpdate = false
           continue
         }
         p.vel.multiplyScalar(Math.exp(-dt * 2.2))

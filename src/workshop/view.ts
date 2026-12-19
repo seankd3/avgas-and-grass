@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import * as E from '../engineering'
+import { syncNativeDrawingBuffer, watchNativeDisplay } from '../render/display'
 import { part } from './parts'
 import { mesh } from './machining'
 import { hardware } from './hardware'
@@ -55,7 +56,9 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
     alpha: true,
   })
   host.append(canvas)
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+  canvas.style.width = '100%'
+  canvas.style.height = '100%'
+  canvas.style.display = 'block'
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = T.PCFShadowMap
   const scene = new T.Scene(),
@@ -121,14 +124,14 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
   orbit.addEventListener('change', invalidate)
   gizmo.addEventListener('change', invalidate)
   canvas.addEventListener('webglcontextrestored', invalidate)
-  const resize = () => {
+  const resize = (devicePixelWidth?: number, devicePixelHeight?: number) => {
     if (!host.clientWidth || !host.clientHeight) return
     invalidate()
-    camera.aspect = host.clientWidth / host.clientHeight
+    const metrics = syncNativeDrawingBuffer(renderer, host.clientWidth, host.clientHeight, devicePixelWidth, devicePixelHeight)
+    camera.aspect = metrics.cssWidth / metrics.cssHeight
     camera.updateProjectionMatrix()
-    renderer.setSize(host.clientWidth, host.clientHeight)
   }
-  new ResizeObserver(resize).observe(host)
+  const stopDisplay = watchNativeDisplay(host, (w, h) => resize(w, h))
   resize()
   // ── hands: pick, carry, string ports together ──
   const marks = new T.Group()
@@ -416,6 +419,7 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
   }
   window.addEventListener('pagehide', (event) => {
     if (event.persisted) return
+    stopDisplay()
     clearMeshes(model)
     clearMeshes(floor)
     dotGeometry.dispose()

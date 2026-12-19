@@ -226,6 +226,8 @@ export type MergedChunk = {
   vertCount: number
   vOffset: number
   index?: ArrayLike<number>
+  biasedIndex?: Uint32Array
+  biasedOffset?: number
   // Optional split index: indices [0..splitAt) emit across all visible chunks
   // before [splitAt..length), preserving gravel-before-water draw ordering.
   splitAt?: number
@@ -449,28 +451,45 @@ export function mergedGeometryPool(
       geometry.setIndex(indexAttr)
     }
 
+    function biasedOf(c: MergedChunk): Uint32Array {
+      const idx = c.index!
+      const len = idx.length
+      if (c.biasedIndex && c.biasedOffset === c.vOffset && c.biasedIndex.length === len) {
+        return c.biasedIndex
+      }
+      const out = c.biasedIndex && c.biasedIndex.length === len ? c.biasedIndex : new Uint32Array(len)
+      const base = c.vOffset
+      for (let k = 0; k < len; k++) out[k] = idx[k] + base
+      c.biasedIndex = out
+      c.biasedOffset = base
+      return out
+    }
+
     let iOff = 0
     if (hasSplit) {
       for (const c of chunks) {
         if (!c.visible || c.vertCount === 0 || c.vOffset < 0 || !c.index) continue
-        const base = c.vOffset
         const end = c.splitAt ?? 0
-        const idx = c.index
-        for (let k = 0; k < end; k++) indexArray![iOff++] = idx[k] + base
+        if (end > 0) {
+          indexArray!.set(biasedOf(c).subarray(0, end), iOff)
+          iOff += end
+        }
       }
       for (const c of chunks) {
         if (!c.visible || c.vertCount === 0 || c.vOffset < 0 || !c.index) continue
-        const base = c.vOffset
         const start = c.splitAt ?? 0
-        const idx = c.index
-        for (let k = start, len = idx.length; k < len; k++) indexArray![iOff++] = idx[k] + base
+        const biased = biasedOf(c)
+        if (start < biased.length) {
+          indexArray!.set(start > 0 ? biased.subarray(start) : biased, iOff)
+          iOff += biased.length - start
+        }
       }
     } else {
       for (const c of chunks) {
         if (!c.visible || c.vertCount === 0 || c.vOffset < 0 || !c.index) continue
-        const base = c.vOffset
-        const idx = c.index
-        for (let k = 0, len = idx.length; k < len; k++) indexArray![iOff++] = idx[k] + base
+        const biased = biasedOf(c)
+        indexArray!.set(biased, iOff)
+        iOff += biased.length
       }
     }
 

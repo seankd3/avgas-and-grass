@@ -157,10 +157,12 @@ export function feather(parent: T.Group, paint: T.Material, part: Feather, side 
     const k = !vertical && side > 0 ? j : 2 * n - j
     return sample(i, Math.abs(k - n), k <= n ? 1 : -1)
   })
-  // Root ribs are exposed when the elevator and stabilizer move apart.
+  // Root and tip ribs are exposed when the elevator and stabilizer move apart.
+  // Orient outward for FrontSide rib fabric on both left/right planes and the vertical fin.
+  const reverseCap = vertical || side < 0
   if (part === 'stabilizer' || part === 'fin')
-    loft(parent, paint, n + 1, 2, (i, j) => sample(stations.length - 1, i, j ? -1 : 1))
-  if (part !== 'rudder') loft(parent, paint, n + 1, 2, (i, j) => sample(0, i, j ? 1 : -1))
+    loft(parent, paint, n + 1, 2, (i, j) => sample(stations.length - 1, i, j ? -1 : 1), reverseCap)
+  if (part !== 'rudder') loft(parent, paint, n + 1, 2, (i, j) => sample(0, i, j ? 1 : -1), reverseCap)
   return skin.geometry
 }
 

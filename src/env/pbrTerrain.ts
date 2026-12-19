@@ -142,6 +142,7 @@ export const pbrTerrainLib = /* glsl */ `
 
   // Bias only the transition. A layer with zero coverage cannot appear,
   // and fully covered ground stays covered even on the tallest stone.
+  #ifdef TERRAIN_PARALLAX
   float heightSplat(float cover, float rise, float fade){
     float edge = cover + clamp(rise,-.26,.26);
     return mix(cover,smoothstep(.27,.73,edge),fade);
@@ -157,10 +158,11 @@ export const pbrTerrainLib = /* glsl */ `
     float foot = max(1./1024., max(length(dx), length(dy)));
     float limit = 5.*foot;
     if(span > limit) ray *= limit/span;
-    float step = exp2(clamp(floor(log2(foot*1024.)), 0., 10.))/2048.;
+    float lod = log2(foot*1024.);
+    float step = exp2(clamp(floor(lod), 0., 10.))/2048.;
     vec2 p0 = uv + .5*ray;
     vec2 dir = -ray;
-    float above = 1.-textureGrad(bed,vec3(p0,layer),dx,dy).b;
+    float above = 1.-textureLod(bed,vec3(p0,layer),lod).b;
     if(above<=0.) return p0;
     vec2 g = p0/step;
     vec2 dg = dir/step;
@@ -170,13 +172,13 @@ export const pbrTerrainLib = /* glsl */ `
     float tX = dg.x>1e-6 ? (floor(g.x)+1.-g.x)/dg.x : (dg.x<-1e-6 ? (g.x-(ceil(g.x)-1.))/(-dg.x) : 1e9);
     float tY = dg.y>1e-6 ? (floor(g.y)+1.-g.y)/dg.y : (dg.y<-1e-6 ? (g.y-(ceil(g.y)-1.))/(-dg.y) : 1e9);
     float sPrev = 0.;
-    for(int i=0; i<32; ++i){
+    for(int i=0; i<18; ++i){
       float s = min(min(tX,tY),1.);
       if(tX <= s+1e-6) tX += dtX;
       if(tY <= s+1e-6) tY += dtY;
       float plane = 1.-s;
       vec2 probe = p0 + dir*s;
-      float below = textureGrad(bed,vec3(probe,layer),dx,dy).b-plane;
+      float below = textureLod(bed,vec3(probe,layer),lod).b-plane;
       if(below>=0.){
         float sHit = s - (s-sPrev)*below/max(above+below,1e-6);
         return p0 + dir*sHit;
@@ -187,6 +189,13 @@ export const pbrTerrainLib = /* glsl */ `
     }
     return uv-.5*ray;
   }
+  #endif
+
+  // Exact OpenGL ES 3.00 isotropic mip level for square textures (anisotropy=1).
+  // Replaces half-rate TXD (textureGrad) with full-rate TLDS (textureLod).
+  float texLod(vec2 dx, vec2 dy, float size){
+    return .5 * log2(max(1e-12, max(dot(dx, dx), dot(dy, dy))) * (size * size));
+  }
 
   vec3 pbrHash(vec2 p){
     vec3 q = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
@@ -194,7 +203,7 @@ export const pbrTerrainLib = /* glsl */ `
     return fract((q.xxy + q.yzz) * q.zyx);
   }
 
-  void hexTap(vec2 uv, vec2 dx, vec2 dy, vec2 cell, float layer, float w,
+  void hexTap(vec2 uv, float lod, vec2 cell, float layer, float w,
               inout vec4 alb, inout vec2 normXY){
     if(w <= .025) return;
     vec3 h = pbrHash(cell);
@@ -202,10 +211,8 @@ export const pbrTerrainLib = /* glsl */ `
     float c = cos(ang), s = sin(ang);
     mat2 rot = mat2(c, s, -s, c);
     vec2 ruv = rot * uv + h.xy;
-    vec2 rdx = rot * dx;
-    vec2 rdy = rot * dy;
-    vec4 a = textureGrad(pbrAlbedo, vec3(ruv, layer), rdx, rdy);
-    vec4 n = textureGrad(pbrNormal, vec3(ruv, layer), rdx, rdy);
+    vec4 a = textureLod(pbrAlbedo, vec3(ruv, layer), lod);
+    vec4 n = textureLod(pbrNormal, vec3(ruv, layer), lod);
     // nor_gl has +R right (+u) and +G up-image (-v when flipY=false).
     vec2 tn = vec2(n.r - .5, .5 - n.g) * 2.;
     normXY += w * (tn * rot);
@@ -228,16 +235,25 @@ export const pbrTerrainLib = /* glsl */ `
       v1 = id; v2 = id + vec2(0., 1.); v3 = id + vec2(1., 1.);
       bw = vec3(1. - f.y, f.y - f.x, f.x);
     }
-    // Sharpen weights (pow6) so ~65% of pixels skip the weakest hex tap cleanly.
+    // Sharpen weights (pow6) and keep the dominant pair of hex corners so
+    // every hexPbr call issues at most 2 taps (zero 3rd-corner warp divergence).
     bw = max(bw, vec3(0.));
     bw *= bw;
     bw = bw * bw * bw;
-    bw /= max(1e-4, bw.x + bw.y + bw.z);
+    vec2 c1 = v1, c2 = v2;
+    float w1 = bw.x, w2 = bw.y;
+    if(bw.z > w1 || bw.z > w2){
+      if(w1 < w2){ c1 = v3; w1 = bw.z; }
+      else { c2 = v3; w2 = bw.z; }
+    }
+    float invW = 1. / max(1e-4, w1 + w2);
+    w1 *= invW;
+    w2 *= invW;
+    float lod = texLod(dx, dy, 512.);
     vec4 alb = vec4(0.);
     normXY = vec2(0.);
-    hexTap(uv, dx, dy, v1, layer, bw.x, alb, normXY);
-    hexTap(uv, dx, dy, v2, layer, bw.y, alb, normXY);
-    hexTap(uv, dx, dy, v3, layer, bw.z, alb, normXY);
+    hexTap(uv, lod, c1, layer, w1, alb, normXY);
+    hexTap(uv, lod, c2, layer, w2, alb, normXY);
     return alb;
   }
 
@@ -267,8 +283,9 @@ export const pbrTerrainLib = /* glsl */ `
 
   // One packed normal per active plane carries both cavity and
   // luminance. The main hex layer supplies mineral colour.
+  #ifdef TERRAIN_MID
   vec4 rockDetail(vec2 uv, vec2 dx, vec2 dy){
-    vec4 d = textureGrad(pbrNormal,vec3(uv,0.),dx,dy);
+    vec4 d = textureLod(pbrNormal,vec3(uv,0.),texLod(dx,dy,512.));
     d.xy = vec2(d.r-.5,.5-d.g)*2.;
     return d;
   }
@@ -293,6 +310,7 @@ export const pbrTerrainLib = /* glsl */ `
     }
     return clamp(tone,0.,1.);
   }
+  #endif
 `
 
 // The alpine chunk owns the triplanar samples. Resolve both masks there,
@@ -302,6 +320,7 @@ if (!alpine.includes(alpineCompositeAnchor)) {
   throw new Error('pbrTerrain: missing alpine composite anchor')
 }
 export const highCountry = alpine.replace(alpineCompositeAnchor, `
+    #ifdef TERRAIN_PARALLAX
     if(dist<28.){
       float stoneRise = rockCav-.65 + .6*(grit.b-.5);
       rock = heightSplat(rock,stoneRise-(groundHeight-.5),nearGround);
@@ -309,6 +328,7 @@ export const highCountry = alpine.replace(alpineCompositeAnchor, `
       snow = heightSplat(snow,.16*hollow-stoneRise,nearGround);
       groundHeight = mix(groundHeight,rockCav-.15,rock);
     }
+    #endif
     ${alpineCompositeAnchor}`)
 
 // Keep Three's light loop so cloud transmission, shadow maps and local

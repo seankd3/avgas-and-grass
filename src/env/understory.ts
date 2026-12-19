@@ -26,7 +26,7 @@ export function understory(branches: T.Texture, shadows: T.Texture) {
         float shade = textureLod(treeShade,position.xz/${shadeSpan}.,0.).r;
         vColor.rgb *= .29+.71*shade;
         // UV zero is reserved for opaque rock and wood. Only the raised
-        // ends of the crossed sprays catch the low sun.
+        // ends of the sprays catch the low sun.
         leafGlow = vec3(0.);
         if (uv.x>0.) {
           // Retire the two intersecting grass planes while the smaller
@@ -62,10 +62,13 @@ export function understory(branches: T.Texture, shadows: T.Texture) {
         '#include <map_fragment>',
         `
         vec4 spray = texture2D(map,vec2(vMapUv.x,min(.49,vMapUv.y)));
+        vec2 footprint = fwidth(vMapUv) * vec2(textureSize(map,0));
         if(vMapUv.x>0.) {
-          // The atlas is straight alpha. Dividing by coverage makes
-          // thin sunlit leaves brighter than the surrounding canopy.
-          diffuseColor.rgb *= spray.rgb;
+          // A minified spray averages leaf colour with transparent black.
+          // Recover the lost light only when the footprint covers several
+          // texels. Keep individual straight-alpha leaf edges unchanged.
+          float filtered = smoothstep(1.,6.,max(footprint.x,footprint.y));
+          diffuseColor.rgb *= spray.rgb / mix(1.,max(.38,spray.a),filtered);
           float edge = abs(fract(vMapUv.x*4.)-.5);
           float root = smoothstep(.018,.105,vMapUv.y + (spray.g-.1)*.28);
           float tip = 1.-smoothstep(.446,.488,vMapUv.y);

@@ -85,30 +85,37 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
   function brush(x: number, y: number, z: number, h: number, tile: number, draw = rng) {
     const angle = draw() * Math.PI
     const radius = h * (0.48 + draw() * 0.53)
-    // Consume both lean draws even when the offset shoot is wet. Reject
-    // the whole plant before emitting either of its two crossed cards.
-    const first = h * (draw() - 0.5) * 0.44, second = h * (draw() - 0.5) * 0.44
+    // Keep the plot seed stable, even when a spray would overhang water.
+    const shape = draw(), turn = draw()
     if (!dryPlant(x, z) || nearSupply(x, z)) return
-    const dx = Math.cos(angle) * radius, dz = Math.sin(angle) * radius
-    const ex = Math.cos(angle + 1.57) * radius, ez = Math.sin(angle + 1.57) * radius
-    const clearPoint = (u: number, v: number) => dryPlant(u, v) && !nearSupply(u, v)
-    function clear(dx: number, dz: number, lean: number) {
-      return clearPoint(x - dx, z - dz) && clearPoint(x + dx, z + dz) &&
-        clearPoint(x + dx + lean, z + dz) && clearPoint(x - dx + lean, z - dz)
-    }
-    if (!clear(dx, dz, first) || !clear(ex, ez, second)) return
     if (positions.length / 3 + 8 >= 65536 || indices.length + 12 > 96000) return
-    function card(dx: number, dz: number, lean: number) {
-      const u = tile / 4,
-        i = positions.length / 3
-      vertex(x - dx, y, z - dz, 0.2, u + 0.012, 0.014)
-      vertex(x + dx, y, z + dz, 0.24, u + 0.238, 0.014)
-      vertex(x + dx + lean, y + h, z + dz, 1.18, u + 0.238, 0.489)
-      vertex(x - dx + lean, y + h, z - dz, 1.65, u + 0.012, 0.489)
-      indices.push(i, i + 1, i + 2, i, i + 2, i + 3)
+    const u = tile / 4, i = positions.length / 3
+    function card(a: number, rise: number, spread: number, lean: number) {
+      // A narrow base opens into an inclined fan. The opposite face
+      // grows away from the same root at a different height and azimuth.
+      const dx = Math.cos(a) * radius, dz = Math.sin(a) * radius
+      const width = tile === 1 ? .74 : .49
+      const tipX = x - dz * lean, tipZ = z + dx * lean
+      const j = positions.length / 3
+      vertex(x - dx * width, y, z - dz * width, .39, u + .012, .014)
+      vertex(x + dx * width, y, z + dz * width, .45, u + .238, .014)
+      vertex(tipX + dx * spread, y + h * rise, tipZ + dz * spread, 1.44, u + .238, .489)
+      vertex(tipX - dx * spread, y + h * rise, tipZ - dz * spread, 1.7, u + .012, .489)
+      indices.push(j, j + 1, j + 2, j, j + 2, j + 3)
     }
-    card(dx, dz, first)
-    card(ex, ez, second)
+    card(angle, 1, .85, .4 + .24 * shape)
+    card(angle + 1.96 + .72 * turn, .71 + .23 * shape, .74, .65 + .18 * turn)
+    // Check the final footprint at GPU precision. Roll back both fans
+    // together if a single corner enters a channel or supply shelter.
+    for (let j = i * 3; j < positions.length; j += 3) {
+      const px = Math.fround(positions[j]), pz = Math.fround(positions[j + 2])
+      if (!dryPlant(px, pz) || nearSupply(px, pz)) {
+        positions.length = colors.length = i * 3
+        uv.length = i * 2
+        indices.length -= 12
+        return
+      }
+    }
   }
   // Driftwood lodged along the wash line and occasional leaning sweepers.
   function limb(

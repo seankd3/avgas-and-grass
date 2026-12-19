@@ -24,8 +24,8 @@ it('bakes overlapping crowns, distinct elevated silhouettes and normalized relie
   const rgba = map.image.data!, shape = relief.image.data!
   expect(map.generateMipmaps && relief.generateMipmaps).toBe(true)
   for (let id = 0; id < 16; id++) {
-    let changed = 0
-    for (let face = 0; face < 2; face++) {
+    for (let face = 0; face < 3; face++) {
+      let changed = 0
       let area = 0, maxNormal = 0, low = 255, high = 0
       const tops = new Array<number>(128).fill(0)
       for (let b = 0; b < 128; b++) for (let a = 0; a < 128; a++) {
@@ -38,6 +38,7 @@ it('bakes overlapping crowns, distinct elevated silhouettes and normalized relie
         low = Math.min(low, shape[p + 3])
         high = Math.max(high, shape[p + 3])
       }
+      if (face) expect(changed).toBeGreaterThan(400)
       expect(area).toBeGreaterThan(1000)
       expect(maxNormal).toBeLessThan(1.012)
       expect(low).toBeGreaterThan(0)
@@ -47,7 +48,30 @@ it('bakes overlapping crowns, distinct elevated silhouettes and normalized relie
         expect(new Set(peaks).size).toBeGreaterThanOrEqual(3)
       }
     }
-    expect(changed).toBeGreaterThan(400)
+  }
+  map.dispose()
+  relief.dispose()
+})
+
+it('fits every overhead stand inside the rotated sprite, with the leader directly above the root', () => {
+  const { map, relief } = groveAtlas()
+  expect(map.image.height).toBe(6 * 128)
+  const color = map.image.data!, height = relief.image.data!
+  for (let id = 0; id < 16; id++) {
+    const left = id % 8 * 128, bottom = (4 + (id >> 3)) * 128
+    const quadrants = [0, 0, 0, 0]
+    let highest = 0, outside = 0
+    for (let v = 0; v < 128; v++) for (let u = 0; u < 128; u++) {
+      const p = ((bottom + v) * map.image.width + left + u) * 4
+      if (!color[p + 3]) continue
+      const radius = Math.hypot(u - 63.5, v - 63.5)
+      if (radius < 10) highest = Math.max(highest, height[p + 2])
+      if (radius > 56) outside++
+      quadrants[+(u >= 64) + 2 * +(v >= 64)]++
+    }
+    expect(highest).toBeGreaterThan(235)
+    expect(Math.min(...quadrants)).toBeGreaterThan(160)
+    expect(outside).toBe(0)
   }
   map.dispose()
   relief.dispose()

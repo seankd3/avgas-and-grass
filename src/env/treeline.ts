@@ -61,7 +61,11 @@ export function treelineMaterial() {
     shader.uniforms.groveColor = { value: map }
     shader.uniforms.groveRelief = { value: relief }
     shader.uniforms.groveViewport = groveViewport
-    const vars = 'varying float visibility, elevation, mirrorX, tone, lod; varying vec2 cell, upright; varying vec3 lit;\n'
+    const vars = `
+      varying float visibility, elevation, mirrorX, tone, lod;
+      varying vec2 cell, upright, upperAxis;
+      varying vec3 lit, upperLight;
+    `
     shader.vertexShader =
       vars + 'attribute vec2 tree; uniform vec3 wxSun; uniform vec2 groveViewport;\n' +
       shader.vertexShader
@@ -73,16 +77,25 @@ export function treelineMaterial() {
             gl_Position=vec4(2.,2.,2.,1.);
             return;
           }
-          upright=normalize(viewMatrix[1].xy+vec2(0.,.0001));
           float id=floor(tree.x);
-          cell=vec2(mod(id,8.),floor(id/8.));
           tone=.81+.38*fract(tree.x);
           mirrorX=fract(tree.x*13.)<.5 ? -1. : 1.;
           vec3 eye=(cameraPosition-position)/max(d,.001);
-          elevation=smoothstep(.08,.67,eye.y);
+          // Choose adjacent projections. The uppermost view faces north
+          // on the ground, independent of the aircraft's bank and heading.
+          float angle=asin(clamp(eye.y,0.,1.));
+          float upper=step(PI*.25,angle);
+          cell=vec2(mod(id,8.),floor(id/8.)+2.*upper);
+          elevation=smoothstep(.09,.91,angle*(4./PI)-upper);
+          vec3 ray=mat3(viewMatrix)*eye;
+          vec2 slope=ray.xy/max(.001,ray.z);
+          upright=normalize(viewMatrix[1].xy-slope*viewMatrix[1].z+vec2(0.,.0001));
+          vec2 north=normalize(slope*viewMatrix[2].z-viewMatrix[2].xy+vec2(0.,.0001));
+          upperAxis=mix(upright,north,upper);
           vec3 right=normalize(vec3(eye.z,0.,-eye.x)+vec3(.0001,0.,0.));
           vec3 sun=normalize(vec3(wxSun.x,max(.16,wxSun.y),wxSun.z));
           lit=vec3(mirrorX*dot(right,sun),dot(cross(eye,right),sun),dot(eye,sun));
+          upperLight=mix(lit,vec3(mirrorX*sun.x,-sun.z,sun.y),upper);
           transformed.y+=tree.y*.5;
         `)
         .replace('gl_PointSize = size;', `gl_PointSize = tree.y * ${groveSpan} * projectionMatrix[1][1];`)
@@ -96,19 +109,19 @@ export function treelineMaterial() {
       vars + crownSampling + 'uniform sampler2D groveColor, groveRelief;\n' +
       shader.fragmentShader.replace('#include <map_particle_fragment>', `
         vec2 p=vec2(gl_PointCoord.x-.5,.5-gl_PointCoord.y);
-        vec2 local=vec2(mirrorX*dot(p,vec2(upright.y,-upright.x)),dot(p,upright));
-        // Half a texel at the coarsest allowed mip keeps all taps in this cell.
-        if(max(abs(local.x),abs(local.y))>.4375) discard;
-        local+=.5;
-        vec2 uv=(cell+local)/vec2(8.,4.);
-        vec2 high=uv+vec2(0.,.5);
-        vec4 sampleColor=mix(textureLod(groveColor,uv,lod),textureLod(groveColor,high,lod),elevation);
-        vec4 shape=mix(textureLod(groveRelief,uv,lod),textureLod(groveRelief,high,lod),elevation);
+        // Keep both rotated footprints half a texel inside the cell at mip 4.
+        if(dot(p,p)>.4375*.4375) discard;
+        vec2 low=vec2(mirrorX*dot(p,vec2(upright.y,-upright.x)),dot(p,upright));
+        vec2 high=vec2(mirrorX*dot(p,vec2(upperAxis.y,-upperAxis.x)),dot(p,upperAxis));
+        vec2 uv=(cell+low+.5)/vec2(8.,6.);
+        vec2 highUV=(cell+high+vec2(.5,2.5))/vec2(8.,6.);
+        vec4 a=textureLod(groveColor,uv,lod), b=textureLod(groveColor,highUV,lod);
+        vec4 sampleColor=mix(a,b,elevation);
         diffuseColor=foliage(sampleColor,visibility);
-        shape/=sampleColor.a;
+        vec4 shape=mix(textureLod(groveRelief,uv,lod),textureLod(groveRelief,highUV,lod),elevation)/sampleColor.a;
         vec2 xy=shape.xy*2.-1.;
         vec3 n=vec3(xy,sqrt(max(0.,1.-dot(xy,xy))));
-        float direct=max(0.,dot(n,lit));
+        float direct=max(0.,dot(n,mix(lit,upperLight,elevation*b.a/sampleColor.a)));
         #ifdef WX_CLOUD_LIGHT
           direct*=wxDirect(cameraPosition+wxRay);
         #endif

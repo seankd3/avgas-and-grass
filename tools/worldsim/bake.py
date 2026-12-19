@@ -15,7 +15,7 @@ native = ct.CDLL(str(out/'erosion.so'))
 f = np.ctypeslib.ndpointer(np.float32, shape=base.shape, flags='C_CONTIGUOUS')
 i = np.ctypeslib.ndpointer(np.int32, shape=base.shape, flags='C_CONTIGUOUS')
 native.route.argtypes = [ct.c_int,f,f,f,i,i]
-native.breach.argtypes = [ct.c_int,f,i,i]
+native.breach.argtypes = [ct.c_int,f,i,i,f]
 native.deposit.argtypes = [ct.c_int,f,i,i,f,f]
 native.erode.argtypes = [ct.c_int,f,f,f,f]
 native.erode.restype = ct.c_char_p
@@ -66,13 +66,8 @@ def landscape():
         bed = base + free*(bed+laid-base)
     route(bed)
     cut = bed.copy()
-    native.breach(n,cut,direction,order)
-    # Let the breached gorge widen at the angle of repose.
-    trench = np.zeros_like(bed)
-    channels = np.where(cut<bed,cut,1e5)
-    for radius in (1,2,4,8,16):
-        trench = np.maximum(trench,bed-nd.minimum_filter(channels,2*radius+1)-radius*17)
-    incision = np.maximum(bed-cut,trench)*free
+    native.breach(n,cut,direction,order,bed)
+    incision = (bed-cut)*free
     bed -= incision
     erosion += incision
     field('erosion',erosion,0,45)

@@ -35,6 +35,29 @@ it('keeps the tidal corridor and all six headwater forks submerged', () => {
       if (altitude(creek(w,source,z).x,z) >= 0) throw Error('Dry fork at ' + z)
 })
 
+it('cuts a continuous gorge through the headwall east of Needle Pass', () => {
+  // The old square breach filters jumped 555 m in one 20 m cell and
+  // flattened a third of the 8,120 edges into terraces above the strip.
+  const { head } = region
+  let steepest = 0, flat = 0, edges = 0, summit = 0
+  for (let z = -10700; z <= -9220; z += 20) {
+    for (let x = 3100; x <= 4180; x += 20) {
+      const i = (z / 20 + 1100) * 2201 + x / 20 + 1100
+      summit = Math.max(summit, head[i])
+      for (const step of [1, 2201]) {
+        if (step === 1 ? x === 4180 : z === -9220) continue
+        const rise = Math.abs(head[i] - head[i + step])
+        steepest = Math.max(steepest, rise)
+        if (!rise) flat++
+        edges++
+      }
+    }
+  }
+  expect(steepest / 10).toBeLessThan(60)
+  expect(flat / edges).toBeLessThan(.05)
+  expect(summit / 10).toBeGreaterThan(1800)
+})
+
 it('drains every baked cell downhill through flats and lakes to tide or a map edge', () => {
   const { head, water, flow } = region
   const n = 2201, next = [1,n+1,n,n-1,-1,-n-1,-n,1-n]

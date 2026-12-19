@@ -115,7 +115,8 @@ extern "C" const char *erode(int n, float *bed, const float *area, const float *
 // Breach high divides along the escape path before the final flood.
 // Keep a shallow pool at the bottom of the basin. Carry the lowest
 // upstream spill elevation downstream in one reverse traversal.
-extern "C" void breach(int n, float *bed, const int *direction, const int *order) {
+extern "C" void breach(int n, float *bed, const int *direction, const int *order,
+                       const float *original) {
   const int delta[] = {1,n+1,n,n-1,-1,-n-1,-n,1-n};
   std::vector<float> limit(n*n);
   for (int t=n*n-1; t>=0; --t) {
@@ -128,5 +129,30 @@ extern "C" void breach(int n, float *bed, const int *direction, const int *order
     }
     int j=i+delta[k];
     if (!limit[j] || limit[j]>rim) limit[j]=rim;
+  }
+
+  // Grow the gorge sides from every incised cell up to the original
+  // hillside. A fixed search radius leaves a vertical wall at its edge.
+  // Lowest first, so an overlapping ravine only deepens the shared cut.
+  using Cell = std::pair<float,int>;
+  std::priority_queue<Cell, std::vector<Cell>, std::greater<Cell>> front;
+  for (int i=0; i<n*n; ++i)
+    if (bed[i]<original[i]) front.emplace(bed[i],i);
+  while (!front.empty()) {
+    const auto [level,i] = front.top();
+    front.pop();
+    if (level>bed[i]) continue;
+    for (int k=0; k<8; ++k) {
+      int j=i+delta[k];
+      if (j<0 || j>=n*n || std::abs(i%n-j%n)>1) continue;
+      // Loose talus rises 17 m per 20 m run. Leave a little of the
+      // original relief in deep cuts where intact rock stands steeper.
+      float toe=level+17.f*(k%2 ? 1.41421356f : 1.f);
+      if (toe>=bed[j]) continue;
+      float wall=toe+.04f*(original[j]-toe);
+      if (wall>=bed[j]) continue;
+      bed[j]=wall;
+      front.emplace(wall,j);
+    }
   }
 }

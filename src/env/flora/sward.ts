@@ -14,6 +14,10 @@ import { exposedLitter } from './groundGroups'
 // fans out from one root. Vary the bends and the direction of each leaf
 // within the fan, then rotate and scale the whole fan at its root.
 const radius = 3, pitch = 4, perCell = 96, stride = 6
+const reach = 11.8, step = pitch / 2
+// A root can only reach the camera if it falls within one half diagonal
+// of the cell centre, plus the full shader fade. Preserve that margin on turns.
+const visible2 = (reach + step * Math.SQRT1_2) ** 2
 const capacity = (2 * radius + 1) ** 2 * 4 * perCell
 
 function blades() {
@@ -94,7 +98,7 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
       vec3 objectNormal=normal;
       objectNormal.xz=turn*objectNormal.xz;
     `).replace('#include <begin_vertex>', `
-      float reach=1.-smoothstep(6.,11.8,distance(root.xyz,cameraPosition));
+      float reach=1.-smoothstep(6.,${reach},distance(root.xyz,cameraPosition));
       vec3 transformed=position;
       transformed.xz=turn*position.xz;
       float gust=.65+.32*sin(dot(root.xz,vec2(.79,-.63))-seconds*2.7);
@@ -111,21 +115,33 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
   mesh.frustumCulled = mesh.visible = mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false
   mesh.renderOrder = 2
   scene.add(mesh)
-  const plots = plotCache(radius, plot)
+  let plots = plotCache(radius, plot)
+  let runways = strips.slice()
   let lastX = NaN, lastZ = NaN
   return (eye: T.Vector3, season: Season) => {
     mesh.visible = false
     if (season.frozenLakes || eye.y > 500 || eye.y - altitude(eye.x, eye.z) > 19) return
     material.color.setHex(season.foliageTint)
     time.value = air.time
-    const i = Math.floor(eye.x / pitch), j = Math.floor(eye.z / pitch)
+    // A pilot can stake or move a grass strip without leaving this plot.
+    if (runways.length !== strips.length || runways.some((s, k) => s !== strips[k])) {
+      runways = strips.slice()
+      plots = plotCache(radius, plot)
+      lastX = NaN
+    }
+    const i = Math.floor(eye.x / step), j = Math.floor(eye.z / step)
     if (i !== lastX || j !== lastZ) {
       lastX = i
       lastZ = j
       let n = 0
-      plots(i, j, data => {
-        instances.array.set(data, n)
-        n += data.length
+      const cx = (i + .5) * step, cz = (j + .5) * step
+      const buffer = instances.array
+      plots(Math.floor(cx / pitch), Math.floor(cz / pitch), data => {
+        for (let k = 0; k < data.length; k += stride) {
+          const dx = data[k] - cx, dz = data[k + 2] - cz
+          if (dx * dx + dz * dz > visible2) continue
+          for (let c = 0; c < stride; c++) buffer[n++] = data[k + c]
+        }
       })
       geometry.instanceCount = n / stride
       if (n) {

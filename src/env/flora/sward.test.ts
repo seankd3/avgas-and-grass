@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { altitude, apron, bank, runway } from '../../land'
+import { altitude, apron, bank, runway, stakedStrip, strips } from '../../land'
 import { Atmosphere } from '../../weather/atmosphere'
 import { baseline, seasonModifiers } from '../../wilderness/seasons'
 import { sward } from './sward'
@@ -20,6 +20,7 @@ it('keeps a bounded wind-blown meadow planted across plot eviction, altitude and
   const original = records()
   for (let k = 0; k < g.instanceCount; ++k) {
     const x = root.getX(k), z = root.getZ(k)
+    if (Math.hypot(x - 23, z + 179) > 11.8 + Math.SQRT2) throw Error('Submitted a fully collapsed root')
     if (runway(x,z) || apron(x,z) < 0 || bank(x,z) < 0) throw Error('Grass outside verge')
     const left = Math.floor(x / 2) * 2, top = Math.floor(z / 2) * 2
     const u = (x-left)/2, v = (z-top)/2
@@ -41,6 +42,16 @@ it('keeps a bounded wind-blown meadow planted across plot eviction, altitude and
   update(start, seasonModifiers('summer'))
   expect(mesh.visible).toBe(true)
   expect(records()).toEqual(original)
+  strips.push(stakedStrip('Test', 'grass', start.x, start.z, 300, 45, start.y - 1.65, 0))
+  try {
+    update(start, baseline)
+    expect(mesh.visible).toBe(false)
+    strips[strips.length - 1] = stakedStrip('Test', 'grass', 1700, 900, 300, 45, 12, 0)
+    update(start, baseline)
+    expect(records()).toEqual(original)
+  } finally {
+    strips.pop()
+  }
   g.dispose()
   mesh.material.dispose()
   shade.dispose()

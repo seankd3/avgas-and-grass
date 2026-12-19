@@ -9,6 +9,7 @@ import { freshwaterKind } from '../../worldsim'
 import { nearPier } from '../alpine/footprint'
 import { shadeSpan } from '../shade'
 import { exposedLitter } from './groundGroups'
+import { transmission } from './transmission'
 
 // The short, continuous layer underneath the taller sedges. Each instance
 // scatters a handful of shoots across the local terrain triangle.
@@ -22,64 +23,73 @@ const capacity = (2 * radius + 1) ** 2 * 4 * perCell
 
 function blades() {
   const positions: number[] = [], colors: number[] = [], normals: number[] = [], indices: number[] = []
+  const sections: number[] = []
   const rng = random(82409)
-  // Spend the bends on the long, arching leaves. Young shoots between
-  // them only need a tip and two corners, all in one opaque draw.
+  // Spend the extra joint on the recurved leaf. All twelve shoots fit
+  // the original vertex budget, including a continuous taper into the ear.
+  const arcs = [
+    { segments: 3, sweep: .82, length: 1.5 },
+    { segments: 3, sweep: 1.05, length: 1.32 },
+    { segments: 4, sweep: 1.56, length: 1.34 },
+    { segments: 2, sweep: .65, length: 1.02 },
+  ]
   for (let i = 0; i < 12; i++) {
     const a = i * 2.4 + rng() * .64, x = Math.sin(a), z = Math.cos(a)
     const spread = .28 + .74 * rng(), angle = a + 2.7 * (rng() - .5)
     const fx = Math.sin(angle) * spread, fz = Math.cos(angle) * spread
     const width = .017 + .016 * rng(), tint = .84 + .36 * rng(), rust = rng() ** 3
-    const lean = .41 + .63 * rng(), twist = (rng() - .5) * .39
+    const lean = rng(), twist = (rng() - .5) * .39, size = rng()
     let k = positions.length / 3
-    function vertex(offset: number, height: number, side: number, value: number) {
-      positions.push(fx + x * offset - z * side, height, fz + z * offset + x * side)
-      const tilt = .46 - .32 * offset
-      normals.push(-x * tilt, Math.sqrt(1 - tilt * tilt), -z * tilt)
+    function vertex(t: number, offset: number, h: number, pitch: number, edge: number, value: number) {
+      const side = offset * offset * twist + width * edge
+      positions.push(fx + x * offset - z * side, h, fz + z * offset + x * side)
+      normals.push(-x * Math.cos(pitch), Math.sin(pitch), -z * Math.cos(pitch))
+      sections.push(-z, x, width * edge, t)
       const light = value * tint
-      colors.push(light * (.93 + .48 * rust), light, light * (.81 + .36 * rust))
+      const dry = i === 5 ? t : 0
+      colors.push(light * (.93 + .48 * rust + .6 * dry), light, light * (.81 + .36 * rust + .38 * dry))
     }
-    function joint(offset: number, height: number, w: number, light: number) {
-      const center = offset * offset * twist
-      vertex(offset, height, center - width * w, light)
-      vertex(offset, height, center + width * w, light)
-      indices.push(k,k+1,k+2, k+2,k+1,k+3)
-      k += 2
-    }
-    vertex(0, -.09, -width, .54)
-    vertex(0, -.09, width, .54)
-    if (i === 5) {
-      // Last year's dry spike above the new leaves. Two narrow faces
-      // share the end of the stalk, so it stays attached as the wind bends it.
-      const h = .74 + .58 * rng(), tip = lean * .35
-      vertex(tip, h, 0, 1.05)
-      indices.push(k, k+1, k+2)
-      vertex(tip * 1.12, h+.09, -width*.53, 1.76)
-      vertex(tip * 1.12, h+.09, width*.53, 1.82)
-      vertex(tip * 1.53, h+.29, twist*.13, 2.26)
-      indices.push(k+2,k+3,k+4, k+3,k+4,k+5)
-      for (let j = k+2; j <= k+5; j++) {
-        colors[3*j] *= 1.64
-        colors[3*j+2] *= 1.43
+    function pair(t: number, offset: number, h: number, pitch: number, w: number, value: number) {
+      vertex(t, offset, h, pitch, -w, value)
+      vertex(t, offset, h, pitch, w, value)
+      if (t > 0) {
+        indices.push(k,k+1,k+2, k+2,k+1,k+3)
+        k += 2
       }
+    }
+    if (i < arcs.length) {
+      // Sample the arc at equal lengths. This keeps the change of angle
+      // small through the shoulder even where the last tip curls down.
+      const { segments: n, sweep, length } = arcs[i]
+      const start = .12 + .22 * lean, radius = (length + .2 * size) / sweep
+      for (let j = 0; j <= n; j++) {
+        const t = j / n, pitch = start + sweep * t
+        const offset = radius * (Math.cos(start) - Math.cos(pitch))
+        const h = radius * (Math.sin(pitch) - Math.sin(start)) - .09
+        const light = .52 + .93 * t
+        if (j < n) pair(t, offset, h, pitch, .94 + .6 * t - 1.45 * t * t, light)
+        else vertex(t, offset, h, pitch, 0, light)
+      }
+    } else if (i === 5) {
+      const h = .74 + .58 * size, tip = .14 + .22 * lean
+      pair(0, 0, -.09, .14, .68, .59)
+      pair(.79, tip, h, .29, .34, 1.54)
+      vertex(.87, tip * 1.13, h + .1, .36, -.61, 1.86)
+      vertex(1, tip * 1.45, h + .28, .47, 0, 2.05)
+      indices.push(k,k+1,k+2, k+2,k+1,k+3)
       continue
-    } else if (i < 3) {
-      const h = 1.05 + .26 * rng() - .16 * i
-      joint(lean * .16, h * .49, .81, .92)
-      joint(lean * .54, h * .82, .51, 1.18)
-      vertex(lean, h * (1.07 - .14 * i), twist * lean * lean, 1.55)
-    } else if (i < 6) {
-      const h = .59 + .48 * rng()
-      joint(lean * .35, h * .71, .62, .94)
-      vertex(lean, h, twist * lean, 1.32)
     } else {
-      vertex(lean * .65, .34 + .53 * rng(), 0, 1.14)
+      const offset = .27 + .42 * lean, h = (i === 4 ? .57 : .36) + .56 * size
+      const pitch = Math.atan2(offset, h + .09)
+      pair(0, 0, -.09, pitch, 1, .54)
+      vertex(1, offset, h, pitch, 0, 1.24)
     }
     indices.push(k,k+1,k+2)
   }
   const g = new T.InstancedBufferGeometry()
   for (const [key, data] of Object.entries({ position: positions, color: colors, normal: normals }))
     g.setAttribute(key, new T.Float32BufferAttribute(data, 3))
+  g.setAttribute('section', new T.Float32BufferAttribute(sections, 4))
   g.setIndex(indices)
   return g
 }
@@ -132,7 +142,8 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, { treeShade: { value: shade }, breeze: { value: air.wind }, seconds: time })
     shader.vertexShader = /* glsl */ `
-      attribute vec4 root;
+      attribute vec4 root, section;
+      varying float ridge;
       attribute vec2 turnTint, grade;
       uniform vec3 breeze;
       uniform float seconds;
@@ -140,19 +151,32 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
     ` + shader.vertexShader.replace('#include <beginnormal_vertex>', `
       float a=turnTint.x;
       mat2 turn=mat2(cos(a),sin(a),-sin(a),cos(a));
-      vec3 objectNormal=normal;
-      objectNormal.xz=turn*objectNormal.xz;
+      vec3 plane=normal;
+      plane.xz=turn*plane.xz;
+      vec2 lateral=turn*section.xy;
+      vec3 across=vec3(lateral.x,0.,lateral.y);
+      vec3 tangent=cross(plane,across);
+      // Project the cross section perpendicular to the stalk. Its narrow
+      // fold still has thickness when seen edge-on. Leave the spine fixed.
+      vec3 edge=cross(cameraPosition-root.xyz,tangent);
+      edge*=inversesqrt(.0001+dot(edge,edge));
+      float facing=dot(edge,across);
+      vec3 objectNormal=plane+vec3(0.,1.12,0.)+edge*section.z*8.;
     `).replace('#include <begin_vertex>', `
       float reach=1.-smoothstep(6.,${reach},distance(root.xyz,cameraPosition));
       vec3 transformed=position;
-      transformed.xz=turn*position.xz;
-      // Stagger leaf heights within each stand, then seat the feet
-      // on its sloping triangle. Only exposed leaf tissue catches wind.
-      transformed.y*=1.+.17*dot(position.xz,turn[0]);
-      float bend=max(0.,transformed.y);
+      transformed.xz=turn*position.xz-lateral*section.z;
+      transformed+=edge*(section.z*sqrt(.13+.87*facing*facing));
+      // Vary the lift and twist of neighbouring tips independently. Wind
+      // follows distance along the blade, including its drooping tip.
+      float variation=dot(turn[0],section.xy);
+      float bend=section.w*section.w;
+      transformed.y*=1.+.2*variation;
+      transformed.xz+=lateral*(.16*bend*variation);
       transformed.y+=dot(grade,transformed.xz);
       float gust=.65+.32*sin(dot(root.xz,vec2(.79,-.63))-seconds*2.7);
-      transformed.xz+=bend*bend*gust*(vec2(.05,.03)+clamp(breeze.xz*.04,-.5,.5));
+      transformed.xz+=bend*(.24+.66*position.y)*gust*(vec2(.05,.03)+clamp(breeze.xz*.04,-.5,.5));
+      ridge=sign(section.z);
       transformed=root.xyz+root.w*reach*transformed;
       float light=textureLod(treeShade,root.xz/${shadeSpan}.,0.).r;
       vec3 leaf=mix(vec3(.118,.16,.05),vec3(.315,.244,.088),smoothstep(.24,.82,turnTint.y));
@@ -160,7 +184,20 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
       // occlusion of skylight without suppressing the solar beam twice.
       vColor.rgb*=leaf*(.81+.19*light);
     `)
-    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', 'normal *= faceDirection;')
+    // Use the attenuated beam inside the Lambert light loop so clouds
+    // and cast shadows dim both reflected and transmitted sunlight.
+    const lambert = T.ShaderChunk.lights_lambert_pars_fragment.replace(
+      'vec3 irradiance = dotNL * directLight.color;',
+      `float through = leafTransmission(dot(geometryNormal,directLight.direction),
+                                        -dot(geometryViewDir,directLight.direction));
+       vec3 irradiance = (dotNL + through * vec3(.77,.88,.42)) * directLight.color;`,
+    )
+    shader.fragmentShader = 'varying float ridge;\n' + transmission + shader.fragmentShader
+      .replace('#include <lights_lambert_pars_fragment>', lambert)
+      .replace('#include <normal_fragment_maps>', `
+        normal *= faceDirection;
+        diffuseColor.rgb *= 1.12-.22*smoothstep(.02,.72,abs(ridge));
+      `)
   }
   const mesh = new T.Mesh(geometry, material)
   mesh.receiveShadow = true

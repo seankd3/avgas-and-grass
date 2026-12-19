@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import { altitude, apron, bank, runway, stakedStrip, strips } from '../../land'
 import { Atmosphere } from '../../weather/atmosphere'
 import { baseline, seasonModifiers } from '../../wilderness/seasons'
+import { weather } from '../weather'
 import { sward } from './sward'
 
 it('layers arched blades over dispersed low shoots within the original opaque fan budget', () => {
@@ -33,7 +34,49 @@ it('layers arched blades over dispersed low shoots within the original opaque fa
   expect(top).toBeLessThan(.315)
   expect(arched).toBeGreaterThan(0)
   expect(shoots).toBeGreaterThanOrEqual(4)
+  // Keep the same twelve blades and enough leaf area to cover the
+  // openings in the larger sedges at eye level.
+  expect(area).toBeGreaterThan(.375)
+  const section = g.getAttribute('section')
+  const path: T.Vector3[] = []
+  let tips = 0, curves = 0
+  for (let i = 0; i < p.count; i++) {
+    const t = section.getW(i)
+    // Recover a single centreline point from each pair of blade edges.
+    if (i && t === section.getW(i - 1)) continue
+    const center = new T.Vector3().fromBufferAttribute(p, i)
+    const side = new T.Vector3(section.getX(i), 0, section.getY(i))
+    path.push(center.addScaledVector(side, -section.getZ(i)))
+    if (t !== 1) continue
+    tips++
+    if (path.length >= 4) curves++
+    for (let j = 2; j < path.length; j++) {
+      const a = path[j - 1].clone().sub(path[j - 2])
+      const b = path[j].clone().sub(path[j - 1])
+      expect(a.angleTo(b)).toBeLessThan(Math.PI / 7)
+    }
+    path.length = 0
+  }
+  expect(tips).toBe(12)
+  expect(curves).toBeGreaterThanOrEqual(3)
   g.dispose()
+  mesh.material.dispose()
+  shade.dispose()
+})
+
+it('uses the weather-attenuated direct beam for grass transmission', () => {
+  const scene = new T.Scene(), shade = new T.Texture()
+  const { system } = weather(scene, shade)
+  system.update(new T.PerspectiveCamera())
+  sward(scene, shade, system)
+  const mesh = scene.children.at(-1) as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
+  const shader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+  mesh.material.onBeforeCompile(shader, {} as T.WebGLRenderer)
+  expect(shader.fragmentShader).toContain('float through = leafTransmission')
+  expect(shader.fragmentShader).toMatch(/dotNL \+ through .*\* directLight\.color/)
+  expect(shader.fragmentShader).toContain('directLight.color *= wxDirect(')
+  expect(mesh.receiveShadow).toBe(true)
+  mesh.geometry.dispose()
   mesh.material.dispose()
   shade.dispose()
 })

@@ -56,6 +56,36 @@ it('breaks progressively on steeper beds, faster runs and shallower bar crossing
   expect(foam(0, 0, 0, 1, 1, 1, 1)).toBe(0)
 })
 
+it('forms smooth current lanes in running water and scatters them on breaking crests', () => {
+  const slick = scalar('currentSlick').bind(null, 0)
+  expect(slick(0, 2, 0, .25)).toBe(0)
+  expect(slick(1, .1, 0, .25)).toBe(0)
+  expect(slick(1, 2, 0, -.2)).toBe(0)
+  const run = slick(1, 2, 0, .25)
+  expect(slick(1, 2, 1, .25)).toBeLessThan(.25 * run)
+  expect(slick(1, .8, 0, .25)).toBeLessThan(run)
+  expect(slick(1, .8, 0, .25)).toBeGreaterThan(0)
+})
+
+it('reveals pebble crowns through a draining film and moves the swash edge up the bank', () => {
+  const stone = scalar('exposedStone').bind(null, 0)
+  const wash = scalar('bankWash').bind(null, 0)
+  const high = stone(.06, 1, .16, 0, 5)
+  expect(high).toBeCloseTo(.5)
+  expect(stone(.06, 1, .16, 1, 5)).toBeLessThan(high)
+  expect(stone(.06, .3, .16, 0, 5)).toBe(0)
+  expect(stone(.06, 1, .01, 0, 5)).toBe(0)
+  expect(stone(.12, 1, .16, 0, 5)).toBe(0)
+  expect(stone(.01, 1, .16, 0, 64)).toBe(0)
+  expect(wash(.05, .01, 1, 0, 1)).toBe(0)
+  expect(wash(.05, .01, 0, 0, 0)).toBe(0)
+  expect(wash(.05, .01, 1, 0, 0)).toBeGreaterThan(wash(.13, .01, 1, 0, 0))
+  expect(wash(.05, .01, .3, 0, 0)).toBeLessThan(wash(.13, .01, .3, 0, 0))
+  for (const surge of [-1, 0, 1]) for (const wave of [.1, .5, 1]) {
+    expect(wash(.4, .6, wave, surge, 0)).toBe(0)
+  }
+})
+
 it('keeps ice and windless still shores quiet and animates the wet line with either driver', () => {
   const wash = scalar('swash')
   const cover = scalar('foamCoverage').bind(null, 0)

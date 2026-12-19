@@ -13,6 +13,7 @@ export const vertexShader = /* glsl */ `
   uniform float stageM, discharge;
   uniform bool freeze;
   varying float frozen, stage, tributary;
+  flat varying float gravelPass;
   attribute vec2 lane;
   varying vec4 mirror, channel;
   varying vec3 world;
@@ -49,6 +50,10 @@ export const vertexShader = /* glsl */ `
     }
     // Reflector has local +Z up, terrain patches have world +Y up.
     mirror = textureMatrix * vec4(position.x,-position.z,position.y+stage,1.);
+    // MSAA can shade a covered sample at a pixel centre just outside
+    // the triangle. A current fading to zero then extrapolates negative,
+    // so carry the material tag separately from the smooth strength.
+    gravelPass = flow.w < 0. ? 1. : 0.;
     channel = flow;
     channel.z += stage;
     gl_Position = projectionMatrix * (modelViewMatrix * vec4(world,1.));
@@ -71,6 +76,7 @@ export const fragmentShader = /* glsl */ `
   varying vec4 mirror, channel;
 
   varying float frozen, stage, tributary;
+  flat varying float gravelPass;
   uniform vec2 submergedSite;
   uniform sampler2D mirrorDepth;
   uniform vec4 inverseRow, eyeOffset;
@@ -475,7 +481,7 @@ ${footprints}
     vec2 pDx = dFdx(world.xz), pDy = dFdy(world.xz);
     vec4 reach = textureGrad(field,world.xz/156.,pDx/156.,pDy/156.);
     vec4 color;
-    if(channel.w<0.){
+    if(gravelPass>.5){
       color = wetGravel(eye/max(.001,dist),dist,depthPixel,reach,pDx,pDy);
     }else if(frozen>.5){
       vec3 frost = mix(vec3(.24,.37,.43),vec3(.63,.74,.77),smoothstep(.27,.72,reach.r));

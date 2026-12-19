@@ -424,7 +424,9 @@ it('takes derivatives only in the uniform prefix of main and uses explicit textu
   const [helpers, main] = fragmentShader.split('void main()')
   const derivative = /\b(dFdx|dFdy|fwidth)\s*\(/
   expect(helpers).not.toMatch(derivative)
-  expect(main.slice(main.indexOf('if(channel.w'))).not.toMatch(derivative)
+  const branch = main.indexOf('if(gravelPass')
+  expect(branch).toBeGreaterThan(0)
+  expect(main.slice(branch)).not.toMatch(derivative)
   expect(vertexShader + fragmentShader).not.toMatch(/\b(texture|texture2D)\s*\(/)
 })
 

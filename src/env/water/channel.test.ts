@@ -2,6 +2,8 @@ import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import * as land from '../../land'
 import { channelGeometry } from './channel'
+import { patch as terrainPatch } from '../patch'
+import { fragmentShader, vertexShader } from './shader'
 import { glacialRiver } from '../river'
 
 function patch(heights: number[], surface = (_x: number, _z: number) => -4) {
@@ -28,6 +30,46 @@ it('draws all submerged gravel before water even on neighbouring triangles', () 
   const flow = geometry.getAttribute('flow')
   const beach = Array.from(geometry.index!.array, (i) => flow.getW(i) < 0)
   expect(beach).toEqual([...Array(6).fill(true), ...Array(6).fill(false)])
+})
+
+it('keeps partial MSAA coverage in the falls pool on the water pass where the current reaches zero', () => {
+  const tile = terrainPatch(9152, -8704, 64)
+  const water = channelGeometry(tile, land.altitude)!
+  const { position, flow } = water.attributes
+  const camera = new T.PerspectiveCamera(56, 1920 / 1080, .045, 30000)
+  camera.position.set(9070, 95, -8510)
+  camera.rotation.x = T.MathUtils.degToRad(-6.7)
+  camera.updateMatrixWorld()
+  const ray = new T.Raycaster(), pool = new T.Plane(new T.Vector3(0, 1, 0))
+  function hit(x: number, y: number) {
+    ray.setFromCamera(new T.Vector2(x / 960 - 1, 1 - y / 540), camera)
+    return ray.ray.intersectPlane(pool, new T.Vector3())!
+  }
+  // Pixel (1545,929) from G-falls. The leftmost 4x sample is inside
+  // a water triangle, but the pixel centre is slightly beyond its edge.
+  const sample = hit(1545.125, 929.625), center = hit(1545.5, 929.5)
+  const face = new T.Triangle(), weights = new T.Vector3()
+  const index = water.index!.array
+  let found = false
+  for (let i = 0; i < index.length; i += 3) {
+    const a = index[i], b = index[i + 1], c = index[i + 2]
+    face.a.fromBufferAttribute(position, a)
+    face.b.fromBufferAttribute(position, b)
+    face.c.fromBufferAttribute(position, c)
+    if (!face.containsPoint(sample)) continue
+    const strength = new T.Vector3(flow.getW(a), flow.getW(b), flow.getW(c))
+    expect(Math.min(...strength.toArray())).toBe(0)
+    face.getBarycoord(center, weights)
+    expect(strength.dot(weights)).toBeLessThan(0)
+    found = true
+    break
+  }
+  expect(found).toBe(true)
+  for (const shader of [vertexShader, fragmentShader]) expect(shader).toContain('flat varying float gravelPass;')
+  expect(vertexShader).toContain('gravelPass = flow.w < 0. ? 1. : 0.;')
+  expect(fragmentShader).toContain('if(gravelPass>.5)')
+  water.dispose()
+  tile.dispose()
 })
 
 it('follows the bend, slows in shallows and reverses in the lee of a bar', () => {

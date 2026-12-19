@@ -48,6 +48,24 @@ it('clears a spray at the eye while keeping the trunk solid and the next branch 
   map.dispose()
 })
 
+it('sharpens alpha-to-coverage with screen-space derivatives on branches and crowns without positive mip bias', () => {
+  const map = new T.CanvasTexture({} as HTMLCanvasElement)
+  const time = { value: 0 }
+  const branches = branchMaterial({ map }, time)
+  const crowns = crownsMaterial(map, time, time, undefined, undefined, { value: map })
+  const branchShader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+  const crownShader = { ...T.ShaderLib.basic, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+  branches.onBeforeCompile(branchShader, {} as T.WebGLRenderer)
+  crowns.onBeforeCompile(crownShader, {} as T.WebGLRenderer)
+  expect(branchShader.fragmentShader).toContain('fwidth(sprig.a)')
+  expect(branchShader.fragmentShader).not.toContain('texture2D(map,vMapUv,.32)')
+  expect(crownShader.fragmentShader).toContain('fwidth(rawAlpha)')
+  expect(crownShader.vertexShader).toContain('textureLod(treeShade,root.xz/')
+  branches.dispose()
+  crowns.dispose()
+  map.dispose()
+})
+
 it('dims brush and hardwood transmission with the direct beam under a full deck', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system } = weather(scene, new T.Texture())
@@ -110,7 +128,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     const scene = new T.Scene()
     weather(scene, new T.Texture()).system.update(new T.PerspectiveCamera())
     const time = { value: 0 }, map = new T.CanvasTexture({} as HTMLCanvasElement)
-    const material = kind === 'crowns' ? crownsMaterial(map, time, time)
+    const material = kind === 'crowns' ? crownsMaterial(map, time, time, undefined, undefined, { value: map })
       : kind === 'brush' ? understory(map, map, { value: new T.DataArrayTexture() })
       : branchMaterial({ map }, time, kind === 'ground' ? map : undefined)
     const mesh = new T.Mesh(new T.BufferGeometry(), material)

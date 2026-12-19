@@ -62,10 +62,12 @@ export function groundGroup(site: {
   wet: boolean
   rise: number
   fallen: boolean
+  shore?: number
+  y?: number
   verge?: boolean
   habitat?: { burnAge: number; dwarfBirch: number }
 }) {
-  const { x, z, inner, roll, patch, heath, shade, wet, rise, fallen, habitat } = site
+  const { x, z, inner, roll, patch, heath, shade, wet, rise, fallen, shore, y, habitat } = site
   // Oblique pools of light narrow under closed crowns.
   const light = 0.74 * noise((x + 0.45 * z) / 10, (z - 0.45 * x) / 7 + 17) + 0.26 * (1 - shade)
   if (inner) {
@@ -73,7 +75,14 @@ export function groundGroup(site: {
     // for a cushion, but a tuft of individual blades can.
     const blades = roll > 0.57
     const cushion = cushionSlot(inner, roll)
+    // Active flood-scoured gravel bars near the waterline carry sparse
+    // riparian grass/blades rather than forest-floor moss cushions.
+    const strand = !fallen && shore !== undefined && y !== undefined && shore < 11 && y < 1.5 && shade < 0.45
     if (cushion || blades) {
+      if (strand) {
+        if (blades && light > 0.34) return plant.blades
+        return
+      }
       if (fallen) return plant.moss
       const raised = !wet && patch + clamp(rise * 18, -0.3, 0.3) > 0.61
       if (raised) return heath > 0.54 ? plant.reindeer : plant.lichen

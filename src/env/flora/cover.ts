@@ -186,7 +186,7 @@ export function groundPlots(
         } else {
           if (bare) continue
           const group = groundGroup({
-            x, z, inner, roll, patch, heath, habitat, fallen,
+            x, z, inner, roll, patch, heath, habitat, fallen, shore, y,
             verge: !inner && pads.some(s => stripDistance(s, x, z) < 23),
             shade: habitat?.canopy ?? canopy(x, z),
             wet: wetSite(x, z, shore, habitat),
@@ -199,7 +199,7 @@ export function groundPlots(
           const flower = group === plant.fireweed
           const bush = group === plant.dwarf || group === plant.berry
           const h = cushion
-            ? 0.074 + scale * 0.14
+            ? 0.105 + scale * 0.15
             : flower
               ? 0.58 + scale * 0.66
               : inner
@@ -208,7 +208,7 @@ export function groundPlots(
           const width = blades
             ? 0.8 + scale * 0.59
             : cushion
-              ? 0.44 + scale * 0.43
+              ? 0.38 + scale * 0.36
               : h * (flower ? 0.88 : bush ? 1.36 : inner ? 2.3 : 1.7)
           obj.position.set(x, y, z)
           obj.scale.set(width, h, width)

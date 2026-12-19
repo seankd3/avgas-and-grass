@@ -594,12 +594,15 @@ function prototype(
         ctx.drawImage(atlas(tone), projection * spraySize, 0, spraySize, spraySize, 0, -.5, 1, 1)
         ctx.restore()
       }
-      const breadth = Math.min(length, spread * 2.35 / branchRatio)
+      const tipTaper = sparse ? 1 - 0.52 * Math.max(0, (y - 0.82) / 0.18) ** 1.25 : 1
+      const margin = sparse ? 0.88 * tipTaper : 1
+      const breadth = Math.min(length, spread * 2.35 / branchRatio) * (sparse ? 0.78 * (0.62 + 0.38 * tipTaper) : 1)
       const drop = y - fork.y
-      const tone = shelf ? 1.55 : .95
-      const span = length * Math.sign(radial.x) * (.49 + .51 * Math.abs(radial.x))
+      const tone = shelf ? (sparse ? 1.16 : 1.48) : (sparse ? .80 : .95)
+      const py = sparse ? 0.035 + 0.94 * (1 - y) : 1 - y
+      const span = length * margin * Math.sign(radial.x) * (.49 + .51 * Math.abs(radial.x))
       layer.save()
-      layer.translate(48, 96 * (1 - y))
+      layer.translate(48, 96 * py)
       layer.scale(96, 96)
       paint(layer, 0, 0, span * .63, drop, breadth * .82, .7)
       paint(layer, span * .41, drop * .85, span * .59, -rise - drop * .85, breadth * .78, tone)
@@ -608,11 +611,11 @@ function prototype(
         const [dx, dz] = axes[face]
         const along = radial.x * dx + radial.z * dz
         const across = radial.x * dz - radial.z * dx
-        const elbow = (fork.x - start.x) * dx + (fork.z - start.z) * dz
-        const span = length * along
-        const fan = length * across * .28
+        const elbow = ((fork.x - start.x) * dx + (fork.z - start.z) * dz) * margin
+        const span = length * along * margin
+        const fan = length * across * .28 * margin
         ctx.save()
-        ctx.translate(128 + (start.x * dx + start.z * dz) * 256, (1 - y) * 512)
+        ctx.translate(128 + (start.x * dx + start.z * dz) * 256 * (sparse ? 0.9 : 1), py * 512)
         ctx.scale(256, 512)
         // Paired laterals open to either side of the stem when viewed
         // down the branch. Preserve the lit outer shoot above the bow.
@@ -665,7 +668,7 @@ function prototype(
       ctx.globalAlpha = 0.89 + 0.11 * t
       // Exposed high forks sit above darker, older growth. The same
       // group of leaves receives that value on all four side views.
-      const tone = spruce ? (shelf ? 1.55 : .7) : end.y < .68 ? .7 : end.y > .89 ? 1.55 : 1
+      const tone = spruce ? (shelf ? (sparse ? 1.16 : 1.48) : .7) : end.y < .68 ? .7 : end.y > .89 ? 1.55 : 1
       ctx.drawImage(atlas(tone), projection * spraySize, 0, spraySize, spraySize, 0, -.5, 1, 1)
       ctx.restore()
     }
@@ -714,7 +717,8 @@ export function treeModels(highDetail = false) {
       layer.scale(width / 96, height / 96)
       models[id] = prototype(kind, id, tone, sides, top, layer, spraySize)
       // Only the hardwood tangent layer needs a feathered perimeter.
-      // The spruce layer runs the full height, including the leader.
+      // Black spruce upper clubs get a subtle margin fade so tips never
+      // clip squarely against the cell borders into blocky spears.
       if (id >= species.birch.start) {
         const fade = layer.createRadialGradient(48, 48, 28, 48, 48, 48)
         fade.addColorStop(0, '#fff')
@@ -722,6 +726,26 @@ export function treeModels(highDetail = false) {
         layer.globalCompositeOperation = 'destination-in'
         layer.fillStyle = fade
         layer.fillRect(0, 0, 96, 96)
+      } else if (id >= species.black.start) {
+        const soften = (ctx: Context, w: number, h: number) => {
+          ctx.save()
+          ctx.globalCompositeOperation = 'destination-in'
+          const topFade = ctx.createLinearGradient(0, 0, 0, h * 0.06)
+          topFade.addColorStop(0, 'transparent')
+          topFade.addColorStop(1, '#fff')
+          ctx.fillStyle = topFade
+          ctx.fillRect(0, 0, w, h)
+          const sideFade = ctx.createLinearGradient(0, 0, w, 0)
+          sideFade.addColorStop(0, 'transparent')
+          sideFade.addColorStop(0.06, '#fff')
+          sideFade.addColorStop(0.94, '#fff')
+          sideFade.addColorStop(1, 'transparent')
+          ctx.fillStyle = sideFade
+          ctx.fillRect(0, 0, w, h)
+          ctx.restore()
+        }
+        soften(layer, 96, 96)
+        for (const side of sides) soften(side, 256, 512)
       }
       const x = (id * stride + gutter) * scale
       views.drawImage(layer.canvas, x, (sprayRow + gutter) * scale)
@@ -761,10 +785,10 @@ export function groundModels() {
       const dx = Math.cos(angle),
         dz = Math.sin(angle)
       const out = new V(dx, 0, dz)
-      const edge = new V(-dz, 0, dx).multiplyScalar(mat ? 0.63 : blades ? 0.54 : 0.47)
+      const edge = new V(-dz, 0, dx).multiplyScalar(mat ? 0.56 : blades ? 0.54 : 0.47)
       const plume = id === tile.fireweed
-      const base = out.clone().multiplyScalar(mat ? -0.23 : 0.02 + i * 0.035)
-      const top = out.clone().multiplyScalar(mat ? 0.42 : plume ? 0.16 : 0.11 + i * 0.09)
+      const base = out.clone().multiplyScalar(mat ? -0.18 : 0.02 + i * 0.035)
+      const top = out.clone().multiplyScalar(mat ? 0.32 : plume ? 0.16 : 0.11 + i * 0.09)
       top.y = 1 - (plume ? 0.09 : 0.15) * (i % 3)
       const crown = edge.clone().multiplyScalar(mat ? 1 : blades ? 1.08 : 1.03)
       if (!mat) edge.multiplyScalar(blades ? 0.77 : 0.94)
@@ -777,7 +801,7 @@ export function groundModels() {
         ],
         [new V(dx * (mat ? 0.39 : 1), 1, dz * (mat ? 0.39 : 1)).normalize()],
         id,
-        new T.Color().setScalar(mat ? 0.53 : 0.92),
+        new T.Color().setScalar(mat ? 0.72 : 0.92),
       )
     }
     return plant.geometry()

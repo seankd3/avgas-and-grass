@@ -34,6 +34,17 @@ it('caps raised dry ground with lichen and follows a limb across the plot seam',
   expect(groundGroup({ ...site, rise, fallen })).toBe(plant.moss)
 })
 
+it('keeps flat moss cushions off bare low-elevation gravel strand while preserving log and canopy moss', () => {
+  const cushions = new Set<number>([plant.moss, plant.lichen, plant.reindeer])
+  const strand = { ...site, inner: true, wet: true, shore: 5, y: 0.8, shade: 0.1, fallen: false }
+  for (const roll of [0.02, 0.1, 0.14, 0.3, 0.65, 0.9]) {
+    const group = groundGroup({ ...strand, roll })
+    if (group !== undefined) expect(cushions.has(group)).toBe(false)
+  }
+  expect(groundGroup({ ...strand, roll: 0.1, fallen: true })).toBe(plant.moss)
+  expect(groundGroup({ ...strand, roll: 0.1, shade: 0.6 })).toBe(plant.moss)
+})
+
 it('favours fireweed on dry recovering margins while birch persists on older ones', () => {
   const margin = { ...site, inner: false }
   const burn = (burnAge: number) => ({ ...margin, habitat: { burnAge, dwarfBirch: 0.1 } })

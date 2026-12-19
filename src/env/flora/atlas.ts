@@ -172,7 +172,8 @@ function leaf(c: Pen, x: number, y: number, a: number, w: number, h: number, col
 // Thicken fine needles before reducing a spray to 64 or 128 pixels.
 export function needles(c: Pen, black: boolean, distant = false) {
   const rng = random(656 + Number(black))
-  const hue = black ? 117 : 94
+  const hue = black ? 103 : 94
+  const sat = black ? 21 : 26
   const axis = (t: number) => 256 + 10 * Math.sin(t * Math.PI * 2) - 9 * t * t
   for (let i = 0; i < 24; i++) {
     const t = i / 24, x = t * 473, y = axis(t)
@@ -201,7 +202,8 @@ export function needles(c: Pen, black: boolean, distant = false) {
         for (const sign of [-1, 1]) {
           c.beginPath()
           c.lineWidth = distant ? 2.65 : 1.85
-          c.strokeStyle = `hsl(${hue + rng() * 12} 26% ${light + sign * 5}%)`
+          const shade = black ? (light + sign * 4) * 0.86 : light + sign * 5
+          c.strokeStyle = `hsl(${hue + rng() * 12} ${sat}% ${shade}%)`
           for (let k = 0; k < 18; k++) {
             const fraction = (k + rng()) / 18
             const p = a + vx * fraction * length, q = b + vy * fraction * length
@@ -382,19 +384,41 @@ export function shrub(c: Pen, rng: Dice, id: number) {
 
 function cushion(c: Pen, rng: Dice, id: number) {
   const moss = id === tile.moss
-  for (let i = 0; i < 720; i++) {
-    const x = 35 + rng() * 442,
-      y = 512 - rng() * (421 - (x - 256) ** 2 * 0.005)
-    const l = 19 + rng() * 28 + (512 - y) * 0.05
-    const color = `hsl(${moss ? 68 + rng() * 21 : 61} ${moss ? 36 : 15}% ${l + (moss ? -3 : 13)}%)`
+  const count = id === tile.reindeer ? 720 : moss ? 960 : 860
+  for (let i = 0; i < count; i++) {
+    const x = 38 + rng() * 436,
+      y = 512 - rng() * (412 - (x - 256) ** 2 * 0.0052)
+    const l = 21 + rng() * 26 + (512 - y) * 0.05
+    const color = `hsl(${moss ? 66 + rng() * 20 : 61 + rng() * 12} ${moss ? 33 : 14}% ${l + (moss ? 0 : 12)}%)`
     if (id === tile.reindeer) {
       stroke(c, x, y, x + 3, y - 32, 5, color)
       for (let j = 0; j < 5; j++)
         stroke(c, x + 2, y - j * 7, x + rng() * 36 - 18, y - j * 7 - 16, 3, color)
+    } else if (moss) {
+      // Fine tufted bryophyte fronds and feathery shoots instead of solid ovals.
+      const lean = (rng() - 0.5) * 14
+      const tall = 11 + rng() * 14
+      stroke(c, x, y, x + lean, y - tall, 2.2, color)
+      for (let j = 1; j <= 3; j++) {
+        const f = j / 3.4
+        const sx = x + lean * f,
+          sy = y - tall * f
+        const dir = j % 2 ? 1 : -1
+        stroke(c, sx, sy, sx + dir * (4.5 + rng() * 6.5), sy - (3.5 + rng() * 5.5), 1.6, color)
+      }
+      c.fillStyle = `hsl(${69 + rng() * 18} 35% ${Math.min(58, l + 6)}%)`
+      c.beginPath()
+      c.ellipse(x + lean, y - tall, 2.2 + rng() * 2.6, 2.8 + rng() * 3.2, rng() * 3, 0, tau)
+      c.fill()
     } else {
+      // Crisp branching foliose lichen lobes and stippled tufts.
+      const a = rng() * tau
+      const r = 4 + rng() * 7
+      stroke(c, x, y, x + Math.cos(a) * r, y + Math.sin(a) * r - 4, 2.4, color)
+      stroke(c, x, y, x + Math.cos(a + 1.1) * r * 0.8, y + Math.sin(a + 1.1) * r * 0.8 - 3, 1.9, color)
       c.fillStyle = color
       c.beginPath()
-      c.ellipse(x, y, 5 + rng() * 12, 9 + rng() * 19, rng() * 3, 0, tau)
+      c.ellipse(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6 - 3, 2.4 + rng() * 3.4, 3 + rng() * 4.2, a, 0, tau)
       c.fill()
     }
   }

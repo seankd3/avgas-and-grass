@@ -209,8 +209,14 @@ class Branches {
     tint: T.Color,
     sides = 7,
     surface: number = tile.bark,
+    widthRatio = 1,
   ) {
-    const axis = top.clone().sub(base).normalize()
+    // Transverse branches need round sections after the instance is
+    // stretched to tree height. Build in crown-width units, then undo
+    // that stretch on the vertices and its inverse on the normals.
+    const axis = top.clone().sub(base)
+    axis.y /= widthRatio
+    axis.normalize()
     const s = new V().crossVectors(axis, new V(0, 0, 1)).normalize(),
       t = new V().crossVectors(axis, s)
     const ring = (i: number) =>
@@ -221,12 +227,16 @@ class Branches {
     for (let i = 0; i < sides; i++) {
       const a = ring(i),
         b = ring(i + 1)
+      const pa = a.clone().setY(a.y * widthRatio)
+      const pb = b.clone().setY(b.y * widthRatio)
+      a.y /= widthRatio
+      b.y /= widthRatio
       this.quad(
         [
-          base.clone().addScaledVector(a, radius),
-          base.clone().addScaledVector(b, radius),
-          top.clone().addScaledVector(b, taper),
-          top.clone().addScaledVector(a, taper),
+          base.clone().addScaledVector(pa, radius),
+          base.clone().addScaledVector(pb, radius),
+          top.clone().addScaledVector(pb, taper),
+          top.clone().addScaledVector(pa, taper),
         ],
         [a, b, b, a],
         surface,
@@ -267,7 +277,7 @@ function prototype(
     dead = kind === 'snag'
   const shrub = kind === 'alder' || kind === 'willow'
   const pale = kind === 'birch' || kind === 'aspen'
-  const bark = new T.Color(pale ? 0x938676 : dead ? 0xaab3be : 0x847769)
+  const bark = new T.Color(pale ? 0xb3ac9e : dead ? 0xaab3be : 0x847769)
   // Separate the close-up detail stream from the original projection seed.
   const detail = random(12345 + 19 * id)
   // Shelves get their own stream so the bough geometry never changes.
@@ -276,6 +286,7 @@ function prototype(
   const radius = (shrub ? 0.019 : 0.009) / species[kind].width
   const { limbs, boughs, marks } = treeForm(kind, id, radius, species[kind].width)
   const skin = pale || dead ? tile.paper : tile.bark
+  const branchRatio = spruce || pale ? species[kind].width : 1
   // Aspen bark is the grey of weathered paper, birch nearly white.
   const bole = new T.Color(dead ? 0xb8c3cf : kind === 'aspen' ? 0xc2c4b6 : pale ? 0xfff9ef : 0xc9bfb2)
   for (const { points, radii, sides, dark } of limbs)
@@ -360,8 +371,12 @@ function prototype(
     if (bare) {
       const elbow = start.clone().lerp(end, 0.54).addScaledVector(radial, 0.035)
       elbow.y -= detail() * 0.011
-      tree.stem(start, elbow, 0.0038, 0.0021, bark, 3, skin)
-      tree.stem(elbow, end, 0.0021, 0.0005, bark, 3, skin)
+      if (spruce) {
+        const bend = 0.029 * Math.sin(angle * 4.2)
+        elbow.add(new V(-radial.z * bend, -0.007, radial.x * bend))
+      }
+      tree.stem(start, elbow, spruce ? 0.0052 : 0.0038, 0.0021, bark, 3, skin, branchRatio)
+      tree.stem(elbow, end, 0.0021, 0.0005, bark, 3, skin, branchRatio)
       tree.stem(
         elbow,
         elbow.clone().add(new V(-radial.z * 0.09, -0.02, radial.x * 0.09)),
@@ -370,6 +385,7 @@ function prototype(
         bark,
         3,
         skin,
+        branchRatio,
       )
       sides.forEach((side, face) => {
         const [dx, dz] = axes[face]
@@ -486,8 +502,8 @@ function prototype(
         .addScaledVector(across, (detail() - 0.5) * 0.059)
       elbow.y -= rise * 0.028
       const r = radius * (0.17 + 0.09 * (1 - t)) * (shrub ? 1.85 : 1)
-      tree.stem(start, elbow, r, r * 0.64, bark, 4, skin)
-      tree.stem(elbow, fork, r * 0.69, r * 0.26, bark, 3, skin)
+      tree.stem(start, elbow, r, r * 0.64, bark, 4, skin, branchRatio)
+      tree.stem(elbow, fork, r * 0.69, r * 0.26, bark, 3, skin, branchRatio)
       // Distinct forks, each with its own orientation, catch light between
       // clusters instead of intersecting two full-width planes at the trunk.
       for (let j = -1; j <= 1; j++) {

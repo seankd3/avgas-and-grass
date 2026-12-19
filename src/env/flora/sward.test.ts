@@ -5,12 +5,46 @@ import { Atmosphere } from '../../weather/atmosphere'
 import { baseline, seasonModifiers } from '../../wilderness/seasons'
 import { sward } from './sward'
 
+it('layers arched blades over dispersed low shoots within the original opaque fan budget', () => {
+  const scene = new T.Scene(), shade = new T.Texture()
+  sward(scene, shade, new Atmosphere())
+  expect(scene.children).toHaveLength(1)
+  const mesh = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
+  expect(mesh.material.transparent).toBe(false)
+  const g = mesh.geometry, p = g.getAttribute('position'), index = g.getIndex()!
+  expect(p.count).toBeLessThanOrEqual(55)
+  expect(index.count / 3).toBeLessThanOrEqual(33)
+  const tri = new T.Triangle(), normal = new T.Vector3()
+  let area = 0, top = 0, arched = 0, shoots = 0
+  for (let i = 0; i < index.count; i += 3) {
+    const { a, b, c } = tri
+    a.fromBufferAttribute(p, index.getX(i))
+    b.fromBufferAttribute(p, index.getX(i + 1))
+    c.fromBufferAttribute(p, index.getX(i + 2))
+    const size = tri.getArea()
+    expect(size).toBeGreaterThan(0)
+    area += size
+    top += Math.abs(tri.getNormal(normal).y) * size
+    if (c.y < Math.min(a.y, b.y)) arched++
+    if (a.y < 0 && b.y < 0 && c.y > 0 && Math.hypot(a.x, a.z) > .6) shoots++
+  }
+  // Rest area and overhead projection of the previous eleven-blade fan.
+  expect(area).toBeLessThan(.787)
+  expect(top).toBeLessThan(.315)
+  expect(arched).toBeGreaterThan(0)
+  expect(shoots).toBeGreaterThanOrEqual(4)
+  g.dispose()
+  mesh.material.dispose()
+  shade.dispose()
+})
+
 it('keeps a bounded wind-blown meadow planted across plot eviction, altitude and season changes', () => {
   const scene = new T.Scene(), shade = new T.Texture(), air = new Atmosphere()
   const update = sward(scene, shade, air)
   const mesh = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
   const g = mesh.geometry
   const root = g.getAttribute('root') as T.InterleavedBufferAttribute
+  const grade = g.getAttribute('grade')
   const start = new T.Vector3(22, altitude(22, -180) + 1.65, -180)
   update(start, baseline)
   expect(mesh.visible).toBe(true)
@@ -24,9 +58,14 @@ it('keeps a bounded wind-blown meadow planted across plot eviction, altitude and
     if (runway(x,z) || apron(x,z) < 0 || bank(x,z) < 0) throw Error('Grass outside verge')
     const left = Math.floor(x / 2) * 2, top = Math.floor(z / 2) * 2
     const u = (x-left)/2, v = (z-top)/2
-    const y = altitude(left,top)*(1-Math.max(u,v)) + altitude(left+2,top+2)*Math.min(u,v)
-      + (u > v ? altitude(left+2,top) : altitude(left,top+2))*Math.abs(u-v)
+    const nw = altitude(left,top), se = altitude(left+2,top+2)
+    const cross = u > v ? altitude(left+2,top) : altitude(left,top+2)
+    const y = nw*(1-Math.max(u,v)) + se*Math.min(u,v) + cross*Math.abs(u-v)
     if (Math.abs(root.getY(k) + .008 - y) > .0001) throw Error('Root missed the terrain triangle')
+    const dx = (u > v ? cross - nw : se - cross) / 2
+    const dz = (u > v ? se - cross : cross - nw) / 2
+    if (Math.abs(grade.getX(k) - dx) + Math.abs(grade.getY(k) - dz) > .0001)
+      throw Error('Scattered shoots missed the terrain grade')
   }
   const version = root.data.version
   update(start.clone().addScalar(.1), baseline)

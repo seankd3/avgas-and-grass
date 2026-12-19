@@ -10,10 +10,10 @@ import { nearPier } from '../alpine/footprint'
 import { shadeSpan } from '../shade'
 import { exposedLitter } from './groundGroups'
 
-// The short, continuous layer underneath the taller sedges. One instance
-// fans out from one root. Vary the bends and the direction of each leaf
-// within the fan, then rotate and scale the whole fan at its root.
-const radius = 3, pitch = 4, perCell = 96, stride = 6
+// The short, continuous layer underneath the taller sedges. Each instance
+// scatters a handful of shoots across the local terrain triangle.
+const radius = 3, pitch = 4, stride = 8
+const columns = 12, rows = 8, perCell = columns * rows
 const reach = 11.8, step = pitch / 2
 // A root can only reach the camera if it falls within one half diagonal
 // of the cell centre, plus the full shader fade. Preserve that margin on turns.
@@ -23,21 +23,44 @@ const capacity = (2 * radius + 1) ** 2 * 4 * perCell
 function blades() {
   const positions: number[] = [], colors: number[] = [], normals: number[] = [], indices: number[] = []
   const rng = random(82409)
-  for (let i = 0; i < 11; i++) {
-    const a = i * 2.4 + rng() * .61, x = Math.sin(a), z = Math.cos(a)
-    const lean = .34 + 1.12 * rng(), h = 1.24 - lean * .45 + .18 * rng()
-    const width = .021 + .025 * rng(), tint = .58 + .52 * rng()
-    const k = positions.length / 3
+  // Spend the bends on the long, arching leaves. Young shoots between
+  // them only need a tip and two corners, all in one opaque draw.
+  for (let i = 0; i < 12; i++) {
+    const a = i * 2.4 + rng() * .64, x = Math.sin(a), z = Math.cos(a)
+    const spread = .28 + .74 * rng(), angle = a + 2.7 * (rng() - .5)
+    const fx = Math.sin(angle) * spread, fz = Math.cos(angle) * spread
+    const width = .026 + .022 * rng(), tint = .78 + .38 * rng(), rust = rng() ** 3
+    const lean = .41 + .63 * rng(), twist = (rng() - .5) * .39
+    let k = positions.length / 3
     function vertex(offset: number, height: number, side: number, value: number) {
-      positions.push(x * offset - z * side, height, z * offset + x * side)
-      normals.push(-x * .56, .83, -z * .56)
-      colors.push(value * tint, value * tint, value * tint)
+      positions.push(fx + x * offset - z * side, height, fz + z * offset + x * side)
+      const tilt = .46 - .32 * offset
+      normals.push(-x * tilt, Math.sqrt(1 - tilt * tilt), -z * tilt)
+      const light = value * tint
+      colors.push(light * (.93 + .48 * rust), light, light * (.81 + .36 * rust))
     }
-    const foot = .07 + .5 * rng()
-    for (const s of [-1, 1]) vertex(foot, -.21, s * width, .085)
-    for (const s of [-1, 1]) vertex(foot + lean * .23, h * .6, s * width * .72, .69)
-    vertex(foot + lean, h, 0, 1.54)
-    indices.push(k,k+1,k+2, k+2,k+1,k+3, k+2,k+3,k+4)
+    function joint(offset: number, height: number, w: number, light: number) {
+      const center = offset * offset * twist
+      vertex(offset, height, center - width * w, light)
+      vertex(offset, height, center + width * w, light)
+      indices.push(k,k+1,k+2, k+2,k+1,k+3)
+      k += 2
+    }
+    vertex(0, -.09, -width, .39)
+    vertex(0, -.09, width, .39)
+    if (i < 3) {
+      const h = 1.05 + .26 * rng() - .16 * i
+      joint(lean * .11, h * .55, .77, .9)
+      joint(lean * .47, h * .89, .46, 1.18)
+      vertex(lean, h * (1.08 - .17 * i), twist * lean, 1.55)
+    } else if (i < 6) {
+      const h = .59 + .48 * rng()
+      joint(lean * .35, h * .71, .62, .94)
+      vertex(lean, h, twist * lean, 1.32)
+    } else {
+      vertex(lean * .65, .34 + .53 * rng(), 0, 1.14)
+    }
+    indices.push(k,k+1,k+2)
   }
   const g = new T.InstancedBufferGeometry()
   for (const [key, data] of Object.entries({ position: positions, color: colors, normal: normals }))
@@ -62,14 +85,18 @@ function plot(i: number, j: number) {
       const site = ecology(cx, cz)
       const growth = (1 - (site?.scree ?? 0)) * (1 - .54 * (site?.canopy ?? 0))
       for (let k = 0; k < perCell; k++) {
-        const u = rng(), v = rng(), px = x + 2*u, pz = z + 2*v
+        // Jitter a candidate in each slot, then thin the whole stand
+        // with the same dappled light and litter gaps as the taller cover.
+        const u = (k % columns + rng()) / columns, v = (Math.floor(k / columns) + rng()) / rows
+        const px = x + 2*u, pz = z + 2*v
         const patch = noise(px / 4, pz / 4), heath = noise(px / 8 - 13, pz / 6)
         const light = noise(px / 1.7, pz / 1.7 + 16)
-        const density = growth * (.26 + .74 * smooth(.12, .64, .68 * light + .32 * patch))
-        if (rng() > density * (exposedLitter(patch, heath) ? .24 : 1)) continue
-        const y = a + (b-a)*u + (c-a)*v + (a+d-b-c)*Math.min(u,v)
+        const density = growth * (.32 + .65 * smooth(.12, .64, .68 * light + .32 * patch))
+        if (rng() > density * (exposedLitter(patch, heath) ? .4 : 1)) continue
+        const dx = u > v ? b - a : d - c, dz = d - a - dx
+        const y = a + dx * u + dz * v
         const h = (.095 + .185 * rng()) * (.68 + .71 * density)
-        data.push(px, y - .008, pz, h, rng() * Math.PI * 2, .68 * heath + .32 * rng())
+        data.push(px, y - .008, pz, h, rng() * Math.PI * 2, .68 * heath + .32 * rng(), dx * .5, dz * .5)
       }
     }
   return new Float32Array(data)
@@ -81,6 +108,7 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
   instances.setUsage(T.DynamicDrawUsage)
   geometry.setAttribute('root', new T.InterleavedBufferAttribute(instances, 4, 0))
   geometry.setAttribute('turnTint', new T.InterleavedBufferAttribute(instances, 2, 4))
+  geometry.setAttribute('grade', new T.InterleavedBufferAttribute(instances, 2, 6))
   const material = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true })
   const time = { value: 0 }
   temporalSurface(material, { reactive: .18 })
@@ -88,7 +116,7 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
     Object.assign(shader.uniforms, { treeShade: { value: shade }, breeze: { value: air.wind }, seconds: time })
     shader.vertexShader = /* glsl */ `
       attribute vec4 root;
-      attribute vec2 turnTint;
+      attribute vec2 turnTint, grade;
       uniform vec3 breeze;
       uniform float seconds;
       uniform sampler2D treeShade;
@@ -101,11 +129,16 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
       float reach=1.-smoothstep(6.,${reach},distance(root.xyz,cameraPosition));
       vec3 transformed=position;
       transformed.xz=turn*position.xz;
+      // Stagger leaf heights within each stand, then seat the feet
+      // on its sloping triangle. Only exposed leaf tissue catches wind.
+      transformed.y*=1.+.17*dot(position.xz,turn[0]);
+      float bend=max(0.,transformed.y);
+      transformed.y+=dot(grade,transformed.xz);
       float gust=.65+.32*sin(dot(root.xz,vec2(.79,-.63))-seconds*2.7);
-      transformed.xz+=position.y*position.y*gust*(vec2(.05,.03)+clamp(breeze.xz*.04,-.5,.5));
+      transformed.xz+=bend*bend*gust*(vec2(.05,.03)+clamp(breeze.xz*.04,-.5,.5));
       transformed=root.xyz+root.w*reach*transformed;
       float light=textureLod(treeShade,root.xz/${shadeSpan}.,0.).r;
-      vec3 leaf=mix(vec3(.10,.127,.038),vec3(.43,.277,.084),smoothstep(.24,.82,turnTint.y));
+      vec3 leaf=mix(vec3(.118,.16,.05),vec3(.315,.244,.088),smoothstep(.24,.82,turnTint.y));
       vColor.rgb*=leaf*(.62+.38*light);
     `)
     shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', 'normal *= faceDirection;')

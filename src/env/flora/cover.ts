@@ -51,6 +51,50 @@ export function plantBed(surface: Surface) {
   }
 }
 
+// A straight bole can bridge a hollow even with both ends planted. Between
+// lattice edges the difference between the bole and the ground is linear.
+// Test the exact crossings, including the NW-SE diagonal in every 2 m cell.
+export function logBed(surface: Surface) {
+  const nodes = new Map<number, number>()
+  function node(x: number, z: number) {
+    const key = x * 100000 + z
+    let y = nodes.get(key)
+    if (y === undefined) nodes.set(key, (y = surface(x, z)))
+    return y
+  }
+  function height(x: number, z: number) {
+    const a = 2 * Math.floor(x / 2), b = 2 * Math.floor(z / 2)
+    const u = (x - a) / 2, v = (z - b) / 2
+    const cross = u > v ? node(a + 2, b) : node(a, b + 2)
+    return node(a, b) * (1 - Math.max(u, v)) + node(a + 2, b + 2) * Math.min(u, v) + cross * Math.abs(u - v)
+  }
+  return (obj: T.Object3D, { x, z, dx, dz }: Limb, length: number, roll: number) => {
+    nodes.clear()
+    const ax = x - dx, az = z - dz
+    const left = height(ax, az), right = height(x + dx, z + dz)
+    let dip = 0, ridge = 0
+    function crossings(a: number, b: number) {
+      for (let edge = 2 * (Math.floor(Math.min(a, b) / 2) + 1); edge < Math.max(a, b); edge += 2) {
+        const t = (edge - a) / (b - a)
+        const gap = left + (right - left) * t - height(ax + 2 * dx * t, az + 2 * dz * t)
+        dip = Math.max(dip, gap)
+        ridge = Math.max(ridge, -gap)
+      }
+    }
+    crossings(ax, x + dx)
+    crossings(az, z + dz)
+    crossings(ax - az, x + dx - z - dz)
+    // Avoid burying the trunk entirely and leaving isolated branch tips.
+    if (dip + ridge > .026 * length) return false
+    const girth = length * (.87 + .22 * roll)
+    obj.position.set(x, (left + right) * .5 + .011 * girth - dip, z)
+    obj.rotation.z = Math.atan2(right - left, length)
+    obj.rotateX((roll - .5) * .94)
+    obj.scale.set(Math.hypot(length, right - left), girth, girth)
+    return true
+  }
+}
+
 // Two stable world-space grids. The short grass and lichen infill is only
 // generated inside the walking ring, and never has to move with the pilot.
 export function groundPlots(
@@ -63,6 +107,7 @@ export function groundPlots(
   const allMeshes = [...plants, logs, alder, willow]
   const [iLogs, iAlder, iWillow] = [9, 10, 11]
   const limbs: Limb[] = []
+  const seatLog = logBed(surface)
   const obj = new T.Object3D()
   const packed = new T.Matrix4(), point = new T.Vector3()
   function clearFootprint(mesh: T.InstancedMesh, checkDry: boolean, checkSupply: boolean) {
@@ -127,13 +172,9 @@ export function groundPlots(
             const a = x + t * dx, b = z + t * dz
             return !clear(a, b) || bank(a, b) < 4
           })) continue
-          limb = { x, z, dx, dz }
-          const left = surface(x - dx, z - dz),
-            right = surface(x + dx, z + dz)
-          const span = Math.hypot(length, right - left)
-          obj.position.set(x, (left + right) * 0.5 + 0.015 * span, z)
-          obj.rotation.z = Math.atan2(right - left, length)
-          obj.scale.set(span, length, length)
+          const candidate = { x, z, dx, dz }
+          if (!seatLog(obj, candidate, length, roll)) continue
+          limb = candidate
         } else if (!inner && i < 6 && (habitat
           ? roll < habitat.alder + habitat.willow
           : shore < 88 && y < 145 && heath + roll * 0.27 > 0.63)) {

@@ -2,7 +2,7 @@ import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude } from '../../land'
 import { groundModels } from '../boughs'
-import { capacity, groundPlots } from './cover'
+import { capacity, groundPlots, logBed } from './cover'
 import { besideLimb, groundGroup, localRelief, plant, wetSite } from './groundGroups'
 
 it('uses the survey when available, including dry sites on an otherwise wet bench', () => {
@@ -93,7 +93,7 @@ it('restores the spruce walk after eviction, with exposed litter, rooted logs an
     const length = new T.Vector3().setFromMatrixColumn(m, 0).length()
     for (const end of [-0.5, 0.5]) {
       const p = new T.Vector3(end, 0, 0).applyMatrix4(m)
-      expect(p.y - altitude(p.x, p.z)).toBeCloseTo(length * 0.015, 3)
+      expect(p.y - altitude(p.x, p.z)).toBeLessThanOrEqual(length * .015 + .001)
       // Both ends of the actual bark, including the narrower snapped end,
       // must touch the sloping bed even though the centreline sits above it.
       const vertices = log.getAttribute('position')
@@ -113,6 +113,38 @@ it('restores the spruce walk after eviction, with exposed litter, rooted logs an
   visit(60, -219)
   visit(40, -219)
   expect(snapshot()).toEqual(original)
+})
+
+it('seats the actual bark across a diagonal hollow and declines a ridge that would bury the bole', () => {
+  const limb = { x: .65, z: .9, dx: 1.6, dz: -1.2 }
+  const { log } = groundModels()
+  const wood = new T.Mesh(log, new T.MeshBasicMaterial({ side: T.DoubleSide }))
+  const ray = new T.Raycaster()
+  // The deepest point is neither at the midpoint nor on an x/z grid edge.
+  const surface = (x: number, z: number) => 20 + .016 * Math.abs(x - z)
+  let samples = 0
+  const seat = logBed((x, z) => {
+    if (x % 2 || z % 2) throw Error('Expected a terrain lattice sample')
+    samples++
+    return surface(x, z)
+  })
+  for (const roll of [0, .5, 1]) {
+    wood.rotation.set(0, Math.atan2(-limb.dz, limb.dx), 0)
+    expect(seat(wood, limb, 4, roll)).toBe(true)
+    wood.updateMatrixWorld()
+    for (let k = -9; k <= 8; k++) {
+      const x = limb.x + k * limb.dx / 10, z = limb.z + k * limb.dz / 10
+      ray.set(new T.Vector3(x, 19, z), new T.Vector3(0, 1, 0))
+      const hits = ray.intersectObject(wood, false)
+      expect(hits[0].point.y).toBeLessThan(surface(x, z))
+      expect(hits[hits.length - 1].point.y).toBeGreaterThan(surface(x, z))
+    }
+  }
+  expect(samples).toBeLessThanOrEqual(3 * 16)
+  const ridge = logBed((x, z) => 20 - .21 * Math.abs(x - z))
+  expect(ridge(wood, limb, 4, .5)).toBe(false)
+  log.dispose()
+  wood.material.dispose()
 })
 
 it('closes both broken ends of the fallen trunk and keeps the wood and moss rigid', () => {
@@ -138,4 +170,15 @@ it('closes both broken ends of the fallen trunk and keeps the wood and moss rigi
     }
   }
   expect([...joins.values()].every((count) => count === 2)).toBe(true)
+  // The two final triangles carry moss. All four corners must follow
+  // the bark within the tiny bias needed to avoid coplanar flicker.
+  const closest = new T.Vector3()
+  for (const p of points.slice(-6)) {
+    let distance = Infinity
+    for (let i = 0; i < 20 * 3; i += 3) {
+      face.set(points[i], points[i + 1], points[i + 2]).closestPointToPoint(p, closest)
+      distance = Math.min(distance, p.distanceTo(closest))
+    }
+    expect(distance).toBeLessThan(.001)
+  }
 })

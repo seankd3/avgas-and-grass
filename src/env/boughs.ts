@@ -788,9 +788,8 @@ export function groundModels() {
   }
   cover.push(grass.geometry())
 
-  // The scatterer sets both ends of the centreline .015 spans above
-  // ground. Flatten the underside into the duff and flare the root plate
-  // without widening the cleared path or changing its contact points.
+  // A flattened underside keeps bark in the duff as the scatterer
+  // rolls each log about its long axis. Stagger the exposed fibres.
   const rings = [
     [
       new V(-0.45, 0.061, 0.009),
@@ -807,16 +806,16 @@ export function groundModels() {
       new V(-0.195, 0.012, -0.028),
     ],
     [
-      new V(0.49, 0.022, -0.002),
-      new V(0.445, 0.008, 0.021),
+      new V(0.498, 0.024, -0.003),
+      new V(0.422, 0.006, 0.021),
       new V(0.495, -0.02, 0.011),
       new V(0.455, -0.019, -0.016),
-      new V(0.5, 0.004, -0.023),
+      new V(0.464, 0.009, -0.023),
     ],
   ]
   const radial = rings.map((ring) => ring.map((p) => new V(0, p.y, p.z).normalize()))
   const bark = new T.Color(1.72, 1.57, 1.42)
-  const grain = new T.Color(0.59, 0.39, 0.23)
+  const grain = new T.Color(0.49, 0.32, 0.18)
   for (let i = 0; i < 2; i++)
     for (let j = 0; j < 5; j++) {
       const k = (j + 1) % 5
@@ -864,7 +863,9 @@ export function groundModels() {
       return side.clone().multiplyScalar(Math.cos(a)).addScaledVector(up, Math.sin(a))
     })
     const roots = rays.map((n) => base.clone().addScaledVector(n, radius))
-    const ends = rays.map((n) => tip.clone().addScaledVector(n, radius * 0.47))
+    const ends = rays.map((n, j) => tip.clone()
+      .addScaledVector(n, radius * 0.41)
+      .addScaledVector(axis, radius * [0.82, -0.76, -0.23][j]))
     for (let j = 0; j < 3; j++) {
       const k = (j + 1) % 3
       if (cut) log.quad([roots[j], roots[k], ends[k], ends[j]], [rays[j], rays[k], rays[k], rays[j]], tile.bark, bark)
@@ -874,14 +875,23 @@ export function groundModels() {
   }
   spur(new V(-0.416, 0.014, 0.016), new V(-0.49, -0.027, 0.124), 0.026)
   spur(new V(-0.408, 0.017, -0.012), new V(-0.488, 0.084, -0.085), 0.024)
-  spur(new V(-0.047, 0.009, 0.005), new V(0.004, 0.091, 0.043), 0.014, true)
+  spur(new V(-0.047, 0.009, 0.005), new V(0.024, 0.081, 0.031), 0.013, true)
   spur(new V(0.233, 0.003, -0.006), new V(0.316, 0.045, -0.093), 0.012)
+  // Lay moss directly on the two triangles of the flared shoulder.
+  // Preserve their common diagonal so the patch cannot bridge the bark.
+  const pad = [rings[0][0], rings[0][1], rings[1][1], rings[1][0]]
+  const center = pad[0].clone().lerp(pad[2], .63)
   log.quad(
-    [new V(-0.31, 0.048, 0.024), new V(-0.15, 0.038, 0.022), new V(-0.08, 0.015, -0.021), new V(-0.34, 0.018, -0.031)],
-    [new V(0, 1, 0)],
+    pad.map((p) => p.clone().lerp(center, .28).add(new V(0, .0006, .0006))),
+    [radial[0][0], radial[0][1], radial[1][1], radial[1][0]],
     tile.moss,
     new T.Color(0.48, 0.43, 0.32),
   )
+  // Damp bark and the undersides of broken fibres near the soil.
+  for (let i = 0; i < log.positions.length; i += 3) {
+    const light = .3 + .7 * T.MathUtils.smoothstep(log.positions[i + 1], -.022, .017)
+    for (let j = 0; j < 3; j++) log.colors[i + j] *= light
+  }
   // Fallen wood and its attached moss stay rigid together.
   log.flex.fill(-2)
   return { cover, log: log.geometry() }

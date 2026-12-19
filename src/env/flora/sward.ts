@@ -29,7 +29,7 @@ function blades() {
     const a = i * 2.4 + rng() * .64, x = Math.sin(a), z = Math.cos(a)
     const spread = .28 + .74 * rng(), angle = a + 2.7 * (rng() - .5)
     const fx = Math.sin(angle) * spread, fz = Math.cos(angle) * spread
-    const width = .031 + .025 * rng(), tint = .78 + .38 * rng(), rust = rng() ** 3
+    const width = .017 + .016 * rng(), tint = .84 + .36 * rng(), rust = rng() ** 3
     const lean = .41 + .63 * rng(), twist = (rng() - .5) * .39
     let k = positions.length / 3
     function vertex(offset: number, height: number, side: number, value: number) {
@@ -46,8 +46,8 @@ function blades() {
       indices.push(k,k+1,k+2, k+2,k+1,k+3)
       k += 2
     }
-    vertex(0, -.09, -width, .39)
-    vertex(0, -.09, width, .39)
+    vertex(0, -.09, -width, .54)
+    vertex(0, -.09, width, .54)
     if (i === 5) {
       // Last year's dry spike above the new leaves. Two narrow faces
       // share the end of the stalk, so it stays attached as the wind bends it.
@@ -65,9 +65,9 @@ function blades() {
       continue
     } else if (i < 3) {
       const h = 1.05 + .26 * rng() - .16 * i
-      joint(lean * .11, h * .55, .77, .9)
-      joint(lean * .47, h * .89, .46, 1.18)
-      vertex(lean, h * (1.08 - .17 * i), twist * lean, 1.55)
+      joint(lean * .16, h * .49, .81, .92)
+      joint(lean * .54, h * .82, .51, 1.18)
+      vertex(lean, h * (1.07 - .14 * i), twist * lean * lean, 1.55)
     } else if (i < 6) {
       const h = .59 + .48 * rng()
       joint(lean * .35, h * .71, .62, .94)
@@ -106,11 +106,13 @@ function plot(i: number, j: number) {
         const px = x + 2*u, pz = z + 2*v
         const patch = noise(px / 4, pz / 4), heath = noise(px / 8 - 13, pz / 6)
         const light = noise(px / 1.7, pz / 1.7 + 16)
-        const density = growth * (.32 + .65 * smooth(.12, .64, .68 * light + .32 * patch))
-        if (rng() > density * (exposedLitter(patch, heath) ? .4 : 1)) continue
+        const density = growth * (.48 + .45 * smooth(.12, .64, .68 * light + .32 * patch))
+        if (rng() > density * (exposedLitter(patch, heath) ? .6 : 1)) continue
         const dx = u > v ? b - a : d - c, dz = d - a - dx
         const y = a + dx * u + dz * v
-        const h = (.095 + .185 * rng()) * (.68 + .71 * density)
+        // Low cover still has long, fine leaves in the gaps between
+        // tussocks. Avoid reducing their height and count in equal measure.
+        const h = (.19 + .17 * rng()) * (.86 + .32 * density)
         data.push(px, y - .008, pz, h, rng() * Math.PI * 2, .68 * heath + .32 * rng(), dx * .5, dz * .5)
       }
     }

@@ -1,8 +1,12 @@
-import { sharpen } from './temporal'
-import { reconstruct } from '../upscale'
 import { bilateral, depth } from './occlusion'
 
-export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstruct) + depth + (temporal ? 'uniform sampler2D contact;\n' : bilateral) + /* glsl */ `
+export const cameraImage = (temporal: boolean) => /* glsl */ `
+  varying vec2 vUv;
+  uniform sampler2D frame;
+  uniform vec2 texel;
+  ${temporal ? 'uniform vec2 jitter, outputTexel;' : ''}
+  float luma(vec3 c) { return dot(c, vec3(.25,.625,.125)); }
+` + depth + (temporal ? 'uniform sampler2D contact;\n' : bilateral) + /* glsl */ `
   uniform sampler2D closeBloom, wideBloom, wxSceneCloud, wxSkyCloud;
   uniform float sharpness, wxHasSceneCloud, wxMinBound, wxSnow;
   uniform vec2 wxSlabRel;
@@ -14,42 +18,20 @@ export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstr
     float toe = .045 / (.045 + max(0., y));
     return 1. + recovery * toe * toe;
   }
-  #ifdef MOTION
-    uniform mat4 previousClip;
-    vec3 expose(vec3 c) {
-      float d = texture2D(sceneDepth, ${temporal ? 'vUv-jitter' : 'vUv'}).r;
-      vec4 last = previousClip * vec4(2. * vec3(vUv, d) - 1., 1.);
-      vec2 velocity = (last.xy / max(.001,last.w) - (vUv*2.-1.)) * .5;
-      // 72 degree shutter, limited to four source pixels either side.
-      vec2 stepUV = velocity * min(.05, 2. / max(.001, length(velocity / texel)));
-      return .2 * (c + texture2D(frame,vUv+stepUV).rgb + texture2D(frame,vUv-stepUV).rgb
-                     + texture2D(frame,vUv+2.*stepUV).rgb + texture2D(frame,vUv-2.*stepUV).rgb);
-    }
-  #endif
-
-  // Soft dust circles fixed on the pane. Use the radiance actually visible at
-  // the solar disc so terrain and heavy cloud can extinguish the glare.
-  float dust(vec2 p) {
-    vec2 cell = floor(p);
-    vec3 h = fract(cell.xyx * vec3(.1031,.1030,.0973));
-    h += dot(h,h.yzx + 33.33);
-    h = fract((h.xxy+h.yzz)*h.zyx);
-    vec2 r = fract(p) - (.25 + .5*h.xy);
-    return h.z * h.z * (1. - smoothstep(.001,.045,dot(r,r)));
-  }
-  vec3 glare() {
-    if (sunUV.z <= 0.) return vec3(0.);
-    vec2 p = vec2(aspect,1.) * (vUv-sunUV.xy);
-    float energy = smoothstep(.09,.7,luma(texture2D(closeBloom,sunUV.xy).rgb));
-    vec2 pane = vec2(aspect,1.) * (vUv-.5);
-    float veil = .023 + .055*dust(pane*39.) + .026*dust(pane*13.);
-    return vec3(1.,.78,.48) * (sunUV.z * energy * veil / (1. + 14.*dot(p,p)));
-  }
-  vec3 applySceneCloud(vec3 c, vec2 uv, float z) {
+  vec3 applySceneCloud(vec3 c, vec2 uv, vec2 skyUV, float z) {
+    if (wxHasSceneCloud <= .5) return c;
     float skyCut = clipPlanes.y * .97;
-    if (wxHasSceneCloud <= .5 || z >= skyCut || z <= wxMinBound) return c;
-    float dy = z * (wxViewY.x * uv.x + wxViewY.y * uv.y + wxViewY.z);
+    if (z >= skyCut || z <= wxMinBound) return c;
+    float worldY = wxViewY.x * uv.x + wxViewY.y * uv.y + wxViewY.z;
+    float dy = z * worldY;
     if (max(0., dy) <= wxSlabRel.x || min(0., dy) >= wxSlabRel.y) return c;
+    float swy = abs(worldY) < 1e-6 ? 1e-6 : worldY;
+    vec2 zdt = wxSlabRel / swy;
+    vec2 zBound = clamp(vec2(min(zdt.x, zdt.y), max(zdt.x, zdt.y)), 0., 26000.);
+    if (z >= zBound.y && zBound.y < 25999.) {
+      vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
+      return c * sky.a + sky.rgb;
+    }
     ivec2 qSizeI = textureSize(wxSceneCloud, 0);
     vec2 qSize = vec2(qSizeI);
     vec2 px = uv * qSize - .5, f = fract(px);
@@ -74,29 +56,36 @@ export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstr
       return c * sc.a + sc.rgb;
     }
     float invTol = 1. / tol;
+    float reject = 3.5 * tol;
     vec4 sum = vec4(0.);
     float wSum = 0.;
-    if (z00 < skyCut) {
+    if (z00 < skyCut && abs(z00 - z) < reject) {
       float dz = (z00 - z) * invTol;
       float w = (1. - f.x) * (1. - f.y) / (1. + dz * dz);
       sum += texelFetch(wxSceneCloud, c00, 0) * w; wSum += w;
     }
-    if (z10 < skyCut) {
+    if (z10 < skyCut && abs(z10 - z) < reject) {
       float dz = (z10 - z) * invTol;
       float w = f.x * (1. - f.y) / (1. + dz * dz);
       sum += texelFetch(wxSceneCloud, c10, 0) * w; wSum += w;
     }
-    if (z01 < skyCut) {
+    if (z01 < skyCut && abs(z01 - z) < reject) {
       float dz = (z01 - z) * invTol;
       float w = (1. - f.x) * f.y / (1. + dz * dz);
       sum += texelFetch(wxSceneCloud, c01, 0) * w; wSum += w;
     }
-    if (z11 < skyCut) {
+    if (z11 < skyCut && abs(z11 - z) < reject) {
       float dz = (z11 - z) * invTol;
       float w = f.x * f.y / (1. + dz * dz);
       sum += texelFetch(wxSceneCloud, c11, 0) * w; wSum += w;
     }
-    if (wSum <= 1e-4) return c;
+    // Thin 1-3 px peak tips whose half-res taps all miss fall back smoothly
+    // to the sky cloud integral scaled by slab penetration instead of bare c.
+    if (wSum <= 1e-4) {
+      vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
+      float frac = smoothstep(zBound.x, zBound.y, z);
+      return c * mix(1., sky.a, frac) + sky.rgb * frac;
+    }
     vec4 sc = sum / wSum;
     return c * sc.a + sc.rgb;
   }
@@ -106,16 +95,106 @@ export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstr
   float whiteout(float snow, float z, float trans){
     return smoothstep(.7,1.,snow)*smoothstep(450.,900.,z)*(1.-smoothstep(.012,.035,trans));
   }
-  vec3 atmosphere(vec3 c, vec2 uv, float z){
+  vec3 atmosphere(vec3 c, vec2 uv, vec2 skyUV, float z){
     if(wxHasSceneCloud>.5 && wxSnow>.7 && z>450.){
-      vec4 sky=textureLod(wxSkyCloud,uv,0.);
+      vec4 sky=textureLod(wxSkyCloud,skyUV,0.);
       float weight=whiteout(wxSnow,z,sky.a);
       // Close the small residual left by the stratus early exit.
       vec3 opaque=sky.rgb/max(.001,1.-sky.a);
       if(weight>=1.) return opaque;
-      return mix(applySceneCloud(c,uv,z),opaque,weight);
+      return mix(applySceneCloud(c,uv,skyUV,z),opaque,weight);
     }
-    return applySceneCloud(c,uv,z);
+    return applySceneCloud(c,uv,skyUV,z);
+  }
+  ${temporal ? /* glsl */ `
+  vec3 sampleClouded(vec2 uv) {
+    vec4 p = texture2D(frame, uv);
+    return atmosphere(p.rgb, uv - jitter, uv, abs(p.a));
+  }
+  vec3 resolveImage(float strength) {
+    vec4 pixel = texture2D(frame, vUv);
+    vec3 c = atmosphere(pixel.rgb, vUv - jitter, vUv, abs(pixel.a));
+    if (pixel.a < 0.) strength *= .45;
+    vec3 n = sampleClouded(vUv + vec2(0., outputTexel.y));
+    vec3 s = sampleClouded(vUv - vec2(0., outputTexel.y));
+    vec3 e = sampleClouded(vUv + vec2(outputTexel.x, 0.));
+    vec3 w = sampleClouded(vUv - vec2(outputTexel.x, 0.));
+    vec3 lo = min(min(n, s), min(e, w)), hi = max(max(n, s), max(e, w));
+    float contrast = luma(hi - lo) / (.02 + luma(hi));
+    float gain = strength * mix(2.2, .5, contrast);
+    vec3 range = .15 * (hi - lo);
+    return max(vec3(0.), clamp(c + gain * (c - .25 * (n + s + e + w)), min(lo, c) - range, max(hi, c) + range));
+  }
+  ` : /* glsl */ `
+  vec3 sampleClouded(vec2 uv) {
+    vec3 c = textureLod(frame, uv, 0.).rgb;
+    float z = distanceAt(uv);
+    c *= 1. - obscurance(uv, z);
+    return atmosphere(c, uv, uv, z);
+  }
+  vec3 tap(vec2 offset) { return sampleClouded(vUv + offset * texel); }
+  vec3 resolveImage(float sharpness) {
+    vec3 c = tap(vec2(0.));
+    vec3 n = tap(vec2(0.,1.)), s = tap(vec2(0.,-1.));
+    vec3 e = tap(vec2(1.,0.)), w = tap(vec2(-1.,0.));
+    vec3 lo = min(min(n,s),min(e,w)), hi = max(max(n,s),max(e,w));
+    vec2 edge = vec2(luma(n-s), luma(w-e));
+    #ifdef CAMERA_HDR
+      edge /= .15 + luma(hi);
+    #endif
+    float power = dot(edge,edge);
+    vec3 detail = c - .25 * (n+s+e+w);
+    vec3 result;
+    if (power > .0025) {
+      vec2 along = edge * (.64 * inversesqrt(power + .0004));
+      vec3 line = .5 * (tap(along) + tap(-along));
+      float strong = smoothstep(.0025,.045,power);
+      result = mix(c,line,.55*strong) + detail * (sharpness-.30*strong);
+    } else {
+      result = c + detail * sharpness;
+    }
+    #ifdef CAMERA_HDR
+      // Fractional radial red/blue displacement from the same four taps.
+      vec2 p = vUv * 2. - 1.;
+      float r2 = dot(p,p);
+      if (r2 > .45) {
+        vec3 gradient = (e-w)*p.x + (n-s)*p.y;
+        result += gradient * vec3(.055,0.,-.055) * smoothstep(.45,1.8,r2);
+      }
+    #endif
+    return clamp(result,min(c,lo),max(c,hi));
+  }
+  `}
+  #ifdef MOTION
+    uniform mat4 previousClip;
+    vec3 expose(vec3 c) {
+      float d = texture2D(sceneDepth, ${temporal ? 'vUv-jitter' : 'vUv'}).r;
+      vec4 last = previousClip * vec4(2. * vec3(vUv, d) - 1., 1.);
+      vec2 velocity = (last.xy / max(.001,last.w) - (vUv*2.-1.)) * .5;
+      // 72 degree shutter, limited to four source pixels either side.
+      vec2 stepUV = velocity * min(.05, 2. / max(.001, length(velocity / texel)));
+      return .2 * (c + sampleClouded(vUv+stepUV) + sampleClouded(vUv-stepUV)
+                     + sampleClouded(vUv+2.*stepUV) + sampleClouded(vUv-2.*stepUV));
+    }
+  #endif
+
+  // Soft dust circles fixed on the pane. Use the radiance actually visible at
+  // the solar disc so terrain and heavy cloud can extinguish the glare.
+  float dust(vec2 p) {
+    vec2 cell = floor(p);
+    vec3 h = fract(cell.xyx * vec3(.1031,.1030,.0973));
+    h += dot(h,h.yzx + 33.33);
+    h = fract((h.xxy+h.yzz)*h.zyx);
+    vec2 r = fract(p) - (.25 + .5*h.xy);
+    return h.z * h.z * (1. - smoothstep(.001,.045,dot(r,r)));
+  }
+  vec3 glare() {
+    if (sunUV.z <= 0.) return vec3(0.);
+    vec2 p = vec2(aspect,1.) * (vUv-sunUV.xy);
+    float energy = smoothstep(.09,.7,luma(texture2D(closeBloom,sunUV.xy).rgb));
+    vec2 pane = vec2(aspect,1.) * (vUv-.5);
+    float veil = .023 + .055*dust(pane*39.) + .026*dust(pane*13.);
+    return vec3(1.,.78,.48) * (sunUV.z * energy * veil / (1. + 14.*dot(p,p)));
   }
   void main() {
     vec3 c = resolveImage(sharpness);
@@ -123,9 +202,6 @@ export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstr
       c = expose(c);
     #endif
     vec2 sourceUV = ${temporal ? 'vUv-jitter' : 'vUv'};
-    float z = distanceAt(sourceUV);
-    ${temporal ? '' : 'c *= 1. - obscurance(sourceUV, z);'}
-    c = atmosphere(c, sourceUV, z);
     vec3 spill = mix(texture2D(closeBloom,sourceUV).rgb, texture2D(wideBloom,sourceUV).rgb,.64);
     c += .095 * spill + glare();
     // Cool skylight in the shade, straw-coloured sun on the gravel. Retain

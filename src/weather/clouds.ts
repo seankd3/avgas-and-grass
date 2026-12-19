@@ -81,7 +81,7 @@ export const cumulus = `
   uniform highp sampler3D wxVolume;
   uniform float wxJitter;
   float grain(vec2 pixel){
-    // Static integer hash avoids regular diagonal dither patterns in clear sky.
+    // Non-periodic integer hash avoids horizontal/diagonal beat stripes in grazing clouds.
     uint h=uint(pixel.x)+8192u*uint(pixel.y);
     h=(h^(h>>16))*0x7feb352du;
     h=(h^(h>>15))*0x846ca68bu;
@@ -92,28 +92,31 @@ export const cumulus = `
   }
   ${cloudCoverage}
   vec4 marchClouds(vec3 d,float start,float end,float mu,vec3 horizon,float limit,out float hitT){
-    hitT=clamp(.5*(start+min(end,limit)),100.,26000.);
-    if(wxDeck.z<=.001) return vec4(0.,0.,0.,1.);
+    float marchEnd=min(end,limit);
+    hitT=clamp(.5*(start+marchEnd),100.,26000.);
+    if(wxDeck.z<=.001 || marchEnd<=start) return vec4(0.,0.,0.,1.);
     vec3 scatter=vec3(0.);
     float trans=1.;
     float tWeight=0., tAccum=0.;
-    // Spend more samples on the long paths towards the horizon.
-    float steps=mix(13.,21.,smoothstep(660.,2300.,end-start));
-    float stride=(end-start)/steps;
+    float spanLen=marchEnd-start;
+    // Spend more samples on long grazing paths towards the horizon.
+    float steps=mix(14.,36.,smoothstep(660.,6500.,spanLen));
+    float stride=spanLen/steps;
     // Band-limit each octave to the march spacing. Grazing rays
-    // cross many metres per step near the horizon.
-    float lod=log2(max(1.,stride)/74.);
+    // cross many metres per step near the horizon; soften fine detail
+    // when stride exceeds individual cumulus lobes.
+    float lod=log2(max(1.,stride)/74.)+.85*smoothstep(140.,480.,stride);
     float g=fract(grain(gl_FragCoord.xy)+wxJitter);
-    float jitter=.5+mix(.38,.8,smoothstep(590.,1420.,end-start))*(g-.5);
+    float jitter=.5+mix(.38,.8,smoothstep(590.,1420.,spanLen))*(g-.5);
     vec3 eye=vec3(cameraPosition.x-wxDrift.x,cameraPosition.y-wxDeck.x,cameraPosition.z-wxDrift.y);
     float backlight=pow(mu,12.);
     float shade=wxHaze.w;
     // Regional organization gives way as the deck closes towards overcast.
     float organized=wxOrganization();
-    for(int i=0;float(i)+jitter<steps;i++){
+    for(int i=0;i<37;i++){
       float nearT=start+float(i)*stride;
-      if(nearT>=limit) break;
-      float width=min(stride,limit-nearT);
+      if(nearT>=marchEnd) break;
+      float width=min(stride,marchEnd-nearT);
       float t=nearT+jitter*width;
       vec3 at=eye+t*d;
       float h=clamp(at.y/wxDeck.y,0.,1.);

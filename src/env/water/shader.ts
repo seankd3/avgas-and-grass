@@ -192,6 +192,7 @@ export const fragmentShader = /* glsl */ `
     float riffle = river*rapidEnergy(speed,depth,fall,wake);
     float shear = river*min(1.,wake+smoothstep(.45,1.8,depth)*(1.-smoothstep(2.,4.,depth)));
     float stream = 0.;
+    float silt = 0.;
     vec3 standing = vec3(0.);
     vec4 wave = vec4(0.), chop = vec4(0.);
     mat2 rot = mat2(.8,.6,-.6,.8);
@@ -199,12 +200,20 @@ export const fragmentShader = /* glsl */ `
       vec2 axis, diagonal;
       float blend;
       currentAxes(velocity,axis,diagonal,blend);
+      // The depth contours follow both banks around a bend. Shear the
+      // long sediment streaks in world space so opposing banks differ,
+      // then let the faster surface parcels pass over these slow plumes.
+      const mat2 driftChart = mat2(.00081,.00021,-.00019,.00069);
+      vec2 driftUV = driftChart*p+vec2(.031*depth,-.00047*time);
+      vec2 dx = driftChart*pDx+vec2(.031*depthGrad.x,0.);
+      vec2 dy = driftChart*pDy+vec2(.031*depthGrad.y,0.);
+      silt = textureGrad(field,driftUV+.033*(reach.bg-.5),dx,dy).b-.5;
       // Curl around local extrema of the shoal field in the slower,
       // sometimes reversing wake. Keep the bed-locked crests stationary.
       vec2 curl = (shoal.gr-.5)*vec2(-1.,1.);
       velocity += curl*shear*min(1.4*discharge,speed*1.6);
       float phase = time*.19+reach.b*.35;
-      vec2 qFlow = p+.83*curl*shear;
+      vec2 qFlow = p+.83*curl*shear+vec2(6.4*silt,4.8*(reach.b-.5));
       vec3 thread = ribbons(qFlow,pDx,pDy,velocity,axis,phase);
       if(blend>0.) thread = mix(thread,ribbons(qFlow,pDx,pDy,velocity,diagonal,phase),blend);
       stream = thread.z*river;
@@ -287,7 +296,8 @@ export const fragmentShader = /* glsl */ `
     // clear alpine lakes preferentially absorb red light, revealing
     // sunlit cobbles in emerald shallows before deepening into cobalt basins,
     // while glacial rivers retain milky turquoise suspended rock flour.
-    float load = flourLoad(river,tributary,speed,stream);
+    float plume = smoothstep(-.22,.22,1.35*silt+.38*(reach.b-.5)+.22*(shoal.b-.5)+.42*stream+.12*wave.b);
+    float load = flourLoad(river,tributary,speed,stream)*suspendedFraction(depth,speed,plume);
     float riffleClear = 1.-.36*riffle*(1.-smoothstep(.12,1.3,depth));
     // Exact inverse transmitted solar cosine 1 / cos(theta_t) for n = 1.333.
     float invCosSun = inversesqrt(.43722 + .56278 * sun.y * sun.y);
@@ -301,7 +311,6 @@ export const fragmentShader = /* glsl */ `
              + vec3(.03,.085,.24)*tannin*(path+downPath)/climate.z;
     vec3 transmission = exp(-mix(tau,flourLoss*(path+downPath),load));
     vec3 veil = 1.-exp(-mix(lakeExtinction/climate.z,flourLoss,load)*path);
-    float plume = smoothstep(.19,.79,.65*reach.b+.35*shoal.b+.55*stream+.12*wave.b);
     vec3 emerald = vec3(.0032,.0195,.0175) + vec3(.009,.026,.019)*exp(-.85*depth);
     float openLake = (1.-load)*smoothstep(.35,1.9,depth);
     float sunward = clamp(.66 + 1.65*dot(n.xz, sun.xz), .22, 1.24);
@@ -310,7 +319,7 @@ export const fragmentShader = /* glsl */ `
                + vec3(.0075,.026,.056) * aperture * (.35 + .65*clearSun);
     vec3 pool = emerald * mix(vec3(.22,.32,.40), vec3(1.,1.05,.98), clearSun) + basin * openLake * (1.-.59*climate.x)*(1.-.64*climate.y);
     pool *= mix(vec3(1.),vec3(.94,.79,.46),tannin);
-    vec3 flour = mix(vec3(.036,.112,.103),vec3(.126,.258,.207),plume);
+    vec3 flour = mix(vec3(.023,.085,.081),vec3(.122,.253,.193),plume);
     vec3 outwash = mix(vec3(.076,.106,.090),vec3(.168,.178,.152),plume);
     float scatter = flourScatter(dot(bedSun.xyz,transmitted));
     vec3 riverBody = mix(flour,outwash,.47*shallow) * (.43+clearSun*(.33+.19*scatter));

@@ -60,6 +60,14 @@ export const sierraOptics = /* glsl */ `
     return river*(1.-.97*tributary)*clamp(suspension,0.,1.);
   }
 
+  // Suspended fines settle out of deep slow pools. Preserve the denser
+  // streaks fed by upstream gravel bars, especially in faster water.
+  float suspendedFraction(float depth, float speed, float plume){
+    float flush = smoothstep(.45,3.1,speed);
+    float settling = (.69-.24*flush)*(1.-.72*plume);
+    return 1.-smoothstep(1.5,10.5,depth)*settling;
+  }
+
   // Broad backward lobe of a Mie approximation. The incoming
   // ray travels opposite bedSun and the exit ray opposite transmitted.
   float flourScatter(float cosine){

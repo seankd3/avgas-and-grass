@@ -87,6 +87,24 @@ it('keeps tributaries clear at equal speed while fast glacial water carries more
   for (const angle of [-1.001, -1, 0, 1, 1.001]) expect(Number.isFinite(scatter(angle))).toBe(true)
 })
 
+it('retains flour over bars, settling in deep pools without adding sediment to lakes', () => {
+  const source = scalar('flourLoad').bind(null, 0)
+  const retained = scalar('suspendedFraction').bind(null, 0)
+  for (const speed of [0, .6, 1.7, 3.2, 6]) for (const plume of [0, .5, 1]) {
+    let previous = 1
+    for (const depth of [0, .6, 1.5, 2, 4, 7, 10, 13, 26]) {
+      const fraction = retained(depth, speed, plume)
+      expect(fraction).toBeGreaterThan(0)
+      expect(fraction).toBeLessThanOrEqual(previous)
+      if (depth <= 1.5) expect(fraction).toBe(1)
+      expect(source(0, 0, speed, .4) * fraction).toBe(0)
+      previous = fraction
+    }
+  }
+  expect(retained(9, 3, .5)).toBeGreaterThan(retained(9, .5, .5))
+  expect(retained(9, 2, 1)).toBeGreaterThan(retained(9, 2, 0))
+})
+
 it('accelerates downhill, pins seasonal low-water shorelines and agrees across LOD edges', () => {
   const x = Math.floor(river(0)) - 16
   for (const size of [32, 64]) {

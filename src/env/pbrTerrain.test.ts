@@ -183,7 +183,7 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
   expect(pbrTerrainLib).toContain('float level = bedLod(dx,dy);')
   expect(fragment).toContain('if(dist<24.) material.sunVisibility *= microShade;')
   const detail = pbrTerrainLib.split('vec4 rockDetail(')[1].split('return d;')[0]
-  expect(detail.match(/textureGrad\(/g)).toHaveLength(1)
+  expect(detail.match(/textureLod\(/g)).toHaveLength(1)
   for (const sample of ['hexPbr', 'triHexPbr', 'triDetailPbr', 'slabField']) {
     expect((fragment + highCountry).split(sample + '(')).toHaveLength(2)
   }
@@ -339,11 +339,11 @@ it('keeps both layer-four reads strictly inside the post-attenuation snow branch
   const splat = source.indexOf('snow = heightSplat(')
   expect(splat).toBeGreaterThan(gate.index + gate[0].length)
   expect(splat).toBeLessThan(source.indexOf('fracture = mix(fracture,snowNormal,snow)'))
-  const reads = /textureGrad\(pbr(?:Albedo|Normal),[^;]*?,4\.\)[^;]*;/g
+  const reads = /textureLod\(pbr(?:Albedo|Normal),[^;]*?,4\.\)[^;]*;/g
   const all = source.match(reads)!
   expect(all).toHaveLength(2)
   expect(gate[1].match(reads)).toEqual(all)
-  expect(all.map(tap => tap.split(',')[0])).toEqual(['textureGrad(pbrAlbedo', 'textureGrad(pbrNormal'])
+  expect(all.map(tap => tap.split(',')[0])).toEqual(['textureLod(pbrAlbedo', 'textureLod(pbrNormal'])
 })
 
 function groundFilm({ rain = 0, wet = 0, wear = 0, damp = 0, gravel = 1, rock = 0,

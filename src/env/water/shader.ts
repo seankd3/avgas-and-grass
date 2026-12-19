@@ -257,7 +257,9 @@ export const fragmentShader = /* glsl */ `
     vec4 train = ((.28*breeze+.37*gale)*energy>.001 || white>0.) ? breakersGrad(p,pDx,pDy) : vec4(0.);
 
     vec4 shoal = textureGrad(field,p/61.,pDx/61.,pDy/61.);
-    float riffle = river*mix(rapidEnergy(speed,depth,fall,wake),.47*jet,influence);
+    // A standing train needs a bed obstruction. The falling sheet
+    // instead sends moving waves across the deep, unobstructed pool.
+    float riffle = river*rapidEnergy(speed,depth,fall,wake)*(1.-influence);
     float shear = river*min(1.,wake+smoothstep(.45,1.8,depth)*(1.-smoothstep(2.,4.,depth)));
     float stream = 0.;
     float silt = 0.;
@@ -401,10 +403,10 @@ export const fragmentShader = /* glsl */ `
     if(influence>0.){
       // Surface colour follows entrained rock flour and trapped air,
       // not the sharp cutoff in the surveyed bank tangent at the outlet.
-      float plumeCore = smoothstep(.025,.79,jet+.26*silt+.13*stream);
-      float entrained = .15+.54*plumeCore+.14*plume;
+      float plumeCore = smoothstep(.13,.73,jet+.52*silt+.16*(reach.b-.5));
+      float entrained = .09+.69*plumeCore+.11*plume;
       load = mix(load,entrained,influence);
-      plume = mix(plume,.21+.29*plume+.46*plumeCore,influence);
+      plume = mix(plume,.12+.26*plume+.62*plumeCore,influence);
     }
     float riffleClear = 1.-.36*riffle*(1.-smoothstep(.12,1.3,depth));
     // Exact inverse transmitted solar cosine 1 / cos(theta_t) for n = 1.333.
@@ -530,8 +532,8 @@ export const fragmentShader = /* glsl */ `
       float ring = sin(18.*radius-2.2*time+5.*churn);
       float skirt = smoothstep(.19,.53,churn+.16*ring+.14*bubbles)
                    * (1.-smoothstep(.8,3.1,radius));
-      float flecks = smoothstep(.24,.49,broken+stream+.26*churn);
-      air += influence*(boil+.28*skirt+.39*jet*flecks)*smoothstep(.05,.55,depth);
+      float flecks = smoothstep(.14,.41,.72*churn+.38*broken+.48*bubbles);
+      air += influence*(boil+.28*skirt+.54*foamTrail(jet,radius)*flecks)*smoothstep(.05,.55,depth);
     }
     float windGain = 1.+breeze*(.48*lanes+.21*gust);
     water *= windGain;

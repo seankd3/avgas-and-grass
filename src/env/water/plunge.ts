@@ -38,6 +38,12 @@ export const plunge = /* glsl */ `
     return feed * inversesqrt(1.+run/width) / (1.+u*u*2.4);
   }
 
+  // Air escapes well before the suspended fines settle. Keep the
+  // detached patches near the impact even on a long down-current run.
+  float foamTrail(float jet, float radius){
+    return jet*jet*(1.-smoothstep(1.1,5.,radius));
+  }
+
   // Limit the shear applied to a sediment parcel. Deep plunge pools
   // otherwise stretch a single streak across several coarse bed triangles.
   float shearFalloff(float depth){

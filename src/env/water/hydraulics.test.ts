@@ -241,6 +241,7 @@ it('holds aerated water under falling jets and dissipates the wash before the po
 it('fans out from each landing, recirculates within the basin and fades into the outlet', () => {
   const profile = scalar('jetProfile').bind(null, 0)
   const basin = scalar('poolInfluence').bind(null, 0)
+  const foam = scalar('foamTrail').bind(null, 0)
   const falls = headwaters.filter(s => s.rise > 0)
   expect(falls.length).toBeGreaterThan(0)
   for (const source of falls) {
@@ -252,6 +253,9 @@ it('fans out from each landing, recirculates within the basin and fades into the
     const centre = profile(0, run, width)
     expect(centre).toBeGreaterThan(0)
     expect(centre).toBeLessThan(1)
+    expect(foam(1, 0)).toBe(1)
+    expect(foam(centre, run / width)).toBeLessThan(centre)
+    expect(foam(centre, 5)).toBe(0)
     expect(profile(width, run, width) / centre).toBeGreaterThan(profile(width, 0, width))
     expect(profile(width, run, width)).toBeLessThan(centre)
   }

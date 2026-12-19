@@ -321,5 +321,17 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
     const spray = impactSpray(source, mesh.geometry, mist)
     spray.renderOrder = 5
     scene.add(spray)
+    // The world release pass snapshots and frees geometry and instance
+    // buffers. Detach each batch when its owning material is retired.
+    function releaseSheet() {
+      material.removeEventListener('dispose', releaseSheet)
+      mesh.removeFromParent()
+    }
+    function releaseSpray() {
+      mist.removeEventListener('dispose', releaseSpray)
+      spray.removeFromParent()
+    }
+    material.addEventListener('dispose', releaseSheet)
+    mist.addEventListener('dispose', releaseSpray)
   }
 }

@@ -130,3 +130,19 @@ it('batches spray over each landing stream within the original mist footprint', 
     expect(area).toBeLessThanOrEqual(2 * r * .66 * r + .01)
   }
 })
+
+it('detaches all pools on shared mist disposal and sheets on individual disposal', () => {
+  const scene = new T.Scene()
+  const field = new T.Texture()
+  cascades(scene, field, { value: 0 })
+  const meshes = scene.children.slice() as T.Mesh<T.BufferGeometry, T.ShaderMaterial>[]
+  meshes.find(mesh => mesh instanceof T.InstancedMesh)!.material.dispose()
+  expect(scene.children).toHaveLength(falls.length)
+  for (const mesh of meshes) {
+    if (mesh instanceof T.InstancedMesh) mesh.dispose()
+    mesh.geometry.dispose()
+    mesh.material.dispose()
+  }
+  expect(scene.children).toHaveLength(0)
+  field.dispose()
+})

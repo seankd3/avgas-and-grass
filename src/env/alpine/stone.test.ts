@@ -1,0 +1,86 @@
+import * as T from 'three'
+import { expect, it } from 'vitest'
+import { random } from '../../land'
+import { block, type Stone } from './stone'
+import { bedStone, tone } from './talus'
+
+const forms = [
+  // Span, previous vertex and triangle limits, draws from the placement stream.
+  ['cobble', .13, 31, 18, 4], ['cobble', .84, 41, 24, 4],
+  ['slab', .47, 42, 18, 13], ['shingle', .47, 42, 18, 13], ['wedge', 1.5, 42, 18, 13],
+  ['chip', .32, 28, 12, 11], ['boulder', .96, 42, 18, 13],
+  ['boulder', 2.1, 66, 30, 19], ['rib', 12, 99, 45, 23],
+] as const
+
+function model(kind: Stone, span: number, seed: number) {
+  const x = -540 + 2.37 * seed, z = -1120 + 0.53 * seed
+  const rng = random(seed)
+  const points: T.Vector3[] = [], indices: number[] = []
+  const uv = new Set<string>()
+  let draws = 0
+  const sides = block({
+    color: new T.Color(), indices,
+    vertex(px, py, pz, _value, u, v) {
+      uv.add(`${u},${v}`)
+      return points.push(new T.Vector3(Math.fround(px) - x, Math.fround(py), Math.fround(pz) - z)) - 1
+    },
+  }, () => { draws++; return rng() }, x, z, () => 0, kind, span, seed * .43, [.14, .12, .11])
+  return { points, indices, sides, draws, uv }
+}
+
+it.each(forms)('winds the %s at %d m outwards without spending extra triangles or placement draws',
+  (kind, span, vertices, triangles, draws) => {
+    for (let seed = 1; seed <= 32; seed++) {
+      const m = model(kind, span, seed)
+      expect(m.sides).toBeGreaterThan(0)
+      expect(m.points.length).toBeLessThanOrEqual(vertices)
+      expect(m.indices.length / 3).toBeLessThanOrEqual(triangles)
+      expect(m.draws).toBe(draws)
+      expect(m.uv).toEqual(new Set([`-1,${kind === 'cobble' ? -span : span}`]))
+      for (let i = 0; i < m.indices.length; i += 3) {
+        const [a, b, c] = m.indices.slice(i, i + 3).map(j => m.points[j])
+        const normal = b.clone().sub(a).cross(c.clone().sub(a))
+        if (normal.dot(a) <= 0) throw Error(`inward ${kind} triangle ${i / 3}, seed ${seed}`)
+      }
+    }
+  })
+
+it('varies the crest between neighbouring cobbles and keeps their contact patches buried', () => {
+  let left = 0, right = 0
+  for (let seed = 1; seed <= 32; seed++) {
+    const { points, sides } = model('cobble', .4, seed)
+    if (points[0].x < -.01) left++
+    if (points[0].x > .01) right++
+    for (let i = points.length - 4 * sides; i < points.length; i += 4) {
+      expect(Math.max(points[i].y, points[i + 1].y)).toBeLessThan(-.05)
+      expect(Math.min(points[i + 2].y, points[i + 3].y)).toBeGreaterThan(0)
+    }
+  }
+  expect(Math.min(left, right)).toBeGreaterThan(3)
+})
+
+it('mixes dark slate, iron-stained pieces and pale stone on the same river bar', () => {
+  const rng = random(7)
+  const samples = Array.from({ length: 128 }, () => tone(346, -139, .5, .7, rng))
+  expect(samples.some(([r, , b]) => b > r)).toBe(true)
+  expect(samples.some(([r, , b]) => r > 1.5 * b)).toBe(true)
+  expect(samples.some(([, g]) => g > .24)).toBe(true)
+  expect(samples.some(([, g]) => g < .06)).toBe(true)
+})
+
+it('lays river shingle against the inclined bed while retaining a thin exposed cap', () => {
+  const x = -540, z = -1120
+  const bed = (u: number, v: number) => 2 + .34 * (u - x) - .21 * (v - z)
+  const elevation: number[] = []
+  const sides = bedStone({
+    color: new T.Color(), indices: [],
+    vertex(u, y, v) { return elevation.push(y - bed(u, v)) - 1 },
+  }, random(49), x, z, .23, 'slab', 1.7, bed)
+  expect(sides).toBe(6)
+  const top = elevation.slice(0, -4 * sides)
+  expect(Math.min(...top)).toBeGreaterThan(0)
+  expect(Math.max(...top)).toBeLessThan(.12)
+  for (let i = top.length; i < elevation.length; i += 4) {
+    expect(Math.max(elevation[i], elevation[i + 1])).toBeLessThan(-.05)
+  }
+})

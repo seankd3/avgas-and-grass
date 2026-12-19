@@ -13,13 +13,17 @@ export function strike(x: number, z: number) {
 // neutral-cool so blocks match cold surrounding slopes under overcast.
 const response = [0.88, 0.86, 0.84]
 export function tone(x: number, z: number, south: number, fan: number, rng: () => number) {
-  const oxide = clamp(0.2 + 0.55 * south + 0.75 * (noise(x / 1610, z / 1610) - 0.5) + 0.36 * (rng() - 0.5))
-  const r = 0.078 + 0.173 * oxide, g = 0.084 + 0.107 * oxide, b = 0.091 + 0.044 * oxide
-  const v = 0.75 + 0.55 * rng()
+  // Neighbouring pieces share the parent bed. Transport mixes cool
+  // slate, oxidised blocks and occasional pale quartz in the same bar.
+  const mineral = rng(), value = rng()
+  const oxide = clamp(0.2 + 0.55 * south + 0.75 * (noise(x / 1610, z / 1610) - 0.5) + (0.36 + 0.65 * fan) * (mineral - 0.5))
+  const r = 0.056 + 0.195 * oxide, g = 0.068 + 0.117 * oxide, b = 0.086 + 0.042 * oxide
+  const quartz = fan * smooth(0.78, 0.99, value)
+  const v = 0.59 + 0.71 * value
   return [
-    v * response[0] * (r + (0.193 - r) * fan),
-    v * response[1] * (g + (0.168 - g) * fan),
-    v * response[2] * (b + (0.137 - b) * fan),
+    v * response[0] * (r + (0.31 - r) * quartz),
+    v * response[1] * (g + (0.285 - g) * quartz),
+    v * response[2] * (b + (0.245 - b) * quartz),
   ] as const
 }
 
@@ -189,5 +193,6 @@ export function bedStone(
   kind: 'cobble' | 'slab', flow: number, ground: (x: number, z: number) => number,
 ) {
   const stone = tone(x, z, 0.5, kind === 'cobble' ? 0.7 : 0.55, rng)
-  return block(out, rng, x, z, ground, kind, r * 2, flow + (rng() - 0.5) * 0.5, stone)
+  const form = kind === 'slab' ? 'shingle' : 'cobble'
+  return block(out, rng, x, z, ground, form, r * 2, flow + (rng() - 0.5) * 0.5, stone)
 }

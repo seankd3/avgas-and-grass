@@ -15,14 +15,17 @@ export function dogModel() {
   // aircraft without rebasing individual bones or losing precision on foot.
   const bones: T.Bone[] = [], parts: T.BufferGeometry[] = []
   const rig = new T.Group()
-  function joint(part: Coat, links = 1) {
+  function joint(part: Coat, lay: 'down' | 'back' = 'down', links = 1) {
     const g = part.geometry(), pos = g.attributes.position
     const uv = new T.BufferAttribute(new Float32Array(pos.count * 2), 2)
     const index = new T.BufferAttribute(new Uint16Array(pos.count * 4), 4)
     const weight = new T.BufferAttribute(new Float32Array(pos.count * 4), 4)
     for (let i = 0; i < pos.count; i++) {
-      const z = pos.getZ(i)
-      uv.setXY(i, (pos.getX(i) + z * 0.67) * 5, (pos.getY(i) - z * 0.88) * 3)
+      // Align the underfur with the projected guard hairs in bind space.
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+      const across = lay === 'back' ? 0.8 * y - 0.62 * z : 0.09 * y - z
+      const along = lay === 'back' ? 0.62 * y + 0.8 * z : y + 0.09 * z
+      uv.setXY(i, (x + across * 0.78) * 6.8, along * 3.6)
       const t = clamp(z / 0.43) * (links - 1), k = Math.floor(t)
       index.setXY(i, bones.length + k, bones.length + Math.min(links - 1, k + 1))
       weight.setXY(i, 1 - (t - k), t - k)
@@ -37,8 +40,8 @@ export function dogModel() {
     }
     return bones[first]
   }
-  const body = joint(anatomy.body()), neck = joint(anatomy.ruff()), head = joint(anatomy.skull())
-  const jaw = joint(anatomy.jaw()), ears = sides.map(() => joint(anatomy.ear()))
+  const body = joint(anatomy.body(), 'back'), neck = joint(anatomy.ruff()), head = joint(anatomy.skull(), 'back')
+  const jaw = joint(anatomy.jaw(), 'back'), ears = sides.map(() => joint(anatomy.ear()))
   head.add(jaw, ...ears)
   jaw.position.set(0, -0.052, 0.053)
   ears.forEach((ear, i) => ear.position.set(sides[i] * 0.057, 0.064, -0.013))
@@ -47,7 +50,7 @@ export function dogModel() {
     return { front, side, upper, lower, ankle, paw, planted: false }
   }))
   const tail = bones.length
-  joint(anatomy.brush(), 9)
+  joint(anatomy.brush(), 'back', 9)
   const coat = undercoat()
   const mesh = new T.SkinnedMesh(mergeGeometries(parts), coat.material)
   for (const part of parts) part.dispose()

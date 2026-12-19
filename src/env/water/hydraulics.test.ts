@@ -1,8 +1,9 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { river, smooth } from '../../land'
+import { headwaters, river, smooth } from '../../land'
 import { lowStage } from '../../wilderness/seasons'
 import { patch } from '../patch'
+import { impact } from './cascades'
 import { channelGeometry, surfaceCurrent } from './channel'
 import { fragmentShader, vertexShader } from './shader'
 
@@ -235,4 +236,34 @@ it('holds aerated water under falling jets and dissipates the wash before the po
     expect(foam(0, 2, churn, t)).toBe(0)
   }
   expect(foam(0, 1.3, 0, 0)).not.toBeCloseTo(foam(0, 1.3, 0, 3))
+})
+
+it('fans out from each landing, recirculates within the basin and fades into the outlet', () => {
+  const profile = scalar('jetProfile').bind(null, 0)
+  const basin = scalar('poolInfluence').bind(null, 0)
+  const falls = headwaters.filter(s => s.rise > 0)
+  expect(falls.length).toBeGreaterThan(0)
+  for (const source of falls) {
+    const { x, z, width } = impact(source)
+    const run = source.z - z
+    expect(basin(Math.hypot(source.x - x, run) / source.radius)).toBe(1)
+    expect(profile(0, 0, width)).toBe(1)
+    expect(profile(0, -width, width)).toBe(0)
+    const centre = profile(0, run, width)
+    expect(centre).toBeGreaterThan(0)
+    expect(centre).toBeLessThan(1)
+    expect(profile(width, run, width) / centre).toBeGreaterThan(profile(width, 0, width))
+    expect(profile(width, run, width)).toBeLessThan(centre)
+  }
+  expect(basin(1)).toBeGreaterThan(basin(1.25))
+  expect(basin(1.6)).toBe(0)
+})
+
+it('keeps sediment streaks bounded in deep water with the matching sampling footprint', () => {
+  const decay = scalar('shearFalloff').bind(null, 0)
+  const shear = (depth: number) => depth * decay(depth)
+  for (const h of [.05, .4, 1, 20, 100]) {
+    expect(shear(h)).toBeLessThan(5)
+    expect((shear(h + .001) - shear(h - .001)) / .002).toBeCloseTo(decay(h) ** 2, 6)
+  }
 })

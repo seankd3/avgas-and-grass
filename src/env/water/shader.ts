@@ -1,5 +1,4 @@
-import { headwaters } from '../../land'
-import { impact } from './cascades'
+import { plunge } from './plunge'
 import { localWind, windSea } from './wind'
 import { wetLine } from './wetLine'
 import { hydraulics } from './hydraulics'
@@ -60,11 +59,6 @@ export const vertexShader = /* glsl */ `
   }
 `
 
-const pools = headwaters.filter(s => s.rise > 0).map(impact)
-const footprints = pools.map(({x,z,width,length}) =>
-  `    impactR2 = min(impactR2, poolDistance(p,vec2(${x.toFixed(2)},${z.toFixed(2)}),vec2(${width.toFixed(2)},${length.toFixed(2)})));`
-).join('\n')
-
 export const fragmentShader = /* glsl */ `
   uniform sampler2D tDiffuse, field, waves, stones;
   uniform mat4 textureMatrix;
@@ -123,9 +117,10 @@ export const fragmentShader = /* glsl */ `
   // Transport both components in a fixed world frame, with a longer
   // correlation length along the current. The packed gradient also bends
   // the finer ripples, so thread, normal and entrained air travel together.
-  vec3 ribbons(vec2 p, vec2 dx, vec2 dy, vec2 velocity, vec2 axis, float phase){
+  vec3 ribbons(vec2 p, vec2 dx, vec2 dy, vec2 velocity, vec2 axis, float phase, float bend){
     vec2 sc = vec2(.089,.014);
-    vec3 parcel = drift(field,along(p,axis)*sc,along(dx,axis)*sc,along(dy,axis)*sc,
+    vec2 uv = (along(p,axis)+vec2(bend,0.))*sc;
+    vec3 parcel = drift(field,uv,along(dx,axis)*sc,along(dy,axis)*sc,
                         along(velocity,axis)*(sc/.19),phase).rgb;
     return vec3(parcel.r*vec2(axis.y,-axis.x)+.16*parcel.g*axis,parcel.b);
   }
@@ -205,10 +200,7 @@ export const fragmentShader = /* glsl */ `
     return churn*crest*1.34 + trail*lace*(.59*churn+.44*wake*river);
   }
 
-  float poolDistance(vec2 p, vec2 centre, vec2 radius){
-    vec2 q = (p-centre)/radius;
-    return dot(q,q);
-  }
+  ${plunge}
   float impactFoam(float radius, float churn, float phase){
     float ring = sin(15.*radius - phase + 4.*churn);
     float core = 1.-smoothstep(.34,1.26,radius+.43*churn);
@@ -223,9 +215,29 @@ export const fragmentShader = /* glsl */ `
   vec4 surface(vec3 view, float dist, float depth, vec4 reach, float depthPixel, float grade, vec2 pDx, vec2 pDy, vec2 depthGrad, float mirrorSpread){
     vec2 p = world.xz;
     vec2 velocity = channel.xy*discharge;
+    vec4 strike;
+    float influence = plungeSite(p,strike)*(1.-lake)*(1.-tributary);
+    float jet = 0., impactR2 = 4.;
+    vec2 radial = vec2(0.);
+    if(influence>0.){
+      vec2 local = strike.xy/strike.zw;
+      impactR2 = dot(local,local);
+      radial = local*inversesqrt(.07+impactR2);
+      // Turbulent drift of tracers near the surface. The shared channel
+      // remains the source of the underlying water and aircraft velocity.
+      float run = max(0.,strike.y);
+      float turn = sin(.037*run-.083*time+3.2*reach.b);
+      float shift = run*(.095*turn+.27*(reach.b-.5));
+      jet = jetProfile(strike.x-shift,strike.y,strike.z);
+      float flank = strike.x/(strike.z+.31*run);
+      float backflow = (1.-smoothstep(.42,1.6,abs(flank)))*.82-.36;
+      vec2 traces = radial*(1.8/(1.+.46*impactR2))
+                  + vec2(.36*turn*jet,2.65*jet+backflow);
+      velocity = mix(velocity,traces*discharge,.89*influence*smoothstep(.02,1.,depth));
+    }
     float speed = length(velocity);
-    float river = smoothstep(.03,.34,channel.w)*smoothstep(.0,.23,speed);
-    float wake = max(0.,channel.w-.35);
+    float river = mix(smoothstep(.03,.34,channel.w),1.,influence)*smoothstep(.0,.23,speed);
+    float wake = max(0.,channel.w-.35)*(1.-influence);
     float shallow = 1.-smoothstep(.75,2.85,depth);
     float knots = length(wind)*1.94384;
     vec4 swell = textureGrad(field,(p-windDrift*.17)*.024,pDx*.024,pDy*.024);
@@ -245,7 +257,7 @@ export const fragmentShader = /* glsl */ `
     vec4 train = ((.28*breeze+.37*gale)*energy>.001 || white>0.) ? breakersGrad(p,pDx,pDy) : vec4(0.);
 
     vec4 shoal = textureGrad(field,p/61.,pDx/61.,pDy/61.);
-    float riffle = river*rapidEnergy(speed,depth,fall,wake);
+    float riffle = river*mix(rapidEnergy(speed,depth,fall,wake),.47*jet,influence);
     float shear = river*min(1.,wake+smoothstep(.45,1.8,depth)*(1.-smoothstep(2.,4.,depth)));
     float stream = 0.;
     float silt = 0.;
@@ -253,7 +265,7 @@ export const fragmentShader = /* glsl */ `
     vec2 threadSlope = vec2(0.);
     vec4 wave = vec4(0.), chop = vec4(0.);
     mat2 rot = mat2(.8,.6,-.6,.8);
-    if(river>0.){
+    if(river>0. || influence>0.){
       vec2 axis, diagonal;
       float blend;
       currentAxes(velocity,axis,diagonal,blend);
@@ -261,18 +273,22 @@ export const fragmentShader = /* glsl */ `
       // long sediment streaks in world space so opposing banks differ,
       // then let the faster surface parcels pass over these slow plumes.
       const mat2 driftChart = mat2(.00081,.00021,-.00019,.00069);
-      vec2 driftUV = driftChart*p+vec2(.031*depth,-.00047*time);
-      vec2 dx = driftChart*pDx+vec2(.031*depthGrad.x,0.);
-      vec2 dy = driftChart*pDy+vec2(.031*depthGrad.y,0.);
-      silt = textureGrad(field,driftUV+.033*(reach.bg-.5),dx,dy).b-.5;
+      float decay = shearFalloff(depth);
+      float warp = .032*(1.-influence)*decay;
+      float shearScale = warp*decay;
+      vec2 driftUV = driftChart*p+vec2(warp*depth,-.00047*time);
+      vec2 dx = driftChart*pDx+vec2(shearScale*depthGrad.x,0.);
+      vec2 dy = driftChart*pDy+vec2(shearScale*depthGrad.y,0.);
+      silt = textureGrad(field,driftUV+.045*(reach.bg-.5)+.019*(shoal.bg-.5),dx,dy).b-.5;
       // Curl around local extrema of the shoal field in the slower,
       // sometimes reversing wake. Keep the bed-locked crests stationary.
       vec2 curl = (shoal.gr-.5)*vec2(-1.,1.);
       velocity += curl*shear*min(1.4*discharge,speed*1.6);
       float phase = time*.19+reach.b*.35;
-      vec2 qFlow = p+.83*curl*shear+vec2(6.4*silt,4.8*(reach.b-.5));
-      vec3 thread = ribbons(qFlow,pDx,pDy,velocity,axis,phase);
-      if(blend>0.) thread = mix(thread,ribbons(qFlow,pDx,pDy,velocity,diagonal,phase),blend);
+      float bend = ribbonBend(p.x,p.y,reach.b,shoal.b);
+      vec2 qFlow = p+.83*curl*shear+vec2(6.4*silt,0.);
+      vec3 thread = ribbons(qFlow,pDx,pDy,velocity,axis,phase,bend);
+      if(blend>0.) thread = mix(thread,ribbons(qFlow,pDx,pDy,velocity,diagonal,phase,bend),blend);
       stream = thread.z*river;
       threadSlope = thread.xy*river;
       if(riffle>0.){
@@ -314,7 +330,7 @@ export const fragmentShader = /* glsl */ `
     tilt += (wave.rg*.235 + chop.rg*rot*.21)*clamp(.36*speed+.82*riffle+.72*stream,0.,2.3);
     // Stretch small travelling facets downstream. The cross-current
     // slope follows the same advected parcel as its foam and sediment.
-    vec2 downstream = channel.xy*inversesqrt(max(.01,dot(channel.xy,channel.xy)));
+    vec2 downstream = velocity*inversesqrt(max(.01,dot(velocity,velocity)));
     tilt -= downstream*dot(tilt,downstream)*(.23*river+.38*slick);
     tilt = tilt*(1.-.28*slick) + threadSlope*(.04+.078*smoothstep(.3,2.4,speed));
     tilt += standing.xy*riffle*.17;
@@ -325,6 +341,15 @@ export const fragmentShader = /* glsl */ `
     // several metres. Retain the broad slope of the same passing gust.
     tilt += .15*fetchSlope*variance*min(1.,force);
     // Drag at the bed damps capillary waves before they hit dry gravel.
+    if(influence>0.){
+      // Outgoing wave packets from the falling sheet break up in the
+      // backwash. Filter below two pixels per shortest wavelength.
+      float span = sqrt(impactR2)*strike.w;
+      float phase = 1.16*span-3.4*time+5.*(shoal.b-.5)+2.*wave.b;
+      float pulse = sin(phase)+.46*sin(1.75*span-4.1*time+8.*silt);
+      float resolve = 1.-smoothstep(.54,1.78,max(length(pDx),length(pDy)));
+      tilt += radial*(.114*pulse*resolve*influence/(1.+.25*impactR2));
+    }
     tilt *= .48+.52*smoothstep(.01,.29,depth);
     vec3 n = normalize(vec3(tilt.x,1.,tilt.y));
     float nv = clamp(dot(n,view),0.,1.);
@@ -373,6 +398,14 @@ export const fragmentShader = /* glsl */ `
     // while glacial rivers retain milky turquoise suspended rock flour.
     float plume = smoothstep(-.22,.22,1.35*silt+.38*(reach.b-.5)+.22*(shoal.b-.5)+.42*stream+.12*wave.b);
     float load = flourLoad(river,tributary,speed,stream)*suspendedFraction(depth,speed,plume);
+    if(influence>0.){
+      // Surface colour follows entrained rock flour and trapped air,
+      // not the sharp cutoff in the surveyed bank tangent at the outlet.
+      float plumeCore = smoothstep(.025,.79,jet+.26*silt+.13*stream);
+      float entrained = .15+.54*plumeCore+.14*plume;
+      load = mix(load,entrained,influence);
+      plume = mix(plume,.21+.29*plume+.46*plumeCore,influence);
+    }
     float riffleClear = 1.-.36*riffle*(1.-smoothstep(.12,1.3,depth));
     // Exact inverse transmitted solar cosine 1 / cos(theta_t) for n = 1.333.
     float invCosSun = inversesqrt(.43722 + .56278 * sun.y * sun.y);
@@ -489,11 +522,16 @@ export const fragmentShader = /* glsl */ `
     }
     // Plunge pools have a persistent core of aerated water, even at
     // slack tide. Break up the expanding wash with the wind and waves.
-    float impactR2 = 4.;
-${footprints}
-    if(impactR2<4.){
+    if(influence>0.){
       float churn = 1.48*(shoal.b-.5)+.92*(swell.b-.5)+broken;
-      air += impactFoam(sqrt(impactR2),churn,time*1.8)*smoothstep(.05,.55,depth);
+      float radius = sqrt(impactR2);
+      float lobes = sin(.62*strike.x+2.1*wave.b+.9*time+.12*strike.y);
+      float boil = impactFoam(radius*(1.+.19*lobes),churn,time*1.8);
+      float ring = sin(18.*radius-2.2*time+5.*churn);
+      float skirt = smoothstep(.19,.53,churn+.16*ring+.14*bubbles)
+                   * (1.-smoothstep(.8,3.1,radius));
+      float flecks = smoothstep(.24,.49,broken+stream+.26*churn);
+      air += influence*(boil+.28*skirt+.39*jet*flecks)*smoothstep(.05,.55,depth);
     }
     float windGain = 1.+breeze*(.48*lanes+.21*gust);
     water *= windGain;

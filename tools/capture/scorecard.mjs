@@ -249,6 +249,10 @@ export async function stageView(page, view, warmupFrames, aov, scale = 1) {
         const [x, y, z, heading, pitch] = view.eye
         const elevation = y ?? (await import('/src/land.ts')).altitude(x, z) + 1.65
         afterCamera = camera => {
+          // Keep the original exterior inspection lens across the move
+          // to walking mode. The gameplay cameras keep their own lenses.
+          camera.fov = 56
+          camera.updateProjectionMatrix()
           camera.position.set(x, elevation, z)
           camera.rotation.set(pitch * Math.PI / 180, -heading * Math.PI / 180, 0, 'YXZ')
           camera.updateMatrixWorld()

@@ -100,6 +100,7 @@ it('holds the aircraft at the ramp and resets the lookout when returning to flig
   expect(held).toMatchObject({ ...plane, speed: 0 })
   const camera = new PerspectiveCamera()
   view.afterCamera(camera)
+  expect(camera.fov).toBe(56)
   expect(camera.position.toArray()).toEqual([9070, 95, -8510])
   const ray = camera.getWorldDirection(new Vector3())
   expect(ray.y).toBeCloseTo(-.117)

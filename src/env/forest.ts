@@ -300,7 +300,7 @@ export function branchMaterial(
       float heightLight = fallen ? .87 : .22+.83*max(0.,position.y);
       leaf *= shade;
       vColor.rgb *= mix(vec3(.82,.87,.96),vec3(1.34,1.09,.88),variation)
-        * (.37+.63*shade)*heightLight;
+        * (fallen ? .79+.21*shade : .37+.63*shade)*heightLight;
       if(!fallen) {
         vec2 bend = breeze*(.15+.085*gustAt(wind,root)) +
           vec2(.038,.021)*sin(4.1*wind+phase*7.+offset.z*5.);

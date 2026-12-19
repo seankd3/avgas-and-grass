@@ -29,7 +29,7 @@ function blades() {
     const a = i * 2.4 + rng() * .64, x = Math.sin(a), z = Math.cos(a)
     const spread = .28 + .74 * rng(), angle = a + 2.7 * (rng() - .5)
     const fx = Math.sin(angle) * spread, fz = Math.cos(angle) * spread
-    const width = .026 + .022 * rng(), tint = .78 + .38 * rng(), rust = rng() ** 3
+    const width = .031 + .025 * rng(), tint = .78 + .38 * rng(), rust = rng() ** 3
     const lean = .41 + .63 * rng(), twist = (rng() - .5) * .39
     let k = positions.length / 3
     function vertex(offset: number, height: number, side: number, value: number) {
@@ -48,7 +48,22 @@ function blades() {
     }
     vertex(0, -.09, -width, .39)
     vertex(0, -.09, width, .39)
-    if (i < 3) {
+    if (i === 5) {
+      // Last year's dry spike above the new leaves. Two narrow faces
+      // share the end of the stalk, so it stays attached as the wind bends it.
+      const h = .74 + .58 * rng(), tip = lean * .35
+      vertex(tip, h, 0, 1.05)
+      indices.push(k, k+1, k+2)
+      vertex(tip * 1.12, h+.09, -width*.53, 1.76)
+      vertex(tip * 1.12, h+.09, width*.53, 1.82)
+      vertex(tip * 1.53, h+.29, twist*.13, 2.26)
+      indices.push(k+2,k+3,k+4, k+3,k+4,k+5)
+      for (let j = k+2; j <= k+5; j++) {
+        colors[3*j] *= 1.64
+        colors[3*j+2] *= 1.43
+      }
+      continue
+    } else if (i < 3) {
       const h = 1.05 + .26 * rng() - .16 * i
       joint(lean * .11, h * .55, .77, .9)
       joint(lean * .47, h * .89, .46, 1.18)
@@ -139,7 +154,9 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
       transformed=root.xyz+root.w*reach*transformed;
       float light=textureLod(treeShade,root.xz/${shadeSpan}.,0.).r;
       vec3 leaf=mix(vec3(.118,.16,.05),vec3(.315,.244,.088),smoothstep(.24,.82,turnTint.y));
-      vColor.rgb*=leaf*(.62+.38*light);
+      // Roots lie inside the live shadow map. Retain broad canopy
+      // occlusion of skylight without suppressing the solar beam twice.
+      vColor.rgb*=leaf*(.81+.19*light);
     `)
     shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', 'normal *= faceDirection;')
   }

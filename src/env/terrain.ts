@@ -473,7 +473,17 @@ export function terrain(
         float exposure = 1.;
         if(dist<565.){
           float shade = textureGrad(shadows,p/${shadeSpan}.,pDx/${shadeSpan}.,pDy/${shadeSpan}.).r;
-          exposure = mix(.32+.68*shade,1.,smoothstep(360.,565.,dist));
+          // Near the eye, the live map already resolves the direct beam
+          // through individual branches. Keep the softer sky occlusion and
+          // restore the broad projection as solid trees give way to cards.
+          float attenuation = .68;
+          #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+            vec2 receiver = abs(vDirectionalShadowCoord[0].xy - .5);
+            float insideMap = 1.-smoothstep(.31,.49,max(receiver.x,receiver.y));
+            float live = insideMap * (1.-smoothstep(17.,40.,dist)) * directionalLightShadows[0].shadowIntensity;
+            attenuation = mix(attenuation,.21,live);
+          #endif
+          exposure = mix(1.-attenuation*(1.-shade),1.,smoothstep(360.,565.,dist));
         }
         float shadeScale = mix(max(.16,detail),1.,max(pool,max(snow,land.w))*.82)
           * (1.-wet*.64) * exposure;

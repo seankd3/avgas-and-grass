@@ -5,7 +5,7 @@ import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude, headwaters, smooth } from '../../land'
-import { loadRegion } from '../../worldsim'
+import { loadRegion, region } from '../../worldsim'
 import { cascadeGeometry, cascades, fallForm, impact } from './cascades'
 
 const falls = headwaters.filter((source) => source.rise > 0)
@@ -175,12 +175,48 @@ it('detaches all pools on shared mist disposal and sheets on individual disposal
   field.dispose()
 })
 
+async function survey() {
+  if (!region) await loadRegion(async (r, c) => gunzipSync(await readFile(`public/worldsim/${r}-${c}.bin`)))
+}
+
+it('keeps the steep feeder against the bed and aerates it between quiet shelves', async () => {
+  await survey()
+  const scene = new T.Scene()
+  cascades(scene, new T.Texture(), { value: 0 })
+  const sheets = scene.children.filter((m): m is T.Mesh<T.BufferGeometry, T.ShaderMaterial> =>
+    m instanceof T.Mesh && m.geometry.hasAttribute('curtain'))
+  const { geometry, material } = sheets[falls.findIndex(s => s.x === 355)]
+  const p = geometry.getAttribute('position')
+  const normals = geometry.getAttribute('normal')
+  const uv = geometry.getAttribute('uv')
+  const expression = material.fragmentShader.match(/float rapid=([^;]+);/)![1]
+  const rapid = new Function('smoothstep', 'n', 'd', 'return ' + expression)
+  const foam = (i: number) => rapid(smooth, new T.Vector3().fromBufferAttribute(normals, i), uv.getY(i))
+  // This steep step is visible through the cleft above the falling rope.
+  const chute = 40 * columns + 8
+  const shelf = 44 * columns + 8
+  const height = p.getY(chute) - altitude(p.getX(chute), p.getZ(chute))
+  expect(height).toBeGreaterThan(.3)
+  expect(height).toBeLessThan(.6)
+  expect(foam(chute)).toBeGreaterThan(.95)
+  expect(foam(shelf)).toBe(0)
+  expect(foam(86 * columns + 8)).toBe(0)
+})
+
 it('launches each strand at the surveyed lip, folds in depth and meets the mapped impacts', async () => {
-  await loadRegion(async (r, c) => gunzipSync(await readFile(`public/worldsim/${r}-${c}.bin`)))
+  await survey()
   for (const source of falls) {
     const geometry = cascadeGeometry(source)
     const p = geometry.getAttribute('position')
     const uv = geometry.getAttribute('uv')
+    const normals = geometry.getAttribute('normal')
+    const n = new T.Vector3()
+    expect(normals.count).toBe(p.count)
+    for (let i = 0; i < p.count; i++) {
+      n.fromBufferAttribute(normals, i)
+      if (Math.abs(n.lengthSq() - 1) > 1e-5 || !Number.isFinite(n.y)) throw Error('Invalid sheet normal')
+      if (i < 64 * columns && n.y <= 0) throw Error('Inverted feeder normal')
+    }
     const pool = impact(source)
     const form = fallForm(source)
     const depth: number[] = []

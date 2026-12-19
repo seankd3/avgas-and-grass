@@ -63,6 +63,9 @@ export function cascadeGeometry(source: Source) {
     const center = feeder(source, lip - z)
     const split = smooth(-12, 1, distance) * (1 - .45 * smooth(.75, 1, wave))
     const free = 4 * wave * (1 - wave)
+    // The shallow feeder hugs its bed. Water deepens over the last
+    // ledge, reaching the same launch height at the lip.
+    const depth = .48 + .97 * smooth(-24, 0, distance)
     for (let j = 0; j <= columns; j++) {
       const u = j / columns
       const drift = Math.sin(8 * wave + form.seed * 17 + 3 * u)
@@ -74,7 +77,7 @@ export function cascadeGeometry(source: Source) {
       const bed = altitude(x, v)
       // The surveyed lip can be tens of metres below the authored rise.
       // Launch each strand from the final feeder vertex on its own lane.
-      if (!wave) launch[j] = bed + 1.45
+      if (!wave) launch[j] = bed + depth
       const drop = launch[j] * wave * wave
       const y = wave ? Math.max(bed + 0.65, launch[j] - drop) : launch[j]
       positions.push(x, y, v)
@@ -84,7 +87,7 @@ export function cascadeGeometry(source: Source) {
       if (start && j) {
         const a = start + j - 1,
           b = a - columns - 1
-        indices.push(a, b, a + 1, a + 1, b, b + 1)
+        indices.push(a, a + 1, b, a + 1, b + 1, b)
       }
     }
   }
@@ -116,6 +119,9 @@ export function cascadeGeometry(source: Source) {
   geometry.setAttribute('span', new T.Float32BufferAttribute(span, 1))
   geometry.setAttribute('curtain', new T.Float32BufferAttribute(curtain, 2))
   geometry.setIndex(indices)
+  // Upstream faces point up. Average across each shared edge so the
+  // lighting follows a fold instead of tracing its triangle diagonals.
+  geometry.computeVertexNormals()
   return geometry
 }
 
@@ -188,8 +194,9 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
       attribute vec2 curtain;
       varying vec2 along, veilProfile;
       varying float width;
-      varying vec3 world;
+      varying vec3 world, sheetNormal;
       void main(){
+        sheetNormal=normal;
         along=uv;
         veilProfile=curtain;
         width=span;
@@ -214,7 +221,7 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
       ${lighting}
       varying vec2 along, veilProfile;
       varying float width;
-      varying vec3 world;
+      varying vec3 world, sheetNormal;
       float veilEdge(float side,float streak,float grain,float fall){
         float fray=fall*(.11+.44*(streak-.5)+.27*(grain-.5));
         return 1.-smoothstep(.56,1.,side+max(0.,fray));
@@ -255,10 +262,14 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         float ribs=smoothstep(.08,.91,veilProfile.x+.69*(streak-.5)+.34*fall*(grain-.5));
         float streams=ribs*mix(1.,.32+.68*threads,air);
         float body=mix(streams,ropeBody,rope)*veilEdge(side,streak,grain,fall);
-        // Upstream the feeder is dark and quiet. Foam starts where it quickens
-        // over the lip, then the glassy tongue breaks to white below it.
+        // Short, steep steps aerate the upstream feeder too. The water
+        // clears over flatter shelves and gathers again before the lip.
+        vec3 n=normalize(sheetNormal);
+        float rapid=(1.-smoothstep(.59,.96,n.y))*(1.-smoothstep(-20.,0.,d));
+        body*=mix(1.,(.46+.54*threads)*(1.-smoothstep(.36,.95,side+.61*(grain-.5))),rapid);
         float quick=smoothstep(-34.,0.,d);
         float stir=mix(.3*smoothstep(.6,.76,grain),smoothstep(.42,.7,grain+.5*(streak-.5)),quick);
+        stir=mix(stir,.23+.68*threads,rapid);
         float white=mix(stir,clamp(.55+.9*(streak-.5)+.7*(grain-.5),0.,1.),air)*mix(1.,.3,smoothstep(-6.,0.,d)*(1.-air));
         white=max(white,rope*air*max(.75*rod,.7*veil));
         // Entrained air whitens the dense cores even at a distance where
@@ -267,9 +278,7 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         float aerated=clamp(.62+.43*threads+.25*(grain-.5),0.,1.);
         white=mix(white,aerated,bubbles);
         vec3 albedo=mix(vec3(.05,.1,.11),vec3(.64,.68,.69),white);
-        vec3 n=normalize(cross(dFdx(world),dFdy(world)));
-        n*=sign(dot(n,cameraPosition-world)+1e-6);
-        n=normalize(n+vec3(.72*(fibres.r-.5),.21*(fibres.g-.5),0.)*air);
+        n=normalize(n+vec3(.72*(fibres.r-.5),.21*(fibres.g-.5),0.)*(air+rapid));
         // Foam scatters light through itself; the dark water only reflects.
         float facing=mix(max(dot(n,sun),0.),.3+.7*abs(dot(n,sun)),white);
         vec3 lit=albedo*(direct*facing*mix(.6,1.,gorge(world.y))+ambient(n.y,world.y))+.15*(1.-white)*skyLight;

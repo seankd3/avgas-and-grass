@@ -5,6 +5,8 @@ import { seasonModifiers, seasons, type SeasonName } from '../wilderness/seasons
 import { contact } from '../wilderness/water'
 import type { Obstacle } from '../world'
 import { hangar, type Flue } from './buildings'
+import { hangarWall } from './cladding'
+import { hangarBay } from './hangar'
 import { camp, markers } from './destinations'
 import { finish } from './materials'
 import { supplies } from './settlements'
@@ -43,6 +45,48 @@ it('keeps the hangar including contact shadows at five batches', () => {
   const shell = new Yard(strips[0], []), near = new Yard(shell.s, shell.obstacles)
   hangar(shell, near)
   expect(batches(shell, near).draws).toBe(5)
+})
+
+it('forms the tin at sheet scale and registers the crests to the atlas from either end', () => {
+  const shell = new Yard(strips[0], []), near = new Yard(shell.s, shell.obstacles)
+  hangarWall(shell, near, 0, 0, 0, 19, 6.48)
+  const root = new T.Group(), m = new T.MeshBasicMaterial()
+  shell.bake(root, m, m, true)
+  const ray = new T.Raycaster(new T.Vector3(0, 2, 1), new T.Vector3(0, 0, -1))
+  const pitch = 19 / (24 * 7)
+  for (const rib of [0, 1, 6, 7, 73, 166, 167]) {
+    ray.ray.origin.x = -9.5 + (rib + 0.5) * pitch
+    const hit = ray.intersectObject(root)[0]
+    expect(hit.point.z).toBeCloseTo(0.014, 5)
+    expect((hit.uv!.x * 6 * 32) % 1).toBeCloseTo(0.5, 4)
+    ray.ray.origin.x += pitch * 0.49
+    expect(ray.intersectObject(root)[0].point.z).toBeLessThan(0.001)
+  }
+  ray.ray.origin.set(0.129, 2, -1)
+  ray.ray.direction.z = 1
+  expect(ray.intersectObject(root)[0].point.z).toBeCloseTo(-0.2, 5)
+  for (const mesh of root.children as T.Mesh[]) mesh.geometry.dispose()
+  m.dispose()
+})
+
+it('keeps the full sliding door opening clear of the trim and hardware', () => {
+  const shell = new Yard(strips[0], []), near = new Yard(shell.s, shell.obstacles)
+  hangar(shell, near)
+  const root = new T.Group(), m = new T.MeshBasicMaterial()
+  shell.bake(root, m, m, true)
+  near.bake(root, m, m, false)
+  const { x, z, width, doorWidth } = hangarBay
+  const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(-1, 0, 0), 0, 1.25)
+  for (const side of [-1, 1]) {
+    for (const y of [0.17, 0.45, 1.28, 3.48, 4.5, 6.1]) {
+      ray.ray.origin.set(x + width / 2 + 1, y, z + side * (doorWidth / 2 - 0.005))
+      expect(ray.intersectObject(root)).toHaveLength(0)
+      ray.ray.origin.z += side * 0.01
+      expect(ray.intersectObject(root).length).toBeGreaterThan(0)
+    }
+  }
+  for (const mesh of root.children as T.Mesh[]) mesh.geometry.dispose()
+  m.dispose()
 })
 
 it('preserves authored solids without silent subtraction so overlaps are caught', () => {

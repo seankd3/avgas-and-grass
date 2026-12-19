@@ -1,7 +1,7 @@
 import { discoveryNear } from './wilderness/sites'
 import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
-import { createQualityGovernor } from './render/qualityGovernor'
+import { applyNativeDrawingBuffer, nativeDisplayMetrics, nativePixelRatio, watchNativeDisplay } from './render/display'
 import { temporalAA } from './render/post/surface'
 import type { PostQuality } from './render/post'
 import { createGpuTimer, createPerfTelemetry } from './render/telemetry'
@@ -64,7 +64,7 @@ const carried: Partial<Carry> = import.meta.hot?.data ?? {}
 const $ = (id: string) => document.getElementById(id)!
 const canvas = $('view') as HTMLCanvasElement
 function createRenderer() {
-  const context = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' })
+  const context = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' })
   if (!context) {
     $('loading').textContent = 'WebGL 2 unavailable. Enable hardware acceleration or try another browser.'
     throw new Error('WebGL 2 unavailable')
@@ -73,6 +73,7 @@ function createRenderer() {
     canvas,
     context,
     antialias: true,
+    alpha: false,
     powerPreference: 'high-performance',
   })
   renderer.shadowMap.enabled = true
@@ -517,28 +518,20 @@ if (live)
     lockTried,
     lockBlocker,
     fps: Math.round(fps),
-    renderScale: Math.round(scale * 100) / 100,
+    renderScale: 1,
     cpuMs: Math.round(cpuMs * 10) / 10,
     gpuMs: Math.round(gpuMs * 10) / 10,
     gpu,
   })
 const axis = (positive: string, negative: string) => Number(keys.has(positive)) - Number(keys.has(negative))
 let frozen = false
-// The canvas always presents at the display's native resolution (the player plays at 4K and
-// won't accept less). Only the world pass scales, and only on GPU-timer evidence.
-let scale = 1
-const qualityGovernor = createQualityGovernor((nextScale) => {
-  scale = nextScale
-  pipeline.resize(scale)
-})
+// Always render both the presentation buffer and world pass at the display's
+// exact native physical resolution (never dynamically downscale).
 const detailedPerf = !!live || new URLSearchParams(location.search).has('perf')
 const gpuTimer = createGpuTimer(renderer, detailedPerf)
 const perfTelemetry = createPerfTelemetry()
 let gpuMs = 0
-let lastGpuSampleMs = 0
-let pendingGovernorDtMs = 0
 type StageLock = {
-  scale?: number
   hour?: number
   preset?: Preset
   fixedDt?: number
@@ -553,7 +546,6 @@ let stageRecording = false
 function timedRender() {
   const sample = gpuTimer.poll()
   if (sample) {
-    lastGpuSampleMs = sample.totalMs
     gpuMs += (sample.totalMs - gpuMs) * 0.2
     perfTelemetry.recordGpu(sample)
     if (stageRecording) stageGpu.push(sample.totalMs)
@@ -565,24 +557,27 @@ function timedRender() {
     if (active) gpuTimer.endFrame()
   }
 }
-function adaptResolution(dt: number) {
-  if (stageLock?.scale !== undefined) return
-  if (!gpuTimer.supported) return
-  pendingGovernorDtMs += dt * 1000
-  if (lastGpuSampleMs <= 0) return
-  qualityGovernor.observe(lastGpuSampleMs, pendingGovernorDtMs)
-  lastGpuSampleMs = 0
-  pendingGovernorDtMs = 0
-}
-function resize() {
+let lastSize: { pixelWidth: number; pixelHeight: number; cssWidth: number; cssHeight: number; dpr: number } | null = null
+function resize(devicePixelWidth?: number, devicePixelHeight?: number) {
+  const next = nativeDisplayMetrics(innerWidth, innerHeight, devicePixelWidth, devicePixelHeight)
+  if (
+    lastSize &&
+    lastSize.pixelWidth === next.pixelWidth &&
+    lastSize.pixelHeight === next.pixelHeight &&
+    lastSize.cssWidth === next.cssWidth &&
+    lastSize.cssHeight === next.cssHeight &&
+    lastSize.dpr === next.dpr
+  )
+    return
+  lastSize = next
   frozen = false
-  renderer.setDrawingBufferSize(innerWidth, innerHeight, devicePixelRatio)
-  pipeline.resize(scale)
-  camera.aspect = innerWidth / innerHeight
+  applyNativeDrawingBuffer(renderer, next)
+  pipeline.resize()
+  camera.aspect = next.cssWidth / next.cssHeight
   camera.updateProjectionMatrix()
 }
 resize()
-on('resize', resize)
+off.push(watchNativeDisplay(canvas, (w, h) => resize(w, h)))
 function visible(id: string, show: boolean) {
   $(id).hidden = !show
 }
@@ -1530,8 +1525,8 @@ function flushPerf(dt: number) {
     fps: Math.round(fps),
     cpuMs: Math.round(cpuMs * 10) / 10,
     gpuMs: Math.round(gpuMs * 10) / 10,
-    scale: Math.round(scale * 100) / 100,
-    renderScale: Math.round(scale * 100) / 100,
+    scale: 1,
+    renderScale: 1,
     callbackDelayMs: Math.round(callbackDelayMs * 10) / 10,
     mode,
     cockpit,
@@ -1541,10 +1536,11 @@ function flushPerf(dt: number) {
     kt: Math.round(p.speed * kt),
     calls: renderer.info.render.calls,
     tris: renderer.info.render.triangles,
+    gpuRenderer: gpu,
     worldSize: `${worldTarget.width}x${worldTarget.height}`,
     worldSamples: worldTarget.samples,
     bufSize: `${bufSizeVec.x}x${bufSizeVec.y}`,
-    dpr: Math.round((globalThis.devicePixelRatio || 1) * 100) / 100,
+    dpr: Math.round(nativePixelRatio() * 100) / 100,
     heapMb: Math.round(
       ((performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0) / 1e6,
     ),
@@ -1651,6 +1647,59 @@ function html(id: string, content: string) {
     el.dataset.last = content
   }
 }
+type HudGaugeNodes = { value: Text; unit: Text; lastValue: number; lastUnit: string }
+let hudBearingNodes: { arrow: HTMLElement; text: Text; lastDeg: number; lastText: string } | null = null
+let hudGaugeNodes: HudGaugeNodes[] | null = null
+function updateBearingDom(deg: number, text: string) {
+  if (!hudBearingNodes) {
+    const el = $('bearing')
+    el.textContent = ''
+    const arrow = document.createElement('b')
+    arrow.textContent = '↑'
+    const textNode = document.createTextNode('')
+    el.append(arrow, textNode)
+    hudBearingNodes = { arrow, text: textNode, lastDeg: NaN, lastText: '' }
+  }
+  if (hudBearingNodes.lastDeg !== deg) {
+    hudBearingNodes.arrow.style.transform = `rotate(${deg}deg)`
+    hudBearingNodes.lastDeg = deg
+  }
+  if (hudBearingNodes.lastText !== text) {
+    hudBearingNodes.text.data = text
+    hudBearingNodes.lastText = text
+  }
+}
+function updateInstrumentsDom(entries: readonly [string, number, string][]) {
+  if (!hudGaugeNodes) {
+    const el = $('instruments')
+    el.textContent = ''
+    hudGaugeNodes = entries.map(([label]) => {
+      const div = document.createElement('div')
+      const small = document.createElement('small')
+      small.textContent = label
+      const value = document.createTextNode('')
+      const span = document.createElement('span')
+      const unit = document.createTextNode('')
+      span.append(unit)
+      div.append(small, value, span)
+      el.append(div)
+      return { value, unit, lastValue: NaN, lastUnit: '' }
+    })
+  }
+  for (let i = 0; i < entries.length; i++) {
+    const node = hudGaugeNodes[i]
+    const rounded = Math.round(entries[i][1])
+    const u = entries[i][2]
+    if (node.lastValue !== rounded) {
+      node.value.data = `${rounded} `
+      node.lastValue = rounded
+    }
+    if (node.lastUnit !== u) {
+      node.unit.data = u
+      node.lastUnit = u
+    }
+  }
+}
 function hud() {
   if (mode === 'home') return
   $('hud').classList.toggle('pilot', cockpit)
@@ -1671,27 +1720,15 @@ function hud() {
     return
   }
   const a = Math.atan2(p.target.x - p.x, p.z - p.target.z) - p.heading
-  html(
-    'bearing',
-    '<b style="transform:rotate(' +
-      Math.round(a / rad) +
-      'deg)">↑</b> &nbsp;' +
-      p.target.name +
-      ' · ' +
-      Math.round(p.distance) +
-      ' m',
-  )
-  const gauge = (label: string, n: number, unit: string) =>
-    '<div><small>' + label + '</small>' + Math.round(n) + ' <span>' + unit + '</span></div>'
-  html(
-    'instruments',
-    gauge('Airspeed', p.speed * kt, 'kt') +
-      gauge('Height', Math.max(0, p.agl) * ft, 'ft') +
-      gauge('Vertical', p.vy * ft, 'ft/s') +
-      gauge('Power', p.throttle * 100, '%') +
-      gauge('Heading', (360 + ((p.heading / rad) % 360)) % 360, '°') +
-      gauge('Trim', Math.abs(p.trim) * 100, p.trim > 0.005 ? '% up' : p.trim < -0.005 ? '% down' : '%'),
-  )
+  updateBearingDom(Math.round(a / rad), ` \u00a0${p.target.name} · ${Math.round(p.distance)} m`)
+  updateInstrumentsDom([
+    ['Airspeed', p.speed * kt, 'kt'],
+    ['Height', Math.max(0, p.agl) * ft, 'ft'],
+    ['Vertical', p.vy * ft, 'ft/s'],
+    ['Power', p.throttle * 100, '%'],
+    ['Heading', (360 + ((p.heading / rad) % 360)) % 360, '°'],
+    ['Trim', Math.abs(p.trim) * 100, p.trim > 0.005 ? '% up' : p.trim < -0.005 ? '% down' : '%'],
+  ])
   const power = label('W', 'RT')
   const steer = label('A / D', 'LS ← / →')
   const pull = label('↓', 'LS ↓')
@@ -1772,7 +1809,6 @@ function frame(now: number) {
   const rawRafMs = now - last
   const dt = stageLock?.fixedDt ?? Math.min(0.1, rawRafMs / 1000)
   if (dt > 0) fps += (1 / dt - fps) * 0.05
-  if (!document.hidden && !modal && mode !== 'home') adaptResolution(dt)
   last = now
   pollController(dt)
   adjustingLever = cockpitControls.update(canInteract(), pad, dt)
@@ -2062,7 +2098,7 @@ if (import.meta.env.DEV)
   (globalThis as { __gg?: object }).__gg = {
     plane: p, scene, camera, renderer, aircraftModel, career, systems, nav, world, wildlife, dog, cockpitControls, onFoot,
     build: { ...field.api, body: () => ({ ...onFoot.body.state, cues: { ...onFoot.body.cues } }) },
-    state: () => ({ mode, cockpit, modal, from, practice, scale }),
+    state: () => ({ mode, cockpit, modal, from, practice, scale: 1 }),
     launch,
     home,
     collision,
@@ -2123,7 +2159,6 @@ if (import.meta.env.DEV)
     stage: {
       lock(spec: StageLock & { mode?: Mode; cockpit?: boolean; day?: number } | null) {
         world.resetReadiness?.()
-        const hadScaleLock = stageLock?.scale !== undefined
         const wasLocked = !!stageLock
         if (spec && !wasLocked) {
           preLockWeather = { mode: world.weather.snapshotMode(), preset: sky.preset }
@@ -2140,25 +2175,13 @@ if (import.meta.env.DEV)
             world.weather.set(forecast, 0)
             if (forecast !== 'auto') sky.preset = forecast
           }
-        }
-        if (!spec || spec.scale === undefined) {
-          if (hadScaleLock) {
-            scale = qualityGovernor.status().scale
-            pipeline.resize(scale)
-            lastGpuSampleMs = 0
-            pendingGovernorDtMs = 0
-          }
-          if (!spec) return
+          return
         }
         if (spec.mode && spec.mode !== mode) setMode(spec.mode)
         if (spec.cockpit !== undefined) cockpit = spec.cockpit
         if (spec.preset) {
           sky.preset = spec.preset
           world.weather.set(spec.preset, 0)
-        }
-        if (spec.scale !== undefined) {
-          scale = clamp(spec.scale, 0.25, 1)
-          pipeline.resize(scale)
         }
         if (spec.holdPlane) {
           spec.holdPlane(p)
@@ -2177,7 +2200,7 @@ if (import.meta.env.DEV)
           cpuMs: [...stageCpu],
           calls: renderer.info.render.calls,
           tris: renderer.info.render.triangles,
-          scale,
+          scale: 1,
           gpuSupported: gpuTimer.supported,
         }
       },
@@ -2197,10 +2220,14 @@ if (!carried.scene) {
   aircraftModel.pose(p, systems.read, 0, false, false)
   const initialFocus = new T.Vector3(p.x, p.y, p.z)
   camera.position.set(p.x + 2, p.y + 1.5, p.z + 4)
-  world.update(camera, initialFocus)
+  // Sync sky clock & weather before world.update so places/light.ts sets the
+  // porch PointLight visibility to match Frame 1 before pipeline.precompile().
+  world.weather.clock.setTime(career.time().minutes / 60)
   world.weather.update(camera, aircraftModel.root)
+  world.update(camera, initialFocus)
   aircraftModel.illuminate(camera, world.weather, true, true)
   await pipeline.precompile(camera)
+  renderer.debug.checkShaderErrors = false
 }
 // Release consumed HMR carry-over references so replaced worlds, scenes,
 // physics worlds, and snapshots are not pinned in import.meta.hot.data.

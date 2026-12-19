@@ -192,7 +192,8 @@ describe('first-person pilot', () => {
     expect(triangles).toBeLessThan(60000)
     const exit = outKeys(seat, -1.46, 1.66)
     const entry = inKeys(exit.at(-1)!, -1.46, 1.66)
-    const box = new T.Box3(), local = new T.Vector3()
+    const box = new T.Box3(), local = new T.Vector3(), camWorld = new T.Vector3()
+    const instMat = new T.Matrix4(), invMat = new T.Matrix4()
     let clearance = Infinity
     for (const dir of ['in', 'out'] as const) {
       for (let t = 0; t < climbTime[dir]; t += 0.05) {
@@ -200,11 +201,25 @@ describe('first-person pilot', () => {
         rig.pose(false, { dir, t }, camera, 0.05)
         if (Math.abs(t - 1.3) < 0.02) expect(body.visible).toBe(true)
         plane.updateMatrixWorld()
+        camera.getWorldPosition(camWorld)
         body.traverseVisible(o => {
+          if (o instanceof T.BatchedMesh) {
+            for (let id = 0; id < o.count; id++) {
+              if (!o.getVisibleAt(id)) continue
+              o.getBoundingBoxAt(o.getGeometryIdAt(id), box)
+              o.getMatrixAt(id, instMat)
+              invMat.copy(o.matrixWorld).multiply(instMat).invert()
+              local.copy(camWorld).applyMatrix4(invMat)
+              const e = instMat.elements
+              const sz = Math.hypot(e[8], e[9], e[10])
+              clearance = Math.min(clearance, box.distanceToPoint(local) * Math.min(1, sz))
+            }
+            return
+          }
           if (!(o instanceof T.Mesh)) return
           if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
           box.copy(o.geometry.boundingBox!)
-          o.worldToLocal(camera.getWorldPosition(local))
+          o.worldToLocal(local.copy(camWorld))
           clearance = Math.min(clearance, box.distanceToPoint(local) * Math.min(1, o.scale.z))
         })
       }

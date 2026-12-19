@@ -1,6 +1,3 @@
-import * as T from 'three'
-import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
-
 export const fullscreen = /* glsl */ `
   varying vec2 vUv;
   void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`
@@ -15,9 +12,13 @@ export const reconstruct = /* glsl */ `
   float luma(vec3 c) { return dot(c, vec3(.25,.625,.125)); }
   vec3 tap(vec2 offset) { return textureLod(frame, vUv + offset * texel, 0.).rgb; }
   vec3 resolveImage(float sharpness) {
-    vec3 c = tap(vec2(0.));
-    vec3 n = tap(vec2(0.,1.)), s = tap(vec2(0.,-1.));
-    vec3 e = tap(vec2(1.,0.)), w = tap(vec2(-1.,0.));
+    ivec2 maxP = textureSize(frame, 0) - 1;
+    ivec2 px = clamp(ivec2(gl_FragCoord.xy), ivec2(0), maxP);
+    vec3 c = texelFetch(frame, px, 0).rgb;
+    vec3 n = texelFetch(frame, ivec2(px.x, min(px.y + 1, maxP.y)), 0).rgb;
+    vec3 s = texelFetch(frame, ivec2(px.x, max(px.y - 1, 0)), 0).rgb;
+    vec3 e = texelFetch(frame, ivec2(min(px.x + 1, maxP.x), px.y), 0).rgb;
+    vec3 w = texelFetch(frame, ivec2(max(px.x - 1, 0), px.y), 0).rgb;
     vec3 lo = min(min(n,s),min(e,w)), hi = max(max(n,s),max(e,w));
     vec2 edge = vec2(luma(n-s), luma(w-e));
     #ifdef CAMERA_HDR
@@ -45,24 +46,3 @@ export const reconstruct = /* glsl */ `
     #endif
     return clamp(result,min(c,lo),max(c,hi));
   }`
-
-// Display-space fallback for low quality and devices without HDR targets.
-export function reconstruction() {
-  const texel = new T.Vector2()
-  const material = new T.ShaderMaterial({
-    uniforms: { frame: { value: null }, texel: { value: texel } },
-    depthTest: false, depthWrite: false, toneMapped: false,
-    vertexShader: fullscreen,
-    fragmentShader: reconstruct + `
-      void main() { gl_FragColor = vec4(resolveImage(.43),1.); }`,
-  })
-  const output = new FullScreenQuad(material)
-  return {
-    set(frame?: T.FramebufferTexture) {
-      material.uniforms.frame.value = frame ?? null
-      if (frame) texel.set(1 / frame.image.width, 1 / frame.image.height)
-    },
-    render(renderer: T.WebGLRenderer) { output.render(renderer) },
-    dispose() { material.dispose(); output.dispose() },
-  }
-}

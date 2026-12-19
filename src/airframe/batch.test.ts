@@ -123,3 +123,25 @@ it('disposes BatchedMesh once without throwing when released like hot-swap', asy
   for (const batch of batches) batch.dispose()
   await Promise.resolve()
 })
+
+it('culls offscreen colour instances per view and refreshes bounds after reshaping', () => {
+  const root = new T.Group(), body = group(root)
+  const paint = new T.MeshStandardMaterial()
+  const first = box(root, paint, 0, 0, -2, 1, 1, 1)
+  const second = box(root, paint, 0, 0, 2, 1, 1, 1)
+  first.geometry = first.geometry.toNonIndexed()
+  const update = batchMovingParts(root, body)
+  update()
+  const batch = root.children.find(o => o instanceof T.BatchedMesh)!
+  expect(batch.perObjectFrustumCulled).toBe(true)
+  const sphere = new T.Sphere()
+  batch.getBoundingSphereAt(batch.getGeometryIdAt(0), sphere)
+  first.geometry.translate(3, 0, 0)
+  update.reshape(first)
+  batch.getBoundingSphereAt(batch.getGeometryIdAt(0), sphere)
+  expect(sphere.center.x).toBeCloseTo(3)
+  // View culling must leave the other side available for shadows and picking.
+  expect(batch.getVisibleAt(1)).toBe(second.visible)
+  const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0, 0, 1))
+  expect(ray.intersectObject(batch)[0].batchId).toBe(1)
+})

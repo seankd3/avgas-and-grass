@@ -74,7 +74,7 @@ export const fragmentShader = /* glsl */ `
   uniform bool pebblesReady;
   uniform sampler2D stoneNormal, frothMap;
   vec3 gravel(vec2 p, vec2 dx, vec2 dy, vec4 light){
-    vec4 sand = textureGrad(field,p*.36,dx*.36,dy*.36);
+    vec4 sand = textureLod(field,p*.36,waterLod(dx*.36,dy*.36));
     vec2 scale = vec2(.35,-.35);
     vec2 uv = (p+.017*(sand.rg-.5))*scale;
     vec4 stone = textureGrad(stones,uv,dx*scale,dy*scale);
@@ -102,14 +102,21 @@ export const fragmentShader = /* glsl */ `
     vec2 blend = normalize(vec2(parcelWeight(t.x),parcelWeight(t.y)));
     return (a-.5)*blend.x+(b-.5)*blend.y;
   }
+  vec4 driftLod(sampler2D map, vec2 p, float lod, vec2 velocity, float phase){
+    vec2 t = fract(phase+vec2(0.,.5));
+    vec4 a = textureLod(map,p-velocity*(t.x-.5),lod);
+    vec4 b = textureLod(map,p-velocity*(t.y-.5)+.37,lod);
+    vec2 blend = normalize(vec2(parcelWeight(t.x),parcelWeight(t.y)));
+    return (a-.5)*blend.x+(b-.5)*blend.y;
+  }
 
   // Transport both components in a fixed world frame, with a longer
   // correlation length along the current. The packed gradient also bends
   // the finer ripples, so thread, normal and entrained air travel together.
   vec3 ribbons(vec2 p, vec2 dx, vec2 dy, vec2 velocity, vec2 axis, float phase){
     vec2 sc = vec2(.089,.014);
-    vec3 parcel = drift(field,along(p,axis)*sc,along(dx,axis)*sc,along(dy,axis)*sc,
-                        along(velocity,axis)*(sc/.19),phase).rgb;
+    float lod = waterLod(along(dx,axis)*sc,along(dy,axis)*sc);
+    vec3 parcel = driftLod(field,along(p,axis)*sc,lod,along(velocity,axis)*(sc/.19),phase).rgb;
     return vec3(parcel.r*vec2(axis.y,-axis.x)+.16*parcel.g*axis,parcel.b);
   }
 
@@ -141,7 +148,7 @@ export const fragmentShader = /* glsl */ `
     return clamp(air*(1.+bubbles),0.,1.)*(1.-smoothstep(0.,.5,ice));
   }
 
-  vec4 surface(vec3 view, float dist, float depth, vec4 reach, float depthPixel, float grade, vec2 pDx, vec2 pDy, vec2 depthGrad, float mirrorSpread){
+  vec4 surface(vec3 view, float dist, float depth, vec4 reach, float depthPixel, float grade, vec2 pDx, vec2 pDy, float pLog, vec2 depthGrad, float mirrorSpread){
     vec2 p = world.xz;
     vec2 velocity = channel.xy*discharge;
     float speed = length(velocity);
@@ -149,15 +156,15 @@ export const fragmentShader = /* glsl */ `
     float wake = max(0.,channel.w-.35);
     float shallow = 1.-smoothstep(.75,2.85,depth);
     float knots = length(wind)*1.94384;
-    vec4 swell = textureGrad(field,(p-windDrift*.17)*.024,pDx*.024,pDy*.024);
+    vec4 swell = textureLod(field,(p-windDrift*.17)*.024,pLog - 5.3808);
     // Long low-contrast wind lanes ride the current of air. A passing
     // gust roughens dark patches of the otherwise specular surface.
     vec2 q = p-windDrift*.074;
     vec2 stretch = vec2(.034,.0036);
-    float lanes = sector<.01 ? textureGrad(field,along(q,axes.xy)*stretch,along(pDx,axes.xy)*stretch,along(pDy,axes.xy)*stretch).b-.5
-                : sector>.99 ? textureGrad(field,along(q,axes.zw)*stretch,along(pDx,axes.zw)*stretch,along(pDy,axes.zw)*stretch).b-.5
-                : mix(textureGrad(field,along(q,axes.xy)*stretch,along(pDx,axes.xy)*stretch,along(pDy,axes.xy)*stretch).b,
-                      textureGrad(field,along(q,axes.zw)*stretch,along(pDx,axes.zw)*stretch,along(pDy,axes.zw)*stretch).b,sector)-.5;
+    float lanes = sector<.01 ? textureLod(field,along(q,axes.xy)*stretch,waterLod(along(pDx,axes.xy)*stretch,along(pDy,axes.xy)*stretch)).b-.5
+                : sector>.99 ? textureLod(field,along(q,axes.zw)*stretch,waterLod(along(pDx,axes.zw)*stretch,along(pDy,axes.zw)*stretch)).b-.5
+                : mix(textureLod(field,along(q,axes.xy)*stretch,waterLod(along(pDx,axes.xy)*stretch,along(pDy,axes.xy)*stretch)).b,
+                      textureLod(field,along(q,axes.zw)*stretch,waterLod(along(pDx,axes.zw)*stretch,along(pDy,axes.zw)*stretch)).b,sector)-.5;
     float gust = .65*(swell.b-.5)+.7*lanes+.42*(reach.b-.5);
     float breeze = smoothstep(.2,20.,knots*(1.+gust));
     float gale = smoothstep(13.,32.,knots);
@@ -165,7 +172,7 @@ export const fragmentShader = /* glsl */ `
     float white = smoothstep(12.,19.,knots)*energy;
     vec4 train = ((.28*breeze+.37*gale)*energy>.001 || white>0.) ? breakersGrad(p,pDx,pDy) : vec4(0.);
 
-    vec4 shoal = textureGrad(field,p/61.,pDx/61.,pDy/61.);
+    vec4 shoal = textureLod(field,p/61.,pLog - 5.9307);
     float riffle = river*rapidEnergy(speed,depth,fall,wake);
     float shear = river*min(1.,wake+smoothstep(.45,1.8,depth)*(1.-smoothstep(2.,4.,depth)));
     float stream = 0.;
@@ -191,10 +198,10 @@ export const fragmentShader = /* glsl */ `
       }
       vec2 ripples = p+.21*thread.xy;
       phase = time*.31+reach.b*.48;
-      wave = drift(waves,ripples*.114,pDx*.114,pDy*.114,velocity*(.114/.31),phase);
+      wave = driftLod(waves,ripples*.114,pLog - 3.1329,velocity*(.114/.31),phase);
       if(dist<1400.){
         vec2 detail = rot*(ripples+.053*wave.rg);
-        chop = drift(waves,detail*.53,(rot*pDx)*.53,(rot*pDy)*.53,rot*velocity*(.53/.31),phase+.27)
+        chop = driftLod(waves,detail*.53,pLog - .9159,rot*velocity*(.53/.31),phase+.27)
              * (1.-smoothstep(550.,1400.,dist));
       }
       wave *= river;
@@ -205,7 +212,7 @@ export const fragmentShader = /* glsl */ `
     if(river<1. && windScale>0.){
       vec2 sc = vec2(.0021,.0036);
       vec2 catspawUv = (p-vec2(time*.9,-time*.45))*sc+(swell.rg-.5)*.16;
-      float puff = textureGrad(field,catspawUv,pDx*sc,pDy*sc).b;
+      float puff = textureLod(field,catspawUv,waterLod(pDx*sc,pDy*sc)).b;
       catspaw = min(1.,windScale)*(1.-river)*smoothstep(.35,1.8,depth)
               * smoothstep(.42,.64,.5+.95*(puff-.5)+.42*(swell.b-.5)+.38*lanes);
     }
@@ -408,7 +415,8 @@ export const fragmentShader = /* glsl */ `
     vec2 mx = dFdx(mirrorPixel), my = dFdy(mirrorPixel);
     float mirrorSpread = dot(mx,mx)+dot(my,my);
     vec2 pDx = dFdx(world.xz), pDy = dFdy(world.xz);
-    vec4 reach = textureGrad(field,world.xz/156.,pDx/156.,pDy/156.);
+    float pLog = waterLod(pDx, pDy);
+    vec4 reach = textureLod(field,world.xz/156.,pLog - 7.2854);
     vec4 color;
     if(channel.w<0.){
       float wash = swash(reach.b,length(wind)*1.94384,smoothstep(.28,1.9,length(channel.xy)*discharge),frozen);
@@ -419,7 +427,7 @@ export const fragmentShader = /* glsl */ `
       vec3 frost = mix(vec3(.24,.37,.43),vec3(.63,.74,.77),smoothstep(.27,.72,reach.r));
       color = vec4(frost*(.47+.53*beam),smoothstep(0.,.06,depth));
     }else{
-      color = surface(eye/max(.001,dist),dist,max(0.,depth),reach,depthPixel,grade,pDx,pDy,depthGrad,mirrorSpread);
+      color = surface(eye/max(.001,dist),dist,max(0.,depth),reach,depthPixel,grade,pDx,pDy,pLog,depthGrad,mirrorSpread);
     }
     #ifndef WX_CLOUD_LIGHT
       // Without the weather hook there is no incident-light multiplier.

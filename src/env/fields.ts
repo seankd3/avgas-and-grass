@@ -106,5 +106,20 @@ export function createTerrainFields() {
   const hydro = texture(hydroBytes, side)
   const surface = texture(surfaceBytes, side)
   const relief = texture(buildReliefBytes(head, water), side)
-  return { hydro, surface, relief, dispose() { hydro.dispose(); surface.dispose(); relief.dispose() } }
+  const glacierGrid = extra.subarray(count, 2 * count)
+  function hasGlacier(minX: number, minZ: number, maxX: number, maxZ: number) {
+    const x0 = Math.max(0, Math.floor((minX - 640 + 22000) / 40))
+    const x1 = Math.min(side - 1, Math.ceil((maxX + 640 + 22000) / 40))
+    const z0 = Math.max(0, Math.floor((minZ - 640 + 22000) / 40))
+    const z1 = Math.min(side - 1, Math.ceil((maxZ + 640 + 22000) / 40))
+    if (x0 > x1 || z0 > z1) return false
+    for (let z = z0; z <= z1; z++) {
+      const row = z * side
+      for (let x = x0; x <= x1; x++) {
+        if (glacierGrid[row + x] > 12) return true
+      }
+    }
+    return false
+  }
+  return { hydro, surface, relief, hasGlacier, dispose() { hydro.dispose(); surface.dispose(); relief.dispose() } }
 }

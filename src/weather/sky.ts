@@ -8,7 +8,7 @@ import { dome } from '../sky/dome'
 import { shadowSampling } from './cloudShadow'
 import { cloudVolume } from './clouds'
 import { groundDusting, groundRain } from './groundResponse'
-import { air, airSurface } from './fog'
+import { air, airSurface, lowTauVertex } from './fog'
 import { createVolumetricClouds } from './volumetric'
 import type { Atmosphere } from './atmosphere'
 import { foliageSnow } from '../env/crowns'
@@ -76,37 +76,48 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
     const sceneLit = !!m.userData?.sceneLit
     const unlit = (m instanceof T.ShaderMaterial && !sceneLit) || (m instanceof T.PointsMaterial && m.alphaToCoverage) ||
       (m instanceof T.MeshBasicMaterial && (m.vertexColors || m.alphaToCoverage))
+    const vertexTau = !debug && (ground || water || m.alphaToCoverage)
+    const vertexDirect = !debug && (Boolean(aircraft) || ground || (m instanceof T.MeshBasicMaterial && m.alphaToCoverage))
     const key = getKey.call(m) + (ground ? '-wet-land' : water ? '-mist-water' : '-mist') +
-      (unlit ? '-sky-fill' : '') + (additive ? '-additive' : '') + (debug ? '-transmission' : '')
+      (vertexTau ? '-vtau' : '') + (vertexDirect ? '-vdir' : '') + (unlit ? '-sky-fill' : '') + (additive ? '-additive' : '') + (debug ? '-transmission' : '')
     m.customProgramCacheKey = () => key + (aircraft ? noFog ? '-cabin' : '-airframe' : '')
     m.onBeforeCompile = function (shader, renderer) {
       prepare.call(this, shader, renderer)
       Object.assign(shader.uniforms, uniforms)
       // Attenuate only the solar directional light before accumulation so
       // artificial spotlights keep full intensity and clearcoat follows suit.
+      // wxCloudShadow is 125 m/texel (and constant across the aircraft), so
+      // evaluating wxDirect in the vertex stage is lossless for aircraft,
+      // terrain, and foliage cards while saving ~18M fragment texture fetches.
+      let usesVertDirect = false
       const point = aircraft ? 'wxAircraft' : 'cameraPosition+wxRay'
       if (shader.fragmentShader.includes('#include <lights_fragment_begin>')) {
         // The near draw rebases matrixWorld but leaves the aircraft's
         // simulation position intact. Use it for the entire airframe.
-        if (aircraft) {
-          shader.uniforms.wxAircraft = { value: aircraft }
+        if (aircraft) shader.uniforms.wxAircraft = { value: aircraft }
+        usesVertDirect = vertexDirect
+        if (aircraft && !usesVertDirect) {
           shader.fragmentShader = 'uniform vec3 wxAircraft;\n' + shader.fragmentShader
         }
         const dirHook = 'getDirectionalLightInfo( directionalLight, directLight );'
         const lightsBegin = T.ShaderChunk.lights_fragment_begin.replace(
           dirHook,
-          `${dirHook}\n\t\tdirectLight.color *= wxDirect(${point});`,
+          `${dirHook}\n\t\tdirectLight.color *= ${usesVertDirect ? 'wxVertDirect' : `wxDirect(${point})`};`,
         )
         shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', lightsBegin)
       } else if (aircraft && shader.fragmentShader.includes('directionalLights[0].color.g')) {
         // Cabin acrylic replaces the standard light loop with direct sun-haze scattering.
         shader.uniforms.wxAircraft = { value: aircraft }
-        shader.fragmentShader =
-          'uniform vec3 wxAircraft;\n' +
-          shader.fragmentShader.replaceAll('directionalLights[0].color.g', '(directionalLights[0].color.g*wxDirect(wxAircraft))')
+        usesVertDirect = vertexDirect
+        if (!usesVertDirect) shader.fragmentShader = 'uniform vec3 wxAircraft;\n' + shader.fragmentShader
+        shader.fragmentShader = shader.fragmentShader.replaceAll(
+          'directionalLights[0].color.g',
+          `(directionalLights[0].color.g*${usesVertDirect ? 'wxVertDirect' : 'wxDirect(wxAircraft)'})`,
+        )
       } else if (m instanceof T.MeshBasicMaterial && m.alphaToCoverage) {
+        usesVertDirect = vertexDirect
         shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
-          float cloud = wxDirect(cameraPosition+wxRay);
+          float cloud = ${usesVertDirect ? 'wxVertDirect' : 'wxDirect(cameraPosition+wxRay)'};
           #ifdef LEAF_TRANSMISSION
             diffuseColor.rgb *= 1. + leafGlow * wxSolar * cloud;
           #endif
@@ -114,14 +125,40 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
           diffuseColor.rgb *= mix(.45,1.,cloud);`)
       }
       if (noFog) {
-        shader.fragmentShader = 'uniform vec4 wxDeck; uniform vec3 wxSun;\n' + shadowSampling + shader.fragmentShader
+        if (usesVertDirect) {
+          shader.vertexShader =
+            'uniform vec3 wxAircraft; uniform vec4 wxDeck; uniform vec3 wxSun; varying float wxVertDirect;\n' +
+            shadowSampling +
+            shader.vertexShader.replace(/}\s*$/, 'wxVertDirect=wxDirect(wxAircraft); }')
+          shader.fragmentShader = 'varying float wxVertDirect;\n' + shader.fragmentShader
+        } else {
+          shader.fragmentShader = 'uniform vec4 wxDeck; uniform vec3 wxSun;\n' + shadowSampling + shader.fragmentShader
+        }
         return
       }
-      const vars = 'varying vec3 wxRay;\n'
+      const vars = 'varying vec3 wxRay;\n' + (usesVertDirect ? 'varying float wxVertDirect;\n' : '')
       const ray = water
         ? '(modelMatrix*vec4(position,1.)).xyz-cameraPosition'
         : '(vec4(mvPosition.xyz,0.)*viewMatrix).xyz'
-      shader.vertexShader = vars + shader.vertexShader.replace(/}\s*$/, `wxRay=${ray}; }`)
+      const hasVertWxSun = /\bwxSun\b/.test(shader.vertexShader)
+      const vertDirectDecl = usesVertDirect
+        ? (aircraft ? 'uniform vec3 wxAircraft;\n' : '') +
+          (vertexTau ? '' : 'uniform vec4 wxDeck;\n') +
+          (hasVertWxSun ? '' : 'uniform vec3 wxSun;\n') +
+          shadowSampling
+        : ''
+      const vertFooter =
+        `wxRay=${ray};` +
+        (vertexTau ? ' wxEvalVertexTau(wxRay);' : '') +
+        (usesVertDirect ? ` wxVertDirect=wxDirect(${point});` : '') +
+        ' }'
+      const baseVert = hasVertWxSun && vertDirectDecl
+        ? shader.vertexShader.replace(/void\s+main\s*\(/, vertDirectDecl + '\nvoid main(')
+        : vertDirectDecl + shader.vertexShader
+      shader.vertexShader =
+        vars +
+        (vertexTau ? lowTauVertex : '') +
+        baseVert.replace(/}\s*$/, vertFooter)
       // Dust the surface before lighting. Keep the atlas shading, bark,
       // instance tint and sample coverage through every vegetation LOD.
       if (m.alphaToCoverage) {
@@ -142,9 +179,10 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
           'mix(body,sky,fresnel)', 'mix(body,sky/wxLight,fresnel)')
       }
       const wet = ground ? groundRain : ''
+      const fragShadow = usesVertDirect && !shader.fragmentShader.includes('wxDirect(') ? '' : shadowSampling
       // The first few metres include the shifted cockpit and instruments.
       shader.fragmentShader =
-        vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (debug ? air : airSurface) + shadowSampling + '#define WX_CLOUD_LIGHT 1\n' +
+        vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (vertexTau ? '#define WX_VERTEX_TAU 1\n' : '') + (debug ? air : airSurface) + fragShadow + '#define WX_CLOUD_LIGHT 1\n' +
         shader.fragmentShader
           .replace('#include <fog_fragment>', '')
           .replace('#include <tonemapping_fragment>', `

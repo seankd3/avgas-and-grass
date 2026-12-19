@@ -6,6 +6,7 @@ import type { Career } from './model'
 import { kneeboard as drawPad } from './paper'
 import { sheet } from './office'
 import { block, paint, release } from './props'
+import { bake } from '../shapes'
 import { lapPose, pilot } from '../cockpit/pilot'
 
 export function kneeboard(root: T.Object3D, legs = true) {
@@ -20,9 +21,26 @@ export function kneeboard(root: T.Object3D, legs = true) {
   lapPose(pad, 0)
   pad.translateZ(-0.021)
   g.add(pad)
-  block(pad, paint(0x6b4a2c, 0.85), 0, 0, -0.004, 0.21, 0.3, 0.006).castShadow = false
-  block(pad, paint(0xb8b8b0, 0.3), 0, 0.135, 0.006, 0.11, 0.035, 0.014).castShadow = false
-  block(pad, paint(0x222222, 0.9), 0, -0.04, -0.012, 0.22, 0.035, 0.004).castShadow = false
+  const matte = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.87 })
+  const tint = (m: T.Mesh, hex: number) => {
+    const c = new T.Color(hex)
+    const n = m.geometry.attributes.position.count
+    const buf = new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) {
+      buf[i * 3] = c.r
+      buf[i * 3 + 1] = c.g
+      buf[i * 3 + 2] = c.b
+    }
+    m.geometry.setAttribute('color', new T.BufferAttribute(buf, 3))
+    m.castShadow = false
+    return m
+  }
+  const hardware = new T.Group()
+  tint(block(hardware, matte, 0, 0, -0.004, 0.21, 0.3, 0.006), 0x6b4a2c)
+  tint(block(hardware, matte, 0, -0.04, -0.012, 0.22, 0.035, 0.004), 0x222222)
+  block(hardware, paint(0xb8b8b0, 0.3), 0, 0.135, 0.006, 0.11, 0.035, 0.014).castShadow = false
+  bake(hardware, true)
+  pad.add(hardware)
   const page = sheet(pad, 0.19, 0.273, 512, 736)
   page.mesh.position.set(0, -0.006, 0.0015)
   return {
@@ -33,6 +51,7 @@ export function kneeboard(root: T.Object3D, legs = true) {
     // The board leaves with the pilot when the seat is empty.
     seated(on: boolean) {
       body.visible = pad.visible = on
+      body.matrixWorldAutoUpdate = pad.matrixWorldAutoUpdate = on
     },
     dispose() {
       release(g)

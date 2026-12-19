@@ -5,7 +5,7 @@ import { depthRow } from './reflection'
 import { batchCasters, casterLayer, configureShadow, snapSun } from './shadows'
 import { plotCache, treeIndex } from './plots'
 import { packPart, unpackPart } from './geometry'
-import { createQualityGovernor, SCALE_STEPS } from './qualityGovernor'
+import { nativePixelRatio, syncNativeDrawingBuffer, watchNativeDisplay } from './display'
 
 it('stabilizes the world grid and keeps the wing tips inside the airframe map', () => {
   const sun = new T.DirectionalLight()
@@ -286,7 +286,7 @@ it('renders the cockpit shadow before postFinish so postFinish and cabin share o
     },
   }
   const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
-  pipeline.resize(1)
+  pipeline.resize()
   pipeline.render(camera, true)
   expect(events).toEqual([
     'scene:offscreen:shadowAuto=true:clear=true',
@@ -354,31 +354,72 @@ it('precompile warms world, cabin, and hands shader passes and restores all stat
   pipeline.dispose()
 })
 
-it('ignores isolated GPU spikes, demotes under sustained load, and applies promotion hysteresis', () => {
-  const changes: number[] = []
-  const gov = createQualityGovernor((s) => changes.push(s), {
-    windowFrames: 20,
-    settleMs: 0,
-  })
-  // Isolated spikes (20% of window) must not change scale (p75 stays below targetHighMs).
-  for (let i = 0; i < 40; i++) gov.observe(i % 5 === 0 ? 25 : 8, 16)
-  expect(changes).toEqual([])
-  expect(gov.status().scale).toBe(1)
-  // Two sustained overloaded windows step down once and engage settle cooldown.
-  for (let i = 0; i < 40; i++) gov.observe(15, 16)
-  expect(changes).toEqual([SCALE_STEPS[SCALE_STEPS.length - 2]])
-  // Immediately after demotion, settleMs blocks rapid oscillation; even after settle,
-  // returning to the failed tier requires 12 clean headroom windows (3x normal).
-  for (let i = 0; i < 50; i++) gov.observe(6, 100) // clears 4000 ms settle
-  const beforePromo = changes.length
-  for (let i = 0; i < 20 * 11; i++) gov.observe(6, 16)
-  expect(changes.length).toBe(beforePromo)
-  for (let i = 0; i < 20; i++) gov.observe(6, 16)
-  expect(changes[changes.length - 1]).toBe(1)
-  // Extreme sustained overload (>180 ms) still demotes cleanly rather than being dropped.
-  for (let i = 0; i < 60; i++) gov.observe(220, 100)
-  for (let i = 0; i < 20; i++) gov.observe(220, 16)
-  expect(gov.status().scale).toBe(SCALE_STEPS[SCALE_STEPS.length - 2])
+it('sizes the drawing buffer and world target to exact native physical pixels without capping DPR', () => {
+  const originalDpr = globalThis.devicePixelRatio
+  const originalMatchMedia = globalThis.matchMedia
+  try {
+    let applied: [number, number, number] | null = null
+    const renderer = {
+      setDrawingBufferSize(w: number, h: number, dpr: number) {
+        applied = [Math.floor(w * dpr), Math.floor(h * dpr), dpr]
+      },
+    }
+    // Fractional DPR (e.g. 1.6 on XPS 15 3.5K) and >2x HiDPI must never be capped or truncated by 1 px.
+    Object.defineProperty(globalThis, 'devicePixelRatio', { configurable: true, value: 1.5999999 })
+    expect(nativePixelRatio()).toBeCloseTo(1.6, 6)
+    const fractional = syncNativeDrawingBuffer(renderer, 2160, 1350)
+    expect([fractional.pixelWidth, fractional.pixelHeight]).toEqual([3456, 2160])
+    expect(applied).toEqual([3456, 2160, 1.5999999])
+
+    Object.defineProperty(globalThis, 'devicePixelRatio', { configurable: true, value: 3 })
+    const highDpr = syncNativeDrawingBuffer(renderer, 1280, 720)
+    expect([highDpr.pixelWidth, highDpr.pixelHeight, highDpr.dpr]).toEqual([3840, 2160, 3])
+    expect(applied).toEqual([3840, 2160, 3])
+
+    // Exact device-pixel box takes precedence when it refines subpixel rounding,
+    // but an unscaled CSS box (as seen under some compositors / emulated DPR)
+    // must never downgrade the buffer below cssSize * dpr.
+    Object.defineProperty(globalThis, 'devicePixelRatio', { configurable: true, value: 1.5 })
+    const exact = syncNativeDrawingBuffer(renderer, 1707, 1067, 2560, 1600)
+    expect([exact.pixelWidth, exact.pixelHeight]).toEqual([2560, 1600])
+    expect(applied).toEqual([2560, 1600, 1.5])
+
+    Object.defineProperty(globalThis, 'devicePixelRatio', { configurable: true, value: 1.6 })
+    const bogusUnscaled = syncNativeDrawingBuffer(renderer, 2160, 1350, 2160, 1350)
+    expect([bogusUnscaled.pixelWidth, bogusUnscaled.pixelHeight]).toEqual([3456, 2160])
+    expect(applied).toEqual([3456, 2160, 1.6])
+
+    Object.defineProperty(globalThis, 'devicePixelRatio', { configurable: true, value: 3 })
+
+    // DPR changes re-arm a fractional-safe matchMedia range query and invoke the resize callback.
+    const listeners = new Map<string, () => void>()
+    Object.defineProperty(globalThis, 'matchMedia', {
+      configurable: true,
+      value: (query: string) => ({
+        addEventListener(_ev: string, fn: () => void) { listeners.set(query, fn) },
+        removeEventListener(_ev: string, fn: () => void) {
+          if (listeners.get(query) === fn) listeners.delete(query)
+        },
+      }),
+    })
+    let notifications = 0
+    const stop = watchNativeDisplay({} as Element, () => notifications++)
+    const q3 = [...listeners.keys()][0]
+    expect(q3).toContain('min-resolution:')
+    expect(q3).toContain('max-resolution:')
+    Object.defineProperty(globalThis, 'devicePixelRatio', { configurable: true, value: 1.6 })
+    listeners.get(q3)?.()
+    expect(notifications).toBe(1)
+    const q16 = [...listeners.keys()][0]
+    expect(q16).not.toBe(q3)
+    expect(q16).toContain('1.599')
+    expect(q16).toContain('1.601')
+    stop()
+    expect(listeners.size).toBe(0)
+  } finally {
+    Object.defineProperty(globalThis, 'devicePixelRatio', { configurable: true, value: originalDpr })
+    Object.defineProperty(globalThis, 'matchMedia', { configurable: true, value: originalMatchMedia })
+  }
 })
 
 it('shares shadowLayer and reflectLayer even on lights that already enable cabin, and preserves cabin on dispose', async () => {
@@ -410,4 +451,75 @@ it('shares shadowLayer and reflectLayer even on lights that already enable cabin
   expect(porch.layers.isEnabled(3)).toBe(false)
   expect(porch.layers.isEnabled(4)).toBe(false)
   expect(hemi.layers.mask).toBe(1)
+})
+
+it('pre-masks cockpit occluder at native world size, rebuilds on dent/repair, and restores renderer state', () => {
+  const scene = new T.Scene(), plane = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
+  let version = 0
+  let buildCalls = 0
+  const tris = new Float32Array([0, 0, -1, 1, 0, -1, 0, 1, -1])
+  plane.userData.cockpitOccluder = {
+    get version() { return version },
+    build() { buildCalls++; return { front: tris.slice(), double: new Float32Array(0) } },
+  }
+  scene.add(plane, sun, sun.target)
+  sun.position.set(0, 50, -100)
+  const camera = new T.PerspectiveCamera(72, 1.6, 0.045, 17000)
+  let bound: T.WebGLRenderTarget | null = null
+  const clearColor = new T.Color(0x112233)
+  let clearAlpha = 0.75
+  let maskDraws = 0
+  let worldSamples = -1
+  let stampVisibleInWorld = false
+  let stampVisibleInCabin = false
+  const renderer = {
+    autoClear: true,
+    autoClearColor: true,
+    autoClearDepth: true,
+    extensions: { get: () => true },
+    getContext: () => ({ getInternalformatParameter: () => new Int32Array([4, 2]) }),
+    getDrawingBufferSize: (size: T.Vector2) => size.set(3456, 2160),
+    getPixelRatio: () => 1.6,
+    setRenderTarget: (target: T.WebGLRenderTarget | null) => { bound = target },
+    getRenderTarget: () => bound,
+    getClearColor: (out: T.Color) => out.copy(clearColor),
+    getClearAlpha: () => clearAlpha,
+    setClearColor: (c: T.ColorRepresentation, a = 1) => { clearColor.set(c); clearAlpha = a },
+    clear: () => {},
+    shadowMap: { enabled: true, autoUpdate: true },
+    render(obj: T.Object3D, cam?: T.Camera) {
+      const stamp = scene.getObjectByName('cockpitEarlyZMask')
+      if (obj === scene) {
+        if (bound && !cam?.layers.isEnabled(4)) {
+          worldSamples = bound.samples
+          stampVisibleInWorld = Boolean(stamp?.visible)
+        } else if (!bound) {
+          stampVisibleInCabin = Boolean(stamp?.visible)
+        }
+      } else if (obj instanceof T.Scene && bound && bound.width === Math.ceil(3456 / 16)) {
+        maskDraws++
+      }
+    },
+  }
+  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
+  pipeline.resize()
+  expect(pipeline.worldInfo()).toEqual({ width: 3456, height: 2160, samples: 2 })
+  pipeline.render(camera, true)
+  pipeline.render(camera, true)
+  expect(buildCalls).toBe(1)
+  version++
+  pipeline.render(camera, true)
+  expect(buildCalls).toBe(2)
+  expect(maskDraws).toBe(3)
+  expect(worldSamples).toBe(2)
+  expect(stampVisibleInWorld).toBe(true)
+  expect(stampVisibleInCabin).toBe(false)
+  expect(scene.getObjectByName('cockpitEarlyZMask')?.visible).toBe(false)
+  expect(pipeline.worldInfo()).toEqual({ width: 3456, height: 2160, samples: 2 })
+  expect(renderer.autoClear).toBe(true)
+  expect(renderer.autoClearDepth).toBe(true)
+  expect(clearColor.getHex()).toBe(0x112233)
+  expect(clearAlpha).toBe(0.75)
+  pipeline.dispose()
+  expect(scene.getObjectByName('cockpitEarlyZMask')).toBeUndefined()
 })

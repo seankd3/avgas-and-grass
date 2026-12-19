@@ -54,7 +54,8 @@ export function rod(p: Parent, c: Paint, a: number[], b: number[], r: number, r2
   m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), end.sub(start).normalize())
   return m
 }
-// Batch static details by paint to keep the draw count down.
+// Batch static details by paint to keep the draw count down while preserving
+// index buffers so the GPU post-transform vertex cache stays hot.
 export function bake(root: T.Group, keepUV = false) {
   root.updateWorldMatrix(true, true)
   const inverse = root.matrixWorld.clone().invert()
@@ -63,7 +64,7 @@ export function bake(root: T.Group, keepUV = false) {
     if (!(o instanceof T.Mesh)) return
     const m = o.material
     if (!sets.has(m)) sets.set(m, [])
-    const g: T.BufferGeometry = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()
+    const g: T.BufferGeometry = o.geometry.clone()
     if (!keepUV) g.deleteAttribute('uv')
     g.applyMatrix4(inverse.clone().multiply(o.matrixWorld))
     sets.get(m)!.push(g)
@@ -71,6 +72,17 @@ export function bake(root: T.Group, keepUV = false) {
   })
   root.clear()
   sets.forEach((gs, m) => {
+    const anyIndexed = gs.some((g) => g.index !== null)
+    if (anyIndexed) {
+      for (const g of gs) {
+        if (!g.index) {
+          const n = g.attributes.position.count
+          const idx = n > 65535 ? new Uint32Array(n) : new Uint16Array(n)
+          for (let i = 0; i < n; i++) idx[i] = i
+          g.setIndex(new T.BufferAttribute(idx, 1))
+        }
+      }
+    }
     const geom = mergeGeometries(gs)
     if (geom) mesh(root, geom, m)
     gs.forEach((g) => g.dispose())

@@ -17,12 +17,17 @@ export const weatherBlend = {
 // flat sheets span a full unit UV square with two triangles.
 function windows(source: T.BufferGeometry) {
   const uv = source.getAttribute('uv')
+  const srcIndex = source.index
+  const count = srcIndex ? srcIndex.count : uv.count
   const indices: number[] = []
-  for (let k = 0; k < uv.count; k += 3) {
-    const u = uv.getX(k),
-      v = uv.getY(k)
-    const area = (uv.getX(k + 1) - u) * (uv.getY(k + 2) - v) - (uv.getX(k + 2) - u) * (uv.getY(k + 1) - v)
-    if (Math.abs(area) === 1) indices.push(k, k + 1, k + 2)
+  for (let k = 0; k < count; k += 3) {
+    const a = srcIndex ? srcIndex.getX(k) : k
+    const b = srcIndex ? srcIndex.getX(k + 1) : k + 1
+    const c = srcIndex ? srcIndex.getX(k + 2) : k + 2
+    const u = uv.getX(a),
+      v = uv.getY(a)
+    const area = (uv.getX(b) - u) * (uv.getY(c) - v) - (uv.getX(c) - u) * (uv.getY(b) - v)
+    if (Math.abs(area) === 1) indices.push(a, b, c)
   }
   const panes = source.clone()
   panes.setIndex(indices)

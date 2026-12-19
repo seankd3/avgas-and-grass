@@ -2,6 +2,7 @@ import * as T from 'three'
 import { lowStage } from '../wilderness/seasons'
 import { altitude, watersheds, worldReady } from '../land'
 import { reflectLayer } from '../render/reflection'
+import { setSurfaceMaterial } from '../weather/sky'
 import { rootSize as root } from './alpine/horizon'
 import { needsTransition, transition, transitionWeight } from './alpine/morph'
 import { crestIndices } from './alpine/crest'
@@ -23,8 +24,11 @@ import type { FinishedTile, Packed } from './tiles.worker'
 export { terrainPatch as patch } from './perimeter'
 
 const patchIndicesCount = (cells * cells + cells * 4) * 6
-const fineBucketSize = 2048
+const parallaxBucketSize = 128
+const nearBucketSize = 512
+const midBucketSize = 2048
 const coarseBucketSize = 8192
+const horizonBucketSize = 16384
 const terrainAttrs = [
   ['position', 3],
   ['normal', 3],
@@ -33,16 +37,33 @@ const terrainAttrs = [
   ['airfield', 4],
 ] as const
 
+export type TerrainVariantSelector = (
+  tier: 0 | 1 | 2 | 3 | 4,
+  glacier: boolean,
+  airfield: boolean,
+  shore: boolean,
+) => T.Material
+
 type TerrainPool = ReturnType<typeof fixedTilePool>
 type TerrainBucket = {
   pool: TerrainPool
   cx: number
   cz: number
+  half: number
+  activeMinDist: number
+  activeGlacier: boolean
+  activeAirfield: boolean
+  activeShore: boolean
+  activeShadow: boolean
 }
 type TerrainEntry = {
   bucketKey: number
   pool: TerrainPool
   handle: FixedTileHandle
+  maxY: number
+  hasGlacier: boolean
+  hasAirfield: boolean
+  hasShore: boolean
 }
 const noopMorph = () => {}
 
@@ -70,21 +91,39 @@ type Tile = {
   morph?: (amount: number) => void
 }
 const horizon = 24000
+export type TerrainStreamOptions = {
+  readonly selectVariant?: TerrainVariantSelector
+  readonly hasGlacier?: (minX: number, minZ: number, maxX: number, maxZ: number) => boolean
+}
+
 export function stream(
   scene: T.Scene,
   material: T.Material,
   waterPool: WaterPool,
   brushMaterial: T.Material,
   recordRoot: (geometry: T.BufferGeometry) => void,
+  options?: TerrainStreamOptions,
 ) {
+  const selectVariant = options?.selectVariant ?? null
+  const hasSurveyGlacier = options?.hasGlacier
+  const defaultMaterial = material
   const terrainBuckets = new Map<number, TerrainBucket>()
   const dirtyTerrainBuckets = new Set<number>()
   function terrainBucket(x: number, z: number, size: number) {
-    const fine = size <= 1024
-    const span = fine ? fineBucketSize : coarseBucketSize
+    const tier = size <= 32 ? 0 : size <= 128 ? 1 : size <= 1024 ? 2 : size <= 2048 ? 3 : 4
+    const span =
+      tier === 0
+        ? parallaxBucketSize
+        : tier === 1
+          ? nearBucketSize
+          : tier === 2
+            ? midBucketSize
+            : tier === 3
+              ? coarseBucketSize
+              : horizonBucketSize
     const bx = Math.floor(x / span)
     const bz = Math.floor(z / span)
-    const key = ((bx * 4096 + bz) * 2) + (fine ? 1 : 0)
+    const key = ((bx * 8192 + bz) * 5) + tier
     let bucket = terrainBuckets.get(key)
     if (!bucket) {
       const half = span * 0.5
@@ -94,15 +133,29 @@ export function stream(
         new T.Vector3(cx, 800, cz),
         Math.hypot(half, half, 2600),
       )
-      const pool = fixedTilePool(material, patchVerts, patchIndicesCount, terrainAttrs, fine ? 32 : 16, sphere)
+      const surveyGlacier = hasSurveyGlacier?.(cx - half, cz - half, cx + half, cz + half) ?? false
+      const initialTier: 0 | 1 | 2 | 3 | 4 = tier === 0 ? 4 : tier === 1 ? 3 : tier === 2 ? 2 : 0
+      const initialMaterial = selectVariant ? selectVariant(initialTier, surveyGlacier, false, false) : defaultMaterial
+      const cap = tier === 0 ? 16 : tier === 2 ? 32 : 16
+      const pool = fixedTilePool(initialMaterial, patchVerts, patchIndicesCount, terrainAttrs, cap, sphere)
       pool.mesh.receiveShadow = true
       pool.mesh.renderOrder = 1
       pool.mesh.layers.enable(reflectLayer)
       scene.add(pool.mesh)
-      bucket = { pool, cx, cz }
+      bucket = {
+        pool,
+        cx,
+        cz,
+        half,
+        activeMinDist: Infinity,
+        activeGlacier: false,
+        activeAirfield: false,
+        activeShore: false,
+        activeShadow: false,
+      }
       terrainBuckets.set(key, bucket)
     }
-    return { key, pool: bucket.pool }
+    return { key, bucket }
   }
 
   const brushPool = mergedGeometryPool(
@@ -133,7 +186,7 @@ export function stream(
   )
   const treelineMat = treelineMaterial()
   const treelinePoints = new T.Points(treelinePool.geometry, treelineMat)
-  treelinePoints.renderOrder = 2
+  treelinePoints.renderOrder = 2.8
   treelinePoints.layers.enable(reflectLayer)
   treelinePoints.frustumCulled = false
   treelinePoints.matrixAutoUpdate = false
@@ -146,6 +199,7 @@ export function stream(
   const visibleRaised = new Set<Tile>()
   const unstitchedKey = '1,1,1,1,1,1,1,1'
   const last = new T.Vector3(Infinity, 0, 0)
+  const lastFocus = new T.Vector3(Infinity, 0, 0)
   let worker = typeof Worker === 'undefined' ? undefined :
     new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module', name: worldReady ? 'world-sim' : '' })
   let sequence = 0
@@ -230,10 +284,34 @@ export function stream(
     }
     t.brush = brushPool.add(unpackArrays(data), data.index!, false)
   }
-  function setTileVisible(t: Tile, visible: boolean) {
+  function setTileVisible(t: Tile, visible: boolean, p?: T.Vector3, focus?: T.Vector3) {
     if (t.land) {
-      t.land.pool.setVisible(t.land.handle, visible)
-      dirtyTerrainBuckets.add(t.land.bucketKey)
+      if (t.land.handle.visible !== visible) {
+        t.land.pool.setVisible(t.land.handle, visible)
+        dirtyTerrainBuckets.add(t.land.bucketKey)
+      }
+      if (visible && p) {
+        const bucket = terrainBuckets.get(t.land.bucketKey)
+        if (bucket) {
+          if (selectVariant) {
+            const tx = Math.max(t.x - p.x, 0, p.x - (t.x + t.size))
+            const tz = Math.max(t.z - p.z, 0, p.z - (t.z + t.size))
+            const ty = Math.max(0, p.y - t.land.maxY)
+            const td = Math.hypot(tx, ty, tz)
+            if (td < bucket.activeMinDist) bucket.activeMinDist = td
+            if (t.land.hasGlacier) bucket.activeGlacier = true
+            if (t.land.hasAirfield) bucket.activeAirfield = true
+            if (t.land.hasShore) bucket.activeShore = true
+          }
+          if (focus && !bucket.activeShadow) {
+            const sx = Math.max(t.x - focus.x, 0, focus.x - (t.x + t.size))
+            const sz = Math.max(t.z - focus.z, 0, focus.z - (t.z + t.size))
+            const sy = Math.max(0, focus.y - t.land.maxY)
+            // World shadow camera extends 115 m along -sunDir from focus (36 m half-width).
+            if (sx * sx + sz * sz < 120 * 120 && sy < 120) bucket.activeShadow = true
+          }
+        }
+      }
     }
     if (t.water) {
       waterPool.setVisible(t.water, visible)
@@ -380,8 +458,30 @@ export function stream(
     if (submerged) {
       t.land = null
     } else {
-      const { key, pool } = terrainBucket(t.x, t.z, t.size)
-      t.land = { bucketKey: key, pool, handle: pool.add(landArrays, localIndices, visible) }
+      const { key, bucket } = terrainBucket(t.x, t.z, t.size)
+      const pos = landArrays.position
+      const bio = landArrays.biome
+      const af = landArrays.airfield
+      let tileMaxY = -Infinity
+      let tileMinY = Infinity
+      let hasGlacier = hasSurveyGlacier?.(t.x, t.z, t.x + t.size, t.z + t.size) ?? false
+      let hasAirfield = false
+      for (let k = 0; k < row * row; k++) {
+        const y = pos[k * 3 + 1]
+        if (y > tileMaxY) tileMaxY = y
+        if (y < tileMinY) tileMinY = y
+        if (!hasGlacier && bio[k * 4 + 3] > 0.05) hasGlacier = true
+        if (!hasAirfield && (af[k * 4 + 2] !== 0 || af[k * 4 + 3] !== 0 || bio[k * 4 + 1] < 25)) hasAirfield = true
+      }
+      t.land = {
+        bucketKey: key,
+        pool: bucket.pool,
+        handle: bucket.pool.add(landArrays, localIndices, visible),
+        maxY: tileMaxY + 15,
+        hasGlacier,
+        hasAirfield,
+        hasShore: tileMinY < 16,
+      }
       dirtyTerrainBuckets.add(key)
     }
     syncTile?.dispose()
@@ -472,10 +572,14 @@ export function stream(
   // Count outstanding demand, including work beyond the worker limit and
   // finished results not yet attached. Cached off-camera crowns need no work.
   let pendingTiles = 0, pendingGroves = 0
-  function update(p: T.Vector3) {
-    if (!pendingTiles && !pendingGroves && last.distanceToSquared(p) < 36) return
+  function update(p: T.Vector3, shadowFocus?: T.Vector3) {
+    const focus = shadowFocus ?? p
+    if (!pendingTiles && !pendingGroves && last.distanceToSquared(p) < 36 && lastFocus.distanceToSquared(focus) < 4) {
+      return
+    }
     const initial = !Number.isFinite(last.x)
     last.copy(p)
+    lastFocus.copy(focus)
     const budget = performance.now() + (worker ? 0.8 : 1.6)
     const height = Math.max(0, p.y - altitude(p.x, p.z))
     pendingTiles = pendingGroves = 0
@@ -526,7 +630,7 @@ export function stream(
       ) {
         t.children?.forEach(release)
         t.children = undefined
-        setTileVisible(t, true)
+        setTileVisible(t, true, p, focus)
         return
       }
       const size = t.size / 2
@@ -536,7 +640,7 @@ export function stream(
         size,
       }))
       const ready = t.children.every((c) => c.built)
-      setTileVisible(t, !ready)
+      setTileVisible(t, !ready, p, focus)
       if (!ready) {
         for (const child of t.children) if (!child.built) pendingTiles++
         queue.push(t)
@@ -585,6 +689,13 @@ export function stream(
           roots.set(id, t)
           build(t, undefined, true)
         }
+      for (const bucket of terrainBuckets.values()) {
+        bucket.activeMinDist = Infinity
+        bucket.activeGlacier = false
+        bucket.activeAirfield = false
+        bucket.activeShore = false
+        bucket.activeShadow = false
+      }
       roots.forEach(visit)
       // Always make progress even if traversal consumed this frame's budget.
       let committed = 0
@@ -633,11 +744,24 @@ export function stream(
         dirtyTerrainBuckets.clear()
       }
       // All world-space terrain pools share identity matrices (z=0 in Three's opaque sort).
-      // Band renderOrder inside [1.0, 1.95] by distance so near valleys write depth before far ridges.
-      for (const { pool, cx, cz } of terrainBuckets.values()) {
+      // Use 4 coarse distance bands inside [1.0, 1.75] so near valleys write depth before
+      // far ridges while Three batches same-variant terrain buckets back-to-back with minimal
+      // program switches. Pick the exact distance/feature shader variant per bucket.
+      for (const bucket of terrainBuckets.values()) {
+        const { pool, cx, cz, activeMinDist, activeGlacier, activeAirfield, activeShore, activeShadow } = bucket
         if (!pool.mesh.visible) continue
-        const band = Math.min(19, Math.floor(Math.hypot(cx - p.x, cz - p.z) / 1000))
-        pool.mesh.renderOrder = 1 + band * 0.05
+        const dist = Math.hypot(cx - p.x, cz - p.z)
+        const band = dist < 1200 ? 0 : dist < 3500 ? 1 : dist < 9000 ? 2 : 3
+        pool.mesh.renderOrder = 1 + band * 0.25
+        if (selectVariant && Number.isFinite(activeMinDist)) {
+          const tier: 0 | 1 | 2 | 3 | 4 =
+            activeMinDist < 36 ? 4 : activeMinDist < 105 ? 3 : activeMinDist < 2000 ? 2 : activeMinDist < 3250 ? 1 : 0
+          pool.mesh.receiveShadow = activeShadow && tier >= 2
+          const next = selectVariant(tier, activeGlacier, activeAirfield, activeShore)
+          if (pool.mesh.material !== next) setSurfaceMaterial(pool.mesh, next)
+        } else {
+          pool.mesh.receiveShadow = activeShadow
+        }
       }
       brushPool.flush(brushMesh)
       treelinePool.flush(treelinePoints)

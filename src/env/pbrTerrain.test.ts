@@ -116,9 +116,9 @@ describe('createPbrTerrain', () => {
     }
   })
 
-  it('uses explicit textureGrad everywhere and ships packed CC0 assets', () => {
+  it('uses explicit textureLod/textureGrad everywhere and ships packed CC0 assets', () => {
     expect(pbrTerrainLib).not.toMatch(/\btexture(2D)?\s*\(/)
-    expect(pbrTerrainLib).toContain('textureGrad(')
+    expect(pbrTerrainLib).toContain('textureLod(')
     expect(existsSync('public/textures/terrain/albedo.webp')).toBe(true)
     expect(existsSync('public/textures/terrain/normal.webp')).toBe(true)
     expect(existsSync('public/textures/terrain/LICENSE.txt')).toBe(true)
@@ -174,13 +174,13 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
   expect(ray).toContain('1.-smoothstep(16.,28.,dist)')
   expect(fragment.match(/bedHit\(/g)).toHaveLength(1)
   const sun = fragment.match(/if\(dist<24\. && [^{}]+\{[^{}]+\}/)![0]
-  expect(sun.match(/textureGrad\(bed,/g)).toHaveLength(1)
+  expect(sun.match(/texture(?:Grad|Lod)\(bed,/g)).toHaveLength(1)
   expect(sun).toContain('1.-smoothstep(16.,24.,dist)')
-  expect(fragment.replace(sun, '').match(/textureGrad\(bed,/g)).toHaveLength(1)
-  expect(pbrTerrainLib.match(/textureGrad\(bed,/g)).toHaveLength(2)
+  expect(fragment.replace(sun, '').match(/texture(?:Grad|Lod)\(bed,/g)).toHaveLength(1)
+  expect(pbrTerrainLib.match(/texture(?:Grad|Lod)\(bed,/g)).toHaveLength(2)
   expect(fragment).toContain('if(dist<24.) material.sunVisibility *= microShade;')
   const detail = pbrTerrainLib.split('vec4 rockDetail(')[1].split('return d;')[0]
-  expect(detail.match(/textureGrad\(/g)).toHaveLength(1)
+  expect(detail.match(/texture(?:Grad|Lod)\(/g)).toHaveLength(1)
   for (const sample of ['hexPbr', 'triHexPbr', 'triDetailPbr', 'slabField']) {
     expect((fragment + highCountry).split(sample + '(')).toHaveLength(2)
   }
@@ -190,7 +190,7 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
   // Execute the actual GLSL bedHit body along the x axis (y=0) against
   // controlled and real generated gravel height fields (including trilinear mips).
   const body = pbrTerrainLib.match(/vec2 bedHit\([^]*?\)\{([^]*?)\n  \}/)![1]
-  const hit1D = new Function('uv', 'dx', 'dy', 'ray', 'textureGrad', `
+  const hit1D = new Function('uv', 'dx', 'dy', 'ray', 'textureLod', `
     const bed = 0, layer = 0, vec3 = x => x, max = Math.max, min = Math.min;
     const length = Math.abs, abs = Math.abs, floor = Math.floor, ceil = Math.ceil;
     const log2 = Math.log2, exp2 = x => Math.pow(2, x);
@@ -240,12 +240,12 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
     const b = g(x0, y0 + 1) * (1 - fx) + g(x0 + 1, y0 + 1) * fx
     return a * (1 - fy) + b * fy
   }
-  const sampleTrilinear = (row: number) => (_: number, u: number, dx: number, dy: number) => {
+  const sampleTrilinear = (row: number) => (_: number, u: number, lod: number) => {
     const v = (row + 0.5) / size
-    const lod = Math.max(0, Math.log2(Math.max(1, Math.max(Math.abs(dx), Math.abs(dy)) * size)))
-    const l0 = Math.min(mips.length - 1, Math.floor(lod))
+    const clamped = Math.max(0, lod)
+    const l0 = Math.min(mips.length - 1, Math.floor(clamped))
     const l1 = Math.min(mips.length - 1, l0 + 1)
-    const f = lod - l0
+    const f = clamped - l0
     return { b: sampleMip(l0, u, v) * (1 - f) + sampleMip(l1, u, v) * f }
   }
   const r2 = sampleTrilinear(2)
@@ -254,7 +254,7 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
   const h410 = hit1D(u2, 0, 0, 4.10 / size, r2)
   expect(h406 * size - 0.5).toBeCloseTo(75.13217, 4)
   expect(h410 * size - 0.5).toBeCloseTo(75.15573, 4)
-  expect(Math.abs(r2(0, h410, 0, 0).b - r2(0, h406, 0, 0).b)).toBeLessThan(0.01)
+  expect(Math.abs(r2(0, h410, 0).b - r2(0, h406, 0).b)).toBeLessThan(0.01)
 
   const r9 = sampleTrilinear(9)
   const u9 = (557 + 0.5) / size
@@ -262,13 +262,13 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
   const h4001 = hit1D(u9, 0, 0, 4.001 / size, r9)
   expect(h3999 * size - 0.5).toBeCloseTo(558.03962, 4)
   expect(h4001 * size - 0.5).toBeCloseTo(558.04038, 4)
-  expect(Math.abs(r9(0, h4001, 0, 0).b - r9(0, h3999, 0, 0).b)).toBeLessThan(0.005)
+  expect(Math.abs(r9(0, h4001, 0).b - r9(0, h3999, 0).b)).toBeLessThan(0.005)
 
   const f10000 = hit1D(u9, 1.0000 / size, 0, 3.999 / size, r9)
   const f10005 = hit1D(u9, 1.0005 / size, 0, 3.999 / size, r9)
   expect(f10000 * size - 0.5).toBeCloseTo(558.03962, 4)
   expect(f10005 * size - 0.5).toBeCloseTo(558.03921, 4)
-  expect(r9(0, f10005, 1.0005 / size, 0).b).toBeGreaterThan(0.75)
+  expect(r9(0, f10005, Math.log2(1.0005)).b).toBeGreaterThan(0.75)
 
   const f1999 = hit1D(u9, 1.999 / size, 0, 3.999 / size, r9)
   const f2001 = hit1D(u9, 2.001 / size, 0, 3.999 / size, r9)
@@ -319,11 +319,11 @@ it('keeps both layer-four reads strictly inside the post-attenuation snow branch
   const splat = source.indexOf('snow = heightSplat(')
   expect(splat).toBeGreaterThan(gate.index + gate[0].length)
   expect(splat).toBeLessThan(source.indexOf('fracture = mix(fracture,snowNormal,snow)'))
-  const reads = /textureGrad\(pbr(?:Albedo|Normal),[^;]*?,4\.\)[^;]*;/g
+  const reads = /texture(?:Grad|Lod)\(pbr(?:Albedo|Normal),[^;]*?,4\.\)[^;]*;/g
   const all = source.match(reads)!
   expect(all).toHaveLength(2)
   expect(gate[1].match(reads)).toEqual(all)
-  expect(all.map(tap => tap.split(',')[0])).toEqual(['textureGrad(pbrAlbedo', 'textureGrad(pbrNormal'])
+  expect(all.map(tap => tap.replace(/^texture(?:Grad|Lod)\(/, '').split(',')[0])).toEqual(['pbrAlbedo', 'pbrNormal'])
 })
 
 function groundFilm({ rain = 0, wet = 0, wear = 0, damp = 0, gravel = 1, rock = 0,

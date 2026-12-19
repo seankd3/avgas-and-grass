@@ -20,63 +20,83 @@ export const occlusion = depth + /* glsl */ `
   uniform vec4 frustum;
   varying vec2 vUv;
 
+  float distanceAtPx(ivec2 coord, ivec2 maxC) {
+    float d = texelFetch(sceneDepth, clamp(coord, ivec2(0), maxC), 0).r;
+    return clipPlanes.x / mix(1., clipPlanes.x / clipPlanes.y, d);
+  }
+
   // Choose the nearer slope on either side of a silhouette. Reconstruct
   // differences directly to avoid subtracting distant world positions.
-  vec3 slope(vec2 uv, vec2 stepUV, vec3 ray, float z) {
-    float a = distanceAt(uv + stepUV), b = distanceAt(uv - stepUV);
+  vec3 slope(ivec2 centerPx, ivec2 stepPx, vec2 stepUV, ivec2 maxC, vec3 ray, float z) {
+    float a = distanceAtPx(centerPx + stepPx, maxC), b = distanceAtPx(centerPx - stepPx, maxC);
     bool forward = abs(a - z) <= abs(b - z);
     float s = forward ? a : b;
     return vec3(stepUV * frustum.xy * s, 0.) + ray * (forward ? s - z : z - s);
   }
 
   void main() {
-    vec2 center = (floor(vUv / texel) + .5) * texel;
-    float z = distanceAt(center);
+    ivec2 depthSize = textureSize(sceneDepth, 0);
+    ivec2 maxC = depthSize - 1;
+    vec2 sizeF = vec2(depthSize);
+    ivec2 centerPx = clamp(ivec2(floor(vUv * sizeF)), ivec2(0), maxC);
+    vec2 center = (vec2(centerPx) + .5) * texel;
+    float z = distanceAtPx(centerPx, maxC);
     gl_FragColor = vec4(0., z, 0., 1.);
-    if (z >= contactRange) return;
+    if (z >= contactRange || z <= clipPlanes.x * 1.001) return;
     vec3 ray = vec3(center * frustum.xy + frustum.zw, -1.);
-    vec3 normal = normalize(cross(slope(center, vec2(texel.x, 0.), ray, z),
-                                  slope(center, vec2(0., texel.y), ray, z)));
+    vec3 normal = normalize(cross(slope(centerPx, ivec2(1, 0), vec2(texel.x, 0.), maxC, ray, z),
+                                  slope(centerPx, ivec2(0, 1), vec2(0., texel.y), maxC, ray, z)));
     // Fixed golden-angle spiral. No per-frame jitter or temporal history.
     // Cap the footprint near the eye so fine contacts still get samples.
     float radius = min(1.65, 64. * texel.y * frustum.y * z);
     float invR2 = 1. / (radius * radius);
     vec2 stepScale = (radius / z) / frustum.xy;
-    vec2 invTexel = 1. / texel;
     vec2 axis = vec2(.8,.6);
     float sum = 0.;
+    float validTaps = 0.;
     for (int i = 0; i < TAPS; ++i) {
       float t = (float(i) + .5) / float(TAPS);
       vec2 delta = axis * (t * stepScale);
       // Snap the reconstructed ray to the actual depth texel.
-      vec2 uv = clamp(center + floor(delta * invTexel + .5) * texel, .5*texel, 1.-.5*texel);
-      float sampleZ = distanceAt(uv);
+      ivec2 samplePx = clamp(centerPx + ivec2(floor(delta * sizeF + .5)), ivec2(0), maxC);
+      vec2 uv = (vec2(samplePx) + .5) * texel;
+      float sampleZ = distanceAtPx(samplePx, maxC);
+      if (sampleZ <= clipPlanes.x * 1.001) {
+        axis = mat2(-.737369,.675490,-.675490,-.737369) * axis;
+        continue;
+      }
+      validTaps += 1.;
       vec3 v = (sampleZ - z) * ray + vec3((uv - center) * frustum.xy * sampleZ, 0.);
       float d2 = dot(v, v);
       float cosine = (dot(v, normal) - .002) * inversesqrt(d2 + .00001);
       sum += max(0., cosine - .09) * max(0., 1. - d2 * invR2);
       axis = mat2(-.737369,.675490,-.675490,-.737369) * axis;
     }
-    gl_FragColor.r = min(.42, sum * (2.35 / float(TAPS))) * (1. - smoothstep(.5*contactRange,contactRange,z));
+    gl_FragColor.r = min(.42, sum * (2.35 / max(1., validTaps))) * (1. - smoothstep(.5*contactRange,contactRange,z));
   }`
 
 // Interpolate only across compatible surfaces. A narrow foreground feature
 // with no matching half-resolution tap should receive no occlusion.
 export const bilateral = /* glsl */ `
   uniform sampler2D contact;
-  vec2 weightAO(vec2 uv, float z, float w) {
-    vec2 sampleAO = textureLod(contact, uv, 0.).rg;
+  vec2 weightAO(ivec2 coord, float z, float w) {
+    vec2 sampleAO = texelFetch(contact, coord, 0).rg;
     float dz = (sampleAO.g - z) / (.035 + .012 * z);
     return vec2(sampleAO.r, 1.) * w / (1. + dz * dz);
   }
   float obscurance(vec2 uv, float z) {
     if (z >= contactRange) return 0.;
-    vec2 size = vec2(textureSize(contact, 0));
-    vec2 pixel = uv * size - .5, f = fract(pixel);
-    vec2 base = (floor(pixel) + .5) / size;
-    vec2 totals = weightAO(base, z, (1.-f.x)*(1.-f.y))
-                + weightAO(base + vec2(1.,0.)/size, z, f.x*(1.-f.y))
-                + weightAO(base + vec2(0.,1.)/size, z, (1.-f.x)*f.y)
-                + weightAO(base + 1./size, z, f.x*f.y);
+    ivec2 sizeI = textureSize(contact, 0);
+    ivec2 maxC = sizeI - 1;
+    vec2 pixel = uv * vec2(sizeI) - .5, f = fract(pixel);
+    ivec2 base = ivec2(floor(pixel));
+    ivec2 c00 = clamp(base, ivec2(0), maxC);
+    ivec2 c10 = clamp(base + ivec2(1, 0), ivec2(0), maxC);
+    ivec2 c01 = clamp(base + ivec2(0, 1), ivec2(0), maxC);
+    ivec2 c11 = clamp(base + ivec2(1, 1), ivec2(0), maxC);
+    vec2 totals = weightAO(c00, z, (1.-f.x)*(1.-f.y))
+                + weightAO(c10, z, f.x*(1.-f.y))
+                + weightAO(c01, z, (1.-f.x)*f.y)
+                + weightAO(c11, z, f.x*f.y);
     return totals.x / max(.08, totals.y);
   }`

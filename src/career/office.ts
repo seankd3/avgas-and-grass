@@ -243,7 +243,7 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   block(boardStatic, paint(0x999999, 0.3), 0.043, 0.15, -0.6, 0.014, 0.03, 0.09)
   const squawk = sheet(board, 0.2, 0.275, 512, 704)
   layer(squawk.mesh, -0.02, -0.6, 0.04)
-  const slips: { mesh: T.Mesh; sheet: Sheet; id: string; base: T.Vector3 }[] = []
+  const slips: { mesh: T.Mesh; head: T.Mesh; sheet: Sheet; id: string; base: T.Vector3 }[] = []
   const slots = [0.205, -0.2].flatMap((y) => [0.255, -0.03, -0.315].map((z) => [y, z] as const))
   const notes: Sheet[] = []
 
@@ -307,10 +307,37 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
     c.fillText('RETURNS', 30, 46)
   })
 
-  // Merge all static shack geometry by material (collapsing ~42 meshes to ~10 draws).
+  // Merge all static shack geometry: fold solid-color paints by roughness bucket
+  // into vertex colors before bake() so ~14 separate untextured draws become ~4.
   for (let i = 0; i < 10; i++) block(shell, frame, 0.065 + i * 0.19, 0.145, 0, 0.009, 0.005, 4.66)
   mesh(shell, new T.CylinderGeometry(0.046, 0.158, 0.087, 16, 1, true), roof, 0.5, 2.46, 0.25)
   cylinder(shell, frame, 0.5, 2.59, 0.25, 0.019, 0.2)
+  {
+    const sharedByRoughness = new Map<number, T.MeshStandardMaterial>()
+    shell.traverse((o) => {
+      if (!(o instanceof T.Mesh) || !(o.material instanceof T.MeshStandardMaterial)) return
+      const m = o.material
+      if (m.map || m.transparent || m.emissiveIntensity > 0 || m.metalness > 0) return
+      const rKey = Math.round(m.roughness * 3)
+      let shared = sharedByRoughness.get(rKey)
+      if (!shared) {
+        shared = new T.MeshStandardMaterial({ color: 0xffffff, roughness: rKey / 3, vertexColors: true })
+        sharedByRoughness.set(rKey, shared)
+      }
+      const pos = o.geometry.getAttribute('position')
+      if (pos && !o.geometry.getAttribute('color')) {
+        const col = new Float32Array(pos.count * 3)
+        const { r, g: gr, b } = m.color
+        for (let k = 0; k < pos.count; k++) {
+          col[k * 3] = r
+          col[k * 3 + 1] = gr
+          col[k * 3 + 2] = b
+        }
+        o.geometry.setAttribute('color', new T.BufferAttribute(col, 3))
+      }
+      o.material = shared
+    })
+  }
   bake(shell, true)
   for (const child of shell.children) if ((child as T.Mesh).material === glass) child.castShadow = false
 
@@ -381,7 +408,7 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
         const head = new T.Mesh(new T.SphereGeometry(0.009, 8, 6), paint([0xc0302a, 0x2a6ac0, 0xe0c020, 0x30a050][job.serial % 4], 0.4))
         head.position.set(0, 0.16, 0.012)
         sh.mesh.add(head)
-        slips.push({ mesh: sh.mesh, sheet: sh, id: job.id, base: sh.mesh.position.clone() })
+        slips.push({ mesh: sh.mesh, head, sheet: sh, id: job.id, base: sh.mesh.position.clone() })
       })
     }
     if (all || what.calendar) cal.draw((c) => print.calendar(c, career.state.minutes))
@@ -419,6 +446,7 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   for (const node of [g, interior, board, counter, clock]) {
     node.matrixAutoUpdate = false
   }
+  board.matrixWorldAutoUpdate = false
   for (const node of [shell, sign, lamp, bulb, light]) {
     node.matrixAutoUpdate = false
     node.matrixWorldAutoUpdate = false
@@ -445,8 +473,12 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
       const slip = slips.find((s) => s.mesh === o)
       if (slip) slip.mesh.position.x += 0.025 // lift the slip off the cork
       else if (o && fixed.some((f) => f.object === o)) o.scale.setScalar(1.03)
+      board.updateMatrixWorld(true)
     },
-    refresh,
+    refresh(career: Career, all = false, what: Partial<Record<'board' | 'money' | 'log' | 'plane' | 'memory' | 'calendar', boolean>> = {}) {
+      refresh(career, all, what)
+      board.updateMatrixWorld(true)
+    },
     update(minutes: number, isDark: boolean, cameraPos?: T.Vector3) {
       let visible = true
       if (cameraPos) {
@@ -454,9 +486,15 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
           dz = cameraPos.z - origin.z
         const d2 = dx * dx + dz * dz
         visible = d2 < 2600 ** 2
-        shell.visible = sign.visible = lamp.visible = bulb.visible = visible
-        interior.visible = d2 < 85 ** 2
+        shell.visible = sign.visible = visible
+        lamp.visible = bulb.visible = d2 < 60 ** 2
+        interior.visible = d2 < 65 ** 2
+        const close = d2 < 32 ** 2
+        counter.visible = clock.visible = close
+        const pinsVisible = d2 < 18 ** 2
+        for (let i = 0; i < slips.length; i++) slips[i].head.visible = pinsVisible
       }
+      interior.matrixWorldAutoUpdate = interior.visible
       const on = isDark ? 1 : 0
       // Keep porch light visibility tied only to isDark so distance culling never shifts scene light count.
       light.visible = isDark

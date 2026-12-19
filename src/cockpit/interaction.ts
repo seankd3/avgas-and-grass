@@ -127,6 +127,7 @@ export class CockpitControls {
     const outline = new T.Group()
     for (const child of part.children) outline.add(new T.Mesh((child as T.Mesh).geometry, this.rim))
     outline.visible = false
+    outline.matrixWorldAutoUpdate = false
     part.add(outline)
     const hold =
       key === 'trim'
@@ -187,6 +188,7 @@ export class CockpitControls {
       const outline = new T.Mesh(new T.ShapeGeometry(shape), gold)
       outline.position.copy(center)
       outline.visible = false
+      outline.matrixWorldAutoUpdate = false
       parent.add(outline)
       return outline
     }
@@ -265,10 +267,15 @@ export class CockpitControls {
 
   private select(next?: Target) {
     if (next === this.selected) return
-    if (this.selected) this.selected.outline.visible = false
+    if (this.selected) {
+      this.selected.outline.visible = false
+      this.selected.outline.matrixWorldAutoUpdate = false
+    }
     this.selected = next
     if (next) {
       next.outline.visible = true
+      next.outline.matrixWorldAutoUpdate = true
+      next.outline.updateMatrixWorld(true)
       this.rim.uniforms.glow.value = 0.35
       if (this.navigationRim) this.navigationRim.opacity = 0.35
     }

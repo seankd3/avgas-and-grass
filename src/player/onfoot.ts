@@ -278,17 +278,13 @@ export async function onFoot(d: Deps) {
   function register(id: string, kind: I.Kind, spec: Spec, model: T.Object3D): Item {
     const mesh = new T.Group()
     mesh.add(model)
-    // Each placed item gets its own copy of its materials so it can glow when looked at.
-    const copies = new Map<T.Material, T.MeshStandardMaterial>()
+    // Keep shared materials until an item is actually hovered so ground clutter
+    // doesn't split material batches or thrash program/uniform uploads.
     mesh.traverse((o) => {
       const m = o as T.Mesh
       if (!m.isMesh) return
-      const src = m.material as T.MeshStandardMaterial
-      if (!copies.has(src)) copies.set(src, src.clone())
-      m.material = copies.get(src)!
       m.castShadow = m.receiveShadow = true
     })
-    const glow = [...copies.values()]
     const item: Item = {
       id,
       kind,
@@ -298,17 +294,41 @@ export async function onFoot(d: Deps) {
       fuel: kind === 'jerrycan' ? canCapacity : 0,
       gun: kind === 'shotgun' || kind === 'revolver' ? newGun(kind) : null,
       mesh,
-      glow,
-      glowBase: glow.map((m) => m.emissive.clone()),
+      glow: [],
+      glowBase: [],
       collected: false,
       reported: [NaN, NaN],
     }
     items.set(id, item)
     return item
   }
+  function ensureGlow(it: Item) {
+    if (it.glow.length) return
+    const copies = new Map<T.Material, T.MeshStandardMaterial>()
+    it.mesh.traverse((o) => {
+      const m = o as T.Mesh
+      if (!m.isMesh) return
+      const src = m.material as T.MeshStandardMaterial
+      if (!copies.has(src)) copies.set(src, src.clone())
+      m.material = copies.get(src)!
+    })
+    it.glow = [...copies.values()]
+    it.glowBase = it.glow.map((m) => m.emissive.clone())
+  }
   function discard(it: Item) {
     take(it)
-    it.mesh.traverse((o) => (o as T.Mesh).geometry?.dispose())
+    it.mesh.traverse((o) => {
+      const m = o as T.Mesh
+      if (!m.isMesh) return
+      m.geometry?.dispose()
+      if (it.kind === 'freight') {
+        const mat = m.material as T.MeshStandardMaterial
+        if (mat && !it.glow.includes(mat)) {
+          for (const t of [mat.map, mat.emissiveMap]) t?.dispose()
+          mat.dispose()
+        }
+      }
+    })
     for (const m of it.glow) {
       // Freight tags are drawn on canvases of their own.
       if (it.kind === 'freight') for (const t of [m.map, m.emissiveMap]) t?.dispose()
@@ -336,6 +356,7 @@ export async function onFoot(d: Deps) {
     item.place = 'cargo'
     item.slot = slot
     item.mesh.visible = true
+    item.mesh.matrixWorldAutoUpdate = true
     fit.cargo.add(item.mesh)
     item.mesh.position.copy(fit.slot(slot))
     const c = item.spec
@@ -920,8 +941,13 @@ export async function onFoot(d: Deps) {
     }
     const cam = d.camera.position
     tarp.visible = cam.distanceToSquared(tarp.position) < 400 ** 2
+    tarp.matrixWorldAutoUpdate = tarp.visible
     for (const it of items.values()) {
-      if (it.place === 'world') it.mesh.visible = cam.distanceToSquared(it.mesh.position) < 140 ** 2
+      if (it.place === 'world') {
+        const vis = cam.distanceToSquared(it.mesh.position) < 80 ** 2
+        it.mesh.visible = vis
+        it.mesh.matrixWorldAutoUpdate = vis
+      }
     }
     if (!walking) {
       fx.setArmed(false)
@@ -1158,7 +1184,10 @@ export async function onFoot(d: Deps) {
     }
     if (activeId) {
       const cur = items.get(activeId)
-      if (cur) for (const m of cur.glow) m.emissive?.setRGB(glow, glow * 0.85, glow * 0.6)
+      if (cur) {
+        ensureGlow(cur)
+        for (const m of cur.glow) m.emissive?.setRGB(glow, glow * 0.85, glow * 0.6)
+      }
     }
     lastGlowId = activeId
     const f = focus

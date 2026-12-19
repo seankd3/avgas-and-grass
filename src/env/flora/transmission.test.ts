@@ -36,8 +36,9 @@ it('dims brush and hardwood transmission with the direct beam under a full deck'
     const shader = { ...T.ShaderLib.basic, uniforms: {} } as T.WebGLProgramParametersWithUniforms
     mat.onBeforeCompile(shader, {} as T.WebGLRenderer)
     expect(shader.vertexShader).toContain('leafGlow')
+    expect(shader.vertexShader).toContain('wxVertDirect=wxDirect(cameraPosition+wxRay);')
     expect(shader.fragmentShader).toContain('#define LEAF_TRANSMISSION')
-    expect(shader.fragmentShader).toContain('float cloud = wxDirect(cameraPosition+wxRay);')
+    expect(shader.fragmentShader).toContain('float cloud = wxVertDirect;')
     expect(shader.fragmentShader).toContain('leafGlow * wxSolar * cloud')
     return shader
   })

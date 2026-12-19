@@ -7,7 +7,7 @@ import { plantPacked, size, STEM_STRIDE, crownRange } from './plant'
 export { flyway, crownRange, size as plotSize } from './plant'
 
 const rootSink = 0.28
-const CELL_PLOTS = 3
+const CELL_PLOTS = 4
 const CELL_SIZE = size * CELL_PLOTS
 const INITIAL_CAPACITY = 2048
 const MAX_FREE_MESHES = 24
@@ -429,7 +429,15 @@ export function streamStands(
           if (!mesh) continue
           const { center, radius } = cell.sphere
           const limit = crownRange + radius + (mesh.visible ? 48 : 0)
-          mesh.visible = center.distanceToSquared(p) <= limit * limit
+          const d2 = center.distanceToSquared(p)
+          const visible = d2 <= limit * limit
+          mesh.visible = visible
+          if (visible) {
+            // Coarse front-to-back bands inside [2, 2.6] so near stands populate
+            // Early-Z before distant ones while staying inside the foliage bucket.
+            const band = d2 < 90000 ? 0 : d2 < 810000 ? 1 : d2 < 4840000 ? 2 : 3
+            mesh.renderOrder = 2 + band * 0.2
+          }
         }
       }
     },

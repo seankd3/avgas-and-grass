@@ -67,16 +67,19 @@ export const windSea = /* glsl */ `
     if(sector>.99) return swellTrain(q,axes.zw);
     return mix(swellTrain(q,axes.xy),swellTrain(q,axes.zw),sector);
   }
+  float waterLod(vec2 dx, vec2 dy){
+    return .5 * log2(max(1e-12, max(dot(dx, dx), dot(dy, dy)))) + 9.;
+  }
   vec4 swellTrainGrad(vec2 p, vec2 dx, vec2 dy, vec2 dir){
     vec2 sc = vec2(.0047,.018);
-    vec4 h = textureGrad(waves,along(p,dir)*sc,along(dx,dir)*sc,along(dy,dir)*sc)-.5;
+    vec4 h = textureLod(waves,along(p,dir)*sc,waterLod(along(dx,dir)*sc,along(dy,dir)*sc))-.5;
     h.rg = h.r*vec2(dir.y,-dir.x)*.54 + h.g*dir;
     return h;
   }
   vec4 breakersGrad(vec2 p, vec2 dx, vec2 dy){
     vec2 q = p-windDrift*.24;
     // Refract the two periodic trains around longer, irregular swells.
-    q += (textureGrad(field,(p-windDrift*.08)*.0028,dx*.0028,dy*.0028).gb-.5)*6.;
+    q += (textureLod(field,(p-windDrift*.08)*.0028,waterLod(dx*.0028,dy*.0028)).gb-.5)*6.;
     if(sector<.01) return swellTrainGrad(q,dx,dy,axes.xy);
     if(sector>.99) return swellTrainGrad(q,dx,dy,axes.zw);
     return mix(swellTrainGrad(q,dx,dy,axes.xy),swellTrainGrad(q,dx,dy,axes.zw),sector);

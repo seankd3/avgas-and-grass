@@ -62,30 +62,39 @@ function webbing() {
 }
 
 export function kneeboard(parent: T.Group) {
-  const strap = new T.MeshStandardMaterial({ color: 0x282521, roughness: 0.94, fog: false })
   const alloy = new T.MeshStandardMaterial({ color: 0xb6b5a8, roughness: 0.42, metalness: 0.45, fog: false })
+  const matte = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, fog: false })
+  const tint = (m: T.Mesh, hex: number) => {
+    const c = new T.Color(hex)
+    const n = m.geometry.attributes.position.count
+    const buf = new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) {
+      buf[i * 3] = c.r
+      buf[i * 3 + 1] = c.g
+      buf[i * 3 + 2] = c.b
+    }
+    m.geometry.setAttribute('color', new T.BufferAttribute(buf, 3))
+    return m
+  }
   const board = group(parent)
   board.name = 'Kneeboard'
   const fixed = group(board)
-  const leather = new T.MeshStandardMaterial({ color: 0x613a25, roughness: 0.75, fog: false })
-  const thread = new T.MeshStandardMaterial({ color: 0xb09b71, fog: false })
-  mesh(fixed, new RoundedBoxGeometry(0.236, 0.306, 0.012, 2, 0.005), leather)
+  tint(mesh(fixed, new RoundedBoxGeometry(0.236, 0.306, 0.012, 2, 0.005), matte), 0x613a25)
   for (const side of [-1, 1]) {
     for (let i = -21; i <= 21; i++) {
-      box(fixed, thread, side * 0.113, i * 0.0068, 0.006, 0.001, 0.004, 0.0006)
+      tint(box(fixed, matte, side * 0.113, i * 0.0068, 0.006, 0.001, 0.004, 0.0006), 0xb09b71)
     }
     rod(fixed, alloy, [side * 0.043, 0.144, 0.009], [side * 0.043, 0.144, 0.017], 0.004)
   }
   // Nickel spring clip, stacked pages and the pencil in the side loops.
-  box(fixed, thread, 0, -0.003, 0.007, 0.218, 0.272, 0.002).rotation.z = -0.012
+  tint(box(fixed, matte, 0, -0.003, 0.007, 0.218, 0.272, 0.002), 0xb09b71).rotation.z = -0.012
   rod(fixed, alloy, [-0.052, 0.144, 0.014], [0.052, 0.144, 0.014], 0.005)
   box(fixed, alloy, 0, 0.133, 0.013, 0.088, 0.019, 0.003).rotation.x = 0.28
-  rod(fixed, strap, [-0.046, 0.123, 0.011], [0.046, 0.123, 0.011], 0.002)
-  const wood = new T.MeshStandardMaterial({ color: 0xd7932c, fog: false })
-  rod(fixed, wood, [0.119, -0.059, 0.01], [0.119, 0.095, 0.01], 0.0042, 0.0042, 6)
-  rod(fixed, thread, [0.119, -0.073, 0.01], [0.119, -0.059, 0.01], 0.0008, 0.0042)
+  tint(rod(fixed, matte, [-0.046, 0.123, 0.011], [0.046, 0.123, 0.011], 0.002), 0x282521)
+  tint(rod(fixed, matte, [0.119, -0.059, 0.01], [0.119, 0.095, 0.01], 0.0042, 0.0042, 6), 0xd7932c)
+  tint(rod(fixed, matte, [0.119, -0.073, 0.01], [0.119, -0.059, 0.01], 0.0008, 0.0042), 0xb09b71)
   rod(fixed, alloy, [0.119, 0.091, 0.01], [0.119, 0.101, 0.01], 0.0044)
-  for (const y of [-0.035, 0.062]) box(fixed, leather, 0.118, y, 0.01, 0.014, 0.018, 0.012)
+  for (const y of [-0.035, 0.062]) tint(box(fixed, matte, 0.118, y, 0.01, 0.014, 0.018, 0.012), 0x613a25)
   bake(fixed, true)
 
   // The tab is its own named mesh so the stow binding never takes the paper's taps.

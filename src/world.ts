@@ -68,7 +68,7 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
     update(camera: T.Camera, focus: T.Vector3) {
       const seconds = performance.now() * 0.001
       grass(camera.position)
-      ground(camera.position)
+      ground(camera.position, focus)
       places(camera.position)
       wild.update(camera.position)
       light(focus)

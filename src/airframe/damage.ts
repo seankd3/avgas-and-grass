@@ -64,6 +64,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       const arr = pos.array as Float32Array
       const normals = g.getAttribute('normal') as T.BufferAttribute | undefined
       const moved = new Set<number>()
+      const idx = g.index
       for (let i = 0; i < pos.count; i++) {
         const x = arr[i * 3] - centre.x,
           y = arr[i * 3 + 1] - centre.y,
@@ -77,11 +78,11 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
         arr[i * 3] += push.x * k + fold * 0.3 * depth * w * push.y
         arr[i * 3 + 1] += push.y * k + fold * 0.3 * depth * w * push.z
         arr[i * 3 + 2] += push.z * k + fold * 0.3 * depth * w * push.x
-        moved.add(i - (i % 3))
+        moved.add(idx ? i : i - (i % 3))
       }
       if (!moved.size) continue
       pos.needsUpdate = true
-      if (normals && !g.index)
+      if (normals && !idx) {
         for (const t of moved) {
           a.fromArray(arr, t * 3)
           b.fromArray(arr, t * 3 + 3)
@@ -89,7 +90,31 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
           v.subVectors(b, a).cross(c.sub(a)).normalize()
           for (let j = 0; j < 3; j++) normals.setXYZ(t + j, v.x, v.y, v.z)
         }
-      if (normals) normals.needsUpdate = true
+        normals.needsUpdate = true
+      } else if (normals && idx) {
+        // Recompute normals only on vertices inside the dent, leaving untouched
+        // analytic seam normals across the rest of the baked paint mesh intact.
+        for (const vi of moved) normals.setXYZ(vi, 0, 0, 0)
+        for (let k = 0; k < idx.count; k += 3) {
+          const i0 = idx.getX(k), i1 = idx.getX(k + 1), i2 = idx.getX(k + 2)
+          if (!moved.has(i0) && !moved.has(i1) && !moved.has(i2)) continue
+          a.fromArray(arr, i0 * 3)
+          b.fromArray(arr, i1 * 3)
+          c.fromArray(arr, i2 * 3)
+          v.subVectors(b, a).cross(c.sub(a))
+          if (moved.has(i0)) normals.setXYZ(i0, normals.getX(i0) + v.x, normals.getY(i0) + v.y, normals.getZ(i0) + v.z)
+          if (moved.has(i1)) normals.setXYZ(i1, normals.getX(i1) + v.x, normals.getY(i1) + v.y, normals.getZ(i1) + v.z)
+          if (moved.has(i2)) normals.setXYZ(i2, normals.getX(i2) + v.x, normals.getY(i2) + v.y, normals.getZ(i2) + v.z)
+        }
+        for (const vi of moved) {
+          v.set(normals.getX(vi), normals.getY(vi), normals.getZ(vi))
+          if (v.lengthSq() > 0) {
+            v.normalize()
+            normals.setXYZ(vi, v.x, v.y, v.z)
+          }
+        }
+        normals.needsUpdate = true
+      }
       g.computeBoundingSphere()
       reshape(s.mesh)
     }

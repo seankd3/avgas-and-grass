@@ -70,7 +70,10 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
   })
   const wxSlabRel = new T.Vector2(), wxViewY = new T.Vector3()
   const finish = new T.ShaderMaterial({
-    ...screen, toneMapped: true, fragmentShader: cameraImage(taau),
+    ...screen,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 1., 1.); }',
+    toneMapped: true,
+    fragmentShader: cameraImage(taau),
     defines: { CAMERA_HDR: 1, MOTION: motion },
     uniforms: {
       ...shared, ...history?.shared, frame: { value: world.texture }, contact: { value: contact.texture },
@@ -109,6 +112,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
     intensity: number,
     clouds?: VolumetricClouds,
     onPass?: (name: 'postAo' | 'postBloom' | 'postFinish') => void,
+    onBeforeFinish?: () => boolean,
   ) {
     shared.contactRange.value = Math.min(130, (visibility.get(camera) ?? Infinity) * .4)
     clipPlanes.set(camera.near, camera.far)
@@ -167,8 +171,16 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       pass(bright, close)
       pass(blur, wide)
       if (history) finish.uniforms.frame.value = history.accumulate(camera, cockpit, pass)
-      onPass?.('postFinish')
-      pass(finish, null)
+      const maskedFinish = onBeforeFinish?.() ?? false
+      finish.depthTest = maskedFinish
+      finish.depthFunc = maskedFinish ? T.EqualDepth : T.LessEqualDepth
+      try {
+        onPass?.('postFinish')
+        pass(finish, null)
+      } finally {
+        finish.depthTest = false
+        finish.depthFunc = T.LessEqualDepth
+      }
     } finally {
       renderer.autoClear = prevClear
     }

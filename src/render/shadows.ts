@@ -56,32 +56,41 @@ export function casterMaterial(side: T.Side) {
 }
 
 export function batchCasters(body: T.Group) {
-  const groups = new Map<T.Side, T.Mesh[]>()
+  const casterGroups = new Map<T.Side, T.Mesh[]>()
+  const depthGroups = new Map<T.Side, T.Mesh[]>()
   for (const mesh of body.children) {
-    if (!(mesh instanceof T.Mesh) || !mesh.castShadow || mesh.geometry.index ||
+    if (!(mesh instanceof T.Mesh) || mesh.geometry.index ||
         !mesh.visible || !canBatchDepth(mesh.material)) continue
     const side = mesh.material.side as T.Side
-    if (!groups.has(side)) groups.set(side, [])
-    groups.get(side)!.push(mesh)
+    const target = mesh.castShadow ? casterGroups : depthGroups
+    if (!target.has(side)) target.set(side, [])
+    target.get(side)!.push(mesh)
   }
-  for (const [side, meshes] of groups) {
-    if (meshes.length < 2) continue
-    const count = meshes.reduce((sum, m) => sum + m.geometry.attributes.position.count, 0)
-    const xyz = new Float32Array(3 * count)
-    let start = 0
-    for (const mesh of meshes) {
-      const position = mesh.geometry.attributes.position
-      xyz.set(position.array, start)
-      start += position.count * 3
-      mesh.castShadow = false
+  const build = (groups: Map<T.Side, T.Mesh[]>, cast: boolean, minCount: number) => {
+    for (const [side, meshes] of groups) {
+      if (meshes.length < minCount) continue
+      const count = meshes.reduce((sum, m) => sum + m.geometry.attributes.position.count, 0)
+      const xyz = new Float32Array(3 * count)
+      let start = 0
+      for (const mesh of meshes) {
+        const position = mesh.geometry.attributes.position
+        xyz.set(position.array, start)
+        start += position.count * 3
+        if (cast) mesh.castShadow = false
+      }
+      const geometry = new T.BufferGeometry()
+      geometry.setAttribute('position', new T.BufferAttribute(xyz, 3))
+      geometry.computeBoundingSphere()
+      const caster = new T.Mesh(geometry, casterMaterial(side))
+      caster.renderOrder = -1
+      caster.castShadow = cast
+      caster.layers.set(casterLayer)
+      body.add(caster)
     }
-    const geometry = new T.BufferGeometry()
-    geometry.setAttribute('position', new T.BufferAttribute(xyz, 3))
-    geometry.computeBoundingSphere()
-    const caster = new T.Mesh(geometry, casterMaterial(side))
-    caster.renderOrder = -1
-    caster.castShadow = true
-    caster.layers.set(casterLayer)
-    body.add(caster)
   }
+  build(casterGroups, true, 2)
+  // Static opaque non-shadow-casters (instrument fascia, floorboards, belly/side skins)
+  // still participate in cabin depth prepass and the eroded world occluder mask without
+  // altering the shadow map.
+  build(depthGroups, false, 1)
 }

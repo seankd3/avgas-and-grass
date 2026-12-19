@@ -92,6 +92,10 @@ export function createPipeline(
   scene.add(nearSun, nearSun.target)
   const maskWorld = !settings.temporal ? cabinMask(aircraft) : undefined
   if (maskWorld) scene.add(maskWorld.mesh)
+  let hasCasters = false
+  aircraft.traverse(o => {
+    if (o.layers.isEnabled(casterLayer)) hasCasters = true
+  })
   const direction = new T.Vector3()
   const buffer = new T.Vector2()
   let warmed = false
@@ -247,12 +251,12 @@ export function createPipeline(
         clouds.volumetric.renderSky(renderer, camera, post.world.width, post.world.height)
         clouds.setDeferredPrecip(true)
       }
-      if (post) renderer.setRenderTarget(post.world)
-      post?.history?.begin(camera, cockpit)
       // Only mask the world. Reflections, cockpit shadows and the cabin itself
       // must never inherit it. Temporal history needs the entire moving view.
       if (maskWorld && cockpit && post)
-        maskWorld.mesh.visible = maskWorld.update(camera, direction, post.world.width, post.world.height)
+        maskWorld.mesh.visible = maskWorld.prepare(renderer, scene, camera, direction, post.world.width, post.world.height)
+      if (post) renderer.setRenderTarget(post.world)
+      post?.history?.begin(camera, cockpit)
       renderer.render(scene, camera)
       if (maskWorld) maskWorld.mesh.visible = false
       if (strength > 0) {
@@ -295,7 +299,48 @@ export function createPipeline(
         }
         cockpitShadowDone = true
       }
-      post?.render(camera, cockpit, direction, sun.intensity, clouds?.volumetric, onPhase)
+      let preDepthDone = false
+      const preDepthFinish =
+        cockpit && post && hasCasters
+          ? () => {
+              if (airborne && !shifted) {
+                offset.copy(aircraft.position)
+                translateCabin(-1)
+                shifted = true
+              }
+              lens.position.copy(camera.position)
+              if (airborne) lens.position.sub(offset)
+              lens.quaternion.copy(camera.quaternion)
+              lens.fov = camera.fov
+              lens.aspect = camera.aspect
+              lens.zoom = camera.zoom
+              lens.view = camera.view?.enabled ? { ...camera.view } : null
+              lens.near = cabinNear
+              lens.far = cabinFar
+              lens.layers.set(casterLayer)
+              lens.updateProjectionMatrix()
+              lens.updateMatrixWorld()
+              const prevBg = scene.background
+              const prevUpd = scene.matrixWorldAutoUpdate
+              const prevShad = shadowMap?.autoUpdate
+              scene.background = null
+              scene.matrixWorldAutoUpdate = false
+              if (shadowMap) shadowMap.autoUpdate = false
+              renderer.setRenderTarget(null)
+              renderer.clear?.(true, true, false)
+              onPhase?.('cockpit')
+              try {
+                renderer.render(scene, lens)
+              } finally {
+                if (shadowMap && prevShad !== undefined) shadowMap.autoUpdate = prevShad
+                scene.matrixWorldAutoUpdate = prevUpd
+                scene.background = prevBg
+              }
+              preDepthDone = true
+              return true
+            }
+          : undefined
+      post?.render(camera, cockpit, direction, sun.intensity, clouds?.volumetric, onPhase, preDepthFinish)
       if (post && clouds) clouds.renderDeferredPrecip(renderer, camera, post.world.depthTexture!)
       if (!cockpit && !hands) return
       if (hands) {
@@ -323,18 +368,26 @@ export function createPipeline(
         lens.quaternion.copy(camera.quaternion)
         lens.aspect = camera.aspect
         lens.fov = fov
+        lens.zoom = 1
+        lens.view = null
       }
       close.layers.set(cabin)
-      if (cockpit) close.layers.enable(casterLayer)
+      if (cockpit && !preDepthDone) close.layers.enable(casterLayer)
       close.near = cabinNear
       close.far = cabinFar
       close.updateProjectionMatrix()
-      renderer.autoClearColor = false
+      const prevAutoClear = renderer.autoClear
+      if (preDepthDone) renderer.autoClear = false
+      else renderer.autoClearColor = false
       scene.background = null
       scene.matrixWorldAutoUpdate = false
       if (cockpitShadowDone && shadowMap) shadowMap.autoUpdate = false
       onPhase?.('cockpit')
-      renderer.render(scene, close)
+      try {
+        renderer.render(scene, close)
+      } finally {
+        if (preDepthDone) renderer.autoClear = prevAutoClear
+      }
       if (cockpit) {
         if (nearSun.shadow.autoUpdate) {
           lastNearPos.copy(nearSun.target.position)
@@ -428,8 +481,9 @@ export function createPipeline(
         await renderer.compileAsync(foreground, camera, scene)
       }
 
-      // 4. Post fullscreen quad shaders
+      // 4. Post fullscreen quad shaders and eroded cockpit mask passes
       await post?.precompile?.()
+      await maskWorld?.precompile(renderer)
     } finally {
       for (let i = 0; i < nodes.length; i++) nodes[i].layers.mask = masks[i]
       nodes.length = masks.length = 0

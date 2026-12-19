@@ -285,7 +285,7 @@ export function instrumentPanel(
   front.position.copy(panel.position)
   front.rotation.copy(panel.rotation)
   const { geometry, map } = fascia()
-  const fasciaMesh = mesh(
+  mesh(
     front,
     geometry,
     new T.MeshStandardMaterial({
@@ -300,7 +300,6 @@ export function instrumentPanel(
       fog: false,
     }),
   )
-  fasciaMesh.material.userData.convexOccluder = true
   const update = gauges(panel, front, m)
   // A machined rebate around the existing lens. Its inner edge stays
   // outside the 46 mm dial radius, including the two setting knobs.

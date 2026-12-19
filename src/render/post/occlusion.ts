@@ -21,38 +21,54 @@ export const occlusion = depth + /* glsl */ `
   uniform vec4 frustum;
   varying vec2 vUv;
 
+  float linearAt(ivec2 tc, float zScale) {
+    float d = texelFetch(sceneDepth, tc, 0).r;
+    return clipPlanes.x / (1. + d * zScale);
+  }
+
   // Choose the nearer slope on either side of a silhouette. Reconstruct
   // differences directly to avoid subtracting distant world positions.
-  vec3 slope(vec2 uv, vec2 stepUV, vec3 ray, float z) {
-    float a = distanceAt(uv + stepUV), b = distanceAt(uv - stepUV);
+  vec3 slope(ivec2 c, ivec2 stepPx, ivec2 maxCoord, vec2 stepUV, vec3 ray, float z, float zScale) {
+    float a = linearAt(clamp(c + stepPx, ivec2(0), maxCoord), zScale);
+    float b = linearAt(clamp(c - stepPx, ivec2(0), maxCoord), zScale);
     bool forward = abs(a - z) <= abs(b - z);
     float s = forward ? a : b;
     return vec3(stepUV * frustum.xy * s, 0.) + ray * (forward ? s - z : z - s);
   }
 
   void main() {
-    vec2 center = (floor(vUv / texel) + .5) * texel;
-    float z = distanceAt(center);
+    ivec2 depthSize = textureSize(sceneDepth, 0);
+    ivec2 maxCoord = depthSize - 1;
+    ivec2 c = clamp(ivec2(floor(vUv / texel)), ivec2(0), maxCoord);
+    float rawD = texelFetch(sceneDepth, c, 0).r;
+    // Pixels pre-masked at depth 0 sit deep inside the opaque cockpit (>80 px
+    // from any silhouette edge) and are never read by unmasked neighbours.
+    if (rawD <= 0.) {
+      gl_FragColor = vec4(0., 0., 0., 1.);
+      return;
+    }
+    float zScale = clipPlanes.x / clipPlanes.y - 1.;
+    float z = clipPlanes.x / (1. + rawD * zScale);
     gl_FragColor = vec4(0., z, 0., 1.);
     if (z >= contactRange) return;
+    vec2 center = (vec2(c) + .5) * texel;
     vec3 ray = vec3(center * frustum.xy + frustum.zw, -1.);
-    vec3 normal = normalize(cross(slope(center, vec2(texel.x, 0.), ray, z),
-                                  slope(center, vec2(0., texel.y), ray, z)));
+    vec3 normal = normalize(cross(slope(c, ivec2(1, 0), maxCoord, vec2(texel.x, 0.), ray, z, zScale),
+                                  slope(c, ivec2(0, 1), maxCoord, vec2(0., texel.y), ray, z, zScale)));
     // Fixed golden-angle spiral. No per-frame jitter or temporal history.
     // Cap the footprint near the eye so fine contacts still get samples.
     float radius = min(1.65, ${contactRadius}. * texel.y * frustum.y * z);
     float invR2 = 1. / (radius * radius);
-    vec2 stepScale = (radius / z) / frustum.xy;
-    vec2 invTexel = 1. / texel;
+    vec2 pixScale = ((radius / z) / frustum.xy) / texel;
+    vec2 uvStep = texel * frustum.xy;
     vec2 axis = vec2(.8,.6);
     float sum = 0.;
     for (int i = 0; i < TAPS; ++i) {
       float t = (float(i) + .5) / float(TAPS);
-      vec2 delta = axis * (t * stepScale);
-      // Snap the reconstructed ray to the actual depth texel.
-      vec2 uv = clamp(center + floor(delta * invTexel + .5) * texel, .5*texel, 1.-.5*texel);
-      float sampleZ = distanceAt(uv);
-      vec3 v = (sampleZ - z) * ray + vec3((uv - center) * frustum.xy * sampleZ, 0.);
+      ivec2 off = ivec2(floor(axis * (t * pixScale) + .5));
+      ivec2 tc = clamp(c + off, ivec2(0), maxCoord);
+      float sampleZ = linearAt(tc, zScale);
+      vec3 v = (sampleZ - z) * ray + vec3(vec2(tc - c) * uvStep * sampleZ, 0.);
       float d2 = dot(v, v);
       float cosine = (dot(v, normal) - .002) * inversesqrt(d2 + .00001);
       sum += max(0., cosine - .09) * max(0., 1. - d2 * invR2);

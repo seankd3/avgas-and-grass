@@ -136,6 +136,20 @@ it('keeps cutouts and non-depth-writing surfaces out of opaque cabin depth', () 
   expect(body.children.every(o => o.castShadow && !o.layers.isEnabled(casterLayer))).toBe(true)
 })
 
+it('adds non-shadow-casting static opaque panels to casterLayer depth without altering shadows', () => {
+  const body = new T.Group()
+  const fascia = new T.Mesh(new T.PlaneGeometry().toNonIndexed(), new T.MeshStandardMaterial())
+  fascia.castShadow = false
+  body.add(fascia)
+  batchCasters(body)
+  const proxies = body.children.filter(o => o.layers.isEnabled(casterLayer)) as T.Mesh[]
+  expect(proxies).toHaveLength(1)
+  expect(proxies[0].castShadow).toBe(false)
+  expect(proxies[0].geometry.attributes.position.count).toBe(fascia.geometry.attributes.position.count)
+  expect((proxies[0].material as T.Material).colorWrite).toBe(false)
+  expect(fascia.castShadow).toBe(false)
+})
+
 it('uses the current local cabin transform at altitude, restoring world space on failure and descent', () => {
   const scene = new T.Scene(), sun = new T.DirectionalLight(), camera = new T.PerspectiveCamera()
   const plane = new T.Group(), panel = new T.Mesh()
@@ -317,6 +331,55 @@ it('renders the cockpit shadow before postFinish so postFinish and cabin share o
     'scene:null:shadowAuto=false:clear=true',
   ])
   expect(renderer.shadowMap.autoUpdate).toBe(true)
+  expect(renderer.autoClear).toBe(true)
+  pipeline.dispose()
+})
+
+it('runs casterLayer depth before postFinish with EqualDepth and skips redrawing casterLayer in cabin', () => {
+  const scene = new T.Scene(), plane = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
+  const caster = new T.Mesh(new T.BoxGeometry(), new T.MeshBasicMaterial({ colorWrite: false }))
+  caster.layers.set(casterLayer)
+  plane.add(caster)
+  scene.add(plane, sun, sun.target)
+  sun.position.set(0, 0, -115)
+  const camera = new T.PerspectiveCamera(72, 1.6, 0.045, 17000)
+  let bound: T.WebGLRenderTarget | null = null
+  const events: string[] = []
+  const renderer = {
+    autoClear: true,
+    autoClearColor: true,
+    extensions: { get: () => true },
+    getContext: () => ({ getInternalformatParameter: () => new Int32Array([4, 2]) }),
+    getDrawingBufferSize: (size: T.Vector2) => size.set(1920, 1080),
+    getPixelRatio: () => 1,
+    setRenderTarget: (target: T.WebGLRenderTarget | null) => { bound = target },
+    getRenderTarget: () => bound,
+    clear: () => { events.push(`clear:${bound === null ? 'null' : 'offscreen'}`) },
+    clearDepth: () => {},
+    shadowMap: { enabled: true, autoUpdate: true, needsUpdate: false },
+    render(obj: T.Object3D, cam?: T.Camera) {
+      if (obj === scene) {
+        const layers = cam?.layers.mask ?? 0
+        if (bound === null && layers === (1 << casterLayer)) {
+          events.push(`preDepth:null:autoClear=${renderer.autoClear}`)
+        } else if (bound === null && (layers & (1 << 1))) {
+          events.push(`cabin:null:hasCaster=${Boolean(layers & (1 << casterLayer))}:autoClear=${renderer.autoClear}`)
+        }
+      } else if (bound === null) {
+        const m = (obj as T.Mesh).material as T.ShaderMaterial
+        events.push(`finish:null:depthTest=${m.depthTest}:equal=${m.depthFunc === T.EqualDepth}`)
+      }
+    },
+  }
+  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
+  pipeline.resize()
+  pipeline.render(camera, true)
+  expect(events).toEqual([
+    'clear:null',
+    'preDepth:null:autoClear=false',
+    'finish:null:depthTest=true:equal=true',
+    'cabin:null:hasCaster=false:autoClear=false',
+  ])
   expect(renderer.autoClear).toBe(true)
   pipeline.dispose()
 })

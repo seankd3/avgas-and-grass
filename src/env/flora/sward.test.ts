@@ -1,8 +1,13 @@
+// @ts-ignore Node typings are omitted from the browser project.
+import { readFile } from 'node:fs/promises'
+// @ts-ignore Node typings are omitted from the browser project.
+import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude, apron, bank, runway, stakedStrip, strips } from '../../land'
 import { Atmosphere } from '../../weather/atmosphere'
 import { baseline, seasonModifiers } from '../../wilderness/seasons'
+import { loadRegion } from '../../worldsim'
 import { weather } from '../weather'
 import { sward } from './sward'
 
@@ -75,6 +80,7 @@ it('uses the weather-attenuated direct beam for grass transmission', () => {
   expect(shader.fragmentShader).toContain('float through = leafTransmission')
   expect(shader.fragmentShader).toMatch(/dotNL \+ through .*\* directLight\.color/)
   expect(shader.fragmentShader).toContain('directLight.color *= wxDirect(')
+  expect(shader.vertexShader.match(/textureLod\(treeShade,.*\)\.g/g)).toHaveLength(1)
   expect(mesh.receiveShadow).toBe(true)
   mesh.geometry.dispose()
   mesh.material.dispose()
@@ -136,5 +142,47 @@ it('keeps a bounded wind-blown meadow planted across plot eviction, altitude and
   }
   g.dispose()
   mesh.material.dispose()
+  shade.dispose()
+})
+
+it('keeps the middle layer planted across a walking step within the previous survey budgets', async () => {
+  await loadRegion(async (r, c) => gunzipSync(await readFile(`public/worldsim/${r}-${c}.bin`)))
+  const scene = new T.Scene(), shade = new T.Texture()
+  const update = sward(scene, shade, new Atmosphere())
+  const near = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
+  const meadow = near.children[0] as typeof near
+  expect(near.children).toHaveLength(1)
+  expect(meadow.material).toBe(near.material)
+  expect(meadow.geometry.getAttribute('position').count).toBeLessThanOrEqual(22)
+  expect(meadow.geometry.getIndex()!.count / 3).toBeLessThanOrEqual(10)
+  const roots = meadow.geometry.getAttribute('root') as T.InterleavedBufferAttribute
+  const record = (i: number) => roots.array.slice(i * roots.data.stride, (i + 1) * roots.data.stride).join()
+  // The original single draw at the two spruce-walk cameras, on 85aa75e.
+  for (const [x, vertices, triangles] of [[35, 289740, 163308], [101, 292270, 164734]]) {
+    const eye = new T.Vector3(x, altitude(x, -180) + 1.65, -180)
+    update(eye, baseline)
+    expect(meadow.visible).toBe(true)
+    const layers = [near.geometry, meadow.geometry]
+    expect(layers.reduce((n, g) => n + g.instanceCount * g.getAttribute('position').count, 0)).toBeLessThanOrEqual(vertices)
+    expect(layers.reduce((n, g) => n + g.instanceCount * g.getIndex()!.count / 3, 0)).toBeLessThanOrEqual(triangles)
+    const persistent: string[] = []
+    const limit = meadow.geometry.getAttribute('horizon').getX(0)
+    expect(limit).toBeGreaterThan(20)
+    let middle = 0
+    for (let i = 0; i < meadow.geometry.instanceCount; i++) {
+      const u = roots.getX(i), v = roots.getZ(i)
+      if (runway(u, v) || apron(u, v) < 0 || bank(u, v) < 0) throw Error('Meadow on protected ground')
+      const d = Math.hypot(u - eye.x, v - eye.z)
+      if (d >= 12 && d < 18) middle++
+      if (d < limit - 2) persistent.push(record(i))
+    }
+    expect(middle).toBeGreaterThan(700)
+    update(eye.clone().setX(x + 2), baseline)
+    const moved = new Set(Array.from({ length: meadow.geometry.instanceCount }, (_, i) => record(i)))
+    expect(persistent.every(row => moved.has(row))).toBe(true)
+  }
+  near.geometry.dispose()
+  meadow.geometry.dispose()
+  near.material.dispose()
   shade.dispose()
 })

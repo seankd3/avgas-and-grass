@@ -13,15 +13,13 @@ import { transmission } from './transmission'
 
 // The short, continuous layer underneath the taller sedges. Each instance
 // scatters a handful of shoots across the local terrain triangle.
-const radius = 3, pitch = 4, stride = 8
-const columns = 12, rows = 8, perCell = columns * rows
-const reach = 11.8, step = pitch / 2
-// A root can only reach the camera if it falls within one half diagonal
-// of the cell centre, plus the full shader fade. Preserve that margin on turns.
-const visible2 = (reach + step * Math.SQRT1_2) ** 2
-const capacity = (2 * radius + 1) ** 2 * 4 * perCell
+const pitch = 4, step = pitch / 2, stride = 8
+// Keep the sparse layer underfoot too. Its plants never have to appear,
+// move or change shape as the detailed shoots thin out on a walk.
+const close = { reach: 9.3, columns: 12, rows: 8, coarse: false }
+const meadow = { reach: 21.5, columns: 6, rows: 4, coarse: true }
 
-function blades() {
+function blades({ coarse, reach }: typeof close) {
   const positions: number[] = [], colors: number[] = [], normals: number[] = [], indices: number[] = []
   const sections: number[] = []
   const rng = random(82409)
@@ -33,11 +31,12 @@ function blades() {
     { segments: 4, sweep: 1.56, length: 1.34 },
     { segments: 2, sweep: .65, length: 1.02 },
   ]
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < (coarse ? 6 : 12); i++) {
     const a = i * 2.4 + rng() * .64, x = Math.sin(a), z = Math.cos(a)
     const spread = .28 + .74 * rng(), angle = a + 2.7 * (rng() - .5)
     const fx = Math.sin(angle) * spread, fz = Math.cos(angle) * spread
-    const width = .017 + .016 * rng(), tint = .84 + .36 * rng(), rust = rng() ** 3
+    const width = (.017 + .016 * rng()) * (coarse ? 2.18 : 1)
+    const tint = .84 + .36 * rng(), rust = rng() ** 3
     const lean = rng(), twist = (rng() - .5) * .39, size = rng()
     let k = positions.length / 3
     function vertex(t: number, offset: number, h: number, pitch: number, edge: number, value: number) {
@@ -57,7 +56,14 @@ function blades() {
         k += 2
       }
     }
-    if (i < arcs.length) {
+    if (coarse) {
+      // Two bent leaves break the silhouette above four low blades.
+      // Keep the tip narrow and the lower fan broad at grazing angles.
+      const h = (i < 2 ? 1.07 : .54) + .42 * size, offset = .28 + .55 * lean
+      pair(0, 0, -.09, .19, .9, .49)
+      if (i < 2) pair(.57, .29 * offset, h * .65, .48, .68, 1.12)
+      vertex(1, offset, h, .92, 0, 1.46)
+    } else if (i < arcs.length) {
       // Sample the arc at equal lengths. This keeps the change of angle
       // small through the shoulder even where the last tip curls down.
       const { segments: n, sweep, length } = arcs[i]
@@ -90,15 +96,16 @@ function blades() {
   for (const [key, data] of Object.entries({ position: positions, color: colors, normal: normals }))
     g.setAttribute(key, new T.Float32BufferAttribute(data, 3))
   g.setAttribute('section', new T.Float32BufferAttribute(sections, 4))
+  g.setAttribute('horizon', new T.Float32BufferAttribute(new Float32Array(positions.length / 3).fill(reach), 1))
   g.setIndex(indices)
   return g
 }
 
 // Match the two triangles in each 2 m terrain cell. Sample only the four
 // corners, even in a dense stand. No altitude queries per blade.
-function plot(i: number, j: number) {
+function plot(i: number, j: number, { coarse, columns, rows }: typeof close) {
   const data: number[] = []
-  const rng = random(Math.imul(i, 49669) ^ Math.imul(j, 1973) ^ 919)
+  const rng = random(Math.imul(i, 49669) ^ Math.imul(j, 1973) ^ (coarse ? 5839 : 919))
   for (let x = i * pitch; x < (i + 1) * pitch; x += 2)
     for (let z = j * pitch; z < (j + 1) * pitch; z += 2) {
       const cx = x + 1, cz = z + 1
@@ -109,7 +116,7 @@ function plot(i: number, j: number) {
       if (Math.min(a,b,c,d) < 1.3 || Math.max(a,b,c,d) > 480 || Math.max(a,b,c,d) - Math.min(a,b,c,d) > 1.1) continue
       const site = ecology(cx, cz)
       const growth = (1 - (site?.scree ?? 0)) * (1 - .54 * (site?.canopy ?? 0))
-      for (let k = 0; k < perCell; k++) {
+      for (let k = 0; k < columns * rows; k++) {
         // Jitter a candidate in each slot, then thin the whole stand
         // with the same dappled light and litter gaps as the taller cover.
         const u = (k % columns + rng()) / columns, v = (Math.floor(k / columns) + rng()) / rows
@@ -122,7 +129,10 @@ function plot(i: number, j: number) {
         const y = a + dx * u + dz * v
         // Low cover still has long, fine leaves in the gaps between
         // tussocks. Avoid reducing their height and count in equal measure.
-        const h = (.19 + .17 * rng()) * (.86 + .32 * density)
+        // Broad drifts of taller seed grass rise through low litter.
+        const h = coarse
+          ? (.23 + .15 * rng()) * (.72 + .54 * light + .24 * patch)
+          : (.19 + .17 * rng()) * (.86 + .32 * density)
         data.push(px, y - .008, pz, h, rng() * Math.PI * 2, .68 * heath + .32 * rng(), dx * .5, dz * .5)
       }
     }
@@ -130,12 +140,6 @@ function plot(i: number, j: number) {
 }
 
 export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
-  const geometry = blades()
-  const instances = new T.InstancedInterleavedBuffer(new Float32Array(capacity * stride), stride)
-  instances.setUsage(T.DynamicDrawUsage)
-  geometry.setAttribute('root', new T.InterleavedBufferAttribute(instances, 4, 0))
-  geometry.setAttribute('turnTint', new T.InterleavedBufferAttribute(instances, 2, 4))
-  geometry.setAttribute('grade', new T.InterleavedBufferAttribute(instances, 2, 6))
   const material = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true })
   const time = { value: 0 }
   temporalSurface(material, { reactive: .18 })
@@ -143,6 +147,7 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
     Object.assign(shader.uniforms, { treeShade: { value: shade }, breeze: { value: air.wind }, seconds: time })
     shader.vertexShader = /* glsl */ `
       attribute vec4 root, section;
+      attribute float horizon;
       varying float ridge;
       attribute vec2 turnTint, grade;
       uniform vec3 breeze;
@@ -163,10 +168,17 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
       float facing=dot(edge,across);
       vec3 objectNormal=plane+vec3(0.,1.12,0.)+edge*section.z*8.;
     `).replace('#include <begin_vertex>', `
-      float reach=1.-smoothstep(6.,${reach},distance(root.xyz,cameraPosition));
+      // Fade across the leaf, keeping the crown and its roots fixed.
+      // Offset the end of each clump's fade to avoid a moving ring.
+      float end=horizon*(.87+.13*turnTint.y);
+      float cover=1.-smoothstep(.73*end,end,distance(root.xyz,cameraPosition));
+      if(cover<=0.) {
+        gl_Position=vec4(2.,2.,2.,1.);
+        return;
+      }
       vec3 transformed=position;
       transformed.xz=turn*position.xz-lateral*section.z;
-      transformed+=edge*(section.z*sqrt(.13+.87*facing*facing));
+      transformed+=edge*(cover*section.z*sqrt(.13+.87*facing*facing));
       // Vary the lift and twist of neighbouring tips independently. Wind
       // follows distance along the blade, including its drooping tip.
       float variation=dot(turn[0],section.xy);
@@ -177,12 +189,12 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
       float gust=.65+.32*sin(dot(root.xz,vec2(.79,-.63))-seconds*2.7);
       transformed.xz+=bend*(.24+.66*position.y)*gust*(vec2(.05,.03)+clamp(breeze.xz*.04,-.5,.5));
       ridge=sign(section.z);
-      transformed=root.xyz+root.w*reach*transformed;
-      float light=textureLod(treeShade,root.xz/${shadeSpan}.,0.).r;
+      transformed=root.xyz+root.w*transformed;
+      float light=textureLod(treeShade,root.xz/${shadeSpan}.,0.).g;
       vec3 leaf=mix(vec3(.118,.16,.05),vec3(.315,.244,.088),smoothstep(.24,.82,turnTint.y));
       // Roots lie inside the live shadow map. Retain broad canopy
       // occlusion of skylight without suppressing the solar beam twice.
-      vColor.rgb*=leaf*(.81+.19*light);
+      vColor.rgb*=leaf*(.72+.28*light);
     `)
     // Use the attenuated beam inside the Lambert light loop so clouds
     // and cast shadows dim both reflected and transmitted sunlight.
@@ -199,31 +211,26 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
         diffuseColor.rgb *= 1.12-.22*smoothstep(.02,.72,abs(ridge));
       `)
   }
-  const mesh = new T.Mesh(geometry, material)
-  mesh.receiveShadow = true
-  mesh.frustumCulled = mesh.visible = mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false
-  mesh.renderOrder = 2
-  scene.add(mesh)
-  let plots = plotCache(radius, plot)
-  let runways = strips.slice()
-  let lastX = NaN, lastZ = NaN
-  return (eye: T.Vector3, season: Season) => {
-    mesh.visible = false
-    if (season.frozenLakes || eye.y > 500 || eye.y - altitude(eye.x, eye.z) > 19) return
-    material.color.setHex(season.foliageTint)
-    time.value = air.time
-    // A pilot can stake or move a grass strip without leaving this plot.
-    if (runways.length !== strips.length || runways.some((s, k) => s !== strips[k])) {
-      runways = strips.slice()
-      plots = plotCache(radius, plot)
-      lastX = NaN
-    }
-    const i = Math.floor(eye.x / step), j = Math.floor(eye.z / step)
-    if (i !== lastX || j !== lastZ) {
-      lastX = i
-      lastZ = j
+  function layer(spec: typeof close) {
+    const geometry = blades(spec)
+    const radius = Math.ceil(spec.reach / pitch)
+    const capacity = (2 * radius + 1) ** 2 * 4 * spec.columns * spec.rows
+    const instances = new T.InstancedInterleavedBuffer(new Float32Array(capacity * stride), stride)
+    instances.setUsage(T.DynamicDrawUsage)
+    geometry.setAttribute('root', new T.InterleavedBufferAttribute(instances, 4, 0))
+    geometry.setAttribute('turnTint', new T.InterleavedBufferAttribute(instances, 2, 4))
+    geometry.setAttribute('grade', new T.InterleavedBufferAttribute(instances, 2, 6))
+    const mesh = new T.Mesh(geometry, material)
+    mesh.receiveShadow = true
+    mesh.frustumCulled = mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false
+    mesh.renderOrder = 2
+    const build = (x: number, z: number) => plot(x, z, spec)
+    let plots = plotCache(radius, build)
+    // Include one half diagonal for movement between buffer refreshes.
+    const visible2 = (spec.reach + step * Math.SQRT1_2) ** 2
+    function populate(cx: number, cz: number, reset: boolean) {
+      if (reset) plots = plotCache(radius, build)
       let n = 0
-      const cx = (i + .5) * step, cz = (j + .5) * step
       const buffer = instances.array
       plots(Math.floor(cx / pitch), Math.floor(cz / pitch), data => {
         for (let k = 0; k < data.length; k += stride) {
@@ -239,6 +246,31 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
         instances.needsUpdate = true
       }
     }
-    mesh.visible = geometry.instanceCount > 0
+    return { mesh, populate }
+  }
+  const fine = layer(close), field = layer(meadow)
+  fine.mesh.add(field.mesh)
+  fine.mesh.visible = false
+  scene.add(fine.mesh)
+  let runways = strips.slice()
+  let lastX = NaN, lastZ = NaN
+  return (eye: T.Vector3, season: Season) => {
+    fine.mesh.visible = false
+    if (season.frozenLakes || eye.y > 505 || eye.y - altitude(eye.x, eye.z) > 29) return
+    material.color.setHex(season.foliageTint)
+    time.value = air.time
+    // A pilot can stake or move a grass strip without leaving this plot.
+    const reset = runways.length !== strips.length || runways.some((s, k) => s !== strips[k])
+    if (reset) runways = strips.slice()
+    const i = Math.floor(eye.x / step), j = Math.floor(eye.z / step)
+    if (reset || i !== lastX || j !== lastZ) {
+      lastX = i
+      lastZ = j
+      const cx = (i + .5) * step, cz = (j + .5) * step
+      fine.populate(cx, cz, reset)
+      field.populate(cx, cz, reset)
+    }
+    field.mesh.visible = field.mesh.geometry.instanceCount > 0
+    fine.mesh.visible = fine.mesh.geometry.instanceCount > 0 || field.mesh.visible
   }
 }

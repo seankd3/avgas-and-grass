@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { altitude, apron, localPoint, random, strips } from '../land'
+import { altitude, apron, localPoint, noise, random, smooth, strips } from '../land'
 import type { Season } from '../wilderness/seasons'
 
 function uprightGrass(shader: T.WebGLProgramParametersWithUniforms) {
@@ -25,13 +25,17 @@ export function shoulders(scene: T.Scene) {
   material.customProgramCacheKey = () => 'shoulder-grass'
   material.userData.baseCompile = uprightGrass
   material.onBeforeCompile = uprightGrass
-  const tint = new T.Color()
+  const tint = new T.Color(), straw = new T.Color(0xc7a866)
   let buried = false
   const meshes: T.Mesh[] = []
   const plots = strips
     .filter((s) => !s.staked && (s.surface === 'grass' || s.surface === 'gravel'))
     .map((strip) => {
-      const count = 13000,
+      // Group the existing 39,000 blade budget into tufts. Keep three
+      // unindexed vertices per blade for the propeller wash in fx/brush.
+      const bladesPerTuft = 6,
+        count = 39000 / bladesPerTuft,
+        floats = count * bladesPerTuft * 9,
         rng = random(strip.z + 713)
       const blades = new T.BufferGeometry()
       blades.setDrawRange(0, 0)
@@ -39,6 +43,7 @@ export function shoulders(scene: T.Scene) {
       blades.boundingSphere = new T.Sphere(center, strip.length / 2 + 75)
       const mesh = new T.Mesh(blades, material)
       mesh.renderOrder = 2
+      mesh.receiveShadow = true
       mesh.userData.shoulderGrass = true
       mesh.matrixAutoUpdate = false
       mesh.matrixWorldAutoUpdate = false
@@ -53,31 +58,42 @@ export function shoulders(scene: T.Scene) {
         mesh.visible = !buried && center.distanceToSquared(p) < 740 ** 2
         if (!mesh.visible || i === count) return
         if (!positions || !hues) {
-          positions = new T.BufferAttribute(new Float32Array(count * 27), 3)
-          hues = new T.BufferAttribute(new Float32Array(count * 27), 3)
+          positions = new T.BufferAttribute(new Float32Array(floats), 3)
+          hues = new T.BufferAttribute(new Float32Array(floats), 3)
           blades.setAttribute('position', positions)
           blades.setAttribute('color', hues)
         }
         const start = k,
-          end = Math.min(count, i + 360)
+          end = Math.min(count, i + 180)
         for (; i < end; i++) {
-          const across = (strip.width / 2 + rng() ** 2 * 27) * (rng() < 0.5 ? -1 : 1)
-          const { x, z } = localPoint(strip, across, (rng() - 0.5) * (strip.length + 48))
-          const y = altitude(x, z) - 0.045
+          // The packed gravel extends beyond the painted strip. Keep
+          // its core clear, then grade from short stubble to long sedge.
+          const setback = strip.surface === 'gravel' ? 1.85 : .7
+          const verge = setback + rng() ** 1.42 * (27 - setback)
+          const across = (strip.width / 2 + verge) * (rng() < .5 ? -1 : 1)
+          const { x, z } = localPoint(strip, across, (rng() - .5) * (strip.length + 48))
+          const y = altitude(x, z) - .035
           if (apron(x, z) < 2 || y < 1) continue
-          const h = 0.11 + rng() ** 2 * 0.48
-          tint.setHex(rng() < 0.25 ? 0xb39b54 : 0x777332).multiplyScalar(0.64 + rng() * 0.5)
-          for (let j = -1; j <= 1; j++) {
-            // Thin blades diverge at different heights. Preserve the
-            // third vertex as the free tip for the prop wash shader.
-            const phase = i * 2.4 + j * 1.73
-            const breadth = 0.012 + 0.004 * Math.sin(phase)
-            const dx = breadth * Math.cos(phase), dz = breadth * Math.sin(phase)
-            const length = h * (0.82 + 0.18 * Math.cos(phase * 3.7))
-            positions.setXYZ(k, x - dx, y, z - dz)
-            positions.setXYZ(k + 1, x + dx, y, z + dz)
-            positions.setXYZ(k + 2, x + j * length * 0.35, y + length, z + length * 0.31 * Math.sin(phase))
-            for (const b of [0.26, 0.26, 1.16]) hues.setXYZ(k++, tint.r * b, tint.g * b, tint.b * b)
+          const stand = noise(x / 6.1, z / 8.3)
+          const height = (.17 + .32 * rng() ** 2) * (.7 + .57 * stand)
+            * (.5 + .5 * smooth(setback, 6, verge))
+          tint.setHex(0x93903f).lerp(straw, smooth(.14, .93, .69 * stand + .31 * rng()))
+            .multiplyScalar(.75 + .48 * rng())
+          const turn = rng() * Math.PI * 2
+          for (let j = 0; j < bladesPerTuft; j++) {
+            const angle = turn + j * 2.4
+            const c = Math.cos(angle), s = Math.sin(angle)
+            const radius = .025 + .047 * rng()
+            const rx = x + radius * c, rz = z + radius * s
+            const breadth = .006 + .007 * rng()
+            const length = height * (.61 + .45 * rng())
+            const lean = length * (.23 + .55 * rng())
+            positions.setXYZ(k, rx - s * breadth, y, rz + c * breadth)
+            positions.setXYZ(k + 1, rx + s * breadth, y, rz - c * breadth)
+            positions.setXYZ(k + 2, rx + c * lean + .12 * length, y + length, rz + s * lean)
+            hues.setXYZ(k++, tint.r * .33, tint.g * .36, tint.b * .31)
+            hues.setXYZ(k++, tint.r * .54, tint.g * .6, tint.b * .57)
+            hues.setXYZ(k++, tint.r * 1.24, tint.g * 1.19, tint.b * 1.13)
           }
         }
         blades.setDrawRange(0, k)

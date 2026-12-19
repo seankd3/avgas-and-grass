@@ -323,6 +323,7 @@ describe('surveyed ground props', () => {
   }
 
   it.each([
+    ['Spruce Creek strand', 128, -256, ['cobble', 'shingle']],
     ['Split Tail gravel bar', -8448, 3712, ['cobble', 'shingle']],
     ['open tundra', 10752, -7040, ['hummock']],
     ['tundra bench', -4096, 8192, ['hummock']],

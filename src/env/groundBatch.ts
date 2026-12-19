@@ -140,46 +140,6 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     if (shape) wood.push({ shape, branch })
     return shape
   }
-  // Eroded turf along broken stretches of the river. The foot is buried in dry
-  // gravel, keeping the tidal intersection and the flight surface intact.
-  // Sample in world space so adjacent patches end with identical profiles.
-  for (const side of [-1, 1]) {
-    const edge = (z: number) => river(z) + side * (waterWidth(z) + 2.4 + noise(z / 7, 54) * 5.3)
-    for (let z = top; z < top + size; z += 2) {
-      const x = edge(z)
-      if (
-        x < left ||
-        x >= left + size ||
-        bank(x, z) < 1 ||
-        bank(x, z) > 12 ||
-        pads.some((s) => stripDistance(s, x, z) < 12) ||
-        nearSupply(x, z, 2) ||
-        nearSupply(edge(z + 2), z + 2, 2)
-      )
-        continue
-      const strength = (v: number) =>
-        smooth(0.61, 0.97, noise(v / 14, side * 41) + 0.33 * noise(v / 4, 3))
-      if (strength(z) + strength(z + 2) < 0.03) continue
-      const start = positions.length / 3
-      for (const v of [z, z + 2]) {
-        const u = edge(v),
-          y = altitude(u, v)
-        const lip = strength(v) * (0.28 + 0.53 * noise(v / 3, 15))
-        color.setHex(0x67402c)
-        vertex(u, y - 0.25, v, 0.42)
-        vertex(u - side * 0.14, y + lip * 0.64 - 0.13, v, 0.71 + noise(v, 19) * 0.53)
-        color.setHex(0x403322)
-        vertex(u - side * 0.23, y + lip * 0.81 - 0.13, v, 0.55)
-        color.setHex(0x917656)
-        vertex(u - side * 0.22, y + lip - 0.11, v, 0.84 + noise(v, 27) * 0.36)
-        vertex(u + side * 1.72, altitude(u + side * 1.72, v) - 0.16, v, 0.67)
-      }
-      for (let j = 0; j < 4; j++) {
-        const b = start + j
-        indices.push(b, b + 1, b + 6, b, b + 6, b + 5)
-      }
-    }
-  }
   // Rock fall below cliffs and on bare shoulders, also above the brush line.
   const dryRockSite = (u: number, v: number) =>
     bank(u, v) > 25 && !pads.some((s) => stripDistance(s, u, v) < 45)
@@ -497,6 +457,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
   function scatter(x: number, y: number, z: number, d: number, high: boolean) {
     const patch = noise(x / 14 + 2, z / 19)
     if (d < 14 && y < 4) {
+      let butt: number | undefined
       if (d < 8 && rng() < 0.17 && !pads.some((s) => stripDistance(s, x, z) < 17)) {
         const a = Math.atan2(bank(x + 1, z) - d, d - bank(x, z + 1)) + (rng() - 0.5) * 1.56
         const len = 3.5 + rng() * 7.8
@@ -506,6 +467,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
         const lift = altitude(x + dx, z + dz) - y - 0.11 + radius * (0.18 + rng() * 0.18)
         color.setHex(rng() < 0.56 ? 0xbfa88a : 0x80614b)
         const lodged = limb(x, y + 0.11, z, a, len, radius, lift)
+        if (lodged) butt = a
         for (let j = 1; j <= 4; j++) {
           const t = (j + 0.65 * rng()) / 6
           const angle = a + (j % 2 ? 1 : -1) * (0.35 + 0.83 * rng())
@@ -515,7 +477,12 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       }
       if (patch + rng() > 0.63) {
         const radius = 0.18 + rng() ** 2 * (0.36 + patch * 0.66)
-        scatterStone(sink, stones, x, z, radius, 'cobble')
+        // Leave the broken end exposed. The same candidate used to
+        // anchor both the log and the largest stone at its exact centre.
+        const pull = radius + .35
+        const cx = butt === undefined ? x : x - pull * Math.cos(butt)
+        const cz = butt === undefined ? z : z - pull * Math.sin(butt)
+        scatterStone(sink, stones, cx, cz, radius, 'cobble')
         advance(8)
         for (let j = 0; j < 2; j++) {
           const u = x + (rng() - 0.5) * 3,
@@ -569,6 +536,26 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
   for (const { shape, branch } of wood.splice(0)) {
     if (!branch) attached = shape.emit(sink)
     else if (attached) shape.emit(sink)
+  }
+  // The old continuous turf lip bridged hollows and cut through logs.
+  // Leave broken lenses of shingle on the receding flood line. Build
+  // these last so even the densest bank keeps its trees and driftwood.
+  for (const side of [-1, 1]) {
+    for (let v = top; v < top + size; v += 4) {
+      const z = v + 4 * noise(v, side * 47)
+      const x = river(z) + side * (waterWidth(z) + 2.4 + noise(z / 7, 54) * 5.3)
+      if (x < left || x >= left + size) continue
+      const d = bank(x, z)
+      if (d < 2 || d > 12 || noise(z / 14, side * 41) + .33 * noise(z / 4, 3) < .7) continue
+      const flow = Math.atan2(bank(x + 1, z) - d, d - bank(x, z + 1))
+      const dx = Math.cos(flow), dz = Math.sin(flow)
+      const span = .17 + .21 * beds()
+      for (let k = 0; k < 7; k++) {
+        const t = k * span * .81, lateral = (beds() - .5) * (k + 1) * .24
+        bed(k % 3 ? 'shingle' : 'cobble', x + dx * t - dz * lateral, z + dz * t + dx * lateral,
+          span * (1 - .1 * k) * (.64 + .36 * beds()), flow)
+      }
+    }
   }
   if (!positions.length) return
   const g = new T.BufferGeometry()

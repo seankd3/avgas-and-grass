@@ -545,11 +545,45 @@ function partsRack(near: Yard, x: number, z: number, floor: number) {
   near.solid(x, z, 1.98, 1.94, 0.6, floor)
 }
 
+// Crushed stone is swept out of the wheel paths and piles up along the
+// sill, especially at either end of the sliding doors. These small chips
+// are part of the existing detail batch and stay below the raised slab.
+function threshold(near: Yard, front: number, z: number) {
+  const rng = random(437), tones = [0x544b43, 0x847363, 0x68605a, 0x928b81, 0x474949]
+  for (const side of sides) {
+    for (let j = 0; j < 13; j++) {
+      const x = front + .31 + rng() ** 3 * 2.7
+      const along = z + side * (hangarBay.doorWidth / 2 + .42 + rng() * 8.3)
+      for (let k = 0; k < 6; k++) {
+        const r = .012 + .064 * rng() ** 3
+        const rock = new T.SphereGeometry(1, 5, 3)
+        const p = rock.attributes.position
+        for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) + p.getY(i) * .39)
+        rock.computeVertexNormals()
+        const chip = near.shape(tones[Math.floor(rng() * tones.length)], rock,
+          x + (rng() - .5) * .5, -.002, along + rng() - .5)
+        chip.scale.set(r, r * (.38 + .36 * rng()), r * (.51 + .44 * rng()))
+        chip.rotation.y = rng() * Math.PI * 2
+      }
+    }
+  }
+}
+
 export function hangar(shell: Yard, near: Yard) {
   const { x, z, width, depth, floor } = hangarBay
   const front = x + width / 2,
     metal = 0xb24f35
   shell.mud(front + 1.2, z, 12, 10)
+  threshold(near, front, z)
+  const point = (u: number, v: number) => new T.Vector2(front + u, z + v)
+  for (const side of sides) {
+    const path = new T.CubicBezierCurve(point(-.25, 0), point(8, 0),
+      point(16, side * .9), point(22, side * 12))
+    shell.tracks(path, 1.07, side === 1 ? .62 : .38)
+  }
+  // Leaks around the service stop and a trail of drops after pull-out.
+  for (const [u, v, size] of [[2.7, -.24, 1.4], [2.5, .1, .7], [3.9, -.15, .42], [5.2, -.08, .19]])
+    shell.mud(front + u, z + v, size, size * .81)
   for (const k of sides) shell.mud(x, z + 11.4 * k, 24, 5)
   gable(shell, x, z, width, depth, 6.48, 2.74, metal, 0x7d8582)
   // Low ventilator cowls over the shop, on the slope opposite the skylights.

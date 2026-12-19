@@ -47,6 +47,36 @@ it('keeps the hangar including contact shadows at five batches', () => {
   expect(batches(shell, near).draws).toBe(5)
 })
 
+it('bends two upward-facing tire marks around a turn without changing the axle width', () => {
+  const root = new T.Group(), field = new T.Texture()
+  const shell = new Yard(strips[0], []), near = new Yard(shell.s, shell.obstacles)
+  const path = new T.QuadraticBezierCurve(new T.Vector2(-19, 208), new T.Vector2(-19, 186), new T.Vector2(-7, 186))
+  shell.tracks(path, .862, .66)
+  shell.shade(root, field, near)
+  expect(root.children).toHaveLength(1)
+  expect(shell.obstacles).toHaveLength(0)
+  const mesh = root.children[0] as T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>
+  const { position, color } = mesh.geometry.attributes
+  const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3()
+  const indices = mesh.geometry.index!
+  for (let i = 0; i < indices.count; i += 3) {
+    a.fromBufferAttribute(position, indices.getX(i))
+    b.fromBufferAttribute(position, indices.getX(i + 1)).sub(a)
+    c.fromBufferAttribute(position, indices.getX(i + 2)).sub(a)
+    if (b.cross(c).y <= 0) throw Error('Reversed tire patch')
+  }
+  const half = position.count / 2
+  for (let i = 2; i < half; i += 5) {
+    a.fromBufferAttribute(position, i)
+    b.fromBufferAttribute(position, i + half)
+    expect(a.distanceTo(b)).toBeCloseTo(1.724, 4)
+    expect(color.getW(i - 2) + color.getW(i + 2)).toBe(0)
+  }
+  mesh.geometry.dispose()
+  mesh.material.dispose()
+  field.dispose()
+})
+
 it('forms the tin at sheet scale and registers the crests to the atlas from either end', () => {
   const shell = new Yard(strips[0], []), near = new Yard(shell.s, shell.obstacles)
   hangarWall(shell, near, 0, 0, 0, 19, 6.48)

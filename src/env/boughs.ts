@@ -399,8 +399,13 @@ function prototype(
       const needle = sparse ? tile.black : tile.white
       // Fold the leader at the low point. Two pendant shoots grow out
       // of the elbow on opposite sides, each below the central ridge.
-      const span = across.clone().multiplyScalar(length * 0.46)
-      span.y = spread * 0.69
+      // Alternate the roll of neighbouring fans. The old fixed roll
+      // exposed the same face of every branch even on the shady side.
+      const roll = Math.sin(angle * 3.7 + t * 19)
+      const span = across.clone().multiplyScalar(length * (0.41 + .05 * roll))
+      span.y = spread * (.34 + .51 * roll)
+      const left = normal.clone().addScaledVector(across, -.58).normalize()
+      const right = normal.clone().addScaledVector(across, .58).normalize()
       const inner = span.clone().multiplyScalar(0.52)
       const outer = span.clone().multiplyScalar(0.61)
       tree.quad(
@@ -410,7 +415,7 @@ function prototype(
           fork.clone().add(span),
           start.clone().add(inner),
         ],
-        [normal],
+        [left, left, right, right],
         needle,
         color,
         1.65 * lift,
@@ -423,7 +428,7 @@ function prototype(
           end.clone().add(outer),
           fork.clone().add(span),
         ],
-        [normal],
+        [left, left, right, right],
         needle,
         color.clone().multiplyScalar(1.65 * lift),
         1.21,
@@ -548,18 +553,25 @@ function prototype(
         }
       }
     }
-    // Project the outer sprays separately. The three tangent planes
-    // turn with the tree. A copy of the whole silhouette on each plane
-    // would add three more trunks, especially obvious against the sky.
-    if (radial.z > -0.12) {
+    // Each half of the conifer layer projects a different sector from
+    // the trunk outwards. A projected shoot starts on the bole even if
+    // the camera passes behind that sector. Keep its real branch height.
+    if (spruce) {
+      const span = length * Math.sign(radial.x) * (.62 + .38 * Math.abs(radial.x))
+      const drop = spread * (.33 + slump) - rise
+      layer.save()
+      layer.translate(48, 96 * (1 - y))
+      layer.transform(96 * span, 96 * drop, 0, 96 * spread * 3.7, 0, 0)
+      layer.drawImage(atlas(shelf ? 1.55 : .85), projection * 64, 0, 64, 64, 0, -.5, 1, 1)
+      layer.restore()
+    } else if (radial.z > -0.12) {
+      // Hardwood leaves grow on the outer forks away from the trunk.
       const u = 0.5 + (start.x + radial.x * length * 0.5) * 1.15
-      const v = spruce ? (0.92 - y) / 0.84 : (0.98 - end.y) / 0.7
-      const span = length * (spruce ? 0.78 : 1.16)
-      const drop = spruce ? spread * (0.6 + slump) - rise : -spread * 0.38
+      const v = (0.98 - end.y) / 0.7
       layer.save()
       layer.translate(96 * u, 96 * v)
-      layer.transform(96 * span * Math.sign(radial.x), 96 * drop, 0, 96 * spread * (spruce ? 4 : 2.3), 0, 0)
-      layer.drawImage(atlas(spruce && shelf ? 1.55 : 1), projection * 64, 0, 64, 64, -0.5, -0.5, 1, 1)
+      layer.transform(96 * length * 1.16 * Math.sign(radial.x), -96 * spread * .38, 0, 96 * spread * 2.3, 0, 0)
+      layer.drawImage(atlas(1), projection * 64, 0, 64, 64, -0.5, -0.5, 1, 1)
       layer.restore()
     }
     // Project the same boughs in every view, preserving the fork heights
@@ -574,9 +586,12 @@ function prototype(
         if (spruce) {
           // Include the pendant shoots on both sides of the main bough.
           // A single thin leader disappears almost completely in the mips.
-          const span = length * (0.46 + 0.54 * Math.abs(along)) * Math.sign(along)
-          const drop = spread * (0.4 + slump) - rise
-          ctx.transform(256 * span, 512 * drop, -64 * span, 2048 * spread, 0, 0)
+          const span = length * (.23 + .77 * Math.abs(along)) * Math.sign(along)
+          const drop = spread * (.36 + slump) - rise
+          // End-on fans cross the centre line of the stem. Projecting
+          // them to one side leaves a dark stripe through every crown.
+          const fan = length * (radial.x * dz - radial.z * dx)
+          ctx.transform(256 * span, 512 * drop, 152 * fan - 40 * span, 1950 * spread, 0, 0)
         } else {
           // Leaf clusters grow on the outer forks. Keep their breadth
           // when looking straight down a branch instead of making a fan
@@ -651,14 +666,16 @@ export function treeModels() {
       const top = sheet(128, 128)
       const layer = sheet(96, 96)
       models[id] = prototype(kind, id, tone, sides, top, layer)
-      // The tangent layer is a slice of the crown. Feather its edges
-      // before building the mip chain to avoid rectangular cutoffs.
-      const fade = layer.createRadialGradient(48, 48, 28, 48, 48, 48)
-      fade.addColorStop(0, '#fff')
-      fade.addColorStop(1, 'transparent')
-      layer.globalCompositeOperation = 'destination-in'
-      layer.fillStyle = fade
-      layer.fillRect(0, 0, 96, 96)
+      // Only the hardwood tangent layer needs a feathered perimeter.
+      // The spruce layer runs the full height, including the leader.
+      if (id >= species.birch.start) {
+        const fade = layer.createRadialGradient(48, 48, 28, 48, 48, 48)
+        fade.addColorStop(0, '#fff')
+        fade.addColorStop(1, 'transparent')
+        layer.globalCompositeOperation = 'destination-in'
+        layer.fillStyle = fade
+        layer.fillRect(0, 0, 96, 96)
+      }
       views.drawImage(layer.canvas, id * 128 + 16, crownHeight - 112)
       sides.forEach(({ canvas }, face) => views.drawImage(canvas, id * 128 + 16, face * 256 + 32))
       views.drawImage(top.canvas, id * 128 + 16, 1040, 96, 96)

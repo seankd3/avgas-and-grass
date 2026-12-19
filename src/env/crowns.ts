@@ -7,7 +7,7 @@ export function crownColor(color: T.Color, { id, angle, tint }: Stem) {
   return color.setRGB(id + angle / 8, tint.r, tint.g)
 }
 
-// A central impostor and three inclined sprays, all in one instance. The
+// A central impostor and three branch projections in one instance. The
 // normal stores the local bearing of each spray. Keep the unit plane bounds
 // so changing the crown never changes the stand's culling or draw budget.
 export function crownGeometry() {

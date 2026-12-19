@@ -72,7 +72,7 @@ export function crownsMaterial(
     shader.uniforms.previousBreeze = { value: previousBreeze }
     shader.uniforms.wind = time
     shader.uniforms.sun = { value: sunlight }
-    const vars = cardTransmission + 'varying vec2 secondUV; varying vec3 above; varying vec3 weights; varying float visibility;\n'
+    const vars = cardTransmission + 'varying vec2 secondUV; varying vec3 above; varying vec3 needleNormal; varying vec3 weights; varying float visibility;\n'
     shader.vertexShader =
       vars +
       'uniform float wind; uniform vec3 sun, wxSun;\n' + transmission +
@@ -114,30 +114,37 @@ export function crownsMaterial(
       }
       vec3 offset, outward;
       float light;
-      above=vec3(0.);
+      above=vec3(0.,0.,id);
       secondUV=vec2(0.);
+      needleNormal=vec3(0.);
       if(spray) {
-        // Inclined tangent planes around the trunk. Offset their heights
-        // and bend their normals round the crown, including at the tips.
         vec2 radial=rotate*normal.xz;
         vec2 tangent=vec2(radial.y,-radial.x);
-        bool spruce=id<8.;
-        float tier=normal.x*.067;
-        float y=(spruce ? .50 : .64)+tier+position.y*(spruce ? .73 : .55);
-        float radius=spruce ? .35-.32*y : .25-.13*position.y;
-        offset.xz=(radial*radius+tangent*position.x*(spruce ? .88-.59*y : .62))*w;
-        offset.y=y*h;
-        outward=normalize(vec3(radial.x,.47+position.y,radial.y)+vec3(tangent.x,0.,tangent.y)*position.x*1.9);
+        float u, facing;
+        if(id<8.) {
+          // A spruce fan extends from the trunk out along its bearing.
+          // Keep the whole plane parallel to its stem, including the lean.
+          // Its outer tips are free to turn without a detached silhouette.
+          float extent=.46+.04*normal.x;
+          float y=uv.y*(.984+.016*normal.z);
+          offset=vec3(radial.x,0.,radial.y)*uv.x*w*extent;
+          offset.y=y*h;
+          u=.5+(normal.x<0.?-.5:.5)*uv.x;
+          facing=abs(dot(tangent,eye.xz-instanceMatrix[1].xz*eye.y/h))/dist;
+          outward=vec3(radial.x,.34+.48*y,radial.y);
+        } else {
+          // Hardwood sprays sit on the outer forks of a broader crown.
+          float y=.64+normal.x*.067+position.y*.55;
+          offset.xz=(radial*(.25-.13*position.y)+tangent*position.x*.62)*w;
+          offset.y=y*h;
+          outward=normalize(vec3(radial.x,.47+position.y,radial.y)+vec3(tangent.x,0.,tangent.y)*position.x*1.9);
+          u=normal.x<0. ? 1.-uv.x : uv.x;
+          facing=abs(dot(radial,eye.xz)+(.13/.55)*w/h*eye.y)/dist;
+        }
         light=.87+.52*dot(outward,sun);
-        // Offset and mirror the outer boughs, leaving the bole on the main card.
-        float u=normal.x<0. ? 1.-uv.x : uv.x;
         vMapUv=vec2((128.*id+16.+96.*u)/2048.,(16.+96.*uv.y)/${crownHeight}.);
         weights=vec3(1.,0.,0.);
-        // An edge-on tangent collapses into a dark diagonal streak.
-        // Feather against its geometric normal before mip filtering.
-        float slope=(spruce ? .32 : .13/.55)*w/h;
-        float facing=abs(dot(radial,eye.xz)+slope*eye.y)/dist;
-        visibility*=relief*(.69+.31*uv.y)*smoothstep(.10,.43,facing);
+        visibility*=relief*(.69+.31*uv.y)*smoothstep(.12,.42,facing);
       } else {
         vec3 view=eye/dist;
         vec3 right=cardRight(eye);
@@ -158,7 +165,10 @@ export function crownsMaterial(
         above=vec3(overhead,id);
         vec3 up;
         offset=cardOffset(view,right,w,h,up);
-        outward=normalize(view*.64+right*position.x*2.+up*position.y);
+        // Interpolate the unnormalised spruce surface, so the middle
+        // faces the eye while the silhouette rolls around the trunk.
+        if(id<8.) outward=view*.53+right*position.x*2.3+up*(.34+position.y*.56);
+        else outward=normalize(view*.64+right*position.x*2.+up*position.y);
         light=.92+.55*dot(outward,sun);
       }
       #ifdef TEMPORAL_COVERAGE
@@ -182,7 +192,8 @@ export function crownsMaterial(
         float through=leafTransmission(dot(outward,wxSun),-dot(eye/dist,wxSun));
         leafGlow=vec3(.99,.73,.32)*(through/light)*smoothstep(.0,.12,wxSun.y)*smoothstep(.26,.66,offset.y/h);
       } else if(id<8.) {
-        radiance*=mix(vec3(.77,.89,1.04),vec3(1.),smoothstep(.32,1.,light));
+        needleNormal=outward;
+        radiance=vec3(1.);
       } else {
         // The weathered bole has no chlorophyll tint.
         tint=vec3(instanceColor.b);
@@ -192,7 +203,7 @@ export function crownsMaterial(
       )
     shader.fragmentShader =
       vars +
-      crownSampling +
+      crownSampling + 'uniform vec3 sun;\n' +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
         `
@@ -205,6 +216,14 @@ export function crownsMaterial(
         sampleColor+=crown(map,vec2(top.x,1.-top.y))*weights.z;
       }
       diffuseColor*=foliage(sampleColor,visibility);
+      if(above.z<7.5) {
+        // Cool skylight inside the crown, a broad wrap at the sunward
+        // rim and less directional contrast under a thick cloud deck.
+        float incidence=dot(normalize(needleNormal),sun);
+        float beam=smoothstep(-.27,.89,incidence);
+        vec3 daylight=mix(vec3(.54,.68,.84),vec3(1.68,1.57,1.33),beam);
+        diffuseColor.rgb*=mix(vec3(.92,.98,1.),daylight,wxSolar);
+      }
     `,
       )
   }

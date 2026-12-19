@@ -99,3 +99,16 @@ it('keeps the paired spruce projections on one leader and feathers the white spr
     }
   }
 })
+
+it('fills the upper third without extra boughs or regular gaps up the leader', () => {
+  for (let id = 0; id < 4; id++) {
+    const { boughs } = form('white', id)
+    expect(boughs).toHaveLength(90)
+    const shoots = boughs.filter(b => !b.bare && b.start[1] > .67)
+    expect(shoots.length).toBeGreaterThanOrEqual(28)
+    // A gap of five percent would leave a metre of bare trunk on a
+    // 20 m tree. The lower crown still has open space between whorls.
+    for (let i = 1; i < shoots.length; i++)
+      expect(shoots[i].start[1] - shoots[i - 1].start[1]).toBeLessThan(.05)
+  }
+})

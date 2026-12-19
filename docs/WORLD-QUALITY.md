@@ -4,7 +4,7 @@ Use the same camera, weather, survey and render scale on both builds. Start a de
 
 ```sh
 node tools/capture/scorecard.mjs --url http://127.0.0.1:5177/ --out artifacts/valley \
-  --views G-trees,G-close,G-low,G-grove,G-boughs,G-canopy,G-wrack,G-strand,G-erratic,G-erratic-low,G-shingle,G-bend,G-bench,G-slope,G-overhead,G-shore,G-gravel,G-road,G-cub,G-store,G-hangar,G-apron,G-pass,G-falls,G-back,G-dawn,G-sunset,G-night,B-exterior,A-cockpit,A-rain,E-ramp,L-lake,N-twilight,S-snow
+  --views G-trees,G-close,G-low,G-grove,G-boughs,G-canopy,G-wrack,G-strand,G-erratic,G-erratic-low,G-shingle,G-bend,G-bench,G-slope,G-overhead,G-shore,G-gravel,G-road,G-cub,G-store,G-hangar,G-apron,G-pass,G-falls,G-crest,G-profile,G-spray,G-pool,G-chute,G-back,G-dawn,G-sunset,G-night,B-exterior,A-cockpit,A-rain,E-ramp,L-lake,N-twilight,S-snow
 ```
 
 The G views leave the aircraft parked at Spruce Creek and move the eye after the game positions the camera. Ground views follow the terrain at 1.65 metres. The lookouts use fixed elevations. The original flight benchmark selection remains the default. On builds with a readiness signal, each shot waits for the terrain, trees and textures to settle. See `scorecard.json` alongside the dark-theme PNGs for errors, raw timing samples and geometry counts.
@@ -18,7 +18,8 @@ On a heavily loaded machine, set `GG_CAPTURE_TIMEOUT_MS=480000` to allow more ti
 - Compare G-bench, G-slope and G-overhead at 145, 510 and 1,240 metres above sea level facing east across the same river bend. Follow the hardwoods up the drainage and check the transition to distant stands. The graded strip should stay visible through the scrub. Roll the camera looking down to check that clumps stay aligned to the river.
 - Use `?quality=medium` and `?quality=ultra` to exercise both tree texture sizes. Low and Medium use a 1792 × 1152 crown atlas. High and Ultra use 3584 × 2304. Post-processing overrides leave this choice unchanged.
 - At G-apron check the wheel marks through the turn, loose gravel beside the doors and shadows along the raised sill.
-- At G-pass inspect the skyline, snow line and the floor behind the strip. At G-falls follow each jet into the water. At G-back check for repeating bands of foam and abrupt forest boundaries.
+- At G-falls follow each jet into the water. Trace the feeder over the lip at G-crest and G-profile. Check G-spray at water level and G-pool overhead for a broken wash and sediment trailing away from the impact. Check the narrow fall from below at G-chute.
+- At G-pass inspect the skyline, snow line and the floor behind the strip. At G-back check for repeating bands of foam and abrupt forest boundaries.
 - Compare G-cub, G-hangar and E-ramp for scale and contact shadows. Check instrument labels through clear glass and rain. Repeat with the battery and lights switched on at night.
 - Fly a route and turn the camera. Still frames miss shimmer, streaming pauses, control response and temporal smearing. Use the alternating benchmark on an idle GPU before drawing performance conclusions from short samples.
 

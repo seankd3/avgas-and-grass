@@ -7,7 +7,13 @@ export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstr
   uniform float sharpness, wxHasSceneCloud, wxMinBound, wxSnow;
   uniform vec2 wxSlabRel;
   uniform vec3 sunUV, wxViewY;
-  uniform float aspect;
+  uniform float aspect, shadeRecovery;
+  // Lift deep shade before the ACES toe. The
+  // shoulder remains unchanged and zero radiance still maps to black.
+  float shadeGain(float y, float recovery){
+    float toe = .045 / (.045 + max(0., y));
+    return 1. + recovery * toe * toe;
+  }
   #ifdef MOTION
     uniform mat4 previousClip;
     vec3 expose(vec3 c) {
@@ -125,7 +131,8 @@ export const cameraImage = (temporal: boolean) => (temporal ? sharpen : reconstr
     // Cool skylight in the shade, straw-coloured sun on the gravel. Retain
     // neutral whites and keep the grade out of the instrument paint.
     float y = luma(c);
-    c = mix(vec3(y),c,1.025);
+    c = mix(vec3(y),c,mix(.90,1.015,smoothstep(.018,.24,y)));
+    c *= shadeGain(y,shadeRecovery);
     c *= mix(vec3(.904,.942,.997),vec3(1.055,1.017,.975),smoothstep(.06,.54,y));
     vec2 r = vUv-.5;
     c *= 1. - .62 * dot(r,r) * dot(r,r);

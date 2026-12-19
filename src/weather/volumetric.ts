@@ -118,7 +118,7 @@ const skyFrag = /* glsl */ `
     float path=26000., hitT=26000.;
     vec4 cloud=vec4(0.,0.,0.,1.);
     if(hitSlab) cloud=wxMarch(eye,d,26000.,mu,sunward,rim,deck,path,hitT);
-    vec3 haze=wxAir*vec3(.75,.88,1.08)+vec3(.16,.115,.062)*sunward;
+    vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(26000.,d.y);
     vec3 scatter=haze*(1.-aerial)*cloud.a;
     if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));
@@ -188,7 +188,7 @@ const sceneFrag = /* glsl */ `
     vec2 deck;
     float path, hitT;
     vec4 cloud=wxMarch(eye,d,limit,mu,sunward,rim,deck,path,hitT);
-    vec3 haze=wxAir*vec3(.75,.88,1.08)+vec3(.16,.115,.062)*sunward;
+    vec3 haze=wxAirColor(sunward);
     vec2 low0, lowFull;
     float tau0=wxLowTau(eye,d,base,rim,bound.x,low0);
     float tauFull=wxLowTau(eye,d,base,rim,path,lowFull);

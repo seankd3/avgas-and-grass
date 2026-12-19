@@ -29,7 +29,7 @@ function setup(hdr = true, temporal = false) {
   }
   const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, aircraft, sun, { ...defaultQuality, temporal })
   pipeline.resize(1)
-  return { pipeline, draws, camera, renderer, projections }
+  return { pipeline, draws, camera, renderer, projections, sun }
 }
 
 it('resolves world depth at half size before drawing native instruments, and frees targets on downgrade', () => {
@@ -198,4 +198,20 @@ it('writes wind and card motion through the shared fog shader and restores refle
   expect(source.uniforms.taaPhase.value).toBe(-1)
   motion.dispose()
   expect(material.onBeforeCompile).toBe(fog)
+})
+
+it('recovers more shade under low sun and leaves moonlight alone', () => {
+  const { pipeline, draws, camera, sun } = setup()
+  function recovery(elevation: number, intensity: number) {
+    sun.position.set(0, elevation, -115)
+    sun.intensity = intensity
+    draws.length = 0
+    pipeline.render(camera, true)
+    return draws[4].shader!.uniforms.shadeRecovery.value
+  }
+  const noon = recovery(115, 4)
+  expect(noon).toBeGreaterThan(0)
+  expect(recovery(8, 1)).toBeGreaterThan(noon)
+  expect(recovery(8, .029 * 6)).toBe(0)
+  pipeline.dispose()
 })

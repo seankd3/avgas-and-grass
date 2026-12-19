@@ -58,6 +58,15 @@ const sharedUniforms = /* glsl */ `
     return exp(-tau)*(1.-smoothstep(19000.,23500.,limit));
   }
 
+  // Warm forward scatter at low solar elevations. Only clear-air mist
+  // catches this beam. Cloud decks and the night sky keep their own fill.
+  float wxGrazing(){
+    return smoothstep(.0,.09,wxSun.y)*(1.-smoothstep(.15,.36,wxSun.y))*(1.-wxHaze.w);
+  }
+  vec3 wxAirColor(float sunward){
+    vec3 warm=vec3(.16,.115,.062)+vec3(.84,.43,.12)*wxGrazing();
+    return wxAir*vec3(.75,.88,1.08)+warm*sunward;
+  }
   float wxLowTau(vec3 eye,vec3 d,float base,float rim,float path,out vec2 low){
     float lo=cameraPosition.y<0. ? -(base+rim) : -80.;
     low=wxInterval(lo,base+rim,d.y,path);
@@ -69,6 +78,7 @@ const sharedUniforms = /* glsl */ `
     if(lowLen>0. && (wxHaze.x+wxHaze.y)>1e-5){
       // Keep previous samples fixed as a ray lengthens. Switching the
       // whole interval from one midpoint to two left a ring at 160 m.
+      float inversion=wxGrazing()*smoothstep(.005,.05,wxHaze.y);
       float start=low.x;
       float width=160.;
       for(int i=0;i<4 && start<low.y;i++){
@@ -79,6 +89,9 @@ const sharedUniforms = /* glsl */ `
         float n=textureLod(wxField,p.xz/2440.,1.).b;
         float h=abs(p.y);
         float mist=exp(-h/(23.+66.*n))*wxHaze.y*(.0004+.003*n*n);
+        // A thin inversion collects along the valley floor. The extent
+        // follows the same advected weather field as the wider haze.
+        mist+=inversion*.00052*exp(-h/32.)*smoothstep(.27,.63,n);
         float shower=wxHaze.x*(.56+.88*n)*(1.-smoothstep(base-rim,base+rim,h));
         tau+=(mist+shower)*stepM;
       }
@@ -100,7 +113,7 @@ export const airSurface = /* glsl */ `
     float sunward=pow(mu,5.);
     float base=wxDeck.x, top=base+wxDeck.y;
     float rim=wxRim();
-    vec3 haze=wxAir*vec3(.75,.88,1.08)+vec3(.16,.115,.062)*sunward;
+    vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(limit,d.y);
     // The sky table carries its own exposure. Only the near blue air
     // and weather palettes need conversion by the incident light.
@@ -254,7 +267,7 @@ export const air = /* glsl */ `
     vec2 deck;
     float path, hitT;
     vec4 cloud=wxMarch(eye,d,limit,mu,sunward,rim,deck,path,hitT);
-    vec3 haze=wxAir*vec3(.75,.88,1.08)+vec3(.16,.115,.062)*sunward;
+    vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(limit,d.y);
     vec3 scatter=haze*(1.-aerial)*cloud.a;
     if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));

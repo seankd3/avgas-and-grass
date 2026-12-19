@@ -77,6 +77,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       closeBloom: { value: close.texture }, wideBloom: { value: wide.texture },
       sharpness: { value: 0 }, sunUV: { value: sunUV }, aspect: { value: 1 },
       previousClip: { value: previousClip },
+      shadeRecovery: { value: 0 },
       wxSnow: { value: 0 },
       wxSkyCloud: { value: null as T.Texture | null },
       wxSceneCloud: { value: null as T.Texture | null },
@@ -120,6 +121,11 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       frustum.z += shift.x * frustum.x
       frustum.w += shift.y * frustum.y
     }
+    // Moonlight and lamps keep the original dark adaptation. In daylight
+    // the strongest correction is for grazing light behind a ridge.
+    // A fully exposed moon peaks at .029 × 6 in sky/lighting.
+    finish.uniforms.shadeRecovery.value = T.MathUtils.smoothstep(intensity, .18, .43) *
+      (1.65 - .83 * T.MathUtils.smoothstep(direction.y, .06, .50))
     sunUV.copy(direction).transformDirection(camera.matrixWorldInverse)
     const facing = -sunUV.z
     if (cockpit && facing > 0) {

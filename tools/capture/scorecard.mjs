@@ -148,6 +148,9 @@ for (const [name, eye, hour] of [
   ['G-store', [-6, null, -13, 296, 0], 14],
   ['G-hangar', [-12, null, -15, 235, 3], 14],
   ['G-back', [12, 420, -264, 180, -12], 14],
+  ['G-bench', [12, 145, -264, 98, -8], 14],
+  ['G-slope', [12, 510, -264, 98, -25], 14],
+  ['G-overhead', [12, 1240, -264, 98, -76], 14],
   ['G-falls', [9070, 95, -8510, 0, -6.7], 14],
   ['G-dawn', [12, 450, -264, 90, 0], 8.2],
 ]) VIEWS[name] = { ...VIEWS['E-ramp'], eye, hour, cockpit: false, mode: eye[1] === null ? 'walk' : 'flight' }

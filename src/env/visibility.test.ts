@@ -1,5 +1,7 @@
 import * as T from 'three'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import { reflectLayer } from '../render/reflection'
+import { stream } from './tiles'
 import { crownGeometry } from './crowns'
 import { crownsMaterial } from './forest'
 import { fixedTilePool } from './geometryPool'
@@ -47,4 +49,52 @@ it('skips only fully clipped sprays and restores the shared range for the next c
   expect(draw(-50)).toBe(6)
   stand.matrixWorld.makeTranslation(-200, 0, 0)
   expect(draw(-50)).toBe(24)
+})
+
+it('shares the live terrain buffers with the nearby depth pass as the camera moves', () => {
+  const scene = new T.Scene()
+  const land = new T.MeshLambertMaterial()
+  const brush = new T.MeshBasicMaterial()
+  const water = { addFromTerrain: () => null, flush() {} } as unknown as Parameters<typeof stream>[2]
+  const update = stream(scene, land, water, brush, () => {})
+  // Stop after the compulsory foreground instead of building the entire valley.
+  let now = 0
+  const time = vi.spyOn(performance, 'now').mockImplementation(() => now += 10)
+  try {
+    const active = () => scene.children.filter((o): o is T.Mesh =>
+      o instanceof T.Mesh && o.material === land && o.visible)
+    const survey = (z: number) => {
+      update(new T.Vector3(0, 400, z))
+      return active().map(mesh => {
+        const depth = mesh.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>
+        expect(depth.geometry).toBe(mesh.geometry)
+        expect(depth.renderOrder).toBeLessThan(1)
+        expect(depth.layers.isEnabled(0)).toBe(true)
+        expect(depth.layers.isEnabled(reflectLayer)).toBe(false)
+        expect(depth.visible).toBe(mesh.renderOrder < 1.15)
+        return depth
+      })
+    }
+    const initial = survey(0).filter(o => o.visible)
+    expect(initial.length).toBeGreaterThan(0)
+    const material = initial[0].material
+    expect(material.colorWrite).toBe(false)
+    expect(material.depthWrite).toBe(true)
+    expect(material.fog).toBe(false)
+    expect(material.polygonOffset).toBe(true)
+    expect(material.polygonOffsetUnits).toBeGreaterThan(0)
+    expect(material.polygonOffsetFactor).toBeGreaterThan(0)
+    const dispose = vi.spyOn(material, 'dispose')
+    const moved = survey(-6000)
+    expect(moved.length).toBeGreaterThan(0)
+    expect(moved.every(o => o.material === material)).toBe(true)
+    expect(initial.every(o => !o.visible || !moved.includes(o))).toBe(true)
+    land.dispose()
+    expect(active()).toHaveLength(0)
+    expect(dispose).toHaveBeenCalledTimes(1)
+  } finally {
+    time.mockRestore()
+    land.dispose()
+    brush.dispose()
+  }
 })

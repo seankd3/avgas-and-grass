@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { crownAtlas } from './canopy'
 import { stream } from './tiles'
+import { liftCanopy } from './terrainDepth'
 import { sunlight } from './weather'
 import { shadeSpan } from './shade'
 import { understory } from './understory'
@@ -87,8 +88,7 @@ export function terrain(
         toEye = cameraPosition-position;
         float range = length(toEye);
         ${ridgeLighting}
-        float distant = smoothstep(350.,980.,range);
-        transformed.y += distant * biome.z * (11. + 8.*min(0.,grove.x));
+        ${liftCanopy}
         ground = position;
         up = normal;
         land = biome;

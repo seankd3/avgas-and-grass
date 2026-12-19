@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { terrainDepth } from './terrainDepth'
 import { lowStage } from '../wilderness/seasons'
 import { altitude, watersheds, worldReady } from '../land'
 import { reflectLayer } from '../render/reflection'
@@ -36,6 +37,7 @@ const terrainAttrs = [
 type TerrainPool = ReturnType<typeof fixedTilePool>
 type TerrainBucket = {
   pool: TerrainPool
+  depth: T.Mesh
   cx: number
   cz: number
 }
@@ -77,6 +79,7 @@ export function stream(
   brushMaterial: T.Material,
   recordRoot: (geometry: T.BufferGeometry) => void,
 ) {
+  const depthMaterial = terrainDepth()
   const terrainBuckets = new Map<number, TerrainBucket>()
   const dirtyTerrainBuckets = new Set<number>()
   function terrainBucket(x: number, z: number, size: number) {
@@ -94,8 +97,16 @@ export function stream(
       pool.mesh.receiveShadow = true
       pool.mesh.renderOrder = 1
       pool.mesh.layers.enable(reflectLayer)
+      // Fill depth before the expensive surface shader. Share the pool's
+      // live draw range, culling bounds and lifetime. Only the main view
+      // uses this pass, never the smaller reflection or the shadow maps.
+      const depth = new T.Mesh(pool.mesh.geometry, depthMaterial)
+      depth.matrixAutoUpdate = depth.matrixWorldAutoUpdate = false
+      depth.renderOrder = 0.95
+      depth.raycast = () => {}
+      pool.mesh.add(depth)
       scene.add(pool.mesh)
-      bucket = { pool, cx, cz }
+      bucket = { pool, depth, cx, cz }
       terrainBuckets.set(key, bucket)
     }
     return { key, pool: bucket.pool }
@@ -167,6 +178,7 @@ export function stream(
     brushPool.dispose(brushMesh)
     treelinePool.dispose(treelinePoints)
     treelineMat.dispose()
+    depthMaterial.dispose()
     material.removeEventListener('dispose', stop)
   }
   material.addEventListener('dispose', stop)
@@ -624,15 +636,19 @@ export function stream(
             terrainBuckets.delete(key)
           } else {
             bucket.pool.flush()
+            bucket.depth.geometry = bucket.pool.mesh.geometry
           }
         }
         dirtyTerrainBuckets.clear()
       }
       // All world-space terrain pools share identity matrices (z=0 in Three's opaque sort).
       // Band renderOrder inside [1.0, 1.95] by distance so near valleys write depth before far ridges.
-      for (const { pool, cx, cz } of terrainBuckets.values()) {
+      for (const { pool, depth, cx, cz } of terrainBuckets.values()) {
         if (!pool.mesh.visible) continue
         const band = Math.min(19, Math.floor(Math.hypot(cx - p.x, cz - p.z) / 1000))
+        // Beyond the nearby buckets, projected coverage is small compared
+        // with the extra vertex work of drawing the same patches twice.
+        depth.visible = band < 3
         pool.mesh.renderOrder = 1 + band * 0.05
       }
       brushPool.flush(brushMesh)

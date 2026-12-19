@@ -49,19 +49,23 @@ export function groveAtlas() {
         const taper = .52 + .93 * growth()
         const hue = growth() - .5
         const layers = leaf ? 5 : 8
-        for (let j = 0; j < layers; j++) {
-          const t = j / (layers - 1)
-          const r = spread * (leaf ? .64 + .29 * rng() :
+        // Include the stem below the live crown. The same sampled shelves
+        // occlude it in the depth buffer at each viewing angle.
+        for (let j = -1; j < layers; j++) {
+          const stem = j < 0
+          const t = stem ? 0 : j / (layers - 1)
+          const r = stem ? .016 * h : spread * (leaf ? .64 + .29 * rng() :
             (.13 + .87 * (1 - t) ** taper) * (.8 + .32 * rng()))
-          const ry = h * (leaf ? .165 : .104 - .045 * t)
-          const y = h * (skirt + (1 - skirt) * t) - ry * t
+          const ry = h * (stem ? .5 * (skirt + .07) : leaf ? .165 : .104 - .045 * t)
+          const y = stem ? ry : h * (skirt + (1 - skirt) * t) - ry * t
           // Vary the branch bearing and height of each shelf rather than
           // piling equal discs on one vertical axis. Keep tips on the leader.
-          const axis = a + j * 2.4 + growth() * .83
-          const reach = r * (leaf ? .54 : .39) * (1 - t * t)
+          const axis = stem ? 0 : a + j * 2.4 + growth() * .83
+          const reach = stem ? 0 : r * (leaf ? .54 : .39) * (1 - t * t)
+          const shelfX = Math.cos(axis) * reach, shelfZ = Math.sin(axis) * reach
           const bend = lean * t * t + (twisted ? .054 * Math.sin(t * 5) : 0)
-          const cx = cell / 2 + scale * (x + windX * bend + Math.cos(axis) * reach)
-          const cz = z + windZ * bend + Math.sin(axis) * reach
+          const cx = cell / 2 + scale * (x + windX * bend + shelfX)
+          const cz = z + windZ * bend + shelfZ
           const cy = cell / 2 + scale * ((y - .5) * cos - cz * sin)
           const sy = Math.hypot(ry * cos, r * sin)
           const tilt = (ry * ry - r * r) * sin * cos / (sy * sy)
@@ -77,15 +81,19 @@ export function groveAtlas() {
               if (d <= depth[k]) continue
               depth[k] = d
               const dy = v * cos + w * sin
-              const nx = u / (r * r), ny = dy / (ry * ry), nz = (w * cos - v * sin) / (r * r)
+              const dz = w * cos - v * sin
+              // Keep a broad, coherent sunlit side on each tree when
+              // mipmapping averages the smaller branch normals together.
+              const nx = (u + .44 * shelfX) / r, nz = (dz + .44 * shelfZ) / r
+              const ny = .54 * dy / ry + (stem ? 0 : leaf ? t - .42 : .22 + .28 * t)
               const length = Math.hypot(nx, ny, nz)
               const p = 4 * ((oy + b) * width + ox + a)
               // Linear RGB, coverage weighted by the zero-filled gutters.
               // Lower shelves receive less sky light beneath the leader.
-              const gain = tone * (.68 + .32 * ny / length) * (.82 + .26 * h)
-              color[p] = gain * (scrub ? 40 : leaf ? 84 + 28 * hue : 20 + 9 * hue)
-              color[p + 1] = gain * (scrub ? 36 : leaf ? 58 - 19 * hue : 32 + 4 * hue)
-              color[p + 2] = gain * (leaf ? 16 : 23 - 8 * hue)
+              const gain = tone * (.76 + .24 * ny / length) * (.82 + .26 * h)
+              color[p] = gain * (stem ? 29 : scrub ? 40 : leaf ? 84 + 28 * hue : 20 + 11 * hue)
+              color[p + 1] = gain * (stem ? 19 : scrub ? 36 : leaf ? 58 - 19 * hue : 34 + 6 * hue)
+              color[p + 2] = gain * (stem ? 12 : leaf ? 16 : 22 - 10 * hue)
               color[p + 3] = 255
               // View-space normal XY (positive Z), world height, openness.
               relief[p] = 127.5 * (1 + nx / length)

@@ -16,6 +16,7 @@ import {
   treelineMaterial,
 } from '../treeline'
 import { groveAtlas, groveSpan } from './groves'
+import { canopyLift } from './distantMix'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -131,6 +132,42 @@ function program() {
   points.geometry.dispose()
   return { material, shader }
 }
+
+it('keeps capped and full-sized stands embedded through the raised-canopy handover', () => {
+  const { material, shader } = program()
+  material.dispose()
+  const vertex = shader.vertexShader
+  expect(vertex).toContain(canopyLift)
+  // Run the scalar parts of the production vertex shader at a fixed
+  // 56-degree lens. Check both full resolution and the mirror pass.
+  const lift = new Function('smoothstep', 'range', 'cover', 'speciesMix',
+    'const min=Math.min;' + canopyLift.split('{')[1].split('}')[0]).bind(null, land.smooth)
+  const center = new Function('canopyLift', 'd', 'h', 'cover', 'brush',
+    'return ' + vertex.match(/transformed\.y\+=([^;]+)/)![1]).bind(null, lift)
+  const fade = new Function('smoothstep', 'd',
+    'return ' + vertex.match(/visibility=([^;]+)/)![1]).bind(null, land.smooth)
+  expect(fade(350)).toBe(0)
+  expect(fade(780)).toBeGreaterThan(.4)
+  for (const viewport of [432, 1080]) for (const height of [8, 16, 25]) {
+    const { halfHeight, maxPx } = groveViewportMetrics(viewport)
+    let lastFoot = 0
+    for (let d = 780; d <= 1450; d += 5) {
+      const cap = maxPx * d * Math.tan(28 * Math.PI / 180) / (halfHeight * groveSpan)
+      const h = Math.min(height, cap)
+      const floor = lift(d, .9, 0)
+      const y = center(d, h, .9, 0)
+      const foot = y - .5 * h
+      expect(foot).toBeLessThan(floor)
+      expect(y + .5 * h).toBeGreaterThan(floor + .5 * h)
+      // Measure the ground contact, independent of the cap expanding.
+      if (lastFoot) expect(Math.abs(foot - lastFoot)).toBeLessThan(.1)
+      lastFoot = foot
+    }
+  }
+  expect(fade(1450)).toBe(1)
+  expect(fade(3650)).toBe(0)
+  expect(lift(1450, 1, -1)).toBe(3)
+})
 
 it('releases both owned textures exactly once on material disposal', () => {
   const { material, shader } = program()

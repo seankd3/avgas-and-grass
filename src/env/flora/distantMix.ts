@@ -1,6 +1,36 @@
-import { noise, smooth } from '../../land'
+import { clamp, noise, smooth } from '../../land'
 import { species } from '../boughs'
 import { hardwoods, type Ecology } from '../ecology'
+
+// The distant ground mesh rises into the continuous canopy. A projected
+// stand must emerge from that same surface as individual trees fade.
+export const canopyLift = /* glsl */ `
+  float canopyLift(float range, float cover, float speciesMix){
+    return smoothstep(350.,980.,range)*cover*(11.+8.*min(0.,speciesMix));
+  }
+`
+
+// A Float32 retains 20 fractional bits even at atlas cell 15. Pack
+// vigour, canopy, low brush and the two downhill gradients alongside
+// the cell, keeping surveyed roots and the two-float stream intact.
+export function groveSite(id: number, vigour: number, site: Ecology, east: number, south: number) {
+  const brush = site.willow + site.alder
+  const low = clamp(brush - hardwoods(site) * (1 - brush))
+  const grade = (value: number) => 7 + Math.round(10 * clamp(value, -.7, .7))
+  const cover = Math.round(15 * clamp(site.canopy))
+  const tint = Math.round(31 * clamp(vigour))
+  return id + ((((tint * 16 + cover) * 8 + Math.round(7 * low)) * 16 + grade(south)) * 16 + grade(east)) / 1048576
+}
+
+export const groveGround = /* glsl */ `
+  void groveGround(float site, out float vigour, out vec2 grade, out float cover, out float brush){
+    float code=fract(site)*1048576.;
+    grade=(mod(floor(code/vec2(1.,16.)),16.)-7.)*.1;
+    brush=mod(floor(code/256.),8.)/7.;
+    cover=mod(floor(code/2048.),16.)/15.;
+    vigour=floor(code/32768.)/31.;
+  }
+`
 
 // A distant crown stands for a clump of the near stand. Pick the species
 // the near forest plants from the same ecology, so a gold patch of birch,

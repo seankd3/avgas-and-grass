@@ -251,7 +251,7 @@ export function branchMaterial(
     shader.uniforms.wind = time
     shader.uniforms.breeze = { value: breeze }
     if (shade) shader.uniforms.treeShade = { value: shade }
-    const vars = 'varying float fade, leaf;\n'
+    const vars = 'varying float fade, leaf;\n' + (ground ? '' : 'varying float barkHeight;\n')
     shader.vertexShader =
       vars + windField +
       'uniform sampler2D treeShade; attribute float flex; uniform float wind;\n' +
@@ -322,7 +322,9 @@ export function branchMaterial(
       float reach = length(position.xz);
       transformed.xz += toLocal*sway(wind,instanceMatrix[1].y,position.y,root,breeze);
       transformed.y += .004*reach*sin(3.4*wind+phase+offset.y*2.);
+      barkHeight = offset.y;
       if(flex<0.) vColor.rgb = color.rgb;
+      if(flex>0.) vColor.rgb *= vec3(.91,1.09,1.14);
       if(flex==0.) vColor.rgb *= mix(vec3(.72,.83,1.06),vec3(1.),smoothstep(.08,.36,reach));
       if(flex>0.5) {
         float flutter = sin(13.*wind + phase + dot(offset,vec3(5.,9.,7.)));
@@ -364,8 +366,25 @@ export function branchMaterial(
           float area=abs(dx.x*dy.y-dx.y*dy.x);
           float aspect=area/max(1.e-12,dot(dx,dx)+dot(dy,dy));
           vec4 sprig=texture2D(map,vMapUv,.32);
+          // Mip aspect misses foreshortened fans with an elongated UV
+          // footprint. Fade those using the actual plane facing as well.
+          vec3 plane=cross(dFdx(vViewPosition),dFdy(vViewPosition));
+          float facing=abs(dot(plane,vViewPosition)) *
+            inversesqrt(max(1.e-24,dot(plane,plane)*dot(vViewPosition,vViewPosition)));
+          float spray=smoothstep(.04,.19,aspect)*smoothstep(.035,.16,facing);
+          // Small bark scales track metres up the bole across segment
+          // boundaries. Mirror within the bark cell, keeping mip gradients
+          // continuous at the folds and clear of the adjacent paper bark.
+          vec2 grain=vec2(vMapUv.x*9.,barkHeight*1.63+vMapUv.x*.67);
+          vec2 gx=dFdx(grain), gy=dFdy(grain);
+          if(leaf<.01 && vMapUv.x<.25) {
+            grain.x+=.065*sin(barkHeight*5.);
+            vec2 uv=vec2(.006,.506)+.238*abs(fract(.5*grain)*2.-1.);
+            vec3 scales=textureGrad(map,uv,.238*gx,.238*gy).rgb;
+            sprig.rgb=mix(sprig.rgb,scales,.73)*vec3(1.05,1.14,1.22);
+          }
           diffuseColor.rgb*=sprig.rgb;
-          diffuseColor.a*=sprig.a*(1.3-.3*sprig.a)*mix(1.,smoothstep(.04,.19,aspect),step(.01,leaf))*fadeAlpha;
+          diffuseColor.a*=sprig.a*(1.3-.3*sprig.a)*mix(1.,spray,step(.01,leaf))*fadeAlpha;
         `,
         )
         .replace(

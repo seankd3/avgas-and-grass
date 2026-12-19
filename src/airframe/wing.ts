@@ -2,6 +2,7 @@ import * as T from 'three'
 import { box, group, mesh, rod, sphere } from '../shapes'
 import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
+import { baseRelief } from './finish'
 import { hinge, loft } from './skin'
 import type { ControlMotion } from './controls'
 import { anchors } from './lights'
@@ -17,30 +18,40 @@ export function ribFinish(m: Finishes) {
     [0, '#fff6e2'],
     [0.065, '#fff9df'],
     [0.078, '#ebca98'],
-    [0.105, '#f7dfc3'],
-    [0.15, '#f6e3cd'],
-    [0.48, '#e7d8c7'],
+    [0.105, '#f7e7d2'],
+    [0.15, '#fdf5e9'],
+    [0.48, '#f6eddf'],
     [0.86, '#fcf5e6'],
-    [0.92, '#dcb786'],
+    [0.92, '#ebca98'],
     [0.94, '#fff8de'],
-    [1, '#ffe7b6'],
+    [1, '#fff6e2'],
   ] as const)
     shade.addColorStop(at, col)
   c.fillStyle = shade
   c.fillRect(0, 0, 128, 768)
-  const relief = canvas(128, 768)
-  relief.fillStyle = '#6f6f6f'
-  relief.fillRect(0, 0, 128, 768)
+  const relief = baseRelief(m.linen, 128, 768)
   for (const x of [0, 128]) {
     const sign = x ? -1 : 1
     for (let y = 0; y < 768; y++) {
       const tooth = 10 + Math.abs((y % 6) - 3)
-      relief.fillStyle = '#bcbcbc'
+      relief.fillStyle = '#bcbcbcd9'
       relief.fillRect(x, y, sign * tooth, 1)
       c.fillStyle = '#edd6af'
       c.fillRect(x + sign * tooth, y, sign, 1)
     }
     for (let y = 14; y < 768; y += 32) {
+      // The tape pulls in at each tie. Feather a shallow crease out
+      // across the bay on both sides of the raised cross-stitch.
+      relief.save()
+      relief.translate(x, y + 1)
+      relief.rotate(sign * (rng() - 0.5) * 0.28)
+      relief.scale(1, 0.23)
+      const pinch = relief.createRadialGradient(0, 0, 0, 0, 0, 23 + rng() * 12)
+      pinch.addColorStop(0, '#303030c0')
+      pinch.addColorStop(1, '#80808000')
+      relief.fillStyle = pinch
+      relief.fillRect(-35, -35, 70, 70)
+      relief.restore()
       relief.fillStyle = '#fff'
       relief.fillRect(x, y, sign * 4, 2)
       c.fillStyle = '#d9ab66'
@@ -107,7 +118,7 @@ export function ribFinish(m: Finishes) {
   paint.roughnessMap.wrapS = paint.roughnessMap.wrapT = T.RepeatWrapping
   paint.map = texture(c)
   paint.map.wrapS = paint.map.wrapT = T.RepeatWrapping
-  paint.normalMap = normalMapFromCanvas(relief, 1.1, true)
+  paint.normalMap = normalMapFromCanvas(relief, 0.78, true)
   paint.normalScale = new T.Vector2(1, 1)
   paint.roughness = 0.68
   return paint

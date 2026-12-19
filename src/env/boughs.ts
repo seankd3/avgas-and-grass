@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { random } from '../land'
-import { crownHeight } from './crowns'
+import { atlasHeight, atlasWidth, crownHeight, crownWidth, gutter, row, sprayRow, stride, topRow } from './crowns'
 import { closeAtlas, scarRect, shrub, tile, tuft } from './flora/atlas'
 import { treeForm } from './flora/treeForm'
 
@@ -270,6 +270,7 @@ function prototype(
   sides: Context[],
   overhead: Context,
   layer: Context,
+  spraySize: number,
 ) {
   const tree = new Branches()
   const spruce = kind === 'white' || kind === 'black',
@@ -578,7 +579,7 @@ function prototype(
       layer.save()
       layer.translate(48, 96 * (1 - y))
       layer.transform(96 * span, 96 * drop, 0, 96 * spread * 3.7, 0, 0)
-      layer.drawImage(atlas(shelf ? 1.55 : .85), projection * 64, 0, 64, 64, 0, -.5, 1, 1)
+      layer.drawImage(atlas(shelf ? 1.55 : .85), projection * spraySize, 0, spraySize, spraySize, 0, -.5, 1, 1)
       layer.restore()
     } else if (radial.z > -0.12) {
       // Hardwood leaves grow on the outer forks away from the trunk.
@@ -587,7 +588,7 @@ function prototype(
       layer.save()
       layer.translate(96 * u, 96 * v)
       layer.transform(96 * length * 1.16 * Math.sign(radial.x), -96 * spread * .38, 0, 96 * spread * 2.3, 0, 0)
-      layer.drawImage(atlas(1), projection * 64, 0, 64, 64, -0.5, -0.5, 1, 1)
+      layer.drawImage(atlas(1), projection * spraySize, 0, spraySize, spraySize, -0.5, -0.5, 1, 1)
       layer.restore()
     }
     // Project the same boughs in every view, preserving the fork heights
@@ -621,22 +622,24 @@ function prototype(
       } else {
         ctx.translate(64 + start.x * 128, 64 + start.z * 128)
         ctx.rotate(angle)
-        ctx.scale(128 * length, 256 * length)
+        // Look down onto separated fans. An over-wide projection fills
+        // every gap between tiers and turns the crown into a disc.
+        ctx.scale(128 * length, 128 * length * (spruce ? 1.29 : 1.62))
       }
       ctx.globalAlpha = 0.89 + 0.11 * t
       if (spruce && ctx !== overhead) {
         // Shade the whole bough, then light its upper shoots once every
         // tier is in place. Painting atop the existing coverage keeps the
         // silhouette and alpha identical to the single pass.
-        ctx.drawImage(atlas(0.7), projection * 64, 0, 64, 64, 0, -0.5, 1, 1)
+        ctx.drawImage(atlas(0.7), projection * spraySize, 0, spraySize, spraySize, 0, -0.5, 1, 1)
         const m = ctx.getTransform(),
           alpha = ctx.globalAlpha
         upper.push(() => {
           ctx.setTransform(m)
           ctx.globalAlpha = alpha
-          ctx.drawImage(atlas(shelf ? 1.55 : 0.95), projection * 64, 0, 64, 32, 0, -0.5, 1, 0.5)
+          ctx.drawImage(atlas(shelf ? 1.55 : 0.95), projection * spraySize, 0, spraySize, spraySize / 2, 0, -0.5, 1, 0.5)
         })
-      } else ctx.drawImage(atlas(spruce ? (shelf ? 1.1 : 0.85) : 1), projection * 64, 0, 64, 64, 0, -0.5, 1, 1)
+      } else ctx.drawImage(atlas(spruce ? (shelf ? 1.55 : 0.7) : 1), projection * spraySize, 0, spraySize, spraySize, 0, -0.5, 1, 1)
       ctx.restore()
     }
   })
@@ -649,39 +652,46 @@ function prototype(
   return tree.geometry()
 }
 
-export function treeModels() {
+export function treeModels(highDetail = false) {
+  const scale = highDetail ? 2 : 1
+  const spraySize = 64 * scale
   const atlas = branchAtlas()
   // Filter the original artwork before shrinking it down to a few texels.
   // Direct Canvas2D minification otherwise drops entire rows of needles.
-  const sprays = sheet(256, 64)
+  const sprays = sheet(4 * spraySize, spraySize)
   sprays.imageSmoothingQuality = 'high'
-  sprays.drawImage(atlas, 0, 0, 2048, 512, 0, 0, 256, 64)
+  sprays.drawImage(atlas, 0, 0, 2048, 512, 0, 0, 4 * spraySize, spraySize)
   // Copies of the sprays scaled in linear light. Canvas filters act on
   // sRGB values, so convert the factor first.
   const tones = new Map([[1, sprays.canvas]])
   const tone = (linear: number) => {
     let copy = tones.get(linear)
     if (!copy) {
-      const c = sheet(256, 64)
+      const c = sheet(4 * spraySize, spraySize)
       c.filter = 'brightness(' + linear ** (1 / 2.2) + ')'
       c.drawImage(sprays.canvas, 0, 0)
       tones.set(linear, (copy = c.canvas))
     }
     return copy
   }
-  const views = sheet(2048, crownHeight)
+  const views = sheet(atlasWidth * scale, atlasHeight * scale)
+  const width = crownWidth * scale, height = crownHeight * scale
   const models: T.BufferGeometry[] = []
   for (const kind of Object.keys(species) as Kind[]) {
     const { start, count } = species[kind]
     for (let id = start; id < start + count; id++) {
       const sides = axes.map(() => {
-        const side = sheet(96, 192)
-        side.scale(96 / 256, 192 / 512)
+        const side = sheet(width, height)
+        side.scale(width / 256, height / 512)
         return side
       })
-      const top = sheet(128, 128)
-      const layer = sheet(96, 96)
-      models[id] = prototype(kind, id, tone, sides, top, layer)
+      const top = sheet(width, width)
+      top.scale(width / 128, width / 128)
+      // Retain the full vertical frequency of the branch layer. It spans
+      // the whole spruce, so a square cell stretched the sprays twofold.
+      const layer = sheet(width, height)
+      layer.scale(width / 96, height / 96)
+      models[id] = prototype(kind, id, tone, sides, top, layer, spraySize)
       // Only the hardwood tangent layer needs a feathered perimeter.
       // The spruce layer runs the full height, including the leader.
       if (id >= species.birch.start) {
@@ -692,9 +702,11 @@ export function treeModels() {
         layer.fillStyle = fade
         layer.fillRect(0, 0, 96, 96)
       }
-      views.drawImage(layer.canvas, id * 128 + 16, crownHeight - 112)
-      sides.forEach(({ canvas }, face) => views.drawImage(canvas, id * 128 + 16, face * 256 + 32))
-      views.drawImage(top.canvas, id * 128 + 16, 1040, 96, 96)
+      const x = (id * stride + gutter) * scale
+      views.drawImage(layer.canvas, x, (sprayRow + gutter) * scale)
+      sides.forEach(({ canvas }, face) =>
+        views.drawImage(canvas, x, (face * row + gutter) * scale))
+      views.drawImage(top.canvas, x, (topRow + gutter) * scale)
     }
   }
   const branches = new T.CanvasTexture(atlas),

@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { cardTransmission, transmission } from './flora/transmission'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
-import { crownColor, crownGeometry, crownHeight, crownSampling, sideUV } from './crowns'
+import { crownColor, crownGeometry, crownHeight, crownSampling, crownUV, crownWidth, row, sprayRow, topRow } from './crowns'
 import { scatter } from './scatter'
 import { capacity, coverReach, groundPlots } from './flora/cover'
 import { treeIndex } from '../render/plots'
@@ -76,7 +76,7 @@ export function crownsMaterial(
     shader.vertexShader =
       vars +
       'uniform float wind; uniform vec3 sun, wxSun;\n' + transmission +
-      sideUV + windField + `
+      crownUV + windField + `
       uniform float previousWind;
       uniform vec2 previousBreeze;
       vec3 cardOffset(vec3 view, vec3 right, float w, float h, out vec3 up) {
@@ -142,34 +142,43 @@ export function crownsMaterial(
           facing=abs(dot(radial,eye.xz)+(.13/.55)*w/h*eye.y)/dist;
         }
         light=.87+.52*dot(outward,sun);
-        vMapUv=vec2((128.*id+16.+96.*u)/2048.,(16.+96.*uv.y)/${crownHeight}.);
+        vMapUv=crownUV(id,${sprayRow}.,vec2(u,uv.y),${crownHeight}.);
         weights=vec3(1.,0.,0.);
         visibility*=relief*(.69+.31*uv.y)*smoothstep(.12,.42,facing);
       } else {
         vec3 view=eye/dist;
         vec3 right=cardRight(eye);
-        // L1 barycentric weights on the visible face of the upper
-        // octahedron. The outgoing view has zero weight at each seam.
+        // Squared direction cosines favour the nearest projection.
+        // Equal weights at the seam keep both sides of a turn continuous.
         vec2 local=view.xz*rotate;
-        float pitch=smoothstep(.38,.98,view.y);
-        weights=vec3(abs(local.y),abs(local.x),pitch*max(0.,view.y));
+        float pitch=smoothstep(.54,.98,view.y);
+        weights=vec3(local.y*local.y,local.x*local.x,pitch*view.y*view.y);
         weights/=max(.00001,dot(weights,vec3(1.)));
         // Drop negligible (<4.5%) octahedral faces continuously so most fragments
         // execute 1-2 atlas fetches instead of all 3.
         weights=max(vec3(0.),weights-.045);
         weights/=max(.00001,dot(weights,vec3(1.)));
-        vMapUv=sideUV(id,local.y>=0.?0.:2.,uv);
-        secondUV=sideUV(id,local.x>=0.?1.:3.,uv);
-        vec2 axis=right.xz*rotate;
-        vec2 overhead=vec2(.5)+axis*position.x+vec2(axis.y,-axis.x)*position.y;
-        above=vec3(overhead,id);
+        vMapUv=crownUV(id,local.y>=0.?0.:${row * 2}.,uv,${crownHeight}.);
+        secondUV=crownUV(id,local.x>=0.?${row}.:${row * 3}.,uv,${crownHeight}.);
         vec3 up;
         offset=cardOffset(view,right,w,h,up);
+        // Project the overhead canopy around the upper forks. At an
+        // oblique angle the screen height exceeds the crown diameter;
+        // stretching the top image all the way down obscures the trunk.
+        vec2 axis=right.xz*rotate;
+        vec3 screenUp=cross(view,right);
+        float projected=clamp(dot(screenUp,up)*h/w,1.,1.75);
+        float along=(position.y-.15*(1.-pitch))*projected;
+        above.xy=vec2(.5)+axis*position.x+vec2(axis.y,-axis.x)*along;
         // Interpolate the unnormalised spruce surface, so the middle
         // faces the eye while the silhouette rolls around the trunk.
         if(id<8.) outward=view*.53+right*position.x*2.3+up*(.34+position.y*.56);
         else outward=normalize(view*.64+right*position.x*2.+up*position.y);
-        light=.92+.55*dot(outward,sun);
+        // A dome faces the sky, with the same curvature around both
+        // horizontal axes even on slender spruce.
+        vec3 dome=view*.72+2.1*(right*position.x+screenUp*position.y);
+        outward=mix(outward,dome,pitch);
+        light=.92+.55*dot(normalize(outward),sun);
       }
       #ifdef TEMPORAL_COVERAGE
         // Sprays are fixed to the trunk. Impostors also turn with the eye.
@@ -203,7 +212,7 @@ export function crownsMaterial(
       )
     shader.fragmentShader =
       vars +
-      crownSampling + 'uniform vec3 sun;\n' +
+      crownUV + crownSampling + 'uniform vec3 sun;\n' +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
         `
@@ -212,10 +221,20 @@ export function crownsMaterial(
       if(weights.x>0.) sampleColor+=crown(map,vMapUv)*weights.x;
       if(weights.y>0.) sampleColor+=crown(map,secondUV)*weights.y;
       if(weights.z>0.) {
-        vec2 top=(vec2(128.*above.z+16.,1040.)+clamp(above.xy,0.,1.)*96.)/vec2(2048.,${crownHeight}.);
-        sampleColor+=crown(map,vec2(top.x,1.-top.y))*weights.z;
+        vec2 top=vec2(above.x,1.-above.y);
+        vec2 rim=abs(top-.5);
+        float mask=1.-smoothstep(.46,.5,max(rim.x,rim.y));
+        vec2 uv=crownUV(above.z,${topRow}.,clamp(top,0.,1.),${crownWidth}.);
+        sampleColor+=crown(map,uv)*(weights.z*mask);
       }
-      diffuseColor*=foliage(sampleColor,visibility);
+      // A branch that occupies one projection but misses another is
+      // partly transparent after blending. Restore the dense interior
+      // without hard-clipping the fine needles or the stand's fade.
+      vec4 needles=foliage(sampleColor,1.);
+      float density=needles.a*(1.-needles.a);
+      needles.a+=.50*density;
+      diffuseColor*=vec4(needles.rgb,needles.a*visibility);
+      if(diffuseColor.a<.03) discard;
       if(above.z<7.5) {
         // Cool skylight inside the crown, a broad wrap at the sunward
         // rim and less directional contrast under a thick cloud deck.
@@ -422,11 +441,11 @@ export function branchMaterial(
   return mat
 }
 
-export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, wind = new T.Vector3()) {
+export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, wind = new T.Vector3(), highDetail = false) {
   const breeze = new T.Vector2(), previousBreeze = new T.Vector2()
   const time = { value: 0 }, previousTime = { value: 0 }
   const stands = populate(surface, obstacles)
-  const { models, branches, crowns, detail } = treeModels()
+  const { models, branches, crowns, detail } = treeModels(highDetail)
   const cards = crownGeometry()
   const far = crownsMaterial(crowns, time, previousTime, breeze, previousBreeze)
   const close = branchMaterial(detail, time, undefined, breeze)

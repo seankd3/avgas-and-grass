@@ -106,7 +106,9 @@ vi.mock('../tiles', () => ({
     scene.add(new T.Mesh(geometry, material))
   },
 }))
-vi.mock('../tundra', () => ({ groundRelief: () => new T.Texture() }))
+vi.mock(import('../tundra'), async importOriginal => ({
+  ...await importOriginal(), groundRelief: () => new T.DataArrayTexture(),
+}))
 vi.mock('../alpine/joints', () => ({ jointMap: () => new T.Texture() }))
 
 function patched(debug = false) {

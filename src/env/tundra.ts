@@ -109,3 +109,19 @@ export function groundRelief() {
   map.needsUpdate = true
   return map
 }
+
+// A trilinear lookup in this strip returns the sampler's fractional mip
+// level. Each row is constant, and the entire chain takes 4094 bytes.
+export function bedMipLevels() {
+  const levels = []
+  for (let width = size; width >= 1; width /= 2) {
+    const data = new Uint16Array(width).fill(T.DataUtils.toHalfFloat(levels.length))
+    levels.push({ width, height: 1, data })
+  }
+  const map = new T.DataTexture(levels[0].data, size, 1, T.RedFormat, T.HalfFloatType)
+  map.mipmaps = levels
+  map.minFilter = T.LinearMipmapLinearFilter
+  map.magFilter = T.LinearFilter
+  map.needsUpdate = true
+  return map
+}

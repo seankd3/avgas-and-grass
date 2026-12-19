@@ -8,7 +8,7 @@ import { understory } from './understory'
 import { jointMap } from './alpine/joints'
 import { ridgeLighting, ridgeMap } from './alpine/horizon'
 import { slabs } from './alpine/material'
-import { groundRelief } from './tundra'
+import { bedMipLevels, groundRelief } from './tundra'
 import { createPbrTerrain, highCountry, pbrTerrainLib, terrainLighting } from './pbrTerrain'
 import { baseline } from '../wilderness/seasons'
 import type { WaterPool } from './river'
@@ -38,6 +38,7 @@ export function terrain(
   const material = new T.MeshLambertMaterial()
   const crowns = crownAtlas()
   const bed = groundRelief()
+  const levels = bedMipLevels()
   const joints = jointMap()
   const ridges = ridgeMap()
   const pbr = createPbrTerrain()
@@ -47,6 +48,7 @@ export function terrain(
     material.removeEventListener('dispose', release)
     crowns.dispose()
     bed.dispose()
+    levels.dispose()
     joints.dispose()
     ridges.map.dispose()
     pbr.dispose()
@@ -67,6 +69,7 @@ export function terrain(
     shader.uniforms.shadows = { value: shadows }
     shader.uniforms.joints = { value: joints }
     shader.uniforms.bed = { value: bed }
+    shader.uniforms.bedLevels = { value: levels }
     shader.uniforms.pbrAlbedo = pbr.albedo
     shader.uniforms.pbrNormal = pbr.normal
     shader.uniforms.sunDir = { value: sunlight }

@@ -19,7 +19,9 @@ vi.mock('../env/tiles', () => ({
     scene.add(new T.Mesh(geometry, material))
   },
 }))
-vi.mock('../env/tundra', () => ({ groundRelief: () => new T.Texture() }))
+vi.mock(import('../env/tundra'), async importOriginal => ({
+  ...await importOriginal(), groundRelief: () => new T.DataArrayTexture(),
+}))
 vi.mock('../env/alpine/joints', () => ({ jointMap: () => new T.Texture() }))
 
 function terrainProgram(withWeather = true) {

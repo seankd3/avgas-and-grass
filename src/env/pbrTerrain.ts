@@ -147,6 +147,15 @@ export const pbrTerrainLib = /* glsl */ `
     return mix(cover,smoothstep(.27,.73,edge),fade);
   }
 
+  // All probes use the same gradients. Query the GPU's mip blend once:
+  // log2(foot) alone can select a different blend near a raised edge.
+  // Scale Y to give the one-row lookup the bed's full texel footprint.
+  uniform highp sampler2D bedLevels;
+  float bedLod(vec2 dx, vec2 dy){
+    vec2 scale = vec2(1., float(textureSize(bed,0).y));
+    return textureGrad(bedLevels,vec2(.5),dx*scale,dy*scale).r;
+  }
+
   // Trace from the top of a 9 mm relief slab to its floor along half the finer
   // power-of-two mip grid (2D DDA). Half-cell lines hit both mip l0 centers
   // ((i+.5)*cell) and mip l0+1 centers ((2j+1)*cell), keeping trilinear
@@ -155,12 +164,13 @@ export const pbrTerrainLib = /* glsl */ `
     float span = length(ray);
     if(span <= 1e-6) return uv;
     float foot = max(1./1024., max(length(dx), length(dy)));
+    float level = bedLod(dx,dy);
     float limit = 5.*foot;
     if(span > limit) ray *= limit/span;
     float step = exp2(clamp(floor(log2(foot*1024.)), 0., 10.))/2048.;
     vec2 p0 = uv + .5*ray;
     vec2 dir = -ray;
-    float above = 1.-textureGrad(bed,vec3(p0,layer),dx,dy).b;
+    float above = 1.-textureLod(bed,vec3(p0,layer),level).b;
     if(above<=0.) return p0;
     vec2 g = p0/step;
     vec2 dg = dir/step;
@@ -176,7 +186,7 @@ export const pbrTerrainLib = /* glsl */ `
       if(tY <= s+1e-6) tY += dtY;
       float plane = 1.-s;
       vec2 probe = p0 + dir*s;
-      float below = textureGrad(bed,vec3(probe,layer),dx,dy).b-plane;
+      float below = textureLod(bed,vec3(probe,layer),level).b-plane;
       if(below>=0.){
         float sHit = s - (s-sPrev)*below/max(above+below,1e-6);
         return p0 + dir*sHit;

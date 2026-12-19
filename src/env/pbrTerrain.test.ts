@@ -1,12 +1,13 @@
 // @ts-ignore Node typings are omitted from the browser project.
 import { existsSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
+import { DataUtils, HalfFloatType, LinearMipmapLinearFilter, RedFormat } from 'three'
 import { blend, clamp, smooth } from '../land'
 import { slabs } from './alpine/material'
 import terrainSource from './terrain.ts?raw'
 import { buildReliefBytes } from './fields'
 import { createPbrTerrain, highCountry, PBR_LAYERS, pbrTerrainLib, terrainLighting } from './pbrTerrain'
-import { groundRelief } from './tundra'
+import { bedMipLevels, groundRelief } from './tundra'
 
 describe('buildReliefBytes', () => {
   it('encodes flat terrain as vertical normals and zero concavity', () => {
@@ -116,7 +117,7 @@ describe('createPbrTerrain', () => {
     }
   })
 
-  it('uses explicit textureGrad everywhere and ships packed CC0 assets', () => {
+  it('uses explicit texture gradients or levels everywhere and ships packed CC0 assets', () => {
     expect(pbrTerrainLib).not.toMatch(/\btexture(2D)?\s*\(/)
     expect(pbrTerrainLib).toContain('textureGrad(')
     expect(existsSync('public/textures/terrain/albedo.webp')).toBe(true)
@@ -177,7 +178,9 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
   expect(sun.match(/textureGrad\(bed,/g)).toHaveLength(1)
   expect(sun).toContain('1.-smoothstep(16.,24.,dist)')
   expect(fragment.replace(sun, '').match(/textureGrad\(bed,/g)).toHaveLength(1)
-  expect(pbrTerrainLib.match(/textureGrad\(bed,/g)).toHaveLength(2)
+  expect(pbrTerrainLib.match(/textureGrad\(bedLevels,/g)).toHaveLength(1)
+  expect(pbrTerrainLib.match(/textureLod\(bed,vec3\(\w+,layer\),level\)/g)).toHaveLength(2)
+  expect(pbrTerrainLib).toContain('float level = bedLod(dx,dy);')
   expect(fragment).toContain('if(dist<24.) material.sunVisibility *= microShade;')
   const detail = pbrTerrainLib.split('vec4 rockDetail(')[1].split('return d;')[0]
   expect(detail.match(/textureGrad\(/g)).toHaveLength(1)
@@ -186,11 +189,29 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
   }
 })
 
+it('encodes every mip index exactly in a single trilinear row', () => {
+  const map = bedMipLevels()
+  expect(map.format).toBe(RedFormat)
+  expect(map.type).toBe(HalfFloatType)
+  expect(map.minFilter).toBe(LinearMipmapLinearFilter)
+  expect(map.generateMipmaps).toBe(false)
+  const chain = map.mipmaps as { data: Uint16Array; width: number; height: number }[]
+  expect(chain).toHaveLength(11)
+  for (const [level, mip] of chain.entries()) {
+    expect(mip.width).toBe(1024 >> level)
+    expect(mip.height).toBe(1)
+    expect(mip.data.length).toBe(mip.width)
+    expect(mip.data.every(bits => DataUtils.fromHalfFloat(bits) === level)).toBe(true)
+  }
+  map.dispose()
+})
+
 it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipping raised gravel', () => {
   // Execute the actual GLSL bedHit body along the x axis (y=0) against
   // controlled and real generated gravel height fields (including trilinear mips).
   const body = pbrTerrainLib.match(/vec2 bedHit\([^]*?\)\{([^]*?)\n  \}/)![1]
-  const hit1D = new Function('uv', 'dx', 'dy', 'ray', 'textureGrad', `
+  const hit1D = new Function('uv', 'dx', 'dy', 'ray', 'textureLod', `
+    const bedLod = (x, y) => Math.max(0, Math.log2(1024 * Math.max(Math.abs(x), Math.abs(y))));
     const bed = 0, layer = 0, vec3 = x => x, max = Math.max, min = Math.min;
     const length = Math.abs, abs = Math.abs, floor = Math.floor, ceil = Math.ceil;
     const log2 = Math.log2, exp2 = x => Math.pow(2, x);
@@ -240,9 +261,8 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
     const b = g(x0, y0 + 1) * (1 - fx) + g(x0 + 1, y0 + 1) * fx
     return a * (1 - fy) + b * fy
   }
-  const sampleTrilinear = (row: number) => (_: number, u: number, dx: number, dy: number) => {
+  const sampleTrilinear = (row: number) => (_: number, u: number, lod: number) => {
     const v = (row + 0.5) / size
-    const lod = Math.max(0, Math.log2(Math.max(1, Math.max(Math.abs(dx), Math.abs(dy)) * size)))
     const l0 = Math.min(mips.length - 1, Math.floor(lod))
     const l1 = Math.min(mips.length - 1, l0 + 1)
     const f = lod - l0
@@ -254,7 +274,7 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
   const h410 = hit1D(u2, 0, 0, 4.10 / size, r2)
   expect(h406 * size - 0.5).toBeCloseTo(75.13217, 4)
   expect(h410 * size - 0.5).toBeCloseTo(75.15573, 4)
-  expect(Math.abs(r2(0, h410, 0, 0).b - r2(0, h406, 0, 0).b)).toBeLessThan(0.01)
+  expect(Math.abs(r2(0, h410, 0).b - r2(0, h406, 0).b)).toBeLessThan(0.01)
 
   const r9 = sampleTrilinear(9)
   const u9 = (557 + 0.5) / size
@@ -262,13 +282,13 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
   const h4001 = hit1D(u9, 0, 0, 4.001 / size, r9)
   expect(h3999 * size - 0.5).toBeCloseTo(558.03962, 4)
   expect(h4001 * size - 0.5).toBeCloseTo(558.04038, 4)
-  expect(Math.abs(r9(0, h4001, 0, 0).b - r9(0, h3999, 0, 0).b)).toBeLessThan(0.005)
+  expect(Math.abs(r9(0, h4001, 0).b - r9(0, h3999, 0).b)).toBeLessThan(0.005)
 
   const f10000 = hit1D(u9, 1.0000 / size, 0, 3.999 / size, r9)
   const f10005 = hit1D(u9, 1.0005 / size, 0, 3.999 / size, r9)
   expect(f10000 * size - 0.5).toBeCloseTo(558.03962, 4)
   expect(f10005 * size - 0.5).toBeCloseTo(558.03921, 4)
-  expect(r9(0, f10005, 1.0005 / size, 0).b).toBeGreaterThan(0.75)
+  expect(r9(0, f10005, Math.log2(1.0005)).b).toBeGreaterThan(0.75)
 
   const f1999 = hit1D(u9, 1.999 / size, 0, 3.999 / size, r9)
   const f2001 = hit1D(u9, 2.001 / size, 0, 3.999 / size, r9)

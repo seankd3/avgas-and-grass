@@ -7,10 +7,10 @@ import { reconstruction } from './upscale'
 import { casterLayer, configureShadow, snapSun } from './shadows'
 
 export const quality = {
-  low: { post: 'low', world: 768, cockpit: 1024, reflection: 320 },
-  medium: { post: 'medium', world: 1024, cockpit: 1536, reflection: 448 },
-  high: { post: 'high', world: 1536, cockpit: 2560, reflection: 576 },
-  ultra: { post: 'ultra', world: 2048, cockpit: 3072, reflection: 768 },
+  low: { post: 'low', world: 768, cockpit: 1024, reflection: 320, highDetailCrowns: false },
+  medium: { post: 'medium', world: 1024, cockpit: 1536, reflection: 448, highDetailCrowns: false },
+  high: { post: 'high', world: 1536, cockpit: 2560, reflection: 576, highDetailCrowns: true },
+  ultra: { post: 'ultra', world: 2048, cockpit: 3072, reflection: 768, highDetailCrowns: true },
 } as const
 export const defaultQuality = quality.medium
 

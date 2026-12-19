@@ -16,12 +16,13 @@ export type Obstacle = { x: number; z: number; y: number; w: number; d: number; 
 export type Obstacles = Obstacle[] & {
   nearby?: (pos: T.Vector3, test: (tree: Obstacle) => boolean, includeLean?: boolean) => boolean
 }
-export function landscape(scene: T.Scene, reflectionWidth?: number) {
+type LandscapeQuality = { reflection: number; highDetailCrowns: boolean }
+export function landscape(scene: T.Scene, { reflection, highDetailCrowns }: LandscapeQuality) {
   const obstacles: Obstacles = []
   const detail = surfaceNoise()
   const light = weather(scene, detail)
-  const trees = forest(scene, obstacles, altitude, light.system.wind)
-  const river = glacialRiver(scene, detail, altitude, false, reflectionWidth)
+  const trees = forest(scene, obstacles, altitude, light.system.wind, highDetailCrowns)
+  const river = glacialRiver(scene, detail, altitude, false, reflection)
   let current: Season = baseline
   const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current)
   const places = destinations(scene, obstacles, (s: Strip) => light.system.stripWind?.(s) ?? light.system.wind)

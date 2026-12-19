@@ -11,6 +11,8 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { waitForScene } from './readiness.mjs'
+
 const DEG = Math.PI / 180
 
 function aim(at, target) {
@@ -125,6 +127,27 @@ export const VIEWS = {
   },
 }
 
+// Keep the default benchmark suite comparable. Opt into walkarounds and
+// lookouts by name with --views. A null elevation follows the local terrain.
+const defaultViews = Object.keys(VIEWS)
+for (const [name, eye, hour] of [
+  ['G-trees', [35, null, -180, 95, 0], 14],
+  ['G-low', [35, null, -180, 95, 0], 8.25],
+  ['G-close', [37, null, -178, 75, -26], 16],
+  ['G-gravel', [-5, null, -70, 5, -11], 14],
+  ['G-road', [19, null, -176, 355, -9], 15.75],
+  ['G-sunset', [5, null, -70, 273, 0], 18.8],
+  ['G-night', [5, null, -70, 0, 7], 1],
+  ['G-shore', [-11215, null, -4650, 90, -4], 14],
+  ['G-pass', [2950, null, -9400, 55, 4], 14],
+  ['G-cub', [-6, null, 9, 132, 0], 14],
+  ['G-store', [-6, null, -13, 296, 0], 14],
+  ['G-hangar', [-12, null, -15, 235, 3], 14],
+  ['G-back', [12, 420, -264, 180, -12], 14],
+  ['G-falls', [9070, 95, -8510, 0, -6.7], 14],
+  ['G-dawn', [12, 450, -264, 90, 0], 8.2],
+]) VIEWS[name] = { ...VIEWS['E-ramp'], eye, hour, cockpit: false }
+
 function parseArgs(argv) {
   const opts = {
     mode: 'shots',
@@ -132,7 +155,7 @@ function parseArgs(argv) {
     base: null,
     cand: null,
     out: 'artifacts/scorecard',
-    views: Object.keys(VIEWS),
+    views: defaultViews,
     width: 1920,
     height: 1080,
     scale: 1,
@@ -211,10 +234,21 @@ async function openReadyPage(browser, url, width, height) {
   return { page, errors }
 }
 
-async function applyView(page, name, view, scale, warmupFrames) {
+export async function stageView(page, view, warmupFrames, aov, scale = 1) {
   await page.evaluate(
-    ({ view, scale }) => {
+    async ({ view, scale, aov }) => {
       const gg = window.__gg
+      if (aov !== undefined) gg.aov?.(aov)
+      let afterCamera
+      if (view.eye) {
+        const [x, y, z, heading, pitch] = view.eye
+        const elevation = y ?? (await import('/src/land.ts')).altitude(x, z) + 1.65
+        afterCamera = camera => {
+          camera.position.set(x, elevation, z)
+          camera.rotation.set(pitch * Math.PI / 180, -heading * Math.PI / 180, 0, 'YXZ')
+          camera.updateMatrixWorld()
+        }
+      }
       if (!view.at) {
         gg.launch(0, false, 'running')
       }
@@ -235,6 +269,7 @@ async function applyView(page, name, view, scale, warmupFrames) {
         scale,
         fixedDt: 1 / 60,
         gaze: view.gaze,
+        afterCamera,
         holdPlane(p) {
           if (view.at) {
             p.x = view.at[0]
@@ -261,9 +296,9 @@ async function applyView(page, name, view, scale, warmupFrames) {
         },
       })
     },
-    { view, scale },
+    { view, scale, aov },
   )
-  await page.evaluate((n) => window.__gg.stage.waitFrames(n), warmupFrames)
+  await waitForScene(page, { warmup: warmupFrames })
 }
 
 async function runShots(browser, opts) {
@@ -274,13 +309,13 @@ async function runShots(browser, opts) {
     for (const name of opts.views) {
       const view = VIEWS[name]
       if (!view) throw new Error(`Unknown view: ${name}`)
-      await applyView(page, name, view, opts.scale, opts.warmup)
+      await stageView(page, view, opts.warmup, undefined, opts.scale)
       await page.evaluate(() => window.__gg.stage.record(true))
       await page.evaluate(() => window.__gg.stage.waitFrames(30))
       const raw = await page.evaluate(() => window.__gg.stage.record(false))
       const file = join(opts.out, `${name}.png`)
       await page.screenshot({ path: file })
-      report[name] = { file, ...summarize(raw) }
+      report[name] = { file, raw, ...summarize(raw) }
       console.log(`shot ${name}: gpu50=${report[name].gpu50}ms cpu50=${report[name].cpu50}ms calls=${report[name].calls}`)
     }
     await writeFile(join(opts.out, 'scorecard.json'), JSON.stringify({ opts, errors, report }, null, 2))
@@ -354,7 +389,7 @@ export async function runAbba(browser, opts) {
           for (const name of opts.views) {
             const view = VIEWS[name]
             if (!view) throw new Error(`Unknown view: ${name}`)
-            await applyView(page, name, view, opts.scale, opts.warmup)
+            await stageView(page, view, opts.warmup, undefined, opts.scale)
             await page.evaluate(() => window.__gg.stage.record(true))
             await page.evaluate((n) => window.__gg.stage.waitFrames(n), opts.frames)
             const raw = await page.evaluate(() => window.__gg.stage.record(false))
@@ -407,7 +442,9 @@ if (isDirectRun) {
     executablePath: opts.chrome,
     args: [
       '--use-gl=angle',
-      '--use-angle=gl',
+      ...(process.env.ANGLE === 'vulkan'
+        ? ['--use-angle=vulkan', '--enable-features=Vulkan', '--use-vulkan=native', '--disable-vulkan-surface']
+        : ['--use-angle=gl']),
       '--enable-gpu',
       '--ignore-gpu-blocklist',
     ],

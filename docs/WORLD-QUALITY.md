@@ -1,0 +1,19 @@
+# Inspecting the valley
+
+Use the same camera, weather, survey and render scale on both builds. Start a development server for each revision. From the newer checkout, run the scorecard twice, changing the URL and output folder for the second build. Set `CHROME` to a Chromium executable and set `ANGLE=vulkan` on a Vulkan host.
+
+```sh
+node tools/capture/scorecard.mjs --url http://127.0.0.1:5177/ --out artifacts/valley \
+  --views G-trees,G-close,G-low,G-shore,G-gravel,G-road,G-cub,G-store,G-hangar,G-pass,G-falls,G-back,G-dawn,G-sunset,G-night,B-exterior,A-cockpit,A-rain,E-ramp,L-lake,N-twilight,S-snow
+```
+
+The G views leave the aircraft parked at Spruce Creek and move the eye after the game positions the camera. Ground views follow the terrain at 1.65 metres. The lookouts use fixed elevations. The original flight benchmark selection remains the default. On builds with a readiness signal, each shot waits for the terrain, trees and textures to settle. See `scorecard.json` alongside the dark-theme PNGs for errors, raw timing samples and geometry counts.
+
+- Compare the same stand at G-trees and G-low. Check for legible bark in shade, ground contact on slopes, doubled trunks and bright cutout edges. Walk through the stand to check the transition between blades and cards.
+- At G-pass inspect the skyline, snow line and the floor behind the strip. At G-falls follow each jet into the water. At G-back check for repeating bands of foam and abrupt forest boundaries.
+- Compare G-cub, G-hangar and E-ramp for scale and contact shadows. Check instrument labels through clear glass and rain. Repeat with the battery and lights switched on at night.
+- Fly a route and turn the camera. Still frames miss shimmer, streaming pauses, control response and temporal smearing. Use the alternating benchmark on an idle GPU before drawing performance conclusions from short samples.
+
+## Terrain compatibility
+
+The survey includes a revised gorge erosion pass. Keep the baked region and its generator together. The flight model, walking controller and terrain renderer all sample the same revised surface. Existing player-built sites on former terraces may now sit at a different height. Test a copy of a relevant save before relying on those sites. No migration is performed.

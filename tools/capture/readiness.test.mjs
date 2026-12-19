@@ -1,3 +1,5 @@
+import { PerspectiveCamera, Vector3 } from 'three'
+import { stageView, VIEWS } from './scorecard.mjs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { prepareScenario, waitForScene } from './readiness.mjs'
 
@@ -59,4 +61,27 @@ it('preserves warmups on comparison builds that predate ready()', async () => {
   await prepareScenario(page, '#walk', 1200)
   expect(page.waitForTimeout).toHaveBeenCalledWith(1200)
   expect(page.waitForFunction).not.toHaveBeenCalled()
+})
+
+it('holds the aircraft at the ramp and resets the lookout when returning to flight', async () => {
+  const lock = vi.fn(), launch = vi.fn(), aov = vi.fn()
+  const plane = { x: 3, y: 9, z: 12, ground: true, heading: 0, pitch: .17, roll: 0 }
+  const page = mockPage({ ready: () => ({ settled: true, frames: 24 }), plane, launch, aov, stage: { lock } })
+  await stageView(page, VIEWS['G-falls'], 12, 'normal', .75)
+  const view = lock.mock.calls[0][0]
+  expect(launch).toHaveBeenCalledWith(0, false, 'running')
+  expect(aov).toHaveBeenCalledWith('normal')
+  expect(view.scale).toBe(.75)
+  const held = {}
+  view.holdPlane(held)
+  expect(held).toMatchObject({ ...plane, speed: 0 })
+  const camera = new PerspectiveCamera()
+  view.afterCamera(camera)
+  expect(camera.position.toArray()).toEqual([9070, 95, -8510])
+  const ray = camera.getWorldDirection(new Vector3())
+  expect(ray.y).toBeCloseTo(-.117)
+  expect(ray.z).toBeLessThan(-.99)
+  expect(page.waitForFunction.mock.calls[0][1]).toBe(12)
+  await stageView(page, VIEWS['A-cockpit'], 24)
+  expect(lock.mock.calls[1][0].afterCamera).toBeUndefined()
 })

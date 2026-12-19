@@ -69,7 +69,7 @@ describe('DC network solve', () => {
     }
   })
 
-  test('400 parallel lamps with solar panel, shunt regulator and battery satisfy KCL on step 1', { timeout: 15_000 }, () => {
+  test('400 parallel lamps with solar panel, shunt regulator and battery satisfy KCL on step 1', () => {
     const b = blueprint('400 parallel lamps')
       .part('panel', solarPanel({ watts: 100, nominalV: 12 }))
       .part('regulator', shuntRegulator({ setV: 14.1, maxA: 20, nominalV: 12 }), [1, 0, 0])

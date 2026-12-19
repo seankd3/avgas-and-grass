@@ -63,7 +63,7 @@ it('keeps one seated pilot and clears the career clipboard throughout the chart 
   }
 })
 
-it('keeps seat geometry watertight within budget, clears shoulder straps from vinyl/piping, and keeps CARB HEAT unobstructed', { timeout: 30_000 }, () => {
+it('keeps seat geometry watertight within budget, clears shoulder straps from vinyl/piping, and keeps CARB HEAT unobstructed', () => {
   const calls: Record<string, unknown> = {
     createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
     getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),

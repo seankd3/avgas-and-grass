@@ -100,7 +100,7 @@ it('keeps streamed terrain, water, stands, and wildlife memory bounded over a 10
   detail.dispose()
   shadows.dispose()
   branches.dispose()
-}, 30000)
+})
 
 it('keeps firearm audio clip buffers strictly bounded across repeated shots', () => {
   const bank = firearms()
@@ -124,4 +124,4 @@ it('keeps firearm audio clip buffers strictly bounded across repeated shots', ()
   }
   // Entire firearm audio bank stays under 16 MB total across all sounds and variants.
   expect(afterWarmBytes).toBeLessThan(16 * 1024 * 1024)
-}, 30000)
+})

@@ -210,7 +210,7 @@ describe('saves', () => {
   })
 })
 
-describe('heat from what the pilot built', { timeout: 30_000 }, () => {
+describe('heat from what the pilot built', () => {
   const weather: Weather = { ambientTempC: -18, windSpeedMs: 7, sunIrradiance: 0 }
   // The pilot's exposure beside a build, read from the live machines the way the game does.
   function exposureAt(m: ReturnType<typeof createMachines>, at: [number, number, number]): Exposure {

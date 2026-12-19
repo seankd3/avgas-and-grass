@@ -44,7 +44,7 @@ describe('cargo winch drivetrain', () => {
     for (const r of [light, mid, heavy]) expect(r.rt.failures).toEqual([])
   })
 
-  test('a stalled winch blows an undersized fuse, or cooks its own windings behind a big one', { timeout: 15_000 }, () => {
+  test('a stalled winch blows an undersized fuse, or cooks its own windings behind a big one', () => {
     // 1.5 t is past what the motor can pull: it stalls at about 300 A.
     const small = run(1500, 30, { fuseA: 150 })
     expect(small.drum.payloadSpeedMs!).toBeLessThanOrEqual(0.001)

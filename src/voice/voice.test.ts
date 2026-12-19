@@ -195,7 +195,7 @@ describe.runIf(shipped)('shipped voices', () => {
     const job = { call: callsign, short: shortCall, to: 'Tamarack', customer: 'Tanana Valley Trading', title: 'store freight', time: 'nine forty-five tonight', pay: '1235 dollars', load: 'Marlys Demientieff is waiting at Needle Pass.' }
     for (const beat of routineBeats) for (const [speaker, text] of beat.say ?? []) check(speaker, text.replace(/\{(\w+)\}/g, (_, k: string) => job[k as keyof typeof job] ?? ''))
     expect([...missing].slice(0, 5)).toEqual([])
-  }, 30000)
+  })
 
   it('cover every deadline Marge can give', () => {
     for (let m = 0; m < 1440; m++)

@@ -429,7 +429,6 @@ it('takes derivatives only in the uniform prefix of main and uses explicit textu
 
 it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)(
   'compiles base, weather-patched and Stockham shader stages in GLSL ES 3.00',
-  { timeout: 15_000 },
   () => {
     validate({ vertexShader, fragmentShader })
     validateWaterVariants({ vertexShader, fragmentShader })
@@ -457,7 +456,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)(
 )
 
 it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
-  .each([false, true])('compiles the dome, cascades, spray and post stages with fog debug=%s', { timeout: 15_000 }, debug => {
+  .each([false, true])('compiles the dome, cascades, spray and post stages with fog debug=%s', debug => {
     const scene = new T.Scene(), field = new T.Texture()
     vi.stubGlobal('location', { search: debug ? '?debug=fog' : '' })
     try {

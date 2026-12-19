@@ -407,7 +407,7 @@ describe('surveyed ground props', () => {
       expect(lowered.length).toBeGreaterThan(0)
     }
     g.dispose()
-  }, 30000)
+  })
 
   it('keeps micro-terrain off all ten approaches, yards, fuel shelters and fresh water', () => {
     const obstacles = strips.flatMap(s => {
@@ -451,7 +451,7 @@ describe('surveyed ground props', () => {
     expect(pieces).toBeGreaterThan(100)
     expect(nearApproach).toBeGreaterThan(0)
     expect(nearWater).toBeGreaterThan(0)
-  }, 60000)
+  })
 
   function check(left: number, top: number, minFeet = 100) {
     const g = groundBatch(left, top, 128)!
@@ -519,5 +519,5 @@ describe('surveyed ground props', () => {
     check(-8832, 3456) // Split Tail strip
     check(-8448, 3328) // braid with wet satellite cobbles before footprint checks
     expect(check(-8448, 3712).drift).toBeGreaterThan(0)
-  }, 15000)
+  })
 })

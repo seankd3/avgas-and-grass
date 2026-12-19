@@ -19,7 +19,7 @@ function run(m: ReturnType<typeof createMachines>, seconds: number, frame = 0.25
   for (let t = 0; t < seconds; t += frame) m.step(frame, weather, everywhere)
 }
 
-describe('placed builds run live in the weather where they stand', { timeout: 30_000 }, () => {
+describe('placed builds run live in the weather where they stand', () => {
   test('in −25 °C and 9 m/s the stove heats the shelter, the wind charger turns and charges, and the meter reads it', () => {
     const m = createMachines()
     const f = field()

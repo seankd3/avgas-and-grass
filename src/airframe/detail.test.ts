@@ -41,7 +41,7 @@ function budget(root: T.Group) {
   return { calls, triangles }
 }
 
-it('keeps the assembled Cub batched with reachable controls', { timeout: 30_000 }, () => {
+it('keeps the assembled Cub batched with reachable controls', () => {
   canvasStub()
   const bind = vi.spyOn(CockpitControls.prototype, 'bind')
   try {

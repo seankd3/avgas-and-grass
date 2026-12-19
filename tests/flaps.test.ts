@@ -37,7 +37,7 @@ function decelerate(flaps: number) {
   return { stall: least * kt, warned: warned * kt, alpha: alpha * deg }
 }
 
-describe('flaps', { timeout: 60_000 }, () => {
+describe('flaps', () => {
   it('lower the stall speed at about the same wing angle, and the stall warning with it', () => {
     const clean = decelerate(0),
       full = decelerate(1)

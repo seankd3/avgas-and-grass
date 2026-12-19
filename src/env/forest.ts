@@ -338,13 +338,19 @@ export function branchMaterial(
       // Small tufts and cushions in the inner plots never exceed 37 cm.
       bool fine = instanceMatrix[1].y < .38;
       fade = fine ? smoothstep(9.,${coverReach.inner}.,dist) : smoothstep(21.,${coverReach.outer}.,dist);
-      float shade = textureLod(treeShade,root.xz/${shadeSpan}.,0.).r;
+      vec2 cover = textureLod(treeShade,root.xz/${shadeSpan}.,0.).rg;
+      // The live shadow map casts the direct beam through nearby branches.
+      // Retain only the diffuse shelter term there.
+      float shade = cover.g;
+      #ifndef USE_SHADOWMAP
+        shade = mix(shade,cover.r,.61);
+      #endif
       float variation = fract(phase*81.74);
       bool fallen = flex < -1.;
       float heightLight = fallen ? .87 : .22+.83*max(0.,position.y);
-      leaf *= shade;
+      leaf *= .68+.32*shade;
       vColor.rgb *= mix(vec3(.82,.87,.96),vec3(1.34,1.09,.88),variation)
-        * (fallen ? .79+.21*shade : .37+.63*shade)*heightLight;
+        * (fallen ? .8+.2*shade : .62+.38*shade)*heightLight;
       if(!fallen) {
         vec2 bend = breeze*(.15+.085*gustAt(wind,root)) +
           vec2(.038,.021)*sin(4.1*wind+phase*7.+offset.z*5.);
@@ -452,21 +458,26 @@ export function branchMaterial(
         `,
         )
         .replace(
-          '#include <lights_fragment_end>',
-          `
-          #include <lights_fragment_end>
-          #if NUM_DIR_LIGHTS > 0
-            vec3 sunward = directionalLights[0].direction;
-            float through = leafTransmission(dot(normal,sunward), -dot(geometryViewDir,sunward));
-            through *= leaf;
-            #ifdef WX_CLOUD_LIGHT
-              through *= smoothstep(0.,.12,wxSun.y);
-              through *= wxDirect(cameraPosition+wxRay);
-            #endif
-            totalEmissiveRadiance += diffuseColor.rgb * directionalLights[0].color
-              * through * vec3(.28,.24,.15);
-          #endif
-        `,
+          '#include <lights_lambert_pars_fragment>',
+          // Feed forward scattering through the same shadow and cloud
+          // visibility as the solar beam. Local lamps stay Lambertian.
+          T.ShaderChunk.lights_lambert_pars_fragment.replace(
+            'vec3 irradiance = dotNL * directLight.color;',
+            `
+              vec3 reflectance = vec3(dotNL);
+              #if NUM_DIR_LIGHTS > 0
+                if (leaf>0. && all(equal(directLight.direction,directionalLights[0].direction))) {
+                  float through = leafTransmission(dot(geometryNormal,directLight.direction),
+                    -dot(geometryViewDir,directLight.direction));
+                  #ifdef WX_CLOUD_LIGHT
+                    through *= smoothstep(0.,.12,wxSun.y);
+                  #endif
+                  reflectance += vec3(.88,.75,.47)*(through*leaf);
+                }
+              #endif
+              vec3 irradiance = reflectance * directLight.color;
+            `,
+          ),
         )
   }
   return mat
@@ -483,6 +494,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
   function batch(g: T.BufferGeometry, mat: T.Material, size: number) {
     const mesh = new T.InstancedMesh(g, mat, size)
     mesh.castShadow = mat === close
+    mesh.receiveShadow = mat !== far
     mesh.renderOrder = 2
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
@@ -524,7 +536,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
   const logs = batch(wood, ground, 121)
   // Fallen timber is solid, unlike the crossed leaf sprays. It can cast
   // directly into the existing near map without an alpha-cutout pass.
-  logs.castShadow = logs.receiveShadow = true
+  logs.castShadow = true
   const alder = batch(models[species.alder.start], ground, 121 * 6)
   const willow = batch(models[species.willow.start], ground, 121 * 6)
   const scatter = groundPlots(surface, cover, logs, alder, willow)

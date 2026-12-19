@@ -29,13 +29,44 @@ it('casts shadows across plot seams and clears the reused slot after travelling'
   field.update(pos)
   const texels = field.texture.image.data!
   const width = field.texture.image.width
-  const shade = () => texels[10 * width + 2]
+  const shade = () => texels[2 * (10 * width + 2)]
   expect(shade()).toBeLessThan(128)
   field.update(pos.set(plotSize * 8, 0, 0))
   expect(shade()).toBe(255)
   field.update(pos.set(0, 0, 0))
   expect(shade()).toBeLessThan(128)
   field.texture.dispose()
+})
+
+it('keeps overhead shelter stationary as beams turn, combines crowns and releases both channels', () => {
+  const sun = sunlight.clone()
+  const crowns = [{ x: -1, z: 12, width: 7, h: 17 }]
+  const field = shadeField(() => {}, (x, z) => x === -1 && z === 0 ? crowns : [])
+  const eye = new T.Vector3()
+  const { data, width } = field.texture.image
+  const visibility = (i: number) => data![2 * (8 * width + i) + 1]
+  try {
+    sunlight.set(-1, .5, 0).normalize()
+    field.update(eye)
+    const single = visibility(0)
+    expect(single).toBeLessThan(150)
+    expect(visibility(2)).toBeGreaterThan(single)
+    expect(visibility(9)).toBe(255)
+    expect(data![2 * (8 * width + 9)]).toBeLessThan(255)
+    sunlight.set(0, .5, 1).normalize()
+    field.update(eye)
+    expect(visibility(0)).toBe(single)
+    expect(data![2 * (8 * width + 9)]).toBe(255)
+    crowns.push({ x: -.5, z: 14, width: 6, h: 15 })
+    sunlight.set(0, 1, 0)
+    field.update(eye)
+    expect(visibility(0)).toBeLessThan(single)
+    field.update(eye.set(8 * plotSize, 0, 0))
+    expect(visibility(0)).toBe(255)
+  } finally {
+    sunlight.copy(sun)
+    field.texture.dispose()
+  }
 })
 
 it('keeps the crown footprint when the sun crosses the meridian or moves overhead', () => {
@@ -48,7 +79,7 @@ it('keeps the crown footprint when the sun crosses the meridian or moves overhea
     const { data, width } = field.texture.image
     let sum = 0
     for (let j = 0; j < 128; j++)
-      for (let i = 0; i < 128; i++) sum += 255 - data![j * width + i]
+      for (let i = 0; i < 128; i++) sum += 255 - data![2 * (j * width + i)]
     return sum
   }
   try {
@@ -75,8 +106,8 @@ it('limits the length of a low-sun tree stamp without raising the terrain light'
     field.update(new T.Vector3())
     const { data, width } = field.texture.image
     // At 1.5 m per pixel, the 8 m tree casts about 50 m of shade, not 136 m.
-    expect(data![8 * width + 20]).toBeLessThan(255)
-    expect(data![8 * width + 60]).toBe(255)
+    expect(data![2 * (8 * width + 20)]).toBeLessThan(255)
+    expect(data![2 * (8 * width + 60)]).toBe(255)
     expect(sunlight.y).toBeCloseTo(.059, 3)
   } finally {
     sunlight.copy(saved)

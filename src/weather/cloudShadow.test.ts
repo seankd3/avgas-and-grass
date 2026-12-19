@@ -200,12 +200,15 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     expect(glassShader.uniforms.wxAircraft.value).toBe(plane.position)
     expect(glassShader.fragmentShader).toContain('(directionalLights[0].color.g*wxDirect(wxAircraft))')
     validate(glassShader.fragmentShader, fullLights + '#define STANDARD\n')
-    // Backlit forest foliage uses wxDirect(cameraPosition+wxRay) under WX_CLOUD_LIGHT.
+    // The attenuated beam supplies both reflected and transmitted foliage light.
     const foliage = branchMaterial({ map: new T.Texture() } as Parameters<typeof branchMaterial>[0], { value: 0 })
     scene.add(new T.Mesh(undefined, foliage))
     const foliageShader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
     foliage.onBeforeCompile(foliageShader, renderer)
-    expect(foliageShader.fragmentShader).toContain('through *= wxDirect(cameraPosition+wxRay);')
+    expect(foliageShader.fragmentShader).toContain('directLight.color *= wxDirect(cameraPosition+wxRay);')
+    expect(foliageShader.fragmentShader).toContain('reflectance * directLight.color')
+    expect(foliageShader.fragmentShader).toContain('through*leaf')
+    expect(foliageShader.fragmentShader).not.toContain('through *= wxDirect')
     expect(foliageShader.fragmentShader).not.toContain('wxBeam')
     validate(foliageShader.fragmentShader, fullLights + '#define USE_MAP\n#define USE_UV\n')
     foliage.dispose()

@@ -17,12 +17,16 @@ export function shadeField(
   nearby: (x: number, z: number, radius: number, visit: Visit) => void,
   stems: (i: number, j: number) => Crown[] | Float32Array | undefined,
 ) {
-  const bytes = new Uint8Array(width * width).fill(255)
-  const texture = new T.DataTexture(bytes, width, width, T.RedFormat)
+  // R follows the sun. G measures the fraction of sky left visible
+  // through the overlapping crowns directly above the forest floor.
+  const bytes = new Uint8Array(2 * width * width).fill(255)
+  const texture = new T.DataTexture(bytes, width, width, T.RGFormat)
   texture.wrapS = texture.wrapT = T.RepeatWrapping
   texture.generateMipmaps = true
   texture.minFilter = T.LinearMipmapLinearFilter
   texture.magFilter = T.LinearFilter
+  // A treeless starting plot never stamps a texel. Upload its clear sky too.
+  texture.needsUpdate = true
   const shadow = new T.Vector3()
   const bakedSun = new T.Vector3(NaN, NaN, NaN)
   const owners = new Map<number, number>()
@@ -38,7 +42,7 @@ export function shadeField(
     const base = (wrap(j) * width + wrap(i)) * pixels
     const wasShaded = slotHasShade[slot] !== 0
     if (wasShaded) {
-      for (let y = 0; y < pixels; y++) bytes.fill(255, base + y * width, base + y * width + pixels)
+      for (let y = 0; y < pixels; y++) bytes.fill(255, 2 * (base + y * width), 2 * (base + y * width + pixels))
     }
     const scale = pixels / plotSize
     // Only this raster divides by elevation. Limit the reach of low-angle
@@ -60,6 +64,27 @@ export function shadeField(
       const u = alongX ? x : z, v = alongX ? z : x
       const a = du * h, b = dv * h
       const radius = tree.width * scale * .53, fringe = radius + .5
+      // Diffuse occlusion spreads past the drip line. Stamp this in
+      // fixed XZ order, even when the projection swaps its sweep axis.
+      // At a shared border both plots see the same neighbouring trees.
+      const reach = radius * 1.6 + .5
+      if (x > -reach && z > -reach && x < pixels + reach && z < pixels + reach) {
+        const left = Math.max(0, Math.ceil(x - reach))
+        const right = Math.min(pixels - 1, Math.floor(x + reach))
+        const bottom = Math.min(pixels - 1, Math.floor(z + reach))
+        const inv = 1 / (reach * reach)
+        for (let j = Math.max(0, Math.ceil(z - reach)); j <= bottom; j++) {
+          const row = 2 * (base + j * width) + 1
+          const vz = 1 - (j - z) ** 2 * inv
+          for (let i = left; i <= right; i++) {
+            const cover = vz - (i - x) ** 2 * inv
+            if (cover <= 0) continue
+            const k = row + 2 * i
+            bytes[k] = Math.round(bytes[k] * (1 - .69 * cover * cover))
+            stamped = true
+          }
+        }
+      }
       const start = Math.max(0, Math.ceil(u + Math.min(0, a) - fringe))
       const end = Math.min(pixels - 1, Math.floor(u + Math.max(0, a) + fringe))
       if (start > end || v + Math.max(0, b) < -fringe || v + Math.min(0, b) > pixels - 1 + fringe) return
@@ -70,8 +95,8 @@ export function shadeField(
         const center = v + dx * slope
         const lo = Math.max(0, Math.ceil(center - halfSpan))
         const hi = Math.min(pixels - 1, Math.floor(center + halfSpan))
-        let index = base + col * uStride + lo * vStride
-        for (let row = lo; row <= hi; row++, index += vStride) {
+        let index = 2 * (base + col * uStride + lo * vStride)
+        for (let row = lo; row <= hi; row++, index += 2 * vStride) {
           // Project the texel centre onto the trunk. The crown tapers
           // towards the tip and leaves a round pool at the base even
           // with the sun overhead. Soften the outer half texel.
@@ -141,7 +166,7 @@ export function shadeField(
           owners.set(slot, i * 1024 + j)
           cursor++
           if (changed) {
-            // Upload immediate ring immediately; batch outer plots to cut 1 MB + mipmap uploads.
+            // Upload immediate ring immediately; batch outer plots to cut 2 MB + mipmap uploads.
             if (off.distance <= 2 || ++dirtyOuter >= 4) {
               texture.needsUpdate = true
               dirtyOuter = 0

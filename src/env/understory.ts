@@ -25,8 +25,11 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
         wPos = position;
         float d = distance(cameraPosition,position);
         coverFade = 1.-smoothstep(185.,285.,d);
-        float shade = textureLod(treeShade,position.xz/${shadeSpan}.,0.).r;
-        vColor.rgb *= .29+.71*shade;
+        vec2 light = textureLod(treeShade,position.xz/${shadeSpan}.,0.).rg;
+        // These unlit clusters have no live shadow receiver. Use the
+        // overhead sky fraction in a cloudy gap and the cast beam in sun.
+        float shade = mix(light.g,light.r,wxSolar);
+        vColor.rgb *= .32+.68*shade;
         // Nonpositive U marks opaque surfaces. Only the raised
         // ends of the sprays catch the low sun.
         leafGlow = vec3(0.);
@@ -43,7 +46,7 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
         if(uv.x>0. && uv.y>.25) {
           float sunCos = dot(position-cameraPosition,wxSun)/max(.001,d);
           float through = leafTransmission(wxSun.y,sunCos)*smoothstep(0.,.12,wxSun.y);
-          leafGlow = vec3(.89,.68,.31)*through*shade;
+          leafGlow = vec3(.89,.68,.31)*through*light.r;
         }
       `,
       )

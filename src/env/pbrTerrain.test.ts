@@ -195,6 +195,9 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
   const ray = fragment.match(/if\(dist<28\.\)\{[^]*?uv = bedHit\([^;]+;\s*\}\s*\}/)![0]
   expect(ray).toContain('max(abs(viewDir.y),.25)')
   expect(ray).toContain('1.-smoothstep(16.,28.,dist)')
+  expect(ray).toContain('float span = max(length(dx),length(dy));')
+  expect(ray).toContain('bedHit(uv,vec2(span,0.),vec2(0.,span),mineral,ray)')
+  expect(fragment).toContain('grit = textureGrad(bed,vec3(uv,mineral),dx,dy)')
   expect(fragment.match(/bedHit\(/g)).toHaveLength(1)
   const sun = fragment.match(/if\(dist<24\. && [^{}]+\{[^{}]+\}/)![0]
   expect(sun.match(/textureGrad\(bed,/g)).toHaveLength(1)
@@ -238,6 +241,7 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
   // 3) Row 9, texel-center 557, ray 3.999 across fractional footprints 1.0000 -> 1.0005
   //    and mip-1 crossover 1.999 -> 2.001 under trilinear mip filtering (Pass 3 skip).
   const tex = groundRelief()
+  expect(tex.anisotropy).toBe(4)
   const size = 1024
   const data = tex.image.data as Uint8Array
   const start = 4 * size * size
@@ -447,6 +451,26 @@ it('increases bedding and micro-normal contrast on steep diagonal rock, leaving 
     expect(high.fracture).toBeGreaterThan(1.1)
   }
   expect(run(smooth, blend, 1, .35, 1, 0)).toEqual({ reliefGain: 1, fracture: .96 })
+})
+
+it('distinguishes a mineral shelf from its recessed seam and fades both when unresolved', () => {
+  const band = slabs.match(/float strand\([^{]+\)\{([^}]+)\}/)![1]
+  const relief = highCountry.match(/float soften = [^]*?pocketAO \+= [^;]+;/)![0]
+  const site = new Function('phase', 'footprint', 'cleft', 'smoothstep', 'vec3', `
+    const { min, abs, floor } = Math, fract = x => x-floor(x)
+    function strand(d,w,f){${band}}
+    const joint = { a: .8 }, blocks = 0, outcropFace = 1, creviceAO = 1, dip = 1/184
+    let stone = .15, pocketAO = 0, fracture = 0
+    ${relief.replaceAll('float ', 'const ')}
+    return [stone, pocketAO, fracture]
+  `)
+  const sample = (phase: number, pixel = .01, cleft = 0) => site(phase, pixel, cleft, smooth, (r: number) => r)
+  const shelf = sample(.37), seam = sample(.5)
+  expect(shelf[0]).toBeGreaterThan(sample(.37, .01, 1)[0])
+  expect(seam[0]).toBeLessThan(.15)
+  expect(seam[1]).toBeGreaterThan(.5)
+  expect(shelf[2] * seam[2]).toBeLessThan(0)
+  for (const phase of [.37, .5, -1.5]) expect(sample(phase, .4)).toEqual([.15, 0, 0])
 })
 
 it('scours windward rock even under deep snow, keeps lee pockets bright, and never expands snow texture fetches', () => {

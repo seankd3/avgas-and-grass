@@ -191,7 +191,11 @@ export function terrain(
             uv = fract(uv);
             if(reliefFade>0. && dot(viewDir.xz,viewDir.xz)>.0001){
               vec2 ray = turn*viewDir.xz*(.0045*reliefFade/max(abs(viewDir.y),.25));
-              uv = bedHit(uv,dx,dy,mineral,ray);
+              // Keep the ray on the same trilinear height grid as before.
+              // Only the final colour, normal and sun tap need the elongated
+              // footprint, avoiding anisotropic work at each crossing.
+              float span = max(length(dx),length(dy));
+              uv = bedHit(uv,vec2(span,0.),vec2(0.,span),mineral,ray);
             }
           }
           grit = textureGrad(bed,vec3(uv,mineral),dx,dy);

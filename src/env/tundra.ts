@@ -106,6 +106,9 @@ export function groundRelief() {
   map.generateMipmaps = true
   map.minFilter = T.LinearMipmapLinearFilter
   map.magFilter = T.LinearFilter
+  // Resolve across the flight path even where a pixel spans many stones
+  // along it. The parallax traversal uses its own square mip footprint.
+  map.anisotropy = 4
   map.needsUpdate = true
   return map
 }

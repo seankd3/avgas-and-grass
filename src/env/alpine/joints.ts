@@ -103,6 +103,7 @@ export function jointMap() {
   map.generateMipmaps = true
   map.minFilter = T.LinearMipmapLinearFilter
   map.magFilter = T.LinearFilter
+  map.anisotropy = 2
   map.needsUpdate = true
   return map
 }

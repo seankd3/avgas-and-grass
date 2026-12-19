@@ -156,6 +156,26 @@ export const highCountry = /* glsl */ `
              + fineGrad*(.66+.74*facets+.48*fan+.44*cutbank)
              + vec3(rough.r-.5,0.,rough.g-.5)*.32;
 
+    // A hard bed stands proud above softer slate. Follow the dipping joint
+    // field across faces, breaking the lip where the rock has already split.
+    // Lower ledges catch pale weathering, with a recessed seam just above.
+    float outcropFace = upland*facets*(1.-fan);
+    if(outcropFace>0.){
+      float fold = .16*sin(6.2832*(1.37*beds.y+.48*beds.x));
+      float phase = 5.3*beds.y+fold+.19*(midPbr.a-.66)+.08*(rough.b-.5);
+      float footprint = 5.3*(abs(dot(dip,gDx))+abs(dot(dip,gDy)));
+      float soften = .014+.6*footprint;
+      float intact = smoothstep(.22,.71,joint.a+.34*blocks)*(1.-.76*cleft);
+      float width = .031+.046*intact;
+      float reveal = outcropFace*(1.-smoothstep(.09,.36,footprint));
+      float seam = strand(abs(fract(phase)-.5),width,soften)*reveal;
+      float shelf = strand(abs(fract(phase+.13)-.5),.071,soften)*reveal*intact;
+      stone *= 1.-.46*seam;
+      stone += vec3(.112,.096,.074)*shelf*creviceAO;
+      fracture += (dip*184.)*(.44*shelf-.26*seam);
+      pocketAO += (1.-pocketAO)*.56*seam;
+    }
+
     // Prevailing westerlies scour exposed crests and load the lee lip.
     float lee = smoothstep(-.14,.47,axis.x+.23*axis.z);
     float cornice = crest*lee;

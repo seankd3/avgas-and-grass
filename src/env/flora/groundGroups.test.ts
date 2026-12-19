@@ -94,6 +94,16 @@ it('restores the spruce walk after eviction, with exposed litter, rooted logs an
     for (const end of [-0.5, 0.5]) {
       const p = new T.Vector3(end, 0, 0).applyMatrix4(m)
       expect(p.y - altitude(p.x, p.z)).toBeCloseTo(length * 0.015, 3)
+      // Both ends of the actual bark, including the narrower snapped end,
+      // must touch the sloping bed even though the centreline sits above it.
+      const vertices = log.getAttribute('position')
+      let clearance = Infinity
+      for (let j = 0; j < vertices.count; j++) {
+        if (Math.abs(vertices.getX(j) - end) > .06) continue
+        p.fromBufferAttribute(vertices, j).applyMatrix4(m)
+        clearance = Math.min(clearance, p.y - altitude(p.x, p.z))
+      }
+      expect(clearance).toBeLessThanOrEqual(0)
     }
     return { x, z, dx: m.elements[0] / 2, dz: m.elements[2] / 2 }
   })
@@ -103,4 +113,29 @@ it('restores the spruce walk after eviction, with exposed litter, rooted logs an
   visit(60, -219)
   visit(40, -219)
   expect(snapshot()).toEqual(original)
+})
+
+it('closes both broken ends of the fallen trunk and keeps the wood and moss rigid', () => {
+  const { log } = groundModels()
+  const { position, normal, flex } = log.attributes
+  const points = Array.from(log.index!.array, (i) => new T.Vector3().fromBufferAttribute(position, i))
+  const face = new T.Triangle(),
+    n = new T.Vector3()
+  const joins = new Map<string, number>()
+  for (let i = 0; i < points.length; i += 3) {
+    face.set(points[i], points[i + 1], points[i + 2]).getNormal(n)
+    for (let j = 0; j < 3; j++) {
+      const index = log.index!.getX(i + j)
+      expect(flex.getX(index)).toBe(-2)
+      expect(n.dot(new T.Vector3().fromBufferAttribute(normal, index))).toBeGreaterThan(0)
+      // Check the uninterrupted shell independently of the embedded limbs.
+      if (i >= 26 * 3) continue
+      const key = [points[i + j], points[i + ((j + 1) % 3)]]
+        .map((p) => p.toArray().join(','))
+        .sort()
+        .join('/')
+      joins.set(key, (joins.get(key) ?? 0) + 1)
+    }
+  }
+  expect([...joins.values()].every((count) => count === 2)).toBe(true)
 })

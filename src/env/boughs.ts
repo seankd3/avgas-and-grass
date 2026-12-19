@@ -754,25 +754,101 @@ export function groundModels() {
     grass.indices.push(start, start + 1, start + 2, start + 2, start + 1, start + 3, start + 2, start + 3, start + 4)
   }
   cover.push(grass.geometry())
-  log.stem(new V(-0.5, 0, 0), new V(0.5, 0, 0), 0.031, 0.019, new T.Color(0.69, 0.62, 0.56))
-  // Trade one broken branch for three low pads along the upper bark.
-  for (let j = 0; j < 3; j++) {
-    const x = j * 0.26 - 0.31
-    const h = 0.029 - 0.004 * j
-    log.quad(
-      [new V(x - 0.11, h * 0.62, -h), new V(x + 0.05 + j * 0.026, h * 0.67, -h),
-       new V(x + 0.10 - j * 0.021, h + 0.011, h), new V(x - 0.09, h + 0.008, h)],
-      [new V(0, 1, 0)], tile.moss, new T.Color(0.61, 0.56, 0.39),
-    )
-    log.stem(
-      new V(x, 0, 0),
-      new V(x + 0.1, 0.05 + 0.04 * Math.sin(j * 7), 0.13 * Math.cos(j * 5)),
-      0.012,
-      0.004,
-      new T.Color(0.49, 0.45, 0.39),
-      3,
-    )
+
+  // The scatterer sets both ends of the centreline .015 spans above
+  // ground. Flatten the underside into the duff and flare the root plate
+  // without widening the cleared path or changing its contact points.
+  const rings = [
+    [
+      new V(-0.45, 0.061, 0.009),
+      new V(-0.485, 0.017, 0.052),
+      new V(-0.5, -0.035, 0.029),
+      new V(-0.49, -0.031, -0.036),
+      new V(-0.468, 0.028, -0.046),
+    ],
+    [
+      new V(-0.231, 0.032, 0.002),
+      new V(-0.18, 0.009, 0.032),
+      new V(-0.257, -0.026, 0.018),
+      new V(-0.22, -0.026, -0.021),
+      new V(-0.195, 0.012, -0.028),
+    ],
+    [
+      new V(0.49, 0.022, -0.002),
+      new V(0.445, 0.008, 0.021),
+      new V(0.495, -0.02, 0.011),
+      new V(0.455, -0.019, -0.016),
+      new V(0.5, 0.004, -0.023),
+    ],
+  ]
+  const radial = rings.map((ring) => ring.map((p) => new V(0, p.y, p.z).normalize()))
+  const bark = new T.Color(1.72, 1.57, 1.42)
+  const grain = new T.Color(0.59, 0.39, 0.23)
+  for (let i = 0; i < 2; i++)
+    for (let j = 0; j < 5; j++) {
+      const k = (j + 1) % 5
+      const tint = bark.clone().multiplyScalar([1.21, 0.73, 0.42, 0.82, 1.07][j] * (i ? 1 : 0.77))
+      // Restart the bark grain at the crooked shoulder of the root plate.
+      log.quad(
+        [rings[i][j], rings[i][k], rings[i + 1][k], rings[i + 1][j]],
+        [radial[i][j], radial[i][k], radial[i + 1][k], radial[i + 1][j]],
+        tile.bark,
+        tint,
+        1,
+        [0.02 + 0.19 * j, 0.01, 0.02 + 0.19 * (j + 1), 0.99],
+      )
+    }
+
+  // Broken end grain and tapered stubs share the existing opaque atlas.
+  function facet(a: T.Vector3, b: T.Vector3, c: T.Vector3, end: boolean) {
+    const first = log.flex.length
+    const normal = b.clone().sub(a).cross(c.clone().sub(a)).normalize()
+    const tint = end ? grain : bark
+    for (const p of [a, b, c]) {
+      log.positions.push(...p.toArray())
+      log.normals.push(...normal.toArray())
+      log.colors.push(...tint.toArray())
+      log.flex.push(-2)
+    }
+    // Keep exposed fibres in the pale, scar-free strip of the paper tile.
+    const cell = end ? tile.paper : tile.bark
+    const u = (cell % 4) / 4,
+      v = 1 - Math.floor(cell / 4) / 4
+    if (end) log.uv.push(u + 0.024, v - 0.08, u + 0.108, v - 0.08, u + 0.07, v - 0.05)
+    else log.uv.push(u + 0.03, v - 0.24, u + 0.12, v - 0.24, u + 0.072, v - 0.01)
+    log.indices.push(first, first + 1, first + 2)
   }
+  for (let j = 1; j < 4; j++) {
+    facet(rings[0][0], rings[0][j + 1], rings[0][j], true)
+    facet(rings[2][0], rings[2][j], rings[2][j + 1], true)
+  }
+  function spur(base: T.Vector3, tip: T.Vector3, radius: number, cut = false) {
+    const axis = tip.clone().sub(base).normalize()
+    const side = new V().crossVectors(axis, new V(1, 0, 0)).normalize()
+    const up = new V().crossVectors(axis, side)
+    const rays = [0, 1, 2].map((j) => {
+      const a = (j * Math.PI * 2) / 3
+      return side.clone().multiplyScalar(Math.cos(a)).addScaledVector(up, Math.sin(a))
+    })
+    const roots = rays.map((n) => base.clone().addScaledVector(n, radius))
+    const ends = rays.map((n) => tip.clone().addScaledVector(n, radius * 0.47))
+    for (let j = 0; j < 3; j++) {
+      const k = (j + 1) % 3
+      if (cut) log.quad([roots[j], roots[k], ends[k], ends[j]], [rays[j], rays[k], rays[k], rays[j]], tile.bark, bark)
+      else facet(roots[j], roots[k], tip, false)
+    }
+    if (cut) facet(ends[0], ends[1], ends[2], true)
+  }
+  spur(new V(-0.416, 0.014, 0.016), new V(-0.49, -0.027, 0.124), 0.026)
+  spur(new V(-0.408, 0.017, -0.012), new V(-0.488, 0.084, -0.085), 0.024)
+  spur(new V(-0.047, 0.009, 0.005), new V(0.004, 0.091, 0.043), 0.014, true)
+  spur(new V(0.233, 0.003, -0.006), new V(0.316, 0.045, -0.093), 0.012)
+  log.quad(
+    [new V(-0.31, 0.048, 0.024), new V(-0.15, 0.038, 0.022), new V(-0.08, 0.015, -0.021), new V(-0.34, 0.018, -0.031)],
+    [new V(0, 1, 0)],
+    tile.moss,
+    new T.Color(0.48, 0.43, 0.32),
+  )
   // Fallen wood and its attached moss stay rigid together.
   log.flex.fill(-2)
   return { cover, log: log.geometry() }

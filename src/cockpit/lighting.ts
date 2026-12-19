@@ -29,7 +29,10 @@ const vertex = /* glsl */ `
                 vec3(.055,.044,.034)*panel;
   cabinFill = mix(vec3(1.), cabinSky * (.29+.51*windowLight) + bounce*cabinBeam.y, inside);
   cabinDirect = mix(1.,cabinBeam.x,inside);
-  lampSpill = panel*inside;
+  // The lamps sit under the coaming. Keep their return off the header,
+  // roof, footwell and back seat even when the electrical bus is on.
+  lampSpill = inside * (1.-smoothstep(.10,.33,abs(at.z+.55)))
+                    * (1.-smoothstep(.07,.30,abs(at.y-.45)));
 `
 
 // Integrate the sunlit portion of the ray to the glass using the very same
@@ -56,25 +59,47 @@ const acrylic = /* glsl */ `
   #endif
 `
 
-// Convex instrument covers reflect the bright side windows and roof rails.
-// Project into aircraft space so the highlight follows the pilot's head.
+// The prefiltered environment supplies broad colour. Project the bright
+// panes in aircraft space for the moving glints on glass and turned metal.
+const windows = /* glsl */ `
+  float cabinWindows(vec3 viewPosition, vec3 ray, float blur) {
+    vec3 at = (toCabin*vec4(-viewPosition,1.)).xyz;
+    vec3 pane = at + ray*((.397-sign(ray.x)*at.x)/max(.001,abs(ray.x)));
+    float side = smoothstep(.3-blur,.35+blur,pane.y)*(1.-smoothstep(.97-blur,1.03+blur,pane.y))
+               * (1.-smoothstep(.79-blur,.86+blur,pane.z))*smoothstep(.012-blur,.037+blur,abs(pane.z-.36))
+               * smoothstep(-.92-blur,-.86+blur,pane.z+.51*(.33-pane.y));
+    vec3 roof = at + ray*((1.036-at.y)/max(.001,ray.y));
+    float top = (1.-smoothstep(.28-blur,.32+blur,abs(roof.x)))
+              * (1.-smoothstep(.58-blur,.64+blur,abs(roof.z-.05))) * step(.001,ray.y);
+    return max(top,side);
+  }
+`
+
 const dial = /* glsl */ `
   vec3 eye = normalize(vViewPosition);
   vec3 curved = normalize(normal + transpose(mat3(toCabin))*vec3((vUv-.5)*.32,0.));
   vec3 ray = mat3(toCabin)*reflect(-eye,curved);
-  vec3 at = (toCabin*vec4(-vViewPosition,1.)).xyz;
-  vec3 pane = at + ray*((.397-sign(ray.x)*at.x)/max(.001,abs(ray.x)));
-  float side = smoothstep(.3,.35,pane.y)*(1.-smoothstep(.97,1.03,pane.y))
-             * (1.-smoothstep(.79,.86,pane.z))*smoothstep(.012,.037,abs(pane.z-.36));
-  vec3 roof = at + ray*((1.036-at.y)/max(.001,ray.y));
-  float top = (1.-smoothstep(.28,.32,abs(roof.x)))*(1.-smoothstep(.62,.68,roof.z));
   float f = .04+.96*pow(1.-clamp(dot(eye,curved),0.,1.),5.);
   // Anti-reflection coating keeps the centre clear of window glare.
   // Limit the sun glint separately, before the transparent pass blends it.
   float rim = smoothstep(.27,.50,length(vUv-.5));
-  diffuseColor.a = min(.16,f*(.19+max(top,side)*(.64+1.35*rim)));
+  diffuseColor.a = min(.16,f*(.12+cabinWindows(vViewPosition,ray,.0)*(.63+1.65*rim)));
   outgoingLight = cabinSky * cabinBeam.z * vec3(.58,.76,1.)
                 + min(reflectedLight.directSpecular, vec3(.85)) * cabinDirect;
+`
+
+const hardware = /* glsl */ `
+  vec3 reflected = mat3(toCabin)*reflect(-geometryViewDir,normal);
+  float gloss = 1.-material.roughness;
+  float opening = cabinWindows(vViewPosition,reflected,.24*material.roughness*material.roughness);
+  vec3 glint = cabinFill * cabinBeam.z * vec3(.61,.81,1.) * opening * cabinBeam.w;
+  // Warm reflected light favours the upward-facing edges of each fitting.
+  // Its diffuse component also lights the screened legends in bad weather.
+  float up = clamp((mat3(toCabin)*normal).y,0.,1.);
+  vec3 spill = panelLamps * lampSpill;
+  reflectedLight.indirectDiffuse += spill * material.diffuseContribution * (.15+.44*up);
+  reflectedLight.indirectSpecular += material.specularColorBlended * gloss * gloss
+                                   * (glint + spill * (.11+.85*up));
 `
 
 export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
@@ -82,6 +107,7 @@ export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
   const beam = new T.Vector4(1, 0, 1, 0)
   const lamps = new T.Vector3()
   const materials = new Set<T.MeshStandardMaterial>()
+  const reflections: T.Euler[] = []
   root.traverse((o) => {
     if (!(o instanceof T.Mesh)) return
     const m = o.material
@@ -91,7 +117,11 @@ export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
   for (const m of materials) {
     const lens = m.name === 'Instrument cover'
     const pane = m === glass
-    const key = pane ? 'acrylic' : lens ? 'dial' : 'lining'
+    // Exterior finishes clone some of the same paints with fog enabled.
+    // Their reflections belong to the landscape, never the aircraft.
+    const trim = !pane && !lens && !m.fog && m.envMap === glass.envMap && !!m.envMap
+    if (trim) reflections.push(m.envMapRotation)
+    const key = pane ? 'acrylic' : lens ? 'dial' : trim ? 'hardware' : 'lining'
     const prepare = m.onBeforeCompile
     const previous = m.customProgramCacheKey()
     m.customProgramCacheKey = () => previous + '-' + key
@@ -109,7 +139,7 @@ export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
       `
       shader.vertexShader = common + shader.vertexShader.replace(
         '#include <project_vertex>', '#include <project_vertex>\n' + vertex)
-      shader.fragmentShader = common + shader.fragmentShader
+      shader.fragmentShader = common + (trim || lens ? windows : '') + shader.fragmentShader
       if (pane) {
         shader.vertexShader = `
           #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
@@ -141,7 +171,7 @@ export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
           // The printed markings follow available daylight. Only their
           // low-level instrument lighting survives a powered night flight.
           totalEmissiveRadiance *= min(1.,cabinBeam.z)*cabinFill + panelLamps;
-          reflectedLight.indirectDiffuse += .032 * panelLamps * diffuseColor.rgb * lampSpill;
+          ${trim ? hardware : 'reflectedLight.indirectDiffuse += .032 * panelLamps * diffuseColor.rgb * lampSpill;'}
           #ifdef USE_CLEARCOAT
             clearcoatSpecularDirect *= cabinDirect;
             clearcoatSpecularIndirect *= cabinFill;
@@ -164,6 +194,7 @@ export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
     const ambient = weather.incident.g
     lamps.set(.31, .19, .09).multiplyScalar(powered ? 1 - .76 * smooth(.05, .85, ambient) : 0)
     root.updateMatrix()
+    for (const rotation of reflections) rotation.copy(root.rotation)
     camera.updateMatrix()
     toCabin.copy(root.matrix).invert().multiply(camera.matrix)
     if (!seated) {

@@ -24,9 +24,11 @@ it('through frosted glazing the direct beam falls faster than diffuse skylight',
 it('adapts to the panel in aircraft coordinates and leaves exterior paint untouched', () => {
   const root = new T.Group(), camera = new T.PerspectiveCamera()
   const glass = new T.MeshStandardMaterial({ envMap: new T.Texture() })
-  const panel = new T.MeshStandardMaterial({ envMap: glass.envMap })
+  const panel = new T.MeshStandardMaterial({ envMap: glass.envMap, fog: false })
+  const strut = panel.clone()
+  strut.fog = true
   const wing = new T.MeshStandardMaterial({ envMap: new T.Texture() })
-  root.add(new T.Mesh(undefined, panel), new T.Mesh(undefined, wing))
+  root.add(new T.Mesh(undefined, panel), new T.Mesh(undefined, wing), new T.Mesh(undefined, strut))
   const original = wing.onBeforeCompile
   const update = cabinLighting(root, glass)
   expect(wing.onBeforeCompile).toBe(original)
@@ -38,6 +40,9 @@ it('adapts to the panel in aircraft coordinates and leaves exterior paint untouc
   camera.quaternion.copy(root.quaternion)
   update(camera, wx, true, true)
   const sky = shader.uniforms.cabinSky.value
+  expect(panel.envMapRotation.equals(root.rotation)).toBe(true)
+  expect(strut.envMapRotation.equals(new T.Euler())).toBe(true)
+  expect(strut.customProgramCacheKey()).not.toBe(panel.customProgramCacheKey())
   const ahead = sky.y
   expect(sky.z).toBeGreaterThan(sky.x)
   camera.rotateX(-.9)
@@ -50,6 +55,12 @@ it('adapts to the panel in aircraft coordinates and leaves exterior paint untouc
   expect(sky.y).toBeGreaterThan(first)
   expect(sky.y).toBeLessThan(1)
   expect(shader.uniforms.panelLamps.value.x).toBeGreaterThan(0)
+  const daylight = shader.uniforms.panelLamps.value.x
+  wx.incident.setScalar(.08)
+  update(camera, wx, true, true)
+  expect(shader.uniforms.panelLamps.value.x).toBeGreaterThan(daylight)
+  update(camera, wx, true, false)
+  expect(shader.uniforms.panelLamps.value.length()).toBe(0)
   update(camera, wx, false, false)
   expect(shader.uniforms.panelLamps.value.length()).toBe(0)
   expect(shader.uniforms.cabinBeam.value.w).toBe(0)

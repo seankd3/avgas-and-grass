@@ -168,37 +168,45 @@ function leaf(c: Pen, x: number, y: number, a: number, w: number, h: number, col
   c.restore()
 }
 
-function needles(c: Pen, rng: Dice, black: boolean) {
+// The same shoots go into the folded near mesh and the projected crown.
+// Thicken fine needles before reducing a spray to 64 or 128 pixels.
+export function needles(c: Pen, black: boolean, distant = false) {
+  const rng = random(656 + Number(black))
   const hue = black ? 117 : 94
-  // A woody axis with separated combs of new growth. Bright needles sit
-  // along the outside of each twig, with a shadowed spine underneath.
-  for (let i = 0; i < 23; i++) {
-    const t = i / 23,
-      x = t * 469,
-      y = 256 + 18 * Math.sin(t * 4)
-    stroke(c, x, y, x + 21, 256 + 18 * Math.sin((t + 1 / 23) * 4), 2 + (1 - t) * 7, '#574538')
+  const axis = (t: number) => 256 + 10 * Math.sin(t * Math.PI * 2) - 9 * t * t
+  for (let i = 0; i < 24; i++) {
+    const t = i / 24, x = t * 473, y = axis(t)
+    stroke(c, x, y, x + 20, axis(t + 1 / 24), 2 + (1 - t) * 7, '#574538')
     if (!i) continue
     for (const side of [-1, 1]) {
-      const dx = (55 + rng() * 99) * (1 - 0.76 * t)
-      const dy = side * (80 + rng() * 130) * (1 - 0.84 * t)
-      stroke(c, x, y, x + dx, y + dy, 2.5, '#40382b')
-      for (let j = 1; j <= 8; j++) {
-        const u = x + (dx * j) / 8,
-          v = y + (dy * j) / 8
-        const a = Math.atan2(dy, dx) + (j % 2 ? 0.65 : -0.69)
-        const length = 12 + rng() * 32
-        const l = 11 + 10 * t + 10 * rng() + j * 0.82
-        stroke(c, u, v, u + Math.cos(a) * length, v + Math.sin(a) * length, 2.4, '#303d26')
+      // Tips turn outwards. Buds alternate along the curved twig with
+      // two distinct flushes of growth, leaving fine gaps at the edges.
+      const u = x + rng() * 9
+      const dx = (65 + rng() * 95) * (1 - .82 * t)
+      const dy = side * (75 + rng() * 124) * (1 - .89 * t)
+      const bow = (.12 + rng() * .31) * dx
+      let prevX = u, prevY = y
+      for (let j = 1; j <= 9; j++) {
+        const f = j / 9
+        const a = u + dx * f - bow * f * (1 - f), b = y + dy * f * (1.37 - .37 * f)
+        const bearing = Math.atan2(b - prevY, a - prevX)
+        stroke(c, prevX, prevY, a, b, 3.5 - f * 2, '#40382b')
+        prevX = a
+        prevY = b
+        const angle = bearing + (j === 9 ? 0 : (j % 2 ? 1 : -1) * (.34 + rng() * .63))
+        const length = (21 + rng() * 34) * (1 - .52 * t)
+        const light = 12 + 9 * t + 9 * rng() + f * 8 + (j === 9 ? 5 : 0)
+        const vx = Math.cos(angle), vy = Math.sin(angle)
+        stroke(c, a, b, a + vx * length, b + vy * length, 2.7, '#303d26')
         for (const sign of [-1, 1]) {
           c.beginPath()
-          c.lineWidth = 1.7
-          c.strokeStyle = `hsl(${hue + rng() * 12} 26% ${l + sign * 5}%)`
+          c.lineWidth = distant ? 2.65 : 1.85
+          c.strokeStyle = `hsl(${hue + rng() * 12} 26% ${light + sign * 5}%)`
           for (let k = 0; k < 18; k++) {
-            const s = (k * length) / 18
-            const p = u + Math.cos(a) * s,
-              q = v + Math.sin(a) * s
-            const tilt = a + sign * (0.47 + rng() * 0.91)
-            const reach = 4 + rng() * 11
+            const fraction = (k + rng()) / 18
+            const p = a + vx * fraction * length, q = b + vy * fraction * length
+            const tilt = angle + sign * (.48 + rng() * .84) * (1 - .5 * fraction)
+            const reach = (7 + rng() * 11) * (1 - .4 * fraction)
             c.moveTo(p, q)
             c.lineTo(p + Math.cos(tilt) * reach, q + Math.sin(tilt) * reach)
           }
@@ -405,7 +413,7 @@ export function closeAtlas() {
     c.beginPath()
     c.rect(0, 0, 512, 512)
     c.clip()
-    if (id <= tile.black) needles(c, rng, id === tile.black)
+    if (id <= tile.black) needles(c, id === tile.black)
     else if (id === tile.paper || id === tile.bark) bark(c, rng, id === tile.paper)
     else if (id <= tile.willow) leaves(c, rng, id)
     else if (id <= tile.sedge) tuft(c, rng, id === tile.sedge)

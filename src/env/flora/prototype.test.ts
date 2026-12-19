@@ -1,3 +1,4 @@
+import { Vector3 } from 'three'
 import { afterEach, expect, it, vi } from 'vitest'
 
 // Prototype meshes need a canvas only for their impostor projections.
@@ -35,7 +36,7 @@ const unchanged: Record<number, number> = { 11: 92770105, 14: 276824058, 15: 719
 
 it.each([1, 2])('packs isolated views and preserves the mesh budget at %d×', async scale => {
   vi.stubGlobal('document', { createElement })
-  const { treeModels } = await import('../boughs')
+  const { species, treeModels } = await import('../boughs')
   const { models, crowns } = treeModels(scale === 2)
   const atlas = crowns.image as unknown as Canvas
   expect([atlas.width, atlas.height]).toEqual([1792 * scale, 1152 * scale])
@@ -73,5 +74,32 @@ it.each([1, 2])('packs isolated views and preserves the mesh budget at %d×', as
     // Roots sink 3% into the soil. Nothing hangs further below.
     expect(low).toBeGreaterThan(-0.06)
     if (id in unchanged) expect(sum).toBe(unchanged[id])
+    if (id >= species.birch.start) return
+    // In world space the two lateral fans should cross the folded
+    // leader, not shear into a pair of parallel ribbons. Measure the
+    // geometry itself because the lighting normals follow the canopy.
+    const width = id < species.black.start ? species.white.width : species.black.width
+    const point = (i: number) => new Vector3(p.getX(i) * width, p.getY(i), p.getZ(i) * width)
+    const flex = g.getAttribute('flex')
+    let shoots = 0, upright = 0, shear = 0
+    for (let i = 0; i < p.count;) {
+      if (flex.getX(i) !== 0) {
+        i += 4
+        continue
+      }
+      let steepest = 0
+      for (const j of [i + 8, i + 12]) {
+        const base = point(j).lerp(point(j + 3), .5)
+        const axis = point(j + 1).lerp(point(j + 2), .5).sub(base).normalize()
+        const across = point(j + 2).sub(point(j + 1)).normalize()
+        shear = Math.max(shear, Math.abs(axis.dot(across)))
+        steepest = Math.max(steepest, Math.abs(across.y))
+      }
+      if (steepest > .64) upright++
+      shoots++
+      i += 16
+    }
+    expect(shear).toBeLessThan(.001)
+    expect(upright).toBeGreaterThan(.6 * shoots)
   })
 })

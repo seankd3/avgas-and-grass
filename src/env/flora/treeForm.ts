@@ -116,7 +116,8 @@ function conifer(b: Bough, rng: () => number, slump: number, thick = 1) {
   b.slump = slump + rng() * 0.7
   // Skirts may sweep the moss, never pass through it. Pendant shoots
   // hang about one spread below the bough's end.
-  b.rise = Math.max(b.rise, 1.15 * b.spread - b.start[1] + 0.004)
+  const clearance = 1.47 + .32 * Math.sin(3 * b.angle + 11 * b.t)
+  b.rise = Math.max(b.rise, clearance * b.spread - b.start[1] + 0.004)
   return b
 }
 
@@ -179,14 +180,17 @@ function white(id: number, radius: number): Form {
     const t = Math.min(0.985, Math.max(0, raw))
     const y = base + t * (height - base)
     const start: Point = [lean * y * y, y, 0]
-    const crown = .09 + .91 * (1 - t) ** profile.taper
+    // The mid-crown fills out where neighbouring whorls overlap. The
+    // last few shoots remain short and do not blunt the leader.
+    const shoulder = 1 + .21 * Math.sin(Math.PI * t) ** 2
+    const crown = .09 + .91 * shoulder * (1 - t) ** profile.taper
     const length = Math.min(.49, .49 * crown * reach * (.84 + .23 * rng())) * shelter(angle, t, id)
     // Stand-grown trees keep a few dead limbs below the live skirt.
     if (base > 0.1 && t < 0.085 && form() < 0.42 && snags-- > 0)
       return bough(start, angle, t, length * 0.8, (form() - 0.53) * 0.15, { bare: true })
     // Heavy older branches bend under their own weight, while younger
     // tips reach up. Spread the upper fans around the central leader.
-    const pitch = -profile.sweep * (1 - t) ** 1.45 + profile.lift * t ** 3 + (rng() - .51) * .25
+    const pitch = -profile.sweep * .71 * (1 - t) ** 1.45 + profile.lift * t ** 2 + (rng() - .49) * .32
     const rise = Math.min(.995 - y, length * pitch)
     const cone = t > .56 && form() < .13 && cones-- > 0
     return conifer(bough(start, angle, t, length, rise, { cone }),

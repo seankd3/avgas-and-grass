@@ -71,7 +71,7 @@ export function terrain(
     shader.uniforms.sunDir = { value: sunlight }
     if (devAov) shader.uniforms.uAov = devAov
     const varyings =
-      'varying vec4 species; varying vec2 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip, braid;\n'
+      'varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip, braid;\n'
     shader.vertexShader =
       'uniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove; attribute vec4 biome, airfield;\n' +
       varyings +
@@ -81,6 +81,7 @@ export function terrain(
         `
         #include <begin_vertex>
         species = grove;
+        lightResponse.z = grove.w;
         // A near-vertical lip can have tens of metres of curvature per
         // metre. Limit the signal before interpolation across a whole face.
         species.z = clamp(grove.z,-1.,1.);
@@ -317,6 +318,19 @@ export function terrain(
             if(dist<28.) peat = heightSplat(peat,.5-grit.b+.5*(.5-groundHeight),nearGround);
             moss *= mix(vec3(1.09,1.06,1.),vec3(.73,.80,.87),peat);
             ${muskegFloor}
+            // The cleared approaches still support low heath. Recover the
+            // site's ground colour without adding trees, shadows or height.
+            // Keep the graded shoulder pale and let it fray into the scrub.
+            if(lightResponse.z>0.){
+              float margin = kind>0. ? min(boundary,max(edge.x,edge.y)) : boundary;
+              float tufts = .86*(rough.b-.5)+.48*(grain.b-.5)+.56*(broad.b-.5);
+              float regrowth = smoothstep(4.,clamp(43.+68.*tufts,18.,72.),margin);
+              regrowth *= smoothstep(0.,.43,lightResponse.z)*(1.-wet)*(1.-bog);
+              vec3 scrub = mix(vec3(.018,.035,.019),vec3(.082,.092,.036),
+                               smoothstep(-.09,.34,tufts-.13*draw));
+              float litter = clamp(.47+3.*moss.g+.29*grain.a,.54,1.4);
+              moss = mix(moss,scrub*litter,regrowth);
+            }
             // Low spruce and riparian brush fill the gaps between the upright
             // cards. Rise into the sunlit crown layer as their coverage recedes.
             if(land.z>0. || species.y>0.){

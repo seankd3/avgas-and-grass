@@ -377,7 +377,7 @@ describe('walking around the aircraft', () => {
       phys.dispose()
     }
     expect(trapped).toEqual([])
-  }, 60000)
+  })
 
   it('tags registered field solids with their build id on ray hits', async () => {
     const plane = new T.Group()

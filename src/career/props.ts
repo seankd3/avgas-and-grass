@@ -77,7 +77,7 @@ export function release(root: T.Object3D) {
 }
 
 // A standing person in work clothes; plaid colour varies by name.
-export function figure(seed: number, seated = false) {
+function figure(seed: number, seated = false) {
   const r = rng(seed)
   const g = new T.Group()
   const jeans = paint(0x2d3646, 0.95),
@@ -324,7 +324,7 @@ export function builtinCargo(scene: T.Scene, altitude: Altitude): CargoPort {
 }
 
 // Soft grey smoke rising from a fire, visible for miles from the air.
-export function smoke(parent: T.Object3D, x: number, y: number, z: number, scale = 1) {
+function smoke(parent: T.Object3D, x: number, y: number, z: number, scale = 1) {
   const map = canvasTexture(64, 64, (c) => {
     const g = c.createRadialGradient(32, 32, 2, 32, 32, 31)
     g.addColorStop(0, 'rgba(235,235,235,0.9)')

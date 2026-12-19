@@ -1,4 +1,3 @@
-// @ts-ignore The browser project excludes Node typings. Only the offline shader test uses this.
 import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { describe, expect, it } from 'vitest'

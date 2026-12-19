@@ -4,14 +4,13 @@
 export const R = 287.05 // J/(kg K), dry air
 export const T0 = 288.15 // K
 export const P0 = 101325 // Pa
-export const RHO0 = P0 / (R * T0) // 1.225 kg/m³
 const LAPSE = 0.0065 // K/m
 const G0 = 9.80665
 
 export type Air = { density: number; pressure: number; temperature: number }
 
 // Standard pressure at a height (m), troposphere.
-export function standardPressure(height: number) {
+function standardPressure(height: number) {
   return P0 * (1 - (LAPSE * height) / T0) ** (G0 / (R * LAPSE))
 }
 

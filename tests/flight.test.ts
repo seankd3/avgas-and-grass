@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Plane, kt, neutral, rad, step, type Controls } from '../src/flight'
-import { altitude, clamp, runway, strips } from '../src/land'
+import { altitude, runway, strips } from '../src/land'
+import { clamp } from '../src/math'
 import { collisions } from '../src/collision'
 import { Quaternion, Vector3 } from 'three'
 import { Pilot, angle, land, run } from './pilot'

@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { blend, clamp, random, smooth } from '../land'
+import { random } from '../land'
+import { blend, clamp, smooth } from '../math'
 
 const size = 1024
 const at = (x: number, y: number) => (x & (size - 1)) + (y & (size - 1)) * size

@@ -4,14 +4,14 @@ import * as E from '../engineering'
 import { chassis } from './chassis'
 import { ground, type Field } from './ground'
 import type { Course } from './design'
+import { clamp } from '../math'
 
-export type Input = { power: boolean; steer: number; pitch: number; brake: boolean; valve?: number }
+type Input = { power: boolean; steer: number; pitch: number; brake: boolean; valve?: number }
 export const step = 1 / 120
 const up = new Vector3(0, 1, 0)
 const axisX = new Vector3(1, 0, 0)
 const axisZ = new Vector3(0, 0, 1)
 const v = (a: E.Vec3) => new Vector3(...a)
-const clamp = (x: number) => E.clamp(x, -1, 1)
 function size(s: E.Shape): E.Vec3 {
   return s.kind === 'box' ? s.size : [s.length, s.radius * 2, s.radius * 2]
 }
@@ -215,7 +215,7 @@ export class Trial {
         const drive = slip / (step * (1 / load + (r * r) / I))
         sGrip
           .copy(sForward)
-          .multiplyScalar(drive - load * 0.14 * clamp(speed))
+          .multiplyScalar(drive - load * 0.14 * clamp(speed, -1, 1))
           .addScaledVector(sSide, -sVel.dot(sSide) * load * 22)
         sGrip.clampLength(0, 0.84 * support)
         m.state.omega[id] -= (sign * step * r * sGrip.dot(sForward)) / I
@@ -232,7 +232,7 @@ export class Trial {
         sDir.applyQuaternion(sRot)
         // Reversible fan approximation. Disc loading takes energy out of the shaft.
         const n = Math.abs(w) / (2 * Math.PI)
-        const advance = E.clamp(1 - (Math.sign(w) * sVel.dot(sDir)) / (0.9 * n * y + 0.01), 0, 1.2)
+        const advance = clamp(1 - (Math.sign(w) * sVel.dot(sDir)) / (0.9 * n * y + 0.01), 0, 1.2)
         const thrust = 0.105 * rho * n * n * y ** 4 * advance * Math.sign(w)
         const torque = 0.011 * rho * n * n * y ** 5
         m.state.omega[group.id] *= Math.max(0, 1 - (step * torque) / (Math.abs(w) * group.inertia + 1e-9))
@@ -268,7 +268,7 @@ export class Trial {
         sAt.copy(local).applyQuaternion(sRot).add(sOrigin)
         const waterline = this.terrain?.sample(sAt.x, sAt.z)
         if (waterline && waterline.top <= waterline.bed) continue
-        const wet = E.clamp(0.5 + ((waterline?.top ?? 0) - sAt.y) / y, 0, 1)
+        const wet = clamp(0.5 + ((waterline?.top ?? 0) - sAt.y) / y, 0, 1)
         if (!wet) continue
         sFlow.copy(b.velocityAtPoint(sAt))
         sAlong.copy(axis).applyQuaternion(sRot)

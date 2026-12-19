@@ -1,5 +1,6 @@
 import { inland, worldReady } from '../worldsim'
-import { altitude, clamp, random, strips } from '../land'
+import { altitude, random, strips } from '../land'
+import { clamp } from '../math'
 // Feet per meter; imported here instead of from the flight model so flight edits don't reload the page.
 const ft = 3.28084
 import { bottom, height, margin, nm, projection, runwayHeadings, top, width, type Field } from './course'

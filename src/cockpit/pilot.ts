@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { smooth } from '../land'
+import { smooth } from '../math'
 import { box, group, rod } from '../shapes'
 import { cut, dye, finish, piping, sew, span, type Ring } from '../player/clothing'
 

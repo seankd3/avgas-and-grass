@@ -1,6 +1,6 @@
 // The career calendar. Day 1 is Monday 8 September 1997: moose season, freeze-up coming,
 // and real darkness at night again in the Alaska interior.
-export const startDay = 1
+const startDay = 1
 export const startMinutes = startDay * 1440 + 7 * 60
 const epoch = Date.UTC(1997, 8, 7) // day 0
 const latitude = 62.3 // near the Talkeetna Mountains

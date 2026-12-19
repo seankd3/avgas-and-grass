@@ -1,5 +1,6 @@
 import { Vector3 } from 'three'
-import { altitude, bank, clamp, smooth } from '../land'
+import { altitude, bank } from '../land'
+import { clamp, smooth } from '../math'
 import { freshwaterKind, region } from '../worldsim'
 import { tidalResponse } from '../wilderness/water'
 import type { Season } from '../wilderness/seasons'

@@ -1,14 +1,12 @@
-// @ts-ignore Browser project excludes Node typings. Only the offline compiler uses this import.
 import { spawnSync } from 'node:child_process'
-// @ts-ignore Node typings are omitted from the browser project.
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-// @ts-ignore Node typings are omitted from the browser project.
 import { tmpdir } from 'node:os'
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { terrain } from '../env/terrain'
 import { weather } from '../env/weather'
-import { smooth, strips } from '../land'
+import { strips } from '../land'
+import { smooth } from '../math'
 import { groundDusting, groundRain } from './groundResponse'
 
 // Stop at the streaming boundary. Keep both real onBeforeCompile hooks.

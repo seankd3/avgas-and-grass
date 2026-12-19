@@ -34,14 +34,14 @@ export type SnapOptions = {
   readonly offset?: { readonly normalM?: number; readonly tangentM?: number; readonly binormalM?: number }
 }
 
-export type SnapResult = { readonly ok: boolean; readonly pose: Pose; readonly issues: readonly Issue[] }
+type SnapResult = { readonly ok: boolean; readonly pose: Pose; readonly issues: readonly Issue[] }
 
 const DEG = Math.PI / 180
 
 // ───────────────────────────── fit checks ─────────────────────────────
 
 /** Shaft in a bore: interference, press, slip or loose. */
-export function shaftFit(shaftMm: number, boreMm: number): Issue[] {
+function shaftFit(shaftMm: number, boreMm: number): Issue[] {
   const diff = shaftMm - boreMm
   if (diff > 0.05)
     return [{ severity: 'error', message: `interference: a ${fmt(shaftMm)} mm shaft will not enter a ${fmt(boreMm)} mm bore` }]
@@ -51,7 +51,7 @@ export function shaftFit(shaftMm: number, boreMm: number): Issue[] {
 }
 
 /** A bolt through two holes. */
-export function boltFit(boltMm: number | undefined, holeA?: number, holeB?: number): Issue[] {
+function boltFit(boltMm: number | undefined, holeA?: number, holeB?: number): Issue[] {
   const issues: Issue[] = []
   if (holeA !== undefined && holeB !== undefined && Math.abs(holeA - holeB) > 0.2)
     issues.push({ severity: 'warning', message: `bolt-hole mismatch: ${fmt(holeA)} mm against ${fmt(holeB)} mm` })
@@ -132,7 +132,7 @@ export function checkConnection(c: Pick<FlatConnection, 'id' | 'behavior' | 'sou
 }
 
 /** Whether two belt grooves share a plane, stay parallel, and clear each other so a belt can track. */
-export function beltIssues(a: WorldPort, b: WorldPort): Issue[] {
+function beltIssues(a: WorldPort, b: WorldPort): Issue[] {
   const issues: Issue[] = []
   const tilt = axisAngle(a.normal, b.normal)
   if (tilt > 1 * DEG) issues.push({ severity: 'error', message: `belt runs off: pulleys ${fmt(tilt / DEG)}° out of parallel` })

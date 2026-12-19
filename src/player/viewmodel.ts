@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { smooth as ease, clamp } from '../land'
+import { clamp, smooth as ease } from '../math'
 import type { Grasp } from './glove'
 import { progress, type Gun } from './guns'
 import type { Kind } from './inventory'
@@ -498,4 +498,3 @@ export function viewModel(scene: T.Scene, m: Materials) {
     },
   }
 }
-export type ViewModel = ReturnType<typeof viewModel>

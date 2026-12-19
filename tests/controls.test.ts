@@ -27,7 +27,7 @@ function press(p: Plane, seconds: number, bumper: (t: number) => number, brake: 
   return (p.heading - h) * deg
 }
 
-describe('brakes on a controller', { timeout: 60_000 }, () => {
+describe('brakes on a controller', () => {
   it('build at the speed of a foot, so a tap only touches them', () => {
     const p = rolling(10)
     for (let t = 0; t < 0.05; t += step) tick(p, { brake: true })
@@ -62,7 +62,7 @@ describe('brakes on a controller', { timeout: 60_000 }, () => {
   })
 })
 
-describe('taxiing on the bumpers and brakes', { timeout: 60_000 }, () => {
+describe('taxiing on the bumpers and brakes', () => {
   // Taxiing straight at 6 kt, power as given, then the player's inputs: `bumper(t)` and `brake(t)`.
   function taxi(power: number, seconds: number, bumper: (t: number) => number, brake: (t: number) => number) {
     const p = new Plane()
@@ -132,7 +132,7 @@ describe('the bumpers as rudder', () => {
   })
 })
 
-describe('auto-coordination', { timeout: 60_000 }, () => {
+describe('auto-coordination', () => {
   // Take off and climb at 60 kt to 100 m, then roll into a 30° bank and out with the stick alone.
   function airborne(coordinate: boolean) {
     const p = new Plane()

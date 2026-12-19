@@ -5,7 +5,7 @@ export const full = 100
 export const recoverDelay = 8 // seconds after the last blow before healing starts
 export const recoverRate = 2 // points per second after that, for a comfortable pilot
 
-export type Health = { points: number; since: number }
+type Health = { points: number; since: number }
 
 export const fresh = (): Health => ({ points: full, since: recoverDelay })
 

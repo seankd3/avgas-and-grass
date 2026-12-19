@@ -1,11 +1,11 @@
 // Sierra Water v1.2.0, Rehan and contributors (MIT, see CREDITS.md).
 import * as T from 'three'
-import { clamp, smooth } from '../../land'
+import { clamp, smooth } from '../../math'
 import { periods } from './sierraSpectrum'
 import type { WaterSettings } from './sierraControls'
 
-export const absorption = [0.298, 0.058, 0.044] as const
-export const beamLoss = 0.22,
+const absorption = [0.298, 0.058, 0.044] as const
+const beamLoss = 0.22,
   diffuseLoss = 0.03
 
 export function refractedSun(out: T.Vector4, light: T.Vector3) {

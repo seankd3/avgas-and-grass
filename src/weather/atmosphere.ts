@@ -1,5 +1,6 @@
 import { Vector3 } from 'three'
-import { altitude, bank, blend, clamp, noise, smooth } from '../land'
+import { altitude, bank, noise } from '../land'
+import { blend, clamp, smooth } from '../math'
 
 // Metres MSL, °C at sea level, wind components in world m/s. Precipitation,
 // convection and coverage are fractions. Visibility is the 2% contrast range.
@@ -111,8 +112,8 @@ export function iceAfter(ice: number, rate: number, temp: number, dt: number) {
   return clamp(ice + dt * (rate - 0.009 * smooth(0, 8, temp)))
 }
 
-export const standardAltimeter = 29.92
-export const staticPressurePa = (y: number, altimeterInHg = standardAltimeter) =>
+const standardAltimeter = 29.92
+const staticPressurePa = (y: number, altimeterInHg = standardAltimeter) =>
   101_325 * (1 - 2.25577e-5 * Math.max(0, y)) ** 5.25588 * (altimeterInHg / standardAltimeter)
 
 // Shared surface wind shear and cloud/mist visibility extinction so physics,

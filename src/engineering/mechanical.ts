@@ -21,7 +21,7 @@ export const airDensity = (tempC: number, pressurePa = 101325) => pressurePa / (
 type GroupLoad = { tau: number; damping: number; coulomb: number; inertia: number }
 
 /** The torque a wind rotor gives at a speed, and its slope, about its own axis. */
-export function rotorTorque(radiusM: number, cpMax: number, tsrOpt: number, wind: number, omega: number, rho: number) {
+function rotorTorque(radiusM: number, cpMax: number, tsrOpt: number, wind: number, omega: number, rho: number) {
   if (wind < 0.1) return { tau: 0, slope: 0 }
   const lambda = Math.max(0, (omega * radiusM) / wind)
   const cq = cpMax * (2 / tsrOpt - lambda / (tsrOpt * tsrOpt))

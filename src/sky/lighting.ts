@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { blend, clamp, smooth } from '../land'
+import { blend, clamp, smooth } from '../math'
 import type { SkyClock } from './clock'
 import { skyRadiance } from './scattering'
 import { environment } from './environment'

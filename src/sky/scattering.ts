@@ -1,5 +1,5 @@
 import { Color, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat } from 'three'
-import { clamp, smooth } from '../land'
+import { clamp, smooth } from '../math'
 
 // Kilometres, inverse kilometres, linear RGB. Earth profiles from Bruneton's
 // reference atmosphere (300 DU ozone, Rayleigh and aerosol scale heights).

@@ -1,6 +1,4 @@
-// @ts-ignore Node typings are omitted from the browser project.
 import { execFileSync, spawnSync } from 'node:child_process'
-// @ts-ignore Node typings are omitted from the browser project.
 import { readFileSync } from 'node:fs'
 import * as T from 'three'
 import { afterEach, expect, it, vi } from 'vitest'

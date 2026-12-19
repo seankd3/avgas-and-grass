@@ -50,7 +50,7 @@ function scrawl(c: CanvasRenderingContext2D, r: Rng, s: string, x: number, y: nu
   text(c, s, 0, 0, `${size}px ${hand}`, color, max)
   c.restore()
 }
-export function wrap(c: CanvasRenderingContext2D, s: string, width: number) {
+function wrap(c: CanvasRenderingContext2D, s: string, width: number) {
   const words = s.split(' ')
   const lines: string[] = []
   let line = ''
@@ -83,7 +83,7 @@ const money = (n: number) => (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleStri
 const kg = (n: number) => Math.round(n) + ' kg'
 const compass = (dx: number, dz: number) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(((Math.atan2(dx, -dz) / Math.PI) * 4 + 8) % 8) % 8]
 
-export function searchHint(job: Job, career: Career) {
+function searchHint(job: Job, career: Career) {
   const s = job.search
   if (!s) return ''
   const near = career.place(s.near)

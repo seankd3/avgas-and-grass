@@ -1,4 +1,3 @@
-// @ts-ignore Browser project excludes Node typings. Only the offline compiler uses this import.
 import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { afterEach, expect, it, vi } from 'vitest'

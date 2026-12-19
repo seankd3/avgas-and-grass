@@ -6,7 +6,7 @@
 import { P0, R, T0, type Air } from './air'
 import type { Craft } from './parts/compile'
 
-export type EngineOutput = { torque: number; power: number; charge: number; fuelFlow: number }
+type EngineOutput = { torque: number; power: number; charge: number; fuelFlow: number }
 
 // The throttle valve's flow, as charge at rated speed: the stop's fixed flow plus a butterfly's
 // opening (judgement: about quadratic, enough wide open that the engine fills at any speed).

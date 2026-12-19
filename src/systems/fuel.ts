@@ -4,12 +4,14 @@
 // the float bowl and line hold enough to run on for a little while after the
 // supply stops. That is the starvation delay.
 
+import { clamp } from '../math'
+
 export const TANK = 68.1 // L, 18 US gal
 export const UNUSABLE = 1.9 // L each left below the outlet in level flight
 const BOWL = 0.15 // L in the float bowl, gascolator and line below the valve
 export const FEED = 0.05 // L/s gravity can push through the line with the valve open
 
-export type Selector = 'L' | 'BOTH' | 'R' | 'OFF'
+type Selector = 'L' | 'BOTH' | 'R' | 'OFF'
 export type Fuel = {
   left: number // L
   right: number // L
@@ -22,14 +24,13 @@ export function fuel(left = TANK, right = left): Fuel {
 }
 
 const usable = (litres: number) => Math.max(0, litres - UNUSABLE)
-const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
 
 /**
  * What is in the fuel that shouldn't be. `water`: litres of free water settled in the tank sumps
  * and the gascolator bowl, from condensation or a wet drum. `filter`: how far sediment has
  * blocked the gascolator screen, 0 clean .. 1 shut.
  */
-export type FuelWear = { water: number; filter: number }
+type FuelWear = { water: number; filter: number }
 
 // The gascolator bowl holds about 0.1 L of water below its outlet. Water is denser than fuel, so
 // it settles at each tank's outlet and runs down the line first; past the bowl's share it reaches

@@ -1,11 +1,10 @@
-// @ts-ignore Node typings are omitted from the browser project.
 import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { cascades } from './cascades'
 import { cameraImage } from '../../render/post/camera'
 import { fullscreen } from '../../render/upscale'
-import { smooth } from '../../land'
+import { smooth } from '../../math'
 import { seasonModifiers } from '../../wilderness/seasons'
 import { Atmosphere } from '../../weather/atmosphere'
 import { glacialRiver } from '../river'

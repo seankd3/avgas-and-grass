@@ -3,7 +3,7 @@
 // (src/systems/maintenance's `fuel-sump` job), so the engine and Hank's squawk sheet see it gone.
 import type { ServiceJob, ServiceTarget, SystemsWear } from '../systems/maintenance'
 
-export type Sumped = {
+type Sumped = {
   wear: SystemsWear
   fuel: { water: number } // L of water already past the gascolator, in the line
   serviceSystem(target: ServiceTarget): ServiceJob[]

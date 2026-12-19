@@ -20,7 +20,7 @@ export interface StoryState {
 }
 export const freshStory = (began: number): StoryState => ({ began, flags: {} })
 
-export interface CueContext {
+interface CueContext {
   place?: string | null
   customer?: CustomerId
 }

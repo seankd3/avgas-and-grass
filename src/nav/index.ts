@@ -1,6 +1,7 @@
 import type * as T from 'three'
 import type { Plane } from '../flight'
-import { clamp, smooth, strips } from '../land'
+import { strips } from '../land'
+import { clamp, smooth } from '../math'
 import { group } from '../shapes'
 import type { Point } from './course'
 import { gps, pages } from './gps'

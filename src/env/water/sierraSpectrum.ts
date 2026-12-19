@@ -1,6 +1,6 @@
 // Sierra Water v1.2.0, Rehan and contributors (MIT, see CREDITS.md).
 import * as T from 'three'
-import { smooth } from '../../land'
+import { smooth } from '../../math'
 
 function rand(seed: number) {
   let s = seed | 0
@@ -16,14 +16,14 @@ function rand(seed: number) {
 // short-wave cap. The variance parameter is RMS surface slope (dimensionless).
 // These are art-directed inland wind conditions, not measured wind speeds.
 export const periods = [26.4, 5.82]
-export const waveBands = [
+const waveBands = [
   { length: periods[0], peak: 4.6, heading: 0.48, spread: 3.9, rms: 0.081 },
   { length: periods[1], peak: 0.96, heading: 0.26, spread: 2.25, rms: 0.051 },
 ]
 const tau = 2 * Math.PI,
   cutoff = 0.45
 export const dispersion = (k: number) => Math.sqrt(9.81 * k + 0.000074 * k ** 3)
-export const spatialFrequency = (i: number, n: number) => (i < n / 2 ? i : i - n)
+const spatialFrequency = (i: number, n: number) => (i < n / 2 ? i : i - n)
 
 // Both bands use the long sea's peak for direction. The second band
 // resolves the short tail while keeping its own radial energy spectrum.
@@ -42,7 +42,7 @@ const branchMass = waveBands.map(({ spread }) => {
 // return lobe survive. Shorter waves turn either side of the wind, using
 // the wrapped pair in Grainger et al. (2023), Eq. 2.4 and Appendix A.
 // The crossfade, finite split and widths are art-directed for this lake.
-export function windSpread(ca: number, k: number, band: number) {
+function windSpread(ca: number, k: number, band: number) {
   const { spread } = waveBands[band]
   let forward = Math.max(0, ca) ** spread
   const weight = smooth(1.15, 2.75, k / peakK)

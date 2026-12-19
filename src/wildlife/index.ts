@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { clamp, smooth } from '../land'
+import { clamp, smooth } from '../math'
 import { calls } from './audio'
 import { bird, stature, type Action, type Mammal, type Sense, type Species } from './behavior'
 import { batch } from './distance'
@@ -11,7 +11,7 @@ import { unpackCoat, type CoatPart } from './parts'
 type Options = Habitat & { sound?: { readonly context?: AudioContext; muted: boolean } }
 type Plane = { x: number; y: number; z: number; throttle: number }
 /** Optional surroundings for a pedestrian encounter. */
-export type Env = {
+type Env = {
   /** Air velocity, m/s, toward +x/+z. */
   wind?: { x: number; z: number }
   dog?: { x: number; z: number; alert?: boolean }

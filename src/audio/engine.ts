@@ -2,11 +2,11 @@
 // fixed-pitch two-blade prop, as fitted to the PA-18-150/180 Super Cub. Pure functions and a small
 // state machine, so the sound worklet only has to follow rpm and the numbers can be tested.
 
-export const cylinders = 4
-export const blades = 2
-export const propDiameter = 1.88 // m, 74 in climb prop
+const cylinders = 4
+const blades = 2
+const propDiameter = 1.88 // m, 74 in climb prop
 export const idleRpm = 650
-export const staticRpm = 2300 // full throttle, standing still
+const staticRpm = 2300 // full throttle, standing still
 export const redline = 2700
 
 const knot = 0.514444 // m/s
@@ -64,7 +64,7 @@ function leanness(mixture = 1) {
 }
 
 /** Roughness from mixture, carb heat and ice: 0 smooth to 1 barely running. */
-export function roughness(m: Mixture, rpm: number) {
+function roughness(m: Mixture, rpm: number) {
   const lean = leanness(m.mixture)
   const ice = clamp01(m.icing ?? 0)
   // Carb heat richens the mixture: on its own it adds only a hint of stumble at high power.

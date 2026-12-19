@@ -27,7 +27,7 @@ export type Ground = {
   readonly built?: readonly { readonly x: number; readonly z: number; readonly w: number; readonly d: number; readonly name: string }[]
 }
 
-export type Grading =
+type Grading =
   | { readonly ok: true; readonly strip: Omit<CustomStrip, 'id' | 'name'>; readonly gradeDeg: number; readonly crossDeg: number }
   | { readonly ok: false; readonly reason: string }
 

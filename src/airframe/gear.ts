@@ -6,7 +6,8 @@ import { compile } from '../sim/parts/compile'
 import { contactPatch } from './contact'
 import { loft, sheet, type Point } from './skin'
 import { rudderHorn } from './fuselage'
-import { clamp, random, runway, smooth } from '../land'
+import { random, runway } from '../land'
+import { clamp, smooth } from '../math'
 import { foldAngle, folding, legPivot } from '../sim/damage'
 
 function casing(set: Wheels, m: Finishes) {

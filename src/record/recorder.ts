@@ -2,7 +2,7 @@
 // posts them in batches to .live/tracks/<id>.jsonl, so tools/evolution can replay a real flight.
 import type { Plane } from '../flight'
 
-export type View = {
+type View = {
   p: Plane
   mode: string
   modal: string
@@ -12,7 +12,6 @@ export type View = {
   lens: number
   binoculars: boolean
 }
-export type Sample = ReturnType<typeof sample>
 
 const every = 1000 / 30
 const postEvery = 2000

@@ -4,7 +4,7 @@ import type * as T from 'three'
 // or DOM dependency in the worker that also imports the silhouette code.
 export const temporalAA = typeof location !== 'undefined' && new URLSearchParams(location.search).get('aa') === 'taau'
 
-export type TemporalSurface = {
+type TemporalSurface = {
   /** Fraction of history to reject, before opacity. */
   reactive?: number
   /** Previous local position, including any instance transform (GLSL expression). */

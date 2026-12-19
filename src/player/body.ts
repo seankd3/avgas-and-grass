@@ -11,7 +11,7 @@ import { anchors } from './anchors'
 // heightfield that follows the player, trees and buildings, the aircraft as a moving hull, and
 // loose items as dynamic bodies. Each `physics()` owns its own Rapier world and frees it in dispose.
 export type Surface = 'terrain' | 'obstacle' | 'plane' | 'item'
-export type RayHit = { point: T.Vector3; normal: T.Vector3; distance: number; what: Surface; item?: string; solid?: string }
+type RayHit = { point: T.Vector3; normal: T.Vector3; distance: number; what: Surface; item?: string; solid?: string }
 
 export const body = {
   radius: 0.3,
@@ -424,4 +424,3 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
     items.delete(id)
   }
 }
-export type Physics = Awaited<ReturnType<typeof physics>>

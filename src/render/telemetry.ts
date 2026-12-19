@@ -1,6 +1,6 @@
 import * as T from 'three'
 
-export type GpuPass =
+type GpuPass =
   | 'reflection'
   | 'worldShadow'
   | 'worldOpaque'
@@ -14,13 +14,13 @@ export type GpuPass =
   | 'cockpitShadow'
   | 'cockpit'
 
-export type GpuPassTotals = Record<GpuPass, number> & {
+type GpuPassTotals = Record<GpuPass, number> & {
   shadow: number
   post: number
   total: number
 }
 
-export type GpuFrameSample = {
+type GpuFrameSample = {
   totalMs: number
   passes: GpuPassTotals
 }
@@ -81,7 +81,7 @@ type TimerExt = {
   GPU_DISJOINT_EXT: number
 }
 
-export type GpuTimer = {
+type GpuTimer = {
   readonly supported: boolean
   poll(): GpuFrameSample | null
   beginFrame(): boolean
@@ -251,7 +251,7 @@ export function createGpuTimer(renderer: T.WebGLRenderer, detailed = false): Gpu
   return { supported: true, poll, beginFrame, phase, endFrame, dispose }
 }
 
-export type FrameTimingInput = {
+type FrameTimingInput = {
   rafMs: number
   callbackDelayMs: number
   cpuMs: number

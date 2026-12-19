@@ -94,7 +94,7 @@ function flattenConnections(asm: Assembly, prefix: string, out: FlatConnection[]
 }
 
 /** Mass, centre of gravity and inertia about the centre of gravity of a set of bodies. */
-export function massProperties(bodies: readonly { massKg: number; com: Vec3; inertia?: Mat3 }[]): MassProperties {
+function massProperties(bodies: readonly { massKg: number; com: Vec3; inertia?: Mat3 }[]): MassProperties {
   let massKg = 0
   let moment: Vec3 = [0, 0, 0]
   for (const b of bodies) {

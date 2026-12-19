@@ -9,7 +9,7 @@ import type { MachineState, Signal } from './state'
 const INVALID: Signal = { value: 0, valid: false }
 
 /** Whether an electronics part has enough supply voltage to work. */
-export function powered(model: MachineModel, state: MachineState, part: string): boolean {
+function powered(model: MachineModel, state: MachineState, part: string): boolean {
   const i = model.elementOf.get(part)
   if (i === undefined) return false
   const e = model.elements[i]
@@ -18,7 +18,7 @@ export function powered(model: MachineModel, state: MachineState, part: string):
 }
 
 /** The signal arriving at an input port, or invalid if nothing drives it. */
-export function input(model: MachineModel, state: MachineState, part: string, port: string): Signal | undefined {
+function input(model: MachineModel, state: MachineState, part: string, port: string): Signal | undefined {
   const src = model.signalSource.get(`${part}:${port}`)
   if (src === undefined) return undefined
   return state.signal.get(src) ?? INVALID

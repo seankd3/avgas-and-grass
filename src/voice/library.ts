@@ -36,7 +36,7 @@ export function words(text: string): string[] {
     .filter(Boolean)
 }
 
-export function hash(text: string): string {
+function hash(text: string): string {
   let a = 2166136261,
     b = 5381
   for (let i = 0; i < text.length; i++) {

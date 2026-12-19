@@ -145,7 +145,7 @@ export function engineDesign(
 }
 
 /** The parts of an engine design, every one sized to its neighbours. */
-export function engineParts(d: EngineDesign) {
+function engineParts(d: EngineDesign) {
   const pistonMm = round(d.boreMm - 0.06, 0.01)
   const pitchMm = Math.max(100, Math.round(1.5 * d.boreMm))
   // Deck: crown at TDC 0.9 mm below the head face.

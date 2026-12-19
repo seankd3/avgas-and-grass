@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { altitude, bank, clamp } from '../../land'
+import { altitude, bank } from '../../land'
+import { clamp } from '../../math'
 import { Atmosphere } from '../../weather/atmosphere'
 
 // Highest elevation angle, in degrees, of terrain within each depth band.

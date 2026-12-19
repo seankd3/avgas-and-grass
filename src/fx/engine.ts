@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { setSurfaceMaterial } from '../weather/sky'
-import { clamp, smooth } from '../land'
+import { clamp, smooth } from '../math'
 import { propeller } from '../sim/gear'
 
 // Outlet of the curved pipe in airframe/engine.ts.

@@ -5,9 +5,9 @@
 // goes through the cabin's walls with the rest of the airframe's sound and leaves the engine and
 // cabin mix alone. The scrape and the water rush are loops whose level follows the contact.
 import type { Event } from '../sim/damage'
+import { clamp } from '../math'
 
 type Out = { ctx: AudioContext; bus: AudioNode }
-const clamp = (x: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x))
 
 export class DamageSound {
   private noise?: AudioBuffer

@@ -5,7 +5,7 @@ import { SHOP_MACHINE_IDS, shopMachineFootprint } from '../places/machines'
 import { raycastField } from './attach'
 import { fixture, toolId, tools, type Tool } from './equipment'
 import { createFieldRenderer, solidsOf } from './render'
-import { extentOf, machineExtent, machineGeometry, shopMachineId } from './shop'
+import { extentOf, machineGeometry, shopMachineId } from './shop'
 import { blueprint, bounds, compiledOf, emptyField, type FieldState, place, radiusOf, type WorldPose } from './state'
 
 const at = (i: number, yaw = 0): WorldPose => ({ x: 100 + i * 4, y: 30, z: -50, yaw })

@@ -9,8 +9,6 @@ import { placesFrom, type Place } from '../places'
 import { rng } from '../rng'
 
 const places = placesFrom(strips)
-const named = (name: string) => places.find((p) => p.name === name)!
-const pass = named('Needle Pass'), lake = named('Loon Lake')
 const noon = at(3, 13)
 // Fair, calm, mild weather everywhere except what a test changes at a strip.
 const fair: Observation = { ...sampleFront(1997, noon, 0, 0, 0, undefined, presets.clear), windX: 0, windZ: 0, gusts: 0, temperatureC: 10, trend: 'steady' }

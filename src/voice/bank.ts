@@ -4,7 +4,7 @@
 import { Library, type Manifest, type Neural } from './library'
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>
-export interface BankOptions {
+interface BankOptions {
   base: string // where manifest.json and the clips are served
   live?: boolean // ask the dev server for lines no clip covers
   fetch?: Fetch

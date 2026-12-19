@@ -12,7 +12,6 @@ export const customers = {
   private: { name: 'Private party', contact: 'the customer' },
 } as const
 export type CustomerId = keyof typeof customers
-export const customerIds = Object.keys(customers) as CustomerId[]
 
 // A voice for each character. `neural` is the Kokoro voice their lines are rendered with
 // (tools/voices, docs/VOICES.md): a blend of stock voices, a pace, and a pitch that also moves the
@@ -25,7 +24,7 @@ export interface Voice {
   accent?: 'us' | 'gb' | 'any'
   neural: Neural
 }
-export interface Speaker {
+interface Speaker {
   id: string
   name: string
   voice: Voice

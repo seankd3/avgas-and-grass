@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { altitude, smooth } from '../land'
+import { altitude } from '../land'
+import { smooth } from '../math'
 import type { VolumetricClouds } from '../weather/volumetric'
 import { createPost, type PostQuality } from './post'
 import { reflectLayer } from './reflection'
@@ -19,7 +20,7 @@ export const defaultQuality = quality.medium
 const cabin = 1
 const shadowLayer = 4
 
-export type QualitySettings = {
+type QualitySettings = {
   readonly temporal?: boolean
   readonly post: PostQuality
   readonly world: number
@@ -27,7 +28,7 @@ export type QualitySettings = {
   readonly reflection: number
 }
 
-export type CloudPipeline = {
+type CloudPipeline = {
   readonly volumetric: VolumetricClouds
   setDeferredPrecip(deferred: boolean): void
   renderDeferredPrecip(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, depthTex: T.DepthTexture): void

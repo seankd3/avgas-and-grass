@@ -3,7 +3,8 @@ import { lowStage, seasons } from '../../wilderness/seasons'
 import { tidalResponse } from '../../wilderness/water'
 import { freshwaterKind, region, runoff } from '../../worldsim'
 import { cells, row } from '../patch'
-import { bank, clamp, river, smooth, waterWidth } from '../../land'
+import { bank, river, waterWidth } from '../../land'
+import { clamp, smooth } from '../../math'
 import { hasRaisedFreshwater, raisedFreshwaterDepth } from './shoreline'
 
 type Surface = (x: number, z: number) => number

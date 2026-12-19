@@ -6,7 +6,8 @@ import { windshield } from '../weather/glass'
 import { precipitation } from '../weather/precipitation'
 import { SkyClock } from '../sky/clock'
 import { skyDome } from '../weather/sky'
-import { blend, clamp, random, smooth } from '../land'
+import { random } from '../land'
+import { blend, clamp, smooth } from '../math'
 
 // One periodic, mipmapped field for the sky, water and ground. RG store the
 // local gradient, B the fractal height and A the fine grain of the aggregate.

@@ -17,7 +17,7 @@ function mockBrowser(script) {
           url = u
         },
         async waitForFunction() {},
-        async evaluate(fn, arg) {
+        async evaluate(fn) {
           const src = fn.toString()
           if (src.includes('record(false)')) {
             return script({ pageIndex, url, viewIdx: viewIdx++ })

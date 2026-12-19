@@ -213,14 +213,13 @@ describe('saves', () => {
 describe('heat from what the pilot built', () => {
   const weather: Weather = { ambientTempC: -18, windSpeedMs: 7, sunIrradiance: 0 }
   // The pilot's exposure beside a build, read from the live machines the way the game does.
-  function exposureAt(m: ReturnType<typeof createMachines>, at: [number, number, number], s: Survival): Exposure {
+  function exposureAt(m: ReturnType<typeof createMachines>, at: [number, number, number]): Exposure {
     const inside = m.shelterAt(at)
     let radiant = 0
     for (const e of m.emitters()) radiant += e.radiantW / (4 * Math.PI * Math.max(0.6, Math.hypot(e.at[0] - at[0], e.at[1] - at[1], e.at[2] - at[2])) ** 2)
-    void s
     return open({ airTempC: inside ? inside.airTempC : weather.ambientTempC, windMs: inside ? 0 : weather.windSpeedMs, radiantWm2: radiant, waterTempC: 1 })
   }
-  function warmUp(f: FieldState, id: string, minutes: number) {
+  function warmUp(f: FieldState, minutes: number) {
     const m = createMachines()
     m.sync(f, () => weather)
     for (let t = 0; t < minutes * 60; t += 0.25) m.step(0.25, () => weather, () => true)
@@ -231,7 +230,7 @@ describe('heat from what the pilot built', () => {
     for (let t = 0; t < seconds; t += 1) {
       // The machines and the body share one clock: four quarter-second machine steps per body second.
       for (let k = 0; k < 4; k++) m.step(0.25, () => weather, () => true)
-      s = stepSurvival(s, exposureAt(m, at, s), 1)
+      s = stepSurvival(s, exposureAt(m, at), 1)
     }
     return s
   }
@@ -241,8 +240,8 @@ describe('heat from what the pilot built', () => {
     const lit = place(emptyField(), 'shelter', 'Shelter', blueprint('shelter')!.make(), { x: 0, y: 0, z: 0, yaw: 0 })
     const cold = remember(lit.field, 'shelter-1', { stoves: { stove: { fuelKg: 0, lit: false } }, switches: {} })
     const besideStove = toWorld(lit.build.pose, [0.75, 1.0, 0.4])
-    const warm = sit(warmUp(lit.field, 'shelter-1', 40), besideStove, wetCold, 900)
-    const unheated = sit(warmUp(cold, 'shelter-1', 40), besideStove, wetCold, 900)
+    const warm = sit(warmUp(lit.field, 40), besideStove, wetCold, 900)
+    const unheated = sit(warmUp(cold, 40), besideStove, wetCold, 900)
     expect(warm.wetness).toBeLessThan(wetCold.wetness - 0.2)
     expect(warm.wetness).toBeLessThan(unheated.wetness - 0.15)
     expect(warm.coreTempC).toBeGreaterThan(unheated.coreTempC + 0.2)
@@ -253,7 +252,7 @@ describe('heat from what the pilot built', () => {
   test('the powered electric heater in the cabin warms the pilot; with its wind charger and bank dead, it does not', () => {
     const live = place(emptyField(), 'cabin', 'Cabin', blueprint('cabin')!.make(), { x: 0, y: 0, z: 0, yaw: 0 })
     const inCabin = toWorld(live.build.pose, [0.2, 1.1, 0.1])
-    const powered = warmUp(live.field, 'cabin-1', 30)
+    const powered = warmUp(live.field, 30)
     const dead = createMachines()
     dead.sync(live.field, () => weather)
     const bank = dead.runtime('cabin-1')!.model.elementOf.get('cabin/battery')!

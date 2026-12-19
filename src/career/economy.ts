@@ -6,6 +6,7 @@ import { damaged, estimate, intact, type State as Damage } from '../sim/damage'
 import { capacity } from '../systems/electrics'
 import { diagnoseSystems, healthy, readWear, serviceSystem, type ServiceJob, type ServiceTarget, type SystemsWear } from '../systems/maintenance'
 import type { PlaceType } from './places'
+import { clamp } from '../math'
 
 export interface Entry {
   at: number // game minutes
@@ -31,8 +32,7 @@ export interface Outcome {
   place: string // destination place id
   delta: number // reputation change
 }
-export const startingStanding = 50
-const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n))
+const startingStanding = 50
 export function reputation(history: readonly Outcome[], customer: CustomerId) {
   return history.filter((h) => h.customer === customer).reduce((r, h) => clamp(r + h.delta, 0, 100), startingStanding)
 }
@@ -58,7 +58,7 @@ export const rates = {
   overdraftPerDay: 0.0005,
 }
 // The world is drawn at reduced scale; fares are figured on the distances the strips stand for.
-export const fareScale = 12
+const fareScale = 12
 
 export interface Quote {
   kg: number
@@ -124,7 +124,7 @@ export interface Condition {
 }
 // A new career's airplane. Copy its damage and wear too: the flight model changes them in place.
 export const delivered: Condition = { airframe: 0.94, gear: 0.9, tires: 0.72, prop: 0.95, smoh: 1460, sinceInspection: 71, damage: intact(), wear: healthy() }
-export const tbo = 2000
+const tbo = 2000
 export const engineHealth = (c: Condition) => clamp(1 - Math.max(0, c.smoh - 1200) / (tbo * 0.75), 0.25, 1)
 
 // Hank's systems work (src/systems/maintenance's jobs): parts in 1997 dollars, his hours, what
@@ -236,7 +236,7 @@ export function repaired(c: Condition, w: Work): Condition {
 }
 // The systems work the airplane's wear and live charge/line state call for, worst first
 // (in standard air: which jobs are due does not depend on the weather, only how they show).
-export function systemsDue(wear: SystemsWear, live?: { charge?: number; line?: number }): ServiceJob[] {
+function systemsDue(wear: SystemsWear, live?: { charge?: number; line?: number }): ServiceJob[] {
   const findings = diagnoseSystems(wear, live).findings.sort((a, b) => b.severity - a.severity)
   return [...new Set(findings.map((f) => f.job))]
 }
@@ -261,7 +261,7 @@ export function squawks(c: Condition): Work[] {
 // lodge's drums standing out in the weather. Water is litres per litre; sediment is the share of
 // the gascolator screen it blocks. A full 60 L fill from a drum leaves about 0.025 L in the sumps,
 // a quarter of what the gascolator traps, so it shows on the sump drain long before the engine coughs.
-export const drumFuel: Record<PlaceType, { water: number; sediment: number }> = {
+const drumFuel: Record<PlaceType, { water: number; sediment: number }> = {
   base: { water: 0, sediment: 0 },
   town: { water: 0.00008, sediment: 0.0001 },
   village: { water: 0.0004, sediment: 0.0005 },

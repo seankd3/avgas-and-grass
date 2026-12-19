@@ -1,6 +1,7 @@
 import { Vector3 } from 'three'
 import { dark, date } from '../career/clock'
-import { noise, smooth } from '../land'
+import { noise } from '../land'
+import { smooth } from '../math'
 
 const rad = Math.PI / 180
 const latitude = 62.3 * rad

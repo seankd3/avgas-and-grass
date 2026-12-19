@@ -73,7 +73,7 @@ export function weatherReport(place: Place, minutes: number, observe: Observe) {
 }
 
 // What a pilot would notice of `observe` at a strip, in the units they say it in.
-export interface Sky {
+interface Sky {
   windKt: number
   gustKt: number // the peak, wind plus gust spread
   crossKt: number // straight across the strip
@@ -87,7 +87,7 @@ export interface Sky {
   icing: number
   trend: Observation['trend']
 }
-export function skyAt(p: Place, w: Observation): Sky {
+function skyAt(p: Place, w: Observation): Sky {
   const wx = finite(w.windX, 0), wz = finite(w.windZ, 0)
   const ms = Math.hypot(wx, wz)
   const deg = ((Math.atan2(-wx, wz) * 180) / Math.PI + 360) % 360

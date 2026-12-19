@@ -1,4 +1,5 @@
 import type * as T from 'three'
+import { smooth } from '../math'
 
 // Shooter-style view control, shared by the stick and the mouse.
 //
@@ -16,11 +17,6 @@ export const stick = {
 }
 export const mouse = { radiansPerCount: 0.0021 }
 
-const smoothstep = (a: number, b: number, x: number) => {
-  const t = Math.max(0, Math.min(1, (x - a) / (b - a)))
-  return t * t * (3 - 2 * t)
-}
-
 export class StickLook {
   private edge = 0
   // Returns the yaw and pitch change in radians for this frame. Positive x turns right, positive
@@ -33,7 +29,7 @@ export class StickLook {
     }
     const t = Math.min(1, (m - stick.dead) / (stick.outer - stick.dead))
     this.edge = t >= 0.999 ? this.edge + dt : 0
-    const boost = 1 + stick.boost * smoothstep(stick.boostIn[0], stick.boostIn[1], this.edge)
+    const boost = 1 + stick.boost * smooth(stick.boostIn[0], stick.boostIn[1], this.edge)
     const rate = (stick.rate * t ** stick.exponent * boost * scale * dt) / m
     return [x * rate, y * rate]
   }
@@ -90,7 +86,7 @@ export function aimAssist(eye: T.Vector3, yaw: number, pitch: number, points: re
     const offPitch = Math.atan2(y, flat) - pitch
     const angle = Math.hypot(offYaw * Math.cos(pitch), offPitch)
     const zone = Math.max(assist.least, Math.atan((p.radius * assist.zone) / distance))
-    const weight = 1 - smoothstep(0, zone, angle)
+    const weight = 1 - smooth(0, zone, angle)
     if (weight <= best) continue
     best = weight
     pullYaw = offYaw

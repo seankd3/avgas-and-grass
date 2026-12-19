@@ -17,10 +17,10 @@
 import { barrelHeightM, type PartType, pistonCrownM, type Port } from './catalog'
 import type { CompiledAssembly, FlatPart } from './compile'
 import { worldPort } from './compile'
+import { clamp } from '../math'
 import {
   add,
   angleBetween,
-  clamp,
   cross,
   dot,
   length,
@@ -759,7 +759,7 @@ export function turnCranks(model: MachineModel, state: MachineState, dt: number,
 
 // ───────────────────────────── kinematics ─────────────────────────────
 
-export type PartMotion = { readonly path: string; readonly pose: Pose }
+type PartMotion = { readonly path: string; readonly pose: Pose }
 
 /**
  * Where the moving parts are at a crank angle, assembly frame: the crankshaft and flywheel turn

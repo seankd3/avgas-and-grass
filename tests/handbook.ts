@@ -2,7 +2,7 @@
 // the cockpit shows (the airspeed needle, the altimeter, the ball), one scripted technique per figure.
 // Each function returns what it measured so the tests and the report print the same numbers.
 import { Plane, neutral, step, type Controls } from '../src/flight'
-import { clamp } from '../src/land'
+import { clamp } from '../src/math'
 import { GAL, MPH } from '../src/sim/parts/units'
 import { P0 } from '../src/sim/air'
 

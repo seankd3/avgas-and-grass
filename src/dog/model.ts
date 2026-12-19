@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { blend, clamp, smooth } from '../land'
+import { blend, clamp, smooth } from '../math'
 import type { Coat } from '../wildlife/coat'
 import * as anatomy from './anatomy'
 import type { Companion } from './behavior'

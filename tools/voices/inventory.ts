@@ -4,10 +4,11 @@
 // time (a time of day, a fare, a customer, a load) split the line: the fixed parts are rendered as
 // clips and the blank is joined from a small vocabulary of words and names.
 //
-// Run by tools/voices/build.mjs. src/voice/coverage.test.ts checks real generated traffic against
+// Run by tools/voices/build.mjs. src/voice/voice.test.ts checks real generated traffic against
 // the rendered manifest, so a new line or a changed template shows up as a test failure.
 import { cast, customers, callsign, shortCall, type SpeakerId } from '../../src/career/cast'
-import { sampleFront, type Observation } from '../../src/weather/fronts'
+import { presets } from '../../src/weather/atmosphere'
+import { sampleFront, type Observation, type Observe } from '../../src/weather/fronts'
 import { chatter, digit, directions, phonetic, types } from '../../src/career/chatter'
 import { at, number } from '../../src/career/clock'
 import type { Work } from '../../src/career/economy'
@@ -109,7 +110,9 @@ const dynamicBlank = (part: string) =>
   places.some((p) => p.name === part) ||
   numbers(0, 59).includes(part)
 
+// Only the fields chatter reads are set; the rest come from a clear day.
 const baseObs: Observation = {
+  ...sampleFront(1997, at(3, 13), 0, 0, 0, undefined, presets.clear),
   windX: 2, windZ: 1, gusts: 0, visibilityM: 12000, ceilingM: 2500, temperatureC: 8,
   rain: 0, snow: 0, cover: 0.2, icingRisk: 0, altimeterInHg: 29.92, trend: 'steady',
 }
@@ -170,14 +173,16 @@ export function inventory(): Item[] {
         const r = rng(70001 + w * 997 + t * 131 + i * 17)
         const work = allWork.slice((i * 3) % allWork.length, ((i * 3) % allWork.length) + 3)
         // Vary whether pass/mine/base are isolated so place-specific lines (pass rotor, mine lifting/cold) are all hit.
-        const observe = (p: Place) =>
-          i % 4 === 0 && /\bpass\b/i.test(p.name)
+        const observe: Observe = (station) => {
+          const p = station as Place
+          return i % 4 === 0 && /\bpass\b/i.test(p.name)
             ? baseObs
             : i % 4 === 1
               ? p.type === 'mine'
                 ? obs
                 : baseObs
               : obs
+        }
         recordChatter(chatter(r, places, times[t], observe, [], work))
       }
     }

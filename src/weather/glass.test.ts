@@ -1,4 +1,3 @@
-// @ts-ignore Browser project excludes Node typings. Only the offline compiler uses this import.
 import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { expect, it } from 'vitest'
@@ -149,7 +148,7 @@ it('skips dry panes and drives draining, ram flow and crossflow from the local a
   expect(layer.visible).toBe(true)
   expect(flow.value.y).toBeLessThan(0)
   expect(streak.value.y).toBe(0)
-  const drizzle = streak.value.x, parked = flow.value.y
+  const drizzle = streak.value.x
   // Taxi speed below the gravity/ram balance point still drains down while moving downwind (-X for +slip).
   plane.speed = 3.4
   plane.slip = 0.4

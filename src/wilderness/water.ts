@@ -1,4 +1,5 @@
-import { altitude, smooth, tidalLake } from '../land'
+import { altitude, tidalLake } from '../land'
+import { smooth } from '../math'
 import { freshwaterKind, signedInland } from '../worldsim'
 import { baseline, type Season } from './seasons'
 

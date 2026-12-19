@@ -1,5 +1,5 @@
 import type { BufferGeometry } from 'three'
-import { smooth } from '../../land'
+import { smooth } from '../../math'
 import { cells, count, row } from '../patch'
 
 export function transitionWeight(distance: number, altitude: number, size: number) {

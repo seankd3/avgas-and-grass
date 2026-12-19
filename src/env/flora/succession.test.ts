@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { blend, smooth } from '../../land'
+import { blend, smooth } from '../../math'
 import terrain from '../terrain.ts?raw'
 import { succession } from './succession'
 

@@ -7,16 +7,16 @@
 // live the moment it comes in. Place names in lines come from {roles} so the story still reads
 // right if the map changes: {village} is Tamarack, {mine} Copper Jack, and so on.
 import type { CustomerId, SpeakerId } from './cast'
-import { at, day as dayOf, hour } from './clock'
+import { at, day as dayOf } from './clock'
 import { slug, usable, type Place, type PlaceType } from './places'
 import type { CargoSpec } from './missions'
-import { between, type Rng } from './rng'
-import { darkBy, findSite, type Beat, type Built, type Line, type Need, type Scenario, type World } from './scenarios'
+import { between } from './rng'
+import { darkBy, findSite, type Built, type Line, type Need, type Scenario, type World } from './scenarios'
 
 // The ten places and the part each plays. A role resolves to the strip with that name, or failing
 // that a strip of the right kind nobody else has claimed.
 export type Role = 'base' | 'outpost' | 'village' | 'mine' | 'lodge' | 'camp' | 'glacier' | 'pass' | 'beach' | 'homestead'
-export const roles: Record<Role, { name: string; types: PlaceType[] }> = {
+const roles: Record<Role, { name: string; types: PlaceType[] }> = {
   base: { name: 'Spruce Creek', types: ['base'] },
   outpost: { name: 'Otter Bar', types: ['bar', 'strip'] },
   village: { name: 'Tamarack', types: ['village', 'town'] },
@@ -60,7 +60,7 @@ export const homes: Partial<Record<SpeakerId, Role>> = {
 }
 
 export type Outcome = 'saved' | 'lost' | 'stood'
-export interface Chapter extends Scenario {
+interface Chapter extends Scenario {
   arc: 'opening' | 'tamarack' | 'rival' | 'homestead' | 'freeze-up'
   need: Need
   post: 'radio' | 'board'

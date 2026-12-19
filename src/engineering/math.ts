@@ -6,7 +6,6 @@ export type Quat = [number, number, number, number]
 export type Mat3 = [number, number, number, number, number, number, number, number, number]
 export type Pose = { position: Vec3; quaternion: Quat }
 
-export const ZERO: Vec3 = [0, 0, 0]
 export const IDENTITY_QUAT: Quat = [0, 0, 0, 1]
 export const identityPose = (): Pose => ({ position: [0, 0, 0], quaternion: [0, 0, 0, 1] })
 export const pose = (position: Vec3 = [0, 0, 0], quaternion: Quat = [0, 0, 0, 1]): Pose => ({ position, quaternion })
@@ -47,7 +46,7 @@ export function quatMul(a: Quat, b: Quat): Quat {
     aw * bw - ax * bx - ay * by - az * bz,
   ]
 }
-export const quatConj = (q: Quat): Quat => [-q[0], -q[1], -q[2], q[3]]
+const quatConj = (q: Quat): Quat => [-q[0], -q[1], -q[2], q[3]]
 export function quatNormalize(q: Quat): Quat {
   const l = Math.hypot(q[0], q[1], q[2], q[3])
   return l > 1e-15 ? [q[0] / l, q[1] / l, q[2] / l, q[3] / l] : [0, 0, 0, 1]
@@ -101,7 +100,7 @@ export function mat3FromQuat(q: Quat): Mat3 {
     2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y),
   ]
 }
-export function mat3Mul(a: Mat3, b: Mat3): Mat3 {
+function mat3Mul(a: Mat3, b: Mat3): Mat3 {
   const r = new Array(9).fill(0) as Mat3
   for (let i = 0; i < 3; i++)
     for (let j = 0; j < 3; j++) r[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]
@@ -130,13 +129,7 @@ export function steiner(m: number, d: Vec3): Mat3 {
   ]
 }
 
-/** Solve A x = b in place by Gaussian elimination with partial pivoting. A is n×n row-major. */
-export function solveDense(a: Float64Array, b: Float64Array, n: number): Float64Array {
-  const lu = luFactor(a, n)
-  return luSolve(lu, b)
-}
-
-export type LU = { lu: Float64Array; piv: Int32Array; n: number; singular: boolean }
+type LU = { lu: Float64Array; piv: Int32Array; n: number; singular: boolean }
 export function luFactor(a: Float64Array, n: number): LU {
   const lu = new Float64Array(a)
   const piv = new Int32Array(n)
@@ -202,8 +195,3 @@ export function lerpTable(table: readonly (readonly [number, number])[], x: numb
   return table[table.length - 1][1]
 }
 
-export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
-export const smoothstep = (a: number, b: number, x: number) => {
-  const t = clamp((x - a) / (b - a), 0, 1)
-  return t * t * (3 - 2 * t)
-}

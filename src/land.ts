@@ -1,13 +1,8 @@
 import { elevation, region, inland } from './worldsim.ts'
 import { massif as divide } from './env/alpine/divide.ts'
+import { blend, clamp, smooth } from './math.ts'
 export { ecology, worldReady } from './worldsim.ts'
 
-export const clamp = (n: number, lo = 0, hi = 1) => Math.max(lo, Math.min(n, hi))
-export const blend = (a: number, b: number, t: number) => a + (b - a) * t
-export function smooth(a: number, b: number, x: number) {
-  const t = clamp((x - a) / (b - a))
-  return t * t * (3 - 2 * t)
-}
 export function random(seed: number) {
   return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
 }
@@ -354,7 +349,7 @@ function surveyBank(x: number, z: number) {
 
 // Fracture long, warped watersheds into spurs. Smaller creases die away
 // toward the valley floor, leaving fans rather than needles in the flats.
-export function relief(x: number, z: number, octaves = 7) {
+function relief(x: number, z: number, octaves = 7) {
   let u = x / 2490 + noise(x / 1060, z / 970) * 0.32
   let v = z / 2040 + noise(z / 980, x / 1240) * 0.29
   let ridges = 0,

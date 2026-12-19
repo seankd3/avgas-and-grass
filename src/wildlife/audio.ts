@@ -1,4 +1,5 @@
-import { clamp, random } from '../land'
+import { random } from '../land'
+import { clamp } from '../math'
 import type { Call } from './behavior'
 
 // A pulsed noise source with two vocal tract resonances. Bake each call once,

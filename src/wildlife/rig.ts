@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { bank, smooth } from '../land'
+import { bank } from '../land'
+import { smooth } from '../math'
 import { bearLeg, grizzly } from './bear'
 import { type Behavior, type Mammal } from './behavior'
 import { Coat, grainTexture, underfur, type Point } from './coat'
@@ -96,7 +97,7 @@ function quadruped(s: Mammal) {
     ],
     0.018,
     false,
-    (p, n, c) => {
+    (_, n, c) => {
       if (fox) c.lerp(new T.Color(0xf2dfbf), smooth(-0.05, -0.56, n.y))
     },
   )

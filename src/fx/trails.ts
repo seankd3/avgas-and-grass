@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { attributes, pool } from './particles'
-import { clamp, localPoint, random, smooth, type Strip } from '../land'
+import { localPoint, random, type Strip } from '../land'
+import { clamp, smooth } from '../math'
 import { wakeAngle } from './stream'
 
 const track = 0,
@@ -15,7 +16,7 @@ const rubber = new T.Color(0x241d16),
 const foam = new T.Color(0xd0edf0),
   cloud = new T.Color(0xf2f6fa),
   poolColor = new T.Color(0x465969)
-export type Tread = 'soil' | 'snow' | 'ice'
+type Tread = 'soil' | 'snow' | 'ice'
 
 function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
   return pool(

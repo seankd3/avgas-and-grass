@@ -14,27 +14,12 @@ import { exteriorLights } from './lights'
 import { fuelSights } from './sight'
 import { airframeIce } from './ice'
 import * as maintenance from './maintenance'
+import { clamp } from '../math'
 
-export { anchors } from '../airframe/lights'
-export { RATED_RPM } from './engine'
 export { UNUSABLE as UNUSABLE_FUEL } from './fuel'
-export {
-  contaminate,
-  diagnoseSystems,
-  healthy,
-  readWear,
-  SERVICE_TARGETS,
-  serviceSystem,
-  type Finding,
-  type Remedy,
-  type ServiceJob,
-  type ServiceTarget,
-  type SystemsDiagnosis,
-  type SystemsWear,
-} from './maintenance'
+export { contaminate, diagnoseSystems, healthy, readWear, serviceSystem, type SystemsWear } from './maintenance'
 
 const P0 = 101_325
-const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
 const finite = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
 /**
@@ -129,13 +114,13 @@ export function readout() {
 }
 export type Readout = ReturnType<typeof readout>
 
-export type Snapshot = ReturnType<Systems['snapshot']>
+type Snapshot = ReturnType<Systems['snapshot']>
 
 /** The air's pressure at the airplane (weather sea-level barometric pressure, or standard atmosphere), Pa. */
 const staticPressure = (plane: Flying, weather?: Weather) =>
   weather?.pressureAt ? weather.pressureAt(plane.y) : P0 * (1 - 2.25577e-5 * Math.max(0, plane.y)) ** 5.25588
 /** The altitude of a static pressure in the standard atmosphere, m: what the altimeter reads. */
-export function pressureAltitude(pressure: number) {
+function pressureAltitude(pressure: number) {
   return (1 - (pressure / P0) ** (1 / 5.25588)) / 2.25577e-5
 }
 

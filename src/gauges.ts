@@ -1,7 +1,7 @@
 import * as T from 'three'
 import type { Plane } from './flight'
 import { ft, kt, rad } from './flight'
-import { clamp } from './land'
+import { clamp } from './math'
 import { box, mesh, rod } from './shapes'
 import { canvas, texture, type Finishes } from './cockpit/materials'
 import type { Readout } from './systems'

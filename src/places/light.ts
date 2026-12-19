@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { random, smooth, strips } from '../land'
+import { random, strips } from '../land'
+import { smooth } from '../math'
 import { hangarBay, pendants } from './hangar'
 import { finish as f } from './materials'
 

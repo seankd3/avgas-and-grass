@@ -1,11 +1,11 @@
 import { surfaceVisibility, windShear, type Preset, type Conditions } from './atmosphere'
+import { clamp } from '../math'
 
 export type FrontCue = { cue: 'storm' | 'freeze'; start: number; until: number }
 export type Station = { x: number; z: number; y: number }
 export type Observation = ReturnType<typeof sampleFront>
 export type Observe = (station: Station, minutes: number) => Observation
 
-const clamp = (v: number) => Math.min(1, Math.max(0, v))
 const wave = (phase: number) => (0.5 + 0.5 * Math.cos(2 * Math.PI * phase)) ** 4
 
 // World distances are compressed. Three independent pressure troughs travel

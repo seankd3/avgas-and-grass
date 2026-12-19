@@ -16,7 +16,7 @@ import {
   add, cross, dot, length, mat3FromQuat, mat3Transpose, mat3Vec, normalize, rotate, scale, sub, transformPoint, type Vec3,
 } from './math'
 
-export type LoadCase = {
+type LoadCase = {
   readonly gravity?: number
   readonly snowLoadPa?: number
   readonly windSpeedMs?: number
@@ -28,7 +28,7 @@ export type LoadCase = {
   readonly pointLoads?: readonly { readonly part: string; readonly forceN: Vec3; readonly at?: Vec3 }[]
 }
 
-export type Status = 'ok' | 'slipping' | 'yielded' | 'failed'
+type Status = 'ok' | 'slipping' | 'yielded' | 'failed'
 
 export type JointReport = {
   readonly connection: string

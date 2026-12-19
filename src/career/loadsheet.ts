@@ -3,7 +3,7 @@
 import type { Place, Surface } from './places'
 
 export type Station = 'rear' | 'baggage' | 'pod'
-export interface Load {
+interface Load {
   id: string
   kg: number
   m3: number
@@ -137,7 +137,7 @@ export const usefulPayload = (fuelL: number, kit: Equipment) =>
 const surfaceDrag: Record<Surface, number> = {
   paved: 1, gravel: 1.1, dirt: 1.12, grass: 1.18, tundra: 1.35, sand: 1.55, rock: 1.25, ice: 1.08, snow: 1.3, water: 9,
 }
-export interface Conditions {
+interface Conditions {
   surface: Surface
   elevationM: number
   temperatureC: number

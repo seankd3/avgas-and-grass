@@ -1,4 +1,3 @@
-// @ts-ignore Browser project excludes Node typings. Only the offline compiler uses this import.
 import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { expect, it } from 'vitest'
@@ -6,7 +5,7 @@ import { branchMaterial, crownsMaterial } from '../forest'
 import { understory } from '../understory'
 import { weather } from '../weather'
 import { transmission } from './transmission'
-import { smooth } from '../../land'
+import { smooth } from '../../math'
 
 function expand(source: string): string {
   return source.replace(/#include <(\w+)>/g, (_, name: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[name]))

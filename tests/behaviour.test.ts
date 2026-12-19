@@ -2,14 +2,14 @@
 // crosswind take-off, spin entry and recovery, and the handling at an aft centre of gravity.
 import { describe, expect, it } from 'vitest'
 import { Plane, neutral, step, type Controls } from '../src/flight'
-import { clamp } from '../src/land'
+import { clamp } from '../src/math'
 import { GAL, MPH } from '../src/sim/parts/units'
 import { TestPilot, aloft, fly, standardDay, FT } from './handbook'
 
 const deg = 180 / Math.PI
 const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI))
 
-describe('forward slip', { timeout: 30_000 }, () => {
+describe('forward slip', () => {
   it('comes down far steeper on the same track with crossed controls, nose yawed off it', () => {
     const glide = (slip: boolean) => {
       const p = new Plane()
@@ -54,7 +54,7 @@ describe('forward slip', { timeout: 30_000 }, () => {
   })
 })
 
-describe('crosswind take-off', { timeout: 30_000 }, () => {
+describe('crosswind take-off', () => {
   // A 10 kt wind from the left of the runway (from the west on the north-bound roll).
   const wind = { x: 10 * 0.5144, y: 0, z: 0 }
   const roll = (careful: boolean) => {
@@ -92,7 +92,7 @@ describe('crosswind take-off', { timeout: 30_000 }, () => {
   })
 })
 
-describe('spin', { timeout: 30_000 }, () => {
+describe('spin', () => {
   it('drops a wing and starts to autorotate with full rudder at the stall, and recovers', () => {
     const p = new Plane()
     standardDay(p)
@@ -165,7 +165,7 @@ describe('spin', { timeout: 30_000 }, () => {
   })
 })
 
-describe('centre of gravity', { timeout: 30_000 }, () => {
+describe('centre of gravity', () => {
   // The same 1,750 lb airplane loaded nose-heavy (a heavy front seat, little in the back) and
   // tail-heavy (light front seat, heavy rear seat and full baggage).
   const loaded = (aft: boolean) => {
@@ -201,7 +201,7 @@ describe('centre of gravity', { timeout: 30_000 }, () => {
       aloft(p, 75, 0.6)
       let peak = 0
       const before = p.alpha
-      fly(p, 2, (p, t) => ({ pitch: t < 1 ? 0.3 : 0, power: 0 }), () => (peak = Math.max(peak, p.alpha - before)))
+      fly(p, 2, (_, t) => ({ pitch: t < 1 ? 0.3 : 0, power: 0 }), () => (peak = Math.max(peak, p.alpha - before)))
       return peak
     }
     const fwd = loaded(false),

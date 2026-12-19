@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { smooth } from '../land'
+import { smooth } from '../math'
 import { Coat, type Point } from '../wildlife/coat'
 
 const charcoal = 0x302d30, sable = 0x967353, tan = 0xc49768, cream = 0xf3e3c5, black = 0x181519

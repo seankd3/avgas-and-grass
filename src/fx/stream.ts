@@ -1,5 +1,6 @@
 import { surfaceCurrent } from '../env/water/channel'
-import { altitude, smooth } from '../land'
+import { altitude } from '../land'
+import { smooth } from '../math'
 import type { Season } from '../wilderness/seasons'
 import { contact } from '../wilderness/water'
 
@@ -8,7 +9,7 @@ import { contact } from '../wilderness/water'
 export function waterProbe() {
   return { x: NaN, z: NaN, season: undefined as Season | undefined, top: 0, depth: 0, ice: false, flowX: 0, flowZ: 0 }
 }
-export type WaterProbe = ReturnType<typeof waterProbe>
+type WaterProbe = ReturnType<typeof waterProbe>
 
 // Resample only after moving a metre, so a hovering or taxiing aircraft
 // costs one lookup per metre of travel rather than one per frame.

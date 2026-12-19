@@ -70,7 +70,7 @@ describe('the panel’s scales', () => {
   })
 })
 
-describe('the gauges through a take-off and climb', { timeout: 60_000 }, () => {
+describe('the gauges through a take-off and climb', () => {
   it('read airspeed, altitude, climb, rpm, oil, amps and attitude within an instrument’s error', () => {
     const f = flight()
     // Worst disagreement of each needle with the truth, in the gauge's own units.
@@ -161,7 +161,7 @@ describe('the gauges through a take-off and climb', { timeout: 60_000 }, () => {
   })
 })
 
-describe('pitot icing', { timeout: 60_000 }, () => {
+describe('pitot icing', () => {
   const air = (temp: number, liquid: number, icingRate: number): Weather => ({
     sample: () => ({ temp, liquid, rain: 0, cloud: liquid }),
     icingRate,

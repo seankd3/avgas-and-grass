@@ -1,6 +1,4 @@
-// @ts-ignore Node typings are omitted from the browser project.
 import { readFile } from 'node:fs/promises'
-// @ts-ignore Node typings are omitted from the browser project.
 import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { expect, it } from 'vitest'
@@ -105,4 +103,4 @@ it('keeps foreground boulders and satellite cobbles dry and buried on simulated-
     }
   }
   expect(skirtChecked).toBeGreaterThan(20)
-}, 15000)
+})

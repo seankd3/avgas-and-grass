@@ -1,4 +1,5 @@
-import { clamp, random } from '../land'
+import { random } from '../land'
+import { clamp } from '../math'
 
 export type Sound = { readonly context?: AudioContext; muted: boolean; bus(name: 'effects'): AudioNode | undefined }
 

@@ -8,7 +8,7 @@ import { halfExtents } from './state'
 type Part = CompiledAssembly['parts'][number]
 
 /** How far an open door stands swung about its hinge, rad. */
-export const DOOR_SWING = 1.3
+const DOOR_SWING = 1.3
 
 const doors = new WeakMap<CompiledAssembly, ReadonlySet<string>>()
 

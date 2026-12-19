@@ -116,4 +116,3 @@ export function spotter(clear: (from: T.Vector3, to: T.Vector3) => boolean) {
     },
   }
 }
-export type Spotter = ReturnType<typeof spotter>

@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { button, type Xbox } from '../gamepad'
-import { clamp, smooth, strips } from '../land'
+import { strips } from '../land'
+import { clamp, smooth } from '../math'
 import type { createNavigation } from '../nav'
 import { bake } from '../shapes'
 import type { Point } from '../airframe/skin'
@@ -9,7 +10,7 @@ const tanks = ['L', 'BOTH', 'R', 'OFF'] as const
 // Tapping the key steps it clockwise. Holding it turns it on to START, and it springs
 // back to BOTH on release.
 const ignition = ['OFF', 'R', 'L', 'BOTH'] as const
-export type Ignition = (typeof ignition)[number] | 'START'
+type Ignition = (typeof ignition)[number] | 'START'
 const startAfter = 0.35 // seconds held before the key reaches START
 export function cockpitState() {
   return {

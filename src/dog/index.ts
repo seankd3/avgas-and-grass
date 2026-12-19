@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { altitude, bank, clamp, localPoint, strips } from '../land'
+import { altitude, bank, localPoint, strips } from '../land'
+import { clamp } from '../math'
 import { contact } from '../wilderness/water'
 import type { Season } from '../wilderness/seasons'
 import type { Plane } from '../flight'

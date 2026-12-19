@@ -1,6 +1,6 @@
 // VHF radio reach: line of sight over the terrain, out to a radio horizon that grows with height.
 // The world is drawn at reduced scale, so the horizon is scaled down with it.
-export const worldScale = 10
+const worldScale = 10
 
 export interface Point {
   x: number

@@ -1,6 +1,7 @@
 import R from '@dimforge/rapier3d-compat'
 import { Quaternion, Vector3 } from 'three'
 import * as E from '../engineering'
+import { clamp } from '../math'
 
 const sBaseRot = new Quaternion()
 const sChildRot = new Quaternion()
@@ -126,8 +127,8 @@ export function chassis(world: R.World, c: E.CompiledAssembly) {
         const mass = 1 / (child.invMass() + base.invMass())
         // Trapped fluid holds the load after the pump stops. Allow at most
         // 4 mm of compliance before the relief valve discharges excess oil.
-        fill = E.clamp(Math.min(fill + (valve * flow * dt) / area, this.stroke + 0.004), 0, half * 2)
-        const force = E.clamp(((((fill - this.stroke) * 0.35) / dt - speed) * mass * 0.85) / dt, 0, limit)
+        fill = clamp(Math.min(fill + (valve * flow * dt) / area, this.stroke + 0.004), 0, half * 2)
+        const force = clamp(((((fill - this.stroke) * 0.35) / dt - speed) * mass * 0.85) / dt, 0, limit)
         this.pressure = force / area / 1e6
         sImpulse.copy(sDir).multiplyScalar(force * dt)
         child.applyImpulseAtPoint(sImpulse, sPoint, true)

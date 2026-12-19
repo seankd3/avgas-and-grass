@@ -1,4 +1,3 @@
-// @ts-ignore Node typings are omitted from the browser project.
 import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { expect, it } from 'vitest'

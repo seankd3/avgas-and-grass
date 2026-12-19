@@ -3,6 +3,7 @@
 import * as E from '../engineering'
 import { equipment, type Tool } from './equipment'
 import type { Drive, Sample } from './power'
+import { clamp } from '../math'
 
 function headTool(spec: E.PartSpec): Tool | undefined {
   if (spec.type === 'welding-dynamo') return 'welder'
@@ -136,7 +137,7 @@ export function rpm(h: Homebuilt, p = h.head) {
   const g = h.rt.model.groupOf.get(p.path)
   return g === undefined ? 0 : Math.abs(h.rt.state.omega[g]) / rad
 }
-export const syncRpm = (h: Homebuilt) => 3600 / Number(h.driver.spec.params.polePairs)
+const syncRpm = (h: Homebuilt) => 3600 / Number(h.driver.spec.params.polePairs)
 export const pickupRpm = (h: Homebuilt) => Number(h.head.spec.params.ratedRpm) * 0.9
 /** Burns fuel from its own tank: a catalogue or a parts-built engine. */
 export const petrol = (h: Homebuilt) => h.kind === 'petrol' || h.kind === 'engine'
@@ -163,7 +164,7 @@ export function describe(h: Homebuilt) {
 export function motorDemand(h: Homebuilt) {
   if (selfPowered(h)) return 0
   const slip = 1 - rpm(h, h.driver) / syncRpm(h)
-  return h.watts * (0.08 + 1.72 * E.clamp(slip * 6, 0, 1))
+  return h.watts * (0.08 + 1.72 * clamp(slip * 6, 0, 1))
 }
 
 // Apply drive and reaction at different rotors. Existing drivetrain integration

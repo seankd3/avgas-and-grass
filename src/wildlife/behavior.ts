@@ -1,4 +1,4 @@
-import { clamp, smooth } from '../land'
+import { clamp, smooth } from '../math'
 
 export type Mammal = 'bear' | 'moose' | 'caribou' | 'sheep' | 'fox'
 export type Species = Mammal | 'eagle' | 'raven'
@@ -34,7 +34,7 @@ const finite = (n: number | undefined) => (n !== undefined && Number.isFinite(n)
 
 // How far a bear notices a pedestrian. Downwind it scents the pilot long before it
 // could see them; upwind only sight and sound carry. Calm air keeps the plain 34 m.
-export function notice(sense?: Sense) {
+function notice(sense?: Sense) {
   const w = sense?.wind,
     o = sense?.offset
   if (!w || !o) return 34

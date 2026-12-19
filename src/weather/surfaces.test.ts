@@ -154,7 +154,7 @@ it('dusts brush and distant crowns with the same snow as the sky without replaci
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system } = weather(scene, new T.Texture())
   const atlas = new T.Texture()
-  const brush = new T.Mesh(new T.PlaneGeometry(), understory(atlas, new T.Texture()))
+  const brush = new T.Mesh(new T.PlaneGeometry(), understory(atlas, new T.Texture(), { value: new T.DataArrayTexture() }))
   const trees = treeline()(0, 0, { roots: new Float32Array([0, 0, -950]), trees: new Float32Array([1, 16]) })!
   scene.add(brush, trees)
   system.set('snow', 0)
@@ -316,22 +316,37 @@ it('bounds the 20.75 h mountains by the exposed dome along each clear ray, inclu
   // Run the compiled clear-air blend channel by channel, at actual texel
   // centres of the warped sky table. No clouds or low fog at this height.
   const clear = source.match(/float wxClearAir\([^)]*\)\{([^}]+)\}/)![1]
+  const grazing = source.match(/float wxGrazing\(\)\{([^}]+)\}/)![1]
+  const tint = source.match(/vec3 wxClearTint\([^)]*\)\{([^}]+)\}/)![1]
   const blend = source.slice(source.indexOf('float clearAir='), source.indexOf('// Apply low-altitude'))
-  const evaluate = new Function('smoothstep', 'limit', 'd', 'solar', 'gain', 'skyScatter', 'surface', 'wxLight', 'blue',
-    `const {exp,max,min}=Math, mix=(a,b,t)=>a+(b-a)*t, cameraPosition={y:810}, haze=0;
+  const toChannel = (glsl: string) =>
+    glsl
+      .replace(/#(ifdef WX_TERRAIN|endif)/g, '')
+      .replace(/(float|vec3) /g, 'let ')
+      .replace(/vec3\(([^)]+)\)/g, '([$1][ch])')
+  const evaluate = new Function(
+    'smoothstep', 'limit', 'd', 'solar', 'wxSun', 'wxHaze', 'mu', 'gain', 'skyScatter', 'surface', 'wxLight', 'ch',
+    `const {exp,max,min,abs,pow}=Math, mix=(a,b,t)=>a+(b-a)*t, cameraPosition={y:810}, haze=0;
      let aerial=1;
-     function wxClearAir(limit,slope){${clear.replaceAll('float ', 'let ')}}
-     ${blend.replace(/#(ifdef WX_TERRAIN|endif)/g, '').replace(/(float|vec3) /g, 'let ').replace('vec3(.157,.227,.323)', 'blue')}
+     function wxClearAir(limit,slope){${toChannel(clear)}}
+     function wxGrazing(){${toChannel(grazing)}}
+     function wxClearTint(limit,slope,mu){${toChannel(tint)}}
+     ${toChannel(blend)}
      return surface*aerial+scatter;`)
   const data = uniforms.skyView.value.image.data as Uint16Array
   const gain = uniforms.gain.value, solar = uniforms.solar.value
+  const wxSun = uniforms.wxSun.value, wxHaze = uniforms.wxHaze.value
   let excess = -Infinity, error = 0
   for (const distance of [4000, 6500, 12000, 19000, 23500]) for (let j = 0; j <= 12; j++) for (let i = 0; i < 32; i++) {
     const ray = { y: (j / 31) ** 2 }
+    const azCos = 1 - 2 * (i / 31) ** 2
+    const horiz = Math.sqrt(Math.max(0, 1 - ray.y * ray.y))
+    const sunHoriz = Math.sqrt(Math.max(0, 1 - wxSun.y * wxSun.y))
+    const mu = Math.max(0, horiz * sunHoriz * azCos + ray.y * wxSun.y)
     let difference = 0
     for (const [c, weight] of [.2126, .7152, .0722].entries()) {
       const texel = T.DataUtils.fromHalfFloat(data[4 * (j * 32 + i) + c])
-      const result = evaluate(smooth, distance, ray, solar, gain, () => texel, 1, uniforms.wxLight.value.toArray()[c], [.157,.227,.323][c])
+      const result = evaluate(smooth, distance, ray, solar, wxSun, wxHaze, mu, gain, () => texel, 1, uniforms.wxLight.value.toArray()[c], c)
       difference += weight * (result - texel * gain)
     }
     excess = Math.max(excess, difference)
@@ -339,6 +354,112 @@ it('bounds the 20.75 h mountains by the exposed dome along each clear ray, inclu
   }
   expect(excess).toBeLessThan(1e-6)
   expect(error).toBeLessThan(1e-6)
+  sky.material.dispose()
+})
+
+it('adds directional dawn Mie forward-scattering while preserving the anti-solar twilight clamp', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const ground = new T.MeshLambertMaterial()
+  scene.add(new T.Mesh(new T.BufferGeometry().setAttribute('biome', new T.Float32BufferAttribute([], 4)), ground))
+  system.update(camera)
+  const source = compile(ground, T.ShaderLib.lambert).fragmentShader
+  const grazing = source.match(/float wxGrazing\(\)\{([^}]+)\}/)![1]
+  const tint = source.match(/vec3 wxClearTint\([^)]*\)\{([^}]+)\}/)![1]
+  const toChannel = (glsl: string) =>
+    glsl.replace(/(float|vec3) /g, 'let ').replace(/vec3\(([^)]+)\)/g, '([$1][ch])')
+  const evalTint = new Function(
+    'smoothstep', 'cameraPosition', 'wxSun', 'wxHaze', 'wxLight', 'limit', 'slope', 'mu', 'ch',
+    `const {exp,max,min,abs,pow}=Math, mix=(a,b,t)=>a+(b-a)*t;
+     function wxGrazing(){${toChannel(grazing)}}
+     function wxClearTint(limit,slope,mu){${toChannel(tint)}}
+     return { grazing: wxGrazing(), tint: wxClearTint(limit, slope, mu) };`,
+  ) as (
+    s: typeof smooth, cam: { y: number }, sun: { y: number }, haze: { w: number },
+    light: number, limit: number, slope: number, mu: number, ch: number,
+  ) => { grazing: number; tint: number }
+
+  // Dawn (wxSun.y = 0.12, clear wxHaze.w = 0): wxGrazing() === 1 and sunward Mie glows warm amber-gold.
+  const sunward = [0, 1, 2].map(c => evalTint(smooth, { y: 120 }, { y: 0.12 }, { w: 0 }, 1, 3000, 0.02, 0.98, c))
+  const antisolar = [0, 1, 2].map(c => evalTint(smooth, { y: 120 }, { y: 0.12 }, { w: 0 }, 1, 3000, 0.02, 0, c))
+  expect(sunward[0].grazing).toBe(1)
+  expect(sunward[0].tint).toBeGreaterThan(antisolar[0].tint * 2.5)
+  expect(sunward[0].tint).toBeGreaterThan(sunward[2].tint) // warm amber-gold (R > B)
+  expect(antisolar[2].tint).toBeGreaterThan(antisolar[0].tint) // cool aerial blue-silver away from sun
+  // Height stratification: high alpine air thins the Mie forward glow compared to valley air.
+  const aloft = evalTint(smooth, { y: 1800 }, { y: 0.12 }, { w: 0 }, 1, 3000, 0.02, 0.98, 0)
+  expect(aloft.tint).toBeLessThan(sunward[0].tint)
+  // Overcast suppresses clear-air Mie forward glow.
+  const overcast = evalTint(smooth, { y: 120 }, { y: 0.12 }, { w: 1 }, 1, 3000, 0.02, 0.98, 0)
+  expect(overcast.grazing).toBe(0)
+  expect(overcast.tint).toBeCloseTo(antisolar[0].tint, 6)
+  // Early horizon blend starts at 1400 m (not 4000 m).
+  expect(source).toContain('smoothstep(1400.,11000.,limit)')
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as
+    T.Mesh<T.SphereGeometry, T.ShaderMaterial>
+  sky.material.dispose()
+})
+
+it('uses half-res cloud buffers, clipped grazing march steps, sky-cloud reuse past slab exit, and pre-sharpen cloud compositing', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system, clouds } = weather(scene, new T.Texture())
+  const volume = clouds.volumetric
+  const draws: { target: T.WebGLRenderTarget | null; shader: T.ShaderMaterial }[] = []
+  let bound: T.WebGLRenderTarget | null = null
+  const renderer = {
+    autoClear: true,
+    getRenderTarget: () => bound,
+    setRenderTarget(t: T.WebGLRenderTarget | null) { bound = t },
+    render(mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>) {
+      draws.push({ target: bound, shader: mesh.material })
+    },
+  } as unknown as T.WebGLRenderer
+  system.set('clear', 0)
+  system.update(camera)
+  const depth = new T.DepthTexture(1280, 720)
+  volume.renderSky(renderer, camera, 1280, 720)
+  volume.renderScene(renderer, camera, depth, 1280, 720)
+  expect(draws).toHaveLength(2)
+  // Half-resolution cloud buffers (640x360 for 1280x720 world).
+  expect([draws[0].target!.width, draws[0].target!.height]).toEqual([640, 360])
+  expect([draws[1].target!.width, draws[1].target!.height]).toEqual([640, 360])
+
+  const skyShader = draws[0].shader.fragmentShader
+  const sceneShader = draws[1].shader.fragmentShader
+  // Non-periodic integer hash grain, stride band-limiting, clipped marchEnd before step/stride, and raised grazing step budget.
+  expect(skyShader).toContain('0x7feb352du')
+  expect(skyShader).toContain('smoothstep(140.,480.,stride)')
+  expect(skyShader).toContain('float marchEnd=min(end,limit);')
+  expect(skyShader).not.toContain('wxHalfRate')
+  const stepExpr = skyShader.match(/float steps=([^;]+);/)![1]
+  const evalSteps = new Function('smoothstep', 'spanLen',
+    `const mix=(a,b,t)=>a+(b-a)*t; return ${stepExpr};`) as (s: typeof smooth, spanLen: number) => number
+  const overheadSteps = evalSteps(smooth, 500)
+  const grazingSteps = evalSteps(smooth, 12000)
+  expect(grazingSteps).toBeGreaterThanOrEqual(36)
+  expect(grazingSteps).toBeGreaterThan(overheadSteps * 2)
+  // Terrain clipping a 16 km grazing slab at 1.2 km keeps stride fine (< 100 m instead of > 700 m).
+  const clippedSpan = Math.min(16000, 1200)
+  expect(clippedSpan / evalSteps(smooth, clippedSpan)).toBeLessThan(100)
+
+  // sceneFrag reuses wxSkyCloud whenever terrain lies past the cloud slab exit.
+  expect(sceneShader).toContain('limit>=bound.y')
+  expect(sceneShader).toContain('textureLod(wxSkyCloud,skyUv,0.)')
+
+  // cameraImage composites terrain clouds before resolveImage(sharpness),
+  // skips already-clouded sky (z >= skyCut), reuses wxSkyCloud past slab exit,
+  // and falls back smoothly to wxSkyCloud on thin peak tips (wSum <= 1e-4).
+  for (const temporal of [false, true]) {
+    const camFrag = cameraImage(temporal)
+    expect(camFrag.indexOf('applySceneCloud')).toBeLessThan(camFrag.indexOf('resolveImage'))
+    expect(camFrag).toContain('if (z >= skyCut || z <= wxMinBound) return c;')
+    expect(camFrag).toContain('if (z >= zBound.y')
+    expect(camFrag).toContain('float frac = smoothstep(zBound.x, zBound.y, z);')
+  }
+
+  depth.dispose()
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as
+    T.Mesh<T.SphereGeometry, T.ShaderMaterial>
   sky.material.dispose()
 })
 
@@ -363,4 +484,21 @@ it('closes residual sky and ridge contrast only in an opaque snow deck', () => {
   expect(cover(1300, 8000, .01)).toBe(0)
   system.set('clear', 0)
   expect(cover(1700, 8000, .01)).toBe(0)
+})
+
+it('crosses the same clear air in both directions and thins above the valley', () => {
+  const scene = new T.Scene()
+  const { system } = weather(scene, new T.Texture())
+  const material = new T.MeshLambertMaterial()
+  scene.add(new T.Mesh(new T.BoxGeometry(), material))
+  system.update(new T.PerspectiveCamera())
+  const code = compile(material, T.ShaderLib.lambert).fragmentShader
+  const body = code.match(/float wxClearAir\([^)]*\)\{([^}]+)\}/)![1]
+  const trans = new Function('cameraPosition', 'limit', 'slope', 'smoothstep',
+    'const {exp,abs}=Math;' + body.replaceAll('float ', 'let '))
+  expect(trans({ y: 0 }, 4000, .4, smooth)).toBeCloseTo(trans({ y: 1600 }, 4000, -.4, smooth), 6)
+  expect(trans({ y: 0 }, 4000, 0, smooth)).toBeLessThan(trans({ y: 1600 }, 4000, 0, smooth))
+  expect(trans({ y: -500 }, 4000, .25, smooth)).toBeCloseTo(trans({ y: 500 }, 4000, -.25, smooth), 6)
+  expect(trans({ y: 0 }, 0, 0, smooth)).toBe(1)
+  expect(trans({ y: 0 }, 24000, 0, smooth)).toBe(0)
 })

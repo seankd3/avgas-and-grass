@@ -1,0 +1,188 @@
+// @ts-ignore Node typings are omitted from the browser project.
+import { readFile } from 'node:fs/promises'
+// @ts-ignore Node typings are omitted from the browser project.
+import { gunzipSync } from 'node:zlib'
+import * as T from 'three'
+import { expect, it } from 'vitest'
+import { altitude, apron, bank, runway, stakedStrip, strips } from '../../land'
+import { Atmosphere } from '../../weather/atmosphere'
+import { baseline, seasonModifiers } from '../../wilderness/seasons'
+import { loadRegion } from '../../worldsim'
+import { weather } from '../weather'
+import { sward } from './sward'
+
+it('layers arched blades over dispersed low shoots within the original opaque fan budget', () => {
+  const scene = new T.Scene(), shade = new T.Texture()
+  sward(scene, shade, new Atmosphere())
+  expect(scene.children).toHaveLength(1)
+  const mesh = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
+  expect(mesh.material.transparent).toBe(false)
+  const g = mesh.geometry, p = g.getAttribute('position'), index = g.getIndex()!
+  expect(p.count).toBeLessThanOrEqual(55)
+  expect(index.count / 3).toBeLessThanOrEqual(33)
+  const tri = new T.Triangle(), normal = new T.Vector3()
+  let area = 0, top = 0, arched = 0, shoots = 0
+  for (let i = 0; i < index.count; i += 3) {
+    const { a, b, c } = tri
+    a.fromBufferAttribute(p, index.getX(i))
+    b.fromBufferAttribute(p, index.getX(i + 1))
+    c.fromBufferAttribute(p, index.getX(i + 2))
+    const size = tri.getArea()
+    expect(size).toBeGreaterThan(0)
+    area += size
+    top += Math.abs(tri.getNormal(normal).y) * size
+    if (c.y < Math.min(a.y, b.y)) arched++
+    if (a.y < 0 && b.y < 0 && c.y > 0 && Math.hypot(a.x, a.z) > .6) shoots++
+  }
+  // Rest area and overhead projection of the previous eleven-blade fan.
+  expect(area).toBeLessThan(.787)
+  expect(top).toBeLessThan(.315)
+  expect(arched).toBeGreaterThan(0)
+  expect(shoots).toBeGreaterThanOrEqual(4)
+  // Keep the same twelve blades and enough leaf area to cover the
+  // openings in the larger sedges at eye level.
+  expect(area).toBeGreaterThan(.375)
+  const section = g.getAttribute('section')
+  const path: T.Vector3[] = []
+  let tips = 0, curves = 0
+  for (let i = 0; i < p.count; i++) {
+    const t = section.getW(i)
+    // Recover a single centreline point from each pair of blade edges.
+    if (i && t === section.getW(i - 1)) continue
+    const center = new T.Vector3().fromBufferAttribute(p, i)
+    const side = new T.Vector3(section.getX(i), 0, section.getY(i))
+    path.push(center.addScaledVector(side, -section.getZ(i)))
+    if (t !== 1) continue
+    tips++
+    if (path.length >= 4) curves++
+    for (let j = 2; j < path.length; j++) {
+      const a = path[j - 1].clone().sub(path[j - 2])
+      const b = path[j].clone().sub(path[j - 1])
+      expect(a.angleTo(b)).toBeLessThan(Math.PI / 7)
+    }
+    path.length = 0
+  }
+  expect(tips).toBe(12)
+  expect(curves).toBeGreaterThanOrEqual(3)
+  g.dispose()
+  mesh.material.dispose()
+  shade.dispose()
+})
+
+it('uses the weather-attenuated direct beam for grass transmission', () => {
+  const scene = new T.Scene(), shade = new T.Texture()
+  const { system } = weather(scene, shade)
+  system.update(new T.PerspectiveCamera())
+  sward(scene, shade, system)
+  const mesh = scene.children.at(-1) as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
+  const shader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+  mesh.material.onBeforeCompile(shader, {} as T.WebGLRenderer)
+  expect(shader.fragmentShader).toContain('float through = leafTransmission')
+  expect(shader.fragmentShader).toMatch(/dotNL \+ through .*\* directLight\.color/)
+  expect(shader.fragmentShader).toContain('directLight.color *= wxDirect(')
+  expect(shader.vertexShader.match(/textureLod\(treeShade,.*\)\.g/g)).toHaveLength(1)
+  expect(mesh.receiveShadow).toBe(true)
+  mesh.geometry.dispose()
+  mesh.material.dispose()
+  shade.dispose()
+})
+
+it('keeps a bounded wind-blown meadow planted across plot eviction, altitude and season changes', () => {
+  const scene = new T.Scene(), shade = new T.Texture(), air = new Atmosphere()
+  const update = sward(scene, shade, air)
+  const mesh = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
+  const g = mesh.geometry
+  const root = g.getAttribute('root') as T.InterleavedBufferAttribute
+  const grade = g.getAttribute('grade')
+  const start = new T.Vector3(22, altitude(22, -180) + 1.65, -180)
+  update(start, baseline)
+  expect(mesh.visible).toBe(true)
+  expect(g.instanceCount).toBeGreaterThan(100)
+  expect(g.instanceCount).toBeLessThanOrEqual(root.count)
+  const records = () => root.array.slice(0, g.instanceCount * root.data.stride)
+  const original = records()
+  for (let k = 0; k < g.instanceCount; ++k) {
+    const x = root.getX(k), z = root.getZ(k)
+    if (Math.hypot(x - 23, z + 179) > 11.8 + Math.SQRT2) throw Error('Submitted a fully collapsed root')
+    if (runway(x,z) || apron(x,z) < 0 || bank(x,z) < 0) throw Error('Grass outside verge')
+    const left = Math.floor(x / 2) * 2, top = Math.floor(z / 2) * 2
+    const u = (x-left)/2, v = (z-top)/2
+    const nw = altitude(left,top), se = altitude(left+2,top+2)
+    const cross = u > v ? altitude(left+2,top) : altitude(left,top+2)
+    const y = nw*(1-Math.max(u,v)) + se*Math.min(u,v) + cross*Math.abs(u-v)
+    if (Math.abs(root.getY(k) + .008 - y) > .0001) throw Error('Root missed the terrain triangle')
+    const dx = (u > v ? cross - nw : se - cross) / 2
+    const dz = (u > v ? se - cross : cross - nw) / 2
+    if (Math.abs(grade.getX(k) - dx) + Math.abs(grade.getY(k) - dz) > .0001)
+      throw Error('Scattered shoots missed the terrain grade')
+  }
+  const version = root.data.version
+  update(start.clone().addScalar(.1), baseline)
+  expect(root.data.version).toBe(version)
+  update(new T.Vector3(-38, 10, 0), baseline)
+  expect(mesh.visible).toBe(false)
+  update(start, baseline)
+  expect(records()).toEqual(original)
+  update(start, seasonModifiers('winter'))
+  expect(mesh.visible).toBe(false)
+  update(start.clone().setY(900), baseline)
+  expect(mesh.visible).toBe(false)
+  update(start, seasonModifiers('summer'))
+  expect(mesh.visible).toBe(true)
+  expect(records()).toEqual(original)
+  strips.push(stakedStrip('Test', 'grass', start.x, start.z, 300, 45, start.y - 1.65, 0))
+  try {
+    update(start, baseline)
+    expect(mesh.visible).toBe(false)
+    strips[strips.length - 1] = stakedStrip('Test', 'grass', 1700, 900, 300, 45, 12, 0)
+    update(start, baseline)
+    expect(records()).toEqual(original)
+  } finally {
+    strips.pop()
+  }
+  g.dispose()
+  mesh.material.dispose()
+  shade.dispose()
+})
+
+it('keeps the middle layer planted across a walking step within the previous survey budgets', async () => {
+  await loadRegion(async (r, c) => gunzipSync(await readFile(`public/worldsim/${r}-${c}.bin`)))
+  const scene = new T.Scene(), shade = new T.Texture()
+  const update = sward(scene, shade, new Atmosphere())
+  const near = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
+  const meadow = near.children[0] as typeof near
+  expect(near.children).toHaveLength(1)
+  expect(meadow.material).toBe(near.material)
+  expect(meadow.geometry.getAttribute('position').count).toBeLessThanOrEqual(22)
+  expect(meadow.geometry.getIndex()!.count / 3).toBeLessThanOrEqual(10)
+  const roots = meadow.geometry.getAttribute('root') as T.InterleavedBufferAttribute
+  const record = (i: number) => roots.array.slice(i * roots.data.stride, (i + 1) * roots.data.stride).join()
+  // The original single draw at the two spruce-walk cameras, on 85aa75e.
+  for (const [x, vertices, triangles] of [[35, 289740, 163308], [101, 292270, 164734]]) {
+    const eye = new T.Vector3(x, altitude(x, -180) + 1.65, -180)
+    update(eye, baseline)
+    expect(meadow.visible).toBe(true)
+    const layers = [near.geometry, meadow.geometry]
+    expect(layers.reduce((n, g) => n + g.instanceCount * g.getAttribute('position').count, 0)).toBeLessThanOrEqual(vertices)
+    expect(layers.reduce((n, g) => n + g.instanceCount * g.getIndex()!.count / 3, 0)).toBeLessThanOrEqual(triangles)
+    const persistent: string[] = []
+    const limit = meadow.geometry.getAttribute('horizon').getX(0)
+    expect(limit).toBeGreaterThan(20)
+    let middle = 0
+    for (let i = 0; i < meadow.geometry.instanceCount; i++) {
+      const u = roots.getX(i), v = roots.getZ(i)
+      if (runway(u, v) || apron(u, v) < 0 || bank(u, v) < 0) throw Error('Meadow on protected ground')
+      const d = Math.hypot(u - eye.x, v - eye.z)
+      if (d >= 12 && d < 18) middle++
+      if (d < limit - 2) persistent.push(record(i))
+    }
+    expect(middle).toBeGreaterThan(700)
+    update(eye.clone().setX(x + 2), baseline)
+    const moved = new Set(Array.from({ length: meadow.geometry.instanceCount }, (_, i) => record(i)))
+    expect(persistent.every(row => moved.has(row))).toBe(true)
+  }
+  near.geometry.dispose()
+  meadow.geometry.dispose()
+  near.material.dispose()
+  shade.dispose()
+})

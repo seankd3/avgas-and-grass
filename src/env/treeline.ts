@@ -2,7 +2,7 @@ import * as T from 'three'
 import { altitude, bank, random, smooth } from '../land'
 import { ecology, hardwoods } from './ecology'
 import { crownSampling } from './crowns'
-import { distantCrown } from './flora/distantMix'
+import { canopyLift, distantCrown, groveGround, groveSite } from './flora/distantMix'
 import { groveAtlas, groveSpan, krummholz } from './flora/groves'
 import { exteriorTile } from './perimeter'
 
@@ -61,29 +61,59 @@ export function treelineMaterial() {
     shader.uniforms.groveColor = { value: map }
     shader.uniforms.groveRelief = { value: relief }
     shader.uniforms.groveViewport = groveViewport
-    const vars = 'varying float visibility, elevation, mirrorX, tone, lod; varying vec2 cell, upright; varying vec3 lit;\n'
+    const vars = `
+      varying float visibility, elevation, mirrorX, tone, lod, bankSlope, exposure;
+      varying vec2 cell, upright, upperAxis;
+      varying vec3 lit, upperLight;
+    `
     shader.vertexShader =
-      vars + 'attribute vec2 tree; uniform vec3 wxSun; uniform vec2 groveViewport;\n' +
+      vars + canopyLift + groveGround + 'attribute vec2 tree; uniform vec3 wxSun; uniform vec2 groveViewport;\n' +
       shader.vertexShader
         .replace('#include <begin_vertex>', `
           #include <begin_vertex>
           float d=distance(position,cameraPosition);
-          visibility=smoothstep(780.,1150.,d)*(1.-smoothstep(2850.,${groveFar}.,d));
+          visibility=smoothstep(550.,980.,d)*(1.-smoothstep(2850.,${groveFar}.,d));
           if(visibility<.03) {
             gl_Position=vec4(2.,2.,2.,1.);
             return;
           }
-          upright=normalize(viewMatrix[1].xy+vec2(0.,.0001));
           float id=floor(tree.x);
-          cell=vec2(mod(id,8.),floor(id/8.));
-          tone=.81+.38*fract(tree.x);
+          float vigour,cover,brush;
+          vec2 grade;
+          groveGround(tree.x,vigour,grade,cover,brush);
+          tone=.84+.33*vigour;
           mirrorX=fract(tree.x*13.)<.5 ? -1. : 1.;
           vec3 eye=(cameraPosition-position)/max(d,.001);
-          elevation=smoothstep(.08,.67,eye.y);
+          // Choose adjacent projections. The uppermost view faces north
+          // on the ground, independent of the aircraft's bank and heading.
+          float angle=asin(clamp(eye.y,0.,1.));
+          float upper=step(PI*.25,angle);
+          cell=vec2(mod(id,8.),floor(id/8.)+2.*upper);
+          elevation=smoothstep(.09,.91,angle*(4./PI)-upper);
+          vec3 ray=mat3(viewMatrix)*eye;
+          vec2 slope=ray.xy/max(.001,ray.z);
+          upright=normalize(viewMatrix[1].xy-slope*viewMatrix[1].z+vec2(0.,.0001));
+          vec2 north=normalize(slope*viewMatrix[2].z-viewMatrix[2].xy+vec2(0.,.0001));
+          // Each distant stand has its own horizontal orientation.
+          // Rotate the overhead relief and light together in world space.
+          float bearing=(fract(tree.x*19.37)-.5)*1.48;
+          float c=cos(bearing), s=sin(bearing);
+          vec2 along=c*north+s*vec2(north.y,-north.x);
+          upperAxis=mix(upright,along,upper);
           vec3 right=normalize(vec3(eye.z,0.,-eye.x)+vec3(.0001,0.,0.));
           vec3 sun=normalize(vec3(wxSun.x,max(.16,wxSun.y),wxSun.z));
+          // Follow the cross-slope in side projections. Overhead, the
+          // ground occupies the screen plane and needs no vertical shear.
+          bankSlope=clamp(dot(grade,right.xz),-.5,.5)*(1.-smoothstep(.45,.96,abs(eye.y)));
+          exposure=smoothstep(-.08,.54,dot(normalize(vec3(grade.x,1.,grade.y)),sun));
           lit=vec3(mirrorX*dot(right,sun),dot(cross(eye,right),sun),dot(eye,sun));
-          transformed.y+=tree.y*.5;
+          upperLight=mix(lit,vec3(mirrorX*(sun.x*c+sun.z*s),sun.x*s-sun.z*c,sun.y),upper);
+          // Anchor the visible footprint even where the hardware caps
+          // the point diameter. The lowest boughs stay embedded in the
+          // raised forest floor as the individual trees disappear.
+          float cap=groveViewport.y*d*max(.001,ray.z)/(groveViewport.x*projectionMatrix[1][1]*${groveSpan});
+          float h=min(tree.y,cap);
+          transformed.y+=.5*h+.72*canopyLift(d,cover,-brush);
         `)
         .replace('gl_PointSize = size;', `gl_PointSize = tree.y * ${groveSpan} * projectionMatrix[1][1];`)
         .replace('gl_PointSize *= ( scale / - mvPosition.z );', 'gl_PointSize *= ( groveViewport.x / - mvPosition.z );')
@@ -93,26 +123,32 @@ export function treelineMaterial() {
           #include <logdepthbuf_vertex>
         `)
     shader.fragmentShader =
-      vars + crownSampling + 'uniform sampler2D groveColor, groveRelief;\n' +
+      vars + crownSampling + 'uniform sampler2D groveColor, groveRelief; uniform float wxSolar;\n' +
       shader.fragmentShader.replace('#include <map_particle_fragment>', `
         vec2 p=vec2(gl_PointCoord.x-.5,.5-gl_PointCoord.y);
-        vec2 local=vec2(mirrorX*dot(p,vec2(upright.y,-upright.x)),dot(p,upright));
-        // Half a texel at the coarsest allowed mip keeps all taps in this cell.
-        if(max(abs(local.x),abs(local.y))>.4375) discard;
-        local+=.5;
-        vec2 uv=(cell+local)/vec2(8.,4.);
-        vec2 high=uv+vec2(0.,.5);
-        vec4 sampleColor=mix(textureLod(groveColor,uv,lod),textureLod(groveColor,high,lod),elevation);
-        vec4 shape=mix(textureLod(groveRelief,uv,lod),textureLod(groveRelief,high,lod),elevation);
+        p+=upright*bankSlope*dot(p,vec2(upright.y,-upright.x));
+        // Keep both rotated footprints half a texel inside the cell at mip 4.
+        if(dot(p,p)>.4375*.4375) discard;
+        vec2 low=vec2(mirrorX*dot(p,vec2(upright.y,-upright.x)),dot(p,upright));
+        vec2 high=vec2(mirrorX*dot(p,vec2(upperAxis.y,-upperAxis.x)),dot(p,upperAxis));
+        vec2 uv=(cell+low+.5)/vec2(8.,6.);
+        vec2 highUV=(cell+high+vec2(.5,2.5))/vec2(8.,6.);
+        vec4 a=textureLod(groveColor,uv,lod), b=textureLod(groveColor,highUV,lod);
+        vec4 sampleColor=mix(a,b,elevation);
         diffuseColor=foliage(sampleColor,visibility);
-        shape/=sampleColor.a;
+        vec4 shape=mix(textureLod(groveRelief,uv,lod),textureLod(groveRelief,highUV,lod),elevation)/sampleColor.a;
         vec2 xy=shape.xy*2.-1.;
         vec3 n=vec3(xy,sqrt(max(0.,1.-dot(xy,xy))));
-        float direct=max(0.,dot(n,lit));
+        float beam=dot(n,mix(lit,upperLight,elevation*b.a/sampleColor.a));
+        float direct=smoothstep(-.21,.94,beam)*(.36+.64*exposure);
         #ifdef WX_CLOUD_LIGHT
-          direct*=wxDirect(cameraPosition+wxRay);
+          direct*=wxSolar*wxDirect(cameraPosition+wxRay);
         #endif
-        diffuseColor.rgb*=tone*shape.w*(.83+direct*(.36+.60*shape.z));
+        // Interlocked lower boughs see blue skylight. Exposed leaders
+        // and the crowns facing the sun retain the warm direct beam.
+        vec3 ambient=mix(vec3(.48,.62,.79),vec3(.91,.98,1.06),shape.w);
+        vec3 light=ambient+direct*vec3(1.32,1.12,.78)*(.42+.78*shape.z);
+        diffuseColor.rgb*=tone*shape.w*light;
       `)
   }
   return material
@@ -162,7 +198,8 @@ function appendGroves(x: number, z: number, roots: number[], trees: number[]) {
   const selected = sites.filter(s => s.score > 0).sort((a, b) => b.score - a.score)
   for (const { u, v, y, shore, cover } of selected.slice(0, groveLimit)) {
     const south = (y - altitude(u, v + 6)) / 6
-    const slope = Math.max(Math.abs(south), Math.abs(y - altitude(u + 6, v)) / 6)
+    const east = (y - altitude(u + 6, v)) / 6
+    const slope = Math.max(Math.abs(south), Math.abs(east))
     if (slope > .72) continue
     const stand = ecology(u, v, y, shore, slope, south)
     const [tree, h] = distantCrown(stand, u, v, rng(), rng(), rng())
@@ -173,7 +210,7 @@ function appendGroves(x: number, z: number, roots: number[], trees: number[]) {
     const id = twisted ? krummholz : scrub ? 12 + Math.floor(3 * rng()) :
       tree >= 8 ? Math.floor(tree) : (mixed ? 4 : 0) + Math.floor(tree) % 4
     roots.push(u, y, v)
-    trees.push(id + tree % 1, twisted || scrub ? Math.max(4.1, h * .62) : h)
+    trees.push(groveSite(id, tree % 1, stand, east, south), twisted || scrub ? Math.max(4.1, h * .62) : h)
   }
 }
 

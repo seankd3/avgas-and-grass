@@ -5,6 +5,7 @@ import { altitude, type Strip } from './land'
 import { region, worldReady } from './worldsim'
 import { sceneReadiness } from './env/readiness'
 import { shoulders } from './env/shoulders'
+import { sward } from './env/flora/sward'
 import { forest } from './env/forest'
 import { glacialRiver } from './env/river'
 import { terrain } from './env/terrain'
@@ -15,12 +16,13 @@ export type Obstacle = { x: number; z: number; y: number; w: number; d: number; 
 export type Obstacles = Obstacle[] & {
   nearby?: (pos: T.Vector3, test: (tree: Obstacle) => boolean, includeLean?: boolean) => boolean
 }
-export function landscape(scene: T.Scene, reflectionWidth?: number) {
+type LandscapeQuality = { reflection: number; highDetailCrowns: boolean }
+export function landscape(scene: T.Scene, { reflection, highDetailCrowns }: LandscapeQuality) {
   const obstacles: Obstacles = []
   const detail = surfaceNoise()
   const light = weather(scene, detail)
-  const trees = forest(scene, obstacles, altitude)
-  const river = glacialRiver(scene, detail, altitude, false, reflectionWidth)
+  const trees = forest(scene, obstacles, altitude, light.system.wind, highDetailCrowns)
+  const river = glacialRiver(scene, detail, altitude, false, reflection)
   let current: Season = baseline
   const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current)
   const places = destinations(scene, obstacles, (s: Strip) => light.system.stripWind?.(s) ?? light.system.wind)
@@ -28,6 +30,7 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
   const submerged = wild.sites.find(s => s.kind === 'lake')!
   river.submergedSite(submerged.x, submerged.z)
   const grass = shoulders(scene)
+  const meadow = sward(scene, trees.shadows, light.system)
   const readiness = import.meta.env.DEV ? sceneReadiness(!!worldReady) : undefined
   const inspection = readiness
     ? {
@@ -68,6 +71,7 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
     update(camera: T.Camera, focus: T.Vector3) {
       const seconds = performance.now() * 0.001
       grass(camera.position)
+      meadow(camera.position, current)
       ground(camera.position)
       places(camera.position)
       wild.update(camera.position)

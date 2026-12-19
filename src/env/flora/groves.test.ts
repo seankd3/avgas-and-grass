@@ -16,6 +16,7 @@ import {
   treelineMaterial,
 } from '../treeline'
 import { groveAtlas, groveSpan } from './groves'
+import { canopyLift } from './distantMix'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -24,9 +25,10 @@ it('bakes overlapping crowns, distinct elevated silhouettes and normalized relie
   const rgba = map.image.data!, shape = relief.image.data!
   expect(map.generateMipmaps && relief.generateMipmaps).toBe(true)
   for (let id = 0; id < 16; id++) {
-    let changed = 0
-    for (let face = 0; face < 2; face++) {
+    for (let face = 0; face < 3; face++) {
+      let changed = 0
       let area = 0, maxNormal = 0, low = 255, high = 0
+      const colours = new Set<number>()
       const tops = new Array<number>(128).fill(0)
       for (let b = 0; b < 128; b++) for (let a = 0; a < 128; a++) {
         const p = 4 * (((face * 2 + (id >> 3)) * 128 + b) * 1024 + id % 8 * 128 + a)
@@ -34,20 +36,48 @@ it('bakes overlapping crowns, distinct elevated silhouettes and normalized relie
         if (!rgba[p + 3]) continue
         area++
         tops[a] = b
+        // A change in brightness alone leaves the red/green ratio
+        // unchanged. Disregard quantisation in the deepest shadows.
+        if (rgba[p + 1] > 8) colours.add(Math.round(10 * rgba[p] / rgba[p + 1]))
         maxNormal = Math.max(maxNormal, Math.hypot(shape[p] / 127.5 - 1, shape[p + 1] / 127.5 - 1))
         low = Math.min(low, shape[p + 3])
         high = Math.max(high, shape[p + 3])
       }
+      if (face) expect(changed).toBeGreaterThan(400)
       expect(area).toBeGreaterThan(1000)
       expect(maxNormal).toBeLessThan(1.012)
       expect(low).toBeGreaterThan(0)
       expect(high - low).toBeGreaterThan(70)
       if (!face) {
+        if (id < 12) expect(colours.size).toBeGreaterThanOrEqual(3)
         const peaks = tops.filter((h, i) => h > tops[i - 1] && h >= tops[i + 1])
         expect(new Set(peaks).size).toBeGreaterThanOrEqual(3)
       }
     }
-    expect(changed).toBeGreaterThan(400)
+  }
+  map.dispose()
+  relief.dispose()
+})
+
+it('fits every overhead stand inside the rotated sprite, with the leader directly above the root', () => {
+  const { map, relief } = groveAtlas()
+  expect(map.image.height).toBe(6 * 128)
+  const color = map.image.data!, height = relief.image.data!
+  for (let id = 0; id < 16; id++) {
+    const left = id % 8 * 128, bottom = (4 + (id >> 3)) * 128
+    const quadrants = [0, 0, 0, 0]
+    let highest = 0, outside = 0
+    for (let v = 0; v < 128; v++) for (let u = 0; u < 128; u++) {
+      const p = ((bottom + v) * map.image.width + left + u) * 4
+      if (!color[p + 3]) continue
+      const radius = Math.hypot(u - 63.5, v - 63.5)
+      if (radius < 10) highest = Math.max(highest, height[p + 2])
+      if (radius > 56) outside++
+      quadrants[+(u >= 64) + 2 * +(v >= 64)]++
+    }
+    expect(highest).toBeGreaterThan(235)
+    expect(Math.min(...quadrants)).toBeGreaterThan(160)
+    expect(outside).toBe(0)
   }
   map.dispose()
   relief.dispose()
@@ -102,6 +132,42 @@ function program() {
   points.geometry.dispose()
   return { material, shader }
 }
+
+it('keeps capped and full-sized stands embedded through the raised-canopy handover', () => {
+  const { material, shader } = program()
+  material.dispose()
+  const vertex = shader.vertexShader
+  expect(vertex).toContain(canopyLift)
+  // Run the scalar parts of the production vertex shader at a fixed
+  // 56-degree lens. Check both full resolution and the mirror pass.
+  const lift = new Function('smoothstep', 'range', 'cover', 'speciesMix',
+    'const min=Math.min;' + canopyLift.split('{')[1].split('}')[0]).bind(null, land.smooth)
+  const center = new Function('canopyLift', 'd', 'h', 'cover', 'brush',
+    'return ' + vertex.match(/transformed\.y\+=([^;]+)/)![1]).bind(null, lift)
+  const fade = new Function('smoothstep', 'd',
+    'return ' + vertex.match(/visibility=([^;]+)/)![1]).bind(null, land.smooth)
+  expect(fade(350)).toBe(0)
+  expect(fade(780)).toBeGreaterThan(.4)
+  for (const viewport of [432, 1080]) for (const height of [8, 16, 25]) {
+    const { halfHeight, maxPx } = groveViewportMetrics(viewport)
+    let lastFoot = 0
+    for (let d = 780; d <= 1450; d += 5) {
+      const cap = maxPx * d * Math.tan(28 * Math.PI / 180) / (halfHeight * groveSpan)
+      const h = Math.min(height, cap)
+      const floor = lift(d, .9, 0)
+      const y = center(d, h, .9, 0)
+      const foot = y - .5 * h
+      expect(foot).toBeLessThan(floor)
+      expect(y + .5 * h).toBeGreaterThan(floor + .5 * h)
+      // Measure the ground contact, independent of the cap expanding.
+      if (lastFoot) expect(Math.abs(foot - lastFoot)).toBeLessThan(.1)
+      lastFoot = foot
+    }
+  }
+  expect(fade(1450)).toBe(1)
+  expect(fade(3650)).toBe(0)
+  expect(lift(1450, 1, -1)).toBe(3)
+})
 
 it('releases both owned textures exactly once on material disposal', () => {
   const { material, shader } = program()

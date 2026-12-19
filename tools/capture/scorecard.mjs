@@ -11,6 +11,8 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { captureTimeout, waitForScene } from './readiness.mjs'
+
 const DEG = Math.PI / 180
 
 function aim(at, target) {
@@ -125,6 +127,45 @@ export const VIEWS = {
   },
 }
 
+// Keep the default benchmark suite comparable. Opt into walkarounds and
+// lookouts by name with --views. A null elevation follows the local terrain.
+const defaultViews = Object.keys(VIEWS)
+for (const [name, eye, hour] of [
+  ['G-grove', [101, null, -180, 118, -8], 14],
+  ['G-boughs', [101, null, -180, 175, 14], 14],
+  ['G-canopy', [90, 79, -158, 60, -44], 14],
+  ['G-wrack', [167.8, null, -217.6, 22, -24], 14],
+  ['G-strand', [166, null, -240, 23, -13], 8.25],
+  ['G-erratic', [155.6, null, -236.9, 58, -30], 14],
+  ['G-erratic-low', [155.6, null, -236.9, 58, -30], 8.25],
+  ['G-shingle', [347.7, null, -138, 318, -36], 14],
+  ['G-bend', [183, null, -146, 151, -11], 16.5],
+  ['G-apron', [-20, null, -7, 240, -19], 14],
+  ['G-trees', [35, null, -180, 95, 0], 14],
+  ['G-low', [35, null, -180, 95, 0], 8.25],
+  ['G-close', [37, null, -178, 75, -26], 16],
+  ['G-gravel', [-5, null, -70, 5, -11], 14],
+  ['G-road', [19, null, -176, 355, -9], 15.75],
+  ['G-sunset', [5, null, -70, 273, 0], 18.8],
+  ['G-night', [5, null, -70, 0, 7], 1],
+  ['G-shore', [-11215, null, -4650, 90, -4], 14],
+  ['G-pass', [2950, null, -9400, 55, 4], 14],
+  ['G-cub', [-6, null, 9, 132, 0], 14],
+  ['G-store', [-6, null, -13, 296, 0], 14],
+  ['G-hangar', [-12, null, -15, 235, 3], 14],
+  ['G-back', [12, 420, -264, 180, -12], 14],
+  ['G-bench', [12, 145, -264, 98, -8], 14],
+  ['G-slope', [12, 510, -264, 98, -25], 14],
+  ['G-overhead', [12, 1240, -264, 98, -76], 14],
+  ['G-falls', [9070, 95, -8510, 0, -6.7], 14],
+  ['G-pool', [9070, 338, -8684, 0, -90], 14],
+  ['G-spray', [9078, 5, -8765, 353, 14], 14],
+  ['G-profile', [8955, 67, -8830, 79, -7], 14],
+  ['G-crest', [9006, 132, -8841, 52, -31], 14],
+  ['G-chute', [300, 50, -17790, 24, 9], 14],
+  ['G-dawn', [12, 450, -264, 90, 0], 8.2],
+]) VIEWS[name] = { ...VIEWS['E-ramp'], eye, hour, cockpit: false, mode: eye[1] === null ? 'walk' : 'flight' }
+
 function parseArgs(argv) {
   const opts = {
     mode: 'shots',
@@ -132,7 +173,7 @@ function parseArgs(argv) {
     base: null,
     cand: null,
     out: 'artifacts/scorecard',
-    views: Object.keys(VIEWS),
+    views: defaultViews,
     width: 1920,
     height: 1080,
     scale: 1,
@@ -204,17 +245,33 @@ async function openReadyPage(browser, url, width, height) {
       console.error(msg)
     }
   })
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 180000 })
-  await page.waitForFunction(() => !!window.__gg?.stage, undefined, { timeout: 180000 })
+  const timeout = captureTimeout(180000)
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout })
+  await page.waitForFunction(() => !!window.__gg?.stage, undefined, { timeout })
   await page.evaluate(() => window.__gg.launch(0, false, 'running'))
   await page.evaluate(() => window.__gg.stage.waitFrames(30))
   return { page, errors }
 }
 
-async function applyView(page, name, view, scale, warmupFrames) {
+export async function stageView(page, view, warmupFrames, aov, scale = 1) {
   await page.evaluate(
-    ({ view, scale }) => {
+    async ({ view, scale, aov }) => {
       const gg = window.__gg
+      if (aov !== undefined) gg.aov?.(aov)
+      let afterCamera
+      if (view.eye) {
+        const [x, y, z, heading, pitch] = view.eye
+        const elevation = y ?? (await import('/src/land.ts')).altitude(x, z) + 1.65
+        afterCamera = camera => {
+          // Keep the original exterior inspection lens across the move
+          // to walking mode. The gameplay cameras keep their own lenses.
+          camera.fov = 56
+          camera.updateProjectionMatrix()
+          camera.position.set(x, elevation, z)
+          camera.rotation.set(pitch * Math.PI / 180, -heading * Math.PI / 180, 0, 'YXZ')
+          camera.updateMatrixWorld()
+        }
+      }
       if (!view.at) {
         gg.launch(0, false, 'running')
       }
@@ -235,6 +292,7 @@ async function applyView(page, name, view, scale, warmupFrames) {
         scale,
         fixedDt: 1 / 60,
         gaze: view.gaze,
+        afterCamera,
         holdPlane(p) {
           if (view.at) {
             p.x = view.at[0]
@@ -261,9 +319,9 @@ async function applyView(page, name, view, scale, warmupFrames) {
         },
       })
     },
-    { view, scale },
+    { view, scale, aov },
   )
-  await page.evaluate((n) => window.__gg.stage.waitFrames(n), warmupFrames)
+  await waitForScene(page, { warmup: warmupFrames })
 }
 
 async function runShots(browser, opts) {
@@ -274,18 +332,30 @@ async function runShots(browser, opts) {
     for (const name of opts.views) {
       const view = VIEWS[name]
       if (!view) throw new Error(`Unknown view: ${name}`)
-      await applyView(page, name, view, opts.scale, opts.warmup)
+      await stageView(page, view, opts.warmup, undefined, opts.scale)
       await page.evaluate(() => window.__gg.stage.record(true))
       await page.evaluate(() => window.__gg.stage.waitFrames(30))
-      const raw = await page.evaluate(() => window.__gg.stage.record(false))
+      const raw = await page.evaluate(() => {
+        const { stage, world, camera, aircraftModel } = window.__gg
+        const sample = stage.record(false)
+        // A walk far from the Cub can otherwise look plausible while the
+        // entire local shadow map is still parked on the apron.
+        const sun = world?.weather?.sun
+        if (sun && camera && aircraftModel) {
+          sample.shadowToEyeM = sun.target.position.distanceTo(camera.position)
+          sample.shadowToPlaneM = sun.target.position.distanceTo(aircraftModel.root.position)
+        }
+        return sample
+      })
       const file = join(opts.out, `${name}.png`)
       await page.screenshot({ path: file })
-      report[name] = { file, ...summarize(raw) }
+      report[name] = { file, raw, ...summarize(raw) }
       console.log(`shot ${name}: gpu50=${report[name].gpu50}ms cpu50=${report[name].cpu50}ms calls=${report[name].calls}`)
     }
-    await writeFile(join(opts.out, 'scorecard.json'), JSON.stringify({ opts, errors, report }, null, 2))
   } finally {
     await page.close()
+    // Keep the matching timing samples if a later viewpoint times out.
+    await writeFile(join(opts.out, 'scorecard.json'), JSON.stringify({ opts, errors, report }, null, 2))
   }
   if (errors.length) {
     console.error('Console/page errors:', errors)
@@ -354,7 +424,7 @@ export async function runAbba(browser, opts) {
           for (const name of opts.views) {
             const view = VIEWS[name]
             if (!view) throw new Error(`Unknown view: ${name}`)
-            await applyView(page, name, view, opts.scale, opts.warmup)
+            await stageView(page, view, opts.warmup, undefined, opts.scale)
             await page.evaluate(() => window.__gg.stage.record(true))
             await page.evaluate((n) => window.__gg.stage.waitFrames(n), opts.frames)
             const raw = await page.evaluate(() => window.__gg.stage.record(false))
@@ -407,7 +477,9 @@ if (isDirectRun) {
     executablePath: opts.chrome,
     args: [
       '--use-gl=angle',
-      '--use-angle=gl',
+      ...(process.env.ANGLE === 'vulkan'
+        ? ['--use-angle=vulkan', '--enable-features=Vulkan', '--use-vulkan=native', '--disable-vulkan-surface']
+        : ['--use-angle=gl']),
       '--enable-gpu',
       '--ignore-gpu-blocklist',
     ],

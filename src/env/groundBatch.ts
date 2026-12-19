@@ -13,7 +13,8 @@ import {
   strips,
   waterWidth,
 } from '../land'
-import { clearFootprint, dryVertex } from './alpine/footprint'
+import { clearFootprint } from './alpine/footprint'
+import { driftwood, type Timber } from './driftwood'
 import { nearSupply } from '../places/settlements'
 import { barDeposit } from './water/barSurface'
 import { dressShore, lakeMargin } from './water/lakeMargin'
@@ -60,6 +61,7 @@ const sides = 7
 export function groundBatch(left: number, top: number, size: number, pieces?: MicroPiece[]) {
   const rng = random(Math.imul(left, 49653) ^ Math.imul(top, 97441) ^ 941)
   const positions: number[] = [],
+    normals: number[] = [],
     colors: number[] = [],
     uv: number[] = [],
     indices: number[] = []
@@ -70,134 +72,96 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       Math.abs(s.x - left - size / 2) < size / 2 + 430 &&
       Math.abs(s.z - top - size / 2) < size / 2 + 430,
   )
-  function vertex(x: number, y: number, z: number, value: number, u = 0, v = 0) {
+  function vertex(
+    x: number,
+    y: number,
+    z: number,
+    value: number,
+    u = 0,
+    v = 0,
+    nx = 0,
+    ny = 1,
+    nz = 0,
+  ) {
     positions.push(x, y, z)
+    normals.push(nx, ny, nz)
     colors.push(color.r * value, color.g * value, color.b * value)
     uv.push(u, v)
     return positions.length / 3 - 1
   }
+  const nodes = new Map<number, number>()
+  const node = (x: number, z: number) => {
+    const key = x * 100000 + z
+    let y = nodes.get(key)
+    if (y === undefined) nodes.set(key, (y = altitude(x, z)))
+    return y
+  }
+  const meshY = (x: number, z: number) => terrainMeshY(x, z, node)
+  // Charge the original per-limb allowance during placement. Emit the
+  // detailed shapes after scattering so they cannot starve later props.
+  const wood: { shape: Timber; branch: boolean }[] = []
+  const vertexCount = () => positions.length / 3 + wood.length * 10
+  const indexCount = () => indices.length + wood.length * 48
   // Admit complete pieces only. Reserve space for later brush cards while
   // staying in the existing 16-bit plot batch, even on a crowded fan.
   const fits = (vertices: number, triangles: number) =>
-    positions.length / 3 + vertices <= 54000 && indices.length + triangles * 3 <= 72000
+    vertexCount() + vertices <= 54000 && indexCount() + triangles * 3 <= 72000
   const sink = { color, vertex, indices, fits }
   const stones = random(Math.imul(left, 2971) ^ Math.imul(top, 6113) ^ 389)
-  function brush(x: number, y: number, z: number, h: number, tile: number, draw = rng) {
+  function brush(
+    x: number,
+    y: number,
+    z: number,
+    h: number,
+    tile: number,
+    draw = rng,
+    midRange = false,
+  ) {
     const angle = draw() * Math.PI
     const radius = h * (0.48 + draw() * 0.53)
-    // Consume both lean draws even when the offset shoot is wet. Reject
-    // the whole plant before emitting either of its two crossed cards.
-    const first = h * (draw() - 0.5) * 0.44, second = h * (draw() - 0.5) * 0.44
+    // Keep the plot seed stable, even when a spray would overhang water.
+    const shape = draw(), turn = draw()
     if (!dryPlant(x, z) || nearSupply(x, z)) return
-    const dx = Math.cos(angle) * radius, dz = Math.sin(angle) * radius
-    const ex = Math.cos(angle + 1.57) * radius, ez = Math.sin(angle + 1.57) * radius
-    const clearPoint = (u: number, v: number) => dryPlant(u, v) && !nearSupply(u, v)
-    function clear(dx: number, dz: number, lean: number) {
-      return clearPoint(x - dx, z - dz) && clearPoint(x + dx, z + dz) &&
-        clearPoint(x + dx + lean, z + dz) && clearPoint(x - dx + lean, z - dz)
+    if (vertexCount() + 8 >= 65536 || indexCount() + 12 > 96000) return
+    const u = tile / 4, i = positions.length / 3
+    // Mid-range forest-floor grass tussocks encode their 14..120 m fade window
+    // via a unit tilted normal (ny = 0.8 < 0.9), keeping full-range brush intact.
+    const ny = midRange ? 0.8 : 1, nz = midRange ? 0.6 : 0
+    function card(a: number, rise: number, spread: number, lean: number) {
+      // A narrow base opens into an inclined fan. The opposite face
+      // grows away from the same root at a different height and azimuth.
+      const dx = Math.cos(a) * radius, dz = Math.sin(a) * radius
+      const width = tile === 1 ? .74 : .49
+      const tipX = x - dz * lean, tipZ = z + dx * lean
+      const j = positions.length / 3
+      vertex(x - dx * width, y, z - dz * width, .39, u + .012, .014, 0, ny, nz)
+      vertex(x + dx * width, y, z + dz * width, .45, u + .238, .014, 0, ny, nz)
+      vertex(tipX + dx * spread, y + h * rise, tipZ + dz * spread, 1.44, u + .238, .489, 0, ny, nz)
+      vertex(tipX - dx * spread, y + h * rise, tipZ - dz * spread, 1.7, u + .012, .489, 0, ny, nz)
+      indices.push(j, j + 1, j + 2, j, j + 2, j + 3)
     }
-    if (!clear(dx, dz, first) || !clear(ex, ez, second)) return
-    if (positions.length / 3 + 8 >= 65536 || indices.length + 12 > 96000) return
-    function card(dx: number, dz: number, lean: number) {
-      const u = tile / 4,
-        i = positions.length / 3
-      vertex(x - dx, y, z - dz, 0.2, u + 0.012, 0.014)
-      vertex(x + dx, y, z + dz, 0.24, u + 0.238, 0.014)
-      vertex(x + dx + lean, y + h, z + dz, 1.18, u + 0.238, 0.489)
-      vertex(x - dx + lean, y + h, z - dz, 1.65, u + 0.012, 0.489)
-      indices.push(i, i + 1, i + 2, i, i + 2, i + 3)
+    card(angle, 1, .85, .4 + .24 * shape)
+    card(angle + 1.96 + .72 * turn, .71 + .23 * shape, .74, .65 + .18 * turn)
+    // Check the final footprint at GPU precision. Roll back both fans
+    // together if a single corner enters a channel or supply shelter.
+    for (let j = i * 3; j < positions.length; j += 3) {
+      const px = Math.fround(positions[j]), pz = Math.fround(positions[j + 2])
+      if (!dryPlant(px, pz) || nearSupply(px, pz)) {
+        positions.length = normals.length = colors.length = i * 3
+        uv.length = i * 2
+        indices.length -= 12
+        return
+      }
     }
-    card(dx, dz, first)
-    card(ex, ez, second)
   }
   // Driftwood lodged along the wash line and occasional leaning sweepers.
   function limb(
-    x: number, y: number, z: number, a: number, len: number, r: number, rise: number,
-    kind: 'trunk' | 'branch' = 'trunk',
+    x: number, y: number, z: number, a: number, len: number, r: number, rise: number, branch = false,
   ) {
-    const i = positions.length / 3,
-      dx = Math.cos(a),
-      dz = Math.sin(a)
-    if (!fits(10, 16)) return false
-    const steps = Math.ceil(len)
-    const reach = Math.hypot(r, len / (2 * steps))
-    for (let k = 0; k < steps; k++) {
-      const t = (k + 0.5) * len / steps
-      if (!clearFootprint(x + dx * t, z + dz * t, reach)) return false
-    }
-    // Seat both lower vertices of each trunk ring against the actual finest
-    // terrain mesh at the emitted XZ precision so tips never float over convex banks.
-    let start = y, end = y + rise
-    const taper = 0.45, burial = 0.01
-    for (let k = 0; k < 5; k++) {
-      const f = Math.cos(k * 1.257) * r, g = Math.sin(k * 1.257) * r
-      const ax = Math.fround(x - dz * f), az = Math.fround(z + dx * f)
-      const bx = Math.fround(x + dx * len - dz * f * taper), bz = Math.fround(z + dz * len + dx * f * taper)
-      if (!dryVertex(ax, az) || !dryVertex(bx, bz)) return false
-      if (kind === 'trunk' && g < 0) {
-        start = Math.min(start, terrainMeshY(ax, az) - g - burial)
-        end = Math.min(end, terrainMeshY(bx, bz) - g * taper - burial)
-      }
-    }
-    for (let k = 0; k < 5; k++) {
-      const f = Math.cos(k * 1.257) * r,
-        g = Math.sin(k * 1.257) * r
-      const tone = 0.68 + (0.47 * g) / r
-      vertex(x - dz * f, start + g, z + dx * f, tone)
-      vertex(
-        x + dx * len - dz * f * taper,
-        end + g * taper,
-        z + dz * len + dx * f * taper,
-        tone * 0.85,
-      )
-      const b = i + k * 2,
-        c = i + ((k + 1) % 5) * 2
-      indices.push(b, c, b + 1, b + 1, c, c + 1)
-    }
-    for (let j = i + 2; j <= i + 6; j += 2) indices.push(i, j, j + 2)
-    for (let j = i + 3; j <= i + 7; j += 2) indices.push(i + 1, j + 2, j)
-    // Attach raised branches to the seated trunk, even on a cross-slope.
-    return (t: number) => start + (end - start) * t
-  }
-  // Eroded turf along broken stretches of the river. The foot is buried in dry
-  // gravel, keeping the tidal intersection and the flight surface intact.
-  // Sample in world space so adjacent patches end with identical profiles.
-  for (const side of [-1, 1]) {
-    const edge = (z: number) => river(z) + side * (waterWidth(z) + 2.4 + noise(z / 7, 54) * 5.3)
-    for (let z = top; z < top + size; z += 2) {
-      const x = edge(z)
-      if (
-        x < left ||
-        x >= left + size ||
-        bank(x, z) < 1 ||
-        bank(x, z) > 12 ||
-        pads.some((s) => stripDistance(s, x, z) < 12) ||
-        nearSupply(x, z, 2) ||
-        nearSupply(edge(z + 2), z + 2, 2)
-      )
-        continue
-      const strength = (v: number) =>
-        smooth(0.61, 0.97, noise(v / 14, side * 41) + 0.33 * noise(v / 4, 3))
-      if (strength(z) + strength(z + 2) < 0.03) continue
-      const start = positions.length / 3
-      for (const v of [z, z + 2]) {
-        const u = edge(v),
-          y = altitude(u, v)
-        const lip = strength(v) * (0.28 + 0.53 * noise(v / 3, 15))
-        color.setHex(0x67402c)
-        vertex(u, y - 0.25, v, 0.42)
-        vertex(u - side * 0.14, y + lip * 0.64 - 0.13, v, 0.71 + noise(v, 19) * 0.53)
-        color.setHex(0x403322)
-        vertex(u - side * 0.23, y + lip * 0.81 - 0.13, v, 0.55)
-        color.setHex(0x917656)
-        vertex(u - side * 0.22, y + lip - 0.11, v, 0.84 + noise(v, 27) * 0.36)
-        vertex(u + side * 1.72, altitude(u + side * 1.72, v) - 0.16, v, 0.67)
-      }
-      for (let j = 0; j < 4; j++) {
-        const b = start + j
-        indices.push(b, b + 1, b + 6, b, b + 6, b + 5)
-      }
-    }
+    if (!fits(10, 16)) return
+    const shape = driftwood(meshY, color, x, y, z, a, len, r, rise, branch)
+    if (shape) wood.push({ shape, branch })
+    return shape
   }
   // Rock fall below cliffs and on bare shoulders, also above the brush line.
   const dryRockSite = (u: number, v: number) =>
@@ -208,14 +172,14 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
   }
   const margin = lakeMargin(left, top, size)
   // Each dressShore call emits the trunk before its optional root fan.
-  let shoreTrunk: ReturnType<typeof limb> | undefined
+  let shoreTrunk: Timber | undefined | false
   const shoreSink = {
     ...sink, brush,
     limb(...args: Parameters<typeof limb>) {
-      if (shoreTrunk === undefined) shoreTrunk = limb(...args)
+      if (shoreTrunk === undefined) shoreTrunk = limb(...args) ?? false
       else if (shoreTrunk) {
-        const [x, , z, a, len, r, rise] = args
-        if (!limb(x, shoreTrunk(0), z, a, len, r, rise, 'branch')) shoreTrunk = false
+        const [, , , a, len, r, rise] = args
+        if (!limb(...shoreTrunk.joint(0), a, len, r, rise, true)) shoreTrunk = false
       }
     },
   }
@@ -236,11 +200,12 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     } else {
       // Replay the original candidate so variable-size stones, talus and
       // brush keep their exact draw sequences at all subsequent sites.
-      const start = positions.length, first = indices.length
+      const start = positions.length, first = indices.length, limbs = wood.length
       scatter(x, y, z, d, high)
-      positions.length = colors.length = start
+      positions.length = normals.length = colors.length = start
       uv.length = start / 3 * 2
       indices.length = first
+      wood.length = limbs
       shoreTrunk = undefined
       if (!pads.some(s => stripDistance(s, x, z) < 12)) dressShore(shoreSink, x, y, z, shore)
     }
@@ -248,13 +213,14 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
   // Physicalized 3D foreground props (mossy granite erratic clusters and fallen
   // spruce deadfall) on a dedicated RNG stream so brush placement stays exact.
   const propRng = random(Math.imul(left, 19423) ^ Math.imul(top, 53173) ^ 719)
+  const erratics: { x: number; z: number; r: number }[] = []
   const propSafe = (u: number, v: number) =>
     bank(u, v) > 2.2 &&
     !inland(u, v) &&
     apron(u, v) > 7 &&
     !barren(u, v) &&
     !pads.some((s) => stripDistance(s, u, v) < 18)
-  for (let k = 0; k < 28 && positions.length / 3 < 54000; k++) {
+  for (let k = 0; k < 28 && vertexCount() < 54000; k++) {
     const x = left + propRng() * size
     const z = top + propRng() * size
     if (!propSafe(x, z)) continue
@@ -263,6 +229,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     if (propRng() < 0.58) {
       const r = 0.62 + propRng() * 0.78
       if (!scatterStone(sink, propRng, x, z, r, 'boulder')) continue
+      erratics.push({ x, z, r })
       const sat = 1 + Math.floor(propRng() * 2)
       for (let j = 0; j < sat; j++) {
         const a = propRng() * Math.PI * 2
@@ -292,22 +259,43 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
         const t = 0.28 + j * 0.38 + propRng() * 0.12
         const sa = a + (j ? -1 : 1) * (0.45 + propRng() * 0.65)
         const slen = 0.45 + propRng() * 0.65
-        const sx = x + dx * t, sz = z + dz * t
-        if (!propSafe(sx + Math.cos(sa) * slen, sz + Math.sin(sa) * slen)) continue
-        limb(sx, trunk(t), sz, sa, slen, 0.05, 0.12 + propRng() * 0.36, 'branch')
+        // Keep the draw on the original straight footprint. Recheck the
+        // shifted tip separately once the branch follows the curved bole.
+        const ux = Math.cos(sa) * slen, uz = Math.sin(sa) * slen
+        if (!propSafe(x + dx * t + ux, z + dz * t + uz)) continue
+        const rise = 0.12 + propRng() * 0.36
+        const [sx, sy, sz] = trunk.joint(t)
+        if (propSafe(sx + ux, sz + uz)) limb(sx, sy, sz, sa, slen, 0.05, rise, true)
       }
     }
   }
+  // A wide willow fan can cross a boulder even with its root clear.
+  // Test the lower stems against the rock core. Drop just that fan's
+  // triangles, keeping the other spray and all placement draws intact.
+  if (erratics.length) {
+    let write = 0
+    for (let read = 0; read < indices.length;) {
+      const i = indices[read]
+      if (uv[i * 2] < .5) {
+        for (let k = 0; k < 3; k++) indices[write++] = indices[read++]
+        continue
+      }
+      const p = i * 3
+      const ax = positions[p] + .25 * (positions[p + 9] - positions[p])
+      const az = positions[p + 2] + .25 * (positions[p + 11] - positions[p + 2])
+      const dx = positions[p + 3] + .25 * (positions[p + 6] - positions[p + 3]) - ax
+      const dz = positions[p + 5] + .25 * (positions[p + 8] - positions[p + 5]) - az
+      const blocked = erratics.some(({ x, z, r }) => {
+        const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), .14, .86)
+        return (x - ax - dx * t) ** 2 + (z - az - dz * t) ** 2 < (.8 * r) ** 2
+      })
+      if (blocked) read += 6
+      else for (let k = 0; k < 6; k++) indices[write++] = indices[read++]
+    }
+    indices.length = write
+  }
   // Ground-matched micro-terrain on two more streams, appended after the
   // brush so it neither shifts a plant nor starves the brush cards.
-  const nodes = new Map<number, number>()
-  const node = (x: number, z: number) => {
-    const key = x * 100000 + z
-    let y = nodes.get(key)
-    if (y === undefined) nodes.set(key, (y = altitude(x, z)))
-    return y
-  }
-  const meshY = (x: number, z: number) => terrainMeshY(x, z, node)
   const seat = (x: number, z: number) => Math.min(meshY(x, z), altitude(x, z))
   const open = (x: number, z: number, margin: number) =>
     !pads.some((s) => stripDistance(s, x, z) < margin)
@@ -344,12 +332,12 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const flow = Math.atan2(bank(x + 1, z) - d, d - bank(x, z + 1))
     const ca = Math.cos(flow), sa = Math.sin(flow)
     if (pick < (bar ? 0.45 : 0.3)) {
-      // Flat stones overlap downstream like roof tiles.
+      // Flow sorts the long axes, but deposits spread in uneven pockets.
       const s = 0.16 + 0.14 * r
       for (let j = 0, n = 4 + Math.floor(count * 4); j < n; j++) {
-        const along = j * s * 1.25, across = (beds() - 0.5) * s * 1.6
+        const along = (j + .6 * noise(x + j, z)) * s * .93, across = (beds() - 0.5) * s * 3.8
         bed('shingle', x + along * ca - across * sa, z + along * sa + across * ca,
-          s * (0.75 + 0.35 * beds()), flow)
+          s * (0.54 + 0.67 * beds()), flow + .72 * (noise(x, z + j) - .5))
       }
     } else {
       const s = 0.14 + 0.2 * r
@@ -415,18 +403,19 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       rings[3].map(([x, z], k) => Math.min(seat(x, z), foot[k] + 0.015) - 0.05),
     ]
     // Radial normals for the crown, flank and rim. The skirt stays dark.
-    const slopes = [[0.38, 0.92], [0.72, 0.69], [0.86, 0.5]]
-    const light = (ring: number, x: number, z: number, k: number) => {
-      if (ring === 3) return 0.35
-      const [out, up] = slopes[ring], m = Math.hypot(x - cx, z - cz) || 1
-      return shade(out * (x - cx) / m, up, out * (z - cz) / m) * (0.86 + 0.24 * lump[k])
-    }
+    const slopes = [[0.38, 0.92], [0.72, 0.69], [0.86, 0.5], [0.95, 0.31]]
     const v0 = positions.length / 3, i0 = indices.length
     color.setRGB(...tints[0])
-    const top = vertex(apex[0], meshY(apex[0], apex[1]) + h, apex[1], value * shade(0, 1, 0))
+    const top = vertex(apex[0], meshY(apex[0], apex[1]) + h, apex[1], value * shade(0, 1, 0), 0, 0, 0, 1, 0)
     rings.forEach((points, ring) => {
       color.setRGB(...tints[ring])
-      points.forEach(([x, z], k) => vertex(x, heights[ring][k], z, value * light(ring, x, z, k)))
+      const [out, up] = slopes[ring]
+      points.forEach(([x, z], k) => {
+        const m = Math.hypot(x - cx, z - cz) || 1
+        const nx = (out * (x - cx)) / m, nz = (out * (z - cz)) / m
+        const lit = ring === 3 ? 0.35 : shade(nx, up, nz) * (0.86 + 0.24 * lump[k])
+        vertex(x, heights[ring][k], z, value * lit, 0, 0, nx, up, nz)
+      })
     })
     for (let k = 0; k < sides; k++) {
       const j = (k + 1) % sides
@@ -504,7 +493,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       const trunk = limb(x, y + 0.7 * r, z, a, len, r, end - y - 0.4 * r)
       if (trunk) {
         color.multiplyScalar(0.65)
-        limb(x, trunk(0), z, a + 2.4, 0.6 + deposits(), r * 0.54, 0.26, 'branch')
+        limb(...trunk.joint(0), a + 2.4, 0.6 + deposits(), r * 0.54, 0.26, true)
       }
     } else if (deposits() < 0.38 * bar.coarse) {
       // A coarse nose tails off along the flow, leaving the sand spit bare.
@@ -519,6 +508,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
   function scatter(x: number, y: number, z: number, d: number, high: boolean) {
     const patch = noise(x / 14 + 2, z / 19)
     if (d < 14 && y < 4) {
+      let butt: number | undefined
       if (d < 8 && rng() < 0.17 && !pads.some((s) => stripDistance(s, x, z) < 17)) {
         const a = Math.atan2(bank(x + 1, z) - d, d - bank(x, z + 1)) + (rng() - 0.5) * 1.56
         const len = 3.5 + rng() * 7.8
@@ -528,16 +518,22 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
         const lift = altitude(x + dx, z + dz) - y - 0.11 + radius * (0.18 + rng() * 0.18)
         color.setHex(rng() < 0.56 ? 0xbfa88a : 0x80614b)
         const lodged = limb(x, y + 0.11, z, a, len, radius, lift)
+        if (lodged) butt = a
         for (let j = 1; j <= 4; j++) {
           const t = (j + 0.65 * rng()) / 6
           const angle = a + (j % 2 ? 1 : -1) * (0.35 + 0.83 * rng())
           const length = len * (0.07 + 0.16 * rng()), rise = rng() * 0.84
-          if (lodged) limb(x + dx * t, lodged(t), z + dz * t, angle, length, 0.055, rise, 'branch')
+          if (lodged) limb(...lodged.joint(t), angle, length, 0.055, rise, true)
         }
       }
       if (patch + rng() > 0.63) {
         const radius = 0.18 + rng() ** 2 * (0.36 + patch * 0.66)
-        scatterStone(sink, stones, x, z, radius, 'cobble')
+        // Leave the broken end exposed. The same candidate used to
+        // anchor both the log and the largest stone at its exact centre.
+        const pull = radius + .35
+        const cx = butt === undefined ? x : x - pull * Math.cos(butt)
+        const cz = butt === undefined ? z : z - pull * Math.sin(butt)
+        scatterStone(sink, stones, cx, cz, radius, 'cobble')
         advance(8)
         for (let j = 0; j < 2; j++) {
           const u = x + (rng() - 0.5) * 3,
@@ -571,7 +567,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       dwarf = !willow && patch > 0.53
     const tile = willow || dwarf ? 2 : rng() < 0.18 ? 3 : 1
     const h = (0.42 + rng() ** 1.45 * 1.63) * (1 + 0.92 * riparian) * (1 - smooth(280, 620, y))
-    color.setHex(willow ? 0xa1af9c : dwarf ? 0xe49960 : 0xd0c08a)
+    color.setHex(willow ? 0xbbbca8 : dwarf ? 0xe3c694 : 0xd6cba6)
     color.multiplyScalar(0.55 + rng() * 0.81)
     if (!rocked) brush(x, y - 0.11, z, h, tile)
     else advance(4)
@@ -585,9 +581,72 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       else advance(4)
     }
   }
+  // Admit complete shapes in trunk-first order. No orphaned branches
+  // if a dense plot runs out of space near the batch limit.
+  let attached = false
+  for (const { shape, branch } of wood.splice(0)) {
+    if (!branch) attached = shape.emit(sink)
+    else if (attached) shape.emit(sink)
+  }
+  // The old continuous turf lip bridged hollows and cut through logs.
+  // Leave broken lenses of shingle on the receding flood line. Build
+  // these last so even the densest bank keeps its trees and driftwood.
+  for (const side of [-1, 1]) {
+    for (let v = top; v < top + size; v += 4) {
+      const z = v + 4 * noise(v, side * 47)
+      const x = river(z) + side * (waterWidth(z) + 2.4 + noise(z / 7, 54) * 5.3)
+      if (x < left || x >= left + size) continue
+      const d = bank(x, z)
+      if (d < 2 || d > 12 || noise(z / 14, side * 41) + .33 * noise(z / 4, 3) < .7) continue
+      const flow = Math.atan2(bank(x + 1, z) - d, d - bank(x, z + 1))
+      const dx = Math.cos(flow), dz = Math.sin(flow)
+      const span = .17 + .21 * beds()
+      for (let k = 0; k < 7; k++) {
+        const t = k * span * .81, lateral = (beds() - .5) * (k + 1) * .24
+        bed(k % 3 ? 'shingle' : 'cobble', x + dx * t - dz * lateral, z + dz * t + dx * lateral,
+          span * (1 - .1 * k) * (.64 + .36 * beds()), flow)
+      }
+    }
+  }
+  // Mid-range forest-floor and meadow grass/sedge tussock cards on a dedicated
+  // post-pass RNG stream. Fades in 14..24 m and out 75..120 m in understory.ts
+  // so grass groundcover bridges seamlessly past sward's 21.5 m cutoff.
+  const tussocks = random(Math.imul(left, 41227) ^ Math.imul(top, 73819) ^ 3109)
+  for (
+    let k = 0;
+    k < 210 && positions.length / 3 + 24 < 65000 && indices.length + 36 <= 94500;
+    k++
+  ) {
+    const x = left + tussocks() * size, z = top + tussocks() * size
+    const roll = tussocks(), toneRoll = tussocks(), clump = tussocks()
+    if (bank(x, z) < 3.5 || apron(x, z) < 5 || barren(x, z) || !open(x, z, 10) || !clearFootprint(x, z, 1.0)) continue
+    const y = altitude(x, z)
+    if (y < 1.2 || y > 460) continue
+    if (Math.hypot(altitude(x + 2, z) - y, altitude(x, z + 2) - y) > 0.85) continue
+    const woods = canopy(x, z)
+    const chance = woods > 0.05
+      ? 0.55 + 0.35 * smooth(0.05, 0.45, woods)
+      : y < 220
+        ? 0.42 * smooth(0.28, 0.68, noise(x / 18 + 5, z / 18 - 3))
+        : 0
+    if (roll > chance) continue
+    color.setHex(toneRoll < 0.45 ? 0x627343 : toneRoll < 0.8 ? 0x52653b : 0x847a4f)
+    color.multiplyScalar(0.56 + 0.36 * tussocks())
+    const h = 0.28 + tussocks() * 0.26
+    brush(x, y - 0.05, z, h, 1, tussocks, true)
+    if (clump < 0.55 && positions.length / 3 + 8 < 65000 && indices.length + 12 <= 94500) {
+      const a = tussocks() * Math.PI * 2, dist = 0.65 + tussocks() * 1.4
+      const u = x + Math.cos(a) * dist, v = z + Math.sin(a) * dist
+      if (bank(u, v) > 3.5 && apron(u, v) > 5 && !barren(u, v) && open(u, v, 10) && clearFootprint(u, v, 0.8)) {
+        const uy = altitude(u, v)
+        if (uy >= 1.2 && uy <= 460) brush(u, uy - 0.05, v, h * (0.72 + tussocks() * 0.36), 1, tussocks, true)
+      }
+    }
+  }
   if (!positions.length) return
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  g.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
   g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
   g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
   g.setIndex(

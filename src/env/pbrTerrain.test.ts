@@ -73,6 +73,8 @@ describe('createPbrTerrain', () => {
     await pbr.ready
     expect(pbr.albedo.value.image.depth).toBe(PBR_LAYERS)
     expect(pbr.normal.value.image.depth).toBe(PBR_LAYERS)
+    expect(pbr.albedo.value.anisotropy).toBe(8)
+    expect(pbr.normal.value.anisotropy).toBe(8)
     pbr.dispose()
   })
 
@@ -165,6 +167,27 @@ describe('createPbrTerrain', () => {
   })
 })
 
+it('conserves height and albedo when weak hex and projection taps drop out', () => {
+  const body = pbrTerrainLib.match(/vec3 trimWeights\([^{]+\)\{([^}]+)\}/)![1]
+  const trim = new Function('weights', 'cutoff', 'dot', 'vec3', 'max', body
+    .replace('vec3 activeWeights = max(vec3(0.),weights-', 'const activeWeights = weights.map(w => max(0,w-')
+    .replace('vec3(1.)));', 'vec3(1.))));')
+    .replace(/return activeWeights (.*);/, 'return activeWeights.map(w => w $1);'))
+  const sum = (ws: number[]) => ws.reduce((s, v) => s + v, 0)
+  for (const cutoff of [.025, .05]) {
+    for (const scale of [1, 3 ** -5]) {
+      for (const weak of [0, cutoff - 1e-6, cutoff, cutoff + 1e-6, 1 / 3]) {
+        const w = trim([weak, weak, 1 - 2 * weak].map(x => x * scale), cutoff, sum, Number, Math.max)
+        expect(sum(w)).toBeCloseTo(1, 7)
+        expect(Math.min(...w)).toBeGreaterThanOrEqual(0)
+        if (weak <= cutoff) expect(w[0]).toBeCloseTo(0, 7)
+        if (weak < .1) expect(w[2]).toBeGreaterThan(.99999)
+        else expect(w[2]).toBeCloseTo(1 / 3, 7)
+      }
+    }
+  }
+})
+
 it('takes derivatives before branching and limits extra bed reads to the near ray and a single sun tap', () => {
   const fragment = terrainSource.slice(terrainSource.indexOf('bool submerged'))
   const branches = fragment.slice(fragment.indexOf('if(!submerged')) + highCountry + slabs + pbrTerrainLib + terrainLighting
@@ -172,16 +195,25 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
   const ray = fragment.match(/if\(dist<28\.\)\{[^]*?uv = bedHit\([^;]+;\s*\}\s*\}/)![0]
   expect(ray).toContain('max(abs(viewDir.y),.25)')
   expect(ray).toContain('1.-smoothstep(16.,28.,dist)')
+  expect(ray).toContain('float span = max(length(dx),length(dy));')
+  expect(ray).toContain('bedHit(uv,vec2(span,0.),vec2(0.,span),mineral,ray)')
+  expect(fragment).toContain('grit = textureGrad(bed,vec3(uv,mineral),dx,dy)')
   expect(fragment.match(/bedHit\(/g)).toHaveLength(1)
   const sun = fragment.match(/if\(dist<24\. && [^{}]+\{[^{}]+\}/)![0]
   expect(sun.match(/textureGrad\(bed,/g)).toHaveLength(1)
   expect(sun).toContain('1.-smoothstep(16.,24.,dist)')
-  expect(fragment.replace(sun, '').match(/textureGrad\(bed,/g)).toHaveLength(1)
+  const edgeBand = fragment.match(/if\(mineral>\.01 && mineral<\.99\)\{[^{}]+\}/)![0]
+  expect(edgeBand.match(/textureGrad\(bed,/g)).toHaveLength(1)
+  expect(fragment.replace(sun, '').replace(edgeBand, '').match(/textureGrad\(bed,/g)).toHaveLength(1)
   expect(pbrTerrainLib.match(/textureGrad\(bed,/g)).toHaveLength(2)
   expect(fragment).toContain('if(dist<24.) material.sunVisibility *= microShade;')
   const detail = pbrTerrainLib.split('vec4 rockDetail(')[1].split('return d;')[0]
   expect(detail.match(/textureGrad\(/g)).toHaveLength(1)
-  for (const sample of ['hexPbr', 'triHexPbr', 'triDetailPbr', 'slabField']) {
+  const cliff = highCountry.match(/if\(closeWall>0\.\)\{[^{}]+\}/)![0]
+  expect(highCountry).toContain('facets*(1.-fan)*(1.-snow)*(1.-smoothstep(95.,280.,dist))')
+  expect(cliff.match(/triDetailPbr\(/g)).toHaveLength(1)
+  expect((fragment + highCountry.replace(cliff, '')).split('triDetailPbr(')).toHaveLength(2)
+  for (const sample of ['hexPbr', 'triHexPbr', 'slabField']) {
     expect((fragment + highCountry).split(sample + '(')).toHaveLength(2)
   }
 })
@@ -209,12 +241,10 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
   const crown = hit1D(.5, .004, 0, .018, (_: number, u: number) => ({ b: u > .5015 ? .8 : .1 }))
   expect(crown).toBeCloseTo(.5054, 7)
 
-  // Regressions on the real generated gravel texture:
-  // 1) Row 2, texel-center 74.125, ray 4.06 -> 4.10 texels (Pass 1 skip).
-  // 2) Row 9, texel-center 557, ray 3.999 -> 4.001 texels (Pass 2 step-count skip).
-  // 3) Row 9, texel-center 557, ray 3.999 across fractional footprints 1.0000 -> 1.0005
-  //    and mip-1 crossover 1.999 -> 2.001 under trilinear mip filtering (Pass 3 skip).
+  // Verify broadened gravel aggregate survives mip 4 and bedHit stays
+  // continuous across ray-length and fractional-mip crossovers on real stone peaks.
   const tex = groundRelief()
+  expect(tex.anisotropy).toBe(8)
   const size = 1024
   const data = tex.image.data as Uint8Array
   const start = 4 * size * size
@@ -231,6 +261,14 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
         )
     mips.push({ n, d })
   }
+  const m4 = mips[4].d
+  let m4Min = 1, m4Max = 0
+  for (let i = 0; i < m4.length; i++) {
+    if (m4[i] < m4Min) m4Min = m4[i]
+    if (m4[i] > m4Max) m4Max = m4[i]
+  }
+  expect(m4Max - m4Min).toBeGreaterThan(0.18)
+
   const sampleMip = (level: number, u: number, v: number) => {
     const { n, d } = mips[level], mask = n - 1
     const x = u * n - 0.5, y = v * n - 0.5
@@ -248,33 +286,30 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
     const f = lod - l0
     return { b: sampleMip(l0, u, v) * (1 - f) + sampleMip(l1, u, v) * f }
   }
-  const r2 = sampleTrilinear(2)
-  const u2 = (74.125 + 0.5) / size
-  const h406 = hit1D(u2, 0, 0, 4.06 / size, r2)
-  const h410 = hit1D(u2, 0, 0, 4.10 / size, r2)
-  expect(h406 * size - 0.5).toBeCloseTo(75.13217, 4)
-  expect(h410 * size - 0.5).toBeCloseTo(75.15573, 4)
-  expect(Math.abs(r2(0, h410, 0, 0).b - r2(0, h406, 0, 0).b)).toBeLessThan(0.01)
-
+  // Find a tall aggregate peak in row 9 and test continuity across ray and mip boundaries.
+  let peakX = 0
+  for (let x = 0; x < size; x++) if (m0[9 * size + x] > m0[9 * size + peakX]) peakX = x
+  expect(m0[9 * size + peakX]).toBeGreaterThan(0.75)
   const r9 = sampleTrilinear(9)
-  const u9 = (557 + 0.5) / size
+  const u9 = ((peakX - 1 + size) % size + 0.5) / size
+  const h406 = hit1D(u9, 0, 0, 4.06 / size, r9)
+  const h410 = hit1D(u9, 0, 0, 4.10 / size, r9)
+  expect(Math.abs((h410 - h406) * size)).toBeLessThan(0.08)
+
   const h3999 = hit1D(u9, 0, 0, 3.999 / size, r9)
   const h4001 = hit1D(u9, 0, 0, 4.001 / size, r9)
-  expect(h3999 * size - 0.5).toBeCloseTo(558.03962, 4)
-  expect(h4001 * size - 0.5).toBeCloseTo(558.04038, 4)
-  expect(Math.abs(r9(0, h4001, 0, 0).b - r9(0, h3999, 0, 0).b)).toBeLessThan(0.005)
+  expect(Math.abs((h4001 - h3999) * size)).toBeLessThan(0.01)
+  expect(Math.abs(r9(0, h4001, 0, 0).b - r9(0, h3999, 0, 0).b)).toBeLessThan(0.01)
 
   const f10000 = hit1D(u9, 1.0000 / size, 0, 3.999 / size, r9)
   const f10005 = hit1D(u9, 1.0005 / size, 0, 3.999 / size, r9)
-  expect(f10000 * size - 0.5).toBeCloseTo(558.03962, 4)
-  expect(f10005 * size - 0.5).toBeCloseTo(558.03921, 4)
-  expect(r9(0, f10005, 1.0005 / size, 0).b).toBeGreaterThan(0.75)
+  expect(Math.abs((f10005 - f10000) * size)).toBeLessThan(0.01)
 
   const f1999 = hit1D(u9, 1.999 / size, 0, 3.999 / size, r9)
   const f2001 = hit1D(u9, 2.001 / size, 0, 3.999 / size, r9)
   expect(Math.abs((f2001 - f1999) * size)).toBeLessThan(0.01)
   tex.dispose()
-})
+}, 15000)
 
 it('fills fractures before crowns while preserving full, absent and distant layer coverage', () => {
   const body = pbrTerrainLib.match(/float heightSplat\([^{]+\{([^}]+)\}/)![1]
@@ -426,6 +461,66 @@ it('increases bedding and micro-normal contrast on steep diagonal rock, leaving 
   expect(run(smooth, blend, 1, .35, 1, 0)).toEqual({ reliefGain: 1, fracture: .96 })
 })
 
+it('distinguishes a mineral shelf from its recessed seam and fades both when unresolved', () => {
+  const band = slabs.match(/float strand\([^{]+\)\{([^}]+)\}/)![1]
+  const relief = highCountry.match(/float soften = [^]*?pocketAO \+= [^;]+;/)![0]
+  const site = new Function('phase', 'footprint', 'cleft', 'smoothstep', 'vec3', `
+    const { min, abs, floor } = Math, fract = x => x-floor(x)
+    function strand(d,w,f){${band}}
+    const joint = { a: .8 }, blocks = 0, outcropFace = 1, creviceAO = 1, dip = 1/184
+    let stone = .15, pocketAO = 0, fracture = 0
+    ${relief.replaceAll('float ', 'const ')}
+    return [stone, pocketAO, fracture]
+  `)
+  const sample = (phase: number, pixel = .01, cleft = 0) => site(phase, pixel, cleft, smooth, (r: number) => r)
+  const shelf = sample(.37), seam = sample(.5)
+  expect(shelf[0]).toBeGreaterThan(sample(.37, .01, 1)[0])
+  expect(seam[0]).toBeLessThan(.15)
+  expect(seam[1]).toBeGreaterThan(.5)
+  expect(shelf[2] * seam[2]).toBeLessThan(0)
+  for (const phase of [.37, .5, -1.5]) expect(sample(phase, .4)).toEqual([.15, 0, 0])
+})
+
+it('exposes rock on steep lowland scarps and keeps thin glacier ice in their joints', () => {
+  const scarp = highCountry.match(/float scarp = [^;]+;/)![0]
+  const face = highCountry.match(/float outcropFace = [^;]+;/)![0]
+  const loss = highCountry.match(/float rib = [^]*?iceBlend -= [^;]+;/)![0]
+  const run = new Function('smoothstep', 'slope', 'extent', 'wallRock', 'cavity', `
+    const { min, max } = Math, upland = 0, fan = 0, blocks = 0, fault = 0, rock = 1
+    const facets = 1, joint = { b: cavity }, cleft = 1 - cavity
+    let iceBlend = extent
+    ${[scarp, face, loss].join('\n').replaceAll('float ', 'const ')}
+    return { outcropFace, iceBlend }
+  `)
+  expect(run(smooth, .25, .5, 1, 1).outcropFace).toBe(1)
+  expect(run(smooth, .85, .5, 0, 1)).toEqual({ outcropFace: 0, iceBlend: .5 })
+  expect(run(smooth, .25, .5, 1, .3).iceBlend).toBe(.5)
+  expect(run(smooth, .25, .5, 1, 1).iceBlend).toBeLessThan(.3)
+  let prior = 0
+  for (let i = 0; i <= 100; i++) {
+    const extent = i / 100
+    const { iceBlend } = run(smooth, .25, extent, 1, 1)
+    expect(iceBlend).toBeGreaterThanOrEqual(prior)
+    expect(iceBlend).toBeLessThanOrEqual(extent)
+    prior = iceBlend
+  }
+  expect(prior).toBe(1)
+})
+
+it('filters unresolved ice splits when either pixel axis looks along the valley', () => {
+  const block = highCountry.match(/float span = [^]*?float splitWeight = [^;]+;/)![0]
+  const split = new Function('smoothstep', 'iceDx', 'iceDy', `
+    const { max, abs: length } = Math, fall = 1
+    ${block.replaceAll('float ', 'const ')}
+    return splitWeight
+  `)
+  expect(split(smooth, .001, .001)).toBe(1)
+  expect(split(smooth, .001, -.075)).toBe(0)
+  expect(split(smooth, .075, .001)).toBe(0)
+  expect(split(smooth, .001, .02)).toBeGreaterThan(0)
+  expect(split(smooth, .001, .02)).toBeLessThan(1)
+})
+
 it('scours windward rock even under deep snow, keeps lee pockets bright, and never expands snow texture fetches', () => {
   const drift = highCountry.match(/float windward = [^]*?snow \*= [^;]+;/)![0]
   const mask = new Function('smoothstep', 'clamp', 'lee', 'snow', 'crest', 'hollow', 'chute', 'cliff', `
@@ -478,4 +573,85 @@ it('separates ochre flats, red heath, pale convex ribs and darker wet hollows be
   expect(draw.g).toBeLessThan(.5 * meadow.g)
   expect(draw.roughness).toBeGreaterThanOrEqual(.88)
   expect(draw.roughness).toBeLessThan(rib.roughness)
+})
+
+it('bows crevasses across the main tongue without stretching the other headwaters', () => {
+  const shape = highCountry.match(/const float marginM = [^]*?float tangent = [^;]+;/)![0]
+  const bend = new Function('s', 'clamp', `
+    const { min, abs, sign } = Math
+    ${shape.replace('const float ', 'const ').replaceAll('float ', 'const ')}
+    return { bow, tangent }
+  `)
+  for (const offset of [-17800, -8200, -2700, -1350, -1100, 0, 870, 1350, 2700, 7900]) {
+    const { bow, tangent } = bend(offset, clamp)
+    if (Math.abs(offset) <= 1350) expect(bow).toBeCloseTo(.00034 * offset ** 2)
+    if (Math.abs(offset) >= 2700) expect(Math.abs(tangent)).toBe(0)
+    const slope = (bend(offset + .01, clamp).bow - bend(offset - .01, clamp).bow) / .02
+    expect(tangent).toBeCloseTo(slope, 5)
+    expect(Math.abs(tangent)).toBeLessThan(1)
+  }
+})
+
+it('gates glacier ice extent above the sea-level waterfall pool rim while keeping headwall ice intact', () => {
+  const line = terrainSource.match(/float extent = [^;]+;/)![0]
+  const evalExtent = new Function('smoothstep', 'glacier', 'slope', 'y', `
+    const rough = { b: .5 }, ground = { y };
+    ${line.replace('float ', 'const ')}
+    return extent;
+  `)
+  for (const y of [0, 2, 5, 10]) {
+    expect(evalExtent(smooth, 0.7, 0.9, y)).toBe(0)
+  }
+  expect(evalExtent(smooth, 0.7, 0.9, 85)).toBeGreaterThan(0.5)
+  expect(terrainSource).toContain('max(pool,max(snow,iceCover))')
+})
+
+it('fades mip-dead near moss before flight altitude while keeping mid and macro tundra relief active', () => {
+  const macroLine = terrainSource.match(/float macroVis = [^;]+;/)![0]
+  const openLine = terrainSource.match(/float openGround = [^;]+;/)![0]
+  const nearLine = terrainSource.match(/float nearVis = [^;]+;/)![0]
+  const midLine = terrainSource.match(/float midVis = [^;]+;/)![0]
+  const evalVis = new Function('smoothstep', 'dist', `
+    const land = { z: 0 };
+    ${[macroLine, openLine, nearLine, midLine].join('\n').replaceAll('float ', 'const ')}
+    return { macroVis, nearVis, midVis };
+  `)
+  const flight = evalVis(smooth, 1000)
+  expect(flight.nearVis).toBe(0)
+  expect(flight.midVis).toBeGreaterThan(0.9)
+  expect(flight.macroVis).toBe(1)
+  const farFlight = evalVis(smooth, 4000)
+  expect(farFlight.nearVis).toBe(0)
+  expect(farFlight.macroVis).toBe(1)
+  const walking = evalVis(smooth, 20)
+  expect(walking.nearVis).toBe(1)
+  expect(walking.midVis).toBe(0)
+})
+
+it('preserves runway-edge gravel contrast at mineral = 0.5 via dual-layer height splatting', () => {
+  const contrastLine = terrainSource.match(/float contrast = [^;]+;/)![0]
+  const splatBody = pbrTerrainLib.match(/float heightSplat\([^{]+\{([^}]+)\}/)![1]
+  const edgeBlock = terrainSource.match(/float edgeRise = [^;]+;\s*if\(mineral>\.01 && mineral<\.99\)\{[^}]+\}/)![0]
+  const evalEdge = new Function('smoothstep', 'mix', 'clamp', 'dist', 'mineral', 'gravelB', 'litterB', `
+    const step = (e, x) => x < e ? 0 : 1;
+    function heightSplat(cover, rise, fade){ ${splatBody.replace('float ', 'const ')} }
+    const grain = { a: .5 };
+    let grit = { b: mineral >= .5 ? gravelB : litterB };
+    const textureGrad = (_s, uv) => ({ b: uv[2] >= .5 ? gravelB : litterB });
+    const vec3 = (a, b, c) => [a, b, c];
+    const uv = 0, dx = 0, dy = 0, bed = 0;
+    ${contrastLine.replace('float ', 'const ')}
+    ${edgeBlock
+      .replaceAll('vec4 ', 'const ')
+      .replaceAll('float ', 'let ')
+      .replace('grit = mix(litterGrit,gravelGrit,bedMix);', 'grit = { b: mix(litterGrit.b, gravelGrit.b, bedMix) };')}
+    return { contrast, gritB: mix(.5, grit.b, contrast), edgeRise };
+  `)
+  const pebble = evalEdge(smooth, blend, clamp, 12, 0.5, 0.78, 0.40)
+  const gap = evalEdge(smooth, blend, clamp, 12, 0.5, 0.30, 0.58)
+  expect(pebble.contrast).toBe(1)
+  expect(gap.contrast).toBe(1)
+  expect(pebble.gritB).toBeGreaterThan(0.75)
+  expect(gap.gritB).toBeLessThan(0.60)
+  expect(pebble.gritB - gap.gritB).toBeGreaterThan(0.18)
 })

@@ -83,6 +83,7 @@ export function lighting(
             '#include <roughnessmap_fragment>',
             `#include <roughnessmap_fragment>
 #ifdef USE_MAP
+  if(coat==${f.tin}) roughnessFactor=mix(roughnessFactor,.91,oxide);
   if(coat>=${f.drum} && coat<=${f.lid}){
     roughnessFactor=clamp(roughnessFactor*(.76+.48*texture2D(wear,pos.xz*2.+pos.y).b),.2,.96);
   }
@@ -161,6 +162,7 @@ vec3 pos=sight+cameraPosition;
 vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
 #ifdef USE_MAP
   int coat=int(coating+.5);
+  float oxide=0.;
   bool wood=coat==${f.ply} || coat==${f.logs} || coat==${f.boards} || coat==${f.porch} || coat==${f.bark};
   bool tin=coat==${f.roof} || coat==${f.tin} || coat==${f.rust} || coat==${f.paint};
   if(coat==${f.rubber}){
@@ -180,6 +182,7 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
     vec4 chips=texture2D(wear,st*1.53);
     float v=fract(vMapUv.y*4.);
     float damp=coat==${f.bark}?0.:(1.-smoothstep(.03,.31,v))*.35+.28*smoothstep(.84,1.,v);
+    if(coat==${f.tin}) damp*=1.-abs(face.y);
     // Fine vertical tracks run farther down from leaking seams. Wet
     // timber darkens and greens where splashback reaches the bottom course.
     float run=smoothstep(.55,.81,grit.g+.13*(chips.g-.5));
@@ -197,6 +200,22 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
     }else{
       float corrosion=smoothstep(.61,.81,stain+.13*(chips.g-.5));
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.23,.064,.017)*(.31+chips.b),corrosion*.87);
+      if(coat==${f.tin} && abs(face.y)<.3){
+        // Washer centres in the baked 512px sheet: (24,24), repeated
+        // every two ribs and six times down the wall. Rust runs below a
+        // few bad seals, thinning and breaking up as it drains.
+        vec2 sheet=vec2(fract(vMapUv.x*6.),1.-v);
+        vec2 fastener=(sheet-24./512.)*vec2(16.,6.);
+        float down=fract(fastener.y);
+        float offset=abs(fract(fastener.x+.5)-.5);
+        float bleed=(1.-smoothstep(.012,.105,offset))*smoothstep(.012,.074,down)
+                     *(1.-smoothstep(.08,.83,down));
+        float gritMask=smoothstep(.39,.68,.67*grit.g+.33*chips.b);
+        float splash=(1.-smoothstep(.04,.23,v))*smoothstep(.34,.68,grit.a+.26*(chips.b-.5));
+        oxide=clamp(.55*corrosion+.88*bleed*gritMask+.7*splash,0.,1.);
+        oxide*=1.-smoothstep(14.,42.,length(sight));
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.131,.042,.016)*(.42+chips.b),oxide);
+      }
     }
   }
 #else

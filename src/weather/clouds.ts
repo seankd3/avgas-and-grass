@@ -81,7 +81,7 @@ export const cumulus = `
   uniform highp sampler3D wxVolume;
   uniform float wxJitter;
   float grain(vec2 pixel){
-    // Static integer hash avoids regular diagonal dither patterns in clear sky.
+    // Non-periodic integer hash avoids horizontal/diagonal beat stripes in grazing clouds.
     uint h=uint(pixel.x)+8192u*uint(pixel.y);
     h=(h^(h>>16))*0x7feb352du;
     h=(h^(h>>15))*0x846ca68bu;
@@ -92,28 +92,31 @@ export const cumulus = `
   }
   ${cloudCoverage}
   vec4 marchClouds(vec3 d,float start,float end,float mu,vec3 horizon,float limit,out float hitT){
-    hitT=clamp(.5*(start+min(end,limit)),100.,26000.);
-    if(wxDeck.z<=.001) return vec4(0.,0.,0.,1.);
+    float marchEnd=min(end,limit);
+    hitT=clamp(.5*(start+marchEnd),100.,26000.);
+    if(wxDeck.z<=.001 || marchEnd<=start) return vec4(0.,0.,0.,1.);
     vec3 scatter=vec3(0.);
     float trans=1.;
     float tWeight=0., tAccum=0.;
-    // Spend more samples on the long paths towards the horizon.
-    float steps=mix(10.,18.,smoothstep(660.,2300.,end-start));
-    float stride=(end-start)/steps;
+    float spanLen=marchEnd-start;
+    // Spend more samples on long grazing paths towards the horizon.
+    float steps=mix(14.,36.,smoothstep(660.,6500.,spanLen));
+    float stride=spanLen/steps;
     // Band-limit each octave to the march spacing. Grazing rays
-    // cross many metres per step near the horizon.
-    float lod=log2(max(1.,(end-start)/16.)/64.);
+    // cross many metres per step near the horizon; soften fine detail
+    // when stride exceeds individual cumulus lobes.
+    float lod=log2(max(1.,stride)/74.)+.85*smoothstep(140.,480.,stride);
     float g=fract(grain(gl_FragCoord.xy)+wxJitter);
-    float jitter=.5+mix(.42,1.,smoothstep(590.,1020.,end-start))*(g-.5);
+    float jitter=.5+mix(.38,.8,smoothstep(590.,1420.,spanLen))*(g-.5);
     vec3 eye=vec3(cameraPosition.x-wxDrift.x,cameraPosition.y-wxDeck.x,cameraPosition.z-wxDrift.y);
     float backlight=pow(mu,12.);
     float shade=wxHaze.w;
     // Regional organization gives way as the deck closes towards overcast.
     float organized=wxOrganization();
-    for(int i=0;float(i)+jitter<steps;i++){
+    for(int i=0;i<37;i++){
       float nearT=start+float(i)*stride;
-      if(nearT>=limit) break;
-      float width=min(stride,limit-nearT);
+      if(nearT>=marchEnd) break;
+      float width=min(stride,marchEnd-nearT);
       float t=nearT+jitter*width;
       vec3 at=eye+t*d;
       float h=clamp(at.y/wxDeck.y,0.,1.);
@@ -129,27 +132,47 @@ export const cumulus = `
       // fetch whenever even maximum remaining noise leaves this sample empty.
       float fieldBase=wxCloudBase(coverage,wxDeck.z)-mix(.30,.08,core)*h*h-.16*(1.-core)*h;
       if(fieldBase < -(nWeight+erode+.13)*.46) continue;
-      float n=billows(p,max(0.,lod-.78));
+      // Shear the lobe boundaries with a band-limited field in metres.
+      // Oblique slices through the field avoid vertical streaks at a cloud edge.
+      vec2 eddy=at.xz+at.y*vec2(.63,-.47);
+      float twist=textureLod(wxField,eddy/1350.,max(.5,lod+2.)).b-.5;
+      p+=twist*vec3(.12,-.055,.08);
+      float n=billows(p,max(0.,lod-1.35));
       float coarse=fieldBase+nWeight*(n-.54);
       if(coarse < -(erode+.13)*.46) continue;
       vec3 q=p.zxy*3.17+vec3(.17,.39,.58);
-      float detail=billows(q,max(0.,lod+.63));
+      float detail=billows(q,max(0.,lod-.24));
       float withDetail=coarse+erode*(detail-.54);
       if(withDetail < -.0598) continue;
-      float curl=billows(q.yzx*3.64,clamp(lod+1.92,0.,4.));
+      float curl=billows(q.yzx*3.64,clamp(lod+.84,0.,4.));
       float density=withDetail+.13*(curl-.54);
+      if(density<=0.) continue;
+      float fringe=textureLod(wxField,eddy.yx/392.,max(.5,lod+3.)).b;
+      density-=.52*max(.0,.56-fringe);
       density*=smoothstep(0.,mix(.11,.035,core),h)*(1.-smoothstep(mix(.58,.8,core),1.,h));
       if(density>0.){
-        float towards=billows(p+wxSun*.048,max(0.,lod-.78));
-        float direct=clamp(.33+1.09*(n-towards)+.5*h-.79*density+.28*(detail-.5),0.,1.);
-        // Flat bases sit in their own shadow and take the cool sky fill.
-        float under=1.-smoothstep(0.,.3,h);
-        vec3 base=mix(vec3(.23,.30,.43)*(1.-.2*under*core),wxAir*.44,shade);
-        vec3 lit=mix(vec3(1.26,1.01,.78),wxAir*1.24,shade);
-        vec3 light=mix(base,lit,direct*(1.-.45*under));
-        light+=vec3(1.,.67,.35)*backlight*exp(-density*6.)*(1.-shade);
+        // Probe the same two shape octaves along the light path. A thin
+        // fringe facing the sun transmits a bright rim while a second lobe
+        // above it keeps even a sparse edge in shade.
+        float reach=min(280.,(1.-h)*wxDeck.y/max(.14,wxSun.y));
+        vec3 beam=wxSun*(reach/4740.);
+        float closeN=billows(p+beam*.27,max(0.,lod-1.35));
+        float closeD=billows(q+beam.zxy*.856,max(0.,lod-.24));
+        float farN=billows(p+beam,max(.6,lod-.5));
+        float nearMass=max(0.,fieldBase+nWeight*(closeN-.54)+erode*(closeD-.54));
+        float farMass=max(0.,fieldBase+nWeight*(farN-.54)-.08);
+        float direct=exp(-reach*(.027*nearMass+.015*farMass));
+        float rim=exp(-density*9.)*direct;
+        float under=(1.-smoothstep(.0,.45,h))*core;
+        vec3 base=mix(vec3(.18,.245,.36)*(1.+.6*h-.28*under),wxAir*.53,shade);
+        vec3 lit=mix(vec3(1.42,1.22,1.01),wxAir*1.24,shade);
+        vec3 light=mix(base,lit,direct*(.8+.2*h-.38*under));
+        light+=vec3(1.,.78,.56)*backlight*(.22+1.85*rim)*(1.-shade);
         // Fragments stay thin enough to show the light through their ends.
-        float opacity=1.-exp(-density*width*mix(.03,.047,core));
+        // The last partial ray used to draw a flat line at the march
+        // range. Dissolve those distant fragments into the actual dome.
+        float horizonFade=1.-smoothstep(12500.,25300.,t);
+        float opacity=1.-exp(-density*width*mix(.03,.047,core)*horizonFade);
         float haze=smoothstep(2600.,22500.,t);
         float w=trans*opacity;
         scatter+=w*mix(light,mix(horizon,wxAir,shade),haze);

@@ -44,7 +44,8 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
           vec2 axis, diagonal;
           float blend;
           currentAxes(rapid.xy,axis,diagonal,blend);
-          float crest = standingTrain(source.xy,axis,diagonal,blend).z;
+          float reach = textureLod(field,source.xy/156.,0.).b;
+          float crest = standingTrain(source.xy,axis,diagonal,blend,reach,0.).z;
           float energy = rapidEnergy(length(rapid.xy),rapid.z,rapid.w,0.);
           breaking = .47*smoothstep(.28,.85,energy)*smoothstep(.35,.82,crest);
           p = source.xy + (.36*rapid.xy+.065*wind)*age;

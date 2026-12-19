@@ -8,39 +8,76 @@ export function canopy(x: number, z: number) {
   )
 }
 
-// Tileable canopy. RG are the horizontal components of the crown normal,
-// B the height of the highest bough and A the projected shade beneath it.
-// Filter the normals with the colour so their contrast dies away at distance.
+// A stand is a few related trees on the same patch of favourable ground.
+// RG are the horizontal crown normal, B the highest bough, A neighbouring
+// canopy height. No shadow direction is baked into the tile.
 export function crownAtlas() {
-  const size = 512,
-    mask = size - 1,
-    data = new Uint8Array(size * size * 4)
-  data.fill(128)
-  for (let k = 0; k < data.length; k += 4) data[k + 2] = data[k + 3] = 0
+  const size = 512, mask = size - 1
+  const data = new Uint8Array(size * size * 4)
+  const at = (x: number, z: number) => 4 * ((x & mask) + (z & mask) * size)
   const rng = random(14933)
-  for (let i = 0; i < 4096; i++) {
-    const x = Math.floor(rng() * size),
-      z = Math.floor(rng() * size)
-    const r = 3.4 + rng() * 3.1,
-      peak = 0.68 + rng() * 0.32
-    const sr = Math.ceil(r) + 2
-    for (let u = -sr; u <= sr + 10; u++)
-      for (let v = -sr; v <= sr + 7; v++) {
-        const k = 4 * (((x + u) & mask) + ((z + v) & mask) * size)
-        const depth = 1 - (u - 7) ** 2 / 115 - (v - u * 0.58) ** 2 / (r * r * 1.15)
-        if (depth > 0) data[k + 3] = Math.max(data[k + 3], 255 * depth)
-        const h = peak * (1 - Math.sqrt(u * u + v * v) / (r * (0.76 + rng() * 0.30)))
-        if (h <= 0 || h * 255 < data[k + 2]) continue
-        data[k] = 128 + (118 * u) / r
-        data[k + 1] = 128 + (118 * v) / r
-        data[k + 2] = 255 * h
-      }
+  for (let i = 0; i < 512; i++) {
+    const cx = rng() * size, cz = rng() * size
+    const angle = rng() * Math.PI, c = Math.cos(angle), s = Math.sin(angle)
+    const reach = 10 + 18 * rng(), width = reach * (0.3 + 0.55 * rng())
+    const vigour = 0.70 + 0.30 * rng()
+    for (let j = 0; j < 9; j++) {
+      // One scattered tree per stand breaks up the edges of the openings.
+      const u = (2 * rng() - 1) * reach, v = (2 * rng() - 1) * width
+      const x = Math.floor(j ? cx + c * u - s * v : rng() * size)
+      const z = Math.floor(j ? cz + s * u + c * v : rng() * size)
+      const r = 3.3 + 4.3 * rng(), sr = Math.ceil(r)
+      const peak = vigour * (0.78 + 0.22 * rng())
+      const spread = 1 + 0.42 * rng()
+      for (let b = -sr; b <= sr; b++)
+        for (let a = -sr; a <= sr; a++) {
+          const radius = Math.sqrt((a * c + b * s) ** 2 + ((b * c - a * s) * spread) ** 2)
+          const t = 1 - radius / (r * (0.82 + 0.18 * rng()))
+          if (t <= 0) continue
+          // Concave-bell spire profile sharpens spruce peaks and deepens inter-crown pockets.
+          const h = 255 * peak * Math.pow(t, 1.18)
+          const k = at(x + a, z + b) + 2
+          if (h > data[k]) data[k] = h
+        }
+    }
+  }
+
+  // Average the surrounding crowns over a 17-texel window. Rolling sums
+  // wrap through both edges so clumps crossing a repeat have no seam.
+  const rows = new Uint16Array(size * size)
+  const height = (x: number, z: number) => data[at(x, z) + 2]
+  const radius = 8, span = 2 * radius + 1
+  for (let z = 0; z < size; z++) {
+    let sum = 0
+    for (let x = -radius; x < radius; x++) sum += height(x, z)
+    for (let x = 0; x < size; x++) {
+      sum += height(x + radius, z)
+      rows[z * size + x] = sum
+      sum -= height(x - radius, z)
+    }
+  }
+  for (let x = 0; x < size; x++) {
+    const row = (z: number) => rows[(z & mask) * size + x]
+    let sum = 0
+    for (let z = -radius; z < radius; z++) sum += row(z)
+    for (let z = 0; z < size; z++) {
+      sum += row(z + radius)
+      const k = at(x, z)
+      const dx = height(x - 1, z) - height(x + 1, z)
+      const dz = height(x, z - 1) - height(x, z + 1)
+      const gain = 127.5 / Math.sqrt(dx * dx + dz * dz + 52 * 52)
+      data[k] = Math.round(127.5 + dx * gain)
+      data[k + 1] = Math.round(127.5 + dz * gain)
+      data[k + 3] = Math.min(255, 2.4 * sum / (span * span))
+      sum -= row(z - radius)
+    }
   }
   const t = new T.DataTexture(data, size, size)
   t.wrapS = t.wrapT = T.RepeatWrapping
   t.generateMipmaps = true
   t.minFilter = T.LinearMipmapLinearFilter
   t.magFilter = T.LinearFilter
+  t.anisotropy = 8
   t.needsUpdate = true
   return t
 }

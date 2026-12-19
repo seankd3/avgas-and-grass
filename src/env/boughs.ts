@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { random } from '../land'
-import { closeAtlas, scarRect, tile } from './flora/atlas'
+import { atlasHeight, atlasWidth, crownHeight, crownWidth, gutter, row, sprayRow, stride, topRow } from './crowns'
+import { closeAtlas, needles, scarRect, shrub, tile, tuft } from './flora/atlas'
 import { treeForm } from './flora/treeForm'
 
 // Each row is a family of silhouettes. Width is crown diameter / height.
@@ -33,18 +34,17 @@ function line(c: Context, x: number, y: number, u: number, v: number, w: number,
   c.stroke()
 }
 
-// A single branch runs out from the left edge. Secondary shoots hang from
-// the spruce boughs and fork upwards on the broadleaves.
+// A single branch runs out from the left edge.
 function spray(c: Context, tile: number) {
+  if (tile < 2) return needles(c, tile === 1, true)
   const rng = random(924 + tile)
-  const leafy = tile >= 2
-  const bark = leafy ? '#65513b' : '#463932'
+  const bark = '#65513b'
   let x = 0,
     y = 256
   for (let i = 1; i <= 32; i++) {
     const t = i / 32,
       u = 452 * t,
-      v = 256 + (leafy ? -85 : 55) * Math.sin(t * 2.65) + rng() * 7
+      v = 256 - 85 * Math.sin(t * 2.65) + rng() * 7
     line(c, x, y, u, v, 2 + 9 * (1 - t), bark)
     x = u
     y = v
@@ -52,7 +52,7 @@ function spray(c: Context, tile: number) {
     for (const side of [-1, 1]) {
       const len = (0.3 + 0.7 * rng()) * (1 - t * 0.9)
       const dx = len * (45 + rng() * 97),
-        dy = side * len * (side > 0 && !leafy ? 217 : 157)
+        dy = side * len * 157
       line(c, x, y, x + dx, y + dy, 2.5, bark)
       const light = 12 + t * 6 + rng() * 13 + (side < 0 ? 6 : 0)
       for (let j = 0; j < 12; j++) {
@@ -61,92 +61,51 @@ function spray(c: Context, tile: number) {
           b = y + dy * f
         const endX = a + 9 + rng() * 38,
           endY = b + (rng() - 0.43) * 78
-        line(c, a, b, endX, endY, 1.6, leafy ? bark : '#303e2e')
-        if (leafy) {
-          for (let k = 0; k < 6; k++) {
-            c.fillStyle =
-              'hsl(' +
-              (tile === 2 ? 55 + rng() * 23 : 69 + rng() * 22) +
-              ' 37% ' +
-              (light + 3 + rng() * 14) +
-              '%)'
-            c.beginPath()
-            c.ellipse(
-              endX + rng() * 26 - 13,
-              endY + rng() * 32 - 16,
-              3 + rng() * 4,
-              7 + rng() * 6,
-              rng() * 3,
-              0,
-              Math.PI * 2,
-            )
-            c.fill()
-          }
-        } else {
+        line(c, a, b, endX, endY, 1.6, bark)
+        for (let k = 0; k < 6; k++) {
+          c.fillStyle =
+            'hsl(' +
+            (tile === 2 ? 55 + rng() * 23 : 69 + rng() * 22) +
+            ' 37% ' +
+            (light + 3 + rng() * 14) +
+            '%)'
           c.beginPath()
-          c.lineWidth = 2.5
-          c.strokeStyle = 'hsl(' + (tile ? 118 : 97) + ' 18% ' + (light + f * 6 + rng() * 7) + '%)'
-          for (let k = 0; k < 16; k++) {
-            const s = rng(),
-              px = a + (endX - a) * s,
-              py = b + (endY - b) * s
-            c.moveTo(px, py)
-            c.lineTo(px + rng() * 14 - 3, py + rng() * 23 - 11)
-          }
-          c.stroke()
+          c.ellipse(
+            endX + rng() * 26 - 13,
+            endY + rng() * 32 - 16,
+            3 + rng() * 4,
+            7 + rng() * 6,
+            rng() * 3,
+            0,
+            Math.PI * 2,
+          )
+          c.fill()
         }
       }
     }
   }
 }
 
-function understory(c: Context, tile: number) {
-  const rng = random(448 + tile)
-  const stems = tile === 1 ? 99 : tile === 2 ? 38 : 13
-  for (let i = 0; i < stems; i++) {
-    const x = 47 + rng() * 418,
-      y = 38 + Math.abs(x - 256) * 0.8 + rng() * 246
-    const base = x + (256 - x) * rng() * 0.55
-    const flower = tile === 3 && i % 2 === 0
-    const hue = tile === 2 ? (i % 3 ? 27 + rng() * 28 : 348 + rng() * 22) : 49 + rng() * 27
-    const tone = 12 + rng() * 18
-    if (tile === 1) {
-      // Bent blades of sedge, paler where the seed heads catch the light.
-      c.fillStyle = 'hsl(' + hue + ' 25% ' + (tone + 16) + '%)'
-      c.beginPath()
-      c.moveTo(base - 2, 512)
-      c.quadraticCurveTo(base, y, x, y)
-      c.quadraticCurveTo(base + 4, y, base + 2, 512)
-      c.fill()
-      if (i % 9 === 0) {
-        const tip = x + (x - base) * 0.14
-        line(c, x, y, tip, y - 21, 3, '#ac925d')
-        c.fillStyle = '#d8caa5'
-        c.beginPath()
-        c.ellipse(tip, y - 22, 5, 11, (x - base) * 0.006, 0, Math.PI * 2)
-        c.fill()
-      }
-      continue
-    }
-    line(c, base, 512, x, y, 3, '#615238')
-    for (let j = 0; j < 18; j++) {
-      const t = j / 18,
-        u = x + (1 - t) * (base - x),
-        v = 512 + (y - 512) * t
-      const bloom = flower && t > 0.67
-      c.fillStyle = bloom ? (j % 3 ? '#d84e94' : '#ec93b5') : `hsl(${hue} ${tile === 2 ? 54 : 32}% ${tone + t * 22 + rng() * 7}%)`
-      c.beginPath()
-      c.ellipse(
-        u + ((j % 2) * 2 - 1) * (bloom ? 5 : 10),
-        v,
-        bloom ? 6 : 3 + rng() * 5,
-        bloom ? 7 : 12 + rng() * 11,
-        ((j % 2) * 2 - 1) * (0.6 + rng() * 0.75),
-        0,
-        Math.PI * 2,
-      )
-      c.fill()
-    }
+// The plot cards extend the walking vegetation out to 285 m. Reuse its
+// species artwork at a different seed so the two layers agree in scale.
+function understory(c: Context, cell: number) {
+  const rng = random(448 + cell)
+  c.beginPath()
+  c.rect(0, 0, 512, 512)
+  c.clip()
+  // The same plot footprint can hold a tall willow or two shorter
+  // tussocks. Keep the original roots and the full shoreline clearance.
+  if (cell === 1) {
+    c.translate(28, 240)
+    c.scale(228 / 512, 272 / 512)
+    tuft(c, rng, true)
+    c.translate(512, 0)
+    tuft(c, rng, false)
+  } else {
+    const inset = cell === 2 ? 50 : 112
+    c.translate(0, inset)
+    c.scale(1, 1 - inset / 512)
+    shrub(c, rng, cell === 2 ? tile.dwarf : tile.fireweed)
   }
 }
 
@@ -235,8 +194,14 @@ class Branches {
     tint: T.Color,
     sides = 7,
     surface: number = tile.bark,
+    widthRatio = 1,
   ) {
-    const axis = top.clone().sub(base).normalize()
+    // Transverse branches need round sections after the instance is
+    // stretched to tree height. Build in crown-width units, then undo
+    // that stretch on the vertices and its inverse on the normals.
+    const axis = top.clone().sub(base)
+    axis.y /= widthRatio
+    axis.normalize()
     const s = new V().crossVectors(axis, new V(0, 0, 1)).normalize(),
       t = new V().crossVectors(axis, s)
     const ring = (i: number) =>
@@ -247,12 +212,16 @@ class Branches {
     for (let i = 0; i < sides; i++) {
       const a = ring(i),
         b = ring(i + 1)
+      const pa = a.clone().setY(a.y * widthRatio)
+      const pb = b.clone().setY(b.y * widthRatio)
+      a.y /= widthRatio
+      b.y /= widthRatio
       this.quad(
         [
-          base.clone().addScaledVector(a, radius),
-          base.clone().addScaledVector(b, radius),
-          top.clone().addScaledVector(b, taper),
-          top.clone().addScaledVector(a, taper),
+          base.clone().addScaledVector(pa, radius),
+          base.clone().addScaledVector(pb, radius),
+          top.clone().addScaledVector(pb, taper),
+          top.clone().addScaledVector(pa, taper),
         ],
         [a, b, b, a],
         surface,
@@ -285,6 +254,8 @@ function prototype(
   atlas: (tone: number) => HTMLCanvasElement,
   sides: Context[],
   overhead: Context,
+  layer: Context,
+  spraySize: number,
 ) {
   const tree = new Branches()
   const spruce = kind === 'white' || kind === 'black',
@@ -292,15 +263,15 @@ function prototype(
     dead = kind === 'snag'
   const shrub = kind === 'alder' || kind === 'willow'
   const pale = kind === 'birch' || kind === 'aspen'
-  const bark = new T.Color(pale ? 0x938676 : dead ? 0xaab3be : 0x847769)
+  const bark = new T.Color(pale ? 0xb3ac9e : dead ? 0xaab3be : 0x847769)
   // Separate the close-up detail stream from the original projection seed.
   const detail = random(12345 + 19 * id)
   // Shelves get their own stream so the bough geometry never changes.
   const shelves = random(8191 + 31 * id)
-  const upper: (() => void)[] = []
   const radius = (shrub ? 0.019 : 0.009) / species[kind].width
   const { limbs, boughs, marks } = treeForm(kind, id, radius, species[kind].width)
   const skin = pale || dead ? tile.paper : tile.bark
+  const branchRatio = spruce || pale ? species[kind].width : 1
   // Aspen bark is the grey of weathered paper, birch nearly white.
   const bole = new T.Color(dead ? 0xb8c3cf : kind === 'aspen' ? 0xc2c4b6 : pale ? 0xfff9ef : 0xc9bfb2)
   for (const { points, radii, sides, dark } of limbs)
@@ -357,15 +328,23 @@ function prototype(
       for (let i = 1; i < points.length; i++) {
         const [a, b] = [points[i - 1], points[i]]
         const low = a[1] < 0.4
-        line(
-          side,
-          128 + (a[0] * dx + a[2] * dz) * 256,
-          (1 - a[1]) * 512,
-          128 + (b[0] * dx + b[2] * dz) * 256,
-          (1 - b[1]) * 512,
-          (radii[i - 1] + radii[i]) * (low ? 230 : 160),
-          dead ? (low ? '#777671' : '#a5aab2') : pale ? (kind === 'aspen' ? '#85aeb8' : low ? '#7faab0' : '#7398a4') : low ? '#584537' : '#534739',
-        )
+        // A constant-width stroke turns the upper half of a spruce
+        // into a pole. Taper the projection with its real branch radii.
+        const x0 = 128 + (a[0] * dx + a[2] * dz) * 256, y0 = (1 - a[1]) * 512
+        const x1 = 128 + (b[0] * dx + b[2] * dz) * 256, y1 = (1 - b[1]) * 512
+        if (spruce) {
+          const w0 = radii[i - 1] * 186, w1 = radii[i] * 186
+          side.beginPath()
+          side.moveTo(x0 - w0, y0)
+          side.lineTo(x0 + w0, y0)
+          side.lineTo(x1 + w1, y1)
+          side.lineTo(x1 - w1, y1)
+          side.fillStyle = low ? '#584537' : '#534739'
+          side.fill()
+        } else {
+          line(side, x0, y0, x1, y1, (radii[i - 1] + radii[i]) * (low ? 230 : 160),
+            dead ? (low ? '#777671' : '#a5aab2') : pale ? (kind === 'aspen' ? '#85aeb8' : low ? '#7faab0' : '#7398a4') : low ? '#584537' : '#534739')
+        }
       }
   })
   boughs.forEach(({ start: from, angle, t, length, rise, spread, shade, slump, bare, cone }) => {
@@ -377,8 +356,12 @@ function prototype(
     if (bare) {
       const elbow = start.clone().lerp(end, 0.54).addScaledVector(radial, 0.035)
       elbow.y -= detail() * 0.011
-      tree.stem(start, elbow, 0.0038, 0.0021, bark, 3, skin)
-      tree.stem(elbow, end, 0.0021, 0.0005, bark, 3, skin)
+      if (spruce) {
+        const bend = 0.029 * Math.sin(angle * 4.2)
+        elbow.add(new V(-radial.z * bend, -0.007, radial.x * bend))
+      }
+      tree.stem(start, elbow, spruce ? 0.0052 : 0.0038, 0.0021, bark, 3, skin, branchRatio)
+      tree.stem(elbow, end, 0.0021, 0.0005, bark, 3, skin, branchRatio)
       tree.stem(
         elbow,
         elbow.clone().add(new V(-radial.z * 0.09, -0.02, radial.x * 0.09)),
@@ -387,6 +370,7 @@ function prototype(
         bark,
         3,
         skin,
+        branchRatio,
       )
       sides.forEach((side, face) => {
         const [dx, dz] = axes[face]
@@ -412,14 +396,18 @@ function prototype(
     const shelf = spruce && shelves() < 0.28 + 0.62 * t
     const lift = shelf ? 1.15 : 0.85
     if (spruce) {
-      fork.y -= spread * slump
       const needle = sparse ? tile.black : tile.white
-      // Fold the leader at the low point. Two pendant shoots grow out
-      // of the elbow on opposite sides, each below the central ridge.
-      const span = across.clone().multiplyScalar(length * 0.46)
-      span.y = spread * 0.69
-      const inner = span.clone().multiplyScalar(0.52)
-      const outer = span.clone().multiplyScalar(0.61)
+      // The rachis bows under its old needles before the new growth
+      // turns up at the tip. A small sideways bend breaks radial rows.
+      const roll = Math.sin(angle * 3.7 + t * 19)
+      fork.y -= spread * slump * .53
+      fork.addScaledVector(across, length * .09 * roll)
+      const span = across.clone().multiplyScalar(length * (.43 + .06 * roll))
+      span.y = spread * .66 * roll
+      const left = normal.clone().addScaledVector(across, -.58).normalize()
+      const right = normal.clone().addScaledVector(across, .58).normalize()
+      const inner = span.clone().multiplyScalar(.68)
+      const outer = span.clone().multiplyScalar(.54)
       tree.quad(
         [
           start.clone().sub(inner),
@@ -427,7 +415,7 @@ function prototype(
           fork.clone().add(span),
           start.clone().add(inner),
         ],
-        [normal],
+        [left, left, right, right],
         needle,
         color,
         1.65 * lift,
@@ -440,36 +428,59 @@ function prototype(
           end.clone().add(outer),
           fork.clone().add(span),
         ],
-        [normal],
+        [left, left, right, right],
         needle,
         color.clone().multiplyScalar(1.65 * lift),
         1.21,
         [0.52, 0.01, 0.99, 0.99],
       )
+      // Cross the ridge with one young ascending shoot and one older
+      // pendant shoot. Roll their transverse axes around the shoot in
+      // physical space so at least one fan reads from below or end-on.
+      const sunward = roll > 0 ? 1 : -1
       for (const side of [-1, 1]) {
-        const joint = start.clone().lerp(fork, 0.47 + detail() * 0.48)
-        const droop = joint
-          .clone()
-          .lerp(end, 0.52 + 0.32 * detail())
-          .addScaledVector(across, side * length * (0.21 + detail() * 0.22))
-        droop.y -= spread * (0.48 + detail() * 0.59)
-        const fan = across.clone().multiplyScalar(length * 0.18)
-        fan.y = side * spread * 0.68
-        const n = normal
-          .clone()
-          .addScaledVector(across, side * 0.76)
-          .normalize()
+        const young = side === sunward
+        const joint = start.clone().lerp(fork, .25 + detail() * .69)
+        const tip = joint.clone().lerp(end, .45 + .32 * detail())
+          .addScaledVector(across, side * length * (.17 + detail() * .2))
+        tip.y += spread * (young ? .46 + detail() * .82 : -.53 - detail() * .65)
+        tip.y = Math.min(1, Math.max(.008, tip.y))
+        const shoot = tip.clone().sub(joint)
+        shoot.y /= branchRatio
+        const tangent = new V(-shoot.z, 0, shoot.x).normalize()
+        const up = shoot.clone().cross(tangent).normalize().negate()
+        const tilt = side * (young ? 1.12 + .36 * detail() : .55 + .46 * detail())
+        const fan = tangent.multiplyScalar(Math.cos(tilt)).addScaledVector(up, Math.sin(tilt))
+        fan.multiplyScalar(length * (.26 + .13 * detail()))
+        fan.y *= branchRatio
+        const root = fan.clone().multiplyScalar(.86)
+        // Draw back a shoot near the perimeter, leaving both sides
+        // of its fan in the same envelope as the older boughs.
+        const radius = Math.max(
+          Math.hypot(tip.x + fan.x, tip.z + fan.z),
+          Math.hypot(tip.x - fan.x, tip.z - fan.z),
+        )
+        if (radius > .51) {
+          const inward = (.51 - Math.hypot(joint.x, joint.z)) / (radius - Math.hypot(joint.x, joint.z))
+          tip.lerp(joint, 1 - inward)
+          fan.multiplyScalar(inward)
+        }
+        const room = Math.min(1.008 - tip.y, tip.y + .02)
+        if (Math.abs(fan.y) > room) fan.multiplyScalar(room / Math.abs(fan.y))
+        const n = normal.clone().addScaledVector(across, side * .86)
+        n.y += young ? .48 : -.39
+        n.normalize()
         tree.quad(
           [
-            joint.clone().sub(fan),
-            droop.clone().sub(fan),
-            droop.clone().add(fan),
-            joint.clone().add(fan),
+            joint.clone().sub(root),
+            tip.clone().sub(fan),
+            tip.clone().add(fan),
+            joint.clone().add(root),
           ],
           [normal, n, n, normal],
           needle,
-          color.clone().multiplyScalar(1.25),
-          0.68,
+          color.clone().multiplyScalar(young ? 1.27 : .98),
+          young ? 1.35 : .89,
         )
       }
       if (cone) {
@@ -498,8 +509,8 @@ function prototype(
         .addScaledVector(across, (detail() - 0.5) * 0.059)
       elbow.y -= rise * 0.028
       const r = radius * (0.17 + 0.09 * (1 - t)) * (shrub ? 1.85 : 1)
-      tree.stem(start, elbow, r, r * 0.64, bark, 4, skin)
-      tree.stem(elbow, fork, r * 0.69, r * 0.26, bark, 3, skin)
+      tree.stem(start, elbow, r, r * 0.64, bark, 4, skin, branchRatio)
+      tree.stem(elbow, fork, r * 0.69, r * 0.26, bark, 3, skin, branchRatio)
       // Distinct forks, each with its own orientation, catch light between
       // clusters instead of intersecting two full-width planes at the trunk.
       for (let j = -1; j <= 1; j++) {
@@ -565,96 +576,182 @@ function prototype(
         }
       }
     }
+    // Each half of the conifer layer projects a different sector from
+    // the trunk outwards. A projected shoot starts on the bole even if
+    // the camera passes behind that sector. Keep its real branch height.
+    if (spruce) {
+      // Project two actual segments instead of shearing a single
+      // image into a tall wedge. Preserve breadth end-on by turning the
+      // transverse axis normal to the branch in world units. This also
+      // keeps near-vertical sprays from collapsing into a single streak.
+      const paint = (ctx: Context, x: number, y: number, w: number, h: number,
+                     extent: number, tone: number) => {
+        const size = Math.hypot(w, h / branchRatio)
+        if (size < .0001) return
+        const cross = extent / size * (w < 0 ? -1 : 1)
+        ctx.save()
+        ctx.transform(w, h, -h * cross / branchRatio, w * cross * branchRatio, x, y)
+        ctx.drawImage(atlas(tone), projection * spraySize, 0, spraySize, spraySize, 0, -.5, 1, 1)
+        ctx.restore()
+      }
+      const tipTaper = sparse ? 1 - 0.52 * Math.max(0, (y - 0.82) / 0.18) ** 1.25 : 1
+      const margin = sparse ? 0.88 * tipTaper : 1
+      const breadth = Math.min(length, spread * 2.35 / branchRatio) * (sparse ? 0.78 * (0.62 + 0.38 * tipTaper) : 1)
+      const drop = y - fork.y
+      const tone = shelf ? (sparse ? 1.16 : 1.48) : (sparse ? .80 : .95)
+      const py = sparse ? 0.035 + 0.94 * (1 - y) : 1 - y
+      const span = length * margin * Math.sign(radial.x) * (.49 + .51 * Math.abs(radial.x))
+      layer.save()
+      layer.translate(48, 96 * py)
+      layer.scale(96, 96)
+      paint(layer, 0, 0, span * .63, drop, breadth * .82, .7)
+      paint(layer, span * .41, drop * .85, span * .59, -rise - drop * .85, breadth * .78, tone)
+      layer.restore()
+      sides.forEach((ctx, face) => {
+        const [dx, dz] = axes[face]
+        const along = radial.x * dx + radial.z * dz
+        const across = radial.x * dz - radial.z * dx
+        const elbow = ((fork.x - start.x) * dx + (fork.z - start.z) * dz) * margin
+        const span = length * along * margin
+        const fan = length * across * .28 * margin
+        ctx.save()
+        ctx.translate(128 + (start.x * dx + start.z * dz) * 256 * (sparse ? 0.9 : 1), py * 512)
+        ctx.scale(256, 512)
+        // Paired laterals open to either side of the stem when viewed
+        // down the branch. Preserve the lit outer shoot above the bow.
+        paint(ctx, 0, 0, elbow * 1.28 - fan, drop * 1.28 + spread * .39, breadth, .7)
+        paint(ctx, elbow * .48, drop * .51, span - elbow * .48 + fan, -rise - drop * .51, breadth * .87, tone)
+        ctx.restore()
+      })
+    } else if (radial.z > -0.12) {
+      // Hardwood leaves grow on the outer forks away from the trunk.
+      const u = 0.5 + (start.x + radial.x * length * 0.5) * 1.15
+      const v = (0.98 - end.y) / 0.7
+      layer.save()
+      layer.translate(96 * u, 96 * v)
+      layer.transform(96 * length * 1.16 * Math.sign(radial.x), -96 * spread * .38, 0, 96 * spread * 2.3, 0, 0)
+      layer.drawImage(atlas(1), projection * spraySize, 0, spraySize, spraySize, -0.5, -0.5, 1, 1)
+      layer.restore()
+    }
     // Project the same boughs in every view, preserving the fork heights
     // through a turn. A spray seen end-on still has some breadth.
-    for (let face = 0; face <= sides.length; face++) {
+    for (let face = spruce ? sides.length : 0; face <= sides.length; face++) {
       const ctx = sides[face] ?? overhead
       ctx.save()
       if (ctx !== overhead) {
         const [dx, dz] = axes[face]
         const along = radial.x * dx + radial.z * dz
         ctx.translate(128 + (start.x * dx + start.z * dz) * 256, (1 - y) * 512)
-        if (spruce) {
-          // Include the pendant shoots on both sides of the main bough.
-          // A single thin leader disappears almost completely in the mips.
-          const span = length * (0.46 + 0.54 * Math.abs(along)) * Math.sign(along)
-          const drop = spread * (0.4 + slump) - rise
-          ctx.transform(256 * span, 512 * drop, -64 * span, 2048 * spread, 0, 0)
-        } else {
-          // Leaf clusters grow on the outer forks. Keep their breadth
-          // when looking straight down a branch instead of making a fan
-          // of long streaks that all meet at the trunk.
-          const lateral = length * along
-          const half = Math.min(0.15, length * 0.48)
-          const tilt = Math.min(spread * 0.57, rise * 0.72)
-          ctx.translate(256 * (lateral * 0.66 - half), -512 * (rise - tilt / 2 - spread * 0.14))
-          ctx.transform(512 * half, -512 * tilt, 36 * lateral, 576 * spread, 0, 0)
-        }
+        // Leaf clusters grow on the outer forks. Keep their breadth
+        // when looking straight down a branch instead of making a fan
+        // of long streaks that all meet at the trunk.
+        const lateral = length * along
+        const half = Math.min(0.15, length * 0.48)
+        const tilt = Math.min(spread * 0.57, rise * 0.72)
+        ctx.translate(256 * (lateral * 0.66 - half), -512 * (rise - tilt / 2 - spread * 0.14))
+        ctx.transform(512 * half, -512 * tilt, 36 * lateral, 576 * spread, 0, 0)
       } else {
         ctx.translate(64 + start.x * 128, 64 + start.z * 128)
         ctx.rotate(angle)
-        ctx.scale(128 * length, 256 * length)
+        // Look down onto exposed forks, not a solid disk of leaves
+        // centred on the stem. Tip clusters follow the same outer twigs
+        // as the side projection, with gaps between neighbouring leaders.
+        if (spruce) {
+          const fan = .82 + .37 * Math.cos(angle + t * 7.)
+          ctx.transform(128 * length, 0, 26 * length * Math.sin(angle), 128 * length * fan, 0, 0)
+        } else {
+          const half = Math.min(.16, length * .43)
+          ctx.translate(128 * (length * .66 - half), 0)
+          ctx.scale(256 * half, 128 * Math.min(.39, length * 1.35))
+        }
       }
       ctx.globalAlpha = 0.89 + 0.11 * t
-      if (spruce && ctx !== overhead) {
-        // Shade the whole bough, then light its upper shoots once every
-        // tier is in place. Painting atop the existing coverage keeps the
-        // silhouette and alpha identical to the single pass.
-        ctx.drawImage(atlas(0.7), projection * 64, 0, 64, 64, 0, -0.5, 1, 1)
-        const m = ctx.getTransform(),
-          alpha = ctx.globalAlpha
-        upper.push(() => {
-          ctx.setTransform(m)
-          ctx.globalAlpha = alpha
-          ctx.drawImage(atlas(shelf ? 1.55 : 0.95), projection * 64, 0, 64, 32, 0, -0.5, 1, 0.5)
-        })
-      } else ctx.drawImage(atlas(spruce ? (shelf ? 1.1 : 0.85) : 1), projection * 64, 0, 64, 64, 0, -0.5, 1, 1)
+      // Exposed high forks sit above darker, older growth. The same
+      // group of leaves receives that value on all four side views.
+      const tone = spruce ? (shelf ? (sparse ? 1.16 : 1.48) : .7) : end.y < .68 ? .7 : end.y > .89 ? 1.55 : 1
+      ctx.drawImage(atlas(tone), projection * spraySize, 0, spraySize, spraySize, 0, -.5, 1, 1)
       ctx.restore()
     }
   })
-  for (const side of sides) {
-    side.save()
-    side.globalCompositeOperation = 'source-atop'
-  }
-  for (const draw of upper) draw()
-  for (const side of sides) side.restore()
   return tree.geometry()
 }
 
-export function treeModels() {
+export function treeModels(highDetail = false) {
+  const scale = highDetail ? 2 : 1
+  const spraySize = 64 * scale
   const atlas = branchAtlas()
   // Filter the original artwork before shrinking it down to a few texels.
   // Direct Canvas2D minification otherwise drops entire rows of needles.
-  const sprays = sheet(256, 64)
+  const sprays = sheet(4 * spraySize, spraySize)
   sprays.imageSmoothingQuality = 'high'
-  sprays.drawImage(atlas, 0, 0, 2048, 512, 0, 0, 256, 64)
+  sprays.drawImage(atlas, 0, 0, 2048, 512, 0, 0, 4 * spraySize, spraySize)
   // Copies of the sprays scaled in linear light. Canvas filters act on
   // sRGB values, so convert the factor first.
   const tones = new Map([[1, sprays.canvas]])
   const tone = (linear: number) => {
     let copy = tones.get(linear)
     if (!copy) {
-      const c = sheet(256, 64)
+      const c = sheet(4 * spraySize, spraySize)
       c.filter = 'brightness(' + linear ** (1 / 2.2) + ')'
       c.drawImage(sprays.canvas, 0, 0)
       tones.set(linear, (copy = c.canvas))
     }
     return copy
   }
-  const views = sheet(2048, 1152)
+  const views = sheet(atlasWidth * scale, atlasHeight * scale)
+  const width = crownWidth * scale, height = crownHeight * scale
   const models: T.BufferGeometry[] = []
   for (const kind of Object.keys(species) as Kind[]) {
     const { start, count } = species[kind]
     for (let id = start; id < start + count; id++) {
       const sides = axes.map(() => {
-        const side = sheet(96, 192)
-        side.scale(96 / 256, 192 / 512)
+        const side = sheet(width, height)
+        side.scale(width / 256, height / 512)
         return side
       })
-      const top = sheet(128, 128)
-      models[id] = prototype(kind, id, tone, sides, top)
-      sides.forEach(({ canvas }, face) => views.drawImage(canvas, id * 128 + 16, face * 256 + 32))
-      views.drawImage(top.canvas, id * 128 + 16, 1040, 96, 96)
+      const top = sheet(width, width)
+      top.scale(width / 128, width / 128)
+      // Retain the full vertical frequency of the branch layer. It spans
+      // the whole spruce, so a square cell stretched the sprays twofold.
+      const layer = sheet(width, height)
+      layer.scale(width / 96, height / 96)
+      models[id] = prototype(kind, id, tone, sides, top, layer, spraySize)
+      // Only the hardwood tangent layer needs a feathered perimeter.
+      // Black spruce upper clubs get a subtle margin fade so tips never
+      // clip squarely against the cell borders into blocky spears.
+      if (id >= species.birch.start) {
+        const fade = layer.createRadialGradient(48, 48, 28, 48, 48, 48)
+        fade.addColorStop(0, '#fff')
+        fade.addColorStop(1, 'transparent')
+        layer.globalCompositeOperation = 'destination-in'
+        layer.fillStyle = fade
+        layer.fillRect(0, 0, 96, 96)
+      } else if (id >= species.black.start) {
+        const soften = (ctx: Context, w: number, h: number) => {
+          ctx.save()
+          ctx.globalCompositeOperation = 'destination-in'
+          const topFade = ctx.createLinearGradient(0, 0, 0, h * 0.06)
+          topFade.addColorStop(0, 'transparent')
+          topFade.addColorStop(1, '#fff')
+          ctx.fillStyle = topFade
+          ctx.fillRect(0, 0, w, h)
+          const sideFade = ctx.createLinearGradient(0, 0, w, 0)
+          sideFade.addColorStop(0, 'transparent')
+          sideFade.addColorStop(0.06, '#fff')
+          sideFade.addColorStop(0.94, '#fff')
+          sideFade.addColorStop(1, 'transparent')
+          ctx.fillStyle = sideFade
+          ctx.fillRect(0, 0, w, h)
+          ctx.restore()
+        }
+        soften(layer, 96, 96)
+        for (const side of sides) soften(side, 256, 512)
+      }
+      const x = (id * stride + gutter) * scale
+      views.drawImage(layer.canvas, x, (sprayRow + gutter) * scale)
+      sides.forEach(({ canvas }, face) =>
+        views.drawImage(canvas, x, (face * row + gutter) * scale))
+      views.drawImage(top.canvas, x, (topRow + gutter) * scale)
     }
   }
   const branches = new T.CanvasTexture(atlas),
@@ -688,23 +785,23 @@ export function groundModels() {
       const dx = Math.cos(angle),
         dz = Math.sin(angle)
       const out = new V(dx, 0, dz)
-      const edge = new V(-dz, 0, dx).multiplyScalar(mat ? 0.63 : blades ? 0.54 : 0.47)
+      const edge = new V(-dz, 0, dx).multiplyScalar(mat ? 0.56 : blades ? 0.54 : 0.47)
       const plume = id === tile.fireweed
-      const base = out.clone().multiplyScalar(mat ? -0.23 : plume ? 0.12 : 0.04)
-      const top = out.clone().multiplyScalar(mat ? 0.42 : plume ? 0.16 : 0.12 + i * 0.115)
+      const base = out.clone().multiplyScalar(mat ? -0.18 : 0.02 + i * 0.035)
+      const top = out.clone().multiplyScalar(mat ? 0.32 : plume ? 0.16 : 0.11 + i * 0.09)
       top.y = 1 - (plume ? 0.09 : 0.15) * (i % 3)
-      const crown = edge.clone().multiplyScalar(mat ? 1 : blades ? 1.08 : 1.16)
-      if (!mat) edge.multiplyScalar(plume ? 0.88 : 0.71)
+      const crown = edge.clone().multiplyScalar(mat ? 1 : blades ? 1.08 : 1.03)
+      if (!mat) edge.multiplyScalar(blades ? 0.77 : 0.94)
       plant.quad(
         [
           base.clone().sub(edge),
           base.clone().add(edge),
-          top.clone().add(crown),
-          top.clone().sub(crown),
+          top.clone().add(crown).setY(top.y * (i % 2 ? 0.78 : 1)),
+          top.clone().sub(crown).setY(top.y * (i % 2 ? 1 : 0.81)),
         ],
         [new V(dx * (mat ? 0.39 : 1), 1, dz * (mat ? 0.39 : 1)).normalize()],
         id,
-        new T.Color().setScalar(mat ? 0.53 : 0.92),
+        new T.Color().setScalar(mat ? 0.72 : 0.92),
       )
     }
     return plant.geometry()
@@ -747,24 +844,110 @@ export function groundModels() {
     grass.indices.push(start, start + 1, start + 2, start + 2, start + 1, start + 3, start + 2, start + 3, start + 4)
   }
   cover.push(grass.geometry())
-  log.stem(new V(-0.5, 0, 0), new V(0.5, 0, 0), 0.031, 0.019, new T.Color(0.69, 0.62, 0.56))
-  // Trade one broken branch for three low pads along the upper bark.
-  for (let j = 0; j < 3; j++) {
-    const x = j * 0.26 - 0.31
-    const h = 0.029 - 0.004 * j
-    log.quad(
-      [new V(x - 0.13, h, -h), new V(x + 0.08, h, -h),
-       new V(x + 0.11, h + 0.02, h), new V(x - 0.1, h + 0.02, h)],
-      [new V(0, 1, 0)], tile.moss, new T.Color(0.87, 0.91, 0.55),
-    )
-    log.stem(
-      new V(x, 0, 0),
-      new V(x + 0.1, 0.05 + 0.04 * Math.sin(j * 7), 0.13 * Math.cos(j * 5)),
-      0.012,
-      0.004,
-      new T.Color(0.49, 0.45, 0.39),
-      3,
-    )
+
+  // A flattened underside keeps bark in the duff as the scatterer
+  // rolls each log about its long axis. Stagger the exposed fibres.
+  const rings = [
+    [
+      new V(-0.45, 0.061, 0.009),
+      new V(-0.485, 0.017, 0.052),
+      new V(-0.5, -0.035, 0.029),
+      new V(-0.49, -0.031, -0.036),
+      new V(-0.468, 0.028, -0.046),
+    ],
+    [
+      new V(-0.231, 0.032, 0.002),
+      new V(-0.18, 0.009, 0.032),
+      new V(-0.257, -0.026, 0.018),
+      new V(-0.22, -0.026, -0.021),
+      new V(-0.195, 0.012, -0.028),
+    ],
+    [
+      new V(0.498, 0.024, -0.003),
+      new V(0.422, 0.006, 0.021),
+      new V(0.495, -0.02, 0.011),
+      new V(0.455, -0.019, -0.016),
+      new V(0.464, 0.009, -0.023),
+    ],
+  ]
+  const radial = rings.map((ring) => ring.map((p) => new V(0, p.y, p.z).normalize()))
+  const bark = new T.Color(1.72, 1.57, 1.42)
+  const grain = new T.Color(0.49, 0.32, 0.18)
+  for (let i = 0; i < 2; i++)
+    for (let j = 0; j < 5; j++) {
+      const k = (j + 1) % 5
+      const tint = bark.clone().multiplyScalar([1.21, 0.73, 0.42, 0.82, 1.07][j] * (i ? 1 : 0.77))
+      // Restart the bark grain at the crooked shoulder of the root plate.
+      log.quad(
+        [rings[i][j], rings[i][k], rings[i + 1][k], rings[i + 1][j]],
+        [radial[i][j], radial[i][k], radial[i + 1][k], radial[i + 1][j]],
+        tile.bark,
+        tint,
+        1,
+        [0.02 + 0.19 * j, 0.01, 0.02 + 0.19 * (j + 1), 0.99],
+      )
+    }
+
+  // Broken end grain and tapered stubs share the existing opaque atlas.
+  function facet(a: T.Vector3, b: T.Vector3, c: T.Vector3, end: boolean) {
+    const first = log.flex.length
+    const normal = b.clone().sub(a).cross(c.clone().sub(a)).normalize()
+    const tint = end ? grain : bark
+    for (const p of [a, b, c]) {
+      log.positions.push(...p.toArray())
+      log.normals.push(...normal.toArray())
+      log.colors.push(...tint.toArray())
+      log.flex.push(-2)
+    }
+    // Keep exposed fibres in the pale, scar-free strip of the paper tile.
+    const cell = end ? tile.paper : tile.bark
+    const u = (cell % 4) / 4,
+      v = 1 - Math.floor(cell / 4) / 4
+    if (end) log.uv.push(u + 0.024, v - 0.08, u + 0.108, v - 0.08, u + 0.07, v - 0.05)
+    else log.uv.push(u + 0.03, v - 0.24, u + 0.12, v - 0.24, u + 0.072, v - 0.01)
+    log.indices.push(first, first + 1, first + 2)
+  }
+  for (let j = 1; j < 4; j++) {
+    facet(rings[0][0], rings[0][j + 1], rings[0][j], true)
+    facet(rings[2][0], rings[2][j], rings[2][j + 1], true)
+  }
+  function spur(base: T.Vector3, tip: T.Vector3, radius: number, cut = false) {
+    const axis = tip.clone().sub(base).normalize()
+    const side = new V().crossVectors(axis, new V(1, 0, 0)).normalize()
+    const up = new V().crossVectors(axis, side)
+    const rays = [0, 1, 2].map((j) => {
+      const a = (j * Math.PI * 2) / 3
+      return side.clone().multiplyScalar(Math.cos(a)).addScaledVector(up, Math.sin(a))
+    })
+    const roots = rays.map((n) => base.clone().addScaledVector(n, radius))
+    const ends = rays.map((n, j) => tip.clone()
+      .addScaledVector(n, radius * 0.41)
+      .addScaledVector(axis, radius * [0.82, -0.76, -0.23][j]))
+    for (let j = 0; j < 3; j++) {
+      const k = (j + 1) % 3
+      if (cut) log.quad([roots[j], roots[k], ends[k], ends[j]], [rays[j], rays[k], rays[k], rays[j]], tile.bark, bark)
+      else facet(roots[j], roots[k], tip, false)
+    }
+    if (cut) facet(ends[0], ends[1], ends[2], true)
+  }
+  spur(new V(-0.416, 0.014, 0.016), new V(-0.49, -0.027, 0.124), 0.026)
+  spur(new V(-0.408, 0.017, -0.012), new V(-0.488, 0.084, -0.085), 0.024)
+  spur(new V(-0.047, 0.009, 0.005), new V(0.024, 0.081, 0.031), 0.013, true)
+  spur(new V(0.233, 0.003, -0.006), new V(0.316, 0.045, -0.093), 0.012)
+  // Lay moss directly on the two triangles of the flared shoulder.
+  // Preserve their common diagonal so the patch cannot bridge the bark.
+  const pad = [rings[0][0], rings[0][1], rings[1][1], rings[1][0]]
+  const center = pad[0].clone().lerp(pad[2], .63)
+  log.quad(
+    pad.map((p) => p.clone().lerp(center, .28).add(new V(0, .0006, .0006))),
+    [radial[0][0], radial[0][1], radial[1][1], radial[1][0]],
+    tile.moss,
+    new T.Color(0.48, 0.43, 0.32),
+  )
+  // Damp bark and the undersides of broken fibres near the soil.
+  for (let i = 0; i < log.positions.length; i += 3) {
+    const light = .3 + .7 * T.MathUtils.smoothstep(log.positions[i + 1], -.022, .017)
+    for (let j = 0; j < 3; j++) log.colors[i + j] *= light
   }
   // Fallen wood and its attached moss stay rigid together.
   log.flex.fill(-2)

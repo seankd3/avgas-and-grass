@@ -4,97 +4,13 @@ import { canvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
 import { hinge, loft, sheet, type Point } from './skin'
 import type { ControlMotion } from './controls'
+import { livery, skinUV } from './livery'
 import { doorHardware, jamb, type Clamshell } from './door'
 import { feather, insignia } from './tail'
 import { anchors } from './lights'
 import { rad } from '../flight'
 
 const black = '#191b1c'
-function livery(m: Finishes, s: number, frames: number[][]) {
-  const c = canvas(1024, 320),
-    rng = random(784)
-  c.fillStyle = '#fffdfa'
-  c.fillRect(0, 0, 1024, 320)
-  c.translate(180, 225)
-  c.scale(190, -190)
-  // A soft dirt line under each taut stringer follows the taper, including
-  // the short bays where the bottom longeron turns up behind the cabin.
-  for (const f of [0.335, 0.697]) {
-    for (const [offset, width, color] of [
-      [-0.013, 0.025, '#81542814'],
-      [-0.005, 0.009, '#95683224'],
-      [0.003, 0.006, '#fffbd8'],
-    ] as const) {
-      c.beginPath()
-      for (const [z, , top, bottom] of frames) c.lineTo(z, bottom + (top - bottom) * f + offset)
-      c.lineWidth = width
-      c.strokeStyle = color
-      c.stroke()
-    }
-  }
-  // A continuous hand-painted flash across the door and aft longerons.
-  c.fillStyle = black
-  c.fill(
-    new Path2D(
-      'M -.94 .185 L 1.98 .07 L 1.64 .18 L 4.36 .078 L 1.16 .247 L 1.49 .157 L -.94 .303 Z',
-    ),
-  )
-  c.strokeStyle = black
-  c.lineWidth = 0.009
-  c.stroke(new Path2D('M -.94 .157 L 2.16 .043 L 1.82 .147'))
-  c.save()
-  c.translate(2.43, 0.26)
-  c.scale(-s, -1)
-  c.rotate(s * 0.06)
-  c.scale(0.002, 0.002)
-  c.font = 'italic 900 98px sans-serif'
-  c.textAlign = 'center'
-  c.fillText('N72AK', 0, 0, 535)
-  c.restore()
-  // Dirt along the heel of the fabric and worn paint beneath the right door.
-  for (let j = 0; j < 2300; j++) {
-    c.fillStyle = j % 2 ? '#562e1934' : '#61493122'
-    const z = rng() * 4.8 - 0.9
-    c.fillRect(
-      z,
-      -0.371 + Math.max(0, z - 0.5) * 0.095 + rng() ** 4 * 0.37,
-      0.002 + rng() ** 4 * 0.052,
-      rng() * 0.009,
-    )
-  }
-  if (s > 0)
-    for (let j = 0; j < 300; j++) {
-      c.fillStyle = j % 3 ? '#4f494155' : '#fffef7'
-      c.fillRect(rng() * 0.74 - 0.395, -0.344 + 0.12 * rng() ** 3, 0.006 + rng() * 0.055, 0.006)
-    }
-  for (const [x, y] of [
-    [1.46, -0.106],
-    [3.25, 0.047],
-  ]) {
-    c.save()
-    c.translate(x, y)
-    c.rotate(0.13)
-    c.fillStyle = '#efdcb085'
-    c.fillRect(-0.106, -0.054, 0.212, 0.108)
-    c.strokeStyle = '#a38a54'
-    c.setLineDash([0.01, 0.006])
-    c.lineWidth = 0.004
-    c.strokeRect(-0.097, -0.045, 0.194, 0.09)
-    c.restore()
-  }
-  // Smoky exhaust haze dissipates aft of the gear. A touch of abrasion
-  // around the inspection covers and the door step breaks up the gloss.
-  const heel = c.createLinearGradient(0, -0.42, 0, 0.1)
-  heel.addColorStop(0, '#54301d62')
-  heel.addColorStop(0.55, '#78462219')
-  heel.addColorStop(1, '#af703500')
-  c.fillStyle = heel
-  c.fillRect(-0.92, -0.43, 4.8, 0.54)
-  const side = m.linen.clone()
-  side.map = texture(c)
-  return side
-}
-
 export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
   const { doorLower } = doors
   // Each stringer has a narrow crown and a shallow hollow on either side.
@@ -173,15 +89,6 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
       return [i * x, y, z - 0.0005, i, j / profile.length]
     }, s > 0)
     const side = livery(m, s, frames)
-    side.roughness = 0.695
-    side.bumpScale = 0.00015
-    const uv = ([x, y, z]: Point): [number, number, number, number, number] => [
-      x,
-      y,
-      z,
-      (180 + 190 * z) / 1024,
-      (95 + 190 * y) / 320,
-    ]
     loft(body, belly, frames.length, 5, (i, j) => {
       const [x, y, z] = skin(i, j, s)
       return [x, y, z, 0.5 + x, 1 - (z + 0.92) / 5.12]
@@ -214,27 +121,27 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
     }
     const shoulder = (i: number) => roof(i, deck.length - 1)
     const sill = (i: number) => skin(i, profile.length - 1, s)
-    if (s < 0) loft(body, side, 6, profile.length - 4, (i, j) => uv(skin(i, j + 4, s)))
+    if (s < 0) loft(body, side, 6, profile.length - 4, (i, j) => skinUV(skin(i, j + 4, s)))
     else {
-      loft(body, side, 2, profile.length - 4, (i, j) => uv(skin(i, j + 4, s)), true)
-      loft(body, side, 4, profile.length - 4, (i, j) => uv(skin(i + 2, j + 4, s)), true)
-      loft(body, side, 2, 4, (i, j) => uv(skin(i + 1, j + 4, s)), true)
-      loft(doorLower, side, 2, profile.length - 7, (i, j) => uv(skin(i + 1, j + 7, s)), true)
+      loft(body, side, 2, profile.length - 4, (i, j) => skinUV(skin(i, j + 4, s)), true)
+      loft(body, side, 4, profile.length - 4, (i, j) => skinUV(skin(i + 2, j + 4, s)), true)
+      loft(body, side, 2, 4, (i, j) => skinUV(skin(i + 1, j + 4, s)), true)
+      loft(doorLower, side, 2, profile.length - 7, (i, j) => skinUV(skin(i + 1, j + 7, s)), true)
     }
-    loft(body, side, 3, deck.length, (i, j) => uv(roof(i + 3, j)), s < 0)
+    loft(body, side, 3, deck.length, (i, j) => skinUV(roof(i + 3, j)), s < 0)
     const cheeks = [0.16, 0.49, 0.541, 0.562, 0.61, 0.82]
     const count = profile.length - 4
     loft(body, side, frames.length - 5, count + cheeks.length + deck.length, (row, j) => {
       const i = row + 5
-      if (j < count) return uv(skin(i, j + 4, s))
+      if (j < count) return skinUV(skin(i, j + 4, s))
       const k = j - count
-      if (k >= cheeks.length) return uv(roof(i, deck.length - 1 - (k - cheeks.length)))
+      if (k >= cheeks.length) return skinUV(roof(i, deck.length - 1 - (k - cheeks.length)))
       const [x, y, z] = sill(i),
         [a, b] = shoulder(i),
         t = cheeks[k]
       const bow =
         [0.008, 0.019, 0.025, 0.026, 0.021, 0.015][k] * T.MathUtils.smoothstep(z, 1.36, 2.12)
-      return uv([T.MathUtils.lerp(x, a, t) + bow * x, T.MathUtils.lerp(y, b, t), z])
+      return skinUV([T.MathUtils.lerp(x, a, t) + bow * x, T.MathUtils.lerp(y, b, t), z])
     }, s > 0)
     for (let i = 3; i < 5; i++) {
       sheet(body, m.glass, sill(i), sill(i + 1), shoulder(i + 1), shoulder(i))

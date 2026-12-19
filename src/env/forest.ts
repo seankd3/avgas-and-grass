@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { cardTransmission, transmission } from './flora/transmission'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
-import { crownColor, crownGeometry, crownSampling, sideUV } from './crowns'
+import { crownColor, crownGeometry, crownHeight, crownSampling, crownUV, crownWidth, row, sprayRow, topRow } from './crowns'
 import { scatter } from './scatter'
 import { capacity, coverReach, groundPlots } from './flora/cover'
 import { treeIndex } from '../render/plots'
@@ -23,6 +23,20 @@ const farBase = 280,
 const nearEnd = 42,
   nearRadius = nearEnd + 1
 type Stand = { x: number; z: number; trees: Stem[] }
+
+// Use the same travelling gust on both sides of a detail transition.
+// Displacement is in world metres, independent of prototype yaw.
+const windField = /* glsl */ `
+  uniform vec2 breeze;
+  float gustAt(float seconds, vec3 root) {
+    float phase = dot(root.xz,vec2(.15,.21));
+    return sin(seconds*1.9+phase) + .32*sin(.81*seconds+phase*.34);
+  }
+  vec2 sway(float seconds, float h, float heightFraction, vec3 root, vec2 flow) {
+    float gust = gustAt(seconds,root);
+    return h*heightFraction*heightFraction*(flow*(.016+.011*gust)+vec2(.002,.001)*gust);
+  }
+`
 
 function populate(surface: Surface, obstacles: Obstacle[]) {
   const rng = random(235),
@@ -46,19 +60,27 @@ function populate(surface: Surface, obstacles: Obstacle[]) {
 // Let each LOD reach full MSAA coverage before its neighbour recedes.
 // Both write depth, so the overlap cannot reveal the ground through a crown.
 const fade = `smoothstep(24., ${nearEnd}., distance(cameraPosition, instanceMatrix[3].xyz))`
-export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, previousTime: T.IUniform<number>) {
+export function crownsMaterial(
+  crowns: T.Texture, time: T.IUniform<number>, previousTime: T.IUniform<number>,
+  breeze = new T.Vector2(), previousBreeze = new T.Vector2(),
+  shade?: T.IUniform<T.Texture | null>,
+) {
   const mat = new T.MeshBasicMaterial({ map: crowns, alphaToCoverage: true, side: T.DoubleSide })
   temporalSurface(mat, { previousPosition: 'priorCrown', reactive: .015 })
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.previousWind = previousTime
+    shader.uniforms.breeze = { value: breeze }
+    shader.uniforms.previousBreeze = { value: previousBreeze }
     shader.uniforms.wind = time
     shader.uniforms.sun = { value: sunlight }
-    const vars = cardTransmission + 'varying vec2 secondUV; varying vec3 above; varying vec3 weights; varying float visibility;\n'
+    if (shade) shader.uniforms.treeShade = shade
+    const vars = cardTransmission + 'varying vec2 secondUV; varying vec3 above; varying vec3 needleNormal; varying vec3 weights; varying float visibility;\n'
     shader.vertexShader =
       vars +
-      'uniform float wind; uniform vec3 sun, wxSun;\n' + transmission +
-      sideUV + `
+      'uniform float wind; uniform vec3 sun, wxSun; uniform sampler2D treeShade;\n' + transmission +
+      crownUV + windField + `
       uniform float previousWind;
+      uniform vec2 previousBreeze;
       vec3 cardOffset(vec3 view, vec3 right, float w, float h, out vec3 up) {
         float top=smoothstep(.69,.98,view.y);
         up=mix(vec3(0.,1.,0.),cross(view,right)*w/h,top);
@@ -67,8 +89,11 @@ export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, prev
       vec3 cardRight(vec3 eye) {
         return normalize(vec3(eye.z,0.,-eye.x)+vec3(.0001,0.,0.));
       }
-      float sway(float seconds, float h, vec3 root) {
-        return .008*h*uv.y*uv.y*sin(seconds*1.9+dot(root.xz,vec2(.15,.21)));
+      // The projected sprays lose breadth as they collapse onto one
+      // plane. Open out the crown after its mesh transition, keeping its
+      // foot fixed. Old and current positions use the same growth axis.
+      vec2 spread(vec3 p, vec3 habit, float h, float d) {
+        return smoothstep(42.,166.,d)*(habit.x*p.xz+habit.yz*(p.y/h));
       }
       ` +
       shader.vertexShader.replace(
@@ -89,6 +114,17 @@ export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, prev
       float angle=fract(instanceColor.r)*8.;
       mat2 rotate=mat2(cos(angle),-sin(angle),sin(angle),cos(angle));
       float relief=1.-smoothstep(86.,168.,dist);
+      // Perennial growth variation from the stem's fixed yaw and tint.
+      // Open-grown spruce recover a wider skirt. Suppressed stems keep
+      // a thin leader and the occasional snag retains its exact profile.
+      float vigour=fract(3.73*angle+instanceColor.b*11.43);
+      float shelter=fract(1.79*angle+instanceColor.g*7.31);
+      vec3 habit=vec3(0.);
+      if(id<14.) {
+        float extent=id<8. ? mix(-.08,.54,vigour) : mix(-.12,.17,vigour);
+        vec2 bend=rotate[1]*(shelter-.5)*w*(id<8. ? .43 : .23);
+        habit=vec3(extent,bend);
+      }
       float fade=${fade};
       visibility=smoothstep(0.,.56,fade)*(1.-smoothstep(.52*reach,reach,dist));
       if(visibility<.03) {
@@ -97,47 +133,74 @@ export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, prev
       }
       vec3 offset, outward;
       float light;
-      above=vec3(0.);
+      above=vec3(0.,0.,id);
       secondUV=vec2(0.);
+      needleNormal=vec3(0.);
       if(spray) {
-        // Inclined tangent planes around the trunk. Offset their heights
-        // and bend their normals round the crown, including at the tips.
         vec2 radial=rotate*normal.xz;
         vec2 tangent=vec2(radial.y,-radial.x);
-        bool spruce=id<8.;
-        float tier=normal.x*.103;
-        float y=(spruce ? .49 : .65)+tier+position.y*(spruce ? .51 : .44);
-        float radius=spruce ? .39-.34*y : .27-.13*position.y;
-        offset.xz=(radial*radius+tangent*position.x*(spruce ? .52 : .62))*w;
-        offset.y=y*h;
-        outward=normalize(vec3(radial.x,.47+position.y,radial.y)+vec3(tangent.x,0.,tangent.y)*position.x*1.9);
+        float u, facing;
+        if(id<8.) {
+          // A spruce fan extends from the trunk out along its bearing.
+          // Keep the whole plane parallel to its stem, including the lean.
+          // Its outer tips are free to turn without a detached silhouette.
+          float extent=.46+.04*normal.x;
+          float y=uv.y*(.984+.016*normal.z);
+          offset=vec3(radial.x,0.,radial.y)*uv.x*w*extent;
+          offset.y=y*h;
+          u=.5+(normal.x<0.?-.5:.5)*uv.x;
+          facing=abs(dot(tangent,eye.xz-instanceMatrix[1].xz*eye.y/h))/dist;
+          outward=vec3(radial.x,.34+.48*y,radial.y);
+        } else {
+          // Hardwood sprays sit on the outer forks of a broader crown.
+          float y=.64+normal.x*.067+position.y*.55;
+          offset.xz=(radial*(.25-.13*position.y)+tangent*position.x*.62)*w;
+          offset.y=y*h;
+          outward=normalize(vec3(radial.x,.47+position.y,radial.y)+vec3(tangent.x,0.,tangent.y)*position.x*1.9);
+          u=normal.x<0. ? 1.-uv.x : uv.x;
+          facing=abs(dot(radial,eye.xz)+(.13/.55)*w/h*eye.y)/dist;
+        }
         light=.87+.52*dot(outward,sun);
-        // Use only foliage above the bare lower trunk, feathering the join.
-        vMapUv=sideUV(id,1.+floor(normal.x+.5),vec2(uv.x,.32+.68*uv.y));
+        vMapUv=crownUV(id,${sprayRow}.,vec2(u,uv.y),${crownHeight}.);
         weights=vec3(1.,0.,0.);
-        visibility*=relief*(.38+.62*uv.y);
+        // Avoid blade-like streaks from vertical sprays viewed from
+        // above. The overhead layer takes over as their footprint shrinks.
+        float overhead=smoothstep(.54,.92,eye.y/dist);
+        visibility*=relief*(.69+.31*uv.y)*smoothstep(.12,.42,facing)*(1.-.88*overhead);
       } else {
         vec3 view=eye/dist;
         vec3 right=cardRight(eye);
-        // L1 barycentric weights on the visible face of the upper
-        // octahedron. The outgoing view has zero weight at each seam.
+        // Squared direction cosines favour the nearest projection.
+        // Equal weights at the seam keep both sides of a turn continuous.
         vec2 local=view.xz*rotate;
-        float pitch=smoothstep(.38,.98,view.y);
-        weights=vec3(abs(local.y),abs(local.x),pitch*max(0.,view.y));
+        float pitch=smoothstep(.54,.98,view.y);
+        weights=vec3(local.y*local.y,local.x*local.x,pitch*view.y*view.y);
         weights/=max(.00001,dot(weights,vec3(1.)));
         // Drop negligible (<4.5%) octahedral faces continuously so most fragments
         // execute 1-2 atlas fetches instead of all 3.
         weights=max(vec3(0.),weights-.045);
         weights/=max(.00001,dot(weights,vec3(1.)));
-        vMapUv=sideUV(id,local.y>=0.?0.:2.,uv);
-        secondUV=sideUV(id,local.x>=0.?1.:3.,uv);
-        vec2 axis=right.xz*rotate;
-        vec2 overhead=vec2(.5)+axis*position.x+vec2(axis.y,-axis.x)*position.y;
-        above=vec3(overhead,id);
+        vMapUv=crownUV(id,local.y>=0.?0.:${row * 2}.,uv,${crownHeight}.);
+        secondUV=crownUV(id,local.x>=0.?${row}.:${row * 3}.,uv,${crownHeight}.);
         vec3 up;
         offset=cardOffset(view,right,w,h,up);
-        outward=normalize(view*.64+right*position.x*2.+up*position.y);
-        light=.92+.55*dot(outward,sun);
+        // Project the overhead canopy around the upper forks. At an
+        // oblique angle the screen height exceeds the crown diameter;
+        // stretching the top image all the way down obscures the trunk.
+        vec2 axis=right.xz*rotate;
+        vec3 screenUp=cross(view,right);
+        float projected=clamp(dot(screenUp,up)*h/w,1.,1.75);
+        float along=(position.y-.15*(1.-pitch))*projected;
+        above.xy=vec2(.5)+axis*position.x+vec2(axis.y,-axis.x)*along;
+        // Interpolate the unnormalised spruce surface, so the middle
+        // faces the eye while the silhouette rolls around the trunk.
+        if(id<8.) outward=view*.53+right*position.x*2.3+up*(.34+position.y*.56);
+        else outward=normalize(view*.64+right*position.x*2.+up*position.y);
+        // A dome faces the sky, with the same curvature around both
+        // horizontal axes even on slender spruce.
+        vec3 dome=view*.72+2.1*(right*position.x+screenUp*position.y);
+        outward=mix(outward,dome,pitch);
+        light=.92+.55*dot(normalize(outward),sun);
       }
       #ifdef TEMPORAL_COVERAGE
         // Sprays are fixed to the trunk. Impostors also turn with the eye.
@@ -146,11 +209,14 @@ export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, prev
           vec3 oldEye=taaEye-root, oldUp;
           priorCrown=cardOffset(normalize(oldEye),cardRight(oldEye),w,h,oldUp);
         }
-        if(dist<260.) priorCrown.x+=sway(previousWind,h,root);
+        float oldDist=length(taaEye-root);
+        priorCrown.xz+=spread(priorCrown,habit,h,oldDist);
+        if(oldDist<260.) priorCrown.xz+=sway(previousWind,h,priorCrown.y/h,root,previousBreeze)*(1.-smoothstep(168.,260.,oldDist));
         priorCrown.xz+=instanceMatrix[1].xz*(priorCrown.y/h);
         priorCrown+=root;
       #endif
-      if(dist<260.) offset.x+=sway(wind,h,root);
+      offset.xz+=spread(offset,habit,h,dist);
+      if(dist<260.) offset.xz+=sway(wind,h,offset.y/h,root,breeze)*(1.-smoothstep(168.,260.,dist));
       vec3 transformed=offset/vec3(w,h,w);
       vec3 tint=vec3(instanceColor.g,instanceColor.b,instanceColor.b*.88);
       vec3 radiance=vec3(light);
@@ -159,29 +225,62 @@ export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, prev
         float through=leafTransmission(dot(outward,wxSun),-dot(eye/dist,wxSun));
         leafGlow=vec3(.99,.73,.32)*(through/light)*smoothstep(.0,.12,wxSun.y)*smoothstep(.26,.66,offset.y/h);
       } else if(id<8.) {
-        radiance*=mix(vec3(.77,.89,1.04),vec3(1.),smoothstep(.32,1.,light));
+        needleNormal=outward;
+        // Blue-green spruce in shade and warmer outer growth. Carry
+        // existing instance tint through the walking-distance handoff.
+        vec3 needles=mix(vec3(.69,.81,1.01),vec3(1.16,1.09,.78),shelter);
+        if(id>=4.) needles*=vec3(.88,.92,.96);
+        radiance=mix(vec3(1.),needles,smoothstep(35.,130.,dist));
       } else {
         // The weathered bole has no chlorophyll tint.
         tint=vec3(instanceColor.b);
       }
       vColor.rgb=tint*clamp(.38+.69*offset.y/h,.38,1.07)*radiance;
+      ${shade ? `
+      vec2 canopyCover=textureLod(treeShade,root.xz/${shadeSpan}.,0.).rg;
+      float standShade=mix(canopyCover.g,canopyCover.r,.35);
+      float shelterFade=1.-smoothstep(340.,460.,dist);
+      float crownDepth=mix(.66+.34*standShade,1.,smoothstep(.18,.82,offset.y/h));
+      vColor.rgb*=mix(1.,crownDepth,shelterFade);
+      ` : ''}
     `,
       )
     shader.fragmentShader =
       vars +
-      crownSampling +
+      crownUV + crownSampling + 'uniform vec3 sun;\n' +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
         `
-      if(visibility<.03) discard;
       vec4 sampleColor=vec4(0.);
       if(weights.x>0.) sampleColor+=crown(map,vMapUv)*weights.x;
       if(weights.y>0.) sampleColor+=crown(map,secondUV)*weights.y;
       if(weights.z>0.) {
-        vec2 top=(vec2(128.*above.z+16.,1040.)+clamp(above.xy,0.,1.)*96.)/vec2(2048.,1152.);
-        sampleColor+=crown(map,vec2(top.x,1.-top.y))*weights.z;
+        vec2 top=vec2(above.x,1.-above.y);
+        vec2 rim=abs(top-.5);
+        float mask=1.-smoothstep(.46,.5,max(rim.x,rim.y));
+        vec2 uv=crownUV(above.z,${topRow}.,clamp(top,0.,1.),${crownWidth}.);
+        sampleColor+=crown(map,uv)*(weights.z*mask);
       }
-      diffuseColor*=foliage(sampleColor,visibility);
+      // Restore dense interior coverage across blended projections, then
+      // sharpen alpha-to-coverage with screen-space derivatives and drive
+      // LOD fades via cutoff erosion so partial MSAA coverage stays on a 1px edge.
+      float baseCoverage=min(1.,sampleColor.a*(1.35-.35*sampleColor.a));
+      float rawAlpha=clamp(baseCoverage+.50*baseCoverage*(1.-baseCoverage),0.,1.);
+      float isConifer=step(above.z,7.5);
+      float baseCut=mix(.24,.34,isConifer);
+      float cutoff=mix(baseCut,.94,1.-clamp(visibility,0.,1.));
+      float width=max(fwidth(rawAlpha),mix(.09,.0001,isConifer));
+      float coverage=clamp((rawAlpha-cutoff)/width+.5,0.,1.);
+      if(visibility<.03 || coverage<.05) discard;
+      diffuseColor*=vec4(sampleColor.rgb/max(.23,sampleColor.a),coverage);
+      if(above.z<7.5) {
+        // Cool skylight inside the crown, a broad wrap at the sunward
+        // rim and less directional contrast under a thick cloud deck.
+        float incidence=dot(normalize(needleNormal),sun);
+        float beam=smoothstep(-.27,.89,incidence);
+        vec3 daylight=mix(vec3(.44,.57,.74),vec3(1.26,1.20,1.04),beam);
+        diffuseColor.rgb*=mix(vec3(.92,.98,1.),daylight,wxSolar);
+      }
     `,
       )
   }
@@ -192,6 +291,7 @@ export function branchMaterial(
   detail: ReturnType<typeof treeModels>['detail'],
   time: T.IUniform<number>,
   shade?: T.Texture,
+  breeze = new T.Vector2(),
 ) {
   const ground = !!shade
   const mat = new T.MeshLambertMaterial({
@@ -206,10 +306,11 @@ export function branchMaterial(
   mat.customProgramCacheKey = () => (ground ? 'undergrowth' : 'branches')
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.wind = time
+    shader.uniforms.breeze = { value: breeze }
     if (shade) shader.uniforms.treeShade = { value: shade }
-    const vars = 'varying float fade, leaf;\n'
+    const vars = 'varying float fade, leaf;\n' + (ground ? '' : 'varying float barkHeight;\n')
     shader.vertexShader =
-      vars +
+      vars + windField +
       'uniform sampler2D treeShade; attribute float flex; uniform float wind;\n' +
       shader.vertexShader.replace(
         '#include <beginnormal_vertex>',
@@ -238,7 +339,10 @@ export function branchMaterial(
       vec3 root = instanceMatrix[3].xyz;
       vec3 offset = mat3(instanceMatrix)*position;
       float phase = dot(root.xz,vec2(.15,.21));
-      float gust = sin(wind*1.9+phase) + .32*sin(.81*wind+phase*.34);
+      // Horizontal instance axes share a common scale. Transform wind
+      // back to local coordinates before applying the instance matrix.
+      vec2 xAxis = instanceMatrix[0].xz, zAxis = instanceMatrix[2].xz;
+      mat2 toLocal = transpose(mat2(xAxis,zAxis))/dot(xAxis,xAxis);
       leaf = step(0.,flex) * mix(.13,1.,step(.5,flex));
       ${
         ground
@@ -247,14 +351,24 @@ export function branchMaterial(
       // Small tufts and cushions in the inner plots never exceed 37 cm.
       bool fine = instanceMatrix[1].y < .38;
       fade = fine ? smoothstep(9.,${coverReach.inner}.,dist) : smoothstep(21.,${coverReach.outer}.,dist);
-      float shade = textureLod(treeShade,root.xz/${shadeSpan}.,0.).r;
+      vec2 cover = textureLod(treeShade,root.xz/${shadeSpan}.,0.).rg;
+      // The live shadow map casts the direct beam through nearby branches.
+      // Retain only the diffuse shelter term there.
+      float shade = cover.g;
+      #ifndef USE_SHADOWMAP
+        shade = mix(shade,cover.r,.61);
+      #endif
       float variation = fract(phase*81.74);
       bool fallen = flex < -1.;
       float heightLight = fallen ? .87 : .22+.83*max(0.,position.y);
-      leaf *= shade;
+      leaf *= .68+.32*shade;
       vColor.rgb *= mix(vec3(.82,.87,.96),vec3(1.34,1.09,.88),variation)
-        * (.37+.63*shade)*heightLight;
-      if(!fallen) transformed.x += position.y*position.y*(.061*gust+.028*sin(4.1*wind+phase*7.+offset.z*5.));
+        * (fallen ? .8+.2*shade : .62+.38*shade)*heightLight;
+      if(!fallen) {
+        vec2 bend = breeze*(.15+.085*gustAt(wind,root)) +
+          vec2(.038,.021)*sin(4.1*wind+phase*7.+offset.z*5.);
+        transformed.xz += toLocal*bend*instanceMatrix[1].y*position.y*position.y;
+      }
       if (fade >= 1.) {
         gl_Position = vec4(2.,2.,2.,1.);
         return;
@@ -269,9 +383,11 @@ export function branchMaterial(
       // Stiff lower bole, coherent gusts through a whole stand and faster
       // movement toward branch ends. Local motion is continuous at joins.
       float reach = length(position.xz);
-      transformed.x += .026*position.y*position.y*gust;
+      transformed.xz += toLocal*sway(wind,instanceMatrix[1].y,position.y,root,breeze);
       transformed.y += .004*reach*sin(3.4*wind+phase+offset.y*2.);
+      barkHeight = offset.y;
       if(flex<0.) vColor.rgb = color.rgb;
+      if(flex>0.) vColor.rgb *= vec3(.91,1.09,1.14);
       if(flex==0.) vColor.rgb *= mix(vec3(.72,.83,1.06),vec3(1.),smoothstep(.08,.36,reach));
       if(flex>0.5) {
         float flutter = sin(13.*wind + phase + dot(offset,vec3(5.,9.,7.)));
@@ -289,32 +405,72 @@ export function branchMaterial(
           '#include <map_fragment>',
           ground
             ? `
-          if(1.-fade < .06) discard;
-          // Let trilinear mip coverage drive MSAA. Thin details fade
-          // without a sharpening bias or amplifying low-alpha colour.
           vec4 sprig = texture2D(map,vMapUv);
-          diffuseColor.a *= smoothstep(.06,.78,sprig.a)*(1.-fade);
-          if(diffuseColor.a < .06) discard;
+          float rawAlpha = sprig.a;
+          // Soften the cut line of the lowest leaves without thinning
+          // opaque timber or the small, individually modelled blades.
+          if(vMapUv.y < .5) {
+            float base = fract(4.*vMapUv.y) + .32*(sprig.g-.1);
+            rawAlpha *= mix(.36,1.,smoothstep(.015,.23,base));
+          }
+          float cutoff = mix(.26,.96,fade);
+          diffuseColor.a *= clamp((rawAlpha-cutoff)/max(fwidth(rawAlpha),.0001)+.5,0.,1.);
+          if(fade > .94 || diffuseColor.a < .05) discard;
           diffuseColor.rgb *= sprig.rgb;
         `
             : `
-          float fadeAlpha = 1.-smoothstep(.44,1.,fade);
-          if(fadeAlpha < .03) discard;
           // Ease out grazing sprays before the mip footprint stretches a
           // whole leaf cluster into a single streak. Keep opaque bark intact.
           vec2 dx=dFdx(vMapUv), dy=dFdy(vMapUv);
           float area=abs(dx.x*dy.y-dx.y*dy.x);
           float aspect=area/max(1.e-12,dot(dx,dx)+dot(dy,dy));
-          vec4 sprig=texture2D(map,vMapUv,.32);
+          vec4 sprig=texture2D(map,vMapUv,-.15);
+          // Mip aspect misses foreshortened fans with an elongated UV
+          // footprint. Fade those using the actual plane facing as well.
+          vec3 plane=cross(dFdx(vViewPosition),dFdy(vViewPosition));
+          float range2=dot(vViewPosition,vViewPosition);
+          float facing=abs(dot(plane,vViewPosition)) *
+            inversesqrt(max(1.e-24,dot(plane,plane)*range2));
+          float spray=smoothstep(.04,.19,aspect)*smoothstep(.035,.16,facing);
+          // Ease individual sprays out as the eye brushes through them.
+          // Use radial distance so turning in place keeps the same gaps.
+          spray*=smoothstep(.28*.28,.84*.84,range2);
+          // The atlas row immediately under the needles is opaque bark.
+          // A grazing mip can read that row as a straight brown fringe.
+          // Attenuate only where its filter crosses the cell boundary.
+          float edge=abs(fract(vMapUv.y*4.)-.5);
+          float footprint=clamp(4.*max(abs(dx.y),abs(dy.y)),.006,.12);
+          spray*=smoothstep(.42*footprint,1.32*footprint,.5-edge);
+          // Small bark scales track metres up the bole across segment
+          // boundaries. Mirror within the bark cell, keeping mip gradients
+          // continuous at the folds and clear of the adjacent paper bark.
+          vec2 grain=vec2(vMapUv.x*9.,barkHeight*1.63+vMapUv.x*.67);
+          vec2 gx=dFdx(grain), gy=dFdy(grain);
+          if(leaf<.01 && vMapUv.x<.25) {
+            grain.x+=.065*sin(barkHeight*5.);
+            vec2 uv=vec2(.006,.506)+.238*abs(fract(.5*grain)*2.-1.);
+            vec3 scales=textureGrad(map,uv,.238*gx,.238*gy).rgb;
+            sprig.rgb=mix(sprig.rgb,scales,.73)*vec3(1.05,1.14,1.22);
+          }
           diffuseColor.rgb*=sprig.rgb;
-          diffuseColor.a*=sprig.a*(1.3-.3*sprig.a)*mix(1.,smoothstep(.04,.19,aspect),step(.01,leaf))*fadeAlpha;
+          diffuseColor.a*=sprig.a*(1.3-.3*sprig.a)*mix(1.,spray,step(.01,leaf));
         `,
         )
         .replace(
           '#include <alphatest_fragment>',
           ground
             ? ''
-            : `if(diffuseColor.a < .03) discard;`,
+            : `
+          float fadeOut = smoothstep(.44,1.,fade);
+          float rawAlpha = diffuseColor.a;
+          float cutoff = mix(.26,.94,fadeOut);
+          // Sharpen texture alpha edges to 1px AA while letting smooth
+          // grazing spray fades (hardwood leaf domes) taper without hard shells.
+          float edgeWidth = max(fwidth(sprig.a),.0001);
+          float width = mix(max(edgeWidth,.12),edgeWidth,smoothstep(.25,.92,spray));
+          diffuseColor.a = clamp((rawAlpha-cutoff)/width+.5,0.,1.);
+          if(fadeOut > .97 || diffuseColor.a < .05) discard;
+        `,
         )
         .replace(
           '#include <normal_fragment_maps>',
@@ -325,36 +481,44 @@ export function branchMaterial(
         `,
         )
         .replace(
-          '#include <lights_fragment_end>',
-          `
-          #include <lights_fragment_end>
-          #if NUM_DIR_LIGHTS > 0
-            vec3 sunward = directionalLights[0].direction;
-            float through = leafTransmission(dot(normal,sunward), -dot(geometryViewDir,sunward));
-            through *= leaf;
-            #ifdef WX_CLOUD_LIGHT
-              through *= smoothstep(0.,.12,wxSun.y);
-              through *= wxDirect(cameraPosition+wxRay);
-            #endif
-            totalEmissiveRadiance += diffuseColor.rgb * directionalLights[0].color
-              * through * vec3(.28,.24,.15);
-          #endif
-        `,
+          '#include <lights_lambert_pars_fragment>',
+          // Feed forward scattering through the same shadow and cloud
+          // visibility as the solar beam. Local lamps stay Lambertian.
+          T.ShaderChunk.lights_lambert_pars_fragment.replace(
+            'vec3 irradiance = dotNL * directLight.color;',
+            `
+              vec3 reflectance = vec3(dotNL);
+              #if NUM_DIR_LIGHTS > 0
+                if (leaf>0. && all(equal(directLight.direction,directionalLights[0].direction))) {
+                  float through = leafTransmission(dot(geometryNormal,directLight.direction),
+                    -dot(geometryViewDir,directLight.direction));
+                  #ifdef WX_CLOUD_LIGHT
+                    through *= smoothstep(0.,.12,wxSun.y);
+                  #endif
+                  reflectance += vec3(.88,.75,.47)*(through*leaf);
+                }
+              #endif
+              vec3 irradiance = reflectance * directLight.color;
+            `,
+          ),
         )
   }
   return mat
 }
 
-export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) {
+export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, wind = new T.Vector3(), highDetail = false) {
+  const breeze = new T.Vector2(), previousBreeze = new T.Vector2()
   const time = { value: 0 }, previousTime = { value: 0 }
   const stands = populate(surface, obstacles)
-  const { models, branches, crowns, detail } = treeModels()
+  const { models, branches, crowns, detail } = treeModels(highDetail)
   const cards = crownGeometry()
-  const far = crownsMaterial(crowns, time, previousTime)
-  const close = branchMaterial(detail, time)
+  const crownShade: T.IUniform<T.Texture | null> = { value: null }
+  const far = crownsMaterial(crowns, time, previousTime, breeze, previousBreeze, crownShade)
+  const close = branchMaterial(detail, time, undefined, breeze)
   function batch(g: T.BufferGeometry, mat: T.Material, size: number) {
     const mesh = new T.InstancedMesh(g, mat, size)
     mesh.castShadow = mat === close
+    mesh.receiveShadow = mat !== far
     mesh.renderOrder = 2
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
@@ -390,10 +554,14 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   const surrounding = streamStands(scene, obstacles, cards, far, near)
   const nearby = treeIndex(stands)
   const shadows = shadeField(nearby, surrounding.stems)
-  const ground = branchMaterial(detail, time, shadows.texture)
+  crownShade.value = shadows.texture
+  const ground = branchMaterial(detail, time, shadows.texture, breeze)
   const { cover: plants, log: wood } = groundModels()
   const cover = plants.map((g) => batch(g, ground, capacity))
   const logs = batch(wood, ground, 121)
+  // Fallen timber is solid, unlike the crossed leaf sprays. It can cast
+  // directly into the existing near map without an alpha-cutout pass.
+  logs.castShadow = true
   const alder = batch(models[species.alder.start], ground, 121 * 6)
   const willow = batch(models[species.willow.start], ground, 121 * 6)
   const scatter = groundPlots(surface, cover, logs, alder, willow)
@@ -410,6 +578,10 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
     update(seconds: number, camera: T.Vector3) {
       previousTime.value = time.value
       time.value = seconds
+      previousBreeze.copy(breeze)
+      // Limit deflection in strong winds. The same motion drives all
+      // instances and the previous frame is retained for temporal AA.
+      breeze.set(wind.x, wind.z).multiplyScalar(1 / Math.hypot(6, wind.x, wind.z))
       surrounding.update(camera)
       shadows.update(camera)
       // All candidate rings extend at least one metre past their shader

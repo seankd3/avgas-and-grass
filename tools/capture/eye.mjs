@@ -16,7 +16,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { waitForScene } from './readiness.mjs'
-import { VIEWS } from './scorecard.mjs'
+import { stageView, VIEWS } from './scorecard.mjs'
 
 export function buildWorldUrl(baseUrl, world) {
   const url = new URL(baseUrl)
@@ -71,60 +71,6 @@ async function waitForUrl(url, tries = 80) {
     await new Promise((r) => setTimeout(r, 200))
   }
   throw new Error(`Timed out waiting for ${url}`)
-}
-
-async function stageView(page, view, warmupFrames, aov) {
-  await page.evaluate(
-    ({ view, aov }) => {
-      const gg = window.__gg
-      if (gg.aov) gg.aov(aov)
-      if (!view.at) gg.launch(0, false, 'running')
-      const spawn = {
-        x: gg.plane.x,
-        y: gg.plane.y,
-        z: gg.plane.z,
-        heading: gg.plane.heading,
-        pitch: gg.plane.pitch,
-        roll: gg.plane.roll,
-        ground: gg.plane.ground,
-      }
-      gg.stage.lock({
-        mode: view.mode,
-        cockpit: view.cockpit,
-        hour: view.hour,
-        preset: view.preset,
-        scale: 1,
-        fixedDt: 1 / 60,
-        gaze: view.gaze,
-        holdPlane(p) {
-          if (view.at) {
-            p.x = view.at[0]
-            p.y = view.at[1]
-            p.z = view.at[2]
-            p.heading = view.hpb[0] * (Math.PI / 180)
-            p.pitch = view.hpb[1] * (Math.PI / 180)
-            p.roll = view.hpb[2] * (Math.PI / 180)
-            p.speed = view.kt * 0.514444
-            p.ground = false
-          } else {
-            p.x = spawn.x
-            p.y = spawn.y
-            p.z = spawn.z
-            p.heading = spawn.heading
-            p.pitch = spawn.pitch
-            p.roll = spawn.roll
-            p.speed = 0
-            p.ground = spawn.ground
-          }
-          p.vy = 0
-          p.groundSpeed = p.speed
-          p.crash = false
-        },
-      })
-    },
-    { view, aov },
-  )
-  await waitForScene(page, { warmup: warmupFrames })
 }
 
 async function loadGame(page, url) {

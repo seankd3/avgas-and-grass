@@ -41,6 +41,24 @@ it('bakes the same stand boundaries into adjoining terrain patches', () => {
   }
 })
 
+it('keeps low cover on the Spruce Creek approach without restoring trees or shrubs', () => {
+  const tile = patch(0, 384, 128)
+  const grove = tile.getAttribute('grove')
+  const biome = tile.getAttribute('biome')
+  const station = (z: number) => row * (z - 384) / 8
+  for (const z of [400, 440, 496]) {
+    expect(approach(0, z)).toBe(true)
+    expect(ecology(0, z)).toMatchObject({ canopy: 0, alder: 0, willow: 0 })
+    expect(biome.getZ(station(z))).toBe(0)
+    expect(grove.getW(station(z))).toBeGreaterThan(0)
+  }
+  expect(approach(0, 504)).toBe(false)
+  expect(grove.getW(station(504))).toBe(0)
+  expect(ecology(-44, -5).clearing).toBe(0)
+  expect(ecology(0, 400, 5, 0).clearing).toBe(0)
+  tile.dispose()
+})
+
 it('fills the valley with canopy while keeping openings and a bounded stem budget', () => {
   let wooded = 0,
     clear = 0,

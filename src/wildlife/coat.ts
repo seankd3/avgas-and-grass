@@ -68,9 +68,11 @@ export class Coat {
     )
   }
   // Curved, tapering section with a continuous frame. Used for horns, claws and velvet.
-  sweep(path: Point[], radii: number[], color: number, ridges = 0, gloss = 0.24, flatAxis?: Point, sides = 10) {
+  sweep(
+    path: Point[], radii: number[], color: number, ridges = 0, gloss = 0.24, flatAxis?: Point, sides = 10,
+    steps = ridges ? ridges * 4 : (path.length - 1) * 3,
+  ) {
     const curve = new T.CatmullRomCurve3(path.map(v), false, 'catmullrom')
-    const steps = ridges ? ridges * 4 : (path.length - 1) * 3
     const frames = curve.computeFrenetFrames(steps, false)
     const axis = flatAxis && v(flatAxis).normalize()
     for (let i = 0; i <= steps; i++) {
@@ -114,9 +116,9 @@ export class Coat {
     vertical = false,
     pattern?: (p: T.Vector3, n: T.Vector3, c: T.Color) => void,
     silver = false,
-    { sides = 24, density = 1, mantle = false } = {},
+    { sides = 24, density = 1, mantle = false, subdivisions = 3 } = {},
   ) {
-    const rows = (rings.length - 1) * 3
+    const rows = (rings.length - 1) * subdivisions
     const base = this.positions.length / 3
     const curves = [0, 1].map(
       (k) =>
@@ -131,8 +133,8 @@ export class Coat {
     for (let i = 0; i <= rows; i++) {
       const axis = curves[0].getPoint(i / rows),
         radii = curves[1].getPoint(i / rows)
-      const k = Math.min(rings.length - 2, Math.floor(i / 3))
-      const color = new T.Color(rings[k][4]).lerp(new T.Color(rings[k + 1][4]), i / 3 - k)
+      const k = Math.min(rings.length - 2, Math.floor(i / subdivisions))
+      const color = new T.Color(rings[k][4]).lerp(new T.Color(rings[k + 1][4]), i / subdivisions - k)
       for (let j = 0; j < sides; j++) {
         const a = (j * Math.PI * 2) / sides
         const x = Math.cos(a) * Math.max(0.001, radii.x)

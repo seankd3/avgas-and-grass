@@ -14,6 +14,87 @@ const density = { outer: 43, inner: 134 }
 export const capacity = 11 * 11 * density.outer + 5 * 5 * density.inner
 type Surface = (x: number, z: number) => number
 
+// Fit a plant to the same diagonal as the two-metre terrain triangles.
+// The two footprint axes follow the grade, while shoots grow vertically.
+// A full eight-metre plot needs at most 25 terrain samples.
+export function plantBed(surface: Surface) {
+  const heights = new Float64Array(25)
+  let x0 = 0, z0 = 0
+  function at(i: number) {
+    if (Number.isNaN(heights[i])) heights[i] = surface(x0 + 2 * (i % 5), z0 + 2 * Math.floor(i / 5))
+    return heights[i]
+  }
+  return {
+    begin(x: number, z: number) {
+      heights.fill(NaN)
+      x0 = x
+      z0 = z
+    },
+    seat(matrix: T.Matrix4, depth: number) {
+      const m = matrix.elements
+      const u = (m[12] - x0) * .5, v = (m[14] - z0) * .5
+      // A sample may round outwards to the plot boundary in Float32.
+      const i = Math.min(3, Math.floor(u)), j = Math.min(3, Math.floor(v))
+      const x = u - i, z = v - j, a = i + 5 * j
+      const nw = at(a), se = at(a + 6)
+      const dx = x > z ? at(a + 1) - nw : se - at(a + 5)
+      const dz = se - nw - dx
+      m[13] = nw + x * dx + z * dz - depth
+      for (let k = 0; k <= 8; k += 8) {
+        const rise = .5 * (m[k] * dx + m[k + 2] * dz)
+        const scale = 1 / Math.sqrt(1 + rise * rise / (m[k] * m[k] + m[k + 2] * m[k + 2]))
+        m[k] *= scale
+        m[k + 1] = rise * scale
+        m[k + 2] *= scale
+      }
+    },
+  }
+}
+
+// A straight bole can bridge a hollow even with both ends planted. Between
+// lattice edges the difference between the bole and the ground is linear.
+// Test the exact crossings, including the NW-SE diagonal in every 2 m cell.
+export function logBed(surface: Surface) {
+  const nodes = new Map<number, number>()
+  function node(x: number, z: number) {
+    const key = x * 100000 + z
+    let y = nodes.get(key)
+    if (y === undefined) nodes.set(key, (y = surface(x, z)))
+    return y
+  }
+  function height(x: number, z: number) {
+    const a = 2 * Math.floor(x / 2), b = 2 * Math.floor(z / 2)
+    const u = (x - a) / 2, v = (z - b) / 2
+    const cross = u > v ? node(a + 2, b) : node(a, b + 2)
+    return node(a, b) * (1 - Math.max(u, v)) + node(a + 2, b + 2) * Math.min(u, v) + cross * Math.abs(u - v)
+  }
+  return (obj: T.Object3D, { x, z, dx, dz }: Limb, length: number, roll: number) => {
+    nodes.clear()
+    const ax = x - dx, az = z - dz
+    const left = height(ax, az), right = height(x + dx, z + dz)
+    let dip = 0, ridge = 0
+    function crossings(a: number, b: number) {
+      for (let edge = 2 * (Math.floor(Math.min(a, b) / 2) + 1); edge < Math.max(a, b); edge += 2) {
+        const t = (edge - a) / (b - a)
+        const gap = left + (right - left) * t - height(ax + 2 * dx * t, az + 2 * dz * t)
+        dip = Math.max(dip, gap)
+        ridge = Math.max(ridge, -gap)
+      }
+    }
+    crossings(ax, x + dx)
+    crossings(az, z + dz)
+    crossings(ax - az, x + dx - z - dz)
+    // Avoid burying the trunk entirely and leaving isolated branch tips.
+    if (dip + ridge > .026 * length) return false
+    const girth = length * (.87 + .22 * roll)
+    obj.position.set(x, (left + right) * .5 + .011 * girth - dip, z)
+    obj.rotation.z = Math.atan2(right - left, length)
+    obj.rotateX((roll - .5) * .94)
+    obj.scale.set(Math.hypot(length, right - left), girth, girth)
+    return true
+  }
+}
+
 // Two stable world-space grids. The short grass and lichen infill is only
 // generated inside the walking ring, and never has to move with the pilot.
 export function groundPlots(
@@ -26,6 +107,7 @@ export function groundPlots(
   const allMeshes = [...plants, logs, alder, willow]
   const [iLogs, iAlder, iWillow] = [9, 10, 11]
   const limbs: Limb[] = []
+  const seatLog = logBed(surface)
   const obj = new T.Object3D()
   const packed = new T.Matrix4(), point = new T.Vector3()
   function clearFootprint(mesh: T.InstancedMesh, checkDry: boolean, checkSupply: boolean) {
@@ -40,9 +122,11 @@ export function groundPlots(
   function grid(inner: boolean) {
     const radius = inner ? 2 : 5
     const count = inner ? density.inner : density.outer
+    const bed = plantBed(surface)
     const scratchIdx = new Uint8Array(count)
     const scratchMat = new Float32Array(count * 16)
     const cache = plotCache<PackedPlot>(radius, (u, v) => {
+      bed.begin(u * 8, v * 8)
       let n = 0
       let limb: Limb | undefined
       const relief = inner && localRelief(u * 8, v * 8, surface)
@@ -88,13 +172,9 @@ export function groundPlots(
             const a = x + t * dx, b = z + t * dz
             return !clear(a, b) || bank(a, b) < 4
           })) continue
-          limb = { x, z, dx, dz }
-          const left = surface(x - dx, z - dz),
-            right = surface(x + dx, z + dz)
-          const span = Math.hypot(length, right - left)
-          obj.position.set(x, (left + right) * 0.5 + 0.015 * span, z)
-          obj.rotation.z = Math.atan2(right - left, length)
-          obj.scale.set(span, length, length)
+          const candidate = { x, z, dx, dz }
+          if (!seatLog(obj, candidate, length, roll)) continue
+          limb = candidate
         } else if (!inner && i < 6 && (habitat
           ? roll < habitat.alder + habitat.willow
           : shore < 88 && y < 145 && heath + roll * 0.27 > 0.63)) {
@@ -106,7 +186,7 @@ export function groundPlots(
         } else {
           if (bare) continue
           const group = groundGroup({
-            x, z, inner, roll, patch, heath, habitat, fallen,
+            x, z, inner, roll, patch, heath, habitat, fallen, shore, y,
             verge: !inner && pads.some(s => stripDistance(s, x, z) < 23),
             shade: habitat?.canopy ?? canopy(x, z),
             wet: wetSite(x, z, shore, habitat),
@@ -119,7 +199,7 @@ export function groundPlots(
           const flower = group === plant.fireweed
           const bush = group === plant.dwarf || group === plant.berry
           const h = cushion
-            ? 0.074 + scale * 0.14
+            ? 0.105 + scale * 0.15
             : flower
               ? 0.58 + scale * 0.66
               : inner
@@ -128,12 +208,13 @@ export function groundPlots(
           const width = blades
             ? 0.8 + scale * 0.59
             : cushion
-              ? 0.44 + scale * 0.43
+              ? 0.38 + scale * 0.36
               : h * (flower ? 0.88 : bush ? 1.36 : inner ? 2.3 : 1.7)
-          obj.position.set(x, y - (cushionSlot(inner, roll) ? 0.02 : 0.045), z)
+          obj.position.set(x, y, z)
           obj.scale.set(width, h, width)
         }
         obj.updateMatrix()
+        if (meshIdx < iLogs) bed.seat(obj.matrix, cushionSlot(inner, roll) ? 0.02 : 0.045)
         scratchMat.set(obj.matrix.elements, n * 16)
         // Only shoreline or near-supply plots need vertex checks. Use the packed basis
         // as well as the packed root for rotated sprays and fallen limbs.

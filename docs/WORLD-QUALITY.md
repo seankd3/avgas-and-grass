@@ -1,0 +1,29 @@
+# Inspecting the valley
+
+Use the same camera, weather, survey and render scale on both builds. Start a development server for each revision. From the newer checkout, run the scorecard twice, changing the URL and output folder for the second build. Set `CHROME` to a Chromium executable and set `ANGLE=vulkan` on a Vulkan host.
+
+```sh
+node tools/capture/scorecard.mjs --url http://127.0.0.1:5177/ --out artifacts/valley \
+  --views G-trees,G-close,G-low,G-grove,G-boughs,G-canopy,G-wrack,G-strand,G-erratic,G-erratic-low,G-shingle,G-bend,G-bench,G-slope,G-overhead,G-shore,G-gravel,G-road,G-cub,G-store,G-hangar,G-apron,G-pass,G-falls,G-crest,G-profile,G-spray,G-pool,G-chute,G-back,G-dawn,G-sunset,G-night,B-exterior,A-cockpit,A-rain,E-ramp,L-lake,N-twilight,S-snow
+```
+
+The G views leave the aircraft parked at Spruce Creek and move the eye after the game positions the camera. Ground views follow the terrain at 1.65 metres. The lookouts use fixed elevations. The original flight benchmark selection remains the default. On builds with a readiness signal, each shot waits for the terrain, trees and textures to settle. See `scorecard.json` alongside the dark-theme PNGs for errors, raw timing samples and geometry counts.
+
+On a heavily loaded machine, set `GG_CAPTURE_TIMEOUT_MS=480000` to allow more time for startup and streaming. If a shot fails, compare the captured keys in `report` with `opts.views` before using a partial scorecard.
+
+- Compare the same stand at G-trees and G-low. Follow the shadows as the sun moves. The patch of needles at each trunk should stay put. Check for legible bark in shade, ground contact on slopes, doubled trunks and bright cutout edges.
+- At G-road look along the edge of the strip for black spikes on the gravel. Walk from the verge through G-trees. Watch individual tufts as the fine blades thin out at 9 metres and the taller clumps fade by 22 metres. Check that roots stay planted and that propeller wash bends the tips along the runway.
+- Check the same grove from the forest floor at G-grove, looking up at G-boughs and from above at G-canopy. Ground cameras use walk mode so the local shadow follows the pilot. In the raw samples, `shadowToEyeM` on foot and `shadowToPlaneM` in flight should each be less than one shadow texel in their respective modes.
+- At G-wrack follow the grain from the broken end to the attached branches. Look for a contact shadow on the gravel and a clear waterline. At G-strand look upstream at low sun. Use G-bend for the reverse view and check for strips of flat turf blocking the bank.
+- Compare the same boulder at G-erratic and G-erratic-low. The light should move across its faces while mineral detail stays fixed. Inspect the smaller stones from above at G-shingle for buried edges, contact shadows and gaps between patches.
+- Compare G-bench, G-slope and G-overhead at 145, 510 and 1,240 metres above sea level facing east across the same river bend. Follow the hardwoods up the drainage. Descend toward the bend and check that distant crowns stay above the hillside and their roots stay below it as individual trees resolve. The graded strip should stay visible through the scrub. Roll the camera looking down to check that clumps stay aligned to the river.
+- Use `?quality=medium` and `?quality=ultra` to exercise both tree texture sizes. Low and Medium use a 1792 × 1152 crown atlas. High and Ultra use 3584 × 2304. Post-processing overrides leave this choice unchanged.
+- At G-apron check the wheel marks through the turn, loose gravel beside the doors and shadows along the raised sill.
+- At G-falls follow each jet into the water. Trace the feeder over the lip at G-crest and G-profile. Check G-spray at water level and G-pool overhead for a broken wash and sediment trailing away from the impact. Check the narrow fall from below at G-chute.
+- At G-pass inspect the skyline, snow line and the floor behind the strip. At G-back check for repeating bands of foam and abrupt forest boundaries.
+- Compare G-cub, G-hangar and E-ramp for scale and contact shadows. Check instrument labels through clear glass and rain. Repeat with the battery and lights switched on at night.
+- Fly a route and turn the camera. Still frames miss shimmer, streaming pauses, control response and temporal smearing. Use the alternating benchmark on an idle GPU before drawing performance conclusions from short samples.
+
+## Terrain compatibility
+
+The survey includes a revised gorge erosion pass. Keep the baked region and its generator together. The flight model, walking controller and terrain renderer all sample the same revised surface. Existing player-built sites on former terraces may now sit at a different height. Test a copy of a relevant save before relying on those sites. No migration is performed.

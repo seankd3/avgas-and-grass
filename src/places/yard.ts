@@ -124,6 +124,36 @@ export class Yard {
     this.footprints.push(patch)
   }
 
+  // Follow the axle, offsetting each wheel along the local normal. Keep the
+  // curves in the same ground batch as the damp patches and building shadows.
+  tracks(path: T.Curve<T.Vector2>, halfAxle: number, strength: number) {
+    const length = path.getLength()
+    const steps = Math.ceil(length * 1.6)
+    const points = path.getSpacedPoints(steps)
+    const tangent = new T.Vector2()
+    for (const side of sides) {
+      const ribbon = new T.PlaneGeometry(1, 1, 4, steps)
+      const { position, uv } = ribbon.attributes
+      const color = new T.BufferAttribute(new Float32Array(position.count * 4), 4)
+      for (let j = 0; j <= steps; j++) {
+        tangent.subVectors(points[Math.min(j + 1, steps)], points[Math.max(j - 1, 0)]).normalize()
+        const along = j * length / steps
+        const fade = Math.min(1, along / .8, (length - along) / 4)
+        const wander = .024 * Math.sin(along * .93) + .012 * Math.sin(along * 2.1)
+        for (let i = 0; i < 5; i++) {
+          const k = 5 * j + i, offset = i - 2
+          const across = side * halfAxle + wander + offset * .13
+          position.setXYZ(k, points[j].x + tangent.y * across, .012, points[j].y - tangent.x * across)
+          // Negative V encodes distance travelled on the wheel strips only.
+          uv.setY(k, -1 - along)
+          color.setXYZW(k, .023, .016, .011, strength * fade * (1 - .25 * offset ** 2))
+        }
+      }
+      ribbon.setAttribute('color', color)
+      this.footprints.push(ribbon)
+    }
+  }
+
   // Share the contact draw. Red above .5 distinguishes light from dark mud
   // and shadow. The patch falls to zero before the edge of the quad.
   spill(x: number, z: number, w: number, d: number, y = 0.028) {
@@ -170,6 +200,14 @@ export class Yard {
         #ifdef WX_CLOUD_LIGHT
           diffuseColor.rgb/=max(wxLight,vec3(.008));
         #endif
+      }else if(spillUV.y < -1.){
+        // Broken, offset tread blocks fade to their mean under minification.
+        vec2 dirt=texture2D(wear,dirtUV*.38).rb;
+        float flank=abs(spillUV.x+.09*(dirt.y-.5));
+        float phase=spillUV.y*7.8+flank*1.3+.24*step(0.,spillUV.x);
+        float print=cos(phase*6.283185)*(1.-smoothstep(.1,.56,fwidth(phase)));
+        float cut=smoothstep(.14,.86,dirt.x+.54*dirt.y-.23);
+        diffuseColor.a*=cut*(1.+.27*print)*(1.-smoothstep(.24,.49,flank));
       }else if(diffuseColor.r>0.){
         vec4 dirt=texture2D(wear,dirtUV*.29);
         vec4 fleck=texture2D(wear,dirtUV*1.42);

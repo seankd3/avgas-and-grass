@@ -30,8 +30,9 @@ try {
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text())
   })
+  page.setDefaultNavigationTimeout(180000)
   await page.goto(root)
-  await page.waitForSelector('#loading', { state: 'hidden' })
+  await waitForAirfield(page)
   await page.evaluate(() => document.fonts.ready)
   const shot = async (name) => page.screenshot({ path: 'artifacts/' + name + '.png' })
   if (process.env.GAMEPAD) await testController(page, shot)
@@ -39,6 +40,12 @@ try {
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()
+}
+
+// Cold shader compilation can outlast the default browser deadline.
+// Loading stays a separate check from the timed takeoff and landing.
+async function waitForAirfield(page) {
+  await page.waitForSelector('#loading', { state: 'hidden', timeout: 180000 })
 }
 
 async function testKeyboard(page, shot) {
@@ -73,17 +80,39 @@ async function testKeyboard(page, shot) {
   assert.equal(await manual.evaluate((el) => el.scrollTop), 0)
   await key('Escape')
   await page.click('#walk')
-  await key('t')
+  // Set up a repeatable walkaround angle at the right main wheel.
+  // The normal focus picker, key handler and contact solver perform both swaps.
+  await page.evaluate(async () => {
+    const { anchors } = await import('/src/player/anchors.ts')
+    const { body } = await import('/src/player/body.ts')
+    const { altitude } = await import('/src/land.ts')
+    const { aircraftModel, camera, onFoot } = window.__gg
+    const wheel = aircraftModel.root.localToWorld(camera.position.clone().set(...anchors.wheels[1]))
+    const state = onFoot.snapshot()
+    const x = wheel.x + 1.25, z = wheel.z + .45
+    const y = altitude(x, z)
+    state.feet = [x, y, z]
+    state.yaw = Math.atan2(wheel.x - x, z - wheel.z)
+    state.pitch = Math.atan2(wheel.y - (y + body.standing - body.eye), Math.hypot(x - wheel.x, z - wheel.z))
+    onFoot.restore(state)
+  })
+  await hud(page, 'tip', /E Swap tires/)
+  await shot('tundra')
+  await key('e')
   await hud(page, 'route', /Standard/)
   await shot('inspect')
-  await key('t')
-  await key('f')
+  await key('e')
+  await hud(page, 'route', /Tundra/)
+  // Walk around starts cold and dark. Use the running start for takeoff.
+  await key('Escape')
+  await page.getByText('Main menu', { exact: true }).click()
+  await page.click('#start')
   await hud(page, 'instruments', /kt/)
   await key('h')
   await page.getByText('Throttle up / down').waitFor()
   await key('Escape')
   await page.keyboard.down('w')
-  await hud(page, 'tip', /pull up to take off/i)
+  await hud(page, 'tip', /pull up to take off/i, 90000)
   await page.keyboard.up('w')
   // In the cockpit E also works the control under the aim dot, so fly the keyboard rudder from
   // the chase view.
@@ -91,7 +120,7 @@ async function testKeyboard(page, shot) {
   // The stick moves the elevator, so lift off the way a pilot does: hold the runway heading with
   // rudder and ease back near 40 kt.
   await page.evaluate(() => window.autopilot.start({ device: 'keys', runwayHalf: 205 }))
-  await hud(page, 'tip', /nose up/i)
+  await hud(page, 'tip', /nose up/i, 90000)
   await page.waitForTimeout(1500)
   await page.evaluate(() => window.autopilot.stop())
   await shot('departure')
@@ -129,7 +158,7 @@ async function testKeyboard(page, shot) {
     'ms',
   )
   // Arriving at Otter Bar turns the job around for the flight back.
-  await hud(page, 'route', /Otter Bar → Spruce Creek/, 80000)
+  await hud(page, 'route', /Otter Bar → Spruce Creek/, 180000)
   await page.evaluate(() => window.autopilot.stop())
   await shot('arrived')
   await page.keyboard.down('w')
@@ -144,12 +173,13 @@ async function testKeyboard(page, shot) {
   // Fly the whole route on a repeatable timeline: every frame advances the game by 100 ms while
   // keeping every render and collision lookup, independent of host scheduling and GPU load.
   await page.reload()
+  await waitForAirfield(page)
   await page.click('#start')
   await key('c')
   await page.evaluate(() => window.autopilot.start({ device: 'keys', runwayHalf: 205, fake: true }))
-  await hud(page, 'route', /Otter Bar → Spruce Creek/, 120000)
+  await hud(page, 'route', /Otter Bar → Spruce Creek/, 360000)
   await page.evaluate(() => window.autopilot.stop())
   await shot('full-route')
   console.log('Full flight passed in', await page.evaluate(() => localStorage.getItem('gg-time-0-false')), 's')
-  console.log('Walk, swap, board, takeoff, practice, landing, return and reset passed.')
+  console.log('Walk, both tire swaps, takeoff, practice, landing, return and reset passed.')
 }

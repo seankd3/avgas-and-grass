@@ -28,11 +28,15 @@ function skiff(shell: Yard, near: Yard, x: number, z: number) {
 export function camp(shell: Yard, near: Yard, smoke: Flue[]) {
   supplies(shell, near)
   switch (shell.s.type) {
-    case 'base':
+    case 'base': {
       hangar(shell, near)
-      pickup(shell, near, -19, 208)
+      const truck = new T.Vector2(-19, 208)
+      pickup(shell, near, truck.x, truck.y)
+      shell.tracks(new T.CubicBezierCurve(truck, new T.Vector2(-19, 198),
+        new T.Vector2(-22, 186), new T.Vector2(-14, 168)), .862, .66)
       fuelShed(shell, near, -30, 205)
       break
+    }
     case 'outpost':
       cabin(shell, near, smoke, -29, -3, 0xa16e47, iron, 5, 7, 'shed')
       drums(shell, near, -26, 3, 4, true)

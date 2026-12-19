@@ -108,6 +108,7 @@ export function stream(
   const brushPool = mergedGeometryPool(
     [
       ['position', 3],
+      ['normal', 3],
       ['color', 3],
       ['uv', 2],
     ],
@@ -116,6 +117,20 @@ export function stream(
     131072,
   )
   const brushMesh = new T.Mesh(brushPool.geometry, brushMaterial)
+  // Solids share the brush draw. Clip the foliage planes together in
+  // light space and never alpha-test a log against the leaf atlas.
+  const solids = new T.MeshDepthMaterial()
+  solids.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `
+      #include <project_vertex>
+      if(uv.x>0.) gl_Position = vec4(2.,2.,2.,1.);
+    `)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <map_fragment>', '')
+      .replace('#include <alphatest_fragment>', '')
+  }
+  brushMesh.castShadow = true
+  brushMesh.customDepthMaterial = solids
   brushMesh.renderOrder = 2
   brushMesh.frustumCulled = false
   brushMesh.matrixAutoUpdate = false
@@ -169,6 +184,7 @@ export function stream(
     terrainBuckets.clear()
     dirtyTerrainBuckets.clear()
     brushPool.dispose(brushMesh)
+    solids.dispose()
     treelinePool.dispose(treelinePoints)
     treelineMat.dispose()
     material.removeEventListener('dispose', stop)
@@ -215,6 +231,7 @@ export function stream(
     t.brush = brushPool.add(
       {
         position: geometry.getAttribute('position').array as Float32Array,
+        normal: geometry.getAttribute('normal').array as Float32Array,
         color: geometry.getAttribute('color').array as Float32Array,
         uv: geometry.getAttribute('uv').array as Float32Array,
       },

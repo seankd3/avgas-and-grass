@@ -2,6 +2,7 @@ import * as T from 'three'
 import { lowStage, seasons } from '../../wilderness/seasons'
 import { tidalResponse } from '../../wilderness/water'
 import { freshwaterKind, region, runoff } from '../../worldsim'
+import { wetLineAbove, wetLineBelow } from './wetLine'
 import { cells, row } from '../patch'
 import { bank, clamp, river, smooth, waterWidth } from '../../land'
 import { hasRaisedFreshwater, raisedFreshwaterDepth } from './shoreline'
@@ -195,10 +196,10 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
       position.push(x, beach ? y : 0, z)
       const tide = tidalResponse(x, z)
       response.push(tide)
-      if (beach) {
+      const water = vertices.get(i)
+      if (beach && water !== undefined) {
         lane.push(0, 0)
         // Share the current with the wet-line decal, including reversals.
-        const water = vertices.get(i)!
         flow.push(flow[4 * water], flow[4 * water + 1], -y, -1)
       } else {
         const offset = x - river(z),
@@ -207,7 +208,13 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
         const [vx, vz, depth, strength] = tide < 0
           ? [0, 0, -y, 0]
           : current(x, z, -y, surface, distance, width, offset)
-        waterFlow(i, x, z, offset / width, vx, vz, depth, strength)
+        if (beach) {
+          // A high-bank triangle may only carry gravel. Match the velocity
+          // of its water neighbour regardless of tile or traversal order.
+          const gain = rapidGain(bedFall(x, z, vx, vz, surface))
+          lane.push(0, 0)
+          flow.push(vx * gain, vz * gain, -y, -1)
+        } else waterFlow(i, x, z, offset / width, vx, vz, depth, strength)
       }
     }
     return index
@@ -247,8 +254,10 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     // Keep the last centimetres through the zero crossing. Dropping a
     // partly wet triangle opens a gap when all its vertices are shallow.
     const stream = raised && (Math.max(raised[a], raised[b], raised[c]) > 0 || !!(potentiallyWet && (potentiallyWet[a] || potentiallyWet[b] || potentiallyWet[c])))
-    // Include the flood fringe even on tiles built before the season changes.
-    if (!stream && low > flood) return
+    // Keep wet gravel across the drawdown and beyond the spring crest.
+    // Clipping at either stage cuts through the wet line mid-triangle.
+    const beach = beachVisible && low < flood + wetLineAbove && Math.max(ya, yb, yc) > lowStage - wetLineBelow
+    if (!stream && low > flood && !beach) return
     // The vertical skirts that hide cracks between tiles have no plan area.
     const abX = positions[b * 3] - positions[a * 3],
       abZ = positions[b * 3 + 2] - positions[a * 3 + 2]
@@ -259,8 +268,8 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
       waterTriangle(fresh(a), fresh(b), fresh(c))
       return
     }
-    waterTriangle(vertex(a, false), vertex(b, false), vertex(c, false))
-    if (beachVisible && Math.max(ya, yb, yc) > 0) shore.push(vertex(a, true), vertex(b, true), vertex(c, true))
+    if (low <= flood) waterTriangle(vertex(a, false), vertex(b, false), vertex(c, false))
+    if (beach) shore.push(vertex(a, true), vertex(b, true), vertex(c, true))
   }
   for (let k = 0; k < triangles.length; k += 3)
     triangle(triangles[k], triangles[k + 1], triangles[k + 2])

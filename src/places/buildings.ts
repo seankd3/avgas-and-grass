@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { random } from '../land'
+import { hangarWall, louver, plankWalls, rainwater, serviceDrop, slidingGear } from './cladding'
 import { hangarBay, pendants, shopStations } from './hangar'
 import { emitShopMachine } from './machines'
 import { barrel, lid, turned } from './hardware'
@@ -71,30 +72,22 @@ function gable(
     }
     const y = eave + rise * (1 - over / width)
     const slope = over / Math.cos(pitch)
-    if (bay && side < 0) {
-      // Two translucent roof lights between trusses. Thin frames cast across
-      // the openings, but the diffusers themselves don't block the sun map.
-      const panel = (a: number, b: number, lo: number, hi: number) => {
-        const v = (lo + hi) / 2
-        yard.box(
-          roof,
-          x + (a + b) / 2,
-          eave + rise - (v * rise) / half,
-          z - v,
-          b - a,
-          0.145,
-          (hi - lo) / Math.cos(pitch),
-          tile,
-        ).rotation.x = -pitch
+    if (bay) {
+      // Break on the exact skylight curbs so seams run continuously
+      // downhill past the two openings in the north slope.
+      const edges = [-10, -7.56, -5.115, -3.195, 0, 3.195, 5.115, 7.56, 10]
+      const courses = [0, 1.96, 4.64, 8.24, over]
+      for (let i = 1; i < edges.length; i++) {
+        const a = edges[i - 1], b = edges[i]
+        const shade = new T.Color(roof).multiplyScalar(1 + 0.14 * Math.sin(i * 13.7 + side))
+        for (let j = 1; j < courses.length; j++) {
+          if (side < 0 && j === 2 && (i === 3 || i === 6)) continue
+          const lo = courses[j - 1], hi = courses[j], v = (lo + hi) / 2
+          yard.box(shade.getHex(), x + (a + b) / 2, eave + rise - (v * rise) / half,
+            z + side * v, b - a, 0.145, (hi - lo) / Math.cos(pitch), tile).rotation.x = side * pitch
+        }
       }
-      panel(-10, 10, 0, 1.96)
-      panel(-10, 10, 4.64, over)
-      panel(-3.195, 3.195, 1.96, 4.64)
-      for (const k of sides) {
-        panel(7.5575 * k - 2.4425, 7.5575 * k + 2.4425, 1.96, 4.64)
-      }
-    } else if (bay) yard.box(roof, x, y, z + over / 2, depth + 1, 0.145, slope, tile).rotation.x = pitch
-    else sheet(roof, y, (side * over) / 2, 0.145, slope, side * pitch, tile)
+    } else sheet(roof, y, (side * over) / 2, 0.145, slope, side * pitch, tile)
     for (const k of sides)
       yard.box(
         cream,
@@ -230,6 +223,12 @@ function door(yard: Yard, x: number, z: number, floor: number, color: number) {
   yard.box(cream, x + 0.06, 1.07 + floor, z, 0.12, 2.14, 1.16)
   yard.box(color, x + 0.13, 1.03 + floor, z, 0.065, 2.06, 0.98, f.paint)
   yard.box(cream, x + 0.17, 1.45 + floor, z, 0.05, 0.79, 0.69)
+  yard.box(0x9c876c, x + 0.17, floor + 0.154, z, 0.021, 0.25, 0.938, f.rust)
+  yard.box(iron, x + 0.11, floor + 2.148, z, 0.244, 0.03, 1.28)
+  for (const k of sides) {
+    yard.box(0x27362f, x + 0.166, floor + 0.655, z + k * 0.196, 0.018, 0.561, 0.331, f.paint)
+    yard.box(color, x + 0.178, floor + 0.65, z + k * 0.196, 0.018, 0.506, 0.274, f.paint)
+  }
   yard.box(
     0xb2c0c1,
     x + 0.21,
@@ -297,7 +296,8 @@ export function cabin(
     eave = church ? 4.9 : floor + 2.85,
     rise = width * (church ? 0.47 : 0.21)
   shell.box(0x49382d, x, floor - 0.1, z, depth + 0.2, 0.24, width + 0.2)
-  shell.box(wall, x, (eave + floor) / 2, z, depth, eave - floor, width, log ? f.logs : f.ply)
+  if (log) shell.box(wall, x, (eave + floor) / 2, z, depth, eave - floor, width, f.logs)
+  else plankWalls(shell, x, z, depth, width, floor, eave - floor, wall)
   // Clinic and church are kept trim. Elsewhere about half the roofs have settled.
   const rng = random(Math.imul(Math.round(x * 7 + z * 13 + width * 3), 2654435761))
   const kept = kind === 'clinic' || church || (kind !== 'shed' && rng() < 0.5)
@@ -390,6 +390,13 @@ export function cabin(
         near.box(wall, front + 0.014, floor + 1.42, z + u, 0.032, 2.84, 0.044)
     }
   }
+  if (!church && kind !== 'shed') {
+    // Ventilate the attic above the entry. Leave room for the lodge and
+    // school signs, and put the power service on the side by the boardwalk.
+    const h = Math.min(1.05, rise * 0.46)
+    louver(near, front, eave + rise * 0.56, z, h)
+    if (entry) near.place(front - 0.38, 0, z + half, -Math.PI / 2, p => serviceDrop(p, eave - 0.14))
+  }
   if (entry) {
     shell.box(wall, front + 0.87, floor + 1.2, z, 1.74, 2.4, 2.38, f.ply)
     shell.box(roof, front + 0.86, floor + 2.46, z, 2.19, 0.13, 2.81, f.roof).rotation.z = -0.12
@@ -400,6 +407,12 @@ export function cabin(
   if (log && width < 15) rack(near, step + 0.06, floor + 2.29, z)
   if (entry && lit) rack(near, front + 0.063, floor + 2.99, z)
   door(near, step, z, floor, kind === 'clinic' ? red : 0x385449)
+  // Keep the shielded porch light beside the antler mount on log cabins.
+  const lamp = log ? z + 0.929 : z
+  near.box(iron, step + 0.067, floor + 2.246, lamp, 0.134, 0.145, 0.165)
+  near.rod(iron, [step + 0.12, floor + 2.26, lamp], [step + 0.349, floor + 2.26, lamp], 0.026)
+  near.rod(0x48564e, [step + 0.346, floor + 2.161, lamp], [step + 0.346, floor + 2.283, lamp], 0.178, 0.049, 10)
+  near.rod(cream, [step + 0.346, floor + 2.085, lamp], [step + 0.346, floor + 2.165, lamp], 0.045, 0.074, 8, f.lamp)
   near.spill(step + 1.66, z, 3.22, 2.7)
   for (const k of sides) near.spill(front + 1.14, z + k * width * 0.32, 2.8, width > 10 ? 3.3 : 2.1)
   const count = floor > 0.3 ? 4 : 1
@@ -532,15 +545,57 @@ function partsRack(near: Yard, x: number, z: number, floor: number) {
   near.solid(x, z, 1.98, 1.94, 0.6, floor)
 }
 
+// Crushed stone is swept out of the wheel paths and piles up along the
+// sill, especially at either end of the sliding doors. These small chips
+// are part of the existing detail batch and stay below the raised slab.
+function threshold(near: Yard, front: number, z: number) {
+  const rng = random(437), tones = [0x544b43, 0x847363, 0x68605a, 0x928b81, 0x474949]
+  for (const side of sides) {
+    for (let j = 0; j < 13; j++) {
+      const x = front + .31 + rng() ** 3 * 2.7
+      const along = z + side * (hangarBay.doorWidth / 2 + .42 + rng() * 8.3)
+      for (let k = 0; k < 6; k++) {
+        const r = .012 + .064 * rng() ** 3
+        const rock = new T.SphereGeometry(1, 5, 3)
+        const p = rock.attributes.position
+        for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) + p.getY(i) * .39)
+        rock.computeVertexNormals()
+        const chip = near.shape(tones[Math.floor(rng() * tones.length)], rock,
+          x + (rng() - .5) * .5, -.002, along + rng() - .5)
+        chip.scale.set(r, r * (.38 + .36 * rng()), r * (.51 + .44 * rng()))
+        chip.rotation.y = rng() * Math.PI * 2
+      }
+    }
+  }
+}
+
 export function hangar(shell: Yard, near: Yard) {
   const { x, z, width, depth, floor } = hangarBay
   const front = x + width / 2,
     metal = 0xb24f35
   shell.mud(front + 1.2, z, 12, 10)
+  threshold(near, front, z)
+  const point = (u: number, v: number) => new T.Vector2(front + u, z + v)
+  for (const side of sides) {
+    const path = new T.CubicBezierCurve(point(-.25, 0), point(8, 0),
+      point(16, side * .9), point(22, side * 12))
+    shell.tracks(path, 1.07, side === 1 ? .62 : .38)
+  }
+  // Leaks around the service stop and a trail of drops after pull-out.
+  for (const [u, v, size] of [[2.7, -.24, 1.4], [2.5, .1, .7], [3.9, -.15, .42], [5.2, -.08, .19]])
+    shell.mud(front + u, z + v, size, size * .81)
   for (const k of sides) shell.mud(x, z + 11.4 * k, 24, 5)
   gable(shell, x, z, width, depth, 6.48, 2.74, metal, 0x7d8582)
+  // Low ventilator cowls over the shop, on the slope opposite the skylights.
   for (const k of sides) {
     const u = x + k * 4.155
+    const v = z + 5.43
+    shell.box(0x535752, u, 8.003, v, 1.17, 0.084, 1.28, f.paint).rotation.x = Math.atan2(2.74, 11.5)
+    shell.rod(0x888e89, [u, 7.84, v], [u, 8.41, v], 0.391, 0.35, 16, f.paint)
+    shell.rod(black, [u, 8.4, v], [u, 8.69, v], 0.452, 0.455, 16)
+    shell.rod(0x94968d, [u, 8.66, v], [u, 8.89, v], 0.625, 0.198, 16, f.paint)
+    for (const y of [8.397, 8.485, 8.573]) near.rod(0x959892, [u, y, v], [u, y + 0.052, v], 0.514, 0.464, 16)
+
     const angle = -Math.atan2(2.74, 11.5)
     near.box(0xd0d7d4, u, 8.43, z - 3.3, 1.94, 0.055, 2.79, f.diffuser).rotation.x = angle
     for (const j of [-1, 0, 1])
@@ -556,7 +611,11 @@ export function hangar(shell: Yard, near: Yard) {
       near.box(0xb78a3f, x + 8 - j * 1.6, 0.087, z + k * 2.09, 1.19, 0.004, 0.082, f.paint)
     shell.solid(-42, z + k * 8, 1.05, 1.04, 1.05)
   }
-  shell.box(metal, x - 9.4, 3.24, z, 0.2, 6.48, 23, f.tin)
+  hangarWall(shell, near, x - width / 2, z, -Math.PI / 2, depth, 6.48)
+  near.place(x - width / 2, 0, z, Math.PI, p => {
+    louver(p, 0, 7.64, 0, 1.72)
+    for (const k of sides) louver(p, 0, 4.66, k * 6.42, 1.36)
+  })
   shell.solid(x - 9.4, z, 0.2, 6.48, 23)
   // Stepped strips follow both slopes above the open, walkable bay.
   for (let i = 0; i < 5; i++) {
@@ -565,9 +624,11 @@ export function hangar(shell: Yard, near: Yard) {
   }
   for (const side of sides) {
     const wall = z + side * 11.4
-    shell.box(metal, x, 3.24, wall, 19, 6.48, 0.2, f.tin)
+    hangarWall(shell, near, x, z + side * depth / 2, side < 0 ? Math.PI : 0, width, 6.48)
     shell.solid(x, wall, 19, 6.48, 0.2)
-    shell.box(0x523b31, x, 0.35, wall + side * 0.11, 19, 0.7, 0.09, f.rust)
+    // Put vertical services midway between clerestory windows.
+    rainwater(near, x, z + side * depth / 2, side, width, pendants.pitch * 1.25)
+    if (side < 0) near.place(x + pendants.pitch * 0.75, 0, z - depth / 2, Math.PI / 2, p => serviceDrop(p, 6.41))
     for (let i = -3; i <= 3; i++) {
       const u = x + i * pendants.pitch / 2
       windowFrame(shell, near, u, 4.72, wall + side * 0.1, 1.99, 1.28, side)
@@ -587,17 +648,17 @@ export function hangar(shell: Yard, near: Yard) {
       }
     }
     // The doors are partly retracted. Leave the opening clear all the way to the back.
-    const center = z + side * 6.9
-    shell.box(metal, front, 3.16, center, 0.2, 6.32, 9.2, f.tin)
-    shell.solid(front, center, 0.25, 6.32, 9.2)
+    const panelWidth = (depth - hangarBay.doorWidth) / 2
+    const center = z + side * (hangarBay.doorWidth + panelWidth) / 2
+    hangarWall(shell, near, front + 0.1, center, Math.PI / 2, panelWidth, 6.32, true)
+    shell.solid(front, center, 0.25, 6.32, panelWidth)
     for (let j = 0; j < 5; j++)
       near.box(0x692f24, front + 0.115, 3.16, z + side * (2.36 + j * 2.25), 0.09, 6.3, 0.09)
-    for (const y of [0.45, 3.68, 5.28]) near.box(0x843628, front + 0.12, y, center, 0.11, 0.11, 9.23)
+    for (const y of [0.45, 3.68, 5.28]) near.box(0x843628, front + 0.12, y, center, 0.11, 0.11, panelWidth)
     for (let j = 0; j < 4; j++)
       windowFrame(shell, near, front + 0.12, 4.5, z + side * (3.47 + j * 2.25), 1.58, 0.86)
-    shell.box(cream, front + 0.15, 3.18, z + side * 2.33, 0.16, 6.36, 0.16)
-    near.rod(iron, [front + 0.28, 1, z + side * 2.7], [front + 0.28, 1.62, z + side * 2.7], 0.035)
-    near.box(iron, front + 0.23, 1.31, z + side * 2.7, 0.12, 0.09, 0.08)
+    shell.box(cream, front + 0.15, 3.18, z + side * (hangarBay.doorWidth / 2 + 0.08), 0.16, 6.36, 0.16)
+    near.place(front, 0, z, 0, p => slidingGear(p, side))
     for (let j = 0; j < 4; j++) {
       near.box(timber, x - 8.8, 0.155 + j * 0.67, z + side * 3.5, 1.2, 0.124, 5.4, f.boards)
       for (let k = 0; k < 4; k++) {
@@ -644,7 +705,11 @@ export function hangar(shell: Yard, near: Yard) {
       )
     shell.solid(x - 8.8, z + side * 3.5, 1.2, 2.66, 5.4)
   }
+  sign(near, f.warning, front + 0.158, 2.38, z + 4.02, 0.93, 0.169)
   shell.box(iron, front, 6.4, z, 0.4, 0.22, 23.46)
+  near.box(0x8b8172, front + 0.238, 6.222, z, 0.154, 0.058, 23.49, f.rust)
+  near.box(0x9fa19a, front + 0.221, 6.554, z, 0.397, 0.064, 23.56, f.paint).rotation.z = -0.125
+  for (const k of sides) near.box(iron, front + 0.241, 6.374, z + k * 11.59, 0.129, 0.295, 0.118)
   shell.solid(front, z, 0.4, 0.24, 23.46, 6.28)
   sign(shell, f.hangar, front + 0.23, 7.33, z, 11.6, 1.15)
   for (const i of [-1, 0, 1]) {
@@ -718,7 +783,7 @@ export function hangar(shell: Yard, near: Yard) {
 
 export function fuelShed(shell: Yard, near: Yard, x: number, z: number) {
   shell.mud(x + 2, z, 10, 9)
-  shell.box(0x9d876d, x, 1.35, z, 3.8, 2.7, 5.3, f.ply)
+  plankWalls(shell, x, z, 3.8, 5.3, 0, 2.7, 0x9d876d)
   shell.box(iron, x + 0.45, 2.84, z, 5.53, 0.14, 5.84, f.roof).rotation.z = -0.074
   shell.solid(x, z, 3.8, 2.82, 5.3)
   for (const k of sides) {

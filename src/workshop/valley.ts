@@ -8,7 +8,7 @@ import type { Field } from './ground'
 export async function valley(renderer: T.WebGLRenderer, model: T.Group) {
   await worldReady
   const scene = new T.Scene()
-  const world = landscape(scene, defaultQuality.reflection)
+  const world = landscape(scene, defaultQuality)
   world.weather.set('clear', 0)
   world.weather.clock.setTime(13)
   const pipeline = createPipeline(

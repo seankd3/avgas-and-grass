@@ -5,6 +5,8 @@ import { altitude, approach, apron, bank, barren, clamp, noise, smooth } from '.
 // lattice. Accept its samples so the worker never needs to resurvey a tile.
 export type Ecology = {
   canopy: number
+  /** Potential cover cut back for a flight path. Used only for ground colour. */
+  clearing?: number
   burn: number
   high: number
   blackSpruce: number
@@ -32,10 +34,11 @@ export function ecology(
 ): Ecology {
   const limit = 310 + noise(x / 205 + 3, z / 173) * 115
   const high = smooth(limit - 135, limit, y)
-  const open = approach(x, z) || apron(x, z) < 12 || barren(x, z)
-  const suitable = open
+  const cleared = approach(x, z)
+  const habitat = apron(x, z) < 12 || barren(x, z)
     ? 0
     : smooth(5, 18, shore) * smooth(1.2, 4, y) * (1 - smooth(0.47, 0.76, slope))
+  const suitable = cleared ? 0 : habitat
   const sim = simulated?.(x, z)
   if (sim) {
     const trees = sim.blackSpruce + sim.whiteSpruce + sim.birch + sim.aspen + sim.balsamPoplar
@@ -43,6 +46,7 @@ export function ecology(
     const brush = suitable / Math.max(1, sim.willow + sim.alder)
     return {
       canopy: sim.canopy * suitable,
+      clearing: cleared ? sim.canopy * habitat : 0,
       high,
       burn: 1 - smooth(4, 40, sim.burnAge),
       blackSpruce: sim.blackSpruce * weight,
@@ -53,7 +57,8 @@ export function ecology(
       alder: sim.alder * brush,
     }
   }
-  const cover = suitable * (1 - high) * (1 - smooth(10300, 15500, x) * smooth(1200, 6800, z))
+  const potential = habitat * (1 - high) * (1 - smooth(10300, 15500, x) * smooth(1200, 6800, z))
+  const cover = cleared ? 0 : potential
   const patch = noise(x / 57, z / 44)
   const bench = 1 - smooth(55, 143, shore)
   const sun = clamp(0.5 + 1.6 * south)
@@ -64,7 +69,7 @@ export function ecology(
   const burn =
     smooth(0.76, 0.85, noise(x / 176 - 19, z / 215 + 6) * 0.77 + patch * 0.23) * (1 - bench)
   const canopy =
-    cover * (1 - peat) * (1 - 0.77 * burn) * (0.56 + 0.44 * smooth(0.05, 0.61, patch + bench * 0.3))
+    potential * (1 - peat) * (1 - 0.77 * burn) * (0.56 + 0.44 * smooth(0.05, 0.61, patch + bench * 0.3))
   // Aspen favours warm slopes. Poplar replaces birch on the lower benches.
   const gold =
     (0.04 + 0.82 * smooth(0.52, 0.85, noise(x / 84, z / 86) + 0.22 * (sun - 0.5) + 0.14 * bench)) *
@@ -75,7 +80,8 @@ export function ecology(
   const thicket = cover * (1 - smooth(25, 68, shore + patch * 18))
   const willow = thicket * (1 - smooth(15, 36, shore))
   return {
-    canopy,
+    canopy: cleared ? 0 : canopy,
+    clearing: cleared ? canopy : 0,
     high,
     burn,
     aspen,

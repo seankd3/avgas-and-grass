@@ -31,23 +31,29 @@ function windows(source: T.BufferGeometry) {
 
 export function windshield(field: T.Texture, weather: Atmosphere, incident = new T.Color()) {
   const wet = new T.Vector4(),
+    impact = new T.Vector2(),
+    velocity = new T.Vector3(),
     flow = new T.Vector4(),
     streak = new T.Vector2()
+  let air: ReturnType<Atmosphere['sample']> | undefined
   const material = new T.ShaderMaterial({
     ...weatherBlend,
     side: T.DoubleSide,
     uniforms: {
       incident: { value: incident },
       wet: { value: wet },
+      impact: { value: impact },
+      velocity: { value: velocity },
       flow: { value: flow },
       streak: { value: streak },
       grain: { value: field },
     },
     vertexShader: `
       varying vec2 pane;
-      varying vec3 local, face, world;
+      varying vec3 local, face, world, up;
       void main(){
         pane=uv; local=position; face=normal;
+        up=vec3(0.,1.,0.)*mat3(modelMatrix);
         vec4 at=modelMatrix*vec4(position,1.);
         world=at.xyz;
         gl_Position=projectionMatrix*viewMatrix*at;
@@ -55,46 +61,59 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
     fragmentShader: `
       uniform vec3 incident;
       uniform vec4 wet; // film, slush, airframe ice, condensation
+      uniform vec2 impact; // rain and snow striking the pane now
+      uniform vec3 velocity; // signed travel per second across, up and aft
       uniform vec4 flow; // clock, forward glass travel, ram air, side travel
       uniform vec2 streak; // local rainfall, integrated crossflow travel
       uniform sampler2D grain;
       varying vec2 pane;
-      varying vec3 local, face, world;
+      varying vec3 local, face, world, up;
       vec3 hash(vec2 id){
         vec3 a=fract(id.xyx*vec3(.1031,.1030,.0973));
         a+=dot(a,a.yzx+33.33);
         return fract((a.xxy+a.yzz)*a.zyx);
       }
-      // Each bead swells, runs, then leaves tiny satellites in its wake.
-      vec3 beads(vec2 st, float run, float strength, float size){
-        vec2 id=floor(st);
-        vec3 seed=hash(id);
-        float mask=smoothstep(seed.x*.88,seed.x*.88+.12,strength);
+      // Return reflected light, coverage and the thin wake separately.
+      // Small pinned drops stay round. Running drops pull out a narrow neck
+      // along their trajectory, with the heavy end leading the flow.
+      vec3 beads(vec2 st, vec2 motion, vec2 sky, float strength, float size){
+        vec2 cell=fract(st)-.5;
+        vec3 seed=hash(floor(st));
+        float aa=clamp(.48*length(fwidth(st)),.012,.11);
+        float mask=smoothstep(seed.x*.91,seed.x*.91+.09,strength);
         if(mask<=0.) return vec3(0.);
-        float phase=fract(flow.x*(.12+.37*seed.y)+seed.z);
-        float mass=seed.z*seed.z*smoothstep(.0,.46,phase);
-        vec2 p=fract(st)-.5-(seed.xy-.5)*.5;
-        p.y-=run*(phase*phase-.25)*(.08+.16*mass);
-        p.x+=.035*sin(p.y*7.+seed.z*28.);
-        float radius=(.028+.147*mass)*size;
-        p.y/=1.+abs(run)*mass*.62;
-        vec2 pr=p/radius;
-        float d2=dot(pr,pr);
-        float a=d2<1.393 ? (1.-smoothstep(.74,1.18,sqrt(d2)))*smoothstep(.0,.11,phase)*(1.-smoothstep(.74,1.,phase)) : 0.;
-        // The little inverted sky reflected through a drop has a bright
-        // lower rim and a tight highlight on the opposite shoulder.
-        vec2 spec=pr-vec2(-.31,.37);
-        float glint=1.-smoothstep(.012,.125,dot(spec,spec));
-        float rim=smoothstep(.38,.92,d2)*max(0.,-pr.y);
-        float reflectance=clamp(.32-.48*pr.y+.37*rim+glint,0.,1.);
-        float trail=0.;
-        if(abs(p.x)<.034 && abs(p.y)<.43 && p.y*run<0.){
-          float tail=1.-smoothstep(.12,.43,abs(p.y));
-          float width=(.015+.019*mass)*(.35+.65*tail);
-          trail=(1.-smoothstep(.002,width,abs(p.x)))*smoothstep(0.,.11,-p.y*run)*mass*tail;
-          trail*=1.-smoothstep(.76,1.,phase);
+        float phase=fract(flow.x*(.13+.29*seed.y)+seed.z);
+        float capacity=seed.y*seed.y;
+        float mass=capacity*smoothstep(.0,.36,phase);
+        float fade=smoothstep(.0,.06,phase)*(1.-smoothstep(.82,1.,phase));
+        float radius=(.044+.119*mass)*size;
+        vec2 centre=fract(seed.xz*vec2(7.17,11.19))-.5;
+        vec2 p=cell-centre*(.66-.38*capacity);
+        float speed=length(motion);
+        vec2 axis=motion/max(speed,.001);
+        float along=dot(p,axis);
+        float across=dot(p,vec2(axis.y,-axis.x));
+        float run=smoothstep(.012,.42,speed)*mass;
+        float tail=0.;
+        if(run>.001 && along<0.){
+          float taper=1.-smoothstep(0.,.48,-along);
+          float width=(.011+.023*taper)*size;
+          tail=(1.-smoothstep(0.,width+aa,abs(across)))*taper*run;
+          tail*=1.-smoothstep(.38,.5,max(abs(cell.x),abs(cell.y)));
         }
-        return vec3(reflectance,a,trail)*mask;
+        p-=axis*along*run*(.29-.15*clamp(along/radius,-1.,1.));
+        float d=length(p);
+        if(d>radius+aa) return vec3(0.,0.,tail*fade*mask);
+        vec2 lens=p/radius;
+        float coverage=1.-smoothstep(radius-aa,radius+aa,d);
+        // An inverted sky crescent under a dark cap, with a much smaller
+        // reflection opposite it. Bank and door movement tilt the highlight.
+        float h=dot(lens,sky);
+        float rim=smoothstep(.52,.94,d/radius);
+        vec2 spec=lens-.42*sky+.24*vec2(sky.y,-sky.x);
+        float glint=1.-smoothstep(.012,.135,dot(spec,spec));
+        float light=.06+.47*(1.-smoothstep(-.52,.08,h))+.58*rim*max(0.,-h)+1.36*glint;
+        return vec3(light,coverage*fade*mask,tail*fade*mask);
       }
       void main(){
         bool side=abs(face.x)>.8;
@@ -102,28 +121,21 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
         vec2 st=roof ? local.xz : side ? local.zy : local.xy;
         if(side && local.x<0.) st.x+=2.73;
         float ram=flow.z;
-        float speed=(roof || side ? ram : mix(-.48,1.15,ram))*(.76+.48*streak.x);
         vec4 coarse=texture2D(grain,st*.87);
         vec4 fine=texture2D(grain,st*4.7);
-        float water=wet.x+.48*wet.y;
-        float edge=0.;
-        if(wet.z>.001 || wet.w>.001 || wet.y>.001){
-          float border=min(min(pane.x,1.-pane.x),min(pane.y,1.-pane.y));
-          edge=border+.21*(coarse.b-.5)+.085*(fine.b-.5);
-        }
+        float water=max(wet.x,.62*impact.x)+.32*wet.y;
+        vec2 sill=min(pane,1.-pane);
+        float border=min(sill.x,sill.y);
+        float edge=border+.21*(coarse.b-.5)+.085*(fine.b-.5);
         vec3 tint=mix(vec3(.74,.85,.9),vec3(.98),fine.a);
         float crust=0., liquid=0.;
         if(wet.z>.001){
-          // Rime packs granular against the seals. Frost feathers grow inwards
-          // from there, further where the pane runs colder, leaving clear holes.
-          vec2 sill=vec2(min(pane.x,1.-pane.x),min(pane.y,1.-pane.y));
-          float border=min(sill.x,sill.y);
-          // Feathers run inwards from each seal. Sample both directions only
-          // inside the ragged corner band so adjacent seals cross-fade cleanly
-          // without paying an extra fetch across the whole pane.
-          vec2 warp=coarse.rg*.09;
-          vec2 uvH=vec2(pane.x*23.,sill.y*4.6)+warp;
-          vec2 uvV=vec2(pane.y*23.,sill.x*4.6)+warp;
+          // Frost fans out from the seals. Neighbouring patches lean in
+          // different directions. Only the corner band samples both axes.
+          vec2 warp=coarse.rg*.055;
+          float lean=12.*(coarse.b-.5);
+          vec2 uvH=vec2(pane.x*19.+lean*sill.y,sill.y*3.)+warp;
+          vec2 uvV=vec2(pane.y*19.-lean*sill.x,sill.x*3.)+warp;
           vec2 dHx=dFdx(uvH), dHy=dFdy(uvH), dVx=dFdx(uvV), dVy=dFdy(uvV);
           float meet=smoothstep(-.11,.11,sill.y-sill.x+.14*(coarse.b-.5));
           float feathers=meet<=0. ? textureGrad(grain,uvH,dHx,dHy).b
@@ -131,10 +143,18 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
             : clamp(.5+(mix(textureGrad(grain,uvH,dHx,dHy).b,textureGrad(grain,uvV,dVx,dVy).b,meet)-.5)*inversesqrt(meet*meet+(1.-meet)*(1.-meet)),0.,1.);
           float reach=(.03+.4*wet.z)*(.3+1.55*smoothstep(.28,.72,coarse.r));
           float front=edge/max(reach,.001)+.9*(feathers-.5);
-          float frost=(1.-smoothstep(.55,1.15,front))*(.42+.62*feathers);
+          float frost=(1.-smoothstep(.55,1.15,front))*(.41+.58*smoothstep(.31,.7,feathers));
           float rime=(1.-smoothstep(.006,.022+.03*wet.z,border+.012*(fine.b-.5)))*(.62+.38*smoothstep(.3,.62,fine.a));
           crust=sqrt(wet.z)*max(rime,frost);
           tint=mix(vec3(.77,.84,.89),vec3(.97,.98,1.),clamp(.35*feathers+.65*rime+.3*fine.a,0.,1.));
+        }
+        if(impact.y>.001){
+          // Flakes break apart on contact. The frame catches fragments
+          // while the centre stays swept. Persistent ice still needs wet.z.
+          float shelter=1.-smoothstep(.018,.15,edge);
+          float flakes=smoothstep(.58,.79,fine.b+.24*(fine.a-.5)+.16*(coarse.b-.5));
+          float powder=shelter*(.16+.55*smoothstep(.39,.68,fine.b)+.18*coarse.a);
+          crust=max(crust,impact.y*(powder+.43*flakes));
         }
         float fog=wet.w>.001 ? wet.w*(1.-smoothstep(.01,.48,edge+.12*(coarse.b-.5))) : 0.;
         // Dry frost and condensation cover the full forward view but
@@ -143,57 +163,49 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
           // Gravity drains parked panes. In flight the streamlines diverge
           // towards the posts and pass aft along both sides and the roof.
           vec2 path=st;
+          vec2 motion=roof ? velocity.xz : velocity.xy;
+          vec2 sky=roof ? up.xz : side ? up.zy : up.xy;
+          float warp=.013*(coarse.b-.5)+.003*(fine.b-.5);
           if(side){
-            // Integrate gravity and ram air independently so the pattern
-            // keeps sliding continuously through taxi and takeoff.
-            path=vec2(st.y+.048*flow.x,st.x-flow.w);
+            motion=vec2(velocity.z,-.048);
+            path=vec2(st.x-flow.w,st.y+.048*flow.x+warp);
           }else{
-            // Positive sideslip means air arrives from the right, pushing runoff
-            // left (-X) at every airspeed independently of gravity draining.
-            float height=st.y-(roof ? 0. : .55);
-            path.x=st.x*exp(-.78*ram*height)+streak.y;
+            float spread=roof ? 0. : .78*ram;
+            path.x=st.x*exp(-spread*(st.y-.55))+streak.y+warp;
             path.y-=roof ? flow.w : flow.y;
+            motion.x+=spread*st.x*motion.y;
           }
-          path.x+=.013*(coarse.b-.5)+.003*(fine.b-.5);
-          float exposure=side ? .48 : roof ? .73 : 1.;
-          // Water gathers unevenly: wetter patches hold more and larger beads.
+          float exposure=side ? .53 : roof ? .73 : 1.;
           float damp=smoothstep(.3,.7,coarse.b);
-          float strength=min(1.,water*exposure*(.55+.75*damp)*(.84+.32*streak.x));
-          float size=.72+.5*damp;
-          vec3 drops=beads(st*(side ? 38. : 61.),speed,strength,size);
-          vec3 moving=beads(path*vec2(side ? 23. : 33.,18.),speed,strength,1.05*size);
-          float rivulet=0.;
-          if(wet.y>.001 || strength*(.2+.8*ram)>.001){
-            vec2 run=path*vec2(3.8,.29);
-            float streams=texture2D(grain,run).b;
-            // Flow gathers into broken, tapering threads with a lit meniscus.
-            if(strength*(.2+.8*ram)>.001){
-              float gather=.7*coarse.b+.3*coarse.a;
-              float width=(.008+.054*gather)*strength;
-              float ridge=abs(streams-.61);
-              rivulet=(1.-smoothstep(width*.32,width+.012,ridge))*smoothstep(.46,.68,gather);
-              rivulet*=strength*(.2+.8*ram);
-              moving.y=clamp(moving.y+rivulet*max(moving.z,.22),0.,1.);
-              moving.x=mix(moving.x,smoothstep(-.85,.65,(streams-.61)/max(width,.001)),rivulet);
-            }
-            if(wet.y>.001){
-              // Slush packs at the frame and sags milky towards the bottom of each pane.
-              float low=1.-smoothstep(.05,.62,pane.y+.18*(coarse.b-.5));
-              float packed=wet.y*(1.-smoothstep(.01,.23,edge))*(1.-.35*ram);
-              float slush=wet.y*smoothstep(.54,.76,streams+.38*(fine.b-.5)+.22*low);
-              float milk=wet.y*low*(.35+.3*fine.a)*(1.-.4*ram);
-              crust+=packed+slush+milk;
-            }
+          float strength=min(1.,water*exposure*(.68+.7*damp)*(.89+.26*streak.x));
+          float size=.83+.33*damp;
+          // Pinned spray and the larger droplets coalescing into streams.
+          vec3 drops=beads(st*(side ? 43. : 55.),vec2(0.),sky,strength,size);
+          vec3 moving=beads(path*(side ? 21. : 26.),motion,sky,.81*strength,size);
+          vec2 run=(side ? path.yx : path)*vec2(3.8,.29);
+          float streams=texture2D(grain,run).b;
+          // A dark lip and a thin bright edge on the opposite bank.
+          float gather=.7*coarse.b+.3*coarse.a;
+          float width=(.008+.054*gather)*strength;
+          float ridge=streams-.61;
+          float rivulet=(1.-smoothstep(width*.32,width+.012,abs(ridge)))*smoothstep(.46,.68,gather);
+          rivulet*=strength*(.2+.8*ram);
+          if(wet.y>.001){
+            // Slush packs at the frame and sags milky towards the bottom of each pane.
+            float low=1.-smoothstep(.05,.62,pane.y+.18*(coarse.b-.5));
+            float packed=wet.y*(1.-smoothstep(.01,.23,edge))*(1.-.35*ram);
+            float slush=wet.y*smoothstep(.54,.76,streams+.38*(fine.b-.5)+.22*low);
+            float milk=wet.y*low*(.35+.3*fine.a)*(1.-.4*ram);
+            crust+=packed+slush+milk;
           }
           float bead=max(drops.y,moving.y);
-          float light=drops.y>moving.y ? drops.x : moving.x;
-          // Open sky behind the pane, or dark hills and trees below the horizon.
-          // Against dark ground a bead shows mostly its glint; its body and
-          // trail only bend what lies behind it.
+          float meniscus=.06+.74*smoothstep(-.002,.006+.5*width,ridge);
+          float light=mix(meniscus,drops.y>moving.y ? drops.x : moving.x,smoothstep(0.,.2,bead));
           float skyOpen=smoothstep(-.1,.18,normalize(world-cameraPosition).y);
-          float quiet=mix(.5,1.,skyOpen);
-          tint=mix(tint,mix(vec3(.055,.095,.12),vec3(mix(.62,1.,skyOpen)),light),bead);
-          liquid=(.14*rivulet+.24*(drops.z+moving.z))*quiet+bead*mix(.42+.27*light,.69,skyOpen);
+          float wake=.36*moving.z+.25*rivulet;
+          vec3 reflection=vec3(.84,.94,1.)*light*mix(.76,1.,skyOpen);
+          liquid=bead*(.61+.19*min(light,1.))+wake*mix(.59,1.,skyOpen);
+          tint=mix(tint,reflection,liquid/max(.001,liquid+crust+.29*fog));
         }
         float opacity=.29*fog+.89*clamp(crust,0.,1.)+liquid;
         // This layer blends after the world tone curve, in display space.
@@ -240,18 +252,25 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
     const dt = Math.max(0, weather.time - last)
     last = weather.time
     wet.set(weather.film, weather.slush, weather.icing, weather.condensation)
-    const visible = !!root && wet.lengthSq() > 0.00001
-    mask(visible || (!!root && weather.conditions.rain + weather.conditions.snow > 0.002))
+    // Fresh impacts follow the same local shower as airborne precipitation,
+    // even before the first simulation step has laid down a film.
+    const shower = weather.conditions.rain + weather.conditions.snow > 0.002
+    if (root && shower) {
+      air = weather.sample(root.position, air)
+      impact.set(air.rain, air.snow)
+    } else impact.set(0, 0)
+    const visible = !!root && (wet.lengthSq() > 0.00001 || impact.x + impact.y > 0.002)
+    mask(visible || (!!root && shower))
     if (panes.length && panes[0].visible !== visible) {
       for (const pane of panes) pane.visible = visible
     }
-    if (!visible || wet.x + wet.y <= 0.001) return
+    if (!visible || wet.x + wet.y + impact.x <= 0.001) return
     const ram = T.MathUtils.clamp(weather.speed / 34, 0, 1)
     const rain = T.MathUtils.clamp(weather.localRain, 0, 1)
-    const travel = dt * (0.74 + 0.52 * rain)
     const cross = ram * T.MathUtils.clamp(Math.sin(weather.slip) * 1.6, -0.65, 0.65)
-    flow.set(weather.time, flow.y + travel * (0.49 * ram - 0.095), ram, flow.w + travel * ram * 0.58)
-    streak.set(rain, streak.y + travel * cross * 0.49)
+    velocity.set(-0.49 * cross, 0.49 * ram - 0.095, ram * 0.58).multiplyScalar(0.74 + 0.52 * rain)
+    flow.set(weather.time, flow.y + dt * velocity.y, ram, flow.w + dt * velocity.z)
+    streak.set(rain, streak.y - dt * velocity.x)
   }
   function dispose() {
     mask(false)

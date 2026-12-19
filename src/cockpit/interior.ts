@@ -300,19 +300,15 @@ function glazing(fixed: T.Group, m: Finishes, label: Placard) {
     // Welded V brace ends at the firewall behind the coaming.
     const top: Point = [s * 0.366, 1.012, -0.545],
       foot: Point = [s * 0.024, 0.43, -0.841]
-    rod(fixed, m.frame, foot, top, 0.0105, 0.0105, 14)
+    // Clock the enamel around each tube independently so the wear and
+    // scratches don't form a mirrored pattern across the windscreen.
+    rod(fixed, m.frame, foot, top, 0.0105, 0.0105, 14).rotateY(s * 1.28)
+    const along = (t: number) => new T.Vector3(...foot).lerp(new T.Vector3(...top), t).toArray()
     for (const t of [0.05, 0.935]) {
-      const start = new T.Vector3(...foot).lerp(new T.Vector3(...top), t)
-      rod(
-        fixed,
-        m.rim,
-        start.toArray(),
-        start
-          .clone()
-          .lerp(new T.Vector3(...top), 0.032 / (1 - t))
-          .toArray(),
-        0.0125,
-      )
+      rod(fixed, m.rim, along(t), along(t + 0.032), 0.0125, 0.0125, 14)
+      // Burnished edges at the shoulders of the reinforcement sleeves.
+      rod(fixed, m.metal, along(t - 0.003), along(t), 0.0105, 0.0126, 14)
+      rod(fixed, m.metal, along(t + 0.032), along(t + 0.035), 0.0126, 0.0105, 14)
     }
     sheet(fixed, m.glass, post(s), [x, 0.327, 0.36], [x, 1.014, 0.36], header(s))
     sheet(fixed, m.glass, [x, 0.327, 0.36], [x, 0.346, 0.84], [x, 1.014, 0.84], [x, 1.014, 0.36])

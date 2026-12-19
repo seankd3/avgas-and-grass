@@ -13,13 +13,21 @@ export function strike(x: number, z: number) {
 // neutral-cool so blocks match cold surrounding slopes under overcast.
 const response = [0.88, 0.86, 0.84]
 export function tone(x: number, z: number, south: number, fan: number, rng: () => number) {
-  const oxide = clamp(0.2 + 0.55 * south + 0.75 * (noise(x / 1610, z / 1610) - 0.5) + 0.36 * (rng() - 0.5))
-  const r = 0.078 + 0.173 * oxide, g = 0.084 + 0.107 * oxide, b = 0.091 + 0.044 * oxide
-  const v = 0.75 + 0.55 * rng()
+  // Neighbouring pieces share the parent bed. Transport mixes cool
+  // slate, oxidised blocks and occasional pale quartz in the same bar.
+  const mineral = rng(), value = rng()
+  const oxide = clamp(0.2 + 0.55 * south + 0.75 * (noise(x / 1610, z / 1610) - 0.5) + (0.36 + 0.65 * fan) * (mineral - 0.5))
+  const riverWarm = smooth(0.35, 0.75, fan)
+  const lift = riverWarm * (0.35 + 0.65 * value)
+  const r = 0.056 + 0.212 * oxide + 0.034 * lift
+  const g = 0.066 + 0.130 * oxide + 0.028 * lift
+  const b = 0.086 + 0.046 * oxide + 0.014 * riverWarm * (0.25 + 0.75 * value)
+  const quartz = fan * smooth(0.72, 0.98, value)
+  const v = 0.55 + 0.80 * value
   return [
-    v * response[0] * (r + (0.193 - r) * fan),
-    v * response[1] * (g + (0.168 - g) * fan),
-    v * response[2] * (b + (0.137 - b) * fan),
+    v * response[0] * (r + (0.32 - r) * quartz),
+    v * response[1] * (g + (0.295 - g) * quartz),
+    v * response[2] * (b + (0.25 - b) * quartz),
   ] as const
 }
 
@@ -101,9 +109,12 @@ export function talus(
     const y = altitude(x, z)
     if (y < 380 || barren(x, z) || (allowed && !allowed(x, z))) return
     const rng = random(Math.imul(Math.floor(x * 100), 1913) ^ Math.imul(Math.floor(z * 100), 8101))
-    const wall = smooth(0.86, 0.65, up)
-    const crest = smooth(0.008, 0.045, -bend) * smooth(0.97, 0.83, up)
-    const strength = Math.max(wall, crest) * smooth(380, 680, y)
+    const wall = smooth(0.82, 0.62, up)
+    // Suppress giant dark ribs on gentle snow-blanketed benches above snowline
+    // so they belong to genuinely steep bare rocky faces and sharp crags.
+    const snowBench = smooth(760, 880, y) * smooth(0.74, 0.90, up)
+    const crest = smooth(0.012, 0.05, -bend) * smooth(0.92, 0.78, up) * (1 - 0.85 * snowBench)
+    const strength = Math.max(wall, crest) * smooth(380, 680, y) * (1 - 0.75 * snowBench)
     if (up > 0.94 && y < 855 && rng() < 0.19) {
       // Erratics stranded on open benches above the treeline.
       block(out, rng, x, z, altitude, 'boulder', 2.6 + 3.2 * rng(), strike(x, z), tone(x, z, 0.5, 0, rng))
@@ -111,7 +122,7 @@ export function talus(
     }
     if (rng() >= strength * (0.38 + 0.6 * noise(x / 94, z / 94))) return
     const angle = Math.atan2(gz, gx) + 0.48 * Math.sin(strike(x, z))
-    const span = (8 + rng() * 11) * (0.65 + 0.35 * strength)
+    const span = (5.5 + rng() * 9.5) * (0.55 + 0.45 * strength)
     const stone = tone(x, z, clamp(0.5 - gz * up), 0, rng)
     if (!block(out, rng, x, z, altitude, 'rib', span, angle, stone)) return
     // Offset parallel splinters down the face, leaving deep vertical slots.
@@ -189,5 +200,6 @@ export function bedStone(
   kind: 'cobble' | 'slab', flow: number, ground: (x: number, z: number) => number,
 ) {
   const stone = tone(x, z, 0.5, kind === 'cobble' ? 0.7 : 0.55, rng)
-  return block(out, rng, x, z, ground, kind, r * 2, flow + (rng() - 0.5) * 0.5, stone)
+  const form = kind === 'slab' ? 'shingle' : 'cobble'
+  return block(out, rng, x, z, ground, form, r * 2, flow + (rng() - 0.5) * 0.5, stone)
 }

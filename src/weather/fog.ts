@@ -47,34 +47,97 @@ const sharedUniforms = /* glsl */ `
   }
 
   float wxClearAir(float limit,float slope){
-    float height=max(cameraPosition.y+slope*limit,0.);
-    return exp(-limit*.000099*exp(-height*.00042))*(1.-smoothstep(19000.,23500.,limit));
+    // Sample both ends of the sightline. Looking down from a pass should
+    // cross the same air as looking up from the valley. A mirrored ray
+    // folds at the water instead of continuing into denser air below it.
+    // Rayleigh air thins slowly (~2.4 km) while Mie aerosol stratifies
+    // around ~600 m to separate alpine ridges into atmospheric depth planes.
+    float eye=abs(cameraPosition.y), target=abs(cameraPosition.y+slope*limit);
+    float mid=abs(cameraPosition.y+.5*slope*limit);
+    float air=exp(-.00042*(eye+4.*mid+target)/6.);
+    float aerosol=(exp(-eye/600.)+4.*exp(-mid/600.)+exp(-target/600.))/6.;
+    float tau=limit*(.000095*air+.000090*aerosol);
+    return exp(-tau)*(1.-smoothstep(19000.,23500.,limit));
   }
 
+  // Warm forward scatter at low solar elevations. Only clear-air mist
+  // catches this beam. Cloud decks and the night sky keep their own fill.
+  float wxGrazing(){
+    return smoothstep(.0,.09,wxSun.y)*(1.-smoothstep(.15,.36,wxSun.y))*(1.-wxHaze.w);
+  }
+  vec3 wxAirColor(float sunward){
+    vec3 warm=vec3(.16,.115,.062)+vec3(.84,.43,.12)*wxGrazing();
+    return wxAir*vec3(.75,.88,1.08)+warm*sunward;
+  }
+  // Directional Rayleigh + height-stratified Mie clear-air inscatter tint.
+  // Lifts near clear air toward luminous aerial blue-silver, adding subtle
+  // warm-silver solar forward scatter at midday and amber-gold at dawn/sunset.
+  vec3 wxClearTint(float limit,float slope,float mu){
+    float grazing=wxGrazing();
+    float mieAlt=mix(.25,1.,exp(-abs(cameraPosition.y+.5*slope*limit)/600.));
+    vec3 mieForward=mieAlt*(1.-wxHaze.w)*(
+      vec3(.22,.21,.19)*pow(mu,4.)*smoothstep(.02,.18,wxSun.y)
+      +vec3(.82,.44,.16)*pow(mu,5.5)*grazing
+    );
+    return wxLight*(vec3(.27,.37,.50)+mieForward);
+  }
+  // Exact overflow-free integral of exp(-y/scaleH) along a monotonic leg [ya, yb] >= 0.
+  float wxExpLeg(float ya,float yb,float len,float scaleH){
+    if(len<=0.) return 0.;
+    float lo=min(ya,yb), hi=max(ya,yb);
+    float u=(hi-lo)/scaleH;
+    float avg=u<.001 ? 1.-.5*u : (1.-exp(-u))/u;
+    return len*exp(-lo/scaleH)*avg;
+  }
+  // Analytic integral of exp(-|y(t)|/scaleH), splitting across y=0 for mirror rays.
+  float wxExpSpan(float y0,float y1,float len,float scaleH){
+    if(len<=0.) return 0.;
+    if(y0*y1<0.){
+      float f=abs(y0)/(abs(y0)+abs(y1));
+      return wxExpLeg(abs(y0),0.,len*f,scaleH)+wxExpLeg(0.,abs(y1),len*(1.-f),scaleH);
+    }
+    return wxExpLeg(abs(y0),abs(y1),len,scaleH);
+  }
+  float wxLowLeg(vec3 eye,vec3 d,float a,float b,float base,float rim,float inversion,float valleyMist,float sampleT){
+    float len=b-a;
+    if(len<=0.) return 0.;
+    vec3 p=eye+d*sampleT;
+    float n=textureLod(wxField,p.xz/2440.,1.).b;
+    float ya=eye.y+d.y*a, yb=eye.y+d.y*b;
+    float tau=0.;
+    if(wxHaze.y>1e-5){
+      tau+=wxExpSpan(ya,yb,len,23.+66.*n)*wxHaze.y*(.0004+.003*n*n);
+      if(inversion>0.) tau+=wxExpSpan(ya,yb,len,32.)*inversion*.00052*smoothstep(.27,.63,n);
+    }
+    if(valleyMist>0.){
+      // Soft foothill/valley mist shelf (H=165 m), stronger at dawn, modulated by wxField.
+      tau+=wxExpSpan(ya,yb,len,165.)*valleyMist*(.55+.9*smoothstep(.2,.8,n));
+    }
+    if(wxHaze.x>0.){
+      float ym=.5*(ya+yb);
+      float s0=1.-smoothstep(base-rim,base+rim,abs(ya));
+      float sm=1.-smoothstep(base-rim,base+rim,abs(ym));
+      float s1=1.-smoothstep(base-rim,base+rim,abs(yb));
+      tau+=wxHaze.x*(.56+.88*n)*(.25*(s0+2.*sm+s1))*len;
+    }
+    return tau;
+  }
   float wxLowTau(vec3 eye,vec3 d,float base,float rim,float path,out vec2 low){
     float lo=cameraPosition.y<0. ? -(base+rim) : -80.;
     low=wxInterval(lo,base+rim,d.y,path);
-    // Clear rays entirely above the valley miss even the tallest mist
-    // lobes (eight scale heights). Leave both legs of mirror rays intact.
-    if(wxHaze.x==0. && wxHaze.y<=.05 && min(eye.y,eye.y+d.y*path)>720.) return 0.;
+    float valleyMist=smoothstep(.01,.08,wxSun.y)*(1.-wxHaze.w)*(.000024+.000062*wxGrazing());
+    // Clear rays entirely above the valley miss even the foothill mist shelf.
+    // Leave both legs of mirror rays intact.
+    if(wxHaze.x==0. && wxHaze.y<=.05 && min(eye.y,eye.y+d.y*path)>950.) return 0.;
     float lowLen=low.y-low.x;
-    float tau=0.;
-    if(lowLen>0. && (wxHaze.x+wxHaze.y)>1e-5){
-      // Keep previous samples fixed as a ray lengthens. Switching the
-      // whole interval from one midpoint to two left a ring at 160 m.
-      float start=low.x;
-      float width=160.;
-      for(int i=0;i<4 && start<low.y;i++){
-        float stepM=i==3 ? low.y-start : min(width,low.y-start);
-        vec3 p=eye+d*(start+.5*stepM);
-        start+=stepM;
-        width*=2.5;
-        float n=textureLod(wxField,p.xz/2440.,1.).b;
-        float h=abs(p.y);
-        float mist=exp(-h/(23.+66.*n))*wxHaze.y*(.0004+.003*n*n);
-        float shower=wxHaze.x*(.56+.88*n)*(1.-smoothstep(base-rim,base+rim,h));
-        tau+=(mist+shower)*stepM;
-      }
+    if(lowLen<=0. || (wxHaze.x+wxHaze.y+valleyMist)<=1e-5) return 0.;
+    float inversion=wxGrazing()*smoothstep(.005,.05,wxHaze.y);
+    // Two analytic legs (near 600 m + far tail) modulated by 1-2 large-scale wxField taps.
+    float split=min(low.y,low.x+600.);
+    float tau=wxLowLeg(eye,d,low.x,split,base,rim,inversion,valleyMist,.5*(low.x+split));
+    if(low.y>split){
+      float farSample=split+min(.5*(low.y-split),1800.);
+      tau+=wxLowLeg(eye,d,split,low.y,base,rim,inversion,valleyMist,farSample);
     }
     return tau;
   }
@@ -93,15 +156,15 @@ export const airSurface = /* glsl */ `
     float sunward=pow(mu,5.);
     float base=wxDeck.x, top=base+wxDeck.y;
     float rim=wxRim();
-    vec3 haze=wxAir*vec3(.75,.88,1.08)+vec3(.16,.115,.062)*sunward;
+    vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(limit,d.y);
     // The sky table carries its own exposure. Only the near blue air
     // and weather palettes need conversion by the incident light.
     float clearAir=wxClearAir(limit,d.y);
-    vec3 clearTint=wxLight*vec3(.157,.227,.323);
-    if(limit>4000. || (solar.y<.12 && limit>2500.)){
+    vec3 clearTint=wxClearTint(limit,d.y,mu);
+    if(limit>1400.){
       vec3 background=skyScatter(d)*gain;
-      clearTint=mix(clearTint,background,smoothstep(4000.,21000.,limit));
+      clearTint=mix(clearTint,background,smoothstep(1400.,11000.,limit));
       // Bound the warm fill against the anti-solar sky by the start of
       // the far blend. Only terrain gets a ceiling on its own radiance:
       // lamps and the mirror's reflected sky must stay independent.
@@ -247,7 +310,7 @@ export const air = /* glsl */ `
     vec2 deck;
     float path, hitT;
     vec4 cloud=wxMarch(eye,d,limit,mu,sunward,rim,deck,path,hitT);
-    vec3 haze=wxAir*vec3(.75,.88,1.08)+vec3(.16,.115,.062)*sunward;
+    vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(limit,d.y);
     vec3 scatter=haze*(1.-aerial)*cloud.a;
     if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));

@@ -1,7 +1,12 @@
+import { PerspectiveCamera, Vector3 } from 'three'
+import { stageView, VIEWS } from './scorecard.mjs'
 import { afterEach, expect, it, vi } from 'vitest'
-import { prepareScenario, waitForScene } from './readiness.mjs'
+import { captureTimeout, prepareScenario, waitForScene } from './readiness.mjs'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+})
 
 function mockPage(gg) {
   vi.stubGlobal('window', { __gg: gg })
@@ -14,6 +19,7 @@ function mockPage(gg) {
 }
 
 it('requires both a settled scene and the requested eye warmup, with a deadline', async () => {
+  vi.stubEnv('GG_CAPTURE_TIMEOUT_MS', undefined)
   let state = { frames: 35, settled: false }
   const page = mockPage({ ready: () => state })
   await waitForScene(page, { warmup: 28 })
@@ -25,6 +31,19 @@ it('requires both a settled scene and the requested eye warmup, with a deadline'
   expect(poll(minimum)).toBe(false)
   state.frames++
   expect(poll(minimum)).toBe(true)
+})
+
+it('lets slow hosts extend the deadline without disabling it or skipping readiness', async () => {
+  const page = mockPage({ ready: () => ({ frames: 10, settled: false }) })
+  vi.stubEnv('GG_CAPTURE_TIMEOUT_MS', '480000')
+  await waitForScene(page)
+  const [poll, minimum, options] = page.waitForFunction.mock.calls[0]
+  expect(options.timeout).toBe(480000)
+  expect(poll(minimum)).toBe(false)
+  for (const invalid of ['-1', '0', 'Infinity', '3000000000', 'NaN']) {
+    vi.stubEnv('GG_CAPTURE_TIMEOUT_MS', invalid)
+    expect(captureTimeout(120000)).toBe(120000)
+  }
 })
 
 it('rejects immediately when scene readiness reports a texture failure', async () => {
@@ -59,4 +78,34 @@ it('preserves warmups on comparison builds that predate ready()', async () => {
   await prepareScenario(page, '#walk', 1200)
   expect(page.waitForTimeout).toHaveBeenCalledWith(1200)
   expect(page.waitForFunction).not.toHaveBeenCalled()
+})
+
+it('uses the on-foot shadow focus for ground views and the flight camera for lookouts', () => {
+  expect(VIEWS['G-grove'].mode).toBe('walk')
+  expect(VIEWS['G-canopy'].mode).toBe('flight')
+  expect(VIEWS['A-cockpit'].mode).toBe('flight')
+})
+
+it('holds the aircraft at the ramp and resets the lookout when returning to flight', async () => {
+  const lock = vi.fn(), launch = vi.fn(), aov = vi.fn()
+  const plane = { x: 3, y: 9, z: 12, ground: true, heading: 0, pitch: .17, roll: 0 }
+  const page = mockPage({ ready: () => ({ settled: true, frames: 24 }), plane, launch, aov, stage: { lock } })
+  await stageView(page, VIEWS['G-falls'], 12, 'normal', .75)
+  const view = lock.mock.calls[0][0]
+  expect(launch).toHaveBeenCalledWith(0, false, 'running')
+  expect(aov).toHaveBeenCalledWith('normal')
+  expect(view.scale).toBe(.75)
+  const held = {}
+  view.holdPlane(held)
+  expect(held).toMatchObject({ ...plane, speed: 0 })
+  const camera = new PerspectiveCamera()
+  view.afterCamera(camera)
+  expect(camera.fov).toBe(56)
+  expect(camera.position.toArray()).toEqual([9070, 95, -8510])
+  const ray = camera.getWorldDirection(new Vector3())
+  expect(ray.y).toBeCloseTo(-.117)
+  expect(ray.z).toBeLessThan(-.99)
+  expect(page.waitForFunction.mock.calls[0][1]).toBe(12)
+  await stageView(page, VIEWS['A-cockpit'], 24)
+  expect(lock.mock.calls[1][0].afterCamera).toBeUndefined()
 })

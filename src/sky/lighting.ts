@@ -94,6 +94,13 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     const warm = smooth(-0.12, 0, y) * smooth(0.34, 0.02, y)
     light.r += 0.32 * warm
     light.b *= 1 - 0.31 * warm
+    // At civil twilight the blue overhead sky still illuminates upward
+    // faces even though direct sunlight has disappeared below the ridge.
+    // Keep this diffuse contribution out of the solar beam and moonlight.
+    const twilight = smooth(-.135, -.04, y) * (1 - smooth(.005, .11, y))
+    light.r += .065 * twilight
+    light.g += .13 * twilight
+    light.b += .19 * twilight
     // Thick decks scatter the incident field towards neutral grey.
     const neutral = 0.28 * light.r + 0.56 * light.g + 0.16 * light.b
     light.r = blend(light.r, neutral, 0.76 * cloud)

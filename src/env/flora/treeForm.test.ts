@@ -84,3 +84,31 @@ it('fans willow low and wide while alder stands as a leaning stool', () => {
 it('builds the same form every time', () => {
   for (const [kind, id] of ids) expect(form(kind, id)).toEqual(form(kind, id))
 })
+
+it('keeps the paired spruce projections on one leader and feathers the white spruce tips', () => {
+  for (let id = 0; id < 8; id++) {
+    const { limbs, boughs } = form(id < 4 ? 'white' : 'black', id)
+    // The two side projections can differ by twice the radial bow.
+    // Keep their top centres within a texel or so of the 96 px card.
+    const [x, , z] = limbs[0].points.at(-1)!
+    expect(2 * 96 * Math.hypot(x, z)).toBeLessThan(3)
+    if (id < 4) {
+      const leaders = boughs.filter(b => b.t >= 0.94 && !b.bare)
+      expect(leaders.length).toBeGreaterThanOrEqual(2)
+      expect(leaders.some(b => b.start[1] + b.rise > 0.96)).toBe(true)
+    }
+  }
+})
+
+it('fills the upper third without extra boughs or regular gaps up the leader', () => {
+  for (let id = 0; id < 4; id++) {
+    const { boughs } = form('white', id)
+    expect(boughs).toHaveLength(90)
+    const shoots = boughs.filter(b => !b.bare && b.start[1] > .67)
+    expect(shoots.length).toBeGreaterThanOrEqual(28)
+    // A gap of five percent would leave a metre of bare trunk on a
+    // 20 m tree. The lower crown still has open space between whorls.
+    for (let i = 1; i < shoots.length; i++)
+      expect(shoots[i].start[1] - shoots[i - 1].start[1]).toBeLessThan(.05)
+  }
+})

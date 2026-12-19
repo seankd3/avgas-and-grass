@@ -16,6 +16,7 @@ function makeArrayTexture(data: Uint8Array, size: number, depth: number) {
   map.generateMipmaps = true
   map.minFilter = T.LinearMipmapLinearFilter
   map.magFilter = T.LinearFilter
+  map.anisotropy = 8
   map.needsUpdate = true
   return map
 }
@@ -133,12 +134,61 @@ export function createPbrTerrain(): PbrTerrain {
   }
 }
 
+// Shared by distant cliff faces and individual stones in the ground batch.
+export const rockDetailLib = /* glsl */ `
+  uniform highp sampler2DArray pbrNormal;
+
+  // Ease each weak tap to zero at its existing fetch cutoff and redistribute
+  // its contribution. Simply skipping taps lost colour and cavity in rings at
+  // the cell edges, which could also flip the snow mask above the treeline.
+  vec3 trimWeights(vec3 weights, float cutoff){
+    vec3 activeWeights = max(vec3(0.),weights-cutoff*dot(weights,vec3(1.)));
+    return activeWeights / dot(activeWeights,vec3(1.));
+  }
+
+  // Packed rock and litter normals have a small mean tilt. Remove it before
+  // rotating the tangent frame so flat mips don't reveal the hex pattern.
+  vec2 photoNormal(vec2 rg, float layer){
+    vec2 mean = layer==2. ? vec2(.5412,.5384) : vec2(.5097,.4994);
+    return (rg-mean)*vec2(2.,-2.);
+  }
+
+  // One packed normal per active plane carries both cavity and
+  // luminance. The main hex layer supplies mineral colour.
+  vec4 rockDetail(vec2 uv, vec2 dx, vec2 dy){
+    vec4 d = textureGrad(pbrNormal,vec3(uv,0.),dx,dy);
+    d.xy = photoNormal(d.rg,0.);
+    return d;
+  }
+
+  vec2 triDetailPbr(vec3 q, vec3 dqx, vec3 dqy, vec3 w, out vec3 grad){
+    vec2 tone = vec2(0.);
+    grad = vec3(0.);
+    if(w.x>0.){
+      vec4 n = rockDetail(q.zy,dqx.zy,dqy.zy);
+      tone += w.x*n.ba;
+      grad += w.x*vec3(0.,n.y,n.x);
+    }
+    if(w.y>0.){
+      vec4 n = rockDetail(q.xz,dqx.xz,dqy.xz);
+      tone += w.y*n.ba;
+      grad += w.y*vec3(n.x,0.,n.y);
+    }
+    if(w.z>0.){
+      vec4 n = rockDetail(q.xy,dqx.xy,dqy.xy);
+      tone += w.z*n.ba;
+      grad += w.z*vec3(n.x,n.y,0.);
+    }
+    return clamp(tone,0.,1.);
+  }
+`
+
 // Derivative-safe Mikkelsen-style stochastic hex-tiling over DataArrayTexture.
 // Rotates UVs and explicit gradients per hex cell and un-rotates sampled
 // tangent-space normals back into projection space. Zero implicit texture().
 export const pbrTerrainLib = /* glsl */ `
   uniform highp sampler2DArray pbrAlbedo;
-  uniform highp sampler2DArray pbrNormal;
+  ${rockDetailLib}
 
   // Bias only the transition. A layer with zero coverage cannot appear,
   // and fully covered ground stays covered even on the tallest stone.
@@ -196,7 +246,7 @@ export const pbrTerrainLib = /* glsl */ `
 
   void hexTap(vec2 uv, vec2 dx, vec2 dy, vec2 cell, float layer, float w,
               inout vec4 alb, inout vec2 normXY){
-    if(w <= .025) return;
+    if(w <= 0.) return;
     vec3 h = pbrHash(cell);
     float ang = h.z * 6.2831853;
     float c = cos(ang), s = sin(ang);
@@ -207,7 +257,7 @@ export const pbrTerrainLib = /* glsl */ `
     vec4 a = textureGrad(pbrAlbedo, vec3(ruv, layer), rdx, rdy);
     vec4 n = textureGrad(pbrNormal, vec3(ruv, layer), rdx, rdy);
     // nor_gl has +R right (+u) and +G up-image (-v when flipY=false).
-    vec2 tn = vec2(n.r - .5, .5 - n.g) * 2.;
+    vec2 tn = photoNormal(n.rg,layer);
     normXY += w * (tn * rot);
     alb += w * a;
   }
@@ -232,7 +282,7 @@ export const pbrTerrainLib = /* glsl */ `
     bw = max(bw, vec3(0.));
     bw *= bw;
     bw = bw * bw * bw;
-    bw /= max(1e-4, bw.x + bw.y + bw.z);
+    bw = trimWeights(bw,.025);
     vec4 alb = vec4(0.);
     normXY = vec2(0.);
     hexTap(uv, dx, dy, v1, layer, bw.x, alb, normXY);
@@ -247,51 +297,22 @@ export const pbrTerrainLib = /* glsl */ `
   vec4 triHexPbr(vec3 q, vec3 dqx, vec3 dqy, vec3 w, float layer, out vec3 grad){
     vec4 alb = vec4(0.);
     grad = vec3(0.);
-    if(w.x > .05){
+    if(w.x > 0.){
       vec2 n;
       alb += w.x * hexPbr(q.zy, dqx.zy, dqy.zy, layer, n);
       grad += w.x * vec3(0., n.y, n.x);
     }
-    if(w.y > .05){
+    if(w.y > 0.){
       vec2 n;
       alb += w.y * hexPbr(q.xz, dqx.xz, dqy.xz, layer, n);
       grad += w.y * vec3(n.x, 0., n.y);
     }
-    if(w.z > .05){
+    if(w.z > 0.){
       vec2 n;
       alb += w.z * hexPbr(q.xy, dqx.xy, dqy.xy, layer, n);
       grad += w.z * vec3(n.x, n.y, 0.);
     }
     return alb;
-  }
-
-  // One packed normal per active plane carries both cavity and
-  // luminance. The main hex layer supplies mineral colour.
-  vec4 rockDetail(vec2 uv, vec2 dx, vec2 dy){
-    vec4 d = textureGrad(pbrNormal,vec3(uv,0.),dx,dy);
-    d.xy = vec2(d.r-.5,.5-d.g)*2.;
-    return d;
-  }
-
-  vec2 triDetailPbr(vec3 q, vec3 dqx, vec3 dqy, vec3 w, out vec3 grad){
-    vec2 tone = vec2(0.);
-    grad = vec3(0.);
-    if(w.x>.05){
-      vec4 n = rockDetail(q.zy,dqx.zy,dqy.zy);
-      tone += w.x*n.ba;
-      grad += w.x*vec3(0.,n.y,n.x);
-    }
-    if(w.y>.05){
-      vec4 n = rockDetail(q.xz,dqx.xz,dqy.xz);
-      tone += w.y*n.ba;
-      grad += w.y*vec3(n.x,0.,n.y);
-    }
-    if(w.z>.05){
-      vec4 n = rockDetail(q.xy,dqx.xy,dqy.xy);
-      tone += w.z*n.ba;
-      grad += w.z*vec3(n.x,n.y,0.);
-    }
-    return clamp(tone,0.,1.);
   }
 `
 
@@ -302,11 +323,16 @@ if (!alpine.includes(alpineCompositeAnchor)) {
   throw new Error('pbrTerrain: missing alpine composite anchor')
 }
 export const highCountry = alpine.replace(alpineCompositeAnchor, `
+    float geoRise = rockCav - .62 + .28*(joint.b - .5) - .32*cleft - .32*ledgeShelf - .20*bedSeam + .24*(finePbr.x - .67);
+    float stoneRise = geoRise + .55*(grit.b - .5)*nearGround;
+    float farSplat = 1.-smoothstep(4500.,11000.,dist);
+    float rockFade = mix(.85*farSplat, 1., nearGround);
+    float rockBias = mix(.35*(rough.b - .5) - .28*crownWeight, -(groundHeight - .5), nearGround);
+    rock = heightSplat(rock, stoneRise + rockBias, rockFade);
+    rockBase = rock;
+    float snowFade = mix(.92*farSplat, 1., nearGround);
+    snow = heightSplat(snow, .22*hollow - stoneRise, snowFade);
     if(dist<28.){
-      float stoneRise = rockCav-.65 + .6*(grit.b-.5);
-      rock = heightSplat(rock,stoneRise-(groundHeight-.5),nearGround);
-      rockBase = rock;
-      snow = heightSplat(snow,.16*hollow-stoneRise,nearGround);
       groundHeight = mix(groundHeight,rockCav-.15,rock);
     }
     ${alpineCompositeAnchor}`)

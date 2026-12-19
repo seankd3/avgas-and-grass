@@ -23,11 +23,54 @@ it('concentrates transmission toward the sun and wraps past grazing incidence', 
   expect(beam(-1, 1)).toBeGreaterThan(beam(0, 1))
 })
 
+it('clears a spray at the eye while keeping the trunk solid and the next branch intact', () => {
+  const map = new T.CanvasTexture({} as HTMLCanvasElement)
+  const mat = branchMaterial({ map }, { value: 0 })
+  const shader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+  mat.onBeforeCompile(shader, {} as T.WebGLRenderer)
+  const source = shader.fragmentShader
+  const near = source.match(/spray\s*\*=\s*smoothstep\([^;]*range2\);/)![0]
+  const coverage = source.match(/diffuseColor\.a\s*\*=\s*sprig\.a[^;]*spray[^;]*;/)![0]
+  const alpha = new Function('smoothstep', 'leaf', 'range2', `
+    let spray = 1
+    const diffuseColor = {a:1}, sprig = {a:1}, fadeAlpha = 1
+    const step = (a,x) => Number(x>=a), mix = (a,b,t) => a + (b-a)*t
+    ${near}
+    ${coverage}
+    return diffuseColor.a
+  `)
+  expect(alpha(smooth, 0, .1 ** 2)).toBe(1)
+  expect(alpha(smooth, 1, .1 ** 2)).toBe(0)
+  expect(alpha(smooth, 1, .55 ** 2)).toBeGreaterThan(0)
+  expect(alpha(smooth, 1, .55 ** 2)).toBeLessThan(1)
+  expect(alpha(smooth, 1, 1)).toBe(1)
+  mat.dispose()
+  map.dispose()
+})
+
+it('sharpens alpha-to-coverage with screen-space derivatives on branches and crowns without positive mip bias', () => {
+  const map = new T.CanvasTexture({} as HTMLCanvasElement)
+  const time = { value: 0 }
+  const branches = branchMaterial({ map }, time)
+  const crowns = crownsMaterial(map, time, time, undefined, undefined, { value: map })
+  const branchShader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+  const crownShader = { ...T.ShaderLib.basic, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+  branches.onBeforeCompile(branchShader, {} as T.WebGLRenderer)
+  crowns.onBeforeCompile(crownShader, {} as T.WebGLRenderer)
+  expect(branchShader.fragmentShader).toContain('fwidth(sprig.a)')
+  expect(branchShader.fragmentShader).not.toContain('texture2D(map,vMapUv,.32)')
+  expect(crownShader.fragmentShader).toContain('fwidth(rawAlpha)')
+  expect(crownShader.vertexShader).toContain('textureLod(treeShade,root.xz/')
+  branches.dispose()
+  crowns.dispose()
+  map.dispose()
+})
+
 it('dims brush and hardwood transmission with the direct beam under a full deck', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system } = weather(scene, new T.Texture())
   const map = new T.Texture(), time = { value: 0 }
-  const cards = [understory(map, map), crownsMaterial(map, time, time)]
+  const cards = [understory(map, map, { value: new T.DataArrayTexture() }), crownsMaterial(map, time, time)]
   for (const mat of cards) scene.add(new T.Mesh(new T.BufferGeometry(), mat))
   system.clock.setTime(14)
   system.conditions.cover = 0
@@ -58,13 +101,35 @@ it('dims brush and hardwood transmission with the direct beam under a full deck'
   expect(shaders[1].uniforms.wxSolar.value).toBeGreaterThan(0.8)
 })
 
+it('shares the streaming cliff relief and moving sun with the same ground material', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const map = new T.Texture(), normal = { value: new T.DataArrayTexture() }
+  const mat = understory(map, map, normal)
+  scene.add(new T.Mesh(new T.BufferGeometry(), mat))
+  system.clock.setTime(8.25)
+  system.update(camera)
+  const shader = { ...T.ShaderLib.basic, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+  mat.onBeforeCompile(shader, {} as T.WebGLRenderer)
+  const morning = shader.uniforms.wxSun.value.clone()
+  const loaded = new T.DataArrayTexture()
+  normal.value = loaded
+  system.clock.setTime(14)
+  system.update(camera)
+  expect(shader.uniforms.pbrNormal.value).toBe(loaded)
+  expect(shader.uniforms.wxSun.value).toBe(system.clock.sun)
+  expect(morning.dot(system.clock.sun)).toBeLessThan(.9)
+  expect(shader.fragmentShader).toContain('dot(face,wxSun)')
+  expect(shader.fragmentShader).toContain('triDetailPbr(wPos/scale')
+})
+
 it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
   .each(['branches', 'ground', 'crowns', 'brush'])('compiles weather-patched %s with directional light and atlas UVs', kind => {
     const scene = new T.Scene()
     weather(scene, new T.Texture()).system.update(new T.PerspectiveCamera())
     const time = { value: 0 }, map = new T.CanvasTexture({} as HTMLCanvasElement)
-    const material = kind === 'crowns' ? crownsMaterial(map, time, time)
-      : kind === 'brush' ? understory(map, map)
+    const material = kind === 'crowns' ? crownsMaterial(map, time, time, undefined, undefined, { value: map })
+      : kind === 'brush' ? understory(map, map, { value: new T.DataArrayTexture() })
       : branchMaterial({ map }, time, kind === 'ground' ? map : undefined)
     const mesh = new T.Mesh(new T.BufferGeometry(), material)
     scene.add(mesh)

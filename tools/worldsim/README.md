@@ -12,11 +12,15 @@ speed. Smaller banks, gravel, surface detail and graded strips stay analytic.
 The source terrain supplies the range layout, protected tidal outlets and
 occupied benches. Rock belts modulate uplift and erodibility. Three epochs
 reroute D8 flow, run twelve CUDA stream-power and talus steps each, and
-transport sediment to grade breaks. Gorges breach deep sinks before the
-final priority flood. Shallow depressions accumulate fines. Ice and graded
-land can convey buried runoff. The channel threshold is 0.48 km².
+transport sediment to grade breaks. Before the final priority flood, gorge
+walls grow uphill from the breached channels in elevation order. They rise
+17 m per 20 m of horizontal run, with a steeper face in deep rock cuts,
+until they meet natural terrain. The previous fixed search radii produced
+square plateaus and vertical steps above Needle Pass. Shallow depressions
+accumulate fines. Ice and graded land can convey buried runoff. The channel
+threshold is 0.48 km².
 
-Use `?world=sim` for the survey. The default game requests no tiles.
+The game loads the survey by default. Use `?world=analytic` to skip it.
 Each of 25 gzip files covers 8.8 km square with a shared sample at each seam.
 Four 441² byte planes contain row-differenced hydraulic head in decimetres
 (low then high), half-log2 catchment size with clockwise D8 direction in

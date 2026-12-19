@@ -131,18 +131,50 @@ it('moves drops at the same speed through a rain-to-snow front early or late in 
   }
 })
 
+it('shows local rain and snow impacts before accumulation, with dry glass above the deck', () => {
+  const w = new Atmosphere(), glass = windshield(new T.Texture(), w)
+  const { root, panes } = cub()
+  root.position.set(12, 320, -264)
+  for (const preset of ['rain', 'snow'] as const) {
+    w.set(preset, 0)
+    glass(root)
+    const layer = panes.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>
+    const { wet, impact } = layer.material.uniforms
+    const air = w.sample(root.position)
+    expect(layer.visible).toBe(true)
+    expect(impact.value.toArray()).toEqual([air.rain, air.snow])
+    expect(wet.value.lengthSq()).toBe(0)
+    expect(w.film + w.slush + w.icing + w.condensation).toBe(0)
+    root.position.y = 2500
+    glass(root)
+    expect(layer.visible).toBe(false)
+    expect(impact.value.lengthSq()).toBe(0)
+    root.position.y = 320
+  }
+  w.set('clear', 0)
+  glass(root)
+  expect(panes.children[0].visible).toBe(false)
+  glass.dispose()
+})
+
 it('skips dry panes and drives draining, ram flow and crossflow from the local air mass', () => {
   const w = new Atmosphere(), glass = windshield(new T.Texture(), w)
   const { root, panes, wing } = cub()
   const plane = { x: 0, y: 50, z: 0, speed: 0, slip: 0.25 }
   glass(root)
   const layer = panes.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>
-  const { flow, wet, streak } = layer.material.uniforms
+  const { flow, wet, streak, velocity } = layer.material.uniforms
   expect(layer.visible).toBe(false)
   expect(wet.value.lengthSq()).toBe(0)
   const step = () => {
+    const across = -streak.value.y, up = flow.value.y, aft = flow.value.w
     w.advance(0.25, plane)
+    root.position.copy(plane)
     glass(root)
+    // The axes stretching the drops must match the distance they actually move.
+    expect(-streak.value.y - across).toBeCloseTo(velocity.value.x * 0.25, 8)
+    expect(flow.value.y - up).toBeCloseTo(velocity.value.y * 0.25, 8)
+    expect(flow.value.w - aft).toBeCloseTo(velocity.value.z * 0.25, 8)
   }
   w.set('drizzle', 0)
   step()

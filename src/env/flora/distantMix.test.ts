@@ -2,11 +2,27 @@ import { expect, it } from 'vitest'
 import { species } from '../boughs'
 import type { Ecology } from '../ecology'
 import { distantRoots } from '../treeline'
-import { distantCrown } from './distantMix'
+import { distantCrown, groveSite } from './distantMix'
 
 const site: Ecology = {
   canopy: 0.8, burn: 0, high: 0, blackSpruce: 0.5, birch: 0.1, aspen: 0.2, balsamPoplar: 0.3, willow: 0, alder: 0,
 }
+
+it('preserves the chosen grove, vigour, slope and canopy lift in the existing Float32 slot', () => {
+  for (const id of [0, 7, 12, 15]) for (const vigour of [0, .45, 1]) {
+    for (const canopy of [0, .57, 1]) for (const willow of [0, .61, 1]) {
+      const stand = { ...site, canopy, willow }
+      const packed = Math.fround(groveSite(id, vigour, stand, .37, -.62))
+      expect(Math.floor(packed)).toBe(id)
+      const bits = (packed - id) * 1048576
+      expect((bits & 15) - 7).toBe(4)
+      expect(((bits >> 4) & 15) - 7).toBe(-6)
+      expect(Math.abs(((bits >> 8) & 7) / 7 - Math.max(0, willow - .6 * (1 - willow)))).toBeLessThan(.072)
+      expect(Math.abs(((bits >> 11) & 15) / 15 - canopy)).toBeLessThan(.034)
+      expect(Math.abs((bits >> 15) / 31 - vigour)).toBeLessThan(.017)
+    }
+  }
+})
 
 it('draws the near stand mix of poplar, aspen, birch and both spruces', () => {
   const counts = new Map<string, number>()

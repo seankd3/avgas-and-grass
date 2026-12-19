@@ -4,6 +4,7 @@ import { createPipeline, defaultQuality } from '../index'
 import { weather } from '../../env/weather'
 import { crownsMaterial } from '../../env/forest'
 import { velocity } from './velocity'
+import { deckRecovery } from './index'
 
 function setup(hdr = true, temporal = false) {
   const scene = new T.Scene(), aircraft = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
@@ -29,7 +30,7 @@ function setup(hdr = true, temporal = false) {
   }
   const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, aircraft, sun, { ...defaultQuality, temporal })
   pipeline.resize(1)
-  return { pipeline, draws, camera, renderer, projections }
+  return { pipeline, draws, camera, renderer, projections, sun }
 }
 
 it('resolves world depth at half size before drawing native instruments, and frees targets on downgrade', () => {
@@ -198,4 +199,41 @@ it('writes wind and card motion through the shared fog shader and restores refle
   expect(source.uniforms.taaPhase.value).toBe(-1)
   motion.dispose()
   expect(material.onBeforeCompile).toBe(fog)
+})
+
+it('recovers more shade under low sun and leaves moonlight alone', () => {
+  const { pipeline, draws, camera, sun } = setup()
+  function recovery(elevation: number, intensity: number) {
+    sun.position.set(0, elevation, -115)
+    sun.intensity = intensity
+    draws.length = 0
+    pipeline.render(camera, true)
+    return draws[4].shader!.uniforms.shadeRecovery.value
+  }
+  const noon = recovery(115, 4)
+  expect(noon).toBeGreaterThan(0)
+  expect(recovery(8, 1)).toBeGreaterThan(noon)
+  expect(recovery(8, .029 * 6)).toBe(0)
+  pipeline.dispose()
+})
+
+it('recovers daytime shade below a rain deck without lifting night or clear air', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system, clouds } = weather(scene, new T.Texture())
+  const sky = clouds.volumetric
+  system.clock.setTime(14)
+  system.set('rain', 0)
+  system.update(camera)
+  const fill = deckRecovery(sky, 2)
+  expect(system.sun.intensity).toBeLessThan(.18)
+  expect(fill).toBeGreaterThan(1.65)
+  expect(deckRecovery(sky, sky.deck.x + .5 * sky.deck.y)).toBeCloseTo(.5 * fill)
+  expect(deckRecovery(sky, sky.deck.x + sky.deck.y)).toBe(0)
+  system.clock.setTime(1)
+  system.update(camera)
+  expect(deckRecovery(sky, 2)).toBe(0)
+  system.clock.setTime(14)
+  system.set('clear', 0)
+  system.update(camera)
+  expect(deckRecovery(sky, 2)).toBe(0)
 })

@@ -7,7 +7,7 @@ export function crownColor(color: T.Color, { id, angle, tint }: Stem) {
   return color.setRGB(id + angle / 8, tint.r, tint.g)
 }
 
-// A central impostor and three inclined sprays, all in one instance. The
+// A central impostor and three branch projections in one instance. The
 // normal stores the local bearing of each spray. Keep the unit plane bounds
 // so changing the crown never changes the stand's culling or draw budget.
 export function crownGeometry() {
@@ -33,22 +33,30 @@ export function crownGeometry() {
   return geometry.setIndex(indices)
 }
 
-export const sideUV = /* glsl */ `
-  vec2 sideUV(float id, float face, vec2 uv) {
-    vec2 p=vec2(128.*id+16.+96.*uv.x,256.*face+32.+192.*(1.-uv.y));
-    return vec2(p.x/2048.,1.-p.y/1152.);
+// Four side views, a square top and a trunk-free branch layer. Both
+// budgets share normalized UVs. Each cell starts on a block boundary at
+// the coarsest allowed mip and keeps half a texel clear on all sides.
+export const crownWidth = 96, crownHeight = 192, gutter = 8
+export const stride = crownWidth + 2 * gutter, row = crownHeight + 2 * gutter
+export const topRow = 4 * row, sprayRow = topRow + stride
+export const atlasWidth = 16 * stride, atlasHeight = sprayRow + row
+export const crownUV = /* glsl */ `
+  vec2 crownUV(float id, float y, vec2 uv, float height) {
+    vec2 p=vec2(${stride}.*id,y)+${gutter}.+vec2(${crownWidth}.*uv.x,height*(1.-uv.y));
+    return vec2(p.x/${atlasWidth}.,1.-p.y/${atlasHeight}.);
   }
 `
 
-// Each atlas cell has a transparent eighth on every side. Stop before the
-// coarser mip's bilinear footprint can cross that gutter. At this point the
-// whole crown is only three texels wide. Fade coverage, never the RGB.
 export const crownSampling = /* glsl */ `
-  ${sideUV}
   vec4 crown(sampler2D atlas, vec2 uv) {
-    vec2 footprint = fwidth(uv) * vec2(2048.,1152.);
-    float lod = min(5., log2(max(1., 1.34 * max(footprint.x,footprint.y))));
-    return textureLod(atlas, uv, lod);
+    // The atlas doubles in each dimension on high quality. Measure the
+    // uploaded image, including any hardware-imposed rescaling.
+    vec2 scale=vec2(textureSize(atlas,0));
+    vec2 dx=dFdx(uv)*scale, dy=dFdy(uv)*scale;
+    vec2 span2=dx*dx+dy*dy;
+    float maxMip=scale.x==${2 * atlasWidth}. ? 5. : scale.x==${atlasWidth}. ? 4. : 3.;
+    float lod=clamp(.5*log2(max(1.,max(span2.x,span2.y))),0.,maxMip);
+    return textureLod(atlas,uv,lod);
   }
   vec4 foliage(vec4 texel, float visibility) {
     // Mips contain area averages. Preserve thin branches instead of

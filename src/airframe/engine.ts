@@ -3,6 +3,7 @@ import { box, group, mesh, rod, bake } from '../shapes'
 import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
 import { loft, type Point } from './skin'
+import { baseRelief } from './finish'
 import { propeller } from '../sim/gear'
 
 // Longitudinal station, half beam at the cylinders, crown, chin, cheek projection.
@@ -51,14 +52,14 @@ const start = sections[0][0],
 const u = (z: number) => (z - start) / length
 const v = (j: number) => 1 - j / (profile.length - 1)
 
+// Use these same stations for the baked witness marks and the metal studs.
+const studRows = [4, 12], studStations = [3, 4, 5, 6, 7, 8]
 function enamel(m: Finishes, starboard: boolean) {
   const c = canvas(1024),
-    height = canvas(1024),
-    rng = random(834)
+    height = baseRelief(m.yellow, 1024),
+    rng = random(starboard ? 834 : 835)
   c.fillStyle = '#fffefa'
   c.fillRect(0, 0, 1024, 1024)
-  height.fillStyle = '#bcbcbc'
-  height.fillRect(0, 0, 1024, 1024)
   // Recessed seams share the station coordinates of the fasteners.
   for (const ctx of [c, height]) {
     function joint(x: number, y: number, w: number, h: number) {
@@ -75,7 +76,7 @@ function enamel(m: Finishes, starboard: boolean) {
     }
     const front = u(sections[3][0]) * 1024,
       rear = u(sections[9][0]) * 1024
-    for (const j of [4, 12]) joint(front, (1 - v(j)) * 1024, rear - front, 0)
+    for (const j of studRows) joint(front, (1 - v(j)) * 1024, rear - front, 0)
     for (const x of [front, rear, 1019]) joint(x, 0, 0, 1024)
     // The upper oil door is on the right only. The narrow piano hinge
     // follows the top of the hatch and the slotted catch sits at its foot.
@@ -114,6 +115,23 @@ function enamel(m: Finishes, starboard: boolean) {
         ctx.fillStyle = '#fffce2'
         ctx.fillRect(x - 2, y - 1.8, 4, 1.8)
       }
+    // The broad pull of the sheet around each washer breaks the reflected
+    // horizon. The dark contact line sits just outside the metal itself.
+    for (const j of studRows)
+      for (const i of studStations) {
+        const x = u(sections[i][0]) * 1024, y = (1 - v(j)) * 1024
+        ctx.save()
+        ctx.translate(x, y)
+        ctx.scale(1, j === 4 ? 0.78 : 1.68)
+        const pull = ctx.createRadialGradient(0, 0, 8, 0, 0, 32)
+        pull.addColorStop(0, ctx === height ? '#330000' : '#341e0dd9')
+        pull.addColorStop(0.22, ctx === height ? '#680000cc' : '#79401742')
+        pull.addColorStop(1, '#80000000')
+        ctx.fillStyle = pull
+        ctx.fillRect(-32, -32, 64, 64)
+        ctx.restore()
+      }
+    if (ctx === height) continue
     const shade = ctx.createLinearGradient(rear, 0, 1024, 0)
     shade.addColorStop(0, '#251c14dd')
     shade.addColorStop(0.4, '#53361244')
@@ -140,7 +158,9 @@ function enamel(m: Finishes, starboard: boolean) {
   }
   const paint = m.yellow.clone()
   paint.map = texture(c)
-  paint.normalMap = normalMapFromCanvas(height, 1.3, false)
+  paint.normalMap = normalMapFromCanvas(height, 0.78, false)
+  paint.clearcoatNormalMap = paint.normalMap
+  paint.clearcoatNormalScale.setScalar(0.53)
   paint.normalScale = new T.Vector2(1, 1)
   paint.roughness = 0.58
   paint.metalness = 0.08
@@ -274,8 +294,8 @@ function cowl(body: T.Group, m: Finishes) {
         )
     }
     // Quarter-turn slotted studs, seated on tapered washers normal to the skin.
-    for (const j of [4, 12])
-      for (const i of [3, 4, 5, 6, 7, 8]) {
+    for (const j of studRows)
+      for (const i of studStations) {
         const p = new T.Vector3(...point(i, j)),
           a = new T.Vector3(...point(i, j - 1)),
           b = new T.Vector3(...point(i, j + 1)),

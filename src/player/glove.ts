@@ -1,8 +1,8 @@
 import * as T from 'three'
 import { loft, type Point } from '../airframe/skin'
-import { blend, smooth } from '../land'
+import { blend, noise, smooth } from '../land'
 import { mesh } from '../shapes'
-import { dye, sew } from './clothing'
+import { dye, joinNormals, sew } from './clothing'
 
 // Millimetres about the centre of the handle, +X out through the back of
 // the right hand, +Y up the handle, -Z along the extended fingers.
@@ -98,6 +98,8 @@ const grips = {
 export type Grasp = keyof typeof grips
 
 const tan = 0xd59553, oxblood = 0x804329, welt = 0xb87038, oil = 0xa8673a
+const rubbed = new T.Color(0xefbe83), oiled = new T.Color(oil)
+const studY = 6, studZ = 80
 function gauntlet(m: T.Material) {
   const palm = new T.Group()
   // Distance from the knuckles, dorsal thickness, span, centre, atlas row.
@@ -123,16 +125,27 @@ function gauntlet(m: T.Material) {
     const y = shape(Math.sin(a))
     const fold = Math.sin(v * 0.31 + 3 * Math.sin(3 * a)) + 0.64 * Math.sin(v * 0.17 + 7 * a)
     const r = 1 + fold * (v > 96 ? 0.026 : 0.009)
+    const height = h * y * r - 8 * (1 - hand), depth = z + hand * (7 * y * y - 3 * y)
     const pigment = v < 14 ? 0x3e251b : v < 23 || (v >= 59 && v <= 94) ? oxblood : v < 100 ? welt : tan
-    c.setHex(pigment).multiplyScalar((v === 56 || v === 97 || v === 23 ? 0.46 : 0.95) + fold * 0.06)
+    // Raised edges lose dye first. The grip leaves a darker patch across the
+    // heel of the palm and a narrow shadow sits under the press stud.
+    const across = Math.cos(a), mottling = noise(7 * y, v / 18 + 3 * across)
+    const rim = v === 20 || v === 62 || v === 94
+    const knuckles = Math.max(0, across) * smooth(169, 211, v) * (1 - smooth(211, 237, v))
+    const heel = Math.max(0, -across) * smooth(104, 169, v)
+    const stud = across > 0 ? 1 - smooth(6, 14, Math.hypot(height - studY, depth - studZ)) : 0
+    const shade = v === 56 || v === 97 || v === 23 ? 0.46 : 0.95
+    c.setHex(pigment).lerp(oiled, heel * (0.38 + 0.4 * mottling))
+      .lerp(rubbed, mottling * (rim ? 0.14 : 0.42 * knuckles))
+      .multiplyScalar((shade + fold * 0.06) * (1 - stud * 0.54))
     colors.push(c.r, c.g, c.b)
-    return [(x + w * shape(Math.cos(a)) * r) / 1000, (h * y * r - 8 * (1 - hand)) / 1000,
-      (z + hand * (7 * y * y - 3 * y)) / 1000, u, 0.5 + v / 512]
+    return [(x + w * shape(across) * r) / 1000, height / 1000, depth / 1000, u, 0.5 + v / 512]
   })
+  joinNormals(shell.geometry, sides)
   shell.geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
   // Rolled brass press stud on the cinch.
   for (const [r, x, color] of [[8, 71, 0x43261b], [6.8, 72, 0xd6a253], [4.7, 73, 0x986731]]) {
-    const cap = dye(mesh(palm, new T.SphereGeometry(r / 1000, 18, 8), m, x / 1000, 0.006, 0.08), color)
+    const cap = dye(mesh(palm, new T.SphereGeometry(r / 1000, 18, 8), m, x / 1000, studY / 1000, studZ / 1000), color)
     cap.scale.x = 0.39
     cap.rotation.z = 0.3
     const uv = cap.geometry.attributes.uv
@@ -185,7 +198,7 @@ export function glove(m: T.Material) {
   // pads and tips of the fingers and the whole thumb. Each knuckle creases
   // on its palm side.
   const colors = new Float32Array(count * 3)
-  const c = new T.Color(), oiled = new T.Color(oil)
+  const c = new T.Color()
   for (let i = 0; i < count; i++) {
     const digit = Math.floor(i / stride / rows.length), row = Math.floor(i / stride) % rows.length
     const s = rows[row][0], [x, y] = circle[i % stride]
@@ -193,9 +206,16 @@ export function glove(m: T.Material) {
     const pad = Math.max(0, -x)
     const polish = digit === 4 ? 0.35 + 0.45 * smooth(1.2, 2.6, s) * (0.5 + 0.5 * pad)
       : smooth(2.1, 2.8, s) * (0.4 + 0.6 * pad)
-    const crease = pad * (Math.exp(-(((s - 1) / 0.16) ** 2)) + Math.exp(-(((s - 2) / 0.14) ** 2)))
+    const joint = Math.exp(-(((s - 1) / 0.16) ** 2)) + Math.exp(-(((s - 2) / 0.14) ** 2))
+    const crease = pad * joint
+    // Each finger takes a different print even though they share the sewn
+    // pattern. The outer joint scuffs pale while oil sinks into the pad.
+    const rub = noise(9 * digit + 2 * y, 4 * s + x)
+    const contact = pad * smooth(0, 0.6, s) * (0.18 + 0.48 * rub)
     const shade = (edge ? 1 : 1 - 0.52 * Math.abs(y) ** 4) * (0.9 + 0.12 * x + (row > 22 ? 0.06 : 0)) * (1 - 0.3 * crease)
-    c.setHex(tan).lerp(oiled, polish).multiplyScalar(shade).toArray(colors, 3 * i)
+    c.setHex(tan).lerp(oiled, polish + (1 - polish) * contact)
+      .lerp(rubbed, Math.max(0, x) * joint * (0.1 + 0.54 * rub))
+      .multiplyScalar(shade).toArray(colors, 3 * i)
   }
   skin.setAttribute('color', new T.BufferAttribute(colors, 3))
   const fingers = mesh(palm, skin, m)
@@ -274,12 +294,7 @@ export function glove(m: T.Material) {
     }
     pos.needsUpdate = true
     skin.computeVertexNormals()
-    const normal = skin.attributes.normal
-    for (let i = 0; i < count; i += stride) {
-      a.fromBufferAttribute(normal, i).add(b.fromBufferAttribute(normal, i + sides)).normalize()
-      normal.setXYZ(i, a.x, a.y, a.z)
-      normal.setXYZ(i + sides, a.x, a.y, a.z)
-    }
+    joinNormals(skin, sides, a, b)
     skin.computeBoundingSphere()
     skin.computeBoundingBox()
   }

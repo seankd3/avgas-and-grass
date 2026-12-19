@@ -1,3 +1,9 @@
+export function captureTimeout(fallback) {
+  const ms = Number(process.env.GG_CAPTURE_TIMEOUT_MS)
+  if (!Number.isSafeInteger(ms) || ms <= 0 || ms > 2147483647) return fallback
+  return ms
+}
+
 // Called after load/launch or a stage lock. Older comparison builds have no
 // handshake. Only those builds use the original fixed warmup.
 export async function waitForScene(page, { warmup = 0, legacyMs, legacyFrames = warmup } = {}) {
@@ -8,7 +14,7 @@ export async function waitForScene(page, { warmup = 0, legacyMs, legacyFrames = 
   await page.waitForFunction(minimum => {
     const state = window.__gg?.ready?.()
     return Boolean(state?.error || (state?.settled && state.frames >= minimum))
-  }, warmup, { timeout: 120000 })
+  }, warmup, { timeout: captureTimeout(120000) })
   const error = await page.evaluate(() => window.__gg?.ready?.()?.error ?? null)
   if (error) throw new Error(error)
 }

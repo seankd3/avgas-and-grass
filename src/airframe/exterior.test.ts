@@ -94,7 +94,7 @@ it('opens both halves outward with the cabin sill split and the interactive latc
     cabin = group(root)
   const paint = new T.MeshStandardMaterial()
   const glass = paint.clone()
-  const parts = { glass, yellow: paint, seal: paint, pad: paint } as Finishes
+  const parts = { glass, yellow: paint, seal: paint, pad: paint, metal: paint } as Finishes
   const doors = clamshell(root)
   const { doorLower, doorUpper } = doors
   const latch = group(root, 0.35, 0.245, 0.22)

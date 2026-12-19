@@ -36,7 +36,7 @@ it('keeps streamed terrain, water, stands, and wildlife memory bounded over a 10
   const sun = new T.DirectionalLight()
   scene.add(sun)
   const detail = new T.DataTexture(new Uint8Array(16), 2, 2)
-  const shadows = new T.DataTexture(new Uint8Array(16), 2, 2, T.RedFormat)
+  const shadows = new T.DataTexture(new Uint8Array(8).fill(255), 2, 2, T.RGFormat)
   const branches = new T.DataTexture(new Uint8Array(16), 2, 2)
   const river = glacialRiver(scene, detail, altitude, false, 64)
   const updateTerrain = terrain(scene, detail, shadows, branches, river.createPool())

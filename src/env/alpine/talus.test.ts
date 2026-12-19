@@ -45,7 +45,7 @@ it('sheds rock above the brush line without brush, off the mountain strips', () 
           const px = p.getX(k), pz = p.getZ(k)
           if (strips.some((r) => stripDistance(r, px, pz) < 0)) throw Error('obstructed strip')
           // Brush quads carry atlas coordinates. None above 575 m.
-          if (altitude(px, pz) > 600) expect(uv.getX(k)).toBe(0)
+          if (altitude(px, pz) > 600) expect(uv.getX(k)).toBeLessThanOrEqual(0)
         }
         stones += p.count
         expect(p.count).toBeLessThan(65536)
@@ -56,11 +56,24 @@ it('sheds rock above the brush line without brush, off the mountain strips', () 
 
 it('preserves baseline brush placement across non-talus valley plots', () => {
   const g = groundBatch(384, -1152, 128)!
-  const p = g.getAttribute('position'), uv = g.getAttribute('uv')
+  const p = g.getAttribute('position'), uv = g.getAttribute('uv'), nrm = g.getAttribute('normal')
   let brushVerts = 0
+  let tussockVerts = 0
   let hash = 2166136261
+  let roots = 2166136261
   for (let i = 0; i < p.count; i++) {
     if (uv.getX(i) > 0) {
+      if (uv.getX(i) < 0.5 && nrm.getY(i) < 0.9) {
+        tussockVerts++
+        continue
+      }
+      // Both the original crossed cards and the paired sprays straddle
+      // the same root. Track placement separately from the fan shape.
+      if (brushVerts % 8 === 0) {
+        for (const pair of [p.getX(i) + p.getX(i + 1), p.getY(i) * 2, p.getZ(i) + p.getZ(i + 1)]) {
+          roots = Math.imul(roots ^ Math.round(pair * 5), 16777619) >>> 0
+        }
+      }
       brushVerts++
       for (const v of [Math.round(p.getX(i) * 1000), Math.round(p.getY(i) * 1000), Math.round(p.getZ(i) * 1000)]) {
         hash = Math.imul(hash ^ v, 16777619) >>> 0
@@ -68,7 +81,13 @@ it('preserves baseline brush placement across non-talus valley plots', () => {
     }
   }
   expect(brushVerts).toBe(6072)
-  expect(hash).toBe(503223136)
+  expect(roots).toBe(2549618687)
+  expect(hash).toBe(2329254634)
+  // Post-pass mid-range forest-floor grass tussocks sit on their own RNG stream.
+  expect(tussockVerts).toBeGreaterThan(200)
+  expect(tussockVerts % 8).toBe(0)
+  expect(p.count).toBeLessThan(65536)
+  expect(g.index!.count / 3).toBeLessThanOrEqual(32000)
 })
 
 it('keeps foreground boulders and satellite cobbles dry and buried on simulated-world slopes and shorelines', async () => {

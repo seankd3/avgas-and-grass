@@ -80,6 +80,7 @@ export function patch(x: number, z: number, size: number) {
         const brush = c.willow + c.alder
         trees[index * 4] = hardwoods(c) * (1 - brush) - brush
         trees[index * 4 + 1] = c.burn
+        trees[index * 4 + 3] = c.clearing ?? 0
       }
       // Signed concavity in rise/run units. The one-sample halo also
       // supplies the neighbours for vertices shared by adjacent patches.

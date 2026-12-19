@@ -39,7 +39,7 @@ const finishes = {
 } as const
 
 type Finish = keyof typeof finishes
-type Surface = (typeof finishes)[Finish][0]
+type Surface = (typeof finishes)[Finish][0] | 'bench'
 const tau = 2 * Math.PI
 const clamp = (x: number) => Math.min(1, Math.max(0, x))
 
@@ -60,8 +60,46 @@ function noise(u: number, v: number, nx: number, ny = nx) {
   return top * (1 - b) + (hash(x, yy) * (1 - a) + hash(xx, yy) * a) * b
 }
 
+// Dragging stock leaves small groups of parallel scores. Rasterise just the
+// strokes, wrapping their footprints so even long scratches cross tile edges.
+function scores(size: number, groups: number) {
+  const marks = new Float32Array(size * size)
+  function dab(x: number, y: number, amount: number) {
+    const i = ((y + size) % size) * size + ((x + size) % size)
+    marks[i] = Math.max(marks[i], amount)
+  }
+  for (let k = 0; k < groups; k++) {
+    const angle = Math.PI * hash(k, 47)
+    const dx = Math.cos(angle),
+      dy = Math.sin(angle)
+    const count = 1 + Math.floor(4 * hash(k, 49))
+    const length = size * (0.02 + 0.24 * hash(k, 48) ** 2)
+    for (let j = 0; j < count; j++) {
+      const offset = j * (1 + 2 * hash(k, 50 + j))
+      const x0 = size * hash(k, 45) - dy * offset,
+        y0 = size * hash(k, 46) + dx * offset
+      const strength = hash(k, 60 + j) ** 2
+      for (let t = 0; t < length; t += 0.5) {
+        const x = x0 + dx * t,
+          y = y0 + dy * t
+        const a = Math.floor(x),
+          b = Math.floor(y)
+        const fx = x - a,
+          fy = y - b
+        const amount = strength * Math.sin((Math.PI * t) / length)
+        dab(a, b, amount * (1 - fx) * (1 - fy))
+        dab(a + 1, b, amount * fx * (1 - fy))
+        dab(a, b + 1, amount * (1 - fx) * fy)
+        dab(a + 1, b + 1, amount * fx * fy)
+      }
+    }
+  }
+  return marks
+}
+
 function maps(surface: Surface) {
-  const size = surface === 'grain' ? 512 : 256
+  const size = surface === 'grain' || surface === 'bench' ? 512 : 256
+  const scratches = surface === 'bench' ? scores(size, 490) : surface === 'brush' ? scores(size, 36) : undefined
   const albedo = new Uint8ClampedArray(size * size * 4)
   const packed = new Uint8ClampedArray(albedo.length)
   const normal = new Uint8ClampedArray(albedo.length)
@@ -82,6 +120,23 @@ function maps(surface: Surface) {
         blue = 1,
         h = grit * 0.055
       switch (surface) {
+        case 'bench': {
+          // A wiped film and an oil ring catch light differently from the
+          // dry, pebbled enamel. Deep scratches expose the steel beneath.
+          const wear = 0.48 * noise(u, v, 4) + 0.34 * cloud + 0.18 * noise(u, v, 96)
+          const rim = Math.abs(Math.hypot(u - 0.69, v - 0.34) - 0.046 + 0.003 * (cloud - 0.5))
+          const oil = clamp((wear - 0.63) * 6 + clamp(1 - rim * 310) * (0.8 + grit))
+          const cut = scratches![i] * (0.8 + grit * 0.4)
+          const pits = clamp((grit + cloud * 0.24 - 0.59) * 24)
+          tone = 0.72 + 0.43 * (wear - 0.5) + 0.12 * grit + 0.08 * streak - 0.24 * oil - 0.22 * pits
+          red = 0.79 + 0.76 * cut + 0.12 * oil
+          green = 0.97 + 0.48 * cut
+          blue = 0.96 + 0.4 * cut - 0.16 * oil
+          rough = 0.88 - 0.4 * oil - 0.34 * cut + 0.14 * grit - 0.18 * (cloud - 0.5)
+          metal = 0.08 + 0.92 * cut
+          h = (0.12 * grit + 0.06 * streak) * (1 - oil) - 0.32 * cut - 0.18 * pits
+          break
+        }
         case 'grain': {
           const dx = (u - 0.38) * 4,
             dy = (v - 0.62) * 7
@@ -110,12 +165,17 @@ function maps(surface: Surface) {
           h += streak * 0.22 + rings * 0.095
           break
         }
-        case 'brush':
-          tone += 0.08 * streak - cloud * 0.065
-          rough += 0.22 * streak + 0.22 * (cloud - 0.5)
-          metal -= cloud * 0.14
-          h += streak * 0.095
+        case 'brush': {
+          // Long passes of the abrasive leave bands of differing polish
+          // underneath the fine grain. Cross-scores interrupt that grain.
+          const pass = noise(u, v, 3, 42) - 0.5
+          const cut = scratches![i]
+          tone += 0.13 * streak + 0.09 * pass - cloud * 0.065 - 0.21 * cut
+          rough += 0.27 * streak + 0.34 * pass + 0.26 * (cloud - 0.5) + 0.32 * cut
+          metal -= cloud * 0.1
+          h += streak * 0.14 + pass * 0.12 - cut * 0.29
           break
+        }
         case 'scale': {
           const rust = clamp((cloud + grit * 0.27 - 0.7) * 5)
           tone -= 0.22 * cloud
@@ -187,15 +247,40 @@ function maps(surface: Surface) {
 export class WorkshopMaterials {
   private textures = new Map<Surface, ReturnType<typeof maps>>()
 
+  private surface(name: Surface) {
+    let textures = this.textures.get(name)
+    if (!textures) this.textures.set(name, (textures = maps(name)))
+    return textures
+  }
+
+  workbench(radius: number) {
+    const textures = this.surface('bench')
+    // Change scale only when the assembly roughly doubles in size. Anchor
+    // the tile centre at the origin of the viewport's 4000 m plane.
+    const span = 4 * 2 ** Math.round(Math.log2(radius))
+    for (const t of [textures.map, textures.normalMap, textures.roughnessMap]) {
+      t.repeat.setScalar(4000 / span)
+      t.offset.setScalar((1 - t.repeat.x) / 2)
+    }
+    return new T.MeshStandardMaterial({
+      ...textures,
+      name: 'workbench',
+      color: 0x536462,
+      roughness: 1,
+      metalness: 1,
+      transparent: true,
+      opacity: 0.84,
+      depthWrite: false,
+    })
+  }
+
   palette() {
     const local = new Map<Finish, T.MeshStandardMaterial>()
     return (name: Finish) => {
       let m = local.get(name)
       if (m) return m
       const [surface, color, roughness, metalness] = finishes[name]
-      let textures = this.textures.get(surface)
-      if (!textures) this.textures.set(surface, (textures = maps(surface)))
-      m = new T.MeshStandardMaterial({ color, roughness, metalness, ...textures })
+      m = new T.MeshStandardMaterial({ color, roughness, metalness, ...this.surface(surface) })
       m.name = name
       if (name === 'chrome') m.normalScale.setScalar(0.22)
       local.set(name, m)

@@ -13,7 +13,8 @@ import {
   strips,
   waterWidth,
 } from '../land'
-import { clearFootprint, dryVertex } from './alpine/footprint'
+import { clearFootprint } from './alpine/footprint'
+import { driftwood, type Timber } from './driftwood'
 import { nearSupply } from '../places/settlements'
 import { barDeposit } from './water/barSurface'
 import { dressShore, lakeMargin } from './water/lakeMargin'
@@ -76,10 +77,23 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     uv.push(u, v)
     return positions.length / 3 - 1
   }
+  const nodes = new Map<number, number>()
+  const node = (x: number, z: number) => {
+    const key = x * 100000 + z
+    let y = nodes.get(key)
+    if (y === undefined) nodes.set(key, (y = altitude(x, z)))
+    return y
+  }
+  const meshY = (x: number, z: number) => terrainMeshY(x, z, node)
+  // Charge the original per-limb allowance during placement. Emit the
+  // detailed shapes after scattering so they cannot starve later props.
+  const wood: { shape: Timber; branch: boolean }[] = []
+  const vertexCount = () => positions.length / 3 + wood.length * 10
+  const indexCount = () => indices.length + wood.length * 48
   // Admit complete pieces only. Reserve space for later brush cards while
   // staying in the existing 16-bit plot batch, even on a crowded fan.
   const fits = (vertices: number, triangles: number) =>
-    positions.length / 3 + vertices <= 54000 && indices.length + triangles * 3 <= 72000
+    vertexCount() + vertices <= 54000 && indexCount() + triangles * 3 <= 72000
   const sink = { color, vertex, indices, fits }
   const stones = random(Math.imul(left, 2971) ^ Math.imul(top, 6113) ^ 389)
   function brush(x: number, y: number, z: number, h: number, tile: number, draw = rng) {
@@ -88,7 +102,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     // Keep the plot seed stable, even when a spray would overhang water.
     const shape = draw(), turn = draw()
     if (!dryPlant(x, z) || nearSupply(x, z)) return
-    if (positions.length / 3 + 8 >= 65536 || indices.length + 12 > 96000) return
+    if (vertexCount() + 8 >= 65536 || indexCount() + 12 > 96000) return
     const u = tile / 4, i = positions.length / 3
     function card(a: number, rise: number, spread: number, lean: number) {
       // A narrow base opens into an inclined fan. The opposite face
@@ -119,52 +133,12 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
   }
   // Driftwood lodged along the wash line and occasional leaning sweepers.
   function limb(
-    x: number, y: number, z: number, a: number, len: number, r: number, rise: number,
-    kind: 'trunk' | 'branch' = 'trunk',
+    x: number, y: number, z: number, a: number, len: number, r: number, rise: number, branch = false,
   ) {
-    const i = positions.length / 3,
-      dx = Math.cos(a),
-      dz = Math.sin(a)
-    if (!fits(10, 16)) return false
-    const steps = Math.ceil(len)
-    const reach = Math.hypot(r, len / (2 * steps))
-    for (let k = 0; k < steps; k++) {
-      const t = (k + 0.5) * len / steps
-      if (!clearFootprint(x + dx * t, z + dz * t, reach)) return false
-    }
-    // Seat both lower vertices of each trunk ring against the actual finest
-    // terrain mesh at the emitted XZ precision so tips never float over convex banks.
-    let start = y, end = y + rise
-    const taper = 0.45, burial = 0.01
-    for (let k = 0; k < 5; k++) {
-      const f = Math.cos(k * 1.257) * r, g = Math.sin(k * 1.257) * r
-      const ax = Math.fround(x - dz * f), az = Math.fround(z + dx * f)
-      const bx = Math.fround(x + dx * len - dz * f * taper), bz = Math.fround(z + dz * len + dx * f * taper)
-      if (!dryVertex(ax, az) || !dryVertex(bx, bz)) return false
-      if (kind === 'trunk' && g < 0) {
-        start = Math.min(start, terrainMeshY(ax, az) - g - burial)
-        end = Math.min(end, terrainMeshY(bx, bz) - g * taper - burial)
-      }
-    }
-    for (let k = 0; k < 5; k++) {
-      const f = Math.cos(k * 1.257) * r,
-        g = Math.sin(k * 1.257) * r
-      const tone = 0.68 + (0.47 * g) / r
-      vertex(x - dz * f, start + g, z + dx * f, tone)
-      vertex(
-        x + dx * len - dz * f * taper,
-        end + g * taper,
-        z + dz * len + dx * f * taper,
-        tone * 0.85,
-      )
-      const b = i + k * 2,
-        c = i + ((k + 1) % 5) * 2
-      indices.push(b, c, b + 1, b + 1, c, c + 1)
-    }
-    for (let j = i + 2; j <= i + 6; j += 2) indices.push(i, j, j + 2)
-    for (let j = i + 3; j <= i + 7; j += 2) indices.push(i + 1, j + 2, j)
-    // Attach raised branches to the seated trunk, even on a cross-slope.
-    return (t: number) => start + (end - start) * t
+    if (!fits(10, 16)) return
+    const shape = driftwood(meshY, color, x, y, z, a, len, r, rise, branch)
+    if (shape) wood.push({ shape, branch })
+    return shape
   }
   // Eroded turf along broken stretches of the river. The foot is buried in dry
   // gravel, keeping the tidal intersection and the flight surface intact.
@@ -215,14 +189,14 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
   }
   const margin = lakeMargin(left, top, size)
   // Each dressShore call emits the trunk before its optional root fan.
-  let shoreTrunk: ReturnType<typeof limb> | undefined
+  let shoreTrunk: Timber | undefined | false
   const shoreSink = {
     ...sink, brush,
     limb(...args: Parameters<typeof limb>) {
-      if (shoreTrunk === undefined) shoreTrunk = limb(...args)
+      if (shoreTrunk === undefined) shoreTrunk = limb(...args) ?? false
       else if (shoreTrunk) {
-        const [x, , z, a, len, r, rise] = args
-        if (!limb(x, shoreTrunk(0), z, a, len, r, rise, 'branch')) shoreTrunk = false
+        const [, , , a, len, r, rise] = args
+        if (!limb(...shoreTrunk.joint(0), a, len, r, rise, true)) shoreTrunk = false
       }
     },
   }
@@ -243,11 +217,12 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     } else {
       // Replay the original candidate so variable-size stones, talus and
       // brush keep their exact draw sequences at all subsequent sites.
-      const start = positions.length, first = indices.length
+      const start = positions.length, first = indices.length, limbs = wood.length
       scatter(x, y, z, d, high)
       positions.length = colors.length = start
       uv.length = start / 3 * 2
       indices.length = first
+      wood.length = limbs
       shoreTrunk = undefined
       if (!pads.some(s => stripDistance(s, x, z) < 12)) dressShore(shoreSink, x, y, z, shore)
     }
@@ -261,7 +236,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     apron(u, v) > 7 &&
     !barren(u, v) &&
     !pads.some((s) => stripDistance(s, u, v) < 18)
-  for (let k = 0; k < 28 && positions.length / 3 < 54000; k++) {
+  for (let k = 0; k < 28 && vertexCount() < 54000; k++) {
     const x = left + propRng() * size
     const z = top + propRng() * size
     if (!propSafe(x, z)) continue
@@ -299,22 +274,18 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
         const t = 0.28 + j * 0.38 + propRng() * 0.12
         const sa = a + (j ? -1 : 1) * (0.45 + propRng() * 0.65)
         const slen = 0.45 + propRng() * 0.65
-        const sx = x + dx * t, sz = z + dz * t
-        if (!propSafe(sx + Math.cos(sa) * slen, sz + Math.sin(sa) * slen)) continue
-        limb(sx, trunk(t), sz, sa, slen, 0.05, 0.12 + propRng() * 0.36, 'branch')
+        // Keep the draw on the original straight footprint. Recheck the
+        // shifted tip separately once the branch follows the curved bole.
+        const ux = Math.cos(sa) * slen, uz = Math.sin(sa) * slen
+        if (!propSafe(x + dx * t + ux, z + dz * t + uz)) continue
+        const rise = 0.12 + propRng() * 0.36
+        const [sx, sy, sz] = trunk.joint(t)
+        if (propSafe(sx + ux, sz + uz)) limb(sx, sy, sz, sa, slen, 0.05, rise, true)
       }
     }
   }
   // Ground-matched micro-terrain on two more streams, appended after the
   // brush so it neither shifts a plant nor starves the brush cards.
-  const nodes = new Map<number, number>()
-  const node = (x: number, z: number) => {
-    const key = x * 100000 + z
-    let y = nodes.get(key)
-    if (y === undefined) nodes.set(key, (y = altitude(x, z)))
-    return y
-  }
-  const meshY = (x: number, z: number) => terrainMeshY(x, z, node)
   const seat = (x: number, z: number) => Math.min(meshY(x, z), altitude(x, z))
   const open = (x: number, z: number, margin: number) =>
     !pads.some((s) => stripDistance(s, x, z) < margin)
@@ -511,7 +482,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       const trunk = limb(x, y + 0.7 * r, z, a, len, r, end - y - 0.4 * r)
       if (trunk) {
         color.multiplyScalar(0.65)
-        limb(x, trunk(0), z, a + 2.4, 0.6 + deposits(), r * 0.54, 0.26, 'branch')
+        limb(...trunk.joint(0), a + 2.4, 0.6 + deposits(), r * 0.54, 0.26, true)
       }
     } else if (deposits() < 0.38 * bar.coarse) {
       // A coarse nose tails off along the flow, leaving the sand spit bare.
@@ -539,7 +510,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
           const t = (j + 0.65 * rng()) / 6
           const angle = a + (j % 2 ? 1 : -1) * (0.35 + 0.83 * rng())
           const length = len * (0.07 + 0.16 * rng()), rise = rng() * 0.84
-          if (lodged) limb(x + dx * t, lodged(t), z + dz * t, angle, length, 0.055, rise, 'branch')
+          if (lodged) limb(...lodged.joint(t), angle, length, 0.055, rise, true)
         }
       }
       if (patch + rng() > 0.63) {
@@ -591,6 +562,13 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       if (!rocked) brush(u, altitude(u, v) - 0.09, v, sh, j === 1 ? 1 : tile)
       else advance(4)
     }
+  }
+  // Admit complete shapes in trunk-first order. No orphaned branches
+  // if a dense plot runs out of space near the batch limit.
+  let attached = false
+  for (const { shape, branch } of wood.splice(0)) {
+    if (!branch) attached = shape.emit(sink)
+    else if (attached) shape.emit(sink)
   }
   if (!positions.length) return
   const g = new T.BufferGeometry()

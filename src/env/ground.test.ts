@@ -253,37 +253,61 @@ describe('surveyed ground props', () => {
     ['Loon Lake', -11008, -4736],
     ['Split Tail', -8448, 3712],
     ['West Braids', -8960, 3072],
-  ] as const)('seats both log ends on the finest terrain mesh and winds every cap outward at %s', (_, left, top) => {
+    ['Spruce Creek wash line', 128, -256],
+  ] as const)('seats driftwood stations, attaches branches and winds the broken ends outward at %s', (_, left, top) => {
     const g = groundBatch(left, top, 128)!
-    const p = g.getAttribute('position'), index = g.index!.array
+    const p = g.getAttribute('position'), uv = g.getAttribute('uv'), index = g.index!.array
     const point = (i: number) => new T.Vector3().fromBufferAttribute(p, i)
-    let trunks = 0
-    for (let k = 0; k < index.length; k += 3) {
-      // Five side quads join interleaved rings, followed by two cap fans.
-      const a = index[k]
-      if (index[k + 1] !== a + 2 || index[k + 2] !== a + 1 ||
-          index[k + 24] !== a + 8 || index[k + 25] !== a) continue
-      const rings = [0, 1].map(end => [0, 2, 4, 6, 8].map(j => point(a + end + j)))
-      const centers = rings.map(ring => ring.reduce((sum, p) => sum.add(p), new T.Vector3()).multiplyScalar(0.2))
-      const axis = centers[1].sub(centers[0]).setY(0)
-      // Branches and roots may project upward. Free trunks start at 3 m.
+    let trunks = 0, branches = 0, faces = 0
+    const caps = new Map<number, T.Vector3>()
+    const stem: T.Line3[] = []
+    for (let i = 0; i < p.count; i++) {
+      if (uv.getX(i) !== -2) continue
+      // The longitudinal coordinate is constant around each station.
+      let sides = 1
+      while (uv.getX(i + sides) === -2) sides++
+      let end = i
+      while (end < p.count && uv.getX(end) > -18) end += sides
+      const tip = end + sides + 1
+      expect(uv.getX(end)).toBe(-20)
+      expect(uv.getX(tip)).toBe(-20)
+      const axis = point(tip).sub(point(end)).setY(0)
       if (axis.length() >= 2.99) {
         trunks++
-        for (const ring of rings) {
+        stem.length = 0
+        let last: T.Vector3 | undefined
+        for (let j = i; j < end; j += sides) {
+          const ring = Array.from({ length: sides }, (_, k) => point(j + k))
           const gaps = ring.map(v => v.y - fineMeshY(v.x, v.z))
-          expect(Math.min(...gaps), `floating log at vertex ${a}`).toBeLessThan(0)
-          expect(Math.max(...gaps), `buried log at vertex ${a}`).toBeGreaterThan(0)
+          expect(Math.min(...gaps), `floating ring at vertex ${j}`).toBeLessThan(0)
+          expect(Math.max(...gaps), `buried ring at vertex ${j}`).toBeGreaterThan(0)
+          const center = ring.reduce((sum, v) => sum.add(v), new T.Vector3()).divideScalar(sides)
+          if (last) stem.push(new T.Line3(last, center))
+          last = center
         }
+        expect(stem.length).toBeGreaterThanOrEqual(3)
+      } else {
+        branches++
+        const base = point(end)
+        const distance = stem.map(line => line.closestPointToPoint(base, true, new T.Vector3()).distanceTo(base))
+        expect(Math.min(...distance)).toBeLessThan(.04)
       }
-      axis.normalize()
-      for (let j = k + 30; j < k + 48; j += 3) {
-        const face = new T.Triangle(point(index[j]), point(index[j + 1]), point(index[j + 2]))
-        const sign = (index[j] - a) % 2 ? 1 : -1
-        expect(sign * face.getNormal(new T.Vector3()).dot(axis)).toBeGreaterThan(0.99)
-      }
-      k += 45
+      caps.set(end, axis.normalize().clone().negate())
+      caps.set(tip, axis)
+      faces += 2 * sides
+      i = tip + sides
     }
+    for (let k = 0; k < index.length; k += 3) {
+      const axis = caps.get(index[k])
+      if (!axis) continue
+      const face = new T.Triangle(point(index[k]), point(index[k + 1]), point(index[k + 2]))
+      // A snapped end is not planar. Its individual chips still face out.
+      expect(face.getNormal(new T.Vector3()).dot(axis)).toBeGreaterThan(.5)
+      faces--
+    }
+    expect(faces).toBe(0)
     expect(trunks).toBeGreaterThan(0)
+    expect(branches).toBeGreaterThan(0)
     g.dispose()
   })
 
@@ -510,10 +534,10 @@ describe('surveyed ground props', () => {
       const a = index[k], b = index[k + 1], c = index[k + 2]
       if (uv.getX(a) > 0) continue
       dry((p.getX(a) + p.getX(b) + p.getX(c)) / 3, (p.getZ(a) + p.getZ(b) + p.getZ(c)) / 3)
-      // The tapered logs interleave their two end rings. Count pale
-      // timbers beyond the ordinary 8 m wash line on the older gravel.
-      if (b === a + 2 && c === a + 1 && color.getX(a) > 0.3 && bank(p.getX(a), p.getZ(a)) > 12 &&
-          Math.hypot(p.getX(a) - p.getX(c), p.getZ(a) - p.getZ(c)) > 3) drift++
+      // A bark coordinate below -5 means more than three metres
+      // from the butt. Exclude end grain and count pale bar timbers.
+      if (uv.getX(a) < -5 && uv.getX(a) > -18 && color.getX(a) > .3 &&
+          bank(p.getX(a), p.getZ(a)) > 12) drift++
       // Only the buried quads have an occluded first edge. Compare the
       // pair so a shadowed joint or a sun-facing cobble cannot mask a foot.
       const d = index[k + 5]

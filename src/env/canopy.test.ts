@@ -50,8 +50,8 @@ it('makes hardwood patches in mixed woods while preserving pure conifer and deci
 
 it('turns the shaded side of a stand with the sun and leaves sun visibility outside crowns alone', () => {
   const body = terrain.match(/float facingSun = [^]*?crownShade = [^;]+;/)![0]
-  const apply = terrain.match(/material.sunVisibility \*= [^;]+crownShade;/)![0]
-  const visibility = new Function('smoothstep', 'sun', 'crownWeight', `
+  const apply = terrain.match(/material.sunVisibility \*= [^;]+crownShade[^;]*;/)![0]
+  const visibility = new Function('smoothstep', 'sun', 'crownWeight', 'beamVisibility', `
     const sunDir = { xz: sun, y: .25 }, dot = (a,b) => a*b, material = { sunVisibility: .8 }
     const standNormal = .32, crownNormal = .43, pocket = .5, shelter = .67
     let crownShade
@@ -59,9 +59,13 @@ it('turns the shaded side of a stand with the sun and leaves sun visibility outs
     ${apply}
     return material.sunVisibility
   `)
-  expect(visibility(smooth, 1, 1)).toBeCloseTo(.8)
-  expect(visibility(smooth, -1, 1)).toBeLessThan(.45)
-  expect(visibility(smooth, -1, 0)).toBe(.8)
+  expect(visibility(smooth, 1, 1, 1)).toBeCloseTo(.8)
+  const shaded = visibility(smooth, -1, 1, 1)
+  expect(shaded).toBeLessThan(.45)
+  expect(visibility(smooth, -1, 0, 1)).toBe(.8)
+  expect(visibility(smooth, -1, 0, .5)).toBeCloseTo(.4)
+  expect(visibility(smooth, -1, 1, .5)).toBeCloseTo(shaded * .5)
+  expect(visibility(smooth, 1, 1, 0)).toBe(0)
 })
 
 it('keeps the graded margin clear and trades an outwash tap for scrub in the approach', () => {

@@ -53,9 +53,10 @@ export const highCountry = /* glsl */ `
     vec2 macroUv = q.xz/640.;
     vec4 macroPbr = textureGrad(pbrAlbedo,vec3(macroUv,1.),qDx.xz/640.,qDy.xz/640.);
 
+    vec3 rockPlanes = trimWeights(planes,.05);
     vec3 midScale = vec3(220.,145.,220.);
     vec3 midGrad = vec3(0.);
-    vec4 midPbr = triHexPbr(q/midScale,qDx/midScale,qDy/midScale,planes,0.,midGrad);
+    vec4 midPbr = triHexPbr(q/midScale,qDx/midScale,qDy/midScale,rockPlanes,0.,midGrad);
 
     vec3 fineGrad = vec3(0.);
     vec2 finePbr = vec2(.67,.159);
@@ -65,7 +66,7 @@ export const highCountry = /* glsl */ `
       // and the post-attenuation snow fetch threshold below.
       vec3 fineScale = vec3(38.,26.,38.);
       vec3 fineQ = ground/fineScale+.03*(rough.b-.5);
-      vec2 fp = triDetailPbr(fineQ,gDx/fineScale,gDy/fineScale,planes,fineGrad);
+      vec2 fp = triDetailPbr(fineQ,gDx/fineScale,gDy/fineScale,rockPlanes,fineGrad);
       finePbr = mix(finePbr,fp,nearRock);
       fineGrad *= nearRock;
     }

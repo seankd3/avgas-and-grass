@@ -165,6 +165,27 @@ describe('createPbrTerrain', () => {
   })
 })
 
+it('conserves height and albedo when weak hex and projection taps drop out', () => {
+  const body = pbrTerrainLib.match(/vec3 trimWeights\([^{]+\)\{([^}]+)\}/)![1]
+  const trim = new Function('weights', 'cutoff', 'dot', 'vec3', 'max', body
+    .replace('vec3 activeWeights = max(vec3(0.),weights-', 'const activeWeights = weights.map(w => max(0,w-')
+    .replace('vec3(1.)));', 'vec3(1.))));')
+    .replace(/return activeWeights (.*);/, 'return activeWeights.map(w => w $1);'))
+  const sum = (ws: number[]) => ws.reduce((s, v) => s + v, 0)
+  for (const cutoff of [.025, .05]) {
+    for (const scale of [1, 3 ** -5]) {
+      for (const weak of [0, cutoff - 1e-6, cutoff, cutoff + 1e-6, 1 / 3]) {
+        const w = trim([weak, weak, 1 - 2 * weak].map(x => x * scale), cutoff, sum, Number, Math.max)
+        expect(sum(w)).toBeCloseTo(1, 7)
+        expect(Math.min(...w)).toBeGreaterThanOrEqual(0)
+        if (weak <= cutoff) expect(w[0]).toBeCloseTo(0, 7)
+        if (weak < .1) expect(w[2]).toBeGreaterThan(.99999)
+        else expect(w[2]).toBeCloseTo(1 / 3, 7)
+      }
+    }
+  }
+})
+
 it('takes derivatives before branching and limits extra bed reads to the near ray and a single sun tap', () => {
   const fragment = terrainSource.slice(terrainSource.indexOf('bool submerged'))
   const branches = fragment.slice(fragment.indexOf('if(!submerged')) + highCountry + slabs + pbrTerrainLib + terrainLighting

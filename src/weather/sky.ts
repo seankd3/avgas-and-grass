@@ -13,6 +13,15 @@ import { createVolumetricClouds } from './volumetric'
 import type { Atmosphere } from './atmosphere'
 import { foliageSnow } from '../env/crowns'
 
+// The muzzle flash, welding arc and landing light stay registered while off
+// to avoid recompiling the scene when they switch on. Skip their whole
+// unrolled light evaluation when the uniform contributes no radiance. Keep
+// shadow and cookie sampling in uniform control flow for lit fragments.
+const surfaceLights = T.ShaderChunk.lights_fragment_begin.replace(
+  /((pointLight|spotLight) = \2s\[ i \];)([^]*?RE_Direct\( directLight,[^;]*;)/g,
+  '$1\n\t\tif ( $2.color != vec3( 0.0 ) ) {$3\n\t\t}',
+)
+
 // Replacing a material on a retained mesh does not fire childadded. The
 // first weather update handles initial construction, swaps bind immediately.
 const active = new WeakMap<T.Scene, (o: T.Object3D) => void>()
@@ -93,7 +102,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
           shader.fragmentShader = 'uniform vec3 wxAircraft;\n' + shader.fragmentShader
         }
         const dirHook = 'getDirectionalLightInfo( directionalLight, directLight );'
-        const lightsBegin = T.ShaderChunk.lights_fragment_begin.replace(
+        const lightsBegin = surfaceLights.replace(
           dirHook,
           `${dirHook}\n\t\tdirectLight.color *= wxDirect(${point});`,
         )

@@ -190,6 +190,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
   // Physicalized 3D foreground props (mossy granite erratic clusters and fallen
   // spruce deadfall) on a dedicated RNG stream so brush placement stays exact.
   const propRng = random(Math.imul(left, 19423) ^ Math.imul(top, 53173) ^ 719)
+  const erratics: { x: number; z: number; r: number }[] = []
   const propSafe = (u: number, v: number) =>
     bank(u, v) > 2.2 &&
     !inland(u, v) &&
@@ -205,6 +206,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     if (propRng() < 0.58) {
       const r = 0.62 + propRng() * 0.78
       if (!scatterStone(sink, propRng, x, z, r, 'boulder')) continue
+      erratics.push({ x, z, r })
       const sat = 1 + Math.floor(propRng() * 2)
       for (let j = 0; j < sat; j++) {
         const a = propRng() * Math.PI * 2
@@ -244,6 +246,31 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       }
     }
   }
+  // A wide willow fan can cross a boulder even with its root clear.
+  // Test the lower stems against the rock core. Drop just that fan's
+  // triangles, keeping the other spray and all placement draws intact.
+  if (erratics.length) {
+    let write = 0
+    for (let read = 0; read < indices.length;) {
+      const i = indices[read]
+      if (uv[i * 2] < .5) {
+        for (let k = 0; k < 3; k++) indices[write++] = indices[read++]
+        continue
+      }
+      const p = i * 3
+      const ax = positions[p] + .25 * (positions[p + 9] - positions[p])
+      const az = positions[p + 2] + .25 * (positions[p + 11] - positions[p + 2])
+      const dx = positions[p + 3] + .25 * (positions[p + 6] - positions[p + 3]) - ax
+      const dz = positions[p + 5] + .25 * (positions[p + 8] - positions[p + 5]) - az
+      const blocked = erratics.some(({ x, z, r }) => {
+        const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), .14, .86)
+        return (x - ax - dx * t) ** 2 + (z - az - dz * t) ** 2 < (.8 * r) ** 2
+      })
+      if (blocked) read += 6
+      else for (let k = 0; k < 6; k++) indices[write++] = indices[read++]
+    }
+    indices.length = write
+  }
   // Ground-matched micro-terrain on two more streams, appended after the
   // brush so it neither shifts a plant nor starves the brush cards.
   const seat = (x: number, z: number) => Math.min(meshY(x, z), altitude(x, z))
@@ -282,12 +309,12 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const flow = Math.atan2(bank(x + 1, z) - d, d - bank(x, z + 1))
     const ca = Math.cos(flow), sa = Math.sin(flow)
     if (pick < (bar ? 0.45 : 0.3)) {
-      // Flat stones overlap downstream like roof tiles.
+      // Flow sorts the long axes, but deposits spread in uneven pockets.
       const s = 0.16 + 0.14 * r
       for (let j = 0, n = 4 + Math.floor(count * 4); j < n; j++) {
-        const along = j * s * 1.25, across = (beds() - 0.5) * s * 1.6
+        const along = (j + .6 * noise(x + j, z)) * s * .93, across = (beds() - 0.5) * s * 3.8
         bed('shingle', x + along * ca - across * sa, z + along * sa + across * ca,
-          s * (0.75 + 0.35 * beds()), flow)
+          s * (0.54 + 0.67 * beds()), flow + .72 * (noise(x, z + j) - .5))
       }
     } else {
       const s = 0.14 + 0.2 * r

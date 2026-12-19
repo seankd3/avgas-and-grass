@@ -79,6 +79,26 @@ it('opens the riverbank shrubs into two crowns with visible area from above', ()
   batch.dispose()
 })
 
+it('keeps the Spruce Creek willow but drops the fan emerging through the erratic', () => {
+  const g = groundBatch(128, -256, 128)!
+  const { position: p, uv } = g.attributes
+  const drawn = new Set(g.index!.array)
+  let found = false
+  for (let i = 0; i < p.count; i++) {
+    if (uv.getX(i) < .5) continue
+    const x = (p.getX(i) + p.getX(i + 1)) / 2
+    const z = (p.getZ(i) + p.getZ(i + 1)) / 2
+    if (Math.hypot(x - 157.918, z + 239.392) < .01) {
+      found = true
+      expect(drawn.has(i)).toBe(false)
+      expect(drawn.has(i + 4)).toBe(true)
+    }
+    i += 7
+  }
+  expect(found).toBe(true)
+  g.dispose()
+})
+
 it('rejects a dry sedge root that packs into the stream in Float32', () => {
   const x = 14445.45254789479, z = -20495.8268796131
   expect(inland(x, z)).toBe(0)

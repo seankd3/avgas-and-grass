@@ -114,12 +114,23 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
               vec2 p = vec2(-vMapUv.x-(endGrain ? 20. : 2.),vMapUv.y);
               float radius = endGrain ? length(p) : p.y;
               float pixel = endGrain ? length(abs(du)+abs(dv)) : abs(du.y)+abs(dv.y);
-              float grainLine = radius+.012*(fine-.5)+.024*(coarse-.5);
-              float fibre = rockGrain(vec3(p.x*2.3,grainLine*63.,coarse));
+              float grainLine = radius+.018*(fine-.5)+.038*(coarse-.5);
+              float fibre = rockGrain(vec3(p.x*3.7,grainLine*63.,coarse));
               float check = 1.-smoothstep(.18,.38,fibre);
               float rings = sin(grainLine*435.+fibre*2.);
               float detail = (fibre-.5)*.65-.35*check;
-              detail += (endGrain ? .21 : .09)*rings*(1.-smoothstep(.003,.008,pixel));
+              detail += (endGrain ? .16 : .045)*rings*(1.-smoothstep(.003,.008,pixel));
+              // Remnants peel away along the grain. Cross-cut splinters
+              // carry radial checks instead of the dark bark patches.
+              if(endGrain){
+                float split = abs(dot(p,vec2(.77,.64))+.008*(fine-.5));
+                detail -= .5*(1.-smoothstep(.002,.007,split))*smoothstep(.03,.14,radius);
+              } else {
+                float peel = rockGrain(vec3(p.x*1.8,grainLine*15.,fine*2.));
+                float weathered = smoothstep(.42,.63,peel+.27*(fibre-.5));
+                diffuseColor.rgb *= mix(vec3(1.),mix(vec3(.58,.49,.44),vec3(1.27,1.24,1.16),weathered),
+                  closeUp*(1.-smoothstep(.014,.048,pixel)));
+              }
               grain *= 1.+detail*closeUp*(1.-smoothstep(.008,.024,pixel));
             }
             // Tree shade, cloud attenuation and sky colour are applied once

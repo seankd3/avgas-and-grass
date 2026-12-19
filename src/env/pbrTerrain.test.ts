@@ -570,3 +570,20 @@ it('separates ochre flats, red heath, pale convex ribs and darker wet hollows be
   expect(draw.roughness).toBeGreaterThanOrEqual(.88)
   expect(draw.roughness).toBeLessThan(rib.roughness)
 })
+
+it('bows crevasses across the main tongue without stretching the other headwaters', () => {
+  const shape = highCountry.match(/const float marginM = [^]*?float tangent = [^;]+;/)![0]
+  const bend = new Function('s', 'clamp', `
+    const { min, abs, sign } = Math
+    ${shape.replace('const float ', 'const ').replaceAll('float ', 'const ')}
+    return { bow, tangent }
+  `)
+  for (const offset of [-17800, -8200, -2700, -1350, -1100, 0, 870, 1350, 2700, 7900]) {
+    const { bow, tangent } = bend(offset, clamp)
+    if (Math.abs(offset) <= 1350) expect(bow).toBeCloseTo(.00034 * offset ** 2)
+    if (Math.abs(offset) >= 2700) expect(Math.abs(tangent)).toBe(0)
+    const slope = (bend(offset + .01, clamp).bow - bend(offset - .01, clamp).bow) / .02
+    expect(tangent).toBeCloseTo(slope, 5)
+    expect(Math.abs(tangent)).toBeLessThan(1)
+  }
+})

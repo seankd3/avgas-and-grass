@@ -284,15 +284,24 @@ export const highCountry = /* glsl */ `
     float bend = (p.y+13200.)/1950.;
     float crossFlow = p.x-8700.-380.*sin(bend);
     float s = crossFlow+62.*(broad.b-.5)+9.*(rough.b-.5);
-    vec2 flow = vec2(s,p.y+.00034*s*s);
+    // Only the main glacier bows around this axis. Carry the original
+    // parabola to the edge of the tongue, then mirror its curvature
+    // until the offset is constant. An unbounded parabola stretches
+    // ice in the western cirques into long parallel stripes.
+    const float marginM = 1350.;
+    float inner = min(abs(s),marginM);
+    float wing = clamp(abs(s)-marginM,0.,marginM);
+    float bow = .00034*(inner*inner+wing*(2.*marginM-wing));
+    float tangent = .00068*sign(s)*(inner-wing);
+    vec2 flow = vec2(s,p.y+bow);
     float dsdy = -380.*cos(bend)/1950.;
     vec2 sGrad = vec2(pDx.x+dsdy*pDx.y,pDy.x+dsdy*pDy.y);
-    vec2 flowDx = vec2(sGrad.x,pDx.y+.00068*s*sGrad.x);
-    vec2 flowDy = vec2(sGrad.y,pDy.y+.00068*s*sGrad.y);
+    vec2 flowDx = vec2(sGrad.x,pDx.y+tangent*sGrad.x);
+    vec2 flowDy = vec2(sGrad.y,pDy.y+tangent*sGrad.y);
     vec4 flutes = textureGrad(field,flow/vec2(128.,885.),flowDx/vec2(128.,885.),flowDy/vec2(128.,885.));
     // Only the main tongue has a known flow frame. Its moraines and bands
     // end at its walls; any other ice keeps the zones and crevasses.
-    float trunk = (1.-smoothstep(1000.,1350.,abs(crossFlow)))*(1.-smoothstep(-7700.,-7300.,p.y));
+    float trunk = (1.-smoothstep(1000.,marginM,abs(crossFlow)))*(1.-smoothstep(-7700.,-7300.,p.y));
     // Keep the Blue Tongue landing area free of crevasses and streams.
     vec2 fromStrip = p-vec2(8700.,-13200.);
     vec2 onStrip = abs(vec2(fromStrip.x*.98769-fromStrip.y*.15643,fromStrip.y*.98769+fromStrip.x*.15643))-vec2(25.,270.);
@@ -342,7 +351,11 @@ export const highCountry = /* glsl */ `
       vec2 split = slabField(joints,iceQ,iceDx,iceDy,planes,frost);
       // Steep blue slot, chalky broken lip and asymmetric facets share one
       // filtered height sample. Soften subpixel edges on oblique approaches.
-      float opening = split.x+.18*(flutes.b-.5);
+      // Melt undercuts one lip more than the other. Reuse the fine
+      // terrain grain so clean polygon boundaries break into chipped
+      // teeth, then filter back to the broad blue slot in flight.
+      float chipping = (grain.b-.5)*(.68+.64*flutes.a);
+      float opening = split.x+.18*(flutes.b-.5)+.39*chipping;
       // Across-flow width misses a long footprint when looking straight
       // up the valley. Measure both pixel axes in 12-cell slab space.
       float span = 12.*max(length(iceDx),length(iceDy));
@@ -351,11 +364,12 @@ export const highCountry = /* glsl */ `
       float edgeIce = .53+.09*fall;
       float splitWeight = fall*(1.-unresolved);
       crack = (1.-smoothstep(edgeIce-soft,edgeIce+soft,opening))*splitWeight;
-      rim = (1.-smoothstep(.015,.10+soft,abs(opening-edgeIce-.11)))*splitWeight;
+      float scarp = smoothstep(.22,.76,.5+.91*frost.y+.46*frost.z+.66*chipping);
+      rim = (1.-smoothstep(.015,.10+soft,abs(opening-edgeIce-.11)))*splitWeight*scarp;
       serac = (split.y-.5)*fall;
       // Pull the gradient back through the curved flow projection.
       frost *= vec3(.59,1.,1.);
-      frost.x += .00068*s*frost.z;
+      frost.x += tangent*frost.z;
       frost.z += dsdy*frost.x;
     }
     // Supraglacial streams run only on bare ice.
@@ -374,7 +388,11 @@ export const highCountry = /* glsl */ `
     vec3 firn = mix(vec3(.6,.665,.72),vec3(.8,.85,.895),smoothstep(ela+40.,ela+420.,ground.y));
     firn *= .95+.12*(rough.b-.5)+.06*(flutes.b-.5);
     ice = mix(ice,firn,neve);
-    ice = mix(ice,vec3(.72,.86,.92),.49*rim);
+    // Rotting ice scatters light around a fresh break. Keep clear
+    // meltwater and the protected landing surface free of this crust.
+    float crust = fall*(1.-crack)*smoothstep(.39,.77,grain.b+.38*serac+.21*(flutes.b-.5));
+    ice = mix(ice,vec3(.64,.77,.81),.29*crust);
+    ice = mix(ice,vec3(.72,.86,.92),.62*rim);
     ice = mix(ice,mix(vec3(.073,.32,.45),vec3(.012,.071,.128),crack),crack*(1.-.28*neve));
     ice = mix(ice,vec3(.02,.085,.105),stream);
     float rubble = clamp(.5+1.8*(flutes.b-.5)+1.4*(grain.b-.5)+.65*(grit.b-.5),0.,1.);
@@ -382,7 +400,7 @@ export const highCountry = /* glsl */ `
     ice = mix(ice,moraine,debris*(1.-.85*neve));
     cavity = mix(cavity,.69*crack+.51*debris*(1.-rubble),iceBlend);
     soil = mix(soil,ice,iceBlend);
-    float iceRoughness = mix(.47-.16*blue-.09*stream,.82,neve);
+    float iceRoughness = mix(.47-.16*blue-.09*stream+.18*crust*(1.-stream),.82,neve);
     surfaceRoughness = mix(surfaceRoughness,mix(iceRoughness,.9,debris),iceBlend);
     vec2 facets = ((flutes.rg-.5)*.14+(grain.rg-.5)*.22+(rough.rg-.5)*.16)*(1.-.45*neve);
     facets = mix(facets*(1.-stream),(flutes.rg-.5)*.86+(grain.rg-.5)*1.2+(grit.rg-.5),debris);

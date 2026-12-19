@@ -4,12 +4,16 @@ Use the same camera, weather, survey and render scale on both builds. Start a de
 
 ```sh
 node tools/capture/scorecard.mjs --url http://127.0.0.1:5177/ --out artifacts/valley \
-  --views G-trees,G-close,G-low,G-shore,G-gravel,G-road,G-cub,G-store,G-hangar,G-pass,G-falls,G-back,G-dawn,G-sunset,G-night,B-exterior,A-cockpit,A-rain,E-ramp,L-lake,N-twilight,S-snow
+  --views G-trees,G-close,G-low,G-grove,G-boughs,G-canopy,G-shore,G-gravel,G-road,G-cub,G-store,G-hangar,G-apron,G-pass,G-falls,G-back,G-dawn,G-sunset,G-night,B-exterior,A-cockpit,A-rain,E-ramp,L-lake,N-twilight,S-snow
 ```
 
 The G views leave the aircraft parked at Spruce Creek and move the eye after the game positions the camera. Ground views follow the terrain at 1.65 metres. The lookouts use fixed elevations. The original flight benchmark selection remains the default. On builds with a readiness signal, each shot waits for the terrain, trees and textures to settle. See `scorecard.json` alongside the dark-theme PNGs for errors, raw timing samples and geometry counts.
 
+On a heavily loaded machine, set `GG_CAPTURE_TIMEOUT_MS=480000` to allow more time for startup and streaming. If a shot fails, compare the captured keys in `report` with `opts.views` before using a partial scorecard.
+
 - Compare the same stand at G-trees and G-low. Check for legible bark in shade, ground contact on slopes, doubled trunks and bright cutout edges. Walk through the stand to check the transition between blades and cards.
+- Check the same grove from the forest floor at G-grove, looking up at G-boughs and from above at G-canopy. Ground cameras use walk mode so the local shadow follows the pilot. In the raw samples, `shadowToEyeM` on foot and `shadowToPlaneM` in flight should each be less than one shadow texel in their respective modes.
+- At G-apron check the wheel marks through the turn, loose gravel beside the doors and shadows along the raised sill.
 - At G-pass inspect the skyline, snow line and the floor behind the strip. At G-falls follow each jet into the water. At G-back check for repeating bands of foam and abrupt forest boundaries.
 - Compare G-cub, G-hangar and E-ramp for scale and contact shadows. Check instrument labels through clear glass and rain. Repeat with the battery and lights switched on at night.
 - Fly a route and turn the camera. Still frames miss shimmer, streaming pauses, control response and temporal smearing. Use the alternating benchmark on an idle GPU before drawing performance conclusions from short samples.

@@ -11,7 +11,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { waitForScene } from './readiness.mjs'
+import { captureTimeout, waitForScene } from './readiness.mjs'
 
 const DEG = Math.PI / 180
 
@@ -131,6 +131,10 @@ export const VIEWS = {
 // lookouts by name with --views. A null elevation follows the local terrain.
 const defaultViews = Object.keys(VIEWS)
 for (const [name, eye, hour] of [
+  ['G-grove', [101, null, -180, 118, -8], 14],
+  ['G-boughs', [101, null, -180, 175, 14], 14],
+  ['G-canopy', [90, 79, -158, 60, -44], 14],
+  ['G-apron', [-20, null, -7, 240, -19], 14],
   ['G-trees', [35, null, -180, 95, 0], 14],
   ['G-low', [35, null, -180, 95, 0], 8.25],
   ['G-close', [37, null, -178, 75, -26], 16],
@@ -146,7 +150,7 @@ for (const [name, eye, hour] of [
   ['G-back', [12, 420, -264, 180, -12], 14],
   ['G-falls', [9070, 95, -8510, 0, -6.7], 14],
   ['G-dawn', [12, 450, -264, 90, 0], 8.2],
-]) VIEWS[name] = { ...VIEWS['E-ramp'], eye, hour, cockpit: false }
+]) VIEWS[name] = { ...VIEWS['E-ramp'], eye, hour, cockpit: false, mode: eye[1] === null ? 'walk' : 'flight' }
 
 function parseArgs(argv) {
   const opts = {
@@ -227,8 +231,9 @@ async function openReadyPage(browser, url, width, height) {
       console.error(msg)
     }
   })
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 180000 })
-  await page.waitForFunction(() => !!window.__gg?.stage, undefined, { timeout: 180000 })
+  const timeout = captureTimeout(180000)
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout })
+  await page.waitForFunction(() => !!window.__gg?.stage, undefined, { timeout })
   await page.evaluate(() => window.__gg.launch(0, false, 'running'))
   await page.evaluate(() => window.__gg.stage.waitFrames(30))
   return { page, errors }
@@ -312,15 +317,27 @@ async function runShots(browser, opts) {
       await stageView(page, view, opts.warmup, undefined, opts.scale)
       await page.evaluate(() => window.__gg.stage.record(true))
       await page.evaluate(() => window.__gg.stage.waitFrames(30))
-      const raw = await page.evaluate(() => window.__gg.stage.record(false))
+      const raw = await page.evaluate(() => {
+        const { stage, world, camera, aircraftModel } = window.__gg
+        const sample = stage.record(false)
+        // A walk far from the Cub can otherwise look plausible while the
+        // entire local shadow map is still parked on the apron.
+        const sun = world?.weather?.sun
+        if (sun && camera && aircraftModel) {
+          sample.shadowToEyeM = sun.target.position.distanceTo(camera.position)
+          sample.shadowToPlaneM = sun.target.position.distanceTo(aircraftModel.root.position)
+        }
+        return sample
+      })
       const file = join(opts.out, `${name}.png`)
       await page.screenshot({ path: file })
       report[name] = { file, raw, ...summarize(raw) }
       console.log(`shot ${name}: gpu50=${report[name].gpu50}ms cpu50=${report[name].cpu50}ms calls=${report[name].calls}`)
     }
-    await writeFile(join(opts.out, 'scorecard.json'), JSON.stringify({ opts, errors, report }, null, 2))
   } finally {
     await page.close()
+    // Keep the matching timing samples if a later viewpoint times out.
+    await writeFile(join(opts.out, 'scorecard.json'), JSON.stringify({ opts, errors, report }, null, 2))
   }
   if (errors.length) {
     console.error('Console/page errors:', errors)

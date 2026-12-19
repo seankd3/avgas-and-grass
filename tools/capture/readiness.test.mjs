@@ -1,9 +1,12 @@
 import { PerspectiveCamera, Vector3 } from 'three'
 import { stageView, VIEWS } from './scorecard.mjs'
 import { afterEach, expect, it, vi } from 'vitest'
-import { prepareScenario, waitForScene } from './readiness.mjs'
+import { captureTimeout, prepareScenario, waitForScene } from './readiness.mjs'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+})
 
 function mockPage(gg) {
   vi.stubGlobal('window', { __gg: gg })
@@ -16,6 +19,7 @@ function mockPage(gg) {
 }
 
 it('requires both a settled scene and the requested eye warmup, with a deadline', async () => {
+  vi.stubEnv('GG_CAPTURE_TIMEOUT_MS', undefined)
   let state = { frames: 35, settled: false }
   const page = mockPage({ ready: () => state })
   await waitForScene(page, { warmup: 28 })
@@ -27,6 +31,19 @@ it('requires both a settled scene and the requested eye warmup, with a deadline'
   expect(poll(minimum)).toBe(false)
   state.frames++
   expect(poll(minimum)).toBe(true)
+})
+
+it('lets slow hosts extend the deadline without disabling it or skipping readiness', async () => {
+  const page = mockPage({ ready: () => ({ frames: 10, settled: false }) })
+  vi.stubEnv('GG_CAPTURE_TIMEOUT_MS', '480000')
+  await waitForScene(page)
+  const [poll, minimum, options] = page.waitForFunction.mock.calls[0]
+  expect(options.timeout).toBe(480000)
+  expect(poll(minimum)).toBe(false)
+  for (const invalid of ['-1', '0', 'Infinity', '3000000000', 'NaN']) {
+    vi.stubEnv('GG_CAPTURE_TIMEOUT_MS', invalid)
+    expect(captureTimeout(120000)).toBe(120000)
+  }
 })
 
 it('rejects immediately when scene readiness reports a texture failure', async () => {
@@ -61,6 +78,12 @@ it('preserves warmups on comparison builds that predate ready()', async () => {
   await prepareScenario(page, '#walk', 1200)
   expect(page.waitForTimeout).toHaveBeenCalledWith(1200)
   expect(page.waitForFunction).not.toHaveBeenCalled()
+})
+
+it('uses the on-foot shadow focus for ground views and the flight camera for lookouts', () => {
+  expect(VIEWS['G-grove'].mode).toBe('walk')
+  expect(VIEWS['G-canopy'].mode).toBe('flight')
+  expect(VIEWS['A-cockpit'].mode).toBe('flight')
 })
 
 it('holds the aircraft at the ramp and resets the lookout when returning to flight', async () => {

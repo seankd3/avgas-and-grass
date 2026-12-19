@@ -2067,6 +2067,7 @@ if (import.meta.env.DEV)
     home,
     collision,
     perf: () => lastPerf,
+    worldInfo: pipeline.worldInfo,
     ready: world.ready,
     water: world.waterControls,
     season: world.season,

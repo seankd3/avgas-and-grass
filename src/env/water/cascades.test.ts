@@ -78,3 +78,55 @@ it('keeps gaps in the glacier sheets when distant noise averages to grey and fad
     expect(edge(smooth, Math.max, .75, .7, .5, .5)).toBeLessThan(feather)
   }
 })
+
+it('batches spray over each landing stream within the original mist footprint', () => {
+  const scene = new T.Scene()
+  const time = { value: 0 }
+  cascades(scene, new T.Texture(), time)
+  const sprays = scene.children.filter((m): m is T.InstancedMesh<T.PlaneGeometry, T.ShaderMaterial> =>
+    m instanceof T.InstancedMesh)
+  const sheets = scene.children.filter((m): m is T.Mesh =>
+    m instanceof T.Mesh && m.geometry.hasAttribute('curtain'))
+  expect(scene.children).toHaveLength(2 * falls.length)
+  expect(sprays).toHaveLength(falls.length)
+  expect(new Set(sprays.map(m => m.material)).size).toBe(1)
+  for (const [index, source] of falls.entries()) {
+    const spray = sprays[index]
+    const { geometry } = sheets[index]
+    const position = geometry.getAttribute('position')
+    const curtain = geometry.getAttribute('curtain')
+    const last = position.count - columns
+    const divides = [0]
+    for (let j = 1; j < columns - 1; j++) {
+      const rib = curtain.getX(last + j)
+      if (rib < curtain.getX(last + j - 1) && rib <= curtain.getX(last + j + 1)) divides.push(j)
+    }
+    divides.push(columns - 1)
+    expect(spray.count).toBe(source.kind === 'glacier' ? 4 : 1)
+    expect(spray.count).toBe(divides.length - 1)
+    expect(spray.material.uniforms.time).toBe(time)
+    expect(spray.material.depthWrite).toBe(false)
+    expect(spray.renderOrder).toBeGreaterThan(sheets[index].renderOrder)
+    let area = 0
+    const matrix = new T.Matrix4()
+    for (let i = 0; i < spray.count; i++) {
+      spray.getMatrixAt(i, matrix)
+      const centre = new T.Vector3().setFromMatrixPosition(matrix).add(spray.position)
+      const size = new T.Vector3().setFromMatrixScale(matrix)
+      // Each plume follows its own jet into the pool, just downstream.
+      const left = position.getX(last + divides[i])
+      const right = position.getX(last + divides[i + 1])
+      expect(centre.x).toBeGreaterThan(left)
+      expect(centre.x).toBeLessThan(right)
+      expect(size.x).toBeGreaterThan(right - left)
+      expect(centre.y - size.y / 2).toBeCloseTo(-.5)
+      expect(centre.z).toBeGreaterThan(source.z - source.radius)
+      expect(centre.z).toBeLessThan(source.z)
+      area += size.x * size.y
+    }
+    // Bound the total shaded quad area, including overlap.
+    const form = fallForm(source)
+    const r = form.rope ? .42 * source.rise : 2.65 * form.lip
+    expect(area).toBeLessThanOrEqual(2 * r * .66 * r + .01)
+  }
+})

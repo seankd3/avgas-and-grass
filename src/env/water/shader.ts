@@ -480,7 +480,9 @@ export const fragmentShader = /* glsl */ `
     vec3 water = mix(body,sky,fresnel) + openWater*directSun(view,n,longSlope,force,1.-river,rough,fresnel,dist,pDx,pDy);
 
     // Patches of entrained air break on shoals, then thin into bubble trails.
-    float bank = bankWash(depth,depthPixel,wash,wave.b+.5*chop.b+swell.b-.5,exposed);
+    // Damp uniform bank foam along sheer submerged rock cliff walls.
+    float bank = bankWash(depth,depthPixel,wash,wave.b+.5*chop.b+swell.b-.5,exposed)
+               * (1.-.78*smoothstep(.65,1.8,grade));
     // Mip-filtered noise drifts to its mean with distance. Widen every foam
     // threshold so distant riffles keep their partial coverage instead of
     // thresholding into solid white slashes.

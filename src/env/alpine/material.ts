@@ -128,9 +128,10 @@ export const highCountry = /* glsl */ `
     vec3 stone = granite * photoRock;
 
     // Subalpine slopes and talus shoulders blend in the real aerial mossy-rock photo.
+    // Keep planar macroPbr off steep rock faces so triplanar midPbr and joints stay crisp.
     float subalpine = (1.-smoothstep(420.,880.,h))*(1.-cliff*.82)*(1.-cutbank);
     vec3 subRock = macroPbr.rgb * (.82+.36*south) * mix(vec3(.92,.96,.90),vec3(1.18,.88,.72),clamp(.45+.5*(broad.b-.5)-.45*dampSlope,0.,1.));
-    stone = mix(stone,subRock,subalpine*.72);
+    stone = mix(stone,subRock,subalpine*.68*smoothstep(.74,.92,slope));
     float alderDraw = subalpine*smoothstep(.28,.76,dampSlope+.42*hollow+.32*(1.-macroPbr.a));
     stone = mix(stone,vec3(.044,.062,.028)*(.72+.55*midPbr.a),alderDraw*.55);
 
@@ -168,6 +169,7 @@ export const highCountry = /* glsl */ `
     // field across faces, breaking the lip where the rock has already split.
     // Lower ledges catch pale weathering, with a recessed seam just above.
     float outcropFace = max(upland,scarp)*facets*(1.-fan);
+    float ledgeShelf = 0., bedSeam = 0.;
     if(outcropFace>0.){
       float fold = .16*sin(6.2832*(1.37*beds.y+.48*beds.x));
       // Slip along the fractures offsets neighbouring shelves. The packed
@@ -184,21 +186,27 @@ export const highCountry = /* glsl */ `
       stone += vec3(.112,.096,.074)*shelf*creviceAO;
       fracture += (dip*184.)*(.44*shelf-.26*seam);
       pocketAO += (1.-pocketAO)*.56*seam;
+      ledgeShelf = shelf;
+      bedSeam = seam;
     }
 
     // Prevailing westerlies scour exposed crests and load the lee lip.
     float lee = smoothstep(-.14,.47,axis.x+.23*axis.z);
     float cornice = crest*lee;
+    // Collect snow consistently in rock crevices, joints, bedding seams and
+    // horizontal ledges instead of pushing it onto raised stone crowns.
+    float rockHollow = .62 - rockCav;
+    float crevice = .42*cleft + .24*(.55 - joint.b) + .35*ledgeShelf + .22*bedSeam + .26*(.66 - finePbr.x);
     // The 2 m grain fades out with distance (233 * .52 = 121.16 in terrain.ts).
     // Remove its exact contribution from the snow line so snowfields stay fixed on approach.
     float line = ground.y+233.*m-121.16*(grain.b-.5)-181.*axis.z+205.*hollow+135.*chute
-               - 355.*(1.-slope)-245.*crest+335.*cornice+125.*(midPbr.a-.55)+85.*(macroPbr.a-.55);
-    float lip = slope+.22*blocks+.22*cornice+.24*hollow-.14*ledge+.20*(midPbr.a-.55);
-    snow = smoothstep(855.,952.,line+64.*blocks-56.*ledge-snowlineShiftM)
-         * smoothstep(.52,.73,lip+.24*(rough.b-.5)+.22*(midPbr.a-.55)-.12*fault);
+               - 355.*(1.-slope)-245.*crest+335.*cornice+145.*rockHollow+95.*crevice;
+    float lip = slope+.24*rockHollow+.22*cornice+.24*hollow+.18*crevice;
+    snow = smoothstep(855.,952.,line+72.*rockHollow+55.*crevice-snowlineShiftM)
+         * smoothstep(.52,.73,lip+.24*(rough.b-.5)+.18*fault);
     #ifdef TERRAIN_FIELDS
       // Keep blurry 40 m snow survey off steep sheer cliffs so rock ribs stay sharp.
-      float surveySnow = coverMap.r*(1.-.72*cliff)*smoothstep(.46,.71,lip+.18*(midPbr.a-.55));
+      float surveySnow = coverMap.r*(1.-.72*cliff)*smoothstep(.46,.71,lip+.18*rockHollow+.16*crevice);
       snow = mix(snow,surveySnow,.64*region);
     #endif
     // Carve dark rocky arêtes and steep buttresses boldly through the snowpack,
@@ -339,23 +347,29 @@ export const highCountry = /* glsl */ `
     float outer = clamp(s*sin(bend)/650.,0.,1.)*trunk;
     float tension = max(steep,max(.72*shear,.66*outer))+.3*(flutes.b-.5)+.24*(rough.b-.5);
     float fall = smoothstep(.36,.7,tension)*smoothstep(.8,.97,extent)*(1.-apron)*(1.-debris);
+    // Give steep glacier domes 3D triplanar fracture relief without stretching
+    // planar XZ flutes diagonally down walls.
+    float flatIce = smoothstep(.58,.88,slope);
+    float steepIce = (1.-smoothstep(.74,.95,slope))*(1.-apron)*(1.-debris);
+    float iceRelief = max(fall,steepIce);
     vec3 frost = vec3(0.);
+    vec2 split = vec2(.5);
     float crack = 0., serac = 0., rim = 0.;
-    if(fall>0.){
+    if(iceRelief>0.){
       // Keep the transverse splits broad compared to the upright seracs.
       // One world scale avoids sliding seams between projections.
       vec3 iceScale = vec3(172.,85.,106.);
       vec3 iceQ = vec3(flow.x,ground.y,flow.y)/iceScale + vec3(.026,.091,.058)*(rough.b-.5);
       vec3 iceDx = vec3(flowDx.x,yDx,flowDx.y)/iceScale;
       vec3 iceDy = vec3(flowDy.x,yDy,flowDy.y)/iceScale;
-      vec2 split = slabField(joints,iceQ,iceDx,iceDy,planes,frost);
+      split = slabField(joints,iceQ,iceDx,iceDy,planes,frost);
       // Steep blue slot, chalky broken lip and asymmetric facets share one
       // filtered height sample. Soften subpixel edges on oblique approaches.
       // Melt undercuts one lip more than the other. Reuse the fine
       // terrain grain so clean polygon boundaries break into chipped
       // teeth, then filter back to the broad blue slot in flight.
       float chipping = (grain.b-.5)*(.68+.64*flutes.a);
-      float opening = split.x+.18*(flutes.b-.5)+.39*chipping;
+      float opening = split.x+.18*(flutes.b-.5)*flatIce+.39*chipping;
       // Across-flow width misses a long footprint when looking straight
       // up the valley. Measure both pixel axes in 12-cell slab space.
       float span = 12.*max(length(iceDx),length(iceDy));
@@ -381,31 +395,38 @@ export const highCountry = /* glsl */ `
                 * trunk*(1.-neve)*(.35+.65*sin(bend)*sin(bend))*smoothstep(0.,.15,below);
     // Weathered white crust on clean ice, dense blue ice where it is steep
     // and freshly broken, grey cryoconite toward the toe.
-    float blue = smoothstep(.3,.85,flutes.b+.5*steep+.25*fall+.3*(rough.b-.5));
+    float blue = smoothstep(.3,.85,flutes.b*flatIce+.38*(1.-flatIce)*(1.-split.x)+.42*steep+.25*fall+.28*(rough.b-.5));
     vec3 ice = mix(vec3(.44,.495,.53),vec3(.29,.395,.45),blue);
     ice = mix(ice,vec3(.33,.335,.33),.6*smoothstep(.3,1.,below)*(1.-.5*blue));
     ice *= (.94+.2*(rough.b-.5)+.35*serac)*(1.-.14*bands);
     vec3 firn = mix(vec3(.6,.665,.72),vec3(.8,.85,.895),smoothstep(ela+40.,ela+420.,ground.y));
-    firn *= .95+.12*(rough.b-.5)+.06*(flutes.b-.5);
+    firn *= .95+.12*(rough.b-.5)+.06*(flutes.b-.5)*flatIce;
     ice = mix(ice,firn,neve);
+    // Triplanar fracture and weathered firn facets on steep glacier walls.
+    float iceCleft = (1.-smoothstep(.36,.78,split.x+.15*(rough.b-.5)))*steepIce;
+    ice = mix(ice,mix(vec3(.22,.32,.40),vec3(.58,.65,.70),smoothstep(.25,.75,split.y)),.38*steepIce*(1.-.42*neve));
+    ice *= 1.-.30*iceCleft*(1.-.35*neve);
     // Rotting ice scatters light around a fresh break. Keep clear
     // meltwater and the protected landing surface free of this crust.
-    float crust = fall*(1.-crack)*smoothstep(.39,.77,grain.b+.38*serac+.21*(flutes.b-.5));
+    float crust = fall*(1.-crack)*smoothstep(.39,.77,grain.b+.38*serac+.21*(flutes.b-.5)*flatIce);
     ice = mix(ice,vec3(.64,.77,.81),.29*crust);
     ice = mix(ice,vec3(.72,.86,.92),.62*rim);
     ice = mix(ice,mix(vec3(.073,.32,.45),vec3(.012,.071,.128),crack),crack*(1.-.28*neve));
     ice = mix(ice,vec3(.02,.085,.105),stream);
-    float rubble = clamp(.5+1.8*(flutes.b-.5)+1.4*(grain.b-.5)+.65*(grit.b-.5),0.,1.);
+    float rubble = clamp(.5+1.8*(flutes.b-.5)*flatIce+1.4*(grain.b-.5)+.65*(grit.b-.5),0.,1.);
     vec3 moraine = mix(vec3(.053,.06,.066),stones*1.14,rubble);
     ice = mix(ice,moraine,debris*(1.-.85*neve));
-    cavity = mix(cavity,.69*crack+.51*debris*(1.-rubble),iceBlend);
+    cavity = mix(cavity,max(.69*crack,.44*iceCleft)+.51*debris*(1.-rubble),iceBlend);
     soil = mix(soil,ice,iceBlend);
-    float iceRoughness = mix(.47-.16*blue-.09*stream+.18*crust*(1.-stream),.82,neve);
+    // Weathered ablation crust stays matte-to-satin; keep low specular
+    // roughness only on meltwater streams and fresh blue crevasse walls.
+    float freshBlue = clamp(.55*crack+.25*blue*fall,0.,1.);
+    float iceRoughness = mix(.70-.22*freshBlue-.34*stream+.12*crust*(1.-stream),.86,neve);
     surfaceRoughness = mix(surfaceRoughness,mix(iceRoughness,.9,debris),iceBlend);
-    vec2 facets = ((flutes.rg-.5)*.14+(grain.rg-.5)*.22+(rough.rg-.5)*.16)*(1.-.45*neve);
-    facets = mix(facets*(1.-stream),(flutes.rg-.5)*.86+(grain.rg-.5)*1.2+(grit.rg-.5),debris);
-    fracture = mix(fracture,vec3(facets.x,0.,facets.y)+frost*(1.16*fall+.55*rim),iceBlend);
-    iceLight = iceBlend*(1.-debris)*(1.-.7*neve)*(.12+.45*crack+.2*blue+.2*stream);
+    vec2 facets = ((flutes.rg-.5)*(.18*flatIce)+(grain.rg-.5)*.34+(rough.rg-.5)*.24)*(1.-.38*neve);
+    facets = mix(facets*(1.-stream),(flutes.rg-.5)*(.86*flatIce)+(grain.rg-.5)*1.2+(grit.rg-.5),debris);
+    fracture = mix(fracture,vec3(facets.x,0.,facets.y)+frost*(1.24*fall+.64*rim+1.08*steepIce*(1.-.42*neve)),iceBlend);
+    iceLight = iceBlend*(1.-debris)*(1.-.75*neve)*(.06+.48*crack+.16*blue*fall+.24*stream);
     snow = mix(snow,neve*(1.-debris),iceBlend);
     rock = max(rock,extent);
   }

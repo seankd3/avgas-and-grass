@@ -55,6 +55,7 @@ export function surfaceNoise() {
   map.generateMipmaps = true
   map.minFilter = T.LinearMipmapLinearFilter
   map.magFilter = T.LinearFilter
+  map.anisotropy = 8
   map.needsUpdate = true
   return map
 }

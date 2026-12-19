@@ -20,19 +20,22 @@ export function crownAtlas() {
     const cx = rng() * size, cz = rng() * size
     const angle = rng() * Math.PI, c = Math.cos(angle), s = Math.sin(angle)
     const reach = 10 + 18 * rng(), width = reach * (0.3 + 0.55 * rng())
-    const vigour = 0.68 + 0.32 * rng()
-    for (let j = 0; j < 8; j++) {
+    const vigour = 0.70 + 0.30 * rng()
+    for (let j = 0; j < 9; j++) {
       // One scattered tree per stand breaks up the edges of the openings.
       const u = (2 * rng() - 1) * reach, v = (2 * rng() - 1) * width
       const x = Math.floor(j ? cx + c * u - s * v : rng() * size)
       const z = Math.floor(j ? cz + s * u + c * v : rng() * size)
-      const r = 3.4 + 4.4 * rng(), sr = Math.ceil(r)
-      const peak = vigour * (0.72 + 0.28 * rng())
-      const spread = 1 + 0.5 * rng()
+      const r = 3.3 + 4.3 * rng(), sr = Math.ceil(r)
+      const peak = vigour * (0.78 + 0.22 * rng())
+      const spread = 1 + 0.42 * rng()
       for (let b = -sr; b <= sr; b++)
         for (let a = -sr; a <= sr; a++) {
           const radius = Math.sqrt((a * c + b * s) ** 2 + ((b * c - a * s) * spread) ** 2)
-          const h = 255 * peak * (1 - radius / (r * (0.82 + 0.18 * rng())))
+          const t = 1 - radius / (r * (0.82 + 0.18 * rng()))
+          if (t <= 0) continue
+          // Concave-bell spire profile sharpens spruce peaks and deepens inter-crown pockets.
+          const h = 255 * peak * Math.pow(t, 1.18)
           const k = at(x + a, z + b) + 2
           if (h > data[k]) data[k] = h
         }
@@ -62,7 +65,7 @@ export function crownAtlas() {
       const k = at(x, z)
       const dx = height(x - 1, z) - height(x + 1, z)
       const dz = height(x, z - 1) - height(x, z + 1)
-      const gain = 127.5 / Math.sqrt(dx * dx + dz * dz + 72 * 72)
+      const gain = 127.5 / Math.sqrt(dx * dx + dz * dz + 52 * 52)
       data[k] = Math.round(127.5 + dx * gain)
       data[k + 1] = Math.round(127.5 + dz * gain)
       data[k + 3] = Math.min(255, 2.4 * sum / (span * span))
@@ -74,6 +77,7 @@ export function crownAtlas() {
   t.generateMipmaps = true
   t.minFilter = T.LinearMipmapLinearFilter
   t.magFilter = T.LinearFilter
+  t.anisotropy = 8
   t.needsUpdate = true
   return t
 }

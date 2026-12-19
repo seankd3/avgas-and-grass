@@ -16,7 +16,7 @@ function makeArrayTexture(data: Uint8Array, size: number, depth: number) {
   map.generateMipmaps = true
   map.minFilter = T.LinearMipmapLinearFilter
   map.magFilter = T.LinearFilter
-  map.anisotropy = 4
+  map.anisotropy = 8
   map.needsUpdate = true
   return map
 }
@@ -323,11 +323,16 @@ if (!alpine.includes(alpineCompositeAnchor)) {
   throw new Error('pbrTerrain: missing alpine composite anchor')
 }
 export const highCountry = alpine.replace(alpineCompositeAnchor, `
+    float geoRise = rockCav - .62 + .28*(joint.b - .5) - .32*cleft - .32*ledgeShelf - .20*bedSeam + .24*(finePbr.x - .67);
+    float stoneRise = geoRise + .55*(grit.b - .5)*nearGround;
+    float farSplat = 1.-smoothstep(4500.,11000.,dist);
+    float rockFade = mix(.85*farSplat, 1., nearGround);
+    float rockBias = mix(.35*(rough.b - .5) - .28*crownWeight, -(groundHeight - .5), nearGround);
+    rock = heightSplat(rock, stoneRise + rockBias, rockFade);
+    rockBase = rock;
+    float snowFade = mix(.92*farSplat, 1., nearGround);
+    snow = heightSplat(snow, .22*hollow - stoneRise, snowFade);
     if(dist<28.){
-      float stoneRise = rockCav-.65 + .6*(grit.b-.5);
-      rock = heightSplat(rock,stoneRise-(groundHeight-.5),nearGround);
-      rockBase = rock;
-      snow = heightSplat(snow,.16*hollow-stoneRise,nearGround);
       groundHeight = mix(groundHeight,rockCav-.15,rock);
     }
     ${alpineCompositeAnchor}`)

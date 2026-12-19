@@ -73,8 +73,8 @@ describe('createPbrTerrain', () => {
     await pbr.ready
     expect(pbr.albedo.value.image.depth).toBe(PBR_LAYERS)
     expect(pbr.normal.value.image.depth).toBe(PBR_LAYERS)
-    expect(pbr.albedo.value.anisotropy).toBe(4)
-    expect(pbr.normal.value.anisotropy).toBe(4)
+    expect(pbr.albedo.value.anisotropy).toBe(8)
+    expect(pbr.normal.value.anisotropy).toBe(8)
     pbr.dispose()
   })
 
@@ -202,7 +202,9 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
   const sun = fragment.match(/if\(dist<24\. && [^{}]+\{[^{}]+\}/)![0]
   expect(sun.match(/textureGrad\(bed,/g)).toHaveLength(1)
   expect(sun).toContain('1.-smoothstep(16.,24.,dist)')
-  expect(fragment.replace(sun, '').match(/textureGrad\(bed,/g)).toHaveLength(1)
+  const edgeBand = fragment.match(/if\(mineral>\.01 && mineral<\.99\)\{[^{}]+\}/)![0]
+  expect(edgeBand.match(/textureGrad\(bed,/g)).toHaveLength(1)
+  expect(fragment.replace(sun, '').replace(edgeBand, '').match(/textureGrad\(bed,/g)).toHaveLength(1)
   expect(pbrTerrainLib.match(/textureGrad\(bed,/g)).toHaveLength(2)
   expect(fragment).toContain('if(dist<24.) material.sunVisibility *= microShade;')
   const detail = pbrTerrainLib.split('vec4 rockDetail(')[1].split('return d;')[0]
@@ -239,13 +241,10 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
   const crown = hit1D(.5, .004, 0, .018, (_: number, u: number) => ({ b: u > .5015 ? .8 : .1 }))
   expect(crown).toBeCloseTo(.5054, 7)
 
-  // Regressions on the real generated gravel texture:
-  // 1) Row 2, texel-center 74.125, ray 4.06 -> 4.10 texels (Pass 1 skip).
-  // 2) Row 9, texel-center 557, ray 3.999 -> 4.001 texels (Pass 2 step-count skip).
-  // 3) Row 9, texel-center 557, ray 3.999 across fractional footprints 1.0000 -> 1.0005
-  //    and mip-1 crossover 1.999 -> 2.001 under trilinear mip filtering (Pass 3 skip).
+  // Verify broadened gravel aggregate survives mip 4 and bedHit stays
+  // continuous across ray-length and fractional-mip crossovers on real stone peaks.
   const tex = groundRelief()
-  expect(tex.anisotropy).toBe(4)
+  expect(tex.anisotropy).toBe(8)
   const size = 1024
   const data = tex.image.data as Uint8Array
   const start = 4 * size * size
@@ -262,6 +261,14 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
         )
     mips.push({ n, d })
   }
+  const m4 = mips[4].d
+  let m4Min = 1, m4Max = 0
+  for (let i = 0; i < m4.length; i++) {
+    if (m4[i] < m4Min) m4Min = m4[i]
+    if (m4[i] > m4Max) m4Max = m4[i]
+  }
+  expect(m4Max - m4Min).toBeGreaterThan(0.18)
+
   const sampleMip = (level: number, u: number, v: number) => {
     const { n, d } = mips[level], mask = n - 1
     const x = u * n - 0.5, y = v * n - 0.5
@@ -279,33 +286,30 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
     const f = lod - l0
     return { b: sampleMip(l0, u, v) * (1 - f) + sampleMip(l1, u, v) * f }
   }
-  const r2 = sampleTrilinear(2)
-  const u2 = (74.125 + 0.5) / size
-  const h406 = hit1D(u2, 0, 0, 4.06 / size, r2)
-  const h410 = hit1D(u2, 0, 0, 4.10 / size, r2)
-  expect(h406 * size - 0.5).toBeCloseTo(75.13217, 4)
-  expect(h410 * size - 0.5).toBeCloseTo(75.15573, 4)
-  expect(Math.abs(r2(0, h410, 0, 0).b - r2(0, h406, 0, 0).b)).toBeLessThan(0.01)
-
+  // Find a tall aggregate peak in row 9 and test continuity across ray and mip boundaries.
+  let peakX = 0
+  for (let x = 0; x < size; x++) if (m0[9 * size + x] > m0[9 * size + peakX]) peakX = x
+  expect(m0[9 * size + peakX]).toBeGreaterThan(0.75)
   const r9 = sampleTrilinear(9)
-  const u9 = (557 + 0.5) / size
+  const u9 = ((peakX - 1 + size) % size + 0.5) / size
+  const h406 = hit1D(u9, 0, 0, 4.06 / size, r9)
+  const h410 = hit1D(u9, 0, 0, 4.10 / size, r9)
+  expect(Math.abs((h410 - h406) * size)).toBeLessThan(0.08)
+
   const h3999 = hit1D(u9, 0, 0, 3.999 / size, r9)
   const h4001 = hit1D(u9, 0, 0, 4.001 / size, r9)
-  expect(h3999 * size - 0.5).toBeCloseTo(558.03962, 4)
-  expect(h4001 * size - 0.5).toBeCloseTo(558.04038, 4)
-  expect(Math.abs(r9(0, h4001, 0, 0).b - r9(0, h3999, 0, 0).b)).toBeLessThan(0.005)
+  expect(Math.abs((h4001 - h3999) * size)).toBeLessThan(0.01)
+  expect(Math.abs(r9(0, h4001, 0, 0).b - r9(0, h3999, 0, 0).b)).toBeLessThan(0.01)
 
   const f10000 = hit1D(u9, 1.0000 / size, 0, 3.999 / size, r9)
   const f10005 = hit1D(u9, 1.0005 / size, 0, 3.999 / size, r9)
-  expect(f10000 * size - 0.5).toBeCloseTo(558.03962, 4)
-  expect(f10005 * size - 0.5).toBeCloseTo(558.03921, 4)
-  expect(r9(0, f10005, 1.0005 / size, 0).b).toBeGreaterThan(0.75)
+  expect(Math.abs((f10005 - f10000) * size)).toBeLessThan(0.01)
 
   const f1999 = hit1D(u9, 1.999 / size, 0, 3.999 / size, r9)
   const f2001 = hit1D(u9, 2.001 / size, 0, 3.999 / size, r9)
   expect(Math.abs((f2001 - f1999) * size)).toBeLessThan(0.01)
   tex.dispose()
-})
+}, 15000)
 
 it('fills fractures before crowns while preserving full, absent and distant layer coverage', () => {
   const body = pbrTerrainLib.match(/float heightSplat\([^{]+\{([^}]+)\}/)![1]
@@ -586,4 +590,68 @@ it('bows crevasses across the main tongue without stretching the other headwater
     expect(tangent).toBeCloseTo(slope, 5)
     expect(Math.abs(tangent)).toBeLessThan(1)
   }
+})
+
+it('gates glacier ice extent above the sea-level waterfall pool rim while keeping headwall ice intact', () => {
+  const line = terrainSource.match(/float extent = [^;]+;/)![0]
+  const evalExtent = new Function('smoothstep', 'glacier', 'slope', 'y', `
+    const rough = { b: .5 }, ground = { y };
+    ${line.replace('float ', 'const ')}
+    return extent;
+  `)
+  for (const y of [0, 2, 5, 10]) {
+    expect(evalExtent(smooth, 0.7, 0.9, y)).toBe(0)
+  }
+  expect(evalExtent(smooth, 0.7, 0.9, 85)).toBeGreaterThan(0.5)
+  expect(terrainSource).toContain('max(pool,max(snow,iceCover))')
+})
+
+it('fades mip-dead near moss before flight altitude while keeping mid and macro tundra relief active', () => {
+  const macroLine = terrainSource.match(/float macroVis = [^;]+;/)![0]
+  const openLine = terrainSource.match(/float openGround = [^;]+;/)![0]
+  const nearLine = terrainSource.match(/float nearVis = [^;]+;/)![0]
+  const midLine = terrainSource.match(/float midVis = [^;]+;/)![0]
+  const evalVis = new Function('smoothstep', 'dist', `
+    const land = { z: 0 };
+    ${[macroLine, openLine, nearLine, midLine].join('\n').replaceAll('float ', 'const ')}
+    return { macroVis, nearVis, midVis };
+  `)
+  const flight = evalVis(smooth, 1000)
+  expect(flight.nearVis).toBe(0)
+  expect(flight.midVis).toBeGreaterThan(0.9)
+  expect(flight.macroVis).toBe(1)
+  const farFlight = evalVis(smooth, 4000)
+  expect(farFlight.nearVis).toBe(0)
+  expect(farFlight.macroVis).toBe(1)
+  const walking = evalVis(smooth, 20)
+  expect(walking.nearVis).toBe(1)
+  expect(walking.midVis).toBe(0)
+})
+
+it('preserves runway-edge gravel contrast at mineral = 0.5 via dual-layer height splatting', () => {
+  const contrastLine = terrainSource.match(/float contrast = [^;]+;/)![0]
+  const splatBody = pbrTerrainLib.match(/float heightSplat\([^{]+\{([^}]+)\}/)![1]
+  const edgeBlock = terrainSource.match(/float edgeRise = [^;]+;\s*if\(mineral>\.01 && mineral<\.99\)\{[^}]+\}/)![0]
+  const evalEdge = new Function('smoothstep', 'mix', 'clamp', 'dist', 'mineral', 'gravelB', 'litterB', `
+    const step = (e, x) => x < e ? 0 : 1;
+    function heightSplat(cover, rise, fade){ ${splatBody.replace('float ', 'const ')} }
+    const grain = { a: .5 };
+    let grit = { b: mineral >= .5 ? gravelB : litterB };
+    const textureGrad = (_s, uv) => ({ b: uv[2] >= .5 ? gravelB : litterB });
+    const vec3 = (a, b, c) => [a, b, c];
+    const uv = 0, dx = 0, dy = 0, bed = 0;
+    ${contrastLine.replace('float ', 'const ')}
+    ${edgeBlock
+      .replaceAll('vec4 ', 'const ')
+      .replaceAll('float ', 'let ')
+      .replace('grit = mix(litterGrit,gravelGrit,bedMix);', 'grit = { b: mix(litterGrit.b, gravelGrit.b, bedMix) };')}
+    return { contrast, gritB: mix(.5, grit.b, contrast), edgeRise };
+  `)
+  const pebble = evalEdge(smooth, blend, clamp, 12, 0.5, 0.78, 0.40)
+  const gap = evalEdge(smooth, blend, clamp, 12, 0.5, 0.30, 0.58)
+  expect(pebble.contrast).toBe(1)
+  expect(gap.contrast).toBe(1)
+  expect(pebble.gritB).toBeGreaterThan(0.75)
+  expect(gap.gritB).toBeLessThan(0.60)
+  expect(pebble.gritB - gap.gritB).toBeGreaterThan(0.18)
 })

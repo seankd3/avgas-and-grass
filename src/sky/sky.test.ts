@@ -307,3 +307,21 @@ it('reveals stars and northern curtains only after twilight and through clear ai
   expect(source).toContain('wxIntegrate(sky,d,26000.)')
   sky.material.dispose()
 })
+
+it('lights the ramp from the twilight sky before the first direct sunlight', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const hemi = scene.children.find(o => o instanceof T.HemisphereLight)!
+  system.set('clear', 0)
+  function fill(hour: number) {
+    system.clock.setTime(hour)
+    system.update(camera)
+    return hemi.color.g * hemi.intensity
+  }
+  const night = fill(25)
+  const dawn = fill(startMinutes / 60)
+  expect(system.clock.sun.y).toBeLessThan(0)
+  expect(dawn).toBeGreaterThan(.12)
+  expect(dawn).toBeGreaterThan(4 * night)
+  expect(dawn).toBeLessThan(fill(38))
+})

@@ -130,14 +130,17 @@ async function testKeyboard(page, shot) {
   await page.evaluate(() => window.autopilot.stop())
   await shot('arrived')
   await page.keyboard.down('w')
-  await page.waitForFunction(() => document.querySelector('#instruments div').textContent.match(/[1-9]/))
+  // Even a parked plane has airspeed in a headwind. Exercise a real roll,
+  // then check the wheels and throttle after restarting at the return strip.
+  await page.waitForFunction(() => window.__gg.plane.groundSpeed > 1 && window.__gg.plane.throttle > 0)
   await page.keyboard.up('w')
   await key('r')
-  await page.waitForFunction(
-    () =>
-      document.querySelector('#instruments div').textContent.endsWith('0 kt') &&
-      !document.querySelector('#instruments div').textContent.match(/[1-9]/),
-  )
+  await page.waitForFunction(() => {
+    const { state, plane } = window.__gg
+    const { mode, from, cockpit, practice } = state()
+    return mode === 'flight' && from === 1 && cockpit && !practice &&
+      plane.ground && plane.groundSpeed < 0.1 && plane.throttle === 0 && !plane.crash
+  })
   // Fly the whole route on a repeatable timeline: every frame advances the game by 100 ms while
   // keeping every render and collision lookup, independent of host scheduling and GPU load.
   await page.reload()

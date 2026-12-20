@@ -72,6 +72,7 @@ type Tile = {
   morph?: (amount: number) => void
 }
 const horizon = 24000
+const tileWorkerSlots = 8
 export function stream(
   scene: T.Scene,
   material: T.Material,
@@ -491,7 +492,8 @@ export function stream(
     const height = Math.max(0, p.y - altitude(p.x, p.z))
     pendingTiles = pendingGroves = 0
     let crownsCommitted = 0, brushCommitted = 0
-    const queue: Tile[] = []
+    const queue: { tile: Tile; distance: number }[] = []
+    let sorted = true
     function visit(t: Tile) {
       const d = distance(t, p)
       if (t.size === 128 && d < 345 && t.brush === undefined && height < 340 && !exteriorTile(t.x, t.z, t.size)) {
@@ -550,7 +552,8 @@ export function stream(
       setTileVisible(t, !ready)
       if (!ready) {
         for (const child of t.children) if (!child.built) pendingTiles++
-        queue.push(t)
+        queue.push({ tile: t, distance: d })
+        sorted = false
         return
       }
       // Converge on the actual parent triangles before the handoff. The
@@ -600,15 +603,22 @@ export function stream(
       // Always make progress even if traversal consumed this frame's budget.
       let committed = 0
       while (queue.length) {
-        queue.sort((a, b) => distance(b, p) - distance(a, p))
-        const t = queue.pop()!
+        // Results arrive between frames. Once all worker slots are busy,
+        // walking more unbuilt tiles cannot advance this frame.
+        if (worker && !initial && jobs.size >= tileWorkerSlots && !results.size) break
+        // Only a newly visited split can change the remaining priorities.
+        if (!sorted) {
+          queue.sort((a, b) => b.distance - a.distance)
+          sorted = true
+        }
+        const { tile: t, distance: d } = queue.pop()!
         for (const child of t.children!) {
           if (child.built) continue
           // The title screen renders once. Finish its foreground immediately.
-          if (committed && (!initial || distance(t, p) > 160) && performance.now() > budget) return
+          if (committed && (!initial || d > 160) && performance.now() > budget) return
           const result = results.get(child)
           if (worker && !initial && !result) {
-            if (!requested.has(child) && jobs.size < 8) {
+            if (!requested.has(child) && jobs.size < tileWorkerSlots) {
               const id = ++sequence
               jobs.set(id, child)
               requested.set(child, id)

@@ -34,10 +34,9 @@ export type CloudPipeline = {
 }
 
 // Draw the valley and the rebased cockpit into a single native HDR image.
-// WebGPU uses [0, 1] depth. Reserve a tiny interval in front of the cabin
-// prepass for the close lens. Float depth keeps its relative precision there.
+// WebGPU uses [0, 1] depth. Reserve a tiny interval for the close lens.
+// Float depth keeps its relative precision there.
 const cabinDepth = 0.0001
-const maskDepth = 2 * cabinDepth
 
 export function createPipeline(
   renderer: WebGPURenderer,
@@ -133,7 +132,10 @@ export function createPipeline(
   })
   depthMaskMat.vertexNode = Fn(() => {
     const clip = cameraProjectionMatrix.mul(cameraViewMatrix.mul(modelWorldMatrix.mul(vec4(positionLocal, float(1)))))
-    return vec4(clip.xy, clip.w.mul(maskDepth), clip.w)
+    // The same close lens draws the finished cabin. Bias the shell slightly
+    // behind the paint to allow for roundoff in the merged geometry.
+    const z = clip.z.add(clip.w.mul(0.00002)).mul(cabinDepth)
+    return vec4(clip.xy, z, clip.w)
   })()
 
   const direction = new T.Vector3()

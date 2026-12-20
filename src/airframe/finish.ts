@@ -48,12 +48,18 @@ function outdoors() {
   return map
 }
 
-// A tileable smooth field: a few sine waves per axis, so the 512 px tile
-// wraps without a seam at any UV scale the airframe uses.
-function waves(x: number, y: number, k: [number, number, number][]) {
-  let sum = 0
-  for (const [a, b, phase] of k) sum += Math.sin(a * x + b * y + phase)
-  return sum / k.length
+// A tileable gloss field. With integer frequencies and a power-of-two
+// texture, each sine has only one row's worth of distinct phases.
+function waves(size: 256 | 512, terms: [number, number, number][]) {
+  const turn = (2 * Math.PI) / size
+  const curves = terms.map(([a, b, phase]) => ({
+    a, b, samples: Float64Array.from({ length: size }, (_, i) => Math.sin(i * turn + phase)),
+  }))
+  return (x: number, y: number) => {
+    let sum = 0
+    for (const { a, b, samples } of curves) sum += samples[(a * x + b * y) & (size - 1)]
+    return sum / curves.length
+  }
 }
 
 // Soft cells a few texels across: white noise rounded by box blurs that wrap.
@@ -61,20 +67,28 @@ function cells(size: number, seed: number, radius: number, passes: number) {
   const rand = random(seed),
     field = new Float32Array(size * size)
   for (let i = 0; i < field.length; i++) field[i] = rand() - 0.5
-  for (let pass = 0; pass < passes; pass++)
-    for (const [dx, dy] of [
-      [1, 0],
-      [0, 1],
-    ]) {
-      const from = field.slice()
-      for (let y = 0; y < size; y++)
-        for (let x = 0; x < size; x++) {
-          let sum = 0
-          for (let k = -radius; k <= radius; k++)
-            sum += from[((y + k * dy + size) % size) * size + ((x + k * dx + size) % size)]
-          field[y * size + x] = sum / (2 * radius + 1)
-        }
+  // Blend one row with a sliding window. Store its result in a column,
+  // so the second pass also reads contiguous rows and restores the axes.
+  const scratch = new Float32Array(field.length)
+  const span = 2 * radius + 1
+  function blur(from: Float32Array, into: Float32Array) {
+    for (let y = 0; y < size; y++) {
+      const row = y * size
+      let sum = 0
+      for (let k = -radius; k <= radius; k++) sum += from[row + ((k + size) % size)]
+      let leave = size - radius, enter = radius + 1
+      for (let x = 0; x < size; x++) {
+        into[x * size + y] = sum / span
+        sum += from[row + enter] - from[row + leave]
+        if (++enter === size) enter = 0
+        if (++leave === size) leave = 0
+      }
     }
+  }
+  for (let pass = 0; pass < passes; pass++) {
+    blur(field, scratch)
+    blur(scratch, field)
+  }
   return field
 }
 
@@ -82,8 +96,14 @@ function cells(size: number, seed: number, radius: number, passes: number) {
 function surface(size: number, height: (x: number, y: number) => number, gloss: (x: number, y: number) => number, strength: number) {
   const c = canvas(size),
     data = c.createImageData(size, size)
+  const pixels = data.data
+  let i = 0
   for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++) data.data.set([height(x, y), gloss(x, y), 0, 255], 4 * (size * y + x))
+    for (let x = 0; x < size; x++, i += 4) {
+      pixels[i] = height(x, y)
+      pixels[i + 1] = gloss(x, y)
+      pixels[i + 3] = 255
+    }
   c.putImageData(data, 0, 0)
   const roughness = new T.CanvasTexture(c.canvas)
   roughness.wrapS = roughness.wrapT = T.RepeatWrapping
@@ -104,19 +124,16 @@ export function baseRelief(paint: T.MeshStandardMaterial, width: number, height 
 // panel's curvature break up.
 function orangePeel() {
   const size = 512,
-    peel = cells(size, 736, 2, 2),
-    turn = (2 * Math.PI) / size
+    peel = cells(size, 736, 2, 2)
+  const gloss = waves(size, [
+    [2, 1, 0.3],
+    [-1, 3, 1.9],
+    [5, 2, 4.1],
+  ])
   return surface(
     size,
     (x, y) => 128 + peel[y * size + x] * 330,
-    (x, y) =>
-      158 +
-      14 *
-        waves(x * turn, y * turn, [
-          [2, 1, 0.3],
-          [-1, 3, 1.9],
-          [5, 2, 4.1],
-        ]),
+    (x, y) => 158 + 14 * gloss(x, y),
     0.45,
   )
 }
@@ -126,19 +143,16 @@ function orangePeel() {
 // band. The height is a faint, irregular cloth tooth with no repeating cell.
 function dope() {
   const size = 256,
-    tooth = cells(size, 915, 1, 1),
-    turn = (2 * Math.PI) / size
+    tooth = cells(size, 915, 1, 1)
+  const gloss = waves(size, [
+    [1, 2, 0.8],
+    [3, -1, 2.6],
+    [2, 4, 5.2],
+  ])
   return surface(
     size,
     (x, y) => 128 + tooth[y * size + x] * 120,
-    (x, y) =>
-      219 +
-      12 *
-        waves(x * turn, y * turn, [
-          [1, 2, 0.8],
-          [3, -1, 2.6],
-          [2, 4, 5.2],
-        ]),
+    (x, y) => 219 + 12 * gloss(x, y),
     0.6,
   )
 }

@@ -1,8 +1,9 @@
 import * as T from 'three'
-import type { WebGPURenderer } from 'three/webgpu'
+import { WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { createPipeline, defaultQuality } from '../index'
 import { weather } from '../../env/weather'
+import { createPost } from './index'
 
 function setup() {
   const scene = new T.Scene()
@@ -105,4 +106,36 @@ it('updates visibility-clamped contact AO range through snow and clear weather',
   system.update(camera)
   pipeline.render(camera, false)
   pipeline.dispose()
+})
+
+it.each(['medium', 'high'] as const)('shares depth and cloud reads in the %s finish shader', async tier => {
+  // Build the actual precompile shaders with the placeholder cloud maps.
+  // TSL can duplicate a lazy expression across branches or inside a loop.
+  const renderer = new WebGPURenderer({ canvas: { width: 1, height: 1 } as HTMLCanvasElement })
+  Object.assign(renderer, { hasFeature: () => false, _bindings: undefined })
+  const post = createPost(renderer, tier)!
+  const fragments: string[] = []
+  renderer.compileAsync = async (mesh, camera) => {
+    const graph = new WGSLNodeBuilder(mesh, renderer) as WGSLNodeBuilder & {
+      build(): void
+      fragmentShader: string
+    }
+    Object.assign(graph, { scene: new T.Scene(), camera })
+    graph.build()
+    fragments.push(graph.fragmentShader)
+  }
+  await post.precompile()
+  post.dispose()
+  expect(fragments).toHaveLength(4)
+  const [ao, , , finish] = fragments
+  expect(ao.indexOf('cross(')).toBeGreaterThan(0)
+  expect(ao.indexOf('cross(')).toBeLessThan(ao.indexOf('for ('))
+  // Unfiltered loads are reserved for the center pixel and the four
+  // depth rays that clipped the cloud columns. Colour stays filtered.
+  const depth = finish.match(/var (\w+) : texture_depth_(?:multisampled_)?2d/)![1]
+  const loads = [...finish.matchAll(/\btextureLoad\(\s*(\w+)/g)].map(match => match[1])
+  expect(loads).toEqual(Array(5).fill(depth))
+  const gathers = [...finish.matchAll(/\btextureGather\(\s*(\d),\s*(\w+)/g)]
+  expect(gathers.map(match => match[1]).sort()).toEqual(['0', '1'])
+  expect(gathers[0][2]).toBe(gathers[1][2])
 })

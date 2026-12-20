@@ -96,6 +96,9 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
   })
 
   const placeholder = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)
+  // Compile the same filtered reads used by both cloud targets. The
+  // DataTexture default would bake unfiltered textureLoad calls here.
+  placeholder.minFilter = placeholder.magFilter = T.LinearFilter
   placeholder.needsUpdate = true
 
   // Shared uniforms
@@ -142,7 +145,9 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
     const aoOut = float(0).toVar()
 
     If(z.greaterThan(0).and(z.lessThan(contactRange)), () => {
-      const ray = vec3(center.mul(frustum.xy).add(frustum.zw), float(-1))
+      // Capture the surface frame outside the spiral. Lazy TSL expressions
+      // first read in Loop otherwise rebuild both slopes on every tap.
+      const ray = vec3(center.mul(frustum.xy).add(frustum.zw), float(-1)).toVar()
       const slopeX = (() => {
         const a = distanceAt(center.add(vec2(texel.x, float(0))))
         const b = distanceAt(center.sub(vec2(texel.x, float(0))))
@@ -159,12 +164,12 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
         const dz = fwd.select(s.sub(z), z.sub(s))
         return vec3(float(0), texel.y.mul(frustum.y).mul(s), float(0)).add(ray.mul(dz))
       })()
-      const normal = normalize(cross(slopeY, slopeX))
+      const normal = normalize(cross(slopeY, slopeX)).toVar()
 
-      const radius = min(float(1.65), texel.y.mul(64).mul(abs(frustum.y)).mul(z))
-      const invR2 = float(1).div(max(float(1e-5), radius.mul(radius)))
-      const stepScale = radius.div(max(float(0.01), z)).div(abs(frustum.xy))
-      const invTexel = vec2(1).div(texel)
+      const radius = min(float(1.65), texel.y.mul(64).mul(abs(frustum.y)).mul(z)).toVar()
+      const invR2 = float(1).div(max(float(1e-5), radius.mul(radius))).toVar()
+      const stepScale = radius.div(max(float(0.01), z)).div(abs(frustum.xy)).toVar()
+      const invTexel = vec2(1).div(texel).toVar()
       // Rotate per-pixel spiral with IGN for noise-free, ring-free contact AO
       const ang = ign(screenCoordinate.xy).mul(6.2831853)
       const axis = vec2(ang.cos(), ang.sin()).toVar()
@@ -257,24 +262,19 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
     If(z.greaterThan(0).and(z.lessThan(contactRange)), () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const size = vec2(textureSize(contactTex, int(0)) as any)
-      const invSize = vec2(1).div(size)
       const pixel = vec2(coord.mul(size).sub(0.5))
       const f = fract(pixel)
-      const base = floor(pixel).add(0.5).mul(invSize)
-      const denom = float(0.035).add(z.mul(0.012))
-
-      const weightTap = (tapUv: Vec2Node, w: FloatNode) => {
-        const s = contactTex.sample(tapUv).level(float(0)).rg
-        const dz = float(s.y.sub(z).div(denom))
-        const wt = float(w.div(float(1).add(dz.mul(dz))))
-        return vec2(s.x.mul(wt), wt)
-      }
-
-      const totals = weightTap(base, float(1).sub(f.x).mul(float(1).sub(f.y)))
-        .add(weightTap(base.add(vec2(invSize.x, float(0))), f.x.mul(float(1).sub(f.y))))
-        .add(weightTap(base.add(vec2(float(0), invSize.y)), float(1).sub(f.x).mul(f.y)))
-        .add(weightTap(base.add(invSize), f.x.mul(f.y)))
-      out.assign(totals.x.div(max(float(0.08), totals.y)))
+      // Centre on the four-tap footprint so hardware coordinate rounding
+      // cannot pick different neighbours at exact 2:1 or 3:1 pixel ratios.
+      const point = floor(pixel).add(1).div(size)
+      const ao = contactTex.sample(point).gather(0)
+      const depth = contactTex.sample(point).gather(1)
+      // WebGPU gathers in (+0,+1), (+1,+1), (+1,+0), (+0,+0) order.
+      const left = float(1).sub(f.x), top = float(1).sub(f.y)
+      const bilinear = vec4(left, f.x, f.x, left).mul(vec4(f.y, f.y, top, top))
+      const dz = depth.sub(z).div(float(0.035).add(z.mul(0.012)))
+      const weights = bilinear.div(dz.mul(dz).add(1))
+      out.assign(dot(ao, weights).div(max(float(0.08), dot(weights, vec4(1)))))
     })
     return out
   }
@@ -342,7 +342,8 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
   finishMat.fragmentNode = Fn(() => {
     const vUv = uv()
     const cRaw = worldColorTex.sample(vUv).level(float(0)).rgb
-    const z = distanceAt(vUv)
+    // Edge AA and the later depth-aware effects share this exact pixel.
+    const z = distanceAt(vUv).toVar()
     const c = cRaw.toVar()
     // Crisp single-pass sub-pixel edge AA on high-contrast silhouettes when world is 1x sampled
     if (samples === 1) {
@@ -381,24 +382,22 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
     // Contact AO (depth-aware bilateral)
     c.mulAssign(float(1).sub(bilateralAO(vUv, z)))
 
-    // Volumetric scene-cloud delta + snow whiteout continuity
-    const handledWhiteout = float(0).toVar()
-    If(wxHasSceneCloud.greaterThan(float(0.5)).and(wxSnow.greaterThan(float(0.7))).and(z.greaterThan(float(450))), () => {
+    // One cloud reconstruction for clear skies and blowing snow. Keep
+    // the early-out for fully opaque whiteout without compiling a second
+    // copy of the four depth rays and their bilateral fallback.
+    const whiteout = vec4(0).toVar()
+    If(wxHasSceneCloud.greaterThan(0.5).and(wxSnow.greaterThan(0.7)).and(z.greaterThan(450)), () => {
       const sky = skyCloudTex.sample(vUv).level(float(0))
       const weight = smoothstep(float(0.7), float(1), wxSnow)
         .mul(smoothstep(float(450), float(900), z))
         .mul(float(1).sub(smoothstep(float(0.012), float(0.035), sky.a)))
       const opaque = sky.rgb.div(max(float(0.001), float(1).sub(sky.a)))
-      If(weight.greaterThanEqual(float(1)), () => {
-        c.assign(opaque)
-      }).Else(() => {
-        c.assign(mix(applySceneCloud(c, vUv, z), opaque, weight))
-      })
-      handledWhiteout.assign(1)
+      whiteout.assign(vec4(opaque, weight))
     })
-    If(handledWhiteout.lessThan(float(0.5)), () => {
+    If(whiteout.a.lessThan(1), () => {
       c.assign(applySceneCloud(c, vUv, z))
     })
+    If(whiteout.a.greaterThan(0), () => { c.assign(mix(c, whiteout.rgb, whiteout.a)) })
 
     // Natural filmic bloom + windshield sun veiling glare
     const spill = mix(closeBloomTex.sample(vUv).level(float(0)).rgb, wideBloomTex.sample(vUv).level(float(0)).rgb, float(0.64))

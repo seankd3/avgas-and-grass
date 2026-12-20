@@ -72,7 +72,7 @@ it('keeps the full shadow map across deferred draws, wrapping, clear plots and r
   const { width, height, data } = t.image
   let target = { width, height, format: 'rg8unorm' }
   const copy = new Uint8Array(data.length)
-  let bytes = 0
+  let bytes = 0, writes = 0
   const gpu = {
     isWebGPUBackend: true,
     get: () => ({ texture: target }),
@@ -82,6 +82,7 @@ it('keeps the full shadow map across deferred draws, wrapping, clear plots and r
     },
     device: { queue: {
       writeTexture({ texture, origin }, rows, { bytesPerRow }, size) {
+        writes++
         expect(texture).toBe(target)
         expect(origin[0]).toBe(0)
         expect(bytesPerRow).toBe(2 * width)
@@ -93,7 +94,7 @@ it('keeps the full shadow map across deferred draws, wrapping, clear plots and r
   }
   limitTextureUploads(gpu)
   function draw() {
-    bytes = 0
+    bytes = writes = 0
     gpu.updateTexture(t)
     t.clearUpdateRanges()
     expect(Buffer.compare(copy, data)).toBe(0)
@@ -111,6 +112,14 @@ it('keeps the full shadow map across deferred draws, wrapping, clear plots and r
       field.update(eye)
     }
     expect(draw()).toBe(2 * data.length / 8)
+    expect(writes).toBe(1)
+    // Join rows 5 and 7 through 6. Row 0 must start a separate write.
+    for (const row of [13, 15, 14, 8]) {
+      eye.z = row * plotSize
+      field.update(eye)
+    }
+    expect(draw()).toBe(4 * data.length / 8)
+    expect(writes).toBe(2)
     forest = false
     eye.z = 7 * plotSize
     field.update(eye)

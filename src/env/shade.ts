@@ -163,6 +163,26 @@ export function shadeField(
     return wasShaded || stamped
   }
 
+  // During a still title several neighbouring plots can finish before
+  // Three consumes this map. Keep disjoint spans of whole rows so the
+  // first flight frame sends one write per span, including at the wrap.
+  function markBand(j: number) {
+    const band = 2 * width * pixels
+    const spans = texture.updateRanges
+    let start = wrap(j) * band
+    let end = start + band
+    for (let k = spans.length - 1; k >= 0; k--) {
+      const span = spans[k]
+      const right = span.start + span.count
+      if (span.start <= start && end <= right) return
+      if (span.start > end || right < start) continue
+      start = Math.min(start, span.start)
+      end = Math.max(end, right)
+      spans.splice(k, 1)
+    }
+    texture.addUpdateRange(start, end - start)
+  }
+
   let last = Infinity,
     cursor = 0,
     dirtyOuter = 0
@@ -194,11 +214,7 @@ export function shadeField(
           owners.set(slot, i * 1024 + j)
           cursor++
           if (changed) {
-            // Keep each dirty band until Three consumes the texture, even
-            // if several plots finish while the title or GPU is idle.
-            const band = 2 * width * pixels
-            const start = wrap(j) * band
-            if (!texture.updateRanges.some(range => range.start === start)) texture.addUpdateRange(start, band)
+            markBand(j)
             // The immediate ring shades the foreground. Batch outer plots
             // so they can share one mipmap refresh.
             if (off.distance <= 2 || ++dirtyOuter >= 4) {

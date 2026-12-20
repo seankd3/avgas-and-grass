@@ -4,8 +4,8 @@ import { clamp, localPoint, runway, smooth, strips, worldBounds } from './land'
 import { displacement, sampleSurface, type Surface } from './surface'
 import * as Gear from './sim/gear'
 import { g, tires, type Wheels } from './sim/gear'
-import { Aero, type AeroOutput, type Surfaces } from './sim/aero'
-import { airAt, type Air } from './sim/air'
+import { Aero, type AeroInput, type AeroOutput } from './sim/aero'
+import { airAt } from './sim/air'
 import { engineTorque } from './sim/engine'
 import { compile, defaultLoad, envelope, massProperties, type Craft, type Load, type MassState } from './sim/parts/compile'
 import * as Damage from './sim/damage'
@@ -185,7 +185,7 @@ export class Plane {
   load: Load = defaultLoad()
   // The air model's working state, kept off the airplane's own fields so that copying them (the
   // live game's snapshot and reload) carries only plain data; it rebuilds itself from those.
-  private declare sim: { readSeason: () => Season; lastSeason?: Season; aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker }
+  private declare sim: { readSeason: () => Season; lastSeason?: Season; aero: Aero; mass: MassState; craft?: Craft; load?: Load; input: AeroInput; last?: AeroOutput; track: Damage.Tracker }
   // This flight's contacts: sounds and splashes owed, how wet, the pilot's injuries.
   get impacts() {
     return this.sim.track
@@ -226,7 +226,7 @@ export class Plane {
   // stall (src/sim/parts/n72ak.ts, pitot).
   get indicated() {
     const p = this.craft.pitot
-    const cas = this.speed * Math.sqrt(this.sim.air.density / 1.225)
+    const cas = this.speed * Math.sqrt(this.sim.input.air.density / 1.225)
     const wingAlpha = this.sim.last?.wingAlpha ?? this.alpha
     return Math.max(0, cas - p.error * clamp((wingAlpha - p.from) / (p.to - p.from)))
   }
@@ -255,7 +255,14 @@ export class Plane {
         readSeason,
         aero: new Aero(compile('Tundra')),
         mass: massProperties(compile('Tundra'), this.load),
-        air: { density: 1.225, pressure: 101325, temperature: 288.15 },
+        // Trim and ordinary flight both write every field before the
+        // solve, reusing the same input, vectors and control surfaces.
+        input: {
+          velocity: [0, 0, 0], rates: [0, 0, 0], cg: [0, 0, 0],
+          air: { density: 1.225, pressure: 101325, temperature: 288.15 },
+          ice: 0, vgs: false, height: 0, omega: 0, dt: 0,
+          surfaces: { aileron: 0, elevator: 0, rudder: 0, flap: 0, trim: 0 },
+        } satisfies AeroInput,
         track: new Damage.Tracker(),
       },
     })
@@ -317,7 +324,7 @@ export class Plane {
     this.ground = true
     this.resetContacts()
     this.refit()
-    this.sim.aero = new Aero(this.craft)
+    this.sim.aero.reset()
     this.omega = this.craft.engine.idleSpeed
     this.sim.last = undefined
     if (approach) {
@@ -352,24 +359,23 @@ export class Plane {
     const m = this.refit()
     const W = m.mass * g
     const craft = this.craft
-    const air = this.sim.air
-    const aero = this.sim.aero
-    const surfaces: Surfaces = { aileron: 0, elevator: 0, rudder: 0, flap: this.flap, trim: 0 }
+    const { aero, input } = this.sim
+    const { air, surfaces, velocity, rates } = input
+    input.cg = m.cg
+    rates[0] = rates[1] = rates[2] = velocity[2] = 0
+    input.ice = this.weather.ice ?? 0
+    input.vgs = false // Preserve the clean-wing reference trim.
+    input.height = 1e4
+    input.dt = 0
+    surfaces.aileron = surfaces.elevator = surfaces.rudder = 0
+    surfaces.flap = this.flap
     const residual = (alpha: number, trim: number, omega: number) => {
       surfaces.trim = trim
+      velocity[0] = speed * Math.cos(alpha)
+      velocity[1] = -speed * Math.sin(alpha)
+      input.omega = omega
       let o!: AeroOutput
-      for (let i = 0; i < 25; i++)
-        o = aero.evaluate({
-          velocity: [speed * Math.cos(alpha), -speed * Math.sin(alpha), 0],
-          rates: [0, 0, 0],
-          cg: m.cg,
-          air,
-          ice: this.weather.ice ?? 0,
-          height: 1e4,
-          surfaces,
-          omega,
-          dt: 0,
-        })
+      for (let i = 0; i < 25; i++) o = aero.evaluate(input)
       const theta = path + alpha
       return { e: [o.force[0] - W * Math.sin(theta), o.force[1] - W * Math.cos(theta), o.moment[2]], o }
     }
@@ -496,31 +502,33 @@ export class Plane {
       side = dot(va, r)
     const alpha = V > 0.3 ? Math.atan2(-up, along) : 0
     const beta = V > 0.3 ? Math.asin(clamp(side / V, -1, 1)) : 0
-    const air = airAt(Math.max(0, this.y), this.weather.temperature, this.weather.pressure, this.sim.air)
+    const { aero, input } = this.sim
+    const air = airAt(Math.max(0, this.y), this.weather.temperature, this.weather.pressure, input.air)
     const { roll: Ixx, pitch: Iyy, yaw: Izz } = ms.inertia
     let p = this.rollRate,
       pq = this.pitchRate,
       yr = this.yawRate
 
     const reach = this.y - this.clearance - contact(this.x, this.z, this.season).top // height above the terrain
-    const o = this.sim.aero.evaluate({
-      velocity: [along, up, side],
-      rates: [p, -yr, pq],
-      cg: ms.cg,
-      air,
-      ice: this.weather.ice ?? 0,
-      vgs: this.vgs,
-      height: Math.max(0, reach) + this.clearance + craft.wing.height,
-      surfaces: {
-        aileron: this.aileron * broken.aileron,
-        elevator: shapeStick(this.elevator) * stickFeel(V) * broken.elevator,
-        rudder: this.pedal * broken.rudder,
-        flap: this.flap,
-        trim: this.trim,
-      },
-      omega: this.omega,
-      dt,
-    })
+    const { rates, surfaces } = input
+    input.velocity[0] = along
+    input.velocity[1] = up
+    input.velocity[2] = side
+    rates[0] = p
+    rates[1] = -yr
+    rates[2] = pq
+    input.cg = ms.cg
+    input.ice = this.weather.ice ?? 0
+    input.vgs = this.vgs
+    input.height = Math.max(0, reach) + this.clearance + craft.wing.height
+    surfaces.aileron = this.aileron * broken.aileron
+    surfaces.elevator = shapeStick(this.elevator) * stickFeel(V) * broken.elevator
+    surfaces.rudder = this.pedal * broken.rudder
+    surfaces.flap = this.flap
+    surfaces.trim = this.trim
+    input.omega = this.omega
+    input.dt = dt
+    const o = aero.evaluate(input)
     this.sim.last = o
     // The propeller's speed: the systems' if they give it, otherwise the crank against the air.
     const prop = craft.propeller

@@ -59,6 +59,33 @@ describe('approach and recovery', () => {
         expect(p.completed).toBe(true)
       })
     }
+  it('starts the same approach after a refit, loading change and a previous flight', () => {
+    const fresh = new Plane(), used = new Plane()
+    // Give both the same air. Only the second has had flaps, trim,
+    // side-slip and a different set of wheels before the restart.
+    for (const p of [fresh, used]) {
+      p.weather = { temperature: -3, pressure: 99800, ice: 0.12 }
+      p.wheels = p === fresh ? 'Standard' : 'Tundra'
+      p.flaps = p === fresh ? 0 : 1
+      p.vgs = p === used
+      p.reset(0, true)
+      for (let i = 0; i < 40; i++) {
+        p.tick(p === fresh ? neutral : { ...neutral, roll: 0.8, pitch: -0.6, rudder: 0.4, rpm: 2140 })
+      }
+      p.wheels = 'Standard'
+      p.setLoad({ pilot: 80, passenger: 65, fuel: [24, 39] })
+      p.flaps = 1 / 3
+      p.vgs = true
+      p.reset(1, true)
+    }
+    const state = (p: Plane) => [p.x, p.y, p.z, p.speed, p.indicated, p.trim, p.throttle, p.rpm, p.pitch, p.alpha, p.bank]
+    expect(state(used)).toEqual(state(fresh))
+    for (let i = 0; i < 120; i++) {
+      fresh.tick(neutral)
+      used.tick(neutral)
+    }
+    expect(state(used)).toEqual(state(fresh))
+  })
   it('starts the landing practice trimmed on a stable approach', () => {
     const p = new Plane()
     p.reset(0, true)

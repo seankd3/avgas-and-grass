@@ -396,11 +396,16 @@ export function createWaterMaterial(params: WaterTSLParams) {
         })
         const ripples = p.add(threadXY.mul(0.21))
         const phR = uTime.mul(0.31).add(reach.b.mul(0.48))
-        wave.assign(driftTex(wavesTex, ripples.mul(0.114), pDx.mul(0.114), pDy.mul(0.114), velocity.mul(0.114 / 0.31), phR))
+        // A moving ripple must also resolve in time. The slope map has
+        // isotropic mips. Include how far the current carries a crest in
+        // two refreshes to resolve a full wave cycle at 60 Hz.
+        const travel = velocity.mul(2 / 60)
+        const rippleDx = dot(pDx, pDx).lessThan(dot(travel, travel)).select(travel, pDx)
+        wave.assign(driftTex(wavesTex, ripples.mul(0.114), rippleDx.mul(0.114), pDy.mul(0.114), velocity.mul(0.114 / 0.31), phR))
         If(dist.lessThan(float(1400)), () => {
           const rP = ripples.add(wave.rg.mul(0.053))
           const rotP = vec2(rP.x.mul(0.8).sub(rP.y.mul(0.6)), rP.x.mul(0.6).add(rP.y.mul(0.8)))
-          const rotDx = vec2(pDx.x.mul(0.8).sub(pDx.y.mul(0.6)), pDx.x.mul(0.6).add(pDx.y.mul(0.8)))
+          const rotDx = vec2(rippleDx.x.mul(0.8).sub(rippleDx.y.mul(0.6)), rippleDx.x.mul(0.6).add(rippleDx.y.mul(0.8)))
           const rotDy = vec2(pDy.x.mul(0.8).sub(pDy.y.mul(0.6)), pDy.x.mul(0.6).add(pDy.y.mul(0.8)))
           const rotVel = vec2(velocity.x.mul(0.8).sub(velocity.y.mul(0.6)), velocity.x.mul(0.6).add(velocity.y.mul(0.8)))
           chop.assign(

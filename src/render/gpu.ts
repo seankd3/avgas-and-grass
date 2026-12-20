@@ -47,6 +47,7 @@ function formatLabel(info: Partial<GPUAdapterInfo>): string {
 export type CreateRendererOptions = {
   alpha?: boolean
   antialias?: boolean
+  timestamps?: boolean
   allowSoftware?: boolean
 }
 
@@ -125,7 +126,7 @@ export async function createWebGPURenderer(
     device: info.device ?? '',
     description: info.description ?? '',
     isFallbackAdapter: !!info.isFallbackAdapter,
-    hasTimestampQuery: device.features.has('timestamp-query'),
+    hasTimestampQuery: !!opts.timestamps && device.features.has('timestamp-query'),
     hasFloat32Filterable: device.features.has('float32-filterable'),
     label: formatLabel(info),
   }
@@ -136,7 +137,7 @@ export async function createWebGPURenderer(
     antialias: opts.antialias ?? true,
     alpha: opts.alpha ?? false,
     powerPreference: 'high-performance',
-    trackTimestamp: meta.hasTimestampQuery,
+    trackTimestamp: !!opts.timestamps && meta.hasTimestampQuery,
     forceWebGL: false,
   })
   await renderer.init()

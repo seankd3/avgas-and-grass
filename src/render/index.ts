@@ -6,6 +6,7 @@ import { getSceneWeather } from '../tsl/atmosphere'
 import type { VolumetricCloudsTSL } from '../tsl/volumetric'
 import { createPost, type PostQuality } from './post'
 import { reflectLayer } from './reflection'
+import type { GpuPass } from './telemetry'
 import { casterLayer, configureShadow, earlyZLayer, snapSun } from './shadows'
 
 export const quality = {
@@ -30,18 +31,14 @@ export type QualitySettings = {
 
 export type CloudPipeline = {
   readonly volumetric: VolumetricCloudsTSL
-  setDeferredPrecip(deferred: boolean): void
-  renderDeferredPrecip(renderer: WebGPURenderer, camera: T.PerspectiveCamera, depthTex: T.DepthTexture): void
 }
 
-/**
- * First-principles WebGPU Render Pipeline:
- *  - Exact 1:1 native resolution ALWAYS (never downscales, never caps DPR)
- *  - WebGPU Compute cloud shadow + Quarter-res temporal volumetric clouds
- *  - 4x MSAA native RGBA16F HDR world pass -> Contact AO + Bloom + Bilateral Cloud Finish
- *  - Cockpit Early-Z pre-mask before Finish pass (hardware Early-Z skips 35-45% of 3.5K post pixels!)
- *  - Origin-rebased native-resolution Cockpit/Viewmodel pass for exact float32 gauge precision
- */
+// Draw the valley and the rebased cockpit into a single native HDR image.
+// WebGPU uses [0, 1] depth. Reserve a tiny interval in front of the cabin
+// prepass for the close lens. Float depth keeps its relative precision there.
+const cabinDepth = 0.0001
+const maskDepth = 2 * cabinDepth
+
 export function createPipeline(
   renderer: WebGPURenderer,
   scene: T.Scene,
@@ -51,8 +48,13 @@ export function createPipeline(
   prepareReflection?: (renderer: WebGPURenderer, scene: T.Scene, camera: T.PerspectiveCamera) => void,
   clouds?: CloudPipeline,
 ) {
-  renderer.outputColorSpace = T.SRGBColorSpace
-  renderer.toneMapping = T.ACESFilmicToneMapping
+  // The finish shader owns the display transform. Three would otherwise
+  // allocate a second HDR surface and run ACES and sRGB again on every draw.
+  function setOutput(graded: boolean) {
+    renderer.outputColorSpace = graded ? T.LinearSRGBColorSpace : T.SRGBColorSpace
+    renderer.toneMapping = graded ? T.NoToneMapping : T.ACESFilmicToneMapping
+  }
+  setOutput(settings.post !== 'low')
   renderer.toneMappingExposure = 0.93
 
   const nearSun = new T.DirectionalLight()
@@ -111,8 +113,7 @@ export function createPipeline(
   scene.add(nearSun, nearSun.target)
 
   // Depth-only material for the Cockpit Early-Z pre-mask (colorWrite = false).
-  // Clamps clip depth to 0.0001 so hardware Early-Z rejects 40%+ of 3.5K world
-  // pixels behind the opaque instrument panel, glareshield, cowl, and GPS!
+  // The opaque part of the airframe hides the landscape behind it.
   const depthMaskMat = new MeshBasicNodeMaterial({
     colorWrite: false,
     depthWrite: true,
@@ -121,7 +122,7 @@ export function createPipeline(
   })
   depthMaskMat.vertexNode = Fn(() => {
     const clip = cameraProjectionMatrix.mul(cameraViewMatrix.mul(modelWorldMatrix.mul(vec4(positionLocal, float(1)))))
-    return vec4(clip.xy, clip.w.mul(0.0001), clip.w)
+    return vec4(clip.xy, clip.w.mul(maskDepth), clip.w)
   })()
 
   const direction = new T.Vector3()
@@ -133,6 +134,7 @@ export function createPipeline(
   function setPostQuality(next: PostQuality) {
     if (next === tier) return
     tier = next
+    setOutput(tier !== 'low')
     post?.dispose()
     post = undefined
     if (sized) {
@@ -195,7 +197,7 @@ export function createPipeline(
   function render(
     camera: T.PerspectiveCamera,
     cockpit: boolean,
-    onPhase?: (name: 'reflection' | 'world' | 'postAo' | 'postBloom' | 'postFinish' | 'cockpit') => void,
+    onPhase?: (name: GpuPass) => void,
   ) {
     direction.subVectors(sun.position, sun.target.position).normalize()
     snapSun(sun, direction, texel)
@@ -272,10 +274,9 @@ export function createPipeline(
         prepareReflection(renderer, scene, camera)
       }
 
-      onPhase?.('world')
       if (post && clouds) {
+        onPhase?.('volumetrics')
         clouds.volumetric.renderSky(renderer, camera, post.world.width, post.world.height)
-        clouds.setDeferredPrecip(true)
       }
 
       // Prepare cabin rebase early so Early-Z pre-mask and final cabin pass share exact transforms.
@@ -336,22 +337,26 @@ export function createPipeline(
         }
       }
 
-      // World pass renders linear HDR into 1:1 native 4x MSAA target.
-      // When seated in cockpit, pre-mask opaque cabin depth into post.world first so
-      // hardware Early-Z skips ~40% of 3.5K world terrain/sky/foliage fragment shading!
+      // A solid scene background forces a depth clear in Three even with
+      // autoClear disabled. The sky dome already fills unoccupied pixels.
       if (post) {
         renderer.setRenderTarget(post.world)
       }
       if (post && cockpit) {
+        onPhase?.('cabinMask')
         runWorldEarlyZMask()
+        scene.background = null
         const prevAutoClear = renderer.autoClear
         renderer.autoClear = false
         try {
+          onPhase?.('world')
           renderer.render(scene, camera)
         } finally {
+          scene.background = background
           renderer.autoClear = prevAutoClear
         }
       } else {
+        onPhase?.('world')
         renderer.render(scene, camera)
       }
 
@@ -368,22 +373,10 @@ export function createPipeline(
         }
       }
 
-      post?.render(camera, cockpit, direction, sun.intensity, clouds?.volumetric, onPhase)
-
-      if (post && clouds && post.world.depthTexture) {
-        // Restore world camera frustum briefly for deferred precipitation depth comparison.
-        if (cameraShifted) {
-          camera.position.copy(eye)
-          camera.updateMatrixWorld()
-          cameraShifted = false
-        }
-        camera.near = 0.45
-        camera.far = far
-        camera.updateProjectionMatrix()
-        clouds.renderDeferredPrecip(renderer, camera, post.world.depthTexture)
+      if (!cockpit && !hands) {
+        post?.render(camera, false, direction, sun.intensity, clouds?.volumetric, onPhase)
+        return
       }
-
-      if (!cockpit && !hands) return
 
       if (hands) {
         sun.layers.enable(cabin)
@@ -403,22 +396,46 @@ export function createPipeline(
       }
 
       const fov = hands && foreground?.viewFov
-      const close = fov ? lens : camera
-      if (fov) {
+      const close = fov || post ? lens : camera
+      if (close === lens) {
         lens.position.copy(camera.position)
         lens.quaternion.copy(camera.quaternion)
         lens.aspect = camera.aspect
-        lens.fov = fov
+        lens.fov = fov || camera.fov
+        lens.zoom = camera.zoom
+        lens.coordinateSystem = camera.coordinateSystem
       }
       close.layers.set(cabin)
       close.near = 0.012
       close.far = 8
       close.updateProjectionMatrix()
+      if (post) {
+        // Compress only projected Z. Preserve XY, near clipping, lens FOV
+        // and world depth through the windows for cloud and contact tests.
+        const e = close.projectionMatrix.elements
+        e[10] *= cabinDepth
+        e[14] *= cabinDepth
+        close.projectionMatrixInverse.copy(close.projectionMatrix).invert()
+      }
+      const autoClear = renderer.autoClear
       renderer.autoClearColor = false
+      if (post) renderer.autoClear = false
       scene.background = null
       scene.matrixWorldAutoUpdate = false
       onPhase?.('cockpit')
-      renderer.render(scene, close)
+      try {
+        renderer.render(scene, close)
+      } finally {
+        renderer.autoClear = autoClear
+      }
+      if (post) {
+        if (cameraShifted) {
+          camera.position.copy(eye)
+          camera.updateMatrixWorld()
+          cameraShifted = false
+        }
+        post.render(camera, cockpit, direction, sun.intensity, clouds?.volumetric, onPhase)
+      }
 
       if (cockpit) {
         if (nearSun.shadow.autoUpdate) {
@@ -433,7 +450,6 @@ export function createPipeline(
       }
     } finally {
       clouds?.volumetric.resetFlags()
-      clouds?.setDeferredPrecip(false)
       if (info && prevAutoReset !== undefined) info.autoReset = prevAutoReset
       if (post && renderer.getRenderTarget()) renderer.setRenderTarget(null)
       scene.matrixWorldAutoUpdate = update
@@ -477,9 +493,7 @@ export function createPipeline(
     post?.dispose()
   }
 
-  // Fast WebGPU startup precompile: warm up post-processing passes before
-  // hiding the loading screen while keeping startup well under 2-3 seconds.
-  // Scene pipelines compile on demand and persist in Dawn's disk shader cache.
+  // Compile against the actual target format before the first draw.
   async function precompile(_camera: T.PerspectiveCamera) {
     if (!renderer.compileAsync) return
     await post?.precompile()

@@ -260,9 +260,11 @@ it('caches stationary world and cockpit shadow maps across frames and invalidate
   nearMap.dispose()
 })
 
-it('runs cockpit Early-Z depth pre-mask right before postFinish so cabin pixels skip post shading', () => {
+it('preserves the mask and draws the cabin in native HDR before a single display transform', () => {
   const scene = new T.Scene(), plane = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
   scene.add(plane, sun, sun.target)
+  const sky = new T.Color(0x668899)
+  scene.background = sky
   sun.position.set(0, 0, -115)
   const camera = new T.PerspectiveCamera(72, 1.6, 0.045, 17000)
   let bound: T.RenderTarget | null = null
@@ -284,8 +286,15 @@ it('runs cockpit Early-Z depth pre-mask right before postFinish so cabin pixels 
       autoUpdate: true,
       needsUpdate: false,
     },
-    render(obj: T.Object3D) {
+    render(obj: T.Object3D, cam: T.PerspectiveCamera) {
       if (obj === scene) {
+        expect(scene.background).toBeNull()
+        expect(renderer.autoClear).toBe(Boolean(scene.overrideMaterial))
+        if (cam.layers.isEnabled(1)) {
+          const ndc = new T.Vector3(0, 0, -4).applyMatrix4(cam.projectionMatrix)
+          expect(ndc.z).toBeGreaterThan(0)
+          expect(ndc.z).toBeLessThan(0.0002)
+        }
         const tag = scene.overrideMaterial ? 'earlyZ' : 'scene'
         events.push(`${tag}:${bound === null ? 'null' : 'offscreen'}:shadow=${renderer.shadowMap.enabled}`)
       } else {
@@ -299,12 +308,18 @@ it('runs cockpit Early-Z depth pre-mask right before postFinish so cabin pixels 
   expect(events).toEqual([
     'earlyZ:offscreen:shadow=false',
     'scene:offscreen:shadow=true',
+    'scene:offscreen:shadow=true',
     'post:offscreen',
     'post:offscreen',
     'post:offscreen',
     'post:null',
-    'scene:null:shadow=true',
   ])
+  expect(scene.background).toBe(sky)
+  expect(renderer.toneMapping).toBe(T.NoToneMapping)
+  expect(renderer.outputColorSpace).toBe(T.LinearSRGBColorSpace)
+  pipeline.setPostQuality('low')
+  expect(renderer.toneMapping).toBe(T.ACESFilmicToneMapping)
+  expect(renderer.outputColorSpace).toBe(T.SRGBColorSpace)
   expect(renderer.shadowMap.enabled).toBe(true)
   expect(renderer.autoClear).toBe(true)
   pipeline.dispose()

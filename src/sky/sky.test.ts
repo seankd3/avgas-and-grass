@@ -301,3 +301,21 @@ it('reveals stars and northern curtains only after twilight and through clear ai
   expect(skyDomeTsl).toContain('wx.integrateSurfaceAir(skyCol, d, float(26000)')
   ;(sky.material as T.Material).dispose()
 })
+
+it('keeps the strip visible by skylight before the first sunrise without lighting the night', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const hemi = scene.children.find(o => o instanceof T.HemisphereLight)!
+  const sample = (hour: number) => {
+    system.clock.setTime(hour)
+    system.update(camera)
+    return hemi.color.clone().multiplyScalar(hemi.intensity)
+  }
+  const night = sample(1)
+  const dawn = sample(startMinutes / 60)
+  expect(system.sun.intensity).toBeLessThan(0.05)
+  expect(dawn.g).toBeGreaterThan(0.42)
+  expect(dawn.b).toBeGreaterThan(dawn.r)
+  expect(night.g).toBeLessThan(0.08)
+  expect(sample(14).g).toBeGreaterThan(dawn.g)
+})

@@ -62,9 +62,10 @@ type Carry = {
 const carried: Partial<Carry> = import.meta.hot?.data ?? {}
 const $ = (id: string) => document.getElementById(id)!
 const canvas = $('view') as HTMLCanvasElement
+const detailedPerf = new URLSearchParams(location.search).has('perf') || import.meta.env.VITE_LIVE === '1'
 async function createRenderer(): Promise<GameRenderer> {
   try {
-    const renderer = await createWebGPURenderer(canvas, { antialias: true })
+    const renderer = await createWebGPURenderer(canvas, { antialias: false, timestamps: detailedPerf })
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = T.PCFShadowMap
     return renderer
@@ -509,7 +510,7 @@ if (live)
     locked: !!lock,
     lockTried,
     lockBlocker,
-    fps: Math.round(fps),
+    fps: mode === 'home' || modal ? 0 : Math.round(Number(lastPerf?.renderedFps ?? 0)),
     renderScale: Math.round(scale * 100) / 100,
     cpuMs: Math.round(cpuMs * 10) / 10,
     gpuMs: Math.round(gpuMs * 10) / 10,
@@ -519,7 +520,6 @@ const axis = (positive: string, negative: string) => Number(keys.has(positive)) 
 let frozen = false
 // Exact 1:1 native resolution always. Never downscale and never cap DPR.
 const scale = 1
-const detailedPerf = !!live || new URLSearchParams(location.search).has('perf')
 const gpuTimer = createGpuTimer(renderer, detailedPerf)
 const perfTelemetry = createPerfTelemetry()
 let gpuMs = 0
@@ -1516,7 +1516,7 @@ function flushPerf(dt: number) {
   renderer.getDrawingBufferSize(bufSizeVec)
   const sample = {
     at: Date.now(),
-    fps: Math.round(fps),
+    fps: Math.round(win.renderedFps),
     cpuMs: Math.round(cpuMs * 10) / 10,
     gpuMs: Math.round(gpuMs * 10) / 10,
     scale: Math.round(scale * 100) / 100,
@@ -1703,8 +1703,7 @@ function hud() {
   html('tip', tip)
 }
 const gpu = getGpuLabel(renderer)
-let fps = 60,
-  callbackDelayMs = 0,
+let callbackDelayMs = 0,
   cpuMs = 0 // time spent in frame() on the main thread, to tell CPU-bound from GPU-bound
 const prevRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() },
   physRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() }
@@ -1756,13 +1755,12 @@ function frame(now: number) {
   callbackDelayMs += (rawCallbackDelay - callbackDelayMs) * 0.05
   const rawRafMs = now - last
   const dt = stageLock?.fixedDt ?? Math.min(0.1, rawRafMs / 1000)
-  if (dt > 0) fps += (1 / dt - fps) * 0.05
   last = now
   pollController(dt)
   adjustingLever = cockpitControls.update(canInteract(), pad, dt)
   const freeze = !!modal || mode === 'home'
   if (freeze && frozen && !live?.wantsShot) {
-    if (!modal) {
+    if (!modal && detailedPerf) {
       perfTelemetry.recordFrame({
         rafMs: rawRafMs,
         callbackDelayMs: rawCallbackDelay,
@@ -1954,7 +1952,7 @@ function frame(now: number) {
   const rawCpuMs = frameEnd - frameStart
   if (stageRecording) stageCpu.push(rawCpuMs)
   cpuMs += (rawCpuMs - cpuMs) * 0.05
-  perfTelemetry.recordFrame({
+  if (detailedPerf || import.meta.env.DEV) perfTelemetry.recordFrame({
     rafMs: rawRafMs,
     callbackDelayMs: rawCallbackDelay,
     cpuMs: rawCpuMs,
@@ -1964,7 +1962,7 @@ function frame(now: number) {
     liveMs,
     frozen: false,
   })
-  if (!modal) flushPerf(dt)
+  if (!modal && (detailedPerf || import.meta.env.DEV)) flushPerf(dt)
   raf = requestAnimationFrame(frame)
 }
 // What carries across a code swap or a reload during a live session.
@@ -2147,7 +2145,7 @@ if (import.meta.env.DEV || detailedPerf)
         return {
           gpuMs: [...stageGpu],
           cpuMs: [...stageCpu],
-          calls: renderer.info.render.calls,
+          calls: renderer.info.render.drawCalls,
           tris: renderer.info.render.triangles,
           scale,
           gpuSupported: gpuTimer.supported,

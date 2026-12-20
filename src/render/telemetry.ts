@@ -1,66 +1,15 @@
-import * as T from 'three'
-import type { WebGPURenderer } from 'three/webgpu'
+import { InspectorBase, type Camera, type Scene, type WebGPURenderer } from 'three/webgpu'
 import { getGpuMeta } from './gpu'
 
-export type GpuPass =
-  | 'reflection'
-  | 'worldShadow'
-  | 'worldOpaque'
-  | 'foliage'
-  | 'water'
-  | 'volumetrics'
-  | 'worldResolve'
-  | 'postAo'
-  | 'postBloom'
-  | 'postFinish'
-  | 'cockpitShadow'
-  | 'cockpit'
-
-export type GpuPassTotals = Record<GpuPass, number> & {
-  shadow: number
-  post: number
-  total: number
-}
-
-export type GpuFrameSample = {
-  totalMs: number
-  passes: GpuPassTotals
-}
-
-const GPU_PASSES: readonly GpuPass[] = [
-  'reflection',
-  'worldShadow',
-  'worldOpaque',
-  'foliage',
-  'water',
-  'volumetrics',
-  'worldResolve',
-  'postAo',
-  'postBloom',
-  'postFinish',
-  'cockpitShadow',
-  'cockpit',
-]
-
-function emptyPassTotals(): GpuPassTotals {
-  return {
-    reflection: 0,
-    worldShadow: 0,
-    worldOpaque: 0,
-    foliage: 0,
-    water: 0,
-    volumetrics: 0,
-    worldResolve: 0,
-    postAo: 0,
-    postBloom: 0,
-    postFinish: 0,
-    cockpitShadow: 0,
-    cockpit: 0,
-    shadow: 0,
-    post: 0,
-    total: 0,
-  }
-}
+// One timestamp per WebGPU render or compute pass. The opaque landscape,
+// water and foliage share a render pass and cannot be timed separately.
+const GPU_PASSES = [
+  'cloudShadow', 'reflection', 'waterCompute', 'volumetrics', 'cabinMask',
+  'worldShadow', 'world', 'cockpitShadow', 'cockpit', 'postAo', 'postBloom', 'postFinish',
+] as const
+export type GpuPass = typeof GPU_PASSES[number]
+export type GpuPassTotals = Record<GpuPass, number> & { shadow: number; post: number; total: number }
+export type GpuFrameSample = { totalMs: number; passes: GpuPassTotals }
 
 function round1(n: number) {
   return Math.round(n * 10) / 10
@@ -78,88 +27,44 @@ function summary(samples: number[], digits: 1 | 2 = 1) {
   return { p50: r(at(0.5)), p95: r(at(0.95)), max: r(sorted[sorted.length - 1]) }
 }
 
-type TimerExt = {
-  TIME_ELAPSED_EXT: number
-  GPU_DISJOINT_EXT: number
-}
-
 export type GpuTimer = {
   readonly supported: boolean
   poll(): GpuFrameSample | null
   beginFrame(): boolean
-  phase(name: 'reflection' | 'world' | 'postAo' | 'postBloom' | 'postFinish' | 'cockpit'): void
+  phase(name: GpuPass): void
   endFrame(): void
   dispose(): void
 }
 
-// WebGPU native GPU timestamp timer using renderer.resolveTimestampsAsync() when
-// trackTimestamp is active, plus a lightweight compatibility fallback for unit tests.
-export function createGpuTimer(renderer: T.WebGLRenderer | WebGPURenderer, detailed = false): GpuTimer {
-  const wgpu = renderer as WebGPURenderer & {
-    resolveTimestampsAsync?: (type?: string) => Promise<number>
-    info?: { render?: { timestamp?: number }; compute?: { timestamp?: number } }
-  }
-  const meta = getGpuMeta(renderer)
-  if (typeof wgpu.resolveTimestampsAsync === 'function') {
-    const supported = meta ? meta.hasTimestampQuery : true
-    if (!supported) {
-      return {
-        supported: false,
-        poll: () => null,
-        beginFrame: () => false,
-        phase() {},
-        endFrame() {},
-        dispose() {},
-      }
-    }
-    let inFlight = false
-    let latest: GpuFrameSample | null = null
-    let disposed = false
-    let active = false
-    return {
-      supported: true,
-      poll() {
-        const out = latest
-        latest = null
-        return out
-      },
-      beginFrame() {
-        if (disposed || inFlight) return false
-        active = true
-        return true
-      },
-      phase() {},
-      endFrame() {
-        if (!active) return
-        active = false
-        inFlight = true
-        void Promise.all([
-          wgpu.resolveTimestampsAsync!('render').catch(() => 0),
-          wgpu.resolveTimestampsAsync!('compute').catch(() => 0),
-        ]).then(([renderMs, computeMs]) => {
-          inFlight = false
-          if (disposed) return
-          const r = typeof renderMs === 'number' && Number.isFinite(renderMs) && renderMs > 0 ? renderMs : 0
-          const c = typeof computeMs === 'number' && Number.isFinite(computeMs) && computeMs > 0 ? computeMs : 0
-          const totalMs = r + c
-          if (totalMs <= 0) return
-          const passes = emptyPassTotals()
-          passes.worldOpaque = r
-          passes.water = c
-          passes.total = totalMs
-          latest = { totalMs, passes }
-        })
-      },
-      dispose() {
-        disposed = true
-        latest = null
-      },
-    }
+// These are public Three backend methods missing from the current type declarations.
+type TimestampReader = {
+  hasTimestampQuery(uid: string): boolean
+  getTimestamp(uid: string): number
+}
+
+class PassInspector extends InspectorBase {
+  active = false
+  pass: GpuPass = 'cloudShadow'
+  readonly passes = new Map<string, GpuPass>()
+
+  override beginCompute(uid: string) {
+    if (this.active) this.passes.set(uid, this.pass === 'reflection' ? 'waterCompute' : this.pass)
   }
 
-  const gl = (renderer as T.WebGLRenderer).getContext?.() as WebGL2RenderingContext | undefined
-  const ext = (gl?.getExtension?.('EXT_disjoint_timer_query_webgl2') ?? null) as TimerExt | null
-  if (!gl || !ext) {
+  override beginRender(uid: string, scene: Scene, camera: Camera) {
+    if (!this.active) return
+    // The directional shadow map uses an orthographic camera nested
+    // inside the world, mirror or cabin draw. Fullscreen quads do too.
+    const shadow = scene.isScene && 'isOrthographicCamera' in camera
+    const pass = shadow ? this.pass === 'cockpit' ? 'cockpitShadow' : 'worldShadow' : this.pass
+    this.passes.set(uid, pass)
+  }
+}
+
+export function createGpuTimer(renderer: WebGPURenderer, detailed = false): GpuTimer {
+  const backend = renderer.backend as unknown as TimestampReader
+  if (!detailed || getGpuMeta(renderer)?.hasTimestampQuery === false ||
+      !backend?.getTimestamp || !backend.hasTimestampQuery || !renderer.resolveTimestampsAsync) {
     return {
       supported: false,
       poll: () => null,
@@ -170,148 +75,69 @@ export function createGpuTimer(renderer: T.WebGLRenderer | WebGPURenderer, detai
     }
   }
 
-  let active = false
-  let currentPhase: 'reflection' | 'world' | 'postAo' | 'postBloom' | 'postFinish' | 'cockpit' | null = null
-  let currentPass: GpuPass | null = null
-  let openQuery: WebGLQuery | null = null
-  let pending: { pass: GpuPass; query: WebGLQuery }[] | null = null
-  let inShadow = false
+  const previous = renderer.inspector
+  const inspector = new PassInspector()
+  renderer.inspector = inspector
+  let inFlight = false
+  let disposed = false
+  let latest: GpuFrameSample | null = null
 
-  function closeQuery() {
-    if (!openQuery) return
-    gl!.endQuery(ext!.TIME_ELAPSED_EXT)
-    openQuery = null
-    currentPass = null
-  }
-
-  function switchPass(pass: GpuPass) {
-    if (!active || currentPass === pass) return
-    closeQuery()
-    const q = gl!.createQuery()
-    if (!q) return
-    gl!.beginQuery(ext!.TIME_ELAPSED_EXT, q)
-    openQuery = q
-    currentPass = pass
-    pending!.push({ pass, query: q })
-  }
-
-  // Hook Three's shadow pass, per-object world draw submission, and MSAA resolve blit
-  // only when detailed per-pass profiling is explicitly requested.
-  const shadowMap = renderer.shadowMap as (T.WebGLShadowMap & {
-    render?: (lights: T.Light[], scene: T.Scene, camera: T.Camera) => void
-  }) | undefined
-  const origShadowFn = detailed && typeof shadowMap?.render === 'function' ? shadowMap.render : undefined
-  if (shadowMap && origShadowFn) {
-    shadowMap.render = function (lights: T.Light[], scene: T.Scene, camera: T.Camera) {
-      if (!active || (shadowMap.autoUpdate === false && !shadowMap.needsUpdate)) {
-        return origShadowFn.call(this, lights, scene, camera)
-      }
-      const prevPass = currentPass
-      inShadow = true
-      switchPass(currentPhase === 'cockpit' ? 'cockpitShadow' : 'worldShadow')
-      try {
-        return origShadowFn.call(this, lights, scene, camera)
-      } finally {
-        inShadow = false
-        if (prevPass) switchPass(prevPass)
-        else closeQuery()
-      }
-    }
-  }
-
-  const glRenderer = renderer as T.WebGLRenderer
-  const origDirectFn =
-    detailed && typeof glRenderer.renderBufferDirect === 'function' ? glRenderer.renderBufferDirect : undefined
-  if (origDirectFn) {
-    glRenderer.renderBufferDirect = function (camera, scene, geometry, material, object, group) {
-      if (active && !inShadow && currentPhase === 'world') {
-        const order = object.renderOrder
-        const bucket: GpuPass =
-          order >= 5 ? 'volumetrics' : order === 3 ? 'water' : order === 2 ? 'foliage' : 'worldOpaque'
-        switchPass(bucket)
-      }
-      return origDirectFn.call(this, camera, scene, geometry, material, object, group)
-    }
-  }
-
-  const origBlitFn = detailed && typeof gl.blitFramebuffer === 'function' ? gl.blitFramebuffer : undefined
-  if (origBlitFn) {
-    gl.blitFramebuffer = function (...args: Parameters<WebGL2RenderingContext['blitFramebuffer']>) {
-      if (active && !inShadow && currentPhase === 'world') switchPass('worldResolve')
-      return origBlitFn.apply(this, args)
-    }
-  }
-
-  function clearPending() {
-    if (!pending) return
-    for (let i = 0; i < pending.length; i++) gl!.deleteQuery(pending[i].query)
-    pending = null
-  }
-
-  function poll(): GpuFrameSample | null {
-    if (!pending || !pending.length) return null
-    for (let i = 0; i < pending.length; i++) {
-      if (!gl!.getQueryParameter(pending[i].query, gl!.QUERY_RESULT_AVAILABLE)) return null
-    }
-    const disjoint = !!gl!.getParameter(ext!.GPU_DISJOINT_EXT)
-    const batch = pending
-    pending = null
-    if (disjoint) {
-      for (let i = 0; i < batch.length; i++) gl!.deleteQuery(batch[i].query)
-      return null
-    }
-    const passes = emptyPassTotals()
-    let totalMs = 0
-    for (let i = 0; i < batch.length; i++) {
-      const { pass, query } = batch[i]
-      const ms = Number(gl!.getQueryParameter(query, gl!.QUERY_RESULT)) / 1e6
-      gl!.deleteQuery(query)
-      if (Number.isFinite(ms) && ms >= 0) {
+  async function resolve() {
+    try {
+      // Three can return an entire batch. Keep only the UIDs captured
+      // during this frame, excluding intervening frames and stale results.
+      await Promise.all([renderer.resolveTimestampsAsync('render'), renderer.resolveTimestampsAsync('compute')])
+      if (disposed) return
+      const passes = {} as GpuPassTotals
+      for (const key of GPU_PASSES) passes[key] = 0
+      let total = 0
+      for (const [uid, pass] of inspector.passes) {
+        if (!backend.hasTimestampQuery(uid)) return
+        const ms = backend.getTimestamp(uid)
+        if (!Number.isFinite(ms) || ms < 0) return
         passes[pass] += ms
-        totalMs += ms
+        total += ms
       }
+      if (total <= 0) return
+      passes.shadow = passes.worldShadow + passes.cockpitShadow
+      passes.post = passes.postAo + passes.postBloom + passes.postFinish
+      passes.total = total
+      latest = { totalMs: total, passes }
+    } catch {
+      // A lost device or unavailable readback invalidates the sample.
+    } finally {
+      inFlight = false
     }
-    passes.shadow = passes.worldShadow + passes.cockpitShadow
-    passes.post = passes.postAo + passes.postBloom + passes.postFinish
-    passes.total = totalMs
-    return { totalMs, passes }
   }
 
-  function beginFrame() {
-    if (pending) return false
-    pending = []
-    active = true
-    currentPhase = null
-    currentPass = null
-    openQuery = null
-    if (!detailed) switchPass('worldOpaque')
-    return true
+  return {
+    supported: true,
+    poll() {
+      const result = latest
+      latest = null
+      return result
+    },
+    beginFrame() {
+      if (disposed || inFlight || inspector.active) return false
+      inspector.passes.clear()
+      inspector.pass = 'cloudShadow'
+      inspector.active = true
+      return true
+    },
+    phase(name) { inspector.pass = name },
+    endFrame() {
+      if (!inspector.active) return
+      inspector.active = false
+      inFlight = true
+      void resolve()
+    },
+    dispose() {
+      disposed = true
+      latest = null
+      inspector.active = false
+      if (renderer.inspector === inspector) renderer.inspector = previous
+    },
   }
-
-  function phase(name: 'reflection' | 'world' | 'postAo' | 'postBloom' | 'postFinish' | 'cockpit') {
-    if (!active || !detailed) return
-    currentPhase = name
-    if (name === 'world') switchPass('worldOpaque')
-    else switchPass(name)
-  }
-
-  function endFrame() {
-    if (!active) return
-    closeQuery()
-    active = false
-    currentPhase = null
-    if (pending && !pending.length) pending = null
-  }
-
-  function dispose() {
-    endFrame()
-    clearPending()
-    if (shadowMap && origShadowFn) shadowMap.render = origShadowFn
-    if (origDirectFn) glRenderer.renderBufferDirect = origDirectFn
-    if (origBlitFn) gl!.blitFramebuffer = origBlitFn
-  }
-
-  return { supported: true, poll, beginFrame, phase, endFrame, dispose }
 }
 
 export type FrameTimingInput = {
@@ -340,23 +166,10 @@ export function createPerfTelemetry() {
   const outsideMs: number[] = []
   const presentGapMs: number[] = []
   const gpuTotalMs: number[] = []
-  const gpuPassBuckets: Record<GpuPass | 'shadow' | 'post', number[]> = {
-    reflection: [],
-    worldShadow: [],
-    worldOpaque: [],
-    foliage: [],
-    water: [],
-    volumetrics: [],
-    worldResolve: [],
-    postAo: [],
-    postBloom: [],
-    postFinish: [],
-    cockpitShadow: [],
-    cockpit: [],
-    shadow: [],
-    post: [],
-  }
-
+  const passNames = [...GPU_PASSES, 'shadow', 'post'] as const
+  const gpuPassBuckets = Object.fromEntries(passNames.map(key => [key, [] as number[]])) as Record<typeof passNames[number], number[]>
+  let drawnMs = 0
+  let drawnIntervals = 0
   let prevRafMs = 0
   let lastGpuMs = 0
   let framesTotal = 0
@@ -399,7 +212,15 @@ export function createPerfTelemetry() {
 
   function recordFrame(input: FrameTimingInput) {
     framesTotal++
-    if (input.frozen) framesFrozen++
+    if (input.frozen) {
+      framesFrozen++
+      prevRafMs = 0
+      return
+    }
+    if (prevRafMs > 0 && input.rafMs > 0) {
+      drawnMs += input.rafMs
+      drawnIntervals++
+    }
     if (input.rafMs > 0) {
       pushBounded(rafMs, input.rafMs)
       if (prevRafMs > 0) pushBounded(rafJitterMs, Math.abs(input.rafMs - prevRafMs))
@@ -409,25 +230,25 @@ export function createPerfTelemetry() {
     }
     pushBounded(callbackDelayMs, Math.max(0, input.callbackDelayMs))
     pushBounded(cpuMs, input.cpuMs)
-    if (!input.frozen) {
-      pushBounded(simMs, input.simMs)
-      pushBounded(worldMs, input.worldMs)
-      pushBounded(renderMs, input.renderMs)
-      pushBounded(liveMs, input.liveMs)
-      if (input.rafMs > 0) {
-        pushBounded(outsideMs, Math.max(0, input.rafMs - input.cpuMs))
-        pushBounded(presentGapMs, Math.max(0, input.rafMs - Math.max(input.cpuMs, lastGpuMs)))
-      }
+    pushBounded(simMs, input.simMs)
+    pushBounded(worldMs, input.worldMs)
+    pushBounded(renderMs, input.renderMs)
+    pushBounded(liveMs, input.liveMs)
+    if (input.rafMs > 0) {
+      pushBounded(outsideMs, Math.max(0, input.rafMs - input.cpuMs))
+      pushBounded(presentGapMs, Math.max(0, input.rafMs - Math.max(input.cpuMs, lastGpuMs)))
     }
   }
 
   function flush() {
     const gpuPasses: Record<string, number> = {}
-    for (const key of ['shadow', 'worldShadow', 'cockpitShadow', 'reflection', 'worldOpaque', 'foliage', 'water', 'volumetrics', 'worldResolve', 'post', 'postAo', 'postBloom', 'postFinish', 'cockpit'] as const) {
+    for (const key of passNames) {
       gpuPasses[key] = summary(gpuPassBuckets[key], 2).p50
       gpuPassBuckets[key].length = 0
     }
     const report = {
+      drawnFrames: framesTotal - framesFrozen,
+      renderedFps: drawnMs > 0 ? round1((1000 * drawnIntervals) / drawnMs) : 0,
       frames: framesTotal,
       frozenFrames: framesFrozen,
       framesOver20ms: framesOver20,
@@ -466,6 +287,7 @@ export function createPerfTelemetry() {
     presentGapMs.length = 0
     gpuTotalMs.length = 0
     framesTotal = framesFrozen = framesOver20 = framesOver35 = 0
+    drawnIntervals = drawnMs = 0
     longTaskCount = longTaskTotalMs = longTaskMaxMs = 0
     return report
   }

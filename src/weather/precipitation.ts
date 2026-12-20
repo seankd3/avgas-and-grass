@@ -1,16 +1,14 @@
 import * as T from 'three'
-import { NodeMaterial, type WebGPURenderer } from 'three/webgpu'
+import { NodeMaterial } from 'three/webgpu'
 import {
   attribute,
   cameraProjectionMatrix,
   cameraViewMatrix,
   clamp,
-  Discard,
   dot,
   float,
   Fn,
   fract,
-  If,
   length,
   mat3,
   max,
@@ -18,13 +16,10 @@ import {
   mix,
   mod,
   normalize,
-  perspectiveDepthToViewZ,
   positionLocal,
-  screenUV,
   sin,
   smoothstep,
   sqrt,
-  texture,
   uniform,
   varying,
   vec2,
@@ -58,16 +53,8 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
   const uFrozen = uniform(0)
   const uDensity = uniform(0)
   const uLight = uniform(incident)
-  const uUseSceneDepth = uniform(0)
-  const uClipPlanes = uniform(new T.Vector2(0.45, 17000))
-
-  const placeholderDepth = new T.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
-  placeholderDepth.needsUpdate = true
-  const sceneDepthTex = texture(placeholderDepth)
-
   const vXY = varying(vec2(0), 'vPrecipXY')
   const vOpacity = varying(float(0), 'vPrecipOp')
-  const vDepth = varying(float(0), 'vPrecipDepth')
   const vShade = varying(vec3(1), 'vPrecipShade')
 
   const material = new NodeMaterial()
@@ -123,7 +110,6 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
 
     vXY.assign(positionLocal.xy)
     vOpacity.assign(opacity)
-    vDepth.assign(eye.z.negate())
     vShade.assign(shade)
 
     const culled = eye.z.greaterThan(float(-0.25)).or(opacity.lessThanEqual(float(0.001)))
@@ -132,13 +118,6 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
   })()
 
   material.fragmentNode = Fn(() => {
-    If(uUseSceneDepth.greaterThan(float(0.5)), () => {
-      const rawD = sceneDepthTex.sample(screenUV.flipY()).level(float(0)).r
-      const z = perspectiveDepthToViewZ(rawD, uClipPlanes.x, uClipPlanes.y).negate()
-      If(vDepth.greaterThan(z.add(0.05)), () => {
-        Discard()
-      })
-    })
     const a = float(1).sub(smoothstep(float(0.04), float(1), dot(vXY, vXY)))
     return vec4(vShade, a.mul(vOpacity).mul(mix(float(0.47), float(0.96), uFrozen)))
   })()
@@ -148,20 +127,12 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
   particles.renderOrder = 6
   scene.add(particles)
 
-  const deferredScene = new T.Scene()
-  const deferredMesh = new T.Mesh(geometry, material)
-  deferredMesh.frustumCulled = false
-  deferredScene.add(deferredMesh)
-
+  // Render against the real scene depth. The close lens draws afterward.
   let last = -1
-  let active = false
-  let deferred = false
-
   const update = (camera: T.Camera) => {
     const { rain, snow } = weather.sample(camera.position)
     const amount = rain + snow
-    active = amount > 0.002
-    particles.visible = active && !deferred
+    particles.visible = amount > 0.002
     const dt = last < 0 ? 0 : weather.time - last
     last = weather.time
     const frozen = snow / Math.max(0.001, amount)
@@ -185,27 +156,5 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
     geometry.instanceCount = Math.min(count, Math.ceil(count * amount))
   }
 
-  function setDeferred(next: boolean) {
-    deferred = next
-    particles.visible = active && !deferred
-  }
-
-  function renderDeferred(renderer: WebGPURenderer, camera: T.PerspectiveCamera, depthTex: T.DepthTexture) {
-    if (!active) return
-    uUseSceneDepth.value = 1
-    sceneDepthTex.value = depthTex
-    uClipPlanes.value.set(camera.near, camera.far)
-    material.depthTest = false
-    const prevClear = renderer.autoClear
-    renderer.autoClear = false
-    try {
-      renderer.render(deferredScene, camera)
-    } finally {
-      renderer.autoClear = prevClear
-      material.depthTest = true
-      uUseSceneDepth.value = 0
-    }
-  }
-
-  return Object.assign(update, { setDeferred, renderDeferred })
+  return update
 }

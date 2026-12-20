@@ -120,8 +120,6 @@ export function weather(scene: T.Scene, field: T.Texture) {
   // simulation separately from per-view rendering and audio.
   const clouds = {
     volumetric: dome.volumetric,
-    setDeferredPrecip: drops.setDeferred,
-    renderDeferredPrecip: drops.renderDeferred,
   }
   return Object.assign(light, { system, clouds })
 }

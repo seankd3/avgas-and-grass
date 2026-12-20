@@ -42,10 +42,8 @@ type Vec2Node = any
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Vec3Node = any
 
-// WebGPU spec requires MSAA sample counts to be strictly 1 or 4 (never 2).
-// Default 'medium' uses single-sample exact 1:1 native HDR + sub-pixel edge AA
-// (4x lower VRAM bandwidth at 3.5K/4K for locked 60+ FPS on laptop & desktop GPUs),
-// while keeping hardware 4x MSAA on the cockpit swapchain.
+// Single-sample modes apply edge AA to the complete image, including
+// the instruments. Higher tiers use hardware multisampling instead.
 export const postQuality = {
   low: null,
   medium: { taps: 6, spread: 8, samples: 1 },
@@ -54,15 +52,6 @@ export const postQuality = {
 } as const
 export type PostQuality = keyof typeof postQuality
 
-/**
- * Clean native 1:1 WebGPU HDR Post-Processing Pipeline:
- *  - 1:1 native RGBA16F 4x MSAA world target + Float32 DepthTexture
- *  - Half-res golden-angle Contact AO with depth-aware bilateral upsampling
- *  - Dual-stage natural filmic Bloom (1/4 prefilter + wide spread) with soft HDR knee
- *  - Bilateral quarter-res volumetric cloud composite + snow whiteout blending
- *  - Windshield sun-glare + subtle dust veiling + natural filmic color grade + ACES + IGN dither
- *  - Supports hardware Early-Z depth test against the cockpit pre-mask at z = 1.0
- */
 export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion = false) {
   const preset = postQuality[tier]
   if (!preset) return undefined
@@ -79,7 +68,7 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
     depthTexture: depthTex,
   })
   const contact = new RenderTarget(1, 1, {
-    format: T.RGBAFormat,
+    format: T.RGFormat,
     type: T.HalfFloatType,
     depthBuffer: false,
     minFilter: T.NearestFilter,
@@ -127,7 +116,8 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
 
   const distanceAt = Fn(([coord]: [Vec2Node]) => {
     const d = worldDepthTex.sample(coord).level(float(0)).r
-    return perspectiveDepthToViewZ(d, clipPlanes.x, clipPlanes.y).negate()
+    // Near-lens pixels have no world-space depth. Exclude them from AO.
+    return d.lessThan(0.0003).select(float(0), perspectiveDepthToViewZ(d, clipPlanes.x, clipPlanes.y).negate())
   })
 
   const luma = Fn(([c]: [Vec3Node]) => dot(c, vec3(0.2126, 0.7152, 0.0722)))
@@ -142,7 +132,7 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
     const z = distanceAt(center)
     const aoOut = float(0).toVar()
 
-    If(z.lessThan(contactRange), () => {
+    If(z.greaterThan(0).and(z.lessThan(contactRange)), () => {
       const ray = vec3(center.mul(frustum.xy).add(frustum.zw), float(-1))
       const slopeX = (() => {
         const a = distanceAt(center.add(vec2(texel.x, float(0))))
@@ -255,7 +245,7 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
 
   const bilateralAO = (coord: Vec2Node, z: FloatNode) => {
     const out = float(0).toVar()
-    If(z.lessThan(contactRange), () => {
+    If(z.greaterThan(0).and(z.lessThan(contactRange)), () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const size = vec2(textureSize(contactTex, int(0)) as any)
       const invSize = vec2(1).div(size)
@@ -445,8 +435,7 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
     direction: T.Vector3,
     intensity: number,
     clouds?: VolumetricCloudsTSL,
-    onPass?: (name: 'postAo' | 'postBloom' | 'postFinish') => void,
-    onBeforeFinish?: () => void,
+    onPass?: (name: 'volumetrics' | 'postAo' | 'postBloom' | 'postFinish') => void,
   ) {
     contactRange.value = Math.min(130, (visibility.get(camera) ?? Infinity) * 0.4)
     clipPlanes.value.set(camera.near, camera.far)
@@ -467,6 +456,7 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
     }
 
     if (clouds) {
+      onPass?.('volumetrics')
       const active = clouds.renderScene(renderer, camera, depthTex, world.width, world.height)
       if (active) {
         wxSnow.value = clouds.whiteout
@@ -502,9 +492,7 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
 
       onPass?.('postFinish')
       renderer.setRenderTarget(null)
-      onBeforeFinish?.()
       finishQuad.render(renderer)
-      renderer.clearDepth()
     } finally {
       renderer.autoClear = prevClear
     }

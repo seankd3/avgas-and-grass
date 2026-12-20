@@ -134,7 +134,7 @@ export function crownsMaterial(
   const mat = new CrownNodeMaterial({
     alphaToCoverage: true,
     side: T.DoubleSide,
-    fog: true,
+    fog: !wx,
     blending: T.CustomBlending,
     blendSrc: T.OneFactor,
     blendDst: T.ZeroFactor,
@@ -157,8 +157,8 @@ export function crownsMaterial(
   const vWeights = varying(vec3(1, 0, 0), 'vCrnW')
   const vVis = varying(float(1), 'vCrnVis')
   const vTint = varying(vec3(1), 'vCrnTint')
-  const vLeafGlow = varying(vec3(0), 'vCrnGlow')
-  const vWorldPos = varying(vec3(0), 'vCrnWorld')
+  const vIrradiance = varying(vec3(1), 'vCrnLight')
+  const vAir = varying(vec4(0, 0, 0, 1), 'vCrnAir')
 
   const crownUV = (id: FloatNode, start: FloatNode, coord: Vec2Node, height = crownHeight) => {
     const px = id.mul(stride).add(gutter).add(coord.x.mul(crownWidth))
@@ -304,12 +304,18 @@ export function crownsMaterial(
     vWeights.assign(weights)
     vVis.assign(vis)
     vTint.assign(tint.mul(clamp(float(0.38).add(leanFrac.mul(0.69)), float(0.38), float(1.07))).mul(radiance).mul(uTint))
-    vLeafGlow.assign(glow)
-    vWorldPos.assign(worldP)
-
     // Visibility varies by corner on the branch cards. Moving just one
     // corner outside clip space stretches a triangle across the viewport.
     const drop = culled.or(coverage.lessThan(float(0.03)))
+    // Instance matrices here contain packed tree data, not an ordinary
+    // world transform. Integrate the atmosphere at the four actual crown
+    // corners before rasterising thousands of overlapping leaf pixels.
+    If(drop.not(), () => {
+      const cloud = wx ? wx.cloudDirect(worldP) : float(1)
+      const transmission = vec3(1).add(glow.mul(uWxSolar).mul(cloud))
+      vIrradiance.assign(transmission.mul(mix(float(0.45), float(1), cloud)).mul(uWxLight.rgb))
+      if (wx) vAir.assign(wx.vertexAir(worldP))
+    })
     const clip = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(worldP, float(1))))
     return drop.select(vec4(2, 2, 2, 1), clip)
   })()
@@ -350,10 +356,8 @@ export function crownsMaterial(
     If(uWxSnow.greaterThan(float(0)), () => {
       rgb.assign(foliageSnowNode(rgb, uWxSnow))
     })
-    const cloud = wx ? wx.cloudDirect(vWorldPos) : float(1)
-    rgb.mulAssign(vec3(1).add(vLeafGlow.mul(uWxSolar).mul(cloud)))
-    rgb.mulAssign(mix(float(0.45), float(1), cloud))
-    rgb.mulAssign(uWxLight.rgb)
+    rgb.mulAssign(vIrradiance)
+    if (wx) rgb.assign(rgb.mul(vAir.a).add(vAir.rgb))
     return vec4(rgb, coverage)
   })
 

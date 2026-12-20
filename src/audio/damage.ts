@@ -5,12 +5,12 @@
 // goes through the cabin's walls with the rest of the airframe's sound and leaves the engine and
 // cabin mix alone. The scrape and the water rush are loops whose level follows the contact.
 import type { Event } from '../sim/damage'
+import { damageNoise } from './noise'
 
 type Out = { ctx: AudioContext; bus: AudioNode }
 const clamp = (x: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x))
 
 export class DamageSound {
-  private noise?: AudioBuffer
   private ctx?: AudioContext
   private scrape?: { gain: GainNode; filter: BiquadFilterNode; src: AudioBufferSourceNode; silentAt?: number }
   private rush?: { gain: GainNode; filter: BiquadFilterNode; src: AudioBufferSourceNode; silentAt?: number }
@@ -24,19 +24,15 @@ export class DamageSound {
     if (this.ctx !== o.ctx) {
       this.stopLoops()
       this.ctx = o.ctx
-      const n = o.ctx.createBuffer(1, o.ctx.sampleRate * 2, o.ctx.sampleRate)
-      const d = n.getChannelData(0)
-      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
-      this.noise = n
     }
     return o
   }
   private source(o: Out, loop = false) {
     const s = o.ctx.createBufferSource()
-    s.buffer = this.noise!
+    s.buffer = damageNoise(o.ctx)
     s.loop = loop
     s.loopStart = 0
-    s.loopEnd = this.noise!.duration
+    s.loopEnd = s.buffer.duration
     return s
   }
   private env(o: Out, peak: number, attack: number, decay: number, at = o.ctx.currentTime) {
@@ -164,6 +160,7 @@ export class DamageSound {
 
   // The loops: metal and fabric dragging on the ground, and water rushing past the gear.
   update(scraping: number, wet: number) {
+    if (!this.scrape && !this.rush && scraping <= 0 && wet <= 0) return
     const o = this.ready()
     if (!o) return
     const now = o.ctx.currentTime

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fakeAudio } from '../../tests/fake-audio'
 import { Sound } from '../audio'
+import { DamageSound } from './damage'
+import { radioCrackle, radioHiss } from './noise'
 import {
   Engine,
   bladePassHz,
@@ -262,6 +264,61 @@ describe('starting playback', () => {
     sound.stop()
     sound.stop()
     expect(close).toHaveBeenCalledOnce()
+  })
+
+  it('prepares the four sample buffers without playing and reuses them on the right device', async () => {
+    const { sound, ctx, nodes, resume, worklet } = device()
+    const create = vi.spyOn(ctx, 'createBuffer')
+    sound.preparePlayback()
+    await Promise.resolve()
+    expect(create.mock.calls.map(([channels, length]) => [channels, length])).toEqual([
+      [2, 5760], [1, 96000], [1, 144000], [1, 96000],
+    ])
+    expect(nodes.map(node => node.kind)).toEqual(['destination'])
+    expect(sound.context ?? sound.mixer).toBeUndefined()
+    expect(resume).not.toHaveBeenCalled()
+    expect(worklet).not.toHaveBeenCalled()
+
+    sound.start()
+    const active = sound.context!
+    expect(radioHiss(active)).toBe(create.mock.results[1].value)
+    expect(radioCrackle(active)).toBe(create.mock.results[2].value)
+    const damage = new DamageSound(() => ({ ctx: active, bus: sound.bus('environment')! }))
+    damage.update(1, 0)
+    const src = nodes.find(n => n.kind === 'buffer-source') as unknown as AudioBufferSourceNode
+    expect(src.buffer).toBe(create.mock.results[3].value)
+    const stop = vi.spyOn(src, 'stop')
+    damage.update(0, 0)
+    expect(stop).not.toHaveBeenCalled()
+    Object.assign(active, { currentTime: 0.4 })
+    damage.update(0, 0)
+    expect(stop).toHaveBeenCalledOnce()
+    expect(create).toHaveBeenCalledTimes(4)
+    damage.dispose()
+    sound.stop()
+    sound.preparePlayback()
+    await Promise.resolve()
+    expect(create).toHaveBeenCalledTimes(8)
+    sound.stop()
+  })
+
+  it('can start immediately if buffer preparation was interrupted or lost the race', async () => {
+    const { sound, ctx, close } = device()
+    const create = vi.spyOn(ctx, 'createBuffer')
+    create.mockImplementationOnce(() => { throw Error('preparation unavailable') })
+    sound.preparePlayback()
+    await Promise.resolve()
+    sound.start()
+    expect(sound.bus('engine')).toBeDefined()
+    expect(close).not.toHaveBeenCalled()
+    const count = create.mock.calls.length
+    sound.stop()
+    sound.preparePlayback()
+    sound.start()
+    await Promise.resolve()
+    expect(create.mock.calls.length).toBe(count + 1) // just the cabin impulse
+    expect(sound.bus('engine')).toBeDefined()
+    sound.stop()
   })
 
   it('retries a denied open and a rejected resume on later gestures', async () => {

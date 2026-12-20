@@ -17,6 +17,8 @@ import { signal, type Point } from './signal'
 import { mix } from './rng'
 import { voices, type VoiceBank } from '../voice/bank'
 import { dropouts, voiceChain } from '../voice/fx'
+import { radioCrackle, radioHiss } from '../audio/noise'
+export { crackleNoise } from '../audio/noise'
 
 export type Ear =
   | { kind: 'cockpit'; at: Point } // headset on
@@ -178,15 +180,12 @@ export class Radio {
     this.dest = dest
     const track = <N extends AudioNode>(n: N) => (this.nodes.push(n), n)
     const gain = (value: number) => track(new GainNode(ctx, { gain: value }))
-    const loop = (data: Float32Array) => {
-      const buffer = ctx.createBuffer(1, data.length, ctx.sampleRate)
-      buffer.copyToChannel(data as Float32Array<ArrayBuffer>, 0)
+    const loop = (buffer: AudioBuffer) => {
       const src = track(new AudioBufferSourceNode(ctx, { buffer, loop: true }))
       this.sources.push(src)
       src.start()
       return src
     }
-    const rate = ctx.sampleRate
     const master = (this.master = gain(0))
     this.masterLevel = NaN
     master.connect(dest)
@@ -207,14 +206,14 @@ export class Radio {
       .connect(track(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 2800, Q: 0.7 })))
       .connect(track(new BiquadFilterNode(ctx, { type: 'peaking', frequency: 1400, Q: 0.9, gain: 3 })))
       .connect(master)
-    const hiss = loop(staticNoise(rate * 2, 1))
+    const hiss = loop(radioHiss(ctx))
     this.bed = gain(0)
     this.burstGain = gain(0)
     hiss.connect(this.bed).connect(band)
     hiss.connect(this.burstGain).connect(band)
     // Crackle: noise gated in short random bursts, baked once and looped on the audio thread.
     this.crackle = gain(0)
-    loop(crackleNoise(rate * 3, 2, rate)).connect(this.crackle).connect(band)
+    loop(radioCrackle(ctx)).connect(this.crackle).connect(band)
     // ELT: a tone sweeping down about three times a second.
     const tone = track(new OscillatorNode(ctx, { type: 'square', frequency: 1050 }))
     const sweep = track(new OscillatorNode(ctx, { type: 'sawtooth', frequency: 2.8 }))
@@ -469,29 +468,4 @@ function hold(g: AudioParam, at: number) {
     g.cancelScheduledValues(at)
     g.setValueAtTime(g.value, at)
   }
-}
-
-function staticNoise(length: number, seed: number) {
-  const data = new Float32Array(length)
-  let s = seed
-  for (let i = 0; i < length; i++) data[i] = ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296) * 2 - 1
-  return data
-}
-
-/** Noise gated into short bursts (8 to 40 ms, about a third of the time) with soft 2 ms edges. */
-export function crackleNoise(length: number, seed: number, rate = 48000) {
-  const data = staticNoise(length, seed)
-  let s = seed * 7919 + 1
-  const random = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296
-  const edge = Math.max(1, Math.round(0.002 * rate))
-  for (let i = 0; i < length; ) {
-    const slot = Math.round((0.008 + random() * 0.032) * rate)
-    const on = random() < 0.32
-    for (let j = 0; j < slot && i + j < length; j++) {
-      const ramp = Math.min(1, j / edge, (slot - j) / edge)
-      data[i + j] *= on ? ramp : 0
-    }
-    i += slot
-  }
-  return data
 }

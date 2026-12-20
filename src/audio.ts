@@ -8,7 +8,8 @@ import {
   type EngineOutput,
   type Mixture,
 } from './audio/engine'
-import { Mixer, type Bus } from './audio/mixer'
+import { cabinResponse, Mixer, type Bus } from './audio/mixer'
+import { damageNoise, radioCrackle, radioHiss } from './audio/noise'
 import { absorptionCutoff, directivity, seat, sources, type Pose, type Source } from './audio/space'
 import type { WheelContact } from './flight'
 import type { SurfaceKind } from './surface'
@@ -203,7 +204,19 @@ export class Sound {
     try {
       const ctx = this.ctx = this.playback()
       // Explicitly suspend even if autoplay is allowed by the launcher.
-      void ctx.suspend().catch(() => {
+      void ctx.suspend().then(() => {
+        if (this.ctx !== ctx || this.mix || this.muted) return
+        // Fill the buffers during shader compilation. Start never waits for
+        // suspension or preparation and can create the same buffers on demand.
+        try {
+          cabinResponse(ctx)
+          radioHiss(ctx)
+          radioCrackle(ctx)
+          damageNoise(ctx)
+        } catch {
+          // An unavailable buffer can be retried on its first use.
+        }
+      }, () => {
         if (this.ctx === ctx && !this.mix) this.stop()
       })
     } catch {

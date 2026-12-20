@@ -2,6 +2,7 @@ import * as T from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createCareer } from './index'
+import { healthy } from '../systems/maintenance'
 import { Career, freshState } from './model'
 import { office } from './office'
 import { flat, places, strips } from './test/fixtures'
@@ -39,7 +40,8 @@ it('prepares the posted jobs before warm-up, then keeps those sheets through lau
   vi.stubGlobal('addEventListener', () => {})
   vi.stubGlobal('removeEventListener', () => {})
   const scene = new T.Scene()
-  const api = createCareer(scene, { strips, altitude: flat, seed: 7, muted: () => true })
+  const machine = { wear: healthy(), fuel: { water: 0 }, serviceSystem: () => [] }
+  const api = createCareer(scene, { strips, altitude: flat, seed: 7, machine, muted: () => true })
   const office = scene.getObjectByName('career-office')!
   const camera = new T.PerspectiveCamera()
   const plane = { x: 0, y: 10, z: 14, heading: 0, speed: 0, ground: true, crash: '', touchdown: 0, throttle: 0, agl: 0 }
@@ -64,15 +66,18 @@ it('prepares the posted jobs before warm-up, then keeps those sheets through lau
   const versions = () => sheets().filter(m => [448, 640, 680].includes(height(m)))
     .map(m => [m.material.map!.id, m.material.map!.version])
   const squawk = sheets().find(m => height(m) === 704)!.material.map!
-  const blank = squawk.version
   const prepared = versions()
+  const blank = new T.CanvasTexture(document.createElement('canvas')).version
+  const quote = squawk.version
+  expect(quote).toBeGreaterThan(blank)
   expect(prepared.length).toBe(slips().length + 4)
   expect(prepared.every(([, version]) => version > blank)).toBe(true)
   frame('home')
-  expect(squawk.version).toBeGreaterThan(blank)
+  expect(squawk.version).toBe(quote)
   expect(api.model().state.minutes).toBe(posted.state.minutes)
   api.resetFlight()
   frame('flight')
+  expect(squawk.version).toBe(quote)
   expect(api.model().state.story.flags.preflight).toBeDefined()
   frame('home')
   expect(versions()).toEqual(prepared)
@@ -97,6 +102,27 @@ it('prepares the posted jobs before warm-up, then keeps those sheets through lau
   expect(api.hovered()).toBeUndefined()
   frame('walk')
   expect(api.hovered()).toEqual(job)
+  api.dispose()
+})
+
+it('rechecks the machine on the first ground reading even with a prepared quote', () => {
+  stubCanvas()
+  vi.stubGlobal('addEventListener', () => {})
+  vi.stubGlobal('removeEventListener', () => {})
+  const scene = new T.Scene()
+  const machine = { wear: healthy(), fuel: { water: 0 }, serviceSystem: () => [] }
+  const api = createCareer(scene, { strips, altitude: flat, seed: 7, machine, muted: () => true })
+  let sheet!: T.CanvasTexture
+  scene.getObjectByName('career-office')!.traverse(o => {
+    if (o instanceof T.Mesh && o.material.map?.image.height === 704) sheet = o.material.map
+  })
+  const prepared = sheet.version
+  machine.fuel.water = 0.02
+  const camera = new T.PerspectiveCamera()
+  const plane = { x: 0, y: 10, z: 14, heading: 0, speed: 0, ground: true, crash: '', touchdown: 0, throttle: 0, agl: 0 }
+  api.update(1 / 60, { mode: 'home', plane, camera })
+  expect(api.model().state.plane.lineWater).toBe(0.02)
+  expect(sheet.version).toBeGreaterThan(prepared)
   api.dispose()
 })
 

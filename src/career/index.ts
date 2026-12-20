@@ -200,7 +200,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   let lastDay = -1
   let wearIn = 0,
     lastWear = '',
-    shownSquawk = topSquawk()
+    shownSquawk: ReturnType<typeof topSquawk>
   // Counts changes to where loads are, so the on-foot layer knows when to look again.
   let revision = 0
 
@@ -536,10 +536,10 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
         shownSquawk = topSquawk()
         lastWear = wearKey()
       }
-      if (dirty.board || clearHover) {
-        shack.hover((hovered = undefined))
-        clearHover = false
-      }
+    }
+    if (dirty.board || clearHover) {
+      shack.hover((hovered = undefined))
+      clearHover = false
     }
     // Check wind and fuel twice a second, repaint only when the figures change.
     paperIn -= dt
@@ -580,9 +580,12 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   drain()
   // The renderer warms the office before the first frame. Give it the
   // posted jobs and filled pages now, so launch won't upload them again.
-  // The squawk sheet and kneeboard still need their first live readings.
-  shack.refresh(model, false, { ...dirty, plane: false })
-  dirty.board = dirty.money = dirty.log = dirty.memory = dirty.calendar = false
+  // Start with the wear just loaded onto the machine. Leave wearIn at
+  // zero so the first ground reading can still correct Hank's quote.
+  shack.refresh(model, false, dirty)
+  shownSquawk = topSquawk()
+  lastWear = wearKey()
+  dirty.board = dirty.money = dirty.log = dirty.plane = dirty.memory = dirty.calendar = false
   lastDay = day(model.state.minutes)
 
   return {

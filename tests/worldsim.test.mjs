@@ -1,7 +1,7 @@
-import { beforeAll, expect, it } from 'vitest'
+import { beforeAll, expect, it, vi } from 'vitest'
 import { readFile } from 'node:fs/promises'
-import { gunzipSync } from 'node:zlib'
-import { loadRegion, region, touchesFreshwater, freshwaterKind } from '../src/worldsim'
+import { gunzipSync, gzipSync } from 'node:zlib'
+import { loadRegion, region, Region, touchesFreshwater, freshwaterKind } from '../src/worldsim'
 import { altitude, localPoint, river, strips, watersheds, creek } from '../src/land'
 import { placesFrom } from '../src/career/places'
 import { homeLayout, awayLayout } from '../src/career/office'
@@ -9,6 +9,72 @@ import { homeLayout, awayLayout } from '../src/career/office'
 beforeAll(async () => {
   await loadRegion(async (row, col) =>
     gunzipSync(await readFile(`public/worldsim/${row}-${col}.bin`)))
+})
+
+it('decodes wrapping head deltas and every byte plane at a four-tile seam', () => {
+  const data = new Region()
+  const side = 441, n = side * side, seam = 440 * 2201 + 440
+  const tile = new Uint8Array(13 * n + 1).subarray(1)
+  for (const [row, col] of [[1, 0], [0, 1], [1, 1], [0, 0]]) {
+    tile.fill(0)
+    const start = (1 - row) * 440 * side
+    const k = start + (1 - col) * 440
+    if (!col) {
+      // 65535, then +2, then -1. Back to zero before the seam.
+      tile.set([255, 2, 255], start)
+      tile.set([255, 0, 255], start + n)
+    }
+    tile[k] = 0xcd
+    tile[n + k] = 0xab
+    for (let p = 2; p < 13; p++) tile[p * n + k] = 17 * p
+    data.put(row, col, tile)
+    expect(data.head[seam]).toBe(0xabcd)
+    expect(data.flow[seam]).toBe(34)
+    expect(data.water[seam]).toBe(51)
+    for (let p = 0; p < 9; p++) expect(data.habitat[p * 2201 ** 2 + seam]).toBe(17 * (p + 4))
+  }
+  expect([...data.head.subarray(seam - 440, seam - 437)]).toEqual([65535, 1, 0])
+  expect(data.head[seam + 2201]).toBe(0)
+})
+
+it.each(['missing', 'invalid', 'surface'])('stops scheduling survey downloads after a %s failure', async fault => {
+  const previous = region
+  const gate = Promise.withResolvers()
+  const valid = gzipSync(new Uint8Array(13 * 441 ** 2))
+  const request = vi.fn(async url => {
+    if (url === '/worldsim/0-0.bin') {
+      if (fault === 'missing') return new Response(null, { status: 503 })
+      if (fault === 'invalid') return new Response(gzipSync(Uint8Array.of(1)))
+    }
+    return new Response(new ReadableStream({
+      async start(controller) {
+        await gate.promise
+        controller.enqueue(valid)
+        controller.close()
+      },
+    }))
+  })
+  const buffers = vi.spyOn(Response.prototype, 'arrayBuffer')
+  vi.stubGlobal('fetch', request)
+  try {
+    const surface = fault === 'surface' ? Promise.reject(Error('Missing surface')) : undefined
+    const message = { missing: 'Missing world survey data: 0-0', invalid: 'Invalid world tile', surface: 'Missing surface' }
+    const loading = loadRegion(undefined, surface, true)
+    const started = request.mock.calls.length
+    expect(started).toBeGreaterThan(1)
+    expect(started).toBeLessThan(25)
+    await expect(loading).rejects.toThrow(message[fault])
+    // Already-started tiles can finish after the first failure.
+    gate.resolve()
+    await Promise.all(buffers.mock.results.map(result => result.value))
+    await new Promise(setImmediate)
+    expect(request).toHaveBeenCalledTimes(started)
+    expect(region).toBe(previous)
+  } finally {
+    gate.resolve()
+    buffers.mockRestore()
+    vi.unstubAllGlobals()
+  }
 })
 
 it('retains the ten strips, parking pads, fuel points and apron at grade', () => {
@@ -187,7 +253,6 @@ it('places a continuous bank between mesh vertices on the shallow glacier fan', 
 })
 
 it('keeps the freshwater index conservative at seams and the chart free of habitat data', async () => {
-  const { Region } = await import('../src/worldsim')
   const chart = new Region(true)
   chart.put(0,0,gunzipSync(await readFile('public/worldsim/0-0.bin')))
   expect(chart.habitat.byteLength).toBe(0)
@@ -205,7 +270,7 @@ it('keeps the freshwater index conservative at seams and the chart free of habit
 })
 
 it('does not wrap coast halo or water lookups across region boundaries', async () => {
-  const { Region, signedInland, elevation, runoff } = await import('../src/worldsim')
+  const { signedInland, elevation, runoff } = await import('../src/worldsim')
   const synthetic = new Region(true)
   // Put coast (255) on the west edge of row 10 (x=0, z=80); east edge of row 9 must stay 0.
   synthetic.water[80 * 2201 + 0] = 255

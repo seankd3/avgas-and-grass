@@ -13,11 +13,21 @@ export const cream = 0xe6d9bb,
   red = 0xad4229,
   black = 0x222124
 export const sides = [-1, 1]
-type Part = { pose: T.Object3D; color: number; geo?: T.BufferGeometry; tile: number }
+type Part = { pose: ReturnType<typeof partPose>; color: number; geo?: T.BufferGeometry; tile: number }
 type Point = [number, number, number]
 export type Parts = Pick<Yard, 'box' | 'rod' | 'shape'>
 
 const instancedDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking })
+
+// These temporary parts never enter the scene. Keep the two rotation
+// representations in sync as in Object3D, but compose just one matrix at bake.
+function partPose(x: number, y: number, z: number) {
+  const rotation = new T.Euler()
+  const quaternion = new T.Quaternion()
+  rotation._onChange(() => quaternion.setFromEuler(rotation, false))
+  quaternion._onChange(() => rotation.setFromQuaternion(quaternion, undefined, false))
+  return { position: new T.Vector3(x, y, z), scale: new T.Vector3(1, 1, 1), rotation, quaternion }
+}
 
 // Author in metres, relative to the centre of each runway. Batch the coarse
 // shell separately so it can stay visible after the joinery disappears.
@@ -30,8 +40,7 @@ export class Yard {
   ) {}
 
   box(color: number, x: number, y: number, z: number, w: number, h: number, d: number, tile?: number) {
-    const pose = new T.Object3D()
-    pose.position.set(x, y, z)
+    const pose = partPose(x, y, z)
     pose.scale.set(w, h, d)
     this.parts.push({
       pose,
@@ -43,8 +52,7 @@ export class Yard {
   }
 
   shape(color: number, geo: T.BufferGeometry, x: number, y: number, z: number, tile = 0) {
-    const pose = new T.Object3D()
-    pose.position.set(x, y, z)
+    const pose = partPose(x, y, z)
     this.parts.push({ pose, color, geo, tile })
     return pose
   }
@@ -192,13 +200,18 @@ export class Yard {
   }
 
   bake(parent: T.Group, material: T.Material, trim: T.Material, cast: boolean) {
-    const boxes = this.parts.filter((p) => !p.geo)
+    const matrix = new T.Matrix4()
+    const boxes: Part[] = []
+    let count = 0
+    for (const part of this.parts) {
+      if (part.geo) count += part.geo.attributes.position.count
+      else boxes.push(part)
+    }
     if (boxes.length) {
       const instances = new T.InstancedMesh(new T.BoxGeometry(), trim, boxes.length)
       const color = new T.Color()
       boxes.forEach(({ pose, color: tint }, i) => {
-        pose.updateMatrix()
-        instances.setMatrixAt(i, pose.matrix)
+        instances.setMatrixAt(i, matrix.compose(pose.position, pose.quaternion, pose.scale))
         instances.setColorAt(i, color.setHex(tint))
       })
       instances.geometry.addEventListener('dispose', () => instances.dispose())
@@ -211,22 +224,39 @@ export class Yard {
       parent.add(instances)
     }
     const pieces: T.BufferGeometry[] = []
+    // mergeGeometries preserves vertex order, so pack the uniform tint
+    // and finish directly into the final arrays, once per part.
+    const colors = new Uint8Array(count * 3)
+    const finishes = new Uint8Array(count)
+    const tint = new T.Color()
+    let offset = 0
     for (const { pose, color, geo, tile } of this.parts) {
       if (!geo) continue
-      pose.updateMatrix()
-      geo.applyMatrix4(pose.matrix)
+      geo.applyMatrix4(matrix.compose(pose.position, pose.quaternion, pose.scale))
       panelUV(tile, geo.attributes.uv)
-      const count = geo.attributes.position.count
-      const colors = new T.BufferAttribute(new Uint8Array(count * 3), 3, true)
-      const tint = new T.Color(color)
-      for (let i = 0; i < count; i++) colors.setXYZ(i, tint.r, tint.g, tint.b)
-      geo.setAttribute('color', colors)
-      geo.setAttribute('finishId', new T.BufferAttribute(new Uint8Array(count).fill(tile), 1))
+      // A part's finish replaces any colour authored on the source mesh.
+      if (geo.attributes.color) geo.deleteAttribute('color')
+      if (geo.attributes.finishId) geo.deleteAttribute('finishId')
+      const end = offset + geo.attributes.position.count
+      finishes.fill(tile, offset, end)
+      tint.setHex(color)
+      const r = Math.round(tint.r * 255)
+      const g = Math.round(tint.g * 255)
+      const b = Math.round(tint.b * 255)
+      for (let i = offset * 3; i < end * 3; i += 3) {
+        colors[i] = r
+        colors[i + 1] = g
+        colors[i + 2] = b
+      }
+      offset = end
       pieces.push(geo)
     }
     if (pieces.length) {
-      const merged = new T.Mesh(mergeGeometries(pieces), material)
+      const geometry = mergeGeometries(pieces)
       for (const piece of pieces) piece.dispose()
+      geometry.setAttribute('color', new T.BufferAttribute(colors, 3, true))
+      geometry.setAttribute('finishId', new T.BufferAttribute(finishes, 1))
+      const merged = new T.Mesh(geometry, material)
       merged.receiveShadow = true
       merged.castShadow = cast
       if (cast) merged.layers.enable(reflectLayer)

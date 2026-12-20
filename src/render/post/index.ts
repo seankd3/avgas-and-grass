@@ -68,14 +68,14 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipit
   depthTex.minFilter = T.NearestFilter
   depthTex.magFilter = T.NearestFilter
 
-  // The composited scene is opaque. Keep its HDR range and native pixel
-  // count while halving color bandwidth on devices with renderable RGB11.
+  // Single-sample HDR can use packed RGB. With MSAA, WebGPU needs an
+  // alpha-bearing first target for foliage's alpha-to-coverage pipelines.
   const world = new RenderTarget(1, 1, {
     // Three derives the fragment output from format. The river and glass
     // need source alpha for blending even when storage only contains RGB.
     format: T.RGBAFormat,
     type: T.HalfFloatType,
-    internalFormat: sceneColorFormat(renderer),
+    internalFormat: samples === 1 ? sceneColorFormat(renderer) : null,
     samples,
     depthTexture: depthTex,
   })

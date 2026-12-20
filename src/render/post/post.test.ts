@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import * as gpu from '../gpu'
 import { createPipeline, defaultQuality } from '../index'
 import { weather } from '../../env/weather'
 import { createPost } from './index'
@@ -80,6 +81,25 @@ it('keeps high quality multisampling at native resolution on the fallback HDR fo
   expect(draws[0].target!.texture.type).toBe(T.HalfFloatType)
   expect(draws[0].target!.texture.internalFormat).toBeNull()
   pipeline.dispose()
+})
+
+it('keeps an alpha channel for multisampled leaves even on RGB11-capable devices', () => {
+  const format = vi.spyOn(gpu, 'sceneColorFormat').mockReturnValue('rg11b10ufloat' as T.PixelFormatGPU)
+  const { pipeline, draws, camera } = setup()
+  try {
+    for (const tier of ['medium', 'high', 'ultra', 'medium'] as const) {
+      pipeline.setPostQuality(tier)
+      draws.length = 0
+      pipeline.render(camera, false)
+      const world = draws[0].target!
+      expect(world.texture.type).toBe(T.HalfFloatType)
+      expect(world.texture.internalFormat).toBe(tier === 'medium' ? 'rg11b10ufloat' : null)
+      expect(world.samples).toBe(tier === 'medium' ? 1 : 4)
+    }
+  } finally {
+    pipeline.dispose()
+    format.mockRestore()
+  }
 })
 
 it('draws local weather with the final image and uses the actual world and cabin depth', () => {

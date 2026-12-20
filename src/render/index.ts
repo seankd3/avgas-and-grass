@@ -281,17 +281,29 @@ export function createPipeline(
       clouds?.volumetric.renderShadow(renderer, camera)
 
       if (prepareReflection) {
-        onPhase?.('reflection')
         sun.layers.enable(reflectLayer)
         if (update) scene.updateMatrixWorld()
         camera.updateMatrixWorld()
         scene.matrixWorldAutoUpdate = false
-        prepareReflection(renderer, scene, camera)
       }
 
       if (post && clouds) {
         onPhase?.('volumetrics')
         clouds.volumetric.renderSky(renderer, camera, post.world.width, post.world.height)
+      }
+
+      if (prepareReflection) {
+        onPhase?.('reflection')
+        // The mirror can reuse this frame's sky, but never gets the scene
+        // cloud composite. Integrate all the way to the reflected terrain.
+        const postCloud = wx?.uniforms.postCloud
+        const saved = postCloud?.value
+        if (postCloud) postCloud.value = 0
+        try {
+          prepareReflection(renderer, scene, camera)
+        } finally {
+          if (postCloud && saved !== undefined) postCloud.value = saved
+        }
       }
 
       // Prepare cabin rebase early so Early-Z pre-mask and final cabin pass share exact transforms.

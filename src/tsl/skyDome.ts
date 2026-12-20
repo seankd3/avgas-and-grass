@@ -2,6 +2,7 @@ import * as T from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import {
   abs,
+  cameraPosition,
   cameraProjectionMatrix,
   cameraViewMatrix,
   clamp,
@@ -166,13 +167,29 @@ export function createSkyDomeMaterial(wx: WeatherTSL) {
     const d = normalize(rayVar)
     const skyCol = radiance(d)
     const outCol = vec3(0).toVar()
-    If(useCloudMap.greaterThan(float(0.5)), () => {
+    const { postCloud, skyProjection, deck } = wx.uniforms
+    If(postCloud.greaterThan(float(0.5)), () => {
       // Sample pre-integrated quarter-res volumetric cloud map in one hardware bilinear tap.
       const c = skyCloudTex.sample(screenUV).level(float(0))
       outCol.assign(skyCol.mul(c.a).add(c.rgb))
     }).Else(() => {
       const fogged = wx.integrateSurfaceAir(skyCol, d, float(26000), float(0))
       outCol.assign(fogged.rgb)
+      If(useCloudMap.greaterThan(float(0.5)), () => {
+        // Meet the reflected ray at the cloud deck, then look up that
+        // point from the real camera (+eye height). A straight UV flip
+        // would make clouds slide as the aircraft pitches or banks.
+        const height = deck.x.add(deck.y.mul(0.42))
+        const slope = d.y.mul(height.add(cameraPosition.y)).div(max(float(1), height.sub(cameraPosition.y)))
+        const clip = skyProjection.mul(vec4(d.x, slope, d.z, float(0)))
+        const uv = clip.xy.div(max(float(0.001), clip.w)).mul(vec2(0.5, -0.5)).add(0.5)
+        const edge = min(uv, vec2(1).sub(uv))
+        const fade = smoothstep(float(0), float(0.06), min(edge.x, edge.y))
+          .mul(smoothstep(float(0), float(0.08), clip.w))
+          .mul(smoothstep(float(0), float(60), height.add(cameraPosition.y)))
+        const c = skyCloudTex.sample(clamp(uv, vec2(0), vec2(1))).level(float(0))
+        outCol.assign(mix(outCol, skyCol.mul(c.a).add(c.rgb), fade))
+      })
     })
     // Subtle blue-noise / IGN dither prevents 8-bit sky banding at twilight.
     const dither = ign(screenCoordinate.yx).sub(0.5).div(255)

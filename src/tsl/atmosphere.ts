@@ -166,6 +166,7 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
   const jitter = uniform(0)
   const postCloud = uniform(0)
   const useCloudMap = uniform(0)
+  const skyProjection = uniform(new T.Matrix4())
   const invRes = uniform(new T.Vector2(1, 1))
   const aircraftPos = uniform(new T.Vector3(0, 0, 0))
   const debugFog = uniform(0)
@@ -355,7 +356,7 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
     const top = base.add(deck.y)
     const rim = wxRim()
     const hazeCol = air.rgb.mul(vec3(0.75, 0.88, 1.08)).add(vec3(0.16, 0.115, 0.062).mul(sunward.add(aureole))).toVar()
-    const aerial = wxAerial(cameraPosition.y, limit, d.y).toVar()
+    const aerial = wxAerial(cameraPosition.y, limit, d.y)
     const clearAir = wxClearAir(cameraPosition.y, limit, d.y)
     const clearTint = light.rgb.mul(vec3(0.157, 0.227, 0.323)).toVar()
 
@@ -371,8 +372,10 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
       })
     })
 
+    // Keep these factors independent. TSL evaluates scatter at its use site.
+    // Mutating aerial first would replace the horizon tint with flat haze
+    // anywhere clearAir reaches zero, including the entire reflected sky.
     const scatter = light.rgb.mul(hazeCol).mul(float(1).sub(aerial)).add(clearTint.mul(float(1).sub(clearAir)).mul(aerial))
-    aerial.mulAssign(clearAir)
 
     const tauEnd = limit.toVar()
     If(postCloud.greaterThan(float(0.5)).and(deck.z.greaterThan(float(0.001)).or(deck.w.greaterThan(float(0.001)))), () => {
@@ -396,7 +399,7 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
     })
 
     const lowTrans = exp(tau.negate())
-    const trans = aerial.mul(lowTrans)
+    const trans = aerial.mul(clearAir).mul(lowTrans)
     const rgb = surface.mul(trans).add(mix(light.rgb.mul(hazeCol), scatter, lowTrans))
     return vec4(rgb, trans)
   })
@@ -472,6 +475,7 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
       jitter,
       postCloud,
       useCloudMap,
+      skyProjection,
       invRes,
       aircraftPos,
       debugFog,

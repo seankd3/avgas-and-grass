@@ -560,6 +560,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
       hasHistory = false
     }
     syncCamera(camera)
+    wx.uniforms.skyProjection.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     skyTexel.value.set(1 / qW, 1 / qH)
 
     frameIndex = (frameIndex + 1) & 1023

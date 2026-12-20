@@ -12,7 +12,15 @@ try {
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
-  await page.goto(root.href)
+  // Compile the river while diffuse and normal still share one placeholder.
+  // On a warm cache the bug can be masked by both images arriving early.
+  let release
+  const decode = new Promise(resolve => { release = resolve })
+  await page.route('**/textures/water/*.webp', async route => {
+    await decode
+    await route.continue()
+  })
+  await page.goto(root.href, { waitUntil: 'domcontentloaded' })
   await page.waitForSelector('#loading', { state: 'hidden', timeout: 100000 })
   await page.evaluate(() => {
     const game = window.__gg
@@ -39,7 +47,7 @@ try {
     })
   })
   await waitForScene(page, { warmup: 24 })
-  const samples = await page.evaluate(async () => {
+  async function sampleSurface(frames) {
     const { renderer } = window.__gg
     const { device } = renderer.backend
     const { width, height } = renderer.domElement
@@ -54,7 +62,7 @@ try {
     const rows = []
     const deadline = performance.now() + 30000
     try {
-      while (rows.length < 16) {
+      while (rows.length < frames) {
         // Mapping can take multiple frames. Only read a texture produced
         // in this callback, never a new, unwritten swapchain texture.
         const calls = renderer.info.render.calls
@@ -68,10 +76,12 @@ try {
         device.queue.submit([encoder.finish()])
         await read.mapAsync(GPUMapMode.READ)
         const data = new Uint8Array(read.getMappedRange())
-        let sum = 0, squares = 0, changed = 0, flash = 0
+        let sum = 0, squares = 0, changed = 0, flash = 0, violet = 0
         for (let y = 0, i = 0; y < height; y++) {
           for (let x = 0, p = y * bytesPerRow; x < width; x++, i++, p += 4) {
-            const luma = (54 * data[p + (blueFirst ? 2 : 0)] + 183 * data[p + 1] + 19 * data[p + (blueFirst ? 0 : 2)] + 128) >> 8
+            const r = data[p + (blueFirst ? 2 : 0)], g = data[p + 1], b = data[p + (blueFirst ? 0 : 2)]
+            const luma = (54 * r + 183 * g + 19 * b + 128) >> 8
+            if (b > g + 22 && r > g + 5) violet++
             sum += luma
             squares += luma * luma
             const delta = luma - previous[i]
@@ -85,14 +95,16 @@ try {
         }
         read.unmap()
         const mean = sum / count
-        rows.push({ mean, contrast: Math.sqrt(squares / count - mean * mean), changed, flash })
+        rows.push({ mean, contrast: Math.sqrt(squares / count - mean * mean), changed, flash, violet })
         window.sampleIndex++
       }
     } finally {
       read.destroy()
     }
     return { width, height, rows }
-  })
+  }
+  const samples = await page.evaluate(sampleSurface, 16)
+  release()
   await mkdir('artifacts', { recursive: true })
   await writeFile('artifacts/stability.json', JSON.stringify({ ...samples, errors }, null, 2))
   assert.deepEqual(errors, [])
@@ -154,6 +166,33 @@ try {
   console.log('Streamed stands', stands)
   assert.ok(stands.trees > 0, 'No streamed trees drawn')
   assert.equal(stands.stale, 0, 'Visible trees differ from the collision and shadow data')
+
+  // Look across a gravel bank in daylight. A normal texture used as
+  // albedo paints a large purple stripe across the middle of this view.
+  await page.evaluate(() => {
+    window.__gg.stage.lock({
+      mode: 'flight', cockpit: false, hour: 38, preset: 'clear', gaze: [0, 0, 80], fixedDt: 1 / 60,
+      holdPlane(p) { Object.assign(p, { x: 124, y: 11.54, z: -1924, pitch: 0, heading: 0, roll: 0 }) },
+      afterCamera(c) {
+        c.position.set(130, 1.54, -1966)
+        c.rotation.set(-0.43, -0.65, 0, 'YXZ')
+        c.updateMatrixWorld()
+      },
+    })
+  })
+  await page.waitForFunction(() => {
+    let decoded = false
+    window.__gg.scene.traverseVisible(o => {
+      if (o.material?.userData?.uniforms?.pebblesReady?.value) decoded = true
+    })
+    return decoded
+  })
+  await waitForScene(page, { warmup: 20 })
+  const shore = await page.evaluate(sampleSurface, 3)
+  const violet = Math.max(...shore.rows.map(r => r.violet))
+  console.log('Riverbank samples', { violet, pixels: shore.width * shore.height })
+  assert.ok(shore.rows.every(r => r.contrast > 12 && r.mean > 10), 'Empty riverbank')
+  assert.ok(violet < shore.width * shore.height * 0.005, 'Normal map visible along the shoreline')
 
   // Inside the rain preset's 260–1960 m stratus layer a ray looking up
   // should lose almost all sky radiance, even far from the valley mist.

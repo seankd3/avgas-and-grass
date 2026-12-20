@@ -74,6 +74,7 @@ export type WaterUniforms = {
   windMean: AnyUniform
   pebblesReady: AnyUniform
   setWindMap(tex: T.Texture): void
+  setFrothMap(tex: T.Texture): void
   setStones(tex: T.Texture, normal: T.Texture, ready: boolean): void
 }
 
@@ -142,6 +143,12 @@ export function createWaterMaterial(params: WaterTSLParams) {
   const stonesTex = texture(params.stonesTex)
   const stoneNormalTex = texture(params.stoneNormalTex)
   const frothTex = texture(params.frothTex)
+  // These pairs start with shared fallback images. Keep their bindings
+  // independent when Three builds the shader before the WebPs decode.
+  // Otherwise the normal map can become the colour of the river bed.
+  stoneNormalTex.mergeable = false
+  windMapTex.mergeable = false
+  frothTex.mergeable = false
 
   const vWorld = varying(vec3(0), 'vWatWorld')
   const vMirror = varying(vec4(0), 'vWatMirror')
@@ -626,6 +633,9 @@ export function createWaterMaterial(params: WaterTSLParams) {
     pebblesReady: uPebblesReady,
     setWindMap(tex: T.Texture) {
       windMapTex.value = tex
+    },
+    setFrothMap(tex: T.Texture) {
+      frothTex.value = tex
     },
     setStones(tex: T.Texture, normal: T.Texture, ready: boolean) {
       stonesTex.value = tex

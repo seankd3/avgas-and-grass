@@ -80,18 +80,19 @@ export function glacialRiver(
     wx,
   })
 
-  // Keep pebble upgrade live when async textures decode
-  const prevReady = textures.uniforms.pebblesReady.value
-  const syncPebbles = () => {
-    if (textures.uniforms.pebblesReady.value !== (uniforms.pebblesReady.value > 0.5)) {
-      uniforms.setStones(
-        textures.uniforms.stones.value,
-        textures.uniforms.stoneNormal.value,
-        !!textures.uniforms.pebblesReady.value,
-      )
+  // The two stone maps finish as a pair, independently of the foam.
+  let froth = textures.uniforms.frothMap.value
+  const syncWaterTextures = () => {
+    const { stones, stoneNormal, pebblesReady, frothMap } = textures.uniforms
+    if (pebblesReady.value && !uniforms.pebblesReady.value) {
+      uniforms.setStones(stones.value, stoneNormal.value, true)
+    }
+    if (froth !== frothMap.value) {
+      froth = frothMap.value
+      uniforms.setFrothMap(froth)
     }
   }
-  if (prevReady) syncPebbles()
+  syncWaterTextures()
 
   let spectrum: ReturnType<typeof createSpectrum> | undefined
   let settings: Readonly<WaterSettings>
@@ -294,7 +295,7 @@ export function glacialRiver(
   if (observeTiles) scene.addEventListener('childadded', added)
 
   function update(time: number, eye?: T.Vector3, weather?: Atmosphere) {
-    syncPebbles()
+    syncWaterTextures()
     if (eye && weather) {
       sea.update(time, eye, weather, uniforms.windScale.value, surface)
       const local = sea.wind[4]

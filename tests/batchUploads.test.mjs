@@ -1,8 +1,47 @@
 import { expect, it, vi } from 'vitest'
 import * as T from 'three'
-import { limitTextureUploads } from '../src/render/gpu'
+import Attributes from 'three/src/renderers/common/Attributes.js'
+import Geometries from 'three/src/renderers/common/Geometries.js'
+import Info from 'three/src/renderers/common/Info.js'
+import { limitTextureUploads, runwayUpload } from '../src/render/gpu'
 import { shadeField } from '../src/env/shade'
 import { plotSize } from '../src/env/stands'
+
+it('prepares forward terrain once and lets Three own later changes and eviction', () => {
+  const backend = {
+    getBufferAttribute: a => a,
+    createAttribute: vi.fn(), createIndexAttribute: vi.fn(),
+    updateAttribute: vi.fn(), destroyAttribute: vi.fn(),
+  }
+  const info = new Info()
+  const attributes = new Attributes(backend, info)
+  const manager = new Geometries(backend, attributes, info)
+  const plane = new T.Group()
+  plane.position.x = 100
+  plane.rotation.y = -Math.PI / 2
+  const upload = runwayUpload({ _geometries: manager }, plane)
+  const geometry = new T.PlaneGeometry(2, 2)
+  geometry.boundingSphere = new T.Sphere(new T.Vector3(98, 0, 0), 1)
+  expect(upload(geometry)).toBe(false)
+  expect(info.memory.geometries).toBe(0)
+  geometry.boundingSphere.radius = 3
+  expect(upload(geometry)).toBe(true)
+  expect(upload(geometry)).toBe(false)
+  const position = geometry.attributes.position
+  const draw = { geometry, material: {}, getAttributes: () => Object.values(geometry.attributes) }
+  position.needsUpdate = true
+  info.render.calls++
+  manager.updateForRender(draw)
+  expect(backend.createAttribute).toHaveBeenCalledTimes(3)
+  expect(backend.createIndexAttribute).toHaveBeenCalledTimes(1)
+  expect(backend.updateAttribute.mock.calls).toEqual([[position]])
+  expect(info.memory.geometries).toBe(1)
+  geometry.dispose()
+  expect(info.memory.geometries).toBe(0)
+  expect(backend.destroyAttribute).toHaveBeenCalledTimes(4)
+  expect(manager.has(geometry)).toBe(false)
+  expect(runwayUpload({}, plane)).toBeUndefined()
+})
 
 // Draw the same pieces through different camera frusta with Three's
 // WebGPU draw list. Substitute only the final upload to a GPU texture.

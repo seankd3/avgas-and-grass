@@ -37,11 +37,29 @@ it('releases only evicted terrain, depth and brush draws while their materials s
   try {
     update(new T.Vector3(0, 20, 0))
     const initial = draws()
+    // A title tick is allowed to prepare only one visible geometry.
+    // Once drained, sleep until another terrain update.
+    const warm = new Set<T.BufferGeometry>()
+    const prepare = vi.fn((geometry: T.BufferGeometry) => {
+      if (warm.has(geometry)) return false
+      warm.add(geometry)
+      return true
+    })
+    update.prepare(prepare)
+    expect(warm.size).toBe(1)
+    for (const _ of initial) update.prepare(prepare)
+    expect(warm).toEqual(new Set(initial.filter(m => m.visible && m.material !== depth).map(m => m.geometry)))
+    prepare.mockClear()
+    update.prepare(prepare)
+    expect(prepare).not.toHaveBeenCalled()
     for (const mesh of initial) mesh.addEventListener('dispose', () => released.push(mesh))
     const disposed = vi.fn()
     for (const m of [land, depth, brush]) m.addEventListener('dispose', disposed)
     update(new T.Vector3(-11180, 75, -4650))
     const remaining = new Set(draws())
+    const again = vi.fn(() => false)
+    update.prepare(again)
+    expect(again).toHaveBeenCalled()
     const gone = initial.filter(mesh => !remaining.has(mesh))
     expect(gone.length).toBeLessThan(initial.length)
     expect(new Set(gone.map(mesh => mesh.material))).toEqual(new Set([land, depth, brush]))

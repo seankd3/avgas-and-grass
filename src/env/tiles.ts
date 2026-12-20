@@ -537,8 +537,22 @@ export function stream(
   // Count outstanding demand, including work beyond the worker limit and
   // finished results not yet attached. Cached off-camera crowns need no work.
   let pendingTiles = 0, pendingGroves = 0
+  let checkUploads = true
+  // Take at most one current mesh per idle frame. Never queue references to
+  // tiles that might be hidden or replaced while the worker is catching up.
+  function prepare(upload: (geometry: T.BufferGeometry) => boolean) {
+    if (!checkUploads) return
+    for (const { pool: { mesh } } of terrainBuckets.values()) {
+      if (mesh.visible && upload(mesh.geometry)) return
+    }
+    for (const plot of brushPlots.children) {
+      if (plot.visible && upload((plot as T.Mesh).geometry)) return
+    }
+    checkUploads = false
+  }
   function update(p: T.Vector3) {
     if (!pendingTiles && !pendingGroves && last.distanceToSquared(p) < 36) return
+    checkUploads = true
     const initial = !Number.isFinite(last.x)
     last.copy(p)
     const budget = performance.now() + (worker ? 0.8 : 1.6)
@@ -729,6 +743,7 @@ export function stream(
     }
   }
   return Object.assign(update, {
+    prepare,
     pendingTiles: () => pendingTiles,
     pendingGroves: () => pendingGroves,
   })

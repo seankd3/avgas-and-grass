@@ -1,8 +1,40 @@
-import { RedIntegerFormat, RGFormat, type DataTexture, type PixelFormatGPU } from 'three'
+import {
+  RedIntegerFormat, RGFormat, Vector3,
+  type BufferAttribute, type BufferGeometry, type DataTexture, type InterleavedBufferAttribute, type Object3D, type PixelFormatGPU,
+} from 'three'
 import { WebGPURenderer } from 'three/webgpu'
+import { AttributeType } from 'three/src/renderers/common/Constants.js'
 import { enableDepthRanges } from './depth'
 
 export type GameRenderer = WebGPURenderer
+
+// The title camera looks across the strip. Terrain arriving behind that
+// camera can still be directly ahead of the pilot. Use Three's own geometry
+// manager so a pool that grows or retires before takeoff frees its buffers
+// in exactly the same way as a pool that has already been drawn.
+export function runwayUpload(renderer: GameRenderer, plane: Object3D) {
+  type Geometries = {
+    has(g: BufferGeometry): boolean
+    initGeometry(g: BufferGeometry): void
+    updateAttribute(a: BufferAttribute | InterleavedBufferAttribute, type: AttributeType): void
+  }
+  // r187 doesn't expose a public equivalent of initTexture for geometry.
+  const buffers = (renderer as unknown as { _geometries?: Geometries })._geometries
+  if (!buffers?.has || !buffers.initGeometry || !buffers.updateAttribute) return
+  const nose = new Vector3(), offset = new Vector3()
+  return (geometry: BufferGeometry) => {
+    if (buffers.has(geometry)) return false
+    const bounds = geometry.boundingSphere
+    if (bounds) {
+      nose.set(0, 0, -1).applyQuaternion(plane.quaternion)
+      if (offset.subVectors(bounds.center, plane.position).dot(nose) < -bounds.radius) return false
+    }
+    buffers.initGeometry(geometry)
+    for (const attribute of Object.values(geometry.attributes)) buffers.updateAttribute(attribute, AttributeType.VERTEX)
+    if (geometry.index) buffers.updateAttribute(geometry.index, AttributeType.INDEX)
+    return true
+  }
+}
 
 export type GpuAdapterMeta = {
   readonly vendor: string

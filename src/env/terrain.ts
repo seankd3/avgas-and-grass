@@ -112,6 +112,7 @@ export function terrain(
   }
 
   return Object.assign(update, {
+    prepare: baseUpdate?.prepare,
     pendingTiles: baseUpdate?.pendingTiles ?? (() => 0),
     pendingGroves: baseUpdate?.pendingGroves ?? (() => 0),
     setAov: import.meta.env.DEV

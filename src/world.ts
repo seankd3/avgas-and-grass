@@ -76,10 +76,11 @@ export function landscape(
     // The title image is already on screen. Drain one ordinary stream
     // budget while waiting for input, without advancing the scene or
     // counting a completed render. The streams stop independently.
-    prepareTitle(camera: T.Camera) {
+    prepareTitle(camera: T.Camera, upload?: (geometry: T.BufferGeometry) => boolean) {
       if (ground.pendingTiles() || ground.pendingGroves()) ground(camera.position)
       if (trees.pendingGroves()) trees.update(light.system.time, camera.position)
       grass.prepare()
+      if (upload) ground.prepare?.(upload)
     },
     update(camera: T.Camera, focus: T.Vector3) {
       // Let wind and water share the fixed-step weather clock. Pausing,

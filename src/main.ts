@@ -3,7 +3,7 @@ import * as T from 'three'
 import { configureCamera } from './render/depth'
 import { createPipeline, defaultQuality, quality } from './render'
 import {
-  createFrameQueue, createWebGPURenderer, getGpuDevice, getGpuLabel, sceneColorFormat, setNativeResolution,
+  createFrameQueue, createWebGPURenderer, getGpuDevice, getGpuLabel, runwayUpload, sceneColorFormat, setNativeResolution,
   watchGpuDevice, type GameRenderer, type GpuFailure,
 } from './render/gpu'
 import type { PostQuality } from './render/post'
@@ -607,6 +607,7 @@ let frozen = false
 // Exact 1:1 native resolution always. Never downscale and never cap DPR.
 const scale = 1
 const gpuTimer = createGpuTimer(renderer, timestampPasses)
+const prepareRunway = runwayUpload(renderer, aircraftModel.root)
 const tryRender = createFrameQueue(getGpuDevice(renderer)!.queue)
 const perfTelemetry = createPerfTelemetry()
 let gpuMs = 0
@@ -1857,7 +1858,7 @@ function frame(now: number) {
     // Let a launch command win before doing any optional scenery work.
     // Pause dialogs and hidden tabs must stay idle.
     const worldStart = performance.now()
-    if (!modal && mode === 'home' && !document.hidden) world.prepareTitle(camera)
+    if (!modal && mode === 'home' && !document.hidden) world.prepareTitle(camera, prepareRunway)
     if (!modal && detailedPerf) {
       const end = performance.now()
       perfTelemetry.recordFrame({

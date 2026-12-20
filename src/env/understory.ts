@@ -75,6 +75,10 @@ export function understory(branches: T.Texture, shadows: T.Texture, scene?: T.Sc
   const vUv = varying(vec2(0), 'vUndUv')
   const vNormal = varying(vec3(0, 1, 0), 'vUndNormal')
 
+  // Only solid debris occludes direct light. Positive U belongs to
+  // transparent willow and grass cards, whose quads would cast rectangles.
+  mat.maskShadowNode = uv().x.lessThanEqual(0)
+  mat.castShadowPositionNode = positionLocal
   mat.positionNode = Fn(() => {
     const pos = positionLocal
     const d = distance(cameraPosition, pos)
@@ -159,24 +163,34 @@ export function understory(branches: T.Texture, shadows: T.Texture, scene?: T.Sc
           gloss.assign(mix(float(36), float(72), round))
           if (rock) If(fade.greaterThan(0), () => {
             const s = float(1).div(clamp(span.mul(1.65), float(0.58), float(3.2)))
-            const q = vWPos.mul(s), qx = dx.mul(s), qy = dy.mul(s)
-            const a = rock.sample(q.zy).depth(float(0)).grad(qx.zy, qy.zy)
-            const b = rock.sample(q.xz).depth(float(0)).grad(qx.xz, qy.xz)
-            const c = rock.sample(q.xy).depth(float(0)).grad(qx.xy, qy.xy)
             const squared = face.mul(face)
             const planes = squared.mul(squared)
             const w = planes.div(dot(planes, vec3(1))).toVar()
-            const mineral = a.ba.mul(w.x).add(b.ba.mul(w.y)).add(c.ba.mul(w.z))
-            const bump = vec3(0, a.g.sub(0.5), a.r.sub(0.5)).mul(w.x)
-              .add(vec3(b.r.sub(0.5), 0, b.g.sub(0.5)).mul(w.y))
-              .add(vec3(c.r.sub(0.5), c.g.sub(0.5), 0).mul(w.z))
-            const tangent = bump.sub(face.mul(dot(face, bump)))
+            // The two frequencies share projection weights but have different
+            // origins, keeping the little chips independent of the slabs.
+            function stratum(scale: Node<'float'>, seed: number) {
+              const q = vWPos.mul(scale).add(seed), qx = dx.mul(scale), qy = dy.mul(scale)
+              const a = rock!.sample(q.zy).depth(float(0)).grad(qx.zy, qy.zy)
+              const b = rock!.sample(q.xz).depth(float(0)).grad(qx.xz, qy.xz)
+              const c = rock!.sample(q.xy).depth(float(0)).grad(qx.xy, qy.xy)
+              const mineral = a.ba.mul(w.x).add(b.ba.mul(w.y)).add(c.ba.mul(w.z))
+              const bump = vec3(0, a.g.sub(0.5), a.r.sub(0.5)).mul(w.x)
+                .add(vec3(b.r.sub(0.5), 0, b.g.sub(0.5)).mul(w.y))
+                .add(vec3(c.r.sub(0.5), c.g.sub(0.5), 0).mul(w.z))
+              return { mineral, bump }
+            }
+            const { mineral, bump } = stratum(s, 0)
+            const chips = stratum(float(2.9), 0.412)
+            const fleck = chips.mineral
+            const relief = bump.add(chips.bump.mul(0.46))
+            const tangent = relief.sub(face.mul(dot(face, relief)))
             face.assign(normalize(face.add(tangent.mul(fade).mul(mix(float(1.8), float(0.82), round)))))
             const cracks = clamp(mineral.x.mul(0.64).add(mineral.y.mul(2.3)).add(0.36), float(0.25), float(1.68))
-            grain.mulAssign(mix(float(1), cracks, fade))
-            const lichen = smoothstep(0.58, 0.78, patina.add(mineral.x.sub(0.5).mul(0.28)))
+            const grit = clamp(fleck.x.mul(0.46).add(fleck.y.mul(1.48)).add(0.55), float(0.56), float(1.42))
+            grain.mulAssign(mix(float(1), cracks.mul(grit), fade))
+            const lichen = smoothstep(0.59, 0.79, patina.add(mineral.x.sub(0.5).mul(0.28)).add(fleck.x.sub(0.5).mul(0.37)))
               .mul(fade).mul(max(float(0), face.y)).mul(float(1).sub(round.mul(0.77)))
-            rgb.assign(mix(rgb, rgb.mul(vec3(1.06, 1.19, 0.62)).add(vec3(0.018, 0.028, 0.005)), lichen))
+            rgb.assign(mix(rgb, rgb.mul(vec3(1.04, 1.12, 0.76)).add(vec3(0.012, 0.018, 0.005)), lichen))
           })
         }).ElseIf(dist.lessThan(65), () => {
           const fade = float(1).sub(smoothstep(25, 65, dist))
@@ -193,12 +207,13 @@ export function understory(branches: T.Texture, shadows: T.Texture, scene?: T.Sc
             grain.mulAssign(float(1).add(cut.mul(fade)))
             rgb.mulAssign(vec3(1.6, 1.28, 1.07))
           }).Else(() => {
-            const scale = vec2(0.21, 3.2)
-            const fiber = field.sample(vUv.mul(scale)).grad(du.mul(scale), dv.mul(scale))
+            const scale = vec2(0.43, 2.2)
+            const warp = vec2(0.05, -0.19).mul(patina)
+            const fiber = field.sample(vUv.mul(scale).add(warp)).grad(du.mul(scale), dv.mul(scale))
             const fine = scale.mul(vec2(3.6, 4.1))
-            const line = field.sample(vUv.mul(fine).add(vec2(0.12, -0.06).mul(fiber.b))).grad(du.mul(fine), dv.mul(fine))
+            const line = field.sample(vUv.mul(fine).add(warp).add(vec2(0.12, -0.06).mul(fiber.b))).grad(du.mul(fine), dv.mul(fine))
             const checks = float(1).sub(smoothstep(0.28, 0.49, line.b))
-            const furrow = fiber.b.sub(0.5).mul(2.2).add(line.b.sub(0.5).mul(1.7)).sub(checks.mul(0.42))
+            const furrow = fiber.b.sub(0.5).mul(1.25).add(line.b.sub(0.5).mul(1.1)).sub(checks.mul(0.30))
             grain.mulAssign(float(1).add(clamp(furrow, float(-0.78), float(0.84)).mul(fade)))
             const exposed = smoothstep(0.43, 0.78, fiber.b.add(face.y.mul(0.11)))
             const wood = mix(vec3(0.68, 0.41, 0.25), vec3(1.56, 1.34, 1.12), exposed)

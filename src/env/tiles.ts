@@ -250,6 +250,7 @@ export function stream(
     }
     const mesh = new T.Mesh(geometry, brushMaterial)
     mesh.name = 'Ground cover plot'
+    mesh.castShadow = true
     mesh.renderOrder = worldOrder.vegetation
     mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false
     mesh.visible = false

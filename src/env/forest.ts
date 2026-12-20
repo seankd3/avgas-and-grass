@@ -1,6 +1,6 @@
 import { worldOrder } from './drawOrder'
 import * as T from 'three'
-import { MeshBasicNodeMaterial, MeshLambertNodeMaterial } from 'three/webgpu'
+import { MeshBasicNodeMaterial, MeshLambertNodeMaterial, type Node } from 'three/webgpu'
 import {
   abs,
   attribute,
@@ -105,6 +105,22 @@ function populate(surface: Surface, obstacles: Obstacle[]) {
   return [...stands.values()]
 }
 
+type TreeBuilder = Parameters<MeshBasicNodeMaterial['setupDiffuseColor']>[0]
+
+// Both materials read the packed stand data in their vertex stage. Three
+// normally multiplies the entire diffuse output by it a second time, which
+// also paints birch bark the colour of autumn leaves.
+function treeDiffuse(builder: TreeBuilder, setup: () => void) {
+  const obj = builder.object as T.InstancedMesh
+  const saved = obj.instanceColor
+  obj.instanceColor = null
+  try {
+    setup()
+  } finally {
+    obj.instanceColor = saved
+  }
+}
+
 /**
  * Pure TSL Octahedral Crown Impostors & Inclined Canopy Sprays.
  * Zero onBeforeCompile hacks; uses unified WeatherTSL for cloud shadows,
@@ -116,18 +132,9 @@ export function crownsMaterial(
   _previousTime?: { value: number },
   wx?: WeatherTSL,
 ) {
-  // crownsMaterial packs species id and shade into instanceColor; prevent NodeMaterial
-  // from multiplying diffuseColor by that packed attribute.
   class CrownNodeMaterial extends MeshBasicNodeMaterial {
-    override setupDiffuseColor(builder: Parameters<MeshBasicNodeMaterial['setupDiffuseColor']>[0]) {
-      const obj = builder.object as T.InstancedMesh
-      const saved = obj.instanceColor
-      obj.instanceColor = null
-      try {
-        super.setupDiffuseColor(builder)
-      } finally {
-        obj.instanceColor = saved
-      }
+    override setupDiffuseColor(builder: TreeBuilder) {
+      treeDiffuse(builder, () => super.setupDiffuseColor(builder))
     }
   }
 
@@ -386,7 +393,13 @@ export function branchMaterial(
   wx?: WeatherTSL,
 ) {
   const ground = !!shade
-  const mat = new MeshLambertNodeMaterial({
+  class BranchNodeMaterial extends MeshLambertNodeMaterial {
+    override setupDiffuseColor(builder: TreeBuilder) {
+      if (ground) super.setupDiffuseColor(builder)
+      else treeDiffuse(builder, () => super.setupDiffuseColor(builder))
+    }
+  }
+  const mat = new BranchNodeMaterial({
     alphaToCoverage: true,
     side: T.DoubleSide,
     fog: true,
@@ -459,7 +472,8 @@ export function branchMaterial(
       const vertical = n.y.sub(dot(up.xz, lateral)).div(max(float(1e-4), up.y))
       normalLocal.assign(vec3(lateral.x, vertical, lateral.y))
       vBarkHeight.assign(offset.y)
-      If(flex.lessThan(float(0)), () => { col.assign(vertexColor().rgb) })
+      const canopyTint = referenceAttribute('instanceColor', 'vec3') as unknown as Node<'vec3'>
+      col.assign(flex.lessThan(0).select(vertexColor().rgb, col.mul(canopyTint)))
       If(flex.greaterThan(float(0)), () => { col.mulAssign(vec3(0.91, 1.09, 1.14)) })
       const reach = length(positionGeometry.xz)
       pos.x.addAssign(pos.y.mul(pos.y).mul(gust).mul(0.026))
@@ -513,11 +527,24 @@ export function branchMaterial(
       // Local metres keep bark scales continuous through tapered segments.
       const grain = vec2(vUv.x.mul(9), vBarkHeight.mul(1.63).add(vUv.x.mul(0.67)))
       const gx = dFdx(grain).mul(0.238), gy = dFdy(grain).mul(0.238)
-      If(vLeaf.lessThan(0.01).and(vUv.x.lessThan(0.25)), () => {
-        const warp = grain.add(vec2(sin(vBarkHeight.mul(5)).mul(0.065), 0))
-        const cell = vec2(0.006, 0.506).add(abs(fract(warp.mul(0.5)).mul(2).sub(1)).mul(0.238))
-        const bark = mapTex.sample(cell).grad(gx, gy).rgb
-        col.assign(vCol.mul(mix(sprig.rgb, bark, float(0.73))).mul(vec3(1.05, 1.14, 1.22)))
+      const rind = vec2(vUv.x.mul(2.5), vBarkHeight.mul(0.32))
+      const rx = dFdx(rind), ry = dFdy(rind)
+      If(vLeaf.lessThan(0.01), () => {
+        If(vUv.x.lessThan(0.25), () => {
+          const warp = grain.add(vec2(sin(vBarkHeight.mul(5)).mul(0.065), 0))
+          const cell = vec2(0.006, 0.506).add(abs(fract(warp.mul(0.5)).mul(2).sub(1)).mul(0.238))
+          const bark = mapTex.sample(cell).grad(gx, gy).rgb
+          col.assign(vCol.mul(mix(sprig.rgb, bark, float(0.73))).mul(vec3(1.05, 1.14, 1.22)))
+        })
+        const ash = dot(col, vec3(0.24, 0.64, 0.12))
+        col.assign(mix(vec3(ash), col, float(0.56)))
+        if (wx) {
+          const fleck = wx.textures.field.sample(rind).grad(rx, ry).b
+          const base = smoothstep(0, 0.94, vBarkHeight.add(fleck.sub(0.5).mul(0.64)))
+          const moss = smoothstep(0.56, 0.74, fleck).mul(float(0.88).sub(base.mul(0.44)))
+          col.assign(mix(col, col.mul(vec3(0.77, 1.06, 0.69)).add(vec3(0.028, 0.035, 0.015)), moss)
+            .mul(base.mul(0.57).add(0.43)))
+        }
       })
       alpha.assign(sprig.a.mul(float(1.3).sub(sprig.a.mul(0.3))).mul(mix(float(1), spray, step(float(0.01), vLeaf))).mul(fadeAlpha))
       discardHashedAlpha(alpha, 0.32, 0.62)

@@ -2,11 +2,12 @@
 // Repeatable performance benchmark harness for Gravel & Gasoline.
 // Measures flight (60 s), cockpit look-around (15 s) and walk (30 s) scenarios
 // with frame-interval histograms, main-thread time, per-pass GPU time
-// (EXT_disjoint_timer_query_webgl2), draw calls, triangles, GC pauses, and long tasks.
+// on legacy WebGL or resolved frame timings on WebGPU, draw calls, triangles, GC and long tasks.
 // Supports interleaved ABBA comparisons (--compare <baseUrl> <candUrl>) and
 // V8 CPU profiling (--profile).
 
-import { chromium } from 'playwright'
+import { captureFrame, instrumentedUrl, launch } from '../capture/webgpu.mjs'
+import { fpsStats, round2, stats } from './stats.mjs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pilotScript } from '../../tests/browser-pilot.mjs'
@@ -76,27 +77,6 @@ function parseArgs(argv) {
     }
   }
   return opts
-}
-
-function stats(arr) {
-  if (!arr.length) return { n: 0, mean: 0, p10: 0, p50: 0, p90: 0, p95: 0, p99: 0, max: 0 }
-  const s = [...arr].sort((a, b) => a - b)
-  const at = (q) => s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))]
-  const sum = s.reduce((a, b) => a + b, 0)
-  return {
-    n: s.length,
-    mean: round2(sum / s.length),
-    p10: round2(at(0.1)),
-    p50: round2(at(0.5)),
-    p90: round2(at(0.9)),
-    p95: round2(at(0.95)),
-    p99: round2(at(0.99)),
-    max: round2(s[s.length - 1]),
-  }
-}
-
-function round2(n) {
-  return Math.round(n * 100) / 100
 }
 
 function histogram(intervals) {
@@ -206,7 +186,6 @@ async function startGcTrace(cdp) {
 }
 
 function summarizeRaw(raw, gc, profileSummary) {
-  const fpsSamples = raw.frameIntervals.filter((d) => d > 0).map((d) => 1000 / d)
   const nativeW = Math.round(raw.viewport.width * raw.dpr)
   const nativeH = Math.round(raw.viewport.height * raw.dpr)
   const effectiveScale =
@@ -236,11 +215,11 @@ function summarizeRaw(raw, gc, profileSummary) {
     rendererInfo: raw.rendererInfo,
     drawingBuffer: `${raw.drawingBuffer.width}x${raw.drawingBuffer.height}`,
     effectiveScale,
-    fps: stats(fpsSamples),
+    fps: fpsStats(raw),
     frameMs: stats(raw.frameIntervals),
     frameHist: histogram(raw.frameIntervals),
     cpuMs: stats(raw.cpuMs),
-    gpuMs: stats(raw.totalGpuMs),
+    gpuMs: raw.totalGpuMs.length ? stats(raw.totalGpuMs) : null,
     passGpuMs: passGpu,
     calls: stats(raw.calls),
     tris: stats(raw.tris),
@@ -294,7 +273,9 @@ async function runScenario(page, cdp, name, opts, action, shotPath) {
     profileSummary = summarizeProfile(profile)
   }
   const gc = await stopGc()
-  if (shotPath) {
+  if (shotPath && await page.evaluate(() => !!window.__gg?.renderer?.isWebGPURenderer && !!window.__gg.state)) {
+    await captureFrame(page, shotPath)
+  } else if (shotPath) {
     const dataUrl = await page.evaluate(() => window.__perfGrabCanvas?.())
     if (dataUrl && dataUrl.startsWith('data:image/png;base64,')) {
       await writeFile(shotPath, Buffer.from(dataUrl.slice('data:image/png;base64,'.length), 'base64'))
@@ -306,20 +287,10 @@ async function runScenario(page, cdp, name, opts, action, shotPath) {
 }
 
 async function runSuite(url, opts, tag) {
-  const browser = await chromium.launch({
-    executablePath: opts.chrome,
-    args: [
-      '--enable-unsafe-webgpu',
-      '--enable-features=Vulkan,WebGPU',
-      '--use-gl=angle',
-      '--use-angle=vulkan',
-      '--disable-vulkan-surface',
-      '--enable-gpu',
-      '--ignore-gpu-blocklist',
-      '--enable-precise-memory-info',
-      '--autoplay-policy=no-user-gesture-required',
-    ],
-  })
+  const browser = await launch(opts.chrome, [
+    '--enable-precise-memory-info',
+    '--autoplay-policy=no-user-gesture-required',
+  ])
   const results = {}
   const errors = []
   try {
@@ -343,7 +314,7 @@ async function runSuite(url, opts, tag) {
       if (opts.cpuThrottle > 1) {
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
       }
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 })
+      await page.goto(instrumentedUrl(url), { waitUntil: 'domcontentloaded', timeout: 120000 })
       await page.waitForSelector('#loading', { state: 'hidden', timeout: 120000 })
       if (!await page.evaluate(() => !!window.__gg?.ready)) await page.waitForTimeout(800)
       if (opts.cpuThrottle > 1) {
@@ -482,7 +453,8 @@ function printScenario(name, r) {
   console.log(`  Frame ms   p50=${r.frameMs.p50}  p95=${r.frameMs.p95}  p99=${r.frameMs.p99}  max=${r.frameMs.max}`)
   console.log(`  Histogram  ${Object.entries(r.frameHist).map(([k, v]) => `${k}:${v}`).join('  ')}`)
   console.log(`  Main CPU   p50=${r.cpuMs.p50}ms  p95=${r.cpuMs.p95}ms  p99=${r.cpuMs.p99}ms  max=${r.cpuMs.max}ms  mean=${r.cpuMs.mean}ms`)
-  console.log(`  GPU total  p50=${r.gpuMs.p50}ms  p95=${r.gpuMs.p95}ms  mean=${r.gpuMs.mean}ms (n=${r.gpuMs.n})`)
+  if (r.gpuMs) console.log(`  GPU total  p50=${r.gpuMs.p50}ms  p95=${r.gpuMs.p95}ms  mean=${r.gpuMs.mean}ms (n=${r.gpuMs.n})`)
+  else console.log('  GPU total  unavailable (no timestamp samples)')
   const passLine = Object.entries(r.passGpuMs)
     .map(([k, v]) => `${k}=${v.p50}/${v.mean}ms`)
     .join('  ')
@@ -491,7 +463,7 @@ function printScenario(name, r) {
     .map(([k, v]) => `${k}=${v.p50}`)
     .join('  ')
   console.log(`  Draws      p50=${r.calls.p50} (inst=${r.instancedCalls.p50})  tris=${Math.round(r.tris.p50).toLocaleString()}  progs=${r.programSwitches.p50} (uniq=${r.uniquePrograms.p50})`)
-  console.log(`  Pass calls ${callLine}`)
+  if (callLine) console.log(`  Pass calls ${callLine}`)
   console.log(`  Uploads    tex=${r.texUploads.p50}/f (max ${r.texUploads.max})  buf=${r.bufUploads.p50}/f (max ${r.bufUploads.max})  copyFB=${r.copyFbCalls.p50}/f  audioParams=${r.audioParamCalls?.p50 ?? 0}/f (${r.audioState})`)
   console.log(`  GC         count=${r.gc.count} (major=${r.gc.majorCount}, minor=${r.gc.minorCount})  total=${r.gc.totalMs}ms  p95=${r.gc.p95}ms  max=${r.gc.max}ms`)
   console.log(`  LongTasks  count=${r.longTasks.count}  total=${r.longTasks.totalMs}ms  max=${r.longTasks.maxMs}ms`)
@@ -511,7 +483,7 @@ function printScenario(name, r) {
 
 function avgMetric(runs, scenario, getter) {
   const vals = runs.map((r) => getter(r.results[scenario])).filter((v) => typeof v === 'number' && !Number.isNaN(v))
-  return vals.length ? round2(vals.reduce((a, b) => a + b, 0) / vals.length) : 0
+  return vals.length ? round2(vals.reduce((a, b) => a + b, 0) / vals.length) : null
 }
 
 function printComparison(baseRuns, candRuns, scenarios) {
@@ -519,6 +491,7 @@ function printComparison(baseRuns, candRuns, scenarios) {
   for (const sc of scenarios) {
     console.log(`\n--- ${sc.toUpperCase()} (n=${baseRuns.length} vs ${candRuns.length}) ---`)
     const rows = [
+      ['FPS mean', (r) => r.fps.mean, true],
       ['FPS p50', (r) => r.fps.p50, true],
       ['FPS p10', (r) => r.fps.p10, true],
       ['Frame p50 (ms)', (r) => r.frameMs.p50, false],
@@ -526,8 +499,8 @@ function printComparison(baseRuns, candRuns, scenarios) {
       ['CPU p50 (ms)', (r) => r.cpuMs.p50, false],
       ['CPU p95 (ms)', (r) => r.cpuMs.p95, false],
       ['CPU mean (ms)', (r) => r.cpuMs.mean, false],
-      ['GPU p50 (ms)', (r) => r.gpuMs.p50, false],
-      ['GPU mean (ms)', (r) => r.gpuMs.mean, false],
+      ['GPU p50 (ms)', (r) => r.gpuMs?.p50, false],
+      ['GPU mean (ms)', (r) => r.gpuMs?.mean, false],
       ['Draw calls p50', (r) => r.calls.p50, false],
       ['Triangles p50', (r) => r.tris.p50, false],
       ['Prog switches', (r) => r.programSwitches.p50, false],
@@ -540,6 +513,10 @@ function printComparison(baseRuns, candRuns, scenarios) {
     for (const [label, fn, higherBetter] of rows) {
       const b = avgMetric(baseRuns, sc, fn)
       const c = avgMetric(candRuns, sc, fn)
+      if (b === null || c === null) {
+        console.log(`  ${label.padEnd(16)} unavailable`)
+        continue
+      }
       const diff = round2(c - b)
       const pct = b ? round2(((c - b) / b) * 100) : 0
       const sign = diff > 0 ? '+' : ''

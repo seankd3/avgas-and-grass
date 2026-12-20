@@ -3,7 +3,7 @@
 import { writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 
-export const launch = (executablePath = process.env.CHROME ?? '/usr/lib/chromium/chromium') => chromium.launch({
+export const launch = (executablePath = process.env.CHROME ?? '/usr/lib/chromium/chromium', extraArgs = []) => chromium.launch({
   executablePath,
   args: [
     '--enable-unsafe-webgpu',
@@ -13,15 +13,21 @@ export const launch = (executablePath = process.env.CHROME ?? '/usr/lib/chromium
     '--disable-vulkan-surface',
     '--enable-gpu',
     '--ignore-gpu-blocklist',
+    ...extraArgs,
   ],
 })
 
-// Production exposes the stage only with the perf flag. Do not let
-// captures touch the scene while the renderer still owns it for warm-up.
-export async function openGame(page, address) {
+// Production exposes the stage only with the perf flag. Preserve an
+// explicit ?perf=frames when measuring without GPU timestamp readback.
+export function instrumentedUrl(address) {
   const url = new URL(address)
   if (!url.searchParams.has('perf')) url.searchParams.set('perf', 'gpu')
-  await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 180000 })
+  return url.href
+}
+
+// Do not let captures touch the scene while the renderer still owns it for warm-up.
+export async function openGame(page, address) {
+  await page.goto(instrumentedUrl(address), { waitUntil: 'domcontentloaded', timeout: 180000 })
   await page.waitForFunction(() => window.__gg?.stage && document.getElementById('loading')?.hidden !== false,
     undefined, { timeout: 180000 })
 }

@@ -564,10 +564,6 @@ function installPerf() {
           } else if (gpuCanvas) {
             state.drawingBuffer.width = gpuCanvas.width
             state.drawingBuffer.height = gpuCanvas.height
-            const ggPerf = window.__gg?.perf?.()
-            if (ggPerf && typeof ggPerf.gpuMs === 'number' && ggPerf.gpuMs > 0) {
-              state.totalGpuMs.push(ggPerf.gpuMs)
-            }
           }
           if (++heapEvery % 15 === 0 && performance.memory) {
             state.heapSamples.push(performance.memory.usedJSHeapSize / 1e6)
@@ -583,6 +579,9 @@ function installPerf() {
       state = makeState()
       state.rendererInfo = info
       state.label = label
+      // The live HUD returns the same smoothed value for two seconds.
+      // Only the stage recorder sees the individual GPU query results.
+      if (gpuActive) window.__gg?.stage?.record?.(true)
       state.recording = true
       state.startTime = performance.now()
       lastRaf = 0
@@ -591,10 +590,15 @@ function installPerf() {
     },
     stop() {
       state.recording = false
+      const durationMs = performance.now() - state.startTime
+      if (gpuActive) {
+        const samples = window.__gg?.stage?.record?.(false)
+        state.totalGpuMs = samples?.gpuMs ?? []
+      }
       if (performance.memory) state.heapSamples.push(performance.memory.usedJSHeapSize / 1e6)
       return {
         label: state.label,
-        durationMs: Math.round(performance.now() - state.startTime),
+        durationMs,
         rendererInfo: state.rendererInfo,
         dpr: window.devicePixelRatio,
         viewport: { width: window.innerWidth, height: window.innerHeight },

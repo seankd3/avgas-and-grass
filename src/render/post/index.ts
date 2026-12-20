@@ -518,16 +518,19 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
     }
   }
 
-  async function precompile() {
-    if (!renderer.compileAsync) return
+  async function precompile(signal?: AbortSignal) {
+    if (!renderer.compileAsync || signal?.aborted) return
     const prevTarget = renderer.getRenderTarget?.() ?? null
     try {
       renderer.setRenderTarget(contact)
       await renderer.compileAsync(aoQuad, aoQuad.camera)
+      if (signal?.aborted) return
       renderer.setRenderTarget(close)
       await renderer.compileAsync(brightQuad, brightQuad.camera)
+      if (signal?.aborted) return
       renderer.setRenderTarget(wide)
       await renderer.compileAsync(blurQuad, blurQuad.camera)
+      if (signal?.aborted) return
       renderer.setRenderTarget(null)
       await renderer.compileAsync(finishQuad, finishQuad.camera)
     } finally {

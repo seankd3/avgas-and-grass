@@ -67,15 +67,15 @@ const $ = (id: string) => document.getElementById(id)!
 const canvas = $('view') as HTMLCanvasElement
 const loading = $('loading')
 let raf = 0
-let graphicsFailed = false
+const graphics = new AbortController()
 let unwatchDevice: (() => void) | undefined
 if (carried.sound && !(carried.sound instanceof Sound)) (carried.sound as { stop?: () => void }).stop?.()
 const sound = carried.sound instanceof Sound ? carried.sound : new Sound()
 function loadingStage(text: string) {
-  if (!graphicsFailed) loading.textContent = text
+  if (!graphics.signal.aborted) loading.textContent = text
 }
 function graphicsFailure(reason: GpuFailure) {
-  graphicsFailed = true
+  graphics.abort()
   cancelAnimationFrame(raf)
   loading.hidden = false
   loading.setAttribute('role', 'alert')
@@ -591,7 +591,7 @@ function timedRender() {
   }
 }
 function resize() {
-  if (graphicsFailed) return
+  if (graphics.signal.aborted) return
   frozen = false
   setNativeResolution(renderer, innerWidth, innerHeight, devicePixelRatio)
   pipeline.resize(1)
@@ -639,7 +639,7 @@ function setMode(next: Mode) {
   visible('bearing', mode === 'flight')
   $('tire').textContent = p.wheels + ' tires'
   selectButton()
-  if (next !== 'home' && !graphicsFailed) sound.start()
+  if (next !== 'home' && !graphics.signal.aborted) sound.start()
 }
 // The menu footer: the career's local time and the weather outside.
 const skyNames: Record<string, string> = { clear: 'CLEAR', overcast: 'OVERCAST', drizzle: 'DRIZZLE', rain: 'RAIN', snow: 'SNOW', freezingFog: 'FREEZING FOG' }
@@ -1791,7 +1791,7 @@ function engineSound(): EngineOutput {
   return engineOut
 }
 function frame(now: number) {
-  if (graphicsFailed) return
+  if (graphics.signal.aborted) return
   const frameStart = performance.now()
   const rawCallbackDelay = frameStart - now
   callbackDelayMs += (rawCallbackDelay - callbackDelayMs) * 0.05
@@ -2209,7 +2209,7 @@ if (import.meta.env.DEV || detailedPerf)
 // ── end inspection handle ──
 if (!live || !(restore(carried.game) || fromReload())) home()
 nav.setJob(from, p.destination)
-if (!carried.scene && !graphicsFailed) {
+if (!carried.scene && !graphics.signal.aborted) {
   aircraftModel.pose(p, systems.read, 0, false, false)
   const initialFocus = new T.Vector3(p.x, p.y, p.z)
   camera.position.set(p.x + 2, p.y + 1.5, p.z + 4)
@@ -2219,9 +2219,9 @@ if (!carried.scene && !graphicsFailed) {
   // Three changes scene layers and render targets during compilation.
   // Finish that work before gameplay can take ownership of the renderer.
   try {
-    await pipeline.precompile(camera, loadingStage)
+    await pipeline.precompile(camera, loadingStage, graphics.signal)
   } catch (error) {
-    if (!graphicsFailed) console.warn('Shader warm-up failed. Retrying on first draw.', error)
+    if (!graphics.signal.aborted) console.warn('Shader warm-up failed. Retrying on first draw.', error)
   }
 }
 // Release consumed HMR carry-over references so replaced worlds, scenes,
@@ -2229,10 +2229,10 @@ if (!carried.scene && !graphicsFailed) {
 for (const key of Object.keys(carried)) delete (carried as Record<string, unknown>)[key]
 // Keep the loading screen over the canvas until the first draw is submitted.
 // A cold WebGPU pipeline can take several refreshes to build on the first frame.
-if (!graphicsFailed) raf = requestAnimationFrame((now) => {
+if (!graphics.signal.aborted) raf = requestAnimationFrame((now) => {
   try {
     frame(now)
-    if (!graphicsFailed) loading.hidden = true
+    if (!graphics.signal.aborted) loading.hidden = true
   } catch (error) {
     loadingStage('The first frame failed to render. Restart the game to retry.')
     throw error

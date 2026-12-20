@@ -393,6 +393,8 @@ it('precompile warms exterior, cockpit and post targets and restores scene layer
   prop.visible = exhaust.visible = false
   prop.userData.precompile = 'both'
   exhaust.userData.precompile = 'exterior'
+  let cancelAfter = -1
+  let device = new AbortController()
   let rejectMask = false
   let target: unknown = null
   const renderer = {
@@ -429,6 +431,7 @@ it('precompile warms exterior, cockpit and post targets and restores scene layer
         }
       }
       calls.push(target ? 'rt' : 'null')
+      if (calls.length === cancelAfter) device.abort()
     },
   } as unknown as WebGPURenderer
   const scene = new T.Scene()
@@ -448,6 +451,20 @@ it('precompile warms exterior, cockpit and post targets and restores scene layer
   expect(calls).toEqual(['rt', 'rt', 'rt', 'rt', 'rt', 'rt', 'null'])
   expect(prop.visible).toBe(false)
   expect(exhaust.visible).toBe(false)
+  // Fail before any GPU work, between world passes and during post.
+  for (cancelAfter = 0; cancelAfter < 7; cancelAfter++) {
+    device = new AbortController()
+    calls.length = 0
+    await pipeline.precompile(camera, () => {
+      if (!cancelAfter) queueMicrotask(() => device.abort())
+    }, device.signal)
+    expect(calls).toHaveLength(cancelAfter)
+    expect(target).toBeNull()
+    expect(scene.overrideMaterial).toBeNull()
+    expect(renderer.shadowMap.enabled).toBe(true)
+    expect(aircraft.layers.mask).toBe(1)
+    expect(tree.visible || glove.visible || prop.visible || exhaust.visible).toBe(false)
+  }
   rejectMask = true
   await expect(pipeline.precompile(camera)).rejects.toThrow('mask compilation failed')
   expect(tree.visible || glove.visible).toBe(false)

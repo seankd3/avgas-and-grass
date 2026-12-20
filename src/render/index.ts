@@ -525,8 +525,13 @@ export function createPipeline(
   // A different light and clipping range are used inside the cockpit.
   // Prepare both variants while the world is loading so the first view
   // change cannot block simulation on compiling the whole airframe.
-  async function precompile(camera: T.PerspectiveCamera, onStage?: (name: string) => void) {
-    if (!renderer.compileAsync) return
+  async function precompile(camera: T.PerspectiveCamera, onStage?: (name: string) => void, signal?: AbortSignal) {
+    if (!renderer.compileAsync || signal?.aborted) return
+    onStage?.('Preparing the valley…')
+    // Deliver device notifications queued during world creation before
+    // Three starts submitting texture uploads and compiling the scene.
+    if (signal) await new Promise<void>(resolve => setTimeout(resolve, 0))
+    if (signal?.aborted) return
     const target = renderer.getRenderTarget()
     const background = scene.background
     const nearVisible = nearSun.visible
@@ -540,7 +545,6 @@ export function createPipeline(
     try {
       renderer.setRenderTarget(post?.world ?? null)
       nearSun.visible = false
-      onStage?.('Preparing the valley…')
       // A parked view can miss the close trees and the pilot's hands.
       // Include one representative even when it falls outside the lens.
       scene.traverse((node) => {
@@ -552,7 +556,9 @@ export function createPipeline(
         node.frustumCulled = false
       })
       await renderer.compileAsync(scene, outside)
+      if (signal?.aborted) return
       onStage?.('Lighting the cockpit…')
+      if (signal?.aborted) return
       for (const { node, visible, phase } of variants) node.visible = visible || phase !== 'exterior'
       aircraft.traverse(moveToCabin)
       scene.background = null
@@ -570,6 +576,7 @@ export function createPipeline(
         scene.overrideMaterial = depthMaskMat
         renderer.shadowMap.enabled = false
         await renderer.compileAsync(scene, lens)
+        if (signal?.aborted) return
         scene.overrideMaterial = override
         renderer.shadowMap.enabled = shadows
       }
@@ -589,8 +596,9 @@ export function createPipeline(
       scene.background = background
       renderer.setRenderTarget(target)
     }
+    if (signal?.aborted) return
     onStage?.('Preparing the view…')
-    await post?.precompile()
+    await post?.precompile(signal)
   }
 
   function worldInfo() {

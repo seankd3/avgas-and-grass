@@ -70,6 +70,19 @@ it.each([true, false])('keeps water derivatives uniform and shares samples with 
   expect(main.slice(firstBranch)).not.toMatch(derivative)
   expect(shader).not.toMatch(/\btextureSample(?:Bias|Compare)?\s*\(/)
   expect(main.includes('vWatAir')).toBe(weather)
+  // Interpolate the bed slope in spare projection Z. Wind is uniform.
+  expect(main.match(/@location\([^)]*\)\s+vWat/g)).toHaveLength(weather ? 5 : 4)
+  expect(main).toContain('smoothstep( 0.012, 0.16, vWatMirror.z )')
+  expect(main).not.toMatch(/vWatWind|vWatFall/)
+  // Check the emitted branches. A lazy TSL sample can otherwise move out
+  // of its guard even while the total number of texture sites stays fixed.
+  const common = main.slice(0, firstBranch)
+  expect(common).toContain('vWatChannel.w < 0.0')
+  expect(common).toContain('< 64.0')
+  expect(common).toContain('vWatChannel.z > 0.0')
+  expect(common).not.toMatch(/\btexture(?:Load|Sample)/)
+  expect(main).toMatch(/if \([^\n]*!= 0\.0[^\n]*\{\s*\w+ = textureSampleGrad\([^\n]*\.zw\.y/)
+  expect(main).toMatch(/if \([^\n]*> 0\.0[^\n]*\|\|[^\n]*vWatChannel\.z < 0\.65[^\n]*\{\s*\w+ = textureSampleGrad\([^\n]*61\.0/)
   // Only the depth pass discards. Both passes reserve the same 13 m
   // radius for the wreck, including in otherwise opaque deep water.
   expect(main).not.toContain('discard;')

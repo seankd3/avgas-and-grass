@@ -124,7 +124,7 @@ try {
         device.queue.submit([encoder.finish()])
         await read.mapAsync(GPUMapMode.READ)
         const data = new Uint8Array(read.getMappedRange())
-        let sum = 0, squares = 0, changed = 0, flash = 0, violet = 0
+        let sum = 0, squares = 0, changed = 0, flash = 0, shimmer = 0, violet = 0
         for (let y = 0, i = 0; y < height; y++) {
           for (let x = 0, p = y * bytesPerRow; x < width; x++, i++, p += 4) {
             const r = data[p + (blueFirst ? 2 : 0)], g = data[p + 1], b = data[p + (blueFirst ? 0 : 2)]
@@ -136,6 +136,7 @@ try {
             const before = earlier[i] - previous[i]
             if (rows.length && Math.abs(delta) > 25) changed++
             // Count pixels that went bright then dark (or the reverse).
+            if (rows.length > 1 && ((delta > 12 && before > 12) || (delta < -12 && before < -12))) shimmer++
             if (rows.length > 1 && ((delta > 48 && before > 48) || (delta < -48 && before < -48))) flash++
             earlier[i] = previous[i]
             previous[i] = luma
@@ -143,7 +144,7 @@ try {
         }
         read.unmap()
         const mean = sum / count
-        rows.push({ mean, contrast: Math.sqrt(squares / count - mean * mean), changed, flash, violet })
+        rows.push({ mean, contrast: Math.sqrt(squares / count - mean * mean), changed, flash, shimmer, violet })
         window.sampleIndex++
       }
     } finally {
@@ -290,6 +291,35 @@ try {
   console.log('Riverbank samples', { violet, pixels: shore.width * shore.height })
   assert.ok(shore.rows.every(r => r.contrast > 12 && r.mean > 10), 'Empty riverbank')
   assert.ok(violet < shore.width * shore.height * 0.005, 'Normal map visible along the shoreline')
+
+  // Low across the rapids, the reflected bank used to sparkle at every
+  // crest. Advance the water one frame per read, independent of GPU stalls.
+  await page.evaluate(() => {
+    const { stage, world } = window.__gg
+    window.sampleIndex = 0
+    stage.lock({
+      mode: 'flight', cockpit: false, hour: 38, preset: 'clear', gaze: [0, 0.01, 84], fixedDt: 1 / 60,
+      holdPlane(p) {
+        Object.assign(p, { x: 149, y: 16.5, z: -1908, heading: 0, roll: 0, pitch: 0, speed: 30, vy: 0, crash: false, ground: false })
+        world.weather.time = 40 + window.sampleIndex / 60
+      },
+      afterCamera(c) {
+        c.position.set(155, 6.5, -1920)
+        c.rotation.set(-0.07, 0.13, 0, 'YXZ')
+        c.updateMatrixWorld()
+      },
+    })
+  })
+  await waitForScene(page, { warmup: 24 })
+  const rapids = await page.evaluate(sampleSurface, 8)
+  await writeFile('artifacts/rapids.json', JSON.stringify(rapids))
+  const crossings = rapids.rows.slice(2)
+  const shimmer = crossings.reduce((n, row) => n + row.shimmer, 0) / crossings.length
+  const flowing = Math.min(...crossings.map(row => row.changed))
+  console.log('River reflections', { shimmer, flowing, pixels: rapids.width * rapids.height })
+  assert.ok(crossings.every(r => r.contrast > 12 && r.mean > 10), 'Empty rapids')
+  assert.ok(flowing > rapids.width * rapids.height * 0.00005, 'Water stopped moving')
+  assert.ok(shimmer < rapids.width * rapids.height * 0.00044, 'Rapidly reversing river reflections')
 
   // Stand on the shaded side of a granite block. Read both images from
   // the same pose, changing only the ground-cover shadow casters.

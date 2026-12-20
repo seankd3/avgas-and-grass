@@ -152,9 +152,9 @@ export function createWaterMaterial(params: WaterTSLParams) {
   const vWorld = varying(vec3(0), 'vWatWorld')
   const vMirror = varying(vec4(0), 'vWatMirror')
   const vChannel = varying(vec4(0), 'vWatChannel')
-  const vWind = varying(vec2(0), 'vWatWind')
   const vFlags = varying(vec4(0), 'vWatFlags') // (frozen, stage, tributary, lake)
-  const vFall = varying(float(0), 'vWatFall')
+  // Reflection uses only XY and W. Carry the bed slope in its unused Z.
+  const vFall = vMirror.z
 
   // Helper: project 2D world point into flow/wind frame
   const along = Fn(([p, axis]: [Vec2Node, Vec2Node]) => {
@@ -177,8 +177,11 @@ export function createWaterMaterial(params: WaterTSLParams) {
     velocity: Vec2Node,
     { offset, blend }: ReturnType<typeof parcelCycle>,
   ) => {
-    const a = texNode.sample(p.sub(velocity.mul(offset.x))).grad(dx, dy)
-    const b = texNode.sample(p.sub(velocity.mul(offset.y)).add(0.37)).grad(dx, dy)
+    // The two phases move independently but have the same footprint.
+    const gradX = dx.toVar()
+    const gradY = dy.toVar()
+    const a = texNode.sample(p.sub(velocity.mul(offset.x))).grad(gradX, gradY)
+    const b = texNode.sample(p.sub(velocity.mul(offset.y)).add(0.37)).grad(gradX, gradY)
     return a.sub(0.5).mul(blend.x).add(b.sub(0.5).mul(blend.y))
   }
 
@@ -250,11 +253,10 @@ export function createWaterMaterial(params: WaterTSLParams) {
     })
 
     vWorld.assign(world)
-    vMirror.assign(uTextureMatrix.mul(vec4(world.x, world.y, world.z, float(1))))
+    const projected = uTextureMatrix.mul(vec4(world, float(1)))
+    vMirror.assign(vec4(projected.xy, fall, projected.w))
     vChannel.assign(vec4(flow.x, flow.y, flow.z.add(stage), flow.w))
-    vWind.assign(uWindMean)
     vFlags.assign(vec4(frozen, stage, tributary, lake))
-    vFall.assign(fall)
     return world
   })()
 
@@ -288,8 +290,11 @@ export function createWaterMaterial(params: WaterTSLParams) {
     const nrm = vec3(0, 1, 0).toVar()
     const rock = vec3(0.2).toVar()
     If(uPebblesReady.greaterThan(float(0.5)), () => {
-      const tangent = stoneNormalTex.sample(uvS).grad(dx.mul(scale), dy.mul(scale)).xyz.mul(2).sub(1)
-      nrm.assign(normalize(vec3(tangent.x, tangent.z, tangent.y.negate())))
+      // Normal relief affects only the direct term, never the rock colour.
+      If(beamVal.mul(lightVec.w).notEqual(0), () => {
+        const tangent = stoneNormalTex.sample(uvS).grad(dx.mul(scale), dy.mul(scale)).xyz.mul(2).sub(1)
+        nrm.assign(normalize(vec3(tangent.x, tangent.z, tangent.y.negate())))
+      })
       rock.assign(stone.rgb)
     }).Else(() => {
       nrm.assign(normalize(vec3(stone.b.sub(0.5), float(0.72), float(0.5).sub(stone.a))))
@@ -321,11 +326,6 @@ export function createWaterMaterial(params: WaterTSLParams) {
     const skyLight = params.wx
       ? min(vec3(1), params.wx.uniforms.light.rgb.add(params.wx.uniforms.solarScale.mul(0.26)))
       : vec3(1)
-    const beam = uDirect.toVar()
-    if (params.wx) {
-      If(uDirect.greaterThan(0), () => { beam.mulAssign(params.wx!.cloudDirect(vWorld)) })
-    }
-
     const eye = cameraPosition.sub(vWorld)
     const dist = length(eye).toVar()
     const view = eye.div(max(float(0.001), dist))
@@ -334,8 +334,24 @@ export function createWaterMaterial(params: WaterTSLParams) {
     const tributary = vFlags.z
     const lake = vFlags.w
 
-    const reach = fieldTex.sample(vWorld.xz.div(156)).grad(pDx.div(156), pDy.div(156)).toVar()
-    const knots = length(vWind).mul(1.94384)
+    // Dry triangles and the fully faded gravel apron still write depth.
+    // Neither needs a colour or shadow sample.
+    const shoreVisible = vChannel.w.lessThan(0).and(dist.lessThan(64))
+    const waterVisible = vChannel.w.greaterThanEqual(0).and(depth.greaterThan(0))
+    const reach = vec4(0).toVar()
+    const beam = uDirect.toVar()
+    If(shoreVisible.or(waterVisible), () => {
+      reach.assign(fieldTex.sample(vWorld.xz.div(156)).grad(pDx.div(156), pDy.div(156)))
+      const wx = params.wx
+      if (wx) {
+        // cloudDirect fades to unit transmission at and below the horizon.
+        If(uDirect.greaterThan(0).and(wx.uniforms.sun.y.greaterThan(0)), () => {
+          beam.mulAssign(wx.cloudDirect(vWorld))
+        })
+      }
+    })
+    // Wind is uniform over this mesh. No interpolation is needed.
+    const knots = length(uWindMean).mul(1.94384)
     const swash = (current: FloatNode) => max(smoothstep(float(2), float(18), knots), current.mul(0.78))
       .mul(float(1).sub(smoothstep(float(0), float(0.5), frozen)))
       .mul(float(0.54).add(sin(uTime.mul(2.65).add(reach.b.mul(14))).mul(0.46)))
@@ -344,7 +360,7 @@ export function createWaterMaterial(params: WaterTSLParams) {
     const wxReflW = float(0).toVar()
     const wxReflCol = vec3(0).toVar()
 
-    If(vChannel.w.lessThan(float(0)), () => {
+    If(shoreVisible, () => {
       // Wet gravel shoreline apron decal
       const sw = swash(smoothstep(float(0.28), float(1.9), length(vChannel.xy.mul(uDischarge))))
       const wet = float(1).sub(smoothstep(float(0.02), float(0.46).add(min(float(0.02), depthPixel.mul(0.5))), vWorld.y.sub(stage).add(reach.b.sub(0.5).mul(0.34)).sub(sw.mul(0.14))))
@@ -353,13 +369,11 @@ export function createWaterMaterial(params: WaterTSLParams) {
         const shore = gravelBed(vWorld.xz, pDx, pDy, vec4(uSun, float(1)), beam).mul(mix(float(1.43), float(0.74), wet))
         outCol.assign(vec4(shore.mul(skyLight), alpha))
       })
-    }).ElseIf(frozen.greaterThan(float(0.5)), () => {
+    }).ElseIf(waterVisible.and(frozen.greaterThan(float(0.5))), () => {
       // Winter frozen alpine lake surface
       const frost = mix(vec3(0.24, 0.37, 0.43), vec3(0.63, 0.74, 0.77), smoothstep(float(0.27), float(0.72), reach.r))
       outCol.assign(vec4(frost.mul(skyLight).mul(float(0.47).add(beam.mul(0.53))), smoothstep(float(0), float(0.06), depth)))
-    }).ElseIf(depth.greaterThan(0), () => {
-      // Dry parts of shoreline triangles keep zero alpha and still write
-      // the same depth. No reflection, current or bed samples are visible.
+    }).ElseIf(waterVisible, () => {
       const p = vWorld.xz
       const dPos = depth
       const velocity = vChannel.xy.mul(uDischarge).toVar()
@@ -375,14 +389,27 @@ export function createWaterMaterial(params: WaterTSLParams) {
       const stretch = vec2(0.034, 0.0036)
       const laneA = fieldTex.sample(along(q, uAxes.xy).mul(stretch)).grad(along(pDx, uAxes.xy).mul(stretch), along(pDy, uAxes.xy).mul(stretch)).b
       const laneB = fieldTex.sample(along(q, uAxes.zw).mul(stretch)).grad(along(pDx, uAxes.zw).mul(stretch), along(pDy, uAxes.zw).mul(stretch)).b
-      const lanes = mix(laneA, laneB, uSector).sub(0.5).toVar()
+      // Exact sector headings need only the leading wave train. At zero
+      // wind even that sample is unused where catspaws cannot form.
+      const puffGain = min(float(1), uWindScale).mul(float(1).sub(river)).mul(smoothstep(float(0.35), float(1.8), dPos))
+      const lanes = float(0).toVar()
+      If(knots.greaterThan(0).or(puffGain.greaterThan(0)), () => {
+        lanes.assign(laneA)
+        If(uSector.notEqual(0), () => { lanes.assign(mix(lanes, laneB, uSector)) })
+        lanes.subAssign(0.5)
+      })
       const gust = swell.b.sub(0.5).mul(0.65).add(lanes.mul(0.7)).add(reach.b.sub(0.5).mul(0.42))
       const breeze = smoothstep(float(0.2), float(20), knots.mul(float(1).add(gust)))
       const gale = smoothstep(float(13), float(32), knots)
       const energy = smoothstep(float(0.02), float(0.85), dPos).mul(float(1).sub(river.mul(0.34)))
       const white = smoothstep(float(12), float(19), knots).mul(energy)
 
-      const shoal = fieldTex.sample(p.div(61)).grad(pDx.div(61), pDy.div(61)).toVar()
+      // Past the swash band, shelf is fully saturated even at the lowest
+      // shoal sample. Its remaining contributions all require a current.
+      const shoal = vec4(0.5).toVar()
+      If(river.greaterThan(0).or(dPos.lessThan(0.65)), () => {
+        shoal.assign(fieldTex.sample(p.div(61)).grad(pDx.div(61), pDy.div(61)))
+      })
       const riffle = float(0).toVar()
       const shear = river.mul(min(float(1), wake.add(smoothstep(float(0.45), float(1.8), dPos).mul(float(1).sub(smoothstep(float(2), float(4), dPos))))))
 
@@ -391,6 +418,9 @@ export function createWaterMaterial(params: WaterTSLParams) {
       const wave = vec4(0).toVar()
       const chop = vec4(0).toVar()
       const ripplePhase = uTime.mul(0.31).add(reach.b.mul(0.48))
+      // Use the angle to the mean plane. Basing this on the moving normal
+      // would change the filter itself every time a crest passes the eye.
+      const glancing = float(1).sub(smoothstep(float(0.06), float(0.5), abs(view.y))).toVar()
 
       If(river.greaterThan(float(0)), () => {
         riffle.assign(river.mul(rapidEnergy(speed, dPos, vFall, wake)))
@@ -401,8 +431,9 @@ export function createWaterMaterial(params: WaterTSLParams) {
         const phase = parcelCycle(uTime.mul(0.19).add(reach.b.mul(0.35)))
         const qFlow = p.add(curl.mul(shear).mul(0.83))
         const sc = vec2(0.089, 0.014)
-        const parcelA = driftTex(fieldTex, along(qFlow, axis).mul(sc), along(pDx, axis).mul(sc), along(pDy, axis).mul(sc), along(velocity, axis).mul(sc.div(0.19)), phase).rgb
-        const parcelB = driftTex(fieldTex, along(qFlow, diagonal).mul(sc), along(pDx, diagonal).mul(sc), along(pDy, diagonal).mul(sc), along(velocity, diagonal).mul(sc.div(0.19)), phase).rgb
+        // Reuse all three channels of each blend for direction and speed.
+        const parcelA = driftTex(fieldTex, along(qFlow, axis).mul(sc), along(pDx, axis).mul(sc), along(pDy, axis).mul(sc), along(velocity, axis).mul(sc.div(0.19)), phase).rgb.toVar()
+        const parcelB = driftTex(fieldTex, along(qFlow, diagonal).mul(sc), along(pDx, diagonal).mul(sc), along(pDy, diagonal).mul(sc), along(velocity, diagonal).mul(sc.div(0.19)), phase).rgb.toVar()
         const threadA = vec2(axis.y, axis.x.negate()).mul(parcelA.r).add(axis.mul(parcelA.g.mul(0.16)))
         const threadB = vec2(diagonal.y, diagonal.x.negate()).mul(parcelB.r).add(diagonal.mul(parcelB.g.mul(0.16)))
         const threadXY = mix(threadA as Vec2Node, threadB as Vec2Node, blend) as Vec2Node
@@ -413,10 +444,10 @@ export function createWaterMaterial(params: WaterTSLParams) {
           standing.assign(standingTrain(warpP, headings).mul(float(1).sub(smoothstep(float(1), float(12), footprint))))
         })
         const ripples = p.add(threadXY.mul(0.21))
-        // A moving ripple must also resolve in time. The slope map has
-        // isotropic mips. Include how far the current carries a crest in
-        // two refreshes to resolve a full wave cycle at 60 Hz.
-        const travel = velocity.mul(2 / 60)
+        // A crest must resolve in time as well as space. At grazing angles
+        // the same slope sweeps more of the reflected bank across a pixel.
+        // Widen the footprint along the current only, from 2 to 3½ refreshes.
+        const travel = velocity.mul(glancing.mul(1.5 / 60).add(2 / 60))
         const rippleDx = dot(pDx, pDx).lessThan(dot(travel, travel)).select(travel, pDx)
         wave.assign(driftTex(wavesTex, ripples.mul(0.114), rippleDx.mul(0.114), pDy.mul(0.114), velocity.mul(0.114 / 0.31), parcelCycle(ripplePhase)))
         If(dist.lessThan(float(1400)), () => {
@@ -437,7 +468,6 @@ export function createWaterMaterial(params: WaterTSLParams) {
 
       // Catspaws & WebGPU Compute Spectral Wave Slopes (64x64 dual-band FFT)
       const catspaw = float(0).toVar()
-      const puffGain = min(float(1), uWindScale).mul(float(1).sub(river)).mul(smoothstep(float(0.35), float(1.8), dPos))
       If(puffGain.greaterThan(0), () => {
         const sc = vec2(0.0021, 0.0036)
         const cUv = p.sub(vec2(uTime.mul(0.9), uTime.mul(-0.45))).mul(sc).add(swell.rg.sub(0.5).mul(0.16))
@@ -498,7 +528,10 @@ export function createWaterMaterial(params: WaterTSLParams) {
 
       const fast = smoothstep(float(0.28), float(1.9), speed).toVar()
       const surfaceRough = clamp(catspaw.mul(0.28).add(breeze.mul(0.75)).add(riffle.mul(0.7)).add(river.mul(fast).mul(0.35)), float(0), float(1))
-      const spreadLod = log2(float(1).add(mirrorSpread.mul(0.32))).mul(0.5)
+      // Integrate the swept reflection in the same lookup. Leave still
+      // lakes and the overhead view alone, including the refracted bed.
+      const sweep = glancing.mul(river).mul(fast).mul(0.58)
+      const spreadLod = log2(float(1).add(mirrorSpread.mul(0.32))).mul(0.5).add(sweep)
       const blur = min(float(3.6), spreadLod.add(float(0.4).add(hitRange.mul(0.6)).mul(riffle.mul(0.58).add(breeze.mul(0.82)).add(catspaw.mul(0.46)).add(surfaceRough.mul(0.32))))).add(variance.mul(0.4))
       const rawSky = reflTex.sample(reflUv).level(blur).rgb
       const escape = smoothstep(float(-0.067), float(0.072), reflected.y)
@@ -546,8 +579,8 @@ export function createWaterMaterial(params: WaterTSLParams) {
         If(dist.lessThan(float(320)), () => {
           const bed = p.add(transmitted.xz.mul(path))
           const raySlope = transmitted.xz.div(max(float(0.4), transmitted.y.negate()))
-          const bedDx = pDx.add(raySlope.mul(depthGrad.x))
-          const bedDy = pDy.add(raySlope.mul(depthGrad.y))
+          const bedDx = pDx.add(raySlope.mul(depthGrad.x)).toVar()
+          const bedDy = pDy.add(raySlope.mul(depthGrad.y)).toVar()
           const lens = smoothstep(float(0.09), float(0.32), wave.b.add(chop.b.mul(0.57)).add(sShort.r.sub(0.5))).sub(0.16)
           const caustic = float(1).add(lens.mul(clearSun).mul(float(1).sub(load)).mul(0.62).mul(smoothstep(float(0.04), float(0.35), dPos)).mul(float(1).sub(smoothstep(float(1.5), float(4.2), dPos))))
           const stone = gravelBed(bed, bedDx, bedDy, uBedSun, beam)
@@ -600,7 +633,7 @@ export function createWaterMaterial(params: WaterTSLParams) {
       If(riffle.add(wakeFoam).add(wash).add(caps).greaterThan(0), () => {
         const bubbles = float(0).toVar()
         If(dist.lessThan(320), () => {
-          const driftUV = velocity.add(vWind.mul(0.05)).mul(0.87 / 0.31)
+          const driftUV = velocity.add(uWindMean.mul(0.05)).mul(0.87 / 0.31)
           const grainF = driftTex(frothTex, p.mul(0.87).add(tilt.mul(0.06)), pDx.mul(0.87), pDy.mul(0.87), driftUV, parcelCycle(ripplePhase)).rgb
           bubbles.assign(dot(grainF, vec3(0.42, 0.27, 0.16)).mul(float(1).sub(smoothstep(float(150), float(320), dist))))
         })

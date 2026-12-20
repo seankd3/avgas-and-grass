@@ -17,12 +17,11 @@ export function ribFinish(m: Finishes) {
   for (const [at, col] of [
     [0, '#fff6e2'],
     [0.065, '#fff9df'],
-    [0.078, '#ebca98'],
-    [0.105, '#f7e7d2'],
+    [0.087, '#f2e1be'],
     [0.15, '#fdf5e9'],
-    [0.48, '#f6eddf'],
+    [0.48, '#f4ebdb'],
     [0.86, '#fcf5e6'],
-    [0.92, '#ebca98'],
+    [0.913, '#f2e1be'],
     [0.94, '#fff8de'],
     [1, '#fff6e2'],
   ] as const)
@@ -30,13 +29,20 @@ export function ribFinish(m: Finishes) {
   c.fillStyle = shade
   c.fillRect(0, 0, 128, 768)
   const relief = baseRelief(m.linen, 128, 768)
+  // The tape rounds over the rib cap. Match the height at the tile seam
+  // and slope into the weave before the pinked edge on either side.
+  const crown = relief.createLinearGradient(0, 0, 128, 0)
+  crown.addColorStop(0, '#efefefd9')
+  crown.addColorStop(0.085, '#969696d9')
+  crown.addColorStop(0.915, '#969696d9')
+  crown.addColorStop(1, '#efefefd9')
   for (const x of [0, 128]) {
     const sign = x ? -1 : 1
+    relief.fillStyle = crown
+    c.fillStyle = '#eedab8'
     for (let y = 0; y < 768; y++) {
       const tooth = 10 + Math.abs((y % 6) - 3)
-      relief.fillStyle = '#bcbcbcd9'
       relief.fillRect(x, y, sign * tooth, 1)
-      c.fillStyle = '#edd6af'
       c.fillRect(x + sign * tooth, y, sign, 1)
     }
     for (let y = 14; y < 768; y += 32) {
@@ -95,13 +101,13 @@ export function ribFinish(m: Finishes) {
   const gloss = canvas(64, 384),
     field = gloss.createLinearGradient(0, 0, 64, 0)
   for (const [at, g] of [
-    [0, 196],
-    [0.1, 204],
+    [0, 161],
+    [0.1, 188],
     [0.2, 219],
     [0.5, 226],
     [0.8, 219],
-    [0.9, 204],
-    [1, 196],
+    [0.9, 188],
+    [1, 161],
   ] as const)
     field.addColorStop(at, `rgb(128,${g},0)`)
   gloss.fillStyle = field
@@ -165,9 +171,10 @@ function panel(
 function tankLid(m: Finishes) {
   const c = canvas(768, 1024),
     rng = random(151)
-  c.fillStyle = '#fffdfa'
+  c.fillStyle = '#fcf5ed'
   c.fillRect(0, 0, 768, 512)
   for (const [width, colour] of [
+    [50, '#78502a09'],
     [12, '#75502524'],
     [3, '#583e25a3'],
   ] as const) {
@@ -201,6 +208,9 @@ function tankLid(m: Finishes) {
     c.fillText('AVGAS', 0, -63)
   }
   const paint = m.yellow.clone()
+  // The exposed fuel covers have lost some of the enamel's mirror finish.
+  paint.clearcoat = 0.44
+  paint.clearcoatRoughness = 0.37
   paint.map = texture(c)
   return paint
 }

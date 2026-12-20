@@ -326,13 +326,9 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     const rMas = ridgesTex.sample(uvRidge.add(march.mul(5800))).level(float(2)).r.mul(heightScale).sub(pos.y).div(5800)
     const rise = max(rLip, max(rNear, max(rMid, max(rSum, rMas))))
     const ridgeShadow = smoothstep(float(-0.038), float(0.062), rise.sub(uSunDir.y.div(azLen)))
-    const facing = dot(normalLocal, uSunDir)
-    const snowTerminator = smoothstep(float(-0.45), float(0.21), facing)
-      .mul(float(1).sub(smoothstep(float(0.02), float(0.6), facing)))
-      .mul(float(1).sub(ridgeShadow))
-
     vSpecies.assign(vec4(grove.x, grove.y, clamp(grove.z, float(-1), float(1)), ridgeShadow))
-    vLightResp.assign(vec2(skyAO, snowTerminator))
+    const rim = params.wx ? params.wx.highLight(pos.y) : float(0)
+    vLightResp.assign(vec2(skyAO, rim.mul(skyAO)))
 
     vGround.assign(positionLocal)
     vUp.assign(normalLocal)
@@ -1152,7 +1148,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     const exposure = float(1).sub(shelter.mul(0.68))
 
     const shadeScale = mix(max(float(0.16), detail), float(1), max(pool, max(snow, vLand.w)).mul(0.82))
-      .mul(float(1).sub(wet.mul(0.64)))
+      .mul(float(1).sub(wet.mul(0.48)))
     const albedo = soil.mul(shadeScale).toVar()
 
     // Live weather snow dusting (isolating non-crown ground)
@@ -1242,6 +1238,14 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     const mirrorGlint = skylight.mul(mirrorWeight).mul(float(0.022).add(fresnel.mul(fresnel).mul(0.86)))
     const iceGlint = uWxLight.rgb.mul(vec3(0.018, 0.098, 0.142)).mul(glint).mul(float(0.45).add(float(0.55).mul(float(1).sub(vSpecies.w))))
     const emissiveCol = mirrorGlint.add(iceGlint).toVar()
+
+    // The eastern and western slopes take turns catching the last beam.
+    // Snow and exposed seams carry their own albedo into the warm light.
+    If(vLightResp.y.greaterThan(float(0)), () => {
+      const slopeLight = max(float(0), dot(wNorm, uWxSun))
+      const lit = vLightResp.y.mul(slopeLight.mul(1.35).add(0.045))
+      emissiveCol.addAssign(albedo.mul(vec3(1.0, 0.355, 0.153)).mul(lit))
+    })
 
     // On a wet day each raised stone reflects a broad patch of the sky,
     // even with the sun behind cloud. Use the slope for the reflection

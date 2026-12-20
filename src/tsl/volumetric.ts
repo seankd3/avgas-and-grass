@@ -155,6 +155,9 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
       const silverLining = pow(mu, float(12)).mul(1.15).add(pow(mu, float(4)).mul(0.22))
       const shade = haze.w
       const organized = wxOrganization()
+      const highLight = wx.highLight(deck.x.add(deck.y.mul(0.72)))
+      const sunlit = mix(vec3(1.42, 1.22, 1.01), vec3(2.46, 1.08, 0.58), highLight)
+      const rimLight = mix(vec3(1.0, 0.78, 0.56), vec3(1.65, 0.62, 0.34), highLight)
 
       Loop(28, ({ i }) => {
         const fi = i.toFloat()
@@ -209,9 +212,9 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
           const rim = exp(density.mul(-9)).mul(direct)
           const under = float(1).sub(smoothstep(float(0), float(0.45), h)).mul(core)
           const baseCol = mix(vec3(0.18, 0.245, 0.36).mul(float(1).add(h.mul(0.6)).sub(under.mul(0.28))), air.mul(0.53), shade)
-          const litCol = mix(vec3(1.42, 1.22, 1.01), air.mul(1.24), shade)
+          const litCol = mix(sunlit, air.mul(1.24), shade)
           const col = mix(baseCol, litCol, direct.mul(float(0.8).add(h.mul(0.2)).sub(under.mul(0.38))))
-            .add(vec3(1.0, 0.78, 0.56).mul(silverLining).mul(float(0.22).add(rim.mul(1.85))).mul(float(1).sub(shade)))
+            .add(rimLight.mul(silverLining).mul(float(0.22).add(rim.mul(1.85))).mul(float(1).sub(shade)))
           const fade = float(1).sub(smoothstep(float(12500), float(25300), t))
           const opacity = float(1).sub(exp(density.negate().mul(width).mul(mix(float(0.03), float(0.047), core)).mul(fade)))
           const hazeMix = smoothstep(float(2600), float(22500), t)

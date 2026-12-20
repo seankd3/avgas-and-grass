@@ -189,6 +189,18 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
     volumeNode.value = tex
   }
 
+  // A high summit or cloud top can still see the sun after the valley
+  // floor has lost it. The horizon dips by roughly sqrt(2 h / R), plus
+  // the same near-horizon refraction as the solar disc. Hand illumination
+  // back to the ordinary direct light as the sun clears the horizon.
+  const highLight = (height: FloatNode) => {
+    const dip = max(float(0), height).mul(2 / 6371000).sqrt()
+    const limb = smoothstep(float(-0.013), float(0.012), solar.y.add(dip))
+    const altitude = smoothstep(float(300), float(1550), height)
+    return limb.mul(altitude).mul(float(1).sub(smoothstep(float(-0.008), float(0.067), sun.y)))
+      .mul(float(1).sub(haze.w))
+  }
+
   // Smooth sky scattering LUT lookup (32x32, sqrt-mapped elevation & solar azimuth).
   const skyScatter = (d: Vec3Node) => {
     const dXZ = d.xz
@@ -475,6 +487,7 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
     setSkyCloudTexture,
     setVolumeTexture,
     skyScatter,
+    highLight,
     wxColumn,
     cloudDirect,
     wxInterval,

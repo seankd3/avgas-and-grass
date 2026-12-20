@@ -90,3 +90,19 @@ it('reflects the sky on locally wet river gravel even in dry weather', () => {
   expect(coat.split('\n')[0]).toContain(' * ' + film?.[2] + ' )')
   expect(coat).toContain(', ' + film?.[1] + ' )')
 })
+
+it('limits the muskeg mirror to open pockets within the wet peat', () => {
+  const { shader } = terrainShader()
+  const main = shader.slice(shader.indexOf('@fragment'))
+  // Follow the water table and the two filtered scan channels. The wet
+  // rim still covers the floor even where the sky reflection stops.
+  const wet = main.match(/(\w+) = [^\n]*smoothstep\( -0\.085, 0\.095, /)?.[1]
+  const open = main.match(/(\w+) = smoothstep\([^\n]* - 0\.606 [^\n]* - 0\.159 /)?.[1]
+  expect(wet).toBeDefined()
+  expect(open).toBeDefined()
+  const floor = main.split('\n').find(line => line.includes(' = mix(') && line.endsWith(', ' + wet + ' );'))
+  expect(floor).toContain(', ' + open + ' )')
+  const mirror = main.split('\n').find(line => line.endsWith(' = ( ' + wet + ' * ' + open + ' );'))
+  expect(mirror).toBeDefined()
+  expect(main).toContain('max( ' + mirror?.trim().split(' ')[0] + ', ')
+})

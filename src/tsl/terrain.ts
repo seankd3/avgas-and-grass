@@ -501,6 +501,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     })
 
     const pool = float(0).toVar()
+    const reflectedPool = float(0).toVar()
     const bog = float(0).toVar()
     const hummock = float(0).toVar()
     const shore = float(0).toVar()
@@ -884,15 +885,26 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
         If(bog.greaterThan(float(0.44)).and(slope.greaterThan(float(0.9945))), () => {
           // Only the spaces between sedge hummocks that dip below the
           // water table fill up. The same relief defines their wet rims.
-          const depression = rough.b.sub(0.5).mul(0.68).add(grain.b.sub(0.5).mul(0.68))
-            .add(grit.b.sub(0.5).mul(0.26)).add(hollowGround.mul(0.26)).sub(hummock.mul(0.42))
+          const basin = rough.b.sub(0.5).mul(0.68).add(grain.b.sub(0.5).mul(0.68))
+          const hollow = hollowGround.mul(0.26)
+          const depression = basin.add(grit.b.sub(0.5).mul(0.26)).add(hollow).sub(hummock.mul(0.42))
           const hollowP = smoothstep(float(-0.085), float(0.095), depression)
           const gap = smoothstep(float(0.56), float(0.82), bog.add(grain.b.sub(0.52).mul(0.22)).add(hollowGround.mul(0.16)))
           const clearing = float(1).sub(smoothstep(float(0.04), float(0.21), vLand.z))
           const flatBed = smoothstep(float(0.9945), float(0.9997), slope)
           const away = bogBank.mul(smoothstep(float(15), float(36), margin))
           pool.assign(hollowP.mul(gap).mul(clearing).mul(flatBed).mul(away))
-          soil.assign(mix(soil, vec3(0.022, 0.044, 0.046), pool))
+
+          // Let individual grains interrupt the pool edge just once, above.
+          // The mirror follows the broader basin and the same filtered
+          // scan as the sedge. Shallow peat shows through between stems.
+          const stems = alluvium.x.sub(0.606).mul(0.14).add(alluvium.y.sub(0.159).mul(0.255))
+          const openWater = smoothstep(float(-0.012), float(0.097), basin.add(hollow).sub(stems)).toVar()
+          const fibre = clamp(alluvium.y.sub(0.159).mul(3.7), float(-0.35), float(0.53))
+          const peatBed = mix(soil, vec3(0.096, 0.066, 0.037).mul(fibre.add(1)), float(0.61))
+          const transmission = mix(vec3(1), vec3(0.44, 0.72, 0.83), openWater)
+          soil.assign(mix(soil, peatBed.mul(transmission), pool))
+          reflectedPool.assign(pool.mul(openWater))
         })
         crownWeight.mulAssign(float(1).sub(pool))
       })
@@ -1244,6 +1256,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
       cavity.mulAssign(float(1).sub(gravel))
       rock.mulAssign(float(1).sub(gravel))
       pool.mulAssign(float(1).sub(gravel))
+      reflectedPool.mulAssign(float(1).sub(gravel))
       crownWeight.mulAssign(float(1).sub(gravel))
     })
 
@@ -1352,7 +1365,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     const viewDirW = normalize(cameraPosition.sub(vGround))
     const grazing = float(1).sub(clamp(dot(wNorm, viewDirW), float(0), float(1)))
     const fresnel = grazing.mul(grazing)
-    const mirrorWeight = max(pool, puddle)
+    const mirrorWeight = max(reflectedPool, puddle)
     const skylight = uWxLight.rgb.mul(vec3(0.41, 0.49, 0.59)).mul(exposure)
     const emissiveCol = vec3(0).toVar()
     const weather = params.wx
@@ -1397,14 +1410,17 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     // Use the same moisture as the direct highlight. The slope sets the
     // reflection envelope and the stone normals break it up without
     // flashing white as individual facets pass through a grazing angle.
-    If(max(uWxWet, wet.mul(shore)).greaterThan(float(0)), () => {
+    // Waterlogged peat between open pools and dry sedge has a rough
+    // film like the bank. Count only the area outside the clear mirror.
+    const dampPeat = pool.sub(reflectedPool)
+    If(max(uWxWet, max(wet.mul(shore), dampPeat)).greaterThan(float(0)), () => {
       const angle = float(1).sub(clamp(dot(axis, viewDirW), float(0), float(1)))
       const edge = mix(angle, grazing, float(0.32))
       const gloss = edge.mul(edge)
       // Wet grass breaks up that coat. Rock and graded gravel hold it.
       const mineral = max(gravel, max(rock, shoreFilm))
       const coat = moisture.mul(groundShare).mul(float(1).sub(puddle)).mul(float(1).sub(wxDust))
-        .mul(mix(float(0.16), float(1), mineral))
+        .mul(mix(float(0.16), float(1), mineral)).add(dampPeat.mul(0.52))
       const skyView = clamp(wNorm.y.mul(0.72).add(0.28).sub(recess.mul(0.36)), float(0.04), float(1))
       const reflectance = float(0.044).add(gloss.mul(gloss).mul(0.18))
       emissiveCol.addAssign(skylight.mul(coat).mul(skyView).mul(reflectance))

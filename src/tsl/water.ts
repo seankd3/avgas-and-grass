@@ -149,6 +149,7 @@ export function createWaterMaterial(params: WaterTSLParams) {
   const vWind = varying(vec2(0), 'vWatWind')
   const vFlags = varying(vec4(0), 'vWatFlags') // (frozen, stage, tributary, lake)
   const vFall = varying(float(0), 'vWatFall')
+  const vAir = varying(vec4(0, 0, 0, 1), 'vWatAir')
 
   // Helper: project 2D world point into flow/wind frame
   const along = Fn(([p, axis]: [Vec2Node, Vec2Node]) => {
@@ -206,7 +207,7 @@ export function createWaterMaterial(params: WaterTSLParams) {
   })
 
   // --- Vertex Stage ---
-  material.positionNode = Fn(() => {
+  const waterPosition = Fn(() => {
     const flow = attribute('flow', 'vec4')
     const lane = attribute('lane', 'vec2')
     const response = attribute('response', 'float')
@@ -247,6 +248,11 @@ export function createWaterMaterial(params: WaterTSLParams) {
     vFlags.assign(vec4(frozen, stage, tributary, lake))
     vFall.assign(fall)
     return world
+  })
+  material.positionNode = Fn(() => {
+    const world = waterPosition().toVar()
+    if (params.wx) vAir.assign(params.wx.vertexAir(world))
+    return world
   })()
 
   // Reject the terrain underneath fully opaque stretches before its
@@ -256,7 +262,7 @@ export function createWaterMaterial(params: WaterTSLParams) {
   // has a one-unit forward depth offset to avoid fighting the river bed.
   const occluder = new MeshBasicNodeMaterial({ colorWrite: false, fog: false })
   occluder.name = 'Deep water depth'
-  occluder.positionNode = material.positionNode
+  occluder.positionNode = waterPosition()
   occluder.fragmentNode = Fn(() => {
     If(vChannel.w.lessThan(0).or(vChannel.z.lessThan(0.55)).or(distance(vWorld.xz, uSubmergedSite).lessThan(13)), () => {
       Discard()
@@ -589,16 +595,12 @@ export function createWaterMaterial(params: WaterTSLParams) {
       outCol.assign(vec4(waterCol, opacity))
     })
 
-    // Unified aerial perspective & mist (preserving already-fogged planar reflections!)
+    // Scatter and attenuate only the unreflected share. The mirror already
+    // includes the air between it and the reflected terrain.
     if (params.wx) {
-      const ray = vWorld.sub(cameraPosition)
-      const rayDist = length(ray)
-      If(rayDist.greaterThan(float(4)), () => {
-        const fogged = params.wx!.integrateSurfaceAir(outCol.rgb, ray.div(rayDist), rayDist, float(0))
-        // Avoid double-fogging the reflected mirror radiance
-        const unDouble = fogged.rgb.add(wxReflW.mul(wxReflCol.mul(float(1).sub(fogged.a)).sub(fogged.rgb.sub(outCol.rgb.mul(fogged.a)))))
-        outCol.rgb.assign(mix(outCol.rgb, unDouble, smoothstep(float(4), float(9), rayDist)))
-      })
+      const scatter = vAir.rgb.mul(float(1).sub(wxReflW))
+      const reflected = wxReflCol.mul(wxReflW).mul(float(1).sub(vAir.a))
+      outCol.rgb.assign(outCol.rgb.mul(vAir.a).add(scatter).add(reflected))
     }
 
     return outCol

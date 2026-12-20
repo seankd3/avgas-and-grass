@@ -311,8 +311,6 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
           const remaining = low.y.sub(start)
           const stepM = i.equal(3).select(remaining, min(width, remaining)).toVar()
           const p = eye.add(d.mul(start.add(stepM.mul(0.5)))).toVar()
-          start.addAssign(stepM)
-          width.mulAssign(float(2.5))
           const n = fieldNode.sample(p.xz.div(float(2440))).level(float(1)).b
           const h = abs(p.y)
           const mist = exp(h.negate().div(float(23).add(float(66).mul(n))))
@@ -322,6 +320,8 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
             .mul(float(0.56).add(float(0.88).mul(n)))
             .mul(float(1).sub(smoothstep(base.sub(rim), base.add(rim), h)))
           tau.addAssign(mist.add(shower).mul(stepM))
+          start.addAssign(stepM)
+          width.mulAssign(float(2.5))
         })
       })
     })
@@ -387,6 +387,23 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
     const trans = aerial.mul(lowTrans)
     const rgb = surface.mul(trans).add(mix(light.rgb.mul(hazeCol), scatter, lowTrans))
     return vec4(rgb, trans)
+  })
+
+  // For continuous meshes, integrate the column once at each vertex. The
+  // scene fog equation is affine in surface radiance. The black-surface
+  // result is the light scattered into the view, alpha is transmission.
+  // This keeps the terrain and river on the same mist and cloud model as
+  // the trees without running a four-step integral at every ground pixel.
+  const vertexAir = Fn(([world]: [Vec3Node]) => {
+    const ray = world.sub(cameraPosition)
+    const dist = length(ray)
+    const clear = vec4(0, 0, 0, 1)
+    const air = clear.toVar()
+    If(dist.greaterThan(float(4)), () => {
+      const column = integrateSurfaceAir(vec3(0), ray.div(dist), dist, float(0))
+      air.assign(mix(clear, column, smoothstep(float(4), float(9), dist)))
+    })
+    return air
   })
 
   /**
@@ -467,6 +484,7 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
     wxClearAir,
     wxLowTau,
     integrateSurfaceAir,
+    vertexAir,
     createWorldFogNode,
     dispose,
   }

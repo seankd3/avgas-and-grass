@@ -23,6 +23,7 @@ import {
   mix,
   normalLocal,
   normalize,
+  output,
   positionLocal,
   positionView,
   sin,
@@ -78,14 +79,12 @@ const RIDGE_STEP = rootSize / cells
 const RIDGE_METRES = 16
 
 /**
- * First-principles WebGPU TSL Terrain & Alpine Material.
- * Replaces 900+ lines of WebGL2 MeshLambertMaterial.onBeforeCompile string-patching
- * with one unified physically-based MeshStandardNodeMaterial sharing Three.js WebGPU
- * lighting, shadows, cloud shadows (sun.colorNode), and aerial perspective (scene.fogNode).
+ * Lambert terrain with material-dependent specular highlights. Cloud shadow
+ * arrives through the sun, aerial perspective through the lifted vertex grid.
  */
 export function createTerrainMaterial(params: TerrainMaterialParams) {
   const material = new MeshLambertNodeMaterial({
-    fog: true,
+    fog: !params.wx,
   })
 
   const uSunDir = uniform(params.sunDir)
@@ -124,6 +123,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
   const vLand = varying(vec4(0), 'vTerLand')
   const vStrip = varying(vec4(0), 'vTerStrip')
   const vBraid = varying(vec4(0), 'vTerBraid')
+  const vAir = varying(vec4(0, 0, 0, 1), 'vTerAir')
 
   // Helper: height-based blend biasing only the transition zone
   const heightSplat = Fn(([cover, rise, fade]: [FloatNode, FloatNode, FloatNode]) => {
@@ -339,7 +339,9 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     vLand.assign(biome)
     vStrip.assign(airfield)
     vBraid.assign(computeBarFrame(positionLocal.xz))
-    return loft()
+    const world = loft().toVar()
+    if (params.wx) vAir.assign(params.wx.vertexAir(world))
+    return world
   })()
 
   const TerrainSurface = struct({
@@ -1303,6 +1305,11 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
   // let landing lights illuminate the same surface in the evening.
   material.receivedShadowNode = (shadow = float(1)) => shadow.mul(surface.get('beam'))
   material.emissiveNode = surface.get('emissive')
+  if (params.wx) {
+    const radiance = output.rgb.mul(vAir.a).add(vAir.rgb)
+    const debug = params.wx.uniforms.debugFog.greaterThan(float(0.5))
+    material.outputNode = vec4(debug.select(vec3(vAir.a), radiance), output.a)
+  }
 
   material.addEventListener('dispose', () => {
     depth.dispose()

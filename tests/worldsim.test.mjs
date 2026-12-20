@@ -11,6 +11,29 @@ beforeAll(async () => {
     gunzipSync(await readFile(`public/worldsim/${row}-${col}.bin`)))
 })
 
+it('shares each survey plane without overlapping its neighbours or copying the surface', () => {
+  const fields = ['head', 'flow', 'water', 'coast', 'freshwater', 'habitat']
+  const buffer = new SharedArrayBuffer(fields.reduce((sum, key) => sum + region[key].byteLength, 0))
+  const game = new Region(false, buffer)
+  game.surface = Uint8Array.of(7)
+  for (const [i, key] of fields.entries()) {
+    game[key][0] = i + 1
+    game[key][game[key].length - 1] = 20 + i
+  }
+  for (const chart of [true, false]) {
+    const reader = new Region(chart, structuredClone(buffer))
+    expect(reader.surface).toBeUndefined()
+    for (const [i, key] of fields.entries()) {
+      if (chart && key === 'habitat') {
+        expect(reader.habitat.length).toBe(0)
+        continue
+      }
+      expect(reader[key].length).toBe(region[key].length)
+      expect([reader[key][0], reader[key].at(-1)]).toEqual([i + 1, 20 + i])
+    }
+  }
+})
+
 it('decodes wrapping head deltas and every byte plane at a four-tile seam', () => {
   const data = new Region()
   const side = 441, n = side * side, seam = 440 * 2201 + 440

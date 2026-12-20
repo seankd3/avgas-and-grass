@@ -8,6 +8,8 @@ Use Node 22.12+ and npm. Run `npm ci`, then `npm run dev`. Open [the game](http:
 
 On Linux, `npm run build` followed by `npm run play` launches the standalone game in a dedicated Chrome or Chromium profile. It serves the built files on loopback port 5179. Keep the same port for browser saves between launches. `GG_CHROME` selects a browser executable and `GG_PORT` overrides the port. Rebuild after source changes.
 
+The standalone server enables cross-origin isolation so terrain, trees and the navigation chart can read one copy of the valley survey. On a server without isolation, each worker loads its own survey with up to six tiles in progress at a time.
+
 The world and cockpit render at the full display pixel ratio. When the graphics queue fills, simulation and controls keep running and the game waits for room to submit a fresh view. Use `npm run play -- --query perf=frames` to log submitted frames without GPU timestamps or `npm run play -- --query perf` for GPU timings. A submitted frame can still miss a display refresh.
 
 ## Vehicle workshop

@@ -12,6 +12,28 @@ try {
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+  // Check all three consumers, including the chart which terminates after
+  // posting its first image. A page-only resource list misses worker fetches.
+  const surveyRequests = []
+  page.context().on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (path.startsWith('/worldsim/')) surveyRequests.push(path)
+  })
+  await page.addInitScript(() => {
+    if (!crossOriginIsolated || typeof SharedArrayBuffer === 'undefined') return
+    const readers = window.surveyReaders = { maps: new Set(), replies: 0, chart: false }
+    const send = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (job, ...rest) {
+      if (job?.survey instanceof SharedArrayBuffer) {
+        readers.maps.add(job.survey)
+        this.addEventListener('message', ({ data }) => {
+          readers.replies++
+          if (job.chartOnly) readers.chart = data.sheet?.width > 0 && data.water?.width > 0
+        }, { once: true })
+      }
+      return send.call(this, job, ...rest)
+    }
+  })
   // Compile the river while diffuse and normal still share one placeholder.
   // On a warm cache the bug can be masked by both images arriving early.
   let release
@@ -37,6 +59,17 @@ try {
   console.log('Title scenery jobs', boot.pending, 'to', apron.pending)
   assert.ok(apron.frozen[1] > 0, 'A skipped frame erased the draw counters')
   assert.deepEqual(apron.frozen, boot.frozen, 'Loading scenery changed the frozen title screen')
+  if (await page.evaluate(() => !!window.surveyReaders && window.__gg.ready().surveyLoaded)) {
+    await page.waitForFunction(() => window.surveyReaders.replies >= 3)
+    const survey = await page.evaluate(() => {
+      const { maps, replies, chart } = window.surveyReaders
+      return { maps: maps.size, replies, chart }
+    })
+    console.log('Shared survey', survey, 'requests', surveyRequests.length)
+    assert.deepEqual(survey, { maps: 1, replies: 3, chart: true })
+    assert.ok(surveyRequests.length > 0)
+    assert.equal(surveyRequests.length, new Set(surveyRequests).size, 'A worker fetched another copy of the map')
+  }
   await page.evaluate(() => {
     const game = window.__gg
     game.launch(0, false, 'running')

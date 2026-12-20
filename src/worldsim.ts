@@ -8,23 +8,35 @@ const width = across * (side - 1) + 1
 const cells = width * width
 const limit = 22000
 const blocks = Math.ceil(width / 8)
+const blockCount = blocks * blocks
+const habitatOffset = 4 * cells + 2 * blockCount
+const canShare = typeof document !== 'undefined' && globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined'
 
 export class Region {
-  head = new Uint16Array(cells)
-  flow = new Uint8Array(cells)
-  water = new Uint8Array(cells)
+  head: Uint16Array
+  flow: Uint8Array
+  water: Uint8Array
   habitat: Uint8Array
-  constructor(chartOnly = false) {
-    // The chart worker only prints elevation and water.
-    this.habitat = new Uint8Array(chartOnly ? 0 : 9 * cells)
+  coast: Uint8Array
+  freshwater: Uint8Array
+  constructor(chartOnly = false, survey?: SharedArrayBuffer) {
+    // The game is the only writer. Publish the completed lattice to the
+    // workers after indexing water. The chart never needs habitat or surface.
+    const habitatBytes = chartOnly ? 0 : 9 * cells
+    const bytes = habitatOffset + habitatBytes
+    const store = survey ?? (canShare ? new SharedArrayBuffer(bytes) : new ArrayBuffer(bytes))
+    this.head = new Uint16Array(store, 0, cells)
+    this.flow = new Uint8Array(store, 2 * cells, cells)
+    this.water = new Uint8Array(store, 3 * cells, cells)
+    this.coast = new Uint8Array(store, 4 * cells, blockCount)
+    this.freshwater = new Uint8Array(store, 4 * cells + blockCount, blockCount)
+    this.habitat = new Uint8Array(store, habitatOffset, habitatBytes)
   }
   surface?: Uint8Array
 
   // One bit of information per 160 m square avoids evaluating all three
   // analytic tidal systems at every inland terrain sample. Include a full
   // block of halo so sub-grid bends and the transition band stay exact.
-  coast = new Uint8Array(blocks * blocks)
-  freshwater = new Uint8Array(blocks * blocks)
   indexWater() {
     for (let z = 0; z < width; z++) {
       for (let x = 0; x < width; x++) {
@@ -131,9 +143,10 @@ export async function loadRegion(
   region = data
 }
 
-const chartWorker = typeof self !== 'undefined' && typeof document === 'undefined' && self.name === 'world-sim-chart'
+const workerName = typeof self !== 'undefined' && typeof document === 'undefined' ? self.name : ''
+const chartWorker = workerName === 'world-sim-chart'
 const requested = typeof location !== 'undefined' && (typeof document === 'undefined'
-  ? chartWorker || self.name === 'world-sim'
+  ? chartWorker || workerName === 'world-sim'
   : new URLSearchParams(location.search).get('world') !== 'analytic')
 
 async function readPlane(name: string) {
@@ -143,11 +156,36 @@ async function readPlane(name: string) {
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
-export const worldReady = requested ? loadRegion(
-  undefined,
-  typeof document === 'undefined' ? undefined : readPlane('surface'),
-  chartWorker,
-) : undefined
+type SurveyMessage = { survey: SharedArrayBuffer; chartOnly: boolean }
+
+// In an isolated standalone window, send the decoded map before any jobs.
+// Dev servers without isolation and early callers can still load their own.
+export function worldWorker(create: (name: string) => Worker, chartOnly = false) {
+  if (!worldReady) return create('')
+  const survey = region?.head.buffer
+  if (!canShare || !(survey instanceof SharedArrayBuffer)) return create(chartOnly ? 'world-sim-chart' : 'world-sim')
+  const worker = create('shared-survey')
+  worker.postMessage({ survey, chartOnly } satisfies SurveyMessage)
+  return worker
+}
+
+function receiveSurvey() {
+  return new Promise<void>((resolve, reject) => {
+    self.addEventListener('message', (event: MessageEvent<SurveyMessage>) => {
+      // This first message is private to the survey, not a terrain or tree job.
+      event.stopImmediatePropagation()
+      try {
+        region = new Region(event.data.chartOnly, event.data.survey)
+        resolve()
+      } catch (error) {
+        reject(error)
+      }
+    }, { once: true })
+  })
+}
+
+export const worldReady = workerName === 'shared-survey' ? receiveSurvey() :
+  requested ? loadRegion(undefined, typeof document === 'undefined' ? undefined : readPlane('surface'), chartWorker) : undefined
 
 // 255 denotes the tidal system, whose precise banks still come from land.ts.
 // 1..220 are lake depths in dm, 221..254 are channel depths in dm + 220.

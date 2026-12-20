@@ -1,7 +1,8 @@
 import { worldOrder } from './drawOrder'
 import * as T from 'three'
 import { lowStage } from '../wilderness/seasons'
-import { altitude, watersheds, worldReady } from '../land'
+import { altitude, watersheds } from '../land'
+import { worldWorker } from '../worldsim'
 import { reflectLayer } from '../render/reflection'
 import { rootSize as root } from './alpine/horizon'
 import { needsTransition, transition, transitionWeight } from './alpine/morph'
@@ -179,7 +180,7 @@ export function stream(
   }
   const last = new T.Vector3(Infinity, 0, 0)
   let worker = typeof Worker === 'undefined' ? undefined :
-    new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module', name: worldReady ? 'world-sim' : '' })
+    worldWorker(name => new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module', name }))
   let sequence = 0
   const jobs = new Map<number, Tile>()
   const requested = new Map<Tile, number>()

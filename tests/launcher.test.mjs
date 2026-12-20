@@ -32,7 +32,10 @@ it.skipIf(process.platform !== 'linux')('keeps a stable game origin and uses Chr
       const args = process.argv.slice(2)
       const url = args.find(a => a.startsWith('--app=')).slice(6)
       const read = async p => (await fetch(new URL(p, url))).headers.get('cache-control')
-      console.log(JSON.stringify({ args, page: await (await fetch(url)).text(),
+      const response = await fetch(url)
+      console.log(JSON.stringify({ args, page: await response.text(),
+        opener: response.headers.get('cross-origin-opener-policy'),
+        embedder: response.headers.get('cross-origin-embedder-policy'),
         field: await read('/worldsim/field.bin'), bundle: await read('/assets/main-abc123.js') }))
     `, { mode: 0o700 })
     await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve))
@@ -44,8 +47,10 @@ it.skipIf(process.platform !== 'linux')('keeps a stable game origin and uses Chr
     await expect(run()).rejects.toThrow(/failed to start local server/)
     await new Promise(resolve => listener.close(resolve))
     for (let i = 0; i < 2; ++i) {
-      const { page, args, field, bundle } = JSON.parse((await run()).stdout)
+      const { page, args, field, bundle, opener, embedder } = JSON.parse((await run()).stdout)
       expect(page).toBe('index.html')
+      expect(opener).toBe('same-origin')
+      expect(embedder).toBe('require-corp')
       expect(args).toContain('--app=http://127.0.0.1:' + port + '/?perf')
       expect(args).toContain('--ozone-platform=x11')
       expect(args).toContain('--force-device-scale-factor=1.6')

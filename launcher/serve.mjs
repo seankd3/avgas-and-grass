@@ -58,6 +58,9 @@ const server = createServer((req, res) => {
   const ext = extname(filePath).toLowerCase()
   res.writeHead(200, {
     'Content-Type': MIME[ext] ?? 'application/octet-stream',
+    // The local game and its workers share one decoded, read-only survey.
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Embedder-Policy': 'require-corp',
     // Only bundled files have a content hash. World data and textures
     // retain their names between builds and must be revalidated.
     'Cache-Control': safePath.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',

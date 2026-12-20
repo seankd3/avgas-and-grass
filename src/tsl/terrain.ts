@@ -637,6 +637,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
         // A gravel shoulder can still reveal the ground normal. Keep its
         // scans and the roughness above for wet weather and ice.
         const moss = vec3(0).toVar()
+        const alluvium = vec2(0.606, 0.159).toVar()
         If(canopy.notEqual(1).or(gravel.greaterThan(0)), () => {
           const heath = smoothstep(float(0.08), float(0.38), mosaic.add(south.mul(0.21)).add(upland.mul(0.16)).sub(dampSlope.mul(0.18))).mul(
             smoothstep(float(0.78), float(0.92), slope),
@@ -659,7 +660,8 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
             const groundLod = metreLod.add(scanBias).toVar()
             const mLod = groundLod.sub(Math.log2(165))
             const mPhoto = pbrAlbedoTex.sample(mUv).depth(float(3)).level(mLod)
-            const mNormS = pbrNormalTex.sample(mUv).depth(float(3)).level(mLod)
+            const mNormS = pbrNormalTex.sample(mUv).depth(float(3)).level(mLod).toVar()
+            alluvium.assign(mNormS.ba)
             const mRel = clamp(mPhoto.rgb.div(vec3(0.219, 0.147, 0.106)), vec3(0.45), vec3(1.75))
             const groundMod = mRel.mul(float(0.78).add(mPhoto.a.mul(0.44))).toVar()
             const mN = vec2(mNormS.r.sub(0.461), float(0.477).sub(mNormS.g)).mul(2.8).toVar()
@@ -813,7 +815,16 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
             shore.assign(heightSplat(shore, grit.b.sub(groundHeight), nearGround))
             bar.assign(heightSplat(bar, grit.b.sub(0.5), nearGround))
           })
-          const cut = smoothstep(float(2), float(6), toe).mul(float(1).sub(smoothstep(float(7), float(14), toe))).mul(smoothstep(float(0.4), float(0.64), broad.b))
+          // The outwash scan packs cavity and linear luminance beside its
+          // normal. Erode the bank in the lows, sorting paler stones onto
+          // the ridges. The close gravel bed owns the last sixteen metres.
+          const exposed = float(1).sub(nearGround).mul(float(1).sub(smoothstep(float(120), float(205), dist))).toVar()
+          const chips = clamp(alluvium.y.sub(0.159).mul(3.7).add(grain.a.sub(0.5).mul(0.76)).add(grit.b.sub(0.5).mul(0.63)), float(-0.53), float(0.74)).toVar()
+          const deposit = alluvium.x.sub(0.606).mul(0.55).add(grain.b.sub(0.5).mul(0.44)).add(chips.mul(0.23)).toVar()
+          shore.assign(heightSplat(shore, deposit, exposed.mul(0.66)))
+          bar.assign(heightSplat(bar, deposit, exposed.mul(0.84)))
+          const scarp = toe.sub(deposit.mul(exposed).mul(5.4))
+          const cut = smoothstep(float(2), float(6), scarp).mul(float(1).sub(smoothstep(float(7), float(14), scarp))).mul(smoothstep(float(0.4), float(0.64), broad.b))
           const silt = mix(vec3(0.133, 0.092, 0.059), vec3(0.411, 0.328, 0.222), bar).toVar()
           if (hasFields) {
             silt.mulAssign(float(1).add(region.mul(waterSample.a.sub(0.5)).mul(0.42)))
@@ -855,6 +866,8 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
             wet.mulAssign(float(1).sub(fresh.mul(float(1).sub(barSwale)).mul(reach).mul(0.5)))
             shoreCol.assign(mix(strand, tone, reach))
           })
+          const fleck = chips.mul(exposed).mul(float(0.64).add(bar.mul(0.4)))
+          shoreCol.mulAssign(vec3(1).add(vec3(0.81, 0.96, 1.12).mul(fleck)))
           soil.assign(mix(moss, shoreCol, shore))
           crownWeight.mulAssign(mix(float(1), barMoss, shore))
         })
@@ -1074,6 +1087,15 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
         const snowGrad = vec3(0).toVar()
 
         If(sPack.greaterThan(float(0.02)), () => {
+          if (hasFields) {
+            // The 40 m survey can see a flat basin behind a steep, coarser
+            // face. Shed that projected snow along the exposed bedding.
+            // Interpolated mesh normals preserve a smooth edge across
+            // triangles, and the correction vanishes at the fetch threshold.
+            const exposure = slope.sub(vUp.y).add(blocks.mul(0.5))
+            const slide = smoothstep(float(0.11), float(0.46), exposure).mul(region)
+            sPack.subAssign(sPack.sub(0.02).mul(slide))
+          }
           const snowPbr = pbrAlbedoTex.sample(q.xz.div(260)).depth(float(4)).grad(qDx.xz.div(260), qDy.xz.div(260))
           // Wind-parallel sastrugi ripples
           const wUv = vec2(q.x.mul(0.96).add(q.z.mul(0.28)), q.x.mul(-0.28).add(q.z.mul(0.96)))

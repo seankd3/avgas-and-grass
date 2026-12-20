@@ -109,13 +109,14 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
         const visible = mix(float(1), cloudTrans, smoothstep(float(0), float(60), camPos.y.sub(deck.x)))
         const rainAcc = float(0).toVar()
         const lightAcc = float(0).toVar()
-        const reach = min(len, float(9600).div(float(1).add(fall.z.mul(5))))
+        const reach = min(len, float(9600).div(float(1).add(fall.z.mul(5)))).toVar()
         // 6-sample shaft & rain curtain march with IGN jitter for silky-smooth god rays
-        const g = fract(ign(screenCoordinate.xy).add(jitter))
+        const g = fract(ign(screenCoordinate.xy).add(jitter)).toVar()
         Loop(6, ({ i }) => {
+          // Both rain and shafts can be active at once. Share the sample.
           const t = span.x.add(reach.mul(i.toFloat().add(g)).div(6))
-          const p = camPos.add(d.mul(t))
-          const weight = smoothstep(float(45), float(340), t).mul(float(1).sub(smoothstep(float(4500), float(9600), t)))
+          const p = camPos.add(d.mul(t)).toVar()
+          const weight = smoothstep(float(45), float(340), t).mul(float(1).sub(smoothstep(float(4500), float(9600), t))).toVar()
           If(fall.z.greaterThan(float(0)), () => {
             const source = p.xz.sub(fall.xy.mul(deck.x.sub(p.y)))
             const core = wx.wxColumn(source).y
@@ -143,19 +144,21 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
     const scatter = vec3(0).toVar()
     const trans = float(1).toVar()
     If(deck.z.greaterThan(float(0.001)), () => {
-      const marchEnd = min(end, limit)
+      // TSL emits lazy values at first use. Snapshot the spacing, jitter
+      // and sun terms once per ray, before the density loop.
+      const marchEnd = min(end, limit).toVar()
       const spanLen = marchEnd.sub(start)
       const steps = mix(float(12), float(28), smoothstep(float(660), float(6200), spanLen))
-      const stride = spanLen.div(steps)
-      const lod = log2(max(float(1), stride).div(74)).add(smoothstep(float(140), float(480), stride).mul(0.62))
+      const stride = spanLen.div(steps).toVar()
+      const lod = log2(max(float(1), stride).div(74)).add(smoothstep(float(140), float(480), stride).mul(0.62)).toVar()
       const g = fract(ign(screenCoordinate.xy).add(jitter))
-      const j = float(0.5).add(noise.mul(mix(float(0.38), float(0.8), smoothstep(float(590), float(1420), spanLen))).mul(g.sub(0.5)))
-      const eye = vec3(camPos.x.sub(drift.x), camPos.y.sub(deck.x), camPos.z.sub(drift.y))
+      const j = float(0.5).add(noise.mul(mix(float(0.38), float(0.8), smoothstep(float(590), float(1420), spanLen))).mul(g.sub(0.5))).toVar()
+      const eye = vec3(camPos.x.sub(drift.x), camPos.y.sub(deck.x), camPos.z.sub(drift.y)).toVar()
       // Dual-lobe silver lining: tight forward Henyey-Greenstein rim + warm wrap
-      const silverLining = pow(mu, float(12)).mul(1.15).add(pow(mu, float(4)).mul(0.22))
+      const silverLining = pow(mu, float(12)).mul(1.15).add(pow(mu, float(4)).mul(0.22)).toVar()
       const shade = haze.w
       const organized = wxOrganization()
-      const highLight = wx.highLight(deck.x.add(deck.y.mul(0.72)))
+      const highLight = wx.highLight(deck.x.add(deck.y.mul(0.72))).toVar()
       const sunlit = mix(vec3(1.42, 1.22, 1.01), vec3(2.46, 1.08, 0.58), highLight)
       const rimLight = mix(vec3(1.0, 0.78, 0.56), vec3(1.65, 0.62, 0.34), highLight)
 
@@ -234,13 +237,13 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
     const scatter = vec3(0).toVar()
     const trans = float(1).toVar()
     const thickness = deck.y
-    const extinction = mix(float(0.011), float(0.034), haze.y.mul(haze.y))
+    const extinction = mix(float(0.011), float(0.034), haze.y.mul(haze.y)).toVar()
     const g = fract(ign(screenCoordinate.xy).add(jitter))
-    const j = float(0.5).add(g.sub(0.5).mul(0.062))
+    const j = float(0.5).add(g.sub(0.5).mul(0.062)).toVar()
     const scale = float(1480)
     const width = clamp(rim.mul(0.32), scale.div(64), float(72)).toVar()
     const start = span.x.toVar()
-    const stop = min(span.y, limit)
+    const stop = min(span.y, limit).toVar()
 
     Loop(18, () => {
       If(start.greaterThanEqual(stop), () => { Break() })
@@ -368,9 +371,9 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
     })
 
     If(reused.lessThan(float(0.5)), () => {
-      const eye = camPos.sub(vec3(drift.x, float(0), drift.y))
+      const eye = camPos.sub(vec3(drift.x, float(0), drift.y)).toVar()
       const mu = max(float(0), dot(d, sun))
-      const sunward = pow(mu, float(5))
+      const sunward = pow(mu, float(5)).toVar()
       const base = deck.x
       const rim = wx.wxRim()
       const cloud = vec4(0, 0, 0, 1).toVar()
@@ -452,10 +455,12 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
       }).Else(() => {
         const base = deck.x
         const rim = wx.wxRim()
-        const eye = camPos.sub(vec3(drift.x, float(0), drift.y))
-        const sunward = pow(mu, float(5))
-        const hazeBase = air.rgb.mul(vec3(0.75, 0.88, 1.08)).add(vec3(0.16, 0.115, 0.062).mul(sunward))
-        const low0 = wx.wxLowTau(eye, camPos.y, d, base, rim, bound.x)
+        const eye = camPos.sub(vec3(drift.x, float(0), drift.y)).toVar()
+        const sunward = pow(mu, float(5)).toVar()
+        const hazeBase = air.rgb.mul(vec3(0.75, 0.88, 1.08)).add(vec3(0.16, 0.115, 0.062).mul(sunward)).toVar()
+        // Both branches run at a ridge transition. Integrate the mist to
+        // the front of the deck once and keep the full path independent.
+        const low0 = wx.wxLowTau(eye, camPos.y, d, base, rim, bound.x).toVar()
         // If a ridge rises out of a fair-weather cloud, both sides of
         // its silhouette see the same column. Use the integrated sky
         // there. Subtract the valley mist already baked into the ground.

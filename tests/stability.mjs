@@ -1,0 +1,160 @@
+// Read back the game's actual WebGPU surface. Screenshots of a compositor
+// without a display surface may be blank. The readback stalls the GPU, so
+// these samples are for detecting flashes only, never for measuring FPS.
+import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { waitForScene } from '../tools/capture/readiness.mjs'
+import { launch, root } from './webgpu.mjs'
+
+const browser = await launch()
+try {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' })
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+  await page.goto(root.href)
+  await page.waitForSelector('#loading', { state: 'hidden', timeout: 100000 })
+  await page.evaluate(() => {
+    const game = window.__gg
+    game.launch(0, false, 'running')
+    // The chase camera grazes a spruce here. Bending an instanced branch
+    // by its world altitude used to stretch it across the entire frame.
+    let pose
+    window.sampleIndex = 0
+    game.stage.lock({
+      mode: 'flight', cockpit: false, preset: 'clear', hour: 14, gaze: [0.3, 0.27, 80], fixedDt: 1 / 60,
+      holdPlane(plane) {
+        Object.assign(plane, {
+          x: 70, y: 22, z: -256, heading: 0, pitch: -14 * Math.PI / 180, roll: 0,
+          speed: 69 * 0.514444, vy: 0, ground: false, crash: false,
+        })
+        game.world.weather.time = 40 + window.sampleIndex / 60
+      },
+      afterCamera(camera) {
+        if (!pose) pose = camera.clone()
+        camera.position.copy(pose.position)
+        camera.quaternion.copy(pose.quaternion)
+        camera.updateMatrixWorld()
+      },
+    })
+  })
+  await waitForScene(page, { warmup: 24 })
+  const samples = await page.evaluate(async () => {
+    const { renderer } = window.__gg
+    const { device } = renderer.backend
+    const { width, height } = renderer.domElement
+    const surface = renderer.domElement.getContext('webgpu')
+    const bytesPerRow = Math.ceil(width * 4 / 256) * 256
+    const read = device.createBuffer({
+      size: bytesPerRow * height, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    })
+    const count = width * height
+    const previous = new Uint8Array(count)
+    const earlier = new Uint8Array(count)
+    const rows = []
+    const deadline = performance.now() + 30000
+    try {
+      while (rows.length < 16) {
+        // Mapping can take multiple frames. Only read a texture produced
+        // in this callback, never a new, unwritten swapchain texture.
+        const calls = renderer.info.render.calls
+        await new Promise(requestAnimationFrame)
+        if (performance.now() > deadline) throw Error('No new frame during stability test')
+        if (renderer.info.render.calls === calls) continue
+        const image = surface.getCurrentTexture()
+        const blueFirst = image.format.startsWith('bgra')
+        const encoder = device.createCommandEncoder()
+        encoder.copyTextureToBuffer({ texture: image }, { buffer: read, bytesPerRow }, [width, height])
+        device.queue.submit([encoder.finish()])
+        await read.mapAsync(GPUMapMode.READ)
+        const data = new Uint8Array(read.getMappedRange())
+        let sum = 0, squares = 0, changed = 0, flash = 0
+        for (let y = 0, i = 0; y < height; y++) {
+          for (let x = 0, p = y * bytesPerRow; x < width; x++, i++, p += 4) {
+            const luma = (54 * data[p + (blueFirst ? 2 : 0)] + 183 * data[p + 1] + 19 * data[p + (blueFirst ? 0 : 2)] + 128) >> 8
+            sum += luma
+            squares += luma * luma
+            const delta = luma - previous[i]
+            const before = earlier[i] - previous[i]
+            if (rows.length && Math.abs(delta) > 25) changed++
+            // Count pixels that went bright then dark (or the reverse).
+            if (rows.length > 1 && ((delta > 48 && before > 48) || (delta < -48 && before < -48))) flash++
+            earlier[i] = previous[i]
+            previous[i] = luma
+          }
+        }
+        read.unmap()
+        const mean = sum / count
+        rows.push({ mean, contrast: Math.sqrt(squares / count - mean * mean), changed, flash })
+        window.sampleIndex++
+      }
+    } finally {
+      read.destroy()
+    }
+    return { width, height, rows }
+  })
+  await mkdir('artifacts', { recursive: true })
+  await writeFile('artifacts/stability.json', JSON.stringify({ ...samples, errors }, null, 2))
+  assert.deepEqual(errors, [])
+  const { rows, width, height } = samples
+  const peak = key => Math.max(...rows.map(row => row[key]))
+  const low = key => Math.min(...rows.map(row => row[key]))
+  assert.ok(low('contrast') > 12 && low('mean') > 10 && peak('mean') < 225, 'Empty or washed-out frames')
+  assert.ok(peak('mean') - low('mean') < 2, 'Sudden exposure change in a static view')
+  // Wind moves individual leaves. Large portions of the scene must stay still.
+  assert.ok(peak('changed') < width * height * 0.06, 'Large object swept across the camera')
+  assert.ok(peak('flash') < width * height * 0.008, 'Repeated flashes across the camera')
+  console.log('Spruce wind test passed', { width, height, changes: peak('changed'), reversals: peak('flash') })
+
+  // Relocate far enough to stream new stands into existing buffers.
+  await page.evaluate(() => {
+    const game = window.__gg
+    game.stage.lock({
+      mode: 'flight', cockpit: false, hour: 7, preset: 'clear', gaze: [0, 0, 84], fixedDt: 1 / 60,
+      holdPlane(p) {
+        Object.assign(p, { x: 108, y: 45, z: -1727, pitch: -Math.PI / 60, heading: -Math.PI / 180 })
+      },
+    })
+  })
+  await waitForScene(page, { warmup: 8 })
+  const stands = await page.evaluate(async () => {
+    const { renderer, scene, stage } = window.__gg
+    const drawn = new Set()
+    const previous = new Map()
+    scene.traverseVisible(mesh => {
+      if (mesh.name !== 'Streamed tree stand') return
+      previous.set(mesh, mesh.onAfterRender)
+      mesh.onAfterRender = function (...args) {
+        previous.get(mesh).apply(this, args)
+        drawn.add(mesh)
+      }
+    })
+    try {
+      await stage.waitFrames(8)
+    } finally {
+      for (const [mesh, callback] of previous) mesh.onAfterRender = callback
+    }
+    // Compare live instances only. Capacity beyond mesh.count is unused.
+    let trees = 0, stale = 0
+    for (const mesh of drawn) {
+      const mismatch = new Set()
+      for (const attr of [mesh.instanceMatrix, mesh.instanceColor]) {
+        const bytes = mesh.count * attr.itemSize * attr.array.BYTES_PER_ELEMENT
+        const gpu = new Float32Array(await renderer.getArrayBufferAsync(attr, null, 0, bytes))
+        for (let i = 0; i < mesh.count * attr.itemSize; i++) {
+          if (gpu[i] !== attr.array[i]) mismatch.add(Math.floor(i / attr.itemSize))
+        }
+      }
+      trees += mesh.count
+      stale += mismatch.size
+    }
+    return { batches: drawn.size, trees, stale }
+  })
+  await writeFile('artifacts/stands.json', JSON.stringify(stands))
+  console.log('Streamed stands', stands)
+  assert.ok(stands.trees > 0, 'No streamed trees drawn')
+  assert.equal(stands.stale, 0, 'Visible trees differ from the collision and shadow data')
+  assert.deepEqual(errors, [])
+} finally {
+  await browser.close()
+}

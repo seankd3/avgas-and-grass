@@ -1,23 +1,10 @@
 import { testController } from './controller.mjs'
 import { hud, pilotScript, walkToSeat } from './browser-pilot.mjs'
 // Run against a local Vite server with a WebGPU capable browser.
-import { chromium } from 'playwright'
+import { launch, root } from './webgpu.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
-const root = new URL(process.env.BASE_URL ?? 'http://127.0.0.1:5177/')
-if (!root.searchParams.has('perf')) root.searchParams.set('perf', 'frames')
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME ?? '/usr/lib/chromium/chromium',
-  args: [
-    '--enable-unsafe-webgpu',
-    '--enable-features=Vulkan,WebGPU',
-    '--use-gl=angle',
-    '--use-angle=vulkan',
-    '--disable-vulkan-surface',
-    '--enable-gpu',
-    '--ignore-gpu-blocklist',
-  ],
-})
+const browser = await launch()
 try {
   await mkdir('artifacts', { recursive: true })
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, colorScheme: 'dark' })

@@ -10,15 +10,31 @@ const any = (): unknown =>
     set: () => true,
   })
 // Record the source bounds of each canvas copied into the packed atlas.
-type Canvas = { width: number; height: number; copies: number[][] }
+type Canvas = {
+  width: number; height: number; copies: number[][]; cells: Canvas[]
+  corners: [number, number][]; strokes: number; radial: boolean
+}
 function createElement() {
-  const canvas = {
-    width: 0, height: 0, copies: [] as number[][],
+  const canvas: Canvas & { getContext(): unknown } = {
+    width: 0, height: 0, copies: [], cells: [], corners: [], strokes: 0, radial: false,
     getContext(): unknown {
+      let transform: number[] = []
       return new Proxy({
         canvas,
+        stroke() { canvas.strokes++ },
+        transform(...args: number[]) { transform = args },
+        createRadialGradient() { canvas.radial = true; return any() },
         drawImage(source: Canvas, ...args: number[]) {
-          if (args.length === 2) canvas.copies.push([...args, source.width, source.height])
+          if (args.length === 2) {
+            canvas.copies.push([...args, source.width, source.height])
+            canvas.cells.push(source)
+          } else if (transform.length) {
+            // Hardwood sprays use one affine transform on each image.
+            const [a, b, c, d, x, y] = transform
+            const [u, v, w, h] = args.slice(-4)
+            for (const s of [u, u + w])
+              for (const t of [v, v + h]) canvas.corners.push([a * s + c * t + x, b * s + d * t + y])
+          }
         },
       }, { get: (target, p) => Reflect.get(target, p) ?? any() })
     },
@@ -54,6 +70,26 @@ it.each([1, 2])('packs isolated views and preserves the mesh budget at %d×', as
       ...[0, 13, 26, 39].map(y => [x, y + .5, 6, 12]),
       [x, 52.5, 6, 6], [x, 59.5, 6, 12],
     ])
+    if (id >= species.birch.start && id < species.alder.start) {
+      const [relief, ...sides] = atlas.cells.filter((_, i) => atlas.copies[i][0] === x * block)
+      // The older relief image was cut into an obvious circular disc.
+      // Its remaining outward shoots should be sparser than a side view.
+      expect(relief.radial).toBe(false)
+      expect(relief.corners.length).toBeGreaterThan(6 * 4)
+      for (const side of sides.slice(0, 4)) {
+        expect(side.corners.length).toBeGreaterThan(2 * relief.corners.length)
+        // Side projections need supporting branches as well as the bole.
+        expect(side.strokes).toBeGreaterThan(30)
+      }
+      // Even the widest poplars and highest aspen tips fit within the
+      // cell. Clipping any side introduces a straight edge in flight.
+      for (const cell of [relief, ...sides.slice(0, 4)]) {
+        const [width, height] = cell === relief ? [96, 96] : [256, 512]
+        const edges = cell.corners.flatMap(([x, y]) => [x / width, y / height])
+        expect(Math.min(...edges)).toBeGreaterThanOrEqual(-1e-6)
+        expect(Math.max(...edges)).toBeLessThanOrEqual(1 + 1e-6)
+      }
+    }
   }
   expect(models).toHaveLength(16)
   models.forEach((g, id) => {

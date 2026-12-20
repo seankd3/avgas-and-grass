@@ -56,9 +56,11 @@ it('gives the two spruces and the two common hardwoods distinct silhouettes', ()
     expect(reach(f, 0.45, 0.72) * ratio.black).toBeLessThan(0.75 * reach(form('white', id - 4), 0.45, 0.72) * ratio.white)
   }
   for (const id of [8, 9]) {
-    // Birch divides into at least two leaders.
+    // A dominant leader stands above its neighbours in each birch.
     const f = form('birch', id)
-    expect(f.limbs.length).toBeGreaterThanOrEqual(2)
+    const tops = f.limbs.map(limb => limb.points.at(-1)![1]).filter(y => y > .5)
+    expect(tops.length).toBeGreaterThanOrEqual(2)
+    expect(Math.max(...tops) - Math.min(...tops)).toBeGreaterThan(.1)
     expect(f.marks.filter((m) => m.scar).length).toBeGreaterThan(0)
   }
   // Aspen holds its crown high on a straight bole.

@@ -279,7 +279,9 @@ function birch(id: number, radius: number, ratio: number): Form {
     const top = bole.points[2]
     for (let k = 0; k < 2; k++) {
       const a = a0 + k * Math.PI * (0.85 + 0.3 * form())
-      const leader = arch(top, a, 0.15 + 0.07 * form(), 0.86 + 0.06 * form(), 1.5, [0.95, 0.74, 0.5, 0.14].map((w) => w * radius), 7, 0)
+      // Leave room beside the dominant leader for a shorter fork.
+      // Both the projected leaves and the close branches follow this arc.
+      const leader = arch(top, a, 0.15 + 0.07 * form(), 0.86 - 0.11 * k + 0.06 * form(), 1.5, [0.95, 0.74, 0.5, 0.14].map((w) => w * radius), 7, 0)
       leaders.push(leader)
       scar(bole, 1, a, radius * 1.5)
     }
@@ -287,7 +289,7 @@ function birch(id: number, radius: number, ratio: number): Form {
     for (let k = 0; k < 3; k++) {
       const a = a0 + (k * tau) / 3 + (form() - 0.5) * 0.7
       const from: Point = [Math.cos(a) * 0.025, -0.03, Math.sin(a) * 0.025]
-      leaders.push(arch(from, a, 0.11 + 0.08 * form(), 0.8 + 0.1 * form(), 1.35, [1.3, 1.0, 0.74, 0.44, 0.12].map((w) => w * radius * 0.8), 6, 1))
+      leaders.push(arch(from, a, 0.11 + 0.08 * form(), 0.83 - 0.09 * k + 0.1 * form(), 1.35, [1.3, 1.0, 0.74, 0.44, 0.12].map((w) => w * radius * 0.8), 6, 1))
     }
   }
   limbs.push(...leaders)

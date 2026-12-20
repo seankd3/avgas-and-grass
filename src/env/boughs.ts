@@ -39,48 +39,31 @@ function spray(c: Context, tile: number) {
   if (tile < 2) return needles(c, tile === 1, true)
   const rng = random(924 + tile)
   const bark = '#65513b'
-  let x = 0,
-    y = 256
-  for (let i = 1; i <= 32; i++) {
-    const t = i / 32,
-      u = 452 * t,
-      v = 256 - 85 * Math.sin(t * 2.65) + rng() * 7
-    line(c, x, y, u, v, 2 + 9 * (1 - t), bark)
-    x = u
-    y = v
-    if (i < 3) continue
-    for (const side of [-1, 1]) {
-      const len = (0.3 + 0.7 * rng()) * (1 - t * 0.9)
-      const dx = len * (45 + rng() * 97),
-        dy = side * len * 157
-      line(c, x, y, x + dx, y + dy, 2.5, bark)
-      const light = 12 + t * 6 + rng() * 13 + (side < 0 ? 6 : 0)
+  // Branchlets in broken groups. Leave sky between the shoots even
+  // after filtering down to the small crown cells. The upper leaves of
+  // each group see open sky, the hanging twigs below sit in their shade.
+  line(c, 0, 256, 210, 225, 10, bark)
+  line(c, 210, 225, 414, 191, 6, bark)
+  for (const [x, y, radius] of [
+    [112, 311, 69], [174, 201, 69], [224, 405, 54], [236, 306, 78],
+    [244, 138, 78], [326, 292, 70], [353, 212, 64], [416, 149, 60],
+    [455, 61, 37],
+  ]) {
+    const root = x * .59
+    line(c, root, 256 - root * .155, x, y, 5, bark)
+    const hue = (tile === 2 ? 54 : 68) + rng() * 19
+    for (let i = 0; i < 12; i++) {
+      const a = i * 2.4, reach = radius * (.33 + rng() * .4)
+      const u = x + Math.cos(a) * reach, v = y + Math.sin(a) * reach
+      line(c, x, y, u, v, 3, bark)
+      const light = 21 + (340 - v) * .029 + (y - v) * .12 + rng() * 9
       for (let j = 0; j < 12; j++) {
-        const f = rng(),
-          a = x + dx * f,
-          b = y + dy * f
-        const endX = a + 9 + rng() * 38,
-          endY = b + (rng() - 0.43) * 78
-        line(c, a, b, endX, endY, 1.6, bark)
-        for (let k = 0; k < 6; k++) {
-          c.fillStyle =
-            'hsl(' +
-            (tile === 2 ? 55 + rng() * 23 : 69 + rng() * 22) +
-            ' 37% ' +
-            (light + 3 + rng() * 14) +
-            '%)'
-          c.beginPath()
-          c.ellipse(
-            endX + rng() * 26 - 13,
-            endY + rng() * 32 - 16,
-            3 + rng() * 4,
-            7 + rng() * 6,
-            rng() * 3,
-            0,
-            Math.PI * 2,
-          )
-          c.fill()
-        }
+        const angle = rng() * 6.28, r = rng() * radius * .51
+        const dy = Math.sin(angle) * r
+        c.fillStyle = `hsl(${hue} 40% ${light - dy * .16 + rng() * 11}%)`
+        c.beginPath()
+        c.ellipse(u + Math.cos(angle) * r, v + dy, 4 + rng() * 6, 9 + rng() * 7, rng() * 3, 0, Math.PI * 2)
+        c.fill()
       }
     }
   }
@@ -554,6 +537,16 @@ function prototype(
       const r = radius * (0.17 + 0.09 * (1 - t)) * (shrub ? 1.85 : 1)
       tree.stem(start, elbow, r, r * 0.64, bark, 4, skin, branchRatio)
       tree.stem(elbow, fork, r * 0.69, r * 0.26, bark, 3, skin, branchRatio)
+      if (!shrub) sides.forEach((side, face) => {
+        // Carry the supporting wood through the mesh-to-crown transition.
+        // Previously only the leaders survived, with floating leaves above.
+        const [dx, dz] = axes[face]
+        const x = (p: T.Vector3) => 128 + (p.x * dx + p.z * dz) * 256
+        const stem = pale ? '#657375' : '#564438'
+        line(side, x(start), (1 - y) * 512, x(elbow), (1 - elbow.y) * 512, 3.4 - t, stem)
+        line(side, x(elbow), (1 - elbow.y) * 512, x(fork), (1 - fork.y) * 512, 2.6 - t, stem)
+        line(side, x(fork), (1 - fork.y) * 512, x(end), (1 - end.y) * 512, 1.9, '#584334')
+      })
       // Distinct forks, each with its own orientation, catch light between
       // clusters instead of intersecting two full-width planes at the trunk.
       for (let j = -1; j <= 1; j++) {
@@ -666,6 +659,48 @@ function prototype(
         paint(ctx, elbow * .48, drop * .51, span - elbow * .48 + fan, -rise - drop * .51, breadth * .87, tone)
         ctx.restore()
       })
+    } else if (!shrub) {
+      // Two scales of growth per fork. Exposed tips sit above the
+      // darker, older laterals. The latter hang on birch, while aspen
+      // carries a shorter fan tucked against its upright leader.
+      const width = .076 + length * .46
+      const height = spread * (.62 + .32 * slump)
+      const hang = kind === 'birch' ? .55 : kind === 'aspen' ? .28 : .4
+      const exposure = Math.cos(angle + id * 2)
+      const tip = 1 - end.y + spread * (.19 + .26 * exposure + .32 * (slump - .6))
+      const tone = end.y + slump * .16 > .99 ? 1.48 : shade < .81 ? .7 : .95
+      const leaves = (ctx: Context, x: number, y: number, w: number, h: number, tilt: number, light: number) => {
+        const edge = ctx === layer ? 96 : 256
+        const left = Math.abs(w) * (w < 0 ? .44 : .56)
+        x = Math.max(left, Math.min(x, edge - Math.abs(w) + left))
+        ctx.save()
+        ctx.transform(w, tilt, 0, h, x, y)
+        ctx.drawImage(atlas(light), projection * spraySize, 0, spraySize, spraySize, -.56, -.5, 1, 1)
+        ctx.restore()
+      }
+      sides.forEach((side, face) => {
+        const [dx, dz] = axes[face]
+        const along = radial.x * dx + radial.z * dz
+        const across = radial.x * dz - radial.z * dx
+        const x = start.x * dx + start.z * dz + .5
+        const w = width * Math.sign(along) * 256
+        const h = height * 512
+        const tilt = Math.min(rise, spread) * 512
+        leaves(side, (x + length * (.52 * along + .28 * across)) * 256,
+          (1 - end.y + spread * (hang + .42 * (slump - .6))) * 512, w * .9, h * .82, tilt * (slump - .56), .7)
+        leaves(side, (x + length * .86 * along) * 256,
+          tip * 512, w, h, -tilt * (.59 - slump * .51), tone)
+      })
+      // Populate the relief cards with just the outer shoots facing
+      // the viewer. Keep each shoot inside its cell, leaving air between
+      // the forks instead of cutting a disc out of a solid layer.
+      if (end.z > .06) {
+        const u = .5 + start.x + radial.x * length * .8
+        const v = .5 + (tip - .32) * 1.42
+        const h = height * 1.42
+        if (v + h * .55 < 1)
+          leaves(layer, 96 * u, 96 * v, 96 * width * Math.sign(radial.x), 96 * h, 96 * h * (slump - .72) * .81, tone)
+      }
     } else if (radial.z > -0.12) {
       // Hardwood leaves grow on the outer forks away from the trunk.
       const u = 0.5 + (start.x + radial.x * length * 0.5) * 1.15
@@ -678,7 +713,7 @@ function prototype(
     }
     // Project the same boughs in every view, preserving the fork heights
     // through a turn. A spray seen end-on still has some breadth.
-    for (let face = spruce ? sides.length : 0; face <= sides.length; face++) {
+    for (let face = shrub ? 0 : sides.length; face <= sides.length; face++) {
       const ctx = sides[face] ?? overhead
       ctx.save()
       if (ctx !== overhead) {
@@ -759,17 +794,17 @@ export function treeModels(highDetail = false) {
       const layer = sheet(width, height)
       layer.scale(width / 96, height / 96)
       models[id] = prototype(kind, id, tone, sides, top, layer, spraySize)
-      // Only the hardwood tangent layer needs a feathered perimeter.
+      // Only the compact shrub layer needs a feathered perimeter.
       // Black spruce upper clubs get a subtle margin fade so tips never
       // clip squarely against the cell borders into blocky spears.
-      if (id >= species.birch.start) {
+      if (id >= species.alder.start) {
         const fade = layer.createRadialGradient(48, 48, 28, 48, 48, 48)
         fade.addColorStop(0, '#fff')
         fade.addColorStop(1, 'transparent')
         layer.globalCompositeOperation = 'destination-in'
         layer.fillStyle = fade
         layer.fillRect(0, 0, 96, 96)
-      } else if (id >= species.black.start) {
+      } else if (id >= species.black.start && id < species.birch.start) {
         const soften = (ctx: Context, w: number, h: number) => {
           ctx.save()
           ctx.globalCompositeOperation = 'destination-in'

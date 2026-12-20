@@ -284,9 +284,14 @@ export function createWaterMaterial(params: WaterTSLParams) {
   })
 
   material.fragmentNode = Fn(() => {
+    // The bed, sediment, foam and ice see the same sky as the bank.
+    // The planar reflection has already been lit. Never dim it a second time.
+    const skyLight = params.wx
+      ? min(vec3(1), params.wx.uniforms.light.rgb.add(params.wx.uniforms.solarScale.mul(0.26)))
+      : vec3(1)
     const beam = uDirect.toVar()
     if (params.wx) {
-      beam.mulAssign(params.wx.cloudDirect(vWorld))
+      If(uDirect.greaterThan(0), () => { beam.mulAssign(params.wx!.cloudDirect(vWorld)) })
     }
 
     const eye = cameraPosition.sub(vWorld)
@@ -324,11 +329,11 @@ export function createWaterMaterial(params: WaterTSLParams) {
         .mul(float(0.54).add(sin(uTime.mul(2.65).add(reach.b.mul(14))).mul(0.46)))
       const wet = float(1).sub(smoothstep(float(0.02), float(0.46).add(min(float(0.02), depthPixel.mul(0.5))), vWorld.y.sub(stage).add(reach.b.sub(0.5).mul(0.34)).sub(sw.mul(0.14))))
       const shore = gravelBed(vWorld.xz, pDx, pDy, vec4(uSun, float(1)), beam).mul(mix(float(1.43), float(0.74), wet))
-      outCol.assign(vec4(shore, wet.mul(smoothstep(float(-0.18), float(-0.02), vWorld.y.sub(stage))).mul(float(1).sub(smoothstep(float(16), float(64), dist)))))
+      outCol.assign(vec4(shore.mul(skyLight), wet.mul(smoothstep(float(-0.18), float(-0.02), vWorld.y.sub(stage))).mul(float(1).sub(smoothstep(float(16), float(64), dist)))))
     }).ElseIf(frozen.greaterThan(float(0.5)), () => {
       // Winter frozen alpine lake surface
       const frost = mix(vec3(0.24, 0.37, 0.43), vec3(0.63, 0.74, 0.77), smoothstep(float(0.27), float(0.72), reach.r))
-      outCol.assign(vec4(frost.mul(float(0.47).add(beam.mul(0.53))), smoothstep(float(0), float(0.06), depth)))
+      outCol.assign(vec4(frost.mul(skyLight).mul(float(0.47).add(beam.mul(0.53))), smoothstep(float(0), float(0.06), depth)))
     }).Else(() => {
       const p = vWorld.xz
       const dPos = max(float(0), depth)
@@ -468,7 +473,7 @@ export function createWaterMaterial(params: WaterTSLParams) {
       const load = clamp(river.mul(float(0.42).add(smoothstep(float(0.2), float(1.8), speed).mul(0.48)).add(stream.mul(0.22))).mul(float(1).sub(tributary.mul(0.78))), float(0), float(1))
       const riffleClear = float(1).sub(riffle.mul(0.36).mul(float(1).sub(smoothstep(float(0.12), float(1.3), dPos))))
       const invCosSun = float(1).div(sqrt(float(0.43722).add(uSun.y.mul(uSun.y).mul(0.56278))))
-      const clearSun = clamp(beam.mul(uDirect), float(0), float(1)).mul(uSunWater.w).mul(smoothstep(float(0), float(0.16), uSun.y))
+      const clearSun = clamp(beam, float(0), float(1)).mul(uSunWater.w).mul(smoothstep(float(0), float(0.16), uSun.y))
       const downPath = min(path.mul(1.95), dPos.mul(mix(float(1.193), invCosSun, clearSun)))
       const flourLoss = vec3(2.85, 1.8, 1.65).mul(riffleClear).div(max(float(0.1), uClimate.z))
       const lakeExt = vec3(0.46, 0.135, 0.088).div(max(float(0.1), uClimate.z))
@@ -526,7 +531,10 @@ export function createWaterMaterial(params: WaterTSLParams) {
       const ggxD = a2.div(max(float(1e-5), denomD.mul(denomD).mul(3.14159265)))
       const sunGlint = vec3(1.0, 0.88, 0.72).mul(ggxD).mul(ndl).mul(fresnel).mul(clearSun).mul(0.35).mul(openWater)
 
-      const waterCol = mix(body, sky, fresnel).add(sunGlint).toVar()
+      // A shallow run of wet gravel breaks up the near-bank contour.
+      // Reuse the shoal sample so this does not need another noise lookup.
+      const shelf = smoothstep(float(0.035), float(0.49), dPos.add(shoal.b.sub(0.5).mul(0.23)))
+      const waterCol = mix(body.mul(skyLight).mul(shelf.mul(0.4).add(0.6)), sky, fresnel).add(sunGlint).toVar()
 
       // Shoreline swash, rapid whitewater foam, and wind whitecaps
       const swashVal = dPos.lessThan(float(0.65)).select(
@@ -558,7 +566,7 @@ export function createWaterMaterial(params: WaterTSLParams) {
       const windGain = float(1).add(breeze.mul(lanes.mul(0.48).add(gust.mul(0.21))))
       waterCol.mulAssign(windGain)
       const foamCover = clamp(airFoam.mul(float(1).add(bubbles)), float(0), float(1)).mul(float(1).sub(smoothstep(float(0), float(0.5), frozen)))
-      waterCol.assign(mix(waterCol, vec3(0.79, 0.85, 0.83).mul(float(0.48).add(clearSun.mul(0.52))), foamCover))
+      waterCol.assign(mix(waterCol, vec3(0.79, 0.85, 0.83).mul(skyLight).mul(float(0.48).add(clearSun.mul(0.52))), foamCover))
 
       wxReflW.assign(fresnel.mul(float(1).sub(foamCover)))
       wxReflCol.assign(rawSky)

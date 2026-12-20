@@ -404,7 +404,10 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
 
     // Filmic Alaskan color grade: cool skylight shadows, warm straw sun highlights
     const y = luma(c)
-    c.assign(mix(vec3(y), c, float(1.03)))
+    // Recover texture below the steep toe of the display curve. Scale
+    // by luminance so black stays black and the sky and gauges stay put.
+    const toe = float(0.018).div(max(float(0), y).add(0.016)).mul(float(1).sub(smoothstep(float(0.03), float(0.23), y)))
+    c.assign(mix(vec3(y), c, float(1.03)).mul(toe.add(1)))
     c.mulAssign(mix(vec3(0.904, 0.942, 0.997), vec3(1.055, 1.017, 0.975), smoothstep(float(0.06), float(0.54), y)))
 
     // Gentle natural lens vignette

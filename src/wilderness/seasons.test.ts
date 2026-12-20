@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { uniform } from 'three/tsl'
 import { crestSpray } from '../env/water/spray'
 import { expect, it } from 'vitest'
 import { altitude, contactHeight, river, strips, waterWidth } from '../land'
@@ -60,25 +61,34 @@ it('shifts front precipitation and preset air without accumulating offsets', () 
 
 it('adjusts crest spray at a stationary camera and stops it over ice', () => {
   const scene = new T.Scene()
-  const water = new T.ShaderMaterial({ uniforms: { stageM: { value: 0 }, freeze: { value: false } } })
-  const spray = crestSpray(scene, water)
+  const params = {
+    field: new T.Texture(),
+    waves: new T.Texture(),
+    windDrift: new T.Vector2(),
+    windMean: new T.Vector2(14, 0),
+    time: uniform(0),
+    direct: uniform(1),
+    stageM: uniform(0),
+    discharge: uniform(1),
+    freeze: uniform(0),
+  }
+  const spray = crestSpray(scene, params)
   const mesh = scene.children[0] as T.Mesh<T.InstancedBufferGeometry>
   const eye = new T.Vector3(river(0), 1.5, 0)
   try {
     spray(eye, true)
     expect(mesh.geometry.attributes.source.getZ(0)).toBe(0)
-    water.uniforms.stageM.value = 0.85
+    params.stageM.value = 0.85
     spray(eye, true)
     expect(mesh.geometry.attributes.source.getZ(0)).toBeCloseTo(0.85)
     eye.set(-8920, 1.5, -4650)
     spray(eye, true)
     expect(mesh.visible).toBe(true)
     expect(mesh.geometry.attributes.source.getZ(0)).toBe(0)
-    water.uniforms.freeze.value = true
+    params.freeze.value = 1
     spray(eye, true)
     expect(mesh.visible).toBe(false)
   } finally {
     spray.dispose()
-    water.dispose()
   }
 })

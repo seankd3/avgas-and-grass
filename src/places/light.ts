@@ -1,13 +1,54 @@
 import * as T from 'three'
+import type { MeshStandardNodeMaterial } from 'three/webgpu'
+import {
+  abs,
+  attribute,
+  cameraPosition,
+  clamp,
+  cos,
+  dot,
+  exp,
+  float,
+  floor,
+  Fn,
+  fract,
+  If,
+  length,
+  max,
+  min,
+  mix,
+  normalWorld,
+  normalize,
+  positionWorld,
+  pow,
+  reflect,
+  round,
+  sin,
+  smoothstep,
+  step,
+  texture,
+  uniform,
+  uv,
+  vec2,
+  vec3,
+  vertexColor,
+} from 'three/tsl'
 import { random, smooth, strips } from '../land'
+import { getSceneWeather } from '../tsl/atmosphere'
 import { hangarBay, pendants } from './hangar'
 import { finish as f } from './materials'
 
-// One small periodic field. Broad damp patches, long grain / runs, fine chips.
-// Unlike the panel atlas these layers stay at the same scale on different walls.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type FloatNode = any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Vec2Node = any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Vec3Node = any
+
+// Periodic weathering patina texture: broad damp patches, vertical streaks, and paint chips.
 export function patina() {
-  const n = 128,
-    rng = random(6821)
+  const n = 128
+  const rng = random(6821)
   const data = new Uint8Array(n * n * 4)
   for (let channel = 0; channel < 4; channel++) {
     const field = new Float32Array(n * n)
@@ -17,22 +58,24 @@ export function patina() {
       const cells = Float32Array.from({ length: w * h }, rng)
       const at = (x: number, y: number) => cells[(x % w) + (y % h) * w] - 0.5
       const weight = (4 / pitch) ** (channel === 2 ? 0 : 0.59)
-      for (let j = 0; j < n; j++)
+      for (let j = 0; j < n; j++) {
         for (let i = 0; i < n; i++) {
-          const x = (i * w) / n,
-            y = (j * h) / n,
-            a = Math.floor(x),
-            b = Math.floor(y)
-          const u = x - a,
-            v = y - b
+          const x = (i * w) / n
+          const y = (j * h) / n
+          const a = Math.floor(x)
+          const b = Math.floor(y)
+          const u = x - a
+          const v = y - b
           field[j * n + i] +=
             weight *
             ((1 - v) * ((1 - u) * at(a, b) + u * at(a + 1, b)) +
               v * ((1 - u) * at(a, b + 1) + u * at(a + 1, b + 1)))
         }
+      }
     }
-    for (let i = 0; i < n * n; i++)
+    for (let i = 0; i < n * n; i++) {
       data[4 * i + channel] = T.MathUtils.clamp(128 + field[i] * (channel === 2 ? 80 : 151), 0, 255)
+    }
   }
   const map = new T.DataTexture(data, n, n)
   map.wrapS = map.wrapT = T.RepeatWrapping
@@ -43,297 +86,360 @@ export function patina() {
   return map
 }
 
-// Use the sky dome's solar elevation. The directional light switches to
-// the moon at night, and cloud cover alone must never switch on a lamp.
+/**
+ * Pure TSL Settlement Weathering, Interior Parallax Windows, Chrome/Lenses,
+ * and Spruce Creek Hangar Bay Sunbeam Shafts & Pendant Illumination.
+ */
 export function lighting(
   scene: T.Scene,
-  material: T.MeshStandardMaterial,
-  trim: T.MeshStandardMaterial,
+  material: MeshStandardNodeMaterial,
+  trim: MeshStandardNodeMaterial,
   field: T.Texture,
 ) {
   const dark = { value: 0 }
-  const sky = scene.children.find((o): o is T.Mesh<T.BufferGeometry, T.ShaderMaterial> =>
-    o instanceof T.Mesh && o.material instanceof T.ShaderMaterial && o.material.defines.WX_SKY === 1,
-  )
-  const solar = sky?.material.uniforms.wxSun
-  let porch: T.PointLight | undefined
-  const bulbs: T.Mesh<T.SphereGeometry, T.MeshStandardMaterial>[] = []
+  const uAfterDark = uniform(0)
+  const uSkyTint = uniform(new T.Color(0.48, 0.65, 0.86))
+  const uSunColor = uniform(new T.Color(1, 0.9, 0.75))
+  const uSunDir = uniform(new T.Vector3(0, 1, 0))
   const base = strips[0]
-  const origin = new T.Vector3(base.x + hangarBay.x, base.y, base.z + hangarBay.z)
-  for (const m of [material, trim]) {
-    m.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, {
-        wear: { value: field },
-        afterDark: dark,
-        bayOrigin: { value: origin },
-      })
-      if (m === material) {
-        shader.vertexShader =
-          'attribute float finishId; varying float coating;\n' +
-          shader.vertexShader.replace(
-            '#include <begin_vertex>',
-            '#include <begin_vertex>\n coating=finishId;',
-          )
+  const uBayOrigin = uniform(new T.Vector3(base.x + hangarBay.x, base.y, base.z + hangarBay.z))
+  const wearTex = texture(field)
+  const wx = getSceneWeather(scene)
+
+  const sunLight = scene.children.find((o): o is T.DirectionalLight => o instanceof T.DirectionalLight)
+  const hemiLight = scene.children.find((o): o is T.HemisphereLight => o instanceof T.HemisphereLight)
+
+  // Hangar bay volumetric sunbeam & pendant helpers (emitted as reusable WGSL fns, never unrolled inline)
+  const shaft = Fn(([start, end, extent, distanceM]: [Vec3Node, Vec3Node, Vec3Node, FloatNode]) => {
+    const d = end.sub(start)
+    const safeD = vec3(
+      abs(d.x).lessThan(float(1e-6)).select(float(1e-6), d.x),
+      abs(d.y).lessThan(float(1e-6)).select(float(1e-6), d.y),
+      abs(d.z).lessThan(float(1e-6)).select(float(1e-6), d.z),
+    )
+    const inv = vec3(1).div(safeD)
+    const a = vec3(extent.negate().sub(start).mul(inv))
+    const b = vec3(extent.sub(start).mul(inv))
+    const lo = min(a, b)
+    const hi = max(a, b)
+    return distanceM.mul(max(float(0), min(float(1), min(hi.x, min(hi.y, hi.z))).sub(max(float(0), max(lo.x, max(lo.y, lo.z))))))
+  }).setLayout({
+    name: 'ggHangarShaft',
+    type: 'float',
+    inputs: [
+      { name: 'start', type: 'vec3' },
+      { name: 'end', type: 'vec3' },
+      { name: 'extent', type: 'vec3' },
+      { name: 'distanceM', type: 'float' },
+    ],
+  })
+
+  const pendantGlow = Fn(([eye, sight, lampXZ]: [Vec3Node, Vec3Node, Vec2Node]) => {
+    const start = eye.sub(vec3(lampXZ.x, float(pendants.height), lampXZ.y))
+    const t = clamp(dot(start.xz, sight.xz).negate().div(max(float(0.0001), dot(sight.xz, sight.xz))), float(0), float(1))
+    const p = start.add(sight.mul(t))
+    const drop = p.y.negate()
+    const radius = float(0.32).add(max(drop, float(0)).mul(0.34))
+    const beam = float(1).sub(smoothstep(float(0.18), float(1), length(p.xz).div(radius)))
+    return beam.mul(smoothstep(float(-0.08), float(0.14), drop)).mul(float(1).sub(smoothstep(float(0), float(5.5), drop)))
+  }).setLayout({
+    name: 'ggPendantGlow',
+    type: 'float',
+    inputs: [
+      { name: 'eye', type: 'vec3' },
+      { name: 'sight', type: 'vec3' },
+      { name: 'lampXZ', type: 'vec2' },
+    ],
+  })
+
+  const doorRay = (p: Vec3Node) =>
+    vec3(p.x.sub(4.75), p.y.sub(3.16).sub(p.x.sub(9.5).mul(0.54)), p.z.sub(p.x.sub(9.5).mul(0.23)))
+  const roofRay = (p: Vec3Node) =>
+    vec3(p.x.add(p.y.sub(8.43).mul(0.59)), p.y.sub(4.215), p.z.add(p.y.sub(8.43).mul(0.25)))
+
+  const hangarBayAdd = (pos: Vec3Node, sight: Vec3Node, diffRgb: Vec3Node) => {
+    const out = vec3(0).toVar()
+    const bay = pos.sub(uBayOrigin)
+    const rel = abs(vec3(bay.sub(vec3(0, 4.6, 0))))
+    const inside = rel.x.lessThan(float(9.46)).and(rel.y.lessThan(float(4.61))).and(rel.z.lessThan(float(11.4)))
+    If(inside, () => {
+      const eye = cameraPosition.sub(uBayOrigin)
+      const len = length(sight)
+      const top = roofRay(bay)
+      const from = roofRay(eye)
+      const gate = doorRay(bay)
+      const day = smoothstep(float(0.03), float(0.73), max(uSkyTint.b, uSkyTint.r))
+      const night = uAfterDark
+      const golden = night.mul(float(1).sub(night)).mul(4)
+      const sunCol = mix(vec3(0.79, 0.86, 0.92), vec3(1.0, 0.58, 0.24), golden).mul(day).mul(float(1).sub(night))
+      const dust = shaft(doorRay(eye), gate, vec3(4.75, 3.14, 2.27), len).mul(0.006).toVar()
+      const pool = float(1).sub(smoothstep(float(1.87), float(2.8), abs(gate.z))).mul(smoothstep(float(-1), float(7), bay.x)).toVar()
+      for (const sgn of [-1, 1]) {
+        const offset = vec3(4.155 * sgn, 0, -3.3)
+        dust.addAssign(shaft(from.sub(offset), top.sub(offset), vec3(1.08, 4.215, 1.45), len).mul(0.005))
+        dust.addAssign(shaft(from.sub(offset), top.sub(offset), vec3(0.88, 4.215, 1.23), len).mul(0.012))
+        dust.subAssign(shaft(from.sub(offset), top.sub(offset), vec3(0.045, 4.215, 1.31), len).mul(0.009))
+        const d = abs(top.sub(offset).xz)
+        pool.addAssign(
+          float(0.45)
+            .add(smoothstep(float(0.02), float(0.12), d.x).mul(0.55))
+            .mul(float(1).sub(smoothstep(float(0.82), float(1.25), d.x)))
+            .mul(float(1).sub(smoothstep(float(1.13), float(1.61), d.y))),
+        )
       }
-      shader.fragmentShader =
-        declarations +
-        shader.fragmentShader
-          .replace('#include <color_fragment>', '#include <color_fragment>\n' + weathering)
-          .replace(
-            '#include <roughnessmap_fragment>',
-            `#include <roughnessmap_fragment>
-#ifdef USE_MAP
-  if(coat>=${f.drum} && coat<=${f.lid}){
-    roughnessFactor=clamp(roughnessFactor*(.76+.48*texture2D(wear,pos.xz*2.+pos.y).b),.2,.96);
+      const pitch = float(pendants.pitch)
+      const row = float(pendants.row)
+      const delta = vec2(bay.x.sub(pitch.mul(clamp(round(bay.x.div(pitch)), float(-1), float(1)))), abs(bay.z).sub(row))
+      If(night.greaterThan(float(0.001)), () => {
+        const haze = float(0).toVar()
+        for (const i of [-1, 0, 1]) {
+          haze.addAssign(pendantGlow(eye, sight, vec2(pendants.pitch * i, pendants.row)))
+          haze.addAssign(pendantGlow(eye, sight, vec2(pendants.pitch * i, -pendants.row)))
+        }
+        out.addAssign(vec3(0.094, 0.051, 0.018).mul(night).mul(min(haze, float(1.15))).mul(smoothstep(float(0), float(1), len)))
+        out.addAssign(vec3(0.46, 0.29, 0.15).mul(night).mul(diffRgb).mul(float(1).sub(smoothstep(float(1.8), float(5.6), bay.y))))
+      })
+      const lamp = max(float(0), float(1).sub(dot(delta, delta).mul(0.073)))
+      const spill = float(1).sub(smoothstep(float(5), float(6), bay.y)).mul(lamp).mul(lamp)
+      out.addAssign(diffRgb.mul(vec3(0.95, 0.61, 0.29).mul(spill).mul(night).add(sunCol.mul(pool))))
+      out.addAssign(sunCol.mul(clamp(dust.mul(float(1).add(golden.mul(0.45))), float(0), float(0.15))))
+    })
+    return out
   }
-#endif`,
-          )
-          .replace('#include <opaque_fragment>', illumination + '\n#include <opaque_fragment>')
-    }
+
+  // --- Siding Atlas Material (wood, tin, windows, curtains, chrome, lamps, concrete) ---
+  const sidingMap = texture(material.map!)
+  const sidingOrm = texture(material.roughnessMap!)
+  material.addEventListener('dispose', () => {
+    // Textures owned by siding()
+  })
+
+  // Keep texture nodes synced when siding() swaps in async WebP atlas images
+  const syncAtlas = () => {
+    if (material.map && sidingMap.value !== material.map) sidingMap.value = material.map
+    if (material.roughnessMap && sidingOrm.value !== material.roughnessMap) sidingOrm.value = material.roughnessMap
   }
+
+  const evalSidingColor = Fn(() => {
+    const pos = positionWorld
+    const face = normalize(normalWorld)
+    const coord = uv()
+    const coat = floor(attribute('finishId', 'float').add(0.5))
+    const col = sidingMap.sample(coord).rgb.mul(vertexColor().rgb).toVar()
+
+    const isWood = coat.equal(float(f.ply)).or(coat.equal(float(f.logs))).or(coat.equal(float(f.boards))).or(coat.equal(float(f.porch))).or(coat.equal(float(f.bark)))
+    const isTin = coat.equal(float(f.roof)).or(coat.equal(float(f.tin))).or(coat.equal(float(f.rust))).or(coat.equal(float(f.paint)))
+    const isBark = coat.equal(float(f.bark))
+
+    If(coat.equal(float(f.rubber)), () => {
+      const st = fract(coord.mul(vec2(6, 4)))
+      const tread = step(float(0.17), st.y).mul(step(st.y, float(0.428)))
+      const cleat = fract(st.x.mul(34).add(abs(st.y.sub(0.3)).mul(6)))
+      col.mulAssign(float(1).sub(tread.mul(smoothstep(float(0.72), float(0.85), cleat)).mul(0.67)))
+      col.mulAssign(float(0.68).add(wearTex.sample(pos.xz.mul(2).add(pos.y)).r.mul(0.58)))
+    })
+
+    If(isWood.or(isTin), () => {
+      const st = abs(face.y).greaterThan(float(0.7)).select(pos.xz, vec2(pos.x.add(pos.z), pos.y)).toVar()
+      If(isBark, () => {
+        st.assign(vec2(pos.y.mul(2.9), pos.x.add(pos.z)))
+        col.mulAssign(float(0.48).add(float(1).sub(abs(face.y)).mul(0.55)))
+      })
+      const grit = wearTex.sample(st.mul(0.35))
+      const chips = wearTex.sample(st.mul(1.53))
+      const v = fract(coord.y.mul(4))
+      const damp = isBark.select(float(0), float(1).sub(smoothstep(float(0.03), float(0.31), v)).mul(0.35).add(smoothstep(float(0.84), float(1), v).mul(0.28)))
+      const run = smoothstep(float(0.55), float(0.81), grit.g.add(chips.g.sub(0.5).mul(0.13)))
+      const drip = run.mul(smoothstep(float(0.54), float(0.98), v)).mul(max(float(0), float(1).sub(abs(face.y))))
+      const foot = float(1).sub(smoothstep(float(0.04), float(0.22), v)).mul(smoothstep(float(0.37), float(0.76), grit.a))
+      const stain = grit.r.mul(0.43).add(grit.g.mul(0.32)).add(chips.b.mul(0.25)).add(damp.mul(0.48)).add(isBark.select(float(0), drip.mul(0.24).add(foot.mul(0.11))))
+      col.mulAssign(clamp(float(1.38).sub(stain.mul(0.81)).sub(damp.mul(0.48)).add(chips.g.sub(0.5).mul(0.32)), float(0.4), float(1.35)))
+      If(isWood, () => {
+        const silver = vec3(0.34, 0.32, 0.275).mul(float(0.54).add(chips.g.mul(0.7)))
+        col.assign(mix(col, silver, smoothstep(float(0.52), float(0.85), grit.g.mul(0.48).add(grit.a.mul(0.24)).add(chips.b.mul(0.28))).mul(0.61)))
+        const baseMoss = smoothstep(float(0.53), float(0.82), stain.add(grit.a.sub(0.5).mul(0.14))).mul(max(float(0), face.z.negate()))
+        const moss = isBark.select(baseMoss, max(baseMoss, foot.mul(0.52)))
+        col.assign(mix(col, vec3(0.066, 0.081, 0.023).mul(float(0.4).add(chips.b)), moss.mul(0.88)))
+      }).Else(() => {
+        const corr = smoothstep(float(0.61), float(0.81), stain.add(chips.g.sub(0.5).mul(0.13)))
+        col.assign(mix(col, vec3(0.23, 0.064, 0.017).mul(float(0.31).add(chips.b)), corr.mul(0.87)))
+      })
+    })
+
+    // Concrete oil & tire scuffs on hangar floor
+    const bay = pos.sub(uBayOrigin)
+    const onFloor = abs(bay.x).lessThan(float(9.46)).and(abs(bay.z).lessThan(float(11.4))).and(bay.y.greaterThan(float(-0.1))).and(bay.y.lessThan(float(0.1)))
+    If(onFloor, () => {
+      const oil = wearTex.sample(bay.xz.mul(0.27))
+      const grit = wearTex.sample(bay.xz.mul(1.83))
+      const tire = float(1).sub(smoothstep(float(0.055), float(0.22), abs(abs(bay.z.sub(sin(bay.x.mul(0.51)).mul(0.22))).sub(0.85))))
+      const scuff = smoothstep(float(0.57), float(0.79), oil.a.mul(0.53).add(grit.b.mul(0.21)).add(oil.r.mul(0.26))).mul(0.49).add(tire.mul(grit.g).mul(0.39))
+      col.mulAssign(float(0.71).add(grit.b.mul(0.52)).sub(scuff))
+    })
+
+    // Darken glass/chrome base diffuse so emissive reflection dominates cleanly
+    const isWindow = coat.equal(float(f.glass)).or(coat.equal(float(f.curtain))).or(coat.equal(float(f.bayGlass)))
+    If(isWindow, () => {
+      col.assign(vec3(0.02))
+    })
+    return col
+  })
+
+  material.colorNode = evalSidingColor()
+  material.roughnessNode = Fn(() => {
+    const coord = uv()
+    const pos = positionWorld
+    const coat = floor(attribute('finishId', 'float').add(0.5))
+    const r = sidingOrm.sample(coord).g.toVar()
+    If(coat.greaterThanEqual(float(f.drum)).and(coat.lessThanEqual(float(f.lid))), () => {
+      r.assign(clamp(r.mul(float(0.76).add(wearTex.sample(pos.xz.mul(2).add(pos.y)).b.mul(0.48))), float(0.2), float(0.96)))
+    })
+    return r
+  })()
+
+  material.emissiveNode = Fn(() => {
+    const pos = positionWorld
+    const sight = pos.sub(cameraPosition)
+    const face = normalize(normalWorld)
+    const coord = uv()
+    const coat = floor(attribute('finishId', 'float').add(0.5))
+    const day = smoothstep(float(0.03), float(0.73), max(uSkyTint.b, uSkyTint.r))
+    const night = uAfterDark
+    const out = vec3(0).toVar()
+
+    // Interior parallax windows, curtains, and bay glazing
+    const isGlass = coat.equal(float(f.glass)).or(coat.equal(float(f.curtain))).or(coat.equal(float(f.bayGlass)))
+    If(isGlass, () => {
+      const ray = normalize(sight)
+      const r = reflect(ray, face)
+      const fresnel = pow(float(1).sub(abs(dot(ray, face))), float(4))
+      const h = max(float(0), r.y)
+      const sky = mix(uSkyTint.rgb.mul(0.52), uSkyTint.rgb.mul(vec3(0.046, 0.106, 0.21)), float(1).sub(exp(h.mul(-4)))).toVar()
+      sky.addAssign(uSkyTint.mul(0.18).mul(smoothstep(float(0.44), float(0.67), wearTex.sample(r.xz.div(h.add(0.23)).mul(0.38)).r)))
+      sky.addAssign(uSunColor.mul(0.46).mul(pow(max(float(0), dot(r, uSunDir)), float(64))))
+      const ridge = float(0.019).add(wearTex.sample(r.xz.mul(2)).g.mul(0.084)).add(wearTex.sample(r.xz.mul(11)).b.mul(0.018))
+      sky.assign(mix(vec3(0.012, 0.017, 0.015).mul(day), sky, smoothstep(ridge.sub(0.011), ridge.add(0.011), r.y)))
+
+      const pane = fract(coord.mul(vec2(6, 4))).sub(0.02).div(0.96)
+      const d = min(pane, vec2(1).sub(pane))
+      const film = wearTex.sample(vec2(pos.x.add(pos.z), pos.y).mul(1.8))
+      const dirty = float(1).sub(smoothstep(float(0), float(0.095), min(d.x, d.y))).mul(float(0.35).add(film.g.mul(0.6)))
+        .add(smoothstep(float(0.54), float(0.86), film.g.mul(0.8).add(film.a.mul(0.2))).mul(0.27))
+      const room = vec3(0.009, 0.012, 0.014).toVar()
+      const view = vec2(dot(ray.xz, vec2(face.z, face.x.negate())), ray.y)
+      const back = pane.add(view.mul(0.21))
+
+      If(coat.equal(float(f.bayGlass)), () => {
+        const truss = step(float(0.455), abs(fract(back.x.mul(2).add(back.y)).sub(0.5)))
+        const reflector = float(1).sub(smoothstep(float(0.04), float(0.43), length(back.sub(vec2(0.48, 0.61)).mul(vec2(1, 1.6)))))
+        room.addAssign(
+          vec3(0.09, 0.086, 0.074).mul(day).mul(smoothstep(float(0.28), float(0.92), back.y))
+            .add(vec3(0.62, 0.32, 0.12).mul(night).mul(float(0.26).add(reflector.mul(0.74))))
+            .mul(float(1).sub(truss.mul(0.76))),
+        )
+      })
+      If(coat.equal(float(f.curtain)), () => {
+        const shelf = step(float(0.24), back.y).mul(step(back.y, float(0.263)))
+        const books = step(float(0.265), back.y).mul(step(back.y, float(0.31).add(fract(floor(back.x.mul(21)).mul(0.381)).mul(0.12))))
+        room.addAssign(vec3(0.032, 0.021, 0.013).mul(day).mul(shelf.add(books.mul(0.8))))
+        const shift = float(0.5).sub(vertexColor().r)
+        const edge = abs(pane.x.sub(0.5).add(view.x.mul(0.055)).add(shift.mul(0.19)))
+        const fold = float(0.65).add(cos(edge.mul(110)).mul(0.25)).add(sin(edge.mul(188)).mul(0.1))
+        const cloth = smoothstep(float(0.27), float(0.28), edge.add(cos(pane.y.mul(6)).mul(0.066)))
+        const offset = back.sub(vec2(float(0.5).add(shift.mul(0.54)), float(0.66)))
+        const bulb = float(0.54).add(exp(dot(offset, offset).mul(-12)).mul(0.76))
+        const stile = min(abs(back.x.sub(0.5)), abs(back.y.sub(0.68)))
+        const shade = float(1).sub(shelf.mul(0.68)).sub(books.mul(0.49)).mul(float(0.61).add(smoothstep(float(0.008), float(0.041), stile).mul(0.39)))
+        room.addAssign(vec3(0.106, 0.073, 0.046).mul(fold).mul(cloth).mul(day))
+        room.addAssign(vec3(1.0, 0.49, 0.16).mul(night).mul(mix(bulb.mul(shade), fold.mul(0.38), cloth)).mul(float(0.54).add(pane.y.mul(0.69))).mul(float(0.92).add(shift)))
+      })
+
+      const winCol = room.mul(float(1).sub(fresnel)).add(sky.mul(float(0.19).add(fresnel.mul(0.68))))
+        .mul(float(0.84).add(wearTex.sample(vec2(pos.x.add(pos.z), pos.y)).g.mul(0.24)))
+      out.assign(mix(winCol, vec3(0.125, 0.108, 0.082).mul(day), dirty.mul(0.72)).mul(float(0.43).add(smoothstep(float(0), float(0.042), min(d.x, d.y)).mul(0.57))))
+    })
+
+    If(coat.equal(float(f.chrome)).or(coat.equal(float(f.lens))), () => {
+      const r = reflect(normalize(sight), face)
+      const shine = smoothstep(float(-0.08), float(0.07), r.y)
+      const refl = mix(vec3(0.042, 0.037, 0.028).mul(day), uSkyTint.mul(0.52), shine).toVar()
+      If(coat.equal(float(f.lens)), () => {
+        const cell = fract(coord.mul(vec2(6, 4))).sub(0.5)
+        refl.addAssign(uSkyTint.mul(float(0.13).add(max(float(0), float(1).sub(length(cell).mul(2.3))).mul(0.52))).mul(float(0.72).add(cos(cell.x.mul(82)).mul(0.28))))
+      })
+      out.addAssign(refl.mul(float(0.6).add(wearTex.sample(pos.xy.mul(2)).b.mul(0.37))))
+    })
+
+    If(coat.equal(float(f.diffuser)), () => { out.assign(uSkyTint.mul(1.6)) })
+    If(coat.equal(float(f.lamp)), () => { out.addAssign(vec3(3.1, 1.83, 0.82).mul(night)) })
+    If(coat.equal(float(f.porch)), () => {
+      const across = abs(fract(coord.y.mul(4)).sub(0.5))
+      const diff = sidingMap.sample(coord).rgb.mul(vertexColor().rgb)
+      out.addAssign(vec3(1.17, 0.56, 0.18).mul(night).mul(diff).mul(float(0.42).add(max(float(0), face.y).mul(0.58))).mul(float(1).sub(smoothstep(float(0.12), float(0.5), across))))
+    })
+
+    const diffEst = sidingMap.sample(coord).rgb.mul(vertexColor().rgb)
+    out.addAssign(hangarBayAdd(pos, sight, diffEst))
+    return out
+  })()
+
+  // --- Trim Material (wood grain weathering + hangar bay lighting) ---
+  const trimBaseCol = vec3(trim.color.r, trim.color.g, trim.color.b)
+  trim.colorNode = Fn(() => {
+    const pos = positionWorld
+    const face = normalize(normalWorld)
+    const st = abs(face.y).greaterThan(float(0.7)).select(pos.xz, vec2(pos.x.add(pos.z), pos.y))
+    const grain = wearTex.sample(st.mul(1.1))
+    const col = trimBaseCol.mul(float(0.65).add(grain.g.mul(0.49)).add(grain.b.sub(0.5).mul(0.24)))
+    return mix(col, vec3(0.118, 0.078, 0.047), smoothstep(float(0.72), float(0.87), grain.a.mul(0.54).add(grain.b.mul(0.46))).mul(0.62))
+  })()
+  trim.emissiveNode = Fn(() => {
+    const pos = positionWorld
+    return hangarBayAdd(pos, pos.sub(cameraPosition), trimBaseCol)
+  })()
+
   function releaseField() {
     material.removeEventListener('dispose', releaseField)
     field.dispose()
   }
   material.addEventListener('dispose', releaseField)
+
+  let porch: T.PointLight | undefined
+  const bulbs: T.Mesh<T.SphereGeometry, T.MeshStandardMaterial>[] = []
+
   function update() {
-    // The office can be hot-swapped independently of the landscape.
+    syncAtlas()
+    if (hemiLight) uSkyTint.value.copy(hemiLight.color)
+    if (sunLight) {
+      uSunColor.value.copy(sunLight.color).multiplyScalar(sunLight.intensity)
+      uSunDir.value.subVectors(sunLight.position, sunLight.target.position).normalize()
+    }
     if (!porch?.parent?.parent) {
       const office = scene.children.find((c) => c.name === 'career-office')
       porch = office?.children.find((o): o is T.PointLight => o instanceof T.PointLight)
       bulbs.length = 0
-      for (const o of office?.children ?? [])
-        if (o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry &&
-            o.material instanceof T.MeshStandardMaterial && o.material.emissive.getHex() !== 0)
+      for (const o of office?.children ?? []) {
+        if (
+          o instanceof T.Mesh &&
+          o.geometry instanceof T.SphereGeometry &&
+          o.material instanceof T.MeshStandardMaterial &&
+          o.material.emissive.getHex() !== 0
+        ) {
           bulbs.push(o)
+        }
+      }
     }
-    // Without a sky clock, follow the career switch. Otherwise fade the
-    // existing porch light and both physical bulbs along with the village.
-    dark.value = solar ? smooth(0.14, -0.075, solar.value.y) : smooth(0, 7, porch?.intensity ?? 0)
-    if (solar && porch) {
+    const sunY = wx ? wx.uniforms.sun.value.y : undefined
+    dark.value = sunY !== undefined ? smooth(0.14, -0.075, sunY) : smooth(0, 7, porch?.intensity ?? 0)
+    uAfterDark.value = dark.value
+    if (sunY !== undefined && porch) {
       porch.intensity = 7 * dark.value
       porch.visible = dark.value > 0
-      for (const bulb of bulbs)
+      for (const bulb of bulbs) {
         bulb.material.emissiveIntensity = (bulb.position.equals(porch.position) ? 3 : 2) * dark.value
+      }
     }
   }
+
   return Object.assign(update, { afterDark: dark })
 }
-
-const declarations = /*glsl*/ `
-uniform sampler2D wear;
-uniform float afterDark;
-uniform vec3 bayOrigin;
-#ifdef USE_MAP
-  varying float coating;
-#endif
-// Intersect the finite camera-to-surface segment with a sheared aperture.
-// The near and far bounds clip dust at solid objects and when walking through it.
-float shaft(vec3 start, vec3 end,vec3 extent,float distanceM){
-  vec3 d=end-start;
-  vec3 inv=1./mix(d,vec3(.000001),lessThan(abs(d),vec3(.000001)));
-  vec3 a=(-extent-start)*inv,b=(extent-start)*inv;
-  vec3 lo=min(a,b),hi=max(a,b);
-  return distanceM*max(0.,min(1.,min(hi.x,min(hi.y,hi.z)))-max(0.,max(lo.x,max(lo.y,lo.z))));
-}
-// Soft dust beneath a reflector. Sample at the closest approach to its
-// axis on the visible segment, fading both the rim and the foot of the cone.
-float pendantGlow(vec3 eye,vec3 sight,vec2 lampXZ){
-  vec3 start=eye-vec3(lampXZ.x,${pendants.height},lampXZ.y);
-  float t=clamp(-dot(start.xz,sight.xz)/max(.0001,dot(sight.xz,sight.xz)),0.,1.);
-  vec3 p=start+t*sight;
-  float drop=-p.y;
-  float radius=.32+.34*max(drop,0.);
-  float beam=1.-smoothstep(.18,1.,length(p.xz)/radius);
-  return beam*smoothstep(-.08,.14,drop)*(1.-smoothstep(0.,5.5,drop));
-}
-vec3 doorRay(vec3 p){
-  return vec3(p.x-4.75,p.y-3.16-(p.x-9.5)*.54,p.z-(p.x-9.5)*.23);
-}
-vec3 roofRay(vec3 p){
-  return vec3(p.x+.59*(p.y-8.43),p.y-4.215,p.z+.25*(p.y-8.43));
-}
-`
-
-const weathering = /*glsl*/ `
-vec3 sight=(vec4(-vViewPosition,0.)*viewMatrix).xyz;
-vec3 pos=sight+cameraPosition;
-vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
-#ifdef USE_MAP
-  int coat=int(coating+.5);
-  bool wood=coat==${f.ply} || coat==${f.logs} || coat==${f.boards} || coat==${f.porch} || coat==${f.bark};
-  bool tin=coat==${f.roof} || coat==${f.tin} || coat==${f.rust} || coat==${f.paint};
-  if(coat==${f.rubber}){
-    vec2 st=fract(vMapUv*vec2(6.,4.));
-    float tread=step(.17,st.y)*step(st.y,.428);
-    float cleat=fract(34.*st.x+abs(st.y-.3)*6.);
-    diffuseColor.rgb*=1.-.67*tread*smoothstep(.72,.85,cleat);
-    diffuseColor.rgb*=.68+.58*texture2D(wear,pos.xz*2.+pos.y).r;
-  }
-  if(wood || tin){
-    vec2 st=abs(face.y)>.7 ? pos.xz : vec2(pos.x+pos.z,pos.y);
-    if(coat==${f.bark}) {
-      st=vec2(pos.y*2.9,pos.x+pos.z);
-      diffuseColor.rgb*=.48+.55*(1.-abs(face.y));
-    }
-    vec4 grit=texture2D(wear,st*.35);
-    vec4 chips=texture2D(wear,st*1.53);
-    float v=fract(vMapUv.y*4.);
-    float damp=coat==${f.bark}?0.:(1.-smoothstep(.03,.31,v))*.35+.28*smoothstep(.84,1.,v);
-    // Fine vertical tracks run farther down from leaking seams. Wet
-    // timber darkens and greens where splashback reaches the bottom course.
-    float run=smoothstep(.55,.81,grit.g+.13*(chips.g-.5));
-    float drip=run*smoothstep(.54,.98,v)*max(0.,1.-abs(face.y));
-    float foot=(1.-smoothstep(.04,.22,v)) * smoothstep(.37,.76,grit.a);
-    float stain=.43*grit.r+.32*grit.g+.25*chips.b+damp*.48;
-    if(coat!=${f.bark}) stain+=.24*drip+.11*foot;
-    diffuseColor.rgb*=clamp(1.38-.81*stain-.48*damp+.32*(chips.g-.5),.4,1.35);
-    if(wood){
-      vec3 silver=vec3(.34,.32,.275)*(.54+chips.g*.7);
-      diffuseColor.rgb=mix(diffuseColor.rgb,silver,smoothstep(.52,.85,grit.g*.48+grit.a*.24+chips.b*.28)*.61);
-      float moss=smoothstep(.53,.82,stain+.14*(grit.a-.5))*max(0.,-face.z);
-      if(coat!=${f.bark}) moss=max(moss,.52*foot);
-      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.066,.081,.023)*(.4+chips.b),moss*.88);
-    }else{
-      float corrosion=smoothstep(.61,.81,stain+.13*(chips.g-.5));
-      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.23,.064,.017)*(.31+chips.b),corrosion*.87);
-    }
-  }
-#else
-  // Grain across the butt ends, split paint and water-darkened trim.
-  vec2 st=abs(face.y)>.7 ? pos.xz : vec2(pos.x+pos.z,pos.y);
-  vec4 grain=texture2D(wear,st*1.1);
-  diffuseColor.rgb*=.65+.49*grain.g+.24*(grain.b-.5);
-  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.118,.078,.047),smoothstep(.72,.87,grain.a*.54+grain.b*.46)*.62);
-#endif
-`
-
-const illumination = /*glsl*/ `
-float day=1.;
-vec3 skyTint=vec3(.48,.65,.86);
-#if NUM_HEMI_LIGHTS > 0
-  skyTint=hemisphereLights[0].skyColor;
-  day=smoothstep(.03,.73,max(skyTint.b,skyTint.r));
-#endif
-float night=afterDark;
-#ifdef USE_MAP
-  if(coat==${f.glass} || coat==${f.curtain} || coat==${f.bayGlass}){
-    vec3 ray=normalize(sight), r=reflect(ray,face);
-    float fresnel=pow(1.-abs(dot(ray,face)),4.);
-    float h=max(0.,r.y);
-    vec3 sky=mix(skyTint*.52,skyTint*vec3(.046,.106,.21),1.-exp(-4.*h));
-    vec2 uv=r.xz/(.23+h)*.38;
-    sky+=skyTint*.18*smoothstep(.44,.67,texture2D(wear,uv).r);
-    #if NUM_DIR_LIGHTS > 0
-      vec3 sun=(vec4(directionalLights[0].direction,0.)*viewMatrix).xyz;
-      sky+=directionalLights[0].color*.46*pow(max(0.,dot(r,sun)),64.);
-    #endif
-    float ridge=.019+.084*texture2D(wear,r.xz*2.).g+.018*texture2D(wear,r.xz*11.).b;
-    sky=mix(vec3(.012,.017,.015)*day,sky,smoothstep(ridge-.011,ridge+.011,r.y));
-    vec2 pane=(fract(vMapUv*vec2(6.,4.))-.02)/.96;
-    vec2 d=min(pane,1.-pane);
-    vec4 film=texture2D(wear,vec2(pos.x+pos.z,pos.y)*1.8);
-    float dirty=(1.-smoothstep(.0,.095,min(d.x,d.y)))*(.35+.6*film.g);
-    dirty+=.27*smoothstep(.54,.86,film.g*.8+film.a*.2);
-    vec3 room=vec3(.009,.012,.014);
-    // Project the sightline along the actual pane tangent. Opposite
-    // elevations have opposite parallax, even on rotated strips.
-    vec2 view=vec2(dot(ray.xz,vec2(face.z,-face.x)),ray.y);
-    vec2 back=pane+.21*view;
-    if(coat==${f.bayGlass}){
-      float truss=step(.455,abs(fract(back.x*2.+back.y)-.5));
-      float reflector=1.-smoothstep(.04,.43,length((back-vec2(.48,.61))*vec2(1.,1.6)));
-      room+=(day*vec3(.09,.086,.074)*smoothstep(.28,.92,back.y)
-            +night*vec3(.62,.32,.12)*(.26+.74*reflector))*(1.-.76*truss);
-    }
-    if(coat==${f.curtain}){
-      float shelf=step(.24,back.y)*step(back.y,.263);
-      float books=step(.265,back.y)*step(back.y,.31+.12*fract(floor(back.x*21.)*.381));
-      room+=day*vec3(.032,.021,.013)*(shelf+books*.8);
-      // A different draw of the curtains and lamp position in each room.
-      float shift=0.;
-      #ifdef USE_COLOR
-        shift=.5-vColor.r;
-      #endif
-      float edge=abs(pane.x-.5+.055*view.x+.19*shift);
-      float fold=.65+.25*cos(edge*110.)+.1*sin(edge*188.);
-      float cloth=smoothstep(.27,.28,edge+.066*cos(pane.y*6.));
-      // Backlight the book silhouettes and let the curtain folds dim the lamp.
-      vec2 offset=back-vec2(.5+.54*shift,.66);
-      float bulb=.54+.76*exp(-12.*dot(offset,offset));
-      float stile=min(abs(back.x-.5),abs(back.y-.68));
-      float shade=(1.-.68*shelf-.49*books)*(.61+.39*smoothstep(.008,.041,stile));
-      room+=vec3(.106,.073,.046)*fold*cloth*day;
-      room+=vec3(1.,.49,.16)*night*mix(bulb*shade,fold*.38,cloth)*(.54+.69*pane.y)*(.92+shift);
-    }
-    outgoingLight=(room*(1.-fresnel)+sky*(.19+.68*fresnel))*(.84+.24*texture2D(wear,vec2(pos.x+pos.z,pos.y)).g);
-    outgoingLight=mix(outgoingLight,vec3(.125,.108,.082)*day,dirty*.72);
-    outgoingLight*=.43+.57*smoothstep(0.,.042,min(d.x,d.y));
-  }
-  if(coat==${f.chrome} || coat==${f.lens}) {
-    vec3 r=reflect(normalize(sight),face);
-    float shine=smoothstep(-.08,.07,r.y);
-    vec3 reflection=mix(vec3(.042,.037,.028)*day,skyTint*.52,shine);
-    if(coat==${f.lens}){
-      vec2 cell=fract(vMapUv*vec2(6.,4.))-.5;
-      reflection+=skyTint*(.13+.52*max(0.,1.-2.3*length(cell)))*(.72+.28*cos(cell.x*82.));
-    }
-    outgoingLight=.39*outgoingLight+reflection*(.6+.37*texture2D(wear,pos.xy*2.).b);
-  }
-  if(coat==${f.diffuser}) outgoingLight=skyTint*1.6;
-  if(coat==${f.lamp}) outgoingLight+=vec3(3.1,1.83,.82)*night;
-  if(coat==${f.porch}){
-    float across=abs(fract(vMapUv.y*4.)-.5);
-    outgoingLight+=night*vec3(1.17,.56,.18)*diffuseColor.rgb*(.42+.58*max(0.,face.y))
-                  *(1.-smoothstep(.12,.5,across));
-  }
-#endif
-vec3 bay=pos-bayOrigin;
-if(all(lessThan(abs(bay-vec3(0.,4.6,0.)),vec3(9.46,4.61,11.4)))){
-  vec3 eye=cameraPosition-bayOrigin;
-  float len=length(sight);
-  vec3 top=roofRay(bay), from=roofRay(eye);
-  vec3 gate=doorRay(bay);
-  // Cool indirect skylight gives way to a low amber beam at sunset.
-  float golden=4.*night*(1.-night);
-  vec3 sunlight=mix(vec3(.79,.86,.92),vec3(1.,.58,.24),golden)*day*(1.-night);
-  float dust=shaft(doorRay(eye),gate,vec3(4.75,3.14,2.27),len)*.006;
-  float pool=(1.-smoothstep(1.87,2.8,abs(gate.z)))*smoothstep(-1.,7.,bay.x);
-  for(int i=-1;i<=1;i+=2){
-    vec3 offset=vec3(4.155*float(i),0.,-3.3);
-    // A soft penumbra around the two panes, split by the centre rail.
-    dust+=shaft(from-offset,top-offset,vec3(1.08,4.215,1.45),len)*.005;
-    dust+=shaft(from-offset,top-offset,vec3(.88,4.215,1.23),len)*.012;
-    dust-=shaft(from-offset,top-offset,vec3(.045,4.215,1.31),len)*.009;
-    vec2 d=abs((top-offset).xz);
-    pool+=(.45+.55*smoothstep(.02,.12,d.x))*(1.-smoothstep(.82,1.25,d.x))*(1.-smoothstep(1.13,1.61,d.y));
-  }
-  // The nearest pendant lights the surface. Any of the six can lie
-  // between it and the camera, including when looking across the bay.
-  const float pitch=${pendants.pitch}, row=${pendants.row};
-  vec2 delta=vec2(bay.x-pitch*clamp(round(bay.x/pitch),-1.,1.),abs(bay.z)-row);
-  if(night>.001){
-    float haze=0.;
-    for(int i=-1;i<=1;i++){
-      haze+=pendantGlow(eye,sight,vec2(pitch*float(i),row));
-      haze+=pendantGlow(eye,sight,vec2(pitch*float(i),-row));
-    }
-    outgoingLight+=night*vec3(.094,.051,.018)*min(haze,1.15)*smoothstep(0.,1.,len);
-    // Warm bounce reaches the wall stations beyond the direct pools.
-    outgoingLight+=night*vec3(.46,.29,.15)*diffuseColor.rgb*(1.-smoothstep(1.8,5.6,bay.y));
-  }
-  float lamp=max(0.,1.-dot(delta,delta)*.073);
-  float spill=(1.-smoothstep(5.,6.,bay.y))*lamp*lamp;
-  if(bay.y<.1){
-    // Wheel grime, pooled oil and worn concrete around the work stations.
-    vec4 oil=texture2D(wear,bay.xz*.27);
-    vec4 grit=texture2D(wear,bay.xz*1.83);
-    float tire=1.-smoothstep(.055,.22,abs(abs(bay.z-.22*sin(bay.x*.51))-.85));
-    float scuff=.49*smoothstep(.57,.79,.53*oil.a+.21*grit.b+.26*oil.r)+tire*.39*grit.g;
-    diffuseColor.rgb*=.71+.52*grit.b-scuff;
-    outgoingLight*=1.-scuff;
-  }
-  outgoingLight+=diffuseColor.rgb*(vec3(.95,.61,.29)*spill*night+sunlight*pool);
-  outgoingLight+=sunlight*clamp(dust*(1.+golden*.45),0.,.15);
-}
-`

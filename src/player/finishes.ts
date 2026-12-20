@@ -40,7 +40,11 @@ export function surface(wood: boolean) {
           pores * 0.28 -
           border * 0.29 -
           burl * 0.11
-        color.set([129 * value, 68 * value, 34 * value, 171 + 55 * panel + 25 * grit], k * 4)
+        const o = k << 2
+        color[o] = 129 * value
+        color[o + 1] = 68 * value
+        color[o + 2] = 34 * value
+        color[o + 3] = 171 + 55 * panel + 25 * grit
         height[k] = -groove * 0.47 + figure * 0.047 + grit * 0.08 - pores * 0.19 - border * 0.36
       } else {
         const scratch = Math.sin(8 * tau * u + y * 13) * 0.25 + 0.75 * streak
@@ -50,26 +54,32 @@ export function surface(wood: boolean) {
         const oxide = sat(0.42 * cloud + 0.17 + grit * 0.15)
         const scoring = sat((Math.cos((v * 91 + u) * tau) - 0.975) * 40) * sat(0.7 * cloud + grit)
         const c = 230 + 29 * scratch + 21 * grit + scoring * 42
-        color.set(
-          [
-            c - oxide * 12,
-            c - oxide * 27,
-            c - oxide * 43,
-            186 + 66 * scratch + 23 * grit + oxide * 39 - scoring * 54,
-          ],
-          k * 4,
-        )
+        const o = k << 2
+        color[o] = c - oxide * 12
+        color[o + 1] = c - oxide * 27
+        color[o + 2] = c - oxide * 43
+        color[o + 3] = 186 + 66 * scratch + 23 * grit + oxide * 39 - scoring * 54
         height[k] = 0.049 * scratch + 0.041 * grit - 0.11 * scoring
       }
     }
   }
-  const at = (x: number, y: number) => height[(y & (h - 1)) * w + (x & (w - 1))]
-  const n = new T.Vector3()
-  for (let y = 0; y < h; y++)
+  const wMask = w - 1
+  const hMask = h - 1
+  for (let y = 0; y < h; y++) {
+    const row = y * w
+    const rowUp = ((y - 1) & hMask) * w
+    const rowDn = ((y + 1) & hMask) * w
     for (let x = 0; x < w; x++) {
-      n.set(at(x - 1, y) - at(x + 1, y), at(x, y - 1) - at(x, y + 1), 1).normalize()
-      normal.set([128 + 127 * n.x, 128 + 127 * n.y, 128 + 127 * n.z, 255], 4 * (y * w + x))
+      const dx = height[row + ((x - 1) & wMask)] - height[row + ((x + 1) & wMask)]
+      const dy = height[rowUp + x] - height[rowDn + x]
+      const inv = 127 / Math.sqrt(dx * dx + dy * dy + 1)
+      const o = (row + x) << 2
+      normal[o] = 128 + dx * inv
+      normal[o + 1] = 128 + dy * inv
+      normal[o + 2] = 128 + inv
+      normal[o + 3] = 255
     }
+  }
   function tile(pixels: Uint8Array) {
     const t = new T.DataTexture(pixels, w, h)
     t.wrapS = t.wrapT = T.RepeatWrapping

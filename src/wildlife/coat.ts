@@ -1,4 +1,32 @@
 import * as T from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
+import {
+  abs,
+  attribute,
+  clamp,
+  dot,
+  faceDirection,
+  float,
+  Fn,
+  max,
+  min,
+  mix,
+  modelWorldMatrix,
+  normalLocal,
+  normalView,
+  normalize,
+  positionLocal,
+  positionViewDirection,
+  pow,
+  smoothstep,
+  texture as tslTexture,
+  uniform,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+  vertexColor,
+} from 'three/tsl'
 import { noise, random, smooth } from '../land'
 
 export type Point = [number, number, number]
@@ -261,90 +289,61 @@ export function grainTexture() {
   return texture
 }
 
-export function underfur(texture: T.DataTexture, motion: T.Vector4) {
-  const material = new T.MeshPhongMaterial({ vertexColors: true, side: T.DoubleSide })
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.peltNoise = { value: texture }
-    shader.uniforms.peltMotion = { value: motion }
-    const varyings = 'varying vec3 localCoat; varying vec3 coatFinish;\n'
-    shader.vertexShader =
-      varyings +
-      'attribute vec2 surface; uniform vec4 peltMotion;\n' +
-      shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `
-        #include <begin_vertex>
-        localCoat = position;
-        float above = (modelMatrix * vec4(position,1.)).y - peltMotion.w;
-        float wet = peltMotion.z * (1. - smoothstep(.28, .94, above));
-        coatFinish = vec3(surface.x,wet,surface.y);
-        transformed.xy += surface.y * (peltMotion.xy - vec2(0., .018 * wet));
-        transformed -= normal * (.022 * surface.y * wet);
-      `,
-      )
-    shader.fragmentShader =
-      varyings +
-      'uniform sampler2D peltNoise;\n' +
-      shader.fragmentShader
-        .replace(
-          '#include <color_fragment>',
-          `
-        #include <color_fragment>
-        // Comb the fine grain along the same down-and-back lay as the fins.
-        // Offset each lock by the coarse noise in object space so it moves with the joint.
-        vec2 st = localCoat.xy + localCoat.z * vec2(-.69,.48);
-        float clump = texture2D(peltNoise, st * .083).r;
-        vec2 lay = vec2(localCoat.x + localCoat.y*.74 - localCoat.z*.57, localCoat.y + localCoat.z);
-        float strand = texture2D(peltNoise, (lay+clump*.014)*vec2(3.25,.21)).r;
-        float fuzz = texture2D(peltNoise, st*3.6).r;
-        float keratin = smoothstep(.05,.28,coatFinish.x);
-        float damp = coatFinish.y * (1.-keratin);
-        float fleck = (.35 + .92*strand + .38*fuzz) * (.65 + .7*clump);
-        diffuseColor.rgb *= mix(vec3(.92,.91,.89),vec3(1.08,1.09,1.11),clump);
-        diffuseColor.rgb *= mix(fleck, .89+.22*fuzz, keratin) * (1.-.59*damp);
-      `,
-        )
-        .replace(
-          '#include <normal_fragment_begin>',
-          `
-        #include <normal_fragment_begin>
-        // Both sides of a hair use the outward skin normal.
-        normal = normalize(vNormal);
-      `,
-        )
-        .replace(
-          '#include <lights_phong_fragment>',
-          `
-        #include <lights_phong_fragment>
-        float gloss = max(coatFinish.x, damp*.4);
-        material.specularShininess = 9.+gloss*gloss*214.;
-        material.specularColor = vec3(.012 + .074*gloss*gloss);
-        material.specularStrength = .3 + gloss*.7;
-      `,
-        )
-        .replace(
-          '#include <opaque_fragment>',
-          `
-        float rim = 1.-min(1.,abs(dot(normal,geometryViewDir)));
-        vec3 skyRay = inverseTransformDirection(reflect(-geometryViewDir,normal),viewMatrix);
-        float sky = smoothstep(.02,.19,skyRay.y);
-        vec3 skyLight = ambientLightColor;
-        #if NUM_HEMI_LIGHTS > 0
-          for (int i = 0; i < NUM_HEMI_LIGHTS; i++) skyLight += hemisphereLights[i].skyColor;
-        #endif
-        outgoingLight += skyLight * vec3(.75,.88,1.) * sky * (.035+.19*pow(rim,4.)) * gloss * gloss;
-        float scatter = rim*rim * (1.-keratin) * (1.-.72*damp) * (.65 + coatFinish.z + .45*strand);
-        outgoingLight += reflectedLight.indirectDiffuse * scatter * .52;
-        #if NUM_DIR_LIGHTS > 0
-          // Three evaluates directional lights last. Reuse the sun after cloud and shadow attenuation.
-          float backlit = smoothstep(-.2,.88,-dot(geometryViewDir,directLight.direction));
-          float wrap = smoothstep(-.55,.32,dot(normal,directLight.direction));
-          outgoingLight += directLight.color * scatter * wrap * (.006+.036*backlit)
-            * (vec3(.36,.29,.23)+sqrt(diffuseColor.rgb));
-        #endif
-        #include <opaque_fragment>
-      `,
-        )
-  }
+export function underfur(noiseTex: T.DataTexture, motion: T.Vector4) {
+  const uMotion = uniform(motion)
+  const peltTex = tslTexture(noiseTex)
+  const vLocal = varying(vec3(0), 'vFurLocal')
+  const vFinish = varying(vec3(0), 'vFurFinish')
+
+  const material = new MeshStandardNodeMaterial({
+    vertexColors: true,
+    side: T.DoubleSide,
+    fog: true,
+  })
+
+  material.positionNode = Fn(() => {
+    const pos = positionLocal.toVar()
+    const surf = attribute('surface', 'vec2')
+    const above = modelWorldMatrix.mul(vec4(pos, float(1))).y.sub(uMotion.w)
+    const wet = uMotion.z.mul(float(1).sub(smoothstep(float(0.28), float(0.94), above)))
+    vLocal.assign(pos)
+    vFinish.assign(vec3(surf.x, wet, surf.y))
+    pos.xy.addAssign(uMotion.xy.sub(vec2(float(0), wet.mul(0.018))).mul(surf.y))
+    pos.subAssign(normalLocal.mul(surf.y.mul(wet).mul(0.022)))
+    return pos
+  })()
+
+  // Outward skin normal shared on both sides of fur fins
+  material.normalNode = normalize(normalView).mul(faceDirection)
+
+  material.colorNode = Fn(() => {
+    const st = vLocal.xy.add(vec2(-0.69, 0.48).mul(vLocal.z))
+    const clump = peltTex.sample(st.mul(0.083)).r
+    const lay = vec2(vLocal.x.add(vLocal.y.mul(0.74)).sub(vLocal.z.mul(0.57)), vLocal.y.add(vLocal.z))
+    const strand = peltTex.sample(lay.add(clump.mul(0.014)).mul(vec2(3.25, 0.21))).r
+    const fuzz = peltTex.sample(st.mul(3.6)).r
+    const keratin = smoothstep(float(0.05), float(0.28), vFinish.x)
+    const damp = vFinish.y.mul(float(1).sub(keratin))
+    const fleck = float(0.35).add(strand.mul(0.92)).add(fuzz.mul(0.38)).mul(float(0.65).add(clump.mul(0.7)))
+    const col = vertexColor().rgb.mul(mix(vec3(0.92, 0.91, 0.89), vec3(1.08, 1.09, 1.11), clump))
+    return col.mul(mix(fleck, float(0.89).add(fuzz.mul(0.22)), keratin)).mul(float(1).sub(damp.mul(0.59)))
+  })()
+
+  material.roughnessNode = Fn(() => {
+    const keratin = smoothstep(float(0.05), float(0.28), vFinish.x)
+    const damp = vFinish.y.mul(float(1).sub(keratin))
+    const gloss = max(vFinish.x, damp.mul(0.4))
+    return clamp(float(0.88).sub(gloss.mul(0.68)), float(0.16), float(0.92))
+  })()
+
+  // Subtle fur rim scatter
+  material.emissiveNode = Fn(() => {
+    const rim = float(1).sub(min(float(1), abs(dot(normalize(normalView), normalize(positionViewDirection)))))
+    const keratin = smoothstep(float(0.05), float(0.28), vFinish.x)
+    const damp = vFinish.y.mul(float(1).sub(keratin))
+    const scatter = rim.mul(rim).mul(float(1).sub(keratin)).mul(float(1).sub(damp.mul(0.72))).mul(float(0.5).add(vFinish.z))
+    return vertexColor().rgb.mul(scatter.mul(0.08)).add(vec3(0.12, 0.14, 0.18).mul(pow(rim, float(4)).mul(vFinish.x).mul(0.18)))
+  })()
+
   return material
 }

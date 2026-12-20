@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { float, Fn, If, texture, uniform, uv, vec3, vertexColor } from 'three/tsl'
 import { bake, mesh } from '../shapes'
 import { dye } from '../player/clothing'
 
@@ -37,19 +39,29 @@ export function display() {
   const map = new T.CanvasTexture(canvas)
   map.colorSpace = T.SRGBColorSpace
   map.anisotropy = 4
-  const material = new T.MeshStandardMaterial({
-    map, vertexColors: true, roughness: 0.64, emissive: 0xe0f28f, emissiveIntensity: 0,
+  const uEmissive = uniform(0)
+  const material = new MeshStandardNodeMaterial({
+    map,
+    vertexColors: true,
+    roughness: 0.64,
+    emissive: 0xe0f28f,
+    emissiveIntensity: 0,
   })
-  // The top 284 atlas rows transmit backlight through the LCD ink.
-  // The bottom strip is the independent LED. Printed legends between
-  // them reflect light only. Reuse the colour sample before fog and ACES.
-  material.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
-      if (vMapUv.y > 0.25) totalEmissiveRadiance *= diffuseColor.rgb;
-      else if (vMapUv.y < 0.1) totalEmissiveRadiance = 0.32 * diffuseColor.rgb;
-      else totalEmissiveRadiance = vec3(0.);
-    `)
-  }
+  // Top 284 atlas rows transmit backlight through LCD ink; bottom strip is the LED;
+  // printed legends in between reflect ambient light only.
+  const emColor = new T.Color(0xe0f28f)
+  const mapNode = texture(map)
+  material.emissiveNode = Fn(() => {
+    const coord = uv()
+    const diff = mapNode.sample(coord).rgb.mul(vertexColor().rgb)
+    const out = vec3(0).toVar()
+    If(coord.y.greaterThan(float(0.25)), () => {
+      out.assign(diff.mul(vec3(emColor.r, emColor.g, emColor.b)).mul(uEmissive))
+    }).ElseIf(coord.y.lessThan(float(0.1)), () => {
+      out.assign(diff.mul(0.32))
+    })
+    return out
+  })()
   const face = new T.Group()
   function patch(g: T.BufferGeometry, x: number, y: number, z: number, top: number, h: number) {
     const uv = g.attributes.uv
@@ -86,6 +98,7 @@ export function display() {
   let last: Message | undefined, first = -1, lamp = -1
   function paint(line: Message, row: number, brightness: number, led: number) {
     material.emissiveIntensity = brightness
+    uEmissive.value = brightness
     if (lamp !== led) {
       lamp = led
       tint.setHex(led)

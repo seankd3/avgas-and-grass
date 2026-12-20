@@ -1,10 +1,44 @@
 import * as T from 'three'
+import { NodeMaterial } from 'three/webgpu'
+import {
+  abs,
+  cameraPosition,
+  clamp,
+  dFdx,
+  dFdy,
+  dot,
+  exp,
+  float,
+  floor,
+  Fn,
+  fract,
+  If,
+  max,
+  min,
+  mix,
+  normalLocal,
+  normalize,
+  positionLocal,
+  positionWorld,
+  sin,
+  smoothstep,
+  sqrt,
+  texture,
+  uniform,
+  uv,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl'
 import type { Atmosphere } from './atmosphere'
 
-// Draw after the world and sky (5) but before the solid airframe. Custom
-// blending keeps weather in the depth-tested opaque queue. The aircraft
-// then masks the exact covered samples, including wings *behind* the panes.
-// No stencil attachment or renderer recreation on hot reload.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type FloatNode = any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Vec2Node = any
+
+// Custom alpha blend for weather glass and precipitation overlays.
 export const weatherBlend = {
   blending: T.CustomBlending,
   blendSrc: T.SrcAlphaFactor,
@@ -13,15 +47,17 @@ export const weatherBlend = {
   depthWrite: false,
 }
 
-// The fuel sight tubes share the window material after bake(). Only the
-// flat sheets span a full unit UV square with two triangles.
+// Extract flat window sheets (unit UV quads) from the baked glazing mesh,
+// skipping cylindrical fuel sight tubes.
 function windows(source: T.BufferGeometry) {
-  const uv = source.getAttribute('uv')
+  const uvAttr = source.getAttribute('uv')
   const indices: number[] = []
-  for (let k = 0; k < uv.count; k += 3) {
-    const u = uv.getX(k),
-      v = uv.getY(k)
-    const area = (uv.getX(k + 1) - u) * (uv.getY(k + 2) - v) - (uv.getX(k + 2) - u) * (uv.getY(k + 1) - v)
+  for (let k = 0; k < uvAttr.count; k += 3) {
+    const u = uvAttr.getX(k)
+    const v = uvAttr.getY(k)
+    const area =
+      (uvAttr.getX(k + 1) - u) * (uvAttr.getY(k + 2) - v) -
+      (uvAttr.getX(k + 2) - u) * (uvAttr.getY(k + 1) - v)
     if (Math.abs(area) === 1) indices.push(k, k + 1, k + 2)
   }
   const panes = source.clone()
@@ -29,178 +65,203 @@ function windows(source: T.BufferGeometry) {
   return panes
 }
 
+/**
+ * Pure TSL Windshield Weather Overlay: animated rain beads with inverted sky glints,
+ * wind-driven rivulets, granular rime & feather frost from seals, slush, and condensation.
+ */
 export function windshield(field: T.Texture, weather: Atmosphere, incident = new T.Color()) {
-  const wet = new T.Vector4(),
-    flow = new T.Vector4(),
-    streak = new T.Vector2()
-  const material = new T.ShaderMaterial({
-    ...weatherBlend,
-    side: T.DoubleSide,
-    uniforms: {
-      incident: { value: incident },
-      wet: { value: wet },
-      flow: { value: flow },
-      streak: { value: streak },
-      grain: { value: field },
-    },
-    vertexShader: `
-      varying vec2 pane;
-      varying vec3 local, face, world;
-      void main(){
-        pane=uv; local=position; face=normal;
-        vec4 at=modelMatrix*vec4(position,1.);
-        world=at.xyz;
-        gl_Position=projectionMatrix*viewMatrix*at;
-      }`,
-    fragmentShader: `
-      uniform vec3 incident;
-      uniform vec4 wet; // film, slush, airframe ice, condensation
-      uniform vec4 flow; // clock, forward glass travel, ram air, side travel
-      uniform vec2 streak; // local rainfall, integrated crossflow travel
-      uniform sampler2D grain;
-      varying vec2 pane;
-      varying vec3 local, face, world;
-      vec3 hash(vec2 id){
-        vec3 a=fract(id.xyx*vec3(.1031,.1030,.0973));
-        a+=dot(a,a.yzx+33.33);
-        return fract((a.xxy+a.yzz)*a.zyx);
-      }
-      // Each bead swells, runs, then leaves tiny satellites in its wake.
-      vec3 beads(vec2 st, float run, float strength, float size){
-        vec2 id=floor(st);
-        vec3 seed=hash(id);
-        float mask=smoothstep(seed.x*.88,seed.x*.88+.12,strength);
-        if(mask<=0.) return vec3(0.);
-        float phase=fract(flow.x*(.12+.37*seed.y)+seed.z);
-        float mass=seed.z*seed.z*smoothstep(.0,.46,phase);
-        vec2 p=fract(st)-.5-(seed.xy-.5)*.5;
-        p.y-=run*(phase*phase-.25)*(.08+.16*mass);
-        p.x+=.035*sin(p.y*7.+seed.z*28.);
-        float radius=(.028+.147*mass)*size;
-        p.y/=1.+abs(run)*mass*.62;
-        vec2 pr=p/radius;
-        float d2=dot(pr,pr);
-        float a=d2<1.393 ? (1.-smoothstep(.74,1.18,sqrt(d2)))*smoothstep(.0,.11,phase)*(1.-smoothstep(.74,1.,phase)) : 0.;
-        // The little inverted sky reflected through a drop has a bright
-        // lower rim and a tight highlight on the opposite shoulder.
-        vec2 spec=pr-vec2(-.31,.37);
-        float glint=1.-smoothstep(.012,.125,dot(spec,spec));
-        float rim=smoothstep(.38,.92,d2)*max(0.,-pr.y);
-        float reflectance=clamp(.32-.48*pr.y+.37*rim+glint,0.,1.);
-        float trail=0.;
-        if(abs(p.x)<.034 && abs(p.y)<.43 && p.y*run<0.){
-          float tail=1.-smoothstep(.12,.43,abs(p.y));
-          float width=(.015+.019*mass)*(.35+.65*tail);
-          trail=(1.-smoothstep(.002,width,abs(p.x)))*smoothstep(0.,.11,-p.y*run)*mass*tail;
-          trail*=1.-smoothstep(.76,1.,phase);
-        }
-        return vec3(reflectance,a,trail)*mask;
-      }
-      void main(){
-        bool side=abs(face.x)>.8;
-        bool roof=abs(face.y)>.85;
-        vec2 st=roof ? local.xz : side ? local.zy : local.xy;
-        if(side && local.x<0.) st.x+=2.73;
-        float ram=flow.z;
-        float speed=(roof || side ? ram : mix(-.48,1.15,ram))*(.76+.48*streak.x);
-        vec4 coarse=texture2D(grain,st*.87);
-        vec4 fine=texture2D(grain,st*4.7);
-        float water=wet.x+.48*wet.y;
-        float edge=0.;
-        if(wet.z>.001 || wet.w>.001 || wet.y>.001){
-          float border=min(min(pane.x,1.-pane.x),min(pane.y,1.-pane.y));
-          edge=border+.21*(coarse.b-.5)+.085*(fine.b-.5);
-        }
-        vec3 tint=mix(vec3(.74,.85,.9),vec3(.98),fine.a);
-        float crust=0., liquid=0.;
-        if(wet.z>.001){
-          // Rime packs granular against the seals. Frost feathers grow inwards
-          // from there, further where the pane runs colder, leaving clear holes.
-          vec2 sill=vec2(min(pane.x,1.-pane.x),min(pane.y,1.-pane.y));
-          float border=min(sill.x,sill.y);
-          // Feathers run inwards from each seal. Sample both directions only
-          // inside the ragged corner band so adjacent seals cross-fade cleanly
-          // without paying an extra fetch across the whole pane.
-          vec2 warp=coarse.rg*.09;
-          vec2 uvH=vec2(pane.x*23.,sill.y*4.6)+warp;
-          vec2 uvV=vec2(pane.y*23.,sill.x*4.6)+warp;
-          vec2 dHx=dFdx(uvH), dHy=dFdy(uvH), dVx=dFdx(uvV), dVy=dFdy(uvV);
-          float meet=smoothstep(-.11,.11,sill.y-sill.x+.14*(coarse.b-.5));
-          float feathers=meet<=0. ? textureGrad(grain,uvH,dHx,dHy).b
-            : meet>=1. ? textureGrad(grain,uvV,dVx,dVy).b
-            : clamp(.5+(mix(textureGrad(grain,uvH,dHx,dHy).b,textureGrad(grain,uvV,dVx,dVy).b,meet)-.5)*inversesqrt(meet*meet+(1.-meet)*(1.-meet)),0.,1.);
-          float reach=(.03+.4*wet.z)*(.3+1.55*smoothstep(.28,.72,coarse.r));
-          float front=edge/max(reach,.001)+.9*(feathers-.5);
-          float frost=(1.-smoothstep(.55,1.15,front))*(.42+.62*feathers);
-          float rime=(1.-smoothstep(.006,.022+.03*wet.z,border+.012*(fine.b-.5)))*(.62+.38*smoothstep(.3,.62,fine.a));
-          crust=sqrt(wet.z)*max(rime,frost);
-          tint=mix(vec3(.77,.84,.89),vec3(.97,.98,1.),clamp(.35*feathers+.65*rime+.3*fine.a,0.,1.));
-        }
-        float fog=wet.w>.001 ? wet.w*(1.-smoothstep(.01,.48,edge+.12*(coarse.b-.5))) : 0.;
-        // Dry frost and condensation cover the full forward view but
-        // need none of the bead tracing or moving liquid textures.
-        if(water>.001){
-          // Gravity drains parked panes. In flight the streamlines diverge
-          // towards the posts and pass aft along both sides and the roof.
-          vec2 path=st;
-          if(side){
-            // Integrate gravity and ram air independently so the pattern
-            // keeps sliding continuously through taxi and takeoff.
-            path=vec2(st.y+.048*flow.x,st.x-flow.w);
-          }else{
-            // Positive sideslip means air arrives from the right, pushing runoff
-            // left (-X) at every airspeed independently of gravity draining.
-            float height=st.y-(roof ? 0. : .55);
-            path.x=st.x*exp(-.78*ram*height)+streak.y;
-            path.y-=roof ? flow.w : flow.y;
-          }
-          path.x+=.013*(coarse.b-.5)+.003*(fine.b-.5);
-          float exposure=side ? .48 : roof ? .73 : 1.;
-          // Water gathers unevenly: wetter patches hold more and larger beads.
-          float damp=smoothstep(.3,.7,coarse.b);
-          float strength=min(1.,water*exposure*(.55+.75*damp)*(.84+.32*streak.x));
-          float size=.72+.5*damp;
-          vec3 drops=beads(st*(side ? 38. : 61.),speed,strength,size);
-          vec3 moving=beads(path*vec2(side ? 23. : 33.,18.),speed,strength,1.05*size);
-          float rivulet=0.;
-          if(wet.y>.001 || strength*(.2+.8*ram)>.001){
-            vec2 run=path*vec2(3.8,.29);
-            float streams=texture2D(grain,run).b;
-            // Flow gathers into broken, tapering threads with a lit meniscus.
-            if(strength*(.2+.8*ram)>.001){
-              float gather=.7*coarse.b+.3*coarse.a;
-              float width=(.008+.054*gather)*strength;
-              float ridge=abs(streams-.61);
-              rivulet=(1.-smoothstep(width*.32,width+.012,ridge))*smoothstep(.46,.68,gather);
-              rivulet*=strength*(.2+.8*ram);
-              moving.y=clamp(moving.y+rivulet*max(moving.z,.22),0.,1.);
-              moving.x=mix(moving.x,smoothstep(-.85,.65,(streams-.61)/max(width,.001)),rivulet);
-            }
-            if(wet.y>.001){
-              // Slush packs at the frame and sags milky towards the bottom of each pane.
-              float low=1.-smoothstep(.05,.62,pane.y+.18*(coarse.b-.5));
-              float packed=wet.y*(1.-smoothstep(.01,.23,edge))*(1.-.35*ram);
-              float slush=wet.y*smoothstep(.54,.76,streams+.38*(fine.b-.5)+.22*low);
-              float milk=wet.y*low*(.35+.3*fine.a)*(1.-.4*ram);
-              crust+=packed+slush+milk;
-            }
-          }
-          float bead=max(drops.y,moving.y);
-          float light=drops.y>moving.y ? drops.x : moving.x;
-          // Open sky behind the pane, or dark hills and trees below the horizon.
-          // Against dark ground a bead shows mostly its glint; its body and
-          // trail only bend what lies behind it.
-          float skyOpen=smoothstep(-.1,.18,normalize(world-cameraPosition).y);
-          float quiet=mix(.5,1.,skyOpen);
-          tint=mix(tint,mix(vec3(.055,.095,.12),vec3(mix(.62,1.,skyOpen)),light),bead);
-          liquid=(.14*rivulet+.24*(drops.z+moving.z))*quiet+bead*mix(.42+.27*light,.69,skyOpen);
-        }
-        float opacity=.29*fog+.89*clamp(crust,0.,1.)+liquid;
-        // This layer blends after the world tone curve, in display space.
-        tint*=sqrt(clamp(incident,vec3(.0),vec3(1.)));
-        gl_FragColor=vec4(tint,clamp(opacity,0.,.96));
-      }`,
-  })
+  const uIncident = uniform(incident)
+  const uWet = uniform(new T.Vector4())
+  const uFlow = uniform(new T.Vector4())
+  const uStreak = uniform(new T.Vector2())
+  const grainTex = texture(field)
+
+  const vPane = varying(vec2(0), 'vGlassPane')
+  const vLocal = varying(vec3(0), 'vGlassLocal')
+  const vFace = varying(vec3(0), 'vGlassFace')
+  const vWorld = varying(vec3(0), 'vGlassWorld')
+
+  const hash2 = (id: Vec2Node) => {
+    const a = fract(vec3(id.x, id.y, id.x).mul(vec3(0.1031, 0.103, 0.0973))).toVar()
+    a.addAssign(dot(a, vec3(a.y, a.z, a.x).add(33.33)))
+    return fract(vec3(a.x.add(a.x), a.x.add(a.y), a.y.add(a.z)).mul(vec3(a.z, a.y, a.x)))
+  }
+
+  const beads = (st: Vec2Node, run: FloatNode, strength: FloatNode, size: FloatNode) => {
+    const out = vec3(0).toVar()
+    const id = floor(st)
+    const seed = hash2(id)
+    const mask = smoothstep(seed.x.mul(0.88), seed.x.mul(0.88).add(0.12), strength)
+    If(mask.greaterThan(float(0)), () => {
+      const phase = fract(uFlow.x.mul(float(0.12).add(seed.y.mul(0.37))).add(seed.z))
+      const mass = seed.z.mul(seed.z).mul(smoothstep(float(0), float(0.46), phase))
+      const p = fract(vec2(st)).sub(0.5).sub(seed.xy.sub(0.5).mul(0.5)).toVar()
+      p.y.subAssign(run.mul(phase.mul(phase).sub(0.25)).mul(float(0.08).add(mass.mul(0.16))))
+      p.x.addAssign(sin(p.y.mul(7).add(seed.z.mul(28))).mul(0.035))
+      const radius = float(0.028).add(mass.mul(0.147)).mul(size)
+      p.y.divAssign(float(1).add(abs(run).mul(mass).mul(0.62)))
+      const pr = p.div(radius)
+      const d2 = dot(pr, pr)
+      const a = d2
+        .lessThan(float(1.393))
+        .select(
+          float(1)
+            .sub(smoothstep(float(0.74), float(1.18), sqrt(max(float(0), d2))))
+            .mul(smoothstep(float(0), float(0.11), phase))
+            .mul(float(1).sub(smoothstep(float(0.74), float(1), phase))),
+          float(0),
+        )
+      const spec = pr.sub(vec2(-0.31, 0.37))
+      const glint = float(1).sub(smoothstep(float(0.012), float(0.125), dot(spec, spec)))
+      const rim = smoothstep(float(0.38), float(0.92), d2).mul(max(float(0), pr.y.negate()))
+      const reflectance = clamp(float(0.32).sub(pr.y.mul(0.48)).add(rim.mul(0.37)).add(glint), float(0), float(1))
+      const trail = float(0).toVar()
+      const runF = float(run)
+      If(abs(p.x).lessThan(float(0.034)).and(abs(p.y).lessThan(float(0.43))).and(p.y.mul(runF).lessThan(float(0))), () => {
+        const tail = float(1).sub(smoothstep(float(0.12), float(0.43), abs(p.y)))
+        const width = float(0.015).add(mass.mul(0.019)).mul(float(0.35).add(tail.mul(0.65)))
+        trail.assign(
+          float(1)
+            .sub(smoothstep(float(0.002), width, abs(p.x)))
+            .mul(smoothstep(float(0), float(0.11), p.y.mul(run).negate()))
+            .mul(mass)
+            .mul(tail)
+            .mul(float(1).sub(smoothstep(float(0.76), float(1), phase))),
+        )
+      })
+      out.assign(vec3(reflectance, a, trail).mul(mask))
+    })
+    return out
+  }
+
+  const material = new NodeMaterial()
+  Object.assign(material, weatherBlend)
+  material.side = T.DoubleSide
+  material.userData.uniforms = {
+    incident: uIncident,
+    wet: uWet,
+    flow: uFlow,
+    streak: uStreak,
+  }
+  material.fog = false
+  material.toneMapped = false
+
+  material.positionNode = Fn(() => {
+    vPane.assign(uv())
+    vLocal.assign(positionLocal)
+    vFace.assign(normalLocal)
+    vWorld.assign(positionWorld)
+    return positionLocal
+  })()
+
+  material.fragmentNode = Fn(() => {
+    const side = abs(vFace.x).greaterThan(float(0.8))
+    const roof = abs(vFace.y).greaterThan(float(0.85))
+    const st = roof.select(vLocal.xz, side.select(vec2(vLocal.z, vLocal.y), vLocal.xy)).toVar()
+    If(side.and(vLocal.x.lessThan(float(0))), () => {
+      st.x.addAssign(2.73)
+    })
+    const ram = uFlow.z
+    const speed = roof.or(side).select(ram, mix(float(-0.48), float(1.15), ram)).mul(float(0.76).add(uStreak.x.mul(0.48)))
+    const coarse = grainTex.sample(st.mul(0.87))
+    const fine = grainTex.sample(st.mul(4.7))
+    const water = uWet.x.add(uWet.y.mul(0.48))
+
+    const border = min(min(vPane.x, float(1).sub(vPane.x)), min(vPane.y, float(1).sub(vPane.y)))
+    const edge = border.add(coarse.b.sub(0.5).mul(0.21)).add(fine.b.sub(0.5).mul(0.085))
+    const tint = mix(vec3(0.74, 0.85, 0.9), vec3(0.98), fine.a).toVar()
+    const crust = float(0).toVar()
+    const liquid = float(0).toVar()
+
+    // Granular rime & inward-growing frost feathers
+    const sill = vec2(min(vPane.x, float(1).sub(vPane.x)), min(vPane.y, float(1).sub(vPane.y)))
+    const warp = coarse.rg.mul(0.09)
+    const uvH = vec2(vPane.x.mul(23), sill.y.mul(4.6)).add(warp)
+    const uvV = vec2(vPane.y.mul(23), sill.x.mul(4.6)).add(warp)
+    const dHx = dFdx(uvH)
+    const dHy = dFdy(uvH)
+    const dVx = dFdx(uvV)
+    const dVy = dFdy(uvV)
+
+    If(uWet.z.greaterThan(float(0.001)), () => {
+      const meet = smoothstep(float(-0.11), float(0.11), sill.y.sub(sill.x).add(coarse.b.sub(0.5).mul(0.14)))
+      const fH = grainTex.sample(uvH).grad(dHx, dHy).b
+      const fV = grainTex.sample(uvV).grad(dVx, dVy).b
+      const normW = sqrt(meet.mul(meet).add(float(1).sub(meet).mul(float(1).sub(meet))))
+      const feathers = clamp(float(0.5).add(mix(fH, fV, meet).sub(0.5).div(max(float(0.001), normW))), float(0), float(1))
+      const reach = float(0.03).add(uWet.z.mul(0.4)).mul(float(0.3).add(smoothstep(float(0.28), float(0.72), coarse.r).mul(1.55)))
+      const front = edge.div(max(reach, float(0.001))).add(feathers.sub(0.5).mul(0.9))
+      const frost = float(1).sub(smoothstep(float(0.55), float(1.15), front)).mul(float(0.42).add(feathers.mul(0.62)))
+      const rime = float(1)
+        .sub(smoothstep(float(0.006), float(0.022).add(uWet.z.mul(0.03)), border.add(fine.b.sub(0.5).mul(0.012))))
+        .mul(float(0.62).add(smoothstep(float(0.3), float(0.62), fine.a).mul(0.38)))
+      crust.assign(sqrt(uWet.z).mul(max(rime, frost)))
+      tint.assign(
+        mix(vec3(0.77, 0.84, 0.89), vec3(0.97, 0.98, 1.0), clamp(feathers.mul(0.35).add(rime.mul(0.65)).add(fine.a.mul(0.3)), float(0), float(1))),
+      )
+    })
+
+    const fog = uWet.w
+      .greaterThan(float(0.001))
+      .select(uWet.w.mul(float(1).sub(smoothstep(float(0.01), float(0.48), edge.add(coarse.b.sub(0.5).mul(0.12))))), float(0))
+
+    // Animated raindrops, wind streamlines, rivulets, and slush
+    If(water.greaterThan(float(0.001)), () => {
+      const path = st.toVar()
+      If(side, () => {
+        path.assign(vec2(st.y.add(uFlow.x.mul(0.048)), st.x.sub(uFlow.w)))
+      }).Else(() => {
+        const height = st.y.sub(roof.select(float(0), float(0.55)))
+        path.x.assign(st.x.mul(exp(ram.mul(height).mul(-0.78))).add(uStreak.y))
+        path.y.subAssign(roof.select(uFlow.w, uFlow.y))
+      })
+      path.x.addAssign(coarse.b.sub(0.5).mul(0.013).add(fine.b.sub(0.5).mul(0.003)))
+      const exposure = side.select(float(0.48), roof.select(float(0.73), float(1)))
+      const damp = smoothstep(float(0.3), float(0.7), coarse.b)
+      const strength = min(float(1), water.mul(exposure).mul(float(0.55).add(damp.mul(0.75))).mul(float(0.84).add(uStreak.x.mul(0.32))))
+      const size = float(0.72).add(damp.mul(0.5))
+      const drops = beads(st.mul(side.select(float(38), float(61))), speed, strength, size)
+      const moving = beads(path.mul(vec2(side.select(float(23), float(33)), float(18))), speed, strength, size.mul(1.05)).toVar()
+      const rivulet = float(0).toVar()
+
+      const streams = grainTex.sample(path.mul(vec2(3.8, 0.29))).level(float(0)).b
+      If(strength.mul(float(0.2).add(ram.mul(0.8))).greaterThan(float(0.001)), () => {
+        const gather = coarse.b.mul(0.7).add(coarse.a.mul(0.3))
+        const width = float(0.008).add(gather.mul(0.054)).mul(strength)
+        const ridge = abs(streams.sub(0.61))
+        rivulet.assign(
+          float(1)
+            .sub(smoothstep(width.mul(0.32), width.add(0.012), ridge))
+            .mul(smoothstep(float(0.46), float(0.68), gather))
+            .mul(strength)
+            .mul(float(0.2).add(ram.mul(0.8))),
+        )
+        moving.y.assign(clamp(moving.y.add(rivulet.mul(max(moving.z, float(0.22)))), float(0), float(1)))
+        moving.x.assign(mix(moving.x, smoothstep(float(-0.85), float(0.65), streams.sub(0.61).div(max(width, float(0.001)))), rivulet))
+      })
+      If(uWet.y.greaterThan(float(0.001)), () => {
+        const low = float(1).sub(smoothstep(float(0.05), float(0.62), vPane.y.add(coarse.b.sub(0.5).mul(0.18))))
+        const packed = uWet.y.mul(float(1).sub(smoothstep(float(0.01), float(0.23), edge))).mul(float(1).sub(ram.mul(0.35)))
+        const slush = uWet.y.mul(smoothstep(float(0.54), float(0.76), streams.add(fine.b.sub(0.5).mul(0.38)).add(low.mul(0.22))))
+        const milk = uWet.y.mul(low).mul(float(0.35).add(fine.a.mul(0.3))).mul(float(1).sub(ram.mul(0.4)))
+        crust.addAssign(packed.add(slush).add(milk))
+      })
+
+      const bead = max(drops.y, moving.y)
+      const lightVal = drops.y.greaterThan(moving.y).select(drops.x, moving.x)
+      const skyOpen = smoothstep(float(-0.1), float(0.18), normalize(vWorld.sub(cameraPosition)).y)
+      const quiet = mix(float(0.5), float(1), skyOpen)
+      tint.assign(mix(tint, mix(vec3(0.055, 0.095, 0.12), vec3(mix(float(0.62), float(1), skyOpen)), lightVal), bead))
+      liquid.assign(
+        rivulet.mul(0.14).add(drops.z.add(moving.z).mul(0.24)).mul(quiet).add(bead.mul(mix(float(0.42).add(lightVal.mul(0.27)), float(0.69), skyOpen))),
+      )
+    })
+
+    const opacity = fog.mul(0.29).add(clamp(crust, float(0), float(1)).mul(0.89)).add(liquid)
+    tint.mulAssign(sqrt(clamp(uIncident, vec3(0), vec3(1))))
+    return vec4(tint, clamp(opacity, float(0), float(0.96)))
+  })()
+
   let aircraft: T.Object3D | undefined
   const panes: T.Mesh[] = []
   const opaque = new Map<T.Mesh, number>()
@@ -226,7 +287,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
         if (!(o instanceof T.Mesh)) return
         const m = o.material
         if (!m.transparent) opaque.set(o, o.renderOrder)
-        if (m instanceof T.MeshStandardMaterial && m.transparent && m.envMap && m.map && m.forceSinglePass) {
+        if ((m instanceof T.MeshStandardMaterial || (m as { isMeshStandardNodeMaterial?: boolean }).isMeshStandardNodeMaterial) && m.transparent && m.envMap && m.map && m.forceSinglePass) {
           glazing.push(o)
         }
       })
@@ -239,19 +300,19 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
     }
     const dt = Math.max(0, weather.time - last)
     last = weather.time
-    wet.set(weather.film, weather.slush, weather.icing, weather.condensation)
-    const visible = !!root && wet.lengthSq() > 0.00001
+    uWet.value.set(weather.film, weather.slush, weather.icing, weather.condensation)
+    const visible = !!root && uWet.value.lengthSq() > 0.00001
     mask(visible || (!!root && weather.conditions.rain + weather.conditions.snow > 0.002))
     if (panes.length && panes[0].visible !== visible) {
       for (const pane of panes) pane.visible = visible
     }
-    if (!visible || wet.x + wet.y <= 0.001) return
+    if (!visible || uWet.value.x + uWet.value.y <= 0.001) return
     const ram = T.MathUtils.clamp(weather.speed / 34, 0, 1)
     const rain = T.MathUtils.clamp(weather.localRain, 0, 1)
     const travel = dt * (0.74 + 0.52 * rain)
     const cross = ram * T.MathUtils.clamp(Math.sin(weather.slip) * 1.6, -0.65, 0.65)
-    flow.set(weather.time, flow.y + travel * (0.49 * ram - 0.095), ram, flow.w + travel * ram * 0.58)
-    streak.set(rain, streak.y + travel * cross * 0.49)
+    uFlow.value.set(weather.time, uFlow.value.y + travel * (0.49 * ram - 0.095), ram, uFlow.value.w + travel * ram * 0.58)
+    uStreak.value.set(rain, uStreak.value.y + travel * cross * 0.49)
   }
   function dispose() {
     mask(false)

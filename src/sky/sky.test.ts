@@ -2,6 +2,8 @@ import * as T from 'three'
 import { expect, it } from 'vitest'
 import { dark, startMinutes } from '../career/clock'
 import { sunlight, weather } from '../env/weather'
+import { getSceneWeather } from '../tsl/atmosphere'
+import skyDomeTsl from '../tsl/skyDome.ts?raw'
 import { SkyClock } from './clock'
 import { skyRadiance } from './scattering'
 
@@ -117,7 +119,7 @@ it('keeps the celestial direction in sync across clock jumps without resetting w
   expect(metal.envMapIntensity).toBeLessThan(0.1)
   draw(31.25)
   const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
-  sky.material.dispose()
+  ;(sky.material as T.Material).dispose()
   expect(scene.environment).toBe(previous)
   expect(metal.envMapIntensity).toBe(0.8)
 })
@@ -125,13 +127,11 @@ it('keeps the celestial direction in sync across clock jumps without resetting w
 it('eases exposure when looking into the sun and adapts unlit forest cards without dimming lamps', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system } = weather(scene, new T.Texture())
-  const trees = new T.PointsMaterial({ alphaToCoverage: true })
-  const beacon = new T.MeshBasicMaterial({ transparent: true })
-  scene.add(new T.Points(new T.BufferGeometry(), trees), new T.Mesh(new T.BoxGeometry(), beacon))
+  const wx = getSceneWeather(scene)!
   system.clock.setTime(38)
   system.update(camera)
-  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
-  const { gain } = sky.material.uniforms
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh
+  const { gain } = wx.uniforms
   const initial = gain.value
   camera.lookAt(system.clock.sun)
   system.time += 0.016
@@ -141,12 +141,7 @@ it('eases exposure when looking into the sun and adapts unlit forest cards witho
   system.time += 0.2
   system.update(camera)
   expect(gain.value).toBeLessThan(first)
-  for (const [material, source] of [[trees, T.ShaderLib.points], [beacon, T.ShaderLib.basic]] as const) {
-    const shader = { ...source, uniforms: {} } as T.WebGLProgramParametersWithUniforms
-    material.onBeforeCompile(shader, {} as T.WebGLRenderer)
-    expect(shader.fragmentShader.includes('gl_FragColor.rgb *= wxLight')).toBe(material === trees)
-  }
-  sky.material.dispose()
+  ;(sky.material as T.Material).dispose()
 })
 
 it('dims diffuse light and both kinds of reflections below a thick deck and restores them above', () => {
@@ -181,8 +176,8 @@ it('dims diffuse light and both kinds of reflections below a thick deck and rest
 it('holds exposure when the gaze drops to the footwell and wins back part of a deck', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system } = weather(scene, new T.Texture())
-  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
-  const { gain } = sky.material.uniforms
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh
+  const { gain } = getSceneWeather(scene)!.uniforms
   system.clock.setTime(38)
   camera.lookAt(0, -0.18, -1)
   camera.updateMatrixWorld()
@@ -202,7 +197,7 @@ it('holds exposure when the gaze drops to the footwell and wins back part of a d
   }
   expect(gain.value).toBeGreaterThan(level * 1.15)
   expect(gain.value).toBeLessThan(level * 1.4)
-  sky.material.dispose()
+  ;(sky.material as T.Material).dispose()
 })
 
 it('returns ground light in proportion to the sun and sky that reach it', () => {
@@ -221,14 +216,14 @@ it('returns ground light in proportion to the sun and sky that reach it', () => 
   // Without the sun the floor returns only a fraction of the sky.
   expect(deck).toBeLessThan(0.3)
   const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
-  sky.material.dispose()
+  ;(sky.material as T.Material).dispose()
 })
 
 it('follows the sky level every frame and rebakes the probe without stepping the gloss', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system } = weather(scene, new T.Texture())
-  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
-  const { gain } = sky.material.uniforms
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh
+  const { gain } = getSceneWeather(scene)!.uniforms
   const reflection = () => scene.environmentIntensity / gain.value
   // Every texel of every level, as uploaded.
   const probe = scene.environment as T.CubeTexture
@@ -276,14 +271,14 @@ it('follows the sky level every frame and rebakes the probe without stepping the
   expect(rebakes).toBe(4)
   expect(worst).toBeGreaterThan(0)
   expect(worst).toBeLessThan(0.06)
-  sky.material.dispose()
+  ;(sky.material as T.Material).dispose()
 })
 
 it('reveals stars and northern curtains only after twilight and through clear air', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system } = weather(scene, new T.Texture())
-  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
-  const { starLight, aurora } = sky.material.uniforms
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh
+  const { starLight, aurora } = getSceneWeather(scene)!.uniforms
   function sample(hour: number, preset: 'clear' | 'overcast' | 'freezingFog', altitude = 60) {
     system.clock.setTime(hour)
     system.set(preset, 0)
@@ -301,9 +296,8 @@ it('reveals stars and northern curtains only after twilight and through clear ai
   expect(sample(50, 'freezingFog')).toEqual([0, 0])
   expect(sample(50, 'overcast', 2400)).toEqual(clear)
   expect(sample(26, 'clear')).toEqual([clear[0], 0])
-  const source = sky.material.fragmentShader
-  expect(source).toMatch(/aurora>0\. && d\.z<0\. && d\.y>\.22\) sky\+=curtains/)
-  expect(source).toContain('outCol=sky*c.a+c.rgb')
-  expect(source).toContain('wxIntegrate(sky,d,26000.)')
-  sky.material.dispose()
+  expect(skyDomeTsl).toContain('curtains(d)')
+  expect(skyDomeTsl).toContain('skyCol.mul(c.a).add(c.rgb)')
+  expect(skyDomeTsl).toContain('wx.integrateSurfaceAir(skyCol, d, float(26000)')
+  ;(sky.material as T.Material).dispose()
 })

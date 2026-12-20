@@ -71,12 +71,13 @@ it('shares a mirror across existing and streamed tiles and releases unloaded geo
   scene.remove(streamed)
   scene.add(streamed)
   expect(streamed.children).toHaveLength(1)
-  const water = streamed.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>
+  const water = streamed.children[0] as T.Mesh
   expect(water.material).toBe((existing.children[0] as T.Mesh).material)
   sun.intensity = 1
   update(1.25)
-  expect(water.material.uniforms.direct.value).toBe(0.25)
-  expect(water.material.uniforms.time.value).toBe(1.25)
+  const uniforms = (water.material as T.Material).userData.uniforms
+  expect(uniforms.direct.value).toBe(0.25)
+  expect(uniforms.time.value).toBe(1.25)
   let released = false
   water.geometry.addEventListener('dispose', () => {
     released = true
@@ -84,7 +85,7 @@ it('shares a mirror across existing and streamed tiles and releases unloaded geo
   scene.remove(streamed)
   streamed.geometry.dispose()
   expect(released).toBe(true)
-  water.material.dispose()
+  ;(water.material as T.Material).dispose()
   expect(addTile().children).toHaveLength(0)
 })
 

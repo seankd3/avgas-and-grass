@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { MeshBasicNodeMaterial } from 'three/webgpu'
+import { dot, exp, float, Fn, min, positionLocal, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { bank, smooth } from '../land'
 import { bearLeg, grizzly } from './bear'
 import { type Behavior, type Mammal } from './behavior'
@@ -343,37 +345,34 @@ export function buildParts(s: Mammal) {
 // occlusion underneath them follows the same tangent plane as the leg solver.
 function contactShadow(geometry: T.BufferGeometry, width: number, bear: boolean) {
   const feet = Array.from({ length: 4 }, (_, i) => new T.Vector3(i % 2 ? width : -width, 0, 0))
-  const material = new T.ShaderMaterial({
+  const uFeet = feet.map((f) => uniform(f))
+  const uRadius = uniform(bear ? 0.195 : 0.136)
+  const vGround = varying(vec2(0), 'vConGnd')
+
+  const material = new MeshBasicNodeMaterial({
+    color: new T.Color(0.024, 0.018, 0.016),
     fog: true,
     transparent: true,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
-    uniforms: { feet: { value: feet }, radius: { value: bear ? 0.195 : 0.136 } },
-    vertexShader: `
-      varying vec2 ground;
-      void main(){
-        ground = position.xz;
-        vec4 mvPosition = modelViewMatrix * vec4(position,1.);
-        gl_Position = projectionMatrix * mvPosition;
-      }`,
-    fragmentShader: `
-      varying vec2 ground;
-      uniform vec3 feet[4];
-      uniform float radius;
-      void main(){
-        vec2 belly = ground * vec2(1.65,.91);
-        float shade = .29 * exp(-2.6*dot(belly,belly));
-        for (int i=0;i<4;i++) {
-          vec2 offset = (ground - feet[i].xy) * vec2(1.,.73) / radius;
-          shade += feet[i].z * .63 * exp(-1.56*dot(offset,offset));
-        }
-        gl_FragColor = vec4(.024,.018,.016,min(.79,shade));
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
   })
+  material.positionNode = Fn(() => {
+    vGround.assign(positionLocal.xz)
+    return positionLocal
+  })()
+  material.opacityNode = Fn(() => {
+    const belly = vGround.mul(vec2(1.65, 0.91))
+    const shade = exp(dot(belly, belly).mul(-2.6)).mul(0.29).toVar()
+    for (let i = 0; i < 4; i++) {
+      const f = uFeet[i]
+      const offset = vGround.sub(f.xy).mul(vec2(1, 0.73)).div(uRadius)
+      shade.addAssign(f.z.mul(0.63).mul(exp(dot(offset, offset).mul(-1.56))))
+    }
+    return min(float(0.79), shade)
+  })()
+  material.userData.uniforms = { feet: { value: feet } }
   const mesh = new T.Mesh(geometry, material)
   mesh.position.y = 0.009
   return { mesh, feet }

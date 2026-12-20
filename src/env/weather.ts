@@ -12,41 +12,57 @@ import { blend, clamp, random, smooth } from '../land'
 // local gradient, B the fractal height and A the fine grain of the aggregate.
 export function surfaceNoise() {
   const size = 512
+  const mask = size - 1
   const rng = random(4218)
   const field = new Float32Array(size * size)
   const bytes = new Uint8Array(size * size * 4)
-  for (let n = 8; n <= size; n *= 2) {
-    const grid = Float32Array.from({ length: n * n }, rng)
+  const fxTab = new Float32Array(size)
+  const iTab = new Int32Array(size)
+  const jTab = new Int32Array(size)
+  for (let n = 8; n <= size; n <<= 1) {
+    const nMask = n - 1
+    const grid = new Float32Array(n * n)
+    for (let k = 0; k < grid.length; k++) grid[k] = rng()
     const amplitude = 0.41 * (8 / n) ** 0.72
+    const step = n / size
+    for (let x = 0; x < size; x++) {
+      const u = x * step
+      const i = u | 0
+      const t = u - i
+      fxTab[x] = t * t * (3 - 2 * t)
+      iTab[x] = i
+      jTab[x] = (i + 1) & nMask
+    }
     for (let y = 0; y < size; y++) {
-      const v = (y * n) / size,
-        row = Math.floor(v)
-      const a = row * n,
-        b = ((row + 1) % n) * n
-      const fy = smooth(0, 1, v - row)
+      const v = y * step
+      const row = v | 0
+      const ty = v - row
+      const fy = ty * ty * (3 - 2 * ty)
+      const oneMinusFy = 1 - fy
+      const a = row * n
+      const b = ((row + 1) & nMask) * n
+      const yOff = y * size
       for (let x = 0; x < size; x++) {
-        const u = (x * n) / size,
-          i = Math.floor(u),
-          j = (i + 1) % n
-        const fx = smooth(0, 1, u - i)
-        const value = blend(
-          blend(grid[a + i], grid[a + j], fx),
-          blend(grid[b + i], grid[b + j], fx),
-          fy,
-        )
-        field[y * size + x] += (value - 0.5) * amplitude
+        const fx = fxTab[x]
+        const i = iTab[x]
+        const j = jTab[x]
+        const r0 = grid[a + i] + (grid[a + j] - grid[a + i]) * fx
+        const r1 = grid[b + i] + (grid[b + j] - grid[b + i]) * fx
+        field[yOff + x] += (r0 * oneMinusFy + r1 * fy - 0.5) * amplitude
       }
     }
   }
-  const at = (x: number, y: number) => field[((y + size) % size) * size + ((x + size) % size)]
   for (let y = 0; y < size; y++) {
+    const row = y * size
+    const rowU = ((y + 2) & mask) * size
+    const rowD = ((y - 2) & mask) * size
     for (let x = 0; x < size; x++) {
-      const i = (y * size + x) * 4
-      const dx = at(x + 2, y) - at(x - 2, y),
-        dz = at(x, y + 2) - at(x, y - 2)
+      const i = (row + x) << 2
+      const dx = field[row + ((x + 2) & mask)] - field[row + ((x - 2) & mask)]
+      const dz = field[rowU + x] - field[rowD + x]
       bytes[i] = 255 * clamp(0.5 + dx * 7)
       bytes[i + 1] = 255 * clamp(0.5 + dz * 7)
-      bytes[i + 2] = 255 * clamp(0.5 + field[i / 4])
+      bytes[i + 2] = 255 * clamp(0.5 + field[row + x])
       bytes[i + 3] = 255 * clamp(0.5 + (rng() - 0.5) * 0.76 + dx * 4 + dz * 2)
     }
   }

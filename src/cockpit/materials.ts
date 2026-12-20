@@ -27,22 +27,42 @@ export function normalMapFromCanvas(
   const { width: w, height: h } = c.canvas
   const src = c.getImageData(0, 0, w, h).data
   const out = new Uint8Array(w * h * 4)
-  const sample = (x: number, y: number) => {
-    const u = wrap ? ((x % w) + w) % w : Math.max(0, Math.min(w - 1, x))
-    const v = wrap ? ((y % h) + h) % h : Math.max(0, Math.min(h - 1, y))
-    const idx = (v * w + u) * 4
-    if (channel < 0) return (src[idx] * 0.299 + src[idx + 1] * 0.587 + src[idx + 2] * 0.114) / 255
-    return src[idx + channel] / 255
-  }
+  const scale = strength / 255
+  const wm1 = w - 1
+  const hm1 = h - 1
+  const luma = channel < 0
   for (let y = 0; y < h; y++) {
+    const yPrev = y > 0 ? y - 1 : wrap ? hm1 : 0
+    const yNext = y < hm1 ? y + 1 : wrap ? 0 : hm1
+    const row = y * w
+    const rowPrev = yPrev * w
+    const rowNext = yNext * w
     for (let x = 0; x < w; x++) {
-      const nx = (sample(x - 1, y) - sample(x + 1, y)) * strength
-      const ny = (sample(x, y + 1) - sample(x, y - 1)) * strength
-      const inv = 1 / Math.hypot(nx, ny, 1)
-      const k = (y * w + x) * 4
-      out[k] = Math.round(127.5 + 127.5 * nx * inv)
-      out[k + 1] = Math.round(127.5 + 127.5 * ny * inv)
-      out[k + 2] = Math.round(127.5 + 127.5 * inv)
+      const xPrev = x > 0 ? x - 1 : wrap ? wm1 : 0
+      const xNext = x < wm1 ? x + 1 : wrap ? 0 : wm1
+      let hL: number, hR: number, hD: number, hU: number
+      if (luma) {
+        let idx = (row + xPrev) << 2
+        hL = src[idx] * 0.299 + src[idx + 1] * 0.587 + src[idx + 2] * 0.114
+        idx = (row + xNext) << 2
+        hR = src[idx] * 0.299 + src[idx + 1] * 0.587 + src[idx + 2] * 0.114
+        idx = (rowNext + x) << 2
+        hD = src[idx] * 0.299 + src[idx + 1] * 0.587 + src[idx + 2] * 0.114
+        idx = (rowPrev + x) << 2
+        hU = src[idx] * 0.299 + src[idx + 1] * 0.587 + src[idx + 2] * 0.114
+      } else {
+        hL = src[((row + xPrev) << 2) + channel]
+        hR = src[((row + xNext) << 2) + channel]
+        hD = src[((rowNext + x) << 2) + channel]
+        hU = src[((rowPrev + x) << 2) + channel]
+      }
+      const nx = (hL - hR) * scale
+      const ny = (hD - hU) * scale
+      const inv = 127.5 / Math.sqrt(nx * nx + ny * ny + 1)
+      const k = (row + x) << 2
+      out[k] = (127.5 + nx * inv + 0.5) | 0
+      out[k + 1] = (127.5 + ny * inv + 0.5) | 0
+      out[k + 2] = (127.5 + inv + 0.5) | 0
       out[k + 3] = 255
     }
   }
@@ -88,10 +108,15 @@ function grain(weave: boolean) {
   const rng = random(346)
   const c = canvas(256)
   const data = c.createImageData(256, 256)
+  const buf = data.data
   for (let i = 0; i < 256 * 256; i++) {
     const thread = weave ? ((i & 2) === ((i >> 8) & 2) ? 40 : -40) : 0
     const n = 153 + (rng() - 0.5) * 105 + thread
-    data.data.set([n, n, n, 255], i * 4)
+    const o = i << 2
+    buf[o] = n
+    buf[o + 1] = n
+    buf[o + 2] = n
+    buf[o + 3] = 255
   }
   c.putImageData(data, 0, 0)
   const map = new T.CanvasTexture(c.canvas)

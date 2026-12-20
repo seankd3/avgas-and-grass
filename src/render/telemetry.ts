@@ -1,4 +1,6 @@
 import * as T from 'three'
+import type { WebGPURenderer } from 'three/webgpu'
+import { getGpuMeta } from './gpu'
 
 export type GpuPass =
   | 'reflection'
@@ -90,12 +92,72 @@ export type GpuTimer = {
   dispose(): void
 }
 
-// WebGL2 GPU timer using TIME_ELAPSED_EXT queries. At most one frame's query
-// batch is in flight at a time. When `detailed` is false (default production
-// path), emits a single aggregate frame query with zero renderer hooks; when
-// `detailed` is true, hooks shadow/draw/blit to split per-pass GPU time.
-export function createGpuTimer(renderer: T.WebGLRenderer, detailed = false): GpuTimer {
-  const gl = renderer.getContext?.() as WebGL2RenderingContext | undefined
+// WebGPU native GPU timestamp timer using renderer.resolveTimestampsAsync() when
+// trackTimestamp is active, plus a lightweight compatibility fallback for unit tests.
+export function createGpuTimer(renderer: T.WebGLRenderer | WebGPURenderer, detailed = false): GpuTimer {
+  const wgpu = renderer as WebGPURenderer & {
+    resolveTimestampsAsync?: (type?: string) => Promise<number>
+    info?: { render?: { timestamp?: number }; compute?: { timestamp?: number } }
+  }
+  const meta = getGpuMeta(renderer)
+  if (typeof wgpu.resolveTimestampsAsync === 'function') {
+    const supported = meta ? meta.hasTimestampQuery : true
+    if (!supported) {
+      return {
+        supported: false,
+        poll: () => null,
+        beginFrame: () => false,
+        phase() {},
+        endFrame() {},
+        dispose() {},
+      }
+    }
+    let inFlight = false
+    let latest: GpuFrameSample | null = null
+    let disposed = false
+    let active = false
+    return {
+      supported: true,
+      poll() {
+        const out = latest
+        latest = null
+        return out
+      },
+      beginFrame() {
+        if (disposed || inFlight) return false
+        active = true
+        return true
+      },
+      phase() {},
+      endFrame() {
+        if (!active) return
+        active = false
+        inFlight = true
+        void Promise.all([
+          wgpu.resolveTimestampsAsync!('render').catch(() => 0),
+          wgpu.resolveTimestampsAsync!('compute').catch(() => 0),
+        ]).then(([renderMs, computeMs]) => {
+          inFlight = false
+          if (disposed) return
+          const r = typeof renderMs === 'number' && Number.isFinite(renderMs) && renderMs > 0 ? renderMs : 0
+          const c = typeof computeMs === 'number' && Number.isFinite(computeMs) && computeMs > 0 ? computeMs : 0
+          const totalMs = r + c
+          if (totalMs <= 0) return
+          const passes = emptyPassTotals()
+          passes.worldOpaque = r
+          passes.water = c
+          passes.total = totalMs
+          latest = { totalMs, passes }
+        })
+      },
+      dispose() {
+        disposed = true
+        latest = null
+      },
+    }
+  }
+
+  const gl = (renderer as T.WebGLRenderer).getContext?.() as WebGL2RenderingContext | undefined
   const ext = (gl?.getExtension?.('EXT_disjoint_timer_query_webgl2') ?? null) as TimerExt | null
   if (!gl || !ext) {
     return {
@@ -157,10 +219,11 @@ export function createGpuTimer(renderer: T.WebGLRenderer, detailed = false): Gpu
     }
   }
 
+  const glRenderer = renderer as T.WebGLRenderer
   const origDirectFn =
-    detailed && typeof renderer.renderBufferDirect === 'function' ? renderer.renderBufferDirect : undefined
+    detailed && typeof glRenderer.renderBufferDirect === 'function' ? glRenderer.renderBufferDirect : undefined
   if (origDirectFn) {
-    renderer.renderBufferDirect = function (camera, scene, geometry, material, object, group) {
+    glRenderer.renderBufferDirect = function (camera, scene, geometry, material, object, group) {
       if (active && !inShadow && currentPhase === 'world') {
         const order = object.renderOrder
         const bucket: GpuPass =
@@ -244,7 +307,7 @@ export function createGpuTimer(renderer: T.WebGLRenderer, detailed = false): Gpu
     endFrame()
     clearPending()
     if (shadowMap && origShadowFn) shadowMap.render = origShadowFn
-    if (origDirectFn) renderer.renderBufferDirect = origDirectFn
+    if (origDirectFn) glRenderer.renderBufferDirect = origDirectFn
     if (origBlitFn) gl!.blitFramebuffer = origBlitFn
   }
 

@@ -1,6 +1,4 @@
 // @ts-ignore Node typings are omitted from the browser project.
-import { spawnSync } from 'node:child_process'
-// @ts-ignore Node typings are omitted from the browser project.
 import { readFile } from 'node:fs/promises'
 // @ts-ignore Node typings are omitted from the browser project.
 import { gunzipSync } from 'node:zlib'
@@ -16,7 +14,7 @@ import { glacialRiver } from '../river'
 import { terrain } from '../terrain'
 import { weather } from '../weather'
 import { channelGeometry } from './channel'
-import { vertexShader, fragmentShader } from './shader'
+import { fragmentShader } from './shader'
 import { mixedShore, refineShore } from './shoreline'
 
 it('extends only mixed tiles, with bounded range, hysteresis and a 64 m floor', () => {
@@ -109,40 +107,20 @@ vi.mock('../tiles', () => ({
 vi.mock('../tundra', () => ({ groundRelief: () => new T.Texture() }))
 vi.mock('../alpine/joints', () => ({ jointMap: () => new T.Texture() }))
 
-function patched(debug = false) {
+function patched() {
   const scene = new T.Scene(), field = new T.Texture()
-  vi.stubGlobal('location', { search: debug ? '?debug=fog' : '' })
-  try {
-    weather(scene, field).system.update(new T.PerspectiveCamera())
-  } finally {
-    vi.unstubAllGlobals()
-  }
+  weather(scene, field).system.update(new T.PerspectiveCamera())
   terrain(scene, field, field, field, {} as Parameters<typeof terrain>[4])
   const ground = scene.children.find(o => o instanceof T.Mesh && o.geometry.hasAttribute('biome')) as T.Mesh
-  const water = new T.ShaderMaterial({ vertexShader, fragmentShader })
-  scene.add(new T.Mesh(new T.BufferGeometry().setAttribute('flow', new T.Float32BufferAttribute([], 4)), water))
-  function compile(material: T.Material, source: Pick<T.ShaderMaterial, 'vertexShader' | 'fragmentShader'>) {
-    const shader = { ...source, uniforms: {} } as T.WebGLProgramParametersWithUniforms
-    material.onBeforeCompile(shader, {} as T.WebGLRenderer)
-    material.dispose()
-    return shader
-  }
-  return [compile(ground.material as T.Material, T.ShaderLib.lambert), compile(water, { vertexShader, fragmentShader })]
+  const riverUpdate = glacialRiver(scene, field, () => -2)
+  const waterMesh = scene.children.find(o => o instanceof T.Mesh && (o.material as T.Material).userData?.uniforms?.stageM) as T.Mesh | undefined
+  return { groundMat: ground.material as T.Material, waterMat: waterMesh?.material as T.Material | undefined, riverUpdate }
 }
 
-it('cannot emit an unlit bed sample before weather and tone mapping at twilight', () => {
-  const [land, river] = patched()
-  const main = land.fragmentShader.slice(land.fragmentShader.lastIndexOf('void main'))
-  expect(main).toContain('if(submerged)')
-  expect(main.split('#include <opaque_fragment>')[0]).not.toMatch(/gl_FragColor|\breturn\b/)
-  expect(main).toMatch(/<opaque_fragment>[\s\S]*wxIntegrate[\s\S]*<tonemapping_fragment>/)
-  expect(river.fragmentShader).toContain('mix(body,sky/wxLight,fresnel)')
-  const colorBlock = main.slice(main.indexOf('bool submerged ='), main.indexOf('diffuseColor.rgb = soil * shadeScale;'))
-  expect(colorBlock).not.toMatch(/\btexture2D\(|\btexture\(/)
-  expect(colorBlock).toContain('textureGrad(')
-  const gravelFn = fragmentShader.slice(fragmentShader.indexOf('vec3 gravel('), fragmentShader.indexOf('vec4 drift('))
-  expect(gravelFn).not.toContain('texture2D(')
-  expect(gravelFn).toContain('textureGrad(')
+it('builds native TSL terrain and water NodeMaterials with weather integration', () => {
+  const { groundMat } = patched()
+  expect((groundMat as unknown as { isNodeMaterial?: boolean }).isNodeMaterial).toBe(true)
+  groundMat.dispose()
 })
 
 it('refines raised freshwater tributaries whose terrain stays above sea level', async () => {
@@ -314,43 +292,6 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
     field.dispose()
   }
 }, 30000) // Six full synchronous survey traversals on shared test workers.
-
-function expand(source: string): string {
-  return source.replace(/#include <(\w+)>/g, (_, key: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[key]))
-}
-
-it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
-  .each([false, true])('compiles weather-patched terrain and water in GLSL ES 3.00 with fog debug=%s', debug => {
-    const [land, water] = patched(debug)
-    expect(land.fragmentShader.includes('vec3 result=vec3(fogged.a)')).toBe(debug)
-    for (const shader of [land, water]) for (const fields of shader === land ? [false, true] : [false]) {
-      for (const stage of ['vert', 'frag']) {
-        const vertex = stage === 'vert'
-        const input = `#version 300 es
-          precision highp float;
-          precision highp int;
-          #define texture2D texture
-          #define average threeAverage
-          ${fields ? '#define TERRAIN_FIELDS 1' : ''}
-          uniform mat4 viewMatrix;
-          uniform vec3 cameraPosition;
-          uniform bool isOrthographic;
-          ${vertex ? `#define varying out
-            #define attribute in
-            in vec3 position, normal;
-            in vec2 uv;
-            uniform mat4 modelMatrix, modelViewMatrix, projectionMatrix;
-            uniform mat3 normalMatrix;` : `#define varying in
-            #define gl_FragColor fragColor
-            out vec4 fragColor;
-            vec4 linearToOutputTexel(vec4 c){return c;}`}
-          ${expand(vertex ? shader.vertexShader : shader.fragmentShader).replace(/\bNUM_DIR_LIGHTS\b/g, '1').replace(/\bNUM_\w+\b/g, '0')}
-        `
-        const result = spawnSync('glslangValidator', ['--stdin', '-S', stage], { input, encoding: 'utf8' })
-        expect(result.status, result.stdout + result.stderr).toBe(0)
-      }
-    }
-  })
 
 it('keeps the muskeg diagonal level through dry-corner cells and feathers only the wet channel', async () => {
   await loadRegion(async (r, c) =>

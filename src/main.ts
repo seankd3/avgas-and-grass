@@ -1,8 +1,7 @@
 import { discoveryNear } from './wilderness/sites'
 import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
-import { createQualityGovernor } from './render/qualityGovernor'
-import { temporalAA } from './render/post/surface'
+import { createWebGPURenderer, getGpuLabel, setNativeResolution, type GameRenderer } from './render/gpu'
 import type { PostQuality } from './render/post'
 import { createGpuTimer, createPerfTelemetry } from './render/telemetry'
 import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
@@ -43,7 +42,7 @@ import { DamageSound } from './audio/damage'
 // place (see the end of the file). The renderer, controller, sound and crew radio carry over,
 // and so does the game state, so play continues without a page reload.
 type Carry = {
-  renderer: T.WebGLRenderer
+  renderer: GameRenderer
   pad: Xbox
   sound: Sound
   live: Live
@@ -63,23 +62,26 @@ type Carry = {
 const carried: Partial<Carry> = import.meta.hot?.data ?? {}
 const $ = (id: string) => document.getElementById(id)!
 const canvas = $('view') as HTMLCanvasElement
-function createRenderer() {
-  const context = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' })
-  if (!context) {
-    $('loading').textContent = 'WebGL 2 unavailable. Enable hardware acceleration or try another browser.'
-    throw new Error('WebGL 2 unavailable')
+async function createRenderer(): Promise<GameRenderer> {
+  try {
+    const renderer = await createWebGPURenderer(canvas, { antialias: true })
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = T.PCFShadowMap
+    return renderer
+  } catch (error) {
+    $('loading').textContent =
+      error instanceof Error ? error.message : 'WebGPU unavailable. Launch with a WebGPU-capable NVIDIA GPU.'
+    throw error
   }
-  const renderer = new T.WebGLRenderer({
-    canvas,
-    context,
-    antialias: true,
-    powerPreference: 'high-performance',
-  })
-  renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = T.PCFShadowMap
-  return renderer
 }
-const renderer = carried.renderer ?? createRenderer()
+const rendererPromise = carried.renderer ? Promise.resolve(carried.renderer) : createRenderer()
+const worldLoadPromise = worldReady
+  ? worldReady.catch((error) => {
+      $('loading').textContent = 'Could not load the simulated world. Reload or open with ?world=analytic.'
+      throw error
+    })
+  : Promise.resolve()
+const [renderer] = await Promise.all([rendererPromise, worldLoadPromise])
 const keepWorld = !!carried.scene && carried.landscape === landscape && carried.collision !== undefined
 if (!keepWorld && carried.scene) release(carried.scene, carried.collision)
 const scene = keepWorld ? carried.scene! : new T.Scene(),
@@ -90,14 +92,6 @@ const postParam = queryParams.get('post') as PostQuality | null
 const baseQuality = qualityParam && qualityParam in quality ? quality[qualityParam] : defaultQuality
 const activeQuality =
   postParam && postParam in quality ? { ...baseQuality, post: postParam } : baseQuality
-if (worldReady) {
-  try {
-    await worldReady
-  } catch (error) {
-    $('loading').textContent = 'Could not load the simulated world. Reload or open with ?world=analytic.'
-    throw error
-  }
-}
 const world = keepWorld ? carried.world! : landscape(scene, activeQuality.reflection)
 const keepAircraft = keepWorld && carried.aircraft === aircraft && !!carried.aircraftModel
 if (keepWorld && !keepAircraft && carried.aircraftModel) {
@@ -125,7 +119,7 @@ const pipeline = createPipeline(
   scene,
   aircraftModel.root,
   world.weather.sun,
-  { ...activeQuality, temporal: temporalAA },
+  activeQuality,
   world.prepareReflection,
   world.clouds,
 )
@@ -198,7 +192,9 @@ const career = createCareer(scene, {
 })
 career.attachCockpit(aircraftModel.root)
 if (carried.career) career.restore(carried.career)
-const collision = keepWorld ? carried.collision! : await collisions(world.obstacles, career.obstacles)
+const collisionPromise = keepWorld
+  ? Promise.resolve(carried.collision!)
+  : collisions(world.obstacles, career.obstacles)
 const sky = carried.sky ?? { preset: 'clear', next: 0 }
 if (forecast !== 'auto') sky.preset = forecast
 world.weather.stripWind = (strip) => {
@@ -234,11 +230,6 @@ function release(root: T.Object3D, physics?: { dispose(): void }) {
     }
     for (const material of [m.material ?? []].flat()) {
       for (const value of Object.values(material)) if (value instanceof T.Texture) textures.add(value)
-      if (material instanceof T.ShaderMaterial) {
-        for (const uniform of Object.values(material.uniforms)) {
-          if (uniform?.value instanceof T.Texture) textures.add(uniform.value)
-        }
-      }
       material.dispose()
     }
   }
@@ -263,10 +254,6 @@ function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) 
 }
 // Bears, moose, caribou, sheep and birds, spawned by habitat around the player.
 const wildlife = createWildlife(scene, { altitude, obstacles: world.obstacles, sound })
-const dog = createDog(scene, aircraftModel.root, {
-  season: world.season,
-  blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, sound,
-})
 type Mode = 'home' | 'flight' | 'walk'
 let mode: Mode = 'home',
   modal = '',
@@ -275,6 +262,8 @@ let mode: Mode = 'home',
   from = 0,
   drag = false
 // ── On foot (src/player): walking, guns, items, fueling, the door, climbing in and out. ──
+// Await collision first so Rapier3D's singleton WASM init completes before walkAround creates its world.
+const collision = await collisionPromise
 const onFoot = await walkAround({
   scene,
   root: aircraftModel.root,
@@ -312,6 +301,10 @@ const onFoot = await walkAround({
   // The gascolator drain under the cowl: sumping on foot clears the systems' water.
   sump: () => drainSump(systems),
   freight: career.freight,
+})
+const dog = createDog(scene, aircraftModel.root, {
+  season: world.season,
+  blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, sound,
 })
 pipeline.setViewModel(onFoot.viewRig)
 // Shots on foot reach the animals: each pellet is tested against them, hits are reported back,
@@ -524,19 +517,12 @@ if (live)
   })
 const axis = (positive: string, negative: string) => Number(keys.has(positive)) - Number(keys.has(negative))
 let frozen = false
-// The canvas always presents at the display's native resolution (the player plays at 4K and
-// won't accept less). Only the world pass scales, and only on GPU-timer evidence.
-let scale = 1
-const qualityGovernor = createQualityGovernor((nextScale) => {
-  scale = nextScale
-  pipeline.resize(scale)
-})
+// Exact 1:1 native resolution always. Never downscale and never cap DPR.
+const scale = 1
 const detailedPerf = !!live || new URLSearchParams(location.search).has('perf')
 const gpuTimer = createGpuTimer(renderer, detailedPerf)
 const perfTelemetry = createPerfTelemetry()
 let gpuMs = 0
-let lastGpuSampleMs = 0
-let pendingGovernorDtMs = 0
 type StageLock = {
   scale?: number
   hour?: number
@@ -553,7 +539,6 @@ let stageRecording = false
 function timedRender() {
   const sample = gpuTimer.poll()
   if (sample) {
-    lastGpuSampleMs = sample.totalMs
     gpuMs += (sample.totalMs - gpuMs) * 0.2
     perfTelemetry.recordGpu(sample)
     if (stageRecording) stageGpu.push(sample.totalMs)
@@ -565,24 +550,28 @@ function timedRender() {
     if (active) gpuTimer.endFrame()
   }
 }
-function adaptResolution(dt: number) {
-  if (stageLock?.scale !== undefined) return
-  if (!gpuTimer.supported) return
-  pendingGovernorDtMs += dt * 1000
-  if (lastGpuSampleMs <= 0) return
-  qualityGovernor.observe(lastGpuSampleMs, pendingGovernorDtMs)
-  lastGpuSampleMs = 0
-  pendingGovernorDtMs = 0
-}
 function resize() {
   frozen = false
-  renderer.setDrawingBufferSize(innerWidth, innerHeight, devicePixelRatio)
-  pipeline.resize(scale)
+  setNativeResolution(renderer, innerWidth, innerHeight, devicePixelRatio)
+  pipeline.resize(1)
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
 }
 resize()
 on('resize', resize)
+// Re-lock exact native resolution when display scaling (DPR) changes across monitors.
+let dprMedia: MediaQueryList | null = null
+function watchDpr() {
+  dprMedia?.removeEventListener('change', onDprChange)
+  dprMedia = matchMedia(`(resolution: ${devicePixelRatio}dppx)`)
+  dprMedia.addEventListener('change', onDprChange, { once: true })
+}
+function onDprChange() {
+  resize()
+  watchDpr()
+}
+watchDpr()
+off.push(() => dprMedia?.removeEventListener('change', onDprChange))
 function visible(id: string, show: boolean) {
   $(id).hidden = !show
 }
@@ -1539,7 +1528,7 @@ function flushPerf(dt: number) {
     x: Math.round(p.x),
     z: Math.round(p.z),
     kt: Math.round(p.speed * kt),
-    calls: renderer.info.render.calls,
+    calls: renderer.info.render.drawCalls,
     tris: renderer.info.render.triangles,
     worldSize: `${worldTarget.width}x${worldTarget.height}`,
     worldSamples: worldTarget.samples,
@@ -1713,11 +1702,7 @@ function hud() {
       label('↓ / ↑', 'LS ↓ / ↑') + ' Nose up / down · ' + steer + ' Bank · ' + label('C', 'Y') + ' Cockpit'
   html('tip', tip)
 }
-const gpu = (() => {
-  const gl = renderer.getContext()
-  const info = gl.getExtension('WEBGL_debug_renderer_info')
-  return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
-})()
+const gpu = getGpuLabel(renderer)
 let fps = 60,
   callbackDelayMs = 0,
   cpuMs = 0 // time spent in frame() on the main thread, to tell CPU-bound from GPU-bound
@@ -1772,7 +1757,6 @@ function frame(now: number) {
   const rawRafMs = now - last
   const dt = stageLock?.fixedDt ?? Math.min(0.1, rawRafMs / 1000)
   if (dt > 0) fps += (1 / dt - fps) * 0.05
-  if (!document.hidden && !modal && mode !== 'home') adaptResolution(dt)
   last = now
   pollController(dt)
   adjustingLever = cockpitControls.update(canInteract(), pad, dt)
@@ -2058,7 +2042,7 @@ function fromReload() {
 }
 let raf = 0
 // ── Development inspection handle for playtests (like src/player's __onFoot). ──
-if (import.meta.env.DEV)
+if (import.meta.env.DEV || detailedPerf)
   (globalThis as { __gg?: object }).__gg = {
     plane: p, scene, camera, renderer, aircraftModel, career, systems, nav, world, wildlife, dog, cockpitControls, onFoot,
     build: { ...field.api, body: () => ({ ...onFoot.body.state, cues: { ...onFoot.body.cues } }) },
@@ -2141,24 +2125,12 @@ if (import.meta.env.DEV)
             if (forecast !== 'auto') sky.preset = forecast
           }
         }
-        if (!spec || spec.scale === undefined) {
-          if (hadScaleLock) {
-            scale = qualityGovernor.status().scale
-            pipeline.resize(scale)
-            lastGpuSampleMs = 0
-            pendingGovernorDtMs = 0
-          }
-          if (!spec) return
-        }
+        if (!spec) return
         if (spec.mode && spec.mode !== mode) setMode(spec.mode)
         if (spec.cockpit !== undefined) cockpit = spec.cockpit
         if (spec.preset) {
           sky.preset = spec.preset
           world.weather.set(spec.preset, 0)
-        }
-        if (spec.scale !== undefined) {
-          scale = clamp(spec.scale, 0.25, 1)
-          pipeline.resize(scale)
         }
         if (spec.holdPlane) {
           spec.holdPlane(p)
@@ -2200,7 +2172,12 @@ if (!carried.scene) {
   world.update(camera, initialFocus)
   world.weather.update(camera, aircraftModel.root)
   aircraftModel.illuminate(camera, world.weather, true, true)
-  await pipeline.precompile(camera)
+  // Non-blocking Dawn worker-thread pipeline precompilation bounded so
+  // cold starts and background workspaces never hang on the loading overlay.
+  await Promise.race([
+    pipeline.precompile(camera).catch(() => {}),
+    new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+  ])
 }
 // Release consumed HMR carry-over references so replaced worlds, scenes,
 // physics worlds, and snapshots are not pinned in import.meta.hot.data.

@@ -1,5 +1,3 @@
-// @ts-ignore Browser project excludes Node typings. Only the offline compiler uses this import.
-import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { sheet } from '../airframe/skin'
@@ -87,12 +85,12 @@ it('lights precipitation with the same sky light as the panes', () => {
   const w = Object.assign(new Atmosphere(), { incident: new T.Color(0.2, 0.25, 0.3) })
   const scene = new T.Scene()
   precipitation(scene, w)
-  const particles = scene.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>
-  expect(particles.material.uniforms.light.value).toBe(w.incident)
+  const particles = scene.children[0] as T.Mesh
+  expect((particles.material as T.Material).userData.uniforms.light.value).toBe(w.incident)
   const bare = new T.Scene()
   precipitation(bare, new Atmosphere())
-  const unlit = bare.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>
-  expect(unlit.material.uniforms.light.value.getHex()).toBe(0xffffff)
+  const unlit = bare.children[0] as T.Mesh
+  expect((unlit.material as T.Material).userData.uniforms.light.value.getHex()).toBe(0xffffff)
 })
 
 it('moves drops at the same speed through a rain-to-snow front early or late in a session', () => {
@@ -104,7 +102,7 @@ it('moves drops at the same speed through a rain-to-snow front early or late in 
     w.set('rain', 0)
     const scene = new T.Scene()
     const update = precipitation(scene, w)
-    const fallen = (scene.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms.fallen
+    const fallen = ((scene.children[0] as T.Mesh).material as T.Material).userData.uniforms.fallen
       .value as T.Vector2
     const camera = new T.PerspectiveCamera()
     w.time = start
@@ -136,8 +134,8 @@ it('skips dry panes and drives draining, ram flow and crossflow from the local a
   const { root, panes, wing } = cub()
   const plane = { x: 0, y: 50, z: 0, speed: 0, slip: 0.25 }
   glass(root)
-  const layer = panes.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>
-  const { flow, wet, streak } = layer.material.uniforms
+  const layer = panes.children[0] as T.Mesh
+  const { flow, wet, streak } = (layer.material as T.Material).userData.uniforms
   expect(layer.visible).toBe(false)
   expect(wet.value.lengthSq()).toBe(0)
   const step = () => {
@@ -190,51 +188,22 @@ it('skips dry panes and drives draining, ram flow and crossflow from the local a
   expect(wing.renderOrder).toBe(1)
 })
 
-it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)(
-  'compiles both GLSL ES 3.00 stages of the glass, sky and weather-bound particles and ribbons', () => {
-    const scene = new T.Scene(), field = new T.Texture()
-    const { system } = weather(scene, field)
-    const { root, panes } = cub()
-    scene.add(root)
-    const spray = particles(scene, 8, field), lines = trails(scene, field)
-    system.film = 1
-    system.update(new T.PerspectiveCamera(), root)
-    const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
-    const ribbon = scene.children.find(o => o instanceof T.Mesh && 'foam' in ((o.material as T.ShaderMaterial).uniforms ?? {})) as T.Mesh
-    const meshes = { glass: panes.children[0], sky, particles: spray.mesh, ribbon }
-    for (const [name, mesh] of Object.entries(meshes)) {
-      const m = (mesh as T.Mesh).material as T.ShaderMaterial
-      const shader = { vertexShader: m.vertexShader, fragmentShader: m.fragmentShader, uniforms: {} } as T.WebGLProgramParametersWithUniforms
-      m.onBeforeCompile(shader, {} as T.WebGLRenderer)
-      const prefix = `#version 300 es
-        precision highp float;
-        precision highp int;
-        #define texture2D texture
-        uniform vec3 cameraPosition;
-        uniform mat4 viewMatrix;
-        ${Object.entries(m.defines).map(([k, v]) => '#define ' + k + ' ' + v).join('\n')}
-      `
-      const vert = `
-        #define varying out
-        #define attribute in
-        uniform mat4 projectionMatrix, modelViewMatrix, modelMatrix;
-        in vec3 position, normal;
-        in vec2 uv;
-        ${shader.vertexShader}`
-      const frag = `
-        #define varying in
-        #define gl_FragColor fragColor
-        out vec4 fragColor;
-        vec4 linearToOutputTexel(vec4 value){ return value; }
-        ${shader.fragmentShader}`
-      for (const [stage, source] of [['vert', vert], ['frag', frag]]) {
-        const input = prefix + source.replace(/#include <(\w+)>/g, (_, k: keyof typeof T.ShaderChunk) => T.ShaderChunk[k])
-        const result = spawnSync('glslangValidator', ['--stdin', '-S', stage], { input, encoding: 'utf8' })
-        expect(result.status, `${name} ${stage} ${result.stdout}${result.stderr}`).toBe(0)
-      }
-    }
-    spray.dispose()
-    lines.dispose()
-    sky.material.dispose()
-  },
-)
+it('constructs native TSL NodeMaterials for glass, sky, particles and ribbons', () => {
+  const scene = new T.Scene(), field = new T.Texture()
+  const { system } = weather(scene, field)
+  const { root, panes } = cub()
+  scene.add(root)
+  const spray = particles(scene, 8, field), lines = trails(scene, field)
+  system.film = 1
+  system.update(new T.PerspectiveCamera(), root)
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh
+  const ribbon = scene.children.find(o => o instanceof T.Mesh && o !== spray.mesh && o.geometry instanceof T.InstancedBufferGeometry) as T.Mesh
+  const meshes = { glass: panes.children[0] as T.Mesh, sky, particles: spray.mesh, ribbon }
+  for (const [name, mesh] of Object.entries(meshes)) {
+    expect(mesh, name).toBeTruthy()
+    expect((mesh.material as unknown as { isNodeMaterial?: boolean }).isNodeMaterial, name).toBe(true)
+  }
+  spray.dispose()
+  lines.dispose()
+  ;(sky.material as T.Material).dispose()
+})

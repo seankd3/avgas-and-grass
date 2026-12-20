@@ -1,13 +1,51 @@
 import * as T from 'three'
+import { MeshBasicNodeMaterial } from 'three/webgpu'
+import {
+  attribute,
+  cameraPosition,
+  cameraProjectionMatrix,
+  cameraViewMatrix,
+  clamp,
+  dot,
+  float,
+  Fn,
+  fract,
+  length,
+  max,
+  positionLocal,
+  smoothstep,
+  sqrt,
+  texture,
+  uniform,
+  uv,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl'
 import { bank } from '../../land'
 import { tidalResponse } from '../../wilderness/water'
 import type { WaterHandle } from '../river'
-import { hydraulics } from './hydraulics'
-import { localWind, windSea } from './wind'
 
-// Wind spray uses the signed bank. The nearest hydraulic crests share
-// that instance budget and take their elevation from the pooled grid.
-export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
+export type SprayParams = {
+  field: T.Texture
+  waves: T.Texture
+  windDrift: T.Vector2
+  windMean: T.Vector2
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  time: any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  direct: any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  stageM: any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  discharge: any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  freeze: any
+}
+
+// Pure TSL wind-crest and rapid hydraulic spray cards.
+export function crestSpray(scene: T.Scene, params: SprayParams) {
   const quad = new T.PlaneGeometry(1, 1)
   const geometry = new T.InstancedBufferGeometry()
   geometry.index = quad.index
@@ -18,95 +56,89 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
   const rapid = new T.InstancedBufferAttribute(new Float32Array(sources.count * 4), 4)
   rapid.setUsage(T.DynamicDrawUsage)
   geometry.setAttribute('rapid', rapid)
-  const { field, waves, winds, windDrift, axes, sector, time, direct } = water.uniforms
-  const material = new T.ShaderMaterial({
-    name: 'Crest spray',
-    uniforms: { field, waves, winds, windDrift, axes, sector, time, direct },
-    transparent: true, depthWrite: false, fog: true,
-    vertexShader: /* glsl */ `
-      #include <fog_pars_vertex>
-      attribute vec3 source;
-      attribute vec4 rapid;
-      uniform sampler2D waves, field;
-      uniform float time;
-      varying vec2 st, vUv;
-      varying float density;
-      ${localWind}
-      ${windSea}
-      ${hydraulics}
-      void main(){
-        vec2 wind = windAt(source.xy);
-        float seed = fract(dot(source.xy,vec2(.37217,.18463)));
-        float age = fract(time*1.67 + seed);
-        float breaking;
-        vec2 p;
-        if(rapid.z>0.){
-          vec2 axis, diagonal;
-          float blend;
-          currentAxes(rapid.xy,axis,diagonal,blend);
-          float crest = standingTrain(source.xy,axis,diagonal,blend).z;
-          float energy = rapidEnergy(length(rapid.xy),rapid.z,rapid.w,0.);
-          breaking = .47*smoothstep(.28,.85,energy)*smoothstep(.35,.82,crest);
-          p = source.xy + (.36*rapid.xy+.065*wind)*age;
-        }else{
-          // Launch from the wind crest's position at emission.
-          vec4 crest = breakers(source.xy + wind*age*.144);
-          breaking = smoothstep(.12,.29,crest.b+.34*crest.g)*smoothstep(10.,16.,length(wind));
-          p = source.xy + wind*(age*.26 + uv.y*.052);
-        }
-        float distanceToEye = length(source.xzy-cameraPosition);
-        density = breaking*(1.-smoothstep(31.,58.,distanceToEye))*(1.-age)*smoothstep(.0,.12,age);
-        float h = source.z+.15+(.32+seed*.31)*age*(2.-age)+uv.y*(.3+age*.52);
-        vec4 mvPosition = viewMatrix*vec4(p.x,h,p.y,1.);
-        mvPosition.x += position.x*(.88+age*1.5);
-        gl_Position = density<.002 ? vec4(2.,2.,2.,1.) : projectionMatrix*mvPosition;
-        vUv = uv;
-        st = uv + vec2(0.,seed*3.);
-        #include <fog_vertex>
-      }`,
-    fragmentShader: /* glsl */ `
-      #include <fog_pars_fragment>
-      uniform sampler2D field;
-      uniform float time, direct;
-      varying vec2 st, vUv;
-      varying float density;
-      void main(){
-        vec4 spray = texture2D(field, st*.72-vec2(.12,.39)*time);
-        float rim = length((vUv-.5)*2.);
-        float mist = smoothstep(.1,.82,spray.b+.39*spray.a-.54*rim);
-        float light = clamp(direct,0.,1.);
-        #ifdef WX_CLOUD_LIGHT
-          light = .48+.52*light;
-        #endif
-        gl_FragColor = vec4(vec3(.81,.89,.94)*light,
-                            density*mist*(1.-smoothstep(.5,1.,rim)));
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-        #include <fog_fragment>
-      }`,
+
+  const fieldTex = texture(params.field)
+  const wavesTex = texture(params.waves)
+  const uWindMean = uniform(params.windMean)
+  const uWindDrift = uniform(params.windDrift)
+
+  const vUv = varying(vec2(0), 'vSprayUv')
+  const vSt = varying(vec2(0), 'vSpraySt')
+  const vDensity = varying(float(0), 'vSprayDens')
+
+  const material = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: true,
   })
-  Object.assign(material.uniforms, T.UniformsUtils.clone(T.UniformsLib.fog))
+  material.name = 'Crest spray (TSL)'
+
+  material.vertexNode = Fn(() => {
+    const src = attribute('source', 'vec3')
+    const rap = attribute('rapid', 'vec4')
+    const seed = fract(dot(src.xy, vec2(0.37217, 0.18463)))
+    const age = fract(params.time.mul(1.67).add(seed))
+
+    const isRapid = rap.z.greaterThan(float(0))
+    const rapSpeed = length(rap.xy)
+    const froude = rapSpeed.div(sqrt(max(float(0.15), rap.z.mul(9.81))))
+    const rapEnergy = clamp(smoothstep(float(0.28), float(0.95), froude).mul(0.75).add(smoothstep(float(0.02), float(0.16), rap.w).mul(0.65)), float(0), float(1))
+    const rapBreak = rapEnergy.mul(0.42)
+    const rapPos = src.xy.add(rap.xy.mul(0.36).add(uWindMean.mul(0.065)).mul(age))
+
+    const crestSample = wavesTex.sample(src.xy.add(uWindMean.mul(age).mul(0.144)).sub(uWindDrift.mul(0.2)).mul(0.08)).level(float(0))
+    const windBreak = smoothstep(float(0.35), float(0.72), crestSample.b).mul(smoothstep(float(10), float(16), length(uWindMean)))
+    const windPos = src.xy.add(uWindMean.mul(age.mul(0.26).add(uv().y.mul(0.052))))
+
+    const breaking = isRapid.select(rapBreak, windBreak)
+    const p = isRapid.select(rapPos, windPos)
+    const srcWorld = vec3(src.x, src.z, src.y)
+    const dist = length(srcWorld.sub(cameraPosition))
+    const density = breaking.mul(float(1).sub(smoothstep(float(31), float(58), dist))).mul(float(1).sub(age)).mul(smoothstep(float(0), float(0.12), age))
+    const h = src.z.add(0.15).add(float(0.32).add(seed.mul(0.31)).mul(age).mul(float(2).sub(age))).add(uv().y.mul(float(0.3).add(age.mul(0.52))))
+
+    const mv = cameraViewMatrix.mul(vec4(p.x, h, p.y, float(1))).toVar()
+    mv.x.addAssign(positionLocal.x.mul(float(0.88).add(age.mul(1.5))))
+    vUv.assign(uv())
+    vSt.assign(uv().add(vec2(float(0), seed.mul(3))))
+    vDensity.assign(density)
+
+    const clip = cameraProjectionMatrix.mul(mv)
+    return density.lessThan(float(0.002)).select(vec4(2, 2, 2, 1), clip)
+  })()
+
+  material.colorNode = Fn(() => {
+    const light = float(0.48).add(clamp(params.direct, float(0), float(1)).mul(0.52))
+    return vec3(0.81, 0.89, 0.94).mul(light)
+  })()
+
+  material.opacityNode = Fn(() => {
+    const spray = fieldTex.sample(vSt.mul(0.72).sub(vec2(0.12, 0.39).mul(params.time)))
+    const rim = length(vUv.sub(0.5).mul(2))
+    const mist = smoothstep(float(0.1), float(0.82), spray.b.add(spray.a.mul(0.39)).sub(rim.mul(0.54)))
+    return vDensity.mul(mist).mul(float(1).sub(smoothstep(float(0.5), float(1), rim)))
+  })()
+
   const mesh = new T.Mesh(geometry, material)
   mesh.frustumCulled = false
   mesh.visible = false
   mesh.renderOrder = 4
   scene.add(mesh)
+
   let lastX = Infinity, lastY = Infinity, lastZ = Infinity
-  let lastFreeze = false, lastStage = 0, lastFlow = 0, lastWind = false
+  let lastFreeze = 0, lastStage = 0, lastFlow = 0, lastWind = false
   const runs = new Set<WaterHandle>()
   const rapidLimit = 96
   const nearest = new Float32Array(rapidLimit)
   const slots = new Uint8Array(rapidLimit)
+
   function track(handle: WaterHandle, visible: boolean) {
     if (!visible) {
       if (runs.delete(handle)) lastX = Infinity
       return
     }
-    // Large streaming tiles cannot be part of the near grid.
     if (handle.sphere.radius > 64) return
     const { lane, flow } = handle.chunk.arrays
-    // Only the two-metre grid has positive lane.y. Ignore other tiles
-    // and avoid retaining the wind-only lake and ocean patches.
     for (let i = 0; i < handle.chunk.vertCount; i++) {
       if (lane[2 * i + 1] <= 0 || flow[4 * i + 3] <= 0) continue
       runs.add(handle)
@@ -114,18 +146,28 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
       break
     }
   }
+
   function update(eye: T.Vector3, strong: boolean) {
     const windy = strong && eye.y <= 58
     if (!windy && !runs.size) {
       mesh.visible = false
       return
     }
-    const cx = Math.round(eye.x / 6), cy = Math.round(eye.y / 6), cz = Math.round(eye.z / 6)
-    const frozen = water.uniforms.freeze?.value ?? false
-    const stage = water.uniforms.stageM?.value ?? 0
-    const discharge = water.uniforms.discharge?.value ?? 1
-    if (cx !== lastX || cy !== lastY || cz !== lastZ || frozen !== lastFreeze ||
-        lastStage !== stage || lastFlow !== discharge || lastWind !== windy) {
+    const cx = Math.round(eye.x / 6)
+    const cy = Math.round(eye.y / 6)
+    const cz = Math.round(eye.z / 6)
+    const frozen = params.freeze.value
+    const stage = params.stageM.value
+    const discharge = params.discharge.value
+    if (
+      cx !== lastX ||
+      cy !== lastY ||
+      cz !== lastZ ||
+      frozen !== lastFreeze ||
+      lastStage !== stage ||
+      lastFlow !== discharge ||
+      lastWind !== windy
+    ) {
       lastStage = stage
       lastFreeze = frozen
       lastFlow = discharge
@@ -136,23 +178,22 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
       let count = 0
       rapid.array.fill(0)
       nearest.fill(Infinity)
-      // Reserve at most 96 of the original 1600 cards for fast reaches.
-      // Never query the bed or resample runoff on the render thread.
       for (const { chunk, sphere } of runs) {
         if (sphere.distanceToPoint(eye) > 64) continue
         const { position, flow, lane, response } = chunk.arrays
         for (let i = 0; i < chunk.vertCount; i++) {
           const fall = lane[2 * i + 1] - 1
           if (fall < 0 || response[i] < 0 || flow[4 * i + 3] <= 0) continue
-          const vx = flow[4 * i] * discharge, vz = flow[4 * i + 1] * discharge
+          const vx = flow[4 * i] * discharge
+          const vz = flow[4 * i + 1] * discharge
           const depth = flow[4 * i + 2] + Math.max(0, response[i]) * stage
-          if (depth <= .06) continue
+          if (depth <= 0.06) continue
           const speed2 = vx * vx + vz * vz
-          if (speed2 < 1.6 || (fall < .04 && speed2 < Math.min(7.8, 2.6 * depth))) continue
-          const x = position[3 * i], z = position[3 * i + 2], y = position[3 * i + 1] + Math.max(0, response[i]) * stage
+          if (speed2 < 1.6 || (fall < 0.04 && speed2 < Math.min(7.8, 2.6 * depth))) continue
+          const x = position[3 * i]
+          const z = position[3 * i + 2]
+          const y = position[3 * i + 1] + Math.max(0, response[i]) * stage
           const d2 = (x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2
-          // Keep the closer emitter on collisions so the first distant
-          // tile streamed in cannot consume the whole budget.
           const bucket = i % rapidLimit
           if (d2 > 64 ** 2 || d2 >= nearest[bucket]) continue
           if (nearest[bucket] === Infinity) slots[bucket] = count++
@@ -162,19 +203,20 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
           rapid.setXYZW(slot, vx, vz, depth, fall)
         }
       }
-      // Four emitters per six-metre cell. Leave a margin for the wind
-      // to blow each plume downwind without spraying dry gravel.
-      if (windy) for (let i = -10; i < 10; i++) {
-        for (let j = -10; j < 10 && count + 4 <= sources.count; j++) {
-          const x = (i + cx) * 6 + 3, z = (j + cz) * 6 + 3
-          if (bank(x, z) > -7) continue
-          const response = frozen || stage ? tidalResponse(x, z) : 0
-          if (frozen && response < 0) continue
-          const height = Math.max(0, response) * stage
-          sources.setXYZ(count++, x - 1.5, z - 1.5, height)
-          sources.setXYZ(count++, x + 1.5, z - 1.5, height)
-          sources.setXYZ(count++, x - 1.5, z + 1.5, height)
-          sources.setXYZ(count++, x + 1.5, z + 1.5, height)
+      if (windy) {
+        for (let i = -10; i < 10; i++) {
+          for (let j = -10; j < 10 && count + 4 <= sources.count; j++) {
+            const x = (i + cx) * 6 + 3
+            const z = (j + cz) * 6 + 3
+            if (bank(x, z) > -7) continue
+            const resp = frozen || stage ? tidalResponse(x, z) : 0
+            if (frozen > 0.5 && resp < 0) continue
+            const height = Math.max(0, resp) * stage
+            sources.setXYZ(count++, x - 1.5, z - 1.5, height)
+            sources.setXYZ(count++, x + 1.5, z - 1.5, height)
+            sources.setXYZ(count++, x - 1.5, z + 1.5, height)
+            sources.setXYZ(count++, x + 1.5, z + 1.5, height)
+          }
         }
       }
       geometry.instanceCount = count
@@ -183,6 +225,7 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
     }
     mesh.visible = geometry.instanceCount > 0
   }
+
   return Object.assign(update, {
     track,
     clear() {

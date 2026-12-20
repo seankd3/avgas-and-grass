@@ -1,24 +1,21 @@
 import { testController } from './controller.mjs'
 import { hud, pilotScript } from './browser-pilot.mjs'
-// Run against a local Vite server with a WebGL 2 capable browser.
+// Run against a local Vite server with a WebGPU capable browser.
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 const root = process.env.BASE_URL ?? 'http://127.0.0.1:5177/'
 const browser = await chromium.launch({
-  executablePath: process.env.CHROME,
-  args:
-    process.env.ANGLE === 'vulkan'
-      ? [
-          '--use-angle=vulkan',
-          '--enable-features=Vulkan',
-          '--disable-vulkan-surface',
-          '--enable-gpu',
-          '--ignore-gpu-blocklist',
-        ]
-      : process.env.DISPLAY
-        ? ['--use-angle=gl', '--ozone-platform=x11', '--enable-gpu', '--ignore-gpu-blocklist']
-        : ['--enable-unsafe-swiftshader'],
+  executablePath: process.env.CHROME ?? '/usr/lib/chromium/chromium',
+  args: [
+    '--enable-unsafe-webgpu',
+    '--enable-features=Vulkan,WebGPU',
+    '--use-gl=angle',
+    '--use-angle=vulkan',
+    '--disable-vulkan-surface',
+    '--enable-gpu',
+    '--ignore-gpu-blocklist',
+  ],
 })
 try {
   await mkdir('artifacts', { recursive: true })
@@ -106,10 +103,13 @@ async function testKeyboard(page, shot) {
   await page.evaluate(() => window.autopilot.start({ device: 'keys', runwayHalf: 205 }))
   await shot('chase')
   const metrics = await page.evaluate(async () => {
-    const gl = document.querySelector('canvas').getContext('webgl2')
-    const renderer = gl.getParameter(
-      gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL,
-    )
+    const canvas = document.querySelector('canvas')
+    const adapter =
+      (await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' })) ??
+      (await navigator.gpu?.requestAdapter())
+    const info = adapter?.info ?? {}
+    const renderer =
+      info.description || [info.vendor, info.architecture, info.device].filter(Boolean).join(' ') || 'WebGPU'
     const times = []
     const start = await new Promise(requestAnimationFrame)
     let last = start
@@ -118,7 +118,7 @@ async function testKeyboard(page, shot) {
       times.push(now - last)
       last = now
     }
-    return { renderer, width: gl.drawingBufferWidth, height: gl.drawingBufferHeight, times }
+    return { renderer: `WebGPU (${renderer})`, width: canvas.width, height: canvas.height, times }
   })
   await writeFile('artifacts/frames.json', JSON.stringify(metrics))
   console.log(

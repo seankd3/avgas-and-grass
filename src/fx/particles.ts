@@ -1,4 +1,35 @@
 import * as T from 'three'
+import { MeshBasicNodeMaterial, type NodeMaterial } from 'three/webgpu'
+import {
+  Fn,
+  If,
+  abs,
+  attribute,
+  cameraPosition,
+  cameraViewMatrix,
+  cameraWorldMatrix,
+  cos,
+  dot,
+  exp,
+  float,
+  fract,
+  instanceIndex,
+  length,
+  max,
+  min,
+  normalize,
+  positionLocal,
+  select,
+  sin,
+  smoothstep,
+  sqrt,
+  texture as tslTexture,
+  uniform,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl'
 import { noise } from '../land'
 
 // A tile of curled, broken edges shared by dust, steam, spray and foam.
@@ -25,9 +56,17 @@ export function turbulence() {
   return texture
 }
 
+export interface PoolMaterial extends NodeMaterial {
+  userData: {
+    now: { value: number }
+    role?: 'particle' | 'ribbon'
+    [key: string]: unknown
+  }
+}
+
 // Only births cross the bus. Each instance keeps four vec4s, including
 // its birth time and the local receiver height. The GPU retires old quads.
-export function pool(parent: T.Object3D, count: number, material: T.ShaderMaterial) {
+export function pool(parent: T.Object3D, count: number, material: PoolMaterial) {
   const geometry = new T.InstancedBufferGeometry()
   geometry.setIndex([0, 1, 2, 0, 2, 3])
   geometry.setAttribute('position', new T.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
@@ -42,9 +81,12 @@ export function pool(parent: T.Object3D, count: number, material: T.ShaderMateri
   parent.add(mesh)
   // Three clears updateRanges after upload. Reuse both halves of the
   // ring and retain all births if several simulation ticks precede a draw.
-  const first = { start: 0, count: 0 }, second = { start: 0, count: 0 }
+  const first = { start: 0, count: 0 },
+    second = { start: 0, count: 0 }
   let pending = 0
-  data.onUpload(() => { pending = 0 })
+  data.onUpload(() => {
+    pending = 0
+  })
   let cursor = 0,
     dirty = 0,
     expires = 0
@@ -101,7 +143,7 @@ export function pool(parent: T.Object3D, count: number, material: T.ShaderMateri
       data.needsUpdate = true
       dirty = 0
     }
-    material.uniforms.now.value = time
+    material.userData.now.value = time
     mesh.visible = true
   }
   function dispose() {
@@ -112,14 +154,6 @@ export function pool(parent: T.Object3D, count: number, material: T.ShaderMateri
   return { add, update, reset, dispose, mesh }
 }
 
-export const attributes = /* glsl */ `
-  attribute vec4 birth, motion, tint, shape;
-  uniform float now;
-  varying vec4 color;
-  varying vec2 uvFx;
-  flat varying float kind;
-`
-
 // Negative kinds share the wind drag and soft edges of vapor.
 export const exhaust = -3,
   sprayMist = -2,
@@ -127,86 +161,134 @@ export const exhaust = -3,
   vapor = 0,
   chip = 1,
   drop = 2
+
 export function particles(parent: T.Object3D, count: number, field: T.Texture) {
-  return pool(
-    parent,
-    count,
-    new T.ShaderMaterial({
-      fog: true,
-      transparent: true,
-      depthWrite: false,
-      uniforms: { now: { value: 0 }, field: { value: field } },
-      vertexShader:
-        attributes +
-        /* glsl */ `
-      varying vec2 sampleAt;
-      varying float clearance;
-      void main() {
-        float t = max(0., now - birth.w);
-        float age = t / motion.w;
-        if (age >= 1.) { gl_Position = vec4(2.,2.,2.,1.); return; }
-        kind = shape.z;
-        bool mist = kind < .5;
-        float seed = fract(float(gl_InstanceID)*.618034);
-        vec3 p = birth.xyz + motion.xyz * (mist ? 1.-exp(-t) : t);
-        if (!mist) p.y -= 4.905*t*t;
-        if (kind == ${washDust}.) {
-          // A widening roll about the slipstream, fading as drag takes over.
-          vec2 across = vec2(motion.z,-motion.x) * inversesqrt(max(.01,dot(motion.xz,motion.xz)));
-          float spin = seed*6.283 + 7.*(1.-exp(-1.6*t));
-          float radius = min(.72,.052*length(motion.xz))*age*(4.-4.*age);
-          p.xz += across*radius*sin(spin);
-          p.y += radius*(.58+.58*cos(spin));
-        } else if (kind == ${exhaust}.) {
-          p.y += .53*t*t;
-        } else if (kind == ${sprayMist}.) {
-          p.y -= 1.85*t*t;
-        }
-        float size = shape.x + shape.y * sqrt(age);
-        vec4 mvPosition = modelViewMatrix * vec4(p,1.);
-        vec2 delta = position.xy*size;
-        if (kind > 1.5) {
-          vec2 v = (mat3(modelViewMatrix)*(motion.xyz-vec3(0.,9.81*t,0.))).xy;
-          vec2 along = dot(v,v)>.000001 ? normalize(v) : vec2(0.,1.);
-          delta = vec2(along.y,-along.x)*position.x*size + along*position.y*(size+.0045*length(v));
-        }
-        mvPosition.xy += delta;
-        uvFx = position.xy;
-        float a = 6.283*seed + (seed-.5)*age*2.;
-        sampleAt = vec2(seed,seed*7.) + .32*mat2(cos(a),sin(a),-sin(a),cos(a))*uvFx;
-        // The canvas has MSAA and no sampleable depth. Intersect the eye
-        // ray with the local land/water plane, in the same units as size.
-        vec3 ray = mvPosition.xyz * mat3(modelViewMatrix);
-        float height = p.y - shape.w + dot(delta,vec2(modelViewMatrix[1]));
-        float depthGap = height*length(ray)/max(.0001,max(.25*length(ray),abs(ray.y)));
-        clearance = depthGap / max(.015,size*.58);
-        color = tint;
-        color.a *= (1.-smoothstep(.28,1.,age)) * smoothstep(.06,.24,-mvPosition.z);
-        if (mist) color.a *= smoothstep(0.,.021,age);
-        if (kind == ${exhaust}.) color.a *= 1.-smoothstep(.08,.81,age);
-        gl_Position = projectionMatrix * mvPosition;
-      }`,
-      fragmentShader: /* glsl */ `
-      uniform sampler2D field;
-      varying vec4 color;
-      varying vec2 uvFx, sampleAt;
-      flat varying float kind;
-      varying float clearance;
-      void main(){
-        float d = dot(uvFx,uvFx);
-        float a = smoothstep(0.,1.,clearance);
-        if (kind < .5) {
-          float f = texture2D(field,sampleAt).r;
-          if (kind == ${sprayMist}.) {
-            a *= (1.-smoothstep(.05,.94,d)) * smoothstep(.24,.84,f);
-          } else if (kind == ${exhaust}.) {
-            a *= 1.-smoothstep(.06,.54+.42*f,d+.29*(.5-f));
-          } else a *= (1.-smoothstep(.0,.56+.44*f,d)) * (.18+1.14*f);
-        } else a *= 1.-smoothstep(.4,1.,d);
-        gl_FragColor = vec4(color.rgb,color.a*a);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-    }),
-  )
+  const uNow = uniform(0)
+
+  const vColor = varying(vec4(0), 'vPartColor')
+  const vUvFx = varying(vec2(0), 'vPartUvFx')
+  const vSampleAt = varying(vec2(0), 'vPartSampleAt')
+  const vKind = varying(float(0), 'vPartKind')
+  const vClearance = varying(float(1), 'vPartClear')
+
+  const material = new MeshBasicNodeMaterial({
+    fog: true,
+    transparent: true,
+    depthWrite: false,
+    side: T.DoubleSide,
+  }) as unknown as PoolMaterial
+  material.userData = { now: uNow, role: 'particle' }
+
+  material.positionNode = Fn(() => {
+    const birth = attribute('birth', 'vec4')
+    const motion = attribute('motion', 'vec4')
+    const tint = attribute('tint', 'vec4')
+    const shape = attribute('shape', 'vec4')
+
+    const t = max(float(0), uNow.sub(birth.w))
+    const age = t.div(max(float(0.0001), motion.w))
+    const kind = shape.z
+    const isMist = kind.lessThan(0.5)
+    const seed = fract(float(instanceIndex).mul(0.618034))
+
+    const travel = select(isMist, float(1).sub(exp(t.negate())), t)
+    const p = birth.xyz.add(motion.xyz.mul(travel)).toVar()
+
+    If(isMist.not(), () => {
+      p.y.subAssign(t.mul(t).mul(4.905))
+    })
+
+    // Slipstream roll for propwash dust
+    If(abs(kind.sub(washDust)).lessThan(0.5), () => {
+      const horizLenSq = max(float(0.01), dot(motion.xz, motion.xz))
+      const across = vec2(motion.z, motion.x.negate()).div(sqrt(horizLenSq))
+      const spin = seed.mul(6.283).add(float(7).mul(float(1).sub(exp(t.mul(-1.6)))))
+      const radius = min(float(0.72), length(motion.xz).mul(0.052)).mul(age).mul(float(4).sub(age.mul(4)))
+      p.x.addAssign(across.x.mul(radius).mul(sin(spin)))
+      p.z.addAssign(across.y.mul(radius).mul(sin(spin)))
+      p.y.addAssign(radius.mul(float(0.58).add(cos(spin).mul(0.58))))
+    })
+      .ElseIf(abs(kind.sub(exhaust)).lessThan(0.5), () => {
+        p.y.addAssign(t.mul(t).mul(0.53))
+      })
+      .ElseIf(abs(kind.sub(sprayMist)).lessThan(0.5), () => {
+        p.y.subAssign(t.mul(t).mul(1.85))
+      })
+
+    const size = shape.x.add(shape.y.mul(sqrt(max(float(0), age))))
+    const mvPos = cameraViewMatrix.mul(vec4(p, 1.0))
+
+    // World-space camera right and up basis vectors
+    const camRight = cameraWorldMatrix.mul(vec4(1, 0, 0, 0)).xyz
+    const camUp = cameraWorldMatrix.mul(vec4(0, 1, 0, 0)).xyz
+
+    const delta = positionLocal.xy.mul(size).toVar()
+    If(kind.greaterThan(1.5), () => {
+      const vel = motion.xyz.sub(vec3(0, t.mul(9.81), 0))
+      const vx = dot(camRight, vel)
+      const vy = dot(camUp, vel)
+      const v2 = vec2(vx, vy)
+      const vLenSq = dot(v2, v2)
+      const along = select(vLenSq.greaterThan(0.000001), normalize(v2), vec2(0, 1))
+      delta.assign(
+        vec2(along.y, along.x.negate())
+          .mul(positionLocal.x)
+          .mul(size)
+          .add(along.mul(positionLocal.y).mul(size.add(sqrt(vLenSq).mul(0.0045)))),
+      )
+    })
+
+    // Collapse expired instances to a degenerate zero-area quad so GPU rasterizer culls them
+    const alive = age.lessThan(1.0)
+    const worldPos = select(alive, p.add(camRight.mul(delta.x)).add(camUp.mul(delta.y)), birth.xyz)
+
+    vUvFx.assign(positionLocal.xy)
+    const ang = seed.mul(6.283).add(seed.sub(0.5).mul(age).mul(2.0))
+    const ca = cos(ang)
+    const sa = sin(ang)
+    const rotUv = vec2(ca.mul(positionLocal.x).sub(sa.mul(positionLocal.y)), sa.mul(positionLocal.x).add(ca.mul(positionLocal.y)))
+    vSampleAt.assign(vec2(seed, seed.mul(7.0)).add(rotUv.mul(0.32)))
+
+    // Soft ground/water plane clearance
+    const ray = worldPos.sub(cameraPosition)
+    const rayLen = length(ray)
+    const height = worldPos.y.sub(shape.w)
+    const depthGap = height.mul(rayLen).div(max(float(0.0001), max(rayLen.mul(0.25), abs(ray.y))))
+    vClearance.assign(depthGap.div(max(float(0.015), size.mul(0.58))))
+    vKind.assign(kind)
+
+    const fade = float(1).sub(smoothstep(0.28, 1.0, age)).mul(smoothstep(0.06, 0.24, mvPos.z.negate())).toVar()
+    If(isMist, () => {
+      fade.mulAssign(smoothstep(0.0, 0.021, age))
+    })
+    If(abs(kind.sub(exhaust)).lessThan(0.5), () => {
+      fade.mulAssign(float(1).sub(smoothstep(0.08, 0.81, age)))
+    })
+    vColor.assign(vec4(tint.rgb, select(alive, tint.a.mul(fade), float(0))))
+
+    return worldPos
+  })()
+
+  material.colorNode = vColor.rgb
+  material.opacityNode = Fn(() => {
+    const d = dot(vUvFx, vUvFx)
+    const a = smoothstep(0.0, 1.0, vClearance).toVar()
+    If(vKind.lessThan(0.5), () => {
+      const f = tslTexture(field, vSampleAt).r
+      If(abs(vKind.sub(sprayMist)).lessThan(0.5), () => {
+        a.mulAssign(float(1).sub(smoothstep(0.05, 0.94, d)).mul(smoothstep(0.24, 0.84, f)))
+      })
+        .ElseIf(abs(vKind.sub(exhaust)).lessThan(0.5), () => {
+          a.mulAssign(float(1).sub(smoothstep(0.06, float(0.54).add(f.mul(0.42)), d.add(float(0.5).sub(f).mul(0.29)))))
+        })
+        .Else(() => {
+          a.mulAssign(float(1).sub(smoothstep(0.0, float(0.56).add(f.mul(0.44)), d)).mul(float(0.18).add(f.mul(1.14))))
+        })
+    }).Else(() => {
+      a.mulAssign(float(1).sub(smoothstep(0.4, 1.0, d)))
+    })
+    return vColor.a.mul(a)
+  })()
+
+  return pool(parent, count, material)
 }

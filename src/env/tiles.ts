@@ -18,7 +18,8 @@ import {
   type RaisedEdgeVertex,
 } from './water/shoreline'
 import type { WaterHandle, WaterPool } from './river'
-import { bindGroveViewport, grovePrefetchRange, groveVisibleRange, tileGroves, treelineMaterial } from './treeline'
+import { expandGroveQuads, grovePrefetchRange, groveVisibleRange, tileGroves, treelineMaterial } from './treeline'
+import { getSceneWeather } from '../tsl/atmosphere'
 import type { FinishedTile, Packed } from './tiles.worker'
 export { terrainPatch as patch } from './perimeter'
 
@@ -127,19 +128,20 @@ export function stream(
     [
       ['position', 3],
       ['tree', 2],
+      ['corner', 2],
     ],
-    false,
-    32768,
+    true,
+    65536,
+    98304,
   )
-  const treelineMat = treelineMaterial()
-  const treelinePoints = new T.Points(treelinePool.geometry, treelineMat)
+  const treelineMat = treelineMaterial(getSceneWeather(scene))
+  const treelinePoints = new T.Mesh(treelinePool.geometry, treelineMat)
   treelinePoints.renderOrder = 2
   treelinePoints.layers.enable(reflectLayer)
   treelinePoints.frustumCulled = false
   treelinePoints.matrixAutoUpdate = false
   treelinePoints.matrixWorldAutoUpdate = false
   treelinePoints.visible = false
-  bindGroveViewport(treelinePoints, treelineMat)
   scene.add(treelinePoints)
 
   const roots = new Map<number, Tile>()
@@ -205,7 +207,8 @@ export function stream(
       t.points = null
       return
     }
-    t.points = treelinePool.add({ position: crowns.roots, tree: crowns.trees }, undefined, visible)
+    const q = expandGroveQuads(crowns.roots, crowns.trees)
+    t.points = treelinePool.add({ position: q.position, tree: q.tree, corner: q.corner }, q.index, visible)
   }
   function attachBrushGeometry(t: Tile, geometry?: T.BufferGeometry) {
     if (!geometry) {

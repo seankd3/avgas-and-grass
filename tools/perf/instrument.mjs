@@ -413,10 +413,89 @@ function installPerf() {
   }
 
   const origGetContext = HTMLCanvasElement.prototype.getContext
+  let gpuCanvas = null
   HTMLCanvasElement.prototype.getContext = function (type, attrs) {
     const ctx = origGetContext.call(this, type, attrs)
     if (type === 'webgl2' && ctx && this.id === 'view') return wrapWebGL2(ctx)
+    if (type === 'webgpu' && ctx && this.id === 'view') {
+      gpuCanvas = this
+      if (!frameGl) resetFrameGl()
+    }
     return ctx
+  }
+
+  // Native WebGPU instrumentation: count draw calls, triangles, render bundles,
+  // pipeline switches, and GPU buffer/texture uploads alongside WebGPU timestamps.
+  let gpuActive = false
+  if (typeof GPUAdapter !== 'undefined' && GPUAdapter.prototype.requestDevice) {
+    const origReqDev = GPUAdapter.prototype.requestDevice
+    GPUAdapter.prototype.requestDevice = async function (...args) {
+      const dev = await origReqDev.apply(this, args)
+      if (!dev.__perfWrapped) {
+        dev.__perfWrapped = true
+        gpuActive = true
+        const info = this.info || {}
+        const label = info.description || [info.vendor, info.architecture, info.device].filter(Boolean).join(' ')
+        state.rendererInfo = label ? `WebGPU (${label})` : 'WebGPU'
+        if (!frameGl) resetFrameGl()
+        const origWriteBuf = dev.queue.writeBuffer.bind(dev.queue)
+        dev.queue.writeBuffer = function (...wArgs) {
+          if (frameGl) frameGl.bufUploads++
+          return origWriteBuf(...wArgs)
+        }
+        const origWriteTex = dev.queue.writeTexture.bind(dev.queue)
+        dev.queue.writeTexture = function (...wArgs) {
+          if (frameGl) frameGl.texUploads++
+          return origWriteTex(...wArgs)
+        }
+        const origEnc = dev.createCommandEncoder.bind(dev)
+        dev.createCommandEncoder = function (...eArgs) {
+          const enc = origEnc(...eArgs)
+          const origPass = enc.beginRenderPass.bind(enc)
+          enc.beginRenderPass = function (...pArgs) {
+            const pass = origPass(...pArgs)
+            let lastPipe = null
+            const origSetPipe = pass.setPipeline.bind(pass)
+            pass.setPipeline = function (pipe) {
+              if (frameGl && pipe !== lastPipe) {
+                frameGl.programSwitches++
+                frameGl.programs.add(pipe)
+                lastPipe = pipe
+              }
+              return origSetPipe(pipe)
+            }
+            const origDraw = pass.draw.bind(pass)
+            pass.draw = function (vCount, instCount = 1, ...rest) {
+              if (frameGl) {
+                frameGl.calls++
+                frameGl.tris += Math.floor(vCount / 3) * instCount
+                if (instCount > 1) frameGl.instancedCalls++
+              }
+              return origDraw(vCount, instCount, ...rest)
+            }
+            const origDrawIdx = pass.drawIndexed.bind(pass)
+            pass.drawIndexed = function (iCount, instCount = 1, ...rest) {
+              if (frameGl) {
+                frameGl.calls++
+                frameGl.tris += Math.floor(iCount / 3) * instCount
+                if (instCount > 1) frameGl.instancedCalls++
+              }
+              return origDrawIdx(iCount, instCount, ...rest)
+            }
+            const origBundles = pass.executeBundles?.bind(pass)
+            if (origBundles) {
+              pass.executeBundles = function (bundles) {
+                if (frameGl) frameGl.calls += bundles.length
+                return origBundles(bundles)
+              }
+            }
+            return pass
+          }
+          return enc
+        }
+      }
+      return dev
+    }
   }
 
   // Track AudioContext state and per-frame AudioParam scheduling volume.
@@ -444,14 +523,22 @@ function installPerf() {
   // Wrap requestAnimationFrame to measure main-thread frame duration and frame intervals.
   const origRaf = window.requestAnimationFrame.bind(window)
   let heapEvery = 0
+  let pendingGrab = null
+  window.__perfGrabCanvas = () => new Promise((resolve) => { pendingGrab = resolve })
   window.requestAnimationFrame = function (cb) {
     return origRaf(function (now) {
       rafSeq++
-      if (glCtx) resetFrameGl()
+      if (glCtx || gpuActive) resetFrameGl()
       const t0 = performance.now()
       try {
         cb(now)
       } finally {
+        if (pendingGrab) {
+          const resolve = pendingGrab
+          pendingGrab = null
+          const c = gpuCanvas || document.querySelector('canvas')
+          resolve(c ? c.toDataURL('image/png') : null)
+        }
         const cpu = performance.now() - t0
         if (state.recording && frameGl && frameGl.calls > 0) {
           if (lastRaf > 0) state.frameIntervals.push(now - lastRaf)
@@ -474,12 +561,17 @@ function installPerf() {
           if (glCtx) {
             state.drawingBuffer.width = glCtx.drawingBufferWidth
             state.drawingBuffer.height = glCtx.drawingBufferHeight
+          } else if (gpuCanvas) {
+            state.drawingBuffer.width = gpuCanvas.width
+            state.drawingBuffer.height = gpuCanvas.height
+            const ggPerf = window.__gg?.perf?.()
+            if (ggPerf && typeof ggPerf.gpuMs === 'number' && ggPerf.gpuMs > 0) {
+              state.totalGpuMs.push(ggPerf.gpuMs)
+            }
           }
           if (++heapEvery % 15 === 0 && performance.memory) {
             state.heapSamples.push(performance.memory.usedJSHeapSize / 1e6)
           }
-        } else if (state.recording) {
-          lastRaf = now
         }
       }
     })

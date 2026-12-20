@@ -1,4 +1,22 @@
 import * as T from 'three'
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
+import {
+  attribute,
+  cameraProjectionMatrix,
+  cameraViewMatrix,
+  float,
+  Fn,
+  mix,
+  modelViewMatrix,
+  positionLocal,
+  smoothstep,
+  texture,
+  uniform,
+  uv,
+  varying,
+  vec3,
+  vec4,
+} from 'three/tsl'
 import { strips, type Strip } from '../land'
 import { group } from '../shapes'
 import type { Obstacle } from '../world'
@@ -178,59 +196,68 @@ export function markers(shell: Yard) {
 
 function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUniform<number>) {
   const perStack = 24
-  const puffs = new T.BufferAttribute(new Float32Array(stacks.length * perStack * 3), 3)
-  const age = new T.BufferAttribute(new Float32Array(puffs.count), 1)
-  const geo = new T.BufferGeometry()
-  geo.setAttribute('position', puffs)
+  const count = stacks.length * perStack
+  const quad = new T.PlaneGeometry(1, 1)
+  const geo = new T.InstancedBufferGeometry()
+  geo.index = quad.index
+  geo.attributes = quad.attributes
+  const puffs = new T.InstancedBufferAttribute(new Float32Array(count * 3), 3)
+  puffs.setUsage(T.DynamicDrawUsage)
+  const age = new T.InstancedBufferAttribute(new Float32Array(count), 1)
+  age.setUsage(T.DynamicDrawUsage)
+  geo.setAttribute('puffPos', puffs)
   geo.setAttribute('age', age)
+  geo.instanceCount = count
+
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 64
-  const c = canvas.getContext('2d')!,
-    g = c.createRadialGradient(32, 32, 0, 32, 32, 32)
+  const c = canvas.getContext('2d')!
+  const g = c.createRadialGradient(32, 32, 0, 32, 32, 32)
   g.addColorStop(0, '#ebe7e2bf')
   g.addColorStop(0.48, '#d1d2ce71')
   g.addColorStop(1, '#cdcace00')
   c.fillStyle = g
   c.fillRect(0, 0, 64, 64)
-  const smoke = new T.Points(
-    geo,
-    new T.PointsMaterial({
-      map: new T.CanvasTexture(canvas),
-      transparent: true,
-      opacity: 0.32,
-      depthWrite: false,
-      size: 1,
-    }),
-  )
-  smoke.material.onBeforeCompile = (shader) => {
-    shader.uniforms.afterDark = afterDark
-    shader.vertexShader =
-      'attribute float age; varying float density, warmth;\n' +
-      shader.vertexShader.replace(
-        'gl_PointSize = size;',
-        `
-      gl_PointSize = size*(.52+6.4*age);
-      warmth = 1.-smoothstep(.03,.38,age);
-      density = (1.-smoothstep(.12,1.,age))*smoothstep(0.,.036,age);`,
-      )
-    shader.fragmentShader =
-      'varying float density, warmth; uniform float afterDark;\n' +
-      shader.fragmentShader.replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-         diffuseColor.rgb*=mix(vec3(1.),vec3(.13,.16,.21)+vec3(.49,.21,.05)*warmth,afterDark);
-         diffuseColor.a*=density;`,
-      )
-  }
+  const smokeMap = new T.CanvasTexture(canvas)
+  const smokeTex = texture(smokeMap)
+  const uAfterDark = uniform(0)
+
+  const vDensity = varying(float(0), 'vSmkDens')
+  const vWarmth = varying(float(0), 'vSmkWarm')
+  const vUv = varying(vec3(0), 'vSmkUv')
+
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: true,
+  })
+  mat.vertexNode = Fn(() => {
+    const a = attribute('age', 'float')
+    const center = attribute('puffPos', 'vec3')
+    const size = float(0.52).add(a.mul(6.4))
+    const mv = modelViewMatrix.mul(vec4(center, float(1))).toVar()
+    mv.xy.addAssign(positionLocal.xy.mul(size))
+    vWarmth.assign(float(1).sub(smoothstep(float(0.03), float(0.38), a)))
+    vDensity.assign(float(1).sub(smoothstep(float(0.12), float(1), a)).mul(smoothstep(float(0), float(0.036), a)))
+    vUv.assign(vec3(uv(), float(0)))
+    return cameraProjectionMatrix.mul(mv)
+  })()
+  mat.colorNode = Fn(() => {
+    const texCol = smokeTex.sample(vUv.xy).rgb
+    const nightCol = vec3(0.13, 0.16, 0.21).add(vec3(0.49, 0.21, 0.05).mul(vWarmth))
+    return texCol.mul(mix(vec3(1), nightCol, uAfterDark))
+  })()
+  mat.opacityNode = Fn(() => smokeTex.sample(vUv.xy).a.mul(0.32).mul(vDensity))()
+
+  const smoke = new T.Mesh(geo, mat)
   smoke.frustumCulled = false
   parent.add(smoke)
   return (t: number, dx: number, dz: number) => {
-    for (let i = 0; i < puffs.count; i++) {
-      const [x, y, z] = stacks[Math.floor(i / perStack)],
-        a = (i / perStack + t * 0.138 + x * 0.013 + 2) % 1
+    uAfterDark.value = afterDark.value
+    for (let i = 0; i < count; i++) {
+      const [x, y, z] = stacks[Math.floor(i / perStack)]
+      const a = (i / perStack + t * 0.138 + x * 0.013 + 2) % 1
       age.setX(i, a)
-      // A coherent curl travels up the stack. Start vertically, then
-      // carry the thinning smoke downwind without a fixed compass bias.
       const phase = t * 1.24 - a * 9 + x + z
       const drift = a * a * (4.6 - 1.45 * a)
       puffs.setXYZ(
@@ -245,8 +272,8 @@ function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUniform<numb
 }
 
 export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (strip: Strip) => { x: number; z: number }) {
-  const material = siding(),
-    trim = new T.MeshStandardMaterial({ roughness: 0.74 })
+  const material = siding()
+  const trim = new MeshStandardNodeMaterial({ roughness: 0.74 })
   const field = patina(),
     updateLights = lighting(scene, material, trim, field)
   function site(s: Strip) {

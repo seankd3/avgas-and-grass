@@ -2,6 +2,8 @@
 // slips hang on the corkboard by the door beside the calendar, Hank's squawk sheet and thank-you
 // cards. The logbook, ledger, cash box, parts catalog and a returns tray sit on the window counter.
 import * as T from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { abs, cameraPosition, dot, float, Fn, mix as tslMix, normalWorld, normalize, positionWorld, pow, reflect, sin, smoothstep, texture, uv, vec3 } from 'three/tsl'
 import { random } from '../land'
 import { bake, mesh } from '../shapes'
 import { hour } from './clock'
@@ -77,24 +79,21 @@ function officeGlass() {
       c.strokeRect(i, i, 512 - 2 * i, 420 - 2 * i)
     }
   })
-  const glass = new T.MeshStandardMaterial({ map, transparent: true, roughness: 0.19, depthWrite: false })
-  glass.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <opaque_fragment>',
-      `
-      vec3 ray = normalize(-vViewPosition);
-      float f=pow(1.-abs(dot(ray,normal)),4.);
-      vec3 r=(vec4(reflect(ray,normal),0.)*viewMatrix).xyz;
-      #if NUM_HEMI_LIGHTS > 0
-        vec3 sky=hemisphereLights[0].skyColor;
-        float line=.055+.012*sin(69.*r.z)+.007*sin(259.*r.z);
-        outgoingLight+=sky*(.06+.28*smoothstep(line-.01,line+.01,r.y))*(.8+f);
-      #endif
-      diffuseColor.a=mix(diffuseColor.a,.91,f);
-      #include <opaque_fragment>
-    `,
-    )
-  }
+  const mapTex = texture(map)
+  const glass = new MeshStandardNodeMaterial({ map, transparent: true, roughness: 0.19, depthWrite: false, fog: true })
+  const fresnelNode = Fn(() => {
+    const ray = normalize(positionWorld.sub(cameraPosition))
+    return pow(float(1).sub(abs(dot(ray, normalize(normalWorld)))), float(4))
+  })
+  glass.emissiveNode = Fn(() => {
+    const ray = normalize(positionWorld.sub(cameraPosition))
+    const n = normalize(normalWorld)
+    const f = pow(float(1).sub(abs(dot(ray, n))), float(4))
+    const r = reflect(ray, n)
+    const line = float(0.055).add(sin(r.z.mul(69)).mul(0.012)).add(sin(r.z.mul(259)).mul(0.007))
+    return vec3(0.45, 0.58, 0.74).mul(float(0.06).add(smoothstep(line.sub(0.01), line.add(0.01), r.y).mul(0.28))).mul(float(0.8).add(f))
+  })()
+  glass.opacityNode = tslMix(mapTex.sample(uv()).a, float(0.91), fresnelNode())
   return glass
 }
 

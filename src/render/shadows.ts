@@ -37,6 +37,7 @@ export function snapSun(sun: T.DirectionalLight, direction: T.Vector3, texel: nu
 // Static parts are batched by paint for the colour pass. Depth only needs
 // position and winding, so the same parts can cast in at most two draws.
 export const casterLayer = 2
+export const earlyZLayer = 5
 export function batchCasters(body: T.Group) {
   const groups = new Map<T.Side, T.Mesh[]>()
   for (const mesh of body.children) {
@@ -50,19 +51,25 @@ export function batchCasters(body: T.Group) {
     if (meshes.length < 2) continue
     const count = meshes.reduce((sum, m) => sum + m.geometry.attributes.position.count, 0)
     const xyz = new Float32Array(3 * count)
+    const nrm = new Float32Array(3 * count)
     let start = 0
     for (const mesh of meshes) {
       const position = mesh.geometry.attributes.position
+      if (!mesh.geometry.attributes.normal) mesh.geometry.computeVertexNormals()
+      const normal = mesh.geometry.attributes.normal
       xyz.set(position.array, start)
+      if (normal) nrm.set(normal.array, start)
       start += position.count * 3
       mesh.castShadow = false
     }
     const geometry = new T.BufferGeometry()
     geometry.setAttribute('position', new T.BufferAttribute(xyz, 3))
+    geometry.setAttribute('normal', new T.BufferAttribute(nrm, 3))
     geometry.computeBoundingSphere()
     const caster = new T.Mesh(geometry, new T.MeshBasicMaterial({ side }))
     caster.castShadow = true
     caster.layers.set(casterLayer)
+    caster.layers.enable(earlyZLayer)
     body.add(caster)
   }
 }

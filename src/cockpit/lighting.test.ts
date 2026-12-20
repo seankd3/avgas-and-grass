@@ -26,18 +26,19 @@ it('adapts to the panel in aircraft coordinates and leaves exterior paint untouc
   const glass = new T.MeshStandardMaterial({ envMap: new T.Texture() })
   const panel = new T.MeshStandardMaterial({ envMap: glass.envMap })
   const wing = new T.MeshStandardMaterial({ envMap: new T.Texture() })
-  root.add(new T.Mesh(undefined, panel), new T.Mesh(undefined, wing))
-  const original = wing.onBeforeCompile
+  const panelMesh = new T.Mesh(undefined, panel)
+  const wingMesh = new T.Mesh(undefined, wing)
+  root.add(panelMesh, wingMesh)
   const update = cabinLighting(root, glass)
-  expect(wing.onBeforeCompile).toBe(original)
-  const shader = { ...T.ShaderLib.standard, uniforms: {} } as T.WebGLProgramParametersWithUniforms
-  panel.onBeforeCompile(shader, {} as T.WebGLRenderer)
+  expect(wingMesh.material).toBe(wing)
+  expect(panelMesh.material).not.toBe(panel)
+  const uniforms = (panelMesh.material as T.Material).userData.uniforms
   const wx = Object.assign(new Atmosphere(), { sun: new T.DirectionalLight(0xffffff, 4), incident: new T.Color() })
   wx.icing = .9
   root.rotateZ(.8)
   camera.quaternion.copy(root.quaternion)
   update(camera, wx, true, true)
-  const sky = shader.uniforms.cabinSky.value
+  const sky = uniforms.cabinSky.value
   const ahead = sky.y
   expect(sky.z).toBeGreaterThan(sky.x)
   camera.rotateX(-.9)
@@ -49,9 +50,9 @@ it('adapts to the panel in aircraft coordinates and leaves exterior paint untouc
   update(camera, wx, true, true)
   expect(sky.y).toBeGreaterThan(first)
   expect(sky.y).toBeLessThan(1)
-  expect(shader.uniforms.panelLamps.value.x).toBeGreaterThan(0)
+  expect(uniforms.panelLamps.value.x).toBeGreaterThan(0)
   update(camera, wx, false, false)
-  expect(shader.uniforms.panelLamps.value.length()).toBe(0)
-  expect(shader.uniforms.cabinBeam.value.w).toBe(0)
+  expect(uniforms.panelLamps.value.length()).toBe(0)
+  expect(uniforms.cabinBeam.value.w).toBe(0)
   expect(sky.toArray()).toEqual([1, 1, 1])
 })

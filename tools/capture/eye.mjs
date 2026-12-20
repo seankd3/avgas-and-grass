@@ -11,7 +11,7 @@
 
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
@@ -42,7 +42,7 @@ function parseCli(argv) {
     world: 'sim',
     warmup: 28,
     at: [0.5, 0.5],
-    chrome: process.env.CHROME ?? '/usr/bin/google-chrome-stable',
+    chrome: process.env.CHROME ?? '/usr/lib/chromium/chromium',
   }
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i]
@@ -159,14 +159,32 @@ async function runServe(opts) {
       headless: true,
       executablePath: opts.chrome,
       args: [
+        '--enable-unsafe-webgpu',
+        '--enable-features=Vulkan,WebGPU',
         '--use-gl=angle',
-        '--use-angle=gl',
+        '--use-angle=vulkan',
+        '--disable-vulkan-surface',
         '--enable-gpu',
         '--ignore-gpu-blocklist',
       ],
     })
     const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, colorScheme: 'dark' })
     page = await context.newPage()
+    await page.addInitScript(() => {
+      let pendingGrab = null
+      window.__eyeGrabCanvas = () => new Promise((resolve) => { pendingGrab = resolve })
+      const origRaf = window.requestAnimationFrame.bind(window)
+      window.requestAnimationFrame = (cb) =>
+        origRaf((ts) => {
+          cb(ts)
+          if (pendingGrab) {
+            const resolve = pendingGrab
+            pendingGrab = null
+            const c = document.querySelector('canvas')
+            resolve(c ? c.toDataURL('image/png') : null)
+          }
+        })
+    })
     page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
     page.on('console', (m) => {
       if (m.type() === 'error') errors.push(`console: ${m.text()}`)
@@ -250,7 +268,12 @@ async function runServe(opts) {
                   throw err
                 }
                 const file = join(outDir, `${name}.png`)
-                await page.screenshot({ path: file })
+                const dataUrl = await page.evaluate(() => window.__eyeGrabCanvas?.())
+                if (dataUrl && dataUrl.startsWith('data:image/png;base64,')) {
+                  await writeFile(file, Buffer.from(dataUrl.slice('data:image/png;base64,'.length), 'base64'))
+                } else {
+                  await page.screenshot({ path: file })
+                }
                 shots[name] = {
                   file,
                   gpu50: pct(raw?.gpuMs, 0.5),

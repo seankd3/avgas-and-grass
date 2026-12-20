@@ -1,7 +1,9 @@
 import * as T from 'three'
+import { PMREMGenerator } from 'three/webgpu'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { createWebGPURenderer, setNativeResolution } from '../render/gpu'
 import * as E from '../engineering'
 import { part } from './parts'
 import { mesh } from './machining'
@@ -38,29 +40,21 @@ export type Hands = {
 const CASINGS = new Set<E.PartType>(['crankcase', 'cylinder-barrel', 'cylinder-head'])
 const key = (r: E.PortRef) => r.node + '.' + r.port
 
-export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) {
+export async function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) {
   const canvas = document.createElement('canvas')
-  const context =
-    canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance', alpha: true }) ??
-    canvas.getContext('webgl2')
-  if (!context) {
-    host.textContent = 'The workshop needs WebGL 2. Enable hardware acceleration, then reload.'
-    throw Error('WebGL 2 unavailable')
+  let renderer: Awaited<ReturnType<typeof createWebGPURenderer>>
+  try {
+    renderer = await createWebGPURenderer(canvas, { antialias: true, alpha: true })
+  } catch (err) {
+    host.textContent = err instanceof Error ? err.message : 'The workshop needs WebGPU. Launch with hardware WebGPU enabled.'
+    throw err
   }
-  const renderer = new T.WebGLRenderer({
-    canvas,
-    context,
-    antialias: true,
-    powerPreference: 'high-performance',
-    alpha: true,
-  })
   host.append(canvas)
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = T.PCFShadowMap
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(34, 1, 0.001, 2000)
-  const pm = new T.PMREMGenerator(renderer),
+  const pm = new PMREMGenerator(renderer),
     room = new RoomEnvironment()
   const environment = pm.fromScene(room)
   scene.environment = environment.texture
@@ -126,9 +120,10 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
     invalidate()
     camera.aspect = host.clientWidth / host.clientHeight
     camera.updateProjectionMatrix()
-    renderer.setSize(host.clientWidth, host.clientHeight)
+    setNativeResolution(renderer, host.clientWidth, host.clientHeight, devicePixelRatio)
   }
   new ResizeObserver(resize).observe(host)
+  addEventListener('resize', resize)
   resize()
   // ── hands: pick, carry, string ports together ──
   const marks = new T.Group()

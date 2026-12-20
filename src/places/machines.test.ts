@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
 import { span } from '../airframe/planform'
 import { feather } from '../airframe/tail'
@@ -195,7 +196,7 @@ it('merges the catalog into one owned geometry and releases source pieces and sh
   const yard = new Yard(base, [])
   const root = new T.Group(),
     material = siding(),
-    trim = new T.MeshStandardMaterial()
+    trim = new MeshStandardNodeMaterial()
   const wear = new T.Texture()
   lighting(new T.Scene(), material, trim, wear)
   const released = [wear, material.map!, material.normalMap!, material.roughnessMap!].map((t) =>

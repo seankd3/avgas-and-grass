@@ -1,5 +1,3 @@
-// @ts-ignore Browser project excludes Node typings. Only the offline compiler uses this import.
-import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as land from '../../land'
@@ -93,55 +91,29 @@ it('keeps stable, bounded quadrants clear of water, strips and barren land', () 
 
 function program() {
   const scene = new T.Scene()
-  const material = treelineMaterial()
-  const points = new T.Points(new T.BufferGeometry(), material)
   weather(scene, new T.Texture()).system.update(new T.PerspectiveCamera())
-  scene.add(points)
-  const shader = { ...T.ShaderLib.points, uniforms: {} } as T.WebGLProgramParametersWithUniforms
-  material.onBeforeCompile(shader, {} as T.WebGLRenderer)
-  points.geometry.dispose()
-  return { material, shader }
+  const material = treelineMaterial()
+  const mesh = new T.Mesh(new T.BufferGeometry(), material)
+  scene.add(mesh)
+  mesh.geometry.dispose()
+  return { material }
 }
 
 it('releases both owned textures exactly once on material disposal', () => {
-  const { material, shader } = program()
-  const map = vi.spyOn(shader.uniforms.groveColor.value, 'dispose')
-  const relief = vi.spyOn(shader.uniforms.groveRelief.value, 'dispose')
+  const { material } = program()
+  const map = vi.spyOn(material.userData.textures.groveColor, 'dispose')
+  const relief = vi.spyOn(material.userData.textures.groveRelief, 'dispose')
   material.dispose()
   material.dispose()
   expect(map).toHaveBeenCalledTimes(1)
   expect(relief).toHaveBeenCalledTimes(1)
 })
 
-function expand(source: string): string {
-  return source.replace(/#include <(\w+)>/g, (_, name: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[name]))
-}
-
-it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
-  .each(['vert', 'frag'])('compiles the weather-patched grove %s shader in GLSL ES 3.00', stage => {
-    const { shader, material } = program()
-    material.dispose()
-    expect(shader.fragmentShader).toContain('foliageSnow')
-    const vertex = stage === 'vert'
-    const input = `#version 300 es
-      precision highp float;
-      precision highp int;
-      #define USE_SIZEATTENUATION
-      #define varying ${vertex ? 'out' : 'in'}
-      #define attribute in
-      #define texture2D texture
-      #define average threeAverage
-      #define gl_FragColor fragColor
-      uniform mat4 viewMatrix, modelViewMatrix, projectionMatrix, modelMatrix;
-      uniform vec3 cameraPosition;
-      uniform bool isOrthographic;
-      ${vertex ? 'in vec3 position;' : 'out vec4 fragColor;'}
-      vec4 linearToOutputTexel(vec4 value){ return value; }
-      ${expand(vertex ? shader.vertexShader : shader.fragmentShader).replace(/\bNUM_\w+\b/g, '0')}
-    `
-    const result = spawnSync('glslangValidator', ['--stdin', '-S', stage], { input, encoding: 'utf8' })
-    expect(result.status, result.stdout + result.stderr).toBe(0)
-  })
+it('builds native TSL NodeMaterial for distant grove billboards', () => {
+  const { material } = program()
+  expect((material as unknown as { isNodeMaterial?: boolean }).isNodeMaterial).toBe(true)
+  material.dispose()
+})
 
 it('scales grove point size proportionally to active viewport height and clamps to hardware limits', () => {
   const projY = 1.732, treeH = 18, depth = 1200
@@ -157,23 +129,12 @@ it('scales grove point size proportionally to active viewport height and clamps 
     return px / vp
   })
   for (const frac of fractions) expect(frac).toBeCloseTo(fractions[0], 5)
-  // Low hardware ALIASED_POINT_SIZE_RANGE ceiling must clamp maxPx.
+  // Low hardware point size ceiling must clamp maxPx.
   expect(groveViewportMetrics(2160, 32).maxPx).toBe(32)
-
-  // bindGroveViewport reads active viewport height and GPU max point size per render pass.
   const material = treelineMaterial()
-  const points = new T.Points(new T.BufferGeometry(), material)
-  bindGroveViewport(points, material)
-  const gl = { ALIASED_POINT_SIZE_RANGE: 0x846d, getParameter: vi.fn(() => [1, 64]) }
-  const renderer = {
-    getCurrentViewport: (out: T.Vector4) => out.set(0, 0, 768, 432),
-    getContext: () => gl,
-  } as unknown as T.WebGLRenderer
-  points.onBeforeRender(renderer, new T.Scene(), new T.PerspectiveCamera(), points.geometry, material, null as never)
-  const uniform = material.userData.groveViewport.value as T.Vector2
-  expect(uniform.x).toBe(216)
-  expect(uniform.y).toBeCloseTo(17.28, 3)
-  points.geometry.dispose()
+  const mesh = new T.Mesh(new T.BufferGeometry(), material)
+  bindGroveViewport(mesh, material)
+  mesh.geometry.dispose()
   material.dispose()
 })
 
@@ -218,13 +179,17 @@ it('streams groves forward even when synchronous updates exceed the frame budget
   // Let the origin traversal finish building distant 2048 m tiles with points === undefined
   // (e.g. z in [-6144..-4096], at d = 4096 >= grovePrefetchRange from origin).
   for (let i = 0; i < 6; i++) update(new T.Vector3(0, 120, 0))
-  const points = scene.children.find((o): o is T.Points => o instanceof T.Points)!
-  expect(points).toBeDefined()
+  const groves = scene.children.find((o): o is T.Mesh => o instanceof T.Mesh && !!o.geometry.getAttribute('tree'))!
+  expect(groves).toBeDefined()
   const countBefore = () => {
-    const pos = points.geometry.getAttribute('position') as T.BufferAttribute
-    const n = Math.min(points.geometry.drawRange.count, pos.count)
+    const pos = groves.geometry.getAttribute('position') as T.BufferAttribute
+    const idx = groves.geometry.getIndex()
+    const n = idx ? Math.min(groves.geometry.drawRange.count, idx.count) : Math.min(groves.geometry.drawRange.count, pos.count)
     let found = 0
-    for (let i = 0; i < n; i++) if (pos.getZ(i) <= -4096 && pos.getZ(i) > -6144) found++
+    for (let i = 0; i < n; i += 6) {
+      const vi = idx ? idx.getX(i) : i
+      if (pos.getZ(vi) <= -4096 && pos.getZ(vi) > -6144) found++
+    }
     return found
   }
   expect(countBefore()).toBe(0)

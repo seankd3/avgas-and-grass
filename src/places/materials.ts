@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
 
 // The top three rows hold full panels. The fourth holds painted signs.
 // Keep a gutter inside each panel so distant mips pick up its own edges.
@@ -75,12 +76,12 @@ function pixel(r: number, g: number, b: number) {
 }
 
 // Keep the same shader defines while the three atlas images stream in.
-export function siding(): T.MeshStandardMaterial {
+export function siding(): MeshStandardNodeMaterial {
   const map = pixel(215, 215, 215)
   map.colorSpace = T.SRGBColorSpace
   const normalMap = pixel(128, 128, 255)
   const orm = pixel(255, 201, 0)
-  const material = new T.MeshStandardMaterial({
+  const material = new MeshStandardNodeMaterial({
     vertexColors: true,
     map,
     normalMap,
@@ -114,7 +115,8 @@ export function siding(): T.MeshStandardMaterial {
       bitmaps.push(bitmap)
       const texture = new T.Texture(bitmap)
       texture.colorSpace = placeholder.colorSpace
-      texture.flipY = true
+      // WebGPU honors flipY on ImageBitmap, and createImageBitmap already flipped Y above.
+      texture.flipY = false
       texture.generateMipmaps = true
       texture.minFilter = T.LinearMipmapLinearFilter
       texture.magFilter = T.LinearFilter

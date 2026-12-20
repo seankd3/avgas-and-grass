@@ -1,5 +1,31 @@
 import * as T from 'three'
-import { attributes, pool } from './particles'
+import { MeshBasicNodeMaterial } from 'three/webgpu'
+import {
+  Fn,
+  If,
+  abs,
+  attribute,
+  cameraPosition,
+  cos,
+  cross,
+  dot,
+  exp,
+  float,
+  length,
+  max,
+  normalize,
+  positionLocal,
+  select,
+  sin,
+  smoothstep,
+  texture as tslTexture,
+  uniform,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl'
+import { pool, type PoolMaterial } from './particles'
 import { clamp, localPoint, random, smooth, type Strip } from '../land'
 import { wakeAngle } from './stream'
 
@@ -18,115 +44,127 @@ const foam = new T.Color(0xd0edf0),
 export type Tread = 'soil' | 'snow' | 'ice'
 
 function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
-  return pool(
-    scene,
-    capacity,
-    new T.ShaderMaterial({
-      fog: true,
-      transparent: true,
-      depthWrite: false,
-      side: T.DoubleSide,
-      forceSinglePass: true,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-      uniforms: { now: { value: 0 }, field: { value: field }, foam: { value: foam } },
-      vertexShader:
-        attributes +
-        /* glsl */ `
-      uniform vec3 foam;
-      varying vec2 groundUV;
-      varying float sheen;
-      void main() {
-        float t = max(0.,now-birth.w);
-        float f = t/motion.w;
-        if (f >= 1.) { gl_Position=vec4(2.,2.,2.,1.); return; }
-        vec3 axis = motion.xyz;
-        kind = shape.z;
-        float along = position.y*.5+.5;
-        color = tint;
-        sheen = 0.;
-        // Water marks share one foam colour. Their tint carries the surface
-        // current (m/s, world x/z) and, for ripples, the agitated sheen.
-        if (kind == 1. || kind == 4.) {
-          color.rgb = foam;
-          sheen = tint.b;
-        }
-        color.a *= 1.-smoothstep(kind<.5||kind>4.5?.68:.04,1.,f);
-        vec3 p = birth.xyz + along*axis;
-        vec3 side = dot(axis.xz,axis.xz)>.000001 ? normalize(vec3(-axis.z,0.,axis.x)) : vec3(1.,0.,0.);
-        float width = shape.x;
-        if (kind == 4.) {
-          // A flat ring from shape.x, running outward at shape.y and slowing.
-          float radius = shape.x + shape.y*(1.-exp(-.7*t))/.7;
-          p = birth.xyz + vec3(position.x,0.,position.y)*radius;
-          p.xz += tint.rg*t;
-          groundUV = p.xz;
-          uvFx = position.xy;
-          gl_Position = projectionMatrix*modelViewMatrix*vec4(p,1.);
-          return;
-        }
-        if (kind == 1.) {
-          // shape.y is the arm's lateral run (m/s); zero for the foam track.
-          float age = t+(1.-along)*shape.w;
-          float spread = (1.-exp(-.6*age))/.6;
-          p += side*shape.y*spread;
-          p.xz += tint.rg*age;
-          width += spread*(.32+.08*abs(shape.y));
-          color.a *= 1.-.25*spread;
-        } else if (kind == 2.) {
-          float age = t+(1.-along)*shape.w;
-          float spin = 10.*age+1.4*p.z+.7*p.x;
-          p += side*shape.y*age*(.4+.15*sin(spin));
-          p.y += age*(.12*cos(spin)-.52);
-          vec3 face = cross(axis,cameraPosition-p);
-          if(dot(face,face)>.000001) side = normalize(face);
-          width += age*.23;
-        }
-        p += side * position.x * width;
-        groundUV = p.xz;
-        uvFx = position.xy;
-        vec4 mvPosition = modelViewMatrix * vec4(p,1.);
-        gl_Position = projectionMatrix * mvPosition;
-      }`,
-      fragmentShader: /* glsl */ `
-      varying vec4 color;
-      varying vec2 uvFx, groundUV;
-      varying float sheen;
-      flat varying float kind;
-      uniform sampler2D field;
-      void main() {
-        float grit = texture2D(field,groundUV*.93).r;
-        float lateral = abs(uvFx.x);
-        float a = 1.-smoothstep(.53,1.,lateral);
-        if (kind < .5) {
-          a *= (.45+.87*grit)*(.75+.25*smoothstep(.34,.62,lateral));
-        } else if (kind == 1.) {
-          float bubbles = texture2D(field,groundUV*.23).r;
-          float ridge = lateral+.54*(bubbles-.5);
-          float crest = 1.-smoothstep(.04,.31,abs(ridge-.37));
-          float froth = smoothstep(.33,.72,bubbles*.63+grit*.53);
-          a = (1.-smoothstep(.52,1.,lateral))*(.14+.86*froth)*(.58+.42*crest);
-        } else if (kind == 2.) {
-          a = (1.-smoothstep(.0,1.,lateral))*(.64+.65*grit);
-        } else if (kind == 4.) {
-          float r = length(uvFx);
-          float bubbles = texture2D(field,groundUV*.31).r;
-          float crest = 1.-smoothstep(.0,.07+.08*bubbles,abs(r-.84+.1*(bubbles-.5)));
-          float chop = sheen*(1.-smoothstep(.45,.86,r))*smoothstep(.42,.78,grit);
-          a = (crest*(.5+.6*grit)+.45*chop)*(1.-smoothstep(.94,1.,r));
-        } else if (kind == 5.) {
-          // Polished centre with chipped white edges.
-          a *= (.45+.55*smoothstep(.28,.74,lateral))*(.78+.36*grit);
-        } else {
-          a = 1.-smoothstep(.59,.91,dot(uvFx,uvFx)+.48*(grit-.5));
-        }
-        gl_FragColor = vec4(color.rgb,color.a*a);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-    }),
-  )
+  const uNow = uniform(0)
+  const uFoam = uniform(foam)
+
+  const vColor = varying(vec4(0), 'vRibColor')
+  const vUvFx = varying(vec2(0), 'vRibUvFx')
+  const vGroundUV = varying(vec2(0), 'vRibGroundUV')
+  const vSheen = varying(float(0), 'vRibSheen')
+  const vKind = varying(float(0), 'vRibKind')
+
+  const material = new MeshBasicNodeMaterial({
+    fog: true,
+    transparent: true,
+    depthWrite: false,
+    side: T.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  }) as unknown as PoolMaterial
+  material.userData = { now: uNow, role: 'ribbon', foam: uFoam }
+
+  material.positionNode = Fn(() => {
+    const birth = attribute('birth', 'vec4')
+    const motion = attribute('motion', 'vec4')
+    const tint = attribute('tint', 'vec4')
+    const shape = attribute('shape', 'vec4')
+
+    const t = max(float(0), uNow.sub(birth.w))
+    const f = t.div(max(float(0.0001), motion.w))
+    const alive = f.lessThan(1.0)
+    const axis = motion.xyz
+    const kind = shape.z
+    const along = positionLocal.y.mul(0.5).add(0.5)
+
+    const isWaterMark = abs(kind.sub(1.0)).lessThan(0.5).or(abs(kind.sub(4.0)).lessThan(0.5))
+    const colRgb = select(isWaterMark, uFoam.rgb, tint.rgb)
+    const sheenVal = select(isWaterMark, tint.b, float(0))
+    const fadeStart = select(kind.lessThan(0.5).or(kind.greaterThan(4.5)), float(0.68), float(0.04))
+    const colAlpha = tint.a.mul(float(1).sub(smoothstep(fadeStart, 1.0, f))).toVar()
+
+    const p = birth.xyz.add(axis.mul(along)).toVar()
+    const horizSq = dot(axis.xz, axis.xz)
+    const side = select(horizSq.greaterThan(0.000001), normalize(vec3(axis.z.negate(), 0, axis.x)), vec3(1, 0, 0)).toVar()
+    const width = shape.x.toVar()
+
+    If(abs(kind.sub(4.0)).lessThan(0.5), () => {
+      // Expanding flat ripple ring slowing exponentially
+      const radius = shape.x.add(shape.y.mul(float(1).sub(exp(t.mul(-0.7)))).div(0.7))
+      p.assign(birth.xyz.add(vec3(positionLocal.x, 0, positionLocal.y).mul(radius)))
+      p.x.addAssign(tint.r.mul(t))
+      p.z.addAssign(tint.g.mul(t))
+    }).Else(() => {
+      If(abs(kind.sub(1.0)).lessThan(0.5), () => {
+        const age = t.add(float(1).sub(along).mul(shape.w))
+        const spread = float(1).sub(exp(age.mul(-0.6))).div(0.6)
+        p.addAssign(side.mul(shape.y).mul(spread))
+        p.x.addAssign(tint.r.mul(age))
+        p.z.addAssign(tint.g.mul(age))
+        width.addAssign(spread.mul(float(0.32).add(abs(shape.y).mul(0.08))))
+        colAlpha.mulAssign(float(1).sub(spread.mul(0.25)))
+      }).ElseIf(abs(kind.sub(2.0)).lessThan(0.5), () => {
+        const age = t.add(float(1).sub(along).mul(shape.w))
+        const spin = age.mul(10.0).add(p.z.mul(1.4)).add(p.x.mul(0.7))
+        p.addAssign(side.mul(shape.y).mul(age).mul(float(0.4).add(sin(spin).mul(0.15))))
+        p.y.addAssign(age.mul(cos(spin).mul(0.12).sub(0.52)))
+        const face = cross(axis, cameraPosition.sub(p))
+        If(dot(face, face).greaterThan(0.000001), () => {
+          side.assign(normalize(face))
+        })
+        width.addAssign(age.mul(0.23))
+      })
+      p.addAssign(side.mul(positionLocal.x).mul(width))
+    })
+
+    vGroundUV.assign(p.xz)
+    vUvFx.assign(positionLocal.xy)
+    vSheen.assign(sheenVal)
+    vKind.assign(kind)
+    vColor.assign(vec4(colRgb, select(alive, colAlpha, float(0))))
+
+    return select(alive, p, birth.xyz)
+  })()
+
+  material.colorNode = vColor.rgb
+  material.opacityNode = Fn(() => {
+    const grit = tslTexture(field, vGroundUV.mul(0.93)).r
+    const lateral = abs(vUvFx.x)
+    const a = float(1).sub(smoothstep(0.53, 1.0, lateral)).toVar()
+
+    If(vKind.lessThan(0.5), () => {
+      a.mulAssign(float(0.45).add(grit.mul(0.87)).mul(float(0.75).add(smoothstep(0.34, 0.62, lateral).mul(0.25))))
+    })
+      .ElseIf(abs(vKind.sub(1.0)).lessThan(0.5), () => {
+        const bubbles = tslTexture(field, vGroundUV.mul(0.23)).r
+        const ridge = lateral.add(bubbles.sub(0.5).mul(0.54))
+        const crest = float(1).sub(smoothstep(0.04, 0.31, abs(ridge.sub(0.37))))
+        const froth = smoothstep(0.33, 0.72, bubbles.mul(0.63).add(grit.mul(0.53)))
+        a.assign(float(1).sub(smoothstep(0.52, 1.0, lateral)).mul(float(0.14).add(froth.mul(0.86))).mul(float(0.58).add(crest.mul(0.42))))
+      })
+      .ElseIf(abs(vKind.sub(2.0)).lessThan(0.5), () => {
+        a.assign(float(1).sub(smoothstep(0.0, 1.0, lateral)).mul(float(0.64).add(grit.mul(0.65))))
+      })
+      .ElseIf(abs(vKind.sub(4.0)).lessThan(0.5), () => {
+        const r = length(vUvFx)
+        const bubbles = tslTexture(field, vGroundUV.mul(0.31)).r
+        const crest = float(1).sub(
+          smoothstep(0.0, float(0.07).add(bubbles.mul(0.08)), abs(r.sub(0.84).add(bubbles.sub(0.5).mul(0.1)))),
+        )
+        const chop = vSheen.mul(float(1).sub(smoothstep(0.45, 0.86, r))).mul(smoothstep(0.42, 0.78, grit))
+        a.assign(crest.mul(float(0.5).add(grit.mul(0.6))).add(chop.mul(0.45)).mul(float(1).sub(smoothstep(0.94, 1.0, r))))
+      })
+      .ElseIf(abs(vKind.sub(5.0)).lessThan(0.5), () => {
+        a.mulAssign(float(0.45).add(smoothstep(0.28, 0.74, lateral).mul(0.55)).mul(float(0.78).add(grit.mul(0.36))))
+      })
+      .Else(() => {
+        a.assign(float(1).sub(smoothstep(0.59, 0.91, dot(vUvFx, vUvFx).add(grit.sub(0.5).mul(0.48)))))
+      })
+
+    return vColor.a.mul(a)
+  })()
+
+  return pool(scene, capacity, material)
 }
 
 // Two separate lifetimes so high-rate spray cannot erase a tire print.

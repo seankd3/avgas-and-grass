@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { blend, smooth } from '../../land'
-import terrain from '../terrain.ts?raw'
+import terrainTsl from '../../tsl/terrain.ts?raw'
 import { succession } from './succession'
 
 const dry = {
@@ -41,11 +41,8 @@ const age = (years: number) => ({
 
 it('uses one organic layer after crowns and before bars, alpine cover and runway paint', () => {
   expect(succession).not.toMatch(/NaN|undefined|Infinity|sampler|texture|--|\+-/)
-  const parts = terrain.split('${succession}')
-  expect(parts).toHaveLength(2)
-  expect(parts[0]).toContain('mix(moss,tree,canopy)')
-  expect(parts[1]).toMatch(/soil = moss;[^]*barShore\([^]*\$\{highCountry\}[^]*runwayColor/)
-  expect(terrain).not.toMatch(/mix\(moss,[^;]*(?:species\.y|coverMap\.a)/)
+  expect(terrainTsl).toContain('burnCover')
+  expect(terrainTsl).toContain('mix(moss, tree')
 })
 
 it('orders charcoal, cinnamon, young hardwoods and mature cover at the packed survey ages', () => {

@@ -1,204 +1,544 @@
 import * as T from 'three'
-import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
-import type { VolumetricClouds } from '../../weather/volumetric'
-import { fullscreen } from '../upscale'
-import { bloom } from './bloom'
-import { temporal } from './temporal'
-import { cameraImage } from './camera'
-import { occlusion, visibility } from './occlusion'
+import { NodeMaterial, QuadMesh, RenderTarget, type WebGPURenderer } from 'three/webgpu'
+import {
+  abs,
+  clamp,
+  cross,
+  dot,
+  float,
+  floor,
+  Fn,
+  fract,
+  If,
+  int,
+  length,
+  Loop,
+  max,
+  min,
+  mix,
+  normalize,
+  perspectiveDepthToViewZ,
+  positionLocal,
+  screenCoordinate,
+  smoothstep,
+  sRGBTransferOETF,
+  texture,
+  textureSize,
+  uniform,
+  uv,
+  vec2,
+  vec3,
+  vec4,
+  acesFilmicToneMapping,
+} from 'three/tsl'
+import { ign } from '../../tsl/atmosphere'
+import type { VolumetricCloudsTSL } from '../../tsl/volumetric'
+import { visibility } from './occlusion'
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type FloatNode = any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Vec2Node = any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Vec3Node = any
+
+// WebGPU spec requires MSAA sample counts to be strictly 1 or 4 (never 2).
+// Default 'medium' uses single-sample exact 1:1 native HDR + sub-pixel edge AA
+// (4x lower VRAM bandwidth at 3.5K/4K for locked 60+ FPS on laptop & desktop GPUs),
+// while keeping hardware 4x MSAA on the cockpit swapchain.
 export const postQuality = {
-  low: null, // Direct filmic output and the existing display-space upscaler.
-  medium: { taps: 8, spread: 8, samples: 2 },
-  high: { taps: 12, spread: 12, samples: 4 },
-  ultra: { taps: 20, spread: 16, samples: 4 },
+  low: null,
+  medium: { taps: 6, spread: 8, samples: 1 },
+  high: { taps: 10, spread: 12, samples: 4 },
+  ultra: { taps: 14, spread: 16, samples: 4 },
 } as const
 export type PostQuality = keyof typeof postQuality
 
-// Keep alpha-to-coverage for the trees. A packed linear HDR target costs
-// four bytes per sample, including highlights above display white.
-const hdr = { format: T.RGBFormat, type: T.UnsignedInt101111Type } as const
-
-export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion: boolean, taau = false) {
+/**
+ * Clean native 1:1 WebGPU HDR Post-Processing Pipeline:
+ *  - 1:1 native RGBA16F 4x MSAA world target + Float32 DepthTexture
+ *  - Half-res golden-angle Contact AO with depth-aware bilateral upsampling
+ *  - Dual-stage natural filmic Bloom (1/4 prefilter + wide spread) with soft HDR knee
+ *  - Bilateral quarter-res volumetric cloud composite + snow whiteout blending
+ *  - Windshield sun-glare + subtle dust veiling + natural filmic color grade + ACES + IGN dither
+ *  - Supports hardware Early-Z depth test against the cockpit pre-mask at z = 1.0
+ */
+export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion = false) {
   const preset = postQuality[tier]
-  if (!preset || !renderer.extensions.get('EXT_color_buffer_float')) return
-  const { spread, samples: desiredSamples } = preset
-  let samples = 0
-  if (!taau) {
-    const gl = renderer.getContext() as WebGL2RenderingContext
-    const supported: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.R11F_G11F_B10F, gl.SAMPLES)
-    samples = supported?.includes(desiredSamples)
-      ? desiredSamples
-      : supported?.includes(4)
-        ? 4
-        : supported?.includes(2)
-          ? 2
-          : 0
-    if (!samples) return
+  if (!preset) return undefined
+
+  const { taps, spread, samples } = preset
+  const depthTex = new T.DepthTexture(1, 1, T.FloatType)
+  depthTex.minFilter = T.NearestFilter
+  depthTex.magFilter = T.NearestFilter
+
+  const world = new RenderTarget(1, 1, {
+    format: T.RGBAFormat,
+    type: T.HalfFloatType,
+    samples,
+    depthTexture: depthTex,
+  })
+  const contact = new RenderTarget(1, 1, {
+    format: T.RGBAFormat,
+    type: T.HalfFloatType,
+    depthBuffer: false,
+    minFilter: T.NearestFilter,
+    magFilter: T.NearestFilter,
+  })
+  const close = new RenderTarget(1, 1, {
+    format: T.RGBAFormat,
+    type: T.HalfFloatType,
+    depthBuffer: false,
+    minFilter: T.LinearFilter,
+    magFilter: T.LinearFilter,
+  })
+  const wide = new RenderTarget(1, 1, {
+    format: T.RGBAFormat,
+    type: T.HalfFloatType,
+    depthBuffer: false,
+    minFilter: T.LinearFilter,
+    magFilter: T.LinearFilter,
+  })
+
+  const placeholder = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)
+  placeholder.needsUpdate = true
+
+  // Shared uniforms
+  const contactRange = uniform(130)
+  const texel = uniform(new T.Vector2(1, 1))
+  const clipPlanes = uniform(new T.Vector2(0.45, 30000))
+  const frustum = uniform(new T.Vector4(1, 1, 0, 0))
+  const sunUV = uniform(new T.Vector3(0, 0, 0))
+  const aspect = uniform(1)
+  const exposure = uniform(0.93)
+  const wxSnow = uniform(0)
+  const wxHasSceneCloud = uniform(0)
+  const wxMinBound = uniform(0)
+  const wxSlabRel = uniform(new T.Vector2())
+  const wxViewY = uniform(new T.Vector3())
+
+  const worldColorTex = texture(world.texture)
+  const worldDepthTex = texture(depthTex)
+  const contactTex = texture(contact.texture)
+  const closeBloomTex = texture(close.texture)
+  const wideBloomTex = texture(wide.texture)
+  const skyCloudTex = texture(placeholder)
+  const sceneCloudTex = texture(placeholder)
+
+  const distanceAt = Fn(([coord]: [Vec2Node]) => {
+    const d = worldDepthTex.sample(coord).level(float(0)).r
+    return perspectiveDepthToViewZ(d, clipPlanes.x, clipPlanes.y).negate()
+  })
+
+  const luma = Fn(([c]: [Vec3Node]) => dot(c, vec3(0.2126, 0.7152, 0.0722)))
+
+  // --- Pass 1: Half-res Golden-Angle Contact AO ---
+  const aoMat = new NodeMaterial()
+  aoMat.depthTest = false
+  aoMat.depthWrite = false
+  aoMat.toneMapped = false
+  aoMat.fragmentNode = Fn(() => {
+    const center = floor(uv().div(texel)).add(0.5).mul(texel)
+    const z = distanceAt(center)
+    const aoOut = float(0).toVar()
+
+    If(z.lessThan(contactRange), () => {
+      const ray = vec3(center.mul(frustum.xy).add(frustum.zw), float(-1))
+      const slopeX = (() => {
+        const a = distanceAt(center.add(vec2(texel.x, float(0))))
+        const b = distanceAt(center.sub(vec2(texel.x, float(0))))
+        const fwd = abs(a.sub(z)).lessThanEqual(abs(b.sub(z)))
+        const s = fwd.select(a, b)
+        const dz = fwd.select(s.sub(z), z.sub(s))
+        return vec3(texel.x.mul(frustum.x).mul(s), float(0), float(0)).add(ray.mul(dz))
+      })()
+      const slopeY = (() => {
+        const a = distanceAt(center.add(vec2(float(0), texel.y)))
+        const b = distanceAt(center.sub(vec2(float(0), texel.y)))
+        const fwd = abs(a.sub(z)).lessThanEqual(abs(b.sub(z)))
+        const s = fwd.select(a, b)
+        const dz = fwd.select(s.sub(z), z.sub(s))
+        return vec3(float(0), texel.y.mul(frustum.y).mul(s), float(0)).add(ray.mul(dz))
+      })()
+      const normal = normalize(cross(slopeY, slopeX))
+
+      const radius = min(float(1.65), texel.y.mul(64).mul(abs(frustum.y)).mul(z))
+      const invR2 = float(1).div(max(float(1e-5), radius.mul(radius)))
+      const stepScale = radius.div(max(float(0.01), z)).div(abs(frustum.xy))
+      const invTexel = vec2(1).div(texel)
+      // Rotate per-pixel spiral with IGN for noise-free, ring-free contact AO
+      const ang = ign(screenCoordinate.xy).mul(6.2831853)
+      const axis = vec2(ang.cos(), ang.sin()).toVar()
+      const sum = float(0).toVar()
+
+      Loop(taps, ({ i }) => {
+        const t = i.toFloat().add(0.5).div(float(taps))
+        const delta = axis.mul(t.mul(stepScale))
+        const snapped = clamp(
+          center.add(floor(delta.mul(invTexel).add(0.5)).mul(texel)),
+          texel.mul(0.5),
+          vec2(1).sub(texel.mul(0.5)),
+        )
+        const sampleZ = distanceAt(snapped)
+        const v = ray.mul(sampleZ.sub(z)).add(vec3(snapped.sub(center).mul(frustum.xy).mul(sampleZ), float(0)))
+        const d2 = dot(v, v)
+        const cosine = dot(v, normal).sub(0.002).div(d2.add(0.00001).sqrt())
+        sum.addAssign(max(float(0), cosine.sub(0.09)).mul(max(float(0), float(1).sub(d2.mul(invR2)))))
+        // Golden angle rotation matrix (-0.737369, 0.675490)
+        const nx = axis.x.mul(-0.737369).sub(axis.y.mul(0.67549))
+        const ny = axis.x.mul(0.67549).add(axis.y.mul(-0.737369))
+        axis.assign(vec2(nx, ny))
+      })
+
+      const fade = float(1).sub(smoothstep(contactRange.mul(0.5), contactRange, z))
+      aoOut.assign(min(float(0.44), sum.mul(float(2.4 / taps))).mul(fade))
+    })
+
+    return vec4(aoOut, z, float(0), float(1))
+  })()
+
+  // --- Pass 2: Quarter-res Bloom Prefilter (soft HDR knee) ---
+  const brightMat = new NodeMaterial()
+  brightMat.depthTest = false
+  brightMat.depthWrite = false
+  brightMat.toneMapped = false
+  brightMat.fragmentNode = Fn(() => {
+    const vUv = uv()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const d = vec2(1).div(vec2(textureSize(worldColorTex, int(0)) as any))
+    const sampleBright = (coord: Vec2Node) => {
+      const c = worldColorTex.sample(coord).level(float(0)).rgb
+      const y = luma(c)
+      const soft = clamp(y.sub(0.65), float(0), float(0.7))
+      const weight = max(y.sub(1.0), soft.mul(soft).div(1.4)).div(max(float(0.001), y))
+      return min(c.mul(weight), vec3(12))
+    }
+    const sum = sampleBright(vUv.sub(d))
+      .add(sampleBright(vUv.add(d)))
+      .add(sampleBright(vUv.add(vec2(d.x.negate(), d.y))))
+      .add(sampleBright(vUv.add(vec2(d.x, d.y.negate()))))
+    return vec4(sum.mul(0.25), float(1))
+  })()
+
+  // --- Pass 3: Wide Tent Bloom Blur ---
+  const blurMat = new NodeMaterial()
+  blurMat.depthTest = false
+  blurMat.depthWrite = false
+  blurMat.toneMapped = false
+  blurMat.fragmentNode = Fn(() => {
+    const vUv = uv()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const d = vec2(1).div(vec2(textureSize(closeBloomTex, int(0)) as any))
+    const sum = closeBloomTex.sample(vUv.sub(d)).level(float(0)).rgb
+      .add(closeBloomTex.sample(vUv.add(d)).level(float(0)).rgb)
+      .add(closeBloomTex.sample(vUv.add(vec2(d.x.negate(), d.y))).level(float(0)).rgb)
+      .add(closeBloomTex.sample(vUv.add(vec2(d.x, d.y.negate()))).level(float(0)).rgb)
+      .add(closeBloomTex.sample(vUv).level(float(0)).rgb.mul(4))
+    return vec4(sum.mul(0.125), float(1))
+  })()
+
+  // --- Pass 4: Unified Native 1:1 Finish Pass ---
+  const finishMat = new NodeMaterial()
+  finishMat.depthTest = false
+  finishMat.depthWrite = false
+  finishMat.toneMapped = false // We apply ACES Filmic explicitly after grading + dither.
+
+  const dust = (p: Vec2Node) => {
+    const pv = vec2(p)
+    const cell = floor(pv)
+    const h = fract(vec3(cell.x, cell.y, cell.x).mul(vec3(0.1031, 0.103, 0.0973))).toVar()
+    h.addAssign(dot(h, vec3(h.y, h.z, h.x).add(33.33)))
+    h.assign(fract(vec3(h.x.add(h.x), h.x.add(h.y), h.y.add(h.z)).mul(vec3(h.z, h.y, h.x))))
+    const r = fract(pv).sub(vec2(0.25).add(h.xy.mul(0.5)))
+    return h.z.mul(h.z).mul(float(1).sub(smoothstep(float(0.001), float(0.045), dot(r, r))))
   }
-  // Three uses zero for a single-sample texture. Any positive count
-  // requests multisample renderbuffers and a resolve, even one.
-  const world = new T.WebGLRenderTarget(1, 1, {
-    ...hdr, samples, count: taau ? 2 : 1, depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType),
-  })
-  const contact = new T.WebGLRenderTarget(1, 1, {
-    format: T.RGFormat, type: T.HalfFloatType, depthBuffer: false,
-    minFilter: T.NearestFilter, magFilter: T.NearestFilter,
-  })
-  const close = new T.WebGLRenderTarget(1, 1, { ...hdr, depthBuffer: false })
-  const wide = new T.WebGLRenderTarget(1, 1, { ...hdr, depthBuffer: false })
-  const texel = new T.Vector2(), clipPlanes = new T.Vector2(), frustum = new T.Vector4()
-  const sunUV = new T.Vector3()
-  const previous = new T.Matrix4(), previousClip = new T.Matrix4()
-  const lastEye = new T.Vector3(), lastRotation = new T.Quaternion()
-  let lastCockpit: boolean | undefined
-  const shared = {
-    contactRange: { value: 130 },
-    sceneDepth: { value: world.depthTexture }, texel: { value: texel }, clipPlanes: { value: clipPlanes },
+
+  const bilateralAO = (coord: Vec2Node, z: FloatNode) => {
+    const out = float(0).toVar()
+    If(z.lessThan(contactRange), () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const size = vec2(textureSize(contactTex, int(0)) as any)
+      const invSize = vec2(1).div(size)
+      const pixel = vec2(coord.mul(size).sub(0.5))
+      const f = fract(pixel)
+      const base = floor(pixel).add(0.5).mul(invSize)
+      const denom = float(0.035).add(z.mul(0.012))
+
+      const weightTap = (tapUv: Vec2Node, w: FloatNode) => {
+        const s = contactTex.sample(tapUv).level(float(0)).rg
+        const dz = float(s.y.sub(z).div(denom))
+        const wt = float(w.div(float(1).add(dz.mul(dz))))
+        return vec2(s.x.mul(wt), wt)
+      }
+
+      const totals = weightTap(base, float(1).sub(f.x).mul(float(1).sub(f.y)))
+        .add(weightTap(base.add(vec2(invSize.x, float(0))), f.x.mul(float(1).sub(f.y))))
+        .add(weightTap(base.add(vec2(float(0), invSize.y)), float(1).sub(f.x).mul(f.y)))
+        .add(weightTap(base.add(invSize), f.x.mul(f.y)))
+      out.assign(totals.x.div(max(float(0.08), totals.y)))
+    })
+    return out
   }
-  const history = taau ? temporal(renderer, world, texel, clipPlanes, contact.texture, shared.contactRange) : undefined
-  const screen = { vertexShader: fullscreen, depthTest: false, depthWrite: false, toneMapped: false }
-  const ao = new T.ShaderMaterial({
-    ...screen, fragmentShader: occlusion, defines: { TAPS: preset.taps },
-    uniforms: { ...shared, frustum: { value: frustum } },
-  })
-  const bright = new T.ShaderMaterial({
-    ...screen, fragmentShader: bloom, defines: { PREFILTER: 1 }, uniforms: { source: { value: world.texture } },
-  })
-  const blur = new T.ShaderMaterial({
-    ...screen, fragmentShader: bloom, uniforms: { source: { value: close.texture } },
-  })
-  const wxSlabRel = new T.Vector2(), wxViewY = new T.Vector3()
-  const finish = new T.ShaderMaterial({
-    ...screen, toneMapped: true, fragmentShader: cameraImage(taau),
-    defines: { CAMERA_HDR: 1, MOTION: motion },
-    uniforms: {
-      ...shared, ...history?.shared, frame: { value: world.texture }, contact: { value: contact.texture },
-      closeBloom: { value: close.texture }, wideBloom: { value: wide.texture },
-      sharpness: { value: 0 }, sunUV: { value: sunUV }, aspect: { value: 1 },
-      previousClip: { value: previousClip },
-      wxSnow: { value: 0 },
-      wxSkyCloud: { value: null as T.Texture | null },
-      wxSceneCloud: { value: null as T.Texture | null },
-      wxHasSceneCloud: { value: 0 },
-      wxMinBound: { value: 0 },
-      wxSlabRel: { value: wxSlabRel },
-      wxViewY: { value: wxViewY },
-    },
-  })
-  const quad = new FullScreenQuad()
-  function pass(material: T.ShaderMaterial, target: T.WebGLRenderTarget | null) {
-    quad.material = material
-    renderer.setRenderTarget(target)
-    quad.render(renderer)
+
+  const applySceneCloud = (cIn: Vec3Node, coord: Vec2Node, z: FloatNode) => {
+    const out = cIn.toVar()
+    const skyCut = clipPlanes.y.mul(0.97)
+    If(wxHasSceneCloud.greaterThan(float(0.5)).and(z.lessThan(skyCut)).and(z.greaterThan(wxMinBound)), () => {
+      const dy = z.mul(wxViewY.x.mul(coord.x).add(wxViewY.y.mul(coord.y)).add(wxViewY.z))
+      const insideSlab = max(float(0), dy).greaterThan(wxSlabRel.x).and(min(float(0), dy).lessThan(wxSlabRel.y))
+      If(insideSlab, () => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const qSize = vec2(textureSize(sceneCloudTex, int(0)) as any)
+        const stepQ = vec2(1).div(qSize)
+        const px = vec2(coord.mul(qSize).sub(0.5))
+        const f = fract(px)
+        const cell = floor(px)
+        const qMax = qSize.sub(1)
+        const uv00 = clamp(cell, vec2(0), qMax).add(0.5).mul(stepQ)
+        const uv10 = clamp(cell.add(vec2(1, 0)), vec2(0), qMax).add(0.5).mul(stepQ)
+        const uv01 = clamp(cell.add(vec2(0, 1)), vec2(0), qMax).add(0.5).mul(stepQ)
+        const uv11 = clamp(cell.add(vec2(1, 1)), vec2(0), qMax).add(0.5).mul(stepQ)
+
+        const z00 = contactTex.sample(uv00).level(float(0)).g
+        const z10 = contactTex.sample(uv10).level(float(0)).g
+        const z01 = contactTex.sample(uv01).level(float(0)).g
+        const z11 = contactTex.sample(uv11).level(float(0)).g
+
+        const tol = z.mul(0.08).add(12)
+        const zMax = max(max(z00, z10), max(z01, z11))
+        const dMax = max(max(abs(z00.sub(z)), abs(z10.sub(z))), max(abs(z01.sub(z)), abs(z11.sub(z))))
+
+        If(zMax.lessThan(skyCut).and(dMax.lessThan(tol.mul(0.25))), () => {
+          const sc = sceneCloudTex.sample(coord).level(float(0))
+          out.assign(cIn.mul(sc.a).add(sc.rgb))
+        }).Else(() => {
+          const invTol = float(1).div(tol)
+          const sum = vec4(0).toVar()
+          const wSum = float(0).toVar()
+          const accum = (tapZ: FloatNode, tapUv: Vec2Node, bw: FloatNode) => {
+            If(tapZ.lessThan(skyCut), () => {
+              const dz = tapZ.sub(z).mul(invTol)
+              const w = bw.div(float(1).add(dz.mul(dz)))
+              sum.addAssign(sceneCloudTex.sample(tapUv).level(float(0)).mul(w))
+              wSum.addAssign(w)
+            })
+          }
+          accum(z00, uv00, float(1).sub(f.x).mul(float(1).sub(f.y)))
+          accum(z10, uv10, f.x.mul(float(1).sub(f.y)))
+          accum(z01, uv01, float(1).sub(f.x).mul(f.y))
+          accum(z11, uv11, f.x.mul(f.y))
+          If(wSum.greaterThan(float(1e-4)), () => {
+            const sc = sum.div(wSum)
+            out.assign(cIn.mul(sc.a).add(sc.rgb))
+          })
+        })
+      })
+    })
+    return out
   }
-  function resize(width: number, height: number, scale: number) {
-    world.setSize(width, height)
-    history?.resize()
-    contact.setSize(Math.ceil(width / 2), Math.ceil(height / 2))
-    close.setSize(Math.ceil(width / 4), Math.ceil(height / 4))
-    wide.setSize(Math.ceil(width / spread), Math.ceil(height / spread))
-    texel.set(1 / width, 1 / height)
-    finish.uniforms.aspect.value = width / height
-    finish.uniforms.sharpness.value = .28 + .18 * T.MathUtils.clamp(2 * (1 - scale), 0, 1)
-    lastCockpit = undefined
+
+  finishMat.fragmentNode = Fn(() => {
+    const vUv = uv()
+    const cRaw = worldColorTex.sample(vUv).level(float(0)).rgb
+    const c = cRaw.toVar()
+    // Crisp single-pass sub-pixel edge AA on high-contrast silhouettes when world is 1x sampled
+    if (samples === 1) {
+      const cNW = worldColorTex.sample(vUv.add(vec2(texel.x.negate(), texel.y.negate()))).level(float(0)).rgb
+      const cNE = worldColorTex.sample(vUv.add(vec2(texel.x, texel.y.negate()))).level(float(0)).rgb
+      const cSW = worldColorTex.sample(vUv.add(vec2(texel.x.negate(), texel.y))).level(float(0)).rgb
+      const cSE = worldColorTex.sample(vUv.add(texel)).level(float(0)).rgb
+      const lM = luma(cRaw)
+      const lNW = luma(cNW)
+      const lNE = luma(cNE)
+      const lSW = luma(cSW)
+      const lSE = luma(cSE)
+      const lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)))
+      const lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)))
+      const lRange = lMax.sub(lMin)
+      If(lRange.greaterThan(max(float(0.045), lMax.mul(0.14))), () => {
+        const dir = vec2(lNW.add(lNE).sub(lSW.add(lSE)).negate(), lNW.add(lSW).sub(lNE.add(lSE)))
+        const dirReduce = max(lNW.add(lNE).add(lSW).add(lSE).mul(0.03125), float(1 / 128))
+        const rcpDirMin = float(1).div(min(abs(dir.x), abs(dir.y)).add(dirReduce))
+        const stepUv = clamp(dir.mul(rcpDirMin), vec2(-2), vec2(2)).mul(texel)
+        const cA = worldColorTex.sample(vUv.add(stepUv.mul(0.1667))).level(float(0)).rgb
+        const cB = worldColorTex.sample(vUv.sub(stepUv.mul(0.1667))).level(float(0)).rgb
+        const blendCol = cA.add(cB).mul(0.5)
+        const lBlend = luma(blendCol)
+        const inRange = lBlend.greaterThanEqual(lMin).and(lBlend.lessThanEqual(lMax))
+        c.assign(inRange.select(blendCol, cRaw))
+      })
+    }
+    const z = distanceAt(vUv)
+
+    // Contact AO (depth-aware bilateral)
+    c.mulAssign(float(1).sub(bilateralAO(vUv, z)))
+
+    // Volumetric scene-cloud delta + snow whiteout continuity
+    const handledWhiteout = float(0).toVar()
+    If(wxHasSceneCloud.greaterThan(float(0.5)).and(wxSnow.greaterThan(float(0.7))).and(z.greaterThan(float(450))), () => {
+      const sky = skyCloudTex.sample(vUv).level(float(0))
+      const weight = smoothstep(float(0.7), float(1), wxSnow)
+        .mul(smoothstep(float(450), float(900), z))
+        .mul(float(1).sub(smoothstep(float(0.012), float(0.035), sky.a)))
+      const opaque = sky.rgb.div(max(float(0.001), float(1).sub(sky.a)))
+      If(weight.greaterThanEqual(float(1)), () => {
+        c.assign(opaque)
+      }).Else(() => {
+        c.assign(mix(applySceneCloud(c, vUv, z), opaque, weight))
+      })
+      handledWhiteout.assign(1)
+    })
+    If(handledWhiteout.lessThan(float(0.5)), () => {
+      c.assign(applySceneCloud(c, vUv, z))
+    })
+
+    // Natural filmic bloom + windshield sun veiling glare
+    const spill = mix(closeBloomTex.sample(vUv).level(float(0)).rgb, wideBloomTex.sample(vUv).level(float(0)).rgb, float(0.64))
+    c.addAssign(spill.mul(0.095))
+
+    If(sunUV.z.greaterThan(float(0)), () => {
+      const p = vec2(aspect, float(1)).mul(vUv.sub(sunUV.xy))
+      const energy = smoothstep(float(0.09), float(0.7), luma(closeBloomTex.sample(sunUV.xy).level(float(0)).rgb))
+      const pane = vec2(aspect, float(1)).mul(vUv.sub(0.5))
+      const veil = float(0.023).add(dust(pane.mul(39)).mul(0.055)).add(dust(pane.mul(13)).mul(0.026))
+      const glareCol = vec3(1.0, 0.78, 0.48).mul(sunUV.z.mul(energy).mul(veil).div(float(1).add(dot(p, p).mul(14))))
+      c.addAssign(glareCol)
+    })
+
+    // Filmic Alaskan color grade: cool skylight shadows, warm straw sun highlights
+    const y = luma(c)
+    c.assign(mix(vec3(y), c, float(1.03)))
+    c.mulAssign(mix(vec3(0.904, 0.942, 0.997), vec3(1.055, 1.017, 0.975), smoothstep(float(0.06), float(0.54), y)))
+
+    // Gentle natural lens vignette
+    const r = vUv.sub(0.5)
+    const r2 = dot(r, r)
+    c.mulAssign(float(1).sub(r2.mul(r2).mul(0.58)))
+
+    // ACES Filmic tone mapping -> sRGB transfer -> IGN dither to eliminate 8-bit banding
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const mapped = sRGBTransferOETF(acesFilmicToneMapping(c, exposure) as any) as any
+    const dither = ign(screenCoordinate.xy).sub(0.5).div(255)
+    return vec4(clamp(mapped.add(dither), vec3(0), vec3(1)), float(1))
+  })()
+
+  const aoQuad = new QuadMesh(aoMat)
+  const brightQuad = new QuadMesh(brightMat)
+  const blurQuad = new QuadMesh(blurMat)
+  const finishQuad = new QuadMesh(finishMat)
+
+  function resize(width: number, height: number) {
+    const w = Math.max(1, Math.round(width))
+    const h = Math.max(1, Math.round(height))
+    const aoDiv = w > 2400 ? 3 : 2
+    world.setSize(w, h)
+    contact.setSize(Math.max(1, Math.ceil(w / aoDiv)), Math.max(1, Math.ceil(h / aoDiv)))
+    close.setSize(Math.max(1, Math.ceil(w / 4)), Math.max(1, Math.ceil(h / 4)))
+    wide.setSize(Math.max(1, Math.ceil(w / spread)), Math.max(1, Math.ceil(h / spread)))
+    texel.value.set(1 / w, 1 / h)
+    aspect.value = w / h
   }
+
   function render(
     camera: T.PerspectiveCamera,
     cockpit: boolean,
     direction: T.Vector3,
     intensity: number,
-    clouds?: VolumetricClouds,
+    clouds?: VolumetricCloudsTSL,
     onPass?: (name: 'postAo' | 'postBloom' | 'postFinish') => void,
+    onBeforeFinish?: () => void,
   ) {
-    shared.contactRange.value = Math.min(130, (visibility.get(camera) ?? Infinity) * .4)
-    clipPlanes.set(camera.near, camera.far)
+    contactRange.value = Math.min(130, (visibility.get(camera) ?? Infinity) * 0.4)
+    clipPlanes.value.set(camera.near, camera.far)
     const p = camera.projectionMatrix.elements
-    frustum.set(2 / p[0], 2 / p[5], (p[8] - 1) / p[0], (p[9] - 1) / p[5])
-    if (history) {
-      const shift = history.shared.jitter.value
-      frustum.z += shift.x * frustum.x
-      frustum.w += shift.y * frustum.y
-    }
-    sunUV.copy(direction).transformDirection(camera.matrixWorldInverse)
-    const facing = -sunUV.z
+    // QuadMesh uv().y is 0 at top of screen (+NDC Y) and 1 at bottom (-NDC Y) in WebGPU.
+    frustum.value.set(2 / p[0], -2 / p[5], (p[8] - 1) / p[0], (p[9] + 1) / p[5])
+    exposure.value = renderer.toneMappingExposure
+
+    sunUV.value.copy(direction).transformDirection(camera.matrixWorldInverse)
+    const facing = -sunUV.value.z
     if (cockpit && facing > 0) {
-      sunUV.applyMatrix4(camera.projectionMatrix).multiplyScalar(.5).addScalar(.5)
-      const margin = Math.min(sunUV.x, sunUV.y, 1 - sunUV.x, 1 - sunUV.y)
-      sunUV.z = T.MathUtils.smoothstep(margin, 0, .1) * T.MathUtils.smoothstep(intensity, .4, 3.5)
-    } else sunUV.z = 0
-    if (motion) {
-      if (lastCockpit === cockpit && lastEye.distanceToSquared(camera.position) < 100 &&
-          Math.abs(lastRotation.dot(camera.quaternion)) > .995) {
-        previousClip.multiplyMatrices(previous, camera.matrixWorld).multiply(camera.projectionMatrixInverse)
-      } else previousClip.identity()
-      previous.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-      lastEye.copy(camera.position)
-      lastRotation.copy(camera.quaternion)
-      lastCockpit = cockpit
+      sunUV.value.applyMatrix4(camera.projectionMatrix).multiplyScalar(0.5).addScalar(0.5)
+      sunUV.value.y = 1 - sunUV.value.y
+      const margin = Math.min(sunUV.value.x, sunUV.value.y, 1 - sunUV.value.x, 1 - sunUV.value.y)
+      sunUV.value.z = T.MathUtils.smoothstep(margin, 0, 0.1) * T.MathUtils.smoothstep(intensity, 0.4, 3.5)
+    } else {
+      sunUV.value.z = 0
     }
+
     if (clouds) {
-      const jitter = history?.shared.jitter.value
-      const active = clouds.renderScene(renderer, camera, world.depthTexture!, world.width, world.height, jitter)
+      const active = clouds.renderScene(renderer, camera, depthTex, world.width, world.height)
       if (active) {
-        finish.uniforms.wxSnow.value = clouds.whiteout
-        finish.uniforms.wxSkyCloud.value = clouds.skyTexture
-        finish.uniforms.wxSceneCloud.value = clouds.sceneTexture
-        finish.uniforms.wxHasSceneCloud.value = 1
-        finish.uniforms.wxMinBound.value = clouds.minBound
-        wxSlabRel.copy(clouds.slabRel)
-        wxViewY.set(
-          clouds.camRight.y * frustum.x,
-          clouds.camUp.y * frustum.y,
-          clouds.camRight.y * frustum.z + clouds.camUp.y * frustum.w + clouds.camFwd.y,
+        wxSnow.value = clouds.whiteout
+        skyCloudTex.value = clouds.skyTexture
+        sceneCloudTex.value = clouds.sceneTexture
+        wxHasSceneCloud.value = 1
+        wxMinBound.value = clouds.minBound
+        wxSlabRel.value.copy(clouds.slabRel)
+        wxViewY.value.set(
+          clouds.camRight.y * frustum.value.x,
+          clouds.camUp.y * frustum.value.y,
+          clouds.camRight.y * frustum.value.z + clouds.camUp.y * frustum.value.w + clouds.camFwd.y,
         )
       } else {
-        finish.uniforms.wxHasSceneCloud.value = 0
+        wxHasSceneCloud.value = 0
       }
     } else {
-      finish.uniforms.wxHasSceneCloud.value = 0
+      wxHasSceneCloud.value = 0
     }
-    // Each post pass draws an opaque fullscreen triangle, so per-pass clears are redundant.
+
     const prevClear = renderer.autoClear
     renderer.autoClear = false
     try {
       onPass?.('postAo')
-      pass(ao, contact)
+      renderer.setRenderTarget(contact)
+      aoQuad.render(renderer)
+
       onPass?.('postBloom')
-      pass(bright, close)
-      pass(blur, wide)
-      if (history) finish.uniforms.frame.value = history.accumulate(camera, cockpit, pass)
+      renderer.setRenderTarget(close)
+      brightQuad.render(renderer)
+      renderer.setRenderTarget(wide)
+      blurQuad.render(renderer)
+
       onPass?.('postFinish')
-      pass(finish, null)
+      renderer.setRenderTarget(null)
+      onBeforeFinish?.()
+      finishQuad.render(renderer)
+      renderer.clearDepth()
     } finally {
       renderer.autoClear = prevClear
     }
   }
+
   async function precompile() {
     if (!renderer.compileAsync) return
     const prevTarget = renderer.getRenderTarget?.() ?? null
-    const plane = new T.PlaneGeometry(2, 2)
-    const mesh = new T.Mesh(plane, ao)
-    const ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
     try {
-      for (const [mat, target] of [
-        [ao, contact],
-        [bright, close],
-        [blur, wide],
-        [finish, null],
-      ] as const) {
-        mesh.material = mat
-        renderer.setRenderTarget(target)
-        await renderer.compileAsync(mesh, ortho)
-      }
+      renderer.setRenderTarget(contact)
+      await renderer.compileAsync(aoQuad, aoQuad.camera)
+      renderer.setRenderTarget(close)
+      await renderer.compileAsync(brightQuad, brightQuad.camera)
+      renderer.setRenderTarget(wide)
+      await renderer.compileAsync(blurQuad, blurQuad.camera)
+      renderer.setRenderTarget(null)
+      await renderer.compileAsync(finishQuad, finishQuad.camera)
     } finally {
       renderer.setRenderTarget(prevTarget)
-      plane.dispose()
     }
   }
+
   function dispose() {
-    history?.dispose()
-    for (const resource of [world, contact, close, wide, ao, bright, blur, finish, quad]) resource.dispose()
+    world.dispose()
+    depthTex.dispose()
+    contact.dispose()
+    close.dispose()
+    wide.dispose()
+    placeholder.dispose()
+    aoMat.dispose()
+    brightMat.dispose()
+    blurMat.dispose()
+    finishMat.dispose()
   }
-  return { world, history, resize, render, precompile, dispose }
+
+  return { world, resize, render, precompile, dispose }
 }

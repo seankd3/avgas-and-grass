@@ -49,11 +49,11 @@ function rig(season?: Season) {
   // Pools by role: the 1024-quad spray, and the ribbon pools by capacity.
   function pool(capacity: number, ribbon: boolean) {
     return scene.children.find(
-      (o): o is T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial> =>
+      (o): o is T.Mesh<T.InstancedBufferGeometry, T.Material> =>
         o instanceof T.Mesh &&
         o.geometry instanceof T.InstancedBufferGeometry &&
         (o.geometry.getAttribute('birth') as T.InterleavedBufferAttribute).data.count === capacity &&
-        'foam' in o.material.uniforms === ribbon,
+        (o.material.userData?.role === 'ribbon') === ribbon,
     )!.geometry
   }
   return { scene, root, p, weather, effects, tick, instances, spray: () => pool(1024, false), air: () => pool(1024, true), tires: () => pool(1536, true) }
@@ -482,7 +482,7 @@ it('keeps the blade pass moving at aliased rpm and gives the disc back on hot re
   root.add(hub, disc)
   const prop = rotation(root)!
   for (const fps of [30, 60]) {
-    const phase = () => ((disc as T.Mesh).material as T.ShaderMaterial).uniforms.phase.value
+    const phase = () => ((disc as T.Mesh).material as T.Material).userData.uniforms.phase.value
     prop.update(1 / fps, 1800, false, false, 0)
     const a = phase()
     prop.update(1 / fps, 1800, false, false, 0)

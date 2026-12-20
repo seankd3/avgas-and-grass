@@ -47,7 +47,15 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
     const material = new T.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false })
     const shell = new T.Mesh(new T.SphereGeometry(0.024, 12, 8), material)
     const glow = new T.Sprite(
-      new T.SpriteMaterial({ map, color, blending: T.AdditiveBlending, depthWrite: false, opacity: 0 }),
+      new T.SpriteMaterial({
+        map,
+        color,
+        blending: T.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+        fog: false,
+        opacity: 0,
+      }),
     )
     shell.position.copy(at)
     shell.visible = false
@@ -56,12 +64,12 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
     fixtures.add(shell, glow)
     lenses.push({ shell: material, shellMesh: shell, glow, size, key })
   }
-  lens(anchors.navLeft, 0xff2a1c, 0.5, 'nav')
-  lens(anchors.navRight, 0x2cff6a, 0.5, 'nav')
-  lens(anchors.tail, 0xfff4e2, 0.4, 'nav')
-  lens(anchors.strobeLeft, 0xeef4ff, 2.4, 'strobe')
-  lens(anchors.strobeRight, 0xeef4ff, 2.4, 'strobe')
-  for (const at of anchors.landingLamps) lens(at, 0xfff1d6, 0.9, 'landing')
+  lens(anchors.navLeft, 0xff2a1c, 0.42, 'nav')
+  lens(anchors.navRight, 0x2cff6a, 0.42, 'nav')
+  lens(anchors.tail, 0xfff4e2, 0.34, 'nav')
+  lens(anchors.strobeLeft, 0xeef4ff, 1.15, 'strobe')
+  lens(anchors.strobeRight, 0xeef4ff, 1.15, 'strobe')
+  for (const at of anchors.landingLamps) lens(at, 0xfff1d6, 0.72, 'landing')
 
   // One shadowless landing beam in the scene (constant light count so switching never recompiles).
   // Wingtip strobes use their bright additive glow sprites + shells without adding two scene-wide

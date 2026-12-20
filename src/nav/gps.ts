@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { texture as tslTexture, uv, vec3 } from 'three/tsl'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { canvas, texture } from '../cockpit/materials'
 import { kt } from '../flight'
@@ -212,13 +214,20 @@ function backlit(map: T.Texture) {
   pool.addColorStop(1, '#787878')
   c.fillStyle = pool
   c.fillRect(0, 0, 64, 64)
-  const material = new T.MeshStandardMaterial({
-    map, emissiveMap: texture(c), emissive: 0x9dbf62, emissiveIntensity: 0.34, roughness: 0.42, fog: false,
+  const emTex = texture(c)
+  const material = new MeshStandardNodeMaterial({
+    map,
+    emissiveMap: emTex,
+    emissive: 0x9dbf62,
+    emissiveIntensity: 0.34,
+    roughness: 0.42,
+    fog: false,
   })
-  material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\n  totalEmissiveRadiance *= diffuseColor.rgb;')
-  }
+  const emColor = new T.Color(0x9dbf62)
+  material.emissiveNode = tslTexture(emTex, uv())
+    .rgb.mul(tslTexture(map, uv()).rgb)
+    .mul(vec3(emColor.r, emColor.g, emColor.b))
+    .mul(0.34)
   return material
 }
 

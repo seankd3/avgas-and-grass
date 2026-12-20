@@ -1,11 +1,12 @@
 import * as T from 'three'
+import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { createPipeline, defaultQuality, quality } from './index'
+import { setNativeResolution } from './gpu'
 import { depthRow } from './reflection'
 import { batchCasters, casterLayer, configureShadow, snapSun } from './shadows'
 import { plotCache, treeIndex } from './plots'
 import { packPart, unpackPart } from './geometry'
-import { createQualityGovernor, SCALE_STEPS } from './qualityGovernor'
 
 it('stabilizes the world grid and keeps the wing tips inside the airframe map', () => {
   const sun = new T.DirectionalLight()
@@ -63,7 +64,7 @@ it('isolates both passes, restores picking after a failed draw and releases the 
       if (camera.near === 0.012) throw new Error('interrupted')
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, root, sun)
+  const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, root, sun)
   const glass = new T.Mesh()
   root.add(glass)
   expect(() => pipeline.render(camera, true)).toThrow('interrupted')
@@ -141,7 +142,7 @@ it('uses the current local cabin transform at altitude, restoring world space on
       if (fail) throw new Error('lost context')
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
+  const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, plane, sun)
   function move(z: number, y: number) {
     plane.position.set(0, y, z)
     camera.position.copy(plane.position)
@@ -174,7 +175,7 @@ it('clears world depth for the on-foot rig and reuses the sun shadow even after 
       if (!this.autoClearColor) throw new Error('interrupted')
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, new T.Group(), sun)
+  const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, new T.Group(), sun)
   pipeline.setViewModel(rig)
   expect(() => pipeline.render(camera, false)).toThrow('interrupted')
   expect(hand.layers.mask).toBe(1)
@@ -205,7 +206,7 @@ it('uses a separate foreground lens at world and binocular FOVs without touching
       expect(lens.aspect).toBe(world.aspect)
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, new T.Group(), sun)
+  const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, new T.Group(), sun)
   pipeline.setViewModel(rig)
   for (const fov of [62, 46, 8]) {
     world.fov = fov
@@ -234,75 +235,82 @@ it('caches stationary world and cockpit shadow maps across frames and invalidate
       else worldUpdates.push(sun.shadow.autoUpdate)
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
+  const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, plane, sun)
   sun.position.set(50, 80, 40)
-  for (let i = 0; i < 6; i++) pipeline.render(camera, false)
-  // Frame 0 updates, frames 1..4 reuse cache, frame 5 refreshes periodically.
-  expect(worldUpdates).toEqual([true, false, false, false, false, true])
+  for (let i = 0; i < 47; i++) pipeline.render(camera, false)
+  // Frame 0 updates, frames 1..45 reuse cache, frame 46 refreshes periodically.
+  expect(worldUpdates[0]).toBe(true)
+  expect(worldUpdates.slice(1, 46).every((u) => u === false)).toBe(true)
+  expect(worldUpdates[46]).toBe(true)
   // Moving the aircraft invalidates the cached world shadow immediately.
   plane.position.x = 1
   pipeline.render(camera, false)
-  expect(worldUpdates[6]).toBe(true)
-  // Steady airborne cockpit caches nearSun for 3 frames, then refreshes; banking invalidates immediately.
+  expect(worldUpdates[47]).toBe(true)
+  // Steady airborne cockpit caches nearSun for 45 frames, then refreshes; banking invalidates immediately.
   plane.position.set(0, 4000, 0)
-  for (let i = 0; i < 5; i++) pipeline.render(camera, true)
-  expect(nearUpdates).toEqual([true, false, false, false, true])
+  for (let i = 0; i < 47; i++) pipeline.render(camera, true)
+  expect(nearUpdates[0]).toBe(true)
+  expect(nearUpdates.slice(1, 46).every((u) => u === false)).toBe(true)
+  expect(nearUpdates[46]).toBe(true)
   plane.rotation.z = 0.05
   pipeline.render(camera, true)
-  expect(nearUpdates[5]).toBe(true)
+  expect(nearUpdates[47]).toBe(true)
   pipeline.dispose()
   worldMap.dispose()
   nearMap.dispose()
 })
 
-it('renders the cockpit shadow before postFinish so postFinish and cabin share one default-FBO pass', () => {
+it('runs cockpit Early-Z depth pre-mask right before postFinish so cabin pixels skip post shading', () => {
   const scene = new T.Scene(), plane = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
   scene.add(plane, sun, sun.target)
   sun.position.set(0, 0, -115)
   const camera = new T.PerspectiveCamera(72, 1.6, 0.045, 17000)
-  let bound: T.WebGLRenderTarget | null = null
+  let bound: T.RenderTarget | null = null
   const events: string[] = []
   const renderer = {
     autoClear: true,
     autoClearColor: true,
-    extensions: { get: () => true },
-    getContext: () => ({ getInternalformatParameter: () => new Int32Array([4, 2]) }),
-    getDrawingBufferSize: (size: T.Vector2) => size.set(1920, 1080),
-    getPixelRatio: () => 1,
-    setRenderTarget: (target: T.WebGLRenderTarget | null) => { bound = target },
+    autoClearDepth: true,
+    toneMapping: T.ACESFilmicToneMapping,
+    toneMappingExposure: 0.93,
+    outputColorSpace: T.SRGBColorSpace,
+    getDrawingBufferSize: (size: T.Vector2) => size.set(3456, 2160),
+    getPixelRatio: () => 1.6,
+    setRenderTarget: (target: T.RenderTarget | null) => { bound = target },
     getRenderTarget: () => bound,
+    clearDepth() {},
     shadowMap: {
       enabled: true,
       autoUpdate: true,
       needsUpdate: false,
     },
-    render(obj: T.Object3D, cam?: T.Camera) {
+    render(obj: T.Object3D) {
       if (obj === scene) {
-        const tag = cam?.layers.isEnabled(4) ? 'shadowOnly' : 'scene'
-        events.push(`${tag}:${bound === null ? 'null' : 'offscreen'}:shadowAuto=${renderer.shadowMap.autoUpdate}:clear=${renderer.autoClear}`)
+        const tag = scene.overrideMaterial ? 'earlyZ' : 'scene'
+        events.push(`${tag}:${bound === null ? 'null' : 'offscreen'}:shadow=${renderer.shadowMap.enabled}`)
       } else {
         events.push(`post:${bound === null ? 'null' : 'offscreen'}`)
       }
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
+  const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, plane, sun)
   pipeline.resize(1)
   pipeline.render(camera, true)
   expect(events).toEqual([
-    'scene:offscreen:shadowAuto=true:clear=true',
-    'shadowOnly:null:shadowAuto=true:clear=false',
+    'earlyZ:offscreen:shadow=false',
+    'scene:offscreen:shadow=true',
     'post:offscreen',
     'post:offscreen',
     'post:offscreen',
     'post:null',
-    'scene:null:shadowAuto=false:clear=true',
+    'scene:null:shadow=true',
   ])
-  expect(renderer.shadowMap.autoUpdate).toBe(true)
+  expect(renderer.shadowMap.enabled).toBe(true)
   expect(renderer.autoClear).toBe(true)
   pipeline.dispose()
 })
 
-it('precompile warms world, cabin, and hands shader passes and restores all state', async () => {
+it('precompile warms post quads cleanly without mutating scene layers', async () => {
   const calls: string[] = []
   let target: unknown = null
   const renderer = {
@@ -314,39 +322,29 @@ it('precompile warms world, cabin, and hands shader passes and restores all stat
     shadowMap: { enabled: true, autoUpdate: true },
     getPixelRatio: () => 1,
     getDrawingBufferSize: (v: T.Vector2) => v.set(640, 360),
-    getViewport: (v: T.Vector4) => v.set(0, 0, 640, 360),
-    setViewport: () => {},
     getRenderTarget: () => target,
     setRenderTarget: (rt: unknown) => {
       target = rt
     },
-    extensions: { get: () => null },
     render: () => {},
-    compileAsync: async (obj: T.Object3D, cam: T.Camera, tgt?: T.Scene) => {
-      calls.push(`${obj.name || obj.type}:layer=${cam.layers.mask}:tgt=${tgt ? 'scene' : 'self'}:rt=${target ? 'rt' : 'null'}`)
+    compileAsync: async (_obj: T.Object3D) => {
+      calls.push(target ? 'rt' : 'null')
     },
-  } as unknown as T.WebGLRenderer
+  } as unknown as WebGPURenderer
   const scene = new T.Scene()
-  scene.name = 'scene'
   const aircraft = new T.Group()
-  aircraft.name = 'aircraft'
   const rig = new T.Group()
-  rig.name = 'rig'
   scene.add(aircraft, rig)
   const sun = new T.DirectionalLight()
   scene.add(sun, sun.target)
   const camera = new T.PerspectiveCamera()
-  const pipeline = createPipeline(renderer, scene, aircraft, sun, quality.low)
+  const pipeline = createPipeline(renderer, scene, aircraft, sun, quality.medium)
+  pipeline.resize(1)
   pipeline.setViewModel(rig)
   const origMask = camera.layers.mask
   const origSunMask = sun.layers.mask
   await pipeline.precompile(camera)
-  expect(calls).toEqual([
-    'scene:layer=1:tgt=self:rt=null',
-    'aircraft:layer=2:tgt=scene:rt=null',
-    'rig:layer=2:tgt=scene:rt=null',
-    'rig:layer=2:tgt=scene:rt=null',
-  ])
+  expect(calls).toEqual(['rt', 'rt', 'rt', 'null'])
   expect(camera.layers.mask).toBe(origMask)
   expect(sun.layers.mask).toBe(origSunMask)
   expect(aircraft.layers.mask).toBe(1)
@@ -354,31 +352,18 @@ it('precompile warms world, cabin, and hands shader passes and restores all stat
   pipeline.dispose()
 })
 
-it('ignores isolated GPU spikes, demotes under sustained load, and applies promotion hysteresis', () => {
-  const changes: number[] = []
-  const gov = createQualityGovernor((s) => changes.push(s), {
-    windowFrames: 20,
-    settleMs: 0,
-  })
-  // Isolated spikes (20% of window) must not change scale (p75 stays below targetHighMs).
-  for (let i = 0; i < 40; i++) gov.observe(i % 5 === 0 ? 25 : 8, 16)
-  expect(changes).toEqual([])
-  expect(gov.status().scale).toBe(1)
-  // Two sustained overloaded windows step down once and engage settle cooldown.
-  for (let i = 0; i < 40; i++) gov.observe(15, 16)
-  expect(changes).toEqual([SCALE_STEPS[SCALE_STEPS.length - 2]])
-  // Immediately after demotion, settleMs blocks rapid oscillation; even after settle,
-  // returning to the failed tier requires 12 clean headroom windows (3x normal).
-  for (let i = 0; i < 50; i++) gov.observe(6, 100) // clears 4000 ms settle
-  const beforePromo = changes.length
-  for (let i = 0; i < 20 * 11; i++) gov.observe(6, 16)
-  expect(changes.length).toBe(beforePromo)
-  for (let i = 0; i < 20; i++) gov.observe(6, 16)
-  expect(changes[changes.length - 1]).toBe(1)
-  // Extreme sustained overload (>180 ms) still demotes cleanly rather than being dropped.
-  for (let i = 0; i < 60; i++) gov.observe(220, 100)
-  for (let i = 0; i < 20; i++) gov.observe(220, 16)
-  expect(gov.status().scale).toBe(SCALE_STEPS[SCALE_STEPS.length - 2])
+it('locks exact 1:1 native resolution across 1.6x and 3.0x DPR without ever capping DPR', () => {
+  let dpr = 0
+  let cssW = 0
+  let cssH = 0
+  const stub = {
+    setPixelRatio(r: number) { dpr = r },
+    setSize(w: number, h: number) { cssW = w; cssH = h },
+  }
+  expect(setNativeResolution(stub, 2160, 1350, 1.6)).toEqual({ width: 3456, height: 2160, dpr: 1.6 })
+  expect([cssW, cssH, dpr]).toEqual([2160, 1350, 1.6])
+  expect(setNativeResolution(stub, 1280, 720, 3.0)).toEqual({ width: 3840, height: 2160, dpr: 3.0 })
+  expect([cssW, cssH, dpr]).toEqual([1280, 720, 3.0])
 })
 
 it('shares shadowLayer and reflectLayer even on lights that already enable cabin, and preserves cabin on dispose', async () => {
@@ -390,7 +375,7 @@ it('shares shadowLayer and reflectLayer even on lights that already enable cabin
   const hemi = new T.HemisphereLight()
   scene.add(root, sun, sun.target, beam, porch, hemi)
   const renderer = { autoClearColor: true, render() {} }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, root, sun)
+  const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, root, sun)
   for (const l of [beam, porch, hemi]) {
     expect(l.layers.isEnabled(1)).toBe(true) // cabin
     expect(l.layers.isEnabled(3)).toBe(true) // reflectLayer

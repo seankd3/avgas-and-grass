@@ -1,41 +1,102 @@
 import * as T from 'three'
-import { cardTransmission, transmission } from './flora/transmission'
-import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
-import { crownColor, crownGeometry, crownSampling, sideUV } from './crowns'
-import { scatter } from './scatter'
-import { capacity, coverReach, groundPlots } from './flora/cover'
-import { treeIndex } from '../render/plots'
-import { temporalSurface } from '../render/post/surface'
-import { reflectLayer } from '../render/reflection'
+import { MeshBasicNodeMaterial, MeshLambertNodeMaterial } from 'three/webgpu'
+import {
+  abs,
+  attribute,
+  cameraPosition,
+  cameraProjectionMatrix,
+  cameraViewMatrix,
+  clamp,
+  cos,
+  cross,
+  dFdx,
+  dFdy,
+  Discard,
+  distance,
+  dot,
+  faceDirection,
+  float,
+  floor,
+  Fn,
+  fract,
+  fwidth,
+  If,
+  instance,
+  length,
+  log2,
+  mat3,
+  max,
+  min,
+  mix,
+  modelNormalMatrix,
+  modelViewMatrix,
+  normalGeometry,
+  normalLocal,
+  normalize,
+  positionGeometry,
+  positionLocal,
+  positionViewDirection,
+  positionWorld,
+  referenceAttribute,
+  sin,
+  smoothstep,
+  step,
+  texture,
+  uniform,
+  uv,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+  vertexColor,
+} from 'three/tsl'
 import { random } from '../land'
-import { crownRange, flyway, streamStands } from './stands'
+import { treeIndex } from '../render/plots'
+import { reflectLayer } from '../render/reflection'
+import {
+  discardHashedAlpha,
+  foliageSnowNode,
+  getSceneWeather,
+  leafTransmissionNode,
+  type WeatherTSL,
+} from '../tsl/atmosphere'
 import type { Obstacle } from '../world'
 import { groundModels, species, treeModels } from './boughs'
+import { crownColor, crownGeometry } from './crowns'
+import { capacity, coverReach, groundPlots } from './flora/cover'
+import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
 import { sampleStem, type Stem } from './plant'
+import { scatter } from './scatter'
 import { shadeField, shadeSpan } from './shade'
+import { crownRange, flyway, streamStands } from './stands'
 import { sunlight } from './weather'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type FloatNode = any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Vec2Node = any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Vec3Node = any
 
 type Surface = (x: number, z: number) => number
 const cellSize = 600
-const farBase = 280,
-  metresPerHeight = 68
-// The shader fades out before the edge of the candidate ring.
-const nearEnd = 42,
-  nearRadius = nearEnd + 1
+const farBase = 280
+const metresPerHeight = 68
+const nearEnd = 42
+const nearRadius = nearEnd + 1
 type Stand = { x: number; z: number; trees: Stem[] }
 
 function populate(surface: Surface, obstacles: Obstacle[]) {
-  const rng = random(235),
-    stands = new Map<string, Stand>()
+  const rng = random(235)
+  const stands = new Map<string, Stand>()
   scatter(flyway.left, flyway.top, flyway.right, flyway.bottom, 9, (x, z) => {
     const stem = sampleStem(x, z, surface, rng)
     if (!stem) return
     stem.h = stemHeight(stem.y, stem.id, stem.angle, stem.h)
-    const a = Math.floor(x / cellSize),
-      b = Math.floor(z / cellSize),
-      key = a + ',' + b
-    if (!stands.has(key))
-      stands.set(key, { x: (a + 0.5) * cellSize, z: (b + 0.5) * cellSize, trees: [] })
+    const a = Math.floor(x / cellSize)
+    const b = Math.floor(z / cellSize)
+    const key = a + ',' + b
+    if (!stands.has(key)) stands.set(key, { x: (a + 0.5) * cellSize, z: (b + 0.5) * cellSize, trees: [] })
     stands.get(key)!.trees.push(stem)
     stem.lean = stemLean(stem.y, stem.width, stem.id, stem.angle)
     obstacles.push(stem)
@@ -43,315 +104,384 @@ function populate(surface: Surface, obstacles: Obstacle[]) {
   return [...stands.values()]
 }
 
-// Let each LOD reach full MSAA coverage before its neighbour recedes.
-// Both write depth, so the overlap cannot reveal the ground through a crown.
-const fade = `smoothstep(24., ${nearEnd}., distance(cameraPosition, instanceMatrix[3].xyz))`
-export function crownsMaterial(crowns: T.Texture, time: T.IUniform<number>, previousTime: T.IUniform<number>) {
-  const mat = new T.MeshBasicMaterial({ map: crowns, alphaToCoverage: true, side: T.DoubleSide })
-  temporalSurface(mat, { previousPosition: 'priorCrown', reactive: .015 })
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.previousWind = previousTime
-    shader.uniforms.wind = time
-    shader.uniforms.sun = { value: sunlight }
-    const vars = cardTransmission + 'varying vec2 secondUV; varying vec3 above; varying vec3 weights; varying float visibility;\n'
-    shader.vertexShader =
-      vars +
-      'uniform float wind; uniform vec3 sun, wxSun;\n' + transmission +
-      sideUV + `
-      uniform float previousWind;
-      vec3 cardOffset(vec3 view, vec3 right, float w, float h, out vec3 up) {
-        float top=smoothstep(.69,.98,view.y);
-        up=mix(vec3(0.,1.,0.),cross(view,right)*w/h,top);
-        return right*position.x*w+up*position.y*h+vec3(0.,h*mix(.49,.72,top),0.);
+/**
+ * Pure TSL Octahedral Crown Impostors & Inclined Canopy Sprays.
+ * Zero onBeforeCompile hacks; uses unified WeatherTSL for cloud shadows,
+ * backlit birch transmission glow, snow dusting, and scene.fogNode aerial perspective.
+ */
+export function crownsMaterial(
+  crowns: T.Texture,
+  timeRef: { value: number },
+  _previousTime?: { value: number },
+  wx?: WeatherTSL,
+) {
+  // crownsMaterial packs species id and shade into instanceColor; prevent NodeMaterial
+  // from multiplying diffuseColor by that packed attribute.
+  class CrownNodeMaterial extends MeshBasicNodeMaterial {
+    override setupDiffuseColor(builder: Parameters<MeshBasicNodeMaterial['setupDiffuseColor']>[0]) {
+      const obj = builder.object as T.InstancedMesh
+      const saved = obj.instanceColor
+      obj.instanceColor = null
+      try {
+        super.setupDiffuseColor(builder)
+      } finally {
+        obj.instanceColor = saved
       }
-      vec3 cardRight(vec3 eye) {
-        return normalize(vec3(eye.z,0.,-eye.x)+vec3(.0001,0.,0.));
-      }
-      float sway(float seconds, float h, vec3 root) {
-        return .008*h*uv.y*uv.y*sin(seconds*1.9+dot(root.xz,vec2(.15,.21)));
-      }
-      ` +
-      shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `
-      vec3 root=instanceMatrix[3].xyz;
-      vec3 eye=cameraPosition-root;
-      float dist=length(eye);
-      float id=floor(instanceColor.r);
-      float w=instanceMatrix[0].x, h=instanceMatrix[1].y;
-      float reach=min(${crownRange}.,${farBase}.+h*${metresPerHeight}.);
-      bool spray=normal.y<.5;
-      if(dist<=24. || dist>=reach || (spray && (dist>=168. || id>=14.))) {
-        gl_Position=vec4(2.,2.,2.,1.);
-        return;
-      }
-      // Match the real tree's rotation through the close transition.
-      float angle=fract(instanceColor.r)*8.;
-      mat2 rotate=mat2(cos(angle),-sin(angle),sin(angle),cos(angle));
-      float relief=1.-smoothstep(86.,168.,dist);
-      float fade=${fade};
-      visibility=smoothstep(0.,.56,fade)*(1.-smoothstep(.52*reach,reach,dist));
-      if(visibility<.03) {
-        gl_Position=vec4(2.,2.,2.,1.);
-        return;
-      }
-      vec3 offset, outward;
-      float light;
-      above=vec3(0.);
-      secondUV=vec2(0.);
-      if(spray) {
-        // Inclined tangent planes around the trunk. Offset their heights
-        // and bend their normals round the crown, including at the tips.
-        vec2 radial=rotate*normal.xz;
-        vec2 tangent=vec2(radial.y,-radial.x);
-        bool spruce=id<8.;
-        float tier=normal.x*.103;
-        float y=(spruce ? .49 : .65)+tier+position.y*(spruce ? .51 : .44);
-        float radius=spruce ? .39-.34*y : .27-.13*position.y;
-        offset.xz=(radial*radius+tangent*position.x*(spruce ? .52 : .62))*w;
-        offset.y=y*h;
-        outward=normalize(vec3(radial.x,.47+position.y,radial.y)+vec3(tangent.x,0.,tangent.y)*position.x*1.9);
-        light=.87+.52*dot(outward,sun);
-        // Use only foliage above the bare lower trunk, feathering the join.
-        vMapUv=sideUV(id,1.+floor(normal.x+.5),vec2(uv.x,.32+.68*uv.y));
-        weights=vec3(1.,0.,0.);
-        visibility*=relief*(.38+.62*uv.y);
-      } else {
-        vec3 view=eye/dist;
-        vec3 right=cardRight(eye);
-        // L1 barycentric weights on the visible face of the upper
-        // octahedron. The outgoing view has zero weight at each seam.
-        vec2 local=view.xz*rotate;
-        float pitch=smoothstep(.38,.98,view.y);
-        weights=vec3(abs(local.y),abs(local.x),pitch*max(0.,view.y));
-        weights/=max(.00001,dot(weights,vec3(1.)));
-        // Drop negligible (<4.5%) octahedral faces continuously so most fragments
-        // execute 1-2 atlas fetches instead of all 3.
-        weights=max(vec3(0.),weights-.045);
-        weights/=max(.00001,dot(weights,vec3(1.)));
-        vMapUv=sideUV(id,local.y>=0.?0.:2.,uv);
-        secondUV=sideUV(id,local.x>=0.?1.:3.,uv);
-        vec2 axis=right.xz*rotate;
-        vec2 overhead=vec2(.5)+axis*position.x+vec2(axis.y,-axis.x)*position.y;
-        above=vec3(overhead,id);
-        vec3 up;
-        offset=cardOffset(view,right,w,h,up);
-        outward=normalize(view*.64+right*position.x*2.+up*position.y);
-        light=.92+.55*dot(outward,sun);
-      }
-      #ifdef TEMPORAL_COVERAGE
-        // Sprays are fixed to the trunk. Impostors also turn with the eye.
-        vec3 priorCrown=offset;
-        if (!spray) {
-          vec3 oldEye=taaEye-root, oldUp;
-          priorCrown=cardOffset(normalize(oldEye),cardRight(oldEye),w,h,oldUp);
-        }
-        if(dist<260.) priorCrown.x+=sway(previousWind,h,root);
-        priorCrown.xz+=instanceMatrix[1].xz*(priorCrown.y/h);
-        priorCrown+=root;
-      #endif
-      if(dist<260.) offset.x+=sway(wind,h,root);
-      vec3 transformed=offset/vec3(w,h,w);
-      vec3 tint=vec3(instanceColor.g,instanceColor.b,instanceColor.b*.88);
-      vec3 radiance=vec3(light);
-      leafGlow=vec3(0.);
-      if(id>=8. && id<14.) {
-        float through=leafTransmission(dot(outward,wxSun),-dot(eye/dist,wxSun));
-        leafGlow=vec3(.99,.73,.32)*(through/light)*smoothstep(.0,.12,wxSun.y)*smoothstep(.26,.66,offset.y/h);
-      } else if(id<8.) {
-        radiance*=mix(vec3(.77,.89,1.04),vec3(1.),smoothstep(.32,1.,light));
-      } else {
-        // The weathered bole has no chlorophyll tint.
-        tint=vec3(instanceColor.b);
-      }
-      vColor.rgb=tint*clamp(.38+.69*offset.y/h,.38,1.07)*radiance;
-    `,
-      )
-    shader.fragmentShader =
-      vars +
-      crownSampling +
-      shader.fragmentShader.replace(
-        '#include <map_fragment>',
-        `
-      if(visibility<.03) discard;
-      vec4 sampleColor=vec4(0.);
-      if(weights.x>0.) sampleColor+=crown(map,vMapUv)*weights.x;
-      if(weights.y>0.) sampleColor+=crown(map,secondUV)*weights.y;
-      if(weights.z>0.) {
-        vec2 top=(vec2(128.*above.z+16.,1040.)+clamp(above.xy,0.,1.)*96.)/vec2(2048.,1152.);
-        sampleColor+=crown(map,vec2(top.x,1.-top.y))*weights.z;
-      }
-      diffuseColor*=foliage(sampleColor,visibility);
-    `,
-      )
+    }
   }
+
+  const mat = new CrownNodeMaterial({
+    alphaToCoverage: true,
+    side: T.DoubleSide,
+    fog: true,
+    blending: T.CustomBlending,
+    blendSrc: T.OneFactor,
+    blendDst: T.ZeroFactor,
+    blendSrcAlpha: T.ZeroFactor,
+    blendDstAlpha: T.OneFactor,
+  })
+  const uWind = uniform(0)
+  const uSun = uniform(sunlight)
+  const uTint = uniform(new T.Color(0xffffff))
+  const crownTex = texture(crowns)
+
+  const uWxSun = wx ? wx.uniforms.sun : uSun
+  const uWxSolar = wx ? wx.uniforms.solarScale : uniform(1)
+  const uWxLight = wx ? wx.uniforms.light : uniform(new T.Color(1, 1, 1))
+  const uWxSnow = wx ? wx.uniforms.snow : uniform(0)
+
+  const vMainUv = varying(vec2(0), 'vCrnUv0')
+  const vSecondUv = varying(vec2(0), 'vCrnUv1')
+  const vAbove = varying(vec3(0), 'vCrnAbove')
+  const vWeights = varying(vec3(1, 0, 0), 'vCrnW')
+  const vVis = varying(float(1), 'vCrnVis')
+  const vTint = varying(vec3(1), 'vCrnTint')
+  const vLeafGlow = varying(vec3(0), 'vCrnGlow')
+  const vWorldPos = varying(vec3(0), 'vCrnWorld')
+
+  const sideUV = (id: FloatNode, face: FloatNode, uvCoord: Vec2Node) => {
+    const px = id.mul(128).add(16).add(uvCoord.x.mul(96))
+    const py = face.mul(256).add(32).add(float(1).sub(uvCoord.y).mul(192))
+    return vec2(px.div(2048), float(1).sub(py.div(1152)))
+  }
+
+  mat.vertexNode = Fn(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const instMat = referenceAttribute('instanceMatrix', 'mat4') as any
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const instCol = referenceAttribute('instanceColor', 'vec3') as any
+    const root = instMat.mul(vec4(0, 0, 0, 1)).xyz
+    const eye = cameraPosition.sub(root)
+    const dist = length(eye)
+    const id = floor(instCol.x)
+    const col0 = instMat.mul(vec4(1, 0, 0, 0))
+    const col1 = instMat.mul(vec4(0, 1, 0, 0))
+    const w = col0.x
+    const h = col1.y
+    const leanX = col1.x
+    const leanZ = col1.z
+    const reach = min(float(crownRange), float(farBase).add(h.mul(metresPerHeight)))
+    const spray = normalGeometry.y.lessThan(float(0.5))
+
+    const culled = dist.lessThanEqual(float(24)).or(dist.greaterThanEqual(reach)).or(spray.and(dist.greaterThanEqual(float(168)).or(id.greaterThanEqual(float(14)))))
+
+    const angle = fract(instCol.x).mul(8)
+    const ca = cos(angle)
+    const sa = sin(angle)
+    const relief = float(1).sub(smoothstep(float(86), float(168), dist))
+    const fade = smoothstep(float(24), float(nearEnd), dist)
+    const vis = smoothstep(float(0), float(0.56), fade).mul(float(1).sub(smoothstep(reach.mul(0.52), reach, dist))).toVar()
+
+    const offset = vec3(0).toVar()
+    const outward = vec3(0, 1, 0).toVar()
+    const lightVal = float(1).toVar()
+    const mainUv = vec2(0).toVar()
+    const secUv = vec2(0).toVar()
+    const above = vec3(0).toVar()
+    const weights = vec3(1, 0, 0).toVar()
+    const uvIn = uv()
+
+    If(spray, () => {
+      // rotate * normal.xz
+      const radX = ca.mul(normalGeometry.x).sub(sa.mul(normalGeometry.z))
+      const radZ = sa.mul(normalGeometry.x).add(ca.mul(normalGeometry.z))
+      const tanX = radZ
+      const tanZ = radX.negate()
+      const spruce = id.lessThan(float(8))
+      const tier = normalGeometry.x.mul(0.103)
+      const y = spruce.select(float(0.49), float(0.65)).add(tier).add(positionGeometry.y.mul(spruce.select(float(0.51), float(0.44))))
+      const radius = spruce.select(float(0.39).sub(y.mul(0.34)), float(0.27).sub(positionGeometry.y.mul(0.13)))
+      const spanScale = spruce.select(float(0.52), float(0.62))
+      offset.x.assign(radX.mul(radius).add(tanX.mul(positionGeometry.x).mul(spanScale)).mul(w))
+      offset.z.assign(radZ.mul(radius).add(tanZ.mul(positionGeometry.x).mul(spanScale)).mul(w))
+      offset.y.assign(y.mul(h))
+      outward.assign(normalize(vec3(radX, float(0.47).add(positionGeometry.y), radZ).add(vec3(tanX, float(0), tanZ).mul(positionGeometry.x.mul(1.9)))))
+      lightVal.assign(float(0.87).add(dot(outward, uSun).mul(0.52)))
+      mainUv.assign(sideUV(id, float(1).add(floor(normalGeometry.x.add(0.5))), vec2(uvIn.x, float(0.32).add(uvIn.y.mul(0.68)))))
+      weights.assign(vec3(1, 0, 0))
+      vis.mulAssign(relief.mul(float(0.38).add(uvIn.y.mul(0.62))))
+    }).Else(() => {
+      const view = eye.div(max(float(0.001), dist))
+      const right = normalize(vec3(eye.z, float(0), eye.x.negate()).add(vec3(0.0001, 0, 0)))
+      // view.xz * rotate (transpose)
+      const locX = view.x.mul(ca).add(view.z.mul(sa))
+      const locZ = view.x.mul(sa.negate()).add(view.z.mul(ca))
+      const pitch = smoothstep(float(0.38), float(0.98), view.y)
+      const wRaw = vec3(abs(locZ), abs(locX), pitch.mul(max(float(0), view.y)))
+      const wNorm1 = wRaw.div(max(float(1e-5), wRaw.x.add(wRaw.y).add(wRaw.z)))
+      const wCut = max(vec3(0), wNorm1.sub(0.045))
+      weights.assign(wCut.div(max(float(1e-5), wCut.x.add(wCut.y).add(wCut.z))))
+      mainUv.assign(sideUV(id, locZ.greaterThanEqual(float(0)).select(float(0), float(2)), uvIn))
+      secUv.assign(sideUV(id, locX.greaterThanEqual(float(0)).select(float(1), float(3)), uvIn))
+      const axX = right.x.mul(ca).add(right.z.mul(sa))
+      const axZ = right.x.mul(sa.negate()).add(right.z.mul(ca))
+      const overhead = vec2(0.5).add(vec2(axX, axZ).mul(positionGeometry.x)).add(vec2(axZ, axX.negate()).mul(positionGeometry.y))
+      above.assign(vec3(overhead.x, overhead.y, id))
+      const top = smoothstep(float(0.69), float(0.98), view.y)
+      const upDir = mix(vec3(0, 1, 0), cross(view, right).mul(w.div(max(float(0.01), h))), top)
+      offset.assign(right.mul(positionGeometry.x.mul(w)).add(upDir.mul(positionGeometry.y.mul(h))).add(vec3(float(0), h.mul(mix(float(0.49), float(0.72), top)), float(0))))
+      outward.assign(normalize(view.mul(0.64).add(right.mul(positionGeometry.x.mul(2))).add(upDir.mul(positionGeometry.y))))
+      lightVal.assign(float(0.92).add(dot(outward, uSun).mul(0.55)))
+    })
+
+    // Wind sway & stem lean
+    If(dist.lessThan(float(260)), () => {
+      const swayAmt = h.mul(0.008).mul(uvIn.y).mul(uvIn.y).mul(sin(uWind.mul(1.9).add(dot(root.xz, vec2(0.15, 0.21)))))
+      offset.x.addAssign(swayAmt)
+    })
+    const leanFrac = offset.y.div(max(float(0.01), h))
+    const worldP = root.add(offset).add(vec3(leanX.mul(leanFrac), float(0), leanZ.mul(leanFrac)))
+
+    const tint = vec3(instCol.y, instCol.z, instCol.z.mul(0.88)).toVar()
+    const radiance = vec3(lightVal).toVar()
+    const glow = vec3(0).toVar()
+    const isBirch = id.greaterThanEqual(float(8)).and(id.lessThan(float(14)))
+    If(isBirch, () => {
+      const through = leafTransmissionNode(dot(outward, uWxSun), dot(eye.div(max(float(0.001), dist)), uWxSun).negate())
+      glow.assign(vec3(0.99, 0.73, 0.32).mul(through.div(max(float(0.05), lightVal))).mul(smoothstep(float(0), float(0.12), uWxSun.y)).mul(smoothstep(float(0.26), float(0.66), leanFrac)))
+    }).ElseIf(id.lessThan(float(8)), () => {
+      radiance.mulAssign(mix(vec3(0.77, 0.89, 1.04), vec3(1), smoothstep(float(0.32), float(1), lightVal)))
+    }).Else(() => {
+      tint.assign(vec3(instCol.z))
+    })
+
+    vMainUv.assign(mainUv)
+    vSecondUv.assign(secUv)
+    vAbove.assign(above)
+    vWeights.assign(weights)
+    vVis.assign(vis)
+    vTint.assign(tint.mul(clamp(float(0.38).add(leanFrac.mul(0.69)), float(0.38), float(1.07))).mul(radiance).mul(uTint))
+    vLeafGlow.assign(glow)
+    vWorldPos.assign(worldP)
+
+    const drop = culled.or(vis.lessThan(float(0.03)))
+    const clip = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(worldP, float(1))))
+    return drop.select(vec4(2, 2, 2, 1), clip)
+  })()
+
+  const sampleCrown = (coord: Vec2Node) => {
+    const fp = fwidth(coord).mul(vec2(2048, 1152))
+    const lod = min(float(5), log2(max(float(1), max(fp.x, fp.y).mul(1.34))))
+    return crownTex.sample(coord).level(lod)
+  }
+
+  const evalCrown = Fn(() => {
+    If(vVis.lessThan(float(0.03)), () => { Discard() })
+    const sampleCol = vec4(0).toVar()
+    If(vWeights.x.greaterThan(float(0)), () => {
+      sampleCol.addAssign(sampleCrown(vMainUv).mul(vWeights.x))
+    })
+    If(vWeights.y.greaterThan(float(0)), () => {
+      sampleCol.addAssign(sampleCrown(vSecondUv).mul(vWeights.y))
+    })
+    If(vWeights.z.greaterThan(float(0)), () => {
+      const top = vec2(vAbove.z.mul(128).add(16), float(1040)).add(clamp(vAbove.xy, vec2(0), vec2(1)).mul(96)).div(vec2(2048, 1152))
+      sampleCol.addAssign(sampleCrown(vec2(top.x, float(1).sub(top.y))).mul(vWeights.z))
+    })
+    const coverage = min(float(1), sampleCol.a.mul(float(1.35).sub(sampleCol.a.mul(0.35)))).mul(vVis)
+    discardHashedAlpha(coverage, 0.3, 0.62)
+
+    const rgb = sampleCol.rgb.div(max(float(0.23), sampleCol.a)).mul(vTint).toVar()
+    If(uWxSnow.greaterThan(float(0)), () => {
+      rgb.assign(foliageSnowNode(rgb, uWxSnow))
+    })
+    const cloud = wx ? wx.cloudDirect(vWorldPos) : float(1)
+    rgb.mulAssign(vec3(1).add(vLeafGlow.mul(uWxSolar).mul(cloud)))
+    rgb.mulAssign(mix(float(0.45), float(1), cloud))
+    rgb.mulAssign(uWxLight.rgb)
+    return vec4(rgb, coverage)
+  })
+
+  const crownOut = evalCrown().toVar('crownOut')
+  mat.colorNode = crownOut.rgb
+  mat.opacityNode = crownOut.a
+
+  // Sync wind & tint cleanly
+  const sync = () => {
+    uWind.value = timeRef.value
+    uTint.value.copy(mat.color)
+  }
+  mat.userData.sync = sync
   return mat
 }
 
+/**
+ * Pure TSL Near 3D Branches & Forest Floor Undergrowth Material.
+ * Features lean-corrected normals, coherent stand wind sway, backlit leaf transmission,
+ * snow dusting, and crisp alpha-to-coverage.
+ */
 export function branchMaterial(
   detail: ReturnType<typeof treeModels>['detail'],
-  time: T.IUniform<number>,
+  timeRef: { value: number },
   shade?: T.Texture,
+  wx?: WeatherTSL,
 ) {
   const ground = !!shade
-  const mat = new T.MeshLambertMaterial({
-    // Tangent frames derived after alpha discard produce bright HDR
-    // outliers on NVIDIA OpenGL. Both meshes already carry outward normals.
-    map: detail.map,
+  const mat = new MeshLambertNodeMaterial({
     alphaToCoverage: true,
-    alphaTest: ground ? 0 : 0.21,
-    vertexColors: true,
     side: T.DoubleSide,
+    fog: true,
+    blending: T.CustomBlending,
+    blendSrc: T.OneFactor,
+    blendDst: T.ZeroFactor,
+    blendSrcAlpha: T.ZeroFactor,
+    blendDstAlpha: T.OneFactor,
   })
-  mat.customProgramCacheKey = () => (ground ? 'undergrowth' : 'branches')
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.wind = time
-    if (shade) shader.uniforms.treeShade = { value: shade }
-    const vars = 'varying float fade, leaf;\n'
-    shader.vertexShader =
-      vars +
-      'uniform sampler2D treeShade; attribute float flex; uniform float wind;\n' +
-      shader.vertexShader.replace(
-        '#include <beginnormal_vertex>',
-        ground ? '#include <beginnormal_vertex>' : `
-          #include <beginnormal_vertex>
-          if(flex>=0.) {
-            vec3 radial=vec3(position.x,position.y-.43,position.z);
-            objectNormal=normalize(normal+radial*1.35);
-          }
-        `,
-      ).replace(
-        '#include <defaultnormal_vertex>',
-        ground ? '#include <defaultnormal_vertex>' : `
-          // Three's scale-only normal transform omits stem lean. Solve
-          // transpose(instanceMatrix) * n = objectNormal for this basis.
-          mat3 basis = mat3(instanceMatrix);
-          vec2 lateral = (basis[0].xz*objectNormal.x + basis[2].xz*objectNormal.z)
-            / dot(basis[0],basis[0]);
-          float up = (objectNormal.y-dot(basis[1].xz,lateral))/basis[1].y;
-          vec3 transformedNormal = normalMatrix*vec3(lateral.x,up,lateral.y);
-        `,
-      ).replace(
-        '#include <begin_vertex>',
-        `
-      #include <begin_vertex>
-      vec3 root = instanceMatrix[3].xyz;
-      vec3 offset = mat3(instanceMatrix)*position;
-      float phase = dot(root.xz,vec2(.15,.21));
-      float gust = sin(wind*1.9+phase) + .32*sin(.81*wind+phase*.34);
-      leaf = step(0.,flex) * mix(.13,1.,step(.5,flex));
-      ${
-        ground
-          ? `
-      float dist = distance(cameraPosition,root);
-      // Small tufts and cushions in the inner plots never exceed 37 cm.
-      bool fine = instanceMatrix[1].y < .38;
-      fade = fine ? smoothstep(9.,${coverReach.inner}.,dist) : smoothstep(21.,${coverReach.outer}.,dist);
-      float shade = textureLod(treeShade,root.xz/${shadeSpan}.,0.).r;
-      float variation = fract(phase*81.74);
-      bool fallen = flex < -1.;
-      float heightLight = fallen ? .87 : .22+.83*max(0.,position.y);
-      leaf *= shade;
-      vColor.rgb *= mix(vec3(.82,.87,.96),vec3(1.34,1.09,.88),variation)
-        * (.37+.63*shade)*heightLight;
-      if(!fallen) transformed.x += position.y*position.y*(.061*gust+.028*sin(4.1*wind+phase*7.+offset.z*5.));
-      if (fade >= 1.) {
-        gl_Position = vec4(2.,2.,2.,1.);
-        return;
-      }
-      `
-          : `
-      fade=${fade};
-      if(fade >= 1.) {
-        gl_Position = vec4(2.,2.,2.,1.);
-        return;
-      }
-      // Stiff lower bole, coherent gusts through a whole stand and faster
-      // movement toward branch ends. Local motion is continuous at joins.
-      float reach = length(position.xz);
-      transformed.x += .026*position.y*position.y*gust;
-      transformed.y += .004*reach*sin(3.4*wind+phase+offset.y*2.);
-      if(flex<0.) vColor.rgb = color.rgb;
-      if(flex==0.) vColor.rgb *= mix(vec3(.72,.83,1.06),vec3(1.),smoothstep(.08,.36,reach));
-      if(flex>0.5) {
-        float flutter = sin(13.*wind + phase + dot(offset,vec3(5.,9.,7.)));
-        transformed.z += flutter*.009;
-        transformed.y += abs(flutter)*.003;
-      }
-      `
-      }
-    `,
+
+  const uWind = uniform(0)
+  const uTint = uniform(new T.Color(0xffffff))
+  const mapTex = texture(detail.map)
+  const placeholderShade = new T.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+  placeholderShade.needsUpdate = true
+  const shadeTex = texture(shade ?? placeholderShade)
+
+  const uWxSun = wx ? wx.uniforms.sun : uniform(sunlight)
+  const uWxSnow = wx ? wx.uniforms.snow : uniform(0)
+  const uSunRad = wx ? wx.uniforms.sunRadiance : uniform(new T.Color(2, 2, 2))
+
+  const vFade = varying(float(0), 'vBrFade')
+  const vLeaf = varying(float(0), 'vBrLeaf')
+  const vCol = varying(vec3(1), 'vBrCol')
+  const vUv = varying(vec2(0), 'vBrUv')
+
+  mat.positionNode = Fn(() => {
+    const pos = positionLocal.toVar()
+    const flex = attribute('flex', 'float')
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const instMat = referenceAttribute('instanceMatrix', 'mat4') as any
+    const root = instMat.mul(vec4(0, 0, 0, 1)).xyz
+    const offset = mat3(instMat).mul(pos)
+    const phase = dot(root.xz, vec2(0.15, 0.21))
+    const gust = sin(uWind.mul(1.9).add(phase)).add(sin(uWind.mul(0.81).add(phase.mul(0.34))).mul(0.32))
+    const leaf = step(float(0), flex).mul(mix(float(0.13), float(1), step(float(0.5), flex))).toVar()
+    const col = vertexColor().rgb.mul(uTint).toVar()
+    const dist = distance(cameraPosition, root)
+
+    if (ground) {
+      const fine = instMat.mul(vec4(0, 1, 0, 0)).y.lessThan(float(0.38))
+      const fade = fine.select(
+        smoothstep(float(9), float(coverReach.inner), dist),
+        smoothstep(float(21), float(coverReach.outer), dist),
       )
-    shader.fragmentShader =
-      vars + transmission +
-      shader.fragmentShader
-        .replace(
-          '#include <map_fragment>',
-          ground
-            ? `
-          if(1.-fade < .06) discard;
-          // Let trilinear mip coverage drive MSAA. Thin details fade
-          // without a sharpening bias or amplifying low-alpha colour.
-          vec4 sprig = texture2D(map,vMapUv);
-          diffuseColor.a *= smoothstep(.06,.78,sprig.a)*(1.-fade);
-          if(diffuseColor.a < .06) discard;
-          diffuseColor.rgb *= sprig.rgb;
-        `
-            : `
-          float fadeAlpha = 1.-smoothstep(.44,1.,fade);
-          if(fadeAlpha < .03) discard;
-          // Ease out grazing sprays before the mip footprint stretches a
-          // whole leaf cluster into a single streak. Keep opaque bark intact.
-          vec2 dx=dFdx(vMapUv), dy=dFdy(vMapUv);
-          float area=abs(dx.x*dy.y-dx.y*dy.x);
-          float aspect=area/max(1.e-12,dot(dx,dx)+dot(dy,dy));
-          vec4 sprig=texture2D(map,vMapUv,.32);
-          diffuseColor.rgb*=sprig.rgb;
-          diffuseColor.a*=sprig.a*(1.3-.3*sprig.a)*mix(1.,smoothstep(.04,.19,aspect),step(.01,leaf))*fadeAlpha;
-        `,
-        )
-        .replace(
-          '#include <alphatest_fragment>',
-          ground
-            ? ''
-            : `if(diffuseColor.a < .03) discard;`,
-        )
-        .replace(
-          '#include <normal_fragment_maps>',
-          `
-          #include <normal_fragment_maps>
-          // Cards share an outward canopy normal on both faces.
-          normal *= faceDirection;
-        `,
-        )
-        .replace(
-          '#include <lights_fragment_end>',
-          `
-          #include <lights_fragment_end>
-          #if NUM_DIR_LIGHTS > 0
-            vec3 sunward = directionalLights[0].direction;
-            float through = leafTransmission(dot(normal,sunward), -dot(geometryViewDir,sunward));
-            through *= leaf;
-            #ifdef WX_CLOUD_LIGHT
-              through *= smoothstep(0.,.12,wxSun.y);
-              through *= wxDirect(cameraPosition+wxRay);
-            #endif
-            totalEmissiveRadiance += diffuseColor.rgb * directionalLights[0].color
-              * through * vec3(.28,.24,.15);
-          #endif
-        `,
-        )
+      const sh = shadeTex.sample(root.xz.div(float(shadeSpan))).level(float(0)).r
+      const variation = fract(phase.mul(81.74))
+      const fallen = flex.lessThan(float(-1))
+      const heightLight = fallen.select(float(0.87), float(0.22).add(max(float(0), pos.y).mul(0.83)))
+      leaf.mulAssign(sh)
+      col.mulAssign(mix(vec3(0.82, 0.87, 0.96), vec3(1.34, 1.09, 0.88), variation).mul(float(0.37).add(sh.mul(0.63))).mul(heightLight))
+      If(fallen.not(), () => {
+        pos.x.addAssign(pos.y.mul(pos.y).mul(gust.mul(0.061).add(sin(uWind.mul(4.1).add(phase.mul(7)).add(offset.z.mul(5))).mul(0.028))))
+      })
+      vFade.assign(fade)
+    } else {
+      const fade = smoothstep(float(24), float(nearEnd), dist)
+      const reach = length(pos.xz)
+      pos.x.addAssign(pos.y.mul(pos.y).mul(gust).mul(0.026))
+      pos.y.addAssign(reach.mul(sin(uWind.mul(3.4).add(phase).add(offset.y.mul(2)))).mul(0.004))
+      If(flex.equal(float(0)), () => {
+        col.mulAssign(mix(vec3(0.72, 0.83, 1.06), vec3(1), smoothstep(float(0.08), float(0.36), reach)))
+      })
+      If(flex.greaterThan(float(0.5)), () => {
+        const flutter = sin(uWind.mul(13).add(phase).add(dot(offset, vec3(5, 9, 7))))
+        pos.z.addAssign(flutter.mul(0.009))
+        pos.y.addAssign(abs(flutter).mul(0.003))
+      })
+      vFade.assign(fade)
+    }
+
+    vLeaf.assign(leaf)
+    vCol.assign(col)
+    vUv.assign(uv())
+    return pos
+  })()
+
+  // Outward canopy normals shared on both card faces
+  const branchNorm = Fn(() => {
+    const objN = ground
+      ? normalGeometry
+      : attribute('flex', 'float')
+          .greaterThanEqual(float(0))
+          .select(normalize(normalGeometry.add(vec3(positionGeometry.x, positionGeometry.y.sub(0.43), positionGeometry.z).mul(1.35))), normalGeometry)
+    return normalize(modelNormalMatrix.mul(objN)).mul(faceDirection)
+  })()
+  mat.normalNode = branchNorm
+
+  const evalBranch = Fn(() => {
+    const sprig = mapTex.sample(vUv)
+    const col = vCol.mul(sprig.rgb).toVar()
+    const alpha = float(1).toVar()
+    if (ground) {
+      If(float(1).sub(vFade).lessThan(float(0.06)), () => { Discard() })
+      alpha.assign(smoothstep(float(0.18), float(0.82), sprig.a).mul(float(1).sub(vFade)))
+      discardHashedAlpha(alpha, 0.24, 0.64)
+    } else {
+      const fadeAlpha = float(1).sub(smoothstep(float(0.44), float(1), vFade))
+      If(fadeAlpha.lessThan(float(0.03)), () => { Discard() })
+      const dx = dFdx(vUv)
+      const dy = dFdy(vUv)
+      const area = abs(dx.x.mul(dy.y).sub(dx.y.mul(dy.x)))
+      const aspect = area.div(max(float(1e-12), dot(dx, dx).add(dot(dy, dy))))
+      alpha.assign(sprig.a.mul(float(1.3).sub(sprig.a.mul(0.3))).mul(mix(float(1), smoothstep(float(0.04), float(0.19), aspect), step(float(0.01), vLeaf))).mul(fadeAlpha))
+      discardHashedAlpha(alpha, 0.32, 0.62)
+    }
+    If(uWxSnow.greaterThan(float(0)), () => {
+      col.assign(foliageSnowNode(col, uWxSnow))
+    })
+    return vec4(col, alpha)
+  })
+
+  const brOut = evalBranch().toVar('brOut')
+  mat.colorNode = brOut.rgb
+  mat.opacityNode = brOut.a
+
+  // Backlit translucent leaf glow when looking toward sun through foliage
+  mat.emissiveNode = Fn(() => {
+    const sunView = normalize(mat3(cameraViewMatrix).mul(uWxSun))
+    const through = leafTransmissionNode(dot(branchNorm, sunView), dot(positionViewDirection, sunView).negate())
+      .mul(vLeaf)
+      .mul(smoothstep(float(0), float(0.12), uWxSun.y))
+    const cloud = wx ? wx.cloudDirect(positionWorld) : float(1)
+    return brOut.rgb.mul(uSunRad).mul(through.mul(cloud)).mul(vec3(0.28, 0.24, 0.15))
+  })()
+
+  mat.addEventListener('dispose', () => placeholderShade.dispose())
+  mat.userData.sync = () => {
+    uWind.value = timeRef.value
+    uTint.value.copy(mat.color)
   }
   return mat
 }
 
 export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) {
-  const time = { value: 0 }, previousTime = { value: 0 }
+  const time = { value: 0 }
+  const previousTime = { value: 0 }
+  const wx = getSceneWeather(scene)
   const stands = populate(surface, obstacles)
   const { models, branches, crowns, detail } = treeModels()
   const cards = crownGeometry()
-  const far = crownsMaterial(crowns, time, previousTime)
-  const close = branchMaterial(detail, time)
+  const far = crownsMaterial(crowns, time, previousTime, wx)
+  const close = branchMaterial(detail, time, undefined, wx)
+
   function batch(g: T.BufferGeometry, mat: T.Material, size: number) {
     const mesh = new T.InstancedMesh(g, mat, size)
     mesh.castShadow = mat === close
@@ -360,8 +490,6 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
     mesh.matrixWorldAutoUpdate = false
     if (mat === far || mat === close) mesh.layers.enable(reflectLayer)
     scene.add(mesh)
-    // On live reload main disposes geometries and materials, but instance
-    // buffers are owned by the InstancedMesh itself.
     const release = () => {
       mesh.dispose()
       g.removeEventListener('dispose', release)
@@ -370,10 +498,9 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
     return mesh
   }
   cards.addEventListener('dispose', () => shadows.texture.dispose())
-  const matrix = new T.Matrix4(),
-    color = new T.Color()
-  // Sort once. The prefix of taller stems keeps distant ridgelines
-  // populated without submitting every sapling in the valley.
+  const matrix = new T.Matrix4()
+  const color = new T.Color()
+
   const distant = stands.map((stand) => {
     stand.trees.sort((a, b) => b.h - a.h)
     const mesh = batch(cards, far, stand.trees.length)
@@ -385,24 +512,28 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
     mesh.computeBoundingSphere()
     return { stand, mesh }
   })
-  // Allow for displaced plots around the edge of the near ring.
+
   const near = models.map((g) => batch(g, close, 512))
   const surrounding = streamStands(scene, obstacles, cards, far, near)
   const nearby = treeIndex(stands)
   const shadows = shadeField(nearby, surrounding.stems)
-  const ground = branchMaterial(detail, time, shadows.texture)
+  const ground = branchMaterial(detail, time, shadows.texture, wx)
   const { cover: plants, log: wood } = groundModels()
   const cover = plants.map((g) => batch(g, ground, capacity))
   const logs = batch(wood, ground, 121)
   const alder = batch(models[species.alder.start], ground, 121 * 6)
   const willow = batch(models[species.willow.start], ground, 121 * 6)
-  const scatter = groundPlots(surface, cover, logs, alder, willow)
+  const scatterFloor = groundPlots(surface, cover, logs, alder, willow)
   const floor = [...cover, logs, alder, willow]
   const dynamic = [...near, ...floor]
   const last = new T.Vector3(Infinity, 0, 0)
+
   return {
-    tint(color: number) {
-      for (const mat of [far, close, ground]) mat.color.setHex(color)
+    tint(hex: number) {
+      for (const mat of [far, close, ground]) {
+        mat.color.setHex(hex)
+        ;(mat.userData.sync as (() => void) | undefined)?.()
+      }
     },
     pendingGroves: () => surrounding.pending() + shadows.pending(),
     shadows: shadows.texture,
@@ -410,17 +541,18 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
     update(seconds: number, camera: T.Vector3) {
       previousTime.value = time.value
       time.value = seconds
+      ;(far.userData.sync as () => void)()
+      ;(close.userData.sync as () => void)()
+      ;(ground.userData.sync as () => void)()
       surrounding.update(camera)
       shadows.update(camera)
-      // All candidate rings extend at least one metre past their shader
-      // fades. Reuse instance buffers between steps, including in a turn.
       if (last.distanceToSquared(camera) < 1) return
       last.copy(camera)
       for (const { stand, mesh } of distant) {
-        const distance = Math.hypot(camera.x - stand.x, camera.z - stand.z)
-        const minHeight = (distance - cellSize * Math.SQRT1_2 - farBase) / metresPerHeight
-        let lo = 0,
-          hi = stand.trees.length
+        const dist = Math.hypot(camera.x - stand.x, camera.z - stand.z)
+        const minHeight = (dist - cellSize * Math.SQRT1_2 - farBase) / metresPerHeight
+        let lo = 0
+        let hi = stand.trees.length
         while (lo < hi) {
           const mid = (lo + hi) >> 1
           if (stand.trees[mid].h >= minHeight) lo = mid + 1
@@ -429,7 +561,6 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
         mesh.count = lo
         mesh.visible = lo > 0
       }
-      // Close 3D trees (<=54 m, y <=425) and ground cover (<=33 m, y <=575) are strictly empty above 610 m.
       if (camera.y > 610) {
         for (let i = 0; i < dynamic.length; i++) {
           const mesh = dynamic[i]
@@ -442,15 +573,14 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
       }
       for (const mesh of dynamic) mesh.count = 0
       nearby(camera.x, camera.z, nearRadius, ({ x, y, z, h, width, id, angle, tint }) => {
-        if ((x - camera.x) ** 2 + (y - camera.y) ** 2 + (z - camera.z) ** 2 > nearRadius ** 2)
-          return
+        if ((x - camera.x) ** 2 + (y - camera.y) ** 2 + (z - camera.z) ** 2 > nearRadius ** 2) return
         const mesh = near[id]
         if (mesh.count >= mesh.instanceMatrix.count) return
         mesh.setColorAt(mesh.count, tint)
         mesh.setMatrixAt(mesh.count++, stemMatrix(matrix, x, y, z, h, width, id, angle, true))
       })
       surrounding.close(camera)
-      scatter(camera)
+      scatterFloor(camera)
       for (let i = 0; i < dynamic.length; i++) {
         const mesh = dynamic[i]
         mesh.visible = mesh.count > 0
@@ -465,8 +595,6 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
           col.addUpdateRange(0, mesh.count * col.itemSize)
           col.needsUpdate = true
         }
-        // Every active instance lies within the camera's near-ring or ground-cover reach.
-        // Updating a camera-centered sphere in O(1) avoids per-step full-buffer bounding scans and GC.
         if (!mesh.boundingSphere) mesh.boundingSphere = new T.Sphere()
         mesh.boundingSphere.center.copy(camera)
         mesh.boundingSphere.radius = i < near.length ? nearRadius + 32 : coverReach.outer + 12

@@ -60,7 +60,7 @@ function keep() {
 /** How close a carried port has to come before its seat pulls it in, m. */
 const REACH_M = 0.05
 
-const view = viewport(
+const view = await viewport(
   $('scene'),
   {
     pick: (id, more) => pick(id, more),

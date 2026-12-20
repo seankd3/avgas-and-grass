@@ -30,7 +30,7 @@ function parseArgs(argv) {
     shots: false,
     outDir: 'artifacts/perf',
     label: 'run',
-    chrome: process.env.CHROME ?? '/usr/bin/google-chrome-stable',
+    chrome: process.env.CHROME ?? '/usr/lib/chromium/chromium',
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -294,7 +294,14 @@ async function runScenario(page, cdp, name, opts, action, shotPath) {
     profileSummary = summarizeProfile(profile)
   }
   const gc = await stopGc()
-  if (shotPath) await page.screenshot({ path: shotPath })
+  if (shotPath) {
+    const dataUrl = await page.evaluate(() => window.__perfGrabCanvas?.())
+    if (dataUrl && dataUrl.startsWith('data:image/png;base64,')) {
+      await writeFile(shotPath, Buffer.from(dataUrl.slice('data:image/png;base64,'.length), 'base64'))
+    } else {
+      await page.screenshot({ path: shotPath })
+    }
+  }
   return summarizeRaw(raw, gc, profileSummary)
 }
 
@@ -302,8 +309,10 @@ async function runSuite(url, opts, tag) {
   const browser = await chromium.launch({
     executablePath: opts.chrome,
     args: [
+      '--enable-unsafe-webgpu',
+      '--enable-features=Vulkan,WebGPU',
+      '--use-gl=angle',
       '--use-angle=vulkan',
-      '--enable-features=Vulkan',
       '--disable-vulkan-surface',
       '--enable-gpu',
       '--ignore-gpu-blocklist',

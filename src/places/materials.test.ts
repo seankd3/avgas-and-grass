@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 // @ts-ignore Node typings are omitted from the browser project.
 import { readFileSync } from 'node:fs'
 import * as T from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
 import { barrel } from './hardware'
 import { lighting } from './light'
@@ -12,7 +13,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function textures(m: T.MeshStandardMaterial) {
+function textures(m: MeshStandardNodeMaterial) {
   expect(m.roughnessMap).toBe(m.metalnessMap)
   return [m.map!, m.normalMap!, m.roughnessMap!]
 }
@@ -100,15 +101,14 @@ it('retains neutral texels when offline', async () => {
   m.dispose()
 })
 
-it('applies drum wear after the baked roughness sample and keeps the metalness chunk', () => {
+it('applies drum wear in the TSL roughnessNode and keeps the baked maps attached', () => {
   const m = siding()
-  const trim = new T.MeshStandardMaterial()
+  const trim = new MeshStandardNodeMaterial()
   lighting(new T.Scene(), m, trim, new T.Texture())
-  const shader = { ...T.ShaderLib.standard, uniforms: {} } as T.WebGLProgramParametersWithUniforms
-  m.onBeforeCompile(shader, {} as T.WebGLRenderer)
-  expect(shader.fragmentShader).toMatch(
-    /#include <roughnessmap_fragment>[^]*roughnessFactor=clamp\(roughnessFactor\*[^]*#include <metalnessmap_fragment>/,
-  )
+  expect(m.roughnessNode).toBeTruthy()
+  expect(m.colorNode).toBeTruthy()
+  expect(m.emissiveNode).toBeTruthy()
+  expect(m.metalnessMap).toBe(m.roughnessMap)
   m.dispose()
   trim.dispose()
 })

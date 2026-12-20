@@ -1,7 +1,6 @@
 import { localWind, windSea } from './wind'
 import { hydraulics } from './hydraulics'
 import { sierraOptics } from './sierraOptics'
-import { reflectionUV } from '../../render/reflection'
 
 export const vertexShader = /* glsl */ `
   uniform mat4 textureMatrix;
@@ -65,7 +64,6 @@ export const fragmentShader = /* glsl */ `
   uniform vec2 submergedSite;
   uniform sampler2D mirrorDepth;
   uniform vec4 inverseRow, eyeOffset;
-  ${reflectionUV}
   ${windSea}
   ${hydraulics}
   float beam, wxReflW;

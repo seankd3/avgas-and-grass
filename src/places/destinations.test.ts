@@ -1,5 +1,7 @@
+import { siding } from './materials'
 import { lighting } from './light'
 import * as T from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { awayLayout, homeLayout } from '../career/office'
 import { placesFrom } from '../career/places'
@@ -147,14 +149,9 @@ it('opens the truck arches around both axles while leaving the bed between them 
 
 it('follows the career night switch when the office is replaced', () => {
   const scene = new T.Scene()
-  const material = new T.MeshStandardMaterial(),
-    trim = new T.MeshStandardMaterial()
+  const material = siding(),
+    trim = new MeshStandardNodeMaterial()
   const update = lighting(scene, material, trim, new T.Texture())
-  const uniforms: Record<string, T.IUniform> = {}
-  material.onBeforeCompile(
-    { uniforms, vertexShader: '', fragmentShader: '' } as T.WebGLProgramParametersWithUniforms,
-    {} as T.WebGLRenderer,
-  )
   const addOffice = (intensity: number) => {
     const group = new T.Group()
     group.name = 'career-office'
@@ -165,14 +162,14 @@ it('follows the career night switch when the office is replaced', () => {
   }
   const lamp = addOffice(0)
   update()
-  expect(uniforms.afterDark.value).toBe(0)
+  expect(update.afterDark.value).toBe(0)
   lamp.intensity = 7
   update()
-  expect(uniforms.afterDark.value).toBe(1)
+  expect(update.afterDark.value).toBe(1)
   lamp.parent!.removeFromParent()
   addOffice(0)
   update()
-  expect(uniforms.afterDark.value).toBe(0)
+  expect(update.afterDark.value).toBe(0)
   material.dispose()
   trim.dispose()
 })

@@ -409,6 +409,9 @@ it('precompile warms exterior, cockpit and post targets and restores scene layer
   exhaust.userData.precompile = 'exterior'
   let cancelAfter = -1
   let device = new AbortController()
+  const draws: number[] = []
+  let warmTarget: T.RenderTarget | undefined
+  let failDraw = false
   let rejectMask = false
   let target: unknown = null
   const renderer = {
@@ -424,7 +427,18 @@ it('precompile warms exterior, cockpit and post targets and restores scene layer
     setRenderTarget: (rt: unknown) => {
       target = rt
     },
-    render: () => {},
+    render: (obj: T.Object3D, lens: T.Camera) => {
+      warmTarget = target as T.RenderTarget
+      expect(warmTarget.scissorTest).toBe(true)
+      expect(warmTarget.scissor.toArray()).toEqual([0, 0, 1, 1])
+      expect(warmTarget.viewport.toArray()).toEqual([0, 0, 640, 360])
+      expect(obj.children).toBe(scene.children)
+      expect(glove.visible).toBe(!lens.layers.isEnabled(0))
+      expect(tree.visible).toBe(lens.layers.isEnabled(0))
+      expect(renderer.shadowMap.enabled).toBe(!lens.layers.isEnabled(earlyZLayer))
+      draws.push(lens.layers.mask)
+      if (failDraw) throw new Error('warm-up draw failed')
+    },
     compileAsync: async (obj: T.Object3D, lens: T.Camera) => {
       if (obj instanceof T.Scene) {
         expect(obj.children).toBe(scene.children)
@@ -462,6 +476,10 @@ it('precompile warms exterior, cockpit and post targets and restores scene layer
   const origMask = camera.layers.mask
   const origSunMask = sun.layers.mask
   await pipeline.precompile(camera)
+  const phases = [1, 1 << earlyZLayer, 1 << 1]
+  expect(draws).toEqual(phases)
+  expect(warmTarget?.scissorTest).toBe(false)
+  expect(warmTarget?.scissor.toArray()).toEqual([0, 0, 640, 360])
   expect(calls).toEqual(['rt', 'rt', 'rt', 'rt', 'rt', 'rt', 'null'])
   expect(prop.visible).toBe(false)
   expect(exhaust.visible).toBe(false)
@@ -469,16 +487,24 @@ it('precompile warms exterior, cockpit and post targets and restores scene layer
   for (cancelAfter = 0; cancelAfter < 7; cancelAfter++) {
     device = new AbortController()
     calls.length = 0
+    draws.length = 0
     await pipeline.precompile(camera, () => {
       if (!cancelAfter) queueMicrotask(() => device.abort())
     }, device.signal)
     expect(calls).toHaveLength(cancelAfter)
+    expect(draws).toEqual(phases.slice(0, Math.max(0, cancelAfter - 1)))
     expect(target).toBeNull()
     expect(scene.overrideMaterial).toBeNull()
     expect(renderer.shadowMap.enabled).toBe(true)
     expect(aircraft.layers.mask).toBe(1)
     expect(tree.visible || glove.visible || prop.visible || exhaust.visible).toBe(false)
   }
+  failDraw = true
+  await expect(pipeline.precompile(camera)).rejects.toThrow('warm-up draw failed')
+  expect(warmTarget?.scissorTest).toBe(false)
+  expect(warmTarget?.scissor.toArray()).toEqual([0, 0, 640, 360])
+  expect(target).toBeNull()
+  failDraw = false
   rejectMask = true
   await expect(pipeline.precompile(camera)).rejects.toThrow('mask compilation failed')
   expect(tree.visible || glove.visible).toBe(false)

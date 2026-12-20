@@ -538,6 +538,23 @@ export function createPipeline(
     const nearVisible = nearSun.visible
     const override = scene.overrideMaterial
     const shadows = renderer.shadowMap.enabled
+    // Compiling a pipeline doesn't bind the actual mesh or upload a
+    // panel. Exercise each first draw in the existing offscreen target.
+    // Scissor just the warm-up draws and keep the native viewport intact.
+    function warmDraw(view: T.Scene, eye: T.Camera) {
+      if (!post || signal?.aborted) return
+      const { world } = post
+      const { x, y, z, w } = world.scissor
+      const enabled = world.scissorTest
+      world.scissor.set(0, 0, 1, 1)
+      world.scissorTest = true
+      try {
+        renderer.render(view, eye)
+      } finally {
+        world.scissor.set(x, y, z, w)
+        world.scissorTest = enabled
+      }
+    }
     const variants: { node: T.Object3D; visible: boolean; culled: boolean; phase: 'both' | 'exterior' | 'cabin' }[] = []
     const outside = camera.clone()
     outside.position.set(0, 3, 14).applyQuaternion(aircraft.quaternion).add(aircraft.position)
@@ -557,6 +574,7 @@ export function createPipeline(
         node.frustumCulled = false
       })
       await renderer.compileAsync(scene, outside)
+      warmDraw(scene, outside)
       if (signal?.aborted) return
       onStage?.('Lighting the cockpit…')
       if (signal?.aborted) return
@@ -577,6 +595,7 @@ export function createPipeline(
         scene.overrideMaterial = depthMaskMat
         renderer.shadowMap.enabled = false
         await renderer.compileAsync(scene, lens)
+        warmDraw(scene, lens)
         if (signal?.aborted) return
         scene.overrideMaterial = override
         renderer.shadowMap.enabled = shadows
@@ -584,6 +603,7 @@ export function createPipeline(
       nearSun.visible = true
       lens.layers.set(cabin)
       await renderer.compileAsync(cabinScene, lens)
+      warmDraw(cabinScene, lens)
     } finally {
       for (const { node, visible, culled } of variants) {
         node.visible = visible

@@ -26,6 +26,10 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
   const field = turbulence(),
     spray = particles(scene, 1024, field),
     breath = particles(root, 32, field)
+  // Empty pools stay hidden. Compile the two camera variants before the
+  // first visible puff, which can arrive several seconds after takeoff.
+  spray.mesh.userData.precompile = 'exterior'
+  breath.mesh.userData.precompile = 'cabin'
   const lines = trails(scene, field),
     rain = puddles(scene, field)
   const prop = rotation(root),

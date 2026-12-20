@@ -605,6 +605,19 @@ it('shares one bounded particle pool between rolling dust, bar spray and cold ex
   effects.dispose()
 })
 
+it('warms exhaust and breath with their own camera without emitting anything at startup', () => {
+  const { scene, root } = rig()
+  for (const [parent, view] of [[scene, 'exterior'], [root, 'cabin']] as const) {
+    const puffs = parent.children.find((o): o is T.Mesh<T.InstancedBufferGeometry, T.Material> =>
+      o instanceof T.Mesh && o.material.userData?.role === 'particle',
+    )!
+    expect(puffs.userData.precompile).toBe(view)
+    expect(puffs.material.forceSinglePass).toBe(true)
+    expect(puffs.visible).toBe(false)
+    expect(puffs.geometry.instanceCount).toBe(0)
+  }
+})
+
 it('keeps births across skipped uploads and reuses the split upload ranges after wrapping', () => {
   const spray = particles(new T.Scene(), 4, new T.Texture())
   const point = new T.Vector3(), color = new T.Color()

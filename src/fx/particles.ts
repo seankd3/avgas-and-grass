@@ -174,6 +174,8 @@ export function particles(parent: T.Object3D, count: number, field: T.Texture) {
     transparent: true,
     depthWrite: false,
     side: T.DoubleSide,
+    // Each particle is one flat billboard, with no separate back layer.
+    forceSinglePass: true,
   }) as unknown as PoolMaterial
   material.userData = { now: uNow, role: 'particle' }
 

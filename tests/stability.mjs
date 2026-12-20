@@ -154,6 +154,32 @@ try {
   console.log('Streamed stands', stands)
   assert.ok(stands.trees > 0, 'No streamed trees drawn')
   assert.equal(stands.stale, 0, 'Visible trees differ from the collision and shadow data')
+
+  // Inside the rain preset's 260–1960 m stratus layer a ray looking up
+  // should lose almost all sky radiance, even far from the valley mist.
+  await page.evaluate(() => {
+    const { stage } = window.__gg
+    stage.lock({
+      mode: 'flight', cockpit: true, hour: 14, preset: 'rain', gaze: [0, 0, 84], fixedDt: 1 / 60,
+      holdPlane(p) { Object.assign(p, { x: 108, y: 820, z: -1727, pitch: Math.PI / 6, heading: 0 }) },
+    })
+  })
+  await waitForScene(page, { warmup: 24 })
+  const cloud = await page.evaluate(async () => {
+    const { renderer, world } = window.__gg
+    const target = world.clouds.volumetric.skyTexture.renderTarget
+    const row = await renderer.readRenderTargetPixelsAsync(target, Math.floor(target.width / 2) - 16, Math.floor(target.height / 2), 32, 1)
+    // Alpha is transmitted light in RGBA16F. 0x2800 represents 1/32.
+    const raw = new Uint16Array(row.buffer, row.byteOffset, 32 * 4)
+    let opaque = 0, lit = 0
+    for (let i = 0; i < raw.length; i += 4) {
+      if (raw[i + 3] < 0x2800) opaque++
+      if (raw[i + 1] > 0 && raw[i + 1] < 0x7c00) lit++
+    }
+    return { opaque, lit }
+  })
+  console.log('Midday stratus samples', cloud)
+  assert.ok(cloud.opaque >= 30 && cloud.lit >= 30, 'The overcast layer disappeared or rendered black')
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()

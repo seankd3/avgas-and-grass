@@ -240,12 +240,13 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
 
     Loop(18, () => {
       If(start.greaterThanEqual(stop), () => { Break() })
-      const end = min(stop, start.add(width))
+      // Snapshot the segment before advancing the ray. Unbound TSL
+      // expressions are lazy. Advancing first made the shader subtract
+      // the new endpoint from itself, making every overcast layer clear.
+      const stride = min(width, stop.sub(start)).toVar()
+      const p = eye.add(d.mul(start.add(j.mul(stride)))).toVar()
       width.mulAssign(float(1.25).add(smoothstep(float(220), float(1100), start.sub(span.x)).mul(0.18)))
-      const stride = end.sub(start)
-      const t = start.add(j.mul(stride))
-      start.assign(end)
-      const p = eye.add(d.mul(t))
+      start.addAssign(stride)
       const lod = log2(max(float(1), stride.mul(36).div(scale)))
       const cell = fieldTex.sample(p.xz.div(4700)).level(lod.add(1)).b.sub(0.5)
       const h = p.y.sub(deck.x).sub(rim.mul(1.32).mul(cell))

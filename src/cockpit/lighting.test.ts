@@ -3,6 +3,21 @@ import { expect, it } from 'vitest'
 import { Atmosphere } from '../weather/atmosphere'
 import { cabinLighting, transmission } from './lighting'
 
+it('keeps the sky reflection on the clearcoat when cabin lighting replaces the tube enamel', () => {
+  const glass = new T.MeshStandardMaterial({ envMap: new T.Texture() })
+  const enamel = new T.MeshPhysicalMaterial({
+    envMap: glass.envMap, map: new T.Texture(), normalMap: new T.Texture(),
+    clearcoat: 0.32, clearcoatRoughness: 0.22,
+  })
+  const tube = new T.Mesh(undefined, enamel)
+  cabinLighting(new T.Group().add(tube), glass)
+  expect(tube.material).not.toBe(enamel)
+  expect(tube.material.clearcoat).toBe(enamel.clearcoat)
+  expect(tube.material.clearcoatRoughness).toBe(enamel.clearcoatRoughness)
+  expect(tube.material.envMap).toBe(glass.envMap)
+  expect(tube.material.normalMap).toBe(enamel.normalMap)
+})
+
 it('through frosted glazing the direct beam falls faster than diffuse skylight', () => {
   const weather = new Atmosphere()
   const clear = transmission(weather)

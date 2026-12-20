@@ -181,10 +181,21 @@ function cowl(body: T.Group, m: Finishes) {
     }
     // Mirroring X reverses the winding. Both skins must face outward for
     // the back-face shadow pass.
-    loft(body, paint, sections.length, profile.length, (i, column) => {
-      const j = s < 0 ? profile.length - 1 - column : column
+    const columnOf = (j: number) => s < 0 ? profile.length - 1 - j : j
+    const skin = loft(body, paint, sections.length, profile.length, (i, column) => {
+      const j = columnOf(column)
       return [...point(i, j), u(sections[i][0]), v(j)]
     })
+    // The paint has two UV islands, but the crown and chin are continuous
+    // metal. Use the same longitudinal tangent on both sides of each join
+    // so the reflected sky crosses the nose without a centreline crease.
+    for (const j of [0, profile.length - 1])
+      for (let i = 0; i < sections.length; i++) {
+        const [, ay, az] = point(Math.max(0, i - 1), j)
+        const [, by, bz] = point(Math.min(sections.length - 1, i + 1), j)
+        const scale = (j === 0 ? 1 : -1) / Math.hypot(by - ay, bz - az)
+        skin.geometry.attributes.normal.setXYZ(i * profile.length + columnOf(j), 0, (bz - az) * scale, (ay - by) * scale)
+      }
     loft(body, m.yellow, 2, profile.length, (i, j) => {
       const [x, y, z] = point(sections.length - 1, j)
       return [i * x, y, z, i, v(j)]

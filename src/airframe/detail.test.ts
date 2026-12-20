@@ -95,6 +95,20 @@ function checkSkin(root: T.Group) {
   }
   for (const s of [-1, 1]) {
     normalAt(new T.Vector3(s * 0.405, -0.08, 0.02), new T.Vector3(s, 0, 0))
+    // Look between the brace and post, just below the header bolts. Mirroring
+    // a one-sided plate used to leave the starboard fasteners hanging in air.
+    const normal = new T.Vector3(0, -0.028, 0.053).normalize()
+    const surface = new T.Vector3(s * 0.365, 0.968, -0.561)
+    const origin = root.localToWorld(surface.addScaledVector(normal, 0.012))
+    const direction = normal.clone().negate().transformDirection(root.matrixWorld)
+    const plate = new T.Raycaster(origin, direction, 0, 0.015).intersectObject(root)[0]
+    expect(plate, `header plate on side ${s}`).toBeDefined()
+    expect(plate.face!.normal.dot(normal)).toBeGreaterThan(0.99)
+    // Both halves of the top cowl reflect the same sky across the crown.
+    const overNose = root.localToWorld(new T.Vector3(s * 0.0005, 0.36, -1.46))
+    const down = new T.Vector3(0, -1, 0).transformDirection(root.matrixWorld)
+    const crown = new T.Raycaster(overNose, down, 0, 0.05).intersectObject(root)[0]
+    expect(Math.abs(crown.normal!.x)).toBeLessThan(0.001)
     for (const side of [-1, 1]) {
       const { y, z } = section(2.2, 0.36, side)
       normalAt(new T.Vector3(s * 2.2, y, z), new T.Vector3(0, side, 0))

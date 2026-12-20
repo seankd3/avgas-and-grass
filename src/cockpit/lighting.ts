@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import {
   abs,
   cameraViewMatrix,
@@ -43,8 +43,15 @@ export function transmission(w: Pick<Atmosphere, 'icing' | 'slush' | 'film' | 'c
   }
 }
 
-function upgradeToStandardNode(src: T.MeshStandardMaterial): MeshStandardNodeMaterial {
-  const dst = new MeshStandardNodeMaterial()
+function cabinMaterial(src: T.MeshStandardMaterial): MeshStandardNodeMaterial {
+  // The enamel reflects a narrow strip of sky over a much rougher base.
+  // Keep that second lobe on painted steel without adding it to the panel.
+  const dst = src instanceof T.MeshPhysicalMaterial && src.clearcoat > 0
+    ? new MeshPhysicalNodeMaterial({
+        clearcoat: src.clearcoat,
+        clearcoatRoughness: src.clearcoatRoughness,
+      })
+    : new MeshStandardNodeMaterial()
   dst.name = src.name
   dst.color.copy(src.color)
   dst.roughness = src.roughness
@@ -106,7 +113,7 @@ export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
   for (const { mesh, index, src } of meshesToSwap) {
     let dst = upgraded.get(src)
     if (!dst) {
-      dst = upgradeToStandardNode(src)
+      dst = cabinMaterial(src)
       const isPane = src === glass
       const isLens = src.name === 'Instrument cover'
       if (isPane || isLens || src.emissive.getHex() !== 0) {

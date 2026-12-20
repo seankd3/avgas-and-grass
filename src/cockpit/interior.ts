@@ -263,6 +263,42 @@ function mapPocket(fixed: T.Group, m: Finishes) {
   rod(fixed, m.red, [0.333, 0.208, 0.106], [0.333, 0.217, 0.108], 0.005)
 }
 
+// Form the two gussets in the plane of the screen. Extruding the mirrored
+// outlines gives both plates an inward face and a narrow rolled edge.
+function headerGusset(fixed: T.Group, m: Finishes, s: number) {
+  const plate = group(fixed, 0, 0.99, -0.552)
+  plate.rotation.x = Math.atan2(0.028, 0.053)
+  const outline = new T.Shape()
+  outline.moveTo(s * 0.313, 0.016)
+  outline.lineTo(s * 0.385, 0.016).quadraticCurveTo(s * 0.39, 0.016, s * 0.39, 0.011)
+  outline.lineTo(s * 0.39, -0.038).quadraticCurveTo(s * 0.39, -0.044, s * 0.384, -0.044)
+  outline.lineTo(s * 0.34, -0.044).quadraticCurveTo(s * 0.335, -0.044, s * 0.333, -0.039)
+  outline.lineTo(s * 0.309, 0.01).quadraticCurveTo(s * 0.306, 0.016, s * 0.313, 0.016)
+  const skin = new T.ExtrudeGeometry(outline, {
+    curveSegments: 2, depth: 0.0016, bevelSegments: 1, bevelSize: 0.001, bevelThickness: 0.0008,
+  })
+  // Reuse the brace enamel at millimetre scale, with a different patch
+  // of the finish on each side. ExtrudeGeometry uses metres for UVs.
+  const { position, uv } = skin.attributes
+  for (let i = 0; i < position.count; i++)
+    uv.setXY(i, (s * position.getX(i) - 0.3) * 10, 0.5 + s * 0.18 + position.getY(i) * 2.5)
+  mesh(plate, skin, m.frame)
+
+  // Seat the hex heads square to the plate, with a bevel to pick up the sky.
+  const washer = new T.LatheGeometry([
+    new T.Vector2(0.007, 0.002), new T.Vector2(0.0066, 0.0032), new T.Vector2(0.004, 0.0034),
+  ], 12).rotateX(Math.PI / 2)
+  const head = new T.LatheGeometry([
+    new T.Vector2(0.005, 0.0032), new T.Vector2(0.005, 0.006),
+    new T.Vector2(0.0042, 0.0068), new T.Vector2(0, 0.0068),
+  ], 6).rotateX(Math.PI / 2).toNonIndexed()
+  head.computeVertexNormals()
+  for (const dx of [0.338, 0.375]) {
+    mesh(plate, washer, m.rim, s * dx)
+    mesh(plate, head, m.metal, s * dx).rotation.z = s * dx * 11
+  }
+}
+
 function glazing(fixed: T.Group, m: Finishes, label: Placard) {
   const header = (s: number): Point => [s * 0.397, 1.014, -0.563]
   const post = (s: number): Point => [s * 0.397, 0.329, -0.92]
@@ -302,13 +338,18 @@ function glazing(fixed: T.Group, m: Finishes, label: Placard) {
       foot: Point = [s * 0.024, 0.43, -0.841]
     // Clock the enamel around each tube independently so the wear and
     // scratches don't form a mirrored pattern across the windscreen.
-    rod(fixed, m.frame, foot, top, 0.0105, 0.0105, 14).rotateY(s * 1.28)
-    const along = (t: number) => new T.Vector3(...foot).lerp(new T.Vector3(...top), t).toArray()
+    const brace = rod(fixed, m.frame, foot, top, 0.0105, 0.0105, 14).rotateY(s * 1.28)
+    const length = new T.Vector3(...foot).distanceTo(new T.Vector3(...top))
+    // The tube fills each sleeve. Share its axis and omit hidden end caps.
+    function band(material: T.Material, t: number, width: number, r0: number, r1: number) {
+      const ring = new T.CylinderGeometry(r1, r0, width * length, 14, 1, true)
+      mesh(brace, ring, material, 0, (t + width * 0.5 - 0.5) * length)
+    }
     for (const t of [0.05, 0.935]) {
-      rod(fixed, m.rim, along(t), along(t + 0.032), 0.0125, 0.0125, 14)
+      band(m.rim, t, 0.032, 0.0125, 0.0125)
       // Burnished edges at the shoulders of the reinforcement sleeves.
-      rod(fixed, m.metal, along(t - 0.003), along(t), 0.0105, 0.0126, 14)
-      rod(fixed, m.metal, along(t + 0.032), along(t + 0.035), 0.0126, 0.0105, 14)
+      band(m.metal, t - 0.003, 0.003, 0.0105, 0.0125)
+      band(m.metal, t + 0.032, 0.003, 0.0125, 0.0105)
     }
     sheet(fixed, m.glass, post(s), [x, 0.327, 0.36], [x, 1.014, 0.36], header(s))
     sheet(fixed, m.glass, [x, 0.327, 0.36], [x, 0.346, 0.84], [x, 1.014, 0.84], [x, 1.014, 0.36])
@@ -359,16 +400,7 @@ function glazing(fixed: T.Group, m: Finishes, label: Placard) {
       const v = new T.Vector3(...top).lerp(new T.Vector3(...foot), t + 0.004)
       rod(fixed, m.frame, u.toArray(), v.toArray(), 0.0124, 0.011, 14)
     }
-    sheet(
-      fixed,
-      m.rim,
-      [s * 0.303, 1.004, -0.542],
-      [s * 0.389, 1.004, -0.542],
-      [s * 0.389, 0.951, -0.57],
-      [s * 0.342, 0.951, -0.57],
-    )
-    for (const dx of [0.338, 0.375])
-      rod(fixed, m.metal, [s * dx, 0.99, -0.557], [s * dx, 0.99, -0.545], 0.005, 0.005, 6)
+    headerGusset(fixed, m, s)
     // Tank outlet fittings and protected glass fuel sight tube.
     const z = sightZ
     box(fixed, m.rim, s * 0.376, 0.903, z, 0.034, 0.206, 0.066)

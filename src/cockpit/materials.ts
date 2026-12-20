@@ -163,8 +163,8 @@ function plexiglass(envMap: T.Texture) {
 
 // Smooth value noise that tiles across the map, in -1..1.
 function field(rand: () => number, cells: number) {
-  const g = Array.from({ length: cells * cells }, () => rand() * 2 - 1)
-  const at = (i: number, j: number) => g[(i % cells) + (j % cells) * cells]
+  const g = new Float64Array(cells * cells)
+  for (let i = 0; i < g.length; i++) g[i] = rand() * 2 - 1
   return (u: number, v: number) => {
     const x = u * cells,
       y = v * cells,
@@ -172,8 +172,13 @@ function field(rand: () => number, cells: number) {
       j = Math.floor(y)
     const sx = (x - i) ** 2 * (3 - 2 * (x - i)),
       sy = (y - j) ** 2 * (3 - 2 * (y - j))
-    const top = at(i, j) + (at(i + 1, j) - at(i, j)) * sx
-    return top + (at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * sx - top) * sy
+    // Both linings sample [0, 1), so only the right and lower neighbours can wrap.
+    const right = i + 1 === cells ? 0 : i + 1
+    const row = j * cells
+    const next = j + 1 === cells ? 0 : row + cells
+    const top = g[row + i] + (g[row + right] - g[row + i]) * sx
+    const bottom = g[next + i] + (g[next + right] - g[next + i]) * sx
+    return top + (bottom - top) * sy
   }
 }
 
@@ -189,13 +194,16 @@ function vinylLining(c: CanvasRenderingContext2D, rand: () => number) {
     mottle = field(rand, 19),
     pebble = field(rand, 170)
   const image = c.createImageData(512, 512)
+  const pixels = image.data
   for (let y = 0; y < 512; y++)
     for (let x = 0; x < 512; x++) {
       const u = x / 512,
         v = y / 512
       const edge = Math.min(u, v, 1 - u, 1 - v)
       const value = 197 + 10 * broad(u, v) + 5 * mottle(u, v) + 5 * pebble(u, v) + (rand() - 0.5) * 4 + 12 * Math.exp(-edge * 16)
-      image.data.set([value, value, value, 255], 4 * (512 * y + x))
+      const k = 4 * (512 * y + x)
+      pixels[k] = pixels[k + 1] = pixels[k + 2] = value
+      pixels[k + 3] = 255
     }
   c.putImageData(image, 0, 0)
   // Soft creases: a dark fold with a faint lit lip beside it.
@@ -261,19 +269,30 @@ export const stringerHeights = [-0.145, 0.112] as const
 function clothLining(c: CanvasRenderingContext2D, rand: () => number) {
   const broad = field(rand, 6),
     slub = field(rand, 64)
+  // The scalloped edge repeats every lace. Evaluate one span per row.
+  const sag = new Float64Array(32)
+  const scallop = new Float64Array(32)
+  for (let x = 0; x < 32; x++) sag[x] = Math.abs(Math.sin((Math.PI * (x - 16)) / 32))
   const image = c.createImageData(512, 512)
-  for (let y = 0; y < 512; y++)
+  const pixels = image.data
+  for (let y = 0; y < 512; y++) {
+    for (let x = 0; x < 32; x++) {
+      const reach = 5 + 9 * sag[x]
+      scallop[x] = -13 * sag[x] * (Math.exp(-y / reach) + Math.exp(-(511 - y) / reach))
+    }
     for (let x = 0; x < 512; x++) {
       const u = x / 512,
         v = y / 512
       const edge = Math.min(u, v, 1 - u, 1 - v)
-      const sag = Math.abs(Math.sin((Math.PI * (x - 16)) / 32))
-      const scallop = -13 * sag * (Math.exp(-y / (5 + 9 * sag)) + Math.exp(-(511 - y) / (5 + 9 * sag)))
       const thread = ((x ^ y) & 1 ? 2.5 : -2.5) + ((y >> 1) & 1 ? 1.5 : -1.5)
       const value =
-        168 + 9 * (1 - v) ** 2 + 6 * broad(u, v) + 3 * slub(u, v) + thread + (rand() - 0.5) * 6 + scallop - 34 * Math.exp(-edge * 28)
-      image.data.set([value, value, value, 255], 4 * (512 * y + x))
+        168 + 9 * (1 - v) ** 2 + 6 * broad(u, v) + 3 * slub(u, v) + thread +
+        (rand() - 0.5) * 6 + scallop[x & 31] - 34 * Math.exp(-edge * 28)
+      const k = 4 * (512 * y + x)
+      pixels[k] = pixels[k + 1] = pixels[k + 2] = value
+      pixels[k + 3] = 255
     }
+  }
   c.putImageData(image, 0, 0)
   const line = (color: string | CanvasGradient, width: number, points: number[]) => {
     c.strokeStyle = color

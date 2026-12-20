@@ -1,6 +1,6 @@
 import * as T from 'three'
-import { expect, it } from 'vitest'
-import { normalMapFromCanvas } from './materials'
+import { expect, it, vi } from 'vitest'
+import { materials, normalMapFromCanvas } from './materials'
 
 function context(width: number, height: number, data: Uint8ClampedArray) {
   return { canvas: { width, height }, getImageData: () => ({ data }) } as unknown as CanvasRenderingContext2D
@@ -50,4 +50,35 @@ it('keeps the tiny luminance difference that decides the center normal byte', ()
   const data = new Uint8ClampedArray([128, 128, 128, 255, 0, 0, 0, 255, 121, 117, 203, 255])
   const map = normalMapFromCanvas(context(3, 1, data), 1.03, false, undefined, -1)
   expect(map.image.data!.slice(4, 8)).toEqual(new Uint8Array([127, 128, 255, 255]))
+})
+
+it('preserves the seeded vinyl and cloth bytes before the canvas draws wear and stitching', async () => {
+  // Capture ImageData at the canvas boundary, before platform-specific path rasterization.
+  const bases = new Map<object, ImageData>()
+  vi.stubGlobal('document', {
+    createElement() {
+      const canvas = { width: 0, height: 0, getContext: () => ctx }
+      const createImageData = (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) })
+      const ctx: object = new Proxy({
+        canvas, createImageData,
+        getImageData: () => createImageData(canvas.width, canvas.height),
+        putImageData(image: ImageData) { bases.set(canvas, image) },
+      }, { get: (o, k) => Reflect.get(o, k) ?? (() => ({ addColorStop() {} })) })
+      return canvas
+    },
+  })
+  try {
+    const { seat, fabric } = materials()
+    async function digest(map: T.Texture) {
+      const canvas = map.image as HTMLCanvasElement
+      expect([canvas.width, canvas.height]).toEqual([512, 512])
+      const data = bases.get(canvas)!.data
+      const bytes = await crypto.subtle.digest('SHA-256', data)
+      return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('')
+    }
+    expect(await digest(seat.map!)).toBe('85d02ebe56cf77bf9a1a534ef7a6ec35e5e9ab07be696e2028b28959f3768f1c')
+    expect(await digest(fabric.map!)).toBe('4d4e3c630741a15be57568849aeebb02aa77df0090e39bde2eff6a67b6f00c8e')
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

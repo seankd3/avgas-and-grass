@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { createPipeline, defaultQuality, quality } from './index'
 import { createFrameQueue, setNativeResolution } from './gpu'
 import { depthRow } from './reflection'
-import { batchCasters, casterLayer, configureShadow, snapSun } from './shadows'
+import { batchCasters, casterLayer, configureShadow, earlyZLayer, snapSun } from './shadows'
 import { plotCache, treeIndex } from './plots'
 import { packPart, unpackPart } from './geometry'
 
@@ -330,6 +330,12 @@ it('preserves the mask and draws the cabin in native HDR before a single display
 
 it('precompile warms exterior, cockpit and post targets and restores scene layers', async () => {
   const calls: string[] = []
+  const prop = new T.Object3D()
+  const exhaust = new T.Object3D()
+  prop.visible = exhaust.visible = false
+  prop.userData.precompile = 'both'
+  exhaust.userData.precompile = 'exterior'
+  let rejectMask = false
   let target: unknown = null
   const renderer = {
     outputColorSpace: '',
@@ -349,6 +355,16 @@ it('precompile warms exterior, cockpit and post targets and restores scene layer
       if (obj instanceof T.Scene) {
         expect(obj.children).toBe(scene.children)
         expect(obj === scene).toBe(!lens.layers.isEnabled(1))
+        expect(prop.visible).toBe(true)
+        expect(exhaust.visible).toBe(lens.layers.isEnabled(0))
+        if (lens.layers.isEnabled(earlyZLayer)) {
+          expect(scene.overrideMaterial?.colorWrite).toBe(false)
+          expect(renderer.shadowMap.enabled).toBe(false)
+          if (rejectMask) throw new Error('mask compilation failed')
+        } else {
+          expect(scene.overrideMaterial).toBeNull()
+          expect(renderer.shadowMap.enabled).toBe(true)
+        }
       }
       calls.push(target ? 'rt' : 'null')
     },
@@ -356,6 +372,7 @@ it('precompile warms exterior, cockpit and post targets and restores scene layer
   const scene = new T.Scene()
   const aircraft = new T.Group()
   const rig = new T.Group()
+  aircraft.add(prop, exhaust)
   scene.add(aircraft, rig)
   const sun = new T.DirectionalLight()
   scene.add(sun, sun.target)
@@ -366,7 +383,16 @@ it('precompile warms exterior, cockpit and post targets and restores scene layer
   const origMask = camera.layers.mask
   const origSunMask = sun.layers.mask
   await pipeline.precompile(camera)
-  expect(calls).toEqual(['rt', 'rt', 'rt', 'rt', 'rt', 'null'])
+  expect(calls).toEqual(['rt', 'rt', 'rt', 'rt', 'rt', 'rt', 'null'])
+  expect(prop.visible).toBe(false)
+  expect(exhaust.visible).toBe(false)
+  rejectMask = true
+  await expect(pipeline.precompile(camera)).rejects.toThrow('mask compilation failed')
+  expect(prop.visible).toBe(false)
+  expect(exhaust.visible).toBe(false)
+  expect(scene.overrideMaterial).toBeNull()
+  expect(renderer.shadowMap.enabled).toBe(true)
+  expect(target).toBeNull()
   expect(camera.layers.mask).toBe(origMask)
   expect(sun.layers.mask).toBe(origSunMask)
   expect(aircraft.layers.mask).toBe(1)

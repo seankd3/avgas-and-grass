@@ -518,6 +518,9 @@ export function createPipeline(
     const target = renderer.getRenderTarget()
     const background = scene.background
     const nearVisible = nearSun.visible
+    const override = scene.overrideMaterial
+    const shadows = renderer.shadowMap.enabled
+    const hidden: T.Object3D[] = []
     const outside = camera.clone()
     outside.position.set(0, 3, 14).applyQuaternion(aircraft.quaternion).add(aircraft.position)
     outside.lookAt(aircraft.position)
@@ -526,10 +529,18 @@ export function createPipeline(
       renderer.setRenderTarget(post?.world ?? null)
       nearSun.visible = false
       onStage?.('Preparing the valley…')
+      // The parked aircraft has no prop blur, exhaust or running lights.
+      // Compile these variants before the first throttle or view change.
+      aircraft.traverse((o) => {
+        if (!o.visible && o.userData.precompile) {
+          hidden.push(o)
+          o.visible = true
+        }
+      })
       await renderer.compileAsync(scene, outside)
       onStage?.('Lighting the cockpit…')
+      for (const o of hidden) o.visible = o.userData.precompile === 'both'
       aircraft.traverse(moveToCabin)
-      nearSun.visible = true
       scene.background = null
       lens.position.set(0, 0.795, -0.088).applyQuaternion(aircraft.quaternion).add(aircraft.position)
       lens.quaternion.copy(aircraft.quaternion)
@@ -538,11 +549,23 @@ export function createPipeline(
       lens.fov = 96
       lens.near = 0.012
       lens.far = 8
-      lens.layers.set(cabin)
       lens.updateProjectionMatrix()
       scene.updateMatrixWorld()
+      if (post) {
+        lens.layers.set(earlyZLayer)
+        scene.overrideMaterial = depthMaskMat
+        renderer.shadowMap.enabled = false
+        await renderer.compileAsync(scene, lens)
+        scene.overrideMaterial = override
+        renderer.shadowMap.enabled = shadows
+      }
+      nearSun.visible = true
+      lens.layers.set(cabin)
       await renderer.compileAsync(cabinScene, lens)
     } finally {
+      for (const o of hidden) o.visible = false
+      scene.overrideMaterial = override
+      renderer.shadowMap.enabled = shadows
       for (let i = 0; i < nodes.length; i++) nodes[i].layers.mask = masks[i]
       nodes.length = masks.length = 0
       nearSun.visible = nearVisible

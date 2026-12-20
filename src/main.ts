@@ -2184,8 +2184,17 @@ if (!carried.scene) {
 // Release consumed HMR carry-over references so replaced worlds, scenes,
 // physics worlds, and snapshots are not pinned in import.meta.hot.data.
 for (const key of Object.keys(carried)) delete (carried as Record<string, unknown>)[key]
-visible('loading', false)
-raf = requestAnimationFrame(frame)
+// Keep the loading screen over the canvas until the first draw is submitted.
+// A cold WebGPU pipeline can take several refreshes to build on the first frame.
+raf = requestAnimationFrame((now) => {
+  try {
+    frame(now)
+    visible('loading', false)
+  } catch (error) {
+    $('loading').textContent = 'The first frame failed to render. Restart the game to retry.'
+    throw error
+  }
+})
 if (live && import.meta.hot) {
   const hot = import.meta.hot
   hot.on('vite:beforeFullReload', saveForReload)

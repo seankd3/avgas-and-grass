@@ -62,6 +62,8 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
     shell.visible = false
     glow.position.copy(at)
     glow.visible = false
+    glow.userData.precompile = 'exterior'
+    shell.userData.precompile = 'exterior'
     fixtures.add(shell, glow)
     lenses.push({ shell: material, shellMesh: shell, glow, size, key })
   }

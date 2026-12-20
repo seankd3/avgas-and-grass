@@ -48,9 +48,11 @@ export function rotation(root: T.Group) {
   const material = new MeshBasicNodeMaterial({
     fog: true,
     side: T.DoubleSide,
+    forceSinglePass: true,
     transparent: true,
     depthWrite: false,
   })
+  disc.userData.precompile = 'both'
   material.userData.uniforms = {
     cabin: uCabin,
     phase: uPhase,
@@ -96,6 +98,7 @@ export function rotation(root: T.Group) {
     blades!.visible = rpm < 455
   }
   function dispose() {
+    delete disc!.userData.precompile
     setSurfaceMaterial(disc!, original)
     material.dispose()
   }
@@ -113,6 +116,7 @@ export function heat(root: T.Group, field: T.Texture) {
     transparent: true,
     depthWrite: false,
     side: T.DoubleSide,
+    forceSinglePass: true,
     fog: true,
   })
 
@@ -135,6 +139,7 @@ export function heat(root: T.Group, field: T.Texture) {
   mesh.position.copy(outlet).add(new T.Vector3(0.13, -0.16, 0.72))
   mesh.rotation.set(0.2, -1.4, 0, 'YXZ')
   mesh.raycast = () => {}
+  mesh.userData.precompile = 'exterior'
   mesh.visible = false
   root.add(mesh)
 

@@ -2,6 +2,7 @@ import * as T from 'three'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as land from '../../land'
 import * as habitat from '../ecology'
+import { canopyLift } from '../patch'
 import { stream } from '../tiles'
 import { weather } from '../weather'
 import {
@@ -162,6 +163,28 @@ it('skips surveying groves on distant 2048 m tiles outside the visibility prefet
   expect(totalRoots).toBeLessThan(7000)
 })
 
+// Check the actual active indices, including the hanging edge skirts and both
+// extremes of the canopy shader, before and after the camera changes LOD.
+function checkTerrainBounds(scene: T.Scene, material: T.Material) {
+  const vertex = new T.Vector3()
+  let closestRadius = Infinity
+  for (const mesh of scene.children) {
+    if (!(mesh instanceof T.Mesh) || !mesh.visible || mesh.material !== material) continue
+    const g = mesh.geometry as T.BufferGeometry
+    const sphere = g.boundingSphere!
+    const pos = g.getAttribute('position')
+    const indices = g.getIndex()!
+    closestRadius = Math.min(closestRadius, sphere.radius)
+    for (let i = 0; i < g.drawRange.count; i++) {
+      vertex.fromBufferAttribute(pos, indices.getX(i))
+      // The endpoint farther from the centre bounds the whole vertical segment.
+      if (vertex.y + canopyLift / 2 >= sphere.center.y) vertex.y += canopyLift
+      if (!sphere.containsPoint(vertex)) throw new Error('Terrain escapes its culling sphere at ' + vertex.toArray())
+    }
+  }
+  expect(closestRadius).toBeLessThan(1000)
+}
+
 it('streams groves forward even when synchronous updates exceed the frame budget', () => {
   const scene = new T.Scene()
   const mat = new T.MeshLambertMaterial()
@@ -192,6 +215,7 @@ it('streams groves forward even when synchronous updates exceed the frame budget
     }
     return found
   }
+  checkTerrainBounds(scene, mat)
   expect(countBefore()).toBe(0)
   expect(update.pendingTiles()).toBe(0)
   expect(update.pendingGroves()).toBe(0)
@@ -206,6 +230,7 @@ it('streams groves forward even when synchronous updates exceed the frame budget
   expect(countBefore()).toBeGreaterThan(0)
   stepMs = 0
   update(target)
+  checkTerrainBounds(scene, mat)
   expect(update.pendingTiles()).toBe(0)
   expect(update.pendingGroves()).toBe(0)
   mat.dispose()

@@ -8,7 +8,7 @@ import { crestIndices } from './alpine/crest'
 import { fixedTilePool, mergedGeometryPool, type FixedTileHandle, type MergedChunk } from './geometryPool'
 import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
-import { cells, count as patchVerts, patchIndices, row } from './patch'
+import { canopyLift, cells, count as patchVerts, patchIndices, row } from './patch'
 import {
   applyRaisedStitch,
   mixedShore,
@@ -24,6 +24,7 @@ import type { FinishedTile, Packed } from './tiles.worker'
 export { terrainPatch as patch } from './perimeter'
 
 const patchIndicesCount = (cells * cells + cells * 4) * 6
+const closeBucketSize = 512
 const fineBucketSize = 2048
 const coarseBucketSize = 8192
 const terrainAttrs = [
@@ -38,8 +39,32 @@ type TerrainPool = ReturnType<typeof fixedTilePool>
 type TerrainBucket = {
   pool: TerrainPool
   depth?: T.Mesh
+  sphere: T.Sphere
+  span: number
+  minY: number
+  maxY: number
   cx: number
   cz: number
+}
+
+// A nearby patch only spans a few metres of relief on the valley floor.
+// Including the whole mountain height there would defeat frustum culling.
+// Expand monotonically so old and new LODs are safe during transitions.
+function includeHeights(bucket: TerrainBucket, positions: Float32Array) {
+  let low = bucket.minY, high = bucket.maxY
+  for (let i = 1; i < positions.length; i += 3) {
+    const y = positions[i]
+    if (y < low) low = y
+    if (y > high) high = y
+  }
+  if (low === bucket.minY && high === bucket.maxY) return
+  bucket.minY = low
+  bucket.maxY = high
+  // Allow the vertex shader to raise forested ground at a distance.
+  high += canopyLift
+  bucket.sphere.center.y = (low + high) * 0.5
+  // A centimetre covers float rounding at the corners of the outermost tiles.
+  bucket.sphere.radius = Math.hypot(bucket.span, bucket.span, high - low) * 0.5 + 0.01
 }
 type TerrainEntry = {
   bucketKey: number
@@ -83,22 +108,18 @@ export function stream(
 ) {
   const terrainBuckets = new Map<number, TerrainBucket>()
   const dirtyTerrainBuckets = new Set<number>()
-  function terrainBucket(x: number, z: number, size: number) {
-    const fine = size <= 1024
-    const span = fine ? fineBucketSize : coarseBucketSize
+  function terrainBucket(x: number, z: number, size: number, positions: Float32Array) {
+    const tier = size <= 128 ? 0 : size <= 1024 ? 1 : 2
+    const span = tier === 0 ? closeBucketSize : tier === 1 ? fineBucketSize : coarseBucketSize
     const bx = Math.floor(x / span)
     const bz = Math.floor(z / span)
-    const key = ((bx * 4096 + bz) * 2) + (fine ? 1 : 0)
+    const key = (bx * 4096 + bz) * 3 + tier
     let bucket = terrainBuckets.get(key)
     if (!bucket) {
-      const half = span * 0.5
       const cx = (bx + 0.5) * span
       const cz = (bz + 0.5) * span
-      const sphere = new T.Sphere(
-        new T.Vector3(cx, 800, cz),
-        Math.hypot(half, half, 2600),
-      )
-      const pool = fixedTilePool(material, patchVerts, patchIndicesCount, terrainAttrs, fine ? 32 : 16, sphere)
+      const sphere = new T.Sphere(new T.Vector3(cx, 0, cz))
+      const pool = fixedTilePool(material, patchVerts, patchIndicesCount, terrainAttrs, 16, sphere)
       pool.mesh.receiveShadow = true
       pool.mesh.renderOrder = 1
       pool.mesh.layers.enable(reflectLayer)
@@ -109,9 +130,10 @@ export function stream(
         pool.mesh.add(depth)
       }
       scene.add(pool.mesh)
-      bucket = { pool, cx, cz, depth }
+      bucket = { pool, cx, cz, depth, sphere, span, minY: Infinity, maxY: -Infinity }
       terrainBuckets.set(key, bucket)
     }
+    includeHeights(bucket, positions)
     return { key, pool: bucket.pool }
   }
 
@@ -275,6 +297,7 @@ export function stream(
       const before = posAttr.version
       step(amount)
       if (posAttr.version !== before) {
+        includeHeights(terrainBuckets.get(child.bucketKey)!, posBuf)
         child.pool.writeAttr(child.handle, 'position', posBuf)
         child.pool.writeAttr(child.handle, 'normal', normBuf)
       }
@@ -392,7 +415,7 @@ export function stream(
     if (submerged) {
       t.land = null
     } else {
-      const { key, pool } = terrainBucket(t.x, t.z, t.size)
+      const { key, pool } = terrainBucket(t.x, t.z, t.size, landArrays.position)
       t.land = { bucketKey: key, pool, handle: pool.add(landArrays, localIndices, visible) }
       dirtyTerrainBuckets.add(key)
     }

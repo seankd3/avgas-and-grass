@@ -38,7 +38,7 @@ import {
   vec4,
 } from 'three/tsl'
 import { braidAxis, braidMouth, braids } from '../land'
-import { cells } from '../env/patch'
+import { canopyLift, cells } from '../env/patch'
 import { rootSize } from '../env/alpine/horizon'
 import { shadeSpan } from '../env/shade'
 import type { WeatherTSL } from './atmosphere'
@@ -297,7 +297,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     const grove = attribute('grove', 'vec4')
     const biome = attribute('biome', 'vec4')
     const distant = smoothstep(float(350), float(980), length(cameraPosition.sub(pos)))
-    pos.y.addAssign(distant.mul(biome.z).mul(float(11).add(min(float(0), grove.x).mul(8))))
+    pos.y.addAssign(distant.mul(biome.z).mul(float(canopyLift).add(min(float(0), grove.x).mul(8))))
     return pos
   })
   const depth = new MeshBasicNodeMaterial({ fog: false, colorWrite: false })

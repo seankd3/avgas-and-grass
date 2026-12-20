@@ -173,7 +173,7 @@ export function createSkyDomeMaterial(wx: WeatherTSL) {
       const c = skyCloudTex.sample(screenUV).level(float(0))
       outCol.assign(skyCol.mul(c.a).add(c.rgb))
     }).Else(() => {
-      const fogged = wx.integrateSurfaceAir(skyCol, d, float(26000), float(0))
+      const fogged = wx.integrateSurfaceAir(skyCol, d, float(26000))
       outCol.assign(fogged.rgb)
       If(useCloudMap.greaterThan(float(0.5)), () => {
         // Meet the reflected ray at the cloud deck, then look up that

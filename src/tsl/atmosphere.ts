@@ -157,6 +157,7 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
   const nearSunRadiance = uniform(new T.Color(3, 3, 3))
   const solarScale = uniform(0)
   const air = uniform(new T.Color(0xa5bbcd))
+  const airColumn = uniform(new T.Vector4(0.157, 0.227, 0.323, 0))
   const deck = uniform(new T.Vector4(1200, 500, 0.3, 0))
   const haze = uniform(new T.Vector4(0, 0, 0, 0))
   const drift = uniform(new T.Vector2(0, 0))
@@ -196,7 +197,9 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
   // back to the ordinary direct light as the sun clears the horizon.
   const highLight = (height: FloatNode) => {
     const dip = max(float(0), height).mul(2 / 6371000).sqrt()
-    const limb = smoothstep(float(-0.013), float(0.012), solar.y.add(dip))
+    // The upper limb of the refracted disc and forward-scattered light
+    // reach the snow a few minutes before the centre clears the ridge.
+    const limb = smoothstep(float(-0.016), float(0.008), solar.y.add(dip))
     const altitude = smoothstep(float(300), float(1550), height)
     return limb.mul(altitude).mul(float(1).sub(smoothstep(float(-0.008), float(0.067), sun.y)))
       .mul(float(1).sub(haze.w))
@@ -292,9 +295,14 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
     return out
   })
 
-  const wxClearAir = Fn(([eyeY, limit, slope]: [FloatNode, FloatNode, FloatNode]) => {
-    const height = max(eyeY.add(slope.mul(limit)), float(0))
-    const airFactor = exp(limit.negate().mul(float(0.000099)).mul(exp(height.negate().mul(float(0.00042)))))
+  const wxClearAir = Fn(([eyeY, limit, slope, layer]: [FloatNode, FloatNode, FloatNode, FloatNode]) => {
+    // Mean height along the sightline. Looking down from a pass and up
+    // from the valley now measure the same column. The thinner, low layer
+    // falls off with height squared and leaves the upper ridges clear.
+    const height = abs(eyeY).add(abs(eyeY.add(slope.mul(limit)))).mul(0.5)
+    const lift = height.mul(0.004).add(1)
+    const density = exp(height.mul(-0.00042)).add(layer.div(lift.mul(lift)))
+    const airFactor = exp(limit.mul(-0.000099).mul(density))
     return airFactor.mul(float(1).sub(smoothstep(float(19000), float(23500), limit)))
   }).setLayout({
     name: 'ggWxClearAir',
@@ -303,6 +311,7 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
       { name: 'eyeY', type: 'float' },
       { name: 'limit', type: 'float' },
       { name: 'slope', type: 'float' },
+      { name: 'layer', type: 'float' },
     ],
   })
 
@@ -345,8 +354,7 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
    * Unified surface aerial perspective, horizon scatter, dusk bounding, valley mist, and snow scud.
    * Returns vec4(finalRGB, transmittance).
    */
-  const integrateSurfaceAir = Fn(([surfaceIn, d, limit, isTerrain]: [Vec3Node, Vec3Node, FloatNode, FloatNode]) => {
-    const surface = surfaceIn.toVar()
+  const integrateSurfaceAir = Fn(([surface, d, limit]: [Vec3Node, Vec3Node, FloatNode]) => {
     const eye = cameraPosition.sub(vec3(drift.x, float(0), drift.y))
     const mu = max(float(0), dot(d, sun))
     // Upgraded dual-lobe Mie forward scatter (tight solar aureole + soft horizon wrap)
@@ -357,19 +365,18 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
     const rim = wxRim()
     const hazeCol = air.rgb.mul(vec3(0.75, 0.88, 1.08)).add(vec3(0.16, 0.115, 0.062).mul(sunward.add(aureole))).toVar()
     const aerial = wxAerial(cameraPosition.y, limit, d.y)
-    const clearAir = wxClearAir(cameraPosition.y, limit, d.y)
-    const clearTint = light.rgb.mul(vec3(0.157, 0.227, 0.323)).toVar()
+    const clearAir = wxClearAir(cameraPosition.y, limit, d.y, airColumn.w)
+    // Warm forward scatter towards the low sun. Rays looking down into
+    // the shaded forest miss most of the illuminated air along the ridge.
+    const horizon = clamp(d.y.mul(3.2).add(1), float(0.16), float(1))
+    const forward = mix(mu.mul(mu), sunward, float(0.72)).mul(airColumn.w).mul(horizon)
+    const clearTint = airColumn.rgb.add(vec3(0.302, 0.151, 0.058).mul(forward)).toVar()
 
-    If(limit.greaterThan(float(4000)).or(solar.y.lessThan(float(0.12)).and(limit.greaterThan(float(2500)))), () => {
+    // A single long fade to the directional sky. Clamping each channel
+    // to the horizon at 2.5-4 km darkened a band across the foothills.
+    If(limit.greaterThan(float(4000)), () => {
       const background = skyScatter(d).mul(gain)
       clearTint.assign(mix(clearTint, background, smoothstep(float(4000), float(21000), limit)))
-      const dusk = float(1).sub(smoothstep(float(0.015), float(0.12), solar.y)).mul(
-        smoothstep(float(2500), float(4000), limit),
-      )
-      clearTint.assign(mix(clearTint, min(clearTint, background), dusk))
-      If(isTerrain.greaterThan(float(0.5)), () => {
-        surface.assign(mix(surface, min(surface, background), dusk))
-      })
     })
 
     // Keep these factors independent. TSL evaluates scatter at its use site.
@@ -415,7 +422,7 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
     const clear = vec4(0, 0, 0, 1)
     const air = clear.toVar()
     If(dist.greaterThan(float(4)), () => {
-      const column = integrateSurfaceAir(vec3(0), ray.div(dist), dist, float(0))
+      const column = integrateSurfaceAir(vec3(0), ray.div(dist), dist)
       air.assign(mix(clear, column, smoothstep(float(4), float(9), dist)))
     })
     return air
@@ -428,14 +435,14 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
    * Stores `fogged` in a single `.toVar()` (and omits the debug branch unless requested)
    * so `integrateSurfaceAir` is never duplicated in generated WGSL.
    */
-  const createWorldFogNode = (isTerrain = false, debug = false) =>
+  const createWorldFogNode = (debug = false) =>
     Fn(() => {
       const ray = positionWorld.sub(cameraPosition)
       const dist = length(ray)
       const outColor = output.rgb.toVar()
       If(dist.greaterThan(float(4)), () => {
         const dir = ray.div(dist)
-        const fogged = integrateSurfaceAir(outColor, dir, dist, float(isTerrain ? 1 : 0)).toVar()
+        const fogged = integrateSurfaceAir(outColor, dir, dist).toVar()
         const blend = smoothstep(float(4), float(9), dist)
         const target = debug ? debugFog.greaterThan(float(0.5)).select(vec3(fogged.a), fogged.rgb) : fogged.rgb
         outColor.assign(mix(outColor, target, blend))
@@ -466,6 +473,7 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
       nearSunRadiance,
       solarScale,
       air,
+      airColumn,
       deck,
       haze,
       drift,

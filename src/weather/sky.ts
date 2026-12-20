@@ -36,7 +36,7 @@ export function skyDome(
 
   // First-principles WebGPU atmosphere: ONE fogNode for every fog:true material in the scene,
   // and ONE cloud-shadow colorNode on the sun directional light — zero onBeforeCompile hacks!
-  ;(scene as T.Scene & { fogNode?: unknown }).fogNode = wx.createWorldFogNode(false, debug)
+  ;(scene as T.Scene & { fogNode?: unknown }).fogNode = wx.createWorldFogNode(debug)
   ;(sun as T.DirectionalLight & { colorNode?: unknown }).colorNode = wx.uniforms.sunRadiance.mul(
     wx.cloudDirect(positionWorld),
   )
@@ -117,6 +117,19 @@ export function skyDome(
     u.sun.value.copy(clock.sun)
     u.sunRadiance.value.copy(sun.color).multiplyScalar(sun.intensity)
     u.solarScale.value = Math.min(1, (sun.intensity * sun.color.r) / 3)
+    // Cold air collects along the river on clear, still mornings and
+    // evenings. Keep this out of the cloud, shower and ice-fog profiles.
+    // RGB is skylight scattered into the view, W the valley layer strength.
+    const elevation = clock.sun.y
+    const lowSun = smooth(-0.135, -0.032, elevation) * (1 - smooth(0.018, 0.18, elevation))
+    const layer = lowSun * (1 - overcast) * (1 - smooth(2, 10, Math.hypot(c.wx, c.wz)))
+    const fill = u.light.value
+    u.airColumn.value.set(
+      fill.r * (0.157 + 0.027 * layer),
+      fill.g * (0.227 - 0.014 * layer),
+      fill.b * (0.323 - 0.090 * layer),
+      layer,
+    )
     u.air.value.copy(tint)
     u.deck.value.set(c.base, c.depth, c.cover, smooth(0.56, 0.91, c.cover))
     u.haze.value.set(Math.max(0, 2.3 / c.range - 0.00039), c.mist, atmosphere.wetness, overcast)

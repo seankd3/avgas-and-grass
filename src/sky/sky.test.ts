@@ -71,6 +71,59 @@ it('reddens the direct beam, keeps blue skylight and publishes complete scatteri
   sky.map.dispose()
 })
 
+it('moves the direct beam between diffuse sky updates at both edges of the day', () => {
+  for (const hour of [31.18, 44.7]) {
+    const sky = skyRadiance(), clock = new SkyClock(hour)
+    sky.update(clock.sun.y)
+    const version = sky.map.version, initial = sky.direct.r
+    let previous = initial, largestStep = 0
+    // Ten seconds at 60 Hz and six game minutes per real minute.
+    for (let i = 1; i <= 600; i++) {
+      clock.setTime(hour + i / 36000)
+      sky.update(clock.sun.y)
+      largestStep = Math.max(largestStep, Math.abs(sky.direct.r - previous))
+      previous = sky.direct.r
+    }
+    expect(Math.abs(previous - initial)).toBeGreaterThan(0.02)
+    expect(largestStep).toBeLessThan(0.0002)
+    expect(sky.map.version - version).toBeLessThanOrEqual(3 * 8)
+    sky.map.dispose()
+  }
+})
+
+it('eases the complete twilight sky with its diffuse light but skips the blend for time jumps', () => {
+  const sky = skyRadiance()
+  const texels = sky.map.image.data as Uint16Array
+  const read = () => [T.DataUtils.fromHalfFloat(texels[0]), sky.diffuse.g]
+  sky.update(-0.011)
+  const samples = [read()]
+  for (let frame = 1; frame <= 15; frame++) {
+    sky.update(-0.01)
+    samples.push(read())
+  }
+  expect(samples[7]).toEqual(samples[0])
+  for (let channel = 0; channel < 2; channel++) {
+    const span = samples[15][channel] - samples[0][channel]
+    expect(span).toBeGreaterThan(0)
+    for (let i = 8; i <= 15; i++) {
+      const step = samples[i][channel] - samples[i - 1][channel]
+      expect(step).toBeGreaterThan(0)
+      expect(step).toBeLessThan(span * 0.2)
+    }
+  }
+  const version = sky.map.version
+  for (let frame = 0; frame < 60; frame++) sky.update(-0.01)
+  expect(read()).toEqual(samples[15])
+  expect(sky.map.version).toBe(version)
+  for (let frame = 0; frame < 8; frame++) sky.update(-0.009)
+  sky.update(-0.35)
+  const night = read()
+  expect(night[0]).toBeLessThan(samples[0][0] * 0.1)
+  sky.update(-0.35)
+  expect(read()).toEqual(night)
+  sky.map.dispose()
+})
+
 it('holds narrow peach light on the solar horizon without a magenta shelf', () => {
   const sky = skyRadiance()
   const data = sky.map.image.data as Uint16Array
@@ -343,4 +396,38 @@ it('keeps the strip visible by skylight before the first sunrise without lightin
   expect(dawn.b).toBeGreaterThan(dawn.r)
   expect(night.g).toBeLessThan(0.08)
   expect(sample(14).g).toBeGreaterThan(dawn.g)
+})
+
+it('settles a cool layer in the river valley at calm twilight without changing storm or night visibility', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const { airColumn, haze } = getSceneWeather(scene)!.uniforms
+  camera.position.y = 40
+  const sample = (hour: number) => {
+    system.clock.setTime(hour)
+    system.update(camera)
+    return airColumn.value.clone()
+  }
+  const start = startMinutes / 60
+  const dawn = sample(start)
+  expect(dawn.w).toBeGreaterThan(0.95)
+  expect(dawn.z).toBeGreaterThan(dawn.y)
+  expect(dawn.y).toBeGreaterThan(dawn.x)
+  expect(system.sun.intensity).toBeLessThan(0.05)
+  const clearMist = haze.value.y
+  expect(sample(38).w).toBe(0)
+  expect(sample(44.5).w).toBeGreaterThan(0.9)
+  expect(sample(49).w).toBe(0)
+  system.set({ wx: 10 }, 0)
+  expect(sample(start).w).toBe(0)
+  system.set({ wx: 0, wz: 6 }, 0)
+  expect(sample(start).w).toBeCloseTo(dawn.w * 0.5)
+  expect(haze.value.y).toBe(clearMist)
+  for (const preset of ['rain', 'freezingFog', 'snow'] as const) {
+    system.set(preset, 0)
+    expect(sample(start).w).toBe(0)
+    expect(haze.value.y).toBe(system.conditions.mist)
+  }
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh
+  ;(sky.material as T.Material).dispose()
 })

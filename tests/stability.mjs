@@ -118,6 +118,9 @@ try {
         await new Promise(requestAnimationFrame)
         if (performance.now() > deadline) throw Error('No new frame during stability test')
         if (renderer.info.render.calls === calls) continue
+        // A readback can span several callbacks. Advance the propeller
+        // one exposure per sample regardless of the speed of the host.
+        if (window.propView) window.propView.fixedDt = 0
         const image = surface.getCurrentTexture()
         const blueFirst = image.format.startsWith('bgra')
         const encoder = device.createCommandEncoder()
@@ -147,6 +150,7 @@ try {
         const mean = sum / count
         rows.push({ mean, contrast: Math.sqrt(squares / count - mean * mean), changed, flash, shimmer, violet })
         window.sampleIndex++
+        if (window.propView) window.propView.fixedDt = 1 / 60
       }
     } finally {
       read.destroy()
@@ -411,6 +415,46 @@ try {
   console.log('Live uniform buffers after each return to the lake', first, second)
   // Allow small variations in visible stands and shadow casters.
   assert.ok(first > 0 && second > 0 && second <= first * 1.05, 'Scenery draws accumulated on the return flight')
+
+  // Hold the engine at idle. The old sharp sectors in the blur disc
+  // repeatedly flashed over the entire cowling in this walkaround view.
+  await page.evaluate(() => {
+    const g = window.__gg
+    g.launch(0, false, 'running')
+    const { plane, aircraftModel, systems, world } = g
+    const { x, y, z, heading, pitch } = plane
+    const hub = aircraftModel.root.getObjectByName('Propeller blades').parent
+    hub.rotation.z = 0.8
+    window.sampleIndex = 0
+    window.propView = {
+      mode: 'flight', cockpit: false, hour: 38, preset: 'clear', gaze: [0, 0.01, 84], fixedDt: 0,
+      holdPlane(p) {
+        systems.read.rpm = 650
+        systems.read.running = true
+        Object.assign(p, { x, y, z, heading, pitch, bank: 0, speed: 0, ground: true, crash: false })
+        world.weather.time = 40
+      },
+      afterCamera(camera) {
+        const root = aircraftModel.root
+        const target = hub.position.clone().applyQuaternion(root.quaternion).add(root.position)
+        camera.position.copy(target)
+        camera.position.x -= 1.55
+        camera.position.y += 0.57
+        camera.position.z -= 3
+        camera.lookAt(target)
+        camera.updateMatrixWorld()
+      },
+    }
+    g.stage.lock(window.propView)
+  })
+  await waitForScene(page, { warmup: 30 })
+  const prop = await page.evaluate(sampleSurface, 10)
+  const idle = prop.rows.slice(2)
+  const flashes = Math.max(...idle.map(row => row.shimmer))
+  console.log('Propeller at idle', { flashes, pixels: prop.width * prop.height })
+  assert.ok(idle.every(row => row.contrast > 20 && row.mean > 15), 'Empty propeller view')
+  assert.ok(idle.some(row => row.changed > 0), 'Idle view stayed frozen')
+  assert.ok(flashes < prop.width * prop.height * 0.00065, 'Propeller flashes at idle')
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()

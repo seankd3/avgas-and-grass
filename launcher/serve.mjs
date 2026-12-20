@@ -36,9 +36,16 @@ if (!existsSync(join(distDir, 'index.html'))) {
 
 const server = createServer((req, res) => {
   const rawPath = (req.url ?? '/').split('?')[0]
-  const safePath = normalize(decodeURIComponent(rawPath)).replace(/^(\.\.[/\\])+/, '')
+  let safePath
+  try {
+    safePath = normalize(decodeURIComponent(rawPath))
+    if (safePath.includes('\0')) throw new Error('Invalid path')
+  } catch {
+    res.writeHead(400).end('Bad request')
+    return
+  }
   let filePath = join(distDir, safePath === '/' ? 'index.html' : safePath)
-  if (!filePath.startsWith(distDir)) {
+  if (!filePath.startsWith(distDir + '/')) {
     res.writeHead(403)
     res.end('Forbidden')
     return
@@ -51,7 +58,9 @@ const server = createServer((req, res) => {
   const ext = extname(filePath).toLowerCase()
   res.writeHead(200, {
     'Content-Type': MIME[ext] ?? 'application/octet-stream',
-    'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+    // Only bundled files have a content hash. World data and textures
+    // retain their names between builds and must be revalidated.
+    'Cache-Control': safePath.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
   })
   createReadStream(filePath).pipe(res)
 })

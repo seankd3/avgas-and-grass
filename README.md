@@ -4,7 +4,9 @@ Fly N72AK from Spruce Creek to Otter Bar in a fictional Alaskan valley in 1997. 
 
 ## Run
 
-Use Node 22.12+ and npm. Run `npm ci`, then `npm run dev`. Open [the game](http://127.0.0.1:5177/) in a WebGL 2 browser. Everything needed at runtime ships locally.
+Use Node 22.12+ and npm. Run `npm ci`, then `npm run dev`. Open [the game](http://127.0.0.1:5177/) in a hardware-accelerated WebGPU browser. Everything needed at runtime ships locally.
+
+On Linux, `npm run build` followed by `npm run play` launches the standalone game in a dedicated Chrome or Chromium profile. It serves the built files on loopback port 5179. Keep the same port for browser saves between launches. `GG_CHROME` selects a browser executable and `GG_PORT` overrides the port. Rebuild after source changes. The renderer uses the full display pixel ratio. Add `-- --query perf` to `npm run play` to enable GPU timing for diagnostics.
 
 ## Vehicle workshop
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Native NVIDIA-pinned desktop launcher for Gravel & Gasoline (Omarchy / Linux).
+# Desktop launcher for Gravel & Gasoline (Omarchy / Linux).
 # Opens the game borderless fullscreen on the discrete NVIDIA GPU with WebGPU/Vulkan,
 # isolated shader cache profile, instant WebAudio, mouse lock, and controller support.
 
@@ -51,7 +51,6 @@ done
 # --- 1. Detect discrete NVIDIA GPU and Optimus hybrid layout ---
 HAS_NVIDIA=0
 HAS_IGPU=0
-NVIDIA_RENDER_NODE=""
 
 for node in /sys/class/drm/renderD*; do
   [[ -r "$node/device/vendor" ]] || continue
@@ -59,7 +58,6 @@ for node in /sys/class/drm/renderD*; do
   case "$vendor" in
     0x10de)
       HAS_NVIDIA=1
-      NVIDIA_RENDER_NODE="/dev/dri/$(basename "$node")"
       ;;
     0x8086|0x1002)
       HAS_IGPU=1
@@ -82,6 +80,9 @@ fi
 
 # --- 2. Resolve direct Chromium binary (skip wrapper extensions & conflicting GL flags) ---
 CHROME_BIN="${GG_CHROME:-}"
+if [[ -z "$CHROME_BIN" && $HAS_NVIDIA -eq 1 && $HAS_IGPU -eq 1 && -x /opt/google/chrome/chrome ]]; then
+  CHROME_BIN=/opt/google/chrome/chrome
+fi
 if [[ -z "$CHROME_BIN" ]]; then
   for candidate in \
     /usr/lib/chromium/chromium \
@@ -104,7 +105,7 @@ fi
 # On hybrid Optimus laptops (Intel renderD128 + NVIDIA renderD129) under Wayland,
 # Chromium's Wayland Ozone tries to import DRM shared images on renderD128 and either
 # throws DRM errors or falls back to Intel iGPU. Using XWayland (when DISPLAY is present)
-# or clean Wayland on single-GPU NVIDIA desktops guarantees NVIDIA Vulkan WebGPU.
+# or Wayland on single-GPU desktops keeps presentation separate from WebGPU.
 OZONE="${GG_OZONE:-auto}"
 if [[ "$OZONE" == "auto" ]]; then
   if [[ $HAS_NVIDIA -eq 1 && $HAS_IGPU -eq 1 && -n "${DISPLAY:-}" ]]; then
@@ -163,13 +164,16 @@ case "$MODE" in
       (cd "$REPO_DIR" && npm run build)
     fi
     PORT_FILE="$(mktemp)"
-    node "$LAUNCHER_DIR/serve.mjs" "$REPO_DIR/dist" 0 >"$PORT_FILE" &
+    # Browser saves and GPU caches belong to an origin. A random port
+    # makes them disappear at the next launch. Only trust our own listener.
+    node "$LAUNCHER_DIR/serve.mjs" "$REPO_DIR/dist" "${GG_PORT:-5179}" >"$PORT_FILE" &
     SERVER_PID=$!
     for _ in $(seq 1 50); do
       if [[ -s "$PORT_FILE" ]]; then
         BASE_URL="$(head -n 1 "$PORT_FILE")"
         break
       fi
+      kill -0 "$SERVER_PID" 2>/dev/null || break
       sleep 0.05
     done
     rm -f "$PORT_FILE"
@@ -199,9 +203,7 @@ CHROME_ARGS=(
   "--user-data-dir=${PROFILE_DIR}"
   "--ozone-platform=${OZONE}"
   "--enable-unsafe-webgpu"
-  "--enable-features=Vulkan,WebGPU"
-  "--use-gl=angle"
-  "--use-angle=vulkan"
+  "--enable-features=Vulkan"
   "--ignore-gpu-blocklist"
   "--autoplay-policy=no-user-gesture-required"
   "--disable-extensions"
@@ -212,6 +214,12 @@ CHROME_ARGS=(
   "--disable-backgrounding-occluded-windows"
   "--disable-features=MediaRouter,LensOverlay"
 )
+
+# ANGLE/Vulkan presentation produced a green window on the hybrid XPS.
+# Let Chrome pick its X11 compositor while Dawn renders on NVIDIA Vulkan.
+if [[ "$OZONE" != x11 || $HAS_NVIDIA -ne 1 || $HAS_IGPU -ne 1 ]]; then
+  CHROME_ARGS+=("--use-gl=angle" "--use-angle=vulkan")
+fi
 
 if [[ $FULLSCREEN -eq 1 ]]; then
   CHROME_ARGS+=("--start-fullscreen")

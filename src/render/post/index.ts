@@ -362,10 +362,15 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipit
     const c = cRaw.toVar()
     // Crisp single-pass sub-pixel edge AA on high-contrast silhouettes when world is 1x sampled
     if (samples === 1) {
-      const cNW = worldColorTex.sample(vUv.add(vec2(texel.x.negate(), texel.y.negate()))).level(float(0)).rgb
-      const cNE = worldColorTex.sample(vUv.add(vec2(texel.x, texel.y.negate()))).level(float(0)).rgb
-      const cSW = worldColorTex.sample(vUv.add(vec2(texel.x.negate(), texel.y))).level(float(0)).rgb
-      const cSE = worldColorTex.sample(vUv.add(texel)).level(float(0)).rgb
+      // Three-quarter-texel probes also see the horizontal and vertical
+      // neighbours of a thin diagonal wire. Keep the original footprint
+      // on the near-lens layer (including instrument lettering).
+      const cabin = step(z, float(0))
+      const probe = texel.mul(mix(float(0.75), float(1), cabin))
+      const cNW = worldColorTex.sample(vUv.add(vec2(probe.x.negate(), probe.y.negate()))).level(float(0)).rgb
+      const cNE = worldColorTex.sample(vUv.add(vec2(probe.x, probe.y.negate()))).level(float(0)).rgb
+      const cSW = worldColorTex.sample(vUv.add(vec2(probe.x.negate(), probe.y))).level(float(0)).rgb
+      const cSE = worldColorTex.sample(vUv.add(probe)).level(float(0)).rgb
       const lM = luma(cRaw)
       const lNW = luma(cNW)
       const lNE = luma(cNE)
@@ -377,16 +382,22 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipit
       If(lRange.greaterThan(max(float(0.045), lMax.mul(0.14))), () => {
         const dir = vec2(lNW.add(lNE).sub(lSW.add(lSE)).negate(), lNW.add(lSW).sub(lNE.add(lSE)))
         const dirReduce = max(lNW.add(lNE).add(lSW).add(lSE).mul(0.03125), float(1 / 128))
-        const rcpDirMin = float(1).div(min(abs(dir.x), abs(dir.y)).add(dirReduce))
-        const stepUv = clamp(dir.mul(rcpDirMin), vec2(-2), vec2(2)).mul(texel)
-        const cA = worldColorTex.sample(vUv.add(stepUv.mul(0.1667))).level(float(0)).rgb
-        const cB = worldColorTex.sample(vUv.sub(stepUv.mul(0.1667))).level(float(0)).rgb
+        // Follow long shallow edges up to 1.5 pixels in either direction.
+        // Shorten the reach for diagonals and poorly defined gradients.
+        const minor = min(abs(dir.x), abs(dir.y))
+        const major = max(abs(dir.x), abs(dir.y))
+        const scale = mix(max(major.mul(0.5), minor.add(lRange.mul(0.5))), minor.add(dirReduce), cabin)
+        const span = mix(float(0.75), float(0.1667), cabin)
+        const stepUv = clamp(dir.mul(float(1).div(scale)), vec2(-2), vec2(2)).mul(texel).mul(span)
+        const cA = worldColorTex.sample(vUv.add(stepUv)).level(float(0)).rgb
+        const cB = worldColorTex.sample(vUv.sub(stepUv)).level(float(0)).rgb
         const blendCol = cA.add(cB).mul(0.5)
         const lBlend = luma(blendCol)
         const inRange = lBlend.greaterThanEqual(lMin).and(lBlend.lessThanEqual(lMax))
+        const filtered = mix(cRaw, blendCol, mix(float(2 / 3), float(1), cabin))
         // The sky contains its clouds already. Blending an uncovered
         // mountain tap into it here would reveal the summit through fog.
-        const edge = inRange.select(blendCol, cRaw).toVar()
+        const edge = inRange.select(filtered, cRaw).toVar()
         If(wxHasSceneCloud.greaterThan(0.5).and(z.greaterThanEqual(clipPlanes.y.mul(0.97))), () => {
           edge.assign(mix(cRaw, edge, skyCloudTex.sample(vUv).level(float(0)).a))
         })

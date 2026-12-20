@@ -421,13 +421,16 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     If(submerged.not().and(dist.lessThan(float(86))), () => {
       const scatter = vec2(2.4, -1.3).mul(rough.b.sub(0.5)).add(vec2(0.18, 0.44).mul(grain.b.sub(0.5)))
       const q = p.add(scatter)
-      // turn = mat2(0.8, 0.6, -0.6, 0.8) -> (0.8*x - 0.6*y, 0.6*x + 0.8*y)
-      const uvBed = vec2(q.x.mul(0.8).sub(q.y.mul(0.6)), q.x.mul(0.6).add(q.y.mul(0.8))).mul(0.5).toVar()
-      const dx = vec2(pDx.x.mul(0.8).sub(pDx.y.mul(0.6)), pDx.x.mul(0.6).add(pDx.y.mul(0.8))).mul(0.5)
-      const dy = vec2(pDy.x.mul(0.8).sub(pDy.y.mul(0.6)), pDy.x.mul(0.6).add(pDy.y.mul(0.8))).mul(0.5)
       const bare = vLand.x.lessThan(float(9)).or(vGround.y.greaterThan(float(265))).or(kind.greaterThanEqual(float(3)).and(max(edge.x, edge.y).lessThan(float(1))))
-      const mineral = bare.select(float(1), gravel)
-      const contrast = smoothstep(float(0), float(0.22), abs(mineral.sub(0.5))).mul(float(1).sub(smoothstep(float(38), float(86), dist)))
+      // Texture-array layers are integers. Cross the boundary at zero
+      // contrast, so a feathered gravel shoulder never blinks into litter.
+      const coverage = bare.select(float(1), gravel)
+      const mineral = step(float(0.5), coverage)
+      const contrast = smoothstep(float(0), float(0.22), abs(coverage.sub(0.5))).mul(float(1).sub(smoothstep(float(38), float(86), dist)))
+      const frequency = mix(float(0.5), float(0.36), mineral)
+      const turn = (v: Vec2Node) => vec2(v.x.mul(0.8).sub(v.y.mul(0.6)), v.x.mul(0.6).add(v.y.mul(0.8)))
+      const uvBed = turn(q).mul(frequency).toVar()
+      const dx = turn(pDx).mul(frequency), dy = turn(pDy).mul(frequency)
 
       const reliefFade = float(0).toVar()
       If(dist.lessThan(float(28)), () => {
@@ -435,14 +438,18 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
         reliefFade.assign(nearGround.mul(contrast).mul(smoothstep(float(0.62), float(0.9), slope)))
         const viewDir = normalize(cameraPosition.sub(vGround))
         uvBed.assign(fract(uvBed))
-        // Clean 4-step relief parallax refinement on close gravel (crisp depth, zero heavy 32-step loop stall!)
+        // Project a raised chip toward the viewer in texture space.
+        // Limit travel to a few filter footprints to avoid hopping across
+        // several stones on a grazing ray. Refine the sampled height once.
         If(reliefFade.greaterThan(float(0)).and(dot(viewDir.xz, viewDir.xz).greaterThan(float(0.0001))), () => {
-          const vRot = vec2(viewDir.x.mul(0.8).sub(viewDir.z.mul(0.6)), viewDir.x.mul(0.6).add(viewDir.z.mul(0.8)))
-          const ray = vRot.mul(reliefFade.mul(0.0045).div(max(abs(viewDir.y), float(0.25))))
+          const lateral = turn(viewDir.xz)
+          const slab = reliefFade.mul(0.009).mul(frequency).div(max(abs(viewDir.y), float(0.25)))
+          const footprint = max(float(1 / 1024), max(length(dx), length(dy)))
+          const ray = lateral.mul(min(slab, footprint.mul(3.5).div(length(lateral))))
           const h0 = bedTex.sample(uvBed).depth(mineral).grad(dx, dy).b
-          const uv1 = uvBed.add(ray.mul(float(0.5).sub(h0)))
+          const uv1 = uvBed.add(ray.mul(h0.sub(0.5)))
           const h1 = bedTex.sample(uv1).depth(mineral).grad(dx, dy).b
-          uvBed.assign(uvBed.add(ray.mul(float(0.5).sub(h1).mul(0.65).add(float(0.5).sub(h0).mul(0.35)))))
+          uvBed.addAssign(ray.mul(mix(h0, h1, float(0.56)).sub(0.5)))
         })
       })
       const sampled = bedTex.sample(uvBed).depth(mineral).grad(dx, dy).toVar()

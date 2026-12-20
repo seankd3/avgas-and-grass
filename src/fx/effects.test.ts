@@ -615,7 +615,6 @@ it('keeps births across skipped uploads and reuses the split upload ranges after
   }
   function uploaded() {
     data.clearUpdateRanges()
-    data.onUploadCallback()
   }
   emit(3)
   const first = data.updateRanges[0]

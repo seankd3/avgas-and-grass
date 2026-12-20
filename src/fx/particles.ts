@@ -71,7 +71,6 @@ export function pool(parent: T.Object3D, count: number, material: PoolMaterial) 
   geometry.setIndex([0, 1, 2, 0, 2, 3])
   geometry.setAttribute('position', new T.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
   const data = new T.InstancedInterleavedBuffer(new Float32Array(count * 16), 16)
-  data.setUsage(T.DynamicDrawUsage)
   for (const [i, key] of ['birth', 'motion', 'tint', 'shape'].entries())
     geometry.setAttribute(key, new T.InterleavedBufferAttribute(data, 4, i * 4))
   const mesh = new T.Mesh(geometry, material)
@@ -83,10 +82,6 @@ export function pool(parent: T.Object3D, count: number, material: PoolMaterial) 
   // ring and retain all births if several simulation ticks precede a draw.
   const first = { start: 0, count: 0 },
     second = { start: 0, count: 0 }
-  let pending = 0
-  data.onUpload(() => {
-    pending = 0
-  })
   let cursor = 0,
     dirty = 0,
     expires = 0
@@ -124,7 +119,7 @@ export function pool(parent: T.Object3D, count: number, material: PoolMaterial) 
     expires = Math.max(expires, time + life)
   }
   function reset() {
-    cursor = dirty = pending = expires = geometry.instanceCount = 0
+    cursor = dirty = expires = geometry.instanceCount = 0
     data.clearUpdateRanges()
     mesh.visible = false
   }
@@ -132,7 +127,10 @@ export function pool(parent: T.Object3D, count: number, material: PoolMaterial) 
     if (time >= expires) return reset()
     if (dirty) {
       geometry.instanceCount = Math.min(count, geometry.instanceCount + dirty)
-      pending = Math.min(count, pending + dirty)
+      // WebGPU clears ranges when it consumes them. No upload callback
+      // runs, and a skipped draw must retain both parts of a wrapped ring.
+      const queued = data.updateRanges.length ? (first.count + second.count) / data.stride : 0
+      const pending = Math.min(count, queued + dirty)
       const start = (cursor + count - pending) % count
       first.start = start * 16
       first.count = Math.min(pending, count - start) * 16

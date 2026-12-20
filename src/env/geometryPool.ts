@@ -3,7 +3,7 @@ import * as T from 'three'
 // WebGPU issues one queue.writeBuffer per range, including ranges left by
 // earlier updates while this mesh was culled. Keep the union of pending
 // intervals without uploading the untouched space between disjoint tiles.
-function queueUpload(attr: T.BufferAttribute, start: number, count: number) {
+export function queueUpload(attr: T.BufferAttribute, start: number, count: number) {
   const ranges = attr.updateRanges
   let end = start + count
   let first = 0

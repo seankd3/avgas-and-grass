@@ -34,6 +34,10 @@ it('keeps streamed collisions at rendered roots even after eviction and reload',
   const camera = new T.Vector3(-264, 80, -3600)
   stands.update(camera)
   const mesh = scene.children.find((o) => o instanceof T.InstancedMesh) as T.InstancedMesh
+  // WebGPU never calls BufferAttribute.onUpload. A recycled cell must
+  // still invalidate both streams before drawing new trees in old slots.
+  const before = new Map(scene.children.filter((o): o is T.InstancedMesh => o instanceof T.InstancedMesh)
+    .map(o => [o, [o.instanceMatrix.version, o.instanceColor!.version]]))
   const matrix = new T.Matrix4()
   mesh.getMatrixAt(0, matrix)
   const p = new T.Vector3().setFromMatrixPosition(matrix)
@@ -44,6 +48,16 @@ it('keeps streamed collisions at rendered roots even after eviction and reload',
   expect(hits()).toBe(true)
   stands.update(new T.Vector3(5500, 20, 2000))
   expect(hits()).toBe(false)
+  let reused = 0
+  for (const [cell, [matrices, colors]] of before) {
+    if (cell.parent !== scene || cell.count === 0) continue
+    reused++
+    expect(cell.instanceMatrix.version).toBeGreaterThan(matrices)
+    expect(cell.instanceColor!.version).toBeGreaterThan(colors)
+    expect(cell.instanceMatrix.updateRanges).toEqual([{ start: 0, count: cell.count * 16 }])
+    expect(cell.instanceColor!.updateRanges).toEqual([{ start: 0, count: cell.count * 3 }])
+  }
+  expect(reused).toBeGreaterThan(0)
   stands.update(camera)
   expect(hits()).toBe(true)
   cards.dispose()

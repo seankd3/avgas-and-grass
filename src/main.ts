@@ -62,10 +62,13 @@ type Carry = {
 const carried: Partial<Carry> = import.meta.hot?.data ?? {}
 const $ = (id: string) => document.getElementById(id)!
 const canvas = $('view') as HTMLCanvasElement
-const detailedPerf = new URLSearchParams(location.search).has('perf') || import.meta.env.VITE_LIVE === '1'
+const queryParams = new URLSearchParams(location.search)
+const detailedPerf = queryParams.has('perf') || import.meta.env.VITE_LIVE === '1'
+// Keep display-cadence tests on the same GPU path as regular play.
+const timestampPasses = detailedPerf && queryParams.get('perf') !== 'frames'
 async function createRenderer(): Promise<GameRenderer> {
   try {
-    const renderer = await createWebGPURenderer(canvas, { antialias: false, timestamps: detailedPerf })
+    const renderer = await createWebGPURenderer(canvas, { antialias: false, timestamps: timestampPasses })
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = T.PCFShadowMap
     return renderer
@@ -87,13 +90,12 @@ const keepWorld = !!carried.scene && carried.landscape === landscape && carried.
 if (!keepWorld && carried.scene) release(carried.scene, carried.collision)
 const scene = keepWorld ? carried.scene! : new T.Scene(),
   camera = new T.PerspectiveCamera(55, 1, 0.045, 30000)
-const queryParams = new URLSearchParams(location.search)
 const qualityParam = queryParams.get('quality') as keyof typeof quality | null
 const postParam = queryParams.get('post') as PostQuality | null
 const baseQuality = qualityParam && qualityParam in quality ? quality[qualityParam] : defaultQuality
 const activeQuality =
   postParam && postParam in quality ? { ...baseQuality, post: postParam } : baseQuality
-const world = keepWorld ? carried.world! : landscape(scene, activeQuality.reflection)
+const world = keepWorld ? carried.world! : landscape(scene, activeQuality.reflection, import.meta.env.DEV || detailedPerf)
 const keepAircraft = keepWorld && carried.aircraft === aircraft && !!carried.aircraftModel
 if (keepWorld && !keepAircraft && carried.aircraftModel) {
   carried.aircraftModel.root.removeFromParent()
@@ -136,7 +138,7 @@ const tanks: FuelPort = {
   add: (liters: number) => fuelPort?.add(liters) ?? 0,
 }
 // A manual preset holds until switched back to auto. Stage locks take priority.
-const requestedWeather = new URLSearchParams(location.search).get('weather')
+const requestedWeather = queryParams.get('weather')
 const forecast: Preset | 'auto' =
   requestedWeather && (requestedWeather === 'auto' || Object.prototype.hasOwnProperty.call(presets, requestedWeather))
     ? (requestedWeather as Preset | 'auto')
@@ -520,7 +522,7 @@ const axis = (positive: string, negative: string) => Number(keys.has(positive)) 
 let frozen = false
 // Exact 1:1 native resolution always. Never downscale and never cap DPR.
 const scale = 1
-const gpuTimer = createGpuTimer(renderer, detailedPerf)
+const gpuTimer = createGpuTimer(renderer, timestampPasses)
 const tryRender = createFrameQueue(getGpuDevice(renderer)!.queue)
 const perfTelemetry = createPerfTelemetry()
 let gpuMs = 0

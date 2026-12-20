@@ -15,7 +15,7 @@ export type Obstacle = { x: number; z: number; y: number; w: number; d: number; 
 export type Obstacles = Obstacle[] & {
   nearby?: (pos: T.Vector3, test: (tree: Obstacle) => boolean, includeLean?: boolean) => boolean
 }
-export function landscape(scene: T.Scene, reflectionWidth?: number) {
+export function landscape(scene: T.Scene, reflectionWidth?: number, inspect = import.meta.env.DEV) {
   const obstacles: Obstacles = []
   const detail = surfaceNoise()
   const light = weather(scene, detail)
@@ -28,7 +28,7 @@ export function landscape(scene: T.Scene, reflectionWidth?: number) {
   const submerged = wild.sites.find(s => s.kind === 'lake')!
   river.submergedSite(submerged.x, submerged.z)
   const grass = shoulders(scene)
-  const readiness = import.meta.env.DEV ? sceneReadiness(!!worldReady) : undefined
+  const readiness = inspect ? sceneReadiness(!!worldReady) : undefined
   const inspection = readiness
     ? {
         ready: readiness.ready,

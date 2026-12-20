@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { MeshBasicNodeMaterial, MeshLambertNodeMaterial, type Node } from 'three/webgpu'
+import { MeshBasicNodeMaterial, MeshLambertNodeMaterial } from 'three/webgpu'
 import {
   abs,
   attribute,
@@ -32,7 +32,6 @@ import {
   step,
   struct,
   texture,
-  textureSize,
   uniform,
   varying,
   vec2,
@@ -114,8 +113,9 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
   // scans. The close gravel bed retains its full anisotropic gradients.
   const footprint = (dx: Vec2Node, dy: Vec2Node) =>
     log2(max(float(1e-16), max(dot(dx, dx), dot(dy, dy)))).mul(0.5)
-  const scanSize = float((textureSize(pbrAlbedoTex) as unknown as Node<'uvec2'>).x)
-  const scanBias = log2(scanSize)
+  // The paired scans have a fixed pitch until their placeholders are
+  // replaced. Avoid repeating the dimension query and log in every plane.
+  const scanBias = uniform(Math.log2(params.pbrAlbedo.image.width))
 
   // Live weather uniforms (optional when terrain is tested standalone without skyDome)
   const uWxSnow = params.wx ? params.wx.uniforms.snow : uniform(0)
@@ -173,15 +173,13 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     const sk = vec2(uvs.x.sub(uvs.y.mul(0.57735027)), uvs.y.mul(1.15470054))
     const id = floor(sk)
     const f = fract(sk)
-    const cond = f.x.greaterThan(f.y)
+    // The middle corner is on the side of the larger coordinate.
+    // Distance to the diagonal gives its weight in either triangle.
+    const upper = step(f.x, f.y)
     const v1 = id
-    const v2 = cond.select(id.add(vec2(1, 0)), id.add(vec2(0, 1)))
+    const v2 = id.add(vec2(float(1).sub(upper), upper))
     const v3 = id.add(vec2(1, 1))
-    const rawBw = cond.select(
-      vec3(float(1).sub(f.x), f.x.sub(f.y), f.y),
-      vec3(float(1).sub(f.y), f.y.sub(f.x), f.x),
-    )
-    const bw0 = max(rawBw, vec3(0))
+    const bw0 = vec3(float(1).sub(max(f.x, f.y)), abs(f.x.sub(f.y)), min(f.x, f.y))
     const bw2 = bw0.mul(bw0)
     const bw6 = bw2.mul(bw2).mul(bw2)
     const bw = bw6.div(max(float(1e-4), bw6.x.add(bw6.y).add(bw6.z))).toVar()
@@ -442,8 +440,12 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
       const contrast = float(1).sub(smoothstep(float(38), float(86), dist))
       const frequency = mix(float(0.5), float(0.36), mineral)
       const turn = (v: Vec2Node) => vec2(v.x.mul(0.8).sub(v.y.mul(0.6)), v.x.mul(0.6).add(v.y.mul(0.8)))
-      const uvBed = turn(q).mul(frequency).toVar()
-      const dx = turn(pDx).mul(frequency), dy = turn(pDy).mul(frequency)
+      // The ray, blocker and final contact sample use the same rotated
+      // footprint. Keep it intact for the anisotropic bed sampler.
+      const rotated = turn(q).toVar()
+      const tx = turn(pDx).toVar(), ty = turn(pDy).toVar()
+      const uvBed = rotated.mul(frequency).toVar()
+      const dx = tx.mul(frequency).toVar(), dy = ty.mul(frequency).toVar()
 
       const reliefFade = float(0).toVar()
       If(dist.lessThan(float(28)), () => {
@@ -480,7 +482,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
       If(dominance.lessThan(1), () => {
         const other = float(1).sub(mineral)
         const scale = mix(float(0.5), float(0.36), other)
-        const second = bedTex.sample(fract(turn(q).mul(scale))).depth(other).grad(turn(pDx).mul(scale), turn(pDy).mul(scale))
+        const second = bedTex.sample(fract(rotated.mul(scale))).depth(other).grad(tx.mul(scale), ty.mul(scale))
         const weight = float(1).sub(dominance).mul(0.5)
         const rise = second.b.sub(sampled.b).mul(weight).mul(float(1).sub(weight)).mul(3.2)
         sampled.assign(mix(sampled, second, clamp(weight.add(rise), float(0), float(1))))
@@ -553,7 +555,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
       // Outside 80 m the braid is absent and even the widest raw bank
       // has faded out. Avoid its trigonometry, seams and height mask.
       If(vGround.y.lessThan(9).and(vLand.x.lessThanEqual(80)).and(slope.greaterThan(0.76)), () => {
-        const barZone = computeBarPlain(p).x
+        const barZone = computeBarPlain(p).x.toVar()
         const trim = max(clamp(vBraid.w.mul(-2), float(0), float(1)).mul(dryEdge), barZone.mul(smoothstep(float(8), float(13), vLand.x)))
         const banded = barZone.greaterThan(float(0)).select(max(rawBand.mul(float(1).sub(trim.mul(float(1).sub(barCov)))), barCov.mul(dryEdge)), rawBand)
         shore.assign(banded.mul(float(1).sub(smoothstep(float(3), float(9), vGround.y))).mul(smoothstep(float(0.76), float(0.93), slope)))
@@ -617,138 +619,147 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
         const openings = float(1).sub(smoothstep(float(0.24), float(0.78), vLand.z))
         const mosaic = broad.b.sub(0.5).mul(0.62).add(rough.b.sub(0.5).mul(0.84)).add(grain.b.sub(0.5).mul(0.22))
         const draw = smoothstep(float(0.42), float(0.84), dampSlope.add(hollowGround.mul(0.48)).sub(mosaic.mul(0.24)))
-        const heath = smoothstep(float(0.08), float(0.38), mosaic.add(south.mul(0.21)).add(upland.mul(0.16)).sub(dampSlope.mul(0.18))).mul(
-          smoothstep(float(0.78), float(0.92), slope),
-        )
-        const sedge = smoothstep(float(0.88), float(0.99), slope).mul(smoothstep(float(-0.19), float(0.08), mosaic.add(dampSlope.mul(0.12))))
-        const lichen = smoothstep(float(0.1), float(0.39), worldCurv.negate().add(mosaic.mul(0.28)).add(upland.mul(0.12)).sub(dampSlope.mul(0.22)))
-        const moss = mix(vec3(0.064, 0.095, 0.037), vec3(0.246, 0.155, 0.046), sedge.mul(openings)).toVar()
-        moss.assign(mix(moss, vec3(0.132, 0.058, 0.031), heath.mul(float(0.24).add(openings.mul(0.42)))))
-        moss.assign(mix(moss, vec3(0.227, 0.246, 0.181), lichen.mul(float(0.54).add(openings.mul(0.46)))))
-        moss.assign(mix(moss, vec3(0.032, 0.058, 0.035), draw))
-        moss.mulAssign(float(0.86).add(south.mul(0.27)).add(mosaic.mul(0.56)).mul(float(1).sub(hollowGround.mul(0.28))))
         surfaceRoughness.subAssign(draw.mul(0.04))
 
-        // The moss and outwash scans run on different bearings. Warp the
-        // moss with the same two scales of relief that drive drainage.
-        // This keeps the normal, albedo and height locked together across
-        // the valley without switching texture cells along a moving seam.
-        const macroVis = float(1).sub(smoothstep(float(1800), float(3200), dist))
-        If(macroVis.greaterThan(float(0)), () => {
-          const mUv = p.add(drift.mul(0.5)).div(165)
-          const groundLod = metreLod.add(scanBias).toVar()
-          const mLod = groundLod.sub(Math.log2(165))
-          const mPhoto = pbrAlbedoTex.sample(mUv).depth(float(3)).level(mLod)
-          const mNormS = pbrNormalTex.sample(mUv).depth(float(3)).level(mLod)
-          const mRel = clamp(mPhoto.rgb.div(vec3(0.219, 0.147, 0.106)), vec3(0.45), vec3(1.75))
-          const groundMod = mRel.mul(float(0.78).add(mPhoto.a.mul(0.44))).toVar()
-          const mN = vec2(mNormS.r.sub(0.461), float(0.477).sub(mNormS.g)).mul(2.8).toVar()
-          const openGround = float(1).sub(smoothstep(float(0.52), float(0.82), vLand.z).mul(smoothstep(float(65), float(150), dist)))
-          const nearVis = float(1).sub(smoothstep(float(950), float(1950), dist)).mul(openGround)
-          If(nearVis.greaterThan(float(0)), () => {
-            const bearing = (v: Vec2Node) =>
-              vec2(v.x.mul(0.8).sub(v.y.mul(0.6)), v.y.mul(0.8).add(v.x.mul(0.6))).div(52)
-            const mottling = vec2(broad.b.sub(0.5).mul(43), rough.b.sub(0.5).mul(5.5))
-            const soilUv = bearing(p.add(mottling))
-            const soilLod = groundLod.sub(Math.log2(52))
-            const gPhoto = pbrAlbedoTex.sample(soilUv).depth(float(2)).level(soilLod).toVar()
-            const normal = pbrNormalTex.sample(soilUv).depth(float(2)).level(soilLod)
-            const tangent = vec2(normal.r.sub(0.5), float(0.5).sub(normal.g)).mul(2)
-            const gNorm = vec2(
-              tangent.x.mul(0.8).add(tangent.y.mul(0.6)),
-              tangent.y.mul(0.8).sub(tangent.x.mul(0.6)),
-            )
-            const gRel = clamp(gPhoto.rgb.div(vec3(0.29, 0.248, 0.116)), vec3(0.42), vec3(1.75))
-            const dryMix = clamp(float(0.28).add(upland.mul(0.48)).add(float(1).sub(dampSlope).mul(0.28)), float(0), float(1)).toVar()
-            If(dist.lessThan(float(28)), () => {
-              const outwash = mPhoto.a.sub(0.1)
-              dryMix.assign(heightSplat(dryMix, outwash.sub(gPhoto.a).add(grit.b.sub(0.5)), nearGround))
-              groundHeight.assign(mix(gPhoto.a, outwash, dryMix))
-            })
-            groundMod.assign(mix(groundMod, gRel.mul(float(0.76).add(gPhoto.a.mul(0.48))), nearVis.mul(float(1).sub(dryMix))))
-            mN.assign(mix(mN, gNorm, nearVis.mul(float(1).sub(dryMix.mul(0.55)))))
-          })
-          moss.mulAssign(mix(vec3(1), groundMod, macroVis.mul(0.72)))
-          groundPbrNorm.assign(mN.mul(macroVis))
+        // Resolve the same stand weight before paying for the ground.
+        // Nearby crowns are physical geometry, so retain the lit litter
+        // under them until the projected canopy has fully taken over.
+        const cover = float(0).toVar()
+        const stand = float(0).toVar()
+        const brush = max(float(0), vSpecies.x.negate())
+        If(vLand.z.greaterThan(float(0)).or(vSpecies.y.greaterThan(float(0))), () => {
+          cover.assign(smoothstep(float(0.04), float(0.75), vLand.z.add(rough.b.sub(0.5).mul(0.22))))
+          stand.assign(mix(canopyBlend(dist), smoothstep(float(165), float(475), dist), brush))
+          canopy.assign(cover.mul(stand))
         })
 
-        If(dist.lessThan(float(175)), () => {
-          const growth = clamp(grain.b.sub(0.32).mul(3).add(float(0.5).sub(grit.a).mul(0.5)), float(0), float(1)).toVar()
-          If(dist.lessThan(float(28)), () => {
-            growth.assign(heightSplat(growth, float(0.5).sub(grit.b).add(float(0.5).sub(groundHeight).mul(0.5)), nearGround))
-          })
-          const carpet = mix(vec3(0.036, 0.018, 0.009), vec3(0.173, 0.207, 0.068), growth).toVar()
-          carpet.addAssign(vec3(0.137, 0.163, 0.226).mul(max(float(0), float(0.5).sub(grit.a))))
-          carpet.assign(mix(carpet, vec3(0.225, 0.11, 0.032), clamp(grit.a.sub(0.6).mul(2.8), float(0), float(1))))
-          moss.assign(mix(moss, carpet, float(0.77).mul(float(1).sub(smoothstep(float(26), float(175), dist)))))
-        })
-
-        const peat = smoothstep(float(0.34), float(0.83), dampSlope.add(hollowGround.mul(0.31)).sub(mosaic.mul(0.38))).toVar()
-        If(dist.lessThan(float(28)), () => {
-          peat.assign(heightSplat(peat, float(0.5).sub(grit.b).add(float(0.5).sub(groundHeight).mul(0.5)), nearGround))
-        })
-        moss.mulAssign(mix(vec3(1.09, 1.06, 1.0), vec3(0.73, 0.8, 0.87), peat))
-
-        // Patterned muskeg string bog
-        If(bog.greaterThan(float(0)), () => {
-          const bogWarp = p.mul(0.16).add(vec2(3.1, -2.7).mul(rough.rg.sub(0.5))).add(vec2(1.4, 1.9).mul(broad.rg.sub(0.5)))
-          const ribFade = float(1).sub(smoothstep(float(850), float(1650), dist))
-          const ribA = sin(bogWarp.x.mul(1.08).add(bogWarp.y.mul(0.58)).add(rough.b.sub(0.5).mul(2.8)).add(broad.b.sub(0.5).mul(1.5)))
-          const ribB = sin(bogWarp.x.mul(-0.44).add(bogWarp.y.mul(1.27)).add(broad.r.sub(0.5).mul(2.3)))
-          const stringField = clamp(
-            float(0.5).add(ribA.mul(0.31).add(ribB.mul(0.14)).mul(ribFade)).add(grain.b.sub(0.5).mul(0.38)).add(grit.b.sub(0.5).mul(0.22)),
-            float(0),
-            float(1),
+        // At full cover both the soil colour and its normal are replaced.
+        // A gravel shoulder can still reveal the ground normal. Keep its
+        // scans and the roughness above for wet weather and ice.
+        const moss = vec3(0).toVar()
+        If(canopy.notEqual(1).or(gravel.greaterThan(0)), () => {
+          const heath = smoothstep(float(0.08), float(0.38), mosaic.add(south.mul(0.21)).add(upland.mul(0.16)).sub(dampSlope.mul(0.18))).mul(
+            smoothstep(float(0.78), float(0.92), slope),
           )
-          hummock.assign(smoothstep(float(0.45), float(0.73), stringField))
-          const mossRim = hummock.mul(float(1).sub(hummock)).mul(4)
-          const peatCol = vec3(0.027, 0.026, 0.021)
-          const sedgeCol = mix(vec3(0.142, 0.076, 0.031), vec3(0.224, 0.134, 0.052), clamp(rough.b.add(grit.b.sub(0.5).mul(0.55)), float(0), float(1)))
-          const rimCol = vec3(0.074, 0.128, 0.034)
-          const mire = mix(mix(peatCol, sedgeCol, hummock), rimCol, mossRim.mul(0.68))
-          moss.assign(mix(moss, mire, bog.mul(0.91)))
+          const sedge = smoothstep(float(0.88), float(0.99), slope).mul(smoothstep(float(-0.19), float(0.08), mosaic.add(dampSlope.mul(0.12))))
+          const lichen = smoothstep(float(0.1), float(0.39), worldCurv.negate().add(mosaic.mul(0.28)).add(upland.mul(0.12)).sub(dampSlope.mul(0.22)))
+          moss.assign(mix(vec3(0.064, 0.095, 0.037), vec3(0.246, 0.155, 0.046), sedge.mul(openings)))
+          moss.assign(mix(moss, vec3(0.132, 0.058, 0.031), heath.mul(float(0.24).add(openings.mul(0.42)))))
+          moss.assign(mix(moss, vec3(0.227, 0.246, 0.181), lichen.mul(float(0.54).add(openings.mul(0.46)))))
+          moss.assign(mix(moss, vec3(0.032, 0.058, 0.035), draw))
+          moss.mulAssign(float(0.86).add(south.mul(0.27)).add(mosaic.mul(0.56)).mul(float(1).sub(hollowGround.mul(0.28))))
+
+          // The moss and outwash scans run on different bearings. Warp the
+          // moss with the same two scales of relief that drive drainage.
+          // This keeps the normal, albedo and height locked together across
+          // the valley without switching texture cells along a moving seam.
+          const macroVis = float(1).sub(smoothstep(float(1800), float(3200), dist))
+          If(macroVis.greaterThan(float(0)), () => {
+            const mUv = p.add(drift.mul(0.5)).div(165)
+            const groundLod = metreLod.add(scanBias).toVar()
+            const mLod = groundLod.sub(Math.log2(165))
+            const mPhoto = pbrAlbedoTex.sample(mUv).depth(float(3)).level(mLod)
+            const mNormS = pbrNormalTex.sample(mUv).depth(float(3)).level(mLod)
+            const mRel = clamp(mPhoto.rgb.div(vec3(0.219, 0.147, 0.106)), vec3(0.45), vec3(1.75))
+            const groundMod = mRel.mul(float(0.78).add(mPhoto.a.mul(0.44))).toVar()
+            const mN = vec2(mNormS.r.sub(0.461), float(0.477).sub(mNormS.g)).mul(2.8).toVar()
+            const openGround = float(1).sub(smoothstep(float(0.52), float(0.82), vLand.z).mul(smoothstep(float(65), float(150), dist)))
+            const nearVis = float(1).sub(smoothstep(float(950), float(1950), dist)).mul(openGround)
+            If(nearVis.greaterThan(float(0)), () => {
+              const bearing = (v: Vec2Node) =>
+                vec2(v.x.mul(0.8).sub(v.y.mul(0.6)), v.y.mul(0.8).add(v.x.mul(0.6))).div(52)
+              const mottling = vec2(broad.b.sub(0.5).mul(43), rough.b.sub(0.5).mul(5.5))
+              const soilUv = bearing(p.add(mottling))
+              const soilLod = groundLod.sub(Math.log2(52))
+              const gPhoto = pbrAlbedoTex.sample(soilUv).depth(float(2)).level(soilLod).toVar()
+              const normal = pbrNormalTex.sample(soilUv).depth(float(2)).level(soilLod)
+              const tangent = vec2(normal.r.sub(0.5), float(0.5).sub(normal.g)).mul(2)
+              const gNorm = vec2(
+                tangent.x.mul(0.8).add(tangent.y.mul(0.6)),
+                tangent.y.mul(0.8).sub(tangent.x.mul(0.6)),
+              )
+              const gRel = clamp(gPhoto.rgb.div(vec3(0.29, 0.248, 0.116)), vec3(0.42), vec3(1.75))
+              const dryMix = clamp(float(0.28).add(upland.mul(0.48)).add(float(1).sub(dampSlope).mul(0.28)), float(0), float(1)).toVar()
+              If(dist.lessThan(float(28)), () => {
+                const outwash = mPhoto.a.sub(0.1)
+                dryMix.assign(heightSplat(dryMix, outwash.sub(gPhoto.a).add(grit.b.sub(0.5)), nearGround))
+                groundHeight.assign(mix(gPhoto.a, outwash, dryMix))
+              })
+              groundMod.assign(mix(groundMod, gRel.mul(float(0.76).add(gPhoto.a.mul(0.48))), nearVis.mul(float(1).sub(dryMix))))
+              mN.assign(mix(mN, gNorm, nearVis.mul(float(1).sub(dryMix.mul(0.55)))))
+            })
+            moss.mulAssign(mix(vec3(1), groundMod, macroVis.mul(0.72)))
+            groundPbrNorm.assign(mN.mul(macroVis))
+          })
+
+          If(dist.lessThan(float(175)), () => {
+            const growth = clamp(grain.b.sub(0.32).mul(3).add(float(0.5).sub(grit.a).mul(0.5)), float(0), float(1)).toVar()
+            If(dist.lessThan(float(28)), () => {
+              growth.assign(heightSplat(growth, float(0.5).sub(grit.b).add(float(0.5).sub(groundHeight).mul(0.5)), nearGround))
+            })
+            const carpet = mix(vec3(0.036, 0.018, 0.009), vec3(0.173, 0.207, 0.068), growth).toVar()
+            carpet.addAssign(vec3(0.137, 0.163, 0.226).mul(max(float(0), float(0.5).sub(grit.a))))
+            carpet.assign(mix(carpet, vec3(0.225, 0.11, 0.032), clamp(grit.a.sub(0.6).mul(2.8), float(0), float(1))))
+            moss.assign(mix(moss, carpet, float(0.77).mul(float(1).sub(smoothstep(float(26), float(175), dist)))))
+          })
+
+          const peat = smoothstep(float(0.34), float(0.83), dampSlope.add(hollowGround.mul(0.31)).sub(mosaic.mul(0.38))).toVar()
+          If(dist.lessThan(float(28)), () => {
+            peat.assign(heightSplat(peat, float(0.5).sub(grit.b).add(float(0.5).sub(groundHeight).mul(0.5)), nearGround))
+          })
+          moss.mulAssign(mix(vec3(1.09, 1.06, 1.0), vec3(0.73, 0.8, 0.87), peat))
+
+          // Patterned muskeg string bog
+          If(bog.greaterThan(float(0)), () => {
+            const bogWarp = p.mul(0.16).add(vec2(3.1, -2.7).mul(rough.rg.sub(0.5))).add(vec2(1.4, 1.9).mul(broad.rg.sub(0.5)))
+            const ribFade = float(1).sub(smoothstep(float(850), float(1650), dist))
+            const ribA = sin(bogWarp.x.mul(1.08).add(bogWarp.y.mul(0.58)).add(rough.b.sub(0.5).mul(2.8)).add(broad.b.sub(0.5).mul(1.5)))
+            const ribB = sin(bogWarp.x.mul(-0.44).add(bogWarp.y.mul(1.27)).add(broad.r.sub(0.5).mul(2.3)))
+            const stringField = clamp(
+              float(0.5).add(ribA.mul(0.31).add(ribB.mul(0.14)).mul(ribFade)).add(grain.b.sub(0.5).mul(0.38)).add(grit.b.sub(0.5).mul(0.22)),
+              float(0),
+              float(1),
+            )
+            hummock.assign(smoothstep(float(0.45), float(0.73), stringField))
+            const mossRim = hummock.mul(float(1).sub(hummock)).mul(4)
+            const peatCol = vec3(0.027, 0.026, 0.021)
+            const sedgeCol = mix(vec3(0.142, 0.076, 0.031), vec3(0.224, 0.134, 0.052), clamp(rough.b.add(grit.b.sub(0.5).mul(0.55)), float(0), float(1)))
+            const rimCol = vec3(0.074, 0.128, 0.034)
+            const mire = mix(mix(peatCol, sedgeCol, hummock), rimCol, mossRim.mul(0.68))
+            moss.assign(mix(moss, mire, bog.mul(0.91)))
+          })
         })
 
         // Distant crown projection layer
-        If(vLand.z.greaterThan(float(0)).or(vSpecies.y.greaterThan(float(0))), () => {
-          const cover = smoothstep(float(0.04), float(0.75), vLand.z.add(rough.b.sub(0.5).mul(0.22)))
-          If(cover.greaterThan(float(0)), () => {
-            const brush = max(float(0), vSpecies.x.negate())
-            // The nearby crowns are real geometry. Show litter and dappled
-            // ground underneath them, and let the shadow map darken it once.
-            // Bring in projected crowns as the terrain itself lifts into the
-            // distant canopy. Short scrub gives way to the texture sooner.
-            const stand = mix(canopyBlend(dist), smoothstep(float(165), float(475), dist), brush)
-            const hardwood = smoothstep(float(0.18), float(0.86), vSpecies.x)
-            const litter = mix(vec3(0.091, 0.065, 0.032), vec3(0.234, 0.12, 0.035), hardwood)
-            const leaves = smoothstep(float(0.34), float(0.74), grain.b.add(grit.a.sub(0.5).mul(0.68)))
-            const floorCover = cover.mul(float(1).sub(stand)).mul(float(1).sub(bog))
-            moss.assign(mix(moss, litter, floorCover.mul(float(0.12).add(leaves.mul(0.4)))))
-            canopy.assign(cover.mul(stand))
-            If(canopy.greaterThan(float(0)), () => {
-              const cDrift = vec2(broad.b.sub(0.5), rough.b.sub(0.5))
-              const standP = vec2(p.x.mul(0.8).sub(p.y.mul(0.6)), p.x.mul(0.6).add(p.y.mul(0.8)))
-              const standUV = standP.add(vec2(-0.27, 0.36).mul(vGround.y)).add(vec2(71, 43).mul(cDrift.x))
-              const sDx = vec2(pDx.x.mul(0.8).sub(pDx.y.mul(0.6)), pDx.x.mul(0.6).add(pDx.y.mul(0.8))).add(vec2(-0.27, 0.36).mul(yDx))
-              const sDy = vec2(pDy.x.mul(0.8).sub(pDy.y.mul(0.6)), pDy.x.mul(0.6).add(pDy.y.mul(0.8))).add(vec2(-0.27, 0.36).mul(yDy))
-              const clump = crownsTex.sample(standUV.div(577)).grad(sDx.div(577), sDy.div(577))
-              moss.mulAssign(float(1).sub(canopy.mul(float(0.35).add(clump.a.mul(0.32)))))
-              const tipsUV = p.add(vec2(36, -7).mul(cDrift)).add(vec2(0.19, -0.13).mul(vGround.y))
-              const tips = crownsTex.sample(tipsUV.div(215)).grad(pDx.add(vec2(0.19, -0.13).mul(yDx)).div(215), pDy.add(vec2(0.19, -0.13).mul(yDy)).div(215))
-              const cHeight = tips.b.add(clump.b.mul(0.42))
-              const cxy = clump.rg.sub(0.5)
-              const unrotClump = vec2(cxy.x.mul(0.8).add(cxy.y.mul(0.6)), cxy.x.mul(-0.6).add(cxy.y.mul(0.8)))
-              crownNormal.assign(tips.rg.sub(0.5).mul(1.86).add(unrotClump.mul(0.74)))
-              const occ = float(1).sub(tips.a.mul(float(1).sub(tips.b)).mul(0.5)).sub(clump.a.mul(0.3))
-              const spruce = mix(vec3(0.024, 0.044, 0.029), vec3(0.076, 0.112, 0.054), rough.b)
-              const gold = vec3(0.255, 0.156, 0.038).mul(float(0.56).add(rough.b.mul(0.68)))
-              const leaf = smoothstep(float(0.24), float(0.94), vSpecies.x.add(clump.b.sub(0.29).mul(0.34)))
-              const scrub = mix(vec3(0.144, 0.145, 0.038), vec3(0.091, 0.095, 0.032), smoothstep(float(15), float(36), toe))
-              const tree = mix(mix(spruce, gold, leaf.mul(0.72)), scrub, brush).mul(float(0.39).add(cHeight.mul(1.49))).mul(occ)
-              crown.assign(tree)
-              crownWeight.assign(canopy)
-              moss.assign(mix(moss, tree, canopy))
-            })
+        If(cover.greaterThan(float(0)), () => {
+          const hardwood = smoothstep(float(0.18), float(0.86), vSpecies.x)
+          const litter = mix(vec3(0.091, 0.065, 0.032), vec3(0.234, 0.12, 0.035), hardwood)
+          const leaves = smoothstep(float(0.34), float(0.74), grain.b.add(grit.a.sub(0.5).mul(0.68)))
+          const floorCover = cover.mul(float(1).sub(stand)).mul(float(1).sub(bog))
+          moss.assign(mix(moss, litter, floorCover.mul(float(0.12).add(leaves.mul(0.4)))))
+          If(canopy.greaterThan(float(0)), () => {
+            const cDrift = vec2(broad.b.sub(0.5), rough.b.sub(0.5))
+            const standP = vec2(p.x.mul(0.8).sub(p.y.mul(0.6)), p.x.mul(0.6).add(p.y.mul(0.8)))
+            const standUV = standP.add(vec2(-0.27, 0.36).mul(vGround.y)).add(vec2(71, 43).mul(cDrift.x))
+            const sDx = vec2(pDx.x.mul(0.8).sub(pDx.y.mul(0.6)), pDx.x.mul(0.6).add(pDx.y.mul(0.8))).add(vec2(-0.27, 0.36).mul(yDx))
+            const sDy = vec2(pDy.x.mul(0.8).sub(pDy.y.mul(0.6)), pDy.x.mul(0.6).add(pDy.y.mul(0.8))).add(vec2(-0.27, 0.36).mul(yDy))
+            const clump = crownsTex.sample(standUV.div(577)).grad(sDx.div(577), sDy.div(577))
+            moss.mulAssign(float(1).sub(canopy.mul(float(0.35).add(clump.a.mul(0.32)))))
+            const tipsUV = p.add(vec2(36, -7).mul(cDrift)).add(vec2(0.19, -0.13).mul(vGround.y))
+            const tips = crownsTex.sample(tipsUV.div(215)).grad(pDx.add(vec2(0.19, -0.13).mul(yDx)).div(215), pDy.add(vec2(0.19, -0.13).mul(yDy)).div(215))
+            const cHeight = tips.b.add(clump.b.mul(0.42))
+            const cxy = clump.rg.sub(0.5)
+            const unrotClump = vec2(cxy.x.mul(0.8).add(cxy.y.mul(0.6)), cxy.x.mul(-0.6).add(cxy.y.mul(0.8)))
+            crownNormal.assign(tips.rg.sub(0.5).mul(1.86).add(unrotClump.mul(0.74)))
+            const occ = float(1).sub(tips.a.mul(float(1).sub(tips.b)).mul(0.5)).sub(clump.a.mul(0.3))
+            const spruce = mix(vec3(0.024, 0.044, 0.029), vec3(0.076, 0.112, 0.054), rough.b)
+            const gold = vec3(0.255, 0.156, 0.038).mul(float(0.56).add(rough.b.mul(0.68)))
+            const leaf = smoothstep(float(0.24), float(0.94), vSpecies.x.add(clump.b.sub(0.29).mul(0.34)))
+            const scrub = mix(vec3(0.144, 0.145, 0.038), vec3(0.091, 0.095, 0.032), smoothstep(float(15), float(36), toe))
+            const tree = mix(mix(spruce, gold, leaf.mul(0.72)), scrub, brush).mul(float(0.39).add(cHeight.mul(1.49))).mul(occ)
+            crown.assign(tree)
+            crownWeight.assign(canopy)
+            moss.assign(mix(moss, tree, canopy))
           })
         })
 
@@ -1247,28 +1258,35 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
       albedo.mulAssign(float(1).sub(film.mul(absorption).mul(float(1).sub(max(snow, vLand.w))).mul(float(1).sub(visibleDust)).mul(float(1).sub(pool))))
     })
 
-    const filmRoughness = mix(surfaceRoughness, min(float(0.38), surfaceRoughness), moisture)
-    const dryFloor = float(0.34).add(smoothstep(float(75), float(850), dist).mul(0.17))
-    const perceptual = max(filmRoughness, dryFloor).toVar()
+    // Dry grass, gravel and soil cannot produce a specular term. The
+    // roughness floor is at most .51 and cannot bring a matte surface
+    // below the .85 cutoff. Damp beds and dry ice still take the full path.
+    const specularLimit = float(0.85)
+    const perceptual = surfaceRoughness.toVar()
     const puddle = float(0).toVar()
+    If(moisture.greaterThan(0).or(surfaceRoughness.lessThan(specularLimit)), () => {
+      const filmRoughness = mix(surfaceRoughness, min(float(0.38), surfaceRoughness), moisture)
+      const dryFloor = float(0.34).add(smoothstep(float(75), float(850), dist).mul(0.17))
+      perceptual.assign(max(filmRoughness, dryFloor))
 
-    If(dist.lessThan(36).and(submerged.not()).and(moisture.greaterThan(0)), () => {
-      const loose = float(1).sub(rock).mul(float(1).sub(smoothstep(float(0.1), float(0.5), max(snow, iceCover))))
-      const nearLoose = float(1).sub(smoothstep(float(20), float(36), dist)).mul(loose)
-      If(nearLoose.greaterThan(0), () => {
-        const depression = float(0.5)
-          .sub(grit.b)
-          .add(float(0.5).sub(groundHeight).mul(0.26))
-          .add(cavity.mul(0.24))
-          .add(worldCurv.mul(0.14))
-          .add(rutDepth.mul(0.24))
-          .add(float(0.5).sub(grain.b).mul(0.16))
-        const filled = smoothstep(float(0.16), float(0.23), depression.add(moisture.mul(0.12)))
-        const basin = smoothstep(float(0.955), float(0.996), slope).mul(float(1).sub(smoothstep(float(0.49), float(0.59), grit.b)))
-        puddle.assign(filled.mul(basin).mul(smoothstep(float(0), float(0.5), moisture)).mul(groundShare).mul(nearLoose))
-        // Crisp mirror-smooth rainwater puddles in ruts/hollows while raised gravel stays matte!
-        perceptual.assign(mix(perceptual, mix(max(surfaceRoughness, dryFloor), float(0.06), puddle), nearLoose))
-        albedo.mulAssign(float(1).sub(puddle.mul(0.16)))
+      If(dist.lessThan(36).and(submerged.not()).and(moisture.greaterThan(0)), () => {
+        const loose = float(1).sub(rock).mul(float(1).sub(smoothstep(float(0.1), float(0.5), max(snow, iceCover))))
+        const nearLoose = float(1).sub(smoothstep(float(20), float(36), dist)).mul(loose)
+        If(nearLoose.greaterThan(0), () => {
+          const depression = float(0.5)
+            .sub(grit.b)
+            .add(float(0.5).sub(groundHeight).mul(0.26))
+            .add(cavity.mul(0.24))
+            .add(worldCurv.mul(0.14))
+            .add(rutDepth.mul(0.24))
+            .add(float(0.5).sub(grain.b).mul(0.16))
+          const filled = smoothstep(float(0.16), float(0.23), depression.add(moisture.mul(0.12)))
+          const basin = smoothstep(float(0.955), float(0.996), slope).mul(float(1).sub(smoothstep(float(0.49), float(0.59), grit.b)))
+          puddle.assign(filled.mul(basin).mul(smoothstep(float(0), float(0.5), moisture)).mul(groundShare).mul(nearLoose))
+          // Crisp mirror-smooth rainwater puddles in ruts/hollows while raised gravel stays matte!
+          perceptual.assign(mix(perceptual, mix(max(surfaceRoughness, dryFloor), float(0.06), puddle), nearLoose))
+          albedo.mulAssign(float(1).sub(puddle.mul(0.16)))
+        })
       })
     })
 
@@ -1342,8 +1360,8 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
 
     // Analytic GGX direct sun specular ONLY on wet rock, rainwater puddles, and ice
     // (skips expensive 3D PMREM cubemap IBL fetches on 95% dry matte terrain pixels!).
-    const clampedRough = clamp(perceptual, float(0.06), float(0.98))
-    If(clampedRough.lessThan(float(0.85)).and(uWxSun.y.greaterThan(float(0))), () => {
+    If(perceptual.lessThan(specularLimit).and(uWxSun.y.greaterThan(float(0))), () => {
+      const clampedRough = clamp(perceptual, float(0.06), float(0.98))
       const nl = max(float(0), dot(wNorm, uWxSun))
       const nv = max(float(0.001), dot(wNorm, viewDirW))
       const halfV = normalize(viewDirW.add(uWxSun))
@@ -1413,6 +1431,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     setPbrTextures(albedo: T.DataArrayTexture, normal: T.DataArrayTexture) {
       pbrAlbedoTex.value = albedo
       pbrNormalTex.value = normal
+      scanBias.value = Math.log2(albedo.image.width)
     },
   }
 }

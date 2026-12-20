@@ -176,47 +176,55 @@ function leaf(c: Pen, x: number, y: number, a: number, w: number, h: number, col
   c.restore()
 }
 
+// The hanging cone grows from this bud on the close-up needle stem.
+const needleLength = 447
+const needleAxis = (t: number) => 256 + 10 * Math.sin(t * Math.PI * 2) - 9 * t * t
+const budAt = 22 / 24
+export const coneBud = { x: budAt * needleLength / 512, y: needleAxis(budAt) / 512 }
+
 // The same shoots go into the folded near mesh and the projected crown.
 // Thicken fine needles before reducing a spray to 64 or 128 pixels.
 export function needles(c: Pen, black: boolean, distant = false) {
   const rng = random(656 + Number(black))
   const hue = black ? 103 : 94
   const sat = black ? 21 : 26
-  const axis = (t: number) => 256 + 10 * Math.sin(t * Math.PI * 2) - 9 * t * t
   for (let i = 0; i < 24; i++) {
-    const t = i / 24, x = t * 473, y = axis(t)
-    stroke(c, x, y, x + 20, axis(t + 1 / 24), 2 + (1 - t) * 7, '#574538')
+    const t = i / 24, x = t * (distant ? 473 : needleLength), y = needleAxis(t)
+    stroke(c, x, y, x + 20, needleAxis(t + 1 / 24), distant ? 2 + (1 - t) * 7 : 1 + (1 - t) * 5.8, '#574538')
     if (!i) continue
     for (const side of [-1, 1]) {
       // Tips turn outwards. Buds alternate along the curved twig with
       // two distinct flushes of growth, leaving fine gaps at the edges.
       const u = x + rng() * 9
       const dx = (65 + rng() * 95) * (1 - .82 * t)
-      const dy = side * (75 + rng() * 124) * (1 - .89 * t)
-      const bow = (.12 + rng() * .31) * dx
+      // Stagger the tips of the close shoots instead of ending both
+      // sides in parallel combs. The distant atlas keeps its thick tufts.
+      const curl = distant ? 0 : Math.sin(i * 1.56 + side * 1.73)
+      const dy = side * (75 + rng() * 124) * (1 - (distant ? .89 : .78) * t) * (1 + .13 * curl)
+      const bow = (.12 + rng() * .31 + .31 * curl) * dx
       let prevX = u, prevY = y
       for (let j = 1; j <= 9; j++) {
         const f = j / 9
         const a = u + dx * f - bow * f * (1 - f), b = y + dy * f * (1.37 - .37 * f)
-        const bearing = Math.atan2(b - prevY, a - prevX)
-        stroke(c, prevX, prevY, a, b, 3.5 - f * 2, '#40382b')
+        const bearing = Math.atan2(b - prevY, a - prevX) + curl * f * .27
+        stroke(c, prevX, prevY, a, b, distant ? 3.5 - f * 2 : 2.7 - f * 1.6, '#40382b')
         prevX = a
         prevY = b
         const angle = bearing + (j === 9 ? 0 : (j % 2 ? 1 : -1) * (.34 + rng() * .63))
-        const length = (21 + rng() * 34) * (1 - .52 * t)
+        const length = (21 + rng() * 34) * (1 - .52 * t) * (1 - .16 * curl)
         const light = 12 + 9 * t + 9 * rng() + f * 8 + (j === 9 ? 5 : 0)
         const vx = Math.cos(angle), vy = Math.sin(angle)
-        stroke(c, a, b, a + vx * length, b + vy * length, 2.7, '#303d26')
+        stroke(c, a, b, a + vx * length, b + vy * length, distant ? 2.7 : 1.8, '#303d26')
         for (const sign of [-1, 1]) {
           c.beginPath()
-          c.lineWidth = distant ? 2.65 : 1.85
+          c.lineWidth = distant ? 2.65 : black ? 1.77 : 1.5
           const shade = black ? (light + sign * 4) * 0.86 : light + sign * 5
           c.strokeStyle = `hsl(${hue + rng() * 12} ${sat}% ${shade}%)`
           for (let k = 0; k < 18; k++) {
             const fraction = (k + rng()) / 18
             const p = a + vx * fraction * length, q = b + vy * fraction * length
             const tilt = angle + sign * (.48 + rng() * .84) * (1 - .5 * fraction)
-            const reach = (7 + rng() * 11) * (1 - .4 * fraction)
+            const reach = (7 + rng() * 11) * (distant ? 1 - .4 * fraction : 1.18 - .65 * fraction)
             c.moveTo(p, q)
             c.lineTo(p + Math.cos(tilt) * reach, q + Math.sin(tilt) * reach)
           }
@@ -234,7 +242,7 @@ function leaves(c: Pen, rng: Dice, id: number) {
   const alder = id === tile.alder
   const birch = id === tile.birch
   const cluster = birch ? 3 : alder ? 5 : 4
-  const bark = '#645039'
+  const bark = birch ? '#594731' : '#645039'
   // Individual aspen blades use the reserved upper right corner.
   if (id === tile.aspen) {
     leaf(c, 448, 122, 0, 95, 116, '#e4b544')
@@ -246,23 +254,34 @@ function leaves(c: Pen, rng: Dice, id: number) {
     const t = i / 19,
       x = 454 * t,
       y = spine(t)
-    stroke(c, x, y, x + 25, spine(t + 1 / 19), 2 + (1 - t) * 8, bark)
+    stroke(c, x, y, x + 25, spine(t + 1 / 19), birch ? 1.4 + (1 - t) * 5.5 : 2 + (1 - t) * 8, bark)
     if (i === 0) continue
     for (const sign of [-1, 1]) {
       const dx = (48 + rng() * 108) * (1 - t * 0.82)
       const dy = sign * (48 + rng() * 145) * (1 - t * t) * (sign < 0 ? 0.82 : 1.15)
-      stroke(c, x, y, x + dx, y + dy, 2.7, bark)
+      // The flexible sprays bow under their leaves. Keep each little
+      // side shoot attached to the same quadratic as the main twig.
+      const bow = birch ? .31 + Math.sin(4.2 * i + sign) * .23 : 0
+      if (birch) {
+        c.beginPath()
+        c.moveTo(x, y)
+        c.quadraticCurveTo(x + dx * (.5 - .5 * bow), y + dy * (.5 + .5 * bow), x + dx, y + dy)
+        c.lineWidth = 1.9
+        c.strokeStyle = bark
+        c.stroke()
+      } else stroke(c, x, y, x + dx, y + dy, 2.7, bark)
       const hue = yellow ? 37 + rng() * 25 : willow ? 36 + rng() * 32 : alder ? 80 + rng() * 22 : 65 + rng() * 22
       for (let j = 1; j < 8; j++) {
-        const f = j / 8,
-          u = x + f * dx,
-          v = y + f * dy
-        const a = u + 12 + rng() * 36,
-          b = v + (rng() - 0.46) * 77
-        stroke(c, u, v, a, b, 1.5, bark)
+        const f = j / (birch ? 7 : 8)
+        const bend = bow * f * (1 - f)
+        const u = x + (f - bend) * dx, v = y + (f + bend) * dy
+        const bud = birch && j === 7
+        const a = u + (12 + rng() * 36) * (bud ? 0 : birch ? .92 : 1),
+          b = v + (rng() - 0.46) * (bud ? 0 : birch ? 61 : 77)
+        if (!bud) stroke(c, u, v, a, b, birch ? 1.1 : 1.5, bark)
         for (let k = 0; k < cluster; k++) {
-          const size = (9 + rng() * 13) * (birch ? 0.86 : alder ? 1.14 : 1)
-          const l = (19 + t * 9 + f * 8 + rng() * 19) * (alder ? 0.8 : 1)
+          const size = (9 + rng() * 13) * (birch ? 0.904 : alder ? 1.14 : 1)
+          const l = ((birch ? 17.4 : 19) + t * 9 + f * 8 + rng() * 19) * (alder ? 0.8 : 1)
           leaf(
             c,
             a,

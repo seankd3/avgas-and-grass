@@ -4,7 +4,7 @@ import {
   atlasHeight, atlasWidth, crownHeight, crownWidth, gutter,
   leafHeight, leafRow, leafStride, leafWidth, row, sprayRow, stride, topRow,
 } from './crowns'
-import { closeAtlas, needles, scarRect, shrub, tile, tuft } from './flora/atlas'
+import { closeAtlas, coneBud, needles, scarRect, shrub, tile, tuft } from './flora/atlas'
 import { type Limb, type Scar, treeForm } from './flora/treeForm'
 
 // Each row is a family of silhouettes. Width is crown diameter / height.
@@ -131,6 +131,17 @@ function branchAtlas() {
 }
 
 const V = T.Vector3
+const needleTip = [.52, .01, .99, .99]
+// On the tapered tip the texture spine is offset from its centreline.
+// The selected bud is in the triangle on the far side of the diagonal.
+const budU = (coneBud.x - needleTip[0]) / (needleTip[2] - needleTip[0])
+const budV = (needleTip[3] - coneBud.y) / (needleTip[3] - needleTip[1])
+
+function fanNormals(root: T.Vector3, tip: T.Vector3, span: T.Vector3, bend: number) {
+  const curve = span.clone().normalize().multiplyScalar(bend)
+  return [root, tip.clone().sub(curve).normalize(), tip.clone().add(curve).normalize(), root]
+}
+
 // One mesh per prototype, including its wood and flexible sprays.
 class Branches {
   positions: number[] = []
@@ -165,6 +176,41 @@ class Branches {
       this.uv.push((u + rect[outer ? 2 : 0]) / 4, 1 - (v + rect[j < 2 ? 3 : 1]) / 4)
     }
     this.indices.push(i, i + 1, i + 2, i, i + 2, i + 3)
+  }
+
+  // Two crossed stalk faces and a closed cone. Stagger the two
+  // three-point rings to round out the silhouette in eight quads.
+  cone(root: T.Vector3, radial: T.Vector3, size: number) {
+    const side = new V(-radial.z, 0, radial.x)
+    const top = root.clone().addScaledVector(radial, size * .52).addScaledVector(side, size * .74)
+    top.y -= size * .36
+    const bottom = top.clone().addScaledVector(side, size * .27)
+    bottom.y -= size
+    const neck = top.clone().lerp(bottom, .08)
+    const wood = new T.Color(0xa18a71)
+    for (const axis of [side, radial]) {
+      const r = axis.clone().multiplyScalar(.00035)
+      this.quad([root.clone().sub(r), root.clone().add(r), neck.clone().add(r), neck.clone().sub(r)],
+        [radial], tile.bark, wood, 1, [.23, .23, .27, .54])
+    }
+    const outward = (a: number) => radial.clone().multiplyScalar(Math.cos(a)).addScaledVector(side, Math.sin(a))
+    const ring = [0, 1, 2].map(i => {
+      const angle = i * 2 * Math.PI / 3
+      const n = outward(angle), m = outward(angle + Math.PI / 3)
+      return {
+        upper: top.clone().lerp(bottom, .24).addScaledVector(n, .00225),
+        lower: top.clone().lerp(bottom, .7).addScaledVector(m, .002),
+        upperN: n.setY(.76), lowerN: m.setY(-.62),
+      }
+    })
+    const tint = new T.Color(0xe1b476)
+    const up = new V(0, 1, 0), down = new V(0, -1, 0)
+    for (let i = 0; i < 3; i++) {
+      const a = ring[i], b = ring[(i + 1) % 3]
+      const u = .1 + .09 * i, v = u + .09
+      this.quad([a.upper, top, b.upper, a.lower], [a.upperN, up, b.upperN, a.lowerN], tile.bark, tint, 1, [u, .12, v, .8])
+      this.quad([b.lower, bottom, a.lower, b.upper], [b.lowerN, down, a.lowerN, b.upperN], tile.bark, tint, 1, [v, .8, u, .12])
+    }
   }
 
   stem(
@@ -505,7 +551,7 @@ function prototype(
         needle,
         color,
         1.65 * lift,
-        [0.01, 0.01, 0.52, 0.99],
+        [0.01, 0.01, needleTip[0], 0.99],
       )
       tree.quad(
         [
@@ -518,7 +564,7 @@ function prototype(
         needle,
         color.clone().multiplyScalar(1.65 * lift),
         1.21,
-        [0.52, 0.01, 0.99, 0.99],
+        needleTip,
       )
       // Cross the ridge with one young ascending shoot and one older
       // pendant shoot. Roll their transverse axes around the shoot in
@@ -539,7 +585,6 @@ function prototype(
         const fan = tangent.multiplyScalar(Math.cos(tilt)).addScaledVector(up, Math.sin(tilt))
         fan.multiplyScalar(length * (.26 + .13 * detail()))
         fan.y *= branchRatio
-        const root = fan.clone().multiplyScalar(.86)
         // Draw back a shoot near the perimeter, leaving both sides
         // of its fan in the same envelope as the older boughs.
         const radius = Math.max(
@@ -556,26 +601,29 @@ function prototype(
         const n = normal.clone().addScaledVector(across, side * .86)
         n.y += young ? .48 : -.39
         n.normalize()
+        // Use the old average half-width at both ends. Even the few
+        // fans clipped to the crown edge now have one continuous UV scale.
+        fan.multiplyScalar(.93)
         tree.quad(
           [
-            joint.clone().sub(root),
+            joint.clone().sub(fan),
             tip.clone().sub(fan),
             tip.clone().add(fan),
-            joint.clone().add(root),
+            joint.clone().add(fan),
           ],
-          [normal, n, n, normal],
+          fanNormals(normal, n, fan, .39),
           needle,
           color.clone().multiplyScalar(young ? 1.27 : .98),
           young ? 1.35 : .89,
+          young ? undefined : [0.01, 0.99, 0.99, 0.01],
         )
       }
       if (cone) {
-        const top = fork.clone().lerp(end, 0.57)
-        const belly = top.clone().add(new V(0, -0.003, 0))
-        const tip = belly.clone().add(new V(0.002, -0.005, 0))
-        const cone = new T.Color(0xf9ba75)
-        tree.stem(top, belly, 0.002, 0.006, cone, 4)
-        tree.stem(belly, tip, 0.006, 0.001, cone, 4)
+        const root = fork.clone().lerp(end, budU)
+          .addScaledVector(span, budU - 1)
+          .addScaledVector(outer, 2 * budV - budU)
+        const size = (sparse ? .0028 : .004) * (1 + .14 * Math.sin(angle * 4 + t * 12))
+        tree.cone(root, radial, size)
       }
     } else {
       const leaf =
@@ -630,6 +678,13 @@ function prototype(
           if (extent > 1e-6) {
             span.addScaledVector(shoot, -span.dot(shoot) / extent)
             span.setLength(Math.min(length * 0.46, Math.sqrt(extent) * 0.55))
+            if (kind === 'birch') {
+              // Roll the outer shoots apart, keeping each blade planar.
+              // A fold along the quad diagonal makes the grazing fade
+              // drop one triangle before its neighbour.
+              const roll = .21 + .16 * Math.sin(angle * 2.7 + t * 14 + j * 2.1)
+              span.applyAxisAngle(shoot.normalize(), roll)
+            }
           }
           span.y *= ratio
         }
@@ -637,7 +692,11 @@ function prototype(
           .clone()
           .addScaledVector(across, j * 0.68)
           .normalize()
-        const inner = span.clone().multiplyScalar(0.59)
+        // The birch artwork already tapers. Equal spans give its two
+        // triangles the same UV scale while retaining the original area.
+        const birch = kind === 'birch'
+        if (birch) span.multiplyScalar(.795)
+        const inner = birch ? span : span.clone().multiplyScalar(.59)
         tree.quad(
           [
             fork.clone().sub(inner),
@@ -645,11 +704,11 @@ function prototype(
             tip.clone().add(span),
             fork.clone().add(inner),
           ],
-          [normal, n, n, normal],
+          birch ? fanNormals(normal, n, span, .41) : [normal, n, n, normal],
           leaf,
           color,
           1.55,
-          [0.005, leaf === tile.aspen ? 0.26 : 0.01, 0.99, 0.99],
+          birch && j === 0 ? [0.005, 0.99, 0.99, 0.01] : [0.005, leaf === tile.aspen ? 0.26 : 0.01, 0.99, 0.99],
         )
         if (kind === 'aspen') {
           for (let k = 0; k < 4; k++) {

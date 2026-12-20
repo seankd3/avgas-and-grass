@@ -1,5 +1,7 @@
-import { Vector3 } from 'three'
+import { Triangle, Vector2, Vector3 } from 'three'
 import { afterEach, expect, it, vi } from 'vitest'
+import { coneBud } from './atlas'
+import { treeForm } from './treeForm'
 
 // Prototype meshes need a canvas only for their impostor projections.
 // A no-op 2D context lets the geometry build under Node.
@@ -179,14 +181,29 @@ it.each([1, 2])('packs isolated views and preserves the mesh budget at %d×', as
       expect(foot.size).toBeGreaterThanOrEqual(6)
       expect([...foot.values()].every(n => n === 2)).toBe(true)
     }
-    if (id >= species.birch.start) return
+    if (id >= species.aspen.start) return
+    const kind = id < species.black.start ? 'white' : id < species.birch.start ? 'black' : 'birch'
+    const width = species[kind].width
+    const point = (i: number) => new Vector3(p.getX(i) * width, p.getY(i), p.getZ(i) * width)
+    const flex = g.getAttribute('flex')
+    // Both halves of a spray need matching UV scale and viewing angle.
+    // Otherwise the grazing fade cuts off just one triangle.
+    const seam = (i: number) => point(i).add(point(i + 2)).distanceTo(point(i + 1).add(point(i + 3)))
+    if (kind === 'birch') {
+      let worst = 0
+      for (let i = 0; i < p.count;) {
+        if (flex.getX(i) < 0) { i++; continue }
+        worst = Math.max(worst, seam(i))
+        i += 4
+      }
+      expect(worst).toBeLessThan(1e-6)
+      return
+    }
     // In world space the two lateral fans should cross the folded
     // leader, not shear into a pair of parallel ribbons. Measure the
     // geometry itself because the lighting normals follow the canopy.
-    const width = id < species.black.start ? species.white.width : species.black.width
-    const point = (i: number) => new Vector3(p.getX(i) * width, p.getY(i), p.getZ(i) * width)
-    const flex = g.getAttribute('flex')
-    let shoots = 0, upright = 0, shear = 0
+    const live = treeForm(kind, id, .009 / width, width).boughs.filter(b => !b.bare)
+    let shoots = 0, upright = 0, shear = 0, worst = 0
     for (let i = 0; i < p.count;) {
       if (flex.getX(i) !== 0) {
         i += 4
@@ -194,6 +211,7 @@ it.each([1, 2])('packs isolated views and preserves the mesh budget at %d×', as
       }
       let steepest = 0
       for (const j of [i + 8, i + 12]) {
+        worst = Math.max(worst, seam(j))
         const base = point(j).lerp(point(j + 3), .5)
         const axis = point(j + 1).lerp(point(j + 2), .5).sub(base).normalize()
         const across = point(j + 2).sub(point(j + 1)).normalize()
@@ -201,9 +219,33 @@ it.each([1, 2])('packs isolated views and preserves the mesh budget at %d×', as
         steepest = Math.max(steepest, Math.abs(across.y))
       }
       if (steepest > .64) upright++
+      if (live[shoots].cone) {
+        // Project the stalk back into the actual atlas. On the tapered
+        // fan the painted twig is not on the geometric centreline.
+        const tip = new Triangle(point(i + 4), point(i + 5), point(i + 6))
+        const stem = point(i + 16).lerp(point(i + 17), .5)
+        expect(tip.closestPointToPoint(stem, new Vector3()).distanceTo(stem)).toBeLessThan(1e-6)
+        const uv = g.getAttribute('uv')
+        const local = (j: number) => new Vector2((uv.getX(j) * 4) % 1, (1 - uv.getY(j)) * 4)
+        const hit = tip.getInterpolation(stem, local(i + 4), local(i + 5), local(i + 6), new Vector2())
+        expect(hit?.x).toBeCloseTo(coneBud.x, 4)
+        expect(hit?.y).toBeCloseTo(coneBud.y, 4)
+        // Every cone edge needs its opposite, including at the caps.
+        const boundary = new Set<string>()
+        for (let k = i + 24; k < i + 48; k += 4) {
+          const corners = [0, 1, 2, 3].map(j => point(k + j).toArray().join(','))
+          for (let j = 0; j < 4; j++) {
+            const a = corners[j], b = corners[(j + 1) % 4]
+            if (!boundary.delete(b + '>' + a)) boundary.add(a + '>' + b)
+          }
+        }
+        expect(boundary.size).toBe(0)
+      }
       shoots++
       i += 16
     }
+    expect(shoots).toBe(live.length)
+    expect(worst).toBeLessThan(1e-6)
     expect(shear).toBeLessThan(.001)
     expect(upright).toBeGreaterThan(.6 * shoots)
   })

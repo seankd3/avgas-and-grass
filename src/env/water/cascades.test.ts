@@ -53,11 +53,23 @@ it.each(falls.map((source) => [source.kind, source.x, source] as const))(
   },
 )
 
+it('shares one curtain shader while keeping the form of each waterfall', () => {
+  const scene = new T.Scene()
+  cascades(scene, new T.Texture(), { value: 0 })
+  const sheets = scene.children.filter((m): m is T.Mesh => m instanceof T.Mesh && m.geometry.hasAttribute('curtain'))
+  expect(sheets).toHaveLength(falls.length)
+  for (const [i, mesh] of sheets.entries()) {
+    expect(mesh.material).toBe(sheets[0].material)
+    const { rope, lip, seed, speed } = fallForm(falls[i])
+    expect(mesh.userData.cascadeForm.toArray()).toEqual([+rope, lip, seed, speed])
+  }
+})
+
 it('keeps gaps in the glacier sheets when distant noise averages to grey and fades both edges', () => {
   const scene = new T.Scene()
   cascades(scene, new T.Texture(), { value: 0 })
   const sheets = scene.children.filter((m): m is T.Mesh =>
-    m instanceof T.Mesh && m.geometry.hasAttribute('curtain') && !(m.material as T.Material).userData?.uniforms?.form?.value?.x)
+    m instanceof T.Mesh && m.geometry.hasAttribute('curtain') && !m.userData.cascadeForm.x)
   expect(sheets).toHaveLength(2)
   for (const { geometry, material } of sheets) {
     expect((material as unknown as { isNodeMaterial?: boolean }).isNodeMaterial).toBe(true)

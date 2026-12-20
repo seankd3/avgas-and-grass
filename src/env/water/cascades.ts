@@ -170,10 +170,10 @@ export function cascades(scene: T.Scene, field: T.Texture, timeRef: { value: num
     return rim.mul(cloud.mul(0.72).mul(float(0.42).add(foam.mul(0.58))).add(splash.mul(0.36)))
   })()
 
-  for (const source of headwaters) {
-    if (!source.rise) continue
-    const form = fallForm(source)
-    const uForm = uniform(new T.Vector4(+form.rope, form.lip, form.seed, form.speed))
+  // All four falls use the same shader. Read the lip and flow from this
+  // draw's mesh, so turning toward a different valley needs no new graph.
+  function curtainMaterial() {
+    const uForm = uniform(new T.Vector4()).onObjectUpdate(({ object }) => object!.userData.cascadeForm)
 
     const vAlong = varying(vec2(0), 'vCasAlong')
     const vVeil = varying(vec2(0), 'vCasVeil')
@@ -250,9 +250,15 @@ export function cascades(scene: T.Scene, field: T.Texture, timeRef: { value: num
     const res = evalCascade().toVar('casOut')
     material.colorNode = res.rgb
     material.opacityNode = res.a
-    material.userData.uniforms = { form: { value: new T.Vector4(form.rope ? 1 : 0, form.lip, form.speed, form.seed) } }
+    return material
+  }
 
-    const mesh = new T.Mesh(cascadeGeometry(source), material)
+  const curtain = curtainMaterial()
+  for (const source of headwaters) {
+    if (!source.rise) continue
+    const form = fallForm(source)
+    const mesh = new T.Mesh(cascadeGeometry(source), curtain)
+    mesh.userData.cascadeForm = new T.Vector4(+form.rope, form.lip, form.seed, form.speed)
     mesh.renderOrder = 4
     mesh.onBeforeRender = syncLight
     scene.add(mesh)

@@ -142,14 +142,12 @@ export function silhouette(s: Species) {
   return { g, motion: Float32Array.from(motion) }
 }
 
-export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T.BufferGeometry) {
-  const phase = new T.InstancedBufferAttribute(new Float32Array(limit * 2), 2).setUsage(T.DynamicDrawUsage)
-  geometry.setAttribute('phase', phase)
-  const material = new MeshLambertNodeMaterial({ vertexColors: true, fog: true })
-  const isBird = bird(s)
-
+// The motion shaders read each mesh's attributes. Share their nodes so
+// turning toward a new species can reuse the same compiled animation.
+function animation(isBird: boolean) {
+  const nodes: Pick<MeshLambertNodeMaterial, 'positionNode' | 'normalNode'> = { positionNode: null, normalNode: null }
   if (isBird) {
-    material.positionNode = Fn(() => {
+    nodes.positionNode = Fn(() => {
       const pos = positionLocal
       const ph = attribute('phase', 'vec2')
       const motion = attribute('motion', 'float')
@@ -168,7 +166,7 @@ export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T
       return pos.add(vec3(dx, dy, dz))
     })()
 
-    material.normalNode = Fn(() => {
+    nodes.normalNode = Fn(() => {
       const pos = positionLocal
       const ph = attribute('phase', 'vec2')
       const motion = attribute('motion', 'float')
@@ -182,7 +180,7 @@ export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T
       return normalize(modelNormalMatrix.mul(rotN))
     })()
   } else {
-    material.positionNode = Fn(() => {
+    nodes.positionNode = Fn(() => {
       const pos = positionLocal.toVar()
       const ph = attribute('phase', 'vec2')
       const motion = attribute('motion', 'float')
@@ -190,7 +188,17 @@ export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T
       return pos
     })()
   }
+  return nodes
+}
 
+const wings = /* @__PURE__ */ animation(true)
+const stride = /* @__PURE__ */ animation(false)
+
+export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T.BufferGeometry) {
+  const phase = new T.InstancedBufferAttribute(new Float32Array(limit * 2), 2).setUsage(T.DynamicDrawUsage)
+  geometry.setAttribute('phase', phase)
+  const isBird = bird(s)
+  const material = new MeshLambertNodeMaterial({ vertexColors: true, fog: true, ...(isBird ? wings : stride) })
   const mesh = new T.InstancedMesh(geometry, material, limit)
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
   mesh.count = 0

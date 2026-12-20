@@ -85,6 +85,28 @@ describe('worker wildlife meshes', () => {
     expect(parts[0].drawRange.count).toBe(parts[0].userData.skin)
     model.dispose()
   })
+  it('shares walking and flying programs but keeps each species independent', () => {
+    const parent = new T.Group()
+    const groups = (['sheep', 'fox', 'eagle', 'raven'] as const).map((s, i) => {
+      const { g, motion } = silhouette(s)
+      g.setAttribute('motion', new T.BufferAttribute(motion, 1))
+      const group = batch(parent, s, 2, g)
+      group.add(new T.Vector3(i, 0, 0), 0, 1, i + 0.5, false)
+      group.finish()
+      return group
+    })
+    const materials = groups.map(g => g.mesh.material)
+    expect(new Set(materials).size).toBe(4)
+    const [walk, fox, fly, raven] = materials.map(m => m.customProgramCacheKey())
+    expect(fox).toBe(walk)
+    expect(raven).toBe(fly)
+    expect(walk).not.toBe(fly)
+    groups.forEach(({ mesh, dispose }, i) => {
+      expect(mesh.instanceMatrix.getComponent(0, 12)).toBe(i)
+      expect(mesh.geometry.getAttribute('phase').getX(0)).toBe(i + 0.5)
+      dispose()
+    })
+  })
   it.each(['raven', 'eagle'] as const)(
     'keeps %s flight and wrist phases independent at both distances',
     (species) => {

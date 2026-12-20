@@ -70,11 +70,11 @@ export function groundRelief() {
 
     // Faceted crushed aggregate in a bed of fines, or tapered spruce
     // needles and folded birch leaves. Stamp a narrow dark contact rim.
-    const stamps = gravel ? 31000 : 13400
+    const stamps = gravel ? 24000 : 13400
     for (let i = 0; i < stamps; i++) {
       const x = Math.floor(rng() * size), y = Math.floor(rng() * size)
       const needle = !gravel && rng() < 0.948
-      const length = gravel ? 1.1 + 12 * rng() ** 12 : needle ? 3 + rng() * 6 : 7 + rng() * 11
+      const length = gravel ? 1.3 + 14.5 * rng() ** 5.4 : needle ? 3 + rng() * 6 : 7 + rng() * 11
       const width = needle ? 0.54 + rng() * 0.61 : length * (0.3 + 0.57 * rng())
       const angle = Math.PI * rng(), c = Math.cos(angle), s = Math.sin(angle)
       const skew = rng() - 0.5
@@ -144,6 +144,9 @@ export function groundRelief() {
   }
   const map = new T.DataArrayTexture(new Uint8Array(data.buffer), size, size, 2)
   map.wrapS = map.wrapT = T.RepeatWrapping
+  // From the seat the footprint runs far along the runway but is narrow
+  // across it. Preserve the cross-runway texture without a negative mip bias.
+  map.anisotropy = 8
   map.generateMipmaps = true
   map.minFilter = T.LinearMipmapLinearFilter
   map.magFilter = T.LinearFilter

@@ -4,7 +4,6 @@ import {
   abs,
   cameraViewMatrix,
   dot,
-  faceDirection,
   float,
   Fn,
   If,
@@ -54,7 +53,7 @@ export function createShoulderGrassMaterial() {
   })()
 
   // Upright world normal (0, 1, 0) transformed to view space, preserving upward lighting on both faces.
-  material.normalNode = normalize(mat3(cameraViewMatrix).mul(vec3(0, 1, 0))).mul(faceDirection)
+  material.normalNode = normalize(mat3(cameraViewMatrix).mul(vec3(0, 1, 0)))
   material.userData.propwash = { wash: uWash, aft: uAft }
   return material
 }
@@ -68,6 +67,7 @@ export function shoulders(scene: T.Scene) {
     .filter((s) => !s.staked && (s.surface === 'grass' || s.surface === 'gravel'))
     .map((strip) => {
       const count = 13000
+      const bladesPerClump = 4
       const rng = random(strip.z + 713)
       const blades = new T.BufferGeometry()
       blades.setDrawRange(0, 0)
@@ -89,8 +89,8 @@ export function shoulders(scene: T.Scene) {
         mesh.visible = !buried && center.distanceToSquared(p) < 740 ** 2
         if (!mesh.visible || i === count) return
         if (!positions || !hues) {
-          positions = new T.BufferAttribute(new Float32Array(count * 27), 3)
-          hues = new T.BufferAttribute(new Float32Array(count * 27), 3)
+          positions = new T.BufferAttribute(new Float32Array(count * bladesPerClump * 9), 3)
+          hues = new T.BufferAttribute(new Float32Array(count * bladesPerClump * 9), 3)
           blades.setAttribute('position', positions)
           blades.setAttribute('color', hues)
         }
@@ -101,15 +101,27 @@ export function shoulders(scene: T.Scene) {
           const { x, z } = localPoint(strip, across, (rng() - 0.5) * (strip.length + 48))
           const y = altitude(x, z) - 0.045
           if (apron(x, z) < 2 || y < 1) continue
-          const h = 0.11 + rng() ** 2 * 0.48
-          tint.setHex(rng() < 0.25 ? 0xb39b54 : 0x777332).multiplyScalar(0.64 + rng() * 0.5)
-          for (let j = -1; j <= 1; j++) {
-            const dx = 0.036 * Math.cos(i + j)
-            const dz = 0.036 * Math.sin(i + j)
-            positions.setXYZ(k, x - dx, y, z - dz)
-            positions.setXYZ(k + 1, x + dx, y, z + dz)
-            positions.setXYZ(k + 2, x + j * h * 0.48, y + h, z + dz * 4)
-            for (const b of [0.26, 0.26, 1.16]) hues.setXYZ(k++, tint.r * b, tint.g * b, tint.b * b)
+          // Broken clumps of sedge and dry straw. Offset each root and vary
+          // the taper instead of repeating an identical dark, three-prong fan.
+          const h = 0.14 + rng() ** 2 * 0.32
+          const patch = Math.sin(x * 0.64 + z * 0.13) + Math.sin(z * 1.26 - x * 0.45)
+          tint.setHex(rng() < 0.33 + patch * 0.15 ? 0xc3a467 : 0x878342)
+          tint.multiplyScalar(0.64 + rng() * 0.4)
+          const angle = rng() * Math.PI * 2
+          for (let j = 0; j < bladesPerClump; j++) {
+            const a = angle + j * 2.4
+            const sx = Math.sin(a), sz = Math.cos(a)
+            const root = rng() * 0.135, radius = 0.011 + rng() * 0.013
+            const u = x + root * sx, v = z + root * sz
+            const height = h * (0.62 + rng() * 0.55)
+            const lean = height * (0.16 + rng() * 0.56)
+            positions.setXYZ(k, u - sz * radius, y, v + sx * radius)
+            positions.setXYZ(k + 1, u + sz * radius, y, v - sx * radius)
+            positions.setXYZ(k + 2, u + sx * lean + 0.055 * height, y + height, v + sz * lean)
+            const tip = 1.04 + 0.38 * rng()
+            hues.setXYZ(k++, tint.r * 0.26, tint.g * 0.28, tint.b * 0.32)
+            hues.setXYZ(k++, tint.r * 0.39, tint.g * 0.42, tint.b * 0.4)
+            hues.setXYZ(k++, tint.r * tip, tint.g * tip, tint.b * tip * 0.9)
           }
         }
         blades.setDrawRange(0, k)

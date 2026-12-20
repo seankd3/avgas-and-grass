@@ -38,9 +38,9 @@ const good = (gpuMs, cpuMs = 5, calls = 120) => ({
   cpuMs: [cpuMs, cpuMs, cpuMs],
   calls,
   tris: 50000,
-  scale: 0.5,
+  scale: 1,
 })
-const empty = () => ({ gpuMs: [], cpuMs: [5], calls: 0, tris: 0, scale: 0.5 })
+const empty = () => ({ gpuMs: [], cpuMs: [5], calls: 0, tris: 0, scale: 1 })
 
 describe('scorecard runAbba retry and failure handling', () => {
   const dirs = []
@@ -49,16 +49,16 @@ describe('scorecard runAbba retry and failure handling', () => {
     while (dirs.length) await rm(dirs.pop(), { recursive: true, force: true })
   })
 
-  it('recovers cleanly when the first attempt hits WebGL context loss and retry succeeds', async () => {
+  it('recovers cleanly when the first attempt hits graphics context loss and retry succeeds', async () => {
     const out = await mkdtemp(join(tmpdir(), 'gg-abba-'))
     dirs.push(out)
     let firstBaseAttempt = true
     const browser = mockBrowser(({ url }) => {
-      if (url === 'http://base/' && firstBaseAttempt) {
+      if (url === 'http://base/?perf=gpu' && firstBaseAttempt) {
         firstBaseAttempt = false
         return empty()
       }
-      return url === 'http://base/' ? good(4.0, 6.0, 100) : good(4.2, 6.1, 98)
+      return url === 'http://base/?perf=gpu' ? good(4.0, 6.0, 100) : good(4.2, 6.1, 98)
     })
 
     const report = await runAbba(browser, {
@@ -68,7 +68,7 @@ describe('scorecard runAbba retry and failure handling', () => {
       views: ['A-cockpit'],
       width: 1920,
       height: 1080,
-      scale: 0.5,
+      scale: 1,
       frames: 10,
       warmup: 1,
       rounds: 1,
@@ -88,7 +88,7 @@ describe('scorecard runAbba retry and failure handling', () => {
     dirs.push(out)
     let basePages = 0
     const browser = mockBrowser(({ url }) => {
-      if (url === 'http://base/') {
+      if (url === 'http://base/?perf=gpu') {
         basePages++
         if (basePages <= 2) return empty()
         return good(8.0)
@@ -103,7 +103,7 @@ describe('scorecard runAbba retry and failure handling', () => {
       views: ['A-cockpit'],
       width: 1920,
       height: 1080,
-      scale: 0.5,
+      scale: 1,
       frames: 10,
       warmup: 1,
       rounds: 1,
@@ -123,7 +123,7 @@ describe('scorecard runAbba retry and failure handling', () => {
     dirs.push(out)
     let basePages = 0
     const browser = mockBrowser(({ url }) => {
-      if (url === 'http://base/') {
+      if (url === 'http://base/?perf=gpu') {
         basePages++
         if (basePages <= 2) return empty()
         return good(5.0)
@@ -138,7 +138,7 @@ describe('scorecard runAbba retry and failure handling', () => {
       views: ['A-cockpit', 'B-exterior'],
       width: 1920,
       height: 1080,
-      scale: 0.5,
+      scale: 1,
       frames: 10,
       warmup: 1,
       rounds: 1,

@@ -6,7 +6,8 @@
 //   node tools/capture/scorecard.mjs --mode shots --url http://127.0.0.1:5177/ --out artifacts/scorecard
 //   node tools/capture/scorecard.mjs --mode abba --base http://127.0.0.1:5177/ --cand http://127.0.0.1:5178/ --out artifacts/abba
 
-import { chromium } from 'playwright'
+import { captureFrame, launch, openGame } from './webgpu.mjs'
+import { waitForScene } from './readiness.mjs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -135,11 +136,10 @@ function parseArgs(argv) {
     views: Object.keys(VIEWS),
     width: 1920,
     height: 1080,
-    scale: 1,
     frames: 300,
     warmup: 60,
     rounds: 1,
-    chrome: process.env.CHROME ?? '/usr/bin/google-chrome-stable',
+    chrome: process.env.CHROME,
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -151,7 +151,7 @@ function parseArgs(argv) {
     else if (a === '--views') opts.views = argv[++i].split(',').filter(Boolean)
     else if (a === '--width') opts.width = Number(argv[++i])
     else if (a === '--height') opts.height = Number(argv[++i])
-    else if (a === '--scale') opts.scale = Number(argv[++i])
+    else if (a === '--scale' && Number(argv[++i]) !== 1) throw Error('Native resolution only. Set --width and --height.')
     else if (a === '--frames') opts.frames = Number(argv[++i])
     else if (a === '--warmup') opts.warmup = Number(argv[++i])
     else if (a === '--rounds') opts.rounds = Number(argv[++i])
@@ -160,7 +160,6 @@ function parseArgs(argv) {
   if (opts.mode === 'abba' && !argv.includes('--width')) {
     opts.width = 3456
     opts.height = 2160
-    opts.scale = 0.5
   }
   return opts
 }
@@ -204,66 +203,40 @@ async function openReadyPage(browser, url, width, height) {
       console.error(msg)
     }
   })
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 180000 })
-  await page.waitForFunction(() => !!window.__gg?.stage, undefined, { timeout: 180000 })
+  await openGame(page, url)
   await page.evaluate(() => window.__gg.launch(0, false, 'running'))
   await page.evaluate(() => window.__gg.stage.waitFrames(30))
   return { page, errors }
 }
 
-async function applyView(page, name, view, scale, warmupFrames) {
-  await page.evaluate(
-    ({ view, scale }) => {
-      const gg = window.__gg
-      if (!view.at) {
-        gg.launch(0, false, 'running')
-      }
-      const spawn = {
-        x: gg.plane.x,
-        y: gg.plane.y,
-        z: gg.plane.z,
-        heading: gg.plane.heading,
-        pitch: gg.plane.pitch,
-        roll: gg.plane.roll,
-        ground: gg.plane.ground,
-      }
-      gg.stage.lock({
-        mode: view.mode,
-        cockpit: view.cockpit,
-        hour: view.hour,
-        preset: view.preset,
-        scale,
-        fixedDt: 1 / 60,
-        gaze: view.gaze,
-        holdPlane(p) {
-          if (view.at) {
-            p.x = view.at[0]
-            p.y = view.at[1]
-            p.z = view.at[2]
-            p.heading = view.hpb[0] * (Math.PI / 180)
-            p.pitch = view.hpb[1] * (Math.PI / 180)
-            p.roll = view.hpb[2] * (Math.PI / 180)
-            p.speed = view.kt * 0.514444
-            p.ground = false
-          } else {
-            p.x = spawn.x
-            p.y = spawn.y
-            p.z = spawn.z
-            p.heading = spawn.heading
-            p.pitch = spawn.pitch
-            p.roll = spawn.roll
-            p.speed = 0
-            p.ground = spawn.ground
-          }
-          p.vy = 0
-          p.groundSpeed = p.speed
-          p.crash = false
-        },
-      })
-    },
-    { view, scale },
-  )
-  await page.evaluate((n) => window.__gg.stage.waitFrames(n), warmupFrames)
+export async function stageView(page, view, warmupFrames, aov = 'off') {
+  await page.evaluate(({ view, aov }) => {
+    const gg = window.__gg
+    gg.aov?.(aov)
+    if (!view.at) gg.launch(0, false, 'running')
+    const { x, y, z, heading, pitch, bank, ground } = gg.plane
+    const rad = Math.PI / 180
+    const pose = view.at ? {
+      x: view.at[0], y: view.at[1], z: view.at[2],
+      heading: view.hpb[0] * rad, pitch: view.hpb[1] * rad, bank: view.hpb[2] * rad,
+      speed: view.kt * 0.514444, ground: false,
+    } : { x, y, z, heading, pitch, bank, speed: 0, ground }
+    // The airframe reads bank. Ground speed is derived from velocity.
+    const velocity = {
+      vx: pose.speed * Math.sin(pose.heading),
+      vy: 0,
+      vz: -pose.speed * Math.cos(pose.heading),
+    }
+    gg.stage.lock({
+      mode: view.mode, cockpit: view.cockpit, hour: view.hour, preset: view.preset,
+      fixedDt: 1 / 60, gaze: view.gaze,
+      holdPlane(plane) {
+        Object.assign(plane, pose, velocity)
+        plane.crash = ''
+      },
+    })
+  }, { view, aov })
+  await waitForScene(page, { warmup: warmupFrames })
 }
 
 async function runShots(browser, opts) {
@@ -274,12 +247,12 @@ async function runShots(browser, opts) {
     for (const name of opts.views) {
       const view = VIEWS[name]
       if (!view) throw new Error(`Unknown view: ${name}`)
-      await applyView(page, name, view, opts.scale, opts.warmup)
+      await stageView(page, view, opts.warmup)
       await page.evaluate(() => window.__gg.stage.record(true))
       await page.evaluate(() => window.__gg.stage.waitFrames(30))
       const raw = await page.evaluate(() => window.__gg.stage.record(false))
       const file = join(opts.out, `${name}.png`)
-      await page.screenshot({ path: file })
+      await captureFrame(page, file)
       report[name] = { file, ...summarize(raw) }
       console.log(`shot ${name}: gpu50=${report[name].gpu50}ms cpu50=${report[name].cpu50}ms calls=${report[name].calls}`)
     }
@@ -354,7 +327,7 @@ export async function runAbba(browser, opts) {
           for (const name of opts.views) {
             const view = VIEWS[name]
             if (!view) throw new Error(`Unknown view: ${name}`)
-            await applyView(page, name, view, opts.scale, opts.warmup)
+            await stageView(page, view, opts.warmup)
             await page.evaluate(() => window.__gg.stage.record(true))
             await page.evaluate((n) => window.__gg.stage.waitFrames(n), opts.frames)
             const raw = await page.evaluate(() => window.__gg.stage.record(false))
@@ -403,15 +376,7 @@ export async function runAbba(browser, opts) {
 const isDirectRun = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])
 if (isDirectRun) {
   const opts = parseArgs(process.argv.slice(2))
-  const browser = await chromium.launch({
-    executablePath: opts.chrome,
-    args: [
-      '--use-gl=angle',
-      '--use-angle=gl',
-      '--enable-gpu',
-      '--ignore-gpu-blocklist',
-    ],
-  })
+  const browser = await launch(opts.chrome)
   try {
     if (opts.mode === 'abba') await runAbba(browser, opts)
     else await runShots(browser, opts)

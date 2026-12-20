@@ -1,7 +1,7 @@
 import { testController } from './controller.mjs'
 import { hud, pilotScript, walkToSeat } from './browser-pilot.mjs'
 // Run against a local Vite server with a WebGPU capable browser.
-import { launch, root } from './webgpu.mjs'
+import { captureFrame, launch, root } from './webgpu.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 const browser = await launch()
@@ -18,7 +18,7 @@ try {
   await page.goto(root.href)
   await page.waitForSelector('#loading', { state: 'hidden', timeout: 100000 })
   await page.evaluate(() => document.fonts.ready)
-  const shot = async (name) => page.screenshot({ path: 'artifacts/' + name + '.png' })
+  const shot = name => captureFrame(page, 'artifacts/' + name + '.png')
   if (process.env.GAMEPAD) await testController(page, shot)
   else await testKeyboard(page, shot)
   assert.deepEqual(errors, [])

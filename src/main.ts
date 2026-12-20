@@ -108,6 +108,9 @@ const timestampPasses = detailedPerf && queryParams.get('perf') !== 'frames'
 async function createRenderer(): Promise<GameRenderer> {
   try {
     const renderer = await createWebGPURenderer(canvas, { antialias: false, timestamps: timestampPasses, onDevice })
+    // The pipeline resets counters on the next draw. A separate Three
+    // animation callback must not erase them on a backpressured frame.
+    renderer.info.autoReset = false
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = T.PCFShadowMap
     return renderer
@@ -243,10 +246,16 @@ world.weather.stripWind = (strip) => {
   const w = career.model().weatherAt(strip)
   return { x: w.windX, z: w.windZ }
 }
+// A staged view fixes the sun and the position of the weather front to
+// the same hour, independent of how long previous views took to load.
+function syncCloudDrift() {
+  const minutes = stageLock?.hour === undefined ? career.time().minutes : stageLock.hour * 60
+  world.weather.syncDrift(cloudDrift(career.model().state.seed, minutes))
+}
 // Sample twice a second and interpolate over the next half second. Gusts
 // and the aircraft's interaction with the air still run at the physics rate.
 function weatherDirector() {
-  world.weather.syncDrift(cloudDrift(career.model().state.seed, career.time().minutes))
+  syncCloudDrift()
   const now = world.weather.time
   if (!autoWeather() || now < sky.next) return
   const w = career.model().weatherAt({ x: p.x, z: p.z, y: Math.max(0, altitude(p.x, p.z)) })
@@ -564,7 +573,6 @@ const tryRender = createFrameQueue(getGpuDevice(renderer)!.queue)
 const perfTelemetry = createPerfTelemetry()
 let gpuMs = 0
 type StageLock = {
-  scale?: number
   hour?: number
   preset?: Preset
   fixedDt?: number
@@ -1123,7 +1131,7 @@ function tick() {
     water: faults.drowned,
     leak: faults.leak,
   })
-  world.weather.syncDrift(cloudDrift(career.model().state.seed, career.time().minutes))
+  syncCloudDrift()
   world.weather.advance(step, p)
   // The engine keeps running, burning fuel and charging while the pilot is out of the plane.
   systems.update(step, p, cockpitControls.state)
@@ -2151,7 +2159,6 @@ if (import.meta.env.DEV || detailedPerf)
     stage: {
       lock(spec: StageLock & { mode?: Mode; cockpit?: boolean; day?: number } | null) {
         world.resetReadiness?.()
-        const hadScaleLock = stageLock?.scale !== undefined
         const wasLocked = !!stageLock
         if (spec && !wasLocked) {
           preLockWeather = { mode: world.weather.snapshotMode(), preset: sky.preset }

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Fast persistent visual capture & Mini-Argus inspector daemon for Gravel & Gasoline.
-// Keeps one headless ANGLE-GL Chrome page + Vite dev server warm so shader and
+// Keeps one headless WebGPU Chrome page + Vite dev server warm so shader and
 // terrain tweaks capture in ~1.5-3 s instead of 45 s cold starts.
 //
 // Usage:
@@ -14,9 +14,9 @@ import { spawn } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { chromium } from 'playwright'
+import { captureFrame, launch, openGame } from './webgpu.mjs'
 import { waitForScene } from './readiness.mjs'
-import { VIEWS } from './scorecard.mjs'
+import { stageView, VIEWS } from './scorecard.mjs'
 
 export function buildWorldUrl(baseUrl, world) {
   const url = new URL(baseUrl)
@@ -42,7 +42,7 @@ function parseCli(argv) {
     world: 'sim',
     warmup: 28,
     at: [0.5, 0.5],
-    chrome: process.env.CHROME ?? '/usr/lib/chromium/chromium',
+    chrome: process.env.CHROME,
   }
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i]
@@ -73,63 +73,8 @@ async function waitForUrl(url, tries = 80) {
   throw new Error(`Timed out waiting for ${url}`)
 }
 
-async function stageView(page, view, warmupFrames, aov) {
-  await page.evaluate(
-    ({ view, aov }) => {
-      const gg = window.__gg
-      if (gg.aov) gg.aov(aov)
-      if (!view.at) gg.launch(0, false, 'running')
-      const spawn = {
-        x: gg.plane.x,
-        y: gg.plane.y,
-        z: gg.plane.z,
-        heading: gg.plane.heading,
-        pitch: gg.plane.pitch,
-        roll: gg.plane.roll,
-        ground: gg.plane.ground,
-      }
-      gg.stage.lock({
-        mode: view.mode,
-        cockpit: view.cockpit,
-        hour: view.hour,
-        preset: view.preset,
-        scale: 1,
-        fixedDt: 1 / 60,
-        gaze: view.gaze,
-        holdPlane(p) {
-          if (view.at) {
-            p.x = view.at[0]
-            p.y = view.at[1]
-            p.z = view.at[2]
-            p.heading = view.hpb[0] * (Math.PI / 180)
-            p.pitch = view.hpb[1] * (Math.PI / 180)
-            p.roll = view.hpb[2] * (Math.PI / 180)
-            p.speed = view.kt * 0.514444
-            p.ground = false
-          } else {
-            p.x = spawn.x
-            p.y = spawn.y
-            p.z = spawn.z
-            p.heading = spawn.heading
-            p.pitch = spawn.pitch
-            p.roll = spawn.roll
-            p.speed = 0
-            p.ground = spawn.ground
-          }
-          p.vy = 0
-          p.groundSpeed = p.speed
-          p.crash = false
-        },
-      })
-    },
-    { view, aov },
-  )
-  await waitForScene(page, { warmup: warmupFrames })
-}
-
 async function loadGame(page, url) {
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 })
-  await page.waitForFunction(() => !!window.__gg?.stage, undefined, { timeout: 120000 })
+  await openGame(page, url)
   await page.evaluate(() => window.__gg.launch(0, false, 'running'))
   await page.waitForFunction(
     () => (window.__gg?.renderer?.info?.render?.calls ?? 0) > 15,
@@ -155,36 +100,9 @@ async function runServe(opts) {
       await waitForUrl(baseUrl)
       console.error(`[eye] vite ready`)
     }
-    browser = await chromium.launch({
-      headless: true,
-      executablePath: opts.chrome,
-      args: [
-        '--enable-unsafe-webgpu',
-        '--enable-features=Vulkan,WebGPU',
-        '--use-gl=angle',
-        '--use-angle=vulkan',
-        '--disable-vulkan-surface',
-        '--enable-gpu',
-        '--ignore-gpu-blocklist',
-      ],
-    })
+    browser = await launch(opts.chrome)
     const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, colorScheme: 'dark' })
     page = await context.newPage()
-    await page.addInitScript(() => {
-      let pendingGrab = null
-      window.__eyeGrabCanvas = () => new Promise((resolve) => { pendingGrab = resolve })
-      const origRaf = window.requestAnimationFrame.bind(window)
-      window.requestAnimationFrame = (cb) =>
-        origRaf((ts) => {
-          cb(ts)
-          if (pendingGrab) {
-            const resolve = pendingGrab
-            pendingGrab = null
-            const c = document.querySelector('canvas')
-            resolve(c ? c.toDataURL('image/png') : null)
-          }
-        })
-    })
     page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
     page.on('console', (m) => {
       if (m.type() === 'error') errors.push(`console: ${m.text()}`)
@@ -268,12 +186,7 @@ async function runServe(opts) {
                   throw err
                 }
                 const file = join(outDir, `${name}.png`)
-                const dataUrl = await page.evaluate(() => window.__eyeGrabCanvas?.())
-                if (dataUrl && dataUrl.startsWith('data:image/png;base64,')) {
-                  await writeFile(file, Buffer.from(dataUrl.slice('data:image/png;base64,'.length), 'base64'))
-                } else {
-                  await page.screenshot({ path: file })
-                }
+                await captureFrame(page, file)
                 shots[name] = {
                   file,
                   gpu50: pct(raw?.gpuMs, 0.5),

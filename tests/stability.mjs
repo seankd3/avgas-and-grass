@@ -28,13 +28,14 @@ try {
     const { renderer, world, ready, plane } = window.__gg
     return {
       pending: world.pendingScenery(),
-      frozen: [renderer.info.render.calls, ready().frames, world.weather.time, plane.x, plane.y, plane.z],
+      frozen: [renderer.info.render.calls, renderer.info.render.drawCalls, ready().frames, world.weather.time, plane.x, plane.y, plane.z],
     }
   }
   const boot = await page.evaluate(title)
   await page.waitForFunction(() => window.__gg.world.pendingScenery() === 0, undefined, { timeout: 60000 })
   const apron = await page.evaluate(title)
   console.log('Title scenery jobs', boot.pending, 'to', apron.pending)
+  assert.ok(apron.frozen[1] > 0, 'A skipped frame erased the draw counters')
   assert.deepEqual(apron.frozen, boot.frozen, 'Loading scenery changed the frozen title screen')
   await page.evaluate(() => {
     const game = window.__gg

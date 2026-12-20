@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { dark, startMinutes } from '../career/clock'
 import { sunlight, weather } from '../env/weather'
@@ -142,6 +143,30 @@ it('eases exposure when looking into the sun and adapts unlit forest cards witho
   system.update(camera)
   expect(gain.value).toBeLessThan(first)
   ;(sky.material as T.Material).dispose()
+})
+
+it('meters both the painted skin and the WebGPU cabin when the assembled aircraft joins the scene', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const skin = new T.MeshPhysicalMaterial({ envMap: new T.Texture(), envMapIntensity: 1.08 })
+  const panel = new MeshStandardNodeMaterial({ envMap: new T.Texture(), envMapIntensity: 0.65 })
+  const body = new T.Group().add(new T.Mesh(undefined, skin), new T.Mesh(undefined, panel))
+  scene.add(new T.Group().add(body))
+  system.clock.setTime(14)
+  system.update(camera)
+  const daylight = skin.envMapIntensity
+  expect(daylight).toBeGreaterThan(0.5)
+  expect(panel.envMapIntensity / 0.65).toBeCloseTo(daylight / 1.08)
+  system.clock.setTime(1)
+  system.update(camera)
+  expect(skin.envMapIntensity).toBeLessThan(daylight * 0.1)
+  expect(panel.envMapIntensity / 0.65).toBeCloseTo(skin.envMapIntensity / 1.08)
+  panel.dispose()
+  const retired = panel.envMapIntensity
+  system.clock.setTime(14)
+  system.update(camera)
+  expect(panel.envMapIntensity).toBe(retired)
+  expect(skin.envMapIntensity).toBeCloseTo(daylight)
 })
 
 it('dims diffuse light and both kinds of reflections below a thick deck and restores them above', () => {

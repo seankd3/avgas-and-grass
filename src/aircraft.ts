@@ -19,7 +19,7 @@ import { gear } from './airframe/gear'
 import { damageView } from './airframe/damage'
 
 export function aircraft(scene: T.Scene) {
-  const root = group(scene),
+  const root = new T.Group(),
     body = group(root),
     cabin = materials(),
     m = exteriorFinishes(cabin)
@@ -77,5 +77,9 @@ export function aircraft(scene: T.Scene) {
     }
     updateBatches(cockpit)
   }
-  return { illuminate: cabinLighting(root, cabin.glass), root, place, pose, cockpitControls, anchors, ...doors }
+  // Scene observers (including sky reflections) need the final materials.
+  // Three's childadded events do not bubble up from a nested group.
+  const illuminate = cabinLighting(root, cabin.glass)
+  scene.add(root)
+  return { illuminate, root, place, pose, cockpitControls, anchors, ...doors }
 }

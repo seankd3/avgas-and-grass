@@ -61,7 +61,9 @@ export function skyDome(
   const trackEnv = (o: T.Object3D) => {
     if (!(o instanceof T.Mesh)) return
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-      if (m instanceof T.MeshStandardMaterial && m.envMap && !bakedEnv.has(m)) {
+      // Node materials expose the standard-material flag but have a
+      // different prototype chain from MeshStandardMaterial.
+      if (m.isMeshStandardMaterial && m.envMap && !bakedEnv.has(m)) {
         bakedEnv.set(m, m.envMapIntensity)
         const cleanup = () => {
           m.removeEventListener('dispose', cleanup)

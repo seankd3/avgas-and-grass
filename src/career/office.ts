@@ -4,7 +4,7 @@
 import { Lamp } from '../tsl/localLights'
 import * as T from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { abs, cameraPosition, dot, float, Fn, mix as tslMix, normalWorld, normalize, positionWorld, pow, reflect, sin, smoothstep, texture, uv, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, dot, float, Fn, mix as tslMix, normalWorld, normalize, positionWorld, pow, reflect, sin, smoothstep, texture, uv, vec3 } from 'three/tsl'
 import { random } from '../land'
 import { bake, mesh } from '../shapes'
 import { hour } from './clock'
@@ -96,6 +96,28 @@ function officeGlass() {
   })()
   glass.opacityNode = tslMix(mapTex.sample(uv()).a, float(0.91), fresnelNode())
   return glass
+}
+
+// The static, untextured paints differ only in colour and roughness. Keep
+// both in linear floats on the vertices so bake can submit them together.
+// Never change the shared paint materials used by other career props.
+function bakeShell(shell: T.Group, glass: T.Material) {
+  const finish = new MeshStandardNodeMaterial({ vertexColors: true })
+  finish.roughnessNode = attribute('surfaceRoughness', 'float')
+  shell.traverse((part) => {
+    if (!(part instanceof T.Mesh)) return
+    const { material, geometry } = part
+    if (!(material instanceof T.MeshStandardMaterial) || material.map || material.transparent || material.emissiveIntensity) return
+    const { r, g, b } = material.color
+    const n = geometry.attributes.position.count
+    const tint = new T.BufferAttribute(new Float32Array(3 * n), 3)
+    for (let i = 0; i < n; i++) tint.setXYZ(i, r, g, b)
+    geometry.setAttribute('color', tint)
+    geometry.setAttribute('surfaceRoughness', new T.BufferAttribute(new Float32Array(n).fill(material.roughness), 1))
+    part.material = finish
+  })
+  bake(shell, true)
+  for (const child of shell.children) if ((child as T.Mesh).material === glass) child.castShadow = false
 }
 
 export function office(scene: T.Scene, base: Place, altitude: Altitude) {
@@ -306,12 +328,10 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
     c.fillText('RETURNS', 30, 46)
   })
 
-  // Merge all static shack geometry by material (collapsing ~42 meshes to ~10 draws).
   for (let i = 0; i < 10; i++) block(shell, frame, 0.065 + i * 0.19, 0.145, 0, 0.009, 0.005, 4.66)
   mesh(shell, new T.CylinderGeometry(0.046, 0.158, 0.087, 16, 1, true), roof, 0.5, 2.46, 0.25)
   cylinder(shell, frame, 0.5, 2.59, 0.25, 0.019, 0.2)
-  bake(shell, true)
-  for (const child of shell.children) if ((child as T.Mesh).material === glass) child.castShadow = false
+  bakeShell(shell, glass)
 
   // Clock above the door.
   const clock = new T.Group()

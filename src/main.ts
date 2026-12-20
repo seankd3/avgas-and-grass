@@ -72,32 +72,45 @@ const graphics = new AbortController()
 let unwatchDevice: (() => void) | undefined
 if (carried.sound && !(carried.sound instanceof Sound)) (carried.sound as { stop?: () => void }).stop?.()
 const sound = carried.sound instanceof Sound ? carried.sound : new Sound()
-function loadingStage(text: string) {
-  if (!graphics.signal.aborted) loading.textContent = text
+const retry = document.createElement('button')
+retry.textContent = 'Reload game'
+retry.onclick = () => location.reload()
+loading.onkeydown = loading.onkeyup = event => event.stopPropagation()
+loading.onpointerdown = event => {
+  event.stopPropagation()
+  if (event.target === loading) event.preventDefault() // keep keyboard focus on Retry
 }
-function graphicsFailure(reason: GpuFailure) {
+let slowStage: number | undefined
+function loadingStage(text: string) {
+  if (graphics.signal.aborted || loading.hidden) return
+  loading.textContent = text
+  clearTimeout(slowStage)
+  // Shader compilation can legitimately take a while on a cold cache.
+  // Offer a way out of a stalled request without cancelling a slow load.
+  slowStage = window.setTimeout(() => {
+    if (!loading.hidden && !graphics.signal.aborted) loading.append(retry)
+  }, 30000)
+}
+function stopGame(message: string) {
+  if (graphics.signal.aborted) return
   graphics.abort()
+  clearTimeout(slowStage)
   cancelAnimationFrame(raf)
   loading.hidden = false
   loading.setAttribute('role', 'alert')
-  loading.textContent = reason === 'out-of-memory'
-    ? 'Graphics memory ran out. Close other games or apps before reloading.'
-    : 'The game lost contact with the graphics card. Reload to reconnect.'
-  const retry = document.createElement('button')
-  retry.textContent = 'Reload game'
-  retry.onclick = () => location.reload()
+  loading.textContent = message
   loading.append(retry)
   // Leave the normal pagehide save path intact. No hidden hotkeys or
   // pointer lock should interfere with the player's choice to reload.
   for (const id of ['view', 'tools', 'home', 'hud', 'overlay']) $(id).inert = true
-  loading.onkeydown = loading.onkeyup = event => event.stopPropagation()
-  loading.onpointerdown = event => {
-    event.stopPropagation()
-    if (event.target === loading) event.preventDefault() // keep keyboard focus on Retry
-  }
   if (document.pointerLockElement === canvas) document.exitPointerLock()
   retry.focus()
   sound.stop()
+}
+function graphicsFailure(reason: GpuFailure) {
+  stopGame(reason === 'out-of-memory'
+    ? 'Graphics memory ran out. Close other games or apps before reloading.'
+    : 'The game lost contact with the graphics card. Reload to reconnect.')
 }
 function onDevice(device: GPUDevice) {
   unwatchDevice = watchGpuDevice(device, graphicsFailure)
@@ -107,8 +120,10 @@ const detailedPerf = queryParams.has('perf') || import.meta.env.VITE_LIVE === '1
 // Keep display-cadence tests on the same GPU path as regular play.
 const timestampPasses = detailedPerf && queryParams.get('perf') !== 'frames'
 async function createRenderer(): Promise<GameRenderer> {
+  loadingStage('Starting the graphics card…')
   try {
     const renderer = await createWebGPURenderer(canvas, { antialias: false, timestamps: timestampPasses, onDevice })
+    loadingStage('Reading the valley survey…')
     // The pipeline resets counters on the next draw. A separate Three
     // animation callback must not erase them on a backpressured frame.
     renderer.info.autoReset = false
@@ -116,7 +131,7 @@ async function createRenderer(): Promise<GameRenderer> {
     renderer.shadowMap.type = T.PCFShadowMap
     return renderer
   } catch (error) {
-    loadingStage(error instanceof Error ? error.message : 'WebGPU unavailable. Launch with a WebGPU-capable NVIDIA GPU.')
+    stopGame(error instanceof Error ? error.message : 'WebGPU unavailable. Launch with a WebGPU-capable NVIDIA GPU.')
     throw error
   }
 }
@@ -124,7 +139,7 @@ if (carried.renderer) onDevice(getGpuDevice(carried.renderer)!)
 const rendererPromise = carried.renderer ? Promise.resolve(carried.renderer) : createRenderer()
 const worldLoadPromise = worldReady
   ? worldReady.catch((error) => {
-      loadingStage('Could not load the simulated world. Reload or open with ?world=analytic.')
+      stopGame('Could not load the valley survey. Reload to try again.')
       throw error
     })
   : Promise.resolve()
@@ -135,9 +150,10 @@ const [renderer, , terrainPixels] = await Promise.all([
   worldLoadPromise,
   !carried.scene && worldReady ? prepareTerrainTextures(graphics.signal) : undefined,
 ]).catch(error => {
-  graphics.abort()
+  stopGame('Could not prepare the terrain. Reload to try again.')
   throw error
 })
+loadingStage('Preparing the airfield…')
 const keepWorld = !!carried.scene && carried.landscape === landscape && carried.collision !== undefined
 if (!keepWorld && carried.scene) release(carried.scene, carried.collision)
 const scene = keepWorld ? carried.scene! : new T.Scene(),
@@ -324,7 +340,10 @@ let mode: Mode = 'home',
   drag = false
 // ── On foot (src/player): walking, guns, items, fueling, the door, climbing in and out. ──
 // Await collision first so Rapier3D's singleton WASM init completes before walkAround creates its world.
-const collision = await collisionPromise
+const collision = await collisionPromise.catch(error => {
+  stopGame('Could not start the flight simulation. Reload to try again.')
+  throw error
+})
 const onFoot = await walkAround({
   scene,
   root: aircraftModel.root,
@@ -362,6 +381,9 @@ const onFoot = await walkAround({
   // The gascolator drain under the cowl: sumping on foot clears the systems' water.
   sump: () => drainSump(systems),
   freight: career.freight,
+}).catch(error => {
+  stopGame('Could not prepare the pilot. Reload to try again.')
+  throw error
 })
 const dog = createDog(scene, aircraftModel.root, {
   season: world.season,
@@ -2251,9 +2273,10 @@ for (const key of Object.keys(carried)) delete (carried as Record<string, unknow
 if (!graphics.signal.aborted) raf = requestAnimationFrame((now) => {
   try {
     frame(now)
+    clearTimeout(slowStage)
     if (!graphics.signal.aborted) loading.hidden = true
   } catch (error) {
-    loadingStage('The first frame failed to render. Restart the game to retry.')
+    stopGame('The first frame failed to render. Reload to try again.')
     throw error
   }
 })
@@ -2265,6 +2288,7 @@ if (live && import.meta.hot) {
   import.meta.hot.accept()
   hot.dispose((data: Partial<Carry>) => {
     unwatchDevice?.()
+    clearTimeout(slowStage)
     cancelAnimationFrame(raf)
     live.radio.detach()
     pipeline.dispose()

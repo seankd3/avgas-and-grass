@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "verify": "node tools/verify-boundaries.mjs",
     "playtest": "node tests/play.mjs",
+    "playtest:startup": "node tests/startup.mjs",
     "playtest:stability": "node tests/stability.mjs",
     "play": "launcher/gravel-and-gasoline",
     "launcher:install": "node launcher/install.mjs"

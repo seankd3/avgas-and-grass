@@ -319,10 +319,10 @@ function prototype(
         sides,
         skin,
         1,
-        {
+        spruce || pale ? {
           scars: marks.filter((m): m is Scar => m.scar && m.limb === limb && m.segment === i),
-          close: i === points.length - 1,
-        },
+          close: i === points.length - 1 && limbs.some(child => child.points[0].every((p, k) => p === points[i][k])),
+        } : undefined,
       )
   }
   for (const mark of marks) {

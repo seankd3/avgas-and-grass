@@ -314,7 +314,9 @@ function birch(id: number, radius: number, ratio: number): Form {
     const t = Math.min(1, Math.max(0, (at[1] - crown) / (0.92 - crown)))
     const length = inside(at, angle, (0.21 + 0.17 * form()) * (1 - 0.3 * s) * (0.9 + 0.2 * rng()), 0.5)
     const rise = (1 - at[1]) * (0.1 + 0.4 * form())
-    if (s < 0.5 && marks.filter((m) => m.scar).length < 6) scar(leader, s, angle, r * 1.3)
+    // Fit the two prominent wounds into the actual bark. Small branch
+    // knots are already baked into the texture higher in the canopy.
+    if (s < 0.5 && marks.filter((m) => m.scar).length < 2) scar(leader, s, angle, r * 1.3)
     boughs.push(leafy(bough(at, angle, t, length, rise), rng))
   }
   boughs.sort((a, b) => a.start[1] - b.start[1])

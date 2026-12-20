@@ -7,9 +7,17 @@ import { waitForScene } from '../tools/capture/readiness.mjs'
 import { stageView, VIEWS } from '../tools/capture/scorecard.mjs'
 import { launch, root } from './webgpu.mjs'
 
+// More pixels resolve finer ripples and thinner cloud edges. Replay the
+// same camera and time steps at the XPS's actual CSS size and pixel ratio.
+const xps = process.argv.includes('--xps')
+const output = xps ? 'artifacts/stability-3456' : 'artifacts'
 const browser = await launch()
 try {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' })
+  const page = await browser.newPage({
+    viewport: xps ? { width: 2160, height: 1350 } : { width: 1280, height: 800 },
+    deviceScaleFactor: xps ? 1.6 : 1,
+    colorScheme: 'dark',
+  })
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
@@ -113,7 +121,8 @@ try {
     const previous = new Uint8Array(count)
     const earlier = new Uint8Array(count)
     const rows = []
-    const deadline = performance.now() + 30000
+    // This limit covers the CPU reads of the whole sequence too.
+    const deadline = performance.now() + (count > 2_000_000 ? 120000 : 30000)
     try {
       while (rows.length < frames) {
         // Mapping can take multiple frames. Only read a texture produced
@@ -171,10 +180,11 @@ try {
   await waitForScene(page, { warmup: 8 })
   const windy = await page.evaluate(sampleSurface, 16)
   release()
-  await mkdir('artifacts', { recursive: true })
-  await writeFile('artifacts/stability.json', JSON.stringify({ ...samples, windy, errors }, null, 2))
+  await mkdir(output, { recursive: true })
+  await writeFile(`${output}/stability.json`, JSON.stringify({ ...samples, windy, errors }, null, 2))
   assert.deepEqual(errors, [])
   const { rows, width, height } = samples
+  assert.deepEqual([width, height], xps ? [3456, 2160] : [1280, 800], 'Unexpected WebGPU surface size')
   const peak = key => Math.max(...rows.map(row => row[key]))
   const low = key => Math.min(...rows.map(row => row[key]))
   assert.ok(low('contrast') > 12 && low('mean') > 10 && peak('mean') < 225, 'Empty or washed-out frames')
@@ -281,7 +291,7 @@ try {
     }
     return { batches: drawn.size, trees, stale }
   })
-  await writeFile('artifacts/stands.json', JSON.stringify(stands))
+  await writeFile(`${output}/stands.json`, JSON.stringify(stands))
   console.log('Streamed stands', stands)
   assert.ok(stands.trees > 0, 'No streamed trees drawn')
   assert.equal(stands.stale, 0, 'Visible trees differ from the collision and shadow data')
@@ -333,7 +343,8 @@ try {
   })
   await waitForScene(page, { warmup: 24 })
   const rapids = await page.evaluate(sampleSurface, 8)
-  await writeFile('artifacts/rapids.json', JSON.stringify(rapids))
+  await writeFile(`${output}/rapids.json`, JSON.stringify(rapids))
+  assert.deepEqual([rapids.width, rapids.height], [width, height], 'Water replay changed resolution')
   const crossings = rapids.rows.slice(2)
   const shimmer = crossings.reduce((n, row) => n + row.shimmer, 0) / crossings.length
   const flowing = Math.min(...crossings.map(row => row.changed))
@@ -443,6 +454,7 @@ try {
   })
   await waitForScene(page, { warmup: 32 })
   const ridge = await page.evaluate(sampleSurface, { frames: 8, region: [0.4, 0.2, 0.6, 0.3] })
+  await writeFile(`${output}/ridge.json`, JSON.stringify(ridge))
   const blink = Math.max(...ridge.rows.map(row => row.shimmer))
   console.log('Ridge cloud', { blink, pixels: ridge.width * ridge.height })
   assert.ok(ridge.rows.every(row => row.mean > 15 && row.contrast > 5), 'Empty ridge view')
@@ -481,6 +493,7 @@ try {
   })
   await waitForScene(page, { warmup: 30 })
   const prop = await page.evaluate(sampleSurface, 10)
+  await writeFile(`${output}/propeller.json`, JSON.stringify(prop))
   const idle = prop.rows.slice(2)
   const flashes = Math.max(...idle.map(row => row.shimmer))
   console.log('Propeller at idle', { flashes, pixels: prop.width * prop.height })

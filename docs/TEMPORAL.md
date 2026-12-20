@@ -47,6 +47,14 @@ pixel that brightens and immediately darkens again, or vice versa. Check
 both the reversal count and the amount of motion. A frozen river would
 score well on reversals alone.
 
+Repeat with `npm run playtest:stability -- --xps`. This uses a 2160 × 1350
+viewport at 1.6 device pixels per CSS pixel and asserts a 3456 × 2160 game
+surface. A smaller screen can hide high-frequency reflection flicker.
+Both runs use the same motion and reversal limits per pixel. The larger
+run keeps its raw measurements in `artifacts/stability-3456/` so the two
+sets can be inspected together. It checks image quality at the laptop's
+resolution. Measure frame delivery separately on the laptop.
+
 The ridge replay advances the camera 8 mm per sample while a cloud
 overlaps a distant peak. The idle test advances the propeller one
 exposure per readback. The test also revisits the same lake twice and

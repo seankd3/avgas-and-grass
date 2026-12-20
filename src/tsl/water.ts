@@ -446,8 +446,10 @@ export function createWaterMaterial(params: WaterTSLParams) {
         const ripples = p.add(threadXY.mul(0.21))
         // A crest must resolve in time as well as space. At grazing angles
         // the same slope sweeps more of the reflected bank across a pixel.
-        // Widen the footprint along the current only, from 2 to 3½ refreshes.
-        const travel = velocity.mul(glancing.mul(1.5 / 60).add(2 / 60))
+        // Even at native resolution a small ripple can move several
+        // pixels between frames. Keep a temporal floor on its texture
+        // footprint, from 2½ to 6½ ticks of the 60 Hz current.
+        const travel = velocity.mul(glancing.mul(4 / 60).add(2.5 / 60))
         const rippleDx = dot(pDx, pDx).lessThan(dot(travel, travel)).select(travel, pDx)
         wave.assign(driftTex(wavesTex, ripples.mul(0.114), rippleDx.mul(0.114), pDy.mul(0.114), velocity.mul(0.114 / 0.31), parcelCycle(ripplePhase)))
         If(dist.lessThan(float(1400)), () => {
@@ -535,7 +537,7 @@ export function createWaterMaterial(params: WaterTSLParams) {
       const surfaceRough = clamp(catspaw.mul(0.28).add(breeze.mul(0.75)).add(riffle.mul(0.7)).add(river.mul(fast).mul(0.35)), float(0), float(1))
       // Integrate the swept reflection in the same lookup. Leave still
       // lakes and the overhead view alone, including the refracted bed.
-      const sweep = glancing.mul(river).mul(fast).mul(0.58)
+      const sweep = glancing.mul(river).mul(fast).mul(0.9)
       const spreadLod = log2(float(1).add(mirrorSpread.mul(0.32))).mul(0.5).add(sweep)
       const blur = min(float(3.6), spreadLod.add(float(0.4).add(hitRange.mul(0.6)).mul(riffle.mul(0.58).add(breeze.mul(0.82)).add(catspaw.mul(0.46)).add(surfaceRough.mul(0.32))))).add(variance.mul(0.4))
       const rawSky = reflTex.sample(reflUv).level(blur).rgb

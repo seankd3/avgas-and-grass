@@ -1,3 +1,4 @@
+import { Lamp } from '../tsl/localLights'
 import * as T from 'three'
 import { clipCurve, clipRange, firearms, type Clip, type FirearmSound } from '../audio/firearms'
 import { altitude } from '../land'
@@ -194,7 +195,7 @@ export type Sounds = ReturnType<typeof sounds>
 // Dust and debris where shots land, the muzzle flash light, and spent cases.
 export function particles(scene: T.Scene) {
   const group = new T.Group()
-  const flash = new T.PointLight(0xffb066, 0, 9, 2)
+  const flash = new Lamp(0xffb066, 0, 9, 2)
   flash.castShadow = false
   // Keep the muzzle light visible at zero intensity so NUM_POINT_LIGHTS never flips
   // on walk/cockpit transitions or weapon draw (avoids full-scene shader recompiles).

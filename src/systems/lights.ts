@@ -1,3 +1,4 @@
+import { Beam } from '../tsl/localLights'
 import * as T from 'three'
 import { anchors } from '../airframe/lights'
 
@@ -74,7 +75,7 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
   // One shadowless landing beam in the scene (constant light count so switching never recompiles).
   // Wingtip strobes use their bright additive glow sprites + shells without adding two scene-wide
   // PointLight shader loops to every terrain, tree and cockpit fragment.
-  const beam = new T.SpotLight(0xfff0d4, 0, 420, 0.26, 0.45, 1.6)
+  const beam = new Beam(0xfff0d4, 0, 420, 0.26, 0.45, 1.6)
   beam.layers.enable(1)
   const aim = new T.Object3D()
   beam.target = aim

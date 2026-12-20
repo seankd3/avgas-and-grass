@@ -1,6 +1,7 @@
 // The Spruce Creek Air Service office: a plywood shack facing the strip, with a porch. Work order
 // slips hang on the corkboard by the door beside the calendar, Hank's squawk sheet and thank-you
 // cards. The logbook, ledger, cash box, parts catalog and a returns tray sit on the window counter.
+import { Lamp } from '../tsl/localLights'
 import * as T from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { abs, cameraPosition, dot, float, Fn, mix as tslMix, normalWorld, normalize, positionWorld, pow, reflect, sin, smoothstep, texture, uv, vec3 } from 'three/tsl'
@@ -205,7 +206,7 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   const bulb = new T.Mesh(new T.SphereGeometry(0.05, 10, 8), new T.MeshStandardMaterial({ color: 0xfff0d0, emissive: 0xffd9a0, emissiveIntensity: 0 }))
   bulb.position.set(0.5, 2.38, 0.25)
   g.add(bulb)
-  const light = new T.PointLight(0xffd29a, 0, 9, 2)
+  const light = new Lamp(0xffd29a, 0, 9, 2)
   light.position.copy(bulb.position)
   // Change only the intensity at dawn and dusk. Adding a point light
   // after warm-up rebuilds every lit shader, including both aircraft views.

@@ -113,14 +113,42 @@ export function approach(x: number, z: number, radius = 0) {
 // main stem and a smaller creek. Their end basins are also the reference
 // points for the hanging valleys, ice tongues and cataracts.
 const sin = Math.sin
-const lowerRiver = (z: number) =>
+// Bars and undercuts interrupt the long meanders on two shorter scales.
+// Move the channel and vary its width independently so opposite banks do
+// not echo one another. Keep the surveyed fork and tidal mouth unchanged.
+function barNoise(t: number, key: number) {
+  const i = Math.floor(t)
+  return blend(hash(i, key), hash(i + 1, key), smooth(0, 1, t - i)) - 0.5
+}
+const mainCourse = (z: number) =>
   258 +
   110 * sin(z * 0.0046 + 1.3) +
   61 * sin(z * 0.009) +
   34 * smooth(165, 32, Math.abs(z + 2245)) +
   smooth(3600, 8500, Math.abs(z)) * 640 * sin(z / 1540)
-const lowerWidth = (z: number) =>
-  62 + 23 * Math.cos(z * 0.007) + smooth(5900, 13800, z) * (1450 + 470 * sin(z / 800))
+
+// Patch and hydrology grids sample one cross-section across a whole row.
+// Share it between water, contact and vegetation without rounding the input.
+const section = { z: NaN, x: 0, width: 0 }
+function lowerSection(z: number) {
+  if (z === section.z) return section
+  section.z = z
+  section.x = mainCourse(z)
+  section.width = 62 + 23 * Math.cos(z * 0.007) + smooth(5900, 13800, z) * (1450 + 470 * sin(z / 800))
+  if (z > -16800 && z < 5900) {
+    // Concentrate deposits near the turns of the meanders. Leave the
+    // diagonal runs between bends comparatively clean.
+    const crossSlope = Math.abs(mainCourse(z + 32) - mainCourse(z - 32)) / 64
+    const bars = smooth(0.5, 0.15, crossSlope) * smooth(-16800, -15200, z) * smooth(5900, 4200, z)
+    if (bars > 0) {
+      section.x += bars * (4.9 * barNoise(z / 27, 43) + 1.65 * barNoise(z / 8.5, 44))
+      section.width += bars * (4.9 * barNoise(z / 27, 65) + 1.65 * barNoise(z / 8.5, 66))
+    }
+  }
+  return section
+}
+const lowerRiver = (z: number) => lowerSection(z).x
+const lowerWidth = (z: number) => lowerSection(z).width
 export const braidAxis = { x: -8700, swing: 530, period: 850, rise: [-800, 2200], fall: [5200, 10000] } as const
 export const braidMouth = { start: 9600, end: 16000, widen: 860 } as const
 export const braids = [

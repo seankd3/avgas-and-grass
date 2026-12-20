@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
-import { altitude, contactHeight, river, smooth, waterWidth } from '../../land'
+import { altitude, bank, contactHeight, river, smooth, waterWidth } from '../../land'
 import { seasons } from '../../wilderness/seasons'
 import { contact } from '../../wilderness/water'
 import { loadRegion, signedInland } from '../../worldsim'
@@ -34,6 +34,22 @@ it('extends only mixed tiles, with bounded range, hysteresis and a 64 m floor', 
   expect(refineShore(128, 1800, 625, true, true)).toBe(false)
   expect(refineShore(64, 0, 0, true, true)).toBe(false)
   tile.dispose()
+})
+
+it('keeps each irregular bank on the collision bed at the approach to Otter Bar', () => {
+  const rim = (z: number, side: number) => river(z) + side * waterWidth(z)
+  for (let z = -2070; z < -1520; z += 3.25) {
+    for (const side of [-1, 1]) {
+      const x = rim(z, side)
+      expect(bank(x, z)).toBeCloseTo(0, 6)
+      expect(altitude(x, z)).toBeCloseTo(0, 6)
+      expect(altitude(x + side, z)).toBeGreaterThan(0)
+      expect(altitude(x - side, z)).toBeLessThan(0)
+      // Fine movement must not snap across a sampled row or a noise cell.
+      expect(Math.abs(rim(z + 0.01, side) - x)).toBeLessThan(0.02)
+      expect(rim(z, side)).toBe(x)
+    }
+  }
 })
 
 it('shares rim samples across levels and uses the collision bed for signed depth', () => {

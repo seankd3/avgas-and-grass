@@ -79,3 +79,36 @@ it('seats rotated tufts on both terrain triangles with a bounded plot cache', ()
   }
   expect(calls).toBeLessThanOrEqual(25)
 })
+
+it('shares lattice heights across both rings and replaces wrapped nodes on a 64 m jump', () => {
+  const { cover, log } = groundModels()
+  const material = new T.MeshBasicMaterial()
+  const batch = (geometry: T.BufferGeometry) => new T.InstancedMesh(geometry, material, capacity)
+  const plants = cover.map(batch)
+  const logs = batch(log), alder = batch(cover[0]), willow = batch(cover[0])
+  const grade = (x: number, z: number) => 25 + x * .03 + z * .02
+  let reads = 0
+  const scatter = groundPlots((x, z) => {
+    if (x === 40 && z === -216) reads++
+    return grade(x, z)
+  }, plants, logs, alder, willow)
+  const z = -219.25
+  for (const x of [40.25, 104.25, 40.25]) {
+    for (const mesh of [...plants, logs, alder, willow]) mesh.count = 0
+    scatter(new T.Vector3(x, grade(x, z) + 1.7, z))
+    let checked = 0
+    for (const mesh of plants) {
+      const m = mesh.instanceMatrix.array
+      for (let i = 0; i < mesh.count * 16; i += 16) {
+        const depth = grade(m[i + 12], m[i + 14]) - m[i + 13]
+        if (Math.min(Math.abs(depth - .02), Math.abs(depth - .045)) > 1e-5)
+          throw new Error(`Wrong terrain node at ${m[i + 12]}, ${m[i + 14]}`)
+        checked++
+      }
+    }
+    expect(checked).toBeGreaterThan(0)
+  }
+  // The central node is reused by both grids but the distant visit
+  // replaces it with the sample at (104, -216) in the same slot.
+  expect(reads).toBe(2)
+})

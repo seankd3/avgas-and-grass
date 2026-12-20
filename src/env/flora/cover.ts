@@ -3,7 +3,7 @@ import { apron, bank, barren, ecology, noise, random, stripDistance, strips } fr
 import { nearSupply } from '../../places/settlements'
 import { touchesFreshwater } from '../../worldsim'
 import { plotCache } from '../../render/plots'
-import { dryPlant } from './clearance'
+import { dryPlant, type BankSample } from './clearance'
 import { canopy } from '../canopy'
 import { besideLimb, cushionSlot, exposedLitter, groundGroup, localRelief, plant, wetSite, type Limb } from './groundGroups'
 
@@ -107,14 +107,27 @@ export function groundPlots(
   const allMeshes = [...plants, logs, alder, willow]
   const [iLogs, iAlder, iWillow] = [9, 10, 11]
   const limbs: Limb[] = []
-  const seatLog = logBed(surface)
+  // Neighbouring plots, fine infill and logs share the same 2 m terrain
+  // nodes. Tag the 64 m rolling window with exact world coordinates so a
+  // wrap or a jump across the valley can only cause a fresh sample.
+  const nodes = new Float64Array(32 * 32 * 3).fill(NaN)
+  function corner(x: number, z: number) {
+    const k = 3 * (((x >> 1) & 31) * 32 + ((z >> 1) & 31))
+    if (nodes[k] !== x || nodes[k + 1] !== z) {
+      nodes[k] = x
+      nodes[k + 1] = z
+      nodes[k + 2] = surface(x, z)
+    }
+    return nodes[k + 2]
+  }
+  const seatLog = logBed(corner)
   const obj = new T.Object3D()
   const packed = new T.Matrix4(), point = new T.Vector3()
-  function clearFootprint(mesh: T.InstancedMesh, checkDry: boolean, checkSupply: boolean) {
+  function clearFootprint(mesh: T.InstancedMesh, checkSupply: boolean, root?: BankSample) {
     const p = mesh.geometry.getAttribute('position')
     for (let i = 0; i < p.count; i++) {
       point.fromBufferAttribute(p, i).applyMatrix4(packed)
-      if ((checkDry && !dryPlant(point.x, point.z)) || (checkSupply && nearSupply(point.x, point.z))) return false
+      if ((root && !dryPlant(point.x, point.z, root)) || (checkSupply && nearSupply(point.x, point.z))) return false
     }
     return true
   }
@@ -122,14 +135,14 @@ export function groundPlots(
   function grid(inner: boolean) {
     const radius = inner ? 2 : 5
     const count = inner ? density.inner : density.outer
-    const bed = plantBed(surface)
+    const bed = plantBed(corner)
     const scratchIdx = new Uint8Array(count)
     const scratchMat = new Float32Array(count * 16)
     const cache = plotCache<PackedPlot>(radius, (u, v) => {
       bed.begin(u * 8, v * 8)
       let n = 0
       let limb: Limb | undefined
-      const relief = inner && localRelief(u * 8, v * 8, surface)
+      const relief = inner && localRelief(u * 8, v * 8, corner)
       // Half a plot diagonal + half the longest log + the moss fringe.
       const nearby = inner && limbs.filter((l) => (l.x - u * 8 - 4) ** 2 + (l.z - v * 8 - 4) ** 2 < 11 ** 2)
       const rng = random(Math.imul(u, 23849) ^ Math.imul(v, 513943) ^ (inner ? 7483 : 0))
@@ -220,14 +233,14 @@ export function groundPlots(
         }
         obj.updateMatrix()
         if (meshIdx < iLogs) bed.seat(obj.matrix, cushionSlot(inner, roll) ? 0.02 : 0.045)
-        scratchMat.set(obj.matrix.elements, n * 16)
+        obj.matrix.toArray(scratchMat, n * 16)
         // Only shoreline or near-supply plots need vertex checks. Use the packed basis
         // as well as the packed root for rotated sprays and fallen limbs.
-        const checkDry = Boolean(freshwater || shore < 16)
+        const checkDry = freshwater || shore < 16
         const checkSupply = supplies && nearSupply(x, z, 3.5)
         if (checkDry || checkSupply) {
           packed.fromArray(scratchMat, n * 16)
-          if (!clearFootprint(allMeshes[meshIdx], checkDry, checkSupply)) {
+          if (!clearFootprint(allMeshes[meshIdx], checkSupply, checkDry ? { x, z, shore } : undefined)) {
             if (meshIdx === iLogs) limb = undefined
             continue
           }
@@ -287,7 +300,9 @@ export function groundPlots(
           if (dx * dx + dy * dy + dz * dz <= limit2) {
             const mesh = allMeshes[meshIdx[k]]
             const dst = mesh.count++ * 16
-            ;(mesh.instanceMatrix.array as Float32Array).set(matrices.subarray(base, base + 16), dst)
+            // Avoid allocating a subarray for every visible stem on each refresh.
+            const target = mesh.instanceMatrix.array
+            for (let i = 0; i < 16; i++) target[dst + i] = matrices[base + i]
           }
         }
       }, budget, needed)

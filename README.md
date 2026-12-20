@@ -6,7 +6,9 @@ Fly N72AK from Spruce Creek to Otter Bar in a fictional Alaskan valley in 1997. 
 
 Use Node 22.12+ and npm. Run `npm ci`, then `npm run dev`. Open [the game](http://127.0.0.1:5177/) in a hardware-accelerated WebGPU browser. Everything needed at runtime ships locally.
 
-On Linux, `npm run build` followed by `npm run play` launches the standalone game in a dedicated Chrome or Chromium profile. It serves the built files on loopback port 5179. Keep the same port for browser saves between launches. `GG_CHROME` selects a browser executable and `GG_PORT` overrides the port. Rebuild after source changes. The renderer uses the full display pixel ratio. Add `-- --query perf` to `npm run play` to enable GPU timing for diagnostics.
+On Linux, `npm run build` followed by `npm run play` launches the standalone game in a dedicated Chrome or Chromium profile. It serves the built files on loopback port 5179. Keep the same port for browser saves between launches. `GG_CHROME` selects a browser executable and `GG_PORT` overrides the port. Rebuild after source changes.
+
+The world and cockpit render at the full display pixel ratio. When the graphics queue fills, simulation and controls keep running and the game waits for room to submit a fresh view. Use `npm run play -- --query perf=frames` to log submitted frames without GPU timestamps or `npm run play -- --query perf` for GPU timings. A submitted frame can still miss a display refresh.
 
 ## Vehicle workshop
 
@@ -69,3 +71,4 @@ Set up this machine once: `uv venv -p 3.12 ~/.local/share/gg-live/.venv && uv pi
 - `npm run build` type-checks and makes the production build.
 - With the game running, set `CHROME` to a Chromium executable or install Playwright Chromium. Run `npm run playtest` to exercise keyboard and mouse actions, save dark-theme screenshots, and sample animation frame intervals under `artifacts/`. Set `ANGLE=vulkan` for a Vulkan headless GPU and `BASE_URL` for a different server. A short headless sample does not characterize an entire flight or native display performance.
 - Use `GAMEPAD=1 npm run playtest` for the Xbox path. The test supplies simulated Gamepad API values and uses the same rendering, collision checks and flight model as live play.
+- Run `npm run playtest:stability` against the same server with a Vulkan-capable Chromium. It reads the rendered frames beside a windblown spruce, checks tree data on the GPU after moving across the valley and measures light through a storm cloud. It writes `artifacts/stability.json` and `artifacts/stands.json`. Reading the image back stalls rendering, so use a separate run to measure frame rate.

@@ -58,12 +58,17 @@ export function shadeField(
     const uStride = alongX ? 1 : width, vStride = alongX ? width : 1
     let stamped = false
     function stamp(tree: Crown) {
-      const h = tree.h * scale
+      raster(tree.x, tree.z, tree.h, tree.width)
+    }
+    // Packed stands can pass their four scalar fields directly. Keep the
+    // hot projection independent of the object layout of authored trees.
+    function raster(tx: number, tz: number, height: number, crownWidth: number) {
+      const h = height * scale
       if (h <= 0) return
-      const x = (tree.x - left) * scale - .5, z = (tree.z - top) * scale - .5
+      const x = (tx - left) * scale - .5, z = (tz - top) * scale - .5
       const u = alongX ? x : z, v = alongX ? z : x
       const a = du * h, b = dv * h
-      const radius = tree.width * scale * .53, fringe = radius + .5
+      const radius = crownWidth * scale * .53, fringe = radius + .5
       // Diffuse occlusion spreads past the drip line. Stamp this in
       // fixed XZ order, even when the projection swaps its sweep axis.
       // At a shared border both plots see the same neighbouring trees.
@@ -73,22 +78,29 @@ export function shadeField(
         const right = Math.min(pixels - 1, Math.floor(x + reach))
         const bottom = Math.min(pixels - 1, Math.floor(z + reach))
         const inv = 1 / (reach * reach)
+        let shelter = false
         for (let j = Math.max(0, Math.ceil(z - reach)); j <= bottom; j++) {
           const row = 2 * (base + j * width) + 1
-          const vz = 1 - (j - z) ** 2 * inv
+          const dz = j - z
+          const vz = 1 - dz * dz * inv
           for (let i = left; i <= right; i++) {
-            const cover = vz - (i - x) ** 2 * inv
+            const dx = i - x
+            const cover = vz - dx * dx * inv
             if (cover <= 0) continue
             const k = row + 2 * i
             // All intensities are nonnegative. Adding half before the
             // byte store rounds exactly once, even for overlapping crowns.
-            bytes[k] = bytes[k] * (1 - .69 * cover * cover) + .5
-            stamped = true
+            bytes[k] = (bytes[k] * (1 - .69 * cover * cover) + .5) | 0
+            shelter = true
           }
         }
+        stamped ||= shelter
       }
-      const uMin = u + Math.min(0, a) - fringe
-      const uMax = u + Math.max(0, a) + fringe
+      // A long shadow ends at the half-texel tip. Its far edge is
+      // |a|t + radius(1 - t²) + .5, monotone for |a| >= 2 * radius.
+      const tip = Math.abs(a) >= 2 * radius ? .5 : fringe
+      const uMin = a < 0 ? u + a - tip : u - fringe
+      const uMax = a > 0 ? u + a + tip : u + fringe
       if (uMin > pixels - 1 || uMax < 0 || v + Math.max(0, b) < -fringe || v + Math.min(0, b) > pixels - 1 + fringe) return
       const start = Math.max(0, Math.ceil(uMin))
       const end = Math.min(pixels - 1, Math.floor(uMax))
@@ -103,24 +115,32 @@ export function shadeField(
       for (let col = start; col <= end; col++) {
         const dx = col - u
         const center = v + dx * slope
-        const nearest = Math.min(1, Math.max(0, dx * along - margin))
+        const axis = dx * along - margin
+        const nearest = axis > 1 ? 1 : axis < 0 ? 0 : axis
         const span = halfSpan - taper * nearest * nearest
-        const lo = Math.max(0, Math.ceil(center - span))
-        const hi = Math.min(pixels - 1, Math.floor(center + span))
+        const first = Math.ceil(center - span) | 0, last = Math.floor(center + span) | 0
+        const lo = first < 0 ? 0 : first, hi = last >= pixels ? pixels - 1 : last
         let index = 2 * (base + col * uStride + lo * vStride)
         for (let row = lo; row <= hi; row++, index += 2 * vStride) {
           // Project the texel centre onto the trunk. The crown tapers
           // towards the tip and leaves a round pool at the base even
           // with the sun overhead. Soften the outer half texel.
           const dz = row - v
-          const t = Math.min(1, Math.max(0, (dx * a + dz * b) * invLength2))
+          const point = (dx * a + dz * b) * invLength2
+          const t = point <= 0 ? 0 : point >= 1 ? 1 : point
+          // A fully covered texel is the darkest this tree can cast.
+          // An overlapping shadow may already be at least that dark.
+          const strength = 190 - 135 * t
+          const old = bytes[index]
+          if (255 - old >= strength) continue
           const r = radius * (1 - t * t) + .5
-          const d2 = (dx - t * a) ** 2 + (dz - t * b) ** 2
+          const xDist = dx - t * a, zDist = dz - t * b
+          const d2 = xDist * xDist + zDist * zDist
           const covered = r * r - d2
           if (covered <= 0) continue
           const coverage = covered >= r ? 1 : covered / r
-          const shade = 255 - Math.trunc((190 - 135 * t) * coverage + .5)
-          if (shade < bytes[index]) {
+          const shade = 255 - ((strength * coverage + .5) | 0)
+          if (shade < old) {
             bytes[index] = shade
             stamped = true
           }
@@ -128,17 +148,12 @@ export function shadeField(
       }
     }
     nearby(left + plotSize / 2, top + plotSize / 2, plotSize, stamp)
-    const scratch: Crown = { x: 0, z: 0, h: 0, width: 0 }
     for (let a = i - 1; a <= i + 1; a++)
       for (let b = j - 1; b <= j + 1; b++) {
         const raw = stems(a, b)!
         if (raw instanceof Float32Array) {
           for (let k = 0; k < raw.length; k += STEM_STRIDE) {
-            scratch.x = raw[k]
-            scratch.z = raw[k + 2]
-            scratch.h = raw[k + 3]
-            scratch.width = raw[k + 4]
-            stamp(scratch)
+            raster(raw[k], raw[k + 2], raw[k + 3], raw[k + 4])
           }
         } else {
           raw.forEach(stamp)

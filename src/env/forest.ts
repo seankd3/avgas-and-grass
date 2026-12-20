@@ -528,9 +528,10 @@ export function branchMaterial(
     const col = vCol.mul(sprig.rgb).toVar()
     const alpha = float(1).toVar()
     if (ground) {
-      If(float(1).sub(vFade).lessThan(float(0.06)), () => { Discard() })
-      alpha.assign(smoothstep(float(0.18), float(0.82), sprig.a).mul(float(1).sub(vFade)))
-      discardHashedAlpha(alpha, 0.24, 0.64)
+      const fadeAlpha = float(1).sub(vFade)
+      If(fadeAlpha.lessThan(float(0.06)), () => { Discard() })
+      alpha.assign(smoothstep(float(0.18), float(0.82), sprig.a).mul(fadeAlpha))
+      discardHashedAlpha(alpha, 0.24, 0.64, fadeAlpha)
     } else {
       const fadeAlpha = float(1).sub(smoothstep(float(0.44), float(1), vFade))
       If(fadeAlpha.lessThan(float(0.03)), () => { Discard() })
@@ -576,7 +577,7 @@ export function branchMaterial(
         }
       })
       alpha.assign(sprig.a.mul(float(1.3).sub(sprig.a.mul(0.3))).mul(mix(float(1), spray, step(float(0.01), vLeaf))).mul(fadeAlpha))
-      discardHashedAlpha(alpha, 0.32, 0.62)
+      discardHashedAlpha(alpha, 0.32, 0.62, fadeAlpha)
     }
     If(uWxSnow.greaterThan(float(0)), () => {
       col.assign(foliageSnowNode(col, uWxSnow))

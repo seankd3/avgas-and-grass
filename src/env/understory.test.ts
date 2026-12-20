@@ -32,6 +32,8 @@ it('shares driftwood grain samples and computes footprints before masking the br
   const reads = [...main.matchAll(/\b(textureSample\w*|textureLoad)\s*\(\s*(\w+)/g)]
   // Patina, coarse fibres, fine checks. Close relief reuses their other channels.
   expect(reads.filter(m => m[2] === binding!.name).map(m => m[1])).toEqual(Array(3).fill('textureSampleGrad'))
+  // Close unfaded brush uses a steady cutout; only fading cards widen the screen-space IGN hash.
+  expect(main).toMatch(/ggIgn\(.*\).*smoothstep\(\s*1\.0,\s*0\.75,\s*.*vUndFade/)
   material.dispose()
   geometry.dispose()
   wx.dispose()

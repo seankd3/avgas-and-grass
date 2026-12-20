@@ -93,8 +93,13 @@ export const ign = Fn(([coord]: [Vec2Node]) => {
  * Eliminates opaque semi-transparent quad fringes on 1x HDR targets while keeping
  * smooth distance fades and crisp silhouettes at native 3.5K/4K resolution.
  */
-export function discardHashedAlpha(alpha: FloatNode, minAlpha = 0.28, maxAlpha = 0.62) {
-  const threshold = float(minAlpha).add(ign(screenCoordinate.xy).mul(float(maxAlpha - minAlpha)))
+export function discardHashedAlpha(alpha: FloatNode, minAlpha = 0.28, maxAlpha = 0.62, fade?: FloatNode) {
+  const spread =
+    fade === undefined
+      ? float(maxAlpha - minAlpha)
+      : float(maxAlpha - minAlpha).mul(smoothstep(float(1), float(0.75), fade))
+  const mid = float((minAlpha + maxAlpha) * 0.5)
+  const threshold = mid.add(ign(screenCoordinate.xy).sub(0.5).mul(spread))
   If(alpha.lessThan(threshold), () => {
     Discard()
   })

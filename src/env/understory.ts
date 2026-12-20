@@ -145,7 +145,7 @@ export function understory(branches: T.Texture, shadows: T.Texture, scene?: T.Sc
         .mul(smoothstep(0.48, 1.18, dist)))
     })
     alpha.mulAssign(vCoverFade)
-    discardHashedAlpha(alpha, 0.25, 0.65)
+    discardHashedAlpha(alpha, 0.25, 0.65, vCoverFade)
 
     if (wx) {
       // Negative U identifies solid objects. Zero is a moss mound with

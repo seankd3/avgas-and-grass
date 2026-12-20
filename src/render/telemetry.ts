@@ -148,7 +148,7 @@ export type FrameTimingInput = {
   worldMs: number
   renderMs: number
   liveMs: number
-  frozen: boolean
+  state: 'drawn' | 'frozen' | 'backpressure'
 }
 
 // Rolling window telemetry collector for .live/tracks/perf.jsonl. Separates
@@ -174,6 +174,8 @@ export function createPerfTelemetry() {
   let lastGpuMs = 0
   let framesTotal = 0
   let framesFrozen = 0
+  let framesSkipped = 0
+  let hasDrawn = false
   let framesOver20 = 0
   let framesOver35 = 0
   let longTaskCount = 0
@@ -212,15 +214,18 @@ export function createPerfTelemetry() {
 
   function recordFrame(input: FrameTimingInput) {
     framesTotal++
-    if (input.frozen) {
+    if (input.state === 'frozen') {
       framesFrozen++
       prevRafMs = 0
+      hasDrawn = false
       return
     }
-    if (prevRafMs > 0 && input.rafMs > 0) {
+    if (hasDrawn && input.rafMs > 0) {
       drawnMs += input.rafMs
-      drawnIntervals++
+      if (input.state === 'drawn') drawnIntervals++
     }
+    if (input.state === 'backpressure') framesSkipped++
+    else hasDrawn = true
     if (input.rafMs > 0) {
       pushBounded(rafMs, input.rafMs)
       if (prevRafMs > 0) pushBounded(rafJitterMs, Math.abs(input.rafMs - prevRafMs))
@@ -247,7 +252,8 @@ export function createPerfTelemetry() {
       gpuPassBuckets[key].length = 0
     }
     const report = {
-      drawnFrames: framesTotal - framesFrozen,
+      drawnFrames: framesTotal - framesFrozen - framesSkipped,
+      skippedFrames: framesSkipped,
       renderedFps: drawnMs > 0 ? round1((1000 * drawnIntervals) / drawnMs) : 0,
       frames: framesTotal,
       frozenFrames: framesFrozen,
@@ -286,7 +292,7 @@ export function createPerfTelemetry() {
     outsideMs.length = 0
     presentGapMs.length = 0
     gpuTotalMs.length = 0
-    framesTotal = framesFrozen = framesOver20 = framesOver35 = 0
+    framesTotal = framesFrozen = framesSkipped = framesOver20 = framesOver35 = 0
     drawnIntervals = drawnMs = 0
     longTaskCount = longTaskTotalMs = longTaskMaxMs = 0
     return report

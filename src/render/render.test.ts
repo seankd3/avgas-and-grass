@@ -2,7 +2,7 @@ import * as T from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { createPipeline, defaultQuality, quality } from './index'
-import { setNativeResolution } from './gpu'
+import { createFrameQueue, setNativeResolution } from './gpu'
 import { depthRow } from './reflection'
 import { batchCasters, casterLayer, configureShadow, snapSun } from './shadows'
 import { plotCache, treeIndex } from './plots'
@@ -417,4 +417,27 @@ it('shares shadowLayer and reflectLayer even on lights that already enable cabin
   expect(porch.layers.isEnabled(3)).toBe(false)
   expect(porch.layers.isEnabled(4)).toBe(false)
   expect(hemi.layers.mask).toBe(1)
+})
+
+it('bounds submitted work and draws the latest pose when the GPU catches up', async () => {
+  const fences: { complete: () => void; fail: () => void }[] = []
+  const render = createFrameQueue({
+    onSubmittedWorkDone: () => new Promise<void>((complete, fail) => {
+      fences.push({ complete, fail })
+    }),
+  })
+  const seen: number[] = []
+  const tick = (pose: number) => render(() => seen.push(pose))
+  expect(tick(1)).toBe(true)
+  expect(tick(2)).toBe(true)
+  for (let i = 3; i < 120; i++) expect(tick(i)).toBe(false)
+  expect(fences).toHaveLength(2)
+  fences[0].complete()
+  await Promise.resolve()
+  expect(tick(120)).toBe(true)
+  expect(tick(121)).toBe(false)
+  fences[1].fail()
+  await Promise.resolve()
+  expect(tick(122)).toBe(true)
+  expect(seen).toEqual([1, 2, 120, 122])
 })

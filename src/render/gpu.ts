@@ -180,3 +180,19 @@ export function getGpuLabel(renderer: object | null | undefined): string {
 export function getGpuDevice(renderer: object | null | undefined): GPUDevice | undefined {
   return renderer ? rendererDevice.get(renderer) : undefined
 }
+
+// A browser can keep issuing rAF callbacks long after the GPU has fallen
+// behind. Allow overlap between two frames, but never enqueue a third stale
+// camera pose. Input, physics and audio still advance on every callback.
+export function createFrameQueue(queue: Pick<GPUQueue, 'onSubmittedWorkDone'>) {
+  let pending = 0
+  const release = () => { pending-- }
+  return function tryRender(draw: () => void) {
+    if (pending >= 2) return false
+    draw()
+    pending++
+    // A rejected fence must not permanently occupy a slot.
+    void queue.onSubmittedWorkDone().then(release, release)
+    return true
+  }
+}

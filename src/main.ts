@@ -1,7 +1,7 @@
 import { discoveryNear } from './wilderness/sites'
 import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
-import { createWebGPURenderer, getGpuLabel, setNativeResolution, type GameRenderer } from './render/gpu'
+import { createFrameQueue, createWebGPURenderer, getGpuDevice, getGpuLabel, setNativeResolution, type GameRenderer } from './render/gpu'
 import type { PostQuality } from './render/post'
 import { createGpuTimer, createPerfTelemetry } from './render/telemetry'
 import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
@@ -521,6 +521,7 @@ let frozen = false
 // Exact 1:1 native resolution always. Never downscale and never cap DPR.
 const scale = 1
 const gpuTimer = createGpuTimer(renderer, detailedPerf)
+const tryRender = createFrameQueue(getGpuDevice(renderer)!.queue)
 const perfTelemetry = createPerfTelemetry()
 let gpuMs = 0
 type StageLock = {
@@ -1769,14 +1770,13 @@ function frame(now: number) {
         worldMs: 0,
         renderMs: 0,
         liveMs: 0,
-        frozen: true,
+        state: 'frozen',
       })
       flushPerf(dt)
     }
     raf = requestAnimationFrame(frame)
     return
   }
-  frozen = freeze
   const simStart = performance.now()
   if (!modal && mode !== 'home') {
     if (stageLock?.holdPlane) {
@@ -1942,15 +1942,16 @@ function frame(now: number) {
   aircraftModel.illuminate(camera, world.weather, seated, systems.read.busPowered)
   const renderStart = performance.now()
   const worldMs = renderStart - worldStart
-  timedRender()
-  world.rendered?.()
+  const drawn = tryRender(timedRender)
+  frozen = freeze && drawn
+  if (drawn) world.rendered?.()
   const liveStart = performance.now()
   const renderMs = liveStart - renderStart
-  live?.afterRender()
+  if (drawn) live?.afterRender()
   const frameEnd = performance.now()
   const liveMs = frameEnd - liveStart
   const rawCpuMs = frameEnd - frameStart
-  if (stageRecording) stageCpu.push(rawCpuMs)
+  if (drawn && stageRecording) stageCpu.push(rawCpuMs)
   cpuMs += (rawCpuMs - cpuMs) * 0.05
   if (detailedPerf || import.meta.env.DEV) perfTelemetry.recordFrame({
     rafMs: rawRafMs,
@@ -1960,7 +1961,7 @@ function frame(now: number) {
     worldMs,
     renderMs,
     liveMs,
-    frozen: false,
+    state: drawn ? 'drawn' : 'backpressure',
   })
   if (!modal && (detailedPerf || import.meta.env.DEV)) flushPerf(dt)
   raf = requestAnimationFrame(frame)

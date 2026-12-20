@@ -86,9 +86,9 @@ it('disables readbacks in ordinary play and drops incomplete frames instead of r
 
 it('computes rAF cadence, jitter, outside-frame gap and resets cleanly on flush', () => {
   const perf = createPerfTelemetry()
-  perf.recordFrame({ rafMs: 33.3, callbackDelayMs: 8.2, cpuMs: 10.1, simMs: 1.2, worldMs: 2.3, renderMs: 6.4, liveMs: 0.2, frozen: false })
-  perf.recordFrame({ rafMs: 16.7, callbackDelayMs: 2.1, cpuMs: 9.0, simMs: 1.0, worldMs: 2.0, renderMs: 5.8, liveMs: 0.2, frozen: false })
-  perf.recordFrame({ rafMs: 33.4, callbackDelayMs: 9.4, cpuMs: 11.2, simMs: 1.3, worldMs: 2.4, renderMs: 7.3, liveMs: 0.2, frozen: false })
+  perf.recordFrame({ rafMs: 33.3, callbackDelayMs: 8.2, cpuMs: 10.1, simMs: 1.2, worldMs: 2.3, renderMs: 6.4, liveMs: 0.2, state: 'drawn' })
+  perf.recordFrame({ rafMs: 16.7, callbackDelayMs: 2.1, cpuMs: 9.0, simMs: 1.0, worldMs: 2.0, renderMs: 5.8, liveMs: 0.2, state: 'drawn' })
+  perf.recordFrame({ rafMs: 33.4, callbackDelayMs: 9.4, cpuMs: 11.2, simMs: 1.3, worldMs: 2.4, renderMs: 7.3, liveMs: 0.2, state: 'drawn' })
   const out = perf.flush()
   expect(out.frames).toBe(3)
   expect(out.framesOver20ms).toBe(2)
@@ -105,7 +105,7 @@ it('computes rAF cadence, jitter, outside-frame gap and resets cleanly on flush'
 it('counts rendered intervals separately from frozen title callbacks and bounds retained samples', () => {
   const perf = createPerfTelemetry()
   const frame = (rafMs: number, frozen = false) => perf.recordFrame({
-    rafMs, callbackDelayMs: 1, cpuMs: 5, simMs: 1, worldMs: 1, renderMs: 2, liveMs: 0.1, frozen,
+    rafMs, callbackDelayMs: 1, cpuMs: 5, simMs: 1, worldMs: 1, renderMs: 2, liveMs: 0.1, state: frozen ? 'frozen' : 'drawn',
   })
   for (let i = 0; i < 120; i++) frame(16.7, true)
   expect(perf.flush()).toMatchObject({ drawnFrames: 0, renderedFps: 0, frozenFrames: 120 })
@@ -118,5 +118,22 @@ it('counts rendered intervals separately from frozen title callbacks and bounds 
   expect(perf.flush()).toMatchObject({ frames: 6, drawnFrames: 5, renderedFps: 20, frozenFrames: 1 })
   for (let i = 0; i < 1500; i++) frame(16.7)
   expect(perf.flush().drawnFrames).toBe(1500)
+  perf.dispose()
+})
+
+it('includes time blocked by the GPU without counting skipped callbacks as draws', () => {
+  const perf = createPerfTelemetry()
+  const tick = (state: 'backpressure' | 'drawn') => perf.recordFrame({
+    state, rafMs: 10, callbackDelayMs: 1, cpuMs: 4, simMs: 1, worldMs: 2, renderMs: 1, liveMs: 0,
+  })
+  tick('drawn')
+  tick('backpressure')
+  tick('drawn')
+  expect(perf.flush()).toMatchObject({ frames: 3, drawnFrames: 2, skippedFrames: 1, renderedFps: 50 })
+  tick('backpressure')
+  tick('backpressure')
+  expect(perf.flush()).toMatchObject({ drawnFrames: 0, skippedFrames: 2, renderedFps: 0 })
+  tick('drawn')
+  expect(perf.flush()).toMatchObject({ drawnFrames: 1, skippedFrames: 0, renderedFps: 100 })
   perf.dispose()
 })

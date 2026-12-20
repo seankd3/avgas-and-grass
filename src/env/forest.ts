@@ -62,8 +62,8 @@ import {
 import type { Obstacle } from '../world'
 import { groundModels, species, treeModels } from './boughs'
 import {
-  atlasHeight, atlasWidth, crownColor, crownGeometry, crownHeight, crownWidth, gutter,
-  leafHeight, leafRow, leafStride, leafWidth, row, sprayRow, stride, topRow,
+  atlasHeight, atlasWidth, crownColor, crownGeometry, crownHeight, crownRanges, crownWidth, gutter,
+  leafHeight, leafRow, leafStride, leafWidth, row, sprayRange, sprayRow, stride, topRow,
 } from './crowns'
 import { capacity, coverReach, groundPlots } from './flora/cover'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
@@ -193,12 +193,12 @@ export function crownsMaterial(
     const reach = min(float(crownRange), float(farBase).add(h.mul(metresPerHeight)))
     const spray = normalGeometry.y.lessThan(float(0.5))
 
-    const culled = dist.lessThanEqual(float(24)).or(dist.greaterThanEqual(reach)).or(spray.and(dist.greaterThanEqual(float(168)).or(id.greaterThanEqual(float(14)))))
+    const culled = dist.lessThanEqual(float(24)).or(dist.greaterThanEqual(reach)).or(spray.and(dist.greaterThanEqual(float(sprayRange)).or(id.greaterThanEqual(float(14)))))
 
     const angle = fract(instCol.x).mul(8)
     const ca = cos(angle)
     const sa = sin(angle)
-    const relief = float(1).sub(smoothstep(float(86), float(168), dist))
+    const relief = float(1).sub(smoothstep(float(86), float(sprayRange), dist))
     const fade = smoothstep(float(24), float(nearEnd), dist)
     const coverage = smoothstep(float(0), float(0.56), fade).mul(float(1).sub(smoothstep(reach.mul(0.52), reach, dist)))
     const vis = coverage.toVar()
@@ -609,6 +609,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   const stands = populate(surface, obstacles)
   const { models, branches, crowns, detail } = treeModels()
   const cards = crownGeometry()
+  const bindCrowns = crownRanges(cards)
   const far = crownsMaterial(crowns, time, previousTime, wx)
   const close = branchMaterial(detail, time, undefined, wx)
 
@@ -634,6 +635,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   const distant = stands.map((stand) => {
     stand.trees.sort((a, b) => b.h - a.h)
     const mesh = batch(cards, far, stand.trees.length)
+    bindCrowns(mesh)
     stand.trees.forEach((tree, i) => {
       const { x, y, z, h, width, id, angle } = tree
       mesh.setMatrixAt(i, stemMatrix(matrix, x, y, z, h, width, id, angle, false))
@@ -648,7 +650,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   // even on a bare apron, before the first nearby tree is streamed in.
   near[0].setColorAt(0, color.setHex(0xffffff))
   near[0].userData.precompile = 'exterior'
-  const surrounding = streamStands(scene, obstacles, cards, far, near)
+  const surrounding = streamStands(scene, obstacles, cards, far, near, bindCrowns)
   const nearby = treeIndex(stands)
   const shadows = shadeField(nearby, surrounding.stems)
   const ground = branchMaterial(detail, time, shadows.texture, wx)

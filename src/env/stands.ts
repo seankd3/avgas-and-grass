@@ -1,5 +1,6 @@
 import { worldOrder } from './drawOrder'
 import * as T from 'three'
+import { crownRanges } from './crowns'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
 import { worldWorker } from '../worldsim'
 import { reflectLayer } from '../render/reflection'
@@ -51,6 +52,7 @@ export function streamStands(
   cards: T.BufferGeometry,
   far: T.Material,
   near: T.InstancedMesh[],
+  bindCrowns = crownRanges(cards),
 ) {
   const plots = new Map<number, Plot>()
   const cells = new Map<number, SuperCell>()
@@ -80,6 +82,7 @@ export function streamStands(
   }
   function createCellMesh(cap: number, sphere: T.Sphere) {
     const mesh = new T.InstancedMesh(cards, far, cap)
+    bindCrowns(mesh)
     mesh.name = 'Streamed tree stand'
     mesh.renderOrder = worldOrder.vegetation
     mesh.matrixAutoUpdate = false

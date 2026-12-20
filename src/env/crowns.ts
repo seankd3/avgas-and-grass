@@ -1,6 +1,8 @@
 import * as T from 'three'
 import type { Stem } from './plant'
 
+export const sprayRange = 168
+
 // Pack yaw into the unused fractional part of the species index. Eight
 // exceeds a full turn, so rounding to Float32 cannot change the species.
 export function crownColor(color: T.Color, { id, angle, tint }: Stem) {
@@ -31,6 +33,34 @@ export function crownGeometry() {
   geometry.setAttribute('normal', new T.Float32BufferAttribute(bearings, 3))
   geometry.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2))
   return geometry.setIndex(indices)
+}
+
+// Only the first quad survives beyond sprayRange. Give that prefix a fixed
+// view of the same buffers. Three keeps references to drawRange across draws,
+// so changing the shared geometry's count would also change other stands.
+export function crownRanges(cards: T.BufferGeometry) {
+  const single = new T.BufferGeometry().setIndex(cards.index)
+  for (const [name, attribute] of Object.entries(cards.attributes)) single.setAttribute(name, attribute)
+  single.setDrawRange(0, 6)
+  const release = () => {
+    cards.removeEventListener('dispose', release)
+    single.dispose()
+  }
+  cards.addEventListener('dispose', release)
+
+  const eye = new T.Vector3()
+  return (mesh: T.InstancedMesh) => {
+    mesh.onBeforeRender = (_renderer, _scene, camera) => {
+      // Use this pass's eye (including the water mirror) and the current
+      // sphere after streaming or pool reuse. Pad for Float32 rounding.
+      const bounds = mesh.boundingSphere
+      eye.setFromMatrixPosition(camera.matrixWorld)
+      mesh.geometry = bounds && eye.distanceToSquared(bounds.center) > (bounds.radius + sprayRange + 1) ** 2
+        ? single : cards
+    }
+    // Scene teardown and asynchronous precompilation see the buffer owner.
+    mesh.onAfterRender = () => { mesh.geometry = cards }
+  }
 }
 
 // Four side views, a square top and a trunk-free branch layer. Both

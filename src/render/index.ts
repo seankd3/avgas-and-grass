@@ -177,11 +177,13 @@ export function createPipeline(
   const lastWorldDir = new T.Vector3()
   const lastWorldPos = new T.Vector3(Infinity, 0, 0)
   const lastWorldQuat = new T.Quaternion()
+  let lastWorldBlade: number | undefined
   let lastWorldStrength = -1
   let worldShadowAge = 0
   const lastNearPos = new T.Vector3(Infinity, 0, 0)
   const lastNearDir = new T.Vector3()
   const lastNearQuat = new T.Quaternion()
+  let lastNearBlade: number | undefined
   let lastNearAirborne: boolean | undefined
   let nearShadowAge = 0
 
@@ -223,8 +225,10 @@ export function createPipeline(
     const strength = cockpit ? 1 - smooth(48, 80, height) : 1
     const shadow = sun.shadow
     shadow.intensity = strength
+    const blade: number | undefined = aircraft.userData.bladeShadowAngle
     const worldDirty =
       !shadow.map ||
+      blade !== lastWorldBlade ||
       lastWorldFocus.distanceToSquared(sun.target.position) > 1e-4 ||
       lastWorldDir.dot(direction) < 0.9999995 ||
       lastWorldPos.distanceToSquared(aircraft.position) > 1e-4 ||
@@ -271,6 +275,7 @@ export function createPipeline(
         nearSun.position.copy(nearSun.target.position).addScaledVector(direction, 115)
         const nearDirty =
           !nearSun.shadow.map ||
+          blade !== lastNearBlade ||
           lastNearAirborne !== airborne ||
           lastNearPos.distanceToSquared(nearSun.target.position) > 1e-4 ||
           lastNearDir.dot(direction) < 0.9999995 ||
@@ -394,6 +399,7 @@ export function createPipeline(
           lastWorldDir.copy(direction)
           lastWorldPos.copy(aircraft.position)
           lastWorldQuat.copy(aircraft.quaternion)
+          lastWorldBlade = blade
           lastWorldStrength = strength
           worldShadowAge = 0
         } else {
@@ -470,6 +476,7 @@ export function createPipeline(
           lastNearPos.copy(nearSun.target.position)
           lastNearDir.copy(direction)
           lastNearQuat.copy(aircraft.quaternion)
+          lastNearBlade = blade
           lastNearAirborne = airborne
           nearShadowAge = 0
         } else {

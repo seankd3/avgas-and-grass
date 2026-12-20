@@ -318,6 +318,15 @@ it('caches stationary world and cockpit shadow maps across frames and invalidate
   plane.rotation.z = 0.05
   pipeline.render(camera, true)
   expect(nearUpdates[47]).toBe(true)
+  // At rest, cranking turns the solid blades. At idle only the
+  // translucent disc remains and the last blade shadow must vanish.
+  plane.position.set(0, 0, 0)
+  for (const angle of [0, 0.25, undefined, undefined]) {
+    plane.userData.bladeShadowAngle = angle
+    pipeline.render(camera, true)
+  }
+  expect(worldUpdates.slice(-4)).toEqual([true, true, true, false])
+  expect(nearUpdates.slice(-4)).toEqual([true, true, true, false])
   pipeline.dispose()
   worldMap.dispose()
   nearMap.dispose()

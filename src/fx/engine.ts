@@ -96,8 +96,12 @@ export function rotation(root: T.Group) {
     uGlint.value = Math.max(starting, 0.5 * (1 - speed))
     disc!.visible = rpm > 220
     blades!.visible = rpm < 455
+    // Only the opaque blades cast a shadow. A parked airframe can
+    // change its silhouette during start or shutdown without moving.
+    root.userData.bladeShadowAngle = blades!.visible ? hub!.rotation.z : undefined
   }
   function dispose() {
+    delete root.userData.bladeShadowAngle
     delete disc!.userData.precompile
     setSurfaceMaterial(disc!, original)
     material.dispose()

@@ -488,11 +488,14 @@ it('keeps the blade pass moving at aliased rpm and gives the disc back on hot re
     prop.update(1 / fps, 1800, false, false, 0)
     expect(Math.abs(Math.sin(phase() - a))).toBeGreaterThan(0.1)
     expect(blades.visible).toBe(false)
+    expect(root.userData.bladeShadowAngle).toBeUndefined()
   }
   prop.update(1 / 60, 0, false, false, 0)
   expect(blades.visible).toBe(true)
+  expect(root.userData.bladeShadowAngle).toBe(hub.rotation.z)
   expect(disc.visible).toBe(false)
   prop.dispose()
+  expect(root.userData).not.toHaveProperty('bladeShadowAngle')
   expect(disc.material).toBe(original)
 })
 

@@ -4,23 +4,50 @@ import { anchors } from '../airframe/lights'
 
 export type Lamps = { nav: number; strobe: number; landing: number }
 
-// A soft round glow drawn additively, so a lit lens blooms at dusk and all but
-// vanishes against a bright sky, as a real one does.
+// Store radiance in linear HDR. A small bright source drives the existing
+// bloom pass, with a much fainter skirt for light scattered by the air.
+// Averaging radiance in the mips keeps a distant, subpixel flash visible.
 function glowTexture() {
-  const size = 64
-  const c = document.createElement('canvas')
-  c.width = c.height = size
-  const g = c.getContext('2d')!
-  const r = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
-  r.addColorStop(0, 'rgba(255,255,255,1)')
-  r.addColorStop(0.18, 'rgba(255,255,255,0.75)')
-  r.addColorStop(0.45, 'rgba(255,255,255,0.16)')
-  r.addColorStop(1, 'rgba(255,255,255,0)')
-  g.fillStyle = r
-  g.fillRect(0, 0, size, size)
-  const t = new T.CanvasTexture(c)
-  t.colorSpace = T.SRGBColorSpace
+  const size = 128
+  const pixels = new Uint16Array(size * size * 4)
+  const one = T.DataUtils.toHalfFloat(1)
+  for (let y = 0; y < size; y++) {
+    const v = (y + 0.5) * 2 / size - 1
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) * 2 / size - 1
+      const r2 = u * u + v * v
+      const k = (y * size + x) * 4
+      pixels[k + 3] = one
+      if (r2 >= 1) continue
+      // Retain the original integrated flux (0.12 across the quad).
+      const core = 49 * Math.exp(-r2 / 0.055 ** 2)
+      const air = 0.33 / (1 + 76 * r2) ** 2 + 0.008 / (1 + 7 * r2) ** 2
+      const light = T.DataUtils.toHalfFloat((core + air) * (1 - r2) ** 2)
+      pixels[k] = pixels[k + 1] = pixels[k + 2] = light
+    }
+  }
+  const t = new T.DataTexture(pixels, size, size, T.RGBAFormat, T.HalfFloatType)
+  t.generateMipmaps = true
+  t.minFilter = T.LinearMipmapLinearFilter
+  t.magFilter = T.LinearFilter
+  t.needsUpdate = true
   return t
+}
+
+// Slip a thin luminous skin over the cast lenses. The reflector keeps
+// its own shading under the glass, brightest across the central filament.
+function litLens(radii: [number, number, number], flash: boolean) {
+  const geometry = new T.SphereGeometry(1, 16, 12)
+  const positions = geometry.getAttribute('position')
+  const light = new Float32Array(positions.count * 3)
+  for (let i = 0; i < positions.count; i++) {
+    const y = positions.getY(i)
+    const band = 1 - y * y
+    const value = (0.14 + 0.62 * band + 1.2 * band ** 12) * (flash ? 6 : 1)
+    light.fill(value, i * 3, i * 3 + 3)
+  }
+  geometry.setAttribute('color', new T.BufferAttribute(light, 3))
+  return geometry.scale(...radii)
 }
 
 /**
@@ -44,9 +71,11 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
     size: number
     key: keyof Lamps
   }[] = []
-  const lens = (at: T.Vector3, color: number, size: number, key: keyof Lamps) => {
-    const material = new T.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false })
-    const shell = new T.Mesh(new T.SphereGeometry(0.024, 12, 8), material)
+  const lens = (at: T.Vector3, color: number, size: number, key: keyof Lamps, radii: [number, number, number]) => {
+    const material = new T.MeshBasicMaterial({
+      color, vertexColors: true, blending: T.AdditiveBlending, transparent: true, opacity: 0, depthWrite: false,
+    })
+    const shell = new T.Mesh(litLens(radii, key === 'strobe'), material)
     const glow = new T.Sprite(
       new T.SpriteMaterial({
         map,
@@ -67,12 +96,14 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
     fixtures.add(shell, glow)
     lenses.push({ shell: material, shellMesh: shell, glow, size, key })
   }
-  lens(anchors.navLeft, 0xff2a1c, 0.42, 'nav')
-  lens(anchors.navRight, 0x2cff6a, 0.42, 'nav')
-  lens(anchors.tail, 0xfff4e2, 0.34, 'nav')
-  lens(anchors.strobeLeft, 0xeef4ff, 1.15, 'strobe')
-  lens(anchors.strobeRight, 0xeef4ff, 1.15, 'strobe')
-  for (const at of anchors.landingLamps) lens(at, 0xfff1d6, 0.72, 'landing')
+  const nav: [number, number, number] = [0.025, 0.024, 0.054]
+  const strobe: [number, number, number] = [0.021, 0.022, 0.027]
+  lens(anchors.navLeft, 0xff2a1c, 0.42, 'nav', nav)
+  lens(anchors.navRight, 0x2cff6a, 0.42, 'nav', nav)
+  lens(anchors.tail, 0xfff4e2, 0.34, 'nav', [0.02, 0.02, 0.017])
+  lens(anchors.strobeLeft, 0xeef4ff, 1.15, 'strobe', strobe)
+  lens(anchors.strobeRight, 0xeef4ff, 1.15, 'strobe', strobe)
+  for (const at of anchors.landingLamps) lens(at, 0xfff1d6, 0.72, 'landing', [0.054, 0.04, 0.01])
 
   // One shadowless landing beam in the scene (constant light count so switching never recompiles).
   // Wingtip strobes use their bright additive glow sprites + shells without adding two scene-wide

@@ -82,6 +82,51 @@ it('keeps high quality multisampling at native resolution on the fallback HDR fo
   pipeline.dispose()
 })
 
+it('draws local weather with the final image and uses the actual world and cabin depth', () => {
+  const { camera, renderer, pipeline } = setup()
+  pipeline.dispose()
+  const weather = new T.Mesh(new T.PlaneGeometry(), new T.MeshBasicMaterial())
+  let bound: T.DepthTexture | undefined
+  let updated = 0, released = 0
+  const draws: T.Object3D[] = []
+  const gpu = renderer as unknown as WebGPURenderer
+  gpu.render = (object) => { draws.push(object) }
+  const attach = (depth: T.DepthTexture) => {
+    bound = depth
+    return {
+      mesh: weather,
+      update(view: T.PerspectiveCamera, exposure: number) {
+        expect(view).toBe(camera)
+        expect(exposure).toBe(renderer.toneMappingExposure)
+        updated++
+      },
+      dispose() {
+        released++
+        weather.removeFromParent()
+      },
+    }
+  }
+  expect(createPost(gpu, 'low', attach)).toBeUndefined()
+  expect(bound).toBeUndefined()
+  for (const tier of ['medium', 'high'] as const) {
+    const post = createPost(gpu, tier, attach)!
+    for (const cabin of [false, true]) {
+      draws.length = 0
+      post.resize(cabin ? 1440 : 3456, cabin ? 900 : 2160)
+      post.render(camera, cabin, new T.Vector3(0, 1, -1), 1)
+      expect(bound).toBe(post.world.depthTexture)
+      expect(draws).toHaveLength(4)
+      expect(weather.parent).toBe(draws.at(-1))
+    }
+    post.dispose()
+    expect(weather.parent).toBeNull()
+  }
+  expect(updated).toBe(4)
+  expect(released).toBe(2)
+  weather.geometry.dispose()
+  weather.material.dispose()
+})
+
 it('restores canvas target and camera near plane if a world render throws', () => {
   const { pipeline, camera, renderer } = setup()
   renderer.render = () => {

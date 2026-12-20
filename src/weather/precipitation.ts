@@ -1,14 +1,17 @@
 import * as T from 'three'
 import { NodeMaterial } from 'three/webgpu'
 import {
+  acesFilmicToneMapping,
   attribute,
   cameraProjectionMatrix,
   cameraViewMatrix,
   clamp,
+  Discard,
   dot,
   float,
   Fn,
   fract,
+  If,
   length,
   mat3,
   max,
@@ -17,9 +20,12 @@ import {
   mod,
   normalize,
   positionLocal,
+  screenUV,
   sin,
   smoothstep,
+  sRGBTransferOETF,
   sqrt,
+  texture,
   uniform,
   varying,
   vec2,
@@ -57,22 +63,14 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
   const vOpacity = varying(float(0), 'vPrecipOp')
   const vShade = varying(vec3(1), 'vPrecipShade')
 
-  const material = new NodeMaterial()
-  Object.assign(material, weatherBlend)
-  material.side = T.DoubleSide
-  material.userData.uniforms = {
-    light: uLight,
-    fallen: uFallen,
-    offset: uOffset,
-    relative: uRelative,
-    seconds: uSeconds,
-    frozen: uFrozen,
-    density: uDensity,
-  }
-  material.fog = false
-  material.toneMapped = false
+  // The finishing quad uses its own orthographic camera. Keep the real lens
+  // and rotation for the same world-locked particles in either draw target.
+  const uView = uniform(new T.Matrix4())
+  const uProjection = uniform(new T.Matrix4())
+  const uExposure = uniform(1)
+  const vDepth = varying(float(0), 'vPrecipDepth')
 
-  material.vertexNode = Fn(() => {
+  const vertex = (overlay: boolean) => Fn(() => {
     const seed = attribute('seed', 'vec4')
     const span = float(size)
     const own = fract(vec3(seed.y, seed.z, seed.x).mul(vec3(7.31, 5.17, 3.93)))
@@ -85,7 +83,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
 
     const r = length(p)
     const scale = float(0.48).add(seed.w.mul(0.85))
-    const viewRot = mat3(cameraViewMatrix)
+    const viewRot = mat3(overlay ? uView : cameraViewMatrix)
     const eye = viewRot.mul(p).toVar()
     const motion = viewRot.mul(uRelative.add(drift))
     const trail = motion.xy
@@ -113,26 +111,86 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
     vShade.assign(shade)
 
     const culled = eye.z.greaterThan(float(-0.25)).or(opacity.lessThanEqual(float(0.001)))
-    const clip = cameraProjectionMatrix.mul(vec4(eye, float(1)))
-    return culled.select(vec4(2, 2, 2, 1), clip)
+    const clip = (overlay ? uProjection : cameraProjectionMatrix).mul(vec4(eye, float(1)))
+    const projected = culled.select(vec4(2, 2, 2, 1), clip)
+    if (overlay) vDepth.assign(projected.z.div(projected.w))
+    return projected
   })()
 
-  material.fragmentNode = Fn(() => {
-    const a = float(1).sub(smoothstep(float(0.04), float(1), dot(vXY, vXY)))
-    return vec4(vShade, a.mul(vOpacity).mul(mix(float(0.47), float(0.96), uFrozen)))
-  })()
+  function makeParticles(depth?: T.DepthTexture) {
+    const material = new NodeMaterial()
+    Object.assign(material, weatherBlend)
+    material.side = T.DoubleSide
+    material.userData.uniforms = {
+      light: uLight,
+      fallen: uFallen,
+      offset: uOffset,
+      relative: uRelative,
+      seconds: uSeconds,
+      frozen: uFrozen,
+      density: uDensity,
+    }
+    material.fog = false
+    material.toneMapped = false
+    material.depthTest = !depth
+    material.vertexNode = vertex(!!depth)
+    material.fragmentNode = Fn(() => {
+      const a = float(1).sub(smoothstep(float(0.04), float(1), dot(vXY, vXY)))
+      const opacity = a.mul(vOpacity).mul(mix(float(0.47), float(0.96), uFrozen))
+      if (!depth) return vec4(vShade, opacity)
 
-  const particles = new T.Mesh(geometry, material)
-  particles.frustumCulled = false
-  particles.renderOrder = 6
+      // Match the world depth test, including the compressed cockpit range.
+      // Only covered fragments pay for a depth read and display conversion.
+      const surface = texture(depth).sample(screenUV).level(float(0)).r
+      If(vDepth.greaterThan(surface), () => { Discard() })
+      const shade = sRGBTransferOETF(acesFilmicToneMapping(vShade, uExposure)) as typeof vShade
+      return vec4(shade, opacity)
+    })()
+
+    const mesh = new T.Mesh(geometry, material)
+    mesh.frustumCulled = false
+    mesh.renderOrder = 6
+    return mesh
+  }
+
+  const particles = makeParticles()
   scene.add(particles)
 
-  // Render against the real scene depth. The close lens draws afterward.
+  // Clouds and whiteout use the opaque geometry behind each drop. Move
+  // this draw after those effects while post is active, retaining one owner.
+  let wet = false
+  let active: { dispose(): void } | undefined
+  function overlay(depth: T.DepthTexture) {
+    active?.dispose()
+    const mesh = makeParticles(depth)
+    particles.visible = false
+    const binding = {
+      mesh,
+      update(camera: T.PerspectiveCamera, exposure: number) {
+        mesh.visible = wet && particles.material.visible
+        if (!mesh.visible) return
+        uView.value.copy(camera.matrixWorldInverse)
+        uProjection.value.copy(camera.projectionMatrix)
+        uExposure.value = exposure
+      },
+      dispose() {
+        if (active !== binding) return
+        active = undefined
+        mesh.removeFromParent()
+        mesh.material.dispose()
+        particles.visible = wet
+      },
+    }
+    active = binding
+    return binding
+  }
+
   let last = -1
   const update = (camera: T.Camera) => {
     const { rain, snow } = weather.sample(camera.position)
     const amount = rain + snow
-    particles.visible = amount > 0.002
+    wet = amount > 0.002
+    particles.visible = wet && !active
     const dt = last < 0 ? 0 : weather.time - last
     last = weather.time
     const frozen = snow / Math.max(0.001, amount)
@@ -156,5 +214,5 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
     geometry.instanceCount = Math.min(count, Math.ceil(count * amount))
   }
 
-  return update
+  return Object.assign(update, { overlay })
 }

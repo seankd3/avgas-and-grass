@@ -121,6 +121,7 @@ export function weather(scene: T.Scene, field: T.Texture) {
   // simulation separately from per-view rendering and audio.
   const clouds = {
     volumetric: dome.volumetric,
+    precipitation: drops.overlay,
   }
   return Object.assign(light, { system, clouds })
 }

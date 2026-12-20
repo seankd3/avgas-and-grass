@@ -5,7 +5,7 @@ import { cameraProjectionMatrix, cameraViewMatrix, float, Fn, modelWorldMatrix, 
 import { altitude, smooth } from '../land'
 import { getSceneWeather } from '../tsl/atmosphere'
 import type { VolumetricCloudsTSL } from '../tsl/volumetric'
-import { createPost, type PostQuality } from './post'
+import { createPost, type PostQuality, type PrecipitationOverlay } from './post'
 import { reflectLayer } from './reflection'
 import type { GpuPass } from './telemetry'
 import { casterLayer, configureShadow, earlyZLayer, snapSun } from './shadows'
@@ -32,6 +32,7 @@ export type QualitySettings = {
 
 export type CloudPipeline = {
   readonly volumetric: VolumetricCloudsTSL
+  readonly precipitation?: PrecipitationOverlay
 }
 
 // Draw the valley and the rebased cockpit into a single native HDR image.
@@ -152,14 +153,14 @@ export function createPipeline(
     post?.dispose()
     post = undefined
     if (sized) {
-      post = createPost(renderer, tier)
+      post = createPost(renderer, tier, clouds?.precipitation)
       resize()
     }
   }
 
   function resize(_scale = 1) {
     if (!sized) {
-      post = createPost(renderer, tier)
+      post = createPost(renderer, tier, clouds?.precipitation)
       sized = true
     }
     renderer.getDrawingBufferSize(buffer)

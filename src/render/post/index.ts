@@ -53,7 +53,13 @@ export const postQuality = {
 } as const
 export type PostQuality = keyof typeof postQuality
 
-export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion = false) {
+export type PrecipitationOverlay = (depth: T.DepthTexture) => {
+  mesh: T.Mesh
+  update(camera: T.PerspectiveCamera, exposure: number): void
+  dispose(): void
+}
+
+export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipitation?: PrecipitationOverlay) {
   const preset = postQuality[tier]
   if (!preset) return undefined
 
@@ -436,6 +442,11 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
   const brightQuad = new QuadMesh(brightMat)
   const blurQuad = new QuadMesh(blurMat)
   const finishQuad = new QuadMesh(finishMat)
+  // Precipitation is translucent. Compositing clouds after the particles
+  // treats them as if they were on the distant terrain behind them.
+  // Draw the same particles in the final pass with the original depth.
+  const drops = precipitation?.(depthTex)
+  if (drops) finishQuad.add(drops.mesh)
 
   function resize(width: number, height: number) {
     const w = Math.max(1, Math.round(width))
@@ -512,6 +523,7 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
 
       onPass?.('postFinish')
       renderer.setRenderTarget(null)
+      drops?.update(camera, exposure.value)
       finishQuad.render(renderer)
     } finally {
       renderer.autoClear = prevClear
@@ -539,6 +551,7 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
   }
 
   function dispose() {
+    drops?.dispose()
     world.dispose()
     depthTex.dispose()
     contact.dispose()

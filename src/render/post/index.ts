@@ -33,6 +33,7 @@ import {
 } from 'three/tsl'
 import { ign } from '../../tsl/atmosphere'
 import type { VolumetricCloudsTSL } from '../../tsl/volumetric'
+import { getGpuDevice } from '../gpu'
 import { visibility } from './occlusion'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -61,9 +62,15 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
   depthTex.minFilter = T.NearestFilter
   depthTex.magFilter = T.NearestFilter
 
+  // The composited scene is opaque. Keep its HDR range and native pixel
+  // count while halving color bandwidth on devices with renderable RGB11.
+  const packed = getGpuDevice(renderer)?.features.has('rg11b10ufloat-renderable')
   const world = new RenderTarget(1, 1, {
+    // Three derives the fragment output from format. The river and glass
+    // need source alpha for blending even when storage only contains RGB.
     format: T.RGBAFormat,
     type: T.HalfFloatType,
+    internalFormat: packed ? 'rg11b10ufloat' as T.PixelFormatGPU : null,
     samples,
     depthTexture: depthTex,
   })

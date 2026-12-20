@@ -39,7 +39,7 @@ function setup() {
   return { pipeline, draws, camera, renderer }
 }
 
-it('renders exact 1:1 native 3.5K 4x MSAA HDR world target and never downscales', () => {
+it('composites cockpit and landscape at native 3.5K before post-processing', () => {
   const { pipeline, draws, camera } = setup()
   // Even if called with a sub-1 scale argument, native 1:1 resolution must hold.
   pipeline.resize(0.5)
@@ -48,8 +48,9 @@ it('renders exact 1:1 native 3.5K 4x MSAA HDR world target and never downscales'
   expect([world.width, world.height, world.samples]).toEqual([3456, 2160, 1])
   expect(pipeline.worldInfo()).toEqual({ width: 3456, height: 2160, samples: 1 })
 
-  // Early-Z + World (same 3456x2160 4x MSAA target) -> Contact AO (1152x720) -> Bloom -> Finish -> Cockpit
-  const contact = draws[2].target!
+  expect(draws[1].target).toBe(world)
+  expect(draws[2].target).toBe(world)
+  const contact = draws[3].target!
   expect([contact.width, contact.height]).toEqual([1152, 720])
   expect(draws.at(-1)!.target).toBeNull()
 
@@ -67,6 +68,16 @@ it('renders exact 1:1 native 3.5K 4x MSAA HDR world target and never downscales'
   draws.length = 0
   pipeline.render(camera, false)
   expect(draws).toEqual([{ target: null }])
+  pipeline.dispose()
+})
+
+it('keeps high quality multisampling at native resolution on the fallback HDR format', () => {
+  const { pipeline, draws, camera } = setup()
+  pipeline.setPostQuality('high')
+  pipeline.render(camera, false)
+  expect(pipeline.worldInfo()).toEqual({ width: 3456, height: 2160, samples: 4 })
+  expect(draws[0].target!.texture.type).toBe(T.HalfFloatType)
+  expect(draws[0].target!.texture.internalFormat).toBeNull()
   pipeline.dispose()
 })
 

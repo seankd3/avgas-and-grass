@@ -278,13 +278,14 @@ function leaves(c: Pen, rng: Dice, id: number) {
   }
 }
 
-export function tuft(c: Pen, rng: Dice, sedge: boolean) {
+export function tuft(c: Pen, rng: Dice, sedge: boolean, view: 'close' | 'plot' = 'plot') {
   // Narrow fans arch to either side of tussock centres. Each group
   // shares a fold and a colour, keeping the gaps between bunches open.
   for (let group = 0; group < 12; group++) {
     // Separate root knots with air between them. Only the tips span
     // the full clump, so a cut through the base cannot leave a fence.
-    const center = [142, 277, 344][group % 3] + (rng() - 0.5) * 65
+    const knot = [142, 277, 344][group % 3]
+    const center = knot + (rng() - 0.5) * 65
     const bend = (center - 256) * 0.49 + (rng() - 0.5) * 114
     const crest = 76 + Math.abs(center - 256) * 0.77 + rng() * 137
     const hue = 36 + rng() * (sedge ? 30 : 40)
@@ -297,11 +298,15 @@ export function tuft(c: Pen, rng: Dice, sedge: boolean) {
       const arc = y - Math.abs(x - root) * (sedge ? 0.64 : 0.38)
       const w = 0.98 + rng() * (sedge ? 2.3 : 1.95)
       const l = 24 + rng() * 32
+      // Let soil show through at the base of the close sprays. The plot
+      // atlas needs broader roots to survive its much smaller mip levels.
+      const foot = view === 'close' ? (knot + root) / 2 : root
+      const stem = view === 'close' ? w * 0.35 : w
       c.fillStyle = `hsl(${hue} 31% ${l}%)`
       c.beginPath()
-      c.moveTo(root - w, 512)
+      c.moveTo(foot - stem, 512)
       c.quadraticCurveTo(fold - w, arc, x, y)
-      c.quadraticCurveTo(fold + w, arc, root + w, 512)
+      c.quadraticCurveTo(fold + w, arc, foot + stem, 512)
       c.fill()
     }
   }
@@ -448,7 +453,7 @@ export function closeAtlas() {
     if (id <= tile.black) needles(c, id === tile.black)
     else if (id === tile.paper || id === tile.bark) bark(c, rng, id === tile.paper)
     else if (id <= tile.willow) leaves(c, rng, id)
-    else if (id <= tile.sedge) tuft(c, rng, id === tile.sedge)
+    else if (id <= tile.sedge) tuft(c, rng, id === tile.sedge, 'close')
     else if (id <= tile.fireweed) shrub(c, rng, id)
     else cushion(c, rng, id)
     c.restore()

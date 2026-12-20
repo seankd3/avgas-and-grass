@@ -1,8 +1,9 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { altitude, apron, bank, stripDistance, strips } from '../../land'
+import { altitude, apron, bank, random, stripDistance, strips } from '../../land'
 import { SkyClock } from '../../sky/clock'
 import { groundModels, species } from '../boughs'
+import { tile, tuft } from './atlas'
 import { capacity, groundPlots } from './cover'
 import { plant } from './groundGroups'
 import { stemHeight, stemMatrix } from './standForm'
@@ -47,6 +48,27 @@ it('keeps both sides of a woodland grass tuft lit under the afternoon sun', () =
     }
     expect(cards).toBeGreaterThan(0)
   }
+})
+
+it('breaks up the close grass contact line without thinning distant tips', () => {
+  function footprint(view: 'plot' | 'close') {
+    const roots = new Set<number>(), tips: number[] = []
+    let start = 0
+    const pen = {
+      beginPath() {}, fill() {},
+      moveTo(x: number, _y: number) { start = x },
+      quadraticCurveTo(_cx: number, _cy: number, x: number, y: number) {
+        if (y !== 512) tips.push(x, y)
+        else for (let i = Math.round(start); i < Math.round(x); i++) roots.add(i)
+      },
+    }
+    tuft(pen as CanvasRenderingContext2D, random(656 + tile.grass), false, view)
+    return { width: roots.size, tips }
+  }
+  const close = footprint('close'), distant = footprint('plot')
+  expect(close.width).toBeGreaterThan(distant.width * 0.3)
+  expect(close.width).toBeLessThan(distant.width * 0.7)
+  expect(close.tips).toEqual(distant.tips)
 })
 
 it('fills the ramp verge and lake margin within their original triangle budgets', () => {

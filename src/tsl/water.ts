@@ -149,7 +149,6 @@ export function createWaterMaterial(params: WaterTSLParams) {
   const vWind = varying(vec2(0), 'vWatWind')
   const vFlags = varying(vec4(0), 'vWatFlags') // (frozen, stage, tributary, lake)
   const vFall = varying(float(0), 'vWatFall')
-  const vAir = varying(vec4(0, 0, 0, 1), 'vWatAir')
 
   // Helper: project 2D world point into flow/wind frame
   const along = Fn(([p, axis]: [Vec2Node, Vec2Node]) => {
@@ -207,7 +206,7 @@ export function createWaterMaterial(params: WaterTSLParams) {
   })
 
   // --- Vertex Stage ---
-  const waterPosition = Fn(() => {
+  material.positionNode = Fn(() => {
     const flow = attribute('flow', 'vec4')
     const lane = attribute('lane', 'vec2')
     const response = attribute('response', 'float')
@@ -248,11 +247,6 @@ export function createWaterMaterial(params: WaterTSLParams) {
     vFlags.assign(vec4(frozen, stage, tributary, lake))
     vFall.assign(fall)
     return world
-  })
-  material.positionNode = Fn(() => {
-    const world = waterPosition().toVar()
-    if (params.wx) vAir.assign(params.wx.vertexAir(world))
-    return world
   })()
 
   // Reject the terrain underneath fully opaque stretches before its
@@ -262,7 +256,7 @@ export function createWaterMaterial(params: WaterTSLParams) {
   // has a one-unit forward depth offset to avoid fighting the river bed.
   const occluder = new MeshBasicNodeMaterial({ colorWrite: false, fog: false })
   occluder.name = 'Deep water depth'
-  occluder.positionNode = waterPosition()
+  occluder.positionNode = material.positionNode
   occluder.fragmentNode = Fn(() => {
     If(vChannel.w.lessThan(0).or(vChannel.z.lessThan(0.55)).or(distance(vWorld.xz, uSubmergedSite).lessThan(13)), () => {
       Discard()
@@ -598,6 +592,9 @@ export function createWaterMaterial(params: WaterTSLParams) {
     // Scatter and attenuate only the unreflected share. The mirror already
     // includes the air between it and the reflected terrain.
     if (params.wx) {
+      // Only the colour pass consumes this varying. Both passes share
+      // the exact displaced position, including the near-camera waves.
+      const vAir = varying(params.wx.vertexAir(positionLocal), 'vWatAir')
       const scatter = vAir.rgb.mul(float(1).sub(wxReflW))
       const reflected = wxReflCol.mul(wxReflW).mul(float(1).sub(vAir.a))
       outCol.rgb.assign(outCol.rgb.mul(vAir.a).add(scatter).add(reflected))

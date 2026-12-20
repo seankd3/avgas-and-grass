@@ -168,7 +168,7 @@ export function createSpectrum(renderer: WebGPURenderer) {
   gradients.format = T.RGBAFormat
   gradients.wrapS = T.RepeatWrapping
   gradients.wrapT = T.RepeatWrapping
-  gradients.minFilter = T.LinearFilter
+  gradients.minFilter = T.LinearMipmapLinearFilter
   gradients.magFilter = T.LinearFilter
 
   const uClock = uniform(0)
@@ -278,6 +278,9 @@ export function createSpectrum(renderer: WebGPURenderer) {
     textureStore(gradients, uvec2(px.toUint(), py.toUint()), out).toWriteOnly()
   })().compute(SIZE)
 
+  // WebGPU orders the dispatches within a pass. Keep the same ping/pong
+  // barriers without eight independent command submissions per frame.
+  const stages = [advanceCompute, ...butterflies, derivativesCompute]
   let last = NaN
   let lastBack = 0
 
@@ -285,16 +288,13 @@ export function createSpectrum(renderer: WebGPURenderer) {
     if (back === lastBack && time - last < 0.006 && time >= last) return
     uClock.value = time
     uBlend.value.set(back, gain(back, rho[0]), gain(back, rho[1]))
-    renderer.compute(advanceCompute)
-    for (let i = 0; i < butterflies.length; i++) {
-      renderer.compute(butterflies[i])
-    }
-    renderer.compute(derivativesCompute)
+    renderer.compute(stages)
     last = time
     lastBack = back
   }
 
   function dispose() {
+    for (const node of stages) node.dispose()
     gradients.dispose()
   }
 

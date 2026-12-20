@@ -193,28 +193,34 @@ it('refracts the solar beam and preserves irradiance on a horizontal bed', () =>
 })
 
 function rendererStub() {
-  let computeCount = 0
+  const batches: unknown[][] = []
   const renderer = {
     autoClear: true,
     getRenderTarget: () => null,
     setRenderTarget() {},
-    compute() {
-      computeCount++
+    compute(nodes: unknown) {
+      batches.push(Array.isArray(nodes) ? nodes : [nodes])
     },
     render() {},
   } as unknown as WebGPURenderer
-  return { renderer, getComputeCount: () => computeCount }
+  return { renderer, batches, getComputeCount: () => batches.flat().length }
 }
 
 it('dispatches WebGPU compute Stockham Radix-4 FFT passes cleanly and releases storage resources', () => {
-  const { renderer, getComputeCount } = rendererStub()
+  const { renderer, batches, getComputeCount } = rendererStub()
   const spectrum = createSpectrum(renderer)
   expect(spectrum.texture.width).toBe(64)
   expect(spectrum.texture.height).toBe(64)
   spectrum.update(1, 0.5)
-  // 1 synthesize + 3 horizontal radix-4 + 3 vertical radix-4 + 1 derivatives = 8 compute passes
+  // Synthesis, six butterflies, then derivatives in one command buffer.
+  expect(batches).toHaveLength(1)
+  expect(new Set(batches[0]).size).toBe(8)
   expect(getComputeCount()).toBe(8)
+  spectrum.update(1, 0.5)
+  expect(batches).toHaveLength(1)
   spectrum.update(2, 0.5)
+  expect(batches).toHaveLength(2)
+  expect(batches[1]).toBe(batches[0])
   expect(getComputeCount()).toBe(16)
   const released = vi.spyOn(spectrum.texture, 'dispose')
   spectrum.dispose()

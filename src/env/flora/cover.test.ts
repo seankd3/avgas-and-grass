@@ -49,6 +49,12 @@ it('restores the same rooted cover after plot eviction and keeps the strip and a
   expect(visit(248, -10, 90)).toBe(0)
   expect(visit(20, 8)).toBe(count)
   expect(snapshot()).toEqual(original)
+  // Approach across the plot corner from the opposite side after eviction.
+  // The warm-up ring must see the same neighbouring logs as the cold visit.
+  visit(-128, 128)
+  for (let i = 24; i > 0; i--) visit(20 - i, 8 + i, 26 + i / 10)
+  expect(visit(20, 8)).toBe(count)
+  expect(snapshot()).toEqual(original)
 })
 
 it('seats rotated tufts on both terrain triangles with a bounded plot cache', () => {

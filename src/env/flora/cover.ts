@@ -244,7 +244,8 @@ export function groundPlots(
     })
     const limit = (inner ? coverReach.inner : coverReach.outer) + 1
     const limit2 = limit * limit
-    return (camera: T.Vector3) => {
+    const prepare2 = (limit + 1) ** 2
+    return (camera: T.Vector3, warmOnly = false) => {
       // Skip 8 m plot generation entirely when flying well above ground cover.
       if (camera.y > 575 + limit) return
       const groundHi = Math.max(
@@ -258,14 +259,24 @@ export function groundPlots(
       const cx = camera.x,
         cy = camera.y,
         cz = camera.z
-      // Collect all coarse plots before distance culling. The coarse grid
-      // surrounds every fine plot and its neighbours, even at a corner.
+      // No root in an unvisited corner can enter the draw sphere. Keep
+      // one extra metre ready. For logs, 34 m also covers the nearest
+      // corner of every plot within three cells (24 * sqrt(2) m), all
+      // the neighbours that can affect a fine plot's moss placement.
+      function needed(i: number, j: number) {
+        const dx = Math.max(0, Math.abs(i * 8 + 4 - cx) - 4)
+        const dz = Math.max(0, Math.abs(j * 8 + 4 - cz) - 4)
+        return dx * dx + dz * dz <= prepare2
+      }
+      // Collect the coarse neighbourhood before testing individual roots.
       if (!inner) limbs.length = 0
-      // Starting an approach can replace all 121 plots at once. While
+      // Starting an approach can replace the entire grid. While
       // still above their fade, prepare a few per metre of travel. Always
       // finish the coarse neighbourhood before looking up fine litter.
       const prefetch = !inner && cy - groundHi > limit + 7
+      const budget = warmOnly ? 2 : prefetch ? 5 : Infinity
       cache(Math.floor(cx / 8), Math.floor(cz / 8), (plot) => {
+        if (warmOnly) return
         if (plot.limb) limbs.push(plot.limb)
         const { count: n, meshIdx, matrices } = plot
         for (let k = 0; k < n; k++) {
@@ -279,7 +290,7 @@ export function groundPlots(
             ;(mesh.instanceMatrix.array as Float32Array).set(matrices.subarray(base, base + 16), dst)
           }
         }
-      }, prefetch ? 5 : Infinity)
+      }, budget, needed)
     }
   }
   const fine = grid(true),
@@ -288,6 +299,9 @@ export function groundPlots(
     if (camera.y >= 615) return
     const agl = camera.y - surface(camera.x, camera.z)
     if (agl < 56) coarse(camera)
-    if (agl < 26) fine(camera)
+    // Warm the fine plots a few metres before the first visible pass.
+    // The outer log cache is complete at this height, so the moss beds
+    // beside the logs are identical to those generated on the ground.
+    if (agl < 29) fine(camera, agl >= 26)
   }
 }

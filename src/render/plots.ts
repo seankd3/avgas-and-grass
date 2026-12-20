@@ -5,9 +5,13 @@ export function plotCache<T>(radius: number, build: (x: number, z: number) => T)
   const width = radius * 2 + 1
   const slots: { x: number; z: number; value: T }[] = []
   const wrap = (i: number) => ((i % width) + width) % width
-  return (x: number, z: number, visit: (value: T) => void, remaining = Infinity) => {
+  return (
+    x: number, z: number, visit: (value: T) => void, remaining = Infinity,
+    needed?: (i: number, j: number) => boolean,
+  ) => {
     for (let i = x - radius; i <= x + radius; i++)
       for (let j = z - radius; j <= z + radius; j++) {
+        if (needed && !needed(i, j)) continue
         const slot = wrap(i) * width + wrap(j)
         const old = slots[slot]
         if (!old || old.x !== i || old.z !== j) {

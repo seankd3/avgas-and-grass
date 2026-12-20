@@ -39,6 +39,20 @@ it('retains overlapping ground plots, even around negative coordinates and telep
   expect(found).toEqual(trees.slice(0, 2))
 })
 
+it('keeps unused corners out of the build budget and refills them on a turn', () => {
+  const cache = plotCache(1, (x, z) => [x, z])
+  const seen: number[][] = []
+  const visit = (plot: number[]) => seen.push(plot)
+  cache(0, 0, visit, 2, (x, z) => x === 1 && z !== 0)
+  expect(seen).toEqual([[1, -1], [1, 1]])
+  seen.length = 0
+  cache(0, 0, visit, 1, (x, z) => x === 1 && z >= 0)
+  expect(seen).toEqual([[1, 0], [1, 1]])
+  seen.length = 0
+  cache(0, 0, visit, 0)
+  expect(seen).toEqual([[1, -1], [1, 0], [1, 1]])
+})
+
 it('fills a relocated plot cache in batches and never visits a stale slot', () => {
   let built = 0
   const cache = plotCache(1, (x, z) => ({ x, z, id: ++built }))

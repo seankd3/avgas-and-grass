@@ -81,6 +81,21 @@ it('fans willow low and wide while alder stands as a leaning stool', () => {
   expect(Math.hypot(x, z)).toBeGreaterThan(0.08)
 })
 
+it('places fork scars on a bounded segment of the parent birch', () => {
+  for (const id of [8, 9]) {
+    const { limbs, marks } = form('birch', id)
+    for (const mark of marks) {
+      if (!mark.scar) continue
+      expect(limbs).toContain(mark.limb)
+      expect(mark.segment).toBeGreaterThan(0)
+      expect(mark.segment).toBeLessThan(mark.limb.points.length)
+      expect(mark.height).toBeGreaterThan(0)
+      expect(mark.t).toBeGreaterThanOrEqual(mark.height)
+      expect(mark.t).toBeLessThanOrEqual(1)
+    }
+  }
+})
+
 it('builds the same form every time', () => {
   for (const [kind, id] of ids) expect(form(kind, id)).toEqual(form(kind, id))
 })

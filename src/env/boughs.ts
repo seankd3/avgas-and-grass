@@ -2,7 +2,7 @@ import * as T from 'three'
 import { random } from '../land'
 import { atlasHeight, atlasWidth, crownHeight, crownWidth, gutter, row, sprayRow, stride, topRow } from './crowns'
 import { closeAtlas, needles, scarRect, shrub, tile, tuft } from './flora/atlas'
-import { treeForm } from './flora/treeForm'
+import { type Scar, treeForm } from './flora/treeForm'
 
 // Each row is a family of silhouettes. Width is crown diameter / height.
 export const species = {
@@ -195,11 +195,14 @@ class Branches {
     sides = 7,
     surface: number = tile.bark,
     widthRatio = 1,
+    trunk?: { scars: Scar[]; close: boolean },
   ) {
     // Transverse branches need round sections after the instance is
     // stretched to tree height. Build in crown-width units, then undo
     // that stretch on the vertices and its inverse on the normals.
-    const axis = top.clone().sub(base)
+    // Keep the same horizontal ring at both sides of a trunk joint. A
+    // new perpendicular cut for each bend leaves daylight in the seam.
+    const axis = trunk ? new V(0, 1, 0) : top.clone().sub(base)
     axis.y /= widthRatio
     axis.normalize()
     const s = new V().crossVectors(axis, new V(0, 0, 1)).normalize(),
@@ -209,26 +212,56 @@ class Branches {
         .clone()
         .multiplyScalar(Math.cos((i * 2 * Math.PI) / sides))
         .addScaledVector(t, Math.sin((i * 2 * Math.PI) / sides))
+    // Unwrap each wound across the two bark facets nearest the branch.
+    // Splitting those facets leaves no overlapping or floating decal.
+    const wounds = trunk?.scars.map(mark => {
+      const dir = new V(Math.cos(mark.angle), 0, Math.sin(mark.angle))
+      const phase = Math.atan2(t.dot(dir), s.dot(dir)) * sides / (2 * Math.PI)
+      return { mark, center: (Math.round(phase) + sides) % sides }
+    })
     for (let i = 0; i < sides; i++) {
       const a = ring(i),
-        b = ring(i + 1)
+        b = ring((i + 1) % sides)
       const pa = a.clone().setY(a.y * widthRatio)
       const pb = b.clone().setY(b.y * widthRatio)
       a.y /= widthRatio
       b.y /= widthRatio
-      this.quad(
-        [
-          base.clone().addScaledVector(pa, radius),
-          base.clone().addScaledVector(pb, radius),
-          top.clone().addScaledVector(pb, taper),
-          top.clone().addScaledVector(pa, taper),
-        ],
-        [a, b, b, a],
-        surface,
-        tint,
-        1,
-        [0.02 + (0.96 * i) / sides, 0.01, 0.02 + (0.96 * (i + 1)) / sides, 0.99],
-      )
+      const left = base.clone().addScaledVector(pa, radius), right = base.clone().addScaledVector(pb, radius)
+      const lTip = top.clone().addScaledVector(pa, taper), rTip = top.clone().addScaledVector(pb, taper)
+      const width = surface === tile.paper ? scarRect[0] - 0.04 : 0.96
+      const u = 0.02 + (width * i) / sides
+      const wound = wounds?.find(({ center }) => center === i || center === (i + 1) % sides)
+      if (!wound) {
+        this.quad([left, right, rTip, lTip], [a, b, b, a], surface, tint, 1, [u, 0.01, u + width / sides, 0.99])
+        continue
+      }
+      const strip = (from: number, to: number, rect: number[]) => {
+        if (from >= to) return
+        this.quad([
+          left.clone().lerp(lTip, from), right.clone().lerp(rTip, from),
+          right.clone().lerp(rTip, to), left.clone().lerp(lTip, to),
+        ], [a, b, b, a], surface, tint, 1, rect)
+      }
+      const { t: end, height } = wound.mark
+      const start = end - height
+      const [x0, y0, x1, y1] = scarRect, middle = (x0 + x1) / 2
+      strip(0, start, [u, 0.99 - 0.98 * start, u + width / sides, 0.99])
+      strip(start, end, wound.center === i ? [middle, y0, x1, y1] : [x0, y0, middle, y1])
+      strip(end, 1, [u, 0.01, u + width / sides, 0.99 - 0.98 * end])
+    }
+    // At a fork the two thinner leaders do not fill the parent's cross
+    // section. Seal its end so the inside never shows from above.
+    if (trunk?.close) {
+      const start = this.positions.length / 3
+      for (let i = 0; i < sides; i++) {
+        const n = ring(i)
+        this.positions.push(...n.clone().multiplyScalar(taper).add(top).toArray())
+        this.normals.push(0, 1, 0)
+        this.flex.push(-1)
+        this.colors.push(tint.r * 0.62, tint.g * 0.62, tint.b * 0.62)
+        this.uv.push((surface % 4 + 0.31 + 0.24 * n.x) / 4, 0.625 + 0.06 * n.z)
+        if (i >= 2) this.indices.push(start, start + i - 1, start + i)
+      }
     }
   }
 
@@ -274,7 +307,8 @@ function prototype(
   const branchRatio = spruce || pale ? species[kind].width : 1
   // Aspen bark is the grey of weathered paper, birch nearly white.
   const bole = new T.Color(dead ? 0xb8c3cf : kind === 'aspen' ? 0xc2c4b6 : pale ? 0xfff9ef : 0xc9bfb2)
-  for (const { points, radii, sides, dark } of limbs)
+  for (const limb of limbs) {
+    const { points, radii, sides, dark } = limb
     for (let i = 1; i < points.length; i++)
       tree.stem(
         new V(...points[i - 1]),
@@ -284,29 +318,17 @@ function prototype(
         i <= dark ? bark : bole,
         sides,
         skin,
-      )
-  for (const { at, out: o, size, tall, scar } of marks) {
-    const out = new V(...o),
-      root = new V(...at)
-    if (scar) {
-      // A dark chevron flat on the bark below a fork.
-      const edge = new V(-out.z, 0, out.x).multiplyScalar(size),
-        up = new V(0, tall, 0)
-      tree.quad(
-        [
-          root.clone().sub(edge).sub(up),
-          root.clone().add(edge).sub(up),
-          root.clone().add(edge).add(up),
-          root.clone().sub(edge).add(up),
-        ],
-        [out],
-        tile.paper,
-        bole,
         1,
-        scarRect,
+        {
+          scars: marks.filter((m): m is Scar => m.scar && m.limb === limb && m.segment === i),
+          close: i === points.length - 1,
+        },
       )
-      continue
-    }
+  }
+  for (const mark of marks) {
+    if (mark.scar) continue
+    const { at, out: o, size } = mark
+    const out = new V(...o), root = new V(...at)
     const edge = new V(-out.z, 0, out.x).multiplyScalar(size * (0.18 + detail() * 0.6))
     const flap = root.clone().addScaledVector(out, size * 0.23)
     flap.y -= 0.001 + detail() * 0.004

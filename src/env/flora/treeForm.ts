@@ -21,9 +21,10 @@ export type Bough = {
   bare: boolean
   cone: boolean
 }
-// Bark detail on a stem surface: a peeling strip or a dark branch scar.
-// Scars carry their half width and half height in prototype units.
-export type Mark = { at: Point; out: Point; size: number; tall: number; scar: boolean }
+// A scar belongs to the stem below its fork, not to a free-standing
+// rectangle. Its position along the segment and height are fractions.
+export type Scar = { scar: true; limb: Limb; segment: number; t: number; height: number; angle: number }
+export type Mark = Scar | { scar: false; at: Point; out: Point; size: number }
 export type Form = { limbs: Limb[]; boughs: Bough[]; marks: Mark[] }
 
 const tau = Math.PI * 2
@@ -257,9 +258,12 @@ function birch(id: number, radius: number, ratio: number): Form {
   const limbs: Limb[] = [],
     leaders: Limb[] = [],
     marks: Mark[] = []
-  const scar = (at: Point, a: number, r: number, size: number) => {
-    const out: Point = [Math.cos(a), 0, Math.sin(a)]
-    marks.push({ at: [at[0] + out[0] * r * 1.04, at[1], at[2] + out[2] * r * 1.04], out, size: size, tall: size * 0.85 * ratio, scar: true })
+  const scar = (limb: Limb, fraction: number, angle: number, size: number) => {
+    const f = (limb.points.length - 1) * fraction
+    const segment = Math.ceil(f)
+    const rise = limb.points[segment][1] - limb.points[segment - 1][1]
+    const height = Math.min(0.44, size * ratio / rise)
+    marks.push({ scar: true, limb, segment, t: Math.max(height, f - segment + 1), height, angle })
   }
   const a0 = form() * tau
   if (id % 2 === 0) {
@@ -277,7 +281,7 @@ function birch(id: number, radius: number, ratio: number): Form {
       const a = a0 + k * Math.PI * (0.85 + 0.3 * form())
       const leader = arch(top, a, 0.15 + 0.07 * form(), 0.86 + 0.06 * form(), 1.5, [0.95, 0.74, 0.5, 0.14].map((w) => w * radius), 7, 0)
       leaders.push(leader)
-      scar(top, a, radius * 1.06, radius * 1.5)
+      scar(bole, 1, a, radius * 1.5)
     }
   } else {
     for (let k = 0; k < 3; k++) {
@@ -293,7 +297,7 @@ function birch(id: number, radius: number, ratio: number): Form {
     const { at, r } = along(limb, 0.05 + bark() * (limb === limbs[0] && id % 2 === 0 ? 0.9 : 0.45))
     const a = bark() * tau
     const out: Point = [Math.cos(a), 0, Math.sin(a)]
-    marks.push({ at: [at[0] + out[0] * r, at[1], at[2] + out[2] * r], out, size: r, tall: 0, scar: false })
+    marks.push({ at: [at[0] + out[0] * r, at[1], at[2] + out[2] * r], out, size: r, scar: false })
   }
   const crown = 0.3
   const boughs: Bough[] = []
@@ -310,7 +314,7 @@ function birch(id: number, radius: number, ratio: number): Form {
     const t = Math.min(1, Math.max(0, (at[1] - crown) / (0.92 - crown)))
     const length = inside(at, angle, (0.21 + 0.17 * form()) * (1 - 0.3 * s) * (0.9 + 0.2 * rng()), 0.5)
     const rise = (1 - at[1]) * (0.1 + 0.4 * form())
-    if (s < 0.5 && marks.filter((m) => m.scar).length < 6) scar(at, angle, r, r * 1.3)
+    if (s < 0.5 && marks.filter((m) => m.scar).length < 6) scar(leader, s, angle, r * 1.3)
     boughs.push(leafy(bough(at, angle, t, length, rise), rng))
   }
   boughs.sort((a, b) => a.start[1] - b.start[1])

@@ -80,22 +80,30 @@ function plates(c: Pen, rng: Dice) {
   }
 }
 
-// A dark chevron below a branch, rough along its edges.
-function chevron(c: Pen, rng: Dice, x: number, y: number, w: number, h: number) {
-  c.fillStyle = '#2b231f'
-  c.beginPath()
-  c.moveTo(x - w / 2, y + h)
-  for (let i = 1; i <= 6; i++) c.lineTo(x - w / 2 + (w / 2) * (i / 6) + rng() * 3, y + h * (1 - i / 6) + rng() * 4 - 2)
-  for (let i = 1; i <= 6; i++) c.lineTo(x + (w / 2) * (i / 6) + rng() * 3, y + h * (i / 6) + rng() * 4 - 2)
-  c.lineTo(x + w * 0.3, y + h)
-  c.lineTo(x, y + h * 0.42)
-  c.lineTo(x - w * 0.3, y + h)
-  c.closePath()
-  c.fill()
-  c.fillStyle = '#1e1714'
-  c.beginPath()
-  c.ellipse(x, y + h * 0.18, w * 0.09, h * 0.12, 0, 0, tau)
-  c.fill()
+// Birch bark folds down around a dark, oval knot. Break the flaking
+// edges into short bands so the scar still reads as bark from up close.
+function knot(c: Pen, rng: Dice, x: number, y: number, w: number, h: number) {
+  c.save()
+  c.translate(x, y)
+  c.scale(w, h)
+  for (const side of [-1, 1]) {
+    const slump = 0.54 + rng() * 0.34
+    for (let i = 0; i < 26; i++) {
+      const t = (i + rng()) / 26
+      const a = side * (0.05 + t * 0.38)
+      const b = 0.17 + t * t * slump + rng() * 0.09
+      const end = a + side * (0.04 + rng() * 0.09)
+      stroke(c, a, b - 0.04, end, b, 0.068 * (1 - t), 'rgba(255,242,215,.8)')
+      stroke(c, a, b, end, b + 0.04, 0.02 + 0.09 * (1 - t), 'rgba(51,35,24,.76)')
+    }
+  }
+  for (const [size, color] of [[0.24, '#8b6044'], [0.18, '#352620'], [0.1, '#211d19']] as const) {
+    c.fillStyle = color
+    c.beginPath()
+    c.ellipse(0, 0.22, size, size * 0.8, -0.17, 0, tau)
+    c.fill()
+  }
+  c.restore()
 }
 
 // Keep marks clear of the strips sampled by flaps and grass blades.
@@ -148,10 +156,10 @@ function bark(c: Pen, rng: Dice, paper: boolean) {
     const x = 30 + rng() * 452,
       y = 20 + rng() * 440
     if (reserved(x, y) || reserved(x + 30, y + 30) || reserved(x - 30, y + 30)) continue
-    chevron(c, rng, x, y, 22 + rng() * 26, 16 + rng() * 18)
+    knot(c, rng, x, y, 22 + rng() * 26, 16 + rng() * 18)
   }
   const [left, top, right, bottom] = scarRect.map((f) => f * 512)
-  chevron(c, rng, (left + right) / 2, top + 6, (right - left) * 0.94, (bottom - top) * 0.8)
+  knot(c, rng, (left + right) / 2, top + 6, (right - left) * 0.94, (bottom - top) * 0.8)
 }
 
 function leaf(c: Pen, x: number, y: number, a: number, w: number, h: number, color: string) {

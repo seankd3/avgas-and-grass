@@ -74,3 +74,19 @@ it('updates both scans and their shared mip bias without a per-pixel dimension q
     expect(changed.some(([from, to]) => from === placeholder[i] && to === scans[i])).toBe(true)
   }
 })
+
+it('reflects the sky on locally wet river gravel even in dry weather', () => {
+  const { shader } = terrainShader()
+  const main = shader.slice(shader.indexOf('@fragment'))
+  // Follow the filtered pebbles into the film instead of depending on
+  // the generated uniform numbers or the order of texture bindings.
+  const grains = main.match(/(\w+) = clamp\([^\n]*-0\.53, 0\.74 \);/)?.[1]
+  expect(grains).toBeDefined()
+  const line = main.split('\n').find(s => s.includes(' - ' + grains + ' )') && s.includes('max('))
+  const film = line?.match(/(\w+) = \( (\w+) \* max\(/)
+  expect(film).toBeTruthy()
+  const end = main.indexOf('0.044 +')
+  const coat = main.slice(main.lastIndexOf('if (', end), end)
+  expect(coat.split('\n')[0]).toContain(' * ' + film?.[2] + ' )')
+  expect(coat).toContain(', ' + film?.[1] + ' )')
+})

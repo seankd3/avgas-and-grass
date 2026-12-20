@@ -504,6 +504,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     const bog = float(0).toVar()
     const hummock = float(0).toVar()
     const shore = float(0).toVar()
+    const shoreFilm = float(0).toVar()
     const wet = float(0).toVar()
     const rock = float(0).toVar()
     const snow = float(0).toVar()
@@ -825,6 +826,10 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
           const chips = clamp(alluvium.y.sub(0.159).mul(3.7).add(grain.a.sub(0.5).mul(0.76)).add(grit.b.sub(0.5).mul(0.63)), float(-0.53), float(0.74)).toVar()
           const deposit = alluvium.x.sub(0.606).mul(0.55).add(grain.b.sub(0.5).mul(0.44)).add(chips.mul(0.23)).toVar()
           shore.assign(heightSplat(shore, deposit, exposed.mul(0.66)))
+          // The lows between raised cobbles hold a broken film when the
+          // air is dry. Rain fills the gaps. Chips bottom out at -0.53,
+          // so even the deepest pocket stays below full cover until rain.
+          shoreFilm.assign(shore.mul(max(uWxWet, float(0.43).sub(chips))))
           bar.assign(heightSplat(bar, deposit, exposed.mul(0.84)))
           const scarp = toe.sub(deposit.mul(exposed).mul(5.4))
           const cut = smoothstep(float(2), float(6), scarp).mul(float(1).sub(smoothstep(float(7), float(14), scarp))).mul(smoothstep(float(0.4), float(0.64), broad.b))
@@ -1388,16 +1393,16 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
       emissiveCol.addAssign(albedo.mul(vec3(1.0, 0.355, 0.153)).mul(lit))
     })
 
-    // On a wet day each raised stone reflects a broad patch of the sky,
-    // even with the sun behind cloud. Use the slope for the reflection
-    // envelope and the stone normals for the breakup. This keeps isolated
-    // facets from flashing white as they pass through a grazing angle.
-    If(uWxWet.greaterThan(float(0)), () => {
+    // Saturated gravel keeps its sky reflection even after rain stops.
+    // Use the same moisture as the direct highlight. The slope sets the
+    // reflection envelope and the stone normals break it up without
+    // flashing white as individual facets pass through a grazing angle.
+    If(max(uWxWet, wet.mul(shore)).greaterThan(float(0)), () => {
       const angle = float(1).sub(clamp(dot(axis, viewDirW), float(0), float(1)))
       const edge = mix(angle, grazing, float(0.32))
       const gloss = edge.mul(edge)
       // Wet grass breaks up that coat. Rock and graded gravel hold it.
-      const mineral = max(gravel, max(rock, shore))
+      const mineral = max(gravel, max(rock, shoreFilm))
       const coat = moisture.mul(groundShare).mul(float(1).sub(puddle)).mul(float(1).sub(wxDust))
         .mul(mix(float(0.16), float(1), mineral))
       const skyView = clamp(wNorm.y.mul(0.72).add(0.28).sub(recess.mul(0.36)), float(0.04), float(1))

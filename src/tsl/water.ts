@@ -613,10 +613,15 @@ export function createWaterMaterial(params: WaterTSLParams) {
       const opacity = float(1).toVar()
       const wash = float(0).toVar()
       If(dPos.lessThan(0.65), () => {
-        const edge = min(float(0.17), float(0.068).add(depthPixel.mul(0.5)))
+        // The depth grid resolves the bar but not the tops of individual
+        // cobbles. Expose their crowns first on the high parts of the shoal.
+        // Both scales come from the same stationary, mip-filtered field.
+        // Only colour coverage moves. The surveyed surface stays pinned.
+        const crown = clamp(shoal.a.mul(0.045).sub(shoal.b.mul(0.23)).add(0.13), float(0), float(0.07)).toVar()
+        const edge = min(float(0.17), crown.add(0.084).add(depthPixel.mul(0.5)))
         const ripple = clamp(chop.b.mul(0.055).add(wave.b.mul(0.074)), float(-0.06), float(0.06))
         opacity.assign(mix(
-          smoothstep(float(0), edge, dPos.add(min(float(1), dPos.div(0.068)).mul(ripple))),
+          smoothstep(crown, edge, dPos.add(min(float(1), dPos.div(0.068)).mul(ripple))),
           smoothstep(float(0), float(0.24).add(depthPixel.mul(0.5)), dPos),
           creek,
         ))

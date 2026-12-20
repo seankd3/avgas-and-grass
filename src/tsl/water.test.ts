@@ -82,7 +82,14 @@ it.each([true, false])('keeps water derivatives uniform and shares samples with 
   expect(common).toContain('vWatChannel.z > 0.0')
   expect(common).not.toMatch(/\btexture(?:Load|Sample)/)
   expect(main).toMatch(/if \([^\n]*!= 0\.0[^\n]*\{\s*\w+ = textureSampleGrad\([^\n]*\.zw\.y/)
-  expect(main).toMatch(/if \([^\n]*> 0\.0[^\n]*\|\|[^\n]*vWatChannel\.z < 0\.65[^\n]*\{\s*\w+ = textureSampleGrad\([^\n]*61\.0/)
+  // Stationary, filtered shoal detail drives the exposed gravel. Moving
+  // swells may lift the water but must not carry the bed downstream.
+  const shoal = main.match(/if \([^\n]*> 0\.0[^\n]*\|\|[^\n]*vWatChannel\.z < 0\.65[^\n]*\{\s*(\w+) = textureSampleGrad\([^\n]*61\.0[^\n]*;\s*(\w+) = \1;/)?.[2]
+  expect(shoal).toBeDefined()
+  const bank = main.slice(main.indexOf('if ( ( vWatChannel.z < 0.65 ) ) {')).split('}')[0]
+  expect(bank).toContain(shoal + '.w')
+  expect(bank).toContain(shoal + '.z')
+  expect(bank).not.toMatch(/\btexture(?:Load|Sample)/)
   // Only the depth pass discards. Both passes reserve the same 13 m
   // radius for the wreck, including in otherwise opaque deep water.
   expect(main).not.toContain('discard;')

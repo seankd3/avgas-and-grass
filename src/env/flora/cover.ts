@@ -256,6 +256,10 @@ export function groundPlots(
       // Collect all coarse plots before distance culling. The coarse grid
       // surrounds every fine plot and its neighbours, even at a corner.
       if (!inner) limbs.length = 0
+      // Starting an approach can replace all 121 plots at once. While
+      // still above their fade, prepare a few per metre of travel. Always
+      // finish the coarse neighbourhood before looking up fine litter.
+      const prefetch = !inner && cy - groundHi > limit + 7
       cache(Math.floor(cx / 8), Math.floor(cz / 8), (plot) => {
         if (plot.limb) limbs.push(plot.limb)
         const { count: n, meshIdx, matrices } = plot
@@ -270,7 +274,7 @@ export function groundPlots(
             ;(mesh.instanceMatrix.array as Float32Array).set(matrices.subarray(base, base + 16), dst)
           }
         }
-      })
+      }, prefetch ? 5 : Infinity)
     }
   }
   const fine = grid(true),

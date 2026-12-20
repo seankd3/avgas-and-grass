@@ -39,6 +39,26 @@ it('retains overlapping ground plots, even around negative coordinates and telep
   expect(found).toEqual(trees.slice(0, 2))
 })
 
+it('fills a relocated plot cache in batches and never visits a stale slot', () => {
+  let built = 0
+  const cache = plotCache(1, (x, z) => ({ x, z, id: ++built }))
+  cache(0, 0, () => {})
+  const visit = (budget?: number) => {
+    const ids: number[] = []
+    cache(-30, 60, ({ x, z, id }) => {
+      expect(Math.abs(x + 30)).toBeLessThanOrEqual(1)
+      expect(Math.abs(z - 60)).toBeLessThanOrEqual(1)
+      ids.push(id)
+    }, budget)
+    return ids
+  }
+  expect(visit(2)).toEqual([10, 11])
+  expect(visit(2)).toEqual([10, 11, 12, 13])
+  expect(visit()).toHaveLength(9)
+  expect(visit(0)).toEqual(visit())
+  expect(built).toBe(18)
+})
+
 it('transfers indexed coat geometry and bounds without reconstructing model vertices', () => {
   const source = new T.BoxGeometry()
   source.setAttribute('color', source.getAttribute('normal').clone())

@@ -143,3 +143,74 @@ export async function hud(page, id, pattern, timeout = 30000) {
     throw error
   }
 }
+
+// Start beside the kit, approach the right main wheel, then use the door.
+// The flight model and collisions stay live, including the change in stance
+// when smaller tires are fitted. Only supply mouse, keyboard or stick input.
+export async function walkToSeat(page, interact, shot) {
+  await hud(page, 'route', /On foot/)
+  await page.waitForFunction(() => window.__gg.onFoot.describe().grounded)
+  const approach = (point, walk = false) => page.evaluate(async ({ point, walk }) => {
+    const { onFoot, aircraftModel, camera } = window.__gg
+    const target = aircraftModel.root.localToWorld(camera.position.clone().set(...point))
+    const pad = window.pad?.device
+    const next = () => new Promise(requestAnimationFrame)
+    const start = performance.now()
+    let moving = false
+    function forward(on) {
+      if (moving === on) return
+      moving = on
+      if (pad) pad.axes[1] = on ? -1 : 0
+      else window.dispatchEvent(new KeyboardEvent(on ? 'keydown' : 'keyup', { code: 'KeyW', key: 'w', bubbles: true }))
+    }
+    try {
+      while (true) {
+        const { camera: { p, d } } = onFoot.describe()
+        const [x, y, z] = target.clone().sub(camera.position.clone().fromArray(p)).toArray()
+        const distance = Math.hypot(x, z)
+        const turn = Math.atan2(x, -z) - Math.atan2(d[0], -d[2])
+        const dx = Math.atan2(Math.sin(turn), Math.cos(turn))
+        const dy = Math.atan2(d[1], Math.hypot(d[0], d[2])) - Math.atan2(y, distance)
+        if (walk ? distance < 0.31 : Math.hypot(dx, dy) < 0.025) break
+        if (performance.now() - start > 8000) throw new Error('Could not reach ' + point + ' from ' + p)
+        if (pad) {
+          const error = Math.hypot(dx, dy)
+          const gain = Math.min(0.88, 0.12 + Math.sqrt(error)) / Math.max(error, 0.001)
+          pad.axes[2] = dx * gain
+          pad.axes[3] = dy * gain
+        } else {
+          window.dispatchEvent(new PointerEvent('pointermove', {
+            buttons: 1, pointerType: 'mouse',
+            movementX: Math.round(dx / 0.0021),
+            movementY: Math.round(dy / 0.0021),
+          }))
+        }
+        forward(walk && Math.abs(dx) < 0.35)
+        await next()
+      }
+    } finally {
+      forward(false)
+      if (pad) pad.axes[2] = pad.axes[3] = 0
+    }
+    if (walk) await new Promise((resolve) => setTimeout(resolve, 380))
+  }, { point, walk })
+  await approach([1.82, 0, 0.12], true)
+  const wheel = [0.99, -1.109, -0.56]
+  await approach(wheel)
+  await hud(page, 'tip', /Swap tires/, 4000)
+  await interact()
+  await hud(page, 'route', /Standard/)
+  await shot('inspect')
+  await approach(wheel)
+  await hud(page, 'tip', /Swap tires/, 4000)
+  await interact()
+  await hud(page, 'route', /Tundra/)
+  await approach([0.43, 0.243, 0.18])
+  await hud(page, 'tip', /Open door/, 4000)
+  await interact()
+  await page.waitForFunction(() => window.__gg.onFoot.describe().door === 'open')
+  await approach([0.92, 0.36, 0.09])
+  await hud(page, 'tip', /Climb in/, 4000)
+  await interact()
+  await hud(page, 'instruments', /kt/)
+}

@@ -45,3 +45,42 @@ it('roots each tuft together and packs only the exposed height for propwash', ()
   update(eye)
   expect(mesh.visible).toBe(true)
 })
+
+it('reuses the near layer within its guard band, switches airstrips and hides in snow', () => {
+  const scene = new T.Scene()
+  const update = shoulders(scene)
+  const close = scene.children.filter(
+    (o): o is T.Mesh<T.InstancedBufferGeometry> => o instanceof T.Mesh && o.geometry.isInstancedBufferGeometry,
+  )
+  expect(close).toHaveLength(2)
+  const layer = close[0].geometry
+  const roots = layer.getAttribute('tuft') as T.InstancedBufferAttribute
+  expect(close[1].geometry.getAttribute('tuft')).toBe(roots)
+  // DynamicDrawUsage forces full uploads even when the list did not change.
+  expect(roots.usage).not.toBe(T.DynamicDrawUsage)
+  const visit = (p: T.Vector3) => {
+    for (let i = 0; i < 38; i++) update(p)
+    expect(close.every(o => o.visible)).toBe(true)
+    expect(layer.instanceCount).toBeGreaterThan(0)
+    for (let i = 0; i < layer.instanceCount; i++) {
+      expect(Math.abs(roots.getZ(i) - p.z)).toBeLessThanOrEqual(16)
+    }
+    return roots.array.slice(0, layer.instanceCount * roots.itemSize)
+  }
+  const home = new T.Vector3(19, 9.42, 5)
+  const initial = visit(home)
+  const version = roots.version
+  update(new T.Vector3(19, 9.42, 4.5))
+  expect(roots.version).toBe(version)
+  update(new T.Vector3(19, 90, 5))
+  expect(close.some(o => o.visible)).toBe(false)
+  update(new T.Vector3(3500, 20, 1200))
+  expect(close.some(o => o.visible)).toBe(false)
+  visit(new T.Vector3(130, 5, -2470))
+  update.season(seasonModifiers('winter'))
+  expect(close.some(o => o.visible)).toBe(false)
+  update(home)
+  expect(close.some(o => o.visible)).toBe(false)
+  update.season(seasonModifiers('summer'))
+  expect(visit(home)).toEqual(initial)
+})

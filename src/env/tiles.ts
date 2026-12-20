@@ -451,6 +451,7 @@ export function stream(
     if (t.brush) {
       t.brush.removeFromParent()
       t.brush.geometry.dispose()
+      t.brush.dispose()
       t.brush = null
     }
     if (t.points) {
@@ -695,6 +696,10 @@ export function stream(
           if (!bucket) continue
           if (bucket.pool.resident === 0) {
             bucket.pool.dispose()
+            // Geometry disposal frees vertex buffers. Three also keeps a
+            // render object per pass until the mesh or shared material retires.
+            bucket.pool.mesh.dispose()
+            bucket.depth?.dispose()
             terrainBuckets.delete(key)
           } else {
             bucket.pool.flush()

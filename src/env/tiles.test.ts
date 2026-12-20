@@ -1,0 +1,56 @@
+import * as T from 'three'
+import { expect, it, vi } from 'vitest'
+import { stream } from './tiles'
+
+// Keep real streaming, shared geometry and pool growth. A tiny flat lattice
+// and a single quad per brush plot are enough to exercise the ownership.
+vi.mock('./patch', () => ({ cells: 1, row: 2, count: 8, canopyLift: 0 }))
+vi.mock('./treeline', () => ({ grovePrefetchRange: 0, treelineMaterial: () => new T.MeshBasicMaterial() }))
+vi.mock('./groundBatch', () => ({ groundBatch: () => new T.PlaneGeometry() }))
+vi.mock('./perimeter', () => ({
+  exteriorTile: () => false,
+  terrainPatch() {
+    const g = new T.BufferGeometry()
+    for (const name of ['position', 'normal', 'biome', 'grove', 'airfield']) {
+      const size = name === 'position' || name === 'normal' ? 3 : 4
+      g.setAttribute(name, new T.BufferAttribute(new Float32Array(8 * size), size))
+    }
+    return g.setIndex(new T.BufferAttribute(new Uint16Array(30), 1))
+  },
+}))
+
+it('releases only evicted terrain, depth and brush draws while their materials stay in use', () => {
+  const scene = new T.Scene()
+  const land = new T.MeshBasicMaterial(), depth = new T.MeshBasicMaterial(), brush = new T.MeshBasicMaterial()
+  const dry = () => { throw new Error('No water on this fixture') }
+  const water = { addFromTerrain: () => null, flush() {}, add: dry, setVisible: dry, remove: dry, dispose() {} }
+  const update = stream(scene, land, water, brush, () => {}, depth)
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+  const released: T.Object3D[] = []
+  const draws = () => {
+    const meshes: T.Mesh[] = []
+    scene.traverse(o => {
+      if (o instanceof T.Mesh && [land, depth, brush].includes(o.material)) meshes.push(o)
+    })
+    return meshes
+  }
+  try {
+    update(new T.Vector3(0, 20, 0))
+    const initial = draws()
+    for (const mesh of initial) mesh.addEventListener('dispose', () => released.push(mesh))
+    const disposed = vi.fn()
+    for (const m of [land, depth, brush]) m.addEventListener('dispose', disposed)
+    update(new T.Vector3(-11180, 75, -4650))
+    const remaining = new Set(draws())
+    const gone = initial.filter(mesh => !remaining.has(mesh))
+    expect(gone.length).toBeLessThan(initial.length)
+    expect(new Set(gone.map(mesh => mesh.material))).toEqual(new Set([land, depth, brush]))
+    expect(released.map(o => o.id).sort()).toEqual(gone.map(o => o.id).sort())
+    expect(disposed).not.toHaveBeenCalled()
+  } finally {
+    clock.mockRestore()
+    land.dispose()
+    depth.dispose()
+    brush.dispose()
+  }
+})

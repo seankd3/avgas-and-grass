@@ -346,6 +346,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     albedo: 'vec3',
     wNorm: 'vec3',
     ao: 'float',
+    beam: 'float',
     emissive: 'vec3',
   })
 
@@ -1107,16 +1108,21 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
       crownWeight.mulAssign(float(1).sub(gravel))
     })
 
-    // Tree canopy ground shadows
-    const exposure = float(1).toVar()
+    // A passing shadow cools the ground without covering the sky. The
+    // short-range shadow map already resolves branches near the aircraft.
+    const shelter = float(0).toVar()
+    const beam = float(1).sub(vSpecies.w.mul(0.96)).toVar()
     If(dist.lessThan(float(565)), () => {
-      const sh = shadowsTex.sample(p.div(float(shadeSpan))).grad(pDx.div(float(shadeSpan)), pDy.div(float(shadeSpan))).r
-      exposure.assign(mix(float(0.32).add(sh.mul(0.68)), float(1), smoothstep(float(360), float(565), dist)))
+      const sky = shadowsTex.sample(p.div(float(shadeSpan))).grad(pDx.div(float(shadeSpan)), pDy.div(float(shadeSpan))).rg
+      const stand = float(1).sub(smoothstep(float(360), float(565), dist))
+      shelter.assign(float(1).sub(sky.g).mul(stand))
+      const projected = stand.mul(smoothstep(float(17), float(34), dist))
+      beam.mulAssign(float(1).sub(float(1).sub(sky.r).mul(0.93).mul(projected)))
     })
+    const exposure = float(1).sub(shelter.mul(0.68))
 
     const shadeScale = mix(max(float(0.16), detail), float(1), max(pool, max(snow, vLand.w)).mul(0.82))
       .mul(float(1).sub(wet.mul(0.64)))
-      .mul(exposure)
     const albedo = soil.mul(shadeScale).toVar()
 
     // Live weather snow dusting (isolating non-crown ground)
@@ -1126,7 +1132,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
       const crestS = smoothstep(float(0.05), float(0.82), vSpecies.z.negate())
       const leeS = smoothstep(float(-0.14), float(0.47), axis.x.add(axis.z.mul(0.23)))
       const lipS = crestS.mul(leeS).mul(rock)
-      const sunS = exposure.mul(max(float(0), dot(axis, uWxSun)))
+      const sunS = beam.mul(max(float(0), dot(axis, uWxSun)))
       const seamsS = rough.b.mul(0.68).add(broad.b.mul(0.32)).add(grain.b.sub(0.5).mul(0.18))
       const shelter = seamsS.add(pocket.mul(0.28)).add(lipS.mul(0.19)).sub(crestS.sub(lipS).mul(0.22)).sub(sunS.mul(0.14))
       const benchS = smoothstep(float(0.56), float(0.94), slope.add(pocket.mul(0.09)).add(lipS.mul(0.06)))
@@ -1194,7 +1200,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
 
     // Sky/ridge AO & micro-shadow factor
     const recess = clamp(cavity.add(float(0.5).sub(grit.b).mul(0.72).mul(float(1).sub(rock))).add(max(worldCurv, float(0)).mul(0.26)), float(0), float(1)).mul(groundShare)
-    const skyAO = clamp(vLightResp.x.mul(float(1).sub(recess.mul(0.5))).mul(microShade), float(0.18), float(1))
+    const skyAO = clamp(vLightResp.x.mul(float(1).sub(recess.mul(0.5))).mul(float(1).sub(shelter.mul(0.61))).mul(microShade), float(0.18), float(1))
 
     // Muskeg pool & rainwater puddle grazing Fresnel sky glint + glacier ice subsurface scatter
     const viewDirW = normalize(cameraPosition.sub(vGround))
@@ -1218,7 +1224,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
       const denom = nh.mul(nh).mul(a2.sub(1)).add(1)
       const ggxD = a2.div(max(float(1e-5), denom.mul(denom).mul(3.14159265)))
       const sheen = clamp(float(0.88).sub(clampedRough).mul(1.8), float(0), float(1))
-      const vis = float(1).sub(vSpecies.w).mul(params.wx ? params.wx.cloudDirect(vGround) : float(1))
+      const vis = beam.mul(params.wx ? params.wx.cloudDirect(vGround) : float(1))
       const fres = float(0.03).add(float(0.97).mul(fresnel.mul(fresnel)))
       emissiveCol.addAssign(uSunRad.rgb.mul(ggxD.mul(fres).mul(nl).div(max(float(0.15), nl.add(nv))).mul(sheen).mul(vis).mul(0.55)))
     })
@@ -1241,7 +1247,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
       })
     })
 
-    return TerrainSurface(finalAlbedo, wNorm, skyAO, emissiveCol)
+    return TerrainSurface(finalAlbedo, wNorm, skyAO, beam, emissiveCol)
   })
 
   // Wire single shared TerrainSurface evaluation into MeshLambertNodeMaterial cleanly
@@ -1253,6 +1259,9 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   material.normalNode = normalize((mat3(cameraViewMatrix) as any).mul(surface.get('wNorm')))
   material.aoNode = surface.get('ao')
+  // Only the sun casts shadows here. Preserve skylight under a ridge and
+  // let landing lights illuminate the same surface in the evening.
+  material.receivedShadowNode = (shadow = float(1)) => shadow.mul(surface.get('beam'))
   material.emissiveNode = surface.get('emissive')
 
   material.addEventListener('dispose', () => {

@@ -68,15 +68,16 @@ export function understory(branches: T.Texture, shadows: T.Texture, scene?: T.Sc
     const pos = positionLocal
     const d = distance(cameraPosition, pos)
     const fade = float(1).sub(smoothstep(float(185), float(285), d))
-    const shade = shadeTex.sample(pos.xz.div(float(shadeSpan))).level(float(0)).r
-    const col = vertexColor().rgb.mul(float(0.29).add(shade.mul(0.71)))
+    const shade = shadeTex.sample(pos.xz.div(float(shadeSpan))).level(float(0)).rg
+    const sun = mix(shade.g, shade.r, uWxSolar.mul(0.57))
+    const col = vertexColor().rgb.mul(float(0.29).add(sun.mul(0.71)))
 
     const uvIn = uv()
     const glow = vec3(0).toVar()
     If(uvIn.y.greaterThan(float(0.25)), () => {
       const sunCos = dot(pos.sub(cameraPosition), uWxSun).div(max(float(0.001), d))
       const through = leafTransmissionNode(uWxSun.y, sunCos).mul(smoothstep(float(0), float(0.12), uWxSun.y))
-      glow.assign(vec3(0.89, 0.68, 0.31).mul(through).mul(shade))
+      glow.assign(vec3(0.89, 0.68, 0.31).mul(through).mul(shade.r))
     })
 
     vCoverFade.assign(fade)

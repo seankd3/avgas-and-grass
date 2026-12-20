@@ -32,6 +32,7 @@ import {
   normalViewGeometry,
   normalize,
   positionGeometry,
+  positionView,
   positionViewDirection,
   positionWorld,
   referenceAttribute,
@@ -59,7 +60,9 @@ import {
 } from '../tsl/atmosphere'
 import type { Obstacle } from '../world'
 import { groundModels, species, treeModels } from './boughs'
-import { crownColor, crownGeometry } from './crowns'
+import {
+  atlasHeight, atlasWidth, crownColor, crownGeometry, crownHeight, crownWidth, gutter, row, sprayRow, stride, topRow,
+} from './crowns'
 import { capacity, coverReach, groundPlots } from './flora/cover'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
 import { sampleStem, type Stem } from './plant'
@@ -156,11 +159,12 @@ export function crownsMaterial(
   const vLeafGlow = varying(vec3(0), 'vCrnGlow')
   const vWorldPos = varying(vec3(0), 'vCrnWorld')
 
-  const sideUV = (id: FloatNode, face: FloatNode, uvCoord: Vec2Node) => {
-    const px = id.mul(128).add(16).add(uvCoord.x.mul(96))
-    const py = face.mul(256).add(32).add(float(1).sub(uvCoord.y).mul(192))
-    return vec2(px.div(2048), float(1).sub(py.div(1152)))
+  const crownUV = (id: FloatNode, start: FloatNode, coord: Vec2Node, height = crownHeight) => {
+    const px = id.mul(stride).add(gutter).add(coord.x.mul(crownWidth))
+    const py = start.add(gutter).add(float(1).sub(coord.y).mul(height))
+    return vec2(px.div(atlasWidth), float(1).sub(py.div(atlasHeight)))
   }
+  const needleNormal = varying(vec3(0, 1, 0), 'vNeedleNormal')
 
   mat.vertexNode = Fn(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -195,51 +199,78 @@ export function crownsMaterial(
     const lightVal = float(1).toVar()
     const mainUv = vec2(0).toVar()
     const secUv = vec2(0).toVar()
-    const above = vec3(0).toVar()
+    const above = vec3(0, 0, id).toVar()
     const weights = vec3(1, 0, 0).toVar()
     const uvIn = uv()
 
     If(spray, () => {
-      // rotate * normal.xz
-      const radX = ca.mul(normalGeometry.x).sub(sa.mul(normalGeometry.z))
-      const radZ = sa.mul(normalGeometry.x).add(ca.mul(normalGeometry.z))
-      const tanX = radZ
-      const tanZ = radX.negate()
-      const spruce = id.lessThan(float(8))
-      const tier = normalGeometry.x.mul(0.103)
-      const y = spruce.select(float(0.49), float(0.65)).add(tier).add(positionGeometry.y.mul(spruce.select(float(0.51), float(0.44))))
-      const radius = spruce.select(float(0.39).sub(y.mul(0.34)), float(0.27).sub(positionGeometry.y.mul(0.13)))
-      const spanScale = spruce.select(float(0.52), float(0.62))
-      offset.x.assign(radX.mul(radius).add(tanX.mul(positionGeometry.x).mul(spanScale)).mul(w))
-      offset.z.assign(radZ.mul(radius).add(tanZ.mul(positionGeometry.x).mul(spanScale)).mul(w))
-      offset.y.assign(y.mul(h))
-      outward.assign(normalize(vec3(radX, float(0.47).add(positionGeometry.y), radZ).add(vec3(tanX, float(0), tanZ).mul(positionGeometry.x.mul(1.9)))))
-      lightVal.assign(float(0.87).add(dot(outward, uSun).mul(0.52)))
-      mainUv.assign(sideUV(id, float(1).add(floor(normalGeometry.x.add(0.5))), vec2(uvIn.x, float(0.32).add(uvIn.y.mul(0.68)))))
-      weights.assign(vec3(1, 0, 0))
-      vis.mulAssign(relief.mul(float(0.38).add(uvIn.y.mul(0.62))))
+      const radial = vec2(ca.mul(normalGeometry.x).add(sa.mul(normalGeometry.z)), ca.mul(normalGeometry.z).sub(sa.mul(normalGeometry.x)))
+      const tangent = vec2(radial.y, radial.x.negate())
+      const u = float(0).toVar()
+      const facing = float(0).toVar()
+      If(id.lessThan(8), () => {
+        // Spruce fans stay attached to the stem as its yaw and lean change.
+        const extent = normalGeometry.x.mul(0.04).add(0.46)
+        offset.xz.assign(radial.mul(uvIn.x.mul(w).mul(extent)))
+        const y = uvIn.y.mul(normalGeometry.z.mul(0.016).add(0.984))
+        offset.y.assign(y.mul(h))
+        u.assign(uvIn.x.mul(normalGeometry.x.lessThan(0).select(-0.5, 0.5)).add(0.5))
+        const line = eye.xz.sub(vec2(leanX, leanZ).mul(eye.y.div(h)))
+        facing.assign(abs(dot(tangent, line)).div(max(float(0.01), dist)))
+        outward.assign(vec3(radial.x, y.mul(0.48).add(0.34), radial.y))
+      }).Else(() => {
+        const y = normalGeometry.x.mul(0.067).add(0.64).add(positionGeometry.y.mul(0.55))
+        offset.xz.assign(radial.mul(float(0.25).sub(positionGeometry.y.mul(0.13)))
+          .add(tangent.mul(positionGeometry.x.mul(0.62))).mul(w))
+        offset.y.assign(y.mul(h))
+        const side = radial.add(tangent.mul(positionGeometry.x.mul(1.9)))
+        outward.assign(normalize(vec3(side.x, positionGeometry.y.add(0.47), side.y)))
+        u.assign(normalGeometry.x.lessThan(0).select(float(1).sub(uvIn.x), uvIn.x))
+        facing.assign(abs(dot(radial, eye.xz).add(eye.y.mul(0.13 / 0.55).mul(w).div(h))).div(max(float(0.01), dist)))
+      })
+      lightVal.assign(dot(outward, uSun).mul(0.52).add(0.87))
+      mainUv.assign(crownUV(id, float(sprayRow), vec2(u, uvIn.y)))
+      const overhead = smoothstep(float(0.54), float(0.92), eye.y.div(max(float(0.01), dist)))
+      vis.mulAssign(relief.mul(uvIn.y.mul(0.31).add(0.69)).mul(smoothstep(float(0.12), float(0.42), facing))
+        .mul(float(1).sub(overhead.mul(0.88))))
     }).Else(() => {
       const view = eye.div(max(float(0.001), dist))
       const right = normalize(vec3(eye.z, float(0), eye.x.negate()).add(vec3(0.0001, 0, 0)))
       // view.xz * rotate (transpose)
-      const locX = view.x.mul(ca).add(view.z.mul(sa))
-      const locZ = view.x.mul(sa.negate()).add(view.z.mul(ca))
-      const pitch = smoothstep(float(0.38), float(0.98), view.y)
-      const wRaw = vec3(abs(locZ), abs(locX), pitch.mul(max(float(0), view.y)))
+      const locX = view.x.mul(ca).sub(view.z.mul(sa))
+      const locZ = view.x.mul(sa).add(view.z.mul(ca))
+      const pitch = smoothstep(float(0.54), float(0.98), view.y)
+      const wRaw = vec3(locZ.mul(locZ), locX.mul(locX), pitch.mul(view.y).mul(view.y))
       const wNorm1 = wRaw.div(max(float(1e-5), wRaw.x.add(wRaw.y).add(wRaw.z)))
       const wCut = max(vec3(0), wNorm1.sub(0.045))
       weights.assign(wCut.div(max(float(1e-5), wCut.x.add(wCut.y).add(wCut.z))))
-      mainUv.assign(sideUV(id, locZ.greaterThanEqual(float(0)).select(float(0), float(2)), uvIn))
-      secUv.assign(sideUV(id, locX.greaterThanEqual(float(0)).select(float(1), float(3)), uvIn))
-      const axX = right.x.mul(ca).add(right.z.mul(sa))
-      const axZ = right.x.mul(sa.negate()).add(right.z.mul(ca))
-      const overhead = vec2(0.5).add(vec2(axX, axZ).mul(positionGeometry.x)).add(vec2(axZ, axX.negate()).mul(positionGeometry.y))
-      above.assign(vec3(overhead.x, overhead.y, id))
+      mainUv.assign(crownUV(id, locZ.greaterThanEqual(float(0)).select(float(0), float(2 * row)), uvIn))
+      secUv.assign(crownUV(id, locX.greaterThanEqual(float(0)).select(float(row), float(3 * row)), uvIn))
+      const axX = right.x.mul(ca).sub(right.z.mul(sa))
+      const axZ = right.x.mul(sa).add(right.z.mul(ca))
       const top = smoothstep(float(0.69), float(0.98), view.y)
-      const upDir = mix(vec3(0, 1, 0), cross(view, right).mul(w.div(max(float(0.01), h))), top)
-      offset.assign(right.mul(positionGeometry.x.mul(w)).add(upDir.mul(positionGeometry.y.mul(h))).add(vec3(float(0), h.mul(mix(float(0.49), float(0.72), top)), float(0))))
-      outward.assign(normalize(view.mul(0.64).add(right.mul(positionGeometry.x.mul(2))).add(upDir.mul(positionGeometry.y))))
-      lightVal.assign(float(0.92).add(dot(outward, uSun).mul(0.55)))
+      const screenUp = cross(view, right)
+      const upDir = mix(vec3(0, 1, 0), screenUp.mul(w.div(max(float(0.01), h))), top)
+      const projected = clamp(dot(screenUp, upDir).mul(h).div(w), float(1), float(1.75))
+      const along = positionGeometry.y.sub(float(1).sub(pitch).mul(0.15)).mul(projected)
+      const overhead = vec2(0.5).add(vec2(axX, axZ).mul(positionGeometry.x)).add(vec2(axZ, axX.negate()).mul(along))
+      above.assign(vec3(overhead.x, overhead.y, id))
+      offset.assign(right.mul(positionGeometry.x.mul(w)).add(upDir.mul(positionGeometry.y.mul(h)))
+        .add(vec3(float(0), h.mul(mix(float(0.49), float(0.72), top)), float(0))))
+      const fir = view.mul(0.53).add(right.mul(positionGeometry.x.mul(2.3))).add(upDir.mul(positionGeometry.y.mul(0.56).add(0.34)))
+      const leafy = normalize(view.mul(0.64).add(right.mul(positionGeometry.x.mul(2))).add(upDir.mul(positionGeometry.y)))
+      const dome = view.mul(0.72).add(right.mul(positionGeometry.x).add(screenUp.mul(positionGeometry.y)).mul(2.1))
+      outward.assign(mix(id.lessThan(8).select(fir, leafy), dome, pitch))
+      lightVal.assign(dot(normalize(outward), uSun).mul(0.55).add(0.92))
+    })
+
+    // Open-grown spruce spread below the leader. The foot of the tree stays fixed.
+    const shelter = fract(angle.mul(1.79).add(instCol.y.mul(7.31)))
+    If(id.lessThan(14), () => {
+      const vigour = fract(angle.mul(3.73).add(instCol.z.mul(11.43)))
+      const extent = id.lessThan(8).select(vigour.mul(0.62).sub(0.08), vigour.mul(0.29).sub(0.12))
+      const bend = vec2(sa, ca).mul(shelter.sub(0.5)).mul(w).mul(id.lessThan(8).select(0.43, 0.23))
+      offset.xz.addAssign(offset.xz.mul(extent).add(bend.mul(offset.y.div(h))).mul(smoothstep(float(42), float(166), dist)))
     })
 
     // Wind sway & stem lean
@@ -258,11 +289,14 @@ export function crownsMaterial(
       const through = leafTransmissionNode(dot(outward, uWxSun), dot(eye.div(max(float(0.001), dist)), uWxSun).negate())
       glow.assign(vec3(0.99, 0.73, 0.32).mul(through.div(max(float(0.05), lightVal))).mul(smoothstep(float(0), float(0.12), uWxSun.y)).mul(smoothstep(float(0.26), float(0.66), leanFrac)))
     }).ElseIf(id.lessThan(float(8)), () => {
-      radiance.mulAssign(mix(vec3(0.77, 0.89, 1.04), vec3(1), smoothstep(float(0.32), float(1), lightVal)))
+      const needles = mix(vec3(0.69, 0.81, 1.01), vec3(1.16, 1.09, 0.78), shelter)
+      const cast = id.greaterThanEqual(4).select(vec3(0.88, 0.92, 0.96), vec3(1))
+      radiance.assign(mix(vec3(1), needles.mul(cast), smoothstep(float(35), float(130), dist)))
     }).Else(() => {
       tint.assign(vec3(instCol.z))
     })
 
+    needleNormal.assign(outward)
     vMainUv.assign(mainUv)
     vSecondUv.assign(secUv)
     vAbove.assign(above)
@@ -280,8 +314,10 @@ export function crownsMaterial(
   })()
 
   const sampleCrown = (coord: Vec2Node) => {
-    const fp = fwidth(coord).mul(vec2(2048, 1152))
-    const lod = min(float(5), log2(max(float(1), max(fp.x, fp.y).mul(1.34))))
+    const size = vec2(atlasWidth, atlasHeight)
+    const dx = dFdx(coord).mul(size), dy = dFdy(coord).mul(size)
+    const span = dx.mul(dx).add(dy.mul(dy))
+    const lod = min(float(4), log2(max(float(1), max(span.x, span.y))).mul(0.5))
     return crownTex.sample(coord).level(lod)
   }
 
@@ -295,13 +331,21 @@ export function crownsMaterial(
       sampleCol.addAssign(sampleCrown(vSecondUv).mul(vWeights.y))
     })
     If(vWeights.z.greaterThan(float(0)), () => {
-      const top = vec2(vAbove.z.mul(128).add(16), float(1040)).add(clamp(vAbove.xy, vec2(0), vec2(1)).mul(96)).div(vec2(2048, 1152))
-      sampleCol.addAssign(sampleCrown(vec2(top.x, float(1).sub(top.y))).mul(vWeights.z))
+      const rim = abs(vAbove.xy.sub(0.5))
+      const mask = float(1).sub(smoothstep(float(0.46), float(0.5), max(rim.x, rim.y)))
+      const top = clamp(vec2(vAbove.x, float(1).sub(vAbove.y)), vec2(0), vec2(1))
+      sampleCol.addAssign(sampleCrown(crownUV(vAbove.z, float(topRow), top, crownWidth)).mul(vWeights.z.mul(mask)))
     })
-    const coverage = min(float(1), sampleCol.a.mul(float(1.35).sub(sampleCol.a.mul(0.35)))).mul(vVis)
-    discardHashedAlpha(coverage, 0.3, 0.62)
+    const base = min(float(1), sampleCol.a.mul(float(1.35).sub(sampleCol.a.mul(0.35))))
+    const coverage = base.mul(float(1.5).sub(base.mul(0.5))).mul(vVis)
+    discardHashedAlpha(coverage, 0.32, 0.56)
 
     const rgb = sampleCol.rgb.div(max(float(0.23), sampleCol.a)).mul(vTint).toVar()
+    If(vAbove.z.lessThan(7.5), () => {
+      const beam = smoothstep(float(-0.27), float(0.89), dot(normalize(needleNormal), uSun))
+      const daylight = mix(vec3(0.44, 0.57, 0.74), vec3(1.26, 1.20, 1.04), beam)
+      rgb.mulAssign(mix(vec3(0.92, 0.98, 1), daylight, uWxSolar))
+    })
     If(uWxSnow.greaterThan(float(0)), () => {
       rgb.assign(foliageSnowNode(rgb, uWxSnow))
     })
@@ -361,6 +405,7 @@ export function branchMaterial(
 
   const vFade = varying(float(0), 'vBrFade')
   const vLeaf = varying(float(0), 'vBrLeaf')
+  const vBarkHeight = varying(float(0), 'vBrHeight')
   const vCol = varying(vec3(1), 'vBrCol')
   const vUv = varying(vec2(0), 'vBrUv')
 
@@ -386,12 +431,12 @@ export function branchMaterial(
         smoothstep(float(9), float(coverReach.inner), dist),
         smoothstep(float(21), float(coverReach.outer), dist),
       )
-      const sh = shadeTex.sample(root.xz.div(float(shadeSpan))).level(float(0)).r
+      const sh = shadeTex.sample(root.xz.div(float(shadeSpan))).level(float(0)).rg
       const variation = fract(phase.mul(81.74))
       const fallen = flex.lessThan(float(-1))
       const heightLight = fallen.select(float(0.87), float(0.22).add(max(float(0), pos.y).mul(0.83)))
-      leaf.mulAssign(sh)
-      col.mulAssign(mix(vec3(0.82, 0.87, 0.96), vec3(1.34, 1.09, 0.88), variation).mul(float(0.37).add(sh.mul(0.63))).mul(heightLight))
+      leaf.mulAssign(sh.r)
+      col.mulAssign(mix(vec3(0.82, 0.87, 0.96), vec3(1.34, 1.09, 0.88), variation).mul(float(0.34).add(sh.r.mul(0.33)).add(sh.g.mul(0.33))).mul(heightLight))
       If(fallen.not(), () => {
         pos.x.addAssign(pos.y.mul(pos.y).mul(gust.mul(0.061).add(sin(uWind.mul(4.1).add(phase.mul(7)).add(offset.z.mul(5))).mul(0.028))))
       })
@@ -408,6 +453,9 @@ export function branchMaterial(
       const lateral = right.mul(n.x).add(forward.mul(n.z)).div(max(float(1e-6), dot(right, right)))
       const vertical = n.y.sub(dot(up.xz, lateral)).div(max(float(1e-4), up.y))
       normalLocal.assign(vec3(lateral.x, vertical, lateral.y))
+      vBarkHeight.assign(offset.y)
+      If(flex.lessThan(float(0)), () => { col.assign(vertexColor().rgb) })
+      If(flex.greaterThan(float(0)), () => { col.mulAssign(vec3(0.91, 1.09, 1.14)) })
       const reach = length(positionGeometry.xz)
       pos.x.addAssign(pos.y.mul(pos.y).mul(gust).mul(0.026))
       pos.y.addAssign(reach.mul(sin(uWind.mul(3.4).add(phase).add(offset.y.mul(2)))).mul(0.004))
@@ -446,7 +494,27 @@ export function branchMaterial(
       const dy = dFdy(vUv)
       const area = abs(dx.x.mul(dy.y).sub(dx.y.mul(dy.x)))
       const aspect = area.div(max(float(1e-12), dot(dx, dx).add(dot(dy, dy))))
-      alpha.assign(sprig.a.mul(float(1.3).sub(sprig.a.mul(0.3))).mul(mix(float(1), smoothstep(float(0.04), float(0.19), aspect), step(float(0.01), vLeaf))).mul(fadeAlpha))
+      // A card seen end-on can sample the opaque bark row next door.
+      // Fade only the fragile part of its footprint, never the solid stem.
+      const plane = cross(dFdx(positionView), dFdy(positionView))
+      const range2 = dot(positionView, positionView)
+      const facing = abs(dot(plane, positionView)).div(max(float(1e-12), dot(plane, plane).mul(range2).sqrt()))
+      const edge = float(0.5).sub(abs(fract(vUv.y.mul(4)).sub(0.5)))
+      const footprint = clamp(max(abs(dx.y), abs(dy.y)).mul(4), float(0.006), float(0.12))
+      const spray = smoothstep(float(0.04), float(0.19), aspect)
+        .mul(smoothstep(float(0.035), float(0.16), facing))
+        .mul(smoothstep(float(0.28 ** 2), float(0.84 ** 2), range2))
+        .mul(smoothstep(footprint.mul(0.42), footprint.mul(1.32), edge))
+      // Local metres keep bark scales continuous through tapered segments.
+      const grain = vec2(vUv.x.mul(9), vBarkHeight.mul(1.63).add(vUv.x.mul(0.67)))
+      const gx = dFdx(grain).mul(0.238), gy = dFdy(grain).mul(0.238)
+      If(vLeaf.lessThan(0.01).and(vUv.x.lessThan(0.25)), () => {
+        const warp = grain.add(vec2(sin(vBarkHeight.mul(5)).mul(0.065), 0))
+        const cell = vec2(0.006, 0.506).add(abs(fract(warp.mul(0.5)).mul(2).sub(1)).mul(0.238))
+        const bark = mapTex.sample(cell).grad(gx, gy).rgb
+        col.assign(vCol.mul(mix(sprig.rgb, bark, float(0.73))).mul(vec3(1.05, 1.14, 1.22)))
+      })
+      alpha.assign(sprig.a.mul(float(1.3).sub(sprig.a.mul(0.3))).mul(mix(float(1), spray, step(float(0.01), vLeaf))).mul(fadeAlpha))
       discardHashedAlpha(alpha, 0.32, 0.62)
     }
     If(uWxSnow.greaterThan(float(0)), () => {

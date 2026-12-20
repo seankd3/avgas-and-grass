@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import * as T from 'three'
 import { altitude, apron, bank, stripDistance, strips } from '../../land'
 import { groundModels } from '../boughs'
-import { capacity, groundPlots } from './cover'
+import { capacity, groundPlots, plantBed } from './cover'
 
 it('restores the same rooted cover after plot eviction and keeps the strip and apron clear', () => {
   const { cover, log } = groundModels()
@@ -49,4 +49,27 @@ it('restores the same rooted cover after plot eviction and keeps the strip and a
   expect(visit(248, -10, 90)).toBe(0)
   expect(visit(20, 8)).toBe(count)
   expect(snapshot()).toEqual(original)
+})
+
+it('seats rotated tufts on both terrain triangles with a bounded plot cache', () => {
+  let calls = 0
+  // A bank with an abrupt change of grade at the diagonal.
+  const surface = (x: number, z: number) => 10 + .3 * x + .4 * Math.max(0, z - x)
+  const bed = plantBed((x, z) => { calls++; return surface(x, z) })
+  bed.begin(0, 0)
+  for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) {
+    const matrix = new T.Matrix4().makeRotationY(1.41).scale(new T.Vector3(.46,.3,.46))
+    matrix.setPosition(i, 17, j)
+    bed.seat(matrix, .02)
+    const center = new T.Vector3().setFromMatrixPosition(matrix)
+    expect(center.y).toBeCloseTo(surface(i, j) - .02)
+    if (i === j) continue
+    for (const axis of [0, 2]) {
+      const basis = new T.Vector3().setFromMatrixColumn(matrix, axis)
+      expect(basis.length()).toBeCloseTo(.46)
+      const end = center.clone().addScaledVector(basis, .5)
+      expect(end.y).toBeCloseTo(surface(end.x, end.z) - .02)
+    }
+  }
+  expect(calls).toBeLessThanOrEqual(25)
 })

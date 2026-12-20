@@ -118,7 +118,34 @@ try {
   assert.ok(peak('flash') < width * height * 0.008, 'Repeated flashes across the camera')
   console.log('Spruce wind test passed', { width, height, changes: peak('changed'), reversals: peak('flash') })
 
-  // Relocate far enough to stream new stands into existing buffers.
+  // Fly high enough that the worker has to add brush to existing ground
+  // tiles on descent. Track the actual transferred positions without
+  // holding onto the arrays after plots disappear.
+  await page.evaluate(() => {
+    const generated = window.brushPositions = new WeakSet()
+    const workers = new WeakSet()
+    const post = Worker.prototype.postMessage
+    window.restorePost = () => { Worker.prototype.postMessage = post }
+    Worker.prototype.postMessage = function (message, ...args) {
+      if (message?.detail === 'brush' && !workers.has(this)) {
+        workers.add(this)
+        this.addEventListener('message', ({ data }) => {
+          if (data?.brush && !data.land) {
+            const positions = data.brush.attributes.find(([name]) => name === 'position')
+            generated.add(positions[1])
+          }
+        })
+      }
+      return post.call(this, message, ...args)
+    }
+    window.__gg.stage.lock({
+      mode: 'flight', cockpit: false, hour: 7, preset: 'clear', gaze: [0, 0, 84], fixedDt: 1 / 60,
+      holdPlane(p) { Object.assign(p, { x: 108, y: 505, z: -1727, pitch: 0, heading: 0 }) },
+    })
+  })
+  await waitForScene(page, { warmup: 8 })
+
+  // Relocating also streams new stands into existing buffers.
   await page.evaluate(() => {
     const game = window.__gg
     game.stage.lock({
@@ -129,6 +156,28 @@ try {
     })
   })
   await waitForScene(page, { warmup: 8 })
+  const plots = await page.evaluate(() => {
+    window.restorePost()
+    const point = window.__gg.camera.position.clone()
+    let batches = 0, vertices = 0
+    window.__gg.scene.traverseVisible(mesh => {
+      if (mesh.name !== 'Ground cover plot') return
+      const { attributes, boundingSphere } = mesh.geometry
+      if (!window.brushPositions.has(attributes.position.array)) return
+      if (!mesh.frustumCulled || !boundingSphere) throw Error('Missing brush bounds')
+      for (let i = 0; i < attributes.position.count; ++i) {
+        point.fromBufferAttribute(attributes.position, i)
+        if (point.distanceTo(boundingSphere.center) > boundingSphere.radius + 1e-5) {
+          throw Error('Brush outside draw bounds')
+        }
+      }
+      batches++
+      vertices += attributes.position.count
+    })
+    return { batches, vertices }
+  })
+  assert.ok(plots.vertices > 0, 'No ground cover transferred on descent')
+  console.log('Ground cover on descent', plots)
   const stands = await page.evaluate(async () => {
     const { renderer, scene, stage } = window.__gg
     const drawn = new Set()

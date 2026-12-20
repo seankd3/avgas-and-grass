@@ -40,7 +40,7 @@ export type TileRequest = { id: number; x: number; z: number; size: number } & (
 
 function packBrush(x: number, z: number, size: number, transfer: Transferable[]) {
   const geometry = groundBatch(x, z, size)
-  return geometry ? pack(geometry, transfer) : null
+  return geometry ? pack(geometry, transfer, { bounds: true, index: geometry.index!.array }) : null
 }
 
 self.onmessage = async ({ data }: MessageEvent<TileRequest>) => {

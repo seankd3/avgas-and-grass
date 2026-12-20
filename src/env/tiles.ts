@@ -88,7 +88,7 @@ type Tile = {
   land?: TerrainEntry | null
   water?: WaterHandle | null
   points?: MergedChunk | null
-  brush?: MergedChunk | null
+  brush?: T.Mesh | null
   headwater?: boolean
   shoreline?: boolean
   alpine?: boolean
@@ -138,23 +138,12 @@ export function stream(
     return { key, pool: bucket.pool }
   }
 
-  const brushPool = mergedGeometryPool(
-    [
-      ['position', 3],
-      ['color', 3],
-      ['uv', 2],
-    ],
-    true,
-    65536,
-    131072,
-  )
-  const brushMesh = new T.Mesh(brushPool.geometry, brushMaterial)
-  brushMesh.renderOrder = worldOrder.vegetation
-  brushMesh.frustumCulled = false
-  brushMesh.matrixAutoUpdate = false
-  brushMesh.matrixWorldAutoUpdate = false
-  brushMesh.visible = false
-  scene.add(brushMesh)
+  // Each 128 m brush plot is immutable. Give it a separate bound, so
+  // looking across the river need not draw the bank behind the pilot.
+  // The worker's arrays become its GPU buffers without a second slab copy.
+  const brushPlots = new T.Group()
+  brushPlots.matrixAutoUpdate = brushPlots.matrixWorldAutoUpdate = false
+  scene.add(brushPlots)
 
   const treelinePool = mergedGeometryPool(
     [
@@ -213,7 +202,8 @@ export function stream(
     for (const { pool } of terrainBuckets.values()) pool.dispose()
     terrainBuckets.clear()
     dirtyTerrainBuckets.clear()
-    brushPool.dispose(brushMesh)
+    for (const mesh of brushPlots.children) (mesh as T.Mesh).geometry.dispose()
+    brushPlots.removeFromParent()
     treelinePool.dispose(treelinePoints)
     treelineMat.dispose()
     material.removeEventListener('dispose', stop)
@@ -258,23 +248,21 @@ export function stream(
       t.brush = null
       return
     }
-    t.brush = brushPool.add(
-      {
-        position: geometry.getAttribute('position').array as Float32Array,
-        color: geometry.getAttribute('color').array as Float32Array,
-        uv: geometry.getAttribute('uv').array as Float32Array,
-      },
-      geometry.getIndex()!.array,
-      false,
-    )
-    geometry.dispose()
+    const mesh = new T.Mesh(geometry, brushMaterial)
+    mesh.name = 'Ground cover plot'
+    mesh.renderOrder = worldOrder.vegetation
+    mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false
+    mesh.visible = false
+    brushPlots.add(mesh)
+    t.brush = mesh
   }
   function attachBrushPacked(t: Tile, data: Packed | null) {
-    if (!data) {
-      t.brush = null
-      return
-    }
-    t.brush = brushPool.add(unpackArrays(data), data.index!, false)
+    if (!data) return attachBrushGeometry(t)
+    const geometry = new T.BufferGeometry()
+    for (const [name, array, size] of data.attributes) geometry.setAttribute(name, new T.BufferAttribute(array, size))
+    geometry.setIndex(new T.BufferAttribute(data.index!, 1))
+    geometry.boundingSphere = new T.Sphere(new T.Vector3().fromArray(data.center!), data.radius)
+    attachBrushGeometry(t, geometry)
   }
   function setTileVisible(t: Tile, visible: boolean) {
     if (t.land && t.land.handle.visible !== visible) {
@@ -446,7 +434,8 @@ export function stream(
     detailResults.delete(t)
     t.children?.forEach(release)
     if (t.brush) {
-      brushPool.remove(t.brush)
+      t.brush.removeFromParent()
+      t.brush.geometry.dispose()
       t.brush = null
     }
     if (t.points) {
@@ -546,7 +535,7 @@ export function stream(
           brushCommitted++
         }
       }
-      if (t.brush) brushPool.setVisible(t.brush, d < 295 && height < 520)
+      if (t.brush) t.brush.visible = d < 295 && height < 520
       if (t.size === 2048 && !exteriorTile(t.x, t.z, t.size)) {
         if (t.points === undefined && d < grovePrefetchRange) {
           const readyCrowns = detailResults.get(t)?.crowns
@@ -701,7 +690,6 @@ export function stream(
         const band = Math.min(19, Math.floor(Math.hypot(cx - p.x, cz - p.z) / 1000))
         pool.mesh.renderOrder = worldOrder.terrain + band * 0.05
       }
-      brushPool.flush(brushMesh)
       treelinePool.flush(treelinePoints)
       stitchRaisedWater()
       waterPool.flush()

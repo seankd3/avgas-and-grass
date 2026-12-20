@@ -89,6 +89,34 @@ export type CreateRendererOptions = {
   onDevice?: (device: GPUDevice) => void
 }
 
+// Three r187 tracks every changed field in a uniform group. Each gap
+// (often just alignment padding) means another WebGPU queue.writeBuffer.
+// The CPU owns the complete group, so send small fragmented groups once.
+// Keep this local to our renderer. Storage buffers and large arrays need
+// their partial writes and can also be updated on the GPU.
+export function coalesceUniformUploads(backend: WebGPURenderer['backend']) {
+  type Binding = {
+    isUniformsGroup?: boolean
+    buffer: Float32Array
+    updateRanges: readonly unknown[]
+    clearUpdateRanges(): void
+  }
+  const gpu = backend as typeof backend & {
+    isWebGPUBackend?: boolean
+    updateBinding(binding: Binding): void
+  }
+  if (!gpu.isWebGPUBackend || !gpu.updateBinding) return
+  const upload = gpu.updateBinding.bind(gpu)
+  gpu.updateBinding = binding => {
+    if (binding.isUniformsGroup && binding.updateRanges.length > 1 && binding.buffer.byteLength <= 2048) {
+      // Empty ranges request a full upload. Use Three's method to reset
+      // its per-field bookkeeping as well as the list of dirty ranges.
+      binding.clearUpdateRanges()
+    }
+    upload(binding)
+  }
+}
+
 /**
  * Creates and initializes a hardware Three.js WebGPURenderer bound to the
  * discrete/high-performance GPU adapter. Never falls back to WebGL2 or software
@@ -181,6 +209,7 @@ export async function createWebGPURenderer(
     forceWebGL: false,
   })
   await renderer.init()
+  coalesceUniformUploads(renderer.backend)
 
   rendererMeta.set(renderer, meta)
   rendererDevice.set(renderer, device)

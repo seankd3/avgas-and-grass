@@ -490,24 +490,30 @@ function prototype(
     const end = start.clone().addScaledVector(radial, run)
     end.y += rise
     if (bare) {
-      const elbow = start.clone().lerp(end, 0.54).addScaledVector(radial, 0.035)
-      elbow.y -= detail() * 0.011
+      const bend = detail()
+      const along = spruce ? .39 + .25 * bend : .54
+      const elbow = start.clone().lerp(end, along)
+      const twig = new V()
       if (spruce) {
-        const bend = 0.029 * Math.sin(angle * 4.2)
-        elbow.add(new V(-radial.z * bend, -0.007, radial.x * bend))
+        // The remnants of shaded lower whorls are short weathered
+        // crotches. The side twig follows the limb before breaking
+        // away to either side, instead of repeating a square fork.
+        const turn = Math.sin(angle * 4.2)
+        const side = new V(-radial.z, 0, radial.x)
+        elbow.addScaledVector(side, length * .095 * turn)
+        elbow.y -= length * branchRatio * (.05 + .12 * bend)
+        const split = length * (.11 + .16 * bend) * Math.sign(turn)
+        twig.copy(elbow).lerp(end, .24 + .28 * Math.abs(turn)).addScaledVector(side, split)
+        twig.y -= (.29 + .61 * bend) * Math.abs(split) * branchRatio
+      } else {
+        elbow.addScaledVector(radial, 0.035)
+        elbow.y -= bend * 0.011
+        twig.copy(elbow).add(new V(-radial.z * 0.09, -0.02, radial.x * 0.09))
       }
-      tree.stem(start, elbow, spruce ? 0.0052 : 0.0038, 0.0021, bark, 3, skin, branchRatio)
-      tree.stem(elbow, end, 0.0021, 0.0005, bark, 3, skin, branchRatio)
-      tree.stem(
-        elbow,
-        elbow.clone().add(new V(-radial.z * 0.09, -0.02, radial.x * 0.09)),
-        0.0018,
-        0.0005,
-        bark,
-        3,
-        skin,
-        branchRatio,
-      )
+      const wood = spruce ? bark.clone().lerp(bole, .26 + .33 * bend) : bark
+      tree.stem(start, elbow, spruce ? 0.0052 : 0.0038, 0.0021, wood, 3, skin, branchRatio)
+      tree.stem(elbow, end, 0.0021, 0.0005, wood, 3, skin, branchRatio)
+      tree.stem(elbow, twig, 0.0018, 0.0005, wood, 3, skin, branchRatio)
       sides.forEach((side, face) => {
         const [dx, dz] = axes[face]
         line(

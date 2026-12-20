@@ -194,7 +194,13 @@ export function shadeField(
           owners.set(slot, i * 1024 + j)
           cursor++
           if (changed) {
-            // Upload immediate ring immediately; batch outer plots to cut 2 MB + mipmap uploads.
+            // Keep each dirty band until Three consumes the texture, even
+            // if several plots finish while the title or GPU is idle.
+            const band = 2 * width * pixels
+            const start = wrap(j) * band
+            if (!texture.updateRanges.some(range => range.start === start)) texture.addUpdateRange(start, band)
+            // The immediate ring shades the foreground. Batch outer plots
+            // so they can share one mipmap refresh.
             if (off.distance <= 2 || ++dirtyOuter >= 4) {
               texture.needsUpdate = true
               dirtyOuter = 0

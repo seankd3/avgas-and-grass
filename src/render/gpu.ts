@@ -1,4 +1,4 @@
-import { RedIntegerFormat, type DataTexture, type PixelFormatGPU } from 'three'
+import { RedIntegerFormat, RGFormat, type DataTexture, type PixelFormatGPU } from 'three'
 import { WebGPURenderer } from 'three/webgpu'
 
 export type GameRenderer = WebGPURenderer
@@ -132,23 +132,51 @@ export function coalesceUniformUploads(backend: WebGPURenderer['backend']) {
   }
 }
 
-// Three r187 marks every BatchedMesh draw-ID table dirty on each
-// frustum check. Most checks produce the same order. Compare the full
-// small, CPU-owned index table against what this GPU allocation received.
-// Keep per-object culling on so cabin, reflection and shadow draws can differ.
-export function cacheBatchIndices(backend: WebGPURenderer['backend']) {
+// Three r187 sends the entire base level for any change to a DataTexture.
+// Keep Three's allocation, version tracking, range reset and mip generation.
+export function limitTextureUploads(backend: WebGPURenderer['backend']) {
   const gpu = backend as typeof backend & {
     isWebGPUBackend?: boolean
+    device: GPUDevice
     updateTexture(texture: DataTexture, options: unknown): void
     get(texture: DataTexture): { texture?: GPUTexture }
   }
   if (!gpu.isWebGPUBackend || !gpu.updateTexture || !gpu.get) return
   const sent = new WeakMap<GPUTexture, Uint32Array>()
+  const baseLevel = new WeakMap<GPUTexture, Uint8Array>()
   const upload = gpu.updateTexture.bind(gpu)
   gpu.updateTexture = (texture, options) => {
-    if (!texture.isDataTexture || texture.format !== RedIntegerFormat) return upload(texture, options)
+    if (!texture.isDataTexture || (texture.format !== RedIntegerFormat && texture.format !== RGFormat)) return upload(texture, options)
     const target = gpu.get(texture).texture
     if (!target) return upload(texture, options)
+    if (texture.format === RGFormat) {
+      // The rolling forest shadow map marks whole bands of RG8 rows.
+      // A replacement allocation or array always needs its clear sky too.
+      const { data, width, height } = texture.image
+      const stride = width * 2
+      if (target.format !== 'rg8unorm' || target.width !== width || target.height !== height ||
+          !(data instanceof Uint8Array) || data.length !== stride * height || texture.flipY || texture.mipmaps.length) {
+        baseLevel.delete(target)
+        return upload(texture, options)
+      }
+      const ranges = texture.updateRanges
+      if (baseLevel.get(target) !== data || !ranges.length ||
+          !ranges.every(({ start, count }) => start >= 0 && count > 0 && start + count <= data.length && start % stride === 0 && count % stride === 0)) {
+        upload(texture, options)
+        baseLevel.set(target, data)
+        return
+      }
+      for (const { start, count } of ranges) {
+        gpu.device.queue.writeTexture(
+          { texture: target, origin: [0, start / stride] }, data.subarray(start, start + count),
+          { bytesPerRow: stride }, [width, count / stride],
+        )
+      }
+      return
+    }
+    // Three marks each BatchedMesh draw-ID table dirty on every frustum
+    // check. Compare against the last actual order for this GPU allocation
+    // so the cabin, reflection and shadow views can still differ.
     const ids = texture.image.data
     if (!(ids instanceof Uint32Array) || ids.length > 256 || texture.updateRanges.length || texture.mipmaps.length) {
       sent.delete(target)
@@ -259,7 +287,7 @@ export async function createWebGPURenderer(
   })
   await renderer.init()
   coalesceUniformUploads(renderer.backend)
-  cacheBatchIndices(renderer.backend)
+  limitTextureUploads(renderer.backend)
 
   rendererMeta.set(renderer, meta)
   rendererDevice.set(renderer, device)

@@ -1,6 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import * as T from 'three'
-import { cacheBatchIndices } from '../src/render/gpu'
+import { limitTextureUploads } from '../src/render/gpu'
+import { shadeField } from '../src/env/shade'
+import { plotSize } from '../src/env/stands'
 
 // Draw the same pieces through different camera frusta with Three's
 // WebGPU draw list. Substitute only the final upload to a GPU texture.
@@ -20,7 +22,7 @@ it('only resends changed batch IDs and restores them when returning from the sha
       writes.push([...texture.image.data])
     },
   }
-  cacheBatchIndices(backend)
+  limitTextureUploads(backend)
   function draw(x) {
     camera.position.x = x
     camera.updateMatrixWorld()
@@ -43,7 +45,7 @@ it('does not suppress partial writes, large data or updates to the actual moving
   const target = {}
   const send = vi.fn()
   const gpu = { isWebGPUBackend: true, get: () => ({ texture: target }), updateTexture: send }
-  cacheBatchIndices(gpu)
+  limitTextureUploads(gpu)
   for (const tex of [
     new T.DataTexture(new Float32Array(16), 2, 2, T.RGBAFormat, T.FloatType),
     new T.DataTexture(new Uint32Array(1024), 32, 32, T.RedIntegerFormat, T.UnsignedIntType),
@@ -59,4 +61,68 @@ it('does not suppress partial writes, large data or updates to the actual moving
   ids.clearUpdateRanges()
   gpu.updateTexture(ids)
   expect(send).toHaveBeenCalledTimes(7)
+})
+
+it('keeps the full shadow map across deferred draws, wrapping, clear plots and reallocation', () => {
+  let forest = true
+  const field = shadeField((x, z, _radius, visit) => {
+    if (forest) visit({ x, z, h: 12, width: 4 })
+  }, () => [])
+  const t = field.texture
+  const { width, height, data } = t.image
+  let target = { width, height, format: 'rg8unorm' }
+  const copy = new Uint8Array(data.length)
+  let bytes = 0
+  const gpu = {
+    isWebGPUBackend: true,
+    get: () => ({ texture: target }),
+    updateTexture() {
+      bytes += data.length
+      copy.set(data)
+    },
+    device: { queue: {
+      writeTexture({ texture, origin }, rows, { bytesPerRow }, size) {
+        expect(texture).toBe(target)
+        expect(origin[0]).toBe(0)
+        expect(bytesPerRow).toBe(2 * width)
+        expect(size).toEqual([width, rows.length / bytesPerRow])
+        bytes += rows.length
+        copy.set(rows, origin[1] * bytesPerRow)
+      },
+    } },
+  }
+  limitTextureUploads(gpu)
+  function draw() {
+    bytes = 0
+    gpu.updateTexture(t)
+    t.clearUpdateRanges()
+    expect(Buffer.compare(copy, data)).toBe(0)
+    return bytes
+  }
+  try {
+    const eye = new T.Vector3()
+    field.update(eye)
+    expect(draw()).toBe(data.length)
+    eye.z = -plotSize
+    field.update(eye)
+    expect(draw()).toBe(data.length / 8)
+    for (const row of [2, 3, 10, 11, 18]) {
+      eye.z = row * plotSize
+      field.update(eye)
+    }
+    expect(draw()).toBe(2 * data.length / 8)
+    forest = false
+    eye.z = 7 * plotSize
+    field.update(eye)
+    expect(draw()).toBe(data.length / 8)
+    copy.fill(0)
+    target = { ...target }
+    eye.z = 16 * plotSize
+    field.update(eye)
+    expect(draw()).toBe(data.length)
+    t.addUpdateRange(3, 10)
+    expect(draw()).toBe(data.length)
+  } finally {
+    t.dispose()
+  }
 })

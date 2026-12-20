@@ -204,6 +204,17 @@ function lakeCell(w: Uint8Array, i: number) {
   return lake(w[i]) || lake(w[i+1]) || lake(w[i+width]) || lake(w[i+width+1])
 }
 
+// Small footprints rarely touch water, even in a 160 m block containing a
+// creek. Only the four corners of each overlapping 20 m cell can make
+// signedInland differ from its dry value.
+export function touchesFreshwater(x: number, z: number, radius: number) {
+  if (!region?.hasFreshwater(x - radius, z - radius, 2 * radius, 0)) return false
+  for (let u = Math.floor((x - radius) / 20) * 20; u <= x + radius; u += 20)
+    for (let v = Math.floor((z - radius) / 20) * 20; v <= z + radius; v += 20)
+      if (freshwaterKind(u + 10, v + 10)) return true
+  return false
+}
+
 // Match signedInland at mixed outlets.
 export function freshwaterKind(x: number, z: number) {
   if (!region || Math.abs(x) >= limit || Math.abs(z) >= limit) return

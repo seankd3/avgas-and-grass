@@ -1,7 +1,7 @@
 import { beforeAll, expect, it } from 'vitest'
 import { readFile } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
-import { loadRegion, region } from '../src/worldsim'
+import { loadRegion, region, touchesFreshwater, freshwaterKind } from '../src/worldsim'
 import { altitude, localPoint, river, strips, watersheds, creek } from '../src/land'
 import { placesFrom } from '../src/career/places'
 import { homeLayout, awayLayout } from '../src/career/office'
@@ -122,6 +122,24 @@ it('keeps the other tidal courses and their fixed braid centers clear', async ()
       if (altitude(x,z) >= 0) throw Error('Dry western braid at ' + z)
   for (let z = watersheds[2].join; z <= 21000; z += 12)
     if (altitude(easternRiver(z),z) >= 0) throw Error('Dry eastern course at ' + z)
+})
+
+it('narrows a plot to its actual water cells and includes the far side of a cell edge', () => {
+  // A dry patch on final approach shares the broad survey block with a creek.
+  expect(region.hasFreshwater(91, -1859, 18, 0)).toBe(true)
+  expect(touchesFreshwater(100, -1850, 9)).toBe(false)
+  expect(touchesFreshwater(84, -1944, 0)).toBe(false)
+  expect(touchesFreshwater(84, -1944, 9)).toBe(true)
+  // Cross cell and plot edges in both directions. A point classified as
+  // freshwater must never be missed by its containing plot.
+  for (const [x, z] of [[84, -1944], [8960, -8060], [-11250, -4750]]) {
+    for (let u = x - 56; u <= x + 56; u += 8) for (let v = z - 56; v <= z + 56; v += 8) {
+      if (touchesFreshwater(u, v, 9)) continue
+      for (const dx of [-9, 0, 9]) for (const dz of [-9, 0, 9]) {
+        if (freshwaterKind(u + dx, v + dz)) throw Error(`Missed freshwater near ${u}, ${v}`)
+      }
+    }
+  }
 })
 
 it('places a continuous bank between mesh vertices on the shallow glacier fan', async () => {

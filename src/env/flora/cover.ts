@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { apron, bank, barren, ecology, noise, random, stripDistance, strips } from '../../land'
 import { nearSupply } from '../../places/settlements'
-import { region } from '../../worldsim'
+import { touchesFreshwater } from '../../worldsim'
 import { plotCache } from '../../render/plots'
 import { dryPlant } from './clearance'
 import { canopy } from '../canopy'
@@ -134,10 +134,15 @@ export function groundPlots(
       const nearby = inner && limbs.filter((l) => (l.x - u * 8 - 4) ** 2 + (l.z - v * 8 - 4) ** 2 < 11 ** 2)
       const rng = random(Math.imul(u, 23849) ^ Math.imul(v, 513943) ^ (inner ? 7483 : 0))
       const pads = strips.filter((s) => stripDistance(s, u * 8 + 4, v * 8 + 4) < 66)
-      const freshwater = region?.hasFreshwater(u * 8 - 4, v * 8 - 4, 16, 0)
+      // Include the longest fallen limb and the rounded vertex positions.
+      const freshwater = touchesFreshwater(u * 8 + 4, v * 8 + 4, 9)
+      // The furthest log probe is 4 m from the plot centre plus a 3.6 m
+      // half-length and 0.4 m clearance. Skip scanning every dock and fuel
+      // cache per stem when even that envelope misses them.
+      const supplies = nearSupply(u * 8 + 4, v * 8 + 4, 8.1)
       function clear(x: number, z: number) {
         return apron(x, z) >= 3 && !barren(x, z) && (!freshwater || dryPlant(x, z)) &&
-          !nearSupply(x, z, 0.4) &&
+          !(supplies && nearSupply(x, z, 0.4)) &&
           !pads.some((s) => stripDistance(s, x, z) < (s.surface === 'sand' ? 55 : 5))
       }
       for (let i = 0; i < count; i++) {
@@ -146,9 +151,6 @@ export function groundPlots(
         const roll = rng(),
           scale = rng(),
           angle = rng() * Math.PI * 2
-        if (!clear(x, z)) continue
-        const shore = bank(x, z)
-        if (shore < 4) continue
         const patch = noise(x / 4, z / 4)
         if (patch < (inner ? 0.1 : 0.17)) continue
         const heath = noise(x / 8 - 13, z / 6)
@@ -156,6 +158,9 @@ export function groundPlots(
         const bare = !fallen && exposedLitter(patch, heath)
         // The first six coarse slots still get their log and river brush checks.
         if (bare && (inner || i >= 6)) continue
+        if (!clear(x, z)) continue
+        const shore = bank(x, z)
+        if (shore < 4) continue
         const y = surface(x, z)
         if (y < 0.6 || y > 575) continue
         const habitat = ecology(x, z)
@@ -219,7 +224,7 @@ export function groundPlots(
         // Only shoreline or near-supply plots need vertex checks. Use the packed basis
         // as well as the packed root for rotated sprays and fallen limbs.
         const checkDry = Boolean(freshwater || shore < 16)
-        const checkSupply = nearSupply(x, z, 3.5)
+        const checkSupply = supplies && nearSupply(x, z, 3.5)
         if (checkDry || checkSupply) {
           packed.fromArray(scratchMat, n * 16)
           if (!clearFootprint(allMeshes[meshIdx], checkDry, checkSupply)) {

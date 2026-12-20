@@ -1,6 +1,6 @@
 import { approach, apron, bank, strips } from '../../land'
 import { nearSupply } from '../../places/settlements'
-import { freshwaterKind, inland, region } from '../../worldsim'
+import { inland, touchesFreshwater } from '../../worldsim'
 
 // Test in the precision of the final buffer. The signed tidal bank and the
 // simulated bed are independent, even where a stream meets the sea.
@@ -27,10 +27,5 @@ export function clearFootprint(x: number, z: number, radius: number) {
   const r = radius + 0.003 // Float32 rounding at the chart edges
   if (bank(x, z) <= 1.5 * r || apron(x, z) < 4 + r ||
       approach(x, z, r) || nearPier(x, z, r) || nearSupply(x, z, r)) return false
-  if (region?.hasFreshwater(x - r, z - r, 2 * r, 0)) {
-    for (let u = Math.floor((x - r) / 20) * 20; u <= x + r; u += 20)
-      for (let v = Math.floor((z - r) / 20) * 20; v <= z + r; v += 20)
-        if (freshwaterKind(u + 10, v + 10)) return false
-  }
-  return true
+  return !touchesFreshwater(x, z, r)
 }

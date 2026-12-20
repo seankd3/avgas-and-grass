@@ -202,21 +202,39 @@ it.each([1, 2])('packs isolated views and preserves the mesh budget at %d×', as
     // In world space the two lateral fans should cross the folded
     // leader, not shear into a pair of parallel ribbons. Measure the
     // geometry itself because the lighting normals follow the canopy.
-    const live = treeForm(kind, id, .009 / width, width).boughs.filter(b => !b.bare)
+    const { limbs, boughs } = treeForm(kind, id, .009 / width, width)
+    const live = boughs.filter(b => !b.bare)
     let shoots = 0, upright = 0, shear = 0, worst = 0
+    let detached = 0
     for (let i = 0; i < p.count;) {
       if (flex.getX(i) !== 0) {
         i += 4
         continue
       }
+      // When the folded spray turns edge-on, one crossing shoot
+      // must still start at the stem. At the leader, the two views
+      // must both reach beyond the last ring of wood.
+      const station = point(i).lerp(point(i + 3), .5)
+      const terminal = shoots === live.length - 1
+      let closest = Infinity, greenTip = 0
       let steepest = 0
       for (const j of [i + 8, i + 12]) {
         worst = Math.max(worst, seam(j))
         const base = point(j).lerp(point(j + 3), .5)
-        const axis = point(j + 1).lerp(point(j + 2), .5).sub(base).normalize()
+        const tip = point(j + 1).lerp(point(j + 2), .5)
+        const gap = base.distanceTo(station)
+        closest = Math.min(closest, gap)
+        if (gap < 1e-6) greenTip = Math.max(greenTip, tip.y)
+        const axis = tip.sub(base).normalize()
         const across = point(j + 2).sub(point(j + 1)).normalize()
         shear = Math.max(shear, Math.abs(axis.dot(across)))
         steepest = Math.max(steepest, Math.abs(across.y))
+      }
+      detached = Math.max(detached, closest)
+      if (terminal) {
+        const wood = limbs[0].points.at(-1)![1]
+        expect(point(i + 5).lerp(point(i + 6), .5).y).toBeGreaterThan(wood)
+        expect(greenTip).toBeGreaterThan(wood)
       }
       if (steepest > .64) upright++
       if (live[shoots].cone) {
@@ -245,6 +263,7 @@ it.each([1, 2])('packs isolated views and preserves the mesh budget at %d×', as
       i += 16
     }
     expect(shoots).toBe(live.length)
+    expect(detached).toBeLessThan(1e-6)
     expect(worst).toBeLessThan(1e-6)
     expect(shear).toBeLessThan(.001)
     expect(upright).toBeGreaterThan(.6 * shoots)

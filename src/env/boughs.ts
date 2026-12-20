@@ -479,11 +479,15 @@ function prototype(
         }
       }
   })
-  boughs.forEach(({ start: from, angle, t, length, rise, spread, shade, slump, bare, cone }) => {
+  boughs.forEach(({ start: from, angle, t, length, rise, spread, shade, slump, bare, cone }, index) => {
     const start = new V(...from),
       y = start.y
     const radial = new V(Math.cos(angle), 0, Math.sin(angle))
-    const end = start.clone().addScaledVector(radial, length)
+    // The terminal shoot grows up the stem. Keep its needle spread
+    // and both crossing fans while pulling the tip in over the wood.
+    const leader = spruce && index === boughs.length - 1
+    const run = leader ? length * .14 : length
+    const end = start.clone().addScaledVector(radial, run)
     end.y += rise
     if (bare) {
       const elbow = start.clone().lerp(end, 0.54).addScaledVector(radial, 0.035)
@@ -538,7 +542,8 @@ function prototype(
       span.y = spread * .66 * roll
       const left = normal.clone().addScaledVector(across, -.58).normalize()
       const right = normal.clone().addScaledVector(across, .58).normalize()
-      const inner = span.clone().multiplyScalar(.68)
+      const innerRatio = .68
+      const inner = span.clone().multiplyScalar(innerRatio)
       const outer = span.clone().multiplyScalar(.54)
       tree.quad(
         [
@@ -572,10 +577,19 @@ function prototype(
       const sunward = roll > 0 ? 1 : -1
       for (const side of [-1, 1]) {
         const young = side === sunward
-        const joint = start.clone().lerp(fork, .25 + detail() * .69)
+        // The main spray can vanish edge-on. Root one crossing shoot
+        // on the stem itself. The other follows the painted centre of
+        // the tapered quad, displaced by its diagonal at the midpoint.
+        const station = .25 + detail() * .69
+        const u = young ? 0 : station
+        const joint = start.clone().lerp(fork, u)
+          .addScaledVector(span, (1 - innerRatio) * Math.min(u, 1 - u))
         const tip = joint.clone().lerp(end, .45 + .32 * detail())
           .addScaledVector(across, side * length * (.17 + detail() * .2))
         tip.y += spread * (young ? .46 + detail() * .82 : -.53 - detail() * .65)
+        // Keep a second view of the upright shoot when its main face
+        // turns edge-on. Offset the tips just enough to split the buds.
+        if (leader && young) tip.copy(end).addScaledVector(across, side * length * .08)
         tip.y = Math.min(1, Math.max(.008, tip.y))
         const shoot = tip.clone().sub(joint)
         shoot.y /= branchRatio
@@ -601,9 +615,9 @@ function prototype(
         const n = normal.clone().addScaledVector(across, side * .86)
         n.y += young ? .48 : -.39
         n.normalize()
-        // Use the old average half-width at both ends. Even the few
-        // fans clipped to the crown edge now have one continuous UV scale.
-        fan.multiplyScalar(.93)
+        // The rooted shoot is longer. Trade some width for that reach
+        // without shearing either half of the fan.
+        fan.multiplyScalar(.93 - (young ? .29 * station : 0))
         tree.quad(
           [
             joint.clone().sub(fan),
@@ -758,7 +772,7 @@ function prototype(
       const drop = y - fork.y
       const tone = shelf ? (sparse ? 1.16 : 1.48) : (sparse ? .80 : .95)
       const py = sparse ? 0.035 + 0.94 * (1 - y) : 1 - y
-      const span = length * margin * Math.sign(radial.x) * (.49 + .51 * Math.abs(radial.x))
+      const span = run * margin * Math.sign(radial.x) * (.49 + .51 * Math.abs(radial.x))
       layer.save()
       layer.translate(48, 96 * py)
       layer.scale(96, 96)
@@ -770,7 +784,7 @@ function prototype(
         const along = radial.x * dx + radial.z * dz
         const across = radial.x * dz - radial.z * dx
         const elbow = ((fork.x - start.x) * dx + (fork.z - start.z) * dz) * margin
-        const span = length * along * margin
+        const span = run * along * margin
         const fan = length * across * .28 * margin
         ctx.save()
         ctx.translate(128 + (start.x * dx + start.z * dz) * 256 * (sparse ? 0.9 : 1), py * 512)

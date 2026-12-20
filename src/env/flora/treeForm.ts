@@ -135,6 +135,18 @@ function spruceBow(rng: () => number) {
   return (rng() - 0.5) * 0.012
 }
 
+// The highest whorl turns toward the sky. Keep the same stations in
+// the close model and the projected crown, including the last green
+// shoot that grows past the tapered wood of the previous season.
+function finishSpruce(limbs: Limb[], boughs: Bough[]): Form {
+  for (let i = 0; i < 3; i++) {
+    const b = boughs[boughs.length - 1 - i]
+    b.rise = Math.max(b.rise, (1 - b.start[1]) * (.98 - .21 * i))
+    b.slump *= .16 + .28 * i
+  }
+  return { limbs, boughs, marks: [] }
+}
+
 // White spruce in the open, in a stand, on an exposed bench and
 // overtopped by neighbours. Keep all four inside the same collision
 // envelope. Redistribute the same ninety shoots instead of adding cards.
@@ -150,7 +162,7 @@ function white(id: number, radius: number): Form {
     form = random(7307 + 53 * id)
   const lean = spruceBow(rng)
   const height = 0.992
-  const limbs = [axis(lean, height, radius, 0.14, 7, 0)]
+  const limbs = [axis(lean, height, radius, .035, 7, 0)]
   const profile = whiteCrowns[id]
   const { whorls, infill: between } = profile
   const base = profile.base + form() * 0.03
@@ -197,7 +209,7 @@ function white(id: number, radius: number): Form {
     return conifer(bough(start, angle, t, length, rise, { cone }),
       rng, .24 + .44 * (1 - t), 1.03 + .82 * t * t)
   })
-  return { limbs, boughs, marks: [] }
+  return finishSpruce(limbs, boughs)
 }
 
 // Black spruce: a narrow, crooked spire of short irregular boughs over a
@@ -208,7 +220,7 @@ function black(id: number, radius: number): Form {
   const lean = spruceBow(rng)
   const height = 0.992
   const wobble = [0, 0, (form() - 0.5) * 0.02, (form() - 0.5) * 0.03, (form() - 0.5) * 0.03, (form() - 0.5) * 0.02]
-  const limbs = [axis(lean, height, radius, 0.14, 7, 0, wobble)]
+  const limbs = [axis(lean, height, radius, .035, 7, 0, wobble)]
   const base = 0.015 + form() * 0.02
   const stations: { t: number; part: number }[] = []
   for (let j = 0; j < 10; j++) stations.push({ t: form() * 0.09, part: 0 })
@@ -246,7 +258,7 @@ function black(id: number, radius: number): Form {
     const cone = t > 0.86 && cones-- > 0
     return conifer(bough(start, angle, t, length, length * (-0.1 + 0.25 * form()), { cone }), rng, 0.25, 1.4)
   })
-  return { limbs, boughs, marks: [] }
+  return finishSpruce(limbs, boughs)
 }
 
 // Paper birch: light arching leaders, either from one forked bole or as a

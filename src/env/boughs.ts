@@ -5,7 +5,7 @@ import {
   leafHeight, leafRow, leafStride, leafWidth, row, sprayRow, stride, topRow,
 } from './crowns'
 import { closeAtlas, needles, scarRect, shrub, tile, tuft } from './flora/atlas'
-import { type Scar, treeForm } from './flora/treeForm'
+import { type Limb, type Scar, treeForm } from './flora/treeForm'
 
 // Each row is a family of silhouettes. Width is crown diameter / height.
 export const species = {
@@ -291,6 +291,60 @@ class Branches {
 // viewed from +Z, +X, -Z and -X. The fifth view looks down the trunk.
 const axes = [[1, 0], [0, -1], [-1, 0], [0, 1]]
 
+// In the side views the exposed bark is only a few atlas texels
+// across. Keep the flare, darker foot and rolled edges legible at that
+// scale. A cool paper colour compensates for the warm whole-tree tint.
+function hardwoodBark(c: Context, limbs: Limb[], dx: number, dz: number, kind: Kind, id: number) {
+  const poplar = kind === 'poplar'
+  const paper = kind === 'aspen' ? '#6bac87' : id === species.birch.start ? '#7ebe9a' : '#76b792'
+  const bark = c.createLinearGradient(0, 512, 0, 256)
+  bark.addColorStop(0, '#222925')
+  bark.addColorStop(.09, poplar ? '#363e36' : '#4b6c55')
+  bark.addColorStop(.32, poplar ? '#435046' : paper)
+  bark.addColorStop(.76, poplar ? '#3c493e' : '#669877')
+  const seed = random(9217 + 43 * id)
+  for (const { points, radii } of limbs) {
+    const rings = points.map(([x, y, z], i) => ({
+      x: 128 + (x * dx + z * dz) * 256, y: (1 - y) * 512,
+      r: radii[i] * (y < .42 ? 205 : 164),
+    }))
+    const base = rings[0], top = rings[1]
+    if (base.y > 512) {
+      // Widen only the lowest few percent, following the close model's
+      // buttress roots. Keep the centreline on the same tilted axis.
+      const t = (base.y - 495) / (base.y - top.y)
+      rings.splice(1, 0, {
+        x: base.x + t * (top.x - base.x), y: 495, r: base.r + t * (top.r - base.r),
+      })
+      base.r *= 1.7
+    }
+    const band = (lo: number, hi: number, fill: CanvasGradient | string) => {
+      c.beginPath()
+      for (const p of rings) c.lineTo(p.x + lo * p.r, p.y)
+      for (let i = rings.length - 1; i >= 0; i--) c.lineTo(rings[i].x + hi * rings[i].r, rings[i].y)
+      c.fillStyle = fill
+      c.fill()
+    }
+    band(-1, 1, bark)
+    band(-1, -.41, 'rgba(20,30,25,.43)')
+    band(.63, 1, 'rgba(27,37,33,.30)')
+    if (poplar) continue
+    // Short, broken lenticels and old branch scars. Reuse their heights
+    // on both bearings so a turn cannot make a second row of marks.
+    for (let i = 1; i < rings.length; i++) {
+      const a = rings[i - 1], b = rings[i]
+      for (let y = a.y - 7 - seed() * 12; y > Math.max(b.y, 276); y -= 14 + seed() * 29) {
+        const t = (a.y - y) / (a.y - b.y)
+        const x = a.x + t * (b.x - a.x), r = a.r + t * (b.r - a.r)
+        const side = seed() < .5 ? -1 : 1
+        const w = seed()
+        line(c, x + side * .71 * r, y, x - side * w * .58 * r, y + w * 2,
+          1.4 + w ** 3 * 3.2, 'rgba(26,33,30,.7)')
+      }
+    }
+  }
+}
+
 function prototype(
   kind: Kind,
   id: number,
@@ -352,11 +406,10 @@ function prototype(
       [0.2, 0.3, 0.42, 0.32],
     )
   }
-  // The crown shader tints whole hardwood impostors with leaf colour.
-  // Pale bark is stored cool so it arrives near grey after that tint.
   sides.forEach((side, face) => {
     const [dx, dz] = axes[face]
     side.lineCap = 'round'
+    if (pale || kind === 'poplar') return hardwoodBark(side, limbs, dx, dz, kind, id)
     for (const { points, radii } of limbs)
       for (let i = 1; i < points.length; i++) {
         const [a, b] = [points[i - 1], points[i]]
@@ -376,7 +429,7 @@ function prototype(
           side.fill()
         } else {
           line(side, x0, y0, x1, y1, (radii[i - 1] + radii[i]) * (low ? 230 : 160),
-            dead ? (low ? '#777671' : '#a5aab2') : pale ? (kind === 'aspen' ? '#85aeb8' : low ? '#7faab0' : '#7398a4') : low ? '#584537' : '#534739')
+            dead ? (low ? '#777671' : '#a5aab2') : low ? '#584537' : '#534739')
         }
       }
   })

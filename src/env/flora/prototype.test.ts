@@ -13,18 +13,32 @@ const any = (): unknown =>
 type Canvas = {
   width: number; height: number; copies: number[][]; cells: Canvas[]
   corners: [number, number][]; strokes: number; radial: boolean
+  roots: { path: [number, number][]; stops: string[] }[]
 }
 function createElement() {
   const canvas: Canvas & { getContext(): unknown } = {
-    width: 0, height: 0, copies: [], cells: [], corners: [], strokes: 0, radial: false,
+    width: 0, height: 0, copies: [], cells: [], corners: [], roots: [], strokes: 0, radial: false,
     getContext(): unknown {
       let transform: number[] = []
+      let path: [number, number][] | undefined
+      let stops: string[] | undefined
       const stack: number[][] = []
       return new Proxy({
         canvas,
         save() { stack.push(transform) },
         restore() { transform = stack.pop() ?? [] },
         stroke() { canvas.strokes++ },
+        createLinearGradient() {
+          const colors: string[] = []
+          path = []
+          return { colors, addColorStop(_t: number, color: string) { colors.push(color) } }
+        },
+        set fillStyle(value: { colors?: string[] }) { stops = value.colors },
+        beginPath() { if (path) path = [] },
+        lineTo(x: number, y: number) { path?.push([x, y]) },
+        fill() {
+          if (stops && path?.some(([, y]) => y >= 512)) canvas.roots.push({ path, stops })
+        },
         transform(...args: number[]) { transform = args },
         createRadialGradient() { canvas.radial = true; return any() },
         drawImage(source: Canvas, ...args: number[]) {
@@ -89,6 +103,23 @@ it.each([1, 2])('packs isolated views and preserves the mesh budget at %d×', as
         expect(side.corners.length).toBeGreaterThan(2 * relief.corners.length)
         // Side projections need supporting branches as well as the bole.
         expect(side.strokes).toBeGreaterThan(30)
+        // Preserve each rooted stem in both directions, with a broader,
+        // damp base tapering into paler bark above the ground.
+        expect(side.roots).toHaveLength(id === species.birch.start + 1 ? 3 : 1)
+        for (const { path, stops } of side.roots) {
+          const widthAt = (height: number) => {
+            const hits: number[] = []
+            for (let i = 0; i < path.length; i++) {
+              const [x, y] = path[i], [u, v] = path[(i + 1) % path.length]
+              if ((y > height) !== (v > height)) hits.push(x + (height - y) * (u - x) / (v - y))
+            }
+            return Math.max(...hits) - Math.min(...hits)
+          }
+          expect(widthAt(464)).toBeGreaterThan(2)
+          expect(widthAt(511)).toBeGreaterThan(1.2 * widthAt(464))
+          const tones = stops.map(color => Number.parseInt(color.slice(3, 5), 16))
+          expect(tones[0]).toBeLessThan(.7 * Math.max(...tones))
+        }
       }
       // Even the widest poplars and highest aspen tips fit within the
       // cell. Clipping any side introduces a straight edge in flight.

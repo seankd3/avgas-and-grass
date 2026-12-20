@@ -25,7 +25,6 @@ import {
   mix,
   normalize,
   positionLocal,
-  pow,
   reflect,
   refract,
   sin,
@@ -162,24 +161,25 @@ export function createWaterMaterial(params: WaterTSLParams) {
     return vec2(p.x.mul(axis.y).sub(p.y.mul(axis.x)), dot(p, axis))
   })
 
-  // Helper: dual-phase advected texture sampling without pulsing
-  const parcelWeight = Fn(([t]: [FloatNode]) => smoothstep(float(0), float(1), float(1).sub(abs(t.mul(2).sub(1)))))
+  // The two current headings advect different UVs on the same clock.
+  // Compute their half-cycle offsets and energy-preserving weights once.
+  const parcelCycle = (phase: FloatNode) => {
+    const t = fract(vec2(phase, phase.add(0.5)))
+    const weights = smoothstep(vec2(0), vec2(1), vec2(1).sub(abs(t.mul(2).sub(1))))
+    const inv = float(1).div(max(float(1e-4), length(weights)))
+    return { offset: t.sub(0.5), blend: weights.mul(inv) }
+  }
   const driftTex = (
     texNode: typeof fieldTex,
     p: Vec2Node,
     dx: Vec2Node,
     dy: Vec2Node,
     velocity: Vec2Node,
-    phase: FloatNode,
+    { offset, blend }: ReturnType<typeof parcelCycle>,
   ) => {
-    const t0 = fract(phase)
-    const t1 = fract(phase.add(0.5))
-    const a = texNode.sample(p.sub(velocity.mul(t0.sub(0.5)))).grad(dx, dy)
-    const b = texNode.sample(p.sub(velocity.mul(t1.sub(0.5))).add(0.37)).grad(dx, dy)
-    const w0 = parcelWeight(t0)
-    const w1 = parcelWeight(t1)
-    const inv = float(1).div(max(float(1e-4), sqrt(w0.mul(w0).add(w1.mul(w1)))))
-    return a.sub(0.5).mul(w0.mul(inv)).add(b.sub(0.5).mul(w1.mul(inv)))
+    const a = texNode.sample(p.sub(velocity.mul(offset.x))).grad(dx, dy)
+    const b = texNode.sample(p.sub(velocity.mul(offset.y)).add(0.37)).grad(dx, dy)
+    return a.sub(0.5).mul(blend.x).add(b.sub(0.5).mul(blend.y))
   }
 
   // Rounded, stationary pillows over a gravel step; blends two nearest fixed
@@ -193,14 +193,16 @@ export function createWaterMaterial(params: WaterTSLParams) {
     return vec3(grad.x.mul(s), grad.y.mul(s), cos(phase))
   })
 
-  const standingTrain = Fn(([p, vel]: [Vec2Node, Vec2Node]) => {
+  const currentAxes = (vel: Vec2Node) => {
     const a = abs(vel) as Vec2Node
     const axis = a.x.greaterThan(a.y).select(vec2(1, 0), vec2(0, 1))
     const diagSign = vel.x.mul(vel.y).lessThan(float(0)).select(float(-1), float(1))
     const diagonal = vec2(diagSign.mul(0.70710678), float(0.70710678))
     const blend = smoothstep(float(0), float(1), min(a.x, a.y).div(max(float(0.001), max(a.x, a.y))))
-    return mix(pillowWave(p, axis), pillowWave(p, diagonal), blend)
-  })
+    return { axis, diagonal, blend }
+  }
+  const standingTrain = (p: Vec2Node, { axis, diagonal, blend }: ReturnType<typeof currentAxes>) =>
+    mix(pillowWave(p, axis), pillowWave(p, diagonal), blend)
 
   // Helper: rapid energy from speed, depth, fall slope, and obstacle wake
   const rapidEnergy = Fn(([speed, depth, fall, wake]: [FloatNode, FloatNode, FloatNode, FloatNode]) => {
@@ -242,7 +244,7 @@ export function createWaterMaterial(params: WaterTSLParams) {
         const vel = flow.xy.mul(uDischarge)
         const sp = length(vel)
         const energy = rapidEnergy(sp, depth, fall, max(float(0), flow.w.sub(0.35)))
-        const stWave = standingTrain(positionLocal.xz, vel)
+        const stWave = standingTrain(positionLocal.xz, currentAxes(vel))
         world.y.addAssign(stWave.z.mul(nearGrid).mul(energy).mul(0.085))
       })
     })
@@ -261,11 +263,16 @@ export function createWaterMaterial(params: WaterTSLParams) {
   // sunken hull open for the regular blended water pass. Even the widest
   // creek fade ends at 0.24 + 0.6 / 2 metres. The colour pass already
   // has a one-unit forward depth offset to avoid fighting the river bed.
+  const hullRadius = 13
+  const hullRangeSq = () => {
+    const offset = vWorld.xz.sub(uSubmergedSite)
+    return dot(offset, offset)
+  }
   const occluder = new MeshBasicNodeMaterial({ colorWrite: false, fog: false })
   occluder.name = 'Deep water depth'
   occluder.positionNode = material.positionNode
   occluder.fragmentNode = Fn(() => {
-    If(vChannel.w.lessThan(0).or(vChannel.z.lessThan(0.55)).or(distance(vWorld.xz, uSubmergedSite).lessThan(13)), () => {
+    If(vChannel.w.lessThan(0).or(vChannel.z.lessThan(0.55)).or(hullRangeSq().lessThan(hullRadius ** 2)), () => {
       Discard()
     })
     return vec4(0)
@@ -273,10 +280,11 @@ export function createWaterMaterial(params: WaterTSLParams) {
 
   // --- Fragment Stage ---
   const gravelBed = Fn(([p, dx, dy, lightVec, beamVal]: [Vec2Node, Vec2Node, Vec2Node, Vec4Node, FloatNode]) => {
-    const sand = fieldTex.sample(p.mul(0.36)).grad(dx.mul(0.36), dy.mul(0.36))
+    // Both stone decoders and the final sand tint use these samples.
+    const sand = fieldTex.sample(p.mul(0.36)).grad(dx.mul(0.36), dy.mul(0.36)).toVar()
     const scale = vec2(0.35, -0.35)
     const uvS = p.add(sand.rg.sub(0.5).mul(0.017)).mul(scale)
-    const stone = stonesTex.sample(uvS).grad(dx.mul(scale), dy.mul(scale))
+    const stone = stonesTex.sample(uvS).grad(dx.mul(scale), dy.mul(scale)).toVar()
     const nrm = vec3(0, 1, 0).toVar()
     const rock = vec3(0.2).toVar()
     If(uPebblesReady.greaterThan(float(0.5)), () => {
@@ -291,6 +299,23 @@ export function createWaterMaterial(params: WaterTSLParams) {
   })
 
   material.fragmentNode = Fn(() => {
+    // TSL expressions are lazy. Capture gradients while the whole pixel quad
+    // is active, before water, ice, gravel and bed visibility diverge. The
+    // bed shares world XZ with the surface, so differentiate it only once.
+    const depth = vChannel.z
+    const bedPoint = vec4(vWorld.x, vWorld.y.sub(depth), vWorld.z, depth)
+    const bedPointDx = dFdx(bedPoint).toVar()
+    const bedPointDy = dFdy(bedPoint).toVar()
+    const pDx = bedPointDx.xz
+    const pDy = bedPointDy.xz
+    const depthGrad = vec2(bedPointDx.w, bedPointDy.w)
+    const depthPixel = min(float(0.6), abs(depthGrad.x).add(abs(depthGrad.y))).toVar()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const mirrorPixel = vMirror.xy.div(max(float(0.001), vMirror.w)).mul(vec2(textureSize(reflTex, int(0)) as any))
+    const mx = dFdx(mirrorPixel)
+    const my = dFdy(mirrorPixel)
+    const mirrorSpread = dot(mx, mx).add(dot(my, my)).toVar()
+
     // The bed, sediment, foam and ice see the same sky as the bank.
     // The planar reflection has already been lit. Never dim it a second time.
     const skyLight = params.wx
@@ -302,27 +327,18 @@ export function createWaterMaterial(params: WaterTSLParams) {
     }
 
     const eye = cameraPosition.sub(vWorld)
-    const dist = length(eye)
+    const dist = length(eye).toVar()
     const view = eye.div(max(float(0.001), dist))
-    const depth = vChannel.z
     const frozen = vFlags.x
     const stage = vFlags.y
     const tributary = vFlags.z
     const lake = vFlags.w
 
-    const bedPoint = vec3(vWorld.x, vWorld.y.sub(depth), vWorld.z)
-    const face = cross(dFdx(bedPoint), dFdy(bedPoint))
-    const grade = length(face.xz).div(max(float(1e-6), abs(face.y)))
-    const depthGrad = vec2(dFdx(depth), dFdy(depth))
-    const depthPixel = min(float(0.6), abs(depthGrad.x).add(abs(depthGrad.y)))
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const mirrorPixel = vMirror.xy.div(max(float(0.001), vMirror.w)).mul(vec2(textureSize(reflTex, int(0)) as any))
-    const mx = dFdx(mirrorPixel)
-    const my = dFdy(mirrorPixel)
-    const mirrorSpread = dot(mx, mx).add(dot(my, my))
-    const pDx = dFdx(vWorld.xz)
-    const pDy = dFdy(vWorld.xz)
-    const reach = fieldTex.sample(vWorld.xz.div(156)).grad(pDx.div(156), pDy.div(156))
+    const reach = fieldTex.sample(vWorld.xz.div(156)).grad(pDx.div(156), pDy.div(156)).toVar()
+    const knots = length(vWind).mul(1.94384)
+    const swash = (current: FloatNode) => max(smoothstep(float(2), float(18), knots), current.mul(0.78))
+      .mul(float(1).sub(smoothstep(float(0), float(0.5), frozen)))
+      .mul(float(0.54).add(sin(uTime.mul(2.65).add(reach.b.mul(14))).mul(0.46)))
 
     const outCol = vec4(0, 0, 0, 0).toVar()
     const wxReflW = float(0).toVar()
@@ -330,57 +346,59 @@ export function createWaterMaterial(params: WaterTSLParams) {
 
     If(vChannel.w.lessThan(float(0)), () => {
       // Wet gravel shoreline apron decal
-      const knots = length(vWind).mul(1.94384)
-      const sw = max(smoothstep(float(2), float(18), knots), smoothstep(float(0.28), float(1.9), length(vChannel.xy.mul(uDischarge))).mul(0.78))
-        .mul(float(1).sub(smoothstep(float(0), float(0.5), frozen)))
-        .mul(float(0.54).add(sin(uTime.mul(2.65).add(reach.b.mul(14))).mul(0.46)))
+      const sw = swash(smoothstep(float(0.28), float(1.9), length(vChannel.xy.mul(uDischarge))))
       const wet = float(1).sub(smoothstep(float(0.02), float(0.46).add(min(float(0.02), depthPixel.mul(0.5))), vWorld.y.sub(stage).add(reach.b.sub(0.5).mul(0.34)).sub(sw.mul(0.14))))
-      const shore = gravelBed(vWorld.xz, pDx, pDy, vec4(uSun, float(1)), beam).mul(mix(float(1.43), float(0.74), wet))
-      outCol.assign(vec4(shore.mul(skyLight), wet.mul(smoothstep(float(-0.18), float(-0.02), vWorld.y.sub(stage))).mul(float(1).sub(smoothstep(float(16), float(64), dist)))))
+      const alpha = wet.mul(smoothstep(float(-0.18), float(-0.02), vWorld.y.sub(stage))).mul(float(1).sub(smoothstep(float(16), float(64), dist)))
+      If(alpha.greaterThan(0), () => {
+        const shore = gravelBed(vWorld.xz, pDx, pDy, vec4(uSun, float(1)), beam).mul(mix(float(1.43), float(0.74), wet))
+        outCol.assign(vec4(shore.mul(skyLight), alpha))
+      })
     }).ElseIf(frozen.greaterThan(float(0.5)), () => {
       // Winter frozen alpine lake surface
       const frost = mix(vec3(0.24, 0.37, 0.43), vec3(0.63, 0.74, 0.77), smoothstep(float(0.27), float(0.72), reach.r))
       outCol.assign(vec4(frost.mul(skyLight).mul(float(0.47).add(beam.mul(0.53))), smoothstep(float(0), float(0.06), depth)))
-    }).Else(() => {
+    }).ElseIf(depth.greaterThan(0), () => {
+      // Dry parts of shoreline triangles keep zero alpha and still write
+      // the same depth. No reflection, current or bed samples are visible.
       const p = vWorld.xz
-      const dPos = max(float(0), depth)
+      const dPos = depth
       const velocity = vChannel.xy.mul(uDischarge).toVar()
-      const speed = length(velocity)
+      const speed = length(velocity).toVar() // channel speed before curl bends the advected UVs
       const river = smoothstep(float(0.03), float(0.34), vChannel.w).mul(smoothstep(float(0), float(0.23), speed))
       const wake = max(float(0), vChannel.w.sub(0.35))
       const shallow = float(1).sub(smoothstep(float(0.75), float(2.85), dPos))
-      const knots = length(vWind).mul(1.94384)
 
-      const swell = fieldTex.sample(p.sub(uWindDrift.mul(0.17)).mul(0.024)).grad(pDx.mul(0.024), pDy.mul(0.024))
+      // Bind these in the common water path. Otherwise the catspaw, current
+      // and lighting branches each issue their own texture reads.
+      const swell = fieldTex.sample(p.sub(uWindDrift.mul(0.17)).mul(0.024)).grad(pDx.mul(0.024), pDy.mul(0.024)).toVar()
       const q = p.sub(uWindDrift.mul(0.074))
       const stretch = vec2(0.034, 0.0036)
       const laneA = fieldTex.sample(along(q, uAxes.xy).mul(stretch)).grad(along(pDx, uAxes.xy).mul(stretch), along(pDy, uAxes.xy).mul(stretch)).b
       const laneB = fieldTex.sample(along(q, uAxes.zw).mul(stretch)).grad(along(pDx, uAxes.zw).mul(stretch), along(pDy, uAxes.zw).mul(stretch)).b
-      const lanes = mix(laneA, laneB, uSector).sub(0.5)
+      const lanes = mix(laneA, laneB, uSector).sub(0.5).toVar()
       const gust = swell.b.sub(0.5).mul(0.65).add(lanes.mul(0.7)).add(reach.b.sub(0.5).mul(0.42))
       const breeze = smoothstep(float(0.2), float(20), knots.mul(float(1).add(gust)))
       const gale = smoothstep(float(13), float(32), knots)
       const energy = smoothstep(float(0.02), float(0.85), dPos).mul(float(1).sub(river.mul(0.34)))
       const white = smoothstep(float(12), float(19), knots).mul(energy)
 
-      const shoal = fieldTex.sample(p.div(61)).grad(pDx.div(61), pDy.div(61))
-      const riffle = river.mul(rapidEnergy(speed, dPos, vFall, wake))
+      const shoal = fieldTex.sample(p.div(61)).grad(pDx.div(61), pDy.div(61)).toVar()
+      const riffle = float(0).toVar()
       const shear = river.mul(min(float(1), wake.add(smoothstep(float(0.45), float(1.8), dPos).mul(float(1).sub(smoothstep(float(2), float(4), dPos))))))
 
       const stream = float(0).toVar()
       const standing = vec3(0).toVar()
       const wave = vec4(0).toVar()
       const chop = vec4(0).toVar()
+      const ripplePhase = uTime.mul(0.31).add(reach.b.mul(0.48))
 
       If(river.greaterThan(float(0)), () => {
-        const aVel = abs(velocity) as Vec2Node
-        const axis = aVel.x.greaterThan(aVel.y).select(vec2(1, 0), vec2(0, 1))
-        const diagSign = velocity.x.mul(velocity.y).lessThan(float(0)).select(float(-1), float(1))
-        const diagonal = vec2(diagSign.mul(0.70710678), float(0.70710678))
-        const blend = smoothstep(float(0), float(1), min(aVel.x, aVel.y).div(max(float(0.001), max(aVel.x, aVel.y))))
+        riffle.assign(river.mul(rapidEnergy(speed, dPos, vFall, wake)))
         const curl = vec2(shoal.g.sub(0.5).negate(), shoal.r.sub(0.5))
         velocity.addAssign(curl.mul(shear).mul(min(uDischarge.mul(1.4), speed.mul(1.6))))
-        const phase = uTime.mul(0.19).add(reach.b.mul(0.35))
+        const headings = currentAxes(velocity)
+        const { axis, diagonal, blend } = headings
+        const phase = parcelCycle(uTime.mul(0.19).add(reach.b.mul(0.35)))
         const qFlow = p.add(curl.mul(shear).mul(0.83))
         const sc = vec2(0.089, 0.014)
         const parcelA = driftTex(fieldTex, along(qFlow, axis).mul(sc), along(pDx, axis).mul(sc), along(pDy, axis).mul(sc), along(velocity, axis).mul(sc.div(0.19)), phase).rgb
@@ -389,19 +407,18 @@ export function createWaterMaterial(params: WaterTSLParams) {
         const threadB = vec2(diagonal.y, diagonal.x.negate()).mul(parcelB.r).add(diagonal.mul(parcelB.g.mul(0.16)))
         const threadXY = mix(threadA as Vec2Node, threadB as Vec2Node, blend) as Vec2Node
         stream.assign(mix(parcelA.b, parcelB.b, blend).mul(river))
-        If(riffle.greaterThan(float(0)), () => {
-          const footprint = max(dot(pDx, pDx), dot(pDy, pDy))
+        const footprint = max(dot(pDx, pDx), dot(pDy, pDy))
+        If(riffle.greaterThan(float(0)).and(footprint.lessThan(12)), () => {
           const warpP = p.add(shoal.rg.sub(0.5).mul(9.5)).add(reach.rg.sub(0.5).mul(14))
-          standing.assign(standingTrain(warpP, velocity).mul(float(1).sub(smoothstep(float(1), float(12), footprint))))
+          standing.assign(standingTrain(warpP, headings).mul(float(1).sub(smoothstep(float(1), float(12), footprint))))
         })
         const ripples = p.add(threadXY.mul(0.21))
-        const phR = uTime.mul(0.31).add(reach.b.mul(0.48))
         // A moving ripple must also resolve in time. The slope map has
         // isotropic mips. Include how far the current carries a crest in
         // two refreshes to resolve a full wave cycle at 60 Hz.
         const travel = velocity.mul(2 / 60)
         const rippleDx = dot(pDx, pDx).lessThan(dot(travel, travel)).select(travel, pDx)
-        wave.assign(driftTex(wavesTex, ripples.mul(0.114), rippleDx.mul(0.114), pDy.mul(0.114), velocity.mul(0.114 / 0.31), phR))
+        wave.assign(driftTex(wavesTex, ripples.mul(0.114), rippleDx.mul(0.114), pDy.mul(0.114), velocity.mul(0.114 / 0.31), parcelCycle(ripplePhase)))
         If(dist.lessThan(float(1400)), () => {
           const rP = ripples.add(wave.rg.mul(0.053))
           const rotP = vec2(rP.x.mul(0.8).sub(rP.y.mul(0.6)), rP.x.mul(0.6).add(rP.y.mul(0.8)))
@@ -409,7 +426,7 @@ export function createWaterMaterial(params: WaterTSLParams) {
           const rotDy = vec2(pDy.x.mul(0.8).sub(pDy.y.mul(0.6)), pDy.x.mul(0.6).add(pDy.y.mul(0.8)))
           const rotVel = vec2(velocity.x.mul(0.8).sub(velocity.y.mul(0.6)), velocity.x.mul(0.6).add(velocity.y.mul(0.8)))
           chop.assign(
-            driftTex(wavesTex, rotP.mul(0.53), rotDx.mul(0.53), rotDy.mul(0.53), rotVel.mul(0.53 / 0.31), phR.add(0.27)).mul(
+            driftTex(wavesTex, rotP.mul(0.53), rotDx.mul(0.53), rotDy.mul(0.53), rotVel.mul(0.53 / 0.31), parcelCycle(ripplePhase.add(0.27))).mul(
               float(1).sub(smoothstep(float(550), float(1400), dist)),
             ),
           )
@@ -420,15 +437,13 @@ export function createWaterMaterial(params: WaterTSLParams) {
 
       // Catspaws & WebGPU Compute Spectral Wave Slopes (64x64 dual-band FFT)
       const catspaw = float(0).toVar()
-      If(river.lessThan(float(1)).and(uWindScale.greaterThan(float(0))), () => {
+      const puffGain = min(float(1), uWindScale).mul(float(1).sub(river)).mul(smoothstep(float(0.35), float(1.8), dPos))
+      If(puffGain.greaterThan(0), () => {
         const sc = vec2(0.0021, 0.0036)
         const cUv = p.sub(vec2(uTime.mul(0.9), uTime.mul(-0.45))).mul(sc).add(swell.rg.sub(0.5).mul(0.16))
         const puff = fieldTex.sample(cUv).grad(pDx.mul(sc), pDy.mul(sc)).b
         catspaw.assign(
-          min(float(1), uWindScale)
-            .mul(float(1).sub(river))
-            .mul(smoothstep(float(0.35), float(1.8), dPos))
-            .mul(smoothstep(float(0.42), float(0.64), float(0.5).add(puff.sub(0.5).mul(0.95)).add(swell.b.sub(0.5).mul(0.42)).add(lanes.mul(0.38)))),
+          puffGain.mul(smoothstep(float(0.42), float(0.64), float(0.5).add(puff.sub(0.5).mul(0.95)).add(swell.b.sub(0.5).mul(0.42)).add(lanes.mul(0.38)))),
         )
       })
       const force = min(float(1.65), uWindScale.mul(0.32).add(catspaw.mul(0.55)).add(breeze.mul(0.82)).add(gale.mul(0.41)))
@@ -437,9 +452,15 @@ export function createWaterMaterial(params: WaterTSLParams) {
 
       // Sample both FFT spectral wave bands (26.4 m swell + 5.82 m capillary chop)
       const sLong = windMapTex.sample(p.div(26.4)).grad(pDx.div(26.4), pDy.div(26.4))
-      const sShort = windMapTex.sample(p.div(5.82)).grad(pDx.div(5.82), pDy.div(5.82))
+      // The short slope fades completely by 1200 m. Its only other use is
+      // the near-bed caustic below 320 m, which needs the same sample.
+      const sShort = vec4(0.5).toVar()
+      const shortFade = float(1).sub(smoothstep(float(180), float(1200), dist))
+      If(shortFade.greaterThan(0), () => {
+        sShort.assign(windMapTex.sample(p.div(5.82)).grad(pDx.div(5.82), pDy.div(5.82)))
+      })
       const longSlope = sLong.rg.sub(0.5).mul(force.mul(1.15))
-      const shortSlope = sShort.ba.sub(0.5).mul(force.mul(0.85)).mul(float(1).sub(smoothstep(float(180), float(1200), dist)))
+      const shortSlope = sShort.ba.sub(0.5).mul(force.mul(0.85)).mul(shortFade)
       const tilt = longSlope.add(shortSlope).toVar()
       const unrotChop = vec2(chop.r.mul(0.8).add(chop.g.mul(0.6)), chop.r.mul(-0.6).add(chop.g.mul(0.8)))
       tilt.addAssign(wave.rg.mul(0.235).add(unrotChop.mul(0.21)).mul(clamp(speed.mul(0.36).add(riffle.mul(0.82)).add(stream.mul(0.72)), float(0), float(2.3))))
@@ -456,7 +477,9 @@ export function createWaterMaterial(params: WaterTSLParams) {
       const creek = tributary.mul(float(1).sub(smoothstep(float(0.4), float(1.4), dPos)))
       const openWater = float(1).sub(creek.mul(float(0.82).sub(smoothstep(float(0), float(0.4), dPos).mul(0.32))))
       const f0 = float(0.02)
-      const fresnel = f0.add(float(1).sub(f0).mul(pow(float(1).sub(nv), float(5)))).mul(smoothstep(float(0.01), float(0.18), path)).mul(openWater)
+      const grazing = float(1).sub(nv)
+      const grazing2 = grazing.mul(grazing)
+      const fresnel = f0.add(float(1).sub(f0).mul(grazing2.mul(grazing2).mul(grazing))).mul(smoothstep(float(0.01), float(0.18), path)).mul(openWater)
 
       // Planar mirror reflection with oblique depth parallax reprojection
       const reflected = reflect(view.negate(), n)
@@ -473,7 +496,7 @@ export function createWaterMaterial(params: WaterTSLParams) {
       const rayReproj = ray.add(uEyeOffset.mul(hitRange))
       const reflUv = clamp(rayReproj.xy.div(max(float(0.001), rayReproj.w)), vec2(0.001), vec2(0.999))
 
-      const fast = smoothstep(float(0.28), float(1.9), speed)
+      const fast = smoothstep(float(0.28), float(1.9), speed).toVar()
       const surfaceRough = clamp(catspaw.mul(0.28).add(breeze.mul(0.75)).add(riffle.mul(0.7)).add(river.mul(fast).mul(0.35)), float(0), float(1))
       const spreadLod = log2(float(1).add(mirrorSpread.mul(0.32))).mul(0.5)
       const blur = min(float(3.6), spreadLod.add(float(0.4).add(hitRange.mul(0.6)).mul(riffle.mul(0.58).add(breeze.mul(0.82)).add(catspaw.mul(0.46)).add(surfaceRough.mul(0.32))))).add(variance.mul(0.4))
@@ -512,6 +535,8 @@ export function createWaterMaterial(params: WaterTSLParams) {
       // Submerged cobble bed refraction + sunlight caustics
       const bedLight = max(transmission.r, max(transmission.g, transmission.b))
       If(bedLight.greaterThan(float(0.008)), () => {
+        const face = cross(bedPointDx.xyz, bedPointDy.xyz)
+        const grade = length(face.xz).div(max(float(1e-6), abs(face.y)))
         const shelf = float(1).sub(smoothstep(float(0.08), float(0.52), grade)).mul(float(1).sub(fast))
         const sediment = float(0.16).add(shelf.mul(0.54).mul(float(1).sub(load.mul(0.6))))
         const settle = smoothstep(float(0.04).sub(depthPixel.mul(0.5)), sediment.add(depthPixel.mul(0.5)), dPos).mul(float(1).sub(fast)).mul(mix(float(0.34), float(1), load))
@@ -533,70 +558,80 @@ export function createWaterMaterial(params: WaterTSLParams) {
         body.addAssign(bottom.mul(vec3(1.02, 1.015, 0.955)).mul(transmission).mul(emerge))
       })
 
-      // Crisp GGX direct solar glints
-      const roughW = float(0.014).add(float(0.016).add(breeze.mul(0.052)).add(catspaw.mul(0.016)).mul(smoothstep(float(6), float(110), dist))).add(riffle.mul(0.018)).add(variance.mul(0.036))
-      const halfVec = normalize(view.add(uSun))
-      const ndh = max(float(0), dot(n, halfVec))
-      const ndl = max(float(0), dot(n, uSun))
-      const a2 = roughW.mul(roughW)
-      const denomD = ndh.mul(ndh).mul(a2.sub(1)).add(1)
-      const ggxD = a2.div(max(float(1e-5), denomD.mul(denomD).mul(3.14159265)))
-      const sunGlint = vec3(1.0, 0.88, 0.72).mul(ggxD).mul(ndl).mul(fresnel).mul(clearSun).mul(0.35).mul(openWater)
-
       // A shallow run of wet gravel breaks up the near-bank contour.
       // Reuse the shoal sample so this does not need another noise lookup.
       const shelf = smoothstep(float(0.035), float(0.49), dPos.add(shoal.b.sub(0.5).mul(0.23)))
-      const waterCol = mix(body.mul(skyLight).mul(shelf.mul(0.4).add(0.6)), sky, fresnel).add(sunGlint).toVar()
+      const waterCol = mix(body.mul(skyLight).mul(shelf.mul(0.4).add(0.6)), sky, fresnel).toVar()
 
-      // Shoreline swash, rapid whitewater foam, and wind whitecaps
-      const swashVal = dPos.lessThan(float(0.65)).select(
-        max(smoothstep(float(2), float(18), knots), river.mul(fast).mul(0.78))
-          .mul(float(1).sub(smoothstep(float(0), float(0.5), frozen)))
-          .mul(float(0.54).add(sin(uTime.mul(2.65).add(reach.b.mul(14))).mul(0.46))),
-        float(0),
-      )
-      const bankEdge = float(1).sub(smoothstep(float(0.016), float(0.094).add(depthPixel.mul(0.5)), dPos.sub(swashVal.mul(0.14)).add(wave.b.mul(0.09)).add(chop.b.mul(0.04))))
-      const far = smoothstep(float(25), float(420), dist).mul(0.16)
-      const clump = smoothstep(float(0.38).sub(far), float(0.58).add(far), float(0.5).add(shoal.r.sub(0.5).mul(1.15)).add(reach.g.sub(0.5).mul(0.75)).add(stream.sub(0.14).mul(0.42)))
-      const broken = wave.b.mul(0.8).add(chop.b.mul(0.67)).add(chop.a.mul(0.15)).add(swell.b.sub(0.5).mul(0.52))
-      const bubbles = float(0).toVar()
-      If(dist.lessThan(float(320)).and(river.greaterThan(float(0)).or(white.greaterThan(float(0))).or(swashVal.mul(bankEdge).greaterThan(float(0)))), () => {
-        const driftUV = velocity.add(vWind.mul(0.05)).mul(0.87 / 0.31)
-        const grainF = driftTex(frothTex, p.mul(0.87).add(tilt.mul(0.06)), pDx.mul(0.87), pDy.mul(0.87), driftUV, uTime.mul(0.31).add(reach.b.mul(0.48))).rgb
-        bubbles.assign(dot(grainF, vec3(0.42, 0.27, 0.16)).mul(float(1).sub(smoothstep(float(150), float(320), dist))))
+      // No direct GGX lobe at night or under a fully obscured sun.
+      If(clearSun.greaterThan(0), () => {
+        const roughW = float(0.014).add(float(0.016).add(breeze.mul(0.052)).add(catspaw.mul(0.016)).mul(smoothstep(float(6), float(110), dist))).add(riffle.mul(0.018)).add(variance.mul(0.036))
+        const halfVec = normalize(view.add(uSun))
+        const ndh = max(float(0), dot(n, halfVec))
+        const ndl = max(float(0), dot(n, uSun))
+        const a2 = roughW.mul(roughW)
+        const denomD = ndh.mul(ndh).mul(a2.sub(1)).add(1)
+        const ggxD = a2.div(max(float(1e-5), denomD.mul(denomD).mul(3.14159265)))
+        waterCol.addAssign(vec3(1.0, 0.88, 0.72).mul(ggxD).mul(ndl).mul(fresnel).mul(clearSun).mul(0.35).mul(openWater))
       })
-      const crest = smoothstep(float(0.43).sub(far), float(0.84).add(far), standing.z.mul(shoal.b.mul(0.48)).add(broken.mul(0.76)).add(bubbles))
-      const line = float(1).sub(smoothstep(float(0.006), float(0.048).add(far), abs(stream.add(bubbles.mul(0.16)).sub(0.11))))
-      const seam = smoothstep(float(0.1).sub(far), float(0.28).add(far), stream.add(swell.b.sub(0.5).mul(0.26)))
-      const trail = smoothstep(float(-0.11), float(0.27), broken.add(bubbles).add(swell.b.sub(0.5).mul(0.45)))
-      const churn = riffle.mul(float(0.32).add(clump.mul(0.68)))
-      const airFoam = churn.mul(crest).mul(1.34)
-        .add(trail.mul(line.mul(0.63).add(seam.mul(0.37))).mul(churn.mul(0.59).add(wake.mul(river).mul(0.44))))
-        .add(bankEdge.mul(swashVal).mul(smoothstep(float(-0.14).sub(far), float(0.19).add(far), broken.add(bubbles).add(shoal.b.sub(0.5).mul(0.35)))).mul(0.78))
-        .add(white.mul(smoothstep(float(0.08), float(0.31), lanes).mul(0.28).add(smoothstep(float(0.22), float(0.45), sLong.b.add(gust)).mul(0.55))))
+
+      // Both shoreline fades reach full opacity within the swash band.
+      // Only the submerged hull can show through deeper water.
+      const opacity = float(1).toVar()
+      const wash = float(0).toVar()
+      If(dPos.lessThan(0.65), () => {
+        const edge = min(float(0.17), float(0.068).add(depthPixel.mul(0.5)))
+        const ripple = clamp(chop.b.mul(0.055).add(wave.b.mul(0.074)), float(-0.06), float(0.06))
+        opacity.assign(mix(
+          smoothstep(float(0), edge, dPos.add(min(float(1), dPos.div(0.068)).mul(ripple))),
+          smoothstep(float(0), float(0.24).add(depthPixel.mul(0.5)), dPos),
+          creek,
+        ))
+        const sw = swash(river.mul(fast))
+        const edgeDepth = dPos.sub(sw.mul(0.14)).add(wave.b.mul(0.09)).add(chop.b.mul(0.04))
+        const bankEdge = float(1).sub(smoothstep(float(0.016), float(0.094).add(depthPixel.mul(0.5)), edgeDepth))
+        wash.assign(bankEdge.mul(sw))
+      })
+      const wakeFoam = wake.mul(river)
+      const caps = white.mul(smoothstep(float(0.08), float(0.31), lanes).mul(0.28).add(smoothstep(float(0.22), float(0.45), sLong.b.add(gust)).mul(0.55)))
+      // Bubbles modulate these four nonnegative sources. Smooth water can
+      // flow without breaking, in which case both froth reads contribute zero.
+      const foamCover = float(0).toVar()
+      If(riffle.add(wakeFoam).add(wash).add(caps).greaterThan(0), () => {
+        const bubbles = float(0).toVar()
+        If(dist.lessThan(320), () => {
+          const driftUV = velocity.add(vWind.mul(0.05)).mul(0.87 / 0.31)
+          const grainF = driftTex(frothTex, p.mul(0.87).add(tilt.mul(0.06)), pDx.mul(0.87), pDy.mul(0.87), driftUV, parcelCycle(ripplePhase)).rgb
+          bubbles.assign(dot(grainF, vec3(0.42, 0.27, 0.16)).mul(float(1).sub(smoothstep(float(150), float(320), dist))))
+        })
+        const far = smoothstep(float(25), float(420), dist).mul(0.16)
+        const clump = smoothstep(float(0.38).sub(far), float(0.58).add(far), float(0.5).add(shoal.r.sub(0.5).mul(1.15)).add(reach.g.sub(0.5).mul(0.75)).add(stream.sub(0.14).mul(0.42)))
+        const broken = wave.b.mul(0.8).add(chop.b.mul(0.67)).add(chop.a.mul(0.15)).add(swell.b.sub(0.5).mul(0.52))
+        const crest = smoothstep(float(0.43).sub(far), float(0.84).add(far), standing.z.mul(shoal.b.mul(0.48)).add(broken.mul(0.76)).add(bubbles))
+        const line = float(1).sub(smoothstep(float(0.006), float(0.048).add(far), abs(stream.add(bubbles.mul(0.16)).sub(0.11))))
+        const seam = smoothstep(float(0.1).sub(far), float(0.28).add(far), stream.add(swell.b.sub(0.5).mul(0.26)))
+        const trail = smoothstep(float(-0.11), float(0.27), broken.add(bubbles).add(swell.b.sub(0.5).mul(0.45)))
+        const churn = riffle.mul(float(0.32).add(clump.mul(0.68)))
+        const airFoam = churn.mul(crest).mul(1.34)
+          .add(trail.mul(line.mul(0.63).add(seam.mul(0.37))).mul(churn.mul(0.59).add(wakeFoam.mul(0.44))))
+          .add(wash.mul(smoothstep(float(-0.14).sub(far), float(0.19).add(far), broken.add(bubbles).add(shoal.b.sub(0.5).mul(0.35)))).mul(0.78))
+          .add(caps)
+        foamCover.assign(clamp(airFoam.mul(float(1).add(bubbles)), float(0), float(1)).mul(float(1).sub(smoothstep(float(0), float(0.5), frozen))))
+      })
 
       const windGain = float(1).add(breeze.mul(lanes.mul(0.48).add(gust.mul(0.21))))
       waterCol.mulAssign(windGain)
-      const foamCover = clamp(airFoam.mul(float(1).add(bubbles)), float(0), float(1)).mul(float(1).sub(smoothstep(float(0), float(0.5), frozen)))
       waterCol.assign(mix(waterCol, vec3(0.79, 0.85, 0.83).mul(skyLight).mul(float(0.48).add(clearSun.mul(0.52))), foamCover))
 
       wxReflW.assign(fresnel.mul(float(1).sub(foamCover)))
       wxReflCol.assign(rawSky)
 
-      // Soft shoreline alpha fade & submerged aircraft hull visibility
-      const edge = min(float(0.17), float(0.068).add(depthPixel.mul(0.5)))
-      const ripple = clamp(chop.b.mul(0.055).add(wave.b.mul(0.074)), float(-0.06), float(0.06))
-      const opacity = mix(
-        smoothstep(float(0), edge, dPos.add(min(float(1), dPos.div(0.068)).mul(ripple))),
-        smoothstep(float(0), float(0.24).add(depthPixel.mul(0.5)), dPos),
-        creek,
-      ).toVar()
-      const rangeToHull = length(p.sub(uSubmergedSite))
-      If(rangeToHull.lessThan(float(13)), () => {
+      const rangeSq = hullRangeSq()
+      If(rangeSq.lessThan(hullRadius ** 2), () => {
         const drop = max(float(0.12), dPos.sub(1.5))
         const hullPath = drop.div(max(float(0.4), transmitted.y.negate()))
         const hullTrans = exp(lakeExt.b.mul(hullPath.add(drop.mul(invCosSun))).negate())
-        opacity.mulAssign(float(1).sub(float(1).sub(smoothstep(float(7), float(13), rangeToHull)).mul(float(1).sub(fresnel)).mul(hullTrans)))
+        opacity.mulAssign(float(1).sub(float(1).sub(smoothstep(float(7), float(hullRadius), sqrt(rangeSq))).mul(float(1).sub(fresnel)).mul(hullTrans)))
       })
       outCol.assign(vec4(waterCol, opacity))
     })

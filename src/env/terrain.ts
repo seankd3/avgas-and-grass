@@ -3,12 +3,12 @@ import { getSceneWeather } from '../tsl/atmosphere'
 import { createTerrainMaterial, type TerrainFields } from '../tsl/terrain'
 import { baseline } from '../wilderness/seasons'
 import { ridgeMap } from './alpine/horizon'
-import { jointMap } from './alpine/joints'
+import { jointBytes, jointMap } from './alpine/joints'
 import { crownAtlas } from './canopy'
 import { createPbrTerrain } from './pbrTerrain'
 import type { WaterPool } from './river'
 import { stream } from './tiles'
-import { groundRelief } from './tundra'
+import { groundBytes, groundRelief } from './tundra'
 import { understory } from './understory'
 import { sunlight } from './weather'
 export { canopy } from './canopy'
@@ -19,6 +19,42 @@ const providers = import.meta.glob<{ createTerrainFields(): TerrainFields | unde
   eager: true,
 })
 
+export type TerrainPixels = { bed: Uint8Array<ArrayBuffer>; joints: Uint8Array<ArrayBuffer> }
+
+// Run alongside the regional survey. A blocked or failed worker leaves the
+// ordinary synchronous bake in terrain() in charge, never a blank texture.
+export function prepareTerrainTextures(signal: AbortSignal) {
+  return new Promise<TerrainPixels | undefined>((resolve) => {
+    if (signal.aborted || typeof Worker === 'undefined') return resolve(undefined)
+    let worker: Worker
+    try {
+      worker = new Worker(new URL('./terrain.worker.ts', import.meta.url), { type: 'module' })
+    } catch {
+      return resolve(undefined)
+    }
+    const fallback = () => finish()
+    const timer = setTimeout(fallback, 5000)
+    function finish(pixels?: TerrainPixels) {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', fallback)
+      worker.onmessage = worker.onerror = worker.onmessageerror = null
+      worker.terminate()
+      resolve(pixels)
+    }
+    signal.addEventListener('abort', fallback)
+    worker.onmessage = ({ data }: MessageEvent<TerrainPixels>) => {
+      if (data?.bed instanceof Uint8Array && data.bed.byteLength === groundBytes &&
+          data.joints instanceof Uint8Array && data.joints.byteLength === jointBytes) finish(data)
+      else fallback()
+    }
+    worker.onerror = event => {
+      event.preventDefault()
+      fallback()
+    }
+    worker.onmessageerror = fallback
+  })
+}
+
 export function terrain(
   scene: T.Scene,
   field: T.Texture,
@@ -26,10 +62,11 @@ export function terrain(
   branches: T.Texture,
   waterPool: WaterPool,
   season = () => baseline,
+  pixels?: TerrainPixels,
 ) {
   const crowns = crownAtlas()
-  const bed = groundRelief()
-  const joints = jointMap()
+  const bed = groundRelief(pixels?.bed)
+  const joints = jointMap(pixels?.joints)
   const ridges = ridgeMap()
   const pbr = createPbrTerrain()
   const fields = providers['./fields.ts']?.createTerrainFields()

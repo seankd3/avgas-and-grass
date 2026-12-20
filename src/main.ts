@@ -14,6 +14,7 @@ import { createEffects } from './fx'
 import { aircraft } from './aircraft'
 import { cockpitState } from './cockpit/interaction'
 import { landscape } from './world'
+import { prepareTerrainTextures } from './env/terrain'
 import { createDog } from './dog'
 import { createWildlife } from './wildlife'
 import { collisions } from './collision'
@@ -127,7 +128,16 @@ const worldLoadPromise = worldReady
       throw error
     })
   : Promise.resolve()
-const [renderer] = await Promise.all([rendererPromise, worldLoadPromise])
+// Only a cold surveyed world has a loading window to overlap. A hot swap
+// keeps its existing maps and never waits for a new worker.
+const [renderer, , terrainPixels] = await Promise.all([
+  rendererPromise,
+  worldLoadPromise,
+  !carried.scene && worldReady ? prepareTerrainTextures(graphics.signal) : undefined,
+]).catch(error => {
+  graphics.abort()
+  throw error
+})
 const keepWorld = !!carried.scene && carried.landscape === landscape && carried.collision !== undefined
 if (!keepWorld && carried.scene) release(carried.scene, carried.collision)
 const scene = keepWorld ? carried.scene! : new T.Scene(),
@@ -137,7 +147,9 @@ const postParam = queryParams.get('post') as PostQuality | null
 const baseQuality = qualityParam && qualityParam in quality ? quality[qualityParam] : defaultQuality
 const activeQuality =
   postParam && postParam in quality ? { ...baseQuality, post: postParam } : baseQuality
-const world = keepWorld ? carried.world! : landscape(scene, activeQuality.reflection, import.meta.env.DEV || detailedPerf, sceneColorFormat(renderer))
+const world = keepWorld ? carried.world! : landscape(
+  scene, activeQuality.reflection, import.meta.env.DEV || detailedPerf, sceneColorFormat(renderer), terrainPixels,
+)
 const keepAircraft = keepWorld && carried.aircraft === aircraft && !!carried.aircraftModel
 if (keepWorld && !keepAircraft && carried.aircraftModel) {
   carried.aircraftModel.root.removeFromParent()

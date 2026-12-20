@@ -3,6 +3,7 @@ import { blend, random } from '../land'
 
 const size = 1024
 const mask = size - 1
+export const groundBytes = size * size * 4 * 2
 
 // A periodic cloud of fine particles. Keep large changes in colour and
 // drainage in world space so there's no distinctive patch in the repeat.
@@ -58,10 +59,10 @@ function fines(rng: () => number) {
 // Two 2 m squares. RG are signed height differences, B combines relief
 // with diffuse value and contact shade, A is warm/cool mineral or litter
 // tint. Linear mip filtering averages slopes and colour together.
-export function groundRelief() {
+export function groundPixels() {
   const rng = random(24921)
   const count = size * size
-  const pixels = new Uint8ClampedArray(8 * count)
+  const pixels = new Uint8ClampedArray(groundBytes)
   const height = new Float32Array(count)
   const dust = fines(rng)
 
@@ -171,7 +172,11 @@ export function groundRelief() {
     scatter(gravel, layer)
     slopes(gravel, layer)
   }
-  const map = new T.DataArrayTexture(new Uint8Array(pixels.buffer), size, size, 2)
+  return new Uint8Array(pixels.buffer)
+}
+
+export function groundRelief(pixels = groundPixels()) {
+  const map = new T.DataArrayTexture(pixels, size, size, 2)
   map.wrapS = map.wrapT = T.RepeatWrapping
   // From the seat the footprint runs far along the runway but is narrow
   // across it. Preserve the cross-runway texture without a negative mip bias.

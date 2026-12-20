@@ -7,7 +7,7 @@ import { sceneReadiness } from './env/readiness'
 import { shoulders } from './env/shoulders'
 import { forest } from './env/forest'
 import { glacialRiver } from './env/river'
-import { terrain } from './env/terrain'
+import { terrain, type TerrainPixels } from './env/terrain'
 import { destinations } from './places/destinations'
 import { surfaceNoise, weather } from './env/weather'
 
@@ -20,6 +20,7 @@ export function landscape(
   reflectionWidth?: number,
   inspect = import.meta.env.DEV,
   internalFormat: T.PixelFormatGPU | null = null,
+  pixels?: TerrainPixels,
 ) {
   const obstacles: Obstacles = []
   const detail = surfaceNoise()
@@ -27,7 +28,7 @@ export function landscape(
   const trees = forest(scene, obstacles, altitude)
   const river = glacialRiver(scene, detail, altitude, false, reflectionWidth, internalFormat)
   let current: Season = baseline
-  const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current)
+  const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current, pixels)
   const places = destinations(scene, obstacles, (s: Strip) => light.system.stripWind?.(s) ?? light.system.wind)
   const wild = wilderness(scene, obstacles, places)
   const submerged = wild.sites.find(s => s.kind === 'lake')!

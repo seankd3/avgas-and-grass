@@ -171,6 +171,20 @@ it('keeps the assembled Cub batched with reachable controls', () => {
     const { x, y, z, w } = leftHub.value
     expect(rendered.distanceTo(new T.Vector3(x, y, z))).toBeLessThan(1e-6)
     expect(w).toBeGreaterThan(0)
+    // Between two physics ticks, compare the lit ground position with
+    // the axle actually drawn in world space, including suspension travel.
+    const end = model.root.quaternion.clone()
+    const start = end.clone().multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), 0.04))
+    const to = model.root.position.clone()
+    const from = to.clone().add(new T.Vector3(-0.1, 0.01, 0.25))
+    model.pose(p, panel, 0, true, false, root => {
+      root.position.lerpVectors(from, to, 0.4)
+      root.quaternion.slerpQuaternions(start, end, 0.4)
+    })
+    const projected = new T.Vector3().copy(leftHub.value).add(model.root.position)
+    expect(projected.distanceTo(axle.getWorldPosition(new T.Vector3()))).toBeLessThan(1e-6)
+    expect(model.root.position.distanceTo(to)).toBeGreaterThan(0.1)
+    expect(model.root.quaternion.angleTo(end)).toBeCloseTo(0.024, 6)
     model.root.removeFromParent()
     expect(leftHub.value.w).toBe(0)
     wx.dispose()

@@ -1794,6 +1794,12 @@ let callbackDelayMs = 0,
   cpuMs = 0 // time spent in frame() on the main thread, to tell CPU-bound from GPU-bound
 const prevRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() },
   physRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() }
+// Interpolate once, before the gear and lights read the rendered orientation.
+function interpolateRoot(root: T.Group) {
+  const a = clamp(lag / step)
+  root.position.lerpVectors(prevRoot.position, physRoot.position, a)
+  root.quaternion.slerpQuaternions(prevRoot.quaternion, physRoot.quaternion, a)
+}
 let last = performance.now(),
   hudTimer = 0
 // The sound follows the systems' engine: its rpm, firing, starter and warmth.
@@ -1905,16 +1911,9 @@ function frame(now: number) {
     stageLock.holdPlane(p)
     aircraftModel.place(p)
   }
-  aircraftModel.pose(p, systems.read, modal ? 0 : dt, mode === 'flight', cockpit)
+  const draw = interpolate && mode === 'flight' && !modal ? interpolateRoot : undefined
+  aircraftModel.pose(p, systems.read, modal ? 0 : dt, mode === 'flight', cockpit, draw)
   systems.pose()
-  // Physics runs in fixed 120 Hz steps, and a frame can hold 2 or 4 of them. Draw the airplane
-  // between its last two physics states so its motion on screen is even every frame.
-  if (interpolate && mode === 'flight' && !modal) {
-    const root = aircraftModel.root
-    const a = clamp(lag / step)
-    root.position.lerpVectors(prevRoot.position, physRoot.position, a)
-    root.quaternion.slerpQuaternions(prevRoot.quaternion, physRoot.quaternion, a)
-  }
   const seated = mode === 'flight' && cockpit
   // ── Career routing: the GPS, the chart and arrival follow the work in hand (career.leg). ──
   const leg = practice ? undefined : career.leg(p.x, p.z)

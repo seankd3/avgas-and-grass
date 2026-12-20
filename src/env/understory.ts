@@ -122,8 +122,13 @@ export function understory(branches: T.Texture, shadows: T.Texture, scene?: T.Sc
     const ray = cameraPosition.sub(vWPos)
     const dist = length(ray)
     const view = ray.div(max(float(0.001), dist))
-    const dx = dFdx(vWPos), dy = dFdy(vWPos)
-    const du = dFdx(vUv), dv = dFdy(vUv)
+    // Pin both footprints before the card/solid split and alpha discard.
+    // Leaving them as lazy expressions puts derivatives inside those branches.
+    const dx = vec3(0).toVar(), dy = vec3(0).toVar(), footprintUV = vec4(0).toVar()
+    dx.assign(dFdx(vWPos))
+    dy.assign(dFdy(vWPos))
+    footprintUV.assign(vec4(dFdx(vUv), dFdy(vUv)))
+    const du = footprintUV.xy, dv = footprintUV.zw
     const cloud = wx ? wx.cloudDirect(vWPos) : float(1)
     If(vUv.x.greaterThan(0), () => {
       const spray = branchTex.sample(vec2(vUv.x, min(vUv.y, float(0.49)))).grad(du, dv)
@@ -218,6 +223,29 @@ export function understory(branches: T.Texture, shadows: T.Texture, scene?: T.Sc
             const exposed = smoothstep(0.43, 0.78, fiber.b.add(face.y.mul(0.11)))
             const wood = mix(vec3(0.68, 0.41, 0.25), vec3(1.56, 1.34, 1.12), exposed)
             rgb.mulAssign(mix(vec3(1), wood, fade))
+            If(dist.lessThan(9), () => {
+              // U runs along the bole. Recover the tangent at constant U,
+              // reversing it on the folded side of the bark and letting
+              // relief vanish where the two sides meet at the crown.
+              const across = dy.mul(du.x).sub(dx.mul(dv.x))
+              const span = max(float(1e-9), length(across))
+              const turn = clamp(du.x.mul(dv.y).sub(du.y.mul(dv.x)).div(span), float(-1), float(1))
+              const detail = float(1).sub(smoothstep(3, 9, dist))
+                .mul(float(1).sub(smoothstep(0.0015, 0.005, max(length(dx), length(dy)))))
+              // Surface noise already carries height gradients in RG and
+              // fine grain in A. Use both without another texture read.
+              const slope = fiber.g.sub(0.5).mul(1.22).add(line.g.sub(0.5).mul(0.65))
+              face.assign(normalize(face.sub(across.mul(turn.mul(slope).mul(detail).div(span)))))
+              // Light the lip on one side of a check and shade the other.
+              // Darkening a whole contour would outline each flake in ink.
+              const rind = line.b.sub(0.39).add(fiber.r.sub(0.5).mul(0.07))
+              const edge = float(1).sub(smoothstep(0.008, 0.048, abs(rind)))
+              const lip = clamp(line.g.sub(0.5).mul(5.8).sub(0.09), float(-0.52), float(0.3))
+              const fleck = fiber.a.sub(0.5).mul(0.46).add(line.r.sub(0.5).mul(0.35))
+              grain.mulAssign(float(1).add(fleck.add(edge.mul(lip)).mul(detail)))
+              const worn = mix(vec3(1.09, 0.95, 0.87), vec3(1.03, 1.03, 1.18), smoothstep(-0.04, 0.07, rind))
+              rgb.mulAssign(mix(vec3(1), worn, detail))
+            })
           })
         })
 

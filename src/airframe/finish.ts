@@ -27,6 +27,22 @@ function outdoors() {
     c.fillStyle = '#292e22'
     c.fillRect(i, 121 + Math.sin(17 * a) * 2 - rand() * 5, 1, 13 + rand() * 7)
   }
+  // Uneven banks of reflected sky leave a travelling highlight on turned
+  // hardware instead of a uniform white stripe all the way round the hub.
+  for (let i = 0; i < 24; i++) {
+    const x = rand() * 512, y = 45 + rand() * 55, r = 11 + rand() * 47
+    for (const dx of [-512, 0, 512]) {
+      c.save()
+      c.translate(x + dx, y)
+      c.scale(1, 0.29)
+      const cloud = c.createRadialGradient(0, 0, 0, 0, 0, r)
+      cloud.addColorStop(0, i % 3 ? '#fffdf2c0' : '#4c607e80')
+      cloud.addColorStop(1, '#ffffff00')
+      c.fillStyle = cloud
+      c.fillRect(-r, -r, r * 2, r * 2)
+      c.restore()
+    }
+  }
   const map = texture(c)
   map.mapping = T.EquirectangularReflectionMapping
   return map
@@ -72,6 +88,15 @@ function surface(size: number, height: (x: number, y: number) => number, gloss: 
   const roughness = new T.CanvasTexture(c.canvas)
   roughness.wrapS = roughness.wrapT = T.RepeatWrapping
   return { roughness, normal: normalMapFromCanvas(c, strength, true) }
+}
+
+// Start part-specific normal bakes with the same paint tooth between
+// fasteners, stitching and edge tapes. The source is surface()'s RG tile.
+export function baseRelief(paint: T.MeshStandardMaterial, width: number, height = width) {
+  const c = canvas(width, height)
+  c.fillStyle = c.createPattern(paint.roughnessMap!.image as HTMLCanvasElement, 'repeat')!
+  c.fillRect(0, 0, width, height)
+  return c
 }
 
 // Enamel on formed metal: a fine orange peel under a hard clearcoat. Gloss
@@ -153,16 +178,25 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
   linen.clearcoatRoughnessMap = null
   linen.normalMap = cloth.normal
   linen.normalScale = new T.Vector2(1, 1)
+  // Exterior fittings see the same sky as the enamel. Preserve the cabin's
+  // warm window reflections on the cockpit controls and the inside glass.
+  const metal = fogged(cabin.metal), rim = fogged(cabin.rim), glass = fogged(cabin.glass)
+  metal.envMap = rim.envMap = glass.envMap = envMap
+  metal.color.setHex(0xc8c7c1)
+  metal.roughness = 0.51
+  metal.envMapIntensity = 0.97
+  rim.envMapIntensity = 0.86
+  glass.envMapIntensity = 0.74
   return {
     ...cabin,
     // Separate exterior hardware from interior panel/controls so cockpit materials
     // skip wxIntegrate while struts, gear, tires, glazing and engine still fog in exterior views.
-    metal: fogged(cabin.metal),
-    rim: fogged(cabin.rim),
+    metal,
+    rim,
     seal: fogged(cabin.seal),
     rubber: fogged(cabin.rubber),
     red: fogged(cabin.red),
-    glass: fogged(cabin.glass),
+    glass,
     linen,
     yellow: enamel,
   }

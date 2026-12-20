@@ -415,20 +415,24 @@ function wornSteel(chipped = false) {
     c.fillRect(0, 0, rng() * 2, rng() ** 4 * 13)
     c.restore()
   }
-  if (!chipped) return texture(c)
-  for (let i = 0; i < 66; i++) {
+  if (!chipped) return c
+  // Worn primer around a smaller core of exposed metal, mostly near the
+  // welded ends. Drag marks follow the length of the tube.
+  for (let i = 0; i < 58; i++) {
     const x = rng() * 128,
-      y = rng() * 512
-    for (let j = 0; j < 10; j++) {
-      const u = x + rng() * 7,
+      y = 256 + (i % 2 ? 1 : -1) * 256 * Math.sqrt(rng())
+    c.fillStyle = '#d2c19755'
+    c.fillRect(x, y, 1.3, 4 + rng() ** 3 * 25)
+    for (let j = 0; j < 7; j++) {
+      const u = x + rng() * 5,
         v = y + rng() * 9
-      c.fillStyle = '#281e12bc'
-      c.fillRect(u - 1, v, 3, 1.5)
-      c.fillStyle = '#d7cfb9cb'
-      c.fillRect(u, v, 2, 1)
+      c.fillStyle = '#503a22bc'
+      c.fillRect(u - 0.8, v - 0.5, 2.8, 2.4)
+      c.fillStyle = '#d7cfb9bf'
+      c.fillRect(u, v, 1.6, 1.3)
     }
   }
-  return texture(c)
+  return c
 }
 
 export function materials() {
@@ -484,11 +488,16 @@ export function materials() {
   linen.normalScale = new T.Vector2(0.8, 0.8)
   const tube = paint(0xffffff)
   tube.fog = true
-  tube.map = wornSteel()
+  tube.map = texture(wornSteel())
   // Keep the engine exhaust finish separate from the chipped cabin enamel.
   const frame = tube.clone()
   frame.fog = false
-  frame.map = wornSteel(true)
+  const enamel = wornSteel(true)
+  frame.map = texture(enamel)
+  frame.normalMap = normalMapFromCanvas(enamel, -0.43)
+  frame.metalness = 0.1
+  frame.clearcoatRoughness = 0.22
+  frame.envMapIntensity = 0.94
   const seat = vinyl(0x985d42)
   seat.map = lining(true)
   const fabric = finish(0xb29972, 1)

@@ -240,6 +240,17 @@ function checkDoors(model: ReturnType<typeof aircraft>, p: Plane) {
   }
   const skinRef = probeHit(new T.Vector3(0.43, 0, 0), batches)
   expect(skinRef, 'lower door skin instance').toBeDefined()
+  // The door and the fixed fuselage share the livery batch. The old UV
+  // projection extended beyond the top of the map over the turtledeck.
+  const skin = skinRef!.object as T.BatchedMesh
+  const uv = skin.geometry.getAttribute('uv')
+  const bounds = new T.Box2(), point = new T.Vector2()
+  for (let i = 0; i < uv.count; i++) bounds.expandByPoint(point.set(uv.getX(i), uv.getY(i)))
+  expect(bounds.min.x).toBeGreaterThan(0)
+  expect(bounds.min.y).toBeGreaterThan(0)
+  expect(bounds.max.x).toBeLessThan(1)
+  expect(bounds.max.y).toBeLessThan(1)
+  expect(bounds.max.y).toBeGreaterThan(0.95)
   const nonSkinBatches = batches.filter((b) => b !== skinRef!.object)
   const doorParts = (
     [

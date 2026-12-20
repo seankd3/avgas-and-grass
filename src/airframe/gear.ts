@@ -38,12 +38,24 @@ function casing(set: Wheels, m: Finishes) {
       c.fillRect(x + rng() ** 2 * 37, y + (rng() - 0.5) * 23, 1 + rng() * 4, rng() * 2)
     }
   }
-  // The shoulder has a moulded bead and a dry, dusty parting line.
-  for (const y of [38, 43, 85, 171, 213, 218]) {
-    c.fillStyle = '#14100d66'
-    c.fillRect(0, y, 1024, 2)
-    c.fillStyle = '#bfa88b54'
-    c.fillRect(0, y - 1, 1024, 1)
+  // Moulded ridges at profile stations 4, 5 and 8. Baking them into the
+  // tyre keeps them attached when the loaded sidewall bulges at the ground.
+  const finish = canvas(32, 256)
+  const rubber = finish.createLinearGradient(0, 0, 0, 256)
+  for (const [t, g] of [[0, 210], [0.23, 165], [0.36, 217], [0.5, 193], [0.64, 217], [0.77, 165], [1, 210]])
+    rubber.addColorStop(t, `rgb(0,${g},0)`)
+  finish.fillStyle = rubber
+  finish.fillRect(0, 0, 32, 256)
+  for (const edge of [-1, 1]) {
+    for (const station of [4, 5, 8]) {
+      const y = 128 + edge * (13 - station) * 256 / 26
+      c.fillStyle = '#100e0cc9'
+      c.fillRect(0, y - 1.5, 1024, 3)
+      c.fillStyle = '#968a78cf'
+      c.fillRect(0, y - 0.8, 1024, 1.25)
+      finish.fillStyle = '#008400'
+      finish.fillRect(0, y - 1, 32, 2)
+    }
   }
   for (let i = 0; i < 1100; i++) {
     c.fillStyle = i % 2 ? '#bf9a6d88' : '#7c563c77'
@@ -101,7 +113,8 @@ function casing(set: Wheels, m: Finishes) {
   material.color.setHex(0xf6f3eb)
   material.map = texture(c)
   material.map.wrapS = T.RepeatWrapping
-  material.normalMap = normalMapFromCanvas(c, 0.7, true, undefined, -1)
+  material.roughnessMap = new T.CanvasTexture(finish.canvas)
+  material.normalMap = normalMapFromCanvas(c, 1.03, true, undefined, -1)
   material.normalScale = new T.Vector2(1, 1)
   return material
 }
@@ -207,22 +220,10 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
     const hubs: T.Group[] = []
     const tire = casing(set, m)
     const patches: ReturnType<typeof contactPatch>[] = []
-    const r = tires[set].radius,
-      w = tires[set].width / 2
+    const r = tires[set].radius
     for (const s of [-1, 1]) {
       const hub = group(pair, s * track)
       hubs.push(hub)
-      for (const f of [0.56, 0.607, 0.807]) {
-        const ring = mesh(
-          hub,
-          new T.TorusGeometry(f * r, 0.0027, 5, 48),
-          m.rubber,
-          s * w * (f > 0.79 ? 0.947 : f < 0.59 ? 0.963 : 0.987),
-          0,
-          0,
-        )
-        ring.rotation.y = Math.PI / 2
-      }
       if (set === 'Standard')
         for (let i = -2; i <= 2; i++)
           mesh(
@@ -234,13 +235,25 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
             0,
           ).rotation.y = Math.PI / 2
       rod(hub, m.metal, [-0.091, 0, 0], [0.091, 0, 0], 0.102, 0.102, 32)
-      rod(hub, m.rim, [s * 0.092, 0, 0], [s * 0.098, 0, 0], 0.082, 0.083, 32)
-      rod(hub, m.metal, [s * 0.099, 0, 0], [s * 0.123, 0, 0], 0.052, 0.036, 20)
+      // Split rim, dished cover and spindle nut. Seat every fitting on the
+      // preceding face so the stack stays closed at grazing angles.
+      const axis = (x: number) => [s * x, 0, 0]
+      rod(hub, m.rim, axis(0.09), axis(0.098), 0.084, 0.081, 32)
+      rod(hub, m.metal, axis(0.097), axis(0.12), 0.052, 0.036, 24)
+      rod(hub, m.rim, axis(0.119), axis(0.123), 0.029, 0.027, 16)
+      rod(hub, m.metal, axis(0.122), axis(0.13), 0.021, 0.02, 6)
+      rod(hub, m.rim, axis(0.129), axis(0.133), 0.011, 0.009, 12)
       for (let i = 0; i < 6; i++) {
         const y = 0.065 * Math.sin((i * Math.PI) / 3),
           z = 0.065 * Math.cos((i * Math.PI) / 3)
-        rod(hub, m.metal, [s * 0.098, y, z], [s * 0.11, y, z], 0.008, 0.008, 6)
+        rod(hub, m.metal, [s * 0.097, y, z], [s * 0.101, y, z], 0.012, 0.011, 10)
+        rod(hub, m.metal, [s * 0.101, y, z], [s * 0.11, y, z], 0.008, 0.008, 6)
       }
+      // Capped valve stem between two bolt heads, tilted clear of the bead.
+      const valve = (t: number) => [s * (0.097 + t), 0.067 - 0.31 * t, 0]
+      rod(hub, m.rubber, valve(0), valve(0.01), 0.009, 0.005, 8)
+      rod(hub, m.metal, valve(0.01), valve(0.026), 0.0045, 0.0045, 8)
+      rod(hub, m.rim, valve(0.026), valve(0.036), 0.006, 0.005, 8)
       bake(hub, true)
       const surface = mainCasing(set)
       mesh(hub, surface, tire)

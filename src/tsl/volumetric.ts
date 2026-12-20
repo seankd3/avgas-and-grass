@@ -137,33 +137,33 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
     return out
   })
 
-  // Upgraded multi-scatter cumulus raymarch: returns vec4(scatter.rgb, trans) and writes hitT via struct/var
+  // March only the visible interval. Filter each octave by the distance
+  // between samples, including when a ridge cuts a ray short.
   const marchCumulus = Fn(([d, start, end, mu, horizon, limit]: [Vec3Node, FloatNode, FloatNode, FloatNode, Vec3Node, FloatNode]) => {
     const scatter = vec3(0).toVar()
     const trans = float(1).toVar()
     If(deck.z.greaterThan(float(0.001)), () => {
-      const spanLen = end.sub(start)
-      const steps = mix(float(12), float(22), smoothstep(float(660), float(2400), spanLen))
+      const marchEnd = min(end, limit)
+      const spanLen = marchEnd.sub(start)
+      const steps = mix(float(12), float(28), smoothstep(float(660), float(6200), spanLen))
       const stride = spanLen.div(steps)
-      const lod = log2(max(float(1), spanLen.div(16)).div(64))
+      const lod = log2(max(float(1), stride).div(74)).add(smoothstep(float(140), float(480), stride).mul(0.62))
       const g = fract(ign(screenCoordinate.xy).add(jitter))
-      const j = float(0.5).add(mix(float(0.42), float(1), smoothstep(float(590), float(1020), spanLen)).mul(g.sub(0.5)))
+      const j = float(0.5).add(mix(float(0.38), float(0.8), smoothstep(float(590), float(1420), spanLen)).mul(g.sub(0.5)))
       const eye = vec3(camPos.x.sub(drift.x), camPos.y.sub(deck.x), camPos.z.sub(drift.y))
       // Dual-lobe silver lining: tight forward Henyey-Greenstein rim + warm wrap
       const silverLining = pow(mu, float(12)).mul(1.15).add(pow(mu, float(4)).mul(0.22))
       const shade = haze.w
       const organized = wxOrganization()
 
-      Loop(22, ({ i }) => {
+      Loop(28, ({ i }) => {
         const fi = i.toFloat()
-        If(fi.add(j).greaterThanEqual(steps), () => { Break() })
         const nearT = start.add(fi.mul(stride))
-        If(nearT.greaterThanEqual(limit), () => { Break() })
-        const width = min(stride, limit.sub(nearT))
+        If(nearT.greaterThanEqual(marchEnd), () => { Break() })
+        const width = min(stride, marchEnd.sub(nearT))
         const t = nearT.add(j.mul(width))
         const at = eye.add(d.mul(t))
         const h = clamp(at.y.div(deck.y), float(0), float(1))
-        const p = at.div(4740)
         const coverage = wxCoverage(at.xz, max(float(0.5), lod.add(1.45)), organized)
         const core = smoothstep(float(0.57), float(0.73), coverage)
         const erode = mix(float(0.5), float(0.26), core)
@@ -173,38 +173,47 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
           .sub(float(0.16).mul(float(1).sub(core)).mul(h))
         If(fieldBase.lessThan(nWeight.add(erode).add(0.13).mul(-0.46)), () => { Continue() })
 
-        const n = billows(p, max(float(0), lod.sub(0.78)))
+        // Shear lobes in an oblique slice of the weather field. Erode
+        // the last wisps more finely than the sunlit body of a cloud.
+        const eddy = at.xz.add(vec2(0.63, -0.47).mul(at.y))
+        const twist = fieldTex.sample(eddy.div(1350)).level(max(float(0.5), lod.add(2))).b.sub(0.5)
+        const p = at.div(4740).add(vec3(0.12, -0.055, 0.08).mul(twist))
+        const n = billows(p, max(float(0), lod.sub(1.35)))
         const coarse = fieldBase.add(nWeight.mul(n.sub(0.54)))
         If(coarse.lessThan(erode.add(0.13).mul(-0.46)), () => { Continue() })
 
         const q = vec3(p.z, p.x, p.y).mul(3.17).add(vec3(0.17, 0.39, 0.58))
-        const detail = billows(q, max(float(0), lod.add(0.63)))
+        const detail = billows(q, max(float(0), lod.sub(0.24)))
         const withDetail = coarse.add(erode.mul(detail.sub(0.54)))
         If(withDetail.lessThan(float(-0.0598)), () => { Continue() })
 
-        const curl = billows(vec3(q.y, q.z, q.x).mul(3.64), clamp(lod.add(1.92), float(0), float(4)))
+        const curl = billows(vec3(q.y, q.z, q.x).mul(3.64), clamp(lod.add(0.84), float(0), float(4)))
         const rawDensity = withDetail.add(curl.sub(0.54).mul(0.13))
+        If(rawDensity.lessThanEqual(float(0)), () => { Continue() })
+        const fringe = fieldTex.sample(eddy.yx.div(392)).level(max(float(0.5), lod.add(3))).b
         const verticalMask = smoothstep(float(0), mix(float(0.11), float(0.035), core), h)
           .mul(float(1).sub(smoothstep(mix(float(0.58), float(0.8), core), float(1), h)))
-        const density = rawDensity.mul(verticalMask)
+        const density = rawDensity.sub(max(float(0), float(0.56).sub(fringe)).mul(0.52)).mul(verticalMask)
 
         If(density.greaterThan(float(0)), () => {
-          // Two-step sun self-shadow (near lobe + macro crown) + Beer-Powder soft edge lift
-          const towardsNear = billows(p.add(sun.mul(0.045)), max(float(0), lod.sub(0.78)))
-          const towardsFar = billows(p.add(sun.mul(0.11)), max(float(0), lod.add(0.25)))
-          const sunOcclusion = n.sub(towardsNear).mul(0.85).add(n.sub(towardsFar).mul(0.32))
-          const powder = float(1).sub(exp(density.mul(-9))).mul(0.28).add(0.72)
-          const direct = clamp(
-            float(0.34).add(sunOcclusion).add(h.mul(0.52)).sub(density.mul(0.72)).add(detail.sub(0.5).mul(0.26)),
-            float(0),
-            float(1),
-          ).mul(powder)
-          const under = float(1).sub(smoothstep(float(0), float(0.3), h))
-          const baseCol = mix(vec3(0.22, 0.30, 0.44).mul(float(1).sub(under.mul(core).mul(0.2))), air.mul(0.44), shade)
-          const litCol = mix(vec3(1.28, 1.03, 0.80), air.mul(1.24), shade)
-          const col = mix(baseCol, litCol, direct.mul(float(1).sub(under.mul(0.42))))
-            .add(vec3(1.0, 0.69, 0.37).mul(silverLining).mul(exp(density.mul(-5.5))).mul(float(1).sub(shade)))
-          const opacity = float(1).sub(exp(density.negate().mul(width).mul(mix(float(0.03), float(0.047), core))))
+          // Probe the same two octaves towards the sun. A thin edge
+          // transmits light unless another lobe sits above it.
+          const reach = min(float(280), float(1).sub(h).mul(deck.y).div(max(float(0.14), sun.y)))
+          const beam = sun.mul(reach.div(4740))
+          const closeN = billows(p.add(beam.mul(0.27)), max(float(0), lod.sub(1.35)))
+          const closeD = billows(q.add(beam.zxy.mul(0.856)), max(float(0), lod.sub(0.24)))
+          const farN = billows(p.add(beam), max(float(0.6), lod.sub(0.5)))
+          const nearMass = max(float(0), fieldBase.add(nWeight.mul(closeN.sub(0.54))).add(erode.mul(closeD.sub(0.54))))
+          const farMass = max(float(0), fieldBase.add(nWeight.mul(farN.sub(0.54))).sub(0.08))
+          const direct = exp(reach.negate().mul(nearMass.mul(0.027).add(farMass.mul(0.015))))
+          const rim = exp(density.mul(-9)).mul(direct)
+          const under = float(1).sub(smoothstep(float(0), float(0.45), h)).mul(core)
+          const baseCol = mix(vec3(0.18, 0.245, 0.36).mul(float(1).add(h.mul(0.6)).sub(under.mul(0.28))), air.mul(0.53), shade)
+          const litCol = mix(vec3(1.42, 1.22, 1.01), air.mul(1.24), shade)
+          const col = mix(baseCol, litCol, direct.mul(float(0.8).add(h.mul(0.2)).sub(under.mul(0.38))))
+            .add(vec3(1.0, 0.78, 0.56).mul(silverLining).mul(float(0.22).add(rim.mul(1.85))).mul(float(1).sub(shade)))
+          const fade = float(1).sub(smoothstep(float(12500), float(25300), t))
+          const opacity = float(1).sub(exp(density.negate().mul(width).mul(mix(float(0.03), float(0.047), core)).mul(fade)))
           const hazeMix = smoothstep(float(2600), float(22500), t)
           const w = trans.mul(opacity)
           scatter.addAssign(w.mul(mix(col, mix(horizon, air, shade), hazeMix)))

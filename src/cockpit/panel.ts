@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { box, group, mesh, rod, sphere } from '../shapes'
+import { box, group, mesh, rod } from '../shapes'
 import { loft } from '../airframe/skin'
 import { centers, gauges } from '../gauges'
 import { random } from '../land'
@@ -30,6 +30,8 @@ const edge = [
 // Ivory screen print and dull black crinkle paint. Only the needles, the gloves
 // and the operating hardware stand out against it.
 const ivory = '#e4d9bd'
+const flange = 0.054
+const screwOffset = 0.046
 
 function fascia() {
   const c = canvas(2048, 736)
@@ -37,16 +39,23 @@ function fascia() {
   const rng = random(525)
   const scale = 1024 / width
   c.translate(512, top * scale)
+  const finish = canvas(1024, 368)
+  finish.translate(512, top * scale)
+  finish.fillStyle = '#bcbcbc'
+  finish.fillRect(-512, -88, 1024, 368)
   const shade = c.createLinearGradient(0, -70, 0, 270)
-  shade.addColorStop(0, '#171817')
-  shade.addColorStop(0.12, '#272927')
-  shade.addColorStop(0.57, '#232523')
-  shade.addColorStop(1, '#1a1b1a')
+  shade.addColorStop(0, '#202120')
+  shade.addColorStop(0.12, '#414440')
+  shade.addColorStop(0.57, '#383a38')
+  shade.addColorStop(1, '#232421')
   c.fillStyle = shade
   c.fillRect(-512, -88, 1024, 368)
   for (let i = 0; i < 9000; i++) {
+    const x = rng() * 1024 - 512, y = rng() * 368 - 88
     c.fillStyle = i % 2 ? '#ffffff0c' : '#0000001c'
-    c.fillRect(rng() * 1024 - 512, rng() * 368 - 72, rng() * 2, 1)
+    c.fillRect(x, y, rng() * 2, 1)
+    finish.fillStyle = i % 2 ? '#ffffff70' : '#00000033'
+    finish.fillRect(x, y, 2, 1)
   }
   // Rubbed-through paint and bare aluminium only along the folded edges.
   for (let i = 0; i < 320; i++) {
@@ -81,22 +90,14 @@ function fascia() {
   }
   for (const center of centers) {
     const x = center * scale
-    const ao = c.createRadialGradient(x, 4, 58, x, 4, 86)
-    ao.addColorStop(0, '#020303f2')
-    ao.addColorStop(1, '#03030300')
-    c.fillStyle = ao
-    c.fillRect(x - 86, -82, 172, 172)
-    // The chamfered lip of each dial well catches the sky on its upper edge.
-    const r = 0.0565 * scale
-    const lip = c.createLinearGradient(x, -r, x, r)
-    lip.addColorStop(0, '#8a877b66')
-    lip.addColorStop(0.45, '#3a3a3522')
-    lip.addColorStop(1, '#00000088')
-    c.strokeStyle = lip
-    c.lineWidth = 2.2
-    c.beginPath()
-    c.arc(x, 0, r, 0, 2 * Math.PI)
-    c.stroke()
+    // The shallow square mounting plate traps dirt along its lower edge.
+    for (let i = 8; i > 0; i--) {
+      const r = flange * scale + i
+      c.fillStyle = '#0908042a'
+      c.beginPath()
+      c.roundRect(x - r, 2 - r, 2 * r, 2 * r, 11 + i)
+      c.fill()
+    }
   }
   // Contact under the panel hardware stays in the fascia texture, even
   // when a few millimetres round a collar fit inside a single shadow texel.
@@ -104,14 +105,19 @@ function fascia() {
     const u = x * scale,
       v = -y * scale,
       r = radius * scale
+    // Polished halo from a pilot's fingertips. The contact shadow stays
+    // fixed, while the slick patch picks up the actual cabin reflections.
+    const rub = finish.createRadialGradient(u, v, r, u, v + 9, r + 26)
+    rub.addColorStop(0, '#505050')
+    rub.addColorStop(1, '#50505000')
+    finish.fillStyle = rub
+    finish.fillRect(u - r - 26, v - r - 26, 2 * r + 52, 2 * r + 61)
     const ao = c.createRadialGradient(u, v, r * 0.74, u, v, r + 9)
     ao.addColorStop(0, '#050403c4')
     ao.addColorStop(1, '#06050300')
     c.fillStyle = ao
     c.fillRect(u - r - 9, v - r - 9, 2 * r + 18, 2 * r + 18)
   }
-  for (const x of centers)
-    for (const s of [-1, 1]) for (const t of [-1, 1]) contact(x + s * 0.046, t * 0.046, 0.0046)
   for (const side of [-1, 1]) {
     contact(side * 0.326, -0.116, 0.022)
     contact(side * 0.304, -0.183, 0.016)
@@ -171,7 +177,7 @@ function fascia() {
   const uv = geometry.getAttribute('uv')
   for (let i = 0; i < uv.count; i++)
     uv.setXY(i, uv.getX(i) / width + 0.5, 1 - ((top - uv.getY(i)) * scale) / 368)
-  return { geometry, map: texture(c) }
+  return { geometry, map: texture(c), roughnessMap: new T.CanvasTexture(finish.canvas) }
 }
 
 // Wrinkle-finish paint: a tiling relief of small ridges, a few millimetres
@@ -208,7 +214,7 @@ function crinkle() {
       }
     }
   }
-  return normalMapFromCanvas(c, 0.35, true, [width / 0.036, height / 0.036])
+  return normalMapFromCanvas(c, 0.55, true, [width / 0.078, height / 0.078])
 }
 
 function compass(parent: T.Group, fixed: T.Group, m: Finishes, label: Placard) {
@@ -272,6 +278,42 @@ function knurl(part: T.Group, paint: T.Material, z: number, length: number, base
   grip.geometry.computeVertexNormals()
 }
 
+// Turned profiles run from the panel out toward the pilot, then in toward
+// the bore. The different slopes pick up the skylight as the head moves.
+function turned(section: [number, number][], segments: number) {
+  return new T.LatheGeometry(section.map(([r, z]) => new T.Vector2(r, z)), segments).rotateX(Math.PI / 2)
+}
+
+function mountInstruments(front: T.Group, m: Finishes) {
+  const a = flange - 0.001, b = screwOffset
+  const plate = new T.Shape()
+  plate.moveTo(-b, a)
+  plate.lineTo(b, a).quadraticCurveTo(a, a, a, b)
+  plate.lineTo(a, -b).quadraticCurveTo(a, -a, b, -a)
+  plate.lineTo(-b, -a).quadraticCurveTo(-a, -a, -a, -b)
+  plate.lineTo(-a, b).quadraticCurveTo(-a, a, -b, a)
+  // The seal in gauges.ts covers the centre. Keep the plate behind the
+  // face, and the retaining lip clear of the scale and setting knobs.
+  const mount = new T.ExtrudeGeometry(plate, {
+    curveSegments: 2, depth: 0.0016, bevelSegments: 1, bevelSize: 0.001, bevelThickness: 0.0008,
+  })
+  const bezel = turned([
+    [0.056, 0.003], [0.056, 0.006], [0.0535, 0.008],
+    [0.053, 0.0128], [0.0515, 0.0145], [0.048, 0.0145],
+    [0.0465, 0.013], [0.0465, 0.011],
+  ], 48)
+  const screw = turned([[0.0047, 0.0034], [0.0045, 0.0046], [0.0034, 0.0053], [0, 0.0055]], 10)
+  for (const x of centers) {
+    mesh(front, mount, m.rim, x, 0, 0.001)
+    mesh(front, bezel, m.rim, x)
+    for (const s of [-1, 1]) for (const t of [-1, 1]) {
+      const u = x + s * b, v = t * b
+      mesh(front, screw, m.metal, u, v)
+      box(front, m.seal, u, v, 0.0055, 0.007, 0.0014, 0.0004).rotation.z = u * 150 + v * 17
+    }
+  }
+}
+
 export function instrumentPanel(
   parent: T.Group,
   fixed: T.Group,
@@ -284,39 +326,25 @@ export function instrumentPanel(
   const front = group(fixed)
   front.position.copy(panel.position)
   front.rotation.copy(panel.rotation)
-  const { geometry, map } = fascia()
+  const { geometry, map, roughnessMap } = fascia()
   mesh(
     front,
     geometry,
     new T.MeshStandardMaterial({
       map,
-      roughnessMap: m.tube.roughnessMap,
+      roughnessMap,
       roughness: 1,
       metalness: 0,
       normalMap: crinkle(),
-      normalScale: new T.Vector2(0.35, 0.35),
+      normalScale: new T.Vector2(0.68, 0.68),
       envMap: m.tube.envMap,
-      envMapIntensity: 0.4,
+      envMapIntensity: 0.76,
       fog: false,
     }),
   )
   const update = gauges(panel, front, m)
-  // A machined rebate around the existing lens. Its inner edge stays
-  // outside the 46 mm dial radius, including the two setting knobs.
-  const rebate = [
-    [0.056, 0.001], [0.055, 0.008], [0.052, 0.0145],
-    [0.048, 0.0145], [0.0465, 0.013], [0.0465, 0.011],
-  ].map(([radius, depth]) => new T.Vector2(radius, depth))
-  for (const x of centers)
-    mesh(front, new T.LatheGeometry(rebate, 48).rotateX(Math.PI / 2), m.rim, x)
+  mountInstruments(front, m)
   const direction = compass(parent, fixed, m, label)
-  // Black-oxide instrument screws stay quieter than the needles they hold.
-  const screw = (x: number, y: number) => {
-    rod(front, m.rim, [x, y, 0], [x, y, 0.0024], 0.0046, 0.0036, 10)
-    box(front, m.seal, x, y, 0.0026, 0.006, 0.0013, 0.0006).rotation.z = x * 150 + y * 17
-  }
-  for (const x of centers)
-    for (const s of [-1, 1]) for (const t of [-1, 1]) screw(x + s * 0.046, t * 0.046)
   // Key switch: the panel's one polished, thumb-worn ring around a red key.
   // The key turns clockwise OFF, R, L, BOTH and springs back from START.
   const [kx, ky] = ignition
@@ -406,7 +434,7 @@ export function instrumentPanel(
   mesh(
     front,
     new T.PlaneGeometry(0.55, 0.05),
-    new T.MeshStandardMaterial({ map: texture(fuses), fog: false }),
+    new T.MeshStandardMaterial({ map: texture(fuses), envMap: m.tube.envMap, envMapIntensity: 0.54, fog: false }),
     0,
     -0.177,
     0.0065,
@@ -425,10 +453,17 @@ export function instrumentPanel(
     4: 'strobe',
     5: 'pitotHeat',
   } as const
+  const washer = turned([
+    [0.013, 0], [0.013, 0.0028], [0.0122, 0.0036], [0.008, 0.0036],
+  ], 20)
+  const socket = turned([
+    [0.007, 0.0105], [0.0065, 0.012], [0.005, 0.012], [0.004, 0.011],
+  ], 16)
   for (const i of [-5, -4, -3, 3, 4, 5] as const) {
     const x = i * 0.0495
-    rod(front, m.rim, [x, -0.113, 0], [x, -0.113, 0.005], 0.013)
-    rod(front, m.metal, [x, -0.113, 0.005], [x, -0.113, 0.011], 0.01, 0.009, 6)
+    mesh(front, washer, m.rim, x, -0.113)
+    rod(front, m.metal, [x, -0.113, 0.0035], [x, -0.113, 0.011], 0.0105, 0.009, 6).rotateY(i * 0.37)
+    mesh(front, socket, m.seal, x, -0.113)
     for (const sign of [-1, 1])
       rod(
         front,
@@ -442,7 +477,7 @@ export function instrumentPanel(
     const key = switches[i]
     const toggle = group(panel, x, -0.113, 0.01)
     rod(toggle, m.metal, [0, 0, 0], [0, 0, 0.029], 0.003, 0.004)
-    sphere(toggle, i < -3 ? m.red : m.metal, 0, 0, 0.029, 0.005, 0.005, 0.006)
+    mesh(toggle, new T.SphereGeometry(0.005, 12, 8), i < -3 ? m.red : m.metal, 0, 0, 0.029).scale.z = 1.2
     controls.bind(key, toggle, [0, 0, 0.023], 0.01, (s) => {
       toggle.rotation.x = s[key] ? -0.64 : 0.64
     })
@@ -450,7 +485,11 @@ export function instrumentPanel(
   for (const side of [-1, 1]) {
     const x = side * 0.326,
       y = -0.116
-    rod(front, m.metal, [x, y, 0], [x, y, 0.014], 0.022, 0.018, 16)
+    mesh(front, turned([
+      [0.022, 0], [0.022, 0.0035], [0.019, 0.005], [0.018, 0.0125],
+      [0.0165, 0.014], [0.0105, 0.014], [0.009, 0.0125],
+    ], 24), m.metal, x, y)
+    rod(front, m.seal, [x, y, 0.009], [x, y, 0.0135], 0.01)
     const knob = group(panel, x, y)
     // Leave enough stem inside the panel for the full pull.
     rod(knob, m.metal, [0, 0, -0.04], [0, 0, 0.044], 0.007)

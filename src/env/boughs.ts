@@ -538,8 +538,11 @@ function prototype(
         .addScaledVector(across, (detail() - 0.5) * 0.059)
       elbow.y -= rise * 0.028
       const r = radius * (0.17 + 0.09 * (1 - t)) * (shrub ? 1.85 : 1)
-      tree.stem(start, elbow, r, r * 0.64, bark, 4, skin, branchRatio)
-      tree.stem(elbow, fork, r * 0.69, r * 0.26, bark, 3, skin, branchRatio)
+      // Young poplar branches carry the same grey bark as the upper
+      // trunk. The darker basal stain crushed the grain on their undersides.
+      const wood = kind === 'poplar' ? bole : bark
+      tree.stem(start, elbow, r, r * 0.64, wood, 4, skin, branchRatio)
+      tree.stem(elbow, fork, r * 0.69, r * 0.26, wood, 3, skin, branchRatio)
       if (!shrub) sides.forEach((side, face) => {
         // Carry the supporting wood through the mesh-to-crown transition.
         // Previously only the leaders survived, with floating leaves above.

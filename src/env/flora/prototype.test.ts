@@ -120,6 +120,20 @@ it.each([1, 2])('packs isolated views and preserves the mesh budget at %d×', as
     // Roots sink 3% into the soil. Nothing hangs further below.
     expect(low).toBeGreaterThan(-0.06)
     if (id in unchanged) expect(sum).toBe(unchanged[id])
+    if (id === species.poplar.start) {
+      // From below, the horizontal limbs were as dark as the foot of
+      // the trunk. Keep bark detail on their downward-facing surfaces.
+      const { normal, color, flex } = g.attributes
+      const underside: number[] = []
+      let upper = 0
+      for (let i = 0; i < p.count; i++) {
+        if (flex.getX(i) >= 0 || p.getY(i) < .1) continue
+        if (normal.getY(i) < -.65) underside.push(color.getY(i))
+        upper = Math.max(upper, color.getY(i))
+      }
+      expect(underside.length).toBeGreaterThan(0)
+      expect(Math.min(...underside)).toBeGreaterThan(upper * .6)
+    }
     if (id < species.poplar.start) {
       // The buried ring of each close tree has distinct roots and ridges,
       // with matching positions on both sides of the texture seam.

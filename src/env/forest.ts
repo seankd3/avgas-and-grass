@@ -538,8 +538,12 @@ export function branchMaterial(
       const facing = abs(dot(plane, positionView)).div(max(float(1e-12), dot(plane, plane).mul(range2).sqrt()))
       const edge = float(0.5).sub(abs(fract(vUv.y.mul(4)).sub(0.5)))
       const footprint = clamp(max(abs(dx.y), abs(dy.y)).mul(4), float(0.006), float(0.12))
-      const spray = smoothstep(float(0.04), float(0.19), aspect)
-        .mul(smoothstep(float(0.035), float(0.16), facing))
+      // A magnified, grazing card can turn individual needles into long
+      // streaks at arm's length. Let the crossing fans carry that shoot.
+      // Outside five metres keep the original silhouette and LOD overlap.
+      const nearby = max(float(0), float(1).sub(range2.mul(1 / 25)))
+      const spray = smoothstep(float(0.04), float(0.19), aspect.sub(nearby.mul(.125)))
+        .mul(smoothstep(float(0.035), float(0.16), facing.sub(nearby.mul(.26))))
         .mul(smoothstep(float(0.28 ** 2), float(0.84 ** 2), range2))
         .mul(smoothstep(footprint.mul(0.42), footprint.mul(1.32), edge))
       // Local metres keep bark scales continuous through tapered segments.
@@ -580,11 +584,14 @@ export function branchMaterial(
   // Backlit translucent leaf glow when looking toward sun through foliage
   mat.emissiveNode = Fn(() => {
     const sunView = normalize(mat3(cameraViewMatrix).mul(uWxSun))
-    const through = leafTransmissionNode(dot(normalViewGeometry, sunView), dot(positionViewDirection, sunView).negate())
-      .mul(vLeaf)
-      .mul(smoothstep(float(0), float(0.12), uWxSun.y))
+    const incidence = dot(normalViewGeometry, sunView)
+    const through = leafTransmissionNode(incidence, dot(positionViewDirection, sunView).negate()).mul(vLeaf)
+    // Diffuse bounce from the lit shoots above an unlit branch. Follow
+    // the sun and cloud cover, independent of which side faces the camera.
+    const light = ground ? through : through.add(clamp(float(.34).sub(incidence).mul(.18), 0, .103))
+    const day = smoothstep(float(0), float(0.12), uWxSun.y)
     const cloud = wx ? wx.cloudDirect(positionWorld) : float(1)
-    return brOut.rgb.mul(uSunRad).mul(through.mul(cloud)).mul(vec3(0.28, 0.24, 0.15))
+    return brOut.rgb.mul(uSunRad).mul(light.mul(day).mul(cloud)).mul(vec3(0.28, 0.24, 0.15))
   })()
 
   mat.addEventListener('dispose', () => placeholderShade.dispose())

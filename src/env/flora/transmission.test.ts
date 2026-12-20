@@ -1,9 +1,10 @@
 import * as T from 'three'
+import { WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { branchMaterial, crownsMaterial } from '../forest'
 import { understory } from '../understory'
 import { weather } from '../weather'
-import { getSceneWeather } from '../../tsl/atmosphere'
+import { createWeatherTSL, getSceneWeather } from '../../tsl/atmosphere'
 import { transmission } from './transmission'
 import { smooth } from '../../land'
 
@@ -60,4 +61,35 @@ it.each(['branches', 'ground', 'crowns', 'brush'])('builds native TSL NodeMateri
   mesh.geometry.dispose()
   material.dispose()
   map.dispose()
+})
+
+it('shades both sides of a close branch without extra atlas or cloud samples', () => {
+  const renderer = new WebGPURenderer({ canvas: { width: 1, height: 1 } as HTMLCanvasElement })
+  Object.assign(renderer, { hasFeature: () => false, _bindings: undefined })
+  const scene = new T.Scene(), atlas = new T.CanvasTexture({} as HTMLCanvasElement)
+  const wx = createWeatherTSL(new T.Texture(), new T.Texture())
+  const material = branchMaterial({ map: atlas }, { value: 0 }, undefined, wx)
+  const geometry = new T.PlaneGeometry()
+  geometry.setAttribute('color', new T.Float32BufferAttribute(Array(12).fill(1), 3))
+  geometry.setAttribute('flex', new T.Float32BufferAttribute([0, 0, .5, .5], 1))
+  const mesh = new T.InstancedMesh(geometry, material, 1)
+  mesh.setColorAt(0, new T.Color())
+  scene.add(mesh)
+  const graph = new WGSLNodeBuilder(mesh, renderer) as WGSLNodeBuilder & {
+    build(): void; vertexShader: string; fragmentShader: string
+  }
+  Object.assign(graph, { scene, camera: new T.PerspectiveCamera() })
+  graph.build()
+  // Flipping the normal at a grazing angle makes a whole fan flash.
+  expect(material.side).toBe(T.DoubleSide)
+  expect(graph.fragmentShader).not.toContain('front_facing')
+  const samples = /\b(?:textureSample\w*|textureLoad)\s*\(/g
+  expect(graph.vertexShader).not.toMatch(samples)
+  // Branch artwork, close bark, moss and the shared cloud mask.
+  expect(graph.fragmentShader.match(samples)).toHaveLength(4)
+  mesh.dispose()
+  geometry.dispose()
+  material.dispose()
+  atlas.dispose()
+  wx.dispose()
 })

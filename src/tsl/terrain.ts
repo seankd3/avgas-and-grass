@@ -595,7 +595,10 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
         moss.mulAssign(float(0.86).add(south.mul(0.27)).add(mosaic.mul(0.56)).mul(float(1).sub(hollowGround.mul(0.28))))
         surfaceRoughness.subAssign(draw.mul(0.04))
 
-        // Photogrammetry macro + hex-tiled moss detail
+        // The moss and outwash scans run on different bearings. Warp the
+        // moss with the same two scales of relief that drive drainage.
+        // This keeps the normal, albedo and height locked together across
+        // the valley without switching texture cells along a moving seam.
         const macroVis = float(1).sub(smoothstep(float(1800), float(3200), dist))
         If(macroVis.greaterThan(float(0)), () => {
           const mUv = p.add(drift.mul(0.5)).div(165)
@@ -607,10 +610,17 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
           const openGround = float(1).sub(smoothstep(float(0.52), float(0.82), vLand.z).mul(smoothstep(float(65), float(150), dist)))
           const nearVis = float(1).sub(smoothstep(float(950), float(1950), dist)).mul(openGround)
           If(nearVis.greaterThan(float(0)), () => {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const gPair = (hexPbrPair(p.div(52), pDx.div(52), pDy.div(52), float(2)) as any).toVar()
-            const gPhoto = gPair.get('alb')
-            const gNorm = gPair.get('nrm')
+            const bearing = (v: Vec2Node) =>
+              vec2(v.x.mul(0.8).sub(v.y.mul(0.6)), v.y.mul(0.8).add(v.x.mul(0.6))).div(52)
+            const mottling = vec2(broad.b.sub(0.5).mul(43), rough.b.sub(0.5).mul(5.5))
+            const soilUv = bearing(p.add(mottling)), sx = bearing(pDx), sy = bearing(pDy)
+            const gPhoto = pbrAlbedoTex.sample(soilUv).depth(float(2)).grad(sx, sy)
+            const normal = pbrNormalTex.sample(soilUv).depth(float(2)).grad(sx, sy)
+            const tangent = vec2(normal.r.sub(0.5), float(0.5).sub(normal.g)).mul(2)
+            const gNorm = vec2(
+              tangent.x.mul(0.8).add(tangent.y.mul(0.6)),
+              tangent.y.mul(0.8).sub(tangent.x.mul(0.6)),
+            )
             const gRel = clamp(gPhoto.rgb.div(vec3(0.29, 0.248, 0.116)), vec3(0.42), vec3(1.75))
             const dryMix = clamp(float(0.28).add(upland.mul(0.48)).add(float(1).sub(dampSlope).mul(0.28)), float(0), float(1)).toVar()
             If(dist.lessThan(float(28)), () => {

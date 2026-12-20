@@ -361,6 +361,10 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     const delta = abs(vStrip.xy)
     const edge = delta.sub(vec2(vStrip.z, vStrip.w.sub(kind.mul(1000))))
     const boundary = kind.equal(float(1)).select(min(vLand.y, max(edge.x, edge.y)), vLand.y)
+    // The existence of a strip attribute describes an entire terrain
+    // tile. Only distance to the actual graded surface is continuous
+    // when that tile splits or merges.
+    const margin = kind.greaterThan(float(0)).select(min(vLand.y, max(edge.x, edge.y)), vLand.y)
 
     const upland = smoothstep(float(48), float(250), vGround.y)
     const st = p.add(mix(vec2(0.38, -0.69), vec2(0.16, -0.11), upland).mul(vGround.y))
@@ -565,7 +569,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
         }
         const bogDryScar = smoothstep(float(0.35), float(0.72), bogBurn).mul(float(1).sub(smoothstep(float(0.52), float(0.72), bogMoisture)))
         const bogBank = smoothstep(float(18), float(40), vLand.x).mul(smoothstep(float(18), float(40), toe)).mul(float(1).sub(shore)).mul(float(1).sub(wet))
-        const bogStrip = vStrip.z.equal(float(0)).and(kind.equal(float(0))).select(smoothstep(float(8), float(22), boundary), float(0))
+        const bogStrip = smoothstep(float(9), float(29), margin.add(rough.b.sub(0.5).mul(8)))
         bog.assign(
           smoothstep(float(0.46), float(0.7), bogMoisture)
             .mul(smoothstep(float(0.968), float(0.999), slope))
@@ -700,7 +704,6 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
         }
         If(burn.greaterThan(float(0)).and(wet.equal(float(0))).and(shore.equal(float(0))).and(glacier.equal(float(0))).and(rock.lessThan(float(0.5))), () => {
           const drawB = hasFields ? max(drainage, region.mul(max(waterSample.g, waterSample.r.mul(1.15)))) : drainage
-          const margin = kind.greaterThan(float(0)).select(min(boundary, max(edge.x, edge.y)), boundary)
           const dry = float(1)
             .sub(smoothstep(float(0.43), float(0.62), drawB))
             .mul(float(1).sub(smoothstep(float(0.12), float(0.41), bog)))
@@ -790,12 +793,16 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
         })
 
         // Muskeg mirror pools
-        If(bog.greaterThan(float(0.44)).and(slope.greaterThan(float(0.9945))).and(vStrip.z.equal(float(0))).and(kind.equal(float(0))).and(shore.equal(float(0))).and(wet.equal(float(0))), () => {
-          const hollowP = float(1).sub(smoothstep(float(0.18), float(0.44), hummock))
+        If(bog.greaterThan(float(0.44)).and(slope.greaterThan(float(0.9945))), () => {
+          // Only the spaces between sedge hummocks that dip below the
+          // water table fill up. The same relief defines their wet rims.
+          const depression = rough.b.sub(0.5).mul(0.68).add(grain.b.sub(0.5).mul(0.68))
+            .add(grit.b.sub(0.5).mul(0.26)).add(hollowGround.mul(0.26)).sub(hummock.mul(0.42))
+          const hollowP = smoothstep(float(-0.085), float(0.095), depression)
           const gap = smoothstep(float(0.56), float(0.82), bog.add(grain.b.sub(0.52).mul(0.22)).add(hollowGround.mul(0.16)))
           const clearing = float(1).sub(smoothstep(float(0.04), float(0.21), vLand.z))
           const flatBed = smoothstep(float(0.9945), float(0.9997), slope)
-          const away = smoothstep(float(18), float(40), vLand.x).mul(smoothstep(float(18), float(40), toe)).mul(smoothstep(float(10), float(24), boundary))
+          const away = bogBank.mul(smoothstep(float(15), float(36), margin))
           pool.assign(hollowP.mul(gap).mul(clearing).mul(flatBed).mul(away))
           soil.assign(mix(soil, vec3(0.022, 0.044, 0.046), pool))
         })
@@ -1235,7 +1242,17 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     const fresnel = grazing.mul(grazing)
     const mirrorWeight = max(pool, puddle)
     const skylight = uWxLight.rgb.mul(vec3(0.41, 0.49, 0.59)).mul(exposure)
-    const mirrorGlint = skylight.mul(mirrorWeight).mul(float(0.022).add(fresnel.mul(fresnel).mul(0.86)))
+    const reflectedLight = skylight.toVar()
+    const weather = params.wx
+    if (weather) {
+      If(mirrorWeight.greaterThan(float(0)), () => {
+        const above = vec3(viewDirW.x.negate(), abs(viewDirW.y), viewDirW.z.negate())
+        const clear = weather.skyScatter(above).mul(weather.uniforms.gain).mul(exposure)
+        const blueSky = float(1).sub(smoothstep(float(0.2), float(0.85), weather.uniforms.deck.z))
+        reflectedLight.assign(mix(skylight, clear, blueSky.mul(0.76)))
+      })
+    }
+    const mirrorGlint = reflectedLight.mul(mirrorWeight).mul(float(0.022).add(fresnel.mul(fresnel).mul(0.74)))
     const iceGlint = uWxLight.rgb.mul(vec3(0.018, 0.098, 0.142)).mul(glint).mul(float(0.45).add(float(0.55).mul(float(1).sub(vSpecies.w))))
     const emissiveCol = mirrorGlint.add(iceGlint).toVar()
 

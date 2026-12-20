@@ -125,7 +125,7 @@ const mainCourse = (z: number) =>
   110 * sin(z * 0.0046 + 1.3) +
   61 * sin(z * 0.009) +
   34 * smooth(165, 32, Math.abs(z + 2245)) +
-  smooth(3600, 8500, Math.abs(z)) * 640 * sin(z / 1540)
+  (Math.abs(z) > 3600 ? smooth(3600, 8500, Math.abs(z)) * 640 * sin(z / 1540) : 0)
 
 // Patch and hydrology grids sample one cross-section across a whole row.
 // Share it between water, contact and vegetation without rounding the input.
@@ -134,7 +134,8 @@ function lowerSection(z: number) {
   if (z === section.z) return section
   section.z = z
   section.x = mainCourse(z)
-  section.width = 62 + 23 * Math.cos(z * 0.007) + smooth(5900, 13800, z) * (1450 + 470 * sin(z / 800))
+  section.width = 62 + 23 * Math.cos(z * 0.007)
+  if (z > 5900) section.width += smooth(5900, 13800, z) * (1450 + 470 * sin(z / 800))
   if (z > -16800 && z < 5900) {
     // Concentrate deposits near the turns of the meanders. Leave the
     // diagonal runs between bends comparatively clean.
@@ -489,6 +490,8 @@ export function altitude(x: number, z: number) {
       const across = Math.abs(dx * s.cos + dz * s.sin)
       const end = Math.abs(dz * s.cos - dx * s.sin) - s.length / 2
       weight *= smooth(0, 120, Math.max(across - 92, end - 780))
+      // The surveyed lattice contributes nothing inside the graded approach.
+      if (weight === 0) return graded(x, z, d === Infinity ? bank(x, z) : d)
     }
     const depth = inland(x, z)
     const h = elevation(region, x, z, depth)

@@ -139,7 +139,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
 
   // March only the visible interval. Filter each octave by the distance
   // between samples, including when a ridge cuts a ray short.
-  const marchCumulus = Fn(([d, start, end, mu, horizon, limit]: [Vec3Node, FloatNode, FloatNode, FloatNode, Vec3Node, FloatNode]) => {
+  const marchCumulus = Fn(([d, start, end, mu, horizon, limit, noise]: [Vec3Node, FloatNode, FloatNode, FloatNode, Vec3Node, FloatNode, FloatNode]) => {
     const scatter = vec3(0).toVar()
     const trans = float(1).toVar()
     If(deck.z.greaterThan(float(0.001)), () => {
@@ -149,7 +149,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
       const stride = spanLen.div(steps)
       const lod = log2(max(float(1), stride).div(74)).add(smoothstep(float(140), float(480), stride).mul(0.62))
       const g = fract(ign(screenCoordinate.xy).add(jitter))
-      const j = float(0.5).add(mix(float(0.38), float(0.8), smoothstep(float(590), float(1420), spanLen)).mul(g.sub(0.5)))
+      const j = float(0.5).add(noise.mul(mix(float(0.38), float(0.8), smoothstep(float(590), float(1420), spanLen))).mul(g.sub(0.5)))
       const eye = vec3(camPos.x.sub(drift.x), camPos.y.sub(deck.x), camPos.z.sub(drift.y))
       // Dual-lobe silver lining: tight forward Henyey-Greenstein rim + warm wrap
       const silverLining = pow(mu, float(12)).mul(1.15).add(pow(mu, float(4)).mul(0.22))
@@ -282,7 +282,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
   })
 
   // Combined stratus/cumulus march
-  const marchDeck = Fn(([eye, d, limit, mu, sunward, rim]: [Vec3Node, Vec3Node, FloatNode, FloatNode, FloatNode, FloatNode]) => {
+  const marchDeck = Fn(([eye, d, limit, mu, sunward, rim, noise]: [Vec3Node, Vec3Node, FloatNode, FloatNode, FloatNode, FloatNode, FloatNode]) => {
     const base = deck.x
     const top = base.add(deck.y)
     const pad = rim.mul(1.8)
@@ -296,7 +296,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
       const broken = vec4(0, 0, 0, 1).toVar()
       If(min(limit, span.y).greaterThan(span.x), () => {
         const horizon = mix(vec3(0.68, 0.72, 0.76), vec3(1.0, 0.66, 0.37), float(0.35).add(mu.mul(0.65)))
-        broken.assign(marchCumulus(d, span.x, span.y, mu, horizon, limit))
+        broken.assign(marchCumulus(d, span.x, span.y, mu, horizon, limit, noise))
       })
       cloud.assign(mix(broken, cloud, deck.w))
     })
@@ -375,7 +375,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
       const rim = wx.wxRim()
       const cloud = vec4(0, 0, 0, 1).toVar()
       If(hitSlab, () => {
-        cloud.assign(marchDeck(eye, d, float(26000), mu, sunward, rim))
+        cloud.assign(marchDeck(eye, d, float(26000), mu, sunward, rim, float(1)))
       })
       const hazeCol = air.rgb.mul(vec3(0.75, 0.88, 1.08)).add(vec3(0.16, 0.115, 0.062).mul(sunward)).toVar()
       const aerial = wx.wxAerial(camPos.y, float(26000), d.y)
@@ -431,7 +431,9 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
   sceneMat.toneMapped = false
   sceneMat.fragmentNode = Fn(() => {
     const vUv = uv()
-    const rawDepth = sceneDepthTex.sample(vUv).level(float(0)).r
+    // Quarter-size texel centres land exactly between full-size depths.
+    // Bias to the same side as the reconstruction filter in render/post.
+    const rawDepth = sceneDepthTex.sample(vUv.add(wx.uniforms.invRes.mul(0.25))).level(float(0)).r
     const z = perspectiveDepthToViewZ(rawDepth, clipPlanes.x, clipPlanes.y).negate()
     const out = vec4(0, 0, 0, 1).toVar()
 
@@ -452,44 +454,60 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
         const rim = wx.wxRim()
         const eye = camPos.sub(vec3(drift.x, float(0), drift.y))
         const sunward = pow(mu, float(5))
-        const cloud = marchDeck(eye, d, limit, mu, sunward, rim)
         const hazeBase = air.rgb.mul(vec3(0.75, 0.88, 1.08)).add(vec3(0.16, 0.115, 0.062).mul(sunward))
-        const path = mix(bound.x, limit, cloud.a)
         const low0 = wx.wxLowTau(eye, camPos.y, d, base, rim, bound.x)
-        const lowFull = wx.wxLowTau(eye, camPos.y, d, base, rim, path)
-        const tau0 = low0.x.toVar()
-        const tauFull = lowFull.x.toVar()
-        const haze0 = hazeBase.toVar()
-        const hazeFull = hazeBase.toVar()
-        If(snow.greaterThan(float(0)), () => {
-          const len0 = low0.z.sub(low0.y)
-          If(len0.greaterThan(float(0)), () => {
-            const at0 = eye.add(d.mul(low0.y.add(float(68).mul(float(1).sub(exp(len0.negate().div(136)))))))
-            const fl0 = billows(at0.mul(vec3(0.0016, 0.0038, 0.0016)), float(0.65)).sub(0.54)
-            haze0.mulAssign(float(1).add(snow.mul(fl0.mul(0.36).add(d.y.mul(0.075)))))
-            tau0.mulAssign(float(1).add(snow.mul(0.42).mul(fl0)))
-          })
-          const lenF = lowFull.z.sub(lowFull.y)
-          If(lenF.greaterThan(float(0)), () => {
-            const atF = eye.add(d.mul(lowFull.y.add(float(68).mul(float(1).sub(exp(lenF.negate().div(136)))))))
-            const flF = billows(atF.mul(vec3(0.0016, 0.0038, 0.0016)), float(0.65)).sub(0.54)
-            hazeFull.mulAssign(float(1).add(snow.mul(flF.mul(0.36).add(d.y.mul(0.075)))))
-            tauFull.mulAssign(float(1).add(snow.mul(0.42).mul(flF)))
-          })
+        // If a ridge rises out of a fair-weather cloud, both sides of
+        // its silhouette see the same column. Use the integrated sky
+        // there. Subtract the valley mist already baked into the ground.
+        const shared = smoothstep(float(0.7), float(1), limit.sub(bound.x).div(max(float(1), bound.y.sub(bound.x))))
+          .mul(float(1).sub(smoothstep(float(0), float(0.05), haze.w.add(fall.z).add(snow))))
+        If(shared.greaterThan(float(0)), () => {
+          const sky = wx.textures.skyCloud.sample(vUv).level(float(0))
+          const transmission = min(float(1), sky.a.mul(exp(min(low0.x, float(6)))))
+          const mist = hazeBase.mul(light.rgb).mul(max(float(0), transmission.sub(sky.a)))
+          out.assign(vec4(max(vec3(0), sky.rgb.sub(mist)), transmission))
         })
-        const t0 = exp(tau0.negate())
-        const tFull = exp(tauFull.negate())
-        const t1 = t0.greaterThan(float(1e-6)).select(tFull.div(t0), float(0))
-        const cloudLit = cloud.a.lessThan(float(1)).select(
-          mix(hazeBase.mul(float(1).sub(cloud.a)), cloud.rgb, wx.wxAerial(camPos.y, bound.x, d.y)),
-          vec3(0),
-        )
-        const trans = cloud.a.mul(t1)
-        const inscatter = light.rgb.mul(
-          cloudLit.mul(tFull).add(hazeFull.mul(float(1).sub(tFull))).sub(haze0.mul(float(1).sub(t0)).mul(trans)),
-        )
-        const blend = smoothstep(float(4), float(9), limit)
-        out.assign(wxValley(vec4(inscatter.mul(blend), mix(float(1), trans, blend)), d, path, mu, cloud.a))
+        If(shared.lessThan(float(1)), () => {
+          // Only the sky accumulates samples over time. Keep the
+          // unfiltered mountain pass close to the segment midpoints.
+          const cloud = marchDeck(eye, d, limit, mu, sunward, rim, float(0.08))
+          const path = mix(bound.x, limit, cloud.a)
+          const lowFull = wx.wxLowTau(eye, camPos.y, d, base, rim, path)
+          const tau0 = low0.x.toVar()
+          const tauFull = lowFull.x.toVar()
+          const haze0 = hazeBase.toVar()
+          const hazeFull = hazeBase.toVar()
+          If(snow.greaterThan(float(0)), () => {
+            const len0 = low0.z.sub(low0.y)
+            If(len0.greaterThan(float(0)), () => {
+              const at0 = eye.add(d.mul(low0.y.add(float(68).mul(float(1).sub(exp(len0.negate().div(136)))))))
+              const fl0 = billows(at0.mul(vec3(0.0016, 0.0038, 0.0016)), float(0.65)).sub(0.54)
+              haze0.mulAssign(float(1).add(snow.mul(fl0.mul(0.36).add(d.y.mul(0.075)))))
+              tau0.mulAssign(float(1).add(snow.mul(0.42).mul(fl0)))
+            })
+            const lenF = lowFull.z.sub(lowFull.y)
+            If(lenF.greaterThan(float(0)), () => {
+              const atF = eye.add(d.mul(lowFull.y.add(float(68).mul(float(1).sub(exp(lenF.negate().div(136)))))))
+              const flF = billows(atF.mul(vec3(0.0016, 0.0038, 0.0016)), float(0.65)).sub(0.54)
+              hazeFull.mulAssign(float(1).add(snow.mul(flF.mul(0.36).add(d.y.mul(0.075)))))
+              tauFull.mulAssign(float(1).add(snow.mul(0.42).mul(flF)))
+            })
+          })
+          const t0 = exp(tau0.negate())
+          const tFull = exp(tauFull.negate())
+          const t1 = t0.greaterThan(float(1e-6)).select(tFull.div(t0), float(0))
+          const cloudLit = cloud.a.lessThan(float(1)).select(
+            mix(hazeBase.mul(float(1).sub(cloud.a)), cloud.rgb, wx.wxAerial(camPos.y, bound.x, d.y)),
+            vec3(0),
+          )
+          const trans = cloud.a.mul(t1)
+          const inscatter = light.rgb.mul(
+            cloudLit.mul(tFull).add(hazeFull.mul(float(1).sub(tFull))).sub(haze0.mul(float(1).sub(t0)).mul(trans)),
+          )
+          const blend = smoothstep(float(4), float(9), limit)
+          const clipped = wxValley(vec4(inscatter.mul(blend), mix(float(1), trans, blend)), d, path, mu, cloud.a)
+          out.assign(mix(clipped, out, shared))
+        })
       })
     })
     return out

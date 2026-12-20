@@ -119,6 +119,9 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
   const wideBloomTex = texture(wide.texture)
   const skyCloudTex = texture(placeholder)
   const sceneCloudTex = texture(placeholder)
+  // A clear-sky precompile may see the same neutral texel here. The
+  // history of the sky and the depth-clipped cloud must stay independent.
+  sceneCloudTex.mergeable = false
 
   const distanceAt = Fn(([coord]: [Vec2Node]) => {
     const d = worldDepthTex.sample(coord).level(float(0)).r
@@ -295,10 +298,13 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
         const uv01 = clamp(cell.add(vec2(0, 1)), vec2(0), qMax).add(0.5).mul(stepQ)
         const uv11 = clamp(cell.add(vec2(1, 1)), vec2(0), qMax).add(0.5).mul(stepQ)
 
-        const z00 = contactTex.sample(uv00).level(float(0)).g
-        const z10 = contactTex.sample(uv10).level(float(0)).g
-        const z01 = contactTex.sample(uv01).level(float(0)).g
-        const z11 = contactTex.sample(uv11).level(float(0)).g
+        // Use the very same depth rays that clipped the four cloud
+        // columns. The AO buffer has different sample centres (1/3 or
+        // 1/2 vs 1/4), which left gaps along the rims of snowy peaks.
+        const z00 = distanceAt(uv00.add(texel.mul(0.25)))
+        const z10 = distanceAt(uv10.add(texel.mul(0.25)))
+        const z01 = distanceAt(uv01.add(texel.mul(0.25)))
+        const z11 = distanceAt(uv11.add(texel.mul(0.25)))
 
         const tol = z.mul(0.08).add(12)
         const zMax = max(max(z00, z10), max(z01, z11))
@@ -336,6 +342,7 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
   finishMat.fragmentNode = Fn(() => {
     const vUv = uv()
     const cRaw = worldColorTex.sample(vUv).level(float(0)).rgb
+    const z = distanceAt(vUv)
     const c = cRaw.toVar()
     // Crisp single-pass sub-pixel edge AA on high-contrast silhouettes when world is 1x sampled
     if (samples === 1) {
@@ -361,10 +368,15 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, _motion 
         const blendCol = cA.add(cB).mul(0.5)
         const lBlend = luma(blendCol)
         const inRange = lBlend.greaterThanEqual(lMin).and(lBlend.lessThanEqual(lMax))
-        c.assign(inRange.select(blendCol, cRaw))
+        // The sky contains its clouds already. Blending an uncovered
+        // mountain tap into it here would reveal the summit through fog.
+        const edge = inRange.select(blendCol, cRaw).toVar()
+        If(wxHasSceneCloud.greaterThan(0.5).and(z.greaterThanEqual(clipPlanes.y.mul(0.97))), () => {
+          edge.assign(mix(cRaw, edge, skyCloudTex.sample(vUv).level(float(0)).a))
+        })
+        c.assign(edge)
       })
     }
-    const z = distanceAt(vUv)
 
     // Contact AO (depth-aware bilateral)
     c.mulAssign(float(1).sub(bilateralAO(vUv, z)))

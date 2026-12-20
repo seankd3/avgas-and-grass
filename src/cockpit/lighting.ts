@@ -74,6 +74,7 @@ function cabinMaterial(src: T.MeshStandardMaterial): MeshStandardNodeMaterial {
   dst.depthWrite = src.depthWrite
   dst.depthTest = src.depthTest
   dst.side = src.side
+  dst.shadowSide = src.shadowSide
   dst.vertexColors = src.vertexColors
   dst.fog = src.fog
   dst.forceSinglePass = src.forceSinglePass

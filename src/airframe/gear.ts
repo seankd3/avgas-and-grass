@@ -3,10 +3,11 @@ import { bake, box, group, mesh, rod } from '../shapes'
 import { tires, type Plane, type Wheels } from '../flight'
 import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
 import { compile } from '../sim/parts/compile'
+import type { WeatherTSL } from '../tsl/atmosphere'
 import { contactPatch } from './contact'
 import { loft, sheet, type Point } from './skin'
 import { rudderHorn } from './fuselage'
-import { clamp, random, runway, smooth } from '../land'
+import { clamp, random, smooth } from '../land'
 import { foldAngle, folding, legPivot } from '../sim/damage'
 
 function casing(set: Wheels, m: Finishes) {
@@ -109,6 +110,9 @@ function casing(set: Wheels, m: Finishes) {
     c.restore()
   }
   const material = m.rubber.clone()
+  // Casting the inside face lets the shadow bias erase the tread's
+  // contact. Cast the outer casing so sunlight stops at the first hit.
+  material.shadowSide = T.FrontSide
   material.fog = true
   material.color.setHex(0xf6f3eb)
   material.map = texture(c)
@@ -181,40 +185,14 @@ function brake(wheel: T.Group, m: Finishes, s: number) {
   return joint
 }
 
-export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object3D) {
-  // The directional shadow is too coarse to show tire contact during a walkaround.
-  // Fade this small ambient shadow out as the aircraft starts rolling.
-  const c = canvas(64)
-  const shade = c.createRadialGradient(32, 32, 0, 32, 32, 32)
-  shade.addColorStop(0, '#000000c0')
-  shade.addColorStop(0.39, '#0000009d')
-  shade.addColorStop(1, '#00000000')
-  c.fillStyle = shade
-  c.fillRect(0, 0, 64, 64)
-  const shadow = new T.MeshStandardMaterial({
-    map: texture(c),
-    transparent: true,
-    depthWrite: false,
-    roughness: 1,
-  })
-  const contact = group(root)
-  const { main, tail, track, mainAhead, tailBehind, tailwheelRadius } = compile().gear
+export function gear(
+  body: T.Group, root: T.Group, m: Finishes, rudder: T.Object3D, sky?: WeatherTSL['undercarriage'],
+) {
+  const offset = new T.Vector3()
+  if (sky) root.addEventListener('removed', () => { sky.leftHub.value.w = 0 })
+  const { main, tail, track, tailwheelRadius } = compile().gear
   const mainY = main[1],
     mainZ = -main[0]
-  for (const x of [-track, track, 0]) {
-    const size = x ? 2.4 * tires.Tundra.radius : 3.2 * tailwheelRadius
-    mesh(
-      contact,
-      new T.PlaneGeometry(size * 0.86, size),
-      shadow,
-      x,
-      0,
-      x ? -mainAhead : tailBehind,
-    ).rotation.x = -Math.PI / 2
-  }
-  // A broad, faint pool below the cabin connects the three wheel shadows.
-  mesh(contact, new T.PlaneGeometry(2.25, 3.77), shadow, 0, -0.001, 0).rotation.x = -Math.PI / 2
-  bake(contact, true)
   function wheels(set: Wheels) {
     const pair = group(root, 0, 0, mainZ)
     const hubs: T.Group[] = []
@@ -434,12 +412,6 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
     lastRudder = 0,
     lastSpring = 0
   return (p: Plane, cockpit: boolean) => {
-    contact.visible = !cockpit && p.ground && p.speed < 6 && !!runway(p.x, p.z)
-    if (contact.visible) {
-      contact.rotation.x = -p.pitch
-      contact.position.set(0, -p.clearance + 0.026, 0).applyEuler(contact.rotation)
-      shadow.opacity = clamp(1 - p.speed / 6)
-    }
     tundra.pair.visible = p.wheels === 'Tundra'
     standard.pair.visible = !tundra.pair.visible
     const { hubs, patches } = tundra.pair.visible ? tundra : standard
@@ -475,6 +447,23 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       Math.asin(clamp(Math.sin(restAngle) - travel(2) / Math.hypot(down, aft), -1, 1)) -
       restAngle -
       0.35 * smooth(0.4, 0.9, p.damage?.parts.tailwheel ?? 0)
+    if (sky) {
+      // The ground shader uses offsets from the aircraft, before the
+      // cockpit is rebased. Follow the same sprung hubs as the visible tyres.
+      const { right, aft, leftHub, rightHub, tailHub } = sky
+      right.value.set(1, 0, 0).applyQuaternion(root.quaternion)
+      aft.value.set(0, 0, 1).applyQuaternion(root.quaternion)
+      for (let i = 0; i < 2; i++) {
+        const hub = hubs[i]
+        offset.set(hub.position.x, hub.position.y, mainZ).applyQuaternion(root.quaternion)
+        const radius = tires[p.wheels].radius * hub.scale.y
+        const center = i ? rightHub : leftHub
+        center.value.set(offset.x, offset.y, offset.z, radius * radius)
+      }
+      offset.copy(fork.position).applyQuaternion(spring.quaternion).add(spring.position).applyQuaternion(root.quaternion)
+      tailHub.value.set(offset.x, offset.y, offset.z, tailwheelRadius * tailwheelRadius)
+      if (!root.visible) leftHub.value.w = 0
+    }
     if (
       !cockpit &&
       (!posed ||

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
+import { createWeatherTSL, setSceneWeather } from '../tsl/atmosphere'
 import { aircraft } from '../aircraft'
 import { shadeJunctions } from './finish'
 import { fairing, wings } from './wing'
@@ -101,14 +102,39 @@ it('keeps the assembled Cub batched with reachable controls', () => {
   canvasStub()
   const bind = vi.spyOn(CockpitControls.prototype, 'bind')
   try {
-    const model = aircraft(new T.Scene())
+    const scene = new T.Scene()
+    const wx = createWeatherTSL(new T.Texture(), new T.Texture())
+    setSceneWeather(scene, wx)
+    const model = aircraft(scene)
+    const { leftHub, rightHub, tailHub } = wx.undercarriage
     const p = new Plane()
     const panel = readout()
     for (let i = 0; i < 2; i++) {
       model.pose(p, panel, 0, false, false)
       const cost = budget(model.root)
       console.log(p.wheels, cost)
-      expect(cost.calls).toBeLessThanOrEqual(51)
+      // The sky mask follows both sets of tyres without a decal draw.
+      const { radius, tailwheelRadius, track, mainAhead, tailBehind } = p.craft.gear
+      for (const [hub, x, z, r] of [
+        [leftHub, -track, -mainAhead, radius],
+        [rightHub, track, -mainAhead, radius],
+        [tailHub, 0, tailBehind, tailwheelRadius],
+      ] as const) {
+        expect(hub.value.x).toBeCloseTo(x, 6)
+        expect(hub.value.y + p.clearance).toBeCloseTo(r, 6)
+        expect(hub.value.z).toBeCloseTo(z, 6)
+        expect(hub.value.w).toBeCloseTo(r * r, 6)
+      }
+      // Check both deforming casings after the cabin material conversion.
+      let casings = 0
+      model.root.traverseVisible((part) => {
+        if (!(part instanceof T.Mesh) || part.geometry.attributes.position.usage !== T.StreamDrawUsage) return
+        expect(part.castShadow).toBe(true)
+        expect(part.material.shadowSide).toBe(T.FrontSide)
+        casings++
+      })
+      expect(casings).toBe(2)
+      expect(cost.calls).toBeLessThanOrEqual(50)
       expect(cost.triangles).toBeLessThan(p.wheels === 'Tundra' ? 165000 : 170000)
       p.swap()
     }
@@ -135,6 +161,19 @@ it('keeps the assembled Cub batched with reachable controls', () => {
     checkJuryBoots(model.root)
     checkDoors(model, p)
     checkReach(model, p, panel, bind.mock.calls)
+    // Heading, bank and unloading the struts move the hubs continuously.
+    // Crossing a speed or ground flag threshold must not disable them.
+    Object.assign(p, { speed: 8, ground: false, bank: 0.14, heading: 0.65 })
+    p.gearCompression[0] = 0
+    model.pose(p, panel, 0, true, false)
+    const axle = model.root.getObjectByName('Left axle')!
+    const rendered = axle.position.clone().applyQuaternion(model.root.quaternion)
+    const { x, y, z, w } = leftHub.value
+    expect(rendered.distanceTo(new T.Vector3(x, y, z))).toBeLessThan(1e-6)
+    expect(w).toBeGreaterThan(0)
+    model.root.removeFromParent()
+    expect(leftHub.value.w).toBe(0)
+    wx.dispose()
   } finally {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()

@@ -15,6 +15,7 @@ import { empennage, fuselage } from './airframe/fuselage'
 import { engine } from './airframe/engine'
 import { batchMovingParts } from './airframe/batch'
 import { anchors } from './airframe/lights'
+import { getSceneWeather } from './tsl/atmosphere'
 import { gear } from './airframe/gear'
 import { damageView } from './airframe/damage'
 
@@ -31,7 +32,7 @@ export function aircraft(scene: T.Scene) {
   fuselage(body, m, doors)
   const tail = empennage(body, root, m, tape)
   const prop = engine(body, root, m)
-  const tires = gear(body, root, m, tail.rudder)
+  const tires = gear(body, root, m, tail.rudder, getSceneWeather(scene)?.undercarriage)
   const cockpitControls = new CockpitControls()
   const lining = group(body)
   const beforeInterior = root.children.length

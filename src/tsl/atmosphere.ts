@@ -19,6 +19,7 @@ import {
   output,
   positionWorld,
   pow,
+  renderGroup,
   screenCoordinate,
   sin,
   smoothstep,
@@ -169,7 +170,7 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
   const useCloudMap = uniform(0)
   const skyProjection = uniform(new T.Matrix4())
   const invRes = uniform(new T.Vector2(1, 1))
-  const aircraftPos = uniform(new T.Vector3(0, 0, 0))
+  const aircraftPos = uniform(new T.Vector3(0, 0, 0)).setGroup(renderGroup)
   const debugFog = uniform(0)
 
   // Texture nodes (swappable via .value without recompiling shaders!).
@@ -457,6 +458,14 @@ export function createWeatherTSL(field: T.Texture, skyView: T.Texture, volume?: 
   }
 
   return {
+    // Shared once per view, regardless of the number of terrain tiles.
+    undercarriage: {
+      right: uniform(new T.Vector3()).setGroup(renderGroup),
+      aft: uniform(new T.Vector3()).setGroup(renderGroup),
+      leftHub: uniform(new T.Vector4(0, 0, 0, 0)).setGroup(renderGroup),
+      rightHub: uniform(new T.Vector4(0, 0, 0, 0)).setGroup(renderGroup),
+      tailHub: uniform(new T.Vector4(0, 0, 0, 0)).setGroup(renderGroup),
+    },
     uniforms: {
       solar,
       lunar,

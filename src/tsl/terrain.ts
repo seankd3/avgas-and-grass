@@ -7,6 +7,7 @@ import {
   cameraViewMatrix,
   clamp,
   cos,
+  cross,
   dFdx,
   dFdy,
   dot,
@@ -38,6 +39,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl'
+import { chord, leadingZ, span } from '../airframe/planform'
 import { braidAxis, braidMouth, braids } from '../land'
 import { canopyLift, cells } from '../env/patch'
 import { rootSize } from '../env/alpine/horizon'
@@ -476,6 +478,42 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
           sh.mul(0.55).mul(reliefFade).mul(float(1).sub(smoothstep(float(16), float(24), dist))).mul(float(1).sub(smoothstep(float(0.28), float(0.55), uSunDir.y))),
         )
       })
+      // The Cub only occludes skylight. Use the visible ground point so
+      // each wheel lifts off independently, even on a sloping gravel bar.
+      if (params.wx) {
+        const { right, aft, leftHub, rightHub, tailHub } = params.wx.undercarriage
+        const ground = vGround.sub(params.wx.uniforms.aircraftPos)
+        const rangeSq = dot(ground, ground)
+        If(leftHub.w.greaterThan(0).and(rangeSq.lessThan(81)), () => {
+          // Projected solid angle of a sphere, narrowed across the axle.
+          // Each hub stores its squared tyre radius in the fourth channel.
+          const wheel = (hub: Vec4Node) => {
+            const delta = hub.xyz.sub(ground)
+            const across = dot(delta, right)
+            const d2 = max(hub.w, dot(delta, delta).add(across.mul(across).mul(2.1)))
+            return max(float(0), dot(axis, delta)).mul(hub.w).div(d2.mul(sqrt(d2)))
+          }
+          const tyres = max(wheel(tailHub), max(wheel(leftHub), wheel(rightHub)))
+          // Finite strips approximate a long blocker. Its projected width
+          // decreases with height and foreshortens along the local surface.
+          const strip = (center: Vec3Node, radius: FloatNode) => {
+            const delta = center.sub(ground)
+            return max(float(0), dot(axis, delta)).mul(radius).div(dot(delta, delta).add(radius.mul(radius)))
+          }
+          const along = clamp(dot(ground, aft), -1.67, 3.96)
+          const width = mix(float(0.48), float(0.14), smoothstep(0.74, 3.92, along))
+          const belly = strip(aft.mul(along), width)
+          const across = dot(ground, right)
+          const station = clamp(across, -span + 0.5, span - 0.5)
+          const center = right.mul(station).add(cross(aft, right).mul(1.07)).add(aft.mul(leadingZ + chord / 2))
+          // From the tip only half of the long strip is still overhead.
+          const tip = smoothstep(span - 2.4, span + 2.4, abs(across))
+          const wing = strip(center, float(chord / 2)).mul(float(1).sub(tip.mul(0.8)))
+          const open = float(1).sub(tyres.mul(0.84)).mul(float(1).sub(belly.mul(0.87))).mul(float(1).sub(wing.mul(0.79)))
+          const fade = contrast.mul(float(1).sub(smoothstep(32, 81, rangeSq)))
+          microShade.mulAssign(mix(float(1), open, fade))
+        })
+      }
       // Pay for the second layer only where the two materials meet. Keep
       // raised stones and curled leaves above the fines. At 50% coverage
       // the weights are complementary whichever layer was sampled first.

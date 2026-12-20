@@ -1,11 +1,12 @@
 import * as T from 'three'
 import { LightsNode, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
 import { expect, it } from 'vitest'
+import { createWeatherTSL, type WeatherTSL } from './atmosphere'
 import { createTerrainMaterial } from './terrain'
 
 // Exercise Three's graph lowering on the CPU. No browser or GPU device is
 // needed to see where the compiler actually schedules derivative nodes.
-function terrainShader() {
+function terrainShader(wx?: WeatherTSL) {
   // The default nearest filter emits textureLoad and ignores gradients.
   const filtered = <Texture extends T.Texture>(map: Texture) => {
     map.minFilter = T.LinearMipmapLinearFilter
@@ -17,6 +18,7 @@ function terrainShader() {
   const array = (size = 2) => filtered(new T.DataArrayTexture(new Uint8Array(size * size * 20), size, size, 5))
   const placeholder = [array(1), array(1)]
   const { material, setPbrTextures } = createTerrainMaterial({
+    wx,
     field: texture(), shadows: texture(), crowns: texture(), bed: array(),
     joints: texture(), ridges: texture(), pbrAlbedo: placeholder[0], pbrNormal: placeholder[1],
     sunDir: new T.Vector3(0, 1, 0),
@@ -33,7 +35,7 @@ function terrainShader() {
   const graph = new WGSLNodeBuilder(new T.Mesh(geometry, material), renderer) as WGSLNodeBuilder & {
     build(): void
     fragmentShader: string
-    uniforms: { fragment: { node: { value: unknown } }[] }
+    uniforms: { fragment: { name: string; node: { value: unknown } }[] }
   }
   Object.assign(graph, {
     scene: new T.Scene(),
@@ -50,7 +52,7 @@ function terrainShader() {
   const changed = bindings.flatMap(({ node }, i) => node.value === before[i] ? [] : [[before[i], node.value]])
   material.dispose()
   geometry.dispose()
-  return { shader: graph.fragmentShader, changed, placeholder, scans }
+  return { shader: graph.fragmentShader, changed, placeholder, scans, bindings }
 }
 
 it('takes terrain derivatives before branching into individual materials', () => {
@@ -105,4 +107,23 @@ it('limits the muskeg mirror to open pockets within the wet peat', () => {
   const mirror = main.split('\n').find(line => line.endsWith(' = ( ' + wet + ' * ' + open + ' );'))
   expect(mirror).toBeDefined()
   expect(main).toContain('max( ' + mirror?.trim().split(' ')[0] + ', ')
+})
+
+it('keeps wheel occlusion inside the near terrain branch without sampling a decal', () => {
+  const wx = createWeatherTSL(new T.Texture(), new T.Texture())
+  const { shader, bindings } = terrainShader(wx)
+  const main = shader.slice(shader.indexOf('@fragment'))
+  const near = main.indexOf('< 86.0')
+  const limit = main.indexOf('< 81.0', near)
+  expect(near).toBeGreaterThan(0)
+  expect(limit).toBeGreaterThan(near)
+  for (const hub of [wx.uniforms.aircraftPos, ...Object.values(wx.undercarriage)]) {
+    const binding = bindings.find(b => b.node.value === hub.value)
+    expect(binding).toBeDefined()
+    expect(main.indexOf('render.' + binding!.name)).toBeGreaterThan(near)
+  }
+  const footprint = main.slice(limit, main.indexOf('}', limit))
+  expect(footprint).toContain('smoothstep')
+  expect(footprint).not.toContain('texture')
+  wx.dispose()
 })

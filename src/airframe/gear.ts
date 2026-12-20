@@ -300,6 +300,8 @@ export function gear(
   // fuselage hardpoint to the top bearing, with the wheel trailing the swivel.
   const down = spring.position.y - tail[1], aft = -tail[0] - spring.position.z
   const fork = group(spring, 0, -down, aft)
+  // Retain the axle alone after baking the fork into the spring.
+  const tailAxle = fork.position
   const leafY = 0.143 - down, leafZ = aft - 0.094
   for (let j = 0; j < 4; j++) {
     const length = 1 - j * 0.13
@@ -394,7 +396,7 @@ export function gear(
     }
     bake(chain, true)
     const horn = new T.Vector3(...rudderHorn(s)).sub(rudder.position)
-    const arm = steering(s).add(fork.position)
+    const arm = steering(s).add(tailAxle)
     const delta = new T.Vector3()
     const up = new T.Vector3(0, 1, 0)
     return () => {
@@ -460,7 +462,7 @@ export function gear(
         const center = i ? rightHub : leftHub
         center.value.set(offset.x, offset.y, offset.z, radius * radius)
       }
-      offset.copy(fork.position).applyQuaternion(spring.quaternion).add(spring.position).applyQuaternion(root.quaternion)
+      offset.copy(tailAxle).applyQuaternion(spring.quaternion).add(spring.position).applyQuaternion(root.quaternion)
       tailHub.value.set(offset.x, offset.y, offset.z, tailwheelRadius * tailwheelRadius)
       if (!root.visible) leftHub.value.w = 0
     }

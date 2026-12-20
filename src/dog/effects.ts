@@ -25,8 +25,11 @@ export function tracks(scene: T.Scene) {
   const mesh = new T.InstancedMesh(g, mat, capacity)
   mesh.name = 'Paw prints'
   mesh.count = 0
+  mesh.visible = false
   mesh.frustumCulled = false
-  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+  // Warm the material once. A print never moves after landing, so use
+  // versioned uploads and leave the empty pool out of flight draws.
+  mesh.userData.precompile = 'exterior'
   scene.add(mesh)
   let next = 0
   const stamp = new T.Matrix4(), p = new T.Vector3()
@@ -38,11 +41,13 @@ export function tracks(scene: T.Scene) {
       stamp.copy(dog.matrixWorld).setPosition(p)
       mesh.setMatrixAt(next, stamp)
       mesh.count = Math.min(mesh.count + 1, capacity)
+      mesh.visible = true
       mesh.instanceMatrix.needsUpdate = true
       next = (next + 1) % capacity
     },
     clear() {
       mesh.count = next = 0
+      mesh.visible = false
     },
     dispose() {
       mesh.removeFromParent()

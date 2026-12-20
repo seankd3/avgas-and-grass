@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { waitForScene } from '../tools/capture/readiness.mjs'
+import { stageView, VIEWS } from '../tools/capture/scorecard.mjs'
 import { launch, root } from './webgpu.mjs'
 
 const browser = await launch()
@@ -392,6 +393,24 @@ try {
   })
   console.log('Midday stratus samples', cloud)
   assert.ok(cloud.opaque >= 30 && cloud.lit >= 30, 'The overcast layer disappeared or rendered black')
+
+  // Load two disjoint sets of tiles twice. Vertex counts can stay flat
+  // while the renderer keeps a binding and the retired arrays for every
+  // old draw. Count the live GPU resources after the same return flight.
+  async function returnToLake() {
+    await stageView(page, VIEWS['D-divide'], 12)
+    await stageView(page, VIEWS['L-lake'], 12)
+    return page.evaluate(async () => {
+      const { renderer } = window.__gg
+      await renderer.backend.device.queue.onSubmittedWorkDone()
+      return renderer.info.memory.uniformBuffers
+    })
+  }
+  const first = await returnToLake()
+  const second = await returnToLake()
+  console.log('Live uniform buffers after each return to the lake', first, second)
+  // Allow small variations in visible stands and shadow casters.
+  assert.ok(first > 0 && second > 0 && second <= first * 1.05, 'Scenery draws accumulated on the return flight')
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()

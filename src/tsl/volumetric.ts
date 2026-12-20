@@ -212,8 +212,11 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
         const curl = billows(vec3(q.y, q.z, q.x).mul(3.64), curlLod)
         const rawDensity = withDetail.add(curl.sub(0.54).mul(0.13)).sub(max(float(0), float(0.58).sub(curl)).mul(0.32))
         If(rawDensity.lessThanEqual(float(0)), () => { Continue() })
-        const raggedBase = h.add(min(float(0), twist.mul(0.15)))
-        const verticalMask = smoothstep(float(0), mix(float(0.14), float(0.06), core), raggedBase)
+        // Wind lifts the broken underside of the cloud. Reuse the same
+        // world-locked lobes on the sky and the summit side of the edge.
+        const lift = float(0.151).sub(twist.mul(1.04)).sub(detail.sub(0.54).mul(0.58))
+        const raggedBase = h.sub(clamp(lift, float(0), float(0.4)))
+        const verticalMask = smoothstep(float(0), mix(float(0.2), float(0.11), core), raggedBase)
           .mul(float(1).sub(smoothstep(mix(float(0.58), float(0.8), core), float(1), h)))
         const density = rawDensity.mul(verticalMask)
 

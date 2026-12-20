@@ -79,6 +79,7 @@ export function landscape(
     prepareTitle(camera: T.Camera) {
       if (ground.pendingTiles() || ground.pendingGroves()) ground(camera.position)
       if (trees.pendingGroves()) trees.update(light.system.time, camera.position)
+      grass.prepare()
     },
     update(camera: T.Camera, focus: T.Vector3) {
       // Let wind and water share the fixed-step weather clock. Pausing,

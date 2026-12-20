@@ -84,3 +84,37 @@ it('reuses the near layer within its guard band, switches airstrips and hides in
   update.season(seasonModifiers('summer'))
   expect(visit(home)).toEqual(initial)
 })
+
+it('prepares runway grass off screen and reveals exactly one batch per live frame', () => {
+  const eye = new T.Vector3(19, 9.42, 5)
+  function runway() {
+    const scene = new T.Scene()
+    const update = shoulders(scene)
+    update(eye)
+    const mesh = scene.children.find(o => o.userData.shoulderGrass && o.visible) as T.Mesh
+    const { drawRange, attributes } = mesh.geometry
+    const position = attributes.position as T.BufferAttribute
+    const color = attributes.color as T.BufferAttribute
+    const state = () => [drawRange.count, position.version, color.version, ...position.updateRanges, ...color.updateRanges]
+    return { update, position, color, drawRange, state }
+  }
+  const live = runway(), idle = runway()
+  const initial = live.state()
+  for (let i = 0; i < 9; i++) idle.update.prepare() // two batches plus a partial one
+  expect(idle.state()).toEqual(initial)
+  const tail = live.drawRange.count / 24 * 12
+  expect(idle.position.getY(tail)).toBeGreaterThan(0)
+  expect(live.position.getY(tail)).toBe(0)
+  for (let i = 0; i < 5; i++) {
+    expect(idle.state()).toEqual(live.state())
+    const count = live.drawRange.count / 24 * 12
+    for (const key of ['position', 'color'] as const) {
+      const data = idle[key].array.subarray(0, count * idle[key].itemSize)
+      expect(data.every((v, j) => v === live[key].array[j])).toBe(true)
+      live[key].clearUpdateRanges()
+      idle[key].clearUpdateRanges()
+    }
+    live.update(eye)
+    idle.update(eye)
+  }
+})

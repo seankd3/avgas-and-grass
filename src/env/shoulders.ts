@@ -27,6 +27,7 @@ import { altitude, apron, localPoint, random, strips, type Strip } from '../land
 import type { Season } from '../wilderness/seasons'
 
 const clumps = 13000
+const batch = 360
 const vertices = 12
 const burial = 0.035
 
@@ -238,6 +239,7 @@ export function shoulders(scene: T.Scene) {
   const strawColor = new T.Color(0xc09a5e), greenColor = new T.Color(0x85914a)
   let indices: T.BufferAttribute | undefined
   let buried = false
+  let pending: (() => void) | undefined
   const verges: Verge[] = []
   const plots = strips
     .filter((s) => !s.staked && (s.surface === 'grass' || s.surface === 'gravel'))
@@ -261,9 +263,9 @@ export function shoulders(scene: T.Scene) {
       let i = 0
       let k = 0
       let crown = 0, row = 0
-      return (p: T.Vector3) => {
-        mesh.visible = !buried && center.distanceToSquared(p) < 740 ** 2
-        if (!mesh.visible || i === clumps) return
+      let low = Infinity, high = -Infinity
+      const ready: { k: number; low: number; high: number }[] = []
+      const grow = (end: number) => {
         if (!positions || !hues) {
           positions = new T.BufferAttribute(new Float32Array(clumps * vertices * 3), 3)
           hues = new T.BufferAttribute(new Uint8Array(clumps * vertices * 4), 4, true)
@@ -271,8 +273,6 @@ export function shoulders(scene: T.Scene) {
           blades.setAttribute('position', positions)
           blades.setAttribute('color', hues)
         }
-        const start = k
-        const end = Math.min(clumps, i + 360)
         for (; i < end; i++) {
           // Tussocks spread along the unruly lip of the gravel. Keep
           // scattered single shoots in the wider meadow beyond it.
@@ -288,8 +288,8 @@ export function shoulders(scene: T.Scene) {
           if (apron(x, z) < 2) continue
           const y = altitude(x, z) - burial
           if (y < 1) continue
-          verge.low = Math.min(verge.low, y)
-          verge.high = Math.max(verge.high, y)
+          low = Math.min(low, y)
+          high = Math.max(high, y)
           const patch = Math.sin(x * 0.64 + z * 0.13) + Math.sin(z * 1.26 - x * 0.45)
           const h = (0.16 + rng() ** 2 * 0.28) * (1 - patch * 0.09)
           const dry = 0.33 + patch * 0.21 + (rng() - 0.5) * 0.28
@@ -332,16 +332,37 @@ export function shoulders(scene: T.Scene) {
           }
           k += vertices
         }
-        if (k === start) return
-        blades.setDrawRange(0, k / vertices * tuft.length)
-        for (const a of [positions, hues]) {
-          a.addUpdateRange(start * a.itemSize, (k - start) * a.itemSize)
+      }
+      // While the title is frozen, fill only the unused tail of the existing
+      // buffers. Record each complete batch so we can still reveal it at the
+      // original pace, with the same near-grass bounds and upload ranges.
+      const prepare = () => {
+        grow(Math.min(clumps, i + batch / 4))
+        if (i % batch === 0 || i === clumps) ready.push({ k, low, high })
+        if (i === clumps) pending = undefined
+      }
+      return (p: T.Vector3) => {
+        mesh.visible = !buried && center.distanceToSquared(p) < 740 ** 2
+        if (!mesh.visible || (i === clumps && !ready.length)) return
+        const next = ready.shift()
+        // On an immediate launch, finish just the current partial batch.
+        if (!next) grow(Math.min(clumps, i + batch - i % batch))
+        if (i < clumps) pending = prepare
+        verge.low = next?.low ?? low
+        verge.high = next?.high ?? high
+        const start = blades.drawRange.count / tuft.length * vertices
+        const end = next?.k ?? k
+        if (end === start) return
+        blades.setDrawRange(0, end / vertices * tuft.length)
+        for (const a of [positions!, hues!]) {
+          a.addUpdateRange(start * a.itemSize, (end - start) * a.itemSize)
           a.needsUpdate = true
         }
       }
     })
   const close = nearGrass(scene, verges, material)
   const update = (p: T.Vector3) => {
+    pending = undefined
     for (const plot of plots) plot(p)
     close(p)
   }
@@ -351,7 +372,10 @@ export function shoulders(scene: T.Scene) {
     for (const { mesh } of verges) {
       if (buried) mesh.visible = false
     }
-    if (buried) close()
+    if (buried) {
+      pending = undefined
+      close()
+    }
   }
-  return Object.assign(update, { season })
+  return Object.assign(update, { season, prepare: () => pending?.() })
 }

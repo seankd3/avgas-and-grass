@@ -62,7 +62,8 @@ import {
 import type { Obstacle } from '../world'
 import { groundModels, species, treeModels } from './boughs'
 import {
-  atlasHeight, atlasWidth, crownColor, crownGeometry, crownHeight, crownWidth, gutter, row, sprayRow, stride, topRow,
+  atlasHeight, atlasWidth, crownColor, crownGeometry, crownHeight, crownWidth, gutter,
+  leafHeight, leafRow, leafStride, leafWidth, row, sprayRow, stride, topRow,
 } from './crowns'
 import { capacity, coverReach, groundPlots } from './flora/cover'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
@@ -252,8 +253,25 @@ export function crownsMaterial(
       const wNorm1 = wRaw.div(max(float(1e-5), wRaw.x.add(wRaw.y).add(wRaw.z)))
       const wCut = max(vec3(0), wNorm1.sub(0.045))
       weights.assign(wCut.div(max(float(1e-5), wCut.x.add(wCut.y).add(wCut.z))))
-      mainUv.assign(crownUV(id, locZ.greaterThanEqual(float(0)).select(float(0), float(2 * row)), uvIn))
-      secUv.assign(crownUV(id, locX.greaterThanEqual(float(0)).select(float(row), float(3 * row)), uvIn))
+      const opposite = vec2(1).sub(step(vec2(0), vec2(locZ, locX))).toVar()
+      If(id.greaterThanEqual(species.birch.start).and(id.lessThan(species.alder.start)), () => {
+        // A sign change mirrors only the leaf image whose weight is zero
+        // at that bearing. Keep the original continuous blend and sway.
+        const base = species.birch.start * stride + gutter
+        const i = id.sub(species.birch.start)
+        const u = abs(opposite.sub(uvIn.x)).mul(leafWidth)
+        const v = float(1).sub(uvIn.y).mul(leafHeight)
+        const upright = vec2(u.x.add(base), i.mul(leafRow).add(gutter).add(v))
+        const transposedX = v.add(base + leafStride)
+        const last = vec2(transposedX, u.x.add((species.alder.start - species.birch.start) * leafStride + gutter))
+        const side = vec2(transposedX, i.mul(leafStride).add(gutter).add(u.y))
+        const scale = vec2(1 / atlasWidth, -1 / atlasHeight)
+        mainUv.assign(mix(upright, last, step(float(species.poplar.start), id)).mul(scale).add(vec2(0, 1)))
+        secUv.assign(side.mul(scale).add(vec2(0, 1)))
+      }).Else(() => {
+        mainUv.assign(crownUV(id, opposite.x.mul(2 * row), uvIn))
+        secUv.assign(crownUV(id, opposite.y.mul(2 * row).add(row), uvIn))
+      })
       const axX = right.x.mul(ca).sub(right.z.mul(sa))
       const axZ = right.x.mul(sa).add(right.z.mul(ca))
       const top = smoothstep(float(0.69), float(0.98), view.y)

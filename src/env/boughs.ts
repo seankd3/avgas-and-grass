@@ -1,6 +1,9 @@
 import * as T from 'three'
 import { random } from '../land'
-import { atlasHeight, atlasWidth, crownHeight, crownWidth, gutter, row, sprayRow, stride, topRow } from './crowns'
+import {
+  atlasHeight, atlasWidth, crownHeight, crownWidth, gutter,
+  leafHeight, leafRow, leafStride, leafWidth, row, sprayRow, stride, topRow,
+} from './crowns'
 import { closeAtlas, needles, scarRect, shrub, tile, tuft } from './flora/atlas'
 import { type Scar, treeForm } from './flora/treeForm'
 
@@ -782,9 +785,12 @@ export function treeModels(highDetail = false) {
   for (const kind of Object.keys(species) as Kind[]) {
     const { start, count } = species[kind]
     for (let id = start; id < start + count; id++) {
-      const sides = axes.map(() => {
-        const side = sheet(width, height)
-        side.scale(width / 256, height / 512)
+      const hardwood = id >= species.birch.start && id < species.alder.start
+      const sideWidth = hardwood ? leafWidth * scale : width
+      const sideHeight = hardwood ? leafHeight * scale : height
+      const sides = (hardwood ? axes.slice(0, 2) : axes).map(() => {
+        const side = sheet(sideWidth, sideHeight)
+        side.scale(sideWidth / 256, sideHeight / 512)
         return side
       })
       const top = sheet(width, width)
@@ -827,8 +833,22 @@ export function treeModels(highDetail = false) {
       }
       const x = (id * stride + gutter) * scale
       views.drawImage(layer.canvas, x, (sprayRow + gutter) * scale)
-      sides.forEach(({ canvas }, face) =>
-        views.drawImage(canvas, x, (face * row + gutter) * scale))
+      sides.forEach(({ canvas }, face) => {
+        if (!hardwood) return views.drawImage(canvas, x, (face * row + gutter) * scale)
+        // Fronts down the first column, right sides down the second.
+        // The fourth front fits at the foot of the second column.
+        const base = species.birch.start * stride + gutter
+        const i = id - species.birch.start
+        if (face === 0 && id < species.poplar.start) {
+          views.drawImage(canvas, base * scale, (i * leafRow + gutter) * scale)
+        } else {
+          const slot = face === 0 ? species.alder.start - species.birch.start : i
+          views.save()
+          views.transform(0, 1, 1, 0, 0, 0)
+          views.drawImage(canvas, (slot * leafStride + gutter) * scale, (base + leafStride) * scale)
+          views.restore()
+        }
+      })
       views.drawImage(top.canvas, x, (topRow + gutter) * scale)
     }
   }

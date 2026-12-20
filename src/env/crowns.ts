@@ -40,3 +40,10 @@ export const crownWidth = 96, crownHeight = 192, gutter = 8
 export const stride = crownWidth + 2 * gutter, row = crownHeight + 2 * gutter
 export const topRow = 4 * row, sprayRow = topRow + stride
 export const atlasWidth = 16 * stride, atlasHeight = sprayRow + row
+
+// Opposite hardwood sides are exact reflections. Fit the two distinct
+// views of four trees into their old 448 × 832 region. Three stand upright
+// on the left and five are transposed on the right. Both pitches remain
+// multiples of 16, with the same eight-texel guard at every edge.
+export const leafWidth = 144, leafHeight = 256
+export const leafStride = leafWidth + 2 * gutter, leafRow = leafHeight + 2 * gutter

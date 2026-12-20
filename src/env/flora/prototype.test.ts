@@ -19,14 +19,20 @@ function createElement() {
     width: 0, height: 0, copies: [], cells: [], corners: [], strokes: 0, radial: false,
     getContext(): unknown {
       let transform: number[] = []
+      const stack: number[][] = []
       return new Proxy({
         canvas,
+        save() { stack.push(transform) },
+        restore() { transform = stack.pop() ?? [] },
         stroke() { canvas.strokes++ },
         transform(...args: number[]) { transform = args },
         createRadialGradient() { canvas.radial = true; return any() },
         drawImage(source: Canvas, ...args: number[]) {
           if (args.length === 2) {
-            canvas.copies.push([...args, source.width, source.height])
+            const transpose = transform[0] === 0 && transform[1] === 1 && transform[2] === 1 && transform[3] === 0
+            canvas.copies.push(transpose
+              ? [args[1], args[0], source.height, source.width]
+              : [...args, source.width, source.height])
             canvas.cells.push(source)
           } else if (transform.length) {
             // Hardwood sprays use one affine transform on each image.
@@ -57,39 +63,43 @@ it.each([1, 2])('packs isolated views and preserves the mesh budget at %d×', as
   const atlas = crowns.image as unknown as Canvas
   expect([atlas.width, atlas.height]).toEqual([1792 * scale, 1152 * scale])
   expect(crowns.generateMipmaps && crowns.premultiplyAlpha).toBe(true)
-  // At the last sampled mip each side view fills 6×12 texels, with
-  // one texel between neighbours. A rotated top has its own square.
+  // At the last sampled mip each regular side fills 6×12 texels,
+  // each hardwood side 9×16. Leave one texel between neighbours.
   const block = 16 * scale
-  expect(atlas.copies).toHaveLength(16 * 6)
+  expect(atlas.copies).toHaveLength(16 * 6 - 8)
+  const packed = atlas.copies.map(rect => rect.map(n => n / block))
+  let first = 0
   for (let id = 0; id < 16; id++) {
-    const cells = atlas.copies.filter(([x]) => Math.floor(x / block / 7) === id)
-      .map(rect => rect.map(n => n / block))
-      .sort((a, b) => a[1] - b[1])
     const x = id * 7 + .5
-    expect(cells).toEqual([
-      ...[0, 13, 26, 39].map(y => [x, y + .5, 6, 12]),
-      [x, 52.5, 6, 6], [x, 59.5, 6, 12],
-    ])
-    if (id >= species.birch.start && id < species.alder.start) {
-      const [relief, ...sides] = atlas.cells.filter((_, i) => atlas.copies[i][0] === x * block)
+    const hardwood = id >= species.birch.start && id < species.alder.start
+    const i = id - species.birch.start
+    const views = hardwood ? [
+      i === 3 ? [66.5, 40.5, 16, 9] : [56.5, 17 * i + .5, 9, 16],
+      [66.5, 10 * i + .5, 16, 9],
+    ] : [0, 13, 26, 39].map(y => [x, y + .5, 6, 12])
+    const count = views.length + 2
+    expect(packed.slice(first, first + count)).toEqual([[x, 59.5, 6, 12], ...views, [x, 52.5, 6, 6]])
+    if (hardwood) {
+      const [relief, ...sides] = atlas.cells.slice(first, first + 3)
       // The older relief image was cut into an obvious circular disc.
       // Its remaining outward shoots should be sparser than a side view.
       expect(relief.radial).toBe(false)
       expect(relief.corners.length).toBeGreaterThan(6 * 4)
-      for (const side of sides.slice(0, 4)) {
+      for (const side of sides) {
         expect(side.corners.length).toBeGreaterThan(2 * relief.corners.length)
         // Side projections need supporting branches as well as the bole.
         expect(side.strokes).toBeGreaterThan(30)
       }
       // Even the widest poplars and highest aspen tips fit within the
       // cell. Clipping any side introduces a straight edge in flight.
-      for (const cell of [relief, ...sides.slice(0, 4)]) {
+      for (const cell of [relief, ...sides]) {
         const [width, height] = cell === relief ? [96, 96] : [256, 512]
         const edges = cell.corners.flatMap(([x, y]) => [x / width, y / height])
         expect(Math.min(...edges)).toBeGreaterThanOrEqual(-1e-6)
         expect(Math.max(...edges)).toBeLessThanOrEqual(1 + 1e-6)
       }
     }
+    first += count
   }
   expect(models).toHaveLength(16)
   models.forEach((g, id) => {

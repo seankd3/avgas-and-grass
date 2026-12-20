@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
+import { aileronEnd, flapEnd, hingeZ } from './planform'
+import { stabilizerY } from './tail'
 
 // One static, low-frequency reflection for the walkaround. Unlike the cabin's
 // window strips, this gives curved surfaces a cool sky and a dark tree line.
@@ -167,26 +169,30 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
     return copy
   }
   // Fabric and metal share the colour. The difference is in the surface:
-  // enamel on formed metal is hard and glossy under a sharp clearcoat, doped
+  // enamel on formed metal reflects through a thin clearcoat, doped
   // fabric is satin with no separate coat.
   const enamel = fogged(cabin.yellow)
   enamel.color.setHex(0xfeb318)
   enamel.envMap = envMap
-  enamel.envMapIntensity = 1.08
+  enamel.envMapIntensity = 1
   enamel.metalness = 0.02
   enamel.roughness = 0.62
   enamel.roughnessMap = peel.roughness
-  enamel.clearcoat = 0.62
-  enamel.clearcoatRoughness = 0.24
+  // Spread the reflection on the enamel. A narrow highlight on a
+  // slender strut can flash white as the wing rolls past the sun.
+  enamel.clearcoat = 0.48
+  enamel.clearcoatRoughness = 0.34
   enamel.clearcoatRoughnessMap = peel.roughness
   enamel.normalMap = peel.normal
   enamel.normalScale = new T.Vector2(1, 1)
   const linen = fogged(cabin.yellow)
   linen.color.setHex(0xffb51a)
   linen.envMap = envMap
-  linen.envMapIntensity = 0.92
+  linen.envMapIntensity = 0.84
   linen.metalness = 0
-  linen.roughness = 0.68
+  // The green channel scales the finish again. Leave enough sheen for
+  // the sky to roll over a rib without giving fabric a separate coat.
+  linen.roughness = 0.55
   linen.roughnessMap = cloth.roughness
   linen.clearcoat = 0
   linen.clearcoatRoughnessMap = null
@@ -214,4 +220,96 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
     linen,
     yellow: enamel,
   }
+}
+
+// Paint-specific occlusion while all hinges are neutral. Keep the moving
+// sun shadow and specular reflection out of this diffuse tint.
+export function shadeJunctions(root: T.Group, enamel: T.MeshPhysicalMaterial) {
+  if (!enamel.envMap) return
+  const byPaint = new Map<T.MeshPhysicalMaterial, T.Mesh[]>()
+  const seen = new Set<T.BufferGeometry>(), shared = new Set<T.BufferGeometry>()
+  root.traverse((part) => {
+    if (!(part instanceof T.Mesh)) return
+    if (seen.has(part.geometry)) shared.add(part.geometry)
+    seen.add(part.geometry)
+    for (const paint of Array.isArray(part.material) ? part.material : [part.material]) {
+      if (!(paint instanceof T.MeshPhysicalMaterial) || paint.envMap !== enamel.envMap ||
+          paint.transparent || paint.vertexColors) continue
+      const users = byPaint.get(paint) ?? []
+      users.push(part)
+      byPaint.set(paint, users)
+    }
+  })
+
+  root.updateWorldMatrix(true, false)
+  const inverse = root.matrixWorld.clone().invert()
+  for (const [paint, users] of byPaint) {
+    // A per-vertex tint belongs to one placement. Keep instances, multi-
+    // material parts and any authored colours on their original resources.
+    const skins = users.filter((part) => {
+      const { position, normal, color } = part.geometry.attributes
+      return part.material === paint && !(part instanceof T.InstancedMesh) &&
+        !(part instanceof T.BatchedMesh) && !(part instanceof T.SkinnedMesh) &&
+        !(part.geometry instanceof T.InstancedBufferGeometry) && !color &&
+        position?.itemSize === 3 && normal?.itemSize === 3 && position.count === normal.count
+    })
+    if (!skins.length) continue
+    const finish = skins.length === users.length ? paint : paint.clone()
+    finish.vertexColors = true
+    for (const skin of skins) {
+      if (shared.has(skin.geometry)) skin.geometry = skin.geometry.clone()
+      skin.material = finish
+      skin.updateWorldMatrix(true, false)
+      tintSkin(skin.geometry, new T.Matrix4().multiplyMatrices(inverse, skin.matrixWorld))
+    }
+  }
+}
+
+// Broad, soft footprints in aircraft metres. The warm component is light
+// returning from the adjacent yellow surface.
+const tailCenterZ = 3.92, tailReach = 0.98
+const wingCenterZ = 0.18, wingReach = 1.33, gapZ = hingeZ - 0.047
+
+function tintSkin(geometry: T.BufferGeometry, toAircraft: T.Matrix4) {
+  const { position, normal } = geometry.attributes
+  const point = new T.Vector3(), facing = new T.Vector3()
+  const basis = new T.Matrix3().getNormalMatrix(toAircraft)
+  const aligned = basis.equals(new T.Matrix3())
+  // Normalized RGBA fits one four-byte vertex slot. Alpha stays opaque.
+  const data = new Uint8Array(position.count * 4).fill(255)
+  for (let i = 0, j = 0; i < position.count; i++, j += 4) {
+    point.fromBufferAttribute(position, i).applyMatrix4(toAircraft)
+    const x = Math.abs(point.x), { y, z } = point
+    let shade = 0
+    if (z > tailCenterZ - tailReach) {
+      // The fin shades the stabilizers, which in turn shade its foot.
+      facing.fromBufferAttribute(normal, i)
+      if (!aligned) facing.applyNormalMatrix(basis)
+      const span = (z - tailCenterZ) / tailReach, rise = y - stabilizerY
+      const fin = Math.max(0, facing.y) / (1 + 15 * x * x)
+      const deck = Math.abs(facing.x) / (1 + 30 * rise * rise)
+      shade = (1 - span * span) * (0.33 * fin + 0.29 * deck)
+    } else if (Math.abs(z - wingCenterZ) < wingReach) {
+      if (y > 0.94 && x > flapEnd && x < aileronEnd) {
+        const seam = z - gapZ
+        shade = 0.23 / (1 + 1000 * seam * seam)
+      }
+      if (x < 1.38) {
+        facing.fromBufferAttribute(normal, i)
+        if (!aligned) facing.applyNormalMatrix(basis)
+        const span = (z - wingCenterZ) / wingReach, drop = 1 - y
+        const wing = drop > 0
+          ? Math.min(drop * 9, 1) * (0.22 + 0.11 * facing.y) / (1 + 3.5 * drop * drop)
+          : 0
+        const root = x - 0.4
+        const cabin = y > 0.68 ? 0.34 * Math.max(0, -facing.y) / (1 + 9 * root * root) : 0
+        shade += (1 - span * span) * (wing + cabin)
+      }
+    }
+    if (shade < 0.002) continue
+    data[j] = 255.5 - 212 * shade
+    data[j + 1] = 255.5 - 245 * shade
+    data[j + 2] = 255.5 - 255 * shade
+  }
+  geometry.setAttribute('color', new T.BufferAttribute(data, 4, true))
 }

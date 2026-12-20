@@ -12,6 +12,8 @@ export const round = wing.round * IN
 export const tipStart = span - round
 export const dihedral = Math.tan(wing.dihedral * DEG)
 export const hingeZ = leadingZ + chord * (1 - wing.controls[0].share)
+// Spanwise ends of the cutout for the flaps and ailerons.
+export const flapEnd = 0.56, aileronEnd = 4.7
 export const tipZ = leadingZ + 0.42 * chord
 export const sightZ = leadingZ + 0.552
 

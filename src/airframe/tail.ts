@@ -8,6 +8,7 @@ type Feather = 'fin' | 'rudder' | 'stabilizer' | 'elevator'
 // Span and chord stations from PA-18 drawings 12769, 12770, 40592 and
 // 40622. Locate the outlines at the sim's existing rear spar and fin post.
 // The balance horns start with a transverse rib, ahead of the hinge line.
+export const stabilizerY = 0.135
 const inch = 0.0254
 const foot = -0.108
 const crown = 53.5 - Math.sqrt(100 - 1.375 ** 2)
@@ -78,7 +79,7 @@ function along(points: number[][], r: number) {
 }
 const saturate = (t: number) => T.MathUtils.clamp(t, 0, 1)
 export function tailSection(part: Feather, r: number) {
-  const post = 4.22 - 0.01 * (r - 0.135)
+  const post = 4.22 - 0.01 * (r - stabilizerY)
   switch (part) {
     case 'stabilizer': {
       const t = saturate((r - 0.254) / 1.072)
@@ -150,7 +151,7 @@ export function feather(parent: T.Group, paint: T.Material, part: Feather, side 
     const tension = Math.sin(Math.PI * u) ** 2 * Math.sin(Math.PI * t) ** 0.55
     const height = depth * profile[j] * (1 - 0.186 * tension)
     const z = T.MathUtils.lerp(nose, end, t)
-    const point: Point = vertical ? [face * height, r, z] : [side * r, 0.135 + face * height, z]
+    const point: Point = vertical ? [face * height, r, z] : [side * r, stabilizerY + face * height, z]
     return [...point, u, t]
   }
   const skin = loft(parent, paint, stations.length, 2 * n + 1, (i, j) => {

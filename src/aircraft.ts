@@ -9,7 +9,7 @@ import { cockpitInterior } from './cockpit/interior'
 import { cabinLighting } from './cockpit/lighting'
 import { materials } from './cockpit/materials'
 import { clamshell, hangDoors } from './airframe/door'
-import { exteriorFinishes } from './airframe/finish'
+import { exteriorFinishes, shadeJunctions } from './airframe/finish'
 import { wings, ribFinish } from './airframe/wing'
 import { empennage, fuselage } from './airframe/fuselage'
 import { engine } from './airframe/engine'
@@ -41,6 +41,7 @@ export function aircraft(scene: T.Scene) {
   }
   hangDoors(lining, doors, cabin)
   bake(body, true)
+  shadeJunctions(root, m.yellow)
   root.traverse((o) => {
     if (!(o instanceof T.Mesh)) return
     // Keep tiny hardware out of the shadow pass. Glass has a baked environment reflection.

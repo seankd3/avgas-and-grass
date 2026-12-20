@@ -6,7 +6,9 @@ import { baseRelief } from './finish'
 import { hinge, loft, skin } from './skin'
 import type { ControlMotion } from './controls'
 import { anchors } from './lights'
-import { cap, dihedral, hingeZ, leadingZ, liftStruts, round, section, span, tipStart, tipZ } from './planform'
+import {
+  aileronEnd, cap, dihedral, flapEnd, hingeZ, leadingZ, liftStruts, round, section, span, tipStart, tipZ,
+} from './planform'
 import { rad } from '../flight'
 
 // One bay of doped fabric. Offset stitches are pressed through the pinked tape.
@@ -18,9 +20,9 @@ export function ribFinish(m: Finishes) {
     [0, '#fff6e2'],
     [0.065, '#fff9df'],
     [0.087, '#f2e1be'],
-    [0.15, '#fdf5e9'],
-    [0.48, '#f4ebdb'],
-    [0.86, '#fcf5e6'],
+    [0.15, '#faf2e5'],
+    [0.48, '#eae1d6'],
+    [0.86, '#faf2e5'],
     [0.913, '#f2e1be'],
     [0.94, '#fff8de'],
     [1, '#fff6e2'],
@@ -112,13 +114,17 @@ export function ribFinish(m: Finishes) {
     field.addColorStop(at, `rgb(128,${g},0)`)
   gloss.fillStyle = field
   gloss.fillRect(0, 0, 64, 384)
-  for (const [y, h] of [
-    [0, 20],
-    [360, 24],
-  ]) {
-    gloss.fillStyle = 'rgba(128,200,0,0.7)'
-    gloss.fillRect(0, y, 64, h)
-  }
+  // The forward wrap is burnished by airflow. The exposed middle
+  // stays duller, with the tape and folded hem taking more finish.
+  // The canvas is flipped in V, so the leading edge is at the bottom.
+  const wrap = gloss.createLinearGradient(0, 0, 0, 384)
+  wrap.addColorStop(0, '#80ab00a0')
+  wrap.addColorStop(0.12, '#80ab0000')
+  wrap.addColorStop(0.58, '#80980000')
+  wrap.addColorStop(0.92, '#809800c0')
+  wrap.addColorStop(1, '#80ab00a0')
+  gloss.fillStyle = wrap
+  gloss.fillRect(0, 0, 64, 384)
   const paint = m.linen.clone()
   paint.roughnessMap = new T.CanvasTexture(gloss.canvas)
   paint.roughnessMap.wrapS = paint.roughnessMap.wrapT = T.RepeatWrapping
@@ -126,7 +132,6 @@ export function ribFinish(m: Finishes) {
   paint.map.wrapS = paint.map.wrapT = T.RepeatWrapping
   paint.normalMap = normalMapFromCanvas(relief, 0.78, true)
   paint.normalScale = new T.Vector2(1, 1)
-  paint.roughness = 0.68
   return paint
 }
 
@@ -134,9 +139,7 @@ export function ribFinish(m: Finishes) {
 // change chord. Each movable surface has its own rolled nose and end ribs.
 const radius = 0.043,
   noseZ = hingeZ - radius,
-  sparZ = noseZ - 0.012,
-  flapEnd = 0.56,
-  aileronEnd = 4.7
+  sparZ = noseZ - 0.012
 
 function panel(parent: T.Group, tape: T.Material, s: number, stations: number[], moving = false) {
   const count = moving ? 14 : 22

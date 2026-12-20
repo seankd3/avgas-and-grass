@@ -144,7 +144,7 @@ export function livery(m: Finishes, s: number, frames: number[][]) {
   }
   const side = m.linen.clone()
   side.map = texture(c)
-  side.roughness = 0.695
+  side.roughness = 0.61
   side.roughnessMap = new T.CanvasTexture(relief.canvas)
   side.normalMap = normalMapFromCanvas(relief, 0.63, false)
   return side

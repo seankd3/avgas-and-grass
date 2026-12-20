@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { aircraft } from '../aircraft'
+import { shadeJunctions } from './finish'
 import { fairing, wings } from './wing'
 import { hingeZ, liftStruts, section, span } from './planform'
 import type { Finishes } from '../cockpit/materials'
@@ -55,6 +56,27 @@ it('joins both faces of the wing to the end ribs without gaps or buried end wall
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('isolates paint by placement while keeping independently shaded parts in one batch', () => {
+  const root = new T.Group()
+  const paint = new T.MeshPhysicalMaterial({ envMap: new T.Texture() })
+  const surface = new T.PlaneGeometry(0.05, 0.05).rotateX(-Math.PI / 2)
+  const inside = new T.Mesh(surface, paint)
+  const outside = new T.Mesh(surface, paint)
+  const instances = new T.InstancedMesh(surface, paint, 2)
+  const cabin = new T.Mesh(surface, new T.MeshPhysicalMaterial({ envMap: new T.Texture() }))
+  inside.position.set(0.1, 0.15, 3.82)
+  outside.position.set(1.2, 0.15, 3.82)
+  root.add(inside, outside, instances, cabin)
+  shadeJunctions(root, paint)
+  expect(inside.material).toBe(outside.material)
+  expect(inside.material.vertexColors).toBe(true)
+  expect(inside.geometry.attributes.color.getX(0)).toBeLessThan(outside.geometry.attributes.color.getX(0))
+  expect(instances.material).toBe(paint)
+  expect(paint.vertexColors).toBe(false)
+  expect(cabin.material.vertexColors).toBe(false)
+  expect(surface.attributes.color).toBeUndefined()
 })
 
 // Colour submissions before frustum culling, excluding shadow proxies and hidden instances.
@@ -143,6 +165,24 @@ function checkSkin(root: T.Group) {
     const down = new T.Vector3(0, -1, 0).transformDirection(root.matrixWorld)
     const crown = new T.Raycaster(overNose, down, 0, 0.05).intersectObject(root)[0]
     expect(Math.abs(crown.normal!.x)).toBeLessThan(0.001)
+    // The fin shades both tail roots, including the elevator after batching.
+    for (const z of [3.82, 4.18]) {
+      for (const x of [0.2, 0.9]) {
+        const origin = root.localToWorld(new T.Vector3(s * x, 0.3, z))
+        const hit = new T.Raycaster(origin, down, 0, 0.3).intersectObject(root)[0]
+        const skin = hit.object as T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial>
+        const color = skin.geometry.attributes.color
+        expect(skin.material.vertexColors).toBe(true)
+        expect(color.array).toBeInstanceOf(Uint8Array)
+        expect(color.normalized).toBe(true)
+        const { a, b, c } = hit.face!
+        for (const i of [a, b, c]) {
+          expect(color.getW(i)).toBe(1)
+          if (x < 0.3) expect(color.getX(i)).toBeLessThan(0.94)
+          else expect(color.getX(i)).toBeGreaterThan(0.94)
+        }
+      }
+    }
     for (const side of [-1, 1]) {
       const { y, z } = section(2.2, 0.36, side)
       normalAt(new T.Vector3(s * 2.2, y, z), new T.Vector3(0, side, 0))

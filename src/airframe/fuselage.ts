@@ -6,7 +6,7 @@ import { hinge, loft, sheet, type Point } from './skin'
 import type { ControlMotion } from './controls'
 import { livery, skinUV } from './livery'
 import { doorHardware, jamb, type Clamshell } from './door'
-import { feather, insignia } from './tail'
+import { feather, insignia, stabilizerY } from './tail'
 import { anchors } from './lights'
 import { rad } from '../flight'
 
@@ -229,36 +229,36 @@ export function empennage(body: T.Group, root: T.Group, m: Finishes, tape: T.Mat
       const x = s * at
       // Clevis ears on the fixed spar, centre knuckle on the elevator.
       for (const d of [-0.023, 0.023]) {
-        rod(stab, m.metal, [x + d, 0.135, 3.976], [x + d, 0.135, 4.027], 0.009, 0.011, 8)
+        rod(stab, m.metal, [x + d, stabilizerY, 3.976], [x + d, stabilizerY, 4.027], 0.009, 0.011, 8)
         rod(
           stab,
           m.metal,
-          [x + d - 0.006, 0.135, 4.027],
-          [x + d + 0.006, 0.135, 4.027],
+          [x + d - 0.006, stabilizerY, 4.027],
+          [x + d + 0.006, stabilizerY, 4.027],
           0.012,
           0.012,
           10,
         )
       }
-      rod(elevator, m.metal, [x, 0.135, 4.027], [x, 0.135, 4.087], 0.011, 0.009, 8)
-      rod(elevator, m.metal, [x - 0.015, 0.135, 4.027], [x + 0.015, 0.135, 4.027], 0.012, 0.012, 10)
-      rod(stab, m.rim, [x - 0.033, 0.135, 4.027], [x + 0.033, 0.135, 4.027], 0.006, 0.006, 6)
+      rod(elevator, m.metal, [x, stabilizerY, 4.027], [x, stabilizerY, 4.087], 0.011, 0.009, 8)
+      rod(elevator, m.metal, [x - 0.015, stabilizerY, 4.027], [x + 0.015, stabilizerY, 4.027], 0.012, 0.012, 10)
+      rod(stab, m.rim, [x - 0.033, stabilizerY, 4.027], [x + 0.033, stabilizerY, 4.027], 0.006, 0.006, 6)
     }
     rod(body, m.metal, [0, 0.91, 4.16], [s * 0.043, 0.91, 4.16], 0.016, 0.012, 8)
     const x = s * (0.118 + 33.875 * 0.0254)
     rod(stab, m.metal, [x, 0.094, 3.978], [x, 0.176, 3.978], 0.014, 0.014, 8)
     for (const up of [-1, 1]) {
-      const y = 0.135 + 0.04 * up
-      box(stab, m.metal, x, 0.135 + 0.028 * up, 3.978, 0.053, 0.005, 0.073)
+      const y = stabilizerY + 0.04 * up
+      box(stab, m.metal, x, stabilizerY + 0.028 * up, 3.978, 0.053, 0.005, 0.073)
       rod(stab, m.rim, [x - 0.018, y, 3.978], [x + 0.018, y, 3.978], 0.006, 0.006, 6)
       const start: Point = up > 0 ? [s * 0.038, 0.91, 4.16] : [s * 0.018, -0.063, 4.196]
       cable(stab, start, [x, y, 3.978], 0.0027)
     }
     // Opposed elevator horns and the two ends of the rudder crossbar.
-    const eye: Point = [s * 0.174, 0.135 + s * 0.173, 4.027]
-    for (const z of [4.044, 4.137]) rod(elevator, m.metal, [eye[0], 0.135, z], eye, 0.012, 0.007)
+    const eye: Point = [s * 0.174, stabilizerY + s * 0.173, 4.027]
+    for (const z of [4.044, 4.137]) rod(elevator, m.metal, [eye[0], stabilizerY, z], eye, 0.012, 0.007)
     sphere(elevator, m.metal, ...eye, 0.012, 0.012, 0.012)
-    const guide: Point = [s * 0.198, 0.135 + s * 0.192, 3.01]
+    const guide: Point = [s * 0.198, stabilizerY + s * 0.192, 3.01]
     sphere(body, m.rim, ...guide, 0.011, 0.013, 0.032)
     cable(elevator, guide, eye)
     const horn = rudderHorn(s)
@@ -269,7 +269,7 @@ export function empennage(body: T.Group, root: T.Group, m: Finishes, tape: T.Mat
   // Close the tapered fuselage at the post, ahead of the rudder sweep.
   rod(body, m.yellow, [0, -0.073, 4.185], [0, 0.18, 4.185], 0.02)
   for (const y of [0.17, 0.54, 0.91]) {
-    const z = 4.22 - 0.01 * (y - 0.135)
+    const z = 4.22 - 0.01 * (y - stabilizerY)
     rod(body, m.yellow, [0, y, z - 0.053], [0, y, z], 0.015)
     rod(body, m.metal, [0, y - 0.025, z], [0, y + 0.025, z], 0.014)
     rod(rudder, m.metal, [0, y, z], [0, y, z + 0.051], 0.011)
@@ -282,10 +282,10 @@ export function empennage(body: T.Group, root: T.Group, m: Finishes, tape: T.Mat
 
   // The jackscrew moves the leading edge about the rear spar. Elevator
   // deflection is relative to that incidence, on the same transverse axis.
-  const rear: Point = [0, 0.135, 4.027]
+  const rear: Point = [0, stabilizerY, 4.027]
   const incidence = hinge(stab, 'Stabilizer', rear, new T.Vector3(1, 0, 0))
   const pitch = hinge(elevator, 'Elevator', rear, new T.Vector3(1, 0, 0))
-  const yaw = hinge(rudder, 'Rudder', [0, 0.135, 4.22], new T.Vector3(0, 1, -0.01))
+  const yaw = hinge(rudder, 'Rudder', [0, stabilizerY, 4.22], new T.Vector3(0, 1, -0.01))
 
   // All stays and cables share one draw. Keep the fixed fairleads in aircraft
   // space and follow each moving attachment without allocating per frame.

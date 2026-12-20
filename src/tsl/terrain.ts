@@ -292,11 +292,12 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
 
   // Establish the nearest surface before the expensive biome and rock
   // shader. Both passes must use the same camera-dependent tree height.
+  const canopyBlend = (dist: FloatNode) => smoothstep(float(350), float(980), dist)
   const loft = Fn(() => {
     const pos = positionLocal.toVar()
     const grove = attribute('grove', 'vec4')
     const biome = attribute('biome', 'vec4')
-    const distant = smoothstep(float(350), float(980), length(cameraPosition.sub(pos)))
+    const distant = canopyBlend(length(cameraPosition.sub(pos)))
     pos.y.addAssign(distant.mul(biome.z).mul(float(canopyLift).add(min(float(0), grove.x).mul(8))))
     return pos
   })
@@ -677,16 +678,25 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
           const cover = smoothstep(float(0.04), float(0.75), vLand.z.add(rough.b.sub(0.5).mul(0.22)))
           If(cover.greaterThan(float(0)), () => {
             const brush = max(float(0), vSpecies.x.negate())
-            const forestLOD = smoothstep(float(85), float(720), dist)
-            const cDrift = vec2(broad.b.sub(0.5), rough.b.sub(0.5))
-            const standP = vec2(p.x.mul(0.8).sub(p.y.mul(0.6)), p.x.mul(0.6).add(p.y.mul(0.8)))
-            const standUV = standP.add(vec2(-0.27, 0.36).mul(vGround.y)).add(vec2(71, 43).mul(cDrift.x))
-            const sDx = vec2(pDx.x.mul(0.8).sub(pDx.y.mul(0.6)), pDx.x.mul(0.6).add(pDx.y.mul(0.8))).add(vec2(-0.27, 0.36).mul(yDx))
-            const sDy = vec2(pDy.x.mul(0.8).sub(pDy.y.mul(0.6)), pDy.x.mul(0.6).add(pDy.y.mul(0.8))).add(vec2(-0.27, 0.36).mul(yDy))
-            const clump = crownsTex.sample(standUV.div(577)).grad(sDx.div(577), sDy.div(577))
-            moss.mulAssign(float(1).sub(cover.mul(float(0.35).add(clump.a.mul(0.32)))))
-            canopy.assign(cover.mul(smoothstep(float(20), float(94), dist)).mul(float(0.7).add(forestLOD.mul(0.29))))
+            // The nearby crowns are real geometry. Show litter and dappled
+            // ground underneath them, and let the shadow map darken it once.
+            // Bring in projected crowns as the terrain itself lifts into the
+            // distant canopy. Short scrub gives way to the texture sooner.
+            const stand = mix(canopyBlend(dist), smoothstep(float(165), float(475), dist), brush)
+            const hardwood = smoothstep(float(0.18), float(0.86), vSpecies.x)
+            const litter = mix(vec3(0.091, 0.065, 0.032), vec3(0.234, 0.12, 0.035), hardwood)
+            const leaves = smoothstep(float(0.34), float(0.74), grain.b.add(grit.a.sub(0.5).mul(0.68)))
+            const floorCover = cover.mul(float(1).sub(stand)).mul(float(1).sub(bog))
+            moss.assign(mix(moss, litter, floorCover.mul(float(0.12).add(leaves.mul(0.4)))))
+            canopy.assign(cover.mul(stand))
             If(canopy.greaterThan(float(0)), () => {
+              const cDrift = vec2(broad.b.sub(0.5), rough.b.sub(0.5))
+              const standP = vec2(p.x.mul(0.8).sub(p.y.mul(0.6)), p.x.mul(0.6).add(p.y.mul(0.8)))
+              const standUV = standP.add(vec2(-0.27, 0.36).mul(vGround.y)).add(vec2(71, 43).mul(cDrift.x))
+              const sDx = vec2(pDx.x.mul(0.8).sub(pDx.y.mul(0.6)), pDx.x.mul(0.6).add(pDx.y.mul(0.8))).add(vec2(-0.27, 0.36).mul(yDx))
+              const sDy = vec2(pDy.x.mul(0.8).sub(pDy.y.mul(0.6)), pDy.x.mul(0.6).add(pDy.y.mul(0.8))).add(vec2(-0.27, 0.36).mul(yDy))
+              const clump = crownsTex.sample(standUV.div(577)).grad(sDx.div(577), sDy.div(577))
+              moss.mulAssign(float(1).sub(canopy.mul(float(0.35).add(clump.a.mul(0.32)))))
               const tipsUV = p.add(vec2(36, -7).mul(cDrift)).add(vec2(0.19, -0.13).mul(vGround.y))
               const tips = crownsTex.sample(tipsUV.div(215)).grad(pDx.add(vec2(0.19, -0.13).mul(yDx)).div(215), pDy.add(vec2(0.19, -0.13).mul(yDy)).div(215))
               const cHeight = tips.b.add(clump.b.mul(0.42))

@@ -1,6 +1,6 @@
 import * as T from 'three'
 import type { Node } from 'three/webgpu'
-import { Fn, fract, mix, PCFShadowFilter, renderGroup, texture, uniform, vec2 } from 'three/tsl'
+import { Fn, float, fract, mix, PCFShadowFilter, renderGroup, texture, uniform, vec2 } from 'three/tsl'
 
 type ShadowSample = { depthTexture: T.DepthTexture; shadowCoord: Node<'vec3'> }
 
@@ -27,8 +27,14 @@ function stableShadow(size: number, side: number) {
   // Three uses nearest depth taps on devices without linear comparison.
   // Its type declarations still describe a positional callback.
   const fallback = PCFShadowFilter as unknown as typeof filtered
-  return (sample: ShadowSample) =>
-    sample.depthTexture.magFilter === T.LinearFilter ? filtered(sample) : fallback(sample)
+  return (sample: ShadowSample) => {
+    const light = sample.depthTexture.magFilter === T.LinearFilter ? filtered(sample) : fallback(sample)
+    // Three r187 clips shadow receivers at z <= 1. With reversed depth
+    // that's the near plane, so also stop the projection at the far plane.
+    return sample.depthTexture.compareFunction === T.GreaterEqualCompare
+      ? sample.shadowCoord.z.lessThan(0).select(float(1), light)
+      : light
+  }
 }
 
 // Fixed radii bound the Cub's 10.8 m span even at a knife-edge bank. The

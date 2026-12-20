@@ -33,6 +33,7 @@ import {
   vec4,
 } from 'three/tsl'
 import { random } from '../land'
+import { worldDepthMax } from '../render/depth'
 import type { Atmosphere } from './atmosphere'
 import { weatherBlend } from './glass'
 
@@ -70,7 +71,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
   const uExposure = uniform(1)
   const vDepth = varying(float(0), 'vPrecipDepth')
 
-  const vertex = (overlay: boolean) => Fn(() => {
+  const vertex = (overlay: boolean) => Fn((builder) => {
     const seed = attribute('seed', 'vec4')
     const span = float(size)
     const own = fract(vec3(seed.y, seed.z, seed.x).mul(vec3(7.31, 5.17, 3.93)))
@@ -113,7 +114,12 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
     const culled = eye.z.greaterThan(float(-0.25)).or(opacity.lessThanEqual(float(0.001)))
     const clip = (overlay ? uProjection : cameraProjectionMatrix).mul(vec4(eye, float(1)))
     const projected = culled.select(vec4(2, 2, 2, 1), clip)
-    if (overlay) vDepth.assign(projected.z.div(projected.w))
+    if (overlay) {
+      // Only the post target partitions world and cockpit depth. Preserve
+      // the actual clip position for the full-screen overlay's rasterizer.
+      const ndc = projected.z.div(projected.w)
+      vDepth.assign(builder.renderer.reversedDepthBuffer ? ndc.mul(worldDepthMax) : ndc)
+    }
     return projected
   })()
 
@@ -134,7 +140,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
     material.toneMapped = false
     material.depthTest = !depth
     material.vertexNode = vertex(!!depth)
-    material.fragmentNode = Fn(() => {
+    material.fragmentNode = Fn((builder) => {
       const a = float(1).sub(smoothstep(float(0.04), float(1), dot(vXY, vXY)))
       const opacity = a.mul(vOpacity).mul(mix(float(0.47), float(0.96), uFrozen))
       if (!depth) return vec4(vShade, opacity)
@@ -142,7 +148,8 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
       // Match the world depth test, including the compressed cockpit range.
       // Only covered fragments pay for a depth read and display conversion.
       const surface = texture(depth).sample(screenUV).level(float(0)).r
-      If(vDepth.greaterThan(surface), () => { Discard() })
+      const hidden = builder.renderer.reversedDepthBuffer ? vDepth.lessThan(surface) : vDepth.greaterThan(surface)
+      If(hidden, () => { Discard() })
       const shade = sRGBTransferOETF(acesFilmicToneMapping(vShade, uExposure)) as typeof vShade
       return vec4(shade, opacity)
     })()

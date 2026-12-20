@@ -1,5 +1,6 @@
 import { uploadCloudMips } from './cloudMips'
 import * as T from 'three'
+import { worldDistance } from '../render/depth'
 import { NodeMaterial, QuadMesh, RenderTarget, type WebGPURenderer } from 'three/webgpu'
 import {
   abs,
@@ -20,7 +21,6 @@ import {
   min,
   mix,
   normalize,
-  perspectiveDepthToViewZ,
   pow,
   screenCoordinate,
   smoothstep,
@@ -452,7 +452,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
     // Quarter-size texel centres land exactly between full-size depths.
     // Bias to the same side as the reconstruction filter in render/post.
     const rawDepth = sceneDepthTex.sample(vUv.add(wx.uniforms.invRes.mul(0.25))).level(float(0)).r
-    const z = perspectiveDepthToViewZ(rawDepth, clipPlanes.x, clipPlanes.y).negate()
+    const z = worldDistance(rawDepth, clipPlanes.x, clipPlanes.y)
     const out = vec4(0, 0, 0, 1).toVar()
 
     If(z.lessThan(clipPlanes.y.mul(0.97)).and(z.greaterThan(minBoundU)), () => {

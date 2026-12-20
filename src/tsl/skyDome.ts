@@ -155,14 +155,13 @@ export function createSkyDomeMaterial(wx: WeatherTSL) {
   })
   material.userData.isSkyDome = true
 
-  // Keep z exactly equal to w. A one-millionth inset in clip depth puts
-  // the sky at 18 km with the chase camera, in front of distant ridges.
-  // The default less-or-equal test accepts the cleared depth of 1.
-  material.vertexNode = Fn(() => {
+  // Match the cleared depth exactly. Even a small inset can bring
+  // the sky in front of distant ridges.
+  material.vertexNode = Fn((builder) => {
     rayVar.assign(positionLocal)
     const viewDir = mat3(cameraViewMatrix).mul(positionLocal)
     const clip = cameraProjectionMatrix.mul(vec4(viewDir, float(1)))
-    return vec4(clip.x, clip.y, clip.w, clip.w)
+    return vec4(clip.x, clip.y, builder.renderer.reversedDepthBuffer ? float(0) : clip.w, clip.w)
   })()
 
   material.colorNode = Fn(() => {

@@ -2,6 +2,7 @@ import * as T from 'three'
 import { WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { Atmosphere } from './atmosphere'
+import { worldDepthMax } from '../render/depth'
 import { precipitation } from './precipitation'
 
 function flight() {
@@ -82,9 +83,9 @@ it('releases only the post material when quality changes and restores the origin
   expect(source.material.depthWrite).toBe(false)
 })
 
-it('compiles the world lens and a single scene depth comparison under the orthographic post camera', () => {
+it.each([false, true])('compiles the world lens and one depth comparison with reversed=%s', reversedDepthBuffer => {
   const { scene, camera, drops, depth, source } = flight()
-  const renderer = new WebGPURenderer({ canvas: { width: 1, height: 1 } as HTMLCanvasElement })
+  const renderer = new WebGPURenderer({ reversedDepthBuffer, canvas: { width: 1, height: 1 } as HTMLCanvasElement })
   Object.assign(renderer, { hasFeature: () => false, _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
   function build(mesh: T.Mesh, lens: T.Camera) {
@@ -112,9 +113,14 @@ it('compiles the world lens and a single scene depth comparison under the orthog
   expect(matrices).toContainEqual(camera.matrixWorldInverse)
   expect(matrices).toContainEqual(camera.projectionMatrix)
   expect(graph.uniforms.fragment.map(u => u.node.value)).toContain(0.82)
-  expect(graph.vertexShader).toMatch(/vPrecipDepth = \( \w+\.z \/ \w+\.w \)/)
+  if (reversedDepthBuffer) {
+    const assignment = graph.vertexShader.match(/vPrecipDepth = \( \( \w+\.z \/ \w+\.w \) \* ([\d.]+) \)/)
+    expect(Number(assignment?.[1])).toBe(worldDepthMax)
+  } else {
+    expect(graph.vertexShader).toMatch(/vPrecipDepth = \( \w+\.z \/ \w+\.w \)/)
+  }
   expect(graph.fragmentShader.match(/\btexture(?:Load|Sample\w*)\(/g)).toHaveLength(1)
-  expect(graph.fragmentShader).toMatch(/vPrecipDepth > [^{}]+\{\s*discard;/)
+  expect(graph.fragmentShader).toMatch(reversedDepthBuffer ? /vPrecipDepth < [^{}]+\{\s*discard;/ : /vPrecipDepth > [^{}]+\{\s*discard;/)
   expect(graph.fragmentShader).not.toContain('frag_depth')
   overlay.dispose()
   const fallback = build(source, camera)

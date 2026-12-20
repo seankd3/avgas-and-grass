@@ -7,7 +7,7 @@ import { createVolumetricCloudsTSL } from './volumetric'
 // Compile the two real quads offline with the sky and depth maps bound.
 // TSL can emit an expression in every branch or iteration that reads it.
 function cloudShaders(samples?: unknown[]) {
-  const renderer = new WebGPURenderer({ canvas: { width: 1, height: 1 } as HTMLCanvasElement })
+  const renderer = new WebGPURenderer({ canvas: { width: 1, height: 1 } as HTMLCanvasElement, reversedDepthBuffer: true })
   renderer.hasFeature = () => false
   Object.assign(renderer, { _bindings: undefined })
   const fragments: string[] = []

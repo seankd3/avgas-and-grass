@@ -15,7 +15,14 @@ that image. High and ultra select four hardware samples. The old WebGL
 * [Sky clouds](../src/tsl/volumetric.ts) reuse reprojected sky samples
   during steady flight. Abrupt camera changes invalidate that history.
   The cloud layer clipped against nearby terrain depth uses a stable
-  sample pattern with no history. The world projection stays fixed.
+  sample pattern with no history. The frozen title takes more sky samples
+  once. Loading the remaining scenery leaves that frame in place.
+* [Flight depth](../src/render/depth.ts) uses reversed floating-point
+  depth. With post processing on, the world occupies 0 through 0.5 and
+  the mask and close lens occupy 0.5 through 1. Keep the world viewport
+  and precipitation comparisons in the same range. Clip the cloud field
+  and measure contact shadows in metres after undoing the viewport scale.
+  The river mirror uses its own full range and oblique projection.
 * [Trees](../src/env/forest.ts) bend along the wind at their world-space
   roots. Near branches and distant crowns use the same gust phase. In
   calm air, only small shoots move. Keep plot transforms consistent across the
@@ -39,6 +46,12 @@ or current by one sixtieth of a second per sample. A reversal counts a
 pixel that brightens and immediately darkens again, or vice versa. Check
 both the reversal count and the amount of motion. A frozen river would
 score well on reversals alone.
+
+The ridge replay advances the camera 8 mm per sample while a cloud
+overlaps a distant peak. The idle test advances the propeller one
+exposure per readback. The test also revisits the same lake twice and
+checks that the number of live uniform buffers settles. For a longer
+memory run, compare like-for-like returns after resource cleanup.
 
 For production builds, `?perf=frames` enables the test handle with the
 normal rendering path. `?perf=gpu` also requests hardware timestamps.

@@ -4,11 +4,13 @@ import { expect, it } from 'vitest'
 import { Sun } from '../tsl/localLights'
 import { configureShadow } from './shadows'
 
-function compileShadow(aircraft: boolean, linear = true) {
+function compileShadow(aircraft: boolean, linear = true, reversedDepthBuffer = false) {
   const size = aircraft ? 1536 : 1024
   const sun = new Sun()
   configureShadow(sun, size, aircraft)
-  const renderer = new WebGPURenderer({ canvas: { width: 1, height: 1 } as HTMLCanvasElement })
+  const renderer = new WebGPURenderer({
+    canvas: { width: 1, height: 1 } as HTMLCanvasElement, reversedDepthBuffer,
+  })
   Object.assign(renderer, { hasFeature: () => false, hasCompatibility: () => linear, _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
   renderer.shadowMap.enabled = true
@@ -21,16 +23,35 @@ function compileShadow(aircraft: boolean, linear = true) {
     fragmentShader: string
     uniforms: { fragment: { node: { value: unknown } }[] }
   }
+  const camera = new T.PerspectiveCamera()
+  camera.coordinateSystem = T.WebGPUCoordinateSystem
   Object.assign(graph, {
-    scene: new T.Scene(), camera: new T.PerspectiveCamera(), lightsNode: new LightsNode().setLights([sun]),
+    scene: new T.Scene(), camera, lightsNode: new LightsNode().setLights([sun]),
   })
   graph.build()
-  const filter = sun.shadow.map!.depthTexture!.minFilter
+  const { minFilter: filter, compareFunction } = sun.shadow.map!.depthTexture!
+  const { projectionMatrix, far } = sun.shadow.camera
+  const beyond = new T.Vector3(0, 0, -far - 1).applyMatrix4(projectionMatrix).z
   sun.shadow.dispose()
   mesh.geometry.dispose()
   material.dispose()
-  return { graph, filter, size }
+  return { graph, filter, size, compareFunction, beyond }
 }
+
+it.each([true, false])('ends reversed sun shadows at the far plane, linear=%s', linear => {
+  const { graph, compareFunction, beyond } = compileShadow(false, linear, true)
+  expect(compareFunction).toBe(T.GreaterEqualCompare)
+  expect(beyond).toBeLessThan(0)
+  // A negative reference fails against every stored depth. Return full
+  // light before the comparisons, including on the nearest-tap fallback.
+  const shader = graph.fragmentShader
+  const check = shader.search(/\.z < 0\.0/)
+  const tap = shader.search(/\btexture(?:SampleCompare|Load)\(/)
+  expect(check).toBeGreaterThan(0)
+  expect(tap).toBeGreaterThan(check)
+  expect(shader.slice(check, tap)).toContain('= 1.0;')
+  expect(shader.match(/\btexture(?:SampleCompare|Load)\(/g)).toHaveLength(linear ? 4 : 5)
+})
 
 it('preserves manual depth comparisons on devices without linear shadow sampling', () => {
   const { graph, filter } = compileShadow(false, false)

@@ -303,7 +303,7 @@ export function createWaterMaterial(params: WaterTSLParams) {
     return rock.mul(float(0.52).add(beamVal.mul(lightVec.w).mul(max(float(0), dot(lightVec.xyz, nrm))))).mul(float(0.62).add(sand.a.mul(0.72)))
   })
 
-  material.fragmentNode = Fn(() => {
+  material.fragmentNode = Fn((builder) => {
     // TSL expressions are lazy. Capture gradients while the whole pixel quad
     // is active, before water, ice, gravel and bed visibility diverge. The
     // bed shares world XZ with the surface, so differentiate it only once.
@@ -522,7 +522,12 @@ export function createWaterMaterial(params: WaterTSLParams) {
       const uv0 = ray.xy.div(max(float(0.001), ray.w))
       const mDepth = mirrorDepth.sample(clamp(uv0, vec2(0.001), vec2(0.999))).level(float(0)).r
       const ndc = vec4(uv0.x.mul(2).sub(1), float(1).sub(uv0.y.mul(2)), mDepth, float(1))
-      const hitRange = mDepth.greaterThanEqual(float(0.999999)).select(float(1), clamp(float(1).sub(ray.w.mul(dot(uInverseRow, ndc))), float(0), float(1)))
+      // The oblique inverse already expects raw device depth. Only the
+      // clear-value test changes when the far plane is at zero.
+      const skyDepth = builder.renderer.reversedDepthBuffer
+        ? mDepth.lessThanEqual(float(0.000001))
+        : mDepth.greaterThanEqual(float(0.999999))
+      const hitRange = skyDepth.select(float(1), clamp(float(1).sub(ray.w.mul(dot(uInverseRow, ndc))), float(0), float(1)))
       const rayReproj = ray.add(uEyeOffset.mul(hitRange))
       const reflUv = clamp(rayReproj.xy.div(max(float(0.001), rayReproj.w)), vec2(0.001), vec2(0.999))
 

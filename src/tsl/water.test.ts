@@ -7,8 +7,8 @@ import { createWaterMaterial } from './water'
 
 // Generate the actual WGSL without initializing a GPU or allocating targets.
 // A TSL expression declared above an If can still be emitted inside it.
-function waterShader(weather: boolean) {
-  const renderer = new WebGPURenderer({ canvas: { width: 1, height: 1 } as HTMLCanvasElement })
+function waterShader(weather: boolean, reversedDepthBuffer = false) {
+  const renderer = new WebGPURenderer({ reversedDepthBuffer, canvas: { width: 1, height: 1 } as HTMLCanvasElement })
   renderer.hasFeature = () => false
   Object.assign(renderer, { _bindings: undefined })
   const mirror = createPlanarReflection(768, 432)
@@ -100,4 +100,11 @@ it.each([true, false])('keeps water derivatives uniform and shares samples with 
   // Two phases per ripple and froth band, both FFT periods, one stone pair
   // per bed/apron, and a single mirror colour and depth even with fog.
   expect(samples).toEqual({ field: 12, waves: 4, fft: 2, froth: 2, stone: 2, normal: 2, reflection: 1, depth: 1 })
+})
+
+it.each([false, true])('detects the cleared oblique mirror depth with reversed=%s', reversed => {
+  const { shader, samples } = waterShader(true, reversed)
+  expect(shader).toContain(reversed ? '<= 0.000001' : '>= 0.999999')
+  expect(samples.depth).toBe(1)
+  expect(samples.reflection).toBe(1)
 })

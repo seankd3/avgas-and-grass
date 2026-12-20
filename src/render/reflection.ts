@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { RenderTarget, type WebGPURenderer } from 'three/webgpu'
+import { configureCamera } from './depth'
 
 // The mirror uses an oblique near plane. Its depth cannot be decoded with
 // the main camera's near/far values. The last row of the inverse projection
@@ -64,7 +65,6 @@ export function createPlanarReflection(width: number, height: number, useReflect
     // Preserve right-handed horizontal orientation while reflecting across y = 0
     up.set(-up.x, up.y, -up.z)
 
-    virtualCamera.coordinateSystem = camera.coordinateSystem
     virtualCamera.position.copy(view)
     virtualCamera.lookAt(targetVec)
     virtualCamera.near = (camera as T.PerspectiveCamera).near ?? 0.45
@@ -92,11 +92,19 @@ export function createPlanarReflection(width: number, height: number, useReflect
     q.x = (Math.sign(clipPlane.x) + proj.elements[8]) / proj.elements[0]
     q.y = (Math.sign(clipPlane.y) + proj.elements[9]) / proj.elements[5]
     q.z = -1.0
-    q.w = (1.0 + proj.elements[10]) / proj.elements[14]
-    clipPlane.multiplyScalar(1.0 / clipPlane.dot(q))
+    // The far corner with view z = -1 has w = 1 / far in either depth
+    // convention, even before Three has configured the source camera.
+    q.w = 1 / virtualCamera.far
+    clipPlane.multiplyScalar(1 / clipPlane.dot(q))
+    clipPlane.z -= 0.003
+    if (virtualCamera.reversedDepth) {
+      // Reverse the complete biased clip row: z' = w - z, with w = -view.z.
+      clipPlane.multiplyScalar(-1)
+      clipPlane.z -= 1
+    }
     proj.elements[2] = clipPlane.x
     proj.elements[6] = clipPlane.y
-    proj.elements[10] = clipPlane.z - 0.003
+    proj.elements[10] = clipPlane.z
     proj.elements[14] = clipPlane.w
     virtualCamera.projectionMatrixInverse.copy(proj).invert()
   }
@@ -108,6 +116,7 @@ export function createPlanarReflection(width: number, height: number, useReflect
     const travel = Math.max(1.5, Math.min(12, eye.y * 0.065))
     if (
       age < (eye.y > 45 ? 7 : 3) &&
+      virtualCamera.reversedDepth === !!renderer.reversedDepthBuffer &&
       last.distanceToSquared(eye) < travel * travel &&
       Math.abs(rotation.dot(camera.quaternion)) > 0.9995 &&
       Math.abs(projectionScale - camera.projectionMatrix.elements[5]) < 0.02
@@ -116,6 +125,8 @@ export function createPlanarReflection(width: number, height: number, useReflect
       return
     }
 
+    // Sync both flags first, or Three replaces the oblique clip on its first draw.
+    configureCamera(virtualCamera, renderer)
     updateMirrorCamera(camera)
     if (useReflectLayer) virtualCamera.layers.set(reflectLayer)
     else virtualCamera.layers.mask = camera.layers.mask

@@ -1,5 +1,6 @@
 import { discoveryNear } from './wilderness/sites'
 import * as T from 'three'
+import { configureCamera } from './render/depth'
 import { createPipeline, defaultQuality, quality } from './render'
 import {
   createFrameQueue, createWebGPURenderer, getGpuDevice, getGpuLabel, sceneColorFormat, setNativeResolution,
@@ -122,7 +123,9 @@ const timestampPasses = detailedPerf && queryParams.get('perf') !== 'frames'
 async function createRenderer(): Promise<GameRenderer> {
   loadingStage('Starting the graphics card…')
   try {
-    const renderer = await createWebGPURenderer(canvas, { antialias: false, timestamps: timestampPasses, onDevice })
+    const renderer = await createWebGPURenderer(canvas, {
+      antialias: false, reversedDepthBuffer: true, timestamps: timestampPasses, onDevice,
+    })
     loadingStage('Reading the valley survey…')
     // The pipeline resets counters on the next draw. A separate Three
     // animation callback must not erase them on a backpressured frame.
@@ -158,6 +161,7 @@ const keepWorld = !!carried.scene && carried.landscape === landscape && carried.
 if (!keepWorld && carried.scene) release(carried.scene, carried.collision)
 const scene = keepWorld ? carried.scene! : new T.Scene(),
   camera = new T.PerspectiveCamera(55, 1, 0.045, 30000)
+configureCamera(camera, renderer)
 const qualityParam = queryParams.get('quality') as keyof typeof quality | null
 const postParam = queryParams.get('post') as PostQuality | null
 const baseQuality = qualityParam && qualityParam in quality ? quality[qualityParam] : defaultQuality

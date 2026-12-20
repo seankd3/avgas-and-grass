@@ -2,11 +2,12 @@ import * as T from 'three'
 import { WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
 import * as gpu from '../gpu'
+import { configureCamera, enableDepthRanges, worldDepthMax } from '../depth'
 import { createPipeline, defaultQuality } from '../index'
 import { weather } from '../../env/weather'
 import { createPost, postQuality } from './index'
 
-function setup() {
+function setup(reversedDepthBuffer = false) {
   const scene = new T.Scene()
   const aircraft = new T.Group()
   const sun = new T.DirectionalLight(0xffffff, 4)
@@ -16,6 +17,8 @@ function setup() {
   let bound: T.RenderTarget | null = null
   const draws: { target: T.RenderTarget | null }[] = []
   const renderer = {
+    coordinateSystem: T.WebGPUCoordinateSystem as T.CoordinateSystem,
+    reversedDepthBuffer,
     autoClear: true,
     autoClearColor: true,
     autoClearDepth: true,
@@ -36,10 +39,60 @@ function setup() {
       draws.push({ target: bound })
     },
   }
+  configureCamera(camera, renderer)
   const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, aircraft, sun, defaultQuality)
   pipeline.resize(1)
   return { pipeline, draws, camera, renderer }
 }
+
+it('requests custom WebGPU depth ranges even on a full-size pass', () => {
+  type Context = { viewport: boolean; viewportValue: { minDepth: number; maxDepth: number } }
+  const applied: boolean[] = []
+  const backend = {
+    isWebGPUBackend: true,
+    beginRender(context: Context) { applied.push(context.viewport) },
+  }
+  enableDepthRanges(backend as unknown as WebGPURenderer['backend'])
+  for (const [minDepth, maxDepth] of [[0, 1], [0, worldDepthMax], [worldDepthMax, 1]]) {
+    backend.beginRender({ viewport: false, viewportValue: { minDepth, maxDepth } })
+  }
+  backend.beginRender({ viewport: true, viewportValue: { minDepth: 0, maxDepth: 1 } })
+  expect(applied).toEqual([false, true, true, true])
+})
+
+it('keeps the mask and cockpit together, in front of the world, and restores depth after a failure', () => {
+  const { renderer, camera, pipeline } = setup(true)
+  const ranges: number[][] = []
+  const targets: T.RenderTarget[] = []
+  renderer.render = () => {
+    const target = renderer.getRenderTarget()!
+    targets.push(target)
+    const viewport = target.viewport as T.Vector4 & { minDepth: number; maxDepth: number }
+    ranges.push([viewport.minDepth, viewport.maxDepth, camera.near])
+    if (ranges.length === 3) throw Error('cockpit draw failed')
+  }
+  expect(() => pipeline.render(camera, true)).toThrow('cockpit draw failed')
+  expect(new Set(targets).size).toBe(1)
+  expect(ranges).toEqual([[worldDepthMax, 1, 0.012], [0, worldDepthMax, 0.45], [worldDepthMax, 1, 0.45]])
+  expect(targets[0].viewport).toMatchObject({ minDepth: 0, maxDepth: 1 })
+  expect(targets[0].depthTexture?.type).toBe(T.FloatType)
+  expect(renderer.getRenderTarget()).toBeNull()
+  expect(camera.near).toBe(0.045)
+  expect(camera.reversedDepth).toBe(true)
+  expect(camera.coordinateSystem).toBe(T.WebGPUCoordinateSystem)
+  // Emulate one float32 depth write and the post shader's inverse.
+  // Keep two nearby points on the cloud-covered ridge distinguishable.
+  const far = camera.far
+  for (const metres of [0.046, 4, 9377, 9377.008, 16800]) {
+    const ndc = new T.Vector3(0, 0, -metres).applyMatrix4(camera.projectionMatrix).z
+    const stored = Math.fround(ndc * worldDepthMax)
+    expect(stored).toBeGreaterThan(0)
+    expect(stored).toBeLessThan(worldDepthMax)
+    const z = camera.near * far / (camera.near + (far - camera.near) * stored / worldDepthMax)
+    expect(Math.abs(z - metres)).toBeLessThan(0.001)
+  }
+  pipeline.dispose()
+})
 
 it('composites cockpit and landscape at native 3.5K before post-processing', () => {
   const { pipeline, draws, camera } = setup()
@@ -176,7 +229,7 @@ it('updates visibility-clamped contact AO range through snow and clear weather',
 it.each(['medium', 'high', 'ultra'] as const)('shares depth, cloud and glare reads in the %s post shaders', async tier => {
   // Build the actual precompile shaders with the placeholder cloud maps.
   // TSL can duplicate a lazy expression across branches or inside a loop.
-  const renderer = new WebGPURenderer({ canvas: { width: 1, height: 1 } as HTMLCanvasElement })
+  const renderer = new WebGPURenderer({ canvas: { width: 1, height: 1 } as HTMLCanvasElement, reversedDepthBuffer: true })
   Object.assign(renderer, { hasFeature: () => false, _bindings: undefined })
   const post = createPost(renderer, tier)!
   const fragments: string[] = []

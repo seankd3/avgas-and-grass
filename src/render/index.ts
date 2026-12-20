@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { configureCamera, setDepthRange, worldDepthMax } from './depth'
 import { Sun } from '../tsl/localLights'
 import { MeshBasicNodeMaterial, type WebGPURenderer } from 'three/webgpu'
 import { cameraProjectionMatrix, cameraViewMatrix, float, Fn, modelWorldMatrix, positionLocal, vec4 } from 'three/tsl'
@@ -36,8 +37,7 @@ export type CloudPipeline = {
 }
 
 // Draw the valley and the rebased cockpit into a single native HDR image.
-// WebGPU uses [0, 1] depth. Reserve a tiny interval for the close lens.
-// Float depth keeps its relative precision there.
+// Forward-depth renderers reserve the bottom of the interval for the close lens.
 const cabinDepth = 0.0001
 
 export function createPipeline(
@@ -136,7 +136,9 @@ export function createPipeline(
     const clip = cameraProjectionMatrix.mul(cameraViewMatrix.mul(modelWorldMatrix.mul(vec4(positionLocal, float(1)))))
     // The same close lens draws the finished cabin. Bias the shell slightly
     // behind the paint to allow for roundoff in the merged geometry.
-    const z = clip.z.add(clip.w.mul(0.00002)).mul(cabinDepth)
+    const z = renderer.reversedDepthBuffer
+      ? clip.z.sub(clip.w.mul(0.00002))
+      : clip.z.add(clip.w.mul(0.00002)).mul(cabinDepth)
     return vec4(clip.xy, z, clip.w)
   })()
 
@@ -206,6 +208,7 @@ export function createPipeline(
 
   type Foreground = T.Object3D & { viewFov?: number }
   const lens = new T.PerspectiveCamera()
+  configureCamera(lens, renderer)
   let foreground: Foreground | undefined
   function setViewModel(rig: Foreground) {
     foreground = rig
@@ -378,7 +381,9 @@ export function createPipeline(
       }
       if (post && cockpit) {
         onPhase?.('cabinMask')
+        if (renderer.reversedDepthBuffer) setDepthRange(post.world, worldDepthMax, 1)
         runWorldEarlyZMask()
+        if (renderer.reversedDepthBuffer) setDepthRange(post.world, 0, worldDepthMax)
         scene.background = null
         const prevAutoClear = renderer.autoClear
         renderer.autoClear = false
@@ -390,6 +395,7 @@ export function createPipeline(
           renderer.autoClear = prevAutoClear
         }
       } else {
+        if (post && renderer.reversedDepthBuffer) setDepthRange(post.world, 0, worldDepthMax)
         onPhase?.('world')
         renderer.render(scene, camera)
       }
@@ -444,7 +450,9 @@ export function createPipeline(
       close.near = 0.012
       close.far = 8
       close.updateProjectionMatrix()
-      if (post) {
+      if (post && renderer.reversedDepthBuffer) {
+        setDepthRange(post.world, worldDepthMax, 1)
+      } else if (post) {
         // Compress only projected Z. Preserve XY, near clipping, lens FOV
         // and world depth through the windows for cloud and contact tests.
         const e = close.projectionMatrix.elements
@@ -485,6 +493,7 @@ export function createPipeline(
         }
       }
     } finally {
+      if (post && renderer.reversedDepthBuffer) setDepthRange(post.world)
       clouds?.volumetric.resetFlags()
       if (info && prevAutoReset !== undefined) info.autoReset = prevAutoReset
       if (post && renderer.getRenderTarget()) renderer.setRenderTarget(null)

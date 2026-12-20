@@ -1,5 +1,6 @@
 import { RedIntegerFormat, RGFormat, type DataTexture, type PixelFormatGPU } from 'three'
 import { WebGPURenderer } from 'three/webgpu'
+import { enableDepthRanges } from './depth'
 
 export type GameRenderer = WebGPURenderer
 
@@ -84,6 +85,7 @@ function formatLabel(info: Partial<GPUAdapterInfo>): string {
 export type CreateRendererOptions = {
   alpha?: boolean
   antialias?: boolean
+  reversedDepthBuffer?: boolean
   timestamps?: boolean
   allowSoftware?: boolean
   onDevice?: (device: GPUDevice) => void
@@ -279,6 +281,7 @@ export async function createWebGPURenderer(
   const renderer = new WebGPURenderer({
     canvas,
     device,
+    reversedDepthBuffer: opts.reversedDepthBuffer,
     antialias: opts.antialias ?? true,
     alpha: opts.alpha ?? false,
     powerPreference: 'high-performance',
@@ -286,6 +289,7 @@ export async function createWebGPURenderer(
     forceWebGL: false,
   })
   await renderer.init()
+  if (renderer.reversedDepthBuffer) enableDepthRanges(renderer.backend)
   coalesceUniformUploads(renderer.backend)
   limitTextureUploads(renderer.backend)
 

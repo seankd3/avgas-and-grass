@@ -96,10 +96,14 @@ try {
     })
   })
   await waitForScene(page, { warmup: 24 })
-  async function sampleSurface(frames) {
+  async function sampleSurface(options) {
     const { renderer } = window.__gg
     const { device } = renderer.backend
-    const { width, height } = renderer.domElement
+    const { frames, region } = typeof options === 'number' ? { frames: options } : options
+    const { width: w, height: h } = renderer.domElement
+    const [left, top, right, bottom] = region ?? [0, 0, 1, 1]
+    const origin = [Math.floor(left * w), Math.floor(top * h)]
+    const width = Math.floor(right * w) - origin[0], height = Math.floor(bottom * h) - origin[1]
     const surface = renderer.domElement.getContext('webgpu')
     const bytesPerRow = Math.ceil(width * 4 / 256) * 256
     const read = device.createBuffer({
@@ -124,7 +128,7 @@ try {
         const image = surface.getCurrentTexture()
         const blueFirst = image.format.startsWith('bgra')
         const encoder = device.createCommandEncoder()
-        encoder.copyTextureToBuffer({ texture: image }, { buffer: read, bytesPerRow }, [width, height])
+        encoder.copyTextureToBuffer({ texture: image, origin }, { buffer: read, bytesPerRow }, [width, height])
         device.queue.submit([encoder.finish()])
         await read.mapAsync(GPUMapMode.READ)
         const data = new Uint8Array(read.getMappedRange())
@@ -415,6 +419,34 @@ try {
   console.log('Live uniform buffers after each return to the lake', first, second)
   // Allow small variations in visible stands and shadow casters.
   assert.ok(first > 0 && second > 0 && second <= first * 1.05, 'Scenery draws accumulated on the return flight')
+
+  // A cloud crossing a ridge 9 km away used to blink with each
+  // depth bin. Move by less than a centimetre per actual readback.
+  await page.evaluate(() => {
+    const { plane, stage, world } = window.__gg
+    window.sampleIndex = 0
+    stage.lock({
+      mode: 'flight', preset: 'clear', hour: 38, cockpit: false, gaze: [0, 0.01, 84], fixedDt: 1 / 60,
+      holdPlane() {
+        Object.assign(plane, {
+          x: 54, y: 18, z: -2008 - 0.008 * window.sampleIndex,
+          heading: 0, pitch: 0, bank: 0, speed: 30, vy: 0, crash: false, ground: false,
+        })
+        world.weather.time = 40 + window.sampleIndex / 60
+      },
+      afterCamera(camera) {
+        camera.position.set(60, 8, -2020 - 0.008 * window.sampleIndex)
+        camera.rotation.set(-0.066, -0.315, 0, 'YXZ')
+        camera.updateMatrixWorld()
+      },
+    })
+  })
+  await waitForScene(page, { warmup: 32 })
+  const ridge = await page.evaluate(sampleSurface, { frames: 8, region: [0.4, 0.2, 0.6, 0.3] })
+  const blink = Math.max(...ridge.rows.map(row => row.shimmer))
+  console.log('Ridge cloud', { blink, pixels: ridge.width * ridge.height })
+  assert.ok(ridge.rows.every(row => row.mean > 15 && row.contrast > 5), 'Empty ridge view')
+  assert.ok(blink < ridge.width * ridge.height * 0.001, 'Distant cloud flashes on the ridge')
 
   // Hold the engine at idle. The old sharp sectors in the blur disc
   // repeatedly flashed over the entire cowling in this walkaround view.

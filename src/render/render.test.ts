@@ -1,5 +1,5 @@
 import * as T from 'three'
-import type { WebGPURenderer } from 'three/webgpu'
+import { WebGPURenderer } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { createPipeline, defaultQuality, quality } from './index'
 import { createFrameQueue, setNativeResolution } from './gpu'
@@ -114,24 +114,32 @@ it('isolates both passes, restores picking after a failed draw and releases the 
   expect(ambient.layers.mask).toBe(1)
 })
 
-it('keeps the river reflection clipped to the waterline through repeated updates and banking', () => {
+it.each([false, true])('clips the river mirror on the first draw and banking with reversed=%s', reversedDepthBuffer => {
   const mirror = createPlanarReflection(448, 252, true)
   const camera = new T.PerspectiveCamera(80, 1.6, 0.45, 30000)
-  camera.coordinateSystem = T.WebGPUCoordinateSystem
-  camera.updateProjectionMatrix()
   const scene = new T.Scene()
   const waterline: number[] = []
-  const renderer = {
+  // Exercise Three's actual first-draw projection setup without a GPU.
+  const renderer = new WebGPURenderer({ reversedDepthBuffer, canvas: { width: 1, height: 1 } as HTMLCanvasElement }) as
+    WebGPURenderer & { _updateCamera(camera: T.Camera, useXR: boolean): T.Camera }
+  Object.assign(renderer, {
     getRenderTarget: () => null,
     setRenderTarget() {},
     render(_: T.Scene, reflected: T.PerspectiveCamera) {
-      const p = new T.Vector3(112, 0, -2000).project(reflected)
-      waterline.push(p.z)
-      expect(new T.Vector3(112, 20, -2000).project(reflected).z).toBeGreaterThan(0)
-      expect(new T.Vector3(112, -20, -2000).project(reflected).z).toBeLessThan(0)
+      const before = reflected.projectionMatrix.clone()
+      renderer._updateCamera(reflected, false)
+      expect(reflected.projectionMatrix).toEqual(before)
+      const depth = (y: number) => {
+        const z = new T.Vector3(112, y, -2000).project(reflected).z
+        return reversedDepthBuffer ? 1 - z : z
+      }
+      waterline.push(depth(0))
+      expect(depth(20)).toBeGreaterThan(0)
+      expect(depth(-20)).toBeLessThan(0)
     },
-  } as unknown as WebGPURenderer
+  })
   for (let i = 0; i < 24; i++) {
+    if (i === 1) renderer._updateCamera(camera, false)
     camera.position.set(108, 45, -1727)
     camera.rotation.set(-0.19, i % 2 ? 0.2 : -0.27, Math.sin(i) * 0.38, 'YXZ')
     camera.updateMatrixWorld()

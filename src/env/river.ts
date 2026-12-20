@@ -154,6 +154,7 @@ export function glacialRiver(
     if (!patches.size && !pooledPatches.size) return false
     frustum.setFromProjectionMatrix(
       projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      camera.coordinateSystem, camera.reversedDepth,
     )
     for (const patch of patches) {
       if (!patch.visible || !patch.parent?.visible) continue

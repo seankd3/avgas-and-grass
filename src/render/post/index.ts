@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { worldDistance } from '../depth'
 import { NodeMaterial, QuadMesh, RenderTarget, type WebGPURenderer } from 'three/webgpu'
 import {
   abs,
@@ -17,7 +18,6 @@ import {
   min,
   mix,
   normalize,
-  perspectiveDepthToViewZ,
   screenCoordinate,
   smoothstep,
   step,
@@ -138,7 +138,7 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipit
   const distanceAtPixel = Fn(([pixel]: [Vec2Node]) => {
     const d = textureLoad(depthTex, pixel).r
     // Near-lens pixels have no world-space depth. Exclude them from AO.
-    return perspectiveDepthToViewZ(d, clipPlanes.x, clipPlanes.y).negate().mul(step(float(0.0003), d))
+    return worldDistance(d, clipPlanes.x, clipPlanes.y)
   })
 
   const luma = Fn(([c]: [Vec3Node]) => dot(c, vec3(0.2126, 0.7152, 0.0722)))

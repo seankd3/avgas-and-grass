@@ -14,27 +14,24 @@ import {
   Discard,
   distance,
   dot,
-  faceDirection,
   float,
   floor,
   Fn,
   fract,
   fwidth,
   If,
-  instance,
   length,
   log2,
   mat3,
   max,
   min,
   mix,
-  modelNormalMatrix,
   modelViewMatrix,
   normalGeometry,
   normalLocal,
+  normalViewGeometry,
   normalize,
   positionGeometry,
-  positionLocal,
   positionViewDirection,
   positionWorld,
   referenceAttribute,
@@ -190,7 +187,8 @@ export function crownsMaterial(
     const sa = sin(angle)
     const relief = float(1).sub(smoothstep(float(86), float(168), dist))
     const fade = smoothstep(float(24), float(nearEnd), dist)
-    const vis = smoothstep(float(0), float(0.56), fade).mul(float(1).sub(smoothstep(reach.mul(0.52), reach, dist))).toVar()
+    const coverage = smoothstep(float(0), float(0.56), fade).mul(float(1).sub(smoothstep(reach.mul(0.52), reach, dist)))
+    const vis = coverage.toVar()
 
     const offset = vec3(0).toVar()
     const outward = vec3(0, 1, 0).toVar()
@@ -274,7 +272,9 @@ export function crownsMaterial(
     vLeafGlow.assign(glow)
     vWorldPos.assign(worldP)
 
-    const drop = culled.or(vis.lessThan(float(0.03)))
+    // Visibility varies by corner on the branch cards. Moving just one
+    // corner outside clip space stretches a triangle across the viewport.
+    const drop = culled.or(coverage.lessThan(float(0.03)))
     const clip = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(worldP, float(1))))
     return drop.select(vec4(2, 2, 2, 1), clip)
   })()
@@ -365,12 +365,15 @@ export function branchMaterial(
   const vUv = varying(vec2(0), 'vBrUv')
 
   mat.positionNode = Fn(() => {
-    const pos = positionLocal.toVar()
+    // Three has already applied the instance transform to positionLocal here.
+    // Bend in plant space, where Y runs from root to tip. Squaring the world
+    // altitude instead can throw a single branch across the entire camera.
+    const pos = positionGeometry.toVar()
     const flex = attribute('flex', 'float')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const instMat = referenceAttribute('instanceMatrix', 'mat4') as any
     const root = instMat.mul(vec4(0, 0, 0, 1)).xyz
-    const offset = mat3(instMat).mul(pos)
+    const offset = mat3(instMat).mul(positionGeometry)
     const phase = dot(root.xz, vec2(0.15, 0.21))
     const gust = sin(uWind.mul(1.9).add(phase)).add(sin(uWind.mul(0.81).add(phase.mul(0.34))).mul(0.32))
     const leaf = step(float(0), flex).mul(mix(float(0.13), float(1), step(float(0.5), flex))).toVar()
@@ -395,7 +398,17 @@ export function branchMaterial(
       vFade.assign(fade)
     } else {
       const fade = smoothstep(float(24), float(nearEnd), dist)
-      const reach = length(pos.xz)
+      // Rotate the outward crown normal into the leaning stem's frame.
+      // Solve transpose(basis) * n = local normal, including the shear.
+      const radial = positionGeometry.sub(vec3(0, 0.43, 0))
+      const n = flex.greaterThanEqual(float(0)).select(normalize(normalGeometry.add(radial.mul(1.35))), normalGeometry)
+      const right = instMat.element(0).xz
+      const up = instMat.element(1).xyz
+      const forward = instMat.element(2).xz
+      const lateral = right.mul(n.x).add(forward.mul(n.z)).div(max(float(1e-6), dot(right, right)))
+      const vertical = n.y.sub(dot(up.xz, lateral)).div(max(float(1e-4), up.y))
+      normalLocal.assign(vec3(lateral.x, vertical, lateral.y))
+      const reach = length(positionGeometry.xz)
       pos.x.addAssign(pos.y.mul(pos.y).mul(gust).mul(0.026))
       pos.y.addAssign(reach.mul(sin(uWind.mul(3.4).add(phase).add(offset.y.mul(2)))).mul(0.004))
       If(flex.equal(float(0)), () => {
@@ -412,20 +425,12 @@ export function branchMaterial(
     vLeaf.assign(leaf)
     vCol.assign(col)
     vUv.assign(uv())
-    return pos
+    return instMat.mul(vec4(pos, 1)).xyz
   })()
 
-  // Outward canopy normals shared on both card faces
-  const branchNorm = Fn(() => {
-    const objN = ground
-      ? normalGeometry
-      : attribute('flex', 'float')
-          .greaterThanEqual(float(0))
-          .select(normalize(normalGeometry.add(vec3(positionGeometry.x, positionGeometry.y.sub(0.43), positionGeometry.z).mul(1.35))), normalGeometry)
-    return normalize(modelNormalMatrix.mul(objN)).mul(faceDirection)
-  })()
-  mat.normalNode = branchNorm
-
+  // Both faces describe one outward-facing spray of foliage. A back-facing
+  // triangle must not flip the whole branch into shadow as the camera passes.
+  mat.normalNode = normalViewGeometry
   const evalBranch = Fn(() => {
     const sprig = mapTex.sample(vUv)
     const col = vCol.mul(sprig.rgb).toVar()
@@ -457,7 +462,7 @@ export function branchMaterial(
   // Backlit translucent leaf glow when looking toward sun through foliage
   mat.emissiveNode = Fn(() => {
     const sunView = normalize(mat3(cameraViewMatrix).mul(uWxSun))
-    const through = leafTransmissionNode(dot(branchNorm, sunView), dot(positionViewDirection, sunView).negate())
+    const through = leafTransmissionNode(dot(normalViewGeometry, sunView), dot(positionViewDirection, sunView).negate())
       .mul(vLeaf)
       .mul(smoothstep(float(0), float(0.12), uWxSun.y))
     const cloud = wx ? wx.cloudDirect(positionWorld) : float(1)

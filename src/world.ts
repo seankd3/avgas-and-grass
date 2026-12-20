@@ -66,7 +66,9 @@ export function landscape(scene: T.Scene, reflectionWidth?: number, inspect = im
     prepareReflection: river.prepare,
     ...inspection,
     update(camera: T.Camera, focus: T.Vector3) {
-      const seconds = performance.now() * 0.001
+      // Let wind and water share the fixed-step weather clock. Pausing,
+      // switching tabs or compiling a shader must not jump a gust forward.
+      const seconds = light.system.time
       grass(camera.position)
       ground(camera.position)
       places(camera.position)

@@ -1,3 +1,4 @@
+import { worldOrder } from './drawOrder'
 import * as T from 'three'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
 import { worldReady } from '../land'
@@ -83,7 +84,7 @@ export function streamStands(
   function createCellMesh(cap: number, sphere: T.Sphere) {
     const mesh = new T.InstancedMesh(cards, far, cap)
     mesh.name = 'Streamed tree stand'
-    mesh.renderOrder = 2
+    mesh.renderOrder = worldOrder.vegetation
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
     mesh.layers.enable(reflectLayer)

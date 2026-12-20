@@ -1,3 +1,4 @@
+import { worldOrder } from './drawOrder'
 import * as T from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
 import { createPlanarReflection } from '../render/reflection'
@@ -199,14 +200,14 @@ export function glacialRiver(
       98304,
     )
     const mesh = new T.Mesh(pool.geometry, material)
-    mesh.renderOrder = 3
+    mesh.renderOrder = worldOrder.water
     mesh.frustumCulled = false
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
     mesh.visible = false
     const depth = new T.Mesh(mesh.geometry, occluder)
     depth.frustumCulled = depth.matrixAutoUpdate = depth.matrixWorldAutoUpdate = false
-    depth.renderOrder = 0.6
+    depth.renderOrder = worldOrder.waterDepth
     mesh.add(depth)
     scene.add(mesh)
     pooledMesh = mesh
@@ -275,7 +276,7 @@ export function glacialRiver(
     if (!geometry) return
     if (!geometry.boundingSphere) geometry.computeBoundingSphere()
     const patch = new T.Mesh(geometry, material)
-    patch.renderOrder = 3
+    patch.renderOrder = worldOrder.water
     patch.matrixAutoUpdate = false
     patch.matrixWorldAutoUpdate = false
     patches.add(patch)

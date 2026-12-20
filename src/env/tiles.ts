@@ -1,3 +1,4 @@
+import { worldOrder } from './drawOrder'
 import * as T from 'three'
 import { lowStage } from '../wilderness/seasons'
 import { altitude, watersheds, worldReady } from '../land'
@@ -121,12 +122,12 @@ export function stream(
       const sphere = new T.Sphere(new T.Vector3(cx, 0, cz))
       const pool = fixedTilePool(material, patchVerts, patchIndicesCount, terrainAttrs, 16, sphere)
       pool.mesh.receiveShadow = true
-      pool.mesh.renderOrder = 1
+      pool.mesh.renderOrder = worldOrder.terrain
       pool.mesh.layers.enable(reflectLayer)
       const depth = depthMaterial ? new T.Mesh(pool.mesh.geometry, depthMaterial) : undefined
       if (depth) {
         depth.matrixAutoUpdate = depth.matrixWorldAutoUpdate = false
-        depth.renderOrder = 0.5
+        depth.renderOrder = worldOrder.terrainDepth
         pool.mesh.add(depth)
       }
       scene.add(pool.mesh)
@@ -148,7 +149,7 @@ export function stream(
     131072,
   )
   const brushMesh = new T.Mesh(brushPool.geometry, brushMaterial)
-  brushMesh.renderOrder = 2
+  brushMesh.renderOrder = worldOrder.vegetation
   brushMesh.frustumCulled = false
   brushMesh.matrixAutoUpdate = false
   brushMesh.matrixWorldAutoUpdate = false
@@ -167,7 +168,7 @@ export function stream(
   )
   const treelineMat = treelineMaterial(getSceneWeather(scene))
   const treelinePoints = new T.Mesh(treelinePool.geometry, treelineMat)
-  treelinePoints.renderOrder = 2
+  treelinePoints.renderOrder = worldOrder.vegetation
   treelinePoints.layers.enable(reflectLayer)
   treelinePoints.frustumCulled = false
   treelinePoints.matrixAutoUpdate = false
@@ -684,7 +685,7 @@ export function stream(
       for (const { pool, cx, cz } of terrainBuckets.values()) {
         if (!pool.mesh.visible) continue
         const band = Math.min(19, Math.floor(Math.hypot(cx - p.x, cz - p.z) / 1000))
-        pool.mesh.renderOrder = 1 + band * 0.05
+        pool.mesh.renderOrder = worldOrder.terrain + band * 0.05
       }
       brushPool.flush(brushMesh)
       treelinePool.flush(treelinePoints)

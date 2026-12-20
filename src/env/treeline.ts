@@ -1,3 +1,4 @@
+import { worldOrder } from './drawOrder'
 import * as T from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import {
@@ -222,7 +223,7 @@ export function treeline(scene?: T.Scene) {
     geometry.setAttribute('corner', new T.BufferAttribute(q.corner, 2))
     geometry.setIndex(new T.BufferAttribute(q.index, 1))
     const mesh = new T.Mesh(geometry, material)
-    mesh.renderOrder = 2
+    mesh.renderOrder = worldOrder.vegetation
     return mesh
   }
 }

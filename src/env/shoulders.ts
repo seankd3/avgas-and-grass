@@ -1,3 +1,4 @@
+import { worldOrder } from './drawOrder'
 import * as T from 'three'
 import { MeshLambertNodeMaterial } from 'three/webgpu'
 import {
@@ -74,7 +75,7 @@ export function shoulders(scene: T.Scene) {
       const center = new T.Vector3(strip.x, strip.y, strip.z)
       blades.boundingSphere = new T.Sphere(center, strip.length / 2 + 75)
       const mesh = new T.Mesh(blades, material)
-      mesh.renderOrder = 2
+      mesh.renderOrder = worldOrder.vegetation
       mesh.userData.shoulderGrass = true
       mesh.matrixAutoUpdate = false
       mesh.matrixWorldAutoUpdate = false

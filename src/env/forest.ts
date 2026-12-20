@@ -1,3 +1,4 @@
+import { worldOrder } from './drawOrder'
 import * as T from 'three'
 import { MeshBasicNodeMaterial, MeshLambertNodeMaterial } from 'three/webgpu'
 import {
@@ -558,7 +559,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   function batch(g: T.BufferGeometry, mat: T.Material, size: number) {
     const mesh = new T.InstancedMesh(g, mat, size)
     mesh.castShadow = mat === close
-    mesh.renderOrder = 2
+    mesh.renderOrder = worldOrder.vegetation
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
     if (mat === far || mat === close) mesh.layers.enable(reflectLayer)

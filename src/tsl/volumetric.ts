@@ -176,11 +176,12 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
           .sub(float(0.16).mul(float(1).sub(core)).mul(h))
         If(fieldBase.lessThan(nWeight.add(erode).add(0.13).mul(-0.46)), () => { Continue() })
 
-        // Shear lobes in an oblique slice of the weather field. Erode
-        // the last wisps more finely than the sunlit body of a cloud.
-        const eddy = at.xz.add(vec2(0.63, -0.47).mul(at.y))
-        const twist = fieldTex.sample(eddy.div(1350)).level(max(float(0.5), lod.add(2))).b.sub(0.5)
-        const p = at.div(4740).add(vec3(0.12, -0.055, 0.08).mul(twist))
+        // Curl the cloud in three dimensions. Extruding the same patch
+        // of 2D noise through the whole layer drew long straight streaks
+        // from a low camera. Give each octave its own shear and footprint.
+        const eddy = at.zxy.mul(1 / 1610).add(vec3(0.71, 0.18, 0.42))
+        const twist = billows(eddy, max(float(0), lod.add(0.32))).sub(0.54)
+        const p = at.div(4740).add(vec3(0.038, -0.018, 0.024).mul(twist))
         const n = billows(p, max(float(0), lod.sub(1.35)))
         const coarse = fieldBase.add(nWeight.mul(n.sub(0.54)))
         If(coarse.lessThan(erode.add(0.13).mul(-0.46)), () => { Continue() })
@@ -191,12 +192,12 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
         If(withDetail.lessThan(float(-0.0598)), () => { Continue() })
 
         const curl = billows(vec3(q.y, q.z, q.x).mul(3.64), clamp(lod.add(0.84), float(0), float(4)))
-        const rawDensity = withDetail.add(curl.sub(0.54).mul(0.13))
+        const rawDensity = withDetail.add(curl.sub(0.54).mul(0.13)).sub(max(float(0), float(0.58).sub(curl)).mul(0.32))
         If(rawDensity.lessThanEqual(float(0)), () => { Continue() })
-        const fringe = fieldTex.sample(eddy.yx.div(392)).level(max(float(0.5), lod.add(3))).b
-        const verticalMask = smoothstep(float(0), mix(float(0.11), float(0.035), core), h)
+        const raggedBase = h.add(min(float(0), twist.mul(0.15)))
+        const verticalMask = smoothstep(float(0), mix(float(0.14), float(0.06), core), raggedBase)
           .mul(float(1).sub(smoothstep(mix(float(0.58), float(0.8), core), float(1), h)))
-        const density = rawDensity.sub(max(float(0), float(0.56).sub(fringe)).mul(0.52)).mul(verticalMask)
+        const density = rawDensity.mul(verticalMask)
 
         If(density.greaterThan(float(0)), () => {
           // Probe the same two octaves towards the sun. A thin edge

@@ -168,6 +168,15 @@ export function stream(
   const roots = new Map<number, Tile>()
   const visibleRaised = new Set<Tile>()
   const unstitchedKey = '1,1,1,1,1,1,1,1'
+  // A stitch depends only on visible water touching the tile. Include
+  // flat water too: a coarser neighbour can have no raised edges itself.
+  let west = Infinity, east = -Infinity, north = Infinity, south = -Infinity
+  function waterChanged(t: Tile) {
+    west = Math.min(west, t.x)
+    east = Math.max(east, t.x + t.size)
+    north = Math.min(north, t.z)
+    south = Math.max(south, t.z + t.size)
+  }
   const last = new T.Vector3(Infinity, 0, 0)
   let worker = typeof Worker === 'undefined' ? undefined :
     new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module', name: worldReady ? 'world-sim' : '' })
@@ -270,8 +279,9 @@ export function stream(
       t.land.pool.setVisible(t.land.handle, visible)
       dirtyTerrainBuckets.add(t.land.bucketKey)
     }
-    if (t.water) {
+    if (t.water && t.water.chunk.visible !== visible) {
       waterPool.setVisible(t.water, visible)
+      waterChanged(t)
       if (t.raisedEdges) {
         if (visible) visibleRaised.add(t)
         else visibleRaised.delete(t)
@@ -396,7 +406,10 @@ export function stream(
       const { position, flow, lane } = t.water.chunk.arrays
       t.raisedEdges = raisedWaterEdges(t.x, t.z, t.size, position, flow, lane)
       t.stitchKey = unstitchedKey
-      if (visible && t.raisedEdges) visibleRaised.add(t)
+      if (visible) {
+        waterChanged(t)
+        if (t.raisedEdges) visibleRaised.add(t)
+      }
     } else {
       t.raisedEdges = null
       t.stitchKey = unstitchedKey
@@ -444,6 +457,7 @@ export function stream(
       t.points = undefined
     }
     if (t.water) {
+      if (t.water.chunk.visible) waterChanged(t)
       visibleRaised.delete(t)
       waterPool.remove(t.water)
       t.water = null
@@ -479,8 +493,12 @@ export function stream(
     )
   }
   function stitchRaisedWater() {
+    if (west === Infinity) return
     for (const t of visibleRaised) {
       if (!t.water || !t.raisedEdges) continue
+      // The one-metre probes reach only adjacent tiles on the 32 m grid.
+      // Include boundaries and corners, even if the interiors don't overlap.
+      if (t.x > east || t.z > south || t.x + t.size < west || t.z + t.size < north) continue
       const half = t.size / 2
       const sW = neighborStep(t, t.x - 1, t.z + half)
       const sE = neighborStep(t, t.x + t.size + 1, t.z + half)
@@ -497,6 +515,8 @@ export function stream(
       applyRaisedStitch(t.raisedEdges, t.x, t.z, t.size, sW, sE, sN, sS, position, flow, lane, cNW, cNE, cSW, cSE)
       waterPool.update?.(t.water)
     }
+    west = north = Infinity
+    east = south = -Infinity
   }
   function distance(t: Tile, p: T.Vector3) {
     const dx = Math.max(0, t.x - p.x, p.x - t.x - t.size)

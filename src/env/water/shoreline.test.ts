@@ -231,8 +231,21 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
   expect(Math.abs(mid[0].y - coarseY)).toBeLessThan(1e-3)
   expect(Math.abs(mid[0].d - coarseD)).toBeLessThan(1e-3)
 
-    // Moving closer splits the eastern 128 m tile too; both 64 m sides restore native gully height.
+    // A budget-limited split admits hidden children one at a time.
+    // Turning back before the handoff must leave the original edge intact.
     const near = new T.Vector3(8320, 350, -6300)
+    let now = 0
+    clock.mockImplementation(() => (now += 10))
+    for (let i = 0; i < 3; i++) {
+      update(near)
+      expect(update.pendingTiles()).toBeGreaterThan(0)
+      expect(readVisibleAt(8320, -6300)).toEqual(mid)
+    }
+    clock.mockReturnValue(0)
+    settle(far)
+    expect(readVisibleAt(8320, -6300)).toEqual(mid)
+
+    // A completed split restores native gully height on both 64 m sides.
     settle(near)
     const nativeD = signedInland(8320, -6300)
     const nativeY = Math.fround(Math.fround(altitude(8320, -6300)) + nativeD)
@@ -242,6 +255,8 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
       expect(Math.abs(h.y - nativeY)).toBeLessThan(1e-3)
       expect(Math.abs(h.d - nativeD)).toBeLessThan(1e-3)
     }
+    settle(far)
+    expect(readVisibleAt(8320, -6300)).toEqual(mid)
 
     // 128 m / 256 m seam: aligned vertices adopt coarse depth filtering so shared edges stay continuous.
     const ridgeCam = new T.Vector3(2612, 2200, -12240)
@@ -307,7 +322,7 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
     waterPool.dispose()
     field.dispose()
   }
-}, 30000) // Six full synchronous survey traversals on shared test workers.
+}, 60000) // Eight synchronous survey traversals plus a partial split on shared test workers.
 
 it('keeps the muskeg diagonal level through dry-corner cells and feathers only the wet channel', async () => {
   await loadRegion(async (r, c) =>

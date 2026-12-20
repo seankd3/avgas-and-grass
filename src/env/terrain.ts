@@ -66,7 +66,7 @@ export function terrain(
   }
   material.addEventListener('dispose', release)
 
-  const baseUpdate = stream(scene, material, waterPool, understory(branches, shadows, scene), ridges.record, depth)
+  const baseUpdate = stream(scene, material, waterPool, understory(branches, shadows, scene, pbr), ridges.record, depth)
   const update = (pos: T.Vector3) => {
     const s = season()
     uniforms.snowlineShift.value = s.snowlineShiftM

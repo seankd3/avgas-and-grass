@@ -1,4 +1,4 @@
-import type { PixelFormatGPU } from 'three'
+import { RedIntegerFormat, type DataTexture, type PixelFormatGPU } from 'three'
 import { WebGPURenderer } from 'three/webgpu'
 
 export type GameRenderer = WebGPURenderer
@@ -117,6 +117,40 @@ export function coalesceUniformUploads(backend: WebGPURenderer['backend']) {
   }
 }
 
+// Three r187 marks every BatchedMesh draw-ID table dirty on each
+// frustum check. Most checks produce the same order. Compare the full
+// small, CPU-owned index table against what this GPU allocation received.
+// Keep per-object culling on so cabin, reflection and shadow draws can differ.
+export function cacheBatchIndices(backend: WebGPURenderer['backend']) {
+  const gpu = backend as typeof backend & {
+    isWebGPUBackend?: boolean
+    updateTexture(texture: DataTexture, options: unknown): void
+    get(texture: DataTexture): { texture?: GPUTexture }
+  }
+  if (!gpu.isWebGPUBackend || !gpu.updateTexture || !gpu.get) return
+  const sent = new WeakMap<GPUTexture, Uint32Array>()
+  const upload = gpu.updateTexture.bind(gpu)
+  gpu.updateTexture = (texture, options) => {
+    if (!texture.isDataTexture || texture.format !== RedIntegerFormat) return upload(texture, options)
+    const target = gpu.get(texture).texture
+    if (!target) return upload(texture, options)
+    const ids = texture.image.data
+    if (!(ids instanceof Uint32Array) || ids.length > 256 || texture.updateRanges.length || texture.mipmaps.length) {
+      sent.delete(target)
+      return upload(texture, options)
+    }
+    const last = sent.get(target)
+    if (last?.length === ids.length) {
+      let i = 0
+      while (i < ids.length && last[i] === ids[i]) i++
+      if (i === ids.length) return
+    }
+    upload(texture, options)
+    if (last?.length === ids.length) last.set(ids)
+    else sent.set(target, ids.slice())
+  }
+}
+
 /**
  * Creates and initializes a hardware Three.js WebGPURenderer bound to the
  * discrete/high-performance GPU adapter. Never falls back to WebGL2 or software
@@ -210,6 +244,7 @@ export async function createWebGPURenderer(
   })
   await renderer.init()
   coalesceUniformUploads(renderer.backend)
+  cacheBatchIndices(renderer.backend)
 
   rendererMeta.set(renderer, meta)
   rendererDevice.set(renderer, device)

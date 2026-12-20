@@ -257,6 +257,40 @@ try {
   assert.ok(shore.rows.every(r => r.contrast > 12 && r.mean > 10), 'Empty riverbank')
   assert.ok(violet < shore.width * shore.height * 0.005, 'Normal map visible along the shoreline')
 
+  // Stand on the shaded side of a granite block. Read both images from
+  // the same pose, changing only the ground-cover shadow casters.
+  await page.evaluate(() => {
+    const { stage, world } = window.__gg
+    stage.lock({
+      mode: 'flight', cockpit: false, hour: 39.2, preset: 'clear', gaze: [0, 0, 80], fixedDt: 1 / 60,
+      holdPlane(p) {
+        Object.assign(p, { x: 42, y: 19, z: -1934, heading: 0, pitch: 0, roll: 0 })
+        world.weather.time = 40
+      },
+      afterCamera(c) {
+        c.position.set(48, 9, -1946)
+        c.rotation.set(-0.4, 1.94, 0, 'YXZ')
+        c.updateMatrixWorld()
+      },
+    })
+  })
+  await waitForScene(page, { warmup: 18 })
+  const shadow = await page.evaluate(sampleSurface, 2)
+  const cast = async enabled => page.evaluate(async enabled => {
+    const { scene, stage, world } = window.__gg
+    scene.traverseVisible(o => {
+      if (o.name === 'Ground cover plot') o.castShadow = enabled
+    })
+    world.weather.sun.shadow.needsUpdate = true
+    await stage.waitFrames(4)
+  }, enabled)
+  await cast(false)
+  const exposed = await page.evaluate(sampleSurface, 2)
+  await cast(true)
+  const darkening = exposed.rows.at(-1).mean - shadow.rows.at(-1).mean
+  console.log('Light blocked by ground cover', darkening)
+  assert.ok(darkening > 0.5, 'Solid ground cover failed to cast shadows')
+
   // Inside the rain preset's 260–1960 m stratus layer a ray looking up
   // should lose almost all sky radiance, even far from the valley mist.
   await page.evaluate(() => {

@@ -86,7 +86,8 @@ export function createShoulderGrassMaterial() {
 
 export function shoulders(scene: T.Scene) {
   const material = createShoulderGrassMaterial()
-  const tint = new T.Color()
+  // Convert the two blade colours to linear light once for all plots.
+  const strawColor = new T.Color(0xc09a5e), greenColor = new T.Color(0x85914a)
   let indices: T.BufferAttribute | undefined
   let buried = false
   const meshes: T.Mesh[] = []
@@ -125,13 +126,16 @@ export function shoulders(scene: T.Scene) {
         for (; i < end; i++) {
           const across = (strip.width / 2 + rng() ** 2 * 27) * (rng() < 0.5 ? -1 : 1)
           const { x, z } = localPoint(strip, across, (rng() - 0.5) * (strip.length + 48))
+          if (apron(x, z) < 2) continue
           const y = altitude(x, z) - burial
-          if (apron(x, z) < 2 || y < 1) continue
+          if (y < 1) continue
           const h = 0.14 + rng() ** 2 * 0.32
           const patch = Math.sin(x * 0.64 + z * 0.13) + Math.sin(z * 1.26 - x * 0.45)
           const dry = 0.33 + patch * 0.15 + (rng() - 0.5) * 0.5
           const light = 0.72 + rng() * 0.32
           const angle = rng() * Math.PI * 2
+          // Crown corners are a quarter turn apart.
+          let rootX = Math.sin(angle - Math.PI / 4), rootZ = Math.cos(angle - Math.PI / 4)
           for (let j = 0; j < 4; j++) {
             const outer = j % 2 === 0
             const axis = angle + j * Math.PI / 2
@@ -142,10 +146,13 @@ export function shoulders(scene: T.Scene) {
             const lean = height * (outer ? 0.46 + rng() * 0.48 : 0.1 + rng() * 0.25)
             const age = 1 - rng()
             const straw = age > 1 - dry + (outer ? -0.16 : 0.14)
-            tint.setHex(straw ? 0xc09a5e : 0x85914a).multiplyScalar(light)
-            const root = axis - Math.PI / 4
-            positions.setXYZ(k + j, x + Math.sin(root) * radius, y, z + Math.cos(root) * radius)
-            hues.setXYZW(k + j, tint.r * 0.18, tint.g * 0.23, tint.b * 0.21, 0)
+            const tint = straw ? strawColor : greenColor
+            const red = tint.r * light, green = tint.g * light, blue = tint.b * light
+            positions.setXYZ(k + j, x + rootX * radius, y, z + rootZ * radius)
+            const nextX = rootZ
+            rootZ = -rootX
+            rootX = nextX
+            hues.setXYZW(k + j, red * 0.18, green * 0.23, blue * 0.21, 0)
             if (outer) {
               // Older straw hangs further over the head of the shoot.
               const arc = 0.47 + 0.11 * age
@@ -154,11 +161,11 @@ export function shoulders(scene: T.Scene) {
               const rise = height * arc, w = radius * 0.55
               positions.setXYZ(k + 8 + j, u - sz * w, y + rise, v + sx * w)
               positions.setXYZ(k + 9 + j, u + sz * w, y + rise, v - sx * w)
-              hues.setXYZW(k + 8 + j, tint.r * 0.64, tint.g * 0.73, tint.b * 0.68, rise - burial)
-              hues.setXYZW(k + 9 + j, tint.r, tint.g, tint.b, rise - burial)
+              hues.setXYZW(k + 8 + j, red * 0.64, green * 0.73, blue * 0.68, rise - burial)
+              hues.setXYZW(k + 9 + j, red, green, blue, rise - burial)
             }
             positions.setXYZ(k + 4 + j, x + sx * lean + 0.055 * height, y + height, z + sz * lean)
-            hues.setXYZW(k + 4 + j, tint.r * 1.49, tint.g * 1.28, tint.b * 1.05, height - burial)
+            hues.setXYZW(k + 4 + j, red * 1.49, green * 1.28, blue * 1.05, height - burial)
           }
           k += vertices
         }

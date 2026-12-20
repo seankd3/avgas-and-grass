@@ -34,15 +34,17 @@ export function landscape(
   river.submergedSite(submerged.x, submerged.z)
   const grass = shoulders(scene)
   const readiness = inspect ? sceneReadiness(!!worldReady) : undefined
+  const pendingGroves = () => ground.pendingGroves() + trees.pendingGroves()
   const inspection = readiness
     ? {
         ready: readiness.ready,
+        pendingScenery: () => ground.pendingTiles() + pendingGroves(),
         resetReadiness: readiness.reset,
         rendered() {
           readiness.rendered(
             !!region?.surface,
             ground.pendingTiles(),
-            ground.pendingGroves() + trees.pendingGroves(),
+            pendingGroves(),
             ground.textureStatus ? ground.textureStatus() : !!ground.texturesReady?.(),
           )
         },
@@ -70,6 +72,13 @@ export function landscape(
     waterControls: river.waterControls,
     prepareReflection: river.prepare,
     ...inspection,
+    // The title image is already on screen. Drain one ordinary stream
+    // budget while waiting for input, without advancing the scene or
+    // counting a completed render. The streams stop independently.
+    prepareTitle(camera: T.Camera) {
+      if (ground.pendingTiles() || ground.pendingGroves()) ground(camera.position)
+      if (trees.pendingGroves()) trees.update(light.system.time, camera.position)
+    },
     update(camera: T.Camera, focus: T.Vector3) {
       // Let wind and water share the fixed-step weather clock. Pausing,
       // switching tabs or compiling a shader must not jump a gust forward.

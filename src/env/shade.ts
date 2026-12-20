@@ -80,21 +80,33 @@ export function shadeField(
             const cover = vz - (i - x) ** 2 * inv
             if (cover <= 0) continue
             const k = row + 2 * i
-            bytes[k] = Math.round(bytes[k] * (1 - .69 * cover * cover))
+            // All intensities are nonnegative. Adding half before the
+            // byte store rounds exactly once, even for overlapping crowns.
+            bytes[k] = bytes[k] * (1 - .69 * cover * cover) + .5
             stamped = true
           }
         }
       }
-      const start = Math.max(0, Math.ceil(u + Math.min(0, a) - fringe))
-      const end = Math.min(pixels - 1, Math.floor(u + Math.max(0, a) + fringe))
-      if (start > end || v + Math.max(0, b) < -fringe || v + Math.min(0, b) > pixels - 1 + fringe) return
+      const uMin = u + Math.min(0, a) - fringe
+      const uMax = u + Math.max(0, a) + fringe
+      if (uMin > pixels - 1 || uMax < 0 || v + Math.max(0, b) < -fringe || v + Math.min(0, b) > pixels - 1 + fringe) return
+      const start = Math.max(0, Math.ceil(uMin))
+      const end = Math.min(pixels - 1, Math.floor(uMax))
       const invLength2 = 1 / Math.max(.00001, a * a + b * b)
       const halfSpan = fringe * spread
+      // Over a column, the closest point on the axis moves linearly
+      // with row. Use its lowest possible t to bound the taper instead
+      // of walking a rectangle as wide as the base all the way to the tip.
+      const along = (a + b * slope) * invLength2
+      const margin = Math.abs(b) * halfSpan * invLength2
+      const taper = radius * spread
       for (let col = start; col <= end; col++) {
         const dx = col - u
         const center = v + dx * slope
-        const lo = Math.max(0, Math.ceil(center - halfSpan))
-        const hi = Math.min(pixels - 1, Math.floor(center + halfSpan))
+        const nearest = Math.min(1, Math.max(0, dx * along - margin))
+        const span = halfSpan - taper * nearest * nearest
+        const lo = Math.max(0, Math.ceil(center - span))
+        const hi = Math.min(pixels - 1, Math.floor(center + span))
         let index = 2 * (base + col * uStride + lo * vStride)
         for (let row = lo; row <= hi; row++, index += 2 * vStride) {
           // Project the texel centre onto the trunk. The crown tapers
@@ -104,9 +116,10 @@ export function shadeField(
           const t = Math.min(1, Math.max(0, (dx * a + dz * b) * invLength2))
           const r = radius * (1 - t * t) + .5
           const d2 = (dx - t * a) ** 2 + (dz - t * b) ** 2
-          if (d2 >= r * r) continue
-          const coverage = Math.min(1, (r * r - d2) / r)
-          const shade = 255 - Math.round((190 - 135 * t) * coverage)
+          const covered = r * r - d2
+          if (covered <= 0) continue
+          const coverage = covered >= r ? 1 : covered / r
+          const shade = 255 - Math.trunc((190 - 135 * t) * coverage + .5)
           if (shade < bytes[index]) {
             bytes[index] = shade
             stamped = true

@@ -1763,13 +1763,18 @@ function frame(now: number) {
   adjustingLever = cockpitControls.update(canInteract(), pad, dt)
   const freeze = !!modal || mode === 'home'
   if (freeze && frozen && !live?.wantsShot) {
+    // Let a launch command win before doing any optional scenery work.
+    // Pause dialogs and hidden tabs must stay idle.
+    const worldStart = performance.now()
+    if (!modal && mode === 'home' && !document.hidden) world.prepareTitle(camera)
     if (!modal && detailedPerf) {
+      const end = performance.now()
       perfTelemetry.recordFrame({
         rafMs: rawRafMs,
         callbackDelayMs: rawCallbackDelay,
-        cpuMs: performance.now() - frameStart,
+        cpuMs: end - frameStart,
         simMs: 0,
-        worldMs: 0,
+        worldMs: end - worldStart,
         renderMs: 0,
         liveMs: 0,
         state: 'frozen',

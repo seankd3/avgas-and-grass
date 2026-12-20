@@ -22,6 +22,20 @@ try {
   })
   await page.goto(root.href, { waitUntil: 'domcontentloaded' })
   await page.waitForSelector('#loading', { state: 'hidden', timeout: 100000 })
+  // Loading scenery on the title screen must not run the simulation,
+  // submit another image, or count as a new rendered frame.
+  const title = () => {
+    const { renderer, world, ready, plane } = window.__gg
+    return {
+      pending: world.pendingScenery(),
+      frozen: [renderer.info.render.calls, ready().frames, world.weather.time, plane.x, plane.y, plane.z],
+    }
+  }
+  const boot = await page.evaluate(title)
+  await page.waitForFunction(() => window.__gg.world.pendingScenery() === 0, undefined, { timeout: 60000 })
+  const apron = await page.evaluate(title)
+  console.log('Title scenery jobs', boot.pending, 'to', apron.pending)
+  assert.deepEqual(apron.frozen, boot.frozen, 'Loading scenery changed the frozen title screen')
   await page.evaluate(() => {
     const game = window.__gg
     game.launch(0, false, 'running')

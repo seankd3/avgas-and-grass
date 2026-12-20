@@ -461,13 +461,71 @@ export const modelOffset: Record<Kit, [number, number, number]> = {
 }
 
 export function tarp(m: Materials) {
-  const g = new T.PlaneGeometry(2.6, 1.9, 26, 19)
-  g.rotateX(-Math.PI / 2)
-  const pos = g.attributes.position as T.BufferAttribute
-  const rng = random(8)
-  for (let i = 0; i < pos.count; i++) pos.setY(i, 0.012 + Math.max(0, Math.sin(pos.getX(i) * 7 + rng()) * 0.01))
+  // Reuse the pilot's woven fabric. Put the mesh stations at the turned hem,
+  // its recessed seam and the two creases left from folding the sheet away.
+  const edge = [0, 0.006, 0.05, 0.056, 0.073]
+  const rise = [0.012, 0.018, 0.016, 0.0135], shade = [0.48, 1.14, 0.86, 0.56]
+  const foldX = -0.53, foldZ = -0.06
+  const cut = (half: number, middle: number[]) =>
+    [...edge.map(d => d - half), ...middle, ...edge.map(d => half - d).reverse()]
+  const xs = cut(1.3, [-1.13, -0.88, -0.64, -0.57, foldX, -0.49, -0.21, 0.09, 0.33, 0.55, 0.82, 1, 1.14])
+  const zs = cut(0.95, [-0.74, -0.44, -0.11, foldZ, -0.021, 0.19, 0.5, 0.77])
+  const pos: number[] = [], uv: number[] = [], colors: number[] = [], index: number[] = []
+  const olive = new T.Color(0x565938)
+  function point(x: number, y: number, z: number, tone: number, color = olive) {
+    pos.push(x, y, z)
+    uv.push(x * 8, -z * 8)
+    colors.push(color.r * tone, color.g * tone, color.b * tone)
+  }
+  const n = xs.length
+  for (let j = 0; j < zs.length; j++) for (let i = 0; i < n; i++) {
+    const u = xs[i], v = zs[j]
+    const hem = Math.min(i, n - 1 - i, j, zs.length - 1 - j)
+    const x = u + 0.033 * Math.sin(4 * v + u) * (1 - u * u / 1.69) - 0.012 * u * (1 + Math.cos(9 * v - u))
+    const z = v + 0.023 * Math.cos(6 * u - v) * (1 - v * v / 0.9025) - 0.012 * v * (1 + Math.sin(8 * u + v))
+    const crease = u === foldX ? 0.5 + 0.5 * Math.sin(6 * v) : v === foldZ ? 0.5 + 0.5 * Math.cos(5 * u) : 0
+    const slack = Math.sin(11 * u + 5 * v) * Math.cos(13 * v - u)
+    const y = (rise[hem] ?? 0.0135) + (hem ? 0.0015 * slack + 0.0025 * crease : 0)
+    const fade = 0.12 * Math.sin(3 * u - 2 * v) + 0.09 * Math.cos(9 * v + u)
+    const tone = (shade[hem] ?? 1) + 0.15 * slack + 0.25 * crease + fade
+    point(x, y, z, tone)
+  }
+
+  // The corner cell wraps around the rolled, tarnished lip of a grommet.
+  // Leave the centre open and stitch the ring to the cloth, with no decals.
+  function eyelet(corners: number[]) {
+    const [a, , c] = corners
+    const x = (pos[3 * a] + pos[3 * c]) / 2, z = (pos[3 * a + 2] + pos[3 * c + 2]) / 2
+    const start = pos.length / 3
+    for (const [r, y, paint] of [[0.016, 0.015, 0x322f20], [0.013, 0.018, 0x957647],
+      [0.009, 0.019, 0xb89860], [0.006, 0.012, 0x201f19]]) {
+      const color = new T.Color(paint)
+      for (let i = 0; i < 8; i++) {
+        const angle = -(i + 3) * Math.PI / 4
+        point(x + r * Math.cos(angle), y, z + r * Math.sin(angle), 1, color)
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      const left = corners[i], right = corners[(i + 1) % 4], mid = start + 2 * i + 1
+      index.push(left, right, mid, left, mid, mid - 1, right, start + (2 * i + 2) % 8, mid)
+    }
+    for (let ring = start; ring < pos.length / 3 - 8; ring += 8) for (let i = 0; i < 8; i++) {
+      const u = ring + i, v = ring + (i + 1) % 8
+      index.push(u, v, u + 8, v, v + 8, u + 8)
+    }
+  }
+  for (let j = 0; j < zs.length - 1; j++) for (let i = 0; i < n - 1; i++) {
+    const a = j * n + i, b = a + n
+    if ((i === 1 || i === n - 3) && (j === 1 || j === zs.length - 3)) eyelet([a, b, b + 1, a + 1])
+    else index.push(a, b, a + 1, b, b + 1, a + 1)
+  }
+  const g = new T.BufferGeometry()
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+  g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
+  g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  g.setIndex(index)
   g.computeVertexNormals()
-  const o = new T.Mesh(g, m.tarp)
+  const o = new T.Mesh(g, m.fabric)
   o.receiveShadow = true
   return o
 }

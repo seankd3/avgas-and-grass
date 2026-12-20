@@ -58,3 +58,22 @@ it('shares cloud lighting and jitter per ray and integrates the front mist once 
     expect(marches(4)).toHaveLength(index === 0 ? 1 : 2)
   }
 })
+
+it('filters sub-step detail only where a ridge cuts through the moving cloud', () => {
+  const [sky, ridge] = cloudShaders().map(shader => {
+    // Read the actual per-pass constants from the generated curl mip.
+    const filter = shader.match(/\bclamp\( \( \w+ \+ vec3<f32>\( ([\d., -]+) \)\.z/)
+    expect(filter).not.toBeNull()
+    return filter![1].split(',').map(Number)
+  })
+  expect(sky).toEqual([1, -0.24, 0.84])
+  const [jitter, detail, curl] = ridge
+  expect(jitter).toBe(0.08)
+  // At the reference stride, the filtered curl should integrate at
+  // least half the interval without wiping out the larger billows.
+  const detailVoxel = 4740 / 64 / 3.17
+  const curlVoxel = detailVoxel / 3.64
+  expect(detailVoxel * 2 ** detail).toBeLessThan(74 / 2)
+  expect(curlVoxel * 2 ** curl).toBeGreaterThanOrEqual(74 / 2)
+  expect(curlVoxel * 2 ** curl).toBeLessThan(74)
+})

@@ -138,9 +138,13 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
     return out
   })
 
-  // March only the visible interval. Filter each octave by the distance
-  // between samples, including when a ridge cuts a ray short.
-  const marchCumulus = Fn(([d, start, end, mu, horizon, limit, noise]: [Vec3Node, FloatNode, FloatNode, FloatNode, Vec3Node, FloatNode, FloatNode]) => {
+  // Jitter amplitude and mip offsets for the detail and curl octaves.
+  // Only the sky accumulates subpixel samples. Where terrain clips the
+  // ray, filter the fine 6.4 m curl voxels over about 2/3 of a step
+  // (51 m at the 74 m reference stride). Keep the larger billows crisp.
+  const skySampling = vec3(1, -0.24, 0.84)
+  const ridgeSampling = vec3(0.08, 0.16, 3)
+  const marchCumulus = Fn(([d, start, end, mu, horizon, limit, sampling]: [Vec3Node, FloatNode, FloatNode, FloatNode, Vec3Node, FloatNode, Vec3Node]) => {
     const scatter = vec3(0).toVar()
     const trans = float(1).toVar()
     If(deck.z.greaterThan(float(0.001)), () => {
@@ -151,8 +155,10 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
       const steps = mix(float(12), float(28), smoothstep(float(660), float(6200), spanLen))
       const stride = spanLen.div(steps).toVar()
       const lod = log2(max(float(1), stride).div(74)).add(smoothstep(float(140), float(480), stride).mul(0.62)).toVar()
+      const detailLod = max(float(0), lod.add(sampling.y)).toVar()
+      const curlLod = clamp(lod.add(sampling.z), float(0), float(4)).toVar()
       const g = fract(ign(screenCoordinate.xy).add(jitter))
-      const j = float(0.5).add(noise.mul(mix(float(0.38), float(0.8), smoothstep(float(590), float(1420), spanLen))).mul(g.sub(0.5))).toVar()
+      const j = float(0.5).add(sampling.x.mul(mix(float(0.38), float(0.8), smoothstep(float(590), float(1420), spanLen))).mul(g.sub(0.5))).toVar()
       const eye = vec3(camPos.x.sub(drift.x), camPos.y.sub(deck.x), camPos.z.sub(drift.y)).toVar()
       // Dual-lobe silver lining: tight forward Henyey-Greenstein rim + warm wrap
       const silverLining = pow(mu, float(12)).mul(1.15).add(pow(mu, float(4)).mul(0.22)).toVar()
@@ -190,11 +196,11 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
         If(coarse.lessThan(erode.add(0.13).mul(-0.46)), () => { Continue() })
 
         const q = vec3(p.z, p.x, p.y).mul(3.17).add(vec3(0.17, 0.39, 0.58))
-        const detail = billows(q, max(float(0), lod.sub(0.24)))
+        const detail = billows(q, detailLod)
         const withDetail = coarse.add(erode.mul(detail.sub(0.54)))
         If(withDetail.lessThan(float(-0.0598)), () => { Continue() })
 
-        const curl = billows(vec3(q.y, q.z, q.x).mul(3.64), clamp(lod.add(0.84), float(0), float(4)))
+        const curl = billows(vec3(q.y, q.z, q.x).mul(3.64), curlLod)
         const rawDensity = withDetail.add(curl.sub(0.54).mul(0.13)).sub(max(float(0), float(0.58).sub(curl)).mul(0.32))
         If(rawDensity.lessThanEqual(float(0)), () => { Continue() })
         const raggedBase = h.add(min(float(0), twist.mul(0.15)))
@@ -208,7 +214,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
           const reach = min(float(280), float(1).sub(h).mul(deck.y).div(max(float(0.14), sun.y)))
           const beam = sun.mul(reach.div(4740))
           const closeN = billows(p.add(beam.mul(0.27)), max(float(0), lod.sub(1.35)))
-          const closeD = billows(q.add(beam.zxy.mul(0.856)), max(float(0), lod.sub(0.24)))
+          const closeD = billows(q.add(beam.zxy.mul(0.856)), detailLod)
           const farN = billows(p.add(beam), max(float(0.6), lod.sub(0.5)))
           const nearMass = max(float(0), fieldBase.add(nWeight.mul(closeN.sub(0.54))).add(erode.mul(closeD.sub(0.54))))
           const farMass = max(float(0), fieldBase.add(nWeight.mul(farN.sub(0.54))).sub(0.08))
@@ -285,7 +291,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
   })
 
   // Combined stratus/cumulus march
-  const marchDeck = Fn(([eye, d, limit, mu, sunward, rim, noise]: [Vec3Node, Vec3Node, FloatNode, FloatNode, FloatNode, FloatNode, FloatNode]) => {
+  const marchDeck = Fn(([eye, d, limit, mu, sunward, rim, sampling]: [Vec3Node, Vec3Node, FloatNode, FloatNode, FloatNode, FloatNode, Vec3Node]) => {
     const base = deck.x
     const top = base.add(deck.y)
     const pad = rim.mul(1.8)
@@ -299,7 +305,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
       const broken = vec4(0, 0, 0, 1).toVar()
       If(min(limit, span.y).greaterThan(span.x), () => {
         const horizon = mix(vec3(0.68, 0.72, 0.76), vec3(1.0, 0.66, 0.37), float(0.35).add(mu.mul(0.65)))
-        broken.assign(marchCumulus(d, span.x, span.y, mu, horizon, limit, noise))
+        broken.assign(marchCumulus(d, span.x, span.y, mu, horizon, limit, sampling))
       })
       cloud.assign(mix(broken, cloud, deck.w))
     })
@@ -378,7 +384,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
       const rim = wx.wxRim()
       const cloud = vec4(0, 0, 0, 1).toVar()
       If(hitSlab, () => {
-        cloud.assign(marchDeck(eye, d, float(26000), mu, sunward, rim, float(1)))
+        cloud.assign(marchDeck(eye, d, float(26000), mu, sunward, rim, skySampling))
       })
       const hazeCol = air.rgb.mul(vec3(0.75, 0.88, 1.08)).add(vec3(0.16, 0.115, 0.062).mul(sunward)).toVar()
       const aerial = wx.wxAerial(camPos.y, float(26000), d.y)
@@ -473,9 +479,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
           out.assign(vec4(max(vec3(0), sky.rgb.sub(mist)), transmission))
         })
         If(shared.lessThan(float(1)), () => {
-          // Only the sky accumulates samples over time. Keep the
-          // unfiltered mountain pass close to the segment midpoints.
-          const cloud = marchDeck(eye, d, limit, mu, sunward, rim, float(0.08))
+          const cloud = marchDeck(eye, d, limit, mu, sunward, rim, ridgeSampling)
           const path = mix(bound.x, limit, cloud.a)
           const lowFull = wx.wxLowTau(eye, camPos.y, d, base, rim, path)
           const tau0 = low0.x.toVar()

@@ -1,8 +1,9 @@
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { aircraft } from '../aircraft'
-import { fairing } from './wing'
-import { liftStruts, section, span } from './planform'
+import { fairing, wings } from './wing'
+import { hingeZ, liftStruts, section, span } from './planform'
+import type { Finishes } from '../cockpit/materials'
 import { Plane } from '../flight'
 import { readout } from '../systems'
 import { anchors } from '../player/anchors'
@@ -22,6 +23,39 @@ function canvasStub() {
     },
   })
 }
+
+it('joins both faces of the wing to the end ribs without gaps or buried end walls', () => {
+  canvasStub()
+  const body = new T.Group(), tape = new T.MeshStandardMaterial()
+  const paint = new T.MeshPhysicalMaterial(), metal = new T.MeshStandardMaterial()
+  try {
+    wings(body, new T.Group(), {
+      yellow: paint, rim: metal, metal, red: paint, seal: metal, glass: metal,
+    } as Finishes, tape)
+    const spar = Math.fround(hingeZ - 0.055)
+    for (const x of [-4.7, -0.56, 0.56, 4.7].map(Math.fround)) {
+      const edges: string[][] = [[], []]
+      for (const part of body.children) {
+        if (!(part instanceof T.Mesh) || part.material !== tape) continue
+        const g = part.geometry, p = g.attributes.position
+        for (let k = 0; k < g.index.count; k += 3) {
+          const face = [g.index.getX(k), g.index.getX(k + 1), g.index.getX(k + 2)]
+          const seam = face.filter(i => p.getX(i) === x && p.getZ(i) <= spar)
+          if (seam.length < 2 || seam.every(i => p.getZ(i) === spar)) continue
+          const other = face.find(i => p.getX(i) !== x)
+          // A wall at this station may close the exposed rib behind the spar only.
+          expect(other, `internal wall at ${x}`).toBeDefined()
+          // Adjacent faces share the exact indices, including normals and UVs.
+          edges[p.getX(other!) > x ? 1 : 0].push([g.id, ...seam.sort()].join())
+        }
+      }
+      expect(edges[0].length).toBeGreaterThan(0)
+      expect(edges[0].sort()).toEqual(edges[1].sort())
+    }
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
 
 // Colour submissions before frustum culling, excluding shadow proxies and hidden instances.
 function budget(root: T.Group) {

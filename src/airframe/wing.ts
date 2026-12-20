@@ -3,7 +3,7 @@ import { box, group, mesh, rod, sphere } from '../shapes'
 import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
 import { baseRelief } from './finish'
-import { hinge, loft } from './skin'
+import { hinge, loft, skin } from './skin'
 import type { ControlMotion } from './controls'
 import { anchors } from './lights'
 import { cap, dihedral, hingeZ, leadingZ, liftStruts, round, section, span, tipStart, tipZ } from './planform'
@@ -134,23 +134,16 @@ export function ribFinish(m: Finishes) {
 // change chord. Each movable surface has its own rolled nose and end ribs.
 const radius = 0.043,
   noseZ = hingeZ - radius,
-  sparZ = noseZ - 0.012
-function panel(
-  parent: T.Group,
-  tape: T.Material,
-  s: number,
-  stations: number[],
-  part: 'wing' | 'end' | 'control',
-) {
-  const moving = part === 'control'
+  sparZ = noseZ - 0.012,
+  flapEnd = 0.56,
+  aileronEnd = 4.7
+
+function panel(parent: T.Group, tape: T.Material, s: number, stations: number[], moving = false) {
   const count = moving ? 14 : 22
-  function sample(x: number, i: number, side: number): [number, number, number, number, number] {
-    const leading = section(x, 0, side).z
-    const length = section(x, 1, side).z - leading
-    const f = 0.5 - 0.5 * Math.cos((i * Math.PI) / count)
-    const start = moving ? (noseZ - leading) / length : 0
-    const end = part === 'wing' ? (sparZ - leading) / length : 1
-    const t = start + (end - start) * f
+  const steps = Array.from({ length: count + 1 }, (_, i) => 0.5 - 0.5 * Math.cos((i * Math.PI) / count))
+  const pos: number[] = [], uv: number[] = [], index: number[] = []
+
+  function sample(x: number, t: number, side: number): [number, number, number, number, number] {
     let { y, z } = section(x, t, side)
     if (moving && z < noseZ + radius) {
       const center = (y + section(x, t, -side).y) / 2
@@ -158,12 +151,63 @@ function panel(
     }
     return [s * x, y, z, (x - 0.397) / 0.31, t]
   }
-  loft(parent, tape, stations.length, 2 * count + 1,
-    (i, j) => sample(stations[i], Math.abs(j - count), j <= count ? 1 : -1), s < 0)
-  // Close the rear spar or trailing hem, and both exposed end ribs.
-  loft(parent, tape, stations.length, 2, (i, j) => sample(stations[i], count, j ? 1 : -1), s < 0)
-  for (const x of [stations[0], stations[stations.length - 1]])
-    loft(parent, tape, count + 1, 2, (i, j) => sample(x, i, j ? 1 : -1), (x === stations[0]) !== (s > 0))
+
+  // Both neighbours use one row at each end of the control cutout. Keep the
+  // spar samples up to the corner, then continue to the trailing edge.
+  const rows = stations.map(x => {
+    const leading = section(x, 0, 1).z
+    const length = section(x, 1, 1).z - leading
+    const start = moving ? (noseZ - leading) / length : 0
+    const end = !moving && x >= flapEnd && x <= aileronEnd ? (sparZ - leading) / length : 1
+    const t = steps.map(f => start + (end - start) * f)
+    if (x === flapEnd || x === aileronEnd) t.push(...steps.filter(f => f > end))
+    const nose = pos.length / 3 + t.length - 1
+    for (let j = 1 - t.length; j < t.length; j++) {
+      const [px, y, z, u, v] = sample(x, t[Math.abs(j)], j <= 0 ? 1 : -1)
+      pos.push(px, y, z)
+      uv.push(u, v)
+    }
+    return { x, t, nose }
+  })
+
+  // Follow the top surface towards the nose and the underside back out.
+  const order = (t: number[], j: number) => j < 0 ? -t[-j] : (t[j] ?? Infinity)
+  function strip(a: number, b: number, spar = false) {
+    const last = (i: number) => spar ? count : rows[i].t.length - 1
+    for (let r = a; r < b; r++) {
+      const left = rows[r], right = rows[r + 1]
+      const m = last(r), n = last(r + 1)
+      // Keep the usual loft diagonal. Where the end rib has extra points,
+      // advance whichever outline has the next sample in chord order.
+      let i = -m, j = -n
+      while (i < m || j < n) {
+        const u = left.nose + i, v = right.nose + j
+        const nextRight = m === n ? j <= i : order(right.t, j + 1) <= order(left.t, i + 1)
+        const w = nextRight ? right.nose + ++j : left.nose + ++i
+        if (s < 0) index.push(u, w, v)
+        else index.push(u, v, w)
+      }
+    }
+    // Close the spar, hems and exposed ribs. No internal walls across the skin.
+    function edge(i: number, j: number, side: number) {
+      return sample(rows[i].x, rows[i].t[j], side)
+    }
+    loft(parent, tape, b - a + 1, 2, (i, j) => edge(a + i, last(a + i), j ? 1 : -1), s < 0)
+    if (spar) return
+    for (const i of [a, b]) {
+      const start = i === 0 || i === rows.length - 1 ? 0 : count
+      loft(parent, tape, last(i) - start + 1, 2, (j, side) => edge(i, start + j, side ? 1 : -1),
+        (i === a) !== (s > 0))
+    }
+  }
+  if (moving) strip(0, rows.length - 1)
+  else {
+    const root = stations.indexOf(flapEnd), tip = stations.indexOf(aileronEnd)
+    strip(0, root)
+    strip(root, tip, true)
+    strip(tip, rows.length - 1)
+  }
+  skin(parent, tape, pos, uv, index)
 }
 
 // The tank lid is a screwed-on formed panel. It bridges the fabric bays.
@@ -248,15 +292,13 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
       }
     for (let i = 0; i <= 15; i++) stations.push(tipStart + round * Math.sin((i * Math.PI) / 30))
     const between = (a: number, b: number) => [a, ...stations.filter((x) => x > a && x < b), b]
-    panel(body, tape, s, between(0.397, 0.56), 'end')
-    panel(body, tape, s, between(0.56, 4.7), 'wing')
-    panel(body, tape, s, between(4.7, span), 'end')
+    panel(body, tape, s, [...stations, flapEnd, aileronEnd].sort((a, b) => a - b))
     for (const [a, b, flap] of [
       [0.57, 2.81, true],
       [2.83, 4.69, false],
     ] as const) {
       const surface = group(root)
-      panel(surface, tape, s, between(a, b), 'control')
+      panel(surface, tape, s, between(a, b), true)
       // The hinge follows wing dihedral. Flaps hang from the lower skin.
       const height = (x: number) => 1.036 + dihedral * (x - 0.397) - (flap ? 0.049 : 0)
       const z = noseZ + radius

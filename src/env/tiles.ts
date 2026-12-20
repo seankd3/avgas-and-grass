@@ -6,7 +6,7 @@ import { worldWorker } from '../worldsim'
 import { reflectLayer } from '../render/reflection'
 import { rootSize as root } from './alpine/horizon'
 import { needsTransition, transition, transitionWeight } from './alpine/morph'
-import { crestIndices } from './alpine/crest'
+import { crestIndices, followCrests, recoverSummits } from './alpine/crest'
 import { fixedTilePool, mergedGeometryPool, type FixedTileHandle, type MergedChunk } from './geometryPool'
 import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
@@ -315,7 +315,8 @@ export function stream(
       }
     }
   }
-  function build(t: Tile, result?: FinishedTile, visible = true) {
+  function build(t: Tile, result?: FinishedTile, parent?: Tile) {
+    const visible = !parent
     let landArrays: Record<string, Float32Array>
     let localIndices: Uint16Array
     let syncTile: T.BufferGeometry | undefined
@@ -335,7 +336,7 @@ export function stream(
       }
       const baseIndices = syncTile.getIndex()!.array as Uint16Array
       localIndices =
-        t.size <= 1024
+        t.size <= 1024 || t.size === root
           ? (crestIndices(landArrays.position, landArrays.airfield, baseIndices, t.size) ?? baseIndices)
           : baseIndices
     }
@@ -430,6 +431,11 @@ export function stream(
     if (submerged) {
       t.land = null
     } else {
+      // Only the draw mesh, after the horizon map, water and split decisions.
+      if (t.size === root) recoverSummits(landArrays.position, root, altitude)
+      if (parent?.land && parent.size >= 256 && !parent.headwater && !t.headwater && !landArrays.airfield[2]) {
+        localIndices = followCrests(parent.land.handle.localIndices, localIndices, t.x > parent.x, t.z > parent.z)
+      }
       const { key, pool } = terrainBucket(t.x, t.z, t.size, landArrays.position)
       t.land = { bucketKey: key, pool, handle: pool.add(landArrays, localIndices, visible) }
       dirtyTerrainBuckets.add(key)
@@ -644,7 +650,7 @@ export function stream(
           }
           rootsCommitted++
           roots.set(id, t)
-          build(t, undefined, true)
+          build(t)
         }
       roots.forEach(visit)
       // Always make progress even if traversal consumed this frame's budget.
@@ -677,7 +683,7 @@ export function stream(
             continue
           }
           results.delete(child)
-          build(child, result, false)
+          build(child, result, t)
           pendingTiles--
           committed++
         }

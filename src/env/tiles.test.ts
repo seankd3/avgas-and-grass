@@ -4,7 +4,7 @@ import { stream } from './tiles'
 
 // Keep real streaming, shared geometry and pool growth. A tiny flat lattice
 // and a single quad per brush plot are enough to exercise the ownership.
-vi.mock('./patch', () => ({ cells: 1, row: 2, count: 8, canopyLift: 0 }))
+vi.mock('./patch', () => ({ cells: 1, row: 2, count: 8, canopyLift: 0, patchIndices: new Uint16Array(30) }))
 vi.mock('./treeline', () => ({ grovePrefetchRange: 0, treelineMaterial: () => new T.MeshBasicMaterial() }))
 vi.mock('./groundBatch', () => ({ groundBatch: () => new T.PlaneGeometry() }))
 vi.mock('./perimeter', () => ({

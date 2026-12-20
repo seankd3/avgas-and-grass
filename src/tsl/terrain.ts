@@ -728,7 +728,10 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
             const sedgeCol = mix(vec3(0.142, 0.076, 0.031), vec3(0.224, 0.134, 0.052), clamp(rough.b.add(grit.b.sub(0.5).mul(0.55)), float(0), float(1)))
             const rimCol = vec3(0.074, 0.128, 0.034)
             const mire = mix(mix(peatCol, sedgeCol, hummock), rimCol, mossRim.mul(0.68))
-            moss.assign(mix(moss, mire, bog.mul(0.91)))
+            // Thick sedge hides the soil colour but still follows its
+            // hummocks. Keep the filtered scan detail through the mire.
+            const clumps = clamp(alluvium.y.sub(0.159).mul(2.85).add(alluvium.x.sub(0.606).mul(0.34)), float(-0.36), float(0.57))
+            moss.assign(mix(moss, mire.mul(float(1).add(clumps.mul(ribFade))), bog.mul(0.91)))
           })
         })
 
@@ -1329,7 +1332,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
 
     // Sky/ridge AO & micro-shadow factor
     const recess = clamp(cavity.add(float(0.5).sub(grit.b).mul(0.72).mul(float(1).sub(rock))).add(max(worldCurv, float(0)).mul(0.26)), float(0), float(1)).mul(groundShare)
-    const skyAO = clamp(vLightResp.x.mul(float(1).sub(recess.mul(0.5))).mul(float(1).sub(shelter.mul(0.61))).mul(microShade), float(0.18), float(1))
+    const skyAO = clamp(vLightResp.x.mul(float(1).sub(recess.mul(0.5))).mul(float(1).sub(shelter.mul(0.61))).mul(microShade), float(0.18), float(1)).toVar()
 
     // Muskeg pool & rainwater puddle grazing Fresnel sky glint + glacier ice subsurface scatter
     const viewDirW = normalize(cameraPosition.sub(vGround))
@@ -1354,6 +1357,19 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     If(glint.greaterThan(float(0)), () => {
       emissiveCol.addAssign(uWxLight.rgb.mul(vec3(0.018, 0.098, 0.142)).mul(glint).mul(float(0.45).add(float(0.55).mul(float(1).sub(vSpecies.w)))))
     })
+
+    // At twilight the valley sky is brighter toward the low sun.
+    // Open turf scatters that broad light between the blades. Use the
+    // same sky tint and strength as the air above it, with full shelter.
+    if (weather) {
+      const horizon = weather.uniforms.airColumn
+      If(horizon.w.greaterThan(0), () => {
+        const mineral = max(max(gravel, shore), max(rock, iceCover))
+        const turf = float(1).sub(max(max(mineral, wet), max(snow, wxDust))).mul(groundShare).mul(float(1).sub(puddle))
+        const scatter = float(0.94).add(dot(wNorm, uWxSun).mul(0.72))
+        emissiveCol.addAssign(albedo.mul(horizon.rgb).mul(horizon.w.mul(skyAO).mul(turf).mul(scatter)))
+      })
+    }
 
     // The eastern and western slopes take turns catching the last beam.
     // Snow and exposed seams carry their own albedo into the warm light.

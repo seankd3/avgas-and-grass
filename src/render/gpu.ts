@@ -1,3 +1,4 @@
+import type { PixelFormatGPU } from 'three'
 import { WebGPURenderer } from 'three/webgpu'
 
 export type GameRenderer = WebGPURenderer
@@ -179,6 +180,12 @@ export function getGpuLabel(renderer: object | null | undefined): string {
 
 export function getGpuDevice(renderer: object | null | undefined): GPUDevice | undefined {
   return renderer ? rendererDevice.get(renderer) : undefined
+}
+
+// The valley and its reflection are both opaque HDR surfaces. Identical
+// formats allow the reflected view to reuse the main render pipelines.
+export function sceneColorFormat(renderer?: GameRenderer): PixelFormatGPU | null {
+  return getGpuDevice(renderer)?.features.has('rg11b10ufloat-renderable') ? 'rg11b10ufloat' as PixelFormatGPU : null
 }
 
 // A browser can keep issuing rAF callbacks long after the GPU has fallen

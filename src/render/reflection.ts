@@ -17,7 +17,7 @@ export const reflectLayer = 3
  * Replaces legacy WebGL2 `Reflector` addon with a lightweight RenderTarget +
  * oblique-clipped reflection camera and parallax-reprojection caching.
  */
-export function createPlanarReflection(width: number, height: number, useReflectLayer = false) {
+export function createPlanarReflection(width: number, height: number, useReflectLayer = false, internalFormat: T.PixelFormatGPU | null = null) {
   const depthTexture = new T.DepthTexture(width, height, T.FloatType)
   depthTexture.minFilter = T.NearestFilter
   depthTexture.magFilter = T.NearestFilter
@@ -25,6 +25,7 @@ export function createPlanarReflection(width: number, height: number, useReflect
   const target = new RenderTarget(width, height, {
     format: T.RGBAFormat,
     type: T.HalfFloatType,
+    internalFormat,
     minFilter: T.LinearMipmapLinearFilter,
     magFilter: T.LinearFilter,
     generateMipmaps: true,

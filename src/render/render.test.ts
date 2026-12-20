@@ -332,6 +332,15 @@ it('precompile warms exterior, cockpit and post targets and restores scene layer
   const calls: string[] = []
   const prop = new T.Object3D()
   const exhaust = new T.Object3D()
+  const tree = new T.Mesh()
+  tree.userData.precompile = 'exterior'
+  tree.visible = false
+  const glove = new T.Mesh(undefined, new T.MeshBasicMaterial())
+  glove.material.userData.precompile = 'cabin'
+  glove.visible = false
+  const strap = new T.Mesh(undefined, new T.MeshBasicMaterial())
+  strap.material.userData.precompile = 'cabin'
+  strap.frustumCulled = false
   prop.visible = exhaust.visible = false
   prop.userData.precompile = 'both'
   exhaust.userData.precompile = 'exterior'
@@ -357,6 +366,10 @@ it('precompile warms exterior, cockpit and post targets and restores scene layer
         expect(obj === scene).toBe(!lens.layers.isEnabled(1))
         expect(prop.visible).toBe(true)
         expect(exhaust.visible).toBe(lens.layers.isEnabled(0))
+        expect(tree.visible).toBe(lens.layers.isEnabled(0))
+        expect(glove.visible).toBe(!lens.layers.isEnabled(0))
+        expect(strap.visible).toBe(true)
+        expect(tree.frustumCulled || glove.frustumCulled || strap.frustumCulled).toBe(false)
         if (lens.layers.isEnabled(earlyZLayer)) {
           expect(scene.overrideMaterial?.colorWrite).toBe(false)
           expect(renderer.shadowMap.enabled).toBe(false)
@@ -372,8 +385,8 @@ it('precompile warms exterior, cockpit and post targets and restores scene layer
   const scene = new T.Scene()
   const aircraft = new T.Group()
   const rig = new T.Group()
-  aircraft.add(prop, exhaust)
-  scene.add(aircraft, rig)
+  aircraft.add(prop, exhaust, strap, glove)
+  scene.add(aircraft, rig, tree)
   const sun = new T.DirectionalLight()
   scene.add(sun, sun.target)
   const camera = new T.PerspectiveCamera()
@@ -388,6 +401,10 @@ it('precompile warms exterior, cockpit and post targets and restores scene layer
   expect(exhaust.visible).toBe(false)
   rejectMask = true
   await expect(pipeline.precompile(camera)).rejects.toThrow('mask compilation failed')
+  expect(tree.visible || glove.visible).toBe(false)
+  expect(tree.frustumCulled && glove.frustumCulled).toBe(true)
+  expect(strap.visible).toBe(true)
+  expect(strap.frustumCulled).toBe(false)
   expect(prop.visible).toBe(false)
   expect(exhaust.visible).toBe(false)
   expect(scene.overrideMaterial).toBeNull()

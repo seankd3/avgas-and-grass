@@ -58,9 +58,10 @@ export function glacialRiver(
   surface: (x: number, z: number) => number,
   observeTiles = true,
   reflectionWidth = 768,
+  internalFormat: T.PixelFormatGPU | null = null,
 ) {
   const reflectionHeight = Math.round((reflectionWidth * 9) / 16)
-  const mirror = createPlanarReflection(reflectionWidth, reflectionHeight, !observeTiles)
+  const mirror = createPlanarReflection(reflectionWidth, reflectionHeight, !observeTiles, internalFormat)
   const textures = waterTextures()
   const wx = getSceneWeather(scene)
 

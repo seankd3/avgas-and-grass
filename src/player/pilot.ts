@@ -15,6 +15,7 @@ type Climb = { dir: 'in' | 'out'; t: number }
 export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: Pick<Materials, 'fabric' | 'leather' | 'glove'>) {
   const body = group(aircraft)
   body.name = 'pilot'
+  body.userData.precompile = 'cabin'
   body.userData.pilot = true
   // Three stops recursive raycasts at false. Skip all clothing triangles
   // before the binocular picker tests the remaining cabin hardware.

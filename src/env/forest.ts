@@ -588,6 +588,10 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) 
   })
 
   const near = models.map((g) => batch(g, close, 512))
+  // Keep one complete instance layout available for pipeline compilation
+  // even on a bare apron, before the first nearby tree is streamed in.
+  near[0].setColorAt(0, color.setHex(0xffffff))
+  near[0].userData.precompile = 'exterior'
   const surrounding = streamStands(scene, obstacles, cards, far, near)
   const nearby = treeIndex(stands)
   const shadows = shadeField(nearby, surrounding.stems)

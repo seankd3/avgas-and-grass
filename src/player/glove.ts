@@ -200,6 +200,7 @@ export function glove(m: T.Material) {
   skin.setAttribute('color', new T.BufferAttribute(colors, 3))
   const fingers = mesh(palm, skin, m)
   fingers.userData.pilot = true
+  fingers.userData.precompile = 'cabin'
   fingers.castShadow = false
   fingers.name = 'Articulated leather'
   const bones = Array.from({ length: 4 }, () => new T.Vector3())

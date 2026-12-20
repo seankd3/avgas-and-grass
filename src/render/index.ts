@@ -520,7 +520,7 @@ export function createPipeline(
     const nearVisible = nearSun.visible
     const override = scene.overrideMaterial
     const shadows = renderer.shadowMap.enabled
-    const hidden: T.Object3D[] = []
+    const variants: { node: T.Object3D; visible: boolean; culled: boolean; phase: 'both' | 'exterior' | 'cabin' }[] = []
     const outside = camera.clone()
     outside.position.set(0, 3, 14).applyQuaternion(aircraft.quaternion).add(aircraft.position)
     outside.lookAt(aircraft.position)
@@ -529,17 +529,19 @@ export function createPipeline(
       renderer.setRenderTarget(post?.world ?? null)
       nearSun.visible = false
       onStage?.('Preparing the valley…')
-      // The parked aircraft has no prop blur, exhaust or running lights.
-      // Compile these variants before the first throttle or view change.
-      aircraft.traverse((o) => {
-        if (!o.visible && o.userData.precompile) {
-          hidden.push(o)
-          o.visible = true
-        }
+      // A parked view can miss the close trees and the pilot's hands.
+      // Include one representative even when it falls outside the lens.
+      scene.traverse((node) => {
+        const material = (node as T.Mesh).material
+        const phase = node.userData.precompile ?? (!Array.isArray(material) && material?.userData.precompile)
+        if (!phase) return
+        variants.push({ node, phase, visible: node.visible, culled: node.frustumCulled })
+        node.visible ||= phase !== 'cabin'
+        node.frustumCulled = false
       })
       await renderer.compileAsync(scene, outside)
       onStage?.('Lighting the cockpit…')
-      for (const o of hidden) o.visible = o.userData.precompile === 'both'
+      for (const { node, visible, phase } of variants) node.visible = visible || phase !== 'exterior'
       aircraft.traverse(moveToCabin)
       scene.background = null
       lens.position.set(0, 0.795, -0.088).applyQuaternion(aircraft.quaternion).add(aircraft.position)
@@ -563,7 +565,10 @@ export function createPipeline(
       lens.layers.set(cabin)
       await renderer.compileAsync(cabinScene, lens)
     } finally {
-      for (const o of hidden) o.visible = false
+      for (const { node, visible, culled } of variants) {
+        node.visible = visible
+        node.frustumCulled = culled
+      }
       scene.overrideMaterial = override
       renderer.shadowMap.enabled = shadows
       for (let i = 0; i < nodes.length; i++) nodes[i].layers.mask = masks[i]

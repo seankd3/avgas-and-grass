@@ -1,7 +1,7 @@
 import { discoveryNear } from './wilderness/sites'
 import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
-import { createFrameQueue, createWebGPURenderer, getGpuDevice, getGpuLabel, setNativeResolution, type GameRenderer } from './render/gpu'
+import { createFrameQueue, createWebGPURenderer, getGpuDevice, getGpuLabel, sceneColorFormat, setNativeResolution, type GameRenderer } from './render/gpu'
 import type { PostQuality } from './render/post'
 import { createGpuTimer, createPerfTelemetry } from './render/telemetry'
 import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
@@ -95,7 +95,7 @@ const postParam = queryParams.get('post') as PostQuality | null
 const baseQuality = qualityParam && qualityParam in quality ? quality[qualityParam] : defaultQuality
 const activeQuality =
   postParam && postParam in quality ? { ...baseQuality, post: postParam } : baseQuality
-const world = keepWorld ? carried.world! : landscape(scene, activeQuality.reflection, import.meta.env.DEV || detailedPerf)
+const world = keepWorld ? carried.world! : landscape(scene, activeQuality.reflection, import.meta.env.DEV || detailedPerf, sceneColorFormat(renderer))
 const keepAircraft = keepWorld && carried.aircraft === aircraft && !!carried.aircraftModel
 if (keepWorld && !keepAircraft && carried.aircraftModel) {
   carried.aircraftModel.root.removeFromParent()

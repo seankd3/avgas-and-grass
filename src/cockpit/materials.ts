@@ -508,6 +508,7 @@ export function materials() {
   fabric.normalScale = new T.Vector2(0.6, 0.6)
   fabric.side = T.DoubleSide
   const webbing = finish(0x514b39, 1)
+  webbing.userData.precompile = 'cabin'
   webbing.map = cloth
   webbing.normalMap = clothNormal
   webbing.normalScale = new T.Vector2(0.6, 0.6)

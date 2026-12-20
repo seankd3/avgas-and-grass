@@ -37,7 +37,7 @@ export function rotation(root: T.Group) {
   const hub = disc && root.children.find((o) => o instanceof T.Group && o.position.equals(disc.position))
   const blades = hub?.children[0]
   if (!disc || !hub || !blades) return
-  const original = disc.material
+  const original = disc.material, rest = blades.scale.clone()
 
   const uCabin = uniform(0)
   const uPhase = uniform(0)
@@ -66,7 +66,9 @@ export function rotation(root: T.Group) {
   const theta = atan(disk.y, disk.x).sub(uPhase).add(r.mul(0.075))
   const passage = pow(abs(sin(theta)), mix(float(8), float(2), uSpeed))
   const chord = smoothstep(0.06, 0.38, r).mul(float(1).sub(smoothstep(0.58, 1.0, r).mul(0.47)))
-  const exposure = mix(float(0.06).add(passage.mul(0.72)), float(0.16).add(passage.mul(0.11)), uSpeed)
+  // The two projected chords cover ~9% of a turn at half radius and
+  // ~3% near the tips. Spread that paint across the disc as speed rises.
+  const exposure = mix(float(0.006).add(passage.mul(0.19)), float(0.057).add(passage.mul(0.002)), uSpeed)
   const opacity = exposure.mul(float(0.16).add(chord.mul(0.54))).div(max(0.34, r))
   const tip = smoothstep(0.908, 0.921, r)
   const stripe = float(1).sub(smoothstep(0.003, 0.009, abs(r.sub(0.902))))
@@ -84,23 +86,31 @@ export function rotation(root: T.Group) {
   let phase = hub.rotation.z
   function update(dt: number, rpm: number, seated: boolean, walking: boolean, starting: number) {
     if (walking) hub!.rotation.z -= (dt * rpm * Math.PI) / 30
-    // Two passes per revolution. Limit apparent angular travel under
-    // undersampling, including the exact aliases at 30 and 60 fps.
-    if (rpm < 380) phase = hub!.rotation.z
-    else phase -= Math.min(1.04, dt * (12 + rpm * 0.009))
-    const speed = smooth(430, 1120, rpm)
+    // Keep the full alloy blades at starter speed (~240 rpm). Trade
+    // their projected width and shadow for a sweep of the same span.
+    const speed = smooth(255, 455, rpm)
+    blades!.visible = speed < 1
+    disc!.visible = speed > 0
+    if (blades!.visible) {
+      blades!.scale.set(rest.x * (1 - speed), rest.y, rest.z * (1 - speed))
+      // A second, slipping phase here would briefly draw four blades.
+      phase = hub!.rotation.z
+    } else {
+      // Only a trace of motion remains. Limit apparent travel to avoid
+      // reversing at exact 30 and 60 fps aliases.
+      phase -= Math.min(1.04, dt * (12 + rpm * 0.009))
+    }
     uSpeed.value = speed
     uPhase.value = phase
     uCabin.value = seated ? speed : 0
-    uStrength.value = (seated ? 0.31 - 0.19 * speed : 1) * smooth(220, 470, rpm)
-    uGlint.value = Math.max(starting, 0.5 * (1 - speed))
-    disc!.visible = rpm > 220
-    blades!.visible = rpm < 455
+    uStrength.value = (seated ? 0.44 : 1) * speed
+    uGlint.value = Math.max(starting, 0.5) * (1 - speed)
     // Only the opaque blades cast a shadow. A parked airframe can
     // change its silhouette during start or shutdown without moving.
     root.userData.bladeShadowAngle = blades!.visible ? hub!.rotation.z : undefined
   }
   function dispose() {
+    blades!.scale.copy(rest)
     delete root.userData.bladeShadowAngle
     delete disc!.userData.precompile
     setSurfaceMaterial(disc!, original)

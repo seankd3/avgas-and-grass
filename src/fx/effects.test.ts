@@ -472,6 +472,49 @@ it('shares rainwater locations with the splash test and removes dry puddles', ()
   rain.dispose()
 })
 
+it('trades solid blade width for a phase-locked sweep after cranking, including on foot', () => {
+  const root = new T.Group(),
+    hub = new T.Group(),
+    blades = new T.Group()
+  const disc = new T.Mesh(new T.CircleGeometry(propeller.radius), new T.MeshStandardMaterial())
+  hub.add(blades)
+  root.add(hub, disc)
+  const prop = rotation(root)!
+  const u = (disc.material as T.Material).userData.uniforms
+  for (const seated of [true, false]) {
+    prop.update(1 / 60, 241, seated, !seated, 0)
+    expect(blades.scale.toArray()).toEqual([1, 1, 1])
+    expect(disc.visible).toBe(false)
+    let width = 1
+    for (const rpm of [300, 355, 410, 454]) {
+      hub.rotation.z = 1.9
+      prop.update(1 / 60, rpm, seated, !seated, 0.6)
+      expect(u.phase.value).toBe(hub.rotation.z)
+      expect(root.userData.bladeShadowAngle).toBe(hub.rotation.z)
+      expect(blades.visible && disc.visible).toBe(true)
+      expect(blades.scale.y).toBe(1)
+      expect(blades.scale.z).toBe(blades.scale.x)
+      expect(blades.scale.x).toBeLessThan(width)
+      expect(blades.scale.x).toBeGreaterThan(0)
+      width = blades.scale.x
+    }
+    expect(width).toBeLessThan(0.001)
+    for (const rpm of [455, 650, 900, 1300, 2300]) {
+      prop.update(1 / 60, rpm, seated, !seated, 0.6)
+      expect(blades.visible).toBe(false)
+      expect(disc.visible).toBe(true)
+      expect(u.glint.value).toBe(0)
+      expect(u.speed.value).toBe(1)
+      expect(u.strength.value).toBeGreaterThan(0)
+      expect(root.userData.bladeShadowAngle).toBeUndefined()
+    }
+    prop.update(1 / 60, 370, seated, !seated, 0)
+    expect(u.phase.value).toBe(hub.rotation.z)
+  }
+  prop.dispose()
+  expect(blades.scale.toArray()).toEqual([1, 1, 1])
+})
+
 it('keeps the blade pass moving at aliased rpm and gives the disc back on hot reload', () => {
   const root = new T.Group(),
     hub = new T.Group(),

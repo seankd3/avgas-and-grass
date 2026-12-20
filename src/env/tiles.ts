@@ -145,6 +145,15 @@ export function stream(
   const brushPlots = new T.Group()
   brushPlots.matrixAutoUpdate = brushPlots.matrixWorldAutoUpdate = false
   scene.add(brushPlots)
+  // Keep one actual draw across gaps. Three discards the shared shader
+  // when the last plot leaves, even if the next valley uses it immediately.
+  let reusable: T.Mesh | undefined
+  const remember: T.Mesh['onAfterRender'] = function (this: T.Mesh, _renderer, _scene, _camera, _geometry, rendered) {
+    // A shadow-only plot does not own the ground-cover shader.
+    if (rendered !== brushMaterial) return
+    reusable ??= this
+    this.onAfterRender = T.Mesh.prototype.onAfterRender
+  }
 
   const treelinePool = mergedGeometryPool(
     [
@@ -213,6 +222,8 @@ export function stream(
     terrainBuckets.clear()
     dirtyTerrainBuckets.clear()
     for (const mesh of brushPlots.children) (mesh as T.Mesh).geometry.dispose()
+    reusable?.dispose()
+    reusable = undefined
     brushPlots.removeFromParent()
     treelinePool.dispose(treelinePoints)
     treelineMat.dispose()
@@ -258,7 +269,9 @@ export function stream(
       t.brush = null
       return
     }
-    const mesh = new T.Mesh(geometry, brushMaterial)
+    const mesh = reusable?.parent === null ? reusable : new T.Mesh(geometry, brushMaterial)
+    if (mesh === reusable) mesh.geometry = geometry
+    if (!reusable) mesh.onAfterRender = remember
     mesh.name = 'Ground cover plot'
     mesh.castShadow = true
     mesh.renderOrder = worldOrder.vegetation
@@ -461,7 +474,15 @@ export function stream(
     if (t.brush) {
       t.brush.removeFromParent()
       t.brush.geometry.dispose()
-      t.brush.dispose()
+      if (t.brush === reusable) {
+        // The GPU buffers are gone. Three still references this plot's
+        // attributes until the mesh draws again. Release their CPU arrays too.
+        const geometry = t.brush.geometry
+        geometry.setIndex(null)
+        for (const a of Object.values(geometry.attributes)) {
+          if (a instanceof T.BufferAttribute) a.copy(new T.Float32BufferAttribute([], a.itemSize))
+        }
+      } else t.brush.dispose()
       t.brush = null
     }
     if (t.points) {

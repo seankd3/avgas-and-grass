@@ -116,6 +116,7 @@ it('isolates both passes, restores picking after a failed draw and releases the 
 
 it.each([false, true])('clips the river mirror on the first draw and banking with reversed=%s', reversedDepthBuffer => {
   const mirror = createPlanarReflection(448, 252, true)
+  expect(mirror.target.samples).toBe(1)
   const camera = new T.PerspectiveCamera(80, 1.6, 0.45, 30000)
   const scene = new T.Scene()
   const waterline: number[] = []

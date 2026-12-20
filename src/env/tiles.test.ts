@@ -72,3 +72,50 @@ it('releases only evicted terrain, depth and brush draws while their materials s
     brush.dispose()
   }
 })
+
+it('keeps one drawn brush layout across bare terrain, never retaining its plot data', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const land = new T.MeshBasicMaterial(), brush = new T.MeshBasicMaterial()
+  const dry = () => { throw new Error('No water on this fixture') }
+  const water = { addFromTerrain: () => null, flush() {}, add: dry, setVisible: dry, remove: dry, dispose() {} }
+  const update = stream(scene, land, water, brush, () => {})
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+  try {
+    update(new T.Vector3(0, 20, 0))
+    const meshes: T.Mesh[] = []
+    scene.traverse(o => { if (o instanceof T.Mesh && o.material === brush && o.visible) meshes.push(o) })
+    const [shadow, plot, other] = meshes
+    const rendered = (m: T.Mesh, material: T.Material) =>
+      m.onAfterRender({} as T.WebGLRenderer, scene, camera, m.geometry, material, new T.Group())
+    rendered(shadow, land)
+    rendered(plot, brush)
+    rendered(other, brush)
+    const retired = vi.fn()
+    for (const m of [shadow, plot, other]) m.addEventListener('dispose', () => retired(m))
+    const old = plot.geometry
+    const released = vi.fn()
+    old.addEventListener('dispose', released)
+    update(new T.Vector3(-11180, 2300, -4650))
+    expect(plot.parent).toBeNull()
+    expect(released).toHaveBeenCalledTimes(1)
+    expect(old.index).toBeNull()
+    for (const a of Object.values(old.attributes)) expect(a.array.byteLength).toBe(0)
+    expect(retired).toHaveBeenCalledTimes(2)
+    expect(retired).not.toHaveBeenCalledWith(plot)
+    update(new T.Vector3(-11180, 75, -4650))
+    expect(plot.parent).not.toBeNull()
+    expect(plot.geometry).not.toBe(old)
+    expect(plot.geometry.index?.count).toBe(6)
+    expect(plot.castShadow).toBe(true)
+    expect(plot.material).toBe(brush)
+    update(new T.Vector3(0, 2300, 0))
+    expect(plot.parent).toBeNull()
+    land.dispose()
+    expect(retired).toHaveBeenCalledWith(plot)
+    expect(retired).toHaveBeenCalledTimes(3)
+  } finally {
+    clock.mockRestore()
+    land.dispose()
+    brush.dispose()
+  }
+})

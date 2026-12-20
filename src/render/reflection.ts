@@ -27,6 +27,9 @@ export function createPlanarReflection(width: number, height: number, useReflect
     format: T.RGBAFormat,
     type: T.HalfFloatType,
     internalFormat,
+    // Three keys shaders on this raw value. Match the single-sample world
+    // so the first reflected tree can reuse its prepared branch shader.
+    samples: 1,
     minFilter: T.LinearMipmapLinearFilter,
     magFilter: T.LinearFilter,
     generateMipmaps: true,

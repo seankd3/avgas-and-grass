@@ -11,6 +11,7 @@ import { hour } from './clock'
 import type { Career } from './model'
 import { beside, type Place } from './places'
 import * as print from './paper'
+import { deckPitch, deckStart, porchFinish } from './porch'
 import { block, canvasTexture, cylinder, paint, release, type Altitude, type Target } from './props'
 import { mix } from './rng'
 
@@ -98,16 +99,18 @@ function officeGlass() {
   return glass
 }
 
-// The static, untextured paints differ only in colour and roughness. Keep
-// both in linear floats on the vertices so bake can submit them together.
+// Keep the base paints in linear floats on the vertices. Only structural
+// wood samples the patterned parts of the shared porch texture.
 // Never change the shared paint materials used by other career props.
-function bakeShell(shell: T.Group, glass: T.Material) {
-  const finish = new MeshStandardNodeMaterial({ vertexColors: true })
+function bakeShell(shell: T.Group, glass: T.Material, porch: ReturnType<typeof porchFinish>) {
+  const finish = new MeshStandardNodeMaterial({ vertexColors: true, map: porch.map })
+  finish.color.setScalar(porch.scale)
   finish.roughnessNode = attribute('surfaceRoughness', 'float')
   shell.traverse((part) => {
     if (!(part instanceof T.Mesh)) return
     const { material, geometry } = part
     if (!(material instanceof T.MeshStandardMaterial) || material.map || material.transparent || material.emissiveIntensity) return
+    porch.panel(part)
     const { r, g, b } = material.color
     const n = geometry.attributes.position.count
     const tint = new T.BufferAttribute(new Float32Array(3 * n), 3)
@@ -138,11 +141,13 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
     frame = paint(0x5a4630, 0.9)
   const shell = new T.Group()
   g.add(shell)
+  const porch = porchFinish()
   // Deck and body.
-  block(shell, deck, -0.7, 0.07, 0, 5.2, 0.15, 4.7)
-  block(shell, siding, -3.15, 1.4, 0, 0.1, 2.5, 4.4)
-  for (const s of [-1, 1]) block(shell, siding, -1.6, 1.4, s * 2.15, 3.2, 2.5, 0.1)
-  const wall = (z0: number, z1: number, y0: number, y1: number) => block(shell, siding, -0.05, (y0 + y1) / 2, (z0 + z1) / 2, 0.1, y1 - y0, z1 - z0)
+  porch.plank('deck', shell, deck, -0.7, 0.07, 0, 5.2, 0.15, 4.7)
+  porch.plank('wall', shell, siding, -3.15, 1.4, 0, 0.1, 2.5, 4.4)
+  for (const s of [-1, 1]) porch.plank('wall', shell, siding, -1.6, 1.4, s * 2.15, 3.2, 2.5, 0.1)
+  const wall = (z0: number, z1: number, y0: number, y1: number) =>
+    porch.plank('wall', shell, siding, -0.05, (y0 + y1) / 2, (z0 + z1) / 2, 0.1, y1 - y0, z1 - z0)
   wall(1.95, 2.2, 0.15, 2.65)
   wall(1.15, 1.95, 2.15, 2.65)
   wall(-0.75, 1.15, 0.15, 2.65)
@@ -150,8 +155,9 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   wall(-1.85, -0.75, 1.95, 2.65)
   wall(-2.2, -1.85, 0.15, 2.65)
   const batten = paint(0x6a5a45, 0.95)
-  for (let z = -2.1; z <= 2.1; z += 0.4) if (z < -1.9 || (z > -0.7 && z < 1.1) || z > 2.0) block(shell, batten, 0.01, 1.4, z, 0.025, 2.5, 0.05)
-  block(shell, door, -0.06, 1.15, 1.55, 0.06, 2.0, 0.8)
+  for (let z = -2.1; z <= 2.1; z += 0.4)
+    if (z < -1.9 || (z > -0.7 && z < 1.1) || z > 2.0) porch.plank('batten', shell, batten, 0.01, 1.4, z, 0.025, 2.5, 0.05)
+  porch.plank('wall', shell, door, -0.06, 1.15, 1.55, 0.06, 2.0, 0.8)
   cylinder(shell, paint(0xb0a070, 0.3), 0.0, 1.1, 1.25, 0.025, 0.06).rotation.z = Math.PI / 2
   // Window into a dim office with a lamp on the desk.
   const glass = officeGlass()
@@ -193,8 +199,8 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   // Shed roof over body and porch, porch posts, and the sign.
   const slab = block(shell, roof, -0.75, 2.78, 0, 5.4, 0.05, 4.9)
   slab.rotation.z = -0.1
-  for (const s of [-1, 1]) block(shell, trim, 1.75, 1.3, s * 2.15, 0.12, 2.3, 0.12)
-  block(shell, trim, 1.8, 2.45, 0, 0.14, 0.12, 4.5)
+  for (const s of [-1, 1]) porch.plank('post', shell, trim, 1.75, 1.3, s * 2.15, 0.12, 2.3, 0.12)
+  porch.plank('beam', shell, trim, 1.8, 2.45, 0, 0.14, 0.12, 4.5)
   const name = base.name.toUpperCase() + ' AIR SERVICE'
   const signMap = new T.CanvasTexture(
     (() => {
@@ -275,7 +281,7 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   const counterStatic = new T.Group()
   counterStatic.position.copy(counter.position)
   shell.add(counterStatic)
-  block(counterStatic, trim, 0, 0, -1.15, 0.42, 0.04, 1.6)
+  porch.plank('counter', counterStatic, trim, 0, 0, -1.15, 0.42, 0.04, 1.6)
   for (const z of [-1.8, -0.5]) block(counterStatic, frame, -0.1, -0.12, z, 0.2, 0.2, 0.03)
   const book = sheet(counter, 0.42, 0.2625, 1024, 640)
   book.mesh.position.set(0, 0.03, -0.86)
@@ -328,10 +334,10 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
     c.fillText('RETURNS', 30, 46)
   })
 
-  for (let i = 0; i < 10; i++) block(shell, frame, 0.065 + i * 0.19, 0.145, 0, 0.009, 0.005, 4.66)
+  for (let i = 0; i < 10; i++) block(shell, frame, deckStart + i * deckPitch, 0.145, 0, 0.009, 0.005, 4.66)
   mesh(shell, new T.CylinderGeometry(0.046, 0.158, 0.087, 16, 1, true), roof, 0.5, 2.46, 0.25)
   cylinder(shell, frame, 0.5, 2.59, 0.25, 0.019, 0.2)
-  bakeShell(shell, glass)
+  bakeShell(shell, glass, porch)
 
   // Clock above the door.
   const clock = new T.Group()

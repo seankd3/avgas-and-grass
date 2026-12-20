@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { Sun } from '../tsl/localLights'
 import { MeshBasicNodeMaterial, type WebGPURenderer } from 'three/webgpu'
 import { cameraProjectionMatrix, cameraViewMatrix, float, Fn, modelWorldMatrix, positionLocal, vec4 } from 'three/tsl'
 import { altitude, smooth } from '../land'
@@ -67,7 +68,7 @@ export function createPipeline(
   cabinScene.environment = scene.environment
   cabinScene.environmentIntensity = scene.environmentIntensity
   cabinScene.environmentRotation.copy(scene.environmentRotation)
-  const nearSun = new T.DirectionalLight()
+  const nearSun = new Sun()
   const texel = configureShadow(sun, settings.world, false)
   configureShadow(nearSun, settings.cockpit, true)
 

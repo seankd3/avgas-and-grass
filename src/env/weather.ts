@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { Sun } from '../tsl/localLights'
 import type { Station } from '../weather/fronts'
 import { Atmosphere, presets } from '../weather/atmosphere'
 import { weatherAudio } from '../weather/audio'
@@ -81,7 +82,7 @@ export const sunlight = new T.Vector3(-1, 0.39, -0.58).normalize()
 
 export function weather(scene: T.Scene, field: T.Texture) {
   const clock = new SkyClock()
-  const sun = new T.DirectionalLight(0xffdcaa, 4.1)
+  const sun = new Sun(0xffdcaa, 4.1)
   const hemi = new T.HemisphereLight(0xc3deff, 0xc0a591, 1.45)
   scene.add(sun, sun.target, hemi)
   const atmosphere = new Atmosphere()

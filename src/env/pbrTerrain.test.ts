@@ -256,7 +256,7 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
   const f10000 = hit1D(u9, 1.0000 / size, 0, 3.999 / size, r9)
   const f10005 = hit1D(u9, 1.0005 / size, 0, 3.999 / size, r9)
   expect(f10000 * size - 0.5).toBeCloseTo(558.03962, 4)
-  expect(f10005 * size - 0.5).toBeCloseTo(558.03921, 4)
+  expect(f10005 * size - 0.5).toBeCloseTo(558.03931, 4)
   expect(r9(0, f10005, 1.0005 / size, 0).b).toBeGreaterThan(0.75)
 
   const f1999 = hit1D(u9, 1.999 / size, 0, 3.999 / size, r9)

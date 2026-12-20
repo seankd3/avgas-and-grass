@@ -84,6 +84,9 @@ export function groundPixels() {
 
   function scatter(gravel: boolean, data: Uint8ClampedArray) {
     function paint(index: number, shade: number, cover: number, value: number, tint: number, rise: number, rib: number) {
+      // A later chip can cover fines but cannot dig through a larger
+      // stone or cast its contact rim across an already raised face.
+      if (gravel && height[index] > 0.32 && height[index] > rise + 0.12) return
       const k = index << 2
       const shadow = data[k + 2] * shade
       if (cover === 0) {
@@ -115,8 +118,8 @@ export function groundPixels() {
       const ry = Math.ceil(Math.abs(s) * length + Math.abs(c) * width + 1)
       const leaf = !gravel && !needle
       const needleK = needle ? 0.31 : 0.91
-      // Gravel facets are unchanged by a half turn. Share the shape at
-      // (u, v) and (-u, -v), but blend against each texel's own dust.
+      // Outline and bevel are unchanged by a half turn. The split
+      // face on larger chips slopes in opposite directions about the centre.
       for (let v = gravel ? 0 : -ry; v <= ry; v++) {
         const yOff = ((y + v) & mask) * size
         const sv = s * v
@@ -139,8 +142,11 @@ export function groundPixels() {
           const curl = leaf ? b * b * (0.47 + 0.17 * Math.sin(19 * a)) : 0
           const tone = value * (0.78 + 0.32 * face)
           const lift = rise * face + curl + rib * 0.009
-          paint(yOff + ((x + u) & mask), shade, cover, tone, tint, lift, rib)
-          if (gravel && (u !== 0 || v !== 0)) paint(opposite + ((x - u) & mask), shade, cover, tone, tint, lift, rib)
+          // Clip the highest crowns to a tilted plane before packing.
+          // This keeps their light-facing edges below pure white.
+          const tilt = gravel ? 0.48 * a + skew * b : 0
+          paint(yOff + ((x + u) & mask), shade, cover, tone, tint, gravel ? Math.min(lift, 1.65 + tilt) : lift, rib)
+          if (gravel && (u !== 0 || v !== 0)) paint(opposite + ((x - u) & mask), shade, cover, tone, tint, Math.min(lift, 1.65 - tilt), rib)
         }
       }
     }

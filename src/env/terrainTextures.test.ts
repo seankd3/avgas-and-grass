@@ -7,7 +7,7 @@ import { groundRelief } from './tundra'
 
 // Hash the original packed RGBA bytes so a change to a slope, contact rim or
 // fracture anywhere in the repeat is visible without storing 9 MiB of fixtures.
-const groundDigest = 'bc3da97fc0040377268f0cc675847830fcd4ec47ad6805726bee51cbd27af99d'
+const groundDigest = '69c25660571a33003635117aa6312ce42a90a367eb2a26ca9a811d89f35d25ad'
 const jointDigest = '8d76af90ef4e528019b5bb83a1a60aa3203201a279fe606d679af0b2ae8be7af'
 
 function checkTexture(map: T.DataTexture | T.DataArrayTexture, anisotropy: number) {

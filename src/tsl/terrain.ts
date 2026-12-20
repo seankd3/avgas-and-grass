@@ -436,11 +436,15 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
       const bare = vLand.x.lessThan(float(9)).or(vGround.y.greaterThan(float(265))).or(kind.greaterThanEqual(float(3)).and(max(edge.x, edge.y).lessThan(float(1))))
       // Only parallax fades at the shoulder. The two beds have different
       // grain sizes, so switching the projected ray there would make it jump.
-      const coverage = bare.select(float(1), gravel)
+      // Graded aggregate tops out around 36 mm. Leave the larger stones
+      // on the river bars and high slopes. Both sides of the shoulder
+      // choose the same fixed scale for each layer, even on a mixed pixel.
+      const mineralBed = bare.select(vec2(1, 0.36), vec2(gravel, 0.7))
+      const coverage = mineralBed.x, chips = mineralBed.y
       const mineral = step(float(0.5), coverage)
       const dominance = smoothstep(float(0), float(0.22), abs(coverage.sub(0.5))).toVar()
       const contrast = float(1).sub(smoothstep(float(38), float(86), dist))
-      const frequency = mix(float(0.5), float(0.36), mineral)
+      const frequency = mix(float(0.5), chips, mineral)
       const turn = (v: Vec2Node) => vec2(v.x.mul(0.8).sub(v.y.mul(0.6)), v.x.mul(0.6).add(v.y.mul(0.8)))
       // The ray, blocker and final contact sample use the same rotated
       // footprint. Keep it intact for the anisotropic bed sampler.
@@ -460,7 +464,9 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
         // several stones on a grazing ray. Refine the sampled height once.
         If(reliefFade.greaterThan(float(0)).and(dot(viewDir.xz, viewDir.xz).greaterThan(float(0.0001))), () => {
           const lateral = turn(viewDir.xz)
-          const slab = reliefFade.mul(0.009).mul(frequency).div(max(abs(viewDir.y), float(0.25)))
+          // A smaller stone also sits lower. Keep travel proportional
+          // to its width in texels, as for the low-sun blocker below.
+          const slab = reliefFade.mul(mix(float(0.009 * 0.5), float(0.009 * 0.36), mineral)).div(max(abs(viewDir.y), float(0.25)))
           const footprint = max(float(1 / 1024), max(length(dx), length(dy)))
           const ray = lateral.mul(min(slab, footprint.mul(3.5).div(length(lateral))))
           const h0 = bedTex.sample(uvBed).depth(mineral).grad(dx, dy).b
@@ -519,7 +525,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
       // the weights are complementary whichever layer was sampled first.
       If(dominance.lessThan(1), () => {
         const other = float(1).sub(mineral)
-        const scale = mix(float(0.5), float(0.36), other)
+        const scale = mix(float(0.5), chips, other)
         const second = bedTex.sample(fract(rotated.mul(scale))).depth(other).grad(tx.mul(scale), ty.mul(scale))
         const weight = float(1).sub(dominance).mul(0.5)
         const rise = second.b.sub(sampled.b).mul(weight).mul(float(1).sub(weight)).mul(3.2)
@@ -1272,24 +1278,31 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
         .mul(float(1).sub(rough.b.sub(0.5).mul(0.47)).sub(damp.mul(0.26)).sub(traffic.mul(0.18)).sub(wear.mul(0.3)))
       // Between metre-scale grading and individual stamped stones there
       // are seams of fines and exposed mineral. Use the existing scanned
-      // alluvium layer with a separate bearing, fixed in strip coordinates.
+      // alluvium layer at 6.25 mm per texel on a separate bearing.
       const aggregate = base.toVar()
+      // A raking pixel can span several stones. The finer aggregate
+      // loses relief as its mips average together. Recover some of that
+      // contrast over 16–63 mm footprints without narrowing the filter.
+      const filtered = clamp(metreLod.mul(0.5).add(3), float(0), float(1)).mul(0.55).toVar()
       If(dist.lessThan(130), () => {
-        const turn = (q: Vec2Node) => vec2(q.x.mul(0.12).add(q.y.mul(0.035)), q.y.mul(0.12).sub(q.x.mul(0.035)))
+        const pitch = 3.2
+        const turn = (q: Vec2Node) => vec2(q.x.mul(0.96 / pitch).add(q.y.mul(0.28 / pitch)), q.y.mul(0.96 / pitch).sub(q.x.mul(0.28 / pitch)))
         const bed = turn(p.add(vec2(1.2, -0.8).mul(rough.b.sub(0.5))).add(vec2(0.35, -0.29).mul(grain.b.sub(0.5))))
-        const lod = metreLod.add(scanBias).sub(Math.log2(8))
+        const lod = metreLod.add(scanBias).sub(Math.log2(pitch))
         const stone = pbrAlbedoTex.sample(bed).depth(float(3)).level(lod)
         const relief = pbrNormalTex.sample(bed).depth(float(3)).level(lod)
         const minerals = clamp(stone.rgb.div(vec3(0.219, 0.147, 0.106)), vec3(0.46), vec3(1.93))
         const loose = float(1).sub(smoothstep(float(45), float(130), dist)).mul(float(1).sub(wear.mul(0.48)))
-        aggregate.mulAssign(mix(vec3(1), minerals, loose.mul(0.73)))
+        aggregate.mulAssign(mix(vec3(1), minerals, loose))
         const nx = relief.r.sub(0.461), nz = float(0.477).sub(relief.g)
         const grad = vec2(nx.mul(0.96).sub(nz.mul(0.28)), nz.mul(0.96).add(nx.mul(0.28)))
-        grit.rg.addAssign(grad.mul(gravel).mul(loose).mul(0.68))
+        // Allow the scanned facets to break up the rounded chip tops.
+        // Pressed wheel paths keep less loose gravel than the margins.
+        grit.rg.addAssign(grad.mul(1.45).mul(loose).add(grit.rg.sub(0.5).mul(filtered.sub(0.3))).mul(gravel))
         groundHeight.assign(mix(groundHeight, stone.a, gravel.mul(loose)))
       })
       soil.assign(mix(soil, aggregate, gravel))
-      detail.assign(mix(detail, float(1).add(grain.a.sub(0.5).mul(0.22).add(grit.b.sub(0.5).mul(1.4)).mul(float(1).sub(wear.mul(0.37)))), gravel))
+      detail.assign(mix(detail, float(1).add(grain.a.sub(0.5).mul(0.22).add(grit.b.sub(0.5).mul(filtered.add(1.05))).mul(float(1).sub(wear.mul(0.37)))), gravel))
       surfaceRoughness.assign(mix(surfaceRoughness, float(0.94).sub(wear.mul(0.04)), gravel))
       cavity.mulAssign(float(1).sub(gravel))
       rock.mulAssign(float(1).sub(gravel))

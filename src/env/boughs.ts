@@ -195,7 +195,7 @@ class Branches {
     sides = 7,
     surface: number = tile.bark,
     widthRatio = 1,
-    trunk?: { scars: Scar[]; close: boolean },
+    trunk?: { scars: Scar[]; close: boolean; seed: number },
   ) {
     // Transverse branches need round sections after the instance is
     // stretched to tree height. Build in crown-width units, then undo
@@ -212,6 +212,17 @@ class Branches {
         .clone()
         .multiplyScalar(Math.cos((i * 2 * Math.PI) / sides))
         .addScaledVector(t, Math.sin((i * 2 * Math.PI) / sides))
+    // The lowest ring sinks into the soil. Widen alternating ridges of
+    // that ring to form buttress roots without another strip of faces.
+    // Compute before cutting scars so the cut edges stay on the stem.
+    const startVertex = this.flex.length
+    const basal = trunk && base.y < 0
+    const foot = (side: number) => {
+      if (!basal) return radius
+      const angle = (side % sides) * 2 * Math.PI / sides
+      const ridge = 0.5 + 0.5 * Math.cos(angle * 3 + trunk.seed * 1.41 + base.x * 42)
+      return radius * (1.06 + 0.53 * ridge * ridge)
+    }
     // Unwrap each wound across the two bark facets nearest the branch.
     // Splitting those facets leaves no overlapping or floating decal.
     const wounds = trunk?.scars.map(mark => {
@@ -226,7 +237,7 @@ class Branches {
       const pb = b.clone().setY(b.y * widthRatio)
       a.y /= widthRatio
       b.y /= widthRatio
-      const left = base.clone().addScaledVector(pa, radius), right = base.clone().addScaledVector(pb, radius)
+      const left = base.clone().addScaledVector(pa, foot(i)), right = base.clone().addScaledVector(pb, foot(i + 1))
       const lTip = top.clone().addScaledVector(pa, taper), rTip = top.clone().addScaledVector(pb, taper)
       const width = surface === tile.paper ? scarRect[0] - 0.04 : 0.96
       const u = 0.02 + (width * i) / sides
@@ -248,6 +259,15 @@ class Branches {
       strip(0, start, [u, 0.99 - 0.98 * start, u + width / sides, 0.99])
       strip(start, end, wound.center === i ? [middle, y0, x1, y1] : [x0, y0, middle, y1])
       strip(end, 1, [u, 0.01, u + width / sides, 0.99 - 0.98 * end])
+    }
+    if (basal) {
+      // Stain the lower bark where the roots meet the damp forest floor.
+      for (let k = startVertex * 3; k < this.positions.length; k += 3) {
+        const h = (this.positions[k + 1] - base.y) / (top.y - base.y)
+        this.colors[k] *= 0.26 + h * 0.74
+        this.colors[k + 1] *= 0.22 + h * 0.78
+        this.colors[k + 2] *= 0.18 + h * 0.82
+      }
     }
     // At a fork the two thinner leaders do not fill the parent's cross
     // section. Seal its end so the inside never shows from above.
@@ -320,6 +340,7 @@ function prototype(
         skin,
         1,
         spruce || pale ? {
+          seed: id,
           scars: marks.filter((m): m is Scar => m.scar && m.limb === limb && m.segment === i),
           close: i === points.length - 1 && limbs.some(child => child.points[0].every((p, k) => p === points[i][k])),
         } : undefined,

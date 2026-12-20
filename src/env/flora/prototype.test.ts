@@ -74,6 +74,20 @@ it.each([1, 2])('packs isolated views and preserves the mesh budget at %d×', as
     // Roots sink 3% into the soil. Nothing hangs further below.
     expect(low).toBeGreaterThan(-0.06)
     if (id in unchanged) expect(sum).toBe(unchanged[id])
+    if (id < species.poplar.start) {
+      // The buried ring of each close tree has distinct roots and ridges,
+      // with matching positions on both sides of the texture seam.
+      const foot = new Map<string, number>()
+      const color = g.getAttribute('color')
+      for (let i = 0; i < p.count; i++) {
+        if (Math.abs(p.getY(i) + 0.03) > 1e-6) continue
+        const key = [p.getX(i), p.getZ(i)].join(',')
+        foot.set(key, (foot.get(key) ?? 0) + 1)
+        expect(color.getY(i)).toBeLessThan(color.getY(i + (i % 4 ? 1 : 3)))
+      }
+      expect(foot.size).toBeGreaterThanOrEqual(6)
+      expect([...foot.values()].every(n => n === 2)).toBe(true)
+    }
     if (id >= species.birch.start) return
     // In world space the two lateral fans should cross the folded
     // leader, not shear into a pair of parallel ribbons. Measure the

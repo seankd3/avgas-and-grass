@@ -149,7 +149,7 @@ export class Sound {
 
   /** The game's audio context, once started. Weather and wildlife build their nodes on it. */
   get context() {
-    return this.ctx as AudioContext | undefined
+    return this.mix ? this.ctx as AudioContext : undefined
   }
   /** The shared mixer, once started. */
   get mixer() {
@@ -192,14 +192,38 @@ export class Sound {
     return this.engineOut
   }
 
-  start() {
-    if (this.ctx) {
-      if (this.ctx instanceof AudioContext) void this.ctx.resume()
-      return
+  private playback() {
+    // A deep output buffer (about 85 ms) rides out main thread stalls.
+    return new AudioContext({ latencyHint: 'playback' })
+  }
+
+  /** Open the device during shader compilation. No sources or mixer until Start. */
+  preparePlayback() {
+    if (this.ctx || this.muted || typeof AudioContext === 'undefined') return
+    try {
+      const ctx = this.ctx = this.playback()
+      // Explicitly suspend even if autoplay is allowed by the launcher.
+      void ctx.suspend().catch(() => {
+        if (this.ctx === ctx && !this.mix) this.stop()
+      })
+    } catch {
+      // Some browsers require a gesture even to open the device.
+      this.stop()
     }
-    // A deep output buffer (about 85 ms): the main thread on a hot laptop stalls for 100 ms at a
-    // time and the audio thread competes with it, so a short buffer underruns and stutters.
-    void this.attach(new AudioContext({ latencyHint: 'playback' }))
+  }
+
+  start() {
+    if (typeof AudioContext === 'undefined' || (this.ctx && !(this.ctx instanceof AudioContext))) return
+    if (this.ctx?.state === 'closed') this.stop()
+    try {
+      const ctx = this.ctx ?? this.playback()
+      if (!this.mix) void this.attach(ctx)
+      // Request playback in this gesture, even if suspension is still pending.
+      // A browser denial leaves the graph intact for the next gesture.
+      void ctx.resume().catch(() => {})
+    } catch {
+      this.stop()
+    }
   }
 
   /**
@@ -207,6 +231,7 @@ export class Sound {
    * OfflineAudioContext to render to a buffer.
    */
   attach(ctx: BaseAudioContext) {
+    if (this.ctx && !this.mix && this.ctx !== ctx) this.stop()
     this.ctx = ctx
     const mix = (this.mix = new Mixer(ctx))
     mix.muted = this._muted
@@ -237,7 +262,8 @@ export class Sound {
     this.synth?.disconnect()
     for (const n of this.nodes) n.disconnect()
     this.mix?.dispose()
-    if (this.ctx instanceof AudioContext) void this.ctx.close()
+    if (typeof AudioContext !== 'undefined' && this.ctx instanceof AudioContext && this.ctx.state !== 'closed')
+      void this.ctx.close().catch(() => {})
     this.ctx = this.mix = this.synth = this.airGain = this.structure = undefined
     this.params = {}
     this.paramLast = {}

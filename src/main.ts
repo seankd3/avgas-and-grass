@@ -1052,12 +1052,12 @@ function pollController(dt: number) {
   }
 }
 on('pointerdown', () => inputDevice(false))
-if (live) {
-  // Browsers start audio suspended after a live reload until the next click or key press.
-  const wakeSound = () => mode !== 'home' && sound.start()
-  on('pointerdown', wakeSound)
-  on('keydown', wakeSound)
+// A gamepad launch or live reload may lack a browser activation gesture.
+const wakeSound = () => {
+  if (mode !== 'home' && !graphics.signal.aborted && sound.context?.state !== 'running') sound.start()
 }
+on('pointerdown', wakeSound)
+on('keydown', e => { if (!e.repeat) wakeSound() })
 on('keydown', (e) => {
   if (e.altKey || e.ctrlKey || e.metaKey) return
   const k = e.code
@@ -2259,10 +2259,18 @@ if (!carried.scene && !graphics.signal.aborted) {
   aircraftModel.illuminate(camera, world.weather, true, true)
   // Three changes scene layers and render targets during compilation.
   // Finish that work before gameplay can take ownership of the renderer.
+  let audioTimer: number | undefined
   try {
-    await pipeline.precompile(camera, loadingStage, graphics.signal)
+    const compiling = pipeline.precompile(camera, loadingStage, graphics.signal)
+    // Queue after precompile's opening yield so the GPU gets started first.
+    audioTimer = window.setTimeout(() => {
+      if (!graphics.signal.aborted && mode === 'home') sound.preparePlayback()
+    }, 0)
+    await compiling
   } catch (error) {
     if (!graphics.signal.aborted) console.warn('Shader warm-up failed. Retrying on first draw.', error)
+  } finally {
+    clearTimeout(audioTimer)
   }
 }
 // Release consumed HMR carry-over references so replaced worlds, scenes,

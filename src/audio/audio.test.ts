@@ -215,6 +215,119 @@ describe('wheels on gravel', () => {
   }, renderTimeout)
 })
 
+describe('starting playback', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function device() {
+    const audio = fakeAudio()
+    for (const [name, value] of Object.entries(audio.globals)) vi.stubGlobal(name, value)
+    const open = vi.fn()
+    const suspend = vi.fn(async () => {})
+    const resume = vi.fn(async () => {})
+    const close = vi.fn(async () => {})
+    const worklet = vi.spyOn(audio.ctx.audioWorklet, 'addModule')
+    vi.stubGlobal('AudioContext', class {
+      constructor(options: AudioContextOptions) {
+        open(options)
+        Object.assign(this, audio.ctx, { suspend, resume, close })
+      }
+    })
+    return { sound: new Sound(), ...audio, open, suspend, resume, close, worklet }
+  }
+
+  it('keeps the title silent and opens one mixer on the starting gesture', async () => {
+    const { sound, open, suspend, resume, close, worklet, nodes } = device()
+    sound.preparePlayback()
+    sound.preparePlayback()
+    sound.update(1, 20, true)
+    expect(open).toHaveBeenCalledExactlyOnceWith({ latencyHint: 'playback' })
+    expect(suspend).toHaveBeenCalledOnce()
+    expect(resume).not.toHaveBeenCalled()
+    expect(worklet).not.toHaveBeenCalled()
+    expect(nodes.map(node => node.kind)).toEqual(['destination'])
+    expect(sound.context ?? sound.mixer ?? sound.bus('environment')).toBeUndefined()
+    sound.muted = true
+    sound.volume = 0.25
+    sound.start()
+    expect(resume).toHaveBeenCalledOnce()
+    expect(sound.context).toBeInstanceOf(AudioContext)
+    expect(sound.mixer?.muted).toBe(true)
+    expect(sound.mixer?.volume).toBe(0.25)
+    sound.preparePlayback()
+    sound.start()
+    await Promise.resolve()
+    expect(worklet).toHaveBeenCalledOnce()
+    expect(open).toHaveBeenCalledOnce()
+    expect(nodes.filter(node => node.kind === 'worklet')).toHaveLength(1)
+    sound.stop()
+    sound.stop()
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it('retries a denied open and a rejected resume on later gestures', async () => {
+    const { sound, open, resume, worklet } = device()
+    open.mockImplementationOnce(() => { throw Error('Interaction required') })
+    sound.preparePlayback()
+    expect(sound.context).toBeUndefined()
+    resume.mockRejectedValueOnce(Error('No activation'))
+    sound.start()
+    await Promise.resolve()
+    sound.start()
+    expect(open).toHaveBeenCalledTimes(2)
+    expect(resume).toHaveBeenCalledTimes(2)
+    expect(worklet).toHaveBeenCalledOnce()
+    sound.stop()
+  })
+
+  it('keeps a context already claimed by Start if its earlier suspension rejects late', async () => {
+    const { sound, suspend, close } = device()
+    suspend.mockRejectedValueOnce(Error('Already resumed'))
+    sound.preparePlayback()
+    sound.start()
+    await Promise.resolve()
+    expect(sound.bus('engine')).toBeDefined()
+    expect(close).not.toHaveBeenCalled()
+    sound.stop()
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it('closes a failed preparation without closing a replacement on hot reload', async () => {
+    const { sound, suspend, close } = device()
+    suspend.mockRejectedValueOnce(Error('Unavailable'))
+    sound.preparePlayback()
+    await Promise.resolve()
+    expect(close).toHaveBeenCalledOnce()
+    suspend.mockRejectedValueOnce(Error('Aborted'))
+    sound.preparePlayback()
+    sound.stop()
+    sound.preparePlayback()
+    await Promise.resolve()
+    expect(close).toHaveBeenCalledTimes(2)
+    sound.stop()
+    expect(close).toHaveBeenCalledTimes(3)
+  })
+
+  it('leaves offline jobs independent and tolerates missing audio hardware', async () => {
+    const { sound, ctx, close, open, resume } = device()
+    sound.muted = true
+    sound.preparePlayback()
+    expect(open).not.toHaveBeenCalled()
+    sound.muted = false
+    sound.preparePlayback()
+    await sound.attach(ctx)
+    expect(close).toHaveBeenCalledOnce()
+    sound.start()
+    expect(resume).not.toHaveBeenCalled()
+    vi.stubGlobal('AudioContext', undefined)
+    sound.stop()
+    sound.preparePlayback()
+    sound.start()
+    sound.stop()
+    expect(close).toHaveBeenCalledOnce()
+    expect(sound.context).toBeUndefined()
+  })
+})
+
 describe('sound on a slow, stalling frame loop', () => {
   afterEach(() => vi.unstubAllGlobals())
   async function attached() {

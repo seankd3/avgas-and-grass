@@ -161,11 +161,16 @@ export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
       } else if (isLens) {
         // Convex anti-reflective instrument dial cover reflecting side windows & roof rail
         dst.fragmentNode = Fn(() => {
-          const eye = normalize(positionViewDirection)
-          const uvC = uv().sub(0.5)
           const cabRot = mat3(uToCabin)
-          const curved = normalize(normalView.add(vec3(uvC.x.mul(0.32), uvC.y.mul(0.32), float(0))))
-          const ray = cabRot.mul(reflect(eye.negate(), curved))
+          const eye = normalize(cabRot.mul(positionViewDirection)).toVar()
+          // These covers all tilt about the aircraft's lateral axis.
+          // Curve them in the panel frame so turning the pilot's head
+          // cannot rotate a highlight around a stationary instrument.
+          const uvC = uv().sub(0.5)
+          const n = cabRot.mul(normalView).toVar()
+          const tangent = vec3(uvC.x, uvC.y.mul(n.z), uvC.y.mul(n.y).negate())
+          const curved = normalize(n.add(tangent.mul(0.32))).toVar()
+          const ray = reflect(eye.negate(), curved).toVar()
           const at = uToCabin.mul(vec4(positionView, float(1))).xyz
           const pane = at.add(ray.mul(float(0.397).sub(sign(ray.x).mul(at.x)).div(max(float(0.001), abs(ray.x)))))
           const side = smoothstep(float(0.3), float(0.35), pane.y)
@@ -176,8 +181,8 @@ export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
           const top = float(1).sub(smoothstep(float(0.28), float(0.32), abs(roof.x))).mul(float(1).sub(smoothstep(float(0.62), float(0.68), roof.z)))
           const f = float(0.04).add(pow(float(1).sub(clamp(dot(eye, curved), float(0), float(1))), float(5)).mul(0.96))
           const rim = smoothstep(float(0.27), float(0.5), length(uvC))
-          const alpha = min(float(0.16), f.mul(float(0.19).add(max(top, side).mul(float(0.64).add(rim.mul(1.35))))))
-          const sunHalf = normalize(eye.add(uSunViewDir))
+          const alpha = min(float(0.16), f.mul(float(0.045).add(max(top, side).mul(float(0.42).add(rim.mul(1.16))))))
+          const sunHalf = normalize(eye.add(cabRot.mul(uSunViewDir)))
           const specGlint = pow(max(float(0), dot(curved, sunHalf)), float(96)).mul(uSunGreen).mul(0.55)
           const outRgb = uCabinSky.mul(uCabinBeam.z).mul(vec3(0.58, 0.76, 1.0)).add(min(vec3(0.85), vec3(specGlint)).mul(vDirect))
           return vec4(outRgb, alpha)

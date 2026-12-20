@@ -787,6 +787,9 @@ export function treeModels(highDetail = false) {
 
 export function groundModels() {
   const log = new Branches()
+  // A spray stands for many narrow blades facing different directions.
+  // Favour overhead light so one whole plane cannot read as a black cutout.
+  const tuftNormal = (x: number, z: number) => new V(x * 0.26, 1, z * 0.26).normalize()
   const cover = [
     tile.grass,
     tile.sedge,
@@ -821,7 +824,7 @@ export function groundModels() {
           top.clone().add(crown).setY(top.y * (i % 2 ? 0.78 : 1)),
           top.clone().sub(crown).setY(top.y * (i % 2 ? 1 : 0.81)),
         ],
-        [new V(dx * (mat ? 0.39 : 1), 1, dz * (mat ? 0.39 : 1)).normalize()],
+        [blades ? tuftNormal(dx, dz) : new V(dx * (mat ? 0.39 : 1), 1, dz * (mat ? 0.39 : 1)).normalize()],
         id,
         new T.Color().setScalar(mat ? 0.72 : 0.92),
       )
@@ -838,7 +841,7 @@ export function groundModels() {
     grass.quad(
       [side.clone().multiplyScalar(-0.19), side.clone().multiplyScalar(0.19),
        up.clone().addScaledVector(side, 0.32), up.clone().addScaledVector(side, -0.32)],
-      [new V(-side.z, 1, side.x).normalize()], tile.grass, new T.Color(0.78, 0.7, 0.52),
+      [tuftNormal(-side.z, side.x)], tile.grass, new T.Color(0.78, 0.7, 0.52),
     )
   }
   const rng = random(1561)

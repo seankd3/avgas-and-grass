@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude, apron, bank, stripDistance, strips } from '../../land'
+import { SkyClock } from '../../sky/clock'
 import { groundModels, species } from '../boughs'
 import { capacity, groundPlots } from './cover'
 import { plant } from './groundGroups'
@@ -23,6 +24,28 @@ it('keeps the same rooted lean and height when tree cards give way to branches',
     expect(Math.hypot(top.x - 17, top.z - 29)).toBeGreaterThan(spruce ? 1.4 : 0.5)
     for (const matrix of [near, far])
       expect(new T.Vector3().applyMatrix4(matrix)).toEqual(new T.Vector3(17, y, 29))
+  }
+})
+
+it('keeps both sides of a woodland grass tuft lit under the afternoon sun', () => {
+  const { cover } = groundModels()
+  const { sun } = new SkyClock(37.85)
+  // The widest angular spread occurs on the least stretched coarse sprays.
+  const basis = new T.Matrix3().getNormalMatrix(new T.Matrix4().makeScale(1.7, 1, 1.7))
+  for (const id of [plant.grass, plant.sedge, plant.blades]) {
+    const { normal, uv } = cover[id].attributes
+    let cards = 0
+    for (let i = 0; i < normal.count; i++) {
+      // The individual bent blades use a different atlas row.
+      if (uv.getY(i) > 0.5) continue
+      const n = new T.Vector3().fromBufferAttribute(normal, i).applyNormalMatrix(basis)
+      const overhead = sun.y * n.y
+      const lateral = Math.hypot(sun.x, sun.z) * Math.hypot(n.x, n.z)
+      // Bound the light for any random rotation of the tuft.
+      expect(overhead - lateral).toBeGreaterThan((overhead + lateral) * 0.5)
+      cards++
+    }
+    expect(cards).toBeGreaterThan(0)
   }
 })
 

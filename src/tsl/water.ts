@@ -9,6 +9,7 @@ import {
   cross,
   dFdx,
   dFdy,
+  Discard,
   distance,
   dot,
   exp,
@@ -246,6 +247,21 @@ export function createWaterMaterial(params: WaterTSLParams) {
     vFlags.assign(vec4(frozen, stage, tributary, lake))
     vFall.assign(fall)
     return world
+  })()
+
+  // Reject the terrain underneath fully opaque stretches before its
+  // landscape shader runs. Keep the banks, shoreline decals, shoals and
+  // sunken hull open for the regular blended water pass. Even the widest
+  // creek fade ends at 0.24 + 0.6 / 2 metres. The colour pass already
+  // has a one-unit forward depth offset to avoid fighting the river bed.
+  const occluder = new MeshBasicNodeMaterial({ colorWrite: false, fog: false })
+  occluder.name = 'Deep water depth'
+  occluder.positionNode = material.positionNode
+  occluder.fragmentNode = Fn(() => {
+    If(vChannel.w.lessThan(0).or(vChannel.z.lessThan(0.55)).or(distance(vWorld.xz, uSubmergedSite).lessThan(13)), () => {
+      Discard()
+    })
+    return vec4(0)
   })()
 
   // --- Fragment Stage ---
@@ -612,5 +628,5 @@ export function createWaterMaterial(params: WaterTSLParams) {
   }
 
   material.userData.uniforms = uniforms
-  return { material, uniforms }
+  return { material, uniforms, occluder }
 }

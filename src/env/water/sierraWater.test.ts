@@ -271,6 +271,13 @@ it('couples controls to local wind and optics while preserving frozen and submer
     T.Material
   >
   expect(mesh.renderOrder).toBe(3)
+  const depth = mesh.children.find((o): o is T.Mesh<T.BufferGeometry, T.Material> => o instanceof T.Mesh)!
+  expect(depth.geometry).toBe(mesh.geometry)
+  expect(depth.material.colorWrite).toBe(false)
+  expect(depth.material.depthWrite).toBe(true)
+  expect(depth.renderOrder).toBeLessThan(1)
+  expect(depth.material).toHaveProperty('positionNode')
+  expect(Reflect.get(depth.material, 'positionNode')).toBe(Reflect.get(mesh.material, 'positionNode'))
   expect(scene.children.filter((o) => o instanceof T.Mesh && o.geometry.hasAttribute('flow'))).toEqual([mesh])
   const wx = new Atmosphere(),
     eye = new T.Vector3()

@@ -63,7 +63,7 @@ export function glacialRiver(
   const textures = waterTextures()
   const wx = getSceneWeather(scene)
 
-  const { material, uniforms } = createWaterMaterial({
+  const { material, uniforms, occluder } = createWaterMaterial({
     reflectionTex: mirror.texture,
     mirrorDepthTex: mirror.depthTexture,
     fieldTex: field,
@@ -131,6 +131,7 @@ export function glacialRiver(
   let pooledMesh: T.Mesh | undefined
   function dispose() {
     material.removeEventListener('dispose', dispose)
+    occluder.dispose()
     scene.removeEventListener('childadded', added)
     poolDisposer?.()
     poolDisposer = undefined
@@ -203,6 +204,10 @@ export function glacialRiver(
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
     mesh.visible = false
+    const depth = new T.Mesh(mesh.geometry, occluder)
+    depth.frustumCulled = depth.matrixAutoUpdate = depth.matrixWorldAutoUpdate = false
+    depth.renderOrder = 0.6
+    mesh.add(depth)
     scene.add(mesh)
     pooledMesh = mesh
 
@@ -251,6 +256,7 @@ export function glacialRiver(
     }
     function flush() {
       pool.flush(mesh)
+      depth.geometry = mesh.geometry
     }
     function disposePool() {
       spray.clear()

@@ -165,9 +165,10 @@ describe('createPbrTerrain', () => {
   })
 })
 
-it('takes derivatives before branching and limits extra bed reads to the near ray and a single sun tap', () => {
-  expect(terrainTslSource).toContain('dFdx(p)')
-  expect(terrainTslSource).toContain('dFdy(p)')
+it('limits extra bed reads to the near ray, a single sun tap and mixed shoulders', () => {
+  // The emitted derivative order is checked in tsl/terrain.test.ts.
+  expect(terrainTslSource.match(/bedTex\.sample\(/g)).toHaveLength(5)
+  expect(terrainTslSource).toMatch(/If\(dominance\.lessThan\(1\), [^}]+bedTex\.sample\([^}]+\.depth\(other\)/)
   expect(terrainTslSource).toContain('max(abs(viewDir.y), float(0.25))')
   expect(terrainTslSource).toContain('smoothstep(float(16), float(28), dist)')
   expect(terrainTslSource).toContain('smoothstep(float(16), float(24), dist)')

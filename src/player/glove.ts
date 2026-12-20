@@ -163,7 +163,7 @@ const circle = Array.from({ length: stride }, (_, j) => {
   return [shape(Math.cos(angle)), shape(Math.sin(angle))]
 })
 
-export function glove(m: T.Material) {
+export function glove(m: T.Material, initial: Grasp = 'stick') {
   const palm = new T.Group(), cuff = gauntlet(m)
   palm.add(cuff)
   const skin = new T.BufferGeometry()
@@ -284,6 +284,6 @@ export function glove(m: T.Material) {
     skin.computeBoundingSphere()
     skin.computeBoundingBox()
   }
-  flex('stick')
+  flex(initial)
   return { palm, cuff, flex }
 }

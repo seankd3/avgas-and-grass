@@ -10,7 +10,7 @@ import { glove } from './glove'
 import { flightSuit } from './pilot'
 import { contacts, expectContact } from './contact-test'
 
-function fixture() {
+function fixture(seated = true) {
   const plane = new T.Group()
   plane.position.set(12400, 72, -15000)
   plane.rotation.set(0.17, 1.25, -0.31)
@@ -31,11 +31,22 @@ function fixture() {
   const rig = flightSuit(plane, controls, materials)
   const part = (name: string) => plane.getObjectByName(name)!
   const update = (dt = 0) => rig.pose(true, null, camera, dt)
-  update()
+  if (seated) update()
   return { rig, plane, camera, stick, throttle, part, update, controls }
 }
 
 describe('first-person pilot', () => {
+  it('keeps both prepared glove meshes on the first seated frame', () => {
+    const { rig, part, update } = fixture(false)
+    const skins = ['Left glove', 'Right glove'].map(name => {
+      const mesh = part(name).getObjectByName('Articulated leather') as T.Mesh
+      return mesh.geometry.getAttribute('position') as T.BufferAttribute
+    })
+    const before = skins.map(skin => skin.version)
+    update(1 / 60)
+    expect(skins.map(skin => skin.version)).toEqual(before)
+    rig.dispose()
+  })
   it('follows the drawn pivots, including independent heel pressure', () => {
     const { part, update, throttle, stick } = fixture()
     const left = part('Left boot'), right = part('Right boot')

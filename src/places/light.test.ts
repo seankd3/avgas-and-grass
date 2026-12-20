@@ -33,7 +33,7 @@ it('fades window, porch and pendant lighting together through twilight, even wit
   expect(read(26)).toBe(1)
   expect([porch.visible, porch.intensity, desk.material.emissiveIntensity]).toEqual([true, 7, 2])
   expect(read(38)).toBe(0)
-  expect([porch.visible, porch.intensity, desk.material.emissiveIntensity]).toEqual([false, 0, 0])
+  expect([porch.visible, porch.intensity, desk.material.emissiveIntensity]).toEqual([true, 0, 0])
   desk.geometry.dispose()
   desk.material.dispose()
   material.dispose()

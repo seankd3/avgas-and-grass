@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { MeshLambertNodeMaterial } from 'three/webgpu'
+import { MeshBasicNodeMaterial, MeshLambertNodeMaterial } from 'three/webgpu'
 import {
   abs,
   attribute,
@@ -290,6 +290,19 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     return out
   })
 
+  // Establish the nearest surface before the expensive biome and rock
+  // shader. Both passes must use the same camera-dependent tree height.
+  const loft = Fn(() => {
+    const pos = positionLocal.toVar()
+    const grove = attribute('grove', 'vec4')
+    const biome = attribute('biome', 'vec4')
+    const distant = smoothstep(float(350), float(980), length(cameraPosition.sub(pos)))
+    pos.y.addAssign(distant.mul(biome.z).mul(float(11).add(min(float(0), grove.x).mul(8))))
+    return pos
+  })
+  const depth = new MeshBasicNodeMaterial({ fog: false, colorWrite: false })
+  depth.positionNode = loft()
+
   // --- Vertex Stage ---
   material.positionNode = Fn(() => {
     const pos = positionLocal.toVar()
@@ -297,8 +310,6 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     const biome = attribute('biome', 'vec4')
     const airfield = attribute('airfield', 'vec4')
 
-    const toEye = cameraPosition.sub(pos)
-    const range = length(toEye)
 
     // Horizon ridge self-shadowing & sky basin AO
     const uvRidge = pos.xz.div(float(RIDGE_STEP)).add(0.5).div(float(RIDGE_SIDE))
@@ -323,16 +334,12 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     vSpecies.assign(vec4(grove.x, grove.y, clamp(grove.z, float(-1), float(1)), ridgeShadow))
     vLightResp.assign(vec2(skyAO, snowTerminator))
 
-    // Distant forest crown lofting
-    const distant = smoothstep(float(350), float(980), range)
-    pos.y.addAssign(distant.mul(biome.z).mul(float(11).add(min(float(0), grove.x).mul(8))))
-
     vGround.assign(positionLocal)
     vUp.assign(normalLocal)
     vLand.assign(biome)
     vStrip.assign(airfield)
     vBraid.assign(computeBarFrame(positionLocal.xz))
-    return pos
+    return loft()
   })()
 
   const TerrainSurface = struct({
@@ -1249,11 +1256,12 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
   material.emissiveNode = surface.get('emissive')
 
   material.addEventListener('dispose', () => {
+    depth.dispose()
     placeholder2D.dispose()
   })
 
   return {
-    material,
+    material, depth,
     uniforms: {
       snowlineShift: uSnowlineShift,
       riverStage: uRiverStage,

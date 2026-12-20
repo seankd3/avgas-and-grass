@@ -35,7 +35,7 @@ export function terrain(
   const fields = providers['./fields.ts']?.createTerrainFields()
   const wx = getSceneWeather(scene)
 
-  const { material, uniforms, setPbrTextures } = createTerrainMaterial({
+  const { material, depth, uniforms, setPbrTextures } = createTerrainMaterial({
     field,
     shadows,
     crowns,
@@ -66,7 +66,7 @@ export function terrain(
   }
   material.addEventListener('dispose', release)
 
-  const baseUpdate = stream(scene, material, waterPool, understory(branches, shadows, scene), ridges.record)
+  const baseUpdate = stream(scene, material, waterPool, understory(branches, shadows, scene), ridges.record, depth)
   const update = (pos: T.Vector3) => {
     const s = season()
     uniforms.snowlineShift.value = s.snowlineShiftM

@@ -51,7 +51,9 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
     const ownMaterial = depth ? material : material.clone()
     const batch = new T.BatchedMesh(set.length, count, 0, ownMaterial)
     batch.frustumCulled = false
-    batch.perObjectFrustumCulled = false
+    // WebGPU submits one draw for each visible part in this batch.
+    // Cull the pedals and rear hardware even when the whole plane is in view.
+    batch.perObjectFrustumCulled = true
     batch.sortObjects = false
     batch.castShadow = cast
     batch.receiveShadow = !depth
@@ -77,8 +79,9 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
     batch.geometry.addEventListener('dispose', release)
     for (const source of set) {
       const g = source.geometry.index ? source.geometry.toNonIndexed() : source.geometry
+      // Shadow normal bias uses the same normals as the colour draw.
       const geometry = depth
-        ? new T.BufferGeometry().setAttribute('position', g.attributes.position)
+        ? new T.BufferGeometry().setAttribute('position', g.attributes.position).setAttribute('normal', g.attributes.normal)
         : g
       const geometryId = batch.addGeometry(geometry)
       const id = batch.addInstance(geometryId)

@@ -2170,12 +2170,13 @@ if (!carried.scene) {
   world.update(camera, initialFocus)
   world.weather.update(camera, aircraftModel.root)
   aircraftModel.illuminate(camera, world.weather, true, true)
-  // Non-blocking Dawn worker-thread pipeline precompilation bounded so
-  // cold starts and background workspaces never hang on the loading overlay.
-  await Promise.race([
-    pipeline.precompile(camera).catch(() => {}),
-    new Promise<void>((resolve) => setTimeout(resolve, 1500)),
-  ])
+  // Three changes scene layers and render targets during compilation.
+  // Finish that work before gameplay can take ownership of the renderer.
+  try {
+    await pipeline.precompile(camera, (stage) => { $('loading').textContent = stage })
+  } catch (error) {
+    console.warn('Shader warm-up failed. Retrying on first draw.', error)
+  }
 }
 // Release consumed HMR carry-over references so replaced worlds, scenes,
 // physics worlds, and snapshots are not pinned in import.meta.hot.data.

@@ -77,7 +77,7 @@ it('combines mixed paint while only the moving caster enters the shadow layer', 
   expect(colour.instanceCount).toBe(2)
   expect(depth.castShadow).toBe(true)
   expect(depth.instanceCount).toBe(1)
-  expect(Object.keys(depth.geometry.attributes)).toEqual(['position'])
+  expect(Object.keys(depth.geometry.attributes)).toEqual(['position', 'normal'])
   pivot.rotation.x = 0.21
   update()
   expect(depth.getMatrixAt(0, new T.Matrix4())).toEqual(colour.getMatrixAt(1, new T.Matrix4()))

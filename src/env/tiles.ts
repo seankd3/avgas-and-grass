@@ -37,6 +37,7 @@ const terrainAttrs = [
 type TerrainPool = ReturnType<typeof fixedTilePool>
 type TerrainBucket = {
   pool: TerrainPool
+  depth?: T.Mesh
   cx: number
   cz: number
 }
@@ -77,6 +78,7 @@ export function stream(
   waterPool: WaterPool,
   brushMaterial: T.Material,
   recordRoot: (geometry: T.BufferGeometry) => void,
+  depthMaterial?: T.Material,
 ) {
   const terrainBuckets = new Map<number, TerrainBucket>()
   const dirtyTerrainBuckets = new Set<number>()
@@ -99,8 +101,14 @@ export function stream(
       pool.mesh.receiveShadow = true
       pool.mesh.renderOrder = 1
       pool.mesh.layers.enable(reflectLayer)
+      const depth = depthMaterial ? new T.Mesh(pool.mesh.geometry, depthMaterial) : undefined
+      if (depth) {
+        depth.matrixAutoUpdate = depth.matrixWorldAutoUpdate = false
+        depth.renderOrder = 0.5
+        pool.mesh.add(depth)
+      }
       scene.add(pool.mesh)
-      bucket = { pool, cx, cz }
+      bucket = { pool, cx, cz, depth }
       terrainBuckets.set(key, bucket)
     }
     return { key, pool: bucket.pool }
@@ -234,7 +242,7 @@ export function stream(
     t.brush = brushPool.add(unpackArrays(data), data.index!, false)
   }
   function setTileVisible(t: Tile, visible: boolean) {
-    if (t.land) {
+    if (t.land && t.land.handle.visible !== visible) {
       t.land.pool.setVisible(t.land.handle, visible)
       dirtyTerrainBuckets.add(t.land.bucketKey)
     }
@@ -631,6 +639,9 @@ export function stream(
             terrainBuckets.delete(key)
           } else {
             bucket.pool.flush()
+            // Growing a pool replaces its geometry. Rebind the depth
+            // draw to the very same immutable attributes and draw range.
+            if (bucket.depth) bucket.depth.geometry = bucket.pool.mesh.geometry
           }
         }
         dirtyTerrainBuckets.clear()

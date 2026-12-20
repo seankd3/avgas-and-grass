@@ -434,7 +434,6 @@ export function lighting(
     uAfterDark.value = dark.value
     if (sunY !== undefined && porch) {
       porch.intensity = 7 * dark.value
-      porch.visible = dark.value > 0
       for (const bulb of bulbs) {
         bulb.material.emissiveIntensity = (bulb.position.equals(porch.position) ? 3 : 2) * dark.value
       }

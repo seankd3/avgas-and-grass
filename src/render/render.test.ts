@@ -287,8 +287,11 @@ it('preserves the mask and draws the cabin in native HDR before a single display
       needsUpdate: false,
     },
     render(obj: T.Object3D, cam: T.PerspectiveCamera) {
-      if (obj === scene) {
-        expect(scene.background).toBeNull()
+      if (obj instanceof T.Scene) {
+        expect(obj.background).toBeNull()
+        expect(obj.children).toBe(scene.children)
+        expect(plane.parent).toBe(scene)
+        expect(obj === scene).toBe(!cam.layers.isEnabled(1))
         expect(renderer.autoClear).toBe(Boolean(scene.overrideMaterial))
         if (cam.layers.isEnabled(1)) {
           const ndc = new T.Vector3(0, 0, -4).applyMatrix4(cam.projectionMatrix)
@@ -325,7 +328,7 @@ it('preserves the mask and draws the cabin in native HDR before a single display
   pipeline.dispose()
 })
 
-it('precompile warms post quads cleanly without mutating scene layers', async () => {
+it('precompile warms exterior, cockpit and post targets and restores scene layers', async () => {
   const calls: string[] = []
   let target: unknown = null
   const renderer = {
@@ -342,7 +345,11 @@ it('precompile warms post quads cleanly without mutating scene layers', async ()
       target = rt
     },
     render: () => {},
-    compileAsync: async (_obj: T.Object3D) => {
+    compileAsync: async (obj: T.Object3D, lens: T.Camera) => {
+      if (obj instanceof T.Scene) {
+        expect(obj.children).toBe(scene.children)
+        expect(obj === scene).toBe(!lens.layers.isEnabled(1))
+      }
       calls.push(target ? 'rt' : 'null')
     },
   } as unknown as WebGPURenderer
@@ -359,7 +366,7 @@ it('precompile warms post quads cleanly without mutating scene layers', async ()
   const origMask = camera.layers.mask
   const origSunMask = sun.layers.mask
   await pipeline.precompile(camera)
-  expect(calls).toEqual(['rt', 'rt', 'rt', 'null'])
+  expect(calls).toEqual(['rt', 'rt', 'rt', 'rt', 'rt', 'null'])
   expect(camera.layers.mask).toBe(origMask)
   expect(sun.layers.mask).toBe(origSunMask)
   expect(aircraft.layers.mask).toBe(1)

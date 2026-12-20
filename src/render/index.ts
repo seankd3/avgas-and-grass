@@ -57,6 +57,17 @@ export function createPipeline(
   setOutput(settings.post !== 'low')
   renderer.toneMappingExposure = 0.93
 
+  // Three caches the light graph per scene, not per camera. Give the
+  // close light its own cache so toggling views keeps both pipelines warm.
+  // This read-only view borrows the world tree (including shadow casters)
+  // without reparenting or updating it. The close lens stops at 8 m and
+  // doesn't need the valley's aerial perspective integration.
+  const cabinScene = new T.Scene()
+  cabinScene.children = scene.children
+  cabinScene.matrixWorldAutoUpdate = false
+  cabinScene.environment = scene.environment
+  cabinScene.environmentIntensity = scene.environmentIntensity
+  cabinScene.environmentRotation.copy(scene.environmentRotation)
   const nearSun = new T.DirectionalLight()
   const texel = configureShadow(sun, settings.world, false)
   configureShadow(nearSun, settings.cockpit, true)
@@ -204,6 +215,7 @@ export function createPipeline(
     const { x, y, z } = aircraft.position
     if (wx) wx.uniforms.aircraftPos.value.set(x, y, z)
     const height = y - Math.max(0, altitude(x, z))
+    const lit = sun.intensity > 0
     const strength = cockpit ? 1 - smooth(48, 80, height) : 1
     const shadow = sun.shadow
     shadow.intensity = strength
@@ -215,7 +227,7 @@ export function createPipeline(
       Math.abs(lastWorldQuat.dot(aircraft.quaternion)) < 0.999998 ||
       Math.abs(lastWorldStrength - strength) > 0.01 ||
       worldShadowAge >= 45
-    const updateWorldShadow = !shadow.map || (strength > 0 && worldDirty)
+    const updateWorldShadow = !shadow.map || (lit && strength > 0 && worldDirty)
     shadow.autoUpdate = updateWorldShadow
 
     const hands = !cockpit && foreground?.visible
@@ -260,7 +272,7 @@ export function createPipeline(
           lastNearDir.dot(direction) < 0.9999995 ||
           Math.abs(lastNearQuat.dot(aircraft.quaternion)) < 0.9999995 ||
           nearShadowAge >= 45
-        nearSun.shadow.autoUpdate = nearDirty
+        nearSun.shadow.autoUpdate = !nearSun.shadow.map || (lit && nearDirty)
       }
 
       clouds?.volumetric.renderShadow(renderer, camera)
@@ -424,7 +436,7 @@ export function createPipeline(
       scene.matrixWorldAutoUpdate = false
       onPhase?.('cockpit')
       try {
-        renderer.render(scene, close)
+        renderer.render(cockpit ? cabinScene : scene, close)
       } finally {
         renderer.autoClear = autoClear
       }
@@ -488,14 +500,53 @@ export function createPipeline(
     sun.shadow.autoUpdate = true
     sun.shadow.intensity = 1
     scene.remove(nearSun, nearSun.target)
+    cabinScene.children = []
+    cabinScene.dispose()
     nearSun.dispose()
     depthMaskMat.dispose()
     post?.dispose()
   }
 
-  // Compile against the actual target format before the first draw.
-  async function precompile(_camera: T.PerspectiveCamera) {
+  // A different light and clipping range are used inside the cockpit.
+  // Prepare both variants while the world is loading so the first view
+  // change cannot block simulation on compiling the whole airframe.
+  async function precompile(camera: T.PerspectiveCamera, onStage?: (name: string) => void) {
     if (!renderer.compileAsync) return
+    const target = renderer.getRenderTarget()
+    const background = scene.background
+    const nearVisible = nearSun.visible
+    const outside = camera.clone()
+    outside.position.set(0, 3, 14).applyQuaternion(aircraft.quaternion).add(aircraft.position)
+    outside.lookAt(aircraft.position)
+    outside.updateProjectionMatrix()
+    try {
+      renderer.setRenderTarget(post?.world ?? null)
+      nearSun.visible = false
+      onStage?.('Preparing the valley…')
+      await renderer.compileAsync(scene, outside)
+      onStage?.('Lighting the cockpit…')
+      aircraft.traverse(moveToCabin)
+      nearSun.visible = true
+      scene.background = null
+      lens.position.set(0, 0.795, -0.088).applyQuaternion(aircraft.quaternion).add(aircraft.position)
+      lens.quaternion.copy(aircraft.quaternion)
+      lens.rotateX(-0.18)
+      lens.aspect = camera.aspect
+      lens.fov = 96
+      lens.near = 0.012
+      lens.far = 8
+      lens.layers.set(cabin)
+      lens.updateProjectionMatrix()
+      scene.updateMatrixWorld()
+      await renderer.compileAsync(cabinScene, lens)
+    } finally {
+      for (let i = 0; i < nodes.length; i++) nodes[i].layers.mask = masks[i]
+      nodes.length = masks.length = 0
+      nearSun.visible = nearVisible
+      scene.background = background
+      renderer.setRenderTarget(target)
+    }
+    onStage?.('Preparing the view…')
     await post?.precompile()
   }
 

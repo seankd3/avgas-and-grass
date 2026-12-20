@@ -207,9 +207,8 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   g.add(bulb)
   const light = new T.PointLight(0xffd29a, 0, 9, 2)
   light.position.copy(bulb.position)
-  // Keep off when dark is false (avoiding a zero-intensity point light in every world shader)
-  // and share layer 1 (cabin) so world and cockpit passes never diverge in light counts.
-  light.visible = false
+  // Change only the intensity at dawn and dusk. Adding a point light
+  // after warm-up rebuilds every lit shader, including both aircraft views.
   light.layers.enable(1)
   g.add(light)
 
@@ -457,8 +456,6 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
         interior.visible = d2 < 85 ** 2
       }
       const on = isDark ? 1 : 0
-      // Keep porch light visibility tied only to isDark so distance culling never shifts scene light count.
-      light.visible = isDark
       light.intensity = on * 7
       if (!visible) return
       ;(bulb.material as T.MeshStandardMaterial).emissiveIntensity = on * 3

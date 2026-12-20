@@ -28,43 +28,42 @@ export function normalMapFromCanvas(
   const src = c.getImageData(0, 0, w, h).data
   const out = new Uint8Array(w * h * 4)
   const scale = strength / 255
-  const wm1 = w - 1
-  const hm1 = h - 1
-  const luma = channel < 0
-  for (let y = 0; y < h; y++) {
-    const yPrev = y > 0 ? y - 1 : wrap ? hm1 : 0
-    const yNext = y < hm1 ? y + 1 : wrap ? 0 : hm1
-    const row = y * w
-    const rowPrev = yPrev * w
-    const rowNext = yNext * w
-    for (let x = 0; x < w; x++) {
-      const xPrev = x > 0 ? x - 1 : wrap ? wm1 : 0
-      const xNext = x < wm1 ? x + 1 : wrap ? 0 : wm1
-      let hL: number, hR: number, hD: number, hU: number
-      if (luma) {
-        let idx = (row + xPrev) << 2
-        hL = src[idx] * 0.299 + src[idx + 1] * 0.587 + src[idx + 2] * 0.114
-        idx = (row + xNext) << 2
-        hR = src[idx] * 0.299 + src[idx + 1] * 0.587 + src[idx + 2] * 0.114
-        idx = (rowNext + x) << 2
-        hD = src[idx] * 0.299 + src[idx + 1] * 0.587 + src[idx + 2] * 0.114
-        idx = (rowPrev + x) << 2
-        hU = src[idx] * 0.299 + src[idx + 1] * 0.587 + src[idx + 2] * 0.114
-      } else {
-        hL = src[((row + xPrev) << 2) + channel]
-        hR = src[((row + xNext) << 2) + channel]
-        hD = src[((rowNext + x) << 2) + channel]
-        hU = src[((rowPrev + x) << 2) + channel]
-      }
-      const nx = (hL - hR) * scale
-      const ny = (hD - hU) * scale
+  // Keep just three rows of heights. Pad their ends so the same four reads work
+  // at the seams, and keep luminance in doubles until the final byte conversion.
+  function readRow(y: number, row: Float64Array) {
+    let i = y * w * 4
+    if (channel < 0) {
+      for (let x = 1; x <= w; x++, i += 4)
+        row[x] = src[i] * 0.299 + src[i + 1] * 0.587 + src[i + 2] * 0.114
+    } else {
+      for (let x = 1; x <= w; x++, i += 4) row[x] = src[i + channel]
+    }
+    row[0] = row[wrap ? w : 1]
+    row[w + 1] = row[wrap ? 1 : w]
+  }
+  let above = new Float64Array(w + 2)
+  let current = new Float64Array(w + 2)
+  let below = new Float64Array(w + 2)
+  function writeRow(k: number) {
+    for (let x = 1; x <= w; x++, k += 4) {
+      const nx = (current[x - 1] - current[x + 1]) * scale
+      const ny = (below[x] - above[x]) * scale
       const inv = 127.5 / Math.sqrt(nx * nx + ny * ny + 1)
-      const k = (row + x) << 2
       out[k] = (127.5 + nx * inv + 0.5) | 0
       out[k + 1] = (127.5 + ny * inv + 0.5) | 0
       out[k + 2] = (127.5 + inv + 0.5) | 0
       out[k + 3] = 255
     }
+  }
+  readRow(wrap ? h - 1 : 0, above)
+  readRow(0, current)
+  for (let y = 0; y < h; y++) {
+    readRow(y + 1 < h ? y + 1 : wrap ? 0 : y, below)
+    writeRow(y * w * 4)
+    const spare = above
+    above = current
+    current = below
+    below = spare
   }
   const map = new T.DataTexture(out, w, h)
   map.flipY = true

@@ -25,7 +25,7 @@ export function landscape(
   const obstacles: Obstacles = []
   const detail = surfaceNoise()
   const light = weather(scene, detail)
-  const trees = forest(scene, obstacles, altitude)
+  const trees = forest(scene, obstacles, altitude, light.system.conditions)
   const river = glacialRiver(scene, detail, altitude, false, reflectionWidth, internalFormat)
   let current: Season = baseline
   const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current, pixels)

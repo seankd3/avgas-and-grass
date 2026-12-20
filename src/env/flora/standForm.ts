@@ -1,6 +1,20 @@
-import type { Matrix4 } from 'three'
+import type { Matrix4, Vector4 } from 'three'
 import { smooth } from '../../land'
+import type { Conditions } from '../../weather/atmosphere'
 import { species } from '../boughs'
+
+export type CanopyAir = Pick<Conditions, 'wx' | 'wz' | 'gust'>
+
+// One wind vector for both the full tree and its distant silhouette. Bend
+// in world space so the model's random yaw can't reverse the direction.
+// The last component lets individual shoots tremble even in still air.
+export function canopyWind(out: Vector4, seconds: number, air?: CanopyAir) {
+  const x = air?.wx ?? 0, z = air?.wz ?? 0
+  const speed = Math.hypot(x, z)
+  const force = Math.min(1, (speed + (air?.gust ?? 0) * 0.5) / 9)
+  const drift = 0.008 * force / Math.max(1, speed)
+  return out.set(seconds, x * drift, z * drift, 0.2 + 0.8 * force)
+}
 
 // Exposed spruce keep a broad skirt while the leader is stunted. Use the
 // existing yaw as the per-tree seed so no placement rolls or roots move.

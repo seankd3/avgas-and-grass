@@ -153,19 +153,31 @@ try {
     return { width, height, rows }
   }
   const samples = await page.evaluate(sampleSurface, 16)
+  // Repeat the same gust phase under the same light. A calm day should
+  // move small shoots without swinging the entire crown at storm speed.
+  await page.evaluate(() => {
+    window.sampleIndex = 0
+    window.__gg.world.weather.set({ wx: 7, wz: 3.5, gust: 4 }, 0)
+  })
+  await waitForScene(page, { warmup: 8 })
+  const windy = await page.evaluate(sampleSurface, 16)
   release()
   await mkdir('artifacts', { recursive: true })
-  await writeFile('artifacts/stability.json', JSON.stringify({ ...samples, errors }, null, 2))
+  await writeFile('artifacts/stability.json', JSON.stringify({ ...samples, windy, errors }, null, 2))
   assert.deepEqual(errors, [])
   const { rows, width, height } = samples
   const peak = key => Math.max(...rows.map(row => row[key]))
   const low = key => Math.min(...rows.map(row => row[key]))
   assert.ok(low('contrast') > 12 && low('mean') > 10 && peak('mean') < 225, 'Empty or washed-out frames')
   assert.ok(peak('mean') - low('mean') < 2, 'Sudden exposure change in a static view')
-  // Wind moves individual leaves. Large portions of the scene must stay still.
-  assert.ok(peak('changed') < width * height * 0.06, 'Large object swept across the camera')
-  assert.ok(peak('flash') < width * height * 0.008, 'Repeated flashes across the camera')
-  console.log('Spruce wind test passed', { width, height, changes: peak('changed'), reversals: peak('flash') })
+  const windyPeak = key => Math.max(...windy.rows.map(row => row[key]))
+  for (const measure of [peak, windyPeak]) {
+    assert.ok(measure('changed') < width * height * 0.06, 'Large object swept across the camera')
+    assert.ok(measure('flash') < width * height * 0.008, 'Repeated flashes across the camera')
+  }
+  console.log('Spruce wind samples', { width, height, changes: peak('changed'), reversals: peak('flash'),
+    gustChanges: windyPeak('changed'), gustReversals: windyPeak('flash') })
+  assert.ok(peak('changed') < windyPeak('changed') * 0.5, 'Calm trees are moving as much as in a gust')
 
   // Fly high enough that the worker has to add brush to existing ground
   // tiles on descent. Track the actual transferred positions without

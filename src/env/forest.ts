@@ -66,7 +66,7 @@ import {
   leafHeight, leafRow, leafStride, leafWidth, row, sprayRange, sprayRow, stride, topRow,
 } from './crowns'
 import { capacity, coverReach, groundPlots } from './flora/cover'
-import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
+import { canopyWind, stemHeight, stemLean, stemMatrix, type CanopyAir } from './flora/standForm'
 import { sampleStem, type Stem } from './plant'
 import { scatter } from './scatter'
 import { shadeField, shadeSpan } from './shade'
@@ -81,6 +81,7 @@ type Vec2Node = any
 type Vec3Node = any
 
 type Surface = (x: number, z: number) => number
+type TreeClock = { value: number; air?: CanopyAir }
 const cellSize = 600
 const farBase = 280
 const metresPerHeight = 68
@@ -129,7 +130,7 @@ function treeDiffuse(builder: TreeBuilder, setup: () => void) {
  */
 export function crownsMaterial(
   crowns: T.Texture,
-  timeRef: { value: number },
+  timeRef: TreeClock,
   _previousTime?: { value: number },
   wx?: WeatherTSL,
 ) {
@@ -149,7 +150,8 @@ export function crownsMaterial(
     blendSrcAlpha: T.ZeroFactor,
     blendDstAlpha: T.OneFactor,
   })
-  const uWind = uniform(0)
+  const breeze = uniform(new T.Vector4())
+  const uWind = breeze.x
   const uSun = uniform(sunlight)
   const uTint = uniform(new T.Color(0xffffff))
   const crownTex = texture(crowns)
@@ -299,12 +301,14 @@ export function crownsMaterial(
       offset.xz.addAssign(offset.xz.mul(extent).add(bend.mul(offset.y.div(h))).mul(smoothstep(float(42), float(166), dist)))
     })
 
-    // Wind sway & stem lean
-    If(dist.lessThan(float(260)), () => {
-      const swayAmt = h.mul(0.008).mul(uvIn.y).mul(uvIn.y).mul(sin(uWind.mul(1.9).add(dot(root.xz, vec2(0.15, 0.21)))))
-      offset.x.addAssign(swayAmt)
-    })
+    // Bend the tree by its height above the root. Use the same phase and
+    // axis through the transition to the nearby branch mesh.
     const leanFrac = offset.y.div(max(float(0.01), h))
+    If(dist.lessThan(float(260)), () => {
+      const sway = sin(uWind.mul(1.9).add(dot(root.xz, vec2(0.15, 0.21))))
+      const fadeOut = float(1).sub(smoothstep(float(175), float(260), dist))
+      offset.xz.addAssign(breeze.yz.mul(offset.y).mul(leanFrac).mul(sway).mul(fadeOut))
+    })
     const worldP = root.add(offset).add(vec3(leanX.mul(leanFrac), float(0), leanZ.mul(leanFrac)))
 
     const tint = vec3(instCol.y, instCol.z, instCol.z.mul(0.88)).toVar()
@@ -392,7 +396,7 @@ export function crownsMaterial(
 
   // Sync wind & tint cleanly
   const sync = () => {
-    uWind.value = timeRef.value
+    canopyWind(breeze.value, timeRef.value, timeRef.air)
     uTint.value.copy(mat.color)
   }
   mat.userData.sync = sync
@@ -406,7 +410,7 @@ export function crownsMaterial(
  */
 export function branchMaterial(
   detail: ReturnType<typeof treeModels>['detail'],
-  timeRef: { value: number },
+  timeRef: TreeClock,
   shade?: T.Texture,
   wx?: WeatherTSL,
 ) {
@@ -428,7 +432,8 @@ export function branchMaterial(
     blendDstAlpha: T.OneFactor,
   })
 
-  const uWind = uniform(0)
+  const breeze = uniform(new T.Vector4())
+  const uWind = breeze.x
   const uTint = uniform(new T.Color(0xffffff))
   const mapTex = texture(detail.map)
   const placeholderShade = new T.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
@@ -456,7 +461,7 @@ export function branchMaterial(
     const root = instMat.mul(vec4(0, 0, 0, 1)).xyz
     const offset = mat3(instMat).mul(positionGeometry)
     const phase = dot(root.xz, vec2(0.15, 0.21))
-    const gust = sin(uWind.mul(1.9).add(phase)).add(sin(uWind.mul(0.81).add(phase.mul(0.34))).mul(0.32))
+    const sway = sin(uWind.mul(1.9).add(phase))
     const leaf = step(float(0), flex).mul(mix(float(0.13), float(1), step(float(0.5), flex))).toVar()
     const col = vertexColor().rgb.mul(uTint).toVar()
     const dist = distance(cameraPosition, root)
@@ -474,7 +479,8 @@ export function branchMaterial(
       leaf.mulAssign(sh.r)
       col.mulAssign(mix(vec3(0.82, 0.87, 0.96), vec3(1.34, 1.09, 0.88), variation).mul(float(0.34).add(sh.r.mul(0.33)).add(sh.g.mul(0.33))).mul(heightLight))
       If(fallen.not(), () => {
-        pos.x.addAssign(pos.y.mul(pos.y).mul(gust.mul(0.061).add(sin(uWind.mul(4.1).add(phase.mul(7)).add(offset.z.mul(5))).mul(0.028))))
+        const gust = sway.add(sin(uWind.mul(0.81).add(phase.mul(0.34))).mul(0.32))
+        pos.x.addAssign(pos.y.mul(pos.y).mul(gust.mul(0.061).add(sin(uWind.mul(4.1).add(phase.mul(7)).add(offset.z.mul(5))).mul(0.028))).mul(breeze.w))
       })
       vFade.assign(fade)
     } else {
@@ -494,13 +500,12 @@ export function branchMaterial(
       col.assign(flex.lessThan(0).select(vertexColor().rgb, col.mul(canopyTint)))
       If(flex.greaterThan(float(0)), () => { col.mulAssign(vec3(0.91, 1.09, 1.14)) })
       const reach = length(positionGeometry.xz)
-      pos.x.addAssign(pos.y.mul(pos.y).mul(gust).mul(0.026))
-      pos.y.addAssign(reach.mul(sin(uWind.mul(3.4).add(phase).add(offset.y.mul(2)))).mul(0.004))
+      pos.y.addAssign(reach.mul(sin(uWind.mul(3.4).add(phase).add(offset.y.mul(2)))).mul(0.004).mul(breeze.w))
       If(flex.equal(float(0)), () => {
         col.mulAssign(mix(vec3(0.72, 0.83, 1.06), vec3(1), smoothstep(float(0.08), float(0.36), reach)))
       })
       If(flex.greaterThan(float(0.5)), () => {
-        const flutter = sin(uWind.mul(13).add(phase).add(dot(offset, vec3(5, 9, 7))))
+        const flutter = sin(uWind.mul(13).add(phase).add(dot(offset, vec3(5, 9, 7)))).mul(breeze.w)
         pos.z.addAssign(flutter.mul(0.009))
         pos.y.addAssign(abs(flutter).mul(0.003))
       })
@@ -510,7 +515,9 @@ export function branchMaterial(
     vLeaf.assign(leaf)
     vCol.assign(col)
     vUv.assign(uv())
-    return instMat.mul(vec4(pos, 1)).xyz
+    const world = instMat.mul(vec4(pos, 1)).xyz.toVar()
+    if (!ground) world.xz.addAssign(breeze.yz.mul(offset.y).mul(positionGeometry.y).mul(sway))
+    return world
   })()
 
   // Both faces describe one outward-facing spray of foliage. A back-facing
@@ -596,14 +603,14 @@ export function branchMaterial(
 
   mat.addEventListener('dispose', () => placeholderShade.dispose())
   mat.userData.sync = () => {
-    uWind.value = timeRef.value
+    canopyWind(breeze.value, timeRef.value, timeRef.air)
     uTint.value.copy(mat.color)
   }
   return mat
 }
 
-export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface) {
-  const time = { value: 0 }
+export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, air: CanopyAir) {
+  const time = { value: 0, air }
   const previousTime = { value: 0 }
   const wx = getSceneWeather(scene)
   const stands = populate(surface, obstacles)

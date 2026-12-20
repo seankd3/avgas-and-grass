@@ -7,6 +7,24 @@ import { weather } from '../weather'
 import { createWeatherTSL, getSceneWeather } from '../../tsl/atmosphere'
 import { transmission } from './transmission'
 import { smooth } from '../../land'
+import { canopyWind } from './standForm'
+import { presets } from '../../weather/atmosphere'
+
+it('keeps trunks still in calm air and bends both canopy levels along the wind', () => {
+  const wind = new T.Vector4()
+  canopyWind(wind, 42, presets.clear)
+  expect(wind.toArray()).toEqual([42, 0, 0, 0.2])
+  for (const { wx, wz, gust } of Object.values(presets)) {
+    canopyWind(wind, 43, { wx, wz, gust })
+    expect(wind.y * wz - wind.z * wx).toBeCloseTo(0, 10)
+    expect(Math.hypot(wind.y, wind.z)).toBeLessThanOrEqual(0.008001)
+    if (wx || wz) expect(wind.y * wx + wind.z * wz).toBeGreaterThan(0)
+    expect(wind.w).toBeGreaterThanOrEqual(0.2)
+    expect(wind.w).toBeLessThanOrEqual(1)
+  }
+  canopyWind(wind, 44, { wx: 0, wz: -21, gust: 12 })
+  expect(wind.toArray()).toEqual([44, 0, -0.008, 1])
+})
 
 const light = new Function('incidence', 'towardSun', 'smoothstep', 'max',
   transmission.slice(transmission.indexOf('{') + 1, transmission.lastIndexOf('}')).replaceAll('float ', 'const '))

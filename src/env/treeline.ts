@@ -111,7 +111,7 @@ export function treelineMaterial(wx?: WeatherTSL) {
   const material = new MeshBasicNodeMaterial({
     alphaToCoverage: true,
     side: T.DoubleSide,
-    fog: true,
+    fog: !wx,
     blending: T.CustomBlending,
     blendSrc: T.OneFactor,
     blendDst: T.ZeroFactor,
@@ -122,6 +122,7 @@ export function treelineMaterial(wx?: WeatherTSL) {
   const reliefTex = texture(relief)
   const uWxSun = wx ? wx.uniforms.sun : uniform(sunlight)
   const uWxLight = wx ? wx.uniforms.light : uniform(new T.Color(1, 1, 1))
+  const sunlightRGB = wx ? wx.uniforms.sunRadiance : uniform(new T.Color(3, 3, 3))
   const uWxSnow = wx ? wx.uniforms.snow : uniform(0)
 
   const vVis = varying(float(1), 'vTrVis')
@@ -130,7 +131,7 @@ export function treelineMaterial(wx?: WeatherTSL) {
   const vCell = varying(vec2(0), 'vTrCell')
   const vLocal = varying(vec2(0), 'vTrLocal')
   const vLit = varying(vec3(0, 1, 0), 'vTrLit')
-  const vWorld = varying(vec3(0), 'vTrWorld')
+  const vAir = varying(vec4(0, 0, 0, 1), 'vTrAir')
 
   material.vertexNode = Fn(() => {
     const root = positionLocal
@@ -149,13 +150,13 @@ export function treelineMaterial(wx?: WeatherTSL) {
     const elevation = smoothstep(float(0.08), float(0.67), eye.y)
     const right = normalize(vec3(eye.z, float(0), eye.x.negate()).add(vec3(0.0001, 0, 0)))
     const up = normalize(cross(eye, right))
-    const sunDir = normalize(vec3(uWxSun.x, max(float(0.16), uWxSun.y), uWxSun.z))
-    const lit = vec3(mirrorX.mul(dot(right, sunDir)), dot(up, sunDir), dot(eye, sunDir))
+    const lit = vec3(mirrorX.mul(dot(right, uWxSun)), dot(up, uWxSun), dot(eye, uWxSun))
 
     const spanWorld = treeAttr.y.mul(float(groveSpan))
+    const spread = fract(treeAttr.x.mul(7)).mul(.28).add(.86)
     const center = vec3(root.x, root.y.add(treeAttr.y.mul(0.5)), root.z)
     const worldPos = center
-      .add(right.mul(cornerAttr.x.mul(spanWorld)))
+      .add(right.mul(cornerAttr.x.mul(spanWorld).mul(spread)))
       .add(up.mul(cornerAttr.y.mul(spanWorld)))
 
     vVis.assign(vis)
@@ -163,20 +164,25 @@ export function treelineMaterial(wx?: WeatherTSL) {
     vTone.assign(tone)
     vCell.assign(cell)
     vLocal.assign(vec2(cornerAttr.x.mul(mirrorX), cornerAttr.y))
-    vLit.assign(lit)
-    vWorld.assign(worldPos)
+    // Evaluate air and cloud at the four expanded corners as for the
+    // nearer trees. Coverage below the alpha threshold cannot survive.
+    const drop = vis.lessThan(float(0.3))
+    If(drop.not(), () => {
+      vLit.assign(wx ? lit.mul(wx.cloudDirect(worldPos)) : lit)
+      if (wx) vAir.assign(wx.vertexAir(worldPos))
+    })
 
     const clip = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(worldPos, float(1))))
-    return vis.lessThan(float(0.03)).select(vec4(2, 2, 2, 1), clip)
+    return drop.select(vec4(2, 2, 2, 1), clip)
   })()
 
   const evalGrove = Fn(() => {
-    If(max(abs(vLocal.x), abs(vLocal.y)).greaterThan(float(0.4375)), () => { Discard() })
     const loc = vLocal.add(0.5)
     const uvLow = vCell.add(loc).div(vec2(8, 4))
     const uvHigh = uvLow.add(vec2(0, 0.5))
     const fp = fwidth(uvLow).mul(vec2(1024, 512))
-    const lod = min(float(4), log2(max(float(1), max(fp.x, fp.y))))
+    const lod = min(float(4), log2(max(float(1), max(fp.x, fp.y)))).toVar()
+    If(max(abs(vLocal.x), abs(vLocal.y)).greaterThan(float(0.4375)), () => { Discard() })
 
     const sampleCol = mix(colorTex.sample(uvLow).level(lod), colorTex.sample(uvHigh).level(lod), vElev)
     const shape = mix(reliefTex.sample(uvLow).level(lod), reliefTex.sample(uvHigh).level(lod), vElev)
@@ -188,12 +194,17 @@ export function treelineMaterial(wx?: WeatherTSL) {
     const shNorm = shape.div(max(float(0.01), sampleCol.a))
     const xy = shNorm.xy.mul(2).sub(1)
     const n = vec3(xy.x, xy.y, sqrt(max(float(0), float(1).sub(dot(xy, xy)))))
-    const direct = max(float(0), dot(n, vLit)).mul(wx ? wx.cloudDirect(vWorld) : float(1))
-    rgb.mulAssign(vTone.mul(shNorm.w).mul(float(0.83).add(direct.mul(float(0.36).add(shNorm.z.mul(0.6))))))
+    // The lower branches see less of the sky. Let the warm beam
+    // follow the actual sun, including its disappearance at dusk.
+    const direct = max(float(0), dot(n, vLit))
+    const sky = uWxLight.rgb.mul(float(.455).add(shNorm.z.mul(.285)))
+    const beam = sunlightRGB.rgb.mul(direct.mul(float(.14).add(shNorm.z.mul(.228))))
+    rgb.mulAssign(vTone.mul(shNorm.w))
     If(uWxSnow.greaterThan(float(0)), () => {
       rgb.assign(foliageSnowNode(rgb, uWxSnow))
     })
-    rgb.mulAssign(uWxLight.rgb)
+    rgb.mulAssign(sky.add(beam))
+    if (wx) rgb.assign(rgb.mul(vAir.a).add(vAir.rgb))
     return vec4(rgb, coverage)
   })
 

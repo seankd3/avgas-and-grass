@@ -22,6 +22,7 @@ it('bakes overlapping crowns, distinct elevated silhouettes and normalized relie
   const { map, relief } = groveAtlas()
   const rgba = map.image.data!, shape = relief.image.data!
   expect(map.generateMipmaps && relief.generateMipmaps).toBe(true)
+  const spruceLeaders: number[] = []
   for (let id = 0; id < 16; id++) {
     let changed = 0
     for (let face = 0; face < 2; face++) {
@@ -42,12 +43,15 @@ it('bakes overlapping crowns, distinct elevated silhouettes and normalized relie
       expect(low).toBeGreaterThan(0)
       expect(high - low).toBeGreaterThan(70)
       if (!face) {
+        if (id < 4) spruceLeaders.push(tops.indexOf(Math.max(...tops)))
         const peaks = tops.filter((h, i) => h > tops[i - 1] && h >= tops[i + 1])
         expect(new Set(peaks).size).toBeGreaterThanOrEqual(3)
       }
     }
     expect(changed).toBeGreaterThan(400)
   }
+  // Repeated central spires made distant groups read as identical rows.
+  expect(Math.max(...spruceLeaders) - Math.min(...spruceLeaders)).toBeGreaterThan(24)
   map.dispose()
   relief.dispose()
 })

@@ -454,8 +454,11 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
       })
       // Un-rotate bed tangent normal
       const gxy = sampled.rg.sub(0.5)
-      sampled.r.assign(gxy.x.mul(0.8).add(gxy.y.mul(0.6)).add(0.5))
-      sampled.g.assign(gxy.x.mul(-0.6).add(gxy.y.mul(0.8)).add(0.5))
+      // Compute both components before changing either source lane.
+      sampled.rg.assign(vec2(
+        gxy.x.mul(0.8).add(gxy.y.mul(0.6)),
+        gxy.y.mul(0.8).sub(gxy.x.mul(0.6)),
+      ).add(0.5))
       grit.assign(mix(vec4(0.5), sampled, contrast))
       If(dist.lessThan(float(28)), () => {
         gravel.assign(heightSplat(gravel, grit.b.sub(0.5).add(grain.a.sub(0.5).mul(0.42)), nearGround))
@@ -1099,7 +1102,25 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
       const damp = smoothstep(float(0.54), float(0.78), float(0.5).add(grain.b.sub(0.5).mul(0.72)).add(rough.b.sub(0.5).mul(1.04)).add(grain.a.sub(0.5).mul(0.075)))
       const base = vec3(0.218, 0.184, 0.146).add(vec3(0.081, 0.028, -0.042).mul(grit.a.sub(0.5)))
         .mul(float(1).sub(rough.b.sub(0.5).mul(0.47)).sub(damp.mul(0.26)).sub(traffic.mul(0.18)).sub(wear.mul(0.3)))
-      soil.assign(mix(soil, base, gravel))
+      // Between metre-scale grading and individual stamped stones there
+      // are seams of fines and exposed mineral. Use the existing scanned
+      // alluvium layer with a separate bearing, fixed in strip coordinates.
+      const aggregate = base.toVar()
+      If(dist.lessThan(130), () => {
+        const turn = (q: Vec2Node) => vec2(q.x.mul(0.12).add(q.y.mul(0.035)), q.y.mul(0.12).sub(q.x.mul(0.035)))
+        const bed = turn(p.add(vec2(1.2, -0.8).mul(rough.b.sub(0.5))).add(vec2(0.35, -0.29).mul(grain.b.sub(0.5))))
+        const bx = turn(pDx), by = turn(pDy)
+        const stone = pbrAlbedoTex.sample(bed).depth(float(3)).grad(bx, by)
+        const relief = pbrNormalTex.sample(bed).depth(float(3)).grad(bx, by)
+        const minerals = clamp(stone.rgb.div(vec3(0.219, 0.147, 0.106)), vec3(0.46), vec3(1.93))
+        const loose = float(1).sub(smoothstep(float(45), float(130), dist)).mul(float(1).sub(wear.mul(0.48)))
+        aggregate.mulAssign(mix(vec3(1), minerals, loose.mul(0.73)))
+        const nx = relief.r.sub(0.461), nz = float(0.477).sub(relief.g)
+        const grad = vec2(nx.mul(0.96).sub(nz.mul(0.28)), nz.mul(0.96).add(nx.mul(0.28)))
+        grit.rg.addAssign(grad.mul(gravel).mul(loose).mul(0.68))
+        groundHeight.assign(mix(groundHeight, stone.a, gravel.mul(loose)))
+      })
+      soil.assign(mix(soil, aggregate, gravel))
       detail.assign(mix(detail, float(1).add(grain.a.sub(0.5).mul(0.22).add(grit.b.sub(0.5).mul(1.4)).mul(float(1).sub(wear.mul(0.37)))), gravel))
       surfaceRoughness.assign(mix(surfaceRoughness, float(0.94).sub(wear.mul(0.04)), gravel))
       cavity.mulAssign(float(1).sub(gravel))
@@ -1183,6 +1204,7 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
 
     // World normal with terrain relief, alpine rock fractures, and flattened puddles/pools
     const relief = rough.rg.sub(0.5).mul(0.78).add(broad.rg.sub(0.5).mul(0.62).mul(upland))
+      .mul(float(1).sub(gravel.mul(0.48)))
       .add(groundPbrNorm.mul(0.68).mul(float(1).sub(canopy.mul(0.72))).mul(float(1).sub(gravel)))
       .toVar()
     If(dist.lessThan(float(1100)), () => {
@@ -1206,10 +1228,28 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
     const viewDirW = normalize(cameraPosition.sub(vGround))
     const grazing = float(1).sub(clamp(dot(wNorm, viewDirW), float(0), float(1)))
     const fresnel = grazing.mul(grazing)
-    const mirrorWeight = max(pool, puddle.mul(0.65))
-    const mirrorGlint = uWxLight.rgb.mul(vec3(0.36, 0.49, 0.62)).mul(mirrorWeight).mul(float(0.02).add(fresnel.mul(fresnel).mul(0.86)))
+    const mirrorWeight = max(pool, puddle)
+    const skylight = uWxLight.rgb.mul(vec3(0.41, 0.49, 0.59)).mul(exposure)
+    const mirrorGlint = skylight.mul(mirrorWeight).mul(float(0.022).add(fresnel.mul(fresnel).mul(0.86)))
     const iceGlint = uWxLight.rgb.mul(vec3(0.018, 0.098, 0.142)).mul(glint).mul(float(0.45).add(float(0.55).mul(float(1).sub(vSpecies.w))))
     const emissiveCol = mirrorGlint.add(iceGlint).toVar()
+
+    // On a wet day each raised stone reflects a broad patch of the sky,
+    // even with the sun behind cloud. Use the slope for the reflection
+    // envelope and the stone normals for the breakup. This keeps isolated
+    // facets from flashing white as they pass through a grazing angle.
+    If(uWxWet.greaterThan(float(0)), () => {
+      const angle = float(1).sub(clamp(dot(axis, viewDirW), float(0), float(1)))
+      const edge = mix(angle, grazing, float(0.32))
+      const gloss = edge.mul(edge)
+      // Wet grass breaks up that coat. Rock and graded gravel hold it.
+      const mineral = max(gravel, max(rock, shore))
+      const coat = moisture.mul(groundShare).mul(float(1).sub(puddle)).mul(float(1).sub(wxDust))
+        .mul(mix(float(0.16), float(1), mineral))
+      const skyView = clamp(wNorm.y.mul(0.72).add(0.28).sub(recess.mul(0.36)), float(0.04), float(1))
+      const reflectance = float(0.044).add(gloss.mul(gloss).mul(0.18))
+      emissiveCol.addAssign(skylight.mul(coat).mul(skyView).mul(reflectance))
+    })
 
     // Analytic GGX direct sun specular ONLY on wet rock, rainwater puddles, and ice
     // (skips expensive 3D PMREM cubemap IBL fetches on 95% dry matte terrain pixels!).

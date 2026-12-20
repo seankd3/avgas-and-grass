@@ -3,7 +3,8 @@
 // samples agree, even on an LOD boundary.
 const side = 441
 const count = side * side
-const width = 2201
+const across = 5
+const width = across * (side - 1) + 1
 const cells = width * width
 const limit = 22000
 const blocks = Math.ceil(width / 8)
@@ -71,38 +72,61 @@ export class Region {
 
   put(row: number, col: number, bytes: Uint8Array) {
     if (bytes.length !== 13 * count) throw Error('Invalid world tile')
-    let k = 0
-    for (let z = 0; z < side; z++) {
+    const start = (row * width + col) * (side - 1)
+    const { head, flow, water, habitat } = this
+    // Only head is delta coded. Reset at each row and let the Uint16
+    // stores handle wraparound when a difference represents a descent.
+    for (let k = 0, j = start; k < count; j += width) {
       let h = 0
-      let i = (row * (side - 1) + z) * width + col * (side - 1)
-      for (let p = 0; p * cells < this.habitat.length; p++) {
-        const offset = (4 + p) * count + k
-        this.habitat.set(bytes.subarray(offset, offset + side), p * cells + i)
-      }
-      for (let x = 0; x < side; x++, i++, k++) {
-        h = (h + bytes[k] + (bytes[k + count] << 8)) & 65535
-        this.head[i] = h
-        this.flow[i] = bytes[k + 2 * count]
-        this.water[i] = bytes[k + 3 * count]
+      for (let x = 0; x < side; x++, k++) {
+        h += bytes[k] | (bytes[k + count] << 8)
+        head[j + x] = h
       }
     }
+    // Copy one plane at a time, including both shared edges. Interleaving
+    // all the fields would jump almost 5 MB between adjacent row copies.
+    function copyPlane(target: Uint8Array, src: number, dst = start) {
+      for (let z = 0; z < side; z++, src += side, dst += width)
+        target.set(bytes.subarray(src, src + side), dst)
+    }
+    copyPlane(flow, 2 * count)
+    copyPlane(water, 3 * count)
+    for (let p = 0; p * cells < habitat.length; p++)
+      copyPlane(habitat, (4 + p) * count, start + p * cells)
   }
 }
 
 export let region: Region | undefined
 
 export async function loadRegion(
-  read: (row: number, col: number) => Promise<Uint8Array>,
+  read?: (row: number, col: number) => Promise<Uint8Array>,
   surface?: Promise<Uint8Array>,
   chartOnly = false,
 ) {
   const data = new Region(chartOnly)
-  const tiles = Array.from({ length: 25 }, async (_, k) => {
-    const row = Math.floor(k / 5), col = k % 5
-    data.put(row, col, await read(row, col))
+  // Each built-in reader inflates a 2.5 MB tile. Bound the live streams
+  // independently in the game and each worker. Custom readers continue
+  // to own their I/O schedule and can resolve in any order.
+  const total = across * across
+  let next = 0, stopped = false
+  function stop(error: unknown): never {
+    stopped = true
+    throw error
+  }
+  const material = surface?.catch(stop)
+  const tiles = Array.from({ length: read ? total : 6 }, async () => {
+    try {
+      while (!stopped && next < total) {
+        const k = next++, row = Math.floor(k / across), col = k % across
+        const bytes = await (read ? read(row, col) : readPlane(`${row}-${col}`))
+        if (!stopped) data.put(row, col, bytes)
+      }
+    } catch (error) {
+      stop(error)
+    }
   })
-  const [material] = await Promise.all([surface, ...tiles])
-  data.surface = material
+  const [extra] = await Promise.all([material, ...tiles])
+  data.surface = extra
   data.indexWater()
   region = data
 }
@@ -120,7 +144,7 @@ async function readPlane(name: string) {
 }
 
 export const worldReady = requested ? loadRegion(
-  (row, col) => readPlane(`${row}-${col}`),
+  undefined,
   typeof document === 'undefined' ? undefined : readPlane('surface'),
   chartWorker,
 ) : undefined

@@ -1,7 +1,10 @@
 import { discoveryNear } from './wilderness/sites'
 import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
-import { createFrameQueue, createWebGPURenderer, getGpuDevice, getGpuLabel, sceneColorFormat, setNativeResolution, type GameRenderer } from './render/gpu'
+import {
+  createFrameQueue, createWebGPURenderer, getGpuDevice, getGpuLabel, sceneColorFormat, setNativeResolution,
+  watchGpuDevice, type GameRenderer, type GpuFailure,
+} from './render/gpu'
 import type { PostQuality } from './render/post'
 import { createGpuTimer, createPerfTelemetry } from './render/telemetry'
 import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
@@ -62,26 +65,62 @@ type Carry = {
 const carried: Partial<Carry> = import.meta.hot?.data ?? {}
 const $ = (id: string) => document.getElementById(id)!
 const canvas = $('view') as HTMLCanvasElement
+const loading = $('loading')
+let raf = 0
+let graphicsFailed = false
+let unwatchDevice: (() => void) | undefined
+if (carried.sound && !(carried.sound instanceof Sound)) (carried.sound as { stop?: () => void }).stop?.()
+const sound = carried.sound instanceof Sound ? carried.sound : new Sound()
+function loadingStage(text: string) {
+  if (!graphicsFailed) loading.textContent = text
+}
+function graphicsFailure(reason: GpuFailure) {
+  graphicsFailed = true
+  cancelAnimationFrame(raf)
+  loading.hidden = false
+  loading.setAttribute('role', 'alert')
+  loading.textContent = reason === 'out-of-memory'
+    ? 'Graphics memory ran out. Close other games or apps before reloading.'
+    : 'The game lost contact with the graphics card. Reload to reconnect.'
+  const retry = document.createElement('button')
+  retry.textContent = 'Reload game'
+  retry.onclick = () => location.reload()
+  loading.append(retry)
+  // Leave the normal pagehide save path intact. No hidden hotkeys or
+  // pointer lock should interfere with the player's choice to reload.
+  for (const id of ['view', 'tools', 'home', 'hud', 'overlay']) $(id).inert = true
+  loading.onkeydown = loading.onkeyup = event => event.stopPropagation()
+  loading.onpointerdown = event => {
+    event.stopPropagation()
+    if (event.target === loading) event.preventDefault() // keep keyboard focus on Retry
+  }
+  if (document.pointerLockElement === canvas) document.exitPointerLock()
+  retry.focus()
+  sound.stop()
+}
+function onDevice(device: GPUDevice) {
+  unwatchDevice = watchGpuDevice(device, graphicsFailure)
+}
 const queryParams = new URLSearchParams(location.search)
 const detailedPerf = queryParams.has('perf') || import.meta.env.VITE_LIVE === '1'
 // Keep display-cadence tests on the same GPU path as regular play.
 const timestampPasses = detailedPerf && queryParams.get('perf') !== 'frames'
 async function createRenderer(): Promise<GameRenderer> {
   try {
-    const renderer = await createWebGPURenderer(canvas, { antialias: false, timestamps: timestampPasses })
+    const renderer = await createWebGPURenderer(canvas, { antialias: false, timestamps: timestampPasses, onDevice })
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = T.PCFShadowMap
     return renderer
   } catch (error) {
-    $('loading').textContent =
-      error instanceof Error ? error.message : 'WebGPU unavailable. Launch with a WebGPU-capable NVIDIA GPU.'
+    loadingStage(error instanceof Error ? error.message : 'WebGPU unavailable. Launch with a WebGPU-capable NVIDIA GPU.')
     throw error
   }
 }
+if (carried.renderer) onDevice(getGpuDevice(carried.renderer)!)
 const rendererPromise = carried.renderer ? Promise.resolve(carried.renderer) : createRenderer()
 const worldLoadPromise = worldReady
   ? worldReady.catch((error) => {
-      $('loading').textContent = 'Could not load the simulated world. Reload or open with ?world=analytic.'
+      loadingStage('Could not load the simulated world. Reload or open with ?world=analytic.')
       throw error
     })
   : Promise.resolve()
@@ -240,9 +279,7 @@ function release(root: T.Object3D, physics?: { dispose(): void }) {
 }
 const pad = carried.pad instanceof Xbox ? carried.pad : new Xbox()
 let usingPad = false
-if (carried.sound && !(carried.sound instanceof Sound)) (carried.sound as { stop?: () => void }).stop?.()
-const sound = carried.sound instanceof Sound ? carried.sound : new Sound(),
-  keys = new Set<string>()
+const keys = new Set<string>()
 // The crunch, scrape, rip and splash of the airplane getting hurt, as their own one-shots.
 const damageSound = new DamageSound(() => {
   const ctx = sound.context,
@@ -554,6 +591,7 @@ function timedRender() {
   }
 }
 function resize() {
+  if (graphicsFailed) return
   frozen = false
   setNativeResolution(renderer, innerWidth, innerHeight, devicePixelRatio)
   pipeline.resize(1)
@@ -601,7 +639,7 @@ function setMode(next: Mode) {
   visible('bearing', mode === 'flight')
   $('tire').textContent = p.wheels + ' tires'
   selectButton()
-  if (next !== 'home') sound.start()
+  if (next !== 'home' && !graphicsFailed) sound.start()
 }
 // The menu footer: the career's local time and the weather outside.
 const skyNames: Record<string, string> = { clear: 'CLEAR', overcast: 'OVERCAST', drizzle: 'DRIZZLE', rain: 'RAIN', snow: 'SNOW', freezingFog: 'FREEZING FOG' }
@@ -1753,6 +1791,7 @@ function engineSound(): EngineOutput {
   return engineOut
 }
 function frame(now: number) {
+  if (graphicsFailed) return
   const frameStart = performance.now()
   const rawCallbackDelay = frameStart - now
   callbackDelayMs += (rawCallbackDelay - callbackDelayMs) * 0.05
@@ -2046,7 +2085,6 @@ function fromReload() {
     return false
   }
 }
-let raf = 0
 // ── Development inspection handle for playtests (like src/player's __onFoot). ──
 if (import.meta.env.DEV || detailedPerf)
   (globalThis as { __gg?: object }).__gg = {
@@ -2171,7 +2209,7 @@ if (import.meta.env.DEV || detailedPerf)
 // ── end inspection handle ──
 if (!live || !(restore(carried.game) || fromReload())) home()
 nav.setJob(from, p.destination)
-if (!carried.scene) {
+if (!carried.scene && !graphicsFailed) {
   aircraftModel.pose(p, systems.read, 0, false, false)
   const initialFocus = new T.Vector3(p.x, p.y, p.z)
   camera.position.set(p.x + 2, p.y + 1.5, p.z + 4)
@@ -2181,9 +2219,9 @@ if (!carried.scene) {
   // Three changes scene layers and render targets during compilation.
   // Finish that work before gameplay can take ownership of the renderer.
   try {
-    await pipeline.precompile(camera, (stage) => { $('loading').textContent = stage })
+    await pipeline.precompile(camera, loadingStage)
   } catch (error) {
-    console.warn('Shader warm-up failed. Retrying on first draw.', error)
+    if (!graphicsFailed) console.warn('Shader warm-up failed. Retrying on first draw.', error)
   }
 }
 // Release consumed HMR carry-over references so replaced worlds, scenes,
@@ -2191,12 +2229,12 @@ if (!carried.scene) {
 for (const key of Object.keys(carried)) delete (carried as Record<string, unknown>)[key]
 // Keep the loading screen over the canvas until the first draw is submitted.
 // A cold WebGPU pipeline can take several refreshes to build on the first frame.
-raf = requestAnimationFrame((now) => {
+if (!graphicsFailed) raf = requestAnimationFrame((now) => {
   try {
     frame(now)
-    visible('loading', false)
+    if (!graphicsFailed) loading.hidden = true
   } catch (error) {
-    $('loading').textContent = 'The first frame failed to render. Restart the game to retry.'
+    loadingStage('The first frame failed to render. Restart the game to retry.')
     throw error
   }
 })
@@ -2207,6 +2245,7 @@ if (live && import.meta.hot) {
   // Vite finds the boundary by this literal call, so it cannot go through `hot`.
   import.meta.hot.accept()
   hot.dispose((data: Partial<Carry>) => {
+    unwatchDevice?.()
     cancelAnimationFrame(raf)
     live.radio.detach()
     pipeline.dispose()

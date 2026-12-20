@@ -14,8 +14,44 @@ export type GpuAdapterMeta = {
   readonly label: string
 }
 
-const rendererMeta = new WeakMap<object, GpuAdapterMeta>()
-const rendererDevice = new WeakMap<object, GPUDevice>()
+// main.ts retains the renderer on a live edit, including edits here.
+// Retain its lookups without holding any replaced renderer or device alive.
+const carried = import.meta.hot?.data ?? {}
+const rendererMeta: WeakMap<object, GpuAdapterMeta> = carried.meta ??= new WeakMap()
+const rendererDevice: WeakMap<object, GPUDevice> = carried.devices ??= new WeakMap()
+const monitors: WeakMap<GPUDevice, ReturnType<typeof monitor>> = carried.monitors ??= new WeakMap()
+
+export type GpuFailure = 'out-of-memory' | 'lost'
+type FailureHandler = (reason: GpuFailure) => void
+
+// A live code swap reuses the device. Subscribe to its promise just once
+// and replace the game callback without retaining the old world. Keep
+// Three's own onuncapturederror and onDeviceLost handlers intact.
+function monitor(device: GPUDevice) {
+  const state: { failure?: GpuFailure; notify?: FailureHandler } = {}
+  function fail(reason: GpuFailure) {
+    if (state.failure) return
+    state.failure = reason
+    state.notify?.(reason)
+  }
+  function onError(event: GPUUncapturedErrorEvent) {
+    if (typeof GPUOutOfMemoryError !== 'undefined' && event.error instanceof GPUOutOfMemoryError) fail('out-of-memory')
+  }
+  device.addEventListener('uncapturederror', onError)
+  void device.lost.then(({ reason }) => {
+    device.removeEventListener('uncapturederror', onError)
+    if (reason !== 'destroyed') fail('lost')
+  })
+  return state
+}
+
+export function watchGpuDevice(device: GPUDevice, notify: FailureHandler) {
+  const state = monitors.get(device) ?? monitor(device)
+  monitors.set(device, state)
+  state.notify = notify
+  if (state.failure) notify(state.failure)
+  return () => { if (state.notify === notify) state.notify = undefined }
+}
 
 // Features Three.js WebGPUBackend can use when supported by the hardware adapter.
 const DESIRED_FEATURES: readonly string[] = [
@@ -50,6 +86,7 @@ export type CreateRendererOptions = {
   antialias?: boolean
   timestamps?: boolean
   allowSoftware?: boolean
+  onDevice?: (device: GPUDevice) => void
 }
 
 /**
@@ -121,6 +158,8 @@ export async function createWebGPURenderer(
     info = res.aInfo
   }
 
+  // Catch failures during renderer initialization as well as in flight.
+  opts.onDevice?.(device)
   const meta: GpuAdapterMeta = {
     vendor: info.vendor ?? '',
     architecture: info.architecture ?? '',

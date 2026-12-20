@@ -1,3 +1,4 @@
+import { uploadCloudMips } from './cloudMips'
 import * as T from 'three'
 import { NodeMaterial, QuadMesh, RenderTarget, type WebGPURenderer } from 'three/webgpu'
 import {
@@ -525,6 +526,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
 
   function renderShadow(renderer: WebGPURenderer, camera: T.Camera) {
     if (disabled) return
+    uploadCloudMips(renderer, volumeTex.value as T.Data3DTexture)
     shadow.render(renderer, camera)
   }
 

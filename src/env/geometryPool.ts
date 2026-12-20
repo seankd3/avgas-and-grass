@@ -1,5 +1,32 @@
 import * as T from 'three'
 
+// WebGPU issues one queue.writeBuffer per range, including ranges left by
+// earlier updates while this mesh was culled. Keep the union of pending
+// intervals without uploading the untouched space between disjoint tiles.
+function queueUpload(attr: T.BufferAttribute, start: number, count: number) {
+  const ranges = attr.updateRanges
+  let end = start + count
+  let first = 0
+  while (first < ranges.length && ranges[first].start + ranges[first].count < start) first++
+  if (first === ranges.length) {
+    attr.addUpdateRange(start, count)
+  } else if (end < ranges[first].start) {
+    ranges.splice(first, 0, { start, count })
+  } else {
+    const range = ranges[first]
+    end = Math.max(end, range.start + range.count)
+    range.start = Math.min(start, range.start)
+    let last = first + 1
+    while (last < ranges.length && ranges[last].start <= end) {
+      end = Math.max(end, ranges[last].start + ranges[last].count)
+      last++
+    }
+    range.count = end - range.start
+    if (last > first + 1) ranges.splice(first + 1, last - first - 1)
+  }
+  attr.needsUpdate = true
+}
+
 export type AttrSpec = readonly [name: string, itemSize: number]
 
 export type FixedTileHandle = {
@@ -102,8 +129,7 @@ export function fixedTilePool(
       const offset = slot * slotVerts * itemSize
       dst.set(data[name], offset)
       const a = attrObjs[name]
-      a.addUpdateRange(offset, slotVerts * itemSize)
-      a.needsUpdate = true
+      queueUpload(a, offset, slotVerts * itemSize)
     }
     const handle: FixedTileHandle = { slot, activePos: -1, localIndices, visible: false }
     if (visible) setVisible(handle, true)
@@ -157,8 +183,7 @@ export function fixedTilePool(
     mesh.visible = activeCount > 0
     const endPos = Math.min(dirtyMax, activeCount - 1)
     if (dirtyMin <= endPos) {
-      indexAttr.addUpdateRange(dirtyMin * slotIndices, (endPos - dirtyMin + 1) * slotIndices)
-      indexAttr.needsUpdate = true
+      queueUpload(indexAttr, dirtyMin * slotIndices, (endPos - dirtyMin + 1) * slotIndices)
     }
     dirtyMin = Infinity
     dirtyMax = -1
@@ -185,8 +210,7 @@ export function fixedTilePool(
     const offset = handle.slot * slotVerts * itemSize
     arrays[name].set(src, offset)
     const a = attrObjs[name]
-    a.addUpdateRange(offset, slotVerts * itemSize)
-    a.needsUpdate = true
+    queueUpload(a, offset, slotVerts * itemSize)
   }
 
   return {
@@ -209,6 +233,8 @@ export type MergedChunk = {
   vertCount: number
   vOffset: number
   index?: ArrayLike<number>
+  biasedIndex?: Uint32Array
+  biasedOffset?: number
   // Optional split index: indices [0..splitAt) emit across all visible chunks
   // before [splitAt..length), preserving gravel-before-water draw ordering.
   splitAt?: number
@@ -357,8 +383,7 @@ export function mergedGeometryPool(
         for (const [name, itemSize] of attrs) {
           const a = attrObjs[name]
           a.clearUpdateRanges()
-          a.addUpdateRange(0, vUsed * itemSize)
-          a.needsUpdate = true
+          queueUpload(a, 0, vUsed * itemSize)
         }
       }
     } else if (pendingAdd.length) {
@@ -378,8 +403,7 @@ export function mergedGeometryPool(
       if (added > 0) {
         for (const [name, itemSize] of attrs) {
           const a = attrObjs[name]
-          a.addUpdateRange(startVert * itemSize, added * itemSize)
-          a.needsUpdate = true
+          queueUpload(a, startVert * itemSize, added * itemSize)
         }
       }
     }
@@ -415,28 +439,45 @@ export function mergedGeometryPool(
       geometry.setIndex(indexAttr)
     }
 
+    function biasedOf(c: MergedChunk): Uint32Array {
+      const idx = c.index!
+      const len = idx.length
+      if (c.biasedIndex && c.biasedOffset === c.vOffset && c.biasedIndex.length === len) {
+        return c.biasedIndex
+      }
+      const out = c.biasedIndex && c.biasedIndex.length === len ? c.biasedIndex : new Uint32Array(len)
+      const base = c.vOffset
+      for (let k = 0; k < len; k++) out[k] = idx[k] + base
+      c.biasedIndex = out
+      c.biasedOffset = base
+      return out
+    }
+
     let iOff = 0
     if (hasSplit) {
       for (const c of chunks) {
         if (!c.visible || c.vertCount === 0 || c.vOffset < 0 || !c.index) continue
-        const base = c.vOffset
         const end = c.splitAt ?? 0
-        const idx = c.index
-        for (let k = 0; k < end; k++) indexArray![iOff++] = idx[k] + base
+        if (end > 0) {
+          indexArray!.set(biasedOf(c).subarray(0, end), iOff)
+          iOff += end
+        }
       }
       for (const c of chunks) {
         if (!c.visible || c.vertCount === 0 || c.vOffset < 0 || !c.index) continue
-        const base = c.vOffset
         const start = c.splitAt ?? 0
-        const idx = c.index
-        for (let k = start, len = idx.length; k < len; k++) indexArray![iOff++] = idx[k] + base
+        const biased = biasedOf(c)
+        if (start < biased.length) {
+          indexArray!.set(start > 0 ? biased.subarray(start) : biased, iOff)
+          iOff += biased.length - start
+        }
       }
     } else {
       for (const c of chunks) {
         if (!c.visible || c.vertCount === 0 || c.vOffset < 0 || !c.index) continue
-        const base = c.vOffset
-        const idx = c.index
-        for (let k = 0, len = idx.length; k < len; k++) indexArray![iOff++] = idx[k] + base
+        const biased = biasedOf(c)
+        indexArray!.set(biased, iOff)
+        iOff += biased.length
       }
     }
 
@@ -444,8 +485,7 @@ export function mergedGeometryPool(
     geometry.setDrawRange(0, iTotal)
     if (indexAttr) {
       indexAttr.clearUpdateRanges()
-      indexAttr.addUpdateRange(0, iTotal)
-      indexAttr.needsUpdate = true
+      queueUpload(indexAttr, 0, iTotal)
     }
     object.visible = true
   }
@@ -456,8 +496,7 @@ export function mergedGeometryPool(
       const offset = chunk.vOffset * itemSize
       arrays[name].set(chunk.arrays[name], offset)
       const a = attrObjs[name]
-      a.addUpdateRange(offset, chunk.vertCount * itemSize)
-      a.needsUpdate = true
+      queueUpload(a, offset, chunk.vertCount * itemSize)
     }
   }
 

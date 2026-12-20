@@ -16,10 +16,32 @@ import {
   uniform,
   vec2,
   vec3,
-  vertexIndex,
+  vertexColor,
 } from 'three/tsl'
 import { altitude, apron, localPoint, random, strips } from '../land'
 import type { Season } from '../wilderness/seasons'
+
+const clumps = 13000
+const vertices = 12
+const burial = 0.035
+
+// Four adjacent pairs of root vertices (0–3) share a small crown. Two outer
+// leaves arc through an extra pair of vertices before their tips (4–7).
+// The upright shoots stay thin, using the same 12 vertices as four triangles.
+const tuft = [
+  0, 1, 8, 8, 1, 9, 8, 9, 4,
+  1, 2, 5,
+  2, 3, 10, 10, 3, 11, 10, 11, 6,
+  3, 0, 7,
+]
+
+function crownIndices() {
+  const indices = new Uint32Array(clumps * tuft.length)
+  for (let i = 0; i < clumps; i++) {
+    for (let j = 0; j < tuft.length; j++) indices[i * tuft.length + j] = i * vertices + tuft[j]
+  }
+  return new T.BufferAttribute(indices, 1)
+}
 
 /**
  * Shared TSL upright shoulder-grass material with optional live propwash bending.
@@ -37,8 +59,10 @@ export function createShoulderGrassMaterial() {
 
   material.positionNode = Fn(() => {
     const pos = positionLocal.toVar()
-    // Three vertices per blade; only tip vertex (index % 3 === 2) bends in propwash.
-    If(uWash.z.greaterThan(float(0.001)).and(vertexIndex.mod(3).equal(2)), () => {
+    // This material is opaque. The fourth color byte stores height above
+    // the soil in metres so short shoots can't get pushed through the ground.
+    const exposed = vertexColor().a
+    If(uWash.z.greaterThan(float(0.001)).and(exposed.greaterThan(0)), () => {
       const delta = pos.xz.sub(uWash.xy)
       const d = dot(delta, uAft)
       const side = dot(delta, vec2(uAft.y, uAft.x.negate()))
@@ -47,8 +71,9 @@ export function createShoulderGrassMaterial() {
         .mul(float(1).sub(smoothstep(float(0.62), float(1.45).add(d.mul(0.23)), abs(side))))
         .mul(uWash.z)
       const bend = rawBend.mul(float(0.83).add(sin(d.mul(3.2).sub(uWash.w.mul(21)).add(side.mul(2))).mul(0.17)))
-      pos.xz.addAssign(uAft.mul(bend.mul(0.3)))
-      pos.y.subAssign(bend.mul(0.28))
+      const sweep = bend.mul(exposed)
+      pos.xz.addAssign(uAft.mul(sweep))
+      pos.y.subAssign(sweep.mul(0.78))
     })
     return pos
   })()
@@ -62,13 +87,12 @@ export function createShoulderGrassMaterial() {
 export function shoulders(scene: T.Scene) {
   const material = createShoulderGrassMaterial()
   const tint = new T.Color()
+  let indices: T.BufferAttribute | undefined
   let buried = false
   const meshes: T.Mesh[] = []
   const plots = strips
     .filter((s) => !s.staked && (s.surface === 'grass' || s.surface === 'gravel'))
     .map((strip) => {
-      const count = 13000
-      const bladesPerClump = 4
       const rng = random(strip.z + 713)
       const blades = new T.BufferGeometry()
       blades.setDrawRange(0, 0)
@@ -88,46 +112,60 @@ export function shoulders(scene: T.Scene) {
       let k = 0
       return (p: T.Vector3) => {
         mesh.visible = !buried && center.distanceToSquared(p) < 740 ** 2
-        if (!mesh.visible || i === count) return
+        if (!mesh.visible || i === clumps) return
         if (!positions || !hues) {
-          positions = new T.BufferAttribute(new Float32Array(count * bladesPerClump * 9), 3)
-          hues = new T.BufferAttribute(new Float32Array(count * bladesPerClump * 9), 3)
+          positions = new T.BufferAttribute(new Float32Array(clumps * vertices * 3), 3)
+          hues = new T.BufferAttribute(new Uint8Array(clumps * vertices * 4), 4, true)
+          blades.setIndex(indices ??= crownIndices())
           blades.setAttribute('position', positions)
           blades.setAttribute('color', hues)
         }
         const start = k
-        const end = Math.min(count, i + 360)
+        const end = Math.min(clumps, i + 360)
         for (; i < end; i++) {
           const across = (strip.width / 2 + rng() ** 2 * 27) * (rng() < 0.5 ? -1 : 1)
           const { x, z } = localPoint(strip, across, (rng() - 0.5) * (strip.length + 48))
-          const y = altitude(x, z) - 0.045
+          const y = altitude(x, z) - burial
           if (apron(x, z) < 2 || y < 1) continue
-          // Broken clumps of sedge and dry straw. Offset each root and vary
-          // the taper instead of repeating an identical dark, three-prong fan.
           const h = 0.14 + rng() ** 2 * 0.32
           const patch = Math.sin(x * 0.64 + z * 0.13) + Math.sin(z * 1.26 - x * 0.45)
-          tint.setHex(rng() < 0.33 + patch * 0.15 ? 0xc3a467 : 0x878342)
-          tint.multiplyScalar(0.64 + rng() * 0.4)
+          const dry = 0.33 + patch * 0.15 + (rng() - 0.5) * 0.5
+          const light = 0.72 + rng() * 0.32
           const angle = rng() * Math.PI * 2
-          for (let j = 0; j < bladesPerClump; j++) {
-            const a = angle + j * 2.4
+          for (let j = 0; j < 4; j++) {
+            const outer = j % 2 === 0
+            const axis = angle + j * Math.PI / 2
+            const a = axis + (rng() - 0.5) * 1.12
             const sx = Math.sin(a), sz = Math.cos(a)
-            const root = rng() * 0.135, radius = 0.011 + rng() * 0.013
-            const u = x + root * sx, v = z + root * sz
-            const height = h * (0.62 + rng() * 0.55)
-            const lean = height * (0.16 + rng() * 0.56)
-            positions.setXYZ(k, u - sz * radius, y, v + sx * radius)
-            positions.setXYZ(k + 1, u + sz * radius, y, v - sx * radius)
-            positions.setXYZ(k + 2, u + sx * lean + 0.055 * height, y + height, v + sz * lean)
-            const tip = 1.04 + 0.38 * rng()
-            hues.setXYZ(k++, tint.r * 0.26, tint.g * 0.28, tint.b * 0.32)
-            hues.setXYZ(k++, tint.r * 0.39, tint.g * 0.42, tint.b * 0.4)
-            hues.setXYZ(k++, tint.r * tip, tint.g * tip, tint.b * tip * 0.9)
+            const radius = 0.009 + rng() * 0.007
+            const height = h * (0.68 + rng() * 0.48)
+            const lean = height * (outer ? 0.46 + rng() * 0.48 : 0.1 + rng() * 0.25)
+            const age = 1 - rng()
+            const straw = age > 1 - dry + (outer ? -0.16 : 0.14)
+            tint.setHex(straw ? 0xc09a5e : 0x85914a).multiplyScalar(light)
+            const root = axis - Math.PI / 4
+            positions.setXYZ(k + j, x + Math.sin(root) * radius, y, z + Math.cos(root) * radius)
+            hues.setXYZW(k + j, tint.r * 0.18, tint.g * 0.23, tint.b * 0.21, 0)
+            if (outer) {
+              // Older straw hangs further over the head of the shoot.
+              const arc = 0.47 + 0.11 * age
+              const reach = lean * (arc - 0.14 - 0.07 * age)
+              const u = x + sx * reach, v = z + sz * reach
+              const rise = height * arc, w = radius * 0.55
+              positions.setXYZ(k + 8 + j, u - sz * w, y + rise, v + sx * w)
+              positions.setXYZ(k + 9 + j, u + sz * w, y + rise, v - sx * w)
+              hues.setXYZW(k + 8 + j, tint.r * 0.64, tint.g * 0.73, tint.b * 0.68, rise - burial)
+              hues.setXYZW(k + 9 + j, tint.r, tint.g, tint.b, rise - burial)
+            }
+            positions.setXYZ(k + 4 + j, x + sx * lean + 0.055 * height, y + height, z + sz * lean)
+            hues.setXYZW(k + 4 + j, tint.r * 1.49, tint.g * 1.28, tint.b * 1.05, height - burial)
           }
+          k += vertices
         }
-        blades.setDrawRange(0, k)
+        if (k === start) return
+        blades.setDrawRange(0, k / vertices * tuft.length)
         for (const a of [positions, hues]) {
-          a.addUpdateRange(start * 3, (k - start) * 3)
+          a.addUpdateRange(start * a.itemSize, (k - start) * a.itemSize)
           a.needsUpdate = true
         }
       }

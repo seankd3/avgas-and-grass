@@ -1,4 +1,5 @@
 import type { BufferGeometry } from 'three'
+import { touchesFreshwater } from '../../worldsim'
 import { cells, patchIndices, row } from '../patch'
 
 function flip(local: Uint16Array, offset: number, a: number) {
@@ -62,8 +63,12 @@ export function followCrests(coarse: ArrayLike<number>, local: Uint16Array, east
   for (let j = 0; j < cells; j += 2) {
     for (let i = 0; i < cells; i += 2) {
       const u = x + i / 2, v = z + j / 2
-      const flipped = coarse[(v * cells + u) * 6 + 2] === v * row + u + 1
-      for (let dj = 0; dj < 2; dj++) {
+      const edge = coarse[(v * cells + u) * 6 + 2]
+      // A sampled centre connects to all four corners, using both diagonals.
+      const split = edge >= row * row
+      for (let q = 0; q < (split ? 4 : 2); q++) {
+        const flipped = split ? q >= 2 : edge === v * row + u + 1
+        const dj = q & 1
         const di = flipped ? 1 - dj : dj
         const a = (j + dj) * row + i + di
         const k = ((j + dj) * cells + i + di) * 6
@@ -90,4 +95,80 @@ export function connectCrests(geometry: BufferGeometry, size: number) {
     copy.array.set(local)
     geometry.setIndex(copy)
   }
+}
+
+// Use hidden skirt triangles for the narrow ribs between 128 m
+// samples. Keep every rim point and use a longer bottom edge only if it
+// covers the old skirt completely. The odd rim point morphs to the mean
+// of the even pair in the coarser grid, so the same holds in transition.
+export function splitCrests(
+  data: Record<string, Float32Array>,
+  indices: Uint16Array,
+  altitude: (x: number, z: number) => number,
+) {
+  const p = data.position
+  const height = (i: number) => p[i * 3 + 1]
+  // Each pair of skirt quads can spare one triangle and one vertex.
+  // Only above 260 m do all three rim points fully follow their parent.
+  const seam: number[] = []
+  for (let k = cells * cells * 6; k < indices.length; k += 12) {
+    const a = height(indices[k]), b = height(indices[k + 1]), c = height(indices[k + 7])
+    if (Math.min(a, b, c) >= 260) seam.push(k)
+  }
+  if (seam.length < 2) return indices
+
+  const peaks: { score: number; k: number; y: number }[] = []
+  for (let j = 0; j < cells; j++) {
+    for (let i = 0; i < cells; i++) {
+      const a = j * row + i, b = a + row, c = b + 1, d = a + 1
+      const lo = Math.min(height(a), height(b), height(c), height(d))
+      const hi = Math.max(height(a), height(b), height(c), height(d))
+      // Stay away from flat shelves and steep walls along glacial valleys.
+      if (lo < 640 || hi < 1020 || hi - lo < 28 || hi - lo > 320) continue
+      const k = (j * cells + i) * 6
+      const half = (p[c * 3] - p[a * 3]) * 0.5
+      const x = p[a * 3] + half, z = p[a * 3 + 2] + half
+      const y = altitude(x, z)
+      const diagonal = indices[k + 2] === d ? height(b) + height(d) : height(a) + height(c)
+      const missed = y - 0.5 * diagonal
+      if (missed <= 6 || missed > 96) continue
+      // Prefer convex, exposed summits over hidden bumps down a slope.
+      const ridge = y - 0.25 * (height(a) + height(b) + height(c) + height(d))
+      const score = ridge + missed - (hi - y) * 0.8 + (hi - 980) * 0.095
+      if (score > 12 && !touchesFreshwater(x, z, half)) peaks.push({ k, y, score })
+    }
+  }
+  if (!peaks.length) return indices
+  peaks.sort((l, r) => r.score - l.score)
+  const local = indices.slice()
+  function joinSkirt(k: number) {
+    const a = indices[k], b = indices[k + 1], c = indices[k + 7]
+    const from = indices[k + 5], to = indices[k + 8]
+    // Lower both endpoints to cover the discarded middle vertex.
+    const bottom = height(indices[k + 2])
+    p[from * 3 + 1] = Math.min(height(from), bottom)
+    p[to * 3 + 1] = Math.min(height(to), bottom)
+    local.set([a, b, from, b, c, to, b, to, from], k)
+  }
+  for (let i = 0; i < peaks.length && i * 2 + 1 < seam.length; i++) {
+    const { k, y } = peaks[i]
+    const u = seam[i * 2], v = seam[i * 2 + 1]
+    joinSkirt(u)
+    joinSkirt(v)
+    const a = indices[k], b = a + row, c = b + 1, d = a + 1
+    // Keep the cell's first index at its NW corner. Slot 2 names
+    // the new centre for followCrests and the child height transition.
+    const m = indices[u + 2]
+    local.set([a, b, m, d, a, m], k)
+    local.set([b, c, m], u + 9)
+    local.set([c, d, m], v + 9)
+    for (const key of ['position', 'normal', 'biome', 'grove']) {
+      const f = data[key], n = key === 'position' || key === 'normal' ? 3 : 4
+      for (let t = 0; t < n; t++) {
+        f[m * n + t] = 0.25 * (f[a * n + t] + f[b * n + t] + f[c * n + t] + f[d * n + t])
+      }
+    }
+    p[m * 3 + 1] = y
+  }
+  return local
 }

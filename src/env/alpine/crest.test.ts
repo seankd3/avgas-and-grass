@@ -1,6 +1,8 @@
+import { BufferAttribute } from 'three'
 import { expect, it } from 'vitest'
 import { cells, count, patch, patchIndices, row } from '../patch'
-import { connectCrests, crestIndices, followCrests, recoverSummits } from './crest'
+import { transition } from './morph'
+import { connectCrests, crestIndices, followCrests, recoverSummits, splitCrests } from './crest'
 
 it('joins a high diagonal without moving samples or mutating the shared tile lattice', () => {
   const tile = patch(0, 0, 32)
@@ -61,4 +63,51 @@ it('recovers only the missing coarse summit and leaves the rim and other corners
     return 2758
   })
   expect(pos).toEqual(expected)
+})
+
+it('joins surveyed crest detail to both grids without moving the rim or spending extra triangles', () => {
+  const plane = (x: number) => 1100 + x / 4
+  function slope(size: number) {
+    const g = patch(0, 0, size)
+    const p = g.getAttribute('position')
+    for (let i = 0; i < count; i++) {
+      p.setY(i, plane(p.getX(i)) - (i < row * row ? 0 : 2.5 * size / cells))
+    }
+    return g
+  }
+  const parent = slope(4096), middle = slope(2048), child = slope(1024)
+  const data = Object.fromEntries(Object.entries(middle.attributes).map(([k, a]) => [k, a.array as Float32Array]))
+  const original = data.position.slice(), shared = patchIndices.slice()
+  // A deep canyon wall is outside the allowed correction range.
+  expect(splitCrests(data, patchIndices, (x) => plane(x) + 300)).toBe(patchIndices)
+  expect(data.position).toEqual(original)
+  const idx = splitCrests(data, patchIndices, (x, z) => plane(x) + (x === 320 && z === 320 ? 56 : 0))
+  expect(idx.length).toBe(patchIndices.length)
+  expect(patchIndices).toEqual(shared)
+  expect(data.position.slice(0, row * row * 3)).toEqual(original.slice(0, row * row * 3))
+  const centre = idx[(2 * cells + 2) * 6 + 2]
+  expect(centre).toBeGreaterThanOrEqual(row * row)
+  expect(idx.filter(i => i === centre)).toHaveLength(4)
+  expect([...data.position.slice(centre * 3, centre * 3 + 3)]).toEqual([320, 1236, 320])
+
+  middle.setIndex(new BufferAttribute(idx, 1))
+  const coarse = transition(parent, middle)
+  coarse(1)
+  expect(middle.getAttribute('position').getY(centre)).toBe(1180)
+  coarse(0)
+  expect(middle.getAttribute('position').getY(centre)).toBe(1236)
+  const fine = followCrests(idx, patchIndices, false, false)
+  for (const i of [4, 5]) {
+    for (const j of [4, 5]) {
+      const edge = fine[(j * cells + i) * 6 + 2]
+      expect(edge).toBe(j * row + i + 1 + (i === j ? row : 0))
+    }
+  }
+  const morph = transition(middle, child)
+  const p = child.getAttribute('position')
+  morph(1)
+  expect(p.getY(5 * row + 5)).toBe(1236)
+  morph(0)
+  expect(p.getY(5 * row + 5)).toBe(1180)
+  for (const g of [parent, middle, child]) g.dispose()
 })

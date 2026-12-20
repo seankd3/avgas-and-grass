@@ -1,12 +1,12 @@
 import { worldOrder } from './drawOrder'
 import * as T from 'three'
 import { lowStage } from '../wilderness/seasons'
-import { altitude, watersheds } from '../land'
+import { altitude, approach, watersheds } from '../land'
 import { worldWorker } from '../worldsim'
 import { reflectLayer } from '../render/reflection'
 import { rootSize as root } from './alpine/horizon'
 import { needsTransition, transition, transitionWeight } from './alpine/morph'
-import { crestIndices, followCrests, recoverSummits } from './alpine/crest'
+import { crestIndices, followCrests, recoverSummits, splitCrests } from './alpine/crest'
 import { fixedTilePool, mergedGeometryPool, type FixedTileHandle, type MergedChunk } from './geometryPool'
 import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
@@ -435,6 +435,10 @@ export function stream(
       if (t.size === root) recoverSummits(landArrays.position, root, altitude)
       if (parent?.land && parent.size >= 256 && !parent.headwater && !t.headwater && !landArrays.airfield[2]) {
         localIndices = followCrests(parent.land.handle.localIndices, localIndices, t.x > parent.x, t.z > parent.z)
+      }
+      if (t.size === 2048 && !t.headwater && !t.shoreline && !exteriorTile(t.x, t.z, t.size) &&
+          !approach(t.x + t.size / 2, t.z + t.size / 2, t.size * Math.SQRT1_2)) {
+        localIndices = splitCrests(landArrays, localIndices, altitude)
       }
       const { key, pool } = terrainBucket(t.x, t.z, t.size, landArrays.position)
       t.land = { bucketKey: key, pool, handle: pool.add(landArrays, localIndices, visible) }

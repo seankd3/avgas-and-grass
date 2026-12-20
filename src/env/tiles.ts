@@ -21,7 +21,7 @@ import {
 import type { WaterHandle, WaterPool } from './river'
 import { expandGroveQuads, grovePrefetchRange, groveVisibleRange, tileGroves, treelineMaterial } from './treeline'
 import { getSceneWeather } from '../tsl/atmosphere'
-import type { FinishedTile, Packed } from './tiles.worker'
+import type { FinishedTile, Packed, TileRequest } from './tiles.worker'
 export { terrainPatch as patch } from './perimeter'
 
 const patchIndicesCount = (cells * cells + cells * 4) * 6
@@ -186,18 +186,29 @@ export function stream(
   const jobs = new Map<number, Tile>()
   const requested = new Map<Tile, number>()
   const results = new Map<Tile, FinishedTile>()
-  const crownJobs = new Map<number, Tile>()
-  const crownRequested = new Map<Tile, number>()
-  const crownResults = new Map<Tile, ReturnType<typeof tileGroves>>()
+  const detailJobs = new Map<number, Tile>()
+  const detailRequested = new Map<Tile, number>()
+  const detailResults = new Map<Tile, FinishedTile>()
+  // A prebuilt tile can enter the detail radius later. Each tile size
+  // owns only one of these layers, so share the same bounded queue.
+  function requestDetail(t: Tile, detail: 'brush' | 'crowns') {
+    if (detailRequested.has(t)) return true
+    if (!worker || jobs.size + detailJobs.size >= tileWorkerSlots + 2) return false
+    const id = ++sequence
+    detailJobs.set(id, t)
+    detailRequested.set(t, id)
+    worker.postMessage({ id, x: t.x, z: t.z, size: t.size, detail } satisfies TileRequest)
+    return true
+  }
   function stop() {
     worker?.terminate()
     worker = undefined
     jobs.clear()
     requested.clear()
     results.clear()
-    crownJobs.clear()
-    crownRequested.clear()
-    crownResults.clear()
+    detailJobs.clear()
+    detailRequested.clear()
+    detailResults.clear()
     visibleRaised.clear()
     for (const { pool } of terrainBuckets.values()) pool.dispose()
     terrainBuckets.clear()
@@ -215,16 +226,16 @@ export function stream(
       jobs.clear()
       requested.clear()
       results.clear()
-      crownJobs.clear()
-      crownRequested.clear()
-      crownResults.clear()
+      detailJobs.clear()
+      detailRequested.clear()
+      detailResults.clear()
     }
     worker.onmessage = ({ data }: MessageEvent<FinishedTile>) => {
-      const crownTile = crownJobs.get(data.id)
-      if (crownTile) {
-        crownJobs.delete(data.id)
-        crownRequested.delete(crownTile)
-        if (data.crowns) crownResults.set(crownTile, data.crowns)
+      const detailTile = detailJobs.get(data.id)
+      if (detailTile) {
+        detailJobs.delete(data.id)
+        detailRequested.delete(detailTile)
+        detailResults.set(detailTile, data)
         return
       }
       const tile = jobs.get(data.id)
@@ -429,10 +440,10 @@ export function stream(
     if (id !== undefined) jobs.delete(id)
     requested.delete(t)
     results.delete(t)
-    const cid = crownRequested.get(t)
-    if (cid !== undefined) crownJobs.delete(cid)
-    crownRequested.delete(t)
-    crownResults.delete(t)
+    const cid = detailRequested.get(t)
+    if (cid !== undefined) detailJobs.delete(cid)
+    detailRequested.delete(t)
+    detailResults.delete(t)
     t.children?.forEach(release)
     if (t.brush) {
       brushPool.remove(t.brush)
@@ -522,8 +533,15 @@ export function stream(
       const d = distance(t, p)
       if (t.size === 128 && d < 345 && t.brush === undefined && height < 340 && !exteriorTile(t.x, t.z, t.size)) {
         // A slow traversal must still drain stationary brush work.
+        const ready = detailResults.get(t)
         if (!initial && brushCommitted && performance.now() > budget) pendingTiles++
-        else {
+        else if (ready?.brush !== undefined) {
+          detailResults.delete(t)
+          attachBrushPacked(t, ready.brush)
+          brushCommitted++
+        } else if (worker && !initial) {
+          if (!requestDetail(t, 'brush')) pendingTiles++
+        } else {
           attachBrushGeometry(t, groundBatch(t.x, t.z, t.size))
           brushCommitted++
         }
@@ -531,19 +549,12 @@ export function stream(
       if (t.brush) brushPool.setVisible(t.brush, d < 295 && height < 520)
       if (t.size === 2048 && !exteriorTile(t.x, t.z, t.size)) {
         if (t.points === undefined && d < grovePrefetchRange) {
-          const readyCrowns = crownResults.get(t)
+          const readyCrowns = detailResults.get(t)?.crowns
           if (readyCrowns) {
-            crownResults.delete(t)
+            detailResults.delete(t)
             attachCrowns(t, readyCrowns, d < groveVisibleRange)
           } else if (worker && !initial) {
-            if (!crownRequested.has(t)) {
-              if (jobs.size + crownJobs.size < 10) {
-                const id = ++sequence
-                crownJobs.set(id, t)
-                crownRequested.set(t, id)
-                worker.postMessage({ id, x: t.x, z: t.z, size: t.size, crownsOnly: true })
-              } else pendingGroves++
-            }
+            if (!requestDetail(t, 'crowns')) pendingGroves++
           } else if (crownsCommitted && !initial && performance.now() > budget) {
             pendingGroves++
           } else {
@@ -649,7 +660,7 @@ export function stream(
               const { x, z, size } = child
               const brush = size === 128 && distance(child, p) < 430 && height < 420 && !exteriorTile(x, z, size)
               const crowns = size === 2048 && distance(child, p) < grovePrefetchRange && !exteriorTile(x, z, size)
-              worker.postMessage({ id, x, z, size, brush, crowns })
+              worker.postMessage({ id, x, z, size, brush, crowns } satisfies TileRequest)
             }
             continue
           }
@@ -661,9 +672,12 @@ export function stream(
         if (t.children!.every((child) => child.built)) visit(t)
       }
     } finally {
-      // Count in-flight crown work once, including jobs that just moved
-      // outside the prefetch range. Completion still needs a traversal.
-      pendingGroves += crownJobs.size
+      // Count in-flight detail once. A stationary player still needs
+      // the next traversal to attach a completed (or empty) batch.
+      for (const tile of detailJobs.values()) {
+        if (tile.size === 128) pendingTiles++
+        else pendingGroves++
+      }
       if (dirtyTerrainBuckets.size) {
         for (const key of dirtyTerrainBuckets) {
           const bucket = terrainBuckets.get(key)

@@ -1096,7 +1096,16 @@ export function createTerrainMaterial(params: TerrainMaterialParams) {
             // Interpolated mesh normals preserve a smooth edge across
             // triangles, and the correction vanishes at the fetch threshold.
             const exposure = slope.sub(vUp.y).add(blocks.mul(0.5))
-            const slide = smoothstep(float(0.11), float(0.46), exposure).mul(region)
+            // Warm, south-facing shelves melt between exposed rock ribs.
+            // Use the visible hillside for the solar exposure. A buried
+            // survey lip can face the other way. Preserve small drifts.
+            const warmth = dot(vUp.yz, vec2(210, 255))
+            const retention = vGround.y.sub(uSnowlineShift).sub(warmth)
+              .sub(crest.mul(140)).sub(blocks.mul(320)).sub(rough.b.sub(0.5).mul(360))
+            const open = clamp(warmth.mul(1 / 240), float(0), float(1))
+              .mul(min(float(1), coverMap.r.mul(3.7))).mul(float(1).sub(cliff.mul(0.5)))
+            const thaw = float(1).sub(smoothstep(float(725), float(895), retention)).mul(open)
+            const slide = max(smoothstep(float(0.11), float(0.46), exposure), thaw).mul(region)
             sPack.subAssign(sPack.sub(0.02).mul(slide))
           }
           const snowPbr = pbrAlbedoTex.sample(q.xz.div(260)).depth(float(4)).grad(qDx.xz.div(260), qDy.xz.div(260))

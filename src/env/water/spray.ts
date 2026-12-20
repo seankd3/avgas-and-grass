@@ -51,10 +51,8 @@ export function crestSpray(scene: T.Scene, params: SprayParams) {
   geometry.index = quad.index
   geometry.attributes = quad.attributes
   const sources = new T.InstancedBufferAttribute(new Float32Array(20 * 20 * 4 * 3), 3)
-  sources.setUsage(T.DynamicDrawUsage)
   geometry.setAttribute('source', sources)
   const rapid = new T.InstancedBufferAttribute(new Float32Array(sources.count * 4), 4)
-  rapid.setUsage(T.DynamicDrawUsage)
   geometry.setAttribute('rapid', rapid)
 
   const fieldTex = texture(params.field)
@@ -220,8 +218,13 @@ export function crestSpray(scene: T.Scene, params: SprayParams) {
         }
       }
       geometry.instanceCount = count
-      sources.needsUpdate = true
-      rapid.needsUpdate = true
+      // Motion is in the shader. Only a new source list needs an upload,
+      // and in calm air the river uses at most 96 of the 1600 slots.
+      if (count) for (const attr of [sources, rapid]) {
+        attr.clearUpdateRanges()
+        attr.addUpdateRange(0, count * attr.itemSize)
+        attr.needsUpdate = true
+      }
     }
     mesh.visible = geometry.instanceCount > 0
   }

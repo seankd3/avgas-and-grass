@@ -78,8 +78,17 @@ it('adjusts crest spray at a stationary camera and stops it over ice', () => {
   try {
     spray(eye, true)
     expect(mesh.geometry.attributes.source.getZ(0)).toBe(0)
+    const buffers = ['source', 'rapid'].map(key => mesh.geometry.attributes[key] as T.InstancedBufferAttribute)
+    const first = buffers.map(a => a.version)
+    spray(eye, true)
+    expect(buffers.map(a => a.version)).toEqual(first)
+    for (const a of buffers) expect(a.usage).not.toBe(T.DynamicDrawUsage)
     params.stageM.value = 0.85
     spray(eye, true)
+    buffers.forEach((a, i) => {
+      expect(a.version).toBeGreaterThan(first[i])
+      expect(a.updateRanges).toEqual([{ start: 0, count: mesh.geometry.instanceCount * a.itemSize }])
+    })
     expect(mesh.geometry.attributes.source.getZ(0)).toBeCloseTo(0.85)
     eye.set(-8920, 1.5, -4650)
     spray(eye, true)

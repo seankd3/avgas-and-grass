@@ -13,7 +13,8 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
       (o.parent === fixed && o.castShadow) ||
       !o.layers.isEnabled(0) ||
       o.children.length ||
-      (o.geometry.attributes.position as T.BufferAttribute).usage === T.DynamicDrawUsage ||
+      // A batch copies vertices once. Deforming surfaces need their own buffer.
+      (o.geometry.attributes.position as T.BufferAttribute).usage !== T.StaticDrawUsage ||
       o instanceof T.InstancedMesh ||
       o.material.alphaTest ||
       o.material.shadowSide !== null ||

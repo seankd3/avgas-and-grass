@@ -6,7 +6,9 @@ import * as T from 'three'
 // when the load changes enough to move the sidewall by about a millimetre.
 export function contactPatch(g: T.BufferGeometry, radius: number, threePoint: number) {
   const vertices = g.getAttribute('position') as T.BufferAttribute
-  vertices.setUsage(T.DynamicDrawUsage)
+  // Keep this surface out of the fixed paint batches. Three's WebGPU
+  // backend uploads DynamicDrawUsage on every draw, even in level flight.
+  vertices.setUsage(T.StreamDrawUsage)
   const cos = Math.cos(threePoint),
     sin = Math.sin(threePoint)
   const lower: { i: number; x: number; y: number; z: number; height: number }[] = []

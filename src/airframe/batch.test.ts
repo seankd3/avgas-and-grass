@@ -51,11 +51,15 @@ it('shares static colour geometry but leaves depth proxies and deforming rubber 
   const tire = box(pivot, paint, 0, 0, 0, 1, 1, 1)
   tire.castShadow = false
   ;(tire.geometry.attributes.position as T.BufferAttribute).setUsage(T.DynamicDrawUsage)
+  const streamed = box(pivot, paint, 0, 0, 0, 1, 1, 1)
+  streamed.castShadow = false
+  ;(streamed.geometry.attributes.position as T.BufferAttribute).setUsage(T.StreamDrawUsage)
   const update = batchMovingParts(root, fixed)
   pivot.position.z = 1
   update()
   expect(proxy.parent).toBe(fixed)
   expect(tire.parent).toBe(pivot)
+  expect(streamed.parent).toBe(pivot)
   const batch = root.children.find((o) => o instanceof T.BatchedMesh)!
   expect(batch.instanceCount).toBe(2)
   expect(batch.getMatrixAt(0, new T.Matrix4()).elements[12]).toBe(2)

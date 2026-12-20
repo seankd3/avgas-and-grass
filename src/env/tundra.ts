@@ -2,45 +2,54 @@ import * as T from 'three'
 import { blend, random } from '../land'
 
 const size = 1024
+const mask = size - 1
 
 // A periodic cloud of fine particles. Keep large changes in colour and
 // drainage in world space so there's no distinctive patch in the repeat.
 function fines(rng: () => number) {
   const dust = new Float32Array(size * size)
-  const fxTab = new Float32Array(size)
-  const iTab = new Int32Array(size)
-  const jTab = new Int32Array(size)
-  for (let pitch = 32; pitch >= 2; pitch >>= 1) {
-    const n = size / pitch
-    const nMask = n - 1
-    const grid = new Float32Array(n * n)
-    for (let i = 0; i < grid.length; i++) grid[i] = rng() - 0.5
-    const invPitch = 1 / pitch
-    for (let x = 0; x < size; x++) {
-      const u = x * invPitch
-      const i = u | 0
-      const t = u - i
-      fxTab[x] = t * t * (3 - 2 * t)
-      iTab[x] = i
-      jTab[x] = (i + 1) & nMask
+  // Expand each noise row once. The first row also closes the last band
+  // without advancing the random stream used for the litter and gravel.
+  const first = new Float64Array(size)
+  let top = new Float64Array(size)
+  let bottom = new Float64Array(size)
+
+  // Only the random samples and accumulated octaves round to float32.
+  function expand(out: Float64Array, weights: Float64Array) {
+    const pitch = weights.length
+    const start = Math.fround(rng() - 0.5)
+    let left = start
+    for (let x = 0; x < size; x += pitch) {
+      const right = x + pitch < size ? Math.fround(rng() - 0.5) : start
+      const delta = right - left
+      for (let j = 0; j < pitch; j++) out[x + j] = left + delta * weights[j]
+      left = right
     }
-    for (let y = 0; y < size; y++) {
-      const v = y * invPitch
-      const r = v | 0
-      const ty = v - r
-      const fy = ty * ty * (3 - 2 * ty)
-      const oneMinusFy = 1 - fy
-      const row = r * n
-      const next = ((r + 1) & nMask) * n
-      const yOff = y * size
-      for (let x = 0; x < size; x++) {
-        const fx = fxTab[x]
-        const i = iTab[x]
-        const j = jTab[x]
-        const a = grid[row + i] + (grid[row + j] - grid[row + i]) * fx
-        const b = grid[next + i] + (grid[next + j] - grid[next + i]) * fx
-        dust[yOff + x] += a * oneMinusFy + b * fy
-      }
+  }
+
+  function mix(row: number, a: Float64Array, b: Float64Array, weights: Float64Array) {
+    for (let j = 0; j < weights.length; j++, row += size) {
+      const fy = weights[j]
+      const other = 1 - fy
+      for (let x = 0; x < size; x++) dust[row + x] += a[x] * other + b[x] * fy
+    }
+  }
+
+  for (let pitch = 32; pitch >= 2; pitch >>= 1) {
+    const weights = new Float64Array(pitch)
+    for (let i = 0; i < pitch; i++) {
+      const t = i / pitch
+      weights[i] = t * t * (3 - 2 * t)
+    }
+    expand(top, weights)
+    first.set(top)
+    for (let y = 0; y < size; y += pitch) {
+      if (y + pitch < size) expand(bottom, weights)
+      else bottom.set(first)
+      mix(y * size, top, bottom, weights)
+      const swap = top
+      top = bottom
+      bottom = swap
     }
   }
   return dust
@@ -52,20 +61,38 @@ function fines(rng: () => number) {
 export function groundRelief() {
   const rng = random(24921)
   const count = size * size
-  const data = new Uint8ClampedArray(8 * count)
+  const pixels = new Uint8ClampedArray(8 * count)
   const height = new Float32Array(count)
   const dust = fines(rng)
-  for (const gravel of [false, true]) {
-    const start = gravel ? 4 * count : 0
-    const base = gravel ? 40 : 47
-    const gain = gravel ? 47 : 77
+
+  function fill(gravel: boolean, data: Uint8ClampedArray) {
+    const amplitude = gravel ? 0.16 : 0.37
+    const diffuse = gravel ? 34 : 65
+    const contrast = gravel ? 47 : 36
+    const hue = gravel ? 135 : 124
+    const tone = gravel ? 12 : 46
     for (let i = 0; i < count; i++) {
-      const k = start + 4 * i
+      const k = 4 * i
       const fleck = rng() - 0.5
       const fibre = dust[i] + fleck
-      height[i] = gravel ? fibre * 0.16 : fibre * 0.37
-      data[k + 2] = 126 + (gravel ? 34 * fibre + 47 * fleck : 65 * fibre + 36 * fleck)
-      data[k + 3] = gravel ? 135 - 12 * fibre : 124 - 46 * fibre
+      height[i] = fibre * amplitude
+      data[k + 2] = 126 + (diffuse * fibre + contrast * fleck)
+      data[k + 3] = hue - tone * fibre
+    }
+  }
+
+  function scatter(gravel: boolean, data: Uint8ClampedArray) {
+    function paint(index: number, shade: number, cover: number, value: number, tint: number, rise: number, rib: number) {
+      const k = index << 2
+      const shadow = data[k + 2] * shade
+      if (cover === 0) {
+        data[k + 2] = shadow
+        return
+      }
+      const dustVal = dust[index]
+      data[k + 2] = blend(shadow, value + 23 * dustVal + rib, cover)
+      data[k + 3] = blend(data[k + 3], tint, cover)
+      height[index] = blend(height[index], rise + 0.09 * dustVal, cover)
     }
 
     // Faceted crushed aggregate in a bed of fines, or tapered spruce
@@ -85,55 +112,49 @@ export function groundRelief() {
       const invWid = 1 / width
       const rx = Math.ceil(Math.abs(c) * length + Math.abs(s) * width + 1)
       const ry = Math.ceil(Math.abs(s) * length + Math.abs(c) * width + 1)
-      const mask = size - 1
       const leaf = !gravel && !needle
       const needleK = needle ? 0.31 : 0.91
-      for (let v = -ry; v <= ry; v++) {
+      // Gravel facets are unchanged by a half turn. Share the shape at
+      // (u, v) and (-u, -v), but blend against each texel's own dust.
+      for (let v = gravel ? 0 : -ry; v <= ry; v++) {
         const yOff = ((y + v) & mask) * size
         const sv = s * v
         const cv = c * v
-        for (let u = -rx; u <= rx; u++) {
+        const opposite = ((y - v) & mask) * size
+        for (let u = gravel && v === 0 ? 0 : -rx; u <= rx; u++) {
           const a = (c * u + sv) * invLen
           const b = (cv - s * u) * invWid
-          const absA = a < 0 ? -a : a
-          const absB = b < 0 ? -b : b
-          let d: number
-          if (gravel) {
-            const d0 = a + skew * b
-            const d2 = a - b
-            const d3 = a + b
-            d = Math.max(d0 < 0 ? -d0 : d0, absB, 0.71 * (d2 < 0 ? -d2 : d2), 0.77 * (d3 < 0 ? -d3 : d3))
-          } else {
-            const d1 = b + skew * a * a
-            d = Math.max(absA, (d1 < 0 ? -d1 : d1) + a * a * needleK)
-          }
+          const absB = Math.abs(b)
+          const d = gravel
+            ? Math.max(Math.abs(a + skew * b), absB, 0.71 * Math.abs(a - b), 0.77 * Math.abs(a + b))
+            : Math.max(Math.abs(a), Math.abs(b + skew * a * a) + a * a * needleK)
           const edge = (1 - d) * width
           if (edge < -1) continue
-          const index = yOff + ((x + u) & mask)
-          const k = start + (index << 2)
-          const cover = edge < -0.45 ? 0 : edge > 0.55 ? 1 : edge + 0.45
+          const shade = 1 - 0.39 * (1 + Math.min(edge, 0))
+          const cover = Math.max(0, Math.min(1, edge + 0.45))
           const face = gravel ? Math.min(1, 2.1 * (1 - d)) : 1 - absB * 0.62
           // A raised midrib and a curled, scalloped edge on fallen birch leaves.
           const rib = leaf && absB * width < 0.65 ? 38 : 0
           const curl = leaf ? b * b * (0.47 + 0.17 * Math.sin(19 * a)) : 0
-          const negEdge = edge < 0 ? edge : 0
-          const shade = 1 - 0.39 * (1 + negEdge)
-          const dustVal = dust[index]
-          data[k + 2] = blend(data[k + 2] * shade, value * (0.78 + 0.32 * face) + 23 * dustVal + rib, cover)
-          data[k + 3] = blend(data[k + 3], tint, cover)
-          height[index] = blend(height[index], rise * face + curl + rib * 0.009 + 0.09 * dustVal, cover)
+          const tone = value * (0.78 + 0.32 * face)
+          const lift = rise * face + curl + rib * 0.009
+          paint(yOff + ((x + u) & mask), shade, cover, tone, tint, lift, rib)
+          if (gravel && (u !== 0 || v !== 0)) paint(opposite + ((x - u) & mask), shade, cover, tone, tint, lift, rib)
         }
       }
     }
+  }
 
-    const mask = size - 1
+  function slopes(gravel: boolean, data: Uint8ClampedArray) {
+    const base = gravel ? 40 : 47
+    const gain = gravel ? 47 : 77
     for (let y = 0; y < size; y++) {
       const row = y * size
       const rowUp = ((y - 1) & mask) * size
       const rowDn = ((y + 1) & mask) * size
       for (let x = 0; x < size; x++) {
         const index = row + x
-        const k = start + (index << 2)
+        const k = index << 2
         data[k] = 127.5 + 102 * (height[row + ((x - 1) & mask)] - height[row + ((x + 1) & mask)])
         data[k + 1] = 127.5 + 102 * (height[rowUp + x] - height[rowDn + x])
         // Keep contact rims dark but lift even dark aggregate above the
@@ -142,7 +163,15 @@ export function groundRelief() {
       }
     }
   }
-  const map = new T.DataArrayTexture(new Uint8Array(data.buffer), size, size, 2)
+
+  for (const gravel of [false, true]) {
+    const start = gravel ? 4 * count : 0
+    const layer = pixels.subarray(start, start + 4 * count)
+    fill(gravel, layer)
+    scatter(gravel, layer)
+    slopes(gravel, layer)
+  }
+  const map = new T.DataArrayTexture(new Uint8Array(pixels.buffer), size, size, 2)
   map.wrapS = map.wrapT = T.RepeatWrapping
   // From the seat the footprint runs far along the runway but is narrow
   // across it. Preserve the cross-runway texture without a negative mip bias.

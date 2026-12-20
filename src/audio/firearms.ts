@@ -416,42 +416,96 @@ export function clipCurve(points = 2049) {
   return c
 }
 
-// Rendered sounds, kept for the life of the page. `warm` renders them a piece at a time in the
-// background so the first shot never waits; anything asked for sooner renders on the spot.
+// Warm the first variant of everything, then the rest. Only one clip is in flight at a time.
+export type ClipRequest = readonly [name: FirearmSound, variant: number]
+const key = (name: FirearmSound, v: number) => `${name}:${v}`
+const warmOrder = firearmSounds
+  .flatMap((name) => Array.from({ length: variants(name) }, (_, v): ClipRequest => [name, v]))
+  .sort((a, b) => a[1] - b[1])
+  .map(request => ({ request, id: key(...request) }))
+
 export function firearms() {
   const clips = new Map<string, Clip>(),
     last = new Map<FirearmSound, number>()
   const get = (name: FirearmSound, v: number) => {
-    const key = `${name}:${v}`
-    let clip = clips.get(key)
-    if (!clip) clips.set(key, (clip = render(name, v)))
+    const id = key(name, v)
+    let clip = clips.get(id)
+    if (!clip) clips.set(id, (clip = render(name, v)))
     return clip
   }
-  let warming = false
+  let cancelWarm: (() => void) | undefined
   return {
     // A variant, not the same one twice running, chosen among those already rendered.
     pick(name: FirearmSound) {
       const all = Array.from({ length: recipes[name].variants }, (_, v) => v)
-      const ready = all.filter((v) => clips.has(`${name}:${v}`))
+      const ready = all.filter((v) => clips.has(key(name, v)))
       const choices = (ready.length ? ready : [0]).filter((v, _, list) => list.length < 2 || v !== last.get(name))
       const v = choices[Math.floor(Math.random() * choices.length)]
       last.set(name, v)
       return get(name, v)
     },
-    warm() {
-      if (warming) return
-      warming = true
-      // The first variant of everything, then the rest; one clip (at most tens of ms) per step.
-      const queue = firearmSounds
-        .flatMap((name) => Array.from({ length: recipes[name].variants }, (_, v) => [name, v] as const))
-        .sort((a, b) => a[1] - b[1])
-      const step = () => {
-        const next = queue.shift()
-        if (!next) return
-        get(...next)
-        setTimeout(step, 50)
+    // The worker imports this renderer, so its creator lives with the player.
+    warm(createWorker?: () => Worker) {
+      if (cancelWarm || clips.size === warmOrder.length) return
+      let worker: Worker | undefined
+      let timer: ReturnType<typeof setTimeout>
+      function release() {
+        worker?.terminate()
+        worker = undefined
       }
-      setTimeout(step, 1000)
+      cancelWarm = () => {
+        clearTimeout(timer)
+        release()
+        cancelWarm = undefined
+      }
+      function advance() {
+        if (clips.size === warmOrder.length) cancelWarm?.()
+        else timer = setTimeout(step, 50)
+      }
+      function fallback() {
+        if (!worker) return
+        clearTimeout(timer)
+        release()
+        advance()
+      }
+      function step() {
+        // Skip clips rendered on demand or saved from a previous player instance.
+        const next = warmOrder.find(({ id }) => !clips.has(id))
+        if (!next) return cancelWarm?.()
+        if (!worker) {
+          get(...next.request)
+          return advance()
+        }
+        worker.onmessage = ({ data }: MessageEvent<Clip>) => {
+          if (!worker) return
+          clearTimeout(timer)
+          // Playback may have beaten the worker. Keep the object already used by Web Audio.
+          if (!clips.has(next.id)) clips.set(next.id, data)
+          advance()
+        }
+        // Release a stalled worker even if it never reports an error.
+        timer = setTimeout(fallback, 10000)
+        try {
+          worker.postMessage(next.request)
+        } catch {
+          fallback()
+        }
+      }
+      timer = setTimeout(() => {
+        try {
+          worker = createWorker?.()
+        } catch {
+          // Workers can be unavailable or blocked. Keep the original paced warm-up.
+        }
+        if (worker) worker.onerror = worker.onmessageerror = fallback
+        step()
+      }, 1000)
+    },
+    stopWarming() {
+      cancelWarm?.()
     },
   }
 }
+
+// Player rebuilds reuse completed clips until the renderer itself changes.
+export const firearmBank = firearms()

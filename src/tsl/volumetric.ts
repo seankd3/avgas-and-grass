@@ -406,7 +406,9 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
           If(prevUv.x.greaterThanEqual(lo.x).and(prevUv.x.lessThanEqual(hi.x)).and(prevUv.y.greaterThanEqual(lo.y)).and(prevUv.y.lessThanEqual(hi.y)), () => {
             const prev = historySample(prevUv, lo, hi)
             const diff = length(curr.sub(prev))
-            const alpha = clamp(historyBlend.add(diff.mul(0.45)), historyBlend, float(0.75))
+            // A single bright march sample at a cloud edge is often noise.
+            // Reserve fast convergence for an actual change in the view.
+            const alpha = mix(historyBlend, float(0.58), smoothstep(float(0.38), float(1.1), diff))
             curr.assign(mix(prev, curr, alpha))
           })
         })
@@ -557,7 +559,6 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
     skyTexel.value.set(1 / qW, 1 / qH)
 
     frameIndex = (frameIndex + 1) & 1023
-    jitter.value = (frameIndex * 0.61803398875) % 1
     frameParity.value = frameIndex & 1
 
     const dDeck = Math.abs(deck.value.x - prevDeckBase) + Math.abs(deck.value.z - prevDeckCover) * 200
@@ -570,7 +571,10 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
     camDelta.value.subVectors(camPos.value, prevPos)
     driftDelta.value.subVectors(drift.value, prevDrift)
     historyValid.value = jump ? 0 : 1
-    historyBlend.value = steady ? 0.16 : rotDot > 0.996 ? 0.28 : 0.45
+    // Each steady tile sees one new ray every *two* frames. Advance
+    // its sample sequence once per pair to avoid a repeating 4-tile beat.
+    jitter.value = ((steady ? frameIndex >> 1 : frameIndex) * 0.61803398875) % 1
+    historyBlend.value = steady ? 0.12 : rotDot > 0.996 ? 0.28 : 0.45
     halfRate.value = steady ? 1 : 0
     prevCloudTex.value = skyRead.texture
 
@@ -627,6 +631,9 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
     syncCamera(camera)
     clipPlanes.value.set(camera.near, camera.far)
     sceneDepthTex.value = depthTex
+    // This pass is clipped to terrain depth and has no history buffer.
+    // Use spatial dither only, otherwise the grain sparkles on every ridge.
+    jitter.value = 0
 
     const prevTarget = renderer.getRenderTarget()
     const prevClear = renderer.autoClear

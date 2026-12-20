@@ -215,6 +215,7 @@ export function createPipeline(
     camera: T.PerspectiveCamera,
     cockpit: boolean,
     onPhase?: (name: GpuPass) => void,
+    still = false,
   ) {
     direction.subVectors(sun.position, sun.target.position).normalize()
     snapSun(sun, direction, texel)
@@ -295,7 +296,7 @@ export function createPipeline(
 
       if (post && clouds) {
         onPhase?.('volumetrics')
-        clouds.volumetric.renderSky(renderer, camera, post.world.width, post.world.height)
+        clouds.volumetric.renderSky(renderer, camera, post.world.width, post.world.height, still)
       }
 
       if (prepareReflection) {

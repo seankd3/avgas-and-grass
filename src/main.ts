@@ -627,7 +627,7 @@ function timedRender() {
   }
   const active = gpuTimer.beginFrame()
   try {
-    pipeline.render(camera, mode === 'flight' && cockpit, active ? gpuTimer.phase : undefined)
+    pipeline.render(camera, mode === 'flight' && cockpit, active ? gpuTimer.phase : undefined, mode === 'home')
   } finally {
     if (active) gpuTimer.endFrame()
   }

@@ -142,9 +142,15 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
   // Only the sky accumulates subpixel samples. Where terrain clips the
   // ray, filter the fine 6.4 m curl voxels over about 2/3 of a step
   // (51 m at the 74 m reference stride). Keep the larger billows crisp.
+  // The frozen title has no future frames to average. Integrate a finer
+  // ray once, with a smaller offset inside each interval. Keep the ridge
+  // shader separate so it never sees the longer loop or the uniform.
+  const stillSamples = 5
+  const skySamples = uniform(1).setName('skySamples')
   const skySampling = vec3(1, -0.24, 0.84)
   const ridgeSampling = vec3(0.08, 0.16, 3)
-  const marchCumulus = Fn(([d, start, end, mu, horizon, limit, sampling]: [Vec3Node, FloatNode, FloatNode, FloatNode, Vec3Node, FloatNode, Vec3Node]) => {
+  const marchCumulus = (sky: boolean) => Fn(([d, start, end, mu, horizon, limit]: [Vec3Node, FloatNode, FloatNode, FloatNode, Vec3Node, FloatNode]) => {
+    const sampling = sky ? skySampling : ridgeSampling
     const scatter = vec3(0).toVar()
     const trans = float(1).toVar()
     If(deck.z.greaterThan(float(0.001)), () => {
@@ -152,13 +158,15 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
       // and sun terms once per ray, before the density loop.
       const marchEnd = min(end, limit).toVar()
       const spanLen = marchEnd.sub(start)
-      const steps = mix(float(12), float(28), smoothstep(float(660), float(6200), spanLen))
+      const intervals = mix(float(12), float(28), smoothstep(float(660), float(6200), spanLen))
+      const steps = sky ? intervals.mul(skySamples).toVar() : intervals
       const stride = spanLen.div(steps).toVar()
       const lod = log2(max(float(1), stride).div(74)).add(smoothstep(float(140), float(480), stride).mul(0.62)).toVar()
       const detailLod = max(float(0), lod.add(sampling.y)).toVar()
       const curlLod = clamp(lod.add(sampling.z), float(0), float(4)).toVar()
       const g = fract(ign(screenCoordinate.xy).add(jitter))
-      const j = float(0.5).add(sampling.x.mul(mix(float(0.38), float(0.8), smoothstep(float(590), float(1420), spanLen))).mul(g.sub(0.5))).toVar()
+      const jitterScale = sky ? skySamples.greaterThan(1).select(float(0.12), sampling.x) : sampling.x
+      const j = float(0.5).add(jitterScale.mul(mix(float(0.38), float(0.8), smoothstep(float(590), float(1420), spanLen))).mul(g.sub(0.5))).toVar()
       const eye = vec3(camPos.x.sub(drift.x), camPos.y.sub(deck.x), camPos.z.sub(drift.y)).toVar()
       // Dual-lobe silver lining: tight forward Henyey-Greenstein rim + warm wrap
       const silverLining = pow(mu, float(12)).mul(1.15).add(pow(mu, float(4)).mul(0.22)).toVar()
@@ -168,8 +176,9 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
       const sunlit = mix(vec3(1.42, 1.22, 1.01), vec3(2.46, 1.08, 0.58), highLight)
       const rimLight = mix(vec3(1.0, 0.78, 0.56), vec3(1.65, 0.62, 0.34), highLight)
 
-      Loop(28, ({ i }) => {
+      Loop(sky ? 28 * stillSamples : 28, ({ i }) => {
         const fi = i.toFloat()
+        if (sky) If(fi.greaterThanEqual(steps), () => { Break() })
         const nearT = start.add(fi.mul(stride))
         If(nearT.greaterThanEqual(marchEnd), () => { Break() })
         const width = min(stride, marchEnd.sub(nearT))
@@ -291,7 +300,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
   })
 
   // Combined stratus/cumulus march
-  const marchDeck = Fn(([eye, d, limit, mu, sunward, rim, sampling]: [Vec3Node, Vec3Node, FloatNode, FloatNode, FloatNode, FloatNode, Vec3Node]) => {
+  const marchDeck = (sky: boolean) => Fn(([eye, d, limit, mu, sunward, rim]: [Vec3Node, Vec3Node, FloatNode, FloatNode, FloatNode, FloatNode]) => {
     const base = deck.x
     const top = base.add(deck.y)
     const pad = rim.mul(1.8)
@@ -305,7 +314,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
       const broken = vec4(0, 0, 0, 1).toVar()
       If(min(limit, span.y).greaterThan(span.x), () => {
         const horizon = mix(vec3(0.68, 0.72, 0.76), vec3(1.0, 0.66, 0.37), float(0.35).add(mu.mul(0.65)))
-        broken.assign(marchCumulus(d, span.x, span.y, mu, horizon, limit, sampling))
+        broken.assign(marchCumulus(sky)(d, span.x, span.y, mu, horizon, limit))
       })
       cloud.assign(mix(broken, cloud, deck.w))
     })
@@ -384,7 +393,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
       const rim = wx.wxRim()
       const cloud = vec4(0, 0, 0, 1).toVar()
       If(hitSlab, () => {
-        cloud.assign(marchDeck(eye, d, float(26000), mu, sunward, rim, skySampling))
+        cloud.assign(marchDeck(true)(eye, d, float(26000), mu, sunward, rim))
       })
       const hazeCol = air.rgb.mul(vec3(0.75, 0.88, 1.08)).add(vec3(0.16, 0.115, 0.062).mul(sunward)).toVar()
       const aerial = wx.wxAerial(camPos.y, float(26000), d.y)
@@ -479,7 +488,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
           out.assign(vec4(max(vec3(0), sky.rgb.sub(mist)), transmission))
         })
         If(shared.lessThan(float(1)), () => {
-          const cloud = marchDeck(eye, d, limit, mu, sunward, rim, ridgeSampling)
+          const cloud = marchDeck(false)(eye, d, limit, mu, sunward, rim)
           const path = mix(bound.x, limit, cloud.a)
           const lowFull = wx.wxLowTau(eye, camPos.y, d, base, rim, path)
           const tau0 = low0.x.toVar()
@@ -573,7 +582,7 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
     shadow.render(renderer, camera)
   }
 
-  function renderSky(renderer: WebGPURenderer, camera: T.PerspectiveCamera, worldW: number, worldH: number) {
+  function renderSky(renderer: WebGPURenderer, camera: T.PerspectiveCamera, worldW: number, worldH: number, still = false) {
     skyValid = false
     if (disabled) {
       wx.uniforms.useCloudMap.value = 0
@@ -597,7 +606,8 @@ export function createVolumetricCloudsTSL(wx: WeatherTSL, disabled = false) {
     const dDeck = Math.abs(deck.value.x - prevDeckBase) + Math.abs(deck.value.z - prevDeckCover) * 200
     const dSnow = Math.abs(snow.value - prevSnow)
     const dSun = Math.abs(sun.value.y - prevSunY)
-    const jump = !hasHistory || prevPos.distanceTo(camPos.value) > 450 || dDeck > 80 || dSnow > 0.15 || dSun > 0.05
+    skySamples.value = still ? stillSamples : 1
+    const jump = still || !hasHistory || prevPos.distanceTo(camPos.value) > 450 || dDeck > 80 || dSnow > 0.15 || dSun > 0.05
     const rotDot = hasHistory ? camFwd.value.dot(prevFwd.value) : 0
     const steady = !jump && rotDot > 0.9994 && prevPos.distanceTo(camPos.value) < 6
 

@@ -1,7 +1,9 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { altitude, apron, bank, stripDistance, strips } from '../../land'
+import { altitude, apron, bank, random, stripDistance, strips } from '../../land'
+import { SkyClock } from '../../sky/clock'
 import { groundModels, species } from '../boughs'
+import { tile, tuft } from './atlas'
 import { capacity, groundPlots } from './cover'
 import { plant } from './groundGroups'
 import { stemHeight, stemMatrix } from './standForm'
@@ -24,6 +26,49 @@ it('keeps the same rooted lean and height when tree cards give way to branches',
     for (const matrix of [near, far])
       expect(new T.Vector3().applyMatrix4(matrix)).toEqual(new T.Vector3(17, y, 29))
   }
+})
+
+it('keeps both sides of a woodland grass tuft lit under the afternoon sun', () => {
+  const { cover } = groundModels()
+  const { sun } = new SkyClock(37.85)
+  // The widest angular spread occurs on the least stretched coarse sprays.
+  const basis = new T.Matrix3().getNormalMatrix(new T.Matrix4().makeScale(1.7, 1, 1.7))
+  for (const id of [plant.grass, plant.sedge, plant.blades]) {
+    const { normal, uv } = cover[id].attributes
+    let cards = 0
+    for (let i = 0; i < normal.count; i++) {
+      // The individual bent blades use a different atlas row.
+      if (uv.getY(i) > 0.5) continue
+      const n = new T.Vector3().fromBufferAttribute(normal, i).applyNormalMatrix(basis)
+      const overhead = sun.y * n.y
+      const lateral = Math.hypot(sun.x, sun.z) * Math.hypot(n.x, n.z)
+      // Bound the light for any random rotation of the tuft.
+      expect(overhead - lateral).toBeGreaterThan((overhead + lateral) * 0.5)
+      cards++
+    }
+    expect(cards).toBeGreaterThan(0)
+  }
+})
+
+it('breaks up the close grass contact line without thinning distant tips', () => {
+  function footprint(view: 'plot' | 'close') {
+    const roots = new Set<number>(), tips: number[] = []
+    let start = 0
+    const pen = {
+      beginPath() {}, fill() {},
+      moveTo(x: number, _y: number) { start = x },
+      quadraticCurveTo(_cx: number, _cy: number, x: number, y: number) {
+        if (y !== 512) tips.push(x, y)
+        else for (let i = Math.round(start); i < Math.round(x); i++) roots.add(i)
+      },
+    }
+    tuft(pen as CanvasRenderingContext2D, random(656 + tile.grass), false, view)
+    return { width: roots.size, tips }
+  }
+  const close = footprint('close'), distant = footprint('plot')
+  expect(close.width).toBeGreaterThan(distant.width * 0.3)
+  expect(close.width).toBeLessThan(distant.width * 0.7)
+  expect(close.tips).toEqual(distant.tips)
 })
 
 it('fills the ramp verge and lake margin within their original triangle budgets', () => {

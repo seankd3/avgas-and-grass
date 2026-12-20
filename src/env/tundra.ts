@@ -1,28 +1,56 @@
 import * as T from 'three'
-import { blend, clamp, random, smooth } from '../land'
+import { blend, random } from '../land'
 
 const size = 1024
-const at = (x: number, y: number) => (x & (size - 1)) + (y & (size - 1)) * size
+const mask = size - 1
+export const groundBytes = size * size * 4 * 2
 
 // A periodic cloud of fine particles. Keep large changes in colour and
 // drainage in world space so there's no distinctive patch in the repeat.
 function fines(rng: () => number) {
   const dust = new Float32Array(size * size)
-  for (let pitch = 32; pitch >= 2; pitch /= 2) {
-    const n = size / pitch
-    const grid = Float32Array.from({ length: n * n }, () => rng() - 0.5)
-    for (let y = 0; y < size; y++) {
-      const row = Math.floor(y / pitch) * n
-      const next = (row + n) % grid.length
-      const fy = smooth(0, pitch, y % pitch)
-      for (let x = 0; x < size; x++) {
-        const i = Math.floor(x / pitch), j = (i + 1) % n
-        const fx = smooth(0, pitch, x % pitch)
-        dust[y * size + x] += blend(
-          blend(grid[row + i], grid[row + j], fx),
-          blend(grid[next + i], grid[next + j], fx), fy,
-        )
-      }
+  // Expand each noise row once. The first row also closes the last band
+  // without advancing the random stream used for the litter and gravel.
+  const first = new Float64Array(size)
+  let top = new Float64Array(size)
+  let bottom = new Float64Array(size)
+
+  // Only the random samples and accumulated octaves round to float32.
+  function expand(out: Float64Array, weights: Float64Array) {
+    const pitch = weights.length
+    const start = Math.fround(rng() - 0.5)
+    let left = start
+    for (let x = 0; x < size; x += pitch) {
+      const right = x + pitch < size ? Math.fround(rng() - 0.5) : start
+      const delta = right - left
+      for (let j = 0; j < pitch; j++) out[x + j] = left + delta * weights[j]
+      left = right
+    }
+  }
+
+  function mix(row: number, a: Float64Array, b: Float64Array, weights: Float64Array) {
+    for (let j = 0; j < weights.length; j++, row += size) {
+      const fy = weights[j]
+      const other = 1 - fy
+      for (let x = 0; x < size; x++) dust[row + x] += a[x] * other + b[x] * fy
+    }
+  }
+
+  for (let pitch = 32; pitch >= 2; pitch >>= 1) {
+    const weights = new Float64Array(pitch)
+    for (let i = 0; i < pitch; i++) {
+      const t = i / pitch
+      weights[i] = t * t * (3 - 2 * t)
+    }
+    expand(top, weights)
+    first.set(top)
+    for (let y = 0; y < size; y += pitch) {
+      if (y + pitch < size) expand(bottom, weights)
+      else bottom.set(first)
+      mix(y * size, top, bottom, weights)
+      const swap = top
+      top = bottom
+      bottom = swap
     }
   }
   return dust
@@ -31,23 +59,44 @@ function fines(rng: () => number) {
 // Two 2 m squares. RG are signed height differences, B combines relief
 // with diffuse value and contact shade, A is warm/cool mineral or litter
 // tint. Linear mip filtering averages slopes and colour together.
-export function groundRelief() {
+export function groundPixels() {
   const rng = random(24921)
   const count = size * size
-  const data = new Uint8ClampedArray(8 * count)
+  const pixels = new Uint8ClampedArray(groundBytes)
   const height = new Float32Array(count)
   const dust = fines(rng)
-  for (const gravel of [false, true]) {
-    const start = gravel ? 4 * count : 0
-    const base = gravel ? 40 : 47
-    const gain = gravel ? 47 : 77
+
+  function fill(gravel: boolean, data: Uint8ClampedArray) {
+    const amplitude = gravel ? 0.16 : 0.37
+    const diffuse = gravel ? 34 : 65
+    const contrast = gravel ? 47 : 36
+    const hue = gravel ? 135 : 124
+    const tone = gravel ? 12 : 46
     for (let i = 0; i < count; i++) {
-      const k = start + 4 * i
+      const k = 4 * i
       const fleck = rng() - 0.5
       const fibre = dust[i] + fleck
-      height[i] = gravel ? fibre * 0.16 : fibre * 0.37
-      data[k + 2] = 126 + (gravel ? 34 * fibre + 47 * fleck : 65 * fibre + 36 * fleck)
-      data[k + 3] = gravel ? 135 - 12 * fibre : 124 - 46 * fibre
+      height[i] = fibre * amplitude
+      data[k + 2] = 126 + (diffuse * fibre + contrast * fleck)
+      data[k + 3] = hue - tone * fibre
+    }
+  }
+
+  function scatter(gravel: boolean, data: Uint8ClampedArray) {
+    function paint(index: number, shade: number, cover: number, value: number, tint: number, rise: number, rib: number) {
+      // A later chip can cover fines but cannot dig through a larger
+      // stone or cast its contact rim across an already raised face.
+      if (gravel && height[index] > 0.32 && height[index] > rise + 0.12) return
+      const k = index << 2
+      const shadow = data[k + 2] * shade
+      if (cover === 0) {
+        data[k + 2] = shadow
+        return
+      }
+      const dustVal = dust[index]
+      data[k + 2] = blend(shadow, value + 23 * dustVal + rib, cover)
+      data[k + 3] = blend(data[k + 3], tint, cover)
+      height[index] = blend(height[index], rise + 0.09 * dustVal, cover)
     }
 
     // Faceted crushed aggregate in a bed of fines, or tapered spruce
@@ -63,46 +112,81 @@ export function groundRelief() {
       const value = gravel ? 52 + 182 * rng() : 80 + 153 * rng()
       const tint = gravel ? 23 + 207 * rng() : 158 + 97 * rng()
       const rise = gravel ? 0.18 + length * (0.11 + rng() * 0.15) : needle ? 0.44 : 0.91
+      const invLen = 1 / length
+      const invWid = 1 / width
       const rx = Math.ceil(Math.abs(c) * length + Math.abs(s) * width + 1)
       const ry = Math.ceil(Math.abs(s) * length + Math.abs(c) * width + 1)
-      for (let v = -ry; v <= ry; v++) {
-        for (let u = -rx; u <= rx; u++) {
-          const a = (c * u + s * v) / length, b = (c * v - s * u) / width
+      const leaf = !gravel && !needle
+      const needleK = needle ? 0.31 : 0.91
+      // Outline and bevel are unchanged by a half turn. The split
+      // face on larger chips slopes in opposite directions about the centre.
+      for (let v = gravel ? 0 : -ry; v <= ry; v++) {
+        const yOff = ((y + v) & mask) * size
+        const sv = s * v
+        const cv = c * v
+        const opposite = ((y - v) & mask) * size
+        for (let u = gravel && v === 0 ? 0 : -rx; u <= rx; u++) {
+          const a = (c * u + sv) * invLen
+          const b = (cv - s * u) * invWid
+          const absB = Math.abs(b)
           const d = gravel
-            ? Math.max(Math.abs(a + skew * b), Math.abs(b), 0.71 * Math.abs(a - b), 0.77 * Math.abs(a + b))
-            : Math.max(Math.abs(a), Math.abs(b + skew * a * a) + a * a * (needle ? 0.31 : 0.91))
+            ? Math.max(Math.abs(a + skew * b), absB, 0.71 * Math.abs(a - b), 0.77 * Math.abs(a + b))
+            : Math.max(Math.abs(a), Math.abs(b + skew * a * a) + a * a * needleK)
           const edge = (1 - d) * width
           if (edge < -1) continue
-          const index = at(x + u, y + v)
-          const k = start + 4 * index
-          const cover = clamp(edge + 0.45)
-          const face = gravel ? Math.min(1, 2.1 * (1 - d)) : 1 - Math.abs(b) * 0.62
+          const shade = 1 - 0.39 * (1 + Math.min(edge, 0))
+          const cover = Math.max(0, Math.min(1, edge + 0.45))
+          const face = gravel ? Math.min(1, 2.1 * (1 - d)) : 1 - absB * 0.62
           // A raised midrib and a curled, scalloped edge on fallen birch leaves.
-          const leaf = !gravel && !needle
-          const rib = leaf && Math.abs(b) * width < 0.65 ? 38 : 0
+          const rib = leaf && absB * width < 0.65 ? 38 : 0
           const curl = leaf ? b * b * (0.47 + 0.17 * Math.sin(19 * a)) : 0
-          const shade = 1 - 0.39 * (1 - Math.abs(Math.min(0, edge)))
-          data[k + 2] = blend(data[k + 2] * shade, value * (0.78 + 0.32 * face) + 23 * dust[index] + rib, cover)
-          data[k + 3] = blend(data[k + 3], tint, cover)
-          height[index] = blend(height[index], rise * face + curl + rib * 0.009 + 0.09 * dust[index], cover)
+          const tone = value * (0.78 + 0.32 * face)
+          const lift = rise * face + curl + rib * 0.009
+          // Clip the highest crowns to a tilted plane before packing.
+          // This keeps their light-facing edges below pure white.
+          const tilt = gravel ? 0.48 * a + skew * b : 0
+          paint(yOff + ((x + u) & mask), shade, cover, tone, tint, gravel ? Math.min(lift, 1.65 + tilt) : lift, rib)
+          if (gravel && (u !== 0 || v !== 0)) paint(opposite + ((x - u) & mask), shade, cover, tone, tint, Math.min(lift, 1.65 - tilt), rib)
         }
       }
     }
+  }
 
+  function slopes(gravel: boolean, data: Uint8ClampedArray) {
+    const base = gravel ? 40 : 47
+    const gain = gravel ? 47 : 77
     for (let y = 0; y < size; y++) {
+      const row = y * size
+      const rowUp = ((y - 1) & mask) * size
+      const rowDn = ((y + 1) & mask) * size
       for (let x = 0; x < size; x++) {
-        const index = at(x, y)
-        const k = start + 4 * index
-        data[k] = 127.5 + 102 * (height[at(x - 1, y)] - height[at(x + 1, y)])
-        data[k + 1] = 127.5 + 102 * (height[at(x, y - 1)] - height[at(x, y + 1)])
+        const index = row + x
+        const k = index << 2
+        data[k] = 127.5 + 102 * (height[row + ((x - 1) & mask)] - height[row + ((x + 1) & mask)])
+        data[k + 1] = 127.5 + 102 * (height[rowUp + x] - height[rowDn + x])
         // Keep contact rims dark but lift even dark aggregate above the
         // fines. Reuse the slope pass and keep the mean near half grey.
         data[k + 2] = base + .52 * data[k + 2] + gain * height[index]
       }
     }
   }
-  const map = new T.DataArrayTexture(new Uint8Array(data.buffer), size, size, 2)
+
+  for (const gravel of [false, true]) {
+    const start = gravel ? 4 * count : 0
+    const layer = pixels.subarray(start, start + 4 * count)
+    fill(gravel, layer)
+    scatter(gravel, layer)
+    slopes(gravel, layer)
+  }
+  return new Uint8Array(pixels.buffer)
+}
+
+export function groundRelief(pixels = groundPixels()) {
+  const map = new T.DataArrayTexture(pixels, size, size, 2)
   map.wrapS = map.wrapT = T.RepeatWrapping
+  // From the seat the footprint runs far along the runway but is narrow
+  // across it. Preserve the cross-runway texture without a negative mip bias.
+  map.anisotropy = 8
   map.generateMipmaps = true
   map.minFilter = T.LinearMipmapLinearFilter
   map.magFilter = T.LinearFilter

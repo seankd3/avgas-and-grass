@@ -1,8 +1,11 @@
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
+import { createWeatherTSL, setSceneWeather } from '../tsl/atmosphere'
 import { aircraft } from '../aircraft'
-import { fairing } from './wing'
-import { liftStruts, section, span } from './planform'
+import { shadeJunctions } from './finish'
+import { fairing, wings } from './wing'
+import { hingeZ, liftStruts, section, span } from './planform'
+import type { Finishes } from '../cockpit/materials'
 import { Plane } from '../flight'
 import { readout } from '../systems'
 import { anchors } from '../player/anchors'
@@ -22,6 +25,60 @@ function canvasStub() {
     },
   })
 }
+
+it('joins both faces of the wing to the end ribs without gaps or buried end walls', () => {
+  canvasStub()
+  const body = new T.Group(), tape = new T.MeshStandardMaterial()
+  const paint = new T.MeshPhysicalMaterial(), metal = new T.MeshStandardMaterial()
+  try {
+    wings(body, new T.Group(), {
+      yellow: paint, rim: metal, metal, red: paint, seal: metal, glass: metal,
+    } as Finishes, tape)
+    const spar = Math.fround(hingeZ - 0.055)
+    for (const x of [-4.7, -0.56, 0.56, 4.7].map(Math.fround)) {
+      const edges: string[][] = [[], []]
+      for (const part of body.children) {
+        if (!(part instanceof T.Mesh) || part.material !== tape) continue
+        const g = part.geometry, p = g.attributes.position
+        for (let k = 0; k < g.index.count; k += 3) {
+          const face = [g.index.getX(k), g.index.getX(k + 1), g.index.getX(k + 2)]
+          const seam = face.filter(i => p.getX(i) === x && p.getZ(i) <= spar)
+          if (seam.length < 2 || seam.every(i => p.getZ(i) === spar)) continue
+          const other = face.find(i => p.getX(i) !== x)
+          // A wall at this station may close the exposed rib behind the spar only.
+          expect(other, `internal wall at ${x}`).toBeDefined()
+          // Adjacent faces share the exact indices, including normals and UVs.
+          edges[p.getX(other!) > x ? 1 : 0].push([g.id, ...seam.sort()].join())
+        }
+      }
+      expect(edges[0].length).toBeGreaterThan(0)
+      expect(edges[0].sort()).toEqual(edges[1].sort())
+    }
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('isolates paint by placement while keeping independently shaded parts in one batch', () => {
+  const root = new T.Group()
+  const paint = new T.MeshPhysicalMaterial({ envMap: new T.Texture() })
+  const surface = new T.PlaneGeometry(0.05, 0.05).rotateX(-Math.PI / 2)
+  const inside = new T.Mesh(surface, paint)
+  const outside = new T.Mesh(surface, paint)
+  const instances = new T.InstancedMesh(surface, paint, 2)
+  const cabin = new T.Mesh(surface, new T.MeshPhysicalMaterial({ envMap: new T.Texture() }))
+  inside.position.set(0.1, 0.15, 3.82)
+  outside.position.set(1.2, 0.15, 3.82)
+  root.add(inside, outside, instances, cabin)
+  shadeJunctions(root, paint)
+  expect(inside.material).toBe(outside.material)
+  expect(inside.material.vertexColors).toBe(true)
+  expect(inside.geometry.attributes.color.getX(0)).toBeLessThan(outside.geometry.attributes.color.getX(0))
+  expect(instances.material).toBe(paint)
+  expect(paint.vertexColors).toBe(false)
+  expect(cabin.material.vertexColors).toBe(false)
+  expect(surface.attributes.color).toBeUndefined()
+})
 
 // Colour submissions before frustum culling, excluding shadow proxies and hidden instances.
 function budget(root: T.Group) {
@@ -45,14 +102,39 @@ it('keeps the assembled Cub batched with reachable controls', () => {
   canvasStub()
   const bind = vi.spyOn(CockpitControls.prototype, 'bind')
   try {
-    const model = aircraft(new T.Scene())
+    const scene = new T.Scene()
+    const wx = createWeatherTSL(new T.Texture(), new T.Texture())
+    setSceneWeather(scene, wx)
+    const model = aircraft(scene)
+    const { leftHub, rightHub, tailHub } = wx.undercarriage
     const p = new Plane()
     const panel = readout()
     for (let i = 0; i < 2; i++) {
       model.pose(p, panel, 0, false, false)
       const cost = budget(model.root)
       console.log(p.wheels, cost)
-      expect(cost.calls).toBeLessThanOrEqual(51)
+      // The sky mask follows both sets of tyres without a decal draw.
+      const { radius, tailwheelRadius, track, mainAhead, tailBehind } = p.craft.gear
+      for (const [hub, x, z, r] of [
+        [leftHub, -track, -mainAhead, radius],
+        [rightHub, track, -mainAhead, radius],
+        [tailHub, 0, tailBehind, tailwheelRadius],
+      ] as const) {
+        expect(hub.value.x).toBeCloseTo(x, 6)
+        expect(hub.value.y + p.clearance).toBeCloseTo(r, 6)
+        expect(hub.value.z).toBeCloseTo(z, 6)
+        expect(hub.value.w).toBeCloseTo(r * r, 6)
+      }
+      // Check both deforming casings after the cabin material conversion.
+      let casings = 0
+      model.root.traverseVisible((part) => {
+        if (!(part instanceof T.Mesh) || part.geometry.attributes.position.usage !== T.StreamDrawUsage) return
+        expect(part.castShadow).toBe(true)
+        expect(part.material.shadowSide).toBe(T.FrontSide)
+        casings++
+      })
+      expect(casings).toBe(2)
+      expect(cost.calls).toBeLessThanOrEqual(50)
       expect(cost.triangles).toBeLessThan(p.wheels === 'Tundra' ? 165000 : 170000)
       p.swap()
     }
@@ -79,6 +161,33 @@ it('keeps the assembled Cub batched with reachable controls', () => {
     checkJuryBoots(model.root)
     checkDoors(model, p)
     checkReach(model, p, panel, bind.mock.calls)
+    // Heading, bank and unloading the struts move the hubs continuously.
+    // Crossing a speed or ground flag threshold must not disable them.
+    Object.assign(p, { speed: 8, ground: false, bank: 0.14, heading: 0.65 })
+    p.gearCompression[0] = 0
+    model.pose(p, panel, 0, true, false)
+    const axle = model.root.getObjectByName('Left axle')!
+    const rendered = axle.position.clone().applyQuaternion(model.root.quaternion)
+    const { x, y, z, w } = leftHub.value
+    expect(rendered.distanceTo(new T.Vector3(x, y, z))).toBeLessThan(1e-6)
+    expect(w).toBeGreaterThan(0)
+    // Between two physics ticks, compare the lit ground position with
+    // the axle actually drawn in world space, including suspension travel.
+    const end = model.root.quaternion.clone()
+    const start = end.clone().multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), 0.04))
+    const to = model.root.position.clone()
+    const from = to.clone().add(new T.Vector3(-0.1, 0.01, 0.25))
+    model.pose(p, panel, 0, true, false, root => {
+      root.position.lerpVectors(from, to, 0.4)
+      root.quaternion.slerpQuaternions(start, end, 0.4)
+    })
+    const projected = new T.Vector3().copy(leftHub.value).add(model.root.position)
+    expect(projected.distanceTo(axle.getWorldPosition(new T.Vector3()))).toBeLessThan(1e-6)
+    expect(model.root.position.distanceTo(to)).toBeGreaterThan(0.1)
+    expect(model.root.quaternion.angleTo(end)).toBeCloseTo(0.024, 6)
+    model.root.removeFromParent()
+    expect(leftHub.value.w).toBe(0)
+    wx.dispose()
   } finally {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -95,6 +204,38 @@ function checkSkin(root: T.Group) {
   }
   for (const s of [-1, 1]) {
     normalAt(new T.Vector3(s * 0.405, -0.08, 0.02), new T.Vector3(s, 0, 0))
+    // Look between the brace and post, just below the header bolts. Mirroring
+    // a one-sided plate used to leave the starboard fasteners hanging in air.
+    const normal = new T.Vector3(0, -0.028, 0.053).normalize()
+    const surface = new T.Vector3(s * 0.365, 0.968, -0.561)
+    const origin = root.localToWorld(surface.addScaledVector(normal, 0.012))
+    const direction = normal.clone().negate().transformDirection(root.matrixWorld)
+    const plate = new T.Raycaster(origin, direction, 0, 0.015).intersectObject(root)[0]
+    expect(plate, `header plate on side ${s}`).toBeDefined()
+    expect(plate.face!.normal.dot(normal)).toBeGreaterThan(0.99)
+    // Both halves of the top cowl reflect the same sky across the crown.
+    const overNose = root.localToWorld(new T.Vector3(s * 0.0005, 0.36, -1.46))
+    const down = new T.Vector3(0, -1, 0).transformDirection(root.matrixWorld)
+    const crown = new T.Raycaster(overNose, down, 0, 0.05).intersectObject(root)[0]
+    expect(Math.abs(crown.normal!.x)).toBeLessThan(0.001)
+    // The fin shades both tail roots, including the elevator after batching.
+    for (const z of [3.82, 4.18]) {
+      for (const x of [0.2, 0.9]) {
+        const origin = root.localToWorld(new T.Vector3(s * x, 0.3, z))
+        const hit = new T.Raycaster(origin, down, 0, 0.3).intersectObject(root)[0]
+        const skin = hit.object as T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial>
+        const color = skin.geometry.attributes.color
+        expect(skin.material.vertexColors).toBe(true)
+        expect(color.array).toBeInstanceOf(Uint8Array)
+        expect(color.normalized).toBe(true)
+        const { a, b, c } = hit.face!
+        for (const i of [a, b, c]) {
+          expect(color.getW(i)).toBe(1)
+          if (x < 0.3) expect(color.getX(i)).toBeLessThan(0.94)
+          else expect(color.getX(i)).toBeGreaterThan(0.94)
+        }
+      }
+    }
     for (const side of [-1, 1]) {
       const { y, z } = section(2.2, 0.36, side)
       normalAt(new T.Vector3(s * 2.2, y, z), new T.Vector3(0, side, 0))
@@ -240,6 +381,17 @@ function checkDoors(model: ReturnType<typeof aircraft>, p: Plane) {
   }
   const skinRef = probeHit(new T.Vector3(0.43, 0, 0), batches)
   expect(skinRef, 'lower door skin instance').toBeDefined()
+  // The door and the fixed fuselage share the livery batch. The old UV
+  // projection extended beyond the top of the map over the turtledeck.
+  const skin = skinRef!.object as T.BatchedMesh
+  const uv = skin.geometry.getAttribute('uv')
+  const bounds = new T.Box2(), point = new T.Vector2()
+  for (let i = 0; i < uv.count; i++) bounds.expandByPoint(point.set(uv.getX(i), uv.getY(i)))
+  expect(bounds.min.x).toBeGreaterThan(0)
+  expect(bounds.min.y).toBeGreaterThan(0)
+  expect(bounds.max.x).toBeLessThan(1)
+  expect(bounds.max.y).toBeLessThan(1)
+  expect(bounds.max.y).toBeGreaterThan(0.95)
   const nonSkinBatches = batches.filter((b) => b !== skinRef!.object)
   const doorParts = (
     [

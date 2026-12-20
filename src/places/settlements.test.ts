@@ -39,6 +39,41 @@ function batches(shell: Yard, near: Yard) {
   return { draws: root.children.length, windows }
 }
 
+it('keeps part rotations and packed finishes aligned across instanced trim', () => {
+  const yard = new Yard(strips[0], [])
+  const panel = new T.PlaneGeometry()
+  panel.setAttribute('color', new T.BufferAttribute(new Float32Array(4 * 3), 3))
+  yard.shape(0x8732ff, panel, 1, 0, 0, finish.ply)
+  const box = yard.box(0x222222, 3, 4, 5, 1, 2, 3)
+  const reference = new T.Object3D()
+  reference.position.set(3, 4, 5)
+  reference.scale.set(1, 2, 3)
+  for (const part of [box, reference]) {
+    part.quaternion.setFromAxisAngle(new T.Vector3(1, 0, 0), 0.43)
+    part.rotation.y = -0.67
+  }
+  reference.updateMatrix()
+  yard.shape(0x37781f, new T.PlaneGeometry(1, 1, 2), 2, 0, 0, finish.roof)
+
+  const root = new T.Group(), material = new T.MeshStandardMaterial()
+  yard.bake(root, material, material, false)
+  const [trim, panels] = root.children as [T.InstancedMesh, T.Mesh]
+  expect(trim.instanceMatrix.array).toEqual(new Float32Array(reference.matrix.elements))
+  const { color, finishId } = panels.geometry.attributes
+  expect(color.normalized).toBe(true)
+  expect(color.count).toBe(10)
+  const expected = new T.BufferAttribute(new Uint8Array(30), 3, true)
+  for (let i = 0; i < 10; i++) {
+    const tint = new T.Color(i < 4 ? 0x8732ff : 0x37781f)
+    expected.setXYZ(i, tint.r, tint.g, tint.b)
+    expect(finishId.getX(i)).toBe(i < 4 ? finish.ply : finish.roof)
+  }
+  expect(color.array).toEqual(expected.array)
+  trim.geometry.dispose()
+  panels.geometry.dispose()
+  material.dispose()
+})
+
 it('keeps the hangar including contact shadows at five batches', () => {
   const shell = new Yard(strips[0], []), near = new Yard(shell.s, shell.obstacles)
   hangar(shell, near)

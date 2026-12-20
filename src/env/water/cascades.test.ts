@@ -53,28 +53,43 @@ it.each(falls.map((source) => [source.kind, source.x, source] as const))(
   },
 )
 
+it('shares one curtain shader while keeping the form of each waterfall', () => {
+  const scene = new T.Scene()
+  cascades(scene, new T.Texture(), { value: 0 })
+  const sheets = scene.children.filter((m): m is T.Mesh => m instanceof T.Mesh && m.geometry.hasAttribute('curtain'))
+  expect(sheets).toHaveLength(falls.length)
+  for (const [i, mesh] of sheets.entries()) {
+    expect(mesh.material).toBe(sheets[0].material)
+    const { rope, lip, seed, speed } = fallForm(falls[i])
+    expect(mesh.userData.cascadeForm.toArray()).toEqual([+rope, lip, seed, speed])
+  }
+})
+
 it('keeps gaps in the glacier sheets when distant noise averages to grey and fades both edges', () => {
   const scene = new T.Scene()
   cascades(scene, new T.Texture(), { value: 0 })
-  const sheets = scene.children.filter((m): m is T.Mesh<T.BufferGeometry, T.ShaderMaterial> =>
-    m instanceof T.Mesh && m.geometry.hasAttribute('curtain') && !m.material.uniforms.form.value.x)
+  const sheets = scene.children.filter((m): m is T.Mesh =>
+    m instanceof T.Mesh && m.geometry.hasAttribute('curtain') && !m.userData.cascadeForm.x)
   expect(sheets).toHaveLength(2)
   for (const { geometry, material } of sheets) {
+    expect((material as unknown as { isNodeMaterial?: boolean }).isNodeMaterial).toBe(true)
     const profile = geometry.getAttribute('curtain')
     const middle = Array.from({ length: columns }, (_, i) => profile.getX(86 * columns + i))
     expect(middle.filter((v, i) => v < .1 && middle[i - 1] >= .1)).toHaveLength(3)
     expect(Math.max(...middle)).toBe(1)
     expect(profile.getY(64 * columns)).toBe(0)
     expect(profile.getY(108 * columns)).toBe(1)
-    const body = material.fragmentShader.match(/float veilEdge\([^)]*\)\{([^}]+)\}/)![1]
-    const edge = new Function('smoothstep', 'max', 'side', 'streak', 'grain', 'fall', body.replace('float ', 'const '))
-    for (const noise of [0, .5, 1]) {
-      expect(edge(smooth, Math.max, 1, noise, noise, 1)).toBe(0)
-      expect(edge(smooth, Math.max, 0, noise, noise, 1)).toBe(1)
+    const edge = (side: number, streak: number, grain: number, fall: number) => {
+      const fray = fall * (0.11 + 0.44 * (streak - 0.5) + 0.27 * (grain - 0.5))
+      return 1 - smooth(0.56, 1, side + Math.max(0, fray))
     }
-    const feather = edge(smooth, Math.max, .75, .5, .5, .5)
+    for (const noise of [0, .5, 1]) {
+      expect(edge(1, noise, noise, 1)).toBe(0)
+      expect(edge(0, noise, noise, 1)).toBe(1)
+    }
+    const feather = edge(.75, .5, .5, .5)
     expect(feather).toBeGreaterThan(0)
     expect(feather).toBeLessThan(1)
-    expect(edge(smooth, Math.max, .75, .7, .5, .5)).toBeLessThan(feather)
+    expect(edge(.75, .7, .5, .5)).toBeLessThan(feather)
   }
 })

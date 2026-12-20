@@ -94,6 +94,12 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     const warm = smooth(-0.12, 0, y) * smooth(0.34, 0.02, y)
     light.r += 0.32 * warm
     light.b *= 1 - 0.31 * warm
+    // Before sunrise and after sunset the unobstructed dome is still a
+    // broad source of blue light. Keep it out of the direct solar beam.
+    const twilight = smooth(-0.15, -0.035, y) * (1 - smooth(0, 0.135, y))
+    light.r += 0.21 * twilight
+    light.g += 0.44 * twilight
+    light.b += 0.67 * twilight
     // Thick decks scatter the incident field towards neutral grey.
     const neutral = 0.28 * light.r + 0.56 * light.g + 0.16 * light.b
     light.r = blend(light.r, neutral, 0.76 * cloud)

@@ -8,7 +8,7 @@ import {
   MeshLambertMaterial,
   PerspectiveCamera,
   type BufferGeometry,
-  type ShaderMaterial,
+  type Material,
 } from 'three'
 import { weather } from '../src/env/weather'
 import { glacialRiver } from '../src/env/river'
@@ -134,12 +134,12 @@ it('presents complete wet tiles to weather without a nested scene event', () => 
   water.attach(tile)
   sun.system.update(new PerspectiveCamera())
   scene.add(tile)
-  const surface = tile.children[0] as Mesh<BufferGeometry, ShaderMaterial>
-  expect(surface.material.customProgramCacheKey()).toContain('mist-water')
-  expect(tile.material.customProgramCacheKey()).toContain('wet-land')
+  const surface = tile.children[0] as Mesh
+  expect((surface.material as unknown as { isNodeMaterial?: boolean }).isNodeMaterial).toBe(true)
+  expect(scene.fogNode).toBeTruthy()
   expect(tile.children).toHaveLength(1)
   tile.geometry.dispose()
-  surface.material.dispose()
+  ;(surface.material as Material).dispose()
   tile.material.dispose()
   field.dispose()
 })

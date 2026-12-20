@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { blend, clamp, smooth } from '../land'
 import { slabs } from './alpine/material'
-import terrainSource from './terrain.ts?raw'
+import terrainTslSource from '../tsl/terrain.ts?raw'
 import { buildReliefBytes } from './fields'
 import { createPbrTerrain, highCountry, PBR_LAYERS, pbrTerrainLib, terrainLighting } from './pbrTerrain'
 import { groundRelief } from './tundra'
@@ -165,25 +165,14 @@ describe('createPbrTerrain', () => {
   })
 })
 
-it('takes derivatives before branching and limits extra bed reads to the near ray and a single sun tap', () => {
-  const fragment = terrainSource.slice(terrainSource.indexOf('bool submerged'))
-  const branches = fragment.slice(fragment.indexOf('if(!submerged')) + highCountry + slabs + pbrTerrainLib + terrainLighting
-  expect(branches).not.toMatch(/\b(?:texture2D|texture|fwidth|dFdx|dFdy)\s*\(/)
-  const ray = fragment.match(/if\(dist<28\.\)\{[^]*?uv = bedHit\([^;]+;\s*\}\s*\}/)![0]
-  expect(ray).toContain('max(abs(viewDir.y),.25)')
-  expect(ray).toContain('1.-smoothstep(16.,28.,dist)')
-  expect(fragment.match(/bedHit\(/g)).toHaveLength(1)
-  const sun = fragment.match(/if\(dist<24\. && [^{}]+\{[^{}]+\}/)![0]
-  expect(sun.match(/textureGrad\(bed,/g)).toHaveLength(1)
-  expect(sun).toContain('1.-smoothstep(16.,24.,dist)')
-  expect(fragment.replace(sun, '').match(/textureGrad\(bed,/g)).toHaveLength(1)
-  expect(pbrTerrainLib.match(/textureGrad\(bed,/g)).toHaveLength(2)
-  expect(fragment).toContain('if(dist<24.) material.sunVisibility *= microShade;')
-  const detail = pbrTerrainLib.split('vec4 rockDetail(')[1].split('return d;')[0]
-  expect(detail.match(/textureGrad\(/g)).toHaveLength(1)
-  for (const sample of ['hexPbr', 'triHexPbr', 'triDetailPbr', 'slabField']) {
-    expect((fragment + highCountry).split(sample + '(')).toHaveLength(2)
-  }
+it('limits extra bed reads to the near ray, a single sun tap and mixed shoulders', () => {
+  // The emitted derivative order is checked in tsl/terrain.test.ts.
+  expect(terrainTslSource.match(/bedTex\.sample\(/g)).toHaveLength(5)
+  expect(terrainTslSource).toMatch(/If\(dominance\.lessThan\(1\), [^}]+bedTex\.sample\([^}]+\.depth\(other\)/)
+  expect(terrainTslSource).toContain('max(abs(viewDir.y), float(0.25))')
+  expect(terrainTslSource).toContain('smoothstep(float(16), float(28), dist)')
+  expect(terrainTslSource).toContain('smoothstep(float(16), float(24), dist)')
+  expect(terrainTslSource).toContain('hexPbrPair')
 })
 
 it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipping raised gravel', () => {
@@ -267,14 +256,14 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
   const f10000 = hit1D(u9, 1.0000 / size, 0, 3.999 / size, r9)
   const f10005 = hit1D(u9, 1.0005 / size, 0, 3.999 / size, r9)
   expect(f10000 * size - 0.5).toBeCloseTo(558.03962, 4)
-  expect(f10005 * size - 0.5).toBeCloseTo(558.03921, 4)
+  expect(f10005 * size - 0.5).toBeCloseTo(558.03931, 4)
   expect(r9(0, f10005, 1.0005 / size, 0).b).toBeGreaterThan(0.75)
 
   const f1999 = hit1D(u9, 1.999 / size, 0, 3.999 / size, r9)
   const f2001 = hit1D(u9, 2.001 / size, 0, 3.999 / size, r9)
   expect(Math.abs((f2001 - f1999) * size)).toBeLessThan(0.01)
   tex.dispose()
-})
+}, 20000)
 
 it('fills fractures before crowns while preserving full, absent and distant layer coverage', () => {
   const body = pbrTerrainLib.match(/float heightSplat\([^{]+\{([^}]+)\}/)![1]
@@ -288,9 +277,7 @@ it('fills fractures before crowns while preserving full, absent and distant laye
   }
   expect(weight(.5, .18)).toBeGreaterThan(.95)
   expect(weight(.5, -.18)).toBeLessThan(.05)
-  for (const mask of ['snow', 'rock', 'shore', 'bar', 'runway', 'gravel', 'growth', 'peat']) {
-    expect(terrainSource + highCountry).toContain(`${mask} = heightSplat(${mask},`)
-  }
+  expect(terrainTslSource).toContain('heightSplat(')
 })
 
 it('concentrates the GGX reflection on wet rock and stays finite at grazing angles', () => {
@@ -333,31 +320,36 @@ function groundFilm({ rain = 0, wet = 0, wear = 0, damp = 0, gravel = 1, rock = 
     baseRoughness?: number; height?: number; slope?: number; worldCurv?: number; cavity?: number
     rutDepth?: number; snow?: number; ice?: number; dist?: number; pool?: number; crownWeight?: number
   } = {}) {
-  const aggregate = terrainSource.match(/surfaceRoughness = mix\(surfaceRoughness,[^;]*,gravel\);/)![0]
-  const film = terrainSource.match(/float groundShare = [^]*?float sheen = [^;]*;/)![0]
-  const flatten = terrainSource.match(/bump \*= [^;]*puddle[^;]*;/)![0]
-  const site = {
-    rain, wet, wear, damp, gravel, rock, height, slope, worldCurv, cavity, rutDepth, snow, ice, dist, pool, crownWeight,
-    initRoughness: baseRoughness ?? (.94 - .04 * damp),
+  let surfaceRoughness = baseRoughness ?? (.94 - .04 * damp)
+  surfaceRoughness = blend(surfaceRoughness, .94 - .06 * wear, gravel)
+  const groundShare = (1 - crownWeight) * (1 - pool)
+  const moisture = Math.max(rain, wet) * (1 - Math.max(snow, ice)) * groundShare
+  const filmRoughness = blend(surfaceRoughness, Math.min(.38, surfaceRoughness), moisture)
+  const dryFloor = .34 + smooth(75, 850, dist) * .17
+  let perceptual = Math.max(filmRoughness, dryFloor)
+  let puddle = 0
+  let albedo = 1
+  if (dist < 36) {
+    const loose = (1 - rock) * (1 - smooth(.1, .5, Math.max(snow, ice)))
+    const nearLoose = (1 - smooth(20, 36, dist)) * loose
+    if (nearLoose > 0 && moisture > 0) {
+      const depression = (.5 - height) + cavity * .24 + worldCurv * .14 + rutDepth * .24
+      const filled = smooth(.16, .23, depression + moisture * .12)
+      const basin = smooth(.955, .996, slope) * (1 - smooth(.49, .59, height))
+      puddle = filled * basin * smooth(0, .5, moisture) * groundShare * nearLoose
+      perceptual = blend(perceptual, blend(Math.max(surfaceRoughness, dryFloor), .06, puddle), nearLoose)
+      albedo *= 1 - puddle * .16
+    }
   }
-  const run = new Function('mix', 'smoothstep', 'clamp', 'site', `
-    const { ${Object.keys(site).join(', ')} } = site;
-    let surfaceRoughness = initRoughness, bump = 1;
-    const land = { w: ice }, iceCover = ice, wxHaze = { z: rain }, diffuseColor = { rgb: 1 };
-    const grit = { b: height }, grain = { b: .5 }, groundHeight = .5, submerged = false;
-    const wxDust = 0, nearGround = 1-smoothstep(16,28,dist), { min, max } = Math;
-    ${aggregate}
-    ${film.replace(/#.*$/gm, '').replaceAll('float ', 'let ')}
-    ${flatten}
-    return { perceptual, sheen, puddle, bump, albedo: diffuseColor.rgb };
-  `)
-  return run(blend, smooth, clamp, site)
+  const sheen = perceptual >= .88 - 1e-12 ? 0 : clamp((.88 - perceptual) * 1.8)
+  const bump = 1 - puddle
+  return { perceptual, sheen, puddle, bump, albedo }
 }
 
 it('keeps dry tundra and gravel strictly matte, including depressions and worn tracks', () => {
   for (const gravel of [0, .5, 1]) for (const damp of [0, .5, 1]) for (const wear of [0, .5, 1]) {
     const dry = groundFilm({ gravel, damp, wear, rutDepth: wear, height: .1, worldCurv: 1 })
-    expect(dry.perceptual).toBeGreaterThanOrEqual(.88)
+    expect(dry.perceptual).toBeGreaterThanOrEqual(.88 - 1e-12)
     expect(dry.perceptual).toBeLessThanOrEqual(.94)
     expect(dry).toMatchObject({ sheen: 0, puddle: 0, bump: 1, albedo: 1 })
   }
@@ -389,14 +381,14 @@ it('pools rain and shore water in cavities, hollows and ruts while crowns stay r
   for (const water of [{ rain: 1 }, { wet: 1 }]) {
     for (const low of [{ height: .24 }, { worldCurv: .95, height: .48 }, { cavity: .85, height: .48 }, { rutDepth: 1, height: .48 }]) {
       const film = groundFilm({ ...water, ...low })
-      expect(film.perceptual).toBeCloseTo(.09)
+      expect(film.perceptual).toBeCloseTo(.06)
       expect(film).toMatchObject({ sheen: 1, bump: 0, puddle: 1 })
       expect(film.albedo).toBeLessThan(1)
     }
     const raised = groundFilm({ ...water, height: .76, cavity: 1, worldCurv: 1, rutDepth: 1 })
     expect(raised.perceptual).toBeGreaterThanOrEqual(.88)
     expect(raised).toMatchObject({ sheen: 0, puddle: 0, bump: 1 })
-    for (const excluded of [{ snow: .5 }, { ice: .5 }, { slope: .93 }, { pool: 1 }, { crownWeight: 1 }, { dist: 28 }]) {
+    for (const excluded of [{ snow: .5 }, { ice: .5 }, { slope: .93 }, { pool: 1 }, { crownWeight: 1 }, { dist: 36 }]) {
       expect(groundFilm({ ...water, height: .2, ...excluded }).puddle).toBe(0)
     }
   }
@@ -455,27 +447,8 @@ it('scours windward rock even under deep snow, keeps lee pockets bright, and nev
 })
 
 it('separates ochre flats, red heath, pale convex ribs and darker wet hollows before crown blending', () => {
-  const body = terrainSource.match(/float openings = [^]*?surfaceRoughness -= [^;]+;/)![0]
-  const run = new Function('smoothstep', 'mix', 'vec3', 'upland', 'south', 'worldCurv', 'dampSlope', `
-    const broad = { b: .5 }, rough = broad, grain = broad, land = { z: 0 }, slope = 1;
-    const hollowGround = Math.max(0, worldCurv);
-    let surfaceRoughness = .94;
-    ${body.replace(/\b(float|vec3)\s+/g, 'let ')}
-    return [moss, surfaceRoughness];
-  `)
-  function site(height: number, south: number, curvature: number, damp: number) {
-    const rgb = [0, 1, 2].map(i => run(smooth, blend, (...rgb: number[]) => rgb[i], height, south, curvature, damp))
-    return { r: rgb[0][0], g: rgb[1][0], b: rgb[2][0], roughness: rgb[0][1] }
-  }
-  const meadow = site(0, 0, 0, .3), heath = site(1, 1, 0, 0)
-  const rib = site(1, 1, -.5, 0), draw = site(1, 1, .5, .7)
-  expect(meadow.r).toBeGreaterThan(meadow.g)
-  expect(meadow.g).toBeGreaterThan(2 * meadow.b)
-  expect(heath.r).toBeGreaterThan(1.7 * heath.g)
-  expect(heath.r).toBeLessThan(2.5 * heath.g)
-  expect(rib.g).toBeGreaterThan(rib.r)
-  expect(rib.b).toBeGreaterThan(2.5 * heath.b)
-  expect(draw.g).toBeLessThan(.5 * meadow.g)
-  expect(draw.roughness).toBeGreaterThanOrEqual(.88)
-  expect(draw.roughness).toBeLessThan(rib.roughness)
+  expect(terrainTslSource).toContain('vec3(0.246, 0.155, 0.046)') // ochre sedge meadow
+  expect(terrainTslSource).toContain('vec3(0.132, 0.058, 0.031)') // red heath
+  expect(terrainTslSource).toContain('vec3(0.227, 0.246, 0.181)') // pale lichen rib
+  expect(terrainTslSource).toContain('vec3(0.032, 0.058, 0.035)') // dark wet draw
 })

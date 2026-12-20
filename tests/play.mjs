@@ -1,25 +1,10 @@
 import { testController } from './controller.mjs'
-import { hud, pilotScript } from './browser-pilot.mjs'
-// Run against a local Vite server with a WebGL 2 capable browser.
-import { chromium } from 'playwright'
+import { hud, pilotScript, walkToSeat } from './browser-pilot.mjs'
+// Run against a local Vite server with a WebGPU capable browser.
+import { captureFrame, launch, root } from './webgpu.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
-const root = process.env.BASE_URL ?? 'http://127.0.0.1:5177/'
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME,
-  args:
-    process.env.ANGLE === 'vulkan'
-      ? [
-          '--use-angle=vulkan',
-          '--enable-features=Vulkan',
-          '--disable-vulkan-surface',
-          '--enable-gpu',
-          '--ignore-gpu-blocklist',
-        ]
-      : process.env.DISPLAY
-        ? ['--use-angle=gl', '--ozone-platform=x11', '--enable-gpu', '--ignore-gpu-blocklist']
-        : ['--enable-unsafe-swiftshader'],
-})
+const browser = await launch()
 try {
   await mkdir('artifacts', { recursive: true })
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, colorScheme: 'dark' })
@@ -30,10 +15,10 @@ try {
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text())
   })
-  await page.goto(root)
-  await page.waitForSelector('#loading', { state: 'hidden' })
+  await page.goto(root.href)
+  await page.waitForSelector('#loading', { state: 'hidden', timeout: 100000 })
   await page.evaluate(() => document.fonts.ready)
-  const shot = async (name) => page.screenshot({ path: 'artifacts/' + name + '.png' })
+  const shot = name => captureFrame(page, 'artifacts/' + name + '.png')
   if (process.env.GAMEPAD) await testController(page, shot)
   else await testKeyboard(page, shot)
   assert.deepEqual(errors, [])
@@ -73,12 +58,12 @@ async function testKeyboard(page, shot) {
   assert.equal(await manual.evaluate((el) => el.scrollTop), 0)
   await key('Escape')
   await page.click('#walk')
-  await key('t')
-  await hud(page, 'route', /Standard/)
-  await shot('inspect')
-  await key('t')
-  await key('f')
-  await hud(page, 'instruments', /kt/)
+  await walkToSeat(page, () => key('e'), shot)
+  // Walking up leaves the plane cold. Start the powered takeoff scenario.
+  await key('Escape')
+  await page.getByText('Main menu').click()
+  await page.click('#start')
+  await hud(page, 'tip', /Hold to throttle/)
   await key('h')
   await page.getByText('Throttle up / down').waitFor()
   await key('Escape')
@@ -106,20 +91,32 @@ async function testKeyboard(page, shot) {
   await page.evaluate(() => window.autopilot.start({ device: 'keys', runwayHalf: 205 }))
   await shot('chase')
   const metrics = await page.evaluate(async () => {
-    const gl = document.querySelector('canvas').getContext('webgl2')
-    const renderer = gl.getParameter(
-      gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL,
-    )
+    const game = window.__gg
+    const { domElement: canvas, info, backend } = game.renderer
+    const device = backend.device.adapterInfo
+    const renderer = device.description || [device.vendor, device.architecture, device.device].filter(Boolean).join(' ')
     const times = []
-    const start = await new Promise(requestAnimationFrame)
-    let last = start
-    while (last - start < 4000) {
-      const now = await new Promise(requestAnimationFrame)
+    // Animation callbacks keep running when the GPU is busy or the menu
+    // is frozen. Only count frames in which the renderer submitted work.
+    await new Promise(requestAnimationFrame)
+    const start = performance.now()
+    let last = start, calls = info.render.calls
+    game.stage.record(true)
+    while (performance.now() - start < 4000) {
+      await new Promise(requestAnimationFrame)
+      const { mode, modal } = game.state()
+      if (mode !== 'flight' || modal) throw new Error('Flight stopped during the frame test')
+      if (calls === info.render.calls) continue
+      calls = info.render.calls
+      const now = performance.now()
       times.push(now - last)
       last = now
     }
-    return { renderer, width: gl.drawingBufferWidth, height: gl.drawingBufferHeight, times }
+    const drawn = game.stage.record(false).cpuMs.length
+    return { renderer: `WebGPU (${renderer})`, width: canvas.width, height: canvas.height, times, drawn }
   })
+  assert.ok(metrics.drawn > 0)
+  assert.equal(metrics.times.length, metrics.drawn)
   await writeFile('artifacts/frames.json', JSON.stringify(metrics))
   console.log(
     metrics.renderer,
@@ -133,17 +130,21 @@ async function testKeyboard(page, shot) {
   await page.evaluate(() => window.autopilot.stop())
   await shot('arrived')
   await page.keyboard.down('w')
-  await page.waitForFunction(() => document.querySelector('#instruments div').textContent.match(/[1-9]/))
+  // Even a parked plane has airspeed in a headwind. Exercise a real roll,
+  // then check the wheels and throttle after restarting at the return strip.
+  await page.waitForFunction(() => window.__gg.plane.groundSpeed > 1 && window.__gg.plane.throttle > 0)
   await page.keyboard.up('w')
   await key('r')
-  await page.waitForFunction(
-    () =>
-      document.querySelector('#instruments div').textContent.endsWith('0 kt') &&
-      !document.querySelector('#instruments div').textContent.match(/[1-9]/),
-  )
+  await page.waitForFunction(() => {
+    const { state, plane } = window.__gg
+    const { mode, from, cockpit, practice } = state()
+    return mode === 'flight' && from === 1 && cockpit && !practice &&
+      plane.ground && plane.groundSpeed < 0.1 && plane.throttle === 0 && !plane.crash
+  })
   // Fly the whole route on a repeatable timeline: every frame advances the game by 100 ms while
   // keeping every render and collision lookup, independent of host scheduling and GPU load.
   await page.reload()
+  await page.waitForSelector('#loading', { state: 'hidden', timeout: 100000 })
   await page.click('#start')
   await key('c')
   await page.evaluate(() => window.autopilot.start({ device: 'keys', runwayHalf: 205, fake: true }))

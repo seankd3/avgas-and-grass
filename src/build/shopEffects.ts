@@ -1,5 +1,6 @@
 // Portable cords follow the terrain between the real machine positions. Moving
 // workpieces are separate from the shared, static 1997 machine castings.
+import { Lamp } from '../tsl/localLights'
 import * as T from 'three'
 import type { Plant } from './plant'
 import { feedRate, manual, stage, type Station } from './power'
@@ -218,7 +219,7 @@ export function shopEffects(
   >()
   // One constant PointLight mounted before scene.add(group) so createPipeline's shareLight
   // registers it on every pass once and NUM_POINT_LIGHTS never changes at runtime.
-  const arcLight = new T.PointLight(0xd8f0ff, 0, 4.5, 2)
+  const arcLight = new Lamp(0xd8f0ff, 0, 4.5, 2)
   group.add(arcLight)
   scene.add(group)
   let arcTime = 0

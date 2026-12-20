@@ -1,13 +1,15 @@
 import * as T from 'three'
 import type { Stem } from './plant'
 
+export const sprayRange = 168
+
 // Pack yaw into the unused fractional part of the species index. Eight
 // exceeds a full turn, so rounding to Float32 cannot change the species.
 export function crownColor(color: T.Color, { id, angle, tint }: Stem) {
   return color.setRGB(id + angle / 8, tint.r, tint.g)
 }
 
-// A central impostor and three inclined sprays, all in one instance. The
+// A central impostor and three branch projections in one instance. The
 // normal stores the local bearing of each spray. Keep the unit plane bounds
 // so changing the crown never changes the stand's culling or draw budget.
 export function crownGeometry() {
@@ -33,43 +35,45 @@ export function crownGeometry() {
   return geometry.setIndex(indices)
 }
 
-export const sideUV = /* glsl */ `
-  vec2 sideUV(float id, float face, vec2 uv) {
-    vec2 p=vec2(128.*id+16.+96.*uv.x,256.*face+32.+192.*(1.-uv.y));
-    return vec2(p.x/2048.,1.-p.y/1152.);
+// Only the first quad survives beyond sprayRange. Give that prefix a fixed
+// view of the same buffers. Three keeps references to drawRange across draws,
+// so changing the shared geometry's count would also change other stands.
+export function crownRanges(cards: T.BufferGeometry) {
+  const single = new T.BufferGeometry().setIndex(cards.index)
+  for (const [name, attribute] of Object.entries(cards.attributes)) single.setAttribute(name, attribute)
+  single.setDrawRange(0, 6)
+  const release = () => {
+    cards.removeEventListener('dispose', release)
+    single.dispose()
   }
-`
+  cards.addEventListener('dispose', release)
 
-// Each atlas cell has a transparent eighth on every side. Stop before the
-// coarser mip's bilinear footprint can cross that gutter. At this point the
-// whole crown is only three texels wide. Fade coverage, never the RGB.
-export const crownSampling = /* glsl */ `
-  ${sideUV}
-  vec4 crown(sampler2D atlas, vec2 uv) {
-    vec2 footprint = fwidth(uv) * vec2(2048.,1152.);
-    float lod = min(5., log2(max(1., 1.34 * max(footprint.x,footprint.y))));
-    return textureLod(atlas, uv, lod);
+  const eye = new T.Vector3()
+  return (mesh: T.InstancedMesh) => {
+    mesh.onBeforeRender = (_renderer, _scene, camera) => {
+      // Use this pass's eye (including the water mirror) and the current
+      // sphere after streaming or pool reuse. Pad for Float32 rounding.
+      const bounds = mesh.boundingSphere
+      eye.setFromMatrixPosition(camera.matrixWorld)
+      mesh.geometry = bounds && eye.distanceToSquared(bounds.center) > (bounds.radius + sprayRange + 1) ** 2
+        ? single : cards
+    }
+    // Scene teardown and asynchronous precompilation see the buffer owner.
+    mesh.onAfterRender = () => { mesh.geometry = cards }
   }
-  vec4 foliage(vec4 texel, float visibility) {
-    // Mips contain area averages. Preserve thin branches instead of
-    // steepening them into a threshold as the sample footprint moves.
-    float coverage = min(1.,texel.a * (1.35 - .35*texel.a)) * visibility;
-    if (coverage < .03) discard;
-    return vec4(texel.rgb / max(.23,texel.a), coverage);
-  }
-`
+}
 
-// Fresh wet snow on vegetation, staged for the weather pass to use in place
-// of its luminance frost. Snow settles on the pale grey-green upper faces
-// of conifer fans, which both crown atlases and the near boughs encode as
-// value. Darker inner needles and drooping tips stay dark. Warm bark, autumn
-// leaves and seed heads shed it, so trunks and birch crowns barely change.
-// Linear input and output, before lighting. Coverage is never touched.
-export const foliageSnow = /* glsl */ `
-  vec3 foliageSnow(vec3 color, float snow) {
-    float value = dot(color, vec3(.25,.65,.1));
-    float warm = (color.r - color.b) / max(value, 1e-4);
-    float shelf = smoothstep(.045, .085, value) * (1. - smoothstep(.35, .8, warm));
-    return mix(color * (1. - .22*snow), vec3(.8,.85,.9), snow * shelf);
-  }
-`
+// Four side views, a square top and a trunk-free branch layer. Both
+// budgets share normalized UVs. Each cell starts on a block boundary at
+// the coarsest allowed mip and keeps half a texel clear on all sides.
+export const crownWidth = 96, crownHeight = 192, gutter = 8
+export const stride = crownWidth + 2 * gutter, row = crownHeight + 2 * gutter
+export const topRow = 4 * row, sprayRow = topRow + stride
+export const atlasWidth = 16 * stride, atlasHeight = sprayRow + row
+
+// Opposite hardwood sides are exact reflections. Fit the two distinct
+// views of four trees into their old 448 × 832 region. Three stand upright
+// on the left and five are transposed on the right. Both pitches remain
+// multiples of 16, with the same eight-texel guard at every edge.
+export const leafWidth = 144, leafHeight = 256
+export const leafStride = leafWidth + 2 * gutter, leafRow = leafHeight + 2 * gutter

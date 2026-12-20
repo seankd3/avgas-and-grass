@@ -50,15 +50,29 @@ export function transition(parent: BufferGeometry, child: BufferGeometry) {
     const i = x >> 1, j = z >> 1
     const a = j * row + i
     let lo = a, hi = a + (x & 1) + (z & 1) * row
-    // connectCrests can flip the diagonal across an arête.
-    if ((x & 1) && (z & 1) && indices.getX((j * cells + i) * 6 + 2) === a + 1) {
-      lo = a + 1
-      hi = a + row
+    // A spare skirt slot may instead hold an interior cell centre.
+    // Its target lies on the diagonal of the coarser triangle. Both
+    // endpoints already have their exact targets in the main lattice.
+    const centre = k >= row * row && !Number.isInteger(x)
+    if (centre) {
+      const d = (Math.floor(z) % cells) * row + (Math.floor(x) % cells)
+      const flipped = indices.getX((j * cells + i) * 6 + 2) === a + 1
+      lo = d + (flipped ? 1 : 0)
+      hi = d + row + (flipped ? 0 : 1)
+    } else if ((x & 1) && (z & 1)) {
+      const edge = indices.getX((j * cells + i) * 6 + 2)
+      if (edge >= row * row) lo = hi = edge
+      else if (edge === a + 1) {
+        lo = a + 1
+        hi = a + row
+      }
     }
-    const skirt = k < row * row ? 0 : step * 2.5
-    const height = (coarse.getY(lo) + coarse.getY(hi)) * 0.5
+    const skirt = k < row * row || centre ? 0 : step * 2.5
+    const height = centre
+      ? (target[4 * lo] + target[4 * hi]) * 0.5
+      : (coarse.getY(lo) + coarse.getY(hi)) * 0.5
     // Keep water beds, bank geometry and lowland vegetation anchored.
-    const fade = smooth(70, 260, Math.min(pos.getY(k) + skirt, height))
+    const fade = centre ? 1 : smooth(70, 260, Math.min(pos.getY(k) + skirt, height))
     const base = 4 * k
     source[base] = pos.getY(k)
     target[base] = source[base] + fade * (height - skirt - source[base])
@@ -70,7 +84,9 @@ export function transition(parent: BufferGeometry, child: BufferGeometry) {
     for (let c = 0; c < 3; ++c) {
       const t = base + c + 1
       source[t] = normal.getComponent(k, c)
-      const average = (face.getComponent(lo, c) + face.getComponent(hi, c)) * 0.5
+      const average = centre
+        ? (target[4 * lo + c + 1] + target[4 * hi + c + 1]) * 0.5
+        : (face.getComponent(lo, c) + face.getComponent(hi, c)) * 0.5
       target[t] = source[t] + fade * (average - source[t])
       if (fade > 0 && target[t] !== source[t]) active = true
     }

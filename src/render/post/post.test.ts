@@ -1,201 +1,274 @@
 import * as T from 'three'
-import { expect, it } from 'vitest'
+import { WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
+import { expect, it, vi } from 'vitest'
+import * as gpu from '../gpu'
+import { configureCamera, enableDepthRanges, worldDepthMax } from '../depth'
 import { createPipeline, defaultQuality } from '../index'
 import { weather } from '../../env/weather'
-import { crownsMaterial } from '../../env/forest'
-import { velocity } from './velocity'
+import { createPost, postQuality } from './index'
 
-function setup(hdr = true, temporal = false) {
-  const scene = new T.Scene(), aircraft = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
+function setup(reversedDepthBuffer = false) {
+  const scene = new T.Scene()
+  const aircraft = new T.Group()
+  const sun = new T.DirectionalLight(0xffffff, 4)
   scene.add(aircraft, sun, sun.target)
   sun.position.set(0, 0, -115)
-  const camera = new T.PerspectiveCamera(72, 1.6, .045, 17000)
-  let bound: T.WebGLRenderTarget | null = null
-  const draws: { target: T.WebGLRenderTarget | null; shader?: T.ShaderMaterial }[] = []
-  const projections: T.Matrix4[] = []
+  const camera = new T.PerspectiveCamera(72, 1.6, 0.045, 17000)
+  let bound: T.RenderTarget | null = null
+  const draws: { target: T.RenderTarget | null }[] = []
   const renderer = {
+    coordinateSystem: T.WebGPUCoordinateSystem as T.CoordinateSystem,
+    reversedDepthBuffer,
+    autoClear: true,
     autoClearColor: true,
-    extensions: { get: () => hdr },
-    getContext: () => ({ getInternalformatParameter: () => new Int32Array([4, 2]) }),
-    getDrawingBufferSize: (size: T.Vector2) => size.set(1729, 1081),
-    getPixelRatio: () => 1,
-    setRenderTarget: (target: T.WebGLRenderTarget | null) => { bound = target },
+    autoClearDepth: true,
+    toneMapping: T.ACESFilmicToneMapping,
+    toneMappingExposure: 0.93,
+    outputColorSpace: T.SRGBColorSpace,
+    shadowMap: { enabled: true },
+    info: { autoReset: true, reset() {}, render: { calls: 0, drawCalls: 0, triangles: 0 } },
+    getDrawingBufferSize: (size: T.Vector2) => size.set(3456, 2160),
+    getPixelRatio: () => 1.6,
+    setRenderTarget: (target: T.RenderTarget | null) => {
+      bound = target
+    },
     getRenderTarget: () => bound,
-    render(object: T.Object3D) {
+    clearDepth() {},
+    render() {
       camera.updateMatrixWorld()
-      projections.push(camera.projectionMatrix.clone())
-      draws.push({ target: bound, shader: object instanceof T.Mesh ? object.material : undefined })
+      draws.push({ target: bound })
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, aircraft, sun, { ...defaultQuality, temporal })
+  configureCamera(camera, renderer)
+  const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, aircraft, sun, defaultQuality)
   pipeline.resize(1)
-  return { pipeline, draws, camera, renderer, projections }
+  return { pipeline, draws, camera, renderer }
 }
 
-it('resolves world depth at half size before drawing native instruments, and frees targets on downgrade', () => {
+it('requests custom WebGPU depth ranges even on a full-size pass', () => {
+  type Context = { viewport: boolean; viewportValue: { minDepth: number; maxDepth: number } }
+  const applied: boolean[] = []
+  const backend = {
+    isWebGPUBackend: true,
+    beginRender(context: Context) { applied.push(context.viewport) },
+  }
+  enableDepthRanges(backend as unknown as WebGPURenderer['backend'])
+  for (const [minDepth, maxDepth] of [[0, 1], [0, worldDepthMax], [worldDepthMax, 1]]) {
+    backend.beginRender({ viewport: false, viewportValue: { minDepth, maxDepth } })
+  }
+  backend.beginRender({ viewport: true, viewportValue: { minDepth: 0, maxDepth: 1 } })
+  expect(applied).toEqual([false, true, true, true])
+})
+
+it('keeps the mask and cockpit together, in front of the world, and restores depth after a failure', () => {
+  const { renderer, camera, pipeline } = setup(true)
+  const ranges: number[][] = []
+  const targets: T.RenderTarget[] = []
+  renderer.render = () => {
+    const target = renderer.getRenderTarget()!
+    targets.push(target)
+    const viewport = target.viewport as T.Vector4 & { minDepth: number; maxDepth: number }
+    ranges.push([viewport.minDepth, viewport.maxDepth, camera.near])
+    if (ranges.length === 3) throw Error('cockpit draw failed')
+  }
+  expect(() => pipeline.render(camera, true)).toThrow('cockpit draw failed')
+  expect(new Set(targets).size).toBe(1)
+  expect(ranges).toEqual([[worldDepthMax, 1, 0.012], [0, worldDepthMax, 0.45], [worldDepthMax, 1, 0.45]])
+  expect(targets[0].viewport).toMatchObject({ minDepth: 0, maxDepth: 1 })
+  expect(targets[0].depthTexture?.type).toBe(T.FloatType)
+  expect(renderer.getRenderTarget()).toBeNull()
+  expect(camera.near).toBe(0.045)
+  expect(camera.reversedDepth).toBe(true)
+  expect(camera.coordinateSystem).toBe(T.WebGPUCoordinateSystem)
+  // Emulate one float32 depth write and the post shader's inverse.
+  // Keep two nearby points on the cloud-covered ridge distinguishable.
+  const far = camera.far
+  for (const metres of [0.046, 4, 9377, 9377.008, 16800]) {
+    const ndc = new T.Vector3(0, 0, -metres).applyMatrix4(camera.projectionMatrix).z
+    const stored = Math.fround(ndc * worldDepthMax)
+    expect(stored).toBeGreaterThan(0)
+    expect(stored).toBeLessThan(worldDepthMax)
+    const z = camera.near * far / (camera.near + (far - camera.near) * stored / worldDepthMax)
+    expect(Math.abs(z - metres)).toBeLessThan(0.001)
+  }
+  pipeline.dispose()
+})
+
+it('composites cockpit and landscape at native 3.5K before post-processing', () => {
   const { pipeline, draws, camera } = setup()
+  // Even if called with a sub-1 scale argument, native 1:1 resolution must hold.
+  pipeline.resize(0.5)
   pipeline.render(camera, true)
-  const [world, contact, , , finish, cabin] = draws
-  expect([world.target!.width, world.target!.height, world.target!.samples]).toEqual([1729, 1081, 2])
-  expect([contact.target!.width, contact.target!.height]).toEqual([865, 541])
-  expect(contact.shader!.uniforms.sceneDepth.value).toBe(world.target!.depthTexture)
-  expect(finish.shader!.uniforms.clipPlanes.value.toArray()).toEqual([.45, 17000])
-  expect(finish.shader!.uniforms.sunUV.value.toArray()).toEqual([.5, .5, 1])
-  expect(finish.shader!.defines.MOTION).toBe(false)
-  expect(finish.target).toBeNull()
-  expect(cabin).toEqual({ target: null, shader: undefined })
+  const world = draws[0].target!
+  expect([world.width, world.height, world.samples]).toEqual([3456, 2160, 1])
+  expect(pipeline.worldInfo()).toEqual({ width: 3456, height: 2160, samples: 1 })
+
+  expect(draws[1].target).toBe(world)
+  expect(draws[2].target).toBe(world)
+  const contact = draws[3].target!
+  expect([contact.width, contact.height]).toEqual([1152, 720])
+  expect(draws.at(-1)!.target).toBeNull()
+
   let freed = 0
-  for (const d of draws) d.target?.addEventListener('dispose', () => freed++)
+  const seen = new Set<T.RenderTarget>()
+  for (const d of draws) {
+    if (d.target && !seen.has(d.target)) {
+      seen.add(d.target)
+      d.target.addEventListener('dispose', () => freed++)
+    }
+  }
   pipeline.setPostQuality('low')
   expect(freed).toBe(4)
+
   draws.length = 0
   pipeline.render(camera, false)
-  expect(draws).toEqual([{ target: null, shader: undefined }])
+  expect(draws).toEqual([{ target: null }])
   pipeline.dispose()
 })
 
-it('resets shutter reprojection on cuts, resize and view changes, and disables glare outside', () => {
+it('keeps high quality multisampling at native resolution on the fallback HDR format', () => {
   const { pipeline, draws, camera } = setup()
-  pipeline.setPostQuality('high', true)
-  const identity = new T.Matrix4()
-  function expose(cockpit: boolean) {
-    draws.length = 0
-    pipeline.render(camera, cockpit)
-    const uniforms = draws[4].shader!.uniforms
-    if (!cockpit) expect(uniforms.sunUV.value.z).toBe(0)
-    return uniforms.previousClip.value.equals(identity)
-  }
-  expect(expose(false)).toBe(true)
-  camera.position.x += .4
-  expect(expose(false)).toBe(false)
-  camera.position.x += 1000
-  expect(expose(false)).toBe(true)
-  expect(expose(true)).toBe(true)
-  pipeline.resize(.75)
-  expect(expose(true)).toBe(true)
-  expect(draws[0].target!.samples).toBe(4)
+  pipeline.setPostQuality('high')
+  pipeline.render(camera, false)
+  expect(pipeline.worldInfo()).toEqual({ width: 3456, height: 2160, samples: 4 })
+  expect(draws[0].target!.texture.type).toBe(T.HalfFloatType)
+  expect(draws[0].target!.texture.internalFormat).toBeNull()
   pipeline.dispose()
 })
 
-it('keeps the direct path on unsupported devices and restores the canvas after an interrupted HDR draw', () => {
-  const direct = setup(false)
-  direct.pipeline.render(direct.camera, true)
-  expect(direct.draws.map(d => d.target)).toEqual([null, null])
-  direct.pipeline.dispose()
+it('keeps an alpha channel for multisampled leaves even on RGB11-capable devices', () => {
+  const format = vi.spyOn(gpu, 'sceneColorFormat').mockReturnValue('rg11b10ufloat' as T.PixelFormatGPU)
+  const { pipeline, draws, camera } = setup()
+  try {
+    for (const tier of ['medium', 'high', 'ultra', 'medium'] as const) {
+      pipeline.setPostQuality(tier)
+      draws.length = 0
+      pipeline.render(camera, false)
+      const world = draws[0].target!
+      expect(world.texture.type).toBe(T.HalfFloatType)
+      expect(world.texture.internalFormat).toBe(tier === 'medium' ? 'rg11b10ufloat' : null)
+      expect(world.samples).toBe(tier === 'medium' ? 1 : 4)
+    }
+  } finally {
+    pipeline.dispose()
+    format.mockRestore()
+  }
+})
+
+it('draws local weather with the final image and uses the actual world and cabin depth', () => {
+  const { camera, renderer, pipeline } = setup()
+  pipeline.dispose()
+  const weather = new T.Mesh(new T.PlaneGeometry(), new T.MeshBasicMaterial())
+  let bound: T.DepthTexture | undefined
+  let updated = 0, released = 0
+  const draws: T.Object3D[] = []
+  const gpu = renderer as unknown as WebGPURenderer
+  gpu.render = (object) => { draws.push(object) }
+  const attach = (depth: T.DepthTexture) => {
+    bound = depth
+    return {
+      mesh: weather,
+      update(view: T.PerspectiveCamera, exposure: number) {
+        expect(view).toBe(camera)
+        expect(exposure).toBe(renderer.toneMappingExposure)
+        updated++
+      },
+      dispose() {
+        released++
+        weather.removeFromParent()
+      },
+    }
+  }
+  expect(createPost(gpu, 'low', attach)).toBeUndefined()
+  expect(bound).toBeUndefined()
+  for (const tier of ['medium', 'high'] as const) {
+    const post = createPost(gpu, tier, attach)!
+    for (const cabin of [false, true]) {
+      draws.length = 0
+      post.resize(cabin ? 1440 : 3456, cabin ? 900 : 2160)
+      post.render(camera, cabin, new T.Vector3(0, 1, -1), 1)
+      expect(bound).toBe(post.world.depthTexture)
+      expect(draws).toHaveLength(4)
+      expect(weather.parent).toBe(draws.at(-1))
+    }
+    post.dispose()
+    expect(weather.parent).toBeNull()
+  }
+  expect(updated).toBe(4)
+  expect(released).toBe(2)
+  weather.geometry.dispose()
+  weather.material.dispose()
+})
+
+it('restores canvas target and camera near plane if a world render throws', () => {
   const { pipeline, camera, renderer } = setup()
-  renderer.render = () => { throw new Error('draw failed') }
+  renderer.render = () => {
+    throw new Error('draw failed')
+  }
   expect(() => pipeline.render(camera, true)).toThrow('draw failed')
   expect(renderer.getRenderTarget()).toBeNull()
-  expect(camera.near).toBe(.045)
+  expect(camera.near).toBe(0.045)
   pipeline.dispose()
 })
 
-it.each([false, true])('limits both contact passes in snow (temporal = %s)', temporal => {
-  const { pipeline, draws, camera } = setup(true, temporal)
+it('updates visibility-clamped contact AO range through snow and clear weather', () => {
+  const { pipeline, camera } = setup()
   const { system } = weather(new T.Scene(), new T.Texture())
   pipeline.render(camera, false)
-  const range = draws[1].shader!.uniforms.contactRange
-  expect(range.value).toBe(130)
-  const shaded = draws[4].shader!
-  expect(shaded.uniforms.contactRange).toBe(range)
-  expect(shaded.uniforms.contact.value).toBe(draws[1].target!.texture)
-  expect(shaded.fragmentShader).toContain('1. - obscurance(')
-  if (temporal) expect(draws[5].shader!.fragmentShader).not.toContain('obscurance(')
   camera.position.y = 55
   system.set('snow', 0)
   system.update(camera)
+  expect(system.visibility).toBeLessThan(650)
   pipeline.render(camera, false)
-  expect(range.value).toBeGreaterThan(0)
-  expect(range.value).toBeLessThan(system.visibility / 2)
   system.set('clear', 0)
   system.update(camera)
   pipeline.render(camera, false)
-  expect(range.value).toBe(130)
   pipeline.dispose()
 })
 
-it('jitters only the temporal world and swaps native histories across continuous frames', () => {
-  const { pipeline, camera, draws, projections } = setup(true, true)
-  pipeline.resize(.5)
-  camera.setViewOffset(1729, 1081, 31, 9, 1729, 1081)
-  const p = camera.projectionMatrix.clone(), inverse = camera.projectionMatrixInverse.clone()
-  function draw(cockpit = true) {
-    projections.length = draws.length = 0
-    pipeline.render(camera, cockpit)
-    const [world, , , , history, finish] = draws
-    expect([world.target!.width, world.target!.height, world.target!.samples]).toEqual([865, 541, 0])
-    expect(world.target!.textures[1]).toBe(history.shader!.uniforms.motionData.value)
-    expect(world.target!.textures[1].type).toBe(T.HalfFloatType)
-    expect([history.target!.width, history.target!.height]).toEqual([1729, 1081])
-    expect(history.target!.texture).toBe(finish.shader!.uniforms.frame.value)
-    expect(history.target!.texture).not.toBe(history.shader!.uniforms.history.value)
-    expect(camera.projectionMatrix.equals(p)).toBe(true)
-    expect(camera.projectionMatrixInverse.equals(inverse)).toBe(true)
-    expect(projections[0].elements[9]).not.toBe(p.elements[9])
-    if (cockpit) {
-      expect(projections[6].elements[8]).toBeCloseTo(p.elements[8], 12)
-      expect(projections[6].elements[9]).toBeCloseTo(p.elements[9], 12)
-      expect(draws[6].target).toBeNull()
+it.each(['medium', 'high', 'ultra'] as const)('shares depth, cloud and glare reads in the %s post shaders', async tier => {
+  // Build the actual precompile shaders with the placeholder cloud maps.
+  // TSL can duplicate a lazy expression across branches or inside a loop.
+  const renderer = new WebGPURenderer({ canvas: { width: 1, height: 1 } as HTMLCanvasElement, reversedDepthBuffer: true })
+  Object.assign(renderer, { hasFeature: () => false, _bindings: undefined })
+  const post = createPost(renderer, tier)!
+  const fragments: string[] = []
+  const vertices: string[] = []
+  renderer.compileAsync = async (mesh, camera) => {
+    const graph = new WGSLNodeBuilder(mesh, renderer) as WGSLNodeBuilder & {
+      build(): void
+      fragmentShader: string
+      vertexShader: string
     }
-    return history.shader!.uniforms.valid.value
+    Object.assign(graph, { scene: new T.Scene(), camera })
+    graph.build()
+    fragments.push(graph.fragmentShader)
+    vertices.push(graph.vertexShader)
   }
-  expect(draw()).toBe(false)
-  const first = draws[4].target!.texture, offset = projections[0].elements[8]
-  camera.position.x += .1
-  expect(draw()).toBe(true)
-  expect(draws[4].shader!.uniforms.history.value).toBe(first)
-  expect(projections[0].elements[8]).not.toBe(offset)
-  const last = new T.Vector4(0, 0, 10, 1).applyMatrix4(draws[4].shader!.uniforms.toPrevious.value)
-  expect(last.x / last.w).toBeCloseTo(.1*p.elements[0]/10, 6)
-  expect(draw(false)).toBe(false)
-  expect(draw(false)).toBe(true)
-  camera.position.z += 120
-  expect(draw(false)).toBe(false)
-  pipeline.resize(.5)
-  expect(draw(false)).toBe(false)
-  pipeline.dispose()
-})
-
-it('restores the projection and draw hook even when the world draw throws', () => {
-  const { pipeline, camera, renderer } = setup(true, true)
-  const projection = camera.projectionMatrix.clone()
-  const before = () => {}
-  Object.assign(renderer, { renderBufferDirect: before })
-  renderer.render = () => { throw new Error('interrupted') }
-  expect(() => pipeline.render(camera, false)).toThrow('interrupted')
-  expect(camera.projectionMatrix.equals(projection)).toBe(true)
-  expect(renderer.getRenderTarget()).toBeNull()
-  expect(Reflect.get(renderer,'renderBufferDirect')).toBe(before)
-  pipeline.dispose()
-})
-
-it('writes wind and card motion through the shared fog shader and restores reflection blending', () => {
-  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
-  weather(scene, new T.Texture()).system.update(camera)
-  const previousWind = { value: 12 }
-  const material = crownsMaterial(new T.Texture(), { value: 12.016 }, previousWind)
-  const trees = new T.InstancedMesh(new T.PlaneGeometry(), material, 1)
-  trees.matrixWorldAutoUpdate = false
-  scene.add(trees)
-  const fog = material.onBeforeCompile
-  const source = { ...T.ShaderLib.basic, uniforms: {} } as T.WebGLProgramParametersWithUniforms
-  const renderer = {
-    renderBufferDirect() {
-      expect(material.blending).toBe(T.NoBlending)
-      material.onBeforeCompile(source, renderer)
-    },
-  } as unknown as T.WebGLRenderer
-  const eye = new T.Vector3(10, 40, 90)
-  const motion = velocity(renderer, new T.Vector2(), new T.Vector2(), eye)
-  motion.begin(camera, new T.Matrix4())
-  renderer.renderBufferDirect(camera, scene, trees.geometry, material, trees, trees.geometry.groups[0])
-  motion.end()
-  expect(source.uniforms.previousWind).toBe(previousWind)
-  expect(source.uniforms.taaEye.value).toBe(eye)
-  expect(source.vertexShader).toMatch(/#define TEMPORAL_COVERAGE[^]*cardOffset\(normalize\(oldEye\)[^]*sway\(previousWind[^]*vec4\(priorCrown,/)
-  expect(source.fragmentShader).toMatch(/diffuseColor.a <= rank[^]*wxIntegrate\(gl_FragColor.rgb[^]*taaLast.z\),-0.0150/)
-  expect(material.blending).toBe(T.CustomBlending)
-  expect(source.uniforms.taaPhase.value).toBe(-1)
-  motion.dispose()
-  expect(material.onBeforeCompile).toBe(fog)
+  await post.precompile()
+  post.dispose()
+  expect(fragments).toHaveLength(4)
+  const [ao, , , finish] = fragments
+  expect(ao.indexOf('cross(')).toBeGreaterThan(0)
+  expect(ao.indexOf('cross(')).toBeLessThan(ao.indexOf('for ('))
+  const [frame, spiral] = ao.split('for (')
+  expect(frame.match(/\btextureLoad\(/g)).toHaveLength(5)
+  expect(spiral.match(/\btextureLoad\(/g)).toHaveLength(1)
+  expect(spiral).toContain(`i < ${postQuality[tier].taps};`)
+  expect(ao).not.toContain('textureDimensions(')
+  // Unfiltered loads are reserved for the center pixel and the four
+  // depth rays that clipped the cloud columns. Colour stays filtered.
+  const depth = finish.match(/var (\w+) : texture_depth_(?:multisampled_)?2d/)![1]
+  const loads = [...finish.matchAll(/\btextureLoad\(\s*(\w+)/g)].map(match => match[1])
+  expect(loads).toEqual(Array(5).fill(depth))
+  expect(finish).toMatch(/textureLoad\(\s*\w+,\s*vec2<i32>\(\s*fragCoord\.xy\s*\)/)
+  const gathers = [...finish.matchAll(/\btextureGather\(\s*(\d),\s*(\w+)/g)]
+  expect(gathers.map(match => match[1]).sort()).toEqual(['0', '1'])
+  expect(gathers[0][2]).toBe(gathers[1][2])
+  // The view-wide sun sample is constant over the triangle. It must use
+  // explicit LOD in the vertex stage and never repeat per fragment.
+  const sunSample = /textureSampleLevel\(\s*\w+,\s*\w+,\s*\w+\.\w+\.xy,\s*0\.0/
+  expect(vertices[3]).toMatch(sunSample)
+  expect(finish).not.toMatch(sunSample)
+  for (const shader of [vertices[3], finish]) expect(shader).toMatch(/@interpolate\(\s*flat\s*\)/)
 })

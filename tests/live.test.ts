@@ -123,7 +123,7 @@ describe('physical crew radio', () => {
       const root = pilot.viewRig.children[0]
       expect(root.children).toHaveLength(2)
       const [body, lcd] = root.children as T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>[]
-      expect(lcd.material).toBeInstanceOf(T.MeshStandardMaterial)
+      expect((lcd.material as unknown as { isNodeMaterial?: boolean }).isNodeMaterial).toBe(true)
       expect(lcd.material.fog && lcd.material.toneMapped && lcd.receiveShadow).toBe(true)
       expect(body.material.fog).toBe(true)
       const held = body.geometry.drawRange.count

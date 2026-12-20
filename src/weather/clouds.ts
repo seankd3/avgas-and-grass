@@ -42,10 +42,42 @@ export function cloudVolume() {
     }
   }
   for (let f = 0; f < 210; f++) lobe(rng() * size, rng() * size, rng() * size, 2.1 + 2.3 * rng())
+  // Build exact 3D mip pyramid on CPU (WebGPU cannot render-pass mipmap 3D textures).
+  const mipmaps: { data: Uint8Array; width: number; height: number; depth: number }[] = [
+    { data, width: size, height: size, depth: size },
+  ]
+  let prev = data
+  let dim = size
+  while (dim > 1) {
+    const nextDim = dim >> 1
+    const next = new Uint8Array(nextDim * nextDim * nextDim)
+    for (let z = 0; z < nextDim; z++) {
+      for (let y = 0; y < nextDim; y++) {
+        for (let x = 0; x < nextDim; x++) {
+          const sx = x << 1
+          const sy = y << 1
+          const sz = z << 1
+          let sum = 0
+          for (let dz = 0; dz < 2; dz++) {
+            const zOff = (sz + dz) * dim * dim
+            for (let dy = 0; dy < 2; dy++) {
+              const yOff = zOff + (sy + dy) * dim
+              sum += prev[yOff + sx] + prev[yOff + sx + 1]
+            }
+          }
+          next[(z * nextDim + y) * nextDim + x] = (sum + 4) >> 3
+        }
+      }
+    }
+    mipmaps.push({ data: next, width: nextDim, height: nextDim, depth: nextDim })
+    prev = next
+    dim = nextDim
+  }
   const map = new T.Data3DTexture(data, size, size, size)
   map.format = T.RedFormat
   map.wrapS = map.wrapT = map.wrapR = T.RepeatWrapping
-  map.generateMipmaps = true
+  map.generateMipmaps = false
+  map.mipmaps = mipmaps as unknown as T.Data3DTexture['mipmaps']
   map.minFilter = T.LinearMipmapLinearFilter
   map.magFilter = T.LinearFilter
   map.needsUpdate = true

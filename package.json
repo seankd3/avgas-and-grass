@@ -7,7 +7,11 @@
     "live": "VITE_LIVE=1 vite --host 127.0.0.1 --port 5178 --strictPort",
     "build": "tsc --noEmit && vite build",
     "verify": "node tools/verify-boundaries.mjs",
-    "playtest": "node tests/play.mjs"
+    "playtest": "node tests/play.mjs",
+    "playtest:startup": "node tests/startup.mjs",
+    "playtest:stability": "node tests/stability.mjs",
+    "play": "launcher/gravel-and-gasoline",
+    "launcher:install": "node launcher/install.mjs"
   },
   "license": "UNLICENSED",
   "type": "module",

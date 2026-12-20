@@ -2,6 +2,9 @@ import * as T from 'three'
 import { ecology, hardwoods } from './ecology'
 import { altitude, apron, bank, ice, strips } from '../land'
 
+// Maximum vertex displacement from the distant forest canopy, in metres.
+export const canopyLift = 11
+
 // A fixed sample lattice keeps the edges coincident at every other vertex.
 // The duplicated outer ring hangs below the next LOD to hide the T-junctions.
 export const cells = 16,

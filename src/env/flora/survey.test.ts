@@ -38,13 +38,13 @@ it('strikes the leaning spruce with the left wing above a clear approach at its 
   }
 })
 
-it('keeps complete crossed shrub cards dry around the offset shoot at (13339.256, -13983.971)', () => {
+it('keeps both shrub fans dry around the offset shoot at (13339.256, -13983.971)', () => {
   expect(inland(13339.256, -13983.971)).toBeGreaterThan(0)
   const batch = groundBatch(13312, -14080, 128)!
   const p = batch.getAttribute('position'), uv = batch.getAttribute('uv')
   let vertices = 0, wet = 0
   for (let i = 0; i < p.count; i++) {
-    if (!uv.getX(i)) continue
+    if (uv.getX(i) <= 0) continue
     vertices++
     if (inland(p.getX(i), p.getZ(i)) || bank(p.getX(i), p.getZ(i)) <= 0) wet++
   }
@@ -52,6 +52,51 @@ it('keeps complete crossed shrub cards dry around the offset shoot at (13339.256
   expect(vertices % 8).toBe(0)
   expect(wet).toBe(0)
   batch.dispose()
+})
+
+it('opens the riverbank shrubs into two crowns with visible area from above', () => {
+  const batch = groundBatch(128, -256, 128)!
+  const { position: p, uv } = batch.attributes
+  const at = (i: number) => new T.Vector2(p.getX(i), p.getZ(i))
+  let shrubs = 0
+  for (let i = 0; i < p.count; i++) {
+    if (uv.getX(i) < .5) continue
+    const lean = (j: number) => {
+      const base = at(j).lerp(at(j + 1), .5)
+      const tip = at(j + 2).lerp(at(j + 3), .5)
+      const width = at(j + 2).sub(at(j + 3))
+      const offset = tip.sub(base)
+      // Movement along the width of a vertical plane leaves a line
+      // when seen from overhead. Require a transverse displacement.
+      expect(Math.abs(offset.cross(width))).toBeGreaterThan(.2 * width.lengthSq())
+      return offset
+    }
+    expect(lean(i).dot(lean(i + 4))).toBeLessThan(0)
+    i += 7
+    shrubs++
+  }
+  expect(shrubs).toBeGreaterThan(20)
+  batch.dispose()
+})
+
+it('keeps the Spruce Creek willow but drops the fan emerging through the erratic', () => {
+  const g = groundBatch(128, -256, 128)!
+  const { position: p, uv } = g.attributes
+  const drawn = new Set(g.index!.array)
+  let found = false
+  for (let i = 0; i < p.count; i++) {
+    if (uv.getX(i) < .5) continue
+    const x = (p.getX(i) + p.getX(i + 1)) / 2
+    const z = (p.getZ(i) + p.getZ(i + 1)) / 2
+    if (Math.hypot(x - 157.918, z + 239.392) < .01) {
+      found = true
+      expect(drawn.has(i)).toBe(false)
+      expect(drawn.has(i + 4)).toBe(true)
+    }
+    i += 7
+  }
+  expect(found).toBe(true)
+  g.dispose()
 })
 
 it('rejects a dry sedge root that packs into the stream in Float32', () => {

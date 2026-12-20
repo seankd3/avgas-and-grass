@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { texture as tslTexture, uv, vec3 } from 'three/tsl'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { canvas, texture } from '../cockpit/materials'
 import { kt } from '../flight'
@@ -147,6 +149,7 @@ function display() {
   let water: ImageBitmap | undefined
   chart().then(data => { water = data.water }).catch(() => { /* Bearings still work without the chart. */ })
   let previous: Fix | undefined
+  let lastNav: { name: string; bearing: string; miles: string; speed: number; track?: number } | undefined
   function draw(p: Fix, target: Field | undefined, page: Page, leg: Point) {
     // Use successive ground fixes, so a crosswind or sideslip changes TRK independently of HDG.
     const dt = previous ? p.time - previous.time : 0
@@ -156,6 +159,20 @@ function display() {
     const track = speed && motion ? motion.bearing : undefined
     const exactTrack = speed && previous && motion ? headingDeg(previous, p) : undefined
     previous = { x: p.x, z: p.z, heading: p.heading, time: p.time }
+    // Advance every fix, even while the displayed digits stay put. Otherwise
+    // the next speed would be averaged from the last *painted* position.
+    const destination = target && course(p, target)
+    if (page === 'nav' && target && destination) {
+      const name = target.name
+      const { distance } = destination
+      const bearing = distance < 0.001 ? '---' : angle(destination.bearing)
+      const miles = distance.toFixed(distance < 10 ? 2 : 1)
+      if (lastNav?.name === name && lastNav.bearing === bearing && lastNav.miles === miles &&
+          lastNav.speed === speed && lastNav.track === track) return
+      lastNav = { name, bearing, miles, speed, track }
+    } else {
+      lastNav = undefined
+    }
     c.fillStyle = lit
     c.fillRect(0, 0, w, h)
     c.textAlign = 'center'
@@ -168,20 +185,19 @@ function display() {
     c.fillText(page.toUpperCase(), 51, 37, 78)
     c.fillStyle = dark
     c.font = 'bold 38px monospace'
-    if (!target) {
+    if (!target || !destination) {
       c.fillText('NO STRIPS', 222, 39, 246)
     } else if (page === 'nrst') {
       c.fillText('NEAREST', 222, 39)
       nearest(c, p)
     } else {
       c.fillText('▶ ' + target.name.toUpperCase(), 222, 39, 246)
-      const { bearing, distance } = course(p, target)
       if (page === 'map') {
-        movingMap(c, p, target, distance, exactTrack === undefined ? p.heading : exactTrack * Math.PI / 180, water)
+        movingMap(c, p, target, destination.distance, exactTrack === undefined ? p.heading : exactTrack * Math.PI / 180, water)
       } else if (page === 'cdi') {
         const { dtk, xtk } = crossTrack(leg, target, p)
-        deviation(c, dtk, track, xtk, eteMinutes(distance, groundSpeed, headingDeg(p, target), exactTrack))
-      } else {
+        deviation(c, dtk, track, xtk, eteMinutes(destination.distance, groundSpeed, headingDeg(p, target), exactTrack))
+      } else if (lastNav) {
         c.fillRect(178, 54, 4, h - 54)
         c.fillRect(0, 190, w, 4)
         const cell = (x: number, y: number, label: string, value: string) => {
@@ -190,8 +206,8 @@ function display() {
           c.font = 'bold 76px monospace'
           c.fillText(value, x, y + 76, 161)
         }
-        cell(90, 98, 'BRG', distance < 0.001 ? '---' : angle(bearing))
-        cell(270, 98, 'DIS NM', distance.toFixed(distance < 10 ? 2 : 1))
+        cell(90, 98, 'BRG', lastNav.bearing)
+        cell(270, 98, 'DIS NM', lastNav.miles)
         cell(90, 234, 'GS KT', String(speed))
         cell(270, 234, 'TRK', track === undefined ? '---' : angle(track))
       }
@@ -212,13 +228,20 @@ function backlit(map: T.Texture) {
   pool.addColorStop(1, '#787878')
   c.fillStyle = pool
   c.fillRect(0, 0, 64, 64)
-  const material = new T.MeshStandardMaterial({
-    map, emissiveMap: texture(c), emissive: 0x9dbf62, emissiveIntensity: 0.34, roughness: 0.42, fog: false,
+  const emTex = texture(c)
+  const material = new MeshStandardNodeMaterial({
+    map,
+    emissiveMap: emTex,
+    emissive: 0x9dbf62,
+    emissiveIntensity: 0.34,
+    roughness: 0.42,
+    fog: false,
   })
-  material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\n  totalEmissiveRadiance *= diffuseColor.rgb;')
-  }
+  const emColor = new T.Color(0x9dbf62)
+  material.emissiveNode = tslTexture(emTex, uv())
+    .rgb.mul(tslTexture(map, uv()).rgb)
+    .mul(vec3(emColor.r, emColor.g, emColor.b))
+    .mul(0.34)
   return material
 }
 

@@ -28,6 +28,10 @@ export function loft(
         else index.push(a, b, k, a, k, d)
       }
     }
+  return skin(parent, paint, pos, uv, index)
+}
+
+export function skin(parent: T.Group, paint: T.Material, pos: number[], uv: number[], index: number[]) {
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
   g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))

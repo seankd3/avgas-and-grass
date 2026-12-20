@@ -56,9 +56,11 @@ it('gives the two spruces and the two common hardwoods distinct silhouettes', ()
     expect(reach(f, 0.45, 0.72) * ratio.black).toBeLessThan(0.75 * reach(form('white', id - 4), 0.45, 0.72) * ratio.white)
   }
   for (const id of [8, 9]) {
-    // Birch divides into at least two leaders.
+    // A dominant leader stands above its neighbours in each birch.
     const f = form('birch', id)
-    expect(f.limbs.length).toBeGreaterThanOrEqual(2)
+    const tops = f.limbs.map(limb => limb.points.at(-1)![1]).filter(y => y > .5)
+    expect(tops.length).toBeGreaterThanOrEqual(2)
+    expect(Math.max(...tops) - Math.min(...tops)).toBeGreaterThan(.1)
     expect(f.marks.filter((m) => m.scar).length).toBeGreaterThan(0)
   }
   // Aspen holds its crown high on a straight bole.
@@ -81,6 +83,49 @@ it('fans willow low and wide while alder stands as a leaning stool', () => {
   expect(Math.hypot(x, z)).toBeGreaterThan(0.08)
 })
 
+it('places fork scars on a bounded segment of the parent birch', () => {
+  for (const id of [8, 9]) {
+    const { limbs, marks } = form('birch', id)
+    for (const mark of marks) {
+      if (!mark.scar) continue
+      expect(limbs).toContain(mark.limb)
+      expect(mark.segment).toBeGreaterThan(0)
+      expect(mark.segment).toBeLessThan(mark.limb.points.length)
+      expect(mark.height).toBeGreaterThan(0)
+      expect(mark.t).toBeGreaterThanOrEqual(mark.height)
+      expect(mark.t).toBeLessThanOrEqual(1)
+    }
+  }
+})
+
 it('builds the same form every time', () => {
   for (const [kind, id] of ids) expect(form(kind, id)).toEqual(form(kind, id))
+})
+
+it('keeps the paired spruce projections on one leader and feathers the white spruce tips', () => {
+  for (let id = 0; id < 8; id++) {
+    const { limbs, boughs } = form(id < 4 ? 'white' : 'black', id)
+    // The two side projections can differ by twice the radial bow.
+    // Keep their top centres within a texel or so of the 96 px card.
+    const [x, , z] = limbs[0].points.at(-1)!
+    expect(2 * 96 * Math.hypot(x, z)).toBeLessThan(3)
+    if (id < 4) {
+      const leaders = boughs.filter(b => b.t >= 0.94 && !b.bare)
+      expect(leaders.length).toBeGreaterThanOrEqual(2)
+      expect(leaders.some(b => b.start[1] + b.rise > 0.96)).toBe(true)
+    }
+  }
+})
+
+it('fills the upper third without extra boughs or regular gaps up the leader', () => {
+  for (let id = 0; id < 4; id++) {
+    const { boughs } = form('white', id)
+    expect(boughs).toHaveLength(90)
+    const shoots = boughs.filter(b => !b.bare && b.start[1] > .67)
+    expect(shoots.length).toBeGreaterThanOrEqual(28)
+    // A gap of five percent would leave a metre of bare trunk on a
+    // 20 m tree. The lower crown still has open space between whorls.
+    for (let i = 1; i < shoots.length; i++)
+      expect(shoots[i].start[1] - shoots[i - 1].start[1]).toBeLessThan(.05)
+  }
 })

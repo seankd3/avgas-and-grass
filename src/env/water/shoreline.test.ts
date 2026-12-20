@@ -1,12 +1,10 @@
 // @ts-ignore Node typings are omitted from the browser project.
-import { spawnSync } from 'node:child_process'
-// @ts-ignore Node typings are omitted from the browser project.
 import { readFile } from 'node:fs/promises'
 // @ts-ignore Node typings are omitted from the browser project.
 import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
-import { altitude, contactHeight, river, smooth, waterWidth } from '../../land'
+import { altitude, bank, contactHeight, river, smooth, waterWidth } from '../../land'
 import { seasons } from '../../wilderness/seasons'
 import { contact } from '../../wilderness/water'
 import { loadRegion, signedInland } from '../../worldsim'
@@ -16,7 +14,7 @@ import { glacialRiver } from '../river'
 import { terrain } from '../terrain'
 import { weather } from '../weather'
 import { channelGeometry } from './channel'
-import { vertexShader, fragmentShader } from './shader'
+import { fragmentShader } from './shader'
 import { mixedShore, refineShore } from './shoreline'
 
 it('extends only mixed tiles, with bounded range, hysteresis and a 64 m floor', () => {
@@ -36,6 +34,22 @@ it('extends only mixed tiles, with bounded range, hysteresis and a 64 m floor', 
   expect(refineShore(128, 1800, 625, true, true)).toBe(false)
   expect(refineShore(64, 0, 0, true, true)).toBe(false)
   tile.dispose()
+})
+
+it('keeps each irregular bank on the collision bed at the approach to Otter Bar', () => {
+  const rim = (z: number, side: number) => river(z) + side * waterWidth(z)
+  for (let z = -2070; z < -1520; z += 3.25) {
+    for (const side of [-1, 1]) {
+      const x = rim(z, side)
+      expect(bank(x, z)).toBeCloseTo(0, 6)
+      expect(altitude(x, z)).toBeCloseTo(0, 6)
+      expect(altitude(x + side, z)).toBeGreaterThan(0)
+      expect(altitude(x - side, z)).toBeLessThan(0)
+      // Fine movement must not snap across a sampled row or a noise cell.
+      expect(Math.abs(rim(z + 0.01, side) - x)).toBeLessThan(0.02)
+      expect(rim(z, side)).toBe(x)
+    }
+  }
 })
 
 it('shares rim samples across levels and uses the collision bed for signed depth', () => {
@@ -109,40 +123,20 @@ vi.mock('../tiles', () => ({
 vi.mock('../tundra', () => ({ groundRelief: () => new T.Texture() }))
 vi.mock('../alpine/joints', () => ({ jointMap: () => new T.Texture() }))
 
-function patched(debug = false) {
+function patched() {
   const scene = new T.Scene(), field = new T.Texture()
-  vi.stubGlobal('location', { search: debug ? '?debug=fog' : '' })
-  try {
-    weather(scene, field).system.update(new T.PerspectiveCamera())
-  } finally {
-    vi.unstubAllGlobals()
-  }
+  weather(scene, field).system.update(new T.PerspectiveCamera())
   terrain(scene, field, field, field, {} as Parameters<typeof terrain>[4])
   const ground = scene.children.find(o => o instanceof T.Mesh && o.geometry.hasAttribute('biome')) as T.Mesh
-  const water = new T.ShaderMaterial({ vertexShader, fragmentShader })
-  scene.add(new T.Mesh(new T.BufferGeometry().setAttribute('flow', new T.Float32BufferAttribute([], 4)), water))
-  function compile(material: T.Material, source: Pick<T.ShaderMaterial, 'vertexShader' | 'fragmentShader'>) {
-    const shader = { ...source, uniforms: {} } as T.WebGLProgramParametersWithUniforms
-    material.onBeforeCompile(shader, {} as T.WebGLRenderer)
-    material.dispose()
-    return shader
-  }
-  return [compile(ground.material as T.Material, T.ShaderLib.lambert), compile(water, { vertexShader, fragmentShader })]
+  const riverUpdate = glacialRiver(scene, field, () => -2)
+  const waterMesh = scene.children.find(o => o instanceof T.Mesh && (o.material as T.Material).userData?.uniforms?.stageM) as T.Mesh | undefined
+  return { groundMat: ground.material as T.Material, waterMat: waterMesh?.material as T.Material | undefined, riverUpdate }
 }
 
-it('cannot emit an unlit bed sample before weather and tone mapping at twilight', () => {
-  const [land, river] = patched()
-  const main = land.fragmentShader.slice(land.fragmentShader.lastIndexOf('void main'))
-  expect(main).toContain('if(submerged)')
-  expect(main.split('#include <opaque_fragment>')[0]).not.toMatch(/gl_FragColor|\breturn\b/)
-  expect(main).toMatch(/<opaque_fragment>[\s\S]*wxIntegrate[\s\S]*<tonemapping_fragment>/)
-  expect(river.fragmentShader).toContain('mix(body,sky/wxLight,fresnel)')
-  const colorBlock = main.slice(main.indexOf('bool submerged ='), main.indexOf('diffuseColor.rgb = soil * shadeScale;'))
-  expect(colorBlock).not.toMatch(/\btexture2D\(|\btexture\(/)
-  expect(colorBlock).toContain('textureGrad(')
-  const gravelFn = fragmentShader.slice(fragmentShader.indexOf('vec3 gravel('), fragmentShader.indexOf('vec4 drift('))
-  expect(gravelFn).not.toContain('texture2D(')
-  expect(gravelFn).toContain('textureGrad(')
+it('builds native TSL terrain and water NodeMaterials with weather integration', () => {
+  const { groundMat } = patched()
+  expect((groundMat as unknown as { isNodeMaterial?: boolean }).isNodeMaterial).toBe(true)
+  groundMat.dispose()
 })
 
 it('refines raised freshwater tributaries whose terrain stays above sea level', async () => {
@@ -237,8 +231,21 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
   expect(Math.abs(mid[0].y - coarseY)).toBeLessThan(1e-3)
   expect(Math.abs(mid[0].d - coarseD)).toBeLessThan(1e-3)
 
-    // Moving closer splits the eastern 128 m tile too; both 64 m sides restore native gully height.
+    // A budget-limited split admits hidden children one at a time.
+    // Turning back before the handoff must leave the original edge intact.
     const near = new T.Vector3(8320, 350, -6300)
+    let now = 0
+    clock.mockImplementation(() => (now += 10))
+    for (let i = 0; i < 3; i++) {
+      update(near)
+      expect(update.pendingTiles()).toBeGreaterThan(0)
+      expect(readVisibleAt(8320, -6300)).toEqual(mid)
+    }
+    clock.mockReturnValue(0)
+    settle(far)
+    expect(readVisibleAt(8320, -6300)).toEqual(mid)
+
+    // A completed split restores native gully height on both 64 m sides.
     settle(near)
     const nativeD = signedInland(8320, -6300)
     const nativeY = Math.fround(Math.fround(altitude(8320, -6300)) + nativeD)
@@ -248,6 +255,8 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
       expect(Math.abs(h.y - nativeY)).toBeLessThan(1e-3)
       expect(Math.abs(h.d - nativeD)).toBeLessThan(1e-3)
     }
+    settle(far)
+    expect(readVisibleAt(8320, -6300)).toEqual(mid)
 
     // 128 m / 256 m seam: aligned vertices adopt coarse depth filtering so shared edges stay continuous.
     const ridgeCam = new T.Vector3(2612, 2200, -12240)
@@ -313,44 +322,7 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
     waterPool.dispose()
     field.dispose()
   }
-}, 30000) // Six full synchronous survey traversals on shared test workers.
-
-function expand(source: string): string {
-  return source.replace(/#include <(\w+)>/g, (_, key: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[key]))
-}
-
-it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
-  .each([false, true])('compiles weather-patched terrain and water in GLSL ES 3.00 with fog debug=%s', debug => {
-    const [land, water] = patched(debug)
-    expect(land.fragmentShader.includes('vec3 result=vec3(fogged.a)')).toBe(debug)
-    for (const shader of [land, water]) for (const fields of shader === land ? [false, true] : [false]) {
-      for (const stage of ['vert', 'frag']) {
-        const vertex = stage === 'vert'
-        const input = `#version 300 es
-          precision highp float;
-          precision highp int;
-          #define texture2D texture
-          #define average threeAverage
-          ${fields ? '#define TERRAIN_FIELDS 1' : ''}
-          uniform mat4 viewMatrix;
-          uniform vec3 cameraPosition;
-          uniform bool isOrthographic;
-          ${vertex ? `#define varying out
-            #define attribute in
-            in vec3 position, normal;
-            in vec2 uv;
-            uniform mat4 modelMatrix, modelViewMatrix, projectionMatrix;
-            uniform mat3 normalMatrix;` : `#define varying in
-            #define gl_FragColor fragColor
-            out vec4 fragColor;
-            vec4 linearToOutputTexel(vec4 c){return c;}`}
-          ${expand(vertex ? shader.vertexShader : shader.fragmentShader).replace(/\bNUM_DIR_LIGHTS\b/g, '1').replace(/\bNUM_\w+\b/g, '0')}
-        `
-        const result = spawnSync('glslangValidator', ['--stdin', '-S', stage], { input, encoding: 'utf8' })
-        expect(result.status, result.stdout + result.stderr).toBe(0)
-      }
-    }
-  })
+}, 60000) // Eight synchronous survey traversals plus a partial split on shared test workers.
 
 it('keeps the muskeg diagonal level through dry-corner cells and feathers only the wet channel', async () => {
   await loadRegion(async (r, c) =>

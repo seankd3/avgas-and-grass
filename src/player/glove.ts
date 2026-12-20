@@ -163,7 +163,7 @@ const circle = Array.from({ length: stride }, (_, j) => {
   return [shape(Math.cos(angle)), shape(Math.sin(angle))]
 })
 
-export function glove(m: T.Material) {
+export function glove(m: T.Material, initial: Grasp = 'stick') {
   const palm = new T.Group(), cuff = gauntlet(m)
   palm.add(cuff)
   const skin = new T.BufferGeometry()
@@ -200,6 +200,7 @@ export function glove(m: T.Material) {
   skin.setAttribute('color', new T.BufferAttribute(colors, 3))
   const fingers = mesh(palm, skin, m)
   fingers.userData.pilot = true
+  fingers.userData.precompile = 'cabin'
   fingers.castShadow = false
   fingers.name = 'Articulated leather'
   const bones = Array.from({ length: 4 }, () => new T.Vector3())
@@ -283,6 +284,6 @@ export function glove(m: T.Material) {
     skin.computeBoundingSphere()
     skin.computeBoundingBox()
   }
-  flex('stick')
+  flex(initial)
   return { palm, cuff, flex }
 }

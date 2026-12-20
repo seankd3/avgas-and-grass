@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { MeshBasicNodeMaterial } from 'three/webgpu'
+import { float, Fn, If, length, positionLocal, smoothstep, texture, uniform, uv, varying, vec2, vec3, vec4, vertexColor } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { localPoint, type Strip } from '../land'
 import { reflectLayer } from '../render/reflection'
@@ -11,11 +13,21 @@ export const cream = 0xe6d9bb,
   red = 0xad4229,
   black = 0x222124
 export const sides = [-1, 1]
-type Part = { pose: T.Object3D; color: number; geo?: T.BufferGeometry; tile: number }
+type Part = { pose: ReturnType<typeof partPose>; color: number; geo?: T.BufferGeometry; tile: number }
 type Point = [number, number, number]
 export type Parts = Pick<Yard, 'box' | 'rod' | 'shape'>
 
 const instancedDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking })
+
+// These temporary parts never enter the scene. Keep the two rotation
+// representations in sync as in Object3D, but compose just one matrix at bake.
+function partPose(x: number, y: number, z: number) {
+  const rotation = new T.Euler()
+  const quaternion = new T.Quaternion()
+  rotation._onChange(() => quaternion.setFromEuler(rotation, false))
+  quaternion._onChange(() => rotation.setFromQuaternion(quaternion, undefined, false))
+  return { position: new T.Vector3(x, y, z), scale: new T.Vector3(1, 1, 1), rotation, quaternion }
+}
 
 // Author in metres, relative to the centre of each runway. Batch the coarse
 // shell separately so it can stay visible after the joinery disappears.
@@ -28,8 +40,7 @@ export class Yard {
   ) {}
 
   box(color: number, x: number, y: number, z: number, w: number, h: number, d: number, tile?: number) {
-    const pose = new T.Object3D()
-    pose.position.set(x, y, z)
+    const pose = partPose(x, y, z)
     pose.scale.set(w, h, d)
     this.parts.push({
       pose,
@@ -41,8 +52,7 @@ export class Yard {
   }
 
   shape(color: number, geo: T.BufferGeometry, x: number, y: number, z: number, tile = 0) {
-    const pose = new T.Object3D()
-    pose.position.set(x, y, z)
+    const pose = partPose(x, y, z)
     this.parts.push({ pose, color, geo, tile })
     return pose
   }
@@ -139,61 +149,69 @@ export class Yard {
     this.footprints.push(...near.footprints)
     near.footprints = []
     if (!this.footprints.length) return
-    const mat = new T.MeshBasicMaterial({
+    const wearTex = texture(field)
+    const uAfterDark = uniform(0)
+    const vDirtUV = varying(vec2(0), 'vYdDirt')
+    const vSpillUV = varying(vec2(0), 'vYdSpill')
+
+    const mat = new MeshBasicNodeMaterial({
       vertexColors: true,
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
+      fog: true,
     })
-    mat.onBeforeCompile = (shader) => {
-      shader.uniforms.wear = { value: field }
-      shader.uniforms.afterDark = afterDark
-      shader.vertexShader =
-        'varying vec2 dirtUV, spillUV;\n' +
-        shader.vertexShader.replace(
-          '#include <begin_vertex>',
-          '#include <begin_vertex>\n dirtUV=position.xz; spillUV=uv-.5;',
-        )
-      shader.fragmentShader =
-        'varying vec2 dirtUV, spillUV; uniform sampler2D wear; uniform float afterDark;\n' +
-        shader.fragmentShader.replace(
-          '#include <color_fragment>',
-          `
-      #include <color_fragment>
-      if(diffuseColor.r>.5){
-        float falloff=1.-smoothstep(.04,.5,length(spillUV));
-        diffuseColor.a*=afterDark*falloff*(.52+.65*texture2D(wear,dirtUV).b);
-        // The weather pass multiplies unlit vertex colours by ambient sky.
-        // Keep the artificial light independent of that daylight correction.
-        #ifdef WX_CLOUD_LIGHT
-          diffuseColor.rgb/=max(wxLight,vec3(.008));
-        #endif
-      }else if(diffuseColor.r>0.){
-        vec4 dirt=texture2D(wear,dirtUV*.29);
-        vec4 fleck=texture2D(wear,dirtUV*1.42);
-        float wet=dirt.r*.52+fleck.b*.22+dirt.g*.26;
-        diffuseColor.a*=smoothstep(.33,.72,wet+diffuseColor.a*.16);
-        diffuseColor.rgb*=.29+.88*fleck.b+.42*dirt.g;
-        diffuseColor.rgb+=vec3(.053,.067,.076)*smoothstep(.62,.84,wet);
-      }
-      `,
-        )
+    mat.positionNode = Fn(() => {
+      vDirtUV.assign(positionLocal.xz)
+      vSpillUV.assign(uv().sub(0.5))
+      return positionLocal
+    })()
+
+    const evalYard = Fn(() => {
+      const vc = vertexColor()
+      const rgb = vc.rgb.toVar()
+      const alpha = vc.a.toVar()
+      If(rgb.r.greaterThan(float(0.5)), () => {
+        const falloff = float(1).sub(smoothstep(float(0.04), float(0.5), length(vSpillUV)))
+        alpha.mulAssign(uAfterDark.mul(falloff).mul(float(0.52).add(wearTex.sample(vDirtUV).b.mul(0.65))))
+      }).ElseIf(rgb.r.greaterThan(float(0)), () => {
+        const dirt = wearTex.sample(vDirtUV.mul(0.29))
+        const fleck = wearTex.sample(vDirtUV.mul(1.42))
+        const wet = dirt.r.mul(0.52).add(fleck.b.mul(0.22)).add(dirt.g.mul(0.26))
+        alpha.mulAssign(smoothstep(float(0.33), float(0.72), wet.add(alpha.mul(0.16))))
+        rgb.mulAssign(float(0.29).add(fleck.b.mul(0.88)).add(dirt.g.mul(0.42)))
+        rgb.addAssign(vec3(0.053, 0.067, 0.076).mul(smoothstep(float(0.62), float(0.84), wet)))
+      })
+      return vec4(rgb, alpha)
+    })
+    const yardOut = evalYard()
+    mat.colorNode = yardOut.rgb
+    mat.opacityNode = yardOut.a
+
+    const yardMesh = new T.Mesh(mergeGeometries(this.footprints), mat)
+    yardMesh.onBeforeRender = () => {
+      uAfterDark.value = afterDark.value
     }
-    parent.add(new T.Mesh(mergeGeometries(this.footprints), mat))
+    parent.add(yardMesh)
     for (const footprint of this.footprints) footprint.dispose()
     this.footprints = []
   }
 
   bake(parent: T.Group, material: T.Material, trim: T.Material, cast: boolean) {
-    const boxes = this.parts.filter((p) => !p.geo)
+    const matrix = new T.Matrix4()
+    const boxes: Part[] = []
+    let count = 0
+    for (const part of this.parts) {
+      if (part.geo) count += part.geo.attributes.position.count
+      else boxes.push(part)
+    }
     if (boxes.length) {
       const instances = new T.InstancedMesh(new T.BoxGeometry(), trim, boxes.length)
       const color = new T.Color()
       boxes.forEach(({ pose, color: tint }, i) => {
-        pose.updateMatrix()
-        instances.setMatrixAt(i, pose.matrix)
+        instances.setMatrixAt(i, matrix.compose(pose.position, pose.quaternion, pose.scale))
         instances.setColorAt(i, color.setHex(tint))
       })
       instances.geometry.addEventListener('dispose', () => instances.dispose())
@@ -206,22 +224,39 @@ export class Yard {
       parent.add(instances)
     }
     const pieces: T.BufferGeometry[] = []
+    // mergeGeometries preserves vertex order, so pack the uniform tint
+    // and finish directly into the final arrays, once per part.
+    const colors = new Uint8Array(count * 3)
+    const finishes = new Uint8Array(count)
+    const tint = new T.Color()
+    let offset = 0
     for (const { pose, color, geo, tile } of this.parts) {
       if (!geo) continue
-      pose.updateMatrix()
-      geo.applyMatrix4(pose.matrix)
+      geo.applyMatrix4(matrix.compose(pose.position, pose.quaternion, pose.scale))
       panelUV(tile, geo.attributes.uv)
-      const count = geo.attributes.position.count
-      const colors = new T.BufferAttribute(new Uint8Array(count * 3), 3, true)
-      const tint = new T.Color(color)
-      for (let i = 0; i < count; i++) colors.setXYZ(i, tint.r, tint.g, tint.b)
-      geo.setAttribute('color', colors)
-      geo.setAttribute('finishId', new T.BufferAttribute(new Uint8Array(count).fill(tile), 1))
+      // A part's finish replaces any colour authored on the source mesh.
+      if (geo.attributes.color) geo.deleteAttribute('color')
+      if (geo.attributes.finishId) geo.deleteAttribute('finishId')
+      const end = offset + geo.attributes.position.count
+      finishes.fill(tile, offset, end)
+      tint.setHex(color)
+      const r = Math.round(tint.r * 255)
+      const g = Math.round(tint.g * 255)
+      const b = Math.round(tint.b * 255)
+      for (let i = offset * 3; i < end * 3; i += 3) {
+        colors[i] = r
+        colors[i + 1] = g
+        colors[i + 2] = b
+      }
+      offset = end
       pieces.push(geo)
     }
     if (pieces.length) {
-      const merged = new T.Mesh(mergeGeometries(pieces), material)
+      const geometry = mergeGeometries(pieces)
       for (const piece of pieces) piece.dispose()
+      geometry.setAttribute('color', new T.BufferAttribute(colors, 3, true))
+      geometry.setAttribute('finishId', new T.BufferAttribute(finishes, 1))
+      const merged = new T.Mesh(geometry, material)
       merged.receiveShadow = true
       merged.castShadow = cast
       if (cast) merged.layers.enable(reflectLayer)

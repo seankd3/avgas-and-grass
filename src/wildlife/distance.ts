@@ -1,5 +1,21 @@
 import * as T from 'three'
-import { temporalAA, temporalSurface } from '../render/post/surface'
+import { MeshLambertNodeMaterial } from 'three/webgpu'
+import {
+  Fn,
+  abs,
+  attribute,
+  clamp,
+  cos,
+  float,
+  max,
+  modelNormalMatrix,
+  normalLocal,
+  normalize,
+  positionLocal,
+  sign,
+  sin,
+  vec3,
+} from 'three/tsl'
 import { primaries, tailEdge } from './wing'
 import { bird, stature, type Species } from './behavior'
 
@@ -126,67 +142,67 @@ export function silhouette(s: Species) {
   return { g, motion: Float32Array.from(motion) }
 }
 
-const wildlifeDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking })
+// The motion shaders read each mesh's attributes. Share their nodes so
+// turning toward a new species can reuse the same compiled animation.
+function animation(isBird: boolean) {
+  const nodes: Pick<MeshLambertNodeMaterial, 'positionNode' | 'normalNode'> = { positionNode: null, normalNode: null }
+  if (isBird) {
+    nodes.positionNode = Fn(() => {
+      const pos = positionLocal
+      const ph = attribute('phase', 'vec2')
+      const motion = attribute('motion', 'float')
+      const side = sign(pos.x)
+      const span = max(float(0), abs(pos.x).sub(0.19))
+      const joint = clamp(span.sub(1.12).div(0.4), float(0), float(1))
+      const wrist = joint.mul(joint).mul(0.2).add(max(float(0), span.sub(1.52)))
+      const bend = motion.mul(ph.y)
+      const flap = motion.mul(ph.x)
+      const hand = flap.sub(bend)
+      const sweep = max(bend, float(0)).mul(0.41)
+      const reach = wrist.mul(cos(sweep))
+      const dx = side.mul(span.sub(wrist).mul(cos(flap)).add(reach.mul(cos(hand))).sub(span))
+      const dy = span.sub(wrist).mul(sin(flap)).add(reach.mul(sin(hand)))
+      const dz = wrist.mul(sin(sweep)).negate()
+      return pos.add(vec3(dx, dy, dz))
+    })()
+
+    nodes.normalNode = Fn(() => {
+      const pos = positionLocal
+      const ph = attribute('phase', 'vec2')
+      const motion = attribute('motion', 'float')
+      const side = sign(pos.x)
+      const span = max(float(0), abs(pos.x).sub(0.19))
+      const joint = clamp(span.sub(1.12).div(0.4), float(0), float(1))
+      const tilt = side.mul(motion.mul(ph.x).sub(motion.mul(ph.y).mul(joint)))
+      const c = cos(tilt)
+      const sn = sin(tilt)
+      const rotN = vec3(normalLocal.x.mul(c).sub(normalLocal.y.mul(sn)), normalLocal.x.mul(sn).add(normalLocal.y.mul(c)), normalLocal.z)
+      return normalize(modelNormalMatrix.mul(rotN))
+    })()
+  } else {
+    nodes.positionNode = Fn(() => {
+      const pos = positionLocal.toVar()
+      const ph = attribute('phase', 'vec2')
+      const motion = attribute('motion', 'float')
+      pos.z.addAssign(motion.mul(ph.x))
+      return pos
+    })()
+  }
+  return nodes
+}
+
+const wings = /* @__PURE__ */ animation(true)
+const stride = /* @__PURE__ */ animation(false)
 
 export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T.BufferGeometry) {
   const phase = new T.InstancedBufferAttribute(new Float32Array(limit * 2), 2).setUsage(T.DynamicDrawUsage)
   geometry.setAttribute('phase', phase)
-  const material = new T.MeshLambertMaterial({ vertexColors: true })
-  // Visibility compacts these batches every frame. A slot is not an animal ID.
-  const history = temporalAA ? previousPoses(geometry, limit) : undefined
-  if (history) temporalSurface(material, { previousPosition: '(priorPose * vec4(priorVertex,1.)).xyz' })
-  material.customProgramCacheKey = () => (bird(s) ? 'wing' : 'hoof')
-  material.onBeforeCompile = (shader) => {
-    shader.vertexShader = 'attribute vec2 phase; attribute float motion;\n' + shader.vertexShader
-    if (history) shader.vertexShader = 'attribute mat4 priorPose; attribute vec2 priorPhase;\n' + shader.vertexShader
-    if (bird(s)) {
-      shader.vertexShader = `
-        vec3 wingOffset(float side, float span, float wrist, float flap, float bend) {
-          float hand = flap - bend;
-          float sweep = max(bend,0.) * .41;
-          float reach = wrist * cos(sweep);
-          return vec3(side*((span-wrist)*cos(flap) + reach*cos(hand) - span),
-                      (span-wrist)*sin(flap) + reach*sin(hand), -wrist*sin(sweep));
-        }
-      ` + shader.vertexShader
-        .replace(
-          '#include <beginnormal_vertex>',
-          `
-        #include <beginnormal_vertex>
-        // The wrist lags the shoulder on the recovery stroke. Rotate the
-        // shading frame too, so highlights travel across the primary vanes.
-        float side = sign(position.x);
-        float span = max(0., abs(position.x)-.19);
-        // Integrate a linear bend over the joint to avoid a hard crease.
-        float joint = clamp((span-1.12)/.4,0.,1.);
-        float wrist = .2*joint*joint + max(0.,span-1.52);
-        float bend = motion * phase.y;
-        float flap = motion * phase.x;
-        float tilt = side * (flap - bend * joint);
-        objectNormal.xy = mat2(cos(tilt),sin(tilt),-sin(tilt),cos(tilt)) * objectNormal.xy;
-      `,
-        )
-        .replace(
-          '#include <begin_vertex>',
-          `
-        #include <begin_vertex>
-        transformed += wingOffset(side,span,wrist,flap,bend);
-        ${history ? 'vec3 priorVertex = position + wingOffset(side,span,wrist,motion*priorPhase.x,motion*priorPhase.y);' : ''}
-      `,
-        )
-    } else {
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\n transformed.z += motion * phase.x;' +
-          (history ? 'vec3 priorVertex = position + vec3(0.,0.,motion*priorPhase.x);' : ''),
-      )
-    }
-  }
+  const isBird = bird(s)
+  const material = new MeshLambertNodeMaterial({ vertexColors: true, fog: true, ...(isBird ? wings : stride) })
   const mesh = new T.InstancedMesh(geometry, material, limit)
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
   mesh.count = 0
-  mesh.castShadow = !bird(s)
-  if (mesh.castShadow) mesh.customDepthMaterial = wildlifeDepthMaterial
+  mesh.castShadow = !isBird
   mesh.frustumCulled = false // Individual animals have already passed the camera frustum.
   parent.add(mesh)
   const pose = new T.Object3D()
@@ -201,10 +217,8 @@ export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T
       pose.updateMatrix()
       mesh.setMatrixAt(i, pose.matrix)
       phase.setXY(i, cycle, bend)
-      history?.record(i, identity, pose.matrix, cycle, bend)
     },
     finish() {
-      history?.finish(mesh.count)
       mesh.visible = mesh.count > 0
       if (!mesh.visible) return
       // A distant eagle should only upload one transform and one phase,

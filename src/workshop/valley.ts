@@ -1,14 +1,15 @@
 import * as T from 'three'
+import { sceneColorFormat, type GameRenderer } from '../render/gpu'
 import { worldReady } from '../land'
 import { landscape } from '../world'
 import { contact } from '../wilderness/water'
 import { createPipeline, defaultQuality } from '../render'
 import type { Field } from './ground'
 
-export async function valley(renderer: T.WebGLRenderer, model: T.Group) {
+export async function valley(renderer: GameRenderer, model: T.Group) {
   await worldReady
   const scene = new T.Scene()
-  const world = landscape(scene, defaultQuality.reflection)
+  const world = landscape(scene, defaultQuality.reflection, import.meta.env.DEV, sceneColorFormat(renderer))
   world.weather.set('clear', 0)
   world.weather.clock.setTime(13)
   const pipeline = createPipeline(

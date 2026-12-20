@@ -1,8 +1,11 @@
 import { discoveryNear } from './wilderness/sites'
 import * as T from 'three'
+import { configureCamera } from './render/depth'
 import { createPipeline, defaultQuality, quality } from './render'
-import { createQualityGovernor } from './render/qualityGovernor'
-import { temporalAA } from './render/post/surface'
+import {
+  createFrameQueue, createWebGPURenderer, getGpuDevice, getGpuLabel, runwayUpload, sceneColorFormat, setNativeResolution,
+  watchGpuDevice, type GameRenderer, type GpuFailure,
+} from './render/gpu'
 import type { PostQuality } from './render/post'
 import { createGpuTimer, createPerfTelemetry } from './render/telemetry'
 import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
@@ -12,6 +15,7 @@ import { createEffects } from './fx'
 import { aircraft } from './aircraft'
 import { cockpitState } from './cockpit/interaction'
 import { landscape } from './world'
+import { prepareTerrainTextures } from './env/terrain'
 import { createDog } from './dog'
 import { createWildlife } from './wildlife'
 import { collisions } from './collision'
@@ -43,7 +47,7 @@ import { DamageSound } from './audio/damage'
 // place (see the end of the file). The renderer, controller, sound and crew radio carry over,
 // and so does the game state, so play continues without a page reload.
 type Carry = {
-  renderer: T.WebGLRenderer
+  renderer: GameRenderer
   pad: Xbox
   sound: Sound
   live: Live
@@ -63,42 +67,109 @@ type Carry = {
 const carried: Partial<Carry> = import.meta.hot?.data ?? {}
 const $ = (id: string) => document.getElementById(id)!
 const canvas = $('view') as HTMLCanvasElement
-function createRenderer() {
-  const context = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' })
-  if (!context) {
-    $('loading').textContent = 'WebGL 2 unavailable. Enable hardware acceleration or try another browser.'
-    throw new Error('WebGL 2 unavailable')
-  }
-  const renderer = new T.WebGLRenderer({
-    canvas,
-    context,
-    antialias: true,
-    powerPreference: 'high-performance',
-  })
-  renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = T.PCFShadowMap
-  return renderer
+const loading = $('loading')
+let raf = 0
+const graphics = new AbortController()
+let unwatchDevice: (() => void) | undefined
+if (carried.sound && !(carried.sound instanceof Sound)) (carried.sound as { stop?: () => void }).stop?.()
+const sound = carried.sound instanceof Sound ? carried.sound : new Sound()
+const retry = document.createElement('button')
+retry.textContent = 'Reload game'
+retry.onclick = () => location.reload()
+loading.onkeydown = loading.onkeyup = event => event.stopPropagation()
+loading.onpointerdown = event => {
+  event.stopPropagation()
+  if (event.target === loading) event.preventDefault() // keep keyboard focus on Retry
 }
-const renderer = carried.renderer ?? createRenderer()
+let slowStage: number | undefined
+function loadingStage(text: string) {
+  if (graphics.signal.aborted || loading.hidden) return
+  loading.textContent = text
+  clearTimeout(slowStage)
+  // Shader compilation can legitimately take a while on a cold cache.
+  // Offer a way out of a stalled request without cancelling a slow load.
+  slowStage = window.setTimeout(() => {
+    if (!loading.hidden && !graphics.signal.aborted) loading.append(retry)
+  }, 30000)
+}
+function stopGame(message: string) {
+  if (graphics.signal.aborted) return
+  graphics.abort()
+  clearTimeout(slowStage)
+  cancelAnimationFrame(raf)
+  loading.hidden = false
+  loading.setAttribute('role', 'alert')
+  loading.textContent = message
+  loading.append(retry)
+  // Leave the normal pagehide save path intact. No hidden hotkeys or
+  // pointer lock should interfere with the player's choice to reload.
+  for (const id of ['view', 'tools', 'home', 'hud', 'overlay']) $(id).inert = true
+  if (document.pointerLockElement === canvas) document.exitPointerLock()
+  retry.focus()
+  sound.stop()
+}
+function graphicsFailure(reason: GpuFailure) {
+  stopGame(reason === 'out-of-memory'
+    ? 'Graphics memory ran out. Close other games or apps before reloading.'
+    : 'The game lost contact with the graphics card. Reload to reconnect.')
+}
+function onDevice(device: GPUDevice) {
+  unwatchDevice = watchGpuDevice(device, graphicsFailure)
+}
+const queryParams = new URLSearchParams(location.search)
+const detailedPerf = queryParams.has('perf') || import.meta.env.VITE_LIVE === '1'
+// Keep display-cadence tests on the same GPU path as regular play.
+const timestampPasses = detailedPerf && queryParams.get('perf') !== 'frames'
+async function createRenderer(): Promise<GameRenderer> {
+  loadingStage('Starting the graphics card…')
+  try {
+    const renderer = await createWebGPURenderer(canvas, {
+      antialias: false, reversedDepthBuffer: true, timestamps: timestampPasses, onDevice,
+    })
+    loadingStage('Reading the valley survey…')
+    // The pipeline resets counters on the next draw. A separate Three
+    // animation callback must not erase them on a backpressured frame.
+    renderer.info.autoReset = false
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = T.PCFShadowMap
+    return renderer
+  } catch (error) {
+    stopGame(error instanceof Error ? error.message : 'WebGPU unavailable. Launch with a WebGPU-capable NVIDIA GPU.')
+    throw error
+  }
+}
+if (carried.renderer) onDevice(getGpuDevice(carried.renderer)!)
+const rendererPromise = carried.renderer ? Promise.resolve(carried.renderer) : createRenderer()
+const worldLoadPromise = worldReady
+  ? worldReady.catch((error) => {
+      stopGame('Could not load the valley survey. Reload to try again.')
+      throw error
+    })
+  : Promise.resolve()
+// Only a cold surveyed world has a loading window to overlap. A hot swap
+// keeps its existing maps and never waits for a new worker.
+const [renderer, , terrainPixels] = await Promise.all([
+  rendererPromise,
+  worldLoadPromise,
+  !carried.scene && worldReady ? prepareTerrainTextures(graphics.signal) : undefined,
+]).catch(error => {
+  stopGame('Could not prepare the terrain. Reload to try again.')
+  throw error
+})
+loadingStage('Preparing the airfield…')
 const keepWorld = !!carried.scene && carried.landscape === landscape && carried.collision !== undefined
 if (!keepWorld && carried.scene) release(carried.scene, carried.collision)
 const scene = keepWorld ? carried.scene! : new T.Scene(),
   camera = new T.PerspectiveCamera(55, 1, 0.045, 30000)
-const queryParams = new URLSearchParams(location.search)
+configureCamera(camera, renderer)
 const qualityParam = queryParams.get('quality') as keyof typeof quality | null
 const postParam = queryParams.get('post') as PostQuality | null
 const baseQuality = qualityParam && qualityParam in quality ? quality[qualityParam] : defaultQuality
 const activeQuality =
   postParam && postParam in quality ? { ...baseQuality, post: postParam } : baseQuality
-if (worldReady) {
-  try {
-    await worldReady
-  } catch (error) {
-    $('loading').textContent = 'Could not load the simulated world. Reload or open with ?world=analytic.'
-    throw error
-  }
-}
-const world = keepWorld ? carried.world! : landscape(scene, activeQuality.reflection)
+const world = keepWorld ? carried.world! : landscape(
+  scene, activeQuality.reflection, import.meta.env.DEV || detailedPerf, sceneColorFormat(renderer), terrainPixels,
+)
 const keepAircraft = keepWorld && carried.aircraft === aircraft && !!carried.aircraftModel
 if (keepWorld && !keepAircraft && carried.aircraftModel) {
   carried.aircraftModel.root.removeFromParent()
@@ -125,7 +196,7 @@ const pipeline = createPipeline(
   scene,
   aircraftModel.root,
   world.weather.sun,
-  { ...activeQuality, temporal: temporalAA },
+  activeQuality,
   world.prepareReflection,
   world.clouds,
 )
@@ -141,7 +212,7 @@ const tanks: FuelPort = {
   add: (liters: number) => fuelPort?.add(liters) ?? 0,
 }
 // A manual preset holds until switched back to auto. Stage locks take priority.
-const requestedWeather = new URLSearchParams(location.search).get('weather')
+const requestedWeather = queryParams.get('weather')
 const forecast: Preset | 'auto' =
   requestedWeather && (requestedWeather === 'auto' || Object.prototype.hasOwnProperty.call(presets, requestedWeather))
     ? (requestedWeather as Preset | 'auto')
@@ -198,17 +269,25 @@ const career = createCareer(scene, {
 })
 career.attachCockpit(aircraftModel.root)
 if (carried.career) career.restore(carried.career)
-const collision = keepWorld ? carried.collision! : await collisions(world.obstacles, career.obstacles)
+const collisionPromise = keepWorld
+  ? Promise.resolve(carried.collision!)
+  : collisions(world.obstacles, career.obstacles)
 const sky = carried.sky ?? { preset: 'clear', next: 0 }
 if (forecast !== 'auto') sky.preset = forecast
 world.weather.stripWind = (strip) => {
   const w = career.model().weatherAt(strip)
   return { x: w.windX, z: w.windZ }
 }
+// A staged view fixes the sun and the position of the weather front to
+// the same hour, independent of how long previous views took to load.
+function syncCloudDrift() {
+  const minutes = stageLock?.hour === undefined ? career.time().minutes : stageLock.hour * 60
+  world.weather.syncDrift(cloudDrift(career.model().state.seed, minutes))
+}
 // Sample twice a second and interpolate over the next half second. Gusts
 // and the aircraft's interaction with the air still run at the physics rate.
 function weatherDirector() {
-  world.weather.syncDrift(cloudDrift(career.model().state.seed, career.time().minutes))
+  syncCloudDrift()
   const now = world.weather.time
   if (!autoWeather() || now < sky.next) return
   const w = career.model().weatherAt({ x: p.x, z: p.z, y: Math.max(0, altitude(p.x, p.z)) })
@@ -234,11 +313,6 @@ function release(root: T.Object3D, physics?: { dispose(): void }) {
     }
     for (const material of [m.material ?? []].flat()) {
       for (const value of Object.values(material)) if (value instanceof T.Texture) textures.add(value)
-      if (material instanceof T.ShaderMaterial) {
-        for (const uniform of Object.values(material.uniforms)) {
-          if (uniform?.value instanceof T.Texture) textures.add(uniform.value)
-        }
-      }
       material.dispose()
     }
   }
@@ -246,9 +320,7 @@ function release(root: T.Object3D, physics?: { dispose(): void }) {
 }
 const pad = carried.pad instanceof Xbox ? carried.pad : new Xbox()
 let usingPad = false
-if (carried.sound && !(carried.sound instanceof Sound)) (carried.sound as { stop?: () => void }).stop?.()
-const sound = carried.sound instanceof Sound ? carried.sound : new Sound(),
-  keys = new Set<string>()
+const keys = new Set<string>()
 // The crunch, scrape, rip and splash of the airplane getting hurt, as their own one-shots.
 const damageSound = new DamageSound(() => {
   const ctx = sound.context,
@@ -263,10 +335,6 @@ function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) 
 }
 // Bears, moose, caribou, sheep and birds, spawned by habitat around the player.
 const wildlife = createWildlife(scene, { altitude, obstacles: world.obstacles, sound })
-const dog = createDog(scene, aircraftModel.root, {
-  season: world.season,
-  blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, sound,
-})
 type Mode = 'home' | 'flight' | 'walk'
 let mode: Mode = 'home',
   modal = '',
@@ -275,6 +343,11 @@ let mode: Mode = 'home',
   from = 0,
   drag = false
 // ── On foot (src/player): walking, guns, items, fueling, the door, climbing in and out. ──
+// Await collision first so Rapier3D's singleton WASM init completes before walkAround creates its world.
+const collision = await collisionPromise.catch(error => {
+  stopGame('Could not start the flight simulation. Reload to try again.')
+  throw error
+})
 const onFoot = await walkAround({
   scene,
   root: aircraftModel.root,
@@ -312,6 +385,13 @@ const onFoot = await walkAround({
   // The gascolator drain under the cowl: sumping on foot clears the systems' water.
   sump: () => drainSump(systems),
   freight: career.freight,
+}).catch(error => {
+  stopGame('Could not prepare the pilot. Reload to try again.')
+  throw error
+})
+const dog = createDog(scene, aircraftModel.root, {
+  season: world.season,
+  blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, sound,
 })
 pipeline.setViewModel(onFoot.viewRig)
 // Shots on foot reach the animals: each pellet is tested against them, hits are reported back,
@@ -516,7 +596,7 @@ if (live)
     locked: !!lock,
     lockTried,
     lockBlocker,
-    fps: Math.round(fps),
+    fps: mode === 'home' || modal ? 0 : Math.round(Number(lastPerf?.renderedFps ?? 0)),
     renderScale: Math.round(scale * 100) / 100,
     cpuMs: Math.round(cpuMs * 10) / 10,
     gpuMs: Math.round(gpuMs * 10) / 10,
@@ -524,21 +604,14 @@ if (live)
   })
 const axis = (positive: string, negative: string) => Number(keys.has(positive)) - Number(keys.has(negative))
 let frozen = false
-// The canvas always presents at the display's native resolution (the player plays at 4K and
-// won't accept less). Only the world pass scales, and only on GPU-timer evidence.
-let scale = 1
-const qualityGovernor = createQualityGovernor((nextScale) => {
-  scale = nextScale
-  pipeline.resize(scale)
-})
-const detailedPerf = !!live || new URLSearchParams(location.search).has('perf')
-const gpuTimer = createGpuTimer(renderer, detailedPerf)
+// Exact 1:1 native resolution always. Never downscale and never cap DPR.
+const scale = 1
+const gpuTimer = createGpuTimer(renderer, timestampPasses)
+const prepareRunway = runwayUpload(renderer, aircraftModel.root)
+const tryRender = createFrameQueue(getGpuDevice(renderer)!.queue)
 const perfTelemetry = createPerfTelemetry()
 let gpuMs = 0
-let lastGpuSampleMs = 0
-let pendingGovernorDtMs = 0
 type StageLock = {
-  scale?: number
   hour?: number
   preset?: Preset
   fixedDt?: number
@@ -553,36 +626,40 @@ let stageRecording = false
 function timedRender() {
   const sample = gpuTimer.poll()
   if (sample) {
-    lastGpuSampleMs = sample.totalMs
     gpuMs += (sample.totalMs - gpuMs) * 0.2
     perfTelemetry.recordGpu(sample)
     if (stageRecording) stageGpu.push(sample.totalMs)
   }
   const active = gpuTimer.beginFrame()
   try {
-    pipeline.render(camera, mode === 'flight' && cockpit, active ? gpuTimer.phase : undefined)
+    pipeline.render(camera, mode === 'flight' && cockpit, active ? gpuTimer.phase : undefined, mode === 'home')
   } finally {
     if (active) gpuTimer.endFrame()
   }
 }
-function adaptResolution(dt: number) {
-  if (stageLock?.scale !== undefined) return
-  if (!gpuTimer.supported) return
-  pendingGovernorDtMs += dt * 1000
-  if (lastGpuSampleMs <= 0) return
-  qualityGovernor.observe(lastGpuSampleMs, pendingGovernorDtMs)
-  lastGpuSampleMs = 0
-  pendingGovernorDtMs = 0
-}
 function resize() {
+  if (graphics.signal.aborted) return
   frozen = false
-  renderer.setDrawingBufferSize(innerWidth, innerHeight, devicePixelRatio)
-  pipeline.resize(scale)
+  setNativeResolution(renderer, innerWidth, innerHeight, devicePixelRatio)
+  pipeline.resize(1)
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
 }
 resize()
 on('resize', resize)
+// Re-lock exact native resolution when display scaling (DPR) changes across monitors.
+let dprMedia: MediaQueryList | null = null
+function watchDpr() {
+  dprMedia?.removeEventListener('change', onDprChange)
+  dprMedia = matchMedia(`(resolution: ${devicePixelRatio}dppx)`)
+  dprMedia.addEventListener('change', onDprChange, { once: true })
+}
+function onDprChange() {
+  resize()
+  watchDpr()
+}
+watchDpr()
+off.push(() => dprMedia?.removeEventListener('change', onDprChange))
 function visible(id: string, show: boolean) {
   $(id).hidden = !show
 }
@@ -609,7 +686,7 @@ function setMode(next: Mode) {
   visible('bearing', mode === 'flight')
   $('tire').textContent = p.wheels + ' tires'
   selectButton()
-  if (next !== 'home') sound.start()
+  if (next !== 'home' && !graphics.signal.aborted) sound.start()
 }
 // The menu footer: the career's local time and the weather outside.
 const skyNames: Record<string, string> = { clear: 'CLEAR', overcast: 'OVERCAST', drizzle: 'DRIZZLE', rain: 'RAIN', snow: 'SNOW', freezingFog: 'FREEZING FOG' }
@@ -980,12 +1057,12 @@ function pollController(dt: number) {
   }
 }
 on('pointerdown', () => inputDevice(false))
-if (live) {
-  // Browsers start audio suspended after a live reload until the next click or key press.
-  const wakeSound = () => mode !== 'home' && sound.start()
-  on('pointerdown', wakeSound)
-  on('keydown', wakeSound)
+// A gamepad launch or live reload may lack a browser activation gesture.
+const wakeSound = () => {
+  if (mode !== 'home' && !graphics.signal.aborted && sound.context?.state !== 'running') sound.start()
 }
+on('pointerdown', wakeSound)
+on('keydown', e => { if (!e.repeat) wakeSound() })
 on('keydown', (e) => {
   if (e.altKey || e.ctrlKey || e.metaKey) return
   const k = e.code
@@ -1093,7 +1170,7 @@ function tick() {
     water: faults.drowned,
     leak: faults.leak,
   })
-  world.weather.syncDrift(cloudDrift(career.model().state.seed, career.time().minutes))
+  syncCloudDrift()
   world.weather.advance(step, p)
   // The engine keeps running, burning fuel and charging while the pilot is out of the plane.
   systems.update(step, p, cockpitControls.state)
@@ -1527,7 +1604,7 @@ function flushPerf(dt: number) {
   renderer.getDrawingBufferSize(bufSizeVec)
   const sample = {
     at: Date.now(),
-    fps: Math.round(fps),
+    fps: Math.round(win.renderedFps),
     cpuMs: Math.round(cpuMs * 10) / 10,
     gpuMs: Math.round(gpuMs * 10) / 10,
     scale: Math.round(scale * 100) / 100,
@@ -1539,7 +1616,7 @@ function flushPerf(dt: number) {
     x: Math.round(p.x),
     z: Math.round(p.z),
     kt: Math.round(p.speed * kt),
-    calls: renderer.info.render.calls,
+    calls: renderer.info.render.drawCalls,
     tris: renderer.info.render.triangles,
     worldSize: `${worldTarget.width}x${worldTarget.height}`,
     worldSamples: worldTarget.samples,
@@ -1713,16 +1790,17 @@ function hud() {
       label('↓ / ↑', 'LS ↓ / ↑') + ' Nose up / down · ' + steer + ' Bank · ' + label('C', 'Y') + ' Cockpit'
   html('tip', tip)
 }
-const gpu = (() => {
-  const gl = renderer.getContext()
-  const info = gl.getExtension('WEBGL_debug_renderer_info')
-  return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
-})()
-let fps = 60,
-  callbackDelayMs = 0,
+const gpu = getGpuLabel(renderer)
+let callbackDelayMs = 0,
   cpuMs = 0 // time spent in frame() on the main thread, to tell CPU-bound from GPU-bound
 const prevRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() },
   physRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() }
+// Interpolate once, before the gear and lights read the rendered orientation.
+function interpolateRoot(root: T.Group) {
+  const a = clamp(lag / step)
+  root.position.lerpVectors(prevRoot.position, physRoot.position, a)
+  root.quaternion.slerpQuaternions(prevRoot.quaternion, physRoot.quaternion, a)
+}
 let last = performance.now(),
   hudTimer = 0
 // The sound follows the systems' engine: its rpm, firing, starter and warmth.
@@ -1766,35 +1844,38 @@ function engineSound(): EngineOutput {
   return engineOut
 }
 function frame(now: number) {
+  if (graphics.signal.aborted) return
   const frameStart = performance.now()
   const rawCallbackDelay = frameStart - now
   callbackDelayMs += (rawCallbackDelay - callbackDelayMs) * 0.05
   const rawRafMs = now - last
   const dt = stageLock?.fixedDt ?? Math.min(0.1, rawRafMs / 1000)
-  if (dt > 0) fps += (1 / dt - fps) * 0.05
-  if (!document.hidden && !modal && mode !== 'home') adaptResolution(dt)
   last = now
   pollController(dt)
   adjustingLever = cockpitControls.update(canInteract(), pad, dt)
   const freeze = !!modal || mode === 'home'
   if (freeze && frozen && !live?.wantsShot) {
-    if (!modal) {
+    // Let a launch command win before doing any optional scenery work.
+    // Pause dialogs and hidden tabs must stay idle.
+    const worldStart = performance.now()
+    if (!modal && mode === 'home' && !document.hidden) world.prepareTitle(camera, prepareRunway)
+    if (!modal && detailedPerf) {
+      const end = performance.now()
       perfTelemetry.recordFrame({
         rafMs: rawRafMs,
         callbackDelayMs: rawCallbackDelay,
-        cpuMs: performance.now() - frameStart,
+        cpuMs: end - frameStart,
         simMs: 0,
-        worldMs: 0,
+        worldMs: end - worldStart,
         renderMs: 0,
         liveMs: 0,
-        frozen: true,
+        state: 'frozen',
       })
       flushPerf(dt)
     }
     raf = requestAnimationFrame(frame)
     return
   }
-  frozen = freeze
   const simStart = performance.now()
   if (!modal && mode !== 'home') {
     if (stageLock?.holdPlane) {
@@ -1831,16 +1912,9 @@ function frame(now: number) {
     stageLock.holdPlane(p)
     aircraftModel.place(p)
   }
-  aircraftModel.pose(p, systems.read, modal ? 0 : dt, mode === 'flight', cockpit)
+  const draw = interpolate && mode === 'flight' && !modal ? interpolateRoot : undefined
+  aircraftModel.pose(p, systems.read, modal ? 0 : dt, mode === 'flight', cockpit, draw)
   systems.pose()
-  // Physics runs in fixed 120 Hz steps, and a frame can hold 2 or 4 of them. Draw the airplane
-  // between its last two physics states so its motion on screen is even every frame.
-  if (interpolate && mode === 'flight' && !modal) {
-    const root = aircraftModel.root
-    const a = clamp(lag / step)
-    root.position.lerpVectors(prevRoot.position, physRoot.position, a)
-    root.quaternion.slerpQuaternions(prevRoot.quaternion, physRoot.quaternion, a)
-  }
   const seated = mode === 'flight' && cockpit
   // ── Career routing: the GPS, the chart and arrival follow the work in hand (career.leg). ──
   const leg = practice ? undefined : career.leg(p.x, p.z)
@@ -1891,7 +1965,7 @@ function frame(now: number) {
   if (mode === 'home') footer()
   const worldStart = performance.now()
   const simMs = worldStart - simStart
-  world.update(camera, aircraftModel.root.position)
+  world.update(camera, mode === 'walk' ? camera.position : aircraftModel.root.position)
   // The Super Cub's sound: engine, prop, wind, gear and stall warning, panned with the pilot's head.
   audioState.power = p.throttle
   audioState.speed = p.speed
@@ -1960,17 +2034,18 @@ function frame(now: number) {
   aircraftModel.illuminate(camera, world.weather, seated, systems.read.busPowered)
   const renderStart = performance.now()
   const worldMs = renderStart - worldStart
-  timedRender()
-  world.rendered?.()
+  const drawn = tryRender(timedRender)
+  frozen = freeze && drawn
+  if (drawn) world.rendered?.()
   const liveStart = performance.now()
   const renderMs = liveStart - renderStart
-  live?.afterRender()
+  if (drawn) live?.afterRender()
   const frameEnd = performance.now()
   const liveMs = frameEnd - liveStart
   const rawCpuMs = frameEnd - frameStart
-  if (stageRecording) stageCpu.push(rawCpuMs)
+  if (drawn && stageRecording) stageCpu.push(rawCpuMs)
   cpuMs += (rawCpuMs - cpuMs) * 0.05
-  perfTelemetry.recordFrame({
+  if (detailedPerf || import.meta.env.DEV) perfTelemetry.recordFrame({
     rafMs: rawRafMs,
     callbackDelayMs: rawCallbackDelay,
     cpuMs: rawCpuMs,
@@ -1978,9 +2053,9 @@ function frame(now: number) {
     worldMs,
     renderMs,
     liveMs,
-    frozen: false,
+    state: drawn ? 'drawn' : 'backpressure',
   })
-  if (!modal) flushPerf(dt)
+  if (!modal && (detailedPerf || import.meta.env.DEV)) flushPerf(dt)
   raf = requestAnimationFrame(frame)
 }
 // What carries across a code swap or a reload during a live session.
@@ -2056,9 +2131,8 @@ function fromReload() {
     return false
   }
 }
-let raf = 0
 // ── Development inspection handle for playtests (like src/player's __onFoot). ──
-if (import.meta.env.DEV)
+if (import.meta.env.DEV || detailedPerf)
   (globalThis as { __gg?: object }).__gg = {
     plane: p, scene, camera, renderer, aircraftModel, career, systems, nav, world, wildlife, dog, cockpitControls, onFoot,
     build: { ...field.api, body: () => ({ ...onFoot.body.state, cues: { ...onFoot.body.cues } }) },
@@ -2123,7 +2197,6 @@ if (import.meta.env.DEV)
     stage: {
       lock(spec: StageLock & { mode?: Mode; cockpit?: boolean; day?: number } | null) {
         world.resetReadiness?.()
-        const hadScaleLock = stageLock?.scale !== undefined
         const wasLocked = !!stageLock
         if (spec && !wasLocked) {
           preLockWeather = { mode: world.weather.snapshotMode(), preset: sky.preset }
@@ -2141,24 +2214,12 @@ if (import.meta.env.DEV)
             if (forecast !== 'auto') sky.preset = forecast
           }
         }
-        if (!spec || spec.scale === undefined) {
-          if (hadScaleLock) {
-            scale = qualityGovernor.status().scale
-            pipeline.resize(scale)
-            lastGpuSampleMs = 0
-            pendingGovernorDtMs = 0
-          }
-          if (!spec) return
-        }
+        if (!spec) return
         if (spec.mode && spec.mode !== mode) setMode(spec.mode)
         if (spec.cockpit !== undefined) cockpit = spec.cockpit
         if (spec.preset) {
           sky.preset = spec.preset
           world.weather.set(spec.preset, 0)
-        }
-        if (spec.scale !== undefined) {
-          scale = clamp(spec.scale, 0.25, 1)
-          pipeline.resize(scale)
         }
         if (spec.holdPlane) {
           spec.holdPlane(p)
@@ -2175,7 +2236,7 @@ if (import.meta.env.DEV)
         return {
           gpuMs: [...stageGpu],
           cpuMs: [...stageCpu],
-          calls: renderer.info.render.calls,
+          calls: renderer.info.render.drawCalls,
           tris: renderer.info.render.triangles,
           scale,
           gpuSupported: gpuTimer.supported,
@@ -2193,20 +2254,44 @@ if (import.meta.env.DEV)
 // ── end inspection handle ──
 if (!live || !(restore(carried.game) || fromReload())) home()
 nav.setJob(from, p.destination)
-if (!carried.scene) {
+if (!carried.scene && !graphics.signal.aborted) {
   aircraftModel.pose(p, systems.read, 0, false, false)
   const initialFocus = new T.Vector3(p.x, p.y, p.z)
   camera.position.set(p.x + 2, p.y + 1.5, p.z + 4)
   world.update(camera, initialFocus)
   world.weather.update(camera, aircraftModel.root)
   aircraftModel.illuminate(camera, world.weather, true, true)
-  await pipeline.precompile(camera)
+  // Three changes scene layers and render targets during compilation.
+  // Finish that work before gameplay can take ownership of the renderer.
+  let audioTimer: number | undefined
+  try {
+    const compiling = pipeline.precompile(camera, loadingStage, graphics.signal)
+    // Queue after precompile's opening yield so the GPU gets started first.
+    audioTimer = window.setTimeout(() => {
+      if (!graphics.signal.aborted && mode === 'home') sound.preparePlayback()
+    }, 0)
+    await compiling
+  } catch (error) {
+    if (!graphics.signal.aborted) console.warn('Shader warm-up failed. Retrying on first draw.', error)
+  } finally {
+    clearTimeout(audioTimer)
+  }
 }
 // Release consumed HMR carry-over references so replaced worlds, scenes,
 // physics worlds, and snapshots are not pinned in import.meta.hot.data.
 for (const key of Object.keys(carried)) delete (carried as Record<string, unknown>)[key]
-visible('loading', false)
-raf = requestAnimationFrame(frame)
+// Keep the loading screen over the canvas until the first draw is submitted.
+// A cold WebGPU pipeline can take several refreshes to build on the first frame.
+if (!graphics.signal.aborted) raf = requestAnimationFrame((now) => {
+  try {
+    frame(now)
+    clearTimeout(slowStage)
+    if (!graphics.signal.aborted) loading.hidden = true
+  } catch (error) {
+    stopGame('The first frame failed to render. Reload to try again.')
+    throw error
+  }
+})
 if (live && import.meta.hot) {
   const hot = import.meta.hot
   hot.on('vite:beforeFullReload', saveForReload)
@@ -2214,6 +2299,8 @@ if (live && import.meta.hot) {
   // Vite finds the boundary by this literal call, so it cannot go through `hot`.
   import.meta.hot.accept()
   hot.dispose((data: Partial<Carry>) => {
+    unwatchDevice?.()
+    clearTimeout(slowStage)
     cancelAnimationFrame(raf)
     live.radio.detach()
     pipeline.dispose()

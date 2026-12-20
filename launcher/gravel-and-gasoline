@@ -1,0 +1,251 @@
+#!/usr/bin/env bash
+# Desktop launcher for Gravel & Gasoline (Omarchy / Linux).
+# Opens the game borderless fullscreen on the discrete NVIDIA GPU with WebGPU/Vulkan,
+# isolated shader cache profile, instant WebAudio, mouse lock, and controller support.
+
+set -euo pipefail
+
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -L "$SOURCE" ]]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+LAUNCHER_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+REPO_DIR="$(cd -P "$LAUNCHER_DIR/.." && pwd)"
+
+MODE="standalone"
+TARGET_URL=""
+FULLSCREEN=1
+PAGE=""
+EXTRA_URL_QUERY=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dev) MODE="dev"; shift ;;
+    --live) MODE="live"; shift ;;
+    --workshop) PAGE="workshop.html"; shift ;;
+    --windowed) FULLSCREEN=0; shift ;;
+    --url) TARGET_URL="$2"; MODE="url"; shift 2 ;;
+    --query) EXTRA_URL_QUERY="$2"; shift 2 ;;
+    --help|-h)
+      cat <<'EOF'
+Usage: gravel-and-gasoline [options]
+  (default)     Serve built dist/ locally and launch borderless fullscreen on NVIDIA WebGPU
+  --dev         Attach to or start Vite dev server (http://127.0.0.1:5177/)
+  --live        Attach to or start live play server (http://127.0.0.1:5178/)
+  --workshop    Open the Vehicle Workshop (/workshop.html)
+  --windowed    Open in a borderless app window instead of fullscreen
+  --url <url>   Launch a specific URL
+  --query <qs>  Append query string parameters (e.g. "weather=rain")
+EOF
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+# --- 1. Detect discrete NVIDIA GPU and Optimus hybrid layout ---
+HAS_NVIDIA=0
+HAS_IGPU=0
+
+for node in /sys/class/drm/renderD*; do
+  [[ -r "$node/device/vendor" ]] || continue
+  vendor="$(tr -d '[:space:]' < "$node/device/vendor")"
+  case "$vendor" in
+    0x10de)
+      HAS_NVIDIA=1
+      ;;
+    0x8086|0x1002)
+      HAS_IGPU=1
+      ;;
+  esac
+done
+
+if [[ $HAS_NVIDIA -eq 1 ]]; then
+  export __NV_PRIME_RENDER_OFFLOAD=1
+  export __NV_PRIME_RENDER_OFFLOAD_PROVIDER=NVIDIA-G0
+  export __GLX_VENDOR_LIBRARY_NAME=nvidia
+  export __VK_LAYER_NV_optimus=NVIDIA_only
+  export __GL_SHADER_DISK_CACHE=1
+  export __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1
+  if [[ -f /usr/share/vulkan/icd.d/nvidia_icd.json ]]; then
+    export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json
+    export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json
+  fi
+fi
+
+# --- 2. Resolve direct Chromium binary (skip wrapper extensions & conflicting GL flags) ---
+CHROME_BIN="${GG_CHROME:-}"
+if [[ -z "$CHROME_BIN" && $HAS_NVIDIA -eq 1 && $HAS_IGPU -eq 1 && -x /opt/google/chrome/chrome ]]; then
+  CHROME_BIN=/opt/google/chrome/chrome
+fi
+if [[ -z "$CHROME_BIN" ]]; then
+  for candidate in \
+    /usr/lib/chromium/chromium \
+    /opt/google/chrome/chrome \
+    /usr/bin/google-chrome-stable \
+    /usr/bin/chromium; do
+    if [[ -x "$candidate" ]]; then
+      CHROME_BIN="$candidate"
+      break
+    fi
+  done
+fi
+
+if [[ -z "$CHROME_BIN" ]]; then
+  echo "gravel-and-gasoline: Chromium or Chrome is required for WebGPU." >&2
+  exit 1
+fi
+
+# --- 3. Choose clean Ozone platform ---
+# On hybrid Optimus laptops (Intel renderD128 + NVIDIA renderD129) under Wayland,
+# Chromium's Wayland Ozone tries to import DRM shared images on renderD128 and either
+# throws DRM errors or falls back to Intel iGPU. Using XWayland (when DISPLAY is present)
+# or Wayland on single-GPU desktops keeps presentation separate from WebGPU.
+OZONE="${GG_OZONE:-auto}"
+if [[ "$OZONE" == "auto" ]]; then
+  if [[ $HAS_NVIDIA -eq 1 && $HAS_IGPU -eq 1 && -n "${DISPLAY:-}" ]]; then
+    OZONE="x11"
+  elif [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+    OZONE="wayland"
+  else
+    OZONE="x11"
+  fi
+fi
+
+# --- 4. Prepare local origin URL ---
+SERVER_PID=""
+cleanup() {
+  if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
+    kill "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT INT TERM
+
+wait_for_http() {
+  local url="$1"
+  for _ in $(seq 1 120); do
+    if curl -sf --max-time 1 "$url" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  return 1
+}
+
+case "$MODE" in
+  url)
+    BASE_URL="$TARGET_URL"
+    ;;
+  dev)
+    BASE_URL="http://127.0.0.1:5177/"
+    if ! curl -sf --max-time 1 "$BASE_URL" >/dev/null 2>&1; then
+      (cd "$REPO_DIR" && npm run dev >/tmp/gg-dev-server.log 2>&1) &
+      SERVER_PID=$!
+      wait_for_http "$BASE_URL"
+    fi
+    ;;
+  live)
+    BASE_URL="http://127.0.0.1:5178/"
+    if ! curl -sf --max-time 1 "$BASE_URL" >/dev/null 2>&1; then
+      (cd "$REPO_DIR" && npm run live >/tmp/gg-live-server.log 2>&1) &
+      SERVER_PID=$!
+      wait_for_http "$BASE_URL"
+    fi
+    ;;
+  standalone)
+    if [[ ! -f "$REPO_DIR/dist/index.html" ]]; then
+      echo "Building Gravel & Gasoline production bundle..." >&2
+      (cd "$REPO_DIR" && npm run build)
+    fi
+    PORT_FILE="$(mktemp)"
+    # Browser saves and GPU caches belong to an origin. A random port
+    # makes them disappear at the next launch. Only trust our own listener.
+    node "$LAUNCHER_DIR/serve.mjs" "$REPO_DIR/dist" "${GG_PORT:-5179}" >"$PORT_FILE" &
+    SERVER_PID=$!
+    for _ in $(seq 1 50); do
+      if [[ -s "$PORT_FILE" ]]; then
+        BASE_URL="$(head -n 1 "$PORT_FILE")"
+        break
+      fi
+      kill -0 "$SERVER_PID" 2>/dev/null || break
+      sleep 0.05
+    done
+    rm -f "$PORT_FILE"
+    if [[ -z "${BASE_URL:-}" ]]; then
+      echo "gravel-and-gasoline: failed to start local server." >&2
+      exit 1
+    fi
+    ;;
+esac
+
+LAUNCH_URL="${BASE_URL%/}/${PAGE}"
+if [[ -n "$EXTRA_URL_QUERY" ]]; then
+  if [[ "$LAUNCH_URL" == *"?"* ]]; then
+    LAUNCH_URL="${LAUNCH_URL}&${EXTRA_URL_QUERY}"
+  else
+    LAUNCH_URL="${LAUNCH_URL}?${EXTRA_URL_QUERY}"
+  fi
+fi
+
+# --- 5. Dedicated isolated profile (persists WebGPU Dawn pipeline cache & saves) ---
+PROFILE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/gravel-and-gasoline/chromium-profile"
+mkdir -p "$PROFILE_DIR"
+
+CHROME_ARGS=(
+  "--app=${LAUNCH_URL}"
+  "--class=gravel-and-gasoline"
+  "--user-data-dir=${PROFILE_DIR}"
+  "--ozone-platform=${OZONE}"
+  "--enable-unsafe-webgpu"
+  "--enable-features=Vulkan"
+  "--ignore-gpu-blocklist"
+  "--autoplay-policy=no-user-gesture-required"
+  "--disable-extensions"
+  "--no-first-run"
+  "--no-default-browser-check"
+  "--disable-background-timer-throttling"
+  "--disable-renderer-backgrounding"
+  "--disable-backgrounding-occluded-windows"
+  "--disable-features=MediaRouter,LensOverlay"
+)
+
+# ANGLE/Vulkan presentation produced a green window on the hybrid XPS.
+# Let Chrome pick its X11 compositor while Dawn renders on NVIDIA Vulkan.
+if [[ "$OZONE" != x11 || $HAS_NVIDIA -ne 1 || $HAS_IGPU -ne 1 ]]; then
+  CHROME_ARGS+=("--use-gl=angle" "--use-angle=vulkan")
+fi
+
+if [[ $FULLSCREEN -eq 1 ]]; then
+  CHROME_ARGS+=("--start-fullscreen")
+fi
+
+# Under Omarchy Hyprland with XWayland force_zero_scaling=true (Optimus laptops),
+# XWayland receives exact 1:1 native physical pixels (e.g. 3456x2160) while reporting
+# DPR 1.0 unless we forward the active Hyprland monitor scale.
+if [[ "$OZONE" == "x11" ]] && command -v hyprctl >/dev/null 2>&1; then
+  HYPR_SCALE="$(hyprctl monitors -j 2>/dev/null | node -e '
+    const fs = require("node:fs");
+    try {
+      const mons = JSON.parse(fs.readFileSync(0, "utf8"));
+      const m = mons.find((x) => x.focused) || mons[0];
+      if (m && Number.isFinite(m.scale) && m.scale > 1.01) process.stdout.write(String(m.scale));
+    } catch {}
+  ' || true)"
+  if [[ -n "$HYPR_SCALE" ]]; then
+    CHROME_ARGS+=("--force-device-scale-factor=${HYPR_SCALE}")
+  fi
+fi
+
+# Allow mouse pointer lock and gamepad polling seamlessly inside the app window.
+# Keep bash alive as supervisor when we spawned a local server so EXIT trap cleans it up.
+if [[ -n "$SERVER_PID" ]]; then
+  "$CHROME_BIN" "${CHROME_ARGS[@]}"
+else
+  exec "$CHROME_BIN" "${CHROME_ARGS[@]}"
+fi

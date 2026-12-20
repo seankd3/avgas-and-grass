@@ -1,4 +1,4 @@
-import { hud } from './browser-pilot.mjs'
+import { hud, walkToSeat } from './browser-pilot.mjs'
 
 // Simulate only the browser input device. The game still polls, renders,
 // collides with scenery and advances the real flight model.
@@ -14,33 +14,13 @@ export async function testController(page, shot) {
     const set = (id, on) => {
       device.buttons[id] = { pressed: on, value: Number(on) }
     }
-    let flight = -1
-    window.pad = {
-      device,
-      set,
-      start() {
-        flight = 0
-      },
-    }
+    window.pad = { device, set }
     Object.defineProperty(navigator, 'getGamepads', {
       value: () => [null, device.connected ? device : null],
     })
-    // A starts the flight from the menu; then the HUD test pilot flies it with the sticks,
-    // triggers and bumpers on a repeatable 100 ms-per-frame timeline.
-    const next = window.requestAnimationFrame.bind(window)
-    window.requestAnimationFrame = (callback) =>
-      next((now) => {
-        if (flight === 0) set(0, true)
-        if (flight === 1) {
-          set(0, false)
-          window.autopilot.start({ device: 'pad', runwayHalf: 205, fake: true })
-        }
-        if (flight >= 0 && flight < 2) flight++
-        callback(now)
-      })
   })
   await page.reload()
-  await page.waitForSelector('#loading', { state: 'hidden' })
+  await page.waitForSelector('#loading', { state: 'hidden', timeout: 100000 })
   const press = async (id) =>
     page.evaluate(async (id) => {
       window.pad.set(id, true)
@@ -58,17 +38,14 @@ export async function testController(page, shot) {
   await selected('Walk around')
   await shot('xbox-menu')
   await press(0)
-  await hud(page, 'tip', /Y Swap tires/)
-  await press(3)
-  await hud(page, 'route', /Standard/)
-  await press(3)
-  // Walk away from the wheel and back, then board.
-  await page.evaluate(() => (window.pad.device.axes[1] = 1))
-  await hud(page, 'tip', /Return to the plane/, 5000)
-  await page.evaluate(() => (window.pad.device.axes[1] = -1))
-  await hud(page, 'tip', /Swap tires/, 5000)
-  await page.evaluate(() => (window.pad.device.axes[1] = 0))
-  await press(2)
+  await walkToSeat(page, () => press(0), shot)
+  await press(9)
+  await selected('Resume')
+  await press(12)
+  await selected('Main menu')
+  await press(0)
+  await selected('Start flight')
+  await press(0)
   await hud(page, 'tip', /RT Hold/)
   // Flights are flown from the cockpit, where Y works the GPS rather than the view.
   await press(3)
@@ -91,7 +68,11 @@ export async function testController(page, shot) {
   await selected('Main menu')
   await press(0)
   await selected('Start flight')
-  await page.evaluate(() => window.pad.start())
+  // Several callbacks can run before the game polls a single display frame.
+  // Hold A through a poll and confirm takeoff mode before starting the pilot.
+  await press(0)
+  await page.waitForFunction(() => window.__gg.state().mode === 'flight')
+  await page.evaluate(() => window.autopilot.start({ device: 'pad', runwayHalf: 205, fake: true }))
   // Arriving at Otter Bar turns the job around for the flight back.
   await hud(page, 'route', /Otter Bar → Spruce Creek/, 120000)
   await page.evaluate(() => window.autopilot.stop())

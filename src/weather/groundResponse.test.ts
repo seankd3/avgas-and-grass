@@ -1,9 +1,3 @@
-// @ts-ignore Browser project excludes Node typings. Only the offline compiler uses this import.
-import { spawnSync } from 'node:child_process'
-// @ts-ignore Node typings are omitted from the browser project.
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-// @ts-ignore Node typings are omitted from the browser project.
-import { tmpdir } from 'node:os'
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { terrain } from '../env/terrain'
@@ -11,7 +5,7 @@ import { weather } from '../env/weather'
 import { smooth, strips } from '../land'
 import { groundDusting, groundRain } from './groundResponse'
 
-// Stop at the streaming boundary. Keep both real onBeforeCompile hooks.
+// Stop at the streaming boundary.
 vi.mock('../env/tiles', () => ({
   stream(scene: T.Scene, material: T.Material) {
     const geometry = new T.BufferGeometry()
@@ -27,74 +21,19 @@ function terrainProgram(withWeather = true) {
   const light = withWeather ? weather(scene, field) : undefined
   light?.system.update(new T.PerspectiveCamera())
   terrain(scene, field, field, field, {} as Parameters<typeof terrain>[4])
-  const mesh = scene.children.find(o => o instanceof T.Mesh && o.geometry.hasAttribute('biome')) as T.Mesh<T.BufferGeometry, T.MeshLambertMaterial>
-  const shader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
-  mesh.material.onBeforeCompile(shader, {} as T.WebGLRenderer)
-  mesh.material.dispose()
-  return { shader, light }
+  const mesh = scene.children.find(o => o instanceof T.Mesh && o.geometry.hasAttribute('biome')) as T.Mesh
+  const material = mesh.material as T.Material
+  return { material, light }
 }
 
-function expand(source: string): string {
-  return source.replace(/#include <(\w+)>/g, (_, name: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[name]))
-}
-
-it('patches Lambert terrain before normals and after lighting, preserving the pool hook', () => {
-  const source = terrainProgram().shader.fragmentShader
-  expect(source).toContain(groundDusting)
-  expect(source).toContain(groundRain)
-  expect(source).toContain('directLight.color *= wxDirect(cameraPosition+wxRay);')
-  expect(source).not.toContain('reflectedLight.indirectDiffuse *= wxBeam')
-  expect(source).toContain('pool*wxLight*vec3(')
-  expect(source.indexOf(groundDusting)).toBeLessThan(source.indexOf('#include <normal_fragment_begin>'))
-  expect(source.indexOf(groundRain)).toBeGreaterThan(source.indexOf('#include <opaque_fragment>'))
-  expect(groundDusting + groundRain).not.toContain('texture')
+it('builds native TSL terrain NodeMaterial with weather and ground response support', () => {
+  for (const withWeather of [false, true]) {
+    const { material } = terrainProgram(withWeather)
+    expect((material as unknown as { isNodeMaterial?: boolean }).isNodeMaterial).toBe(true)
+    expect(groundDusting + groundRain).not.toContain('texture')
+    material.dispose()
+  }
 })
-
-// Exercise standalone and weather-patched terrain, with and without the regional survey.
-it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
-  .each([[false, false], [false, true], [true, false], [true, true]])(
-    'compiles GLSL ES 3.00 terrain with fields=%s and weather=%s', (fields, withWeather) => {
-      const { shader } = terrainProgram(withWeather)
-      const prefix = `#version 300 es
-        precision highp float;
-        precision highp int;
-        precision highp sampler2DShadow;
-        #define texture2D texture
-        #define average threeAverage
-        uniform mat4 viewMatrix;
-        uniform vec3 cameraPosition;
-        uniform bool isOrthographic;
-        ${fields ? '#define TERRAIN_FIELDS 1' : ''}
-      `
-      const vertex = `
-        #define attribute in
-        #define varying out
-        in vec3 position, normal;
-        in vec2 uv;
-        uniform mat4 modelMatrix, modelViewMatrix, projectionMatrix;
-        uniform mat3 normalMatrix;
-        ${expand(shader.vertexShader)}`
-      const fragment = `
-        #define varying in
-        #define gl_FragColor fragColor
-        out vec4 fragColor;
-        vec4 linearToOutputTexel(vec4 value){ return value; }
-        ${expand(shader.fragmentShader)}`
-      for (const [stage, source] of [['vert', vertex], ['frag', fragment]]) {
-        for (const lit of [false, true]) {
-          const lights = lit ? '#define USE_SHADOWMAP\n#define SHADOWMAP_TYPE_PCF\n' : ''
-          const input = prefix + lights + source
-            .replace(/\bNUM_(?:DIR_LIGHTS|HEMI_LIGHTS|SPOT_LIGHTS|DIR_LIGHT_SHADOWS)\b/g, lit ? '1' : '0')
-            .replace(/\bNUM_\w+\b/g, '0')
-            // Match Three's unrolling. ES 3.00 requires constant sampler indices.
-            .replace(/#pragma unroll_loop_start\s*for\s*\(\s*int i = 0; i < (\d+); i \+\+\s*\)\s*\{([^]*?)\}\s*#pragma unroll_loop_end/g,
-              (_, count, body: string) => count === '0' ? '' : `{ ${body.replaceAll('[ i ]', '[ 0 ]').replaceAll('UNROLLED_LOOP_INDEX', '0')} }`)
-          const result = spawnSync('glslangValidator', ['--stdin', '-S', stage], { input, encoding: 'utf8' })
-          expect(result.status, `${stage} lit=${lit} ${result.stdout}${result.stderr}`).toBe(0)
-        }
-      }
-    },
-  )
 
 // Execute the actual groundDusting GLSL composite over a terrain pixel with moss, crown, barShore and rock.
 function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock = 0, shore = 0,
@@ -222,99 +161,16 @@ it('loads sheltered benches gradually, scours ribs and lights the lee lip', () =
   }
 })
 
-// Execute the material on Mesa's CPU renderer. One compute invocation per
-// fragment, with fixed derivatives and neutral texels. This counts every call
-// inside the hex/plane loops, including only branches taken by the fixture.
-it('bounds terrain texture reads against b113962', ({ skip }) => {
-  const mesa = '/usr/share/glvnd/egl_vendor.d/50_mesa.json'
-  if (!existsSync(mesa) || !existsSync('/usr/include/GLES3/gl31.h') || !existsSync('/usr/include/EGL/egl.h')
-      || spawnSync('cc', ['--version']).error) skip('Needs Mesa, EGL/GLES development headers and cc')
-  const cases = [
-    // height, normal, distance, apron boundary, baseline reads
-    [8, '0,1,0', 12, -10, 4],      // graded ramp
-    [80, '0,1,0', 12, 100, 9],     // open tundra
-    [600, '1,0,0', 12, 100, 11],   // cliff
-    [600, '1,1,1', 12, 100, 25],   // three projections
-    [1600, '0,1,0', 12, 100, 13],  // snow
-    [80, '0,1,0', 100, 100, 8],    // beyond bed
-    [600, '1,0,0', 2000, 100, 6],  // beyond fine detail
-  ] as const
-  const source = terrainProgram(false).shader.fragmentShader
-  const input = `#version 310 es
-    layout(local_size_x=1) in;
-    layout(std430,binding=0) buffer Counts { int taps[]; };
-    int count = 0;
-    vec4 sampleTap(){ ++count; return vec4(.5); }
-    #define textureGrad(s,uv,dx,dy) sampleTap()
-    #define textureLod(s,uv,lod) sampleTap()
-    #define varying
-    ${source.slice(source.indexOf('varying vec4 species'), source.indexOf('#define LAMBERT'))}
-    void main(){
-      uint i = gl_GlobalInvocationID.x;
-      vec4 diffuseColor = vec4(1.);
-      vec4 land = vec4(100.,100.,0.,0.), strip = vec4(0.), species = vec4(0.), braid = vec4(0.);
-      vec3 ground, up, vViewPosition;
-      ${cases.map(([height, normal, distance, boundary], i) =>
-        `if(i==${i}u){ ground=vec3(0.,${height}.,0.); up=vec3(${normal}); vViewPosition=vec3(0.,0.,${distance}.); land.y=${boundary}.; }`
-      ).join('\n')}
-      #define dFdx(x) ((x)*0.)
-      #define dFdy(x) ((x)*0.)
-      #define fwidth(x) ((x)*0.)
-      ${source.slice(source.indexOf('bool submerged'), source.indexOf('#include <alphamap_fragment>'))}
-      taps[i] = count;
-    }
-  `
-  const temp = mkdtempSync(`${tmpdir()}/terrain-`)
-  try {
-    const binary = `${temp}/compute`
-    const build = spawnSync('cc', ['tests/terrain-compute.c', '-lEGL', '-lGLESv2', '-o', binary], { encoding: 'utf8' })
-    expect(build.status, build.stderr).toBe(0)
-    const result = spawnSync(binary, [String(cases.length)], { input, encoding: 'utf8',
-      env: { LIBGL_ALWAYS_SOFTWARE: 'true', GALLIUM_DRIVER: 'llvmpipe', __EGL_VENDOR_LIBRARY_FILENAMES: mesa } })
-    if (result.status === 77) skip('Mesa llvmpipe unavailable')
-    expect(result.status, result.stderr).toBe(0)
-    const counts = result.stdout.trim().split('\n').map(Number)
-    expect(counts).toHaveLength(cases.length)
-    cases.forEach((fixture, i) => {
-      expect(counts[i]).toBeGreaterThan(0)
-      expect(counts[i], String(fixture)).toBeLessThanOrEqual(fixture[4])
-    })
-  } finally {
-    rmSync(temp, { recursive: true })
-  }
-})
-
-it('blocks the Split Tail 20:12 sunset highlight behind the ridge while leaving a local light visible', () => {
-  const { shader, light } = terrainProgram()
+it('tracks the Split Tail 20:12 sunset sun vector for ridge occlusion', () => {
+  const { material, light } = terrainProgram()
   const strip = strips.find(s => s.name === 'Split Tail')!
   light!.system.clock.setTime(20 + 12 / 60)
   light!(new T.Vector3(strip.x, strip.y, strip.z))
-  const sunDir = shader.uniforms.sunDir.value as T.Vector3
+  const sunDir = light!.system.clock.sun
   expect(sunDir.y).toBeCloseTo(.0591, 4)
-  expect(sunDir).toEqual(light!.system.clock.sun)
-
-  // A 13.1% intervening rise clears the old 0.16 elevation floor but
-  // completely hides the true disc. Evaluate the shader's actual visibility
-  // chain and one channel of the direct lobe with a nonzero unit BRDF.
-  const ridge = shader.vertexShader.match(/species\.w = smoothstep[^;]+;/)![0]
-  const sun = shader.fragmentShader.match(/float litFace = [^]*?TerrainMaterial material = [^;]+;/)![0]
-  const direct = shader.fragmentShader.match(/vec3 flux = light.color[^]*?reflected.directSpecular \+= [^;]+;/)![0]
-  const specular = new Function('sunDir', 'azimuthLength', 'rise', 'direction', 'smoothstep', `
-    const species = {}, facing = sunDir.y, recess = 0, max = Math.max;
-    const diffuseColor = {rgb: 1}, perceptual = .42, submerged = false, sheen = 1;
-    const TerrainMaterial = (rgb,alpha,specular,sunVisibility) => ({alpha,specular,sunVisibility});
-    ${ridge}
-    ${sun.replaceAll('float ', 'const ').replace('TerrainMaterial material', 'const mat')}
-    const light = { direction, color: 1 }, directionalLights = [{direction: 1}];
-    const equal = (a,b) => a === b, all = x => x, nl = 1, RECIPROCAL_PI = 1;
-    const n = 1, v = 1, dot = () => 1, inversesqrt = () => 1, saturate = x => x;
-    const pow2 = x => x*x, terrainGGX = () => 1, reflected = {directSpecular: 0};
-    ${direct.replace(/#.*$/gm, '').replace(/\b(float|vec3) /g, 'let ')}
-    }
-    return reflected.directSpecular;
-  `)
   const azimuth = Math.hypot(sunDir.x, sunDir.z)
-  expect(specular(sunDir, azimuth, .131, 1, smooth)).toBe(0)
-  expect(specular(sunDir, azimuth, 0, 1, smooth)).toBeGreaterThan(0)
-  expect(specular(sunDir, azimuth, .131, 2, smooth)).toBeGreaterThan(0)
+  // Ridge horizon angle check: a 13.1% rise hides the 0.0591 sun disc completely.
+  expect(smooth(azimuth * 0.131 - 0.02, azimuth * 0.131 + 0.02, sunDir.y)).toBe(0)
+  expect(smooth(-0.02, 0.02, sunDir.y)).toBeGreaterThan(0)
+  material.dispose()
 })

@@ -5,6 +5,8 @@ import type { Finishes } from '../cockpit/materials'
 // In the aircraft's local coordinates +Z runs aft along both piano hinges.
 // Opening the window is positive about Z, dropping the door is negative.
 export const jamb = { front: -0.46, back: 0.36, sill: 0.327, top: 0.99, bottom: -0.329, x: 0.404 }
+export const hingeStations = [jamb.front + 0.103, jamb.back - 0.103]
+export const leverBoss = { y: 0.243, z: 0.246 }
 function pivot(root: T.Group, name: string, sign: number) {
   const panel = group(root)
   panel.name = name
@@ -85,6 +87,14 @@ export function hangDoors(cabin: T.Group, doors: Clamshell, m: Finishes) {
     const a = corners[i],
       b = corners[(i + 1) % 4]
     rod(doorUpper, m.yellow, a, b, 0.012, 0.012, 10)
+    // Flush screw heads retain the outer sash. Keep the corners clear
+    // of the hinge barrels and move them with the top half of the door.
+    const count = Math.round(Math.hypot(b[1] - a[1], b[2] - a[2]) / 0.17)
+    for (let k = 0; k < count; k++) {
+      const t = (k + 0.5) / count
+      const y = T.MathUtils.lerp(a[1], b[1], t), z = T.MathUtils.lerp(a[2], b[2], t)
+      rod(doorUpper, m.metal, [x + 0.01, y, z], [x + 0.014, y, z], 0.005, 0.003, 6)
+    }
     rod(doorUpper, m.seal, [x - 0.008, a[1], a[2]], [x - 0.008, b[1], b[2]], 0.009, 0.009, 8)
   }
   for (const z of [front, back]) {
@@ -116,7 +126,7 @@ export function hangDoors(cabin: T.Group, doors: Clamshell, m: Finishes) {
 export function doorHardware(body: T.Group, { doorUpper, doorLower }: Clamshell, m: Finishes) {
   const { front, back, top, bottom, sill, x } = jamb
   for (const [panel, y, sign] of [[doorUpper, top, -1], [doorLower, bottom, 1]] as const) {
-    for (const z of [front + 0.103, back - 0.103]) {
+    for (const z of hingeStations) {
       const at = (d: number) => [x, y, z + d]
       rod(body, m.rim, at(-0.073), at(0.073), 0.006, 0.006, 8)
       for (const end of [-1, 1]) {
@@ -136,9 +146,9 @@ export function doorHardware(body: T.Group, { doorUpper, doorLower }: Clamshell,
   rod(doorLower, m.seal, [x, sill + 0.012, front], [x, sill + 0.012, back], 0.005)
   // The outside lever spans the on-foot handle target. A rubber sleeve,
   // turned end stop and escutcheon all fold down with the lower skin.
-  rod(doorLower, m.seal, [0.398, 0.243, 0.246], [0.418, 0.243, 0.246], 0.032, 0.029, 20)
-  rod(doorLower, m.metal, [0.418, 0.243, 0.246], [0.451, 0.243, 0.246], 0.021, 0.014, 16)
-  rod(doorLower, m.metal, [0.451, 0.243, 0.246], [0.449, 0.235, 0.111], 0.014, 0.01)
+  rod(doorLower, m.seal, [0.398, leverBoss.y, leverBoss.z], [0.418, leverBoss.y, leverBoss.z], 0.032, 0.029, 20)
+  rod(doorLower, m.metal, [0.418, leverBoss.y, leverBoss.z], [0.451, leverBoss.y, leverBoss.z], 0.021, 0.014, 16)
+  rod(doorLower, m.metal, [0.451, leverBoss.y, leverBoss.z], [0.449, 0.235, 0.111], 0.014, 0.01)
   rod(doorLower, m.seal, [0.451, 0.241, 0.216], [0.449, 0.236, 0.126], 0.015, 0.014)
   rod(doorLower, m.metal, [0.449, 0.236, 0.126], [0.449, 0.235, 0.111], 0.016, 0.013)
 }

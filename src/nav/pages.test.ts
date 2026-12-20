@@ -72,6 +72,23 @@ it('keeps the page while stowed and responds to a short stick tap after unstowin
   expect(update()).toContain('NEAREST')
 })
 
+it('keeps a steady NAV screen but measures speed from the most recent fix', () => {
+  const { nav, plane, update, next } = instrument()
+  expect(update()).toContain('NAV')
+  for (let i = 0; i < 4; i++) expect(update(0.25)).toHaveLength(0)
+  plane.z -= 0.25 * 12 / kt
+  expect(update(0.25)).toEqual(expect.arrayContaining(['NAV', '12', '000°']))
+  expect(update(0.25)).toContain('0')
+  expect(update(0.25)).toHaveLength(0)
+  strips[1] = { ...strips[1], name: 'New Field' }
+  expect(update(0.25)).toContain('▶ NEW FIELD')
+  nav.setWaypoint(0)
+  expect(update()).toContain('▶ SPRUCE CREEK')
+  expect(next()).toContain('MAP')
+  // The background chart can arrive without a change of position.
+  expect(update(0.25)).toContain('MAP')
+})
+
 it('holds the direct-to fix from selection even when CDI is opened later', () => {
   const { nav, plane, update, next } = instrument()
   plane.z = strips[0].z + nm

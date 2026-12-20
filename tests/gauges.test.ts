@@ -1,12 +1,12 @@
 // Every needle on N72AK's panel against what it measures, through a take-off and climb flown with
 // the flight model and the systems coupled the way src/main.ts couples them.
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as T from 'three'
 import { Plane, ft, kt, neutral, rad, step, type Controls } from '../src/flight'
 import { configurations, createSystems, type Readout, type Weather } from '../src/systems'
 import { airframeIce } from '../src/systems/ice'
 import { cockpitState, type CockpitState } from '../src/cockpit/interaction'
-import { dial, needles } from '../src/gauges'
+import { dial, gauges, needles } from '../src/gauges'
 import { Pilot } from './pilot'
 
 const deg = 180 / Math.PI
@@ -68,6 +68,47 @@ describe('the panel’s scales', () => {
     expect(dial.amps(0)).toBeCloseTo(0, 6)
     expect(dial.amps(30) * deg).toBeCloseTo(60, 6)
   })
+})
+
+it('turns the sky pointer with the horizon and keeps the bank scale fixed as the pitch ladder moves', () => {
+  // Build the real glass, drum and needle. Only canvas rasterization is stubbed.
+  vi.stubGlobal('document', { createElement() {
+    const canvas = { width: 0, height: 0 }
+    const ctx = new Proxy({ canvas }, {
+      get: (obj, key) => Reflect.get(obj, key) ?? (() => ({ addColorStop() {} })),
+    })
+    return Object.assign(canvas, { getContext: () => ctx })
+  } })
+  try {
+    const panel = new T.Group(), fixed = new T.Group()
+    const material = new T.MeshStandardMaterial()
+    const apply = gauges(panel, fixed, { rim: material, metal: material, seal: material })
+    const drum = panel.getObjectByName('Horizon drum') as T.Mesh<T.CircleGeometry, T.MeshStandardMaterial>
+    const pointer = panel.getObjectByName('Bank pointer') as T.Mesh<T.ShapeGeometry>
+    const { p, systems } = flight()
+    const scale = fixed.children.filter(o => o instanceof T.Mesh && o.geometry instanceof T.BoxGeometry &&
+      Math.abs(Math.hypot(o.position.x, o.position.y - drum.position.y) - 0.033) < 1e-5)
+    expect(scale).toHaveLength(11)
+    const marks = scale.map(o => o.position.clone())
+    const tip = new T.Vector3(0, 1, 0)
+    for (const [roll, pitch] of [[30, 10], [-45, -15], [0, 0]]) {
+      p.bank = roll * rad
+      p.pitch = pitch * rad
+      apply(p, systems.read, 0)
+      expect(pointer.rotation.z).toBeCloseTo(drum.rotation.z, 8)
+      expect(pointer.rotation.z).toBeCloseTo(p.bank, 8)
+      const direction = tip.clone().applyQuaternion(pointer.quaternion)
+      expect(marks.some(m => {
+        const ray = m.clone().sub(drum.position)
+        ray.z = 0
+        return ray.normalize().dot(direction) > 0.99999
+      })).toBe(true)
+      expect(drum.material.map!.offset.y).toBeCloseTo(0.25 + pitch / 5 * 21 / 512, 7)
+      expect(scale.map(o => o.position)).toEqual(marks)
+    }
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 describe('the gauges through a take-off and climb', { timeout: 60_000 }, () => {

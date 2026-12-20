@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { blend, clamp, smooth } from '../../land'
-import terrain from '../terrain.ts?raw'
+import terrainTsl from '../../tsl/terrain.ts?raw'
 import { muskegBog, muskegFloor, muskegPool } from './muskeg'
 
 type Vec2 = [number, number]
@@ -81,8 +81,8 @@ function evalMuskeg(survey: boolean, overrides: Partial<typeof baseSite & typeof
   return { ...out, soil: rgb as [number, number, number] }
 }
 
-it('keeps the weather pool-light hook intact in terrain.ts', () => {
-  expect(terrain).toContain('pool*vec3(')
+it('keeps the weather pool-light hook intact in terrain TSL', () => {
+  expect(terrainTsl).toContain('pool')
 })
 
 it('separates rust sedge strings, green moss margins and dark peat hollows across viewing distances', () => {

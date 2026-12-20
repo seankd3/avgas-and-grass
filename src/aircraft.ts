@@ -9,17 +9,18 @@ import { cockpitInterior } from './cockpit/interior'
 import { cabinLighting } from './cockpit/lighting'
 import { materials } from './cockpit/materials'
 import { clamshell, hangDoors } from './airframe/door'
-import { exteriorFinishes } from './airframe/finish'
+import { exteriorFinishes, shadeJunctions } from './airframe/finish'
 import { wings, ribFinish } from './airframe/wing'
 import { empennage, fuselage } from './airframe/fuselage'
 import { engine } from './airframe/engine'
 import { batchMovingParts } from './airframe/batch'
 import { anchors } from './airframe/lights'
+import { getSceneWeather } from './tsl/atmosphere'
 import { gear } from './airframe/gear'
 import { damageView } from './airframe/damage'
 
 export function aircraft(scene: T.Scene) {
-  const root = group(scene),
+  const root = new T.Group(),
     body = group(root),
     cabin = materials(),
     m = exteriorFinishes(cabin)
@@ -31,7 +32,7 @@ export function aircraft(scene: T.Scene) {
   fuselage(body, m, doors)
   const tail = empennage(body, root, m, tape)
   const prop = engine(body, root, m)
-  const tires = gear(body, root, m, tail.rudder)
+  const tires = gear(body, root, m, tail.rudder, getSceneWeather(scene)?.undercarriage)
   const cockpitControls = new CockpitControls()
   const lining = group(body)
   const beforeInterior = root.children.length
@@ -41,6 +42,7 @@ export function aircraft(scene: T.Scene) {
   }
   hangDoors(lining, doors, cabin)
   bake(body, true)
+  shadeJunctions(root, m.yellow)
   root.traverse((o) => {
     if (!(o instanceof T.Mesh)) return
     // Keep tiny hardware out of the shadow pass. Glass has a baked environment reflection.
@@ -60,8 +62,12 @@ export function aircraft(scene: T.Scene) {
   let posedInterior = false
   // `systems` is this run's readout, passed every frame: the airplane model outlives a code swap
   // of main.ts, and a readout kept from an earlier run would freeze the prop and the gauges.
-  function pose(p: Plane, systems: Readout, dt: number, flying: boolean, cockpit: boolean) {
-    place(p)
+  function pose(
+    p: Plane, systems: Readout, dt: number, flying: boolean, cockpit: boolean,
+    positionRoot?: (root: T.Group) => void,
+  ) {
+    if (positionRoot) positionRoot(root)
+    else place(p)
     prop(dt, flying ? systems.rpm : 0, cockpit)
     // A paused view still refreshes gauges and hardware.
     if (dt > 0) {
@@ -77,5 +83,9 @@ export function aircraft(scene: T.Scene) {
     }
     updateBatches(cockpit)
   }
-  return { illuminate: cabinLighting(root, cabin.glass), root, place, pose, cockpitControls, anchors, ...doors }
+  // Scene observers (including sky reflections) need the final materials.
+  // Three's childadded events do not bubble up from a nested group.
+  const illuminate = cabinLighting(root, cabin.glass)
+  scene.add(root)
+  return { illuminate, root, place, pose, cockpitControls, anchors, ...doors }
 }

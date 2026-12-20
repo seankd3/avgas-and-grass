@@ -1,18 +1,20 @@
-import type { Season } from '../wilderness/seasons'
-import { cascades } from './water/cascades'
-import { reflection } from '../render/reflection'
+import { worldOrder } from './drawOrder'
 import * as T from 'three'
-import { Reflector } from 'three/addons/objects/Reflector.js'
-import { mergedGeometryPool, type MergedChunk } from './geometryPool'
-import { channelGeometry } from './water/channel'
-import { vertexShader, fragmentShader } from './water/shader'
-import { waterTextures } from './water/textures'
-import { sierraControls, type WaterSettings } from './water/sierraControls'
-import { createSpectrum } from './water/sierraSpectrum'
-import { waterLight } from './water/sierraOptics'
-import { crestSpray } from './water/spray'
-import { waterWind } from './water/wind'
+import type { WebGPURenderer } from 'three/webgpu'
+import { createPlanarReflection } from '../render/reflection'
+import { getSceneWeather } from '../tsl/atmosphere'
+import { createWaterMaterial } from '../tsl/water'
 import type { Atmosphere } from '../weather/atmosphere'
+import type { Season } from '../wilderness/seasons'
+import { mergedGeometryPool, type MergedChunk } from './geometryPool'
+import { cascades } from './water/cascades'
+import { channelGeometry } from './water/channel'
+import { sierraControls, type WaterSettings } from './water/sierraControls'
+import { waterLight } from './water/sierraOptics'
+import { createSpectrum } from './water/sierraSpectrum'
+import { crestSpray } from './water/spray'
+import { waterTextures } from './water/textures'
+import { waterWind } from './water/wind'
 import { sunlight } from './weather'
 
 export type WaterPatchData = {
@@ -40,9 +42,8 @@ export type WaterPool = {
 }
 
 function splitShoreCount(flow: Float32Array, index: ArrayLike<number>) {
-  // channelGeometry appends all gravel (flow.w < 0) indices before water indices.
-  let lo = 0,
-    hi = index.length
+  let lo = 0
+  let hi = index.length
   while (lo < hi) {
     const mid = (lo + hi) >>> 1
     if (flow[index[mid] * 4 + 3] < 0) lo = mid + 1
@@ -57,90 +58,103 @@ export function glacialRiver(
   surface: (x: number, z: number) => number,
   observeTiles = true,
   reflectionWidth = 768,
+  internalFormat: T.PixelFormatGPU | null = null,
 ) {
-  const water = new Reflector(new T.BufferGeometry(), {
-    textureWidth: reflectionWidth,
-    textureHeight: Math.round(reflectionWidth * 9 / 16),
-    multisample: 0,
-    shader: {
-      name: 'Glacial river',
-      uniforms: {
-        tDiffuse: { value: null },
-        color: { value: null },
-        textureMatrix: { value: null },
-      },
-      vertexShader,
-      fragmentShader,
-    },
-  })
-  const target = water.getRenderTarget()
-  target.texture.generateMipmaps = true
-  target.texture.minFilter = T.LinearMipmapLinearFilter
-  water.rotation.x = -Math.PI / 2
-  water.updateMatrixWorld()
-  const material = water.material as T.ShaderMaterial
-  // Blend only the last centimetres into the bed, before cockpit glass and
-  // other transparent objects. The gravel decal shares the terrain's depth.
-  material.blending = T.CustomBlending
-  material.polygonOffset = true
-  material.polygonOffsetUnits = -1
+  const reflectionHeight = Math.round((reflectionWidth * 9) / 16)
+  const mirror = createPlanarReflection(reflectionWidth, reflectionHeight, !observeTiles, internalFormat)
   const textures = waterTextures()
-  const climate = new T.Vector4(), sunWater = new T.Vector4(), bedSun = new T.Vector4()
-  const windScale = { value: 1 }, discharge = { value: 1 }, headSea = { value: 0 }
-  const windMap: T.IUniform<T.Texture> = { value: textures.uniforms.waves.value }
+  const wx = getSceneWeather(scene)
+
+  const { material, uniforms, occluder } = createWaterMaterial({
+    reflectionTex: mirror.texture,
+    mirrorDepthTex: mirror.depthTexture,
+    fieldTex: field,
+    wavesTex: textures.uniforms.waves.value,
+    stonesTex: textures.uniforms.stones.value,
+    stoneNormalTex: textures.uniforms.stoneNormal.value,
+    frothTex: textures.uniforms.frothMap.value,
+    textureMatrix: mirror.textureMatrix,
+    inverseRow: mirror.inverseRow,
+    eyeOffset: mirror.eyeOffset,
+    sun: sunlight,
+    wx,
+  })
+
+  // The two stone maps finish as a pair, independently of the foam.
+  let froth = textures.uniforms.frothMap.value
+  const syncWaterTextures = () => {
+    const { stones, stoneNormal, pebblesReady, frothMap } = textures.uniforms
+    if (pebblesReady.value && !uniforms.pebblesReady.value) {
+      uniforms.setStones(stones.value, stoneNormal.value, true)
+    }
+    if (froth !== frothMap.value) {
+      froth = frothMap.value
+      uniforms.setFrothMap(froth)
+    }
+  }
+  syncWaterTextures()
+
   let spectrum: ReturnType<typeof createSpectrum> | undefined
-  let settings: Readonly<WaterSettings>, storm = 0
-  const waterControls = sierraControls(next => {
+  let settings: Readonly<WaterSettings>
+  let storm = 0
+  const waterControls = sierraControls((next) => {
     settings = next
-    windScale.value = next.wind / 50
-    discharge.value = next.flow / 60
-    waterLight(next, sunlight, storm, climate, sunWater, bedSun)
+    uniforms.windScale.value = next.wind / 50
+    uniforms.discharge.value = next.flow / 60
+    waterLight(next, sunlight, storm, uniforms.climate.value, uniforms.sunWater.value, uniforms.bedSun.value)
   })
-  Object.assign(material.uniforms, textures.uniforms, {
-    windMap, windScale, discharge, headSea,
-    climate: { value: climate }, sunWater: { value: sunWater }, bedSun: { value: bedSun },
-  })
-  material.uniforms.field = { value: field }
+
   const sun = scene.children.find((o) => o instanceof T.DirectionalLight)
   const clear = sun?.intensity || 1
-  material.uniforms.sun = { value: sunlight }
-  material.uniforms.direct = { value: 1 }
-  material.uniforms.time = { value: 0 }
-  material.uniforms.stageM = { value: 0 }
-  material.uniforms.freeze = { value: false }
-  material.uniforms.submergedSite = { value: new T.Vector2(1e6, 1e6) }
+
   function season(next: Season) {
-    material.uniforms.stageM.value = next.riverStageM
-    material.uniforms.freeze.value = next.frozenLakes
+    uniforms.stageM.value = next.riverStageM
+    uniforms.freeze.value = next.frozenLakes ? 1 : 0
   }
   function submergedSite(x: number, z: number) {
-    material.uniforms.submergedSite.value.set(x, z)
+    uniforms.submergedSite.value.set(x, z)
   }
+
   const sea = waterWind()
-  Object.assign(material.uniforms, sea.uniforms)
-  const spray = crestSpray(scene, material)
-  cascades(scene, field, material.uniforms.time)
+  const spray = crestSpray(scene, {
+    field,
+    waves: textures.uniforms.waves.value,
+    windDrift: sea.uniforms.windDrift.value,
+    windMean: uniforms.windMean.value,
+    time: uniforms.time,
+    direct: uniforms.direct,
+    stageM: uniforms.stageM,
+    discharge: uniforms.discharge,
+    freeze: uniforms.freeze,
+  })
+  const timeRef = { get value() { return uniforms.time.value }, set value(v: number) { uniforms.time.value = v } }
+  cascades(scene, field, timeRef)
+
   let poolDisposer: (() => void) | undefined
+  let pooledMesh: T.Mesh | undefined
   function dispose() {
     material.removeEventListener('dispose', dispose)
+    occluder.dispose()
     scene.removeEventListener('childadded', added)
     poolDisposer?.()
     poolDisposer = undefined
     spray.dispose()
     textures.dispose()
     spectrum?.dispose()
-    target.dispose()
+    mirror.dispose()
   }
   material.addEventListener('dispose', dispose)
-  const { reflect, prepare: renderReflection, advance } = reflection(water, !observeTiles)
+
   const patches = new Set<T.Mesh>()
   const pooledPatches = new Set<WaterHandle>()
   const frustum = new T.Frustum()
   const projScreen = new T.Matrix4()
+
   function hasVisiblePatch(camera: T.Camera) {
     if (!patches.size && !pooledPatches.size) return false
     frustum.setFromProjectionMatrix(
       projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      camera.coordinateSystem, camera.reversedDepth,
     )
     for (const patch of patches) {
       if (!patch.visible || !patch.parent?.visible) continue
@@ -153,18 +167,29 @@ export function glacialRiver(
     }
     return false
   }
-  // Render at renderStateStack depth 0 before the world pass so the mirror
-  // shares renderState[0] (preventing lights.state.version program thrash) and
-  // avoids breaking out of the MSAA HDR world render target mid-pass.
-  function prepare(renderer: T.WebGLRenderer, targetScene: T.Scene, camera: T.Camera) {
+
+  function prepare(renderer: WebGPURenderer, targetScene: T.Scene, camera: T.Camera) {
     if (!hasVisiblePatch(camera)) return
-    if (windScale.value > 0) {
+    if (uniforms.windScale.value > 0 && typeof (renderer as WebGPURenderer).compute === 'function') {
       spectrum ??= createSpectrum(renderer)
-      spectrum.update(material.uniforms.time.value, headSea.value)
-      windMap.value = spectrum.texture
+      spectrum.update(uniforms.time.value, uniforms.headSea.value)
+      uniforms.setWindMap(spectrum.texture)
     }
-    renderReflection(renderer, targetScene, camera)
+    mirror.prepare(
+      renderer,
+      targetScene,
+      camera,
+      () => {
+        if (pooledMesh) pooledMesh.visible = false
+        for (const p of patches) p.visible = false
+      },
+      () => {
+        if (pooledMesh) pooledMesh.visible = pooledPatches.size > 0
+        for (const p of patches) p.visible = true
+      },
+    )
   }
+
   function createPool(): WaterPool {
     const pool = mergedGeometryPool(
       [
@@ -178,12 +203,18 @@ export function glacialRiver(
       98304,
     )
     const mesh = new T.Mesh(pool.geometry, material)
-    mesh.renderOrder = 3
+    mesh.renderOrder = worldOrder.water
     mesh.frustumCulled = false
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
     mesh.visible = false
+    const depth = new T.Mesh(mesh.geometry, occluder)
+    depth.frustumCulled = depth.matrixAutoUpdate = depth.matrixWorldAutoUpdate = false
+    depth.renderOrder = worldOrder.waterDepth
+    mesh.add(depth)
     scene.add(mesh)
+    pooledMesh = mesh
+
     function add(data: WaterPatchData, visible = true): WaterHandle {
       const splitAt = splitShoreCount(data.flow, data.index)
       const chunk = pool.add(
@@ -229,30 +260,28 @@ export function glacialRiver(
     }
     function flush() {
       pool.flush(mesh)
+      depth.geometry = mesh.geometry
     }
     function disposePool() {
       spray.clear()
       pooledPatches.clear()
+      pooledMesh = undefined
       pool.dispose(mesh)
     }
     poolDisposer = disposePool
     return { add, addFromTerrain, setVisible, update, remove, flush, dispose: disposePool }
   }
-  // Terrain owns each patch's visibility and lifetime. Existing grids and
-  // subsequently streamed tiles both supply indexed, world-space biome data.
+
   function attach(tile: T.Object3D, prepared?: T.BufferGeometry | null) {
-    if (!(tile instanceof T.Mesh) || !tile.geometry.hasAttribute('biome') || !tile.geometry.index)
-      return
-    if (tile.children.some((child) => child instanceof T.Mesh && child.material === material))
-      return
+    if (!(tile instanceof T.Mesh) || !tile.geometry.hasAttribute('biome') || !tile.geometry.index) return
+    if (tile.children.some((child) => child instanceof T.Mesh && child.material === material)) return
     const geometry = prepared === undefined ? channelGeometry(tile.geometry, surface) : prepared
     if (!geometry) return
     if (!geometry.boundingSphere) geometry.computeBoundingSphere()
     const patch = new T.Mesh(geometry, material)
-    patch.renderOrder = 3
+    patch.renderOrder = worldOrder.water
     patch.matrixAutoUpdate = false
     patch.matrixWorldAutoUpdate = false
-    patch.onBeforeRender = reflect
     patches.add(patch)
     tile.add(patch)
     tile.geometry.addEventListener('dispose', () => {
@@ -263,21 +292,28 @@ export function glacialRiver(
   function added({ child }: { child: T.Object3D }) {
     attach(child)
   }
-  scene.children.forEach(child => attach(child))
+  scene.children.forEach((child) => attach(child))
   if (observeTiles) scene.addEventListener('childadded', added)
+
   function update(time: number, eye?: T.Vector3, weather?: Atmosphere) {
+    syncWaterTextures()
     if (eye && weather) {
-      sea.update(time, eye, weather, windScale.value, surface)
-      // Project the local ten-metre wind onto the spectrum's dominant heading.
+      sea.update(time, eye, weather, uniforms.windScale.value, surface)
       const local = sea.wind[4]
-      headSea.value = .5 - .5 * T.MathUtils.clamp((.46 * local.x + .89 * local.y) / Math.max(1, local.length()), -1, 1)
+      uniforms.windMean.value.copy(local)
+      uniforms.windDrift.value.copy(sea.uniforms.windDrift.value)
+      uniforms.axes.value.copy(sea.uniforms.axes.value)
+      uniforms.sector.value = sea.uniforms.sector.value
+      uniforms.headSea.value =
+        0.5 - 0.5 * T.MathUtils.clamp((0.46 * local.x + 0.89 * local.y) / Math.max(1, local.length()), -1, 1)
       storm = Math.max(weather.conditions.rain, weather.conditions.snow)
-      spray(eye, sea.wind.some(w => w.lengthSq() > 100))
+      spray(eye, sea.wind.some((w) => w.lengthSq() > 100))
     }
-    waterLight(settings, sunlight, storm, climate, sunWater, bedSun)
-    advance()
-    material.uniforms.time.value = time
-    if (sun) material.uniforms.direct.value = sun.intensity / clear
+    waterLight(settings, sunlight, storm, uniforms.climate.value, uniforms.sunWater.value, uniforms.bedSun.value)
+    mirror.advance()
+    uniforms.time.value = time
+    if (sun) uniforms.direct.value = sun.intensity / clear
   }
+
   return Object.assign(update, { attach, createPool, prepare, season, submergedSite, waterControls })
 }

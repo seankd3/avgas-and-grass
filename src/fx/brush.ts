@@ -1,71 +1,37 @@
 import * as T from 'three'
-import { setSurfaceMaterial } from '../weather/sky'
 import { altitude, localPoint, random, type Strip } from '../land'
-import { temporalSurface } from '../render/post/surface'
-import { batch } from '../wildlife/distance'
-import { silhouette } from '../wildlife/distance'
+import { batch, silhouette } from '../wildlife/distance'
 
-// The shoulder plots are unindexed, three vertices per blade, in world
-// coordinates. Only the third vertex bends. The roots stay fixed.
+// Drives the shoulder grass material's native TSL propwash uniforms directly —
+// zero material cloning, zero onBeforeCompile chaining, zero shader recompilation!
 export function grass(scene: T.Scene) {
-  const plots = scene.children.filter(
-    (o): o is T.Mesh<T.BufferGeometry, T.MeshLambertMaterial> =>
-      o instanceof T.Mesh &&
-      o.userData.shoulderGrass === true &&
-      o.material instanceof T.MeshLambertMaterial,
+  const plot = scene.children.find(
+    (o): o is T.Mesh => o instanceof T.Mesh && o.userData.shoulderGrass === true,
   )
-  const original = plots[0]?.material
-  if (!original) return
-  const bent = original.clone()
-  const baseCompile = original.userData.baseCompile as ((shader: T.WebGLProgramParametersWithUniforms) => void) | undefined
-  const wash = new T.Vector4(),
-    direction = new T.Vector2()
-  temporalSurface(bent, { reactive: .35 })
-  bent.customProgramCacheKey = () => 'shoulder-grass-wash'
-  bent.onBeforeCompile = (shader) => {
-    baseCompile?.(shader)
-    shader.uniforms.wash = { value: wash }
-    shader.uniforms.aft = { value: direction }
-    shader.vertexShader =
-      'uniform vec4 wash; uniform vec2 aft;\n' +
-      shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `
-        #include <begin_vertex>
-        if (wash.z > .001 && gl_VertexID % 3 == 2) {
-          vec2 delta = position.xz-wash.xy;
-          float d = dot(delta,aft);
-          float side = dot(delta,vec2(aft.y,-aft.x));
-          float bend = smoothstep(0.,1.6,d)*(1.-smoothstep(4.,16.,d))
-            *(1.-smoothstep(.62,1.45+.23*d,abs(side))) * wash.z;
-          bend *= .83+.17*sin(3.2*d-wash.w*21.+side*2.);
-          transformed.xz += aft*.3*bend;
-          transformed.y -= .28*bend;
-        }`,
-      )
-  }
-  for (const plot of plots) if (plot.material === original) setSurfaceMaterial(plot, bent)
+  const mat = plot?.material as T.Material | undefined
+  const propwash = mat?.userData?.propwash as
+    | { wash: { value: T.Vector4 }; aft: { value: T.Vector2 } }
+    | undefined
+  if (!propwash) return
   return {
     update(position: T.Vector3, aft: T.Vector3, power: number, time: number) {
-      wash.set(position.x, position.z, power, time)
-      direction.set(aft.x, aft.z)
+      propwash.wash.value.set(position.x, position.z, power, time)
+      propwash.aft.value.set(aft.x, aft.z)
     },
     dispose() {
-      for (const plot of plots) if (plot.material === bent) setSurfaceMaterial(plot, original)
-      bent.dispose()
+      propwash.wash.value.set(0, 0, 0, 0)
     },
   }
 }
 
 export function flush(scene: T.Scene) {
-  // Wildlife now builds bird shapes explicitly; flush a small flock of ravens from the brush.
   const shape = silhouette('raven')
   shape.g.setAttribute('motion', new T.BufferAttribute(shape.motion, 1))
   const flock = batch(scene, 'raven', 7, shape.g)
   const birds: { origin: T.Vector3; yaw: number; lag: number; rate: number }[] = []
   const position = new T.Vector3()
-  let armed = true,
-    elapsed = 0
+  let armed = true
+  let elapsed = 0
   function reset() {
     birds.length = 0
     armed = true

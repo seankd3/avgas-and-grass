@@ -190,7 +190,7 @@ function faces() {
   }
   return texture(c)
 }
-export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
+export function gauges(panel: T.Group, fixed: T.Group, m: Pick<Finishes, 'metal' | 'rim' | 'seal'>) {
   const map = faces()
   const sheet = new T.MeshStandardMaterial({
     map,
@@ -256,34 +256,46 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
     pressure = hand(4)
   // Retain the auxiliary gyro low on the panel. Its card turns inside the fixed index.
   const c = canvas(256, 512)
-  c.fillStyle = '#346687'
-  c.fillRect(0, 0, 256, 256)
-  c.fillStyle = '#804730'
-  c.fillRect(0, 256, 256, 256)
+  // The painted drum fades to a paler blue at the horizon. Keep the
+  // pitch graduations and their travel on the same 256-unit grid.
+  const drum = c.createLinearGradient(0, 0, 0, 512)
+  drum.addColorStop(0, '#142c46')
+  drum.addColorStop(0.32, '#204970')
+  drum.addColorStop(0.497, '#56869a')
+  drum.addColorStop(0.503, '#955738')
+  drum.addColorStop(0.69, '#653321')
+  drum.addColorStop(1, '#351e14')
+  c.fillStyle = drum
+  c.fillRect(0, 0, 256, 512)
   c.fillStyle = ivory
   c.fillRect(0, 254, 256, 4)
+  const stepPixels = 21, stepPitch = 5 * rad
   for (let i = -5; i <= 5; i++) {
     const w = i % 2 ? 30 : 65
-    c.fillRect(128 - w / 2, 255 + i * 21, w, 3)
+    c.fillRect(128 - w / 2, 255 + i * stepPixels, w, 3)
     if (i && !(i % 2)) {
       c.textAlign = 'center'
       c.font = 'bold 13px sans-serif'
-      for (const x of [82, 174]) c.fillText(String(Math.abs(i) * 5), x, 261 + i * 21)
+      for (const x of [82, 174]) c.fillText(String(Math.abs(i) * 5), x, 261 + i * stepPixels)
     }
   }
+  const pitchScale = stepPixels / (stepPitch * c.canvas.height)
   const horizonMap = texture(c)
   horizonMap.repeat.y = 0.5
   const y = -0.106
   rod(fixed, m.seal, [0, y, 0], [0, y, 0.006], 0.044, 0.043, 36)
   mesh(fixed, new T.TorusGeometry(0.039, 0.004, 8, 36), m.rim, 0, y, 0.009)
+  // The stationary scale sits in front of the moving card under the glass.
+  mesh(fixed, new T.RingGeometry(0.0305, 0.036, 48), m.seal, 0, y, 0.0108)
+  mesh(fixed, new T.TorusGeometry(0.0305, 0.0007, 6, 48), m.rim, 0, y, 0.0108)
   for (const angle of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
     const a = angle * rad
     box(
       fixed,
       angle ? enamel : orange,
-      0.036 * Math.sin(a),
-      y + 0.036 * Math.cos(a),
-      0.013,
+      0.033 * Math.sin(a),
+      y + 0.033 * Math.cos(a),
+      0.0118,
       0.0011,
       angle % 30 ? 0.002 : 0.004,
       0.0004,
@@ -297,11 +309,23 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
     y,
     0.008,
   )
+  gyro.name = 'Horizon drum'
+  // A bank pointer turns with the gyro but stays clear of the scrolling
+  // pitch ladder. The centre tick and miniature airplane stay on the case.
+  const index = new T.Shape()
+  index.moveTo(-0.0028, 0.0246)
+  index.lineTo(0.0028, 0.0246)
+  index.lineTo(0, 0.0299)
+  index.closePath()
+  const bankPointer = mesh(panel, new T.ShapeGeometry(index), enamel, 0, y, 0.0102)
+  bankPointer.name = 'Bank pointer'
   mesh(fixed, new T.CircleGeometry(0.036, 36), glass, 0, y, 0.013)
   for (const s of [-1, 1]) {
     box(fixed, orange, s * 0.018, y, 0.011, 0.02, 0.0025, 0.001)
     box(fixed, orange, s * 0.009, y - 0.002, 0.011, 0.002, 0.006, 0.001)
   }
+  rod(fixed, m.rim, [0, y, 0.0105], [0, y, 0.0117], 0.0017, 0.0015, 16)
+  rod(fixed, orange, [0, y, 0.0117], [0, y, 0.012], 0.001, 0.001, 16)
   // A small center-zero ammeter right of the gyro, as the electrical Super Cub carries.
   const ax = 0.075,
     ay = -0.1
@@ -315,12 +339,14 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
   const needle = new T.CylinderGeometry(0.0005, 0.0016, 0.026, 6)
   needle.translate(0, 0.008, 0)
   const ammeter = mesh(panel, needle, enamel, ax, ay, 0.008)
+  rod(fixed, m.rim, [ax, ay, 0.007], [ax, ay, 0.010], 0.003, 0.0027, 16)
+  rod(fixed, m.metal, [ax, ay, 0.010], [ax, ay, 0.0104], 0.0012, 0.0012, 16)
   const trim = box(panel, orange, 0.314, 0, 0.007, 0.017, 0.004, 0.004)
   // The engine gauges, airspeed, altimeter and VSI read src/systems' readout.
   return (p: Plane, s: Readout, trimPosition: number) => {
     const n = needles(p, s)
-    gyro.rotation.z = n.bank
-    horizonMap.offset.y = 0.25 + n.pitch * 0.47
+    gyro.rotation.z = bankPointer.rotation.z = n.bank
+    horizonMap.offset.y = 0.25 + n.pitch * pitchScale
     airspeed.rotation.z = -n.airspeed
     altitude.rotation.z = -n.altitude
     thousands.rotation.z = -n.thousands

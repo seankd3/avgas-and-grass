@@ -1,15 +1,13 @@
+import { Lamp } from '../tsl/localLights'
 import * as T from 'three'
-import { clipCurve, clipRange, firearms, type Clip, type FirearmSound } from '../audio/firearms'
+import { clipCurve, clipRange, firearmBank, type Clip, type FirearmSound } from '../audio/firearms'
 import { altitude } from '../land'
 import type { Surface } from './body'
-
-// The gunshots and gun handling, rendered once for the page (see src/audio/firearms.ts).
-const guns = firearms()
 
 // Synthesized sounds for the walk: gunshots rolling round the valley, the actions of both guns,
 // footsteps on gravel and grass, fuel pouring, the door. Uses the game's audio context.
 export function sounds(context: () => AudioContext | undefined, muted: () => boolean) {
-  guns.warm()
+  firearmBank.warm(() => new Worker(new URL('../audio/firearms.worker.ts', import.meta.url), { type: 'module' }))
   type Bus = { ctx: AudioContext; out: GainNode; dry: GainNode; gun: GainNode; noise: AudioBuffer; buffers: Map<Clip, AudioBuffer>; nodes: AudioNode[] }
   let bus: Bus | undefined
   function ready() {
@@ -52,7 +50,7 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
   function play(name: FirearmSound, gain: number, detune: number) {
     const b = ready()
     if (!b) return
-    const clip = guns.pick(name)
+    const clip = firearmBank.pick(name)
     let buffer = b.buffers.get(clip)
     if (!buffer) {
       const made = b.ctx.createBuffer(clip.channels.length, clip.channels[0].length, clip.rate)
@@ -183,6 +181,7 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
       }
     },
     dispose() {
+      firearmBank.stopWarming()
       pouring?.src.stop()
       for (const n of bus?.nodes ?? []) n.disconnect()
       bus = undefined
@@ -194,7 +193,7 @@ export type Sounds = ReturnType<typeof sounds>
 // Dust and debris where shots land, the muzzle flash light, and spent cases.
 export function particles(scene: T.Scene) {
   const group = new T.Group()
-  const flash = new T.PointLight(0xffb066, 0, 9, 2)
+  const flash = new Lamp(0xffb066, 0, 9, 2)
   flash.castShadow = false
   // Keep the muzzle light visible at zero intensity so NUM_POINT_LIGHTS never flips
   // on walk/cockpit transitions or weapon draw (avoids full-scene shader recompiles).

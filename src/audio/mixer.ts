@@ -1,3 +1,5 @@
+import { sampleBuffer } from './noise'
+
 // The shared mix. Every game sound goes into one of four buses; the mixer places them inside or
 // outside the cabin, through the pilot's headset or not, and keeps the master from clipping.
 //
@@ -217,7 +219,7 @@ function softClip() {
 
 // A synthetic impulse response for a two-seat tandem cabin: a handful of early reflections off
 // the windshield, side windows and the seat backs within 15 ms, then a quick, dull tail.
-function cabinResponse(ctx: BaseAudioContext) {
+export const cabinResponse = sampleBuffer(ctx => {
   const rate = ctx.sampleRate,
     length = Math.floor(rate * 0.12)
   const buffer = ctx.createBuffer(2, length, rate)
@@ -245,4 +247,4 @@ function cabinResponse(ctx: BaseAudioContext) {
     }
   }
   return buffer
-}
+})

@@ -2,10 +2,13 @@ import * as T from 'three'
 import { box, group, mesh, rod, sphere } from '../shapes'
 import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
-import { hinge, loft } from './skin'
+import { baseRelief } from './finish'
+import { hinge, loft, skin } from './skin'
 import type { ControlMotion } from './controls'
 import { anchors } from './lights'
-import { cap, dihedral, hingeZ, leadingZ, liftStruts, round, section, span, tipStart, tipZ } from './planform'
+import {
+  aileronEnd, cap, dihedral, flapEnd, hingeZ, leadingZ, liftStruts, round, section, span, tipStart, tipZ,
+} from './planform'
 import { rad } from '../flight'
 
 // One bay of doped fabric. Offset stitches are pressed through the pinked tape.
@@ -16,31 +19,47 @@ export function ribFinish(m: Finishes) {
   for (const [at, col] of [
     [0, '#fff6e2'],
     [0.065, '#fff9df'],
-    [0.078, '#ebca98'],
-    [0.105, '#f7dfc3'],
-    [0.15, '#f6e3cd'],
-    [0.48, '#e7d8c7'],
-    [0.86, '#fcf5e6'],
-    [0.92, '#dcb786'],
+    [0.087, '#f2e1be'],
+    [0.15, '#faf2e5'],
+    [0.48, '#eae1d6'],
+    [0.86, '#faf2e5'],
+    [0.913, '#f2e1be'],
     [0.94, '#fff8de'],
-    [1, '#ffe7b6'],
+    [1, '#fff6e2'],
   ] as const)
     shade.addColorStop(at, col)
   c.fillStyle = shade
   c.fillRect(0, 0, 128, 768)
-  const relief = canvas(128, 768)
-  relief.fillStyle = '#6f6f6f'
-  relief.fillRect(0, 0, 128, 768)
+  const relief = baseRelief(m.linen, 128, 768)
+  // The tape rounds over the rib cap. Match the height at the tile seam
+  // and slope into the weave before the pinked edge on either side.
+  const crown = relief.createLinearGradient(0, 0, 128, 0)
+  crown.addColorStop(0, '#efefefd9')
+  crown.addColorStop(0.085, '#969696d9')
+  crown.addColorStop(0.915, '#969696d9')
+  crown.addColorStop(1, '#efefefd9')
   for (const x of [0, 128]) {
     const sign = x ? -1 : 1
+    relief.fillStyle = crown
+    c.fillStyle = '#eedab8'
     for (let y = 0; y < 768; y++) {
       const tooth = 10 + Math.abs((y % 6) - 3)
-      relief.fillStyle = '#bcbcbc'
       relief.fillRect(x, y, sign * tooth, 1)
-      c.fillStyle = '#edd6af'
       c.fillRect(x + sign * tooth, y, sign, 1)
     }
     for (let y = 14; y < 768; y += 32) {
+      // The tape pulls in at each tie. Feather a shallow crease out
+      // across the bay on both sides of the raised cross-stitch.
+      relief.save()
+      relief.translate(x, y + 1)
+      relief.rotate(sign * (rng() - 0.5) * 0.28)
+      relief.scale(1, 0.23)
+      const pinch = relief.createRadialGradient(0, 0, 0, 0, 0, 23 + rng() * 12)
+      pinch.addColorStop(0, '#303030c0')
+      pinch.addColorStop(1, '#80808000')
+      relief.fillStyle = pinch
+      relief.fillRect(-35, -35, 70, 70)
+      relief.restore()
       relief.fillStyle = '#fff'
       relief.fillRect(x, y, sign * 4, 2)
       c.fillStyle = '#d9ab66'
@@ -84,32 +103,35 @@ export function ribFinish(m: Finishes) {
   const gloss = canvas(64, 384),
     field = gloss.createLinearGradient(0, 0, 64, 0)
   for (const [at, g] of [
-    [0, 196],
-    [0.1, 204],
+    [0, 161],
+    [0.1, 188],
     [0.2, 219],
     [0.5, 226],
     [0.8, 219],
-    [0.9, 204],
-    [1, 196],
+    [0.9, 188],
+    [1, 161],
   ] as const)
     field.addColorStop(at, `rgb(128,${g},0)`)
   gloss.fillStyle = field
   gloss.fillRect(0, 0, 64, 384)
-  for (const [y, h] of [
-    [0, 20],
-    [360, 24],
-  ]) {
-    gloss.fillStyle = 'rgba(128,200,0,0.7)'
-    gloss.fillRect(0, y, 64, h)
-  }
+  // The forward wrap is burnished by airflow. The exposed middle
+  // stays duller, with the tape and folded hem taking more finish.
+  // The canvas is flipped in V, so the leading edge is at the bottom.
+  const wrap = gloss.createLinearGradient(0, 0, 0, 384)
+  wrap.addColorStop(0, '#80ab00a0')
+  wrap.addColorStop(0.12, '#80ab0000')
+  wrap.addColorStop(0.58, '#80980000')
+  wrap.addColorStop(0.92, '#809800c0')
+  wrap.addColorStop(1, '#80ab00a0')
+  gloss.fillStyle = wrap
+  gloss.fillRect(0, 0, 64, 384)
   const paint = m.linen.clone()
   paint.roughnessMap = new T.CanvasTexture(gloss.canvas)
   paint.roughnessMap.wrapS = paint.roughnessMap.wrapT = T.RepeatWrapping
   paint.map = texture(c)
   paint.map.wrapS = paint.map.wrapT = T.RepeatWrapping
-  paint.normalMap = normalMapFromCanvas(relief, 1.1, true)
+  paint.normalMap = normalMapFromCanvas(relief, 0.78, true)
   paint.normalScale = new T.Vector2(1, 1)
-  paint.roughness = 0.68
   return paint
 }
 
@@ -118,22 +140,13 @@ export function ribFinish(m: Finishes) {
 const radius = 0.043,
   noseZ = hingeZ - radius,
   sparZ = noseZ - 0.012
-function panel(
-  parent: T.Group,
-  tape: T.Material,
-  s: number,
-  stations: number[],
-  part: 'wing' | 'end' | 'control',
-) {
-  const moving = part === 'control'
+
+function panel(parent: T.Group, tape: T.Material, s: number, stations: number[], moving = false) {
   const count = moving ? 14 : 22
-  function sample(x: number, i: number, side: number): [number, number, number, number, number] {
-    const leading = section(x, 0, side).z
-    const length = section(x, 1, side).z - leading
-    const f = 0.5 - 0.5 * Math.cos((i * Math.PI) / count)
-    const start = moving ? (noseZ - leading) / length : 0
-    const end = part === 'wing' ? (sparZ - leading) / length : 1
-    const t = start + (end - start) * f
+  const steps = Array.from({ length: count + 1 }, (_, i) => 0.5 - 0.5 * Math.cos((i * Math.PI) / count))
+  const pos: number[] = [], uv: number[] = [], index: number[] = []
+
+  function sample(x: number, t: number, side: number): [number, number, number, number, number] {
     let { y, z } = section(x, t, side)
     if (moving && z < noseZ + radius) {
       const center = (y + section(x, t, -side).y) / 2
@@ -141,12 +154,63 @@ function panel(
     }
     return [s * x, y, z, (x - 0.397) / 0.31, t]
   }
-  loft(parent, tape, stations.length, 2 * count + 1,
-    (i, j) => sample(stations[i], Math.abs(j - count), j <= count ? 1 : -1), s < 0)
-  // Close the rear spar or trailing hem, and both exposed end ribs.
-  loft(parent, tape, stations.length, 2, (i, j) => sample(stations[i], count, j ? 1 : -1), s < 0)
-  for (const x of [stations[0], stations[stations.length - 1]])
-    loft(parent, tape, count + 1, 2, (i, j) => sample(x, i, j ? 1 : -1), (x === stations[0]) !== (s > 0))
+
+  // Both neighbours use one row at each end of the control cutout. Keep the
+  // spar samples up to the corner, then continue to the trailing edge.
+  const rows = stations.map(x => {
+    const leading = section(x, 0, 1).z
+    const length = section(x, 1, 1).z - leading
+    const start = moving ? (noseZ - leading) / length : 0
+    const end = !moving && x >= flapEnd && x <= aileronEnd ? (sparZ - leading) / length : 1
+    const t = steps.map(f => start + (end - start) * f)
+    if (x === flapEnd || x === aileronEnd) t.push(...steps.filter(f => f > end))
+    const nose = pos.length / 3 + t.length - 1
+    for (let j = 1 - t.length; j < t.length; j++) {
+      const [px, y, z, u, v] = sample(x, t[Math.abs(j)], j <= 0 ? 1 : -1)
+      pos.push(px, y, z)
+      uv.push(u, v)
+    }
+    return { x, t, nose }
+  })
+
+  // Follow the top surface towards the nose and the underside back out.
+  const order = (t: number[], j: number) => j < 0 ? -t[-j] : (t[j] ?? Infinity)
+  function strip(a: number, b: number, spar = false) {
+    const last = (i: number) => spar ? count : rows[i].t.length - 1
+    for (let r = a; r < b; r++) {
+      const left = rows[r], right = rows[r + 1]
+      const m = last(r), n = last(r + 1)
+      // Keep the usual loft diagonal. Where the end rib has extra points,
+      // advance whichever outline has the next sample in chord order.
+      let i = -m, j = -n
+      while (i < m || j < n) {
+        const u = left.nose + i, v = right.nose + j
+        const nextRight = m === n ? j <= i : order(right.t, j + 1) <= order(left.t, i + 1)
+        const w = nextRight ? right.nose + ++j : left.nose + ++i
+        if (s < 0) index.push(u, w, v)
+        else index.push(u, v, w)
+      }
+    }
+    // Close the spar, hems and exposed ribs. No internal walls across the skin.
+    function edge(i: number, j: number, side: number) {
+      return sample(rows[i].x, rows[i].t[j], side)
+    }
+    loft(parent, tape, b - a + 1, 2, (i, j) => edge(a + i, last(a + i), j ? 1 : -1), s < 0)
+    if (spar) return
+    for (const i of [a, b]) {
+      const start = i === 0 || i === rows.length - 1 ? 0 : count
+      loft(parent, tape, last(i) - start + 1, 2, (j, side) => edge(i, start + j, side ? 1 : -1),
+        (i === a) !== (s > 0))
+    }
+  }
+  if (moving) strip(0, rows.length - 1)
+  else {
+    const root = stations.indexOf(flapEnd), tip = stations.indexOf(aileronEnd)
+    strip(0, root)
+    strip(root, tip, true)
+    strip(tip, rows.length - 1)
+  }
+  skin(parent, tape, pos, uv, index)
 }
 
 // The tank lid is a screwed-on formed panel. It bridges the fabric bays.
@@ -154,9 +218,10 @@ function panel(
 function tankLid(m: Finishes) {
   const c = canvas(768, 1024),
     rng = random(151)
-  c.fillStyle = '#fffdfa'
+  c.fillStyle = '#fcf5ed'
   c.fillRect(0, 0, 768, 512)
   for (const [width, colour] of [
+    [50, '#78502a09'],
     [12, '#75502524'],
     [3, '#583e25a3'],
   ] as const) {
@@ -190,6 +255,9 @@ function tankLid(m: Finishes) {
     c.fillText('AVGAS', 0, -63)
   }
   const paint = m.yellow.clone()
+  // The exposed fuel covers have lost some of the enamel's mirror finish.
+  paint.clearcoat = 0.44
+  paint.clearcoatRoughness = 0.37
   paint.map = texture(c)
   return paint
 }
@@ -227,15 +295,13 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
       }
     for (let i = 0; i <= 15; i++) stations.push(tipStart + round * Math.sin((i * Math.PI) / 30))
     const between = (a: number, b: number) => [a, ...stations.filter((x) => x > a && x < b), b]
-    panel(body, tape, s, between(0.397, 0.56), 'end')
-    panel(body, tape, s, between(0.56, 4.7), 'wing')
-    panel(body, tape, s, between(4.7, span), 'end')
+    panel(body, tape, s, [...stations, flapEnd, aileronEnd].sort((a, b) => a - b))
     for (const [a, b, flap] of [
       [0.57, 2.81, true],
       [2.83, 4.69, false],
     ] as const) {
       const surface = group(root)
-      panel(surface, tape, s, between(a, b), 'control')
+      panel(surface, tape, s, between(a, b), true)
       // The hinge follows wing dihedral. Flaps hang from the lower skin.
       const height = (x: number) => 1.036 + dihedral * (x - 0.397) - (flap ? 0.049 : 0)
       const z = noseZ + radius

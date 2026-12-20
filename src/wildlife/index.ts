@@ -264,7 +264,9 @@ export function createWildlife(scene: T.Scene, options: Options) {
     time += dt
     surroundings = env
     camera.updateMatrixWorld()
-    frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+    frustum.setFromProjectionMatrix(
+      clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth,
+    )
     right.setFromMatrixColumn(camera.matrixWorld, 0)
     const player = camera.position
     // A teleport or boarding reads as standing still.

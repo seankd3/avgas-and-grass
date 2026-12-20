@@ -49,11 +49,11 @@ function rig(season?: Season) {
   // Pools by role: the 1024-quad spray, and the ribbon pools by capacity.
   function pool(capacity: number, ribbon: boolean) {
     return scene.children.find(
-      (o): o is T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial> =>
+      (o): o is T.Mesh<T.InstancedBufferGeometry, T.Material> =>
         o instanceof T.Mesh &&
         o.geometry instanceof T.InstancedBufferGeometry &&
         (o.geometry.getAttribute('birth') as T.InterleavedBufferAttribute).data.count === capacity &&
-        'foam' in o.material.uniforms === ribbon,
+        (o.material.userData?.role === 'ribbon') === ribbon,
     )!.geometry
   }
   return { scene, root, p, weather, effects, tick, instances, spray: () => pool(1024, false), air: () => pool(1024, true), tires: () => pool(1536, true) }
@@ -472,6 +472,49 @@ it('shares rainwater locations with the splash test and removes dry puddles', ()
   rain.dispose()
 })
 
+it('trades solid blade width for a phase-locked sweep after cranking, including on foot', () => {
+  const root = new T.Group(),
+    hub = new T.Group(),
+    blades = new T.Group()
+  const disc = new T.Mesh(new T.CircleGeometry(propeller.radius), new T.MeshStandardMaterial())
+  hub.add(blades)
+  root.add(hub, disc)
+  const prop = rotation(root)!
+  const u = (disc.material as T.Material).userData.uniforms
+  for (const seated of [true, false]) {
+    prop.update(1 / 60, 241, seated, !seated, 0)
+    expect(blades.scale.toArray()).toEqual([1, 1, 1])
+    expect(disc.visible).toBe(false)
+    let width = 1
+    for (const rpm of [300, 355, 410, 454]) {
+      hub.rotation.z = 1.9
+      prop.update(1 / 60, rpm, seated, !seated, 0.6)
+      expect(u.phase.value).toBe(hub.rotation.z)
+      expect(root.userData.bladeShadowAngle).toBe(hub.rotation.z)
+      expect(blades.visible && disc.visible).toBe(true)
+      expect(blades.scale.y).toBe(1)
+      expect(blades.scale.z).toBe(blades.scale.x)
+      expect(blades.scale.x).toBeLessThan(width)
+      expect(blades.scale.x).toBeGreaterThan(0)
+      width = blades.scale.x
+    }
+    expect(width).toBeLessThan(0.001)
+    for (const rpm of [455, 650, 900, 1300, 2300]) {
+      prop.update(1 / 60, rpm, seated, !seated, 0.6)
+      expect(blades.visible).toBe(false)
+      expect(disc.visible).toBe(true)
+      expect(u.glint.value).toBe(0)
+      expect(u.speed.value).toBe(1)
+      expect(u.strength.value).toBeGreaterThan(0)
+      expect(root.userData.bladeShadowAngle).toBeUndefined()
+    }
+    prop.update(1 / 60, 370, seated, !seated, 0)
+    expect(u.phase.value).toBe(hub.rotation.z)
+  }
+  prop.dispose()
+  expect(blades.scale.toArray()).toEqual([1, 1, 1])
+})
+
 it('keeps the blade pass moving at aliased rpm and gives the disc back on hot reload', () => {
   const root = new T.Group(),
     hub = new T.Group(),
@@ -482,17 +525,20 @@ it('keeps the blade pass moving at aliased rpm and gives the disc back on hot re
   root.add(hub, disc)
   const prop = rotation(root)!
   for (const fps of [30, 60]) {
-    const phase = () => ((disc as T.Mesh).material as T.ShaderMaterial).uniforms.phase.value
+    const phase = () => ((disc as T.Mesh).material as T.Material).userData.uniforms.phase.value
     prop.update(1 / fps, 1800, false, false, 0)
     const a = phase()
     prop.update(1 / fps, 1800, false, false, 0)
     expect(Math.abs(Math.sin(phase() - a))).toBeGreaterThan(0.1)
     expect(blades.visible).toBe(false)
+    expect(root.userData.bladeShadowAngle).toBeUndefined()
   }
   prop.update(1 / 60, 0, false, false, 0)
   expect(blades.visible).toBe(true)
+  expect(root.userData.bladeShadowAngle).toBe(hub.rotation.z)
   expect(disc.visible).toBe(false)
   prop.dispose()
+  expect(root.userData).not.toHaveProperty('bladeShadowAngle')
   expect(disc.material).toBe(original)
 })
 
@@ -605,6 +651,19 @@ it('shares one bounded particle pool between rolling dust, bar spray and cold ex
   effects.dispose()
 })
 
+it('warms exhaust and breath with their own camera without emitting anything at startup', () => {
+  const { scene, root } = rig()
+  for (const [parent, view] of [[scene, 'exterior'], [root, 'cabin']] as const) {
+    const puffs = parent.children.find((o): o is T.Mesh<T.InstancedBufferGeometry, T.Material> =>
+      o instanceof T.Mesh && o.material.userData?.role === 'particle',
+    )!
+    expect(puffs.userData.precompile).toBe(view)
+    expect(puffs.material.forceSinglePass).toBe(true)
+    expect(puffs.visible).toBe(false)
+    expect(puffs.geometry.instanceCount).toBe(0)
+  }
+})
+
 it('keeps births across skipped uploads and reuses the split upload ranges after wrapping', () => {
   const spray = particles(new T.Scene(), 4, new T.Texture())
   const point = new T.Vector3(), color = new T.Color()
@@ -615,7 +674,6 @@ it('keeps births across skipped uploads and reuses the split upload ranges after
   }
   function uploaded() {
     data.clearUpdateRanges()
-    data.onUploadCallback()
   }
   emit(3)
   const first = data.updateRanges[0]

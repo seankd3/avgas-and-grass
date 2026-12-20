@@ -1,7 +1,10 @@
 import * as T from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { dark, startMinutes } from '../career/clock'
 import { sunlight, weather } from '../env/weather'
+import { getSceneWeather } from '../tsl/atmosphere'
+import skyDomeTsl from '../tsl/skyDome.ts?raw'
 import { SkyClock } from './clock'
 import { skyRadiance } from './scattering'
 
@@ -68,6 +71,59 @@ it('reddens the direct beam, keeps blue skylight and publishes complete scatteri
   sky.map.dispose()
 })
 
+it('moves the direct beam between diffuse sky updates at both edges of the day', () => {
+  for (const hour of [31.18, 44.7]) {
+    const sky = skyRadiance(), clock = new SkyClock(hour)
+    sky.update(clock.sun.y)
+    const version = sky.map.version, initial = sky.direct.r
+    let previous = initial, largestStep = 0
+    // Ten seconds at 60 Hz and six game minutes per real minute.
+    for (let i = 1; i <= 600; i++) {
+      clock.setTime(hour + i / 36000)
+      sky.update(clock.sun.y)
+      largestStep = Math.max(largestStep, Math.abs(sky.direct.r - previous))
+      previous = sky.direct.r
+    }
+    expect(Math.abs(previous - initial)).toBeGreaterThan(0.02)
+    expect(largestStep).toBeLessThan(0.0002)
+    expect(sky.map.version - version).toBeLessThanOrEqual(3 * 8)
+    sky.map.dispose()
+  }
+})
+
+it('eases the complete twilight sky with its diffuse light but skips the blend for time jumps', () => {
+  const sky = skyRadiance()
+  const texels = sky.map.image.data as Uint16Array
+  const read = () => [T.DataUtils.fromHalfFloat(texels[0]), sky.diffuse.g]
+  sky.update(-0.011)
+  const samples = [read()]
+  for (let frame = 1; frame <= 15; frame++) {
+    sky.update(-0.01)
+    samples.push(read())
+  }
+  expect(samples[7]).toEqual(samples[0])
+  for (let channel = 0; channel < 2; channel++) {
+    const span = samples[15][channel] - samples[0][channel]
+    expect(span).toBeGreaterThan(0)
+    for (let i = 8; i <= 15; i++) {
+      const step = samples[i][channel] - samples[i - 1][channel]
+      expect(step).toBeGreaterThan(0)
+      expect(step).toBeLessThan(span * 0.2)
+    }
+  }
+  const version = sky.map.version
+  for (let frame = 0; frame < 60; frame++) sky.update(-0.01)
+  expect(read()).toEqual(samples[15])
+  expect(sky.map.version).toBe(version)
+  for (let frame = 0; frame < 8; frame++) sky.update(-0.009)
+  sky.update(-0.35)
+  const night = read()
+  expect(night[0]).toBeLessThan(samples[0][0] * 0.1)
+  sky.update(-0.35)
+  expect(read()).toEqual(night)
+  sky.map.dispose()
+})
+
 it('holds narrow peach light on the solar horizon without a magenta shelf', () => {
   const sky = skyRadiance()
   const data = sky.map.image.data as Uint16Array
@@ -117,7 +173,7 @@ it('keeps the celestial direction in sync across clock jumps without resetting w
   expect(metal.envMapIntensity).toBeLessThan(0.1)
   draw(31.25)
   const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
-  sky.material.dispose()
+  ;(sky.material as T.Material).dispose()
   expect(scene.environment).toBe(previous)
   expect(metal.envMapIntensity).toBe(0.8)
 })
@@ -125,13 +181,11 @@ it('keeps the celestial direction in sync across clock jumps without resetting w
 it('eases exposure when looking into the sun and adapts unlit forest cards without dimming lamps', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system } = weather(scene, new T.Texture())
-  const trees = new T.PointsMaterial({ alphaToCoverage: true })
-  const beacon = new T.MeshBasicMaterial({ transparent: true })
-  scene.add(new T.Points(new T.BufferGeometry(), trees), new T.Mesh(new T.BoxGeometry(), beacon))
+  const wx = getSceneWeather(scene)!
   system.clock.setTime(38)
   system.update(camera)
-  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
-  const { gain } = sky.material.uniforms
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh
+  const { gain } = wx.uniforms
   const initial = gain.value
   camera.lookAt(system.clock.sun)
   system.time += 0.016
@@ -141,12 +195,31 @@ it('eases exposure when looking into the sun and adapts unlit forest cards witho
   system.time += 0.2
   system.update(camera)
   expect(gain.value).toBeLessThan(first)
-  for (const [material, source] of [[trees, T.ShaderLib.points], [beacon, T.ShaderLib.basic]] as const) {
-    const shader = { ...source, uniforms: {} } as T.WebGLProgramParametersWithUniforms
-    material.onBeforeCompile(shader, {} as T.WebGLRenderer)
-    expect(shader.fragmentShader.includes('gl_FragColor.rgb *= wxLight')).toBe(material === trees)
-  }
-  sky.material.dispose()
+  ;(sky.material as T.Material).dispose()
+})
+
+it('meters both the painted skin and the WebGPU cabin when the assembled aircraft joins the scene', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const skin = new T.MeshPhysicalMaterial({ envMap: new T.Texture(), envMapIntensity: 1.08 })
+  const panel = new MeshStandardNodeMaterial({ envMap: new T.Texture(), envMapIntensity: 0.65 })
+  const body = new T.Group().add(new T.Mesh(undefined, skin), new T.Mesh(undefined, panel))
+  scene.add(new T.Group().add(body))
+  system.clock.setTime(14)
+  system.update(camera)
+  const daylight = skin.envMapIntensity
+  expect(daylight).toBeGreaterThan(0.5)
+  expect(panel.envMapIntensity / 0.65).toBeCloseTo(daylight / 1.08)
+  system.clock.setTime(1)
+  system.update(camera)
+  expect(skin.envMapIntensity).toBeLessThan(daylight * 0.1)
+  expect(panel.envMapIntensity / 0.65).toBeCloseTo(skin.envMapIntensity / 1.08)
+  panel.dispose()
+  const retired = panel.envMapIntensity
+  system.clock.setTime(14)
+  system.update(camera)
+  expect(panel.envMapIntensity).toBe(retired)
+  expect(skin.envMapIntensity).toBeCloseTo(daylight)
 })
 
 it('dims diffuse light and both kinds of reflections below a thick deck and restores them above', () => {
@@ -181,8 +254,8 @@ it('dims diffuse light and both kinds of reflections below a thick deck and rest
 it('holds exposure when the gaze drops to the footwell and wins back part of a deck', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system } = weather(scene, new T.Texture())
-  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
-  const { gain } = sky.material.uniforms
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh
+  const { gain } = getSceneWeather(scene)!.uniforms
   system.clock.setTime(38)
   camera.lookAt(0, -0.18, -1)
   camera.updateMatrixWorld()
@@ -202,7 +275,7 @@ it('holds exposure when the gaze drops to the footwell and wins back part of a d
   }
   expect(gain.value).toBeGreaterThan(level * 1.15)
   expect(gain.value).toBeLessThan(level * 1.4)
-  sky.material.dispose()
+  ;(sky.material as T.Material).dispose()
 })
 
 it('returns ground light in proportion to the sun and sky that reach it', () => {
@@ -221,14 +294,14 @@ it('returns ground light in proportion to the sun and sky that reach it', () => 
   // Without the sun the floor returns only a fraction of the sky.
   expect(deck).toBeLessThan(0.3)
   const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
-  sky.material.dispose()
+  ;(sky.material as T.Material).dispose()
 })
 
 it('follows the sky level every frame and rebakes the probe without stepping the gloss', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system } = weather(scene, new T.Texture())
-  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
-  const { gain } = sky.material.uniforms
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh
+  const { gain } = getSceneWeather(scene)!.uniforms
   const reflection = () => scene.environmentIntensity / gain.value
   // Every texel of every level, as uploaded.
   const probe = scene.environment as T.CubeTexture
@@ -276,14 +349,14 @@ it('follows the sky level every frame and rebakes the probe without stepping the
   expect(rebakes).toBe(4)
   expect(worst).toBeGreaterThan(0)
   expect(worst).toBeLessThan(0.06)
-  sky.material.dispose()
+  ;(sky.material as T.Material).dispose()
 })
 
 it('reveals stars and northern curtains only after twilight and through clear air', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system } = weather(scene, new T.Texture())
-  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
-  const { starLight, aurora } = sky.material.uniforms
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh
+  const { starLight, aurora } = getSceneWeather(scene)!.uniforms
   function sample(hour: number, preset: 'clear' | 'overcast' | 'freezingFog', altitude = 60) {
     system.clock.setTime(hour)
     system.set(preset, 0)
@@ -301,9 +374,60 @@ it('reveals stars and northern curtains only after twilight and through clear ai
   expect(sample(50, 'freezingFog')).toEqual([0, 0])
   expect(sample(50, 'overcast', 2400)).toEqual(clear)
   expect(sample(26, 'clear')).toEqual([clear[0], 0])
-  const source = sky.material.fragmentShader
-  expect(source).toMatch(/aurora>0\. && d\.z<0\. && d\.y>\.22\) sky\+=curtains/)
-  expect(source).toContain('outCol=sky*c.a+c.rgb')
-  expect(source).toContain('wxIntegrate(sky,d,26000.)')
-  sky.material.dispose()
+  expect(skyDomeTsl).toContain('curtains(d)')
+  expect(skyDomeTsl).toContain('skyCol.mul(c.a).add(c.rgb)')
+  expect(skyDomeTsl).toContain('wx.integrateSurfaceAir(skyCol, d, float(26000)')
+  ;(sky.material as T.Material).dispose()
+})
+
+it('keeps the strip visible by skylight before the first sunrise without lighting the night', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const hemi = scene.children.find(o => o instanceof T.HemisphereLight)!
+  const sample = (hour: number) => {
+    system.clock.setTime(hour)
+    system.update(camera)
+    return hemi.color.clone().multiplyScalar(hemi.intensity)
+  }
+  const night = sample(1)
+  const dawn = sample(startMinutes / 60)
+  expect(system.sun.intensity).toBeLessThan(0.05)
+  expect(dawn.g).toBeGreaterThan(0.42)
+  expect(dawn.b).toBeGreaterThan(dawn.r)
+  expect(night.g).toBeLessThan(0.08)
+  expect(sample(14).g).toBeGreaterThan(dawn.g)
+})
+
+it('settles a cool layer in the river valley at calm twilight without changing storm or night visibility', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const { airColumn, haze } = getSceneWeather(scene)!.uniforms
+  camera.position.y = 40
+  const sample = (hour: number) => {
+    system.clock.setTime(hour)
+    system.update(camera)
+    return airColumn.value.clone()
+  }
+  const start = startMinutes / 60
+  const dawn = sample(start)
+  expect(dawn.w).toBeGreaterThan(0.95)
+  expect(dawn.z).toBeGreaterThan(dawn.y)
+  expect(dawn.y).toBeGreaterThan(dawn.x)
+  expect(system.sun.intensity).toBeLessThan(0.05)
+  const clearMist = haze.value.y
+  expect(sample(38).w).toBe(0)
+  expect(sample(44.5).w).toBeGreaterThan(0.9)
+  expect(sample(49).w).toBe(0)
+  system.set({ wx: 10 }, 0)
+  expect(sample(start).w).toBe(0)
+  system.set({ wx: 0, wz: 6 }, 0)
+  expect(sample(start).w).toBeCloseTo(dawn.w * 0.5)
+  expect(haze.value.y).toBe(clearMist)
+  for (const preset of ['rain', 'freezingFog', 'snow'] as const) {
+    system.set(preset, 0)
+    expect(sample(start).w).toBe(0)
+    expect(haze.value.y).toBe(system.conditions.mist)
+  }
+  const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh
+  ;(sky.material as T.Material).dispose()
 })

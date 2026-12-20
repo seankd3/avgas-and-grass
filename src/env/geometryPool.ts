@@ -1,5 +1,32 @@
 import * as T from 'three'
 
+// WebGPU issues one queue.writeBuffer per range, including ranges left by
+// earlier updates while this mesh was culled. Keep the union of pending
+// intervals without uploading the untouched space between disjoint tiles.
+export function queueUpload(attr: T.BufferAttribute, start: number, count: number) {
+  const ranges = attr.updateRanges
+  let end = start + count
+  let first = 0
+  while (first < ranges.length && ranges[first].start + ranges[first].count < start) first++
+  if (first === ranges.length) {
+    attr.addUpdateRange(start, count)
+  } else if (end < ranges[first].start) {
+    ranges.splice(first, 0, { start, count })
+  } else {
+    const range = ranges[first]
+    end = Math.max(end, range.start + range.count)
+    range.start = Math.min(start, range.start)
+    let last = first + 1
+    while (last < ranges.length && ranges[last].start <= end) {
+      end = Math.max(end, ranges[last].start + ranges[last].count)
+      last++
+    }
+    range.count = end - range.start
+    if (last > first + 1) ranges.splice(first + 1, last - first - 1)
+  }
+  attr.needsUpdate = true
+}
+
 export type AttrSpec = readonly [name: string, itemSize: number]
 
 export type FixedTileHandle = {
@@ -24,29 +51,18 @@ export function fixedTilePool(
   let arrays: Record<string, Float32Array> = {}
   let indexArray = new Uint32Array(capacity * slotIndices)
   let attrObjs: Record<string, T.BufferAttribute> = {}
-  let attrUploaded: Record<string, boolean> = {}
   let indexAttr: T.BufferAttribute
-  let indexUploaded = false
   let geometry: T.BufferGeometry
 
   function buildGeometry(fresh: boolean) {
     const g = new T.BufferGeometry()
     attrObjs = {}
-    attrUploaded = {}
-    indexUploaded = false
     for (const [name, itemSize] of attrs) {
       const a = new T.BufferAttribute(arrays[name], itemSize)
-      attrUploaded[name] = false
-      a.onUpload(() => {
-        attrUploaded[name] = true
-      })
       attrObjs[name] = a
       g.setAttribute(name, a)
     }
     indexAttr = new T.BufferAttribute(indexArray, 1)
-    indexAttr.onUpload(() => {
-      indexUploaded = true
-    })
     g.setIndex(indexAttr)
     g.setDrawRange(0, activeCount * slotIndices)
     if (boundingSphere) g.boundingSphere = boundingSphere
@@ -112,11 +128,8 @@ export function fixedTilePool(
       const dst = arrays[name]
       const offset = slot * slotVerts * itemSize
       dst.set(data[name], offset)
-      if (attrUploaded[name]) {
-        const a = attrObjs[name]
-        a.addUpdateRange(offset, slotVerts * itemSize)
-        a.needsUpdate = true
-      }
+      const a = attrObjs[name]
+      queueUpload(a, offset, slotVerts * itemSize)
     }
     const handle: FixedTileHandle = { slot, activePos: -1, localIndices, visible: false }
     if (visible) setVisible(handle, true)
@@ -168,12 +181,9 @@ export function fixedTilePool(
     }
     geometry.setDrawRange(0, activeCount * slotIndices)
     mesh.visible = activeCount > 0
-    if (indexUploaded) {
-      const endPos = Math.min(dirtyMax, activeCount - 1)
-      if (dirtyMin <= endPos) {
-        indexAttr.addUpdateRange(dirtyMin * slotIndices, (endPos - dirtyMin + 1) * slotIndices)
-        indexAttr.needsUpdate = true
-      }
+    const endPos = Math.min(dirtyMax, activeCount - 1)
+    if (dirtyMin <= endPos) {
+      queueUpload(indexAttr, dirtyMin * slotIndices, (endPos - dirtyMin + 1) * slotIndices)
     }
     dirtyMin = Infinity
     dirtyMax = -1
@@ -199,11 +209,8 @@ export function fixedTilePool(
     const itemSize = attrObjs[name].itemSize
     const offset = handle.slot * slotVerts * itemSize
     arrays[name].set(src, offset)
-    if (attrUploaded[name]) {
-      const a = attrObjs[name]
-      a.addUpdateRange(offset, slotVerts * itemSize)
-      a.needsUpdate = true
-    }
+    const a = attrObjs[name]
+    queueUpload(a, offset, slotVerts * itemSize)
   }
 
   return {
@@ -226,6 +233,8 @@ export type MergedChunk = {
   vertCount: number
   vOffset: number
   index?: ArrayLike<number>
+  biasedIndex?: Uint32Array
+  biasedOffset?: number
   // Optional split index: indices [0..splitAt) emit across all visible chunks
   // before [splitAt..length), preserving gravel-before-water draw ordering.
   splitAt?: number
@@ -249,17 +258,13 @@ export function mergedGeometryPool(
   let arrays: Record<string, Float32Array> = {}
   let indexArray = indexed ? new Uint32Array(iCap) : null
   let attrObjs: Record<string, T.BufferAttribute> = {}
-  let attrUploaded: Record<string, boolean> = {}
   let indexAttr: T.BufferAttribute | null = null
-  let indexUploaded = false
   let geometry: T.BufferGeometry
 
   function allocate(fresh: boolean, preserveVerts = 0) {
     const g = new T.BufferGeometry()
     const nextArrays: Record<string, Float32Array> = {}
     attrObjs = {}
-    attrUploaded = {}
-    indexUploaded = false
     for (let i = 0; i < attrs.length; i++) {
       const [name, itemSize] = attrs[i]
       const buf = new Float32Array(vCap * itemSize)
@@ -268,10 +273,6 @@ export function mergedGeometryPool(
       }
       nextArrays[name] = buf
       const a = new T.BufferAttribute(buf, itemSize)
-      attrUploaded[name] = false
-      a.onUpload(() => {
-        attrUploaded[name] = true
-      })
       attrObjs[name] = a
       g.setAttribute(name, a)
     }
@@ -279,9 +280,6 @@ export function mergedGeometryPool(
     if (indexed) {
       indexArray = new Uint32Array(iCap)
       indexAttr = new T.BufferAttribute(indexArray, 1)
-      indexAttr.onUpload(() => {
-        indexUploaded = true
-      })
       g.setIndex(indexAttr)
     }
     g.setDrawRange(0, 0)
@@ -383,11 +381,9 @@ export function mergedGeometryPool(
       if (indexed) indexDirty = true
       if (!recreated && vUsed > 0) {
         for (const [name, itemSize] of attrs) {
-          if (!attrUploaded[name]) continue
           const a = attrObjs[name]
           a.clearUpdateRanges()
-          a.addUpdateRange(0, vUsed * itemSize)
-          a.needsUpdate = true
+          queueUpload(a, 0, vUsed * itemSize)
         }
       }
     } else if (pendingAdd.length) {
@@ -406,10 +402,8 @@ export function mergedGeometryPool(
       const added = vUsed - startVert
       if (added > 0) {
         for (const [name, itemSize] of attrs) {
-          if (!attrUploaded[name]) continue
           const a = attrObjs[name]
-          a.addUpdateRange(startVert * itemSize, added * itemSize)
-          a.needsUpdate = true
+          queueUpload(a, startVert * itemSize, added * itemSize)
         }
       }
     }
@@ -442,44 +436,56 @@ export function mergedGeometryPool(
       while (iCap < iTotal) iCap *= 2
       indexArray = new Uint32Array(iCap)
       indexAttr = new T.BufferAttribute(indexArray, 1)
-      indexUploaded = false
-      indexAttr.onUpload(() => {
-        indexUploaded = true
-      })
       geometry.setIndex(indexAttr)
+    }
+
+    function biasedOf(c: MergedChunk): Uint32Array {
+      const idx = c.index!
+      const len = idx.length
+      if (c.biasedIndex && c.biasedOffset === c.vOffset && c.biasedIndex.length === len) {
+        return c.biasedIndex
+      }
+      const out = c.biasedIndex && c.biasedIndex.length === len ? c.biasedIndex : new Uint32Array(len)
+      const base = c.vOffset
+      for (let k = 0; k < len; k++) out[k] = idx[k] + base
+      c.biasedIndex = out
+      c.biasedOffset = base
+      return out
     }
 
     let iOff = 0
     if (hasSplit) {
       for (const c of chunks) {
         if (!c.visible || c.vertCount === 0 || c.vOffset < 0 || !c.index) continue
-        const base = c.vOffset
         const end = c.splitAt ?? 0
-        const idx = c.index
-        for (let k = 0; k < end; k++) indexArray![iOff++] = idx[k] + base
+        if (end > 0) {
+          indexArray!.set(biasedOf(c).subarray(0, end), iOff)
+          iOff += end
+        }
       }
       for (const c of chunks) {
         if (!c.visible || c.vertCount === 0 || c.vOffset < 0 || !c.index) continue
-        const base = c.vOffset
         const start = c.splitAt ?? 0
-        const idx = c.index
-        for (let k = start, len = idx.length; k < len; k++) indexArray![iOff++] = idx[k] + base
+        const biased = biasedOf(c)
+        if (start < biased.length) {
+          indexArray!.set(start > 0 ? biased.subarray(start) : biased, iOff)
+          iOff += biased.length - start
+        }
       }
     } else {
       for (const c of chunks) {
         if (!c.visible || c.vertCount === 0 || c.vOffset < 0 || !c.index) continue
-        const base = c.vOffset
-        const idx = c.index
-        for (let k = 0, len = idx.length; k < len; k++) indexArray![iOff++] = idx[k] + base
+        const biased = biasedOf(c)
+        indexArray!.set(biased, iOff)
+        iOff += biased.length
       }
     }
 
     drawCount = iTotal
     geometry.setDrawRange(0, iTotal)
-    if (indexUploaded && indexAttr) {
+    if (indexAttr) {
       indexAttr.clearUpdateRanges()
-      indexAttr.addUpdateRange(0, iTotal)
-      indexAttr.needsUpdate = true
+      queueUpload(indexAttr, 0, iTotal)
     }
     object.visible = true
   }
@@ -489,11 +495,8 @@ export function mergedGeometryPool(
     for (const [name, itemSize] of attrs) {
       const offset = chunk.vOffset * itemSize
       arrays[name].set(chunk.arrays[name], offset)
-      if (attrUploaded[name]) {
-        const a = attrObjs[name]
-        a.addUpdateRange(offset, chunk.vertCount * itemSize)
-        a.needsUpdate = true
-      }
+      const a = attrObjs[name]
+      queueUpload(a, offset, chunk.vertCount * itemSize)
     }
   }
 

@@ -21,9 +21,10 @@ export type Bough = {
   bare: boolean
   cone: boolean
 }
-// Bark detail on a stem surface: a peeling strip or a dark branch scar.
-// Scars carry their half width and half height in prototype units.
-export type Mark = { at: Point; out: Point; size: number; tall: number; scar: boolean }
+// A scar belongs to the stem below its fork, not to a free-standing
+// rectangle. Its position along the segment and height are fractions.
+export type Scar = { scar: true; limb: Limb; segment: number; t: number; height: number; angle: number }
+export type Mark = Scar | { scar: false; at: Point; out: Point; size: number }
 export type Form = { limbs: Limb[]; boughs: Bough[]; marks: Mark[] }
 
 const tau = Math.PI * 2
@@ -116,7 +117,8 @@ function conifer(b: Bough, rng: () => number, slump: number, thick = 1) {
   b.slump = slump + rng() * 0.7
   // Skirts may sweep the moss, never pass through it. Pendant shoots
   // hang about one spread below the bough's end.
-  b.rise = Math.max(b.rise, 1.15 * b.spread - b.start[1] + 0.004)
+  const clearance = 1.47 + .32 * Math.sin(3 * b.angle + 11 * b.t)
+  b.rise = Math.max(b.rise, clearance * b.spread - b.start[1] + 0.004)
   return b
 }
 
@@ -127,20 +129,47 @@ function shelter(angle: number, t: number, id: number) {
   return 1 - (0.22 + 0.06 * (id % 4)) * Math.max(0, wind) ** 2
 }
 
-// White spruce: whorls with open gaps between them. Lower tiers hold more
-// and longer boughs that droop into a broad skirt.
+// stemMatrix already carries the lean in world space. Constrain the
+// remaining local bow so two blended projections share a single leader.
+function spruceBow(rng: () => number) {
+  return (rng() - 0.5) * 0.012
+}
+
+// The highest whorl turns toward the sky. Keep the same stations in
+// the close model and the projected crown, including the last green
+// shoot that grows past the tapered wood of the previous season.
+function finishSpruce(limbs: Limb[], boughs: Bough[]): Form {
+  for (let i = 0; i < 3; i++) {
+    const b = boughs[boughs.length - 1 - i]
+    b.rise = Math.max(b.rise, (1 - b.start[1]) * (.98 - .21 * i))
+    b.slump *= .16 + .28 * i
+  }
+  return { limbs, boughs, marks: [] }
+}
+
+// White spruce in the open, in a stand, on an exposed bench and
+// overtopped by neighbours. Keep all four inside the same collision
+// envelope. Redistribute the same ninety shoots instead of adding cards.
+const whiteCrowns = [
+  { base: .025, whorls: 14, taper: .87, sweep: .31, lift: .19, infill: 15 },
+  { base: .105, whorls: 17, taper: 1.13, sweep: .19, lift: .38, infill: 11 },
+  { base: .065, whorls: 13, taper: .93, sweep: .23, lift: .12, infill: 19 },
+  { base: .215, whorls: 15, taper: 1.19, sweep: .13, lift: .29, infill: 14 },
+]
+
 function white(id: number, radius: number): Form {
   const rng = random(4163 + id * 712),
     form = random(7307 + 53 * id)
-  const lean = (rng() - 0.5) * 0.14
+  const lean = spruceBow(rng)
   const height = 0.992
-  const limbs = [axis(lean, height, radius, 0.14, 7, 0)]
-  const base = [0.03, 0.07, 0.12, 0.18][id % 4] + form() * 0.04
-  const whorls = 12 + Math.floor(form() * 3)
-  const tiers = Array.from({ length: whorls }, (_, k) => (k + 0.3 * (form() - 0.5)) / whorls)
-  const between = 6,
-    total = 90
-  const weight = tiers.map((t) => 1.6 - t)
+  const limbs = [axis(lean, height, radius, .035, 7, 0)]
+  const profile = whiteCrowns[id]
+  const { whorls, infill: between } = profile
+  const base = profile.base + form() * 0.03
+  const tiers = Array.from({ length: whorls }, (_, k) =>
+    Math.max(0, (k + 0.48 * (form() - 0.5)) / whorls) ** .93)
+  const total = 90
+  const weight = tiers.map((t) => 1.35 - .56 * t)
   const sum = weight.reduce((a, b) => a + b, 0)
   const counts = weight.map((w) => Math.max(2, Math.floor(((total - between) * w) / sum)))
   let spare = total - between - counts.reduce((a, b) => a + b, 0)
@@ -148,26 +177,39 @@ function white(id: number, radius: number): Form {
   const stations: { t: number; angle: number; reach: number }[] = []
   tiers.forEach((t, k) => {
     const phase = form() * tau,
-      reach = 0.86 + form() * 0.22
+      reach = k < 2 ? .98 + form() * .12 : .76 + form() * .38
     for (let j = 0; j < counts[k]; j++)
-      stations.push({ t: t + (form() - 0.5) * 0.012, angle: phase + (j * tau) / counts[k] + (form() - 0.5) * 0.7, reach })
+      stations.push({ t: t + (form() - 0.5) * (0.012 + 0.017 * t), angle: phase + (j * tau) / counts[k] + (form() - 0.5) * 0.7, reach })
   })
-  for (let j = 0; j < between; j++)
-    stations.push({ t: (Math.floor(form() * (whorls - 1)) + 0.5 + (form() - 0.5) * 0.3) / whorls, angle: form() * tau, reach: 0.5 + 0.15 * form() })
+  for (let j = 0; j < between; j++) {
+    // Short internodal shoots break up the regular gaps between the
+    // upper whorls. A pair of new shoots wraps round the leader.
+    const t = j < 2 ? .949 + .025 * j : .63 + .339 * ((j - 2 + form()) / (between - 2))
+    stations.push({ t, angle: form() * tau, reach: .50 + .52 * form() })
+  }
   stations.sort((a, b) => a.t - b.t)
+  let cones = 5, snags = 4
   const boughs = stations.map(({ t: raw, angle, reach }) => {
     const t = Math.min(0.985, Math.max(0, raw))
     const y = base + t * (height - base)
     const start: Point = [lean * y * y, y, 0]
-    const length = Math.min(0.5, 0.5 * (0.08 + 0.92 * (1 - t) ** 0.78) * reach * (0.88 + rng() * 0.12))
-      * shelter(angle, t, id)
+    // The mid-crown fills out where neighbouring whorls overlap. The
+    // last few shoots remain short and do not blunt the leader.
+    const shoulder = 1 + .21 * Math.sin(Math.PI * t) ** 2
+    const crown = .09 + .91 * shoulder * (1 - t) ** profile.taper
+    const length = Math.min(.49, .49 * crown * reach * (.84 + .23 * rng())) * shelter(angle, t, id)
     // Stand-grown trees keep a few dead limbs below the live skirt.
-    if (base > 0.1 && t < 0.07 && form() < 0.35)
+    if (base > 0.1 && t < 0.085 && form() < 0.42 && snags-- > 0)
       return bough(start, angle, t, length * 0.8, (form() - 0.53) * 0.15, { bare: true })
-    const rise = length * (-0.3 * (1 - t) ** 1.6 - 0.04 + 0.15 * t + rng() * 0.08)
-    return conifer(bough(start, angle, t, length, rise, { cone: t > 0.6 && form() < 0.16 }), rng, 0.3 + 0.3 * (1 - t))
+    // Heavy older branches bend under their own weight, while younger
+    // tips reach up. Spread the upper fans around the central leader.
+    const pitch = -profile.sweep * .71 * (1 - t) ** 1.45 + profile.lift * t ** 2 + (rng() - .49) * .32
+    const rise = Math.min(.995 - y, length * pitch)
+    const cone = t > .56 && form() < .13 && cones-- > 0
+    return conifer(bough(start, angle, t, length, rise, { cone }),
+      rng, .24 + .44 * (1 - t), 1.03 + .82 * t * t)
   })
-  return { limbs, boughs, marks: [] }
+  return finishSpruce(limbs, boughs)
 }
 
 // Black spruce: a narrow, crooked spire of short irregular boughs over a
@@ -175,10 +217,10 @@ function white(id: number, radius: number): Form {
 function black(id: number, radius: number): Form {
   const rng = random(4163 + id * 712),
     form = random(7307 + 53 * id)
-  const lean = (rng() - 0.5) * 0.14
+  const lean = spruceBow(rng)
   const height = 0.992
   const wobble = [0, 0, (form() - 0.5) * 0.02, (form() - 0.5) * 0.03, (form() - 0.5) * 0.03, (form() - 0.5) * 0.02]
-  const limbs = [axis(lean, height, radius, 0.14, 7, 0, wobble)]
+  const limbs = [axis(lean, height, radius, .035, 7, 0, wobble)]
   const base = 0.015 + form() * 0.02
   const stations: { t: number; part: number }[] = []
   for (let j = 0; j < 10; j++) stations.push({ t: form() * 0.09, part: 0 })
@@ -216,7 +258,7 @@ function black(id: number, radius: number): Form {
     const cone = t > 0.86 && cones-- > 0
     return conifer(bough(start, angle, t, length, length * (-0.1 + 0.25 * form()), { cone }), rng, 0.25, 1.4)
   })
-  return { limbs, boughs, marks: [] }
+  return finishSpruce(limbs, boughs)
 }
 
 // Paper birch: light arching leaders, either from one forked bole or as a
@@ -228,9 +270,12 @@ function birch(id: number, radius: number, ratio: number): Form {
   const limbs: Limb[] = [],
     leaders: Limb[] = [],
     marks: Mark[] = []
-  const scar = (at: Point, a: number, r: number, size: number) => {
-    const out: Point = [Math.cos(a), 0, Math.sin(a)]
-    marks.push({ at: [at[0] + out[0] * r * 1.04, at[1], at[2] + out[2] * r * 1.04], out, size: size, tall: size * 0.85 * ratio, scar: true })
+  const scar = (limb: Limb, fraction: number, angle: number, size: number) => {
+    const f = (limb.points.length - 1) * fraction
+    const segment = Math.ceil(f)
+    const rise = limb.points[segment][1] - limb.points[segment - 1][1]
+    const height = Math.min(0.44, size * ratio / rise)
+    marks.push({ scar: true, limb, segment, t: Math.max(height, f - segment + 1), height, angle })
   }
   const a0 = form() * tau
   if (id % 2 === 0) {
@@ -246,15 +291,17 @@ function birch(id: number, radius: number, ratio: number): Form {
     const top = bole.points[2]
     for (let k = 0; k < 2; k++) {
       const a = a0 + k * Math.PI * (0.85 + 0.3 * form())
-      const leader = arch(top, a, 0.15 + 0.07 * form(), 0.86 + 0.06 * form(), 1.5, [0.95, 0.74, 0.5, 0.14].map((w) => w * radius), 7, 0)
+      // Leave room beside the dominant leader for a shorter fork.
+      // Both the projected leaves and the close branches follow this arc.
+      const leader = arch(top, a, 0.15 + 0.07 * form(), 0.86 - 0.11 * k + 0.06 * form(), 1.5, [0.95, 0.74, 0.5, 0.14].map((w) => w * radius), 7, 0)
       leaders.push(leader)
-      scar(top, a, radius * 1.06, radius * 1.5)
+      scar(bole, 1, a, radius * 1.5)
     }
   } else {
     for (let k = 0; k < 3; k++) {
       const a = a0 + (k * tau) / 3 + (form() - 0.5) * 0.7
       const from: Point = [Math.cos(a) * 0.025, -0.03, Math.sin(a) * 0.025]
-      leaders.push(arch(from, a, 0.11 + 0.08 * form(), 0.8 + 0.1 * form(), 1.35, [1.3, 1.0, 0.74, 0.44, 0.12].map((w) => w * radius * 0.8), 6, 1))
+      leaders.push(arch(from, a, 0.11 + 0.08 * form(), 0.83 - 0.09 * k + 0.1 * form(), 1.35, [1.3, 1.0, 0.74, 0.44, 0.12].map((w) => w * radius * 0.8), 6, 1))
     }
   }
   limbs.push(...leaders)
@@ -264,7 +311,7 @@ function birch(id: number, radius: number, ratio: number): Form {
     const { at, r } = along(limb, 0.05 + bark() * (limb === limbs[0] && id % 2 === 0 ? 0.9 : 0.45))
     const a = bark() * tau
     const out: Point = [Math.cos(a), 0, Math.sin(a)]
-    marks.push({ at: [at[0] + out[0] * r, at[1], at[2] + out[2] * r], out, size: r, tall: 0, scar: false })
+    marks.push({ at: [at[0] + out[0] * r, at[1], at[2] + out[2] * r], out, size: r, scar: false })
   }
   const crown = 0.3
   const boughs: Bough[] = []
@@ -281,7 +328,9 @@ function birch(id: number, radius: number, ratio: number): Form {
     const t = Math.min(1, Math.max(0, (at[1] - crown) / (0.92 - crown)))
     const length = inside(at, angle, (0.21 + 0.17 * form()) * (1 - 0.3 * s) * (0.9 + 0.2 * rng()), 0.5)
     const rise = (1 - at[1]) * (0.1 + 0.4 * form())
-    if (s < 0.5 && marks.filter((m) => m.scar).length < 6) scar(at, angle, r, r * 1.3)
+    // Fit the two prominent wounds into the actual bark. Small branch
+    // knots are already baked into the texture higher in the canopy.
+    if (s < 0.5 && marks.filter((m) => m.scar).length < 2) scar(leader, s, angle, r * 1.3)
     boughs.push(leafy(bough(at, angle, t, length, rise), rng))
   }
   boughs.sort((a, b) => a.start[1] - b.start[1])

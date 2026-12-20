@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { MeshBasicNodeMaterial } from 'three/webgpu'
+import { normalLocal, positionLocal, uniform } from 'three/tsl'
 import { button, type Xbox } from '../gamepad'
 import { clamp, smooth, strips } from '../land'
 import type { createNavigation } from '../nav'
@@ -76,18 +78,19 @@ type Target = {
 
 // A thin back-facing shell catches just the edges of the selected hardware.
 // The depth buffer hides the far side and anything behind another panel.
-const edge = () =>
-  new T.ShaderMaterial({
+const edge = () => {
+  const glow = uniform(0)
+  const mat = new MeshBasicNodeMaterial({
+    color: new T.Color(1, 0.8, 0.38),
     side: T.BackSide,
     transparent: true,
     depthWrite: false,
-    uniforms: { glow: { value: 0 } },
-    vertexShader: `void main() {
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position + normal * 0.0018, 1.);
-  }`,
-    fragmentShader: `uniform float glow;
-    void main() { gl_FragColor = vec4(1., 0.8, 0.38, glow); }`,
+    fog: false,
   })
+  mat.positionNode = positionLocal.add(normalLocal.mul(0.0018))
+  mat.opacityNode = glow
+  return Object.assign(mat, { uniforms: { glow } })
+}
 
 export type Contact = Pick<Target, 'part' | 'center' | 'key'>
 

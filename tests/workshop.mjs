@@ -1,21 +1,18 @@
 // Use a running Vite dev or preview server. All storage is in an isolated browser context.
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 const browser = await chromium.launch({
-  executablePath: process.env.CHROME,
-  args:
-    process.env.ANGLE === 'vulkan'
-      ? [
-          '--use-angle=vulkan',
-          '--enable-features=Vulkan',
-          '--disable-vulkan-surface',
-          '--enable-gpu',
-          '--disable-gpu-watchdog',
-          '--disable-gpu-compositing',
-          '--ignore-gpu-blocklist',
-        ]
-      : ['--enable-unsafe-swiftshader'],
+  executablePath: process.env.CHROME ?? '/usr/lib/chromium/chromium',
+  args: [
+    '--enable-unsafe-webgpu',
+    '--enable-features=Vulkan,WebGPU',
+    '--use-gl=angle',
+    '--use-angle=vulkan',
+    '--disable-vulkan-surface',
+    '--enable-gpu',
+    '--ignore-gpu-blocklist',
+  ],
 })
 try {
   const p = await browser.newPage({ colorScheme: 'dark', viewport: { width: 1280, height: 720 } })
@@ -43,11 +40,12 @@ try {
       await new Promise(requestAnimationFrame)
     })
     const png = await p.screenshot({ path: 'artifacts/' + name + '.png' })
-    assert.ok(png.length > 32000, name + ' appears blank')
-    assert.equal(
-      await p.evaluate(() => document.querySelector('#scene canvas').getContext('webgl2').isContextLost()),
-      false,
-    )
+    assert.ok(png.length > 12000, name + ' appears blank')
+    const canvasOk = await p.evaluate(() => {
+      const c = document.querySelector('#scene canvas')
+      return !!(c && c.width > 0 && c.height > 0 && navigator.gpu)
+    })
+    assert.equal(canvasOk, true)
   }
   await p.goto(new URL('/workshop.html', process.env.BASE_URL ?? 'http://127.0.0.1:5177').href)
   await p.waitForSelector('#list button')

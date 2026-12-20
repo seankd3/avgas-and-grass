@@ -27,24 +27,43 @@ export function normalMapFromCanvas(
   const { width: w, height: h } = c.canvas
   const src = c.getImageData(0, 0, w, h).data
   const out = new Uint8Array(w * h * 4)
-  const sample = (x: number, y: number) => {
-    const u = wrap ? ((x % w) + w) % w : Math.max(0, Math.min(w - 1, x))
-    const v = wrap ? ((y % h) + h) % h : Math.max(0, Math.min(h - 1, y))
-    const idx = (v * w + u) * 4
-    if (channel < 0) return (src[idx] * 0.299 + src[idx + 1] * 0.587 + src[idx + 2] * 0.114) / 255
-    return src[idx + channel] / 255
+  const scale = strength / 255
+  // Keep just three rows of heights. Pad their ends so the same four reads work
+  // at the seams, and keep luminance in doubles until the final byte conversion.
+  function readRow(y: number, row: Float64Array) {
+    let i = y * w * 4
+    if (channel < 0) {
+      for (let x = 1; x <= w; x++, i += 4)
+        row[x] = src[i] * 0.299 + src[i + 1] * 0.587 + src[i + 2] * 0.114
+    } else {
+      for (let x = 1; x <= w; x++, i += 4) row[x] = src[i + channel]
+    }
+    row[0] = row[wrap ? w : 1]
+    row[w + 1] = row[wrap ? 1 : w]
   }
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const nx = (sample(x - 1, y) - sample(x + 1, y)) * strength
-      const ny = (sample(x, y + 1) - sample(x, y - 1)) * strength
-      const inv = 1 / Math.hypot(nx, ny, 1)
-      const k = (y * w + x) * 4
-      out[k] = Math.round(127.5 + 127.5 * nx * inv)
-      out[k + 1] = Math.round(127.5 + 127.5 * ny * inv)
-      out[k + 2] = Math.round(127.5 + 127.5 * inv)
+  let above = new Float64Array(w + 2)
+  let current = new Float64Array(w + 2)
+  let below = new Float64Array(w + 2)
+  function writeRow(k: number) {
+    for (let x = 1; x <= w; x++, k += 4) {
+      const nx = (current[x - 1] - current[x + 1]) * scale
+      const ny = (below[x] - above[x]) * scale
+      const inv = 127.5 / Math.sqrt(nx * nx + ny * ny + 1)
+      out[k] = (127.5 + nx * inv + 0.5) | 0
+      out[k + 1] = (127.5 + ny * inv + 0.5) | 0
+      out[k + 2] = (127.5 + inv + 0.5) | 0
       out[k + 3] = 255
     }
+  }
+  readRow(wrap ? h - 1 : 0, above)
+  readRow(0, current)
+  for (let y = 0; y < h; y++) {
+    readRow(y + 1 < h ? y + 1 : wrap ? 0 : y, below)
+    writeRow(y * w * 4)
+    const spare = above
+    above = current
+    current = below
+    below = spare
   }
   const map = new T.DataTexture(out, w, h)
   map.flipY = true
@@ -88,10 +107,15 @@ function grain(weave: boolean) {
   const rng = random(346)
   const c = canvas(256)
   const data = c.createImageData(256, 256)
+  const buf = data.data
   for (let i = 0; i < 256 * 256; i++) {
     const thread = weave ? ((i & 2) === ((i >> 8) & 2) ? 40 : -40) : 0
     const n = 153 + (rng() - 0.5) * 105 + thread
-    data.data.set([n, n, n, 255], i * 4)
+    const o = i << 2
+    buf[o] = n
+    buf[o + 1] = n
+    buf[o + 2] = n
+    buf[o + 3] = 255
   }
   c.putImageData(data, 0, 0)
   const map = new T.CanvasTexture(c.canvas)
@@ -139,8 +163,8 @@ function plexiglass(envMap: T.Texture) {
 
 // Smooth value noise that tiles across the map, in -1..1.
 function field(rand: () => number, cells: number) {
-  const g = Array.from({ length: cells * cells }, () => rand() * 2 - 1)
-  const at = (i: number, j: number) => g[(i % cells) + (j % cells) * cells]
+  const g = new Float64Array(cells * cells)
+  for (let i = 0; i < g.length; i++) g[i] = rand() * 2 - 1
   return (u: number, v: number) => {
     const x = u * cells,
       y = v * cells,
@@ -148,8 +172,13 @@ function field(rand: () => number, cells: number) {
       j = Math.floor(y)
     const sx = (x - i) ** 2 * (3 - 2 * (x - i)),
       sy = (y - j) ** 2 * (3 - 2 * (y - j))
-    const top = at(i, j) + (at(i + 1, j) - at(i, j)) * sx
-    return top + (at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * sx - top) * sy
+    // Both linings sample [0, 1), so only the right and lower neighbours can wrap.
+    const right = i + 1 === cells ? 0 : i + 1
+    const row = j * cells
+    const next = j + 1 === cells ? 0 : row + cells
+    const top = g[row + i] + (g[row + right] - g[row + i]) * sx
+    const bottom = g[next + i] + (g[next + right] - g[next + i]) * sx
+    return top + (bottom - top) * sy
   }
 }
 
@@ -165,13 +194,16 @@ function vinylLining(c: CanvasRenderingContext2D, rand: () => number) {
     mottle = field(rand, 19),
     pebble = field(rand, 170)
   const image = c.createImageData(512, 512)
+  const pixels = image.data
   for (let y = 0; y < 512; y++)
     for (let x = 0; x < 512; x++) {
       const u = x / 512,
         v = y / 512
       const edge = Math.min(u, v, 1 - u, 1 - v)
       const value = 197 + 10 * broad(u, v) + 5 * mottle(u, v) + 5 * pebble(u, v) + (rand() - 0.5) * 4 + 12 * Math.exp(-edge * 16)
-      image.data.set([value, value, value, 255], 4 * (512 * y + x))
+      const k = 4 * (512 * y + x)
+      pixels[k] = pixels[k + 1] = pixels[k + 2] = value
+      pixels[k + 3] = 255
     }
   c.putImageData(image, 0, 0)
   // Soft creases: a dark fold with a faint lit lip beside it.
@@ -237,19 +269,30 @@ export const stringerHeights = [-0.145, 0.112] as const
 function clothLining(c: CanvasRenderingContext2D, rand: () => number) {
   const broad = field(rand, 6),
     slub = field(rand, 64)
+  // The scalloped edge repeats every lace. Evaluate one span per row.
+  const sag = new Float64Array(32)
+  const scallop = new Float64Array(32)
+  for (let x = 0; x < 32; x++) sag[x] = Math.abs(Math.sin((Math.PI * (x - 16)) / 32))
   const image = c.createImageData(512, 512)
-  for (let y = 0; y < 512; y++)
+  const pixels = image.data
+  for (let y = 0; y < 512; y++) {
+    for (let x = 0; x < 32; x++) {
+      const reach = 5 + 9 * sag[x]
+      scallop[x] = -13 * sag[x] * (Math.exp(-y / reach) + Math.exp(-(511 - y) / reach))
+    }
     for (let x = 0; x < 512; x++) {
       const u = x / 512,
         v = y / 512
       const edge = Math.min(u, v, 1 - u, 1 - v)
-      const sag = Math.abs(Math.sin((Math.PI * (x - 16)) / 32))
-      const scallop = -13 * sag * (Math.exp(-y / (5 + 9 * sag)) + Math.exp(-(511 - y) / (5 + 9 * sag)))
       const thread = ((x ^ y) & 1 ? 2.5 : -2.5) + ((y >> 1) & 1 ? 1.5 : -1.5)
       const value =
-        168 + 9 * (1 - v) ** 2 + 6 * broad(u, v) + 3 * slub(u, v) + thread + (rand() - 0.5) * 6 + scallop - 34 * Math.exp(-edge * 28)
-      image.data.set([value, value, value, 255], 4 * (512 * y + x))
+        168 + 9 * (1 - v) ** 2 + 6 * broad(u, v) + 3 * slub(u, v) + thread +
+        (rand() - 0.5) * 6 + scallop[x & 31] - 34 * Math.exp(-edge * 28)
+      const k = 4 * (512 * y + x)
+      pixels[k] = pixels[k + 1] = pixels[k + 2] = value
+      pixels[k + 3] = 255
     }
+  }
   c.putImageData(image, 0, 0)
   const line = (color: string | CanvasGradient, width: number, points: number[]) => {
     c.strokeStyle = color
@@ -390,20 +433,24 @@ function wornSteel(chipped = false) {
     c.fillRect(0, 0, rng() * 2, rng() ** 4 * 13)
     c.restore()
   }
-  if (!chipped) return texture(c)
-  for (let i = 0; i < 66; i++) {
+  if (!chipped) return c
+  // Worn primer around a smaller core of exposed metal, mostly near the
+  // welded ends. Drag marks follow the length of the tube.
+  for (let i = 0; i < 58; i++) {
     const x = rng() * 128,
-      y = rng() * 512
-    for (let j = 0; j < 10; j++) {
-      const u = x + rng() * 7,
+      y = 256 + (i % 2 ? 1 : -1) * 256 * Math.sqrt(rng())
+    c.fillStyle = '#d2c19755'
+    c.fillRect(x, y, 1.3, 4 + rng() ** 3 * 25)
+    for (let j = 0; j < 7; j++) {
+      const u = x + rng() * 5,
         v = y + rng() * 9
-      c.fillStyle = '#281e12bc'
-      c.fillRect(u - 1, v, 3, 1.5)
-      c.fillStyle = '#d7cfb9cb'
-      c.fillRect(u, v, 2, 1)
+      c.fillStyle = '#503a22bc'
+      c.fillRect(u - 0.8, v - 0.5, 2.8, 2.4)
+      c.fillStyle = '#d7cfb9bf'
+      c.fillRect(u, v, 1.6, 1.3)
     }
   }
-  return texture(c)
+  return c
 }
 
 export function materials() {
@@ -459,11 +506,16 @@ export function materials() {
   linen.normalScale = new T.Vector2(0.8, 0.8)
   const tube = paint(0xffffff)
   tube.fog = true
-  tube.map = wornSteel()
+  tube.map = texture(wornSteel())
   // Keep the engine exhaust finish separate from the chipped cabin enamel.
   const frame = tube.clone()
   frame.fog = false
-  frame.map = wornSteel(true)
+  const enamel = wornSteel(true)
+  frame.map = texture(enamel)
+  frame.normalMap = normalMapFromCanvas(enamel, -0.43)
+  frame.metalness = 0.1
+  frame.clearcoatRoughness = 0.22
+  frame.envMapIntensity = 0.94
   const seat = vinyl(0x985d42)
   seat.map = lining(true)
   const fabric = finish(0xb29972, 1)
@@ -474,6 +526,7 @@ export function materials() {
   fabric.normalScale = new T.Vector2(0.6, 0.6)
   fabric.side = T.DoubleSide
   const webbing = finish(0x514b39, 1)
+  webbing.userData.precompile = 'cabin'
   webbing.map = cloth
   webbing.normalMap = clothNormal
   webbing.normalScale = new T.Vector2(0.6, 0.6)

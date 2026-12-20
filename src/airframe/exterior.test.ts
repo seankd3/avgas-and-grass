@@ -73,10 +73,16 @@ it('flattens the loaded shoulder in the ground plane and restores the original u
   expect(size.x).toBeCloseTo(13 * 0.0254, 6)
   expect(size.y).toBeCloseTo(29 * 0.0254, 6)
   expect(size.z).toBeCloseTo(size.y, 6)
-  const position = geometry.attributes.position
+  const position = geometry.attributes.position as T.BufferAttribute
   const rest = position.array.slice()
   const patch = contactPatch(geometry, radius, threePoint)
+  expect(position.usage).toBe(T.StreamDrawUsage)
+  const before = position.version
   patch(1)
+  expect(position.version).toBeGreaterThan(before)
+  const compressed = position.version
+  patch(1.001)
+  expect(position.version).toBe(compressed)
   const point = new T.Vector3()
   let grounded = 0
   for (let i = 0; i < position.count; i++) {
@@ -86,6 +92,7 @@ it('flattens the loaded shoulder in the ground plane and restores the original u
   }
   expect(grounded).toBeGreaterThan(0)
   patch(0)
+  expect(position.version).toBeGreaterThan(compressed)
   expect(position.array).toEqual(rest)
 })
 
@@ -94,7 +101,7 @@ it('opens both halves outward with the cabin sill split and the interactive latc
     cabin = group(root)
   const paint = new T.MeshStandardMaterial()
   const glass = paint.clone()
-  const parts = { glass, yellow: paint, seal: paint, pad: paint } as Finishes
+  const parts = { glass, yellow: paint, seal: paint, pad: paint, metal: paint } as Finishes
   const doors = clamshell(root)
   const { doorLower, doorUpper } = doors
   const latch = group(root, 0.35, 0.245, 0.22)

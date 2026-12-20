@@ -1,9 +1,24 @@
 import * as T from 'three'
+import { uniform } from 'three/tsl'
 import { expect, it } from 'vitest'
 import { bank, river } from '../../land'
 import { Atmosphere } from '../../weather/atmosphere'
 import { waterWind } from './wind'
-import { crestSpray } from './spray'
+import { crestSpray, type SprayParams } from './spray'
+
+function sprayParams(overrides: Partial<{ freeze: number; stageM: number; discharge: number }> = {}): SprayParams {
+  return {
+    field: new T.Texture(),
+    waves: new T.Texture(),
+    windDrift: new T.Vector2(),
+    windMean: new T.Vector2(14, 0),
+    time: uniform(0),
+    direct: uniform(1),
+    stageM: uniform(overrides.stageM ?? 0),
+    discharge: uniform(overrides.discharge ?? 1),
+    freeze: uniform(overrides.freeze ?? 0),
+  }
+}
 
 it('uses ten-metre wind across the lake and integrates drift through a reversal', () => {
   const wx = new Atmosphere()
@@ -30,7 +45,7 @@ it('uses ten-metre wind across the lake and integrates drift through a reversal'
 
 it('keeps wind spray off the banks and culls it in light air or at altitude', () => {
   const scene = new T.Scene()
-  const update = crestSpray(scene, new T.ShaderMaterial())
+  const update = crestSpray(scene, sprayParams())
   const spray = scene.children[0] as T.Mesh<T.InstancedBufferGeometry>
   const eye = new T.Vector3(river(-800) + 50, 1.7, -800)
   update(eye, false)
@@ -50,10 +65,8 @@ it('keeps wind spray off the banks and culls it in light air or at altitude', ()
 
 it('shares the wind instance budget with active, unfrozen hydraulic crests and follows stage', () => {
   const scene = new T.Scene()
-  const water = new T.ShaderMaterial({
-    uniforms: { freeze: { value: false }, stageM: { value: 0 }, discharge: { value: 1 } },
-  })
-  const update = crestSpray(scene, water)
+  const params = sprayParams({ freeze: 0, stageM: 0, discharge: 1 })
+  const update = crestSpray(scene, params)
   const spray = scene.children[0] as T.Mesh<T.InstancedBufferGeometry>
   const { source, rapid } = spray.geometry.attributes
   const eye = new T.Vector3(0, 102, 0)
@@ -80,25 +93,26 @@ it('shares the wind instance budget with active, unfrozen hydraulic crests and f
   expect(spray.geometry.instanceCount).toBe(96)
   expect(rapid.getX(0)).toBe(-2)
   expect(rapid.getW(0)).toBeCloseTo(.12)
-  water.uniforms.stageM.value = .85
+  params.stageM.value = .85
   update(eye, false)
   expect(source.getZ(0)).toBeCloseTo(100.85)
   expect(rapid.getZ(0)).toBeCloseTo(1.45)
   // Low autumn stage that dries out rapid vertices must reject them instead of emitting negative-depth spray.
-  water.uniforms.stageM.value = -0.65
+  params.stageM.value = -0.65
   update(eye, false)
   expect(spray.visible).toBe(false)
   expect(spray.geometry.instanceCount).toBe(0)
-  water.uniforms.stageM.value = 0
-  water.uniforms.discharge.value = .4
+  params.stageM.value = 0
+  params.discharge.value = .4
   update(eye, false)
   expect(spray.visible).toBe(false)
-  water.uniforms.discharge.value = 1
-  water.uniforms.freeze.value = true
+  params.discharge.value = 1
+  params.freeze.value = 1
   arrays.response.fill(-1)
   update(eye, false)
   expect(spray.visible).toBe(false)
   arrays.response.fill(1)
+  params.freeze.value = 0
   update.track(handle, false)
   update.track(handle, true)
   update(eye, false)
@@ -107,5 +121,4 @@ it('shares the wind instance budget with active, unfrozen hydraulic crests and f
   update(eye, false)
   expect(spray.visible).toBe(false)
   update.dispose()
-  water.dispose()
 })

@@ -15,6 +15,7 @@ type Climb = { dir: 'in' | 'out'; t: number }
 export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: Pick<Materials, 'fabric' | 'leather' | 'glove'>) {
   const body = group(aircraft)
   body.name = 'pilot'
+  body.userData.precompile = 'cabin'
   body.userData.pilot = true
   // Three stops recursive raycasts at false. Skip all clothing triangles
   // before the binocular picker tests the remaining cabin hardware.
@@ -26,11 +27,12 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     const name = leg.side < 0 ? 'Left' : 'Right'
     const pedal = aircraft.getObjectByName(name + ' pedal')!
     const brake = aircraft.getObjectByName(name + ' brake')!
-    const hand = arm(m.glove, m.fabric, leg.side, true)
+    // Bake each grip once so the throttle hand needs no remesh on boarding.
+    const rest: Grasp = leg.side < 0 ? 'ball' : 'stick'
+    const hand = arm(m.glove, m.fabric, leg.side, true, rest)
     body.add(hand.assembly)
     hand.root.name = name + ' glove'
     leg.shoe.name = name + ' boot'
-    const rest: Grasp = leg.side < 0 ? 'ball' : 'stick'
     return { leg, pedal, brake, hand, rest, elbow: new T.Vector3(), shoulder: new T.Vector3() }
   })
   const [left, right] = limbs

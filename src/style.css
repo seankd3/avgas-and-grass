@@ -406,6 +406,19 @@ h2 {
     center / contain no-repeat;
   animation: rose 9s linear infinite;
 }
+#loading[role='alert'] {
+  font: 500 1.1rem/1.45 var(--sans);
+  text-transform: none;
+  letter-spacing: normal;
+}
+#loading[role='alert']::after {
+  animation: none;
+}
+#loading button {
+  padding: 0.8em 1.5em;
+  color: var(--brass);
+  border: 1px solid currentColor;
+}
 @keyframes rose {
   to {
     transform: rotate(360deg);

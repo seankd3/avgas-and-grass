@@ -33,3 +33,22 @@ node tools/perf/bench.mjs --url http://127.0.0.1:5325/ --quick --profile
 ```
 
 Raw JSON outputs are written to `artifacts/perf/`.
+
+## Reading a run
+
+The benchmark requests `?perf=gpu` on a production build unless the URL
+already names a mode. Use `?perf=frames` to skip GPU timestamp readback.
+With `--cpu-throttle 1` there is no simulated slowdown. Emulation at the
+same pixel count cannot establish laptop performance.
+
+* The mean FPS is the number of frames with draws divided by elapsed
+  wall time. The FPS percentiles use the intervals between those frames.
+  A 60 FPS median can coexist with substantial pauses. Check the long
+  intervals, especially the 95th and 99th percentiles.
+* On WebGPU, the GPU sample count is the number of resolved timing
+  queries. The GPU can return fewer samples than the number of draws.
+  An unavailable measurement is recorded as `null`. Only the legacy
+  WebGL comparison path estimates named passes in this tool.
+* Use `--shots` to check the scene after each measurement. These captures
+  read the submitted game image directly on WebGPU. Animated frames
+  measured here can still be dropped by a window compositor.

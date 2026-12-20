@@ -4,7 +4,13 @@ Fly N72AK from Spruce Creek to Otter Bar in a fictional Alaskan valley in 1997. 
 
 ## Run
 
-Use Node 22.12+ and npm. Run `npm ci`, then `npm run dev`. Open [the game](http://127.0.0.1:5177/) in a WebGL 2 browser. Everything needed at runtime ships locally.
+Use Node 22.12+ and npm. Run `npm ci`, then `npm run dev`. Open [the game](http://127.0.0.1:5177/) in a hardware-accelerated WebGPU browser. Everything needed at runtime ships locally.
+
+On Linux, `npm run build` followed by `npm run play` launches the standalone game in a dedicated Chrome or Chromium profile. It serves the built files on loopback port 5179. Keep the same port for browser saves between launches. `GG_CHROME` selects a browser executable and `GG_PORT` overrides the port. Rebuild after source changes.
+
+The standalone server enables cross-origin isolation so terrain, trees and the navigation chart can read one copy of the valley survey. On a server without isolation, each worker loads its own survey with up to six tiles in progress at a time.
+
+The world and cockpit render at the full display pixel ratio. When the graphics queue fills, simulation and controls keep running and the game waits for room to submit a fresh view. Use `npm run play -- --query perf=frames` to log submitted frames without GPU timestamps or `npm run play -- --query perf` for GPU timings. A submitted frame can still miss a display refresh.
 
 ## Vehicle workshop
 
@@ -65,5 +71,8 @@ Set up this machine once: `uv venv -p 3.12 ~/.local/share/gg-live/.venv && uv pi
 
 - `npm test` exercises the flight model, landing surfaces, tires, obstacle collisions, reset and the full route.
 - `npm run build` type-checks and makes the production build.
-- With the game running, set `CHROME` to a Chromium executable or install Playwright Chromium. Run `npm run playtest` to exercise keyboard and mouse actions, save dark-theme screenshots, and sample animation frame intervals under `artifacts/`. Set `ANGLE=vulkan` for a Vulkan headless GPU and `BASE_URL` for a different server. A short headless sample does not characterize an entire flight or native display performance.
+- With the game running, run `npm run playtest` to exercise keyboard and mouse actions, save dark-theme screenshots and sample frame intervals under `artifacts/`. The test uses headless Vulkan. Set `CHROME` if your Chromium executable is outside `/usr/lib/chromium/chromium`, and `BASE_URL` for a server other than `http://127.0.0.1:5177/`. Menu shots show the page. In flight the test reads the rendered game canvas before the browser clears it, so HTML overlays are excluded.
 - Use `GAMEPAD=1 npm run playtest` for the Xbox path. The test supplies simulated Gamepad API values and uses the same rendering, collision checks and flight model as live play.
+- Run `npm run playtest:startup` to check the reload button after a graphics or map failure. The last case holds the graphics request for 30 seconds, then lets the original page finish loading.
+- Run `npm run playtest:stability` against the same server to check spruce in calm air and wind, tree positions after crossing the valley, riverbank colors, moving reflections, shadows and light through a storm cloud. It writes `artifacts/stability.json`, `artifacts/stands.json` and `artifacts/rapids.json`.
+- For matching runway and exterior views, run `node tools/capture/scorecard.mjs --url http://127.0.0.1:5177/ --views E-ramp,B-exterior --width 3456 --height 2160 --out artifacts/native`. The capture tools add `?perf=gpu` to enable the staging controls and GPU timers in a production build. Reading pixels stalls rendering. Measure display performance in a separate fullscreen run.

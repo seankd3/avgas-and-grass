@@ -234,10 +234,21 @@ it('uses the raised bay floor, streamed trunks, static obstacles and the aircraf
 it('overwrites the oldest footprint in the same instance buffer', () => {
   const pool = tracks(new T.Scene()), dog = new T.Group()
   const m = pool.mesh.instanceMatrix, p = new T.Vector3(), height = () => 3
+  expect(pool.mesh.visible).toBe(false)
+  expect(m.usage).not.toBe(T.DynamicDrawUsage)
+  const version = m.version
   for (let i = 0; i <= m.count; i++) pool.mark(dog, p.set(i, 0, 0), height)
+  expect(pool.mesh.visible).toBe(true)
+  expect(m.version).toBeGreaterThan(version)
   expect(pool.mesh.count).toBe(m.count)
   expect(pool.mesh.instanceMatrix).toBe(m)
   expect(m.array[12]).toBe(m.count)
+  pool.clear()
+  expect(pool.mesh.visible).toBe(false)
+  pool.mark(dog, p.set(4, 0, 2), height)
+  expect(pool.mesh.visible).toBe(true)
+  expect(pool.mesh.count).toBe(1)
+  expect(m.array[12]).toBe(4)
   pool.dispose()
 })
 

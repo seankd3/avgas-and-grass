@@ -173,56 +173,75 @@ class Pad {
   }
 }
 
-// The faces of some parts near a strap's line, as one body to lay the strap on with rays.
+// Cast against the padding near a strap. Keep only the nearest contact, in mesh order.
 function body(parts: T.BufferGeometry[], near: (x: number, y: number, z: number) => boolean) {
-  const kept: number[] = []
+  type Patch = { bounds: T.Box3; faces: T.Triangle[] }
+  const patches: Patch[] = []
   for (const g of parts) {
     const pos = g.getAttribute('position'),
       index = g.getIndex()!
+    const points = Array.from({ length: pos.count }, (_, i) => new T.Vector3().fromBufferAttribute(pos, i))
+    // Nearby triangles are consecutive on both the quilted panels and the piping.
+    // Reject a whole patch before testing its faces against each belt probe.
+    let patch: Patch | undefined
     for (let i = 0; i < index.count; i += 3) {
-      const k = [index.getX(i), index.getX(i + 1), index.getX(i + 2)]
-      const at = (get: (n: number) => number) => (get(k[0]) + get(k[1]) + get(k[2])) / 3
-      if (near(at((n) => pos.getX(n)), at((n) => pos.getY(n)), at((n) => pos.getZ(n))))
-        for (const n of k) kept.push(pos.getX(n), pos.getY(n), pos.getZ(n))
+      const a = points[index.getX(i)], b = points[index.getX(i + 1)], c = points[index.getX(i + 2)]
+      if (!near((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3)) continue
+      if (!patch || patch.faces.length === 6) {
+        patch = { bounds: new T.Box3(), faces: [] }
+        patches.push(patch)
+      }
+      patch.bounds.expandByPoint(a).expandByPoint(b).expandByPoint(c)
+      patch.faces.push(new T.Triangle(a, b, c))
     }
   }
-  const g = new T.BufferGeometry()
-  g.setAttribute('position', new T.Float32BufferAttribute(kept, 3))
-  return new T.Mesh(g, new T.MeshBasicMaterial({ side: T.DoubleSide }))
+
+  const ray = new T.Ray(), hit = new T.Vector3()
+  return (from: T.Vector3, direction: T.Vector3, point?: T.Vector3, normal?: T.Vector3) => {
+    ray.set(from, direction)
+    ray.direction.normalize()
+    let distance = Infinity
+    for (const { bounds, faces } of patches) {
+      if (!ray.intersectsBox(bounds)) continue
+      for (const face of faces) {
+        if (!ray.intersectTriangle(face.a, face.b, face.c, false, hit)) continue
+        const d = from.distanceTo(hit)
+        if (d >= distance) continue
+        distance = d
+        point?.copy(hit)
+        if (normal) face.getNormal(normal)
+      }
+    }
+    return distance
+  }
 }
 
 // Where rays from outside first meet a body, and the surface's outward normal there. Each ray
 // runs from its first point toward its second.
-const caster = new T.Raycaster()
-function drape(target: T.Mesh, rays: [T.Vector3, T.Vector3][], halfWidth = 0, disposeTarget = true) {
+function drape(cast: ReturnType<typeof body>, rays: [T.Vector3, T.Vector3][], halfWidth = 0) {
   const hits: { p: T.Vector3; n: T.Vector3 }[] = []
-  const offsets = halfWidth > 0 ? [-halfWidth, 0, halfWidth] : [0]
+  const offsets = halfWidth > 0 ? [-halfWidth, halfWidth] : []
   const probe = new T.Vector3()
   for (const [from, to] of rays) {
     const dir = to.clone().sub(from).normalize()
-    caster.set(from, dir)
-    const center = caster.intersectObject(target)[0]
-    if (!center?.face) continue
-    let bestDist = center.distance
+    const p = new T.Vector3(), n = new T.Vector3()
+    const center = cast(from, dir, p, n)
+    if (!Number.isFinite(center)) continue
+    let bestDist = center
     for (const dx of offsets) {
-      if (dx === 0) continue
       probe.copy(from)
       probe.x += dx
-      caster.set(probe, dir)
-      const edge = caster.intersectObject(target)[0]
-      if (edge && edge.distance < bestDist) bestDist = edge.distance
+      bestDist = Math.min(bestDist, cast(probe, dir))
     }
-    const p = bestDist < center.distance ? from.clone().addScaledVector(dir, bestDist) : center.point
-    const n = center.face.normal.clone()
+    if (bestDist < center) p.copy(from).addScaledVector(dir, bestDist)
     hits.push({ p, n: n.dot(dir) > 0 ? n.negate() : n })
   }
-  if (disposeTarget) target.geometry.dispose()
   return hits
 }
 
 // Lift constructed strap frames along their local `up` so both webbing edges and
 // inter-frame chords clear curved vinyl channels and piping with zero intersection.
-function fitClearance(target: T.Mesh, path: Frame[], halfWidth: number, clearance: number) {
+function fitClearance(cast: ReturnType<typeof body>, path: Frame[], halfWidth: number, clearance: number) {
   const probe = new T.Vector3()
   const down = new T.Vector3()
   const midP = new T.Vector3()
@@ -235,10 +254,7 @@ function fitClearance(target: T.Mesh, path: Frame[], halfWidth: number, clearanc
     let lift = 0
     for (const s of stops) {
       probe.copy(p).addScaledVector(side, s * halfWidth).addScaledVector(up, standOff)
-      caster.set(probe, down)
-      const hit = caster.intersectObject(target)[0]
-      if (!hit) continue
-      const need = clearance - (hit.distance - standOff)
+      const need = clearance - (cast(probe, down) - standOff)
       if (need > lift) lift = need
     }
     return lift
@@ -262,7 +278,6 @@ function fitClearance(target: T.Mesh, path: Frame[], halfWidth: number, clearanc
       }
     }
   }
-  target.geometry.dispose()
   return path
 }
 
@@ -372,7 +387,7 @@ function seat(fixed: T.Group, m: Finishes, z: number, mirror: boolean) {
       rays.push([v(x(0.215), y, 0.2), v(x(0.215), y, 0)])
     }
     const shoulder = body(upright, (px, py) => Math.abs(px - x(py)) < 0.056)
-    const harness = fitClearance(shoulder, frames(drape(shoulder, rays, 0.0235, false), 0.0019), 0.0235, 0.0036)
+    const harness = fitClearance(shoulder, frames(drape(shoulder, rays, 0.0235), 0.0019), 0.0235, 0.0036)
     webbing(back, m.webbing, harness, 0.047, 0.0032)
     const front = harness.slice(0, 19)
     for (const a of [-1, 1]) webbing(back, m.stitch, front, 0.0012, 0.0006, a * 0.02, 0.0017)
@@ -393,7 +408,7 @@ function seat(fixed: T.Group, m: Finishes, z: number, mirror: boolean) {
     const line = new T.Line3(across(0).setY(0), across(1).setY(0)),
       closest = new T.Vector3()
     const under = body(bottom, (px, _, pz) => line.closestPointToPoint(v(px, 0, pz), true, closest).distanceTo(v(px, 0, pz)) < 0.035)
-    const lying = drape(under, lap, 0, false)
+    const lying = drape(under, lap)
     const angle = (h: { p: T.Vector3 }) => (h.p.y - anchor.y) / Math.hypot(h.p.x - anchor.x, h.p.z - anchor.z)
     const leave = lying.reduce((best, h, i) => (angle(h) > angle(lying[best]) ? i : best), 0)
     const path = lying.slice(0, leave + 1)

@@ -191,6 +191,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   let door: T.Mesh | undefined
   let plane: PlaneState | undefined
   let hovered: Target | undefined
+  let clearHover = true
   let chatterIn = 40
   const heard = new Set<string>()
   const recent: string[] = [] // the last few chatter calls, so the next says something else
@@ -199,7 +200,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   let lastDay = -1
   let wearIn = 0,
     lastWear = '',
-    shownSquawk = topSquawk()
+    shownSquawk: ReturnType<typeof topSquawk>
   // Counts changes to where loads are, so the on-foot layer knows when to look again.
   let revision = 0
 
@@ -282,7 +283,9 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
         dirty.board = true
         break
       case 'story':
-        dirty.memory = dirty.money = dirty.board = true
+        // Scenes that post work or pay the pilot also emit board/money
+        // events. A radio exchange alone doesn't replace the paperwork.
+        dirty.memory = dirty.pad = clearHover = true
         saveIn = Math.min(saveIn, 1)
         break
       case 'flight':
@@ -533,7 +536,10 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
         shownSquawk = topSquawk()
         lastWear = wearKey()
       }
-      if (dirty.board) shack.hover((hovered = undefined))
+    }
+    if (dirty.board || clearHover) {
+      shack.hover((hovered = undefined))
+      clearHover = false
     }
     // Check wind and fuel twice a second, repaint only when the figures change.
     paperIn -= dt
@@ -572,6 +578,15 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   push() // the machine takes the saved career's wear
   sync()
   drain()
+  // The renderer warms the office before the first frame. Give it the
+  // posted jobs and filled pages now, so launch won't upload them again.
+  // Start with the wear just loaded onto the machine. Leave wearIn at
+  // zero so the first ground reading can still correct Hank's quote.
+  shack.refresh(model, false, dirty)
+  shownSquawk = topSquawk()
+  lastWear = wearKey()
+  dirty.board = dirty.money = dirty.log = dirty.plane = dirty.memory = dirty.calendar = false
+  lastDay = day(model.state.minutes)
 
   return {
     model: () => model,

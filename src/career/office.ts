@@ -1,13 +1,17 @@
 // The Spruce Creek Air Service office: a plywood shack facing the strip, with a porch. Work order
 // slips hang on the corkboard by the door beside the calendar, Hank's squawk sheet and thank-you
 // cards. The logbook, ledger, cash box, parts catalog and a returns tray sit on the window counter.
+import { Lamp } from '../tsl/localLights'
 import * as T from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { abs, attribute, cameraPosition, dot, float, Fn, mix as tslMix, normalWorld, normalize, positionWorld, pow, reflect, sin, smoothstep, texture, uv, vec3 } from 'three/tsl'
 import { random } from '../land'
 import { bake, mesh } from '../shapes'
 import { hour } from './clock'
 import type { Career } from './model'
 import { beside, type Place } from './places'
 import * as print from './paper'
+import { deckPitch, deckStart, porchFinish } from './porch'
 import { block, canvasTexture, cylinder, paint, release, type Altitude, type Target } from './props'
 import { mix } from './rng'
 
@@ -77,25 +81,46 @@ function officeGlass() {
       c.strokeRect(i, i, 512 - 2 * i, 420 - 2 * i)
     }
   })
-  const glass = new T.MeshStandardMaterial({ map, transparent: true, roughness: 0.19, depthWrite: false })
-  glass.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <opaque_fragment>',
-      `
-      vec3 ray = normalize(-vViewPosition);
-      float f=pow(1.-abs(dot(ray,normal)),4.);
-      vec3 r=(vec4(reflect(ray,normal),0.)*viewMatrix).xyz;
-      #if NUM_HEMI_LIGHTS > 0
-        vec3 sky=hemisphereLights[0].skyColor;
-        float line=.055+.012*sin(69.*r.z)+.007*sin(259.*r.z);
-        outgoingLight+=sky*(.06+.28*smoothstep(line-.01,line+.01,r.y))*(.8+f);
-      #endif
-      diffuseColor.a=mix(diffuseColor.a,.91,f);
-      #include <opaque_fragment>
-    `,
-    )
-  }
+  const mapTex = texture(map)
+  const glass = new MeshStandardNodeMaterial({ map, transparent: true, roughness: 0.19, depthWrite: false, fog: true })
+  const fresnelNode = Fn(() => {
+    const ray = normalize(positionWorld.sub(cameraPosition))
+    return pow(float(1).sub(abs(dot(ray, normalize(normalWorld)))), float(4))
+  })
+  glass.emissiveNode = Fn(() => {
+    const ray = normalize(positionWorld.sub(cameraPosition))
+    const n = normalize(normalWorld)
+    const f = pow(float(1).sub(abs(dot(ray, n))), float(4))
+    const r = reflect(ray, n)
+    const line = float(0.055).add(sin(r.z.mul(69)).mul(0.012)).add(sin(r.z.mul(259)).mul(0.007))
+    return vec3(0.45, 0.58, 0.74).mul(float(0.06).add(smoothstep(line.sub(0.01), line.add(0.01), r.y).mul(0.28))).mul(float(0.8).add(f))
+  })()
+  glass.opacityNode = tslMix(mapTex.sample(uv()).a, float(0.91), fresnelNode())
   return glass
+}
+
+// Keep the base paints in linear floats on the vertices. Only structural
+// wood samples the patterned parts of the shared porch texture.
+// Never change the shared paint materials used by other career props.
+function bakeShell(shell: T.Group, glass: T.Material, porch: ReturnType<typeof porchFinish>) {
+  const finish = new MeshStandardNodeMaterial({ vertexColors: true, map: porch.map })
+  finish.color.setScalar(porch.scale)
+  finish.roughnessNode = attribute('surfaceRoughness', 'float')
+  shell.traverse((part) => {
+    if (!(part instanceof T.Mesh)) return
+    const { material, geometry } = part
+    if (!(material instanceof T.MeshStandardMaterial) || material.map || material.transparent || material.emissiveIntensity) return
+    porch.panel(part)
+    const { r, g, b } = material.color
+    const n = geometry.attributes.position.count
+    const tint = new T.BufferAttribute(new Float32Array(3 * n), 3)
+    for (let i = 0; i < n; i++) tint.setXYZ(i, r, g, b)
+    geometry.setAttribute('color', tint)
+    geometry.setAttribute('surfaceRoughness', new T.BufferAttribute(new Float32Array(n).fill(material.roughness), 1))
+    part.material = finish
+  })
+  bake(shell, true)
+  for (const child of shell.children) if ((child as T.Mesh).material === glass) child.castShadow = false
 }
 
 export function office(scene: T.Scene, base: Place, altitude: Altitude) {
@@ -116,11 +141,13 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
     frame = paint(0x5a4630, 0.9)
   const shell = new T.Group()
   g.add(shell)
+  const porch = porchFinish()
   // Deck and body.
-  block(shell, deck, -0.7, 0.07, 0, 5.2, 0.15, 4.7)
-  block(shell, siding, -3.15, 1.4, 0, 0.1, 2.5, 4.4)
-  for (const s of [-1, 1]) block(shell, siding, -1.6, 1.4, s * 2.15, 3.2, 2.5, 0.1)
-  const wall = (z0: number, z1: number, y0: number, y1: number) => block(shell, siding, -0.05, (y0 + y1) / 2, (z0 + z1) / 2, 0.1, y1 - y0, z1 - z0)
+  porch.plank('deck', shell, deck, -0.7, 0.07, 0, 5.2, 0.15, 4.7)
+  porch.plank('wall', shell, siding, -3.15, 1.4, 0, 0.1, 2.5, 4.4)
+  for (const s of [-1, 1]) porch.plank('wall', shell, siding, -1.6, 1.4, s * 2.15, 3.2, 2.5, 0.1)
+  const wall = (z0: number, z1: number, y0: number, y1: number) =>
+    porch.plank('wall', shell, siding, -0.05, (y0 + y1) / 2, (z0 + z1) / 2, 0.1, y1 - y0, z1 - z0)
   wall(1.95, 2.2, 0.15, 2.65)
   wall(1.15, 1.95, 2.15, 2.65)
   wall(-0.75, 1.15, 0.15, 2.65)
@@ -128,8 +155,9 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   wall(-1.85, -0.75, 1.95, 2.65)
   wall(-2.2, -1.85, 0.15, 2.65)
   const batten = paint(0x6a5a45, 0.95)
-  for (let z = -2.1; z <= 2.1; z += 0.4) if (z < -1.9 || (z > -0.7 && z < 1.1) || z > 2.0) block(shell, batten, 0.01, 1.4, z, 0.025, 2.5, 0.05)
-  block(shell, door, -0.06, 1.15, 1.55, 0.06, 2.0, 0.8)
+  for (let z = -2.1; z <= 2.1; z += 0.4)
+    if (z < -1.9 || (z > -0.7 && z < 1.1) || z > 2.0) porch.plank('batten', shell, batten, 0.01, 1.4, z, 0.025, 2.5, 0.05)
+  porch.plank('wall', shell, door, -0.06, 1.15, 1.55, 0.06, 2.0, 0.8)
   cylinder(shell, paint(0xb0a070, 0.3), 0.0, 1.1, 1.25, 0.025, 0.06).rotation.z = Math.PI / 2
   // Window into a dim office with a lamp on the desk.
   const glass = officeGlass()
@@ -171,8 +199,8 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   // Shed roof over body and porch, porch posts, and the sign.
   const slab = block(shell, roof, -0.75, 2.78, 0, 5.4, 0.05, 4.9)
   slab.rotation.z = -0.1
-  for (const s of [-1, 1]) block(shell, trim, 1.75, 1.3, s * 2.15, 0.12, 2.3, 0.12)
-  block(shell, trim, 1.8, 2.45, 0, 0.14, 0.12, 4.5)
+  for (const s of [-1, 1]) porch.plank('post', shell, trim, 1.75, 1.3, s * 2.15, 0.12, 2.3, 0.12)
+  porch.plank('beam', shell, trim, 1.8, 2.45, 0, 0.14, 0.12, 4.5)
   const name = base.name.toUpperCase() + ' AIR SERVICE'
   const signMap = new T.CanvasTexture(
     (() => {
@@ -206,11 +234,10 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   const bulb = new T.Mesh(new T.SphereGeometry(0.05, 10, 8), new T.MeshStandardMaterial({ color: 0xfff0d0, emissive: 0xffd9a0, emissiveIntensity: 0 }))
   bulb.position.set(0.5, 2.38, 0.25)
   g.add(bulb)
-  const light = new T.PointLight(0xffd29a, 0, 9, 2)
+  const light = new Lamp(0xffd29a, 0, 9, 2)
   light.position.copy(bulb.position)
-  // Keep off when dark is false (avoiding a zero-intensity point light in every world shader)
-  // and share layer 1 (cabin) so world and cockpit passes never diverge in light counts.
-  light.visible = false
+  // Change only the intensity at dawn and dusk. Adding a point light
+  // after warm-up rebuilds every lit shader, including both aircraft views.
   light.layers.enable(1)
   g.add(light)
 
@@ -254,7 +281,7 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   const counterStatic = new T.Group()
   counterStatic.position.copy(counter.position)
   shell.add(counterStatic)
-  block(counterStatic, trim, 0, 0, -1.15, 0.42, 0.04, 1.6)
+  porch.plank('counter', counterStatic, trim, 0, 0, -1.15, 0.42, 0.04, 1.6)
   for (const z of [-1.8, -0.5]) block(counterStatic, frame, -0.1, -0.12, z, 0.2, 0.2, 0.03)
   const book = sheet(counter, 0.42, 0.2625, 1024, 640)
   book.mesh.position.set(0, 0.03, -0.86)
@@ -307,12 +334,10 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
     c.fillText('RETURNS', 30, 46)
   })
 
-  // Merge all static shack geometry by material (collapsing ~42 meshes to ~10 draws).
-  for (let i = 0; i < 10; i++) block(shell, frame, 0.065 + i * 0.19, 0.145, 0, 0.009, 0.005, 4.66)
+  for (let i = 0; i < 10; i++) block(shell, frame, deckStart + i * deckPitch, 0.145, 0, 0.009, 0.005, 4.66)
   mesh(shell, new T.CylinderGeometry(0.046, 0.158, 0.087, 16, 1, true), roof, 0.5, 2.46, 0.25)
   cylinder(shell, frame, 0.5, 2.59, 0.25, 0.019, 0.2)
-  bake(shell, true)
-  for (const child of shell.children) if ((child as T.Mesh).material === glass) child.castShadow = false
+  bakeShell(shell, glass, porch)
 
   // Clock above the door.
   const clock = new T.Group()
@@ -458,8 +483,6 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
         interior.visible = d2 < 85 ** 2
       }
       const on = isDark ? 1 : 0
-      // Keep porch light visibility tied only to isDark so distance culling never shifts scene light count.
-      light.visible = isDark
       light.intensity = on * 7
       if (!visible) return
       ;(bulb.material as T.MeshStandardMaterial).emissiveIntensity = on * 3

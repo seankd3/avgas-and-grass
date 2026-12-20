@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fakeAudio } from '../../tests/fake-audio'
 import { Sound } from '../audio'
+import { DamageSound } from './damage'
+import { radioCrackle, radioHiss } from './noise'
 import {
   Engine,
   bladePassHz,
@@ -213,6 +215,174 @@ describe('wheels on gravel', () => {
     // Most of the roll is low: rumble and a dull crunch.
     expect(db(power(filtered(ground, ['highpass', 4000], ['highpass', 4000])) / power(ground))).toBeLessThan(-15)
   }, renderTimeout)
+})
+
+describe('starting playback', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function device() {
+    const audio = fakeAudio()
+    for (const [name, value] of Object.entries(audio.globals)) vi.stubGlobal(name, value)
+    const open = vi.fn()
+    const suspend = vi.fn(async () => {})
+    const resume = vi.fn(async () => {})
+    const close = vi.fn(async () => {})
+    const worklet = vi.spyOn(audio.ctx.audioWorklet, 'addModule')
+    vi.stubGlobal('AudioContext', class {
+      constructor(options: AudioContextOptions) {
+        open(options)
+        Object.assign(this, audio.ctx, { suspend, resume, close })
+      }
+    })
+    return { sound: new Sound(), ...audio, open, suspend, resume, close, worklet }
+  }
+
+  it('keeps the title silent and opens one mixer on the starting gesture', async () => {
+    const { sound, open, suspend, resume, close, worklet, nodes } = device()
+    sound.preparePlayback()
+    sound.preparePlayback()
+    sound.update(1, 20, true)
+    expect(open).toHaveBeenCalledExactlyOnceWith({ latencyHint: 'playback' })
+    expect(suspend).toHaveBeenCalledOnce()
+    expect(resume).not.toHaveBeenCalled()
+    expect(worklet).not.toHaveBeenCalled()
+    expect(nodes.map(node => node.kind)).toEqual(['destination'])
+    expect(sound.context ?? sound.mixer ?? sound.bus('environment')).toBeUndefined()
+    sound.muted = true
+    sound.volume = 0.25
+    sound.start()
+    expect(resume).toHaveBeenCalledOnce()
+    expect(sound.context).toBeInstanceOf(AudioContext)
+    expect(sound.mixer?.muted).toBe(true)
+    expect(sound.mixer?.volume).toBe(0.25)
+    sound.preparePlayback()
+    sound.start()
+    await Promise.resolve()
+    expect(worklet).toHaveBeenCalledOnce()
+    expect(open).toHaveBeenCalledOnce()
+    expect(nodes.filter(node => node.kind === 'worklet')).toHaveLength(1)
+    sound.stop()
+    sound.stop()
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it('prepares the four sample buffers without playing and reuses them on the right device', async () => {
+    const { sound, ctx, nodes, resume, worklet } = device()
+    const create = vi.spyOn(ctx, 'createBuffer')
+    sound.preparePlayback()
+    await Promise.resolve()
+    expect(create.mock.calls.map(([channels, length]) => [channels, length])).toEqual([
+      [2, 5760], [1, 96000], [1, 144000], [1, 96000],
+    ])
+    expect(nodes.map(node => node.kind)).toEqual(['destination'])
+    expect(sound.context ?? sound.mixer).toBeUndefined()
+    expect(resume).not.toHaveBeenCalled()
+    expect(worklet).not.toHaveBeenCalled()
+
+    sound.start()
+    const active = sound.context!
+    expect(radioHiss(active)).toBe(create.mock.results[1].value)
+    expect(radioCrackle(active)).toBe(create.mock.results[2].value)
+    const damage = new DamageSound(() => ({ ctx: active, bus: sound.bus('environment')! }))
+    damage.update(1, 0)
+    const src = nodes.find(n => n.kind === 'buffer-source') as unknown as AudioBufferSourceNode
+    expect(src.buffer).toBe(create.mock.results[3].value)
+    const stop = vi.spyOn(src, 'stop')
+    damage.update(0, 0)
+    expect(stop).not.toHaveBeenCalled()
+    Object.assign(active, { currentTime: 0.4 })
+    damage.update(0, 0)
+    expect(stop).toHaveBeenCalledOnce()
+    expect(create).toHaveBeenCalledTimes(4)
+    damage.dispose()
+    sound.stop()
+    sound.preparePlayback()
+    await Promise.resolve()
+    expect(create).toHaveBeenCalledTimes(8)
+    sound.stop()
+  })
+
+  it('can start immediately if buffer preparation was interrupted or lost the race', async () => {
+    const { sound, ctx, close } = device()
+    const create = vi.spyOn(ctx, 'createBuffer')
+    create.mockImplementationOnce(() => { throw Error('preparation unavailable') })
+    sound.preparePlayback()
+    await Promise.resolve()
+    sound.start()
+    expect(sound.bus('engine')).toBeDefined()
+    expect(close).not.toHaveBeenCalled()
+    const count = create.mock.calls.length
+    sound.stop()
+    sound.preparePlayback()
+    sound.start()
+    await Promise.resolve()
+    expect(create.mock.calls.length).toBe(count + 1) // just the cabin impulse
+    expect(sound.bus('engine')).toBeDefined()
+    sound.stop()
+  })
+
+  it('retries a denied open and a rejected resume on later gestures', async () => {
+    const { sound, open, resume, worklet } = device()
+    open.mockImplementationOnce(() => { throw Error('Interaction required') })
+    sound.preparePlayback()
+    expect(sound.context).toBeUndefined()
+    resume.mockRejectedValueOnce(Error('No activation'))
+    sound.start()
+    await Promise.resolve()
+    sound.start()
+    expect(open).toHaveBeenCalledTimes(2)
+    expect(resume).toHaveBeenCalledTimes(2)
+    expect(worklet).toHaveBeenCalledOnce()
+    sound.stop()
+  })
+
+  it('keeps a context already claimed by Start if its earlier suspension rejects late', async () => {
+    const { sound, suspend, close } = device()
+    suspend.mockRejectedValueOnce(Error('Already resumed'))
+    sound.preparePlayback()
+    sound.start()
+    await Promise.resolve()
+    expect(sound.bus('engine')).toBeDefined()
+    expect(close).not.toHaveBeenCalled()
+    sound.stop()
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it('closes a failed preparation without closing a replacement on hot reload', async () => {
+    const { sound, suspend, close } = device()
+    suspend.mockRejectedValueOnce(Error('Unavailable'))
+    sound.preparePlayback()
+    await Promise.resolve()
+    expect(close).toHaveBeenCalledOnce()
+    suspend.mockRejectedValueOnce(Error('Aborted'))
+    sound.preparePlayback()
+    sound.stop()
+    sound.preparePlayback()
+    await Promise.resolve()
+    expect(close).toHaveBeenCalledTimes(2)
+    sound.stop()
+    expect(close).toHaveBeenCalledTimes(3)
+  })
+
+  it('leaves offline jobs independent and tolerates missing audio hardware', async () => {
+    const { sound, ctx, close, open, resume } = device()
+    sound.muted = true
+    sound.preparePlayback()
+    expect(open).not.toHaveBeenCalled()
+    sound.muted = false
+    sound.preparePlayback()
+    await sound.attach(ctx)
+    expect(close).toHaveBeenCalledOnce()
+    sound.start()
+    expect(resume).not.toHaveBeenCalled()
+    vi.stubGlobal('AudioContext', undefined)
+    sound.stop()
+    sound.preparePlayback()
+    sound.start()
+    sound.stop()
+    expect(close).toHaveBeenCalledOnce()
+    expect(sound.context).toBeUndefined()
+  })
 })
 
 describe('sound on a slow, stalling frame loop', () => {

@@ -87,6 +87,15 @@ export class Aero {
     this.groupLift = craft.groups.map(() => 0)
     this.sums = craft.groups.map(() => ({ lift: 0, q: 0 }))
   }
+  // Clear the air left by a previous flight without discarding the
+  // fitted model or its working arrays. The next evaluation overwrites
+  // all loads and scratch values. Invalidate the flap tables too.
+  reset() {
+    this.downwash = 0
+    for (let i = 0; i < this.groupLift.length; i++) this.groupLift[i] = 0
+    for (let i = 0; i < this.propState.axial.length; i++) this.propState.axial[i] = this.propState.swirl[i] = 0
+    for (const flap of this.flaps) flap.deflection = NaN
+  }
   // Swap in another compiled craft (a part fitted or the tyres changed) keeping the air's state.
   refit(craft: Craft) {
     if (craft.groups.length !== this.craft.groups.length) this.groupLift = craft.groups.map(() => 0)
@@ -202,7 +211,8 @@ export class Aero {
       this.sums[i].lift = 0
       this.sums[i].q = 0
     }
-    const stab = s.trim > 0 ? -travel.stabDown * s.trim : -travel.stabUp * s.trim
+    const { stabDown, stabUp } = travel
+    const stab = -(s.trim > 0 ? stabDown : stabUp) * s.trim
     const caStab = Math.cos(stab),
       saStab = Math.sin(stab)
     const elevator = s.elevator > 0 ? -travel.elevatorUp * s.elevator : -travel.elevatorDown * s.elevator

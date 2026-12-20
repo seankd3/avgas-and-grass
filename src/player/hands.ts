@@ -2,7 +2,7 @@ import * as T from 'three'
 import { smooth } from '../land'
 import { mesh } from '../shapes'
 import { cut, dye, sew, span, type Ring } from './clothing'
-import { glove } from './glove'
+import { glove, type Grasp } from './glove'
 
 const canvas = 0x847653
 
@@ -38,9 +38,9 @@ function sleeve(m: T.Material, upper: boolean) {
 }
 
 // The grip is the origin. Mirror the cut of the glove, never the elbow solve.
-export function arm(leather: T.Material, fabric: T.Material, side: 1 | -1, full = false) {
+export function arm(leather: T.Material, fabric: T.Material, side: 1 | -1, full = false, initial?: Grasp) {
   const root = new T.Group()
-  const { palm, cuff, flex } = glove(leather)
+  const { palm, cuff, flex } = glove(leather, initial)
   const mirror = new T.Group()
   mirror.scale.x = side
   mirror.add(palm)

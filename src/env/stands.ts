@@ -1,7 +1,10 @@
+import { worldOrder } from './drawOrder'
 import * as T from 'three'
+import { crownRanges } from './crowns'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
-import { worldReady } from '../land'
+import { worldWorker } from '../worldsim'
 import { reflectLayer } from '../render/reflection'
+import { queueUpload } from './geometryPool'
 import type { Obstacle, Obstacles } from '../world'
 import { plantPacked, size, STEM_STRIDE, crownRange } from './plant'
 export { flyway, crownRange, size as plotSize } from './plant'
@@ -49,20 +52,12 @@ export function streamStands(
   cards: T.BufferGeometry,
   far: T.Material,
   near: T.InstancedMesh[],
+  bindCrowns = crownRanges(cards),
 ) {
   const plots = new Map<number, Plot>()
   const cells = new Map<number, SuperCell>()
   const dirtyCells = new Set<SuperCell>()
   const freeMeshes: T.InstancedMesh[] = []
-  const uploaded = new WeakSet<T.BufferAttribute>()
-  const tracked = new WeakSet<T.BufferAttribute>()
-  function trackUpload(attr: T.BufferAttribute) {
-    if (tracked.has(attr)) return
-    tracked.add(attr)
-    attr.onUpload(() => {
-      uploaded.add(attr)
-    })
-  }
   const matrix = new T.Matrix4(),
     color = new T.Color()
   const key = (i: number, j: number) => i * 1024 + j
@@ -70,10 +65,7 @@ export function streamStands(
   // Only the immediate neighbourhood participates in collisions. Prepare
   // outer stands on a bounded queue, consuming finished plots in update().
   let worker = typeof Worker === 'undefined' ? undefined :
-    new Worker(new URL('./stands.worker.ts', import.meta.url), {
-      type: 'module',
-      name: worldReady ? 'world-sim' : '',
-    })
+    worldWorker(name => new Worker(new URL('./stands.worker.ts', import.meta.url), { type: 'module', name }))
   const waiting = new Set<number>()
   const ready = new Map<number, Float32Array>()
   if (worker) {
@@ -90,13 +82,14 @@ export function streamStands(
   }
   function createCellMesh(cap: number, sphere: T.Sphere) {
     const mesh = new T.InstancedMesh(cards, far, cap)
-    mesh.renderOrder = 2
+    bindCrowns(mesh)
+    mesh.name = 'Streamed tree stand'
+    mesh.renderOrder = worldOrder.vegetation
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
     mesh.layers.enable(reflectLayer)
     mesh.boundingSphere = sphere
     mesh.count = 0
-    trackUpload(mesh.instanceMatrix)
     return mesh
   }
   function acquireMesh(needed: number, sphere: T.Sphere) {
@@ -158,22 +151,20 @@ export function streamStands(
       mesh.setMatrixAt(offset + k, stemMatrix(matrix, x, y - rootSink, z, h, width, id, angle, false))
       mesh.setColorAt(offset + k, color.setRGB(id + angle / 8, r, g))
     }
-    if (mesh.instanceColor) trackUpload(mesh.instanceColor)
   }
   function markRanges(mesh: T.InstancedMesh, start: number, count: number, clear: boolean) {
     if (count <= 0) return
+    // WebGPU tracks attribute versions but never fires the old WebGL
+    // onUpload callback. Mark changes even before the first visible draw.
+    // A rebuild replaces the live prefix, appends must retain pending plots.
     const mat = mesh.instanceMatrix
-    if (uploaded.has(mat)) {
-      if (clear) mat.clearUpdateRanges()
-      mat.addUpdateRange(start * mat.itemSize, count * mat.itemSize)
-      mat.needsUpdate = true
+    const col = mesh.instanceColor!
+    if (clear) {
+      mat.clearUpdateRanges()
+      col.clearUpdateRanges()
     }
-    const col = mesh.instanceColor
-    if (col && uploaded.has(col)) {
-      if (clear) col.clearUpdateRanges()
-      col.addUpdateRange(start * col.itemSize, count * col.itemSize)
-      col.needsUpdate = true
-    }
+    queueUpload(mat, start * mat.itemSize, count * mat.itemSize)
+    queueUpload(col, start * col.itemSize, count * col.itemSize)
   }
   function flushCells() {
     if (!dirtyCells.size) return

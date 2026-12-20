@@ -16,6 +16,7 @@ const mie = 0.00444
 const altitude = (r: number, y: number, t: number) => Math.sqrt(r * r + t * (t + 2 * r * y)) - earth
 const exit = (r: number, y: number) => Math.sqrt(top * top - r * r * (1 - y * y)) - r * y
 const ozoneDensity = (h: number) => Math.max(0, 1 - Math.abs(h - 25) / 15)
+const apparentElevation = (y: number) => y + 0.009 * smooth(0.12, 0, Math.abs(y))
 
 // Transmission from a point in the atmosphere towards the light. Place
 // most samples near the tangent where the Earth's shadow crosses the ray.
@@ -109,12 +110,39 @@ export function skyRadiance() {
   const direct = new Color(), diffuse = new Color(), light = new Color()
   const paths = Array.from({ length: size }, (_, j) => path((j / (size - 1)) ** 2))
   const next = data.slice(), sum = new Color()
-  let last = Infinity, row = 0, weight = 0
+  // Keep the last complete sweep separate from rows being integrated.
+  // A single 8 KiB upload would step the whole horizon at dawn. Blend
+  // sky and diffuse fill together over eight frames, keeping one sampler.
+  const target = data.slice(), diffuseTarget = new Color()
+  let last = Infinity, row = 0, weight = 0, steps = 0
+  function publish() {
+    if (steps === 1) {
+      data.set(target)
+      diffuse.copy(diffuseTarget)
+    } else {
+      const rate = 1 / steps
+      for (let i = 0; i < data.length; i++) {
+        if (data[i] === target[i]) continue
+        const old = DataUtils.fromHalfFloat(data[i])
+        const diff = DataUtils.fromHalfFloat(target[i]) - old
+        data[i] = DataUtils.toHalfFloat(old + rate * diff)
+      }
+      diffuse.lerp(diffuseTarget, rate)
+    }
+    map.needsUpdate = true
+    steps--
+  }
+
   function update(elevation: number) {
-    // The disc moves every frame. Spread sky changes over eight frames,
-    // publishing all rows together. Time jumps bypass the budget.
+    // Sample the beam at the disc's current elevation every frame. At
+    // sunrise it can change visibly between successive sky-table sweeps.
+    sunlight(0, apparentElevation(elevation), direct)
+
+    // Spread the diffuse sky across eight frames, publishing all rows
+    // together at one fixed elevation. Time jumps bypass the budget.
     const delta = Math.abs(last - elevation)
     const immediate = delta > 0.002
+    if (!immediate && steps) publish()
     if (!row || immediate) {
       if (delta < 0.00065) return
       last = elevation
@@ -123,7 +151,7 @@ export function skyRadiance() {
       table = beam(last)
     }
     const sunY = last
-    const sy = sunY + 0.009 * smooth(0.12, 0, Math.abs(sunY))
+    const sy = apparentElevation(sunY)
     const horizontal = Math.sqrt(1 - sy * sy)
     const twilight = smooth(-0.24, 0.045, sunY)
     const day = smooth(-0.03, 0.24, sunY)
@@ -173,10 +201,10 @@ export function skyRadiance() {
     }
     row = end % size
     if (row) return
-    sunlight(0, sy, direct)
-    diffuse.copy(sum).multiplyScalar(1 / weight)
-    data.set(next)
-    map.needsUpdate = true
+    target.set(next)
+    diffuseTarget.copy(sum).multiplyScalar(1 / weight)
+    steps = immediate || Math.abs(elevation) > 0.13 ? 1 : 8
+    publish()
   }
   return { update, map, direct, diffuse }
 }

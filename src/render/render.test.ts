@@ -1,11 +1,12 @@
 import * as T from 'three'
+import { WebGPURenderer } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { createPipeline, defaultQuality, quality } from './index'
-import { depthRow } from './reflection'
-import { batchCasters, casterLayer, configureShadow, snapSun } from './shadows'
+import { createFrameQueue, setNativeResolution } from './gpu'
+import { createPlanarReflection, depthRow } from './reflection'
+import { batchCasters, casterLayer, configureShadow, earlyZLayer, snapSun } from './shadows'
 import { plotCache, treeIndex } from './plots'
 import { packPart, unpackPart } from './geometry'
-import { createQualityGovernor, SCALE_STEPS } from './qualityGovernor'
 
 it('stabilizes the world grid and keeps the wing tips inside the airframe map', () => {
   const sun = new T.DirectionalLight()
@@ -38,6 +39,40 @@ it('retains overlapping ground plots, even around negative coordinates and telep
   expect(found).toEqual(trees.slice(0, 2))
 })
 
+it('keeps unused corners out of the build budget and refills them on a turn', () => {
+  const cache = plotCache(1, (x, z) => [x, z])
+  const seen: number[][] = []
+  const visit = (plot: number[]) => seen.push(plot)
+  cache(0, 0, visit, 2, (x, z) => x === 1 && z !== 0)
+  expect(seen).toEqual([[1, -1], [1, 1]])
+  seen.length = 0
+  cache(0, 0, visit, 1, (x, z) => x === 1 && z >= 0)
+  expect(seen).toEqual([[1, 0], [1, 1]])
+  seen.length = 0
+  cache(0, 0, visit, 0)
+  expect(seen).toEqual([[1, -1], [1, 0], [1, 1]])
+})
+
+it('fills a relocated plot cache in batches and never visits a stale slot', () => {
+  let built = 0
+  const cache = plotCache(1, (x, z) => ({ x, z, id: ++built }))
+  cache(0, 0, () => {})
+  const visit = (budget?: number) => {
+    const ids: number[] = []
+    cache(-30, 60, ({ x, z, id }) => {
+      expect(Math.abs(x + 30)).toBeLessThanOrEqual(1)
+      expect(Math.abs(z - 60)).toBeLessThanOrEqual(1)
+      ids.push(id)
+    }, budget)
+    return ids
+  }
+  expect(visit(2)).toEqual([10, 11])
+  expect(visit(2)).toEqual([10, 11, 12, 13])
+  expect(visit()).toHaveLength(9)
+  expect(visit(0)).toEqual(visit())
+  expect(built).toBe(18)
+})
+
 it('transfers indexed coat geometry and bounds without reconstructing model vertices', () => {
   const source = new T.BoxGeometry()
   source.setAttribute('color', source.getAttribute('normal').clone())
@@ -63,7 +98,7 @@ it('isolates both passes, restores picking after a failed draw and releases the 
       if (camera.near === 0.012) throw new Error('interrupted')
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, root, sun)
+  const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, root, sun)
   const glass = new T.Mesh()
   root.add(glass)
   expect(() => pipeline.render(camera, true)).toThrow('interrupted')
@@ -77,6 +112,44 @@ it('isolates both passes, restores picking after a failed draw and releases the 
   pipeline.dispose()
   expect(scene.children).toHaveLength(4)
   expect(ambient.layers.mask).toBe(1)
+})
+
+it.each([false, true])('clips the river mirror on the first draw and banking with reversed=%s', reversedDepthBuffer => {
+  const mirror = createPlanarReflection(448, 252, true)
+  expect(mirror.target.samples).toBe(1)
+  const camera = new T.PerspectiveCamera(80, 1.6, 0.45, 30000)
+  const scene = new T.Scene()
+  const waterline: number[] = []
+  // Exercise Three's actual first-draw projection setup without a GPU.
+  const renderer = new WebGPURenderer({ reversedDepthBuffer, canvas: { width: 1, height: 1 } as HTMLCanvasElement }) as
+    WebGPURenderer & { _updateCamera(camera: T.Camera, useXR: boolean): T.Camera }
+  Object.assign(renderer, {
+    getRenderTarget: () => null,
+    setRenderTarget() {},
+    render(_: T.Scene, reflected: T.PerspectiveCamera) {
+      const before = reflected.projectionMatrix.clone()
+      renderer._updateCamera(reflected, false)
+      expect(reflected.projectionMatrix).toEqual(before)
+      const depth = (y: number) => {
+        const z = new T.Vector3(112, y, -2000).project(reflected).z
+        return reversedDepthBuffer ? 1 - z : z
+      }
+      waterline.push(depth(0))
+      expect(depth(20)).toBeGreaterThan(0)
+      expect(depth(-20)).toBeLessThan(0)
+    },
+  })
+  for (let i = 0; i < 24; i++) {
+    if (i === 1) renderer._updateCamera(camera, false)
+    camera.position.set(108, 45, -1727)
+    camera.rotation.set(-0.19, i % 2 ? 0.2 : -0.27, Math.sin(i) * 0.38, 'YXZ')
+    camera.updateMatrixWorld()
+    mirror.advance()
+    mirror.prepare(renderer, scene, camera)
+  }
+  expect(waterline).toHaveLength(24)
+  for (const z of waterline) expect(z).toBeCloseTo(0.003, 7)
+  mirror.dispose()
 })
 
 it('recovers perspective depth after the river clips the reflected camera obliquely', () => {
@@ -141,7 +214,7 @@ it('uses the current local cabin transform at altitude, restoring world space on
       if (fail) throw new Error('lost context')
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
+  const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, plane, sun)
   function move(z: number, y: number) {
     plane.position.set(0, y, z)
     camera.position.copy(plane.position)
@@ -174,7 +247,7 @@ it('clears world depth for the on-foot rig and reuses the sun shadow even after 
       if (!this.autoClearColor) throw new Error('interrupted')
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, new T.Group(), sun)
+  const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, new T.Group(), sun)
   pipeline.setViewModel(rig)
   expect(() => pipeline.render(camera, false)).toThrow('interrupted')
   expect(hand.layers.mask).toBe(1)
@@ -205,7 +278,7 @@ it('uses a separate foreground lens at world and binocular FOVs without touching
       expect(lens.aspect).toBe(world.aspect)
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, new T.Group(), sun)
+  const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, new T.Group(), sun)
   pipeline.setViewModel(rig)
   for (const fov of [62, 46, 8]) {
     world.fov = fov
@@ -234,76 +307,130 @@ it('caches stationary world and cockpit shadow maps across frames and invalidate
       else worldUpdates.push(sun.shadow.autoUpdate)
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
+  const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, plane, sun)
   sun.position.set(50, 80, 40)
-  for (let i = 0; i < 6; i++) pipeline.render(camera, false)
-  // Frame 0 updates, frames 1..4 reuse cache, frame 5 refreshes periodically.
-  expect(worldUpdates).toEqual([true, false, false, false, false, true])
+  for (let i = 0; i < 47; i++) pipeline.render(camera, false)
+  // Frame 0 updates, frames 1..45 reuse cache, frame 46 refreshes periodically.
+  expect(worldUpdates[0]).toBe(true)
+  expect(worldUpdates.slice(1, 46).every((u) => u === false)).toBe(true)
+  expect(worldUpdates[46]).toBe(true)
   // Moving the aircraft invalidates the cached world shadow immediately.
   plane.position.x = 1
   pipeline.render(camera, false)
-  expect(worldUpdates[6]).toBe(true)
-  // Steady airborne cockpit caches nearSun for 3 frames, then refreshes; banking invalidates immediately.
+  expect(worldUpdates[47]).toBe(true)
+  // Steady airborne cockpit caches nearSun for 45 frames, then refreshes; banking invalidates immediately.
   plane.position.set(0, 4000, 0)
-  for (let i = 0; i < 5; i++) pipeline.render(camera, true)
-  expect(nearUpdates).toEqual([true, false, false, false, true])
+  for (let i = 0; i < 47; i++) pipeline.render(camera, true)
+  expect(nearUpdates[0]).toBe(true)
+  expect(nearUpdates.slice(1, 46).every((u) => u === false)).toBe(true)
+  expect(nearUpdates[46]).toBe(true)
   plane.rotation.z = 0.05
   pipeline.render(camera, true)
-  expect(nearUpdates[5]).toBe(true)
+  expect(nearUpdates[47]).toBe(true)
+  // At rest, cranking turns the solid blades. At idle only the
+  // translucent disc remains and the last blade shadow must vanish.
+  plane.position.set(0, 0, 0)
+  for (const angle of [0, 0.25, undefined, undefined]) {
+    plane.userData.bladeShadowAngle = angle
+    pipeline.render(camera, true)
+  }
+  expect(worldUpdates.slice(-4)).toEqual([true, true, true, false])
+  expect(nearUpdates.slice(-4)).toEqual([true, true, true, false])
   pipeline.dispose()
   worldMap.dispose()
   nearMap.dispose()
 })
 
-it('renders the cockpit shadow before postFinish so postFinish and cabin share one default-FBO pass', () => {
+it('preserves the mask and draws the cabin in native HDR before a single display transform', () => {
   const scene = new T.Scene(), plane = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
   scene.add(plane, sun, sun.target)
+  const sky = new T.Color(0x668899)
+  scene.background = sky
   sun.position.set(0, 0, -115)
   const camera = new T.PerspectiveCamera(72, 1.6, 0.045, 17000)
-  let bound: T.WebGLRenderTarget | null = null
+  let bound: T.RenderTarget | null = null
   const events: string[] = []
   const renderer = {
     autoClear: true,
     autoClearColor: true,
-    extensions: { get: () => true },
-    getContext: () => ({ getInternalformatParameter: () => new Int32Array([4, 2]) }),
-    getDrawingBufferSize: (size: T.Vector2) => size.set(1920, 1080),
-    getPixelRatio: () => 1,
-    setRenderTarget: (target: T.WebGLRenderTarget | null) => { bound = target },
+    autoClearDepth: true,
+    toneMapping: T.ACESFilmicToneMapping,
+    toneMappingExposure: 0.93,
+    outputColorSpace: T.SRGBColorSpace,
+    getDrawingBufferSize: (size: T.Vector2) => size.set(3456, 2160),
+    getPixelRatio: () => 1.6,
+    setRenderTarget: (target: T.RenderTarget | null) => { bound = target },
     getRenderTarget: () => bound,
+    clearDepth() {},
     shadowMap: {
       enabled: true,
       autoUpdate: true,
       needsUpdate: false,
     },
-    render(obj: T.Object3D, cam?: T.Camera) {
-      if (obj === scene) {
-        const tag = cam?.layers.isEnabled(4) ? 'shadowOnly' : 'scene'
-        events.push(`${tag}:${bound === null ? 'null' : 'offscreen'}:shadowAuto=${renderer.shadowMap.autoUpdate}:clear=${renderer.autoClear}`)
+    render(obj: T.Object3D, cam: T.PerspectiveCamera) {
+      if (obj instanceof T.Scene) {
+        expect(obj.background).toBeNull()
+        expect(obj.children).toBe(scene.children)
+        expect(plane.parent).toBe(scene)
+        expect(obj === scene).toBe(!cam.layers.isEnabled(1))
+        expect(renderer.autoClear).toBe(Boolean(scene.overrideMaterial))
+        if (cam.layers.isEnabled(1)) {
+          const ndc = new T.Vector3(0, 0, -4).applyMatrix4(cam.projectionMatrix)
+          expect(ndc.z).toBeGreaterThan(0)
+          expect(ndc.z).toBeLessThan(0.0002)
+        }
+        const tag = scene.overrideMaterial ? 'earlyZ' : 'scene'
+        events.push(`${tag}:${bound === null ? 'null' : 'offscreen'}:shadow=${renderer.shadowMap.enabled}`)
       } else {
         events.push(`post:${bound === null ? 'null' : 'offscreen'}`)
       }
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
+  const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, plane, sun)
   pipeline.resize(1)
   pipeline.render(camera, true)
   expect(events).toEqual([
-    'scene:offscreen:shadowAuto=true:clear=true',
-    'shadowOnly:null:shadowAuto=true:clear=false',
+    'earlyZ:offscreen:shadow=false',
+    'scene:offscreen:shadow=true',
+    'scene:offscreen:shadow=true',
     'post:offscreen',
     'post:offscreen',
     'post:offscreen',
     'post:null',
-    'scene:null:shadowAuto=false:clear=true',
   ])
-  expect(renderer.shadowMap.autoUpdate).toBe(true)
+  expect(scene.background).toBe(sky)
+  expect(renderer.toneMapping).toBe(T.NoToneMapping)
+  expect(renderer.outputColorSpace).toBe(T.LinearSRGBColorSpace)
+  pipeline.setPostQuality('low')
+  expect(renderer.toneMapping).toBe(T.ACESFilmicToneMapping)
+  expect(renderer.outputColorSpace).toBe(T.SRGBColorSpace)
+  expect(renderer.shadowMap.enabled).toBe(true)
   expect(renderer.autoClear).toBe(true)
   pipeline.dispose()
 })
 
-it('precompile warms world, cabin, and hands shader passes and restores all state', async () => {
+it('precompile warms exterior, cockpit and post targets and restores scene layers', async () => {
   const calls: string[] = []
+  const prop = new T.Object3D()
+  const exhaust = new T.Object3D()
+  const tree = new T.Mesh()
+  tree.userData.precompile = 'exterior'
+  tree.visible = false
+  const glove = new T.Mesh(undefined, new T.MeshBasicMaterial())
+  glove.material.userData.precompile = 'cabin'
+  glove.visible = false
+  const strap = new T.Mesh(undefined, new T.MeshBasicMaterial())
+  strap.material.userData.precompile = 'cabin'
+  strap.frustumCulled = false
+  prop.visible = exhaust.visible = false
+  prop.userData.precompile = 'both'
+  exhaust.userData.precompile = 'exterior'
+  let cancelAfter = -1
+  let device = new AbortController()
+  const draws: number[] = []
+  let warmTarget: T.RenderTarget | undefined
+  let failDraw = false
+  let rejectMask = false
   let target: unknown = null
   const renderer = {
     outputColorSpace: '',
@@ -314,39 +441,99 @@ it('precompile warms world, cabin, and hands shader passes and restores all stat
     shadowMap: { enabled: true, autoUpdate: true },
     getPixelRatio: () => 1,
     getDrawingBufferSize: (v: T.Vector2) => v.set(640, 360),
-    getViewport: (v: T.Vector4) => v.set(0, 0, 640, 360),
-    setViewport: () => {},
     getRenderTarget: () => target,
     setRenderTarget: (rt: unknown) => {
       target = rt
     },
-    extensions: { get: () => null },
-    render: () => {},
-    compileAsync: async (obj: T.Object3D, cam: T.Camera, tgt?: T.Scene) => {
-      calls.push(`${obj.name || obj.type}:layer=${cam.layers.mask}:tgt=${tgt ? 'scene' : 'self'}:rt=${target ? 'rt' : 'null'}`)
+    render: (obj: T.Object3D, lens: T.Camera) => {
+      warmTarget = target as T.RenderTarget
+      expect(warmTarget.scissorTest).toBe(true)
+      expect(warmTarget.scissor.toArray()).toEqual([0, 0, 1, 1])
+      expect(warmTarget.viewport.toArray()).toEqual([0, 0, 640, 360])
+      expect(obj.children).toBe(scene.children)
+      expect(glove.visible).toBe(!lens.layers.isEnabled(0))
+      expect(tree.visible).toBe(lens.layers.isEnabled(0))
+      expect(renderer.shadowMap.enabled).toBe(!lens.layers.isEnabled(earlyZLayer))
+      draws.push(lens.layers.mask)
+      if (failDraw) throw new Error('warm-up draw failed')
     },
-  } as unknown as T.WebGLRenderer
+    compileAsync: async (obj: T.Object3D, lens: T.Camera) => {
+      if (obj instanceof T.Scene) {
+        expect(obj.children).toBe(scene.children)
+        expect(obj === scene).toBe(!lens.layers.isEnabled(1))
+        expect(prop.visible).toBe(true)
+        expect(exhaust.visible).toBe(lens.layers.isEnabled(0))
+        expect(tree.visible).toBe(lens.layers.isEnabled(0))
+        expect(glove.visible).toBe(!lens.layers.isEnabled(0))
+        expect(strap.visible).toBe(true)
+        expect(tree.frustumCulled || glove.frustumCulled || strap.frustumCulled).toBe(false)
+        if (lens.layers.isEnabled(earlyZLayer)) {
+          expect(scene.overrideMaterial?.colorWrite).toBe(false)
+          expect(renderer.shadowMap.enabled).toBe(false)
+          if (rejectMask) throw new Error('mask compilation failed')
+        } else {
+          expect(scene.overrideMaterial).toBeNull()
+          expect(renderer.shadowMap.enabled).toBe(true)
+        }
+      }
+      calls.push(target ? 'rt' : 'null')
+      if (calls.length === cancelAfter) device.abort()
+    },
+  } as unknown as WebGPURenderer
   const scene = new T.Scene()
-  scene.name = 'scene'
   const aircraft = new T.Group()
-  aircraft.name = 'aircraft'
   const rig = new T.Group()
-  rig.name = 'rig'
-  scene.add(aircraft, rig)
+  aircraft.add(prop, exhaust, strap, glove)
+  scene.add(aircraft, rig, tree)
   const sun = new T.DirectionalLight()
   scene.add(sun, sun.target)
   const camera = new T.PerspectiveCamera()
-  const pipeline = createPipeline(renderer, scene, aircraft, sun, quality.low)
+  const pipeline = createPipeline(renderer, scene, aircraft, sun, quality.medium)
+  pipeline.resize(1)
   pipeline.setViewModel(rig)
   const origMask = camera.layers.mask
   const origSunMask = sun.layers.mask
   await pipeline.precompile(camera)
-  expect(calls).toEqual([
-    'scene:layer=1:tgt=self:rt=null',
-    'aircraft:layer=2:tgt=scene:rt=null',
-    'rig:layer=2:tgt=scene:rt=null',
-    'rig:layer=2:tgt=scene:rt=null',
-  ])
+  const phases = [1, 1 << earlyZLayer, 1 << 1]
+  expect(draws).toEqual(phases)
+  expect(warmTarget?.scissorTest).toBe(false)
+  expect(warmTarget?.scissor.toArray()).toEqual([0, 0, 640, 360])
+  expect(calls).toEqual(['rt', 'rt', 'rt', 'rt', 'rt', 'rt', 'null'])
+  expect(prop.visible).toBe(false)
+  expect(exhaust.visible).toBe(false)
+  // Fail before any GPU work, between world passes and during post.
+  for (cancelAfter = 0; cancelAfter < 7; cancelAfter++) {
+    device = new AbortController()
+    calls.length = 0
+    draws.length = 0
+    await pipeline.precompile(camera, () => {
+      if (!cancelAfter) queueMicrotask(() => device.abort())
+    }, device.signal)
+    expect(calls).toHaveLength(cancelAfter)
+    expect(draws).toEqual(phases.slice(0, Math.max(0, cancelAfter - 1)))
+    expect(target).toBeNull()
+    expect(scene.overrideMaterial).toBeNull()
+    expect(renderer.shadowMap.enabled).toBe(true)
+    expect(aircraft.layers.mask).toBe(1)
+    expect(tree.visible || glove.visible || prop.visible || exhaust.visible).toBe(false)
+  }
+  failDraw = true
+  await expect(pipeline.precompile(camera)).rejects.toThrow('warm-up draw failed')
+  expect(warmTarget?.scissorTest).toBe(false)
+  expect(warmTarget?.scissor.toArray()).toEqual([0, 0, 640, 360])
+  expect(target).toBeNull()
+  failDraw = false
+  rejectMask = true
+  await expect(pipeline.precompile(camera)).rejects.toThrow('mask compilation failed')
+  expect(tree.visible || glove.visible).toBe(false)
+  expect(tree.frustumCulled && glove.frustumCulled).toBe(true)
+  expect(strap.visible).toBe(true)
+  expect(strap.frustumCulled).toBe(false)
+  expect(prop.visible).toBe(false)
+  expect(exhaust.visible).toBe(false)
+  expect(scene.overrideMaterial).toBeNull()
+  expect(renderer.shadowMap.enabled).toBe(true)
+  expect(target).toBeNull()
   expect(camera.layers.mask).toBe(origMask)
   expect(sun.layers.mask).toBe(origSunMask)
   expect(aircraft.layers.mask).toBe(1)
@@ -354,31 +541,18 @@ it('precompile warms world, cabin, and hands shader passes and restores all stat
   pipeline.dispose()
 })
 
-it('ignores isolated GPU spikes, demotes under sustained load, and applies promotion hysteresis', () => {
-  const changes: number[] = []
-  const gov = createQualityGovernor((s) => changes.push(s), {
-    windowFrames: 20,
-    settleMs: 0,
-  })
-  // Isolated spikes (20% of window) must not change scale (p75 stays below targetHighMs).
-  for (let i = 0; i < 40; i++) gov.observe(i % 5 === 0 ? 25 : 8, 16)
-  expect(changes).toEqual([])
-  expect(gov.status().scale).toBe(1)
-  // Two sustained overloaded windows step down once and engage settle cooldown.
-  for (let i = 0; i < 40; i++) gov.observe(15, 16)
-  expect(changes).toEqual([SCALE_STEPS[SCALE_STEPS.length - 2]])
-  // Immediately after demotion, settleMs blocks rapid oscillation; even after settle,
-  // returning to the failed tier requires 12 clean headroom windows (3x normal).
-  for (let i = 0; i < 50; i++) gov.observe(6, 100) // clears 4000 ms settle
-  const beforePromo = changes.length
-  for (let i = 0; i < 20 * 11; i++) gov.observe(6, 16)
-  expect(changes.length).toBe(beforePromo)
-  for (let i = 0; i < 20; i++) gov.observe(6, 16)
-  expect(changes[changes.length - 1]).toBe(1)
-  // Extreme sustained overload (>180 ms) still demotes cleanly rather than being dropped.
-  for (let i = 0; i < 60; i++) gov.observe(220, 100)
-  for (let i = 0; i < 20; i++) gov.observe(220, 16)
-  expect(gov.status().scale).toBe(SCALE_STEPS[SCALE_STEPS.length - 2])
+it('locks exact 1:1 native resolution across 1.6x and 3.0x DPR without ever capping DPR', () => {
+  let dpr = 0
+  let cssW = 0
+  let cssH = 0
+  const stub = {
+    setPixelRatio(r: number) { dpr = r },
+    setSize(w: number, h: number) { cssW = w; cssH = h },
+  }
+  expect(setNativeResolution(stub, 2160, 1350, 1.6)).toEqual({ width: 3456, height: 2160, dpr: 1.6 })
+  expect([cssW, cssH, dpr]).toEqual([2160, 1350, 1.6])
+  expect(setNativeResolution(stub, 1280, 720, 3.0)).toEqual({ width: 3840, height: 2160, dpr: 3.0 })
+  expect([cssW, cssH, dpr]).toEqual([1280, 720, 3.0])
 })
 
 it('shares shadowLayer and reflectLayer even on lights that already enable cabin, and preserves cabin on dispose', async () => {
@@ -390,7 +564,7 @@ it('shares shadowLayer and reflectLayer even on lights that already enable cabin
   const hemi = new T.HemisphereLight()
   scene.add(root, sun, sun.target, beam, porch, hemi)
   const renderer = { autoClearColor: true, render() {} }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, root, sun)
+  const pipeline = createPipeline(renderer as unknown as WebGPURenderer, scene, root, sun)
   for (const l of [beam, porch, hemi]) {
     expect(l.layers.isEnabled(1)).toBe(true) // cabin
     expect(l.layers.isEnabled(3)).toBe(true) // reflectLayer
@@ -410,4 +584,27 @@ it('shares shadowLayer and reflectLayer even on lights that already enable cabin
   expect(porch.layers.isEnabled(3)).toBe(false)
   expect(porch.layers.isEnabled(4)).toBe(false)
   expect(hemi.layers.mask).toBe(1)
+})
+
+it('bounds submitted work and draws the latest pose when the GPU catches up', async () => {
+  const fences: { complete: () => void; fail: () => void }[] = []
+  const render = createFrameQueue({
+    onSubmittedWorkDone: () => new Promise<void>((complete, fail) => {
+      fences.push({ complete, fail })
+    }),
+  })
+  const seen: number[] = []
+  const tick = (pose: number) => render(() => seen.push(pose))
+  expect(tick(1)).toBe(true)
+  expect(tick(2)).toBe(true)
+  for (let i = 3; i < 120; i++) expect(tick(i)).toBe(false)
+  expect(fences).toHaveLength(2)
+  fences[0].complete()
+  await Promise.resolve()
+  expect(tick(120)).toBe(true)
+  expect(tick(121)).toBe(false)
+  fences[1].fail()
+  await Promise.resolve()
+  expect(tick(122)).toBe(true)
+  expect(seen).toEqual([1, 2, 120, 122])
 })

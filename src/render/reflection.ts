@@ -37,7 +37,8 @@ export function createPlanarReflection(width: number, height: number, useReflect
   const eyeOffset = new T.Vector4()
 
   const virtualCamera = new T.PerspectiveCamera()
-  const normal = new T.Vector3(0, 1, 0)
+  const mirrorPlane = new T.Plane()
+  const camPos = new T.Vector3()
   const lookAtPosition = new T.Vector3()
   const rotationMatrix = new T.Matrix4()
   const view = new T.Vector3()
@@ -52,20 +53,19 @@ export function createPlanarReflection(width: number, height: number, useReflect
   let visited = false
 
   function updateMirrorCamera(camera: T.Camera) {
-    const camPos = new T.Vector3().setFromMatrixPosition(camera.matrixWorld)
+    camPos.setFromMatrixPosition(camera.matrixWorld)
     // Mirror across horizontal plane y = 0
     view.set(camPos.x, -camPos.y, camPos.z)
     rotationMatrix.extractRotation(camera.matrixWorld)
     lookAtPosition.set(0, 0, -1).applyMatrix4(rotationMatrix).add(camPos)
     targetVec.set(lookAtPosition.x, -lookAtPosition.y, lookAtPosition.z)
 
-    const up = new T.Vector3(0, 1, 0).applyMatrix4(rotationMatrix)
+    const up = virtualCamera.up.set(0, 1, 0).applyMatrix4(rotationMatrix)
     // Preserve right-handed horizontal orientation while reflecting across y = 0
     up.set(-up.x, up.y, -up.z)
 
     virtualCamera.coordinateSystem = camera.coordinateSystem
     virtualCamera.position.copy(view)
-    virtualCamera.up.copy(up)
     virtualCamera.lookAt(targetVec)
     virtualCamera.near = (camera as T.PerspectiveCamera).near ?? 0.45
     virtualCamera.far = (camera as T.PerspectiveCamera).far ?? 30000
@@ -84,7 +84,9 @@ export function createPlanarReflection(width: number, height: number, useReflect
     textureMatrix.multiply(virtualCamera.matrixWorldInverse)
 
     // Oblique near-plane clipping (Lengyel) at y = 0 in WebGPU [0, 1] clip space
-    const mirrorPlane = new T.Plane(normal, 0).applyMatrix4(virtualCamera.matrixWorldInverse)
+    // Plane.applyMatrix4 mutates its normal. Start from the world water
+    // plane every time, or each reflection rotates the previous clip plane.
+    mirrorPlane.setComponents(0, 1, 0, 0).applyMatrix4(virtualCamera.matrixWorldInverse)
     clipPlane.set(mirrorPlane.normal.x, mirrorPlane.normal.y, mirrorPlane.normal.z, mirrorPlane.constant)
     const proj = virtualCamera.projectionMatrix
     q.x = (Math.sign(clipPlane.x) + proj.elements[8]) / proj.elements[0]
@@ -96,6 +98,7 @@ export function createPlanarReflection(width: number, height: number, useReflect
     proj.elements[6] = clipPlane.y
     proj.elements[10] = clipPlane.z - 0.003
     proj.elements[14] = clipPlane.w
+    virtualCamera.projectionMatrixInverse.copy(proj).invert()
   }
 
   function prepare(renderer: WebGPURenderer, scene: T.Scene, camera: T.Camera, hideWater?: () => void, showWater?: () => void) {

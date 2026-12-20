@@ -3,7 +3,7 @@ import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { createPipeline, defaultQuality, quality } from './index'
 import { createFrameQueue, setNativeResolution } from './gpu'
-import { depthRow } from './reflection'
+import { createPlanarReflection, depthRow } from './reflection'
 import { batchCasters, casterLayer, configureShadow, earlyZLayer, snapSun } from './shadows'
 import { plotCache, treeIndex } from './plots'
 import { packPart, unpackPart } from './geometry'
@@ -98,6 +98,35 @@ it('isolates both passes, restores picking after a failed draw and releases the 
   pipeline.dispose()
   expect(scene.children).toHaveLength(4)
   expect(ambient.layers.mask).toBe(1)
+})
+
+it('keeps the river reflection clipped to the waterline through repeated updates and banking', () => {
+  const mirror = createPlanarReflection(448, 252, true)
+  const camera = new T.PerspectiveCamera(80, 1.6, 0.45, 30000)
+  camera.coordinateSystem = T.WebGPUCoordinateSystem
+  camera.updateProjectionMatrix()
+  const scene = new T.Scene()
+  const waterline: number[] = []
+  const renderer = {
+    getRenderTarget: () => null,
+    setRenderTarget() {},
+    render(_: T.Scene, reflected: T.PerspectiveCamera) {
+      const p = new T.Vector3(112, 0, -2000).project(reflected)
+      waterline.push(p.z)
+      expect(new T.Vector3(112, 20, -2000).project(reflected).z).toBeGreaterThan(0)
+      expect(new T.Vector3(112, -20, -2000).project(reflected).z).toBeLessThan(0)
+    },
+  } as unknown as WebGPURenderer
+  for (let i = 0; i < 24; i++) {
+    camera.position.set(108, 45, -1727)
+    camera.rotation.set(-0.19, i % 2 ? 0.2 : -0.27, Math.sin(i) * 0.38, 'YXZ')
+    camera.updateMatrixWorld()
+    mirror.advance()
+    mirror.prepare(renderer, scene, camera)
+  }
+  expect(waterline).toHaveLength(24)
+  for (const z of waterline) expect(z).toBeCloseTo(0.003, 7)
+  mirror.dispose()
 })
 
 it('recovers perspective depth after the river clips the reflected camera obliquely', () => {

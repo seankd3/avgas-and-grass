@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import * as gpu from '../gpu'
 import { createPipeline, defaultQuality } from '../index'
 import { weather } from '../../env/weather'
-import { createPost } from './index'
+import { createPost, postQuality } from './index'
 
 function setup() {
   const scene = new T.Scene()
@@ -173,21 +173,24 @@ it('updates visibility-clamped contact AO range through snow and clear weather',
   pipeline.dispose()
 })
 
-it.each(['medium', 'high'] as const)('shares depth and cloud reads in the %s finish shader', async tier => {
+it.each(['medium', 'high', 'ultra'] as const)('shares depth, cloud and glare reads in the %s post shaders', async tier => {
   // Build the actual precompile shaders with the placeholder cloud maps.
   // TSL can duplicate a lazy expression across branches or inside a loop.
   const renderer = new WebGPURenderer({ canvas: { width: 1, height: 1 } as HTMLCanvasElement })
   Object.assign(renderer, { hasFeature: () => false, _bindings: undefined })
   const post = createPost(renderer, tier)!
   const fragments: string[] = []
+  const vertices: string[] = []
   renderer.compileAsync = async (mesh, camera) => {
     const graph = new WGSLNodeBuilder(mesh, renderer) as WGSLNodeBuilder & {
       build(): void
       fragmentShader: string
+      vertexShader: string
     }
     Object.assign(graph, { scene: new T.Scene(), camera })
     graph.build()
     fragments.push(graph.fragmentShader)
+    vertices.push(graph.vertexShader)
   }
   await post.precompile()
   post.dispose()
@@ -195,12 +198,24 @@ it.each(['medium', 'high'] as const)('shares depth and cloud reads in the %s fin
   const [ao, , , finish] = fragments
   expect(ao.indexOf('cross(')).toBeGreaterThan(0)
   expect(ao.indexOf('cross(')).toBeLessThan(ao.indexOf('for ('))
+  const [frame, spiral] = ao.split('for (')
+  expect(frame.match(/\btextureLoad\(/g)).toHaveLength(5)
+  expect(spiral.match(/\btextureLoad\(/g)).toHaveLength(1)
+  expect(spiral).toContain(`i < ${postQuality[tier].taps};`)
+  expect(ao).not.toContain('textureDimensions(')
   // Unfiltered loads are reserved for the center pixel and the four
   // depth rays that clipped the cloud columns. Colour stays filtered.
   const depth = finish.match(/var (\w+) : texture_depth_(?:multisampled_)?2d/)![1]
   const loads = [...finish.matchAll(/\btextureLoad\(\s*(\w+)/g)].map(match => match[1])
   expect(loads).toEqual(Array(5).fill(depth))
+  expect(finish).toMatch(/textureLoad\(\s*\w+,\s*vec2<i32>\(\s*fragCoord\.xy\s*\)/)
   const gathers = [...finish.matchAll(/\btextureGather\(\s*(\d),\s*(\w+)/g)]
   expect(gathers.map(match => match[1]).sort()).toEqual(['0', '1'])
   expect(gathers[0][2]).toBe(gathers[1][2])
+  // The view-wide sun sample is constant over the triangle. It must use
+  // explicit LOD in the vertex stage and never repeat per fragment.
+  const sunSample = /textureSampleLevel\(\s*\w+,\s*\w+,\s*\w+\.\w+\.xy,\s*0\.0/
+  expect(vertices[3]).toMatch(sunSample)
+  expect(finish).not.toMatch(sunSample)
+  for (const shader of [vertices[3], finish]) expect(shader).toMatch(/@interpolate\(\s*flat\s*\)/)
 })

@@ -11,21 +11,23 @@ import {
   fract,
   If,
   int,
-  length,
+  ivec2,
   Loop,
   max,
   min,
   mix,
   normalize,
   perspectiveDepthToViewZ,
-  positionLocal,
   screenCoordinate,
   smoothstep,
+  step,
   sRGBTransferOETF,
   texture,
+  textureLoad,
   textureSize,
   uniform,
   uv,
+  varying,
   vec2,
   vec3,
   vec4,
@@ -109,7 +111,9 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipit
 
   // Shared uniforms
   const contactRange = uniform(130)
-  const texel = uniform(new T.Vector2(1, 1))
+  const raster = uniform(new T.Vector4(1, 1, 1, 1))
+  const texel = raster.xy
+  const worldSize = raster.zw
   const clipPlanes = uniform(new T.Vector2(0.45, 30000))
   const frustum = uniform(new T.Vector4(1, 1, 0, 0))
   const sunUV = uniform(new T.Vector3(0, 0, 0))
@@ -122,7 +126,6 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipit
   const wxViewY = uniform(new T.Vector3())
 
   const worldColorTex = texture(world.texture)
-  const worldDepthTex = texture(depthTex)
   const contactTex = texture(contact.texture)
   const closeBloomTex = texture(close.texture)
   const wideBloomTex = texture(wide.texture)
@@ -132,10 +135,10 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipit
   // history of the sky and the depth-clipped cloud must stay independent.
   sceneCloudTex.mergeable = false
 
-  const distanceAt = Fn(([coord]: [Vec2Node]) => {
-    const d = worldDepthTex.sample(coord).level(float(0)).r
+  const distanceAtPixel = Fn(([pixel]: [Vec2Node]) => {
+    const d = textureLoad(depthTex, pixel).r
     // Near-lens pixels have no world-space depth. Exclude them from AO.
-    return d.lessThan(0.0003).select(float(0), perspectiveDepthToViewZ(d, clipPlanes.x, clipPlanes.y).negate())
+    return perspectiveDepthToViewZ(d, clipPlanes.x, clipPlanes.y).negate().mul(step(float(0.0003), d))
   })
 
   const luma = Fn(([c]: [Vec3Node]) => dot(c, vec3(0.2126, 0.7152, 0.0722)))
@@ -146,8 +149,11 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipit
   aoMat.depthWrite = false
   aoMat.toneMapped = false
   aoMat.fragmentNode = Fn(() => {
-    const center = floor(uv().div(texel)).add(0.5).mul(texel)
-    const z = distanceAt(center)
+    // Keep the original centre for odd and even viewport sizes. Fetch the
+    // slope neighbours by integer index, clamped to the same edge pixels.
+    const pixel = floor(uv().div(texel))
+    const center = pixel.add(0.5).mul(texel)
+    const z = distanceAtPixel(ivec2(pixel))
     const aoOut = float(0).toVar()
 
     If(z.greaterThan(0).and(z.lessThan(contactRange)), () => {
@@ -155,20 +161,18 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipit
       // first read in Loop otherwise rebuild both slopes on every tap.
       const ray = vec3(center.mul(frustum.xy).add(frustum.zw), float(-1)).toVar()
       const slopeX = (() => {
-        const a = distanceAt(center.add(vec2(texel.x, float(0))))
-        const b = distanceAt(center.sub(vec2(texel.x, float(0))))
+        const a = distanceAtPixel(ivec2(int(min(pixel.x.add(1), worldSize.x.sub(1))), int(pixel.y)))
+        const b = distanceAtPixel(ivec2(int(max(pixel.x.sub(1), float(0))), int(pixel.y)))
         const fwd = abs(a.sub(z)).lessThanEqual(abs(b.sub(z)))
-        const s = fwd.select(a, b)
-        const dz = fwd.select(s.sub(z), z.sub(s))
-        return vec3(texel.x.mul(frustum.x).mul(s), float(0), float(0)).add(ray.mul(dz))
+        const slope = fwd.select(vec2(a, a.sub(z)), vec2(b, z.sub(b)))
+        return vec3(texel.x.mul(frustum.x).mul(slope.x), float(0), float(0)).add(ray.mul(slope.y))
       })()
       const slopeY = (() => {
-        const a = distanceAt(center.add(vec2(float(0), texel.y)))
-        const b = distanceAt(center.sub(vec2(float(0), texel.y)))
+        const a = distanceAtPixel(ivec2(int(pixel.x), int(min(pixel.y.add(1), worldSize.y.sub(1)))))
+        const b = distanceAtPixel(ivec2(int(pixel.x), int(max(pixel.y.sub(1), float(0)))))
         const fwd = abs(a.sub(z)).lessThanEqual(abs(b.sub(z)))
-        const s = fwd.select(a, b)
-        const dz = fwd.select(s.sub(z), z.sub(s))
-        return vec3(float(0), texel.y.mul(frustum.y).mul(s), float(0)).add(ray.mul(dz))
+        const slope = fwd.select(vec2(a, a.sub(z)), vec2(b, z.sub(b)))
+        return vec3(float(0), texel.y.mul(frustum.y).mul(slope.x), float(0)).add(ray.mul(slope.y))
       })()
       const normal = normalize(cross(slopeY, slopeX)).toVar()
 
@@ -189,7 +193,7 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipit
           texel.mul(0.5),
           vec2(1).sub(texel.mul(0.5)),
         )
-        const sampleZ = distanceAt(snapped)
+        const sampleZ = distanceAtPixel(ivec2(snapped.mul(worldSize)))
         const v = ray.mul(sampleZ.sub(z)).add(vec3(snapped.sub(center).mul(frustum.xy).mul(sampleZ), float(0)))
         const d2 = dot(v, v)
         const cosine = dot(v, normal).sub(0.002).div(d2.add(0.00001).sqrt())
@@ -296,21 +300,24 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipit
         const qSize = vec2(textureSize(sceneCloudTex, int(0)) as any)
         const stepQ = vec2(1).div(qSize)
         const px = vec2(coord.mul(qSize).sub(0.5))
-        const f = fract(px)
         const cell = floor(px)
         const qMax = qSize.sub(1)
         const uv00 = clamp(cell, vec2(0), qMax).add(0.5).mul(stepQ)
-        const uv10 = clamp(cell.add(vec2(1, 0)), vec2(0), qMax).add(0.5).mul(stepQ)
-        const uv01 = clamp(cell.add(vec2(0, 1)), vec2(0), qMax).add(0.5).mul(stepQ)
         const uv11 = clamp(cell.add(vec2(1, 1)), vec2(0), qMax).add(0.5).mul(stepQ)
+        const uv10 = vec2(uv11.x, uv00.y)
+        const uv01 = vec2(uv00.x, uv11.y)
 
         // Use the very same depth rays that clipped the four cloud
         // columns. The AO buffer has different sample centres (1/3 or
         // 1/2 vs 1/4), which left gaps along the rims of snowy peaks.
-        const z00 = distanceAt(uv00.add(texel.mul(0.25)))
-        const z10 = distanceAt(uv10.add(texel.mul(0.25)))
-        const z01 = distanceAt(uv01.add(texel.mul(0.25)))
-        const z11 = distanceAt(uv11.add(texel.mul(0.25)))
+        // Both centres lie at least half a cloud texel inside the frame.
+        // The quarter-world-texel bias stays inside even on a 1 px axis.
+        const p00 = ivec2(uv00.add(texel.mul(0.25)).mul(worldSize))
+        const p11 = ivec2(uv11.add(texel.mul(0.25)).mul(worldSize))
+        const z00 = distanceAtPixel(p00)
+        const z10 = distanceAtPixel(ivec2(p11.x, p00.y))
+        const z01 = distanceAtPixel(ivec2(p00.x, p11.y))
+        const z11 = distanceAtPixel(p11)
 
         const tol = z.mul(0.08).add(12)
         const zMax = max(max(z00, z10), max(z01, z11))
@@ -320,7 +327,9 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipit
           const sc = sceneCloudTex.sample(coord).level(float(0))
           out.assign(cIn.mul(sc.a).add(sc.rgb))
         }).Else(() => {
-          const invTol = float(1).div(tol)
+          // Force these two computations outside the four masked taps.
+          const f = fract(px).toVar()
+          const invTol = float(1).div(tol).toVar()
           const sum = vec4(0).toVar()
           const wSum = float(0).toVar()
           const accum = (tapZ: FloatNode, tapUv: Vec2Node, bw: FloatNode) => {
@@ -349,7 +358,7 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipit
     const vUv = uv()
     const cRaw = worldColorTex.sample(vUv).level(float(0)).rgb
     // Edge AA and the later depth-aware effects share this exact pixel.
-    const z = distanceAt(vUv).toVar()
+    const z = distanceAtPixel(ivec2(screenCoordinate.xy)).toVar()
     const c = cRaw.toVar()
     // Crisp single-pass sub-pixel edge AA on high-contrast silhouettes when world is 1x sampled
     if (samples === 1) {
@@ -409,12 +418,16 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipit
     const spill = mix(closeBloomTex.sample(vUv).level(float(0)).rgb, wideBloomTex.sample(vUv).level(float(0)).rgb, float(0.64))
     c.addAssign(spill.mul(0.095))
 
-    If(sunUV.z.greaterThan(float(0)), () => {
+    // Every fragment sees the same sun and the same bloom sample. Compute
+    // their combined energy once per full-screen vertex, without interpolation.
+    const sunLuma = luma(closeBloomTex.sample(sunUV.xy).level(float(0)).rgb)
+    const glare = varying(sunUV.z.mul(smoothstep(float(0.09), float(0.7), sunLuma)))
+      .setInterpolation(T.InterpolationSamplingType.FLAT)
+    If(glare.greaterThan(float(0)), () => {
       const p = vec2(aspect, float(1)).mul(vUv.sub(sunUV.xy))
-      const energy = smoothstep(float(0.09), float(0.7), luma(closeBloomTex.sample(sunUV.xy).level(float(0)).rgb))
       const pane = vec2(aspect, float(1)).mul(vUv.sub(0.5))
       const veil = float(0.023).add(dust(pane.mul(39)).mul(0.055)).add(dust(pane.mul(13)).mul(0.026))
-      const glareCol = vec3(1.0, 0.78, 0.48).mul(sunUV.z.mul(energy).mul(veil).div(float(1).add(dot(p, p).mul(14))))
+      const glareCol = vec3(1.0, 0.78, 0.48).mul(glare.mul(veil).div(float(1).add(dot(p, p).mul(14))))
       c.addAssign(glareCol)
     })
 
@@ -456,7 +469,7 @@ export function createPost(renderer: WebGPURenderer, tier: PostQuality, precipit
     contact.setSize(Math.max(1, Math.ceil(w / aoDiv)), Math.max(1, Math.ceil(h / aoDiv)))
     close.setSize(Math.max(1, Math.ceil(w / 4)), Math.max(1, Math.ceil(h / 4)))
     wide.setSize(Math.max(1, Math.ceil(w / spread)), Math.max(1, Math.ceil(h / spread)))
-    texel.value.set(1 / w, 1 / h)
+    raster.value.set(1 / w, 1 / h, w, h)
     aspect.value = w / h
   }
 

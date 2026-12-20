@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import UniformsGroup from 'three/src/renderers/common/UniformsGroup.js'
-import { NumberNodeUniform } from 'three/src/renderers/common/nodes/NodeUniform.js'
+import { Matrix3 } from 'three'
+import { Matrix3NodeUniform, NumberNodeUniform } from 'three/src/renderers/common/nodes/NodeUniform.js'
 import WebGPUBindingUtils from 'three/src/renderers/webgpu/utils/WebGPUBindingUtils.js'
 import { coalesceUniformUploads } from '../src/render/gpu'
 
@@ -9,6 +10,10 @@ import { coalesceUniformUploads } from '../src/render/gpu'
 function fixture(width, grouped = true) {
   const group = new UniformsGroup('object')
   for (let i = 0; i < width; i++) group.addUniform(new NumberNodeUniform({ name: String(i), value: i + 1, type: 'float' }))
+  return track(group, grouped)
+}
+
+function track(group, grouped = true) {
   const buffer = new Float32Array(group.buffer.length)
   const writes = []
   const queue = {
@@ -58,4 +63,42 @@ it('retains partial uploads for large uniform groups and ordinary buffers', () =
     group.uniforms[60].nodeUniform.value = 18
     expect(commit()).toEqual([[8, 1], [240, 1]])
   }
+})
+
+it('tracks one tight span across overlapping changes and keeps cloned draw buffers independent', () => {
+  const { group, commit } = fixture(96)
+  // Three clones the binding per render context, sharing the source values.
+  const shadow = track(group.clone())
+  const field = i => group.uniforms[i].nodeUniform
+  field(55).value = -55
+  field(80).value = -80
+  expect(group.update()).toBe(true)
+  expect(group.updateRanges).toEqual([{ start: 55, count: 26 }])
+  field(8).value = -8
+  expect(shadow.commit()).toEqual([[32, 73]])
+  expect(group.updateRanges).toEqual([{ start: 55, count: 26 }])
+  field(55).value = 5.5
+  field(82).value = -82
+  expect(commit()).toEqual([[32, 75]])
+  expect(shadow.commit()).toEqual([[220, 28]])
+  expect(commit()).toEqual([])
+  field(55).value = -0.5
+  expect(commit()).toEqual([[220, 1]])
+  expect(shadow.commit()).toEqual([[220, 1]])
+})
+
+it('covers the padded final column of a changed matrix without sending unrelated fields', () => {
+  const group = new UniformsGroup('object')
+  const scalar = value => new NumberNodeUniform({ name: String(value), value, type: 'float' })
+  const matrix = new Matrix3()
+  group.addUniform(scalar(1)).addUniform(scalar(2))
+  group.addUniform(new Matrix3NodeUniform({ name: 'normal', value: matrix, type: 'mat3' }))
+  group.addUniform(scalar(3))
+  const { commit } = track(group)
+  group.uniforms[1].nodeUniform.value = -7
+  matrix.elements[8] = -2
+  expect(commit()).toEqual([[4, 15]])
+  matrix.elements[0] = 3
+  expect(commit()).toEqual([[16, 12]])
+  expect(commit()).toEqual([])
 })

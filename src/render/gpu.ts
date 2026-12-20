@@ -98,7 +98,8 @@ export function coalesceUniformUploads(backend: WebGPURenderer['backend']) {
   type Binding = {
     isUniformsGroup?: boolean
     buffer: Float32Array
-    updateRanges: readonly unknown[]
+    updateRanges: readonly { start: number; count: number }[]
+    addUniformUpdateRange?(field: { offset: number; itemSize: number }): void
     clearUpdateRanges(): void
   }
   const gpu = backend as typeof backend & {
@@ -106,9 +107,23 @@ export function coalesceUniformUploads(backend: WebGPURenderer['backend']) {
     updateBinding(binding: Binding): void
   }
   if (!gpu.isWebGPUBackend || !gpu.updateBinding) return
+  const limit = 2048
   const upload = gpu.updateBinding.bind(gpu)
   gpu.updateBinding = binding => {
-    if (binding.isUniformsGroup && binding.updateRanges.length > 1 && binding.buffer.byteLength <= 2048) {
+    if (binding.isUniformsGroup && binding.updateRanges.length > 1 && binding.buffer.byteLength <= limit) {
+      // After the first fragmented upload, widen Three's first range in
+      // place. Each group (including a clone) owns its own range cache.
+      // Keep Three's comparisons, layout and single-field writes intact.
+      const add = binding.addUniformUpdateRange
+      if (add && !Object.hasOwn(binding, 'addUniformUpdateRange')) {
+        binding.addUniformUpdateRange = function (field) {
+          const range = this.updateRanges[0]
+          if (!range || !this.isUniformsGroup || this.buffer.byteLength > limit) return add.call(this, field)
+          const start = Math.min(range.start, field.offset)
+          range.count = Math.max(range.start + range.count, field.offset + field.itemSize) - start
+          range.start = start
+        }
+      }
       // Empty ranges request a full upload. Use Three's method to reset
       // its per-field bookkeeping as well as the list of dirty ranges.
       binding.clearUpdateRanges()

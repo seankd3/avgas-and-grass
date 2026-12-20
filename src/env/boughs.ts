@@ -150,24 +150,19 @@ class Branches {
     flutter = false,
   ) {
     const i = this.positions.length / 3
+    const wood = cell === tile.bark || cell === tile.paper
+    const u = cell % 4, v = Math.floor(cell / 4)
     for (let j = 0; j < 4; j++) {
-      this.positions.push(...vertices[j].toArray())
-      this.normals.push(...normals[j % normals.length].toArray())
+      const point = vertices[j], normal = normals[j % normals.length]
+      this.positions.push(point.x, point.y, point.z)
+      this.normals.push(normal.x, normal.y, normal.z)
       const outer = j === 1 || j === 2
-      this.colors.push(
-        ...shade
-          .clone()
-          .multiplyScalar(outer ? tip : 1)
-          .toArray(),
-      )
+      const light = outer ? tip : 1
+      this.colors.push(shade.r * light, shade.g * light, shade.b * light)
       // Wood is rigid, needles transmit little light, broad leaves more.
       // Only the free end of an aspen blade receives the flutter animation.
-      const wood = cell === tile.bark || cell === tile.paper
       this.flex.push(wood ? -1 : cell <= tile.black ? 0 : flutter && j >= 2 ? 1 : 0.5)
-      this.uv.push(
-        ((cell % 4) + rect[outer ? 2 : 0]) / 4,
-        1 - (Math.floor(cell / 4) + rect[j < 2 ? 3 : 1]) / 4,
-      )
+      this.uv.push((u + rect[outer ? 2 : 0]) / 4, 1 - (v + rect[j < 2 ? 3 : 1]) / 4)
     }
     this.indices.push(i, i + 1, i + 2, i, i + 2, i + 3)
   }
@@ -216,16 +211,25 @@ class Branches {
       const phase = Math.atan2(t.dot(dir), s.dot(dir)) * sides / (2 * Math.PI)
       return { mark, center: (Math.round(phase) + sides) % sides }
     })
+    // Adjacent bark facets share a physical edge, even where a wound
+    // or the UV seam requires distinct vertices in the finished mesh.
+    const edge = (i: number) => {
+      const normal = ring(i)
+      const radial = normal.clone().setY(normal.y * widthRatio)
+      normal.y /= widthRatio
+      return {
+        normal,
+        root: base.clone().addScaledVector(radial, foot(i)),
+        tip: top.clone().addScaledVector(radial, taper),
+      }
+    }
+    const first = edge(0)
+    const width = surface === tile.paper ? scarRect[0] - 0.04 : 0.96
+    let current = first
     for (let i = 0; i < sides; i++) {
-      const a = ring(i),
-        b = ring((i + 1) % sides)
-      const pa = a.clone().setY(a.y * widthRatio)
-      const pb = b.clone().setY(b.y * widthRatio)
-      a.y /= widthRatio
-      b.y /= widthRatio
-      const left = base.clone().addScaledVector(pa, foot(i)), right = base.clone().addScaledVector(pb, foot(i + 1))
-      const lTip = top.clone().addScaledVector(pa, taper), rTip = top.clone().addScaledVector(pb, taper)
-      const width = surface === tile.paper ? scarRect[0] - 0.04 : 0.96
+      const { normal: a, root: left, tip: lTip } = current
+      current = i + 1 === sides ? first : edge(i + 1)
+      const { normal: b, root: right, tip: rTip } = current
       const u = 0.02 + (width * i) / sides
       const wound = wounds?.find(({ center }) => center === i || center === (i + 1) % sides)
       if (!wound) {

@@ -34,7 +34,7 @@ const valley = /* glsl */ `
         float ground=smoothstep(-20.,min(160.,.45*wxDeck.x),p.y);
         rain+=weight*ground*core*(.35+smoothstep(.32,.68,streak));
       }
-      if(forwardLight>0.) light+=weight*smoothstep(.42,.99,wxDirect(p));
+      if(forwardLight>0.) light+=weight*smoothstep(.42,.99,wxThroughCloud(p));
     }
     float opacity=visible*(1.-exp(-rain*wxFall.z*reach*.00016));
     vec3 veil=wxLight*wxAir*mix(vec3(.40,.49,.61),vec3(.96),wxSnow);

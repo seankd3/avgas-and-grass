@@ -40,13 +40,15 @@ export const shadowSampling = landShadeLib + /* glsl */ `
     return mix(vec2(1.,0.),textureLod(wxCloudShadow,uv+.5,0.).rg,weight);
   }
   float wxRise(float height,float sunY){ return clamp(height/max(.18,sunY),0.,14000.); }
-  // Direct light that clears both the ridges and the clouds.
-  float wxDirect(vec3 world){
+  // The light shafts march through open air, where only clouds matter.
+  float wxThroughCloud(vec3 world){
     float height=wxDeck.x-world.y;
     vec2 projected=world.xz+wxSun.xz*wxRise(height,wxSun.y);
     float below=1.-smoothstep(0.,wxDeck.y,-height);
-    return wxLand(world)*mix(1.,wxColumn(projected).r,below*smoothstep(0.,.06,wxSun.y));
+    return mix(1.,wxColumn(projected).r,below*smoothstep(0.,.06,wxSun.y));
   }
+  // Direct light on a surface, clear of both the ridges and the clouds.
+  float wxDirect(vec3 world){ return wxLand(world)*wxThroughCloud(world); }
 `
 
 export function cloudShadow(uniforms: Record<string, T.IUniform>, quad: FullScreenQuad) {

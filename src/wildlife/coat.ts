@@ -344,7 +344,7 @@ export function underfur(texture: T.DataTexture, motion: T.Vector4) {
           float backlit = smoothstep(-.2,.88,-dot(geometryViewDir,directLight.direction));
           float wrap = smoothstep(-.55,.32,dot(normal,directLight.direction));
           outgoingLight += directLight.color * scatter * wrap * (.006+.036*backlit)
-            * (vec3(.36,.29,.23)+sqrt(diffuseColor.rgb));
+            * (vec3(.36,.29,.23)+sqrt(max(diffuseColor.rgb,0.)));
         #endif
         #include <opaque_fragment>
       `,

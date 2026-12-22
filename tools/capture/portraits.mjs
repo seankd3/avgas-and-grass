@@ -71,6 +71,9 @@ try {
     }
     if (only.includes('night')) await shoot('night-cockpit', { mode: 'flight', cockpit: true, hour: 22.5, gaze: [0, -.2, 84] })
     if (only.includes('wildlife')) {
+      // Animals stream in around a walking pilot. Give them time to arrive.
+      await page.evaluate(() => window.__gg.stage.lock({ mode: 'walk', cockpit: false, hour: 14, preset: 'clear', scale: 1, fixedDt: 1 / 60, holdPlane() {} }))
+      await page.waitForFunction(() => window.__gg.wildlife.nearestDanger(window.__gg.camera.position, 900), undefined, { timeout })
       await shoot('wildlife', { orbit: { distance: 9, height: 1.5, bearing: .8 } })
       await shoot('wildlife-side', { orbit: { distance: 7, height: 1.2, bearing: 2.4 } })
     }

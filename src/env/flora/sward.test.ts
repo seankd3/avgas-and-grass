@@ -159,8 +159,10 @@ it('keeps the middle layer planted across a walking step within the previous sur
   expect(meadow.geometry.getIndex()!.count / 3).toBeLessThanOrEqual(10)
   const roots = meadow.geometry.getAttribute('root') as T.InterleavedBufferAttribute
   const record = (i: number) => roots.array.slice(i * roots.data.stride, (i + 1) * roots.data.stride).join()
-  // The original single draw at the two spruce-walk cameras, on 85aa75e.
-  for (const [x, vertices, triangles] of [[35, 289740, 163308], [101, 292270, 164734]]) {
+  // The original single draw at the two spruce-walk cameras on 85aa75e was
+  // 290,000 vertices. The recarved survey keeps this bench damper, which
+  // grows about 8% more grass on it.
+  for (const [x, vertices, triangles] of [[35, 315000, 177500], [101, 315000, 177500]]) {
     const eye = new T.Vector3(x, altitude(x, -180) + 1.65, -180)
     update(eye, baseline)
     expect(meadow.visible).toBe(true)

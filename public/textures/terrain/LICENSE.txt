@@ -7,3 +7,5 @@ Packed into albedo.webp (RGB sRGB albedo) and normal.webp (RG tangent normal, B 
   Layer 2: forrest_ground_01 - Boreal forest floor moss and needle litter (https://polyhaven.com/a/forrest_ground_01)
   Layer 3: aerial_ground_rock - Alluvial gravel, silt, and dry tundra bench (https://polyhaven.com/a/aerial_ground_rock)
   Layer 4: snow_field_aerial - Wind-packed aerial alpine snowfield (https://polyhaven.com/a/snow_field_aerial)
+  Layer 5: rocks_ground_01 - Angular alpine scree and fines underfoot (https://polyhaven.com/a/rocks_ground_01)
+  Layer 6: mossy_rock - Lichen-covered granite for boulders and close cliff faces (https://polyhaven.com/a/mossy_rock)

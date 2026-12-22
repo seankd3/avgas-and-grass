@@ -164,6 +164,13 @@ for (const [name, eye, hour] of [
   ['G-crest', [9006, 132, -8841, 52, -31], 14],
   ['G-chute', [300, 50, -17790, 24, 9], 14],
   ['G-dawn', [12, 450, -264, 90, 0], 8.2],
+  // On foot in the high country above Spruce Creek.
+  ['H-creek', [1262, null, 1432, 60, -10], 14],
+  ['H-gully', [2120, null, -260, 6, 4], 14],
+  ['H-scree', [2720, null, -440, 36, -6], 14],
+  ['H-ridge', [2900, null, -1380, 200, -10], 16],
+  ['H-meadow', [2020, null, -320, 120, -8], 14],
+  ['H-wall', [1850, 520, -420, 85, -8], 14],
 ]) VIEWS[name] = { ...VIEWS['E-ramp'], eye, hour, cockpit: false, mode: eye[1] === null ? 'walk' : 'flight' }
 
 function parseArgs(argv) {

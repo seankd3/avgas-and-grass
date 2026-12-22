@@ -37,6 +37,15 @@ On a heavily loaded machine, set `GG_CAPTURE_TIMEOUT_MS=480000` to allow more ti
 
 Chrome can grant a smaller drawing buffer than the canvas asks for. On the RTX 2060 SUPER desktop a 3456 × 2160 page gets 1728 × 1080. `sizeDrawingBuffer` then draws at the granted size. Compare `gl.drawingBufferWidth` in both builds before comparing their GPU times.
 
+## Mountains and valleys
+
+- Compare G-slope, B-exterior, L-lake and G-pass. Ridges should branch, chutes should reach the crest and no crease should run dead straight across a slope.
+- `src/weather/landShade.ts` holds the shadow of the land on itself. It redraws in sixteen strips as the sun moves by a third of a degree. Watch a valley at G-dawn for a creeping edge without a jump. Trees, buildings and the aircraft use the same map.
+- `src/env/tiles.ts` spends triangles where relief would be lost. `reliefAngle` sets how small a missed bump may appear, in radians. Raise it to cut geometry.
+- H-gully, H-scree, H-wall, H-meadow, H-ridge and H-creek stand on the high ground above Spruce Creek. Look for angular scree instead of river pebbles, boulders sunk into the slope, and rock detail that holds up at arm's length.
+- `src/env/alpine/rocks.ts` lays the loose rock and `fracture.ts` cuts the shapes. `tools/terrain/pack-pbr.py` downloads and packs the scans. High and Ultra load them at 1024 pixels, Low and Medium at 512.
+- `node tools/capture/eye.mjs serve` keeps one page warm for quick looks at a shader change.
+
 ## Terrain compatibility
 
-The survey includes a revised gorge erosion pass. Keep the baked region and its generator together. The flight model, walking controller and terrain renderer all sample the same revised surface. Existing player-built sites on former terraces may now sit at a different height. Test a copy of a relevant save before relying on those sites. No migration is performed.
+The survey has been recarved. Slopes away from water, runways and the wreck sites have moved, by about 34 metres on average and far more in the high peaks. The straight lakes and streams of the old survey are gone, including the two largest on the eastern lowland. Keep the baked region and its generator together. The flight model, walking controller and terrain renderer all sample the same revised surface. Existing player-built sites on former terraces may now sit at a different height. Test a copy of a relevant save before relying on those sites. No migration is performed.

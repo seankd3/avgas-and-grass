@@ -24,7 +24,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   const trees = forest(scene, obstacles, altitude, light.system.wind, highDetailCrowns, renderer)
   const river = glacialRiver(scene, detail, altitude, false, reflection)
   let current: Season = baseline
-  const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current)
+  const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current, highDetailCrowns)
   const places = destinations(scene, obstacles, (s: Strip) => light.system.stripWind?.(s) ?? light.system.wind)
   const wild = wilderness(scene, obstacles, places)
   const submerged = wild.sites.find(s => s.kind === 'lake')!

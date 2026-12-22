@@ -3,6 +3,7 @@ import ctypes as ct
 import gzip
 from ecology import habitat
 from ice import glaciation
+from relief import clearance, octave, recarve, roughness, tarns
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -10,17 +11,22 @@ from scipy import ndimage as nd
 
 out = Path('artifacts')
 n = 2201
-base, shore, ice, pad, rock = np.fromfile(out/'base.f32', '<f4').reshape(5,n,n)
+base, shore, ice, pad, rock, corridor = np.fromfile(out/'base.f32', '<f4').reshape(6,n,n)
 native = ct.CDLL(str(out/'erosion.so'))
 f = np.ctypeslib.ndpointer(np.float32, shape=base.shape, flags='C_CONTIGUOUS')
 i = np.ctypeslib.ndpointer(np.int32, shape=base.shape, flags='C_CONTIGUOUS')
-native.route.argtypes = [ct.c_int,f,f,f,i,i]
-native.breach.argtypes = [ct.c_int,f,i,i,f]
+native.route.argtypes = [ct.c_int,f,f,f,f,i,i]
+native.breach.argtypes = [ct.c_int,f,i,i,f,f]
 native.deposit.argtypes = [ct.c_int,f,i,i,f,f]
 native.erode.argtypes = [ct.c_int,f,f,f,f]
 native.erode.restype = ct.c_char_p
 stage, area = np.empty_like(base), np.empty_like(base)
 direction, order = (np.empty_like(base, dtype=np.int32) for _ in range(2))
+
+
+# Fine texture of the ground. It steers water across flats and the rake of talus.
+seed = np.random.default_rng(1906)
+grain = np.clip(.5+.5*octave(seed,420,n)+.35*octave(seed,150,n)+.2*octave(seed,60,n),0,1)
 
 
 def ramp(a,b,x):
@@ -34,15 +40,18 @@ def field(name, data, lo=0, hi=1):
 
 
 def route(bed):
-    native.route(n,bed,stage,area,direction,order)
+    native.route(n,bed,grain,stage,area,direction,order)
 
 
 def landscape():
     # Retain the authored watersheds, ice fronts, coast and occupied benches.
-    free = ramp(65,260,pad)*ramp(8,88,shore)
+    # The waterfalls launch from the authored lip of each gorge.
+    free = ramp(65,260,pad)*ramp(8,88,shore)*clearance(ramp,sites=False)
     uplift = base * (.78 + .44*rock)
     field('uplift',uplift,0,2200)
     bed = base + (uplift-base)*free
+    bed += free*clearance(ramp)*(1-ramp(.06,.4,ice))*roughness(seed,n,ramp,bed)
+    bed = np.maximum(bed,np.where(base>0,.1,base))
     erosion,deposition,braid = glaciation(bed,ice,free,ramp,field)
     bed += deposition-erosion
     # Each epoch starts with a new drainage graph. Spread the load across
@@ -66,7 +75,7 @@ def landscape():
         bed = base + free*(bed+laid-base)
     route(bed)
     cut = bed.copy()
-    native.breach(n,cut,direction,order,bed)
+    native.breach(n,cut,direction,order,bed,grain)
     incision = (bed-cut)*free
     bed -= incision
     erosion += incision
@@ -77,13 +86,10 @@ def landscape():
     z = np.arange(-22000,22001,20,dtype='f')[:,None]
     grade = .6+np.maximum(0,-7400-z)*.0014
     bed -= braid*np.maximum(0,bed-grade)
-    return bed,erosion,deposition,braid
+    return tarns(bed,ramp),erosion,deposition,braid
 
 
-def drainage(bed,braid):
-    # Quantize *before* routing. Store hydraulic head so even a flat lake
-    # has a provably non-increasing path through its spillway to an outlet.
-    ground = np.where(base<=0,0,np.maximum(1,np.rint(bed*10)))
+def waterways(ground,braid):
     route(ground)
     assert stage.max() < 65536
     depth = stage-ground
@@ -94,7 +100,23 @@ def drainage(bed,braid):
     exposed = (ice<.32) & (pad>80) & (shore>0)
     water = np.where(lake,np.minimum(depth,220),0)
     water = np.where((water==0)&stream,220+np.clip(np.log2(area)-6,2,18),water)
-    water = np.where(base<=0,255,np.where(exposed,water,0)).astype('u1')
+    return np.where(base<=0,255,np.where(exposed,water,0)).astype('u1')
+
+
+def drainage(bed,braid):
+    # Quantize *before* routing. Store hydraulic head so even a flat lake
+    # has a provably non-increasing path through its spillway to an outlet.
+    def quantize(bed):
+        return np.where(base<=0,0,np.maximum(1,np.rint(bed*10)))
+    planned = waterways(quantize(bed),braid)
+    carved = recarve(bed,planned,base,shore,ice,pad,corridor,rock,ramp,field)
+    # Fresh pits on the recarved slopes are dry hollows. Only the planned
+    # tarns hold water, so level the rest up to their spill point.
+    ground = quantize(carved)
+    route(ground)
+    ground = np.where((planned>0)|(ice>=.32)|(pad<=80),ground,stage)
+    water = waterways(ground,braid)
+    bed = np.where((ground==stage)&(base>0),stage*.1,carved)
     print('Max cells drained, lake cells, stream cells:',area.max(),
           np.sum((water>0)&(water<=220)),np.sum((water>220)&(water<255)))
     field('height',stage,0,22000)
@@ -102,7 +124,7 @@ def drainage(bed,braid):
     field('water',water>0)
     field('lakes',(water>0)&(water<=220))
     flow = (np.minimum(31,np.floor(2*np.log2(area))).astype('u1')<<3) | (direction&7).astype('u1')
-    return water,flow
+    return bed,water,flow
 
 
 def pack(water,flow,plants):
@@ -122,6 +144,8 @@ def pack(water,flow,plants):
 
 
 bed,erosion,deposition,braid = landscape()
-water,flow = drainage(bed,braid)
+surveyed = bed
+bed,water,flow = drainage(bed,braid)
+erosion += np.maximum(0,surveyed-bed)
 plants = habitat(bed,area,water,ice,shore,rock,erosion,deposition,ramp,field)
 pack(water,flow,plants)

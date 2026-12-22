@@ -266,7 +266,7 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         // Short, steep steps aerate the upstream feeder too. The water
         // clears over flatter shelves and gathers again before the lip.
         vec3 n=normalize(sheetNormal);
-        float rapid=(1.-smoothstep(.59,.96,n.y))*(1.-smoothstep(-20.,0.,d));
+        float rapid=(1.-smoothstep(.79,.94,n.y))*(1.-smoothstep(-20.,0.,d));
         body*=mix(1.,(.46+.54*threads)*(1.-smoothstep(.36,.95,side+.61*(grain-.5))),rapid);
         float quick=smoothstep(-34.,0.,d);
         float stir=mix(.3*smoothstep(.6,.76,grain),smoothstep(.42,.7,grain+.5*(streak-.5)),quick);

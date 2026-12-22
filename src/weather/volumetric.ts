@@ -4,6 +4,7 @@ import { fullscreen } from '../render/upscale'
 import { depth } from '../render/post/occlusion'
 import { air } from './fog'
 import { cloudShadow, shadowSampling } from './cloudShadow'
+import { landShade } from './landShade'
 
 // Integrate only the visible air below the base. The same premultiplied
 // transform works over both sky radiance and the depth-clipped scene.
@@ -207,7 +208,7 @@ const sceneFrag = /* glsl */ `
   }
 `
 
-export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, disabled = false) {
+export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, disabled = false, source = () => uniforms.wxSun.value as T.Vector3) {
   const skyOpts: T.RenderTargetOptions = {
     format: T.RGBAFormat,
     type: T.HalfFloatType,
@@ -241,6 +242,7 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
 
   const quad = new FullScreenQuad()
   const shadow = cloudShadow(uniforms, quad)
+  const ridges = landShade(uniforms, quad, source)
   const compositeSlab = new T.Vector2()
   const skyMat = new T.ShaderMaterial({
     vertexShader: fullscreen,
@@ -445,11 +447,15 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
 
   function dispose() {
     shadow.dispose()
+    ridges.dispose()
     for (const r of [skyRead, skyWrite, sceneTarget, skyMat, sceneMat, quad]) r.dispose()
   }
 
   return {
-    renderShadow: shadow.render,
+    renderShadow(renderer: T.WebGLRenderer, camera: T.Camera) {
+      shadow.render(renderer, camera)
+      ridges.render(renderer)
+    },
     renderSky,
     renderScene,
     resetFlags,

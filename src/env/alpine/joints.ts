@@ -73,14 +73,14 @@ export function jointMap() {
       const edge = (Math.sqrt(second[wk]) - Math.sqrt(nearest[wk])) / pitch
       const jointCrack = (1 - smooth(0, 0.24, edge)) * (0.45 + 0.55 * (1 - chuteRib * 0.45))
       height[k] =
-        vorHeight[wk] +
-        bedLedge * 3.2 +
-        chuteRib * 3.1 +
-        (rib - 0.5) * 1.25 -
+        vorHeight[wk] * 1.25 +
+        bedLedge * 1.5 +
+        chuteRib * 1.3 +
+        (rib - 0.5) * 0.35 -
         2.7 * jointCrack -
-        2.4 * bedCrack -
-        2.9 * chuteTrough
-      cavity[k] = clamp(1 - 0.46 * jointCrack - 0.42 * bedCrack - 0.44 * chuteTrough)
+        1.1 * bedCrack -
+        1.2 * chuteTrough
+      cavity[k] = clamp(1 - 0.52 * jointCrack - 0.24 * bedCrack - 0.22 * chuteTrough)
       const slabMineral = vorMineral[wk]
       const strataBand = 0.5 + 0.5 * Math.sin(tau * (vn * 5 + fold * 3 + 0.23))
       const couloirTone = 0.5 + 0.5 * Math.sin(tau * ((un + warp) * 3 + 0.41))

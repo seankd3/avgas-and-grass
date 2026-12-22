@@ -18,59 +18,67 @@ function texture(bytes: Uint8Array, size: number) {
   return map
 }
 
-// 40 m texels centred on every second 20 m node (1101 x 1101), matching hydro
-// and surface UVs at (p + 22020) / 44040. Normals and fine concavity are still
-// differentiated over the 20 m immediate neighbours so narrow gullies and arêtes
-// stay sharp at 4x lower VRAM and GPU cache footprint.
-export function buildReliefBytes(head: Uint16Array, water: Uint8Array, fullWidth = stride) {
-  const outSide = (fullWidth + 1) >> 1
-  const total = fullWidth * fullWidth
+const bearings = Array.from({ length: 8 }, (_, k) => [Math.cos((k * Math.PI) / 4), Math.sin((k * Math.PI) / 4)])
+const openRanges = [3, 9, 27]
+
+// One 20 m texel per survey node (2201 x 2201). Sample at (worldXZ + 22010) /
+// 44020. Distant gullies and ribs are drawn from these normals long after the
+// mesh has dropped them, so half resolution reads as melted hillsides.
+// RG normal, B concavity over 20 and 80 m, A how much sky the ground sees.
+export function buildReliefBytes(head: Uint16Array, water: Uint8Array, side = stride) {
+  const total = side * side
   const bed = new Float32Array(total)
   for (let i = 0; i < total; i++) {
     const code = water[i]
     const depth = code === 255 ? 0 : code > 220 ? code - 220 : code
     bed[i] = (head[i] - depth) * 0.1
   }
-  const bytes = new Uint8Array(4 * outSide * outSide)
-  const last = fullWidth - 1
-  for (let oz = 0, p = 0; oz < outSide; oz++) {
-    const z = oz * 2
-    const z0 = z > 0 ? z - 1 : 0
-    const z1 = z < last ? z + 1 : last
-    const bz0 = z > 4 ? z - 4 : 0
-    const bz1 = z + 4 < last ? z + 4 : last
-    const dzSpan = (z1 - z0) * 20
-    const row = z * fullWidth
-    const rowN = z0 * fullWidth
-    const rowS = z1 * fullWidth
-    const rowBN = bz0 * fullWidth
-    const rowBS = bz1 * fullWidth
-    for (let ox = 0; ox < outSide; ox++, p++) {
-      const x = ox * 2
-      const i = row + x
-      const x0 = x > 0 ? x - 1 : 0
-      const x1 = x < last ? x + 1 : last
-      const bx0 = x > 4 ? x - 4 : 0
-      const bx1 = x + 4 < last ? x + 4 : last
-      const dxSpan = (x1 - x0) * 20
-      const hC = bed[i]
-      const hW = bed[row + x0]
-      const hE = bed[row + x1]
-      const hN = bed[rowN + x]
-      const hS = bed[rowS + x]
-      const nxRaw = (hW - hE) / dxSpan
-      const nzRaw = (hN - hS) / dzSpan
-      const inv = 1 / Math.hypot(nxRaw, 1, nzRaw)
-      const c20 = Math.max(-1, Math.min(1, (hW + hE + hN + hS - 4 * hC) / 20))
-      const c80 = Math.max(
-        -1,
-        Math.min(1, (bed[row + bx0] + bed[row + bx1] + bed[rowBN + x] + bed[rowBS + x] - 4 * hC) / 80),
-      )
-      const o = p * 4
-      bytes[o] = Math.round((nxRaw * inv * 0.5 + 0.5) * 255)
-      bytes[o + 1] = Math.round((nzRaw * inv * 0.5 + 0.5) * 255)
-      bytes[o + 2] = Math.round((c20 * 0.5 + 0.5) * 255)
-      bytes[o + 3] = Math.round((c80 * 0.5 + 0.5) * 255)
+  const bytes = new Uint8Array(4 * total)
+  const last = side - 1
+  // Sky visibility changes slowly. Measure it every 80 m and interpolate.
+  const pitch = 4, open = Math.ceil(last / pitch) + 1
+  const sky = new Float32Array(open * open)
+  const clip = (n: number) => (n < 0 ? 0 : n > last ? last : n)
+  for (let v = 0; v < open; v++)
+    for (let u = 0; u < open; u++) {
+      const x = Math.min(last, u * pitch), z = Math.min(last, v * pitch), h = bed[z * side + x]
+      let blocked = 0
+      for (const [dx, dz] of bearings) {
+        let rise = 0
+        for (const r of openRanges) {
+          const far = bed[clip(z + Math.round(dz * r)) * side + clip(x + Math.round(dx * r))]
+          if ((far - h) / (r * 20) > rise) rise = (far - h) / (r * 20)
+        }
+        // sin² of the horizon angle is the share of a diffuse sky it hides.
+        blocked += (rise * rise) / (1 + rise * rise)
+      }
+      sky[v * open + u] = 255 * (1 - blocked / bearings.length)
+    }
+  // Rounding, clamping and the 0..255 scale in one step, five million times.
+  const signed = (n: number) => (n <= -1 ? 0 : n >= 1 ? 255 : (n * 127.5 + 128) | 0)
+  for (let z = 0, i = 0; z < side; z++) {
+    const zn = z > 0 ? z - 1 : 0, zs = z < last ? z + 1 : last
+    const north = zn * side, south = zs * side, farN = clip(z - 4) * side, farS = clip(z + 4) * side
+    const row = z * side, dz = 1 / ((zs - zn) * 20)
+    const v = Math.floor(z / pitch), fz = z / pitch - v
+    const upper = v * open, lower = Math.min(open - 1, v + 1) * open
+    for (let x = 0; x < side; x++, i++) {
+      const xw = x > 0 ? x - 1 : 0, xe = x < last ? x + 1 : last
+      const h = bed[i], w = bed[row + xw], e = bed[row + xe], n = bed[north + x], s = bed[south + x]
+      const nx = (w - e) / ((xe - xw) * 20), nz = (n - s) * dz
+      const inv = 1 / Math.sqrt(nx * nx + 1 + nz * nz)
+      const o = i * 4
+      bytes[o] = signed(nx * inv)
+      bytes[o + 1] = signed(nz * inv)
+      let near = (w + e + n + s - 4 * h) / 20
+      let far = (bed[row + (x > 4 ? x - 4 : 0)] + bed[row + (x + 4 < last ? x + 4 : last)] + bed[farN + x] + bed[farS + x] - 4 * h) / 80
+      near = near < -1 ? -1 : near > 1 ? 1 : near
+      far = far < -1 ? -1 : far > 1 ? 1 : far
+      bytes[o + 2] = signed(near * 0.65 + far * 0.75)
+      const u = x >> 2, fx = (x & 3) * 0.25, u1 = u + 1 < open ? u + 1 : u
+      const top = sky[upper + u] + (sky[upper + u1] - sky[upper + u]) * fx
+      const bottom = sky[lower + u] + (sky[lower + u1] - sky[lower + u]) * fx
+      bytes[o + 3] = (top + (bottom - top) * fz + 0.5) | 0
     }
   }
   return bytes
@@ -105,6 +113,6 @@ export function createTerrainFields() {
   }
   const hydro = texture(hydroBytes, side)
   const surface = texture(surfaceBytes, side)
-  const relief = texture(buildReliefBytes(head, water), side)
+  const relief = texture(buildReliefBytes(head, water), stride)
   return { hydro, surface, relief, dispose() { hydro.dispose(); surface.dispose(); relief.dispose() } }
 }

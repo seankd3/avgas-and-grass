@@ -1,5 +1,5 @@
 import { altitude, barren, clamp, noise, random, smooth } from '../../land'
-import { scatter } from '../scatter'
+import { brokenStone } from './fracture'
 import { block, type Sink, type Stone } from './stone'
 export { block, type Sink, type Stone } from './stone'
 
@@ -101,39 +101,7 @@ export function talus(
 ) {
   const slope = survey(left, top, size)
   if (!slope) return undefined
-  // A coarse, world-anchored lattice keeps the ribs apart. Separate draws
-  // from the fall below so an exposed crest never rearranges its apron.
-  scatter(left, top, left + size, top + size, 27, (x, z) => {
-    const up = slope.up(x, z)
-    const { gx, gz, bend } = slope.at(x, z)
-    const y = altitude(x, z)
-    if (y < 380 || barren(x, z) || (allowed && !allowed(x, z))) return
-    const rng = random(Math.imul(Math.floor(x * 100), 1913) ^ Math.imul(Math.floor(z * 100), 8101))
-    const wall = smooth(0.82, 0.62, up)
-    // Suppress giant dark ribs on gentle snow-blanketed benches above snowline
-    // so they belong to genuinely steep bare rocky faces and sharp crags.
-    const snowBench = smooth(760, 880, y) * smooth(0.74, 0.90, up)
-    const crest = smooth(0.012, 0.05, -bend) * smooth(0.92, 0.78, up) * (1 - 0.85 * snowBench)
-    const strength = Math.max(wall, crest) * smooth(380, 680, y) * (1 - 0.75 * snowBench)
-    if (up > 0.94 && y < 855 && rng() < 0.19) {
-      // Erratics stranded on open benches above the treeline.
-      block(out, rng, x, z, altitude, 'boulder', 2.6 + 3.2 * rng(), strike(x, z), tone(x, z, 0.5, 0, rng))
-      return
-    }
-    if (rng() >= strength * (0.38 + 0.6 * noise(x / 94, z / 94))) return
-    const angle = Math.atan2(gz, gx) + 0.48 * Math.sin(strike(x, z))
-    const span = (5.5 + rng() * 9.5) * (0.55 + 0.45 * strength)
-    const stone = tone(x, z, clamp(0.5 - gz * up), 0, rng)
-    if (!block(out, rng, x, z, altitude, 'rib', span, angle, stone)) return
-    // Offset parallel splinters down the face, leaving deep vertical slots.
-    for (const side of [-1, 1]) {
-      const across = side * span * (0.27 + 0.15 * rng()), down = span * (0.1 + 0.32 * rng())
-      const u = x - down * Math.cos(angle) - across * Math.sin(angle)
-      const v = z - down * Math.sin(angle) + across * Math.cos(angle)
-      if (barren(u, v) || (allowed && !allowed(u, v))) continue
-      block(out, rng, u, v, altitude, 'rib', span * (0.44 + 0.32 * rng()), angle + (rng() - 0.5) * 0.27, stone)
-    }
-  })
+  // rocks.ts lays the boulders. This only sheds the small broken pieces.
   const rng = random(Math.imul(left, 7919) ^ Math.imul(top, 104729) ^ 5813)
   let blocks = 0
   // Returns true when the site belongs to the rock fall.
@@ -152,12 +120,12 @@ export function talus(
     if (below < far - 1) {
       const fan = smooth(6, 68, below)
       kind = fan < 0.35 ? (hollow > 0.3 ? 'boulder' : 'wedge') : 'chip'
-      size = (0.3 + (1 - fan) ** 2 * (0.8 + 2.4 * rng())) * (0.8 + 0.5 * hollow)
+      size = (0.3 + (1 - fan) ** 2 * (0.2 + 0.4 * rng())) * (0.8 + 0.5 * hollow)
       count = 1 + Math.floor(rng() * (4.5 - 2.5 * fan))
       chance = (0.5 - 0.36 * fan) * (0.55 + 0.9 * hollow)
     } else if (shoulder > 0.2) {
       kind = 'slab'
-      size = 1.1 + 1.9 * rng()
+      size = 0.5 + 0.5 * rng()
       count = 1 + Math.floor(rng() * 2.2)
       chance = 0.14 * shoulder
     } else {
@@ -175,7 +143,9 @@ export function talus(
       const s = k ? size * (0.28 + 0.48 * rng()) / Math.sqrt(k) : size
       if (k > 0 && (barren(px, pz) || (allowed && !allowed(px, pz)))) break
       const fragment = k ? (s > 0.8 ? 'slab' : 'chip') : kind
-      if (block(out, rng, px, pz, altitude, fragment, s, angle + (rng() - 0.5) * 0.35, stone)) blocks++
+      if (fragment === 'slab'
+        ? block(out, rng, px, pz, altitude, fragment, s, angle + (rng() - 0.5) * 0.35, stone)
+        : brokenStone(out, rng, px, pz, s / 2)) blocks++
       // Leave daylight between neighbours, downhill of the first.
       const a = rng() * 6.28, r = size * (0.8 + 0.4 * k + 0.6 * rng())
       px = x + Math.cos(a) * r - gx * r

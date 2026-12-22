@@ -200,9 +200,11 @@ it('keeps the steep feeder against the bed and aerates it between quiet shelves'
   const expression = material.fragmentShader.match(/float rapid=([^;]+);/)![1]
   const rapid = new Function('smoothstep', 'n', 'd', 'return ' + expression)
   const foam = (i: number) => rapid(smooth, new T.Vector3().fromBufferAttribute(normals, i), uv.getY(i))
-  // This steep step is visible through the cleft above the falling rope.
-  const chute = 40 * columns + 8
-  const shelf = 44 * columns + 8
+  // Take the steepest and the flattest step of the feeder, whichever survey
+  // it crosses. Leave out the last rows, which gather speed at the lip.
+  const rows = Array.from({ length: 52 }, (_, k) => (4 + k) * columns + 8)
+  rows.sort((a, b) => normals.getY(a) - normals.getY(b))
+  const chute = rows[0], shelf = rows[rows.length - 1]
   const height = p.getY(chute) - altitude(p.getX(chute), p.getZ(chute))
   expect(height).toBeGreaterThan(.3)
   expect(height).toBeLessThan(.6)

@@ -14,11 +14,27 @@ occupied benches. Rock belts modulate uplift and erodibility. Three epochs
 reroute D8 flow, run twelve CUDA stream-power and talus steps each, and
 transport sediment to grade breaks. Before the final priority flood, gorge
 walls grow uphill from the breached channels in elevation order. They rise
-17 m per 20 m of horizontal run, with a steeper face in deep rock cuts,
-until they meet natural terrain. The previous fixed search radii produced
+13 to 21 m per 20 m of straight-line distance from the channel, varying with
+the rock, with a steeper face in deep cuts, until they meet natural terrain. The previous fixed search radii produced
 square plateaus and vertical steps above Needle Pass. Shallow depressions
 accumulate fines. Ice and graded land can convey buried runoff. The channel
 threshold is 0.48 km².
+
+D8 routing alone scores straight grooves along the axes and diagonals, rules
+straight streams across filled basins and shaves peaks into pyramids. Three
+steps keep the grid out of the land. Flat and flooded cells are routed by
+the cheapest path, which follows the deepest water and a wandering grain.
+Gorge walls measure straight-line distance. Last, relief.py dissolves the
+grooves and recarves every open slope on a 10 m lattice (relief.cu). There
+runoff divides among all lower neighbours, hard beds stand out as steps and
+weak rock opens chutes up to the crest. Water, runways, final approaches,
+wreck sites, glacier ice and the waterfall gorges hold their place. Pits
+left by the last pass are levelled, so only planned tarns hold water.
+
+The game adds detail below 20 m on open slopes over 23 degrees. A cubic
+through the same nodes rounds the facets, and ribs up to a few metres high
+break the face. Every cell touching water is left alone. Flight, walking,
+trees and the mesh all read the same height.
 
 The game loads the survey by default. Use `?world=analytic` to skip it.
 Each of 25 gzip files covers 8.8 km square with a shared sample at each seam.
@@ -71,8 +87,9 @@ time, WebGL renderer, console errors and 60 samples of frame timestamp,
 callback wall time, smoothed GPU timer and last-pass draw count. These
 stationary views do not establish in-flight performance on the XPS.
 
-The decoded 20 m survey occupies 63,129,565 bytes per terrain context,
-including two 160 m indexes for tidal proximity and peak freshwater depth.
+The decoded 20 m survey occupies 67,973,966 bytes per terrain context,
+including two 160 m indexes for tidal proximity and peak freshwater depth
+and one byte per node for open crag.
 Only the main thread holds another 2,424,402 bytes for material inputs.
 The chart worker skips habitat, retains 19,529,956 survey bytes and exits
 after printing. These figures exclude temporary decoding buffers. Coarser LODs
@@ -83,7 +100,7 @@ at grid nodes, before procedural detail and runway grading.
 ## Terrain material
 
 `createTerrainFields()` in src/env/fields.ts returns undefined for analytic terrain.
-For a loaded survey, bind its two linear RGBA8 mipmapped textures once per
+For a loaded survey, bind its hydro and surface textures once per
 material, and call its dispose function with the material. Both use world-space
 UV `(worldXZ + 22020.) / 44040.` with +Z pointing south. Mask samples outside
 the survey bounds. Each 40 m texel lands on every second height sample.

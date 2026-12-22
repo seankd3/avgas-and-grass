@@ -241,6 +241,7 @@ export function skyDome(
     wxSnow: { value: 0 },
     wxFall: { value: new T.Vector4() },
     wxCloudShadow: { value: null as T.Texture | null },
+    wxLandShade: { value: null as T.Texture | null },
     wxShadowOrigin: { value: new T.Vector4() },
     wxJitter: { value: 0 },
     wxPostCloud: { value: 0 },
@@ -253,6 +254,7 @@ export function skyDome(
     solar: uniforms.solar,
     gain: uniforms.gain,
     wxCloudShadow: uniforms.wxCloudShadow,
+    wxLandShade: uniforms.wxLandShade,
     wxShadowOrigin: uniforms.wxShadowOrigin,
     wxVolume: uniforms.wxVolume,
     wxField: uniforms.wxField,
@@ -266,7 +268,7 @@ export function skyDome(
     wxSnow: uniforms.wxSnow,
     wxPostCloud: uniforms.wxPostCloud,
   }
-  const volumetric = createVolumetricClouds(uniforms, debug)
+  const volumetric = createVolumetricClouds(uniforms, debug, () => clock.source)
   const sky = new T.Mesh(
     new T.SphereGeometry(26000, 32, 16),
     new T.ShaderMaterial({

@@ -175,11 +175,14 @@ describe('ambience', () => {
     for (const season of [spring, summer, autumn, winter]) {
       expect(riverNear(3067, -9350, season)).toBeGreaterThan(0.05)
     }
-    // Continuous response across x = 3025 at z = -9400 (no probe-ring step jump).
-    const left = riverNear(3024.999, -9400, autumn)
-    const right = riverNear(3025.001, -9400, autumn)
-    expect(left).toBeGreaterThan(0.1)
-    expect(Math.abs(right - left)).toBeLessThan(0.001)
+    // Continuous response along the creek (no probe-ring step jump).
+    let loudest = 0
+    for (let x = 2700; x <= 3100; x += 5) {
+      const left = riverNear(x - 0.001, -9160, autumn), right = riverNear(x + 0.001, -9160, autumn)
+      expect(Math.abs(right - left)).toBeLessThan(0.001)
+      loudest = Math.max(loudest, left)
+    }
+    expect(loudest).toBeGreaterThan(0.1)
     // Consistent reach and attenuation near (-7650.29, -15994): no abrupt dropout to zero across 2 mm.
     for (const season of [spring, summer, autumn, winter]) {
       const a = riverNear(-7650.292, -15994, season)

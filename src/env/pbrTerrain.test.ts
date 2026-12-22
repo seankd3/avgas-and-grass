@@ -10,16 +10,16 @@ import { groundRelief } from './tundra'
 
 describe('buildReliefBytes', () => {
   it('encodes flat terrain as vertical normals and zero concavity', () => {
-    const w = 11 // outSide = 6
+    const w = 11
     const head = new Uint16Array(w * w).fill(1000)
     const water = new Uint8Array(w * w)
     const bytes = buildReliefBytes(head, water, w)
-    expect(bytes.length).toBe(6 * 6 * 4)
-    const center = (3 * 6 + 3) * 4
+    expect(bytes.length).toBe(w * w * 4)
+    const center = (6 * w + 6) * 4
     expect(Math.abs(bytes[center] - 128)).toBeLessThanOrEqual(1)
     expect(Math.abs(bytes[center + 1] - 128)).toBeLessThanOrEqual(1)
     expect(Math.abs(bytes[center + 2] - 128)).toBeLessThanOrEqual(1)
-    expect(Math.abs(bytes[center + 3] - 128)).toBeLessThanOrEqual(1)
+    expect(bytes[center + 3]).toBe(255) // open sky
   })
 
   it('matches analytic slope normals and distinguishes concave gullies from convex ridges', () => {
@@ -30,7 +30,7 @@ describe('buildReliefBytes', () => {
     for (let z = 0; z < w; z++)
       for (let x = 0; x < w; x++) head[z * w + x] = 1000 + x * 200
     const slopeBytes = buildReliefBytes(head, water, w)
-    const c = (2 * 6 + 2) * 4 // x=4, z=4
+    const c = (4 * w + 4) * 4 // x=4, z=4
     const nx = (slopeBytes[c] / 255) * 2 - 1
     const nz = (slopeBytes[c + 1] / 255) * 2 - 1
     expect(nx).toBeCloseTo(-Math.SQRT1_2, 2)
@@ -41,12 +41,14 @@ describe('buildReliefBytes', () => {
     gully[4 * w + 4] = 1900 // 10 m deeper than 20 m neighbors
     const gullyBytes = buildReliefBytes(gully, water, w)
     expect(gullyBytes[c + 2]).toBeGreaterThan(200)
+    expect(gullyBytes[c + 3]).toBeLessThan(250) // its walls hide some sky
 
     // Convex ridge at (4, 4)
     const ridge = new Uint16Array(w * w).fill(2000)
     ridge[4 * w + 4] = 2100
     const ridgeBytes = buildReliefBytes(ridge, water, w)
     expect(ridgeBytes[c + 2]).toBeLessThan(55)
+    expect(ridgeBytes[c + 3]).toBe(255)
   })
 
   it('uses bed elevation under inland water and leaves tidal code 255 unsubtracted', () => {
@@ -56,7 +58,7 @@ describe('buildReliefBytes', () => {
     // 10 m lake depth at (4, 4) -> bed drops by 10 m -> concave depression
     water[4 * w + 4] = 100
     const lakeBytes = buildReliefBytes(head, water, w)
-    const c = (2 * 6 + 2) * 4
+    const c = (4 * w + 4) * 4
     expect(lakeBytes[c + 2]).toBeGreaterThan(200)
 
     // Tidal code 255 does not subtract depth
@@ -213,7 +215,9 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
   expect(highCountry).toContain('facets*(1.-fan)*(1.-snow)*(1.-smoothstep(95.,280.,dist))')
   expect(cliff.match(/triDetailPbr\(/g)).toHaveLength(1)
   expect((fragment + highCountry.replace(cliff, '')).split('triDetailPbr(')).toHaveLength(2)
-  for (const sample of ['hexPbr', 'triHexPbr', 'slabField']) {
+  // The meadow and the scree underfoot each take one stochastic sample.
+  expect((fragment + highCountry).split('hexPbr(')).toHaveLength(3)
+  for (const sample of ['triHexPbr', 'slabField']) {
     expect((fragment + highCountry).split(sample + '(')).toHaveLength(2)
   }
 })

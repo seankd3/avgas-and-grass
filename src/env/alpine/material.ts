@@ -55,7 +55,7 @@ export const highCountry = /* glsl */ `
     vec4 macroPbr = textureGrad(pbrAlbedo,vec3(macroUv,1.),qDx.xz/640.,qDy.xz/640.);
 
     vec3 rockPlanes = trimWeights(planes,.05);
-    vec3 midScale = vec3(220.,145.,220.);
+    vec3 midScale = vec3(93.,70.,93.);
     vec3 midGrad = vec3(0.);
     vec4 midPbr = triHexPbr(q/midScale,qDx/midScale,qDy/midScale,rockPlanes,0.,midGrad);
 
@@ -65,7 +65,7 @@ export const highCountry = /* glsl */ `
     if(nearRock>0.){
       // Keep this cavity projection fixed. It drives fault, bedding
       // and the post-attenuation snow fetch threshold below.
-      vec3 fineScale = vec3(38.,26.,38.);
+      vec3 fineScale = vec3(19.,14.,19.);
       vec3 fineQ = ground/fineScale+.03*(rough.b-.5);
       vec2 fp = triDetailPbr(fineQ,gDx/fineScale,gDy/fineScale,rockPlanes,fineGrad);
       finePbr = mix(finePbr,fp,nearRock);
@@ -121,10 +121,10 @@ export const highCountry = /* glsl */ `
     float macroLum = clamp(dot(macroPbr.rgb,vec3(.3,.58,.12))/.096,.36,2.0);
     vec3 photoRock = mix(midRel,midRel*fineRel,.52*nearRock) * mix(.82,macroLum,.42);
 
-    vec3 darkSlate = vec3(.038,.045,.055);
-    vec3 warmRock = vec3(.228,.176,.126);
+    vec3 darkSlate = vec3(.083,.089,.098);
+    vec3 warmRock = vec3(.262,.216,.166);
     vec3 granite = mix(darkSlate,warmRock,oxide);
-    granite = mix(granite,vec3(.326,.306,.272),.73*quartz);
+    granite = mix(granite,vec3(.372,.354,.320),.73*quartz);
     vec3 stone = granite * photoRock;
 
     // Subalpine slopes and talus shoulders blend in the real aerial mossy-rock photo.
@@ -153,7 +153,7 @@ export const highCountry = /* glsl */ `
     float bedding = smoothstep(.43,.78,rockCav+.24*(midPbr.a-.66));
     float reliefGain = mix(1.,.68+.52*bedding,facets);
     stone *= creviceAO*reliefGain*(1.-.14*dampSlope+.22*crest);
-    stone *= 1.+wallRock*(.62*(joint.a-.5)-.49*cleft);
+    stone *= 1.+wallRock*(.44*(joint.a-.5)-.42*cleft);
     float pocketAO = clamp(.64*cleft+.42*fault+.56*(.68-rockCav),0.,1.);
 
     // Dark undercut turf lip where forest floor meets a steep river cutbank.
@@ -161,7 +161,7 @@ export const highCountry = /* glsl */ `
     stone *= 1.-.38*turfLip;
 
     fracture = midGrad*(.96+1.08*facets)
-             + macroGrad*(.18+wallRock*(.83+.56*cleft))*(1.-fan)
+             + macroGrad*(.14+wallRock*(.46+.56*cleft))*(1.-fan)
              + fineGrad*(.66+.74*facets+.48*fan+.44*cutbank)
              + vec3(rough.r-.5,0.,rough.g-.5)*.32;
 
@@ -182,8 +182,8 @@ export const highCountry = /* glsl */ `
       float reveal = outcropFace*(1.-smoothstep(.09,.36,footprint));
       float seam = strand(abs(fract(phase)-.5),width,soften)*reveal;
       float shelf = strand(abs(fract(phase+.13)-.5),.071,soften)*reveal*intact;
-      stone *= 1.-.46*seam;
-      stone += vec3(.112,.096,.074)*shelf*creviceAO;
+      stone *= 1.-.30*seam;
+      stone += vec3(.062,.056,.046)*shelf*creviceAO;
       fracture += (dip*184.)*(.44*shelf-.26*seam);
       pocketAO += (1.-pocketAO)*.56*seam;
       ledgeShelf = shelf;
@@ -229,7 +229,7 @@ export const highCountry = /* glsl */ `
     // slight slip at the joints. Leave the snow and talus masks alone.
     float closeWall = facets*(1.-fan)*(1.-snow)*(1.-smoothstep(95.,280.,dist));
     if(closeWall>0.){
-      vec3 scale = vec3(8.2,5.7,8.2);
+      vec3 scale = vec3(5.3,4.1,5.3);
       vec3 chips = ground/scale+.19*(joint.a-.5);
       chips.y += .21*chips.x+.13*chips.z;
       vec3 dx = gDx/scale, dy = gDy/scale;

@@ -1,6 +1,5 @@
 import * as T from 'three'
 import { random } from '../land'
-import { atlasHeight, atlasWidth, crownHeight, crownWidth, gutter, row, sprayRow, stride, topRow } from './crowns'
 import { closeAtlas, needles, scarRect, shrub, tile, tuft } from './flora/atlas'
 import { treeForm } from './flora/treeForm'
 
@@ -244,19 +243,7 @@ class Branches {
   }
 }
 
-// Camera right on the four equatorial vertices of the upper octahedron,
-// viewed from +Z, +X, -Z and -X. The fifth view looks down the trunk.
-const axes = [[1, 0], [0, -1], [-1, 0], [0, 1]]
-
-function prototype(
-  kind: Kind,
-  id: number,
-  atlas: (tone: number) => HTMLCanvasElement,
-  sides: Context[],
-  overhead: Context,
-  layer: Context,
-  spraySize: number,
-) {
+function prototype(kind: Kind, id: number) {
   const tree = new Branches()
   const spruce = kind === 'white' || kind === 'black',
     sparse = kind === 'black',
@@ -281,7 +268,7 @@ function prototype(
         new V(...points[i]),
         radii[i - 1],
         radii[i],
-        i <= dark ? bark : bole,
+        i <= dark ? bark : spruce && i > 2 ? bole.clone().multiplyScalar(i > 3 ? 0.42 : 0.68) : bole,
         sides,
         skin,
       )
@@ -319,34 +306,6 @@ function prototype(
       [0.2, 0.3, 0.42, 0.32],
     )
   }
-  // The crown shader tints whole hardwood impostors with leaf colour.
-  // Pale bark is stored cool so it arrives near grey after that tint.
-  sides.forEach((side, face) => {
-    const [dx, dz] = axes[face]
-    side.lineCap = 'round'
-    for (const { points, radii } of limbs)
-      for (let i = 1; i < points.length; i++) {
-        const [a, b] = [points[i - 1], points[i]]
-        const low = a[1] < 0.4
-        // A constant-width stroke turns the upper half of a spruce
-        // into a pole. Taper the projection with its real branch radii.
-        const x0 = 128 + (a[0] * dx + a[2] * dz) * 256, y0 = (1 - a[1]) * 512
-        const x1 = 128 + (b[0] * dx + b[2] * dz) * 256, y1 = (1 - b[1]) * 512
-        if (spruce) {
-          const w0 = radii[i - 1] * 186, w1 = radii[i] * 186
-          side.beginPath()
-          side.moveTo(x0 - w0, y0)
-          side.lineTo(x0 + w0, y0)
-          side.lineTo(x1 + w1, y1)
-          side.lineTo(x1 - w1, y1)
-          side.fillStyle = low ? '#584537' : '#534739'
-          side.fill()
-        } else {
-          line(side, x0, y0, x1, y1, (radii[i - 1] + radii[i]) * (low ? 230 : 160),
-            dead ? (low ? '#777671' : '#a5aab2') : pale ? (kind === 'aspen' ? '#85aeb8' : low ? '#7faab0' : '#7398a4') : low ? '#584537' : '#534739')
-        }
-      }
-  })
   boughs.forEach(({ start: from, angle, t, length, rise, spread, shade, slump, bare, cone }) => {
     const start = new V(...from),
       y = start.y
@@ -372,21 +331,8 @@ function prototype(
         skin,
         branchRatio,
       )
-      sides.forEach((side, face) => {
-        const [dx, dz] = axes[face]
-        line(
-          side,
-          128 + (start.x * dx + start.z * dz) * 256,
-          (1 - y) * 512,
-          128 + (end.x * dx + end.z * dz) * 256,
-          (1 - end.y) * 512,
-          2.6,
-          dead ? '#9b9b96' : '#604c3b',
-        )
-      })
       return
     }
-    const projection = spruce ? Number(sparse) : pale ? 2 : 3
     const across = new V(-radial.z, 0, radial.x)
     const normal = new V(radial.x, 0.57 + t * 0.55, radial.z).normalize()
     const fork = start.clone().lerp(end, spruce ? 0.54 : 0.43)
@@ -576,191 +522,20 @@ function prototype(
         }
       }
     }
-    // Each half of the conifer layer projects a different sector from
-    // the trunk outwards. A projected shoot starts on the bole even if
-    // the camera passes behind that sector. Keep its real branch height.
-    if (spruce) {
-      // Project two actual segments instead of shearing a single
-      // image into a tall wedge. Preserve breadth end-on by turning the
-      // transverse axis normal to the branch in world units. This also
-      // keeps near-vertical sprays from collapsing into a single streak.
-      const paint = (ctx: Context, x: number, y: number, w: number, h: number,
-                     extent: number, tone: number) => {
-        const size = Math.hypot(w, h / branchRatio)
-        if (size < .0001) return
-        const cross = extent / size * (w < 0 ? -1 : 1)
-        ctx.save()
-        ctx.transform(w, h, -h * cross / branchRatio, w * cross * branchRatio, x, y)
-        ctx.drawImage(atlas(tone), projection * spraySize, 0, spraySize, spraySize, 0, -.5, 1, 1)
-        ctx.restore()
-      }
-      const tipTaper = sparse ? 1 - 0.52 * Math.max(0, (y - 0.82) / 0.18) ** 1.25 : 1
-      const margin = sparse ? 0.88 * tipTaper : 1
-      const breadth = Math.min(length, spread * 2.35 / branchRatio) * (sparse ? 0.78 * (0.62 + 0.38 * tipTaper) : 1)
-      const drop = y - fork.y
-      const tone = shelf ? (sparse ? 1.16 : 1.48) : (sparse ? .80 : .95)
-      const py = sparse ? 0.035 + 0.94 * (1 - y) : 1 - y
-      const span = length * margin * Math.sign(radial.x) * (.49 + .51 * Math.abs(radial.x))
-      layer.save()
-      layer.translate(48, 96 * py)
-      layer.scale(96, 96)
-      paint(layer, 0, 0, span * .63, drop, breadth * .82, .7)
-      paint(layer, span * .41, drop * .85, span * .59, -rise - drop * .85, breadth * .78, tone)
-      layer.restore()
-      sides.forEach((ctx, face) => {
-        const [dx, dz] = axes[face]
-        const along = radial.x * dx + radial.z * dz
-        const across = radial.x * dz - radial.z * dx
-        const elbow = ((fork.x - start.x) * dx + (fork.z - start.z) * dz) * margin
-        const span = length * along * margin
-        const fan = length * across * .28 * margin
-        ctx.save()
-        ctx.translate(128 + (start.x * dx + start.z * dz) * 256 * (sparse ? 0.9 : 1), py * 512)
-        ctx.scale(256, 512)
-        // Paired laterals open to either side of the stem when viewed
-        // down the branch. Preserve the lit outer shoot above the bow.
-        paint(ctx, 0, 0, elbow * 1.28 - fan, drop * 1.28 + spread * .39, breadth, .7)
-        paint(ctx, elbow * .48, drop * .51, span - elbow * .48 + fan, -rise - drop * .51, breadth * .87, tone)
-        ctx.restore()
-      })
-    } else if (radial.z > -0.12) {
-      // Hardwood leaves grow on the outer forks away from the trunk.
-      const u = 0.5 + (start.x + radial.x * length * 0.5) * 1.15
-      const v = (0.98 - end.y) / 0.7
-      layer.save()
-      layer.translate(96 * u, 96 * v)
-      layer.transform(96 * length * 1.16 * Math.sign(radial.x), -96 * spread * .38, 0, 96 * spread * 2.3, 0, 0)
-      layer.drawImage(atlas(1), projection * spraySize, 0, spraySize, spraySize, -0.5, -0.5, 1, 1)
-      layer.restore()
-    }
-    // Project the same boughs in every view, preserving the fork heights
-    // through a turn. A spray seen end-on still has some breadth.
-    for (let face = spruce ? sides.length : 0; face <= sides.length; face++) {
-      const ctx = sides[face] ?? overhead
-      ctx.save()
-      if (ctx !== overhead) {
-        const [dx, dz] = axes[face]
-        const along = radial.x * dx + radial.z * dz
-        ctx.translate(128 + (start.x * dx + start.z * dz) * 256, (1 - y) * 512)
-        // Leaf clusters grow on the outer forks. Keep their breadth
-        // when looking straight down a branch instead of making a fan
-        // of long streaks that all meet at the trunk.
-        const lateral = length * along
-        const half = Math.min(0.15, length * 0.48)
-        const tilt = Math.min(spread * 0.57, rise * 0.72)
-        ctx.translate(256 * (lateral * 0.66 - half), -512 * (rise - tilt / 2 - spread * 0.14))
-        ctx.transform(512 * half, -512 * tilt, 36 * lateral, 576 * spread, 0, 0)
-      } else {
-        ctx.translate(64 + start.x * 128, 64 + start.z * 128)
-        ctx.rotate(angle)
-        // Look down onto exposed forks, not a solid disk of leaves
-        // centred on the stem. Tip clusters follow the same outer twigs
-        // as the side projection, with gaps between neighbouring leaders.
-        if (spruce) {
-          const fan = .82 + .37 * Math.cos(angle + t * 7.)
-          ctx.transform(128 * length, 0, 26 * length * Math.sin(angle), 128 * length * fan, 0, 0)
-        } else {
-          const half = Math.min(.16, length * .43)
-          ctx.translate(128 * (length * .66 - half), 0)
-          ctx.scale(256 * half, 128 * Math.min(.39, length * 1.35))
-        }
-      }
-      ctx.globalAlpha = 0.89 + 0.11 * t
-      // Exposed high forks sit above darker, older growth. The same
-      // group of leaves receives that value on all four side views.
-      const tone = spruce ? (shelf ? (sparse ? 1.16 : 1.48) : .7) : end.y < .68 ? .7 : end.y > .89 ? 1.55 : 1
-      ctx.drawImage(atlas(tone), projection * spraySize, 0, spraySize, spraySize, 0, -.5, 1, 1)
-      ctx.restore()
-    }
   })
   return tree.geometry()
 }
 
-export function treeModels(highDetail = false) {
-  const scale = highDetail ? 2 : 1
-  const spraySize = 64 * scale
-  const atlas = branchAtlas()
-  // Filter the original artwork before shrinking it down to a few texels.
-  // Direct Canvas2D minification otherwise drops entire rows of needles.
-  const sprays = sheet(4 * spraySize, spraySize)
-  sprays.imageSmoothingQuality = 'high'
-  sprays.drawImage(atlas, 0, 0, 2048, 512, 0, 0, 4 * spraySize, spraySize)
-  // Copies of the sprays scaled in linear light. Canvas filters act on
-  // sRGB values, so convert the factor first.
-  const tones = new Map([[1, sprays.canvas]])
-  const tone = (linear: number) => {
-    let copy = tones.get(linear)
-    if (!copy) {
-      const c = sheet(4 * spraySize, spraySize)
-      c.filter = 'brightness(' + linear ** (1 / 2.2) + ')'
-      c.drawImage(sprays.canvas, 0, 0)
-      tones.set(linear, (copy = c.canvas))
-    }
-    return copy
-  }
-  const views = sheet(atlasWidth * scale, atlasHeight * scale)
-  const width = crownWidth * scale, height = crownHeight * scale
+export function treeModels() {
   const models: T.BufferGeometry[] = []
   for (const kind of Object.keys(species) as Kind[]) {
     const { start, count } = species[kind]
-    for (let id = start; id < start + count; id++) {
-      const sides = axes.map(() => {
-        const side = sheet(width, height)
-        side.scale(width / 256, height / 512)
-        return side
-      })
-      const top = sheet(width, width)
-      top.scale(width / 128, width / 128)
-      // Retain the full vertical frequency of the branch layer. It spans
-      // the whole spruce, so a square cell stretched the sprays twofold.
-      const layer = sheet(width, height)
-      layer.scale(width / 96, height / 96)
-      models[id] = prototype(kind, id, tone, sides, top, layer, spraySize)
-      // Only the hardwood tangent layer needs a feathered perimeter.
-      // Black spruce upper clubs get a subtle margin fade so tips never
-      // clip squarely against the cell borders into blocky spears.
-      if (id >= species.birch.start) {
-        const fade = layer.createRadialGradient(48, 48, 28, 48, 48, 48)
-        fade.addColorStop(0, '#fff')
-        fade.addColorStop(1, 'transparent')
-        layer.globalCompositeOperation = 'destination-in'
-        layer.fillStyle = fade
-        layer.fillRect(0, 0, 96, 96)
-      } else if (id >= species.black.start) {
-        const soften = (ctx: Context, w: number, h: number) => {
-          ctx.save()
-          ctx.globalCompositeOperation = 'destination-in'
-          const topFade = ctx.createLinearGradient(0, 0, 0, h * 0.06)
-          topFade.addColorStop(0, 'transparent')
-          topFade.addColorStop(1, '#fff')
-          ctx.fillStyle = topFade
-          ctx.fillRect(0, 0, w, h)
-          const sideFade = ctx.createLinearGradient(0, 0, w, 0)
-          sideFade.addColorStop(0, 'transparent')
-          sideFade.addColorStop(0.06, '#fff')
-          sideFade.addColorStop(0.94, '#fff')
-          sideFade.addColorStop(1, 'transparent')
-          ctx.fillStyle = sideFade
-          ctx.fillRect(0, 0, w, h)
-          ctx.restore()
-        }
-        soften(layer, 96, 96)
-        for (const side of sides) soften(side, 256, 512)
-      }
-      const x = (id * stride + gutter) * scale
-      views.drawImage(layer.canvas, x, (sprayRow + gutter) * scale)
-      sides.forEach(({ canvas }, face) =>
-        views.drawImage(canvas, x, (face * row + gutter) * scale))
-      views.drawImage(top.canvas, x, (topRow + gutter) * scale)
-    }
+    for (let id = start; id < start + count; id++) models[id] = prototype(kind, id)
   }
-  const branches = new T.CanvasTexture(atlas),
-    crowns = new T.CanvasTexture(views.canvas)
-  // Weight branch colours by coverage before generating the mip chain.
-  crowns.premultiplyAlpha = true
+  const branches = new T.CanvasTexture(branchAtlas())
   branches.anisotropy = 2
-  branches.colorSpace = crowns.colorSpace = T.SRGBColorSpace
-  return { models, branches, crowns, detail: closeAtlas() }
+  branches.colorSpace = T.SRGBColorSpace
+  return { models, branches, detail: closeAtlas() }
 }
 
 export function groundModels() {

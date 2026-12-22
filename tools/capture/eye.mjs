@@ -15,7 +15,7 @@ import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
-import { waitForScene } from './readiness.mjs'
+import { captureTimeout, waitForScene } from './readiness.mjs'
 import { stageView, VIEWS } from './scorecard.mjs'
 
 export function buildWorldUrl(baseUrl, world) {
@@ -74,13 +74,13 @@ async function waitForUrl(url, tries = 80) {
 }
 
 async function loadGame(page, url) {
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 })
-  await page.waitForFunction(() => !!window.__gg?.stage, undefined, { timeout: 120000 })
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: captureTimeout(120000) })
+  await page.waitForFunction(() => !!window.__gg?.stage, undefined, { timeout: captureTimeout(120000) })
   await page.evaluate(() => window.__gg.launch(0, false, 'running'))
   await page.waitForFunction(
     () => (window.__gg?.renderer?.info?.render?.calls ?? 0) > 15,
     undefined,
-    { timeout: 120000 },
+    { timeout: captureTimeout(120000) },
   )
   await waitForScene(page, { legacyFrames: 45 })
 }
@@ -106,7 +106,7 @@ async function runServe(opts) {
       executablePath: opts.chrome,
       args: [
         '--use-gl=angle',
-        '--use-angle=gl',
+        `--use-angle=${process.env.ANGLE ?? 'gl-egl'}`,
         '--enable-gpu',
         '--ignore-gpu-blocklist',
       ],

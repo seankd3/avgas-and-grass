@@ -318,7 +318,7 @@ export function skyDome(
   scene.add(sky)
   const clear = tint.clone(),
     grey = new T.Color(0xafbdc6),
-    dark = new T.Color(0x687987)
+    dark = new T.Color(0x92a0aa)
   const white = new T.Color(0xe3e9e9)
   let bound: ReturnType<typeof surfaces> | undefined
   function update(camera: T.Camera) {

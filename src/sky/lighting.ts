@@ -7,7 +7,7 @@ import { environment } from './environment'
 // Display key relative to the original meter (a sunlit 18% card reads about
 // 130 in 8-bit sRGB at clear 14:00), and the share of a deck's or fog's loss
 // that exposure wins back, in log terms.
-const key = 0.86, recovery = 0.7
+const key = 1.02, recovery = 0.84
 
 export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLight, hemi: T.HemisphereLight) {
   const sky = skyRadiance()
@@ -50,7 +50,7 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     const dark = smooth(-0.24, -0.32, y)
     uniforms.starLight.value = dark * smooth(0.90, 0.32, cloud)
     uniforms.aurora.value = clock.aurora * dark * smooth(0.56, 0.08, cloud)
-    const transmission = (1 - .48 * shade) * (1 - .39 * fog) * (1 - .24 * rain)
+    const transmission = (1 - .42 * shade) * (1 - .34 * fog) * (1 - .17 * rain)
 
     // Meter one sky, as a light meter held level reads the dome and the sun.
     // The eye recovers part of what a deck or fog takes away, and stops down
@@ -90,6 +90,12 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     light.r += 0.002 * moon
     light.g += 0.003 * moon
     light.b += 0.004 * moon
+    // Starlight, airglow and the aurora. Enough for dark-adapted eyes to
+    // find the runway edge and the treeline without the landing light.
+    const night = smooth(-.1, -.26, y) * (1 + .8 * clock.aurora)
+    light.r += 0.0042 * night
+    light.g += 0.0066 * night
+    light.b += 0.0098 * night
     light.multiplyScalar(gain.value)
     const warm = smooth(-0.12, 0, y) * smooth(0.34, 0.02, y)
     light.r += 0.32 * warm

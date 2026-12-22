@@ -22,11 +22,11 @@ test('clustered lobes keep the billow range the march expects', () => {
 test('neighbouring cloud cores differ in size', () => {
   const volume = cloudVolume()
   const data = volume.image.data as Uint8Array
-  const size = 64
+  const size = volume.image.width
   // Connected cores in one deck-thick slab, as the march slices them.
   const at = (x: number, z: number) => {
     let m = 0
-    for (let y = 0; y < 7; y++) m = Math.max(m, data[(z * size + y) * size + x])
+    for (let y = 0; y < 14; y++) m = Math.max(m, data[(z * size + y) * size + x])
     return m
   }
   const seen = new Uint8Array(size * size),

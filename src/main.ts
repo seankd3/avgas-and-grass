@@ -98,7 +98,7 @@ if (worldReady) {
     throw error
   }
 }
-const world = keepWorld ? carried.world! : landscape(scene, activeQuality)
+const world = keepWorld ? carried.world! : landscape(scene, renderer, activeQuality)
 const keepAircraft = keepWorld && carried.aircraft === aircraft && !!carried.aircraftModel
 if (keepWorld && !keepAircraft && carried.aircraftModel) {
   carried.aircraftModel.root.removeFromParent()

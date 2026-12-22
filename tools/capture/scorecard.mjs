@@ -248,6 +248,12 @@ async function openReadyPage(browser, url, width, height) {
   const timeout = captureTimeout(180000)
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout })
   await page.waitForFunction(() => !!window.__gg?.stage, undefined, { timeout })
+  const gpu = await page.evaluate(() => {
+    const gl = window.__gg.renderer.getContext()
+    return gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)
+  })
+  console.error(`renderer: ${gpu}`)
+  if (/swiftshader|llvmpipe/i.test(gpu)) throw new Error('Chrome fell back to software rendering. Set ANGLE to gl, gl-egl or vulkan.')
   await page.evaluate(() => window.__gg.launch(0, false, 'running'))
   await page.evaluate(() => window.__gg.stage.waitFrames(30))
   return { page, errors }
@@ -479,7 +485,7 @@ if (isDirectRun) {
       '--use-gl=angle',
       ...(process.env.ANGLE === 'vulkan'
         ? ['--use-angle=vulkan', '--enable-features=Vulkan', '--use-vulkan=native', '--disable-vulkan-surface']
-        : ['--use-angle=gl']),
+        : [`--use-angle=${process.env.ANGLE ?? 'gl-egl'}`]),
       '--enable-gpu',
       '--ignore-gpu-blocklist',
     ],

@@ -52,7 +52,7 @@ it('sharpens alpha-to-coverage with screen-space derivatives on branches and cro
   const map = new T.CanvasTexture({} as HTMLCanvasElement)
   const time = { value: 0 }
   const branches = branchMaterial({ map }, time)
-  const crowns = crownsMaterial(map, time, time, undefined, undefined, { value: map })
+  const crowns = crownsMaterial({ color: map, relief: map }, time, time, undefined, undefined, { value: map })
   const branchShader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
   const crownShader = { ...T.ShaderLib.basic, uniforms: {} } as T.WebGLProgramParametersWithUniforms
   branches.onBeforeCompile(branchShader, {} as T.WebGLRenderer)
@@ -70,7 +70,7 @@ it('dims brush and hardwood transmission with the direct beam under a full deck'
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system } = weather(scene, new T.Texture())
   const map = new T.Texture(), time = { value: 0 }
-  const cards = [understory(map, map, { value: new T.DataArrayTexture() }), crownsMaterial(map, time, time)]
+  const cards = [understory(map, map, { value: new T.DataArrayTexture() }), crownsMaterial({ color: map, relief: map }, time, time)]
   for (const mat of cards) scene.add(new T.Mesh(new T.BufferGeometry(), mat))
   system.clock.setTime(14)
   system.conditions.cover = 0
@@ -128,7 +128,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     const scene = new T.Scene()
     weather(scene, new T.Texture()).system.update(new T.PerspectiveCamera())
     const time = { value: 0 }, map = new T.CanvasTexture({} as HTMLCanvasElement)
-    const material = kind === 'crowns' ? crownsMaterial(map, time, time, undefined, undefined, { value: map })
+    const material = kind === 'crowns' ? crownsMaterial({ color: map, relief: map }, time, time, undefined, undefined, { value: map })
       : kind === 'brush' ? understory(map, map, { value: new T.DataArrayTexture() })
       : branchMaterial({ map }, time, kind === 'ground' ? map : undefined)
     const mesh = new T.Mesh(new T.BufferGeometry(), material)

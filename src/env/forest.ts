@@ -10,6 +10,7 @@ import { reflectLayer } from '../render/reflection'
 import { random } from '../land'
 import { crownRange, flyway, streamStands } from './stands'
 import type { Obstacle } from '../world'
+import { bakeCrowns } from './flora/crownBake'
 import { groundModels, species, treeModels } from './boughs'
 import { sampleStem, type Stem } from './plant'
 import { shadeField, shadeSpan } from './shade'
@@ -60,21 +61,36 @@ function populate(surface: Surface, obstacles: Obstacle[]) {
 // Let each LOD reach full MSAA coverage before its neighbour recedes.
 // Both write depth, so the overlap cannot reveal the ground through a crown.
 const fade = `smoothstep(24., ${nearEnd}., distance(cameraPosition, instanceMatrix[3].xyz))`
+const leafNoise = /* glsl */ `
+  float leafHash(ivec2 p) {
+    uint h=uint(p.x)*0x9e3779b1u^uint(p.y)*0x85ebca77u;
+    h=(h^(h>>15))*0x2c1b3c6du;
+    return float(h>>16)*(1./65535.);
+  }
+  float leafNoise(vec2 p) {
+    ivec2 i=ivec2(floor(p));
+    vec2 f=fract(p);
+    f*=f*(3.-2.*f);
+    return mix(mix(leafHash(i),leafHash(i+ivec2(1,0)),f.x),
+      mix(leafHash(i+ivec2(0,1)),leafHash(i+1),f.x),f.y);
+  }
+`
 export function crownsMaterial(
-  crowns: T.Texture, time: T.IUniform<number>, previousTime: T.IUniform<number>,
+  { color, relief }: { color: T.Texture; relief: T.Texture }, time: T.IUniform<number>, previousTime: T.IUniform<number>,
   breeze = new T.Vector2(), previousBreeze = new T.Vector2(),
   shade?: T.IUniform<T.Texture | null>,
 ) {
-  const mat = new T.MeshBasicMaterial({ map: crowns, alphaToCoverage: true, side: T.DoubleSide })
+  const mat = new T.MeshBasicMaterial({ map: color, alphaToCoverage: true, side: T.DoubleSide })
   temporalSurface(mat, { previousPosition: 'priorCrown', reactive: .015 })
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.crownRelief = { value: relief }
     shader.uniforms.previousWind = previousTime
     shader.uniforms.breeze = { value: breeze }
     shader.uniforms.previousBreeze = { value: previousBreeze }
     shader.uniforms.wind = time
     shader.uniforms.sun = { value: sunlight }
     if (shade) shader.uniforms.treeShade = shade
-    const vars = cardTransmission + 'varying vec2 secondUV; varying vec3 above; varying vec3 needleNormal; varying vec3 weights; varying float visibility;\n'
+    const vars = cardTransmission + 'varying vec2 secondUV; varying vec3 above; varying vec3 weights; varying float visibility; flat varying vec2 heading; flat varying vec3 leafTint;\n'
     shader.vertexShader =
       vars +
       'uniform float wind; uniform vec3 sun, wxSun; uniform sampler2D treeShade;\n' + transmission +
@@ -132,14 +148,14 @@ export function crownsMaterial(
         return;
       }
       vec3 offset, outward;
-      float light;
       above=vec3(0.,0.,id);
       secondUV=vec2(0.);
-      needleNormal=vec3(0.);
       if(spray) {
         vec2 radial=rotate*normal.xz;
         vec2 tangent=vec2(radial.y,-radial.x);
         float u, facing;
+        // World bearing of the photographed +X axis.
+        heading=id<8. ? (normal.x<0. ? -radial : radial) : tangent;
         if(id<8.) {
           // A spruce fan extends from the trunk out along its bearing.
           // Keep the whole plane parallel to its stem, including the lean.
@@ -157,10 +173,9 @@ export function crownsMaterial(
           offset.xz=(radial*(.25-.13*position.y)+tangent*position.x*.62)*w;
           offset.y=y*h;
           outward=normalize(vec3(radial.x,.47+position.y,radial.y)+vec3(tangent.x,0.,tangent.y)*position.x*1.9);
-          u=normal.x<0. ? 1.-uv.x : uv.x;
+          u=uv.x;
           facing=abs(dot(radial,eye.xz)+(.13/.55)*w/h*eye.y)/dist;
         }
-        light=.87+.52*dot(outward,sun);
         vMapUv=crownUV(id,${sprayRow}.,vec2(u,uv.y),${crownHeight}.);
         weights=vec3(1.,0.,0.);
         // Avoid blade-like streaks from vertical sprays viewed from
@@ -170,6 +185,7 @@ export function crownsMaterial(
       } else {
         vec3 view=eye/dist;
         vec3 right=cardRight(eye);
+        heading=rotate[0];
         // Squared direction cosines favour the nearest projection.
         // Equal weights at the seam keep both sides of a turn continuous.
         vec2 local=view.xz*rotate;
@@ -200,7 +216,6 @@ export function crownsMaterial(
         // horizontal axes even on slender spruce.
         vec3 dome=view*.72+2.1*(right*position.x+screenUp*position.y);
         outward=mix(outward,dome,pitch);
-        light=.92+.55*dot(normalize(outward),sun);
       }
       #ifdef TEMPORAL_COVERAGE
         // Sprays are fixed to the trunk. Impostors also turn with the eye.
@@ -219,23 +234,19 @@ export function crownsMaterial(
       if(dist<260.) offset.xz+=sway(wind,h,offset.y/h,root,breeze)*(1.-smoothstep(168.,260.,dist));
       vec3 transformed=offset/vec3(w,h,w);
       vec3 tint=vec3(instanceColor.g,instanceColor.b,instanceColor.b*.88);
-      vec3 radiance=vec3(light);
       leafGlow=vec3(0.);
       if(id>=8. && id<14.) {
         float through=leafTransmission(dot(outward,wxSun),-dot(eye/dist,wxSun));
-        leafGlow=vec3(.99,.73,.32)*(through/light)*smoothstep(.0,.12,wxSun.y)*smoothstep(.26,.66,offset.y/h);
+        leafGlow=vec3(.99,.73,.32)*through*smoothstep(.0,.12,wxSun.y)*smoothstep(.26,.66,offset.y/h);
       } else if(id<8.) {
-        needleNormal=outward;
         // Blue-green spruce in shade and warmer outer growth. Carry
         // existing instance tint through the walking-distance handoff.
         vec3 needles=mix(vec3(.69,.81,1.01),vec3(1.16,1.09,.78),shelter);
         if(id>=4.) needles*=vec3(.88,.92,.96);
-        radiance=mix(vec3(1.),needles,smoothstep(35.,130.,dist));
-      } else {
-        // The weathered bole has no chlorophyll tint.
-        tint=vec3(instanceColor.b);
+        tint*=mix(vec3(1.),needles,smoothstep(35.,130.,dist));
       }
-      vColor.rgb=tint*clamp(.38+.69*offset.y/h,.38,1.07)*radiance;
+      leafTint=tint;
+      vColor.rgb=vec3(clamp(.38+.69*offset.y/h,.38,1.07));
       ${shade ? `
       vec2 canopyCover=textureLod(treeShade,root.xz/${shadeSpan}.,0.).rg;
       float standShade=mix(canopyCover.g,canopyCover.r,.35);
@@ -247,19 +258,43 @@ export function crownsMaterial(
       )
     shader.fragmentShader =
       vars +
-      crownUV + crownSampling + 'uniform vec3 sun;\n' +
+      crownUV + crownSampling + 'uniform vec3 sun; uniform sampler2D crownRelief;\n' + leafNoise +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
         `
-      vec4 sampleColor=vec4(0.);
-      if(weights.x>0.) sampleColor+=crown(map,vMapUv)*weights.x;
-      if(weights.y>0.) sampleColor+=crown(map,secondUV)*weights.y;
+      vec4 sampleColor=vec4(0.), surface=vec4(0.), texel;
+      float covered=0.;
+      // Shape comes from the nearest projections alone. A neighbour fades
+      // in continuously once it carries a real share of the crown.
+      vec3 share=max(vec3(0.),weights-.3);
+      share/=max(.0001,dot(share,vec3(1.)));
+      if(weights.x>0.) {
+        texel=crown(map,vMapUv);
+        sampleColor+=texel*weights.x;
+        if(share.x>0.) {
+          surface+=crown(crownRelief,vMapUv)*share.x;
+          covered+=texel.a*share.x;
+        }
+      }
+      if(weights.y>0.) {
+        texel=crown(map,secondUV);
+        sampleColor+=texel*weights.y;
+        if(share.y>0.) {
+          surface+=crown(crownRelief,secondUV)*share.y;
+          covered+=texel.a*share.y;
+        }
+      }
       if(weights.z>0.) {
         vec2 top=vec2(above.x,1.-above.y);
         vec2 rim=abs(top-.5);
         float mask=1.-smoothstep(.46,.5,max(rim.x,rim.y));
         vec2 uv=crownUV(above.z,${topRow}.,clamp(top,0.,1.),${crownWidth}.);
-        sampleColor+=crown(map,uv)*(weights.z*mask);
+        texel=crown(map,uv)*mask;
+        sampleColor+=texel*weights.z;
+        if(share.z>0.) {
+          surface+=crown(crownRelief,uv)*(share.z*mask);
+          covered+=texel.a*share.z;
+        }
       }
       // Restore dense interior coverage across blended projections, then
       // sharpen alpha-to-coverage with screen-space derivatives and drive
@@ -269,18 +304,28 @@ export function crownsMaterial(
       float isConifer=step(above.z,7.5);
       float baseCut=mix(.24,.34,isConifer);
       float cutoff=mix(baseCut,.94,1.-clamp(visibility,0.,1.));
+      // Close to, one atlas texel spans several pixels and its filtered
+      // edge turns smooth. Break it into leaf-sized notches and glints.
+      vec2 grain=vMapUv*vec2(textureSize(map,0));
+      float magnified=1.-smoothstep(.35,1.1,length(fwidth(grain)));
+      if(magnified>0.) {
+        float leaves=leafNoise(grain*1.7)*.62+leafNoise(grain*3.9+7.3)*.38-.5;
+        rawAlpha+=leaves*magnified*1.5*rawAlpha*(1.15-rawAlpha);
+        sampleColor.rgb*=1.+leaves*magnified*1.1;
+      }
       float width=max(fwidth(rawAlpha),mix(.09,.0001,isConifer));
       float coverage=clamp((rawAlpha-cutoff)/width+.5,0.,1.);
       if(visibility<.03 || coverage<.05) discard;
       diffuseColor*=vec4(sampleColor.rgb/max(.23,sampleColor.a),coverage);
-      if(above.z<7.5) {
-        // Cool skylight inside the crown, a broad wrap at the sunward
-        // rim and less directional contrast under a thick cloud deck.
-        float incidence=dot(normalize(needleNormal),sun);
-        float beam=smoothstep(-.27,.89,incidence);
-        vec3 daylight=mix(vec3(.44,.57,.74),vec3(1.26,1.20,1.04),beam);
-        diffuseColor.rgb*=mix(vec3(.92,.98,1.),daylight,wxSolar);
-      }
+      surface/=max(.02,covered);
+      // Leaves carry the season and the tree's own hue. Bark carries neither.
+      diffuseColor.rgb*=mix(vec3(1.),leafTint,clamp(surface.a,0.,1.));
+      // Light the photographed branches where they stand in the world.
+      vec3 bough=surface.rgb*2.-1.;
+      bough.xz=bough.x*heading+bough.z*vec2(-heading.y,heading.x);
+      float beam=smoothstep(-.27,.89,dot(normalize(bough+vec3(0.,.0001,0.)),sun));
+      vec3 daylight=mix(vec3(.44,.55,.70),vec3(1.38,1.30,1.12),beam);
+      diffuseColor.rgb*=mix(vec3(.92,.98,1.),daylight,wxSolar);
     `,
       )
   }
@@ -506,11 +551,15 @@ export function branchMaterial(
   return mat
 }
 
-export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, wind = new T.Vector3(), highDetail = false) {
+export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, wind = new T.Vector3(), highDetail = false, renderer?: T.WebGLRenderer) {
   const breeze = new T.Vector2(), previousBreeze = new T.Vector2()
   const time = { value: 0 }, previousTime = { value: 0 }
   const stands = populate(surface, obstacles)
-  const { models, branches, crowns, detail } = treeModels(highDetail)
+  const { models, branches, detail } = treeModels()
+  // Tests build the stand without a GPU.
+  const crowns = renderer
+    ? bakeCrowns(renderer, models, detail.map, highDetail)
+    : { color: new T.Texture(), relief: new T.Texture() }
   const cards = crownGeometry()
   const crownShade: T.IUniform<T.Texture | null> = { value: null }
   const far = crownsMaterial(crowns, time, previousTime, breeze, previousBreeze, crownShade)

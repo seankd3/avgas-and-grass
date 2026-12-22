@@ -9,22 +9,7 @@ const any = (): unknown =>
     apply: () => any(),
     set: () => true,
   })
-// Record the source bounds of each canvas copied into the packed atlas.
-type Canvas = { width: number; height: number; copies: number[][] }
-function createElement() {
-  const canvas = {
-    width: 0, height: 0, copies: [] as number[][],
-    getContext(): unknown {
-      return new Proxy({
-        canvas,
-        drawImage(source: Canvas, ...args: number[]) {
-          if (args.length === 2) canvas.copies.push([...args, source.width, source.height])
-        },
-      }, { get: (target, p) => Reflect.get(target, p) ?? any() })
-    },
-  }
-  return canvas
-}
+const createElement = () => ({ width: 0, height: 0, getContext: any })
 afterEach(() => vi.unstubAllGlobals())
 
 // Measured on the art04 base: triangles per prototype, and the widest
@@ -34,27 +19,27 @@ const envelope = [0.527, 0.527, 0.527, 0.527, 0.515, 0.515, 0.515, 0.515, 0.659,
 // Balsam poplar and both snags keep their exact geometry.
 const unchanged: Record<number, number> = { 11: 92770105, 14: 276824058, 15: 719415342 }
 
-it.each([1, 2])('packs isolated views and preserves the mesh budget at %d×', async scale => {
-  vi.stubGlobal('document', { createElement })
-  const { species, treeModels } = await import('../boughs')
-  const { models, crowns } = treeModels(scale === 2)
-  const atlas = crowns.image as unknown as Canvas
-  expect([atlas.width, atlas.height]).toEqual([1792 * scale, 1152 * scale])
-  expect(crowns.generateMipmaps && crowns.premultiplyAlpha).toBe(true)
+it('packs isolated crown views on mip-safe boundaries', async () => {
+  const { crownCells } = await import('./crownBake')
+  const { atlasHeight, atlasWidth } = await import('../crowns')
+  expect([atlasWidth, atlasHeight]).toEqual([1792, 1152])
   // At the last sampled mip each side view fills 6×12 texels, with
   // one texel between neighbours. A rotated top has its own square.
-  const block = 16 * scale
-  expect(atlas.copies).toHaveLength(16 * 6)
+  const cells = crownCells(16)
+  expect(cells).toHaveLength(16 * 6)
   for (let id = 0; id < 16; id++) {
-    const cells = atlas.copies.filter(([x]) => Math.floor(x / block / 7) === id)
-      .map(rect => rect.map(n => n / block))
-      .sort((a, b) => a[1] - b[1])
     const x = id * 7 + .5
-    expect(cells).toEqual([
+    expect(cells.filter(cell => cell.id === id).map(({ rect }) => rect.map(n => n / 16))).toEqual([
       ...[0, 13, 26, 39].map(y => [x, y + .5, 6, 12]),
       [x, 52.5, 6, 6], [x, 59.5, 6, 12],
     ])
   }
+})
+
+it('preserves the mesh budget and each silhouette envelope', async () => {
+  vi.stubGlobal('document', { createElement })
+  const { species, treeModels } = await import('../boughs')
+  const { models } = treeModels()
   expect(models).toHaveLength(16)
   models.forEach((g, id) => {
     expect(g.index!.count / 3).toBeLessThanOrEqual(triangles[id])

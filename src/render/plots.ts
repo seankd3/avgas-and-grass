@@ -1,18 +1,28 @@
 // Fixed-size, direct-mapped cache for the square of procedural 8 m plots
 // around the camera. The same seed always yields the same world transforms.
 // A one-cell move replaces a strip, never the entire understory.
-export function plotCache<T>(radius: number, build: (x: number, z: number) => T) {
+// Returns whether every plot was ready. A budget spreads the first fill of a
+// wide field over several calls instead of stalling the frame that needs it.
+export function plotCache<T>(radius: number, build: (x: number, z: number) => T, budget = Infinity) {
   const width = radius * 2 + 1
   const slots: { x: number; z: number; value: T }[] = []
   const wrap = (i: number) => ((i % width) + width) % width
   return (x: number, z: number, visit: (value: T) => void) => {
+    let left = budget, complete = true
     for (let i = x - radius; i <= x + radius; i++)
       for (let j = z - radius; j <= z + radius; j++) {
         const slot = wrap(i) * width + wrap(j)
         const old = slots[slot]
-        if (!old || old.x !== i || old.z !== j) slots[slot] = { x: i, z: j, value: build(i, j) }
+        if (!old || old.x !== i || old.z !== j) {
+          if (left-- <= 0) {
+            complete = false
+            continue
+          }
+          slots[slot] = { x: i, z: j, value: build(i, j) }
+        }
         visit(slots[slot].value)
       }
+    return complete
   }
 }
 

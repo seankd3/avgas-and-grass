@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { random } from '../land'
-import { closeAtlas, needles, scarRect, shrub, tile, tuft } from './flora/atlas'
+import { closeAtlas, needles, plantSheet, scarRect, shrub, tile, tuft } from './flora/atlas'
 import { treeForm } from './flora/treeForm'
 
 // Each row is a family of silhouettes. Width is crown diameter / height.
@@ -21,7 +21,7 @@ function sheet(width: number, height: number) {
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
-  return canvas.getContext('2d')!
+  return plantSheet(canvas)
 }
 
 function line(c: Context, x: number, y: number, u: number, v: number, w: number, color: string) {
@@ -268,7 +268,7 @@ function prototype(kind: Kind, id: number) {
         new V(...points[i]),
         radii[i - 1],
         radii[i],
-        i <= dark ? bark : spruce && i > 2 ? bole.clone().multiplyScalar(i > 3 ? 0.42 : 0.68) : bole,
+        i <= dark ? bark : spruce && i > 2 ? bole.clone().multiplyScalar(i > 3 ? 0.62 : 0.8) : bole,
         sides,
         skin,
       )
@@ -336,7 +336,7 @@ function prototype(kind: Kind, id: number) {
     const across = new V(-radial.z, 0, radial.x)
     const normal = new V(radial.x, 0.57 + t * 0.55, radial.z).normalize()
     const fork = start.clone().lerp(end, spruce ? 0.54 : 0.43)
-    const color = new T.Color().setScalar(shade * (spruce ? 0.73 : 0.81))
+    const color = new T.Color().setScalar(shade * (spruce ? 0.98 : 0.88))
     // Broken shelves: more upper fans than lower ones hold a pale upper
     // face. Inner needles and drooping tips stay dark under every fan.
     const shelf = spruce && shelves() < 0.28 + 0.62 * t

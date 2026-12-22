@@ -424,11 +424,16 @@ function cushion(c: Pen, rng: Dice, id: number) {
   }
 }
 
+// Every plant in the valley is painted from these sheets. Chrome keeps 2D
+// canvases in GPU memory and can hand back a blank one when the card runs
+// short, which strips the leaves off the whole forest. Draw them in main memory.
+export const plantSheet = (canvas: HTMLCanvasElement) => canvas.getContext('2d', { willReadFrequently: true })!
+
 export function closeAtlas() {
   const canvas = document.createElement('canvas')
   const size = 1536
   canvas.width = canvas.height = size
-  const c = canvas.getContext('2d')!
+  const c = plantSheet(canvas)
   for (const id of Object.values(tile)) {
     const rng = random(656 + id)
     c.save()

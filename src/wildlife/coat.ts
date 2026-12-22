@@ -311,7 +311,9 @@ export function underfur(texture: T.DataTexture, motion: T.Vector4) {
           `
         #include <normal_fragment_begin>
         // Both sides of a hair use the outward skin normal.
-        normal = normalize(vNormal);
+        // Opposing normals cancel inside a thin joint. Keep that finite, or a
+        // single pixel turns into a glowing speck once bloom spreads it.
+        normal = vNormal*inversesqrt(max(1.e-6,dot(vNormal,vNormal)));
       `,
         )
         .replace(

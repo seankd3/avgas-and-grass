@@ -5,7 +5,7 @@ import { skyRadiance } from './scattering'
 import { environment } from './environment'
 
 // Display key relative to the original meter (a sunlit 18% card reads about
-// 130 in 8-bit sRGB at clear 14:00), and the share of a deck's or fog's loss
+// 130 in 8-bit sRGB at clear 14:00 when the key is 0.86), and the share of a deck's or fog's loss
 // that exposure wins back, in log terms.
 const key = 1.02, recovery = 0.84
 
@@ -93,9 +93,9 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     // Starlight, airglow and the aurora. Enough for dark-adapted eyes to
     // find the runway edge and the treeline without the landing light.
     const night = smooth(-.1, -.26, y) * (1 + .8 * clock.aurora)
-    light.r += 0.0042 * night
-    light.g += 0.0066 * night
-    light.b += 0.0098 * night
+    light.r += 0.0064 * night
+    light.g += 0.0101 * night
+    light.b += 0.0150 * night
     light.multiplyScalar(gain.value)
     const warm = smooth(-0.12, 0, y) * smooth(0.34, 0.02, y)
     light.r += 0.32 * warm

@@ -24,6 +24,15 @@ On a heavily loaded machine, set `GG_CAPTURE_TIMEOUT_MS=480000` to allow more ti
 - Compare G-cub, G-hangar and E-ramp for scale and contact shadows. Check instrument labels through clear glass and rain. Repeat with the battery and lights switched on at night.
 - Fly a route and turn the camera. Still frames miss shimmer, streaming pauses, control response and temporal smearing. Use the alternating benchmark on an idle GPU before drawing performance conclusions from short samples.
 
+## Distant trees
+
+`src/env/flora/crownBake.ts` photographs the walking-distance tree meshes into the crown atlas while the world loads. Change a tree in `treeForm.ts` or `boughs.ts` and its distant card follows. There is no second drawing to keep in step. The bake writes colour with the shade inside the crown, plus a surface direction and a leaf mask, so `crownsMaterial` can light each branch from the live sun and keep the season's tint off the bark.
+
+- Walk from 45 m to 20 m at G-trees. The card and the mesh cross over between 42 and 24 m. Watch for a jump in brightness or outline.
+- Bare black trunks everywhere mean the leaf sheet reached the GPU blank. The plant sheets are drawn in main memory to prevent this.
+- Close-ups of the dog, large animals, hangar, night cockpit and workshop come from `node tools/capture/portraits.mjs --url URL --out DIR`.
+- The capture tools stop if Chrome falls back to software rendering. Set `ANGLE` to `gl`, `gl-egl` or `vulkan` to match the machine.
+
 ## Terrain compatibility
 
 The survey includes a revised gorge erosion pass. Keep the baked region and its generator together. The flight model, walking controller and terrain renderer all sample the same revised surface. Existing player-built sites on former terraces may now sit at a different height. Test a copy of a relevant save before relying on those sites. No migration is performed.

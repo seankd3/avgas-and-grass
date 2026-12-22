@@ -115,10 +115,12 @@ function subjectMaterial(map: T.Texture) {
         vec3 n=normalize(vNormal);
         if(dot(plane,n)<0.) plane=-plane;
         vec3 facet=normalize(n+plane*(leaf>.5 ? .55 : 0.));
-        float shade=leaf>.5 ? mix(.5,1.22,open)*(.82+.2*facet.y) :
-          // Needles hide the upper bole of a spruce from every side.
-          conifer ? mix(.8,.55,smoothstep(.05,.3,vPoint.y)) : .8;
-        albedo=vec4(texel.rgb*vColor*shade,1.);
+        float shade=leaf>.5 ? mix(.5,conifer ? 1.04 : 1.22,open)*(.82+.2*facet.y) : .8;
+        vec3 tone=texel.rgb*vColor;
+        // Needles crowd the upper bole of a spruce from every side. Drawn as
+        // bark it reads from afar as a pole nailed to the front of the crown.
+        if(conifer && leaf<.5) tone=mix(tone,vec3(.030,.043,.024),smoothstep(.07,.26,vPoint.y));
+        albedo=vec4(tone*shade,1.);
         relief=vec4(facet*.5+.5,leaf);
       }
     `,

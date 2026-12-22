@@ -153,8 +153,12 @@ export const cumulus = `
       if(density<=0.) continue;
       // Erode with the volume itself. A flat field drags every notch down
       // through the whole cloud and draws vertical streaks along its sides.
-      float fringe=billows(q.xzy*1.83+vec3(.41,.13,.77),clamp(lod+.6,0.,4.));
-      density-=.21*max(0.,.62-fringe);
+      // The dense heart is opaque either way, so only pay for the lookup outside.
+      float shell=1.-smoothstep(.16,.3,density);
+      if(shell>0.){
+        float fringe=billows(q.xzy*1.83+vec3(.41,.13,.77),clamp(lod+.6,0.,4.));
+        density-=.21*shell*max(0.,.62-fringe);
+      }
       density*=smoothstep(0.,mix(.11,.035,core),h)*(1.-smoothstep(mix(.58,.8,core),1.,h));
       if(density>0.){
         // Probe the same two shape octaves along the light path. A thin

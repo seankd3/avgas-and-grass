@@ -433,7 +433,7 @@ export function branchMaterial(
       barkHeight = offset.y;
       if(flex<0.) vColor.rgb = color.rgb;
       if(flex>0.) vColor.rgb *= vec3(.91,1.09,1.14);
-      if(flex==0.) vColor.rgb *= mix(vec3(.72,.83,1.06),vec3(1.),smoothstep(.08,.36,reach));
+      if(flex==0.) vColor.rgb *= 1.22*mix(vec3(.72,.83,1.06),vec3(1.),smoothstep(.08,.36,reach));
       if(flex>0.5) {
         float flutter = sin(13.*wind + phase + dot(offset,vec3(5.,9.,7.)));
         transformed.z += flutter*.009;

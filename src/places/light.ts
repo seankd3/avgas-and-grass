@@ -199,6 +199,12 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.066,.081,.023)*(.4+chips.b),moss*.88);
     }else{
       float corrosion=smoothstep(.61,.81,stain+.13*(chips.g-.5));
+      if(coat==${f.tin} || coat==${f.paint}){
+        // Decades of sun chalk the enamel in long, uneven drifts.
+        float chalk=smoothstep(.34,.74,.6*grit.b+.4*grit.r)*(1.-damp);
+        float lum=dot(diffuseColor.rgb,vec3(.3,.59,.11));
+        diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(lum),diffuseColor.rgb,.72)*1.42+.012,chalk*.85);
+      }
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.23,.064,.017)*(.31+chips.b),corrosion*.87);
       if(coat==${f.tin} && abs(face.y)<.3){
         // Washer centres in the baked 512px sheet: (24,24), repeated
@@ -238,11 +244,19 @@ float night=afterDark;
 #ifdef USE_MAP
   if(coat==${f.glass} || coat==${f.curtain} || coat==${f.bayGlass}){
     vec3 ray=normalize(sight), r=reflect(ray,face);
+    // Hand-set panes never sit quite flat. Each one tips its reflection.
+    vec2 lay=texture2D(wear,vec2(pos.x+pos.z,pos.y)*.23).rg-.5;
+    r=normalize(r+vec3(lay.x,lay.y*.6,-lay.x)*.13);
     float fresnel=pow(1.-abs(dot(ray,face)),4.);
     float h=max(0.,r.y);
     vec3 sky=mix(skyTint*.52,skyTint*vec3(.046,.106,.21),1.-exp(-4.*h));
     vec2 uv=r.xz/(.23+h)*.38;
     sky+=skyTint*.18*smoothstep(.44,.67,texture2D(wear,uv).r);
+    #ifdef WX_SKY_TABLE
+      // Mirror the sky that is actually overhead, at its real brightness.
+      sky=skyScatter(normalize(vec3(r.x,max(r.y,.015),r.z)))*gain;
+      sky=mix(sky,skyTint*.62,(.25+.5*wxDeck.z)*smoothstep(.40,.62,texture2D(wear,uv*.6).r));
+    #endif
     #if NUM_DIR_LIGHTS > 0
       vec3 sun=(vec4(directionalLights[0].direction,0.)*viewMatrix).xyz;
       sky+=directionalLights[0].color*.46*pow(max(0.,dot(r,sun)),64.);
@@ -308,6 +322,17 @@ float night=afterDark;
   }
 #endif
 vec3 bay=pos-bayOrigin;
+if(abs(face.y)<.5 && bay.y>-.2 && bay.y<12. && all(lessThan(abs(bay.xz),vec2(16.,20.)))){
+  // Sunlit gravel throws warm light up the walls outside. The last hand's
+  // width above the ground and the strip under the eaves stay dark.
+  bool outside=any(greaterThan(abs(bay.xz),vec2(9.3,11.2)));
+  float foot=1.-.55*exp(-max(0.,bay.y)*3.2);
+  if(outside){
+    outgoingLight+=diffuseColor.rgb*skyTint*day*vec3(.62,.50,.36)*exp(-max(0.,bay.y)*.42);
+    foot*=1.-.42*smoothstep(4.9,6.3,bay.y)*step(9.3,abs(bay.z))*step(abs(bay.x),9.6);
+  }
+  outgoingLight*=foot;
+}
 if(all(lessThan(abs(bay-vec3(0.,4.6,0.)),vec3(9.46,4.61,11.4)))){
   vec3 eye=cameraPosition-bayOrigin;
   float len=length(sight);

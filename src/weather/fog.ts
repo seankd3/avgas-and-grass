@@ -147,6 +147,7 @@ const sharedUniforms = /* glsl */ `
 // Lightweight aerial perspective, low-altitude mist/shower and snow scud for
 // opaque and foliage surfaces. Never compiles 3D cloud raymarching into surfaces.
 export const airSurface = /* glsl */ `
+  #define WX_SKY_TABLE 1
   uniform highp sampler3D wxVolume;
   ${sharedUniforms}
   ${scattering}

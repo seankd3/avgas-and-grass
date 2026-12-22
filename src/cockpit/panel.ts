@@ -99,6 +99,18 @@ function fascia() {
       c.fill()
     }
   }
+  // Every annual, a screwdriver slips. Bare metal shows round the fasteners.
+  for (const center of centers)
+    for (const s of [-1, 1]) for (const t of [-1, 1])
+      for (let i = 0; i < 9; i++) {
+        const a = rng() * Math.PI * 2, r = (0.0056 + rng() ** 2 * 0.007) * scale
+        c.save()
+        c.translate((center + s * screwOffset) * scale + Math.cos(a) * r, -t * screwOffset * scale + Math.sin(a) * r)
+        c.rotate(a + rng())
+        c.fillStyle = i % 3 ? '#a9a28f8c' : '#07060566'
+        c.fillRect(0, 0, 1 + rng() ** 2 * 7, 0.5 + rng() * 0.7)
+        c.restore()
+      }
   // Contact under the panel hardware stays in the fascia texture, even
   // when a few millimetres round a collar fit inside a single shadow texel.
   function contact(x: number, y: number, radius: number) {

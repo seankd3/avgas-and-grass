@@ -424,36 +424,35 @@ export function terrain(
                 // the close view before lifting the distant canopy into it.
                 canopy = cover * smoothstep(28.,148.,dist) * (.58+.41*forestLOD);
                 if(canopy>0.){
-                  vec4 tips = heathSurface && macroVis>0. ? lowHeath : textureGrad(crowns,tipsUV/215.,tipsDx,tipsDy);
-                  vec2 crownUV = tipsUV/215.;
-                  float parallaxW = canopy*smoothstep(140.,380.,dist)*(1.-smoothstep(2600.,5500.,dist));
+                  // Bend the repeat gently over whole stands. Faster warps shear
+                  // round crowns into fur.
+                  vec2 crownUV = (p+vec2(17.,-11.)*(broad.b-.5))/215.;
+                  vec2 crownDx = pDx/215., crownDy = pDy/215.;
+                  vec4 tips = heathSurface && macroVis>0. ? lowHeath : textureGrad(crowns,crownUV,crownDx,crownDy);
+                  float parallaxW = canopy*smoothstep(140.,380.,dist)*(1.-smoothstep(2100.,3600.,dist));
                   if(parallaxW>.01){
                     #ifdef WX_CLOUD_LIGHT
                       vec3 cView = -wxRay/max(dist,.001);
                     #else
                       vec3 cView = toEye/max(dist,.001);
                     #endif
-                    // Three-step top-down raymarch across a ~12 m spruce crown
-                    // slab so distant hillsides show real 3D spire parallax.
-                    vec2 topShift = (cView.xz/max(abs(cView.y),.35))*(12./215.)*parallaxW;
-                    vec4 s1 = textureGrad(crowns,crownUV+topShift*.82,tipsDx,tipsDy);
-                    if(s1.b>=.74){
-                      tips = s1;
-                      crownUV += topShift*.82;
-                    }else{
-                      vec4 s2 = textureGrad(crowns,crownUV+topShift*.52,tipsDx,tipsDy);
-                      if(s2.b>=.46){
-                        float f = clamp((s2.b-.46)/max((s2.b-.46)+(.74-s1.b),1e-4),0.,1.);
-                        tips = mix(s2,s1,f*.5);
-                        crownUV += topShift*mix(.52,.82,f*.5);
-                      }else{
-                        vec4 s3 = textureGrad(crowns,crownUV+topShift*.24,tipsDx,tipsDy);
-                        if(s3.b>=.22){
-                          float f = clamp((s3.b-.22)/max((s3.b-.22)+(.46-s2.b),1e-4),0.,1.);
-                          tips = mix(s3,s2,f*.5);
-                          crownUV += topShift*mix(.24,.52,f*.5);
-                        }
+                    // March the sightline down through a 14 m slab of crowns, so
+                    // each spire stands up, overlaps the next and hides its foot.
+                    vec2 topShift = (cView.xz/max(abs(cView.y),.30))*(14./215.)*parallaxW;
+                    float layers = dist<1300. ? 9. : 5.;
+                    vec4 above = vec4(.5,.5,0.,.43);
+                    float aboveH = 1.;
+                    for(float k=1.;k<=layers;k++){
+                      float h = 1.-k/(layers+.6);
+                      vec4 hit = textureGrad(crowns,crownUV+topShift*h,crownDx,crownDy);
+                      if(hit.b>=h){
+                        float f = clamp((hit.b-h)/max(hit.b-h+aboveH-above.b,1e-4),0.,1.);
+                        tips = mix(hit,above,f*.5);
+                        crownUV += topShift*mix(h,aboveH,f);
+                        break;
                       }
+                      above = hit;
+                      aboveH = h;
                     }
                   }
                   // Neighbouring tree height survives mip filtering. Low
@@ -470,7 +469,7 @@ export function terrain(
                   if(sunDir.y>.02 && dist<4800.){
                     // One directional sun-blocker tap casts crisp shadows across crowns and pockets.
                     float sunStep = clamp(.018/max(sunDir.y,.16),.012,.055);
-                    float sunBlock = textureGrad(crowns,crownUV+sunDir.xz*sunStep,tipsDx,tipsDy).b;
+                    float sunBlock = textureGrad(crowns,crownUV+sunDir.xz*sunStep,crownDx,crownDy).b;
                     float castShade = smoothstep(.06,.34,sunBlock-tips.b-.35*sunDir.y)*(1.-smoothstep(2600.,4800.,dist));
                     crownShade = max(crownShade,.88*castShade);
                   }
@@ -479,7 +478,7 @@ export function terrain(
                   // benches. Group the surveyed hardwood share into stands
                   // without planting autumn colour on pure conifer slopes.
                   float vigour = smoothstep(.17,.79,.63*rough.b+.37*broad.b+.36*(clump.a-.43)-.16*draw);
-                  vec3 spruce = mix(vec3(.021,.046,.036),vec3(.091,.136,.057),vigour);
+                  vec3 spruce = mix(vec3(.019,.043,.033),vec3(.098,.142,.055),vigour);
                   vec3 gold = mix(vec3(.193,.091,.019),vec3(.338,.224,.045),vigour);
                   float hardwood = max(0.,species.x);
                   float standBias = 2.25*(clump.a-.43)+1.15*(rough.b-.5);
@@ -487,7 +486,7 @@ export function terrain(
                   vec3 tree = mix(spruce,gold,leaf*.78);
                   vec3 scrub = mix(vec3(.144,.145,.038),vec3(.091,.095,.032),smoothstep(15.,36.,toe));
                   tree = mix(tree,scrub,brush);
-                  tree *= (.31+1.23*height)*(1.-.49*pocket);
+                  tree *= (.13+1.62*height)*(1.-.56*pocket);
                   crown = tree;
                   crownWeight = canopy;
                   moss = mix(moss,tree,canopy);

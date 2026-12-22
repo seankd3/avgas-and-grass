@@ -33,6 +33,10 @@ On a heavily loaded machine, set `GG_CAPTURE_TIMEOUT_MS=480000` to allow more ti
 - Close-ups of the dog, large animals, hangar, night cockpit and workshop come from `node tools/capture/portraits.mjs --url URL --out DIR`.
 - The capture tools stop if Chrome falls back to software rendering. Set `ANGLE` to `gl`, `gl-egl` or `vulkan` to match the machine.
 
+## Before trusting a high-resolution timing
+
+Chrome can grant a smaller drawing buffer than the canvas asks for. On the RTX 2060 SUPER desktop a 3456 × 2160 page gets 1728 × 1080. `sizeDrawingBuffer` then draws at the granted size. Compare `gl.drawingBufferWidth` in both builds before comparing their GPU times.
+
 ## Terrain compatibility
 
 The survey includes a revised gorge erosion pass. Keep the baked region and its generator together. The flight model, walking controller and terrain renderer all sample the same revised surface. Existing player-built sites on former terraces may now sit at a different height. Test a copy of a relevant save before relying on those sites. No migration is performed.

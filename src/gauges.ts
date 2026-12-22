@@ -186,10 +186,29 @@ function faces() {
       print('+', 62, 18, 34)
       print('AMPERES', 0, 38, 22, 150)
     }
+    // The deep bezel keeps skylight off the rim of every face.
+    const well = c.createRadialGradient(0, 5, 78, 0, 0, 128)
+    well.addColorStop(0, '#00000000')
+    well.addColorStop(0.7, '#00000038')
+    well.addColorStop(1, '#000000a8')
+    c.fillStyle = well
+    c.fillRect(-128, -128, 256, 256)
     c.restore()
   }
   return texture(c)
 }
+// A pressed instrument glass is slightly domed, so window light slides across
+// it as the head moves instead of switching the whole cover on and off.
+function cover(radius: number, segments: number) {
+  const g = new T.CircleGeometry(radius, segments)
+  const { position, normal } = g.attributes
+  for (let i = 0; i < position.count; i++) {
+    const n = new T.Vector3((position.getX(i) / radius) * 0.42, (position.getY(i) / radius) * 0.42, 1).normalize()
+    normal.setXYZ(i, n.x, n.y, n.z)
+  }
+  return g
+}
+
 export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
   const map = faces()
   const sheet = new T.MeshStandardMaterial({
@@ -205,8 +224,8 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
   const glass = new T.MeshStandardMaterial({
     name: 'Instrument cover',
     envMap: m.metal.envMap,
-    envMapIntensity: 0.65,
-    roughness: 0.14,
+    envMapIntensity: 0.95,
+    roughness: 0.09,
     transparent: true,
     opacity: 0.31,
     depthWrite: false,
@@ -222,7 +241,7 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
     for (let k = 0; k < uv.count; k++)
       uv.setXY(k, (uv.getX(k) + (i % 3)) / 3, (uv.getY(k) + 1 - Math.floor(i / 3)) / 2)
     mesh(fixed, face, sheet, x, 0, 0.0065)
-    mesh(fixed, new T.CircleGeometry(0.046, 48), glass, x, 0, 0.013)
+    mesh(fixed, cover(0.046, 48), glass, x, 0, 0.013)
     rod(fixed, m.rim, [x, 0, 0.007], [x, 0, 0.013], 0.0055, 0.005, 16)
     rod(fixed, m.metal, [x, 0, 0.013], [x, 0, 0.014], 0.002)
     if (i === 1 || i === 3) {
@@ -230,6 +249,10 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
       rod(fixed, m.metal, [x - 0.039, -0.036, 0.026], [x - 0.039, -0.036, 0.027], 0.004)
     }
   }
+  // Each hand drops a thin shadow on its face, down and right of the windshield
+  // light. The faces are black, so it can stay opaque and join the panel's batch.
+  const shade = m.seal
+  const shadows: [T.Mesh, T.Mesh][] = []
   function hand(index: number, short = false) {
     // Flat, counterbalanced hands with fine tips that leave the scale visible.
     const w = short ? 0.0034 : 0.0017,
@@ -245,7 +268,11 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
       [-0.0013, 0],
     ]
     const g = new T.ShapeGeometry(new T.Shape(profile.map(([x, y]) => new T.Vector2(x, y))))
-    return mesh(panel, g, enamel, centers[index], 0, short ? 0.008 : 0.01)
+    const needle = mesh(panel, g, enamel, centers[index], 0, short ? 0.008 : 0.01)
+    const cast = mesh(panel, g.clone(), shade, centers[index] + 0.0011, -0.0017, 0.0071)
+    cast.castShadow = false
+    shadows.push([needle, cast])
+    return needle
   }
   const airspeed = hand(0),
     altitude = hand(1),
@@ -297,7 +324,7 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
     y,
     0.008,
   )
-  mesh(fixed, new T.CircleGeometry(0.036, 36), glass, 0, y, 0.013)
+  mesh(fixed, cover(0.036, 36), glass, 0, y, 0.013)
   for (const s of [-1, 1]) {
     box(fixed, orange, s * 0.018, y, 0.011, 0.02, 0.0025, 0.001)
     box(fixed, orange, s * 0.009, y - 0.002, 0.011, 0.002, 0.006, 0.001)
@@ -311,7 +338,7 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
   const dialUv = dial.getAttribute('uv')
   for (let k = 0; k < dialUv.count; k++) dialUv.setXY(k, (dialUv.getX(k) + 2) / 3, dialUv.getY(k) / 2)
   mesh(fixed, dial, sheet, ax, ay, 0.0055)
-  mesh(fixed, new T.CircleGeometry(0.0245, 32), glass, ax, ay, 0.011)
+  mesh(fixed, cover(0.0245, 32), glass, ax, ay, 0.011)
   const needle = new T.CylinderGeometry(0.0005, 0.0016, 0.026, 6)
   needle.translate(0, 0.008, 0)
   const ammeter = mesh(panel, needle, enamel, ax, ay, 0.008)
@@ -329,6 +356,7 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
     temp.rotation.z = -n.oilTemp
     pressure.rotation.z = -n.oilPressure
     ammeter.rotation.z = -n.ammeter
+    for (const [needle, cast] of shadows) cast.rotation.z = needle.rotation.z
     trim.position.y = -0.008 + 0.028 * trimPosition
   }
 }

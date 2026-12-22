@@ -164,6 +164,10 @@ function enamel(m: Finishes, starboard: boolean) {
   paint.normalScale = new T.Vector2(1, 1)
   paint.roughness = 0.58
   paint.metalness = 0.08
+  // From the seat the top sheet is seen almost edge-on. At full strength the
+  // bright horizon in the reflection map bleaches the yellow to cream.
+  paint.specularIntensity = 0.3
+  paint.clearcoat = 0.3
   paint.shadowSide = T.BackSide
   return paint
 }

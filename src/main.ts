@@ -1,3 +1,4 @@
+import { sizeDrawingBuffer } from './render/drawingBuffer'
 import { discoveryNear } from './wilderness/sites'
 import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
@@ -576,7 +577,7 @@ function adaptResolution(dt: number) {
 }
 function resize() {
   frozen = false
-  renderer.setDrawingBufferSize(innerWidth, innerHeight, devicePixelRatio)
+  sizeDrawingBuffer(renderer, innerWidth, innerHeight, devicePixelRatio)
   pipeline.resize(scale)
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()

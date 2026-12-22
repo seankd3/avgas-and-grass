@@ -55,7 +55,8 @@ it('cuts a continuous gorge through the headwall east of Needle Pass', () => {
   }
   expect(steepest / 10).toBeLessThan(60)
   expect(flat / edges).toBeLessThan(.05)
-  expect(summit / 10).toBeGreaterThan(1800)
+  // The recarved crest stands about 100 m lower, still 850 m above the strip.
+  expect(summit / 10).toBeGreaterThan(1700)
 })
 
 it('drains every baked cell downhill through flats and lakes to tide or a map edge', () => {

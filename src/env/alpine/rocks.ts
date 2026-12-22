@@ -3,7 +3,7 @@ import { altitude, barren, clamp, noise, random, smooth } from '../../land'
 import { ecology } from '../../worldsim'
 import { rockDetailLib, type PbrTerrain } from '../pbrTerrain'
 import { clearFootprint } from './footprint'
-import { fracturedRock, shapes } from './fracture'
+import { fracturedRock, seatOf, shapes } from './fracture'
 
 // Broken rock lying on the high slopes, from fist-sized scree to boulders
 // taller than the pilot. Each one is an instance of a few fractured shapes,
@@ -54,9 +54,7 @@ export function rockPlot(i: number, j: number, fine: boolean): Rock[] {
     normal.set(-dx * inv, inv, -dz * inv)
     tilt.setFromUnitVectors(y1, normal).slerp(quaternion.identity(), 0.25)
     quaternion.setFromEuler(euler.set((lean - 0.5) * 0.7, yaw, (tint - 0.5) * 0.7)).premultiply(tilt)
-    // Settle a third of the rock into the ground, on its downhill side too.
-    const low = Math.min(y, altitude(x - dx * inv * size, z - dz * inv * size), altitude(x + size * 0.6, z), altitude(x, z + size * 0.6))
-    const seat = Math.max(low, y - 0.55 * size) + 0.12 * size
+    const seat = seatOf(x, z, size)
     const matrix = new T.Matrix4().compose(
       new T.Vector3(x, seat, z), quaternion, new T.Vector3(size, size * (0.8 + 0.4 * lean), size))
     rocks.push({ x, y: seat, z, size, shape, matrix, tint })

@@ -58,6 +58,16 @@ function template(shape: number, detail: number) {
   return g
 }
 
+// Height of a rock's centre. The lowest ground around its rim decides, so
+// the downhill side never shows daylight.
+export function seatOf(x: number, z: number, radius: number) {
+  const y = altitude(x, z)
+  let low = y
+  for (let k = 0; k < 8; k++)
+    low = Math.min(low, altitude(x + 0.8 * radius * Math.cos(k * 0.7854), z + 0.8 * radius * Math.sin(k * 0.7854)))
+  return Math.max(low, y - 1.1 * radius) + 0.08 * radius
+}
+
 export function brokenStone(out: Sink, rng: () => number, x: number, z: number, radius: number) {
   const g = template(Math.floor(rng() * shapes), radius < 0.5 ? 1 : 2)
   const yaw = rng() * 6.2832, squat = 0.8 + 0.35 * rng(), warm = rng(), value = 0.8 + 0.5 * rng()
@@ -65,10 +75,7 @@ export function brokenStone(out: Sink, rng: () => number, x: number, z: number, 
   if (out.fits && !out.fits(p.count, index.count / 3)) return 0
   if (!clearFootprint(x, z, radius) || !dryVertex(x, z)) return 0
   const c = Math.cos(yaw), s = Math.sin(yaw)
-  let low = altitude(x, z)
-  for (let k = 0; k < 4; k++)
-    low = Math.min(low, altitude(x + 0.7 * radius * Math.cos(k * 1.5708 + yaw), z + 0.7 * radius * Math.sin(k * 1.5708 + yaw)))
-  const seat = Math.max(low, altitude(x, z) - 0.55 * radius) + 0.14 * radius
+  const seat = seatOf(x, z, radius)
   out.color.setRGB(0.19 + 0.05 * warm, 0.183 + 0.02 * warm, 0.176 - 0.012 * warm)
   let first = -1
   for (let i = 0; i < p.count; i++) {

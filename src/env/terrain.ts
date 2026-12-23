@@ -358,7 +358,7 @@ export function terrain(
                 vec4 mNormS = textureGrad(pbrNormal,vec3(mUv,3.),pDx/165.,pDy/165.);
                 mN = vec2(mNormS.r-.461,.477-mNormS.g)*2.8;
               }
-              float openGround = 1.-smoothstep(.52,.82,land.z)*smoothstep(65.,150.,dist);
+              float openGround = 1.-smoothstep(.52,.82,land.z)*smoothstep(240.,620.,dist);
               float nearVis = (1.-smoothstep(100.,260.,dist))*openGround;
               if(nearVis>0.){
                 vec2 gNorm = vec2(0.);
@@ -431,6 +431,25 @@ export function terrain(
               litter *= 1.+macroVis*smoothstep(55.,250.,dist)*(1.75*(lowHeath.b-.18)-.45*(lowHeath.a-.43));
               moss = mix(moss,scrub*litter,regrowth);
             }
+            // From the air the floor of a wood is blueberry, moss, dead grass and
+            // litter in clumps a metre or so across. The crown map at bush
+            // scale gives them rounded tops, shaded feet and their own relief.
+            float scrubby = smoothstep(16.,48.,dist)*(1.-smoothstep(420.,900.,dist))*(1.-wet);
+            if(scrubby>0.){
+              vec2 lean = vec2(5.,-3.)*(grain.b-.5);
+              vec4 bush = textureGrad(crowns,(mat2(.6,.8,-.8,.6)*p+lean)/38.,
+                (mat2(.6,.8,-.8,.6)*pDx)/38.,(mat2(.6,.8,-.8,.6)*pDy)/38.);
+              float kindOf = rough.b+.55*(grain.b-.5)+.35*(bush.a-.43);
+              vec3 leafy = mix(vec3(.052,.074,.026),vec3(.128,.118,.042),smoothstep(.40,.62,kindOf));
+              leafy = mix(leafy,vec3(.132,.058,.030),smoothstep(.60,.78,kindOf+.12*heath));
+              leafy = mix(leafy,vec3(.038,.050,.024),smoothstep(.42,.22,kindOf));
+              float tuft = smoothstep(.02,.42,bush.b);
+              vec3 floorTone = mix(vec3(.066,.050,.031),moss,.4);
+              vec3 scene = mix(floorTone,leafy*(.86+1.5*bush.b),tuft);
+              float share = scrubby*(.46+.34*smoothstep(.1,.6,land.z))*(1.-lichen)*smoothstep(.72,.9,slope);
+              moss = mix(moss,scene*mix(vec3(1.),groundMod,.5),share);
+              groundPbrNorm += ((bush.rg-.5)*mat2(.6,.8,-.8,.6))*(1.5*share);
+            }
             // Low spruce and riparian brush fill the gaps between the upright
             // cards. Rise into the sunlit crown layer as their coverage recedes.
             if(land.z>0. || species.y>0.){
@@ -451,7 +470,7 @@ export function terrain(
                 moss *= 1.-cover*(.34+.42*clump.a);
                 // Let the actual tree crowns and their ground shadows carry
                 // the close view before lifting the distant canopy into it.
-                canopy = cover * smoothstep(28.,148.,dist) * (.58+.41*forestLOD);
+                canopy = cover * smoothstep(130.,520.,dist) * (.58+.41*forestLOD);
                 if(canopy>0.){
                   // Bend the repeat gently over whole stands. Faster warps shear
                   // round crowns into fur.

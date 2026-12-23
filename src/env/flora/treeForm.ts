@@ -21,9 +21,8 @@ export type Bough = {
   bare: boolean
   cone: boolean
 }
-// Bark detail on a stem surface: a peeling strip or a dark branch scar.
-// Scars carry their half width and half height in prototype units.
-export type Mark = { at: Point; out: Point; size: number; tall: number; scar: boolean }
+// A peeling strip of bark on a stem surface.
+export type Mark = { at: Point; out: Point; size: number }
 export type Form = { limbs: Limb[]; boughs: Bough[]; marks: Mark[] }
 
 const tau = Math.PI * 2
@@ -138,10 +137,10 @@ function spruceBow(rng: () => number) {
 // overtopped by neighbours. Keep all four inside the same collision
 // envelope. Redistribute the same ninety shoots instead of adding cards.
 const whiteCrowns = [
-  { base: .025, whorls: 14, taper: .87, sweep: .31, lift: .19, infill: 15 },
-  { base: .105, whorls: 17, taper: 1.13, sweep: .19, lift: .38, infill: 11 },
-  { base: .065, whorls: 13, taper: .93, sweep: .23, lift: .12, infill: 19 },
-  { base: .215, whorls: 15, taper: 1.19, sweep: .13, lift: .29, infill: 14 },
+  { base: .025, whorls: 19, taper: .87, sweep: .31, lift: .19, infill: 34 },
+  { base: .075, whorls: 22, taper: 1.13, sweep: .19, lift: .38, infill: 28 },
+  { base: .045, whorls: 18, taper: .93, sweep: .23, lift: .12, infill: 40 },
+  { base: .155, whorls: 20, taper: 1.19, sweep: .13, lift: .29, infill: 32 },
 ]
 
 function white(id: number, radius: number): Form {
@@ -155,7 +154,7 @@ function white(id: number, radius: number): Form {
   const base = profile.base + form() * 0.03
   const tiers = Array.from({ length: whorls }, (_, k) =>
     Math.max(0, (k + 0.48 * (form() - 0.5)) / whorls) ** .93)
-  const total = 90
+  const total = 152
   const weight = tiers.map((t) => 1.35 - .56 * t)
   const sum = weight.reduce((a, b) => a + b, 0)
   const counts = weight.map((w) => Math.max(2, Math.floor(((total - between) * w) / sum)))
@@ -210,9 +209,9 @@ function black(id: number, radius: number): Form {
   const limbs = [axis(lean, height, radius, 0.14, 7, 0, wobble)]
   const base = 0.015 + form() * 0.02
   const stations: { t: number; part: number }[] = []
-  for (let j = 0; j < 10; j++) stations.push({ t: form() * 0.09, part: 0 })
-  for (let j = 0; j < 34; j++) stations.push({ t: 0.1 + form() * 0.7, part: 1 })
-  for (let j = 0; j < 22; j++) stations.push({ t: 0.8 + form() * 0.175, part: 2 })
+  for (let j = 0; j < 16; j++) stations.push({ t: form() * 0.1, part: 0 })
+  for (let j = 0; j < 74; j++) stations.push({ t: 0.08 + form() * 0.74, part: 1 })
+  for (let j = 0; j < 34; j++) stations.push({ t: 0.8 + form() * 0.175, part: 2 })
   stations.sort((a, b) => a.t - b.t)
   // Hold the triangle budget: four cone clusters, at most five dead limbs.
   let cones = 4,
@@ -233,15 +232,15 @@ function black(id: number, radius: number): Form {
       return conifer(bough(start, angle, t, length, -(y - 0.012) * (0.75 + 0.25 * form())), rng, 0.6)
     }
     if (part === 1) {
-      let length = 0.5 * (0.3 + 0.3 * form()) * (1 - 0.35 * (t - 0.1) / 0.7)
+      let length = 0.5 * (0.5 + 0.42 * form()) * (1 - 0.35 * (t - 0.1) / 0.7)
       length *= shelter(angle, t, id)
       if (form() < 0.25) length *= 0.5
       if (t < 0.45 && form() < 0.22 && snags-- > 0)
         return bough(start, angle, t, length, (form() - 0.6) * 0.06, { bare: true })
-      return conifer(bough(start, angle, t, length, length * (-0.22 + 0.12 * form())), rng, 0.4)
+      return conifer(bough(start, angle, t, length, length * (-0.34 + 0.16 * form())), rng, 0.4)
     }
     const bell = Math.max(0.4, Math.sin((Math.PI * (t - 0.77)) / 0.225))
-    const length = 0.5 * (0.58 + 0.3 * form()) * bell * shelter(angle, t, id)
+    const length = 0.5 * (0.55 + 0.28 * form()) * bell * shelter(angle, t, id)
     const cone = t > 0.86 && cones-- > 0
     return conifer(bough(start, angle, t, length, length * (-0.1 + 0.25 * form()), { cone }), rng, 0.25, 1.4)
   })
@@ -249,22 +248,18 @@ function black(id: number, radius: number): Form {
 }
 
 // Paper birch: light arching leaders, either from one forked bole or as a
-// clump from the root. Dark scars mark each fork and lower limb.
-function birch(id: number, radius: number, ratio: number): Form {
+// clump from the root.
+function birch(id: number, radius: number): Form {
   const rng = random(4163 + id * 712),
     form = random(7307 + 53 * id),
     bark = random(12345 + 19 * id)
   const limbs: Limb[] = [],
     leaders: Limb[] = [],
     marks: Mark[] = []
-  const scar = (at: Point, a: number, r: number, size: number) => {
-    const out: Point = [Math.cos(a), 0, Math.sin(a)]
-    marks.push({ at: [at[0] + out[0] * r * 1.04, at[1], at[2] + out[2] * r * 1.04], out, size: size, tall: size * 0.85 * ratio, scar: true })
-  }
   const a0 = form() * tau
   if (id % 2 === 0) {
     const lean = (rng() - 0.5) * 0.1
-    const fork = 0.27 + form() * 0.1
+    const fork = 0.17 + form() * 0.1
     const bole: Limb = {
       points: [-0.03, 0.12, fork].map((y) => [lean * y * y, y, 0] as Point),
       radii: [1.65, 1.25, 1.06].map((w) => w * radius),
@@ -277,7 +272,6 @@ function birch(id: number, radius: number, ratio: number): Form {
       const a = a0 + k * Math.PI * (0.85 + 0.3 * form())
       const leader = arch(top, a, 0.15 + 0.07 * form(), 0.86 + 0.06 * form(), 1.5, [0.95, 0.74, 0.5, 0.14].map((w) => w * radius), 7, 0)
       leaders.push(leader)
-      scar(top, a, radius * 1.06, radius * 1.5)
     }
   } else {
     for (let k = 0; k < 3; k++) {
@@ -293,16 +287,16 @@ function birch(id: number, radius: number, ratio: number): Form {
     const { at, r } = along(limb, 0.05 + bark() * (limb === limbs[0] && id % 2 === 0 ? 0.9 : 0.45))
     const a = bark() * tau
     const out: Point = [Math.cos(a), 0, Math.sin(a)]
-    marks.push({ at: [at[0] + out[0] * r, at[1], at[2] + out[2] * r], out, size: r, tall: 0, scar: false })
+    marks.push({ at: [at[0] + out[0] * r, at[1], at[2] + out[2] * r], out, size: r })
   }
   const crown = 0.3
   const boughs: Bough[] = []
   // A clump spends more of the budget on stems, so it carries one less limb.
-  const count = id % 2 ? 33 : 34
+  const count = id % 2 ? 40 : 42
   for (let i = 0; i < count; i++) {
     const leader = leaders[i % leaders.length]
-    const s = 0.28 + form() * 0.7
-    const { at, r } = along(leader, s)
+    const s = 0.16 + form() * 0.82
+    const { at } = along(leader, s)
     const p = leader.points
     const heading = Math.atan2(p[p.length - 1][2] - p[0][2], p[p.length - 1][0] - p[0][0])
     // Most limbs grow away from the clump. A few cross back inside it.
@@ -310,7 +304,6 @@ function birch(id: number, radius: number, ratio: number): Form {
     const t = Math.min(1, Math.max(0, (at[1] - crown) / (0.92 - crown)))
     const length = inside(at, angle, (0.21 + 0.17 * form()) * (1 - 0.3 * s) * (0.9 + 0.2 * rng()), 0.5)
     const rise = (1 - at[1]) * (0.1 + 0.4 * form())
-    if (s < 0.5 && marks.filter((m) => m.scar).length < 6) scar(at, angle, r, r * 1.3)
     boughs.push(leafy(bough(at, angle, t, length, rise), rng))
   }
   boughs.sort((a, b) => a.start[1] - b.start[1])
@@ -370,9 +363,9 @@ function shrub(kind: Kind, id: number, radius: number): Form {
     limbs.push(arch(from, a, reach, top, fan ? 0.7 : 1.3, [0.95, 0.68, 0.26].map((w) => w * radius), 3, 0))
   }
   const boughs: Bough[] = []
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 16; i++) {
     const limb = limbs[(i * 3) % 5]
-    const s = (fan ? 0.55 : 0.45) + form() * (fan ? 0.45 : 0.5)
+    const s = (fan ? 0.35 : 0.24) + form() * (fan ? 0.65 : 0.74)
     const { at } = along(limb, s)
     const p = limb.points
     const angle = Math.atan2(p[2][2] - p[0][2], p[2][0] - p[0][0]) + (form() - 0.5) * (fan ? 1 : 1.6)
@@ -387,16 +380,15 @@ function shrub(kind: Kind, id: number, radius: number): Form {
   return { limbs, boughs, marks: [] }
 }
 
-// `radius` is the base stem radius and `ratio` the species' crown width
-// over height, both as used by the prototype mesh.
-export function treeForm(kind: Kind, id: number, radius: number, ratio: number): Form {
+// `radius` is the base stem radius as used by the prototype mesh.
+export function treeForm(kind: Kind, id: number, radius: number): Form {
   switch (kind) {
     case 'white':
       return white(id, radius)
     case 'black':
       return black(id, radius)
     case 'birch':
-      return birch(id, radius, ratio)
+      return birch(id, radius)
     case 'aspen':
       return aspen(id, radius)
     case 'alder':

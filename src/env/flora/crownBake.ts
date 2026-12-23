@@ -101,8 +101,10 @@ function subjectMaterial(map: T.Texture) {
       void main() {
         if(layer==1 && abs(vPoint.z)>.05+.62*abs(vPoint.x)) discard;
         if(layer==2 && (vPoint.z<-.12 || leaf<.5)) discard;
-        vec4 texel=texture(map,vUv);
-        if(leaf>.5 && texel.a*(1.3-.3*texel.a)<.3) discard;
+        vec4 texel=texture(map,vUv,-.7);
+        // Cut at the true edge of each needle and leaf, so the sky that shows
+        // through a branch on foot still shows through its photograph.
+        if(leaf>.5 && texel.a<.46) discard;
         // Light reaches the outer shell and the leader. Shoots near the
         // bole, and the lower skirt under them, stay in open shade.
         float r=length(vPoint.xz);
@@ -119,7 +121,7 @@ function subjectMaterial(map: T.Texture) {
         vec3 tone=texel.rgb*vColor;
         // Needles crowd the upper bole of a spruce from every side. Drawn as
         // bark it reads from afar as a pole nailed to the front of the crown.
-        if(conifer && leaf<.5) tone=mix(tone,vec3(.030,.043,.024),smoothstep(.07,.26,vPoint.y));
+        if(conifer && leaf<.5) tone=mix(tone,vec3(.040,.055,.028),smoothstep(.07,.26,vPoint.y));
         albedo=vec4(tone*shade,1.);
         relief=vec4(facet*.5+.5,leaf);
       }

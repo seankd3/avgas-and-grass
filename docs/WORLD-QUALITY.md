@@ -29,7 +29,8 @@ On a heavily loaded machine, set `GG_CAPTURE_TIMEOUT_MS=480000` to allow more ti
 `src/env/flora/crownBake.ts` photographs the walking-distance tree meshes into the crown atlas while the world loads. Change a tree in `treeForm.ts` or `boughs.ts` and its distant card follows. There is no second drawing to keep in step. The bake writes colour with the shade inside the crown, plus a surface direction and a leaf mask, so `crownsMaterial` can light each branch from the live sun and keep the season's tint off the bark.
 
 - Walk from 45 m to 20 m at G-trees. The card and the mesh cross over between 42 and 24 m. Watch for a jump in brightness or outline.
-- Bare black trunks everywhere mean the leaf sheet reached the GPU blank. The plant sheets are drawn in main memory to prevent this.
+- `tools/flora/pack-flora.py` builds the plant sheets in `public/textures/flora` from scanned leaves, needles, grass, moss and bark. It needs Python with numpy, scipy and Pillow, and downloads about 1 GB of scans into `/tmp`. Set `ONLY=birch,grass` to preview a few cells. High and Ultra load the sheets at 3072 pixels, Low and Medium at 1536.
+- A leafy shoot should read as leaves with sky between them at every distance. If a crown turns into solid paddles, check `crowded` in `branchMaterial` and `openness` in `crownsMaterial`.
 - Close-ups of the dog, large animals, hangar, night cockpit and workshop come from `node tools/capture/portraits.mjs --url URL --out DIR`.
 - The capture tools stop if Chrome falls back to software rendering. Set `ANGLE` to `gl`, `gl-egl` or `vulkan` to match the machine.
 
@@ -43,6 +44,7 @@ Chrome can grant a smaller drawing buffer than the canvas asks for. On the RTX 2
 - `src/weather/landShade.ts` holds the shadow of the land on itself. It redraws in sixteen strips as the sun moves by a third of a degree. Watch a valley at G-dawn for a creeping edge without a jump. Trees, buildings and the aircraft use the same map.
 - `src/env/tiles.ts` spends triangles where relief would be lost. `reliefAngle` sets how small a missed bump may appear, in radians. Raise it to cut geometry.
 - H-gully, H-scree, H-wall, H-meadow, H-ridge and H-creek stand on the high ground above Spruce Creek. Look for angular scree instead of river pebbles, boulders sunk into the slope, and rock detail that holds up at arm's length.
+- `crags` in `src/land.ts` adds buttresses, ribs and cliff bands to steep rock. Everything that touches the ground uses them. `src/env/alpine/cliff.ts` then pushes the drawn face out into beds and blocks, up to a few metres, for tiles of 128 metres and under. Collision ignores that last step.
 - `src/env/alpine/rocks.ts` lays the loose rock and `fracture.ts` cuts the shapes. `tools/terrain/pack-pbr.py` downloads and packs the scans. High and Ultra load them at 1024 pixels, Low and Medium at 512.
 - `node tools/capture/eye.mjs serve` keeps one page warm for quick looks at a shader change.
 

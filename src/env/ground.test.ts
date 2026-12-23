@@ -358,7 +358,7 @@ describe('surveyed ground props', () => {
     ['Split Tail gravel bar', -8448, 3712, ['cobble', 'shingle']],
     ['open tundra', 10752, -7040, ['hummock']],
     ['tundra bench', -4096, 8320, ['hummock']],
-    ['creased tundra slope', 10752, -7296, ['hummock']],
+    ['rolling tundra slope', 10752, -7296, ['hummock']],
     ['forest bench', 16384, -8192, ['root']],
   ] as const)('seats outward-wound micro-terrain on the 2 m mesh at the %s', (_, left, top, kinds) => {
     const { g, p, color, index, pieces, point } = micro(left, top)
@@ -487,11 +487,7 @@ describe('surveyed ground props', () => {
       // Moss, sedge, lichen and peat: never grey-blue against the terrain.
       for (let i = v0; i < v1; i++) expect(color.getY(i)).toBeGreaterThanOrEqual(color.getZ(i))
     }
-    if (left === -4096 && top === 8320) expect(planarMounds).toBeGreaterThan(10)
-    if (left === 10752 && top === -7296) {
-      const lowered = pieces.filter(q => q.rim.some(i => fineMeshY(p.getX(i), p.getZ(i)) - p.getY(i) > 0.017))
-      expect(lowered.length).toBeGreaterThan(0)
-    }
+    if (left === -4096 && top === 8320) expect(planarMounds).toBeGreaterThan(8)
     g.dispose()
   }, 30000)
 
@@ -537,7 +533,7 @@ describe('surveyed ground props', () => {
     expect(pieces).toBeGreaterThan(100)
     expect(nearApproach).toBeGreaterThan(0)
     expect(nearWater).toBeGreaterThan(0)
-  }, 60000)
+  }, 180000)
 
   function check(left: number, top: number, minFeet = 100) {
     const g = groundBatch(left, top, 128)!

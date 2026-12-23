@@ -56,7 +56,7 @@ const sharedUniforms = /* glsl */ `
     float mid=abs(cameraPosition.y+.5*slope*limit);
     float air=exp(-.00042*(eye+4.*mid+target)/6.);
     float aerosol=(exp(-eye/600.)+4.*exp(-mid/600.)+exp(-target/600.))/6.;
-    float tau=limit*(.000060*air+.000056*aerosol);
+    float tau=limit*(.000064*air+.000080*aerosol);
     return exp(-tau)*(1.-smoothstep(19000.,23500.,limit));
   }
 

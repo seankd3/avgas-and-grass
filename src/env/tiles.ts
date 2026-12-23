@@ -64,6 +64,8 @@ type Tile = {
   headwater?: boolean
   shoreline?: boolean
   alpine?: boolean
+  // Rock steep enough to be drawn standing out from the slope.
+  cliff?: boolean
   // Greatest height missed between this tile's samples, in metres.
   coarse?: number
   // How far out its parent splits, in metres.
@@ -76,14 +78,20 @@ type Tile = {
 const horizon = 24000
 // Split a tile while its lost relief would still span a few pixels. Gentle
 // ground stays at the base density, and cost goes to ribs and gullies.
-const reliefAngle = 0.0042
-const baseRange = 1.28, ruggedRange = 2.5
+const reliefAngle = 0.0031
+const baseRange = 1.28, ruggedRange = 5
 function lostRelief(grove: Float32Array, step: number) {
   let sum = 0
   for (let j = 1; j < cells; j++)
     for (let i = 1; i < cells; i++) sum += grove[(j * row + i) * 4 + 2] ** 2
   // A quarter of the four-neighbour rise is the sag at the middle node.
   return (2 * Math.sqrt(sum / (cells - 1) ** 2) * step) / 4
+}
+// A face past 45 degrees over a few samples earns another level up close.
+function steepRock(normal: Float32Array) {
+  let steep = 0
+  for (let k = 0; k < row * row; k++) if (normal[k * 3 + 1] < 0.68) steep++
+  return steep > 24
 }
 export function stream(
   scene: T.Scene,
@@ -332,6 +340,7 @@ export function stream(
         recordRoot(rootGeo)
       }
     }
+    t.cliff = t.size === 32 && steepRock(landArrays.normal)
     t.coarse = lostRelief(landArrays.grove, t.size / cells)
     t.shoreline = result?.shoreline ?? mixedShore(landArrays.position, t.size)
     if (t.size === 4096 && !exteriorTile(t.x, t.z, t.size)) {
@@ -559,7 +568,7 @@ export function stream(
         (t.shoreline && refineShore(t.size, d, height, !!t.children, !!t.headwater)) ||
         (t.alpine && Math.max(d, height * 0.5) <= t.size * (t.children ? alpineRange * 1.12 : alpineRange))
       if (
-        t.size <= 32 || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
+        t.size <= (t.cliff ? 16 : 32) || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
         (!refine && Math.max(d, height * 0.5) > own * (t.children ? 1.156 : 1))
       ) {
         t.children?.forEach(release)

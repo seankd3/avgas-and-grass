@@ -52,7 +52,7 @@ export function sampleStem(
   const id = kind.start + Math.floor(rng() * kind.count)
   const tint = new T.Color()
   if (leaf && kind !== species.snag)
-    tint.setRGB(0.94 + young * 0.95, 0.86 - young * 0.22, 0.47 - young * 0.31)
+    tint.setRGB(1.02 + young * 0.58, 0.8 - young * 0.13, 0.45 - young * 0.24)
   else tint.setRGB(0.69 + young * 0.28, 0.91, 0.81)
   tint.multiplyScalar(0.76 + rng() * 0.47)
   return { x, y, z, h, w, d: w, width, id, tint, angle: rng() * 6.28 }

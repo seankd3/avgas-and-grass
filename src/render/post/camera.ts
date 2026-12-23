@@ -207,11 +207,11 @@ export const cameraImage = (temporal: boolean) => /* glsl */ `
     // Cool skylight in the shade, straw-coloured sun on the gravel. Retain
     // neutral whites and keep the grade out of the instrument paint.
     float y = luma(c);
-    c = mix(vec3(y),c,mix(.90,1.015,smoothstep(.018,.24,y)));
+    c = mix(vec3(y),c,mix(.98,1.09,smoothstep(.018,.24,y)));
     c *= shadeGain(y,shadeRecovery);
-    c *= mix(vec3(.904,.942,.997),vec3(1.055,1.017,.975),smoothstep(.06,.54,y));
+    c *= mix(vec3(.93,.955,.99),vec3(1.075,1.02,.945),smoothstep(.05,.6,y));
     vec2 r = vUv-.5;
-    c *= 1. - .62 * dot(r,r) * dot(r,r);
+    c *= 1. - .5 * dot(r,r) * dot(r,r);
     gl_FragColor = vec4(c,1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>

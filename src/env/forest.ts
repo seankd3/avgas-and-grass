@@ -311,10 +311,15 @@ export function crownsMaterial(
       if(magnified>0.) {
         float leaves=leafNoise(grain*1.7)*.62+leafNoise(grain*3.9+7.3)*.38-.5;
         rawAlpha+=leaves*magnified*1.5*rawAlpha*(1.15-rawAlpha);
-        sampleColor.rgb*=1.+leaves*magnified*1.1;
+        sampleColor*=1.+leaves*magnified*vec4(vec3(1.),.8*(1.15-sampleColor.a));
       }
       float width=max(fwidth(rawAlpha),mix(.09,.0001,isConifer));
       float coverage=clamp((rawAlpha-cutoff)/width+.5,0.,1.);
+      // Near the walking ring each texel is a hand's breadth of twigs and sky.
+      // Give multisampling its share of both instead of a hard paper edge.
+      float openness=1.-smoothstep(.5,1.7,length(fwidth(vMapUv*vec2(textureSize(map,0)))));
+      float airy=clamp((sampleColor.a-.1)*1.32,0.,1.)*smoothstep(0.,.6,visibility);
+      coverage=mix(coverage,airy,openness);
       if(visibility<.03 || coverage<.05) discard;
       diffuseColor*=vec4(sampleColor.rgb/max(.23,sampleColor.a),coverage);
       surface/=max(.02,covered);
@@ -332,8 +337,23 @@ export function crownsMaterial(
   return mat
 }
 
+// The scanned relief of each leaf, in view space. The frame comes from screen
+// derivatives, so take it before any fragment is discarded.
+const sprigRelief = /* glsl */ `
+  uniform sampler2D leafRelief;
+  vec3 sprigNormal = vec3(0.);
+  vec3 sprigBump(vec3 px, vec3 py, vec2 uv, vec2 dx, vec2 dy, float strength) {
+    float det=dx.x*dy.y-dx.y*dy.x;
+    vec3 across=(px*dy.y-py*dx.y)*sign(det), up=(py*dx.x-px*dy.x)*sign(det);
+    float a=dot(across,across), b=dot(up,up);
+    if(a<1e-14 || b<1e-14) return vec3(0.);
+    vec2 n=textureGrad(leafRelief,uv,dx,dy).rg*2.-1.;
+    return (across*inversesqrt(a)*n.x+up*inversesqrt(b)*n.y)*strength;
+  }
+`
+
 export function branchMaterial(
-  detail: ReturnType<typeof treeModels>['detail'],
+  detail: { map: T.Texture; relief?: T.Texture },
   time: T.IUniform<number>,
   shade?: T.Texture,
   breeze = new T.Vector2(),
@@ -352,6 +372,7 @@ export function branchMaterial(
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.wind = time
     shader.uniforms.breeze = { value: breeze }
+    shader.uniforms.leafRelief = { value: detail.relief ?? null }
     if (shade) shader.uniforms.treeShade = { value: shade }
     const vars = 'varying float fade, leaf;\n' + (ground ? '' : 'varying float barkHeight;\n')
     shader.vertexShader =
@@ -430,7 +451,8 @@ export function branchMaterial(
       float reach = length(position.xz);
       transformed.xz += toLocal*sway(wind,instanceMatrix[1].y,position.y,root,breeze);
       transformed.y += .004*reach*sin(3.4*wind+phase+offset.y*2.);
-      barkHeight = offset.y;
+      // Loose flaps of bark keep their own strip of the sheet.
+      barkHeight = flex<-1.5 ? -1. : offset.y;
       if(flex<0.) vColor.rgb = color.rgb;
       if(flex>0.) vColor.rgb *= vec3(.91,1.09,1.14);
       if(flex==0.) vColor.rgb *= 1.22*mix(vec3(.72,.83,1.06),vec3(1.),smoothstep(.08,.36,reach));
@@ -444,13 +466,14 @@ export function branchMaterial(
     `,
       )
     shader.fragmentShader =
-      vars + transmission +
+      vars + transmission + sprigRelief +
       shader.fragmentShader
         .replace(
           '#include <map_fragment>',
           ground
             ? `
           vec4 sprig = texture2D(map,vMapUv);
+          sprigNormal = sprigBump(-dFdx(vViewPosition),-dFdy(vViewPosition),vMapUv,dFdx(vMapUv),dFdy(vMapUv),1.);
           float rawAlpha = sprig.a;
           // Soften the cut line of the lowest leaves without thinning
           // opaque timber or the small, individually modelled blades.
@@ -497,8 +520,15 @@ export function branchMaterial(
             vec3 scales=textureGrad(map,uv,.238*gx,.238*gy).rgb;
             sprig.rgb=mix(sprig.rgb,scales,.73)*vec3(1.05,1.14,1.22);
           }
+          // Birch paper wraps the bole once and repeats up it in metres.
+          vec2 sheetUV=vMapUv;
+          if(leaf<.01 && vMapUv.x>.25 && barkHeight>=0.) {
+            sheetUV.y=.506+.238*abs(fract(grain.y*.27)*2.-1.);
+            sprig.rgb=textureGrad(map,sheetUV,vec2(dx.x,.238*.54*gx.y),vec2(dy.x,.238*.54*gy.y)).rgb;
+          }
+          sprigNormal=sprigBump(-dFdx(vViewPosition),-dFdy(vViewPosition),sheetUV,dx,dy,mix(.75,1.15,step(.01,leaf)));
           diffuseColor.rgb*=sprig.rgb;
-          diffuseColor.a*=sprig.a*(1.3-.3*sprig.a)*mix(1.,spray,step(.01,leaf));
+          diffuseColor.a*=sprig.a*mix(1.,spray,step(.01,leaf));
         `,
         )
         .replace(
@@ -508,11 +538,17 @@ export function branchMaterial(
             : `
           float fadeOut = smoothstep(.44,1.,fade);
           float rawAlpha = diffuseColor.a;
-          float cutoff = mix(.26,.94,fadeOut);
+          float cutoff = mix(.4,.94,fadeOut);
           // Sharpen texture alpha edges to 1px AA while letting smooth
           // grazing spray fades (hardwood leaf domes) taper without hard shells.
           float edgeWidth = max(fwidth(sprig.a),.0001);
           float width = mix(max(edgeWidth,.12),edgeWidth,smoothstep(.25,.92,spray));
+          // Once a pixel spans several leaves the filtered alpha is the share
+          // of them that fill it. Pass it on as coverage: cutting it at a
+          // threshold fuses the whole shoot into one solid paddle.
+          float crowded = smoothstep(1.2,5.,sqrt(area)*float(textureSize(map,0).x)) * step(.01,leaf) * (1.-fadeOut);
+          width = mix(width,.92,crowded);
+          cutoff = mix(cutoff,.44,crowded);
           diffuseColor.a = clamp((rawAlpha-cutoff)/width+.5,0.,1.);
           if(fadeOut > .97 || diffuseColor.a < .05) discard;
         `,
@@ -522,7 +558,7 @@ export function branchMaterial(
           `
           #include <normal_fragment_maps>
           // Cards share an outward canopy normal on both faces.
-          normal *= faceDirection;
+          normal = normalize(normal*faceDirection+sprigNormal);
         `,
         )
         .replace(

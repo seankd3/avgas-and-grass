@@ -7,7 +7,7 @@ import { environment } from './environment'
 // Display key relative to the original meter (a sunlit 18% card reads about
 // 130 in 8-bit sRGB at clear 14:00 when the key is 0.86), and the share of a deck's or fog's loss
 // that exposure wins back, in log terms.
-const key = 1.02, recovery = 0.84
+const key = 1.18, recovery = 0.84
 
 export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLight, hemi: T.HemisphereLight) {
   const sky = skyRadiance()

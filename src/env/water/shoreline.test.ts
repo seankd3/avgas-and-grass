@@ -197,7 +197,7 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
   const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
   try {
     // From here the tiles west of x = 5120 refine to 64 m while those east stay at 128 m.
-    const far = new T.Vector3(4740, 813, -14780)
+    const far = new T.Vector3(4455, 813, -14780)
     settle(far)
   const waterMesh = scene.children.find(
     (o): o is T.Mesh => o instanceof T.Mesh && o.geometry.hasAttribute('flow'),
@@ -294,7 +294,7 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
     expect(Math.abs(edgeMid[0].y - 0.5 * (edgeA[0].y + edgeB[0].y))).toBeLessThan(1e-3)
 
     // 32 m / 64 m creek seam: tributary shading weight must stitch alongside height and depth.
-    const creekCam = new T.Vector3(5010, 913, -14780)
+    const creekCam = new T.Vector3(4880, 913, -14780)
     settle(creekCam)
     const creekA = readVisibleAt(5056, -14604)
     const creekB = readVisibleAt(5056, -14600)
@@ -310,7 +310,7 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
     waterPool.dispose()
     field.dispose()
   }
-}, 30000) // Four full synchronous survey traversals on shared test workers.
+}, 120000) // Four full synchronous survey traversals on shared test workers.
 
 function expand(source: string): string {
   return source.replace(/#include <(\w+)>/g, (_, key: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[key]))

@@ -13,6 +13,7 @@ import { createEffects } from './fx'
 import { aircraft } from './aircraft'
 import { cockpitState } from './cockpit/interaction'
 import { landscape } from './world'
+import { loadPlants } from './env/flora/atlas'
 import { createDog } from './dog'
 import { createWildlife } from './wildlife'
 import { collisions } from './collision'
@@ -96,6 +97,14 @@ if (worldReady) {
     await worldReady
   } catch (error) {
     $('loading').textContent = 'Could not load the simulated world. Reload or open with ?world=analytic.'
+    throw error
+  }
+}
+if (!keepWorld) {
+  try {
+    await loadPlants(activeQuality.highDetailCrowns)
+  } catch (error) {
+    $('loading').textContent = 'Could not load the plant textures. Check the connection and reload.'
     throw error
   }
 }

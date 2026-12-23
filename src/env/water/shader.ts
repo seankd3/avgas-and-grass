@@ -544,11 +544,12 @@ export const fragmentShader = /* glsl */ `
     float windGain = 1.+breeze*(.48*lanes+.21*gust);
     water *= windGain;
     float foamCover = foamCoverage(air,bubbles,frozen);
-    // Open thin foam into lace around its bubbles. Only thick, freshly broken
-    // water stays solid white. Far away the lace is finer than a pixel.
+    // Open the foam into lace around its bubbles. A creek or a breaking wave
+    // always shows water between them. Only the plunge under a fall is solid.
+    // Far away the lace is finer than a pixel.
     float lacework = smoothstep(.10,.33,bubbles)*1.18;
-    foamCover *= mix(1.,lacework,(1.-foamCover*foamCover)*(1.-smoothstep(140.,300.,dist))*(1.-influence));
-    foamCover = min(1.,foamCover);
+    foamCover *= mix(1.,min(1.18,.3+lacework),(1.-.45*foamCover*foamCover)*(1.-smoothstep(140.,300.,dist))*(1.-influence));
+    foamCover = min(mix(.7,1.,min(1.,influence)),foamCover);
     water = mix(water,vec3(.79,.85,.83)*(.48+.52*clearSun),foamCover);
     // Restore only unmodulated reflected radiance so surface-local wind and
     // catspaw contrast attenuate cleanly with foreground fog transmittance.

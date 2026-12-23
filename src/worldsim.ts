@@ -19,8 +19,8 @@ export class Region {
     this.habitat = new Uint8Array(chartOnly ? 0 : 9 * cells)
   }
   surface?: Uint8Array
-  // How far each node stands out as open crag, 0 to 255. Every node beside
-  // water is zero, so the added rock never dams a stream or lifts a shore.
+  // Zero beside water, so nothing added here dams a stream or lifts a shore.
+  // Dry land counts from 1, on gentle ground, up to 255 on an open face.
   crag?: Uint8Array
   indexCrags() {
     const crag = this.crag = new Uint8Array(cells)
@@ -28,11 +28,10 @@ export class Region {
     for (let z = 1; z < width - 1; z++)
       for (let i = z * width + 1, end = i + width - 2; i < end; i++) {
         const slope = Math.hypot(head[i + 1] - head[i - 1], head[i + width] - head[i - width]) / 400
-        if (slope <= 0.42) continue
         if (water[i] | water[i - 1] | water[i + 1] | water[i - width] | water[i + width] |
             water[i - width - 1] | water[i - width + 1] | water[i + width - 1] | water[i + width + 1]) continue
-        const t = Math.min(1, (slope - 0.42) / 0.5)
-        crag[i] = Math.round(255 * t * t * (3 - 2 * t))
+        const t = Math.max(0, Math.min(1, (slope - 0.42) / 0.5))
+        crag[i] = 1 + Math.round(254 * t * t * (3 - 2 * t))
       }
   }
 
@@ -158,9 +157,9 @@ function lakeWeight(w: Uint8Array, i: number, tx: number, tz: number) {
     + (1 - tx) * tz * +lake(w[i + width]) + tx * tz * +lake(w[i + width + 1])
 }
 
-// Round off the 20 m facets of a rugged slope with a cubic through the same
-// nodes, and report how much bare rock to add. Zero over the whole of any
-// cell that touches water.
+// Round off the 20 m facets of dry land with a cubic through the same nodes,
+// and report how much bare rock to add. Zero over the whole of any cell that
+// touches water.
 export function ruggedness(data: Region, x: number, z: number) {
   const none = { crag: 0, rise: 0 }
   if (!data.crag) return none
@@ -169,9 +168,12 @@ export function ruggedness(data: Region, x: number, z: number) {
   if (a < 1 || b < 1 || a > width - 3 || b > width - 3) return none
   const i = b * width + a, tx = u - a, tz = v - b
   const c = data.crag
-  const crag = ((1 - tz) * ((1 - tx) * c[i] + tx * c[i + 1])
-    + tz * ((1 - tx) * c[i + width] + tx * c[i + width + 1])) / 255
-  if (!crag) return none
+  const c0 = c[i], c1 = c[i + 1], c2 = c[i + width], c3 = c[i + width + 1]
+  const mix = (p: number, q: number, r: number, s: number) =>
+    (1 - tz) * ((1 - tx) * p + tx * q) + tz * ((1 - tx) * r + tx * s)
+  const dry = mix(c0 && 1, c1 && 1, c2 && 1, c3 && 1)
+  if (!dry) return none
+  const crag = c0 + c1 + c2 + c3 > 4 ? (mix(c0, c1, c2, c3) - dry) / 254 : 0
   const h = data.head
   const across = (k: number) => {
     const p = h[k - 1], q = h[k], r = h[k + 1], s = h[k + 2]
@@ -179,8 +181,8 @@ export function ruggedness(data: Region, x: number, z: number) {
   }
   const p = across(i - width), q = across(i), r = across(i + width), s = across(i + 2 * width)
   const curved = q + 0.5 * tz * (r - p + tz * (2 * p - 5 * q + 4 * r - s + tz * (3 * (q - r) + s - p)))
-  const flat = (1 - tz) * ((1 - tx) * h[i] + tx * h[i + 1]) + tz * ((1 - tx) * h[i + width] + tx * h[i + width + 1])
-  return { crag, rise: crag * (curved - flat) * 0.1 }
+  const flat = mix(h[i], h[i + 1], h[i + width], h[i + width + 1])
+  return { crag, rise: dry * (curved - flat) * 0.1 }
 }
 
 export function elevation(data: Region, x: number, z: number, waterDepth = Math.max(0, signedInland(x, z, data))) {

@@ -74,6 +74,8 @@ export function brokenStone(out: Sink, rng: () => number, x: number, z: number, 
   const p = g.getAttribute('position'), n = g.getAttribute('normal'), index = g.getIndex()!
   if (out.fits && !out.fits(p.count, index.count / 3)) return 0
   if (!clearFootprint(x, z, radius) || !dryVertex(x, z)) return 0
+  // Rock rolls off ground that falls away by more than its own height.
+  if (seatOf(x, z, radius) < altitude(x, z) - 0.95 * radius) return 0
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const seat = seatOf(x, z, radius)
   out.color.setRGB(0.19 + 0.05 * warm, 0.183 + 0.02 * warm, 0.176 - 0.012 * warm)

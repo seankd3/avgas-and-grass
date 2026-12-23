@@ -1,4 +1,4 @@
-import { elevation, region, inland } from './worldsim.ts'
+import { elevation, region, inland, ruggedness } from './worldsim.ts'
 import { massif as divide } from './env/alpine/divide.ts'
 export { ecology, worldReady } from './worldsim.ts'
 
@@ -336,7 +336,13 @@ function surveyBank(x: number, z: number) {
     z < central.join ? headBank(central, x, z) : Math.abs(x - lowerRiver(z)) - lowerWidth(z)
   if (Math.abs(x) < 2500 && z < 7100) return trunk
   const coast = 17500 + 1400 * sin(x / 2700) + 490 * sin(x / 670) - z
-  const cape = Math.max(-14520 - x + 36 * sin((z - 15800) / 360), 14100 - z + 460 * sin(x / 810))
+  // The bay behind Cape Seal, closed by a ragged headland to the east.
+  const cape = Math.max(
+    -14520 - x + 36 * sin((z - 15800) / 360) +
+      smooth(420, 1100, Math.abs(z - 15800)) * (250 * sin(z / 430) + 120 * sin(z / 170)),
+    14100 - z + 460 * sin(x / 810),
+    x + 3700 + 610 * sin(z / 790) + 230 * sin(z / 270 + 1),
+  )
   if (x < -2500) {
     const lake = loonShore(x, z)
     if (z < western.join) return Math.min(trunk, headBank(western, x, z))
@@ -446,6 +452,49 @@ export function contactHeight(x: number, z: number) {
   return region && y > 0 ? y + inland(x, z) : y
 }
 
+// Buttresses, broken ribs and cliff bands on steep rock, below what the 20 m
+// survey can hold. `crag` runs from 0 on easy ground to 1 on a face. Turn each
+// octave off the last so the lattice of the noise never lines up.
+const rib = (u: number, v: number) => 1 - Math.abs(2 * noise(u, v) - 1)
+function crags(x: number, z: number, y: number, crag: number) {
+  const bend = 9 * (noise(x / 47, z / 53) - 0.5)
+  const u = 0.8 * x + 0.6 * z, v = 0.8 * z - 0.6 * x
+  const face = crag * crag
+  // Great ribs run out from the wall with gullies between them. The smaller
+  // rock is roughest along their crests and scoured smooth in the gullies.
+  const buttress = rib((0.96 * x - 0.28 * z + 3 * bend) / 151, (0.28 * x + 0.96 * z - 2 * bend) / 137)
+  const broken = 0.45 + 1.1 * buttress
+  let out = 34 * face * (buttress - 0.55) + crag * broken * (
+    12 * (rib((x + bend) / 39, (z - bend) / 43) - 0.55) +
+    5 * (rib((u - bend) / 15, (v + bend) / 17) - 0.55) +
+    1.8 * (rib((0.28 * x - 0.96 * z) / 6.1, (0.96 * x + 0.28 * z) / 5.7) - 0.55))
+  if (face > 0.02) {
+    // Hard beds stand as bands of cliff with a ledge of rubble above each.
+    // They pinch out sideways and wander, so no contour runs far.
+    const thick = 39
+    const level = (y + out + 90 * noise(x / 330, z / 290) + 0.21 * x - 0.13 * z) / thick
+    // Thick and thin beds alternate unevenly.
+    const h = level + 0.34 * Math.sin(2.3 * level) + 0.2 * Math.sin(5.1 * level + 1.3)
+    const f = h - Math.floor(h)
+    const strong = face * smooth(0.38, 0.72, noise(x / 97 + 3.7 * Math.floor(h), z / 89))
+    out += 0.6 * thick * strong * (smooth(0.42, 0.86, f) - f)
+  }
+  return out
+}
+
+// The waterfalls launch from the surveyed lip, so leave its rock exactly as surveyed.
+export function clearOfFalls(x: number, z: number) {
+  if (z >= eastern.join) return 1
+  let clear = 1
+  for (const source of headwaters) {
+    if (!source.rise) continue
+    const above = source.z - source.radius - z
+    if (above < -152 || above > 1050) continue
+    clear = Math.min(clear, smooth(230, 480, Math.abs(x - source.x)))
+  }
+  return clear
+}
+
 export function altitude(x: number, z: number) {
   const d = region && Math.abs(x) < 21600 && Math.abs(z) < 21600 && !region.nearTide(x, z)
     ? Infinity : bank(x, z)
@@ -465,7 +514,8 @@ export function altitude(x: number, z: number) {
     const depth = inland(x, z)
     const h = elevation(region, x, z, depth)
     const detail = (noise(x / 13, z / 13) - 0.5) * (0.08 + 1.6 * smooth(80, 800, h))
-    const y = Math.max(0.05, h + (depth ? 0 : detail))
+    const rock = depth ? undefined : ruggedness(region, x, z)
+    const y = Math.max(0.05, h + (depth ? 0 : detail) + (rock ? rock.rise + (rock.crag ? crags(x, z, h, rock.crag) * clearOfFalls(x, z) : 0) : 0))
     if (weight === 1) return y
     return blend(graded(x, z, d === Infinity ? bank(x, z) : d), y, weight)
   }

@@ -7,7 +7,7 @@ import { random } from '../land'
 // satellites, plus loose fragments between them, so neighbouring puffs
 // never share one size or spacing.
 export function cloudVolume() {
-  const size = 64,
+  const size = 128,
     mask = size - 1
   const rng = random(7023)
   const data = new Uint8Array(size ** 3)
@@ -30,7 +30,7 @@ export function cloudVolume() {
       y = rng() * size,
       z = rng() * size
     // Few broad crowns, many modest ones.
-    const crown = 5.2 + 5.4 * rng() ** 2.2
+    const crown = 10.4 + 10.8 * rng() ** 2.2
     lobe(x, y, z, crown)
     const satellites = 3 + Math.floor(rng() * 6)
     for (let s = 0; s < satellites; s++) {
@@ -41,7 +41,9 @@ export function cloudVolume() {
       lobe(x + r * flat * Math.cos(a), y + r * b * 0.7, z + r * flat * Math.sin(a), crown * (0.32 + 0.36 * rng()))
     }
   }
-  for (let f = 0; f < 210; f++) lobe(rng() * size, rng() * size, rng() * size, 2.1 + 2.3 * rng())
+  for (let f = 0; f < 210; f++) lobe(rng() * size, rng() * size, rng() * size, 4.2 + 4.6 * rng())
+  // Small florets fill the hollows between lobes with cauliflower relief.
+  for (let f = 0; f < 1700; f++) lobe(rng() * size, rng() * size, rng() * size, 1.9 + 2.4 * rng())
   const map = new T.Data3DTexture(data, size, size, size)
   map.format = T.RedFormat
   map.wrapS = map.wrapT = map.wrapR = T.RepeatWrapping
@@ -88,7 +90,9 @@ export const cumulus = `
     return float(h^(h>>16))*(1./4294967296.);
   }
   float billows(vec3 p,float lod){
-    return textureLod(wxVolume,p,lod).r;
+    // Callers band-limit in the units of a 64 cell volume. The extra level
+    // underneath sharpens nearby lobes that used to show filter facets.
+    return textureLod(wxVolume,p,lod+.45).r;
   }
   ${cloudCoverage}
   vec4 marchClouds(vec3 d,float start,float end,float mu,vec3 horizon,float limit,out float hitT){
@@ -147,8 +151,14 @@ export const cumulus = `
       float curl=billows(q.yzx*3.64,clamp(lod+.84,0.,4.));
       float density=withDetail+.13*(curl-.54);
       if(density<=0.) continue;
-      float fringe=textureLod(wxField,eddy.yx/392.,max(.5,lod+3.)).b;
-      density-=.52*max(.0,.56-fringe);
+      // Erode with the volume itself. A flat field drags every notch down
+      // through the whole cloud and draws vertical streaks along its sides.
+      // The dense heart is opaque either way, so only pay for the lookup outside.
+      float shell=1.-smoothstep(.16,.3,density);
+      if(shell>0.){
+        float fringe=billows(q.xzy*1.83+vec3(.41,.13,.77),clamp(lod+.6,0.,4.));
+        density-=.21*shell*max(0.,.62-fringe);
+      }
       density*=smoothstep(0.,mix(.11,.035,core),h)*(1.-smoothstep(mix(.58,.8,core),1.,h));
       if(density>0.){
         // Probe the same two shape octaves along the light path. A thin

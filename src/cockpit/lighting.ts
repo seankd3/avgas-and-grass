@@ -83,7 +83,7 @@ const dial = /* glsl */ `
   // Anti-reflection coating keeps the centre clear of window glare.
   // Limit the sun glint separately, before the transparent pass blends it.
   float rim = smoothstep(.27,.50,length(vUv-.5));
-  diffuseColor.a = min(.16,f*(.12+cabinWindows(vViewPosition,ray,.0)*(.63+1.65*rim)));
+  diffuseColor.a = min(.26,f*(.2+cabinWindows(vViewPosition,ray,.02)*(1.5+2.6*rim)));
   outgoingLight = cabinSky * cabinBeam.z * vec3(.58,.76,1.)
                 + min(reflectedLight.directSpecular, vec3(.85)) * cabinDirect;
 `

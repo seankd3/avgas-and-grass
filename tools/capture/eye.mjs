@@ -6,6 +6,8 @@
 // Usage:
 //   node tools/capture/eye.mjs serve [--port 5199] [--vite-port 5189] [--url http://127.0.0.1:5189/]
 //   node tools/capture/eye.mjs snap --views B-exterior,L-lake --out /tmp/eye [--reload] [--aov off] [--world analytic|sim] [--warmup 24]
+//   node tools/capture/eye.mjs snap --eye 101,-,-180,118,-8,14 --eye 12,450,-264,90,0,8.2 --out /tmp/eye
+//     (x, elevation or - for eye level, z, heading, pitch, hour and an optional weather preset)
 //   node tools/capture/eye.mjs inspect --view B-exterior --at 0.39,0.36 [--world analytic|sim]
 //   node tools/capture/eye.mjs stop
 
@@ -15,7 +17,7 @@ import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
-import { waitForScene } from './readiness.mjs'
+import { captureTimeout, waitForScene } from './readiness.mjs'
 import { stageView, VIEWS } from './scorecard.mjs'
 
 export function buildWorldUrl(baseUrl, world) {
@@ -35,6 +37,7 @@ function parseCli(argv) {
     vitePort: DEFAULT_VITE_PORT,
     url: null,
     views: ['B-exterior', 'L-lake'],
+    eyes: [],
     view: 'B-exterior',
     out: '/tmp/gg-eye',
     reload: false,
@@ -50,6 +53,7 @@ function parseCli(argv) {
     else if (a === '--vite-port') opts.vitePort = Number(argv[++i])
     else if (a === '--url') opts.url = argv[++i]
     else if (a === '--views') opts.views = argv[++i].split(',').filter(Boolean)
+    else if (a === '--eye') opts.eyes.push(argv[++i])
     else if (a === '--view') opts.view = argv[++i]
     else if (a === '--out') opts.out = argv[++i]
     else if (a === '--reload') opts.reload = true
@@ -60,6 +64,20 @@ function parseCli(argv) {
     else if (a === '--chrome') opts.chrome = argv[++i]
   }
   return { cmd, opts }
+}
+
+// A one-off camera, so a new spot can be looked at without naming it first.
+export function eyeView(text) {
+  const [x, y, z, heading, pitch, hour = 14, preset = 'clear'] = text.split(',')
+  const elevation = y === '-' ? null : Number(y)
+  return {
+    ...VIEWS['E-ramp'],
+    eye: [Number(x), elevation, Number(z), Number(heading), Number(pitch)],
+    hour: Number(hour),
+    preset,
+    cockpit: false,
+    mode: elevation === null ? 'walk' : 'flight',
+  }
 }
 
 async function waitForUrl(url, tries = 80) {
@@ -74,13 +92,13 @@ async function waitForUrl(url, tries = 80) {
 }
 
 async function loadGame(page, url) {
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 })
-  await page.waitForFunction(() => !!window.__gg?.stage, undefined, { timeout: 120000 })
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: captureTimeout(120000) })
+  await page.waitForFunction(() => !!window.__gg?.stage, undefined, { timeout: captureTimeout(120000) })
   await page.evaluate(() => window.__gg.launch(0, false, 'running'))
   await page.waitForFunction(
     () => (window.__gg?.renderer?.info?.render?.calls ?? 0) > 15,
     undefined,
-    { timeout: 120000 },
+    { timeout: captureTimeout(120000) },
   )
   await waitForScene(page, { legacyFrames: 45 })
 }
@@ -106,7 +124,7 @@ async function runServe(opts) {
       executablePath: opts.chrome,
       args: [
         '--use-gl=angle',
-        '--use-angle=gl',
+        `--use-angle=${process.env.ANGLE ?? 'gl-egl'}`,
         '--enable-gpu',
         '--ignore-gpu-blocklist',
       ],
@@ -169,9 +187,11 @@ async function runServe(opts) {
           }
           if (req.url === '/snap') {
             const t0 = performance.now()
-            const names = body.views ?? ['B-exterior']
+            const named = { ...VIEWS }
+            for (const [i, text] of (body.eyes ?? []).entries()) named[`eye${i}`] = eyeView(text)
+            const names = body.eyes?.length ? body.eyes.map((_, i) => `eye${i}`) : body.views ?? ['B-exterior']
             for (const name of names) {
-              if (!VIEWS[name]) throw new Error(`Unknown view: ${name}`)
+              if (!named[name]) throw new Error(`Unknown view: ${name}`)
             }
             await ensureWorld(body.world ?? 'sim', !!body.reload)
             const outDir = resolve(body.out ?? '/tmp/gg-eye')
@@ -184,7 +204,7 @@ async function runServe(opts) {
             }
             try {
               for (const name of names) {
-                const view = VIEWS[name]
+                const view = named[name]
                 await stageView(page, view, body.warmup ?? 45, body.aov ?? 'off')
                 let raw = null
                 await page.evaluate(() => window.__gg.stage.record(true))
@@ -276,7 +296,7 @@ async function runClient(cmd, opts) {
   const endpoint = `http://127.0.0.1:${opts.port}/${cmd}`
   const payload =
     cmd === 'snap'
-      ? { views: opts.views, out: opts.out, reload: opts.reload, aov: opts.aov, world: opts.world, warmup: opts.warmup }
+      ? { views: opts.views, eyes: opts.eyes, out: opts.out, reload: opts.reload, aov: opts.aov, world: opts.world, warmup: opts.warmup }
       : cmd === 'inspect'
         ? { view: opts.view, at: opts.at, world: opts.world, reload: opts.reload, warmup: opts.warmup }
         : {}

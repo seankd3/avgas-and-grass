@@ -19,6 +19,10 @@ function horizontal(out: Vector3, angle: number, dec: number) {
 export class SkyClock {
   readonly sun = new Vector3()
   readonly moon = new Vector3()
+  /** The body that casts shadows. The moon takes over once the sun is down. */
+  get source() {
+    return this.sun.y < -0.015 ? this.moon : this.sun
+  }
   readonly pole = new Vector3(0, sinLat, -cosLat)
   sidereal = 0
   aurora = 0

@@ -164,6 +164,13 @@ for (const [name, eye, hour] of [
   ['G-crest', [9006, 132, -8841, 52, -31], 14],
   ['G-chute', [300, 50, -17790, 24, 9], 14],
   ['G-dawn', [12, 450, -264, 90, 0], 8.2],
+  // On foot in the high country above Spruce Creek.
+  ['H-creek', [1262, null, 1432, 60, -10], 14],
+  ['H-gully', [2120, null, -260, 6, 4], 14],
+  ['H-scree', [2720, null, -440, 36, -6], 14],
+  ['H-ridge', [2900, null, -1380, 200, -10], 16],
+  ['H-meadow', [2020, null, -320, 120, -8], 14],
+  ['H-wall', [1850, 520, -420, 85, -8], 14],
 ]) VIEWS[name] = { ...VIEWS['E-ramp'], eye, hour, cockpit: false, mode: eye[1] === null ? 'walk' : 'flight' }
 
 function parseArgs(argv) {
@@ -248,6 +255,12 @@ async function openReadyPage(browser, url, width, height) {
   const timeout = captureTimeout(180000)
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout })
   await page.waitForFunction(() => !!window.__gg?.stage, undefined, { timeout })
+  const gpu = await page.evaluate(() => {
+    const gl = window.__gg.renderer.getContext()
+    return gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)
+  })
+  console.error(`renderer: ${gpu}`)
+  if (/swiftshader|llvmpipe/i.test(gpu)) throw new Error('Chrome fell back to software rendering. Set ANGLE to gl, gl-egl or vulkan.')
   await page.evaluate(() => window.__gg.launch(0, false, 'running'))
   await page.evaluate(() => window.__gg.stage.waitFrames(30))
   return { page, errors }
@@ -479,7 +492,7 @@ if (isDirectRun) {
       '--use-gl=angle',
       ...(process.env.ANGLE === 'vulkan'
         ? ['--use-angle=vulkan', '--enable-features=Vulkan', '--use-vulkan=native', '--disable-vulkan-surface']
-        : ['--use-angle=gl']),
+        : [`--use-angle=${process.env.ANGLE ?? 'gl-egl'}`]),
       '--enable-gpu',
       '--ignore-gpu-blocklist',
     ],

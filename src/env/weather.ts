@@ -95,7 +95,7 @@ export function weather(scene: T.Scene, field: T.Texture) {
     sun.shadow.dispose()
   })
   const light = (focus: T.Vector3) => {
-    const source = clock.sun.y < -0.015 ? clock.moon : clock.sun
+    const { source } = clock
     sunlight.copy(source)
     sun.position.copy(focus).addScaledVector(source, 115)
     sun.target.position.copy(focus)

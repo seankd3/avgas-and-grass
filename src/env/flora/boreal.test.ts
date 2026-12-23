@@ -26,7 +26,7 @@ it('keeps the same rooted lean and height when tree cards give way to branches',
   }
 })
 
-it('fills the ramp verge and lake margin within their original triangle budgets', () => {
+it('fills the ramp verge and lake margin within their triangle budgets', () => {
   const { cover, log } = groundModels()
   const mat = new T.MeshBasicMaterial()
   const batch = (g: T.BufferGeometry) => new T.InstancedMesh(g, mat, capacity)
@@ -34,13 +34,13 @@ it('fills the ramp verge and lake margin within their original triangle budgets'
   const alder = batch(cover[0]), willow = batch(cover[0])
   const meshes = [...plants, logs, alder, willow]
   const scatter = groundPlots(altitude, plants, logs, alder, willow)
-  // Budgets sampled on b113962. Reserve the full 310 triangle cap for
+  // Budgets sampled on b113962, plus 8% for fuller river shrubs. Reserve the full 340 triangle cap for
   // each river shrub without creating the canvas-based tree atlas in Node.
-  for (const [x, z, budget] of [[20, 8, 10906], [-11016, -4670, 42310]]) {
+  for (const [x, z, budget] of [[20, 8, 11800], [-11016, -4670, 45700]]) {
     for (const mesh of meshes) mesh.count = 0
     scatter(new T.Vector3(x, altitude(x, z) + 1.7, z))
     const triangles = meshes.reduce((sum, m) =>
-      sum + m.count * (m === alder || m === willow ? 310 : m.geometry.index!.count / 3), 0)
+      sum + m.count * (m === alder || m === willow ? 340 : m.geometry.index!.count / 3), 0)
     expect(triangles).toBeLessThanOrEqual(budget)
     if (x === 20) expect(plants[plant.fireweed].count).toBeGreaterThan(20)
     else expect(plants[plant.sedge].count).toBeGreaterThan(50)

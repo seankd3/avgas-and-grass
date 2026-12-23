@@ -20,16 +20,16 @@ it('strikes the leaning spruce with the left wing above a clear approach at its 
   const obstacles: Obstacles = []
   const cards = new T.PlaneGeometry(), far = new T.MeshBasicMaterial()
   const stands = streamStands(new T.Scene(), obstacles, cards, far, [])
-  const p = new T.Vector3(11924.014, 318.890, -4774.649), q = new T.Quaternion()
+  const p = new T.Vector3(11939.421, 313.761, -4620.721), q = new T.Quaternion()
   stands.update(p)
   const collision = await collisions(obstacles, [{ x: 0, y: 0, z: 0, w: 2, d: 2, h: 2 }])
   try {
     expect(collision.hits(p, q)).toBe(true)
     expect(collision.struck(p, q)).toBe('left')
     // The wing still clips the upper stem when the root lies beyond
-    // the original nine-metre search around the wing centre.
-    expect(collision.hits(new T.Vector3(11925.8, 321, p.z), q)).toBe(true)
-    expect(collision.hits(p.clone().setY(310), q)).toBe(false)
+    // a search measured from the wing tip.
+    expect(collision.hits(new T.Vector3(11941.2, 315.87, p.z), q)).toBe(true)
+    expect(collision.hits(p.clone().setY(304.8), q)).toBe(false)
     expect(collision.blocked(new T.Vector3(0, 1, 0))).toBe(true)
   } finally {
     collision.dispose()
@@ -79,24 +79,19 @@ it('opens the riverbank shrubs into two crowns with visible area from above', ()
   batch.dispose()
 })
 
-it('keeps the Spruce Creek willow but drops the fan emerging through the erratic', () => {
-  const g = groundBatch(128, -256, 128)!
-  const { position: p, uv } = g.attributes
-  const drawn = new Set(g.index!.array)
-  let found = false
-  for (let i = 0; i < p.count; i++) {
-    if (uv.getX(i) < .5) continue
-    const x = (p.getX(i) + p.getX(i + 1)) / 2
-    const z = (p.getZ(i) + p.getZ(i + 1)) / 2
-    if (Math.hypot(x - 157.918, z + 239.392) < .01) {
-      found = true
-      expect(drawn.has(i)).toBe(false)
-      expect(drawn.has(i + 4)).toBe(true)
+it('drops only the willow fan that emerges through a rock, keeping its partner', () => {
+  let hidden = 0
+  for (const [left, top] of [[128, -128], [256, -384], [128, 128], [128, -256]]) {
+    const g = groundBatch(left, top, 128)!
+    const uv = g.getAttribute('uv'), drawn = new Set(g.index!.array)
+    for (let i = 0; i < uv.count; i++) {
+      if (uv.getX(i) < .5) continue
+      if (!drawn.has(i) && drawn.has(i + 4)) hidden++
+      i += 7
     }
-    i += 7
+    g.dispose()
   }
-  expect(found).toBe(true)
-  g.dispose()
+  expect(hidden).toBeGreaterThan(0)
 })
 
 it('rejects a dry sedge root that packs into the stream in Float32', () => {

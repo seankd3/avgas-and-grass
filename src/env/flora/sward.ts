@@ -16,10 +16,13 @@ import { transmission } from './transmission'
 const pitch = 4, step = pitch / 2, stride = 8
 // Keep the sparse layer underfoot too. Its plants never have to appear,
 // move or change shape as the detailed shoots thin out on a walk.
-const close = { reach: 9.3, columns: 12, rows: 8, coarse: false }
-const meadow = { reach: 21.5, columns: 6, rows: 4, coarse: true }
+const close = { reach: 9.3, columns: 12, rows: 8, coarse: false, broad: 1, budget: Infinity }
+const meadow = { reach: 21.5, columns: 6, rows: 4, coarse: true, broad: 2.18, budget: Infinity }
+// Loose, wider tufts carry the meadow to the trees, so it never ends in a
+// ring around the pilot. Fill it over a few frames after a descent.
+const beyond = { reach: 46, columns: 3, rows: 3, coarse: true, broad: 4.1, budget: 20 }
 
-function blades({ coarse, reach }: typeof close) {
+function blades({ coarse, reach, broad }: typeof close) {
   const positions: number[] = [], colors: number[] = [], normals: number[] = [], indices: number[] = []
   const sections: number[] = []
   const rng = random(82409)
@@ -35,7 +38,7 @@ function blades({ coarse, reach }: typeof close) {
     const a = i * 2.4 + rng() * .64, x = Math.sin(a), z = Math.cos(a)
     const spread = .28 + .74 * rng(), angle = a + 2.7 * (rng() - .5)
     const fx = Math.sin(angle) * spread, fz = Math.cos(angle) * spread
-    const width = (.017 + .016 * rng()) * (coarse ? 2.18 : 1)
+    const width = (.017 + .016 * rng()) * broad
     const tint = .84 + .36 * rng(), rust = rng() ** 3
     const lean = rng(), twist = (rng() - .5) * .39, size = rng()
     let k = positions.length / 3
@@ -103,9 +106,9 @@ function blades({ coarse, reach }: typeof close) {
 
 // Match the two triangles in each 2 m terrain cell. Sample only the four
 // corners, even in a dense stand. No altitude queries per blade.
-function plot(i: number, j: number, { coarse, columns, rows }: typeof close) {
+function plot(i: number, j: number, { coarse, columns, rows, broad }: typeof close) {
   const data: number[] = []
-  const rng = random(Math.imul(i, 49669) ^ Math.imul(j, 1973) ^ (coarse ? 5839 : 919))
+  const rng = random(Math.imul(i, 49669) ^ Math.imul(j, 1973) ^ (broad > 3 ? 27103 : coarse ? 5839 : 919))
   for (let x = i * pitch; x < (i + 1) * pitch; x += 2)
     for (let z = j * pitch; z < (j + 1) * pitch; z += 2) {
       const cx = x + 1, cz = z + 1
@@ -171,7 +174,10 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
       // Fade across the leaf, keeping the crown and its roots fixed.
       // Offset the end of each clump's fade to avoid a moving ring.
       float end=horizon*(.87+.13*turnTint.y);
-      float cover=1.-smoothstep(.73*end,end,distance(root.xyz,cameraPosition));
+      float range=distance(root.xyz,cameraPosition);
+      float cover=1.-smoothstep(.73*end,end,range);
+      // The broad outer tufts would read as leeks beside the fine shoots.
+      if(horizon>40.) cover*=smoothstep(9.,17.,range);
       if(cover<=0.) {
         gl_Position=vec4(2.,2.,2.,1.);
         return;
@@ -225,14 +231,14 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
     mesh.frustumCulled = mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false
     mesh.renderOrder = 2
     const build = (x: number, z: number) => plot(x, z, spec)
-    let plots = plotCache(radius, build)
+    let plots = plotCache(radius, build, spec.budget)
     // Include one half diagonal for movement between buffer refreshes.
     const visible2 = (spec.reach + step * Math.SQRT1_2) ** 2
     function populate(cx: number, cz: number, reset: boolean) {
-      if (reset) plots = plotCache(radius, build)
+      if (reset) plots = plotCache(radius, build, spec.budget)
       let n = 0
       const buffer = instances.array
-      plots(Math.floor(cx / pitch), Math.floor(cz / pitch), data => {
+      const complete = plots(Math.floor(cx / pitch), Math.floor(cz / pitch), data => {
         for (let k = 0; k < data.length; k += stride) {
           const dx = data[k] - cx, dz = data[k + 2] - cz
           if (dx * dx + dz * dz > visible2) continue
@@ -245,15 +251,16 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
         instances.addUpdateRange(0, n)
         instances.needsUpdate = true
       }
+      return complete
     }
     return { mesh, populate }
   }
-  const fine = layer(close), field = layer(meadow)
-  fine.mesh.add(field.mesh)
+  const fine = layer(close), field = layer(meadow), rest = layer(beyond)
+  fine.mesh.add(field.mesh, rest.mesh)
   fine.mesh.visible = false
   scene.add(fine.mesh)
   let runways = strips.slice()
-  let lastX = NaN, lastZ = NaN
+  let lastX = NaN, lastZ = NaN, settled = true
   return (eye: T.Vector3, season: Season) => {
     fine.mesh.visible = false
     if (season.frozenLakes || eye.y > 505 || eye.y - altitude(eye.x, eye.z) > 29) return
@@ -269,8 +276,10 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
       const cx = (i + .5) * step, cz = (j + .5) * step
       fine.populate(cx, cz, reset)
       field.populate(cx, cz, reset)
-    }
+      settled = rest.populate(cx, cz, reset)
+    } else if (!settled) settled = rest.populate((i + .5) * step, (j + .5) * step, false)
+    rest.mesh.visible = rest.mesh.geometry.instanceCount > 0
     field.mesh.visible = field.mesh.geometry.instanceCount > 0
-    fine.mesh.visible = fine.mesh.geometry.instanceCount > 0 || field.mesh.visible
+    fine.mesh.visible = fine.mesh.geometry.instanceCount > 0 || field.mesh.visible || rest.mesh.visible
   }
 }

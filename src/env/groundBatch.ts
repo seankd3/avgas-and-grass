@@ -22,6 +22,7 @@ import { ecology, inland } from '../worldsim'
 import { dryPlant } from './flora/clearance'
 import { canopy } from './canopy'
 import { bedStone, scatterStone, talus } from './alpine/talus'
+import { brokenStone } from './alpine/fracture'
 import { shade } from './alpine/stone'
 
 // Height of the finest (32 m, 2 m pitch) terrain mesh triangle at (x, z),
@@ -228,7 +229,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     if (y < 1.6 || y > 430) continue
     if (propRng() < 0.58) {
       const r = 0.62 + propRng() * 0.78
-      if (!scatterStone(sink, propRng, x, z, r, 'boulder')) continue
+      if (!brokenStone(sink, propRng, x, z, r)) continue
       erratics.push({ x, z, r })
       const sat = 1 + Math.floor(propRng() * 2)
       for (let j = 0; j < sat; j++) {
@@ -477,7 +478,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
         const rx = 0.28 + 0.3 * heave() ** 1.25, rz = rx * (0.76 + 0.22 * heave())
         const h = Math.min(0.18, 0.085 + 0.07 * (rx - 0.28) / 0.3 + 0.025 * heave())
         mound('hummock', x + Math.cos(a) * dist, z + Math.sin(a) * dist, heave() * Math.PI,
-          rx, rz, h, tints, value * (0.9 + 0.2 * heave()), heave)
+          rx, rz, h, tints, value * (1.35 + 0.3 * heave()), heave)
       }
     }
   }
@@ -559,7 +560,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const boulderRoll = rng()
     if (boulderRoll < 0.028 && patch > 0.55) {
       const r = 0.4 + rng() * 1.47
-      if (!rocked) scatterStone(sink, stones, x, z, r, 'boulder')
+      if (!rocked) brokenStone(sink, stones, x, z, r)
       advance(8)
     }
     if (patch + rng() * 0.51 < 0.73 - 0.15 * riparian - 0.12 * woods) return

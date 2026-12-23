@@ -56,7 +56,7 @@ const sharedUniforms = /* glsl */ `
     float mid=abs(cameraPosition.y+.5*slope*limit);
     float air=exp(-.00042*(eye+4.*mid+target)/6.);
     float aerosol=(exp(-eye/600.)+4.*exp(-mid/600.)+exp(-target/600.))/6.;
-    float tau=limit*(.000095*air+.000090*aerosol);
+    float tau=limit*(.000064*air+.000080*aerosol);
     return exp(-tau)*(1.-smoothstep(19000.,23500.,limit));
   }
 
@@ -67,7 +67,8 @@ const sharedUniforms = /* glsl */ `
   }
   vec3 wxAirColor(float sunward){
     vec3 warm=vec3(.16,.115,.062)+vec3(.84,.43,.12)*wxGrazing();
-    return wxAir*vec3(.75,.88,1.08)+warm*sunward;
+    // Water droplets scatter every wavelength alike. Only clear air is blue.
+    return wxAir*mix(vec3(.75,.88,1.08),vec3(.93,.97,1.02),wxHaze.w)+warm*sunward;
   }
   // Directional Rayleigh + height-stratified Mie clear-air inscatter tint.
   // Lifts near clear air toward luminous aerial blue-silver, adding subtle
@@ -146,6 +147,7 @@ const sharedUniforms = /* glsl */ `
 // Lightweight aerial perspective, low-altitude mist/shower and snow scud for
 // opaque and foliage surfaces. Never compiles 3D cloud raymarching into surfaces.
 export const airSurface = /* glsl */ `
+  #define WX_SKY_TABLE 1
   uniform highp sampler3D wxVolume;
   ${sharedUniforms}
   ${scattering}
@@ -190,7 +192,7 @@ export const airSurface = /* glsl */ `
     float lowLen=low.y-low.x;
     if(wxSnow>0. && lowLen>0.){
       vec3 at=eye+d*(low.x+68.*(1.-exp(-lowLen/136.)));
-      float flurry=textureLod(wxVolume,at*vec3(.0016,.0038,.0016),.65).r-.54;
+      float flurry=textureLod(wxVolume,at*vec3(.0016,.0038,.0016),1.65).r-.54;
       haze*=1.+wxSnow*(.36*flurry+.075*d.y);
       tau*=1.+wxSnow*.42*flurry;
     }

@@ -265,11 +265,11 @@ export class WorkshopMaterials {
     return new T.MeshStandardMaterial({
       ...textures,
       name: 'workbench',
-      color: 0x536462,
+      color: 0x3a4645,
       roughness: 1,
       metalness: 1,
       transparent: true,
-      opacity: 0.84,
+      opacity: 0.94,
       depthWrite: false,
     })
   }

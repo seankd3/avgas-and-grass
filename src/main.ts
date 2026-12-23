@@ -1,3 +1,4 @@
+import { sizeDrawingBuffer } from './render/drawingBuffer'
 import { discoveryNear } from './wilderness/sites'
 import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
@@ -12,6 +13,7 @@ import { createEffects } from './fx'
 import { aircraft } from './aircraft'
 import { cockpitState } from './cockpit/interaction'
 import { landscape } from './world'
+import { loadPlants } from './env/flora/atlas'
 import { createDog } from './dog'
 import { createWildlife } from './wildlife'
 import { collisions } from './collision'
@@ -98,7 +100,15 @@ if (worldReady) {
     throw error
   }
 }
-const world = keepWorld ? carried.world! : landscape(scene, activeQuality)
+if (!keepWorld) {
+  try {
+    await loadPlants(activeQuality.highDetailCrowns)
+  } catch (error) {
+    $('loading').textContent = 'Could not load the plant textures. Check the connection and reload.'
+    throw error
+  }
+}
+const world = keepWorld ? carried.world! : landscape(scene, renderer, activeQuality)
 const keepAircraft = keepWorld && carried.aircraft === aircraft && !!carried.aircraftModel
 if (keepWorld && !keepAircraft && carried.aircraftModel) {
   carried.aircraftModel.root.removeFromParent()
@@ -576,7 +586,7 @@ function adaptResolution(dt: number) {
 }
 function resize() {
   frozen = false
-  renderer.setDrawingBufferSize(innerWidth, innerHeight, devicePixelRatio)
+  sizeDrawingBuffer(renderer, innerWidth, innerHeight, devicePixelRatio)
   pipeline.resize(scale)
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()

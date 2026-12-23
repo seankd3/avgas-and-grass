@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { ecology, hardwoods } from './ecology'
+import { cliffFace, cliffTile } from './alpine/cliff'
 import { altitude, apron, bank, ice, strips } from '../land'
 
 // A fixed sample lattice keeps the edges coincident at every other vertex.
@@ -8,6 +9,8 @@ export const cells = 16,
   row = cells + 1,
   count = row * row + cells * 4
 const rim: number[] = []
+/** The grid node each skirt vertex hangs from. */
+export const edgeNodes: readonly number[] = rim
 for (let i = 0; i < cells; i++) rim.push(i)
 for (let i = 0; i < cells; i++) rim.push(i * row + cells)
 for (let i = 0; i < cells; i++) rim.push(row * row - 1 - i)
@@ -39,6 +42,28 @@ export function patch(x: number, z: number, size: number) {
     for (let i = 0; i < pad; i++)
       heights[j * pad + i] = altitude(x + (i - 1) * spacing, z + (j - 1) * spacing)
 
+  // Steep rock stands out from the height field. Keep the halo, so shared
+  // edges get the same normal from both sides.
+  let faces: Float32Array | undefined
+  if (size <= cliffTile)
+    for (let j = 0; j < pad; j++)
+      for (let i = 0; i < pad; i++) {
+        const k = j * pad + i
+        // Skip the slope survey wherever the tile itself is plainly gentle.
+        const rise = Math.max(
+          i ? Math.abs(heights[k] - heights[k - 1]) : Math.abs(heights[k] - heights[k + 1]),
+          j ? Math.abs(heights[k] - heights[k - pad]) : Math.abs(heights[k] - heights[k + pad]),
+        )
+        if (rise < 0.5 * spacing) continue
+        const u = x + (i - 1) * spacing, v = z + (j - 1) * spacing
+        const face = cliffFace(u, heights[k], v)
+        if (!face) continue
+        faces ??= new Float32Array(pad * pad * 3)
+        faces[3 * k] = face.x - u
+        faces[3 * k + 1] = face.y - heights[k]
+        faces[3 * k + 2] = face.z - v
+      }
+
   // At most one airfield within a detailed tile. Interpolate signed local
   // coordinates so the fragment shader doesn't loop over the entire gazetteer.
   const s =
@@ -63,7 +88,22 @@ export function patch(x: number, z: number, size: number) {
       position[3 * index + 2] = v
       n.set(heights[k - 1] - heights[k + 1], 2 * spacing, heights[k - pad] - heights[k + pad])
         .normalize()
-        .toArray(normal, index * 3)
+      // Classify the ground from the plain slope. Only the drawn face moves.
+      const { x: nx, y: ny, z: nz } = n
+      if (faces) {
+        position[3 * index] += faces[3 * k]
+        position[3 * index + 1] += faces[3 * k + 1]
+        position[3 * index + 2] += faces[3 * k + 2]
+        const e = 3 * (k + 1), w = 3 * (k - 1), s = 3 * (k + pad), t = 3 * (k - pad)
+        const ax = 2 * spacing + faces[e] - faces[w]
+        const ay = heights[k + 1] - heights[k - 1] + faces[e + 1] - faces[w + 1]
+        const az = faces[e + 2] - faces[w + 2]
+        const bx = faces[s] - faces[t]
+        const by = heights[k + pad] - heights[k - pad] + faces[s + 1] - faces[t + 1]
+        const bz = 2 * spacing + faces[s + 2] - faces[t + 2]
+        n.set(by * az - bz * ay, bz * ax - bx * az, bx * ay - by * ax).normalize()
+      }
+      n.toArray(normal, index * 3)
       biome[4 * index] = bank(u, v)
       biome[4 * index + 1] = Math.min(100, apron(u, v))
       if (y > 2.4 && y < 425) {
@@ -72,8 +112,8 @@ export function patch(x: number, z: number, size: number) {
           v,
           y,
           biome[4 * index],
-          Math.max(Math.abs(n.x), Math.abs(n.z)) / n.y,
-          n.z,
+          Math.max(Math.abs(nx), Math.abs(nz)) / ny,
+          nz,
         )
         biome[4 * index + 2] = c.canopy
         // Signed mix in the existing grove channel. Negative is low river brush.

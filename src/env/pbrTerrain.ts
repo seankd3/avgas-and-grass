@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { highCountry as alpine } from './alpine/material'
 
-export const PBR_LAYERS = 5
+export const PBR_LAYERS = 7
 
 const SRGB_TO_LINEAR = new Uint8Array(256)
 for (let i = 0; i < 256; i++) {
@@ -33,20 +33,22 @@ function makePlaceholder(r: number, g: number, b: number, a: number) {
   return makeArrayTexture(data, 1, PBR_LAYERS)
 }
 
-async function decodeStrip(url: string) {
+async function decodeStrip(url: string, full: boolean) {
   const res = await fetch(url)
   if (!res.ok) throw Error(`Failed to load terrain texture ${url}: ${res.status}`)
   const blob = await res.blob()
   const bitmap = await createImageBitmap(blob)
   try {
-    const { width, height } = bitmap
+    const scale = full ? 1 : 0.5
+    const width = bitmap.width * scale, height = bitmap.height * scale
     const canvas =
       typeof OffscreenCanvas !== 'undefined'
         ? new OffscreenCanvas(width, height)
         : Object.assign(document.createElement('canvas'), { width, height })
     const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null
     if (!ctx) throw Error('Unable to acquire 2D context for terrain PBR decode')
-    ctx.drawImage(bitmap, 0, 0)
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(bitmap, 0, 0, width, height)
     const { data } = ctx.getImageData(0, 0, width, height)
     return { width, height, data }
   } finally {
@@ -61,13 +63,14 @@ export type PbrTerrain = {
   dispose(): void
 }
 
-// Loads 5 channel-packed CC0 photogrammetry layers asynchronously into two
+// Loads 7 channel-packed CC0 photogrammetry layers asynchronously into two
 // linear RGBA8 DataArrayTextures:
 //   albedo: RGB = linearized albedo, A = cavity/height
 //   normal: RG  = tangent normal XY, B = cavity/height, A = linear luminance for single-fetch detail
-// Layers: 0 cliff rock, 1 scree/mossy talus, 2 forest moss, 3 alluvial/tundra, 4 aerial snow.
-// Starts with 1x1x5 neutral placeholders so Node/Vitest and frame 0 never block.
-export function createPbrTerrain(): PbrTerrain {
+// Layers: 0 cliff rock, 1 scree/mossy talus, 2 forest moss, 3 alluvial/tundra, 4 aerial snow,
+// 5 scree underfoot, 6 lichen granite. Lower quality settings load half the resolution.
+// Starts with 1x1x7 neutral placeholders so Node/Vitest and frame 0 never block.
+export function createPbrTerrain(full = true): PbrTerrain {
   const albedo = { value: makePlaceholder(128, 128, 128, 128) }
   const normal = { value: makePlaceholder(128, 128, 128, 40) }
   let disposed = false
@@ -75,8 +78,8 @@ export function createPbrTerrain(): PbrTerrain {
   let ready: Promise<boolean> = Promise.resolve(true)
   if (typeof document !== 'undefined' && typeof createImageBitmap === 'function' && typeof fetch === 'function') {
     ready = Promise.all([
-      decodeStrip('/textures/terrain/albedo.webp'),
-      decodeStrip('/textures/terrain/normal.webp'),
+      decodeStrip('/textures/terrain/albedo.webp', full),
+      decodeStrip('/textures/terrain/normal.webp', full),
     ])
       .then(([aStrip, nStrip]) => {
         if (disposed) return false
@@ -149,15 +152,16 @@ export const rockDetailLib = /* glsl */ `
   // Packed rock and litter normals have a small mean tilt. Remove it before
   // rotating the tangent frame so flat mips don't reveal the hex pattern.
   vec2 photoNormal(vec2 rg, float layer){
-    vec2 mean = layer==2. ? vec2(.5412,.5384) : vec2(.5097,.4994);
+    vec2 mean = layer==2. ? vec2(.5412,.5384) : layer==5. ? vec2(.5563,.5819) :
+      layer==6. ? vec2(.5220,.5205) : vec2(.5097,.4994);
     return (rg-mean)*vec2(2.,-2.);
   }
 
   // One packed normal per active plane carries both cavity and
   // luminance. The main hex layer supplies mineral colour.
   vec4 rockDetail(vec2 uv, vec2 dx, vec2 dy){
-    vec4 d = textureGrad(pbrNormal,vec3(uv,0.),dx,dy);
-    d.xy = photoNormal(d.rg,0.);
+    vec4 d = textureGrad(pbrNormal,vec3(uv,6.),dx,dy);
+    d.xy = photoNormal(d.rg,6.);
     return d;
   }
 
@@ -335,6 +339,9 @@ export const highCountry = alpine.replace(alpineCompositeAnchor, `
     if(dist<28.){
       groundHeight = mix(groundHeight,rockCav-.15,rock);
     }
+    // Loose rock underfoot keeps the colour of its scan.
+    vec3 looseRock = mix(stone,vec3(.212,.192,.165),.6)*screeTone;
+    stone = mix(stone,looseRock,screeNear*(1.-snow));
     ${alpineCompositeAnchor}`)
 
 // Keep Three's light loop so cloud transmission, shadow maps and local

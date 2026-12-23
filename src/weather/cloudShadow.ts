@@ -2,6 +2,7 @@ import * as T from 'three'
 import type { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { fullscreen } from '../render/upscale'
 import { cloudCoverage } from './clouds'
+import { landShadeLib } from './landShade'
 
 const size = 256, span = 32000
 
@@ -28,7 +29,7 @@ const mapFragment = /* glsl */ `
   }
 `
 
-export const shadowSampling = /* glsl */ `
+export const shadowSampling = landShadeLib + /* glsl */ `
   uniform sampler2D wxCloudShadow;
   uniform vec4 wxShadowOrigin; // snapped grid centre, continuous fade centre
   float wxEdge(float radius){ return 1.-smoothstep(.38,.48,radius); }
@@ -39,12 +40,15 @@ export const shadowSampling = /* glsl */ `
     return mix(vec2(1.,0.),textureLod(wxCloudShadow,uv+.5,0.).rg,weight);
   }
   float wxRise(float height,float sunY){ return clamp(height/max(.18,sunY),0.,14000.); }
-  float wxDirect(vec3 world){
+  // The light shafts march through open air, where only clouds matter.
+  float wxThroughCloud(vec3 world){
     float height=wxDeck.x-world.y;
     vec2 projected=world.xz+wxSun.xz*wxRise(height,wxSun.y);
     float below=1.-smoothstep(0.,wxDeck.y,-height);
     return mix(1.,wxColumn(projected).r,below*smoothstep(0.,.06,wxSun.y));
   }
+  // Direct light on a surface, clear of both the ridges and the clouds.
+  float wxDirect(vec3 world){ return wxLand(world)*wxThroughCloud(world); }
 `
 
 export function cloudShadow(uniforms: Record<string, T.IUniform>, quad: FullScreenQuad) {

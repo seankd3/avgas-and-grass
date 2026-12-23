@@ -5,7 +5,9 @@ export function canvas(width: number, height = width) {
   const el = document.createElement('canvas')
   el.width = width
   el.height = height
-  return el.getContext('2d')!
+  // Chrome can hand back a blank canvas from GPU memory when the card runs
+  // short, which turned half the fuselage black. Paint in main memory.
+  return el.getContext('2d', { willReadFrequently: true })!
 }
 
 export function texture(c: CanvasRenderingContext2D) {

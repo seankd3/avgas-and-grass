@@ -2,14 +2,18 @@
 #include <algorithm>
 #include <cmath>
 #include <queue>
+#include <tuple>
 #include <vector>
 
 // Clockwise D8. Flood from open boundaries and the fixed tidal network.
 // Discovery parents break ties on flats. Every receiver has already been
-// extracted when its donor is popped, even across a spillway.
-extern "C" void route(int n, const float *bed, float *stage, float *area,
+// extracted when its donor is popped, even across a spillway. Across a flat
+// or a filled basin the cheapest path wins. It keeps to the deepest water
+// and wanders with the grain of the ground, where a plain queue would rule
+// straight diagonals.
+extern "C" void route(int n, const float *bed, const float *grain, float *stage, float *area,
                       int *direction, int *order) {
-  using Cell = std::pair<float,int>;
+  using Cell = std::tuple<float,float,int>;
   std::priority_queue<Cell, std::vector<Cell>, std::greater<Cell>> front;
   const int delta[] = {1,n+1,n,n-1,-1,-n-1,-n,1-n};
   std::fill(direction, direction+n*n, -2);
@@ -19,11 +23,11 @@ extern "C" void route(int n, const float *bed, float *stage, float *area,
     area[i] = 1;
     if (bed[i]<=0 || i<n || i>=n*(n-1) || i%n==0 || i%n==n-1) {
       direction[i] = -1;
-      front.emplace(stage[i],i);
+      front.emplace(stage[i],0.f,i);
     }
   }
   while (!front.empty()) {
-    const auto [level,i] = front.top();
+    const auto [level,cost,i] = front.top();
     front.pop();
     order[count++] = i;
     float steepest = 0;
@@ -33,7 +37,9 @@ extern "C" void route(int n, const float *bed, float *stage, float *area,
       if (direction[j]==-2) {
         stage[j]=std::max(level,bed[j]);
         direction[j]=(k+4)%8;
-        front.emplace(stage[j],j);
+        // Restart the count at every rise. It only ranks cells of one level.
+        float reach=(k%2 ? 1.41421356f : 1.f)*(.25f+3.f*grain[j])/(1.f+.3f*(stage[j]-bed[j]));
+        front.emplace(stage[j],stage[j]>level ? 0.f : cost+reach,j);
       }
       float drop=(level-stage[j]) * (k%2 ? .70710678f : 1.f);
       if (direction[i]>=0 && drop>steepest) {
@@ -116,7 +122,7 @@ extern "C" const char *erode(int n, float *bed, const float *area, const float *
 // Keep a shallow pool at the bottom of the basin. Carry the lowest
 // upstream spill elevation downstream in one reverse traversal.
 extern "C" void breach(int n, float *bed, const int *direction, const int *order,
-                       const float *original) {
+                       const float *original, const float *grain) {
   const int delta[] = {1,n+1,n,n-1,-1,-n-1,-n,1-n};
   std::vector<float> limit(n*n);
   for (int t=n*n-1; t>=0; --t) {
@@ -134,25 +140,29 @@ extern "C" void breach(int n, float *bed, const int *direction, const int *order
   // Grow the gorge sides from every incised cell up to the original
   // hillside. A fixed search radius leaves a vertical wall at its edge.
   // Lowest first, so an overlapping ravine only deepens the shared cut.
-  using Cell = std::pair<float,int>;
+  // Measure straight back to the cell that started each wall. Summing the
+  // steps along the grid would shave the mountains into eight-sided pyramids.
+  using Cell = std::tuple<float,int,int>;
   std::priority_queue<Cell, std::vector<Cell>, std::greater<Cell>> front;
   for (int i=0; i<n*n; ++i)
-    if (bed[i]<original[i]) front.emplace(bed[i],i);
+    if (bed[i]<original[i]) front.emplace(bed[i],i,i);
+  std::vector<float> foot(bed,bed+n*n);
   while (!front.empty()) {
-    const auto [level,i] = front.top();
+    const auto [level,i,from] = front.top();
     front.pop();
     if (level>bed[i]) continue;
     for (int k=0; k<8; ++k) {
       int j=i+delta[k];
       if (j<0 || j>=n*n || std::abs(i%n-j%n)>1) continue;
-      // Loose talus rises 17 m per 20 m run. Leave a little of the
-      // original relief in deep cuts where intact rock stands steeper.
-      float toe=level+17.f*(k%2 ? 1.41421356f : 1.f);
+      // Loose talus rises 13 to 21 m per 20 m run with the strength of the
+      // rock. Leave a little of the original relief in deep cuts where
+      // intact rock stands steeper.
+      float toe=foot[from]+(13.f+8.f*grain[j])*std::hypot(float(j%n-from%n),float(j/n-from/n));
       if (toe>=bed[j]) continue;
-      float wall=toe+.04f*(original[j]-toe);
+      float wall=std::max(level,toe+.04f*(original[j]-toe));
       if (wall>=bed[j]) continue;
       bed[j]=wall;
-      front.emplace(wall,j);
+      front.emplace(wall,j,from);
     }
   }
 }

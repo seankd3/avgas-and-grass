@@ -130,7 +130,8 @@ it('keeps a bounded wind-blown meadow planted across plot eviction, altitude and
   update(start, seasonModifiers('summer'))
   expect(mesh.visible).toBe(true)
   expect(records()).toEqual(original)
-  strips.push(stakedStrip('Test', 'grass', start.x, start.z, 300, 45, start.y - 1.65, 0))
+  // Wide enough to clear the outermost tufts as well as the grass underfoot.
+  strips.push(stakedStrip('Test', 'grass', start.x, start.z, 300, 110, start.y - 1.65, 0))
   try {
     update(start, baseline)
     expect(mesh.visible).toBe(false)
@@ -151,20 +152,37 @@ it('keeps the middle layer planted across a walking step within the previous sur
   const update = sward(scene, shade, new Atmosphere())
   const near = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
   const meadow = near.children[0] as typeof near
-  expect(near.children).toHaveLength(1)
+  expect(near.children).toHaveLength(2)
+  const outer = near.children[1] as typeof near
   expect(meadow.material).toBe(near.material)
   expect(meadow.geometry.getAttribute('position').count).toBeLessThanOrEqual(22)
   expect(meadow.geometry.getIndex()!.count / 3).toBeLessThanOrEqual(10)
   const roots = meadow.geometry.getAttribute('root') as T.InterleavedBufferAttribute
   const record = (i: number) => roots.array.slice(i * roots.data.stride, (i + 1) * roots.data.stride).join()
-  // The original single draw at the two spruce-walk cameras, on 85aa75e.
-  for (const [x, vertices, triangles] of [[35, 289740, 163308], [101, 292270, 164734]]) {
+  // The original single draw at the two spruce-walk cameras on 85aa75e was
+  // 290,000 vertices. The recarved survey keeps this bench damper, which
+  // grows about 8% more grass on it.
+  for (const [x, vertices, triangles] of [[35, 315000, 177500], [101, 315000, 177500]]) {
     const eye = new T.Vector3(x, altitude(x, -180) + 1.65, -180)
     update(eye, baseline)
     expect(meadow.visible).toBe(true)
     const layers = [near.geometry, meadow.geometry]
     expect(layers.reduce((n, g) => n + g.instanceCount * g.getAttribute('position').count, 0)).toBeLessThanOrEqual(vertices)
     expect(layers.reduce((n, g) => n + g.instanceCount * g.getIndex()!.count / 3, 0)).toBeLessThanOrEqual(triangles)
+    // The outer tufts fill over several calls, then stay within their own budget.
+    const count = () => outer.geometry.instanceCount
+    const first = count()
+    for (let i = 0; i < 40; i++) update(eye, baseline)
+    expect(count()).toBeGreaterThan(first)
+    expect(count() * outer.geometry.getIndex()!.count / 3).toBeLessThanOrEqual(130000)
+    const outerRoots = outer.geometry.getAttribute('root') as T.InterleavedBufferAttribute
+    const filled = outerRoots.data.version
+    update(eye, baseline)
+    expect(outerRoots.data.version).toBe(filled)
+    for (let i = 0; i < count(); i++) {
+      const u = outerRoots.getX(i), v = outerRoots.getZ(i)
+      if (runway(u, v) || apron(u, v) < 0 || bank(u, v) < 0) throw Error('Outer tufts on protected ground')
+    }
     const persistent: string[] = []
     const limit = meadow.geometry.getAttribute('horizon').getX(0)
     expect(limit).toBeGreaterThan(20)
@@ -183,6 +201,7 @@ it('keeps the middle layer planted across a walking step within the previous sur
   }
   near.geometry.dispose()
   meadow.geometry.dispose()
+  outer.geometry.dispose()
   near.material.dispose()
   shade.dispose()
 })

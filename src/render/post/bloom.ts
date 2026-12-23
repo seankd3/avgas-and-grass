@@ -6,6 +6,9 @@ export const bloom = /* glsl */ `
   vec3 light(vec2 uv) {
     vec3 c = texture2D(source, uv).rgb;
     #ifdef PREFILTER
+      // One invalid sample survives min() below as full white and blooms into a
+      // floating glow. Drop it here, whichever material produced it.
+      if (any(isnan(c)) || any(isinf(c))) return vec3(0.);
       float y = dot(c, vec3(.2126,.7152,.0722));
       float soft = clamp(y - .65, 0., .7);
       c *= max(y - 1., soft * soft / 1.4) / max(.001, y);

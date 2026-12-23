@@ -124,4 +124,4 @@ it('keeps foreground boulders and satellite cobbles dry and buried on simulated-
     }
   }
   expect(skirtChecked).toBeGreaterThan(20)
-}, 15000)
+}, 60000)

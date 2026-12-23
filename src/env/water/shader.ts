@@ -433,6 +433,8 @@ export const fragmentShader = /* glsl */ `
     vec3 outwash = mix(vec3(.076,.106,.090),vec3(.168,.178,.152),plume);
     float scatter = flourScatter(dot(bedSun.xyz,transmitted));
     vec3 riverBody = mix(flour,outwash,.47*shallow) * (.43+clearSun*(.33+.19*scatter));
+    // The channel darkens where the current has scoured it deep.
+    riverBody *= mix(1.,.66,smoothstep(1.1,3.4,depth));
     vec3 body = mix(pool,riverBody,load)*veil;
     float wash = depth<.65 ? swash(reach.b,knots,river*fast,frozen) : 0.;
     float exposed = 0.;
@@ -542,6 +544,12 @@ export const fragmentShader = /* glsl */ `
     float windGain = 1.+breeze*(.48*lanes+.21*gust);
     water *= windGain;
     float foamCover = foamCoverage(air,bubbles,frozen);
+    // Open the foam into lace around its bubbles. A creek or a breaking wave
+    // always shows water between them. Only the plunge under a fall is solid.
+    // Far away the lace is finer than a pixel.
+    float lacework = smoothstep(.10,.33,bubbles)*1.18;
+    foamCover *= mix(1.,min(1.18,.3+lacework),(1.-.45*foamCover*foamCover)*(1.-smoothstep(140.,300.,dist))*(1.-influence));
+    foamCover = min(mix(.58,1.,min(1.,influence)),foamCover);
     water = mix(water,vec3(.79,.85,.83)*(.48+.52*clearSun),foamCover);
     // Restore only unmodulated reflected radiance so surface-local wind and
     // catspaw contrast attenuate cleanly with foreground fog transmittance.

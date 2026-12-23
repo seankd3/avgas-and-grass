@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { sizeDrawingBuffer } from '../render/drawingBuffer'
+import { contactLayer, contactShadow } from './contactShadow'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
@@ -55,7 +57,6 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
     alpha: true,
   })
   host.append(canvas)
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = T.PCFShadowMap
   const scene = new T.Scene(),
@@ -64,15 +65,20 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
     room = new RoomEnvironment()
   const environment = pm.fromScene(room)
   scene.environment = environment.texture
-  scene.environmentIntensity = 0.72
+  scene.environmentIntensity = 0.5
   room.dispose()
   pm.dispose()
-  scene.add(new T.HemisphereLight(0xe4f5fa, 0x685b48, 1.3))
-  const sun = new T.DirectionalLight(0xffebd3, 2.7)
+  scene.add(new T.HemisphereLight(0xdcecf5, 0x5d4a35, 0.55))
+  const sun = new T.DirectionalLight(0xffdcb0, 3.3)
   sun.castShadow = true
-  sun.shadow.mapSize.set(1024, 1024)
+  sun.shadow.mapSize.set(2048, 2048)
   sun.shadow.bias = -0.00025
-  scene.add(sun, sun.target)
+  // Cool light from the open hangar door separates the shaded side.
+  const door = new T.DirectionalLight(0xa9ccec, 0.9)
+  door.position.set(-3, 1.4, -2.2)
+  scene.add(sun, sun.target, door)
+  const contact = contactShadow(renderer)
+  scene.add(contact.plane)
   const orbit = new OrbitControls(camera, canvas)
   const gizmo = new TransformControls(camera, canvas)
   gizmo.setSize(0.75)
@@ -126,7 +132,9 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
     invalidate()
     camera.aspect = host.clientWidth / host.clientHeight
     camera.updateProjectionMatrix()
-    renderer.setSize(host.clientWidth, host.clientHeight)
+    canvas.style.width = host.clientWidth + 'px'
+    canvas.style.height = host.clientHeight + 'px'
+    sizeDrawingBuffer(renderer, host.clientWidth, host.clientHeight, Math.min(devicePixelRatio, 2))
   }
   new ResizeObserver(resize).observe(host)
   resize()
@@ -476,8 +484,8 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
     gizmo.detach()
     trial = run
     const field = trial?.field
-    renderer.toneMapping = field ? T.ACESFilmicToneMapping : T.NoToneMapping
-    renderer.toneMappingExposure = field ? 0.93 : 1
+    renderer.toneMapping = T.ACESFilmicToneMapping
+    renderer.toneMappingExposure = field ? 0.93 : 0.95
     camera.fov = field ? 55 : 34
     camera.far = field ? 30000 : 2000
     orbit.maxPolarAngle = field ? Math.PI * 0.505 : Math.PI
@@ -573,6 +581,8 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
       scene.background = null
       scene.fog = null
     }
+    contact.plane.visible = !trial && !bounds.isEmpty()
+    contact.place(eye.x, floor.position.y, eye.z, radius)
     const sc = sun.shadow.camera
     const span = radius * 1.6
     Object.assign(sc, {
@@ -647,7 +657,14 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
     sun.position.set(2, 4, 1).multiplyScalar(radius).add(sun.target.position)
     orbit.update()
     if (trial?.field) outdoors!.render(camera)
-    else renderer.render(scene, camera)
+    else {
+      if (contact.plane.visible) {
+        // Parts come and go while building. Tag whatever is on the bench now.
+        model.traverse((o) => o.layers.enable(contactLayer))
+        contact.update(scene)
+      }
+      renderer.render(scene, camera)
+    }
   }
   /** Editing is off while a test runs: parts can be picked to probe but not carried. */
   function editable(on: boolean) {

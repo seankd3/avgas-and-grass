@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Download and pack 5 CC0 Poly Haven photogrammetry terrain materials into
-two opaque RGB WebP 5-layer vertical strips under public/textures/terrain/:
+"""Download and pack 7 CC0 Poly Haven photogrammetry terrain materials into
+two opaque RGB WebP 7-layer vertical strips under public/textures/terrain/:
 
-  - albedo.webp : sRGB diffuse albedo (5 layers stacked vertically, W x 5W)
+  - albedo.webp : sRGB diffuse albedo (7 layers stacked vertically, W x 7W)
   - normal.webp : R = tangent normal X, G = tangent normal Y, B = cavity/height
-                  (5 layers stacked vertically, W x 5W)
+                  (7 layers stacked vertically, W x 7W)
 
 Layers:
   0: rock_face_03      (alpine granite/slate cliff bedrock)
@@ -12,6 +12,8 @@ Layers:
   2: forrest_ground_01 (boreal forest moss, twigs, conifer litter)
   3: aerial_ground_rock (alluvial silt, gravel, dry tundra lichen bench)
   4: snow_field_aerial (wind-scoured alpine snowfield with sastrugi)
+  5: rocks_ground_01   (angular scree and fines underfoot)
+  6: mossy_rock        (lichen-covered granite, boulders and close cliffs)
 
 All source assets are CC0 1.0 Public Domain from Poly Haven (https://polyhaven.com).
 """
@@ -29,9 +31,11 @@ ASSETS = [
     ("forrest_ground_01", "Boreal forest floor moss and needle litter"),
     ("aerial_ground_rock", "Alluvial gravel, silt, and dry tundra bench"),
     ("snow_field_aerial", "Wind-packed aerial alpine snowfield"),
+    ("rocks_ground_01", "Angular alpine scree and fines underfoot"),
+    ("mossy_rock", "Lichen-covered granite for boulders and close cliff faces"),
 ]
 
-SIZE = int(sys.argv[1]) if len(sys.argv) > 1 else 512
+SIZE = int(sys.argv[1]) if len(sys.argv) > 1 else 1024
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT_DIR = os.path.join(ROOT, "public", "textures", "terrain")
 CACHE_DIR = "/tmp/ph-pbr-cache"

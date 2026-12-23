@@ -311,7 +311,9 @@ export function underfur(texture: T.DataTexture, motion: T.Vector4) {
           `
         #include <normal_fragment_begin>
         // Both sides of a hair use the outward skin normal.
-        normal = normalize(vNormal);
+        // Opposing normals cancel inside a thin joint. Keep that finite, or a
+        // single pixel turns into a glowing speck once bloom spreads it.
+        normal = vNormal*inversesqrt(max(1.e-6,dot(vNormal,vNormal)));
       `,
         )
         .replace(
@@ -342,7 +344,7 @@ export function underfur(texture: T.DataTexture, motion: T.Vector4) {
           float backlit = smoothstep(-.2,.88,-dot(geometryViewDir,directLight.direction));
           float wrap = smoothstep(-.55,.32,dot(normal,directLight.direction));
           outgoingLight += directLight.color * scatter * wrap * (.006+.036*backlit)
-            * (vec3(.36,.29,.23)+sqrt(diffuseColor.rgb));
+            * (vec3(.36,.29,.23)+sqrt(max(diffuseColor.rgb,0.)));
         #endif
         #include <opaque_fragment>
       `,

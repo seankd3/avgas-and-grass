@@ -64,12 +64,35 @@ type Tile = {
   headwater?: boolean
   shoreline?: boolean
   alpine?: boolean
+  // Rock steep enough to be drawn standing out from the slope.
+  cliff?: boolean
+  // Greatest height missed between this tile's samples, in metres.
+  coarse?: number
+  // How far out its parent splits, in metres.
+  above?: number
   raisedEdges?: RaisedEdgeVertex[] | null
   stitchKey?: string
   children?: Tile[]
   morph?: (amount: number) => void
 }
 const horizon = 24000
+// Split a tile while its lost relief would still span a few pixels. Gentle
+// ground stays at the base density, and cost goes to ribs and gullies.
+const reliefAngle = 0.0031
+const baseRange = 1.28, ruggedRange = 5
+function lostRelief(grove: Float32Array, step: number) {
+  let sum = 0
+  for (let j = 1; j < cells; j++)
+    for (let i = 1; i < cells; i++) sum += grove[(j * row + i) * 4 + 2] ** 2
+  // A quarter of the four-neighbour rise is the sag at the middle node.
+  return (2 * Math.sqrt(sum / (cells - 1) ** 2) * step) / 4
+}
+// A face past 45 degrees over a few samples earns another level up close.
+function steepRock(normal: Float32Array) {
+  let steep = 0
+  for (let k = 0; k < row * row; k++) if (normal[k * 3 + 1] < 0.68) steep++
+  return steep > 24
+}
 export function stream(
   scene: T.Scene,
   material: T.Material,
@@ -317,6 +340,8 @@ export function stream(
         recordRoot(rootGeo)
       }
     }
+    t.cliff = t.size === 32 && steepRock(landArrays.normal)
+    t.coarse = lostRelief(landArrays.grove, t.size / cells)
     t.shoreline = result?.shoreline ?? mixedShore(landArrays.position, t.size)
     if (t.size === 4096 && !exteriorTile(t.x, t.z, t.size)) {
       const pos = landArrays.position
@@ -498,7 +523,7 @@ export function stream(
     pendingTiles = pendingGroves = 0
     let crownsCommitted = 0, brushCommitted = 0
     const queue: Tile[] = []
-    function visit(t: Tile) {
+    function visit(t: Tile, parentRange = Infinity) {
       const d = distance(t, p)
       if (t.size === 128 && d < 345 && t.brush === undefined && height < 340 && !exteriorTile(t.x, t.z, t.size)) {
         // A slow traversal must still drain stationary brush work.
@@ -534,12 +559,17 @@ export function stream(
         if (t.points) treelinePool.setVisible(t.points, d < groveVisibleRange)
       }
       const alpineRange = 2.9
+      const rugged = Math.min(ruggedRange * t.size, (t.coarse ?? 0) / reliefAngle)
+      // A child must finish blending into its parent before it splits, so
+      // each level reaches at most 0.7 of the way out to the one above.
+      const own = Math.max(baseRange * t.size, Math.min(rugged, parentRange * 0.7))
+      t.above = parentRange
       const refine = (t.headwater && t.size >= 256 && d < (t.children ? 2350 : 2100)) ||
         (t.shoreline && refineShore(t.size, d, height, !!t.children, !!t.headwater)) ||
         (t.alpine && Math.max(d, height * 0.5) <= t.size * (t.children ? alpineRange * 1.12 : alpineRange))
       if (
-        t.size <= 32 || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
-        (!refine && Math.max(d, height * 0.5) > t.size * (t.children ? 1.48 : 1.28))
+        t.size <= (t.cliff ? 16 : 32) || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
+        (!refine && Math.max(d, height * 0.5) > own * (t.children ? 1.156 : 1))
       ) {
         t.children?.forEach(release)
         t.children = undefined
@@ -562,8 +592,8 @@ export function stream(
       // Converge on the actual parent triangles before the handoff. The
       // inner threshold lies outside the next split, so transitions never
       // nest. Leave the specially refined meltwater channels untouched.
-      const morphRange = Math.max(1.28, t.shoreline ? shoreRange : 1.28, t.alpine ? alpineRange : 1.28)
-      const morphSize = t.size * (morphRange / 1.28)
+      const reach = Math.max(own, t.shoreline ? shoreRange * t.size : 0, t.alpine ? alpineRange * t.size : 0)
+      const morphSize = reach / baseRange
       const amount = !t.headwater && t.size >= 256 ? transitionWeight(d, height, morphSize) : 0
       for (const child of t.children) {
         if (
@@ -577,7 +607,7 @@ export function stream(
         }
         child.morph?.(amount)
         if (amount === 0) child.morph = undefined
-        visit(child)
+        visit(child, reach)
       }
     }
     try {
@@ -602,7 +632,7 @@ export function stream(
           roots.set(id, t)
           build(t, undefined, true)
         }
-      roots.forEach(visit)
+      roots.forEach((t) => visit(t))
       // Always make progress even if traversal consumed this frame's budget.
       let committed = 0
       while (queue.length) {
@@ -630,7 +660,7 @@ export function stream(
           pendingTiles--
           committed++
         }
-        if (t.children!.every((child) => child.built)) visit(t)
+        if (t.children!.every((child) => child.built)) visit(t, t.above)
       }
     } finally {
       // Count in-flight crown work once, including jobs that just moved

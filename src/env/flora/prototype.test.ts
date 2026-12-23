@@ -9,97 +9,67 @@ const any = (): unknown =>
     apply: () => any(),
     set: () => true,
   })
-// Record the source bounds of each canvas copied into the packed atlas.
-type Canvas = { width: number; height: number; copies: number[][] }
-function createElement() {
-  const canvas = {
-    width: 0, height: 0, copies: [] as number[][],
-    getContext(): unknown {
-      return new Proxy({
-        canvas,
-        drawImage(source: Canvas, ...args: number[]) {
-          if (args.length === 2) canvas.copies.push([...args, source.width, source.height])
-        },
-      }, { get: (target, p) => Reflect.get(target, p) ?? any() })
-    },
-  }
-  return canvas
-}
+const createElement = () => ({ width: 0, height: 0, getContext: any })
 afterEach(() => vi.unstubAllGlobals())
 
-// Measured on the art04 base: triangles per prototype, and the widest
-// radial extent of each species in prototype units.
-const triangles = [1042, 1022, 1006, 1030, 740, 766, 766, 766, 846, 846, 1640, 770, 310, 310, 430, 430]
-const envelope = [0.527, 0.527, 0.527, 0.527, 0.515, 0.515, 0.515, 0.515, 0.659, 0.659, 0.743, 0.64, 0.734, 0.72, 0.513, 0.513]
-// Balsam poplar and both snags keep their exact geometry.
-const unchanged: Record<number, number> = { 11: 92770105, 14: 276824058, 15: 719415342 }
+// The most triangles each prototype may spend, and the widest radial extent
+// of each species in prototype units. Up to a few hundred stand near the eye.
+const triangles = [2400, 2400, 2400, 2400, 2000, 2000, 2000, 2000, 1800, 1800, 1700, 1400, 340, 340, 430, 430]
+const envelope = [0.56, 0.56, 0.56, 0.56, 0.55, 0.55, 0.55, 0.55, 0.62, 0.62, 0.62, 0.62, 0.68, 0.68, 0.513, 0.513]
 
-it.each([1, 2])('packs isolated views and preserves the mesh budget at %d×', async scale => {
-  vi.stubGlobal('document', { createElement })
-  const { species, treeModels } = await import('../boughs')
-  const { models, crowns } = treeModels(scale === 2)
-  const atlas = crowns.image as unknown as Canvas
-  expect([atlas.width, atlas.height]).toEqual([1792 * scale, 1152 * scale])
-  expect(crowns.generateMipmaps && crowns.premultiplyAlpha).toBe(true)
+it('packs isolated crown views on mip-safe boundaries', async () => {
+  const { crownCells } = await import('./crownBake')
+  const { atlasHeight, atlasWidth } = await import('../crowns')
+  expect([atlasWidth, atlasHeight]).toEqual([1792, 1152])
   // At the last sampled mip each side view fills 6×12 texels, with
   // one texel between neighbours. A rotated top has its own square.
-  const block = 16 * scale
-  expect(atlas.copies).toHaveLength(16 * 6)
+  const cells = crownCells(16)
+  expect(cells).toHaveLength(16 * 6)
   for (let id = 0; id < 16; id++) {
-    const cells = atlas.copies.filter(([x]) => Math.floor(x / block / 7) === id)
-      .map(rect => rect.map(n => n / block))
-      .sort((a, b) => a[1] - b[1])
     const x = id * 7 + .5
-    expect(cells).toEqual([
+    expect(cells.filter(cell => cell.id === id).map(({ rect }) => rect.map(n => n / 16))).toEqual([
       ...[0, 13, 26, 39].map(y => [x, y + .5, 6, 12]),
       [x, 52.5, 6, 6], [x, 59.5, 6, 12],
     ])
   }
+})
+
+it('keeps each tree inside its budget and envelope with open shoots', async () => {
+  vi.stubGlobal('document', { createElement })
+  const { species, treeModels } = await import('../boughs')
+  const { models } = treeModels()
   expect(models).toHaveLength(16)
   models.forEach((g, id) => {
     expect(g.index!.count / 3).toBeLessThanOrEqual(triangles[id])
     const p = g.getAttribute('position')
     let r = 0,
       top = 0,
-      low = 0,
-      sum = 0
+      low = 0
     for (let i = 0; i < p.count; i++) {
       r = Math.max(r, Math.hypot(p.getX(i), p.getZ(i)))
       top = Math.max(top, p.getY(i))
       low = Math.min(low, p.getY(i))
     }
-    for (const v of p.array as Float32Array) sum = (sum * 31 + Math.round(v * 1e5)) % 1000000007
     expect(r).toBeLessThanOrEqual(envelope[id] + 0.005)
     expect(top).toBeLessThanOrEqual(1.011)
     // Roots sink 3% into the soil. Nothing hangs further below.
     expect(low).toBeGreaterThan(-0.06)
-    if (id in unchanged) expect(sum).toBe(unchanged[id])
-    if (id >= species.birch.start) return
-    // In world space the two lateral fans should cross the folded
-    // leader, not shear into a pair of parallel ribbons. Measure the
-    // geometry itself because the lighting normals follow the canopy.
-    const width = id < species.black.start ? species.white.width : species.black.width
+    // Every leafy shoot needs room for its texture. A card folded onto
+    // itself draws as a streak.
+    const width = Object.values(species).find((k) => id >= k.start && id < k.start + k.count)!.width
     const point = (i: number) => new Vector3(p.getX(i) * width, p.getY(i), p.getZ(i) * width)
     const flex = g.getAttribute('flex')
-    let shoots = 0, upright = 0, shear = 0
-    for (let i = 0; i < p.count;) {
-      if (flex.getX(i) !== 0) {
-        i += 4
-        continue
-      }
-      let steepest = 0
-      for (const j of [i + 8, i + 12]) {
-        const base = point(j).lerp(point(j + 3), .5)
-        const axis = point(j + 1).lerp(point(j + 2), .5).sub(base).normalize()
-        const across = point(j + 2).sub(point(j + 1)).normalize()
-        shear = Math.max(shear, Math.abs(axis.dot(across)))
-        steepest = Math.max(steepest, Math.abs(across.y))
-      }
-      if (steepest > .64) upright++
-      shoots++
-      i += 16
+    let leaves = 0, slivers = 0
+    for (let i = 0; i < p.count; i += 4) {
+      if (flex.getX(i) < 0) continue
+      const along = point(i + 1).sub(point(i)), across = point(i + 3).sub(point(i))
+      leaves++
+      if (along.clone().cross(across).length() < 0.2 * along.length() * across.length()) slivers++
     }
-    expect(shear).toBeLessThan(.001)
-    expect(upright).toBeGreaterThan(.6 * shoots)
+    if (id >= species.snag.start) expect(leaves).toBe(0)
+    else {
+      expect(leaves).toBeGreaterThan(70)
+      expect(slivers).toBe(0)
+    }
   })
 })

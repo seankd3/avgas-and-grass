@@ -1,0 +1,282 @@
+"""Running water: drainage, valley cutting, sediment and deltas.
+
+Every step floods the land from the sea to find how lakes spill, then solves
+the stream-power law with deposition from the mouths upward (Braun and Willett
+2013; Yuan and others 2019). The solution is implicit, so a step may span tens
+of thousands of years. Slopes that outgrow their rock fail into the valley.
+Sediment that reaches the sea builds deltas and a shelf.
+"""
+import numpy as np
+from numba import njit
+
+DR = np.array([-1, 0, 1, 0, -1, -1, 1, 1])
+DC = np.array([0, 1, 0, -1, 1, -1, 1, -1])
+DD = np.array([1, 1, 1, 1, 2**.5, 2**.5, 2**.5, 2**.5])
+
+
+@njit(cache=True)
+def _push(keys, items, n, key, item):
+    i = n
+    while i > 0:
+        p = (i-1) >> 1
+        if keys[p] <= key:
+            break
+        keys[i], items[i] = keys[p], items[p]
+        i = p
+    keys[i], items[i] = key, item
+    return n+1
+
+
+@njit(cache=True)
+def _pop(keys, items, n):
+    top = items[0]
+    n -= 1
+    key, item = keys[n], items[n]
+    i = 0
+    while True:
+        c = 2*i+1
+        if c >= n:
+            break
+        if c+1 < n and keys[c+1] < keys[c]:
+            c += 1
+        if keys[c] >= key:
+            break
+        keys[i], items[i] = keys[c], items[c]
+        i = c
+    keys[i], items[i] = key, item
+    return top, n
+
+
+@njit(cache=True)
+def ocean(h, sea):
+    """Cells below sea level that connect to the map's sea edges."""
+    rows, cols = h.shape
+    wet = np.zeros((rows, cols), np.bool_)
+    queue = np.empty(rows*cols, np.int64)
+    n = 0
+    for r in range(rows):
+        for c in range(cols):
+            if (r == 0 or c == 0 or r == rows-1) and h[r, c] < sea:
+                wet[r, c] = True
+                queue[n] = r*cols+c
+                n += 1
+    k = 0
+    while k < n:
+        r, c = divmod(queue[k], cols)
+        k += 1
+        for d in range(4):
+            a, b = r+DR[d], c+DC[d]
+            if 0 <= a < rows and 0 <= b < cols and not wet[a, b] and h[a, b] < sea:
+                wet[a, b] = True
+                queue[n] = a*cols+b
+                n += 1
+    return wet
+
+
+@njit(cache=True)
+def drain(h, sea, wander, seed):
+    """Flood inward from the sea.
+
+    Returns the land cells ordered from mouths to divides, the cell each drains
+    to, that step's length in cells, the spill level and the ocean mask.
+    `wander` lets a channel pick among downhill neighbours in proportion to
+    their slope, which frees rivers from the eight grid directions.
+    """
+    rows, cols = h.shape
+    np.random.seed(seed)
+    wet = ocean(h, sea)
+    level = h.astype(np.float64).copy()
+    done = np.zeros(rows*cols, np.uint8)
+    receiver = np.arange(rows*cols)
+    length = np.ones(rows*cols, np.float32)
+    order = np.empty(rows*cols, np.int64)
+    keys = np.empty(rows*cols+8, np.float64)
+    items = np.empty(rows*cols+8, np.int64)
+    n = m = 0
+    for r in range(rows):
+        for c in range(cols):
+            i = r*cols+c
+            if wet[r, c]:
+                done[i] = 2
+                continue
+            rim = False
+            for d in range(8):
+                a, b = r+DR[d], c+DC[d]
+                if 0 <= a < rows and 0 <= b < cols and wet[a, b]:
+                    rim = True
+                    receiver[i], length[i] = a*cols+b, DD[d]
+                    break
+            if rim:
+                done[i] = 1
+                n = _push(keys, items, n, level[r, c], i)
+    while n:
+        i, n = _pop(keys, items, n)
+        done[i] = 2
+        order[m] = i
+        m += 1
+        r, c = divmod(i, cols)
+        z = level[r, c]
+        if h[r, c] >= z:
+            best, pick, total = 0., -1, 0.
+            for d in range(8):
+                a, b = r+DR[d], c+DC[d]
+                if not (0 <= a < rows and 0 <= b < cols):
+                    continue
+                j = a*cols+b
+                if done[j] != 2:
+                    continue
+                s = (z-(sea if wet[a, b] else level[a, b]))/DD[d]
+                if s <= 0:
+                    continue
+                if wander > 0:
+                    w = s**(1/wander)
+                    total += w
+                    if np.random.random()*total < w:
+                        pick = d
+                elif s > best:
+                    best, pick = s, d
+            if pick >= 0:
+                receiver[i] = (r+DR[pick])*cols+c+DC[pick]
+                length[i] = DD[pick]
+        for d in range(8):
+            a, b = r+DR[d], c+DC[d]
+            if not (0 <= a < rows and 0 <= b < cols):
+                continue
+            j = a*cols+b
+            if done[j]:
+                continue
+            done[j] = 1
+            receiver[j], length[j] = i, DD[d]
+            if level[a, b] <= z:
+                level[a, b] = z+1e-4*DD[d]
+            n = _push(keys, items, n, level[a, b], j)
+    return order[:m].copy(), receiver, length, level.astype(np.float32), wet
+
+
+@njit(cache=True)
+def gather(order, receiver, amount):
+    """Sum `amount` down the drainage tree."""
+    total = amount.astype(np.float64).ravel().copy()
+    for k in range(len(order)-1, -1, -1):
+        i = order[k]
+        j = receiver[i]
+        if j != i:
+            total[j] += total[i]
+    return total.reshape(amount.shape)
+
+
+@njit(cache=True)
+def cut(h, lift, order, receiver, length, level, wet, flow, softness, repose,
+        rain, settle, sea, cell, dt, rounds):
+    """One implicit erosion step. Returns new heights and sediment outflow.
+
+    flow is discharge in m3/yr, lift the metres added this step and settle the
+    share of its load a river drops for each cell of its basin (Yuan's G).
+    """
+    n = h.size
+    start = (h+lift).ravel().astype(np.float64)
+    old = h.ravel()
+    now = start.copy()
+    lake = level.ravel()
+    q = flow.ravel()
+    soft, stand, dry, wetting = softness.ravel(), repose.ravel(), ~wet.ravel(), rain.ravel()
+    load = np.zeros(n)
+    for _ in range(rounds):
+        load[:] = 0
+        for k in range(len(order)-1, -1, -1):
+            i = order[k]
+            load[i] += start[i]-now[i]
+            j = receiver[i]
+            if j != i:
+                load[j] += load[i]
+        for k in range(len(order)):
+            i = order[k]
+            j = receiver[i]
+            base = sea if not dry[j] else now[j]
+            carried = max(0., load[i]-(start[i]-now[i]))
+            step = cell*length[i]
+            if lake[i] > old[i]+.01:
+                # Still water: everything settles until the basin is full.
+                now[i] = max(start[i], min(start[i]+carried, max(lake[i], base)))
+                continue
+            f = soft[i]*q[i]**.45*dt/step
+            drop = settle*wetting[i]*cell*cell/q[i]*carried
+            z = (start[i]+min(drop, carried)+f*base)/(1+f)
+            if z < base:
+                z = min(base, start[i]+carried)
+            now[i] = min(z, base+stand[i]*step)
+    load[:] = 0
+    for k in range(len(order)-1, -1, -1):
+        i = order[k]
+        load[i] += start[i]-now[i]
+        j = receiver[i]
+        if j != i:
+            load[j] += load[i]
+    return now.reshape(h.shape).astype(np.float32), load.reshape(h.shape)
+
+
+@njit(cache=True)
+def deltas(h, load, wet, sea, cell, reach, plain, shelf):
+    """Spread sediment from every mouth over the sea floor.
+
+    Load is in metres of one cell. Sand fills outward from the mouth under a
+    surface that starts just above sea level and falls at `shelf` per metre.
+    Whatever will not fit within `reach` metres is lost to deep water.
+    """
+    rows, cols = h.shape
+    out = h.copy()
+    stamp = np.zeros(rows*cols, np.int32)
+    keys = np.empty(rows*cols+8, np.float64)
+    items = np.empty(rows*cols+8, np.int64)
+    mouths = np.nonzero(wet.ravel() & (load.ravel() > 0))[0]
+    mouths = mouths[np.argsort(-load.ravel()[mouths])]
+    lost = 0.
+    for t in range(len(mouths)):
+        left = load.ravel()[mouths[t]]
+        n = _push(keys, items, 0, 0., mouths[t])
+        stamp[mouths[t]] = t+1
+        while n and left > 0:
+            far = keys[0]
+            i, n = _pop(keys, items, n)
+            r, c = divmod(i, cols)
+            top = sea+plain-shelf*far
+            if top-out[r, c] > 420:
+                # Off the shelf edge, canyons take it to the deep.
+                left *= .8
+            elif top > out[r, c]:
+                # Only part of a thin load settles in any one place.
+                add = min(left, top-out[r, c])
+                out[r, c] += add
+                left -= add
+            for d in range(8):
+                a, b = r+DR[d], c+DC[d]
+                if not (0 <= a < rows and 0 <= b < cols):
+                    continue
+                j = a*cols+b
+                if stamp[j] == t+1 or not wet[a, b]:
+                    continue
+                go = far+DD[d]*cell*(1+.6*np.random.random())
+                if go > reach:
+                    continue
+                stamp[j] = t+1
+                n = _push(keys, items, n, go, j)
+        lost += max(0., left)
+    return out, lost
+
+
+@njit(cache=True)
+def settle_lakes(h, before, level, sweeps):
+    """Mud drifts through still water: even out what a lake received."""
+    rows, cols = h.shape
+    still = level > before+.5
+    for _ in range(sweeps):
+        old = h.copy()
+        for r in range(1, rows-1):
+            for c in range(1, cols-1):
+                if not still[r, c]:
+                    continue
+                for d in range(4):
+                    a, b = r+DR[d], c+DC[d]
+                    if still[a, b]:
+                        h[r, c] += .2*(old[a, b]-old[r, c])
+    return h

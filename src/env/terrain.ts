@@ -444,8 +444,8 @@ export function terrain(
               leafy = mix(leafy,vec3(.132,.058,.030),smoothstep(.60,.78,kindOf+.12*heath));
               leafy = mix(leafy,vec3(.038,.050,.024),smoothstep(.42,.22,kindOf));
               float tuft = smoothstep(.02,.42,bush.b);
-              vec3 floorTone = mix(vec3(.066,.050,.031),moss,.4);
-              vec3 scene = mix(floorTone,leafy*(.86+1.5*bush.b),tuft);
+              vec3 floorTone = mix(vec3(.088,.068,.043),moss,.35);
+              vec3 scene = mix(floorTone,leafy*(1.15+1.9*bush.b),tuft);
               float share = scrubby*(.46+.34*smoothstep(.1,.6,land.z))*(1.-lichen)*smoothstep(.72,.9,slope);
               moss = mix(moss,scene*mix(vec3(1.),groundMod,.5),share);
               groundPbrNorm += ((bush.rg-.5)*mat2(.6,.8,-.8,.6))*(1.5*share);

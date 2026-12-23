@@ -549,7 +549,7 @@ export const fragmentShader = /* glsl */ `
     // Far away the lace is finer than a pixel.
     float lacework = smoothstep(.10,.33,bubbles)*1.18;
     foamCover *= mix(1.,min(1.18,.3+lacework),(1.-.45*foamCover*foamCover)*(1.-smoothstep(140.,300.,dist))*(1.-influence));
-    foamCover = min(mix(.7,1.,min(1.,influence)),foamCover);
+    foamCover = min(mix(.58,1.,min(1.,influence)),foamCover);
     water = mix(water,vec3(.79,.85,.83)*(.48+.52*clearSun),foamCover);
     // Restore only unmodulated reflected radiance so surface-local wind and
     // catspaw contrast attenuate cleanly with foreground fog transmittance.

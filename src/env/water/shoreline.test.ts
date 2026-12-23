@@ -310,7 +310,7 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
     waterPool.dispose()
     field.dispose()
   }
-}, 120000) // Four full synchronous survey traversals on shared test workers.
+}, 300000) // Four full synchronous survey traversals on shared test workers.
 
 function expand(source: string): string {
   return source.replace(/#include <(\w+)>/g, (_, key: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[key]))

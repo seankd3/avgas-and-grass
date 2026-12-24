@@ -656,7 +656,7 @@ function home() {
   strayed = false
   if (news.length)
     dialog('notice', 'Spruce Creek Air Service', 'Before you fly',
-      news.map((line) => '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</p>').join(''), [['Carry on', resume]])
+      news.map((line) => '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</p>').join(''), [['Understood', resume]])
 }
 function title() {
   visible('resume', !!career.model().state.parked)
@@ -692,6 +692,7 @@ function resetSystems(how: Start, ensureFuel = false) {
 }
 function launch(origin = 0, approach = false, how = start) {
   career.play()
+  resting = undefined
   onFoot.body.reset()
   from = strips[origin] ? origin : 0
   practice = approach
@@ -1859,6 +1860,7 @@ function frame(now: number) {
     } else {
       // Sync aircraft weight & balance once per rendered frame rather than at 120 Hz.
       syncLoad()
+      rest()
       lag += dt
       while (lag >= step && !modal) {
         // Keep the last two physics poses; the drawn pose from the previous frame is interpolated.
@@ -2096,6 +2098,7 @@ function setDown(s: Snapshot) {
   start = s.start
   systems.restore(s.systems)
   aircraftModel.place(p)
+  resting = p.ground && p.groundSpeed < 0.3 ? { ground: s.ground, until: performance.now() + 20000 } : undefined
   setMode(s.mode)
   // onFoot snapshots drop any in-flight climb transition, so a restored walk is always outside.
   cockpit = s.mode === 'walk' ? false : s.cockpit
@@ -2108,6 +2111,18 @@ function setDown(s: Snapshot) {
   nav.setJob(from, p.destination)
   if (s.paused) pause()
   return true
+}
+// The finest ground is worked out again after a reload. Until it is all there, an airplane parked on
+// it is kept standing on whatever has arrived, rather than dropped or thrown by the change.
+let resting: { ground: number; until: number } | undefined
+function rest() {
+  if (!resting || mode !== 'flight') return
+  if (p.groundSpeed > 0.5 || performance.now() > resting.until) return void (resting = undefined)
+  const ground = altitude(p.x, p.z)
+  if (Math.abs(ground - resting.ground) > 0.005) {
+    p.place(p.x, p.z, p.heading)
+    resting.ground = ground
+  } else if (!world.ready || world.ready().settled) resting = undefined
 }
 function saveField() {
   if (mode === 'home') return

@@ -143,7 +143,7 @@ it('hangs every side branch on the finished limb and keeps it slimmer', () => {
       const { limb, twigs } = limbs(b, kind as 'birch', width, radius, wood)
       expect(limb.points[0]).toEqual([b.start[0], b.start[1] / width, b.start[2]])
       expect(limb.radius * 1.28).toBeLessThanOrEqual(.9 * b.girth + 1e-9)
-      expect(twigs.length).toBeGreaterThan(1)
+      expect(twigs.length).toBe(kind === 'alder' || kind === 'willow' ? 1 : 3)
       for (const twig of twigs) {
         const root = sample(limb.points, twig.at)
         twig.points[0].forEach((x, i) => expect(Math.abs(x - root[i])).toBeLessThan(1e-6))

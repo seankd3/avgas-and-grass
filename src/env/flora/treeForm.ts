@@ -74,17 +74,25 @@ export function grow(from: Point, run: Point, segments: number, arch: number, sw
     ? p.map((a, axis) => .48 * a + .26 * (points[i - 1][axis] + points[i + 1][axis])) as Point : p)
 }
 
-/** Radius part of the way along a branch. It never quite reaches a point. */
-export const taper = (radius: number, t: number) => radius * (.027 + .973 * (1 - t) ** .86)
+/** Radius part of the way along a branch, from the flare at its collar to a tip that never quite closes. */
+export const taper = (radius: number, t: number) => radius * (1 + .28 * Math.exp(-15 * t)) * (.027 + .973 * (1 - t) ** .86)
 /** Hold a child inside nine tenths of its parent, allowing for the flare at its collar. */
 export const slimmer = (radius: number, parent: number) => Math.min(radius, .9 * parent / 1.28)
+
+// Draw in whatever swayed out of the crown, but for the foot it grows from.
+function within(points: Point[], edge = .49) {
+  return points.map((p, i): Point => {
+    const k = i ? Math.min(1, edge / Math.max(1e-9, Math.hypot(p[0], p[2]))) : 1
+    return [p[0] * k, p[1], p[2] * k]
+  })
+}
 
 const hardwoods = {
   birch: { forks: 3, lift: -.5 },
   aspen: { forks: 3, lift: .25 },
   poplar: { forks: 3, lift: .4 },
-  alder: { forks: 2, lift: .2 },
-  willow: { forks: 2, lift: -.1 },
+  alder: { forks: 1, lift: .2 },
+  willow: { forks: 1, lift: -.1 },
 }
 /** The limb of one hardwood bough and the side branches that carry its leaves. */
 export function limbs(b: Bough, kind: keyof typeof hardwoods, ratio: number, radius: number, wood: () => number) {
@@ -94,23 +102,23 @@ export function limbs(b: Bough, kind: keyof typeof hardwoods, ratio: number, rad
   const run: Point = [Math.cos(b.angle) * b.length, b.rise / ratio, Math.sin(b.angle) * b.length]
   // It climbs away from its fork, then levels out as it ages.
   const limb: Wood = {
-    points: shrub ? grow(from, run, 1, 0, .03, wood) : grow(from, run, 2, .1 + .16 * wood(), .09, wood),
+    points: within(shrub ? grow(from, run, 1, 0, .03, wood) : grow(from, run, 2, .1 + .16 * wood(), .09, wood)),
     radius: slimmer(radius * (.17 + .09 * (1 - b.t)) * (shrub ? 1.85 : 1), b.girth),
     at: 0,
     angle: b.angle,
   }
-  const span = Math.hypot(...run)
+  const span = Math.hypot(...run), first = wood() < .5 ? 0 : 1
   const twigs = Array.from({ length: forks }, (_, f): Wood => {
     // Older forks lower on the limb are longer and stand further out from it.
     const v = (f + .6 + .31 * signed()) / forks
     const at = .17 + .83 * v
-    const angle = b.angle + (f % 2 ? 1 : -1) * (.32 + 1.19 * (1 - v) + .35 * signed())
+    const angle = b.angle + ((f + first) % 2 ? 1 : -1) * (.32 + 1.19 * (1 - v) + .35 * signed())
     const root = sample(limb.points, at)
     const reach = span * (.3 + .22 * (1 - v)) * (.98 + .28 * signed())
-    const out = inside(root, angle, .87 * reach, .5)
+    const out = inside(root, angle, .87 * reach, .4)
     const rise = Math.min(.985 / ratio - root[1], Math.max(.02 / ratio - root[1], reach * (.47 + .55 * lift + .52 * signed())))
     return {
-      points: grow(root, [Math.cos(angle) * out, rise, Math.sin(angle) * out], 1, 0, .05, wood),
+      points: within(grow(root, [Math.cos(angle) * out, rise, Math.sin(angle) * out], 1, 0, .05, wood)),
       radius: slimmer(limb.radius * (.46 - .26 * v), taper(limb.radius, at)),
       at,
       angle,

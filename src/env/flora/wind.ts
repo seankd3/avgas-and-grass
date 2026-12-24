@@ -22,13 +22,13 @@ const wrap = 256
 // far a bough trails, as a share of its reach, how far a leafy shoot flutters
 // in metres, and how often a bough beats in a second.
 const habits: Record<keyof typeof species, [number, number, number, number]> = {
-  white: [.05, .05, .006, 1.25],
-  black: [.065, .04, .005, 1.45],
-  birch: [.105, .25, .022, .62],
-  aspen: [.07, .12, .05, .85],
-  poplar: [.06, .14, .026, .7],
-  alder: [.085, .18, .018, 1.05],
-  willow: [.11, .28, .022, .75],
+  white: [.07, .06, .006, 1.25],
+  black: [.09, .05, .005, 1.45],
+  birch: [.15, .34, .022, .62],
+  aspen: [.1, .17, .05, .85],
+  poplar: [.085, .2, .026, .7],
+  alder: [.12, .24, .018, 1.05],
+  willow: [.16, .37, .022, .75],
   snag: [.018, .02, 0, 1.6],
 }
 const list = Object.keys(species) as (keyof typeof species)[]
@@ -63,8 +63,11 @@ export const plantMotion = /* glsl */ `
   // downwind at the speed of the air above, which the ground slows by half.
   vec2 plantWind(mat4 air, vec3 at, float ago) {
     vec2 p=(at.xz+air[0].xy*ago)/${gustSpan}.-air[2].xy;
-    float gust=2.*plantNoise(p)-1.+.8*(2.*plantNoise(p*${(gustSpan / eddySpan).toFixed(4)})-1.);
-    vec2 flow=air[1].xy*max(0.,.5*length(air[0].xy)+air[0].z*gust);
+    // Turn the small lattice, or the two draw one checkerboard on a meadow.
+    vec2 q=vec2(.8*p.x-.6*p.y,.6*p.x+.8*p.y)*${(gustSpan / eddySpan).toFixed(4)};
+    float gust=2.*plantNoise(p)+plantNoise(q)-1.5, steady=.5*length(air[0].xy);
+    // Even the lull in a gale is a breeze.
+    vec2 flow=air[1].xy*max(.35*steady,steady+air[0].z*gust);
     if(air[1].w>0.) {
       vec3 d=at-air[3].xyz;
       float behind=dot(d.xz,air[2].zw), beside=dot(d.xz,vec2(-air[2].w,air[2].z));
@@ -96,11 +99,11 @@ export const plantMotion = /* glsl */ `
     float rate=1.9*pow(h,-.65), phase=.71*root.x+.43*root.z;
     float beat=.75*plantBeat(air,rate,phase)+.25*plantBeat(air,rate*2.7,phase*1.9);
     vec2 way=flow/speed*(.66+.34*beat)+vec2(-flow.y,flow.x)/speed*(.18*plantBeat(air,rate*1.13,phase*2.3));
-    return way*(h*up*up*plantHabits[int(id)].x*air[0].w*plantLoad(speed,60.));
+    return way*(h*up*up*plantHabits[int(id)].x*air[0].w*plantLoad(speed,40.));
   }
   // How much of that a distant tree still shows: nothing under half a pixel.
   float swaySeen(mat4 air, float id, float h, float dist) {
-    float most=h*plantHabits[int(id)].x*air[0].w*plantLoad(.5*length(air[0].xy)+1.8*air[0].z,60.);
+    float most=h*plantHabits[int(id)].x*air[0].w*plantLoad(.5*length(air[0].xy)+1.5*air[0].z,40.);
     return smoothstep(.5,1.,most*projectionMatrix[1][1]*plantLines/(2.*dist));
   }
   // A whole tree in metres: slow trunk, quicker boughs, fast leaves. \`limb\`
@@ -116,7 +119,7 @@ export const plantMotion = /* glsl */ `
     vec2 way=flow/speed, side=vec2(-way.y,way.x);
     float rate=habit.w*min(2.,sqrt(10./h))*(.85+.3*fract(limb.y*1.7));
     float beat=plantBeat(air,rate,limb.y+.71*root.x), swing=plantBeat(air,rate*1.31,limb.y*3.);
-    float pull=near*air[0].w*habit.y*limb.z*w*plantLoad(speed,60.);
+    float pull=near*air[0].w*habit.y*limb.z*w*plantLoad(speed,40.);
     move.xz+=pull*(way*(.7+.45*beat)+side*(.4*swing));
     move.y+=pull*(.35*swing-.22);
     float shake=near*air[0].w*habit.z*limb.w*speed/(speed+1.5);

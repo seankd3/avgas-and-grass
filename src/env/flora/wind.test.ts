@@ -17,16 +17,16 @@ function setup(conditions: typeof calm) {
   const air = { time: 0, slush: 0, conditions: { ...conditions } }
   const wind = new PlantWind(air)
   wind.update()
+  const now = () => matrix(wind.uniforms.plantAir.value)
   return {
-    air, wind,
+    air, wind, now,
     run(seconds: number, fps = 60) {
       for (let i = Math.round(seconds * fps); i > 0; i--) {
         air.time += 1 / fps
         wind.update()
       }
-      return this.now()
+      return now()
     },
-    now: () => matrix(wind.uniforms.plantAir.value),
   }
 }
 const view = { projectionMatrix: matrix(new T.PerspectiveCamera(60, 16 / 9).projectionMatrix), plantLines: 1080 }
@@ -44,7 +44,7 @@ const layers = [fine, ...fine.children as typeof fine[]]
 const source = { vertexShader: '', fragmentShader: '', uniforms: {} } as unknown as T.WebGLProgramParametersWithUniforms
 fine.material.onBeforeCompile(source, {} as T.WebGLRenderer)
 const tuft: Record<string, unknown> = {
-  ...view, cameraPosition: [3, 1.7, 0], root: [0, 0, 0, .34], turnTint: [1.1, .5], grade: [0, 0], lean: [0, 0], horizon: 1000,
+  ...view, cameraPosition: [3, 1.7, 0], root: [0, 0, 0, .34], turnTint: [1.1, .5], grade: [0, 0], lean: [0, 0], horizon: 39,
 }
 const grass = glsl(source.vertexShader, tuft)
 function load(g: T.BufferGeometry, i: number) {
@@ -268,9 +268,10 @@ it('blows grass flat behind a running propeller only', () => {
 it('keeps thinning grass above three quarters of a pixel and evenly bright', () => {
   const g = layers[1].geometry, position = g.getAttribute('position')
   tuft.plantLines = 400
+  tuft.horizon = 1000
   tuft.root = [0, 0, 0, .3]
   let thinned = 0
-  for (const range of [6, 12, 18, 30, 44]) {
+  for (const range of [18, 24, 30, 37, 44]) {
     tuft.cameraPosition = [range, 0, 0]
     const pixel = range * 2 * Math.tan(Math.PI / 6) / 400
     let light = 0, whole = 0, drawn = 0, n = 0
@@ -293,7 +294,7 @@ it('keeps thinning grass above three quarters of a pixel and evenly bright', () 
     if (drawn < .8 * n) thinned++
   }
   expect(thinned).toBeGreaterThan(1)
-  Object.assign(tuft, { plantLines: 1080, cameraPosition: [3, 1.7, 0], root: [0, 0, 0, .34], turnTint: [1.1, .5] })
+  Object.assign(tuft, { plantLines: 1080, horizon: 39, cameraPosition: [3, 1.7, 0], root: [0, 0, 0, .34], turnTint: [1.1, .5] })
 })
 
 const expand = (s: string): string => s.replace(/#include <(\w+)>/g, (_, k: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[k]))
@@ -311,6 +312,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
       precision highp float; precision highp int;
       #define varying out
       #define attribute in
+      #define average threeAverage
       ${kind === 'grass' ? '#define USE_COLOR' : '#define USE_INSTANCING'}
       uniform mat4 viewMatrix, modelViewMatrix, projectionMatrix, modelMatrix;
       uniform mat3 normalMatrix; uniform vec3 cameraPosition; uniform bool isOrthographic;

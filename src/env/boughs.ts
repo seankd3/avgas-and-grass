@@ -153,6 +153,7 @@ class Branches {
     const left = normal.clone().addScaledVector(side, -0.35).normalize()
     const right = normal.clone().addScaledVector(side, 0.35).normalize()
     this.quad(corners, [left, left, right, right], cell, shade, tip, [0.004, low, 0.985, high], [0, 1, 1, 0])
+    return length
   }
 
   geometry() {
@@ -346,11 +347,13 @@ export function prototype(kind: Kind, id: number, foliage = 1) {
     // Many short shoots hang on the outer limb and its side branches, each at
     // its own angle. A crown is a cloud of these with sky between them.
     const hosts = [limb, ...twigs]
-    const count = Math.round((shrub ? 4 : 9) * foliage)
-    const size = shrub ? 0.335 : Math.max(0.116, Math.min(0.221, length * 0.553))
+    const count = Math.round((shrub ? 5 : 9) * foliage)
+    const size = shrub ? 0.355 : Math.max(0.122, Math.min(0.232, length * 0.58))
     for (let k = 0; k < count; k++) {
       const host = hosts[k % hosts.length], own = Math.ceil((count - k % hosts.length) / hosts.length)
-      const f = 0.3 + (0.7 * (Math.floor(k / hosts.length) + 0.35 + 0.65 * leaves())) / own
+      // Side branches leaf from near their tips, the limb from further in.
+      const inner = host === limb ? (shrub ? 0.05 : 0.15) : 0.3
+      const f = inner + ((1 - inner) * (Math.floor(k / hosts.length) + 0.35 + 0.65 * leaves())) / own
       const joint = place(sample(host.points, f))
       const ahead = new V(Math.cos(host.angle), 0, Math.sin(host.angle)), beside = new V(-ahead.z, 0, ahead.x)
       const out = host === limb ? f : host.at + (1 - host.at) * 0.4 * f
@@ -364,10 +367,10 @@ export function prototype(kind: Kind, id: number, foliage = 1) {
       // Leaves deep in the crown sit in the shade of the outer ones.
       const depth = 0.55 + 0.5 * out + 0.16 * (leaves() - 0.5)
       const tone = new T.Color().setScalar(shade * 0.94 * depth)
-      tree.spray(joint, dir, face, reach, reach * 0.8, ratio, leaf, n, tone, 1.4)
+      const grown = tree.spray(joint, dir, face, reach, reach * 0.8, ratio, leaf, n, tone, 1.4)
       if (kind === 'aspen' && k % 3 === 0) {
         // A loose blade at the end of its long flat stalk, free to tremble.
-        const stem = joint.clone().addScaledVector(dir.clone().setY(dir.y * ratio).normalize(), reach * 0.8)
+        const stem = joint.clone().addScaledVector(dir.clone().setY(dir.y * ratio).normalize(), grown * 0.8)
         const edge = radial.clone().multiplyScalar(0.0052).addScaledVector(across, 0.0046)
         const blade = stem.clone().add(new V((leaves() - 0.5) * 0.01, -0.005, (leaves() - 0.5) * 0.01))
         tree.quad([stem.clone().sub(edge), stem.clone().add(edge), blade.clone().add(edge), blade.clone().sub(edge)],

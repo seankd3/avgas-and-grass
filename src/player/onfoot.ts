@@ -12,7 +12,7 @@ import { catalog } from './catalog'
 import { particles, sounds } from './effects'
 import { fittings, type Doors } from './fittings'
 import { shiftIn, type Station } from '../career/loadsheet'
-import { kitAboard, layout, reconcile, type FreightPort, type Load } from './freight'
+import { fits, kitAboard, layout, reconcile, type FreightPort, type Load } from './freight'
 import { avgasKgPerL, canCapacity, fill, fillTanks, gallon, pour, pourRate, tankCapacity, type Tanks } from './fuel'
 import { busy, newGun, rounds, specs, update as updateGun, type Gun, type GunKind } from './guns'
 import { Controls, type Intent } from './input'
@@ -82,7 +82,7 @@ export type Hit = {
 export type Target = { id: string; test(origin: T.Vector3, direction: T.Vector3, range: number): number | null } & Partial<Sighting>
 
 type Place = 'world' | 'cargo' | 'carried'
-type Spec = { half: [number, number, number]; mass: number; name: string }
+type Spec = { half: [number, number, number]; mass: number; name: string; displaces?: number }
 type Item = {
   id: string
   kind: I.Kind
@@ -326,7 +326,7 @@ export async function onFoot(d: Deps) {
     item.place = 'world'
     item.slot = -1
     world.add(item.mesh)
-    phys.addItem(item.id, item.spec.half, item.spec.mass, pos, quat, velocity, spin)
+    phys.addItem(item.id, item.spec.half, item.spec.mass + item.fuel * avgasKgPerL, pos, quat, velocity, spin, item.spec.displaces)
     item.mesh.position.copy(pos)
     item.mesh.quaternion.copy(quat)
   }
@@ -459,14 +459,16 @@ export async function onFoot(d: Deps) {
     fit.cargo.add(it.mesh)
     arrange()
   }
+  const freightAboard = () => [...items.values()].filter((it) => it.kind === 'freight' && it.place === 'cargo').sort((a, b) => a.slot - b.slot)
+  const stowedAs = (it: Item) => ({ id: it.id, station: loads.get(it.id)?.station ?? ('rear' as Station), half: it.spec.half })
   function arrange() {
-    const aboard = [...items.values()].filter((it) => it.kind === 'freight' && it.place === 'cargo').sort((a, b) => a.slot - b.slot)
-    const spots = layout(aboard.map((it) => ({ id: it.id, station: loads.get(it.id)?.station ?? 'rear', half: it.spec.half })))
+    const aboard = freightAboard()
+    const spots = layout(aboard.map(stowedAs))
     for (const it of aboard) {
       const spot = spots.get(it.id)!
       it.mesh.position.set(...spot.at)
       if (loads.get(it.id)?.shifted) it.mesh.position.z += shiftIn * 0.0254
-      it.mesh.rotation.set(0, spot.turn ? Math.PI / 2 : 0, 0)
+      it.mesh.rotation.set(spot.lay === 'z' ? Math.PI / 2 : 0, spot.turn ? Math.PI / 2 : 0, spot.lay === 'x' ? Math.PI / 2 : 0, 'YXZ')
       it.mesh.visible = !spot.hidden
     }
   }
@@ -482,7 +484,12 @@ export async function onFoot(d: Deps) {
   function stowHeld(h: Item): true | string {
     if (h.kind === 'freight') {
       if (loads.get(h.id)?.at !== 'aboard' || selected) {
-        const r = d.freight?.load(h.id, selected) ?? 'Not here'
+        // The first station, or the one picked, where the pile stays under the roof.
+        const others = freightAboard().map(stowedAs)
+        const open = selected ? [selected] : (d.freight?.stations(h.id) ?? [])
+        const station = open.find((s) => fits(others, { id: h.id, station: s, half: h.spec.half }))
+        if (open.length && !station) return 'It won’t go in under the roof'
+        const r = d.freight?.load(h.id, station) ?? 'Not here'
         if (r !== true) return r
       }
       selected = undefined

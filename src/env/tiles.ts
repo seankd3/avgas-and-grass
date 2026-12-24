@@ -6,6 +6,7 @@ import { rootSize as root } from './alpine/horizon'
 import { needsTransition, transition, transitionWeight } from './alpine/morph'
 import { crestIndices } from './alpine/crest'
 import { fixedTilePool, mergedGeometryPool, type FixedTileHandle, type MergedChunk } from './geometryPool'
+import { ridgesOf } from './ridges'
 import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
 import { cells, count as patchVerts, patchIndices, row } from './patch'
@@ -40,6 +41,9 @@ type TerrainBucket = {
   cx: number
   cz: number
 }
+// The far canopy lifts the land by up to 11 m in the shader, and the simulated
+// ground nearby moves it a little either way.
+const landReach = { up: 14, down: 8, out: 1 }
 type TerrainEntry = {
   bucketKey: number
   pool: TerrainPool
@@ -73,6 +77,9 @@ type Tile = {
   raisedEdges?: RaisedEdgeVertex[] | null
   stitchKey?: string
   children?: Tile[]
+  parent?: Tile
+  // What the ridge test knows: nothing, this mesh, or this mesh and its parent.
+  ridge?: 'own' | 'blending'
   morph?: (amount: number) => void
 }
 const horizon = 24000
@@ -112,14 +119,9 @@ export function stream(
     const key = ((bx * 4096 + bz) * 2) + (fine ? 1 : 0)
     let bucket = terrainBuckets.get(key)
     if (!bucket) {
-      const half = span * 0.5
       const cx = (bx + 0.5) * span
       const cz = (bz + 0.5) * span
-      const sphere = new T.Sphere(
-        new T.Vector3(cx, 800, cz),
-        Math.hypot(half, half, 2600),
-      )
-      const pool = fixedTilePool(material, patchVerts, patchIndicesCount, terrainAttrs, fine ? 32 : 16, sphere)
+      const pool = fixedTilePool(material, patchVerts, patchIndicesCount, terrainAttrs, fine ? 32 : 16, landReach)
       pool.mesh.receiveShadow = true
       pool.mesh.renderOrder = 1
       pool.mesh.layers.enable(reflectLayer)
@@ -140,6 +142,7 @@ export function stream(
     true,
     65536,
     131072,
+    { up: 1, down: 1, out: 1 },
   )
   const brushMesh = new T.Mesh(brushPool.geometry, brushMaterial)
   // Solids share the brush draw. Clip the foliage planes together in
@@ -170,6 +173,9 @@ export function stream(
     ],
     false,
     32768,
+    0,
+    // A point stands for a whole grove, raised onto the canopy.
+    { up: 48, down: 8, out: 40 },
   )
   const treelineMat = treelineMaterial()
   const treelinePoints = new T.Points(treelinePool.geometry, treelineMat)
@@ -183,6 +189,17 @@ export function stream(
   scene.add(treelinePoints)
 
   const roots = new Map<number, Tile>()
+  const ridges = ridgesOf(scene)
+  ridges.clear = (x, y, z) => {
+    // The sea swells near zero, and hides the land beneath it.
+    if (y < 2) return false
+    const t = visibleLeaf(x, z)
+    if (!t) return false
+    if (!t.land) return true
+    const p = t.land.pool.readAttr(t.land.handle, 'position'), step = t.size / cells
+    const k = Math.min(cells - 1, Math.floor((z - t.z) / step)) * row + Math.min(cells - 1, Math.floor((x - t.x) / step))
+    return y > 0.5 + Math.max(p[k * 3 + 1], p[k * 3 + 4], p[(k + row) * 3 + 1], p[(k + row) * 3 + 4])
+  }
   const visibleRaised = new Set<Tile>()
   const unstitchedKey = '1,1,1,1,1,1,1,1'
   const last = new T.Vector3(Infinity, 0, 0)
@@ -253,7 +270,22 @@ export function stream(
     }
     t.brush = brushPool.add(unpackArrays(data), data.index!, false)
   }
+  const heights = (t: Tile) => t.land ? t.land.pool.readAttr(t.land.handle, 'position') : null
+  function shade(t: Tile, visible: boolean) {
+    if (!visible) {
+      // Below 128 m a square keeps the lowest mesh seen until its tile returns.
+      if (t.ridge && t.size > 128) ridges.hide(t.x, t.z, t.size)
+      t.ridge = undefined
+      return
+    }
+    const next = t.morph ? 'blending' : 'own'
+    if (t.ridge === next) return
+    t.ridge = next
+    const positions = t.morph && t.parent && heights(t.parent)
+    ridges.show(t.x, t.z, t.size, heights(t), positions ? { x: t.parent!.x, z: t.parent!.z, size: t.parent!.size, positions } : undefined)
+  }
   function setTileVisible(t: Tile, visible: boolean) {
+    shade(t, visible)
     if (t.land) {
       t.land.pool.setVisible(t.land.handle, visible)
       dirtyTerrainBuckets.add(t.land.bucketKey)
@@ -288,6 +320,7 @@ export function stream(
       if (posAttr.version !== before) {
         child.pool.writeAttr(child.handle, 'position', posBuf)
         child.pool.writeAttr(child.handle, 'normal', normBuf)
+        dirtyTerrainBuckets.add(child.bucketKey)
       }
     }
   }
@@ -421,6 +454,7 @@ export function stream(
       t.land = null
     }
     t.morph = undefined
+    t.ridge = undefined
     t.built = false
   }
   function visibleLeaf(px: number, pz: number): Tile | undefined {
@@ -537,6 +571,7 @@ export function stream(
         x: t.x + (i % 2) * size,
         z: t.z + (i >> 1) * size,
         size,
+        parent: t,
       }))
       const ready = t.children.every((c) => c.built)
       setTileVisible(t, !ready)
@@ -569,6 +604,7 @@ export function stream(
       for (const [id, t] of roots)
         if (distance(t, p) > horizon + 500) {
           release(t)
+          ridges.hide(t.x, t.z, t.size)
           roots.delete(id)
         }
       let rootsCommitted = 0

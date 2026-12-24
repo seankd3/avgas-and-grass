@@ -3,6 +3,8 @@ import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
 import { worldReady } from '../land'
 import { reflectLayer } from '../render/reflection'
 import type { Obstacle, Obstacles } from '../world'
+import type { Box } from './parts'
+import { behindRidges } from './ridges'
 import { plantPacked, size, STEM_STRIDE, crownRange } from './plant'
 export { flyway, crownRange, size as plotSize } from './plant'
 
@@ -35,6 +37,7 @@ type SuperCell = {
   minY: number
   maxY: number
   sphere: T.Sphere
+  box: Box
 }
 
 function nextCapacity(needed: number) {
@@ -96,6 +99,8 @@ export function streamStands(
     mesh.layers.enable(reflectLayer)
     mesh.boundingSphere = sphere
     mesh.count = 0
+    // Allow for leaning crowns and their width.
+    behindRidges(mesh, 8, 16)
     trackUpload(mesh.instanceMatrix)
     return mesh
   }
@@ -142,6 +147,9 @@ export function streamStands(
       (cell.cj + 0.5) * CELL_SIZE,
     )
     cell.sphere.radius = Math.hypot(CELL_SIZE * 0.5, CELL_SIZE * 0.5, (hi - lo) * 0.5 + 32)
+    cell.box.y0 = lo
+    cell.box.y1 = hi
+    cell.mesh!.userData.box = cell.box
   }
   function writePlot(mesh: T.InstancedMesh, offset: number, data: Float32Array, count: number) {
     for (let k = 0; k < count; k++) {
@@ -292,6 +300,7 @@ export function streamStands(
         minY: Infinity,
         maxY: -Infinity,
         sphere: new T.Sphere(),
+        box: { x0: ci * CELL_SIZE, y0: 0, z0: cj * CELL_SIZE, x1: (ci + 1) * CELL_SIZE, y1: 0, z1: (cj + 1) * CELL_SIZE },
       }
       cells.set(cellId, cell)
     }

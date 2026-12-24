@@ -60,3 +60,28 @@ it('frames the whole tree from every bearing and height', () => {
   // And wastes little of the cell on sky.
   expect(widest).toBeGreaterThan(0.9)
 })
+
+it('shows the trunk from tip to foot in the same place in neighbouring views', () => {
+  // The shader's projection, for an eye at 14 degrees off either photograph.
+  const seen = (bearing: number, height: number, eye: T.Vector3, at: T.Vector3, upright: boolean) => {
+    const d = obliqueView(bearing, height), level = new T.Vector3(eye.x, 0, eye.z)
+    const plane = upright ? level : d
+    const p = at.clone().addScaledVector(eye, -at.dot(plane) / eye.dot(plane))
+    const right = new T.Vector3(0, 1, 0).cross(d).normalize()
+    return new T.Vector2(p.dot(right), p.dot(d.cross(right)))
+  }
+  const eye = new T.Vector3(0.2, Math.sin(0.5), Math.cos(0.5)).normalize()
+  let upright = 0, middle = 0
+  for (const y of [-0.5, 0.5]) for (const [bearing, height] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+    const point = new T.Vector3(0, y, 0)
+    // Where that end of the trunk lands on the card, and where it was photographed.
+    const card = point.clone().addScaledVector(eye, -point.dot(eye))
+    const d = obliqueView(bearing, height), right = new T.Vector3(0, 1, 0).cross(d).normalize()
+    const photo = new T.Vector2(point.dot(right), point.dot(d.clone().cross(right)))
+    upright = Math.max(upright, seen(bearing, height, eye, card, true).distanceTo(photo))
+    middle = Math.max(middle, seen(bearing, height, eye, card, false).distanceTo(photo))
+  }
+  expect(upright).toBeLessThan(1e-9)
+  // The plane through the middle was off by a visible share of the height.
+  expect(middle).toBeGreaterThan(0.03)
+})

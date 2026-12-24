@@ -78,12 +78,16 @@ export const obliqueViews = /* glsl */ `
     c=f.x+f.y<=1. ? k+vec2(0.,1.) : k+vec2(1.,0.);
     a.x=mod(a.x,${bearings}.); b.x=mod(b.x,${bearings}.); c.x=mod(c.x,${bearings}.);
   }
-  // Follow the line of sight through p to the plane that was photographed.
+  // What the line of sight through p shows in this photograph. Take it to
+  // stand upright on the trunk, so stem, tip and foot agree between views and
+  // no tree grows two leaders. From nearly overhead there is no such upright
+  // plane to meet, so settle for the middle of the crown.
   vec2 onPhotograph(vec2 view, vec3 p, vec3 eye, float girth) {
     float a=view.x*${(2 * Math.PI / bearings).toFixed(6)}, e=obliqueHeights[int(view.y)];
     vec3 d=vec3(sin(a)*cos(e),sin(e),cos(a)*cos(e));
     vec3 right=vec3(cos(a),0.,-sin(a));
-    p-=eye*(dot(p,d)/dot(eye,d));
+    vec3 level=vec3(eye.x,0.,eye.z);
+    p-=eye*mix(dot(p,level)/max(.03,dot(level,level)),dot(p,d)/dot(eye,d),smoothstep(.87,.985,eye.y));
     vec2 extent=vec2(1.04*girth,1.03*cos(e)+1.04*girth*sin(e));
     return .5+vec2(dot(p,right),dot(p,cross(d,right)))/extent;
   }

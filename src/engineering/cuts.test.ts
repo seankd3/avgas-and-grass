@@ -14,7 +14,7 @@ const plate = (bores: number[][], o: { material?: 'al-6061-t6' | 'steel-4130' | 
 function cantilever(part: PartSpec, forceN: Vec3, at: Vec3, tempC = 20) {
   const mount = hardpoint({ widthMm: 200, thicknessMm: 20, holeMm: 10, material: 'steel-4130' })
   const c = compileAssembly(
-    blueprint('cantilever').part('mount', mount, [-part.section!.lengthM / 2 - 0.1, 0, 0]).part('part', part).join('mount.face', 'part.end-a', 'fixed').assembly,
+    blueprint('cantilever').part('mount', mount, [-part.section!.lengthM / 2 - 0.1, 0, 0]).part('part', part).join('mount.face', part.type === 'sheet-plate' ? 'part.edge-a' : 'part.end-a', 'fixed').assembly,
   )
   return evaluateLoads(c, { gravity: 0, tempC, pointLoads: [{ part: 'part', forceN, at }] }).members.find((m) => m.part === 'part')!
 }
@@ -96,7 +96,9 @@ describe('strength in service', () => {
     }
     expect(beam(false).at).toBeUndefined()
     expect(beam(true).at).toBe('hole-1')
-    expect(beam(true).safetyFactor).toBeLessThan(0.7 * beam(false).safetyFactor)
+    // 975 N·m on I = 175 312 mm⁴ is 139.0 MPa; Kt = 2 + 0.8³ = 2.512 → 349.3. 1/SF = (349.3/0.9 + 139.0)/(2·670).
+    expect(beam(true).safetyFactor).toBeCloseTo(2.542, 2)
+    expect(beam(false).safetyFactor).toBeCloseTo(435 / 119.9, 1)
   })
   test('undrilled stretches keep the strength they had', () => {
     // 1 kN down at the tip of 1 m of tube: 1000 N·m at the root, where there is no hole.

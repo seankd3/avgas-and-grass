@@ -53,6 +53,8 @@ export type WeakSection = {
   /** Only a marked place, costing nothing, unless something is fitted through this port. */
   readonly ifUsed?: boolean
   readonly xM: number
+  /** A notch leaves this section all the way from here to here. */
+  readonly span?: readonly [number, number]
   readonly areaM2: number
   readonly iyM4: number
   readonly izM4: number
@@ -279,7 +281,7 @@ export function weakSections(stock: Stock, gross: { areaM2: number; iyM4: number
       at: `notch ${i + 1}`, areaM2: left * w, iyM4: (left * w ** 3) / 12, izM4: (w * left ** 3) / 12, yMaxM: left / 2, zMaxM: w / 2,
       shiftYM: n.depthM / 2, shiftZM: 0,
     }
-    out.push({ ...section, xM: (n.fromM + n.toM) / 2 })
+    out.push({ ...section, xM: (n.fromM + n.toM) / 2, span: [n.fromM, n.toM] })
     for (const [xM, thinSide] of [[n.fromM, 1], [n.toM, -1]] as const)
       if (Math.abs(xM) < stock.lengthM / 2 - 1e-6) out.push({ ...section, xM, corner: { thinSide, face: n.face, left: left / h, depthM: h } })
   })

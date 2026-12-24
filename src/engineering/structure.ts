@@ -524,7 +524,11 @@ function checkMember(p: FlatPart, loads: { at: Vec3; f: Vec3; m: Vec3 }[], tempC
   // A bolt's force enters right at its hole, so look just to either side of it.
   for (const w of sec.weak ?? []) {
     if (w.ifUsed && !fitted.has(`${p.path}:${w.at}`)) continue
-    for (const side of [-1e-6, 1e-6]) atCut(w, w.xM + side)
+    if (w.span) {
+      // Loads can enter anywhere along a notch, and at a beam's end the worst of it is right at the mount.
+      const [from, to] = [w.span[0] + 1e-6, w.span[1] - 1e-6]
+      for (let k = 0; k <= 16; k++) atCut(w, from + ((to - from) * k) / 16)
+    } else for (const side of [-1e-6, 1e-6]) atCut(w, w.xM + side)
   }
 
   const sf = worst.allowable / Math.max(worst.stress, 1e-9)

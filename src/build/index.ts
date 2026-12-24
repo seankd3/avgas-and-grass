@@ -29,6 +29,7 @@ import { shopEffects, type ShopAudio } from './shopEffects'
 import { equipment, fixture, machineType, requirements, toolId, type Job } from './equipment'
 import { availableTools, consume, issue, nearby, packed, packDrawing, packTool, shopAt, shortage, unpack, type Order, type Outfit } from './outfit'
 import { button, type Xbox } from '../gamepad'
+import { bindings, prompt } from '../ui/bindings'
 import { addNode, rotate, compileAssembly, type CompiledAssembly, emptyAssembly, identityPose, partNode, type Quat, type Vec3 } from '../engineering'
 import { stripDistance, strips as liveStrips } from '../land'
 import { contact } from '../wilderness/water'
@@ -492,7 +493,7 @@ export function createField(d: FieldDeps) {
   }
   function useLabel(pad: boolean): string {
     const hit = aim(REACH)
-    const x = pad ? 'A' : 'E'
+    const x = prompt('foot', pad, 'a', 'KeyE')
     const unit = hit ? plant?.devices.get(hit.build.id) : fixedAim(REACH)
     if (unit && plant && !(hit && partControl(hit))) {
       const action = unit.drive.trip
@@ -506,7 +507,7 @@ export function createField(d: FieldDeps) {
                 ? 'Stop'
                 : 'Start'
               : 'Switch'
-      return x + ' ' + action + ' · ' + plant.status(unit) + ' · ' + (pad ? 'Menu' : 'O') + ' Workshop'
+      return x + ' ' + action + ' · ' + plant.status(unit) + ' · ' + (pad ? 'Menu' : bindings.name('keys', 'foot', 'KeyO')) + ' Workshop'
     }
     if (!hit) return ''
     const stoves = machines.stoves(hit.build.id), switches = machines.switches(hit.build.id)
@@ -815,7 +816,9 @@ export function createField(d: FieldDeps) {
             return
           }
           selected = i
-          say(items[i].name + ' · Q/E or LB/RB to turn · Enter or A to place')
+          const both = (slot: Parameters<typeof prompt>[2], key: string) => [prompt('foot', false, slot, key), prompt('foot', true, slot, key)]
+          const [q, lb] = both('lb', 'KeyQ'), [e, rb] = both('rb', 'KeyE'), [enter, a] = both('a', 'Enter')
+          say(`${items[i].name} · ${q}/${e} or ${lb}/${rb} to turn · ${enter} or ${a} to place`)
         },
       }
     },
@@ -876,9 +879,10 @@ export function createField(d: FieldDeps) {
         if (plan && !plan.ok && plan.reason) return `${what}: ${plan.reason}`
         if (!pad) return what
         const verb = plan?.kind === 'snap' ? 'Fit' : 'Put down'
-        return `${what} · A ${verb} · LB RB Turn · LT Y Change · B Done`
+        const b = (slot: Parameters<typeof prompt>[2]) => prompt('foot', true, slot, '')
+        return `${what} · ${b('a')} ${verb} · ${b('lb')} ${b('rb')} Turn · ${b('lt')} ${b('y')} Change · ${b('b')} Done`
       }
-      return note || useLabel(pad) || (pad && metering ? 'B Put the meter away' : '')
+      return note || useLabel(pad) || (pad && metering ? prompt('foot', true, 'b', '') + ' Put the meter away' : '')
     },
     /** A fuelled generator under the aim ray, built in the field or standing in the hangar, that can take fuel from a jerry can. */
     pourTarget(from: T.Vector3, lookDir: T.Vector3) {

@@ -1,6 +1,7 @@
 import * as T from 'three'
 import type { Plane } from '../flight'
 import type { Xbox } from '../gamepad'
+import { prompt } from '../ui/bindings'
 import { altitude, apron, runway } from '../land'
 import { contact } from '../wilderness/water'
 import type { Obstacle } from '../world'
@@ -672,9 +673,9 @@ export async function onFoot(d: Deps) {
       [...loads.values()].some(l => l.at === 'aboard' && l.secured === false)
   }
   const label = (f: Focus | null, pad: boolean) => {
-    const x = pad ? 'A' : 'E'
+    const x = prompt('foot', pad, 'a', 'KeyE')
     if (!f) return ''
-    const alt = pad ? 'X' : 'R'
+    const alt = prompt('foot', pad, 'x', 'KeyR')
     const strap = canStrap(f) ? ' · ' + alt + ' Tie down' : ''
     switch (f.kind) {
       // Focus is refreshed each frame, but the tip can be read between an action and the next frame.
@@ -1481,7 +1482,7 @@ export async function onFoot(d: Deps) {
       const fuelText = 'Tanks L ' + (tanks().left / gallon).toFixed(1) + ' / R ' + (tanks().right / gallon).toFixed(1) + ' gal'
       const note = clock < said.until ? said.text : ''
       // With freight in hand and nothing in reach, say how to put it down.
-      const hint = !focus && h?.kind === 'freight' ? (pad ? 'D-pad down Set down' : 'Q Set down') : ''
+      const hint = !focus && h?.kind === 'freight' ? prompt('foot', pad, 'down', 'KeyQ') + ' Set down' : ''
       return [note, label(focus, pad), hint, holding, fuelText].filter(Boolean).join(' · ')
     },
     describe() {

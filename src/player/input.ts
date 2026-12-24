@@ -1,7 +1,9 @@
 import { button, type Xbox } from '../gamepad'
+import { bindings } from '../ui/bindings'
 import type { Slot } from './inventory'
 
 // One frame of on-foot intent from the Xbox controller or the keyboard and mouse.
+// Named by the default buttons; the player's own layout is applied before it gets here.
 //   Xbox: A is the one action button for whatever the center dot is on (pick up, door, climb in,
 //         pour, stow, the career's slips and loads). X reloads or uses the held thing (hold to
 //         pour a jerry can), Y swaps (hold to holster), B crouches and cancels, LB jumps,
@@ -58,10 +60,11 @@ export class Controls {
     }
     on(window, 'keydown', (e: KeyboardEvent) => {
       if (e.altKey || e.ctrlKey || e.metaKey || !this.active()) return
-      if (!e.repeat) this.edges.add(e.code)
-      this.held.add(e.code)
+      const code = bindings.key('foot', e.code)
+      if (!e.repeat) this.edges.add(code)
+      this.held.add(code)
     })
-    on(window, 'keyup', (e: KeyboardEvent) => this.held.delete(e.code))
+    on(window, 'keyup', (e: KeyboardEvent) => this.held.delete(bindings.key('foot', e.code)))
     on(window, 'blur', () => this.held.clear())
     on(canvas, 'pointerdown', (e: PointerEvent) => {
       if (!this.active() || e.pointerType !== 'mouse') return

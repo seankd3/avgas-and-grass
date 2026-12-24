@@ -83,6 +83,10 @@ export class Xbox {
   private lifted = 0
   private menuDirection = 0
   private consumedA = false
+  // The player's layout (src/ui/bindings.ts): the real button that works each of the ones above.
+  private order: readonly number[] = Object.values(button)
+  private physical = 0
+  private stale = 0 // held since before the layout changed, so ignored until let go
   moveX = 0
   moveY = 0
   lookX = 0
@@ -94,6 +98,13 @@ export class Xbox {
   navigate = 0
   disconnected = false
   active = false
+
+  set layout(order: readonly number[]) {
+    if (order === this.order || order.every((b, i) => b === this.order[i])) return
+    this.order = order
+    this.stale = this.physical
+    this.held = 0
+  }
 
   down(id: number) {
     return !!(this.held & (1 << id))
@@ -138,6 +149,11 @@ export class Xbox {
     }
   }
 
+  private value(pad: Pad | null | undefined, id: number) {
+    const real = this.order[id]
+    return (this.stale >> real) & 1 ? 0 : (pad?.buttons[real]?.value ?? 0)
+  }
+
   // Take one snapshot per rendered frame. Fixed-rate simulation ticks share
   // the same analog values, while menu and interaction taps fire just once.
   read(pads: readonly (Pad | null)[]) {
@@ -155,10 +171,14 @@ export class Xbox {
     this.disconnected = this.index !== undefined && !pad
     this.index = pad?.index
     this.actuator = pad?.vibrationActuator
-    let held = 0
+    let physical = 0
     pad?.buttons.forEach((b, i) => {
-      if (b.pressed) held |= 1 << i
+      if (b.pressed) physical |= 1 << i
     })
+    this.physical = physical
+    this.stale &= physical
+    let held = 0
+    for (let i = 0; i < this.order.length; i++) if ((physical & ~this.stale) >> this.order[i] & 1) held |= 1 << i
     this.tapped = held & ~this.held
     this.lifted = this.held & ~held
     this.held = held
@@ -170,7 +190,7 @@ export class Xbox {
     this.rawLookX = pad?.axes[2] ?? 0
     this.rawLookY = pad?.axes[3] ?? 0
     this.throttle =
-      axis(pad?.buttons[button.rt]?.value ?? 0, 0.04) - axis(pad?.buttons[button.lt]?.value ?? 0, 0.04)
+      axis(this.value(pad, button.rt), 0.04) - axis(this.value(pad, button.lt), 0.04)
     const vertical = pad?.axes[1] ?? 0
     const stick =
       Math.abs(vertical) > 0.55 ? Math.sign(vertical) : Math.abs(vertical) < 0.3 ? 0 : this.menuDirection

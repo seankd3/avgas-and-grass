@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { smooth } from '../land'
+import { altitude, smooth } from '../land'
 import { visibility as viewVisibility } from '../render/post/occlusion'
 import { reflectLayer } from '../render/reflection'
 import type { SkyClock } from '../sky/clock'
@@ -7,9 +7,12 @@ import { daylight } from '../sky/lighting'
 import { dome } from '../sky/dome'
 import { shadowSampling } from './cloudShadow'
 import { cloudVolume } from './clouds'
+import { cloudCellTexture, sheetWeight } from './cloudField'
 import { groundDusting, groundRain } from './groundResponse'
 import { air, airSurface } from './fog'
+import { RainMap } from './rainMap'
 import { createVolumetricClouds } from './volumetric'
+import { curtain, lowHaze, WeatherMap } from './weatherMap'
 import type { Atmosphere } from './atmosphere'
 import { foliageSnow } from '../env/crowns'
 
@@ -225,13 +228,18 @@ export function skyDome(
   const debug = new URLSearchParams(globalThis.location?.search).get('debug') === 'fog'
   const tint = new T.Color(0xa5bbcd)
   scene.background = tint
-  const volume = cloudVolume()
+  const volume = cloudVolume(), cells = cloudCellTexture(), map = new WeatherMap()
   const { base, depth, cover } = atmosphere.conditions
   const lighting = daylight(scene, clock, sun, hemi)
   const uniforms = {
     ...lighting.uniforms,
     wxVolume: { value: volume },
     wxField: { value: field },
+    wxCells: { value: cells },
+    wxMap: { value: map.texture },
+    wxMapFrame: { value: map.frame },
+    wxSpan: { value: map.bounds },
+    wxThick: { value: map.deck },
     wxSun: { value: clock.sun },
     wxSolar: { value: 0 },
     wxAir: { value: tint },
@@ -267,8 +275,20 @@ export function skyDome(
     wxLight: uniforms.wxLight,
     wxSnow: uniforms.wxSnow,
     wxPostCloud: uniforms.wxPostCloud,
+    wxMap: uniforms.wxMap,
+    wxMapFrame: uniforms.wxMapFrame,
+    wxSpan: uniforms.wxSpan,
+    wxThick: uniforms.wxThick,
+    wxFall: uniforms.wxFall,
   }
-  const volumetric = createVolumetricClouds(uniforms, debug, () => clock.source)
+  const rainMap = new RainMap(scene)
+  atmosphere.landing = rainMap.uniforms
+  const volumetric = createVolumetricClouds(uniforms, debug, () => clock.source, (renderer, camera) => {
+    const { x, y, z } = camera.position
+    rainMap.update(renderer, camera.position, atmosphere.time, atmosphere.conditions.rain + atmosphere.conditions.snow > 0.002,
+      y - Math.max(0, altitude(x, z)))
+  })
+  volumetric.quarter = new URLSearchParams(globalThis.location?.search).get('clouds') === 'quarter'
   const sky = new T.Mesh(
     new T.SphereGeometry(26000, 32, 16),
     new T.ShaderMaterial({
@@ -310,6 +330,9 @@ export function skyDome(
   sky.material.addEventListener('dispose', () => {
     volumetric.dispose()
     volume.dispose()
+    cells.dispose()
+    map.dispose()
+    rainMap.dispose()
     lighting.dispose()
   })
   sky.frustumCulled = false
@@ -342,13 +365,13 @@ export function skyDome(
     // channel to a clear afternoon beam, independently of diffuse wxLight.
     uniforms.wxSolar.value = Math.min(1, sun.intensity * sun.color.r / 3)
     bound.update()
-    uniforms.wxDeck.value.set(c.base, c.depth, c.cover, smooth(0.56, 0.91, c.cover))
-    uniforms.wxHaze.value.set(Math.max(0, 2.3 / c.range - 0.00039), c.mist, atmosphere.wetness, overcast)
+    uniforms.wxDeck.value.set(c.base, c.depth, c.cover, sheetWeight(c.cover))
+    uniforms.wxHaze.value.set(lowHaze(c.range), c.mist, atmosphere.wetness, overcast)
     uniforms.wxDrift.value.set(atmosphere.driftX, atmosphere.driftZ)
     uniforms.wxSnow.value = c.snow
-    const curtain = Math.max(c.rain, c.snow, .28 * smooth(.45, .75, c.cover))
     const shafts = smooth(.04, .16, clock.sun.y) * smooth(.18, .35, c.cover) * (1 - smooth(.62, .84, c.cover))
-    uniforms.wxFall.value.set(c.wx / 12, c.wz / 12, curtain, shafts)
+    uniforms.wxFall.value.set(c.wx / 12, c.wz / 12, curtain(c.rain, c.snow, c.cover), shafts)
+    map.update(camera.position, atmosphere)
     viewVisibility.set(camera, debug ? 0 : visibility)
     return visibility
   }

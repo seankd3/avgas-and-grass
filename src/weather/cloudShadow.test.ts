@@ -1,14 +1,12 @@
-// @ts-ignore Browser project excludes Node typings. Only the offline compiler uses this import.
-import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { cabinLighting } from '../cockpit/lighting'
 import { branchMaterial } from '../env/forest'
 import { weather } from '../env/weather'
 import { fragmentShader, vertexShader } from '../env/water/shader'
-import { smooth } from '../land'
+import { canCompile, shaderFunction, validate } from '../../tests/shaderProbe'
 import { shadowSampling } from './cloudShadow'
-import { cloudCoverage } from './clouds'
+import { cloudField } from './cloudField'
 
 function setup() {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
@@ -23,6 +21,8 @@ function setup() {
     getRenderTarget: () => target,
     setRenderTarget: (next: T.WebGLRenderTarget | null) => { target = next },
     render(mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>) {
+      // The land's shadow on itself shares this pass and has its own tests.
+      if (mesh.material.uniforms?.land) return
       draws.push({ target: target!, material: mesh.material, geometry: mesh.geometry })
     },
   } as unknown as T.WebGLRenderer
@@ -32,44 +32,31 @@ function setup() {
   return { scene, sky, system, volume, camera, draws, render, renderer }
 }
 
-// Execute the scalar GLSL from the actual programs, including the fade curves.
-function scalar(source: string, name: string) {
-  const [, args, body] = source.match(new RegExp('float ' + name + '\\(([^)]*)\\)\\{([^}]*)\\}'))!
-  const run = new Function('smoothstep', 'wxCloudBase', ...args.replace(/(float|vec2) /g, '').split(','),
-    'const {max,min,abs,sin,exp}=Math, clamp=(x,a,b)=>min(b,max(a,x)), mix=(a,b,t)=>a+(b-a)*t;' + body.replaceAll('float ', 'let '))
-  const cloudBase = (coverage: number, cover: number) => 0.5 + 1.53 * (coverage - 0.5) + 0.71 * cover - 0.782
-  return (...values: (number | T.Vector2)[]) => run(smooth, cloudBase, ...values)
-}
-
-it('projects from world altitude, clamps a grazing beam and fades out at the window edge', () => {
-  const rise = scalar(shadowSampling, 'wxRise'), edge = scalar(shadowSampling, 'wxEdge')
-  expect(rise(900, 0)).toBe(5000)
-  expect(rise(8000, -.2)).toBe(14000)
-  expect(rise(-200, 0)).toBe(0)
+it('follows a low sun all the way to the cloud that shades the ground', () => {
+  const rise = shaderFunction(shadowSampling, 'wxRise'), edge = shaderFunction(shadowSampling, 'wxEdge')
+  expect(rise(-200, 0.5)).toBe(0)
   const eye = new T.Vector3(420, 350, 200), ray = new T.Vector3(-100, -50, 80)
   const sun = new T.Vector3(.8, .6, 0), world = eye.add(ray)
   expect(world.addScaledVector(sun, rise(1200 - world.y, sun.y)).toArray()).toEqual([1520, 1200, 280])
+  // At 6 degrees the beam that reaches the runway came through a cloud 14 km away, not 8.
+  const low = new T.Vector3(Math.cos(6 * Math.PI / 180), Math.sin(6 * Math.PI / 180), 0)
+  expect(low.x * rise(1480, low.y)).toBeCloseTo(1480 / Math.tan(6 * Math.PI / 180), 3)
   expect([edge(.38), edge(.43), edge(.48), edge(.9)]).toEqual([1, .5, 0, 0])
+  // The map is centred on that cloud, so the ground at the pilot's feet is never past its edge.
+  const { sky, system, camera, render } = setup()
+  system.clock.sun.copy(low)
+  camera.position.set(0, 0, 0)
+  render()
+  const origin = sky.material.uniforms.wxShadowOrigin.value as T.Vector4
+  expect(Math.abs(low.x * rise(system.conditions.base, low.y) - origin.x)).toBeLessThan(100)
+  sky.material.dispose()
 })
 
-it('shares geographic coverage, separates broken sunlight and retains dense cores in overcast', () => {
+it('casts the shadow of the same field it draws', () => {
   const { draws, sky } = setup()
-  const source = draws[0].material.fragmentShader
-  expect(source).toContain(cloudCoverage)
-  expect(sky.material.fragmentShader).toContain(cloudCoverage)
-  const trans = scalar(source, 'wxTransmission'), core = scalar(source, 'wxCore')
-  const region = scalar(source, 'wxRegion')
-  const lane = .55 + region(new T.Vector2(0, -2000), .55)
-  const ridge = .55 + region(new T.Vector2(6250, -2000), .55)
-  expect(trans(lane, .42)).toBe(1)
-  expect(trans(ridge, .42)).toBeLessThan(.3)
-  expect(trans(.95, 0)).toBe(1)
-  expect(trans(.3, .5)).toBe(1)
-  expect(trans(.78, .5)).toBeCloseTo(.22)
-  expect(trans(.3, 1)).toBeCloseTo(.26)
-  expect(trans(.78, 1)).toBeCloseTo(.26)
-  expect(core(.4)).toBe(0)
-  expect(core(.72)).toBe(1)
+  expect(draws[0].material.fragmentShader).toContain(cloudField)
+  expect(sky.material.fragmentShader).toContain(cloudField)
+  expect(draws[0].material.uniforms.wxCells).toBe(sky.material.uniforms.wxCells)
   sky.material.dispose()
 })
 
@@ -85,8 +72,7 @@ it('keeps dry clear air clean and traces falling rain upwind to the dense column
   volume.renderScene(renderer, camera, depth, 800, 600)
   expect(volume.slabRel.x).toBeLessThan(0)
   const scene = draws[1].material.fragmentShader
-  expect(scene).toContain('source=p.xz-wxFall.xy*(wxDeck.x-p.y)')
-  expect(scene).toContain('core=wxColumn(source).g')
+  expect(scene).toContain('source=p.xz-wxFall.xy*(here.r-p.y)-wxDrift')
   expect(scene).toContain('forwardLight=wxFall.w*smoothstep(.50,.97,mu)')
   expect(sky.material.fragmentShader).not.toContain('wxValley')
   depth.dispose()
@@ -103,7 +89,11 @@ it('reuses snapped map texels and releases the target, material and shared quad 
   expect(draws).toHaveLength(1)
   camera.position.x = 630
   render()
-  expect(material.uniforms.wxShadowOrigin.value.x).toBe(625)
+  // Whole 125 m texels, centred where the sunbeam to the camera meets the cloud base.
+  const origin = material.uniforms.wxShadowOrigin.value as T.Vector4, { sun } = system.clock
+  const centre = 630 + sun.x * system.conditions.base / Math.max(.05, sun.y)
+  expect(Math.abs(origin.x % 125)).toBe(0)
+  expect(Math.abs(origin.x - centre)).toBeLessThanOrEqual(62.5)
   system.set('overcast', 0)
   system.update(camera)
   render()
@@ -119,35 +109,7 @@ it('reuses snapped map texels and releases the target, material and shared quad 
   for (const spy of disposed) expect(spy).toHaveBeenCalledTimes(1)
 })
 
-function expand(source: string): string {
-  return source.replace(/#include <(\w+)>/g, (_, key: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[key]))
-}
-
-function validate(source: string, defines = '') {
-  const expanded = expand(source)
-    .replace(/#pragma unroll_loop_start\s*for\s*\(\s*int i = 0; i < (\w+); i \+\+\s*\)\s*\{([\s\S]*?)\}\s*#pragma unroll_loop_end/g,
-      (_, _count, body: string) => `{ ${body.replaceAll('[ i ]', '[ 0 ]').replaceAll('UNROLLED_LOOP_INDEX', '0')} }`)
-  const input = `#version 300 es
-    precision highp float;
-    precision highp int;
-    precision highp sampler2DShadow;
-    #define varying in
-    #define texture2D texture
-    #define average threeAverage
-    #define gl_FragColor fragColor
-    ${defines}
-    out vec4 fragColor;
-    uniform mat4 viewMatrix;
-    uniform vec3 cameraPosition;
-    uniform bool isOrthographic;
-    vec4 linearToOutputTexel(vec4 value){ return value; }
-    ${expanded.replace(/\bNUM_(?!DIR_LIGHTS\b|SPOT_LIGHTS\b|HEMI_LIGHTS\b|DIR_LIGHT_SHADOWS\b)\w+\b/g, '0')}
-  `
-  const result = spawnSync('glslangValidator', ['--stdin', '-S', 'frag'], { input, encoding: 'utf8' })
-  expect(result.status, result.stdout + result.stderr).toBe(0)
-}
-
-it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
+it.skipIf(!canCompile)
   ('compiles map, reduced passes, water, clearcoat, spotlights and cabin acrylic in GLSL ES 3.00', () => {
     const { scene, draws, renderer, camera, sky, volume } = setup()
     const depth = new T.DepthTexture(800, 600)

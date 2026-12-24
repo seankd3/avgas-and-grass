@@ -18,7 +18,7 @@ import { chapter } from './story'
 import { fieldMinutes, fieldRepair, fieldWork, intact, type FieldWork } from '../sim/damage'
 import { contaminate, healthy, readWear } from '../systems/maintenance'
 import type { Conditions } from '../weather/atmosphere'
-import { sampleFront, type FrontCue, type Station as WeatherStation } from '../weather/fronts'
+import { frontConditions, sampleFront, type FrontCue, type Station as WeatherStation } from '../weather/fronts'
 import { weatherReport, type Weather } from './chatter'
 import type { CustomStrip, PlacedBuild } from '../build/state'
 
@@ -178,6 +178,8 @@ export interface Options {
   pad?: (place: Place, n: number) => { x: number; z: number }
   fixedWeather?: () => Conditions | undefined
   temperatureBias?: () => number
+  /** How far the wind has carried the clouds the pilot is flying among. */
+  cloudDrift?: () => { x: number; z: number }
   weather?: () => Weather // for story scenes that wait on the weather
   story?: boolean // run the story (default true)
 }
@@ -503,7 +505,14 @@ export class Career {
       this.opts.fixedWeather?.(),
       this.cueAt(minutes + 60),
       this.opts.temperatureBias?.(),
+      this.opts.cloudDrift?.(),
     )
+  }
+  /** The same front over any ground, written into `out`, for drawing the weather still to come. */
+  frontOver(x: number, z: number, elevationM: number, out: Conditions) {
+    const { seed, minutes, frontCue } = this.state
+    return frontConditions(seed, minutes, x, z, elevationM,
+      frontCue && minutes < frontCue.until ? frontCue : undefined, this.opts.temperatureBias?.() ?? 0, out)
   }
   resetFlight() {
     this.flying = false

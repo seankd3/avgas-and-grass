@@ -909,8 +909,8 @@ export function createField(d: FieldDeps) {
         },
       }
     },
-    /** The shelter a point is inside, and the radiant heat reaching it from everything built, W/m². */
-    shelterAt: (at: T.Vector3) => machines.shelterAt([at.x, at.y, at.z]),
+    /** The rooms that keep the weather out, and the radiant heat reaching a point from everything built, W/m². */
+    roofs: () => machines.roofs(),
     radiantAt(at: T.Vector3) {
       let q = 0
       for (const e of machines.emitters()) {

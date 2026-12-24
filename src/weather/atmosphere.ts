@@ -1,5 +1,7 @@
-import { Vector3 } from 'three'
+import { Vector3, Vector4, type IUniform } from 'three'
 import { altitude, bank, blend, clamp, noise, smooth } from '../land'
+import { cloudExtinction, cloudRank, immersion, showerShare } from './cloudField'
+import { Shelters } from './shelter'
 
 // Metres MSL, °C at sea level, wind components in world m/s. Precipitation,
 // convection and coverage are fractions. Visibility is the 2% contrast range.
@@ -97,6 +99,8 @@ export const presets = {
 }
 export type Preset = keyof typeof presets
 export type Conditions = typeof presets.clear
+/** Fills `out` with the conditions of the air over a place. */
+export type Regional = (x: number, z: number, elevationM: number, out: Conditions) => Conditions
 type Position = { x: number; y: number; z: number }
 const keys = Object.keys(presets.clear) as (keyof Conditions)[]
 
@@ -120,19 +124,17 @@ export const staticPressurePa = (y: number, altimeterInHg = standardAltimeter) =
 export const windShear = (y: number, h: number) =>
   0.5 + 0.5 * (1 - Math.exp(-h / 70)) + 0.27 * smooth(100, 1400, y)
 
-const visibilitySample = () => ({ cloud: 0, above: 0, valley: 0, mist: 0, scud: 0, visibility: 0 })
+const visibilitySample = () => ({ cloud: 0, above: 0, valley: 0, mist: 0, visibility: 0 })
 export function surfaceVisibility(
   c: Conditions, x: number, y: number, z: number, driftX = 0, driftZ = 0, out = visibilitySample(),
 ) {
   const u = x - driftX,
     w = z - driftZ
   const cell = noise(u / 490, w / 490)
-  const scud = noise(u / 114, w / 114)
-  const base = c.base + (cell - 0.5) * Math.min(130, c.base * 0.42) + (scud - 0.5) * 24
-  const top = base + c.depth
+  const top = c.base + c.depth
   const above = smooth(top - 45, top + 45, y)
-  const cloud =
-    smooth(base - 30, base + 30, y) * (1 - above) * smooth(0.43, 0.69, c.cover + 0.64 * (cell - 0.5))
+  // The cloud you can see is the cloud you are in.
+  const cloud = immersion(cloudExtinction(c, x, y, z, driftX, driftZ))
   const valley = Math.exp(-Math.max(0, y) / 65)
   const mist = valley * (1 - smooth(0, 135, bank(x, z))) * c.mist
   const range = blend(c.range * (1 + 0.48 * (cell - 0.5)), 9200, above)
@@ -140,7 +142,6 @@ export function surfaceVisibility(
   out.above = above
   out.valley = valley
   out.mist = mist
-  out.scud = scud
   out.visibility = 1 / (1 / range + cloud / 76 + mist / 275)
   return out
 }
@@ -160,19 +161,14 @@ export class Atmosphere {
   private targetAltimeter = standardAltimeter
   private advectionX = 0
   private advectionZ = 0
-  private syncedDrift: { x: number; z: number } | null = null
+  /** How far the wind aloft has carried the clouds, m. */
+  driftX = 0
+  driftZ = 0
   private elapsed = 0
   private duration = 0
   time = 0
-  get driftX() {
-    return this.syncedDrift ? this.syncedDrift.x : this.advectionX * 1.24 + this.time * 1.1
-  }
-  get driftZ() {
-    return this.syncedDrift ? this.syncedDrift.z : this.advectionZ * 1.24 - this.time * 0.35
-  }
-  syncDrift(drift: { x: number; z: number } | null) {
-    this.syncedDrift = drift ? { x: drift.x, z: drift.z } : null
-  }
+  /** The front anywhere in the region. Without it the weather here is the weather everywhere. */
+  regional: () => Regional | undefined = () => undefined
   icing = 0
   icingRate = 0
   wetness = 0
@@ -181,6 +177,9 @@ export class Atmosphere {
   condensation = 0
   speed = 0
   readonly wind = new Vector3()
+  readonly shelters = new Shelters()
+  /** The map of surfaces that falling rain lands on, once there is a sky to rain from. */
+  landing: Record<string, IUniform> = { wxRainMap: { value: null }, wxRainFrame: { value: new Vector4(0, 0, 0, 0) } }
 
   // Console and stage presets hold even as the career clock advances.
   // Setting 'auto' releases the override on the next director sample.
@@ -208,12 +207,10 @@ export class Atmosphere {
       targetAltimeter: this.targetAltimeter,
       elapsed: this.elapsed,
       duration: this.duration,
-      syncedDrift: this.syncedDrift ? { ...this.syncedDrift } : null,
     }
   }
   restoreMode(saved: ReturnType<Atmosphere['snapshotMode']>) {
     this.manual = saved.manual
-    this.syncedDrift = saved.syncedDrift ? { ...saved.syncedDrift } : null
     if (saved.manual) {
       Object.assign(this.conditions, saved.conditions)
       this.start = { ...saved.start }
@@ -244,12 +241,8 @@ export class Atmosphere {
     locked: boolean,
     seconds: number,
     altimeterInHg = standardAltimeter,
-    drift?: { x: number; z: number },
   ) {
-    if (this.automatic(locked)) {
-      this.transition(next, seconds, altimeterInHg)
-      if (drift) this.syncDrift(drift)
-    }
+    if (this.automatic(locked)) this.transition(next, seconds, altimeterInHg)
   }
   private transition(next: Preset | Partial<Conditions>, seconds: number, altimeterInHg = standardAltimeter) {
     const target = typeof next === 'string' ? presets[next] : { ...this.conditions, ...next }
@@ -286,7 +279,9 @@ export class Atmosphere {
   windAt(x: number, y: number, z: number, t = this.time, out = new Vector3()) {
     const c = this.conditions
     const v = Math.hypot(c.wx, c.wz)
-    if (!v && !c.gust && !c.convection) return out.set(0, 0, 0)
+    // Air tumbles inside cloud, gently in fair cumulus and hard in a storm cell.
+    const cloud = immersion(cloudExtinction(c, x, y, z, this.driftX, this.driftZ))
+    if (!v && !c.gust && !c.convection && !cloud) return out.set(0, 0, 0)
     const ground = Math.max(0, altitude(x, z))
     const h = Math.max(0, y - ground)
     const dx = c.wx / Math.max(1, v),
@@ -303,7 +298,7 @@ export class Atmosphere {
       noise(u / 21 + y / 29 + offset, w / 21 + t * 0.7) +
       0.43 * noise(w / 7 - t * 1.3, u / 7 - y / 12 + offset) -
       0.715
-    const rough = c.gust * (0.23 + 0.8 * Math.exp(-h / 65) + lee)
+    const rough = c.gust * (0.23 + 0.8 * Math.exp(-h / 65) + lee) + cloud * (0.5 + 3 * c.convection)
     const thermal = (noise(u / 180, w / 180 + t * 0.04) - 0.46) * 7 * c.convection
     const wave = slope * v * 0.59 * Math.exp(-h / 530) + lee * v * 0.24 * Math.sin(y / 61 + t * 0.32)
     return out.set(
@@ -315,10 +310,13 @@ export class Atmosphere {
 
   sample({ x, y, z }: Position, out = airSample()) {
     const c = this.conditions
-    const { cloud, above, valley, mist, scud, visibility } = surfaceVisibility(
+    const { cloud, above, valley, mist, visibility } = surfaceVisibility(
       c, x, y, z, this.driftX, this.driftZ, this.visibilitySample,
     )
-    const shower = (1 - above) * (0.72 + 0.28 * scud)
+    // Heavier under the heavier parts of the deck, slanting down with the wind.
+    const fall = Math.max(0, c.base - y) / 12
+    const shower = (1 - above) * (c.rain + c.snow > 0
+      ? showerShare(cloudRank(x - c.wx * fall - this.driftX, z - c.wz * fall - this.driftZ)) : 1)
     const rain = c.rain * shower,
       snow = c.snow * shower
     const liquid = Math.max(cloud, rain, (1 - above) * Math.max(mist, c.mist ** 4 * valley), snow * 0.13)
@@ -343,10 +341,16 @@ export class Atmosphere {
     this.time += dt
     this.advectionX += c.wx * dt
     this.advectionZ += c.wz * dt
+    const aloft = windShear(c.base + c.depth / 2, Infinity)
+    this.driftX += c.wx * aloft * dt
+    this.driftZ += c.wz * aloft * dt
     this.speed = plane.speed
     this.slip = plane.slip ?? 0
     this.windAt(plane.x, plane.y, plane.z, this.time, this.wind)
-    const { temp, liquid, rain, snow } = this.sample(plane, this.aircraftAir)
+    const air = this.sample(plane, this.aircraftAir)
+    // Parked in the hangar, the airplane collects neither rain nor ice.
+    if (this.shelters.at(plane)) air.rain = air.snow = air.liquid = 0
+    const { temp, liquid, rain, snow } = air
     this.icingRate = icingRate(temp, liquid, plane.speed)
     this.icing = iceAfter(this.icing, this.icingRate, temp, dt)
     const follow = (a: number, b: number, rise: number, fall: number) =>

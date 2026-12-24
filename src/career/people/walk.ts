@@ -129,7 +129,10 @@ export class Walk {
       const a = Math.atan2(this.face.x - this.x, this.face.z - this.z)
       if (Math.abs(wrap(a - this.yaw)) > 0.75 || this.stepping()) this.turn(a, 2.2)
     }
-    const change = (want > this.speed ? 2.2 : 3.5) * tick
+    // Nobody speeds up away from their own back foot.
+    const behind = this.trailing() / this.size
+    if (behind > 0.55) want = Math.min(want, this.speed * 0.5)
+    const change = (want <= this.speed ? 3.5 : behind > 0.35 ? 0 : 1.6) * tick
     this.speed += Math.max(-change, Math.min(change, want - this.speed))
     if (this.speed > 0) {
       const dx = Math.sin(this.yaw) * this.speed * tick, dz = Math.cos(this.yaw) * this.speed * tick
@@ -149,6 +152,13 @@ export class Walk {
   private turn(to: number, rate: number) {
     const off = wrap(to - this.yaw), most = rate * tick
     this.yaw = wrap(this.yaw + Math.max(-most, Math.min(most, off * Math.min(1, tick * 9))))
+  }
+  // How far the foot still on the ground behind is from under the hip.
+  private trailing() {
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw)
+    let most = 0
+    for (const f of this.feet) if (f.swing >= 1) most = Math.max(most, (this.x - f.x) * s + (this.z - f.z) * c)
+    return most
   }
   private stepping() {
     return this.feet[0].swing < 1 || this.feet[1].swing < 1
@@ -256,7 +266,8 @@ export class Walk {
       const f = this.feet[i]
       if (f.swing >= 1) continue
       const duty = 0.6 - (f.side > 0 ? 0.1 * this.limp : 0)
-      const time = v > 0.12 ? Math.min(0.5, ((1 - duty) * length) / v) : 0.42
+      // Hurried down when the other foot is being left behind, as on the first step from rest.
+      const time = (v > 0.12 ? Math.min(0.5, ((1 - duty) * length) / v) : 0.42) / (1 + 4 * Math.max(0, this.trailing() / this.size - 0.25))
       const remaining = (1 - f.swing) * time
       this.neutral(f, at, this.x + s * v * remaining, this.z + c * v * remaining, v > 0.12 ? length * duty * 0.42 : 0)
       f.swing = Math.min(1, f.swing + tick / time)

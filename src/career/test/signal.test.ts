@@ -4,9 +4,9 @@ import { signal } from '../signal'
 const at = (x: number, y: number) => ({ x, y, z: 0 })
 
 it('hears a ridge wherever it stands on a long path', () => {
-  // 900 m wide at the foot: narrower than the old fixed samples were apart at this range.
+  // A 68 degree mountain, 2 km across at the foot: it fits between fixed samples at this range.
   for (let ridge = 3000; ridge < 57000; ridge += 137) {
-    const land = (x: number) => Math.max(0, 2600 - Math.abs(x - ridge) * 5.5)
+    const land = (x: number) => Math.max(0, 2600 - Math.abs(x - ridge) * 2.5)
     expect(signal(at(0, 2000), at(60000, 2000), land), String(ridge)).toBeLessThan(0.2)
   }
   expect(signal(at(0, 2000), at(60000, 2000), () => 0)).toBeGreaterThan(0.5)

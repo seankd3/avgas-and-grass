@@ -7,7 +7,7 @@ export interface Point {
   y: number // metres above sea level
   z: number
 }
-const steepest = 1.5 // ground rises no faster than this over a step, so a high path can take long ones
+const steepest = 3 // a mountain rises no faster than this over a step, so a high path can take long ones
 const finest = 60 // metres; narrower than any ridge worth the name
 const deaf = 0.12 // what diffraction leaves behind the worst ridge
 

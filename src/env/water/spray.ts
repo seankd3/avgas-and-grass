@@ -2,6 +2,7 @@ import * as T from 'three'
 import { bank } from '../../land'
 import type { WaterHandle } from '../river'
 import { hydraulics } from './hydraulics'
+import { seaVertex } from './seaWaves'
 import { localWind, windSea } from './wind'
 
 // Wind spray uses the signed bank. The nearest hydraulic crests share
@@ -17,10 +18,10 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
   const rapid = new T.InstancedBufferAttribute(new Float32Array(sources.count * 4), 4)
   rapid.setUsage(T.DynamicDrawUsage)
   geometry.setAttribute('rapid', rapid)
-  const { field, waves, winds, windDrift, axes, sector, time, direct } = water.uniforms
+  const { field, waves, winds, windDrift, axes, sector, time, direct, seaLong, seaShort, seaGain, seaFar } = water.uniforms
   const material = new T.ShaderMaterial({
     name: 'Crest spray',
-    uniforms: { field, waves, winds, windDrift, axes, sector, time, direct },
+    uniforms: { field, waves, winds, windDrift, axes, sector, time, direct, seaLong, seaShort, seaGain, seaFar },
     transparent: true, depthWrite: false, fog: true,
     vertexShader: /* glsl */ `
       #include <fog_pars_vertex>
@@ -33,11 +34,12 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
       ${localWind}
       ${windSea}
       ${hydraulics}
+      ${seaVertex}
       void main(){
         vec2 wind = windAt(source.xy);
         float seed = fract(dot(source.xy,vec2(.37217,.18463)));
         float age = fract(time*1.67 + seed);
-        float breaking;
+        float breaking, lift = 0.;
         vec2 p;
         if(rapid.z>0.){
           vec2 axis, diagonal;
@@ -49,14 +51,16 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
           breaking = .47*smoothstep(.28,.85,energy)*smoothstep(.35,.82,crest);
           p = source.xy + (.36*rapid.xy+.065*wind)*age;
         }else{
-          // Launch from the wind crest's position at emission.
-          vec4 crest = breakers(source.xy + wind*age*.144);
-          breaking = smoothstep(.12,.29,crest.b+.34*crest.g)*smoothstep(10.,16.,length(wind));
+          // Launch from the crests that are breaking now.
+          vec4 sea = seaAt(source.xy);
+          float foam = sea.z*sea.w*textureLod(seaLong,longAt(source.xy),0.).a;
+          breaking = smoothstep(.12,.5,foam)*smoothstep(10.,16.,length(wind));
+          lift = seaHeight(source.xy,sea);
           p = source.xy + wind*(age*.26 + uv.y*.052);
         }
         float distanceToEye = length(source.xzy-cameraPosition);
         density = breaking*(1.-smoothstep(31.,58.,distanceToEye))*(1.-age)*smoothstep(.0,.12,age);
-        float h = source.z+.15+(.32+seed*.31)*age*(2.-age)+uv.y*(.3+age*.52);
+        float h = source.z+lift+.15+(.32+seed*.31)*age*(2.-age)+uv.y*(.3+age*.52);
         vec4 mvPosition = viewMatrix*vec4(p.x,h,p.y,1.);
         mvPosition.x += position.x*(.88+age*1.5);
         gl_Position = density<.002 ? vec4(2.,2.,2.,1.) : projectionMatrix*mvPosition;

@@ -3,6 +3,7 @@ import { localWind, windSea } from './wind'
 import { wetLine } from './wetLine'
 import { hydraulics } from './hydraulics'
 import { sierraOptics } from './sierraOptics'
+import { seaFragment, seaVertex } from './seaWaves'
 import { reflectionUV } from '../../render/reflection'
 
 export const vertexShader = /* glsl */ `
@@ -19,9 +20,12 @@ export const vertexShader = /* glsl */ `
   varying vec2 wind;
   varying float fall, lake;
   uniform sampler2D waves, field;
+  // Real wind waves here. See seaAt.
+  varying vec4 sea;
   ${localWind}
   ${windSea}
   ${hydraulics}
+  ${seaVertex}
   void main(){
     wind = windAt(position.xz);
     world = position;
@@ -33,12 +37,20 @@ export const vertexShader = /* glsl */ `
     if(flow.w>=0.) world.y += stage;
     lake = response < 0. ? 1. : 0.;
     fall = max(0.,abs(lane.y)-1.);
-    if(flow.w>=0. && frozen==0. && lane.y>0.){
-      float nearGrid = 1.-smoothstep(20.,39.,distance(position,cameraPosition));
+    float range = distance(position,cameraPosition);
+    sea = seaAt(position.xz)*(1.-smoothstep(0.,.3,flow.w))*(1.-frozen);
+    // Only streams respond to the river stage. Lakes and salt water take the
+    // waves by world position alone, so patches meet without a seam. Every patch within
+    // 80 m has a grid of two metres or finer, which the shortest wave needs.
+    if(sea.x+sea.y>0. && flow.w>=0. && response<=0.){
+      float nearSea = 1.-smoothstep(45.,78.,range);
+      float reach = nearSea*seaDepth(flow.z+stage,sea);
+      if(reach>0.) world.y += reach*seaHeight(position.xz,sea);
+    }
+    if(flow.w>0. && frozen==0. && lane.y>0.){
+      float nearGrid = 1.-smoothstep(20.,39.,range);
       float depth = flow.z+stage;
-      float lift = smoothstep(3.,16.,length(wind))*smoothstep(.25,1.6,depth)*nearGrid;
-      if(lift>0.) world.y += breakers(position.xz).b * lift * .88;
-      if(nearGrid>0. && flow.w>0.){
+      if(nearGrid>0.){
         vec2 axis, diagonal;
         float blend;
         currentAxes(flow.xy,axis,diagonal,blend);
@@ -67,7 +79,7 @@ export const fragmentShader = /* glsl */ `
   varying vec3 world;
   varying vec2 wind;
   varying float fall, lake;
-  varying vec4 mirror, channel;
+  varying vec4 mirror, channel, sea;
 
   varying float frozen, stage, tributary;
   flat varying float gravelPass;
@@ -77,6 +89,7 @@ export const fragmentShader = /* glsl */ `
   ${reflectionUV}
   ${windSea}
   ${hydraulics}
+  ${seaFragment}
   float beam, wxReflW;
   vec3 wxReflCol;
   ${sierraOptics}
@@ -255,8 +268,21 @@ export const fragmentShader = /* glsl */ `
     float breeze = smoothstep(.2,20.,knots*(1.+gust));
     float gale = smoothstep(13.,32.,knots);
     float energy = smoothstep(.02,.85,depth)*(1.-.34*river);
-    float white = smoothstep(12.,19.,knots)*energy;
-    vec4 train = ((.28*breeze+.37*gale)*energy>.001 || white>0.) ? breakersGrad(p,pDx,pDy) : vec4(0.);
+    float blown = smoothstep(12.,19.,knots)*energy;
+    // Open water carries the waves its fetch has raised. Rivers and sheltered
+    // reaches keep the short texture, and the two never add up.
+    float open = sea.w*(1.-influence);
+    vec2 swellTilt = vec2(0.);
+    float caps = 0.;
+    if(open>0.){
+      float reachable = seaDepth(depth,sea)*(1.-influence);
+      vec3 face = reachable*seaFace(p,pDx,pDy,sea);
+      swellTilt = -face.xy;
+      caps = face.z;
+    }
+    float sheltered = energy*(1.-open);
+    float white = blown*(1.-open);
+    vec4 train = ((.28*breeze+.37*gale)*sheltered>.001 || white>0.) ? breakersGrad(p,pDx,pDy) : vec4(0.);
 
     vec4 shoal = textureGrad(field,p/61.,pDx/61.,pDy/61.);
     // A standing train needs a bed obstruction. The falling sheet
@@ -329,7 +355,7 @@ export const fragmentShader = /* glsl */ `
     vec2 fetchOffset = mat2(5.6,-2.8,1.7,3.4)*(vec2(reach.b,shoal.b)-.5);
     float slick = currentSlick(river,speed,riffle,stream+.23*(reach.b-.5));
     vec2 longSlope;
-    vec2 tilt = surfaceWind(p+fetchOffset,pDx,pDy,dist,force,gust,longSlope);
+    vec2 tilt = surfaceWind(p+fetchOffset,pDx,pDy,dist,force,gust,open,swellTilt,longSlope);
     // Retain the advected eddies and stationary riffles in flowing channels.
     tilt += (wave.rg*.235 + chop.rg*rot*.21)*clamp(.36*speed+.82*riffle+.72*stream,0.,2.3);
     // Stretch small travelling facets downstream. The cross-current
@@ -338,7 +364,7 @@ export const fragmentShader = /* glsl */ `
     tilt -= downstream*dot(tilt,downstream)*(.23*river+.38*slick);
     tilt = tilt*(1.-.28*slick) + threadSlope*(.04+.078*smoothstep(.3,2.4,speed));
     tilt += standing.xy*riffle*.17;
-    tilt += train.rg * (.28*breeze+.37*gale)*energy;
+    tilt += train.rg * (.28*breeze+.37*gale)*sheltered;
     float variance = unresolvedWaves(dist,abs(view.y));
     tilt *= 1.-.38*variance;
     // The wave spectrum mips to a flat normal when oblique pixels span
@@ -495,7 +521,7 @@ export const fragmentShader = /* glsl */ `
     float clump = smoothstep(.38-far,.58+far,.5+1.15*(shoal.r-.5)+.75*(reach.g-.5)+.42*(stream-.14));
     float broken = .8*wave.b+.67*chop.b+.15*chop.a+.52*(swell.b-.5);
     float bubbles = 0.;
-    if(dist<320. && (river>0. || white>0. || bank>0.)){
+    if(dist<320. && (river>0. || blown>0. || caps>0. || bank>0.)){
       vec2 driftUV = (velocity+.05*wind)*(.87/.31);
       vec3 grain = drift(frothMap,p*.87+.06*tilt,pDx*.87,pDy*.87,driftUV,time*.31+reach.b*.48).rgb;
       bubbles = dot(grain,vec3(.42,.27,.16))*(1.-smoothstep(150.,320.,dist));
@@ -513,6 +539,9 @@ export const fragmentShader = /* glsl */ `
     // Foam left behind a breaking front is transported at a fraction
     // of its phase speed. Sample older crest positions in the moving
     // water frame, fading them into streaks between successive breaks.
+    float lace = clamp(.45+broken+bubbles+.9*lanes,.05,1.);
+    // Foam from real crests stays where it broke and fades over seconds.
+    air += caps*(.5+.65*lace)+blown*smoothstep(.08,.31,lanes)*.21*gale;
     if(white>0.){
       float threshold = .33-.077*gale;
       float steep = train.b+.34*train.g+.51*gust;
@@ -525,8 +554,7 @@ export const fragmentShader = /* glsl */ `
       vec2 opacity = smoothstep(vec2(.0),vec2(.12),age)*(1.-age);
       vec2 old = vec2(breakersGrad(p+slip*(age.x/.39),pDx,pDy).b,breakersGrad(p+slip*(age.y/.39),pDx,pDy).b);
       float residue = dot(opacity,smoothstep(vec2(threshold-.07),vec2(threshold+.06),old+.48*gust));
-      float lace = clamp(.45+broken+bubbles+.9*lanes,.05,1.);
-      air += white*(.82*cap+residue*lace*.61+smoothstep(.08,.31,lanes)*.21*gale);
+      air += white*(.82*cap+residue*lace*.61);
     }
     // Plunge pools have a persistent core of aerated water, even at
     // slack tide. Break up the expanding wash with the wind and waves.

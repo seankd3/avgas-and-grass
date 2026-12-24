@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import { createPipeline, defaultQuality } from '../index'
 import { weather } from '../../env/weather'
 import { crownsMaterial } from '../../env/forest'
+import { PlantWind } from '../../env/flora/wind'
 import { velocity } from './velocity'
 import { deckRecovery } from './index'
 
@@ -173,8 +174,8 @@ it('restores the projection and draw hook even when the world draw throws', () =
 it('writes wind and card motion through the shared fog shader and restores reflection blending', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   weather(scene, new T.Texture()).system.update(camera)
-  const previousWind = { value: 12 }
-  const material = crownsMaterial({ color: new T.Texture(), relief: new T.Texture(), oblique: { color: new T.Texture(), relief: new T.Texture() } }, { value: 12.016 }, previousWind)
+  const wind = new PlantWind()
+  const material = crownsMaterial({ color: new T.Texture(), relief: new T.Texture(), oblique: { color: new T.Texture(), relief: new T.Texture() } }, wind)
   const trees = new T.InstancedMesh(new T.PlaneGeometry(), material, 1)
   trees.matrixWorldAutoUpdate = false
   scene.add(trees)
@@ -191,9 +192,9 @@ it('writes wind and card motion through the shared fog shader and restores refle
   motion.begin(camera, new T.Matrix4())
   renderer.renderBufferDirect(camera, scene, trees.geometry, material, trees, trees.geometry.groups[0])
   motion.end()
-  expect(source.uniforms.previousWind).toBe(previousWind)
+  expect(source.uniforms.plantAirBefore).toBe(wind.uniforms.plantAirBefore)
   expect(source.uniforms.taaEye.value).toBe(eye)
-  expect(source.vertexShader).toMatch(/#define TEMPORAL_COVERAGE[^]*cardOffset\(normalize\(oldEye\)[^]*sway\(previousWind[^]*vec4\(priorCrown,/)
+  expect(source.vertexShader).toMatch(/#define TEMPORAL_COVERAGE[^]*cardOffset\(normalize\(oldEye\)[^]*trunkSway\(plantAirBefore[^]*vec4\(priorCrown,/)
   expect(source.fragmentShader).toMatch(/diffuseColor.a <= rank[^]*wxIntegrate\(gl_FragColor.rgb[^]*taaLast.z\),-0.0150/)
   expect(material.blending).toBe(T.CustomBlending)
   expect(source.uniforms.taaPhase.value).toBe(-1)

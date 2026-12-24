@@ -201,7 +201,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     expect(glassShader.fragmentShader).toContain('(directionalLights[0].color.g*wxDirect(wxAircraft))')
     validate(glassShader.fragmentShader, fullLights + '#define STANDARD\n')
     // The attenuated beam supplies both reflected and transmitted foliage light.
-    const foliage = branchMaterial({ map: new T.Texture() } as Parameters<typeof branchMaterial>[0], { value: 0 })
+    const foliage = branchMaterial({ map: new T.Texture() } as Parameters<typeof branchMaterial>[0])
     scene.add(new T.Mesh(undefined, foliage))
     const foliageShader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
     foliage.onBeforeCompile(foliageShader, renderer)

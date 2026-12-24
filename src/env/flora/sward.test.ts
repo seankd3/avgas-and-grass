@@ -1,14 +1,14 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude, apron, bank, runway, stakedStrip, strips } from '../../land'
-import { Atmosphere } from '../../weather/atmosphere'
 import { baseline, seasonModifiers } from '../../wilderness/seasons'
 import { weather } from '../weather'
-import { sward } from './sward'
+import { clump, sward } from './sward'
+import { PlantWind } from './wind'
 
 it('layers arched blades over dispersed low shoots within the original opaque fan budget', () => {
   const scene = new T.Scene(), shade = new T.Texture()
-  sward(scene, shade, new Atmosphere())
+  sward(scene, shade, new PlantWind())
   expect(scene.children).toHaveLength(1)
   const mesh = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
   expect(mesh.material.transparent).toBe(false)
@@ -68,7 +68,7 @@ it('uses the weather-attenuated direct beam for grass transmission', () => {
   const scene = new T.Scene(), shade = new T.Texture()
   const { system } = weather(scene, shade)
   system.update(new T.PerspectiveCamera())
-  sward(scene, shade, system)
+  sward(scene, shade, new PlantWind(system))
   const mesh = scene.children.at(-1) as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
   const shader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
   mesh.material.onBeforeCompile(shader, {} as T.WebGLRenderer)
@@ -83,8 +83,8 @@ it('uses the weather-attenuated direct beam for grass transmission', () => {
 })
 
 it('keeps a bounded wind-blown meadow planted across plot eviction, altitude and season changes', () => {
-  const scene = new T.Scene(), shade = new T.Texture(), air = new Atmosphere()
-  const update = sward(scene, shade, air)
+  const scene = new T.Scene(), shade = new T.Texture()
+  const update = sward(scene, shade, new PlantWind())
   const mesh = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
   const g = mesh.geometry
   const root = g.getAttribute('root') as T.InterleavedBufferAttribute
@@ -143,7 +143,7 @@ it('keeps a bounded wind-blown meadow planted across plot eviction, altitude and
 
 it('keeps the middle layer planted across a walking step within the previous survey budgets', async () => {
   const scene = new T.Scene(), shade = new T.Texture()
-  const update = sward(scene, shade, new Atmosphere())
+  const update = sward(scene, shade, new PlantWind())
   const near = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
   const meadow = near.children[0] as typeof near
   expect(near.children).toHaveLength(2)
@@ -198,4 +198,18 @@ it('keeps the middle layer planted across a walking step within the previous sur
   outer.geometry.dispose()
   near.material.dispose()
   shade.dispose()
+})
+
+it('gathers grass into tussocks that share a lean and a colour', () => {
+  const kinds = new Set<string>()
+  for (let i = 0; i < 40; i++) {
+    const x = -13.7 + i * 1.31, z = 8.2 - i * .77, a = clump(x, z)
+    // A root beside the middle of a tussock belongs to the same one.
+    expect(clump(a.x + .01, a.z - .01)).toEqual(a)
+    expect(Math.hypot(a.x - x, a.z - z)).toBeLessThan(1.3)
+    expect(Math.hypot(a.leanX, a.leanZ)).toBeGreaterThan(.09)
+    expect(Math.hypot(a.leanX, a.leanZ)).toBeLessThan(.41)
+    kinds.add([a.leanX, a.leanZ, a.tint].join())
+  }
+  expect(kinds.size).toBeGreaterThan(25)
 })

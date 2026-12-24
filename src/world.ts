@@ -7,6 +7,7 @@ import { sceneReadiness } from './env/readiness'
 import { shoulders } from './env/shoulders'
 import { sward } from './env/flora/sward'
 import { forest } from './env/forest'
+import { PlantWind } from './env/flora/wind'
 import { glacialRiver } from './env/river'
 import { terrain } from './env/terrain'
 import { closeGround } from './env/close'
@@ -22,7 +23,8 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   const obstacles: Obstacles = []
   const detail = surfaceNoise()
   const light = weather(scene, detail)
-  const trees = forest(scene, obstacles, altitude, light.system.wind, highDetailCrowns, renderer)
+  const plantWind = new PlantWind(light.system)
+  const trees = forest(scene, obstacles, altitude, plantWind, highDetailCrowns, renderer)
   const river = glacialRiver(scene, detail, altitude, false, reflection)
   let current: Season = baseline
   const close = closeGround(renderer)
@@ -32,7 +34,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   const submerged = wild.sites.find(s => s.kind === 'lake')!
   river.submergedSite(submerged.x, submerged.z)
   const grass = shoulders(scene)
-  const meadow = sward(scene, trees.shadows, light.system)
+  const meadow = sward(scene, trees.shadows, plantWind)
   const readiness = import.meta.env.DEV ? sceneReadiness(!!worldReady) : undefined
   const inspection = readiness
     ? {
@@ -67,11 +69,13 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
     },
     weather: light.system,
     clouds: light.clouds,
+    plantWind,
     waterControls: river.waterControls,
     prepareReflection: river.prepare,
     ...inspection,
     update(camera: T.Camera, focus: T.Vector3) {
       const seconds = performance.now() * 0.001
+      plantWind.update()
       grass(camera.position)
       meadow(camera.position, current)
       close.update(camera.position)
@@ -79,7 +83,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
       places(camera.position)
       wild.update(camera.position)
       light(focus)
-      trees.update(seconds, camera.position)
+      trees.update(camera.position)
       river(seconds, camera.position, light.system)
     },
   }

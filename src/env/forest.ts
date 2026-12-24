@@ -11,6 +11,7 @@ import { random } from '../land'
 import { crownRange, flyway, streamStands } from './stands'
 import type { Obstacle } from '../world'
 import { bakeCrowns } from './flora/crownBake'
+import { PlantWind, plantMotion } from './flora/wind'
 import { coarsest, obliqueUV, obliqueViews } from './flora/oblique'
 import { groundModels, species, treeModels } from './boughs'
 import { sampleStem, type Stem } from './plant'
@@ -25,20 +26,6 @@ const farBase = 280,
 const nearEnd = 42,
   nearRadius = nearEnd + 1
 type Stand = { x: number; z: number; trees: Stem[] }
-
-// Use the same travelling gust on both sides of a detail transition.
-// Displacement is in world metres, independent of prototype yaw.
-const windField = /* glsl */ `
-  uniform vec2 breeze;
-  float gustAt(float seconds, vec3 root) {
-    float phase = dot(root.xz,vec2(.15,.21));
-    return sin(seconds*1.9+phase) + .32*sin(.81*seconds+phase*.34);
-  }
-  vec2 sway(float seconds, float h, float heightFraction, vec3 root, vec2 flow) {
-    float gust = gustAt(seconds,root);
-    return h*heightFraction*heightFraction*(flow*(.016+.011*gust)+vec2(.002,.001)*gust);
-  }
-`
 
 function populate(surface: Surface, obstacles: Obstacle[]) {
   const rng = random(235),
@@ -78,29 +65,24 @@ const leafNoise = /* glsl */ `
 `
 type CrownSheet = { color: T.Texture; relief: T.Texture }
 export function crownsMaterial(
-  { color, relief, oblique }: CrownSheet & { oblique: CrownSheet }, time: T.IUniform<number>, previousTime: T.IUniform<number>,
-  breeze = new T.Vector2(), previousBreeze = new T.Vector2(),
+  { color, relief, oblique }: CrownSheet & { oblique: CrownSheet }, wind = new PlantWind(),
   shade?: T.IUniform<T.Texture | null>,
 ) {
   const mat = new T.MeshBasicMaterial({ map: color, alphaToCoverage: true, side: T.DoubleSide })
   temporalSurface(mat, { previousPosition: 'priorCrown', reactive: .015 })
+  mat.onBeforeRender = wind.measure
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.crownRelief = { value: relief }
     shader.uniforms.obliqueColor = { value: oblique.color }
     shader.uniforms.obliqueRelief = { value: oblique.relief }
-    shader.uniforms.previousWind = previousTime
-    shader.uniforms.breeze = { value: breeze }
-    shader.uniforms.previousBreeze = { value: previousBreeze }
-    shader.uniforms.wind = time
+    Object.assign(shader.uniforms, wind.uniforms)
     shader.uniforms.sun = { value: sunlight }
     if (shade) shader.uniforms.treeShade = shade
     const vars = cardTransmission + 'varying vec2 secondUV; varying vec2 weights; varying vec4 obliqueAB; varying vec4 obliqueC; flat varying vec3 obliqueWeights; flat varying vec4 obliqueTiles; flat varying vec2 lastTile; flat varying float kind; varying float visibility; flat varying vec2 heading; flat varying vec3 leafTint;\n'
     shader.vertexShader =
       vars +
-      'uniform float wind; uniform vec3 sun, wxSun; uniform sampler2D treeShade;\n' + transmission +
-      crownUV + obliqueViews + obliqueUV + windField + `
-      uniform float previousWind;
-      uniform vec2 previousBreeze;
+      'uniform vec3 sun, wxSun; uniform sampler2D treeShade;\n' + transmission +
+      crownUV + obliqueViews + obliqueUV + plantMotion + `
       // Upright, the card is a side of the tree. Seen from above it faces the
       // eye and spans the height and the breadth of the crown together.
       vec3 cardOffset(vec3 view, vec3 right, float w, float h, bool tilted) {
@@ -250,12 +232,14 @@ export function crownsMaterial(
         }
         float oldDist=length(taaEye-root);
         priorCrown.xz+=spread(priorCrown,habit,h,oldDist);
-        if(oldDist<260.) priorCrown.xz+=sway(previousWind,h,priorCrown.y/h,root,previousBreeze)*(1.-smoothstep(168.,260.,oldDist));
+        float oldSway=swaySeen(plantAirBefore,id,h,oldDist);
+        if(oldSway>0.) priorCrown.xz+=oldSway*trunkSway(plantAirBefore,plantWind(plantAirBefore,root,0.),id,root,h,priorCrown.y/h);
         priorCrown.xz+=instanceMatrix[1].xz*(priorCrown.y/h);
         priorCrown+=root;
       #endif
       offset.xz+=spread(offset,habit,h,dist);
-      if(dist<260.) offset.xz+=sway(wind,h,offset.y/h,root,breeze)*(1.-smoothstep(168.,260.,dist));
+      float seenSway=swaySeen(plantAir,id,h,dist);
+      if(seenSway>0.) offset.xz+=seenSway*trunkSway(plantAir,plantWind(plantAir,root,0.),id,root,h,offset.y/h);
       vec3 transformed=offset/vec3(w,h,w);
       vec3 tint=vec3(instanceColor.g,instanceColor.b,instanceColor.b*.88);
       leafGlow=vec3(0.);
@@ -388,11 +372,45 @@ const sprigRelief = /* glsl */ `
   }
 `
 
+// The mesh, its shadow and its place in the previous frame all move alike.
+const treePose = /* glsl */ `
+  attribute vec4 limb;
+  vec3 plantPose(mat4 air, float near) {
+    return treeMotion(air,limb,instanceMatrix[3].xyz,instanceMatrix[1].y,length(instanceMatrix[0].xyz),position,near);
+  }
+  vec3 plantedBefore() {
+    float d=distance(cameraPosition,instanceMatrix[3].xyz);
+    return (instanceMatrix*vec4(position,1.)).xyz+plantPose(plantAirBefore,1.-smoothstep(24.,${nearEnd}.,d));
+  }
+`
+const brushPose = /* glsl */ `
+  float brushOwn() { return fract(dot(instanceMatrix[3].xz,vec2(.15,.21))*81.74); }
+  vec3 plantPose(mat4 air) {
+    // Fallen timber lies still.
+    if(flex<-1.) return vec3(0.);
+    return brushMotion(air,instanceMatrix[3].xyz,mat3(instanceMatrix)*position,position.y,brushOwn());
+  }
+  vec3 plantedBefore() { return (instanceMatrix*vec4(position,1.)).xyz+plantPose(plantAirBefore); }
+`
+
+// Three fills in the map and its cutoff from the branches themselves. The
+// shadow has no eye of its own to fade by, so its boughs always move.
+export function branchShadow(wind: PlantWind) {
+  const mat = new T.MeshDepthMaterial()
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, wind.uniforms)
+    shader.vertexShader = plantMotion + treePose + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      transformed += inverse(mat3(instanceMatrix))*plantPose(plantAir,1.);
+    `)
+  }
+  return mat
+}
+
 export function branchMaterial(
   detail: { map: T.Texture; relief?: T.Texture },
-  time: T.IUniform<number>,
+  wind = new PlantWind(),
   shade?: T.Texture,
-  breeze = new T.Vector2(),
 ) {
   const ground = !!shade
   const mat = new T.MeshLambertMaterial({
@@ -404,16 +422,15 @@ export function branchMaterial(
     vertexColors: true,
     side: T.DoubleSide,
   })
+  temporalSurface(mat, { previousPosition: 'plantedBefore()', reactive: .04 })
   mat.customProgramCacheKey = () => (ground ? 'undergrowth' : 'branches')
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.wind = time
-    shader.uniforms.breeze = { value: breeze }
+    Object.assign(shader.uniforms, wind.uniforms)
     shader.uniforms.leafRelief = { value: detail.relief ?? null }
     if (shade) shader.uniforms.treeShade = { value: shade }
     const vars = 'varying float fade, leaf;\n' + (ground ? '' : 'varying float barkHeight;\n')
     shader.vertexShader =
-      vars + windField +
-      'uniform sampler2D treeShade; attribute float flex; uniform float wind;\n' +
+      vars + 'uniform sampler2D treeShade; attribute float flex;\n' + plantMotion + (ground ? brushPose : treePose) +
       shader.vertexShader.replace(
         '#include <beginnormal_vertex>',
         ground ? '#include <beginnormal_vertex>' : `
@@ -440,11 +457,6 @@ export function branchMaterial(
       #include <begin_vertex>
       vec3 root = instanceMatrix[3].xyz;
       vec3 offset = mat3(instanceMatrix)*position;
-      float phase = dot(root.xz,vec2(.15,.21));
-      // Horizontal instance axes share a common scale. Transform wind
-      // back to local coordinates before applying the instance matrix.
-      vec2 xAxis = instanceMatrix[0].xz, zAxis = instanceMatrix[2].xz;
-      mat2 toLocal = transpose(mat2(xAxis,zAxis))/dot(xAxis,xAxis);
       leaf = step(0.,flex) * mix(.13,1.,step(.5,flex));
       ${
         ground
@@ -460,17 +472,14 @@ export function branchMaterial(
       #ifndef USE_SHADOWMAP
         shade = mix(shade,cover.r,.61);
       #endif
-      float variation = fract(phase*81.74);
+      float variation = brushOwn();
       bool fallen = flex < -1.;
       float heightLight = fallen ? .87 : .22+.83*max(0.,position.y);
       leaf *= .68+.32*shade;
       vColor.rgb *= mix(vec3(.82,.87,.96),vec3(1.34,1.09,.88),variation)
         * (fallen ? .8+.2*shade : .62+.38*shade)*heightLight;
-      if(!fallen) {
-        vec2 bend = breeze*(.15+.085*gustAt(wind,root)) +
-          vec2(.038,.021)*sin(4.1*wind+phase*7.+offset.z*5.);
-        transformed.xz += toLocal*bend*instanceMatrix[1].y*position.y*position.y;
-      }
+      // Three applies the instance matrix. Undo it for a move in metres.
+      transformed += inverse(mat3(instanceMatrix))*plantPose(plantAir);
       if (fade >= 1.) {
         gl_Position = vec4(2.,2.,2.,1.);
         return;
@@ -482,21 +491,14 @@ export function branchMaterial(
         gl_Position = vec4(2.,2.,2.,1.);
         return;
       }
-      // Stiff lower bole, coherent gusts through a whole stand and faster
-      // movement toward branch ends. Local motion is continuous at joins.
       float reach = length(position.xz);
-      transformed.xz += toLocal*sway(wind,instanceMatrix[1].y,position.y,root,breeze);
-      transformed.y += .004*reach*sin(3.4*wind+phase+offset.y*2.);
+      // Three applies the instance matrix. Undo it for a move in metres.
+      transformed += inverse(mat3(instanceMatrix))*plantPose(plantAir,1.-fade);
       // Loose flaps of bark keep their own strip of the sheet.
       barkHeight = flex<-1.5 ? -1. : offset.y;
       if(flex<0.) vColor.rgb = color.rgb;
       if(flex>0.) vColor.rgb *= vec3(.91,1.09,1.14);
       if(flex==0.) vColor.rgb *= 1.22*mix(vec3(.72,.83,1.06),vec3(1.),smoothstep(.08,.36,reach));
-      if(flex>0.5) {
-        float flutter = sin(13.*wind + phase + dot(offset,vec3(5.,9.,7.)));
-        transformed.z += flutter*.009;
-        transformed.y += abs(flutter)*.003;
-      }
       `
       }
     `,
@@ -623,9 +625,7 @@ export function branchMaterial(
   return mat
 }
 
-export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, wind = new T.Vector3(), highDetail = false, renderer?: T.WebGLRenderer) {
-  const breeze = new T.Vector2(), previousBreeze = new T.Vector2()
-  const time = { value: 0 }, previousTime = { value: 0 }
+export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, wind = new PlantWind(), highDetail = false, renderer?: T.WebGLRenderer) {
   const stands = populate(surface, obstacles)
   const { models, branches, detail } = treeModels()
   // Tests build the stand without a GPU.
@@ -634,11 +634,14 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
     : { color: new T.Texture(), relief: new T.Texture(), oblique: { color: new T.Texture(), relief: new T.Texture() } }
   const cards = crownGeometry()
   const crownShade: T.IUniform<T.Texture | null> = { value: null }
-  const far = crownsMaterial(crowns, time, previousTime, breeze, previousBreeze, crownShade)
-  const close = branchMaterial(detail, time, undefined, breeze)
+  const far = crownsMaterial(crowns, wind, crownShade)
+  const close = branchMaterial(detail, wind)
+  const cast = branchShadow(wind)
+  close.addEventListener('dispose', () => cast.dispose())
   function batch(g: T.BufferGeometry, mat: T.Material, size: number) {
     const mesh = new T.InstancedMesh(g, mat, size)
     mesh.castShadow = mat === close
+    if (mat === close) mesh.customDepthMaterial = cast
     mesh.receiveShadow = mat !== far
     mesh.renderOrder = 2
     mesh.matrixAutoUpdate = false
@@ -676,7 +679,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
   const nearby = treeIndex(stands)
   const shadows = shadeField(nearby, surrounding.stems)
   crownShade.value = shadows.texture
-  const ground = branchMaterial(detail, time, shadows.texture, breeze)
+  const ground = branchMaterial(detail, wind, shadows.texture)
   const { cover: plants, log: wood } = groundModels()
   const cover = plants.map((g) => batch(g, ground, capacity))
   const logs = batch(wood, ground, 121)
@@ -696,13 +699,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
     pendingGroves: () => surrounding.pending() + shadows.pending(),
     shadows: shadows.texture,
     branches,
-    update(seconds: number, camera: T.Vector3) {
-      previousTime.value = time.value
-      time.value = seconds
-      previousBreeze.copy(breeze)
-      // Limit deflection in strong winds. The same motion drives all
-      // instances and the previous frame is retained for temporal AA.
-      breeze.set(wind.x, wind.z).multiplyScalar(1 / Math.hypot(6, wind.x, wind.z))
+    update(camera: T.Vector3) {
       surrounding.update(camera)
       shadows.update(camera)
       // All candidate rings extend at least one metre past their shader

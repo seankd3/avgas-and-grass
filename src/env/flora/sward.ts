@@ -3,17 +3,19 @@ import { altitude, apron, bank, barren, ecology, noise, random, smooth, stripDis
 import { nearSupply } from '../../places/settlements'
 import { plotCache } from '../../render/plots'
 import { temporalSurface } from '../../render/post/surface'
-import type { Atmosphere } from '../../weather/atmosphere'
 import type { Season } from '../../wilderness/seasons'
 import { freshwaterKind } from '../../worldsim'
 import { nearPier } from '../alpine/footprint'
 import { shadeSpan } from '../shade'
 import { exposedLitter } from './groundGroups'
 import { transmission } from './transmission'
+import { plantMotion, type PlantWind } from './wind'
 
 // The short, continuous layer underneath the taller sedges. Each instance
 // scatters a handful of shoots across the local terrain triangle.
-const pitch = 4, step = pitch / 2, stride = 8
+const pitch = 4, step = pitch / 2, stride = 10
+// Each shoot stands in the soil a little below its tuft.
+const sunk = .09
 // Keep the sparse layer underfoot too. Its plants never have to appear,
 // move or change shape as the detailed shoots thin out on a walk.
 const close = { reach: 9.3, columns: 12, rows: 8, coarse: false, broad: 1, budget: Infinity }
@@ -24,7 +26,8 @@ const beyond = { reach: 46, columns: 3, rows: 3, coarse: true, broad: 4.1, budge
 
 function blades({ coarse, reach, broad }: typeof close) {
   const positions: number[] = [], colors: number[] = [], normals: number[] = [], indices: number[] = []
-  const sections: number[] = []
+  const sections: number[] = [], blade: number[] = [], habit: number[] = []
+  const shoots = coarse ? 6 : 12
   const rng = random(82409)
   // Spend the extra joint on the recurved leaf. All twelve shoots fit
   // the original vertex budget, including a continuous taper into the ear.
@@ -34,7 +37,7 @@ function blades({ coarse, reach, broad }: typeof close) {
     { segments: 4, sweep: 1.56, length: 1.34 },
     { segments: 2, sweep: .65, length: 1.02 },
   ]
-  for (let i = 0; i < (coarse ? 6 : 12); i++) {
+  for (let i = 0; i < shoots; i++) {
     const a = i * 2.4 + rng() * .64, x = Math.sin(a), z = Math.cos(a)
     const spread = .28 + .74 * rng(), angle = a + 2.7 * (rng() - .5)
     const fx = Math.sin(angle) * spread, fz = Math.cos(angle) * spread
@@ -47,6 +50,9 @@ function blades({ coarse, reach, broad }: typeof close) {
       positions.push(fx + x * offset - z * side, h, fz + z * offset + x * side)
       normals.push(-x * Math.cos(pitch), Math.sin(pitch), -z * Math.cos(pitch))
       sections.push(-z, x, width * edge, t)
+      blade.push(fx, fz, width)
+      // Rank within the tuft, in even steps, then its lean once the tip is known.
+      habit.push((i * 7 + .5) % shoots / shoots, 0)
       const light = value * tint
       const dry = i === 5 ? t : 0
       colors.push(light * (.93 + .48 * rust + .6 * dry), light, light * (.81 + .36 * rust + .38 * dry))
@@ -63,7 +69,7 @@ function blades({ coarse, reach, broad }: typeof close) {
       // Two bent leaves break the silhouette above four low blades.
       // Keep the tip narrow and the lower fan broad at grazing angles.
       const h = (i < 2 ? 1.07 : .54) + .42 * size, offset = .28 + .55 * lean
-      pair(0, 0, -.09, .19, .9, .49)
+      pair(0, 0, -sunk, .19, .9, .49)
       if (i < 2) pair(.57, .29 * offset, h * .65, .48, .68, 1.12)
       vertex(1, offset, h, .92, 0, 1.46)
     } else if (i < arcs.length) {
@@ -74,14 +80,14 @@ function blades({ coarse, reach, broad }: typeof close) {
       for (let j = 0; j <= n; j++) {
         const t = j / n, pitch = start + sweep * t
         const offset = radius * (Math.cos(start) - Math.cos(pitch))
-        const h = radius * (Math.sin(pitch) - Math.sin(start)) - .09
+        const h = radius * (Math.sin(pitch) - Math.sin(start)) - sunk
         const light = .52 + .93 * t
         if (j < n) pair(t, offset, h, pitch, .94 + .6 * t - 1.45 * t * t, light)
         else vertex(t, offset, h, pitch, 0, light)
       }
     } else if (i === 5) {
       const h = .74 + .58 * size, tip = .14 + .22 * lean
-      pair(0, 0, -.09, .14, .68, .59)
+      pair(0, 0, -sunk, .14, .68, .59)
       pair(.79, tip, h, .29, .34, 1.54)
       vertex(.87, tip * 1.13, h + .1, .36, -.61, 1.86)
       vertex(1, tip * 1.45, h + .28, .47, 0, 2.05)
@@ -89,19 +95,49 @@ function blades({ coarse, reach, broad }: typeof close) {
       continue
     } else {
       const offset = .27 + .42 * lean, h = (i === 4 ? .57 : .36) + .56 * size
-      const pitch = Math.atan2(offset, h + .09)
-      pair(0, 0, -.09, pitch, 1, .54)
+      const pitch = Math.atan2(offset, h + sunk)
+      pair(0, 0, -sunk, pitch, 1, .54)
       vertex(1, offset, h, pitch, 0, 1.24)
     }
     indices.push(k,k+1,k+2)
   }
+  for (let i = blade.length / 3 - 1, tilt = 0; i >= 0; i--) {
+    if (sections[4 * i + 3] === 1) {
+      const out = (positions[3 * i] - blade[3 * i]) * sections[4 * i + 1] - (positions[3 * i + 2] - blade[3 * i + 1]) * sections[4 * i]
+      tilt = Math.atan2(out, positions[3 * i + 1] + sunk)
+    }
+    habit[2 * i + 1] = tilt
+  }
   const g = new T.InstancedBufferGeometry()
-  for (const [key, data] of Object.entries({ position: positions, color: colors, normal: normals }))
+  for (const [key, data] of Object.entries({ position: positions, color: colors, normal: normals, blade }))
     g.setAttribute(key, new T.Float32BufferAttribute(data, 3))
   g.setAttribute('section', new T.Float32BufferAttribute(sections, 4))
+  g.setAttribute('habit', new T.Float32BufferAttribute(habit, 2))
   g.setAttribute('horizon', new T.Float32BufferAttribute(new Float32Array(positions.length / 3).fill(reach), 1))
   g.setIndex(indices)
   return g
+}
+
+// Grass grows in tussocks about a stride apart. One tussock shares its lean,
+// its colour and its vigour across all three rings.
+const tussock = .9
+export function clump(x: number, z: number) {
+  let best = Infinity, cx = 0, cz = 0, kind = 0
+  const u = Math.floor(x / tussock), v = Math.floor(z / tussock)
+  for (let i = u - 1; i <= u + 1; i++) for (let j = v - 1; j <= v + 1; j++) {
+    let n = Math.imul(i, 374761393) ^ Math.imul(j, 668265263)
+    n = Math.imul(n ^ (n >>> 13), 1274126177)
+    n ^= n >>> 16
+    const a = (i + (n & 0xffff) / 65536) * tussock, b = (j + (n >>> 16) / 65536) * tussock
+    const d = (a - x) ** 2 + (b - z) ** 2
+    if (d < best) best = d, cx = a, cz = b, kind = n
+  }
+  const own = Math.imul(kind, 0x68bc21eb)
+  const bearing = (own & 0xff) / 256 * Math.PI * 2, lean = .1 + .3 * (own >>> 8 & 0xff) / 255
+  return {
+    x: cx, z: cz, leanX: lean * Math.cos(bearing), leanZ: lean * Math.sin(bearing),
+    tint: (own >>> 16 & 0xff) / 255, vigour: (own >>> 24) / 255,
+  }
 }
 
 // Match the two triangles in each 2 m terrain cell. Sample only the four
@@ -122,7 +158,11 @@ function plot(i: number, j: number, { coarse, columns, rows, broad }: typeof clo
       for (let k = 0; k < columns * rows; k++) {
         // Jitter a candidate in each slot, then thin the whole stand
         // with the same dappled light and litter gaps as the taller cover.
-        const u = (k % columns + rng()) / columns, v = (Math.floor(k / columns) + rng()) / rows
+        let u = (k % columns + rng()) / columns, v = (Math.floor(k / columns) + rng()) / rows
+        // Draw it in towards its tussock, but never off the ground it stands on.
+        const group = clump(x + 2*u, z + 2*v)
+        const a2 = u + .32 * ((group.x - x) / 2 - u), b2 = v + .32 * ((group.z - z) / 2 - v)
+        if (a2 >= 0 && a2 < 1 && b2 >= 0 && b2 < 1) u = a2, v = b2
         const px = x + 2*u, pz = z + 2*v
         const patch = noise(px / 4, pz / 4), heath = noise(px / 8 - 13, pz / 6)
         const light = noise(px / 1.7, pz / 1.7 + 16)
@@ -133,74 +173,116 @@ function plot(i: number, j: number, { coarse, columns, rows, broad }: typeof clo
         // Low cover still has long, fine leaves in the gaps between
         // tussocks. Avoid reducing their height and count in equal measure.
         // Broad drifts of taller seed grass rise through low litter.
-        const h = coarse
+        const h = (.88 + .24 * group.vigour) * (coarse
           ? (.23 + .15 * rng()) * (.72 + .54 * light + .24 * patch)
-          : (.19 + .17 * rng()) * (.86 + .32 * density)
-        data.push(px, y - .008, pz, h, rng() * Math.PI * 2, .68 * heath + .32 * rng(), dx * .5, dz * .5)
+          : (.19 + .17 * rng()) * (.86 + .32 * density))
+        data.push(px, y - .008, pz, h, rng() * Math.PI * 2, .6 * heath + .22 * group.tint + .18 * rng(), dx * .5, dz * .5,
+          group.leanX, group.leanZ)
       }
     }
   return new Float32Array(data)
 }
 
-export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
+export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   const material = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true })
-  const time = { value: 0 }
-  temporalSurface(material, { reactive: .18 })
+  temporalSurface(material, { reactive: .18, previousPosition: 'transformed+shoot(plantAirBefore)[0].xyz-pose[0].xyz' })
+  material.onBeforeRender = wind.measure
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, { treeShade: { value: shade }, breeze: { value: air.wind }, seconds: time })
-    shader.vertexShader = /* glsl */ `
+    Object.assign(shader.uniforms, { treeShade: { value: shade } }, wind.uniforms)
+    shader.vertexShader = plantMotion + /* glsl */ `
       attribute vec4 root, section;
       attribute float horizon;
       varying float ridge;
-      attribute vec2 turnTint, grade;
-      uniform vec3 breeze;
-      uniform float seconds;
+      attribute vec2 turnTint, grade, lean, habit;
+      attribute vec3 blade;
       uniform sampler2D treeShade;
+      mat2 shootTurn() {
+        float a=turnTint.x;
+        return mat2(cos(a),sin(a),-sin(a),cos(a));
+      }
+      // How much wider to draw this shoot, and how much of it to draw. Below
+      // three quarters of a pixel a blade flickers, so hold it at that width
+      // and draw fewer. Width times number stays the same, and so does the
+      // light of the meadow. The next shoot to go shortens first.
+      vec2 shootShare() {
+        // Offset the end of each clump's fade to avoid a moving ring.
+        float end=horizon*(.87+.13*turnTint.y);
+        float range=distance(root.xyz,cameraPosition);
+        float cover=1.-smoothstep(.73*end,end,range);
+        // The broad outer tufts would read as leeks beside the fine shoots.
+        if(horizon>40.) cover*=smoothstep(9.,17.,range);
+        if(cover<=0.) return vec2(0.);
+        vec2 eye=cameraPosition.xz-root.xz;
+        float facing=dot(vec2(-eye.y,eye.x)*inversesqrt(.0001+dot(eye,eye)),shootTurn()*section.xy);
+        float width=2.*blade.z*root.w*cover*sqrt(.13+.87*facing*facing);
+        float pixel=2.*range/(projectionMatrix[1][1]*plantLines);
+        float keep=min(1.,width/(.75*pixel));
+        float rank=fract(habit.x+turnTint.x*43.758);
+        return vec2(cover/keep,clamp((keep-rank)/max(.0001,2.*keep*(1.-keep))+.5,0.,1.));
+      }
+      // Where the centre line of a shoot is, and how pale it shows; its face;
+      // and the way it grows.
+      mat4 shoot(mat4 air) {
+        mat2 turn=shootTurn();
+        vec2 lateral=turn*section.xy, ahead=vec2(lateral.y,-lateral.x), foot=turn*blade.xy;
+        vec3 plane=normal;
+        plane.xz=turn*plane.xz;
+        vec3 r=position+vec3(-blade.x,${sunk},-blade.y);
+        r.xz=turn*r.xz-lateral*section.z;
+        // Vary the lift and twist of neighbouring tips independently.
+        float variation=dot(turn[0],section.xy);
+        r.y*=1.+.2*variation;
+        r.xz+=lateral*(.16*section.w*section.w*variation);
+        r.y+=dot(grade,r.xz);
+        r*=shootShare().y;
+        vec3 tangent=cross(plane,vec3(lateral.x,0.,lateral.y));
+        // Each blade answers a gust in its own time and springs back at its
+        // own rate. Taller ones catch more wind.
+        float own=fract(habit.x*7.31+turnTint.x*1.7);
+        vec2 flow=plantWind(air,root.xyz,.5*own);
+        float speed=length(flow);
+        vec2 way=speed>0. ? flow/speed : vec2(1.,0.);
+        float load=air[0].w*plantLoad(speed,34./(.4+2.*root.w));
+        float push=load*(.86+.14*plantBeat(air,1.1+1.3*own,own*50.))
+          +air[0].w*.014*min(speed,3.)*plantBeat(air,2.3+own,own*31.);
+        // A gale lays it nearly along the slope, wherever it leant before.
+        float room=max(.2,1.3-atan(dot(grade,way))-habit.y*dot(ahead,way));
+        vec2 over=way*(room*push)+lean*(1.-load);
+        float angle=length(over);
+        if(angle>.0001) {
+          float bow=min(.3,.22*angle), curl=bow*section.w;
+          over/=angle;
+          r=plantBend(r,over,angle-bow,curl);
+          plane=plantBend(plane,over,angle-bow+2.*curl,0.);
+          tangent=plantBend(tangent,over,angle-bow+2.*curl,0.);
+        }
+        vec3 at=root.xyz+root.w*(vec3(foot.x,dot(grade,foot)-${sunk},foot.y)+r);
+        return mat4(vec4(at,load*section.w),vec4(plane,0.),vec4(tangent,0.),vec4(0.));
+      }
     ` + shader.vertexShader.replace('#include <beginnormal_vertex>', `
-      float a=turnTint.x;
-      mat2 turn=mat2(cos(a),sin(a),-sin(a),cos(a));
-      vec3 plane=normal;
-      plane.xz=turn*plane.xz;
-      vec2 lateral=turn*section.xy;
+      vec2 lateral=shootTurn()*section.xy;
+      mat4 pose=shoot(plantAir);
       vec3 across=vec3(lateral.x,0.,lateral.y);
-      vec3 tangent=cross(plane,across);
       // Project the cross section perpendicular to the stalk. Its narrow
       // fold still has thickness when seen edge-on. Leave the spine fixed.
-      vec3 edge=cross(cameraPosition-root.xyz,tangent);
+      vec3 edge=cross(cameraPosition-root.xyz,pose[2].xyz);
       edge*=inversesqrt(.0001+dot(edge,edge));
       float facing=dot(edge,across);
-      vec3 objectNormal=plane+vec3(0.,1.12,0.)+edge*section.z*8.;
+      vec3 objectNormal=pose[1].xyz+vec3(0.,1.12,0.)+edge*section.z*8.;
     `).replace('#include <begin_vertex>', `
-      // Fade across the leaf, keeping the crown and its roots fixed.
-      // Offset the end of each clump's fade to avoid a moving ring.
-      float end=horizon*(.87+.13*turnTint.y);
-      float range=distance(root.xyz,cameraPosition);
-      float cover=1.-smoothstep(.73*end,end,range);
-      // The broad outer tufts would read as leeks beside the fine shoots.
-      if(horizon>40.) cover*=smoothstep(9.,17.,range);
-      if(cover<=0.) {
+      vec2 share=shootShare();
+      if(share.y<=0.) {
         gl_Position=vec4(2.,2.,2.,1.);
         return;
       }
-      vec3 transformed=position;
-      transformed.xz=turn*position.xz-lateral*section.z;
-      transformed+=edge*(cover*section.z*sqrt(.13+.87*facing*facing));
-      // Vary the lift and twist of neighbouring tips independently. Wind
-      // follows distance along the blade, including its drooping tip.
-      float variation=dot(turn[0],section.xy);
-      float bend=section.w*section.w;
-      transformed.y*=1.+.2*variation;
-      transformed.xz+=lateral*(.16*bend*variation);
-      transformed.y+=dot(grade,transformed.xz);
-      float gust=.65+.32*sin(dot(root.xz,vec2(.79,-.63))-seconds*2.7);
-      transformed.xz+=bend*(.24+.66*position.y)*gust*(vec2(.05,.03)+clamp(breeze.xz*.04,-.5,.5));
       ridge=sign(section.z);
-      transformed=root.xyz+root.w*transformed;
+      vec3 transformed=pose[0].xyz+edge*(root.w*share.x*section.z*sqrt(.13+.87*facing*facing));
       float light=textureLod(treeShade,root.xz/${shadeSpan}.,0.).g;
       vec3 leaf=mix(vec3(.118,.16,.05),vec3(.315,.244,.088),smoothstep(.24,.82,turnTint.y));
       // Roots lie inside the live shadow map. Retain broad canopy
       // occlusion of skylight without suppressing the solar beam twice.
-      vColor.rgb*=leaf*(.72+.28*light);
+      // The wind turns up the paler backs of the leaves.
+      vColor.rgb*=leaf*(.72+.28*light)*mix(vec3(1.),vec3(1.34,1.3,1.5),pose[0].w);
     `)
     // Use the attenuated beam inside the Lambert light loop so clouds
     // and cast shadows dim both reflected and transmitted sunlight.
@@ -226,6 +308,7 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
     geometry.setAttribute('root', new T.InterleavedBufferAttribute(instances, 4, 0))
     geometry.setAttribute('turnTint', new T.InterleavedBufferAttribute(instances, 2, 4))
     geometry.setAttribute('grade', new T.InterleavedBufferAttribute(instances, 2, 6))
+    geometry.setAttribute('lean', new T.InterleavedBufferAttribute(instances, 2, 8))
     const mesh = new T.Mesh(geometry, material)
     mesh.receiveShadow = true
     mesh.frustumCulled = mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false
@@ -265,7 +348,6 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
     fine.mesh.visible = false
     if (season.frozenLakes || eye.y > 505 || eye.y - altitude(eye.x, eye.z) > 29) return
     material.color.setHex(season.foliageTint)
-    time.value = air.time
     // A pilot can stake or move a grass strip without leaving this plot.
     const reset = runways.length !== strips.length || runways.some((s, k) => s !== strips[k])
     if (reset) runways = strips.slice()

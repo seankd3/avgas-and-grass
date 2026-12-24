@@ -380,11 +380,33 @@ function contactShadow(geometry: T.BufferGeometry, width: number, bear: boolean)
 // Both detail levels use the same rest pose before animation.
 export function proportions(s: Mammal) {
   return s === 'bear'
-    ? { size: 1, width: 0.221, reach: 0.53, headY: 1.046, headZ: 0.759 }
+    ? { size: 1, width: 0.221, reach: 0.53, headY: 1.046, headZ: 0.759, thigh: 0.425, shin: 0.346 }
     : {
         size: { moose: 1, caribou: 0.663, sheep: 0.49, fox: 0.246 }[s],
-        width: 0.177, reach: 0.737, headY: 1.946, headZ: 1.057,
+        width: 0.177, reach: 0.737, headY: 1.946, headZ: 1.057, thigh: 0.704, shin: 0.7,
       }
+}
+
+/** Metres in a stride and the share of it a foot stays down: only as far as its leg can follow the ground. */
+function step(speed: number, leg: number) {
+  const stride = 1.3 + 3.5 * smooth(0, 12, speed)
+  return { stride, contact: Math.min(0.56 - 0.32 * smooth(4, 9, speed), (2 * 0.66 * leg) / stride) }
+}
+
+/** How far each leg runs ahead in the stride. `side` is -1 or 1, `f` 1 in front. */
+const beat = (side: number, f: number, speed: number) =>
+  (side === 1 ? Math.PI : 0) * (1 - 0.84 * smooth(4, 9, speed)) + f * (1.61 + 1.39 * smooth(1, 4, speed))
+
+/** Calls back for each foot that comes down between two strides, in metres right and ahead of the body. */
+export function footfalls(b: Behavior, before: number, scale: number, land: (right: number, ahead: number) => void) {
+  const s = b.species as Mammal, { size, width, reach, thigh, shin } = proportions(s)
+  const pace = size * (s === 'bear' || s === 'moose' ? scale : 1), turn = 2 * Math.PI
+  const { contact, stride } = step(b.speed, thigh + shin)
+  for (let i = 0; i < 4; i++) {
+    const f = i >> 1, side = i % 2 ? 1 : -1, offset = beat(side, f, b.speed)
+    if (Math.floor((b.stride / pace + offset) / turn) <= Math.floor((before / pace + offset) / turn)) continue
+    land(side * width * size * scale, ((f ? reach : -reach) + stride * contact / 2) * size * scale)
+  }
 }
 
 export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
@@ -393,8 +415,7 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
     materials: T.Material[] = []
   const { size, width, reach, headY, headZ } = proportions(s)
   const hip = bear ? 0.855 : 1.49
-  const thigh = bear ? 0.425 : 0.704,
-    shin = bear ? 0.346 : 0.7
+  const { thigh, shin } = proportions(s)
   const ankle = bear ? 0.088 : 0.097
   // Moose and bear feet stay planted through the sway and at any scale. The
   // smaller species keep their older stance until they get the same review.
@@ -493,16 +514,12 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
                 ? 0.45 * (1 - smooth(0.26, 0.36, b.age))
                 : -0.082 + 0.023 * pant
           if (chin && teeth) teeth.visible = chin.rotation.x > 0.12
-          const stride = 1.3 + 3.5 * smooth(0, 12, b.speed)
-          // A foot stays down only as far as its leg can follow the ground.
-          const contact = Math.min(0.56 - 0.32 * gallop, (2 * 0.66 * (thigh + shin)) / stride)
+          const { contact, stride } = step(b.speed, thigh + shin)
           const extent = (stride * contact) / 2
           for (const { upper, lower, paw, side, f, foot } of legs) {
             // Walk, diagonal trot and then a staggered gallop. Advance the foot
             // backwards at ground speed during stance, easing it over the return.
-            const offset =
-              (side === 1 ? Math.PI : 0) * (1 - 0.84 * gallop) + f * (1.61 + 1.39 * smooth(1, 4, b.speed))
-            const phase = ((a + offset) / (2 * Math.PI)) % 1
+            const phase = ((a + beat(side, f, b.speed)) / (2 * Math.PI)) % 1
             const swing = Math.max(0, (phase - contact) / (1 - contact))
             const lift = gait * Math.sin(Math.PI * swing) ** 2
             const z = gait * extent * (swing ? -Math.cos(Math.PI * swing) : 1 - (2 * phase) / contact)

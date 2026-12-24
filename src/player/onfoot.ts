@@ -54,6 +54,7 @@ export type Deps = {
   pourTarget?: (eye: T.Vector3, dir: T.Vector3) => { id: string; name: string; distance: number; add(litres: number): number; blocked?: string } | undefined
   use?: () => string | null | void // the use button when nothing here is under the dot; a reason when it fails
   usable?: () => boolean // whether `use` has something under the dot (the career's slips and loads)
+  footfall?: (feet: T.Vector3, facing: T.Vector3, carriedKg: number, speed: number) => void // each step on the ground
   fueled?: (liters: number) => void // avgas drawn from a drum into a can, to be paid for
   sump?: () => string // drains the gascolator and the wing sumps; says what ran out (./sump)
   freight?: FreightPort // the career's job freight, carried, loaded and set down by hand
@@ -1299,6 +1300,7 @@ export async function onFoot(d: Deps) {
       if (stride > length) {
         stride = 0
         sfx.step(surface(), Math.min(1.2, 0.35 + speed / 5) * (crouched ? 0.4 : 1))
+        d.footfall?.(phys.feet, forward(tmp), handLoad(), speed)
       }
     }
     // Eye height and the landing dip.

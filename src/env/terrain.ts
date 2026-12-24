@@ -16,6 +16,7 @@ import type { CloseGround } from './close'
 import { closeLib, closeLift, closeSample, closeUniforms } from './close/seat'
 import { canopyLift } from './flora/distantMix'
 import { succession } from './flora/succession'
+import { trackGround, trackLib, trackUniforms } from '../fx/tracks/shader'
 import { muskegBog, muskegFloor, muskegPool } from './flora/muskeg'
 export { canopy } from './canopy'
 
@@ -62,6 +63,7 @@ export function terrain(
     shader.uniforms.snowlineShiftM = { get value() { return season().snowlineShiftM } }
     shader.uniforms.riverStageM = { get value() { return season().riverStageM } }
     shader.uniforms.ridges = { value: ridges.map }
+    Object.assign(shader.uniforms, trackUniforms)
     if (fields) {
       shader.uniforms.hydro = { value: fields.hydro }
       shader.uniforms.surface = { value: fields.surface }
@@ -125,6 +127,7 @@ export function terrain(
       ${devAov ? 'uniform float uAov;' : ''}
       ${pbrTerrainLib}
       ${slabs}
+      ${trackLib}
     ` +
       shader.fragmentShader
         .replace('#include <lights_lambert_pars_fragment>', terrainLighting)
@@ -690,6 +693,7 @@ export function terrain(
           '#include <normal_fragment_maps>',
           `
         axis = normalize(vec3(axis.x-closeAt.x*axis.y,axis.y,axis.z-closeAt.y*axis.y));
+        ${trackGround}
         float groundShare = (1.-crownWeight)*(1.-pool);
         float moisture = wet;
         #ifdef WX_CLOUD_LIGHT

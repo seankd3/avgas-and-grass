@@ -12,10 +12,9 @@ import { camp, markers } from '../places/destinations'
 import { Yard } from '../places/yard'
 import type { Obstacles } from '../world'
 import { createDog, terrain } from './index'
-import { tracks } from './effects'
 
 const weather = { temp: -5, rain: 0, snow: 0.8 }
-const env = { blocked: () => false, danger: () => undefined }
+const env = { blocked: () => false, danger: () => undefined, print: vi.fn() }
 
 function setup() {
   const scene = new T.Scene(), aircraft = new T.Group(), plane = new Plane()
@@ -56,6 +55,7 @@ it('adds 28 kg at +37 in only while riding, retaining the actual stowed gear', (
 })
 
 it('constructs headlessly, stays deterministic while locked, and releases every draw once', () => {
+  env.print.mockClear()
   const { dog, scene, camera, update } = setup()
   const { mesh } = dog
   const disposed = vi.fn()
@@ -66,8 +66,10 @@ it('constructs headlessly, stays deterministic while locked, and releases every 
   update(true)
   dog.whistle(camera)
   for (let i = 0; i < 20; i++) update(true)
-  const prints = scene.getObjectByName('Paw prints') as T.InstancedMesh
-  expect(prints.count).toBeGreaterThan(0)
+  expect(env.print).toHaveBeenCalled()
+  const [x, z, dx, dz] = env.print.mock.lastCall!
+  expect(Math.hypot(x - dog.brain.x, z - dog.brain.z)).toBeLessThan(0.6)
+  expect(Math.hypot(dx, dz)).toBeCloseTo(1)
   expect(dog.brain.y).toBeCloseTo(altitude(dog.brain.x, dog.brain.z))
   expect(mesh.parent).toBe(scene)
   update(true, true)
@@ -229,16 +231,6 @@ it('uses the raised bay floor, streamed trunks, static obstacles and the aircraf
   expect(ground.clear(3, 4, 8)).toBe(false)
   expect(ground.clear(0, 0, 8)).toBe(false)
   expect(ground.clear(5, 4, 8)).toBe(true)
-})
-
-it('overwrites the oldest footprint in the same instance buffer', () => {
-  const pool = tracks(new T.Scene()), dog = new T.Group()
-  const m = pool.mesh.instanceMatrix, p = new T.Vector3(), height = () => 3
-  for (let i = 0; i <= m.count; i++) pool.mark(dog, p.set(i, 0, 0), height)
-  expect(pool.mesh.count).toBe(m.count)
-  expect(pool.mesh.instanceMatrix).toBe(m)
-  expect(m.array[12]).toBe(m.count)
-  pool.dispose()
 })
 
 it.each(['bear', 'moose'])('picks up a real %s behind the camera before it enters the view', species => {

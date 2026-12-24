@@ -12,7 +12,7 @@ import { strike } from './wounds'
 import { standing, type Standing } from '../collision'
 import type { WalkMap } from './paths'
 import type { Ear } from '../audio/point'
-import { anatomy } from './rig'
+import { anatomy, footfalls } from './rig'
 import { unpackPart, type Part } from '../render/geometry'
 import { unpackCoat, type CoatPart } from './parts'
 
@@ -24,6 +24,8 @@ type Options = Habitat & {
   ways?: Pick<WalkMap, 'toward'>
   /** The career's list of kills, added to in place. */
   kills?: () => Kill[]
+  /** A foot coming down near the pilot, facing (dx, dz). */
+  print?(species: Mammal, x: number, z: number, dx: number, dz: number): void
 }
 type Plane = { x: number; y: number; z: number; throttle: number }
 /** Optional surroundings for a pedestrian encounter. */
@@ -257,7 +259,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
     const dog = contact && b.species === 'bear' ? commotion(p, player) : 0
     sense.dog = dog
     sense.carcass = feed ? Math.hypot(feed.x - p.x, feed.z - p.z) : undefined
-    const before = b.action
+    const before = b.action, stride = b.stride
     threat += b.step(dt, contact ? distance : Infinity, engine, sense)
     react(a, before)
     if (contact && !b.blind) {
@@ -352,6 +354,11 @@ export function createWildlife(scene: T.Scene, options: Options) {
     if (a.band.length > 1 && !flight && shoulder(a, to.copy(p))) {
       const y = height(to.x, to.z)
       if (y >= 0.34 && Math.abs(y - p.y) < 0.6 && clear(to.setY(y))) p.copy(to)
+    }
+    if (options.print && !flight && distance < 60) {
+      const sin = Math.sin(a.yaw), cos = Math.cos(a.yaw)
+      footfalls(b, stride, a.scale, (right, ahead) =>
+        options.print!(b.species as Mammal, p.x + cos * right + sin * ahead, p.z - sin * right + cos * ahead, sin, cos))
     }
   }
 

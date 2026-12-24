@@ -9,13 +9,13 @@ const track = 0,
   puddle = 3,
   ripple = 4,
   skate = 5
-const rubber = new T.Color(0x241d16),
-  packed = new T.Color(0x75899b),
+const packed = new T.Color(0x75899b),
   scratch = new T.Color(0xdce9ef)
 const foam = new T.Color(0xd0edf0),
   cloud = new T.Color(0xf2f6fa),
   poolColor = new T.Color(0x465969)
-export type Tread = 'soil' | 'snow' | 'ice'
+/** What a tyre marks on lake ice. Ground keeps its own marks (./tracks). */
+export type Tread = 'snow' | 'ice'
 
 function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
   return pool(
@@ -190,10 +190,10 @@ export function trails(scene: T.Scene, field: T.Texture) {
   return {
     breakTrail,
     reset,
-    tire(i: number, point: T.Vector3, time: number, width: number, skid: number, tread: Tread = 'soil') {
+    tire(i: number, point: T.Vector3, time: number, width: number, skid: number, tread: Tread) {
       last[i + 4].kind = -1
       if (tread === 'ice') segment(i, skate, point, time, width * 0.55, 0.36 + 0.42 * skid, scratch, 86)
-      else segment(i, track, point, time, width, 0.28 + 0.47 * skid, tread === 'snow' ? packed : rubber, 86)
+      else segment(i, track, point, time, width, 0.28 + 0.47 * skid, packed, 86)
     },
     // One spreading Kelvin arm outboard of each tyre and a narrower
     // whitewater track behind it, both drifting with the current.

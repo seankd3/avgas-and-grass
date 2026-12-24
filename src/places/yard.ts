@@ -4,6 +4,7 @@ import { localPoint, type Strip } from '../land'
 import { reflectLayer } from '../render/reflection'
 import type { Obstacle } from '../world'
 import { panelUV } from './materials'
+import { solid } from './solid'
 
 export const cream = 0xe6d9bb,
   iron = 0x41484a,
@@ -75,8 +76,38 @@ export class Yard {
     }
   }
 
-  // Rapier consumes world-axis boxes. Slice long rotated objects along
-  // their length so the collision envelope follows the wall on foot.
+  /** A yard for one building, at a height and heading of its own in the world. */
+  stand(x: number, y: number, z: number, heading: number) {
+    return new Yard({ ...this.s, x, y, z, cos: Math.cos(heading), sin: Math.sin(heading) }, this.obstacles)
+  }
+
+  /** Take in a yard that stands elsewhere, so both draw as one. Its shadows and mud are laid on `ground`. */
+  adopt(other: Yard, ground: (x: number, z: number) => number) {
+    const { s } = this, { s: o } = other
+    const dx = o.x - s.x, dz = o.z - s.z
+    const move = new T.Matrix4().compose(
+      new T.Vector3(dx * s.cos + dz * s.sin, o.y - s.y, dz * s.cos - dx * s.sin),
+      new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.atan2(s.sin, s.cos) - Math.atan2(o.sin, o.cos)),
+      new T.Vector3(1, 1, 1),
+    )
+    const turn = new T.Quaternion().setFromRotationMatrix(move)
+    for (const part of other.parts) {
+      part.pose.position.applyMatrix4(move)
+      part.pose.quaternion.premultiply(turn)
+      this.parts.push(part)
+    }
+    for (const patch of other.footprints) {
+      const p = patch.attributes.position
+      for (let i = 0; i < p.count; i++) {
+        const at = localPoint(o, p.getX(i), p.getZ(i))
+        p.setY(i, p.getY(i) + ground(at.x, at.z) - o.y)
+      }
+      this.footprints.push(patch.applyMatrix4(move) as T.PlaneGeometry)
+    }
+    other.parts = []
+    other.footprints = []
+  }
+
   solid(x: number, z: number, w: number, h: number, d: number, y = 0, contact = y === 0 && w * d > 1) {
     // The sun shadow only covers 72 m. Keep a soft contact patch under
     // large objects beyond that radius, including in overcast weather.
@@ -93,22 +124,8 @@ export class Yard {
       footprint.setAttribute('color', shade)
       this.footprints.push(footprint)
     }
-    const s = this.s,
-      a = Math.abs(s.cos),
-      b = Math.abs(s.sin)
-    const nx = Math.max(1, Math.ceil((w * b) / 0.65)),
-      nz = Math.max(1, Math.ceil((d * b) / 0.65))
-    for (let i = 0; i < nx; i++)
-      for (let j = 0; j < nz; j++) {
-        const pos = localPoint(s, x + w * ((i + 0.5) / nx - 0.5), z + d * ((j + 0.5) / nz - 0.5))
-        this.obstacles.push({
-          ...pos,
-          y: s.y + y,
-          w: (w / nx) * a + (d / nz) * b,
-          d: (d / nz) * a + (w / nx) * b,
-          h,
-        })
-      }
+    const s = this.s, at = localPoint(s, x, z)
+    this.obstacles.push(solid(at.x, s.y + y, at.z, w, h, d, Math.atan2(s.sin, s.cos)))
   }
 
   mud(x: number, z: number, w: number, d: number) {

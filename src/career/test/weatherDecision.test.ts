@@ -142,11 +142,15 @@ it('rejects moving, damaged and authored turn-backs', () => {
   expect(c.weatherDecision('freight', 'hold', park())).toBe(false)
 })
 
-it('qualifies a low pass on the real Blue Tongue corridor, ignoring off-route strips', () => {
-  const realPlaces = placesFrom(strips)
-  const base = realPlaces.find(p => p.home)!
-  const blueTongue = realPlaces.find(p => p.name === 'Blue Tongue')!
-  const copperJack = realPlaces.find(p => p.name === 'Copper Jack')!
+it('qualifies a low pass on the glacier route, ignoring off-route strips', () => {
+  const field = { length: 400, width: 30 }
+  const realPlaces = placesFrom([
+    { ...field, name: 'Spruce Creek', type: 'base', x: 0, z: 0, y: 6 },
+    { ...field, name: 'Blue Tongue', type: 'glacier', x: -16000, z: 0, y: 300 },
+    { ...field, name: 'Needle Pass', type: 'mountain', x: -8000, z: 900, y: 857 },
+    { ...field, name: 'Copper Jack', type: 'mine', x: 9000, z: -8000, y: 300 },
+  ])
+  const [base, blueTongue, , copperJack] = realPlaces
   const makeJob = (id: string, from: typeof base) => ({
     id, serial: 21, title: 'Glacier return', customer: 'store' as const, kind: 'freight' as const,
     from: from.id, to: base.id, posted: 1860, deadline: 2160, pay: 400, urgent: false, trips: 1, notes: [],
@@ -168,14 +172,17 @@ it('includes scheduled story freeze beats in the one-hour forecast even across t
   const realPlaces = placesFrom(strips)
   const cape = realPlaces.find(p => p.name === 'Cape Seal')!
   const c = new Career(realPlaces, freshState(1997), { altitude: flat, story: true })
-  c.state.minutes = 42389
+  // A settled day, so only the scheduled freeze can turn the weather.
+  c.state.minutes = Array.from({ length: 300 }, (_, i) => 42389 + i * 1440)
+    .find(m => [0, 60, 120, 400].every(d => c.weatherAt(cape, m + d).trend === 'steady' && c.weatherAt(cape, m + d).visibilityM > 4000))!
+  const start = c.state.minutes
   c.call('winter-outfit')
   const active = c.state.active.find(a => a.job.scenario === 'winter-outfit')!
   active.engaged = true
-  // Schedule remaining:300 freeze beat at 42420 (not aligned to 10-minute advance steps from 42389).
-  active.job.deadline = 42420 + 300
-  const now = c.weatherAt(cape, 42389)
-  const forecast = c.weatherAt(cape, 42389 + 60)
+  // Schedule remaining:300 freeze beat 31 minutes on (not aligned to 10-minute advance steps).
+  active.job.deadline = start + 31 + 300
+  const now = c.weatherAt(cape, start)
+  const forecast = c.weatherAt(cape, start + 60)
   expect(now.trend).toBe('deteriorating')
   expect(forecast.visibilityM).toBeLessThan(600)
   c.advance(60)

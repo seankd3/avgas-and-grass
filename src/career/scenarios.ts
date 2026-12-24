@@ -78,11 +78,7 @@ export interface Scenario {
   remember: { saved: string; lost: string; stood?: string }
 }
 
-const remote = (w: World, types: PlaceType[]) => {
-  const ok = w.places.filter((p) => !p.home && usable(p))
-  const fit = ok.filter((p) => types.includes(p.type))
-  return fit.length ? fit : ok
-}
+const remote = (w: World, types: PlaceType[]) => w.places.filter((p) => !p.home && usable(p) && types.includes(p.type))
 const farthest = (w: World, list: Place[]) =>
   list.reduce<Place | undefined>((best, p) => (!best || distance(p, w.base) > distance(best, w.base) ? p : best), undefined)
 
@@ -121,7 +117,7 @@ export const scenarios: Scenario[] = [
     title: 'Antibiotics before the pass closes',
     kind: 'medical',
     customer: 'health',
-    pay: 950,
+    pay: 620,
     minStanding: 30,
     hours: [19.5, 1.5],
     chance: 0.45,
@@ -178,13 +174,13 @@ export const scenarios: Scenario[] = [
     title: 'Overdue hunting party',
     kind: 'search',
     customer: 'troopers',
-    pay: 1400,
+    pay: 900,
     minStanding: 35,
     hours: [8, 15],
     chance: 0.35,
     cooldownDays: 7,
     build(r, w) {
-      const near = pick(r, remote(w, ['bar', 'strip', 'camp']))
+      const near = pick(r, remote(w, ['bar', 'beach', 'camp', 'outpost']))
       if (!near) return
       const site = findSite(r, w, near)
       if (!site) return
@@ -192,7 +188,7 @@ export const scenarios: Scenario[] = [
         from: w.base,
         to: w.base,
         cargo: [
-          { label: 'Dale Whitcomb (bad ankle)', kind: 'passenger', kg: 95, m3: 0, passenger: true, name: 'Dale Whitcomb' },
+          { label: 'Dale Whitcomb (bad ankle)', kind: 'passenger', kg: 95, m3: 0, passenger: true, name: 'Dale Whitcomb', hurt: 'leg' },
           { label: 'Gary Lunde', kind: 'passenger', kg: 88, m3: 0, passenger: true, name: 'Gary Lunde' },
         ],
         deadline: darkBy(w.now),
@@ -235,7 +231,7 @@ export const scenarios: Scenario[] = [
     title: 'Medevac from fish camp at dusk',
     kind: 'medical',
     customer: 'health',
-    pay: 780,
+    pay: 480,
     minStanding: 15,
     hours: [17, 19.5],
     chance: 0.4,
@@ -246,7 +242,7 @@ export const scenarios: Scenario[] = [
       return {
         from: camp,
         to: w.base,
-        cargo: [{ label: 'Ada Nicolai (deep cut)', kind: 'passenger', kg: 64, m3: 0, passenger: true, name: 'Ada Nicolai' }],
+        cargo: [{ label: 'Ada Nicolai (deep cut)', kind: 'passenger', kg: 64, m3: 0, passenger: true, name: 'Ada Nicolai', hurt: 'arm' }],
         deadline: darkBy(w.now) + 15,
         vars: { patient: 'Ada' },
         notes: ['Fish camp on the bar.', 'Woman cut badly cleaning fish.', 'Too dark to land there after dusk.'],
@@ -281,20 +277,20 @@ export const scenarios: Scenario[] = [
     title: 'ELT on 121.5',
     kind: 'search',
     customer: 'troopers',
-    pay: 1250,
+    pay: 800,
     minStanding: 40,
     hours: [9, 17],
     chance: 0.3,
     cooldownDays: 8,
     build(r, w) {
-      const near = farthest(w, remote(w, ['strip', 'bar', 'mine', 'lodge']))
+      const near = farthest(w, remote(w, ['beach', 'bar', 'strip']))
       if (!near) return
       const site = findSite(r, w, near, 350, 1100)
       if (!site) return
       return {
         from: w.base,
         to: w.base,
-        cargo: [{ label: 'Mike Sorensen (broken wrist)', kind: 'passenger', kg: 84, m3: 0, passenger: true, name: 'Mike Sorensen' }],
+        cargo: [{ label: 'Mike Sorensen (broken wrist)', kind: 'passenger', kg: 84, m3: 0, passenger: true, name: 'Mike Sorensen', hurt: 'arm' }],
         deadline: darkBy(w.now),
         search: { x: site.x, z: site.z, what: 'plane', elt: true, smoke: false, near: near.id },
         vars: { near: near.name },
@@ -331,13 +327,13 @@ export const scenarios: Scenario[] = [
     title: 'Race against freeze-up',
     kind: 'haul',
     customer: 'private',
-    pay: 1650,
+    pay: 1100,
     minStanding: 20,
     hours: [7, 11],
     chance: 0.3,
     cooldownDays: 10,
     build(_r, w) {
-      const to = farthest(w, remote(w, ['camp', 'strip', 'bar']))
+      const to = farthest(w, remote(w, ['beach', 'camp']))
       if (!to) return
       return {
         from: w.base,

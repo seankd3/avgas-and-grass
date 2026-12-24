@@ -4,6 +4,7 @@ import * as T from 'three'
 import { describe, expect, it } from 'vitest'
 import { smooth, strips } from '../../land'
 import { Plane, neutral, step } from '../../flight'
+import { gear } from '../../sim/gear'
 import { baseline } from '../../wilderness/seasons'
 import { Behavior } from '../../wildlife/behavior'
 import { footfalls } from '../../wildlife/rig'
@@ -328,22 +329,37 @@ describe('in the game', () => {
         root.position.set(p.x, p.y, p.z)
         root.quaternion.setFromEuler(new T.Euler(p.pitch, -p.heading, -p.bank, 'YXZ'))
       }
-      // Taxi power keeps the tail on the ground.
+      const axles: { x: number; z: number }[][] = [[], [], []]
+      // Taxi power keeps the tail on the ground. Nobody is on the rudder, so the airplane swings.
       for (let k = 0; k < 6 / step; k++) {
         p.throttle = 0.45
         p.tick(neutral)
         place()
         tracks.wheels(p, root)
+        root.updateMatrixWorld()
+        if (k % 12 === 0) gear(p.wheels).forEach(({ at: [ahead, up, right] }, i) => {
+          if (p.wheelContacts[i].load > 0) axles[i].push(root.localToWorld(new T.Vector3(right, up, -ahead)))
+        })
       }
-      return { p, marks: all(tracks.store) }
+      return { axles, marks: all(tracks.store) }
     }
-    const { p, marks } = roll(snowing)
+    const { axles, marks } = roll(snowing)
     expect(marks.length).toBeGreaterThan(3)
     expect(marks.every(m => m.ground === 'snow' && m.depth > 0.01)).toBe(true)
-    const s = strips[0], across = (m: { x: number; z: number }) => (m.x - p.x) * s.cos + (m.z - p.z) * s.sin
-    const track = p.craft.gear.track
-    for (const want of [-track, 0, track])
-      expect(marks.some(m => Math.abs(across(m) - want) < 0.25), `a rut ${want} m across`).toBe(true)
+    const beside = (m: (typeof marks)[number], { x, z }: { x: number; z: number }) => {
+      const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading)
+      const u = dx * sin + dz * cos
+      return u > -0.06 && u < m.length + 0.06 && Math.abs(dx * cos - dz * sin) < 0.03
+    }
+    axles.forEach((path, i) => {
+      const end = path.at(-1)!
+      expect(Math.hypot(end.x - path[0].x, end.z - path[0].z), `wheel ${i} rolled`).toBeGreaterThan(2)
+      // The last few centimetres are under the tyre until it rolls on.
+      const past = path.filter(at => Math.hypot(at.x - end.x, at.z - end.z) > 0.5)
+      const width = (m: { width: number }) => (i === 2 ? m.width < 0.15 : m.width > 0.2)
+      const covered = past.filter(at => marks.some(m => width(m) && beside(m, at)))
+      expect(covered.length / past.length, `wheel ${i} in its rut`).toBeGreaterThan(0.95)
+    })
     const dry = roll(still).marks.filter(m => m.width > 0.2)
     expect(dry.every(m => m.depth < 0.006)).toBe(true)
   })

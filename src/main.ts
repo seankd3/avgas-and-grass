@@ -17,6 +17,8 @@ import { loadPlants } from './env/flora/atlas'
 import { createDog } from './dog'
 import { createWildlife } from './wildlife'
 import { collisions } from './collision'
+import { brokenStems } from './trees/broken'
+import { fallenTrees, type Prototypes } from './trees/fallen'
 import { Xbox, button, controllers, easeRudder } from './gamepad'
 import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
@@ -208,7 +210,9 @@ const career = createCareer(scene, {
 })
 career.attachCockpit(aircraftModel.root)
 if (carried.career) career.restore(carried.career)
-const collision = keepWorld ? carried.collision! : await collisions(world.obstacles, career.obstacles)
+const collision = keepWorld ? carried.collision! : await collisions(world.obstacles, career.obstacles, brokenStems)
+scene.getObjectByName('broken trees')?.removeFromParent()
+const timber = fallenTrees(scene, brokenStems, altitude, (world as { prototypes?: Prototypes }).prototypes)
 const sky = carried.sky ?? { preset: 'clear', next: 0 }
 if (forecast !== 'auto') sky.preset = forecast
 world.weather.stripWind = (strip) => {
@@ -1170,16 +1174,19 @@ function tick() {
         : undefined
   if (struck) {
     const stop = pressing ? 0.7 : Damage.obstacle(p.damage, p.impacts, struck, p.groundSpeed, p.mass)
-    if (!pressing && struck !== 'cabin') p.yawRate += (struck === 'right' ? 1 : -1) * stop * 1.2
-    Object.assign(p, was)
-    p.vx *= 1 - stop
-    p.vy *= 1 - stop
-    p.vz *= 1 - stop
-    p.rollRate *= 1 - stop
-    p.pitchRate *= 1 - stop
+    // A stem it can snap gives way and the airplane goes on through; anything stouter stops it there.
+    const kept = pressing ? undefined : timber.hit(collision.trunk?.(root.position, root.quaternion, struck), struck, p)
+    const lost = kept === undefined ? stop : 1 - kept
+    if (!pressing && struck !== 'cabin') p.yawRate += (struck === 'right' ? 1 : -1) * lost * 1.2
+    if (kept === undefined) Object.assign(p, was)
+    p.vx *= 1 - lost
+    p.vy *= 1 - lost
+    p.vz *= 1 - lost
+    p.rollRate *= 1 - lost
+    p.pitchRate *= 1 - lost
     aircraftModel.place(p)
-  }
-  pressing = !!struck
+    pressing = kept === undefined
+  } else pressing = false
   if (p.completed || p.crash === edgeOfMap) finish()
 }
 // A crash no one walks away from plays out: the wreck tumbles and slides to rest, then the view
@@ -1904,6 +1911,7 @@ function frame(now: number) {
   // The local shadow map covers only 36 m either side of its focus.
   // Take it with the pilot when the parked Cub is left behind.
   world.update(camera, mode === 'walk' ? camera.position : aircraftModel.root.position)
+  timber.update(freeze ? 0 : dt, camera.position)
   // The Super Cub's sound: engine, prop, wind, gear and stall warning, panned with the pilot's head.
   audioState.power = p.throttle
   audioState.speed = p.speed

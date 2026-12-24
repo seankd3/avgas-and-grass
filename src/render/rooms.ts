@@ -33,6 +33,9 @@ export type Room = {
   readonly glows: readonly Glow[]
 }
 
+/** A fire burning in the open (src/fx/flame.ts). One inside a room lights it like its own lamps. */
+export type OpenFire = { readonly at: T.Vector3; readonly lumens: number }
+
 /** The light outside, in the scene's own units. */
 export type Outside = {
   readonly sky: T.Color
@@ -125,7 +128,9 @@ const pars = /* glsl */ `
         d.y -= clamp(d.y, -span.y, span.y);
         float d2 = dot(d, d);
         d *= inversesqrt(d2 + 1e-6);
-        light += glowFlux[k] * glowShare(4. * span.x * span.y, d2, dot(face, d), -dot(n, d));
+        // An open fire has no face, and spreads its light all round.
+        float cosE = dot(face, face) > .5 ? dot(face, d) : .25;
+        light += glowFlux[k] * glowShare(4. * span.x * span.y, d2, cosE, -dot(n, d));
       }
       return true;
     }
@@ -169,9 +174,12 @@ function createRooms() {
   const up = T.Object3D.DEFAULT_UP
   const patched = new WeakSet<T.Material>()
   let hemisphere: T.HemisphereLight | undefined
+  const local = new T.Vector3()
   return {
     uniforms,
     outside,
+    /** The open fires burning now. */
+    fires: [] as readonly OpenFire[],
     /** Read the light outside from the scene's own sky fill and sun. */
     follow(scene: T.Scene, sun: T.DirectionalLight, incident: T.Color) {
       if (hemisphere?.parent !== scene)
@@ -218,6 +226,17 @@ function createRooms() {
           const k = i * MAX_GLOWS + shining++
           uniforms.glowAt.value[k].set(g.at.x - centre.x, g.at.y - centre.y, g.at.z - centre.z, g.half.x)
           uniforms.glowFace.value[k].set(g.facing.x, g.facing.y, g.facing.z, g.half.y)
+          uniforms.glowFlux.value[k].copy(diffuse)
+        }
+        for (const f of this.fires) {
+          local.set(f.at.x - x, f.at.y - y, f.at.z - z).applyAxisAngle(up, -yaw)
+          if (local.x < min.x || local.x > max.x || local.z < min.z || local.z > max.z || local.y < min.y - 0.3 || local.y > max.y) continue
+          diffuse.copy(FIRELIGHT).multiplyScalar(f.lumens * scenePerLux(outside.exposedFor))
+          total.add(diffuse)
+          if (shining === MAX_GLOWS) continue
+          const k = i * MAX_GLOWS + shining++
+          uniforms.glowAt.value[k].set(local.x - centre.x, local.y + 0.35 - centre.y, local.z - centre.z, 0.15)
+          uniforms.glowFace.value[k].set(0, 0, 0, 0.2)
           uniforms.glowFlux.value[k].copy(diffuse)
         }
         bounced(room!, total, uniforms.roomFill.value[i])

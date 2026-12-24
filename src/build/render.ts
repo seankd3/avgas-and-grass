@@ -6,56 +6,20 @@
 // kind in the same atlas. Also the translucent ghost of what is about to be placed, and staked strips' cones.
 
 import * as T from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { drawingTool } from './homebuilt'
-import { casting, paints, beltGeometry } from './driveMesh'
-import { worldPort, compileAssembly, type CompiledAssembly, type FlatPart, windsockMastBlueprint } from '../engineering'
+import { compileAssembly, type CompiledAssembly, type FlatPart, windsockMastBlueprint } from '../engineering'
 import { finish, panelUV, siding } from '../places/materials'
-import { FIRE_LM_PER_W, type Glow, type Room, rooms } from '../render/rooms'
+import { worthDrawing } from '../render/detail'
+import { type Glow, type Room, rooms } from '../render/rooms'
+import { type Fire, fires, KINDS } from '../fx/flame'
+import { dress, weathered } from '../render/wear'
 import type { Machines } from './machines'
 import { compiledOf, type CustomStrip, type FieldState, halfExtents, type PlacedBuild, solid } from './state'
 import { stripMarks } from './strips'
 import { doorsOf, openDoorPose } from './door'
 import { machineType, type Tool } from './equipment'
+import { fieldTool, type Marks, merged, partGeometry, savedMarks } from './partMesh'
 import { machineExtent, machineGeometry, shopMachineId } from './shop'
-
-type Look = { color: number; finish: number }
-
-/** What a part is made of, as the eye sees it. */
-function look(p: FlatPart): Look {
-  const s = p.spec
-  if (s.type === 'runway-cone') return { color: 0xd8571c, finish: finish.rubber }
-  if (s.type === 'windsock') return { color: 0xe0661f, finish: finish.cloth }
-  if (s.type === 'solar-panel') return { color: 0x26324a, finish: finish.glass }
-  if (s.type === 'corrugated-sheet') return { color: 0xa9aaa6, finish: finish.roof }
-  if (s.type === 'battery') return { color: 0x2f3a33, finish: finish.plain }
-  if (s.type === 'tire') return { color: 0x1f1f1f, finish: finish.rubber }
-  if (s.type === 'wind-rotor') return { color: 0xcdb38a, finish: finish.boards }
-  if (s.type === 'cargo-sled') return { color: 0xb59a6e, finish: finish.ply }
-  switch (s.material) {
-    case 'sitka-spruce':
-      return { color: 0xb38d5d, finish: finish.boards }
-    case 'birch-ply':
-    case 'mineral-wool':
-      return { color: 0xd3bd93, finish: finish.ply }
-    case 'cast-iron':
-      return { color: 0x2d2a27, finish: finish.rust }
-    case 'al-6061-t6':
-    case 'al-2024-t3':
-    case 'al-7075-t6':
-      return { color: 0xc4c7c9, finish: finish.tin }
-    case 'natural-rubber':
-      return { color: 0x262626, finish: finish.rubber }
-    case 'cotton-canvas':
-      return { color: 0xc9b98f, finish: finish.tarp }
-    case 'copper':
-      return { color: 0x55585a, finish: finish.plain }
-    case 'lead':
-      return { color: 0x30382f, finish: finish.plain }
-    default:
-      return { color: 0x7f8486, finish: finish.tin }
-  }
-}
 
 /** Is this part drawn apart from the rest, because it moves or glows? */
 const turns = (p: FlatPart) => p.spec.mechanical?.kind === 'rotor' && !!(p.spec.mechanical.turbine || p.spec.mechanical.drum || p.spec.type === 'tool-spindle')
@@ -63,116 +27,8 @@ const lamp = (p: FlatPart) => p.spec.electrical?.kind === 'load' && p.spec.elect
 const stove = (p: FlatPart) => !!p.spec.combustion
 const sock = (p: FlatPart) => p.spec.type === 'windsock'
 
-/** A part's shape in its own frame (cylinders and spin axes along local X). */
-function shapeGeometry(p: FlatPart): T.BufferGeometry {
-  const s = p.spec
-  const tb = s.mechanical?.kind === 'rotor' ? s.mechanical.turbine : undefined
-  if (tb) {
-    // Spruce blades radiating in the rotor plane (local Y–Z), with a steel hub.
-    const parts: T.BufferGeometry[] = []
-    const L = tb.radiusM * 0.88, chord = 0.08 * tb.radiusM
-    for (let k = 0; k < tb.blades; k++) {
-      const g = new T.BoxGeometry(0.02 * tb.radiusM + 0.01, L, chord)
-      g.translate(0, tb.radiusM * 0.12 + L / 2, 0)
-      g.rotateX((k * 2 * Math.PI) / tb.blades)
-      parts.push(g)
-    }
-    const hub = new T.CylinderGeometry(0.12 * tb.radiusM, 0.12 * tb.radiusM, 0.06, 16).rotateZ(-Math.PI / 2)
-    parts.push(hub)
-    const merged = mergeGeometries(parts.map((g) => g.toNonIndexed()))!
-    for (const g of parts) g.dispose()
-    return merged
-  }
-  if (s.type === 'windsock') {
-    const h = halfExtents(s.shape)
-    // Throat at −X on the spindle, tapering downwind along +X.
-    return new T.CylinderGeometry(h[1] * 0.55, h[1], 2 * h[0], 18, 1, true).rotateZ(Math.PI / 2)
-  }
-  if (s.type === 'runway-cone') {
-    const h = halfExtents(s.shape)
-    return new T.ConeGeometry(h[0], 2 * h[1], 16)
-  }
-  if (s.shape.kind === 'cylinder') {
-    const r = Math.max(s.shape.radius, 0.004)
-    return new T.CylinderGeometry(r, r, Math.max(s.shape.length, 0.004), r > 0.2 ? 28 : 14).rotateZ(-Math.PI / 2)
-  }
-  const [x, y, z] = s.shape.size
-  return new T.BoxGeometry(Math.max(x, 0.004), Math.max(y, 0.004), Math.max(z, 0.004))
-}
-
-/** A part's geometry posed in its assembly, with its atlas panel and stock colour baked in. */
-function partGeometry(p: FlatPart, origin?: FlatPart['pose']): T.BufferGeometry {
-  const details = casting(p.spec)
-  if (details) {
-    const pieces = details.map(({ g, shade }) => tint(g, { finish: finish.paint, color: paints[shade] }))
-    const result = mergeGeometries(pieces)!
-    for (const g of pieces) g.dispose()
-    return posePart(result, p, origin)
-  }
-  return posePart(tint(shapeGeometry(p), look(p)), p, origin)
-}
-function tint(g0: T.BufferGeometry, lk: Look) {
-  const g = g0.index ? g0.toNonIndexed() : g0
-  if (g !== g0) g0.dispose()
-  panelUV(lk.finish, g.getAttribute('uv') as T.BufferAttribute)
-  const c = new T.Color(lk.color)
-  const n = g.getAttribute('position').count
-  const col = new Float32Array(n * 3)
-  const nrm = g.getAttribute('normal') as T.BufferAttribute
-  for (let i = 0; i < n; i++) {
-    // A little ambient occlusion on downward faces keeps the stock from looking flat.
-    const shade = 0.82 + 0.18 * (0.5 + 0.5 * nrm.getY(i))
-    col[3 * i] = c.r * shade
-    col[3 * i + 1] = c.g * shade
-    col[3 * i + 2] = c.b * shade
-  }
-  g.setAttribute('color', new T.BufferAttribute(col, 3))
-  return g
-}
-function posePart(g: T.BufferGeometry, p: FlatPart, origin?: FlatPart['pose']) {
-  const m = new T.Matrix4().compose(
-    new T.Vector3(...p.pose.position),
-    new T.Quaternion(...p.pose.quaternion),
-    new T.Vector3(1, 1, 1),
-  )
-  if (origin) m.premultiply(new T.Matrix4().compose(new T.Vector3(...origin.position), new T.Quaternion(...origin.quaternion), new T.Vector3(1, 1, 1)).invert())
-  g.applyMatrix4(m)
-  return g
-}
-
-function merged(parts: readonly FlatPart[], assembly?: CompiledAssembly): T.BufferGeometry | null {
-  if (!parts.length) return null
-  const gs = parts.map((p) => partGeometry(p))
-  if (assembly)
-    for (const link of assembly.connections) {
-      if (link.behavior !== 'belt' && link.behavior !== 'hose') continue
-      const a = worldPort(assembly.byPath.get(link.a.part)!, link.a.port)
-      const b = worldPort(assembly.byPath.get(link.b.part)!, link.b.port)
-      const start = new T.Vector3(...a.position),
-        end = new T.Vector3(...b.position)
-      const path =
-        link.behavior === 'belt'
-          ? beltGeometry(start, end, new T.Vector3(...a.normal), a.port.pitchRadiusM!, b.port.pitchRadiusM!)
-          : new T.TubeGeometry(
-              new T.CatmullRomCurve3([
-                start,
-                start
-                  .clone()
-                  .lerp(end, 0.5)
-                  .add(new T.Vector3(0, -0.04, 0.1)),
-                end,
-              ]),
-              24,
-              0.007,
-              6,
-            )
-      if (path) gs.push(tint(path, { finish: finish.rubber, color: 0x262729 }))
-    }
-  const out = mergeGeometries(gs)
-  for (const g of gs) g.dispose()
-  out?.computeBoundingSphere()
-  return out
-}
+/** A part no longer than this is a fitting, m. */
+const FITTING_M = 0.25
 
 /** Share of a stove's firelight that comes out through its door glass. */
 const STOVE_GLASS = 0.3
@@ -212,15 +68,21 @@ export function roomsOf(c: CompiledAssembly, boxes: ReturnType<Machines['rooms']
   })
 }
 
+const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...b].every((x) => a.has(x))
+const sameMarks = (a: Marks, b: Marks) =>
+  a.structural.size === b.structural.size && [...b.structural].every(([where, status]) => a.structural.get(where) === status) &&
+  sameSet(a.scorched, b.scorched) && sameSet(a.fired, b.fired)
+
 type Dynamic = { mesh: T.Object3D; path: string; angle: number }
 type Lit = { mesh: T.Mesh; path: string; mat: T.MeshStandardMaterial; glow: Shining }
-type View = { build: PlacedBuild; group: T.Group; spinners: Dynamic[]; lamps: Lit[]; fires: (Lit & { fullLm: number })[]; socks: Dynamic[]; rooms?: Room[] }
+type View = { fittings?: T.Mesh; build: PlacedBuild; group: T.Group; spinners: Dynamic[]; lamps: Lit[]; fires: (Lit & { fire: Fire; heat: number })[]; socks: Dynamic[]; rooms?: Room[]; marks: Marks; checked: number }
 
 export function createFieldRenderer(scene: T.Scene) {
   const root = new T.Group()
   root.name = 'field-builds'
   scene.add(root)
   const stock = siding()
+  weathered(stock)
   rooms.light(stock)
   const lens = new T.MeshStandardMaterial({ color: 0xf4ead2, emissive: 0xffd49a, emissiveIntensity: 0, roughness: 0.25, metalness: 0 })
   const ember = new T.MeshStandardMaterial({ color: 0x1b1310, emissive: 0xff5a14, emissiveIntensity: 0, roughness: 0.9 })
@@ -235,11 +97,11 @@ export function createFieldRenderer(scene: T.Scene) {
   const shared = new Set<T.BufferGeometry>()
   function machine(t: Tool) {
     let g = machines.get(t)
-    if (!g) machines.set(t, (g = own(machineGeometry(t)))), shared.add(g)
+    if (!g) machines.set(t, (g = own(dress(machineGeometry(t), fieldTool)))), shared.add(g), g.computeBoundingBox(), g.computeBoundingSphere()
     return g
   }
 
-  function view(b: PlacedBuild): View {
+  function view(b: PlacedBuild, marks: Marks): View {
     const c = compiledOf(b)
     const group = new T.Group()
     group.name = 'build:' + b.id
@@ -247,18 +109,26 @@ export function createFieldRenderer(scene: T.Scene) {
     group.rotation.y = b.pose.yaw
     const doors = doorsOf(c)
     const tool = machineType(b.blueprint)
-    const g = tool ? machine(tool) : merged(c.parts.filter((p) => solid(p) && !turns(p) && !sock(p) && !doors.has(p.path)), b.drive ? c : undefined)
-    if (g) {
-      const m = new T.Mesh(tool ? g : own(g), stock)
+    const still = c.parts.filter((p) => solid(p) && !turns(p) && !sock(p) && !doors.has(p.path))
+    const small = (p: FlatPart) => Math.max(...halfExtents(p.spec.shape)) < FITTING_M / 2
+    const g = tool ? machine(tool) : merged(still.filter((p) => !small(p)), c, !!b.drive, marks)
+    // Switches, fuses and bolts go in a mesh of their own, dropped once they are under a pixel.
+    const fine = tool ? null : merged(still.filter(small), c, false, marks, true)
+    const add = (g: T.BufferGeometry | null, shared = false) => {
+      if (!g) return
+      const m = new T.Mesh(shared ? g : own(g), stock)
       m.castShadow = m.receiveShadow = true
       group.add(m)
+      return m
     }
-    const v: View = { build: b, group, spinners: [], lamps: [], fires: [], socks: [] }
+    add(g, !!tool)
+    const fittings = add(fine)
+    const v: View = { fittings, build: b, group, spinners: [], lamps: [], fires: [], socks: [], marks, checked: 0 }
     for (const p of c.parts) {
       if (!doors.has(p.path)) continue
       // Standing open on its hinge, exactly where the view ray meets it (door.ts).
       const open = openDoorPose(p)
-      const m = new T.Mesh(own(partGeometry(p, p.pose)), stock)
+      const m = new T.Mesh(own(partGeometry(p, p.pose, marks)), stock)
       m.position.set(...open.position)
       m.quaternion.set(...open.quaternion)
       m.castShadow = m.receiveShadow = true
@@ -270,7 +140,7 @@ export function createFieldRenderer(scene: T.Scene) {
         const pivot = new T.Group()
         pivot.position.set(...p.pose.position)
         pivot.quaternion.set(...p.pose.quaternion)
-        const m = new T.Mesh(own(partGeometry(p, p.pose)), stock)
+        const m = new T.Mesh(own(partGeometry(p, p.pose, marks)), stock)
         m.castShadow = true
         pivot.add(m)
         group.add(pivot)
@@ -302,8 +172,14 @@ export function createFieldRenderer(scene: T.Scene) {
         pivot.quaternion.set(...p.pose.quaternion)
         pivot.add(m)
         group.add(pivot)
-        const burn = p.spec.combustion!
-        v.fires.push({ mesh: m, path: p.path, mat, glow: faceGlow(p, 'fire', w, tall, lift), fullLm: (burn.burnRateKgPerHr / 3600) * burn.heatValueJPerKg * FIRE_LM_PER_W * STOVE_GLASS })
+        const burn = p.spec.combustion!, glow = faceGlow(p, 'fire', w, tall, lift)
+        // The flames stand behind the glass, a hair in front of the ember bed it shows.
+        const sill = glow.at.clone().addScaledVector(glow.facing, 0.006).setY(glow.at.y - tall / 2).applyAxisAngle(T.Object3D.DEFAULT_UP, b.pose.yaw).add(group.position)
+        const fire = fires.add('stove', sill, {
+          state: { fuel: 1, heat: 0, wetness: 0, wind: { x: 0, z: 0 }, age: 0 },
+          door: { facing: glow.facing.clone().applyAxisAngle(T.Object3D.DEFAULT_UP, b.pose.yaw), width: w, height: tall },
+        })
+        v.fires.push({ mesh: m, path: p.path, mat, glow, fire, heat: ((burn.burnRateKgPerHr / 3600) * burn.heatValueJPerKg) / (1000 * KINDS.stove.kW) })
       }
     }
     root.add(group)
@@ -322,6 +198,7 @@ export function createFieldRenderer(scene: T.Scene) {
   }
 
   function release(v: View) {
+    for (const f of v.fires) f.fire.remove()
     v.group.removeFromParent()
     v.group.traverse((o) => {
       const m = o as T.Mesh
@@ -342,7 +219,7 @@ export function createFieldRenderer(scene: T.Scene) {
     if (tool) return machine(tool)
     let g = ghostGeometry.get(key)
     if (!g) {
-      g = merged(c.parts.filter(solid), drawingTool(c) ? c : undefined) ?? new T.BufferGeometry()
+      g = merged(c.parts.filter(solid), c, !!drawingTool(c)) ?? new T.BufferGeometry()
       ghostGeometry.set(key, own(g))
     }
     return g
@@ -360,17 +237,28 @@ export function createFieldRenderer(scene: T.Scene) {
     sync(field: FieldState) {
       const ids = new Set(field.builds.map((b) => b.id))
       for (const [id, v] of views) if (!ids.has(id) || field.builds.find((b) => b.id === id)!.document !== v.build.document) (release(v), views.delete(id))
-      for (const b of field.builds) if (!views.has(b.id)) views.set(b.id, view(b))
+      for (const b of field.builds) if (!views.has(b.id)) views.set(b.id, view(b, savedMarks(b)))
     },
     /** Turn, light and swing what the machines say is turning, lit and blowing. */
     update(dt: number, machines: Machines, wind: { x: number; z: number }, camera: T.Vector3) {
       rooms.begin()
-      for (const v of views.values()) {
+      for (let v of views.values()) {
         const near = camera.distanceToSquared(v.group.position) < 600 ** 2
         v.group.visible = camera.distanceToSquared(v.group.position) < 3000 ** 2
+        if (v.fittings) v.fittings.visible = worthDrawing(v.fittings.visible, FITTING_M, camera.distanceTo(v.group.position))
         if (!near) continue
         const rt = machines.runtime(v.build.id)
         if (!rt) continue
+        if ((v.checked -= dt) <= 0) {
+          v.checked = 0.5
+          const now = machines.marks(v.build.id)!
+          if (!sameMarks(v.marks, now)) {
+            const old = v
+            release(old)
+            views.set(old.build.id, (v = view(old.build, now)))
+            v.spinners.forEach((s, i) => (s.angle = old.spinners[i].angle))
+          }
+        }
         for (const s of v.spinners) {
           const g = rt.model.groupOf.get(s.path)
           const omega = g === undefined ? 0 : rt.state.omega[g] * (rt.model.groups[g].members.find((m) => m.part === s.path)?.sign ?? 1)
@@ -386,9 +274,10 @@ export function createFieldRenderer(scene: T.Scene) {
         for (const f of v.fires) {
           const lit = rt.state.lit.get(f.path) && (rt.state.fuelKg.get(f.path) ?? 0) > 0
           const t = rt.state.temp.get(f.path) ?? 0
-          const flicker = 0.85 + 0.15 * Math.sin(performance.now() * 0.013 + f.mesh.id) * Math.sin(performance.now() * 0.0071)
-          f.mat.emissiveIntensity = lit ? (1.2 + Math.min(2.5, Math.max(0, t) / 120)) * flicker : Math.max(0, (t - 60) / 400)
-          f.glow.lumens = lit ? f.fullLm * flicker : 0
+          f.fire.state.heat = lit ? Math.min(1, f.heat) : 0
+          f.fire.state.fuel = Math.min(1, (rt.state.fuelKg.get(f.path) ?? 0) / 2)
+          f.mat.emissiveIntensity = (lit ? 0.5 : 0) + T.MathUtils.clamp((t - 60) / 400, 0, 1.2)
+          f.glow.lumens = f.fire.lumens * STOVE_GLASS
         }
         v.rooms ??= roomsOf(compiledOf(v.build), machines.rooms(v.build.id), [...v.lamps, ...v.fires].map((l) => l.glow))
         for (const r of v.rooms) rooms.offer(r, v.build.pose, camera.distanceTo(v.group.position))
@@ -447,7 +336,7 @@ export function createFieldRenderer(scene: T.Scene) {
       for (const m of marks) for (const p of m.cones) cones.setMatrixAt(k++, mtx.makeTranslation(p.x, altitude(p.x, p.z) + 0.355, p.z))
       cones.computeBoundingSphere()
       strips.add(cones)
-      const mastGeometry = own(merged(mast.parts.filter((p) => solid(p) && !sock(p)))!)
+      const mastGeometry = own(merged(mast.parts.filter((p) => solid(p) && !sock(p)), mast)!)
       const sockPart = mast.parts.find(sock)!
       const sockGeometry = own(partGeometry(sockPart, sockPart.pose))
       stripSocks = []

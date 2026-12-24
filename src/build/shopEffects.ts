@@ -2,6 +2,7 @@
 // workpieces are separate from the shared, static 1997 machine castings.
 import * as T from 'three'
 import type { Plant } from './plant'
+import { fires } from '../fx/flame'
 import { feedRate, manual, stage, type Station } from './power'
 import { petrol, rpm } from './homebuilt'
 import { toWorld } from './state'
@@ -217,9 +218,11 @@ export function shopEffects(
     { root: T.Group; motor: T.Group; lamp: T.Mesh; work: T.Group; arcBead?: T.Mesh }
   >()
   // One constant PointLight mounted before scene.add(group) so createPipeline's shareLight
-  // registers it on every pass once and NUM_POINT_LIGHTS never changes at runtime.
-  const arcLight = new T.PointLight(0xd8f0ff, 0, 4.5, 2)
-  group.add(arcLight)
+  // registers it on every pass once and NUM_POINT_LIGHTS never changes at runtime. A welder's
+  // arc has it while it strikes, and otherwise the brightest open fire near the pilot.
+  const arcColor = new T.Color(0xd8f0ff), fireColor = new T.Color(1, 0.42, 0.13)
+  const spare = new T.PointLight(arcColor, 0, 4.5, 2)
+  group.add(spare)
   scene.add(group)
   let arcTime = 0
   // The loudest engine and the loudest spindle within earshot each get one voice.
@@ -391,7 +394,7 @@ export function shopEffects(
               bestArcDist2 = distance2
               bestArcIntensity = 1.8 + 2.8 * flicker
               const worldPos = toWorld(bench.pose, [x, 1, 0.09])
-              arcLight.position.set(worldPos[0], worldPos[1], worldPos[2])
+              spare.position.set(worldPos[0], worldPos[1], worldPos[2])
             }
           }
         }
@@ -420,7 +423,16 @@ export function shopEffects(
       if (s.tool === 'welder' && (r?.watts || cutting)) hear('welder', dist * (cutting ? 0.048 : 0.019), 120, cutting)
       else if (d.rpm > 0 || cutting) hear('cutter', dist * (cutting ? 0.048 : 0.019), Math.max(30, d.rpm / 10), cutting)
     }
-    arcLight.intensity = bestArcIntensity
+    if (bestArcIntensity > 0) {
+      spare.color.copy(arcColor)
+      spare.distance = 4.5
+      spare.intensity = bestArcIntensity
+    } else {
+      spare.color.copy(fireColor)
+      spare.distance = 16
+      spare.intensity = fires.brightest.candela
+      if (fires.brightest.candela > 0) spare.position.copy(fires.brightest.at)
+    }
     for (const [sound, v] of [[engine, loudest.engine], [cutter, loudest.cutter], [welder, loudest.welder]] as const)
       sound.update(dt > 0 ? v.volume : 0, v.hz, v.load)
   }
@@ -432,7 +444,7 @@ export function shopEffects(
       engine.stop()
       cutter.stop()
       welder.stop()
-      arcLight.dispose()
+      spare.dispose()
       for (const m of leads.values()) m.geometry.dispose()
       for (const r of [sphere, block, round, orange, black, steel, brass, green, amber, arc]) r.dispose()
     },

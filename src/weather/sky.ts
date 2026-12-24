@@ -13,6 +13,7 @@ import { air, airSurface } from './fog'
 import { lightningSky, skyFlash } from './lightning'
 import { RainMap } from './rainMap'
 import { createVolumetricClouds } from './volumetric'
+import { wetFilm, wetSurface } from './wetSurface'
 import { curtain, lowHaze, WeatherMap } from './weatherMap'
 import type { Atmosphere } from './atmosphere'
 import { foliageSnow } from '../env/crowns'
@@ -80,12 +81,17 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
     const sceneLit = !!m.userData?.sceneLit
     const unlit = (m instanceof T.ShaderMaterial && !sceneLit) || (m instanceof T.PointsMaterial && m.alphaToCoverage) ||
       (m instanceof T.MeshBasicMaterial && (m.vertexColors || m.alphaToCoverage))
-    const key = getKey.call(m) + (ground ? '-wet-land' : water ? '-mist-water' : '-mist') +
+    // Rain wets everything solid. Ground, leaves and water have their own response.
+    const wets = !ground && !water && !noFog && !m.alphaToCoverage &&
+      (m instanceof T.MeshStandardMaterial || m instanceof T.MeshLambertMaterial)
+    const key = (wets ? 'wet-' : '') + getKey.call(m) + (ground ? '-wet-land' : water ? '-mist-water' : '-mist') +
       (unlit ? '-sky-fill' : '') + (additive ? '-additive' : '') + (debug ? '-transmission' : '')
     m.customProgramCacheKey = () => key + (aircraft ? noFog ? '-cabin' : '-airframe' : '')
     m.onBeforeCompile = function (shader, renderer) {
       prepare.call(this, shader, renderer)
       Object.assign(shader.uniforms, uniforms)
+      if (wets) shader.fragmentShader = wetSurface(shader.fragmentShader, aircraft ? 'wxAircraft' : 'cameraPosition+wxRay',
+        m instanceof T.MeshStandardMaterial)
       // Attenuate only the solar directional light before accumulation so
       // artificial spotlights keep full intensity and clearcoat follows suit.
       const point = aircraft ? 'wxAircraft' : 'cameraPosition+wxRay'
@@ -150,7 +156,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
       const wet = ground ? groundRain : ''
       // The first few metres include the shifted cockpit and instruments.
       shader.fragmentShader =
-        vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (debug ? air : airSurface) + shadowSampling + '#define WX_CLOUD_LIGHT 1\n' +
+        vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (debug ? air : airSurface) + shadowSampling + (wets ? wetFilm : '') + '#define WX_CLOUD_LIGHT 1\n' +
         shader.fragmentShader
           .replace('#include <fog_fragment>', '')
           .replace('#include <tonemapping_fragment>', `
@@ -281,6 +287,7 @@ export function skyDome(
     wxSpan: uniforms.wxSpan,
     wxThick: uniforms.wxThick,
     wxFall: uniforms.wxFall,
+    ...atmosphere.shelters.uniforms,
   }
   const rainMap = new RainMap(scene)
   atmosphere.landing = rainMap.uniforms

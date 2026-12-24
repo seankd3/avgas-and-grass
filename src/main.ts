@@ -6,7 +6,7 @@ import { createQualityGovernor } from './render/qualityGovernor'
 import { temporalAA } from './render/post/surface'
 import type { PostQuality } from './render/post'
 import { createGpuTimer, createPerfTelemetry } from './render/telemetry'
-import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
+import { Plane, heelBrakes, neutral, step, kt, ft, rad, type Controls, type Load } from './flight'
 import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, worldReady } from './land'
 import { createNavigation } from './nav'
 import { createEffects } from './fx'
@@ -691,7 +691,6 @@ function launch(origin = 0, approach = false, how = start) {
 // On foot (src/player): climb out of the seat, or start the walk beside the aircraft.
 function walk() {
   if (!p.ground || p.groundSpeed > 0.1) return
-  p.throttle = 0
   const seated = mode === 'flight' && cockpit
   setMode('walk')
   onFoot.exit(seated ? camera : undefined)
@@ -1112,12 +1111,19 @@ function tick() {
   world.weather.condensation *= 1 - systems.read.defrost * step * 0.4
   // The flight model flies in the weather's air: its wind (gusts and turbulence included), the
   // temperature where the airplane is, and the ice on the airframe.
-  p.weather.wind = world.weather.wind
+  p.weather.wind = parkedInside ? undefined : world.weather.wind
   p.weather.temperature = world.weather.conditions.temp - 0.0065 * Math.max(0, p.y)
   p.weather.pressure = world.weather.pressureAt(p.y)
   p.weather.ice = world.weather.icing
   p.surfaceWetness = world.weather.wetness
-  if (mode === 'walk') return onFoot.step(step)
+  const afoot = mode === 'walk'
+  if (afoot) {
+    onFoot.step(step)
+    // Parked, the airplane still stands in the wind and on its wheels; in a calm it sleeps.
+    if (!systems.rpm && p.asleep) return
+    fly({ ...neutral, engine: systems.power, rpm: systems.rpm, empty: true })
+    return
+  }
   // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick. With Y held the D-pad
   // works the flaps instead.
   const trimPad = pad.down(button.y) ? 0 : Number(pad.down(button.down)) - Number(pad.down(button.up))
@@ -1146,6 +1152,11 @@ function tick() {
   // Heel brakes: A alone brakes both wheels; with a bumper held, only that side's, and switching
   // bumpers while A is held switches wheels. Nothing latches: the brakes are on only while A is.
   Object.assign(input, heelBrakes(Number(input.brake), bumper))
+  fly(input)
+  if (p.completed || p.crash === edgeOfMap) finish()
+}
+// One step of the airplane, flown or left to stand.
+function fly(input: Controls) {
   ;(p as Plane & { flaps?: number }).flaps = cockpitControls.state.flaps
   const was = { x: p.x, y: p.y, z: p.z, heading: p.heading, pitch: p.pitch, bank: p.bank }
   const speed = p.groundSpeed, vertical = p.vy
@@ -1181,11 +1192,11 @@ function tick() {
     aircraftModel.place(p)
   }
   pressing = !!struck
-  if (p.completed || p.crash === edgeOfMap) finish()
 }
 // A crash no one walks away from plays out: the wreck tumbles and slides to rest, then the view
 // goes dark and the game returns to the menu. The career has already logged the accident.
 const edgeOfMap = 'Beyond the map'
+let parkedInside = false // out of the wind, on foot, with the airplane in the hangar or a shelter
 let pressing = false // against a tree or building since the last step
 const blackout =
   document.getElementById('blackout') ??
@@ -1806,16 +1817,16 @@ function frame(now: number) {
     } else {
       // Sync aircraft weight & balance once per rendered frame rather than at 120 Hz.
       syncLoad()
+      parkedInside = mode === 'walk' && !!cover(aircraftModel.root.position)
       lag += dt
       while (lag >= step && !modal) {
         // Keep the last two physics poses; the drawn pose from the previous frame is interpolated.
-        const flying = mode === 'flight'
-        if (flying) {
-          prevRoot.position.copy(physRoot.position)
-          prevRoot.quaternion.copy(physRoot.quaternion)
-        }
+        const before: Mode = mode
+        prevRoot.position.copy(physRoot.position)
+        prevRoot.quaternion.copy(physRoot.quaternion)
+        aircraftModel.place(p)
         tick()
-        if (flying && mode === 'flight') {
+        if (before === mode) {
           physRoot.position.copy(aircraftModel.root.position)
           physRoot.quaternion.copy(aircraftModel.root.quaternion)
           if (!interpolate) {
@@ -1832,11 +1843,11 @@ function frame(now: number) {
     stageLock.holdPlane(p)
     aircraftModel.place(p)
   }
-  aircraftModel.pose(p, systems.read, modal ? 0 : dt, mode === 'flight', cockpit)
+  aircraftModel.pose(p, systems.read, modal ? 0 : dt, mode === 'flight', cockpit, mode !== 'home')
   systems.pose()
   // Physics runs in fixed 120 Hz steps, and a frame can hold 2 or 4 of them. Draw the airplane
   // between its last two physics states so its motion on screen is even every frame.
-  if (interpolate && mode === 'flight' && !modal) {
+  if (interpolate && !modal) {
     const root = aircraftModel.root
     const a = clamp(lag / step)
     root.position.lerpVectors(prevRoot.position, physRoot.position, a)

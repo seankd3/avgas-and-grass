@@ -23,6 +23,7 @@ import { breath } from './breath'
 import { aimAssist, lookForward, shotDirection, pitchLimit, StickLook, mouse, zoomScale, type AimPoint } from './look'
 import { itemModel, materials, modelOffset, shellModel, tarp as tarpModel } from './models'
 import { oneShots } from './oneshots'
+import { moorings } from './moorings'
 import { flightSuit } from './pilot'
 import { spotter, type Sighting } from './spotter'
 import type { CockpitControls } from '../cockpit/interaction'
@@ -129,7 +130,8 @@ type Focus =
   | { kind: 'cap'; tank: 0 | 1 }
   | { kind: 'pourTarget'; name: string; blocked?: string; add: (litres: number) => number }
   | { kind: 'drum' }
-  | { kind: 'wheel' }
+  | { kind: 'wheel'; wheel: number }
+  | { kind: 'ring'; ring: number }
   | { kind: 'sump' }
 
 const fov = { base: 62, shotgun: 50, revolver: 46 }
@@ -145,6 +147,7 @@ export async function onFoot(d: Deps) {
     d.latch?.(!open)
   }
   const view = viewModel(d.scene, mats)
+  const ties = moorings(d.scene, d.root, d.plane)
   const pilot = flightSuit(d.root, d.cockpitControls, mats)
   const fx = particles(d.scene)
   const audio = oneShots(d.audio)
@@ -613,7 +616,9 @@ export async function onFoot(d: Deps) {
       }
       for (const drum of drums) consider({ kind: 'drum' }, tmp2.set(...drum).clone(), 0.45, 2.2, 'obstacle')
     }
-    for (const w of anchors.wheels) consider({ kind: 'wheel' }, d.root.localToWorld(tmp2.set(...w)).clone(), 0.42, 2.2, 'plane')
+    anchors.wheels.forEach((w, wheel) => consider({ kind: 'wheel', wheel }, d.root.localToWorld(tmp2.set(...w)).clone(), 0.42, 2.2, 'plane'))
+    // The tie-down rings take a free pair of hands.
+    if (!h) for (const ring of [0, 1, 2]) consider({ kind: 'ring', ring }, ties.ring(ring, new T.Vector3()), 0.3, 2.4, 'plane')
     // The gascolator drain, low under the cowl: arms full of a load can't reach it.
     if (d.sump && h?.kind !== 'freight') consider({ kind: 'sump' }, d.root.localToWorld(tmp2.set(...anchors.sump)).clone(), 0.25, 2.2, 'plane')
     if (h?.kind === 'jerrycan' && h.fuel > 0) {
@@ -668,6 +673,7 @@ export async function onFoot(d: Deps) {
       if (r === true) sfx.thud(0.8)
       else say(r)
     } else if (f.kind === 'wheel') {
+      if (ties.any()) return say('Untie it and pull the chocks first')
       const before = d.plane.wheels
       d.plane.swap()
       if (d.plane.wheels !== before) sfx.thud(1)
@@ -714,7 +720,9 @@ export async function onFoot(d: Deps) {
       case 'drum':
         return 'Hold ' + x + ' Fill can'
       case 'wheel':
-        return x + ' Swap tires'
+        return (ties.any() ? '' : x + ' Swap tires · ') + alt + (ties.chock(f.wheel) ? ' Pull the chocks' : ' Chock the wheel')
+      case 'ring':
+        return x + (ties.rope(f.ring) ? ' Untie the ' : ' Tie down the ') + ties.names[f.ring]
       case 'sump':
         return x + ' Drain gascolator sump'
     }
@@ -921,6 +929,7 @@ export async function onFoot(d: Deps) {
     else puffs.hide()
     fit.update(dt)
     fx.update(dt)
+    ties.update()
     // Game time only. A paused or hot-swapped scene cannot emit a late case.
     if (hullDelay > 0) {
       hullDelay = walking ? Math.max(0, hullDelay - dt) : 0
@@ -1032,6 +1041,10 @@ export async function onFoot(d: Deps) {
     }
     // Interaction.
     focus = pick()
+    if (i.reload && focus?.kind === 'wheel' && !held()?.gun) {
+      ties.block(focus.wheel)
+      sfx.thud(0.4)
+    }
     if (i.reload && focus && d.freight) {
       const cargo = held()
       if (focus.kind === 'stow' && cargo?.kind === 'freight') {
@@ -1586,6 +1599,7 @@ export async function onFoot(d: Deps) {
       audio.dispose()
       fx.dispose()
       pilot.dispose()
+      ties.dispose()
       view.dispose()
       clearItems()
       fit.dispose()

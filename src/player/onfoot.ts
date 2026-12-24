@@ -7,6 +7,7 @@ import type { Obstacle } from '../world'
 import { anchors, drums } from './anchors'
 import { climbTime, cues, inKeys, outKeys, sample, type Key, type Pose } from './climb'
 import { body, physics, type Surface } from './body'
+import { Drawn, stance } from './drawn'
 import { catalog } from './catalog'
 import { particles, sounds } from './effects'
 import { fittings, type Doors } from './fittings'
@@ -251,6 +252,8 @@ export async function onFoot(d: Deps) {
     up = new T.Vector3(0, 1, 0)
   const walkStep = 1 / 60
   let physLag = 0
+  const walked = new Drawn(),
+    drawnAt = stance() // where the eye is drawn this frame
   let lastGlowId: string | null = null
   let lastDotOpacity = '',
     lastDotTransform = '',
@@ -356,7 +359,13 @@ export async function onFoot(d: Deps) {
     return anchors.cargo.slots.findIndex((_, i) => !used.has(i))
   }
   const forward = (out: T.Vector3) => out.set(Math.sin(yaw), 0, -Math.cos(yaw))
-  const eyePos = (out: T.Vector3) => out.copy(phys.feet).setY(phys.feet.y + eye)
+  const eyePos = (out: T.Vector3) => out.set(drawnAt.x, drawnAt.y + drawnAt.eye, drawnAt.z)
+  // Puts the body somewhere at once, and the eye with it.
+  function stand(at: T.Vector3) {
+    phys.place(at)
+    walked.reset(phys.feet, eye, dip, bob)
+    walked.at(1, drawnAt)
+  }
   function lookDir(out: T.Vector3) {
     return lookForward(out, yaw + kickYaw, pitch + kickPitch)
   }
@@ -779,8 +788,8 @@ export async function onFoot(d: Deps) {
     const speed = grounded ? Math.min(1.5, horizontal.length() / move.walk) : 0
     const motion = speed * (1 - 0.85 * aim)
     eyePos(out)
-    out.y += (0.014 - Math.abs(Math.cos(bob)) * 0.028) * motion + dip * 0.1
-    return Math.sin(bob) * 0.006 * motion
+    out.y += (0.014 - Math.abs(Math.cos(drawnAt.bob)) * 0.028) * motion + drawnAt.dip * 0.1
+    return Math.sin(drawnAt.bob) * 0.006 * motion
   }
 
   // Shooting.
@@ -890,8 +899,10 @@ export async function onFoot(d: Deps) {
   }
 
   // Per render frame: input, look, interaction, items, guns, the view model and the aircraft fittings.
-  function frame(dt: number, walking: boolean, zoom: number) {
+  // `ahead` is the time main.ts has yet to step, so the walk is drawn exactly where it should be by now.
+  function frame(dt: number, walking: boolean, zoom: number, ahead = 0) {
     clock += dt
+    walked.at((physLag + ahead) / walkStep, drawnAt)
     tend()
     const exposed = d.exposure?.(phys.feet, !walking)
     // The work of getting about: the pace, what is in the arms, the climb and the water.
@@ -1271,7 +1282,9 @@ export async function onFoot(d: Deps) {
     } else if (grounded) vy = -0.3 // a gentle push down; snap-to-ground follows slopes and a harder one defeats autostep
     else vy -= move.gravity * stepDt
     const before = vy
+    const under = altitude(phys.feet.x, phys.feet.z)
     const result = phys.move(moveScratch.set(vel.x * stepDt, vy * stepDt, vel.z * stepDt))
+    const slope = altitude(phys.feet.x, phys.feet.z) - under
     // Hitting a wing from below ends the jump.
     if (vy > 0 && result.moved.y < vy * stepDt * 0.5) vy = 0
     const wasGrounded = grounded
@@ -1305,6 +1318,8 @@ export async function onFoot(d: Deps) {
     eye += (target - eye) * Math.min(1, stepDt * 11)
     dipV += (-dip * 160 - dipV * 16) * stepDt
     dip += dipV * stepDt
+    const planted = grounded && wasGrounded
+    walked.step(phys.feet, eye, dip, bob, planted ? result.moved.y : 0, planted ? slope : 0, stepDt)
   }
   const surface = () => (runway(phys.feet.x, phys.feet.z) || apron(phys.feet.x, phys.feet.z) < 0 ? 'gravel' : 'grass')
 
@@ -1385,7 +1400,7 @@ export async function onFoot(d: Deps) {
     yaw = s.yaw
     pitch = s.pitch
     crouched = s.crouched
-    phys.place(new T.Vector3().fromArray(s.feet))
+    stand(new T.Vector3().fromArray(s.feet))
     return true
   }
 
@@ -1406,7 +1421,7 @@ export async function onFoot(d: Deps) {
       survival = S.fresh()
       d.root.updateWorldMatrix(true, false)
       const at = d.root.localToWorld(new T.Vector3(5.6, 0, 5.0))
-      phys.place(at.setY(altitude(at.x, at.z)))
+      stand(at.setY(altitude(at.x, at.z)))
       const kit = d.root.localToWorld(new T.Vector3(3.0, 0, 2.2))
       yaw = Math.atan2(kit.x - at.x, -(kit.z - at.z))
       pitch = -0.3
@@ -1424,7 +1439,7 @@ export async function onFoot(d: Deps) {
         fromQ.copy(camera.quaternion)
       }
       phys.syncPlane(true)
-      phys.place(outsidePose(new T.Vector3()))
+      stand(outsidePose(new T.Vector3()))
       if (!fit.opening) {
         setDoor(true)
         sfx.door(true)

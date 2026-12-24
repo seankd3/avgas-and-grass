@@ -22,6 +22,7 @@ import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, UNUSABLE_FUEL, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
+import { chaseView } from './player/chase'
 import { drainSump } from './player/sump'
 import type { Exposure } from './player/survival'
 import { createField } from './build'
@@ -1640,17 +1641,7 @@ function updateCamera() {
     // with the airplane, since a half-leveled panel is disorienting.
     levelHead(level)
   } else {
-    camera.fov = 56
-    const a = p.heading + look,
-      d = 15.2 * zoom,
-      b = clamp(0.245 - elevation - p.pitch * 0.5, -0.95, 1.37)
-    camera.position.set(
-      p.x - d * Math.sin(a) * Math.cos(b),
-      p.y + d * Math.sin(b),
-      p.z + d * Math.cos(a) * Math.cos(b),
-    )
-    camera.position.y = Math.max(camera.position.y, altitude(camera.position.x, camera.position.z) + 1)
-    camera.lookAt(p.x + 2 * Math.sin(p.heading), p.y + 0.78, p.z - 2 * Math.cos(p.heading))
+    chaseView(camera, root, look, elevation, zoom, altitude)
   }
   camera.updateProjectionMatrix()
 }
@@ -1865,7 +1856,7 @@ function frame(now: number) {
   weatherDirector()
   if (mode !== 'home' && !modal) binocularStep(dt)
   if (mode !== 'home' && !modal) lookAround(dt)
-  if (mode !== 'home' && !modal) onFoot.frame(dt, mode === 'walk', spot)
+  if (mode !== 'home' && !modal) onFoot.frame(dt, mode === 'walk', spot, lag)
   if (stageLock?.gaze) {
     orbit = stageLock.gaze[0]
     tilt = stageLock.gaze[1]

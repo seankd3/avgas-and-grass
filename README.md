@@ -59,7 +59,7 @@ Use `node live/say.mjs working "TEXT"`, `done "TEXT"` or `idle` to post status. 
 
 Whisper large-v3-turbo on the desktop's GPU transcribes, with the game's vocabulary from `live/asr/vocabulary.txt` as its prompt. `live/asr/deploy.sh` installs or updates that service (`gg-asr`, about 1 GB of GPU memory, reachable only over Tailscale). Stop it with `ssh sean-desktop systemctl --user stop gg-asr`, or `disable --now` to keep it off. When the desktop does not answer within a few seconds, Parakeet TDT 0.6B v2 transcribes on this machine and the desktop is tried again 30 s later. Set `GG_ASR_URL` to use another service.
 
-Set up this machine once: `uv venv -p 3.12 ~/.local/share/gg-live/.venv && uv pip install --python ~/.local/share/gg-live/.venv/bin/python "onnx-asr[cpu,hub]"`, then load Parakeet and the Silero VAD once with network access. Recording needs `ffmpeg`. Set `GG_LIVE_PYTHON` to use another interpreter. Notes, audio and transcripts stay in `.live/`, which git ignores. The production build leaves the radio out.
+Set up this machine once: `uv venv -p 3.12 ~/.local/share/gg-live/.venv && uv pip install --python ~/.local/share/gg-live/.venv/bin/python "onnx-asr[cpu,hub]"`, then load Parakeet and the Silero VAD once with network access. Recording needs `ffmpeg`. Set `GG_LIVE_PYTHON` to use another interpreter. Notes, audio and transcripts stay in `.live/`, which git ignores. Speech survives a server restart: the page keeps up to five minutes of audio until the server takes it, and phrases not yet written down wait in `.live/waiting/` for the next run. The production build leaves the radio out.
 
 ## Verify
 

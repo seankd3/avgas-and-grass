@@ -7,13 +7,13 @@ import type { Plugin, ViteDevServer } from 'vite'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parse, voiceCache } from './tts.ts'
 
 export type Status = { working: string; ask?: string; done: { text: string; at: number }[] }
-export type Heard = { id: string; at: string; text: string; note: boolean; audio: string | null }
+export type Heard = { id: string; at: string; text: string; note: boolean; audio: string | null; again?: boolean }
 const keepDone = 6
 const maxBody = 8 * 1024 * 1024
 const python = process.env.GG_LIVE_PYTHON ?? join(homedir(), '.local/share/gg-live/.venv/bin/python')
@@ -51,9 +51,11 @@ class Listener {
     },
   ) {}
 
+  /** False while the transcriber is down, when the message is not taken. */
   feed(message: object) {
-    if (!this.child && Date.now() - this.exited < 10000) return
+    if (!this.child && Date.now() - this.exited < 10000) return false
     this.start().stdin.write(JSON.stringify(message) + '\n')
+    return true
   }
 
   // Loads the models ahead of the first words.
@@ -138,7 +140,8 @@ export function live(): Plugin {
       // Replies go to the tab that streamed last.
       let stream = '',
         owner = '',
-        streamed = 0
+        streamed = 0,
+        heardTo = -Infinity // when the last chunk of this stream began, to know a repeat
 
       const listener = new Listener(join(server.config.root, 'live/transcribe.py'), dir, {
         heard: (h) => note(h),
@@ -162,8 +165,14 @@ export function live(): Plugin {
         listener.stop()
       })
 
+      // The transcriber keeps a phrase's audio until told it is written down, and hears it again
+      // after a restart otherwise.
       function note(h: Heard) {
-        if (!h.note) return
+        if (keepNote(h)) listener.feed({ kept: h.id })
+      }
+      function keepNote(h: Heard) {
+        if (!h.note) return true
+        if (h.again && existsSync(log) && readFileSync(log, 'utf8').includes(`"id":"${h.id}"`)) return true
         const start = Date.parse(h.at)
         const jpg = frames.near(start, 8000)
         const shot = jpg ? join(notes, h.id + '.jpg') : null
@@ -174,9 +183,11 @@ export function live(): Plugin {
           appendFileSync(log, JSON.stringify(entry) + '\n')
         } catch (error) {
           server.config.logger.error('[live] ' + (error as Error).message)
-          return send('gg:heard', { stream: owner, id: h.id, text: h.text, error: 'Could not save the note' })
+          send('gg:heard', { stream: owner, id: h.id, text: h.text, error: 'Could not save the note' })
+          return false
         }
         send('gg:heard', { stream: owner, id: h.id, text: h.text })
+        return true
       }
 
       server.middlewares.use('/__live', (req: IncomingMessage, res: ServerResponse, next) => {
@@ -260,9 +271,11 @@ export function live(): Plugin {
             const now = Date.now()
             if (id !== stream) {
               if (stream) return reply(409)
+              if (owner !== id) heardTo = -Infinity
               stream = owner = id
             }
             streamed = now
+            if (at <= heardTo) return reply(202) // sent again because the first reply was lost
             const header = (name: string) => decodeURIComponent(String(req.headers[name] ?? ''))
             try {
               const state = header('x-live-state')
@@ -270,12 +283,14 @@ export function live(): Plugin {
             } catch {
               /* State is optional context. */
             }
-            listener.feed({
+            const taken = listener.feed({
               audio: data.toString('base64'),
               at,
               hidden: url.searchParams.get('hidden') === '1',
               radio: header('x-live-radio'),
             })
+            if (!taken) return reply(503)
+            heardTo = at
             return reply(202)
           }
           // Flight recorder samples (src/record), one JSON object per line, for tools/evolution.

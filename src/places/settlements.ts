@@ -282,16 +282,15 @@ function mooring(shell: Yard, near: Yard, x: number, y: number, z: number) {
 }
 
 function jetty(shell: Yard, near: Yard, side: number) {
-  // Keep freshwater river docks dry above the 0.85 m spring breakup flood stage,
-  // and tidal coastal docks clear of sea level.
-  const y = (shell.s.type === 'beach' ? 0.55 : 1.05) - shell.s.y
+  // Clear of the 0.85 m spring breakup flood, which backs up along the shore.
+  const y = 1.2 - shell.s.y
   // Stop on firm ground at deck height. A steep bank or short slough
   // without room for the outer pair of pilings gets no dock.
   let start = 65
   const bed = (u: number) => ground(shell, side * u, 0)
   while (start < 235 && bed(start + 0.5) > y) start += 0.5
   const length = 14
-  if (start === 235 || bed(start) < y - 0.16 || bed(start + length) > y - 1.1) return
+  if (start === 235 || bed(start) < y - 0.16 || bed(start + length) > y - 1.25) return
   const x = side * (start + length / 2)
   for (const k of sides) {
     shell.box(0x513c2c, x, y - 0.09, k * 0.76, length, 0.28, 0.18, f.boards)

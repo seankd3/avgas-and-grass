@@ -13,7 +13,7 @@ describe('buildReliefBytes', () => {
     const w = 11
     const head = new Uint16Array(w * w).fill(1000)
     const water = new Uint8Array(w * w)
-    const bytes = buildReliefBytes(head, water, w)
+    const bytes = buildReliefBytes(head, water, w, 20)
     expect(bytes.length).toBe(w * w * 4)
     const center = (6 * w + 6) * 4
     expect(Math.abs(bytes[center] - 128)).toBeLessThanOrEqual(1)
@@ -29,7 +29,7 @@ describe('buildReliefBytes', () => {
     // Pure east-rising 45-degree plane: 20 m per cell = 200 dm per cell
     for (let z = 0; z < w; z++)
       for (let x = 0; x < w; x++) head[z * w + x] = 1000 + x * 200
-    const slopeBytes = buildReliefBytes(head, water, w)
+    const slopeBytes = buildReliefBytes(head, water, w, 20)
     const c = (4 * w + 4) * 4 // x=4, z=4
     const nx = (slopeBytes[c] / 255) * 2 - 1
     const nz = (slopeBytes[c + 1] / 255) * 2 - 1
@@ -39,14 +39,14 @@ describe('buildReliefBytes', () => {
     // Concave gully at (4, 4)
     const gully = new Uint16Array(w * w).fill(2000)
     gully[4 * w + 4] = 1900 // 10 m deeper than 20 m neighbors
-    const gullyBytes = buildReliefBytes(gully, water, w)
+    const gullyBytes = buildReliefBytes(gully, water, w, 20)
     expect(gullyBytes[c + 2]).toBeGreaterThan(200)
     expect(gullyBytes[c + 3]).toBeLessThan(250) // its walls hide some sky
 
     // Convex ridge at (4, 4)
     const ridge = new Uint16Array(w * w).fill(2000)
     ridge[4 * w + 4] = 2100
-    const ridgeBytes = buildReliefBytes(ridge, water, w)
+    const ridgeBytes = buildReliefBytes(ridge, water, w, 20)
     expect(ridgeBytes[c + 2]).toBeLessThan(55)
     expect(ridgeBytes[c + 3]).toBe(255)
   })
@@ -57,14 +57,14 @@ describe('buildReliefBytes', () => {
     const water = new Uint8Array(w * w)
     // 10 m lake depth at (4, 4) -> bed drops by 10 m -> concave depression
     water[4 * w + 4] = 100
-    const lakeBytes = buildReliefBytes(head, water, w)
+    const lakeBytes = buildReliefBytes(head, water, w, 20)
     const c = (4 * w + 4) * 4
     expect(lakeBytes[c + 2]).toBeGreaterThan(200)
 
     // Tidal code 255 does not subtract depth
     const tide = new Uint8Array(w * w)
     tide[4 * w + 4] = 255
-    const tideBytes = buildReliefBytes(head, tide, w)
+    const tideBytes = buildReliefBytes(head, tide, w, 20)
     expect(Math.abs(tideBytes[c + 2] - 128)).toBeLessThanOrEqual(1)
   })
 })

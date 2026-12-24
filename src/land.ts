@@ -238,9 +238,16 @@ export function setCloseRelief(relief?: (x: number, z: number) => number) {
   closeRelief = relief
 }
 
+/** The ground as surveyed. Whatever is drawn seated on the detail starts here. */
+export function surveyAltitude(x: number, z: number) {
+  return level(x, z, natural(x, z))
+}
+/** The ground underfoot and under the wheels. */
 export function altitude(x: number, z: number) {
-  let y = natural(x, z)
-  if (closeRelief && y > 0) y = Math.max(0.05, y + closeRelief(x, z))
+  const y = natural(x, z)
+  return level(x, z, closeRelief && y > 0 ? Math.max(0.05, y + closeRelief(x, z)) : y)
+}
+function level(x: number, z: number, y: number) {
   for (const s of strips) {
     if (s.staked || Math.abs(x - s.x) > 700 || Math.abs(z - s.z) > 700) continue
     // The cuts and fills around each field are in the survey. Only the

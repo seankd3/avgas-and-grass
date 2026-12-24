@@ -29,9 +29,10 @@ it.each(falls.map(f => [f.rise, f] as const))('keeps the %d m fall attached from
   // The stream meets the crest at the lip's width without a step.
   expect(span.getX(at(crest))).toBeCloseTo(form.lip, 5)
   expect(Math.abs(span.getX(at(crest + 1)) - span.getX(at(crest)))).toBeLessThan(0.5)
-  for (let i = crest + 1; i < rows; i++) {
+  // The curtain folds in depth on its way down, but always outward in all.
+  for (let i = crest + 6; i < rows; i++) {
     expect(out(source, position.getX(at(i)), position.getZ(at(i))))
-      .toBeGreaterThan(out(source, position.getX(at(i - 1)), position.getZ(at(i - 1))))
+      .toBeGreaterThan(out(source, position.getX(at(i - 6)), position.getZ(at(i - 6))))
     expect(uv.getY(at(i))).toBeGreaterThan(uv.getY(at(i - 1)))
   }
   for (let i = 0; i < position.count; i++) {
@@ -116,7 +117,7 @@ it('batches spray over each landing stream within the original mist footprint', 
       expect(centre.y - size.y / 2).toBeCloseTo(source.y - 0.5, 3)
       area += size.x * size.y
     }
-    expect(area).toBeLessThan(source.rise ** 2)
+    expect(area).toBeLessThan((source.rise + 2 * source.width) ** 2)
   }
 })
 

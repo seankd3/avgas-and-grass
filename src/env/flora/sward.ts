@@ -1,5 +1,6 @@
+import { seat } from '../close/seat'
 import * as T from 'three'
-import { altitude, apron, bank, barren, ecology, noise, random, smooth, stripDistance, strips } from '../../land'
+import { surveyAltitude as altitude, apron, bank, barren, ecology, noise, random, smooth, stripDistance, strips } from '../../land'
 import { nearSupply } from '../../places/settlements'
 import { plotCache } from '../../render/plots'
 import { temporalSurface } from '../../render/post/surface'
@@ -217,6 +218,7 @@ export function sward(scene: T.Scene, shade: T.Texture, air: Atmosphere) {
         diffuseColor.rgb *= 1.12-.22*smoothstep(.02,.72,abs(ridge));
       `)
   }
+  seat(material, 'root.xyz')
   function layer(spec: typeof close) {
     const geometry = blades(spec)
     const radius = Math.ceil(spec.reach / pitch)

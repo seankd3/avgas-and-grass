@@ -33,7 +33,8 @@ export const muskegFloor = /* glsl */ `
     float ribB = sin(bogWarp.x * -.44 + bogWarp.y * 1.27 + 2.3 * (broad.r - .5));
     float stringField = clamp(.5 + (.31 * ribA + .14 * ribB) * ribFade
       + .38 * (grain.b - .5) + .22 * (grit.b - .5), 0., 1.);
-    hummock = smoothstep(.45, .73, stringField);
+    // Beyond the ribs only their share of open water remains.
+    hummock = mix(.38, smoothstep(.45, .73, stringField), ribFade);
     float mossRim = 4. * hummock * (1. - hummock);
     vec3 peat = vec3(.027, .026, .021);
     vec3 sedge = mix(vec3(.142, .076, .031), vec3(.224, .134, .052),

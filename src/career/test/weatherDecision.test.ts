@@ -45,13 +45,13 @@ it('uses the named station, all four local time digits and real wind, pressure a
   const text = weatherReport(pass, 2020, c.weatherAt.bind(c))
   expect(c.events.at(-1)).toMatchObject({ speaker: 'fss', from: 'sky', text })
   expect(text).toContain('Needle Pass weather, zero niner four zero local.')
-  expect(text).toContain('Altimeter three zero zero four. In one hour, deteriorating. Visibility five two zero zero meters.')
+  expect(text).toContain('Altimeter three zero zero four. In one hour, deteriorating. Visibility five two one one meters.')
   expect(text).not.toEqual(weatherReport(home, 2020, c.weatherAt.bind(c)))
   const ambient = chatter(() => 0, [pass], 2020, c.weatherAt.bind(c), [], false)
   expect(ambient.text).toBe(text)
   const fixed = setup(presets.rain)
   expect(weatherReport(home, 1860, fixed.weatherAt.bind(fixed))).toContain(
-    'Wind three two zero at ten. Visibility seven zero zero meters. Ceiling eight two seven feet. Rain. Temperature nine')
+    'Wind three two zero at ten. Visibility six two five meters. Ceiling eight two seven feet. Rain. Temperature nine')
 })
 
 it('restores a gradual story override and lets it expire back to the seeded field', () => {

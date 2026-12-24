@@ -29,11 +29,12 @@ import { orders } from './build/orders'
 import { bayFloor } from './build/outfit'
 import { WORKSHOP_KEY } from './build/workshop'
 import { contact } from './wilderness/water'
-import { hangarBay } from './places/hangar'
+import { hangarBay, hangarRoof } from './places/hangar'
 import type { Live } from './live'
-import { presets, type Preset } from './weather/atmosphere'
-import { cloudDrift } from './weather/fronts'
+import { presets, type Preset, type Regional } from './weather/atmosphere'
+import { cloudOrigin } from './weather/fronts'
 import { ambience, type Ambience } from './weather/ambience'
+import { thunder } from './weather/thunder'
 import { createCareer, type FuelPort } from './career'
 import { tankLimit } from './career/machine'
 import { cargoJolt } from './career/loadsheet'
@@ -194,6 +195,7 @@ const career = createCareer(scene, {
   quiet: () => !live?.talking,
   season: world.season,
   fixedWeather: () => autoWeather() ? undefined : world.weather.conditions,
+  cloudDrift: () => ({ x: world.weather.driftX, z: world.weather.driftZ }),
   // The weather the pilot is flying in: fares and story scenes read it.
   weather: () => {
     const c = world.weather.conditions
@@ -218,14 +220,20 @@ world.weather.stripWind = (strip) => {
 // Sample twice a second and interpolate over the next half second. Gusts
 // and the aircraft's interaction with the air still run at the physics rate.
 function weatherDirector() {
-  world.weather.syncDrift(cloudDrift(career.model().state.seed, career.time().minutes))
   const now = world.weather.time
   if (!autoWeather() || now < sky.next) return
   const w = career.model().weatherAt({ x: p.x, z: p.z, y: Math.max(0, altitude(p.x, p.z)) })
-  world.weather.followFront(w.conditions, !!stageLock, sky.next ? 0.5 : 0, w.altimeterInHg, w.drift)
+  world.weather.followFront(w.conditions, !!stageLock, sky.next ? 0.5 : 0, w.altimeterInHg)
   sky.preset = w.preset
   sky.next = now + 0.5
 }
+if (!keepWorld) {
+  const origin = cloudOrigin(career.model().state.seed, career.time().minutes)
+  world.weather.driftX = origin.x
+  world.weather.driftZ = origin.z
+}
+const overhead: Regional = (x, z, elevationM, out) => career.model().frontOver(x, z, elevationM, out)
+world.weather.regional = () => autoWeather() ? overhead : undefined
 weatherDirector()
 // Frees GPU memory and physics for a world or model that is being replaced.
 function release(root: T.Object3D, physics?: { dispose(): void }) {
@@ -394,25 +402,20 @@ const field = createField({
 on('storage', (e) => (e.key === WORKSHOP_KEY || e.key === null) && field.restock())
 // What the pilot's body is exposed to (src/player/survival.ts): the Cub's cabin when seated, a
 // built shelter's air, the hangar, or the open weather; water to wade in; radiant heat from stoves
-// and heaters that are really burning and powered.
+// and heaters that are really burning and powered. Falling rain asks the same roofs.
+const { shelters } = world.weather
+shelters.fixed = [
+  hangarRoof(strips[0]),
+  ...career.obstacles.map(o => ({ kind: 'cabin' as const, x: o.x, z: o.z, yaw: 0, halfX: o.w / 2, halfZ: o.d / 2, floor: o.y - 0.3, top: o.y + o.h })),
+]
+shelters.built = field.roofs
+const peal = thunder(world.weather.lightning)
 const chest = new T.Vector3()
-// A built shelter or the hangar over a 3D point (including roof height).
-function coverAt(point: T.Vector3) {
-  const shelter = field.shelterAt(point)
-  if (shelter) return shelter
-  if (
-    Math.abs(point.x - hangarAt.x) < hangarBay.width / 2 &&
-    Math.abs(point.z - hangarAt.z) < hangarBay.depth / 2 &&
-    point.y >= strips[0].y - 0.5 &&
-    point.y <= strips[0].y + 6.5
-  )
-    return 'hangar' as const
-}
-// A built shelter or the hangar over someone standing at `feet`, shared by the body and the ears.
+// The roof over someone standing at `feet`, shared by the body and the ears.
 // Leaves `chest` at their chest.
 function cover(feet: T.Vector3) {
   chest.set(feet.x, feet.y + 1.1, feet.z)
-  return coverAt(chest)
+  return shelters.at(chest)
 }
 function exposure(feet: T.Vector3, seated: boolean): Omit<Exposure, 'activity'> {
   const c = world.weather.conditions
@@ -427,9 +430,9 @@ function exposure(feet: T.Vector3, seated: boolean): Omit<Exposure, 'activity'> 
   const radiant = field.radiantAt(chest)
   const w = contact(feet.x, feet.z, world.season(), altitude(feet.x, feet.z))
   const immersion = w.ice ? 0 : clamp((w.top - feet.y) / 1.7)
-  if (roof === 'hangar')
-    return { airTempC: air + 2, windMs: 0.4, rain: 0, snow: 0, immersion: 0, waterTempC: water, radiantWm2: radiant }
-  if (roof) return { airTempC: roof.airTempC, windMs: 0, rain: 0, snow: 0, immersion, waterTempC: water, radiantWm2: radiant }
+  if (roof?.airTempC !== undefined)
+    return { airTempC: roof.airTempC, windMs: 0, rain: 0, snow: 0, immersion, waterTempC: water, radiantWm2: radiant }
+  if (roof) return { airTempC: air + 2, windMs: 0.4, rain: 0, snow: 0, immersion: 0, waterTempC: water, radiantWm2: radiant }
   const sun = 1000 * Math.max(0, world.weather.clock.sun.y) * (1 - 0.75 * Math.min(1, c.cover))
   return { airTempC: air, windMs: Math.hypot(c.wx, c.wz), rain: c.rain, snow: c.snow, immersion, waterTempC: water, radiantWm2: radiant + 0.35 * sun }
 }
@@ -1103,7 +1106,6 @@ function tick() {
     water: faults.drowned,
     leak: faults.leak,
   })
-  world.weather.syncDrift(cloudDrift(career.model().state.seed, career.time().minutes))
   world.weather.advance(step, p)
   // The engine keeps running, burning fuel and charging while the pilot is out of the plane.
   systems.update(step, p, cockpitControls.state)
@@ -1928,8 +1930,10 @@ function frame(now: number) {
         ? p.ground
           ? cover(aircraftModel.root.position)
           : undefined
-        : coverAt(camera.position)
-  Object.assign(audioState, ambience(world.weather, world.season(), camera.position, !roof ? 'open' : roof === 'hangar' ? roof : 'shelter', heard))
+        : shelters.at(camera.position)
+  const overheadCover = !roof ? 'open' : roof.kind === 'hangar' ? 'hangar' : 'shelter'
+  Object.assign(audioState, ambience(world.weather, world.season(), camera.position, overheadCover, heard))
+  peal(freeze || sound.muted ? undefined : sound.bus('environment'), overheadCover)
   sound.headset = cockpitControls.state.headset
   sound.update(audioState)
   wildlifeWind.x = world.weather.conditions.wx

@@ -9,11 +9,12 @@ import {fuelled} from './power'
 import {
   type CompiledAssembly, createMachineRuntime, type Env, type LoadReport, type MachineRuntime, type Probe, rotate, STANDARD_GRAVITY, type Vec3,
 } from '../engineering'
+import { type Roof, under } from '../weather/shelter'
 import type { Season } from '../wilderness/seasons'
 import type { Plant } from './plant'
 import { equipment, machineType } from './equipment'
 import { shopMachineId } from './shop'
-import { type ElectricalCondition, type StructuralDamage, assemblyOf, isStructuralLocation, touches, type FieldState, FIREBOX_KG, halfExtents, type PlacedBuild, toLocal, toWorld } from './state'
+import { type ElectricalCondition, type StructuralDamage, assemblyOf, isStructuralLocation, touches, type FieldState, FIREBOX_KG, halfExtents, type PlacedBuild, toWorld } from './state'
 
 const SIGMA = 5.670374e-8
 /** Longest interval one machine step advances, s (a frame hitch must not leap an hour of physics). */
@@ -89,6 +90,7 @@ export type Emitter = { readonly build: string; readonly path: string; readonly 
 
 /** Inside a shelter: its air temperature, and the build. */
 export type Shelter = { readonly build: string; readonly airTempC: number }
+export type ShelterRoof = Roof & Shelter
 
 type Live = { readonly build: PlacedBuild; readonly rt: MachineRuntime; lag: number; env: Weather; readonly damage: Map<string, StructuralDamage> }
 
@@ -432,22 +434,45 @@ export function createMachines(plant?: Plant) {
     },
     /** The shelter a point stands inside, if any: within a zone's walls and under its roof. */
     shelterAt(at: Vec3): Shelter | undefined {
-      for (const m of live.values()) {
-        if (Math.hypot(at[0] - m.build.pose.x, at[2] - m.build.pose.z) > 15) continue
-        const local = toLocal(m.build.pose, at)
+      const point = { x: at[0], y: at[1], z: at[2] }
+      return machines.roofs().find((roof) => under(roof, point))
+    },
+    /** Every enclosed air space that is standing, as the weather's roofed boxes. */
+    roofs(): readonly ShelterRoof[] {
+      roofs.length = 0
+      for (const m of live.values())
         for (let k = 0; k < m.rt.model.zones.length; k++) {
-          const box = envelopeBox(m, k)
-          if (!box) continue
-          if (local[0] > box.min[0] && local[0] < box.max[0] && local[2] > box.min[2] && local[2] < box.max[2] && local[1] > box.min[1] - 0.3 && local[1] < box.max[1])
-            return { build: m.build.id, airTempC: m.rt.state.zoneTemp[k] }
+          const roof = roofOf(m, k)
+          if (roof) roofs.push(roof)
         }
-      }
-      return undefined
+      return roofs
     },
     builds: () => [...live.values()].map((m) => m.build),
     clear() {
       live.clear()
     },
+  }
+
+  const roofs: ShelterRoof[] = []
+  const covers = new WeakMap<Live, Map<number, ShelterRoof | null>>()
+  function roofOf(m: Live, zone: number) {
+    let cache = covers.get(m)
+    if (!cache) covers.set(m, (cache = new Map()))
+    const known = cache.get(zone)
+    if (known !== undefined) return known
+    const box = envelopeBox(m, zone), { pose } = m.build
+    let roof: ShelterRoof | null = null
+    if (box) {
+      const [x, , z] = toWorld(pose, [(box.min[0] + box.max[0]) / 2, 0, (box.min[2] + box.max[2]) / 2])
+      roof = {
+        kind: 'shelter', build: m.build.id, x, z, yaw: pose.yaw,
+        halfX: (box.max[0] - box.min[0]) / 2, halfZ: (box.max[2] - box.min[2]) / 2,
+        floor: pose.y + box.min[1] - 0.3, top: pose.y + box.max[1],
+        get airTempC() { return m.rt.state.zoneTemp[zone] },
+      }
+    }
+    cache.set(zone, roof)
+    return roof
   }
 
   // The inside of a zone: the box spanned by the centres of its wall and roof panels.

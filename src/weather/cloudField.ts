@@ -1,0 +1,183 @@
+import * as T from 'three'
+import { blend, clamp, random, smooth } from '../land'
+import { billowAt } from './clouds'
+
+// One cloud field. The picture, the shadow on the ground, the icing and the reported visibility
+// all read these functions. Each one is written twice, in GLSL for the screen and in TypeScript
+// for the physics, and cloudField.test.ts runs the shader text against the physics.
+
+const size = 256
+/** Metres before the pattern of cloud groups repeats. */
+const period = 10085
+
+// R ranks each place from 0 to 1 by how readily cloud gathers there, so "the top 32%" covers 32%
+// of the sky. G keeps the plain fractal for breaking up edges.
+let cells: Uint8Array | undefined
+export function cloudCells() {
+  if (cells) return cells
+  const rng = random(4218), field = new Float32Array(size * size)
+  for (let n = 8; n <= size; n *= 2) {
+    const grid = Float32Array.from({ length: n * n }, rng), amplitude = 0.41 * (8 / n) ** 0.72
+    for (let y = 0; y < size; y++) {
+      const v = (y * n) / size, row = Math.floor(v), a = row * n, b = ((row + 1) % n) * n
+      const fy = smooth(0, 1, v - row)
+      for (let x = 0; x < size; x++) {
+        const u = (x * n) / size, i = Math.floor(u), j = (i + 1) % n, fx = smooth(0, 1, u - i)
+        field[y * size + x] += (blend(blend(grid[a + i], grid[a + j], fx), blend(grid[b + i], grid[b + j], fx), fy) - 0.5) * amplitude
+      }
+    }
+  }
+  const order = Uint32Array.from(field, (_, i) => i).sort((a, b) => field[a] - field[b])
+  cells = new Uint8Array(size * size * 2)
+  order.forEach((at, i) => {
+    cells![2 * at] = (256 * i) / order.length
+    cells![2 * at + 1] = 255 * clamp(0.5 + field[at])
+  })
+  return cells
+}
+
+export function cloudCellTexture() {
+  const map = new T.DataTexture(cloudCells(), size, size, T.RGFormat)
+  map.wrapS = map.wrapT = T.RepeatWrapping
+  map.generateMipmaps = true
+  map.minFilter = T.LinearMipmapLinearFilter
+  map.magFilter = T.LinearFilter
+  map.needsUpdate = true
+  return map
+}
+
+// Bilinear, repeating, as the sampler does it.
+function cellAt(u: number, v: number, channel: 0 | 1) {
+  const data = cloudCells(), mask = size - 1
+  const x = u * size - 0.5, y = v * size - 0.5, i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j
+  const at = (a: number, b: number) => data[2 * ((b & mask) * size + (a & mask)) + channel]
+  return blend(blend(at(i, j), at(i + 1, j), fx), blend(at(i, j + 1), at(i + 1, j + 1), fx), fy) / 255
+}
+export const cloudRank = (x: number, z: number) => cellAt(x / period, z / period, 0)
+const cloudGrain = (x: number, z: number) => cellAt(x, z, 1)
+
+/** How far a cover fraction has closed from separate cumulus into one sheet. */
+export const sheetWeight = (cover: number) => smooth(0.56, 0.91, cover)
+/** How ragged the faces of a sheet are, m. */
+export const deckRim = (base: number, depth: number, mist: number) =>
+  Math.min(240, depth * 0.55, Math.max(16 + 48 * mist * mist, 0.28 * base))
+/** Share of the full rain that falls from this part of the cloud. */
+export const showerShare = (rank: number) => 0.6 + 0.4 * smooth(0.3, 0.8, rank)
+
+function cumulus(x: number, y: number, z: number, h: number, rank: number, cover: number) {
+  const tower = smooth(0.72, 0.96, rank)
+  const body = 1.5 * (rank - 1 + cover) + 0.24 * smooth(-0.04, 0.24, cover) - blend(0.3, 0.08, tower) * h * h - 0.16 * (1 - tower) * h
+  const solid = blend(0.42, 0.54, tower), erode = blend(0.5, 0.26, tower)
+  if (body < -(solid + erode + 0.13) * 0.46) return 0
+  const twist = cloudGrain((x + y * 0.63) / 1350, (z - y * 0.47) / 1350) - 0.5
+  const px = x / 4740 + 0.12 * twist, py = y / 4740 - 0.055 * twist, pz = z / 4740 + 0.08 * twist
+  const qx = pz * 3.17 + 0.17, qy = px * 3.17 + 0.39, qz = py * 3.17 + 0.58
+  let density = body + solid * (billowAt(px, py, pz) - 0.54) + erode * (billowAt(qx, qy, qz) - 0.54)
+  if (density < -0.0598) return 0
+  density += 0.13 * (billowAt(qy * 3.64, qz * 3.64, qx * 3.64) - 0.54)
+  if (density <= 0) return 0
+  const shell = 1 - smooth(0.16, 0.3, density)
+  if (shell > 0)
+    density -= 0.21 * shell * Math.max(0, 0.62 - billowAt(qx * 1.83 + 0.41, qz * 1.83 + 0.13, qy * 1.83 + 0.77))
+  return Math.max(0, density * smooth(0, blend(0.11, 0.035, tower), h) * (1 - smooth(blend(0.58, 0.8, tower), 1, h)))
+}
+
+function sheet(x: number, y: number, z: number, depth: number, rim: number, rank: number, cover: number) {
+  const cell = 0.4 * (rank - 0.5)
+  const h = y - 1.32 * rim * cell
+  const edge = Math.min(h, depth - h) / rim
+  if (edge <= -1.04) return 0
+  const curl = cloudGrain(x / 902.8, z / 902.8) - 0.5
+  const puff = billowAt(x / 1480, y / 1480, z / 1480) - 0.54
+  const breaks = smooth(-0.06, 0.06, rank - 1.02 + 1.08 * cover)
+  return Math.max(0, smooth(-0.37, 0.61, edge + 0.74 * puff + 0.65 * curl) * (0.76 + 0.46 * puff + 0.36 * cell) * breaks)
+}
+
+export type CloudDeck = { base: number; depth: number; cover: number; mist: number }
+/**
+ * Extinction of the drawn cloud at a point, per metre. x and z are world metres and `drift` is how
+ * far the wind has carried the field.
+ */
+export function cloudExtinction(c: CloudDeck, x: number, y: number, z: number, driftX = 0, driftZ = 0) {
+  if (c.cover <= 0.001) return 0
+  const w = sheetWeight(c.cover), rim = deckRim(c.base, c.depth, c.mist), pad = w > 0 ? 1.8 * rim : 0
+  const height = y - c.base
+  if (height <= -pad || height >= c.depth + pad) return 0
+  const u = x - driftX, v = z - driftZ, rank = cloudRank(u, v)
+  let extinction = 0
+  if (w < 1)
+    extinction += (1 - w) * cumulus(u, height, v, clamp(height / c.depth), rank, c.cover) * blend(0.03, 0.047, smooth(0.72, 0.96, rank))
+  if (w > 0) extinction += w * sheet(u, height, v, c.depth, rim, rank, c.cover) * blend(0.011, 0.034, c.mist * c.mist)
+  return extinction
+}
+/** 0 in open air, 1 well inside the drawn cloud. */
+export const immersion = (extinction: number) => clamp(extinction / 0.005)
+
+// Heights are metres above the local base. Arguments stay separate numbers so the test can run
+// this text as it stands.
+export const cloudField = /* glsl */ `
+  uniform sampler2D wxCells;
+  uniform highp sampler3D wxVolume;
+  float wxRank(vec2 advected,float lod){ return textureLod(wxCells,advected/${period}.,lod).r; }
+  float wxGrain(float u,float v,float lod){ return textureLod(wxCells,vec2(u,v),lod).g; }
+  // The extra level softens nearby lobes that used to show filter facets.
+  float billows(vec3 p,float lod){ return textureLod(wxVolume,p,lod+.45).r; }
+  float wxBillow(float x,float y,float z,float lod){ return billows(vec3(x,y,z),lod); }
+
+  float wxSheetWeight(float cover){ return smoothstep(.56,.91,cover); }
+  float wxDeckRim(float base,float depth,float mist){
+    return min(min(240.,depth*.55),max(16.+48.*mist*mist,.28*base));
+  }
+  float wxShower(float rank){ return .6+.4*smoothstep(.3,.8,rank); }
+
+  // Two families. Congested towers stack towards the deck top with flat bases. Marginal cover
+  // only lets the largest lobes through as low, ragged fragments.
+  float wxTower(float rank){ return smoothstep(.72,.96,rank); }
+  float wxCumulus(float x,float y,float z,float h,float rank,float cover,float lod,out float body,out float twist){
+    float tower=wxTower(rank);
+    body=1.5*(rank-1.+cover)+.24*smoothstep(-.04,.24,cover)-mix(.30,.08,tower)*h*h-.16*(1.-tower)*h;
+    float solid=mix(.42,.54,tower);
+    float erode=mix(.50,.26,tower);
+    twist=0.;
+    // Exact upper bounds: a billow is at most 1, so skip each volume fetch whenever even the
+    // largest remaining noise leaves this sample empty.
+    if(body < -(solid+erode+.13)*.46) return 0.;
+    // Shear the lobe boundaries with a band-limited field in metres. Oblique slices through it
+    // avoid vertical streaks at a cloud edge.
+    twist=wxGrain((x+y*.63)/1350.,(z-y*.47)/1350.,max(0.,lod+1.))-.5;
+    float px=x/4740.+.12*twist;
+    float py=y/4740.-.055*twist;
+    float pz=z/4740.+.08*twist;
+    float density=body+solid*(wxBillow(px,py,pz,max(0.,lod-1.35))-.54);
+    if(density < -(erode+.13)*.46) return 0.;
+    float qx=pz*3.17+.17;
+    float qy=px*3.17+.39;
+    float qz=py*3.17+.58;
+    density+=erode*(wxBillow(qx,qy,qz,max(0.,lod-.24))-.54);
+    if(density < -.0598) return 0.;
+    density+=.13*(wxBillow(qy*3.64,qz*3.64,qx*3.64,clamp(lod+.84,0.,4.))-.54);
+    if(density<=0.) return 0.;
+    // Erode with the volume itself. A flat field drags every notch down through the whole cloud
+    // and draws vertical streaks along its sides. The dense heart is opaque either way.
+    float shell=1.-smoothstep(.16,.3,density);
+    if(shell>0.) density-=.21*shell*max(0.,.62-wxBillow(qx*1.83+.41,qz*1.83+.13,qy*1.83+.77,clamp(lod+.6,0.,4.)));
+    return max(0.,density*smoothstep(0.,mix(.11,.035,tower),h)*(1.-smoothstep(mix(.58,.8,tower),1.,h)));
+  }
+  float wxCumulusExtinction(float rank){ return mix(.03,.047,wxTower(rank)); }
+
+  float wxSheet(float x,float y,float z,float depth,float rim,float rank,float cover,float lod,out float puff,out float curl){
+    puff=0.;
+    curl=0.;
+    float cell=.4*(rank-.5);
+    float h=y-1.32*rim*cell;
+    float edge=min(h,depth-h)/rim;
+    // The most the billows can add is .67.
+    if(edge<=-1.04) return 0.;
+    curl=wxGrain(x/902.8,z/902.8,lod)-.5;
+    if(edge+.65*curl<=-.7104) return 0.;
+    puff=wxBillow(x/1480.,y/1480.,z/1480.,lod)-.54;
+    float breaks=smoothstep(-.06,.06,rank-1.02+1.08*cover);
+    return max(0.,smoothstep(-.37,.61,edge+.74*puff+.65*curl)*(.76+.46*puff+.36*cell)*breaks);
+  }
+  float wxSheetExtinction(float mist){ return mix(.011,.034,mist*mist); }
+`

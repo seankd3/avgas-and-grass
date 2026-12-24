@@ -154,6 +154,7 @@ export class Systems {
   time = 0
   // What damage does to the engine and tanks (src/sim/damage's effects): set each frame.
   faults = { load: 1, seized: false, power: 1, water: 0, leak: [0, 0] as [number, number] }
+  tape = false // the cassette player's motor is turning (src/cockpit/tape.ts)
   private primerOut?: boolean
   private staticAltitude?: number // the last step's pressure altitude, for the VSI
   private bus = electrics.dead()
@@ -269,6 +270,7 @@ export class Systems {
           landing: c.landingLight,
           pitot: c.pitotHeat,
           radio: true,
+          tape: this.tape,
           starter: wantStarter,
         },
       },

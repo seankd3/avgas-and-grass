@@ -23,6 +23,7 @@ export const LOADS = {
   landing: 100,
   pitot: 140,
   radio: 25,
+  tape: 9, // the cassette player wired to the bus (src/cockpit/tape.ts), while its motor turns
   starter: 2200,
 }
 export type Load = keyof typeof LOADS
@@ -39,7 +40,7 @@ export type ElectricWear = { belt: number; battery: number }
 export type Switches = {
   master: boolean // BATT
   alternator: boolean // ALT
-  on: Record<Load, boolean>
+  on: Partial<Record<Load, boolean>>
 }
 
 export type Bus = {

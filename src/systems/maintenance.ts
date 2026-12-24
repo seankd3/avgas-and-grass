@@ -217,7 +217,7 @@ export function diagnoseSystems(wear: SystemsWear, conditions: Conditions = {}) 
     right = runup(false, true)
   const full = electrics.capacity(wear)
   const charge = clamp(conditions.charge ?? full, 0, full)
-  const bench = (on: Record<electrics.Load, boolean>, rpm: number) =>
+  const bench = (on: electrics.Switches['on'], rpm: number) =>
     electrics.balance({ charge }, { master: true, alternator: true, on }, rpm, celsius, STEP, undefined, {
       belt: wear.belt,
       battery: wear.battery,

@@ -40,6 +40,7 @@ import { tankLimit } from './career/machine'
 import { cargoJolt } from './career/loadsheet'
 import { aboard, changed } from './career/aboard'
 import * as Damage from './sim/damage'
+import { Jolts } from './sim/jolt'
 import { DamageSound } from './audio/damage'
 
 // During `npm run live`, an edit to this module or anything it imports re-runs this module in
@@ -597,9 +598,12 @@ on('resize', resize)
 function visible(id: string, show: boolean) {
   $(id).hidden = !show
 }
+// Knocks on their way to the player: the airplane struck, freight breaking loose.
+const jolts = new Jolts()
 let interpolate = false,
   lag = 0
 function setMode(next: Mode) {
+  jolts.clear()
   world.resetReadiness?.()
   frozen = false
   interpolate = false
@@ -1163,7 +1167,7 @@ function fly(input: Controls) {
   p.tick(input)
   cockpitControls.hanging.step(p)
   if (cargoJolt(speed, p.pitch, (speed - p.groundSpeed) / step, (p.vy - vertical) / step) && career.shiftFreight()) {
-    onFoot.cargoThud()
+    jolts.emit(p, 0.35, 8, (gain) => onFoot.cargoThud(gain))
     syncLoad()
   }
   // A blade dug into the ground stopped the crank.
@@ -1219,16 +1223,16 @@ function wreckStep(dt: number) {
   if (darkening > 3.5) home()
 }
 // What hit the airplane this frame: its sounds, a jolt through the seat, the pilot's injuries.
-let jolt = 0,
-  injured = 0
+let injured = 0
 function impacts(freeze: boolean) {
   const t = p.impacts
   for (const e of t.events) {
-    damageSound.play(e, p.rpm)
-    if (e.kind !== 'scrape' && e.kind !== 'tear') jolt = Math.max(jolt, e.strength)
+    const quiet = e.kind === 'scrape' || e.kind === 'tear'
+    jolts.emit(p, quiet ? 1e-3 : e.strength, 12, (gain) => damageSound.play({ ...e, strength: e.strength * gain }, p.rpm))
   }
   t.events.length = 0
-  damageSound.update(freeze ? 0 : t.scraping, freeze ? 0 : t.wet * clamp(p.speed / 8))
+  const near = mode === 'walk' ? 1 / (1 + camera.position.distanceTo(aircraftModel.root.position) / 15) : 1
+  damageSound.update(freeze ? 0 : t.scraping * near, freeze ? 0 : t.wet * clamp(p.speed / 8) * near)
   if (t.injury < injured) injured = 0
   if (t.injury > injured + 0.5) {
     if (onFoot.hurt(t.injury - injured) <= 0 && !p.crash) p.crash = 'Fatal crash'
@@ -1504,10 +1508,10 @@ function moveHead(dt: number) {
     push.x += Math.sin(t * 29 + 1) * 0.003 * rumble
   }
   // A blow knocks the head down and aside; a bent propeller shakes the whole cabin with the rpm.
-  if (jolt > 0) {
-    headSpeed.y -= jolt * 0.9
-    headSpeed.x += (Math.random() - 0.5) * jolt * 0.6
-    jolt = 0
+  const { hit } = jolts.felt
+  if (hit > 0) {
+    headSpeed.y -= hit * 0.9
+    headSpeed.x += (Math.random() - 0.5) * hit * 0.6
   }
   const shake = p.faults.vibration * clamp(systems.rpm / 2400)
   if (shake > 0) {
@@ -1637,7 +1641,7 @@ function updateCamera() {
       innerHeight,
     )
   } else if (mode === 'walk') {
-    onFoot.view(camera, spot)
+    onFoot.view(camera, spot, jolts.felt)
   } else if (cockpit) {
     camera.fov = lens / spot
     camera.position
@@ -1861,6 +1865,10 @@ function frame(now: number) {
   if (legStrip >= 0) p.destination = legStrip
   // ── end career routing ──
   nav.update(modal ? 0 : dt, p, from, seated)
+  if (!modal && mode !== 'home') {
+    const { hit } = jolts.update(dt, camera.position)
+    if (hit && !(mode === 'walk' && onFoot.aiming)) pad.knock(hit, now)
+  }
   if (!modal) moveHead(dt)
   dot.style.display = mode !== 'home' && !modal ? 'block' : 'none'
   const words = mode === 'walk' && !modal ? (field.building ? field.hint(usingPad) : onFoot.hint(usingPad) || field.hint(usingPad)) : ''
@@ -1916,7 +1924,7 @@ function frame(now: number) {
   audioState.crash = !!p.crash || p.faults.seized
   audioState.ground = p.ground
   audioState.wheels = p.wheelContacts
-  if (!freeze && mode === 'flight' && !document.hidden) pad.feedback(p.wheelContacts, now)
+  if (!freeze && mode === 'flight' && !document.hidden) pad.feedback(p.wheelContacts, now, p.ground ? 0 : smooth(-0.04, 0.08, p.stallMargin))
   audioState.vy = p.vy
   audioState.pitch = p.pitch
   audioState.stallMargin = p.stallMargin

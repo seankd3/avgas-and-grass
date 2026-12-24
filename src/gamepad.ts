@@ -118,7 +118,25 @@ export class Xbox {
   private impacts: number[] | null = null
   private nextPulse = 0
 
-  feedback(wheels: readonly WheelContact[], now: number) {
+  /** One knock in the hands, 0 a tap to 1: a shot, a blow, something striking the airplane. */
+  knock(strength: number, now: number) {
+    if (strength < 0.05) return
+    const s = Math.min(1, strength)
+    // It has the motors to itself until it is over.
+    this.nextPulse = now + 110
+    this.play(60 + 50 * s, 0.12 + 0.33 * s, 0.1 + 0.2 * s)
+  }
+  private play(duration: number, strongMagnitude: number, weakMagnitude: number) {
+    if (!this.actuator?.playEffect) return
+    try {
+      void this.actuator.playEffect('dual-rumble', { duration, strongMagnitude, weakMagnitude }).catch(() => {})
+    } catch {
+      // Unsupported effect or disconnected between polling and playback.
+    }
+  }
+
+  /** The ground through the wheels, and `buffet`, 0 to 1: the wing's stalled air shaking the stick. */
+  feedback(wheels: readonly WheelContact[], now: number, buffet = 0) {
     if (!this.impacts) this.impacts = wheels.map((w) => w.impacts)
     let hit = 0, buzz = 0
     for (let i = 0; i < wheels.length; i++) {
@@ -128,18 +146,17 @@ export class Xbox {
       if (w.load > 0 && w.surface)
         buzz = Math.max(buzz, w.surface.roughness * Math.min(1, w.speed / 12) * (0.5 + Math.abs(w.compressionVel)))
     }
-    if (!this.actuator?.playEffect || (hit < 0.35 && (now < this.nextPulse || buzz < 0.15))) return
+    if (hit < 0.35 && (now < this.nextPulse || (buzz < 0.15 && buffet < 0.05))) return
     this.nextPulse = now + 120
-    try {
-      void this.actuator.playEffect('dual-rumble', {
-        duration: hit >= 0.35 ? 90 : 65,
-        strongMagnitude: Math.min(0.36, hit * 0.1),
-        weakMagnitude: Math.min(0.14, buzz * 0.18),
-      }).catch(() => {})
-    } catch {
-      // Unsupported effect or disconnected between polling and playback.
-    }
+    // The buffet is a slow, uneven shudder: every other pulse is the heavier.
+    this.beat = !this.beat
+    this.play(
+      hit >= 0.35 ? 90 : 65,
+      Math.min(0.36, Math.max(hit * 0.1, buffet * (this.beat ? 0.17 : 0.08))),
+      Math.max(Math.min(0.14, buzz * 0.18), buffet * 0.1),
+    )
   }
+  private beat = false
 
   // Take one snapshot per rendered frame. Fixed-rate simulation ticks share
   // the same analog values, while menu and interaction taps fire just once.

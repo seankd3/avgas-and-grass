@@ -107,6 +107,38 @@ describe('a controller that comes back', () => {
   })
 })
 
+describe('rumble', () => {
+  type Effect = { duration: number; strongMagnitude: number; weakMagnitude: number }
+  function felt() {
+    const pad = new Xbox(),
+      played: Effect[] = []
+    const vibrationActuator = { playEffect: async (_: string, e: Effect) => (played.push(e), 'complete') }
+    pad.read([{ ...standard(undefined, { [button.b]: 1 }), vibrationActuator } as never])
+    return { pad, played }
+  }
+  it('knocks harder for a harder blow, never hard, and lets nothing lighter cut it short', () => {
+    const { pad, played } = felt()
+    pad.knock(0.3, 0)
+    pad.knock(1, 200)
+    expect(played[1].strongMagnitude).toBeGreaterThan(played[0].strongMagnitude)
+    expect(played[1].strongMagnitude).toBeLessThanOrEqual(0.5)
+    pad.feedback([], 250, 1)
+    expect(played).toHaveLength(2)
+    pad.knock(0.01, 400)
+    expect(played).toHaveLength(2)
+  })
+  it('shudders with the stall buffet, more the deeper it is, and is quiet in smooth air', () => {
+    const shake = (buffet: number) => {
+      const { pad, played } = felt()
+      for (let t = 0; t < 1000; t += 16) pad.feedback([], t, buffet)
+      return played.reduce((n, e) => n + e.strongMagnitude, 0)
+    }
+    expect(shake(0)).toBe(0)
+    expect(shake(0.3)).toBeGreaterThan(0)
+    expect(shake(1)).toBeGreaterThan(shake(0.3) * 2)
+  })
+})
+
 describe('Y with the D-pad', () => {
   it('reports a button’s release once, so a held Y can work the flaps before its tap counts', () => {
     const pad = new Xbox()

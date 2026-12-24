@@ -827,6 +827,7 @@ export async function onFoot(d: Deps) {
       }
     }
     view.fire(kind)
+    d.pad.knock(kind === 'shotgun' ? 0.95 : 0.7, performance.now())
     for (const fn of shotListeners) fn(e.x, e.z)
     // The muzzle flips the view up on the frame of the shot; it peaks within about 40 ms and is
     // back on target in about a fifth of a second.
@@ -1337,7 +1338,9 @@ export async function onFoot(d: Deps) {
   const surface = () => (runway(phys.feet.x, phys.feet.z) || apron(phys.feet.x, phys.feet.z) < 0 ? 'gravel' : 'grass')
 
   // The camera on foot.
-  function viewCamera(camera: T.PerspectiveCamera, zoom: number) {
+  // `felt`: knocks arriving from round about (src/sim/jolt.ts), held off a sighted aim.
+  function viewCamera(camera: T.PerspectiveCamera, zoom: number, felt = { pitch: 0, yaw: 0, roll: 0 }) {
+    const loose = 1 - aim
     const h = held()
     const aimFov = h?.gun ? fov[h.gun.kind] : fov.base
     camera.fov = (fov.base + (aimFov - fov.base) * aim) / zoom
@@ -1347,9 +1350,9 @@ export async function onFoot(d: Deps) {
       // Shivering: a fine, irregular tremor of the head, only when the body is really cold.
       const tremor = cue.shiver * 0.0032
       camera.rotation.set(
-        pitch + kickPitch + tremor * Math.sin(clock * 47) * Math.sin(clock * 3.1),
-        -(yaw + kickYaw) + tremor * 0.7 * Math.sin(clock * 39 + 1),
-        roll + tremor * Math.sin(clock * 31 + 2),
+        pitch + kickPitch + felt.pitch * loose + tremor * Math.sin(clock * 47) * Math.sin(clock * 3.1),
+        -(yaw + kickYaw + felt.yaw * loose) + tremor * 0.7 * Math.sin(clock * 39 + 1),
+        roll + felt.roll * loose + tremor * Math.sin(clock * 31 + 2),
         'YXZ',
       )
     }
@@ -1489,7 +1492,10 @@ export async function onFoot(d: Deps) {
     yaw: () => yaw,
     // What the pilot has built: solid to walk into.
     solids: (list: Parameters<typeof phys.solids>[0]) => phys.solids(list),
-    cargoThud: () => sfx.thud(1),
+    cargoThud: (loud = 1) => sfx.thud(loud),
+    get aiming() {
+      return aim > 0.3
+    },
     // For main.ts: A from the seat climbs out when the dot is on the door.
     doorUnderDot: () => stopped() && doorUnderDot(d.camera),
     get boarding() {
@@ -1573,6 +1579,7 @@ export async function onFoot(d: Deps) {
       knockYaw += (Math.random() - 0.5) * 0.5
       dipV -= 2.2
       sfx.thud(1)
+      d.pad.knock(0.9, performance.now())
       return health.points
     },
     onHit(fn: (h: Hit) => void) {

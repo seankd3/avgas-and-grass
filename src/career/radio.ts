@@ -16,7 +16,8 @@ import type { Transmitter } from './model'
 import { signal, type Point } from './signal'
 import { mix } from './rng'
 import { voices, type VoiceBank } from '../voice/bank'
-import { dropouts, voiceChain } from '../voice/fx'
+import { crackle, dropouts, voiceChain, type Strike } from '../voice/fx'
+import { absorptionCutoff } from '../audio/space'
 
 export type Ear =
   | { kind: 'cockpit'; at: Point } // headset on
@@ -27,6 +28,8 @@ export type Ear =
 export interface Listener {
   at: Point
   airborne: boolean
+  seated?: boolean // in the airplane, flying or not
+  turn: { x: number; y: number; z: number; w: number } // which way the head faces, -Z ahead
 }
 export interface Transmission {
   speaker: SpeakerId
@@ -38,10 +41,11 @@ export interface Transmission {
   near?: Point | 'cabin' // a person's line: where it was said, or aboard in flight
 }
 // Where people beside the player are heard (src/audio/mixer.ts): `intercom` is the headset or
-// cabin (the radio bus), `room` is the space around the player (the effects bus).
-export interface People {
+// cabin (the radio bus), `outside` is the air around the airplane (the environment bus), which the
+// mixer muffles through the cabin when the player is sitting in it.
+export interface Voices {
   intercom: AudioNode
-  room: AudioNode
+  outside: AudioNode
 }
 export interface RadioDeps {
   altitude: (x: number, z: number) => number
@@ -50,8 +54,10 @@ export interface RadioDeps {
   // Where the static plays: the game mix's input (shared context, master limiter). Without it the
   // radio opens its own context.
   output?: () => AudioNode | undefined
-  people?: () => People | undefined // without it people are heard through `output`
+  people?: () => Voices | undefined // without it people are heard through `output`
   bank?: VoiceBank
+  mouth?: (who: SpeakerId) => Point | undefined // where the person who says it is standing now
+  aboard?: (who: SpeakerId) => boolean // they are riding in the airplane
 }
 type Segment = { say: string } | { hiss: number }
 type Prepared = { done: boolean; started: number; buffers?: AudioBuffer[] }
@@ -81,8 +87,24 @@ export function segments(text: string, q: number, random: () => number): Segment
 // Whether a person's line can be heard from here.
 export function inEarshot(near: Transmission['near'], who: Listener | null) {
   if (!who || !near) return false
-  if (near === 'cabin') return who.airborne
+  if (near === 'cabin') return who.airborne || !!who.seated
   return Math.hypot(near.x - who.at.x, near.z - who.at.z) < earshot
+}
+
+// A mouth in the open: which way it is from the ears, how loud and how dull.
+interface Path {
+  pan: PannerNode
+  air: BiquadFilterNode
+}
+export function heardFrom(who: Listener, mouth: Point, out: Point) {
+  const x = mouth.x - who.at.x, y = mouth.y - who.at.y, z = mouth.z - who.at.z
+  // Into the head's own axes: turned by the inverse of its rotation.
+  const { w } = who.turn, a = -who.turn.x, b = -who.turn.y, c = -who.turn.z
+  const tx = 2 * (b * z - c * y), ty = 2 * (c * x - a * z), tz = 2 * (a * y - b * x)
+  out.x = x + w * tx + b * tz - c * ty
+  out.y = y + w * ty + c * tx - a * tz
+  out.z = z + w * tz + a * ty - b * tx
+  return Math.hypot(x, y, z)
 }
 
 export class Radio {
@@ -102,6 +124,7 @@ export class Radio {
   private vhf?: AudioNode // the voice's way into the receiver
   private intercom?: AudioNode
   private air?: AudioNode
+  private spoken?: { who: SpeakerId; from: Point; path: Path; gain: GainNode } // the person talking now
   private playing: AudioBufferSourceNode[] = []
   private prepared = new WeakMap<Transmission, Prepared>()
   private bank: VoiceBank
@@ -136,7 +159,7 @@ export class Radio {
   }
   // A person says it where the player is now, or in the cabin if they're flying together.
   private place(t: Transmission) {
-    if (t.from === 'person' && !t.near && this.listener) t.near = this.listener.airborne ? 'cabin' : { ...this.listener.at }
+    if (t.from === 'person' && !t.near && this.listener) t.near = this.listener.airborne || this.deps.aboard?.(t.speaker) ? 'cabin' : { ...this.listener.at }
   }
   // Starts fetching the clips for a line, so they're ready when it's its turn.
   private prepare(t: Transmission) {
@@ -148,6 +171,10 @@ export class Radio {
       p.buffers = b
       p.done = true
     })
+  }
+  /** Lightning somewhere about: every set that is switched on and within earshot crackles with it. */
+  strike(s: Strike) {
+    if (this.ear.kind !== 'none' && this.ctx && this.master && !this.deps.muted?.()) crackle(this.ctx, this.master, s)
   }
   get idle() {
     return !this.busy && !this.queue.length
@@ -200,7 +227,7 @@ export class Radio {
     this.nodes.push(...intercom.nodes)
     intercom.output.connect(people?.intercom ?? master)
     this.intercom = intercom.input
-    this.air = people?.room ?? master
+    this.air = people?.outside ?? master
     // An AM airband receiver passes roughly 350 Hz to 2.8 kHz, so its hiss is a band, not a fizz.
     const band = track(new BiquadFilterNode(ctx, { type: 'highpass', frequency: 350, Q: 0.7 }))
     band
@@ -246,7 +273,7 @@ export class Radio {
         // never started
       }
     this.playing = []
-    this.master = this.bed = this.crackle = this.burstGain = this.elt = this.vhf = this.intercom = this.air = undefined
+    this.master = this.bed = this.crackle = this.burstGain = this.elt = this.vhf = this.intercom = this.air = this.spoken = undefined
   }
 
   /** Static and squelch for one transmission, all on the audio clock. */
@@ -294,6 +321,7 @@ export class Radio {
   update() {
     const now = performance.now()
     this.audio()
+    this.follow()
     for (const t of this.queue) this.place(t)
     // Lines nobody can hear: urgent ones wait (up to eight minutes), the rest are lost. A person
     // doesn't wait long for you to come back.
@@ -348,7 +376,10 @@ export class Radio {
 
   // Whether a line can be heard right now: a person nearby, or a radio set within earshot.
   private audible(t: Transmission) {
-    if (t.from === 'person') return inEarshot(t.near, this.listener)
+    if (t.from === 'person') {
+      const mouth = t.near === 'cabin' ? undefined : this.deps.mouth?.(t.speaker)
+      return inEarshot(mouth ?? t.near, this.listener)
+    }
     return this.ear.kind !== 'none' && (!t.repeat || this.quality(t.from) > 0.35)
   }
 
@@ -362,7 +393,18 @@ export class Radio {
     const person = t.from === 'person'
     const level = person ? 1 : 0.55 + 0.45 * q
     const gain = new GainNode(ctx, { gain: level })
-    gain.connect(person ? (t.near === 'cabin' ? this.intercom! : this.air!) : this.vhf!)
+    let path: Path | undefined
+    if (!person) gain.connect(this.vhf!)
+    else if (t.near === 'cabin' || !t.near) gain.connect(this.intercom!)
+    else {
+      // Relative to the head, so the context's own listener can stay where it is.
+      const pan = new PannerNode(ctx, { panningModel: 'HRTF', distanceModel: 'inverse', refDistance: 2, rolloffFactor: 1 })
+      const air = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 20000, Q: 0.5 })
+      gain.connect(air).connect(pan).connect(this.air!)
+      path = { pan, air }
+      this.spoken = { who: t.speaker, from: { ...t.near }, path, gain }
+      this.follow(true)
+    }
     const key = ctx.currentTime
     const start = key + (person ? 0.05 : 0.16)
     if (!person) this.key(key, q)
@@ -386,11 +428,33 @@ export class Radio {
     }
     this.playing[this.playing.length - 1].onended = () => {
       gain.disconnect()
+      path?.air.disconnect()
+      path?.pan.disconnect()
+      if (this.spoken?.gain === gain) this.spoken = undefined
       if (this.cancelled) return
       this.playing = []
       this.busy = false
       this.lastEnd = performance.now()
     }
+  }
+
+  // The voice stays with the person as they walk and with the ground as you turn your head.
+  private readonly bearing: Point = { x: 0, y: 0, z: 0 }
+  private follow(now = false) {
+    const s = this.spoken
+    if (!s || !this.listener || !this.ctx) return
+    const mouth = this.deps.mouth?.(s.who)
+    if (mouth) {
+      s.from.x = mouth.x
+      s.from.y = mouth.y
+      s.from.z = mouth.z
+    }
+    const d = heardFrom(this.listener, s.from, this.bearing), t = this.ctx.currentTime
+    const to = (p: AudioParam, v: number) => (now ? p.setValueAtTime(v, t) : p.setTargetAtTime(v, t, 0.03))
+    to(s.path.pan.positionX, this.bearing.x)
+    to(s.path.pan.positionY, this.bearing.y)
+    to(s.path.pan.positionZ, this.bearing.z)
+    to(s.path.air.frequency, absorptionCutoff(d))
   }
 
   private synthVoice(v: Voice, id: string) {

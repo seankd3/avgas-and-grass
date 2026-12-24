@@ -15,13 +15,15 @@ describe('ledger', () => {
 })
 
 describe('fares', () => {
-  const quote = { kg: 120, passengers: 0, meters: 2400, trips: 1, kind: 'freight' as const, urgent: false, difficulty: 1, weather: 1, standing: 50 }
+  const quote = { kg: 120, meters: 12000, trips: 1, urgent: false, difficulty: 1, weather: 1, standing: 50 }
   it('charges more for weight, distance, urgency, hard strips and bad weather', () => {
     const base = fare(quote)
     expect(base).toBeGreaterThan(100)
     expect(base).toBeLessThan(400)
+    expect(fare({ ...quote, meters: 500 })).toBe(fare({ ...quote, meters: 3000 })) // the minimum charge
+    expect(fare({ ...quote, meters: 500 })).toBeGreaterThan(80)
     expect(fare({ ...quote, kg: 200 })).toBeGreaterThan(base)
-    expect(fare({ ...quote, meters: 5000 })).toBeGreaterThan(base)
+    expect(fare({ ...quote, meters: 25000 })).toBeGreaterThan(base)
     expect(fare({ ...quote, urgent: true })).toBeGreaterThan(base)
     expect(fare({ ...quote, difficulty: 1.4 })).toBeGreaterThan(base)
     expect(fare({ ...quote, weather: 1.4 })).toBeGreaterThan(base)

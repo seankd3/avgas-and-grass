@@ -17,11 +17,13 @@ import { cockpitState } from './cockpit/interaction'
 import { createTapes, type TapeFrame } from './cockpit/tape'
 import { landscape } from './world'
 import { loadPlants } from './env/flora/atlas'
-import { createDog } from './dog'
+import { createDog, terrain } from './dog'
+import type { Footing } from './career/people'
 import { rooms } from './render/rooms'
 import { castShade } from './env/shade'
 import { sides } from './places/solid'
 import { fires } from './fx/flame'
+import { blaze } from './player/blaze'
 import { createWildlife, type Env as WildlifeEnv } from './wildlife'
 import { collisions, standing } from './collision'
 import { walkMap } from './wildlife/paths'
@@ -29,7 +31,7 @@ import { soundscape, type Surroundings as WildScene } from './audio/soundscape'
 import { country } from './audio/country'
 import { Xbox, button, controllers, easeRudder } from './gamepad'
 import { bindings, prompt, type Place } from './ui/bindings'
-import { comfortSettings, textSizes } from './ui/comfort'
+import { comfort, comfortSettings, textSizes } from './ui/comfort'
 import { createSettings } from './ui/settings'
 import { listControls } from './ui/tree'
 import { Sound, type AudioState } from './audio'
@@ -181,6 +183,9 @@ let stageLock: StageLock | null = null
 let preLockWeather: { mode: ReturnType<typeof world.weather.snapshotMode>; preset: string } | null = null
 const autoWeather = () => world.weather.automatic(!!stageLock)
 if (carried.forecast !== forecast) world.weather.set(forecast, carried.forecast ? 20 : 0)
+// What people on foot walk on and around, once there is a world to collide with.
+let footing: Footing | undefined
+const wayOn = { x: 0, z: 0 }
 const career = createCareer(scene, {
   legs: false, // The articulated pilot stays with the player through the doorway.
   fuel: tanks,
@@ -204,11 +209,18 @@ const career = createCareer(scene, {
   parked: () => (mode === 'home' || modal === 'result' || p.crash ? undefined : snapshot()),
   muted: () => sound.muted,
   radioOut: () => sound.mixer?.voices,
-  // People beside the player: on the intercom in the cabin, or in the open air.
+  // People: on the intercom when aboard, or out in the air, which the cabin muffles.
   people: () => {
     const intercom = sound.bus('radio'),
-      room = sound.bus('people')
-    return intercom && room ? { intercom, room } : undefined
+      outside = sound.bus('people')
+    return intercom && outside ? { intercom, outside } : undefined
+  },
+  footing: () => footing,
+  // Those coming to the pilot share the dog's and the bears' way round things.
+  guide: (from, to) => {
+    const me = mode === 'walk' ? onFoot.feet() : undefined
+    if (!me || Math.hypot(to.x - me.x, to.z - me.z) > 3) return
+    return ways.toward(from.x, altitude(from.x, from.z), from.z, wayOn) ? wayOn : undefined
   },
   radioPowered: () => systems.read.busPowered,
   engineRunning: () => systems.running,
@@ -218,6 +230,7 @@ const career = createCareer(scene, {
   season: world.season,
   fixedWeather: () => autoWeather() ? undefined : world.weather.conditions,
   cloudDrift: () => ({ x: world.weather.driftX, z: world.weather.driftZ }),
+  wind: (x, y, z, out) => world.weather.windAt(x, y, z, undefined, out),
   // The weather the pilot is flying in: fares and story scenes read it.
   weather: () => {
     const c = world.weather.conditions
@@ -351,6 +364,9 @@ const wildlife = createWildlife(scene, {
 })
 // Loons, wolves, mosquitoes and the rest that are heard and not seen.
 const wild = soundscape(sound, career.model().state.seed, country)
+footing = terrain(aircraftModel.root, {
+  season: world.season, blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, standing: solids,
+})
 const dog = createDog(scene, aircraftModel.root, {
   season: world.season,
   blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, sound, standing: solids, ways,
@@ -406,7 +422,7 @@ const onFoot = await walkAround({
   sump: () => drainSump(systems),
   freight: career.freight,
   weatherAt: (at) => {
-    if (coverAt(at)) return { rain: 0, windX: 0, windZ: 0 }
+    if (world.weather.shelters.at(at)) return { rain: 0, windX: 0, windZ: 0 }
     const { rain, wx, wz } = world.weather.conditions
     return { rain, windX: wx, windZ: wz }
   },
@@ -579,6 +595,11 @@ const radio = import.meta.env.VITE_LIVE ? (await import('./live')).Live : undefi
 if (carried.live && !(radio && carried.live instanceof radio))
   (carried.live as { dispose?: () => void }).dispose?.()
 const live = radio && (carried.live instanceof radio ? carried.live : new radio(canvas, onFoot))
+// Lightning crackles on every radio that is on and near enough.
+world.weather.lightning.onStrike = (s) => {
+  career.strike(s)
+  live?.radio.strike(s, sound.context, sound.bus('effects'))
+}
 // Records the flight path and view to .live/tracks for the evolution video (tools/evolution).
 const recorder = import.meta.env.VITE_LIVE
   ? (await import('./record/recorder')).track(() => ({
@@ -702,6 +723,7 @@ function visible(id: string, show: boolean) {
 }
 // Knocks on their way to the player: the airplane struck, freight breaking loose.
 const jolts = new Jolts()
+const campfires = blaze(scene, (x, y, z, out) => world.weather.windAt(x, y, z, undefined, out))
 let interpolate = false,
   lag = 0
 function setMode(next: Mode) {
@@ -1671,7 +1693,7 @@ function moveHead(dt: number) {
   // the number of physics steps per frame varies.
   vel.set(p.vx, p.vy, p.vz)
   // Clicked in on something inside the airplane, the head braces and the view stays rigidly with it.
-  if (!headPrimed || mode !== 'flight' || (binoculars && !lock)) {
+  if (!headPrimed || mode !== 'flight' || (binoculars && !lock) || comfort.reducedMotion) {
     headPrimed = true
     lastVel.copy(vel)
     accel.set(0, 0, 0)
@@ -2058,6 +2080,7 @@ function frame(now: number) {
   nav.update(modal ? 0 : dt, p, from, seated)
   if (!modal && mode !== 'home') {
     const { hit } = jolts.update(dt, camera.position)
+    if (comfort.reducedMotion) jolts.felt.pitch = jolts.felt.yaw = jolts.felt.roll = 0
     if (hit && !(mode === 'walk' && onFoot.aiming)) pad.knock(hit, now)
   }
   if (!modal) moveHead(dt)
@@ -2107,6 +2130,7 @@ function frame(now: number) {
   // Take it with the pilot when the parked Cub is left behind.
   world.update(camera, mode === 'walk' ? camera.position : aircraftModel.root.position)
   rooms.follow(scene, world.weather.sun, world.weather.incident)
+  campfires.update(modal ? 0 : dt, onFoot.fires)
   fires.update(scene, modal ? 0 : dt, camera.position, world.weather.incident.g, world.weather.conditions)
   // The Super Cub's sound: engine, prop, wind, gear and stall warning, panned with the pilot's head.
   audioState.power = p.throttle
@@ -2518,6 +2542,7 @@ if (live && import.meta.hot) {
     cancelAnimationFrame(raf)
     live.radio.detach()
     pipeline.dispose()
+    campfires.dispose()
     fires.dispose()
     gpuTimer.dispose()
     perfTelemetry.dispose()

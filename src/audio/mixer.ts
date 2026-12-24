@@ -5,7 +5,7 @@
 //   environment  airframe wind, tires, weather on the fabric, wildlife (exterior sources)
 //   effects      cockpit sounds: stall horn, switches, clicks (interior sources)
 //   radio        radio and dispatcher voices (in the headset, or the cabin speaker without one)
-//   people       someone talking beside the player: the path of effects, at the voices level
+//   people       someone talking near the player (an exterior source), at the voices level
 //
 // Inside, exterior sources pass through the fabric and firewall (highs drop), then the small
 // cabin (boomy low end, very short reflections). Interior sources skip the transmission and go
@@ -99,6 +99,7 @@ export class Mixer {
     const exterior = gain()
     this.bus.engine.connect(exterior)
     this.bus.environment.connect(exterior)
+    this.bus.people.connect(exterior)
     this.outside = gain(0)
     this.ground = filter('highshelf', 1500)
     exterior.connect(this.ground).connect(this.outside).connect(pre)
@@ -112,10 +113,8 @@ export class Mixer {
       .connect(room)
     this.effectsOut = gain(0)
     this.effectsOut.connect(pre)
-    for (const near of [this.bus.effects, this.bus.people]) {
-      near.connect(room)
-      near.connect(this.effectsOut)
-    }
+    this.bus.effects.connect(room)
+    this.bus.effects.connect(this.effectsOut)
     // The cabin: a cramped tube of fabric and steel. Low end booms, reflections arrive in a few ms.
     const boom = filter('lowshelf', 150, 0.707, 2)
     const mode = filter('peaking', 105, 1.4, 3)

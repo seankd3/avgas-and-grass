@@ -10,7 +10,8 @@ import { tag } from './paper'
 import type { Cargo } from './model'
 import type { Job } from './missions'
 import { beside, type Place } from './places'
-import { mix, rng } from './rng'
+import type { People } from './people'
+import { Plume, puffLife, type Wind } from './smoke'
 
 export type Altitude = (x: number, z: number) => number
 export interface Target {
@@ -77,33 +78,6 @@ export function release(root: T.Object3D) {
   root.removeFromParent()
 }
 
-// A standing person in work clothes; plaid colour varies by name.
-export function figure(seed: number, seated = false) {
-  const r = rng(seed)
-  const g = new T.Group()
-  const jeans = paint(0x2d3646, 0.95),
-    boots = paint(0x3a2a1c, 0.9),
-    skin = paint([0xd9a982, 0xb98361, 0x8d5a3b][Math.floor(r() * 3)], 0.7)
-  const coat = paint([0x8f2a22, 0x2f5a35, 0x5a4a2e, 0x2b4c7a, 0xb8621c][Math.floor(r() * 5)], 0.95)
-  const cap = paint([0x1d2a1d, 0xc4501b, 0x30302e][Math.floor(r() * 3)], 0.9)
-  const lift = seated ? -0.45 : 0
-  for (const s of [-1, 1]) {
-    if (seated) block(g, jeans, s * 0.1, 0.48, -0.22, 0.14, 0.14, 0.5)
-    else block(g, jeans, s * 0.1, 0.45, 0, 0.14, 0.86, 0.16)
-    block(g, boots, s * 0.1, 0.06, seated ? -0.45 : 0.03, 0.15, 0.12, 0.26)
-    const arm = block(g, coat, s * 0.27, 1.22 + lift, 0, 0.11, 0.6, 0.13)
-    arm.rotation.z = s * 0.08
-  }
-  block(g, coat, 0, 1.22 + lift, 0, 0.44, 0.66, 0.26)
-  const head = new T.Mesh(new T.SphereGeometry(0.115, 14, 10), skin)
-  head.position.set(0, 1.68 + lift, 0)
-  head.castShadow = true
-  g.add(head)
-  cylinder(g, cap, 0, 1.78 + lift, 0, 0.12, 0.08)
-  block(g, cap, 0, 1.75 + lift, -0.12, 0.2, 0.02, 0.12)
-  return g
-}
-
 // A load as it sits on the ground: origin at the bottom centre, a paper tag on the front.
 export function cargoMesh(c: Cargo, to: string, serial: number) {
   const s = c.spec
@@ -117,9 +91,6 @@ export function cargoMesh(c: Cargo, to: string, serial: number) {
     g.add(m)
   }
   switch (s.kind) {
-    case 'passenger':
-      g.add(figure(mix(s.name ?? s.id)))
-      break
     case 'sack': {
       const m = new T.Mesh(new T.SphereGeometry(1, 14, 10), paint(s.label === 'US Mail' ? 0x8a8a6a : 0x9c8a5e, 1))
       m.scale.set(0.26, 0.38 * side * 2.2, 0.22)
@@ -226,106 +197,68 @@ export function cargoMesh(c: Cargo, to: string, serial: number) {
   return g
 }
 
-// Built-in passengers: they stand where the career says, walk after the player when asked, and
-// sit visibly in the rear seat once aboard.
-export function builtinCargo(scene: T.Scene, altitude: Altitude): CargoPort {
-  const root = new T.Group()
-  root.name = 'career-cargo'
-  scene.add(root)
-  const cabin = new T.Group()
-  cabin.name = 'career-passengers'
-  const items = new Map<string, { group: T.Group; seated: T.Group; cargo: Cargo; leaving: number }>()
-  const place = (it: { group: T.Group; seated: T.Group }, c: Cargo) => {
-    it.group.position.set(c.x, Math.max(0, altitude(c.x, c.z)), c.z)
-    it.group.visible = c.at !== 'aboard' && c.at !== 'waiting' && c.at !== 'lost'
-    it.seated.visible = c.at === 'aboard'
+// Built-in passengers: they wait where the career says, walk after the player when asked, going
+// round what is in the way, and sit in the rear seat once aboard.
+export function builtinCargo(people: People): CargoPort {
+  const cargo = new Map<string, Cargo>()
+  const place = (c: Cargo) => {
+    const p = people.get(c.spec.id)
+    if (!p) return
+    p.shown = c.at !== 'waiting' && c.at !== 'lost'
+    people.ride(p, c.at === 'aboard')
+    if (!p.riding && Math.hypot(p.walk.x - c.x, p.walk.z - c.z) > 1.5) p.walk.place(c.x, c.z, p.walk.yaw)
+    if (c.at !== 'following') p.walk.target = undefined
   }
   return {
     attachAircraft(aircraftRoot) {
-      aircraftRoot.add(cabin)
+      aircraftRoot.add(people.cabin)
     },
-    spawn(c, to, serial) {
+    spawn(c) {
       if (!c.spec.passenger) return
-      const had = items.get(c.spec.id)
-      if (had) {
-        had.leaving = 0
-        return this.move(c)
-      }
-      const group = cargoMesh(c, to, serial)
-      group.rotation.y = (mix(c.spec.id) % 628) / 100
-      root.add(group)
-      const seated = figure(mix(c.spec.name ?? c.spec.id), true)
-      seated.scale.setScalar(0.88)
-      seated.position.set(0, -0.318, 0.56)
-      cabin.add(seated)
-      const entry = { group, seated, cargo: c, leaving: 0 }
-      items.set(c.spec.id, entry)
-      place(entry, c)
+      const { id, hurt } = c.spec
+      if (people.get(id)?.leaving) people.drop(id)
+      people.add({ id, name: c.spec.name ?? id, hurt, x: c.x, z: c.z })
+      cargo.set(id, c)
+      place(c)
     },
     move(c) {
-      const it = items.get(c.spec.id)
-      if (!it) return
-      it.cargo = c
-      place(it, c)
+      if (!cargo.has(c.spec.id)) return
+      cargo.set(c.spec.id, c)
+      place(c)
     },
     remove(id) {
-      const it = items.get(id)
-      if (!it) return
-      it.seated.visible = false
-      // People walk off.
-      if (it.group.visible) it.leaving = 0.001
-      else {
-        release(it.group)
-        release(it.seated)
-        items.delete(id)
-      }
+      if (cargo.delete(id)) people.leave(id)
     },
     targets() {
-      return [...items.values()]
-        .filter((i) => i.group.visible && !i.leaving && i.cargo.at !== 'delivered')
-        .map((i) => ({ object: i.group, kind: 'cargo' as const, id: i.cargo.spec.id, reach: 3 }))
+      const out: Target[] = []
+      for (const [id, c] of cargo) {
+        const p = people.get(id)
+        if (p?.body && p.shown && !p.riding && !p.leaving && c.at !== 'delivered') out.push({ object: p.body.mesh, kind: 'cargo', id, reach: 3 })
+      }
+      return out
     },
-    update(dt, s) {
+    update(_dt, s) {
       const moved: { id: string; x: number; z: number }[] = []
-      for (const [id, it] of items) {
-        const g = it.group
-        if (it.leaving || it.cargo.at === 'delivered') {
-          it.leaving += dt
-          g.position.x += Math.sin(g.rotation.y) * 1.3 * dt
-          g.position.z += Math.cos(g.rotation.y) * 1.3 * dt
-          g.position.y = Math.max(0, altitude(g.position.x, g.position.z))
-          if (it.leaving > 9) {
-            release(g)
-            release(it.seated)
-            items.delete(id)
-          }
-          continue
-        }
-        if (it.cargo.at !== 'following' || !s.eye) continue
-        const dx = s.eye.x - g.position.x,
-          dz = s.eye.z - g.position.z
-        const d = Math.hypot(dx, dz)
-        g.rotation.y = Math.atan2(dx, dz)
-        if (d > 1.8) {
-          const step = Math.min(d - 1.8, (d > 8 ? 2.6 : 1.4) * dt)
-          g.position.x += (dx / d) * step
-          g.position.z += (dz / d) * step
-          g.position.y = Math.max(0, altitude(g.position.x, g.position.z))
-          moved.push({ id, x: g.position.x, z: g.position.z })
-        }
+      for (const [id, c] of cargo) {
+        const p = people.get(id)
+        if (!p) continue
+        if (c.at === 'delivered') people.leave(id)
+        if (c.at !== 'following' || p.leaving) continue
+        p.walk.target = s.eye
+        if (p.walk.x !== c.x || p.walk.z !== c.z) moved.push({ id, x: p.walk.x, z: p.walk.z })
       }
       return moved
     },
     dispose() {
-      release(root)
-      release(cabin)
-      items.clear()
+      for (const id of cargo.keys()) people.drop(id)
+      cargo.clear()
     },
   }
 }
 
-// Soft grey smoke rising from a fire, visible for miles from the air.
-export function smoke(parent: T.Object3D, x: number, y: number, z: number, scale = 1) {
+// Soft grey smoke rising from a fire, visible for miles from the air and leaning with the wind.
+// x, y, z is the fire inside `parent`, which may be turned.
+export function smoke(parent: T.Object3D, x: number, y: number, z: number, scale: number, wind: Wind) {
   const map = canvasTexture(64, 64, (c) => {
     const g = c.createRadialGradient(32, 32, 2, 32, 32, 31)
     g.addColorStop(0, 'rgba(235,235,235,0.9)')
@@ -336,17 +269,27 @@ export function smoke(parent: T.Object3D, x: number, y: number, z: number, scale
   const puffs: T.Sprite[] = []
   for (let i = 0; i < 26; i++) {
     const s = new T.Sprite(new T.SpriteMaterial({ map, color: 0xb9bcbe, transparent: true, depthWrite: false, opacity: 0.5 }))
-    s.userData.age = (i / 26) * 30
     parent.add(s)
     puffs.push(s)
   }
-  return (dt: number) => {
-    for (const s of puffs) {
-      const a = (s.userData.age = (s.userData.age + dt) % 30)
-      s.position.set(x + a * 0.9 * scale, y + a * 1.6 * scale, z + Math.sin(a * 0.4) * 0.8)
+  parent.updateWorldMatrix(true, false)
+  const fire = parent.localToWorld(new T.Vector3(x, y, z))
+  const turn = parent.getWorldQuaternion(new T.Quaternion()).invert()
+  const plume = new Plume((out) => wind(fire.x, fire.y + 12, fire.z, out))
+  const drift = new T.Vector3()
+  /** `amount` thins the column, down to nothing at 0. */
+  return (dt: number, amount = 1) => {
+    plume.advance(dt)
+    for (let i = 0; i < puffs.length; i++) {
+      const s = puffs[i], a = (plume.time + (i / puffs.length) * puffLife) % puffLife
+      plume.drift(a, drift)
+      drift.y = 0
+      drift.applyQuaternion(turn)
+      s.position.set(x + drift.x, y + a * 1.6 * scale, z + drift.z + Math.sin(a * 0.4) * 0.8)
       const size = (1.2 + a * 0.45) * scale
       s.scale.set(size, size, 1)
-      ;(s.material as T.SpriteMaterial).opacity = 0.55 * (1 - a / 30)
+      s.material.opacity = 0.55 * amount * (1 - a / puffLife)
+      s.visible = amount > 0.01
     }
   }
 }
@@ -368,12 +311,17 @@ function glow(parent: T.Object3D, color: number, x: number, y: number, z: number
 }
 
 // The search site: a camp with smoke and an orange tarp, or an upturned Cub with its pilot.
-export function site(scene: T.Scene, job: Job, altitude: Altitude) {
+export function site(scene: T.Scene, job: Job, altitude: Altitude, wind: Wind, people: People, met = false) {
   const s = job.search!
   const g = new T.Group()
   g.position.set(s.x, Math.max(0, altitude(s.x, s.z)), s.z)
   scene.add(g)
-  const people: T.Object3D[] = []
+  // The party waits here until they are found; then the same people are the career's passengers.
+  let party = met ? [] : job.cargo.filter((c) => c.passenger).map((c, i) => {
+    const angle = i * 2.1, x = s.x + 1.5 * Math.cos(angle), z = s.z + 1.5 * Math.sin(angle)
+    people.add({ id: c.id, name: c.name ?? c.id, hurt: c.hurt, x, z, yaw: Math.atan2(s.x - x, s.z - z) })
+    return c.id
+  })
   let puff: ((dt: number) => void) | undefined, fire: ReturnType<typeof fires.add> | undefined
   if (s.what === 'hunters') {
     const tarp = new T.Mesh(new T.PlaneGeometry(3.6, 2.8), paint(0xff5a12, 0.8, 0.25))
@@ -387,39 +335,30 @@ export function site(scene: T.Scene, job: Job, altitude: Altitude) {
     g.add(tent)
     for (let i = 0; i < 5; i++) cylinder(g, paint(0x4a3826, 0.9), Math.cos(i) * 0.3, 0.08, Math.sin(i) * 0.3, 0.05, 0.7).rotation.z = 1.3
     fire = fires.add('camp', g.position.clone().setY(g.position.y + 0.05))
-    puff = smoke(g, 0, 0.6, 0, 1.6)
-    for (let i = 0; i < 2; i++) {
-      const f = figure(mix(job.id, i), i === 0)
-      f.position.set(1.5 * Math.cos(i * 2.1), 0, 1.5 * Math.sin(i * 2.1))
-      g.add(f)
-      people.push(f)
-    }
+    puff = smoke(g, 0, 0.6, 0, 1.6, wind)
   } else {
     const yellow = paint(0xe8b51c, 0.6),
       dark = paint(0x2a2a2a, 0.7)
     const wreck = new T.Group()
     wreck.rotation.set(0.12, 0.7, Math.PI * 0.94)
-    wreck.position.y = 0.9
+    wreck.position.set(-1.4, 0.9, 0.6) // clear of where its pilot sits
     g.add(wreck)
     block(wreck, yellow, 0, 0, 0, 0.75, 0.85, 4.8)
     block(wreck, yellow, 0, 0.55, -0.6, 9.5, 0.12, 1.6).rotation.z = 0.08
     block(wreck, yellow, 0, 0.3, 2.6, 2.4, 0.06, 0.7)
     block(wreck, dark, 0, -0.2, -2.6, 0.12, 1.6, 0.08).rotation.z = 0.6
     block(g, yellow, 5, 0.1, 3, 3.4, 0.1, 1.5).rotation.y = 0.4 // torn-off wing panel
-    const f = figure(mix(job.id), true)
-    f.position.set(2.5, 0, -1.5)
-    g.add(f)
-    people.push(f)
   }
   return {
     update(dt: number) {
       puff?.(dt)
     },
     found() {
-      for (const p of people) p.visible = false
+      party = []
     },
     dispose() {
       fire?.remove()
+      for (const id of party) people.drop(id)
       release(g)
     },
   }
@@ -520,7 +459,7 @@ export function flares(scene: T.Scene, p: Place, altitude: Altitude) {
 }
 
 // A fish camp on the bar: wall tent, drying racks red with salmon, a skiff, a smoky fire.
-export function camp(scene: T.Scene, p: Place, altitude: Altitude) {
+export function camp(scene: T.Scene, p: Place, altitude: Altitude, wind: Wind, people: People) {
   const g = new T.Group()
   const { x, z } = beside(p, 10, p.length * 0.25)
   g.position.set(x, Math.max(0, altitude(x, z)), z)
@@ -538,15 +477,18 @@ export function camp(scene: T.Scene, p: Place, altitude: Altitude) {
     for (let j = 0; j < 9; j++) block(g, paint(0xb8402a, 0.7), 4 + i * 1.6, 1.55, -1.7 + j * 0.42, 0.05, 0.6, 0.12)
   }
   block(g, paint(0x8e9ea8, 0.5), -4, 0.25, 6, 1.4, 0.5, 5.2)
-  const kid = figure(mix(p.id, 'camp'))
-  kid.position.set(2, 0, 3)
-  g.add(kid)
-  const puff = smoke(g, 1, 0.4, -4, 1.2)
-  const fire = fires.add('camp', g.localToWorld(new T.Vector3(1, 0.05, -4)), { state: steadyFire(0.7) })
+  // Joe keeps the fire.
+  g.updateMatrixWorld()
+  const hearth = g.localToWorld(new T.Vector3(1, 0.05, -4)), by = g.localToWorld(new T.Vector3(2.3, 0, -3))
+  const joe = 'camp:' + p.id
+  people.add({ id: joe, name: 'Joe Nicolai', speaker: 'joe', x: by.x, z: by.z, yaw: Math.atan2(hearth.x - by.x, hearth.z - by.z) })
+  const puff = smoke(g, 1, 0.4, -4, 1.2, wind)
+  const fire = fires.add('camp', hearth, { state: steadyFire(0.7) })
   return {
     update: (dt: number) => puff(dt),
     dispose() {
       fire.remove()
+      people.drop(joe)
       release(g)
     },
   }

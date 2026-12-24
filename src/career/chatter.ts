@@ -7,8 +7,10 @@ import { clockText, dark, daylight, hour, number } from './clock'
 import type { Work } from './economy'
 import type { Memory } from './model'
 import type { Place } from './places'
+import { recall } from './recall'
 import { int, pick, type Rng } from './rng'
 import type { From } from './scenarios'
+import { cast, homes } from './story'
 
 export interface Weather {
   windKt?: number
@@ -111,7 +113,6 @@ const gusty = (s: Sky) => s.gustKt - s.windKt >= 6
 const windy = (s: Sky) => s.windKt >= 15 || s.gustKt >= 22 || s.crossKt >= 10
 const low = (s: Sky) => s.visibilityM < 4000 || s.ceilingFt < 450 * 3.281
 const wet = (s: Sky) => s.rain + s.snow > 0.1
-const coast = /\b(cape|beach|spit|point|bay)\b/i
 const clear = (s: Sky) => s.cover < 0.45 && s.visibilityM >= 6000 && !wet(s)
 
 // How pilots say numbers on the radio: knots, ceilings in hundreds, visibility in miles.
@@ -173,10 +174,10 @@ export function chatter(r: Rng, places: readonly Place[], minutes: number, obser
   if (!base) return { speaker: 'marge', text: `${shortCall}, base. Just a radio check. You're loud and clear here.`, from: 'base', key: 'marge:check' }
   const others = places.filter((p) => !p.home)
   const lodge = places.find((p) => p.type === 'lodge')
-  const pass = places.find((p) => /\bpass\b/i.test(p.name))
+  const pass = places.find((p) => p.type === 'mountain')
   const mine = places.find((p) => p.type === 'mine')
   const any = others.length ? pick(r, others) : base
-  const bars = others.filter((p) => p.type === 'bar' && !coast.test(p.name)) // gravel bars on a river
+  const bars = others.filter((p) => p.type === 'bar') // gravel bars on a river
   const fuelled = others.filter((p) => p.fuelPrice !== null)
   const posts = others.filter((p) => p.post)
   const h = hour(minutes)
@@ -330,7 +331,7 @@ export function chatter(r: Rng, places: readonly Place[], minutes: number, obser
   if (scud) {
     const s = sky(scud), p = scud.name
     const { speaker, call } = flier(r, ['pilotA', 'pilotC'])
-    const on = scud.surface === 'water' || scud.type === 'lodge' || scud.type === 'lake' || coast.test(scud.name) ? 'water'
+    const on = scud.surface === 'water' || scud.type === 'lodge' || scud.type === 'lake' || scud.type === 'beach' ? 'water'
       : bars.includes(scud) ? 'river' : scud.y > 300 ? 'ridges' : 'treetops'
     const what = s.snow > 0.1 ? 'snow' : s.rain > 0.1 ? 'rain' : 'fog'
     topics.push({
@@ -424,24 +425,16 @@ export function chatter(r: Rng, places: readonly Place[], minutes: number, obser
     })
   }
 
-  const saved = memory.filter((m) => m.saved && m.kind !== 'story' && minutes - m.at > 600 && minutes - m.at < 4 * 1440 && !heard.has('memory-' + m.at))
-  for (const m of saved)
+  // The rescues that come to mind, the closest, freshest and gravest first.
+  const [mind, ...rest] = recall(memory, { minutes, how: 'radio', heard })
+  if (mind)
     topics.push({
       topic: 'memory',
-      weight: 3,
-      lines: () => ({
-        [m.at]: {
-          speaker: m.scenario === 'pass-antibiotics' ? 'agnes' : m.scenario === 'fish-camp-medevac' ? 'joe' : 'marge',
-          say:
-            m.scenario === 'pass-antibiotics'
-              ? 'Spruce Creek, Agnes at the clinic. Just so you know, the Evan boy is home and running around. Tell your pilot we said thank you.'
-              : m.scenario === 'fish-camp-medevac'
-                ? "Spruce Creek, Joe Nicolai. Ada's hand is healing up good. There's a box of smoked fish coming down for that pilot."
-                : `${shortCall}, base. People are still talking about what you did. Nice to hear for once.`,
-          from: 'base',
-          once: 'memory-' + m.at,
-        },
-      }),
+      weight: 1.5 * mind.score,
+      lines: () => Object.fromEntries([mind, ...rest.filter((m) => m.score > mind.score * 0.8)].map((m): [string, Line] => {
+        const role = homes[m.speaker]
+        return [String(m.memory.at), { speaker: m.speaker, say: m.text, from: m.speaker === 'dahl' || !role ? 'base' : at(cast(places)[role]), once: m.key }]
+      })),
     })
 
   // Another kind of call than the last one, with a line not said lately. Only when every kind has

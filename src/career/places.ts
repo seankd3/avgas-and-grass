@@ -1,6 +1,8 @@
-// Places come from the world's landing strips. Each strip may name its type and surface; anything
-// missing is inferred from the name so the career works with whatever list the world provides.
-export type PlaceType = 'base' | 'town' | 'village' | 'mine' | 'lodge' | 'camp' | 'bar' | 'strip' | 'lake'
+// Places come from the world's landing strips. Each strip says what kind of place it is; only a strip
+// that says nothing is guessed from its name.
+export type PlaceType =
+  | 'base' | 'town' | 'village' | 'outpost' | 'mine' | 'lodge' | 'camp' | 'homestead'
+  | 'bar' | 'beach' | 'glacier' | 'mountain' | 'strip' | 'lake'
 export type Surface = 'paved' | 'gravel' | 'dirt' | 'grass' | 'tundra' | 'sand' | 'snow' | 'rock' | 'ice' | 'water'
 
 export interface StripLike {
@@ -32,24 +34,37 @@ export interface Place {
   post: boolean
 }
 
-const typeWords: [PlaceType, RegExp][] = [
+// The one mapping from the world's words for a place (src/survey.json strip types and the settlement
+// kinds of tools/alaska/people.py) to the career's.
+const kinds: Record<string, PlaceType> = {
+  base: 'base', outpost: 'outpost', village: 'village', mine: 'mine', lodge: 'lodge',
+  sandbar: 'bar', glacier: 'glacier', mountain: 'mountain', beach: 'beach', homestead: 'homestead',
+  port: 'town', 'river town': 'village', 'arctic village': 'village', 'gold camp': 'mine',
+  town: 'town', camp: 'camp', bar: 'bar', pass: 'mountain', lake: 'lake', strip: 'strip', 'bush strip': 'strip',
+}
+export const knownType = (type: string): PlaceType | undefined => kinds[type.trim().toLowerCase()]
+
+const nameWords: [PlaceType, RegExp][] = [
   ['town', /\b(town|airport|city|field)\b/i],
   ['village', /\b(village|native|landing)\b/i],
   ['mine', /\b(mine|mining|placer|claim|diggings)\b/i],
   ['lodge', /\b(lodge|roadhouse|inn)\b/i],
-  ['camp', /\b(camp|cabin|homestead|fish)\b/i],
-  ['bar', /\b(bar|gravel|sandbar|beach)\b/i],
+  ['homestead', /\bhomestead\b/i],
+  ['camp', /\b(camp|cabin|fish)\b/i],
+  ['beach', /\b(beach|cape|spit)\b/i],
+  ['bar', /\b(bar|gravel|sandbar)\b/i],
   ['lake', /\b(lake|pond|lagoon)\b/i],
-  ['strip', /\b(strip|ridge|bench|flat|dome|knob|pass|creek)\b/i],
+  ['glacier', /\bglacier\b/i],
+  ['mountain', /\bpass\b/i],
 ]
-function placeType(text: string | undefined): PlaceType | undefined {
-  if (!text) return undefined
-  return typeWords.find(([, re]) => re.test(text))?.[0]
-}
+// A stated type is never second-guessed: one the table doesn't know is a plain strip.
+const placeType = (s: StripLike): PlaceType =>
+  s.type ? (knownType(s.type) ?? 'strip') : (nameWords.find(([, re]) => re.test(s.name))?.[0] ?? 'strip')
+
 const surfaces: Surface[] = ['paved', 'gravel', 'dirt', 'grass', 'tundra', 'sand', 'snow', 'rock', 'ice', 'water']
 const defaultSurface: Record<PlaceType, Surface> = {
-  base: 'gravel', town: 'gravel', village: 'gravel', mine: 'dirt', lodge: 'grass', camp: 'tundra',
-  bar: 'gravel', strip: 'dirt', lake: 'water',
+  base: 'gravel', town: 'gravel', village: 'gravel', outpost: 'gravel', mine: 'dirt', lodge: 'grass', camp: 'tundra', homestead: 'grass',
+  bar: 'gravel', beach: 'sand', glacier: 'ice', mountain: 'rock', strip: 'dirt', lake: 'water',
 }
 // 1997 avgas in dollars per liter: about $4 a gallon at the base, much more out in the bush.
 const fuelByType: Partial<Record<PlaceType, number>> = { base: 1.05, town: 1.12, village: 1.48, lodge: 1.72 }
@@ -59,7 +74,7 @@ export const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, 
 export function placesFrom(strips: readonly StripLike[]): Place[] {
   return strips.map((s, i) => {
     const home = i === 0
-    const type: PlaceType = home ? 'base' : (placeType(s.type) ?? placeType(s.name) ?? 'strip')
+    const type: PlaceType = home ? 'base' : placeType(s)
     const given = s.surface?.toLowerCase()
     const surface = surfaces.find((k) => given?.includes(k)) ?? defaultSurface[type]
     return {

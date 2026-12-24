@@ -15,6 +15,7 @@ import { stock } from '../../src/career/loadsheet'
 import { firstNames, generateBoard, lastNames } from '../../src/career/missions'
 import { dispatch } from '../../src/career/model'
 import { placesFrom, type Place } from '../../src/career/places'
+import { told } from '../../src/career/recall'
 import { rng } from '../../src/career/rng'
 import { routineBeats, scenarios, type Beat, type Line, type Scenario, type World } from '../../src/career/scenarios'
 import { chapters, named, scenes } from '../../src/career/story'
@@ -171,7 +172,7 @@ export function inventory(): Item[] {
         const work = allWork.slice((i * 3) % allWork.length, ((i * 3) % allWork.length) + 3)
         // Vary whether pass/mine/base are isolated so place-specific lines (pass rotor, mine lifting/cold) are all hit.
         const observe = (p: Place) =>
-          i % 4 === 0 && /\bpass\b/i.test(p.name)
+          i % 4 === 0 && p.type === 'mountain'
             ? baseObs
             : i % 4 === 1
               ? p.type === 'mine'
@@ -183,6 +184,7 @@ export function inventory(): Item[] {
     }
   }
   for (const w of Object.values(dispatch)) add('marge', w)
+  for (const list of Object.values(told)) for (const t of list) for (const w of [t.radio, t.person]) if (w) add(t.who, w)
   for (const w of weatherWords()) add('fss', w)
   for (const s of ['pilotA', 'pilotB', 'pilotC'] as const) for (const w of trafficWords()) add(s, w)
   for (const p of places) {

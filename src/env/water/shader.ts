@@ -216,13 +216,15 @@ export const fragmentShader = /* glsl */ `
     vec2 p = world.xz;
     vec2 velocity = channel.xy*discharge;
     vec4 strike;
-    float influence = plungeSite(p,strike)*(1.-lake)*(1.-tributary);
+    mat2 turned;
+    float influence = plungeSite(p,strike,turned)*(1.-lake);
     float jet = 0., impactR2 = 4.;
     vec2 radial = vec2(0.);
     if(influence>0.){
       vec2 local = strike.xy/strike.zw;
       impactR2 = dot(local,local);
-      radial = local*inversesqrt(.07+impactR2);
+      vec2 outward = local*inversesqrt(.07+impactR2);
+      radial = turned*outward;
       // Turbulent drift of tracers near the surface. The shared channel
       // remains the source of the underlying water and aircraft velocity.
       float run = max(0.,strike.y);
@@ -231,9 +233,9 @@ export const fragmentShader = /* glsl */ `
       jet = jetProfile(strike.x-shift,strike.y,strike.z);
       float flank = strike.x/(strike.z+.31*run);
       float backflow = (1.-smoothstep(.42,1.6,abs(flank)))*.82-.36;
-      vec2 traces = radial*(1.8/(1.+.46*impactR2))
+      vec2 traces = outward*(1.8/(1.+.46*impactR2))
                   + vec2(.36*turn*jet,2.65*jet+backflow);
-      velocity = mix(velocity,traces*discharge,.89*influence*smoothstep(.02,1.,depth));
+      velocity = mix(velocity,turned*traces*discharge,.89*influence*smoothstep(.02,1.,depth));
     }
     float speed = length(velocity);
     float river = mix(smoothstep(.03,.34,channel.w),1.,influence)*smoothstep(.0,.23,speed);

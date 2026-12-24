@@ -3,7 +3,7 @@ import numpy as np
 from numba import njit
 from scipy import ndimage as nd
 import rivers
-from world import noise, ramp
+from world import blur, noise, ramp
 
 
 @njit(cache=True)
@@ -75,15 +75,19 @@ def thaw_lakes(h, ready, cell, epochs, seed):
     return depth
 
 
-def settle(world, mean, swing, rain, kind, door=None, inflow=0.):
+def yield_of(mean, swing, rain):
+    """Water that runs off after plants and sun have had theirs, m/yr."""
+    loss = np.clip(.055*np.maximum(mean+swing, 0)**.9, .05, .6)
+    return np.maximum(rain-np.minimum(loss, rain*.72), .03), loss
+
+
+def settle(world, mean, swing, rain, kind, door=None, inflow=0., gates=None):
     """Fill `world.maps` with everything plants and people read."""
     h, cell, m = world.h, world.cell, world.maps
     ice = m['ice'] > 8
     surface = h+m['ice']
-    order, receiver, length, level, wet = rivers.drain(surface, 0., .35, 5)
-    summer = mean+swing
-    loss = np.clip(.055*np.maximum(summer, 0)**.9, .05, .6)  # evaporation, m/yr
-    runoff = np.maximum(rain-np.minimum(loss, rain*.72), .03)
+    order, receiver, length, level, wet = rivers.drain(surface, 0., .35, 5, gates)
+    runoff, loss = yield_of(mean, swing, rain)
     water = (runoff*cell*cell).astype('f8')
     if door is not None:
         water[door] += inflow
@@ -104,7 +108,7 @@ def settle(world, mean, swing, rain, kind, door=None, inflow=0.):
     # Rock weathers into soil, slopes shed it, valleys and wind collect it.
     till = m.get('till', np.zeros_like(h))
     silt = np.where(big, 1., 0)
-    silt = nd.gaussian_filter(silt, 6000/cell)*ramp(.09, .02, slope)
+    silt = blur(silt, 6000/cell)*ramp(.09, .02, slope)
     curve = nd.gaussian_laplace(h, 2.)/cell
     soil = np.exp(-(slope/.33)**2)*(1.1+.5*np.clip(curve*30, -1, 2))+np.minimum(till, 8)*.15+9*silt
     soil = np.clip(soil*ramp(-14, 0, mean+4), .02, 6)*(~ice)

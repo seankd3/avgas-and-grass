@@ -44,9 +44,11 @@ export function ecology(
     const trees = sim.blackSpruce + sim.whiteSpruce + sim.birch + sim.aspen + sim.balsamPoplar
     const weight = trees > 0 ? 1 / trees : 0
     const brush = suitable / Math.max(1, sim.willow + sim.alder)
+    // Wind and snow end the forest before the cold alone would.
+    const canopy = sim.canopy * (1 - smooth(440, 590, y + 90 * (noise(x / 205 + 3, z / 173) - 0.5)))
     return {
-      canopy: sim.canopy * suitable,
-      clearing: cleared ? sim.canopy * habitat : 0,
+      canopy: canopy * suitable,
+      clearing: cleared ? canopy * habitat : 0,
       high,
       burn: 1 - smooth(4, 40, sim.burnAge),
       blackSpruce: sim.blackSpruce * weight,

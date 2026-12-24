@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude, bank, localPoint, strips } from '../../land'
-import { inland, loadRegion } from '../../worldsim'
+import { inland } from '../../worldsim'
 import { Atmosphere } from '../../weather/atmosphere'
 import { groundBatch } from '../groundBatch'
 import { dressShore, lakeMargin } from './lakeMargin'
@@ -89,7 +89,6 @@ it('uses the interpolated survey lake boundary and rejects stream-only cells', a
   // Central tile, lake at (1000, 0) and channel at (1400, 0).
   tile[3 * count + 220 * 441 + 270] = 40
   tile[3 * count + 220 * 441 + 290] = 231
-  await loadRegion(async (row, col) => row === 2 && col === 2 ? tile : dry, undefined, true)
   const sample = lakeMargin(960, -64, 128)!
   expect(inland(1019, 0)).toBeGreaterThan(0)
   expect(sample(1019, 0, bank(1019, 0))?.distance).toBe(0)

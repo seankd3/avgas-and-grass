@@ -16,6 +16,8 @@ from world import axes, noise, ramp, shape_of
 CELL = 2000
 AIRY = 1-2800/3300
 SEA_CRUST = 31_500.  # crust that floats with its top at sea level
+ISLES = 3.1  # extra melt where the arc stands in open ocean
+PINCH = 3.0  # reach of one pocket of melt, km
 
 
 def trench(east):
@@ -63,13 +65,14 @@ class Crust:
 
         # The continent as assembled: an Arctic block, an interior of welded
         # old arcs and a southern belt of late arrivals, joined at sutures.
-        west = 34+22*np.sin((n-118)/29)+9*ragged+62*ramp(118, 62, n)
+        # Open sea lies along the whole west, so no range is cut by the map's edge.
+        west = 36+21*np.sin((n-118)/29)+9*ragged+108*ramp(122, 56, n)+42*ramp(172, 216, n)
         inland = np.minimum.reduce([e-west, 262+4*wander-n, self.from_trench-17+5*ragged])
         self.continent = ramp(-14, 12, inland)
         self.S = 9_000+(24_700+1_100*wander)*self.continent
         # Shallow Arctic and Bering shelves are drowned continent.
         shelf = ramp(120, 190, n)*(1-self.continent)
-        self.S += shelf*(21_300-5_500*ramp(240, 275, n))
+        self.S += shelf*(21_300-5_500*ramp(240, 275, n)-8_500*ramp(74, 44, e)*ramp(176, 206, n))
         self.north_suture = 222+6*np.sin(e/37+1)+3*wander
         self.south_suture = 92+19*np.exp(-((e-128)/46)**2)+3*wander
         arctic = ramp(-5, 5, n-self.north_suture-11)
@@ -84,6 +87,17 @@ class Crust:
         self.fold = np.zeros(self.shape)
         self.u = self.v = np.zeros(self.shape)
         self.rate = np.full(self.shape, 1e-16)
+        # Melt gathers in pockets along the arc. Each builds its own island
+        # and later its own volcano, with straits between.
+        self.hearths, at = [], self.rng.uniform(5, 9)
+        while at < 206:
+            self.hearths.append(at)
+            at += self.rng.uniform(9, 15) if at < 120 else self.rng.uniform(10, 17)
+        # Toward the mainland the pockets merge into one long peninsula.
+        self.pocket = np.max([np.exp(-((e-at)/(PINCH+6*ramp(78, 116, at)))**2) for at in self.hearths], 0)
+        # Sea floor arrives in thick and thin patches. Thick ones pile up into
+        # outer islands and thin ones leave sounds between them.
+        self.scraped = np.clip(1+.75*noise(CELL, 30, seed+9, 2), .15, 2.3)
         self._operators()
 
     def _operators(self):
@@ -169,13 +183,15 @@ class Crust:
         # Scrapings pile up behind the trench. Melt rises where the slab is
         # about 100 km down; the jammed block flattens the slab and stops it.
         pace = np.hypot(*plate)/.011
-        wedge = np.exp(-((x-25)/9)**2)*(.2+.85*ramp(58, 128, self.e))
+        wedge = np.exp(-((x-25)/9)**2)*(.2+.85*ramp(58, 128, self.e))*self.scraped
         self.arc_at = 61+16*jammed
         melt = np.exp(-((x-self.arc_at)/6.5)**2)*(1-.93*np.exp(-((self.e-150)/27)**2))*ramp(212, 170, self.e)
         basin = np.exp(-((x-45)/7.5)**2)*(1-jammed)
-        grown = pace*years*1e-3*(1.35*wedge+arc*.95*melt*(1+1.35*ramp(80, 40, self.e))-.12*basin)
+        grown = pace*years*1e-3*(1.35*wedge+arc*.95*melt*(1+ISLES*ramp(130, 96, self.e))*self.pocket-.12*basin)
         # Late on, the plate drags the outer coast down and drowns its valleys.
-        grown = grown-pace*years*1e-3*sink*np.exp(-((x-21)/12)**2)*ramp(20, 60, self.e)
+        grown = grown-pace*years*1e-3*sink*np.exp(-((x-42)/13)**2)*ramp(70, 110, self.e)
+        # The far north-west stretches and founders, so the sea closes the map.
+        grown = grown-years*1.1e-3*ramp(34, 10, self.e)*ramp(168, 196, self.n)
         self.S = np.clip(self.S+grown, 6_000, 72_000)
         # The slab hauls down the trench itself.
         return self.S-before

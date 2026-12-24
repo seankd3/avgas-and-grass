@@ -7,18 +7,15 @@ import {
   clamp,
   noise,
   random,
-  river,
   smooth,
   stripDistance,
   strips,
-  waterWidth,
 } from '../land'
 import { clearFootprint } from './alpine/footprint'
 import { driftwood, type Timber } from './driftwood'
 import { nearSupply } from '../places/settlements'
-import { barDeposit } from './water/barSurface'
 import { dressShore, lakeMargin } from './water/lakeMargin'
-import { ecology, inland } from '../worldsim'
+import { ecology, inland, runoff } from '../worldsim'
 import { dryPlant } from './flora/clearance'
 import { canopy } from './canopy'
 import { bedStone, scatterStone, talus } from './alpine/talus'
@@ -58,6 +55,13 @@ const moss: Tint = [0.044, 0.066, 0.024], sedge: Tint = [0.098, 0.072, 0.032],
   lichen: Tint = [0.108, 0.112, 0.084], feather: Tint = [0.038, 0.056, 0.024],
   peat: Tint = [0.022, 0.020, 0.016], humus: Tint = [0.046, 0.035, 0.023]
 const sides = 7
+
+// The survey marks where rivers dropped gravel and carried on. 0 for none.
+function riverBar(x: number, z: number) {
+  const bare = ecology(x, z)?.scree ?? 0
+  return bare > 0.35 && runoff(x, z)!.area > 300 ? smooth(0.35, 0.9, bare) : 0
+}
+const along = (x: number, z: number) => runoff(x, z)?.angle ?? 0
 
 export function groundBatch(left: number, top: number, size: number, pieces?: MicroPiece[]) {
   const rng = random(Math.imul(left, 49653) ^ Math.imul(top, 97441) ^ 941)
@@ -197,7 +201,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const shore = margin?.(x, z, d)
     if (!shore) {
       scatter(x, y, z, d, high)
-      if (d > 5 && d < 68 && y < 6) gravelBar(x, y, z, d)
+      gravelBar(x, y, z)
     } else {
       // Replay the original candidate so variable-size stones, talus and
       // brush keep their exact draw sequences at all subsequent sites.
@@ -323,14 +327,11 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
   for (let k = 0; k < 40; k++) {
     const x = left + beds() * size, z = top + beds() * size
     const roll = beds(), pick = beds(), count = beds(), r = beds()
-    const d = bank(x, z)
-    if (d < 2.5 || d > 22) continue
-    const y = altitude(x, z)
-    if (y < 0.08 || y > 12) continue
-    const bar = barDeposit(x, z, d)
-    const chance = bar ? 0.35 + 0.5 * bar.coarse : 0.4 * smooth(0.42, 0.72, noise(x / 9 + 3, z / 11 - 5))
+    const d = bank(x, z), bar = riverBar(x, z)
+    if (!bar && (d < 2.5 || d > 22 || altitude(x, z) > 12)) continue
+    const chance = bar ? 0.35 + 0.5 * bar : 0.4 * smooth(0.42, 0.72, noise(x / 9 + 3, z / 11 - 5))
     if (roll > chance) continue
-    const flow = Math.atan2(bank(x + 1, z) - d, d - bank(x, z + 1))
+    const flow = bar ? along(x, z) : Math.atan2(bank(x + 1, z) - d, d - bank(x, z + 1))
     const ca = Math.cos(flow), sa = Math.sin(flow)
     if (pick < (bar ? 0.45 : 0.3)) {
       // Flow sorts the long axes, but deposits spread in uneven pockets.
@@ -482,11 +483,11 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       }
     }
   }
-  function gravelBar(x: number, y: number, z: number, d: number) {
-    const bar = barDeposit(x, z, d)
+  function gravelBar(x: number, y: number, z: number) {
+    const bar = riverBar(x, z)
     if (!bar) return
-    const tangent = Math.atan2(bank(x + 1, z) - d, d - bank(x, z + 1))
-    if (bar.drift && deposits() < 0.32) {
+    const tangent = along(x, z)
+    if (deposits() < 0.02) {
       const a = tangent + (deposits() - 0.5) * 0.46
       const len = 3 + deposits() * 5, r = 0.12 + deposits() * 0.12
       const end = altitude(x + Math.cos(a) * len, z + Math.sin(a) * len)
@@ -496,9 +497,9 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
         color.multiplyScalar(0.65)
         limb(...trunk.joint(0), a + 2.4, 0.6 + deposits(), r * 0.54, 0.26, true)
       }
-    } else if (deposits() < 0.38 * bar.coarse) {
+    } else if (deposits() < 0.3 * bar) {
       // A coarse nose tails off along the flow, leaving the sand spit bare.
-      const r = 0.21 + 0.52 * bar.coarse * deposits()
+      const r = 0.21 + 0.52 * bar * deposits()
       for (let k = 0; k < 4; k++) {
         const t = k * (r + 0.3), offset = (deposits() - 0.5) * r
         scatterStone(sink, deposits, x + t * Math.cos(tangent) - offset * Math.sin(tangent),
@@ -588,26 +589,6 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
   for (const { shape, branch } of wood.splice(0)) {
     if (!branch) attached = shape.emit(sink)
     else if (attached) shape.emit(sink)
-  }
-  // The old continuous turf lip bridged hollows and cut through logs.
-  // Leave broken lenses of shingle on the receding flood line. Build
-  // these last so even the densest bank keeps its trees and driftwood.
-  for (const side of [-1, 1]) {
-    for (let v = top; v < top + size; v += 4) {
-      const z = v + 4 * noise(v, side * 47)
-      const x = river(z) + side * (waterWidth(z) + 2.4 + noise(z / 7, 54) * 5.3)
-      if (x < left || x >= left + size) continue
-      const d = bank(x, z)
-      if (d < 2 || d > 12 || noise(z / 14, side * 41) + .33 * noise(z / 4, 3) < .7) continue
-      const flow = Math.atan2(bank(x + 1, z) - d, d - bank(x, z + 1))
-      const dx = Math.cos(flow), dz = Math.sin(flow)
-      const span = .17 + .21 * beds()
-      for (let k = 0; k < 7; k++) {
-        const t = k * span * .81, lateral = (beds() - .5) * (k + 1) * .24
-        bed(k % 3 ? 'shingle' : 'cobble', x + dx * t - dz * lateral, z + dz * t + dx * lateral,
-          span * (1 - .1 * k) * (.64 + .36 * beds()), flow)
-      }
-    }
   }
   // Mid-range forest-floor and meadow grass/sedge tussock cards on a dedicated
   // post-pass RNG stream. Fades in 14..24 m and out 75..120 m in understory.ts

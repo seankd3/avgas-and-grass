@@ -1,15 +1,12 @@
 // @ts-ignore Node typings are omitted from the browser project.
 import { spawnSync } from 'node:child_process'
-// @ts-ignore Node typings are omitted from the browser project.
-import { readFile } from 'node:fs/promises'
-// @ts-ignore Node typings are omitted from the browser project.
-import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
-import { altitude, contactHeight, river, smooth, waterWidth } from '../../land'
+import { altitude, bank, contactHeight, smooth } from '../../land'
 import { seasons } from '../../wilderness/seasons'
 import { contact } from '../../wilderness/water'
-import { loadRegion, signedInland } from '../../worldsim'
+import { freshwaterKind, inland, signedInland } from '../../worldsim'
+import { lake, nearest, slope, stream as creek } from '../../../tests/spots'
 import { cells, row } from '../patch'
 import { terrainPatch } from '../perimeter'
 import { glacialRiver } from '../river'
@@ -28,26 +25,28 @@ it('extends only mixed tiles, with bounded range, hysteresis and a 64 m floor', 
   }
   p.setY(row * row - 1, 2)
   expect(mixedShore(p.array, 512)).toBe(true)
-  expect(refineShore(512, 810, 320, false, false)).toBe(true)
-  expect(refineShore(512, 920, 320, false, false)).toBe(false)
-  expect(refineShore(512, 920, 320, true, false)).toBe(true)
-  expect(refineShore(512, 0, 3000, true, false)).toBe(false)
-  expect(refineShore(128, 1200, 625, false, true)).toBe(true)
-  expect(refineShore(128, 1800, 625, true, true)).toBe(false)
-  expect(refineShore(64, 0, 0, true, true)).toBe(false)
+  expect(refineShore(512, 810, 320, false)).toBe(true)
+  expect(refineShore(512, 920, 320, false)).toBe(false)
+  expect(refineShore(512, 920, 320, true)).toBe(true)
+  expect(refineShore(512, 0, 3000, true)).toBe(false)
+  expect(refineShore(128, 60, 100, false)).toBe(true)
+  expect(refineShore(128, 1800, 625, true)).toBe(false)
+  expect(refineShore(64, 0, 0, true)).toBe(false)
   tile.dispose()
 })
 
 it('shares rim samples across levels and uses the collision bed for signed depth', () => {
-  const x = Math.floor((river(0) + waterWidth(0)) / 256) * 256
-  const coarse = terrainPatch(x, -256, 256)
+  // The tile edge nearest home that a beach crosses.
+  const shore = nearest((u, v) => v % 256 === 0 && bank(u, v) < -20 && bank(u + 60, v) > 20, 32)
+  const x = Math.floor(shore.x / 256) * 256, z = shore.z
+  const coarse = terrainPatch(x, z - 256, 256)
   const edge = coarse.attributes.position
   let wet = 0, dry = 0
   for (const start of [x, x + 128]) {
-    const fine = terrainPatch(start, 0, 128)
+    const fine = terrainPatch(start, z, 128)
     const p = fine.attributes.position
     for (let i = 0; i <= cells; i++) {
-      expect(p.getY(i)).toBe(Math.fround(contactHeight(p.getX(i), 0)))
+      expect(p.getY(i)).toBe(Math.fround(contactHeight(p.getX(i), z)))
       if (i % 2 === 0) {
         const j = cells * row + (start - x) / 16 + i / 2
         expect(p.getY(i)).toBe(edge.getY(j))
@@ -145,37 +144,27 @@ it('cannot emit an unlit bed sample before weather and tone mapping at twilight'
   expect(gravelFn).toContain('textureGrad(')
 })
 
-it('refines raised freshwater tributaries whose terrain stays above sea level', async () => {
-  await loadRegion(async (r, c) =>
-    gunzipSync(await readFile(`public/worldsim/${r}-${c}.bin`)), undefined, true)
-  const tile = terrainPatch(8192, -6272, 128)
-  const p = tile.attributes.position
-  let minY = Infinity, minDepth = Infinity, maxDepth = -Infinity
-  for (let i = 0; i < row * row; i++) {
-    minY = Math.min(minY, p.getY(i))
-    const d = signedInland(p.getX(i), p.getZ(i))
-    minDepth = Math.min(minDepth, d)
-    maxDepth = Math.max(maxDepth, d)
-  }
-  expect(minY).toBeGreaterThan(200)
-  expect(minDepth).toBeLessThan(0)
-  expect(maxDepth).toBeGreaterThan(0)
+it('refines raised streams whose terrain stays above sea level, and leaves dry slopes alone', () => {
+  const at = nearest((x, z) => freshwaterKind(x, z) === 'stream' && inland(x, z) > .5 && altitude(x, z) > 60)
+  const x = Math.floor(at.x / 128) * 128, z = Math.floor(at.z / 128) * 128
+  const tile = terrainPatch(x, z, 128), p = tile.attributes.position
+  let wet = 0, dry = 0
+  for (let i = 0; i < row * row; i++) signedInland(p.getX(i), p.getZ(i)) > 0 ? wet++ : dry++
+  expect(wet).toBeGreaterThan(0)
+  expect(dry).toBeGreaterThan(0)
   const water = channelGeometry(tile, altitude)
   expect(water).toBeDefined()
   expect(mixedShore(p.array, 128)).toBe(true)
   water?.dispose()
   tile.dispose()
-  // Purely dry high-elevation ridge remains unrefined.
-  const dry = terrainPatch(8192, -6272, 128)
-  const dp = dry.attributes.position
-  for (let i = 0; i < dp.count; i++) dp.setXYZ(i, -12000 + (i % row) * 8, 400, -12000 + Math.floor(i / row) * 8)
+  const ridge = slope(.4, 2, 300)
+  const high = terrainPatch(ridge.x, ridge.z, 128), dp = high.attributes.position
+  for (let i = 0; i < dp.count; i++) dp.setXYZ(i, ridge.x + (i % row) * .5, 400, ridge.z + Math.floor(i / row) * .5)
   expect(mixedShore(dp.array, 128)).toBe(false)
-  dry.dispose()
+  high.dispose()
 })
 
-it('stitches raised freshwater edges across fine/coarse LOD boundaries and restores on split', async () => {
-  await loadRegion(async (r, c) =>
-    gunzipSync(await readFile(`public/worldsim/${r}-${c}.bin`)), undefined, true)
+it('stitches raised freshwater edges across fine/coarse LOD boundaries and holds when the view moves in', async () => {
   const { stream } = await vi.importActual<typeof import('../tiles')>('../tiles')
   const scene = new T.Scene()
   const field = new T.Texture()
@@ -196,113 +185,31 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and resto
   }
   const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
   try {
-    // From here the tiles west of x = 5120 refine to 64 m while those east stay at 128 m.
-    const far = new T.Vector3(4455, 813, -14780)
-    settle(far)
-  const waterMesh = scene.children.find(
-    (o): o is T.Mesh => o instanceof T.Mesh && o.geometry.hasAttribute('flow'),
-  )!
-  expect(waterMesh).toBeDefined()
-
-  const readVisibleAt = (tx: number, tz: number) => {
-    const pos = waterMesh.geometry.getAttribute('position')
-    const flow = waterMesh.geometry.getAttribute('flow')
-    const lane = waterMesh.geometry.getAttribute('lane')
-    const idx = waterMesh.geometry.getIndex()!
-    const count = waterMesh.geometry.drawRange.count
-    const seen = new Set<number>()
-    const hits: { y: number; d: number; t: number }[] = []
-    for (let k = 0; k < count; k++) {
-      const v = idx.getX(k)
-      if (seen.has(v)) continue
-      seen.add(v)
-      if (flow.getW(v) < 0) continue
-      if (Math.abs(pos.getX(v) - tx) < 1e-3 && Math.abs(pos.getZ(v) - tz) < 1e-3) {
-        const lx = lane.getX(v)
-        hits.push({ y: pos.getY(v), d: flow.getZ(v), t: lx >= 999.5 ? Math.max(0, Math.min(1, lx - 1000)) : 0 })
+    const at = creek(1000)
+    for (const [away, height] of [[900, 700], [300, 200]]) {
+      settle(new T.Vector3(at.x + away, altitude(at.x + away, at.z) + height, at.z))
+      const mesh = scene.children.find((o): o is T.Mesh => o instanceof T.Mesh && o.geometry.hasAttribute('flow'))!
+      const { position, flow, lane } = mesh.geometry.attributes, index = mesh.geometry.getIndex()!
+      const seen = new Set<number>(), met = new Map<string, number>()
+      let shared = 0
+      for (let k = 0; k < mesh.geometry.drawRange.count; k++) {
+        const v = index.getX(k)
+        // Raised water only. The sea is flat everywhere.
+        if (seen.has(v) || flow.getW(v) < 0 || lane.getX(v) < 999.5) continue
+        seen.add(v)
+        const key = position.getX(v).toFixed(2) + ',' + position.getZ(v).toFixed(2)
+        const other = met.get(key)
+        if (other === undefined) {
+          met.set(key, v)
+          continue
+        }
+        shared++
+        // Tiles of any size that meet at a point agree on the water there.
+        if (Math.abs(position.getY(v) - position.getY(other)) > 1e-3 || Math.abs(flow.getZ(v) - flow.getZ(other)) > 1e-3)
+          throw Error(`Water parts at ${key}: ${position.getY(v)} and ${position.getY(other)}`)
       }
+      expect(shared).toBeGreaterThan(20)
     }
-    return hits
-  }
-
-  const prev = readVisibleAt(5120, -14696)
-  const next = readVisibleAt(5120, -14688)
-  const mid = readVisibleAt(5120, -14692)
-  expect(prev.length).toBeGreaterThanOrEqual(2)
-  expect(next.length).toBeGreaterThanOrEqual(2)
-  // Only the refined western 64 m tile has a vertex at the odd edge coordinate (5120, -14692).
-  expect(mid.length).toBe(1)
-  const coarseY = 0.5 * (prev[0].y + next[0].y)
-  const coarseD = 0.5 * (prev[0].d + next[0].d)
-  expect(Math.abs(mid[0].y - coarseY)).toBeLessThan(1e-3)
-  expect(Math.abs(mid[0].d - coarseD)).toBeLessThan(1e-3)
-
-    // 64 m / 128 m seam: when stitching raises a dry perimeter vertex wet, both adjoining fine triangles exist.
-    const pos = waterMesh.geometry.getAttribute('position')
-    const flow = waterMesh.geometry.getAttribute('flow')
-    const idx = waterMesh.geometry.getIndex()!
-    const drawCount = waterMesh.geometry.drawRange.count
-    let touchingFineTris = 0
-    for (let k = 0; k < drawCount; k += 3) {
-      const a = idx.getX(k), b = idx.getX(k + 1), c = idx.getX(k + 2)
-      if (flow.getW(a) < 0) continue
-      const verts = [a, b, c]
-      const hitsTarget = verts.some(
-        (v) => Math.abs(pos.getX(v) - 5120) < 1e-3 && Math.abs(pos.getZ(v) - -14516) < 1e-3,
-      )
-      if (!hitsTarget) continue
-      const xs = verts.map((v) => pos.getX(v))
-      if (Math.min(...xs) < 5120) touchingFineTris++
-    }
-    const stitched = readVisibleAt(5120, -14516)
-    expect(signedInland(5120, -14516)).toBeLessThan(0)
-    expect(stitched.length).toBe(1)
-    expect(stitched[0].d).toBeGreaterThan(0)
-    expect(touchingFineTris).toBeGreaterThanOrEqual(2)
-
-    // Tiles of different sizes sharing a corner must agree symmetrically.
-    const sharedCorner = readVisibleAt(4736, -14720)
-    expect(sharedCorner.length).toBeGreaterThanOrEqual(2)
-    for (let i = 1; i < sharedCorner.length; i++) {
-      expect(Math.abs(sharedCorner[i].y - sharedCorner[0].y)).toBeLessThan(1e-3)
-      expect(Math.abs(sharedCorner[i].d - sharedCorner[0].d)).toBeLessThan(1e-3)
-    }
-
-    // Moving closer splits the eastern 128 m tile too; both 64 m sides restore native gully height.
-    const near = new T.Vector3(5120, 800, -14692)
-    settle(near)
-    const nativeD = signedInland(5120, -14692)
-    const nativeY = Math.fround(Math.fround(altitude(5120, -14692)) + nativeD)
-    const restored = readVisibleAt(5120, -14692)
-    expect(restored.length).toBe(2)
-    for (const h of restored) {
-      expect(Math.abs(h.y - nativeY)).toBeLessThan(1e-3)
-      expect(Math.abs(h.d - nativeD)).toBeLessThan(1e-3)
-    }
-
-    // 128 m / 256 m seam: aligned vertices adopt coarse depth filtering so shared edges stay continuous.
-    const ridgeCam = new T.Vector3(2760, 622, 7340)
-    settle(ridgeCam)
-    const edgeA = readVisibleAt(3584, 7376)
-    const edgeB = readVisibleAt(3584, 7392)
-    const edgeMid = readVisibleAt(3584, 7384)
-    expect(edgeA.length).toBeGreaterThanOrEqual(2)
-    expect(edgeB.length).toBeGreaterThanOrEqual(2)
-    expect(Math.abs(edgeA[0].y - edgeA[1].y)).toBeLessThan(1e-3)
-    expect(Math.abs(edgeB[0].y - edgeB[1].y)).toBeLessThan(1e-3)
-    expect(edgeMid.length).toBe(1)
-    expect(Math.abs(edgeMid[0].y - 0.5 * (edgeA[0].y + edgeB[0].y))).toBeLessThan(1e-3)
-
-    // 32 m / 64 m creek seam: tributary shading weight must stitch alongside height and depth.
-    const creekCam = new T.Vector3(4880, 913, -14780)
-    settle(creekCam)
-    const creekA = readVisibleAt(5056, -14604)
-    const creekB = readVisibleAt(5056, -14600)
-    const creekMid = readVisibleAt(5056, -14602)
-    expect(creekA.length).toBeGreaterThanOrEqual(2)
-    expect(creekB.length).toBeGreaterThanOrEqual(2)
-    expect(creekMid.length).toBe(1)
-    expect(Math.abs(creekMid[0].t - 0.5 * (creekA[0].t + creekB[0].t))).toBeLessThan(1e-3)
   } finally {
     clock.mockRestore()
     mat.dispose()
@@ -349,31 +256,24 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     }
   })
 
-it('keeps the muskeg diagonal level through dry-corner cells and feathers only the wet channel', async () => {
-  await loadRegion(async (r, c) =>
-    gunzipSync(await readFile(`public/worldsim/${r}-${c}.bin`)), undefined, true)
-  // Four successive 20 m diagonal links across a level basin.
-  for (let x = -2380; x <= -2300; x++) {
-    const z = x - 1020
-    expect(signedInland(x, z)).toBeGreaterThan(.2)
-    expect(contactHeight(x, z)).toBeCloseTo(312.1, 4)
+it('keeps every lake level and every stream continuous from cell to cell', () => {
+  const still = lake()
+  const level = altitude(still.x, still.z) + inland(still.x, still.z)
+  for (let k = -30; k <= 30; k++) {
+    const x = still.x + k, z = still.z + k / 2
+    if (freshwaterKind(x, z) === 'lake' && inland(x, z) > .3) expect(altitude(x, z) + inland(x, z)).toBeCloseTo(level, 1)
   }
-  for (const size of [64, 128]) {
-    const tile = terrainPatch(-2432, -3456, size)
-    const water = channelGeometry(tile, altitude)!
-    const { position, flow } = water.attributes
-    let wet = 0
-    for (let i = 0; i < position.count; i++) {
-      const x = position.getX(i), z = position.getZ(i)
-      if (x < -2380 || x > -2300 || Math.abs(z - x + 1020) > 8 || flow.getZ(i) < .14) continue
-      expect(flow.getW(i)).toBeGreaterThan(0)
-      expect(position.getY(i)).toBeCloseTo(312.1, 3)
-      wet++
-    }
-    expect(wet).toBeGreaterThan(6)
-    tile.dispose()
-    water.dispose()
+  const { x, z } = creek()
+  for (let k = -400; k < 400; k++) {
+    const u = x + k * .5, v = z + k * .3
+    // Half a millimetre on, neither the bed nor the water may jump.
+    expect(Math.abs(signedInland(u, v) - signedInland(u + 5e-4, v))).toBeLessThan(.02)
+    expect(Math.abs(contactHeight(u, v) - contactHeight(u + 5e-4, v))).toBeLessThan(.05)
   }
+  expect(contact(still.x, still.z, { name: 'winter', ...seasons.winter }).height).toBeCloseTo(level, 4)
+})
+
+it('feathers the edge of a creek', () => {
   const body = fragmentShader.match(/float creekCoverage\([^)]*\)\{([^}]+)\}/)![1]
   const coverage = new Function('smoothstep', 'depth', 'depthPixel', body)
   expect(coverage(smooth, -.1, .1)).toBe(0)
@@ -381,49 +281,4 @@ it('keeps the muskeg diagonal level through dry-corner cells and feathers only t
   expect(coverage(smooth, .1, .1)).toBeGreaterThan(0)
   expect(coverage(smooth, .1, .1)).toBeLessThan(.4)
   expect(coverage(smooth, .33, .05)).toBe(1)
-  // Mixed lake/stream outlet must preserve lake-level reconstruction so winter contact matches ice.
-  const outletX = -12332, outletZ = -19873
-  const outletY = altitude(outletX, outletZ) + signedInland(outletX, outletZ)
-  expect(contact(outletX, outletZ, { name: 'winter', ...seasons.winter }).height).toBeCloseTo(outletY, 4)
-  const outletTile = terrainPatch(Math.floor(outletX / 32) * 32, Math.floor(outletZ / 32) * 32, 32)
-  const outletWater = channelGeometry(outletTile, altitude)!
-  const op = outletWater.attributes.position
-  const { flow: outletFlow, response } = outletWater.attributes
-  let ySouth = NaN, yNorth = NaN, lakeSamples = 0
-  for (let i = 0; i < op.count; i++) {
-    // Mixed outlet cells can have a stream as their nearest runoff node.
-    // The lake side still receives only wind, even outside winter.
-    if (response.getX(i) < 0 && outletFlow.getZ(i) > 0) {
-      expect(outletFlow.getX(i) ** 2 + outletFlow.getY(i) ** 2).toBe(0)
-      expect(outletFlow.getW(i)).toBe(0)
-      lakeSamples++
-    }
-    if (Math.abs(op.getX(i) - outletX) > 1e-3) continue
-    if (Math.abs(op.getZ(i) - (outletZ - 1)) < 1e-3) yNorth = op.getY(i)
-    if (Math.abs(op.getZ(i) - (outletZ + 1)) < 1e-3) ySouth = op.getY(i)
-  }
-  expect(lakeSamples).toBeGreaterThan(0)
-  expect(0.5 * (yNorth + ySouth)).toBeCloseTo(outletY, 3)
-  expect(outletY).toBeCloseTo(1525.042, 3)
-  outletTile.dispose()
-  outletWater.dispose()
-  // Adjacent stream boundary north of that mixed lake cell must stay continuous with no jump.
-  const streamX = -12324, streamZ = -19881
-  const streamY = contact(streamX, streamZ, { name: 'winter', ...seasons.winter }).height
-  const streamTile = terrainPatch(Math.floor(streamX / 32) * 32, Math.floor(streamZ / 32) * 32, 32)
-  const streamWater = channelGeometry(streamTile, altitude)!
-  const sp = streamWater.attributes.position
-  let syNorth = NaN, sySouth = NaN
-  for (let i = 0; i < sp.count; i++) {
-    if (Math.abs(sp.getX(i) - streamX) > 1e-3) continue
-    if (Math.abs(sp.getZ(i) - (streamZ - 1)) < 1e-3) syNorth = sp.getY(i)
-    if (Math.abs(sp.getZ(i) - (streamZ + 1)) < 1e-3) sySouth = sp.getY(i)
-  }
-  expect(0.5 * (syNorth + sySouth)).toBeCloseTo(streamY, 3)
-  expect(streamY).toBeCloseTo(1527.3, 2)
-  // Bed elevation and signed depth must stay continuous across the shared z = -19880 cell edge.
-  expect(Math.abs(altitude(streamX, -19880 - 1e-4) - altitude(streamX, -19880 + 1e-4))).toBeLessThan(1e-3)
-  expect(Math.abs(signedInland(streamX, -19880 - 1e-4) - signedInland(streamX, -19880 + 1e-4))).toBeLessThan(1e-3)
-  streamTile.dispose()
-  streamWater.dispose()
 })

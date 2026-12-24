@@ -19,23 +19,55 @@ warm, how wet, how strong the rock.
 The steps feed one another. Mountains steer the storms, storms feed the rivers
 and glaciers, erosion unloads the crust and the crust rises in reply.
 
+## Four scales
+
+| Scale | Where | What it adds |
+| --- | --- | --- |
+| 800 m to 200 m | `bake.py`, the whole map | Plates, ranges, big rivers, ice sheets, coasts, islands, forests |
+| 100 m to 10 m | `close.py`, 44 km around home | Ravines, cliffs, cirques, hanging valleys, tarns |
+| 10 m to the game | `field.py` | Runways, river beds, bars, waterfalls, plants |
+| 25 cm | `src/env/close`, in the game | Joints, rubble, rills, tussocks, cobbles |
+
+The last scale cannot be stored. The square around home alone would be 31
+billion points. The game works it out as the player approaches, on the real
+slope, and every random choice is tied to a place, so the same ground comes out
+each time.
+
 ## Run it
 
 ```sh
 pip install numpy scipy numba torch pillow
 python tools/alaska/bake.py --out artifacts/alaska/run --seed 7
+python tools/alaska/close.py artifacts/alaska/run/today.pkl artifacts/alaska/run/near.pkl --at EAST NORTH
+python tools/alaska/field.py artifacts/alaska/run/today.pkl artifacts/alaska/run/near.pkl
 ```
 
-The rough map takes about fifteen minutes on eight cores and needs no graphics
-card. Each stage is saved, so `--start ice1` or `--start today` picks up from
-there. The grid sharpens as time gets shorter: 800 m while the plates move,
-400 m for the last three million years and `--fine` (200 m) from the third ice
-age on.
+On eight cores the whole map takes about ten minutes, the close-up about
+fifteen and the hand-over about five. None of it needs a graphics card. Each
+stage of the map is saved, so `--start ice1` or `--start today` picks up from
+there. EAST and NORTH are kilometres from the south-west corner.
+
+`field.py` writes `public/worldsim` and `src/survey.json`. Keep the two
+together. Home always lies at the origin of the game. The other nine fields go
+wherever the land suits them: the lodge beside a lake, the mine on granite, the
+glacier strip on ice.
 
 `python tools/alaska/check.py` tests the physics on small made-up lands.
 
 `picture.py` has `relief` (a plain map), `aerial` (from space) and `view` (from
 a cockpit).
+
+## What the game loads
+
+| File | Holds |
+| --- | --- |
+| `0-0.bin` to `4-4.bin` | 8.8 km squares. At 10 m: height of ground or water in decimetres, low and high byte, differenced along rows, then water. At 20 m: runoff, glacier, distance to the sea (two bytes) and nine planes of plants |
+| `surface.bin` | At 20 m, gravel and snow, for the ground's colour |
+| `chart.bin` | The whole map at 200 m: height, lakes, forest and ice |
+
+Water is 0 on dry ground, 1 to 220 for a lake's depth in decimetres, 221 to 254
+for a river's and 255 for the sea. Runoff holds the direction of flow in three
+bits and the size of the catchment in five.
 
 ## Sources
 

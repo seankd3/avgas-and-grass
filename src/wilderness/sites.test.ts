@@ -1,11 +1,8 @@
-// @ts-ignore Node typings are omitted from the browser project.
-import { readFile } from 'node:fs/promises'
-// @ts-ignore Node typings are omitted from the browser project.
-import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { altitude, approach, bank, stakedStrip, stripDistance, strips, tidalLake } from '../land'
-import { freshwaterKind, inland, loadRegion } from '../worldsim'
+import { describe, expect, it, vi } from 'vitest'
+import { altitude, approach, bank, stakedStrip, stripDistance, strips } from '../land'
+import { freshwaterKind, inland } from '../worldsim'
+import { lake as lakeSpot } from '../../tests/spots'
 import { terrainPatch } from '../env/perimeter'
 import { channelGeometry } from '../env/water/channel'
 import { plant, size } from '../env/plant'
@@ -50,17 +47,8 @@ function validate() {
   }
 }
 
-it('keeps the analytic valley playable when survey tiles are disabled', () => {
-  validate()
-  const lake = generateSites()[1]
-  expect(contact(lake.x, lake.z, seasonModifiers('winter'))).toMatchObject({ bed: 0, top: 0, ice: true })
-})
-
 describe('surveyed valley', () => {
-  beforeAll(async () => {
-    await loadRegion(async (r, c) => gunzipSync(await readFile('public/worldsim/' + r + '-' + c + '.bin')))
-  })
-  it('samples the shipped terrain, leaving room for the overgrown strip and spruce clearing', () => {
+    it('samples the shipped terrain, leaving room for the overgrown strip and spruce clearing', () => {
     validate()
     const sites = generateSites()
     console.table(sites.map(({ kind, x, y, z }) => ({ kind, x, y, z, depth: inland(x, z) })))
@@ -120,21 +108,7 @@ describe('surveyed valley', () => {
     expect(discoveryNear(sites, [], shore, winterSeason)?.found).toBeUndefined()
     expect(discoveryNear(sites, [], { x: lake.x + 80, z: lake.z }, winterSeason)).toBeUndefined()
 
-    // Spring must not raise a +0.85 m water ring around tidal Loon Lake's dry bank,
-    // while flowing headwater creeks keep river classification and full spring flood response.
-    const spring = seasonModifiers('spring-breakup')
-    expect(contact(-8920, -1174, spring).top).toBeLessThanOrEqual(0.05)
-    expect(contact(-8920, -1172, spring).top - contact(-8920, -1172, spring).bed).toBe(0)
-    for (const [cx, cz] of [
-      [1344, -18014],
-      [-7870, -16054],
-    ]) {
-      expect(tidalLake(cx, cz)).toBe(false)
-      expect(contact(cx, cz, spring).top).toBeCloseTo(0.85, 2)
-      expect(contact(cx, cz, winterSeason).ice).toBe(false)
-    }
-
-    // Thawing under a standing pilot over flat deep Loon Lake with gravity and 60 Hz Rapier
+    // Thawing under a standing pilot over a flat deep lake with gravity and 60 Hz Rapier
     // stepping must keep eyes cleanly above water and allow swimming in all four directions.
     let season = winterSeason
     const hull = new T.Group()
@@ -151,11 +125,12 @@ describe('surveyed valley', () => {
           phys.step(dt)
         }
       }
-      phys.place(new T.Vector3(-8920, 0, -4650))
+      const deep = lakeSpot(1.8), level = altitude(deep.x, deep.z) + inland(deep.x, deep.z)
+      phys.place(new T.Vector3(deep.x, level, deep.z))
       season = baseline
       stepGravity(0, 0, 120)
       const eyes = phys.feet.y + phys.height - body.eye
-      expect(eyes).toBeGreaterThan(0.35)
+      expect(eyes - level).toBeGreaterThan(0.35)
       for (const [dx, dz] of [
         [2.5, 0],
         [-2.5, 0],
@@ -165,34 +140,27 @@ describe('surveyed valley', () => {
         const sx = phys.feet.x, sz = phys.feet.z
         stepGravity(dx, dz, 30)
         expect(Math.hypot(phys.feet.x - sx, phys.feet.z - sz)).toBeGreaterThan(0.5)
-        expect(phys.feet.y + phys.height - body.eye).toBeGreaterThan(0.35)
+        expect(phys.feet.y + phys.height - body.eye - level).toBeGreaterThan(0.35)
       }
       // Crouched pilot thawed over deep lake must also keep eyes cleanly above water.
       expect(phys.resize(body.crouching)).toBe(true)
       stepGravity(0, 0, 120)
-      expect(phys.feet.y + phys.height - body.eye).toBeGreaterThan(0.35)
+      expect(phys.feet.y + phys.height - body.eye - level).toBeGreaterThan(0.35)
       expect(phys.resize(body.standing)).toBe(true)
 
-      // Exposed autumn low-water gravel around cutbank must remain walkable.
-      season = seasonModifiers('autumn', true)
-      phys.place(new T.Vector3(-77, altitude(-77, 6160), 6160))
-      stepGravity(-2.5, 0, 120)
-      expect(phys.feet.x).toBeLessThan(-80)
-
-      // Winter Loon Lake shore crossing around x=-8920 (z=-1170 dry -> z=-1180 ice and back).
+      // Walk out onto the winter ice and back to the bank.
       season = winterSeason
-      phys.place(new T.Vector3(-8920, altitude(-8920, -1165), -1165))
-      const south = new T.Vector3(0, 0, -0.15)
-      for (let i = 0; i < 140; i++) phys.move(south)
-      expect(phys.feet.z).toBeLessThan(-1178)
-      const north = new T.Vector3(0, 0, 0.15)
-      for (let i = 0; i < 140; i++) phys.move(north)
-      expect(phys.feet.z).toBeGreaterThan(-1168)
+      const step = new T.Vector3(lake.x - shore.x, 0, lake.z - shore.z).setLength(0.15)
+      phys.place(new T.Vector3(shore.x, altitude(shore.x, shore.z), shore.z))
+      for (let i = 0; i < 80; i++) phys.move(step)
+      expect(contact(phys.feet.x, phys.feet.z, winterSeason).ice).toBe(true)
+      for (let i = 0; i < 90; i++) phys.move(step.clone().negate())
+      expect(Math.hypot(phys.feet.x - shore.x, phys.feet.z - shore.z)).toBeLessThan(4)
     } finally {
       phys.dispose()
     }
 
-    // Wheel FX on winter Loon Lake must not emit water drops, and elevated lake tracks sit on ice.
+    // Wheel FX on a winter lake must not emit water drops, and elevated lake tracks sit on ice.
     const scene = new T.Scene(), root = new T.Group(), air = new Atmosphere()
     const left = new T.Object3D(), right = new T.Object3D()
     left.name = 'Left axle'
@@ -204,7 +172,7 @@ describe('surveyed valley', () => {
     const fx = createEffects(scene, root, air)
     const winter = seasonModifiers('winter')
     const p = new Plane(() => winter)
-    p.place(-8920, -4650, 0)
+    p.place(lake.x, lake.z, 0)
     p.vx = 0; p.vz = -10
     for (let i = 0; i < 20; i++) p.tick(neutral)
     root.position.set(p.x, p.y, p.z)
@@ -226,7 +194,7 @@ describe('surveyed valley', () => {
       }
     }
     expect(waterDrops).toBe(0)
-    // On the elevated frozen lake (~749.4 m over 746 m bed), ice contact elevation sits at lake surface.
+    // On the elevated frozen lake , ice contact elevation sits at lake surface.
     expect(contact(lake.x, lake.z, winter).bed).toBeCloseTo(lake.y + inland(lake.x, lake.z), 2)
     fx.dispose()
   })

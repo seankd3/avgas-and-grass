@@ -1,4 +1,5 @@
 import * as T from 'three'
+import survey from '../survey.json'
 import { worldReady } from '../land'
 import { landscape } from '../world'
 import { contact } from '../wilderness/water'
@@ -30,7 +31,7 @@ export async function valley(renderer: T.WebGLRenderer, model: T.Group) {
     scene,
     launch(lake: boolean): Field {
       return {
-        ...(lake ? { x: -8920, z: -4650 } : { x: 0, z: 0 }),
+        ...(lake ? survey.sites.lake : { x: 0, z: 0 }),
         obstacles: world.obstacles,
         sample: contact,
       }

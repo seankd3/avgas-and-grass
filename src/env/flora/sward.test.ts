@@ -1,13 +1,8 @@
-// @ts-ignore Node typings are omitted from the browser project.
-import { readFile } from 'node:fs/promises'
-// @ts-ignore Node typings are omitted from the browser project.
-import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude, apron, bank, runway, stakedStrip, strips } from '../../land'
 import { Atmosphere } from '../../weather/atmosphere'
 import { baseline, seasonModifiers } from '../../wilderness/seasons'
-import { loadRegion } from '../../worldsim'
 import { weather } from '../weather'
 import { sward } from './sward'
 
@@ -147,7 +142,6 @@ it('keeps a bounded wind-blown meadow planted across plot eviction, altitude and
 })
 
 it('keeps the middle layer planted across a walking step within the previous survey budgets', async () => {
-  await loadRegion(async (r, c) => gunzipSync(await readFile(`public/worldsim/${r}-${c}.bin`)))
   const scene = new T.Scene(), shade = new T.Texture()
   const update = sward(scene, shade, new Atmosphere())
   const near = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>

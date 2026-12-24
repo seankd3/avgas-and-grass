@@ -686,8 +686,8 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
         mesh.count = lo
         mesh.visible = lo > 0
       }
-      // Close 3D trees (<=54 m, y <=425) and ground cover (<=33 m, y <=575) are strictly empty above 610 m.
-      if (camera.y > 610) {
+      // Close 3D trees (<=54 m, y <=600) and ground cover (<=33 m, y <=600) are strictly empty above 660 m.
+      if (camera.y > 660) {
         for (let i = 0; i < dynamic.length; i++) {
           const mesh = dynamic[i]
           if (mesh.visible) {

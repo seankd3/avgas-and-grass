@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { altitude, localPoint, random, strips } from '../land'
+import { inland } from '../worldsim'
 import type { Obstacle } from '../world'
 import { cabin, drums, leanTo, sign, type Flue } from './buildings'
 import { fuelLoad, ground, woodpile, tarp, fishingNet } from './gear'
@@ -201,17 +202,18 @@ export function lodge(shell: Yard, near: Yard, smoke: Flue[]) {
     near.box(timber, -27.09, 1.54, 5 * k, 0.164, 0.12, 6.23)
     shell.solid(-28.31, k * 5, 2.61, 1.56, 6.7)
   }
-  // Locate the actual lake edge at sea level, independent of runway elevation.
-  let shore = 0
+  // Walk out to the lake, whatever height it stands at.
+  let shore = 0, level = 0
   for (let x = 50; x < 430; x++) {
     const p = localPoint(shell.s, x, 0)
-    if (altitude(p.x, p.z) <= 0) {
-      shore = x
-      break
-    }
+    const bed = altitude(p.x, p.z), depth = bed > 0 ? inland(p.x, p.z) : -bed
+    if (depth <= 0.3) continue
+    shore = x
+    level = bed + depth
+    break
   }
   if (!shore) return
-  const y = 0.55 - shell.s.y
+  const y = level + 0.55 - shell.s.y
   shell.box(timber, shore + 11, y, 0, 31, 0.29, 2.93, f.boards)
   shell.solid(shore + 11, 0, 31, 0.32, 2.93, y - 0.16)
   for (let i = 0; i < 3; i++) {

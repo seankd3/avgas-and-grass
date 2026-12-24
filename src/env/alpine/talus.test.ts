@@ -1,11 +1,7 @@
-// @ts-ignore Node typings are omitted from the browser project.
-import { readFile } from 'node:fs/promises'
-// @ts-ignore Node typings are omitted from the browser project.
-import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude, bank, random, stripDistance, strips } from '../../land'
-import { inland, loadRegion } from '../../worldsim'
+import { inland } from '../../worldsim'
 import { groundBatch } from '../groundBatch'
 import { block, tone, type Stone } from './talus'
 
@@ -91,9 +87,6 @@ it('preserves baseline brush placement across non-talus valley plots', () => {
 })
 
 it('keeps foreground boulders and satellite cobbles dry and buried on simulated-world slopes and shorelines', async () => {
-  await loadRegion(async (r, c) =>
-    gunzipSync(await readFile(`public/worldsim/${r}-${c}.bin`)),
-  )
   // Plot (10752, -7040): shoreline prop footprints must stay clear of inland water.
   const shorePlot = groundBatch(10752, -7040, 128)!
   const sp = shorePlot.getAttribute('position')

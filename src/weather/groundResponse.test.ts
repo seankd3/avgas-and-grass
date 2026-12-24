@@ -252,7 +252,7 @@ it('bounds terrain texture reads against b113962', ({ skip }) => {
     void main(){
       uint i = gl_GlobalInvocationID.x;
       vec4 diffuseColor = vec4(1.);
-      vec4 land = vec4(100.,100.,0.,0.), strip = vec4(0.), species = vec4(0.), braid = vec4(0.);
+      vec4 land = vec4(100.,100.,0.,0.), strip = vec4(0.), species = vec4(0.);
       vec3 ground, up, vViewPosition;
       ${cases.map(([height, normal, distance, boundary], i) =>
         `if(i==${i}u){ ground=vec3(0.,${height}.,0.); up=vec3(${normal}); vViewPosition=vec3(0.,0.,${distance}.); land.y=${boundary}.; }`

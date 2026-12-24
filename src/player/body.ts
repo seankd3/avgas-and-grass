@@ -1,7 +1,7 @@
 import R from '@dimforge/rapier3d-compat'
 import { obstacleCollider } from '../collision'
 import * as T from 'three'
-import { altitude, tidalLake } from '../land'
+import { altitude } from '../land'
 import { baseline, type Season } from '../wilderness/seasons'
 import { contact } from '../wilderness/water'
 import type { Obstacle } from '../world'
@@ -243,8 +243,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
       const blockedByWater = (w: ReturnType<typeof contact>, x: number, z: number) => {
         if (w.ice) return false
         if (deepWater(w)) return true
-        if (season.frozenLakes && tidalLake(x, z)) return false
-        return w.bed < 0.1 + season.riverStageM
+        return w.bed < 0.1
       }
       const nextWater = contact(nextPos.x, nextPos.z, season)
       let activeWater = nextWater

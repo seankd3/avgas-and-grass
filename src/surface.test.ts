@@ -4,7 +4,8 @@ import { Sound } from './audio'
 import { aircraftSynth, controls, outputs, wheelSuffixes, type Control } from './audio/synth'
 import { Xbox } from './gamepad'
 import { Plane, neutral, step } from './flight'
-import { localPoint, river, strips, waterWidth, type Strip } from './land'
+import { altitude, bank, localPoint, strips, type Strip } from './land'
+import { nearest } from '../tests/spots'
 import { displacement, sampleSurface } from './surface'
 
 const [spruce, , , copper, loon, split, blue, , , last] = strips
@@ -23,7 +24,8 @@ it('distinguishes graded strips, worn tracks, the apron and surrounding terrain'
   expect(track.bump).toBeLessThan(edge.bump)
   expect(track.roll).toBeLessThan(edge.roll)
   expect(sampleSurface(-44, -5)).toMatchObject({ kind: 'gravel', compaction: 0.9 })
-  const shore = sampleSurface(river(0) + waterWidth(0) + 1, 0)
+  const beach = nearest((x, z) => bank(x, z) > 0.5 && bank(x, z) < 6 && altitude(x, z) < 2)
+  const shore = sampleSurface(beach.x, beach.z)
   expect(shore.moisture).toBeGreaterThan(0.4)
   expect(sample(spruce, 45).kind).toBe('tundra')
   expect(sample(copper, 25).kind).toBe('rock')

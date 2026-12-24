@@ -50,4 +50,4 @@ Chrome can grant a smaller drawing buffer than the canvas asks for. On the RTX 2
 
 ## Terrain compatibility
 
-The survey has been recarved. Slopes away from water, runways and the wreck sites have moved, by about 34 metres on average and far more in the high peaks. The straight lakes and streams of the old survey are gone, including the two largest on the eastern lowland. Keep the baked region and its generator together. The flight model, walking controller and terrain renderer all sample the same revised surface. Existing player-built sites on former terraces may now sit at a different height. Test a copy of a relevant save before relying on those sites. No migration is performed.
+The land is simulated from plates to plants by `tools/alaska`, with no real elevation. Its README explains the scales and the files. Keep `public/worldsim`, `src/survey.json` and the generator together. The flight model, walking controller and terrain renderer all sample the same surface. A new survey moves everything, so player-built sites from an older one no longer fit the ground.

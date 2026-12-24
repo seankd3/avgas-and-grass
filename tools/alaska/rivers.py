@@ -48,15 +48,16 @@ def _pop(keys, items, n):
 
 
 @njit(cache=True)
-def ocean(h, sea):
-    """Cells below sea level that connect to the map's sea edges."""
+def ocean(h, sea, east=False):
+    """Cells below sea level that connect to the map's sea edges. The
+    eastern edge of the whole map is land, that of a part may not be."""
     rows, cols = h.shape
     wet = np.zeros((rows, cols), np.bool_)
     queue = np.empty(rows*cols, np.int64)
     n = 0
     for r in range(rows):
         for c in range(cols):
-            if (r == 0 or c == 0 or r == rows-1) and h[r, c] < sea:
+            if (r == 0 or c == 0 or r == rows-1 or (east and c == cols-1)) and h[r, c] < sea:
                 wet[r, c] = True
                 queue[n] = r*cols+c
                 n += 1
@@ -74,17 +75,18 @@ def ocean(h, sea):
 
 
 @njit(cache=True)
-def drain(h, sea, wander, seed):
+def drain(h, sea, wander, seed, gates=None):
     """Flood inward from the sea.
 
     Returns the land cells ordered from mouths to divides, the cell each drains
     to, that step's length in cells, the spill level and the ocean mask.
     `wander` lets a channel pick among downhill neighbours in proportion to
-    their slope, which frees rivers from the eight grid directions.
+    their slope, which frees rivers from the eight grid directions. `gates`
+    marks cells whose water leaves the map overland.
     """
     rows, cols = h.shape
     np.random.seed(seed)
-    wet = ocean(h, sea)
+    wet = ocean(h, sea, gates is not None)
     level = h.astype(np.float64).copy()
     done = np.zeros(rows*cols, np.uint8)
     receiver = np.arange(rows*cols)
@@ -106,7 +108,7 @@ def drain(h, sea, wander, seed):
                     rim = True
                     receiver[i], length[i] = a*cols+b, DD[d]
                     break
-            if rim:
+            if rim or (gates is not None and gates[r, c]):
                 done[i] = 1
                 n = _push(keys, items, n, level[r, c], i)
     while n:
@@ -116,7 +118,7 @@ def drain(h, sea, wander, seed):
         m += 1
         r, c = divmod(i, cols)
         z = level[r, c]
-        if h[r, c] >= z:
+        if h[r, c] >= z and not (gates is not None and gates[r, c]):
             best, pick, total = 0., -1, 0.
             for d in range(8):
                 a, b = r+DR[d], c+DC[d]
@@ -167,11 +169,12 @@ def gather(order, receiver, amount):
 
 @njit(cache=True)
 def cut(h, lift, order, receiver, length, level, wet, flow, softness, repose,
-        rain, settle, sea, cell, dt, rounds):
+        rain, settle, sea, cell, dt, rounds, fed):
     """One implicit erosion step. Returns new heights and sediment outflow.
 
     flow is discharge in m3/yr, lift the metres added this step and settle the
     share of its load a river drops for each cell of its basin (Yuan's G).
+    `fed` is sediment arriving from beyond the map, in metres of one cell.
     """
     n = h.size
     start = (h+lift).ravel().astype(np.float64)
@@ -182,7 +185,7 @@ def cut(h, lift, order, receiver, length, level, wet, flow, softness, repose,
     soft, stand, dry, wetting = softness.ravel(), repose.ravel(), ~wet.ravel(), rain.ravel()
     load = np.zeros(n)
     for _ in range(rounds):
-        load[:] = 0
+        load[:] = fed.ravel()
         for k in range(len(order)-1, -1, -1):
             i = order[k]
             load[i] += start[i]-now[i]
@@ -195,6 +198,10 @@ def cut(h, lift, order, receiver, length, level, wet, flow, softness, repose,
             base = sea if not dry[j] else now[j]
             carried = max(0., load[i]-(start[i]-now[i]))
             step = cell*length[i]
+            if j == i:
+                # A gate: the river beyond holds this level.
+                now[i] = old[i]
+                continue
             if lake[i] > old[i]+.01:
                 # Still water: everything settles until the basin is full.
                 now[i] = max(start[i], min(start[i]+carried, max(lake[i], base)))
@@ -205,7 +212,7 @@ def cut(h, lift, order, receiver, length, level, wet, flow, softness, repose,
             if z < base:
                 z = min(base, start[i]+carried)
             now[i] = min(z, base+stand[i]*step)
-    load[:] = 0
+    load[:] = fed.ravel()
     for k in range(len(order)-1, -1, -1):
         i = order[k]
         load[i] += start[i]-now[i]

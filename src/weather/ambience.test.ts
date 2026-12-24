@@ -1,10 +1,5 @@
-// @ts-ignore Node typings are omitted from the browser project.
-import { readFile } from 'node:fs/promises'
-// @ts-ignore Node typings are omitted from the browser project.
-import { gunzipSync } from 'node:zlib'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { altitude, bank, strips } from '../land'
-import { loadRegion } from '../worldsim'
 import { seasonModifiers } from '../wilderness/seasons'
 import { ambience, gale, riverNear, type Cover } from './ambience'
 import { Atmosphere, presets } from './atmosphere'
@@ -165,7 +160,6 @@ describe('ambience', () => {
   })
 
   it('stays quiet beside surveyed alpine lakes and hears surveyed creeks continuously', async () => {
-    await loadRegion(async (row, col) => gunzipSync(await readFile(`public/worldsim/${row}-${col}.bin`)))
     // Calm alpine lake near (-8290, -16120): no flowing water within 225 m.
     for (const season of [spring, summer, autumn, winter]) {
       expect(riverNear(-8290, -16120, season)).toBe(0)

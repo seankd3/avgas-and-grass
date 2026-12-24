@@ -1,17 +1,19 @@
-import { headwaters } from '../../land'
+import { falls } from '../../land'
 import { impact } from './cascades'
 
 // The same landing ellipses drive surface agitation, bubbles and fines.
 // Keep the broad basin separate from the much smaller aerated footprint.
-const sites = headwaters.filter(s => s.rise > 0).map(source => {
+const sites = falls.map(source => {
   const { x, z, width, length } = impact(source)
+  const c = Math.cos(source.heading).toFixed(4), s = Math.sin(source.heading).toFixed(4)
   const centre = `vec2(${source.x.toFixed(2)},${source.z.toFixed(2)})`
   const landing = `vec2(${x.toFixed(2)},${z.toFixed(2)})`
   const radius = source.radius.toFixed(2)
   return `
     offset = p - ${centre};
     if(dot(offset,offset)<2.56*${radius}*${radius}){
-      strike = vec4(p-${landing},${width.toFixed(2)},${length.toFixed(2)});
+      turn = mat2(${c},${s},-(${s}),${c});
+      strike = vec4((p-${landing})*turn,${width.toFixed(2)},${length.toFixed(2)});
       return poolInfluence(length(offset)/${radius});
     }`
 }).join('')
@@ -20,7 +22,9 @@ export const plunge = /* glsl */ `
   float poolInfluence(float distanceFromCentre){
     return 1.-smoothstep(.83,1.52,distanceFromCentre);
   }
-  float plungeSite(vec2 p, out vec4 strike){
+  // turn takes the fall's own frame, water leaving along +y, to the world.
+  float plungeSite(vec2 p, out vec4 strike, out mat2 turn){
+    turn = mat2(1.);
     strike = vec4(0.,0.,1.,1.);
     vec2 offset;
     ${sites}

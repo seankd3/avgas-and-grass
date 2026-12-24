@@ -210,12 +210,14 @@ def _yield(bed, H, cell):
                         H[a, b] += go
 
 
-def flow(bed, ice, mean, swing, rain, cell, years, dt=2., sea=0., scour=None, every=100):
+def flow(bed, ice, mean, swing, rain, cell, years, dt=2., sea=0., scour=None, every=100, rim=None, sweeps=4):
     """Run the glaciers. `mean` is temperature on the bed's own surface.
 
     Returns bed, thickness, sliding speed and the rock removed. `scour` is the
     rock's readiness to be ground, metres per metre of sliding, already scaled
-    to the span of time this run stands for.
+    to the span of time this run stands for. `rim` is the ice beyond the edge
+    of a part of the map, which comes and goes freely. Finer beds are stiffer
+    and want a shorter `dt` and more `sweeps`.
     """
     bed, H = bed.astype('f8').copy(), ice.astype('f8').copy()
     first = bed.copy()
@@ -226,7 +228,10 @@ def flow(bed, ice, mean, swing, rain, cell, years, dt=2., sea=0., scour=None, ev
         if k % every == 0:
             snow, melt = snow_budget((mean-.0056*H).astype('f'), swing, rain)
             budget = (np.minimum(snow, 6.)-melt).astype('f8')
-        _step(bed, H, budget, cell, dt, sea, speed, east, south, eased, souths, s, 4, ledger)
+        if rim is not None:
+            for side in (np.s_[:3], np.s_[-3:], np.s_[:, :3], np.s_[:, -3:]):
+                H[side] = rim[side]
+        _step(bed, H, budget, cell, dt, sea, speed, east, south, eased, souths, s, sweeps, ledger)
         if k >= steps*.35:
             total += speed
             counted += 1
@@ -234,7 +239,7 @@ def flow(bed, ice, mean, swing, rain, cell, years, dt=2., sea=0., scour=None, ev
             # Walls and floor share the drag over a few ice thicknesses.
             felt = nd.gaussian_filter(speed, 420/cell+.3)*(H > 15)
             # Grinding grows more slowly than speed as the bed fills with water.
-            cut = np.minimum(scour*felt**.6*100**.4*dt*5, .7*dt)
+            cut = np.minimum(scour*felt**.85*100**.15*dt*5, .7*dt)
             bed -= cut
             H += cut
     flow.conjured = ledger[0]/max(1., H.sum())

@@ -35,7 +35,7 @@ def weather(h, cell, sea=0., chill=0.):
     land = resample((h > sea).astype('f'), shape_of(CELL), 1)
     base = np.broadcast_to(sea_level_temperature(CELL), ground.shape)-chill
     # Sea ice seals the northern water and starves the winds that cross it.
-    open_water = (1-land)*ramp(-11, 1, base)
+    open_water = (1-land)*ramp(-13, -4, base)
     smooth = nd.gaussian_filter(ground, 1.)
     rows, cols = ground.shape
     turn, share, vigour = (torch.tensor(x, device=DEV)[:, None, None, None] for x in zip(*WINDS))

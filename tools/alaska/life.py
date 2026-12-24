@@ -9,7 +9,7 @@ years is the vegetation map, scars and all.
 import numpy as np
 from numba import njit
 from scipy import ndimage as nd
-from world import ramp
+from world import blur, ramp
 
 #         warm days wanted, best wetness, breadth, soil, rain, height, growth, seed km, burn, frost it bears
 KINDS = dict(
@@ -72,8 +72,16 @@ def grow(world, years=1000, step=10, seed=3):
         site.append(np.where(bare, 0, s**.6))
     site = np.array(site, 'f')
     # Salt wind and winter kill keep forest from the most exposed ground.
-    out = np.clip((world.h-nd.gaussian_filter(world.h, 1200/cell))/90, 0, 1)
+    out = np.clip((world.h-blur(world.h, 1200/cell))/90, 0, 1)
     site[:4] *= 1-.6*out
+    # Avalanches keep the steepest draws clear of forest, and floods the
+    # lowest banks. Alder, willow and cottonwood follow both.
+    draw = np.clip(nd.gaussian_laplace(world.h, 2.)*1.3, 0, 1)
+    slide = ramp(.42, .72, m['slope'])*(.35+.65*draw)
+    flood = ramp(3.2, .8, m['over'])*ramp(1e7, 1.5e8, nd.maximum_filter(m['flow'], int(160/cell)|1))
+    site[:3] *= 1-.9*np.maximum(slide, .8*flood)
+    site[3] = np.maximum(site[3]*(1-.8*slide), .9*flood*ramp(6.5, 8.5, summer)*(~bare))
+    site[4] = np.maximum(site[4], .95*slide*ramp(5.2, 7., summer)*ramp(.95, .75, m['slope'])*(~bare))
     cover = site*.1
     tall = np.array([k[5] for k in KINDS.values()])
     pace = np.array([k[6] for k in KINDS.values()])

@@ -1,7 +1,9 @@
 import * as T from 'three'
 import { crestSpray } from '../env/water/spray'
 import { expect, it } from 'vitest'
-import { altitude, contactHeight, river, strips, waterWidth } from '../land'
+import { altitude, contactHeight, strips } from '../land'
+import { inland } from '../worldsim'
+import { lake, sea, stream } from '../../tests/spots'
 import { Atmosphere, presets } from '../weather/atmosphere'
 import { sampleFront } from '../weather/fronts'
 import { baseline, seasonModifiers } from './seasons'
@@ -19,26 +21,27 @@ it('keeps normal autumn and summer at the handbook datum', () => {
   })
   expect(seasonModifiers('summer').riverStageM).toBe(0)
   expect(() => seasonModifiers('monsoon' as never)).toThrow(RangeError)
-  for (const { x, z } of [...strips, ...generateSites(), { x: river(0), z: 0 }]) {
+  for (const { x, z } of [...strips, ...generateSites(), sea(), stream()]) {
     const h = contactHeight(x, z)
     expect(contact(x, z).height).toBe(h)
-    expect(contact(x, z).top).toBe(Math.max(0, h))
+    expect(contact(x, z).top).toBeCloseTo(Math.max(0, h), 9)
   }
 })
 
-it('submerges the cutbank at breakup, exposes a wider bar at low water and leaves the Gulf open', () => {
-  const { x, z } = generateSites()[3]
+it('raises rivers at breakup, draws them down in autumn and leaves the sea and lakes alone', () => {
   const spring = seasonModifiers('spring-breakup'),
-    low = seasonModifiers('autumn', true)
-  expect(contact(x, z, spring).top).toBeCloseTo(0.85)
-  expect(contact(x, z, spring).bed).toBeCloseTo(altitude(x, z))
-  expect(contact(x, z).top).toBe(altitude(x, z))
-  const shelf = river(z) + waterWidth(z) - 1
-  expect(contact(shelf, z).top).toBe(0)
-  expect(contact(shelf, z, low).top).toBe(altitude(shelf, z))
-  expect(contact(river(z), z, low).top).toBeCloseTo(-0.35)
-  expect(contact(0, 21100, spring).top).toBe(0)
-  expect(contact(river(z), z, seasonModifiers('winter')).ice).toBe(false)
+    low = seasonModifiers('autumn', true),
+    winter = seasonModifiers('winter')
+  const s = stream(), l = lake(), g = sea()
+  const level = altitude(s.x, s.z) + inland(s.x, s.z)
+  expect(contact(s.x, s.z).top).toBeCloseTo(level)
+  expect(contact(s.x, s.z, spring).top).toBeCloseTo(level + 0.85)
+  expect(contact(s.x, s.z, low).top).toBeCloseTo(level - 0.35)
+  expect(contact(s.x, s.z, winter).ice).toBe(false)
+  const still = altitude(l.x, l.z) + inland(l.x, l.z)
+  expect(contact(l.x, l.z, spring).top).toBeCloseTo(still)
+  expect(contact(l.x, l.z, winter)).toMatchObject({ ice: true })
+  for (const season of [spring, low, winter]) expect(contact(g.x, g.z, season)).toMatchObject({ top: 0, ice: false })
 })
 
 it('shifts front precipitation and preset air without accumulating offsets', () => {
@@ -58,25 +61,21 @@ it('shifts front precipitation and preset air without accumulating offsets', () 
   expect(frozen.rain).toBe(0)
 })
 
-it('adjusts crest spray at a stationary camera and stops it over ice', () => {
+it('keeps crest spray on the sea in every season', () => {
   const scene = new T.Scene()
   const water = new T.ShaderMaterial({ uniforms: { stageM: { value: 0 }, freeze: { value: false } } })
   const spray = crestSpray(scene, water)
   const mesh = scene.children[0] as T.Mesh<T.InstancedBufferGeometry>
-  const eye = new T.Vector3(river(0), 1.5, 0)
+  const { x, z } = sea()
+  const eye = new T.Vector3(x, 1.5, z)
   try {
-    spray(eye, true)
-    expect(mesh.geometry.attributes.source.getZ(0)).toBe(0)
-    water.uniforms.stageM.value = 0.85
-    spray(eye, true)
-    expect(mesh.geometry.attributes.source.getZ(0)).toBeCloseTo(0.85)
-    eye.set(-8920, 1.5, -4650)
-    spray(eye, true)
-    expect(mesh.visible).toBe(true)
-    expect(mesh.geometry.attributes.source.getZ(0)).toBe(0)
-    water.uniforms.freeze.value = true
-    spray(eye, true)
-    expect(mesh.visible).toBe(false)
+    for (const [stage, freeze] of [[0, false], [0.85, false], [0, true]] as const) {
+      water.uniforms.stageM.value = stage
+      water.uniforms.freeze.value = freeze
+      spray(eye, true)
+      expect(mesh.visible).toBe(true)
+      expect(mesh.geometry.attributes.source.getZ(0)).toBe(0)
+    }
   } finally {
     spray.dispose()
     water.dispose()

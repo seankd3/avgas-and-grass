@@ -1,15 +1,10 @@
-// @ts-ignore Node typings are omitted from the browser project.
-import { readFile } from 'node:fs/promises'
-// @ts-ignore Node typings are omitted from the browser project.
-import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
-import { beforeAll, expect, it } from 'vitest'
+import { expect, it } from 'vitest'
 import { altitude, approach, bank, random } from '../../land'
-import { inland, loadRegion } from '../../worldsim'
+import { inland } from '../../worldsim'
 import { brokenStone, fracturedRock, shapes } from './fracture'
 import { rockPlot } from './rocks'
 
-beforeAll(() => loadRegion(async (r, c) => gunzipSync(await readFile(`public/worldsim/${r}-${c}.bin`))), 60000)
 
 it('cuts closed rocks with outward faces and unit normals', () => {
   for (let shape = 0; shape < shapes; shape++) for (const detail of [1, 2, 7]) {

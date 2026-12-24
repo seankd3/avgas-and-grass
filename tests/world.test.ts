@@ -17,11 +17,12 @@ import {
   approach,
   bank,
   localPoint,
-  river,
   runway,
   strips,
   worldBounds,
 } from '../src/land'
+import { inland, runoff } from '../src/worldsim'
+import { lake, stream } from './spots'
 import { patch } from '../src/env/tiles'
 import { collisions } from '../src/collision'
 import type { Obstacles } from '../src/world'
@@ -74,11 +75,21 @@ describe.each(strips)('$name', (s) => {
     tile.dispose()
   })
 })
-it('drains the main channel to tidewater and leaves room to alight on Loon Lake', () => {
-  for (let z = -16500; z <= 22000; z += 50) expect(altitude(river(z), z)).toBeLessThan(0)
-  for (let z = -6900; z <= -2400; z += 50)
-    for (const x of [-9400, -8900, -8400]) expect(altitude(x, z)).toBeLessThan(0)
-  expect(bank(-8700, 3500)).toBeGreaterThan(0)
+it('runs its rivers downhill to the sea and leaves room to alight on Loon Lake', () => {
+  let { x, z } = stream(6000), wet = 0
+  const level = () => altitude(x, z) + inland(x, z)
+  const top = level()
+  for (let k = 0; k < 4000 && bank(x, z) > 0; k++) {
+    const way = runoff(x, z, true)!
+    if (inland(x, z) > 0) wet++
+    x += 5 * Math.cos(way.angle)
+    z += 5 * Math.sin(way.angle)
+  }
+  expect(level()).toBeLessThan(top)
+  expect(wet).toBeGreaterThan(100)
+  const lodge = strips.find(s => s.type === 'lodge')!
+  const water = lake(1, lodge)
+  expect(Math.hypot(water.x - lodge.x, water.z - lodge.z)).toBeLessThan(1500)
 })
 it('tests streamed trunks against the wing independently of the walking player', async () => {
   const obstacles: Obstacles = []

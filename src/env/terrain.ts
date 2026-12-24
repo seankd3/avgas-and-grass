@@ -12,7 +12,9 @@ import { rockField } from './alpine/rocks'
 import { createPbrTerrain, highCountry, pbrTerrainLib, terrainLighting } from './pbrTerrain'
 import { baseline } from '../wilderness/seasons'
 import type { WaterPool } from './river'
-import { barFrame, barShore } from './water/barSurface'
+import type { CloseGround } from './close'
+import { fine } from './close/erode'
+import { rings } from './close/rings'
 import { canopyLift } from './flora/distantMix'
 import { succession } from './flora/succession'
 import { muskegBog, muskegFloor, muskegPool } from './flora/muskeg'
@@ -25,6 +27,18 @@ const providers = import.meta.glob<{ createTerrainFields(): Fields | undefined }
   eager: true,
 })
 
+const glsl = (n: number) => (Number.isInteger(n) ? n + '.' : String(n))
+// Each ring gives its height, its slopes and how much loose rock lies on it.
+const closeLib = /* glsl */ `
+  uniform sampler2D closeFine, closeWide;
+  uniform vec2 closeAmount;
+  vec2 closeShare(float range){
+    return closeAmount*(1.-smoothstep(vec2(${rings.map(r => glsl(r.fade[0]))}),vec2(${rings.map(r => glsl(r.fade[1]))}),vec2(range)));
+  }
+  vec2 fineUv(vec2 p){ return (p+${glsl((fine * rings[0].scale) / 2)})/${glsl(rings[0].reach)}; }
+  vec2 wideUv(vec2 p){ return (p+${glsl((fine * rings[1].scale) / 2)})/${glsl(rings[1].reach)}; }
+`
+
 export function terrain(
   scene: T.Scene,
   field: T.Texture,
@@ -33,6 +47,7 @@ export function terrain(
   waterPool: WaterPool,
   season = () => baseline,
   fullDetail = true,
+  close?: CloseGround,
 ) {
   const devAov = import.meta.env.DEV ? { value: 0 } : undefined
   // Use the small Lambert shader template for Three's light, weather and
@@ -53,6 +68,7 @@ export function terrain(
     ridges.map.dispose()
     pbr.dispose()
     fields?.dispose()
+    close?.dispose()
   }
   material.addEventListener('dispose', release)
   material.onBeforeCompile = (shader) => {
@@ -73,12 +89,15 @@ export function terrain(
     shader.uniforms.pbrNormal = pbr.normal
     shader.uniforms.sunDir = { value: sunlight }
     if (devAov) shader.uniforms.uAov = devAov
+    shader.uniforms.closeFine = { value: close?.rings[0].map ?? null }
+    shader.uniforms.closeWide = { value: close?.rings[1].map ?? null }
+    shader.uniforms.closeAmount = { get value() { return new T.Vector2(close?.rings[0].amount.value ?? 0, close?.rings[1].amount.value ?? 0) } }
     const varyings =
-      'varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip, braid;\n'
+      'varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip;\n'
     shader.vertexShader =
       '#ifdef TERRAIN_FIELDS\nuniform sampler2D worldRelief;\n#endif\nuniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove; attribute vec4 biome, airfield;\n' +
-      varyings +
-      canopyLift + barFrame +
+      varyings + closeLib +
+      canopyLift +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
@@ -96,19 +115,23 @@ export function terrain(
         #ifdef TERRAIN_FIELDS
           float outer = smoothstep(21480.,21870.,max(abs(position.x),abs(position.z)));
           species.w *= outer;
-          float openSky = textureLod(worldRelief,(position.xz+22010.)/44020.,0.).a;
+          float openSky = textureLod(worldRelief,(position.xz+22005.)/44010.,0.).a;
           lightResponse.x *= mix(mix(.36,1.,openSky),1.,outer);
         #endif
         transformed.y += canopyLift(range,biome.z,grove.x);
+        // The simulated ground nearby, no finer than this ring of the mesh.
+        vec2 nearShare = closeShare(range);
+        float ringLevel = log2(max(range,1.)*.2);
+        if(nearShare.x>0.) transformed.y += nearShare.x*textureLod(closeFine,fineUv(position.xz),max(0.,ringLevel)).r;
+        if(nearShare.y>0.) transformed.y += nearShare.y*textureLod(closeWide,wideUv(position.xz),max(0.,ringLevel-2.)).r;
         ground = position;
         up = normal;
         land = biome;
         strip = airfield;
-        braid = barFrame(position.xz);
       `,
       )
     shader.fragmentShader =
-      varyings +
+      varyings + closeLib +
       `
       uniform sampler2D field, shadows, crowns;
       #ifdef TERRAIN_FIELDS
@@ -120,7 +143,6 @@ export function terrain(
       ${devAov ? 'uniform float uAov;' : ''}
       ${pbrTerrainLib}
       ${slabs}
-      ${barShore}
     ` +
       shader.fragmentShader
         .replace('#include <lights_lambert_pars_fragment>', terrainLighting)
@@ -148,10 +170,10 @@ export function terrain(
         vec2 pDx = dFdx(p), pDy = dFdy(p);
         float yDx = dFdx(ground.y), yDy = dFdy(ground.y);
         #ifdef TERRAIN_FIELDS
-          vec2 reliefUV = (p+22010.)/44020.;
+          vec2 reliefUV = (p+22005.)/44010.;
           float reliefRegion = 1.-smoothstep(21920.,22000.,max(abs(p.x),abs(p.y)));
           if(!submerged && reliefRegion>0. && dist>180.){
-            vec4 wRel = textureGrad(worldRelief,reliefUV,pDx/44020.,pDy/44020.);
+            vec4 wRel = textureGrad(worldRelief,reliefUV,pDx/44010.,pDy/44010.);
             vec2 wNxz = wRel.rg*2.-1.;
             float wNy = sqrt(max(.01,1.-dot(wNxz,wNxz)));
             vec3 wAxis = normalize(vec3(wNxz.x,wNy,wNxz.y));
@@ -162,6 +184,22 @@ export function terrain(
           }
         #endif
         float slope = axis.y;
+        // Within reach the slope, hollows and rubble come from the simulation.
+        vec2 nearShare = submerged ? vec2(0.) : closeShare(dist);
+        vec3 closeAt = vec3(0.);
+        float closeHollow = 0.;
+        if(nearShare.x>0.){
+          vec2 at = fineUv(p);
+          vec4 g = textureGrad(closeFine,at,pDx/${glsl(rings[0].reach)},pDy/${glsl(rings[0].reach)});
+          closeAt += nearShare.x*g.gba;
+          closeHollow += nearShare.x*(textureLod(closeFine,at,3.5).r-g.r);
+        }
+        if(nearShare.y>0.){
+          vec2 at = wideUv(p);
+          vec4 g = textureGrad(closeWide,at,pDx/${glsl(rings[1].reach)},pDy/${glsl(rings[1].reach)});
+          closeAt = vec3(closeAt.xy+nearShare.y*g.gb,max(closeAt.z,nearShare.y*g.a));
+          closeHollow += .3*nearShare.y*(textureLod(closeWide,at,3.5).r-g.r);
+        }
         vec4 broad = vec4(.5);
         if(!submerged && boundary> -4.) broad = textureGrad(field,st/1610.,stDx/1610.,stDy/1610.);
         vec2 drift = vec2(51.,-65.)*(broad.b-.5)*upland;
@@ -281,19 +319,21 @@ export function terrain(
           float strandWidth = mix(.38,.98,smoothstep(.86,1.,slope))*(.82+.36*rough.b);
           wet = 1.-smoothstep(-.5*heightPixel,strandWidth+.5*heightPixel,ground.y+.25*m);
           float toe = land.x+8.*(rough.b-.5)+3.*(grain.b-.38);
-          shore = barBand(1.-smoothstep(2.,9.+32.*smoothstep(.33,.68,broad.b+.55*(rough.b-.5)),toe),braid,land,p,dist,rough)
+          shore = (1.-smoothstep(2.,9.+32.*smoothstep(.33,.68,broad.b+.55*(rough.b-.5)),toe))
                 * (1.-smoothstep(3.,9.,ground.y)) * smoothstep(.76,.93,slope);
           float hollowGround = clamp(worldCurv*1.4,0.,1.);
           float south = clamp(.5+axis.z*1.9,0.,1.);
           float drainage = .54*rough.b+.46*broad.b+.26*hollowGround-.22*south+.22*shore;
           #ifdef TERRAIN_FIELDS
-            // 40 m texels, north at v=0. Preserve local relief between
+            // 20 m texels, north at v=0. Preserve local relief between
             // samples and fade to the procedural material at the map edge.
-            vec2 regionUV = (p+22020.)/44040.;
+            vec2 regionUV = (p+22010.)/44020.;
             float region = 1.-smoothstep(21920.,22000.,max(abs(p.x),abs(p.y)));
-            vec4 water = textureGrad(hydro,regionUV,pDx/44040.,pDy/44040.);
-            vec4 coverMap = textureGrad(surface,regionUV,pDx/44040.,pDy/44040.);
+            vec4 water = textureGrad(hydro,regionUV,pDx/44020.,pDy/44020.);
+            vec4 coverMap = textureGrad(surface,regionUV,pDx/44020.,pDy/44020.);
             drainage = mix(drainage,.72*water.g+.28*water.r+.49*(rough.b-.5),.67*region);
+            // Bars and outwash the rivers left lie as bare as a beach.
+            shore = max(shore,region*smoothstep(.34,.62,water.a+.34*(grain.b-.5)+.2*(rough.b-.5))*smoothstep(.76,.93,slope));
           #endif
           float glacier = land.w;
           // Soil holds on gentle benches well above the trees. Only the
@@ -578,9 +618,8 @@ export function terrain(
                 vec2 cNorm = vec2(cNormS.r-.5097,.4994-cNormS.g)*2.2;
                 groundPbrNorm = mix(groundPbrNorm,cNorm,shore*cobbleVis*.75);
               }
-              float barMoss = 0.;
-              soil = mix(moss,barShore(braid,land,dist,strand,moss,stones,rough,ground.y,grain,grit,wet,barMoss),shore);
-              crownWeight *= mix(1.,barMoss,shore);
+              soil = mix(moss,strand,shore);
+              crownWeight *= 1.-shore;
             }
             ${muskegPool}
             crownWeight *= 1.-pool;
@@ -660,6 +699,13 @@ export function terrain(
           pool *= 1.-gravel;
           crownWeight *= 1.-gravel;
         }
+        if(nearShare.y>0.){
+          float held = (1.-gravel)*(1.-.8*max(snow,iceCover));
+          float rubble = held*smoothstep(.35,.95,closeAt.z)*(1.-.7*crownWeight);
+          soil = mix(soil,mix(vec3(.168,.146,.118),vec3(.33,.29,.235),rough.b)*(.8+.4*grain.a),.45*rubble);
+          // Rills and joints lie in their own shade and keep the damp.
+          detail *= 1.-held*(.62*smoothstep(.02,.34,closeHollow)-.16*smoothstep(.03,.3,-closeHollow));
+        }
         // Ground wetness and snow retention use the fraction of open
         // canopy. They must not follow the camera's live-shadow handoff.
         float exposure = 1.-.68*skyCover;
@@ -671,6 +717,7 @@ export function terrain(
         .replace(
           '#include <normal_fragment_maps>',
           `
+        axis = normalize(vec3(axis.x-closeAt.x*axis.y,axis.y,axis.z-closeAt.y*axis.y));
         float groundShare = (1.-crownWeight)*(1.-pool);
         float moisture = wet;
         #ifdef WX_CLOUD_LIGHT

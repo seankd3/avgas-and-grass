@@ -96,7 +96,7 @@ if (worldReady) {
   try {
     await worldReady
   } catch (error) {
-    $('loading').textContent = 'Could not load the simulated world. Reload or open with ?world=analytic.'
+    $('loading').textContent = 'Could not load the simulated world. Reload to try again.'
     throw error
   }
 }

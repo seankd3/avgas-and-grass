@@ -1,11 +1,7 @@
-// @ts-ignore Node typings are omitted from the browser project.
-import { readFile } from 'node:fs/promises'
-// @ts-ignore Node typings are omitted from the browser project.
-import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { altitude, approach, apron, bank, localPoint, stripDistance, strips } from '../land'
-import { freshwaterKind, inland, loadRegion, signedInland } from '../worldsim'
+import { freshwaterKind, inland, signedInland } from '../worldsim'
 import { camp } from '../places/destinations'
 import { nearSupply, supplies } from '../places/settlements'
 import { Yard } from '../places/yard'
@@ -163,10 +159,7 @@ it('filters grit and litter independently, with no tilt in the distant mip', () 
 })
 
 describe('surveyed ground props', () => {
-  beforeAll(async () => {
-    await loadRegion(async (row, col) => gunzipSync(await readFile(`public/worldsim/${row}-${col}.bin`)))
-  })
-
+  
   it('protects the entire prop radius at the sides and ends of the Needle Pass approach', () => {
     const strip = strips.find(s => s.name === 'Needle Pass')!
     for (const [across, along] of [[63, -400], [0, -strip.length / 2 - 441]]) {

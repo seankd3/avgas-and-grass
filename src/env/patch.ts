@@ -106,7 +106,7 @@ export function patch(x: number, z: number, size: number) {
       n.toArray(normal, index * 3)
       biome[4 * index] = bank(u, v)
       biome[4 * index + 1] = Math.min(100, apron(u, v))
-      if (y > 2.4 && y < 425) {
+      if (y > 2.4 && y < 600) {
         const c = ecology(
           u,
           v,

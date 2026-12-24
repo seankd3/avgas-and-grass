@@ -6,11 +6,13 @@ from scipy import ndimage as nd
 import geology, ground, ice, life, names, people, rivers
 from climate import snow_budget, weather
 from crust import Crust
-from world import World, axes, ramp, resample, shape_of
+from world import World, axes, blur, ramp, resample, shape_of
 
 warnings.filterwarnings('ignore', message='.*Sparse.*')
 K = 5.6e-6  # stream-power coefficient for ordinary rock and 1 m of rain
 REBOUND = 2800/3300
+CHILL = 10.  # how much colder the ice ages were
+SINK = 4.  # how hard the plate drags the outer coast down
 UPSTREAM, SILT = 1.3e10, 1.2e-4  # m3 of water a year, and sediment per m3
 began = time.time()
 
@@ -41,32 +43,41 @@ def inlet(level, cell):
     return gap[np.argmin(level[gap, -1])], -1
 
 
-def wash(world, years, lift, rain, soft, stand, sea, seed, wander=.85, settle=.7, rounds=4):
-    """Water works for one step. Returns drainage and net loss of rock."""
+def wash(world, years, lift, rain, soft, stand, sea, seed, wander=.85, settle=.7, rounds=4, gates=None, doors=None, reach=26_000., creep=.05, spill=1.):
+    """Water works for one step. Returns drainage and net loss of rock.
+
+    `doors` are places where a river arrives from beyond the map, as
+    (row, column, water a year). The whole map has one, in the east. `creep` is
+    how fast soil slides downhill, m2 a year, and `spill` the share of the
+    sediment at each mouth that stays near the shore.
+    """
     h, cell = world.h, world.cell
-    order, receiver, length, level, wet = rivers.drain(h, sea, wander, seed)
+    order, receiver, length, level, wet = rivers.drain(h, sea, wander, seed, gates)
     water = (rain*cell*cell).astype('f8')
-    # The interior river is born beyond the eastern edge, low in the basin.
-    door = inlet(level, cell)
-    if not wet[door]:
-        water[door] += UPSTREAM
-        lift = lift.copy()
-        lift[door] += min(UPSTREAM*SILT*years/cell**2, 900.)
+    fed = np.zeros_like(water)
+    if doors is None:
+        # The interior river is born beyond the eastern edge, low in the basin.
+        doors = [(*inlet(level, cell), UPSTREAM)]
+    for r, c, arrives in doors:
+        if not wet[r, c]:
+            water[r, c] += arrives
+            fed[r, c] += min(arrives*SILT*years/cell**2, 900.*(800/cell)**2)
     flow = rivers.gather(order, receiver, water)
     new, load = rivers.cut(h, lift, order, receiver, length, level, wet, flow,
                            (soft*K).astype('f8'), stand.astype('f8'),
                            rain.astype('f8'), settle, sea, cell,
-                           years, rounds)
+                           years, rounds, fed)
     new = np.where(wet, h+lift, new).astype('f')
     # Frost and roots work soil downhill and keep small valleys from running
     # dead straight side by side.
-    creep = min(.1, .05*years/cell**2)
-    new += creep*nd.laplace(new, mode='nearest')*(~nd.binary_dilation(wet))
+    creep, inland = creep*years/cell**2, ~nd.binary_dilation(wet)
+    for _ in range(int(np.ceil(creep/.1))):
+        new += min(.1, creep)*nd.laplace(new, mode='nearest')*inland
     new = rivers.settle_lakes(new, h, level, 12)
     # Gather small mouths into the largest one nearby.
     block = max(1, int(3000/cell))
-    into = np.where(wet, load, 0)
-    if block > 1:
+    into = np.where(wet, load*spill, 0)
+    if block > 1 and into.any():
         r, c = np.nonzero(into > 0)
         tag = (r//block)*100_000+c//block
         by = np.lexsort((-into[r, c], tag))
@@ -75,10 +86,13 @@ def wash(world, years, lift, rain, soft, stand, sea, seed, wander=.85, settle=.7
         total = np.bincount(group, into[r, c][by])
         into = np.zeros_like(into)
         into[r[by][first], c[by][first]] = total
-    new, lost = rivers.deltas(new, into, wet, sea, cell, 26_000., 3., .0022)
-    # Waves and currents smooth the sea floor.
+    new, lost = rivers.deltas(new, into, wet, sea, cell, reach, 3., .0022)
+    # Mud creeps over the deep sea floor. Waves plane the shallows.
     under = new < sea-2
-    new = np.where(under, np.minimum(nd.gaussian_filter(new, 1200/cell), sea-2), new).astype('f')
+    still = nd.gaussian_filter(new, max((.4*years)**.5, .3*cell)/cell)
+    rough = blur(new, 1200/cell)
+    waves = ramp(sea-160, sea-40, new)
+    new = np.where(under, np.minimum(still+(rough-still)*waves, sea-2), new).astype('f')
     return new, dict(order=order, receiver=receiver, length=length, level=level, wet=wet, flow=flow)
 
 
@@ -120,7 +134,7 @@ def grow(seed, out, cell=800., old=9, young=14):
 
 def rise(world, crust, years, eroded, volcanoes=0., clock=0., span=1.):
     """One short step late in the story: plates, volcanoes and rivers."""
-    grown = crust.advance(years, (-.004, .017), 1., eroded, sink=3.2)
+    grown = crust.advance(years, (-.004, .017), 1., eroded, sink=SINK)
     lift = resample(grown, world.shape)*(1-REBOUND)+world.maps['rebound']
     _, _, rain = weather(world.h, world.cell)
     soft, stand, _ = geology.rock(world, crust)
@@ -161,10 +175,15 @@ def mature(world, crust, cell=400., years=3e6, step=6e4, eruptions=1.1e6):
     return world
 
 
-def ice_age(world, crust, number, chill=8., span=60_000., run=2400., dt=3.):
+def ice_age(world, crust, number, chill=CHILL, span=60_000., run=2400., dt=3.):
     """One glacial cycle: ice out, rock ground down, till dropped, ice home,
     then rivers at work on the raw ground."""
     cell, sea = world.cell, -120.
+    # The plates never stopped. The outer coast sinks faster than ice-choked
+    # rivers can fill it, which is what drowns the fjords.
+    lift = resample(crust.advance(1e5, (-.004, .017), 1., 0., sink=SINK), world.shape)*(1-REBOUND)
+    world.h += lift
+    world.maps['raised'] += lift
     mean, swing, rain = weather(world.h, cell, sea, chill)
     soft, stand, _ = geology.rock(world, crust)
     scour = 2.6e-5*np.sqrt(soft)*span/(run*.75)
@@ -173,13 +192,13 @@ def ice_age(world, crust, number, chill=8., span=60_000., run=2400., dt=3.):
     snow, melt = snow_budget(mean-.0056*thick, swing, rain)
     order, receiver, *_ = rivers.drain((bed+thick).astype('f'), sea, 0., number)
     till, out = ice.carry(order, receiver, dug.astype('f8'), thick.astype('f8'), melt.astype('f8'), snow.astype('f8'), cell)
-    till = np.minimum(nd.gaussian_filter(till, 500/cell), 90)
+    till = np.minimum(blur(till, 500/cell), 90)
     world.h = (bed+till).astype('f')
     world.maps['till'] = world.maps.get('till', np.zeros_like(world.h))*.6+till.astype('f')
     world.maps['glaciated'] = np.maximum(world.maps.get('glaciated', np.zeros_like(world.h)), ramp(10, 60, thick)).astype('f')
-    world.maps['ice'] = thick.astype('f')
+    world.maps['ice'] = world.maps['deep ice'] = thick.astype('f')
     # Meltwater spreads what is left beyond the ice.
-    wash_out = np.minimum(nd.gaussian_filter(out, 1100/cell), 60).astype('f')
+    wash_out = np.minimum(blur(out, 1100/cell), 60).astype('f')
     world.h, _ = wash(world, 4_000., wash_out, rain*1.5, soft, stand*1.25, sea, number+100)
     lost = before-world.h
     world.maps['rebound'] = bend(lost, cell)*REBOUND
@@ -197,6 +216,16 @@ def thaw(world, crust, years, number, steps=4):
         soft, stand, _ = geology.rock(world, crust)
         world.h, water = wash(world, years/steps, np.zeros_like(world.h), rain, soft, stand*1.3, 0., number*50+k)
     return world
+
+
+def drown(world, crust, deep=150., hinge=30.):
+    """The trench holds the outer coast down, and the sea that the ice gave
+    back runs far up the valleys it left. Rivers have hardly begun to refill
+    them. The land tilts about a hinge some way inland."""
+    x = resample(crust.from_trench, world.shape)
+    inland = nd.distance_transform_edt(~rivers.ocean(world.h, 0.))*world.cell/1000
+    world.h -= (deep*ramp(hinge, 0, inland)*ramp(104, 84, x)).astype('f')
+    return thaw(world, crust, 2_500., 5, 2)
 
 
 def today(world, crust):
@@ -253,6 +282,8 @@ if __name__ == '__main__':
             refine(world, args.fine)
         ice_age(world, crust, number)
         thaw(world, crust, 12_000. if number == 4 else 30_000., number)
+        if number == 4:
+            drown(world, crust)
         save(out/f'ice{number}.pkl', world, crust)
     today(world, crust)
     save(out/'today.pkl', world, crust)

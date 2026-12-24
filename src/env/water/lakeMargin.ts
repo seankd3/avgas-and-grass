@@ -1,5 +1,5 @@
-import { altitude, bank, braidCenters, clamp, noise, random } from '../../land'
-import { inland, region } from '../../worldsim'
+import { altitude, bank, clamp, noise, random } from '../../land'
+import { inland, region, surveyStep as cell } from '../../worldsim'
 import { nearPier } from '../alpine/footprint'
 import { nearSupply } from '../../places/settlements'
 import { scatterStone, type Sink } from '../alpine/talus'
@@ -9,34 +9,18 @@ const band = 16
 type Shore = { distance: number, tx: number, tz: number, shelter: number }
 const empty: Shore = { distance: 0, tx: 0, tz: 0, shelter: 0 }
 
-function loon(x: number, z: number, d: number): Shore | undefined {
-  if (d > band || d < 0) return
-  // Where the western stem enters and leaves the lake, bank is the
-  // minimum of the two fields. Leave the entire channel collar alone.
-  if (braidCenters(z).some(c => Math.abs(x - c) < 130)) return
-  if (nearPier(x, z) || nearSupply(x, z)) return empty
-  const gx = bank(x + 2, z) - bank(x - 2, z)
-  const gz = bank(x, z + 2) - bank(x, z - 2)
-  const scale = Math.hypot(gx, gz)
-  if (scale < 0.5) return empty
-  const tx = -gz / scale, tz = gx / scale
-  // On a sheltered arc both ends of the tangent run back onto land.
-  const bend = bank(x + tx * 120, z + tz * 120) + bank(x - tx * 120, z - tz * 120) - 2 * d
-  return { distance: d * 4 / scale, tx, tz, shelter: clamp(0.5 + bend / 20) }
-}
-
 // A lake node contributes positive bilinear depth throughout its four
-// adjoining 20 m cells. Measure to their union, not to the nearest node.
+// adjoining cells. Measure to their union, not to the nearest node.
 function surveyShore(left: number, top: number, size: number) {
   if (!region?.hasFreshwater(left, top, size, 0)) return
   const width = Math.sqrt(region.water.length)
   const origin = (width - 1) / 2
   const nodes: { x: number, z: number, stream: boolean }[] = []
-  for (let v = Math.ceil((top - 40) / 20); v * 20 <= top + size + 40; v++) {
-    for (let u = Math.ceil((left - 40) / 20); u * 20 <= left + size + 40; u++) {
+  for (let v = Math.ceil((top - 2 * cell) / cell); v * cell <= top + size + 2 * cell; v++) {
+    for (let u = Math.ceil((left - 2 * cell) / cell); u * cell <= left + size + 2 * cell; u++) {
       if (Math.max(Math.abs(u), Math.abs(v)) > origin) continue
       const code = region.water[(v + origin) * width + u + origin]
-      if (code && code < 255) nodes.push({ x: u * 20, z: v * 20, stream: code > 220 })
+      if (code && code < 255) nodes.push({ x: u * cell, z: v * cell, stream: code > 220 })
     }
   }
   if (!nodes.some(n => !n.stream)) return
@@ -44,9 +28,9 @@ function surveyShore(left: number, top: number, size: number) {
     let distance = band, dx = 0, dz = 0
     for (const n of nodes) {
       const a = x - n.x, b = z - n.z
-      if (Math.abs(a) > 40 || Math.abs(b) > 40) continue
+      if (Math.abs(a) > cell + band || Math.abs(b) > cell + band) continue
       if (n.stream) return
-      const u = a - clamp(a, -20, 20), v = b - clamp(b, -20, 20)
+      const u = a - clamp(a, -cell, cell), v = b - clamp(b, -cell, cell)
       const r = Math.hypot(u, v)
       if (r < distance) {
         distance = r
@@ -55,7 +39,7 @@ function surveyShore(left: number, top: number, size: number) {
       }
     }
     if (distance === band) return
-    if (distance < 1 || inland(x, z)) return empty
+    if (distance < 1 || inland(x, z) || nearPier(x, z) || nearSupply(x, z)) return empty
     const tx = -dz / distance, tz = dx / distance
     // Sample wet occupancy on both sides of the tangent at the cut.
     let dry = 0
@@ -67,13 +51,8 @@ function surveyShore(left: number, top: number, size: number) {
 }
 
 export function lakeMargin(left: number, top: number, size: number) {
-  const x = left + size / 2, z = top + size / 2
-  const nearLoon = Math.abs(x + 8920) <= 2400 + size / 2 && Math.abs(z + 4650) <= 4140 + size / 2
-    && Math.abs(bank(x, z)) < size * 1.2 + band
   const survey = surveyShore(left, top, size)
-  if (!nearLoon && !survey) return
-  return (x: number, z: number, d: number) =>
-    d > 40 ? survey?.(x, z) : nearLoon ? loon(x, z, d) : undefined
+  return survey && ((x: number, z: number, d: number) => (d > 40 ? survey(x, z) : undefined))
 }
 
 type Emit = Sink & {

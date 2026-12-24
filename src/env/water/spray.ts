@@ -1,6 +1,5 @@
 import * as T from 'three'
 import { bank } from '../../land'
-import { tidalResponse } from '../../wilderness/water'
 import type { WaterHandle } from '../river'
 import { hydraulics } from './hydraulics'
 import { localWind, windSea } from './wind'
@@ -169,13 +168,7 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
         for (let j = -10; j < 10 && count + 4 <= sources.count; j++) {
           const x = (i + cx) * 6 + 3, z = (j + cz) * 6 + 3
           if (bank(x, z) > -7) continue
-          const response = frozen || stage ? tidalResponse(x, z) : 0
-          if (frozen && response < 0) continue
-          const height = Math.max(0, response) * stage
-          sources.setXYZ(count++, x - 1.5, z - 1.5, height)
-          sources.setXYZ(count++, x + 1.5, z - 1.5, height)
-          sources.setXYZ(count++, x - 1.5, z + 1.5, height)
-          sources.setXYZ(count++, x + 1.5, z + 1.5, height)
+          for (const u of [-1.5, 1.5]) for (const v of [-1.5, 1.5]) sources.setXYZ(count++, x + u, z + v, 0)
         }
       }
       geometry.instanceCount = count

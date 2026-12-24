@@ -1,20 +1,15 @@
-// @ts-ignore Node typings are omitted from the browser project.
-import { readFile } from 'node:fs/promises'
-// @ts-ignore Node typings are omitted from the browser project.
-import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
-import { beforeAll, expect, it } from 'vitest'
+import { expect, it } from 'vitest'
 import { collisions } from '../../collision'
 import { altitude, bank } from '../../land'
 import type { Obstacles } from '../../world'
-import { inland, loadRegion } from '../../worldsim'
+import { inland } from '../../worldsim'
 import { groundModels } from '../boughs'
 import { groundBatch } from '../groundBatch'
 import { streamStands } from '../stands'
 import { capacity, groundPlots } from './cover'
 import { plant } from './groundGroups'
 
-beforeAll(() => loadRegion(async (r, c) => gunzipSync(await readFile(`public/worldsim/${r}-${c}.bin`))))
 
 it('strikes the leaning spruce with the left wing above a clear approach at its root', async () => {
   const obstacles: Obstacles = []

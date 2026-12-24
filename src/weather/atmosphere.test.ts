@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { altitude, river } from '../land'
+import { altitude, bank } from '../land'
+import { nearest, sea } from '../../tests/spots'
 import { Atmosphere, iceAfter, icingRate } from './atmosphere'
 
 const approach = { x: 110, y: 54, z: -1810, speed: 28 }
@@ -41,9 +42,8 @@ describe('air mass', () => {
     const top = w.sample({ ...approach, y: 835 })
     expect(top.visibility).toBeGreaterThan(6000)
     expect(top.rain + top.liquid).toBe(0)
-    expect(w.sample({ x: river(0), y: 5, z: 0 }).visibility).toBeLessThan(
-      w.sample({ x: -300, y: 5, z: 0 }).visibility,
-    )
+    const shore = sea(), dry = nearest((x, z) => bank(x, z) > 200, 100, shore)
+    expect(w.sample({ ...shore, y: 5 }).visibility).toBeLessThan(w.sample({ ...dry, y: 5 }).visibility)
   })
 
   it('retargets a front from the current conditions without a sudden wind change', () => {

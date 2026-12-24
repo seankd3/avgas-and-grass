@@ -2,11 +2,12 @@ import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { smooth } from '../land'
-import { box, group, mesh, rod, sphere } from '../shapes'
+import { bake, box, group, mesh, rod, sphere } from '../shapes'
 import { loft, sheet, type Point } from '../airframe/skin'
 import type { Finishes } from './materials'
 import type { Placard } from './placards'
 import type { CockpitControls } from './interaction'
+import { Pendulum } from './hanging'
 
 function cord(parent: T.Group, material: T.Material, radius: number, points: Point[], segments = 12) {
   const path = new T.CatmullRomCurve3(points.map((p) => new T.Vector3(...p)))
@@ -487,22 +488,41 @@ function headset(fixed: T.Group, root: T.Group, m: Finishes, interaction: Cockpi
     [-0.009, -0.236, -0.151],
   ])
   sphere(phones, m.seal, -0.009, -0.236, -0.151, 0.026, 0.014, 0.015)
-  cord(
-    hang,
-    m.seal,
-    0.003,
-    [
-      [0.071, -0.2, -0.05],
-      [0.067, -0.35, 0],
-      [0.061, -0.564, -0.016],
-      [0.064, -0.586, -0.09],
-      [0.086, -0.575, -0.119],
-    ],
-    22,
-  )
-  interaction.bind('headset', hang, [0.03, -0.15, 0], 0.09, (s) => {
-    hang.visible = !s.headset
+  // The lead stays in its jack at the bottom and follows the ear cup it comes from at the top.
+  const plug = new T.Vector3(0.086, -0.575, -0.119),
+    cup = new T.Vector3(0.071, -0.2, -0.05)
+  const lead = group(root, hang.position.x + plug.x, hang.position.y + plug.y, hang.position.z + plug.z)
+  const fromPlug = (x: number, y: number, z: number): [number, number, number] => [x - plug.x, y - plug.y, z - plug.z]
+  cord(lead, m.seal, 0.003, [
+    fromPlug(cup.x, cup.y, cup.z),
+    fromPlug(0.067, -0.35, 0),
+    fromPlug(0.061, -0.564, -0.016),
+    fromPlug(0.064, -0.586, -0.09),
+    [0, 0, 0],
+  ], 22)
+  const rest = cup.clone().sub(plug).normalize(),
+    swung = new T.Vector3()
+  interaction.hanging.add(new Pendulum(0.17, { left: 0.45, right: 0.1, fore: 0.35, aft: 0.35 }), (turn) => {
+    hang.quaternion.copy(turn)
+    swung.copy(cup).applyQuaternion(turn).sub(plug).normalize()
+    lead.quaternion.setFromUnitVectors(rest, swung)
   })
+  interaction.bind('headset', hang, [0.03, -0.15, 0], 0.09, (s) => {
+    hang.visible = lead.visible = !s.headset
+  })
+}
+
+// A trolling spoon on a loop of leader, hung off the windshield header out to the right of the view.
+function charm(root: T.Group, m: Finishes, interaction: CockpitControls) {
+  const spoon = group(root, 0.205, 1.004, -0.535)
+  rod(spoon, m.seal, [0, 0, 0], [0, -0.058, 0], 0.0011, 0.0011, 5)
+  sphere(spoon, m.red, 0, -0.061, 0, 0.0055, 0.0055, 0.0055)
+  rod(spoon, m.metal, [0, -0.066, 0], [0, -0.074, 0], 0.0016, 0.0016, 6)
+  sphere(spoon, m.metal, 0, -0.096, 0, 0.0115, 0.023, 0.0028)
+  sphere(spoon, m.red, 0, -0.09, 0.0016, 0.0048, 0.0105, 0.002)
+  bake(spoon, true)
+  spoon.name = 'Charm'
+  interaction.hanging.add(new Pendulum(0.095, { left: 0.9, right: 0.8, fore: 0.45, aft: 0.9 }, 1.1), (turn) => spoon.quaternion.copy(turn))
 }
 
 export function outfit(fixed: T.Group, root: T.Group, m: Finishes, label: Placard, interaction: CockpitControls) {
@@ -510,6 +530,7 @@ export function outfit(fixed: T.Group, root: T.Group, m: Finishes, label: Placar
   seat(fixed, m, 0.556, false)
   baggage(fixed, m, label)
   headset(fixed, root, m, interaction)
+  charm(root, m, interaction)
   // A half-drawn canvas roller blind under the rear of the skylight.
   const shade = group(fixed, 0, 0.998, 0.602)
   rod(shade, m.metal, [-0.316, 0, 0], [0.316, 0, 0], 0.009)

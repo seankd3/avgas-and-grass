@@ -27,6 +27,7 @@ export type Intent = {
   crouch: boolean // a press toggles crouch
   interact: boolean
   interactHeld: boolean
+  reloadHeld: boolean // R held
   useHeld: boolean // X held: use what is in the hands (pour a jerry can)
   cycle: boolean // a tap of Y swaps
   holster: boolean // holding Y puts the gun away
@@ -155,6 +156,7 @@ export class Controls {
       crouch: (!tool && pad.pressed(button.b)) || e.has('KeyC') || e.has('ControlLeft'),
       interact: pad.pressed(button.a) || e.has('KeyE') || e.has('KeyF'),
       interactHeld: pad.down(button.a) || k.has('KeyE') || k.has('KeyF'),
+      reloadHeld: k.has('KeyR'),
       useHeld: pad.down(button.x),
       cycle: cycle && !tool,
       holster: this.yHeld > 0.45 && !this.yUsed ? (this.yUsed = true) : false,

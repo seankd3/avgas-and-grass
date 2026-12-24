@@ -9,11 +9,13 @@ import { airAt, type Air } from './sim/air'
 import { engineTorque } from './sim/engine'
 import { compile, defaultLoad, envelope, massProperties, type Craft, type Load, type MassState } from './sim/parts/compile'
 import * as Damage from './sim/damage'
+import * as Mooring from './sim/mooring'
 
 export const step = 1 / 120
 export const rad = Math.PI / 180
 export const kt = 1.94384
 export const ft = 3.28084
+const calm = 3 // m/s: less wind than this cannot stir a parked airplane
 export { tires, type Wheels } from './sim/gear'
 export type { Load } from './sim/parts/compile'
 // brakeLeft and brakeRight (0 to 1) are how hard the pilot presses each heel brake; without them
@@ -34,6 +36,7 @@ export type Controls = {
   rpm?: number
   mixture?: number
   carbHeat?: boolean
+  empty?: boolean // nobody aboard: the airplane can be hurt, its pilot cannot
 }
 export const neutral: Controls = { power: 0, pitch: 0, roll: 0, rudder: 0, brake: false }
 
@@ -54,7 +57,7 @@ const scale = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s]
 const unit = (a: V3) => scale(a, 1 / (Math.hypot(a[0], a[1], a[2]) || 1))
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 // Body axes in world space, forward, up and right, from heading, pitch and bank.
-function axes(heading: number, pitch: number, bank: number): [V3, V3, V3] {
+export function axes(heading: number, pitch: number, bank: number): [V3, V3, V3] {
   const ch = Math.cos(heading),
     sh = Math.sin(heading),
     cp = Math.cos(pitch),
@@ -183,9 +186,10 @@ export class Plane {
   coordinate = true
   assistTrim = 0 // the rudder the assist holds against the engine's steady yaw
   load: Load = defaultLoad()
+  moorings = Mooring.loose() // tie-down ropes and wheel chocks, set and removed on foot
   // The air model's working state, kept off the airplane's own fields so that copying them carries
   // only plain data. snapshot() adds the part of it the flight cannot do without.
-  private declare sim: { readSeason: () => Season; lastSeason?: Season; aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker }
+  private declare sim: { readSeason: () => Season; lastSeason?: Season; aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker; stepped?: { load: Load; damage: Damage.State } }
   // This flight's contacts: sounds and splashes owed, how wet, the pilot's injuries.
   get impacts() {
     return this.sim.track
@@ -324,6 +328,7 @@ export class Plane {
     this.stallMargin = -1
     this.gearCompression = approach ? [0, 0, 0] : this.gearRest
     this.crash = ''
+    this.moorings = Mooring.loose()
     this.ground = true
     this.resetContacts()
     this.refit()
@@ -442,7 +447,7 @@ export class Plane {
     this.resetContacts()
   }
   swap() {
-    if (!this.ground || this.groundSpeed > 0.1) return
+    if (!this.ground || this.groundSpeed > 0.1 || Mooring.moored(this.moorings)) return
     this.wheels = this.wheels === 'Tundra' ? 'Standard' : 'Tundra'
     this.place(this.x, this.z, this.heading)
   }
@@ -456,6 +461,16 @@ export class Plane {
     const v = typeof w === 'function' ? w(this.x, this.y, this.z) : w
     return [v.x, v.y, v.z]
   }
+  // Parked, still and in calm air with the engine stopped, a step would change nothing but the last
+  // bits of the pose: with nobody aboard, main.ts skips it. A new load or repair is stepped in first.
+  // Time skipped elsewhere (a night's sleep) passes over a parked airplane without moving it.
+  get asleep() {
+    const was = this.sim.stepped
+    if (!this.ground || this.rpm || this.vx || this.vy || this.vz || this.rollRate || this.pitchRate || this.yawRate) return false
+    if (was?.load !== this.load || was.damage !== this.damage || this.sim.lastSeason !== this.season) return false
+    const [x, y, z] = this.windAt()
+    return Math.hypot(x, y, z) < calm
+  }
   tick(c: Controls) {
     // A wreck plays out: nobody is flying it and the engine is dead.
     if (this.crash) c = { ...neutral, rpm: 0 }
@@ -463,6 +478,7 @@ export class Plane {
     const track = this.sim.track
     const broken = Damage.effects(this.damage)
     this.input = c
+    this.sim.stepped = { load: this.load, damage: this.damage }
     const ms = this.refit()
     const craft = this.craft
     const mass = ms.mass
@@ -739,7 +755,9 @@ export class Plane {
     yr += ((M[2] - (Iyy - Ixx) * p * pq) / Izz) * dt
     // Tire friction as impulses solved together over a few passes, so the wheels act on one rigid
     // airframe: braked mains hold the plane on a slope while the tailwheel rolls free.
-    const rows: { at: V3; dir: V3; cap: number; mass: number; sum: number }[] = []
+    // One footprint holds both ways at once: what braking takes of its grip, cornering cannot have.
+    type Row = { at: V3; dir: V3; cap: number; most: number; mass: number; sum: number }
+    const tyres: [roll: Row, side: Row][] = []
     const omega = (): V3 => [p * f[0] + pq * r[0] - yr * u[0], p * f[1] + pq * r[1] - yr * u[1], p * f[2] + pq * r[2] - yr * u[2]]
     const velocity = (at: V3): V3 => {
       const c = cross(omega(), at)
@@ -768,32 +786,68 @@ export class Plane {
       contact.speed = Math.hypot(dot(vc, along), dot(vc, across))
       contact.slip = Math.abs(dot(vc, across))
       contact.brake = brakes[wheel]
-      const braking = contact.brake * Math.min(0.6 * surface.brake * load, this.gear.brake)
+      const adhesion = 0.6 * surface.brake * load
+      // A chock stops the wheel turning altogether; only the ground's grip under it is left to give.
+      const chocked = Mooring.chocked(this.moorings.chocks[wheel], this.x + cg[0] + at[0], this.z + cg[2] + at[2])
+      const braking = chocked ? adhesion : contact.brake * Math.min(adhesion, this.gear.brake)
       const castor = s.swivel ? smooth(0.6, 0.8, swing) : 0
-      const grip = surface.grip * s.grip * clamp(Math.abs(slip) / s.slip) * (1 - 0.8 * castor)
+      const side = surface.grip * s.grip * Gear.sideGrip(s, slip) * (1 - 0.8 * castor) * load
       // On muskeg, preserve the difference in flotation between tyre sizes.
       const resistance = this.gear.roll * surface.roll + this.gear.sinkDrag * surface.softness
-      const rolling = resistance * load * Damage.rolling(this.damage, wheel) + braking
-      for (const [dir, limit] of [[along, rolling], [across, grip * load]] as const) {
-        const arm = cross(at, dir)
-        const k = 1 / mass + dot(arm, f) ** 2 / Ixx + dot(arm, r) ** 2 / Iyy + dot(arm, u) ** 2 / Izz
-        rows.push({ at, dir, cap: limit * dt, mass: 1 / k, sum: 0 })
-      }
+      const drag = resistance * load * Damage.rolling(this.damage, wheel)
+      // `cap` is what this tyre gives now, `most` what the ground holds in that direction alone:
+      // ploughing through soft ground is drag on top of grip, not part of it.
+      const row = (dir: V3, cap: number, most: number): Row => ({ at, dir, cap: cap * dt, most: most * dt, mass: effective(at, dir), sum: 0 })
+      const building = Math.min(1, Math.abs(slip) / s.slip) || 1 // of the way to its peak
+      tyres.push([row(along, drag + braking, drag + adhesion), row(across, side, side / building)])
     }
+    const push = (row: Row, next: number) => {
+      const j = next - row.sum
+      row.sum = next
+      this.vx += (row.dir[0] * j) / mass
+      this.vy += (row.dir[1] * j) / mass
+      this.vz += (row.dir[2] * j) / mass
+      const t = cross(row.at, scale(row.dir, j))
+      p += dot(t, f) / Ixx
+      pq += dot(t, r) / Iyy
+      yr -= dot(t, u) / Izz
+    }
+    // Tie-down ropes pull and never push: a stiff, damped spring each, stepped implicitly so that no
+    // stretch can make it ring.
+    const ropes: { i: number; row: Row; bias: number; soft: number }[] = []
+    for (let i = 0; i < this.moorings.ropes.length; i++) {
+      const rope = this.moorings.ropes[i]
+      if (!rope) continue
+      const ring = world(Mooring.rings[i])
+      const line: V3 = [this.x + ring[0] - rope.x, this.y + ring[1] - rope.y, this.z + ring[2] - rope.z]
+      const stretch = Math.hypot(line[0], line[1], line[2]) - rope.length
+      if (stretch <= 0) continue
+      const dir = unit(line),
+        at = sub(ring, cg)
+      const m = effective(at, dir)
+      const soft = 1 / (dt * (Mooring.damping(rope, m) + dt * Mooring.stiffness(rope)))
+      ropes.push({ i, row: { at, dir, cap: 0, most: 0, mass: 1 / (1 / m + soft), sum: 0 }, bias: stretch * dt * Mooring.stiffness(rope) * soft, soft })
+    }
+    const used = (row: Row) => (row.sum ? row.sum / row.most : 0)
     // The fifth pass settles the two loaded mains after a bounce without
     // declaring a tyre at its friction limit stationary.
-    for (let pass = 0; pass < 5; pass++)
-      for (const row of rows) {
-        const next = clamp(row.sum - dot(velocity(row.at), row.dir) * row.mass, -row.cap, row.cap)
-        const j = next - row.sum
-        row.sum = next
-        this.vx += (row.dir[0] * j) / mass
-        this.vy += (row.dir[1] * j) / mass
-        this.vz += (row.dir[2] * j) / mass
-        const t = cross(row.at, scale(row.dir, j))
-        p += dot(t, f) / Ixx
-        pq += dot(t, r) / Iyy
-        yr -= dot(t, u) / Izz
+    for (let pass = 0; pass < 5; pass++) {
+      for (const { row, bias, soft } of ropes)
+        push(row, Math.min(0, row.sum - (dot(velocity(row.at), row.dir) + bias + soft * row.sum) * row.mass))
+      for (const [roll, side] of tyres) {
+        for (const row of [roll, side])
+          push(row, clamp(row.sum - dot(velocity(row.at), row.dir) * row.mass, -row.cap, row.cap))
+        const over = Math.hypot(used(roll), used(side))
+        if (over > 1) {
+          push(roll, roll.sum / over)
+          push(side, side.sum / over)
+        }
+      }
+    }
+    for (const { i, row } of ropes)
+      if (-row.sum / dt > Mooring.holds) {
+        this.moorings.ropes[i] = null
+        track.emit('stress', Mooring.rings[i], 0.6)
       }
     // Each tyre's footprint resists being twisted on the spot (its bore torque, up to the grip
     // times the footprint's radius), so a Cub spun on its wheels winds down instead of turning on
@@ -807,7 +861,7 @@ export class Plane {
     // A plane resting on its wheels comes to rest exactly instead of creeping.
     const still =
       contacts.length === 3 &&
-      rows.every((row) => Math.abs(row.sum) < row.cap * 0.999 && Math.abs(dot(velocity(row.at), row.dir)) < 0.005)
+      tyres.every((rows) => rows.every((row) => Math.abs(row.sum) < row.cap * 0.999 && Math.abs(dot(velocity(row.at), row.dir)) < 0.005))
     if (still && Math.hypot(this.vx, this.vy, this.vz) < 0.02 && Math.abs(p) + Math.abs(pq) + Math.abs(yr) < 0.02) {
       this.vx = this.vy = this.vz = 0
       p = pq = yr = 0
@@ -852,6 +906,10 @@ export class Plane {
     const touching = contacts.length > 0 || wading || (airframe && track.touching.size > 0)
     if (touching && !this.ground) this.touchdown = impact
     track.feel([this.vx, this.vy, this.vz], dt, touching)
+    if (c.empty) {
+      track.injury = 0
+      track.fatal = false
+    }
     if (track.fatal && !this.crash) this.crash = 'Fatal crash'
     this.ground = touching
     if (!touching) this.airborne += dt

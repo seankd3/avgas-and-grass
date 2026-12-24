@@ -1,7 +1,7 @@
 // What the player carries. A long gun on the sling, a revolver in the holster, and at most one
 // bulky thing in both hands: some of the pilot's kit, or a job's freight. Bulky things are never
 // put away: to draw a gun you set them down.
-export type Kit = 'shotgun' | 'revolver' | 'jerrycan' | 'toolbox' | 'crate'
+export type Kit = 'shotgun' | 'revolver' | 'jerrycan' | 'toolbox' | 'crate' | 'firewood'
 export type Kind = Kit | 'freight'
 export type Slot = 'long' | 'side' | 'hands'
 export const slotOf: Record<Kind, Slot> = {
@@ -10,6 +10,7 @@ export const slotOf: Record<Kind, Slot> = {
   jerrycan: 'hands',
   toolbox: 'hands',
   crate: 'hands',
+  firewood: 'hands',
   freight: 'hands',
 }
 export const isGun = (k: Kind) => slotOf[k] !== 'hands'

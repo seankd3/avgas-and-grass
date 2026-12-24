@@ -86,7 +86,10 @@ export class Xbox {
   // The player's layout (src/ui/bindings.ts): the real button that works each of the ones above.
   private order: readonly number[] = Object.values(button)
   private physical = 0
-  private stale = 0 // held since before the layout changed, so ignored until let go
+  private present = 0 // pads (by index) there at the last read
+  private dropped = false // a pad has gone away this session
+  // Real buttons down since before the layout changed or their pad came back: not presses, until let go.
+  private stale = 0
   moveX = 0
   moveY = 0
   lookX = 0
@@ -126,7 +129,25 @@ export class Xbox {
   private impacts: number[] | null = null
   private nextPulse = 0
 
-  feedback(wheels: readonly WheelContact[], now: number) {
+  /** One knock in the hands, 0 a tap to 1: a shot, a blow, something striking the airplane. */
+  knock(strength: number, now: number) {
+    if (strength < 0.05) return
+    const s = Math.min(1, strength)
+    // It has the motors to itself until it is over.
+    this.nextPulse = now + 110
+    this.play(60 + 50 * s, 0.12 + 0.33 * s, 0.1 + 0.2 * s)
+  }
+  private play(duration: number, strongMagnitude: number, weakMagnitude: number) {
+    if (!this.actuator?.playEffect) return
+    try {
+      void this.actuator.playEffect('dual-rumble', { duration, strongMagnitude, weakMagnitude }).catch(() => {})
+    } catch {
+      // Unsupported effect or disconnected between polling and playback.
+    }
+  }
+
+  /** The ground through the wheels, and `buffet`, 0 to 1: the wing's stalled air shaking the stick. */
+  feedback(wheels: readonly WheelContact[], now: number, buffet = 0) {
     if (!this.impacts) this.impacts = wheels.map((w) => w.impacts)
     let hit = 0, buzz = 0
     for (let i = 0; i < wheels.length; i++) {
@@ -136,18 +157,17 @@ export class Xbox {
       if (w.load > 0 && w.surface)
         buzz = Math.max(buzz, w.surface.roughness * Math.min(1, w.speed / 12) * (0.5 + Math.abs(w.compressionVel)))
     }
-    if (!this.actuator?.playEffect || (hit < 0.35 && (now < this.nextPulse || buzz < 0.15))) return
+    if (hit < 0.35 && (now < this.nextPulse || (buzz < 0.15 && buffet < 0.05))) return
     this.nextPulse = now + 120
-    try {
-      void this.actuator.playEffect('dual-rumble', {
-        duration: hit >= 0.35 ? 90 : 65,
-        strongMagnitude: Math.min(0.36, hit * 0.1),
-        weakMagnitude: Math.min(0.14, buzz * 0.18),
-      }).catch(() => {})
-    } catch {
-      // Unsupported effect or disconnected between polling and playback.
-    }
+    // The buffet is a slow, uneven shudder: every other pulse is the heavier.
+    this.beat = !this.beat
+    this.play(
+      hit >= 0.35 ? 90 : 65,
+      Math.min(0.36, Math.max(hit * 0.1, buffet * (this.beat ? 0.17 : 0.08))),
+      Math.max(Math.min(0.14, buzz * 0.18), buffet * 0.1),
+    )
   }
+  private beat = false
 
   private value(pad: Pad | null | undefined, id: number) {
     const real = this.order[id]
@@ -169,6 +189,10 @@ export class Xbox {
       )
     })
     this.disconnected = this.index !== undefined && !pad
+    if (this.disconnected) this.dropped = true
+    const back = !!pad && this.dropped && !(this.present & (1 << pad.index))
+    this.present = 0
+    for (const p of pads) if (p?.connected) this.present |= 1 << p.index
     this.index = pad?.index
     this.actuator = pad?.vibrationActuator
     let physical = 0
@@ -176,7 +200,7 @@ export class Xbox {
       if (b.pressed) physical |= 1 << i
     })
     this.physical = physical
-    this.stale &= physical
+    this.stale = back ? physical : this.stale & physical
     let held = 0
     for (let i = 0; i < this.order.length; i++) if ((physical & ~this.stale) >> this.order[i] & 1) held |= 1 << i
     this.tapped = held & ~this.held
@@ -195,7 +219,7 @@ export class Xbox {
     const stick =
       Math.abs(vertical) > 0.55 ? Math.sign(vertical) : Math.abs(vertical) < 0.3 ? 0 : this.menuDirection
     const direction = Number(this.down(button.down)) - Number(this.down(button.up)) || stick
-    this.navigate = this.menuDirection === direction ? 0 : direction
+    this.navigate = back || this.menuDirection === direction ? 0 : direction
     this.menuDirection = direction
     this.active = !!(held || this.throttle || this.moveX || this.moveY || this.lookX || this.lookY)
   }

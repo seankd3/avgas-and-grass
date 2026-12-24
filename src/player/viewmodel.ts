@@ -2,7 +2,7 @@ import * as T from 'three'
 import { smooth as ease, clamp } from '../land'
 import type { Grasp } from './glove'
 import { progress, type Gun } from './guns'
-import type { Kind } from './inventory'
+import type { Kind as Carried } from './inventory'
 import { arm } from './hands'
 import { crate, jerrycan, revolver, shellModel, shotgun, toolbox, type Materials } from './models'
 
@@ -12,6 +12,9 @@ import { crate, jerrycan, revolver, shellModel, shotgun, toolbox, type Materials
 type V3 = [number, number, number]
 type Pose = { pos: V3; rot: V3 }
 const pose = (pos: V3, rot: V3 = [0, 0, 0]): Pose => ({ pos, rot })
+
+// An armful of wood is carried the way freight is.
+export type Kind = Exclude<Carried, 'firewood'>
 
 export type ViewInput = {
   camera: T.Object3D

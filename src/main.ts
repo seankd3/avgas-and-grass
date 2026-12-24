@@ -7,7 +7,7 @@ import { temporalAA } from './render/post/surface'
 import { fsrUpscale } from './render/post/fsr'
 import type { PostQuality } from './render/post'
 import { createFrameClock, createGpuTimer, createPerfTelemetry } from './render/telemetry'
-import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
+import { Plane, heelBrakes, neutral, step, kt, ft, rad, type Controls, type Load } from './flight'
 import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, worldBounds, worldReady } from './land'
 import { createNavigation } from './nav'
 import { createEffects } from './fx'
@@ -36,6 +36,7 @@ import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, UNUSABLE_FUEL, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
+import { chaseView } from './player/chase'
 import { drainSump } from './player/sump'
 import type { Exposure } from './player/survival'
 import { createField } from './build'
@@ -55,6 +56,7 @@ import { saveKey } from './career/save'
 import { cargoJolt } from './career/loadsheet'
 import { aboard, changed } from './career/aboard'
 import * as Damage from './sim/damage'
+import { Jolts } from './sim/jolt'
 import { DamageSound } from './audio/damage'
 import { country as echoLand, snowHush } from './audio/echo'
 import { depthInside, hangarRoom, roomUnder, Surroundings, type Room } from './audio/rooms'
@@ -403,6 +405,13 @@ const onFoot = await walkAround({
   // The gascolator drain under the cowl: sumping on foot clears the systems' water.
   sump: () => drainSump(systems),
   freight: career.freight,
+  weatherAt: (at) => {
+    if (coverAt(at)) return { rain: 0, windX: 0, windZ: 0 }
+    const { rain, wx, wz } = world.weather.conditions
+    return { rain, windX: wx, windZ: wz }
+  },
+  timber: (x, z) => treesNear(x, z, 9) > 0,
+  woodWet: () => world.weather.wetness,
 })
 pipeline.setViewModel(onFoot.viewRig)
 rooms.lightAll(onFoot.viewRig)
@@ -415,6 +424,12 @@ onFoot.onShot(wildlife.notifyShot)
 onFoot.onShot(() => wild.hush.startle())
 fuelPort = onFoot.tanks
 // ── end on foot ──
+function treesNear(x: number, z: number, r: number) {
+  let n = 0
+  for (const o of world.obstacles) if (o.w === o.d && o.w < 4.5 && o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r) n++
+  if (!n && world.obstacles.nearby?.(new T.Vector3(x, 0, z), (o) => o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r)) n++
+  return n
+}
 // ── Building in the field (src/build): real assemblies placed anywhere, staked strips, the multimeter. ──
 const hangarAt = localPoint(strips[0], hangarBay.x, hangarBay.z)
 const outfit = {
@@ -469,12 +484,7 @@ const field = createField({
   },
   stakes: (list) => nav.stakes(list),
   // Standing trees: the forest's stems are obstacles, as are the streamed stands near the camera.
-  timber: (x, z, r) => {
-    let n = 0
-    for (const o of world.obstacles) if (o.w === o.d && o.w < 4.5 && o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r) n++
-    if (!n && world.obstacles.nearby?.(new T.Vector3(x, 0, z), (o) => o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r)) n++
-    return n
-  },
+  timber: treesNear,
   keepClear: () => world.sites.map((s) => ({ x: s.x, z: s.z, radius: s.radius, name: s.name })),
   // The Vehicle Workshop's named drawings can be built here, and a build saved back to it (K).
   workshop: { read: () => localStorage.getItem(WORKSHOP_KEY), write: (text) => localStorage.setItem(WORKSHOP_KEY, text) },
@@ -517,7 +527,7 @@ function exposure(feet: T.Vector3, seated: boolean): Omit<Exposure, 'activity'> 
     return { airTempC: air + 3 + 26 * systems.read.defrost, windMs: 0.3, rain: 0, snow: 0, immersion: 0, waterTempC: water, radiantWm2: 0 }
   }
   const roof = cover(feet)
-  const radiant = field.radiantAt(chest)
+  const radiant = Math.min(1500, field.radiantAt(chest) + onFoot.fireHeatAt(chest))
   const w = contact(feet.x, feet.z, world.season(), altitude(feet.x, feet.z))
   const immersion = w.ice ? 0 : clamp((w.top - feet.y) / 1.7)
   if (roof?.airTempC !== undefined)
@@ -690,9 +700,12 @@ on('resize', resize)
 function visible(id: string, show: boolean) {
   $(id).hidden = !show
 }
+// Knocks on their way to the player: the airplane struck, freight breaking loose.
+const jolts = new Jolts()
 let interpolate = false,
   lag = 0
 function setMode(next: Mode) {
+  jolts.clear()
   world.resetReadiness?.()
   frozen = false
   interpolate = false
@@ -805,7 +818,6 @@ function launch(origin = 0, approach = false, how = start) {
 // On foot (src/player): climb out of the seat, or start the walk beside the aircraft.
 function walk() {
   if (!p.ground || p.groundSpeed > 0.1) return
-  p.throttle = 0
   const seated = mode === 'flight' && cockpit
   setMode('walk')
   onFoot.exit(seated ? camera : undefined)
@@ -1278,12 +1290,19 @@ function tick() {
   world.weather.condensation *= 1 - systems.read.defrost * step * 0.4
   // The flight model flies in the weather's air: its wind (gusts and turbulence included), the
   // temperature where the airplane is, and the ice on the airframe.
-  p.weather.wind = world.weather.wind
+  p.weather.wind = parkedInside ? undefined : world.weather.wind
   p.weather.temperature = world.weather.conditions.temp - 0.0065 * Math.max(0, p.y)
   p.weather.pressure = world.weather.pressureAt(p.y)
   p.weather.ice = world.weather.icing
   p.surfaceWetness = world.weather.wetness
-  if (mode === 'walk') return onFoot.step(step)
+  const afoot = mode === 'walk'
+  if (afoot) {
+    onFoot.step(step)
+    // Parked, the airplane still stands in the wind and on its wheels; in a calm it sleeps.
+    if (!systems.rpm && p.asleep) return
+    fly({ ...neutral, engine: systems.power, rpm: systems.rpm, empty: true })
+    return
+  }
   // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick. With Y held the D-pad
   // works the flaps instead.
   const trimPad = pad.down(button.y) ? 0 : Number(pad.down(button.down)) - Number(pad.down(button.up))
@@ -1312,14 +1331,20 @@ function tick() {
   // Heel brakes: A alone brakes both wheels; with a bumper held, only that side's, and switching
   // bumpers while A is held switches wheels. Nothing latches: the brakes are on only while A is.
   Object.assign(input, heelBrakes(Number(input.brake), bumper))
+  fly(input)
+  if (p.completed || p.crash === edgeOfMap) finish()
+}
+// One step of the airplane, flown or left to stand.
+function fly(input: Controls) {
   ;(p as Plane & { flaps?: number }).flaps = cockpitControls.state.flaps
   const was = { x: p.x, y: p.y, z: p.z, heading: p.heading, pitch: p.pitch, bank: p.bank }
   const speed = p.groundSpeed, vertical = p.vy
   tape?.before(p, input)
   p.tick(input)
   tape?.after(p)
+  cockpitControls.hanging.step(p)
   if (cargoJolt(speed, p.pitch, (speed - p.groundSpeed) / step, (p.vy - vertical) / step) && career.shiftFreight()) {
-    onFoot.cargoThud()
+    jolts.emit(p, 0.35, 8, (gain) => onFoot.cargoThud(gain))
     syncLoad()
   }
   // A blade dug into the ground stopped the crank.
@@ -1356,12 +1381,12 @@ function tick() {
     else Damage.waterLoad(p.damage, met.wheel, met.impulse / 0.1, 0.1)
     if (met.what !== 'cabin') p.yawRate += ((met.what === 'right' ? 1 : -1) * met.impulse * 2.5) / (p.mass * 6)
   }
-  tracks.wheels(p, aircraftModel.root)
-  if (p.completed || p.crash === edgeOfMap) finish()
+  tracks.wheels(p, root)
 }
 // A crash no one walks away from plays out: the wreck tumbles and slides to rest, then the view
 // goes dark and the game returns to the menu. The career has already logged the accident.
 const edgeOfMap = 'Beyond the map'
+let parkedInside = false // out of the wind, on foot, with the airplane in the hangar or a shelter
 let pressing = false // against a tree or building since the last step
 const blackout =
   document.getElementById('blackout') ??
@@ -1383,16 +1408,16 @@ function wreckStep(dt: number) {
   if (darkening > 3.5) home()
 }
 // What hit the airplane this frame: its sounds, a jolt through the seat, the pilot's injuries.
-let jolt = 0,
-  injured = 0
+let injured = 0
 function impacts(freeze: boolean) {
   const t = p.impacts
   for (const e of t.events) {
-    damageSound.play(e, p.rpm)
-    if (e.kind !== 'scrape' && e.kind !== 'tear') jolt = Math.max(jolt, e.strength)
+    const quiet = e.kind === 'scrape' || e.kind === 'tear'
+    jolts.emit(p, quiet ? 1e-3 : e.strength, 12, (gain) => damageSound.play({ ...e, strength: e.strength * gain }, p.rpm))
   }
   t.events.length = 0
-  damageSound.update(freeze ? 0 : t.scraping, freeze ? 0 : t.wet * clamp(p.speed / 8))
+  const near = mode === 'walk' ? 1 / (1 + camera.position.distanceTo(aircraftModel.root.position) / 15) : 1
+  damageSound.update(freeze ? 0 : t.scraping * near, freeze ? 0 : t.wet * clamp(p.speed / 8) * near)
   if (t.injury < injured) injured = 0
   if (t.injury > injured + 0.5) {
     if (onFoot.hurt(t.injury - injured) <= 0 && !p.crash) p.crash = 'Fatal crash'
@@ -1668,10 +1693,10 @@ function moveHead(dt: number) {
     push.x += Math.sin(t * 29 + 1) * 0.003 * rumble
   }
   // A blow knocks the head down and aside; a bent propeller shakes the whole cabin with the rpm.
-  if (jolt > 0) {
-    headSpeed.y -= jolt * 0.9
-    headSpeed.x += (Math.random() - 0.5) * jolt * 0.6
-    jolt = 0
+  const { hit } = jolts.felt
+  if (hit > 0) {
+    headSpeed.y -= hit * 0.9
+    headSpeed.x += (Math.random() - 0.5) * hit * 0.6
   }
   const shake = p.faults.vibration * clamp(systems.rpm / 2400)
   if (shake > 0) {
@@ -1801,7 +1826,7 @@ function updateCamera() {
       innerHeight,
     )
   } else if (mode === 'walk') {
-    onFoot.view(camera, spot)
+    onFoot.view(camera, spot, jolts.felt)
   } else if (cockpit) {
     camera.fov = lens / spot
     camera.position
@@ -1817,17 +1842,7 @@ function updateCamera() {
     // with the airplane, since a half-leveled panel is disorienting.
     levelHead(level)
   } else {
-    camera.fov = 56
-    const a = p.heading + look,
-      d = 15.2 * zoom,
-      b = clamp(0.245 - elevation - p.pitch * 0.5, -0.95, 1.37)
-    camera.position.set(
-      p.x - d * Math.sin(a) * Math.cos(b),
-      p.y + d * Math.sin(b),
-      p.z + d * Math.cos(a) * Math.cos(b),
-    )
-    camera.position.y = Math.max(camera.position.y, altitude(camera.position.x, camera.position.z) + 1)
-    camera.lookAt(p.x + 2 * Math.sin(p.heading), p.y + 0.78, p.z - 2 * Math.cos(p.heading))
+    chaseView(camera, root, look, elevation, zoom, altitude)
   }
   camera.updateProjectionMatrix()
 }
@@ -1997,17 +2012,17 @@ function frame(now: number) {
       // Sync aircraft weight & balance once per rendered frame rather than at 120 Hz.
       syncLoad()
       rest()
+      parkedInside = mode === 'walk' && !!cover(aircraftModel.root.position)
       lag += dt
       while (lag >= step && !modal) {
         // Keep the last two physics poses; the drawn pose from the previous frame is interpolated.
-        const flying = mode === 'flight'
-        if (flying) {
-          prevRoot.position.copy(physRoot.position)
-          prevRoot.quaternion.copy(physRoot.quaternion)
-        }
+        const before: Mode = mode
+        prevRoot.position.copy(physRoot.position)
+        prevRoot.quaternion.copy(physRoot.quaternion)
+        aircraftModel.place(p)
         tick()
         recorder?.step()
-        if (flying && mode === 'flight') {
+        if (before === mode) {
           physRoot.position.copy(aircraftModel.root.position)
           physRoot.quaternion.copy(aircraftModel.root.quaternion)
           if (!interpolate) {
@@ -2024,11 +2039,11 @@ function frame(now: number) {
     stageLock.holdPlane(p)
     aircraftModel.place(p)
   }
-  aircraftModel.pose(p, systems.read, modal ? 0 : dt, mode === 'flight', cockpit)
+  aircraftModel.pose(p, systems.read, modal ? 0 : dt, mode === 'flight', cockpit, mode !== 'home')
   systems.pose()
   // Physics runs in fixed 120 Hz steps, and a frame can hold 2 or 4 of them. Draw the airplane
   // between its last two physics states so its motion on screen is even every frame.
-  if (interpolate && mode === 'flight' && !modal) {
+  if (interpolate && !modal) {
     const root = aircraftModel.root
     const a = clamp(lag / step)
     root.position.lerpVectors(prevRoot.position, physRoot.position, a)
@@ -2041,6 +2056,10 @@ function frame(now: number) {
   if (legStrip >= 0) p.destination = legStrip
   // ── end career routing ──
   nav.update(modal ? 0 : dt, p, from, seated)
+  if (!modal && mode !== 'home') {
+    const { hit } = jolts.update(dt, camera.position)
+    if (hit && !(mode === 'walk' && onFoot.aiming)) pad.knock(hit, now)
+  }
   if (!modal) moveHead(dt)
   dot.style.display = mode !== 'home' && !modal ? 'block' : 'none'
   const words = mode === 'walk' && !modal ? (field.building ? field.hint(usingPad) : onFoot.hint(usingPad) || tapePlayers.hint(usingPad) || field.hint(usingPad)) : ''
@@ -2048,7 +2067,7 @@ function frame(now: number) {
   weatherDirector()
   if (mode !== 'home' && !modal) binocularStep(dt)
   if (mode !== 'home' && !modal) lookAround(dt)
-  if (mode !== 'home' && !modal) onFoot.frame(dt, mode === 'walk', spot)
+  if (mode !== 'home' && !modal) onFoot.frame(dt, mode === 'walk', spot, lag)
   if (stageLock?.gaze) {
     orbit = stageLock.gaze[0]
     tilt = stageLock.gaze[1]
@@ -2098,7 +2117,7 @@ function frame(now: number) {
   audioState.crash = !!p.crash || p.faults.seized
   audioState.ground = p.ground
   audioState.wheels = p.wheelContacts
-  if (!freeze && mode === 'flight' && !document.hidden) pad.feedback(p.wheelContacts, now)
+  if (!freeze && mode === 'flight' && !document.hidden) pad.feedback(p.wheelContacts, now, p.ground ? 0 : smooth(-0.04, 0.08, p.stallMargin))
   audioState.vy = p.vy
   audioState.pitch = p.pitch
   audioState.stallMargin = p.stallMargin

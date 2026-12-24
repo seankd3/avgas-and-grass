@@ -16,6 +16,7 @@ export interface Land {
   altitude: (x: number, z: number) => number
   pad: (place: Place, n: number) => { x: number; z: number }
   water?: Ground['water']
+  surveyed?: Ground['strips'] // the world's own strips by default
 }
 
 /** Fits the career to this survey and says what had to move, for the player. */
@@ -76,7 +77,7 @@ export function resurvey(state: CareerState, land: Land): string[] {
   })
   if (towed) moved.push(`${towed === 1 ? 'One build was' : `${towed} builds were`} brought in beside the strip.`)
 
-  const surveyed = strips.filter((s) => !s.staked)
+  const surveyed = land.surveyed ?? strips.filter((s) => !s.staked)
   const waiting = state.strandedStrips ?? []
   const kept: typeof waiting = [], stranded: typeof waiting = []
   for (const s of [...state.customStrips, ...waiting]) {

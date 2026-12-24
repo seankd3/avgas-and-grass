@@ -13,6 +13,7 @@ const land = (shore = Infinity): Land => ({
   places,
   altitude: (x, z) => (x < shore ? flat(x, z) : -5),
   water: (x) => ({ depth: x < shore ? 0 : 5, ice: false, top: 0 }),
+  surveyed: [],
   pad: (p, n) => beside(p, 3 + n, 0),
 })
 const strip = (id: string, x: number): CustomStrip =>

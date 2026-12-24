@@ -1,8 +1,9 @@
 import { strips, worldReady } from '../land'
+import { learnNames, type Name } from '../names'
 import { projection } from './course'
 
 export const chartGrid = projection(strips)
-export type Chart = { sheet: ImageBitmap; water: ImageBitmap }
+export type Chart = { sheet: ImageBitmap; water: ImageBitmap; names: Name[] }
 
 // The module is replaced with land.ts on a terrain edit. Share the print across
 // both instruments and reuse it on aircraft rebuilds.
@@ -12,6 +13,7 @@ export function chart() {
     const worker = new Worker(new URL('./chart.worker.ts', import.meta.url), { type: 'module', name: worldReady ? 'world-sim-chart' : '' })
     worker.onmessage = ({ data }) => {
       worker.terminate()
+      learnNames(data.names)
       resolve(data)
     }
     worker.onerror = e => {

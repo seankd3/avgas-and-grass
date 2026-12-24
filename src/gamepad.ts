@@ -83,6 +83,9 @@ export class Xbox {
   private lifted = 0
   private menuDirection = 0
   private consumedA = false
+  private present = 0 // pads (by index) there at the last read
+  private dropped = false // a pad has gone away this session
+  private stale = 0 // buttons already down when their pad came back: not presses, until let go
   moveX = 0
   moveY = 0
   lookX = 0
@@ -153,12 +156,18 @@ export class Xbox {
       )
     })
     this.disconnected = this.index !== undefined && !pad
+    if (this.disconnected) this.dropped = true
+    const back = !!pad && this.dropped && !(this.present & (1 << pad.index))
+    this.present = 0
+    for (const p of pads) if (p?.connected) this.present |= 1 << p.index
     this.index = pad?.index
     this.actuator = pad?.vibrationActuator
     let held = 0
     pad?.buttons.forEach((b, i) => {
       if (b.pressed) held |= 1 << i
     })
+    this.stale = back ? held : this.stale & held
+    held &= ~this.stale
     this.tapped = held & ~this.held
     this.lifted = this.held & ~held
     this.held = held
@@ -175,7 +184,7 @@ export class Xbox {
     const stick =
       Math.abs(vertical) > 0.55 ? Math.sign(vertical) : Math.abs(vertical) < 0.3 ? 0 : this.menuDirection
     const direction = Number(this.down(button.down)) - Number(this.down(button.up)) || stick
-    this.navigate = this.menuDirection === direction ? 0 : direction
+    this.navigate = back || this.menuDirection === direction ? 0 : direction
     this.menuDirection = direction
     this.active = !!(held || this.throttle || this.moveX || this.moveY || this.lookX || this.lookY)
   }

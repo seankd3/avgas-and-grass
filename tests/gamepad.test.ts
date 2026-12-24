@@ -81,6 +81,32 @@ describe('Xbox', () => {
   })
 })
 
+describe('a controller that comes back', () => {
+  it('does not press what it is already holding, until let go and pressed again', () => {
+    const pad = new Xbox()
+    const holding = standard([0, 1, 0, 0], { [button.a]: 1, [button.lb]: 1 })
+    pad.read([null, standard(undefined, { [button.a]: 1 })])
+    pad.read([null, null])
+    expect(pad.disconnected).toBe(true)
+    pad.read([null, holding])
+    expect(pad.pressed(button.a) || pad.down(button.a) || pad.brake).toBe(false)
+    expect(pad.navigate).toBe(0)
+    pad.read([null, standard(undefined, { [button.lb]: 1 })])
+    expect(pad.released(button.a)).toBe(false)
+    pad.read([null, holding])
+    expect(pad.pressed(button.a)).toBe(true)
+    expect(pad.pressed(button.lb)).toBe(false)
+  })
+  it('takes a press made after it came back idle', () => {
+    const pad = new Xbox()
+    pad.read([standard(undefined, { [button.a]: 1 })])
+    pad.read([null])
+    pad.read([standard()])
+    pad.read([standard(undefined, { [button.a]: 1 })])
+    expect(pad.pressed(button.a)).toBe(true)
+  })
+})
+
 describe('Y with the D-pad', () => {
   it('reports a button’s release once, so a held Y can work the flaps before its tap counts', () => {
     const pad = new Xbox()

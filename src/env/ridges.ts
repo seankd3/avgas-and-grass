@@ -15,7 +15,7 @@ import type { Box } from './parts'
  * near or under the ground turns the test off, and nothing nearby is tested.
  */
 const cell = 128, side = 512, wrap = side - 1
-const columns = 1024, turn = columns / (2 * Math.PI)
+const columns = 512, turn = columns / (2 * Math.PI)
 /** Beyond the simulated close ground, whose relief is added on the graphics card. */
 const nearest = 384, farthest = 24000
 /** Cliff faces lean at most 8 m off the grid. This also covers the bulge of an arc. */
@@ -24,7 +24,7 @@ const lean = 12
 export const drowned = -1e6
 
 const radii: number[] = []
-for (let r = nearest; r < farthest; r += Math.max(96, r * 0.035)) radii.push(r)
+for (let r = nearest; r < farthest; r += Math.max(cell, r * 0.06)) radii.push(r)
 const steps = radii.length
 const stride = 64
 const stepWithin = new Int16Array(Math.ceil(farthest / stride) + 1)

@@ -50,8 +50,7 @@ it.skipIf(!env.LAND_FLIGHT)('flies a valley, then crosses the ground low and slo
     sun.lookAt(camera.position)
   }
   stand(0, 120)
-  const games = []
-  for (const variant of variants) {
+  async function start(variant: string) {
     const { stream } = await import(/* @vite-ignore */ `./tiles${variant}.ts`) as typeof import('./tiles')
     const { glacialRiver } = await import(/* @vite-ignore */ `./river${variant}.ts`) as typeof import('./river')
     const scene = new T.Scene(), card = screen()
@@ -59,8 +58,10 @@ it.skipIf(!env.LAND_FLIGHT)('flies a valley, then crosses the ground low and slo
     update(camera.position)
     card.render(scene, camera)
     card.render(scene, sun, true)
-    games.push({ variant, scene, card, update, worker: workers.at(-1)! })
+    return { variant, scene, card, update, worker: workers.at(-1)! }
   }
+  const games: Awaited<ReturnType<typeof start>>[] = []
+  for (const variant of variants) games.push(await start(variant))
   const triangles = (draws: ReturnType<ReturnType<typeof screen>['render']>['draws']) =>
     draws.reduce((n, d) => n + ((d.object as T.Points).isPoints ? 0 : d.count / 3), 0)
   const report: string[] = []
@@ -78,7 +79,15 @@ it.skipIf(!env.LAND_FLIGHT)('flies a valley, then crosses the ground low and slo
         const view = card.render(scene, camera)
         const t2 = real()
         const shadow = card.render(scene, sun, true)
-        rows[which].push([view.bytes + shadow.bytes, triangles(view.draws), triangles(shadow.draws), view.draws.length, t1 - t0, t2 - t1])
+        // Choosing alone, from a fresh spot each time. The best of five leaves out what else the computer does.
+        let choose = Infinity
+        for (let again = 0; again < 5; again++) {
+          camera.position.x += 0.001
+          const before = real()
+          card.render(scene, camera)
+          choose = Math.min(choose, real() - before)
+        }
+        rows[which].push([view.bytes + shadow.bytes, triangles(view.draws), triangles(shadow.draws), view.draws.length, t1 - t0, t2 - t1, choose])
       }
     }
     games.forEach(({ variant }, g) => {
@@ -89,6 +98,7 @@ it.skipIf(!env.LAND_FLIGHT)('flies a valley, then crosses the ground low and slo
   triangles: view mean ${Math.round(mean(1))}, shadow mean ${Math.round(mean(2))}, runs ${mean(3).toFixed(0)}
   update ms: median ${pick(4, 0.5).toFixed(3)}, p95 ${pick(4, 0.95).toFixed(3)}
   choose and upload ms: median ${pick(5, 0.5).toFixed(3)}, p95 ${pick(5, 0.95).toFixed(3)}
+  choose alone, best of five, ms: median ${pick(6, 0.5).toFixed(3)}, p95 ${pick(6, 0.95).toFixed(3)}
 `)
     })
   }

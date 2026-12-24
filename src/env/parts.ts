@@ -31,9 +31,11 @@ export function fitBox(box: Box, positions: ArrayLike<number>, from = 0, to = po
 
 const frustum = new T.Frustum(), matrix = new T.Matrix4()
 function outside({ x0, y0, z0, x1, y1, z1 }: Box, { up, down, out }: Reach) {
-  for (const { normal: n, constant } of frustum.planes)
+  for (let k = 0; k < 6; k++) {
+    const { normal: n, constant } = frustum.planes[k]
     if (n.x * (n.x > 0 ? x1 + out : x0 - out) + n.y * (n.y > 0 ? y1 + up : y0 - down) + n.z * (n.z > 0 ? z1 + out : z0 - out) + constant < 0)
       return true
+  }
   return false
 }
 

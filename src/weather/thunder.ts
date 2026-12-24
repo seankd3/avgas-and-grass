@@ -1,3 +1,4 @@
+import { sends } from '../audio/space'
 import { random } from '../land'
 import type { Lightning, Strike } from './lightning'
 
@@ -52,6 +53,7 @@ export function thunder(lightning: Lightning) {
         level.gain.linearRampToValueAtTime(i === peals ? 0 : gain * covered[cover] * (1 - i / peals) * (0.35 + 0.65 * rng()), at)
       }
       source.connect(filter).connect(level).connect(out)
+      level.connect(sends(ctx).shot)
       source.onended = () => level.disconnect()
       source.start(now, rng() * 4)
       source.stop(now + seconds)

@@ -18,7 +18,7 @@ import { createDog } from './dog'
 import { createWildlife, type Env as WildlifeEnv } from './wildlife'
 import { collisions, standing } from './collision'
 import { walkMap } from './wildlife/paths'
-import { soundscape, type Surroundings } from './audio/soundscape'
+import { soundscape, type Surroundings as WildScene } from './audio/soundscape'
 import { country } from './audio/country'
 import { Xbox, button, controllers, easeRudder } from './gamepad'
 import { Sound, type AudioState } from './audio'
@@ -44,6 +44,9 @@ import { cargoJolt } from './career/loadsheet'
 import { aboard, changed } from './career/aboard'
 import * as Damage from './sim/damage'
 import { DamageSound } from './audio/damage'
+import { country, snowHush } from './audio/echo'
+import { depthInside, hangarRoom, roomUnder, Surroundings, type Room } from './audio/rooms'
+import { snowLoadPa } from './build/machines'
 
 // During `npm run live`, an edit to this module or anything it imports re-runs this module in
 // place (see the end of the file). The renderer, controller, sound and crew radio carry over,
@@ -276,6 +279,33 @@ const damageSound = new DamageSound(() => {
     bus = sound.bus('environment')
   return ctx && bus ? { ctx, bus } : undefined
 })
+// The land's echoes and the rooms, built with the sound's context.
+let surroundings: Surroundings | undefined, surroundingsOn: BaseAudioContext | undefined
+const hushAt = (y: number) => {
+  const c = world.weather.conditions
+  return snowHush(snowLoadPa({ snow: c.snow, tempC: c.temp - 0.0065 * Math.max(0, y), y }, world.season()))
+}
+const listening = { ear: camera.position, right: { x: 1, z: 0 }, room: undefined as Room | undefined, inside: 0, hush: 0 }
+let lookAgain = 0 // which room and how much snow, ten times a second
+function hearPlace() {
+  const ctx = sound.context, mix = sound.mixer
+  if (ctx !== surroundingsOn) {
+    surroundings?.dispose()
+    surroundings = ctx && mix ? new Surroundings(ctx, mix, country(hushAt)) : undefined
+    surroundingsOn = ctx
+    surroundings?.prepare(hangarRoom)
+  }
+  const at = camera.position, e = camera.matrixWorld.elements, level = Math.hypot(e[0], e[2]) || 1
+  listening.right.x = e[0] / level
+  listening.right.z = e[2] / level
+  if (ctx && ctx.currentTime < lookAgain && ctx.currentTime > lookAgain - 1) return surroundings?.update(listening)
+  lookAgain = (ctx?.currentTime ?? 0) + 0.1
+  const roof = world.weather.shelters.at(at)
+  listening.room = roof && roomUnder(roof)
+  listening.inside = roof ? depthInside(roof, at) : 0
+  listening.hush = hushAt(at.y)
+  surroundings?.update(listening)
+}
 // Window listeners are removed when this module is swapped out.
 const off: (() => void)[] = []
 function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) => void) {
@@ -1786,7 +1816,7 @@ const wildlifeWind = { x: 0, z: 0 }
 const wildlifeDog = { x: 0, z: 0, alert: false }
 const wildlifeEnv: WildlifeEnv = { wind: wildlifeWind }
 const wildEar = { position: camera.position, quaternion: new T.Quaternion(), cabin: false }
-const surroundings: Surroundings = { season: 'autumn', hour: 0, wind: 0, rain: 0, temp: 0, ear: wildEar, bear: 0, engine: 0 }
+const wildScene: WildScene = { season: 'autumn', hour: 0, wind: 0, rain: 0, temp: 0, ear: wildEar, bear: 0, engine: 0 }
 const heard: Ambience = { rain: 0, snow: 0, wind: 0, river: 0, altitudeAgl: 0 }
 function engineSound(): EngineOutput {
   const r = systems.read
@@ -1959,6 +1989,7 @@ function frame(now: number) {
   peal(freeze || sound.muted ? undefined : sound.bus('environment'), overheadCover)
   sound.headset = cockpitControls.state.headset
   sound.update(audioState)
+  hearPlace()
   wildlifeWind.x = world.weather.conditions.wx
   wildlifeWind.z = world.weather.conditions.wz
   if (dog.brain.mode !== 'aboard') {
@@ -1980,16 +2011,16 @@ function frame(now: number) {
     ((world.weather.clock.time % 24) + 24) % 24,
     wildlifeEnv,
   )
-  surroundings.season = world.season().name
-  surroundings.hour = world.weather.clock.time
-  surroundings.wind = Math.hypot(wildlifeWind.x, wildlifeWind.z)
-  surroundings.rain = world.weather.conditions.rain
-  surroundings.temp = world.weather.conditions.temp - 0.0065 * Math.max(0, camera.position.y)
-  surroundings.bear = wildlife.bearNear(camera.position, 90) ? 1 : 0
-  surroundings.engine = systems.read.running ? smooth(500, 60, camera.position.distanceTo(aircraftModel.root.position)) : 0
+  wildScene.season = world.season().name
+  wildScene.hour = world.weather.clock.time
+  wildScene.wind = Math.hypot(wildlifeWind.x, wildlifeWind.z)
+  wildScene.rain = world.weather.conditions.rain
+  wildScene.temp = world.weather.conditions.temp - 0.0065 * Math.max(0, camera.position.y)
+  wildScene.bear = wildlife.bearNear(camera.position, 90) ? 1 : 0
+  wildScene.engine = systems.read.running ? smooth(500, 60, camera.position.distanceTo(aircraftModel.root.position)) : 0
   camera.getWorldQuaternion(wildEar.quaternion)
   wildEar.cabin = mode === 'flight' && cockpit
-  wild.update(freeze || mode === 'home' ? 0 : dt, surroundings)
+  wild.update(freeze || mode === 'home' ? 0 : dt, wildScene)
   const priorDogMass = dog.payload
   const known = career.model().state.discoveries
   const discovery = !stageLock && !freeze && mode === 'walk' && !cockpit
@@ -2274,6 +2305,7 @@ if (live && import.meta.hot) {
     nav.root.removeFromParent()
     effects.dispose()
     damageSound.dispose()
+    surroundings?.dispose()
     dog.dispose()
     wildlife.dispose()
     wild.dispose()

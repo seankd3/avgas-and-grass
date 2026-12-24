@@ -9,6 +9,7 @@ import {fuelled} from './power'
 import {
   type CompiledAssembly, createMachineRuntime, type Env, type LoadReport, type MachineRuntime, type Probe, rotate, STANDARD_GRAVITY, type Vec3,
 } from '../engineering'
+import type { Lining } from '../audio/rooms'
 import { type Roof, under } from '../weather/shelter'
 import type { Season } from '../wilderness/seasons'
 import type { Plant } from './plant'
@@ -445,6 +446,7 @@ export function createMachines(plant?: Plant) {
           const roof = roofOf(m, k)
           if (roof) roofs.push(roof)
         }
+      for (const m of live.values()) for (const tent of tentsOf(m)) roofs.push(tent)
       return roofs
     },
     builds: () => [...live.values()].map((m) => m.build),
@@ -469,10 +471,43 @@ export function createMachines(plant?: Plant) {
         halfX: (box.max[0] - box.min[0]) / 2, halfZ: (box.max[2] - box.min[2]) / 2,
         floor: pose.y + box.min[1] - 0.3, top: pose.y + box.max[1],
         get airTempC() { return m.rt.state.zoneTemp[zone] },
+        lining: liningOf(m, zone, (box.min[1] + box.max[1]) / 2),
       }
     }
     cache.set(zone, roof)
     return roof
+  }
+
+  // What a zone's panels are made of, by which way they face.
+  function liningOf(m: Live, zone: number, middle: number) {
+    const lined: Record<'walls' | 'roof' | 'floor', Lining> = { walls: 'plywood', roof: 'plywood', floor: 'earth' }
+    for (const [path, z] of m.rt.model.envelopeOf) {
+      if (z !== zone) continue
+      const { spec, pose } = m.rt.compiled.byPath.get(path)!
+      // Panels lie flat in their own frame, so one still level is a roof or a floor.
+      const level = Math.abs(rotate(pose.quaternion, [0, 1, 0])[1]) > 0.7
+      lined[!level ? 'walls' : pose.position[1] > middle ? 'roof' : 'floor'] =
+        /steel|al-/.test(spec.material) ? 'steel' : halfExtents(spec.shape)[1] > 0.04 ? 'panel' : 'plywood'
+    }
+    return lined
+  }
+
+  // A wall tent is a room in one part: its shape runs [length, ridge, width] and stands on its floor.
+  const tents = new WeakMap<Live, ShelterRoof[]>()
+  function tentsOf(m: Live) {
+    let known = tents.get(m)
+    if (known) return known
+    known = m.rt.compiled.parts.filter((p) => p.spec.envelope && p.spec.material === 'cotton-canvas').map((p) => {
+      const [halfX, ridge, halfZ] = halfExtents(p.spec.shape), [x, y, z] = toWorld(m.build.pose, p.pose.position), q = p.pose.quaternion
+      return {
+        kind: 'shelter' as const, build: m.build.id, x, z, yaw: m.build.pose.yaw + 2 * Math.atan2(q[1], q[3]), halfX, halfZ,
+        floor: y - 0.3, top: y + 2 * ridge, pitch: (0.8 * ridge) / halfZ,
+        get airTempC() { return m.env.ambientTempC },
+        lining: { walls: 'canvas' as const, roof: 'canvas' as const, floor: 'earth' as const },
+      }
+    })
+    tents.set(m, known)
+    return known
   }
 
   // The inside of a zone: the box spanned by the centres of its wall and roof panels.

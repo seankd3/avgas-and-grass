@@ -1,4 +1,5 @@
 import { Vector4 } from 'three'
+import type { Lining } from '../audio/rooms'
 
 type Point = { x: number; y: number; z: number }
 /** A roofed room: an upright box turned by `yaw` about its centre. Heights are in metres MSL. */
@@ -16,6 +17,8 @@ export type Roof = {
   pitch?: number
   /** A built shelter keeps its own air. */
   airTempC?: number
+  /** What it is lined with, for how it sounds. */
+  lining?: { walls: Lining; roof: Lining; floor: Lining }
 }
 
 // The body, the ears, falling rain and wet surfaces all ask the same boxes.

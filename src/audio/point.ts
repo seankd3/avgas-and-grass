@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three'
-import { absorptionCutoff, type Vec } from './space'
+import { absorptionCutoff, sends, type Vec } from './space'
 
 /** Whose ears a sound outdoors reaches. The cabin's walls hide what HRTF adds, and it is costly. */
 export type Ear = { position: Vec; quaternion: Vec & { w: number }; cabin: boolean }
@@ -10,7 +10,7 @@ const at = new Vector3(),
 /**
  * A sound with a place in the world, into a mixer bus. `place` follows the source and the
  * listener's head; call it every frame while the sound plays. Distance dulls it as air does, and
- * `level` sets how loud it arrives.
+ * `level` sets how loud it arrives. Hills and rooms answer it.
  */
 export function pointSource(ctx: BaseAudioContext, out: AudioNode, ear: Ear) {
   const air = ctx.createBiquadFilter(),
@@ -22,6 +22,8 @@ export function pointSource(ctx: BaseAudioContext, out: AudioNode, ear: Ear) {
   panner.rolloffFactor = 0
   gain.gain.value = 0
   air.connect(gain).connect(panner).connect(out)
+  // The land answers from its own direction, so it hears the call before the panner.
+  gain.connect(sends(ctx).call)
   let placed = false
   return {
     input: air as AudioNode,

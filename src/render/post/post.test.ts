@@ -174,7 +174,7 @@ it('writes wind and card motion through the shared fog shader and restores refle
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   weather(scene, new T.Texture()).system.update(camera)
   const previousWind = { value: 12 }
-  const material = crownsMaterial({ color: new T.Texture(), relief: new T.Texture() }, { value: 12.016 }, previousWind)
+  const material = crownsMaterial({ color: new T.Texture(), relief: new T.Texture(), oblique: { color: new T.Texture(), relief: new T.Texture() } }, { value: 12.016 }, previousWind)
   const trees = new T.InstancedMesh(new T.PlaneGeometry(), material, 1)
   trees.matrixWorldAutoUpdate = false
   scene.add(trees)

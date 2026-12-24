@@ -20,16 +20,16 @@ const envelope = [0.56, 0.56, 0.56, 0.56, 0.55, 0.55, 0.55, 0.55, 0.62, 0.62, 0.
 it('packs isolated crown views on mip-safe boundaries', async () => {
   const { crownCells } = await import('./crownBake')
   const { atlasHeight, atlasWidth } = await import('../crowns')
-  expect([atlasWidth, atlasHeight]).toEqual([1792, 1152])
+  expect([atlasWidth, atlasHeight]).toEqual([1792, 1040])
   // At the last sampled mip each side view fills 6×12 texels, with
-  // one texel between neighbours. A rotated top has its own square.
+  // one texel between neighbours.
   const cells = crownCells(16)
-  expect(cells).toHaveLength(16 * 6)
+  expect(cells).toHaveLength(16 * 5)
   for (let id = 0; id < 16; id++) {
     const x = id * 7 + .5
     expect(cells.filter(cell => cell.id === id).map(({ rect }) => rect.map(n => n / 16))).toEqual([
       ...[0, 13, 26, 39].map(y => [x, y + .5, 6, 12]),
-      [x, 52.5, 6, 6], [x, 59.5, 6, 12],
+      [x, 52.5, 6, 12],
     ])
   }
 })

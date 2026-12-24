@@ -6,6 +6,7 @@ import { message, type Message } from './radio/display'
 import { voices as bank } from './voice/bank'
 import { crewVoice } from './voice/library'
 import { transmit } from './voice/fx'
+import { browserStore, Uplink } from './voice/uplink'
 
 type Status = { working: string; ask?: string; done: { text: string; at: number }[] }
 type Mic = 'off' | 'waiting' | 'blocked' | 'listening' | 'hearing' | 'sending'
@@ -88,7 +89,7 @@ export class Live {
   // Audio waiting to upload, timed by the audio clock so stalled frames do not shift it.
   private batch: Float32Array[] = []
   private clock?: { start: number; samples: number; rate: number }
-  private uploads = Promise.resolve()
+  private readonly uplink: Uplink
   private hearing = false
   private busy = 0 // utterances the server is still transcribing
   private shotAt = 0
@@ -106,6 +107,10 @@ export class Live {
 
   constructor(private readonly canvas: HTMLCanvasElement, pilot: Pilot) {
     this.radio = new CrewRadio(pilot.finishes)
+    this.uplink = new Uplink(this.channel, browserStore(), (problem) => {
+      this.offline = problem
+      this.render()
+    })
     const gesture = () => this.resume()
     addEventListener('pointerdown', gesture)
     addEventListener('keydown', gesture)
@@ -326,12 +331,11 @@ export class Live {
   private close(session = ++this.session, end = false) {
     this.session = session
     this.upload()
-    if (end && this.clock) this.uploads = this.uploads.then(() => this.post(`/__live/audio/${this.channel}?end=1`))
+    if (end && this.clock) this.uplink.end()
     this.stream?.getTracks().forEach((t) => t.stop())
     void this.ctx?.close()
     this.stream = this.ctx = this.clock = undefined
     this.hearing = this.shotWanted = false
-    this.offline = ''
     this.opening = false
     this.failure = ''
     this.render()
@@ -381,24 +385,7 @@ export class Live {
     }
     const headers: Record<string, string> = { 'x-live-state': encodeURIComponent(JSON.stringify(state)) }
     if (this.saying) headers['x-live-radio'] = encodeURIComponent(this.saying)
-    const url = `/__live/audio/${this.channel}?at=${at}&hidden=${document.hidden ? 1 : 0}`
-    // One upload at a time keeps the chunks in order.
-    this.uploads = this.uploads.then(() => this.post(url, audio, headers))
-  }
-
-  private async post(url: string, body?: ArrayBuffer, headers?: Record<string, string>) {
-    let problem = ''
-    try {
-      const res = await fetch(url, { method: 'POST', body, headers })
-      if (res.status === 409) problem = 'Mic in use in another tab'
-      else if (!res.ok) throw new Error(String(res.status))
-    } catch {
-      problem = 'Could not reach the dev server'
-    }
-    if (problem !== this.offline) {
-      this.offline = problem
-      this.render()
-    }
+    this.uplink.send({ at, hidden: document.hidden, audio, headers })
   }
 
   // Call right after rendering, while the WebGL drawing buffer still holds the frame.

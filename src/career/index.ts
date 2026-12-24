@@ -28,6 +28,7 @@ import { freight } from './freight'
 import { builtinCargo, camp, cargoMesh, flares, fuelStand, release, site, type CargoPort, type Target } from './props'
 import { Radio, type Ear, type Listener, type People, type Transmission } from './radio'
 import { mix, rng } from './rng'
+import { resurvey } from './resurvey'
 import * as saves from './save'
 
 export type { CargoPort, Target } from './props'
@@ -42,6 +43,7 @@ export interface CareerDeps {
   strips: readonly StripLike[]
   altitude: (x: number, z: number) => number
   storage?: Storage | null
+  parked?: () => unknown // where the airplane and pilot are, saved with the career
   seed?: number
   timeScale?: number // game minutes per real minute; 6 by default
   cargo?: CargoPort // the passengers on the pad and their walk; built-in props otherwise
@@ -138,7 +140,8 @@ export interface Snapshot {
 export function createCareer(scene: T.Scene, deps: CareerDeps) {
   const places = placesFrom(deps.strips)
   const seed = deps.seed ?? 1997
-  const loaded = saves.load(deps.storage ?? undefined, seed)
+  const store = deps.storage ?? undefined
+  let loaded = saves.load(store, seed)
   const home = homeLayout(places[0])
   const options = {
     altitude: deps.altitude,
@@ -149,7 +152,18 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     cloudDrift: deps.cloudDrift,
     temperatureBias: () => deps.season?.().seasonalTempBiasC ?? 0,
   }
-  let model = new Career(places, loaded.state, options)
+  // What the player should be told before flying: read once through news().
+  const news: string[] = []
+  const passedOver = () => {
+    if (loaded.unread)
+      news.push(`Your saved career could not be read (${loaded.unread}). It is kept as it was, and a separate career is open.`)
+  }
+  passedOver()
+  const settle = (state: CareerState) => {
+    news.push(...resurvey(state, { places, altitude: deps.altitude, pad: options.pad }))
+    return state
+  }
+  let model = new Career(places, settle(loaded.state), options)
   // The saved wear follows the live machine's, which the flight wears in place.
   const pull = () => machine.pull(model, deps.machine)
   const push = () => machine.push(model, deps.machine)
@@ -166,9 +180,29 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       systemsNotes(p.wear, shopCelsius(model), { charge: p.charge, line: p.lineWater }),
     ])
   }
+  // Only the tab that is playing writes the career. Starting to play in another tab takes it over.
+  let playing = false
+  let trouble: 'superseded' | 'unsaved' | undefined
+  let letGo = () => {}
   const persist = () => {
+    if (!playing || trouble === 'superseded') return false
     pull()
-    return saves.save(deps.storage ?? undefined, model.state)
+    const parked = deps.parked?.()
+    if (parked) model.state.parked = parked
+    else delete model.state.parked
+    const saved = saves.save(store, model.state, loaded.slot)
+    if (store) trouble = saved ? undefined : saves.superseded(store, model.state, loaded.slot) ? 'superseded' : 'unsaved'
+    return saved
+  }
+  function hold() {
+    const locks = store && globalThis.navigator?.locks
+    if (!locks) return
+    let held = true
+    const done = new Promise<void>((free) => (letGo = () => ((held = false), free())))
+    // Two tabs could both pass the stamp check in the same instant. The lock lets only one try.
+    locks.request(loaded.slot, { steal: true }, () => done).catch(() => {
+      if (held) trouble = 'superseded'
+    })
   }
   const timeScale = deps.timeScale ?? 6
   const port = deps.cargo ?? builtinCargo(scene, deps.altitude)
@@ -604,6 +638,43 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       drain()
     },
     note: loaded.note,
+    // Lines the player has not been told yet, about the save or the land under it.
+    news: () => news.splice(0),
+    /**
+     * This tab plays the career from here on, and the others stop writing it. From the title it
+     * first catches up with the save; a flight carried over a code swap may not, and is
+     * `superseded` instead.
+     */
+    play(carriedOn = false) {
+      if (playing) return
+      if (!carriedOn) this.catchUp()
+      playing = true
+      trouble = undefined
+      saveIn = 0
+      hold()
+      this.check()
+    },
+    /** Back to the title: the career is another tab's to take. */
+    leave() {
+      persist()
+      playing = false
+      trouble = undefined
+      letGo()
+    },
+    /** Another tab may have written the save. */
+    check() {
+      if (playing && saves.superseded(store, model.state, loaded.slot)) trouble = 'superseded'
+    },
+    /** While nobody plays here, open what is stored now. */
+    catchUp(again = false) {
+      if (playing || !(again || saves.superseded(store, model.state, loaded.slot))) return
+      const { slot } = loaded
+      loaded = saves.load(store, seed)
+      if (loaded.slot !== slot) passedOver()
+      this.restore({ state: loaded.state, radio: [] })
+    },
+    /** Why progress here is not being kept, if it isn't. */
+    trouble: () => trouble,
     obstacles: shack.obstacles,
     // The kneeboard and the door the cargo goes through ride on the airplane.
     attachCockpit(root: T.Object3D) {
@@ -676,14 +747,19 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     leg: (x?: number, z?: number) => model.leg(x, z),
     resetFlight: () => model.resetFlight(),
     snapshot(): Snapshot {
-      pull()
-      return { state: structuredClone(model.state), radio: radio.snapshot() }
+      // Saved first, so what is carried is what is stored and its owner can go on writing it.
+      if (!persist()) pull()
+      const parked = deps.parked?.()
+      return {
+        state: structuredClone({ ...model.state, parked: parked && JSON.parse(JSON.stringify(parked)) }),
+        radio: radio.snapshot(),
+      }
     },
     restore(s: Snapshot) {
       for (const c of Object.values(model.state.cargo)) port.remove(c.spec.id)
       for (const id of [...sites.keys()]) clearJob(id)
       for (const [k, e] of effects) (e.dispose(), effects.delete(k))
-      model = new Career(places, saves.migrate(structuredClone(s.state), seed), options)
+      model = new Career(places, settle(saves.migrate(structuredClone(s.state), seed)), options)
       push()
       revision++
       radio.restore(s.radio)
@@ -693,11 +769,14 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     save: persist,
     // Start over: a new career from a fresh seed.
     reset(newSeed = Date.now() % 100000) {
-      deps.storage?.removeItem(saves.saveKey)
-      this.restore({ state: { ...saves.migrate({ version: 0, times: {} }, newSeed) }, radio: [] })
-    },
-    dispose() {
+      const { stamp } = model.state // the new career takes the place of this one
+      this.restore({ state: { ...saves.migrate({ version: 0, times: {} }, newSeed), stamp }, radio: [] })
       persist()
+    },
+    // Saving is snapshot's: another write here would leave what it carried behind.
+    dispose() {
+      playing = false
+      letGo()
       radio.dispose()
       port.dispose()
       shack.dispose()

@@ -185,6 +185,27 @@ class Notes(unittest.TestCase):
         notes = [o["heard"]["text"] for o in out if "heard" in o]
         self.assertEqual(notes, [self.lines[0.1] + " " + self.lines[0.2]])
 
+    def test_a_note_cut_off_by_a_restart_is_heard_by_the_next_run(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(t.Recorder, "write"):
+            waiting = Path(root) / "waiting"
+            with mock.patch.object(t, "say", lambda data: None), mock.patch.object(t.Session, "run", lambda self: None):
+                first = t.Session(Path(root), Script(self.lines), LoudVad())
+                stream(first.segmenter.feed, [speech(2, 0.1), quiet(4), speech(2, 0.2), quiet(20), speech(2, 0.3)])
+                first.feed({"end": True})
+            self.assertEqual(len(list(waiting.iterdir())), 3)
+            out = []
+            with mock.patch.object(t, "say", out.append):
+                second = t.Session(Path(root), Script(self.lines), LoudVad())
+                second.work.join()
+                heard = [o["heard"] for o in out if "heard" in o]
+                self.assertEqual([h["text"] for h in heard], [self.lines[0.1] + " " + self.lines[0.2], self.lines[0.3]])
+                self.assertTrue(all(h["again"] for h in heard))
+                # The audio waits until the server says the note is written down.
+                self.assertEqual(len(list(waiting.iterdir())), 3)
+                for h in heard:
+                    second.feed({"kept": h["id"]})
+                self.assertEqual(list(waiting.iterdir()), [])
+
     def test_the_radio_echo_is_kept_out_of_the_notes(self):
         flags = lambda at: (False, "Update landed. Lights fixed." if at < 1003 else "")  # noqa: E731
         heard, transcript, md, _ = self.session([speech(2, 0.5), quiet(4), speech(2, 0.3), quiet(9)], flags=flags)

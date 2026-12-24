@@ -5,15 +5,18 @@ Usage: transcribe.py LIVE_DIR
 stdin, one JSON object per line from live/plugin.ts:
   {"audio": base64 16 kHz mono s16le, "at": epoch ms of the first sample, "hidden": bool, "radio": "line being read aloud"}
   {"end": true}  the audio stopped: finish the note in progress
+  {"kept": id}  what was heard under this id is written down, so its audio need not wait here
 stdout, one JSON object per line:
   {"ready": true}
   {"busy": n}  phrases heard but not yet part of a finished note
-  {"heard": {"id", "at", "text", "note", "audio"}}  "note" is false for speech that should not reach the developer
+  {"heard": {"id", "at", "text", "note", "audio"}}  "note" is false for speech that should not reach the developer;
+    "again" marks speech left waiting when an earlier run stopped, which may have been sent before
 
 Silero VAD finds speech. A pause of `phrase_pause` closes a phrase. A note ends after a phrase whose
 last sentence is complete, or after a pause of `note_pause`, so a thought that stops mid-sentence
 waits for the rest. Each day gets LIVE_DIR/sessions/<date>/, with the mic as minute-long Opus files
-in audio/ and the notes as transcript.jsonl and transcript.md.
+in audio/ and the notes as transcript.jsonl and transcript.md. Each phrase waits in LIVE_DIR/waiting/
+until it is written down, and the next run hears what is still there.
 
 The desktop's Whisper service (live/asr) transcribes each note so far as one piece of audio. When
 it cannot answer in time, Parakeet on this machine transcribes just the new phrase; it loads on
@@ -331,9 +334,44 @@ class Transcriber:
         return str(self.local.recognize(samples, sample_rate=rate)).strip(), "laptop:parakeet-tdt-0.6b-v2"
 
 
+class Waiting:
+    """Phrases not yet written down, one file each, so a restart loses none of them."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.sent = {}  # what was heard, by id, until it is kept: its files
+
+    def add(self, start, audio, hidden, radio):
+        self.folder.mkdir(parents=True, exist_ok=True)
+        path = self.folder / f"{note_id(start)}.json"
+        part = path.with_suffix(".part")
+        wav = base64.b64encode(wav_bytes(audio)).decode()
+        part.write_text(json.dumps({"start": start, "hidden": bool(hidden), "radio": sorted(radio), "wav": wav}))
+        part.replace(path)  # whole or not at all
+        return path
+
+    def left(self):
+        found = []
+        for path in self.folder.glob("*.json"):
+            try:
+                row = json.loads(path.read_text())
+                with wave.open(io.BytesIO(base64.b64decode(row["wav"]))) as w:
+                    audio = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float32) / 32768
+                found.append((row["start"], audio, row["hidden"], set(row["radio"]), path))
+            except Exception as error:
+                print("waiting:", path.name, repr(error), file=sys.stderr)
+        return sorted(found, key=lambda f: f[0])
+
+    def kept(self, id):
+        for path in self.sent.pop(id, []):
+            path.unlink(missing_ok=True)
+
+
 class Note:
-    def __init__(self, start):
+    def __init__(self, start, again=False):
         self.start = start
+        self.again = again
+        self.files = []  # where its phrases wait
         self.parts = []  # phrase audio, joined without the pauses between them
         self.text = ""
         self.by = ""
@@ -352,6 +390,15 @@ class Session:
         self.transcriber = transcriber or Transcriber()
         self.work = queue.Queue()
         self.note = None
+        self.waiting = Waiting(root / "waiting")
+        ended = None
+        for start, audio, hidden, radio, path in self.waiting.left():
+            if ended is not None and start - ended >= note_pause:
+                self.queue(("pause",))
+            self.queue(("phrase", start, audio, hidden, radio, path, True))
+            ended = start + len(audio) / rate
+        if ended is not None:
+            self.queue(("pause",))
         self.segmenter = Segmenter(vad or Vad(), self.phrase, lambda: self.queue(("pause",)))
         threading.Thread(target=self.run, daemon=True).start()
 
@@ -359,7 +406,8 @@ class Session:
         self.work.put(event)
 
     def phrase(self, start, audio, hidden, radio):
-        self.queue(("phrase", start, audio, hidden, radio))
+        path = self.waiting.add(start, audio, hidden, radio)
+        self.queue(("phrase", start, audio, hidden, radio, path))
         self.busy()
 
     def busy(self):
@@ -386,13 +434,15 @@ class Session:
         except Unavailable:
             return self.transcriber.laptop(audio)
 
-    def add(self, start, audio, hidden, radio):
+    def add(self, start, audio, hidden, radio, path, again=False):
         # The radio's own voice, and speech while the game is hidden, stay out of the notes.
         if hidden or radio:
             text, by = self.transcribe(audio)
             if hidden or echo(text, radio):
-                return self.publish(start, len(audio) / rate, text, by, note=False, hidden=hidden, radio=not hidden)
-        note = self.note = self.note or Note(start)
+                return self.publish(start, len(audio) / rate, text, by, note=False, hidden=hidden,
+                                    radio=not hidden, files=[path], again=again)
+        note = self.note = self.note or Note(start, again)
+        note.files.append(path)
         note.parts.append(audio)
         try:  # the whole note at once reads best
             note.text, note.by = self.transcriber.desktop(np.concatenate(note.parts))
@@ -418,10 +468,12 @@ class Session:
                 print("transcriber:", repr(error), file=sys.stderr)
                 note.text, note.by = f"{note.text} [not transcribed; see the session audio]".strip(), "failed"
         meaning = [w for w in words(note.text) if w not in fillers]
-        self.publish(note.start, note.seconds, note.text, note.by, note=bool(meaning), audio=np.concatenate(note.parts))
+        self.publish(note.start, note.seconds, note.text, note.by, note=bool(meaning),
+                     audio=np.concatenate(note.parts), files=note.files, again=note.again)
 
-    def publish(self, start, seconds, text, by, note, audio=None, hidden=False, radio=False):
+    def publish(self, start, seconds, text, by, note, audio=None, hidden=False, radio=False, files=(), again=False):
         id = note_id(start)
+        self.waiting.sent[id] = list(files)
         path = None
         if note:
             self.notes.mkdir(parents=True, exist_ok=True)
@@ -429,7 +481,8 @@ class Session:
             path.write_bytes(wav_bytes(audio))
         if words(text):
             self.log(start, seconds, text, by, id if note else None, hidden, radio)
-        say({"heard": {"id": id, "at": stamp(start), "text": text, "note": note, "audio": str(path) if path else None}})
+        heard = {"id": id, "at": stamp(start), "text": text, "note": note, "audio": str(path) if path else None}
+        say({"heard": {**heard, "again": True} if again else heard})
 
     def log(self, start, seconds, text, by, note, hidden, radio):
         when = datetime.fromtimestamp(start)
@@ -451,6 +504,8 @@ class Session:
             f.write(f"- **{when:%H:%M:%S}** {text}{tag}\n")
 
     def feed(self, message):
+        if "kept" in message:
+            return self.waiting.kept(message["kept"])
         if message.get("end"):
             self.segmenter.flush()
             self.recorder.close()
@@ -473,8 +528,9 @@ def main():
             session.feed(json.loads(line))
         except Exception as error:  # A bad chunk must not stop the session.
             print("listen:", repr(error), file=sys.stderr)
+    # The game's server is gone, and with it whoever writes notes down. What is still waiting is
+    # heard by the next run.
     session.feed({"end": True})
-    session.work.join()
 
 
 if __name__ == "__main__":

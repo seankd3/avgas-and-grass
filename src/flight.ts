@@ -183,8 +183,8 @@ export class Plane {
   coordinate = true
   assistTrim = 0 // the rudder the assist holds against the engine's steady yaw
   load: Load = defaultLoad()
-  // The air model's working state, kept off the airplane's own fields so that copying them (the
-  // live game's snapshot and reload) carries only plain data; it rebuilds itself from those.
+  // The air model's working state, kept off the airplane's own fields so that copying them carries
+  // only plain data. snapshot() adds the part of it the flight cannot do without.
   private declare sim: { readSeason: () => Season; lastSeason?: Season; aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker }
   // This flight's contacts: sounds and splashes owed, how wet, the pilot's injuries.
   get impacts() {
@@ -260,6 +260,16 @@ export class Plane {
       },
     })
     this.reset()
+  }
+  // Everything the flight needs to go on exactly as it was, after a code swap or from a save.
+  snapshot() {
+    return { ...this, air: this.sim.aero.snapshot() }
+  }
+  restore({ air, ...saved }: Partial<ReturnType<Plane['snapshot']>>) {
+    Object.assign(this, saved)
+    this.refit()
+    if (air) this.sim.aero.restore(air)
+    this.sim.lastSeason = this.season
   }
   // The propeller's speed, rad/s.
   private get omega() {

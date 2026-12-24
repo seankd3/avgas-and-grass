@@ -226,7 +226,7 @@ const text = (v: unknown, max = 60): v is string => typeof v === 'string' && v.l
 
 function pose(v: unknown): WorldPose | undefined {
   if (!isObj(v) || !finite(v.x) || !finite(v.y) || !finite(v.z) || !finite(v.yaw)) return
-  if (Math.abs(v.x) > 30000 || Math.abs(v.z) > 30000 || Math.abs(v.y) > 9000) return
+  if (Math.abs(v.y) > 9000) return
   return { x: v.x, y: v.y, z: v.z, yaw: v.yaw }
 }
 
@@ -299,7 +299,7 @@ export function readStrip(v: unknown): CustomStrip | undefined {
   if (!isObj(v) || !text(v.id) || !text(v.name, 40)) return
   if (![v.x, v.z, v.y, v.heading, v.lengthM, v.widthM].every(finite)) return
   const s = v as unknown as CustomStrip
-  if (Math.abs(s.x) > 22000 || Math.abs(s.z) > 22000 || s.lengthM < 60 || s.lengthM > 1500 || s.widthM < 6 || s.widthM > 80) return
+  if (s.lengthM < 60 || s.lengthM > 1500 || s.widthM < 6 || s.widthM > 80) return
   if (!(STRIP_SURFACES as readonly unknown[]).includes(s.surface)) return
   return { id: s.id, name: s.name, x: s.x, z: s.z, y: s.y, heading: s.heading, lengthM: s.lengthM, widthM: s.widthM, surface: s.surface }
 }

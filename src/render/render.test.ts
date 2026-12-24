@@ -381,6 +381,25 @@ it('ignores isolated GPU spikes, demotes under sustained load, and applies promo
   expect(gov.status().scale).toBe(SCALE_STEPS[SCALE_STEPS.length - 2])
 })
 
+it('keeps a lower resolution only where it made the frame cheaper', () => {
+  const run = (cost: (scale: number, frame: number) => number, frames = 2000) => {
+    const gov = createQualityGovernor(() => {}, { windowFrames: 20, settleMs: 0 })
+    let drops = 0, last = 1
+    for (let i = 0; i < frames; i++) {
+      gov.observe(cost(gov.status().scale, i), 100)
+      if (gov.status().scale < last) drops++
+      last = gov.status().scale
+    }
+    return { scale: gov.status().scale, drops }
+  }
+  // Pixels cost the time: stays reduced. Something else does: one try, then full resolution.
+  expect(run((scale) => 4 + 16 * scale * scale).scale).toBeLessThan(1)
+  expect(run(() => 16)).toEqual({ scale: 1, drops: 1 })
+  // Tried again once the load is a different one, and kept if it helps this time.
+  const later = run((scale, i) => (i < 1000 ? 16 : 6 + 20 * scale * scale))
+  expect(later.scale).toBeLessThan(1)
+})
+
 it('shares shadowLayer and reflectLayer even on lights that already enable cabin, and preserves cabin on dispose', async () => {
   const scene = new T.Scene(), root = new T.Group(), sun = new T.DirectionalLight()
   const beam = new T.SpotLight()

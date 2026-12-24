@@ -271,6 +271,16 @@ export class Atmosphere {
     }
   }
 
+  // The gusts' place in time and what the airframe has picked up, so neither jumps on a reload.
+  carry() {
+    const { time, advectionX, advectionZ, icing, wetness, slush, film, condensation } = this
+    return { time, advectionX, advectionZ, icing, wetness, slush, film, condensation }
+  }
+  resume(carried: Partial<ReturnType<Atmosphere['carry']>>) {
+    for (const k of Object.keys(this.carry()) as (keyof ReturnType<Atmosphere['carry']>)[])
+      if (Number.isFinite(carried[k])) this[k] = carried[k]!
+  }
+
   resetAircraft() {
     this.slip = this.aircraftAir.rain = 0
     this.icing = this.icingRate = this.slush = this.film = this.condensation = 0

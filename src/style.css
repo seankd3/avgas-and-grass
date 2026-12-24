@@ -152,16 +152,16 @@ h1 span {
   clip-path: polygon(0 45%, 87% 45%, 62% 6%, 70% 6%, 100% 50%, 70% 94%, 62% 94%, 87% 55%, 0 55%);
 }
 .actions button:is(:hover, :focus-visible, .pad-selected),
-.actions:not(:has(button:is(:hover, :focus-visible, .pad-selected))) #start {
+.actions:not(:has(button:is(:hover, :focus-visible, .pad-selected))) button:nth-child(1 of :not([hidden])) {
   color: var(--brass);
   background: linear-gradient(90deg, #d9bb8314, transparent);
 }
 .actions button:is(:hover, :focus-visible, .pad-selected) svg,
-.actions:not(:has(button:is(:hover, :focus-visible, .pad-selected))) #start svg {
+.actions:not(:has(button:is(:hover, :focus-visible, .pad-selected))) button:nth-child(1 of :not([hidden])) svg {
   color: inherit;
 }
 .actions button:is(:hover, :focus-visible, .pad-selected)::after,
-.actions:not(:has(button:is(:hover, :focus-visible, .pad-selected))) #start::after {
+.actions:not(:has(button:is(:hover, :focus-visible, .pad-selected))) button:nth-child(1 of :not([hidden]))::after {
   opacity: 1;
 }
 

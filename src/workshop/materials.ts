@@ -1,7 +1,9 @@
 import * as T from 'three'
+import { carryShape, dress, unworn } from '../render/wear'
 
 // Base tint, roughness and metalness multiply the family maps. All maps
-// share UVs. Green and blue pack roughness and metalness into one sampler.
+// share UVs. Green and blue pack roughness and metalness into one sampler,
+// and red the scores or rust that the part's own shape brings out (marked).
 const finishes = {
   'al-6061-t6': ['brush', 0xd6d8d4, 0.53, 0.89],
   'al-2024-t3': ['brush', 0xd6dfe5, 0.45, 0.9],
@@ -114,7 +116,8 @@ function maps(surface: Surface) {
       const streak = noise(u, v, 10, size) - 0.5
       let tone = 0.95 + 0.065 * grit,
         rough = 0.84 + grit * 0.16,
-        metal = 1
+        metal = 1,
+        mark = 1
       let red = 1,
         green = 1,
         blue = 1,
@@ -169,21 +172,17 @@ function maps(surface: Surface) {
           // Long passes of the abrasive leave bands of differing polish
           // underneath the fine grain. Cross-scores interrupt that grain.
           const pass = noise(u, v, 3, 42) - 0.5
-          const cut = scratches![i]
-          tone += 0.13 * streak + 0.09 * pass - cloud * 0.065 - 0.21 * cut
-          rough += 0.27 * streak + 0.34 * pass + 0.26 * (cloud - 0.5) + 0.32 * cut
+          const cut = (mark = scratches![i])
+          tone += 0.13 * streak + 0.09 * pass - cloud * 0.065
+          rough += 0.27 * streak + 0.34 * pass + 0.26 * (cloud - 0.5)
           metal -= cloud * 0.1
           h += streak * 0.14 + pass * 0.12 - cut * 0.29
           break
         }
         case 'scale': {
-          const rust = clamp((cloud + grit * 0.27 - 0.7) * 5)
+          const rust = (mark = clamp((cloud + grit * 0.27 - 0.7) * 5))
           tone -= 0.22 * cloud
-          red += rust * 0.55
-          green -= rust * 0.27
-          blue -= rust * 0.63
-          metal -= rust * 0.84
-          rough += rust * 0.2 - 0.22 * cloud
+          rough -= 0.22 * cloud
           h += grit * 0.13 + rust * 0.14
           break
         }
@@ -217,7 +216,7 @@ function maps(surface: Surface) {
       }
       height[i] = h
       albedo.set([255 * red * tone, 255 * green * tone, 255 * blue * tone, 255], 4 * i)
-      packed.set([255, 255 * rough, 255 * metal, 255], 4 * i)
+      packed.set([255 * mark, 255 * rough, 255 * metal, 255], 4 * i)
     }
   const sample = (x: number, y: number) => height[((y + size) % size) * size + ((x + size) % size)]
   const n = new T.Vector3()
@@ -240,6 +239,45 @@ function maps(surface: Surface) {
   map.colorSpace = T.SRGBColorSpace
   const roughnessMap = texture(packed)
   return { map, normalMap: texture(normal), roughnessMap, metalnessMap: roughnessMap }
+}
+
+// Scores and rust are drawn where the part's shape puts them, from the mask in the red of the map
+// the shader reads anyway. Handling scores what stands proud, an edge most of all, and never
+// reaches into a corner. Rust starts where damp sits, and is rubbed off an edge.
+const marks = {
+  brush: `
+    float marked = texelRoughness.r * mix(.4, 1.7, proud) * (1. - hollow);
+    diffuseColor.rgb *= 1. - .34 * marked;
+    roughnessFactor += .32 * marked;`,
+  scale: `
+    float marked = clamp(texelRoughness.r * mix(.7, 1.8, hollow) * (1. - proud), 0., 1.);
+    diffuseColor.rgb *= 1. + marked * vec3(1.2, -.42, -.8);
+    roughnessFactor += .2 * marked;
+    metalnessFactor *= 1. - .84 * marked;`,
+}
+function marked(m: T.MeshStandardMaterial, surface: keyof typeof marks) {
+  m.customProgramCacheKey = () => 'marked-' + surface
+  m.onBeforeCompile = (shader) => {
+    carryShape(shader)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <metalnessmap_fragment>', `
+      #include <metalnessmap_fragment>
+      {
+        float bend = 2. * curveAt(length(fwidth(vViewPosition))) - 1.;
+        float proud = max(0., bend), hollow = max(0., -bend);
+        ${marks[surface]}
+      }`)
+  }
+}
+/** Measure the shape of a part's pieces for the materials above. */
+export function shaped(part: T.Group) {
+  const done = new Map<T.BufferGeometry, T.BufferGeometry>()
+  part.traverse((o) => {
+    if (!(o instanceof T.Mesh) || ![o.material].flat().some((m) => m.userData.marked)) return
+    const source = o.geometry
+    if (!done.has(source)) done.set(source, dress(source, unworn))
+    o.geometry = done.get(source)!
+  })
+  return part
 }
 
 // One cache per viewport. Materials belong to one selectable part so its
@@ -282,6 +320,10 @@ export class WorkshopMaterials {
       const [surface, color, roughness, metalness] = finishes[name]
       m = new T.MeshStandardMaterial({ color, roughness, metalness, ...this.surface(surface) })
       m.name = name
+      if (surface === 'brush' || surface === 'scale') {
+        marked(m, surface)
+        m.userData.marked = true
+      }
       if (name === 'chrome') m.normalScale.setScalar(0.22)
       local.set(name, m)
       return m

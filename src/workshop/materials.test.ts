@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
-import { WorkshopMaterials } from './materials'
+import { compile, hasCompiler, programOf } from '../render/shaderTest'
+import { shaped, WorkshopMaterials } from './materials'
 
 it('keeps the bench maps registered at the centre across drawing sizes and reuses them between edits', () => {
   const cache = new WorkshopMaterials()
@@ -63,5 +64,29 @@ it('varies the polish more across the brushed metal grain than along it', () => 
     }
   expect(across).toBeGreaterThan(along * 1.5)
   alloy.dispose()
+  cache.dispose()
+})
+
+it('takes scores and rust out of the tile and lets the part’s shape place them', () => {
+  const cache = new WorkshopMaterials(), finish = cache.palette()
+  for (const name of ['al-6061-t6', 'steel-4130'] as const) {
+    const m = finish(name), { data } = (m.roughnessMap as T.DataTexture).image, mask = (data as Uint8Array).filter((_, i) => i % 4 === 0)
+    // Mostly clean, with marks to bring out.
+    expect(mask.filter((x) => x < 20).length / mask.length).toBeGreaterThan(0.5)
+    expect(Math.max(...mask)).toBeGreaterThan(200)
+    const { fragmentShader, vertexShader } = programOf(m)
+    expect(fragmentShader).toContain('curveAt(')
+    if (!hasCompiler) continue
+    const defines = '#define STANDARD\n#define USE_ROUGHNESSMAP\n#define USE_METALNESSMAP\n#define ROUGHNESSMAP_UV uv\n#define METALNESSMAP_UV uv'
+    expect(compile(vertexShader, 'vert', defines)).toBe('')
+    expect(compile(fragmentShader, 'frag', defines)).toBe('')
+  }
+  // Wood has no such marks, and keeps three.js's own program.
+  expect(finish('birch-ply').userData.marked).toBeUndefined()
+  const bar = new T.Group(), plank = new T.Group()
+  bar.add(new T.Mesh(new T.CylinderGeometry(0.01, 0.01, 1), finish('steel-4130')))
+  plank.add(new T.Mesh(new T.BoxGeometry(), finish('birch-ply')))
+  expect((shaped(bar).children[0] as T.Mesh).geometry.getAttribute('wearShape')).toBeDefined()
+  expect((shaped(plank).children[0] as T.Mesh).geometry.getAttribute('wearShape')).toBeUndefined()
   cache.dispose()
 })

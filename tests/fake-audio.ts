@@ -59,6 +59,8 @@ export function fakeAudio() {
     createChannelSplitter: factory('splitter'),
     createBufferSource: factory('buffer-source'),
     createOscillator: factory('oscillator'),
+    createPanner: factory('panner'),
+    createStereoPanner: factory('stereo-panner'),
     createBuffer: (channels: number, length: number) => {
       const data = Array.from({ length: channels }, () => new Float32Array(length))
       return { length, numberOfChannels: channels, getChannelData: (c: number) => data[c], copyToChannel: (d: Float32Array, c: number) => data[c].set(d) }

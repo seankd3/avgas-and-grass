@@ -4,11 +4,15 @@ import { calls } from './audio'
 import { bird, stature, type Action, type Mammal, type Sense, type Species } from './behavior'
 import { batch } from './distance'
 import { cellSize, clearings, populate, type Animal, type Habitat } from './habitat'
-import { anatomy } from './rig'
+import { anatomy, footfalls } from './rig'
 import { unpackPart, type Part } from '../render/geometry'
 import { unpackCoat, type CoatPart } from './parts'
 
-type Options = Habitat & { sound?: { readonly context?: AudioContext; muted: boolean } }
+type Options = Habitat & {
+  sound?: { readonly context?: AudioContext; muted: boolean }
+  /** A foot coming down near the pilot, facing (dx, dz). */
+  print?(species: Mammal, x: number, z: number, dx: number, dz: number): void
+}
 type Plane = { x: number; y: number; z: number; throttle: number }
 /** Optional surroundings for a pedestrian encounter. */
 export type Env = {
@@ -149,7 +153,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
     const dog = contact && b.species === 'bear' ? commotion(p, player) : 0
     sense.dog = dog
     sense.carcass = feed ? Math.hypot(feed.x - p.x, feed.z - p.z) : undefined
-    const before = b.action
+    const before = b.action, stride = b.stride
     threat += b.step(dt, contact ? distance : Infinity, engine, sense)
     react(a, before)
     if (b.call) {
@@ -215,6 +219,11 @@ export function createWildlife(scene: T.Scene, options: Options) {
       }
     }
     p.copy(next)
+    if (options.print && !flight && distance < 60) {
+      const sin = Math.sin(a.yaw), cos = Math.cos(a.yaw)
+      footfalls(b, stride, a.scale, (right, ahead) =>
+        options.print!(b.species as Mammal, p.x + cos * right + sin * ahead, p.z - sin * right + cos * ahead, sin, cos))
+    }
   }
 
   function show(a: Animal, close: boolean, playerPosition: T.Vector3) {

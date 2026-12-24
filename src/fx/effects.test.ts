@@ -90,25 +90,32 @@ function finite(scene: T.Scene) {
   })
 }
 
-it('leaves a print for the loaded wheel only, breaks it on liftoff and clears on reset', () => {
-  const { p, tick, instances, effects } = rig()
-  p.speed = 5
-  p.gearCompression[1] = 0
-  tick()
-  p.z -= 0.6
-  tick()
-  const track = instances().find((g) => g.getAttribute('motion').getW(0) > 30)!
-  expect(track.instanceCount).toBe(1)
-  expect(track.getAttribute('birth').getX(0)).toBeCloseTo(-0.99)
+it('scratches lake ice under the loaded wheel only, breaks on liftoff and leaves gravel to the ground', () => {
+  const { p, tick, tires, effects } = rig(winter)
+  const slide = () => {
+    p.wheelContacts[0].speed = 5
+    p.wheelContacts[1].load = 0
+    p.z -= 0.6
+    tick()
+  }
+  p.place(tarn.x, tarn.z, 0)
+  p.tick(neutral)
+  p.wheelContacts[0].load = 3000
+  slide()
+  slide()
+  expect(live(tires(), 5)).toHaveLength(1)
+  expect(tires().getAttribute('birth').getX(0) - p.x).toBeCloseTo(-0.99, 1)
   p.ground = false
-  p.z -= 1
-  tick()
+  slide()
   p.ground = true
-  p.z -= 1
-  tick()
-  expect(track.instanceCount).toBe(1)
+  slide()
+  expect(live(tires(), 5)).toHaveLength(1)
   effects.reset()
-  expect(instances()).toHaveLength(0)
+  p.reset()
+  p.tick(neutral)
+  slide()
+  slide()
+  expect(tires().instanceCount).toBe(0)
   effects.dispose()
 })
 

@@ -10,6 +10,7 @@ import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from '
 import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, worldReady } from './land'
 import { createNavigation } from './nav'
 import { createEffects } from './fx'
+import { createTracks } from './fx/tracks'
 import { aircraft } from './aircraft'
 import { cockpitState } from './cockpit/interaction'
 import { landscape } from './world'
@@ -117,6 +118,7 @@ if (keepWorld && !keepAircraft && carried.aircraftModel) {
 const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane(world.season)
 const effects = createEffects(scene, aircraftModel.root, world.weather)
+const tracks = createTracks(renderer, world.season)
 const nav = createNavigation(aircraftModel.root)
 // Engine, fuel, electrics, pitot and exterior lights. The gauges read `systems.read`, passed to
 // the airplane model each frame (never hung on the plane, whose fields a code swap copies over).
@@ -208,6 +210,10 @@ const career = createCareer(scene, {
 })
 career.attachCockpit(aircraftModel.root)
 if (carried.career) career.restore(carried.career)
+tracks.restore(career.model().state.tracks)
+// Marks age by the weather over the airplane, including any the pilot slept through.
+const trackAir = (minutes: number) =>
+  career.model().weatherAt({ x: p.x, z: p.z, y: Math.max(0, altitude(p.x, p.z)) }, minutes).conditions
 const collision = keepWorld ? carried.collision! : await collisions(world.obstacles, career.obstacles)
 const sky = carried.sky ?? { preset: 'clear', next: 0 }
 if (forecast !== 'auto') sky.preset = forecast
@@ -272,10 +278,11 @@ function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) 
   off.push(() => removeEventListener(type, fn))
 }
 // Bears, moose, caribou, sheep and birds, spawned by habitat around the player.
-const wildlife = createWildlife(scene, { altitude, obstacles: world.obstacles, sound })
+const wildlife = createWildlife(scene, { altitude, obstacles: world.obstacles, sound, print: tracks.print })
 const dog = createDog(scene, aircraftModel.root, {
   season: world.season,
   blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, sound,
+  print: (x, z, dx, dz) => tracks.print('dog', x, z, dx, dz),
 })
 type Mode = 'home' | 'flight' | 'walk'
 let mode: Mode = 'home',
@@ -317,6 +324,10 @@ const onFoot = await walkAround({
   usable: () => field.usable() || canFieldRepair() || !!career.hovered(),
   exposure: (feet, seated) => exposure(feet, seated),
   busy: () => field.busy(),
+  footfall: (feet, facing, kg, speed) => {
+    // Not on a floor, a porch or a wing.
+    if (Math.abs(feet.y - altitude(feet.x, feet.z)) < 0.15) tracks.boot(feet.x, feet.z, facing.x, facing.z, kg, speed)
+  },
   // Avgas pumped from the drums into a can is bought like any other fuel at this strip.
   fueled: (liters) => career.notify({ type: 'refueled', liters }),
   // The gascolator drain under the cowl: sumping on foot clears the systems' water.
@@ -1180,6 +1191,7 @@ function tick() {
     aircraftModel.place(p)
   }
   pressing = !!struck
+  tracks.wheels(p, aircraftModel.root)
   if (p.completed || p.crash === edgeOfMap) finish()
 }
 // A crash no one walks away from plays out: the wreck tumbles and slides to rest, then the view
@@ -1969,6 +1981,7 @@ function frame(now: number) {
   impacts(freeze)
   if (!modal) wreckStep(dt)
   effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated, mode === 'walk')
+  tracks.update(career.time().minutes, trackAir, world.weather.wetness, camera.position)
   aircraftModel.illuminate(camera, world.weather, seated, systems.read.busPowered)
   const renderStart = performance.now()
   const worldMs = renderStart - worldStart
@@ -2050,6 +2063,7 @@ function restore(s: Snapshot | null | undefined) {
 const hotKey = 'gg-hot'
 function saveField() {
   field.flush()
+  career.model().state.tracks = tracks.serialize()
   career.save()
 }
 on('pagehide', () => {
@@ -2241,6 +2255,8 @@ if (live && import.meta.hot) {
     for (const remove of off) remove()
     field.flush()
     field.dispose()
+    career.model().state.tracks = tracks.serialize()
+    tracks.dispose()
     const careerState = career.snapshot()
     career.dispose()
     hot.off('vite:beforeFullReload', saveForReload)

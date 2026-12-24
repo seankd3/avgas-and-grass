@@ -112,6 +112,8 @@ export interface CareerState {
   outfitSerial?: number
   builds: PlacedBuild[]
   customStrips: CustomStrip[]
+  /** Marks left on the ground (src/fx/tracks). */
+  tracks?: import('../fx/tracks/store').Saved
 }
 
 export type Transmitter = { x: number; z: number } | 'sky' | 'person'

@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { altitude, bank, clamp, localPoint, strips } from '../land'
+import { altitude, clamp, localPoint, strips } from '../land'
 import { contact } from '../wilderness/water'
 import type { Season } from '../wilderness/seasons'
 import type { Plane } from '../flight'
@@ -8,7 +8,7 @@ import { hangarBay } from '../places/hangar'
 import { anchors } from '../player/anchors'
 import { dogAudio, type Sound } from './audio'
 import { Companion, dogKg, type Conditions, type Frame, type Ground } from './behavior'
-import { breath, tracks } from './effects'
+import { breath } from './effects'
 import { dogModel, type Ride } from './model'
 
 type Environment = {
@@ -17,6 +17,8 @@ type Environment = {
   season?: () => Season
   danger(origin: T.Vector3, range: number): Readonly<T.Vector3> | undefined
   sound?: Sound
+  /** A paw coming down, facing (dx, dz). */
+  print?(x: number, z: number, dx: number, dz: number): void
 }
 
 // Spruce Creek's open bay, in strip coordinates (places/buildings.ts).
@@ -65,8 +67,8 @@ export function terrain(plane: T.Object3D, env: Environment): Ground {
 
 export function createDog(scene: T.Scene, aircraft: T.Object3D, env: Environment) {
   const brain = new Companion(), model = dogModel(), { mesh } = model
-  const ground = terrain(aircraft, env), prints = tracks(scene), puff = breath(scene), audio = dogAudio(env.sound)
-  const right = new T.Vector3(), relative = new T.Vector3(), exit = new T.Vector3()
+  const ground = terrain(aircraft, env), puff = breath(scene), audio = dogAudio(env.sound)
+  const paw = new T.Vector3(), right = new T.Vector3(), relative = new T.Vector3(), exit = new T.Vector3()
   const ride: Ride = { bank: 0, load: 0, door: false, perk: 0 }
   const frame: Frame = { player: exit, exit, walking: false, weather: { temp: 0, rain: 0, snow: 0 } }
   let throttle = 0, vy = 0, hop = 0, disposed = false
@@ -92,7 +94,6 @@ export function createDog(scene: T.Scene, aircraft: T.Object3D, env: Environment
     ride.bank = ride.load = ride.perk = 0
     ride.door = false
     planted.fill(false)
-    prints.clear()
     audio.stop()
     if (!disposed && mesh.parent !== aircraft) aircraft.add(mesh)
   }
@@ -108,7 +109,6 @@ export function createDog(scene: T.Scene, aircraft: T.Object3D, env: Environment
       hop = 0
       ride.load = ride.perk = 0
       planted.fill(false)
-      prints.clear()
       audio.stop()
       frame.danger = frame.discovery = undefined
       if (walking) {
@@ -147,7 +147,6 @@ export function createDog(scene: T.Scene, aircraft: T.Object3D, env: Environment
     if (aboard) {
       if (mesh.parent !== aircraft) aircraft.add(mesh)
       hop = 0
-      prints.clear()
     } else {
       if (mesh.parent !== scene) scene.add(mesh)
       if (wasAboard && door && dt) hop = 0.52
@@ -171,9 +170,10 @@ export function createDog(scene: T.Scene, aircraft: T.Object3D, env: Environment
     puff.update(mesh, model.muzzle, brain.time, aboard ? Infinity : temp)
     for (let i = 0; i < 4; i++) {
       const leg = model.legs[i]
-      if (dt && leg.planted && !planted[i] && !hop && !sheltered &&
-          (conditions.snow > 0.06 || wetness > 0.32 || brain.y > 930 || Math.abs(bank(brain.x, brain.z)) < 2))
-        prints.mark(mesh, leg.paw.position, ground.height)
+      if (dt && env.print && leg.planted && !planted[i] && !hop && !sheltered) {
+        paw.copy(leg.paw.position).applyMatrix4(mesh.matrixWorld)
+        env.print(paw.x, paw.z, Math.sin(brain.yaw), Math.cos(brain.yaw))
+      }
       planted[i] = leg.planted
     }
   }
@@ -194,7 +194,6 @@ export function createDog(scene: T.Scene, aircraft: T.Object3D, env: Environment
       disposed = true
       audio.stop()
       puff.dispose()
-      prints.dispose()
       model.dispose()
     },
   }

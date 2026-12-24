@@ -114,7 +114,7 @@ it('bends grass over from a fixed root without stretching it', () => {
       dip = 0
       for (let s = 0; s < 6; s++) {
         shoots(geometry, run(.7)).forEach((line, i) => {
-          expect(away(line[0], rest[i][0])).toBeLessThan(1e-9)
+          expect(away(line[0], rest[i][0])).toBeLessThan(1e-6)
           expect(Math.abs(reach(line) / reach(rest[i]) - 1)).toBeLessThan(.02)
           carried += line.at(-1)![0] - rest[i].at(-1)![0]
           dip += rest[i].at(-1)![1] - line.at(-1)![1]

@@ -1,3 +1,5 @@
+import { strideLength } from './gait'
+
 // Metres, seconds, +Z forward. Only plain state goes through the live reload snapshot.
 export const dogKg = 28
 export type Mode = 'aboard' | 'following' | 'exploring' | 'finding' | 'alert' | 'resting' | 'shaking'
@@ -8,6 +10,8 @@ export type Ground = {
   clear(x: number, z: number, y: number): boolean
   sheltered?(x: number, z: number): boolean
   shelter(player: Point): Point | undefined
+  /** The next point on the way round to the player, when something stands between (wildlife/paths). */
+  toward?(x: number, y: number, z: number, out: Point): boolean
 }
 export type Conditions = { temp: number; rain: number; snow: number }
 export type Frame = {
@@ -40,6 +44,7 @@ export class Companion {
   private lastX = 0
   private lastZ = 0
   private turn = 0
+  private way = { x: 0, z: 0 }
 
   whistle(player: Point) {
     if (this.mode === 'aboard') return
@@ -72,8 +77,14 @@ export class Companion {
     return true
   }
 
-  private walk(dt: number, ground: Ground, dx: number, dz: number, stop: number) {
-    const gap = Math.hypot(dx, dz) - stop
+  private walk(dt: number, ground: Ground, dx: number, dz: number, stop: number, home = false) {
+    let gap = Math.hypot(dx, dz) - stop
+    if (home && ground.toward?.(this.x, this.y, this.z, this.way)) {
+      // The player is round the corner, however near. Take the way there at a good trot.
+      dx = this.way.x - this.x
+      dz = this.way.z - this.z
+      gap = Math.max(gap, Math.hypot(dx, dz) + 1)
+    }
     if (!dt || gap < 0.035) return
     const target = Math.atan2(dx, dz)
     const distance = Math.min(gap, dt * Math.min(8, 0.55 + gap * 1.3))
@@ -89,7 +100,7 @@ export class Companion {
       const angle = heading - this.yaw
       this.yaw += Math.atan2(Math.sin(angle), Math.cos(angle)) * (1 - Math.exp(-dt * 12))
       this.speed = distance / dt
-      this.stride += Math.PI * 2 * distance / Math.min(1.55, 0.63 + this.speed * 0.13)
+      this.stride += Math.PI * 2 * distance / strideLength(this.speed)
       return
     }
   }
@@ -183,7 +194,7 @@ export class Companion {
       this.walk(dt, ground, dx + 3.5 * Math.sin(this.time * 0.41), dz + 2.8 * Math.cos(this.time * 0.41), 0.45)
     } else {
       this.enter('following')
-      this.walk(dt, ground, dx, dz, this.heel ? 0.95 : 1.7)
+      this.walk(dt, ground, dx, dz, this.heel ? 0.95 : 1.7, true)
     }
   }
 }

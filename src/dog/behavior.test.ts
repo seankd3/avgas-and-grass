@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest'
+import * as T from 'three'
+import { walkMap } from '../wildlife/paths'
 import { Companion, type Frame, type Ground } from './behavior'
 
 function walk(overrides: Partial<Ground> = {}) {
@@ -103,4 +105,24 @@ it('grounds every step on the slope, going around a trunk and refusing deep wate
     expect(dog.x).toBeLessThanOrEqual(7)
   }
   expect(dog.x).toBeGreaterThan(6)
+})
+
+// A wall 6 m wide with two 4 m sides, closed toward the player: the dog must turn its back on them.
+it('finds its way out of a U-shaped wall to a player on the other side', () => {
+  const wall = (x: number, z: number, room: number) =>
+    (Math.abs(z) < 0.1 + room && Math.abs(x) < 3.1 + room) || (Math.abs(Math.abs(x) - 3) < 0.1 + room && z < room && z > -4 - room)
+  const ways = walkMap({ height: () => 8, clear: (p, room) => !wall(p.x, p.z, room) })
+  const clear = (x: number, z: number) => !wall(x, z, 0.55)
+  const { dog, frame, advance } = walk({ clear, toward: ways.toward })
+  dog.x = 0
+  dog.z = -1.5
+  const feet = new T.Vector3(0, 8, 0)
+  let seconds = 0
+  for (; seconds < 60 && Math.hypot(dog.x - frame.player.x, dog.z - frame.player.z) > 2; seconds += 1 / 30) {
+    frame.player = { x: 0.3 * Math.sin(seconds), z: 8 }
+    ways.update(1 / 30, feet.set(frame.player.x, 8, 8))
+    advance()
+    expect(clear(dog.x, dog.z)).toBe(true)
+  }
+  expect(seconds).toBeLessThan(15)
 })

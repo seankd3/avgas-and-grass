@@ -4,6 +4,8 @@ import { contact } from '../wilderness/water'
 import type { Season } from '../wilderness/seasons'
 import type { Plane } from '../flight'
 import type { Obstacles } from '../world'
+import type { Standing } from '../collision'
+import type { WalkMap } from '../wildlife/paths'
 import { hangarBay } from '../places/hangar'
 import { anchors } from '../player/anchors'
 import { dogAudio, type Sound } from './audio'
@@ -14,6 +16,9 @@ import { dogModel, type Ride } from './model'
 type Environment = {
   blocked(p: T.Vector3): boolean
   nearby?: Obstacles['nearby']
+  /** What the pilot has built, part by part. */
+  standing?: Pick<Standing, 'clear'>
+  ways?: Pick<WalkMap, 'toward'>
   season?: () => Season
   danger(origin: T.Vector3, range: number): Readonly<T.Vector3> | undefined
   sound?: Sound
@@ -48,6 +53,7 @@ export function terrain(plane: T.Object3D, env: Environment): Ground {
         sample.set(x + ox, y + 0.36, z + oz)
         if (env.blocked(sample)) return false
       }
+      if (env.standing && !env.standing.clear(sample.set(x, y, z), 0.6)) return false
       sample.set(x, y + 0.36, z)
       if (env.nearby?.(sample, trunk)) return false
       local.copy(sample)
@@ -59,6 +65,7 @@ export function terrain(plane: T.Object3D, env: Environment): Ground {
       return true
     },
     sheltered: inside,
+    toward: env.ways?.toward,
     shelter: player => inside(player.x, player.z) ? bed : undefined,
   }
 }

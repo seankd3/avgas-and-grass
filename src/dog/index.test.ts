@@ -5,9 +5,9 @@ import { aboard, changed } from '../career/aboard'
 import { loadSheet, stock } from '../career/loadsheet'
 import { loadRows } from '../career/paper'
 import { createWildlife } from '../wildlife'
-import { clearings, populate } from '../wildlife/habitat'
+import { populate } from '../wildlife/habitat'
 import { altitude, strips } from '../land'
-import { collisions } from '../collision'
+import { collisions, standing } from '../collision'
 import { camp, markers } from '../places/destinations'
 import { Yard } from '../places/yard'
 import type { Obstacles } from '../world'
@@ -223,7 +223,7 @@ it('uses the raised bay floor, streamed trunks, static obstacles and the aircraf
     ...env, blocked: p => p.x < -45,
     nearby: (_, test) => test({ x: 3, y: 8, z: 4, w: 0.2, d: 0.2, h: 4 }),
   })
-  expect(ground.height(-36, -4)).toBeCloseTo(8.085)
+  expect(ground.height(-36, -4)).toBeCloseTo(strips[0].y + 0.085)
   expect(ground.shelter({ x: -33, z: -4 })).toEqual({ x: -43.4, z: -4 })
   expect(ground.clear(-46, -4, 8)).toBe(false)
   expect(ground.clear(3, 4, 8)).toBe(false)
@@ -243,7 +243,7 @@ it('overwrites the oldest footprint in the same instance buffer', () => {
 
 it.each(['bear', 'moose'])('picks up a real %s behind the camera before it enters the view', species => {
   const land = { altitude: (x: number) => 100 + Math.sin(x / 10) * 7, surface: () => 100 }
-  const clear = clearings()
+  const clear = standing().clear
   const animal = Array.from({ length: 100 }, (_, i) => populate(i + 5, 0, 18, land, clear))
     .find(plot => plot[0]?.brain.species === species)![0]
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()

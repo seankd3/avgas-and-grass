@@ -6,6 +6,7 @@ import { outfit } from '../cockpit/outfit'
 import { jamb } from '../airframe/door'
 import { Companion } from './behavior'
 import { dogModel } from './model'
+import { strideLength } from './gait'
 
 it('clears both seatbacks, belts, cushion and cabin through the seated animation', () => {
   const fixed = new T.Group(), aircraft = new T.Group()
@@ -87,3 +88,43 @@ it('keeps the four soles grounded at rest and lifts diagonal pairs in a trot', (
   }
   model.dispose()
 })
+
+it('keeps planted paws on their spot from a walk to a lope, straight on and turning', () => {
+  const model = dogModel()
+  for (const speed of [0.8, 1.4, 2.5, 4.1, 6.6]) for (const turn of [0, 0.9]) {
+    model.reset()
+    const b = new Companion(), ride = { door: false, bank: 0, load: 0, perk: 0 }
+    b.mode = 'following'
+    b.speed = speed
+    const dt = 1 / 60, at = new T.Vector3()
+    const last = model.legs.map(() => new T.Vector3()), down = [false, false, false, false]
+    let slid = 0, ground = 0, planted = 0, stretch = 0
+    for (let i = 0; i < 240; i++) {
+      b.yaw += turn * dt
+      b.x += Math.sin(b.yaw) * speed * dt
+      b.z += Math.cos(b.yaw) * speed * dt
+      b.stride += Math.PI * 2 * speed * dt / strideLength(speed)
+      model.mesh.position.set(b.x, 0, b.z)
+      model.mesh.rotation.y = b.yaw
+      model.pose(b, ride, 0, dt)
+      model.mesh.updateWorldMatrix(true, false)
+      model.legs.forEach((leg, k) => {
+        at.copy(leg.paw.position).setY(0).applyMatrix4(model.mesh.matrixWorld)
+        // The first stride has the whole dog leaving a standstill in one frame.
+        if (i > 40) stretch = Math.max(stretch, leg.upper.scale.y, leg.lower.scale.y)
+        if (leg.planted) planted++
+        if (leg.planted && down[k]) {
+          slid += at.distanceTo(last[k])
+          ground += speed * dt
+        }
+        down[k] = leg.planted
+        last[k].copy(at)
+      })
+    }
+    expect(planted).toBeGreaterThan(200)
+    expect(slid / ground).toBeLessThan(0.03)
+    // The lope this replaced stretched a hind leg to 1.51 of its length.
+    expect(stretch).toBeLessThan(1.52)
+  }
+  model.dispose()
+}, 20000)

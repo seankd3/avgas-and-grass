@@ -107,20 +107,24 @@ it('bends grass over from a fixed root without stretching it', () => {
   for (const { geometry } of layers) {
     const rest = shoots(geometry, setup(calm).now())
     expect(rest).toHaveLength(geometry === fine.geometry ? 12 : 6)
-    let last = 0
+    let last = 0, dip = 0
     for (const force of [breeze, gale]) {
       const { run } = setup(force)
-      let dip = 0
+      let carried = 0
+      dip = 0
       for (let s = 0; s < 6; s++) {
         shoots(geometry, run(.7)).forEach((line, i) => {
           expect(away(line[0], rest[i][0])).toBeLessThan(1e-9)
           expect(Math.abs(reach(line) / reach(rest[i]) - 1)).toBeLessThan(.02)
-          dip += (rest[i].at(-1)![1] - line.at(-1)![1]) / 6
+          carried += line.at(-1)![0] - rest[i].at(-1)![0]
+          dip += rest[i].at(-1)![1] - line.at(-1)![1]
         })
       }
-      expect(dip).toBeGreaterThan(last)
-      last = dip
+      expect(carried).toBeGreaterThan(1.5 * last)
+      last = carried
     }
+    // A breeze first stands up the blades that lean into it. A gale lays all of them down.
+    expect(dip).toBeGreaterThan(0)
   }
 })
 

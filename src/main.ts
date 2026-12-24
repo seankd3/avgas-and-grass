@@ -34,6 +34,7 @@ import type { Live } from './live'
 import { presets, type Preset, type Regional } from './weather/atmosphere'
 import { cloudOrigin } from './weather/fronts'
 import { ambience, type Ambience } from './weather/ambience'
+import { thunder } from './weather/thunder'
 import { createCareer, type FuelPort } from './career'
 import { tankLimit } from './career/machine'
 import { cargoJolt } from './career/loadsheet'
@@ -408,6 +409,7 @@ shelters.fixed = [
   ...career.obstacles.map(o => ({ kind: 'cabin' as const, x: o.x, z: o.z, yaw: 0, halfX: o.w / 2, halfZ: o.d / 2, floor: o.y - 0.3, top: o.y + o.h })),
 ]
 shelters.built = field.roofs
+const peal = thunder(world.weather.lightning)
 const chest = new T.Vector3()
 // The roof over someone standing at `feet`, shared by the body and the ears.
 // Leaves `chest` at their chest.
@@ -1931,6 +1933,7 @@ function frame(now: number) {
         : shelters.at(camera.position)
   const overheadCover = !roof ? 'open' : roof.kind === 'hangar' ? 'hangar' : 'shelter'
   Object.assign(audioState, ambience(world.weather, world.season(), camera.position, overheadCover, heard))
+  peal(freeze || sound.muted ? undefined : sound.bus('environment'), overheadCover)
   sound.headset = cockpitControls.state.headset
   sound.update(audioState)
   wildlifeWind.x = world.weather.conditions.wx

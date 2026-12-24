@@ -10,6 +10,7 @@ import { cloudVolume } from './clouds'
 import { cloudCellTexture, sheetWeight } from './cloudField'
 import { groundDusting, groundRain } from './groundResponse'
 import { air, airSurface } from './fog'
+import { lightningSky, skyFlash } from './lightning'
 import { RainMap } from './rainMap'
 import { createVolumetricClouds } from './volumetric'
 import { curtain, lowHaze, WeatherMap } from './weatherMap'
@@ -283,6 +284,17 @@ export function skyDome(
   }
   const rainMap = new RainMap(scene)
   atmosphere.landing = rainMap.uniforms
+  const storm = lightningSky(scene, atmosphere.lightning, (x, z) => Math.max(0, altitude(x, z)), (x, z) => {
+    // What the rain and haze on the way leave of the channel's own light.
+    const { x: u, z: w } = atmosphere.lightning.viewer, far = Math.hypot(x - u, z - w)
+    const haze = lowHaze(atmosphere.conditions.range)
+    let tau = 0.00006 * far
+    for (let i = 0; i < 8; i++) {
+      const t = (i + 0.5) / 8
+      tau += (far / 8) * Math.max(haze, map.frame.w ? map.at(u + (x - u) * t, w + (z - w) * t).haze : 0)
+    }
+    return Math.exp(-tau)
+  })
   const volumetric = createVolumetricClouds(uniforms, debug, () => clock.source, (renderer, camera) => {
     const { x, y, z } = camera.position
     rainMap.update(renderer, camera.position, atmosphere.time, atmosphere.conditions.rain + atmosphere.conditions.snow > 0.002,
@@ -295,7 +307,7 @@ export function skyDome(
       side: T.BackSide,
       defines: { WX_SKY: 1 },
       depthWrite: false,
-      uniforms,
+      uniforms: { ...uniforms, ...storm.uniforms },
       vertexShader: `
       varying vec3 ray;
       void main(){
@@ -304,7 +316,7 @@ export function skyDome(
         gl_Position.z=gl_Position.w;
       }`,
       fragmentShader:
-        air + dome +
+        air + dome + skyFlash +
         `
       uniform float wxUseCloudMap;
       uniform sampler2D wxSkyCloud;
@@ -313,13 +325,17 @@ export function skyDome(
         vec3 d=normalize(ray);
         vec3 sky=radiance(d);
         vec3 outCol;
+        float cloudy;
         if(wxUseCloudMap>.5){
           vec4 c=texture2D(wxSkyCloud,gl_FragCoord.xy*wxInvRes);
           outCol=sky*c.a+c.rgb;
+          cloudy=1.-c.a;
         }else{
           vec4 fogged=wxIntegrate(sky,d,26000.);
           outCol=${debug ? 'vec3(fogged.a)' : 'fogged.rgb'};
+          cloudy=1.-fogged.a;
         }
+        outCol+=wxFlashOn(d,cloudy);
         gl_FragColor=vec4(outCol,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -333,6 +349,7 @@ export function skyDome(
     cells.dispose()
     map.dispose()
     rainMap.dispose()
+    storm.dispose()
     lighting.dispose()
   })
   sky.frustumCulled = false
@@ -361,6 +378,7 @@ export function skyDome(
       .lerp(dark, c.rain)
       .lerp(white, Math.max(c.snow, c.mist ** 5))
     lighting.update(camera, atmosphere.time, shade, atmosphere.wetness, rain, snow, visibility)
+    storm.update(camera, hemi)
     // Basic foliage has no Three light uniforms. Normalize the warm direct
     // channel to a clear afternoon beam, independently of diffuse wxLight.
     uniforms.wxSolar.value = Math.min(1, sun.intensity * sun.color.r / 3)

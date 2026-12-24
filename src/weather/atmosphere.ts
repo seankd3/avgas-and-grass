@@ -1,6 +1,7 @@
 import { Vector3, Vector4, type IUniform } from 'three'
 import { altitude, bank, blend, clamp, noise, smooth } from '../land'
 import { cloudExtinction, cloudRank, immersion, showerShare } from './cloudField'
+import { Lightning } from './lightning'
 import { Shelters } from './shelter'
 
 // Metres MSL, °C at sea level, wind components in world m/s. Precipitation,
@@ -178,6 +179,7 @@ export class Atmosphere {
   speed = 0
   readonly wind = new Vector3()
   readonly shelters = new Shelters()
+  readonly lightning = new Lightning()
   /** The map of surfaces that falling rain lands on, once there is a sky to rain from. */
   landing: Record<string, IUniform> = { wxRainMap: { value: null }, wxRainFrame: { value: new Vector4(0, 0, 0, 0) } }
 
@@ -344,6 +346,7 @@ export class Atmosphere {
     const aloft = windShear(c.base + c.depth / 2, Infinity)
     this.driftX += c.wx * aloft * dt
     this.driftZ += c.wz * aloft * dt
+    this.lightning.advance(dt, this)
     this.speed = plane.speed
     this.slip = plane.slip ?? 0
     this.windAt(plane.x, plane.y, plane.z, this.time, this.wind)

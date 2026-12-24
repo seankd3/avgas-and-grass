@@ -44,7 +44,7 @@ import { cargoJolt } from './career/loadsheet'
 import { aboard, changed } from './career/aboard'
 import * as Damage from './sim/damage'
 import { DamageSound } from './audio/damage'
-import { country, snowHush } from './audio/echo'
+import { country as echoLand, snowHush } from './audio/echo'
 import { depthInside, hangarRoom, roomUnder, Surroundings, type Room } from './audio/rooms'
 import { snowLoadPa } from './build/machines'
 
@@ -291,7 +291,7 @@ function hearPlace() {
   const ctx = sound.context, mix = sound.mixer
   if (ctx !== surroundingsOn) {
     surroundings?.dispose()
-    surroundings = ctx && mix ? new Surroundings(ctx, mix, country(hushAt)) : undefined
+    surroundings = ctx && mix ? new Surroundings(ctx, mix, echoLand(hushAt)) : undefined
     surroundingsOn = ctx
     surroundings?.prepare(hangarRoom)
   }

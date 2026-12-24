@@ -16,6 +16,7 @@ import { compiledOf, type CustomStrip, type FieldState, halfExtents, type Placed
 import { stripMarks } from './strips'
 import { doorsOf, openDoorPose } from './door'
 import { machineType, type Tool } from './equipment'
+import { leanEnds, sawnTimber } from '../workshop/sawn'
 import { machineExtent, machineGeometry, shopMachineId } from './shop'
 
 type Look = { color: number; finish: number }
@@ -108,7 +109,7 @@ function partGeometry(p: FlatPart, origin?: FlatPart['pose']): T.BufferGeometry 
     for (const g of pieces) g.dispose()
     return posePart(result, p, origin)
   }
-  return posePart(tint(shapeGeometry(p), look(p)), p, origin)
+  return posePart(tint(sawnTimber(p.spec) ?? leanEnds(p.spec, shapeGeometry(p)), look(p)), p, origin)
 }
 function tint(g0: T.BufferGeometry, lk: Look) {
   const g = g0.index ? g0.toNonIndexed() : g0

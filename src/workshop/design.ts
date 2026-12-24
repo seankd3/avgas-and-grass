@@ -262,6 +262,10 @@ export function unique(a: E.Assembly, base: string) {
   return base + '-' + n
 }
 export function resize(a: E.Assembly, id: string, changes: E.PartParams) {
+  const part = a.nodes.find((n) => n.id === id)
+  // Asking for a new hole count drills the piece afresh, so where a saw left the old holes no longer holds.
+  if (part?.kind === 'part' && part.part.params.cuts && 'holes' in changes && !('cuts' in changes))
+    changes = { ...changes, cuts: E.writeCuts({ ...E.readCuts(part.part.params.cuts), holes: undefined }) ?? '' }
   const nodes = a.nodes.map((n) =>
     n.id !== id || n.kind !== 'part'
       ? n

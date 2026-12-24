@@ -11,7 +11,7 @@ import { presets, resize, stock, unique, type Course } from './design'
 import { fillHoles, pattern } from './pattern'
 import { pullTest } from './joins'
 import { Trial, step } from './trial'
-import { drill, drillPlan, saw } from './tools'
+import { drill, drillPlan, notch, saw } from './tools'
 import type { Field } from './ground'
 import { equipment } from '../build/equipment'
 import { inspectDrive, describe } from '../build/homebuilt'
@@ -464,7 +464,7 @@ function select(next: string[]) {
     for (const [k, f] of Object.entries(E.partSchema(part.type))) {
       const v = part.params[k],
         label = pretty(k)
-      if (f.kind === 'bores') continue
+      if (f.kind === 'bores' || f.kind === 'cuts') continue
       if (f.kind === 'num') {
         const e = field(label, Number(v), (n) => update(k, n))
         e.min = String(f.min)
@@ -611,15 +611,39 @@ function handTools(node: E.PartNode) {
         const mm = Number(part.params.lengthM) * 1000
         el('p', 'Measure from the −X end. The far end and its offcut go.')
         const cut = field('Keep · mm', mm / 2)
+        const angle = part.stock ? field('Blade angle · °', 0) : undefined
         const result = el('output')
         const show = () => {
-          result.textContent =
-            mm.toFixed(1) + ' mm stock   ·   ' + (part.massKg * (1 - cut.valueAsNumber / mm) * 1000).toFixed(1) + ' g off'
+          // Try the cut on a copy: what it says is what the saw will do.
+          try {
+            const next = saw(a, node, cut.valueAsNumber, angle?.valueAsNumber).nodes.find((n) => n.id === node.id) as E.PartNode
+            result.textContent = mm.toFixed(1) + ' mm stock   ·   ' + ((part.massKg - next.part.massKg) * 1000).toFixed(1) + ' g off'
+          } catch (e) {
+            result.textContent = (e as Error).message
+          }
         }
         cut.oninput = show
+        if (angle) angle.oninput = show
         show()
         const tools = row()
-        cmd('Cut stock', () => edit(saw(a, node, cut.valueAsNumber), ids), tools).className = 'key'
+        cmd('Cut stock', () => edit(saw(a, node, cut.valueAsNumber, angle?.valueAsNumber), ids), tools).className = 'key'
+        cmd('Done', () => select(ids), tools)
+      },
+      bar,
+    )
+  if (part.type === 'lumber')
+    cmd(
+      'Notch',
+      () => {
+        begin('Saw and chisel')
+        el('p', 'Cut a housing across the grain. Measure from the middle of the piece.')
+        const x = field('Centre · mm', 0),
+          long = field('Length · mm', Number(part.params.widthMm)),
+          deep = field('Depth · mm', Math.round(Number(part.params.depthMm) / 6)),
+          face = options(['top', 'bottom'], 'top', 'Face')
+        const tools = row()
+        cmd('Cut notch', () => edit(notch(a, node, x.valueAsNumber, long.valueAsNumber, deep.valueAsNumber, face.value as 'top' | 'bottom'), ids), tools).className =
+          'key'
         cmd('Done', () => select(ids), tools)
       },
       bar,

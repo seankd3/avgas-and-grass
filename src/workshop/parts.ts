@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import type * as E from '../engineering'
 import { axis, bolt, mesh, ring } from './machining'
 import type { Palette } from './materials'
+import { leanEnds, sawnTimber } from './sawn'
 import { tire } from './tires'
 
 export function part(p: E.PartSpec, finish: Palette, splitRim = false) {
@@ -73,7 +74,9 @@ export function part(p: E.PartSpec, finish: Palette, splitRim = false) {
       const { position, uv } = g.attributes
       for (let i = g.groups[1].start; i < position.count; i++)
         uv.setXY(i, position.getX(i) * 3, uv.getX(i) / y)
-      mesh(root, g, [finish('cut'), mat])
+      mesh(root, leanEnds(p, g), [finish('cut'), mat])
+    } else if (type === 'lumber' && p.cuts!.some((c) => c.kind !== 'hole')) {
+      mesh(root, sawnTimber(p)!, [mat, finish(p.material === 'birch-ply' ? 'laminate' : 'endgrain')])
     } else if (type === 'lumber') {
       const end = finish(p.material === 'birch-ply' ? 'laminate' : 'endgrain')
       const side = p.material === 'birch-ply' ? end : mat
@@ -144,7 +147,7 @@ export function part(p: E.PartSpec, finish: Palette, splitRim = false) {
       hardware.rotation.y = Math.PI
       hardware.position.x = -w / 2
     } else {
-      if (type === 'round-tube' || type === 'shaft') ring(root, r, h, w, [finish('cut'), mat])
+      if (type === 'round-tube' || type === 'shaft') leanEnds(p, ring(root, r, h, w, [finish('cut'), mat]).geometry)
       else if (type === 'copper-wire') ring(root, r, h, w, [mat, finish('red')])
       else ring(root, r, h, w, mat)
       if (type === 'spur-gear') {

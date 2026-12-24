@@ -21,7 +21,6 @@ SECOND = 3.156e7
 # Every field the stories know, and the ground that suits it: metres of
 # runway, distance from home in km, height, and what must be close by.
 FIELDS = [
-    ('Otter Bar', 'outpost', 'gravel', 410, 36, (1.8, 5), (1, 90), 'river', False),
     ('Tamarack', 'village', 'gravel', 690, 36, (6, 13), (2, 160), 'river', False),
     ('Copper Jack', 'mine', 'rock', 430, 29, (8, 18), (320, 1000), 'granite', False),
     ('Loon Lake', 'lodge', 'grass', 465, 26, (7, 17), (2, 420), 'lake', False),
@@ -101,7 +100,7 @@ def grade(h, cell, s):
         x, z = np.indices(part.shape)[1]*cell-local['x'], np.indices(part.shape)[0]*cell-local['z']-190
         out = np.minimum(out, np.maximum(np.abs(x+44)-41, np.abs(z+5)-71))
     room = np.maximum(0, out-40)
-    steep = .55 if s['y'] > 250 else .3
+    steep = .07 if s['type'] == 'base' else .55 if s['y'] > 250 else .3
     new = np.clip(part, s['y']-steep*room, s['y']+steep*room)
     end = np.abs(along)-s['length']/2
     open_end = (end > 0) & ((along > 0) | (not s['oneWay']))
@@ -286,23 +285,48 @@ def seek(world, crust, near, s):
     # Home lies near the middle, on level ground by a river that meets the sea.
     middle = np.maximum(np.abs(r-centre), np.abs(c-centre))*cell < PAD-900
     wants = 1.2*like['river']+.7*close(wet, 2500)
-    found = hunt(middle & (h > 2) & (h < 45) & (ice == 0) & (wide < .06), wants, 620, 150, [0.], False, 9.)
-    if not found:
+    calm = (h > 1.2) & (h < 60) & (ice == 0) & (wide < .1)
+    def rate(mask, liked, length, width):
+        ok = mask[rr, cc]
+        score = np.full(len(rr), 1e9)
+        level = np.zeros(len(rr))
+        best = fit(h.astype('f8'), stuck, liked.astype('f8'), none, rr[ok], cc[ok], cell, length, width, np.array([0.]), False, 9.)
+        score[ok], level[ok] = best[:, 0], best[:, 2]
+        return score.reshape(len(grid), -1), level.reshape(len(grid), -1)
+    # The first flight anyone makes runs north from home to Otter Bar, so
+    # both strips face north on one stretch of river plain.
+    homes, floor = rate(middle & calm, wants, 620, 150)
+    bars, sand = rate(calm, 1.6*like['river'], 410, 60)
+    pitch = cell*6
+    pair = (1e9, None, None)
+    for i, j in zip(*np.nonzero(homes < 1e8)):
+        up, side = int(4000/pitch), int(700/pitch)
+        box = np.s_[max(0, i-up):max(0, i-int(1500/pitch)), max(0, j-side):j+side+1]
+        if bars[box].size and homes[i, j]+bars[box].min() < pair[0]:
+            k, m = np.unravel_index(int(np.argmin(bars[box])), bars[box].shape)
+            pair = (homes[i, j]+bars[box].min(), (i, j), (box[0].start+k, box[1].start+m))
+    if pair[0] > 1e8:
         raise SystemExit('no ground for home near the middle')
-    row, col, _, y, score = found
-    y = max(3., round(float(y), 1))
+    score = pair[0]
+    (i, j), (k, m) = pair[1:]
+    row, col, y = int(grid[i]), int(grid[j]), float(floor[i, j])
+    # The base was built up on gravel, clear of the highest flood.
+    y = max(8., round(y, 1))
     home = dict(name='Spruce Creek', type='base', surface='gravel', length=500, width=34, degrees=0, oneWay=False,
                 x=col*cell, z=row*cell, y=y)
+    otter = dict(name='Otter Bar', type='outpost', surface='gravel', length=410, width=36, degrees=0, oneWay=False,
+                 x=int(grid[m])*cell, z=int(grid[k])*cell, y=max(1.8, round(float(sand[k, m]), 1)))
     say(f'home at {score:.2f}, {y} m above the sea')
     grade(h, cell, home)
-    out = [home]
+    grade(h, cell, otter)
+    out = [home, otter]
     zero = col*cell, row*cell+190  # the origin of the game's own axes
     away = np.hypot(c*cell-zero[0], r*cell-zero[1])/1000
     rim = np.maximum(np.abs(c*cell-zero[0]), np.abs(r*cell-zero[1])) < REACH-1700
     for name, kind_, surface, length, width, (a, b), (lo, hi), want, one_way in FIELDS:
         beside = lake if want == 'lake' else wet if want == 'beach' else none
         for o in out:
-            block |= np.hypot(c*cell-o['x'], r*cell-o['z']) < 3600 if len(out) > 1 or o is not home else False
+            block |= np.hypot(c*cell-o['x'], r*cell-o['z']) < 3600
         on_ice = surface == 'ice'
         ground_ok = (ice > 25) if on_ice else (ice == 0)
         for ease, slack in ((6., 0.), (12., 0.), (12., .25), (24., .25), (40., .5)):
@@ -520,7 +544,7 @@ def write(world, crust, near, s, w, public, sheet):
     canopy = np.clip(sum(trees), 0, 1)
     bare = np.maximum(np.clip(1-total*1.25, 0, 1), gravel)*(glacier < 90)
     fields = [*trees, cover['willow']*clean, cover['alder']*clean, cover['heath']*.35*clean, np.clip(cover['tussock']+cover['sedge'], 0, 1)*clean,
-              cover['heath']*.65*clean, bare, canopy, np.clip(.25+.8*wetness, 0, 1), wetness, np.clip(pick(m['soil'])/1.6, 0, 1), frozen]
+              cover['heath']*.65*clean, bare, canopy, np.clip(.12+.62*wetness, 0, 1), wetness, np.clip(pick(m['soil'])/1.6, 0, 1), frozen]
     nib = [np.rint(np.sqrt(np.clip(f, 0, 1))*15).astype('u1') for f in fields]
     age = np.minimum(255, pick(m['burnt'], 0)).astype('u1')
     habitat = [a | (b << 4) for a, b in zip(nib[::2], nib[1::2])]+[age]

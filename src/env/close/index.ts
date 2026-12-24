@@ -3,6 +3,7 @@ import { altitude, setCloseRelief, worldReady } from '../../land'
 import { core, fine } from './erode'
 import { span, type Finished } from './finish'
 import { across, rings, type Ring } from './rings'
+import { closeUniforms } from './seat'
 
 const size = across * span
 type Job = { ring: number; i: number; j: number }
@@ -17,7 +18,7 @@ function ring({ scale, ceiling }: Ring, renderer: T.WebGLRenderer) {
   map.needsUpdate = true
   const blank = new Uint16Array(4 * span * span)
   const patch = new T.DataTexture(blank, span, span, T.RGBAFormat, T.HalfFloatType)
-  const amount = { value: 0 }
+  let amount = 0
   const square = core * scale, cell = fine * scale
   /** Squares by index, for everything that stands or rolls on them. */
   const loaded = new Map<string, Finished>()
@@ -39,7 +40,8 @@ function ring({ scale, ceiling }: Ring, renderer: T.WebGLRenderer) {
     return list.sort((a, b) => a.d - b.d)
   }
   return {
-    map, amount, missing,
+    map, missing,
+    amount: () => amount,
     relief(u: number, v: number) {
       const i = Math.floor(u / square), j = Math.floor(v / square)
       const tile = loaded.get(i + ',' + j)
@@ -61,7 +63,7 @@ function ring({ scale, ceiling }: Ring, renderer: T.WebGLRenderer) {
       active = above < ceiling
       ci = Math.floor(x / square)
       cj = Math.floor(z / square)
-      amount.value = 1 - T.MathUtils.smoothstep(above, 0.6 * ceiling, ceiling)
+      amount = 1 - T.MathUtils.smoothstep(above, 0.6 * ceiling, ceiling)
       if (!active) return
       let sent = false
       for (let j = cj - 1; j <= cj + 1; j++)
@@ -122,20 +124,25 @@ export function closeGround(renderer: T.WebGLRenderer) {
     })
   }
 
-  setCloseRelief((x, z) => near[0].relief(x, z) + near[1].relief(x, z))
+  near.forEach((r, k) => (closeUniforms['closeMap' + k].value = r.map))
+  const maps = near.map(r => r.map)
+  setCloseRelief((x, z) => near[0].relief(x, z) + near[1].relief(x, z) + near[2].relief(x, z))
   return {
-    rings: near,
     pending: () => workers.length
       ? near.reduce((sum, r, id) => sum + r.missing(busy, id).length, 0) + busy.filter(b => b && b.ring >= 0).length : 0,
     update(camera: T.Vector3) {
       const above = camera.y - altitude(camera.x, camera.z)
       for (const r of near) r.move(camera, above)
+      closeUniforms.closeAmount.value = near.map(r => r.amount())
       ask()
     },
     dispose() {
       disposed = true
       for (const w of workers) w.terminate()
       for (const r of near) r.dispose()
+      // A replacement may already have taken over.
+      if (closeUniforms.closeMap0.value !== maps[0]) return
+      maps.forEach((_, k) => (closeUniforms['closeMap' + k].value = null))
       setCloseRelief(undefined)
     },
   }

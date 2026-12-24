@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { altitude, barren, clamp, noise, random, smooth } from '../../land'
+import { seat } from '../close/seat'
+import { surveyAltitude as altitude, barren, clamp, noise, random, smooth } from '../../land'
 import { ecology } from '../../worldsim'
 import { rockDetailLib, type PbrTerrain } from '../pbrTerrain'
 import { clearFootprint } from './footprint'
@@ -118,7 +119,7 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
           normal = normalize(normal+1.15*lift/max(1e-9,abs(area)));
         `)
   }
-  return material
+  return seat(material, 'instanceMatrix[3].xyz')
 }
 
 // Plots around the eye, nearest first. Building stops at the deadline, so a

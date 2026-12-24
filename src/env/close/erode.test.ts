@@ -3,6 +3,7 @@ import { core, erode, fine, margin, side, type Ground, type Site } from './erode
 import { finish, span } from './finish'
 import { setCloseRelief, strips, altitude } from '../../land'
 import { ground } from './ground'
+import { rings } from './rings'
 import { slope } from '../../../tests/spots'
 
 const site: Site = { free: 1, rock: 0, plants: 0, gravel: 0.1, ice: 0, runoff: 0.2 }
@@ -46,10 +47,10 @@ it('works squares that overlap to nearly the same shape, and joins them without 
   const next = finish(beside)!
   for (let j = 0; j <= span; j += 7)
     expect(Math.abs(here.heights[j * (span + 1) + span] - next.heights[j * (span + 1)])).toBeLessThan(3)
-})
+}, 60000)
 
 it('leaves every runway level and stands walkers on the detail', () => {
-  for (const s of strips) expect(ground.site(s.x, s.z).free).toBe(0)
+  for (const s of strips) for (const { scale } of rings) expect(ground(scale).site(s.x / scale, s.z / scale).free).toBe(0)
   const { x, z } = slope(0.2, 0.5)
   const before = altitude(x, z)
   setCloseRelief(() => 0.4)

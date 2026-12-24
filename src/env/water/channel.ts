@@ -171,7 +171,9 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     // Keep wet gravel across the drawdown and beyond the spring crest.
     // Clipping at either stage cuts through the wet line mid-triangle.
     const beach = beachVisible && low < flood + wetLineAbove && Math.max(ya, yb, yc) > lowStage - wetLineBelow
-    if (!stream && low > flood && !beach) return
+    // Only ground that dips under the sea carries it. A level sheet beneath
+    // a low plain would show through from a distance.
+    if (!stream && low > 0 && !beach) return
     // The vertical skirts that hide cracks between tiles have no plan area.
     const abX = positions[b * 3] - positions[a * 3],
       abZ = positions[b * 3 + 2] - positions[a * 3 + 2]
@@ -182,7 +184,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
       waterTriangle(fresh(a), fresh(b), fresh(c))
       return
     }
-    if (low <= flood) waterTriangle(vertex(a, false), vertex(b, false), vertex(c, false))
+    if (low <= 0) waterTriangle(vertex(a, false), vertex(b, false), vertex(c, false))
     if (beach) shore.push(vertex(a, true), vertex(b, true), vertex(c, true))
   }
   for (let k = 0; k < triangles.length; k += 3)

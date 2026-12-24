@@ -44,7 +44,7 @@ it('uses one organic layer after crowns and before bars, alpine cover and runway
   const parts = terrain.split('${succession}')
   expect(parts).toHaveLength(2)
   expect(parts[0]).toContain('mix(moss,tree,canopy)')
-  expect(parts[1]).toMatch(/soil = moss;[^]*barShore\([^]*\$\{highCountry\}[^]*runwayColor/)
+  expect(parts[1]).toMatch(/soil = moss;[^]*soil = mix\(moss,strand,shore\)[^]*\$\{highCountry\}[^]*runwayColor/)
   expect(terrain).not.toMatch(/mix\(moss,[^;]*(?:species\.y|coverMap\.a)/)
 })
 

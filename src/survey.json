@@ -3,7 +3,7 @@
   "cols": 1040,
   "rows": 1520,
   "cell": 200.0,
-  "west": -140480,
+  "west": -140840,
   "north": -225770
  },
  "strips": [
@@ -17,61 +17,61 @@
    "oneWay": false,
    "x": 0,
    "z": -190,
-   "y": 6.2
+   "y": 8.0
   },
   {
    "name": "Otter Bar",
    "type": "outpost",
    "surface": "gravel",
-   "x": 2280,
-   "z": -190,
    "length": 410,
    "width": 36,
-   "y": 2.1,
-   "degrees": 132.0,
-   "oneWay": false
+   "degrees": 0,
+   "oneWay": false,
+   "x": 0,
+   "z": -1750,
+   "y": 4.4
   },
   {
    "name": "Tamarack",
    "type": "village",
    "surface": "gravel",
-   "x": 13260,
-   "z": -9310,
+   "x": 10140,
+   "z": -8110,
    "length": 690,
    "width": 36,
-   "y": 11.0,
-   "degrees": 60.0,
+   "y": 25.9,
+   "degrees": 48.0,
    "oneWay": false
   },
   {
    "name": "Copper Jack",
    "type": "mine",
    "surface": "rock",
-   "x": 8760,
-   "z": -8350,
+   "x": 9840,
+   "z": -15310,
    "length": 430,
    "width": 29,
-   "y": 326.5,
-   "degrees": 48.0,
+   "y": 919.0,
+   "degrees": 96.0,
    "oneWay": false
   },
   {
    "name": "Loon Lake",
    "type": "lodge",
    "surface": "grass",
-   "x": -19560,
-   "z": 5810,
+   "x": 11580,
+   "z": -11710,
    "length": 465,
    "width": 26,
-   "y": 6.0,
-   "degrees": 0.0,
+   "y": 18.2,
+   "degrees": 48.0,
    "oneWay": false
   },
   {
    "name": "Split Tail",
    "type": "sandbar",
    "surface": "sand",
-   "x": 6840,
+   "x": 6480,
    "z": 1490,
    "length": 360,
    "width": 30,
@@ -83,7 +83,7 @@
    "name": "Blue Tongue",
    "type": "glacier",
    "surface": "ice",
-   "x": -16500,
+   "x": -16860,
    "z": -6430,
    "length": 540,
    "width": 50,
@@ -95,7 +95,7 @@
    "name": "Needle Pass",
    "type": "mountain",
    "surface": "rock",
-   "x": -7860,
+   "x": -8220,
    "z": -1570,
    "length": 285,
    "width": 22,
@@ -107,11 +107,11 @@
    "name": "Cape Seal",
    "type": "beach",
    "surface": "sand",
-   "x": -13020,
+   "x": -13380,
    "z": 4850,
    "length": 620,
    "width": 35,
-   "y": 3.4,
+   "y": 2.4,
    "degrees": 72.0,
    "oneWay": false
   },
@@ -119,48 +119,63 @@
    "name": "Last Light",
    "type": "homestead",
    "surface": "grass",
-   "x": 16740,
-   "z": -10870,
+   "x": 15900,
+   "z": -11230,
    "length": 390,
    "width": 24,
-   "y": 11.8,
-   "degrees": 36.0,
+   "y": 19.1,
+   "degrees": 60.0,
    "oneWay": false
   }
  ],
  "falls": [
   {
-   "x": 10565.2,
-   "z": -12366.9,
+   "x": 10204.6,
+   "z": -12365.4,
    "radius": 19.1,
-   "y": 234.9,
-   "rise": 78.9,
-   "reach": 20.1,
-   "width": 16.0,
-   "heading": -0.8622,
+   "y": 231.4,
+   "rise": 82.3,
+   "reach": 20.6,
+   "width": 15.9,
+   "heading": -0.7854,
    "rope": false,
    "lip": {
-    "x": 10550.0,
+    "x": 10190.0,
     "z": -12380.0
    }
   },
   {
-   "x": 6453.7,
-   "z": -13330.2,
-   "radius": 18.3,
-   "y": 718.2,
-   "rise": 60.6,
-   "reach": 16.9,
-   "width": 14.9,
-   "heading": -0.9505,
-   "rope": false,
+   "x": 103.8,
+   "z": -3455.6,
+   "radius": 11.2,
+   "y": 79.2,
+   "rise": 140.9,
+   "reach": 26.6,
+   "width": 4.6,
+   "heading": 1.4056,
+   "rope": true,
    "lip": {
-    "x": 6440.0,
-    "z": -13340.0
+    "x": 130.0,
+    "z": -3460.0
    }
   },
   {
-   "x": -2346.7,
+   "x": 6104.1,
+   "z": -13322.0,
+   "radius": 18.3,
+   "y": 713.6,
+   "rise": 56.3,
+   "reach": 16.2,
+   "width": 14.9,
+   "heading": -1.0517,
+   "rope": false,
+   "lip": {
+    "x": 6090.0,
+    "z": -13330.0
+   }
+  },
+  {
+   "x": -2706.7,
    "z": -7981.4,
    "radius": 10.6,
    "y": 1197.0,
@@ -170,42 +185,57 @@
    "heading": -0.6202,
    "rope": true,
    "lip": {
-    "x": -2360.0,
+    "x": -2720.0,
     "z": -8000.0
    }
   },
   {
-   "x": -10804.4,
+   "x": -11164.4,
    "z": -8876.9,
    "radius": 27.6,
    "y": 1186.7,
-   "rise": 27.2,
-   "reach": 14.2,
+   "rise": 27.4,
+   "reach": 14.3,
    "width": 28.1,
    "heading": -0.4049,
    "rope": false,
    "lip": {
-    "x": -10810.0,
+    "x": -11170.0,
     "z": -8890.0
    }
   },
   {
-   "x": -2669.7,
+   "x": -3029.7,
    "z": -18751.5,
    "radius": 9.8,
    "y": 2719.6,
-   "rise": 115.5,
+   "rise": 115.4,
    "reach": 21.5,
    "width": 3.5,
    "heading": 1.1659,
    "rope": true,
    "lip": {
-    "x": -2650.0,
+    "x": -3010.0,
     "z": -18760.0
    }
   },
   {
-   "x": 1675.4,
+   "x": -20364.9,
+   "z": -18760.8,
+   "radius": 9.9,
+   "y": 1977.1,
+   "rise": 96.4,
+   "reach": 18.5,
+   "width": 3.5,
+   "heading": -2.191,
+   "rope": true,
+   "lip": {
+    "x": -20380.0,
+    "z": -18750.0
+   }
+  },
+  {
+   "x": 1315.4,
    "z": -19240.0,
    "radius": 10.9,
    "y": 2214.8,
@@ -215,12 +245,12 @@
    "heading": -1.5708,
    "rope": true,
    "lip": {
-    "x": 1660.0,
+    "x": 1300.0,
     "z": -19240.0
    }
   },
   {
-   "x": -10490.2,
+   "x": -10850.2,
    "z": -6589.8,
    "radius": 11.0,
    "y": 589.6,
@@ -230,57 +260,27 @@
    "heading": 0.7854,
    "rope": true,
    "lip": {
-    "x": -10480.0,
+    "x": -10840.0,
     "z": -6600.0
-   }
-  },
-  {
-   "x": 5215.2,
-   "z": -10525.2,
-   "radius": 9.3,
-   "y": 671.6,
-   "rise": 118.9,
-   "reach": 21.6,
-   "width": 3.5,
-   "heading": -2.3562,
-   "rope": true,
-   "lip": {
-    "x": 5200.0,
-    "z": -10510.0
-   }
-  },
-  {
-   "x": 983.0,
-   "z": -14057.0,
-   "radius": 9.7,
-   "y": 1923.4,
-   "rise": 96.3,
-   "reach": 18.3,
-   "width": 3.5,
-   "heading": -0.7854,
-   "rope": true,
-   "lip": {
-    "x": 970.0,
-    "z": -14070.0
    }
   }
  ],
  "sites": {
   "woods": {
-   "x": -10.0,
-   "z": -1870.0
+   "x": -650.0,
+   "z": -1680.0
   },
   "lake": {
-   "x": 18000.0,
-   "z": -16940.0
+   "x": 17580.0,
+   "z": -16920.0
   },
   "bench": {
-   "x": 7910.0,
-   "z": -7580.0
+   "x": -1610.0,
+   "z": 6560.0
   },
   "bank": {
-   "x": -418.0,
-   "z": 2010.0
+   "x": 388.0,
+   "z": 2000.0
   }
  }
 }

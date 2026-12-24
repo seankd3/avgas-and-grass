@@ -1,3 +1,4 @@
+import { seat } from './close/seat'
 import * as T from 'three'
 import { cardTransmission, transmission } from './flora/transmission'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
@@ -584,7 +585,7 @@ export function branchMaterial(
           ),
         )
   }
-  return mat
+  return seat(mat, 'instanceMatrix[3].xyz')
 }
 
 export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, wind = new T.Vector3(), highDetail = false, renderer?: T.WebGLRenderer) {

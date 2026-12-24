@@ -87,7 +87,9 @@ def grow(world, years=1000, step=10, seed=3):
     pace = np.array([k[6] for k in KINDS.values()])
     burns = np.array([k[8] for k in KINDS.values()], 'f')[:, None, None]
     since = np.full(world.shape, 400., 'f')
-    dry = ramp(1.1, .3, m['rain'])*ramp(9, 13, summer)*(1-m['wetness']*.6)
+    # This interior is a fifth the size of the real one, so the sea takes a few
+    # degrees off its summers. Fuel here dries at correspondingly cooler ones.
+    dry = ramp(1.1, .3, m['rain'])*ramp(5.5, 9.5, summer)*(1-m['wetness']*.6)
     ups = np.argsort(-tall)
     rng = np.random.default_rng([world.seed, seed])
     for k in range(years//step):

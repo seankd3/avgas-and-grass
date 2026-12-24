@@ -11,7 +11,7 @@ export type Finished = {
 }
 
 /** Ease a square into its eight neighbours, given in reading order. */
-export function finish(near: (Square | undefined)[], scale = 1): Finished | undefined {
+export function finish(near: (Square | undefined)[], scale = 1, gain = 1): Finished | undefined {
   if (!near[4]) return
   const n = span + 1, edge = margin / fine
   const wide = n + 2 // one more on every side for the slopes
@@ -31,7 +31,7 @@ export function finish(near: (Square | undefined)[], scale = 1): Finished | unde
           const s = near[(db + 1) * 3 + da + 1], w = w1 * w2
           if (!s || w <= 0) continue
           const at = (v - db * span + edge) * side + u - da * span + edge
-          sum += w * s.delta[at]
+          sum += w * gain * s.delta[at]
           loose += w * s.loose[at]
         }
       h[j * wide + i] = sum / 1000

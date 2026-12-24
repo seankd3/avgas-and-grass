@@ -7,6 +7,7 @@ import { ControlMotion } from './airframe/controls'
 import { CockpitControls } from './cockpit/interaction'
 import { cockpitInterior } from './cockpit/interior'
 import { cabinLighting } from './cockpit/lighting'
+import { cabinShade } from './cockpit/shade'
 import { materials } from './cockpit/materials'
 import { clamshell, hangDoors } from './airframe/door'
 import { exteriorFinishes } from './airframe/finish'
@@ -50,6 +51,7 @@ export function aircraft(scene: T.Scene) {
   batchCasters(body)
   // The damage view takes the skin as built, before the moving-parts batch copies it.
   const wreckage = damageView(root, body, m)
+  cabinShade(root, body, (mesh) => updateBatches.reshape(mesh))
   const updateBatches = batchMovingParts(root, body)
   wreckage.batches = updateBatches
   function place(p: Plane) {

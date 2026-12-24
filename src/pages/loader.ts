@@ -84,7 +84,7 @@ export class PageLoader {
       const size = sizeOf(level), col = Math.floor(x / size), row = Math.floor(z / size)
       for (let j = -1; j <= 1; j++)
         for (let i = -1; i <= 1; i++)
-          if (this.missing(level, col + i, row + j) && !((this.troubles.get(nameOf(level, col + i, row + j))?.count ?? 0) >= tries)) return false
+          if (this.missing(level, col + i, row + j) && !this.hopeless(level, col + i, row + j)) return false
     }
     return true
   }
@@ -97,6 +97,9 @@ export class PageLoader {
     for (const lane of this.lanes) this.free(lane)
   }
 
+  private hopeless(level: number, col: number, row: number) {
+    return (this.troubles.get(nameOf(level, col, row))?.count ?? 0) >= tries
+  }
   private missing(level: number, col: number, row: number) {
     return this.has(level, col, row) && !this.store.find(level, col, row)
   }
@@ -119,7 +122,9 @@ export class PageLoader {
         for (let c = c0; c < c0 + side; c++) {
           if (!this.missing(level, c, r)) continue
           // The nine pages of each level round the player are due now. A spawn waits for them.
-          const beside = Math.abs(c - col) < 2 && Math.abs(r - row) < 2, near = beside && level === 0
+          const beside = Math.abs(c - col) < 2 && Math.abs(r - row) < 2
+          // A page given up waits behind every other, or its retries would hold the lanes for ever.
+          const hopeless = this.hopeless(level, c, r), near = beside && level === 0 && !hopeless
           let due = beside ? 0 : never
           if (!beside) for (const t of horizons) {
             if (away(c, r, size, x + t * vx, z + t * vz) > reaches[level]) continue
@@ -127,7 +132,7 @@ export class PageLoader {
             break
           }
           // First by when it is due, then the coarser, then the nearer.
-          this.add(level, c, r, near, (near ? 0 : 1e10) + due * 1e6 + (pageLevels - level) * 1e5 + away(c, r, size, x, z))
+          this.add(level, c, r, near, (near ? 0 : hopeless ? 2e10 : 1e10) + due * 1e6 + (pageLevels - level) * 1e5 + away(c, r, size, x, z))
         }
     }
     this.stats.peakWaiting = Math.max(this.stats.peakWaiting, this.count)

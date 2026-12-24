@@ -5,9 +5,9 @@ import { createPipeline, defaultQuality, quality } from './render'
 import { createQualityGovernor } from './render/qualityGovernor'
 import { temporalAA } from './render/post/surface'
 import type { PostQuality } from './render/post'
-import { createGpuTimer, createPerfTelemetry } from './render/telemetry'
+import { createFrameClock, createGpuTimer, createPerfTelemetry } from './render/telemetry'
 import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
-import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, worldReady } from './land'
+import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, worldBounds, worldReady } from './land'
 import { createNavigation } from './nav'
 import { createEffects } from './fx'
 import { aircraft } from './aircraft'
@@ -36,6 +36,7 @@ import { cloudDrift } from './weather/fronts'
 import { ambience, type Ambience } from './weather/ambience'
 import { createCareer, type FuelPort } from './career'
 import { tankLimit } from './career/machine'
+import { saveKey } from './career/save'
 import { cargoJolt } from './career/loadsheet'
 import { aboard, changed } from './career/aboard'
 import * as Damage from './sim/damage'
@@ -49,7 +50,6 @@ type Carry = {
   pad: Xbox
   sound: Sound
   live: Live
-  game: Snapshot
   // The world and the airplane are rebuilt only when their own code changed, since building the
   // forest and terrain takes seconds. These identify which build functions made the carried ones.
   scene: T.Scene
@@ -179,6 +179,8 @@ const career = createCareer(scene, {
   altitude,
   obstacles: world.obstacles,
   storage: localStorage,
+  // A wreck or a mauling is not somewhere to come back to.
+  parked: () => (mode === 'home' || modal === 'result' || p.crash ? undefined : snapshot()),
   muted: () => sound.muted,
   radioOut: () => sound.mixer?.input,
   // People beside the player: on the intercom in the cabin, or in the open air.
@@ -477,17 +479,18 @@ if (carried.live && !(radio && carried.live instanceof radio))
   (carried.live as { dispose?: () => void }).dispose?.()
 const live = radio && (carried.live instanceof radio ? carried.live : new radio(canvas, onFoot))
 // Records the flight path and view to .live/tracks for the evolution video (tools/evolution).
-if (import.meta.env.VITE_LIVE)
-  (await import('./record/recorder')).track(() => ({
-    p,
-    mode,
-    modal,
-    cockpit,
-    orbit,
-    tilt,
-    lens,
-    binoculars,
-  }))
+const recorder = import.meta.env.VITE_LIVE
+  ? (await import('./record/recorder')).track(() => ({
+      p,
+      mode,
+      modal,
+      cockpit,
+      orbit,
+      tilt,
+      lens,
+      binoculars,
+    }))
+  : undefined
 if (live)
   // The crew radio's voice: over VHF into the headset in the cockpit, from the set on the glove outside.
   live.output = () => {
@@ -632,7 +635,9 @@ function footer() {
 }
 function home() {
   // The workshop opens from the title, where pagehide skips the inactive career.
-  if (mode !== 'home') saveField()
+  if (mode !== 'home') field.flush()
+  career.leave()
+  career.catchUp()
   onFoot.body.reset()
   effects.reset()
   world.weather.resetAircraft()
@@ -645,6 +650,23 @@ function home() {
   practice = false
   from = 0
   setMode('home')
+  title()
+  const news = career.news()
+  if (strayed) news.push(`N72AK could not be set down where you left it. It is parked at ${strips[0].name}.`)
+  strayed = false
+  if (news.length)
+    dialog('notice', 'Spruce Creek Air Service', 'Before you fly',
+      news.map((line) => '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</p>').join(''), [['Carry on', resume]])
+}
+function title() {
+  visible('resume', !!career.model().state.parked)
+}
+// Pick up the career where it was left: the airplane, the pilot, the hour and the weather.
+function carryOn() {
+  career.catchUp(true)
+  if (!goOn()) return home()
+  career.play()
+  if (!p.ground) pause()
 }
 function resetSystems(how: Start, ensureFuel = false) {
   const savedCharge = systems.electrics.charge
@@ -669,6 +691,7 @@ function resetSystems(how: Start, ensureFuel = false) {
   }
 }
 function launch(origin = 0, approach = false, how = start) {
+  career.play()
   onFoot.body.reset()
   from = strips[origin] ? origin : 0
   practice = approach
@@ -697,6 +720,7 @@ function walk() {
 }
 function startWalk() {
   home()
+  career.play()
   // Walking up to the airplane, it is parked cold and dark: switches off, engine cold.
   start = 'cold'
   Object.assign(cockpitControls.state, cockpitState(), configurations.cold)
@@ -861,6 +885,21 @@ function finish() {
     nav.setJob(from, p.destination)
   }
 }
+// Progress that is not being kept is said at once, not found out later.
+let told: ReturnType<typeof career.trouble>
+function saveTrouble() {
+  const trouble = career.trouble()
+  if (trouble === told) return
+  told = trouble
+  if (trouble === 'superseded')
+    dialog('result', 'Career', 'You are playing in another tab',
+      'This career has moved on there, so nothing more is saved here. That tab has the latest progress.',
+      [['Open the latest career here', home]])
+  else if (trouble)
+    dialog('notice', 'Career', 'Your progress is not being saved',
+      'The browser has no room left to save the career. Your last save is safe. Free some space for this site, and saving starts again by itself.',
+      [['Keep playing', resume]])
+}
 function mauled() {
   dialog(
     'result',
@@ -873,6 +912,7 @@ function mauled() {
     ],
   )
 }
+$('resume').onclick = carryOn
 $('start').onclick = () => launch(0, false, 'running')
 $('cold').onclick = () => launch(0, false, 'cold')
 $('practice').onclick = () => launch(0, true)
@@ -905,7 +945,7 @@ function boardOrExit() {
 
 let selected: HTMLButtonElement | undefined
 function selectButton(delta = 0) {
-  const options = document.querySelectorAll<HTMLButtonElement>(modal ? '#options button' : '.actions button')
+  const options = document.querySelectorAll<HTMLButtonElement>(modal ? '#options button' : '.actions button:not([hidden])')
   const last = selected ? Array.from(options).indexOf(selected) : -1
   selected?.classList.remove('pad-selected')
   selected = undefined
@@ -1016,7 +1056,7 @@ on('keydown', (e) => {
   if (mode === 'walk' && k === 'KeyO') return workOrders()
   if (k === 'KeyH') return help()
   if (mode === 'home') {
-    if (k === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) launch()
+    if (k === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) $('resume').hidden ? launch() : carryOn()
     return
   }
   if (k === 'Escape') return pause()
@@ -1091,6 +1131,7 @@ function syncLoad() {
   p.vgs = career.model().kit.vgs
   if (changed(loaded, load)) p.setLoad((loaded = load))
 }
+let tape: import('./record/tape').TapeRecorder | undefined // an exact replay being taped (__gg.tape)
 function tick() {
   // The airplane flies with the career's record of its damage; the engine and tanks feel it, and
   // a crash no one survived leaves the engine dead.
@@ -1148,7 +1189,9 @@ function tick() {
   ;(p as Plane & { flaps?: number }).flaps = cockpitControls.state.flaps
   const was = { x: p.x, y: p.y, z: p.z, heading: p.heading, pitch: p.pitch, bank: p.bank }
   const speed = p.groundSpeed, vertical = p.vy
+  tape?.before(p, input)
   p.tick(input)
+  tape?.after(p)
   if (cargoJolt(speed, p.pitch, (speed - p.groundSpeed) / step, (p.vy - vertical) / step) && career.shiftFreight()) {
     onFoot.cargoThud()
     syncLoad()
@@ -1733,8 +1776,9 @@ let fps = 60,
   cpuMs = 0 // time spent in frame() on the main thread, to tell CPU-bound from GPU-bound
 const prevRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() },
   physRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() }
-let last = performance.now(),
-  hudTimer = 0
+const frameClock = createFrameClock()
+off.push(frameClock.dispose)
+let hudTimer = 0
 // The sound follows the systems' engine: its rpm, firing, starter and warmth.
 const engineOut: EngineOutput = {
   phase: 'off',
@@ -1779,11 +1823,11 @@ function frame(now: number) {
   const frameStart = performance.now()
   const rawCallbackDelay = frameStart - now
   callbackDelayMs += (rawCallbackDelay - callbackDelayMs) * 0.05
-  const rawRafMs = now - last
+  const rawRafMs = frameClock.tick(now)
   const dt = stageLock?.fixedDt ?? Math.min(0.1, rawRafMs / 1000)
   if (dt > 0) fps += (1 / dt - fps) * 0.05
   if (!document.hidden && !modal && mode !== 'home') adaptResolution(dt)
-  last = now
+  if (mode !== 'home') saveTrouble()
   pollController(dt)
   adjustingLever = cockpitControls.update(canInteract(), pad, dt)
   const freeze = !!modal || mode === 'home'
@@ -1824,6 +1868,7 @@ function frame(now: number) {
           prevRoot.quaternion.copy(physRoot.quaternion)
         }
         tick()
+        recorder?.step()
         if (flying && mode === 'flight') {
           physRoot.position.copy(aircraftModel.root.position)
           physRoot.quaternion.copy(aircraftModel.root.quaternion)
@@ -1995,17 +2040,18 @@ function frame(now: number) {
   if (!modal) flushPerf(dt)
   raf = requestAnimationFrame(frame)
 }
-// What carries across a code swap or a reload during a live session.
+// What the career keeps of a flight or a walk, and a code swap or reload carries on from.
 type Snapshot = ReturnType<typeof snapshot>
 function snapshot() {
   return {
-    at: Date.now(),
     mode,
     cockpit,
     practice,
     from,
     paused: modal === 'pause' || modal === 'help' || modal === 'orders',
-    plane: { ...p },
+    plane: p.snapshot(),
+    ground: altitude(p.x, p.z),
+    air: world.weather.carry(),
     switches: { ...cockpitControls.state },
     start,
     systems: systems.snapshot(),
@@ -2019,55 +2065,87 @@ function snapshot() {
     usingPad,
   }
 }
-function restore(s: Snapshot | null | undefined) {
-  onFoot.restore(s?.onFoot)
-  if (!s || Date.now() - s.at > 60000 || s.mode === 'home') return false
+// Go on from where the career left the airplane and the pilot. False if there is nowhere to go on
+// from: the title, a crash, or land that is no longer as it was (see career/resurvey).
+function goOn() {
+  const s = career.model().state.parked as Snapshot | undefined
+  if (!s) return false
+  try {
+    if (setDown(s)) return true
+  } catch (error) {
+    console.error(error)
+  }
+  strayed = true
+  return false
+}
+let strayed = false // the career had a place to go on from, and it could not be used
+function setDown(s: Snapshot) {
+  const { x, z } = s.plane
+  if (!(x > worldBounds.minX && x < worldBounds.maxX && z > worldBounds.minZ && z < worldBounds.maxZ)) return false
+  if (!(Math.abs(altitude(x, z) - s.ground) < 2)) return false
+  onFoot.restore(s.onFoot)
   dog.restore(s.dog)
-  from = s.from
+  from = strips[s.from] ? s.from : 0
   practice = s.practice
-  Object.assign(p, s.plane)
+  p.restore(s.plane)
+  if (!strips[p.destination]) p.destination = from === 0 ? 1 : 0
   // Transient wheel-contact impact counters belong to the live session, not restored history.
   p.wheelContacts = p.wheelContacts.map((w) => ({ ...w, impacts: 0, touchdown: 0 }))
-  // Snapshots from before the gauges took `systems.read` directly carry the old run's readout.
-  delete (p as { systems?: unknown }).systems
+  world.weather.resume(s.air)
   Object.assign(cockpitControls.state, s.switches)
-  start = s.start ?? 'running'
-  if (s.systems) systems.restore(s.systems)
-  else resetSystems('running')
+  start = s.start
+  systems.restore(s.systems)
+  aircraftModel.place(p)
   setMode(s.mode)
   // onFoot snapshots drop any in-flight climb transition, so a restored walk is always outside.
   cockpit = s.mode === 'walk' ? false : s.cockpit
   usingPad = s.usingPad
   orbit = s.orbit
   zoom = s.zoom
-  lens = s.lens ?? lens
-  binoculars = s.binoculars ?? false
+  lens = s.lens
+  binoculars = s.binoculars
   tilt = s.tilt
+  nav.setJob(from, p.destination)
   if (s.paused) pause()
   return true
 }
-// A full reload (an HTML or server change) still loses fullscreen, so keep those rare.
-const hotKey = 'gg-hot'
 function saveField() {
+  if (mode === 'home') return
   field.flush()
   career.save()
 }
+// The flight and the career are one save, so a reload of any length picks both up together. A live
+// session goes straight back to it; otherwise the title offers it.
+const reloadKey = 'gg-reload'
 on('pagehide', () => {
-  if (mode !== 'home') saveField()
-})
-const saveForReload = () => {
+  if (mode === 'home') return
   saveField()
-  sessionStorage.setItem(hotKey, JSON.stringify(snapshot()))
-}
-function fromReload() {
   try {
-    const s = JSON.parse(sessionStorage.getItem(hotKey) ?? 'null') as Snapshot | null
-    sessionStorage.removeItem(hotKey)
-    return restore(s)
+    if (live) sessionStorage.setItem(reloadKey, career.model().state.stamp ?? '')
+  } catch {
+    /* The title still offers to carry on. */
+  }
+})
+function reloaded() {
+  try {
+    const stamp = sessionStorage.getItem(reloadKey)
+    sessionStorage.removeItem(reloadKey)
+    return !!stamp && stamp === career.model().state.stamp
   } catch {
     return false
   }
 }
+// Leaving the tab saves too, so another one opens on the latest progress.
+const hide = () => document.hidden && saveField()
+document.addEventListener('visibilitychange', hide)
+off.push(() => document.removeEventListener('visibilitychange', hide))
+on('storage', (e) => {
+  if (e.key !== null && !e.key.startsWith(saveKey)) return
+  career.check()
+  if (mode !== 'home') return
+  career.catchUp()
+  title()
+})
 let raf = 0
 // ── Development inspection handle for playtests (like src/player's __onFoot). ──
 if (import.meta.env.DEV)
@@ -2079,6 +2157,20 @@ if (import.meta.env.DEV)
     home,
     collision,
     perf: () => lastPerf,
+    frameTimes: () => perfTelemetry.last(),
+    land: { altitude, strips, bounds: worldBounds },
+    tape: {
+      async start() {
+        const { TapeRecorder } = await import('./record/tape')
+        tape = new TapeRecorder(p)
+      },
+      stop() {
+        const taped = tape?.tape
+        tape = undefined
+        return taped
+      },
+      replay: async (taped: import('./record/tape').Tape) => (await import('./record/tape')).replay(taped) ?? 'identical',
+    },
     ready: world.ready,
     water: world.waterControls,
     season: world.season,
@@ -2203,7 +2295,8 @@ if (import.meta.env.DEV)
     },
   }
 // ── end inspection handle ──
-if (!live || !(restore(carried.game) || fromReload())) home()
+if (live && (carried.career || reloaded()) && goOn()) career.play(!!carried.career)
+else home()
 nav.setJob(from, p.destination)
 if (!carried.scene) {
   aircraftModel.pose(p, systems.read, 0, false, false)
@@ -2221,8 +2314,6 @@ visible('loading', false)
 raf = requestAnimationFrame(frame)
 if (live && import.meta.hot) {
   const hot = import.meta.hot
-  hot.on('vite:beforeFullReload', saveForReload)
-  hot.on('vite:ws:disconnect', saveForReload)
   // Vite finds the boundary by this literal call, so it cannot go through `hot`.
   import.meta.hot.accept()
   hot.dispose((data: Partial<Carry>) => {
@@ -2243,14 +2334,11 @@ if (live && import.meta.hot) {
     field.dispose()
     const careerState = career.snapshot()
     career.dispose()
-    hot.off('vite:beforeFullReload', saveForReload)
-    hot.off('vite:ws:disconnect', saveForReload)
     Object.assign(data, {
       renderer,
       pad,
       sound,
       live,
-      game: snapshot(),
       scene,
       landscape,
       world,

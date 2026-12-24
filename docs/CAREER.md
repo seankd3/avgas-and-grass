@@ -88,7 +88,11 @@ The world starts in autumn at the surveyed water level. In a development build, 
 
 ## Saves
 
-`localStorage['gg-career']` holds the whole `CareerState` with `version`. `save.ts` runs migrations in order (`migrations[n]` turns version n into n+1). Version 0 is the pre-career game, whose `gg-time-*` best times are imported into the logbook. Version 2 adds `story`. A version 1 career starts the story on the day it loads. Fields missing from a save default from a fresh career. An unreadable or future-version save is kept under `gg-career-unreadable-<time>`, and a new career starts. The game saves every 30 s and right after jobs settle and flights end. `snapshot()`/`restore()` carry state and queued radio lines across a live code swap.
+`localStorage['gg-career']` holds the whole `CareerState` with `version`. `save.ts` runs migrations in order (`migrations[n]` turns version n into n+1). Version 0 is the pre-career game, whose `gg-time-*` best times are imported into the logbook. Version 2 adds `story`. A version 1 career starts the story on the day it loads. Fields missing from a save default from a fresh career. A save this game cannot read (damaged, or from a newer version) is never written over: it stays in its slot, and a separate career goes on in the next one (`gg-career-2`). A game that can read the first slot opens it again. The game saves every 30 s, right after jobs settle and flights end, and when the tab is hidden or closed.
+
+One tab owns the career. Starting to play takes it over (`career.play()`), the title gives it up (`career.leave()`), and only the owner writes. Each write puts a new `stamp` on the save, and a career may replace only the save whose stamp it holds, so a stale tab is refused and says so.
+
+`parked` holds the airplane, pilot, systems and air as `main.ts` left them, saved with the career so the two always match. **Carry on** at the title, a live reload and a code swap all resume from it. `world` names the survey the saved positions belong to (`src/build/extent.ts`). When the survey changes, `resurvey.ts` parks the airplane at home, brings freight and drowned builds to dry ground, and keeps strips that no longer fit until a later survey allows them. `snapshot()`/`restore()` carry state and queued radio lines across a live code swap.
 
 ## API
 

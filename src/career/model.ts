@@ -87,6 +87,10 @@ export interface Result extends Outcome {
 }
 export interface CareerState {
   version: 3
+  stamp?: string // names the stored save this career came from (./save)
+  world?: string // the survey its positions were taken on (src/build/extent)
+  parked?: unknown // the airplane, pilot and air as they were left (src/main, snapshot)
+  strandedStrips?: CustomStrip[] // staked where the land no longer allows a strip (./resurvey)
   seed: number
   discoveries?: string[]
   frontCue?: FrontCue

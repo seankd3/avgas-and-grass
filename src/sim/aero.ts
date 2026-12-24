@@ -96,6 +96,20 @@ export class Aero {
     this.sums = craft.groups.map(() => ({ lift: 0, q: 0 }))
     this.flaps = craft.strips.map(() => flapCache())
   }
+  // The air's state as plain data, to go on from exactly here after a reload.
+  snapshot() {
+    return { lift: [...this.groupLift], downwash: this.downwash, axial: [...this.propState.axial], swirl: [...this.propState.swirl] }
+  }
+  // Air kept for an airframe cut into other strips does not fit this one, which settles its own.
+  restore(s: ReturnType<Aero['snapshot']>) {
+    const fits = (from: number[], to: number[]) => from?.length === to.length && from.every(Number.isFinite)
+    const { axial, swirl } = this.propState
+    if (!fits(s.lift, this.groupLift) || !fits(s.axial, axial) || !fits(s.swirl, swirl) || !Number.isFinite(s.downwash)) return
+    this.groupLift = [...s.lift]
+    this.downwash = s.downwash
+    this.propState.axial = [...s.axial]
+    this.propState.swirl = [...s.swirl]
+  }
 
   // The disc's axial and tangential induced velocities at radius r, between its annuli.
   private wake = { axial: 0, swirl: 0 }

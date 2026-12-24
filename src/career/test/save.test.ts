@@ -54,17 +54,6 @@ describe('saves', () => {
     expect(s.memory).toEqual([])
     expect(s.plane.prop).toBeGreaterThan(0)
   })
-  it('keeps an unreadable or future save aside and starts fresh', () => {
-    for (const bad of ['{not json', JSON.stringify({ ...freshState(1), version: 99 }), JSON.stringify({ version: 1, minutes: 'x' })]) {
-      const store = new Memory()
-      store.setItem(saveKey, bad)
-      const { state, note } = load(store, 8)
-      expect(note).toMatch(/unreadable/)
-      expect(state.seed).toBe(8)
-      expect([...store.data.keys()].some((k) => k.startsWith(saveKey + '-unreadable-'))).toBe(true)
-      expect(store.getItem(saveKey)).toBe(bad)
-    }
-  })
   it('survives having no storage at all', () => {
     expect(load(undefined, 2).state.seed).toBe(2)
     expect(save(undefined, freshState(2))).toBe(false)

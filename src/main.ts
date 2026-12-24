@@ -40,6 +40,9 @@ import { cargoJolt } from './career/loadsheet'
 import { aboard, changed } from './career/aboard'
 import * as Damage from './sim/damage'
 import { DamageSound } from './audio/damage'
+import { country, snowHush } from './audio/echo'
+import { hangarRoom, insideHangar, Surroundings, type Room } from './audio/rooms'
+import { snowLoadPa } from './build/machines'
 
 // During `npm run live`, an edit to this module or anything it imports re-runs this module in
 // place (see the end of the file). The renderer, controller, sound and crew radio carry over,
@@ -265,6 +268,33 @@ const damageSound = new DamageSound(() => {
     bus = sound.bus('environment')
   return ctx && bus ? { ctx, bus } : undefined
 })
+// The land's echoes and the rooms, built with the sound's context.
+let surroundings: Surroundings | undefined, surroundingsOn: BaseAudioContext | undefined
+const hushAt = (y: number) => {
+  const c = world.weather.conditions
+  return snowHush(snowLoadPa({ snow: c.snow, tempC: c.temp - 0.0065 * Math.max(0, y), y }, world.season()))
+}
+const listening = { ear: camera.position, right: { x: 1, z: 0 }, room: undefined as Room | undefined, inside: 0, hush: 0 }
+let lookAgain = 0 // which room and how much snow, ten times a second
+function hearPlace() {
+  const ctx = sound.context, mix = sound.mixer
+  if (ctx !== surroundingsOn) {
+    surroundings?.dispose()
+    surroundings = ctx && mix ? new Surroundings(ctx, mix, country(hushAt)) : undefined
+    surroundingsOn = ctx
+    surroundings?.prepare(hangarRoom)
+  }
+  const at = camera.position, e = camera.matrixWorld.elements, level = Math.hypot(e[0], e[2]) || 1
+  listening.right.x = e[0] / level
+  listening.right.z = e[2] / level
+  if (ctx && ctx.currentTime < lookAgain && ctx.currentTime > lookAgain - 1) return surroundings?.update(listening)
+  lookAgain = (ctx?.currentTime ?? 0) + 0.1
+  const inside = insideHangar(at), built = inside ? undefined : field.roomAt(at)
+  listening.room = inside ? hangarRoom : built?.room
+  listening.inside = inside || (built?.inside ?? 0)
+  listening.hush = hushAt(at.y)
+  surroundings?.update(listening)
+}
 // Window listeners are removed when this module is swapped out.
 const off: (() => void)[] = []
 function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) => void) {
@@ -1932,6 +1962,7 @@ function frame(now: number) {
   Object.assign(audioState, ambience(world.weather, world.season(), camera.position, !roof ? 'open' : roof === 'hangar' ? roof : 'shelter', heard))
   sound.headset = cockpitControls.state.headset
   sound.update(audioState)
+  hearPlace()
   wildlifeWind.x = world.weather.conditions.wx
   wildlifeWind.z = world.weather.conditions.wz
   if (dog.brain.mode !== 'aboard') {
@@ -2234,6 +2265,7 @@ if (live && import.meta.hot) {
     nav.root.removeFromParent()
     effects.dispose()
     damageSound.dispose()
+    surroundings?.dispose()
     dog.dispose()
     wildlife.dispose()
     systems.dispose()

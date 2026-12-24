@@ -7,8 +7,9 @@ import {fuelled} from './power'
 // brace over it carries a third of the sound part's load until a storm asks for more. Headless and pure.
 
 import {
-  type CompiledAssembly, createMachineRuntime, type Env, type LoadReport, type MachineRuntime, type Probe, rotate, STANDARD_GRAVITY, type Vec3,
+  type CompiledAssembly, createMachineRuntime, type Env, type LoadReport, type MachineRuntime, type Probe, quatConj, rotate, STANDARD_GRAVITY, type Vec3,
 } from '../engineering'
+import { within, type Lining, type Room } from '../audio/rooms'
 import type { Season } from '../wilderness/seasons'
 import type { Plant } from './plant'
 import { equipment, machineType } from './equipment'
@@ -444,10 +445,46 @@ export function createMachines(plant?: Plant) {
       }
       return undefined
     },
+    /** The room a point stands in, for how it sounds: a built shelter, or a tent, which is a room in one part. */
+    roomAt(at: Vec3): { room: Room; inside: number } | undefined {
+      for (const m of live.values()) {
+        if (Math.hypot(at[0] - m.build.pose.x, at[2] - m.build.pose.z) > 15) continue
+        const local = toLocal(m.build.pose, at)
+        for (let k = 0; k < m.rt.model.zones.length; k++) {
+          const box = envelopeBox(m, k)
+          if (!box || local[1] < box.min[1] - 0.3 || local[1] > box.max[1]) continue
+          const inside = within(Math.min(local[0] - box.min[0], box.max[0] - local[0], local[2] - box.min[2], box.max[2] - local[2]))
+          if (inside) return { room: roomOf(m, k, box), inside }
+        }
+        for (const p of m.rt.compiled.parts) {
+          if (p.spec.material !== 'cotton-canvas' || !p.spec.envelope) continue
+          // A tent's shape is centred on its floor.
+          const [x, y, z] = rotate(quatConj(p.pose.quaternion), [0, 1, 2].map((i) => local[i] - p.pose.position[i]) as unknown as Vec3)
+          const h = halfExtents(p.spec.shape)
+          const inside = y > -0.3 && y < 2 * h[1] ? within(Math.min(h[0] - Math.abs(x), h[2] - Math.abs(z))) : 0
+          if (inside) return { room: { width: 2 * h[0], depth: 2 * h[2], height: 1.6 * h[1], walls: 'canvas', roof: 'canvas', floor: 'earth' }, inside }
+        }
+      }
+      return undefined
+    },
     builds: () => [...live.values()].map((m) => m.build),
     clear() {
       live.clear()
     },
+  }
+
+  // What a zone's panels are made of, by which way they face.
+  function roomOf(m: Live, zone: number, box: { min: Vec3; max: Vec3 }): Room {
+    const lined: Record<'walls' | 'roof' | 'floor', Lining> = { walls: 'plywood', roof: 'plywood', floor: 'earth' }
+    for (const [path, z] of m.rt.model.envelopeOf) {
+      if (z !== zone) continue
+      const p = m.rt.compiled.byPath.get(path)!
+      // Panels lie flat in their own frame, so one still level is a roof or a floor.
+      const level = Math.abs(rotate(p.pose.quaternion, [0, 1, 0])[1]) > 0.7
+      const where = !level ? 'walls' : p.pose.position[1] > (box.min[1] + box.max[1]) / 2 ? 'roof' : 'floor'
+      lined[where] = /steel|al-/.test(p.spec.material) ? 'steel' : halfExtents(p.spec.shape)[1] > 0.04 ? 'panel' : p.spec.material === 'cotton-canvas' ? 'canvas' : 'plywood'
+    }
+    return { width: box.max[0] - box.min[0], depth: box.max[2] - box.min[2], height: box.max[1] - box.min[1], ...lined }
   }
 
   // The inside of a zone: the box spanned by the centres of its wall and roof panels.

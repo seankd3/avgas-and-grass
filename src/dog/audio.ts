@@ -1,3 +1,4 @@
+import { sends } from '../audio/space'
 import { clamp, random } from '../land'
 
 export type Sound = { readonly context?: AudioContext; muted: boolean; bus(name: 'effects'): AudioNode | undefined }
@@ -34,6 +35,7 @@ export function dogAudio(sound?: Sound) {
     gain.gain.value = (whistle ? 0.32 : 0.83) / (1 + distance * 0.12)
     pan.pan.value = clamp(bearing, -1, 1)
     source.connect(gain).connect(pan).connect(bus)
+    gain.connect(sends(ctx).call)
     active.add(source)
     source.onended = () => {
       source.disconnect()

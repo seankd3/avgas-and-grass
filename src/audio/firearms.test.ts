@@ -86,19 +86,13 @@ describe('gun sounds', () => {
     expect(Math.max(...bus(4.5, shots).channels.map(peak))).toBeLessThan(1)
   })
 
-  it('roll round the valley for seconds: several answers, dying away, ending in silence', () => {
+  it('carry no valley of their own: the tail is the ground close by, dying within half a second', () => {
     for (const gun of ['shotgun', 'revolver'] as const) {
       const tail = render(`${gun}Tail`, 0),
-        shot = render(gun, 0)
-      const loud = rms(shot, 0, 0.05)
-      expect(seconds(tail), gun).toBeGreaterThanOrEqual(2.5)
-      // The first walls answer clearly over the gaps before them.
-      for (const [gap, answer] of [[0.25, 0.36], [0.5, 0.61], [0.8, 0.93]])
-        expect(rms(tail, answer, answer + 0.08), `${gun} ${answer}`).toBeGreaterThan(rms(tail, gap, gap + 0.08) * 1.4)
-      // Still audible two seconds on, well under the shot, quieter than the early echoes.
-      expect(rms(tail, 1.8, 2.3), gun).toBeGreaterThan(loud * 10 ** (-50 / 20))
-      expect(rms(tail, 0.3, 0.8), gun).toBeLessThan(loud * 10 ** (-10 / 20))
-      expect(rms(tail, 1.8, 2.3), gun).toBeLessThan(rms(tail, 0.3, 0.8) * 0.5)
+        loud = rms(render(gun, 0), 0, 0.05)
+      expect(rms(tail, 0.02, 0.2), gun).toBeGreaterThan(loud * 10 ** (-40 / 20))
+      // Where the fixed valley walls used to answer.
+      for (const answer of [0.61, 0.93]) expect(rms(tail, answer, answer + 0.05), `${gun} ${answer}`).toBeLessThan(loud * 10 ** (-38 / 20))
       expect(rms(tail, seconds(tail) - 0.02, seconds(tail)), gun).toBeLessThan(1e-4)
     }
   })
@@ -110,7 +104,7 @@ describe('gun sounds', () => {
     expect(brightness(revolver, 0, 0.03)).toBeGreaterThan(brightness(shotgun, 0, 0.03) * 1.5)
     expect(decay(shotgun, -30)).toBeGreaterThan(decay(revolver, -30) * 1.3)
     expect(seconds(render('shotgunTail', 0))).toBeGreaterThan(seconds(render('revolverTail', 0)))
-    expect(rms(render('shotgunTail', 0), 0.3, 2)).toBeGreaterThan(rms(render('revolverTail', 0), 0.3, 2))
+    expect(rms(render('shotgunTail', 0), 0.05, 0.4)).toBeGreaterThan(rms(render('revolverTail', 0), 0.05, 0.4))
   })
 
   it('keep each shot short and punchy before the tail', () => {

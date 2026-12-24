@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { createMachines, freshSnowDensity, SNOWLINE_M, snowLoadPa, type Weather } from './machines'
 import { seasonModifiers } from '../wilderness/seasons'
 import { blueprint, emptyField, fieldFromJSON, fieldToJSON, rebuild, place, remember, toWorld, type FieldState } from './state'
+import { blueprint as drawing, canvasTent } from '../engineering'
 
 const cold: Weather = { ambientTempC: -25, windSpeedMs: 9, sunIrradiance: 0 }
 const weather = () => cold
@@ -36,6 +37,12 @@ describe('placed builds run live in the weather where they stand', () => {
     expect(inside.build).toBe('shelter-1')
     expect(inside.airTempC).toBeGreaterThan(-25 + 5)
     expect(m.shelterAt(toWorld(f.builds[0].pose, [4, 1, 0]))).toBeUndefined()
+    // How it sounds in there: thin ply under a steel roof on bare ground, three metres square.
+    const heard = m.roomAt(toWorld(f.builds[0].pose, [0.6, 1.0, 0.6]))!
+    expect(heard.inside).toBe(1)
+    expect(heard.room).toMatchObject({ walls: 'plywood', roof: 'steel', floor: 'earth' })
+    expect(heard.room.width).toBeCloseTo(3, 0)
+    expect(m.roomAt(toWorld(f.builds[0].pose, [4, 1, 0]))).toBeUndefined()
     // The wind charger: shaft rpm, generator volts and amps into the bank, the heater's watts.
     const rotor = m.read('cabin-2', 'tower/rotor')!
     expect(rotor.rpm!).toBeGreaterThan(300)
@@ -171,4 +178,19 @@ describe('snow on what is built', () => {
     // A storm adds to the pack.
     expect(snowLoadPa({ snow: 0.5, tempC: -18, y: 900 }, winter)).toBeGreaterThan(snowLoadPa({ snow: 0, tempC: -18, y: 900 }, winter) + 300)
   })
+})
+
+test('a canvas tent and the insulated cabin are heard as rooms of their own size', () => {
+  const asm = drawing('tent').part('tent', canvasTent({ widthM: 3, depthM: 4 }), [0, 0, 0]).assembly
+  const cabin = { x: 60, y: 5, z: 0, yaw: 0 }
+  let f = place(emptyField(), 'tent', 'Tent', asm, { x: 10, y: 5, z: -20, yaw: 0.7 }).field
+  f = place(f, 'cabin', 'Cabin', blueprint('cabin')!.make(), cabin).field
+  const m = createMachines()
+  m.sync(f, () => ({ ambientTempC: 0, windSpeedMs: 0, sunIrradiance: 0 }))
+  const inTent = (at: [number, number, number]) => m.roomAt(toWorld(f.builds[0].pose, at))
+  expect(inTent([1, 1.5, 0.8])).toMatchObject({ inside: 1, room: { width: 4, depth: 3, walls: 'canvas' } })
+  // Through the wall it fades in, and there is nothing outside it.
+  expect(inTent([1.8, 1.5, 0])!.inside).toBeCloseTo(0.5)
+  expect(inTent([2.2, 1.5, 0])).toBeUndefined()
+  expect(m.roomAt(toWorld(cabin, [0, 1.4, 0]))!.room).toMatchObject({ walls: 'panel' })
 })

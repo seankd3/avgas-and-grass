@@ -2,13 +2,13 @@
 // time costs two buffer sources. Plain arithmetic with no WebAudio, so tests and tools can render
 // every sound too.
 //
-// A shot as the shooter hears it, outdoors in a wide valley:
+// A shot as the shooter hears it, outdoors on open ground:
 //  - the muzzle blast: a pressure pulse with an instant rise, a broadband crack and the roar of
 //    gas behind it, driven into saturation the way the ear (and every microphone) hears it;
 //  - the body: a falling low thump you feel in the chest;
 //  - the action rattling under recoil;
-//  - the tail, a separate buffer: ground, brush and trees close by, then the valley walls
-//    answering one after another, duller with distance, over a low rolling rumble.
+//  - the tail, a separate buffer: ground, brush and trees close by. The hills and walls that
+//    answer after it are the real ones around the shooter (echo.ts, rooms.ts).
 
 export const rate = 48000
 // The rate of the clip being rendered. Tails hold nothing above 5 kHz, so they render at half rate.
@@ -175,7 +175,7 @@ export const voices: Record<'shotgun' | 'revolver', Voice> = {
       { at: 0.068, level: 0.08, pan: 0.3, hit: { modes: [[1180, 0.025, 0.5], [2650, 0.018, 0.4], [4300, 0.012, 0.25]], click: 0.3 } },
       { at: 0.115, level: 0.04, pan: 0.45, hit: { modes: [[3100, 0.02, 0.5], [6100, 0.012, 0.35]], click: 0.2 } },
     ],
-    tail: 3.2,
+    tail: 1.2,
     echo: 1.6,
   },
   // A big-bore revolver: a harder, brighter crack with the cylinder gap hissing, a shorter body
@@ -194,7 +194,7 @@ export const voices: Record<'shotgun' | 'revolver', Voice> = {
       { at: 0.024, level: 0.07, pan: 0.3, hit: { modes: [[2900, 0.06, 0.4], [4700, 0.04, 0.35], [7300, 0.025, 0.25]], click: 0.3 } },
       { at: 0.052, level: 0.05, pan: 0.3, hit: { modes: [[1900, 0.015, 0.4], [3600, 0.01, 0.3]], click: 0.4 } },
     ],
-    tail: 2.8,
+    tail: 1,
     echo: 1.4,
   },
 }
@@ -242,51 +242,24 @@ function blast(v: Voice, r: Rng) {
   return { clip: normalize(clip, 0.9), source }
 }
 
-// The valley: walls and spurs at different ranges, [delay s, level, pan]. Each answer comes back
-// smeared over a few tens of milliseconds by the rough slope, and duller the farther it went.
-const valley: [number, number, number][] = [
-  [0.36, 0.34, -0.55],
-  [0.61, 0.27, 0.6],
-  [0.93, 0.21, -0.2],
-  [1.3, 0.16, 0.75],
-  [1.71, 0.12, -0.7],
-  [2.14, 0.085, 0.3],
-  [2.58, 0.055, -0.4],
-]
+// What the ground, brush, airplane and trees within a few tens of metres send back. Slopes farther
+// off answer through the echoes of the real land (echo.ts), rooms through rooms.ts.
 function tail(v: Voice, source: Samples, r: Rng): Clip {
   const clip = stereo(v.tail)
-  // Duller copies of the blast for each range: air and ground take the highs first, and the
-  // deepest lows of a muzzle blast never make it back off a slope.
+  // Duller copies of the blast for each range: ground and leaves take the highs first.
   const near = filter(filter(source.slice(0, samples(0.45)), 'highpass', 150), 'highpass', 150)
-  const far = [6000, 3500, 2200, 1300].map((hz) => filter(filter(near.slice(), 'lowpass', hz), 'lowpass', hz))
-  // Ground, brush, the airplane and the trees nearby: a dense spray of early reflections.
+  const far = [6000, 3500, 2200].map((hz) => filter(filter(near.slice(), 'lowpass', hz), 'lowpass', hz))
   for (let k = 0; k < 18; k++) {
     const at = 0.009 + 0.2 * ((k + r()) / 18) ** 1.5
     place(clip, far[at < 0.04 ? 0 : at < 0.11 ? 1 : 2], at, 0.17 * Math.sqrt(0.01 / at) * vary(r, 0.35), r() * 1.6 - 0.8)
   }
-  for (const [delay, level, pan] of valley) {
-    const at = delay * vary(r, 0.04),
-      smear = 0.01 + 0.02 * at,
-      band = far[at < 0.8 ? 2 : 3]
-    for (const [j, share] of [0.45, 0.25, 0.18, 0.12].entries())
-      place(clip, band, at + (j ? smear * (j + r()) / 2 : 0), level * share * 1.6 * vary(r, 0.2), Math.max(-1, Math.min(1, pan + (r() - 0.5) * 0.3)))
-  }
-  // The rumble rolling round the valley under the answers, decorrelated left and right.
-  const phases = [r(), r(), r()].map((p) => p * 2 * Math.PI)
+  // A low mutter over the open ground, decorrelated left and right.
   for (const c of clip.channels) {
-    const bed = scale(filter(filter(filter(noise(r, v.tail, 0, 1e9), 'lowpass', 700), 'lowpass', 700), 'highpass', 120), 1)
-    // The envelope changes slowly: work it out every 64 samples and hold it in between.
-    for (let b = 0; b < c.length; b += 64) {
-      const t = b / fs
-      const rise = Math.min(1, Math.max(0, (t - 0.12) / 0.38)),
-        swell = valley.reduce((s, [at, level]) => s + level * Math.exp(-(((t - at - 0.05) / 0.11) ** 2)), 0),
-        roll = 0.7 + 0.3 * Math.sin(4.4 * t + phases[0]) * Math.sin(8.2 * t + phases[1]) + 0.1 * Math.sin(13 * t + phases[2]),
-        e = 0.075 * (rise * rise * (3 - 2 * rise) * Math.exp(-Math.max(0, t - 0.5) / 0.9) * roll + swell * 0.5)
-      for (let i = b; i < Math.min(c.length, b + 64); i++) c[i] += bed[i] * e
-    }
+    const bed = scale(filter(filter(filter(noise(r, v.tail, 0.03, 0.16), 'lowpass', 700), 'lowpass', 700), 'highpass', 120), 1)
+    add(c, bed, 0, 0.06)
     filter(c, 'highpass', 90)
     // Fade the last of it out so the buffer ends in silence.
-    const fade = samples(0.6)
+    const fade = samples(0.3)
     for (let i = 0; i < fade; i++) c[c.length - 1 - i] *= (1 - Math.cos((Math.PI * i) / fade)) / 2
     for (let i = 0; i < c.length; i++) c[i] *= v.echo
   }

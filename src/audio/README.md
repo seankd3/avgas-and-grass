@@ -101,6 +101,35 @@ the cabin filter would hide the difference and HRTF costs much of the audio thre
 
 `sound.context` and `sound.muted` still work as before for code that builds on the context.
 
+## The place around you
+
+`Surroundings` (`rooms.ts`) answers sounds the way the place would, through the environment bus so
+the cabin muffles it. Connect a source to one of `sends(ctx)` in `space.ts` as well as to its bus:
+
+| Send | Use for | Answered by |
+| --- | --- | --- |
+| `shot` | guns, thunder, a crash | the land and rooms |
+| `call` | a bark, a whistle, a shout | the land and rooms, more quietly |
+| `near` | footsteps, handling | rooms only |
+
+The engine bus is always sent. Send world sounds before any panning; an echo has its own direction.
+
+**Echoes** (`echo.ts`). One ray a frame is walked out over the real ground, 16 bearings and then a
+closer look square on to each slope found. A slope that faces back within 800 m takes one of six
+delay lines: `2d / 343` seconds, quieter and duller with distance, softer from trees, tundra and
+snow. Lines follow the distance while you move. A line changes slope only after fading out. In open
+country the input is unplugged and nothing runs.
+
+**Rooms** (`rooms.ts`). The hangar, built shelters and tents have a response worked out from their
+size and lining: reflections up to three bounces, then a tail decaying at the Eyring time. One
+convolver holds the room you are in and is unplugged outdoors.
+
+**Snow** (`snowHush`) follows the weight of lying and falling snow that builds carry
+(`snowLoadPa`). It softens the slopes, the echoes and the highs of everything outdoors.
+
+`src/audio/echo.test.ts` renders the real node graph offline and writes WAV files to
+`artifacts/echo`.
+
 ## Listening offline
 
 `scenarios.ts` scripts flights (start, idle, run-up, takeoff on gravel, climb, cruise with head
@@ -113,8 +142,8 @@ spectrogram and a 0-600 Hz one showing the power strokes (needs `ffmpeg`).
 
 The shotgun and revolver (`firearms.ts`) are synthesized in plain JavaScript into sample
 buffers, a piece at a time in the background after the walk starts, so a shot costs two buffer
-sources: the close sound (blast, body, the action rattling) and its tail (ground and trees,
-then the valley walls answering over a rolling rumble). Tails render at 24 kHz. Each sound has
+sources: the close sound (blast, body, the action rattling) and its tail (the ground and trees
+close by). The hills answer through the echoes above. Tails render at 24 kHz. Each sound has
 a few variants, and playback varies pitch and level a little. `src/player/effects.ts` plays
 them on a gun bus with its own soft clipper (`softClip`), so stacked shots never clip; the
 guns do not go through the mixer. `node tests/gunsound.mjs [dir]` writes every gun sound and

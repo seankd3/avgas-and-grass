@@ -20,6 +20,8 @@ export class Mixer {
   readonly master: GainNode
   /** Straight into the master chain (EQ, compressor, limiter), skipping the cabin. */
   readonly input: GainNode
+  /** What the ground does to sound heard outdoors: flat over gravel, duller over snow. */
+  readonly ground: BiquadFilterNode
   private outside: GainNode
   private roomOut: GainNode
   private effectsOut: GainNode
@@ -91,7 +93,8 @@ export class Mixer {
     this.bus.engine.connect(exterior)
     this.bus.environment.connect(exterior)
     this.outside = gain(0)
-    exterior.connect(this.outside).connect(pre)
+    this.ground = filter('highshelf', 1500)
+    exterior.connect(this.ground).connect(this.outside).connect(pre)
 
     // Through the fabric and firewall into the cabin. Doped fabric is light, so its transmission
     // loss climbs with frequency (mass law): the cabin is loud and low, the highs stay outside.

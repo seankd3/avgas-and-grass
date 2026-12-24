@@ -73,8 +73,11 @@ describe('strength in service', () => {
   test('where a hole goes matters: on the centreline of a beam bent edgewise it costs little, near the edge a lot', () => {
     const sf = (z: number) => cantilever(plate([[-200, z, 20]]), [0, 0, 1000], [0.3, 0, 0]).safetyFactor
     const none = cantilever(plate([]), [0, 0, 1000], [0.3, 0, 0]).safetyFactor
-    expect(sf(0)).toBeGreaterThan(0.95 * none)
-    expect(sf(60)).toBeLessThan(0.6 * none)
+    // Every plate has its corner holes: 584 N·m there is 25.6 MPa at the hole's edge, Kt 2.512, so 1/SF = (64.3/0.9 + 25.6)/620.
+    expect(none).toBeCloseTo(6.38, 1)
+    expect(sf(0)).toBeCloseTo(none, 9)
+    // Off centre: 130 mm left, I = 1.185e6 mm⁴ about a centroid 9.2 mm over; 500 N·m is 33.4 MPa at 79.2 mm, Kt 2.037.
+    expect(sf(60)).toBeCloseTo(5.68, 1)
   })
   test('a brittle part feels the whole stress peak, a ductile one bends first', () => {
     // 45 kN on 130 × 6 mm = 57.7 MPa net; Kt = 2 + (1 − 20/150)³ = 2.651 → 153 MPa against 214.

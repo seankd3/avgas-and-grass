@@ -1,31 +1,14 @@
 import * as T from 'three'
 import { apron, bank, noise, random, runway } from '../land'
-import type { Obstacle } from '../world'
+import type { Obstacles } from '../world'
 import { Behavior, bird, type Species } from './behavior'
+import type { Loose } from './impact'
+import type { Kill } from './kills'
 
-type Obstacles = Obstacle[] & { nearby?: (pos: T.Vector3, test: (o: Obstacle) => boolean) => boolean }
 export type Habitat = {
   altitude: (x: number, z: number) => number
   obstacles?: Obstacles
   surface?: (x: number, z: number) => number
-}
-
-export function clearings(obstacles: Obstacles = []) {
-  const grid = new Map<number, Obstacle[]>()
-  const key = (x: number, z: number) => Math.floor(x / 16) * 65536 + Math.floor(z / 16)
-  for (const o of obstacles) {
-    for (let i = Math.floor((o.x - o.w / 2 - 1) / 16); i <= Math.floor((o.x + o.w / 2 + 1) / 16); i++)
-      for (let j = Math.floor((o.z - o.d / 2 - 1) / 16); j <= Math.floor((o.z + o.d / 2 + 1) / 16); j++) {
-        const id = key(i * 16, j * 16)
-        if (!grid.has(id)) grid.set(id, [])
-        grid.get(id)!.push(o)
-      }
-  }
-  return (p: T.Vector3) => {
-    const overlaps = (o: Obstacle) =>
-      Math.abs(o.x - p.x) < o.w / 2 + 0.55 && Math.abs(o.z - p.z) < o.d / 2 + 0.55
-    return !grid.get(key(p.x, p.z))?.some(overlaps) && !obstacles.nearby?.(p, overlaps)
-  }
 }
 
 export function habitat(
@@ -49,6 +32,26 @@ export function habitat(
   if (y > 260 || cover < 0.37) return roll < (twilight ? 0.33 : 0.23) ? 'caribou' : undefined
 }
 
+export type Animal = {
+  p: T.Vector3
+  flight: number
+  yaw: number
+  course: number
+  scale: number
+  brain: Behavior
+  elapsed: number
+  /** The cell it was grown in and its place there: who it is, for as long as the world lasts. */
+  id: { i: number; j: number; k: number }
+  /** Everyone it runs with, itself included. */
+  band: Animal[]
+  /** How open its view of the pilot was when last checked, and when. */
+  view: number
+  looked: number
+  /** Where it last knew the pilot to be. */
+  seen?: { x: number; z: number }
+  loose?: Loose
+  kill?: Kill
+}
 export const cellSize = 124
 export function populate(
   i: number,
@@ -56,7 +59,7 @@ export function populate(
   hour: number,
   land: Habitat,
   clear: (p: T.Vector3) => boolean,
-) {
+): Animal[] {
   const rng = random(Math.imul(i, 73856093) ^ Math.imul(j, 19349663) ^ 37491)
   const x = (i + 0.15 + 0.7 * rng()) * cellSize,
     z = (j + 0.15 + 0.7 * rng()) * cellSize
@@ -74,7 +77,7 @@ export function populate(
           ? 3
           : 1
   const course = rng() * Math.PI * 2,
-    animals = []
+    animals: Animal[] = []
   for (let k = 0; k < count; k++) {
     const a = k * 2.4,
       radius = 5 * Math.sqrt(k) * (0.8 + rng() * 0.48)
@@ -109,8 +112,11 @@ export function populate(
       scale: 0.88 + rng() * 0.22,
       brain: new Behavior(s, rng()),
       elapsed: 0,
+      id: { i, j, k },
+      band: animals,
+      view: 0,
+      looked: -Infinity,
     })
   }
   return animals
 }
-export type Animal = ReturnType<typeof populate>[number]

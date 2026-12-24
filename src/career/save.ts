@@ -9,6 +9,7 @@ import { readWear } from '../systems/maintenance'
 import { readFuel } from './machine'
 import { readFloor } from '../build/power'
 import { validParcel } from '../build/outfit'
+import { readKills } from '../wildlife/kills'
 import { readBuilds, readStrips } from '../build/state'
 
 export const saveKey = 'gg-career'
@@ -106,6 +107,7 @@ function validate(s: CareerState): CareerState {
     if (cargo.at === 'aboard') cargo.secured ??= true
   }
   if (!Array.isArray(s.discoveries) || !s.discoveries.every(id => typeof id === 'string')) delete s.discoveries
+  if (s.kills) s.kills = readKills(s.kills)
   // Each build's assembly is re-validated part by part; a malformed build or strip is dropped, not the save.
   s.builds = readBuilds(s.builds)
   if (s.shopFloor) s.shopFloor = readFloor(s.shopFloor)

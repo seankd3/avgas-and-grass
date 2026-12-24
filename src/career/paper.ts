@@ -54,12 +54,19 @@ export function wrap(c: CanvasRenderingContext2D, s: string, width: number) {
   const words = s.split(' ')
   const lines: string[] = []
   let line = ''
-  for (const w of words) {
-    const next = line ? line + ' ' + w : w
-    if (c.measureText(next).width > width && line) {
+  for (let w of words) {
+    if (line && c.measureText(line + ' ' + w).width > width) {
       lines.push(line)
-      line = w
-    } else line = next
+      line = ''
+    }
+    // A word wider than the paper breaks where it runs out.
+    while (w.length > 1 && c.measureText(w).width > width) {
+      let n = w.length - 1
+      while (n > 1 && c.measureText(w.slice(0, n)).width > width) n--
+      lines.push(w.slice(0, n))
+      w = w.slice(n)
+    }
+    line = line ? line + ' ' + w : w
   }
   if (line) lines.push(line)
   return lines

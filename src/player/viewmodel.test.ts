@@ -3,9 +3,8 @@ import { expect, it } from 'vitest'
 import { contacts, expectContact } from './contact-test'
 import { durations, newGun, update } from './guns'
 import { lookForward, shotDirection } from './look'
-import type { Kind } from './inventory'
 import type { Materials } from './models'
-import { viewModel, type ViewInput } from './viewmodel'
+import { viewModel, type ViewInput, type Kind } from './viewmodel'
 
 function fixture(kind: Kind | null) {
   const material = new T.MeshStandardMaterial()

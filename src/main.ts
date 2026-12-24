@@ -324,6 +324,13 @@ const onFoot = await walkAround({
   // The gascolator drain under the cowl: sumping on foot clears the systems' water.
   sump: () => drainSump(systems),
   freight: career.freight,
+  weatherAt: (at) => {
+    if (coverAt(at)) return { rain: 0, windX: 0, windZ: 0 }
+    const { rain, wx, wz } = world.weather.conditions
+    return { rain, windX: wx, windZ: wz }
+  },
+  timber: (x, z) => treesNear(x, z, 9) > 0,
+  woodWet: () => world.weather.wetness,
 })
 pipeline.setViewModel(onFoot.viewRig)
 // Shots on foot reach the animals: each pellet is tested against them, hits are reported back,
@@ -333,6 +340,12 @@ onFoot.onHit(wildlife.onHit)
 onFoot.onShot(wildlife.notifyShot)
 fuelPort = onFoot.tanks
 // ── end on foot ──
+function treesNear(x: number, z: number, r: number) {
+  let n = 0
+  for (const o of world.obstacles) if (o.w === o.d && o.w < 4.5 && o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r) n++
+  if (!n && world.obstacles.nearby?.(new T.Vector3(x, 0, z), (o) => o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r)) n++
+  return n
+}
 // ── Building in the field (src/build): real assemblies placed anywhere, staked strips, the multimeter. ──
 const hangarAt = localPoint(strips[0], hangarBay.x, hangarBay.z)
 const outfit = {
@@ -382,12 +395,7 @@ const field = createField({
   built: (list) => (collision as { setBuilt?: (l: typeof list) => void }).setBuilt?.(list),
   stakes: (list) => nav.stakes(list),
   // Standing trees: the forest's stems are obstacles, as are the streamed stands near the camera.
-  timber: (x, z, r) => {
-    let n = 0
-    for (const o of world.obstacles) if (o.w === o.d && o.w < 4.5 && o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r) n++
-    if (!n && world.obstacles.nearby?.(new T.Vector3(x, 0, z), (o) => o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r)) n++
-    return n
-  },
+  timber: treesNear,
   keepClear: () => world.sites.map((s) => ({ x: s.x, z: s.z, radius: s.radius, name: s.name })),
   // The Vehicle Workshop's named drawings can be built here, and a build saved back to it (K).
   workshop: { read: () => localStorage.getItem(WORKSHOP_KEY), write: (text) => localStorage.setItem(WORKSHOP_KEY, text) },
@@ -426,7 +434,7 @@ function exposure(feet: T.Vector3, seated: boolean): Omit<Exposure, 'activity'> 
     return { airTempC: air + 3 + 26 * systems.read.defrost, windMs: 0.3, rain: 0, snow: 0, immersion: 0, waterTempC: water, radiantWm2: 0 }
   }
   const roof = cover(feet)
-  const radiant = field.radiantAt(chest)
+  const radiant = Math.min(1500, field.radiantAt(chest) + onFoot.fireHeatAt(chest))
   const w = contact(feet.x, feet.z, world.season(), altitude(feet.x, feet.z))
   const immersion = w.ice ? 0 : clamp((w.top - feet.y) / 1.7)
   if (roof === 'hangar')

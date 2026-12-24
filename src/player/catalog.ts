@@ -10,4 +10,6 @@ export const catalog: Record<Kit, { half: [number, number, number]; mass: number
   toolbox: { half: [0.25, 0.14, 0.11], mass: 9, displaces: 0.0014, name: 'toolbox' },
   // Alaska requires survival gear aboard: food, an axe, a sleeping bag, snowshoes, a first-aid kit.
   crate: { half: [0.3, 0.2, 0.2], mass: 12, displaces: 0.06, name: 'survival kit' },
+  // An armful of broken limbs, or of green spruce boughs cut for their smoke.
+  firewood: { half: [0.32, 0.12, 0.14], mass: 8, displaces: 0.015, name: 'firewood' },
 }

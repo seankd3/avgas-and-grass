@@ -21,9 +21,10 @@ import * as H from './health'
 import * as S from './survival'
 import { breath } from './breath'
 import { aimAssist, lookForward, shotDirection, pitchLimit, StickLook, mouse, zoomScale, type AimPoint } from './look'
-import { itemModel, materials, modelOffset, shellModel, tarp as tarpModel } from './models'
+import { firewood, itemModel, materials, modelOffset, shellModel, tarp as tarpModel } from './models'
 import { oneShots } from './oneshots'
 import { moorings } from './moorings'
+import { fires, type Air, type FireView, type SavedFire } from './fires'
 import { flightSuit } from './pilot'
 import { spotter, type Sighting } from './spotter'
 import type { CockpitControls } from '../cockpit/interaction'
@@ -61,6 +62,11 @@ export type Deps = {
   // What the pilot's body is exposed to where it is: the weather, a shelter's air, the cabin, water
   // and radiant heat from what has been built (src/build). Seated: the airplane's cabin.
   exposure?: (feet: T.Vector3, seated: boolean) => Omit<S.Exposure, 'activity'> | undefined
+  // The rain and wind over a fire standing at a point: none under a roof.
+  weatherAt?: (at: T.Vector3) => Air
+  // Whether there is dead wood to gather at a spot, and how wet it lies, 0 to 1.
+  timber?: (x: number, z: number) => boolean
+  woodWet?: () => number
   // The hands are on the field-build tool (src/build): Q, E, the fire and use buttons, and the
   // controller's bumpers, B and Y are its. True too on the frame a controller press put the tool away.
   busy?: () => boolean
@@ -90,6 +96,7 @@ type Item = {
   place: Place
   slot: number // cargo slot while stowed; for freight, the order it went aboard
   fuel: number // litres, jerry cans only
+  wet?: number // firewood only: 0 dry to 1 soaked
   gun: Gun | null
   mesh: T.Group
   glow: T.MeshStandardMaterial[]
@@ -103,6 +110,7 @@ type SavedItem = {
   place: Place
   slot: number
   fuel: number
+  wet?: number
   gun: Gun | null
   pos: number[]
   quat: number[]
@@ -119,6 +127,7 @@ export type Saved = {
   serial: number
   health?: number
   body?: S.Survival
+  fires?: SavedFire[]
 }
 
 type Focus =
@@ -133,6 +142,9 @@ type Focus =
   | { kind: 'wheel'; wheel: number }
   | { kind: 'ring'; ring: number }
   | { kind: 'sump' }
+  | { kind: 'gather' }
+  | { kind: 'lay'; x: number; z: number }
+  | { kind: 'fire'; id: number }
 
 const fov = { base: 62, shotgun: 50, revolver: 46 }
 const move = { walk: 4.1, sprint: 6.6, crouch: 1.9, aim: 2.3, jump: 3.9, gravity: 9.81 }
@@ -148,6 +160,9 @@ export async function onFoot(d: Deps) {
   }
   const view = viewModel(d.scene, mats)
   const ties = moorings(d.scene, d.root, d.plane)
+  const camp = fires(d.scene, d.weatherAt ?? (() => ({ rain: 0, windX: 0, windZ: 0 })), () => d.plane.season)
+  let gathered = 0 // how far through an armful, 0 to 1
+  let copse = { x: NaN, z: NaN, wood: false } // the last spot looked at for wood
   const pilot = flightSuit(d.root, d.cockpitControls, mats)
   const fx = particles(d.scene)
   const audio = oneShots(d.audio)
@@ -263,10 +278,14 @@ export async function onFoot(d: Deps) {
     lastDotTransition = ''
 
   // Items.
-  function makeItem(kind: I.Kit, id = 'i' + ++serial): Item {
-    const model = itemModel(kind, mats)
+  const greenAt = 0.7 // boughs cut green are wetter than any dead wood
+  function makeItem(kind: I.Kit, id = 'i' + ++serial, wet?: number): Item {
+    const green = kind === 'firewood' && (wet ?? 0) >= greenAt
+    const model = green ? firewood(mats, true) : itemModel(kind, mats)
     model.position.set(...modelOffset[kind])
-    return register(id, kind, catalog[kind], model)
+    const item = register(id, kind, green ? { ...catalog.firewood, mass: 5, name: 'green boughs' } : catalog[kind], model)
+    if (kind === 'firewood') item.wet = wet ?? 0.2
+    return item
   }
   // A job's freight looks like the career's prop for it, tag and all; its box is measured from it.
   function makeFreight(id: string): Item | null {
@@ -542,6 +561,7 @@ export async function onFoot(d: Deps) {
   // The pilot's kit on the tarp; the career's freight follows on the next frame (sync).
   function layOut() {
     clearItems()
+    camp.clear()
     inv = I.empty()
     seen = -1
     setDoor(false)
@@ -557,6 +577,7 @@ export async function onFoot(d: Deps) {
   }
   layOut()
 
+  const lightable = (v: FireView) => v.fuelKg > 0 && !v.lit && !camp.lighting(v.id)
   // Interaction: what the player is looking at and can reach.
   function pick(): Focus | null {
     const e = eyePos(new T.Vector3()),
@@ -642,6 +663,20 @@ export async function onFoot(d: Deps) {
         }
       }
     }
+    // Fires already laid, and with nothing else in reach, the ground: wood to gather or a place for it.
+    if (!h || h.kind === 'firewood')
+      for (const v of camp.views) if (h || lightable(v)) consider({ kind: 'fire', id: v.id }, new T.Vector3(v.at.x, v.at.y + 0.2, v.at.z), 0.55, 2.8)
+    if (!best && dir.y < -0.35 && !d.usable?.() && (!h || h.kind === 'firewood')) {
+      const hit = phys.ray(e, dir, 2.8)
+      if (hit?.what === 'terrain') {
+        const { x, z } = hit.point
+        if (h) best = { kind: 'lay', x, z }
+        else {
+          if (!(Math.hypot(x - copse.x, z - copse.z) < 1)) copse = { x, z, wood: !!d.timber?.(x, z) }
+          if (copse.wood) best = { kind: 'gather' }
+        }
+      }
+    }
     return best
   }
   // How far along the view a freight item's box is, if the dot is on it.
@@ -684,6 +719,29 @@ export async function onFoot(d: Deps) {
       const before = d.plane.wheels
       d.plane.swap()
       if (d.plane.wheels !== before) sfx.thud(1)
+    } else if (f.kind === 'lay' || f.kind === 'fire') {
+      const h = held()
+      if (h?.kind === 'firewood') {
+        if (f.kind === 'fire') camp.feed(f.id, h.spec.mass, h.wet ?? 0.2)
+        else {
+          if (Math.hypot(f.x - d.plane.x, f.z - d.plane.z) < 6) return say('Too close to the airplane')
+          const r = camp.build(f.x, f.z, h.spec.mass, h.wet ?? 0.2)
+          if (r !== true) return say(r)
+        }
+        inv = I.remove(inv, h.id)
+        discard(h)
+        sfx.thud(0.5)
+      } else if (f.kind === 'fire') {
+        const v = camp.views.find((v) => v.id === f.id)
+        if (!v || !lightable(v)) return
+        camp.light(f.id)
+        sfx.handle()
+        if (v.wet > 0.55) say('Too wet to catch')
+      }
+    } else if (f.kind === 'ring') {
+      const r = ties.tie(f.ring)
+      if (r === true) sfx.handle()
+      else say(r)
     } else if (f.kind === 'sump' && d.sump) {
       say(d.sump())
       sfx.drain()
@@ -730,6 +788,14 @@ export async function onFoot(d: Deps) {
         return (ties.any() ? '' : x + ' Swap tires · ') + alt + (ties.chock(f.wheel) ? ' Pull the chocks' : ' Chock the wheel')
       case 'ring':
         return x + (ties.rope(f.ring) ? ' Untie the ' : ' Tie down the ') + ties.names[f.ring]
+      case 'gather':
+        return 'Hold ' + x + ' Gather firewood · Hold ' + (pad ? 'X' : 'R') + ' Cut green boughs'
+      case 'lay':
+        return x + ' Lay a fire'
+      case 'fire': {
+        const h = held()
+        return x + (!h ? ' Light it' : h.wet! >= greenAt ? ' Heap the boughs on for smoke' : ' Put it on the fire')
+      }
       case 'sump':
         return x + ' Drain gascolator sump'
     }
@@ -938,6 +1004,7 @@ export async function onFoot(d: Deps) {
     fit.update(dt)
     fx.update(dt)
     ties.update()
+    camp.update(dt, d.camera.position)
     // Game time only. A paused or hot-swapped scene cannot emit a late case.
     if (hullDelay > 0) {
       hullDelay = walking ? Math.max(0, hullDelay - dt) : 0
@@ -1091,6 +1158,17 @@ export async function onFoot(d: Deps) {
         h2.fuel = Math.max(0, h2.fuel - added)
       }
     }
+    // Breaking an armful of dead limbs takes a few seconds, and cutting boughs about as long.
+    const cutting = i.useHeld || i.reloadHeld
+    if (focus?.kind === 'gather' && !h2 && (i.interactHeld || cutting)) {
+      const was = Math.floor(gathered * 4)
+      gathered += dt / 3
+      if (Math.floor(gathered * 4) > was) sfx.step('grass', 0.9)
+      if (gathered >= 1) {
+        gathered = 0
+        pickUp(makeItem('firewood', undefined, cutting ? 0.85 : Math.min(greenAt - 0.05, 0.12 + 0.55 * (d.woodWet?.() ?? 0))))
+      }
+    } else gathered = 0
     const filling = (i.interactHeld || i.useHeld) && h2?.kind === 'jerrycan' && focus?.kind === 'drum' && h2.fuel < canCapacity
     if (filling && h2) {
       const before = h2.fuel
@@ -1145,14 +1223,14 @@ export async function onFoot(d: Deps) {
   let carrying = ''
   function updateView(dt: number, gun: Gun | null, hidden: boolean) {
     const h = held()
-    if (h?.kind === 'freight' && h.id !== carrying) {
+    if ((h?.kind === 'freight' || h?.kind === 'firewood') && h.id !== carrying) {
       carrying = h.id
       view.carry(h.mesh, h.spec.half)
     }
     // A camera is needed for the rig; it follows the pose computed in view().
     view.update(dt, {
       camera: cameraProxy,
-      kind: h?.kind ?? null,
+      kind: h?.kind === 'firewood' ? 'freight' : (h?.kind ?? null),
       gun,
       aim,
       sprint: sprintBlend,
@@ -1385,6 +1463,7 @@ export async function onFoot(d: Deps) {
         place: it.place,
         slot: it.slot,
         fuel: it.fuel,
+        wet: it.wet,
         gun: it.gun,
         pos: it.mesh.position.toArray(),
         quat: it.mesh.quaternion.toArray(),
@@ -1393,11 +1472,13 @@ export async function onFoot(d: Deps) {
       serial,
       health: health.points,
       body: survival,
+      fires: camp.snapshot(),
     }
   }
   function restore(s: Saved | null | undefined) {
     if (!s || s.v !== 1) return false
     clearItems()
+    camp.restore(s.fires)
     serial = s.serial
     health = { points: s.health ?? H.full, since: H.recoverDelay }
     survival = S.readSurvival(s.body) ?? S.fresh()
@@ -1406,7 +1487,7 @@ export async function onFoot(d: Deps) {
     loadOrder = 0
     inv = s.inv
     for (const si of s.items) {
-      const it = si.kind === 'freight' ? makeFreight(si.id) : makeItem(si.kind, si.id)
+      const it = si.kind === 'freight' ? makeFreight(si.id) : makeItem(si.kind, si.id, si.wet)
       if (!it) continue
       it.fuel = si.fuel
       it.gun = unqueued(si.gun)
@@ -1479,6 +1560,9 @@ export async function onFoot(d: Deps) {
       transition = { dir: 'out', t: 0, keys, cabin: true }
       d.cabin(true)
     },
+    // What the pilot has built and lit, for the heat on the body and whoever draws the flames.
+    fires: camp.views,
+    fireHeatAt: (at: T.Vector3) => camp.radiantAt(at),
     heldFreight: () => held()?.kind === 'freight' ? held()?.id : undefined,
     hasToolbox: () => held()?.kind === 'toolbox',
     // The body against the cold: its state and the cues it shows, for main.ts's frost at the edge of sight.
@@ -1614,6 +1698,7 @@ export async function onFoot(d: Deps) {
       fx.dispose()
       pilot.dispose()
       ties.dispose()
+      camp.dispose()
       view.dispose()
       clearItems()
       fit.dispose()

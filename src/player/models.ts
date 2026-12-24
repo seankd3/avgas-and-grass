@@ -426,6 +426,29 @@ export function crate(m: Materials) {
   return { root, handles }
 }
 
+// Broken limbs in a loose bundle, or spruce boughs with the needles on.
+export function firewood(m: Materials, green = false) {
+  const root = new T.Group()
+  const rng = random(green ? 41 : 17)
+  for (let i = 0; i < (green ? 11 : 15); i++) {
+    const a = i * 2.4,
+      r = 0.028 * Math.sqrt(i)
+    const y = Math.sin(a) * r,
+      z = Math.cos(a) * r * 1.2
+    const reach = 0.2 + 0.11 * rng(),
+      thick = green ? 0.007 : 0.011 + 0.011 * rng()
+    const slew = () => (rng() - 0.5) * 0.05
+    rod(root, m.batten, [-reach, y + slew(), z + slew()], [reach, y + slew(), z + slew()], thick, thick * 0.7, 7)
+    if (green) {
+      const needles = add(root, new T.ConeGeometry(0.055, 0.3 + 0.2 * rng(), 7, 1), m.olive, (rng() - 0.5) * 0.2, y, z)
+      needles.rotation.set(rng() * 3, 0, Math.PI / 2 + slew())
+      needles.scale.z = 0.45
+    }
+  }
+  bake(root, true)
+  return root
+}
+
 export function itemModel(kind: Kit, m: Materials): T.Group {
   let root: T.Group
   switch (kind) {
@@ -441,6 +464,8 @@ export function itemModel(kind: Kit, m: Materials): T.Group {
       return toolbox(m).root
     case 'crate':
       return crate(m).root
+    case 'firewood':
+      return firewood(m)
   }
   // Far props can share the same steel shader. Vertex tints retain the
   // two finishes and leave a batch for the moving parts now frozen in place.
@@ -458,6 +483,7 @@ export const modelOffset: Record<Kit, [number, number, number]> = {
   jerrycan: [0, -0.02, 0],
   toolbox: [0, -0.025, 0],
   crate: [0, 0, 0],
+  firewood: [0, 0, 0],
 }
 
 export function tarp(m: Materials) {

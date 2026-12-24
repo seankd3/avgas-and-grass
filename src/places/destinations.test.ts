@@ -1,3 +1,4 @@
+import { inland } from '../worldsim'
 import { lighting } from './light'
 import * as T from 'three'
 import { expect, it } from 'vitest'
@@ -65,9 +66,9 @@ it('puts the moorings on the lake and the clinic on its actual angled footprint'
   }
   expect(at(-27.55, -34.8)).toBe(true)
   expect(at(-26.8, -34.8)).toBe(false)
-  const dock = settlement(strips.findIndex((s) => s.type === 'lodge')).obstacles.filter((o) => o.y < 1)
+  const dock = settlement(strips.findIndex((s) => s.type === 'lodge')).obstacles.filter((o) => inland(o.x, o.z) > 0.3)
   expect(dock.length).toBeGreaterThan(4)
-  expect(dock.some((o) => altitude(o.x, o.z) < -2)).toBe(true)
+  expect(dock.some((o) => inland(o.x, o.z) > 0.8)).toBe(true)
 })
 
 it('batches each settlement into two draws per detail level before effects', () => {

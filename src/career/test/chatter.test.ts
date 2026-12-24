@@ -38,9 +38,9 @@ describe('weather on the radio', () => {
   })
 
   it('calls a crosswind across a strip in knots from the side it blows from', () => {
-    // Loon Lake runs nearly along z: 8 m/s from the east is about fifteen knots straight across.
-    const said = texts(topic(calls(weather({ 'Loon Lake': { windX: -8, windZ: 0, gusts: 0 } })), 'wind'))
-    expect(said.some((t) => /^Loon Lake traffic, .+, on the ground at Loon Lake\. Wind's straight across out of the east, about fifteen\./.test(t))).toBe(true)
+    // Otter Bar runs along z: 8 m/s from the east is about fifteen knots straight across.
+    const said = texts(topic(calls(weather({ 'Otter Bar': { windX: -8, windZ: 0, gusts: 0 } })), 'wind'))
+    expect(said.some((t) => /^Otter Bar traffic, .+, on the ground at Otter Bar\. Wind's straight across out of the east, about fifteen\./.test(t))).toBe(true)
   })
 
   it('turns pilots back from fog on the lake and recommends against VFR', () => {

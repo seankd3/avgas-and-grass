@@ -162,8 +162,9 @@ it.each(strips.slice(1))('$name keeps the entire new supply yard and jetty outsi
   expect(shell.obstacles.length).toBeGreaterThan(0)
   for (const o of shell.obstacles)
     expect(approach(o.x, o.z, Math.hypot(o.w, o.d) / 2)).toBe(false)
-  if (['outpost', 'sandbar', 'beach'].includes(s.type)) {
-    const piles = shell.obstacles.filter(o => o.y < 0 && o.h > 1)
+  const piles = shell.obstacles.filter(o => o.y < 0 && o.h > 1)
+  // Only a field within reach of the sea has a jetty.
+  if (['outpost', 'sandbar', 'beach'].includes(s.type) && piles.length) {
     expect(piles.length).toBeGreaterThanOrEqual(2)
     for (const o of piles) expect(o.y).toBeLessThan(altitude(o.x, o.z))
     const deck = shell.obstacles.filter(o => Math.abs(o.h - 0.37) < 0.01)

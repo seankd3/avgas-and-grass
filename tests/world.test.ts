@@ -22,7 +22,7 @@ import {
   worldBounds,
 } from '../src/land'
 import { inland, runoff } from '../src/worldsim'
-import { lake, stream } from './spots'
+import { lake, nearest, stream } from './spots'
 import { patch } from '../src/env/tiles'
 import { collisions } from '../src/collision'
 import type { Obstacles } from '../src/world'
@@ -141,7 +141,8 @@ it('presents complete wet tiles to weather without a nested scene event', () => 
   const field = new Texture()
   const sun = weather(scene, field)
   const water = glacialRiver(scene, field, altitude, false)
-  const tile = new Mesh(patch(256, 0, 256), new MeshLambertMaterial())
+  const shore = nearest((x, z) => bank(x, z) < 0, 256)
+  const tile = new Mesh(patch(shore.x, shore.z, 256), new MeshLambertMaterial())
   water.attach(tile)
   sun.system.update(new PerspectiveCamera())
   scene.add(tile)

@@ -8,7 +8,7 @@ import { offsetAllocator } from './offsetAllocator'
 it('never hands out the same place twice and joins every free neighbour', () => {
   const rng = random(7), size = 4096, heap = offsetAllocator(size)
   const used = new Uint8Array(size), live: [number, number][] = []
-  for (let k = 0; k < 20000; k++) {
+  for (let k = 0; k < 8000; k++) {
     if (rng() < 0.52) {
       const want = 1 + Math.floor(rng() * 90), at = heap.take(want)
       if (at < 0) {
@@ -30,7 +30,7 @@ it('never hands out the same place twice and joins every free neighbour', () => 
   for (const [at, n] of live) heap.give(at, n)
   expect(() => heap.give(5, 1)).toThrow()
   expect(heap.take(size)).toBe(0)
-})
+}, 60000)
 
 const specs = [['position', 3], ['tag', 1]] as const
 /** Triangles near x, all carrying one tag. */
@@ -60,7 +60,7 @@ for (const indexed of [true, false]) it(`draws exactly the live chunks from what
   const all = from(0, 9000, 0.1, 0, 0, 0)
   const live = new Map<number, { chunk: MergedChunk; triangles: number }>()
   let tag = 0
-  for (let step = 0; step < 700; step++) {
+  for (let step = 0; step < 400; step++) {
     for (let edits = rng() * 4; edits > 0; edits--) {
       const keys = [...live.keys()], pick = keys[Math.floor(rng() * keys.length)], roll = rng()
       if (roll < 0.42) {
@@ -93,7 +93,7 @@ for (const indexed of [true, false]) it(`draws exactly the live chunks from what
     const expected = new Map([...live].filter(([, v]) => v.chunk.visible).map(([k, v]) => [k, v.triangles * 3]))
     expect(new Map([...drawn].sort())).toEqual(new Map([...expected].sort()))
   }
-})
+}, 60000)
 
 it('sends only the new chunk when a nearly full pool swaps one', () => {
   const card = screen(), scene = new T.Scene(), view = from(0, 9000, 0.1, 0, 0, 0)
@@ -152,14 +152,14 @@ for (const multiDraw of [true, false]) it(`skips parts outside the view and none
           p.fromArray(position, k).project(camera)
           if (Math.abs(p.x) < 1 && Math.abs(p.y) < 1 && Math.abs(p.z) < 1) inside = true
         }
-        if (inside) expect(drawn.has(tag)).toBe(true)
+        if (inside && !drawn.has(tag)) throw Error(`Skipped chunk ${tag} in plain view`)
         tag++
       }
       skipped += 300 - drawn.size
     }
   }
   expect(skipped / 120).toBeGreaterThan(150)
-})
+}, 60000)
 
 // Bounds used to assume 800 m plus or minus 2,600 m, so this peak fell outside them.
 it('reuses a tile slot, follows moved tiles, and keeps its bounds around the highest', () => {

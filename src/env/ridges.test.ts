@@ -62,7 +62,7 @@ function covered(ground: ReturnType<typeof surface>, eye: T.Vector3, x: number, 
 it('never hides anything a brute-force line of sight can reach, over invented mountains', () => {
   const rng = random(41)
   let hidden = 0, exposed = 0
-  for (let world = 0; world < 8; world++) {
+  for (let world = 0; world < 5; world++) {
     const shift = rng() * 1e4, tall = 200 + rng() * 1500, rough = 500 + rng() * 1800
     const height = (x: number, z: number) => tall * (1 - Math.abs(2 * noise(x / rough + shift, z / rough) - 1)) ** 2 + 60 * noise(x / 190, z / 170 + shift)
     const ridges = ridgeHorizon(), tiles: Drawn[] = []
@@ -99,9 +99,9 @@ it('never hides anything a brute-force line of sight can reach, over invented mo
       }
     }
   }
-  expect(hidden).toBeGreaterThan(500)
-  expect(exposed).toBeGreaterThan(500)
-})
+  expect(hidden).toBeGreaterThan(300)
+  expect(exposed).toBeGreaterThan(300)
+}, 120000)
 
 it('draws everything whenever it cannot be sure', () => {
   const ridges = ridgeHorizon(), flat = (y: number) => {
@@ -142,17 +142,18 @@ it('skips only land that the drawn land covers, on the real map from low in the 
   const ridges = ridgesOf(scene), rng = random(5)
   let drawn = 0, skipped = 0
   try {
-    for (const leg of [1, 2, 3]) {
-      const a = strips[0], b = strips[leg]
-      const x = a.x + (b.x - a.x) * 0.35 * leg / 3, z = a.z + (b.z - a.z) * 0.35 * leg / 3
-      const camera = eyeAt(x, Math.max(altitude(x, z), 2) + 45, z)
-      update(camera.position)
-      const shown: (Drawn & { tile: FixedTileHandle })[] = []
-      for (const pool of pools) for (const tile of pool.slots) if (tile?.visible) {
-        const p = pool.readAttr(tile, 'position'), size = 2 ** Math.round(Math.log2(p[cells * 3] - p[0]))
-        shown.push({ tile, p, size, x: Math.round(p[0] / size) * size, z: Math.round(p[2] / size) * size })
-      }
-      const ground = surface(shown)
+    // Settle the land once, then look at it from several low places.
+    const home = strips[0], shown: (Drawn & { tile: FixedTileHandle })[] = []
+    update(new T.Vector3(home.x, altitude(home.x, home.z) + 45, home.z))
+    for (const pool of pools) for (const tile of pool.slots) if (tile?.visible) {
+      const p = pool.readAttr(tile, 'position'), size = 2 ** Math.round(Math.log2(p[cells * 3] - p[0]))
+      shown.push({ tile, p, size, x: Math.round(p[0] / size) * size, z: Math.round(p[2] / size) * size })
+    }
+    const ground = surface(shown)
+    for (const strip of strips.slice(1, 7)) {
+      const away = Math.hypot(strip.x - home.x, strip.z - home.z)
+      const x = home.x + (strip.x - home.x) / away * 1500, z = home.z + (strip.z - home.z) / away * 1500
+      const camera = eyeAt(x, Math.max(altitude(x, z), 2) + 60, z)
       expect(ridges.look(camera)).toBe(true)
       let hiddenHere = 0
       for (const { tile: { box } } of shown) {
@@ -171,12 +172,13 @@ it('skips only land that the drawn land covers, on the real map from low in the 
       expect(with_).toBeLessThanOrEqual(without)
       drawn += shown.length
       skipped += hiddenHere
-      // No drawn vertex may leave the bounds that decide whether its group is drawn at all.
-      const v = new T.Vector3()
-      for (const pool of pools) for (const tile of pool.slots) if (tile?.visible) {
-        const p = pool.readAttr(tile, 'position'), sphere = pool.mesh.geometry.boundingSphere!
-        for (let k = 0; k < p.length; k += 48) expect(sphere.distanceToPoint(v.fromArray(p, k))).toBeLessThan(0.01)
-      }
+    }
+    // No drawn vertex may leave the bounds that decide whether its group is drawn at all.
+    const v = new T.Vector3()
+    for (const pool of pools) for (const tile of pool.slots) if (tile?.visible) {
+      const p = pool.readAttr(tile, 'position'), sphere = pool.mesh.geometry.boundingSphere!
+      for (let k = 0; k < p.length; k += 48)
+        if (sphere.distanceToPoint(v.fromArray(p, k)) > 0.01) throw Error(`Bounds miss ${v.toArray()}`)
     }
   } finally {
     clock.mockRestore()

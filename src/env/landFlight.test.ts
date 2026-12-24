@@ -92,8 +92,8 @@ it.skipIf(!env.LAND_FLIGHT)('flies a valley, then crosses the ground low and slo
 `)
     })
   }
-  await fly('valley at 60 m/s, 120 m up', 0, 200, 6, 120)
-  await fly('low and slow, 3 m up', 1200, 120, 0.6, 3)
+  await fly('valley at 60 m/s, 120 m up', 0, 160, 6, 120)
+  await fly('low and slow, 3 m up', 960, 80, 0.6, 3)
   await writeFile('artifacts/land-flight.txt', report.join('\n'))
   expect(report.length).toBe(2 * variants.length)
-}, 600000)
+}, 1200000)

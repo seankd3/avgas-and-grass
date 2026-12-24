@@ -99,7 +99,10 @@ export function ridgeHorizon() {
   }
   return {
     /** Tells whether a point is clear above the drawn land. */
-    set clear(test: typeof clearAt) { clearAt = test },
+    set clear(test: typeof clearAt) {
+      clearAt = test
+      x = NaN
+    },
     /** This tile's mesh is now the land here. While it blends, so is its parent's. */
     show(tx: number, tz: number, size: number, own: Float32Array | null, parent?: { x: number; z: number; size: number; positions: Float32Array }) {
       each(tx, tz, size, (at, u, v) => {

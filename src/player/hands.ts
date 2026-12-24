@@ -37,6 +37,31 @@ function sleeve(m: T.Material, upper: boolean) {
   return sew(cloth)
 }
 
+// Shoulder to elbow and elbow to wrist as the sleeves are cut, m.
+export const bone = 0.29
+const straightest = 0.97 // of the arm's full length: an elbow never locks, and never snaps as it nears it
+const along = new T.Vector3(),
+  pole = new T.Vector3()
+/** Places `elbow` so both bones keep their length, bending toward where it already is. A wrist out of
+ * reach brings the shoulder after it, as leaning into the panel does. */
+export function bend(shoulder: T.Vector3, elbow: T.Vector3, wrist: T.Vector3) {
+  along.subVectors(wrist, shoulder)
+  let reach = along.length()
+  if (reach > 1e-6) along.divideScalar(reach)
+  else along.set(0, 0, -1)
+  const most = 2 * bone * straightest
+  if (reach > most) {
+    shoulder.addScaledVector(along, reach - most)
+    reach = most
+  }
+  pole.subVectors(elbow, shoulder)
+  pole.addScaledVector(along, -pole.dot(along))
+  if (pole.lengthSq() < 1e-8) pole.set(0, -1, 0).addScaledVector(along, along.y)
+  if (pole.lengthSq() < 1e-8) pole.set(1, 0, 0)
+  elbow.copy(shoulder).addScaledVector(along, reach / 2)
+    .addScaledVector(pole.normalize(), Math.sqrt(Math.max(0, bone * bone - reach * reach / 4)))
+}
+
 // The grip is the origin. Mirror the cut of the glove, never the elbow solve.
 export function arm(leather: T.Material, fabric: T.Material, side: 1 | -1, full = false) {
   const root = new T.Group()
@@ -62,8 +87,9 @@ export function arm(leather: T.Material, fabric: T.Material, side: 1 | -1, full 
     // Seat the sleeve inside the cuff even when the wrist bends across
     // the forearm, as it does while carrying a box or aiming.
     if (!full) wrist.lerp(elbow, -0.055)
-    span(forearm, elbow, wrist, 0.29, direction)
-    if (upper && shoulder) span(upper, shoulder, elbow, 0.29, direction)
+    if (upper && shoulder) bend(shoulder, elbow, wrist)
+    span(forearm, elbow, wrist, bone, direction)
+    if (upper && shoulder) span(upper, shoulder, elbow, bone, direction)
   }
   return { assembly, root, dress, flex }
 }

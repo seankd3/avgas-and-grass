@@ -11,7 +11,8 @@ import type { Season, SeasonName } from '../wilderness/seasons'
 // the cockpit, the logbook and cash box on the counter, loads on the pad, and the radio.
 import type { CustomStrip, PlacedBuild } from '../build/state'
 import * as T from 'three'
-import { callsign } from './cast'
+import { callsign, cast, type SpeakerId } from './cast'
+import { cast as roleCast, homes } from './story'
 import type { Conditions } from '../weather/atmosphere'
 import { chatter, type Weather } from './chatter'
 import { clockText, dark, dateText, daylight, day, hour } from './clock'
@@ -26,9 +27,13 @@ import { shopCelsius, systemsNotes } from './paper'
 import { placeAt, placesFrom, type Place, type StripLike } from './places'
 import { freight } from './freight'
 import { builtinCargo, camp, cargoMesh, flares, fuelStand, release, site, type CargoPort, type Target } from './props'
-import { Radio, type Ear, type Listener, type People, type Transmission } from './radio'
+import { createPeople, type Footing, type Guide } from './people'
+import { recall } from './recall'
+import { Radio, type Ear, type Listener, type Transmission, type Voices } from './radio'
 import { mix, rng } from './rng'
 import * as saves from './save'
+import type { Wind } from './smoke'
+import type { Strike } from '../voice/fx'
 
 export type { CargoPort, Target } from './props'
 export type { CareerEvent } from './model'
@@ -51,13 +56,16 @@ export interface CareerDeps {
   quiet?: () => boolean // false while the crew radio or the player is speaking
   muted?: () => boolean
   radioOut?: () => AudioNode | undefined // the game mix input for radio static and voices (own context otherwise)
-  people?: () => People | undefined // where people beside the player are heard
+  people?: () => Voices | undefined // where people beside the player are heard
+  footing?: () => Footing | undefined // walls, water and the airplane, for people on their feet; open ground otherwise
+  guide?: Guide // a route finder for them, when there is one
   radioPowered?: () => boolean // the aircraft radio has bus power (master on); always on otherwise
   engineRunning?: () => boolean
   doorOpen?: () => boolean // the cabin door is open; always open when omitted (headless tests)
   season?: (name?: SeasonName, lowWater?: boolean) => Season
   fixedWeather?: () => Conditions | undefined
   weather?: () => Weather
+  wind?: Wind // the moving air at a point, gusts and all; smoke drifts on it
   legs?: boolean // draw the pilot's legs under the kneeboard (default true)
   obstacles?: readonly { x: number; z: number }[] // trees and buildings, so search sites land in the open
 }
@@ -169,7 +177,14 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     return saves.save(deps.storage ?? undefined, model.state)
   }
   const timeScale = deps.timeScale ?? 6
-  const port = deps.cargo ?? builtinCargo(scene, deps.altitude)
+  const wind: Wind = deps.wind ?? ((x, y, z, out) => {
+    const w = model.weatherAt({ x, y: Math.max(0, deps.altitude(x, z)), z })
+    out.x = w.windX
+    out.z = w.windZ
+  })
+  const open: Footing = { height: (x, z) => Math.max(0, deps.altitude(x, z)), depth: (x, z) => -deps.altitude(x, z), clear: () => true }
+  const people = createPeople(scene, () => deps.footing?.() ?? open, deps.guide)
+  const port = deps.cargo ?? builtinCargo(people)
   const shack = office(scene, model.base, deps.altitude)
   const stands = new T.Group()
   stands.name = 'career-fuel'
@@ -182,7 +197,8 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     })
   stands.matrixAutoUpdate = false
   stands.matrixWorldAutoUpdate = false
-  const radio = new Radio({ altitude: deps.altitude, quiet: deps.quiet, muted: deps.muted, output: deps.radioOut, people: deps.people })
+  const headAt = new T.Vector3()
+  const radio = new Radio({ altitude: deps.altitude, quiet: deps.quiet, muted: deps.muted, output: deps.radioOut, people: deps.people, mouth: (who) => people.speaker(who, headAt)?.mouth, aboard: people.aboard })
   const listeners = new Set<(e: CareerEvent) => void>()
   const sites = new Map<string, ReturnType<typeof site>>()
   const effects = new Map<string, { update(dt: number): void; dispose(): void }>()
@@ -193,6 +209,8 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   let hovered: Target | undefined
   let chatterIn = 40
   const heard = new Set<string>()
+  const ahead = new T.Vector3()
+  let onFoot = 0 // seconds since climbing out
   const recent: string[] = [] // the last few chatter calls, so the next says something else
   let dirty = { board: true, money: true, log: true, plane: true, memory: true, calendar: true, pad: true }
   let saveIn = 0
@@ -217,19 +235,40 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     const p = model.place(kind === 'camp' || kind === 'lanterns' ? a.job.from : a.job.to)
     if (!p) return
     if (kind === 'flares' || kind === 'lanterns') effects.set(jobId + kind, flares(scene, p, deps.altitude))
-    if (kind === 'camp') effects.set(jobId + kind, camp(scene, p, deps.altitude))
+    if (kind === 'camp') effects.set(jobId + kind, camp(scene, p, deps.altitude, wind, people))
   }
   function clearJob(jobId: string) {
     sites.get(jobId)?.dispose()
     sites.delete(jobId)
     for (const [k, e] of effects) if (k.startsWith(jobId)) (e.dispose(), effects.delete(k))
   }
+  // Whoever is about to speak in person is here to do it. In the air they are already aboard, and a
+  // stranded party is already at its fire.
+  function meet(who: SpeakerId) {
+    if (!radio.listener || radio.listener.airborne || who === 'rescued' || people.aboard(who)) return
+    const { turn } = radio.listener
+    ahead.set(0, 0, -1).applyQuaternion(turn)
+    people.host(who, cast[who].name, headAt, Math.atan2(ahead.x, ahead.z))
+  }
+  // A person who lives where you have just climbed out brings up what you did for them.
+  function reminisce() {
+    if (!plane?.ground || !radio.idle) return
+    const place = placeAt(places, headAt.x, headAt.z, 150)
+    if (!place) return
+    const roles = roleCast(places)
+    const neighbours = (Object.keys(homes) as SpeakerId[]).filter((s) => roles[homes[s]!] === place)
+    const told = recall(model.state.memory, { minutes: model.state.minutes, how: 'person', place: place.id, speakers: neighbours, heard })[0]
+    if (!told) return
+    heard.add(told.key)
+    meet(told.speaker)
+    radio.say({ speaker: told.speaker, text: told.text, from: 'person', urgent: false })
+  }
   // Put the world back the way the state says: loads, search sites, story effects already fired.
   function sync() {
     for (const c of Object.values(model.state.cargo)) if (!['waiting', 'lost', 'delivered'].includes(c.at)) spawn(c)
     for (const a of model.state.active) {
       if (a.job.search) {
-        const s = site(scene, a.job, deps.altitude)
+        const s = site(scene, a.job, deps.altitude, wind, people, a.found)
         if (a.found) s.found()
         sites.set(a.job.id, s)
       }
@@ -245,6 +284,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     if (e.type === 'spawn' || e.type === 'moved' || e.type === 'remove' || e.type === 'job') revision++
     switch (e.type) {
       case 'say':
+        if (e.from === 'person') meet(e.speaker)
         radio.say(e)
         break
       case 'spawn':
@@ -259,7 +299,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
         dirty.pad = true
         break
       case 'site':
-        if (e.on && !sites.has(e.job.id)) sites.set(e.job.id, site(scene, e.job, deps.altitude))
+        if (e.on && !sites.has(e.job.id)) sites.set(e.job.id, site(scene, e.job, deps.altitude, wind, people))
         if (!e.on) clearJob(e.job.id)
         break
       case 'effect':
@@ -319,10 +359,11 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   }
   // Where the player's head is, for people speaking in person.
   function listener(world: WorldState): Listener | null {
-    const p = world.plane
-    if (world.mode === 'flight') return { at: { x: p.x, y: p.y, z: p.z }, airborne: !p.ground }
-    if (world.mode === 'walk' && world.eye) return { at: { x: world.eye.x, y: world.eye.y, z: world.eye.z }, airborne: false }
-    return null
+    const p = world.plane, { quaternion } = world.camera
+    if (world.mode === 'flight') headAt.set(p.x, p.y + 0.8, p.z)
+    else if (world.mode === 'walk' && world.eye) headAt.copy(world.eye)
+    else return null
+    return { at: headAt, turn: quaternion, airborne: world.mode === 'flight' && !p.ground, seated: world.mode === 'flight' }
   }
 
   const ray = new T.Raycaster(),
@@ -484,7 +525,11 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       const sample = planeSample(world, deps.engineRunning?.())
       model.observe(sample, (dt * timeScale) / 60)
     }
-    for (const m of port.update(dt, { eye: world.eye })) model.moved(m.id, m.x, m.z)
+    for (const m of port.update(dt, { eye: world.mode === 'walk' ? world.eye : undefined })) model.moved(m.id, m.x, m.z)
+    people.update(dt, radio.listener ? headAt : undefined, world.mode === 'flight')
+    const before = onFoot
+    onFoot = world.mode === 'walk' ? onFoot + dt : 0
+    if (before < 8 && onFoot >= 8) reminisce()
     drain()
     const next = look(world)
     if (next !== hovered) {
@@ -595,6 +640,8 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
         }
       },
     },
+    // Lightning, as the aircraft and office radios hear it (weather/lightning.ts `onStrike`).
+    strike: (s: Strike) => radio.strike(s),
     flightService(waypoint: number, action: 'report' | 'hold' | 'return') {
       const place = places[waypoint]
       if (!plane || !place || radio.ear.kind !== 'cockpit' || deps.radioPowered?.() === false) return
@@ -698,6 +745,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       persist()
       radio.dispose()
       port.dispose()
+      people.dispose()
       shack.dispose()
       release(stands)
       for (const id of [...sites.keys()]) clearJob(id)

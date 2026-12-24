@@ -14,7 +14,8 @@ import { aircraft } from './aircraft'
 import { cockpitState } from './cockpit/interaction'
 import { landscape } from './world'
 import { loadPlants } from './env/flora/atlas'
-import { createDog } from './dog'
+import { createDog, terrain } from './dog'
+import type { Footing } from './career/people'
 import { createWildlife } from './wildlife'
 import { collisions } from './collision'
 import { Xbox, button, controllers, easeRudder } from './gamepad'
@@ -160,6 +161,8 @@ let stageLock: StageLock | null = null
 let preLockWeather: { mode: ReturnType<typeof world.weather.snapshotMode>; preset: string } | null = null
 const autoWeather = () => world.weather.automatic(!!stageLock)
 if (carried.forecast !== forecast) world.weather.set(forecast, carried.forecast ? 20 : 0)
+// What people on foot walk on and around, once there is a world to collide with.
+let footing: Footing | undefined
 const career = createCareer(scene, {
   legs: false, // The articulated pilot stays with the player through the doorway.
   fuel: tanks,
@@ -181,12 +184,13 @@ const career = createCareer(scene, {
   storage: localStorage,
   muted: () => sound.muted,
   radioOut: () => sound.mixer?.input,
-  // People beside the player: on the intercom in the cabin, or in the open air.
+  // People: on the intercom when aboard, or out in the air, which the cabin muffles.
   people: () => {
     const intercom = sound.bus('radio'),
-      room = sound.bus('effects')
-    return intercom && room ? { intercom, room } : undefined
+      outside = sound.bus('environment')
+    return intercom && outside ? { intercom, outside } : undefined
   },
+  footing: () => footing,
   radioPowered: () => systems.read.busPowered,
   engineRunning: () => systems.running,
   doorOpen: () => !aircraftModel.cockpitControls.state.doorLatched,
@@ -194,6 +198,7 @@ const career = createCareer(scene, {
   quiet: () => !live?.talking,
   season: world.season,
   fixedWeather: () => autoWeather() ? undefined : world.weather.conditions,
+  wind: (x, y, z, out) => world.weather.windAt(x, y, z, undefined, out),
   // The weather the pilot is flying in: fares and story scenes read it.
   weather: () => {
     const c = world.weather.conditions
@@ -273,6 +278,9 @@ function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) 
 }
 // Bears, moose, caribou, sheep and birds, spawned by habitat around the player.
 const wildlife = createWildlife(scene, { altitude, obstacles: world.obstacles, sound })
+footing = terrain(aircraftModel.root, {
+  season: world.season, blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger,
+})
 const dog = createDog(scene, aircraftModel.root, {
   season: world.season,
   blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, sound,

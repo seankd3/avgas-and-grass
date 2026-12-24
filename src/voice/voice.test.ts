@@ -11,7 +11,7 @@ import { routineBeats, scenarios, type World } from '../career/scenarios'
 import { chapters, named, scenes } from '../career/story'
 import { altitude, strips } from '../land'
 import { VoiceBank } from './bank'
-import { dropouts, transmit } from './fx'
+import { crackle, crackleLevel, dropouts, transmit } from './fx'
 import { key, Library, words, type Manifest } from './library'
 
 const clip = (file: string, text: string) => ({ file, text, seconds: 1 })
@@ -125,15 +125,37 @@ describe('voice bank', () => {
   })
 })
 
+describe('lightning on the radio', () => {
+  const strike = { distance: 3000, power: 0.8, second: 0, shape: 0.4 }
+  it('is louder the closer it is, and never a bang', () => {
+    const at = (distance: number) => crackleLevel({ ...strike, distance })
+    expect(at(1500)).toBeGreaterThan(at(6000) * 2)
+    expect(at(6000)).toBeGreaterThan(at(20000) * 2)
+    expect(crackleLevel({ distance: 0, power: 1 })).toBeLessThan(0.3)
+  })
+  it('crackles once for each stroke', () => {
+    const peaks = (second: number) => {
+      const { ctx, calls } = fakeAudio()
+      crackle(ctx, ctx.destination, { ...strike, second })
+      return calls.filter((c) => c.method === 'linearRampToValueAtTime')
+    }
+    expect(peaks(0)).toHaveLength(1)
+    const [first, again] = peaks(0.55)
+    expect(again.args[1]).toBeGreaterThan(first.args[1])
+    expect(again.args[0]).toBeCloseTo(first.args[0] * 0.55)
+  })
+})
+
 describe('in person', () => {
-  const at = { x: 100, y: 0, z: 100 }
+  const at = { x: 100, y: 0, z: 100 }, turn = { x: 0, y: 0, z: 0, w: 1 }
   it('is heard near where it was said, or in the cabin in flight', () => {
-    expect(inEarshot(at, { at: { x: 120, y: 0, z: 110 }, airborne: false })).toBe(true)
-    expect(inEarshot(at, { at: { x: 400, y: 0, z: 100 }, airborne: false })).toBe(false)
-    expect(inEarshot('cabin', { at, airborne: true })).toBe(true)
-    expect(inEarshot('cabin', { at, airborne: false })).toBe(false)
+    expect(inEarshot(at, { at: { x: 120, y: 0, z: 110 }, turn, airborne: false })).toBe(true)
+    expect(inEarshot(at, { at: { x: 400, y: 0, z: 100 }, turn, airborne: false })).toBe(false)
+    expect(inEarshot('cabin', { at, turn, airborne: true })).toBe(true)
+    expect(inEarshot('cabin', { at, turn, airborne: false })).toBe(false)
+    expect(inEarshot('cabin', { at, turn, airborne: false, seated: true })).toBe(true)
     expect(inEarshot(at, null)).toBe(false)
-    expect(inEarshot(undefined, { at, airborne: false })).toBe(false)
+    expect(inEarshot(undefined, { at, turn, airborne: false })).toBe(false)
   })
 })
 

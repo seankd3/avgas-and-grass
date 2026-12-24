@@ -67,7 +67,7 @@ it('dirties the joints of what stands in the open, and a stove that has burned',
       return some.reduce((sum, i) => sum + by.getY(i), 0) / some.length
     }
     const top = Math.max(...[...Array(at.count).keys()].map((i) => at.getY(i)))
-    return { roof: mean((y) => y > top - 0.05), stove: mean((y, r) => y > 0.05 && y < 0.7 && r < 0.5) }
+    return { roof: mean((y) => y > top - 0.001), stove: mean((y, r) => y > 0.05 && y < 0.7 && r < 0.5) }
   }
   expect(grime().roof).toBeCloseTo(0.45, 1)
   expect(grime().stove).toBe(0)

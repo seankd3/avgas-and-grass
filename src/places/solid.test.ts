@@ -30,8 +30,9 @@ it('blocks a walker and a wing at the wall of a turned school, not at the corner
   const level = new T.Quaternion()
   try {
     for (const world of [fixed, built]) {
-      expect(world.blocked(at(4.9, 0))).toBe(true)
-      expect(world.blocked(at(-4.9, 11.4))).toBe(true)
+      // Those on foot meet what the pilot built part by part, through `standing`.
+      expect(world.blocked(at(4.9, 0))).toBe(world === fixed)
+      expect(world.blocked(at(-4.9, 11.4))).toBe(world === fixed)
       expect(world.blocked(at(5.4, 0))).toBe(false)
       expect(world.blocked(at(0, 11.9))).toBe(false)
       // Inside the upright bounds, 3 m clear of the wall.

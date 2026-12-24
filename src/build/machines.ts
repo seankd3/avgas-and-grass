@@ -444,6 +444,11 @@ export function createMachines(plant?: Plant) {
       }
       return undefined
     },
+    /** The inside of each of a build's closed air spaces, in its own frame. */
+    rooms(id: string): { readonly min: Vec3; readonly max: Vec3 }[] {
+      const m = live.get(id)
+      return m ? m.rt.model.zones.flatMap((_, k) => envelopeBox(m, k) ?? []) : []
+    },
     builds: () => [...live.values()].map((m) => m.build),
     clear() {
       live.clear()

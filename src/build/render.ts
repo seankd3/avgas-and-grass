@@ -11,6 +11,7 @@ import { drawingTool } from './homebuilt'
 import { casting, paints, beltGeometry } from './driveMesh'
 import { worldPort, compileAssembly, type CompiledAssembly, type FlatPart, windsockMastBlueprint } from '../engineering'
 import { finish, panelUV, siding } from '../places/materials'
+import { FIRE_LM_PER_W, type Glow, type Room, rooms } from '../render/rooms'
 import type { Machines } from './machines'
 import { compiledOf, type CustomStrip, type FieldState, halfExtents, type PlacedBuild, solid } from './state'
 import { stripMarks } from './strips'
@@ -173,14 +174,54 @@ function merged(parts: readonly FlatPart[], assembly?: CompiledAssembly): T.Buff
   return out
 }
 
+/** Share of a stove's firelight that comes out through its door glass. */
+const STOVE_GLASS = 0.3
+
+type Shining = Extract<Glow, { lumens: number }>
+/** A lens or door glass on a part's +Z face, `w` by `h` m and `lift` m up from its middle. */
+function faceGlow(p: FlatPart, kind: Shining['kind'], w: number, h: number, lift: number): Shining {
+  const q = new T.Quaternion(...p.pose.quaternion)
+  const at = new T.Vector3(0, lift, halfExtents(p.spec.shape)[2]).applyQuaternion(q)
+  return { kind, lumens: 0, half: new T.Vector2(w / 2, h / 2), facing: new T.Vector3(0, 0, 1).applyQuaternion(q), at: at.add(new T.Vector3(...p.pose.position)) }
+}
+
+/** The doorway a door leaves when it stands open: its panel's own rectangle, shining into the room. */
+function doorway(p: FlatPart, room: T.Box3): Glow {
+  const h = halfExtents(p.spec.shape), thin = h.indexOf(Math.min(...h))
+  const q = new T.Quaternion(...p.pose.quaternion), at = new T.Vector3(...p.pose.position)
+  const facing = new T.Vector3().setComponent(thin, 1).applyQuaternion(q)
+  if (facing.dot(room.getCenter(new T.Vector3()).sub(at)) < 0) facing.negate()
+  const half = new T.Vector2()
+  for (let i = 0; i < 3; i++) {
+    if (i === thin) continue
+    const along = new T.Vector3().setComponent(i, h[i]).applyQuaternion(q)
+    half.x += Math.hypot(along.x, along.z)
+    half.y += Math.abs(along.y)
+  }
+  return { kind: 'opening', at, facing, half }
+}
+
+/** Each closed air space of a build with what lights it: its open door, then its lamps and stoves. */
+export function roomsOf(c: CompiledAssembly, boxes: ReturnType<Machines['rooms']>, sources: readonly Glow[]): Room[] {
+  const doors = doorsOf(c)
+  return boxes.map(({ min, max }) => {
+    const box = new T.Box3(new T.Vector3(...min), new T.Vector3(...max))
+    const reach = box.clone().expandByScalar(0.1)
+    const open = c.parts.filter((p) => doors.has(p.path)).map((p) => doorway(p, box))
+    return { min: box.min, max: box.max, glows: [...open, ...sources].filter((g) => reach.containsPoint(g.at)) }
+  })
+}
+
 type Dynamic = { mesh: T.Object3D; path: string; angle: number }
-type View = { build: PlacedBuild; group: T.Group; spinners: Dynamic[]; lamps: { mesh: T.Mesh; path: string; mat: T.MeshStandardMaterial }[]; fires: { mesh: T.Mesh; path: string; mat: T.MeshStandardMaterial }[]; socks: Dynamic[] }
+type Lit = { mesh: T.Mesh; path: string; mat: T.MeshStandardMaterial; glow: Shining }
+type View = { build: PlacedBuild; group: T.Group; spinners: Dynamic[]; lamps: Lit[]; fires: (Lit & { fullLm: number })[]; socks: Dynamic[]; rooms?: Room[] }
 
 export function createFieldRenderer(scene: T.Scene) {
   const root = new T.Group()
   root.name = 'field-builds'
   scene.add(root)
   const stock = siding()
+  rooms.light(stock)
   const lens = new T.MeshStandardMaterial({ color: 0xf4ead2, emissive: 0xffd49a, emissiveIntensity: 0, roughness: 0.25, metalness: 0 })
   const ember = new T.MeshStandardMaterial({ color: 0x1b1310, emissive: 0xff5a14, emissiveIntensity: 0, roughness: 0.9 })
   const ghostOk = new T.MeshBasicMaterial({ color: 0xd9e3e6, transparent: true, opacity: 0.22, depthWrite: false })
@@ -239,27 +280,30 @@ export function createFieldRenderer(scene: T.Scene) {
         // The lens on the lamp's +Z face.
         const h = halfExtents(p.spec.shape)
         const mat = lens.clone()
-        const m = new T.Mesh(own(new T.PlaneGeometry(2 * h[0] * 0.8, 2 * h[1] * 0.75)), mat)
+        const w = 2 * h[0] * 0.8, tall = 2 * h[1] * 0.75
+        const m = new T.Mesh(own(new T.PlaneGeometry(w, tall)), mat)
         m.position.set(0, 0, h[2] + 0.002)
         const pivot = new T.Group()
         pivot.position.set(...p.pose.position)
         pivot.quaternion.set(...p.pose.quaternion)
         pivot.add(m)
         group.add(pivot)
-        v.lamps.push({ mesh: m, path: p.path, mat })
+        v.lamps.push({ mesh: m, path: p.path, mat, glow: faceGlow(p, 'lamp', w, tall, 0) })
       }
       if (stove(p)) {
         // The firebox door's glass, on the stove's +Z face.
         const h = halfExtents(p.spec.shape)
         const mat = ember.clone()
-        const m = new T.Mesh(own(new T.PlaneGeometry(2 * h[0] * 0.45, 2 * h[1] * 0.3)), mat)
-        m.position.set(0, -h[1] * 0.15, h[2] + 0.003)
+        const w = 2 * h[0] * 0.45, tall = 2 * h[1] * 0.3, lift = -h[1] * 0.15
+        const m = new T.Mesh(own(new T.PlaneGeometry(w, tall)), mat)
+        m.position.set(0, lift, h[2] + 0.003)
         const pivot = new T.Group()
         pivot.position.set(...p.pose.position)
         pivot.quaternion.set(...p.pose.quaternion)
         pivot.add(m)
         group.add(pivot)
-        v.fires.push({ mesh: m, path: p.path, mat })
+        const burn = p.spec.combustion!
+        v.fires.push({ mesh: m, path: p.path, mat, glow: faceGlow(p, 'fire', w, tall, lift), fullLm: (burn.burnRateKgPerHr / 3600) * burn.heatValueJPerKg * FIRE_LM_PER_W * STOVE_GLASS })
       }
     }
     root.add(group)
@@ -320,6 +364,7 @@ export function createFieldRenderer(scene: T.Scene) {
     },
     /** Turn, light and swing what the machines say is turning, lit and blowing. */
     update(dt: number, machines: Machines, wind: { x: number; z: number }, camera: T.Vector3) {
+      rooms.begin()
       for (const v of views.values()) {
         const near = camera.distanceToSquared(v.group.position) < 600 ** 2
         v.group.visible = camera.distanceToSquared(v.group.position) < 3000 ** 2
@@ -336,15 +381,20 @@ export function createFieldRenderer(scene: T.Scene) {
           const i = rt.model.elementOf.get(l.path)
           const lm = i === undefined ? 0 : rt.state.lumens[i]
           l.mat.emissiveIntensity = Math.min(6, lm / 250)
+          l.glow.lumens = lm
         }
         for (const f of v.fires) {
           const lit = rt.state.lit.get(f.path) && (rt.state.fuelKg.get(f.path) ?? 0) > 0
           const t = rt.state.temp.get(f.path) ?? 0
           const flicker = 0.85 + 0.15 * Math.sin(performance.now() * 0.013 + f.mesh.id) * Math.sin(performance.now() * 0.0071)
           f.mat.emissiveIntensity = lit ? (1.2 + Math.min(2.5, Math.max(0, t) / 120)) * flicker : Math.max(0, (t - 60) / 400)
+          f.glow.lumens = lit ? f.fullLm * flicker : 0
         }
+        v.rooms ??= roomsOf(compiledOf(v.build), machines.rooms(v.build.id), [...v.lamps, ...v.fires].map((l) => l.glow))
+        for (const r of v.rooms) rooms.offer(r, v.build.pose, camera.distanceTo(v.group.position))
         for (const s of v.socks) swing(s, wind, v.build.pose.yaw, dt)
       }
+      rooms.commit()
       for (const s of stripSocks) swing(s, wind, 0, dt)
     },
     /** Show what is about to be placed, where it would go: pale if it fits, rust-red if not. */
@@ -422,6 +472,8 @@ export function createFieldRenderer(scene: T.Scene) {
       return solidsOf(compiledOf(b), b)
     },
     dispose() {
+      rooms.begin()
+      rooms.commit()
       strips?.traverse((o) => o instanceof T.InstancedMesh && o.dispose())
       for (const v of views.values()) release(v)
       views.clear()

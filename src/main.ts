@@ -15,6 +15,7 @@ import { cockpitState } from './cockpit/interaction'
 import { landscape } from './world'
 import { loadPlants } from './env/flora/atlas'
 import { createDog } from './dog'
+import { rooms } from './render/rooms'
 import { createWildlife } from './wildlife'
 import { collisions } from './collision'
 import { Xbox, button, controllers, easeRudder } from './gamepad'
@@ -324,6 +325,8 @@ const onFoot = await walkAround({
   freight: career.freight,
 })
 pipeline.setViewModel(onFoot.viewRig)
+rooms.lightAll(onFoot.viewRig)
+rooms.lightAll(dog.mesh)
 // Shots on foot reach the animals: each pellet is tested against them, hits are reported back,
 // and the report of the gun startles nearby wildlife even on a warning shot.
 onFoot.addTarget(wildlife.target)
@@ -1904,6 +1907,7 @@ function frame(now: number) {
   // The local shadow map covers only 36 m either side of its focus.
   // Take it with the pilot when the parked Cub is left behind.
   world.update(camera, mode === 'walk' ? camera.position : aircraftModel.root.position)
+  rooms.follow(scene, world.weather.sun, world.weather.incident)
   // The Super Cub's sound: engine, prop, wind, gear and stall warning, panned with the pilot's head.
   audioState.power = p.throttle
   audioState.speed = p.speed

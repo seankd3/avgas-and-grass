@@ -79,8 +79,8 @@ export const sierraOptics = /* glsl */ `
   // The long and short fields share the FFT clock, but have distinct periods.
   // Always anchor phase in world metres. Wind reversals blend seed populations
   // instead of rotating the texture around the origin of the 44 km map.
-  vec2 surfaceWind(vec2 p, vec2 dx, vec2 dy, float dist, float force, float gust, out vec2 longSlope){
-    longSlope = vec2(0.);
+  vec2 surfaceWind(vec2 p, vec2 dx, vec2 dy, float dist, float force, float gust, float open, vec2 swell, out vec2 longSlope){
+    longSlope = swell;
     if(force <= .001) return longSlope;
     float nearWater = 1.-smoothstep(20.,68.,dist);
     float scale = float(textureSize(windMap,0).x)/wavelength.x;
@@ -99,14 +99,18 @@ export const sierraOptics = /* glsl */ `
     vec4 crossing = textureGrad(windMap,chart*(q+.124*micro+.016*fine),chart*dx,chart*dy)-.5;
     // Exposed shoulders catch short ripples. The lee stays reflective.
     float facing = (1.-2.*headSea)*dot(macro,vec2(.46,.89));
+    // On open water the shoulders are those of the drawn waves.
+    if(open>0.) facing = mix(facing,2.2*dot(swell,wind)*inversesqrt(max(1.,dot(wind,wind))),open);
     float cap = smoothstep(-.036,.044,.114*facing);
     float shortEnergy = (.754+.57*smoothstep(-.22,.28,gust))*mix(1.,.10+.94*cap*cap,.79*nearWater);
     vec2 primary = macro*(.533+.19*nearWater);
     primary += nearWater*((crossing.rg*chop)*vec2(.556,.39)-.449*primary);
-    longSlope = (primary+.14*micro)*force;
+    // The long band gives way to the waves this water has room for.
+    primary = primary*(force*(1.-open))+swell;
+    longSlope = primary+.14*micro*force;
     vec2 ripples = (.468*(micro+.802*(crossing.ba*chop))+.456*fine)*.855;
     ripples *= 1.+smoothstep(.0114,.0324,dot(ripples,ripples))*vec2(.13,.31);
-    return (primary+shortEnergy*ripples)*force;
+    return primary+shortEnergy*ripples*force;
   }
 
   vec2 focusProjection(vec2 n,vec2 r){return n+r*dot(n,r);}

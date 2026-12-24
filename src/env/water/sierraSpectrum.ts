@@ -123,7 +123,8 @@ function slopeCorrelation(a: Float32Array, b: Float32Array, n: number, band: num
 }
 const gain = (back: number, rho: number) => 1 / Math.sqrt(1 - 2 * back * (1 - back) * (1 - rho))
 
-const n = 64,
+export const fftSize = 64
+const n = fftSize,
   size = n * n,
   mask = n - 1
 
@@ -133,6 +134,30 @@ function directions() {
   const rho = periods.map((_, band) => slopeCorrelation(seeds, lake, n, band))
   return { seeds, lake, rho }
 }
+
+// Fuse two radix-2 Stockham stages. In the second stage the two source
+// indices are n/2 apart, so their first-stage twiddles coincide. Fetch
+// four quarter-spaced entries and calculate the shared rotation once.
+export const stockham = /* glsl */ `
+    uniform int subsize;
+    uniform bool vertical;
+    vec2 turn(vec2 x, vec2 w){
+      return x*w.x+vec2(-x.y,x.x)*w.y;
+    }
+    // Set the first fetch and the step to the next. Return the rotation.
+    vec2 stage(out ivec2 a, out ivec2 d){
+      ivec2 p=ivec2(gl_FragCoord.xy);
+      int i=vertical?p.y:p.x;
+      ivec2 axis=vertical?ivec2(0,1):ivec2(1,0);
+      // Every Stockham span is a power of two. Removing the two
+      // quadrant bits leaves the index of the first fetch.
+      int mask=(subsize>>2)-1;
+      int j=((i>>2)&~mask)|(i&mask);
+      a=vertical?ivec2(p.x,j):ivec2(j,p.y);
+      d=axis*${n / 4};
+      float phase=6.283185307179586*float(i&(subsize-1))/float(subsize);
+      return vec2(cos(phase),sin(phase));
+    }`
 
 // The two independent travelling-wave fields are real after projection.
 // Pack them as the real and imaginary parts of one complex Stockham FFT.
@@ -192,8 +217,6 @@ function gpuSpectrum(renderer: T.WebGLRenderer) {
         uniform highp sampler2D seed, inputMap;
         uniform float clock;
         uniform vec2 lengthPair;
-        uniform int subsize;
-        uniform bool vertical;
         ${code}`,
     })
     const mesh = new T.Mesh(quad, material)
@@ -228,25 +251,11 @@ function gpuSpectrum(renderer: T.WebGLRenderer) {
       vec2 im=.5*((a.yw-b.yw)*c-(a.xz-b.xz)*s);
       gl_FragColor=vec4(re.x-im.y,im.x+re.y,0.,1.);
     }`)
-  // Fuse two radix-2 Stockham stages. In the second stage the two source
-  // indices are n/2 apart, so their first-stage twiddles coincide. Fetch
-  // four quarter-spaced entries and calculate the shared rotation once.
   const butterfly = pass(`
-    vec2 turn(vec2 x, vec2 w){
-      return x*w.x+vec2(-x.y,x.x)*w.y;
-    }
+    ${stockham}
     void main(){
-      ivec2 p=ivec2(gl_FragCoord.xy);
-      int i=vertical?p.y:p.x;
-      ivec2 axis=vertical?ivec2(0,1):ivec2(1,0);
-      // Every Stockham span is a power of two. Removing the two
-      // quadrant bits leaves the index of the first fetch.
-      int mask=(subsize>>2)-1;
-      int j=((i>>2)&~mask)|(i&mask);
-      ivec2 a=vertical?ivec2(p.x,j):ivec2(j,p.y);
-      ivec2 d=axis*(n/4);
-      float phase=tau*float(i&(subsize-1))/float(subsize);
-      vec2 w=vec2(cos(phase),sin(phase));
+      ivec2 a,d;
+      vec2 w=stage(a,d);
       vec2 w2=vec2(w.x*w.x-w.y*w.y,2.*w.x*w.y);
       vec2 even=texelFetch(inputMap,a,0).rg+turn(texelFetch(inputMap,a+2*d,0).rg,w2);
       vec2 odd=texelFetch(inputMap,a+d,0).rg+turn(texelFetch(inputMap,a+3*d,0).rg,w2);
@@ -312,7 +321,7 @@ function gpuSpectrum(renderer: T.WebGLRenderer) {
 // can filter binary16 even when the device cannot draw into a float target.
 // Reverse the three base-four digits while scattering frequency pairs.
 // Each axis then needs three in-place radix-four stages in natural order.
-const reverse = (i: number) => ((i & 3) << 4) | (i & 12) | ((i >> 4) & 3)
+export const reverse = (i: number) => ((i & 3) << 4) | (i & 12) | ((i >> 4) & 3)
 
 function twiddles() {
   const w = new Float64Array((n / 4) * 6)
@@ -328,7 +337,7 @@ function twiddles() {
 const turns = twiddles()
 
 // Positive-exponent transform. Keep the sum unscaled as in the shader.
-function transform(f: Float64Array, step: number, line: number) {
+export function transform(f: Float64Array, step: number, line: number) {
   for (let row = 0; row < n; row++) {
     const start = row * line,
       end = start + n * step
@@ -454,7 +463,7 @@ type HalfArrayCtor = new (buffer: ArrayBufferLike) => {
 }
 const halfArrayCtor = () => (globalThis as { Float16Array?: HalfArrayCtor }).Float16Array
 type Samples = Float32Array | Float64Array
-function packer(data: Uint16Array) {
+export function packer(data: Uint16Array) {
   const HalfArray = halfArrayCtor()
   if (HalfArray) {
     const half = new HalfArray(data.buffer)
@@ -465,8 +474,39 @@ function packer(data: Uint16Array) {
   }
 }
 
-// Mirror the centred differences and channel order of the GPU. Supply
-// each mip explicitly so filtering never requires float renderability.
+// Supply each mip explicitly, so filtering a half-float map never requires
+// float renderability.
+export function mipWriter(texture: T.DataTexture, base: Float32Array) {
+  const n = texture.image.width
+  const mips: { width: number; values: Float32Array; write: (values: Samples) => void }[] = []
+  const levels: T.CompressedTextureMipmap[] = []
+  for (let width = n; width >= 1; width >>= 1) {
+    const data = width === n ? (texture.image.data as Uint16Array) : new Uint16Array(width * width * 4)
+    levels.push({ width, height: width, data })
+    mips.push({ width, values: width === n ? base : new Float32Array(data.length), write: packer(data) })
+  }
+  texture.mipmaps = levels
+  texture.minFilter = T.LinearMipmapLinearFilter
+  return () => {
+    mips[0].write(base)
+    for (let i = 1; i < mips.length; i++) {
+      const src = mips[i - 1].values,
+        { width, values, write } = mips[i]
+      const step = 8 * width
+      let k = 0
+      for (let y = 0; y < width; y++)
+        for (let x = 0; x < width; x++) {
+          const a = 2 * y * step + 8 * x
+          for (let j = a; j < a + 4; j++)
+            values[k++] = 0.25 * (src[j] + src[j + 4] + src[j + step] + src[j + step + 4])
+        }
+      write(values)
+    }
+    texture.needsUpdate = true
+  }
+}
+
+// Mirror the centred differences and channel order of the GPU.
 function writeSurface(texture: T.DataTexture) {
   // The GPU rounds both heights to RG16F before differentiating.
   const HalfArray = halfArrayCtor()
@@ -474,15 +514,7 @@ function writeSurface(texture: T.DataTexture) {
     packHeights = packer(heights)
   const rounded = HalfArray ? new HalfArray(heights.buffer) : null
   const slope = new Float32Array(4 * size)
-  const mips: { width: number; values: Float32Array; write: (values: Samples) => void }[] = []
-  const levels: T.CompressedTextureMipmap[] = []
-  for (let width = n; width >= 1; width >>= 1) {
-    const data = width === n ? (texture.image.data as Uint16Array) : new Uint16Array(width * width * 4)
-    levels.push({ width, height: width, data })
-    mips.push({ width, values: width === n ? slope : new Float32Array(data.length), write: packer(data) })
-  }
-  texture.mipmaps = levels
-  texture.minFilter = T.LinearMipmapLinearFilter
+  const write = mipWriter(texture, slope)
   const long = (1.1 * n) / periods[0],
     short = (1.1 * n) / periods[1]
   return (f: Float64Array) => {
@@ -501,21 +533,7 @@ function writeSurface(texture: T.DataTexture) {
       slope[2 * p + 2] = 0.5 + short * (f[a + 1] - f[b + 1])
       slope[2 * p + 3] = 0.5 + short * (f[c + 1] - f[d + 1])
     }
-    mips[0].write(slope)
-    for (let i = 1; i < mips.length; i++) {
-      const src = mips[i - 1].values,
-        { width, values, write } = mips[i]
-      const step = 8 * width
-      let k = 0
-      for (let y = 0; y < width; y++)
-        for (let x = 0; x < width; x++) {
-          const a = 2 * y * step + 8 * x
-          for (let j = a; j < a + 4; j++)
-            values[k++] = 0.25 * (src[j] + src[j + 4] + src[j + step] + src[j + step + 4])
-        }
-      write(values)
-    }
-    texture.needsUpdate = true
+    write()
   }
 }
 
@@ -542,7 +560,7 @@ export function createPortableSpectrum(renderer?: Pick<T.WebGLRenderer, 'capabil
   return { texture, update, dispose: () => texture.dispose() }
 }
 
-export function createSpectrum(renderer: T.WebGLRenderer) {
+export function drawsFloats(renderer: T.WebGLRenderer) {
   if (
     renderer.extensions.has('EXT_color_buffer_float') &&
     !/HeadlessChrome/i.test(globalThis.navigator?.userAgent ?? '')
@@ -550,7 +568,10 @@ export function createSpectrum(renderer: T.WebGLRenderer) {
     const gl = renderer.getContext()
     const debug = gl.getExtension('WEBGL_debug_renderer_info')
     const device = gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)
-    if (!/swiftshader|llvmpipe|softpipe|software|headless/i.test(device)) return gpuSpectrum(renderer)
+    if (!/swiftshader|llvmpipe|softpipe|software|headless/i.test(device)) return true
   }
-  return createPortableSpectrum(renderer)
+  return false
 }
+
+export const createSpectrum = (renderer: T.WebGLRenderer) =>
+  drawsFloats(renderer) ? gpuSpectrum(renderer) : createPortableSpectrum(renderer)

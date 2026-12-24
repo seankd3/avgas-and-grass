@@ -10,6 +10,7 @@ import { waterTextures } from './water/textures'
 import { sierraControls, type WaterSettings } from './water/sierraControls'
 import { createSpectrum } from './water/sierraSpectrum'
 import { waterLight } from './water/sierraOptics'
+import { seaWaves } from './water/seaWaves'
 import { crestSpray } from './water/spray'
 import { waterWind } from './water/wind'
 import type { Atmosphere } from '../weather/atmosphere'
@@ -112,12 +113,15 @@ export function glacialRiver(
   function season(next: Season) {
     material.uniforms.stageM.value = next.riverStageM
     material.uniforms.freeze.value = next.frozenLakes
+    swell.season(next)
   }
   function submergedSite(x: number, z: number) {
     material.uniforms.submergedSite.value.set(x, z)
   }
   const sea = waterWind()
   Object.assign(material.uniforms, sea.uniforms)
+  const swell = seaWaves()
+  Object.assign(material.uniforms, swell.uniforms)
   const spray = crestSpray(scene, material)
   cascades(scene, field, material.uniforms.time, material.uniforms.stageM)
   let poolDisposer: (() => void) | undefined
@@ -129,6 +133,7 @@ export function glacialRiver(
     spray.dispose()
     textures.dispose()
     spectrum?.dispose()
+    swell.dispose()
     target.dispose()
   }
   material.addEventListener('dispose', dispose)
@@ -163,6 +168,7 @@ export function glacialRiver(
       spectrum.update(material.uniforms.time.value, headSea.value)
       windMap.value = spectrum.texture
     }
+    swell.render(renderer, material.uniforms.time.value)
     renderReflection(renderer, targetScene, camera)
   }
   function createPool(): WaterPool {
@@ -271,6 +277,7 @@ export function glacialRiver(
       // Project the local ten-metre wind onto the spectrum's dominant heading.
       const local = sea.wind[4]
       headSea.value = .5 - .5 * T.MathUtils.clamp((.46 * local.x + .89 * local.y) / Math.max(1, local.length()), -1, 1)
+      swell.update(time, eye, sea.wind[4])
       storm = Math.max(weather.conditions.rain, weather.conditions.snow)
       spray(eye, sea.wind.some(w => w.lengthSq() > 100))
     }

@@ -91,6 +91,18 @@ export function springForce(s: Strut, x: number) {
   return s.spring * c * (1 + 2 * (c / s.travel) ** 3)
 }
 
+// The share of its side grip a tyre holds at a slip angle: it builds to its peak at `slip`, then
+// lets go as the footprint starts to slide, down to four fifths well past it. That is the kinetic
+// share for a treaded tyre on gravel and turf (judgement; Jolt's car tyre falls to 0.83 by 20°).
+// Past the peak more swing earns less grip, which is what carries a ground loop round.
+export const sliding = 0.8
+export function sideGrip(s: Strut, slip: number) {
+  const r = Math.abs(slip) / s.slip
+  if (r <= 1) return r
+  const t = Math.min(1, (r - 1) / 2.5)
+  return 1 - (1 - sliding) * t * t * (3 - 2 * t)
+}
+
 // Points that hit the ground when the plane leans too far: wingtips and the propeller disc.
 const tipY = section(span, 1, -1).y
 export const wingtips: [number, number, number][] = [

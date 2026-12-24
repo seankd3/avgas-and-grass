@@ -729,7 +729,9 @@ export class Plane {
     yr += ((M[2] - (Iyy - Ixx) * p * pq) / Izz) * dt
     // Tire friction as impulses solved together over a few passes, so the wheels act on one rigid
     // airframe: braked mains hold the plane on a slope while the tailwheel rolls free.
-    const rows: { at: V3; dir: V3; cap: number; mass: number; sum: number }[] = []
+    // One footprint holds both ways at once: what braking takes of its grip, cornering cannot have.
+    type Row = { at: V3; dir: V3; cap: number; most: number; mass: number; sum: number }
+    const tyres: [roll: Row, side: Row][] = []
     const omega = (): V3 => [p * f[0] + pq * r[0] - yr * u[0], p * f[1] + pq * r[1] - yr * u[1], p * f[2] + pq * r[2] - yr * u[2]]
     const velocity = (at: V3): V3 => {
       const c = cross(omega(), at)
@@ -758,32 +760,42 @@ export class Plane {
       contact.speed = Math.hypot(dot(vc, along), dot(vc, across))
       contact.slip = Math.abs(dot(vc, across))
       contact.brake = brakes[wheel]
-      const braking = contact.brake * Math.min(0.6 * surface.brake * load, this.gear.brake)
+      const adhesion = 0.6 * surface.brake * load
+      const braking = contact.brake * Math.min(adhesion, this.gear.brake)
       const castor = s.swivel ? smooth(0.6, 0.8, swing) : 0
-      const grip = surface.grip * s.grip * clamp(Math.abs(slip) / s.slip) * (1 - 0.8 * castor)
+      const side = surface.grip * s.grip * Gear.sideGrip(s, slip) * (1 - 0.8 * castor) * load
       // On muskeg, preserve the difference in flotation between tyre sizes.
       const resistance = this.gear.roll * surface.roll + this.gear.sinkDrag * surface.softness
-      const rolling = resistance * load * Damage.rolling(this.damage, wheel) + braking
-      for (const [dir, limit] of [[along, rolling], [across, grip * load]] as const) {
-        const arm = cross(at, dir)
-        const k = 1 / mass + dot(arm, f) ** 2 / Ixx + dot(arm, r) ** 2 / Iyy + dot(arm, u) ** 2 / Izz
-        rows.push({ at, dir, cap: limit * dt, mass: 1 / k, sum: 0 })
-      }
+      const drag = resistance * load * Damage.rolling(this.damage, wheel)
+      // `cap` is what this tyre gives now, `most` what the ground holds in that direction alone:
+      // ploughing through soft ground is drag on top of grip, not part of it.
+      const row = (dir: V3, cap: number, most: number): Row => ({ at, dir, cap: cap * dt, most: most * dt, mass: effective(at, dir), sum: 0 })
+      const building = Math.min(1, Math.abs(slip) / s.slip) || 1 // of the way to its peak
+      tyres.push([row(along, drag + braking, drag + adhesion), row(across, side, side / building)])
     }
+    const push = (row: Row, next: number) => {
+      const j = next - row.sum
+      row.sum = next
+      this.vx += (row.dir[0] * j) / mass
+      this.vy += (row.dir[1] * j) / mass
+      this.vz += (row.dir[2] * j) / mass
+      const t = cross(row.at, scale(row.dir, j))
+      p += dot(t, f) / Ixx
+      pq += dot(t, r) / Iyy
+      yr -= dot(t, u) / Izz
+    }
+    const used = (row: Row) => (row.sum ? row.sum / row.most : 0)
     // The fifth pass settles the two loaded mains after a bounce without
     // declaring a tyre at its friction limit stationary.
     for (let pass = 0; pass < 5; pass++)
-      for (const row of rows) {
-        const next = clamp(row.sum - dot(velocity(row.at), row.dir) * row.mass, -row.cap, row.cap)
-        const j = next - row.sum
-        row.sum = next
-        this.vx += (row.dir[0] * j) / mass
-        this.vy += (row.dir[1] * j) / mass
-        this.vz += (row.dir[2] * j) / mass
-        const t = cross(row.at, scale(row.dir, j))
-        p += dot(t, f) / Ixx
-        pq += dot(t, r) / Iyy
-        yr -= dot(t, u) / Izz
+      for (const [roll, side] of tyres) {
+        for (const row of [roll, side])
+          push(row, clamp(row.sum - dot(velocity(row.at), row.dir) * row.mass, -row.cap, row.cap))
+        const over = Math.hypot(used(roll), used(side))
+        if (over > 1) {
+          push(roll, roll.sum / over)
+          push(side, side.sum / over)
+        }
       }
     // Each tyre's footprint resists being twisted on the spot (its bore torque, up to the grip
     // times the footprint's radius), so a Cub spun on its wheels winds down instead of turning on
@@ -797,7 +809,7 @@ export class Plane {
     // A plane resting on its wheels comes to rest exactly instead of creeping.
     const still =
       contacts.length === 3 &&
-      rows.every((row) => Math.abs(row.sum) < row.cap * 0.999 && Math.abs(dot(velocity(row.at), row.dir)) < 0.005)
+      tyres.every((rows) => rows.every((row) => Math.abs(row.sum) < row.cap * 0.999 && Math.abs(dot(velocity(row.at), row.dir)) < 0.005))
     if (still && Math.hypot(this.vx, this.vy, this.vz) < 0.02 && Math.abs(p) + Math.abs(pq) + Math.abs(yr) < 0.02) {
       this.vx = this.vy = this.vz = 0
       p = pq = yr = 0

@@ -19,6 +19,7 @@ import {
 } from './water/shoreline'
 import type { WaterHandle, WaterPool } from './river'
 import { bindGroveViewport, grovePrefetchRange, groveVisibleRange, tileGroves, treelineMaterial } from './treeline'
+import { lanes } from './lanes'
 import type { FinishedTile, Packed } from './tiles.worker'
 export { terrainPatch as patch } from './perimeter'
 
@@ -187,21 +188,14 @@ export function stream(
   const last = new T.Vector3(Infinity, 0, 0)
   let worker = typeof Worker === 'undefined' ? undefined :
     new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module', name: worldReady ? 'world-sim' : '' })
-  let sequence = 0
-  const jobs = new Map<number, Tile>()
-  const requested = new Map<Tile, number>()
+  const jobs = worker && lanes<Tile>(worker, 8)
+  const crownJobs = worker && lanes<Tile>(worker, 10)
   const results = new Map<Tile, FinishedTile>()
-  const crownJobs = new Map<number, Tile>()
-  const crownRequested = new Map<Tile, number>()
   const crownResults = new Map<Tile, ReturnType<typeof tileGroves>>()
   function stop() {
     worker?.terminate()
     worker = undefined
-    jobs.clear()
-    requested.clear()
     results.clear()
-    crownJobs.clear()
-    crownRequested.clear()
     crownResults.clear()
     visibleRaised.clear()
     for (const { pool } of terrainBuckets.values()) pool.dispose()
@@ -218,26 +212,14 @@ export function stream(
     worker.onerror = () => {
       worker?.terminate()
       worker = undefined
-      jobs.clear()
-      requested.clear()
       results.clear()
-      crownJobs.clear()
-      crownRequested.clear()
       crownResults.clear()
     }
     worker.onmessage = ({ data }: MessageEvent<FinishedTile>) => {
-      const crownTile = crownJobs.get(data.id)
-      if (crownTile) {
-        crownJobs.delete(data.id)
-        crownRequested.delete(crownTile)
-        if (data.crowns) crownResults.set(crownTile, data.crowns)
-        return
-      }
-      const tile = jobs.get(data.id)
-      if (!tile) return
-      jobs.delete(data.id)
-      requested.delete(tile)
-      results.set(tile, data)
+      const crownTile = crownJobs!.settle(data)
+      if (crownTile && data.crowns) crownResults.set(crownTile, data.crowns)
+      const tile = jobs!.settle(data)
+      if (tile) results.set(tile, data)
     }
   }
   function attachCrowns(t: Tile, crowns: ReturnType<typeof tileGroves>, visible: boolean) {
@@ -413,13 +395,9 @@ export function stream(
     t.built = true
   }
   function release(t: Tile) {
-    const id = requested.get(t)
-    if (id !== undefined) jobs.delete(id)
-    requested.delete(t)
+    jobs?.drop(t)
     results.delete(t)
-    const cid = crownRequested.get(t)
-    if (cid !== undefined) crownJobs.delete(cid)
-    crownRequested.delete(t)
+    crownJobs?.drop(t)
     crownResults.delete(t)
     t.children?.forEach(release)
     if (t.brush) {
@@ -525,14 +503,9 @@ export function stream(
             crownResults.delete(t)
             attachCrowns(t, readyCrowns, d < groveVisibleRange)
           } else if (worker && !initial) {
-            if (!crownRequested.has(t)) {
-              if (jobs.size + crownJobs.size < 10) {
-                const id = ++sequence
-                crownJobs.set(id, t)
-                crownRequested.set(t, id)
-                worker.postMessage({ id, x: t.x, z: t.z, size: t.size, crownsOnly: true })
-              } else pendingGroves++
-            }
+            const wanted = !crownJobs!.has(t) && !crownJobs!.hopeless(t)
+            if (wanted && (jobs!.size + crownJobs!.size >= 10 ||
+              !crownJobs!.send(t, { x: t.x, z: t.z, size: t.size, crownsOnly: true }))) pendingGroves++
           } else if (crownsCommitted && !initial && performance.now() > budget) {
             pendingGroves++
           } else {
@@ -568,7 +541,7 @@ export function stream(
       const ready = t.children.every((c) => c.built)
       setTileVisible(t, !ready)
       if (!ready) {
-        for (const child of t.children) if (!child.built) pendingTiles++
+        for (const child of t.children) if (!child.built && !jobs?.hopeless(child)) pendingTiles++
         queue.push(t)
         return
       }
@@ -626,14 +599,12 @@ export function stream(
           if (committed && (!initial || distance(t, p) > 160) && performance.now() > budget) return
           const result = results.get(child)
           if (worker && !initial && !result) {
-            if (!requested.has(child) && jobs.size < 8) {
-              const id = ++sequence
-              jobs.set(id, child)
-              requested.set(child, id)
+            // Land that cannot be worked out keeps its coarser parent.
+            if (!jobs!.has(child) && !jobs!.hopeless(child)) {
               const { x, z, size } = child
               const brush = size === 128 && distance(child, p) < 430 && height < 420 && !exteriorTile(x, z, size)
               const crowns = size === 2048 && distance(child, p) < grovePrefetchRange && !exteriorTile(x, z, size)
-              worker.postMessage({ id, x, z, size, brush, crowns })
+              jobs!.send(child, { x, z, size, brush, crowns })
             }
             continue
           }
@@ -647,7 +618,7 @@ export function stream(
     } finally {
       // Count in-flight crown work once, including jobs that just moved
       // outside the prefetch range. Completion still needs a traversal.
-      pendingGroves += crownJobs.size
+      if (worker) pendingGroves += crownJobs!.size
       if (dirtyTerrainBuckets.size) {
         for (const key of dirtyTerrainBuckets) {
           const bucket = terrainBuckets.get(key)

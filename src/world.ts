@@ -1,7 +1,7 @@
 import { wilderness } from './wilderness/wrecks'
 import { baseline, seasonModifiers, type Season, type SeasonName } from './wilderness/seasons'
 import * as T from 'three'
-import { altitude, type Strip } from './land'
+import { altitude, surveyAltitude, type Strip } from './land'
 import { region, worldReady } from './worldsim'
 import { sceneReadiness } from './env/readiness'
 import { shoulders } from './env/shoulders'
@@ -22,7 +22,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   const obstacles: Obstacles = []
   const detail = surfaceNoise()
   const light = weather(scene, detail)
-  const trees = forest(scene, obstacles, altitude, light.system.wind, highDetailCrowns, renderer)
+  const trees = forest(scene, obstacles, surveyAltitude, light.system.wind, highDetailCrowns, renderer)
   const river = glacialRiver(scene, detail, altitude, false, reflection)
   let current: Season = baseline
   const close = closeGround(renderer)

@@ -1,3 +1,4 @@
+import { seat } from './close/seat'
 import * as T from 'three'
 import { cardTransmission, transmission } from './flora/transmission'
 import { rockDetailLib, type PbrTerrain } from './pbrTerrain'
@@ -211,5 +212,5 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
       `,
       )
   }
-  return mat
+  return seat(mat, 'transformed')
 }

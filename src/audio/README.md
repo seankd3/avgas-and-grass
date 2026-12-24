@@ -120,8 +120,8 @@ delay lines: `2d / 343` seconds, quieter and duller with distance, softer from t
 snow. Lines follow the distance while you move. A line changes slope only after fading out. In open
 country the input is unplugged and nothing runs.
 
-**Rooms** (`rooms.ts`). The hangar, built shelters and tents have a response worked out from their
-size and lining: reflections up to three bounces, then a tail decaying at the Eyring time. One
+**Rooms** (`rooms.ts`). The roof overhead (`src/weather/shelter.ts`) says which room you are in. Each
+has a response worked out from its size and lining: reflections up to three bounces, then a tail decaying at the Eyring time. One
 convolver holds the room you are in and is unplugged outdoors.
 
 **Snow** (`snowHush`) follows the weight of lying and falling snow that builds carry

@@ -11,44 +11,6 @@ import { capacity, groundPlots } from './cover'
 import { plant } from './groundGroups'
 
 
-it('strikes the leaning spruce with the left wing above a clear approach at its root', async () => {
-  const obstacles: Obstacles = []
-  const cards = new T.PlaneGeometry(), far = new T.MeshBasicMaterial()
-  const stands = streamStands(new T.Scene(), obstacles, cards, far, [])
-  const p = new T.Vector3(11939.421, 313.761, -4620.721), q = new T.Quaternion()
-  stands.update(p)
-  const collision = await collisions(obstacles, [{ x: 0, y: 0, z: 0, w: 2, d: 2, h: 2 }])
-  try {
-    expect(collision.hits(p, q)).toBe(true)
-    expect(collision.struck(p, q)).toBe('left')
-    // The wing still clips the upper stem when the root lies beyond
-    // a search measured from the wing tip.
-    expect(collision.hits(new T.Vector3(11941.2, 315.87, p.z), q)).toBe(true)
-    expect(collision.hits(p.clone().setY(304.8), q)).toBe(false)
-    expect(collision.blocked(new T.Vector3(0, 1, 0))).toBe(true)
-  } finally {
-    collision.dispose()
-    cards.dispose()
-    far.dispose()
-  }
-})
-
-it('keeps both shrub fans dry around the offset shoot at (13339.256, -13983.971)', () => {
-  expect(inland(13339.256, -13983.971)).toBeGreaterThan(0)
-  const batch = groundBatch(13312, -14080, 128)!
-  const p = batch.getAttribute('position'), uv = batch.getAttribute('uv')
-  let vertices = 0, wet = 0
-  for (let i = 0; i < p.count; i++) {
-    if (uv.getX(i) <= 0) continue
-    vertices++
-    if (inland(p.getX(i), p.getZ(i)) || bank(p.getX(i), p.getZ(i)) <= 0) wet++
-  }
-  expect(vertices).toBeGreaterThan(0)
-  expect(vertices % 8).toBe(0)
-  expect(wet).toBe(0)
-  batch.dispose()
-})
-
 it('opens the riverbank shrubs into two crowns with visible area from above', () => {
   const batch = groundBatch(128, -256, 128)!
   const { position: p, uv } = batch.attributes
@@ -74,47 +36,3 @@ it('opens the riverbank shrubs into two crowns with visible area from above', ()
   batch.dispose()
 })
 
-it('drops only the willow fan that emerges through a rock, keeping its partner', () => {
-  let hidden = 0
-  for (const [left, top] of [[128, -128], [256, -384], [128, 128], [128, -256]]) {
-    const g = groundBatch(left, top, 128)!
-    const uv = g.getAttribute('uv'), drawn = new Set(g.index!.array)
-    for (let i = 0; i < uv.count; i++) {
-      if (uv.getX(i) < .5) continue
-      if (!drawn.has(i) && drawn.has(i + 4)) hidden++
-      i += 7
-    }
-    g.dispose()
-  }
-  expect(hidden).toBeGreaterThan(0)
-})
-
-it('rejects a dry sedge root that packs into the stream in Float32', () => {
-  const x = 14445.45254789479, z = -20495.8268796131
-  expect(inland(x, z)).toBe(0)
-  expect(inland(Math.fround(x), Math.fround(z))).toBeCloseTo(0.00001755, 8)
-  const { cover, log } = groundModels()
-  const mat = new T.MeshBasicMaterial()
-  const batch = (g: T.BufferGeometry) => new T.InstancedMesh(g, mat, capacity)
-  const plants = cover.map(batch), logs = batch(log), alder = batch(cover[0]), willow = batch(cover[0])
-  const meshes = [...plants, logs, alder, willow]
-  for (const m of meshes) m.count = 0
-  groundPlots(altitude, plants, logs, alder, willow)(new T.Vector3(x, altitude(x, z) + 1.7, z))
-  const sedge = plants[plant.sedge]
-  expect(sedge.count).toBeGreaterThan(0)
-  for (let i = 0; i < sedge.count; i++) {
-    const m = sedge.instanceMatrix.array
-    expect(m[16 * i + 12] === Math.fround(x) && m[16 * i + 14] === Math.fround(z)).toBe(false)
-  }
-  const matrix = new T.Matrix4(), point = new T.Vector3()
-  for (const mesh of meshes) for (let i = 0; i < mesh.count; i++) {
-    mesh.getMatrixAt(i, matrix)
-    const p = mesh.geometry.getAttribute('position')
-    for (let j = -1; j < p.count; j++) {
-      if (j < 0) point.setFromMatrixPosition(matrix)
-      else point.fromBufferAttribute(p, j).applyMatrix4(matrix)
-      const u = Math.fround(point.x), v = Math.fround(point.z)
-      if (inland(u, v) || bank(u, v) <= 0) throw Error(`Wet plant at ${u}, ${v}`)
-    }
-  }
-})

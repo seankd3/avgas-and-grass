@@ -3,7 +3,7 @@
 // changes are kept with their times while the clock is moved by hand; `render` then plays them.
 // Covers the nodes the echo and room code uses. The graph must not loop.
 
-type Event = { at: number; value: number; tau: number } // tau 0 sets, otherwise glides
+type Event = { at: number; value: number; tau: number } // tau 0 sets, below 0 is a straight ramp ending at `at`, otherwise glides
 class Param {
   private events: Event[] = []
   constructor(private start: number) {}
@@ -22,16 +22,23 @@ class Param {
     this.events.push({ at, value, tau })
     return this
   }
+  linearRampToValueAtTime(value: number, at: number) {
+    this.events.push({ at, value, tau: -1 })
+    return this
+  }
   curve(n: number, rate: number) {
     const out = new Float64Array(n), events = [...this.events].sort((a, b) => a.at - b.at)
-    let v = this.start, k = 0, target = v, ease = 0
+    let v = this.start, k = 0, target = v, ease = 0, since = 0, base = v
     for (let i = 0; i < n; i++) {
       while (k < events.length && events[k].at <= (i + 0.5) / rate) {
         const e = events[k++]
         target = e.value
-        ease = e.tau ? 1 - Math.exp(-1 / (e.tau * rate)) : 1
+        ease = e.tau > 0 ? 1 - Math.exp(-1 / (e.tau * rate)) : 1
+        since = e.at
+        base = e.value
       }
-      out[i] = v += (target - v) * ease
+      const next = events[k]
+      out[i] = v = next?.tau < 0 ? base + ((next.value - base) * Math.max(0, i / rate - since)) / (next.at - since) : v + (target - v) * ease
     }
     return out
   }
@@ -91,7 +98,11 @@ export function offlineAudio(sampleRate = 48000) {
     channelCount = 2
     channelCountMode = 'max'
     buffer?: { getChannelData(c: number): Float32Array; numberOfChannels: number }
+    loop = false
+    onended?: () => void
     private at = Infinity
+    private until = Infinity
+    private offset = 0
     context = ctx
     constructor(readonly kind: string) {
       this.gain = new Param(kind === 'gain' ? 1 : 0)
@@ -104,8 +115,12 @@ export function offlineAudio(sampleRate = 48000) {
     disconnect(to?: Node) {
       for (const n of to ? [to] : nodes) for (const f of n.feeds) if (f.from === this) f.off = Math.min(f.off, ctx.currentTime)
     }
-    start(at = 0) {
+    start(at = 0, offset = 0) {
       this.at = Math.max(at, ctx.currentTime)
+      this.offset = Math.round(offset * sampleRate)
+    }
+    stop(at = 0) {
+      this.until = Math.max(at, ctx.currentTime)
     }
     render(n: number, done: Map<Node, Sound>): Sound {
       const known = done.get(this)
@@ -133,7 +148,8 @@ export function offlineAudio(sampleRate = 48000) {
           const o = Math.round(this.at * sampleRate)
           return Array.from({ length: this.buffer!.numberOfChannels }, (_, c) => {
             const out = new Float64Array(n), data = this.buffer!.getChannelData(c)
-            for (let i = 0; i < data.length && o + i < n; i++) out[o + i] = data[i]
+            const end = Math.min(n, this.until * sampleRate) - o
+            for (let i = 0; i < end && (this.loop || i + this.offset < data.length); i++) out[o + i] = data[(i + this.offset) % data.length]
             return out
           })
         }

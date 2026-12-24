@@ -4,8 +4,8 @@
 import { Echoes, type Ear, type Land } from './echo'
 import type { Mixer } from './mixer'
 import { sends, speedOfSound as c } from './space'
-import { localPoint, strips } from '../land'
 import { hangarBay } from '../places/hangar'
+import type { Roof } from '../weather/shelter'
 
 /** Share of sound a surface keeps, [lows, highs]. Canvas mostly lets it out. */
 const absorbs = {
@@ -122,14 +122,25 @@ export const hangarRoom: Room = {
   walls: 'steel', roof: 'steel', floor: 'concrete',
   open: hangarBay.doorWidth * 5.3, clutter: 65,
 }
-const bay = localPoint(strips[0], hangarBay.x, hangarBay.z)
-/** How far into the hangar a point is: 0 on the door sill, 1 a few steps in or anywhere along the walls. */
-export function insideHangar(at: Ear) {
-  const strip = strips[0], dx = at.x - bay.x, dz = at.z - bay.z
-  const across = dx * strip.cos + dz * strip.sin, along = dz * strip.cos - dx * strip.sin
-  const front = hangarBay.width / 2 - across, up = at.y - strip.y
-  if (front <= 0 || front >= hangarBay.width || Math.abs(along) >= hangarBay.depth / 2 || up < -0.5 || up > 9) return 0
-  return within(Math.hypot(front, Math.max(0, Math.abs(along) - hangarBay.doorWidth / 2)), 4)
+const rooms = new WeakMap<Roof, Room>()
+/** The room under one of the world's roofs (src/weather/shelter.ts), as it sounds. */
+export function roomUnder(roof: Roof): Room {
+  if (roof.kind === 'hangar') return hangarRoom
+  let room = rooms.get(roof)
+  if (!room)
+    rooms.set(roof, (room = {
+      width: 2 * roof.halfX, depth: 2 * roof.halfZ, height: roof.top - roof.floor - 0.3 - ((roof.pitch ?? 0) * roof.halfZ) / 2,
+      ...(roof.lining ?? { walls: 'logs', roof: 'boards', floor: 'boards' }),
+    }))
+  return room
+}
+/** How far into the room a point is: 0 at a wall, or on the hangar's door sill, to 1 well inside. */
+export function depthInside(roof: Roof, at: Ear) {
+  const dx = at.x - roof.x, dz = at.z - roof.z, cos = Math.cos(roof.yaw), sin = Math.sin(roof.yaw)
+  const x = dx * cos - dz * sin, z = Math.abs(dx * sin + dz * cos)
+  if (roof.kind !== 'hangar') return within(Math.min(roof.halfX - Math.abs(x), roof.halfZ - z))
+  // Right up to the hangar's walls is still well inside. Only the doorway, on +x, lets the sound out.
+  return within(Math.hypot(Math.max(0, roof.halfX - x), Math.max(0, z - hangarBay.doorWidth / 2)), 4)
 }
 
 const name = (r: Room) => [r.width, r.depth, r.height, r.walls, r.roof, r.floor, r.open, r.clutter].join()

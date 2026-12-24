@@ -1,7 +1,8 @@
+import { seat } from './close/seat'
 import * as T from 'three'
 import { cardTransmission, transmission } from './flora/transmission'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
-import { crownColor, crownGeometry, crownHeight, crownSampling, crownUV, crownWidth, row, sprayRow, topRow } from './crowns'
+import { crownColor, crownGeometry, crownHeight, crownSampling, crownUV, row, sprayRow } from './crowns'
 import { scatter } from './scatter'
 import { capacity, coverReach, groundPlots } from './flora/cover'
 import { treeIndex } from '../render/plots'
@@ -11,6 +12,7 @@ import { random } from '../land'
 import { crownRange, flyway, streamStands } from './stands'
 import type { Obstacle } from '../world'
 import { bakeCrowns } from './flora/crownBake'
+import { coarsest, obliqueUV, obliqueViews } from './flora/oblique'
 import { groundModels, species, treeModels } from './boughs'
 import { sampleStem, type Stem } from './plant'
 import { shadeField, shadeSpan } from './shade'
@@ -75,8 +77,9 @@ const leafNoise = /* glsl */ `
       mix(leafHash(i+ivec2(0,1)),leafHash(i+1),f.x),f.y);
   }
 `
+type CrownSheet = { color: T.Texture; relief: T.Texture }
 export function crownsMaterial(
-  { color, relief }: { color: T.Texture; relief: T.Texture }, time: T.IUniform<number>, previousTime: T.IUniform<number>,
+  { color, relief, oblique }: CrownSheet & { oblique: CrownSheet }, time: T.IUniform<number>, previousTime: T.IUniform<number>,
   breeze = new T.Vector2(), previousBreeze = new T.Vector2(),
   shade?: T.IUniform<T.Texture | null>,
 ) {
@@ -84,23 +87,27 @@ export function crownsMaterial(
   temporalSurface(mat, { previousPosition: 'priorCrown', reactive: .015 })
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.crownRelief = { value: relief }
+    shader.uniforms.obliqueColor = { value: oblique.color }
+    shader.uniforms.obliqueRelief = { value: oblique.relief }
     shader.uniforms.previousWind = previousTime
     shader.uniforms.breeze = { value: breeze }
     shader.uniforms.previousBreeze = { value: previousBreeze }
     shader.uniforms.wind = time
     shader.uniforms.sun = { value: sunlight }
     if (shade) shader.uniforms.treeShade = shade
-    const vars = cardTransmission + 'varying vec2 secondUV; varying vec3 above; varying vec3 weights; varying float visibility; flat varying vec2 heading; flat varying vec3 leafTint;\n'
+    const vars = cardTransmission + 'varying vec2 secondUV; varying vec2 weights; varying vec4 obliqueAB; varying vec4 obliqueC; flat varying vec3 obliqueWeights; flat varying vec4 obliqueTiles; flat varying vec2 lastTile; flat varying float kind; varying float visibility; flat varying vec2 heading; flat varying vec3 leafTint;\n'
     shader.vertexShader =
       vars +
       'uniform float wind; uniform vec3 sun, wxSun; uniform sampler2D treeShade;\n' + transmission +
-      crownUV + windField + `
+      crownUV + obliqueViews + obliqueUV + windField + `
       uniform float previousWind;
       uniform vec2 previousBreeze;
-      vec3 cardOffset(vec3 view, vec3 right, float w, float h, out vec3 up) {
-        float top=smoothstep(.69,.98,view.y);
-        up=mix(vec3(0.,1.,0.),cross(view,right)*w/h,top);
-        return right*position.x*w+up*position.y*h+vec3(0.,h*mix(.49,.72,top),0.);
+      // Upright, the card is a side of the tree. Seen from above it faces the
+      // eye and spans the height and the breadth of the crown together.
+      vec3 cardOffset(vec3 view, vec3 right, float w, float h, bool tilted) {
+        if(!tilted) return right*position.x*w+vec3(0.,h*(position.y+.49),0.);
+        vec3 up=cross(view,right);
+        return right*position.x*w*1.04+up*position.y*(1.03*h*up.y+1.04*w*view.y)+vec3(0.,.5*h,0.);
       }
       vec3 cardRight(vec3 eye) {
         return normalize(vec3(eye.z,0.,-eye.x)+vec3(.0001,0.,0.));
@@ -148,8 +155,14 @@ export function crownsMaterial(
         return;
       }
       vec3 offset, outward;
-      above=vec3(0.,0.,id);
+      kind=id;
       secondUV=vec2(0.);
+      obliqueAB=vec4(0.);
+      obliqueC=vec4(0.);
+      obliqueWeights=vec3(0.);
+      obliqueTiles=vec4(0.);
+      lastTile=vec2(0.);
+      bool tilted=false;
       if(spray) {
         vec2 radial=rotate*normal.xz;
         vec2 tangent=vec2(radial.y,-radial.x);
@@ -177,7 +190,7 @@ export function crownsMaterial(
           facing=abs(dot(radial,eye.xz)+(.13/.55)*w/h*eye.y)/dist;
         }
         vMapUv=crownUV(id,${sprayRow}.,vec2(u,uv.y),${crownHeight}.);
-        weights=vec3(1.,0.,0.);
+        weights=vec2(1.,0.);
         // Avoid blade-like streaks from vertical sprays viewed from
         // above. The overhead layer takes over as their footprint shrinks.
         float overhead=smoothstep(.54,.92,eye.y/dist);
@@ -189,25 +202,37 @@ export function crownsMaterial(
         // Squared direction cosines favour the nearest projection.
         // Equal weights at the seam keep both sides of a turn continuous.
         vec2 local=view.xz*rotate;
+        weights=local*local;
+        weights=weights.yx/max(.00001,weights.x+weights.y);
+        // Drop negligible (<4.5%) faces continuously so most fragments
+        // execute one or two atlas fetches.
+        weights=max(vec2(0.),weights-.045);
+        weights/=max(.00001,weights.x+weights.y);
+        // The line of sight, in the proportions of the photographs.
+        float girth=girths[int(id)];
+        vec3 seen=normalize(vec3(eye.xz*rotate*girth/w,(eye.y-.5*h)/h).xzy);
+        float overhead=smoothstep(.12,.29,seen.y);
+        tilted=overhead>0.;
+        offset=cardOffset(view,right,w,h,tilted);
+        vec2 side=uv;
+        if(tilted) {
+          side=.5+position.xy*vec2(1.04,1.03+1.04*w*view.y/max(.05*h,h*length(view.xz)));
+          vec3 at=vec3(offset.xz*rotate*girth/w,offset.y/h-.5).xzy;
+          vec2 a, b, c;
+          nearestViews(seen,a,b,c,obliqueWeights);
+          // One photograph should lead. Equal shares show three trees.
+          obliqueWeights=max(vec3(0.),obliqueWeights-.12);
+          obliqueWeights*=overhead/dot(obliqueWeights,vec3(1.));
+          obliqueAB=vec4(onPhotograph(a,at,seen,girth),onPhotograph(b,at,seen,girth));
+          obliqueC=vec4(onPhotograph(c,at,seen,girth),side);
+          obliqueTiles=vec4(obliqueTile(id,a),obliqueTile(id,b));
+          lastTile=obliqueTile(id,c);
+          weights*=1.-overhead;
+        }
+        vMapUv=crownUV(id,local.y>=0.?0.:${row * 2}.,side,${crownHeight}.);
+        secondUV=crownUV(id,local.x>=0.?${row}.:${row * 3}.,side,${crownHeight}.);
+        vec3 up=vec3(0.,1.,0.), screenUp=cross(view,right);
         float pitch=smoothstep(.54,.98,view.y);
-        weights=vec3(local.y*local.y,local.x*local.x,pitch*view.y*view.y);
-        weights/=max(.00001,dot(weights,vec3(1.)));
-        // Drop negligible (<4.5%) octahedral faces continuously so most fragments
-        // execute 1-2 atlas fetches instead of all 3.
-        weights=max(vec3(0.),weights-.045);
-        weights/=max(.00001,dot(weights,vec3(1.)));
-        vMapUv=crownUV(id,local.y>=0.?0.:${row * 2}.,uv,${crownHeight}.);
-        secondUV=crownUV(id,local.x>=0.?${row}.:${row * 3}.,uv,${crownHeight}.);
-        vec3 up;
-        offset=cardOffset(view,right,w,h,up);
-        // Project the overhead canopy around the upper forks. At an
-        // oblique angle the screen height exceeds the crown diameter;
-        // stretching the top image all the way down obscures the trunk.
-        vec2 axis=right.xz*rotate;
-        vec3 screenUp=cross(view,right);
-        float projected=clamp(dot(screenUp,up)*h/w,1.,1.75);
-        float along=(position.y-.15*(1.-pitch))*projected;
-        above.xy=vec2(.5)+axis*position.x+vec2(axis.y,-axis.x)*along;
         // Interpolate the unnormalised spruce surface, so the middle
         // faces the eye while the silhouette rolls around the trunk.
         if(id<8.) outward=view*.53+right*position.x*2.3+up*(.34+position.y*.56);
@@ -221,8 +246,8 @@ export function crownsMaterial(
         // Sprays are fixed to the trunk. Impostors also turn with the eye.
         vec3 priorCrown=offset;
         if (!spray) {
-          vec3 oldEye=taaEye-root, oldUp;
-          priorCrown=cardOffset(normalize(oldEye),cardRight(oldEye),w,h,oldUp);
+          vec3 oldEye=taaEye-root;
+          priorCrown=cardOffset(normalize(oldEye),cardRight(oldEye),w,h,tilted);
         }
         float oldDist=length(taaEye-root);
         priorCrown.xz+=spread(priorCrown,habit,h,oldDist);
@@ -258,7 +283,22 @@ export function crownsMaterial(
       )
     shader.fragmentShader =
       vars +
-      crownUV + crownSampling + 'uniform vec3 sun; uniform sampler2D crownRelief;\n' + leafNoise +
+      crownUV + obliqueUV + crownSampling + `
+      uniform vec3 sun;
+      uniform sampler2D crownRelief, obliqueColor, obliqueRelief;
+      // Add one photograph from above. Nothing lies outside its frame.
+      void addOblique(vec2 uv, vec2 tile, float weight, float share, inout vec4 color, inout vec4 surface, inout float covered) {
+        if(weight<=0.) return;
+        vec2 at=obliqueAt(tile,clamp(uv,0.,1.));
+        vec2 rim=abs(uv-.5);
+        if(max(rim.x,rim.y)>.5) return;
+        vec4 texel=crownLevel(obliqueColor,at,${coarsest}.);
+        color+=texel*weight;
+        if(share<=0.) return;
+        surface+=crownLevel(obliqueRelief,at,${coarsest}.)*share;
+        covered+=texel.a*share;
+      }
+      ` + leafNoise +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
         `
@@ -266,9 +306,15 @@ export function crownsMaterial(
       float covered=0.;
       // Shape comes from the nearest projections alone. A neighbour fades
       // in continuously once it carries a real share of the crown.
-      vec3 share=max(vec3(0.),weights-.3);
-      share/=max(.0001,dot(share,vec3(1.)));
-      if(weights.x>0.) {
+      float leading=max(max(weights.x,weights.y),max(obliqueWeights.x,max(obliqueWeights.y,obliqueWeights.z)));
+      vec2 share=max(vec2(0.),weights-.5*leading);
+      vec3 shareAbove=max(vec3(0.),obliqueWeights-.5*leading);
+      float shares=share.x+share.y+dot(shareAbove,vec3(1.));
+      share/=shares;
+      shareAbove/=shares;
+      // A tilted card reaches past both ends of the upright photographs.
+      bool framed=obliqueWeights==vec3(0.) || max(abs(obliqueC.z-.5),abs(obliqueC.w-.5))<=.5;
+      if(framed && weights.x>0.) {
         texel=crown(map,vMapUv);
         sampleColor+=texel*weights.x;
         if(share.x>0.) {
@@ -276,7 +322,7 @@ export function crownsMaterial(
           covered+=texel.a*share.x;
         }
       }
-      if(weights.y>0.) {
+      if(framed && weights.y>0.) {
         texel=crown(map,secondUV);
         sampleColor+=texel*weights.y;
         if(share.y>0.) {
@@ -284,24 +330,15 @@ export function crownsMaterial(
           covered+=texel.a*share.y;
         }
       }
-      if(weights.z>0.) {
-        vec2 top=vec2(above.x,1.-above.y);
-        vec2 rim=abs(top-.5);
-        float mask=1.-smoothstep(.46,.5,max(rim.x,rim.y));
-        vec2 uv=crownUV(above.z,${topRow}.,clamp(top,0.,1.),${crownWidth}.);
-        texel=crown(map,uv)*mask;
-        sampleColor+=texel*weights.z;
-        if(share.z>0.) {
-          surface+=crown(crownRelief,uv)*(share.z*mask);
-          covered+=texel.a*share.z;
-        }
-      }
+      addOblique(obliqueAB.xy,obliqueTiles.xy,obliqueWeights.x,shareAbove.x,sampleColor,surface,covered);
+      addOblique(obliqueAB.zw,obliqueTiles.zw,obliqueWeights.y,shareAbove.y,sampleColor,surface,covered);
+      addOblique(obliqueC.xy,lastTile,obliqueWeights.z,shareAbove.z,sampleColor,surface,covered);
       // Restore dense interior coverage across blended projections, then
       // sharpen alpha-to-coverage with screen-space derivatives and drive
       // LOD fades via cutoff erosion so partial MSAA coverage stays on a 1px edge.
       float baseCoverage=min(1.,sampleColor.a*(1.35-.35*sampleColor.a));
       float rawAlpha=clamp(baseCoverage+.50*baseCoverage*(1.-baseCoverage),0.,1.);
-      float isConifer=step(above.z,7.5);
+      float isConifer=step(kind,7.5);
       float baseCut=mix(.24,.34,isConifer);
       float cutoff=mix(baseCut,.94,1.-clamp(visibility,0.,1.));
       // Close to, one atlas texel spans several pixels and its filtered
@@ -584,7 +621,7 @@ export function branchMaterial(
           ),
         )
   }
-  return mat
+  return seat(mat, 'instanceMatrix[3].xyz')
 }
 
 export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, wind = new T.Vector3(), highDetail = false, renderer?: T.WebGLRenderer) {
@@ -595,7 +632,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
   // Tests build the stand without a GPU.
   const crowns = renderer
     ? bakeCrowns(renderer, models, detail.map, highDetail)
-    : { color: new T.Texture(), relief: new T.Texture() }
+    : { color: new T.Texture(), relief: new T.Texture(), oblique: { color: new T.Texture(), relief: new T.Texture() } }
   const cards = crownGeometry()
   const crownShade: T.IUniform<T.Texture | null> = { value: null }
   const far = crownsMaterial(crowns, time, previousTime, breeze, previousBreeze, crownShade)

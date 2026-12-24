@@ -37,34 +37,34 @@ it('gives simultaneous stations distinct winds, pressures and flight conditions'
 
 it('aligns reported visibility, windsock shear and barometric pressure with physics and altimeter', () => {
   const pass = corridors[2]
-  const w = sampleFront(1997, 3078, pass.x, pass.z, pass.y)
+  // The hour when the front has brought the cloud down over the pass.
+  let minute = 3000
+  while (sampleFront(1997, minute, pass.x, pass.z, pass.y).ceilingM > 0 && minute < 6000) minute += 10
+  const w = sampleFront(1997, minute + 40, pass.x, pass.z, pass.y)
   const air = new Atmosphere()
-  air.followFront(w.conditions, false, 0, w.altimeterInHg, w.drift)
+  air.followFront(w.conditions, false, 0, w.altimeterInHg)
+  Object.assign(air, { driftX: w.drift.x, driftZ: w.drift.z })
   const physVis = air.sample({ x: pass.x, y: pass.y + 2, z: pass.z }).visibility
   expect(w.visibilityM).toBeLessThan(150)
   expect(w.visibilityM).toBeCloseTo(physVis, 6)
 
-  // Spatial cloud-cell drift derives from (seed, minutes), so visibility matches across nonzero drift and reload.
+  // The report from a mountain strip uses the clouds that are really over it, wherever the wind took them.
   const bt = { x: 8700, z: -13200, y: 1100 }
-  for (const minute of [1887.0167, 2792]) {
-    const btw = sampleFront(1997, minute, bt.x, bt.z, bt.y)
-    air.followFront(btw.conditions, false, 0, btw.altimeterInHg, btw.drift)
+  for (const at of [1887.0167, 2792]) {
+    const btw = sampleFront(1997, at, bt.x, bt.z, bt.y)
+    air.followFront(btw.conditions, false, 0, btw.altimeterInHg)
     air.advance(30, { x: bt.x, y: bt.y + 2, z: bt.z, speed: 30 })
-    const beforeReload = air.sample({ x: bt.x, y: bt.y + 2, z: bt.z }).visibility
-    const fresh = new Atmosphere()
-    fresh.followFront(btw.conditions, false, 0, btw.altimeterInHg, btw.drift)
-    const afterReload = fresh.sample({ x: bt.x, y: bt.y + 2, z: bt.z }).visibility
-    expect(beforeReload).toBeCloseTo(btw.visibilityM, 6)
-    expect(afterReload).toBeCloseTo(beforeReload, 6)
+    const now = sampleFront(1997, at, bt.x, bt.z, bt.y, undefined, undefined, undefined, 0, { x: air.driftX, z: air.driftZ })
+    expect(air.sample({ x: bt.x, y: bt.y + 2, z: bt.z }).visibility).toBeCloseTo(now.visibilityM, 6)
   }
 
-  // Manual weather shares the same career drift source after elapsed flight time.
+  // Manual weather is reported and flown the same way.
   const manualAir = new Atmosphere()
   const ll = { x: -12000, z: 12000, y: 12 }
   manualAir.set('overcast', 0)
-  const manualObs = sampleFront(1997, 1920, ll.x, ll.z, ll.y, undefined, manualAir.conditions)
-  manualAir.syncDrift(manualObs.drift)
   manualAir.advance(100, { x: ll.x, y: ll.y + 2, z: ll.z, speed: 30 })
+  const manualObs = sampleFront(1997, 1920, ll.x, ll.z, ll.y, undefined, manualAir.conditions, undefined, 0,
+    { x: manualAir.driftX, z: manualAir.driftZ })
   expect(manualAir.sample({ x: ll.x, y: ll.y + 2, z: ll.z }).visibility).toBeCloseTo(manualObs.visibilityM, 6)
 
   const rain = sampleFront(1997, 1860, 0, -190, 8, undefined, presets.rain)

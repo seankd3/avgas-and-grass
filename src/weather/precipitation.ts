@@ -2,6 +2,8 @@ import * as T from 'three'
 import { weatherBlend } from './glass'
 import { random } from '../land'
 import type { Atmosphere } from './atmosphere'
+import { rainMapLib } from './rainMap'
+import { splashes } from './splashes'
 
 // Wrap a world-locked volume around the observer. Only the origin and
 // shutter displacement change on the CPU, even in a full snow squall.
@@ -24,10 +26,12 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
   const fallen = new T.Vector2()
   // The sky light the airframe sees. The world builder attaches it to the weather system.
   const incident = (weather as Atmosphere & { incident?: T.Color }).incident ?? new T.Color(1, 1, 1)
+  const land = { ...weather.shelters.uniforms, ...weather.landing }
   const material = new T.ShaderMaterial({
     ...weatherBlend,
     side: T.DoubleSide,
     uniforms: {
+      ...land,
       offset: { value: travel },
       relative: { value: velocity },
       seconds: { value: 0 },
@@ -48,6 +52,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
       varying vec2 xy;
       varying float opacity, vDepth;
       varying vec3 shade;
+      ${rainMapLib}
       void main(){
         const float span=${size}.;
         // Large drops fall faster than small ones and each wanders in the gusts,
@@ -77,7 +82,8 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
         xy=position.xy;
         vDepth=-eye.z;
         gl_Position=projectionMatrix*vec4(eye,1.);
-        if(eye.z>-.25 || opacity<=.001) gl_Position=vec4(2.,2.,2.,1.);
+        // Drops end on whatever they meet, and none are ever inside a room.
+        if(eye.z>-.25 || opacity<=.001 || wxBlocked(cameraPosition+p)>.5) gl_Position=vec4(2.,2.,2.,1.);
       }`,
     fragmentShader: `
       varying vec2 xy;
@@ -100,6 +106,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
   particles.frustumCulled = false
   particles.renderOrder = 6
   scene.add(particles)
+  const splash = splashes(scene, land, incident)
   const deferredScene = new T.Scene()
   const deferredMesh = new T.Mesh(geometry, material)
   deferredMesh.frustumCulled = false
@@ -109,9 +116,11 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
     active = false,
     deferred = false
   const update = (camera: T.Camera) => {
+    weather.shelters.update(camera.position)
     const { rain, snow } = weather.sample(camera.position)
     const amount = rain + snow
     active = amount > 0.002
+    splash(camera, weather.time, rain)
     particles.visible = active && !deferred
     const dt = last < 0 ? 0 : weather.time - last
     last = weather.time

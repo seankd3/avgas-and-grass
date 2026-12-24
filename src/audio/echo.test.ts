@@ -2,11 +2,14 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { offlineAudio, wav } from '../../tests/offline-audio'
-import { strips } from '../land'
+import { localPoint, strips } from '../land'
+import { hangarBay, hangarRoof } from '../places/hangar'
 import { country, echoDelay, Echoes, echoLevel, maxTaps, reach, reflectivity, snowHush, Survey, type Ear, type Land } from './echo'
 import { render as gunshot } from './firearms'
+import { Lightning, type Strike } from '../weather/lightning'
+import { thunder } from '../weather/thunder'
 import type { Mixer } from './mixer'
-import { decayTimes, hangarRoom, insideHangar, roomResponse, Surroundings, within, type Room } from './rooms'
+import { decayTimes, hangarRoom, depthInside, roomResponse, Surroundings, within, type Room } from './rooms'
 import { sends } from './space'
 
 vi.setConfig({ testTimeout: 120000 }) // renders are quick alone, slow on a crowded machine
@@ -213,13 +216,13 @@ describe('rooms', () => {
     expect(roomResponse(hangarRoom, rate).every((c) => c.every(Number.isFinite))).toBe(true)
   })
   it('come up gradually through the hangar door, and hold right up to the back wall', () => {
-    const s = strips[0], at = (across: number, along: number) => ({
-      x: s.x + (-36 + across) * s.cos - (186 + along) * s.sin, y: s.y + 1.7, z: s.z + (-36 + across) * s.sin + (186 + along) * s.cos,
+    const strip = strips[0], roof = hangarRoof(strip), at = (across: number, along: number) => ({
+      ...localPoint(strip, hangarBay.x + across, hangarBay.z + along), y: strip.y + 1.7,
     })
-    expect(insideHangar(at(12, 0))).toBe(0)
+    expect(depthInside(roof, at(12, 0))).toBe(0)
     let last = 0
     for (let x = 9.6; x > -9.4; x -= 0.05) {
-      const inside = insideHangar(at(x, 0))
+      const inside = depthInside(roof, at(x, 0))
       expect(inside - last).toBeGreaterThanOrEqual(0)
       expect(inside - last).toBeLessThan(0.03)
       last = inside
@@ -276,6 +279,16 @@ describe('offline listening', () => {
     expect(hangarDecay).toBeGreaterThan(1.8)
     expect(dies.tundra).toBeLessThan(0.7)
     expect(dies.snow).toBeLessThan(dies.cliff)
+  })
+  it('sends the storm\'s own thunder back off the wall', () => {
+    const s = stage(walled([turned(0, 200)])), storm = new Lightning(), play = thunder(storm), quiet = s.ctx.createGain()
+    s.run(0.6)
+    storm.onThunder!({ distance: 1500, power: 1 } as Strike)
+    play(quiet, 'open') // its own bus goes nowhere here, so only the echo is heard
+    s.run(5)
+    const wet = s.render(5)
+    expect(level(wet, 0.6, 1.7)).toBeLessThan(1e-9)
+    expect(level(wet, 1.8, 3)).toBeGreaterThan(0.002)
   })
   it('answers an engine, a bark and thunder through the same lines', () => {
     const wall = walled([turned(0, 70)])

@@ -303,28 +303,29 @@ it('shapes micro-terrain displacement per surface, keeps rock zero-mean, blends 
   expect(Math.abs(rockSum / 4000)).toBeLessThan(0.015 * rock.bump)
 
   // Crossing both Otter Bar's side edge and runway end on Standard tires at 4 m/s stays continuous and never unloads a main wheel.
+  const otter = strips[1]
   const sideCross = new Plane()
   sideCross.wheels = 'Standard'
-  sideCross.place(125.5, -2385.35, Math.PI / 2)
+  sideCross.place(otter.x + 15.5, otter.z + 84.65, Math.PI / 2)
   sideCross.vx = 4
   let minSideLoad = Infinity
   for (let i = 0; i < 160; i++) {
     sideCross.tick({ ...neutral, engine: 0, rpm: 0 })
-    if (sideCross.x >= 126.5 && sideCross.x <= 129.5) minSideLoad = Math.min(minSideLoad, sideCross.wheelContacts[0].load)
+    if (sideCross.x >= otter.x + 16.5 && sideCross.x <= otter.x + 19.5) minSideLoad = Math.min(minSideLoad, sideCross.wheelContacts[0].load)
   }
-  expect(sideCross.x).toBeGreaterThan(129.5)
+  expect(sideCross.x).toBeGreaterThan(otter.x + 19.5)
   expect(minSideLoad).toBeGreaterThan(1500)
 
   const endCross = new Plane()
   endCross.wheels = 'Standard'
-  endCross.place(111.936, -2267.5, Math.PI)
+  endCross.place(otter.x + 1.936, otter.z + 202.5, Math.PI)
   endCross.vz = 4
   let minEndLoad = Infinity
   for (let i = 0; i < 140; i++) {
     endCross.tick({ ...neutral, engine: 0, rpm: 0 })
-    if (endCross.z >= -2266.5 && endCross.z <= -2263.5) minEndLoad = Math.min(minEndLoad, endCross.wheelContacts[0].load)
+    if (endCross.z >= otter.z + 203.5 && endCross.z <= otter.z + 206.5) minEndLoad = Math.min(minEndLoad, endCross.wheelContacts[0].load)
   }
-  expect(endCross.z).toBeGreaterThan(-2263.5)
+  expect(endCross.z).toBeGreaterThan(otter.z + 206.5)
   expect(minEndLoad).toBeGreaterThan(1500)
 
   // Wet sand stays continuous across Split Tail's border (no sandDamp discontinuity).

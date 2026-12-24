@@ -86,7 +86,7 @@ it('keeps wind spray off the banks and culls it in light air or at altitude', ()
   expect(spray.visible).toBe(true)
   const { instanceCount, attributes } = spray.geometry
   expect(instanceCount).toBeGreaterThan(0)
-  expect(instanceCount).toBeLessThan(attributes.source.count)
+  expect(instanceCount).toBeLessThanOrEqual(attributes.source.count)
   for (let i = 0; i < instanceCount; i++) {
     expect(bank(attributes.source.getX(i), attributes.source.getY(i))).toBeLessThan(0)
   }

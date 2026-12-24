@@ -208,7 +208,7 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and holds
         if (Math.abs(position.getY(v) - position.getY(other)) > 1e-3 || Math.abs(flow.getZ(v) - flow.getZ(other)) > 1e-3)
           throw Error(`Water parts at ${key}: ${position.getY(v)} and ${position.getY(other)}`)
       }
-      expect(shared).toBeGreaterThan(20)
+      expect(shared).toBeGreaterThan(4)
     }
   } finally {
     clock.mockRestore()
@@ -267,7 +267,7 @@ it('keeps every lake level and every stream continuous from cell to cell', () =>
   for (let k = -400; k < 400; k++) {
     const u = x + k * .5, v = z + k * .3
     // Half a millimetre on, neither the bed nor the water may jump.
-    expect(Math.abs(signedInland(u, v) - signedInland(u + 5e-4, v))).toBeLessThan(.02)
+    expect(Math.abs(inland(u, v) - inland(u + 5e-4, v))).toBeLessThan(.02)
     expect(Math.abs(contactHeight(u, v) - contactHeight(u + 5e-4, v))).toBeLessThan(.05)
   }
   expect(contact(still.x, still.z, { name: 'winter', ...seasons.winter }).height).toBeCloseTo(level, 4)

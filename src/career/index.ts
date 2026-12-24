@@ -57,6 +57,7 @@ export interface CareerDeps {
   doorOpen?: () => boolean // the cabin door is open; always open when omitted (headless tests)
   season?: (name?: SeasonName, lowWater?: boolean) => Season
   fixedWeather?: () => Conditions | undefined
+  cloudDrift?: () => { x: number; z: number }
   weather?: () => Weather
   legs?: boolean // draw the pilot's legs under the kneeboard (default true)
   obstacles?: readonly { x: number; z: number }[] // trees and buildings, so search sites land in the open
@@ -145,6 +146,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     pad: (p: (typeof places)[number], n: number) => (p.home ? home.pad(n) : awayLayout(p).pad(n)),
     weather: deps.weather,
     fixedWeather: deps.fixedWeather,
+    cloudDrift: deps.cloudDrift,
     temperatureBias: () => deps.season?.().seasonalTempBiasC ?? 0,
   }
   let model = new Career(places, loaded.state, options)

@@ -77,9 +77,9 @@ export function streamStands(
   const waiting = new Set<number>()
   const ready = new Map<number, Float32Array>()
   if (worker) {
-    worker.onmessage = ({ data }: MessageEvent<{ id: number; data: Float32Array }>) => {
+    worker.onmessage = ({ data }: MessageEvent<{ id: number; data: Float32Array; failed?: boolean }>) => {
       waiting.delete(data.id)
-      if (!plots.has(data.id)) ready.set(data.id, data.data)
+      if (!data.failed && !plots.has(data.id)) ready.set(data.id, data.data)
     }
     worker.onerror = () => {
       worker?.terminate()

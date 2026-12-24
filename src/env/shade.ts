@@ -9,7 +9,19 @@ const pixels = 128
 const side = 8
 const width = pixels * side
 export const shadeSpan = plotSize * side
+/** Metres a texel covers. */
+const STEP = plotSize / pixels
 const wrap = (n: number) => n & (side - 1)
+
+/** An upright box on the ground: a building, or something the pilot has built. Turned by `yaw` about +Y if given. */
+export type Block = { readonly x: number; readonly z: number; readonly w: number; readonly d: number; readonly h: number; readonly yaw?: number }
+const blocks = new Map<string, readonly Block[]>()
+let revision = 0
+/** Have these boxes shade the ground along with the trees, in place of the last ones `from` the same source. */
+export function castShade(from: string, boxes: readonly Block[]) {
+  blocks.set(from, boxes)
+  revision++
+}
 
 // One rolling texture for authored and streamed trees. A plot owns the
 // receiving ground, including shadows cast across the border by its neighbours.
@@ -114,6 +126,51 @@ export function shadeField(
         }
       }
     }
+    // A box shades a texel if the way to the sun passes through it below its roof. Work about the
+    // box's own axes, where that is one interval of heights against each pair of walls.
+    const perMetreX = -shadow.x / shadow.y, perMetreZ = -shadow.z / shadow.y
+    function stampBlock({ x, z, w, d, h, yaw = 0 }: Block) {
+      const c = Math.cos(yaw), s = Math.sin(yaw)
+      const reach = Math.hypot(w, d) / 2 + 1.5 * STEP
+      const x0 = Math.max(0, Math.floor((Math.min(x, x + perMetreX * h) - reach - left) * scale))
+      const x1 = Math.min(pixels - 1, Math.ceil((Math.max(x, x + perMetreX * h) + reach - left) * scale))
+      const z0 = Math.max(0, Math.floor((Math.min(z, z + perMetreZ * h) - reach - top) * scale))
+      const z1 = Math.min(pixels - 1, Math.ceil((Math.max(z, z + perMetreZ * h) + reach - top) * scale))
+      const du = c * perMetreX - s * perMetreZ, dv = s * perMetreX + c * perMetreZ
+      for (let j = z0; j <= z1; j++)
+        for (let i = x0; i <= x1; i++) {
+          const dx = left + (i + 0.5) * STEP - x, dz = top + (j + 0.5) * STEP - z
+          const u = c * dx - s * dz, v = s * dx + c * dz
+          const k = 2 * (base + j * width + i)
+          // Soften over a texel: how far past each wall the nearest way through is.
+          let near = 0, far = h
+          for (const [p, dp, half] of [[u, du, w / 2 + STEP / 2], [v, dv, d / 2 + STEP / 2]]) {
+            if (Math.abs(dp) < 1e-6) {
+              if (Math.abs(p) > half) far = -1
+              continue
+            }
+            const a = (p - half) / dp, b = (p + half) / dp
+            near = Math.max(near, Math.min(a, b))
+            far = Math.min(far, Math.max(a, b))
+          }
+          const cover = Math.min(1, (far - near) * Math.max(Math.abs(du), Math.abs(dv), 1e-6) / STEP)
+          if (cover > 0) {
+            bytes[k] = Math.min(bytes[k], 255 - Math.round(217 * cover))
+            stamped = true
+          }
+          // Under its roof the sky is gone; close to a wall, half of it.
+          const out = Math.max(Math.abs(u) - w / 2, Math.abs(v) - d / 2)
+          if (out < STEP) {
+            bytes[k + 1] = Math.min(bytes[k + 1], out < 0 ? 38 : 38 + Math.round(180 * (out / STEP)))
+            stamped = true
+          }
+        }
+    }
+    for (const list of blocks.values())
+      for (const block of list) {
+        const far = Math.hypot(block.w, block.d) / 2 + block.h * Math.hypot(perMetreX, perMetreZ) + 2 * STEP
+        if (block.x + far > left && block.x - far < left + plotSize && block.z + far > top && block.z - far < top + plotSize) stampBlock(block)
+      }
     nearby(left + plotSize / 2, top + plotSize / 2, plotSize, stamp)
     const scratch: Crown = { x: 0, z: 0, h: 0, width: 0 }
     for (let a = i - 1; a <= i + 1; a++)
@@ -136,6 +193,7 @@ export function shadeField(
   }
 
   let last = Infinity,
+    baked = revision,
     cursor = 0,
     dirtyOuter = 0
   return {
@@ -145,6 +203,11 @@ export function shadeField(
       shadow.set(sunlight.x, Math.max(0.16, sunlight.y), sunlight.z).normalize()
       if (!(bakedSun.dot(shadow) >= 0.999)) {
         bakedSun.copy(shadow)
+        owners.clear()
+        cursor = 0
+      }
+      if (baked !== revision) {
+        baked = revision
         owners.clear()
         cursor = 0
       }

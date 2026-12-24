@@ -449,6 +449,23 @@ export function createMachines(plant?: Plant) {
       for (const m of live.values()) for (const tent of tentsOf(m)) roofs.push(tent)
       return roofs
     },
+    /** What shows on a build: the state of each damaged member and joint, the parts an electrical fault burnt, and the stoves that have burned. */
+    marks(id: string) {
+      const m = live.get(id)
+      if (!m) return
+      const { model, state } = m.rt
+      return {
+        structural: new Map([...m.damage].map(([where, d]) => [where, d.status])),
+        scorched: new Set(model.elements.flatMap((e, i) => (state.open[i] || state.welded[i] ? [e.part] : []))),
+        fired: new Set([...state.fuelKg].flatMap(([path, fuelKg]) =>
+          state.lit.get(path) || fuelKg < m.rt.compiled.byPath.get(path)!.spec.combustion!.fuelKg - 1e-3 ? [path] : [])),
+      }
+    },
+    /** The inside of each of a build's closed air spaces, in its own frame. */
+    rooms(id: string): { readonly min: Vec3; readonly max: Vec3 }[] {
+      const m = live.get(id)
+      return m ? m.rt.model.zones.flatMap((_, k) => envelopeBox(m, k) ?? []) : []
+    },
     builds: () => [...live.values()].map((m) => m.build),
     clear() {
       live.clear()

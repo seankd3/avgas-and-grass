@@ -68,7 +68,7 @@ const resolve = depth + bilateral + /* glsl */ `
     float z = distanceAt(sampleUV);
     // Contact shadows depend on the jittered coverage sample. Applying
     // them after accumulation makes a static canopy flash at frame rate.
-    float light = 1. - obscurance(sampleUV,z);
+    float light = 1. - obscurance(sampleUV,z) * shaded(current.x);
     current *= light;
     mean *= light;
     sigma *= light;
@@ -80,6 +80,23 @@ const resolve = depth + bilateral + /* glsl */ `
     vec2 uv = data.z>0. ? vUv+data.xy : .5+.5*last.xy/max(last.w,.001);
     float expected = data.z>0. ? data.z : last.w;
     bool foliage = data.w<0.;
+    // Along a moving edge the picture belongs partly to the nearer thing, so its history lies where
+    // that thing was. Follow the nearest of the corners, and still judge what is found there by
+    // this pixel's own depth. Leaves keep their own motion: following the nearest one smears them.
+    if (!foliage) {
+      vec2 nearUV = sampleUV;
+      float nearZ = z;
+      for (int i=0;i<4;i++) {
+        vec2 tap = sampleUV + (vec2(i&1,i>>1)*2.-1.)*texel;
+        float tapZ = distanceAt(tap);
+        if (tapZ < nearZ) { nearZ = tapZ; nearUV = tap; }
+      }
+      if (nearZ < .98*z) {
+        vec4 lead = texture2D(motionData,nearUV);
+        vec4 was = toPrevious * vec4((2.*vUv-1.)*nearZ, nearZ, 1.);
+        if (lead.w>=0.) uv = lead.z>0. ? vUv+lead.xy : .5+.5*was.xy/max(was.w,.001);
+      }
+    }
     float mask = clamp(foliage ? -data.w : data.z>0. ? data.w : -data.z,0.,1.);
     gl_FragColor = vec4(max(rgb(current),vec3(0.)),foliage ? -z : z);
     if (!valid || expected<=0. || any(greaterThanEqual(abs(uv-.5),vec2(.5)))) return;
@@ -134,7 +151,7 @@ export const sharpen = /* glsl */ `
   }`
 
 export function temporal(renderer: T.WebGLRenderer, world: T.WebGLRenderTarget, texel: T.Vector2,
-  clipPlanes: T.Vector2, contact: T.Texture, contactRange: T.IUniform<number>) {
+  clipPlanes: T.Vector2, contact: T.Texture, contactRange: T.IUniform<number>, sunlit: T.IUniform<number>) {
   const motion = world.textures[1]
   motion.format = T.RGBAFormat
   motion.type = T.HalfFloatType
@@ -151,7 +168,7 @@ export function temporal(renderer: T.WebGLRenderer, world: T.WebGLRenderTarget, 
     vertexShader: fullscreen, fragmentShader: resolve, depthTest: false, depthWrite: false, toneMapped: false,
     uniforms: {
       ...shared, texel: { value: texel }, clipPlanes: { value: clipPlanes },
-      contact: { value: contact }, contactRange,
+      contact: { value: contact }, contactRange, sunlit,
       sceneDepth: { value: world.depthTexture }, source: { value: world.texture }, motionData: { value: motion },
       toPrevious: { value: toPrevious }, valid: { value: false }, history: { value: read.texture },
     },

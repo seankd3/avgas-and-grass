@@ -3,12 +3,20 @@
 export const bloom = /* glsl */ `
   uniform sampler2D source;
   varying vec2 vUv;
+  #ifdef PREFILTER
+    uniform sampler2D flames;
+    uniform float burning;
+  #endif
   vec3 light(vec2 uv) {
     vec3 c = texture2D(source, uv).rgb;
     #ifdef PREFILTER
       // One invalid sample survives min() below as full white and blooms into a
       // floating glow. Drop it here, whichever material produced it.
       if (any(isnan(c)) || any(isinf(c))) return vec3(0.);
+      if (burning > .5) {
+        vec4 fire = texture2D(flames, uv);
+        c = c * (1. - fire.a) + fire.rgb;
+      }
       float y = dot(c, vec3(.2126,.7152,.0722));
       float soft = clamp(y - .65, 0., .7);
       c *= max(y - 1., soft * soft / 1.4) / max(.001, y);

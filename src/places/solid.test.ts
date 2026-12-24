@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { collisions, obstacleCollider } from '../collision'
-import { covers, overlap, solid, corners } from './solid'
+import { sides, covers, overlap, solid, corners } from './solid'
 import { Yard } from './yard'
 
 const yard = (degrees: number) => {
@@ -63,4 +63,18 @@ it('tells turned outlines apart where their bounds cross', () => {
   expect(covers(a, -6, 6)).toBe(true)
   expect(covers(a, 6, 6)).toBe(false)
   expect(covers(a, 1.1, 1.1, 1)).toBe(true)
+})
+
+it('turns the same way for readers that spin about the vertical axis', () => {
+  const house = solid(10, 0, 20, 20, 3, 4, 0.6)
+  const { w, d, yaw = 0 } = sides(house) as typeof house & { yaw?: number }
+  for (const c of corners(house)) {
+    // The way src/env/shade.ts finds its way into a box's own axes.
+    const dx = c.x - house.x, dz = c.z - house.z
+    const u = Math.cos(yaw) * dx - Math.sin(yaw) * dz, v = Math.sin(yaw) * dx + Math.cos(yaw) * dz
+    expect(Math.abs(u)).toBeCloseTo(w / 2, 9)
+    expect(Math.abs(v)).toBeCloseTo(d / 2, 9)
+  }
+  const square = solid(0, 0, 0, 4, 3, 6)
+  expect(sides(square)).toBe(square)
 })

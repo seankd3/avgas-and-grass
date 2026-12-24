@@ -1,10 +1,12 @@
 import * as T from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import type { VolumetricClouds } from '../../weather/volumetric'
+import { fires } from '../../fx/flame'
 import { fullscreen } from '../upscale'
 import { bloom } from './bloom'
 import { temporal } from './temporal'
 import { cameraImage } from './camera'
+import { easu, rcas, SHARPNESS } from './fsr'
 import { occlusion, visibility } from './occlusion'
 
 export const postQuality = {
@@ -28,10 +30,12 @@ export function deckRecovery(sky: Pick<VolumetricClouds, 'deck' | 'solarElevatio
 // four bytes per sample, including highlights above display white.
 const hdr = { format: T.RGBFormat, type: T.UnsignedInt101111Type } as const
 
-export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion: boolean, taau = false) {
+export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion: boolean, taau = false, fsr = false) {
   const preset = postQuality[tier]
   if (!preset || !renderer.extensions.get('EXT_color_buffer_float')) return
   const { spread, samples: desiredSamples } = preset
+  // The temporal path has its own reconstruction.
+  const once = fsr && !taau
   let samples = 0
   if (!taau) {
     const gl = renderer.getContext() as WebGL2RenderingContext
@@ -63,9 +67,11 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
   let lastCockpit: boolean | undefined
   const shared = {
     contactRange: { value: 130 },
+    /** What a white surface facing the sun gives back. */
+    sunlit: { value: 1 },
     sceneDepth: { value: world.depthTexture }, texel: { value: texel }, clipPlanes: { value: clipPlanes },
   }
-  const history = taau ? temporal(renderer, world, texel, clipPlanes, contact.texture, shared.contactRange) : undefined
+  const history = taau ? temporal(renderer, world, texel, clipPlanes, contact.texture, shared.contactRange, shared.sunlit) : undefined
   const screen = { vertexShader: fullscreen, depthTest: false, depthWrite: false, toneMapped: false }
   const ao = new T.ShaderMaterial({
     ...screen, fragmentShader: occlusion, defines: { TAPS: preset.taps },
@@ -77,16 +83,22 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
   const blur = new T.ShaderMaterial({
     ...screen, fragmentShader: bloom, uniforms: { source: { value: close.texture } },
   })
+  // Flames are drawn over the resolved world, and bloom with it.
+  const flames = { flames: { value: null as T.Texture | null }, burning: { value: 0 } }
+  Object.assign(bright.uniforms, flames)
+  fires.marching = true
   const wxSlabRel = new T.Vector2(), wxViewY = new T.Vector3()
   const finish = new T.ShaderMaterial({
-    ...screen, toneMapped: true, fragmentShader: cameraImage(taau),
+    ...screen, toneMapped: true, fragmentShader: cameraImage(taau, once),
     defines: { CAMERA_HDR: 1, MOTION: motion },
     uniforms: {
-      ...shared, ...history?.shared, frame: { value: world.texture }, contact: { value: contact.texture },
+      ...shared, ...history?.shared, ...flames, frame: { value: world.texture }, contact: { value: contact.texture },
       closeBloom: { value: close.texture }, wideBloom: { value: wide.texture },
       sharpness: { value: 0 }, sunUV: { value: sunUV }, aspect: { value: 1 },
       previousClip: { value: previousClip },
       shadeRecovery: { value: 0 },
+      // Read by three.js itself unless the picture goes to the upscaler.
+      toneMappingExposure: { value: 1 },
       wxSnow: { value: 0 },
       wxSkyCloud: { value: null as T.Texture | null },
       wxSceneCloud: { value: null as T.Texture | null },
@@ -96,6 +108,11 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       wxViewY: { value: wxViewY },
     },
   })
+  const display = once ? { depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter } as const : undefined
+  const composed = display && new T.WebGLRenderTarget(1, 1, display), enlarged = display && new T.WebGLRenderTarget(1, 1, display)
+  const enlarge = once ? new T.ShaderMaterial({ ...screen, fragmentShader: easu, uniforms: { frame: { value: composed!.texture } } }) : undefined
+  const sharpen = once ? new T.ShaderMaterial({ ...screen, fragmentShader: rcas, uniforms: { frame: { value: null as T.Texture | null }, sharpness: { value: SHARPNESS } } }) : undefined
+  const native = new T.Vector2()
   const quad = new FullScreenQuad()
   function pass(material: T.ShaderMaterial, target: T.WebGLRenderTarget | null) {
     quad.material = material
@@ -109,6 +126,14 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
     close.setSize(Math.ceil(width / 4), Math.ceil(height / 4))
     wide.setSize(Math.ceil(width / spread), Math.ceil(height / spread))
     texel.set(1 / width, 1 / height)
+    if (composed && enlarged) {
+      composed.setSize(width, height)
+      renderer.getDrawingBufferSize(native)
+      // Nothing to enlarge at full size: sharpen the picture as it is.
+      const larger = native.x > width || native.y > height
+      if (larger) enlarged.setSize(native.x, native.y)
+      sharpen!.uniforms.frame.value = (larger ? enlarged : composed).texture
+    }
     finish.uniforms.aspect.value = width / height
     finish.uniforms.sharpness.value = .28 + .18 * T.MathUtils.clamp(2 * (1 - scale), 0, 1)
     lastCockpit = undefined
@@ -123,6 +148,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
   ) {
     shared.contactRange.value = Math.min(130, (visibility.get(camera) ?? Infinity) * .4)
     clipPlanes.set(camera.near, camera.far)
+    shared.sunlit.value = Math.max(0.15, intensity / Math.PI)
     const p = camera.projectionMatrix.elements
     frustum.set(2 / p[0], 2 / p[5], (p[8] - 1) / p[0], (p[9] - 1) / p[5])
     if (history) {
@@ -180,12 +206,20 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
     try {
       onPass?.('postAo')
       pass(ao, contact)
+      const fire = fires.march(renderer, camera, world.depthTexture!, world.width, world.height)
+      flames.flames.value = fire
+      flames.burning.value = fire ? 1 : 0
       onPass?.('postBloom')
       pass(bright, close)
       pass(blur, wide)
       if (history) finish.uniforms.frame.value = history.accumulate(camera, cockpit, pass)
       onPass?.('postFinish')
-      pass(finish, null)
+      if (composed && enlarged) {
+        finish.uniforms.toneMappingExposure.value = renderer.toneMappingExposure
+        pass(finish, composed)
+        if (sharpen!.uniforms.frame.value === enlarged.texture) pass(enlarge!, enlarged)
+        pass(sharpen!, null)
+      } else pass(finish, null)
     } finally {
       renderer.autoClear = prevClear
     }
@@ -201,20 +235,23 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
         [ao, contact],
         [bright, close],
         [blur, wide],
-        [finish, null],
+        [finish, composed ?? null],
+        ...(once ? [[enlarge!, enlarged!], [sharpen!, null]] as const : []),
       ] as const) {
         mesh.material = mat
         renderer.setRenderTarget(target)
         await renderer.compileAsync(mesh, ortho)
       }
+      await fires.warm(renderer)
     } finally {
       renderer.setRenderTarget(prevTarget)
       plane.dispose()
     }
   }
   function dispose() {
+    fires.marching = false
     history?.dispose()
-    for (const resource of [world, contact, close, wide, ao, bright, blur, finish, quad]) resource.dispose()
+    for (const resource of [world, contact, close, wide, ao, bright, blur, finish, composed, enlarged, enlarge, sharpen, quad]) resource?.dispose()
   }
   return { world, history, resize, render, precompile, dispose }
 }

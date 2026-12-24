@@ -9,7 +9,7 @@ import { clearFootprint, dryVertex } from './alpine/footprint'
 import { dryPlant } from './flora/clearance'
 import { groundModels } from './boughs'
 import { capacity, groundPlots } from './flora/cover'
-import { shadeField } from './shade'
+import { castShade, shadeField, shadeSpan } from './shade'
 import { sunlight } from './weather'
 import { plotSize } from './stands'
 import { groundBatch, type MicroPiece } from './groundBatch'
@@ -61,6 +61,36 @@ it('keeps overhead shelter stationary as beams turn, combines crowns and release
     expect(visibility(0)).toBe(255)
   } finally {
     sunlight.copy(sun)
+    field.texture.dispose()
+  }
+})
+
+it('casts a building’s shadow down-sun, darkens the ground under it, and follows a change', () => {
+  const saved = sunlight.clone(), field = shadeField(() => {}, () => [])
+  const { data, width } = field.texture.image, step = shadeSpan / width
+  const at = (x: number, z: number) => [0, 1].map((c) => data![2 * (Math.floor(z / step) * width + Math.floor(x / step)) + c])
+  const eye = new T.Vector3()
+  try {
+    // Ten degrees up in the west: a 5 m wall throws its shadow about 28 m east.
+    sunlight.set(-Math.cos(0.1745), Math.sin(0.1745), 0).normalize()
+    castShade('test', [{ x: 40, z: 60, w: 8, d: 12, h: 5 }])
+    field.update(eye)
+    expect(at(65, 60)[0]).toBeLessThan(80)
+    expect(at(80, 60)[0]).toBe(255)
+    expect(at(30, 60)[0]).toBe(255)
+    expect(at(65, 72)[0]).toBe(255)
+    expect(at(40, 60)[1]).toBeLessThan(60)
+    expect(at(65, 60)[1]).toBe(255)
+    // Turned a quarter, its long side faces the sun no more.
+    castShade('test', [{ x: 40, z: 60, w: 12, d: 8, h: 5, yaw: Math.PI / 2 }])
+    field.update(eye)
+    expect(at(65, 65)[0]).toBeLessThan(80)
+    castShade('test', [])
+    field.update(eye)
+    expect(at(65, 60)).toEqual([255, 255])
+  } finally {
+    castShade('test', [])
+    sunlight.copy(saved)
     field.texture.dispose()
   }
 })

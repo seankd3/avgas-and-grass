@@ -16,6 +16,11 @@ export function solid(x: number, y: number, z: number, w: number, h: number, d: 
   return { x, y, z, w: w * a + d * b, h, d: d * a + w * b, turned: { w, d, heading } }
 }
 
+/** The true sides of a box, for readers that turn it by `yaw` about +Y, against the compass. */
+export function sides<O extends Solid>(o: O) {
+  return o.turned ? { ...o, w: o.turned.w, d: o.turned.d, yaw: -o.turned.heading } : o
+}
+
 /** The four corners seen from above, in order around the box. */
 export function corners(o: Pick<Solid, 'x' | 'z' | 'w' | 'd' | 'turned'>, pad = 0): Point[] {
   const { w, d, heading } = o.turned ?? { w: o.w, d: o.d, heading: 0 }

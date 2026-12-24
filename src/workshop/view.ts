@@ -8,7 +8,7 @@ import * as E from '../engineering'
 import { part } from './parts'
 import { mesh } from './machining'
 import { hardware } from './hardware'
-import { clearMeshes, WorkshopMaterials } from './materials'
+import { clearMeshes, WorkshopMaterials, shaped } from './materials'
 import type { Trial } from './trial'
 import type { Dock } from './dock'
 
@@ -287,7 +287,7 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
     ghost = new T.Group()
     const c = E.compileAssembly({ name: '', nodes: [{ ...node, pose: E.identityPose() }], connections: [], ports: [] })
     for (const p of c.parts) {
-      const g = part(p.spec, materials.palette())
+      const g = shaped(part(p.spec, materials.palette()))
       setPose(g, p.pose)
       ghost.add(g)
     }
@@ -530,7 +530,7 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
     }
     for (const p of c.parts) {
       const id = p.path.split('/')[0],
-        g = part(p.spec, materials.palette(), splitRims.has(p.path))
+        g = shaped(part(p.spec, materials.palette(), splitRims.has(p.path)))
       const pose = run ? p.pose : E.composePose(E.invertPose(a.nodes.find((n) => n.id === id)!.pose), p.pose)
       g.position.fromArray(pose.position)
       g.quaternion.fromArray(pose.quaternion)

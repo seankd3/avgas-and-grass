@@ -3,6 +3,7 @@
 // handler here shows the passengers; freight is carried on foot (src/player) from cargoMesh.
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { fires, steadyFire } from '../fx/flame'
 import { bake, mesh, rod } from '../shapes'
 import { barrel, enamel, lid, turned } from '../places/hardware'
 import { tag } from './paper'
@@ -373,7 +374,7 @@ export function site(scene: T.Scene, job: Job, altitude: Altitude) {
   g.position.set(s.x, Math.max(0, altitude(s.x, s.z)), s.z)
   scene.add(g)
   const people: T.Object3D[] = []
-  let puff: ((dt: number) => void) | undefined
+  let puff: ((dt: number) => void) | undefined, fire: ReturnType<typeof fires.add> | undefined
   if (s.what === 'hunters') {
     const tarp = new T.Mesh(new T.PlaneGeometry(3.6, 2.8), paint(0xff5a12, 0.8, 0.25))
     tarp.rotation.x = -Math.PI / 2
@@ -385,7 +386,7 @@ export function site(scene: T.Scene, job: Job, altitude: Altitude) {
     tent.castShadow = true
     g.add(tent)
     for (let i = 0; i < 5; i++) cylinder(g, paint(0x4a3826, 0.9), Math.cos(i) * 0.3, 0.08, Math.sin(i) * 0.3, 0.05, 0.7).rotation.z = 1.3
-    glow(g, 0xff8a2a, 0, 0.25, 0, 1.4)
+    fire = fires.add('camp', g.position.clone().setY(g.position.y + 0.05))
     puff = smoke(g, 0, 0.6, 0, 1.6)
     for (let i = 0; i < 2; i++) {
       const f = figure(mix(job.id, i), i === 0)
@@ -418,6 +419,7 @@ export function site(scene: T.Scene, job: Job, altitude: Altitude) {
       for (const p of people) p.visible = false
     },
     dispose() {
+      fire?.remove()
       release(g)
     },
   }
@@ -486,6 +488,7 @@ export function flares(scene: T.Scene, p: Place, altitude: Altitude) {
     g.add(lights)
     return lights
   })
+  const flames: ReturnType<typeof fires.add>[] = []
   let index = 0
   for (const side of [-1, 1])
     for (let i = 0; i <= 6; i++) {
@@ -494,8 +497,7 @@ export function flares(scene: T.Scene, p: Place, altitude: Altitude) {
       const y = Math.max(0, altitude(x, z))
       for (const light of lamps) light.setMatrixAt(index, new T.Matrix4().makeTranslation(x, y, z))
       index++
-      glow(g, 0xff9a3a, x, y + 0.32, z, 2.6)
-      glow(g, 0xffd27a, x, y + 0.28, z, 0.7)
+      flames.push(fires.add('pot', new T.Vector3(x, y + 0.17, z), { state: steadyFire(0.35) }))
     }
   for (const end of [-1, 1]) {
     const { x, z } = beside(p, -p.width / 2 - 8, end * (p.length / 2 + 6))
@@ -508,7 +510,13 @@ export function flares(scene: T.Scene, p: Place, altitude: Altitude) {
     block(truck, paint(0x222a2e, 0.5), 0, 1.6, 0.5, 1.8, 0.7, 1.7)
     for (const s of [-0.65, 0.65]) glow(truck, 0xfff3d2, s, 0.95, -2.55, 3.2)
   }
-  return { update() {}, dispose: () => release(g) }
+  return {
+    update() {},
+    dispose() {
+      for (const f of flames) f.remove()
+      release(g)
+    },
+  }
 }
 
 // A fish camp on the bar: wall tent, drying racks red with salmon, a skiff, a smoky fire.
@@ -534,8 +542,14 @@ export function camp(scene: T.Scene, p: Place, altitude: Altitude) {
   kid.position.set(2, 0, 3)
   g.add(kid)
   const puff = smoke(g, 1, 0.4, -4, 1.2)
-  glow(g, 0xff8a2a, 1, 0.2, -4, 1.2)
-  return { update: (dt: number) => puff(dt), dispose: () => release(g) }
+  const fire = fires.add('camp', g.localToWorld(new T.Vector3(1, 0.05, -4)), { state: steadyFire(0.7) })
+  return {
+    update: (dt: number) => puff(dt),
+    dispose() {
+      fire.remove()
+      release(g)
+    },
+  }
 }
 
 // A stand or a loose load has its own lifetime, independent of the yard atlas.

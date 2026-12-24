@@ -4,6 +4,7 @@ import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
 import { createQualityGovernor } from './render/qualityGovernor'
 import { temporalAA } from './render/post/surface'
+import { fsrUpscale } from './render/post/fsr'
 import type { PostQuality } from './render/post'
 import { createGpuTimer, createPerfTelemetry } from './render/telemetry'
 import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
@@ -16,6 +17,10 @@ import { createTapes, type TapeFrame } from './cockpit/tape'
 import { landscape } from './world'
 import { loadPlants } from './env/flora/atlas'
 import { createDog } from './dog'
+import { rooms } from './render/rooms'
+import { castShade } from './env/shade'
+import { sides } from './places/solid'
+import { fires } from './fx/flame'
 import { createWildlife, type Env as WildlifeEnv } from './wildlife'
 import { collisions, standing } from './collision'
 import { walkMap } from './wildlife/paths'
@@ -147,7 +152,7 @@ const pipeline = createPipeline(
   scene,
   aircraftModel.root,
   world.weather.sun,
-  { ...activeQuality, temporal: temporalAA },
+  { ...activeQuality, temporal: temporalAA, fsr: fsrUpscale },
   world.prepareReflection,
   world.clouds,
 )
@@ -386,6 +391,8 @@ const onFoot = await walkAround({
   freight: career.freight,
 })
 pipeline.setViewModel(onFoot.viewRig)
+rooms.lightAll(onFoot.viewRig)
+rooms.lightAll(dog.mesh)
 // Shots on foot reach the animals: each pellet is tested against them, hits are reported back,
 // and the report of the gun startles nearby wildlife even on a warning shot.
 onFoot.addTarget(wildlife.target)
@@ -413,6 +420,8 @@ const outfit = {
     }
   },
 }
+// The settlements' walls shade the ground beyond the live shadow map. Trees have their own stamp there.
+castShade('places', world.obstacles.filter((o) => o.h > 1.8 && !(o.w === o.d && o.w < 4.5 && o.h > 4)).map(sides))
 const field = createField({
   outfit,
   shopAudio: () => {
@@ -440,7 +449,10 @@ const field = createField({
   feet: () => onFoot.feet(),
   yaw: () => onFoot.yaw(),
   solids: (list) => (onFoot.solids(list), solids.setParts(list)),
-  built: (list) => (collision as { setBuilt?: (l: typeof list) => void }).setBuilt?.(list),
+  built: (list) => {
+    ;(collision as { setBuilt?: (l: typeof list) => void }).setBuilt?.(list)
+    castShade('builds', list.map(sides))
+  },
   stakes: (list) => nav.stakes(list),
   // Standing trees: the forest's stems are obstacles, as are the streamed stands near the camera.
   timber: (x, z, r) => {
@@ -2015,6 +2027,8 @@ function frame(now: number) {
   // The local shadow map covers only 36 m either side of its focus.
   // Take it with the pilot when the parked Cub is left behind.
   world.update(camera, mode === 'walk' ? camera.position : aircraftModel.root.position)
+  rooms.follow(scene, world.weather.sun, world.weather.incident)
+  fires.update(scene, modal ? 0 : dt, camera.position, world.weather.incident.g, world.weather.conditions)
   // The Super Cub's sound: engine, prop, wind, gear and stall warning, panned with the pilot's head.
   audioState.power = p.throttle
   audioState.speed = p.speed
@@ -2364,6 +2378,7 @@ if (live && import.meta.hot) {
     cancelAnimationFrame(raf)
     live.radio.detach()
     pipeline.dispose()
+    fires.dispose()
     gpuTimer.dispose()
     perfTelemetry.dispose()
     nav.root.removeFromParent()

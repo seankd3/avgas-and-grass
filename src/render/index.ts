@@ -2,6 +2,7 @@ import * as T from 'three'
 import { altitude, smooth } from '../land'
 import type { VolumetricClouds } from '../weather/volumetric'
 import { createPost, type PostQuality } from './post'
+import { screen } from './detail'
 import { reflectLayer } from './reflection'
 import { reconstruction } from './upscale'
 import { casterLayer, configureShadow, snapSun } from './shadows'
@@ -21,6 +22,8 @@ const shadowLayer = 4
 
 export type QualitySettings = {
   readonly temporal?: boolean
+  /** Finish the picture once at world size, then enlarge and sharpen it (post/fsr.ts). */
+  readonly fsr?: boolean
   readonly post: PostQuality
   readonly world: number
   readonly cockpit: number
@@ -106,12 +109,12 @@ export function createPipeline(
     post?.dispose()
     post = undefined
     if (currentScale) {
-      post = createPost(renderer, tier, motion, settings.temporal)
+      post = createPost(renderer, tier, motion, settings.temporal, settings.fsr)
       resize(currentScale)
     }
   }
   function resize(scale: number) {
-    if (!currentScale) post = createPost(renderer, tier, motion, settings.temporal)
+    if (!currentScale) post = createPost(renderer, tier, motion, settings.temporal, settings.fsr)
     currentScale = scale
     renderer.getDrawingBufferSize(buffer)
     const width = Math.max(1, Math.round(buffer.x * scale))
@@ -179,6 +182,7 @@ export function createPipeline(
     cockpit: boolean,
     onPhase?: (name: 'reflection' | 'world' | 'postAo' | 'postBloom' | 'postFinish' | 'cockpit') => void,
   ) {
+    screen.pixelsPerMetre = (camera.projectionMatrix.elements[5] * worldInfo().height) / 2
     direction.subVectors(sun.position, sun.target.position).normalize()
     snapSun(sun, direction, texel)
     const { x, y, z } = aircraft.position

@@ -5,8 +5,9 @@ import { weather } from '../../env/weather'
 import { crownsMaterial } from '../../env/forest'
 import { velocity } from './velocity'
 import { deckRecovery } from './index'
+import { compile, hasCompiler } from '../shaderTest'
 
-function setup(hdr = true, temporal = false) {
+function setup(hdr = true, temporal = false, fsr = false) {
   const scene = new T.Scene(), aircraft = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
   scene.add(aircraft, sun, sun.target)
   sun.position.set(0, 0, -115)
@@ -28,7 +29,7 @@ function setup(hdr = true, temporal = false) {
       draws.push({ target: bound, shader: object instanceof T.Mesh ? object.material : undefined })
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, aircraft, sun, { ...defaultQuality, temporal })
+  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, aircraft, sun, { ...defaultQuality, temporal, fsr })
   pipeline.resize(1)
   return { pipeline, draws, camera, renderer, projections, sun }
 }
@@ -236,4 +237,28 @@ it('recovers daytime shade below a rain deck without lifting night or clear air'
   system.set('clear', 0)
   system.update(camera)
   expect(deckRecovery(sky, 2)).toBe(0)
+})
+
+it('finishes once at world size, enlarges and sharpens, and skips the enlarging at full size', () => {
+  const { pipeline, draws, camera } = setup(true, false, true)
+  const passes = (scale: number) => {
+    pipeline.resize(scale)
+    draws.length = 0
+    pipeline.render(camera, true)
+    return draws.slice(4, -1).map((d) => (d.target ? [d.target.width, d.target.height] : null))
+  }
+  expect(passes(0.5)).toEqual([[865, 541], [1729, 1081], null])
+  expect(passes(1)).toEqual([[1729, 1081], null])
+  pipeline.dispose()
+})
+
+it.skipIf(!hasCompiler)('follows the nearest surface at an edge, but never through foliage', () => {
+  const { pipeline, draws, camera } = setup(true, true)
+  pipeline.render(camera, false)
+  const resolve = draws[4].shader!.fragmentShader
+  expect(compile(resolve, 'frag')).toBe('')
+  expect(resolve).toMatch(/if \(!foliage\) \{[^]*distanceAt\(tap\)[^]*lead.w>=0./)
+  // What is found there is still judged by this pixel's own depth, worked out before the search.
+  expect(resolve.indexOf('float expected')).toBeLessThan(resolve.indexOf('nearUV'))
+  pipeline.dispose()
 })

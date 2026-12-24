@@ -64,6 +64,10 @@ export const occlusion = depth + /* glsl */ `
 // with no matching half-resolution tap should receive no occlusion.
 export const bilateral = /* glsl */ `
   uniform sampler2D contact;
+  uniform float sunlit;
+  // Contact shade is light missing from the sky, and the sun's own beam is not dimmed by it. The
+  // picture does not say which lit a pixel, so take the brightest against the sun as sunlit.
+  float shaded(float y) { return 1. - .75 * smoothstep(.15, .55, y / sunlit); }
   vec2 weightAO(vec2 uv, float z, float w) {
     vec2 sampleAO = textureLod(contact, uv, 0.).rg;
     float dz = (sampleAO.g - z) / (.035 + .012 * z);

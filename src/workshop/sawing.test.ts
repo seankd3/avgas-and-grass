@@ -48,8 +48,7 @@ describe('sawing', () => {
   it('leaves the part alone when the cut cannot be made', () => {
     const { a, node } = one(tube)
     const was = E.serializeAssembly(a)
-    for (const [mm, deg] of [[0, 0], [1000, 0], [1200, 0], [NaN, 0], [990, 45], [500, 0], [700, 80]] as const) expect(() => saw(a, node, mm, deg)).toThrow()
-    expect(() => saw(a, node, 500)).toThrow(/run through hole-3/)
+    for (const [mm, deg] of [[0, 0], [1000, 0], [1200, 0], [NaN, 0], [990, 45], [700, 80]] as const) expect(() => saw(a, node, mm, deg)).toThrow()
     const b = one(board)
     expect(() => notch(b.a, b.node, 0, 60, 45, 'top')).toThrow(/hole-2/)
     expect(() => notch(b.a, b.node, 200, 60, 89, 'top')).toThrow(/5 mm/)
@@ -57,11 +56,15 @@ describe('sawing', () => {
     expect(E.serializeAssembly(a)).toBe(was)
     expect(only(a).part).toBe(tube)
   })
-  it('refuses to saw off a hole that holds a bolt', () => {
+  it('saws across a mark nobody drilled, but not through or past a hole that holds a bolt', () => {
+    const loose = one(tube)
+    expect(Object.keys(holes(saw(loose.a, loose.node, 500)))).toEqual(['hole-1', 'hole-2'])
     const plate = E.sheetPlate({ widthM: 0.2, heightM: 0.1, thicknessMm: 4, material: 'al-6061-t6', holeMm: 8 })
     const a = E.blueprint('Joined').part('stock', tube).part('plate', plate)
-      .snap('plate.hole-1', 'stock.hole-5', 'coaxial-bolts').bolt('plate.hole-1', 'stock.hole-5', E.hexBolt({ diameterMm: 8, lengthMm: 80, torqueNm: 12 })).assembly
-    expect(() => saw(a, only(a), 600)).toThrow()
+      .snap('plate.hole-1', 'stock.hole-3', 'coaxial-bolts').bolt('plate.hole-1', 'stock.hole-3', E.hexBolt({ diameterMm: 8, lengthMm: 80, torqueNm: 12 })).assembly
+    expect(() => saw(a, only(a), 500)).toThrow(/run through hole-3/)
+    expect(() => saw(a, only(a), 400)).toThrow()
+    expect(only(saw(a, only(a), 600)).part.params.lengthM).toBe(0.6)
   })
   it('trims through a notch and drops one in the offcut', () => {
     const { a, node } = one(board)
@@ -94,10 +97,7 @@ describe('the shape of a cut piece', () => {
     v = notch(v, only(v), -460, 80, 20, 'bottom')
     v = saw(v, only(v), 850, 25)
     const p = only(v).part
-    const bolts = p.cuts!.filter((c) => c.kind === 'hole').length
-    // The bolt holes are drawn but left in the catalogue weight.
-    const drilled = bolts * Math.PI * (0.009525 / 2) ** 2 * 0.04
-    expect(volume(sawnTimber(p)!)).toBeCloseTo(p.massKg / 425 - drilled, 6)
+    expect(volume(sawnTimber(p)!)).toBeCloseTo(p.massKg / 425, 8)
     expect(sawnTimber(board)).toBeUndefined()
   })
   it('leans tube ends without changing how much tube there is', () => {
@@ -117,10 +117,9 @@ describe('the shape of a cut piece', () => {
     const run = new Trial(E.createMachineRuntime(v), 'runway')
     try {
       expect(!!hullPoints(p.spec)).toBe(deg !== 0)
-      const col = run.body.collider(0)
       expect(run.body.mass()).toBeCloseTo(p.massKg, 5)
-      expect(run.body.worldCom().x - col.translation().x).toBeCloseTo(p.spec.com[0], 5)
-      expect(run.body.worldCom().y - col.translation().y).toBeCloseTo(p.spec.com[1], 5)
+      expect(run.body.localCom().x).toBeCloseTo(p.com[0], 5)
+      expect(run.body.localCom().y).toBeCloseTo(p.com[1], 5)
       const i = run.body.effectiveAngularInertia()
       expect(i.m11).toBeCloseTo(p.inertia[0], 5)
       expect(i.m12).toBeCloseTo(p.inertia[1], 5)

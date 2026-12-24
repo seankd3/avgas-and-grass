@@ -32,25 +32,17 @@ export function outline(p: E.PartSpec): [number, number][] {
   return [...side('bottom'), ...side('top').reverse()]
 }
 
-/** A timber with notches or angled ends as it is cut: its side outline and bolt holes run through its width. */
+/** A timber with notches or angled ends as it is cut: its side outline run through its width. */
 export function sawnTimber(p: E.PartSpec): T.BufferGeometry | undefined {
   if (p.type !== 'lumber' || !sawn(p)) return
   const { zM, yM } = p.stock!
   const shape = new T.Shape(outline(p).map(([x, y]) => new T.Vector2(x, y)))
-  for (const c of p.cuts!) {
-    if (c.kind !== 'hole') continue
-    const hole = new T.Path()
-    hole.absarc(c.xM, 0, c.diameterM / 2, 0, Math.PI * 2, true)
-    shape.holes.push(hole)
-  }
   const g = new T.ExtrudeGeometry(shape, { depth: zM, bevelEnabled: false }).translate(0, 0, -zM / 2)
   const { position, normal, uv } = g.attributes
-  // Grain runs along the piece on every long face (material 0); what a saw or drill crossed shows end grain (1).
+  // Grain runs along the piece on every long face (material 0); a sawn end or shoulder shows end grain (1).
   g.clearGroups()
   for (let i = 0; i < position.count; i += 3) {
-    const y = position.getY(i), flat = Math.abs(normal.getX(i)) < 0.01
-    const bore = p.cuts!.some((c) => c.kind === 'hole' && Math.abs(normal.getZ(i)) < 0.5 && Math.hypot(position.getX(i) - c.xM, y) < c.diameterM / 2 + 1e-4)
-    const material = flat && !bore ? 0 : 1
+    const material = Math.abs(normal.getX(i)) < 0.01 ? 0 : 1
     const last = g.groups[g.groups.length - 1]
     if (last?.materialIndex === material) last.count += 3
     else g.addGroup(i, 3, material)

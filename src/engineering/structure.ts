@@ -310,9 +310,10 @@ export function evaluateLoads(compiled: CompiledAssembly, lc: LoadCase = {}): Lo
   }
 
   const memberReports: MemberReport[] = []
+  const fitted = new Set(compiled.connections.flatMap((c) => [`${c.a.part}:${c.a.port}`, `${c.b.part}:${c.b.port}`]))
   for (const b of bodies) {
     if (!b.spec.section) continue
-    memberReports.push(checkMember(b, [...(loadsOf.get(b.path) ?? []).map((l) => ({ ...l, m: [0, 0, 0] as Vec3 })), ...(onPart.get(b.path) ?? [])], temp))
+    memberReports.push(checkMember(b, [...(loadsOf.get(b.path) ?? []).map((l) => ({ ...l, m: [0, 0, 0] as Vec3 })), ...(onPart.get(b.path) ?? [])], temp, fitted))
   }
 
   const failures: Failure[] = [
@@ -457,7 +458,7 @@ function tearing(p: FlatPart, port: string, dir: Vec3 | undefined, thicknessM: n
 
 type Worst = { stress: number; allowable: number; atM: number; bending: boolean; cut?: string; how: 'gross' | 'net' | 'crack' | 'shear' | 'split' }
 
-function checkMember(p: FlatPart, loads: { at: Vec3; f: Vec3; m: Vec3 }[], tempC: number): MemberReport {
+function checkMember(p: FlatPart, loads: { at: Vec3; f: Vec3; m: Vec3 }[], tempC: number, fitted: ReadonlySet<string>): MemberReport {
   const sec = p.spec.section!
   const R = mat3FromQuat(p.pose.quaternion)
   const Rt = mat3Transpose(R)
@@ -521,7 +522,10 @@ function checkMember(p: FlatPart, loads: { at: Vec3; f: Vec3; m: Vec3 }[], tempC
     }
   }
   // A bolt's force enters right at its hole, so look just to either side of it.
-  for (const w of sec.weak ?? []) for (const side of [-1e-6, 1e-6]) atCut(w, w.xM + side)
+  for (const w of sec.weak ?? []) {
+    if (w.ifUsed && !fitted.has(`${p.path}:${w.at}`)) continue
+    for (const side of [-1e-6, 1e-6]) atCut(w, w.xM + side)
+  }
 
   const sf = worst.allowable / Math.max(worst.stress, 1e-9)
   // A part bent past yield that has also cracked at a hole is broken, not bent.

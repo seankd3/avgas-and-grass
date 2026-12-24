@@ -85,6 +85,19 @@ describe('strength in service', () => {
     const steel = (t: number) => cantilever(plate([[0, 0, 20]], { material: 'steel-4130' }), [200000, 0, 0], [0.3, 0, 0], t)
     expect(steel(-50).safetyFactor).toBeLessThan(steel(20).safetyFactor)
   })
+  test('a stock hole in a tube costs nothing until something goes through it', () => {
+    const t = squareTube({ sideMm: 50, wallMm: 3, lengthM: 1, material: 'steel-4130', holeMm: 10 })
+    const beam = (bolted: boolean) => {
+      const wall = hardpoint({ widthMm: 200, thicknessMm: 20, holeMm: 10, material: 'steel-4130' })
+      const tab = sheetPlate({ widthM: 0.05, heightM: 0.05, thicknessMm: 3, material: 'steel-4130', bores: '[[0,0,10]]', holeMm: 2 })
+      const b = blueprint('beam').part('wall', wall, [-0.6, 0, 0]).part('part', t).join('wall.face', 'part.end-a', 'fixed')
+      if (bolted) b.part('tab', tab).snap('tab.drill-1', 'part.hole-1', 'coaxial-bolts').bolt('tab.drill-1', 'part.hole-1', hexBolt({ diameterMm: 10, lengthMm: 80, torqueNm: 30 }))
+      return evaluateLoads(compileAssembly(b.assembly), { gravity: 0, pointLoads: [{ part: 'part', forceN: [0, -1000, 0], at: [0.5, 0, 0] }] }).members.find((m) => m.part === 'part')!
+    }
+    expect(beam(false).at).toBeUndefined()
+    expect(beam(true).at).toBe('hole-1')
+    expect(beam(true).safetyFactor).toBeLessThan(0.7 * beam(false).safetyFactor)
+  })
   test('undrilled stretches keep the strength they had', () => {
     // 1 kN down at the tip of 1 m of tube: 1000 N·m at the root, where there is no hole.
     const t = squareTube({ sideMm: 50, wallMm: 3, lengthM: 1, material: 'steel-4130', holeMm: 5 })
@@ -215,7 +228,7 @@ describe('mass and balance of sawn stock', () => {
     const [cx, cy] = [S[0] / m, S[1] / m]
     return { m, cx, cy, xx: I[0] - m * cy * cy, yy: I[1] - m * cx * cx, zz: I[2] - m * (cx * cx + cy * cy), xy: I[3] + m * cx * cy }
   }
-  const cuts = writeCuts({ mitre: [20, 45], notches: [] })!
+  const cuts = writeCuts({ mitre: [20, 45], notches: [], holes: [] })!
   test.each([
     ['timber', lumber({ widthMm: 40, depthMm: 90, lengthM: 0.5, cuts }), 425],
     ['square tube', squareTube({ sideMm: 60, wallMm: 6, lengthM: 0.5, material: 'al-6061-t6', cuts }), 2700],

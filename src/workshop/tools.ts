@@ -2,7 +2,7 @@ import * as E from '../engineering'
 import { resize } from './design'
 
 /** Holes a saw has left behind keep the places they were drilled, measured from the new centre. */
-function sawnHoles(part: E.PartSpec, end: number, slope: number, shift: number) {
+function sawnHoles(a: E.Assembly, { id, part }: E.PartNode, end: number, slope: number, shift: number) {
   const holes: [number, number][] = []
   for (const c of part.cuts ?? []) {
     if (c.kind !== 'hole') continue
@@ -10,7 +10,12 @@ function sawnHoles(part: E.PartSpec, end: number, slope: number, shift: number) 
     // A tube's hole crosses both walls, so the blade has to clear it over the whole depth.
     const lean = Math.abs(slope) * (part.stock!.form === 'timber' ? r : part.stock!.yM / 2)
     if (c.xM - r >= end + lean) continue
-    if (c.xM + r > end - lean) throw Error('The saw would run through ' + c.port + '. Cut clear of it')
+    if (c.xM + r > end - lean) {
+      if (a.connections.some((l) => [l.a, l.b].some((e) => e.node === id && e.port === c.port)))
+        throw Error('The saw would run through ' + c.port + '. Cut clear of it')
+      // Nothing goes through it, so it is only a mark on the stock and goes with the cut.
+      continue
+    }
     holes.push([Number(c.port.slice(5)), (c.xM - shift) * 1000])
   }
   return holes
@@ -42,7 +47,7 @@ export function saw(a: E.Assembly, n: E.PartNode, mm: number, deg = 0) {
       const to = Math.min(c.toM, end)
       return [[((c.fromM + to) / 2 - shift) * 1000, (to - c.fromM) * 1000, c.depthM * 1000, c.face]]
     })
-    changes.cuts = E.writeCuts({ mitre: [was.mitre[0], deg], notches, holes: sawnHoles(n.part, end, slope, shift) }) ?? ''
+    changes.cuts = E.writeCuts({ mitre: [was.mitre[0], deg], notches, holes: sawnHoles(a, n, end, slope, shift) }) ?? ''
   }
   const shift = E.rotate(n.pose.quaternion, [(kept - length) / 2, 0, 0])
   return E.setPose(resize(a, n.id, changes), n.id, E.pose(E.add(n.pose.position, shift), n.pose.quaternion))

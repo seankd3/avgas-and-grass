@@ -26,7 +26,10 @@ export type Hole = {
   readonly xM: number
   readonly zM: number
   readonly diameterM: number
-  /** Drilled when the stock was made. The catalogue mass is the stock's gross mass, so it takes none off. */
+  /**
+   * One of the stock's own holes. The catalogue mass is the stock's gross mass, so it takes none off. In a
+   * tube or timber it is only a marked place until a bolt goes through it; a plate comes with its corners drilled.
+   */
   readonly pilot: boolean
 }
 /** A sawn end: the plane x = ±length/2 + slope·y. */
@@ -47,6 +50,8 @@ export type Stock = {
 /** The section left at one cut, and how the stress crowds there. */
 export type WeakSection = {
   readonly at: string
+  /** Only a marked place, costing nothing, unless something is fitted through this port. */
+  readonly ifUsed?: boolean
   readonly xM: number
   readonly areaM2: number
   readonly iyM4: number
@@ -233,7 +238,7 @@ export function weakSections(stock: Stock, gross: { areaM2: number; iyM4: number
   const fits = (o: Hole) => (form === 'timber' ? o.diameterM < h : form === 'plate' ? Math.abs(o.zM) + o.diameterM / 2 < w / 2 : o.diameterM < w - 2 * stock.wallM!)
   const holes = holesOf(cuts).filter(fits)
   const out: WeakSection[] = holes.map((o, i): WeakSection => {
-    const d = o.diameterM, base = { at: o.port, xM: o.xM, shiftYM: 0, shiftZM: 0, yMaxM: h / 2, zMaxM: w / 2 }
+    const d = o.diameterM, base = { at: o.port, ifUsed: o.pilot && form !== 'plate', xM: o.xM, shiftYM: 0, shiftZM: 0, yMaxM: h / 2, zMaxM: w / 2 }
     if (form === 'timber')
       return { ...base, areaM2: (h - d) * w, iyM4: ((h - d) * w ** 3) / 12, izM4: (w * (h ** 3 - d ** 3)) / 12 }
     if (form !== 'plate') {

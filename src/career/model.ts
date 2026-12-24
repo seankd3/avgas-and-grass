@@ -1,6 +1,7 @@
 // The career itself: clock, money, jobs, cargo, logbook, the airplane's condition and what the
 // world remembers. No three.js here, so it runs in tests and on the server alike. The 3D layer
 // feeds it samples and player actions and turns its events into props, paper and radio.
+import type { Kill } from '../wildlife/kills'
 import { callsign, cast, customers, shortCall, type CustomerId, type SpeakerId } from './cast'
 import { at, dark, day as dayOf, hour, spokenTime, startMinutes } from './clock'
 import {
@@ -89,6 +90,8 @@ export interface CareerState {
   version: 3
   seed: number
   discoveries?: string[]
+  /** Animals the pilot has killed (src/wildlife/kills). Older saves have none. */
+  kills?: Kill[]
   frontCue?: FrontCue
   minutes: number
   ledger: Entry[]

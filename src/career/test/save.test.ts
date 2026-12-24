@@ -35,6 +35,15 @@ describe('saves', () => {
     expect(back.state).toEqual(JSON.parse(JSON.stringify(c.state)))
     expect(back.state.version).toBe(currentVersion)
   })
+  it('keeps what the pilot has killed, and loads careers from before that was remembered', () => {
+    const store = new Memory(), state = freshState(3)
+    save(store, state)
+    expect(load(store, 99).state.kills).toBeUndefined()
+    const kill = { i: 4, j: -7, k: 0, species: 'moose' as const, x: 512, z: -800, yaw: 1, scale: 1, nerve: 0.4, day: 2 }
+    state.kills = [kill, { ...kill, x: NaN }]
+    save(store, state)
+    expect(load(store, 99).state.kills).toEqual([kill])
+  })
   it('imports the pre-career best times into the logbook', () => {
     const store = new Memory()
     store.setItem('gg-time-0-false', '83.4')

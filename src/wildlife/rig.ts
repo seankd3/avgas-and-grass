@@ -447,7 +447,7 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
         pose(b: Behavior, time: number, scale: number, detail: boolean) {
           fine = detail
           // One stride cycle per scaled stride length, so planted feet keep ground speed.
-          const a = b.stride / (size * (planted ? scale : 1)),
+          const a = b.stride / (size * scale),
             gait = smooth(0, 1, b.speed),
             gallop = smooth(4, 9, b.speed)
           const pant = Math.sin(time * 3 + b.nerve * 7),
@@ -455,6 +455,8 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
           const fall = b.action === 'dead' ? smooth(0, 0.6, b.age) : 0
           shadow.mesh.visible = !fall
           const charge = b.action === 'charge' || b.action === 'bluff'
+          // Something out there: the head snaps up and holds still.
+          const listen = b.action === 'listen'
           const bob = gait * (0.021 * Math.sin(a * 2) + gallop * 0.06 * Math.sin(a))
           const sway = gait * (1 - gallop) * Math.sin(a - 0.5)
           const wet = bear ? smooth(15, 3, bank(root.position.x, root.position.z)) : 0
@@ -473,12 +475,12 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
             up * 1.08 +
             0.014 * pant -
             0.032 * gait * Math.sin(a * 2 - 0.55) +
-            (b.action === 'graze' ? 0.36 + 0.102 * pant : charge ? -0.135 : 0.05)
-          neck.rotation.y = b.alert ? 0 : 0.17 * Math.sin(time * 1.37 + b.nerve * 11)
+            (b.action === 'graze' ? 0.36 + 0.102 * pant : charge ? -0.135 : b.action === 'search' ? 0.24 : listen ? -0.17 * smooth(0, 0.35, b.age) : 0.05)
+          neck.rotation.y = b.alert || listen ? 0 : 0.17 * Math.sin(time * 1.37 + b.nerve * 11)
           if (bear) {
             // Counter-roll against the loaded shoulder. The nose trails the stride,
             // then sweeps in short arcs while scenting. Leave the leg pivots alone.
-            const sniff = b.action === 'graze' ? Math.sin(2.2 * time + b.nerve * 5) : 0
+            const sniff = b.action === 'graze' || b.action === 'search' ? Math.sin(2.2 * time + b.nerve * 5) : 0
             neck.rotation.z = -0.72 * back.rotation.z
             neck.rotation.y += 0.045 * sway + 0.105 * sniff
             neck.rotation.x += 0.035 * sniff + (charge ? 0.19 - 0.083 * gallop * Math.sin(a - 0.23) : 0)
@@ -491,9 +493,10 @@ export function anatomy(s: Mammal, parts: T.BufferGeometry[]) {
                 ? 0.45 * (1 - smooth(0.26, 0.36, b.age))
                 : -0.082 + 0.023 * pant
           if (chin && teeth) teeth.visible = chin.rotation.x > 0.12
-          const contact = 0.56 - 0.32 * gallop
           const stride = 1.3 + 3.5 * smooth(0, 12, b.speed)
-          const extent = Math.min((thigh + shin) * 0.66, (stride * contact) / 2)
+          // A foot stays down only as far as its leg can follow the ground.
+          const contact = Math.min(0.56 - 0.32 * gallop, (2 * 0.66 * (thigh + shin)) / stride)
+          const extent = (stride * contact) / 2
           for (const { upper, lower, paw, side, f, foot } of legs) {
             // Walk, diagonal trot and then a staggered gallop. Advance the foot
             // backwards at ground speed during stance, easing it over the return.

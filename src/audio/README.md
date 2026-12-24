@@ -101,6 +101,24 @@ the cabin filter would hide the difference and HRTF costs much of the audio thre
 
 `sound.context` and `sound.muted` still work as before for code that builds on the context.
 
+## Animals and the wild
+
+Everything alive outdoors goes into the `environment` bus through `pointSource` (`point.ts`): a
+panner that follows its source and the listener's head, air absorption, and a level the caller
+sets. It uses HRTF outside and equal power in the cabin.
+
+- **Animals you can meet** (`src/wildlife/audio.ts`) call from their own bodies. Four voices play
+  at once. A new call takes the place of the quietest one, and one aimed at the pilot outranks all
+  others.
+- **Animals you only hear** (`soundscape.ts`): loon, varied thrush, horned owl, wolves, chickadee,
+  red squirrel and sandhill crane, each with its season, hours, ground, and the wind it falls
+  silent in (`habits`). Rounds are seeded by the career. A caller keeps one spot for a whole bout.
+  Mosquitoes whine about the head on warm, still summer days in wet brush.
+- **Hush**: a gunshot, a bear within 90 m or a running engine silences everything but distant
+  wolves, and it comes back over about two minutes. Silence with no cause you know of means a bear.
+
+The calls are baked in a worker (`calls.ts`) at 22 kHz, about 5 MB in all with the two loops.
+
 ## Listening offline
 
 `scenarios.ts` scripts flights (start, idle, run-up, takeoff on gravel, climb, cruise with head

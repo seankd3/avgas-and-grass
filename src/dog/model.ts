@@ -5,6 +5,7 @@ import type { Coat } from '../wildlife/coat'
 import * as anatomy from './anatomy'
 import type { Companion } from './behavior'
 import { undercoat } from './coat'
+import { Paw } from './gait'
 
 const down = new T.Vector3(0, -1, 0)
 const sides = [-1, 1]
@@ -47,7 +48,7 @@ export function dogModel() {
   ears.forEach((ear, i) => ear.position.set(sides[i] * 0.057, 0.064, -0.013))
   const legs = [false, true].flatMap(front => sides.map(side => {
     const [upper, lower, ankle, paw] = anatomy.leg(front).map(part => joint(part))
-    return { front, side, upper, lower, ankle, paw, planted: false }
+    return { front, side, upper, lower, ankle, paw, planted: false, step: new Paw() }
   }))
   const tail = bones.length
   joint(anatomy.brush(), 'back', 9)
@@ -70,6 +71,7 @@ export function dogModel() {
     bone.quaternion.setFromUnitVectors(down, delta.normalize())
   }
 
+  const home = new T.Matrix4()
   let sit = 0, curl = 0, disposed = false
   function pose(b: Companion, ride: Ride, snow: number, dt: number) {
     const aboard = b.mode === 'aboard', alert = b.mode === 'alert', resting = b.mode === 'resting'
@@ -77,6 +79,8 @@ export function dogModel() {
       mesh.position.set(0, 0, 0.479)
       mesh.rotation.set(0, Math.PI / 2, 0)
     }
+    mesh.updateWorldMatrix(true, false)
+    home.copy(mesh.matrixWorld).invert()
     const t = b.time, gait = clamp(b.speed / 1.4), lope = smooth(3.6, 6, b.speed)
     const shake = b.mode === 'shaking' ? Math.sin(b.age * Math.PI / 1.25) : 0
     const settle = aboard || !dt ? 1 : 1 - Math.exp(-dt * 6)
@@ -108,17 +112,17 @@ export function dogModel() {
     }
 
     for (const leg of legs) {
-      const { front, side, upper, lower, ankle, paw } = leg
+      const { front, side, upper, lower, ankle, paw, step } = leg
       const phase = b.stride + (front ? 0 : Math.PI) + (side > 0 ? Math.PI - lope * 2.54 : 0)
-      const lift = Math.max(0, Math.sin(phase)) * gait
-      const reach = gait * (0.14 + 0.129 * lope) * Math.cos(phase)
       hip.set(side * (aboard ? 0.067 : front ? 0.077 : 0.081), -0.011, front ? 0.37 * body.scale.z : 0)
         .applyQuaternion(body.quaternion).add(body.position)
       const z = blend(front ? 0.183 : -0.238, front ? 0.106 : -0.013, sit)
-      paw.position.set(side * (front ? 0.078 : 0.087),
-        base + 0.029 + lift * (0.078 + 0.045 * lope), z - reach + curl * (front ? 0.11 : 0.141))
-      paw.rotation.x = 0.4 * lift
-      leg.planted = lift < 0.01 && gait > 0 && !aboard
+      const x = side * (front ? 0.078 : 0.087), rest = z + curl * (front ? 0.11 : 0.141)
+      if (aboard) step.place(x, rest, mesh.matrixWorld)
+      else step.step(dt, b.speed, phase / (2 * Math.PI), x, rest, mesh.matrixWorld, home)
+      paw.position.set(step.x, base + 0.029 + step.lift * (0.078 + 0.045 * lope), step.z)
+      paw.rotation.x = 0.4 * step.lift
+      leg.planted = step.down && gait > 0 && !aboard
       hock.copy(paw.position)
       hock.y += 0.087 - 0.045 * curl - (front ? 0 : sit * 0.071)
       hock.z -= (front ? 0.012 : 0.047) + (front ? 0 : 0.055 * sit)
@@ -158,6 +162,7 @@ export function dogModel() {
     reset() {
       sit = 1
       curl = 0
+      for (const leg of legs) leg.step.x = NaN
     },
     dispose() {
       if (disposed) return

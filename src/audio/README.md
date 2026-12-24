@@ -84,6 +84,7 @@ if (input) myGain.connect(input)
 | `environment` | wind, rain and hail on the airframe, wildlife, anything outdoors | same |
 | `effects` | cockpit sounds: switches, warnings, clicks | straight into the cabin |
 | `radio` | radio, dispatcher, intercom | headset on: directly in the ears; off: the cabin speaker |
+| `people` | someone talking beside the player | same as `effects` |
 
 Outside (on foot, chase view) the exterior buses play unfiltered and `effects` passes straight
 through. Do your own panning and distance for point sources; the mixer only applies the cabin.
@@ -92,6 +93,10 @@ and a soft clipper, with peaks around -3 dBFS, so sources do not need their own 
 each source's level reasonable: cruise in the cabin sits near -17 dBFS RMS. Sounds that are
 already placed (the radio's static) can use `sound.mixer.input`, which feeds the master directly.
 Anything connected to `ctx.destination` skips the limiter.
+
+The settings have a volume each for voices (`radio`, `people`, and `mixer.voices` for the career
+radio, which places its own sound), the engine, and the world (`environment` and `effects`).
+`Sound.levels` sets all three.
 
 The context runs with `latencyHint: 'playback'` (about 85 ms of output buffer) so a stalling
 main thread on a hot laptop cannot starve it. Never drive audio from the frame loop with steps:
@@ -166,3 +171,14 @@ a few variants, and playback varies pitch and level a little. `src/player/effect
 them on a gun bus with its own soft clipper (`softClip`), so stacked shots never clip; the
 guns do not go through the mixer. `node tests/gunsound.mjs [dir]` writes every gun sound and
 two firing sequences as WAV files (default `/tmp/gg-gunsound`).
+
+## The cassette players
+
+`src/cockpit/tape.ts` puts one player on the dash and one on the hangar workbench. The five pieces on
+the three tapes are original and played by `tape.ts`: plucked delay lines, a few sine partials, and
+the hiss and narrow band of a worn cassette. A side takes about half a second of work in
+`tape.worker.ts` when its tape first plays. `src/cockpit/deck.ts` is the works: keys, tape position,
+and a motor that drags when the bus sags and stops when it dies. Its wow is added at playback. The
+airplane's player goes to `effects`, so the cabin and headset muffle it, and the hangar's to
+`environment`. `node tests/tapes.mjs [dir] [seconds] [tape]` writes WAV files (default
+`artifacts/tapes`).

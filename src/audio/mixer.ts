@@ -1,10 +1,11 @@
-// The shared mix. Every game sound goes into one of four buses; the mixer places them inside or
+// The shared mix. Every game sound goes into one of five buses; the mixer places them inside or
 // outside the cabin, through the pilot's headset or not, and keeps the master from clipping.
 //
 //   engine       engine and propeller (exterior sources)
 //   environment  airframe wind, tires, weather on the fabric, wildlife (exterior sources)
 //   effects      cockpit sounds: stall horn, switches, clicks (interior sources)
 //   radio        radio and dispatcher voices (in the headset, or the cabin speaker without one)
+//   people       someone talking beside the player: the path of effects, at the voices level
 //
 // Inside, exterior sources pass through the fabric and firewall (highs drop), then the small
 // cabin (boomy low end, very short reflections). Interior sources skip the transmission and go
@@ -12,12 +13,16 @@
 // The master runs a gentle high shelf, a compressor, a fast limiter and a soft clipper; `input`
 // feeds it directly for sounds that are already placed (the radio's static).
 
-export const buses = ['engine', 'environment', 'effects', 'radio'] as const
+import type { Levels } from '../ui/comfort'
+
+export const buses = ['engine', 'environment', 'effects', 'radio', 'people'] as const
 export type Bus = (typeof buses)[number]
 
 export class Mixer {
   readonly bus: Record<Bus, GainNode>
   readonly master: GainNode
+  /** `input` at the voices level: the career radio, which places its own sound. */
+  readonly voices: GainNode
   /** Straight into the master chain (EQ, compressor, limiter), skipping the cabin. */
   readonly input: GainNode
   /** What the ground does to sound heard outdoors: flat over gravel, duller over snow. */
@@ -48,12 +53,14 @@ export class Mixer {
         n.Q.value = q
         n.gain.value = g
       })
-    this.bus = { engine: gain(), environment: gain(), effects: gain(), radio: gain() }
+    this.bus = { engine: gain(), environment: gain(), effects: gain(), radio: gain(), people: gain() }
 
     // Master: compressor, limiter, soft clip, volume. Browsers add their own makeup gain after
     // a DynamicsCompressor (3.5 dB and 1.7 dB for these settings, measured in Chrome); the trims
     // take it back out so the compressor only ever turns things down. Peaks land near -3 dBFS.
     const pre = (this.input = gain())
+    this.voices = gain()
+    this.voices.connect(pre)
     // Below 28 Hz headphones only waste headroom; the firing pulses at idle stay as harmonics.
     const subsonic = filter('highpass', 28, 0.6)
     // A gentle shelf takes the edge off anything still fizzing above 6 kHz.
@@ -103,9 +110,12 @@ export class Mixer {
       .connect(filter('highshelf', 1800, 0.707, -7))
       .connect(filter('lowpass', 6000, 0.6))
       .connect(room)
-    this.bus.effects.connect(room)
     this.effectsOut = gain(0)
-    this.bus.effects.connect(this.effectsOut).connect(pre)
+    this.effectsOut.connect(pre)
+    for (const near of [this.bus.effects, this.bus.people]) {
+      near.connect(room)
+      near.connect(this.effectsOut)
+    }
     // The cabin: a cramped tube of fabric and steel. Low end booms, reflections arrive in a few ms.
     const boom = filter('lowshelf', 150, 0.707, 2)
     const mode = filter('peaking', 105, 1.4, 3)
@@ -185,6 +195,16 @@ export class Mixer {
     this.appliedHeadset = headset
     this.appliedMuted = this.muted
     this.appliedVolume = this.volume
+  }
+
+  /** The player's own levels, 0..1, set where each kind of sound enters the mix. */
+  balance(levels: Readonly<Levels>, now = false) {
+    const t = this.ctx.currentTime
+    const to = (node: GainNode, value: number) =>
+      now ? node.gain.setValueAtTime(value, t) : node.gain.setTargetAtTime(value, t, 0.05)
+    to(this.bus.engine, levels.engine)
+    for (const node of [this.bus.environment, this.bus.effects]) to(node, levels.world)
+    for (const node of [this.bus.radio, this.bus.people, this.voices]) to(node, levels.voices)
   }
 
   /** Re-applies volume and mute. */

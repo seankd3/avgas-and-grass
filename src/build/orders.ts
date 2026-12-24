@@ -6,6 +6,7 @@ import { fuelled, leads, manual, reach, steps, tankL, type Station } from './pow
 import { equipment, needsMachining, requirements, tools, workList, type Job } from './equipment'
 import { homeFuelPrice, orderInfo, parcels, shortage, type Order, type Outfit } from './outfit'
 import type { Blueprint } from './state'
+import { bindings, prompt } from '../ui/bindings'
 
 type Choice = [string, () => void]
 /** Shows one page. `back` is where B or Escape goes: the page above, or nothing on the first page. */
@@ -220,7 +221,7 @@ export function orders(
   function drawings() {
     page(
       'Named drawings',
-      desk.workshop.length ? status : 'Save a named drawing in Vehicle workshop, or use K on a field build in build mode.',
+      desk.workshop.length ? status : 'Save a named drawing in Vehicle workshop, or use ' + bindings.name('keys', 'foot', 'KeyK') + ' on a field build in build mode.',
       desk.workshop.map((bp) => [
         bp.name,
         () => {
@@ -260,7 +261,8 @@ export function orders(
       () =>
         page(
           'Unpack',
-          'Turn with Q / E or the bumpers. Enter or A sets it down. Leave space for the aircraft.',
+          `Turn with ${prompt('foot', false, 'lb', 'KeyQ')} / ${prompt('foot', false, 'rb', 'KeyE')} or ${prompt('foot', true, 'lb', '')} / ${prompt('foot', true, 'rb', '')}. ` +
+            `${prompt('foot', false, 'a', 'Enter')} or ${prompt('foot', true, 'a', '')} sets it down. Leave space for the aircraft.`,
           desk.ready.map((item) => [item.name, () => place(item.id)]),
         ),
     ])

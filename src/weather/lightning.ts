@@ -1,3 +1,4 @@
+import { comfort, softGlow } from '../ui/comfort'
 import * as T from 'three'
 import { clamp, random } from '../land'
 import type { Atmosphere, Conditions } from './atmosphere'
@@ -51,7 +52,7 @@ export class Lightning {
   private readonly rng = random(6113)
   private readonly air = {} as Conditions
 
-  get flash() { return this.current ? this.current.power * flashAt(this.current) : 0 }
+  get flash() { return this.current ? this.current.power * (comfort.reducedFlashing ? softGlow(this.current.age) : flashAt(this.current)) : 0 }
 
   advance(dt: number, weather: Pick<Atmosphere, 'conditions' | 'regional' | 'driftX' | 'driftZ'>) {
     if (this.current && (this.current.age += dt) > over) this.current = undefined

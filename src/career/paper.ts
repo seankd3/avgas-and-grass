@@ -54,12 +54,20 @@ export function wrap(c: CanvasRenderingContext2D, s: string, width: number) {
   const words = s.split(' ')
   const lines: string[] = []
   let line = ''
-  for (const w of words) {
-    const next = line ? line + ' ' + w : w
-    if (c.measureText(next).width > width && line) {
+  const fits = (text: string) => c.measureText(text).width <= width
+  for (let w of words) {
+    if (line && !fits(line + ' ' + w)) {
       lines.push(line)
-      line = w
-    } else line = next
+      line = ''
+    }
+    // A word wider than the page is broken, as a pen would run it on.
+    while (!line && w.length > 1 && !fits(w)) {
+      let n = w.length - 1
+      while (n > 1 && !fits(w.slice(0, n))) n--
+      lines.push(w.slice(0, n))
+      w = w.slice(n)
+    }
+    line = line ? line + ' ' + w : w
   }
   if (line) lines.push(line)
   return lines
@@ -105,14 +113,14 @@ export function slip(c: CanvasRenderingContext2D, job: Job, career: Career, base
   c.fillStyle = ink
   c.fillRect(24, 84, 464, 2)
   let y = 120
-  const row = (label: string, value: string, bold = false) => {
+  const row = (label: string, value: string, bold = false, size = 25) => {
     text(c, label, 24, y, `17px ${type}`, '#555')
-    text(c, value, 130, y, `${bold ? 'bold ' : ''}25px ${type}`, ink, 360)
+    text(c, value, 130, y, `${bold ? 'bold ' : ''}${size}px ${type}`, ink, 360)
     y += 36
   }
   row('CUSTOMER', customers[job.customer].name)
   row('JOB', job.title)
-  if (job.search) row('AREA', searchHint(job, career))
+  if (job.search) row('AREA', searchHint(job, career), false, 19)
   else row('FROM', from.toUpperCase(), true)
   row('TO', to.toUpperCase(), true)
   row('DUE', dateText(job.deadline) + '  ' + clockText(job.deadline))
@@ -128,9 +136,12 @@ export function slip(c: CanvasRenderingContext2D, job: Job, career: Career, base
     g.kg += item.kg
     groups.set(key, g)
   }
-  for (const [label, g] of [...groups].slice(0, 6)) {
-    text(c, (g.n > 1 ? g.n + ' x ' : '') + label, 36, (y += 29), `22px ${type}`, ink, 340)
-    text(c, kg(g.kg), 396, y, `22px ${type}`)
+  // A long manifest is typed smaller, in the room six lines take.
+  const pitch = Math.min(29, 174 / groups.size)
+  const small = `${Math.min(22, pitch * 0.8)}px ${type}`
+  for (const [label, g] of groups) {
+    text(c, (g.n > 1 ? g.n + ' x ' : '') + label, 36, (y += pitch), small, ink, 340)
+    text(c, kg(g.kg), 396, y, small)
   }
   const total = job.cargo.reduce((s, i) => s + i.kg, 0)
   y += 34
@@ -141,10 +152,14 @@ export function slip(c: CanvasRenderingContext2D, job: Job, career: Career, base
   text(c, 'PAY', 24, y, `16px ${type}`, '#555')
   text(c, money(job.pay), 130, y + 4, `bold 36px ${type}`)
   y += 22
-  for (const note of job.notes.slice(0, 3)) {
-    c.font = `25px ${hand}`
-    for (const line of wrap(c, note, 450)) scrawl(c, r, line, 28, (y += 31), 25, blue)
+  // Marge writes smaller when she has more to say than the slip has room for.
+  let size = 25, lines: string[] = []
+  for (; size > 12; size--) {
+    c.font = `${size}px ${hand}`
+    lines = job.notes.flatMap((note) => wrap(c, note, 450))
+    if (y + lines.length * size * 1.24 < 656) break
   }
+  for (const line of lines) scrawl(c, r, line, 28, (y += size * 1.24), size, blue)
   if (job.scenario && job.optional) stamp(c, 'RADIO CALL', 360, 600, -0.18)
   else if (job.urgent) stamp(c, 'URGENT', 380, 600, -0.2)
 }
@@ -406,7 +421,7 @@ export function squawkSheet(c: CanvasRenderingContext2D, career: Career) {
     // Hank lists the worst of the damage under its line, and what he found on the systems.
     for (const line of details) text(c, line, 44, (y += 26), `16px ${type}`, '#555', 440)
   }
-  if (due.length) scrawl(c, r, 'Sign here and I start on the top one.', 30, signatureY, 22, blue)
+  if (due.length) scrawl(c, r, 'Sign here and I start on the top one.', 30, signatureY, 22, blue, 460)
 }
 
 // The parts catalog lying open on the counter, showing the next thing worth buying, 512 × 640.
@@ -447,7 +462,7 @@ export function note(c: CanvasRenderingContext2D, m: Memory) {
 // The shipping tag tied to each load, 256 × 128.
 export function tag(c: CanvasRenderingContext2D, label: string, kgs: number, to: string, serial: number) {
   paper(c, '#e9d9a8', serial, 0.04)
-  text(c, label.toUpperCase(), 10, 32, `bold 22px ${type}`, ink, 236)
+  text(c, label.toUpperCase(), 10, 32, `bold ${label.length > 24 ? 16 : 22}px ${type}`, ink, 236)
   text(c, Math.round(kgs) + ' KG', 10, 66, `bold 26px ${type}`, red)
   text(c, 'TO ' + to.toUpperCase(), 10, 100, `18px ${type}`, ink, 236)
   text(c, '#' + serial, 190, 66, `16px ${type}`, '#555')

@@ -10,6 +10,7 @@ import {
 } from './audio/engine'
 import { Mixer, type Bus } from './audio/mixer'
 import { absorptionCutoff, directivity, seat, sources, type Pose, type Source } from './audio/space'
+import type { Levels } from './ui/comfort'
 import type { WheelContact } from './flight'
 import type { SurfaceKind } from './surface'
 import { controls, outputs, wheelSuffixes, processorName, workletSource, type Control } from './audio/synth'
@@ -123,6 +124,7 @@ export class Sound {
   private _muted = false
   private _headset = false
   private _volume = 1
+  private _levels: Readonly<Levels> = { voices: 1, engine: 1, world: 1 }
   private readonly planeAt = new Vector3()
   private readonly planeTurn = new Quaternion()
   private readonly headAt = new Vector3()
@@ -180,6 +182,11 @@ export class Sound {
       this.mix.refresh()
     }
   }
+  /** The player's levels for voices, the engine and everything else (src/ui/comfort.ts). */
+  set levels({ voices, engine, world }: Readonly<Levels>) {
+    this._levels = { voices, engine, world }
+    this.mix?.balance(this._levels)
+  }
   /** Whether the pilot wears a headset in the cabin (off by default). Taken off outside. */
   get headset() {
     return this._headset
@@ -212,6 +219,7 @@ export class Sound {
     mix.muted = this._muted
     mix.volume = this._volume
     mix.refresh()
+    mix.balance(this._levels, true)
     this.last = ctx.currentTime
     const url = URL.createObjectURL(new Blob([workletSource()], { type: 'text/javascript' }))
     this.loading = ctx.audioWorklet

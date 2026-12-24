@@ -5,8 +5,11 @@
 //
 // The context's destination is a limiter, so a volley of shots cannot clip: anything connected
 // to `ctx.destination` on this context goes through it.
+import { comfort } from '../ui/comfort'
+
 export function oneShots(main: () => AudioContext | undefined) {
   let ctx: AudioContext | undefined
+  let level: GainNode | undefined // the player's world volume
   function open() {
     const c = new AudioContext({ latencyHint: 'interactive' })
     const out = c.destination
@@ -16,7 +19,9 @@ export function oneShots(main: () => AudioContext | undefined) {
     limiter.ratio.value = 20
     limiter.attack.value = 0.001
     limiter.release.value = 0.12
-    limiter.connect(out)
+    level = c.createGain()
+    level.gain.value = comfort.world
+    limiter.connect(level).connect(out)
     Object.defineProperty(c, 'destination', { value: limiter })
     return c
   }
@@ -27,6 +32,7 @@ export function oneShots(main: () => AudioContext | undefined) {
     context(): AudioContext | undefined {
       if (ctx) {
         if (ctx.state === 'suspended') void ctx.resume()
+        if (level) level.gain.value = comfort.world
         return ctx
       }
       const m = main()

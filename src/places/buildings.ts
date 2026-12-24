@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { random } from '../land'
+import { localPoint, random } from '../land'
 import { hangarWall, louver, plankWalls, rainwater, serviceDrop, slidingGear } from './cladding'
 import { hangarBay, pendants, shopStations } from './hangar'
 import { emitShopMachine } from './machines'
@@ -220,6 +220,7 @@ function windowFrame(
 }
 
 function door(yard: Yard, x: number, z: number, floor: number, color: number) {
+  yard.doors.push(localPoint(yard.s, x + 0.9, z))
   yard.box(cream, x + 0.06, 1.07 + floor, z, 0.12, 2.14, 1.16)
   yard.box(color, x + 0.13, 1.03 + floor, z, 0.065, 2.06, 0.98, f.paint)
   yard.box(cream, x + 0.17, 1.45 + floor, z, 0.05, 0.79, 0.69)

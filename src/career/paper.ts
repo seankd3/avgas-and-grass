@@ -10,6 +10,7 @@ import { TRAP } from '../systems/fuel'
 import { cub, type LiveLoad, type Sheet } from './loadsheet'
 import type { Career, Memory } from './model'
 import type { Job } from './missions'
+import { whereIs } from '../names'
 import { distance } from './places'
 import { rng, mix, type Rng } from './rng'
 
@@ -120,7 +121,11 @@ export function slip(c: CanvasRenderingContext2D, job: Job, career: Career, base
   }
   row('CUSTOMER', customers[job.customer].name)
   row('JOB', job.title)
-  if (job.search) row('AREA', searchHint(job, career), false, 19)
+  if (job.search) {
+    row('AREA', searchHint(job, career), false, 19)
+    const known = whereIs(job.search.x, job.search.z)
+    if (known && known.distance < 5000) row('BY', known.note)
+  }
   else row('FROM', from.toUpperCase(), true)
   row('TO', to.toUpperCase(), true)
   row('DUE', dateText(job.deadline) + '  ' + clockText(job.deadline))

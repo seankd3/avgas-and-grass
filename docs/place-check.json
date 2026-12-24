@@ -1,0 +1,201 @@
+{
+ "checked": [
+  {
+   "place": "Spruce Creek",
+   "length": 500,
+   "wanted": 132,
+   "stops": 4,
+   "approaches": [
+    {
+     "end": 180,
+     "climb": -0.003,
+     "turning": 0.016
+    },
+    {
+     "end": 0,
+     "climb": 0.005,
+     "turning": 0.101
+    }
+   ]
+  },
+  {
+   "place": "Otter Bar",
+   "length": 410,
+   "wanted": 131,
+   "stops": 3,
+   "approaches": [
+    {
+     "end": 312,
+     "climb": 0.012,
+     "turning": 0.021
+    },
+    {
+     "end": 132,
+     "climb": 0.005,
+     "turning": 0.017
+    }
+   ]
+  },
+  {
+   "place": "Tamarack",
+   "length": 690,
+   "wanted": 132,
+   "stops": 16,
+   "approaches": [
+    {
+     "end": 240,
+     "climb": 0.002,
+     "turning": 0.017
+    },
+    {
+     "end": 60,
+     "climb": 0.001,
+     "turning": 0.02
+    }
+   ]
+  },
+  {
+   "place": "Copper Jack",
+   "length": 430,
+   "wanted": 171,
+   "stops": 2,
+   "approaches": [
+    {
+     "end": 228,
+     "climb": 0.047,
+     "turning": 0.081
+    },
+    {
+     "end": 48,
+     "climb": -0.085,
+     "turning": -0.054
+    }
+   ]
+  },
+  {
+   "place": "Loon Lake",
+   "length": 465,
+   "wanted": 141,
+   "stops": 7,
+   "approaches": [
+    {
+     "end": 180,
+     "climb": 0.005,
+     "turning": 0.017
+    },
+    {
+     "end": 0,
+     "climb": 0.008,
+     "turning": 0.031
+    }
+   ]
+  },
+  {
+   "place": "Split Tail",
+   "length": 360,
+   "wanted": 185,
+   "stops": 2,
+   "approaches": [
+    {
+     "end": 300,
+     "climb": 0.021,
+     "turning": 0.061
+    },
+    {
+     "end": 120,
+     "climb": 0.029,
+     "turning": 0.017
+    }
+   ]
+  },
+  {
+   "place": "Blue Tongue",
+   "length": 540,
+   "wanted": 175,
+   "stops": 2,
+   "approaches": [
+    {
+     "end": 336,
+     "climb": -0.01,
+     "turning": 0.031
+    },
+    {
+     "end": 156,
+     "climb": 0.018,
+     "turning": -0.023
+    }
+   ]
+  },
+  {
+   "place": "Needle Pass",
+   "length": 285,
+   "wanted": 196,
+   "stops": 3,
+   "approaches": [
+    {
+     "end": 300,
+     "climb": 0.035,
+     "turning": -0.094
+    }
+   ]
+  },
+  {
+   "place": "Cape Seal",
+   "length": 620,
+   "wanted": 185,
+   "stops": 3,
+   "approaches": [
+    {
+     "end": 252,
+     "climb": 0.045,
+     "turning": 0.017
+    },
+    {
+     "end": 72,
+     "climb": 0.045,
+     "turning": 0.017
+    }
+   ]
+  },
+  {
+   "place": "Last Light",
+   "length": 390,
+   "wanted": 141,
+   "stops": 3,
+   "approaches": [
+    {
+     "end": 216,
+     "climb": 0,
+     "turning": 0.018
+    },
+    {
+     "end": 36,
+     "climb": 0.003,
+     "turning": 0.019
+    }
+   ]
+  }
+ ],
+ "found": [
+  {
+   "place": "Spruce Creek",
+   "type": "base",
+   "check": "approach",
+   "problem": "no turn off the 000° end clears the hills",
+   "measured": 0.101,
+   "limit": 0.07,
+   "x": 0,
+   "z": -1940
+  },
+  {
+   "place": "Copper Jack",
+   "type": "mine",
+   "check": "approach",
+   "problem": "no turn off the 228° end clears the hills",
+   "measured": 0.081,
+   "limit": 0.07,
+   "x": 7486,
+   "z": -7202
+  }
+ ]
+}

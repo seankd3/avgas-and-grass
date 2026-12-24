@@ -15,8 +15,11 @@ import { cockpitState } from './cockpit/interaction'
 import { landscape } from './world'
 import { loadPlants } from './env/flora/atlas'
 import { createDog } from './dog'
-import { createWildlife } from './wildlife'
-import { collisions } from './collision'
+import { createWildlife, type Env as WildlifeEnv } from './wildlife'
+import { collisions, standing } from './collision'
+import { walkMap } from './wildlife/paths'
+import { soundscape, type Surroundings } from './audio/soundscape'
+import { country } from './audio/country'
 import { Xbox, button, controllers, easeRudder } from './gamepad'
 import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
@@ -271,11 +274,21 @@ function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) 
   addEventListener(type, fn)
   off.push(() => removeEventListener(type, fn))
 }
+// What stands in the way of anyone on foot but the pilot, and the one walking map they share.
+const solids = standing(world.obstacles, career.obstacles, aircraftModel.root)
+const ways = walkMap({
+  height: altitude, clear: solids.clear, open: solids.open,
+  depth: (x, z, y) => { const w = contact(x, z, world.season(), y); return w.ice ? 0 : w.top - y },
+})
 // Bears, moose, caribou, sheep and birds, spawned by habitat around the player.
-const wildlife = createWildlife(scene, { altitude, obstacles: world.obstacles, sound })
+const wildlife = createWildlife(scene, {
+  altitude, obstacles: world.obstacles, sound, solids, ways, kills: () => (career.model().state.kills ??= []),
+})
+// Loons, wolves, mosquitoes and the rest that are heard and not seen.
+const wild = soundscape(sound, career.model().state.seed, country)
 const dog = createDog(scene, aircraftModel.root, {
   season: world.season,
-  blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, sound,
+  blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, sound, standing: solids, ways,
 })
 type Mode = 'home' | 'flight' | 'walk'
 let mode: Mode = 'home',
@@ -329,6 +342,7 @@ pipeline.setViewModel(onFoot.viewRig)
 onFoot.addTarget(wildlife.target)
 onFoot.onHit(wildlife.onHit)
 onFoot.onShot(wildlife.notifyShot)
+onFoot.onShot(() => wild.hush.startle())
 fuelPort = onFoot.tanks
 // ── end on foot ──
 // ── Building in the field (src/build): real assemblies placed anywhere, staked strips, the multimeter. ──
@@ -376,7 +390,7 @@ const field = createField({
   walking: () => mode === 'walk' && !modal,
   feet: () => onFoot.feet(),
   yaw: () => onFoot.yaw(),
-  solids: (list) => onFoot.solids(list),
+  solids: (list) => (onFoot.solids(list), solids.setParts(list)),
   built: (list) => (collision as { setBuilt?: (l: typeof list) => void }).setBuilt?.(list),
   stakes: (list) => nav.stakes(list),
   // Standing trees: the forest's stems are obstacles, as are the streamed stands near the camera.
@@ -1180,6 +1194,13 @@ function tick() {
     aircraftModel.place(p)
   }
   pressing = !!struck
+  // Into a moose or a caribou: it is thrown, and the airplane pays for it.
+  const met = wildlife.ram(root, p, p.mass)
+  if (met) {
+    if (met.wheel === undefined) Damage.obstacle(p.damage, p.impacts, met.what, met.speed, met.mass)
+    else Damage.waterLoad(p.damage, met.wheel, met.impulse / 0.1, 0.1)
+    if (met.what !== 'cabin') p.yawRate += ((met.what === 'right' ? 1 : -1) * met.impulse * 2.5) / (p.mass * 6)
+  }
   if (p.completed || p.crash === edgeOfMap) finish()
 }
 // A crash no one walks away from plays out: the wreck tumbles and slides to rest, then the view
@@ -1761,7 +1782,9 @@ const audioState: AudioState = {
 }
 const wildlifeWind = { x: 0, z: 0 }
 const wildlifeDog = { x: 0, z: 0, alert: false }
-const wildlifeEnv: { wind: typeof wildlifeWind; dog?: typeof wildlifeDog } = { wind: wildlifeWind }
+const wildlifeEnv: WildlifeEnv = { wind: wildlifeWind }
+const wildEar = { position: camera.position, quaternion: new T.Quaternion(), cabin: false }
+const surroundings: Surroundings = { season: 'autumn', hour: 0, wind: 0, rain: 0, temp: 0, ear: wildEar, bear: 0, engine: 0 }
 const heard: Ambience = { rain: 0, snow: 0, wind: 0, river: 0, altitudeAgl: 0 }
 function engineSound(): EngineOutput {
   const r = systems.read
@@ -1942,6 +1965,9 @@ function frame(now: number) {
   } else {
     wildlifeEnv.dog = undefined
   }
+  wildlifeEnv.sun = world.weather.clock.sun.y
+  wildlifeEnv.day = career.time().minutes / 1440
+  if (mode === 'walk') ways.update(freeze ? 0 : dt, onFoot.feet())
   wildlife.update(
     freeze ? 0 : dt,
     camera,
@@ -1950,6 +1976,16 @@ function frame(now: number) {
     ((world.weather.clock.time % 24) + 24) % 24,
     wildlifeEnv,
   )
+  surroundings.season = world.season().name
+  surroundings.hour = world.weather.clock.time
+  surroundings.wind = Math.hypot(wildlifeWind.x, wildlifeWind.z)
+  surroundings.rain = world.weather.conditions.rain
+  surroundings.temp = world.weather.conditions.temp - 0.0065 * Math.max(0, camera.position.y)
+  surroundings.bear = wildlife.bearNear(camera.position, 90) ? 1 : 0
+  surroundings.engine = systems.read.running ? smooth(500, 60, camera.position.distanceTo(aircraftModel.root.position)) : 0
+  camera.getWorldQuaternion(wildEar.quaternion)
+  wildEar.cabin = mode === 'flight' && cockpit
+  wild.update(freeze || mode === 'home' ? 0 : dt, surroundings)
   const priorDogMass = dog.payload
   const known = career.model().state.discoveries
   const discovery = !stageLock && !freeze && mode === 'walk' && !cockpit
@@ -2236,6 +2272,7 @@ if (live && import.meta.hot) {
     damageSound.dispose()
     dog.dispose()
     wildlife.dispose()
+    wild.dispose()
     systems.dispose()
     release(nav.root)
     for (const remove of off) remove()

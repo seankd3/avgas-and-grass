@@ -251,6 +251,24 @@ export function createGpuTimer(renderer: T.WebGLRenderer, detailed = false): Gpu
   return { supported: true, poll, beginFrame, phase, endFrame, dispose }
 }
 
+// The time between drawn frames. A hidden tab draws none, so the first one back has no interval:
+// being away is not a hitch.
+export function createFrameClock(page: Pick<Document, 'hidden' | 'addEventListener' | 'removeEventListener'> = document) {
+  let last = performance.now()
+  let away = page.hidden
+  const watch = () => (away ||= page.hidden)
+  page.addEventListener('visibilitychange', watch)
+  return {
+    tick(now: number) {
+      const interval = away ? 0 : now - last
+      away = page.hidden
+      last = now
+      return interval
+    },
+    dispose: () => page.removeEventListener('visibilitychange', watch),
+  }
+}
+
 export type FrameTimingInput = {
   rafMs: number
   callbackDelayMs: number
@@ -334,7 +352,9 @@ export function createPerfTelemetry() {
     pushBounded(gpuPassBuckets.post, sample.passes.post)
   }
 
+  let latest: FrameTimingInput | undefined
   function recordFrame(input: FrameTimingInput) {
+    latest = input
     framesTotal++
     if (input.frozen) framesFrozen++
     if (input.rafMs > 0) {
@@ -412,5 +432,5 @@ export function createPerfTelemetry() {
     observer = undefined
   }
 
-  return { recordGpu, recordFrame, flush, dispose }
+  return { recordGpu, recordFrame, flush, dispose, last: () => latest }
 }

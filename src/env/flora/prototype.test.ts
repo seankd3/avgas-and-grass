@@ -73,3 +73,26 @@ it('keeps each tree inside its budget and envelope with open shoots', async () =
     }
   })
 })
+
+it('never moves the wood of a hardwood when its leaves change', async () => {
+  vi.stubGlobal('document', { createElement })
+  const { prototype, species } = await import('../boughs')
+  for (const kind of ['birch', 'aspen', 'poplar', 'alder', 'willow'] as const) {
+    const [bare, normal, dense] = [0, 1, 2].map(foliage => {
+      const g = prototype(kind, species[kind].start, foliage)
+      const { position: p, normal: n, limb, flex } = g.attributes
+      for (const a of [p, n, limb]) expect(a.array.every(Number.isFinite)).toBe(true)
+      const wood: number[][] = []
+      let leaves = 0
+      for (let i = 0; i < p.count; i++) {
+        if (flex.getX(i) >= 0) leaves++
+        else wood.push([p.getX(i), p.getY(i), p.getZ(i), n.getX(i), n.getY(i), n.getZ(i)])
+      }
+      return { wood, leaves }
+    })
+    expect(bare.leaves).toBe(0)
+    expect(dense.leaves).toBeGreaterThan(1.8 * normal.leaves)
+    expect(normal.wood).toEqual(bare.wood)
+    expect(dense.wood).toEqual(bare.wood)
+  }
+})

@@ -12,12 +12,17 @@ import { createNavigation } from './nav'
 import { createEffects } from './fx'
 import { aircraft } from './aircraft'
 import { cockpitState } from './cockpit/interaction'
+import { createTapes, type TapeFrame } from './cockpit/tape'
 import { landscape } from './world'
 import { loadPlants } from './env/flora/atlas'
 import { createDog } from './dog'
 import { createWildlife } from './wildlife'
 import { collisions } from './collision'
 import { Xbox, button, controllers, easeRudder } from './gamepad'
+import { bindings, prompt, type Place } from './ui/bindings'
+import { comfortSettings, textSizes } from './ui/comfort'
+import { createSettings } from './ui/settings'
+import { listControls } from './ui/tree'
 import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, UNUSABLE_FUEL, type Start } from './systems'
@@ -29,7 +34,7 @@ import { orders } from './build/orders'
 import { bayFloor } from './build/outfit'
 import { WORKSHOP_KEY } from './build/workshop'
 import { contact } from './wilderness/water'
-import { hangarBay } from './places/hangar'
+import { hangarBay, shopStations } from './places/hangar'
 import type { Live } from './live'
 import { presets, type Preset } from './weather/atmosphere'
 import { cloudDrift } from './weather/fronts'
@@ -180,11 +185,11 @@ const career = createCareer(scene, {
   obstacles: world.obstacles,
   storage: localStorage,
   muted: () => sound.muted,
-  radioOut: () => sound.mixer?.input,
+  radioOut: () => sound.mixer?.voices,
   // People beside the player: on the intercom in the cabin, or in the open air.
   people: () => {
     const intercom = sound.bus('radio'),
-      room = sound.bus('effects')
+      room = sound.bus('people')
     return intercom && room ? { intercom, room } : undefined
   },
   radioPowered: () => systems.read.busPowered,
@@ -271,6 +276,12 @@ function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) 
   addEventListener(type, fn)
   off.push(() => removeEventListener(type, fn))
 }
+off.push(
+  comfortSettings.watch((c) => {
+    document.documentElement.style.setProperty('--text', String(textSizes[c.text]))
+    sound.levels = c
+  }),
+)
 // Bears, moose, caribou, sheep and birds, spawned by habitat around the player.
 const wildlife = createWildlife(scene, { altitude, obstacles: world.obstacles, sound })
 const dog = createDog(scene, aircraftModel.root, {
@@ -313,8 +324,8 @@ const onFoot = await walkAround({
   // passengers, the office), when nothing of the on-foot module's is under the dot. Job freight
   // is carried and loaded on foot.
   // Before them, what the pilot has built: a switch to throw or a stove to stoke (src/build).
-  use: () => field.use() ?? fieldRepair() ?? career.interact(),
-  usable: () => field.usable() || canFieldRepair() || !!career.hovered(),
+  use: () => tapePlayers.use() ?? field.use() ?? fieldRepair() ?? career.interact(),
+  usable: () => tapePlayers.usable() || field.usable() || canFieldRepair() || !!career.hovered(),
   exposure: (feet, seated) => exposure(feet, seated),
   busy: () => field.busy(),
   // Avgas pumped from the drums into a can is bought like any other fuel at this strip.
@@ -390,6 +401,15 @@ const field = createField({
   // The Vehicle Workshop's named drawings can be built here, and a build saved back to it (K).
   workshop: { read: () => localStorage.getItem(WORKSHOP_KEY), write: (text) => localStorage.setItem(WORKSHOP_KEY, text) },
 })
+// The cassette players (src/cockpit/tape.ts): one on the dash, one on the hangar workbench.
+const [, benchX, benchZ] = shopStations.find(([id]) => id === 'workbench')!
+const benchTop = outfit.hangarPose(benchX + 0.12, benchZ - 0.05, 0)
+const tapePlayers = createTapes({
+  aircraft: aircraftModel.root, scene, controls: cockpitControls, sound,
+  bench: { ...benchTop, y: benchTop.y + 0.92 },
+  indoors: (at) => coverAt(at) === 'hangar',
+})
+const tapeFrame: TapeFrame = { run: false, seated: false, door: 0, volts: 0, camera }
 // A drawing saved in the Workshop in another tab is in the build list at once.
 on('storage', (e) => (e.key === WORKSHOP_KEY || e.key === null) && field.restock())
 // What the pilot's body is exposed to (src/player/survival.ts): the Cub's cabin when seated, a
@@ -456,8 +476,8 @@ const hint =
   document.getElementById('aim-hint') ??
   Object.assign(document.body.appendChild(document.createElement('div')), { id: 'aim-hint' })
 hint.style.cssText =
-  'position:absolute;left:50%;top:calc(50% + 16px);transform:translateX(-50%);white-space:nowrap;pointer-events:none;' +
-  'z-index:2;font:500 13px/1.4 var(--mono, monospace);color:rgba(255,248,230,0.82);text-shadow:0 1px 2px #000,0 0 6px #000;'
+  'position:absolute;left:50%;top:calc(50% + 16px);transform:translateX(-50%);width:max-content;max-width:min(90vw,60em);text-align:center;overflow-wrap:anywhere;pointer-events:none;' +
+  'z-index:2;font:500 calc(13px * var(--text, 1))/1.4 var(--mono, monospace);color:rgba(255,248,230,0.82);text-shadow:0 1px 2px #000,0 0 6px #000;'
 // A subtle dark vignette while the binoculars are up, like squinting through them.
 const glasses =
   document.getElementById('binoculars') ??
@@ -492,7 +512,7 @@ if (live)
   // The crew radio's voice: over VHF into the headset in the cockpit, from the set on the glove outside.
   live.output = () => {
     const ctx = sound.context,
-      node = sound.bus(cockpit && mode === 'flight' ? 'radio' : 'effects')
+      node = sound.bus(cockpit && mode === 'flight' ? 'radio' : 'people')
     return ctx && node ? { ctx, node } : undefined
   }
 if (live)
@@ -716,17 +736,18 @@ function dialog(
   title: string,
   detail: string,
   choices: [string, () => void][],
+  at = 0, // the choice to select, or -1 for none
 ) {
   modal = name
   if (name === 'orders' && document.pointerLockElement === canvas) document.exitPointerLock()
   $('overlay').classList.toggle('manual', name === 'help')
-  $('overlay').classList.toggle('orders', name === 'orders')
+  $('overlay').classList.toggle('orders', name === 'orders' || name === 'settings')
   keys.clear()
   drag = false
   visible('overlay', true)
   $('eyebrow').textContent = subtitle
   $('heading').textContent = title
-  if (name === 'orders') $('detail').textContent = detail
+  if (name === 'orders' || name === 'settings') $('detail').textContent = detail
   else $('detail').innerHTML = detail
   $('options').replaceChildren(
     ...choices.map(([caption, action], i) => {
@@ -739,16 +760,22 @@ function dialog(
   )
   // A hidden article has no scroll box. Reset it after showing the new contents.
   $('overlay').querySelector('article')!.scrollTop = 0
-  selectButton()
+  selectButton(0, at)
+  // A page that comes back to one of its choices keeps the keyboard there too.
+  if (name === 'settings' && !usingPad && at >= 0) $('options').querySelectorAll('button')[at]?.focus()
 }
 let backToPause = false
 function dismiss() {
-  if (modal === 'orders' && ordersBack) return ordersBack()
+  if ((modal === 'orders' || modal === 'settings') && pageBack) return pageBack()
   const paused = modal === 'help' && backToPause
   resume()
   if (paused) pause()
 }
 function help() {
+  // Each action by the player's own keys and buttons, flying (f, fx) and on foot (w, wx).
+  const named = (device: 'keys' | 'pad', at: Place) => (...slots: string[]) =>
+    slots.map((s) => bindings.name(device, at, s).replace('<', '&lt;')).join(' / ')
+  const f = named('keys', 'flight'), fx = named('pad', 'flight'), w = named('keys', 'foot'), wx = named('pad', 'foot')
   backToPause = modal === 'pause'
   dialog(
     'help',
@@ -756,61 +783,79 @@ function help() {
     'Controls',
     [
       ['Action', 'Keyboard', 'Xbox'],
-      ['Throttle up / down', 'W / S', 'RT / LT'],
-      ['Nose up / down', '↓ / ↑', 'Left stick ↓ / ↑'],
-      ['Bank or steer', 'A / D or ← / →', 'Left stick ← / →'],
-      ['Rudder: tap to nudge, hold for full', 'Q / E', 'LB / RB'],
-      ['Brakes (with rudder, more on that side)', 'Space', 'A'],
-      ['Flaps down / up a notch', '. / ,', 'Hold Y + D-pad ↓ / ↑'],
-      ['Trim nose down / up', '[ / ]', 'D-pad ↑ / ↓'],
+      ['Throttle up / down', f('KeyW', 'KeyS'), fx('rt', 'lt')],
+      ['Nose up / down', f('ArrowDown', 'ArrowUp'), 'Left stick ↓ / ↑'],
+      ['Bank or steer', f('KeyA', 'KeyD') + ' or ' + f('ArrowLeft', 'ArrowRight'), 'Left stick ← / →'],
+      ['Rudder: tap to nudge, hold for full', f('KeyQ', 'KeyE'), fx('lb', 'rb')],
+      ['Brakes (with rudder, more on that side)', f('Space'), fx('a')],
+      ['Flaps down / up a notch', f('Period', 'Comma'), 'Hold ' + fx('y') + ' + ' + fx('down', 'up')],
+      ['Trim nose down / up', f('BracketLeft', 'BracketRight'), fx('up', 'down')],
       ['Look around', 'Drag mouse', 'Right stick'],
-      ['Recentre the view', '—', 'D-pad → (flying)'],
-      ['Cockpit / chase', 'C', '—'],
-      ['Stow / mount GPS', '—', 'Tap Y'],
+      ['Recentre the view', '—', fx('right') + ' (flying)'],
+      ['Binoculars', f('KeyZ'), fx('rightStick')],
+      ['Cockpit / chase', f('KeyC'), '—'],
+      ['Stow / mount GPS', '—', 'Tap ' + fx('y')],
       ['Chase zoom', 'Wheel', '—'],
-      ['Climb out', 'F', 'X, or A on the door'],
-      ['On foot: walk / sprint', 'WASD / Shift', 'Left stick / click'],
-      ['Use what the dot is on', 'E', 'A'],
-      ['Jump / crouch', 'Space / C', 'LB / B'],
-      ['Aim / fire', 'Right / left mouse', 'LT / RT'],
-      ['Reload or pour / drop', 'R / Q', 'X / D-pad ↓'],
-      ['Switch what you hold', '1 – 3', 'Y'],
-      ['On foot: field workshop', 'O', 'Menu → Field workshop'],
-      ['On foot: build / multimeter', 'V / M', 'Tap / hold D-pad →'],
-      ['Building: put down / turn', 'Click or Enter / Q E', 'A or RT / LB RB'],
-      ['Building: previous / next thing', '[ / ]', 'LT / Y'],
-      ['Building: stake strip / take down', 'X / Backspace', 'X / D-pad ↓'],
-      ['Building: save build to Workshop', 'K', '—'],
-      ['Pause / restart', 'Esc / R', 'Menu → Restart'],
-      ['Raise / lower chart', 'K', 'B'],
-      ['Work the control under the dot', 'Enter / click', 'A or click LS'],
-      ['Starter (key held on START)', 'Hold Enter on the key', 'Hold A on the key'],
-      ['Prime one stroke', 'Enter to pull, again to push', 'A to pull, A to push'],
-      ['Flap lever by hand: down / up', 'Tap / hold Enter', 'Tap / hold A'],
-      ['Mixture / friction', 'Tap Enter', 'Hold LS + left stick ↑ / ↓'],
-      ['GPS page', 'G', 'A on PAGE'],
-      ['Next waypoint', 'N', 'A on WPT'],
-      ['Plot / erase job', 'P', 'A on ENT / raised chart'],
-      ['Flight Service at GPS waypoint', 'J', '—'],
-      ['Parked: hold / divert freight for waypoint', 'Shift + J', '—'],
-      ['At origin: return waypoint freight', 'Shift + U', '—'],
-      ['Crew radio microphone', 'V', 'D-pad ←'],
-      ['Controls', 'H', 'View'],
+      ['Climb out', f('KeyF'), fx('x') + ', or ' + fx('a') + ' on the door'],
+      ['On foot: walk / sprint', ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map((k) => w(k)).join(' ') + ' / ' + w('ShiftLeft'), 'Left stick / ' + wx('leftStick')],
+      ['Use what the dot is on', w('KeyE'), wx('a')],
+      ['Jump / crouch', w('Space', 'KeyC'), wx('lb', 'b')],
+      ['Aim / fire', 'Right / left mouse', wx('lt', 'rt')],
+      ['Reload or pour / drop', w('KeyR', 'KeyQ'), wx('x', 'down')],
+      ['Switch what you hold', w('Digit1') + ', ' + w('Digit2') + ', ' + w('Digit3'), wx('y')],
+      ['On foot: field workshop', w('KeyO'), 'Menu → Field workshop'],
+      ['On foot: build / multimeter', w('KeyV', 'KeyM'), 'Tap / hold ' + wx('right')],
+      ['Building: put down / turn', 'Click or ' + w('Enter') + ' / ' + w('KeyQ') + ' ' + w('KeyE'), wx('a') + ' or ' + wx('rt') + ' / ' + wx('lb') + ' ' + wx('rb')],
+      ['Building: previous / next thing', w('BracketLeft', 'BracketRight'), wx('lt', 'y')],
+      ['Building: stake strip / take down', w('KeyX', 'Backspace'), wx('x', 'down')],
+      ['Building: save build to Workshop', w('KeyK'), '—'],
+      ['Pause / restart', 'Esc / ' + f('KeyR'), 'Menu → Restart'],
+      ['Raise / lower chart', f('KeyK'), fx('b')],
+      ['Work the control under the dot', f('Enter') + ' / click', fx('a') + ' or ' + fx('leftStick')],
+      ['Starter (key held on START)', 'Hold ' + f('Enter') + ' on the key', 'Hold ' + fx('a') + ' on the key'],
+      ['Prime one stroke', f('Enter') + ' to pull, again to push', fx('a') + ' to pull, ' + fx('a') + ' to push'],
+      ['Flap lever by hand: down / up', 'Tap / hold ' + f('Enter'), 'Tap / hold ' + fx('a')],
+      ['Mixture / friction', 'Tap ' + f('Enter'), 'Hold ' + fx('leftStick') + ' + left stick ↑ / ↓'],
+      ['GPS page', f('KeyG'), fx('a') + ' on PAGE'],
+      ['Next waypoint', f('KeyN'), fx('a') + ' on WPT'],
+      ['Plot / erase job', f('KeyP'), fx('a') + ' on ENT / raised chart'],
+      ['Flight Service at GPS waypoint', f('KeyJ'), '—'],
+      ['Parked: hold / divert freight for waypoint', 'Shift + ' + f('KeyJ'), '—'],
+      ['At origin: return waypoint freight', 'Shift + ' + f('KeyU'), '—'],
+      ['Crew radio microphone', f('KeyV'), fx('left')],
+      ['Controls', f('KeyH'), fx('view')],
     ]
       .map(([action, key, xbox]) => '<p><span>' + action + '</span><b>' + key + '</b><b>' + xbox + '</b></p>')
       .join(''),
     [['Back', dismiss]],
   )
 }
-// Where B or Escape goes from the work order page on show: one page up, or out from the first page.
-let ordersBack: (() => void) | undefined
+// Where B or Escape goes from the work order or settings page on show: one page up, or out from the
+// first page.
+let pageBack: (() => void) | undefined
+const settings = createSettings(
+  (title, detail, choices, back, at) => {
+    dialog('settings', 'Spruce Creek Air Service', title, detail, choices, at)
+    pageBack = back
+  },
+  () => {
+    resume()
+    if (backToPause) pause()
+  },
+  bindings,
+  comfortSettings,
+)
+function openSettings() {
+  backToPause = modal === 'pause'
+  settings.open()
+}
 function workOrders() {
   orders(
     field,
     outfit,
     (title, detail, choices, back) => {
       dialog('orders', 'Workshop  /  Work orders', title, detail, choices)
-      ordersBack = back
+      pageBack = back
     },
     resume,
   )
@@ -826,6 +871,7 @@ function pause() {
       ['Resume', resume],
       ...(mode === 'walk' ? [['Field workshop', workOrders] as [string, () => void]] : []),
       ['Controls', help],
+      ['Settings', openSettings],
       ['Restart', () => launch(from, practice)],
       ['Restart cold and dark', () => launch(from, false, 'cold')],
       ['Main menu', home],
@@ -877,6 +923,7 @@ $('start').onclick = () => launch(0, false, 'running')
 $('cold').onclick = () => launch(0, false, 'cold')
 $('practice').onclick = () => launch(0, true)
 $('walk').onclick = startWalk
+$('settings').onclick = openSettings
 $('workshop').onclick = () => location.assign('./workshop.html')
 $('pause').onclick = pause
 document.querySelectorAll<HTMLButtonElement>('.help').forEach((btn) => (btn.onclick = help))
@@ -904,14 +951,16 @@ function boardOrExit() {
 }
 
 let selected: HTMLButtonElement | undefined
-function selectButton(delta = 0) {
+function selectButton(delta = 0, at = 0) {
   const options = document.querySelectorAll<HTMLButtonElement>(modal ? '#options button' : '.actions button')
   const last = selected ? Array.from(options).indexOf(selected) : -1
   selected?.classList.remove('pad-selected')
   selected = undefined
   if (!usingPad || (!modal && mode !== 'home')) return
-  const index = delta === 0 ? 0 : ((last < 0 ? 0 : last) + delta + options.length) % options.length
+  if (at < 0) return
+  const index = delta === 0 ? at : ((last < 0 ? 0 : last) + delta + options.length) % options.length
   selected = options[index]
+  if (!selected) return
   selected.classList.add('pad-selected')
   if (modal && modal !== 'help') selected.scrollIntoView({ block: 'nearest' })
 }
@@ -920,7 +969,7 @@ function inputDevice(controller: boolean) {
   usingPad = controller
   document.body.classList.toggle('xbox', controller)
   $('pause').textContent = controller ? 'Menu · Pause' : 'Esc · Pause'
-  $('hudHelp').querySelector('button')!.textContent = controller ? 'View · Controls' : 'H · Controls'
+  $('hudHelp').querySelector('button')!.textContent = prompt('flight', controller, 'view', 'KeyH') + ' · Controls'
   selectButton()
 }
 let chartUp = false
@@ -929,7 +978,10 @@ function toggleChart() {
   if (chartUp) binoculars = false
 }
 let flapChord = false // Y has worked the flaps since it went down, so its release isn't a GPS tap
+// Whose buttons count now. Menus keep the printed ones.
+const place = (): Place => (mode === 'walk' ? 'foot' : 'flight')
 function pollController(dt: number) {
+  pad.layout = bindings.layout(modal || mode === 'home' ? 'menu' : place())
   pad.read(controllers())
   if (pad.disconnected && usingPad) {
     inputDevice(false)
@@ -941,6 +993,7 @@ function pollController(dt: number) {
   if (mode === 'walk' && !modal) field.pad(pad, dt)
   if (!pad.active) return
   inputDevice(true)
+  if (settings.pad(pad)) return
   if (pad.pressed(button.left)) live?.toggleMic()
   if (pad.pressed(button.right) && mode !== 'walk') recentre = { orbit, tilt, t: 0 }
   if (pad.pressed(button.view)) {
@@ -998,9 +1051,10 @@ if (live) {
 }
 on('keydown', (e) => {
   if (e.altKey || e.ctrlKey || e.metaKey) return
-  const k = e.code
-  if (k === 'Space' || k.startsWith('Arrow')) e.preventDefault()
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
   if (e.repeat) return
+  if (settings.key(e.code)) return e.preventDefault()
+  const k = modal || mode === 'home' ? e.code : bindings.key(place(), e.code)
   inputDevice(false)
   // On foot, V builds and M takes out the multimeter (src/build); in the air they mute and talk.
   if (mode === 'walk' && !modal && field.key(k)) return e.preventDefault()
@@ -1045,8 +1099,9 @@ on('keydown', (e) => {
   keys.add(k)
 })
 on('keyup', (e) => {
-  if (e.code === 'Enter') cockpitControls.release('key', !canInteract())
-  keys.delete(e.code)
+  const k = bindings.key(place(), e.code)
+  if (k === 'Enter') cockpitControls.release('key', !canInteract())
+  keys.delete(k)
 })
 on('blur', () => {
   keys.clear()
@@ -1676,6 +1731,7 @@ function hud() {
       p.wheels,
   )
   const label = (key: string, xbox: string) => '<b>' + (usingPad ? xbox : key) + '</b>'
+  const own = (key: string, xbox: keyof typeof button) => '<b>' + prompt('flight', usingPad, xbox, key) + '</b>'
   if (mode === 'walk') {
     html('tip', onFoot.tip(usingPad))
     return
@@ -1702,25 +1758,25 @@ function hud() {
       gauge('Heading', (360 + ((p.heading / rad) % 360)) % 360, '°') +
       gauge('Trim', Math.abs(p.trim) * 100, p.trim > 0.005 ? '% up' : p.trim < -0.005 ? '% down' : '%'),
   )
-  const power = label('W', 'RT')
-  const steer = label('A / D', 'LS ← / →')
-  const pull = label('↓', 'LS ↓')
+  const power = own('KeyW', 'rt')
+  const steer = label(prompt('flight', false, 'a', 'KeyA') + ' / ' + prompt('flight', false, 'a', 'KeyD'), 'LS ← / →')
+  const pull = label(prompt('flight', false, 'a', 'ArrowDown'), 'LS ↓')
   let tip = ''
   if (p.ground) {
-    if (runway(p.x, p.z) === p.target) tip = label('Space', 'A') + ' Hold brakes to stop on the strip'
+    if (runway(p.x, p.z) === p.target) tip = own('Space', 'a') + ' Hold brakes to stop on the strip'
     else if (p.distance < 320) tip = power + ' Taxi onto the gravel · ' + steer + ' Steer'
-    else if (p.groundSpeed < 0.1) tip = power + ' Hold to throttle up · ' + label('F', 'X') + ' Exit plane'
+    else if (p.groundSpeed < 0.1) tip = power + ' Hold to throttle up · ' + own('KeyF', 'x') + ' Exit plane'
     else tip = p.speed < 19 ? power + ' Full power · ' + steer + ' Steer' : pull + ' Pull up to take off'
   } else if (p.speed < 18) tip = '<b>Low airspeed</b> · Add power and lower the nose'
   else if (p.distance < 850)
     tip =
-      label('S', 'LT') +
+      own('KeyS', 'lt') +
       ' Reduce power · Aim for 45–50 kt · ' +
       (usingPad ? 'Ease the left stick back' : 'Ease back with <b>↓</b>') +
       ' to flare'
   else if (p.time < 20)
     tip =
-      label('↓ / ↑', 'LS ↓ / ↑') + ' Nose up / down · ' + steer + ' Bank · ' + label('C', 'Y') + ' Cockpit'
+      label('↓ / ↑', 'LS ↓ / ↑') + ' Nose up / down · ' + steer + ' Bank · ' + own('KeyC', 'y') + ' Cockpit'
   html('tip', tip)
 }
 const gpu = (() => {
@@ -1860,7 +1916,7 @@ function frame(now: number) {
   nav.update(modal ? 0 : dt, p, from, seated)
   if (!modal) moveHead(dt)
   dot.style.display = mode !== 'home' && !modal ? 'block' : 'none'
-  const words = mode === 'walk' && !modal ? (field.building ? field.hint(usingPad) : onFoot.hint(usingPad) || field.hint(usingPad)) : ''
+  const words = mode === 'walk' && !modal ? (field.building ? field.hint(usingPad) : onFoot.hint(usingPad) || tapePlayers.hint(usingPad) || field.hint(usingPad)) : ''
   if (hint.textContent !== words) hint.textContent = words
   weatherDirector()
   if (mode !== 'home' && !modal) binocularStep(dt)
@@ -1932,6 +1988,12 @@ function frame(now: number) {
   Object.assign(audioState, ambience(world.weather, world.season(), camera.position, !roof ? 'open' : roof === 'hangar' ? roof : 'shelter', heard))
   sound.headset = cockpitControls.state.headset
   sound.update(audioState)
+  tapeFrame.run = !freeze
+  tapeFrame.seated = seated
+  tapeFrame.door = cockpitControls.state.doorLatched ? 0 : 1
+  tapeFrame.volts = systems.read.busPowered ? systems.read.busVolts : 0
+  tapePlayers.update(freeze ? 0 : dt, tapeFrame, mode === 'walk' && !modal && !field.building)
+  systems.tape = tapePlayers.drawing
   wildlifeWind.x = world.weather.conditions.wx
   wildlifeWind.z = world.weather.conditions.wz
   if (dog.brain.mode !== 'aboard') {
@@ -2004,7 +2066,7 @@ function snapshot() {
     cockpit,
     practice,
     from,
-    paused: modal === 'pause' || modal === 'help' || modal === 'orders',
+    paused: modal === 'pause' || modal === 'help' || modal === 'orders' || modal === 'settings',
     plane: { ...p },
     switches: { ...cockpitControls.state },
     start,
@@ -2078,6 +2140,8 @@ if (import.meta.env.DEV)
     launch,
     home,
     collision,
+    controls: () => listControls(document, [...cockpitControls.list(), ...tapePlayers.list()]),
+    tapes: tapePlayers,
     perf: () => lastPerf,
     ready: world.ready,
     water: world.waterControls,
@@ -2237,6 +2301,7 @@ if (live && import.meta.hot) {
     dog.dispose()
     wildlife.dispose()
     systems.dispose()
+    tapePlayers.dispose()
     release(nav.root)
     for (const remove of off) remove()
     field.flush()

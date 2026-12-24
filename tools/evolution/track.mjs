@@ -2,6 +2,7 @@
 // Samples are JSON lines with `t` in epoch milliseconds plus the airplane and view fields.
 
 const smoothFields = ['x', 'y', 'z', 'heading', 'pitch', 'bank', 'speed', 'vy', 'throttle', 'trim', 'orbit', 'tilt', 'lens']
+const velocity = { x: 'vx', y: 'vy', z: 'vz' }
 const stepFields = ['ground', 'cockpit', 'binoculars']
 
 /** Parses JSON lines into samples sorted by time, dropping malformed lines and repeated times. */
@@ -101,6 +102,12 @@ export function at(flight, time) {
   for (const k of smoothFields) {
     if (!Number.isFinite(a[k]) || !Number.isFinite(b[k])) {
       if (a[k] !== undefined) state[k] = a[k]
+      continue
+    }
+    // The recorded velocity is the true slope; older tracks have only their neighbours to go by.
+    const v = velocity[k]
+    if (v && Number.isFinite(a[v]) && Number.isFinite(b[v])) {
+      state[k] = h00 * a[k] + h10 * h * a[v] + h01 * b[k] + h11 * h * b[v]
       continue
     }
     const ma = Number.isFinite(before[k]) ? tangent(before, b, k) : tangent(a, b, k)

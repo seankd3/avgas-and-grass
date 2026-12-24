@@ -6,6 +6,7 @@ import { damaged, estimate, intact, type State as Damage } from '../sim/damage'
 import { capacity } from '../systems/electrics'
 import { diagnoseSystems, healthy, readWear, serviceSystem, type ServiceJob, type ServiceTarget, type SystemsWear } from '../systems/maintenance'
 import type { PlaceType } from './places'
+import { worldScale } from './scale'
 
 export interface Entry {
   at: number // game minutes
@@ -44,44 +45,40 @@ export function standing(history: readonly Outcome[]) {
   return recent.reduce((r, h) => clamp(r + h.delta * 0.6, 0, 100), startingStanding)
 }
 
-// 1997 bush rates.
+// 1997 bush rates. Alaska Fish and Game told hunters in 1991 to expect $120 to $300 an hour for a charter,
+// with the empty legs billed too. A small Cub at $165 an hour, fuel included, is an estimate inside
+// that. An hour of fares takes only a quarter hour of flying here (scale.ts), so the avgas the pilot
+// never burns, about $25, is taken back off. Everything else here is an estimate as well.
 export const rates = {
-  charterPerHour: 140, // Super Cub wet rate
+  charterPerHour: 140,
   cruiseKmh: 145,
-  handlingHours: 0.3, // loading, taxi and paperwork for each trip
-  perKg: { mail: 0.55, freight: 0.8, mine: 1.0, fuel: 1.1, haul: 1.05, passenger: 0, medical: 0, search: 0 },
-  perPassenger: 340,
-  medicalCall: 420,
-  searchCall: 650,
+  minimumHours: 0.5, // of block time, however short the hop
+  perTrip: 20, // loading, tying down and signing for it
+  perKg: 0.12, // lifting it twice
   hangarPerDay: 9,
   insurancePerDay: 15,
+  accidentSurcharge: 0.5, // on the premium, for each accident in the last ninety days
+  claimsCovered: 2, // wrecks in ninety days before the insurer stops paying
+  wagesPerWeek: 210, // Marge, thirty hours at $7
+  notePerWeek: 115, // the hangar's note, every Monday: about $24,000 over five years at 9.5%
   overdraftPerDay: 0.0005,
 }
-// The world is drawn at reduced scale; fares are figured on the distances the strips stand for.
-export const fareScale = 12
 
 export interface Quote {
   kg: number
-  passengers: number
-  meters: number
+  meters: number // one way
   trips: number
-  kind: keyof typeof rates.perKg
   urgent: boolean
   difficulty: number // 1 for a long gravel strip, up to ~1.6 for a short rough one
   weather: number // 1 in good weather, up to 1.5 when others won't fly
   standing: number // 0..100
 }
 export function fare(q: Quote) {
-  const km = (q.meters / 1000) * fareScale
-  const hours = q.trips * (2 * (km / rates.cruiseKmh) + rates.handlingHours)
-  const base =
-    hours * rates.charterPerHour +
-    q.kg * rates.perKg[q.kind] +
-    q.passengers * rates.perPassenger +
-    (q.kind === 'medical' ? rates.medicalCall : 0) +
-    (q.kind === 'search' ? rates.searchCall : 0)
+  const km = (q.meters / 1000) * worldScale
+  const hours = Math.max(rates.minimumHours, (q.trips * 2 * km) / rates.cruiseKmh)
+  const base = hours * rates.charterPerHour * q.difficulty + q.trips * rates.perTrip + q.kg * rates.perKg
   const repute = 0.9 + (q.standing / 100) * 0.25
-  return Math.round(base * (q.urgent ? 1.35 : 1) * q.difficulty * q.weather * repute)
+  return Math.round(base * (q.urgent ? 1.35 : 1) * q.weather * repute)
 }
 
 // Pay on delivery after lateness and damage. Late freight loses value until the customer gives up.
@@ -266,7 +263,12 @@ export const drumFuel: Record<PlaceType, { water: number; sediment: number }> = 
   town: { water: 0.00008, sediment: 0.0001 },
   village: { water: 0.0004, sediment: 0.0005 },
   lodge: { water: 0.0004, sediment: 0.0005 },
+  outpost: { water: 0.0004, sediment: 0.0005 },
   mine: { water: 0.0006, sediment: 0.0008 },
+  homestead: { water: 0.0006, sediment: 0.0008 },
+  beach: { water: 0.0006, sediment: 0.0008 },
+  glacier: { water: 0.0006, sediment: 0.0008 },
+  mountain: { water: 0.0006, sediment: 0.0008 },
   camp: { water: 0.0006, sediment: 0.0008 },
   bar: { water: 0.0006, sediment: 0.0008 },
   strip: { water: 0.0006, sediment: 0.0008 },
@@ -278,12 +280,13 @@ export function drumDose(type: PlaceType, liters: number) {
   return { water: d.water * l, sediment: d.sediment * l }
 }
 
-// Landing loads: vertical speed at touchdown in m/s.
+// Landing loads: vertical speed at touchdown in m/s. The struts soak up a firm arrival; what is left
+// over bends metal, and grows with its square.
 export function landingWear(c: Condition, sink: number, surface: 'strip' | 'rough'): Condition {
   return {
     ...c,
-    gear: clamp(c.gear - Math.max(0, sink - 2.2) * 0.15, 0, 1),
-    airframe: clamp(c.airframe - Math.max(0, sink - 3) * 0.2, 0, 1),
+    gear: clamp(c.gear - Math.max(0, sink - 2.2) ** 2 * 0.15, 0, 1),
+    airframe: clamp(c.airframe - Math.max(0, sink - 3) ** 2 * 0.2, 0, 1),
     tires: clamp(c.tires - (surface === 'rough' ? 0.006 : 0.0025), 0, 1),
   }
 }
@@ -293,7 +296,9 @@ export const crashDamage = (c: Condition): Condition => ({
   gear: Math.min(c.gear, 0.25),
   prop: 0,
 })
-export const salvage = 3800
+export const salvage = 3800 // the ferry home and the policy's deductible
+// The rest of the wreck is the insurer's, until each job is done, for a pilot who doesn't make a habit of it.
+export const hullClaim: readonly Work[] = ['damage', 'airframe', 'gear', 'prop']
 
 export const upgrades = {
   vgs: { name: 'Vortex generators', price: 1150, note: 'Slower stall, shorter takeoff roll' },

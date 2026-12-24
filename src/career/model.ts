@@ -5,7 +5,7 @@ import { callsign, cast, customers, shortCall, type CustomerId, type SpeakerId }
 import { at, dark, day as dayOf, hour, spokenTime, startMinutes } from './clock'
 import {
   balance, compact, crashDamage, delivered as freshPlane, drumDose, equipment, isService, service, giveUpAfter, landingWear, openingBalance,
-  holdMinutes, minimumCeilingFt, returnPay, outcomeDelta, rates, reputation, repaired, salvage, settle, standing, trust, upgrades, workOrder,
+  holdMinutes, hullClaim, minimumCeilingFt, returnPay, outcomeDelta, rates, reputation, repaired, salvage, settle, standing, trust, upgrades, workOrder,
   type Condition, type Entry, type Outcome, type Upgrade, type Work,
 } from './economy'
 import { cub, loadSheet, moveStowed, stationFor, type Station, type Stowed } from './loadsheet'
@@ -100,6 +100,7 @@ export interface CareerState {
   log: LogEntry[]
   memory: Memory[]
   plane: Condition
+  claim?: Work[] // accident repairs the hull policy still covers
   upgrades: Upgrade[]
   fuelL: number // the career's own tank gauge, used only when the flight model has no fuel
   serial: number
@@ -328,8 +329,18 @@ export class Career {
       this.timers()
     }
   }
+  // Wrecks in the last ninety days, which is as long as an underwriter remembers.
+  private get accidents() {
+    const today = dayOf(this.state.minutes)
+    return this.state.log.filter((e) => e.remarks.startsWith('ACCIDENT') && today - dayOf(e.out) < 90).length
+  }
   private overnight() {
-    this.charge(-(rates.hangarPerDay + rates.insurancePerDay), 'Hangar rent & hull insurance')
+    const today = dayOf(this.state.minutes)
+    this.charge(-(rates.hangarPerDay + rates.insurancePerDay * (1 + rates.accidentSurcharge * this.accidents)), 'Hangar rent & hull insurance')
+    if (today % 7 === 1) {
+      this.charge(-rates.notePerWeek, 'First National: hangar note')
+      this.charge(-rates.wagesPerWeek, 'Wages: Marge')
+    }
     if (this.money < 0) this.charge(this.money * rates.overdraftPerDay, 'Interest on the line of credit')
   }
   private morning(weather: number) {
@@ -537,7 +548,7 @@ export class Career {
     const dx = to.x - from.x, dz = to.z - from.z
     return this.places.find((p) => {
       if (p !== to) {
-        if (!/\bpass\b/i.test(p.name)) return false
+        if (p.type !== 'mountain') return false
         const u = ((p.x - from.x) * dx + (p.z - from.z) * dz) / (dx * dx + dz * dz)
         if (u <= 0 || u >= 1 || Math.hypot(p.x - from.x - u * dx, p.z - from.z - u * dz) > 3500) return false
       }
@@ -1022,6 +1033,7 @@ export class Career {
       st.flight.last = placeAt(this.places, s.x, s.z)?.id ?? null
       this.closeLog('ACCIDENT: ' + s.crash)
     }
+    st.claim = this.accidents <= rates.claimsCovered ? [...hullClaim] : []
     this.flying = false
     this.air = 0
     for (const c of Object.values(st.cargo)) {
@@ -1067,6 +1079,10 @@ export class Career {
           ? service[work].memo
           : work + (work === 'overhaul' ? ' (O-320 major)' : '')
     this.charge(-order.cost, 'Hank: ' + memo)
+    if (this.state.claim?.includes(work)) {
+      this.charge(order.cost, 'Hull insurance claim: ' + work)
+      this.state.claim = this.state.claim.filter((w) => w !== work)
+    }
     this.state.plane = repaired(this.state.plane, work)
     this.advance(order.hours * 60)
     return true

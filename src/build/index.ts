@@ -33,6 +33,7 @@ import { addNode, rotate, compileAssembly, type CompiledAssembly, emptyAssembly,
 import { stripDistance, strips as liveStrips } from '../land'
 import { contact } from '../wilderness/water'
 import type { Season } from '../wilderness/seasons'
+import { solid } from '../places/solid'
 import type { Obstacle } from '../world'
 import { attach, PART_KITS, type PartHit, type PartKit, raycastField, snapOn, standalone } from './attach'
 import { createMachines, type Reading, snowLoadPa, type Weather } from './machines'
@@ -161,10 +162,8 @@ export function createField(d: FieldDeps) {
   // The airplane meets a build as one box around it.
   function obstacle(b: PlacedBuild): Obstacle {
     const { min, max } = extent(b)
-    const corners = [toWorld(b.pose, [min[0], 0, min[2]]), toWorld(b.pose, [max[0], 0, min[2]]), toWorld(b.pose, [min[0], 0, max[2]]), toWorld(b.pose, [max[0], 0, max[2]])]
-    const xs = corners.map((c) => c[0]), zs = corners.map((c) => c[2])
-    const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs)
-    return { x: (x0 + x1) / 2, z: (z0 + z1) / 2, y: b.pose.y + min[1], w: x1 - x0, d: z1 - z0, h: max[1] - min[1] }
+    const [x, y, z] = toWorld(b.pose, [(min[0] + max[0]) / 2, min[1], (min[2] + max[2]) / 2])
+    return solid(x, y, z, max[0] - min[0], max[1] - min[1], max[2] - min[2], -b.pose.yaw)
   }
   function commit(next: FieldState, persist = true) {
     field = next

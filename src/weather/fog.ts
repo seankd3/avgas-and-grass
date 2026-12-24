@@ -1,4 +1,5 @@
 import { scattering } from '../sky/dome'
+import { clearHaze } from '../sky/haze'
 import { cumulus } from './clouds'
 
 const sharedUniforms = /* glsl */ `
@@ -46,20 +47,6 @@ const sharedUniforms = /* glsl */ `
     return exp(-.00015*wxHaze.w*depth);
   }
 
-  float wxClearAir(float limit,float slope){
-    // Sample both ends of the sightline. Looking down from a pass should
-    // cross the same air as looking up from the valley. A mirrored ray
-    // folds at the water instead of continuing into denser air below it.
-    // Rayleigh air thins slowly (~2.4 km) while Mie aerosol stratifies
-    // around ~600 m to separate alpine ridges into atmospheric depth planes.
-    float eye=abs(cameraPosition.y), target=abs(cameraPosition.y+slope*limit);
-    float mid=abs(cameraPosition.y+.5*slope*limit);
-    float air=exp(-.00042*(eye+4.*mid+target)/6.);
-    float aerosol=(exp(-eye/600.)+4.*exp(-mid/600.)+exp(-target/600.))/6.;
-    float tau=limit*(.000064*air+.000080*aerosol);
-    return exp(-tau)*(1.-smoothstep(19000.,23500.,limit));
-  }
-
   // Warm forward scatter at low solar elevations. Only clear-air mist
   // catches this beam. Cloud decks and the night sky keep their own fill.
   float wxGrazing(){
@@ -69,18 +56,6 @@ const sharedUniforms = /* glsl */ `
     vec3 warm=vec3(.16,.115,.062)+vec3(.84,.43,.12)*wxGrazing();
     // Water droplets scatter every wavelength alike. Only clear air is blue.
     return wxAir*mix(vec3(.75,.88,1.08),vec3(.93,.97,1.02),wxHaze.w)+warm*sunward;
-  }
-  // Directional Rayleigh + height-stratified Mie clear-air inscatter tint.
-  // Lifts near clear air toward luminous aerial blue-silver, adding subtle
-  // warm-silver solar forward scatter at midday and amber-gold at dawn/sunset.
-  vec3 wxClearTint(float limit,float slope,float mu){
-    float grazing=wxGrazing();
-    float mieAlt=mix(.25,1.,exp(-abs(cameraPosition.y+.5*slope*limit)/600.));
-    vec3 mieForward=mieAlt*(1.-wxHaze.w)*(
-      vec3(.22,.21,.19)*pow(mu,4.)*smoothstep(.02,.18,wxSun.y)
-      +vec3(.82,.44,.16)*pow(mu,5.5)*grazing
-    );
-    return wxLight*(vec3(.27,.37,.50)+mieForward);
   }
   // Exact overflow-free integral of exp(-y/scaleH) along a monotonic leg [ya, yb] >= 0.
   float wxExpLeg(float ya,float yb,float len,float scaleH){
@@ -99,6 +74,7 @@ const sharedUniforms = /* glsl */ `
     }
     return wxExpLeg(abs(y0),abs(y1),len,scaleH);
   }
+  ${clearHaze}
   float wxLowLeg(vec3 eye,vec3 d,float a,float b,float base,float rim,float inversion,float valleyMist,float sampleT){
     float len=b-a;
     if(len<=0.) return 0.;
@@ -160,24 +136,21 @@ export const airSurface = /* glsl */ `
     float rim=wxRim();
     vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(limit,d.y);
-    // The sky table carries its own exposure. Only the near blue air
-    // and weather palettes need conversion by the incident light.
-    float clearAir=wxClearAir(limit,d.y);
-    vec3 clearTint=wxClearTint(limit,d.y,mu);
-    if(limit>1400.){
-      vec3 background=skyScatter(d)*gain;
-      clearTint=mix(clearTint,background,smoothstep(1400.,11000.,limit));
-      // Bound the warm fill against the anti-solar sky by the start of
-      // the far blend. Only terrain gets a ceiling on its own radiance:
-      // lamps and the mirror's reflected sky must stay independent.
+    // Clear air borrows the light of the sky behind it. Under a deck the
+    // same air is lit by the grey field that also hides the sky.
+    vec3 clearAir=wxClearAir(limit,d.y);
+    vec3 backdrop=mix(skyScatter(d)*gain,wxLight*haze,wxHaze.w);
+    vec3 airlight=backdrop*wxClearShare(clearAir,d.y);
+    #ifdef WX_TERRAIN
+      // At dusk no ridge may outshine the sky behind it. Limit only the
+      // terrain's own light: lamps and mirrored sky stay independent.
       float dusk=(1.-smoothstep(.015,.12,solar.y))*smoothstep(2500.,4000.,limit);
-      clearTint=mix(clearTint,min(clearTint,background),dusk);
-      #ifdef WX_TERRAIN
-        surface=mix(surface,min(surface,background),dusk);
-      #endif
-    }
-    vec3 scatter=wxLight*haze*(1.-aerial)+clearTint*(1.-clearAir)*aerial;
-    aerial*=clearAir;
+      surface=mix(surface,min(surface,max((backdrop-airlight)/clearAir,0.)),dusk);
+    #endif
+    float land=wxDrawnLand(limit);
+    airlight=mix(backdrop,airlight,land);
+    vec3 scatter=wxLight*haze*(1.-aerial)+airlight*aerial;
+    vec3 through=aerial*land*clearAir;
     // Apply low-altitude mist/shower up to the cloud-slab entry so the surface
     // result stays C0-continuous across the slab boundary; the quarter-res
     // volumetric pass contributes the remaining cloud + intra-slab tau.
@@ -197,8 +170,8 @@ export const airSurface = /* glsl */ `
       tau*=1.+wxSnow*.42*flurry;
     }
     float lowTrans=exp(-tau);
-    float trans=aerial*lowTrans;
-    return vec4(surface*trans+mix(wxLight*haze,scatter,lowTrans),trans);
+    through*=lowTrans;
+    return vec4(surface*through+mix(wxLight*haze,scatter,lowTrans),dot(through,vec3(1./3.)));
   }
 `
 
@@ -318,7 +291,7 @@ export const air = /* glsl */ `
     if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));
     #ifndef WX_SKY
       // The only non-sky caller of the full march is transmission debug.
-      aerial*=wxClearAir(limit,d.y);
+      aerial*=wxDrawnLand(limit)*dot(wxClearAir(limit,d.y),vec3(1./3.));
     #endif
     vec2 low;
     float tau=wxLowTau(eye,d,base,rim,path,low);

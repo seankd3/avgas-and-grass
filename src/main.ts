@@ -1161,6 +1161,7 @@ function fly(input: Controls) {
   const was = { x: p.x, y: p.y, z: p.z, heading: p.heading, pitch: p.pitch, bank: p.bank }
   const speed = p.groundSpeed, vertical = p.vy
   p.tick(input)
+  cockpitControls.hanging.step(p)
   if (cargoJolt(speed, p.pitch, (speed - p.groundSpeed) / step, (p.vy - vertical) / step) && career.shiftFreight()) {
     onFoot.cargoThud()
     syncLoad()

@@ -4,6 +4,7 @@ import { clamp, smooth, strips } from '../land'
 import type { createNavigation } from '../nav'
 import { bake } from '../shapes'
 import type { Point } from '../airframe/skin'
+import { Hanging } from './hanging'
 
 const tanks = ['L', 'BOTH', 'R', 'OFF'] as const
 // Tapping the key steps it clockwise. Holding it turns it on to START, and it springs
@@ -94,6 +95,7 @@ export type Contact = Pick<Target, 'part' | 'center' | 'key'>
 export class CockpitControls {
   onReach?: (target: Contact) => void
   readonly state = cockpitState()
+  readonly hanging = new Hanging()
   private targets: Target[] = []
   private selected?: Target
   private held?: { source: Source; target: Target; seconds: number; acted: boolean }

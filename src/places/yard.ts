@@ -22,6 +22,8 @@ const instancedDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADep
 export class Yard {
   private parts: Part[] = []
   private footprints: T.PlaneGeometry[] = []
+  /** Where someone stands to open each door. */
+  readonly doors: { x: number; z: number }[] = []
   constructor(
     readonly s: Pick<Strip, 'x' | 'y' | 'z' | 'cos' | 'sin' | 'type' | 'width' | 'length'>,
     readonly obstacles: Obstacle[],

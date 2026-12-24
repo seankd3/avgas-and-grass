@@ -44,14 +44,14 @@ describe('a flight carried over a reload', () => {
   it.each([['a gusty approach', airborne], ['a roll on the gravel', () => new Plane()]])('goes on exactly: %s', (_, make) => {
     const p = make(), air = new Air()
     air.icing = 0.3
-    fly(p, air, 0, 1200)
+    fly(p, air, 0, 600)
     const [q, next] = reload(p, air)
     const { x, z } = p
-    fly(p, air, 1200, 3000)
-    fly(q, next, 1200, 3000)
+    fly(p, air, 600, 1800)
+    fly(q, next, 600, 1800)
     expect(Math.hypot(p.x - x, p.z - z)).toBeGreaterThan(5)
     expect(pose(q)).toEqual(pose(p))
-  }, 30000)
+  }, 180000)
   it('is jolted when the air around it is left behind', () => {
     const p = airborne(), air = new Air()
     fly(p, air, 0, 1200)

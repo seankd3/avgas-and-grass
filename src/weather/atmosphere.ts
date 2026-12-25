@@ -160,8 +160,9 @@ export class Atmosphere {
   altimeter = standardAltimeter
   private startAltimeter = standardAltimeter
   private targetAltimeter = standardAltimeter
-  private advectionX = 0
-  private advectionZ = 0
+  /** How far the wind has carried the gusts, m. Plants bend to the same ones. */
+  advectionX = 0
+  advectionZ = 0
   /** How far the wind aloft has carried the clouds, m. */
   driftX = 0
   driftZ = 0
@@ -305,7 +306,7 @@ export class Atmosphere {
     // The integrated drift prevents phase jumps as a front changes direction.
     const u = x - this.advectionX - c.wx * (t - this.time)
     const w = z - this.advectionZ - c.wz * (t - this.time)
-    const gust = noise(u / 114 + t * 0.12, w / 114 + y / 180) * 2 - 1
+    const gust = noise(u / 114, w / 114 + y / 180) * 2 - 1
     const eddy = (offset: number) =>
       noise(u / 21 + y / 29 + offset, w / 21 + t * 0.7) +
       0.43 * noise(w / 7 - t * 1.3, u / 7 - y / 12 + offset) -

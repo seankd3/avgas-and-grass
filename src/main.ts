@@ -2130,6 +2130,7 @@ function frame(now: number) {
   const simMs = worldStart - simStart
   // The local shadow map covers only 36 m either side of its focus.
   // Take it with the pilot when the parked Cub is left behind.
+  world.plantWind.blast(aircraftModel.root, mode !== 'home' && systems.running ? systems.rpm : 0)
   world.update(camera, mode === 'walk' ? camera.position : aircraftModel.root.position)
   rooms.follow(scene, world.weather.sun, world.weather.incident)
   campfires.update(modal ? 0 : dt, onFoot.fires)

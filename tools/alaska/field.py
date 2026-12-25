@@ -354,6 +354,18 @@ def seek(world, crust, near, s):
     return s
 
 
+def under_ice(level, ground, ice, sea):
+    """A lake against a glacier drains beneath it, down to where they touch."""
+    full = (level > ground) & ~sea
+    tag, count = nd.label(full, np.ones((3, 3)))
+    touch = full & ice & nd.binary_dilation(full & ~ice, np.ones((3, 3)))
+    lowest = np.full(count+1, np.inf)
+    np.minimum.at(lowest, tag[touch], ground[touch])
+    held = np.minimum(level, np.maximum(ground, lowest[tag]))
+    out = np.where(full, held, level)
+    return out, full & (out < level-.5)
+
+
 def flood(near, s):
     """Settle the rivers into beds and lakes into basins, in whole decimetres."""
     cell, h, ice = near.cell, s['h'], s['ice']
@@ -370,6 +382,8 @@ def flood(near, s):
         pads[box] = np.minimum(pads[box], d)
     # Rivers are led around the fields, never across them.
     dyke = h+6*ramp(60, 25, pads)
+    # A skin of snow is not a glacier. Water stands on it as on any ground.
+    ice = np.where(ice > 3, ice, 0)
     least = .05
     flow, flat = threads(dyke, cell, s['water'], s['gates'], 11, least, s['plain'], s['shore'])
     open_ = (ice <= 0) & (pads > 45) & (h > 0)
@@ -385,6 +399,8 @@ def flood(near, s):
     shallow = (deepest[tag] < 14) | nd.binary_dilation(s['plain'], iterations=3)
     dm = np.where((tag > 0) & shallow, level, dm).astype('f')
     total = rivers.gather(order, receiver, s['water'])/SECOND
+    level, drained = under_ice(level, dm, ice > 0, wet)
+    flow = np.where(drained, 0, flow)
     depth, top = _stamp(order, level.astype('f8'), receiver, np.where(open_, flow, 0), dm.astype('f8'), cell, least)
     # `level`, `dm` and `top` are in decimetres; depth in metres.
     still = (level-dm > 6) & ~wet & (ice <= 0) & (pads > 45)

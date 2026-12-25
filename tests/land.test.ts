@@ -71,6 +71,24 @@ it('never lets water stand higher downstream', () => {
   }
 })
 
+it('holds every lake in by its banks', () => {
+  const { head, water } = data, last = n - 1
+  const still = (i: number) => water[i] > 0 && water[i] <= 220
+  let banks = 0, spilling = 0
+  for (let r = 1; r < last; r++) for (let c = 1; c < last; c++) {
+    const i = r * n + c
+    if (!still(i)) continue
+    for (const j of [i - 1, i + 1, i - n, i + n]) {
+      if (water[j]) continue
+      banks++
+      // Heights are in decimetres. An outlet may step down a little.
+      if (head[j] < head[i] - 20) spilling++
+    }
+  }
+  expect(banks).toBeGreaterThan(1000)
+  expect(spilling / banks).toBeLessThan(0.005)
+})
+
 it('beds its roads into the hill, keeps them bare and bridges the streams they meet', () => {
   let bed = 0, steep = 0
   for (let z = -surveyLimit; z < surveyLimit; z += 20)

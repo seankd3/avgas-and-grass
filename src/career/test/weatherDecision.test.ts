@@ -172,10 +172,11 @@ it('includes scheduled story freeze beats in the one-hour forecast even across t
   const realPlaces = placesFrom(strips)
   const cape = realPlaces.find(p => p.name === 'Cape Seal')!
   const c = new Career(realPlaces, freshState(1997), { altitude: flat, story: true })
-  // A settled day, so only the scheduled freeze can turn the weather.
-  c.state.minutes = Array.from({ length: 300 }, (_, i) => 42389 + i * 1440)
-    .find(m => [0, 60, 120, 400].every(d => c.weatherAt(cape, m + d).trend === 'steady' && c.weatherAt(cape, m + d).visibilityM > 4000))!
-  const start = c.state.minutes
+  // A settled two hours, so only the scheduled freeze can turn the weather.
+  const start = Array.from({ length: 3000 }, (_, i) => 42389 + i * 97)
+    .find(m => [0, 60].every(d => c.weatherAt(cape, m + d).trend === 'steady' && c.weatherAt(cape, m + d).visibilityM > 4000))
+  if (start === undefined) throw Error('No settled weather at Cape Seal')
+  c.state.minutes = start
   c.call('winter-outfit')
   const active = c.state.active.find(a => a.job.scenario === 'winter-outfit')!
   active.engaged = true

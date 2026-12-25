@@ -1,10 +1,12 @@
 import { scattering } from '../sky/dome'
-import { clearHaze } from '../sky/haze'
+import { clearHaze, drawnGround } from '../sky/haze'
 import { cloudField } from './cloudField'
 import { cumulus } from './clouds'
 import { regionField } from './weatherMap'
 
 const sharedUniforms = /* glsl */ `
+  // Clouds and grey air reach as far as the drawn land, so far ranges stand under the same sky.
+  const float wxReach=${drawnGround.toExponential(6)};
   uniform sampler2D wxField;
   uniform vec3 wxAir, wxSun, wxLight;
   uniform vec4 wxDeck; // base, thickness, cover, stratus weight
@@ -160,7 +162,7 @@ export const airSurface = /* glsl */ `
     // volumetric pass contributes the remaining cloud + intra-slab tau.
     float tauEnd=limit;
     if(wxPostCloud>.5 && (wxDeck.z>.001 || wxDeck.w>.001)){
-      vec2 bound=wxInterval(wxSpan.x,wxSpan.y,d.y,26000.);
+      vec2 bound=wxInterval(wxSpan.x,wxSpan.y,d.y,wxReach);
       if(min(limit,bound.y)>bound.x) tauEnd=bound.x;
     }
     vec2 low;
@@ -188,7 +190,7 @@ export const air = /* glsl */ `
   // Where a ray first enters and last leaves the deck, which rises and falls with the weather
   // under it. kinds holds how much loose cumulus and closed sheet stand along the way.
   void wxDeckSpan(vec3 d,out vec2 span,out vec2 kinds){
-    span=wxInterval(wxSpan.x,wxSpan.y,d.y,26000.);
+    span=wxInterval(wxSpan.x,wxSpan.y,d.y,wxReach);
     kinds=vec2(1.-wxDeck.w,wxDeck.w);
     if(wxMapFrame.w<.5 || span.y<=span.x) return;
     float a=span.x, len=span.y-span.x, first=-1., last=a;
@@ -225,7 +227,7 @@ export const air = /* glsl */ `
 
   vec4 wxStratus(vec3 eye,vec3 d,vec2 span,float sunward,vec3 horizon,float limit,out float path,out float hitT){
     path=span.x;
-    hitT=clamp(.5*(span.x+min(span.y,limit)),100.,26000.);
+    hitT=clamp(.5*(span.x+min(span.y,limit)),100.,wxReach);
     vec3 scatter=vec3(0.);
     float trans=1.;
     float tWeight=0., tAccum=0.;
@@ -271,7 +273,7 @@ export const air = /* glsl */ `
       float ahead=1.-wxDeck.w;
       color*=1.-.5*clamp(here.b-wxFall.z,0.,1.)*(1.-.6*top);
       color=mix(color,horizon,.6*ahead*smoothstep(2600.,22500.,t));
-      float fade=1.-ahead*smoothstep(17000.,25300.,t);
+      float fade=1.-ahead*smoothstep(.6*wxReach,.97*wxReach,t);
       float opacity=1.-exp(-density*extinction*closed*fade*stride);
       float w=trans*opacity;
       scatter+=w*color;
@@ -289,7 +291,7 @@ export const air = /* glsl */ `
     vec2 kinds;
     wxDeckSpan(d,deck,kinds);
     path=limit;
-    hitT=clamp(.5*(deck.x+min(deck.y,limit)),100.,26000.);
+    hitT=clamp(.5*(deck.x+min(deck.y,limit)),100.,wxReach);
     if(min(limit,deck.y)<=deck.x) return vec4(0.,0.,0.,1.);
     vec3 horizon=mix(vec3(.68,.72,.76),vec3(1.,.66,.37),.35+.65*mu);
     vec4 sheet=vec4(0.,0.,0.,1.), broken=sheet;

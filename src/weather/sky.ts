@@ -338,7 +338,7 @@ export function skyDome(
           outCol=sky*c.a+c.rgb;
           cloudy=1.-c.a;
         }else{
-          vec4 fogged=wxIntegrate(sky,d,26000.);
+          vec4 fogged=wxIntegrate(sky,d,wxReach);
           outCol=${debug ? 'vec3(fogged.a)' : 'fogged.rgb'};
           cloudy=1.-fogged.a;
         }

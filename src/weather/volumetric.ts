@@ -81,7 +81,7 @@ const skyRay = /* glsl */ `
     vec3 d=normalize(wxCamRight*viewRay.x+wxCamUp*viewRay.y+wxCamFwd);
     float sdy=abs(d.y)<1e-6 ? 1e-6 : d.y;
     vec2 dt=wxSlabRel/sdy;
-    vec2 bound=clamp(vec2(min(dt.x,dt.y),max(dt.x,dt.y)),0.,26000.);
+    vec2 bound=clamp(vec2(min(dt.x,dt.y),max(dt.x,dt.y)),0.,wxReach);
     hitSlab=bound.y>bound.x && (wxDeck.z>.001 || wxDeck.w>.001);
     vec3 eye=cameraPosition-vec3(wxDrift.x,0.,wxDrift.y);
     float mu=max(0.,dot(d,wxSun));
@@ -89,12 +89,12 @@ const skyRay = /* glsl */ `
     float base=wxDeck.x;
     float rim=wxRim();
     vec2 deck=vec2(0.);
-    float path=26000.;
-    hitT=26000.;
+    float path=wxReach;
+    hitT=wxReach;
     vec4 cloud=vec4(0.,0.,0.,1.);
-    if(hitSlab) cloud=wxMarch(eye,d,26000.,mu,sunward,deck,path,hitT);
+    if(hitSlab) cloud=wxMarch(eye,d,wxReach,mu,sunward,deck,path,hitT);
     vec3 haze=wxAirColor(sunward);
-    float aerial=wxAerial(26000.,d.y);
+    float aerial=wxAerial(wxReach,d.y);
     vec3 scatter=haze*(1.-aerial)*cloud.a;
     if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));
     vec2 low;
@@ -212,7 +212,7 @@ const rebuildFrag = /* glsl */ `
     vec3 d=normalize(ray);
     vec2 span, kinds;
     wxDeckSpan(d,span,kinds);
-    vec3 last=wxLastSeen(d,clamp(mix(span.x,span.y,.25),100.,26000.));
+    vec3 last=wxLastSeen(d,clamp(mix(span.x,span.y,.25),100.,wxReach));
     if(last.z<.5){
       gl_FragColor=marched ? fresh : around;
       return;
@@ -257,7 +257,7 @@ const sceneFrag = /* glsl */ `
     float limit=z*rayLen;
     float sdy=abs(d.y)<1e-6 ? 1e-6 : d.y;
     vec2 dt=wxSlabRel/sdy;
-    vec2 bound=clamp(vec2(min(dt.x,dt.y),max(dt.x,dt.y)),0.,26000.);
+    vec2 bound=clamp(vec2(min(dt.x,dt.y),max(dt.x,dt.y)),0.,wxReach);
     float mu=max(0.,dot(d,wxSun));
     if(min(limit,bound.y)<=bound.x){
       gl_FragColor=wxValley(vec4(0.,0.,0.,1.),d,limit,mu,1.);
@@ -275,7 +275,7 @@ const sceneFrag = /* glsl */ `
     if(wxHasSky>.5 && limit>=bound.y && wxSnow<=.001 && (wxSpan.w<=0. || d.y>=0. || limit>=23000.)){
       vec2 skyUv=clamp(vUv+wxSceneJitter,vec2(0.),vec2(1.));
       vec4 sc=textureLod(wxSkyCloud,skyUv,0.);
-      float denom=wxAerial(26000.,d.y)*exp(-tau0);
+      float denom=wxAerial(wxReach,d.y)*exp(-tau0);
       if(denom>.05){
         float trans=clamp(sc.a/denom,0.,1.);
         vec3 inscatter=max(vec3(0.),sc.rgb-wxLight*haze*(trans-sc.a));

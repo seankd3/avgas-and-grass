@@ -100,7 +100,7 @@ export const cumulus = /* glsl */ `
   }
   vec4 marchClouds(vec3 d,float start,float end,float mu,vec3 horizon,float limit,out float hitT){
     float marchEnd=min(end,limit);
-    hitT=clamp(.5*(start+marchEnd),100.,26000.);
+    hitT=clamp(.5*(start+marchEnd),100.,wxReach);
     if(marchEnd<=start) return vec4(0.,0.,0.,1.);
     vec3 scatter=vec3(0.);
     float trans=1.;
@@ -165,7 +165,7 @@ export const cumulus = /* glsl */ `
         // Fragments stay thin enough to show the light through their ends.
         // The last partial ray used to draw a flat line at the march
         // range. Dissolve those distant fragments into the actual dome.
-        float horizonFade=1.-smoothstep(12500.,25300.,t);
+        float horizonFade=1.-smoothstep(.45*wxReach,.97*wxReach,t);
         float opacity=1.-exp(-density*width*wxCumulusExtinction(rank)*loose*horizonFade);
         float haze=smoothstep(2600.,22500.,t);
         float w=trans*opacity;

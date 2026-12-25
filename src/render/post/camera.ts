@@ -1,3 +1,4 @@
+import { drawnGround } from '../../sky/haze'
 import { bilateral, depth } from './occlusion'
 
 /**
@@ -32,8 +33,8 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     if (max(0., dy) <= wxSlabRel.x || min(0., dy) >= wxSlabRel.y) return c;
     float swy = abs(worldY) < 1e-6 ? 1e-6 : worldY;
     vec2 zdt = wxSlabRel / swy;
-    vec2 zBound = clamp(vec2(min(zdt.x, zdt.y), max(zdt.x, zdt.y)), 0., 26000.);
-    if (z >= zBound.y && zBound.y < 25999.) {
+    vec2 zBound = clamp(vec2(min(zdt.x, zdt.y), max(zdt.x, zdt.y)), 0., ${drawnGround.toExponential(6)});
+    if (z >= zBound.y && zBound.y < ${(drawnGround - 1).toExponential(6)}) {
       vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
       return c * sky.a + sky.rgb;
     }

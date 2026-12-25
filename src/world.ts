@@ -70,6 +70,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
     weather: light.system,
     clouds: light.clouds,
     plantWind,
+    prototypes: trees.prototypes,
     waterControls: river.waterControls,
     prepareReflection: river.prepare,
     ...inspection,

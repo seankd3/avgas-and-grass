@@ -8,8 +8,15 @@
 // joint constant C ≈ 0.25, separation at F_i/(1 − C). Slip resistance μ·F_i per faying surface,
 // μ = 0.30 (AISC 360 Class A, clean mill scale) for metal, 0.40 for wood. Bolt shear at 0.6·S_ut.
 // Hole bearing at 1.5·S_ut for metals (MMPDS e/D = 1.5), compression parallel to grain for wood.
+// What a part's own cuts take from it (net section, stress at a hole's edge, splitting) is in cuts.ts.
+//
+// The loads here come and go: gusts, snow, vibration. A hole in ductile metal is therefore checked as a
+// load repeated from nothing to full, by modified Goodman at a thousand cycles (Shigley ch. 6):
+// Kt·(σ/2)/(f·S_ut) + (σ/2)/S_ut = 1, with f = 0.9 and full notch sensitivity (Kf = Kt). A thousand
+// cycles is a service life chosen for the game, an estimate.
 
 import { type CompiledAssembly, type FlatPart, worldPort } from './compile'
+import { materialBehind, notchSplit, splitAcross, splitOutEnd, tearOut, type WeakSection } from './cuts'
 import { STANDARD_GRAVITY } from './catalog'
 import { materialAtTemp } from './materials'
 import {
@@ -51,6 +58,8 @@ export type MemberReport = {
   readonly safetyFactor: number
   /** Along the member's local X axis, m. */
   readonly atM: number
+  /** The hole or notch that governs, if one does. */
+  readonly at?: string
   readonly status: Status
   readonly cause?: string
 }
@@ -69,6 +78,8 @@ export type LoadReport = {
 
 const STRUCTURAL = new Set(['fixed', 'fastened', 'hinge', 'slider'])
 const JOINT_C = 0.25
+/** Share of the ultimate strength a metal keeps after a thousand load cycles (Shigley fig. 6–18, at its high end). */
+const THOUSAND_CYCLES = 0.9
 
 type Joint = {
   id: string
@@ -162,7 +173,8 @@ const mul6 = (a: Float64Array, b: Float64Array, ta = false) => {
 /** Weight, snow and wind on a part as forces at points (spread along beams so bending is right). */
 function bodyLoads(p: FlatPart, lc: LoadCase): { at: Vec3; f: Vec3 }[] {
   const g = lc.gravity ?? STANDARD_GRAVITY
-  let total: Vec3 = [0, -p.massKg * g, 0]
+  const weight: Vec3 = [0, -p.massKg * g, 0]
+  let total: Vec3 = [0, 0, 0]
   const up = rotate(p.pose.quaternion, [0, 1, 0])
   if (p.spec.snowAreaM2 && (lc.snowLoadPa ?? 0) > 0 && up[1] > 0) total = add(total, [0, -(lc.snowLoadPa ?? 0) * p.spec.snowAreaM2 * up[1], 0])
   if (p.spec.dragAreaM2 && (lc.windSpeedMs ?? 0) > 0) {
@@ -170,12 +182,16 @@ function bodyLoads(p: FlatPart, lc: LoadCase): { at: Vec3; f: Vec3 }[] {
     total = add(total, scale(normalize(lc.windDirection ?? [1, 0, 0]), q * p.spec.dragAreaM2))
   }
   const sec = p.spec.section
-  if (!sec) return [{ at: p.com, f: total }]
+  if (!sec) return [{ at: p.com, f: add(weight, total) }]
   const n = 16
-  return Array.from({ length: n }, (_, k) => ({
-    at: transformPoint(p.pose, [-sec.lengthM / 2 + (sec.lengthM * (k + 0.5)) / n, 0, 0]),
-    f: scale(total, 1 / n),
-  }))
+  // Lean the spread so the weight still acts at the balance point of an uneven part.
+  const [cx, cy, cz] = p.spec.com
+  const lean = (12 * cx) / (sec.lengthM ** 2 * (1 - 1 / n ** 2))
+  const loads = Array.from({ length: n }, (_, k) => {
+    const x = -sec.lengthM / 2 + (sec.lengthM * (k + 0.5)) / n
+    return { at: transformPoint(p.pose, [x, cy, cz]), f: scale(add(scale(weight, 1 + lean * x), total), 1 / n) }
+  })
+  return loads
 }
 
 export function evaluateLoads(compiled: CompiledAssembly, lc: LoadCase = {}): LoadReport {
@@ -294,9 +310,10 @@ export function evaluateLoads(compiled: CompiledAssembly, lc: LoadCase = {}): Lo
   }
 
   const memberReports: MemberReport[] = []
+  const fitted = new Set(compiled.connections.flatMap((c) => [`${c.a.part}:${c.a.port}`, `${c.b.part}:${c.b.port}`]))
   for (const b of bodies) {
     if (!b.spec.section) continue
-    memberReports.push(checkMember(b, [...(loadsOf.get(b.path) ?? []).map((l) => ({ ...l, m: [0, 0, 0] as Vec3 })), ...(onPart.get(b.path) ?? [])], temp))
+    memberReports.push(checkMember(b, [...(loadsOf.get(b.path) ?? []).map((l) => ({ ...l, m: [0, 0, 0] as Vec3 })), ...(onPart.get(b.path) ?? [])], temp, fitted))
   }
 
   const failures: Failure[] = [
@@ -389,6 +406,7 @@ function checkJoint(jt: Joint, force: Vec3, moment: Vec3, tempC: number): JointR
   const ports = [worldPort(jt.a, jt.conn.a.port).port, worldPort(jt.b, jt.conn.b.port).port]
   let bearingSF = Infinity
   let bearingPart = ''
+  let torn = ''
   if (slipping) {
     ;[jt.a, jt.b].forEach((p, k) => {
       const t = (ports[k].thicknessMm ?? 0) / 1000
@@ -396,7 +414,14 @@ function checkJoint(jt: Joint, force: Vec3, moment: Vec3, tempC: number): JointR
       const mat = materialAtTemp(p.spec.material, tempC)
       const allow = mat.family === 'wood' ? mat.yieldMPa : 1.5 * mat.ultimateMPa
       const sf = (allow * 1e6 * d * t) / vBolt
-      if (sf < bearingSF) (bearingSF = sf), (bearingPart = p.path)
+      if (sf < bearingSF) (bearingSF = sf), (bearingPart = p.path), (torn = '')
+      // The bolt pushes this part the way the joint's force acts on it. Twisting pushes each bolt its own way.
+      const pushed = sub(force, scale(nrm, axial))
+      const dir = shear / count > vTorsion + (spinSlip ? torsion / (2 * d) : 0)
+        ? mat3Vec(mat3Transpose(mat3FromQuat(p.pose.quaternion)), scale(normalize(pushed), k ? 1 : -1))
+        : undefined
+      const tear = tearing(p, ports[k].id, dir, t, mat.shearUltimateMPa)
+      if (tear && tear.n / vBolt < bearingSF) (bearingSF = tear.n / vBolt), (bearingPart = p.path), (torn = tear.cause)
     })
   }
   const safetyFactor = Math.min(tensileSF, shearSF, bearingSF)
@@ -407,7 +432,7 @@ function checkJoint(jt: Joint, force: Vec3, moment: Vec3, tempC: number): JointR
   if (boltTension > boltMat.ultimateMPa * 1e6 * at)
     return { ...report, status: 'failed', cause: `bolt snapped in tension: ${(boltTension / 1000).toFixed(2)} kN against ${((boltMat.ultimateMPa * 1e6 * at) / 1000).toFixed(2)} kN${brittle}` }
   if (slipping && bearingSF < 1)
-    return { ...report, status: 'failed', cause: `hole tore out: bolt bearing crushed ${bearingPart}` }
+    return { ...report, status: 'failed', cause: torn ? `${torn}: ${(vBolt / 1000).toFixed(2)} kN per bolt against ${((bearingSF * vBolt) / 1000).toFixed(2)} kN in ${bearingPart}` : `hole tore out: bolt bearing crushed ${bearingPart}` }
   if (boltTension > yieldTension)
     return { ...report, status: 'yielded', cause: `bolt stretched past yield: preload lost, the joint will loosen` }
   if (separated) return { ...report, status: 'slipping', cause: `joint gapping: external tension ${(tExt / 1000).toFixed(2)} kN exceeds what the preload holds closed` }
@@ -416,18 +441,38 @@ function checkJoint(jt: Joint, force: Vec3, moment: Vec3, tempC: number): JointR
   return { ...report, status: 'ok' }
 }
 
-function checkMember(p: FlatPart, loads: { at: Vec3; f: Vec3; m: Vec3 }[], tempC: number): MemberReport {
+/** What a bolt has to tear loose to come out of a part's edge, N, and how that part lets go. */
+function tearing(p: FlatPart, port: string, dir: Vec3 | undefined, thicknessM: number, shearMPa: number): { n: number; cause: string } | undefined {
+  const { stock, cuts } = p.spec
+  const hole = cuts?.find((c) => c.kind === 'hole' && c.port === port)
+  if (!stock || !cuts || hole?.kind !== 'hole') return
+  const behind = materialBehind(stock, cuts, port, dir)
+  const gap = `${(behind * 1000).toFixed(0)} mm of ${stock.form === 'timber' ? 'wood' : 'material'} behind it`
+  if (stock.form !== 'timber') return Number.isFinite(behind) ? { n: tearOut(behind, thicknessM, shearMPa), cause: `hole tore out to the edge at ${port}, ${gap}` } : undefined
+  // Along the grain it shears a plug out of the end; across it, it splits the timber at the bolt.
+  const along = dir ? Math.abs(dir[0]) : 1, across = dir ? Math.abs(dir[1]) : 1
+  const end = along > 1e-6 && Number.isFinite(behind) ? splitOutEnd(behind + hole.diameterM / 2, thicknessM, shearMPa) / along : Infinity
+  const split = across > 1e-6 ? splitAcross(stock.yM / 2, stock.yM, thicknessM) / across : Infinity
+  return end < split ? { n: end, cause: `split out the end along the grain at ${port}, ${gap}` } : { n: split, cause: `split along the grain at ${port}` }
+}
+
+type Worst = { stress: number; allowable: number; atM: number; bending: boolean; cut?: string; how: 'gross' | 'net' | 'crack' | 'shear' | 'split' }
+
+function checkMember(p: FlatPart, loads: { at: Vec3; f: Vec3; m: Vec3 }[], tempC: number, fitted: ReadonlySet<string>): MemberReport {
   const sec = p.spec.section!
   const R = mat3FromQuat(p.pose.quaternion)
   const Rt = mat3Transpose(R)
   const local = loads.map((l) => ({ x: mat3Vec(Rt, sub(l.at, p.pose.position))[0], at: l.at, f: l.f, m: l.m }))
   const mat = materialAtTemp(p.spec.material, tempC)
-  const samples = 48
-  let worst = 0
-  let worstAt = 0
-  let worstBending = 0
-  for (let k = 0; k <= samples; k++) {
-    const s = -sec.lengthM / 2 + (sec.lengthM * k) / samples
+  const wood = mat.family === 'wood'
+  const strength = (wood || mat.brittle ? mat.ultimateMPa : mat.yieldMPa) * 1e6
+  let cracked: Worst | undefined
+  let worst: Worst = { stress: 0, allowable: strength, atM: 0, bending: false, how: 'gross' }
+  const consider = (w: Worst) => {
+    if (w.stress / w.allowable > worst.stress / worst.allowable) worst = w
+  }
+  /** Force and moment, in the part's axes, on the piece to the left of a section. */
+  const carried = (s: number): [Vec3, Vec3] => {
     const cut = transformPoint(p.pose, [s, 0, 0])
     let f: Vec3 = [0, 0, 0]
     let m: Vec3 = [0, 0, 0]
@@ -436,27 +481,75 @@ function checkMember(p: FlatPart, loads: { at: Vec3; f: Vec3; m: Vec3 }[], tempC
       f = add(f, l.f)
       m = add(add(m, l.m), cross(sub(l.at, cut), l.f))
     }
-    const fl = mat3Vec(Rt, f)
-    const ml = mat3Vec(Rt, m)
+    return [mat3Vec(Rt, f), mat3Vec(Rt, m)]
+  }
+  const samples = 48
+  for (let k = 0; k <= samples; k++) {
+    const s = -sec.lengthM / 2 + (sec.lengthM * k) / samples
+    const [fl, ml] = carried(s)
     const bendingPa = (Math.abs(ml[1]) * sec.zMaxM) / sec.iyM4 + (Math.abs(ml[2]) * sec.yMaxM) / sec.izM4
     const stress = Math.abs(fl[0]) / sec.areaM2 + bendingPa
-    if (stress > worst) (worst = stress), (worstAt = s), (worstBending = bendingPa)
+    consider({ stress, allowable: strength, atM: s, bending: bendingPa > stress / 2, how: 'gross' })
   }
-  const wood = mat.family === 'wood'
-  const brittle = mat.brittle
-  const allowable = (wood || brittle ? mat.ultimateMPa : mat.yieldMPa) * 1e6
-  const sf = allowable / Math.max(worst, 1e-9)
-  const mpa = worst / 1e6
-  const base = { part: p.path, maxStressMPa: mpa, allowableMPa: allowable / 1e6, safetyFactor: sf, atM: worstAt }
-  const mode = worstBending > worst / 2 ? 'bending' : 'axial load'
-  if (wood && sf < 1)
-    return { ...base, status: 'failed', cause: `${mat.name} snapped in ${mode}: ${mpa.toFixed(1)} MPa against its ${mat.ultimateMPa.toFixed(1)} MPa modulus of rupture` }
-  if (brittle && sf < 1)
-    return { ...base, status: 'failed', cause: `${mat.name} cracked (brittle fracture at ${tempC} °C): ${mpa.toFixed(1)} MPa in ${mode}` }
-  if (!wood && worst > mat.ultimateMPa * 1e6)
-    return { ...base, status: 'failed', cause: `${mat.name} broke in ${mode}: ${mpa.toFixed(0)} MPa past its ${mat.ultimateMPa.toFixed(0)} MPa ultimate strength` }
-  if (sf < 1)
-    return { ...base, status: 'yielded', cause: `${mat.name} yielded in ${mode} (permanent bend): ${mpa.toFixed(0)} MPa past its ${mat.yieldMPa.toFixed(0)} MPa yield` }
-  return { ...base, status: 'ok' }
-}
+  const atCut = (w: WeakSection, s: number) => {
+    const [fl, ml] = carried(s)
+    const axial = Math.abs(fl[0])
+    const my = Math.abs(ml[1]) + axial * w.shiftZM, mz = Math.abs(ml[2]) + axial * w.shiftYM
+    const bendingPa = (my * w.zMaxM) / w.iyM4 + (mz * w.yMaxM) / w.izM4
+    const stress = axial / w.areaM2 + bendingPa
+    consider({ stress, allowable: strength, atM: s, bending: bendingPa > stress / 2, cut: w.at, how: 'net' })
+    if (w.hole && !wood) {
+      const inPlane = axial / w.areaM2 + (my * w.hole.zM) / w.iyM4, out = (mz * w.hole.yM) / w.izM4
+      const nominal = inPlane + out, peak = w.hole.kt * inPlane + w.hole.ktBend * out
+      const su = mat.ultimateMPa * 1e6
+      const used = mat.brittle ? peak / su : (peak / THOUSAND_CYCLES + nominal) / (2 * su)
+      if (used > 0) {
+        const crack: Worst = { stress: peak, allowable: peak / used, atM: s, bending: out > peak / 2, cut: w.at, how: 'crack' }
+        if (!cracked || used > cracked.stress / cracked.allowable) cracked = crack
+        consider(crack)
+      }
+    }
+    if (wood) {
+      consider({ stress: (1.5 * Math.hypot(fl[1], fl[2])) / w.areaM2, allowable: mat.shearUltimateMPa * 1e6, atM: s, bending: false, cut: w.at, how: 'shear' })
+      if (w.corner) {
+        // The load on the thin piece pulls the corner open when it pushes away from the cut face, and so
+        // does a moment that puts the cut face in tension (a sagging beam has a negative moment here).
+        const { thinSide, face } = w.corner
+        const away = face === 'bottom' ? 1 : -1
+        const used = notchSplit(-thinSide * away * fl[1], -away * ml[2], w.areaM2, w.corner, mat.shearUltimateMPa)
+        if (used > 0) consider({ stress: used * mat.shearUltimateMPa * 1e6, allowable: mat.shearUltimateMPa * 1e6, atM: s, bending: false, cut: w.at, how: 'split' })
+      }
+    }
+  }
+  // A bolt's force enters right at its hole, so look just to either side of it.
+  for (const w of sec.weak ?? []) {
+    if (w.ifUsed && !fitted.has(`${p.path}:${w.at}`)) continue
+    if (w.span) {
+      // Loads can enter anywhere along a notch, and at a beam's end the worst of it is right at the mount.
+      const [from, to] = [w.span[0] + 1e-6, w.span[1] - 1e-6]
+      for (let k = 0; k <= 16; k++) atCut(w, from + ((to - from) * k) / 16)
+    } else for (const side of [-1e-6, 1e-6]) atCut(w, w.xM + side)
+  }
 
+  const sf = worst.allowable / Math.max(worst.stress, 1e-9)
+  // A part bent past yield that has also cracked at a hole is broken, not bent.
+  if (sf < 1 && !wood && cracked && cracked.stress >= cracked.allowable && worst.stress <= mat.ultimateMPa * 1e6) worst = cracked
+  const mpa = worst.stress / 1e6
+  const base = { part: p.path, maxStressMPa: mpa, allowableMPa: worst.allowable / 1e6, safetyFactor: sf, atM: worst.atM, ...(worst.cut ? { at: worst.cut } : {}) }
+  if (sf >= 1) return { ...base, status: 'ok' }
+  const mode = worst.bending ? 'bending' : 'axial load'
+  const where = worst.cut ? ` at ${worst.cut}` : ''
+  if (worst.how === 'split')
+    return { ...base, status: 'failed', cause: `${mat.name} split along the grain${where}: ${mpa.toFixed(1)} MPa at the corner against its ${mat.shearUltimateMPa.toFixed(1)} MPa shear strength` }
+  if (worst.how === 'shear')
+    return { ...base, status: 'failed', cause: `${mat.name} sheared along the grain${where}: ${mpa.toFixed(1)} MPa against its ${mat.shearUltimateMPa.toFixed(1)} MPa shear strength` }
+  if (wood)
+    return { ...base, status: 'failed', cause: `${mat.name} snapped${where} in ${mode}: ${mpa.toFixed(1)} MPa against its ${mat.ultimateMPa.toFixed(1)} MPa modulus of rupture` }
+  if (mat.brittle)
+    return { ...base, status: 'failed', cause: `${mat.name} cracked${where} (brittle fracture at ${tempC} °C): ${mpa.toFixed(1)} MPa in ${mode}` }
+  if (worst.how === 'crack')
+    return { ...base, status: 'failed', cause: `${mat.name} cracked${where}: ${mpa.toFixed(0)} MPa at the edge of the hole, coming and going, against ${(worst.allowable / 1e6).toFixed(0)} MPa` }
+  if (worst.stress > mat.ultimateMPa * 1e6)
+    return { ...base, status: 'failed', cause: `${mat.name} broke${where} in ${mode}: ${mpa.toFixed(0)} MPa past its ${mat.ultimateMPa.toFixed(0)} MPa ultimate strength` }
+  return { ...base, status: 'yielded', cause: `${mat.name} yielded${where} in ${mode} (permanent bend): ${mpa.toFixed(0)} MPa past its ${mat.yieldMPa.toFixed(0)} MPa yield` }
+}

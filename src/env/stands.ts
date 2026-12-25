@@ -1,3 +1,4 @@
+import { brokenStems } from '../trees/broken'
 import * as T from 'three'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
 import { worldReady } from '../land'
@@ -46,6 +47,9 @@ function nextCapacity(needed: number) {
   return cap
 }
 
+/** Where the drawing of a broken tree waits, out of every range. */
+export const felled = -1e5
+
 export function streamStands(
   scene: T.Scene,
   obstacles: Obstacles,
@@ -68,6 +72,7 @@ export function streamStands(
   }
   const matrix = new T.Matrix4(),
     color = new T.Color()
+  let gone: { x: number; z: number }[] = [...brokenStems.all()]
   const key = (i: number, j: number) => i * 1024 + j
   const cellCoord = (n: number) => Math.floor(n / CELL_PLOTS)
   // Only the immediate neighbourhood participates in collisions. Prepare
@@ -163,7 +168,7 @@ export function streamStands(
         angle = data[b + 6],
         r = data[b + 7],
         g = data[b + 8]
-      mesh.setMatrixAt(offset + k, stemMatrix(matrix, x, y - rootSink, z, h, width, id, angle, false))
+      mesh.setMatrixAt(offset + k, stemMatrix(matrix, x, brokenStems.has(x, z) ? felled : y - rootSink, z, h, width, id, angle, false))
       mesh.setColorAt(offset + k, color.setRGB(id + angle / 8, r, g))
     }
     if (mesh.instanceColor) trackUpload(mesh.instanceColor)
@@ -324,7 +329,7 @@ export function streamStands(
   })
   // Rapier's static broad phase is built once. Narrow-phase queries need only
   // test the few solid stems that overlap a wing, cockpit or walking player.
-  const hitTree: Obstacle = { x: 0, y: 0, z: 0, h: 0, w: 0, d: 0 }
+  const hitTree: Obstacle & { id: number; width: number; angle: number } = { x: 0, y: 0, z: 0, h: 0, w: 0, d: 0, id: 0, width: 0, angle: 0 }
   obstacles.nearby = (p, test, includeLean = false) => {
     // Lean is less than one crown diameter. Include roots across plot seams
     // for flight, retaining the 9 m root grid used by ground queries.
@@ -348,6 +353,7 @@ export function streamStands(
             p.y < y - 7
           )
             continue
+          if (brokenStems.has(x, z)) continue
           const core = data[b + 10]
           hitTree.x = x
           hitTree.y = y - rootSink
@@ -356,6 +362,9 @@ export function streamStands(
           hitTree.h = h
           hitTree.w = core
           hitTree.d = core
+          hitTree.width = width
+          hitTree.id = data[b + 5]
+          hitTree.angle = data[b + 6]
           if (test(hitTree)) return true
         }
       }
@@ -442,6 +451,18 @@ export function streamStands(
         }
       }
     },
+    /** Redraw the stands that lost a tree or got one back. */
+    fell() {
+      const now = [...brokenStems.all()]
+      for (const { x, z } of [...gone, ...now]) {
+        const cell = cells.get(key(Math.floor(x / CELL_SIZE), Math.floor(z / CELL_SIZE)))
+        if (!cell) continue
+        cell.rebuild = true
+        cell.pending.length = 0
+        dirtyCells.add(cell)
+      }
+      gone = now
+    },
     close(p: T.Vector3) {
       for (let i = Math.floor((p.x - 54) / size); i <= Math.floor((p.x + 54) / size); i++)
         for (let j = Math.floor((p.z - 54) / size); j <= Math.floor((p.z + 54) / size); j++) {
@@ -452,7 +473,7 @@ export function streamStands(
             const x = data[b],
               y = data[b + 1],
               z = data[b + 2]
-            if ((x - p.x) ** 2 + (z - p.z) ** 2 + (y - p.y) ** 2 > 54 ** 2) continue
+            if ((x - p.x) ** 2 + (z - p.z) ** 2 + (y - p.y) ** 2 > 54 ** 2 || brokenStems.has(x, z)) continue
             const h = data[b + 3],
               width = data[b + 4],
               id = data[b + 5],

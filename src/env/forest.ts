@@ -9,7 +9,8 @@ import { treeIndex } from '../render/plots'
 import { temporalSurface } from '../render/post/surface'
 import { reflectLayer } from '../render/reflection'
 import { random } from '../land'
-import { crownRange, flyway, streamStands } from './stands'
+import { crownRange, felled, flyway, streamStands } from './stands'
+import { brokenStems } from '../trees/broken'
 import type { Obstacle } from '../world'
 import { bakeCrowns } from './flora/crownBake'
 import { PlantWind, plantMotion } from './flora/wind'
@@ -661,19 +662,22 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
   cards.addEventListener('dispose', () => shadows.texture.dispose())
   const matrix = new T.Matrix4(),
     color = new T.Color()
+  function plantCards({ trees }: Stand, mesh: T.InstancedMesh, broken?: typeof brokenStems) {
+    trees.forEach(({ x, y, z, h, width, id, angle }, i) =>
+      mesh.setMatrixAt(i, stemMatrix(matrix, x, broken?.has(x, z) ? felled : y, z, h, width, id, angle, false)))
+    mesh.instanceMatrix.needsUpdate = true
+  }
   // Sort once. The prefix of taller stems keeps distant ridgelines
   // populated without submitting every sapling in the valley.
   const distant = stands.map((stand) => {
     stand.trees.sort((a, b) => b.h - a.h)
     const mesh = batch(cards, far, stand.trees.length)
-    stand.trees.forEach((tree, i) => {
-      const { x, y, z, h, width, id, angle } = tree
-      mesh.setMatrixAt(i, stemMatrix(matrix, x, y, z, h, width, id, angle, false))
-      mesh.setColorAt(i, crownColor(color, tree))
-    })
+    stand.trees.forEach((tree, i) => mesh.setColorAt(i, crownColor(color, tree)))
+    plantCards(stand, mesh)
     mesh.computeBoundingSphere()
     return { stand, mesh }
   })
+  let brokenAt = -1
   // Allow for displaced plots around the edge of the near ring.
   const near = models.map((g) => batch(g, close, 512))
   const surrounding = streamStands(scene, obstacles, cards, far, near)
@@ -700,7 +704,14 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
     pendingGroves: () => surrounding.pending() + shadows.pending(),
     shadows: shadows.texture,
     branches,
+    prototypes: { models, map: detail.map },
     update(camera: T.Vector3) {
+      if (brokenAt !== brokenStems.version) {
+        brokenAt = brokenStems.version
+        for (const { stand, mesh } of distant) plantCards(stand, mesh, brokenStems)
+        surrounding.fell()
+        last.x = Infinity
+      }
       surrounding.update(camera)
       shadows.update(camera)
       // All candidate rings extend at least one metre past their shader
@@ -733,7 +744,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
       }
       for (const mesh of dynamic) mesh.count = 0
       nearby(camera.x, camera.z, nearRadius, ({ x, y, z, h, width, id, angle, tint }) => {
-        if ((x - camera.x) ** 2 + (y - camera.y) ** 2 + (z - camera.z) ** 2 > nearRadius ** 2)
+        if ((x - camera.x) ** 2 + (y - camera.y) ** 2 + (z - camera.z) ** 2 > nearRadius ** 2 || brokenStems.has(x, z))
           return
         const mesh = near[id]
         if (mesh.count >= mesh.instanceMatrix.count) return

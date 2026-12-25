@@ -122,6 +122,8 @@ export interface CareerState {
   customStrips: CustomStrip[]
   /** Marks left on the ground (src/fx/tracks). */
   tracks?: import('../fx/tracks/store').Saved
+  /** Trees the airplane has broken (src/trees/broken). */
+  brokenTrees?: number[][]
 }
 
 export type Transmitter = { x: number; z: number } | 'sky' | 'person'

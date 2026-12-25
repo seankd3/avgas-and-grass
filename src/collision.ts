@@ -47,7 +47,7 @@ const treelike = (o: Solid) => !o.turned && o.w === o.d && o.w < 4.5 && o.h > 4
  * Everything solid, as animals and other walkers meet it: buildings, trees, the parked airplane
  * and each part of what the pilot has built, open doorways included.
  */
-export function standing(obstacles: Obstacles = [], extra: readonly Obstacle[] = [], plane?: T.Object3D) {
+export function standing(obstacles: Obstacles = [], extra: readonly Obstacle[] = [], plane?: T.Object3D, broken?: { has(x: number, z: number): boolean }) {
   const grid = new Map<number, Obstacle[]>()
   const key = (i: number, j: number) => i * 65536 + j
   for (const list of [obstacles, extra])
@@ -63,7 +63,7 @@ export function standing(obstacles: Obstacles = [], extra: readonly Obstacle[] =
   let margin = 0
   // A step up is no wall, and neither is a roof overhead.
   const overlaps = (o: Solid) =>
-    covers(o, feet.x, feet.z, margin) &&
+    !broken?.has(o.x, o.z) && covers(o, feet.x, feet.z, margin) &&
     o.y < feet.y + 1.6 && o.y + o.h > feet.y + 0.15
   const inBox = (p: T.Vector3, half: readonly number[], x = 0, y = 0, z = 0) =>
     Math.abs(p.x - x) < half[0] + margin && Math.abs(p.z - z) < half[2] + margin && Math.abs(p.y - y) < half[1] + 0.1
@@ -111,6 +111,7 @@ export function standing(obstacles: Obstacles = [], extra: readonly Obstacle[] =
   // The same line as seen along the box's own sides.
   const face = (v: T.Vector3, cos: number, sin: number) => v.set(v.x * cos + v.z * sin, v.y, v.z * cos - v.x * sin)
   const cross = (o: Solid) => {
+    if (broken?.has(o.x, o.z)) return false
     const { w, d } = o.turned ?? o
     at.set(start.x - o.x, start.y - o.y - o.h / 2, start.z - o.z)
     turned.copy(way)
@@ -162,10 +163,20 @@ export function standing(obstacles: Obstacles = [], extra: readonly Obstacle[] =
   }
 }
 
-export async function collisions(obstacles: Obstacles, extra: readonly Obstacle[] = []) {
+export async function collisions(obstacles: Obstacles, extra: readonly Obstacle[] = [], broken?: { has(x: number, z: number): boolean }) {
   await R.init()
   const world = new R.World({ x: 0, y: 0, z: 0 })
-  for (const o of obstacles) world.createCollider(obstacleCollider(o))
+  // The forest's own stems carry the prototype they are drawn from; a mast or a pole does not.
+  const stems = new Map<number, Obstacle>()
+  for (const o of obstacles) {
+    const c = world.createCollider(obstacleCollider(o))
+    if ('id' in o) stems.set(c.handle, o)
+  }
+  // A broken tree is out of the way.
+  const upright = (c: R.Collider) => {
+    const o = stems.get(c.handle)
+    return !o || !broken?.has(o.x, o.z)
+  }
   for (const o of extra) world.createCollider(obstacleCollider(o))
   world.step()
   const person = new R.Ball(0.31),
@@ -179,18 +190,25 @@ export async function collisions(obstacles: Obstacles, extra: readonly Obstacle[
   const identity = new T.Quaternion()
   // What the pilot has built in the field (src/build): a short list, checked directly.
   let built: readonly Obstacle[] = []
+  const inBuilt = (pos: T.Vector3, q: T.Quaternion, shape: R.Shape, builds = built) =>
+    builds.some((o) => {
+      if (Math.abs(o.x - pos.x) > o.w / 2 + 12 || Math.abs(o.z - pos.z) > o.d / 2 + 12) return false
+      pose(o, center, rotation, obstacleBox.halfExtents)
+      return shape.intersectsShape(pos, q, obstacleBox, center, rotation)
+    })
+  /** The streamed stems a shape is in, until `visit` says stop. The obstacle handed over is reused. */
+  const inStems = (pos: T.Vector3, q: T.Quaternion, shape: R.Shape, visit: (o: Obstacle) => boolean) =>
+    !!obstacles.nearby?.(pos, (o) => {
+      if (broken?.has(o.x, o.z)) return false
+      pose(o, center, rotation, obstacleBox.halfExtents)
+      return shape.intersectsShape(pos, q, obstacleBox, center, rotation) && visit(o)
+    }, true)
+  const stop = () => true
   function overlaps(pos: T.Vector3, q: T.Quaternion, shape: R.Shape, builds = built) {
     return (
-      !!world.intersectionWithShape(pos, q, shape) ||
-      builds.some((o) => {
-        if (Math.abs(o.x - pos.x) > o.w / 2 + 12 || Math.abs(o.z - pos.z) > o.d / 2 + 12) return false
-        pose(o, center, rotation, obstacleBox.halfExtents)
-        return shape.intersectsShape(pos, q, obstacleBox, center, rotation)
-      }) ||
-      !!obstacles.nearby?.(pos, (o) => {
-        pose(o, center, rotation, obstacleBox.halfExtents)
-        return shape.intersectsShape(pos, q, obstacleBox, center, rotation)
-      }, true)
+      !!world.intersectionWithShape(pos, q, shape, undefined, undefined, undefined, undefined, upright) ||
+      inBuilt(pos, q, shape, builds) ||
+      inStems(pos, q, shape, stop)
     )
   }
   return {
@@ -218,6 +236,24 @@ export async function collisions(obstacles: Obstacles, extra: readonly Obstacle[
         if (overlaps(point.set((side * span) / 2, 1.1, leadingZ + chord / 2).applyQuaternion(q).add(position), q, half))
           return side < 0 ? 'left' : 'right'
       return undefined
+    },
+    /**
+     * The stoutest standing tree that part of the airplane is in and how far up it is met, or nothing
+     * if anything else solid is there too. Only for the moment of a strike.
+     */
+    trunk(position: T.Vector3, q: T.Quaternion, what: 'cabin' | 'left' | 'right'): { tree: Obstacle; height: number } | undefined {
+      const at = what === 'cabin' ? point.copy(position) : point.set(((what === 'left' ? -1 : 1) * span) / 2, 1.1, leadingZ + chord / 2).applyQuaternion(q).add(position)
+      const shape = what === 'cabin' ? cabin : half
+      if (inBuilt(at, q, shape)) return
+      let tree: Obstacle | undefined, solid = false
+      const meet = (o: Obstacle | undefined) => {
+        if (!o) solid = true
+        else if (!tree || o.h > tree.h) tree = { ...o }
+        return solid
+      }
+      world.intersectionsWithShape(at, q, shape, (c) => !meet(stems.get(c.handle)), undefined, undefined, undefined, undefined, upright)
+      inStems(at, q, shape, meet)
+      return solid || !tree ? undefined : { tree, height: at.y - tree.y }
     },
   }
 }

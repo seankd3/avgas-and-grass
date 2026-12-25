@@ -3,6 +3,7 @@
 // over the break, a bad joint has its bolts backed out, and an electrical fault leaves a scorch.
 // The damage itself is the machines' (src/build/machines.ts); nothing here decides it.
 
+import { leanEnds, sawnTimber } from '../workshop/sawn'
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { worldPort, type CompiledAssembly, type FlatPart } from '../engineering'
@@ -295,7 +296,7 @@ export function partGeometry(p: FlatPart, origin?: FlatPart['pose'], marks = unm
       const [reach] = pieces.map((g, i) => deform(g, p, status, i ? 1 : -1))
       extra = splinters(p, reach, amounts)
     } else {
-      pieces = [tint(shapeGeometry(p, status ? 8 : 1), look(p))]
+      pieces = [tint(sawnTimber(p.spec) ?? leanEnds(p.spec, shapeGeometry(p, status ? 8 : 1)), look(p))]
       if (status) deform(pieces[0], p, status)
       if (status === 'braced') extra = splint(p)
     }

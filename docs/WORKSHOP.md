@@ -12,6 +12,8 @@ The first drawing is an electric buggy. Pick the battery, press **Test** and hol
 - Wires, hoses, belts and signals run port to port. Select a part to show its free ports as brass dots, then drag from a dot to another port. A port it can't join gives you the span between them instead.
 - Shift-click or Ctrl A to select several parts. Pack them, then save the module. Add it from **+ Parts** to reuse it, or unpack to edit the pieces. Connections across the group boundary become exposed ports.
 - **Repeat** places a row along X, Y or Z. Negative pitch reverses the direction. **Mirror** copies across a plane at the chosen coordinate. Both use millimetres and copy internal joints and wiring. Real parts keep their handedness. Leave parts on the plane out of the selection.
+- **Saw** trims tube and timber to length, square or with the blade leaning. Measure from the −X end, which stays put. Holes stay where they were drilled. **Notch** cuts a housing across a timber. Both show in the piece's weight and balance, and a cut that can't be made changes nothing.
+- Every cut costs strength where it is. A hole near an edge or close to another can crack under a load the solid part carries, a bolt near the end of a timber can split it out, and a notch splits soonest in the face that stretches.
 - Choose an existing bolted connection and **Fill matching holes** to reuse its hardware and torque on other empty, aligned holes between the same two parts. Undo takes the whole operation back in one step.
 - Use Ctrl/Cmd Z and Shift Ctrl/Cmd Z for drawing history. The current drawing and named copies save locally in this browser. Export and import use engineering assembly JSON. Running test state resets on Stop.
 

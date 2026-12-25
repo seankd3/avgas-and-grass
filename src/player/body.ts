@@ -1,3 +1,4 @@
+import { brokenStems } from '../trees/broken'
 import R from '@dimforge/rapier3d-compat'
 import { obstacleCollider } from '../collision'
 import * as T from 'three'
@@ -57,6 +58,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   // strikes; on foot only the trunk matters, so tall narrow square obstacles become trunk cylinders.
   let nearby: R.Collider[] = []
   function addObstacle(o: Obstacle, x: number, z: number) {
+    if (brokenStems.has(o.x, o.z)) return
     if (Math.abs(o.x - x) > chunk.reach + o.w / 2 || Math.abs(o.z - z) > chunk.reach + o.d / 2) return
     nearby.push(tag(world.createCollider(obstacleCollider(o, true)), 'obstacle'))
   }

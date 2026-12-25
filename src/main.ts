@@ -30,6 +30,8 @@ import { collisions, standing } from './collision'
 import { walkMap } from './wildlife/paths'
 import { soundscape, type Surroundings as WildScene } from './audio/soundscape'
 import { country } from './audio/country'
+import { brokenStems } from './trees/broken'
+import { fallenTrees } from './trees/fallen'
 import { Xbox, button, controllers, easeRudder } from './gamepad'
 import { bindings, prompt, type Place } from './ui/bindings'
 import { comfort, comfortSettings, textSizes } from './ui/comfort'
@@ -251,7 +253,10 @@ tracks.restore(career.model().state.tracks)
 // Marks age by the weather over the airplane, including any the pilot slept through.
 const trackAir = (minutes: number) =>
   career.model().weatherAt({ x: p.x, z: p.z, y: Math.max(0, altitude(p.x, p.z)) }, minutes).conditions
-const collision = keepWorld ? carried.collision! : await collisions(world.obstacles, career.obstacles)
+const collision = keepWorld ? carried.collision! : await collisions(world.obstacles, career.obstacles, brokenStems)
+brokenStems.restore(career.model().state.brokenTrees)
+scene.getObjectByName('broken trees')?.removeFromParent()
+const timber = fallenTrees(scene, brokenStems, altitude, world.prototypes)
 const sky = carried.sky ?? { preset: 'clear', next: 0 }
 if (forecast !== 'auto') sky.preset = forecast
 world.weather.stripWind = (strip) => {
@@ -348,7 +353,7 @@ function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) 
   off.push(() => removeEventListener(type, fn))
 }
 // What stands in the way of anyone on foot but the pilot, and the one walking map they share.
-const solids = standing(world.obstacles, career.obstacles, aircraftModel.root)
+const solids = standing(world.obstacles, career.obstacles, aircraftModel.root, brokenStems)
 const ways = walkMap({
   height: altitude, clear: solids.clear, open: solids.open,
   depth: (x, z, y) => { const w = contact(x, z, world.season(), y); return w.ice ? 0 : w.top - y },
@@ -1388,16 +1393,19 @@ function fly(input: Controls) {
         : undefined
   if (struck) {
     const stop = pressing ? 0.7 : Damage.obstacle(p.damage, p.impacts, struck, p.groundSpeed, p.mass)
-    if (!pressing && struck !== 'cabin') p.yawRate += (struck === 'right' ? 1 : -1) * stop * 1.2
-    Object.assign(p, was)
-    p.vx *= 1 - stop
-    p.vy *= 1 - stop
-    p.vz *= 1 - stop
-    p.rollRate *= 1 - stop
-    p.pitchRate *= 1 - stop
+    // A stem it can snap gives way and the airplane goes on through; anything stouter stops it there.
+    const kept = pressing ? undefined : timber.hit(collision.trunk?.(root.position, root.quaternion, struck), struck, p)
+    const lost = kept === undefined ? stop : 1 - kept
+    if (!pressing && struck !== 'cabin') p.yawRate += (struck === 'right' ? 1 : -1) * lost * 1.2
+    if (kept === undefined) Object.assign(p, was)
+    p.vx *= 1 - lost
+    p.vy *= 1 - lost
+    p.vz *= 1 - lost
+    p.rollRate *= 1 - lost
+    p.pitchRate *= 1 - lost
     aircraftModel.place(p)
-  }
-  pressing = !!struck
+    pressing = kept === undefined
+  } else pressing = false
   // Into a moose or a caribou: it is thrown, and the airplane pays for it.
   const met = wildlife.ram(root, p, p.mass)
   if (met) {
@@ -2135,6 +2143,7 @@ function frame(now: number) {
   rooms.follow(scene, world.weather.sun, world.weather.incident)
   campfires.update(modal ? 0 : dt, onFoot.fires)
   fires.update(scene, modal ? 0 : dt, camera.position, world.weather.incident.g, world.weather.conditions)
+  timber.update(freeze ? 0 : dt, camera.position)
   // The Super Cub's sound: engine, prop, wind, gear and stall warning, panned with the pilot's head.
   audioState.power = p.throttle
   audioState.speed = p.speed
@@ -2335,6 +2344,7 @@ function saveField() {
   if (mode === 'home') return
   field.flush()
   career.model().state.tracks = tracks.serialize()
+  career.model().state.brokenTrees = brokenStems.save()
   career.save()
 }
 // The flight and the career are one save, so a reload of any length picks both up together. A live
@@ -2563,6 +2573,7 @@ if (live && import.meta.hot) {
     field.flush()
     field.dispose()
     career.model().state.tracks = tracks.serialize()
+    career.model().state.brokenTrees = brokenStems.save()
     tracks.dispose()
     const careerState = career.snapshot()
     career.dispose()

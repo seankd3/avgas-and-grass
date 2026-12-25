@@ -5,6 +5,7 @@
 export * from './math'
 export * from './materials'
 export * from './catalog'
+export * from './cuts'
 export * from './graph'
 export * from './snap'
 export * from './compile'

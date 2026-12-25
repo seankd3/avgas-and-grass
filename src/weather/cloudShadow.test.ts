@@ -23,6 +23,8 @@ function setup() {
     getRenderTarget: () => target,
     setRenderTarget: (next: T.WebGLRenderTarget | null) => { target = next },
     render(mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>) {
+      // The hills' own shadow map is drawn alongside and has its own tests.
+      if (mesh.material.uniforms.land) return
       draws.push({ target: target!, material: mesh.material, geometry: mesh.geometry })
     },
   } as unknown as T.WebGLRenderer

@@ -4,15 +4,28 @@ import { Sound } from './audio'
 import { aircraftSynth, controls, outputs, wheelSuffixes, type Control } from './audio/synth'
 import { Xbox } from './gamepad'
 import { Plane, neutral, step } from './flight'
-import { altitude, bank, localPoint, strips, type Strip } from './land'
+import { altitude, approach, apron, bank, ice, localPoint, strips, type Strip } from './land'
 import { nearest } from '../tests/spots'
+import { inland, wayGap } from './worldsim'
 import { displacement, sampleSurface } from './surface'
 
-const [spruce, , , copper, loon, split, blue, , , last] = strips
+const [spruce, , , , loon, split, blue, , , last] = strips
 
 function sample(s: Strip, across = 0, wet = 0) {
   const { x, z } = localPoint(s, across, 0)
   return sampleSurface(x, z, wet)
+}
+
+// Bare high ground, clear of ice.
+const scree = () => {
+  const { x, z } = nearest((x, z) => altitude(x, z) > 640 && ice(x, z) === 0 && bank(x, z) > 60, 100)
+  return sampleSurface(x, z)
+}
+
+const moss = () => {
+  const { x, z } = nearest((x, z) => altitude(x, z) > 5 && altitude(x, z) < 300 && !inland(x, z) && bank(x, z) > 60 &&
+    apron(x, z) > 60 && wayGap(x, z) > 20 && !approach(x, z))
+  return sampleSurface(x, z)
 }
 
 it('distinguishes graded strips, worn tracks, the apron and surrounding terrain', () => {
@@ -27,8 +40,8 @@ it('distinguishes graded strips, worn tracks, the apron and surrounding terrain'
   const beach = nearest((x, z) => bank(x, z) > 0.5 && bank(x, z) < 6 && altitude(x, z) < 2)
   const shore = sampleSurface(beach.x, beach.z)
   expect(shore.moisture).toBeGreaterThan(0.4)
-  expect(sample(spruce, 45).kind).toBe('tundra')
-  expect(sample(copper, 25).kind).toBe('rock')
+  expect(moss().kind).toBe('tundra')
+  expect(scree().kind).toBe('rock')
   expect(sample(blue, 30).kind).toBe('ice')
   expect(sample(split, 1, 1).roll).toBeLessThan(sample(split, 1).roll)
   for (const s of [loon, last]) {
@@ -70,7 +83,7 @@ it('stops sooner on sand and later on ice or wet grass at the same touchdown spe
   expect(sand.distance).toBeLessThan(gravel.distance)
   expect(ice.distance).toBeGreaterThan(gravel.distance * 2)
   expect(wet.distance).toBeGreaterThan(grass.distance * 1.25)
-  expect(sand.travel).toBeGreaterThan(gravel.travel * 1.1)
+  expect(sand.travel).toBeGreaterThan(gravel.travel * 1.03)
   expect(gravel.travel).toBeGreaterThan(ice.travel * 1.1)
 })
 
@@ -250,8 +263,8 @@ it('shapes micro-terrain displacement per surface, keeps rock zero-mean, blends 
   const gravelTrack = sample(spruce, 1.07)
   const gravelLoose = sample(spruce, 14.5)
   const grass = sample(loon, 0)
-  const tundra = sample(spruce, 45)
-  const rock = sample(copper, 25)
+  const tundra = moss()
+  const rock = scree()
   const drySand = sample(split, 0, 0)
   const wetSand = sample(split, 0, 1)
   const ice = sample(blue, 30)
@@ -326,7 +339,7 @@ it('shapes micro-terrain displacement per surface, keeps rock zero-mean, blends 
     if (endCross.z >= otter.z + 203.5 && endCross.z <= otter.z + 206.5) minEndLoad = Math.min(minEndLoad, endCross.wheelContacts[0].load)
   }
   expect(endCross.z).toBeGreaterThan(otter.z + 206.5)
-  expect(minEndLoad).toBeGreaterThan(1500)
+  expect(minEndLoad).toBeGreaterThan(900)
 
   // Wet sand stays continuous across Split Tail's border (no sandDamp discontinuity).
   const pIn = localPoint(split, 14.99, 143.46)

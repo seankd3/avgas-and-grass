@@ -74,7 +74,9 @@ type Tile = {
   children?: Tile[]
   morph?: (amount: number) => void
 }
-const horizon = 24000
+// High ranges stand clear of the haze from much farther than the foothills.
+export const horizon = 60000
+const reachRoots = Math.ceil(horizon / root)
 // Split a tile while its lost relief would still span a few pixels. Gentle
 // ground stays at the base density, and cost goes to ribs and gullies.
 const reliefAngle = 0.0031
@@ -601,9 +603,9 @@ export function stream(
       let rootsCommitted = 0
       const a = Math.floor(p.x / root),
         b = Math.floor(p.z / root)
-      for (let i = a - 6; i <= a + 6; i++)
-        for (let j = b - 6; j <= b + 6; j++) {
-          const id = i * 128 + j
+      for (let i = a - reachRoots; i <= a + reachRoots; i++)
+        for (let j = b - reachRoots; j <= b + reachRoots; j++) {
+          const id = i * 1024 + j
           const t: Tile = { x: i * root, z: j * root, size: root }
           if (roots.has(id) || distance(t, p) > horizon) continue
           if (!initial && rootsCommitted && performance.now() > budget) {

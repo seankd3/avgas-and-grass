@@ -112,7 +112,9 @@ it('confines pools to flat, saturated peat hollows and separates damp clearings 
   const raisedPt = Array.from({ length: 48 }, (_, i) => [100 + i * 1.1, 6100] as Vec2).find(
     (p) => evalMuskeg(true, { p }).hummock > 0.9,
   )!
-  const wetHollow = evalMuskeg(true, { p: hollowPt })
+  // Water stands only where the peat has sunk.
+  const wetHollow = evalMuskeg(true, { p: hollowPt, broad: v4(0.5, 0.5, 0.66, 0.5) })
+  expect(evalMuskeg(true, { p: hollowPt, broad: v4(0.5, 0.5, 0.4, 0.5) }).pool).toBeLessThan(0.1)
   const wetRaised = evalMuskeg(true, { p: raisedPt })
   expect(wetHollow.pool).toBeGreaterThan(0.5)
   expect(wetRaised.pool).toBe(0)

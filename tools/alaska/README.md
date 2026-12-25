@@ -14,6 +14,7 @@ warm, how wet, how strong the rock.
 | Ground | `ground.py` | Permafrost, soil, ground water, wetlands and thaw lakes. |
 | Life | `life.py` | Nine plant kinds compete, spread seed and burn for a thousand years. |
 | People | `people.py` | Camps settle where a living exists. Roads, trails and airstrips follow. |
+| Roads | `ways.py` | Roads, trails and bridges take the easiest ground between the fields near home. |
 | Names | `names.py` | Each place is named for something true about it. |
 
 The steps feed one another. Mountains steer the storms, storms feed the rivers
@@ -32,6 +33,14 @@ The last scale cannot be stored. The square around home alone would be 31
 billion points. The game works it out as the player approaches, on the real
 slope, and every random choice is tied to a place, so the same ground comes out
 each time.
+
+## Roads
+
+`ways.py` joins the fields. A way costs its length, its climbs, side slopes, bog
+and every stream it crosses. The cheapest line wins, is cut into the hill, and
+gets a log bridge where a stream is too deep to ford. Ground already opened up
+is cheaper for the next way, so trails share a road and fork off it. A field
+that would cost too much to reach stays fly-in only.
 
 ## Run it
 
@@ -63,6 +72,7 @@ a cockpit).
 | --- | --- |
 | `0-0.bin` to `4-4.bin` | 8.8 km squares. At 10 m: height of ground or water in decimetres, low and high byte, differenced along rows, then water. At 20 m: runoff, glacier, distance to the sea (two bytes) and nine planes of plants |
 | `surface.bin` | At 20 m, gravel and snow, for the ground's colour |
+| `ways.bin` | At 20 m, side and distance of the nearest road, and the width of its bed |
 | `chart.bin` | The whole map at 200 m: height, lakes, forest and ice |
 
 Water is 0 on dry ground, 1 to 220 for a lake's depth in decimetres, 221 to 254

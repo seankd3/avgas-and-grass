@@ -54,7 +54,9 @@ export const muskegPool = /* glsl */ `
     float clearing = 1. - smoothstep(.04, .21, land.z);
     float flatBed = smoothstep(.9945, .9997, slope);
     float away = smoothstep(18., 40., land.x) * smoothstep(18., 40., toe) * smoothstep(10., 24., boundary);
-    pool = hollow * gap * clearing * flatBed * away;
+    // Ponds gather where peat has sunk. Most of a bog is wet moss, not water.
+    float sunk = smoothstep(.52, .64, broad.b + .30 * (rough.b - .5) + .10 * (grain.b - .5));
+    pool = hollow * gap * clearing * flatBed * away * mix(.05, 1., sunk);
     soil = mix(soil, vec3(.022, .044, .046), pool);
   }
 `

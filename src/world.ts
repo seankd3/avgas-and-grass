@@ -10,6 +10,7 @@ import { forest } from './env/forest'
 import { glacialRiver } from './env/river'
 import { terrain } from './env/terrain'
 import { closeGround } from './env/close'
+import { bridges } from './places/bridges'
 import { destinations } from './places/destinations'
 import { surfaceNoise, weather } from './env/weather'
 
@@ -29,6 +30,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current, highDetailCrowns, close)
   const places = destinations(scene, obstacles, (s: Strip) => light.system.stripWind?.(s) ?? light.system.wind)
   const wild = wilderness(scene, obstacles, places)
+  const crossings = bridges(scene, obstacles, places)
   const submerged = wild.sites.find(s => s.kind === 'lake')!
   river.submergedSite(submerged.x, submerged.z)
   const grass = shoulders(scene)
@@ -78,6 +80,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
       ground(camera.position)
       places(camera.position)
       wild.update(camera.position)
+      crossings(camera.position)
       light(focus)
       trees.update(seconds, camera.position)
       river(seconds, camera.position, light.system)

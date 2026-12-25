@@ -21,7 +21,7 @@ export { canopy } from './canopy'
 
 // Standalone terrain builds have no regional data module. Vite resolves
 // this optional provider at build time, without a network request.
-type Fields = { hydro: T.DataTexture; surface: T.DataTexture; relief: T.DataTexture; dispose(): void }
+type Fields = { hydro: T.DataTexture; surface: T.DataTexture; relief: T.DataTexture; ways: T.DataTexture; dispose(): void }
 const providers = import.meta.glob<{ createTerrainFields(): Fields | undefined }>('./fields.ts', {
   eager: true,
 })
@@ -66,6 +66,7 @@ export function terrain(
       shader.uniforms.hydro = { value: fields.hydro }
       shader.uniforms.surface = { value: fields.surface }
       shader.uniforms.worldRelief = { value: fields.relief }
+      shader.uniforms.ways = { value: fields.ways }
     }
     shader.uniforms.crowns = { value: crowns }
     shader.uniforms.field = { value: field }
@@ -118,6 +119,22 @@ export function terrain(
       uniform sampler2D field, shadows, crowns;
       #ifdef TERRAIN_FIELDS
         uniform sampler2D hydro, surface, worldRelief;
+        uniform sampler2D ways;
+        // Metres from the middle of the nearest road or trail, signed by side,
+        // and half the width of its bed. src/worldsim.ts reads it alike.
+        vec2 wayAt(vec2 p){
+          vec2 c = clamp((p+22000.)/20.,vec2(0.),vec2(2199.999));
+          ivec2 i = ivec2(c);
+          vec2 f = c-vec2(i);
+          vec2 a = texelFetch(ways,i,0).rg*255., b = texelFetch(ways,i+ivec2(1,0),0).rg*255.;
+          vec2 d = texelFetch(ways,i+ivec2(0,1),0).rg*255., e = texelFetch(ways,i+ivec2(1,1),0).rg*255.;
+          vec4 side = vec4(a.x,b.x,d.x,e.x);
+          float low = min(min(side.x,side.y),min(side.z,side.w)), high = max(max(side.x,side.y),max(side.z,side.w));
+          if(low>254.5) return vec2(999.,0.);
+          side = (side-128.)*.5;
+          if(high-low>60.) side = abs(side);
+          return vec2(mix(mix(side.x,side.y,f.x),mix(side.z,side.w,f.x),f.y),max(max(a.y,b.y),max(d.y,e.y))/50.);
+        }
       #endif
       uniform highp sampler2DArray bed;
       uniform vec3 sunDir;
@@ -596,6 +613,36 @@ export function terrain(
             ${muskegPool}
             crownWeight *= 1.-pool;
           }
+          #ifdef TERRAIN_FIELDS
+          if(dist<14000. && max(abs(p.x),abs(p.y))<21980.){
+            vec2 way = wayAt(p);
+            float off = abs(way.x)+.7*(grain.b-.5)+.5*(rough.b-.5);
+            float foot = max(length(pDx),length(pDy));
+            // Brush is cut back along both sides. Grass and fireweed take over.
+            float verge = (1.-smoothstep(way.y+1.5,way.y+6.,off))*step(off,900.)*min(1.,12./max(foot,.01));
+            crownWeight *= 1.-verge;
+            // Ditches drain the ground a road stands on.
+            pool *= 1.-verge;
+            bog *= 1.-verge;
+            soil = mix(soil,mix(vec3(.105,.098,.038),vec3(.185,.152,.066),rough.b+.5*(grain.b-.5)),.62*verge);
+            float bedCover = (1.-smoothstep(way.y-.3-.5*foot,way.y+.3+.5*foot,off))*min(1.,2.*way.y/max(foot,.01))*step(off,900.);
+            if(bedCover>0.){
+              float road = smoothstep(1.4,2.2,way.y);
+              // Two wheel tracks packed smooth, with a crown of weeds between.
+              // A trail is one trodden line of dark earth.
+              float rut = mix(abs(way.x),abs(abs(way.x)-.95),road);
+              float worn = 1.-smoothstep(.22+foot,.62+foot,rut+.25*(grain.b-.5));
+              vec3 grit = mix(vec3(.192,.158,.118),vec3(.352,.302,.238),.5*rough.b+.5*grain.b);
+              vec3 earth = mix(vec3(.082,.058,.038),vec3(.168,.124,.082),grain.b);
+              vec3 bedTone = mix(earth,grit,road)*mix(.86,1.13,worn);
+              float weeds = road*smoothstep(.38,.62,.55*grain.b+.45*grit.b)*(1.-smoothstep(.16,.48,abs(way.x+.5*(rough.b-.5))+.7*(grain.b-.5)))*(1.-smoothstep(.3,1.2,foot));
+              bedTone = mix(bedTone,vec3(.092,.096,.036),.7*weeds);
+              soil = mix(soil,bedTone,bedCover);
+              groundPbrNorm *= 1.-.7*bedCover*worn;
+              rock *= 1.-bedCover;
+            }
+          }
+          #endif
           float rockBase = rock;
           ${highCountry}
           iceCover = max(iceCover,extent);

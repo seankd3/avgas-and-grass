@@ -1,4 +1,5 @@
 import { altitude, apron, bank, clamp, ice, noise, runway, smooth, type Strip } from './land'
+import { wayGap } from './worldsim'
 
 export type SurfaceKind = Strip['surface'] | 'tundra'
 
@@ -59,11 +60,12 @@ export function sampleSurface(x: number, z: number, wetness = 0, height = altitu
   const ramp = apron(x, z)
   const submerged = water > 0
   const glacial = ice(x, z)
-  const kind: SurfaceKind = frozen ? 'ice' : strip?.surface ?? (ramp < 0 ? 'gravel'
+  const worn = wayGap(x, z)
+  const kind: SurfaceKind = frozen ? 'ice' : strip?.surface ?? (ramp < 0 || (worn < 0 && !submerged) ? 'gravel'
     : glacial > 0.3 ? 'ice' : submerged || height < 2.5 ? 'sand' : height > 550 ? 'rock' : 'tundra')
   const damp = smooth(35, 0, bank(x, z)) * smooth(12, 2, height)
   const moisture = submerged ? 1 : clamp(wetness + (1 - wetness) * damp * 0.6)
-  let compaction = 0.9 * smooth(0, -3, ramp)
+  let compaction = Math.max(0.9 * smooth(0, -3, ramp), strip || submerged ? 0 : 0.8 * smooth(0.2, -0.8, worn))
   let edge = 0
   if (strip) {
     // Match the two worn ruts and broader centre wear in env/terrain.

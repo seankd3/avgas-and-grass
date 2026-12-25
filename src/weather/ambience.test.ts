@@ -22,20 +22,8 @@ const summer = seasonModifiers('summer'),
   winter = seasonModifiers('winter'),
   spring = seasonModifiers('spring-breakup')
 const strip = (name: string) => strips.find((s) => s.name === name)!
-// Walk down the shore distance field from a strip to within a few metres of its water.
-function shore(name: string) {
-  let { x, z } = strip(name)
-  for (let i = 0; i < 200 && bank(x, z) > 6; i++) {
-    const d = bank(x, z)
-    const gx = bank(x + 2, z) - bank(x - 2, z),
-      gz = bank(x, z + 2) - bank(x, z - 2),
-      g = Math.hypot(gx, gz)
-    x -= (gx / g) * Math.min(d - 4, 50)
-    z -= (gz / g) * Math.min(d - 4, 50)
-  }
-  expect(Math.abs(bank(x, z))).toBeLessThan(8)
-  return { x, z }
-}
+// The water's edge nearest a strip.
+const shore = (name: string) => nearest((x, z) => bank(x, z) > 0 && bank(x, z) < 6, 5, strip(name))
 // Standing on the ground: eyes 1.7 m up.
 const standing = ({ x, z }: { x: number; z: number }) => ({ x, y: altitude(x, z) + 1.7, z })
 function weather(conditions: Partial<typeof presets.clear>) {
@@ -45,15 +33,18 @@ function weather(conditions: Partial<typeof presets.clear>) {
 }
 const finite = (o: Record<string, number>) => Object.values(o).every(Number.isFinite)
 
+// Offsets that cover everything within earshot.
+const around = Array.from({ length: 17 }, (_, i) => (i - 8) * 20)
+
 describe('ambience', () => {
   it('is silent on a dry, calm, clear day away from water', () => {
-    const tundra = strip('Needle Pass')
+    const tundra = nearest((x, z) => altitude(x, z) > 60 && !region!.hasFreshwater(x - 200, z - 200, 400, 0), 100)
     const heard = ambience(weather({}), autumn, standing(tundra))
     expect(heard).toEqual({ rain: 0, snow: 0, wind: 0, river: 0, altitudeAgl: expect.closeTo(1.7, 6) })
   })
 
   it('rushes beside a big river, less beside a creek, and fades with distance', () => {
-    const big = stream(20000), small = nearest((x, z) => freshwaterKind(x, z) === 'stream' && runoff(x, z, true)!.area < 1500, 20)
+    const big = stream(20000), small = nearest((x, z) => freshwaterKind(x, z) === 'stream' && around.every(u => around.every(v => (runoff(x + u, z + v, true)?.area ?? 0) < 1500)), 20)
     const loud = riverNear(big.x, big.z, autumn)
     expect(loud).toBeGreaterThan(0.6)
     expect(loud).toBeLessThanOrEqual(1)
@@ -65,7 +56,7 @@ describe('ambience', () => {
 
   it('stays quiet out on calm water: the sea, and lakes frozen or not', () => {
     const still = nearest((x, z) => freshwaterKind(x, z) === 'lake' && [-160, 0, 160].every(u => [-160, 0, 160].every(v => freshwaterKind(x + u, z + v) !== 'stream')), 40)
-    const gulf = sea(400)
+    const gulf = sea(250)
     for (const season of [summer, winter]) expect(riverNear(gulf.x, gulf.z, season)).toBe(0)
     for (const season of [summer, winter]) expect(riverNear(still.x, still.z, season)).toBeLessThan(0.2)
   })
@@ -123,7 +114,7 @@ describe('ambience', () => {
   })
 
   it('muffles the weather under the hangar roof and more inside a shelter', () => {
-    const at = standing(shore('Otter Bar'))
+    const at = standing(stream())
     const storm = weather({ ...presets.rain, snow: 0.5 })
     const heard = (cover: Cover) => ({ ...ambience(storm, autumn, at, cover) })
     const [open, hangar, shelter] = (['open', 'hangar', 'shelter'] as const).map(heard)

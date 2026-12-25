@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { blend, clamp, smooth } from '../land'
 import { slabs } from './alpine/material'
 import terrainSource from './terrain.ts?raw'
-import { buildReliefBytes } from './fields'
+import { buildReliefBytes } from './relief'
 import { createPbrTerrain, highCountry, PBR_LAYERS, pbrTerrainLib, terrainLighting } from './pbrTerrain'
 import { groundRelief } from './tundra'
 

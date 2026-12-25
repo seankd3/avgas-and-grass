@@ -1,5 +1,5 @@
 import survey from './survey.json'
-import { elevation, farHeight, farIce, glacierCover, inland, region, ruggedness, shoreDistance } from './worldsim'
+import { elevation, farHeight, farIce, glacierCover, inland, region, ruggedness, shoreDistance, wayGap } from './worldsim'
 export { ecology, worldReady } from './worldsim'
 
 export const clamp = (n: number, lo = 0, hi = 1) => Math.max(lo, Math.min(n, hi))
@@ -126,6 +126,7 @@ export function ice(x: number, z: number) {
 
 /** Ground that feeds no plant and holds no loose thing: ice and open water. */
 export function barren(x: number, z: number) {
+  if (wayGap(x, z) < 0.2) return true
   // Off-chart forest is projected into the terrain instead of placing
   // individual obstacles, brush and transparent crown cards past the edge.
   return outside(x, z) < 0 || inland(x, z) > 0.05 || ice(x, z) > 0.21

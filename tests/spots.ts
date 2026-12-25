@@ -9,7 +9,7 @@ export function nearest(fits: (x: number, z: number) => boolean, step = 40, from
     for (let a = -r; a <= r; a += step)
       for (const [u, v] of [[a, -r], [r, a], [-a, r], [-r, -a]]) {
         const x = from.x + u, z = from.z + v
-        if (Math.max(Math.abs(x), Math.abs(z)) < within && fits(x, z)) return { x, z }
+        if (Math.max(Math.abs(x), Math.abs(z)) < 21000 && fits(x, z)) return { x, z }
       }
   throw Error('The land has no such place')
 }

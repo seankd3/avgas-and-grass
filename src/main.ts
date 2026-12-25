@@ -85,7 +85,7 @@ const renderer = carried.renderer ?? createRenderer()
 const keepWorld = !!carried.scene && carried.landscape === landscape && carried.collision !== undefined
 if (!keepWorld && carried.scene) release(carried.scene, carried.collision)
 const scene = keepWorld ? carried.scene! : new T.Scene(),
-  camera = new T.PerspectiveCamera(55, 1, 0.045, 30000)
+  camera = new T.PerspectiveCamera(55, 1, 0.045, 64000)
 const queryParams = new URLSearchParams(location.search)
 const qualityParam = queryParams.get('quality') as keyof typeof quality | null
 const postParam = queryParams.get('post') as PostQuality | null

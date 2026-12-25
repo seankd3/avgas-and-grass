@@ -55,6 +55,8 @@ export function cascadeGeometry(source: Fall) {
     const gap = Math.min(...form.divides.map(divide => Math.abs(j - divide)))
     return smooth(.35, 1.65, gap)
   })
+  // A short leap has less air to sway in, so no strand folds back on itself.
+  const sway = Math.min(1, source.reach / 30)
   const launch: number[] = []
   function row(z: number, half: number, distance: number, wave: number) {
     const start = positions.length / 3
@@ -70,7 +72,7 @@ export function cascadeGeometry(source: Fall) {
       // the curtain in depth without moving either the lip or the impacts.
       const fold = Math.sin(19 * u + 7 * form.seed + 2.2 * wave)
       const across = half * (2 * u - 1 + .09 * wave * drift + .042 * free * fold)
-      const out = z + Math.sin(u * 17 + source.z) * 3.1 * wave + free * (4.1 * fold + 2.3 * drift)
+      const out = z + sway * (Math.sin(u * 17 + source.z) * 3.1 * wave + free * (4.1 * fold + 2.3 * drift))
       const { x, z: v } = place(source, across, out)
       const bed = altitude(x, v)
       // The surveyed lip can be tens of metres below the authored rise.

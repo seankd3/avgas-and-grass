@@ -4,7 +4,9 @@ import { places, flat } from '../career/test/fixtures'
 import { parcels, validParcel, type Outfit } from './outfit'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { baseline, type Season, seasonModifiers } from '../wilderness/seasons'
-import { strips } from '../land'
+import { nearest } from '../../tests/spots'
+import { approach, bank, strips } from '../land'
+import { inland } from '../worldsim'
 import { createField, type FieldDeps } from './index'
 import { type Solid } from './render'
 import { lcd } from './meter'
@@ -454,7 +456,8 @@ describe('building in the field', () => {
       return { temp: w.temperatureC, wx: w.windX, wz: w.windZ, cover: w.cover }
     })
     r.field.api.place('windsock', { x: r.at.x, z: r.at.z - 6, yaw: 0 })
-    r.field.api.place('windsock', { x: r.at.x - 20000, z: r.at.z - 6, yaw: 0 })
+    const there = nearest((x, z) => bank(x, z) > 100 && !inland(x, z) && !approach(x, z), 100, { x: r.at.x - 20000, z: r.at.z })
+    r.field.api.place('windsock', { ...there, yaw: 0 })
     r.field.frame(1 / 60)
     const [near, far] = r.store.builds
     expect(near.pose.y).toBe(far.pose.y)

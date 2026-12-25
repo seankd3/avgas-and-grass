@@ -34,6 +34,8 @@ export class Region {
     this.habitat = new Uint8Array(chartOnly ? 0 : 9 * covers)
   }
   surface?: Uint8Array
+  /** Side and distance of the nearest road or trail, then the width of its bed. */
+  ways?: Uint8Array
 
   // Peak freshwater depth in each block, and whether it or a neighbour is wet.
   freshwater = new Uint8Array(blocks * blocks)
@@ -127,11 +129,33 @@ export async function loadRegion(
     const row = Math.floor(k / 5), col = k % 5
     data.put(row, col, await read(`${row}-${col}`))
   })
-  const [map, material] = await Promise.all([read('chart'), surface ? read('surface') : undefined, ...tiles])
+  const [map, material, ways] = await Promise.all([
+    read('chart'), surface ? read('surface') : undefined, chartOnly ? undefined : read('ways'), ...tiles])
   data.surface = material
+  data.ways = ways
   data.indexWater()
   chart = new Chart(map)
   region = data
+}
+
+/**
+ * Metres from the edge of the nearest road or trail, negative on its bed.
+ * Nodes hold the distance with a sign for the side, so it stays straight
+ * across the middle. Where two sides meet far from any bed the sign means
+ * nothing and only the distance counts.
+ */
+export function wayGap(x: number, z: number) {
+  const data = region?.ways
+  if (!data || Math.abs(x) >= limit || Math.abs(z) >= limit) return Infinity
+  const u = (x + limit) / broad, v = (z + limit) / broad
+  const a = Math.min(wide - 2, Math.floor(u)), b = Math.min(wide - 2, Math.floor(v))
+  const i = b * wide + a, f = u - a, g = v - b
+  const near = [data[i], data[i + 1], data[i + wide], data[i + wide + 1]]
+  if (near.every(n => n === 255)) return Infinity
+  const twisted = Math.max(...near) - Math.min(...near) > 60
+  const [p, q, r, s] = near.map(n => twisted ? Math.abs(n - 128) / 2 : (n - 128) / 2)
+  const half = Math.max(data[covers + i], data[covers + i + 1], data[covers + i + wide], data[covers + i + wide + 1]) / 50
+  return Math.abs((p + (q - p) * f) * (1 - g) + (r + (s - r) * f) * g) - half
 }
 
 const chartWorker = typeof self !== 'undefined' && typeof document === 'undefined' && self.name === 'world-sim-chart'

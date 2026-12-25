@@ -14,7 +14,10 @@ import type { Box } from './parts'
  * Every doubt is settled by drawing: squares without land end the march, an eye
  * near or under the ground turns the test off, and nothing nearby is tested.
  */
-const cell = 128, side = 512, wrap = side - 1
+// The grid wraps, so it has to span all the land drawn at once: 60 km each way and a tile more.
+const cell = 128, side = 2048, wrap = side - 1
+/** Metres the grid spans before it repeats. */
+export const ridgeSpan = cell * side
 const columns = 512, turn = columns / (2 * Math.PI)
 /** Beyond the simulated close ground, whose relief is added on the graphics card. */
 const nearest = 384, farthest = 24000

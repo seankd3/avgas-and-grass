@@ -4,7 +4,9 @@ import { screen } from '../../tests/screen'
 import { altitude, noise, random, strips } from '../land'
 import type { fixedTilePool, FixedTileHandle } from './geometryPool'
 import { cells, row } from './patch'
-import { drowned, ridgeHorizon, ridgesOf } from './ridges'
+import { drowned, ridgeHorizon, ridgesOf, ridgeSpan } from './ridges'
+import { rootSize } from './alpine/horizon'
+import { horizon } from './tiles'
 import { stream } from './tiles'
 
 const pools: ReturnType<typeof fixedTilePool>[] = []
@@ -187,3 +189,7 @@ it('skips only land that the drawn land covers, on the real map from low in the 
   }
   expect(skipped).toBeGreaterThan(drawn * 0.05)
 }, 300000)
+
+it('spans all the land that can be drawn at once, so far tiles never stand in for near ones', () => {
+  expect(ridgeSpan).toBeGreaterThan(2 * (horizon + 500 + rootSize))
+})

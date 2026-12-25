@@ -232,7 +232,7 @@ it('skates, chips crystals and kicks powder on lake ice, never a liquid wake', (
   expect(chips.every((c) => c.rgb[2] > 0.8)).toBe(true)
   const powder = live(spray(), rollDust)
   expect(powder.length).toBeGreaterThan(0)
-  expect([...powder, ...live(spray(), washDust)].every(puff => puff.floor === 0)).toBe(true)
+  expect([...powder, ...live(spray(), washDust)].every(puff => Math.abs(puff.floor - level(tarn)) < 0.02)).toBe(true)
   expect(live(spray(), drop)).toHaveLength(0)
   expect(live(spray(), sprayMist)).toHaveLength(0)
   expect(live(air(), 1)).toHaveLength(0)

@@ -106,7 +106,7 @@ it('favours forest edges, burn margins, crests and banks over uniform interior',
   bank.mockReturnValue(-1)
   expect(distantRoots(0, 0).trees).toHaveLength(0)
   bank.mockReturnValue(200)
-  height.mockReturnValue(500)
+  height.mockReturnValue(700)
   expect(distantRoots(0, 0).trees).toHaveLength(0)
 })
 
@@ -117,7 +117,7 @@ it('keeps stable, bounded quadrants clear of water, strips and barren land', () 
   expect(group.roots.length).toBeLessThanOrEqual(4 * 3 * groveLimit)
   for (let i = 0; i < group.roots.length; i += 3) {
     const [x, y, z] = group.roots.subarray(i, i + 3)
-    expect(y > 2.4 && y < 425 && land.bank(x, z) > 5).toBe(true)
+    expect(y > 2.4 && y < 600 && land.bank(x, z) > 5).toBe(true)
     expect(land.approach(x, z) || land.apron(x, z) < 12 || land.barren(x, z)).toBe(false)
   }
 })

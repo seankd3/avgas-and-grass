@@ -1,9 +1,11 @@
 import { expect, it } from 'vitest'
 import { altitude, bank, barren, falls, ice, localPoint, strips, surveyLimit, worldBounds } from '../src/land'
-import { ecology, farHeight, freshwaterKind, inland, region, Region, runoff, signedInland, coverWidth, surveyStep, surveyWidth } from '../src/worldsim'
+import { ecology, farHeight, freshwaterKind, inland, region, Region, runoff, signedInland, wayGap, coverWidth, surveyStep, surveyWidth } from '../src/worldsim'
 import { placesFrom } from '../src/career/places'
 import { awayLayout, homeLayout } from '../src/career/office'
 import { createTerrainFields } from '../src/env/fields'
+import survey from '../src/survey.json'
+import { sampleSurface } from '../src/surface'
 import { exteriorTile, terrainPatch } from '../src/env/perimeter'
 import { patch, row } from '../src/env/patch'
 import { plant } from '../src/env/plant'
@@ -66,6 +68,28 @@ it('never lets water stand higher downstream', () => {
       z += surveyStep * Math.sin(way.angle)
     }
     expect(level).toBeLessThan(Infinity)
+  }
+})
+
+it('beds its roads into the hill, keeps them bare and bridges the streams they meet', () => {
+  let bed = 0, steep = 0
+  for (let z = -surveyLimit; z < surveyLimit; z += 20)
+    for (let x = -surveyLimit; x < surveyLimit; x += 20) {
+      if (wayGap(x, z) > -0.5 || inland(x, z) || bank(x, z) < 10) continue
+      bed++
+      if (!barren(x, z)) throw Error(`Plants on the road at ${x}, ${z}`)
+      if (sampleSurface(x, z).kind !== 'gravel') throw Error(`Soft road at ${x}, ${z}`)
+      if (Math.hypot(altitude(x + 5, z) - altitude(x - 5, z), altitude(x, z + 5) - altitude(x, z - 5)) / 10 > 0.4) steep++
+    }
+  expect(bed).toBeGreaterThan(100)
+  expect(steep).toBeLessThan(0.12 * bed)
+  expect(survey.bridges.length).toBeGreaterThan(2)
+  for (const b of survey.bridges) {
+    expect(wayGap(b.x, b.z)).toBeLessThan(0)
+    let wet = false
+    for (let k = -b.span / 2; k <= b.span / 2; k += 2)
+      wet ||= signedInland(b.x + k * Math.sin(b.heading), b.z - k * Math.cos(b.heading)) > 0
+    expect(wet).toBe(true)
   }
 })
 

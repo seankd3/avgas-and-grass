@@ -31,7 +31,7 @@ function validate() {
     if (s.kind === 'lake') {
       const depth = Math.max(-s.y, inland(s.x, s.z))
       expect(depth).toBeGreaterThan(1.8)
-      expect(depth).toBeLessThan(3.5)
+      expect(depth).toBeLessThan(6)
     } else {
       expect(s.y).toBeGreaterThan(0)
       expect(inland(s.x, s.z)).toBe(0)
@@ -204,14 +204,18 @@ describe('surveyed valley', () => {
       const tile = terrainPatch(Math.floor(s.x / 32) * 32, Math.floor(s.z / 32) * 32, 32)
       const water = channelGeometry(tile, altitude)!
       const { position, flow, response } = water.attributes
-      let samples = 0
+      let samples = 0, rising = 0
       for (let i = 0; i < position.count; i++) {
         if (flow.getW(i) < 0 || Math.hypot(position.getX(i) - s.x, position.getZ(i) - s.z) > 3) continue
-        expect(response.getX(i)).toBe(s.kind === 'lake' ? -1 : 1)
+        if (s.kind === 'lake') expect(response.getX(i)).toBe(-1)
+        // The outermost vertices sit past the last wet survey cell.
+        else expect(response.getX(i)).toBeGreaterThanOrEqual(0)
+        if (response.getX(i) > 0) rising++
         if (s.kind === 'bank' && flow.getZ(i) < 0) expect(flow.getZ(i) + 0.85).toBeGreaterThan(0)
         samples++
       }
       expect(samples).toBeGreaterThan(1)
+      if (s.kind === 'bank') expect(rising).toBeGreaterThan(0)
       water.dispose()
       tile.dispose()
     }

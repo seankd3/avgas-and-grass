@@ -21,6 +21,12 @@ import { routineBeats, scenarios, type Beat, type Line, type Scenario, type Worl
 import { chapters, named, scenes } from '../../src/career/story'
 import { altitude, strips } from '../../src/land'
 import { spell } from '../../src/voice/library'
+import { loadRegion, region } from '../../src/worldsim'
+import { readFile } from 'node:fs/promises'
+import { gunzipSync } from 'node:zlib'
+
+// Rescues are set on real ground, so the lines depend on the land the game ships.
+if (!region) await loadRegion(async name => gunzipSync(await readFile(new URL(`../../public/worldsim/${name}.bin`, import.meta.url))))
 
 export interface Item {
   speaker: SpeakerId

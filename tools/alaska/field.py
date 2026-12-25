@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from numba import njit, prange
 from scipy import ndimage as nd
-import geology, ground, life, rivers
+import geology, ground, life, rivers, ways
 from bake import load, say
 from climate import weather
 from close import PAD, air
@@ -266,6 +266,7 @@ def seek(world, crust, near, s):
                 bar=np.maximum(close(flow > 8, 500), .7*close(wet, 300))*ramp(.05, .01, wide), ice=ramp(30, 120, ice),
                 high=ramp(.2, .5, nd.uniform_filter(slope, 201)), beach=close(wet, 260), meadow=ramp(.12, .03, wide))
     stuck = nd.binary_dilation(wet | pool | (flow > 3), iterations=2)
+    brim = nd.binary_dilation(wet | pool | (flow > 25), iterations=2)
     centre = (h.shape[0]-1)/2
     grid = np.arange(0, h.shape[0], 6)
     rr, cc = (a.ravel() for a in np.meshgrid(grid, grid, indexing='ij'))
@@ -290,21 +291,28 @@ def seek(world, crust, near, s):
         ok = mask[rr, cc]
         score = np.full(len(rr), 1e9)
         level = np.zeros(len(rr))
-        best = fit(h.astype('f8'), stuck, liked.astype('f8'), none, rr[ok], cc[ok], cell, length, width, np.array([0.]), False, 9.)
+        # Lesser streams are led around a field.
+        best = fit(h.astype('f8'), brim, liked.astype('f8'), none, rr[ok], cc[ok], cell, length, width, np.array([0.]), False, 9.)
         score[ok], level[ok] = best[:, 0], best[:, 2]
         return score.reshape(len(grid), -1), level.reshape(len(grid), -1)
     # The first flight anyone makes runs north from home to Otter Bar, so
     # both strips face north on one stretch of river plain.
     homes, floor = rate(middle & calm, wants, 620, 150)
     bars, sand = rate(calm, 1.6*like['river'], 410, 60)
+    # Two kilometres and more makes a proper first hop. Closer costs dearly,
+    # but a short hop on good ground beats no hop.
     pitch = cell*6
+    near_, far_, side = (int(v/pitch) for v in (1500, 3800, 1300))
+    up, across = np.mgrid[near_:far_+1, -side:side+1]
+    hop = np.hypot(up, across)*pitch
+    cost = 12*ramp(2300, 1700, hop)+.5*np.abs(across)*pitch/1300
+    wide_bars = np.pad(bars, ((far_, 0), (side, side)), constant_values=1e9)
     pair = (1e9, None, None)
     for i, j in zip(*np.nonzero(homes < 1e8)):
-        up, side = int(4000/pitch), int(700/pitch)
-        box = np.s_[max(0, i-up):max(0, i-int(1500/pitch)), max(0, j-side):j+side+1]
-        if bars[box].size and homes[i, j]+bars[box].min() < pair[0]:
-            k, m = np.unravel_index(int(np.argmin(bars[box])), bars[box].shape)
-            pair = (homes[i, j]+bars[box].min(), (i, j), (box[0].start+k, box[1].start+m))
+        total = homes[i, j]+cost+wide_bars[i:i+far_-near_+1, j:j+2*side+1][::-1]
+        k, m = np.unravel_index(int(np.argmin(total)), total.shape)
+        if total[k, m] < pair[0]:
+            pair = (total[k, m], (i, j), (i-up[k, m], j+across[k, m]))
     if pair[0] > 1e8:
         raise SystemExit('no ground for home near the middle')
     score = pair[0]
@@ -316,7 +324,7 @@ def seek(world, crust, near, s):
                 x=col*cell, z=row*cell, y=y)
     otter = dict(name='Otter Bar', type='outpost', surface='gravel', length=410, width=36, degrees=0, oneWay=False,
                  x=int(grid[m])*cell, z=int(grid[k])*cell, y=max(1.8, round(float(sand[k, m]), 1)))
-    say(f'home at {score:.2f}, {y} m above the sea')
+    say(f'home at {score:.2f}, {y} m above the sea, and {np.hypot(otter["x"]-home["x"], otter["z"]-home["z"]):.0f} m to Otter Bar')
     grade(h, cell, home)
     grade(h, cell, otter)
     out = [home, otter]
@@ -567,6 +575,11 @@ def write(world, crust, near, s, w, public, sheet):
     (public/'surface.bin').write_bytes(blob)
     size += len(blob)
 
+    side, bed = ways.plane(s, np.arange(row-n, row+n+1, 2), np.arange(col-n, col+n+1, 2), cell)
+    blob = gzip.compress(side.tobytes()+bed.tobytes(), 7, mtime=0)
+    (public/'ways.bin').write_bytes(blob)
+    size += len(blob)
+
     # Lay the close-up back into the whole map, easing out over its margin.
     zoom()
     west, south, wide = near.frame
@@ -594,11 +607,15 @@ def write(world, crust, near, s, w, public, sheet):
     size += len(blob)
     ox, oz = s['zero']
     home_east, home_north = west+ox, south+wide-oz
+    place = lambda b: dict({k: round(v, 2) for k, v in b.items()}, x=round(b['x']-ox, 1), z=round(b['z']-oz, 1))
+    trails = [dict(kind=t['kind'], ends=t['ends'], km=round(t['km'], 1),
+                   line=[[round(c*cell-ox), round(r*cell-oz)] for r, c in [*t['line'][:-1:8], t['line'][-1]]]) for t in s['ways']]
     strips = [dict(t, x=round(t['x']-ox), z=round(t['z']-oz)) for t in s['strips']]
     rows, cols = world.shape
     sheet.write_text(json.dumps(dict(
         map=dict(cols=cols, rows=rows, cell=coarse, west=round(-home_east), north=round(home_north-HEIGHT)),
-        strips=strips, falls=falls, sites=sites(near, s, w)), indent=1)+'\n')
+        strips=strips, falls=falls, sites=sites(near, s, w), bridges=[place(b) for b in s['bridges']]), indent=1)+'\n')
+    (sheet.parent/'ways.json').write_text(json.dumps(trails, separators=(',', ':'))+'\n')
     say(f'{size/1e6:.1f} MB for the game')
 
 
@@ -610,7 +627,7 @@ def sites(near, s, w):
     r, c = np.indices(head.shape, dtype='f')
     x, z = c*cell-s['zero'][0], r*cell-s['zero'][1]
     away = np.hypot(x, z)
-    clear = (s['pads'] > 750) & (np.maximum(np.abs(x), np.abs(z)) < REACH-1500)
+    clear = (s['pads'] > 750) & (s.get('way', 99) > 40) & (np.maximum(np.abs(x), np.abs(z)) < REACH-1500)
     for strip in s['strips']:
         _, across, along = distance(head.shape, cell, strip)
         clear &= ~((across < 120) & (np.abs(along) < strip['length']/2+700))
@@ -628,7 +645,11 @@ def sites(near, s, w):
     def spot(at, da=0., db=0.):
         return dict(x=round(float(x[at])+db, 1), z=round(float(z[at])+da, 1))
     level = ramp(.12, .02, slope)
-    calm = nd.uniform_filter(((code > 18) & (code < 34)).astype('f'), 5) > .99
+    # The wreck needs a level bed under still water and a shore to see it from.
+    bed = head-np.where((code > 0) & (code <= 220), code*.1, 0)
+    level_bed = ramp(1.4, .4, nd.maximum_filter(bed, 5)-nd.minimum_filter(bed, 5))
+    beach = nd.binary_erosion((code == 0) & (slope < .3), iterations=2)
+    calm = (nd.minimum_filter(((code > 16) & (code < 60)).astype('u1'), 5) > 0)*level_bed*ramp(210, 110, nd.distance_transform_edt(~beach)*cell)
     # Gear lies where the next flood will reach it: a low bank beside a stream.
     river = (code > 224) & (code < 255)
     low = np.full(head.shape, 9., 'f')
@@ -641,8 +662,8 @@ def sites(near, s, w):
     da, db = ((0, 1), (0, -1), (1, 0), (-1, 0))[side[bank]]
     return dict(
         woods=spot(best(level*forest*(dry > 60)*ramp(900, 1800, away)*ramp(9000, 3000, away))),
-        lake=spot(best(calm*ramp(2000, 5000, away)*(1+ramp(100, 600, head)))),
-        bench=spot(best(level*(dry > 60)*ramp(150, 420, head)*ramp(19000, 12000, away)*(s['ice'] <= 0))),
+        lake=spot(best(calm*ramp(2000, 5000, away)*ramp(24000, 9000, away)*(1+ramp(100, 600, head)))),
+        bench=spot(best(level*ramp(.05, .3, nd.uniform_filter(forest, 13))*(dry > 60)*ramp(150, 420, head)*ramp(19000, 12000, away)*(s['ice'] <= 0))),
         bank=spot(bank, da*2., db*2.))
 
 
@@ -655,6 +676,6 @@ if __name__ == '__main__':
     near, _ = load(args.near)
     west, south, wide = near.frame
     zoom(west, south, wide, wide)
-    s = flood(near, seek(world, crust, near, survey(world, crust, near)))
+    s = ways.lay(near, flood(near, seek(world, crust, near, survey(world, crust, near))))
     w = plants(world, crust, near, s)
     write(world, crust, near, s, w, Path(args.public), Path(args.sheet))

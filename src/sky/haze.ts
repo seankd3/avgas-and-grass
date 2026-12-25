@@ -7,7 +7,7 @@ import { airHeight, clean, dustHeight } from './air'
 // Half the world's own scale: at all of it, a hill one kilometre off is already blue.
 export const shrink = worldScale / 2
 /** Metres of ground drawn around the eye. Matches `horizon` in env/tiles.ts. */
-export const drawnGround = 24000
+export const drawnGround = 60000
 
 const float = (n: number) => n.toExponential(6)
 const air = `vec3(${clean.rayleigh.map(k => float(k * shrink / 1000))})`

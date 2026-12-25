@@ -26,9 +26,14 @@ describe('a month of work', () => {
       expect(Object.keys(s.jobs).length).toBeGreaterThanOrEqual(5)
     }
   })
-  it('costs a careless pilot more than the shortcuts earn', () => {
-    const net = (style: typeof careful) => [1997, 2004, 31, 8].reduce((t, seed) => t + run(seed, style, 60).end, 0)
-    expect(net(careless)).toBeLessThan(net(careful))
+  it('costs a careless pilot far more than the shortcuts earn, over whole seasons', () => {
+    // One reckless season can get lucky, so this asks a dozen, and counts the repairs still owed.
+    const seeds = Array.from({ length: 12 }, (_, i) => 500 + i * 13)
+    const steady = seeds.map((s) => run(s, careful, 90).worth), wild = seeds.map((s) => run(s, careless, 90).worth)
+    const mean = (v: number[]) => v.reduce((t, n) => t + n, 0) / v.length
+    expect(mean(steady) - mean(wild)).toBeGreaterThan(20000)
+    expect(mean(wild)).toBeLessThan(0)
+    expect(seeds.filter((_, i) => steady[i] > wild[i]).length).toBeGreaterThanOrEqual(10)
   })
 })
 

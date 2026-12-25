@@ -77,6 +77,8 @@ type Tile = {
 // High ranges stand clear of the haze from much farther than the foothills.
 export const horizon = 60000
 const reachRoots = Math.ceil(horizon / root)
+/** One number per root tile, for storing and for finding it again. */
+const rootId = (i: number, j: number) => i * 1024 + j
 // Split a tile while its lost relief would still span a few pixels. Gentle
 // ground stays at the base density, and cost goes to ribs and gullies.
 const reliefAngle = 0.0031
@@ -448,7 +450,7 @@ export function stream(
     t.built = false
   }
   function visibleLeaf(px: number, pz: number): Tile | undefined {
-    let t = roots.get(Math.floor(px / root) * 128 + Math.floor(pz / root))
+    let t = roots.get(rootId(Math.floor(px / root), Math.floor(pz / root)))
     while (t && t.children && t.children.every((c) => c.built)) {
       const half = t.size / 2
       t = t.children[(px >= t.x + half ? 1 : 0) + (pz >= t.z + half ? 2 : 0)]
@@ -605,7 +607,7 @@ export function stream(
         b = Math.floor(p.z / root)
       for (let i = a - reachRoots; i <= a + reachRoots; i++)
         for (let j = b - reachRoots; j <= b + reachRoots; j++) {
-          const id = i * 1024 + j
+          const id = rootId(i, j)
           const t: Tile = { x: i * root, z: j * root, size: root }
           if (roots.has(id) || distance(t, p) > horizon) continue
           if (!initial && rootsCommitted && performance.now() > budget) {

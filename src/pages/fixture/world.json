@@ -1,0 +1,40 @@
+{
+ "version": 1,
+ "id": "1c1340d149b26d5c",
+ "cell": 16,
+ "box": [
+  -8192,
+  0,
+  0,
+  8192
+ ],
+ "coarse": {
+  "col": -32,
+  "row": 0,
+  "cols": 33,
+  "rows": 33
+ },
+ "levels": [
+  {
+   "col": -2,
+   "row": 0,
+   "cols": 2,
+   "rows": 2,
+   "have": "Cw=="
+  },
+  {
+   "col": -1,
+   "row": 0,
+   "cols": 1,
+   "rows": 1,
+   "have": "AQ=="
+  },
+  {
+   "col": -1,
+   "row": 0,
+   "cols": 1,
+   "rows": 1,
+   "have": "AQ=="
+  }
+ ]
+}

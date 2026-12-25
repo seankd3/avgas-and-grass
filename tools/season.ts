@@ -13,11 +13,11 @@ function summary(list: Season[]) {
     for (const s of list) for (const [k, n] of Object.entries(pick(s))) out[k] = (out[k] ?? 0) + n! / list.length
     return Object.fromEntries(Object.entries(out).sort((a, b) => b[1] - a[1]).map(([k, n]) => [k, Math.round(n * 10) / 10]))
   }
-  const ends = list.map((s) => s.end)
+  const ends = list.map((s) => s.worth) // what they closed with, less the repairs still owed
   return {
     end: { worst: at(ends, 0), fifth: at(ends, 0.2), middle: at(ends, 0.5), best: at(ends, 1) },
     netADay: mean(ends.map((e, i) => (e - 2400) / list[i].days)), lowest: Math.min(...list.map((s) => s.lowest)),
-    redDays: mean(list.map((s) => s.redDays)), broke: list.filter((s) => s.broke).length + ' of ' + list.length,
+    redDays: mean(list.map((s) => s.redDays)), owed: mean(list.map((s) => s.owed)), broke: list.filter((s) => s.broke).length + ' of ' + list.length,
     crashes: mean(list.map((s) => s.crashes * 10)) / 10, flownHours: mean(list.map((s) => s.flown)),
     earned: mean(list.map((s) => s.earned)), insured: mean(list.map((s) => s.insured)), spent: total((s) => s.spent), jobs: total((s) => s.jobs), results: total((s) => s.results),
   }

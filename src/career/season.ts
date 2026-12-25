@@ -2,7 +2,7 @@
 // player can do, and reports how the money went. For balancing pay against costs
 // (tools/season.mjs, test/season.test.ts); the game never loads it.
 import { at, dark, day as dayOf, hour, startDay } from './clock'
-import { minimumCeilingFt, rates, squawks } from './economy'
+import { minimumCeilingFt, rates, squawks, workOrder, type Condition } from './economy'
 import { cub } from './loadsheet'
 import { tripCapacity, type Job, type Kind } from './missions'
 import { Career, freshState, type Active, type Sample } from './model'
@@ -18,11 +18,12 @@ export interface Style {
   foul: number // the same below the slip's weather minima or in the dark
   jobsADay: number
 }
-// The sink rates and accident odds are guesses at how people fly, not measurements.
+// The sink rates and accident odds are guesses at how people fly, not measurements. The odds are for a
+// sound airplane: `strain` raises them for one that has been let go.
 export const styles: Style[] = [
   { name: 'careful', careful: true, load: 1, sink: [1.3, 0.4], mishap: 0, foul: 0, jobsADay: 3 },
   { name: 'learning', careful: true, load: 1, sink: [1.7, 0.7], mishap: 0.002, foul: 0.01, jobsADay: 3 },
-  { name: 'careless', careful: false, load: 1.35, sink: [2.4, 0.9], mishap: 0.003, foul: 0.012, jobsADay: 4 },
+  { name: 'careless', careful: false, load: 1.35, sink: [2.0, 0.7], mishap: 0.0015, foul: 0.006, jobsADay: 4 },
 ]
 
 export interface Season {
@@ -30,6 +31,8 @@ export interface Season {
   seed: number
   days: number
   end: number // dollars at the close
+  owed: number // the shop work put off, at Hank's price: money not lost yet, only not paid
+  worth: number // end less owed
   lowest: number
   redDays: number
   broke: boolean // deeper in the hole than the bank's $5,000 line
@@ -42,6 +45,13 @@ export interface Season {
   spent: Record<string, number>
 }
 export const creditLine = 5000
+
+// How much likelier a wreck is in a worn airplane: up to twice on parts about to fail, and half again
+// for every hundred hours past the inspection that would have found them. Also a guess.
+function strain(c: Condition) {
+  const overdue = Math.max(0, c.sinceInspection - 100) / 200
+  return 1 + (1 - Math.min(c.airframe, c.gear, c.tires, c.prop)) + Math.min(1, overdue)
+}
 
 const gameMinutes = 6 // of the clock for each real minute, as in career/index.ts
 const cruise = rates.cruiseKmh / 3.6 // m/s
@@ -98,7 +108,7 @@ export function season(places: Place[], altitude: (x: number, z: number) => numb
     flown += hours
     const risk = foul(to, j) || dark(now()) ? style.foul : style.mishap
     here = to
-    if (r() < risk || tanks < burn) {
+    if (r() < risk * strain(c.state.plane) || tanks < burn) {
       c.observe(sample(to, { crash: 'wrecked', speed: 20, touchdown: 6 }), 0.1)
       crashes++
       here = c.base
@@ -162,7 +172,8 @@ export function season(places: Place[], altitude: (x: number, z: number) => numb
     if (here !== c.base) return
     c.observe(sample(here, {}), 0)
     for (const w of squawks(c.state.plane)) {
-      const grounded = c.state.claim?.includes(w) || w === 'damage' || c.state.plane.prop < 0.3
+      // Nobody flies one this broken, whoever is paying.
+      const grounded = c.state.claim?.includes(w) || w === 'damage' || Math.min(c.state.plane.prop, c.state.plane.airframe, c.state.plane.gear) < 0.4
       if (grounded || (style.careful && (w !== 'overhaul' || c.money > 0))) c.repair(w)
     }
   }
@@ -198,9 +209,10 @@ export function season(places: Place[], altitude: (x: number, z: number) => numb
   }
   const results: Season['results'] = {}
   for (const h of c.state.history) results[h.result] = (results[h.result] ?? 0) + 1
+  const owed = squawks(c.state.plane).reduce((t, w) => t + (c.state.claim?.includes(w) ? 0 : workOrder(c.state.plane, w).cost), 0)
   for (const k in spent) spent[k] = Math.round(spent[k])
   return {
-    style: style.name, seed, days, end: Math.round(c.money), lowest: Math.round(lowest), redDays, broke: lowest < -creditLine,
+    style: style.name, seed, days, end: Math.round(c.money), owed, worth: Math.round(c.money) - owed, lowest: Math.round(lowest), redDays, broke: lowest < -creditLine,
     crashes, flown: Math.round(flown * 10) / 10, jobs, results, earned: Math.round(earned), insured: Math.round(insured), spent,
   }
 }

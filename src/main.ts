@@ -16,6 +16,7 @@ import { aircraft } from './aircraft'
 import { cockpitState } from './cockpit/interaction'
 import { createTapes, type TapeFrame } from './cockpit/tape'
 import { landscape } from './world'
+import { arrivals } from './env/arrival'
 import { loadPlants } from './env/flora/atlas'
 import { createDog, terrain } from './dog'
 import type { Footing } from './career/people'
@@ -162,6 +163,7 @@ const pipeline = createPipeline(
   world.prepareReflection,
   world.clouds,
 )
+arrivals(scene, camera, p)
 // The career: jobs on the office corkboard, the kneeboard, cargo, the radio and the logbook.
 // The wing tanks are owned by the on-foot module (src/player), which is created below; until then
 // they read empty. The career's load sheet, fuel stands and gauge all go through this port.

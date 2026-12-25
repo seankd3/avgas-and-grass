@@ -26,9 +26,10 @@ export type WaterPatchData = {
 }
 
 export type WaterHandle = {
-  chunk: MergedChunk
+  chunk: Pick<MergedChunk, 'arrays' | 'vertCount' | 'visible'>
   sphere: T.Sphere
 }
+type PooledWater = WaterHandle & { chunk: MergedChunk }
 
 export type WaterPool = {
   add(data: WaterPatchData, visible?: boolean): WaterHandle
@@ -182,6 +183,8 @@ export function glacialRiver(
       true,
       32768,
       98304,
+      // River stage and waves move the surface in the shader.
+      { up: 6, down: 6, out: 1 },
     )
     const mesh = new T.Mesh(pool.geometry, material)
     mesh.renderOrder = 3
@@ -198,7 +201,7 @@ export function glacialRiver(
         visible,
         splitAt,
       )
-      const handle: WaterHandle = { chunk, sphere: data.sphere }
+      const handle: PooledWater = { chunk, sphere: data.sphere }
       pooledPatches.add(handle)
       if (visible) spray.track(handle, true)
       return handle
@@ -221,14 +224,14 @@ export function glacialRiver(
       geometry.dispose()
       return handle
     }
-    function setVisible(handle: WaterHandle, visible: boolean) {
+    function setVisible(handle: PooledWater, visible: boolean) {
       if (handle.chunk.visible !== visible) spray.track(handle, visible)
       pool.setVisible(handle.chunk, visible)
     }
-    function update(handle: WaterHandle) {
+    function update(handle: PooledWater) {
       pool.update(handle.chunk)
     }
-    function remove(handle: WaterHandle) {
+    function remove(handle: PooledWater) {
       spray.track(handle, false)
       pooledPatches.delete(handle)
       pool.remove(handle.chunk)

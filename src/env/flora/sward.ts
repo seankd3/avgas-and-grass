@@ -250,7 +250,8 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
         vec2 over=way*(room*push)+lean*(1.-load);
         float angle=length(over);
         if(angle>.0001) {
-          float bow=min(.3,.22*angle), curl=bow*section.w;
+          // Most shoots arch already. More curl than this would stretch them.
+          float bow=min(.1,.08*angle), curl=bow*section.w;
           over/=angle;
           r=plantBend(r,over,angle-bow,curl);
           plane=plantBend(plane,over,angle-bow+2.*curl,0.);

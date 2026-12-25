@@ -6,7 +6,8 @@ import { message, type Message } from './radio/display'
 import { voices as bank } from './voice/bank'
 import { crewVoice } from './voice/library'
 import { transmit } from './voice/fx'
-import { browserStore, Uplink } from './voice/uplink'
+import { browserStore } from './voice/store'
+import { Uplink } from './voice/uplink'
 
 type Status = { working: string; ask?: string; done: { text: string; at: number }[] }
 type Mic = 'off' | 'waiting' | 'blocked' | 'listening' | 'hearing' | 'sending'

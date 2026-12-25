@@ -3,7 +3,7 @@
 //   if (comfort.reducedMotion) …     steady the head: no sway, rattle or jolts of the view
 //   if (comfort.reducedFlashing) …   no sudden full-bright flashes: lightning, strobes, muzzle flash
 // The object is live, so read the field each time rather than copying it.
-import { browserStore, type Store } from './bindings'
+import { browserStore, type Store } from './store'
 
 export const textSizes = { Normal: 1, Large: 1.25, Largest: 1.5 } as const
 export type TextSize = keyof typeof textSizes

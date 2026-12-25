@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Xbox, button } from '../gamepad'
-import { Bindings, bindings, prompt, rows, type Store } from './bindings'
+import { Bindings, bindings, prompt, rows } from './bindings'
+import type { Store } from './store'
 
 function store(text?: string) {
   const kept = new Map(text === undefined ? [] : [['gg-buttons', text]])

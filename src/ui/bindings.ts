@@ -6,6 +6,7 @@
 // The controller's layout is always a permutation: choosing a taken button swaps the two, so no
 // action is ever left without one. Saved in localStorage by stable name.
 import { button } from '../gamepad'
+import { browserStore, type Store } from './store'
 
 export type Place = 'flight' | 'foot'
 export type Device = 'pad' | 'keys'
@@ -144,7 +145,6 @@ const none = (): Chosen => ({
 })
 const devices = ['pad', 'keys'] as const,
   places = ['flight', 'foot'] as const
-export type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 const KEY = 'gg-buttons'
 
 export class Bindings {
@@ -245,13 +245,6 @@ export class Bindings {
   }
 }
 
-export function browserStore(): Store | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
 export const bindings = new Bindings(browserStore())
 
 /** The button or key to name in a hint: the player's own, for the device in their hands. */

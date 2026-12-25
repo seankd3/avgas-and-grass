@@ -104,7 +104,7 @@ export function chooseDest(r: Rng, places: readonly Place[], types: readonly Pla
 // Who a job is really for, by what lives at the place.
 const settled: PlaceType[] = ['village', 'town', 'lodge', 'camp', 'homestead', 'outpost'] // someone there to buy groceries
 const moose: PlaceType[] = ['bar', 'strip', 'camp', 'outpost'] // river and brush country
-const caches: PlaceType[] = ['mine', 'glacier', 'mountain', 'strip'] // the placer company's prospecting fuel
+const fuelCaches: PlaceType[] = ['mine', 'glacier', 'mountain', 'strip'] // the placer company's prospecting fuel
 const cabins: PlaceType[] = ['homestead', 'camp', 'bar', 'beach', 'strip'] // ground someone could build on
 
 type Draft = Omit<Job, 'id' | 'serial' | 'pay' | 'trips' | 'customer' | 'posted' | 'cargo'> & {
@@ -221,7 +221,7 @@ const templates: Template[] = [
   {
     kind: 'fuel', customer: 'mine', weight: 2, minRep: 0,
     make(r, places, base, posted) {
-      const dest = chooseDest(r, places, caches)
+      const dest = chooseDest(r, places, fuelCaches)
       if (!dest) return
       return {
         kind: 'fuel', title: 'Fuel cache', from: base.id, to: dest.id,

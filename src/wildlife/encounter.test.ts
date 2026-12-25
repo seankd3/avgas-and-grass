@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as T from 'three'
 import { standing } from '../collision'
 import type { Obstacles } from '../world'
-import { Behavior, type Species } from './behavior'
+import { Behavior, type Species, stature } from './behavior'
 import { populate, type Animal } from './habitat'
 import { elbow, gathering } from './herd'
 import { blow } from './impact'
@@ -304,7 +304,7 @@ describe('the airplane against an animal', () => {
   it('clips a moose with a wing, takes a caribou on a wheel, clears both overhead and nudges at a taxi', () => {
     const moose = stage('moose'), at = moose.animal.p
     const v = () => ({ vx: 0, vy: 0, vz: -20 })
-    expect(moose.wildlife.ram(craft(at.clone().add(new T.Vector3(0, 3.2, 0))), v(), 800)).toBeUndefined()
+    expect(moose.wildlife.ram(craft(at.clone().add(new T.Vector3(0, 1.01 * stature.moose * moose.animal.scale + 1.1, 0))), v(), 800)).toBeUndefined()
     expect(moose.wildlife.ram(craft(at.clone().add(new T.Vector3(-4, 1, 0))), { vx: 0, vy: 0, vz: -1 }, 800)).toBeUndefined()
     expect(moose.animal.brain.action).toBe('flee')
     expect(moose.wildlife.ram(craft(at.clone().add(new T.Vector3(-4, 1, 0))), v(), 800)?.what).toBe('right')

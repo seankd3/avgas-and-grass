@@ -5,7 +5,7 @@ import { airHeight, clean, dustHeight } from './air'
 // length of the atmosphere by the same factor thickens the haze per metre
 // and keeps the depth looking straight up equal to the sky table's.
 // Half the world's own scale: at all of it, a hill one kilometre off is already blue.
-const shrink = worldScale / 2
+export const shrink = worldScale / 2
 /** Metres of ground drawn around the eye. Matches `horizon` in env/tiles.ts. */
 export const drawnGround = 24000
 

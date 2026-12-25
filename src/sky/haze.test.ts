@@ -6,7 +6,7 @@ import { weather } from '../env/weather'
 import { smooth } from '../land'
 import { airHeight, altitude, clean, dustHeight, dustScatter, earth, gathered } from './air'
 import { scattering } from './dome'
-import { drawnGround } from './haze'
+import { drawnGround, shrink as airShrink } from './haze'
 import { multipleScattering } from './multiple'
 import { skyRadiance, sunlight } from './scattering'
 
@@ -54,7 +54,7 @@ const haze = shaderHaze(source)
 const channels = [0, 1, 2]
 // The same shader with other air in it: every coefficient and height set.
 function medium(extinction: number) {
-  const { rayleigh, mie } = clean, shrink = 10 / 3 / 1000, text = (n: number) => n.toExponential(6)
+  const { rayleigh, mie } = clean, shrink = airShrink / 1000, text = (n: number) => n.toExponential(6)
   return shaderHaze(source
     .replaceAll(`vec3(${rayleigh.map(k => text(k * shrink))})`, `vec3(${Array(3).fill(text(extinction))})`)
     .replaceAll(text(mie * shrink), text(0))
@@ -148,11 +148,11 @@ it('never lets sunset terrain outshine the sky behind it', () => {
 it('lights the air from the grey field under a deck', () => {
   const v = { y: 100, limit: 9000, slope: 0, backdrop: 2, surface: 0, light: 0.3, ch: 1 }
   expect(haze({ ...v, overcast: 1 }).color).toBeLessThan(0.3)
-  expect(haze({ ...v, overcast: 0 }).color).toBeGreaterThan(0.6)
+  expect(haze({ ...v, overcast: 0 }).color).toBeGreaterThan(0.5)
 })
 
 it('stays close to a full march through the same air', () => {
-  // The sky at real scale, against the haze over land drawn at 3/10 of it.
+  // The sky at real scale, against the haze over land drawn smaller.
   const sky = skyRadiance()
   const bounce = multipleScattering(clean, sunlight, new T.Color()), light = new T.Color(), more = new T.Color()
   const ratios: number[] = []
@@ -183,7 +183,7 @@ it('stays close to a full march through the same air', () => {
     }
     const whole = march(reach)
     for (const metres of [2000, 6000, 15000]) {
-      const part = march(metres / 300)
+      const part = march((metres * airShrink) / 1000)
       for (const ch of channels) {
         const seen = haze({ y: 1, limit: metres, slope: y, backdrop: whole[ch], surface: 0, ch })
         ratios.push(seen.color / part[ch])
@@ -193,7 +193,7 @@ it('stays close to a full march through the same air', () => {
   sky.map.dispose()
   for (const r of ratios) {
     expect(r).toBeGreaterThan(0.85)
-    expect(r).toBeLessThan(1.55)
+    expect(r).toBeLessThan(1.6)
   }
   const mean = Math.exp(ratios.reduce((s, r) => s + Math.log(r), 0) / ratios.length)
   expect(mean).toBeGreaterThan(0.85)

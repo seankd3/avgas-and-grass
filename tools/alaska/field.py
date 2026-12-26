@@ -476,6 +476,8 @@ def plants(world, crust, near, s, kind=None, **water):
     w.maps = dict(ice=np.zeros_like(w.h), till=near.maps['till'] if near.maps['till'].shape == w.h.shape else half(near.maps['till']))
     ground.settle(w, mean, swing, rain, kind, **water)
     m = w.maps
+    for k in ('receiver', 'order', 'runoff'):
+        m.pop(k)
     m['ice'] = half(s['ice'])
     m['lake'] = (half((s['code'] > 0) & (s['code'] < 255)) > .3).astype('f')
     life.grow(w, step=20)

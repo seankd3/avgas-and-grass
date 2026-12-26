@@ -5,7 +5,7 @@ ridge ever meets a seam. Home was grown first and stays as it is: the land
 around settles against it. What is too big to hold is worked a band of rows
 at a time.
 """
-import argparse, json
+import argparse, json, pickle
 from types import SimpleNamespace
 from pathlib import Path
 import numpy as np
@@ -213,7 +213,7 @@ def crop(a, box):
     return a[..., r0//n:r1//n, c0//n:c1//n]
 
 
-def about(home, s, w, slow):
+def about(home, s, w):
     """The part around home, for what is laid out by hand of man. Heights and
     water are the same memory, so a road cut here is cut for all."""
     west, south, wide = home.frame
@@ -293,15 +293,23 @@ def thaw(world, sky, h, cell, seed):
     return nd.binary_dilation(lakes, iterations=2)
 
 
-def live(world, crust, home, sheet, out, public, to):
-    """Ice, water, plants and roads on the finished ground, packed for the game."""
-    zoom()
+def park(folder, s):
+    """Leave the big maps on disk and hold only what is being read."""
+    folder.mkdir(exist_ok=True)
+    for k in [k for k, a in s.items() if isinstance(a, np.ndarray)]:
+        np.save(folder/f'{k}.npy', s.pop(k))
+
+
+def fetch(folder, s):
+    for path in folder.glob('*.npy'):
+        s[path.stem] = np.load(path, mmap_mode='r+')
+    return s
+
+
+def water(world, home, sheet, slow, sky, out):
+    """Ice, rivers, lakes and roads on the finished ground."""
     cell, seed = 10., world.seed
-    map_ = sheet['map']
-    zero = -map_['west'], -map_['north']
-    with np.load(out/'slow.npz') as d:
-        slow = {k: d[k] for k in d.files}
-    sky = weather(world.h, world.cell)
+    zero = -sheet['map']['west'], -sheet['map']['north']
     h, plain, sea = field.lowlands(shoreline(np.load(out/'ground.npy'), cell, seed), cell, seed)
     say('lowlands done')
     def top(a, b):
@@ -316,16 +324,35 @@ def live(world, crust, home, sheet, out, public, to):
     for t in strips:
         field.grade(h, cell, t)
     off[inlet(h, cell)] += UPSTREAM
-    n = round(world.cell/cell)
-    under = block(h, sea, n//2)
+    under = block(h, sea, round(world.cell/cell)//2)
     s = dict(h=h, ice=thick, water=off, gates=np.zeros(h.shape, bool), plain=plain, shore=sea, strips=strips, zero=zero, sheet=sky, kept=kept)
     del h, thick, off, plain, sea, kept
-    whole = SimpleNamespace(cell=cell, seed=seed, frame=(0., 0., HEIGHT), maps=dict(till=drape(slow['till'], 20., 1)))
-    field.flood(whole, s)
-    for k in ('water', 'gates', 'plain', 'shore', 'kept'):
+    field.flood(SimpleNamespace(cell=cell, seed=seed), s)
+    for k in ('water', 'gates', 'plain', 'shore', 'kept', 'sheet'):
         del s[k]
-    near, part = about(home, s, None, slow)
+    near, part = about(home, s, None)
     ways.lay(near, part)
+    s['under'] = under
+    made = {k: part[k] for k in ('ways', 'bridges', 'way')}
+    del part
+    park(out/'water', s)
+    with open(out/'water'/'made.pkl', 'wb') as f:
+        pickle.dump((s, made), f)
+
+
+def live(world, crust, home, sheet, out, public, to):
+    """Everything on the finished ground, packed for the game."""
+    zoom()
+    cell, seed = 10., world.seed
+    with np.load(out/'slow.npz') as d:
+        slow = {k: d[k] for k in d.files}
+    sky = weather(world.h, world.cell)
+    if not (out/'water'/'made.pkl').exists():
+        water(world, home, sheet, slow, sky, out)
+    with open(out/'water'/'made.pkl', 'rb') as f:
+        s, made = pickle.load(f)
+    fetch(out/'water', s)
+    s['sheet'] = sky
     low = field.half(s['head'])*np.float32(.1)
     def stone(a, b):
         look(a, b, 20.)
@@ -335,24 +362,31 @@ def live(world, crust, home, sheet, out, public, to):
     door = inlet(low, 20.)
     del low
     public.mkdir(parents=True, exist_ok=True)
-    m = round(world.cell/20)
+    n, m = round(world.cell/cell), round(world.cell/20)
     # The game's loose rock is broken from what lies below it. As bedrock.py writes it.
     under_foot = kind[m//2::m, m//2::m]
     starts = np.flatnonzero(np.diff(under_foot.ravel().astype(int), prepend=9))
     lengths = np.diff(np.r_[starts, under_foot.size])
     runs = np.stack([under_foot.ravel()[starts], lengths], 1).ravel().tolist()
-    (to.parent/'bedrock.json').write_text(json.dumps(dict(map=map_, col=0, row=0, cols=under_foot.shape[1], rows=under_foot.shape[0], runs=runs), separators=(',', ':'))+'\n')
-    w = field.plants(world, crust, whole, s, kind, door=door, inflow=UPSTREAM)
-    _, more, about_w = about(home, s, w, slow)
-    part.update(more, ways=part['ways'], bridges=part['bridges'], way=part['way'], strips=part['strips'])
+    (to.parent/'bedrock.json').write_text(json.dumps(dict(map=sheet['map'], col=0, row=0, cols=under_foot.shape[1], rows=under_foot.shape[0], runs=runs), separators=(',', ':'))+'\n')
+    whole = SimpleNamespace(cell=cell, seed=seed, frame=(0., 0., HEIGHT), maps=dict(till=drape(slow['till'], 20., 1)))
+    if not (out/'plants'/'cover.npy').exists():
+        grown = field.plants(world, crust, whole, s, kind, door=door, inflow=UPSTREAM).maps
+        for k in ('receiver', 'order', 'kind', 'rain', 'sea', 'lake'):
+            grown.pop(k, None)
+        park(out/'plants', grown)
+        del grown
+    w = SimpleNamespace(maps=fetch(out/'plants', {}))
+    near, part, about_w = about(home, s, w)
+    part.update(made)
     part['falls'] = field.waterfalls(near, part)
-    j0, k0 = (-int((z/cell-2200)//880)-1 for z in (zero[1], zero[0]))
+    j0, k0 = (-int((z/cell-2200)//880)-1 for z in (s['zero'][1], s['zero'][0]))
     names = [(j, k) for j in range(j0, j0+37) for k in range(k0, k0+26)]
     wanted = field.tiles(whole, s, w, public, names)
-    tall = under+block(s['head'], ~s['sea'], n//2)*.1
+    tall = s['under']+block(s['head'], ~s['sea'], n//2)*.1
     field.horizon(tall, public)
-    depth = block(s['code']*(s['code'] <= 220), None, n)*.1
-    wet = block(((s['code'] > 0) & (s['code'] <= 220)).astype('u1'), None, n)
+    still = np.where(s['code'] <= 220, s['code'], 0)
+    depth, wet = block(still, None, n)*.1, block(still > 0, None, n)
     lakes = np.where(wet > .5, depth/np.maximum(wet, .1), 0)
     trees = block(np.clip(w.maps['cover'][:4].sum(0), 0, 1), None, m)
     broad = block(tall, None, 2), lakes, trees, block(s['ice'], None, n)

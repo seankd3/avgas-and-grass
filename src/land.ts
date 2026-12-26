@@ -1,4 +1,5 @@
 import survey from './survey.json'
+import { townGap } from './clearings'
 import { elevation, farHeight, farIce, glacierCover, inland, region, ruggedness, shoreDistance, wayGap } from './worldsim'
 export { ecology, worldReady } from './worldsim'
 
@@ -124,9 +125,9 @@ export function ice(x: number, z: number) {
   return region && outside(x, z) > 0 ? glacierCover(region, x, z) : farIce(x, z)
 }
 
-/** Ground that feeds no plant and holds no loose thing: ice and open water. */
+/** Ground that feeds no plant and holds no loose thing: roads, town lots, ice and open water. */
 export function barren(x: number, z: number) {
-  if (wayGap(x, z) < 0.2) return true
+  if (wayGap(x, z) < 0.2 || townGap(x, z) < 0) return true
   // Off-chart forest is projected into the terrain instead of placing
   // individual obstacles, brush and transparent crown cards past the edge.
   return outside(x, z) < 0 || inland(x, z) > 0.05 || ice(x, z) > 0.21

@@ -11,6 +11,12 @@ if (plan) buildVillage(shell, near, smoke, plan, land)
 - `clearing(plan)` tells whether ground belongs to the village. Trees, brush and rocks must stay off it, because lots reach past the ground cleared beside a runway.
 - Show the near yard by distance to the village, not to the runway: `plan.center` and `plan.radius`.
 
+## In the game
+
+`tools/alaska/towns.ts` plans the towns and ships them with the land. `towns.ts`
+raises a street when someone comes near: it reads the ground, and `raise.ts` builds
+the meshes in a worker. `src/clearings.ts` keeps plants and rocks off the lots.
+
 ## Heights
 
 One height, `land.ground`, serves for everything. What is drawn and what is solid therefore always agree, including decks, steps, houses, fences and poles. None of it goes through `seat()`.

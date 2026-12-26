@@ -1,5 +1,6 @@
 import * as land from '../land'
 import { altitude, approach, apron, bank, barren, clamp, noise, smooth } from '../land'
+import { townGap } from '../clearings'
 import { wayGap } from '../worldsim'
 
 // Cover and species weights in [0,1]. The terrain already has a height
@@ -39,8 +40,8 @@ export function ecology(
   const habitat = apron(x, z) < 12 || barren(x, z)
     ? 0
     : smooth(5, 18, shore) * smooth(1.2, 4, y) * (1 - smooth(0.47, 0.76, slope))
-  // Trees and brush are cut back a little from a road.
-  const suitable = cleared ? 0 : habitat * smooth(1, 5, wayGap(x, z))
+  // Trees and brush are cut back a little from a road or a yard.
+  const suitable = cleared ? 0 : habitat * smooth(1, 5, Math.min(wayGap(x, z), townGap(x, z)))
   const sim = simulated?.(x, z)
   if (sim) {
     const trees = sim.blackSpruce + sim.whiteSpruce + sim.birch + sim.aspen + sim.balsamPoplar

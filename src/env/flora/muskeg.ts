@@ -33,7 +33,9 @@ export const muskegFloor = /* glsl */ `
     float ribFade = 1. - smoothstep(850., 1650., dist);
     float drift = .5 + .5 * sin(p.x * .0067 + p.y * .0031 + 7. * (broad.b - .5)) * sin(p.y * .0079 - p.x * .0023 + 1.7);
     float ribs = smoothstep(.38, .72, drift);
-    float ribA = sin(bogWarp.x * 1.08 + bogWarp.y * .58);
+    // Slow swells turn them over a couple of hundred metres.
+    float bend = 4.6 * sin(p.y * .029 + 1.9 * sin(p.x * .0127));
+    float ribA = sin(bogWarp.x * 1.08 + bogWarp.y * .58 + bend);
     float ribB = sin(bogWarp.x * -.44 + bogWarp.y * 1.27 + 4. * (rough.b - .5));
     float stringField = clamp(.5 + (.31 * ribA + .14 * ribB) * ribs * ribFade
       + mix(.5, .3, ribs) * (rough.b - .5) + mix(1.2, .2, ribs) * (.5 - broad.b) + .38 * (grain.b - .5) + .22 * (grit.b - .5), 0., 1.);

@@ -181,7 +181,7 @@ export function markers(shell: Yard) {
   return { x, z }
 }
 
-function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUniform<number>) {
+export function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUniform<number>) {
   const perStack = 24
   const puffs = new T.BufferAttribute(new Float32Array(stacks.length * perStack * 3), 3)
   const age = new T.BufferAttribute(new Float32Array(puffs.count), 1)
@@ -320,5 +320,5 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
     const t = performance.now() * 0.001
     for (const update of sites) update(camera, t)
   }
-  return Object.assign(update, { material, trim })
+  return Object.assign(update, { material, trim, field, afterDark: updateLights.afterDark })
 }

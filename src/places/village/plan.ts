@@ -158,7 +158,7 @@ function findShore(site: Site, land: Land): Path | undefined {
 /** Is there firm, dry, fairly level ground here, clear of the runway? */
 function firm(shape: readonly Point[], land: Land, site: Site, height: number, most = slope) {
   const spots = samples(shape), heights = spots.map(p => land.ground(p.x, p.z))
-  if (spots.some((p, i) => land.wet(p.x, p.z) || ceiling(site.strip, p.x, p.z) < heights[i] + height - (site.strip?.y ?? 0))) return false
+  if (spots.some((p, i) => land.wet(p.x, p.z) || land.taken?.(p.x, p.z) || ceiling(site.strip, p.x, p.z) < heights[i] + height - (site.strip?.y ?? 0))) return false
   const reach = Math.max(...spots.map(p => Math.hypot(p.x - spots[0].x, p.z - spots[0].z)))
   return Math.max(...heights) - Math.min(...heights) <= Math.max(0.3, most * 1.5 * reach)
 }
@@ -192,6 +192,9 @@ function findRoad(site: Site, land: Land, shore: Path | undefined, length: numbe
     const step = 6, n = Math.floor(line.length / step)
     const good = Array.from({ length: n + 1 }, (_, i) => {
       const p = line.point(i * step), d = line.along(i * step)
+      // Set back from a jutting point, a line can fold over itself. No street turns so sharply.
+      const from = line.along(Math.max(0, i - 3) * step), to = line.along(Math.min(n, i + 3) * step)
+      if (from.x * to.x + from.z * to.z < 0.5) return 0
       const at = (off: number, reach: number) => rect(p.x - d.z * off, p.z + d.x * off, reach, step, Math.atan2(d.z, d.x) + Math.PI / 2)
       if (!firm(at(0, 7), land, site, 9.5, 0.2)) return 0
       return 0.2 + sidesOf.filter(k => firm(at(k * 15, 16), land, site, 6)).length
@@ -221,7 +224,7 @@ const sidesOf = [-1, 1]
 export function planVillage(site: Site, land: Land = earth): Village | undefined {
   const seed = seedOf(site), rng = random(seed)
   const wanted = Math.max(1, Math.min(42, Math.round(site.people / 4.4)))
-  const marks = landmarks.filter(m => site.people >= m.people)
+  const marks = landmarks.filter(m => !site.homesOnly && site.people >= m.people)
   if (site.people < 1) return
   const road = findRoad(site, land, findShore(site, land), Math.min(640, 40 + wanted * 17 + marks.length * 16))
   if (!road) return

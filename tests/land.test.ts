@@ -1,3 +1,4 @@
+import { townGap } from '../src/clearings'
 import { expect, it } from 'vitest'
 import { altitude, bank, barren, falls, ice, localPoint, strips, surveyLimit, worldBounds } from '../src/land'
 import { ecology, farHeight, freshwaterKind, inland, region, Region, runoff, signedInland, wayGap, coverWidth, surveyStep, surveyWidth } from '../src/worldsim'
@@ -179,7 +180,10 @@ it('hands the terrain its plants, gravel, snow and ice without shifting them', (
     for (let i = 0; i < coverWidth; i += 22) {
       const k = 4 * (j * coverWidth + i), x = i * 20 - surveyLimit, z = j * 20 - surveyLimit
       const site = ecology(x, z)!
-      if (Math.abs(h[k + 1] / 255 - site.moisture) > 0.002 || Math.abs(s[k + 2] / 255 - site.scree) > 0.002 ||
+      // Towns are drained. Everywhere else the wet ground is as surveyed.
+      const drained = townGap(x, z) < 24 && h[k + 1] / 255 < site.moisture
+      if (townGap(x, z) < 0 && h[k + 1] > 105) throw Error(`Bog under a town at ${x}, ${z}`)
+      if ((!drained && Math.abs(h[k + 1] / 255 - site.moisture) > 0.002) || Math.abs(s[k + 2] / 255 - site.scree) > 0.002 ||
         Math.abs(s[k + 1] / 255 - data.glacier[j * coverWidth + i] / 255) > 0.002) throw Error(`Misaligned at ${x}, ${z}`)
       for (let c = 0; c < 4; c++) {
         peak[c] = Math.max(peak[c], h[k + c])

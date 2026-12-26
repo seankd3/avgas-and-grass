@@ -348,5 +348,28 @@
    "half": 2.6,
    "heading": 0.59
   }
+ ],
+ "places": [
+  {
+   "name": "Grayling Harbor",
+   "kind": "port",
+   "people": 1245,
+   "x": -17800,
+   "z": 4510
+  },
+  {
+   "name": "Anchor Rock Landing",
+   "kind": "port",
+   "people": 574,
+   "x": 15000,
+   "z": -1890
+  },
+  {
+   "name": "Bedrock Gulch",
+   "kind": "gold camp",
+   "people": 15,
+   "x": 14200,
+   "z": -14690
+  }
  ]
 }

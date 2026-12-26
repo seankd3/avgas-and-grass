@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { townGap } from '../clearings'
+import { surveyLimit } from '../land'
 import { coverWidth, region, surveyWidth } from '../worldsim'
 import { stack } from '../render/stack'
 import { buildReliefBytes } from './relief'
@@ -6,7 +8,7 @@ import { buildReliefBytes } from './relief'
 // 20 m texels centred on nodes from -22000 through +22000. Sample both maps
 // at (worldXZ + 22010.) / 44020., with v increasing south. These are linear
 // data textures. Only the terrain material owns their lifetime.
-const side = coverWidth
+const side = coverWidth, broad = 2 * surveyLimit / (side - 1)
 const count = side * side
 
 function texture(bytes: Uint8Array, size: number) {
@@ -66,6 +68,17 @@ export function createTerrainFields() {
     surfaceBytes[o + 2] = linear[habitat[5 * count + i] & 15] // rock and scree
     surfaceBytes[o + 3] = Math.round(255 * Math.max(0, 1 - habitat[8 * count + i] / 42)) // burn
   }
+  // People drain the ground they live on: no bog pools under a porch.
+  for (const { streets } of region.towns)
+    for (const { center, radius } of streets) {
+      const at = (n: number) => Math.round((n + surveyLimit) / broad), reach = radius + 24
+      for (let j = at(center.z - reach); j <= at(center.z + reach); j++)
+        for (let i = at(center.x - reach); i <= at(center.x + reach); i++) {
+          if (i < 0 || j < 0 || i >= side || j >= side) continue
+          const dry = 105 + 8 * Math.max(0, townGap(i * broad - surveyLimit, j * broad - surveyLimit) - 4), o = 4 * (j * side + i) + 1
+          hydroBytes[o] = Math.min(hydroBytes[o], dry)
+        }
+    }
   // Water, ground cover and roads, in that order.
   const cover = stack([hydroBytes, surfaceBytes, wayBytes(region.ways)].map((bytes) => texture(bytes, side)))
   const relief = reliefTexture(head, water)

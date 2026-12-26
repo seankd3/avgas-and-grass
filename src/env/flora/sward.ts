@@ -279,6 +279,11 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
         return mat4(vec4(at,load*section.w),vec4(plane,0.),vec4(tangent,0.),vec4(0.));
       }
     ` + shader.vertexShader.replace('#include <beginnormal_vertex>', `
+      // No shoot is twice as tall as its tuft is wide. Buried ones cost no more than this.
+      if(snowDepth(root.xz)>2.*root.w) {
+        gl_Position=vec4(2.,2.,2.,1.);
+        return;
+      }
       vec2 lateral=shootTurn()*section.xy;
       mat4 pose=shoot(plantAir);
       vec3 across=vec3(lateral.x,0.,lateral.y);
@@ -290,8 +295,7 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       vec3 objectNormal=pose[1].xyz+vec3(0.,1.12,0.)+edge*section.z*8.;
     `).replace('#include <begin_vertex>', `
       vec2 share=shootShare();
-      // No shoot is twice as tall as its tuft is wide.
-      if(share.y<=0. || snowDepth(root.xz)>2.*root.w) {
+      if(share.y<=0.) {
         gl_Position=vec4(2.,2.,2.,1.);
         return;
       }

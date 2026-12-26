@@ -36,7 +36,7 @@ const terrainAttrs = [
   ['biome', 4],
   ['grove', 4],
   ['airfield', 4],
-  ['lie', 4],
+  ['lie', 4, true],
 ] as const
 
 type TerrainPool = ReturnType<typeof fixedTilePool>
@@ -105,7 +105,14 @@ function lostRelief(grove: Float32Array, step: number) {
 // The ground nearby is simulated at 25 cm, and the mesh follows it down.
 const closeUp = (d: number, height: number) => Math.max(d, height) < 48
 // A square with a deep track in it is cut down to 6 cm, so wheels and boots stand in real holes.
-const trodden = ({ x, z, size }: Tile) => size <= 32 && size > 1 && trenches.cells.some(c => c[0] >= x && c[0] < x + size && c[1] >= z && c[1] < z + size)
+const trod = new Set<number>()
+const squareId = (x: number, z: number, size: number) => ((Math.floor(x / size) + 0x10000) * 0x20000 + Math.floor(z / size) + 0x10000) * 64 + size
+const trodden = ({ x, z, size }: Tile) => trod.size > 0 && size <= 32 && trod.has(squareId(x, z, size))
+/** Names every square, 2 to 32 m, that holds a deep track, so a tile need not look through them all. */
+function tread() {
+  trod.clear()
+  for (const [x, z] of trenches.cells) for (let size = 2; size <= 32; size *= 2) trod.add(squareId(x, z, size))
+}
 // A face past 45 degrees over a few samples earns another level up close.
 function steepRock(normal: Float32Array) {
   let steep = 0
@@ -524,6 +531,7 @@ export function stream(
   function update(p: T.Vector3) {
     // The finest rings are only a few metres wide.
     if (!pendingTiles && !pendingGroves && last.distanceToSquared(p) < (low ? 2 : 36) && (cut === trenches.version || !low)) return
+    if (cut !== trenches.version) tread()
     cut = trenches.version
     const initial = !Number.isFinite(last.x)
     last.copy(p)

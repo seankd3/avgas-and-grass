@@ -205,7 +205,7 @@ const career = createCareer(scene, {
       ...p.balance, grossKg: p.mass, companionKg: p.load.passenger,
       baggageKg: onFoot.stowed().reduce((sum, item) => sum + item.kg, 0),
       wx, wz, wetness: p.surfaceWetness, going: tracks.at(p.x, p.z), temperatureC: temp - 0.0065 * Math.max(0, p.y),
-      power: faults.power * faults.thrust, grounded: faults.seized,
+      skis: p.skis, power: faults.power * faults.thrust, grounded: faults.seized,
     }
   },
   strips,
@@ -423,6 +423,7 @@ const onFoot = await walkAround({
   exposure: (feet, seated) => exposure(feet, seated),
   busy: () => field.busy(),
   floats: () => career.model().state.upgrades.includes('floats'),
+  skis: () => career.model().state.upgrades.includes('skis'),
   moved: () => aircraftModel.place(p),
   tread: (feet, kg) => Math.abs(feet.y - altitude(feet.x, feet.z)) < 0.15 ? tracks.walk(feet.x, feet.z, kg) : undefined,
   footfall: (feet, facing, kg, speed) => {
@@ -782,6 +783,7 @@ function home() {
   world.weather.resetAircraft()
   career.resetFlight()
   p.floats &&= career.model().state.upgrades.includes('floats') // another career's airplane may have none
+  p.skis &&= career.model().state.upgrades.includes('skis')
   p.reset()
   aircraftModel.place(p)
   dog.reset()
@@ -1338,6 +1340,7 @@ function tick() {
   p.weather.ice = world.weather.icing
   p.surfaceWetness = Math.max(world.weather.wetness, tracks.soak())
   p.weather.waves = swell
+  p.weather.minutes = career.time().minutes
   const afoot = mode === 'walk'
   if (afoot) {
     onFoot.step(step)

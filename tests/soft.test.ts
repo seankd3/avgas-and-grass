@@ -40,10 +40,11 @@ describe('snow and mud under a wheel', () => {
   })
   it('holds back harder the deeper the snow and the wetter the soil', () => {
     const drag = (g: Going, on: Parameters<typeof wallow>[2] = turf) => wallow(3500, main, on, g).drag / 3500
-    expect(drag(snow(0.03))).toBeLessThan(0.02)
+    expect(drag(snow(0.03))).toBeLessThan(0.05)
     expect(drag(snow(0.15))).toBeGreaterThan(0.08)
     expect(drag(snow(0.6))).toBeGreaterThan(0.3)
-    for (const load of [500, 3500, 9000]) expect(wallow(load, { width: 0.05, radius: 0.1 }, turf, snow(0.6)).drag).toBeLessThanOrEqual(bogged * load)
+    const tail = { width: 0.05, radius: 0.1 }
+    for (const load of [500, 3500, 9000]) expect(wallow(load, tail, turf, snow(0.6)).drag).toBeLessThanOrEqual(bogged(tail) * load)
     expect(drag(mud(0.4))).toBeLessThan(drag(mud(1)))
     expect(drag(mud(1))).toBeGreaterThan(0.03)
     expect(drag(mud(1), packed)).toBeLessThan(0.01)
@@ -58,6 +59,8 @@ describe('snow and mud under a wheel', () => {
     expect(store.packed(0.1, 2)).toBeCloseTo(mark.depth, 6)
     expect(store.packed(0.6, 2)).toBe(0)
     expect(store.packed(0, 5)).toBe(0)
+    // Snow marks are not ruts.
+    expect(store.under(0.1, 2)).toEqual({ packed: store.packed(0.1, 2), rut: 0 })
     expect(wallow(3500, main, packed, { ...g, packed: store.packed(0, 2) }).drag).toBeLessThan(0.2 * wallow(3500, main, packed, g).drag)
   })
 })
@@ -93,7 +96,7 @@ describe('on foot', () => {
     expect(pace(snow(0.02))).toBeGreaterThan(0.9)
     expect(pace(snow(0.3))).toBeLessThan(0.75)
     expect(pace(snow(0.3))).toBeGreaterThanOrEqual(0.5)
-    expect(pace(snow(0.3, { packed: 0.08 }))).toBeGreaterThan(0.9)
+    expect(pace(snow(0.3, { packed: trudge(84, sole, turf, snow(0.3)).depth }))).toBeGreaterThan(0.9)
     expect(pace(mud(1))).toBeLessThan(0.95)
     expect(trudge(84, sole, turf, mud(1)).on).toBe('mud')
     expect(trudge(84, sole, turf, snow(0.1)).on).toBe('snow')

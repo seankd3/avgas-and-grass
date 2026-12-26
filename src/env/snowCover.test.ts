@@ -4,7 +4,7 @@ import { glsl } from '../../tests/glsl'
 import { canCompile, shaderFunction, validate } from '../../tests/shaderProbe'
 import { trackUniforms } from '../fx/tracks/shader'
 import { laying, lieAt } from '../sim/lie'
-import { ecology } from '../worldsim'
+import { canopyAt } from '../worldsim'
 import { rockMaterial } from './alpine/rocks'
 import { sward } from './flora/sward'
 import { PlantWind } from './flora/wind'
@@ -28,7 +28,7 @@ it('keeps the same share of the snow round the eye as the wheels feel, and does 
   for (const [x, z] of [[328, -408], [360, -440], [280, -352]]) {
     const u = (x - frame.x) * frame.z * width - 0.5, v = (z - frame.y) * frame.z * width - 0.5
     expect(Math.abs(u - Math.round(u)) + Math.abs(v - Math.round(v))).toBeLessThan(1e-9)
-    const { share } = laying(lieAt(x, z), 0.7, -0.3, ecology(x, z)?.canopy ?? 0, 0)
+    const { share } = laying(lieAt(x, z), 0.7, -0.3, canopyAt(x, z), 0)
     expect((data as Uint8Array)[Math.round(v) * width + Math.round(u)] / 255 * 2.4).toBeCloseTo(share, 1)
     seen.add(Math.round(share * 50))
   }

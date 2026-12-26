@@ -76,8 +76,11 @@ export type Deps = {
   // controller's bumpers, B and Y are its. True too on the frame a controller press put the tool away.
   busy?: () => boolean
   floats?: () => boolean // whether the career owns a set of floats
+  skis?: () => boolean // and a pair of skis
   moved?: () => void // the airplane was towed somewhere else: put its model there
 }
+
+const stuck = 0.1 // skis frozen down harder than this are worth a kick
 
 export type Hit = {
   point: T.Vector3
@@ -725,9 +728,10 @@ export async function onFoot(d: Deps) {
       else say(r)
     } else if (f.kind === 'wheel') {
       if (ties.any()) return say('Untie it and pull the chocks first')
-      const next = d.plane.next(d.floats?.()), afloat = d.plane.floats
-      if (!next) return say(afloat ? 'The floats come off at ' + strips[0].name : 'Bring the airplane to a stop first')
-      d.plane.swap(d.floats?.())
+      const next = d.plane.next(d.floats?.(), d.skis?.()), afloat = d.plane.floats
+      const off = afloat ? 'floats' : d.plane.skis && d.plane.parked && 'skis'
+      if (!next) return say(off ? 'The ' + off + ' come off at ' + strips[0].name : 'Bring the airplane to a stop first')
+      d.plane.swap(d.floats?.(), d.skis?.())
       sfx.thud(1)
       if (d.plane.floats === afloat) return
       // Hank tows it to the water or back to the strip, and the pilot rides along.
@@ -802,7 +806,11 @@ export async function onFoot(d: Deps) {
         return 'Hold ' + x + ' Fill can'
       case 'wheel':
         if (d.plane.floats) return ties.any() ? '' : d.plane.next() ? x + ' Put the wheels back on' : ''
-        return (ties.any() ? '' : x + (d.plane.next(d.floats?.()) === 'Floats' ? ' Fit the floats · ' : ' Swap tires · ')) + alt + (ties.chock(f.wheel) ? ' Pull the chocks' : ' Chock the wheel')
+        if (d.plane.skis) {
+          const next = ties.any() ? undefined : d.plane.next(d.floats?.(), true)
+          return [next && x + (next === 'Floats' ? ' Fit the floats' : ' Put the wheels back on'), d.plane.frozen > stuck && alt + ' Rock the frozen skis loose'].filter(Boolean).join(' · ')
+        }
+        return (ties.any() ? '' : x + ({ Floats: ' Fit the floats · ', Skis: ' Fit the skis · ' }[d.plane.next(d.floats?.(), d.skis?.()) as string] ?? ' Swap tires · ')) + alt + (ties.chock(f.wheel) ? ' Pull the chocks' : ' Chock the wheel')
       case 'ring':
         return x + (ties.rope(f.ring) ? ' Untie the ' : ' Tie down the ') + ties.names[f.ring]
       case 'gather':
@@ -1134,7 +1142,8 @@ export async function onFoot(d: Deps) {
     // Interaction.
     focus = pick()
     if (i.reload && focus?.kind === 'wheel' && !d.plane.floats && !held()?.gun) {
-      ties.block(focus.wheel)
+      if (!d.plane.skis) ties.block(focus.wheel)
+      else if (d.plane.frozen > stuck) say(d.plane.rock() > stuck ? 'Still frozen. Rock her again' : 'The skis are loose')
       sfx.thud(0.4)
     }
     if (i.reload && focus && d.freight) {

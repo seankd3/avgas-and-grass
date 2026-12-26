@@ -1,7 +1,8 @@
 import * as T from 'three'
+import { smooth } from '../../land'
 import { faintest } from '../../sim/soft'
 import { looks } from './ground'
-import { fragmentShader, release, rings, size, stride, trackUniforms, trenched, trenches, trenchFade, vertexShader } from './shader'
+import { fragmentShader, release, rings, size, stride, trackUniforms, trenched, trenches, trenchFade, trenchPace, vertexShader } from './shader'
 import { capacity, shapes, type Mark, type Store } from './store'
 
 /** First texel of a square around `focus`, counted from the world's origin. */
@@ -107,14 +108,15 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
       Math.abs(e.fresh - at.fresh) > 5e-4 || Math.abs(e.wear - at.wear) > 0.02
   }
 
-  let dugX = NaN, dugZ = NaN
+  let dugX = NaN, dugZ = NaN, cutting = true
   /** Finds the metre squares near the eye that a deep mark runs through. */
   function dig(eye: { x: number; z: number }, above: number) {
     dugX = eye.x
     dugZ = eye.z
     const near = trenchFade[1], found = new Map<number, [number, number]>()
-    if (above < near) for (const m of store.within(eye.x - near, eye.z - near, eye.x + near, eye.z + near)) {
-      if (store.remaining(m) < trenched) continue
+    if (cutting && above < near) for (const m of store.within(eye.x - near, eye.z - near, eye.x + near, eye.z + near)) {
+      // Only a deep mark that reaches in is worth its sines.
+      if (m.depth < trenched || Math.hypot(m.x - eye.x, m.z - eye.z) > near + m.length || store.remaining(m) < trenched) continue
       const sin = Math.sin(m.heading), cos = Math.cos(m.heading), side = m.width / 2 + 0.1
       for (let u = 0, end = false; !end; u += 0.5) {
         end = u >= m.length
@@ -125,15 +127,17 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
       }
     }
     const old = trenches.cells
+    if (!found.size && !old.length) return
     // A yard trodden all over is drawn from its nearest part.
     const cells = [...found.values()].sort((a, b) => Math.hypot(a[0] - eye.x, a[1] - eye.z) - Math.hypot(b[0] - eye.x, b[1] - eye.z)).slice(0, 110)
-    if (cells.length === old.length && cells.every(([x, z]) => old.some(o => o[0] === x && o[1] === z))) return
+    const chosen = new Set(cells.map(([x, z]) => x * 65536 + z))
+    if (cells.length === old.length && old.every(([x, z]) => chosen.has(x * 65536 + z))) return
     trenches.cells = cells
     trenches.version++
   }
 
-  /** Draws only when a square moves, a mark is made or the weather has worn them. */
-  function update(eye: { x: number; z: number }, above: number) {
+  /** Draws only when a square moves, a mark is made or the weather has worn them. `pace` is the airplane's, m/s. */
+  function update(eye: { x: number; z: number }, above: number, pace = 0) {
     const all = store.stale || changed()
     const redraw: Ring[] = [], extend: Ring[] = []
     for (const ring of state) {
@@ -189,7 +193,10 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
       for (const ring of state) trackUniforms.trackRing.value[ring.layer]
         .set(ring.i * ring.texel || 0, ring.j * ring.texel || 0, 1 / ring.width, ring.drawn && ring.i === ring.i ? 1 : 0)
     }
-    if (all || store.fresh.size || !(Math.hypot(eye.x - dugX, eye.z - dugZ) < 0.7)) dig(eye, above)
+    // Flat by the time the fine mesh goes, so nothing jumps.
+    const cut = trackUniforms.trackCut.value = 1 - smooth(...trenchPace, pace), was = cutting
+    cutting = cut > 0
+    if (all || cutting !== was || (cutting && store.fresh.size > 0) || !(Math.hypot(eye.x - dugX, eye.z - dugZ) < 0.7)) dig(eye, above)
     store.stale = false
     store.fresh.clear()
   }

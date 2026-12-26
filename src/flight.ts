@@ -3,7 +3,7 @@ import { contact } from './wilderness/water'
 import { clamp, localPoint, runway, smooth, strips, worldBounds } from './land'
 import { displacement, sampleSurface, type Surface } from './surface'
 import * as Gear from './sim/gear'
-import { g, tires, type Wheels } from './sim/gear'
+import { g, type Fitted, type Wheels } from './sim/gear'
 import { Aero, type AeroOutput, type Surfaces } from './sim/aero'
 import { airAt, type Air } from './sim/air'
 import { engineTorque } from './sim/engine'
@@ -12,6 +12,7 @@ import * as Damage from './sim/damage'
 import * as Mooring from './sim/mooring'
 import * as Float from './sim/floats'
 import * as Soft from './sim/soft'
+import * as Skis from './sim/skis'
 import { atHome, harbor, offing, wadeable } from './sim/harbor'
 import { current } from './player/afloat'
 
@@ -52,6 +53,7 @@ export type Weather = {
   temperature?: number
   pressure?: number
   ice?: number
+  minutes?: number // the calendar, game minutes, for what happens slowly while it stands
   waves?: Float.Waves // the drawn swell over still water, on the step's own clock
 }
 
@@ -60,6 +62,7 @@ const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 const scale = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s]
 const unit = (a: V3) => scale(a, 1 / (Math.hypot(a[0], a[1], a[2]) || 1))
+const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 // Body axes in world space, forward, up and right, from heading, pitch and bank.
 export function axes(heading: number, pitch: number, bank: number): [V3, V3, V3] {
@@ -127,6 +130,7 @@ function wheelContact() {
     compressionVel: 0, // m/s along ground normal, positive on compression
     speed: 0, slip: 0, // ground speed and lateral scrub, m/s
     brake: 0,
+    ski: false, // a ski, not a tyre
     snow: 0, // snow lying under this wheel, m
     water: 0, // water depth above bed at this wheel, m
     waterLevel: 0, // water surface elevation, m MSL
@@ -182,6 +186,8 @@ export class Plane {
   destination = 1
   wheels: Wheels = 'Tundra' // the tyres it has, on the airplane or waiting in the shop
   floats = false // on floats, the wheels off
+  skis = false // on skis, the wheels off
+  rested: number | null = null // the game minute the skis stopped; working them loose moves it on
   anchor: Float.Anchor | null = null // down while it floats with nobody aboard
   vgs = false // leading-edge vortex generators fitted
   trim = 0 // pitch trim, -1 nose down to 1 nose up
@@ -210,14 +216,33 @@ export class Plane {
     return Damage.effects(this.damage)
   }
   get gear() {
-    return tires[this.wheels]
+    return Gear.undercarriage(this.fitted)
   }
-  // The compiled parts the airplane flies by: N72AK with the tyres or the floats it has on.
+  /** What is on the axles, or would be if the floats came off. */
+  get fitted(): Fitted {
+    return this.skis ? 'Skis' : this.wheels
+  }
+  // The compiled parts the airplane flies by: N72AK with the tyres, skis or floats it has on.
   get craft(): Craft {
-    return compile(this.floats ? 'Floats' : this.wheels)
+    return compile(this.floats ? 'Floats' : this.fitted)
   }
   get footing() {
-    return this.floats ? 'Straight floats' : this.wheels + ' tires'
+    return this.floats ? 'Straight floats' : this.skis ? 'Skis' : this.wheels + ' tires'
+  }
+  private get celsius() {
+    return this.weather.temperature ?? 15
+  }
+  /** How hard the skis have frozen to the snow or ice they stand on, 0 loose to 1 solid. */
+  get frozen() {
+    const [{ snow, surface }] = this.wheelContacts
+    if (!this.skis || this.rested === null || !(snow > 0.004 || surface?.kind === 'ice')) return 0
+    return Skis.frozen((this.weather.minutes ?? this.rested) - this.rested, this.celsius)
+  }
+  /** The pilot on foot kicks a ski and heaves on the strut. Says how frozen it still is. */
+  rock() {
+    if (this.rested !== null && this.weather.minutes !== undefined) this.rested = Skis.loosened(this.rested, this.weather.minutes, Skis.kick)
+    this.rollRate += 0.06
+    return this.frozen
   }
   /** Stopped where the pilot can step out: afloat it always bobs a little, and must be close in. */
   get parked() {
@@ -264,7 +289,7 @@ export class Plane {
   // Strut compressions when parked, the drawn gear position: a wheel moves up by
   // gearCompression[i] - gearRest[i].
   get gearRest() {
-    return Gear.gear(this.wheels).map((s) => s.rest)
+    return Gear.gear(this.fitted).map((s) => s.rest)
   }
   get stallWarning() {
     return !this.ground && this.stallMargin > -0.06
@@ -300,7 +325,8 @@ export class Plane {
     return { ...this, air: this.sim.aero.snapshot() }
   }
   restore({ air, ...saved }: Partial<ReturnType<Plane['snapshot']>>) {
-    this.floats = false // saves from before floats do not say
+    this.floats = this.skis = false // saves from before them do not say
+    this.rested = null
     this.anchor = null
     this.sim.hulls.forget()
     Object.assign(this, saved)
@@ -337,6 +363,7 @@ export class Plane {
     // Keep event counters monotonic so repositioning cannot trigger a touchdown.
     for (const wheel of this.wheelContacts) Object.assign(wheel, wheelContact(), { impacts: wheel.impacts })
     this.sunk.fill(0)
+    this.rested = null
     this.sim.track.reset()
   }
   reset(from = 0, approach = false) {
@@ -459,7 +486,7 @@ export class Plane {
     Object.assign(this, { x, z, heading, pitch: this.gear.threePoint, bank: 0, vx: 0, vy: 0, vz: 0 })
     this.rollRate = this.pitchRate = this.yawRate = 0
     this.y = contact(x, z, this.season).top + this.clearance
-    const struts = Gear.gear(this.wheels)
+    const struts = Gear.gear(this.fitted)
     const error = (y: number, pitch: number, bank: number) => {
       const b = axes(heading, pitch, bank)
       return struts.map((s) => {
@@ -497,20 +524,25 @@ export class Plane {
     this.resetContacts()
   }
   // What a change of gear would fit next, if one can be made here. Tyres are a jack and two nuts
-  // anywhere. Floats go on and come off only at home, and Hank tows the airplane between the strip
-  // and the water, so it always stands where it can be used.
-  next(floats = false): 'Tundra' | 'Standard' | 'Floats' | undefined {
+  // anywhere. Skis and floats go on and come off only at home, and Hank tows a floatplane between the
+  // strip and the water, so it always stands where it can be used.
+  next(floats = false, skis = false): Fitted | 'Floats' | undefined {
     if (Mooring.moored(this.moorings) || !this.ground || this.groundSpeed > (this.floats ? 1 : 0.1)) return
     if (this.floats) return atHome(this.x, this.z) ? 'Tundra' : undefined
-    if (this.wheels === 'Tundra') return 'Standard'
+    if (this.skis && !atHome(this.x, this.z)) return
+    if (!this.skis) {
+      if (this.wheels === 'Tundra') return 'Standard'
+      if (skis && atHome(this.x, this.z)) return 'Skis'
+    }
     return floats && atHome(this.x, this.z) && harbor() ? 'Floats' : 'Tundra'
   }
-  swap(floats = false) {
-    const next = this.next(floats)
+  swap(floats = false, skis = false) {
+    const next = this.next(floats, skis)
     if (!next) return
     const towed = this.floats || next === 'Floats'
     this.floats = next === 'Floats'
-    if (next !== 'Floats') this.wheels = next
+    this.skis = next === 'Skis'
+    if (next === 'Tundra' || next === 'Standard') this.wheels = next
     if (!towed) return this.place(this.x, this.z, this.heading)
     this.anchor = null
     const h = harbor()!, s = strips[0]
@@ -556,6 +588,7 @@ export class Plane {
     const brakes = [...this.brakes, 0]
     this.throttle = clamp(this.throttle + c.power * dt * 0.67)
     if (this.groundSpeed > 0.1 || !this.ground) this.time += dt
+    const stick = this.elevator, feet = this.pedal
     this.elevator = toward(this.elevator, clamp(c.pitch, -1, 1), dt * 6)
     this.aileron = toward(this.aileron, clamp(c.roll, -1, 1), dt * 6)
     // The pilot's feet, or the assist's while the pilot's are off the pedals in the air, fading in
@@ -574,6 +607,10 @@ export class Plane {
       rudder = clamp(rudder + assist * (lead + trim + this.assistTrim), -1, 1)
     } else this.assistTrim = toward(this.assistTrim, 0, dt)
     this.pedal = toward(this.pedal, rudder, dt * (assist > 0.5 ? k.rate : 2.5))
+    // Moving the tail about in the propeller's blast works frozen skis loose, and so does the airplane
+    // rocking on them.
+    if (this.rested !== null && this.frozen > 0)
+      this.rested = Skis.loosened(this.rested, this.weather.minutes!, Skis.wag(Math.abs(this.elevator - stick) + Math.abs(this.pedal - feet) + 20 * Math.abs(this.pitchRate) * dt, this.thrust / weight))
     // The flap handle is a lever by the pilot's left hand: full travel in about a second.
     this.flap = toward(this.flap, clamp(this.flaps), dt)
 
@@ -679,7 +716,7 @@ export class Plane {
       track.invalidateHeights()
       if (this.floats && this.season.frozenLakes && contact(this.x, this.z, this.season).ice) this.place(this.x, this.z, this.heading)
       else if (this.season.frozenLakes && !this.floats) {
-        const settleStruts = Gear.gear(this.wheels).map((s, i) => Damage.strut(s, i, this.damage))
+        const settleStruts = Gear.gear(this.fitted).map((s, i) => Damage.strut(s, i, this.damage, !this.skis))
         let lift = 0
         for (const s of settleStruts) {
           const at = world(s.at)
@@ -702,12 +739,12 @@ export class Plane {
 
     // Each wheel meets the terrain under it, plus the rocks and tussocks off the strips. The strut
     // pushes along the ground's normal; the tire grips along and across the way it rolls.
-    const struts = Gear.gear(this.wheels).map((s, i) => Damage.strut(s, i, this.damage))
+    const struts = Gear.gear(this.fitted).map((s, i) => Damage.strut(s, i, this.damage, !this.skis))
     for (const wheel of this.wheelContacts) {
       wheel.load = wheel.compressionVel = wheel.speed = wheel.slip = wheel.brake = wheel.water = wheel.snow = 0
     }
     track.wet = 0
-    const contacts: { at: V3; load: number; n: V3; strut: Gear.Strut; wheel: number; surface: Surface; mire: number; hold: number }[] = []
+    const contacts: { at: V3; load: number; n: V3; strut: Gear.Strut; wheel: number; surface: Surface; mire: number; hold: number; ski?: { drag: number; edge: number; hold: number } }[] = []
     let working = 0,
       impact = 0, // how fast the wheels meet the ground
       wading = false,
@@ -736,6 +773,7 @@ export class Plane {
         const wx = this.x + at[0], wz = this.z + at[2]
         const { bed, top, ice } = samples[i]
         const wheel = this.wheelContacts[i]
+        wheel.ski = this.skis
         const waterDepth = Math.max(0, top - bed)
         const surface = sampleSurface(wx, wz, this.surfaceWetness, bed, waterDepth, ice)
         wheel.surface = surface
@@ -747,9 +785,9 @@ export class Plane {
           const bottom: V3 = [at[0], at[1] - s.radius, at[2]]
           const arm = sub(bottom, centre)
           const vw = spinning(arm)
-          const width = i === 2 ? 0.05 : craft.gear.width
+          const { width } = craft.gear.contacts[i]
           const felt = effective(arm, [0, 1, 0])
-          const water = Damage.waterForce(depth, vw, s.radius, width, (Math.PI * s.radius * width) / 2, Damage.planingSpeed(this.wheels), felt, dt)
+          const water = Damage.waterForce(depth, vw, s.radius, width, (Math.PI * s.radius * width) / 2, Damage.planingSpeed(this.fitted), felt, dt)
           for (let k = 0; k < 3; k++) F[k] += water[k]
           torque(arm, water)
           Damage.waterLoad(this.damage, i, Math.hypot(water[0], water[2]), dt)
@@ -768,7 +806,8 @@ export class Plane {
         const x = (ground - (this.y + at[1])) * n[1] + s.radius
         const was = this.gearCompression[i] > 0
         this.gearCompression[i] = Math.max(0, x)
-        const settle = Math.min(1, dt * 6)
+        // Standing it works its way in. Rolling, it meets new ground every hand's breadth.
+        const settle = Math.min(0.3, dt * (6 + this.groundSpeed / 0.15))
         if (x <= 0) {
           this.sunk[i] -= this.sunk[i] * settle
           continue
@@ -778,15 +817,15 @@ export class Plane {
         // Project normal compression onto the body-up travel of the leg.
         // Limit the projection if the aircraft has already tipped over.
         const hub = sub(at, scale(u, -x / Math.max(0.5, dot(u, n))))
-        const arm = sub(sub(hub, centre), scale(n, s.radius))
+        const prop = this.skis && i < 2 ? Skis.toe(dot(f, n)) : 0
+        const arm = sub(sub(hub, centre), sub(scale(n, s.radius), scale(f, prop)))
         const rate = -dot(spinning(arm), n)
         working += Math.abs(rate)
         impact = Math.max(impact, rate)
-        if (!was) Damage.touch(this.damage, track, i, rate, this.gear.sink, s.at)
+        if (!was) Damage.touch(this.damage, track, i, rate, this.gear.sink, s.at, !this.skis)
         const load = Math.max(0, Gear.springForce(s, x) + s.damper * rate)
         wheel.load = load
-        const tyre = i === 2 ? { radius: craft.gear.tailwheelRadius, width: 0.05 } : craft.gear
-        const mire = waterDepth > 0 || ice ? { depth: 0, drag: 0 } : Soft.wallow(load, tyre, surface, this.going[i])
+        const mire = waterDepth > 0 || ice ? { depth: 0, drag: 0 } : Soft.wallow(load, craft.gear.contacts[i], surface, this.going[i], this.groundSpeed)
         this.sunk[i] += (mire.depth - this.sunk[i]) * settle
         wheel.compressionVel = rate
         if (!was && rate > 0) {
@@ -794,9 +833,15 @@ export class Plane {
           wheel.touchdown = rate
         }
         const force = scale(n, load)
+        if (!waterDepth && !this.skis) {
+          // The wall of a rut leans on the tyre.
+          force[0] += load * this.going[i].wallX
+          force[2] += load * this.going[i].wallZ
+        }
         for (let k = 0; k < 3; k++) F[k] += force[k]
         torque(arm, force)
-        contacts.push({ at: arm, load, n, strut: s, wheel: i, surface, mire: mire.drag, hold: waterDepth > 0 || ice ? 1 : Soft.snowGrip(this.going[i], surface.compaction) })
+        contacts.push({ at: arm, load, n, strut: s, wheel: i, surface, mire: mire.drag, hold: waterDepth > 0 || ice ? 1 : Soft.snowGrip(this.going[i], surface.compaction),
+          ski: this.skis ? { ...Skis.glide(surface, this.going[i], this.celsius, this.groundSpeed), hold: Skis.holds(this.frozen) } : undefined })
       }
     } else {
       this.gearCompression.fill(0)
@@ -845,7 +890,7 @@ export class Plane {
       const c = cross(omega(), at)
       return [this.vx + c[0], this.vy + c[1], this.vz + c[2]]
     }
-    for (const { at, load, n, strut: s, wheel, surface, mire, hold } of contacts) {
+    for (const { at, load, n, strut: s, wheel, surface, mire, hold, ski } of contacts) {
       if (!load) continue
       let along = unit(sub(f, scale(n, dot(f, n))))
       let across = cross(along, n)
@@ -863,27 +908,34 @@ export class Plane {
         ;[along, across] = [sub(scale(along, c), scale(across, sn)), [across[0] * c + along[0] * sn, across[1] * c + along[1] * sn, across[2] * c + along[2] * sn]]
       }
       const slip = Math.atan2(dot(vc, across), Math.abs(dot(vc, along)) + 0.1)
-      Damage.sideLoad(this.damage, wheel, dot(vc, across), load, weight, dt)
+      Damage.sideLoad(this.damage, wheel, dot(vc, across), ski ? (load * ski.edge) / s.grip : load, weight, dt)
       const contact = this.wheelContacts[wheel]
       contact.speed = Math.hypot(dot(vc, along), dot(vc, across))
       contact.slip = Math.abs(dot(vc, across))
-      contact.brake = brakes[wheel]
-      const adhesion = 0.6 * surface.brake * hold * load
+      contact.brake = ski ? 0 : brakes[wheel]
+      const adhesion = ski ? ski.edge * load : 0.6 * surface.brake * hold * load
       // A chock stops the wheel turning altogether; only the ground's grip under it is left to give.
       const chocked = Mooring.chocked(this.moorings.chocks[wheel], this.x + cg[0] + at[0], this.z + cg[2] + at[2])
       const braking = chocked ? adhesion : contact.brake * Math.min(adhesion, this.gear.brake)
       const castor = s.swivel ? smooth(0.6, 0.8, swing) : 0
-      const side = surface.grip * hold * s.grip * Gear.sideGrip(s, slip) * (1 - 0.8 * castor) * load
+      const frozen = ski ? ski.hold * load : 0
+      // A wheel sunk in has a wall beside it to push over as well.
+      const side = (ski ? ski.edge * load : surface.grip * hold * s.grip * load + mire) * Gear.sideGrip(s, slip) * (1 - 0.8 * castor)
       // On muskeg, preserve the difference in flotation between tyre sizes.
       // Snow carries the tyre clear of what it covers.
       const covered = smooth(0.02, 0.12, contact.snow)
-      const resistance = this.gear.roll * (surface.roll + (1 - surface.roll) * covered) + this.gear.sinkDrag * surface.softness * (1 - covered)
-      const drag = resistance * load * Damage.rolling(this.damage, wheel) + mire
+      const sinking = ski ? 0 : this.gear.sinkDrag * surface.softness * (1 - covered)
+      const resistance = ski ? ski.drag : this.gear.roll * (surface.roll + (1 - surface.roll) * covered) + sinking
+      // What the turf already takes from a narrow tyre counts towards the most a bog can hold.
+      const plough = ski ? mire : clamp(mire, 0, Math.max(0, Soft.bogged(this.gear) - sinking) * load)
+      const drag = resistance * load * Damage.rolling(this.damage, wheel, !ski) + plough + frozen
       // `cap` is what this tyre gives now, `most` what the ground holds in that direction alone:
       // ploughing through soft ground is drag on top of grip, not part of it.
-      const row = (dir: V3, cap: number, most: number): Row => ({ at, dir, cap: cap * dt, most: most * dt, mass: effective(at, dir), sum: 0 })
+      // A wheel that turns freely hands what it ploughs through to its axle. Only the brakes hold it at the ground.
+      const met = plough ? add(at, scale(n, (s.radius * (plough + sinking * load)) / (drag + braking))) : at
+      const row = (at: V3, dir: V3, cap: number, most: number): Row => ({ at, dir, cap: cap * dt, most: most * dt, mass: effective(at, dir), sum: 0 })
       const building = Math.min(1, Math.abs(slip) / s.slip) || 1 // of the way to its peak
-      tyres.push([row(along, drag + braking, drag + adhesion), row(across, side, side / building)])
+      tyres.push([row(met, along, drag + braking, drag + adhesion), row(at, across, side + frozen, side / building + frozen)])
     }
     const push = (row: Row, next: number) => {
       const j = next - row.sum
@@ -938,15 +990,21 @@ export class Plane {
     // and on about its main axle, where both mains only roll. Rolling, the footprint renews and
     // twists easily, so it fades with the tyre's rolling speed.
     let bore = 0
-    for (const { at, load, strut: s, surface } of contacts)
-      bore += (surface.grip * s.grip * load * s.patch) / (1 + Math.abs(dot(velocity(at), f)) / 0.5)
+    for (const { at, load, strut: s, surface, ski } of contacts)
+      bore += ((ski ? ski.edge + ski.hold : surface.grip * s.grip) * load * s.patch) / (1 + Math.abs(dot(velocity(at), f)) / 0.5)
     const twist = (bore * dt) / Izz
     yr -= clamp(yr, -twist, twist)
-    // A plane resting on its wheels comes to rest exactly instead of creeping.
+    // A plane resting on its wheels comes to rest exactly instead of creeping, but only where the
+    // tyres can hold all that pulls on it: just past that it must be free to creep out of a bog.
+    const pull: V3 = [F[0], 0, F[2]]
+    for (const { row } of ropes) for (let k = 0; k < 3; k++) pull[k] += (row.dir[k] * row.sum) / dt
+    const holds = (k: 0 | 1) => !tyres.length ||
+      Math.abs(dot(pull, tyres[0][k].dir)) * dt <= tyres.reduce((sum, rows) => sum + rows[k].cap, 0)
     const still =
+      holds(0) && holds(1) &&
       (contacts.length === 3 || (this.sim.hulls.aground && !this.sim.hulls.wet)) &&
       tyres.every((rows) => rows.every((row) => Math.abs(row.sum) < row.cap * 0.999 && Math.abs(dot(velocity(row.at), row.dir)) < 0.005))
-    if (still && Math.hypot(this.vx, this.vy, this.vz) < 0.02 && Math.abs(p) + Math.abs(pq) + Math.abs(yr) < 0.02) {
+    if (still && Math.hypot(this.vx, this.vy, this.vz) < 0.02 && Math.abs(p) + Math.abs(pq) + Math.abs(yr) < 0.003) {
       this.vx = this.vy = this.vz = 0
       p = pq = yr = 0
     }
@@ -996,6 +1054,7 @@ export class Plane {
     }
     if (track.fatal && !this.crash) this.crash = 'Fatal crash'
     this.ground = touching
+    if (this.skis) this.rested = !touching || Math.min(this.wheelContacts[0].speed, this.wheelContacts[1].speed) > 0.3 ? null : this.rested ?? this.weather.minutes ?? null
     if (!touching) this.airborne += dt
     const edge = worldBounds
     if (this.x < edge.minX || this.x > edge.maxX || this.z < edge.minZ || this.z > edge.maxZ)

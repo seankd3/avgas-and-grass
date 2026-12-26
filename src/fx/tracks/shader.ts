@@ -21,9 +21,12 @@ export const trackUniforms = {
   trackMask: { value: blank as T.Texture },
   /** Corner x and z, one over the width, and 1 when it holds any marks. */
   trackRing: { value: rings.map(() => new T.Vector4(0, 0, 1, 0)) },
+  /** How far deep marks are cut into the mesh: 1 walking or taxiing, and 0 on a fast roll. */
+  trackCut: { value: 1 },
 }
 export const release = () => {
   trackUniforms.trackMask.value = blank
+  trackUniforms.trackCut.value = 1
   for (const ring of trackUniforms.trackRing.value) ring.w = 0
   trenches.cells = []
   trenches.version++
@@ -33,6 +36,8 @@ export const release = () => {
 export const trenched = 0.02
 /** Full depth in the mesh within the first distance, m, and none beyond the second. */
 export const trenchFade = [4.5, 6.5] as const
+/** The airplane's speed at which they start to flatten, and by which they are gone, m/s. Nobody can look into a hole going by faster. */
+export const trenchPace = [6, 9] as const
 /** The metre squares near the eye with a mark that deep, for the terrain's mesh to follow (src/env/tiles.ts). */
 export const trenches = { cells: [] as readonly (readonly [x: number, z: number])[], version: 0 }
 
@@ -113,6 +118,7 @@ const trackHeight = /* glsl */ `
 export const trenchLib = /* glsl */ `
   uniform highp sampler2DArray trackMask;
   uniform vec4 trackRing[${rings.length}];
+  uniform float trackCut;
   ${trackHeight}
   vec4 trackAt(vec2 p){
     vec4 ring = trackRing[0];
@@ -120,7 +126,7 @@ export const trenchLib = /* glsl */ `
     return ring.w==0. || any(lessThan(uv,vec2(0.))) || any(greaterThan(uv,vec2(1.))) ? vec4(0.) : textureLod(trackMask,vec3(uv,0.),0.);
   }
   float trenchLift(vec2 p, float range){
-    float share = 1.-smoothstep(${trenchFade.map(glsl).join(',')},range);
+    float share = trackCut*(1.-smoothstep(${trenchFade.map(glsl).join(',')},range));
     return share>0. ? share*trackHeight(trackAt(p)) : 0.;
   }
 `

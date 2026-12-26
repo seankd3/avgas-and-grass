@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { trackUniforms, trenchLib } from '../fx/tracks/shader'
 import { laying, lieAt, pitch, type Lie } from '../sim/lie'
-import { ecology } from '../worldsim'
+import { canopyAt } from '../worldsim'
 
 // What lies on and presses down everything that stands on the ground. The ground is drawn at one
 // height and only coloured by the snow, so plants, logs and rocks are let down by the depth of it:
@@ -32,7 +32,7 @@ export function laySnow(eye: { x: number; z: number }, { fresh, blowX, blowZ }: 
   const data = shares.image.data as Uint8Array
   for (let v = 0; v < nodes; v++) for (let u = 0; u < nodes; u++) {
     const x = (i + u) * pitch, z = (j + v) * pitch
-    const { share } = laying(lieAt(x, z, land), blowX, blowZ, ecology(x, z)?.canopy ?? 0, 0)
+    const { share } = laying(lieAt(x, z, land), blowX, blowZ, canopyAt(x, z), 0)
     data[v * nodes + u] = Math.round((255 * share) / most)
   }
   shares.needsUpdate = true

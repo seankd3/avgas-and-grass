@@ -64,6 +64,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
   const bare = firm(), under = firm(), felt = [NaN, NaN, NaN, NaN, NaN, NaN], stood = [...felt]
   const mask = renderer && trackMask(renderer, store, trails && wornTrails(trails, lying))
   let left = false, wet = 0
+  const soil: Parameters<typeof press>[2] = { kind: 'gravel', compaction: 0, moisture: 0, low: 0 }
   function wheel(p: Plane, i: number, x: number, z: number): Press | undefined {
     const c = p.wheelContacts[i]
     if (!c.surface || !(c.load > 0) || c.water > 0) return
@@ -73,7 +74,8 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     const { radius, width, tailwheelRadius } = p.craft.gear
     const tyre = i === 2 ? { radius: tailwheelRadius, width: 0.05 } : { radius, width }
     const slide = c.speed > 0.3 ? clamp(c.slip / c.speed) : 0
-    const mark = press(c.load, tyre, c.surface, snow(x, z, y), c.brake * clamp(c.speed / 8) + slide)
+    const { kind, compaction, moisture } = c.surface
+    const mark = press(c.load, tyre, Object.assign(soil, { kind, compaction, moisture, low: p.going[i].low }), snow(x, z, y), c.brake * clamp(c.speed / 8) + slide)
     // Every pass through soft mud cuts the rut deeper.
     if (mark && mark.ground !== 'snow' && p.going[i].soak > 0.3) mark.depth += 0.6 * p.going[i].rut
     // A tyre going sideways scrapes with the length of its footprint.

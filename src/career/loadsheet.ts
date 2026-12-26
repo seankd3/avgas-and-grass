@@ -147,7 +147,7 @@ function bog(grossKg: number, going?: Going) {
   if (!going) return 1
   const weight = grossKg * 9.81, spare = pull / weight - tires.Tundra.roll
   const held = Math.min(1, wallow(weight / 2, tires.Tundra, { kind: 'gravel', compaction: 0.9 }, going).drag / (weight / 2) / spare)
-  return 1 / (1 - Math.min(0.88, 0.55 * held + 0.45 * held ** 6))
+  return 1 / (1 - Math.min(0.88, 0.55 * held + 0.45 * held ** 10))
 }
 export interface Conditions {
   surface: Surface

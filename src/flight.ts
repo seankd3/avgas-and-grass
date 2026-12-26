@@ -788,7 +788,7 @@ export class Plane {
         const load = Math.max(0, Gear.springForce(s, x) + s.damper * rate)
         wheel.load = load
         const tyre = i === 2 ? { radius: craft.gear.tailwheelRadius, width: 0.05 } : craft.gear
-        const mire = waterDepth > 0 || ice ? { depth: 0, drag: 0 } : Soft.wallow(load, tyre, surface, this.going[i])
+        const mire = waterDepth > 0 || ice ? { depth: 0, drag: 0 } : Soft.wallow(load, tyre, surface, this.going[i], this.groundSpeed)
         this.sunk[i] += (mire.depth - this.sunk[i]) * settle
         wheel.compressionVel = rate
         if (!was && rate > 0) {
@@ -888,12 +888,12 @@ export class Plane {
       const sinking = this.gear.sinkDrag * surface.softness * (1 - covered)
       const resistance = this.gear.roll * (surface.roll + (1 - surface.roll) * covered) + sinking
       // What the turf already takes from a narrow tyre counts towards the most a bog can hold.
-      const plough = clamp(mire, 0, Math.max(0, Soft.bogged - sinking) * load)
+      const plough = clamp(mire, 0, Math.max(0, Soft.bogged(this.gear) - sinking) * load)
       const drag = resistance * load * Damage.rolling(this.damage, wheel) + plough
       // `cap` is what this tyre gives now, `most` what the ground holds in that direction alone:
       // ploughing through soft ground is drag on top of grip, not part of it.
       // A wheel that turns freely hands what it ploughs through to its axle. Only the brakes hold it at the ground.
-      const met = plough ? add(at, scale(n, (s.radius * plough) / (drag + braking))) : at
+      const met = plough ? add(at, scale(n, (s.radius * (plough + sinking * load)) / (drag + braking))) : at
       const row = (at: V3, dir: V3, cap: number, most: number): Row => ({ at, dir, cap: cap * dt, most: most * dt, mass: effective(at, dir), sum: 0 })
       const building = Math.min(1, Math.abs(slip) / s.slip) || 1 // of the way to its peak
       tyres.push([row(met, along, drag + braking, drag + adhesion), row(at, across, side, side / building)])
@@ -965,7 +965,7 @@ export class Plane {
       holds(0) && holds(1) &&
       (contacts.length === 3 || (this.sim.hulls.aground && !this.sim.hulls.wet)) &&
       tyres.every((rows) => rows.every((row) => Math.abs(row.sum) < row.cap * 0.999 && Math.abs(dot(velocity(row.at), row.dir)) < 0.005))
-    if (still && Math.hypot(this.vx, this.vy, this.vz) < 0.02 && Math.abs(p) + Math.abs(pq) + Math.abs(yr) < 0.02) {
+    if (still && Math.hypot(this.vx, this.vy, this.vz) < 0.02 && Math.abs(p) + Math.abs(pq) + Math.abs(yr) < 0.003) {
       this.vx = this.vy = this.vz = 0
       p = pq = yr = 0
     }

@@ -22,17 +22,11 @@ const stiffness = {
   tundra: [8e6, 5e7, 3],
 } as const
 /** Fresh snow, and the old settled snow of the high country under its loose top. */
-const powder = 2.2e5, firn = 1e7, looseTop = 0.06
+const powder = 2e5, firn = 1e7, looseTop = 0.06
 /** Fresh snow packs to about three times its density under a wheel or a boot. */
 const packs = 0.7
 /** What the hardest crust carries, Pa: a man on foot, or an airplane on skis, but not one on wheels. */
 const carries = 30_000
-/**
- * The most that snow and mud hold back a wheel, as a share of the load on it. A Cub pulls with close
- * to half its light weight at full throttle, so alone it can creep out of anything. Loaded to gross
- * it stays where it is until the freight comes off or the snow ahead is trodden down.
- */
-export const bogged = 0.42
 
 /** Old snow above the snow line, matching where the terrain draws it, m. */
 export const snowfield = (height: number, snowlineShiftM: number) => 0.3 * smooth(855, 952, height - snowlineShiftM)
@@ -49,16 +43,25 @@ type On = Pick<Surface, 'kind' | 'compaction' | 'moisture'> & { low?: number }
 const sink = (load: number, contact: Contact, k: number) => 'radius' in contact
   ? (1.5 * load / (contact.width * k * Math.sqrt(2 * contact.radius))) ** (2 / 3)
   : load / (contact.width * contact.length * k)
-/** A wheel goes in no deeper than its axle, where the leg and the belly take over. */
-const axle = (depth: number, contact: Contact) => 'radius' in contact ? Math.min(contact.radius, depth) : depth
+/**
+ * The most that snow and mud hold back a wheel, as a share of the load on it. A Cub pulls with close
+ * to half its light weight at full throttle, so alone on tundra tyres it can creep out of anything.
+ * Loaded to gross it stays where it is until the freight comes off or the ground ahead is trodden
+ * down, and so does a light one on narrow tyres.
+ */
+export const bogged = (contact: Contact) => Math.min(0.44, 0.4 * Math.sqrt(0.33 / contact.width))
+/** A wheel goes in nearly to its axle, where the leg and the belly take over. */
+const axle = (depth: number, contact: Contact) => 'radius' in contact ? Math.min(0.7 * contact.radius, depth) : depth
+/** Snow and mud take time to give, so a wheel that keeps its speed, m/s, rides higher and drags less. */
+const hurried = (speed: number) => 1 + speed / 20
 /** Work done packing a layer, for each metre rolled: the force that holds the wheel back, N. */
 const packing = (contact: Contact, k: number, depth: number) => contact.width * k * depth * depth / 2
 
-function soil(load: number, contact: Contact, on: On) {
+function soil(load: number, contact: Contact, on: On, speed = 0) {
   if (on.kind === 'ice' || on.kind === 'rock') return { depth: 0, drag: 0 }
   const [loose, packed, soaked] = stiffness[on.kind]
-  // Low ground that never drains has next to no bottom.
-  const wet = clamp(on.moisture), k = loose * (packed / loose) ** clamp(on.compaction) / (1 + soaked * wet * (1 + 22 * wet * (on.low ?? 0)))
+  // Low ground that never drains has next to no bottom, unless gravel has been packed into it.
+  const wet = clamp(on.moisture), k = loose * (packed / loose) ** clamp(on.compaction) * hurried(speed) / (1 + soaked * wet * (1 + 35 * wet * (on.low ?? 0) * (1 - clamp(on.compaction)) ** 2))
   const depth = sink(load, contact, k)
   return { depth: axle(depth, contact), drag: packing(contact, k, depth) }
 }
@@ -68,24 +71,24 @@ const area = (contact: Contact) => contact.width * ('radius' in contact ? 0.7 * 
 export const carried = (load: number, contact: Contact, snow: Snow) =>
   snow.fresh > 0.03 && load / area(contact) < carries * (snow.crust ?? 0)
 
-function pack(load: number, contact: Contact, snow: Snow) {
+function pack(load: number, contact: Contact, snow: Snow, speed = 0) {
   if (carried(load, contact, snow)) return { depth: 0.004, drag: 0, through: false }
   const layers = [
     // Wet snow is heavy and packs less than powder.
-    { deep: Math.max(snow.fresh, Math.min(looseTop, snow.old)), k: powder * (1 + 2 * (snow.damp ?? 0)) },
+    { deep: Math.max(snow.fresh, Math.min(looseTop, snow.old)), k: powder * (1 + (snow.damp ?? 0)) * hurried(speed) },
     { deep: Math.max(0, snow.old - looseTop), k: firn },
   ]
   let depth = 0, drag = 0
   for (const { deep, k } of layers) {
     if (deep <= 0.004) continue
-    const most = packs * deep, into = Math.min(most, axle(sink(load, contact, k), contact))
+    const most = packs * deep, into = Math.min(most, sink(load, contact, k))
     depth += into
     // A thin layer is packed to the bottom, as hard as the tyre bears on it: a narrow one harder than a wide one.
     drag += contact.width * into * Math.max(k * into, load / area(contact)) / 2
     // Only a load that packs the snow right down reaches what lies below.
-    if (into < most) return { depth, drag, through: false }
+    if (into < most) return { depth: axle(depth, contact), drag, through: false }
   }
-  return { depth, drag, through: true }
+  return { depth: axle(depth, contact), drag, through: true }
 }
 
 /** Depth pressed by `load` newtons through the snow, or nothing on hard ground. */
@@ -118,20 +121,20 @@ export const sticky = (soak: number) => smooth(0.1, 0.35, soak) * (1 - 0.8 * smo
  * How far a wheel sinks and what holds it back, N, beyond the same ground dry and bare: that much
  * is already in the surface's own rolling resistance. A wheel in its old track packs little more.
  */
-export function wallow(load: number, contact: Contact, on: Pick<Surface, 'kind' | 'compaction'>, going: Going) {
+export function wallow(load: number, contact: Contact, on: Pick<Surface, 'kind' | 'compaction'>, going: Going, speed = 0) {
   const lying = Math.max(going.fresh, going.old)
   if (!(load > 0) || (lying <= 0.004 && going.soak <= 0 && going.rut <= 0)) return { depth: 0, drag: 0 }
-  const over = pack(load, contact, going)
+  const over = pack(load, contact, going, speed)
   let { depth, drag } = over
   if (depth > 0) {
     // A crust that breaks has to be broken all the way along, and wet snow clings.
     if (!over.through || lying > 0.03) drag *= 1 + 0.3 * going.crust
-    drag += 0.03 * going.damp * load * smooth(0.01, 0.05, depth)
+    drag += 0.06 * going.damp * load * smooth(0.01, 0.05, depth)
     drag *= 1 - 0.85 * clamp(going.packed / Math.min(depth, deepest))
   }
   if (over.through) {
     if (going.soak > 0) {
-      const wet = soil(load, contact, { ...on, moisture: going.soak, low: going.low }), dry = soil(load, contact, { ...on, moisture: 0 })
+      const wet = soil(load, contact, { ...on, moisture: going.soak, low: going.low }, speed), dry = soil(load, contact, { ...on, moisture: 0 }, speed)
       const mud = Math.max(0, wet.depth - dry.depth)
       depth += mud
       drag += Math.max(0, wet.drag - dry.drag) + 0.02 * load * sticky(going.soak) * smooth(0.002, 0.02, mud)
@@ -139,7 +142,7 @@ export function wallow(load: number, contact: Contact, on: Pick<Surface, 'kind' 
     // It drops into an old rut, frozen or not.
     depth = Math.max(depth, going.rut)
   }
-  return { depth, drag: Math.min(drag, bogged * load) }
+  return { depth, drag: Math.min(drag, bogged(contact) * load) }
 }
 /**
  * The share of a tyre's grip that is left. Snow is slicker than the ground under it, glazed snow

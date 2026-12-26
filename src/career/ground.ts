@@ -29,7 +29,7 @@ export const words: Record<State, string> = {
 export const phrase = ({ state, end }: Ground) => words[state] + (end ? ` on the ${end} end` : '')
 /** Against this much a loaded Cub at full throttle barely moves. Against `drags` it only takes longer, and `muddy` is just felt. */
 export const stuck = 0.25, drags = 0.08
-const muddy = 0.025
+const muddy = 0.02
 
 const looks = [-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1]
 /** Look down the middle of the strip, where the wheels go, and a few metres to each side for ruts. */
@@ -39,10 +39,12 @@ export const survey = (p: Place, at: (x: number, z: number, reach?: number) => G
 })
 
 const lying = (s: Spot) => Math.max(s.going.fresh, s.going.old)
+/** Mud holds the wheel here, not the snow on it. */
+const mud = (s: Spot) => lying(s) <= 0.03 && s.going.soak > 0.1
 /** What the spots that hold a wheel hardest have in common. */
 function trouble(worst: readonly Spot[], all: readonly Spot[]): State {
   const s = worst.reduce((a, b) => (lying(b) > lying(a) ? b : a)), { fresh, old, crust, damp, soak } = s.going
-  if (lying(s) <= 0.03) {
+  if (mud(s)) {
     if (worst.length < all.length && worst.every((w) => w.going.low > 0.4)) return 'boggy'
     return sticky(soak) > 0.5 ? 'sticky' : 'soaked'
   }
@@ -61,7 +63,7 @@ export function describe(p: Pick<Place, 'heading'>, spots: readonly Spot[], gros
     return { state, held, ...(side ? { end: toward(-side * Math.sin(p.heading), side * Math.cos(p.heading)) } : {}) }
   }
   const worst = spots.filter((_, i) => pull[i] > 0.7 * held)
-  if (held >= drags || (held >= muddy && worst.every((s) => lying(s) <= 0.03))) return say(trouble(worst, spots), worst)
+  if (held >= drags || (held >= muddy && worst.every(mud))) return say(trouble(worst, spots), worst)
   const rutted = spots.filter((s) => s.going.soak < 0.05 && s.going.rut > 0.02 && lying(s) <= 0.03)
   if (rutted.length) return say('ruts', rutted)
   const white = spots.filter((s) => lying(s) > 0.01)

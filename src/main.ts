@@ -2230,7 +2230,8 @@ function frame(now: number) {
   )
   impacts(freeze)
   if (!modal) wreckStep(dt)
-  effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated, mode === 'walk')
+  effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated, mode === 'walk',
+    { eye: camera.position, sun: world.weather.clock.sun.y })
   tracks.update(career.time().minutes, trackAir, world.weather.wetness, camera.position)
   aircraftModel.illuminate(camera, world.weather, seated, systems.read.busPowered)
   const renderStart = performance.now()

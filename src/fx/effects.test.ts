@@ -639,7 +639,7 @@ it('shares one bounded particle pool between rolling dust, bar spray and cold ex
   const pools = scene.children.filter(
     (o): o is T.Mesh<T.InstancedBufferGeometry> => o instanceof T.Mesh && o.geometry instanceof T.InstancedBufferGeometry,
   )
-  expect(pools).toHaveLength(4)
+  expect(pools).toHaveLength(5)
   const geometry = pools.find(o => o.geometry.getAttribute('shape').count === 1024)!.geometry
   const shape = geometry.getAttribute('shape') as T.InterleavedBufferAttribute
   const kinds = () => new Set(Array.from({ length: geometry.instanceCount }, (_, i) => shape.getZ(i)))

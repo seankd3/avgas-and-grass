@@ -6,6 +6,7 @@ import { sampleSurface } from '../surface'
 import { contact as waterContact } from '../wilderness/water'
 import type { Atmosphere } from '../weather/atmosphere'
 import { flush, grass } from './brush'
+import { dustDevils } from './dust'
 import { heat, outlet, rotation } from './engine'
 import { chip, drop, exhaust, particles, rollDust, sprayMist, turbulence, vapor, washDust } from './particles'
 import { clear, probe, waterProbe } from './stream'
@@ -32,6 +33,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
   const prop = rotation(root),
     jet = heat(root, field),
     blades = grass(scene),
+    devils = dustDevils(scene, field),
     flock = flush(scene)
   const point = new T.Vector3(),
     origin = new T.Vector3(),
@@ -150,6 +152,8 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     engine: { rpm: number; running: boolean },
     seated: boolean,
     walking: boolean,
+    // Where the player looks from and how high the sun stands, as the sine of its elevation.
+    view?: { eye: T.Vector3; sun: number },
   ) {
     if (p.time < previous || last.distanceToSquared(root.position) > 24 ** 2) reset()
     // A stalled or rewound clock emits nothing rather than poisoning the pools.
@@ -158,6 +162,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     if (!Number.isFinite(frameTravel.lengthSq())) frameTravel.set(0, 0, 0)
     previous = p.time
     last.copy(root.position)
+    if (view) devils.update(frameDt, view.eye, weather, view.sun)
     const rpm = engine.rpm
     if (engine.running && !running && time > 0) started = 0.85
     running = engine.running
@@ -547,7 +552,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
   }
 
   function dispose() {
-    for (const effect of [prop, jet, blades, flock, spray, breath, rain, lines, field]) effect?.dispose()
+    for (const effect of [prop, jet, blades, devils, flock, spray, breath, rain, lines, field]) effect?.dispose()
   }
   return { update, reset, dispose }
 }

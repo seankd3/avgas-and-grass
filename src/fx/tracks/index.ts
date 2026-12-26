@@ -76,7 +76,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
   /** How deep a shovel has cleared the snow, or the soft top of the mud, m. Weather fills it in again. */
   function dug(x: number, z: number, snowy: boolean) {
     let depth = 0
-    for (const m of store.within(x, z, x, z)) {
+    for (const m of store.near(x, z)) {
       if (m.shape !== 'strip' || m.width < 0.9 * spade || snowy !== inSnow(m.ground)) continue
       const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading), u = dx * sin + dz * cos
       if (u >= 0 && u <= m.length && Math.abs(dx * cos - dz * sin) <= m.width / 2) depth = Math.max(depth, store.remaining(m))

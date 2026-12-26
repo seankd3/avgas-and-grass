@@ -153,6 +153,25 @@ export class Store {
     s.width = s.depth = s.samples = 0
   }
 
+  private readonly close: Mark[] = []
+  /**
+   * Marks that may reach a point, in a list that the next call writes over. Asked for three wheels at every
+   * step, so it is a plain walk through the cells, and leaves out the many marks that are nowhere near.
+   */
+  near(x: number, z: number): readonly Mark[] {
+    const { close } = this, reach = longest + 1
+    close.length = 0
+    for (let i = Math.floor((x - reach) / cell); i <= Math.floor((x + reach) / cell); i++)
+      for (let j = Math.floor((z - reach) / cell); j <= Math.floor((z + reach) / cell); j++) {
+        const list = this.cells.get(i * 65536 + j)
+        if (list) for (let k = 0; k < list.length; k++) {
+          const m = list[k], dx = x - m.x, dz = z - m.z
+          if (dx < reach && dx > -reach && dz < reach && dz > -reach) close.push(m)
+        }
+      }
+    return close
+  }
+
   /** Marks that may reach into a square, in metres. */
   *within(x0: number, z0: number, x1: number, z1: number) {
     const reach = longest + 1
@@ -169,33 +188,24 @@ export class Store {
    */
   under(x: number, z: number, out = { packed: 0, rut: 0, wallX: 0, wallZ: 0 }, slack = 0.05) {
     out.packed = out.rut = out.wallX = out.wallZ = 0
-    // Asked for three wheels at every step, so a plain walk through the cells and not `within`.
-    const reach = longest + 1
-    for (let i = Math.floor((x - reach) / cell); i <= Math.floor((x + reach) / cell); i++)
-      for (let j = Math.floor((z - reach) / cell); j <= Math.floor((z + reach) / cell); j++) {
-        const list = this.cells.get(i * 65536 + j)
-        if (list) for (let k = 0; k < list.length; k++) {
-          // Most of the marks in a cell are nowhere near.
-          const m = list[k], dx = x - m.x, dz = z - m.z
-          if (dx > reach || dx < -reach || dz > reach || dz < -reach) continue
-          const sin = Math.sin(m.heading), cos = Math.cos(m.heading), u = dx * sin + dz * cos
-          // A wheel a little off its old track still finds most of it.
-          const v = dx * cos - dz * sin, half = m.width / 2 + slack
-          if (u < 0 || u > m.length || Math.abs(v) > half) continue
-          const deep = this.remaining(m)
-          if (inSnow(m.ground)) {
-            out.packed = Math.max(out.packed, deep)
-            continue
-          }
-          // Soil keeps the round shape of the tyre, so a wheel beside the middle stands part way up the side.
-          const here = deep * (1 - (v / half) ** 2)
-          if (here <= out.rut) continue
-          out.rut = here
-          const slope = -2 * deep * v / half ** 2
-          out.wallX = slope * cos
-          out.wallZ = -slope * sin
-        }
+    for (const m of this.near(x, z)) {
+      const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading), u = dx * sin + dz * cos
+      // A wheel a little off its old track still finds most of it.
+      const v = dx * cos - dz * sin, half = m.width / 2 + slack
+      if (u < 0 || u > m.length || Math.abs(v) > half) continue
+      const deep = this.remaining(m)
+      if (inSnow(m.ground)) {
+        out.packed = Math.max(out.packed, deep)
+        continue
       }
+      // Soil keeps the round shape of the tyre, so a wheel beside the middle stands part way up the side.
+      const here = deep * (1 - (v / half) ** 2)
+      if (here <= out.rut) continue
+      out.rut = here
+      const slope = -2 * deep * v / half ** 2
+      out.wallX = slope * cos
+      out.wallZ = -slope * sin
+    }
     return out
   }
   packed = (x: number, z: number) => this.under(x, z).packed

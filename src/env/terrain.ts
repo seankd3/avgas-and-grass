@@ -187,6 +187,12 @@ export function terrain(
             vec2 wNxz = wRel.rg*2.-1.;
             float wNy = sqrt(max(.01,1.-dot(wNxz,wNxz)));
             vec3 wAxis = normalize(vec3(wNxz.x,wNy,wNxz.y));
+            // A distant mesh draws a cliff wider than it is, over ground the map
+            // calls level. There the drawn face is right, or its rock would smear.
+            vec3 face = cross(vec3(pDy.x,yDy,pDy.y),vec3(pDx.x,yDx,pDx.y));
+            face = normalize(face*sign(face.y+1e-9)+vec3(0.,1e-9,0.));
+            // The skirts that close gaps between tiles drop straight down. They are no cliffs.
+            wAxis = normalize(mix(wAxis,face,smoothstep(.10,.32,wAxis.y-face.y)*smoothstep(.015,.05,face.y)*smoothstep(900.,1900.,dist)));
             float flatStrip = kind>.5 ? (1.-smoothstep(-2.,18.,max(edge.x,edge.y))) : 0.;
             float reliefBlend = reliefRegion*smoothstep(180.,640.,dist)*(1.-flatStrip);
             axis = normalize(mix(axis,wAxis,reliefBlend));
@@ -201,7 +207,14 @@ export function terrain(
         vec4 broad = vec4(.5);
         if(!submerged && boundary> -4.) broad = textureGrad(field,st/1610.,stDx/1610.,stDy/1610.);
         vec2 drift = vec2(51.,-65.)*(broad.b-.5)*upland;
-        vec4 rough = submerged ? vec4(.5) : textureGrad(field,(st+drift)/171.,stDx/171.,stDy/171.);
+        vec2 sheer = wallShare(axis);
+        vec4 rough = submerged || sheer.x>=1. ? vec4(.5) : textureGrad(field,(st+drift)/171.,stDx/171.,stDy/171.);
+        if(!submerged && sheer.x>0.){
+          vec4 face = vec4(0.);
+          if(sheer.y>0.) face += sheer.y*textureGrad(field,ground.zy/171.,vec2(pDx.y,yDx)/171.,vec2(pDy.y,yDy)/171.);
+          if(sheer.y<1.) face += (1.-sheer.y)*textureGrad(field,ground.xy/171.,vec2(pDx.x,yDx)/171.,vec2(pDy.x,yDy)/171.);
+          rough = mix(rough,face,sheer.x);
+        }
         // Two unrelated scales of distortion break up both the drainage
         // pattern and the 2 m detail without discontinuities in the UVs.
         vec4 grain = vec4(.5), grit = vec4(.5);

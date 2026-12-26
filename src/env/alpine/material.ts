@@ -21,6 +21,12 @@ export const slabs = /* glsl */ `
     }
     return val;
   }
+  // A pattern laid on from above smears down a steep wall. How much of it to
+  // take from the side instead, and how far that side faces east or west.
+  vec2 wallShare(vec3 n){
+    float flat2 = max(1e-4,dot(n.xz,n.xz));
+    return vec2(1.-smoothstep(.36,.66,abs(n.y)),smoothstep(.34,.66,n.x*n.x/flat2));
+  }
   // Coverage of a band of half width w at distance d. Bands narrower than
   // a pixel fade to their mean instead of breaking into crawling dashes.
   float strand(float d, float w, float f){
@@ -51,7 +57,14 @@ export const highCountry = /* glsl */ `
     // Keep the 640 m talus and 220 m stochastic bedrock projections fixed.
     // Their cavity channels also drive snow cover and the treeline.
     vec2 macroUv = q.xz/640.;
-    vec4 macroPbr = textureGrad(pbrAlbedo,vec3(macroUv,1.),qDx.xz/640.,qDy.xz/640.);
+    vec4 macroPbr = vec4(0.);
+    if(sheer.x<1.) macroPbr = textureGrad(pbrAlbedo,vec3(macroUv,1.),qDx.xz/640.,qDy.xz/640.);
+    if(sheer.x>0.){
+      vec4 face = vec4(0.);
+      if(sheer.y>0.) face += sheer.y*textureGrad(pbrAlbedo,vec3(ground.zy/640.,1.),gDx.zy/640.,gDy.zy/640.);
+      if(sheer.y<1.) face += (1.-sheer.y)*textureGrad(pbrAlbedo,vec3(ground.xy/640.,1.),gDx.xy/640.,gDy.xy/640.);
+      macroPbr = mix(macroPbr,face,sheer.x);
+    }
 
     vec3 rockPlanes = trimWeights(planes,.05);
     vec3 midScale = vec3(93.,70.,93.);

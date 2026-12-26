@@ -55,8 +55,8 @@ const packing = (contact: Contact, k: number, depth: number) => contact.width * 
 function soil(load: number, contact: Contact, on: On) {
   if (on.kind === 'ice' || on.kind === 'rock') return { depth: 0, drag: 0 }
   const [loose, packed, soaked] = stiffness[on.kind]
-  // Low ground that never drains has no bottom to speak of.
-  const wet = clamp(on.moisture), k = loose * (packed / loose) ** clamp(on.compaction) / (1 + soaked * wet * (1 + 3 * wet * (on.low ?? 0)))
+  // Low ground that never drains has no bottom to speak of, unless gravel has been packed into it.
+  const wet = clamp(on.moisture), k = loose * (packed / loose) ** clamp(on.compaction) / (1 + soaked * wet * (1 + 3 * wet * (on.low ?? 0) * (1 - clamp(on.compaction))))
   const depth = sink(load, contact, k)
   return { depth, drag: packing(contact, k, depth) }
 }

@@ -11,6 +11,7 @@ import { compile, defaultLoad, envelope, massProperties, type Craft, type Load, 
 import * as Damage from './sim/damage'
 import * as Mooring from './sim/mooring'
 import * as Float from './sim/floats'
+import * as Soft from './sim/soft'
 import { atHome, harbor, offing, wadeable } from './sim/harbor'
 import { current } from './player/afloat'
 
@@ -126,6 +127,7 @@ function wheelContact() {
     compressionVel: 0, // m/s along ground normal, positive on compression
     speed: 0, slip: 0, // ground speed and lateral scrub, m/s
     brake: 0,
+    snow: 0, // snow lying under this wheel, m
     water: 0, // water depth above bed at this wheel, m
     waterLevel: 0, // water surface elevation, m MSL
     // Counter and most recent sink rate (m/s) survive multiple fixed steps per frame.
@@ -162,6 +164,9 @@ export class Plane {
   stalled = 0 // share of the wing past its stall, 0 attached to 1 fully stalled
   stallMargin = -1 // the most-stalled wing strip's angle past its stall, rad
   surfaceWetness = 0
+  /** The snow and mud each wheel is about to roll through, and how far it has sunk in, m. */
+  going = [Soft.firm(), Soft.firm(), Soft.firm()]
+  sunk = [0, 0, 0]
   wheelContacts = [wheelContact(), wheelContact(), wheelContact()]
   gearCompression = [0, 0, 0] // left main, right main, tailwheel, m
   rumble = 0 // 0 smooth to 1 violent: how hard the gear is working over the ground
@@ -331,6 +336,7 @@ export class Plane {
   private resetContacts() {
     // Keep event counters monotonic so repositioning cannot trigger a touchdown.
     for (const wheel of this.wheelContacts) Object.assign(wheel, wheelContact(), { impacts: wheel.impacts })
+    this.sunk.fill(0)
     this.sim.track.reset()
   }
   reset(from = 0, approach = false) {
@@ -698,10 +704,10 @@ export class Plane {
     // pushes along the ground's normal; the tire grips along and across the way it rolls.
     const struts = Gear.gear(this.wheels).map((s, i) => Damage.strut(s, i, this.damage))
     for (const wheel of this.wheelContacts) {
-      wheel.load = wheel.compressionVel = wheel.speed = wheel.slip = wheel.brake = wheel.water = 0
+      wheel.load = wheel.compressionVel = wheel.speed = wheel.slip = wheel.brake = wheel.water = wheel.snow = 0
     }
     track.wet = 0
-    const contacts: { at: V3; load: number; n: V3; strut: Gear.Strut; wheel: number; surface: Surface }[] = []
+    const contacts: { at: V3; load: number; n: V3; strut: Gear.Strut; wheel: number; surface: Surface; mire: number; hold: number }[] = []
     let working = 0,
       impact = 0, // how fast the wheels meet the ground
       wading = false,
@@ -734,6 +740,7 @@ export class Plane {
         const surface = sampleSurface(wx, wz, this.surfaceWetness, bed, waterDepth, ice)
         wheel.surface = surface
         wheel.water = waterDepth
+        wheel.snow = waterDepth > 0 || ice ? 0 : Math.max(this.going[i].fresh, this.going[i].old)
         wheel.waterLevel = top
         const depth = s.radius - (this.y + at[1] - top)
         if (top > bed && depth > 0) {
@@ -755,11 +762,17 @@ export class Plane {
           wading = true
           track.wet = Math.max(track.wet, Math.min(1, Math.hypot(vw[0], vw[2]) / 15))
         } else track.touching.delete('wheel' + i)
-        const ground = top > bed ? bed : top + displacement(surface, wx, wz, this.groundSpeed) * this.gear.bumps
+        // Snow fills the hollows between the bumps.
+        const ground = top > bed ? bed
+          : top + displacement(surface, wx, wz, this.groundSpeed) * this.gear.bumps * (1 - 0.7 * smooth(0, 0.2, wheel.snow)) - this.sunk[i]
         const x = (ground - (this.y + at[1])) * n[1] + s.radius
         const was = this.gearCompression[i] > 0
         this.gearCompression[i] = Math.max(0, x)
-        if (x <= 0) continue
+        const settle = Math.min(1, dt * 6)
+        if (x <= 0) {
+          this.sunk[i] -= this.sunk[i] * settle
+          continue
+        }
         // The contact patch stays under the axle as the tail rises. Apply
         // braking at the ground, not at the uncompressed tyre below it.
         // Project normal compression onto the body-up travel of the leg.
@@ -772,6 +785,9 @@ export class Plane {
         if (!was) Damage.touch(this.damage, track, i, rate, this.gear.sink, s.at)
         const load = Math.max(0, Gear.springForce(s, x) + s.damper * rate)
         wheel.load = load
+        const tyre = i === 2 ? { radius: craft.gear.tailwheelRadius, width: 0.05 } : craft.gear
+        const mire = waterDepth > 0 || ice ? { depth: 0, drag: 0 } : Soft.wallow(load, tyre, surface, this.going[i])
+        this.sunk[i] += (mire.depth - this.sunk[i]) * settle
         wheel.compressionVel = rate
         if (!was && rate > 0) {
           wheel.impacts++
@@ -780,7 +796,7 @@ export class Plane {
         const force = scale(n, load)
         for (let k = 0; k < 3; k++) F[k] += force[k]
         torque(arm, force)
-        contacts.push({ at: arm, load, n, strut: s, wheel: i, surface })
+        contacts.push({ at: arm, load, n, strut: s, wheel: i, surface, mire: mire.drag, hold: waterDepth > 0 || ice ? 1 : Soft.snowGrip(this.going[i]) })
       }
     } else {
       this.gearCompression.fill(0)
@@ -829,7 +845,7 @@ export class Plane {
       const c = cross(omega(), at)
       return [this.vx + c[0], this.vy + c[1], this.vz + c[2]]
     }
-    for (const { at, load, n, strut: s, wheel, surface } of contacts) {
+    for (const { at, load, n, strut: s, wheel, surface, mire, hold } of contacts) {
       if (!load) continue
       let along = unit(sub(f, scale(n, dot(f, n))))
       let across = cross(along, n)
@@ -852,15 +868,17 @@ export class Plane {
       contact.speed = Math.hypot(dot(vc, along), dot(vc, across))
       contact.slip = Math.abs(dot(vc, across))
       contact.brake = brakes[wheel]
-      const adhesion = 0.6 * surface.brake * load
+      const adhesion = 0.6 * surface.brake * hold * load
       // A chock stops the wheel turning altogether; only the ground's grip under it is left to give.
       const chocked = Mooring.chocked(this.moorings.chocks[wheel], this.x + cg[0] + at[0], this.z + cg[2] + at[2])
       const braking = chocked ? adhesion : contact.brake * Math.min(adhesion, this.gear.brake)
       const castor = s.swivel ? smooth(0.6, 0.8, swing) : 0
-      const side = surface.grip * s.grip * Gear.sideGrip(s, slip) * (1 - 0.8 * castor) * load
+      const side = surface.grip * hold * s.grip * Gear.sideGrip(s, slip) * (1 - 0.8 * castor) * load
       // On muskeg, preserve the difference in flotation between tyre sizes.
-      const resistance = this.gear.roll * surface.roll + this.gear.sinkDrag * surface.softness
-      const drag = resistance * load * Damage.rolling(this.damage, wheel)
+      // Snow carries the tyre clear of what it covers.
+      const covered = smooth(0.02, 0.12, contact.snow)
+      const resistance = this.gear.roll * (surface.roll + (1 - surface.roll) * covered) + this.gear.sinkDrag * surface.softness * (1 - covered)
+      const drag = resistance * load * Damage.rolling(this.damage, wheel) + mire
       // `cap` is what this tyre gives now, `most` what the ground holds in that direction alone:
       // ploughing through soft ground is drag on top of grip, not part of it.
       const row = (dir: V3, cap: number, most: number): Row => ({ at, dir, cap: cap * dt, most: most * dt, mass: effective(at, dir), sum: 0 })

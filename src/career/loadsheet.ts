@@ -1,6 +1,8 @@
 // Weight and balance for N72AK, a PA-18-150 Super Cub on 29" tundra tires.
 // Arms are metres aft of the wing leading edge datum, like the type certificate's inches.
 import type { Place, Surface } from './places'
+import { tires } from '../sim/gear'
+import { wallow, type Going } from '../sim/soft'
 
 export type Station = 'rear' | 'baggage' | 'pod'
 export interface Load {
@@ -137,12 +139,19 @@ export const usefulPayload = (fuelL: number, kit: Equipment) =>
 const surfaceDrag: Record<Surface, number> = {
   paved: 1, gravel: 1.1, dirt: 1.12, grass: 1.18, tundra: 1.35, sand: 1.55, rock: 1.25, ice: 1.08, snow: 1.3, water: 9,
 }
+// Snow and mud eat into what the propeller has left to accelerate with, about 0.4 of the weight at gross.
+const spare = 0.4
+function bog(grossKg: number, going?: Going) {
+  const load = (grossKg * 9.81) / 2
+  return going ? 1 / (1 - wallow(load, tires.Tundra, { kind: 'gravel', compaction: 0.9 }, going).drag / load / spare) : 1
+}
 export interface Conditions {
   surface: Surface
   elevationM: number
   temperatureC: number
   headwindMs: number
   wetness?: number
+  going?: Going // the snow and mud the wheels stand in
   engine: number // 0..1 health
 }
 // Ground roll in metres, scaled from the Super Cub's ~61 m at gross on a calm sea-level day.
@@ -159,6 +168,7 @@ export function takeoffRoll(grossKg: number, c: Conditions, kit: Equipment) {
     (1 + 0.18 * Math.max(0, Math.min(1, c.wetness ?? 0))) *
     (1 + 0.12 * Math.max(0, densityAltFt) / 1000) *
     wind *
+    bog(grossKg, c.going) *
     (kit.vgs ? 0.88 : 1) /
     power
   )
@@ -172,11 +182,11 @@ export function maxTakeoffKg(stripM: number, c: Conditions, kit: Equipment) {
 
 // Use the runway end facing the nose. Weather vectors point downwind.
 export function departure(strip: Place, heading: number, grossKg: number, kit: Equipment,
-  air: { wx: number; wz: number; temperatureC: number; wetness: number; engine: number }) {
+  air: { wx: number; wz: number; temperatureC: number; wetness: number; engine: number; going?: Going }) {
   const direction = Math.cos(heading - strip.heading) >= 0 ? 1 : -1
   const headwindMs = direction * (air.wz * Math.cos(strip.heading) - air.wx * Math.sin(strip.heading))
   const roll = takeoffRoll(grossKg, { ...air, surface: strip.surface, elevationM: strip.y, headwindMs }, kit)
-  return { roll: Math.ceil(roll), length: strip.length, surface: strip.surface, wet: air.wetness > 0.1 }
+  return { roll: Math.ceil(roll), length: strip.length, surface: strip.surface, wet: air.wetness > 0.1, snowy: Math.max(air.going?.fresh ?? 0, air.going?.old ?? 0) > 0.02 }
 }
 
 export interface LiveLoad {

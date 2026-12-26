@@ -1,4 +1,4 @@
-import { Vector3, Vector4, type IUniform } from 'three'
+import { Vector2, Vector3, Vector4, type IUniform } from 'three'
 import { altitude, bank, blend, clamp, noise, smooth } from '../land'
 import { cloudExtinction, cloudRank, immersion, showerShare } from './cloudField'
 import { Lightning } from './lightning'
@@ -175,6 +175,8 @@ export class Atmosphere {
   icingRate = 0
   wetness = 0
   slush = 0
+  /** Snow lying on the ground, m, and how soaked the soil is, 0 to 1 (src/fx/tracks/exposure.ts). */
+  readonly lying = new Vector2()
   film = 0
   condensation = 0
   speed = 0

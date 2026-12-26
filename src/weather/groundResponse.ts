@@ -2,7 +2,7 @@
 // Reuse the drainage colours and the westerly lee aspect from highCountry.
 export const groundDusting = /* glsl */ `
   float wxDust = 0.;
-  if(wxSnow>0. && wet==0. && pool==0. && ground.y>.1){
+  if((wxSnow>0. || wxLying.x>0.) && wet==0. && pool==0. && ground.y>.1){
     float pocket = smoothstep(.025,.72,species.z);
     float crest = smoothstep(.05,.82,-species.z);
     float lee = smoothstep(-.14,.47,axis.x+.23*axis.z);
@@ -15,6 +15,10 @@ export const groundDusting = /* glsl */ `
     float bench = smoothstep(.56,.94,slope+.09*pocket+.06*lip);
     float catchment = smoothstep(.53,.78,shelter+.37*wxSnow-.18*rock*(1.-bench));
     wxDust = .62*wxSnow*bench*catchment*(1.-max(snow,land.w));
+    // What has fallen stays. A few centimetres fill the hollows first, and a
+    // hand's depth covers all but the steep faces and the knobs of the relief.
+    float lain = smoothstep(.12,.62,10.*wxLying.x+min(1.,40.*wxLying.x)*.5*(shelter-.45));
+    wxDust = max(wxDust,.97*lain*smoothstep(.5,.8,slope)*(1.-max(snow,land.w)));
     vec3 powder = vec3(.67,.74,.82)*mix(1.,exposure,.55)*(1.+.065*lip);
     // Isolate the non-crown ground contribution so autumn canopy keeps its exact
     // weight and receives zero powder while dry layer weights stay unchanged.
@@ -27,10 +31,11 @@ export const groundDusting = /* glsl */ `
 // Wetness already decays in Atmosphere. Raised gravel loses its film early,
 // while hollows remain dark through the tail of that same drying curve.
 export const groundRain = /* glsl */ `
-  if(wxHaze.z>0.){
+  float wxDamp = max(wxHaze.z,.85*wxLying.y);
+  if(wxDamp>0.){
     float retention = clamp(.58*rough.b+.42*grain.b+.42*species.z+.24*(1.-exposure),0.,1.);
     float drain = gravel*(1.-retention);
-    float film = smoothstep(.42*drain,1.,wxHaze.z);
+    float film = smoothstep(.42*drain,1.,wxDamp);
     float absorption = .14+.16*retention+.05*rock-.05*drain;
     float visibleDust = wxDust*(1.-crownWeight);
     gl_FragColor.rgb *= 1.-film*absorption*(1.-max(snow,land.w))*(1.-visibleDust)*(1.-pool);

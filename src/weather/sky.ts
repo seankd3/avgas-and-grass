@@ -139,7 +139,8 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
       if (m.alphaToCoverage) {
         shader.fragmentShader = foliageSnow + shader.fragmentShader.replace('#include <color_fragment>', `
           #include <color_fragment>
-          if(wxSnow>0.) diffuseColor.rgb=foliageSnow(diffuseColor.rgb,wxSnow);`)
+          float wxLoad=max(wxSnow,.85*smoothstep(0.,.12,wxLying.x));
+          if(wxLoad>0.) diffuseColor.rgb=foliageSnow(diffuseColor.rgb,wxLoad);`)
       }
       // Puddles and river sediment use a fixed daylight palette.
       if (ground) shader.fragmentShader = shader.fragmentShader
@@ -257,6 +258,7 @@ export function skyDome(
     wxHaze: { value: new T.Vector4(0, atmosphere.conditions.mist, 0, 0) },
     wxDrift: { value: new T.Vector2() },
     wxSnow: { value: 0 },
+    wxLying: { value: atmosphere.lying },
     wxFall: { value: new T.Vector4() },
     wxCloudShadow: { value: null as T.Texture | null },
     wxLandShade: { value: null as T.Texture | null },
@@ -286,6 +288,7 @@ export function skyDome(
     wxDrift: uniforms.wxDrift,
     wxLight: uniforms.wxLight,
     wxSnow: uniforms.wxSnow,
+    wxLying: uniforms.wxLying,
     wxPostCloud: uniforms.wxPostCloud,
     wxMap: uniforms.wxMap,
     wxMapFrame: uniforms.wxMapFrame,

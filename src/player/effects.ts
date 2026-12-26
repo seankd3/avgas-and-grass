@@ -113,7 +113,7 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
     eject: () => handle('eject', 'revolver'),
     load: () => handle('load', 'revolver'),
     close: () => handle('close', 'revolver'),
-    step(surface: 'gravel' | 'grass' | 'metal', loud: number) {
+    step(surface: 'gravel' | 'grass' | 'metal' | 'snow' | 'mud', loud: number) {
       const r = Math.random
       // A boot: a soft heel thud, then the ground settling under it.
       thump(85 + r() * 25, 0.1 * loud, 0.07)
@@ -122,6 +122,15 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
         burst({ gain: 0.05 * loud, decay: 0.1, freq: 700, q: 0.7, type: 'lowpass', at: 0.01 })
         for (let i = 0; i < 8; i++)
           burst({ gain: (0.02 + r() * 0.045) * loud, decay: 0.012 + r() * 0.02, freq: 1600 + r() * 3200, q: 1.2, at: 0.008 + r() * r() * 0.11 })
+      } else if (surface === 'snow') {
+        // Packing snow squeaks and creaks as the weight goes down.
+        burst({ gain: 0.09 * loud, decay: 0.2, freq: 1100 + r() * 300, q: 0.8, type: 'lowpass', attack: 0.04, rate: 0.8 })
+        for (let i = 0; i < 5; i++)
+          burst({ gain: (0.012 + r() * 0.02) * loud, decay: 0.03, freq: 2200 + r() * 1200, q: 3, at: 0.03 + i * 0.025 + r() * 0.015 })
+      } else if (surface === 'mud') {
+        // In with a slap, then the suck of the boot coming out.
+        burst({ gain: 0.1 * loud, decay: 0.09, freq: 480 + r() * 160, q: 1, type: 'lowpass', attack: 0.01 })
+        burst({ gain: 0.08 * loud, decay: 0.13, freq: 900 + r() * 500, q: 4, at: 0.16 + r() * 0.05, attack: 0.06, rate: 0.8 })
       } else
         burst({ gain: 0.07 * loud, decay: 0.15, freq: 650 + r() * 250, q: 0.6, type: 'lowpass', attack: 0.02, rate: 0.7 })
     },

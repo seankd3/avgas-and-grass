@@ -10,7 +10,7 @@ import { Behavior } from '../../wildlife/behavior'
 import { footfalls } from '../../wildlife/rig'
 import { createTracks } from '.'
 import { Exposure, type Air } from './exposure'
-import { press } from './ground'
+import { press } from '../../sim/soft'
 import { corner, maskUv, trackMask } from './mask'
 import { fragmentShader, full, rings, size, stamp, trackUniforms, vertexShader } from './shader'
 import { capacity, cellCapacity, moved, Store, type Press } from './store'
@@ -223,6 +223,7 @@ describe('the mask', () => {
 describe('what the ground takes', () => {
   const tyre = { width: 0.33, radius: 0.37 }, on = { kind: 'gravel', compaction: 0, moisture: 0 } as const
   const hard = { ...on, compaction: 0.95 }
+  const deep = { fresh: 0.5, old: 0 }
   it('follows the load, the footprint and the softness', () => {
     const depth = (...a: Parameters<typeof press>) => press(...a)?.depth ?? 0
     expect(depth(6000, tyre, on)).toBeGreaterThan(depth(3000, tyre, on))
@@ -230,10 +231,10 @@ describe('what the ground takes', () => {
     expect(depth(3000, tyre, hard)).toBeLessThan(0.1 * depth(3000, tyre, on))
     expect(depth(3000, tyre, { ...on, kind: 'tundra', moisture: 1 })).toBeGreaterThan(depth(3000, tyre, { ...on, kind: 'tundra' }))
     // A ski carries the same load over more snow.
-    expect(depth(3000, { width: 0.3, length: 1.8 }, on, 0.5)).toBeLessThan(depth(3000, tyre, on, 0.5))
+    expect(depth(3000, { width: 0.3, length: 1.8 }, on, deep)).toBeLessThan(depth(3000, tyre, on, deep))
     expect(press(900, { length: 0.3, width: 0.11 }, hard)).toBeUndefined()
     expect(press(3000, tyre, { ...on, kind: 'ice' })).toBeUndefined()
-    expect(press(3000, tyre, { ...on, kind: 'ice' }, 0.05)?.ground).toBe('snow')
+    expect(press(3000, tyre, { ...on, kind: 'ice' }, { fresh: 0.05, old: 0 })?.ground).toBe('snow')
     expect(press(0, tyre, on)).toBeUndefined()
   })
 })

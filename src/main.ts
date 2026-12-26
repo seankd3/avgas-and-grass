@@ -204,7 +204,7 @@ const career = createCareer(scene, {
     return {
       ...p.balance, grossKg: p.mass, companionKg: p.load.passenger,
       baggageKg: onFoot.stowed().reduce((sum, item) => sum + item.kg, 0),
-      wx, wz, wetness: p.surfaceWetness, temperatureC: temp - 0.0065 * Math.max(0, p.y),
+      wx, wz, wetness: p.surfaceWetness, going: tracks.at(p.x, p.z), temperatureC: temp - 0.0065 * Math.max(0, p.y),
       power: faults.power * faults.thrust, grounded: faults.seized,
     }
   },
@@ -424,6 +424,7 @@ const onFoot = await walkAround({
   busy: () => field.busy(),
   floats: () => career.model().state.upgrades.includes('floats'),
   moved: () => aircraftModel.place(p),
+  tread: (feet, kg) => Math.abs(feet.y - altitude(feet.x, feet.z)) < 0.15 ? tracks.walk(feet.x, feet.z, kg) : undefined,
   footfall: (feet, facing, kg, speed) => {
     // Not on a floor, a porch or a wing.
     if (Math.abs(feet.y - altitude(feet.x, feet.z)) < 0.15) tracks.boot(feet.x, feet.z, facing.x, facing.z, kg, speed)
@@ -1338,7 +1339,7 @@ function tick() {
   p.weather.temperature = world.weather.conditions.temp - 0.0065 * Math.max(0, p.y)
   p.weather.pressure = world.weather.pressureAt(p.y)
   p.weather.ice = world.weather.icing
-  p.surfaceWetness = world.weather.wetness
+  p.surfaceWetness = Math.max(world.weather.wetness, tracks.soak())
   p.weather.waves = swell
   const afoot = mode === 'walk'
   if (afoot) {
@@ -2250,7 +2251,8 @@ function frame(now: number) {
   if (!modal) wreckStep(dt)
   effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated, mode === 'walk',
     { eye: camera.position, sun: world.weather.clock.sun.y })
-  tracks.update(career.time().minutes, trackAir, world.weather.wetness, camera.position)
+  tracks.update(career.time().minutes, trackAir, Math.max(world.weather.wetness, tracks.soak()), camera.position)
+  world.weather.lying.set(tracks.exposure.fresh, tracks.soak())
   aircraftModel.illuminate(camera, world.weather, seated, systems.read.busPowered)
   const renderStart = performance.now()
   const worldMs = renderStart - worldStart
@@ -2402,7 +2404,7 @@ let raf = 0
 // ── Development inspection handle for playtests (like src/player's __onFoot). ──
 if (import.meta.env.DEV)
   (globalThis as { __gg?: object }).__gg = {
-    plane: p, scene, effects, camera, renderer, aircraftModel, career, systems, nav, world, wildlife, dog, cockpitControls, onFoot,
+    plane: p, tracks, scene, effects, camera, renderer, aircraftModel, career, systems, nav, world, wildlife, dog, cockpitControls, onFoot,
     build: { ...field.api, body: () => ({ ...onFoot.body.state, cues: { ...onFoot.body.cues } }) },
     state: () => ({ mode, cockpit, modal, from, practice, scale }),
     launch,

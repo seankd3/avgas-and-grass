@@ -19,7 +19,8 @@ const stone = new T.Color(0x625646),
 const smoke = new T.Color(0x969ba5),
   water = new T.Color(0xd3edf5)
 const sunlit = new T.Color(0xf6f2e4),
-  crystal = new T.Color(0xeef6fb)
+  crystal = new T.Color(0xeef6fb),
+  muck = new T.Color(0x3a2a1b)
 const tips = [anchors.navLeft, anchors.navRight]
 
 export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere) {
@@ -74,6 +75,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     skimMist: alloc(2),
     dust: alloc(2),
     iceSpray: alloc(2),
+    mud: alloc(2),
     iceMist: alloc(2),
     gravel: alloc(2),
     washRing: alloc(),
@@ -245,11 +247,11 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     breath.update(time)
     breath.mesh.visible &&= seated
 
-    const snow = weather.slush > 0.21 || air.snow > 0.18
     for (let i = 0; i < 2; i++) {
       const sign = i ? 1 : -1
       const axle = axles[i]
       const wheel = p.wheelContacts[i]
+      const snow = weather.slush > 0.21 || air.snow > 0.18 || wheel.snow > 0.02
       // Physics can take several steps between draws. Consume each impact
       // once and baseline the counters after repositioning.
       if (wheel.impacts !== impacts[i]) {
@@ -377,6 +379,25 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       if (contact && surface === 'ice' && velocity > 0.15 && (wheelWater!.ice || !snow))
         lines.tire(i, point, time, p.gear.radius * 0.36, skid * scatter, snow ? 'snow' : 'ice')
       else lines.breakTrail(i)
+      // Mud leaves the tread in clods, more of it the deeper the tyre is in.
+      const mire = powder ? 0 : p.going[i].soak * smooth(0.004, 0.04, p.sunk[i])
+      if (contact && mire > 0) {
+        world(axle.position).addScaledVector(aft, p.gear.radius * 0.7)
+        point.y = groundY + 0.05
+        for (let j = count(slot.mud + i, mire * (speed + skid * 0.5) * 150); j > 0; j--)
+          emit(
+            chip,
+            muck,
+            0.96,
+            0.007 + rng() * rng() * 0.03,
+            0,
+            0.5 + 0.5 * rng(),
+            sign * (0.1 + 1.5 * rng()),
+            0.6 + rng() * (1 + 5 * speed),
+            1 - velocity * (0.05 + 0.3 * rng()),
+            groundY,
+          )
+      }
       if (!loose || (surface !== 'ice' && groundY <= 0) || !p.ground) continue
       const dry = powder ? 1 : 1 - smooth(0.02, 0.48, patch.moisture)
       const roll = contact ? speed * (0.5 + load * 0.37 + p.rumble * 0.4 + skid * 0.45) : 0
@@ -407,7 +428,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
           groundY,
         )
       }
-      if (surface === 'ice' && contact) {
+      if ((surface === 'ice' || wheel.snow > 0.02) && contact) {
         // Shaved crystals and a powder rooster tail behind the tyre.
         const shave = clamp(speed * (0.5 + 0.5 * load) + skid)
         world(axle.position).addScaledVector(aft, p.gear.radius * 0.7)

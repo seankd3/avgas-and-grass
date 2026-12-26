@@ -1,0 +1,122 @@
+import { clamp, smooth } from '../land'
+import type { Surface } from '../surface'
+
+// Soft ground: how far a wheel or a foot sinks into snow, mud, sand and turf, and what a wheel pays
+// for it. The marks (src/fx/tracks), the airplane and the walk all read the same sinkage.
+
+/** Saved by index: add new surfaces at the end. */
+export const surfaces = ['snow', 'dusting', 'gravel', 'sand', 'grass', 'soil'] as const
+export type Ground = (typeof surfaces)[number]
+
+/** Deepest mark drawn, m. */
+export const deepest = 0.08
+/** Shallower than this the ground has not taken the mark at all. */
+export const faintest = 0.0008
+
+// Pressure needed per metre of sinkage, N/m³: loose, packed, and how much
+// softer it is when soaked. Order of magnitude from Bekker sinkage tests.
+const stiffness = {
+  gravel: [5e6, 3e8, 1],
+  sand: [3e6, 6e7, -0.6],
+  grass: [1.2e7, 8e7, 3],
+  tundra: [8e6, 5e7, 3],
+} as const
+/** Fresh snow, and the old settled snow of the high country under its loose top. */
+const powder = 3e5, firn = 1e7, looseTop = 0.06
+/** Fresh snow packs to about three times its density under a wheel or a boot. */
+const packs = 0.7
+/**
+ * The most that snow and mud hold back a wheel, as a share of the load on it. A Cub pulls with close
+ * to half its light weight at full throttle, so alone it can creep out of anything. Loaded to gross
+ * it stays where it is until the freight comes off or the snow ahead is trodden down.
+ */
+export const bogged = 0.35
+
+/** Old snow above the snow line, matching where the terrain draws it, m. */
+export const snowfield = (height: number, snowlineShiftM: number) => 0.3 * smooth(855, 952, height - snowlineShiftM)
+
+/** Snow on the ground, m: what fell lately, and the old snow under it. */
+export type Snow = { fresh: number; old: number }
+/** A rolling wheel, a flat ski or a foot, in metres. */
+export type Contact = { width: number; radius: number } | { width: number; length: number }
+type On = Pick<Surface, 'kind' | 'compaction' | 'moisture'>
+
+/** Bekker's sinkage in a layer whose resistance grows in line with depth. */
+const sink = (load: number, contact: Contact, k: number) => 'radius' in contact
+  ? Math.min(contact.radius / 2, (1.5 * load / (contact.width * k * Math.sqrt(2 * contact.radius))) ** (2 / 3))
+  : load / (contact.width * contact.length * k)
+/** Work done packing a layer, for each metre rolled: the force that holds the wheel back, N. */
+const packing = (contact: Contact, k: number, depth: number) => contact.width * k * depth * depth / 2
+
+function soil(load: number, contact: Contact, on: On) {
+  if (on.kind === 'ice' || on.kind === 'rock') return { depth: 0, drag: 0 }
+  const [loose, packed, soaked] = stiffness[on.kind]
+  const k = loose * (packed / loose) ** clamp(on.compaction) / (1 + soaked * clamp(on.moisture))
+  const depth = sink(load, contact, k)
+  return { depth, drag: packing(contact, k, depth) }
+}
+
+function pack(load: number, contact: Contact, snow: Snow) {
+  const layers = [
+    { deep: Math.max(snow.fresh, Math.min(looseTop, snow.old)), k: powder },
+    { deep: Math.max(0, snow.old - looseTop), k: firn },
+  ]
+  let depth = 0, drag = 0
+  for (const { deep, k } of layers) {
+    if (deep <= 0.004) continue
+    const most = packs * deep, into = Math.min(most, sink(load, contact, k))
+    depth += into
+    drag += packing(contact, k, into)
+    // Only a load that packs the snow right down reaches what lies below.
+    if (into < most) return { depth, drag, through: false }
+  }
+  return { depth, drag, through: true }
+}
+
+/** Depth pressed by `load` newtons through the snow, or nothing on hard ground. */
+export function press(load: number, contact: Contact, on: On, snow: Snow = bare, skid = 0) {
+  if (!(load > 0)) return
+  const lying = Math.max(snow.fresh, snow.old), over = pack(load, contact, snow)
+  const depth = Math.min(deepest, over.depth + (over.through ? soil(load, contact, on).depth * (1 + 0.8 * clamp(skid)) : 0))
+  const ground: Ground = lying > 0.04 ? 'snow' : lying > 0.004 ? 'dusting'
+    : on.kind === 'tundra' || on.kind === 'ice' || on.kind === 'rock' ? 'soil' : on.kind
+  return depth < faintest ? undefined : { ground, depth }
+}
+const bare: Snow = { fresh: 0, old: 0 }
+
+/** What a wheel is about to roll through: the snow, how soaked the soil is, and the snow already packed there, m. */
+export type Going = Snow & { soak: number; packed: number }
+export const firm = (): Going => ({ fresh: 0, old: 0, soak: 0, packed: 0 })
+
+/**
+ * How far a wheel sinks and what holds it back, N, beyond the same ground dry and bare: that much
+ * is already in the surface's own rolling resistance. A wheel in its old track packs little more.
+ */
+export function wallow(load: number, contact: Contact, on: Pick<Surface, 'kind' | 'compaction'>, going: Going) {
+  const lying = Math.max(going.fresh, going.old)
+  if (!(load > 0) || (lying <= 0.004 && going.soak <= 0)) return { depth: 0, drag: 0 }
+  const over = pack(load, contact, going)
+  let { depth, drag } = over
+  if (depth > 0) drag *= 1 - 0.85 * clamp(going.packed / Math.min(depth, deepest))
+  if (over.through && going.soak > 0) {
+    const wet = soil(load, contact, { ...on, moisture: going.soak }), dry = soil(load, contact, { ...on, moisture: 0 })
+    depth += Math.max(0, wet.depth - dry.depth)
+    drag += Math.max(0, wet.drag - dry.drag)
+  }
+  return { depth, drag: Math.min(drag, bogged * load) }
+}
+/** Snow is slicker than the ground under it: the share of a tyre's grip that is left. */
+export const snowGrip = (snow: Snow) => 1 - 0.45 * smooth(0, 0.05, Math.max(snow.fresh, snow.old))
+
+/**
+ * How much of a walker's pace is left where a boot goes in. Snow has to be waded and lifted out of,
+ * and mud holds on harder still. A trodden path is nearly firm.
+ */
+export type Tread = ReturnType<typeof trudge>
+export function trudge(kg: number, contact: Contact, on: On, going: Going) {
+  const load = kg * 9.81, over = pack(load, contact, going)
+  const fresh = over.depth * (1 - 0.85 * clamp(going.packed / Math.max(faintest, Math.min(over.depth, deepest))))
+  const mud = over.through && going.soak > 0
+    ? Math.max(0, soil(load, contact, { ...on, moisture: going.soak }).depth - soil(load, contact, { ...on, moisture: 0 }).depth) : 0
+  return { depth: over.depth + mud, on: over.depth > 0.012 ? 'snow' as const : mud > 0.003 ? 'mud' as const : undefined, pace: 1 - Math.min(0.5, 4.5 * fresh + 14 * mud) }
+}

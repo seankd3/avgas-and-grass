@@ -107,7 +107,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
 
 // Execute the actual groundDusting GLSL composite over a terrain pixel with moss, crown, barShore and rock.
 function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock = 0, shore = 0,
-  barMoss = 0, wxSnow = 0, curvature = 0.8, slope = 1, exposure = 1 } = {}) {
+  barMoss = 0, wxSnow = 0, lying = 0, curvature = 0.8, slope = 1, exposure = 1 } = {}) {
   const shadeScale = exposure
   const mixedMoss = moss + (tree - moss) * canopy
   const barOut = 0.25 * (1 - barMoss) + mixedMoss * barMoss
@@ -119,8 +119,8 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
     .replace(/\bdiffuseColor\.rgb\b/g, 'diffuse')
   const run = new Function(
     's', 'smoothstep', 'mix', 'vec3', 'dot',
-    `const { max } = Math;
-     let { diffuse, wxSnow, wet, pool, ground, species, axis, rock, wxSun, rough, broad, grain, slope,
+    `const { max, min } = Math;
+     let { diffuse, wxSnow, wxLying, wet, pool, ground, species, axis, rock, wxSun, rough, broad, grain, slope,
            snow, land, exposure, crownWeight, crown, shadeScale } = s;
      ${body}
      return { diffuse, wxDust };`,
@@ -129,6 +129,7 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
     {
       diffuse: soil * shadeScale,
       wxSnow,
+      wxLying: { x: lying, y: 0 },
       wet: 0,
       pool: 0,
       ground: { y: 100 },

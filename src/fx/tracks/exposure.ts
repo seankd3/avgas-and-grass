@@ -17,6 +17,10 @@ export class Exposure {
   fill = 0
   /** Rain and wind on bare ground. A mark in gravel keeps e^-0.7 of its depth per unit. */
   wear = 0
+  /** How soaked the soil is, 0 to 1. Rain and melting snow fill it, and it dries over a day or so. */
+  soak = 0
+  /** The ground is frozen hard, soaked or not. */
+  frozen = false
 
   /** Catch up to a career time. Sleeping through a storm counts all of it. */
   advance(minutes: number, air: (minutes: number) => Air) {
@@ -40,6 +44,10 @@ export class Exposure {
     const fell = 0.03 * snow * hours
     const thaw = (0.0017 * Math.max(0, temp) + 0.01 * rain) * hours
     const drift = temp < 0 ? 0.0008 * Math.max(0, wind - 5) * hours : 0
+    // Two and a half hours of heavy rain soak dry ground. Melted snow gives about a seventh of its depth.
+    const melt = Math.min(thaw, this.fresh) / 7
+    this.frozen = temp < -1
+    if (!this.frozen) this.soak = Math.min(1, this.soak * Math.exp(-hours / 16) + 50 * (0.008 * rain * hours + melt))
     this.snow += fell
     this.fill += fell + thaw + drift
     this.fresh = Math.min(0.6, Math.max(0, this.fresh * Math.exp(-hours / 72) + fell - thaw))

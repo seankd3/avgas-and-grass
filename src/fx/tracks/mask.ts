@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { faintest, looks } from './ground'
+import { faintest } from '../../sim/soft'
+import { looks } from './ground'
 import { fragmentShader, release, rings, size, stride, trackUniforms, vertexShader } from './shader'
 import { capacity, shapes, type Mark, type Store } from './store'
 

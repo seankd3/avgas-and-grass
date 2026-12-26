@@ -348,7 +348,8 @@ export class Sound {
     for (const [i, side] of wheelSuffixes.entries()) {
       const wheel = state.wheels?.[i]
       const surface = wheel?.surface
-      const kind = surface?.kind ?? (state.surface === 'rough' ? 'tundra' : state.surface ?? 'gravel')
+      // Snow under the tyre hisses like sand, whatever it covers.
+      const kind = (wheel?.snow ?? 0) > 0.03 ? 'sand' : surface?.kind ?? (state.surface === 'rough' ? 'tundra' : state.surface ?? 'gravel')
       const [hz, q, gain] = textures[kind]
       const speed = wheel?.speed ?? (ground && i < 2 ? Math.max(0, state.groundSpeed ?? air) : 0)
       const pressure = wheel ? Math.sqrt(clamp01(wheel.load / 3400)) : 1

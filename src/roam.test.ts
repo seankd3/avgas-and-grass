@@ -2,9 +2,11 @@
 import { readFile } from 'node:fs/promises'
 // @ts-ignore Node typings are omitted from the browser project.
 import { gunzipSync } from 'node:zlib'
+import * as T from 'three'
 import { afterAll, describe, expect, it } from 'vitest'
+import { plotSize, streamStands } from './env/stands'
 import { altitude, barren, detail, strips, surveyAltitude } from './land'
-import { squaresAbout, strayed } from './roam'
+import { landMoved, squaresAbout, strayed } from './roam'
 import { ecology, homeRegion, inland, moveRegion, region, runoff, squareSize } from './worldsim'
 
 const read = async (name: string) => new Uint8Array(gunzipSync(await readFile(`public/worldsim/${name}.bin`)))
@@ -41,5 +43,19 @@ describe('the land that follows the player', () => {
     await moveRegion(read, 0, 0)
     expect(region).toBe(old)
     expect(points.map(look)).toEqual(before)
+  })
+
+  it('plants the forest once the land for it is here, never before', async () => {
+    // A camera can be put down in deep forest a moment ahead of its land.
+    const camera = new T.Vector3(-49700, 270, -85500), i = Math.floor(camera.x / plotSize), j = Math.floor(camera.z / plotSize)
+    const cards = new T.PlaneGeometry()
+    const stands = streamStands(new T.Scene(), [], cards, new T.MeshBasicMaterial(), [])
+    stands.update(camera)
+    expect(stands.stems(i, j)).toBeUndefined()
+    await moveRegion(read, ...squaresAbout(camera.x, camera.z))
+    for (const tell of landMoved) tell()
+    stands.update(camera)
+    expect(stands.stems(i, j)!.length).toBeGreaterThan(1000)
+    cards.dispose()
   })
 })

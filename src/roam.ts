@@ -61,6 +61,8 @@ function prepare(order: Order, ready: () => void) {
 }
 
 let moving: Promise<void> | undefined, retry = 0
+// Where the player last was, and where they stood when `settle` brought land somewhere else.
+let last = { x: 0, z: 0 }, leaving: typeof last | undefined
 async function move(row: number, col: number, rest: boolean) {
   let painting: Promise<Painted>
   if (sharing) {
@@ -88,6 +90,10 @@ export const roaming = () => !!moving
 
 /** Call every frame. Does nothing until the player nears the end of the detailed land. */
 export function roam({ x, z }: Pick<T.Vector3, 'x' | 'z'>) {
+  last = { x, z }
+  // Someone about to be put elsewhere must not call their old land back first.
+  if (leaving && Math.hypot(x - leaving.x, z - leaving.z) < 300) return
+  leaving = undefined
   if (!worldReady || moving || !region || !strayed(x, z) || performance.now() < retry) return
   const [row, col] = squaresAbout(x, z)
   moving = move(row, col, true).catch(error => {
@@ -101,6 +107,8 @@ export async function settle({ x, z }: Pick<T.Vector3, 'x' | 'z'>) {
   if (!worldReady) return
   await worldReady
   await moving
-  if (strayed(x, z)) await move(...squaresAbout(x, z), false)
+  if (!strayed(x, z)) return
+  leaving = last
+  await move(...squaresAbout(x, z), false)
 }
 

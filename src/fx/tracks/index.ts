@@ -42,7 +42,9 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
   const lies = (x: number, z: number) => laying(lieAt(x, z, land), exposure.blowX, exposure.blowZ, ecology(x, z)?.canopy ?? 0, soak())
   const lying = (height: number) => Math.max(exposure.fresh, snowfield(height, season().snowlineShiftM))
   /** How soaked the soil is. Break-up leaves it half full of meltwater, and hard frost sets it. */
-  const soak = () => exposure.frozen ? 0 : Math.max(exposure.soak, season().name === 'spring-breakup' ? 0.6 : 0)
+  const soak = () => exposure.frozen ? 0 : held()
+  /** The water in the soil, frozen or not. */
+  const held = () => Math.max(exposure.soak, season().name === 'spring-breakup' ? 0.6 : 0)
   /** What lies in a wheel's or a boot's way. Wind keeps lake ice clear, and water has its own drag. */
   function going(x: number, z: number, out: Going) {
     const y = altitude(x, z), water = contact(x, z, season(), y)
@@ -88,7 +90,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
   }
 
   return {
-    exposure, store, mask, soak,
+    exposure, store, mask, soak, held,
     /** The going at a point. */
     at: (x: number, z: number) => ({ ...going(x, z, under) }),
     /** How far a boot goes in at a point with `kg` more than the walker in the arms, and the share of the pace left. */

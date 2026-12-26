@@ -2251,7 +2251,7 @@ function frame(now: number) {
   tracks.update(career.time().minutes, trackAir, Math.max(world.weather.wetness, tracks.soak()), camera.position)
   const { fresh, blowX, blowZ, crust, damp, glaze } = tracks.exposure
   world.weather.lying.set(fresh, tracks.soak(), blowX, blowZ)
-  world.weather.lain.set(crust, damp, glaze)
+  world.weather.lain.set(crust, damp, glaze, tracks.exposure.frozen ? tracks.held() : 0)
   aircraftModel.illuminate(camera, world.weather, seated, systems.read.busPowered)
   const renderStart = performance.now()
   const worldMs = renderStart - worldStart

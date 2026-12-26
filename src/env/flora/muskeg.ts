@@ -15,7 +15,10 @@ export const muskegBog = /* glsl */ `
   #endif
   float bogDryScar = smoothstep(.35, .72, bogBurn) * (1. - smoothstep(.52, .72, bogMoisture));
   float bogBank = smoothstep(18., 40., land.x) * smoothstep(18., 40., toe) * (1. - shore) * (1. - wet);
-  float bogStrip = (strip.z == 0. && kind == 0.) ? smoothstep(8., 22., boundary) : 0.;
+  // A tile that touches a field knows how far each point lies from it. The
+  // drained ground around a field ends raggedly, not with the tile.
+  float fieldGap = strip.z == 0. ? 1000. : max(abs(strip.x) - strip.z, abs(strip.y) - (strip.w - kind * 1000.));
+  float bogStrip = smoothstep(8., 22., boundary) * smoothstep(35., 95., fieldGap + 70. * (broad.b - .5));
   bog = smoothstep(.46, .70, bogMoisture)
       * smoothstep(.968, .999, slope)
       * (1. - smoothstep(105., 225., h))
@@ -56,7 +59,7 @@ export const muskegFloor = /* glsl */ `
 `
 
 export const muskegPool = /* glsl */ `
-  if(bog > .44 && slope > .9945 && strip.z == 0. && kind == 0. && shore == 0. && wet == 0.){
+  if(bog > .44 && slope > .9945 && fieldGap > 30. && shore == 0. && wet == 0.){
     // Confine shallow pools to flat, saturated peat hollows inside canopy gaps
     // so an ordinary damp clearing stays solid while true flarks glint at grazing angles.
     float hollow = 1. - smoothstep(.18, .44, hummock);

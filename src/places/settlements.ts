@@ -309,6 +309,7 @@ function jetty(shell: Yard, near: Yard, side: number) {
 const supplyShelters: Record<string, [number, number, 'wood' | 'fuel'][]> = {
   outpost: [[-66, -6, 'fuel']],
   village: [[-66, -33, 'wood'], [-66, 23, 'fuel']],
+  port: [[-66, -24, 'fuel'], [-66, 14, 'wood']],
   mine: [[-66, -11, 'fuel']],
   lodge: [[-66, 30, 'wood']],
   sandbar: [[-66, 4, 'fuel']],

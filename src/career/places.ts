@@ -33,7 +33,7 @@ export interface Place {
 }
 
 const typeWords: [PlaceType, RegExp][] = [
-  ['town', /\b(town|airport|city|field)\b/i],
+  ['town', /\b(town|port|airport|city|field)\b/i],
   ['village', /\b(village|native|landing)\b/i],
   ['mine', /\b(mine|mining|placer|claim|diggings)\b/i],
   ['lodge', /\b(lodge|roadhouse|inn)\b/i],

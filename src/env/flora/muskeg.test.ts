@@ -62,7 +62,7 @@ function evalMuskeg(survey: boolean, overrides: Partial<typeof baseSite & typeof
   const keys = Object.keys(s)
   const fn = new Function(
     's', '_moss', 'smoothstep', 'mix', 'clamp', 'vec3',
-    `const { min, max, sin, pow } = Math;
+    `const { min, max, sin, pow, abs } = Math;
      const { ${keys.join(', ')} } = s;
      ${body}`,
   )

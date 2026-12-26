@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { describe, expect, it } from 'vitest'
 import { clearOf, townGap } from '../clearings'
-import { approach, barren, surveyAltitude, surveyLimit } from '../land'
+import { approach, barren, localPoint, strips, surveyAltitude, surveyLimit } from '../land'
 import { ecology } from '../env/ecology'
 import { inland, region, wayGap } from '../worldsim'
 import { corners, overlap, solid } from './solid'
@@ -44,6 +44,30 @@ describe('towns', () => {
       }
       const { center: c, radius: r } = s
       expect(townGap(c.x + 3 * r + 9000, c.z)).toBe(Infinity)
+    }
+  })
+
+  it('are joined to their runway by a road, with nobody living under the approach', () => {
+    const fields = strips.filter(s => s.type === 'port')
+    expect(fields.length).toBeGreaterThan(0)
+    for (const f of fields) {
+      const town = towns.find(t => t.name === f.name)!, open = [localPoint(f, -f.width / 2 - 12, 0), localPoint(f, f.width / 2 + 12, 0)]
+      for (let v = -f.length / 2; v <= f.length / 2; v += 4) for (const k of [-1, 1]) open.push(localPoint(f, k * (f.width / 2 + 12), v))
+      // Follow the bed from beside the runway, a step at a time.
+      const seen = new Set<string>(), queue = open.filter(p => wayGap(p.x, p.z) < 0)
+      expect(queue.length, `${f.name} has no road at its runway`).toBeGreaterThan(0)
+      let reached = false
+      while (queue.length && !reached) {
+        const { x, z } = queue.pop()!
+        reached = town.streets.some(s => s.road.some(p => Math.hypot(p.x - x, p.z - z) < 25))
+        for (const [i, j] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+          const p = { x: x + i, z: z + j }, key = `${Math.round(p.x / 2)},${Math.round(p.z / 2)}`
+          if (seen.has(key) || wayGap(p.x, p.z) >= 0) continue
+          seen.add(key)
+          queue.push(p)
+        }
+      }
+      expect(reached, `${f.name}'s road stops short`).toBe(true)
     }
   })
 

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
 import { afterAll, expect, it } from 'vitest'
 import { approach, detail, localPoint, outposts, runway, stripDistance, strips, stripsBy, surveyAltitude, worldBounds } from '../src/land'
+import { neutral, Plane } from '../src/flight'
 import { squaresAbout } from '../src/roam'
 import survey from '../src/survey.json'
 import { trails } from '../src/wildlife/trails'
@@ -44,6 +45,19 @@ it('gives settlements beyond home a level field with a dry road to it', async ()
     expect(road, s.name).toBeDefined()
     const middle = Math.floor(road.length / 4) * 2
     expect(wayGap(road[middle], road[middle + 1]), s.name).toBeLessThan(0)
+  }
+}, slow)
+
+it('lets a Cub touch down and stop on every one of them', async () => {
+  for (const s of outposts) {
+    await visit(s)
+    const p = new Plane(), start = localPoint(s, 0, s.length / 2 - 40)
+    p.place(start.x, start.z, s.heading)
+    Object.assign(p, { y: p.y + 0.18, vy: -0.8, ground: false, vx: s.sin * 14, vz: -s.cos * 14 })
+    for (let i = 0; i < 5000 && p.groundSpeed > 0.1; i++) p.tick({ ...neutral, pitch: 1, brake: true, engine: 0, rpm: 0 })
+    expect(p.crash, s.name).toBe('')
+    expect(p.groundSpeed, s.name).toBeLessThanOrEqual(0.1)
+    expect(stripDistance(s, p.x, p.z), s.name).toBeLessThan(0)
   }
 }, slow)
 

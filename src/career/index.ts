@@ -19,6 +19,7 @@ import { clockText, dark, dateText, daylight, day, hour } from './clock'
 import { engineHealth, squawks, upgrades, workOrder } from './economy'
 import type { FieldWork } from '../sim/damage'
 import * as machine from './machine'
+import { describe, drags, stuck, survey, type Spot } from './ground'
 import { kneeboard } from './kneeboard'
 import { cub, departure, type LiveLoad, type Sheet } from './loadsheet'
 import { Career, scenario, type CareerEvent, type CareerState, type Sample } from './model'
@@ -52,6 +53,7 @@ export interface CareerDeps {
   parked?: () => unknown // where the airplane and pilot are, saved with the career
   seed?: number
   timeScale?: number // game minutes per real minute; 6 by default
+  going?: (x: number, z: number, reach?: number) => Going // the snow and mud at a point, with ruts up to `reach` metres off
   cargo?: CargoPort // the passengers on the pad and their walk; built-in props otherwise
   aircraft?: () => Omit<LiveLoad, 'roll'> & { wx: number; wz: number; temperatureC: number; wetness: number; going?: Going; skis?: boolean; power: number }
   fuel?: FuelPort // the flight model's tanks; the career keeps its own gauge otherwise
@@ -241,6 +243,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   const effects = new Map<string, { update(dt: number): void; dispose(): void }>()
   let pad: ReturnType<typeof kneeboard> | undefined
   let lastPaper = '', paperIn = 0
+  let looked: { strip: Place; spots: Spot[] } | undefined, lookIn = 0 // the strip underfoot, for the load sheet
   let door: T.Mesh | undefined
   let plane: PlaneState | undefined
   let hovered: Target | undefined
@@ -374,6 +377,8 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     model.events = []
     for (const e of list) handle(e)
   }
+
+  const groundAt = (p: Place) => (deps.going && p.surface !== 'water' ? describe(p, survey(p, deps.going)) : undefined)
 
   function weatherFactor() {
     const w = deps.weather?.() ?? {}
@@ -590,7 +595,8 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       if (chatterIn < 0) {
         const r = rng(mix(model.state.seed, 'chatter', Math.floor(model.state.minutes)))
         chatterIn = 45 + r() * 70
-        const line = chatter(r, places, model.state.minutes, model.weatherAt.bind(model), model.state.memory, squawks(model.state.plane), heard, recent)
+        const line = chatter(r, places, model.state.minutes, model.weatherAt.bind(model), model.state.memory, squawks(model.state.plane), heard, recent,
+          groundAt, model.leg(plane.x, plane.z))
         if (line.once) heard.add(line.once)
         recent.push(line.key)
         if (recent.length > 6) recent.shift()
@@ -624,6 +630,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     }
     // Check wind and fuel twice a second, repaint only when the figures change.
     paperIn -= dt
+    lookIn -= dt
     if (pad && (dirty.pad || dirty.money || paperIn <= 0)) {
       paperIn = 0.5
       const live = deps.aircraft?.()
@@ -631,10 +638,16 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       const roll = live && strip ? departure(strip, plane.heading, live.grossKg, model.kit, {
         ...live, engine: engineHealth(model.state.plane) * live.power,
       }) : undefined
+      // The whole strip changes slowly, so look down it again only every few seconds.
+      if (strip && deps.going && (looked?.strip !== strip || lookIn <= 0)) {
+        looked = { strip, spots: survey(strip, deps.going) }
+        lookIn = 5
+      }
+      const ground = live && strip && looked?.strip === strip ? describe(strip, looked.spots, live.grossKg) : undefined
       const fuel = fuelL()
       const key = JSON.stringify([Math.round(fuel), live?.arm.toFixed(1), live && Math.round(live.grossKg),
-        live?.baggageKg, live?.companionKg, live?.grounded, roll])
-      if (dirty.pad || dirty.money || key !== lastPaper) pad.refresh(model, fuel, live && { ...live, roll })
+        live?.baggageKg, live?.companionKg, live?.grounded, roll, ground && [ground.state, ground.end, ground.held >= stuck, ground.held >= drags]])
+      if (dirty.pad || dirty.money || key !== lastPaper) pad.refresh(model, fuel, live && { ...live, roll, ground })
       lastPaper = key
     }
     dirty.board = dirty.money = dirty.log = dirty.plane = dirty.memory = dirty.calendar = dirty.pad = false
@@ -687,7 +700,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     flightService(waypoint: number, action: 'report' | 'hold' | 'return') {
       const place = places[waypoint]
       if (!plane || !place || radio.ear.kind !== 'cockpit' || deps.radioPowered?.() === false) return
-      model.flightService(place, action, plane)
+      model.flightService(place, action, plane, groundAt(place))
       drain()
     },
     note: loaded.note,

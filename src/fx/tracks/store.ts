@@ -167,7 +167,7 @@ export class Store {
    * How deep the snow is already packed at a point, and how deep an old rut in the soil is, m. Also the
    * way the sides of that rut slope down there.
    */
-  under(x: number, z: number, out = { packed: 0, rut: 0, wallX: 0, wallZ: 0 }) {
+  under(x: number, z: number, out = { packed: 0, rut: 0, wallX: 0, wallZ: 0 }, slack = 0.05) {
     out.packed = out.rut = out.wallX = out.wallZ = 0
     // Asked for three wheels at every step, so a plain walk through the cells and not `within`.
     const reach = longest + 1
@@ -180,7 +180,7 @@ export class Store {
           if (dx > reach || dx < -reach || dz > reach || dz < -reach) continue
           const sin = Math.sin(m.heading), cos = Math.cos(m.heading), u = dx * sin + dz * cos
           // A wheel a little off its old track still finds most of it.
-          const v = dx * cos - dz * sin, half = m.width / 2 + 0.05
+          const v = dx * cos - dz * sin, half = m.width / 2 + slack
           if (u < 0 || u > m.length || Math.abs(v) > half) continue
           const deep = this.remaining(m)
           if (m.ground === 'snow' || m.ground === 'dusting') {

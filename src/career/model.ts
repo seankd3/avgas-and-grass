@@ -20,7 +20,8 @@ import { fieldMinutes, fieldRepair, fieldWork, intact, type FieldWork } from '..
 import { contaminate, healthy, readWear } from '../systems/maintenance'
 import type { Conditions } from '../weather/atmosphere'
 import { frontConditions, sampleFront, type FrontCue, type Station as WeatherStation } from '../weather/fronts'
-import { weatherReport, type Weather } from './chatter'
+import { groundReport, weatherReport, type Weather } from './chatter'
+import type { Ground } from './ground'
 import type { CustomStrip, PlacedBuild } from '../build/state'
 
 // A scenario or a story chapter: both are built and played the same way.
@@ -540,10 +541,12 @@ export class Career {
     }
   }
 
-  flightService(place: Place, action: 'report' | 'hold' | 'return', plane: ParkedPlane) {
+  flightService(place: Place, action: 'report' | 'hold' | 'return', plane: ParkedPlane, ground?: Ground) {
     if (action === 'report') {
       const text = weatherReport(place, this.state.minutes, this.weatherAt.bind(this))
       this.events.push({ type: 'say', speaker: 'fss', text, from: 'sky', urgent: true })
+      const surface = ground && groundReport(place, ground)
+      if (surface) this.events.push({ type: 'say', speaker: 'fss', text: surface.text, from: 'sky', urgent: true })
       return
     }
     // In kneeboard order, one eligible consignment per call.

@@ -48,7 +48,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
   /** The water in the soil, frozen or not. */
   const held = () => Math.max(exposure.soak, season().name === 'spring-breakup' ? 0.6 : 0)
   /** What lies in a wheel's or a boot's way. Wind keeps lake ice clear, and water has its own drag. */
-  function going(x: number, z: number, out: Going, heaped = true) {
+  function going(x: number, z: number, out: Going, heaped = true, reach?: number) {
     const y = altitude(x, z), water = contact(x, z, season(), y)
     Object.assign(out, bare)
     if (water.ice || water.top > water.bed || y <= 0) return out
@@ -56,7 +56,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     Object.assign(out, snow(x, z, y, here, heaped))
     out.soak = here.soak
     out.low = here.low
-    store.under(x, z, out)
+    store.under(x, z, out, reach)
     // Wet mud gives way. Hard ground leans back, until the tyre climbs out over the edge.
     const firmness = out.rut > 0.015 ? 1 - out.soak : 0, lean = firmness * Math.min(1, 0.5 / (Math.hypot(out.wallX, out.wallZ) || 1))
     out.wallX *= lean
@@ -99,8 +99,8 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
 
   return {
     exposure, store, mask, soak, held,
-    /** The going at a point, or in the open around it when the drifts and banks are left out. */
-    at: (x: number, z: number, heaped = true) => ({ ...going(x, z, under, heaped) }),
+    /** The going at a point with the deepest rut within `reach` metres of it, or in the open around it when the drifts and banks are left out. */
+    at: (x: number, z: number, heaped = true, reach?: number) => ({ ...going(x, z, under, heaped, reach) }),
     /** How far a boot goes in at a point with `kg` more than the walker in the arms, and the share of the pace left. */
     walk(x: number, z: number, carried: number) {
       const { length, width, kg } = foot('pilot')

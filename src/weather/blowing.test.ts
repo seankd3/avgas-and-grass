@@ -26,8 +26,10 @@ describe('blowing snow', () => {
   })
   it('stays below the knee until a full ground blizzard lifts it', () => {
     expect(blowing(air(8)).depth).toBeLessThan(0.3)
-    expect(blowing(air(14)).depth).toBeCloseTo(0.5, 5)
-    expect(blowing(air(21)).depth).toBeGreaterThan(1.2)
+    expect(blowing(air(15)).depth).toBeLessThan(0.5)
+    expect(blowing(air(15)).storm).toBe(0)
+    expect(blowing(air(22)).storm).toBe(1)
+    expect(blowing(air(22)).depth).toBeGreaterThan(1.2)
   })
 
   function drawn(at = new T.Vector3(strips[0].x, 0, strips[0].z)) {
@@ -62,8 +64,12 @@ describe('blowing snow', () => {
     let asked = 0
     const bare = (u: number) => (asked++, u < x)
     update(camera, bare)
-    expect(asked).toBeLessThanOrEqual(72)
-    for (let i = 0; i < 130; i++) update(camera, bare)
+    expect(asked).toBeLessThanOrEqual(160)
+    // The fine heights are left out until every one of them has been read.
+    const close = update.mesh.material.uniforms.close
+    expect(close.value).toBe(0)
+    for (let i = 0; i < 60; i++) update(camera, bare)
+    expect(close.value).toBe(1)
     const data = update.mesh.material.uniforms.ground.value.image.data as Float32Array
     const texel = (cell: number, square: number, u: number, v: number) => {
       const cx = Math.round(u / cell), cz = Math.round(v / cell), m = (n: number) => ((n % 64) + 64) % 64
@@ -88,7 +94,7 @@ describe('blowing snow', () => {
     // Where a snowflake is in the streak pattern, seen from wherever the eye is.
     const place = (x: number, z: number) => {
       const [d, , c] = lanes, along = (x - camera.position.x) * d.x + (z - camera.position.z) * d.y
-      return along / 15 + c.w
+      return along / 46 + c.z
     }
     const { x, z } = camera.position
     update(camera)

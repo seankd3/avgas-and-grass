@@ -13,17 +13,15 @@ export const loosened = ({ x: crust, y: damp }: { x: number; y: number }) => (1 
 
 /**
  * How hard the wind drives loose snow over the ground at height `y`, 0 to 1, and how deep the
- * moving layer is, m. It starts with a few low streamers at 6 m/s. By 14 m/s the whole surface
- * runs, and past that the snow climbs off the ground.
+ * moving layer is, m. It starts with a few low streamers at 6 m/s. By 14 m/s they run everywhere,
+ * thick at the ankle and gone by the knee. `storm` is how far a real gale has closed the gaps
+ * between them and lifted the snow off the ground.
  */
 export function blowing({ conditions: { temp, wx, wz }, lying, lain }: Air, y = 0) {
   const wind = Math.hypot(wx, wz), loose = smooth(0.004, 0.02, lying.x) * loosened(lain)
   // Snow near freezing sticks to itself.
-  const dry = 1 - smooth(-1.5, 0, temp - 0.0065 * Math.max(0, y))
-  return {
-    amount: loose * dry * clamp((wind - 6) / 8) ** 0.7,
-    depth: 0.16 + 0.34 * smooth(6, 14, wind) + 0.9 * smooth(14, 21, wind),
-  }
+  const dry = 1 - smooth(-1.5, 0, temp - 0.0065 * Math.max(0, y)), storm = smooth(16, 22, wind)
+  return { amount: loose * dry * clamp((wind - 6) / 8) ** 0.7, depth: 0.16 + 0.26 * smooth(6, 14, wind) + 0.9 * storm, storm }
 }
 
 /** Metres of ground around the eye that show it. */
@@ -33,21 +31,22 @@ const side = 64
 // for the rest of the strip. Texels stay with their patch of ground and are read again only when
 // the square moves off it.
 const squares = [{ cell: 2, ceiling: 40 }, { cell: 28, ceiling: Infinity }] as const
-const perFrame = 72
+const perFrame = 160
 
 /** Snow lies on the ground and on ice, not on open water. */
 export type Bare = (x: number, z: number, ground: number) => boolean
 
 function heights() {
   const data = new Float32Array(side * side * squares.length * 2)
-  const held = new Int32Array(side * side * squares.length * 2).fill(0x7fffffff)
+  const nowhere = 0x7fffffff, held = new Int32Array(side * side * squares.length * 2).fill(nowhere)
   const map = new T.DataTexture(data, side, side * squares.length, T.RGFormat, T.FloatType)
   map.needsUpdate = true
-  let cursor = 0
   const total = side * side * squares.length
+  // The coarse square first, so there is ground to blow over at once. Fine texels never read yet are counted.
+  let cursor = total / 2, blank = total / 2
   function update({ x, z }: T.Vector3, above: number, bare: Bare) {
     let left = perFrame
-    for (let n = 0; n < 1536 && left; n++) {
+    for (let n = 0; n < 2048 && left; n++) {
       const i = cursor
       cursor = (cursor + 1) % total
       const s = Math.floor(i / (side * side)), { cell, ceiling } = squares[s]
@@ -56,6 +55,7 @@ function heights() {
       const ox = Math.round(x / cell) - side / 2, oz = Math.round(z / cell) - side / 2
       const cx = ox + ((((u - ox) % side) + side) % side), cz = oz + ((((v - oz) % side) + side) % side)
       if (held[2 * i] === cx && held[2 * i + 1] === cz) continue
+      if (!s && held[2 * i] === nowhere) blank--
       held[2 * i] = cx
       held[2 * i + 1] = cz
       const ground = altitude(cx * cell, cz * cell)
@@ -65,7 +65,7 @@ function heights() {
     }
     if (left < perFrame) map.needsUpdate = true
   }
-  return { map, update, forget: () => void held.fill(0x7fffffff) }
+  return { map, update, /** Whether the fine square can be used yet. */ fine: () => !blank }
 }
 
 const glslHeights = /* glsl */ `
@@ -86,11 +86,11 @@ const glslHeights = /* glsl */ `
   }
 `
 
-// Metres that one tile of the noise covers along and across the wind: the streamers themselves, the
-// sway that makes them snake, and the broad bands that still show from the air.
-const grain = [15, 2.6], sway = [70, 52], bands = [190, 27]
+// Metres that one tile of the noise covers along and across the wind: the streamers, the finer
+// threads in them, the sway that makes them snake, and the broad bands that still show from the air.
+const grain = [46, 2.9], threads = [17, 0.97], sway = [90, 64], bands = [190, 31]
 // Snow near the ground slides at about half the speed of the wind over it, a little faster higher up.
-const pace = [0.46, 0.55, 0.64, 0.72]
+const pace = [0.46, 0.55, 0.64]
 /** The streaks lie along one of this many fixed bearings, so a veering wind never swings the whole pattern. */
 const bearings = 24
 const wrapped = (n: number) => n - Math.floor(n)
@@ -125,7 +125,8 @@ export function blowingSnow(layers: SoftLayers, weather: Atmosphere & { incident
     field: { value: field },
     ground: { value: floor.map },
     lanes: { value: lanes },
-    turning: { value: 0 },
+    // How far the streaks have turned to the next bearing, and how close to a full ground blizzard.
+    turning: { value: new T.Vector2() },
     gusts: { value: new T.Vector3() },
     // How much, how deep, how far one sees, and how tall the picture is at one metre.
     drift: { value: new T.Vector4() },
@@ -156,34 +157,39 @@ export function blowingSnow(layers: SoftLayers, weather: Atmosphere & { incident
     fragmentShader: /* glsl */ `
       uniform sampler2D field;
       uniform vec4 lanes[6], drift;
-      uniform float turning;
+      uniform vec2 turning;
       uniform vec3 light;
       varying vec3 ray;
       varying vec4 land;
       ${sceneZ}
       ${roofed}
-      float tap(vec2 p,vec2 span,vec2 start,float foot){
-        return textureLod(field,p/span+start,max(0.,log2(foot*512./span.y))).b;
+      // The last number leaves out the finest noise, which would fold and vein the streaks.
+      float tap(vec2 p,vec2 span,vec2 start,float foot,float least){
+        return textureLod(field,p/span+start,max(least,log2(foot*512./span.y))).b;
       }
       // How thick the snow runs along the line of sight, and over the ground at the end of it.
       vec2 stream(int k,vec3 from,vec3 to,float base,float foot){
         vec4 a=lanes[k], b=lanes[k+1], c=lanes[k+2];
         mat2 turn=mat2(a.x,-a.y,a.y,a.x);
         vec2 end=turn*to.xz;
-        float broad=tap(end,vec2(${bands.join('.,')}.),b.zw,foot)-.5;
-        float shift=9.*(tap(end,vec2(${sway.join('.,')}.),b.xy,foot)-.5);
+        float broad=tap(end,vec2(${bands.join('.,')}.),b.zw,foot,2.)-.5;
+        float shift=10.*(tap(end,vec2(${sway.join('.,')}.),b.xy,foot,4.5)-.5);
         float cover=drift.x*(1.+.5*land.z+1.7*broad);
-        // Finer than a pixel, the streaks blur into an even sheet.
-        float blur=.05+.1*smoothstep(.02,.5,foot);
-        float edge=.69-.35*cover;
+        // Feathered edges, so there is clear air between one streamer and the next.
+        float fuzz=.15+.05*smoothstep(.02,.5,foot);
+        float edge=.74-.17*cover-.2*turning.y;
         float thick=0., last=0.;
         for(int i=0;i<4;i++){
-          vec3 p=mix(from,to,(float(i)+.6)*.25);
+          float layer=float(i);
+          vec3 p=mix(from,to,(layer+.6)*.25);
           vec2 q=turn*p.xz;
-          float n=tap(vec2(q.x,q.y+shift),vec2(${grain[0]}.,${grain[1]}),vec2(c[i],a[2]),foot);
-          last=smoothstep(edge-blur,edge+blur,n+.35*broad);
+          q.y+=shift;
+          float n=.68*tap(q,vec2(${grain[0]}.,${grain[1]}),vec2(c[min(i,2)]+.13*layer,a.z),foot,1.5)
+            +.32*tap(q,vec2(${threads[0]}.,${threads[1]}),vec2(c.w+.21*layer,a.w),foot,1.5);
+          last=smoothstep(edge-fuzz,edge+fuzz,n+.8*broad);
+          // Thickest round the ankles, and gone without an edge at the top.
           float high=clamp((p.y-base)/drift.y,0.,1.);
-          thick+=last*exp(-2.6*high)*(1.-smoothstep(.6,1.,high));
+          thick+=last*last*exp(-3.2*high)*pow(1.-high,1.5);
         }
         return vec2(.25*thick,last)*smoothstep(0.,.12,cover);
       }
@@ -193,19 +199,23 @@ export function blowingSnow(layers: SoftLayers, weather: Atmosphere & { incident
         // Everything here is measured from the eye. Whatever is drawn at this pixel ends the line.
         float end=useSceneDepth>.5 ? sceneZ()/max(.01,dot(d,ahead)) : land.x/min(d.y,-.001);
         // Something standing in the snow does not carry the layer up with it.
-        float base=min(d.y*end,land.x+.3+.012*r), top=base+drift.y;
+        float hit=d.y*end-land.x-.006*r;
+        float base=min(d.y*end,land.x+.05+.006*r), top=base+drift.y;
         if(top<0. && d.y>=0.) discard;
         float start=top<0. ? top/min(d.y,-.0001) : 0.;
         if(end<=start) discard;
-        start=max(start,end-40.);
-        float seen=land.y*smoothstep(.3,1.3,end)*(1.-smoothstep(${0.5 * reach}.,${0.97 * reach},r))*exp(-3.9*end/drift.z);
+        start=max(start,end-14.);
+        float seen=land.y*smoothstep(.3,1.3,end)*(1.-smoothstep(${0.4 * reach}.,${0.97 * reach},r))*exp(-3.9*end/drift.z);
         if(seen<.004 || wxRoofed(cameraPosition+d*end)>.5) discard;
         float foot=end*drift.w*(useSceneDepth>.5 ? invRes.y : .001)/sqrt(max(.04,-d.y));
-        vec2 snow=stream(0,d*start,d*end,base,foot);
-        if(turning>0.) snow=mix(snow,stream(3,d*start,d*end,base,foot),turning);
-        float cover=1.-(1.-.36*snow.y)*exp(-1.2*snow.x*(end-start));
+        vec2 blown=stream(0,d*start,d*end,base,foot);
+        if(turning.x>0.) blown=mix(blown,stream(3,d*start,d*end,base,foot),turning.x);
+        // The skin of snow sliding on the ground itself, which wheels and tails stand clear of.
+        float skin=(.55+.25*turning.y)*blown.y*(1.-smoothstep(.03,.25,hit));
+        // Far off, the low line of sight runs through a great deal of it. Thinned, it ends without a rim.
+        float cover=1.-(1.-skin)*exp(-(2.6+3.*turning.y)*blown.x*(end-start)/(1.+end/90.));
         // Lit like the falling snow. The thin edges let the blue shade of the ground through.
-        vec3 shade=sqrt(clamp(light,vec3(0.),vec3(1.)))*mix(vec3(.8,.88,.98),vec3(.94,.97,1.),snow.y);
+        vec3 shade=sqrt(clamp(light,vec3(0.),vec3(1.)))*mix(vec3(.87,.92,.98),vec3(.95,.975,1.),blown.y);
         gl_FragColor=vec4(shade,.93*seen*cover);
       }`,
   })
@@ -221,14 +231,14 @@ export function blowingSnow(layers: SoftLayers, weather: Atmosphere & { incident
     const blown = weather.advectionX * dx + weather.advectionZ * dz, aside = weather.advectionZ * dx - weather.advectionX * dz
     const u = (speed: number, span: number) => wrapped((along - speed * blown) / span)
     const v = (speed: number, span: number) => wrapped((across - speed * aside) / span)
-    lanes[first].set(dx, dz, v(pace[0], grain[1]), 0)
+    lanes[first].set(dx, dz, v(pace[0], grain[1]), v(pace[0], threads[1]))
     lanes[first + 1].set(u(pace[0], sway[0]), v(pace[0], sway[1]), u(pace[0], bands[0]), v(pace[0], bands[1]))
-    lanes[first + 2].set(u(pace[3], grain[0]), u(pace[2], grain[0]), u(pace[1], grain[0]), u(pace[0], grain[0]))
+    lanes[first + 2].set(u(pace[2], grain[0]), u(pace[1], grain[0]), u(pace[0], grain[0]), u(pace[1], threads[0]))
   }
   const never: Bare = () => false
   function update(camera: T.Camera, bare: Bare = never) {
     const eye = camera.position, c = weather.conditions
-    const { amount, depth } = blowing(weather, eye.y)
+    const { amount, depth, storm } = blowing(weather, eye.y)
     const above = eye.y - Math.max(0, altitude(eye.x, eye.z))
     mesh.visible = amount > 0.01 && above < 600
     if (!mesh.visible) return
@@ -236,18 +246,18 @@ export function blowingSnow(layers: SoftLayers, weather: Atmosphere & { incident
     const bearing = (Math.atan2(c.wz, c.wx) / (2 * Math.PI)) * bearings, first = Math.floor(bearing)
     const turning = smooth(0.35, 0.65, bearing - first)
     lay(0, turning < 1 ? first : first + 1, eye)
-    uniforms.turning.value = turning < 1 ? turning : 0
-    if (uniforms.turning.value > 0) lay(3, first + 1, eye)
+    uniforms.turning.value.set(turning < 1 ? turning : 0, storm)
+    if (uniforms.turning.value.x > 0) lay(3, first + 1, eye)
     uniforms.gusts.value.set((eye.x - weather.advectionX) / gustSpan, (eye.z - weather.advectionZ) / gustSpan,
       clamp((2 * c.gust) / Math.max(1, Math.hypot(c.wx, c.wz))))
     // Seen from a low eye the layer stays under it, so the view never sinks into a flat sheet.
     uniforms.drift.value.set(amount, Math.min(depth, Math.max(0.12, 0.75 * above)), weather.sample(eye, air).visibility, 2 / camera.projectionMatrix.elements[5])
-    uniforms.close.value = 1 - smooth(25, 38, above)
+    uniforms.close.value = floor.fine() ? 1 - smooth(25, 38, above) : 0
   }
   function dispose() {
     geometry.dispose()
     material.dispose()
     floor.map.dispose()
   }
-  return Object.assign(update, { mesh, forget: floor.forget, dispose })
+  return Object.assign(update, { mesh, dispose })
 }

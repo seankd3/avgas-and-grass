@@ -10,7 +10,7 @@ export const groundDusting = /* glsl */ `
   // High ground is firm and pale again while the hollows still shine.
   float wxSoaked = (1.-wxFrozen)*wxHere.z*mix(.3,1.,smoothstep(.12,.5,wxHere.y));
   float wxDeep = wxLying.x*wxHere.x;
-  if((wxSnow>0. || wxDeep>0.) && wet==0. && pool==0. && ground.y>.1){
+  if((wxSnow>0. || wxDeep>0.) && wet<.4 && pool==0. && ground.y>.1){
     float pocket = smoothstep(.025,.72,species.z);
     float crest = smoothstep(.05,.82,-species.z);
     float lee = smoothstep(-.14,.47,axis.x+.23*axis.z);
@@ -27,6 +27,8 @@ export const groundDusting = /* glsl */ `
     // hand's depth covers all but the steep faces and the knobs of the relief.
     float lain = smoothstep(.12,.62,10.*wxDeep+min(1.,40.*wxDeep)*.5*(shelter-.45));
     wxDust = max(wxDust,.97*lain*smoothstep(.5,.8,slope)*(1.-max(snow,land.w)));
+    // It thins out towards the water's edge, where every tide takes it.
+    wxDust *= 1.-smoothstep(0.,.4,wet);
     vec3 powder = vec3(.67,.74,.82)*mix(1.,exposure,.55)*(1.+.065*lip);
     // Drifts stand bright and full. Wet snow is grey, and a glaze shows blue where the wind has polished it.
     powder *= (1.-.2*wxLain.y)*mix(vec3(1.),vec3(.84,.93,1.02),.7*wxLain.z)*(1.+.05*clamp(wxHere.x-1.,-1.,1.));

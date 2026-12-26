@@ -38,7 +38,7 @@ class Outline extends Coat {
   override tine() {} // Whiskers, teeth and the smallest shovel points.
 }
 
-// One continuous limb per diagonal gait phase. The top stays in the shoulder
+// One continuous limb. The shader bends it at the knee and the ankle. The top stays in the shoulder
 // or haunch, the hock bends back and the toes project beyond the ankle.
 function leg(s: Mammal, front: boolean) {
   const leg = new Coat()
@@ -78,10 +78,9 @@ export function mammalOutline(s: Mammal) {
   const motion = Array<number>(trunk.vertexCount + head.vertexCount).fill(0)
   for (const end of [-1, 1]) {
     const limb = leg(s, end > 0)
-    const p = limb.attributes.position
     for (const side of [-1, 1]) {
       parts.push(limb.clone().translate(side * width, 0, end * reach))
-      for (let i = 0; i < p.count; i++) motion.push(side * end * Math.max(0, 0.55 - p.getY(i) * scale))
+      for (let i = 0; i < limb.attributes.position.count; i++) motion.push(1)
     }
   }
   const g = mergeGeometries(parts)!.scale(scale, scale, scale)

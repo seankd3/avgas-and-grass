@@ -12,7 +12,7 @@ import { strike } from './wounds'
 import { standing, type Standing } from '../collision'
 import type { WalkMap } from './paths'
 import type { Ear } from '../audio/point'
-import { anatomy, footfalls } from './rig'
+import { anatomy, cycle, footfalls } from './rig'
 import { unpackPart, type Part } from '../render/geometry'
 import { unpackCoat, type CoatPart } from './parts'
 
@@ -397,8 +397,9 @@ export function createWildlife(scene: T.Scene, options: Options) {
         const group = detailed ?? batches.get(s)
         group?.add(p, yaw, scale, b.hp ? wing : 0, !b.hp, b.hp ? bend : 0)
       } else {
-        const step = Math.sin(b.stride) * Math.min(0.61, b.speed * 0.23)
-        batches.get(s)?.add(p, yaw, scale, b.hp ? step : 0, !b.hp)
+        // Whole turns are dropped so that the GPU keeps the fraction.
+        const place = cycle(s, b.stride, scale) % (2 * Math.PI)
+        batches.get(s)?.add(p, yaw, scale, place, !b.hp, b.hp ? b.speed : 0)
       }
     }
   }

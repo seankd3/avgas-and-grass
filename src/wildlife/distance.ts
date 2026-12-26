@@ -3,9 +3,11 @@ import { temporalAA, temporalSurface } from '../render/post/surface'
 import { mammalOutline } from './outline'
 import { primaries, tailEdge } from './wing'
 import { bird, stature, type Species } from './behavior'
+import { limb, limbs } from './limbs'
 
 // Volumetric impostors keep their silhouettes when seen vertically from a plane.
-// Geometry is in units of animal height. A single per-instance phase drives the feet or wings.
+// Geometry is in units of animal height. Two per-instance numbers drive the wings (flap, wrist) or the
+// legs (place in the stride, speed).
 export function silhouette(s: Species) {
   const xyz: number[] = [],
     rgb: number[] = [],
@@ -91,6 +93,7 @@ export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T
   const history = temporalAA ? previousPoses(geometry, limit) : undefined
   if (history) temporalSurface(material, { previousPosition: '(priorPose * vec4(priorVertex,1.)).xyz' })
   material.customProgramCacheKey = () => (bird(s) ? 'wing' : 'hoof')
+  const reach = bird(s) ? undefined : limb(s)
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = 'attribute vec2 phase; attribute float motion;\n' + shader.vertexShader
     if (history) shader.vertexShader = 'attribute mat4 priorPose; attribute vec2 priorPhase;\n' + shader.vertexShader
@@ -130,10 +133,11 @@ export function batch(parent: T.Object3D, s: Species, limit: number, geometry: T
       `,
         )
     } else {
-      shader.vertexShader = shader.vertexShader.replace(
+      Object.assign(shader.uniforms, { limb: { value: reach![0] }, joint: { value: reach![1] } })
+      shader.vertexShader = limbs + shader.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\n transformed.z += motion * phase.x;' +
-          (history ? 'vec3 priorVertex = position + vec3(0.,0.,motion*priorPhase.x);' : ''),
+        '#include <begin_vertex>\n transformed.yz += limbOffset(position, motion, phase);' +
+          (history ? 'vec3 priorVertex = position + vec3(0.,limbOffset(position, motion, priorPhase));' : ''),
       )
     }
   }

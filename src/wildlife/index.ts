@@ -42,6 +42,7 @@ export type Env = {
 type Model = ReturnType<typeof anatomy>
 type Rig = ReturnType<Model['rig']>
 const radius = 5,
+  berth = 16, // m of clear ground around a pilot who has only just arrived
   nearLimit = 4
 // Lines of sight checked per update, and how often each animal needs its own.
 const glances = 4,
@@ -102,6 +103,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
     lastZ = Infinity,
     time = 0,
     threat = 0,
+    attacker: Species | undefined,
     looks = 0,
     light = 1,
     noise = 0,
@@ -116,6 +118,10 @@ export function createWildlife(scene: T.Scene, options: Options) {
     sense: Sense = { offset }
   const ear: Ear = { position: last, quaternion: new T.Quaternion(), cabin: false }
   const carcasses: T.Vector3[] = []
+  /** Takes one out of its band, and off the trail so nobody waits for it. */
+  function remove(animals: Animal[], k: number) {
+    animals.splice(k, 1)[0].travel = undefined
+  }
   // The animals grown in a cell, less those the pilot has killed there, whose carcasses lie where they fell.
   function grow(i: number, j: number, hour: number) {
     const animals = populate(i, j, hour, options, clear)
@@ -123,7 +129,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
     for (const kill of kills) {
       if (kill.i !== i || kill.j !== j) continue
       const at = animals.findIndex((a) => a.id.k === kill.k && a.brain.species === kill.species)
-      if (at >= 0) animals.splice(at, 1)
+      if (at >= 0) remove(animals, at)
       if (day - kill.day > carcassDays) continue
       const brain = new Behavior(kill.species, kill.nerve)
       brain.hp = 0
@@ -164,7 +170,14 @@ export function createWildlife(scene: T.Scene, options: Options) {
       for (let j = z - radius; j <= z + radius; j++) {
         const id = i * 65536 + j
         keep.add(id)
-        if (!plots.has(id)) plots.set(id, grow(i, j, hour))
+        if (!plots.has(id)) {
+          const animals = grow(i, j, hour)
+          for (let k = animals.length - 1; k >= 0; k--) {
+            const { p, flight, kill } = animals[k]
+            if (!flight && !kill && Math.hypot(p.x - player.x, p.z - player.z) < berth) remove(animals, k)
+          }
+          plots.set(id, animals)
+        }
       }
     // Whoever has walked in from a cell that is now out of range stays until they are too.
     for (const [id, animals] of plots)
@@ -264,7 +277,9 @@ export function createWildlife(scene: T.Scene, options: Options) {
     sense.dog = dog
     sense.carcass = feed ? Math.hypot(feed.x - p.x, feed.z - p.z) : undefined
     const before = b.action, stride = b.stride
-    threat += b.step(dt, contact ? distance : Infinity, engine, sense)
+    const blow = b.step(dt, contact ? distance : Infinity, engine, sense)
+    if (blow) attacker = b.species
+    threat += blow
     react(a, before)
     if (contact && !b.blind) {
       a.seen ??= { x: 0, z: 0 }
@@ -616,6 +631,10 @@ export function createWildlife(scene: T.Scene, options: Options) {
     /** Damage points for this update only. Consume once, after update. */
     get threat() {
       return threat
+    },
+    /** Who struck the pilot last. */
+    get attacker() {
+      return attacker
     },
     dispose() {
       worker?.terminate()

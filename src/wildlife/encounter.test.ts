@@ -365,3 +365,25 @@ describe('shot placement', () => {
     wildlife.dispose()
   })
 })
+
+it('never sets an animal down on a pilot who has only just arrived', () => {
+  const { land, at } = find('moose'), wildlife = createWildlife(new T.Scene(), land)
+  const camera = new T.PerspectiveCamera(60, 1.6, 0.1, 5000)
+  camera.position.set(at.x, 388 + 1.68, at.z)
+  wildlife.update(0, camera, plane, true, 18)
+  expect(nearest(wildlife, at, 15)).toBeUndefined()
+  wildlife.dispose()
+})
+
+it('knows a moose from a bear when it is struck', () => {
+  const { wildlife, camera, animal } = stage('moose')
+  let damage = 0
+  for (let i = 0; i < 60 * 6 && !damage; i++) {
+    camera.position.set(animal.p.x + 1, 388 + 1.68, animal.p.z)
+    wildlife.update(1 / 60, camera, plane, true, 18)
+    damage = wildlife.threat
+  }
+  expect(damage).toBeGreaterThan(0)
+  expect(wildlife.attacker).toBe('moose')
+  wildlife.dispose()
+})

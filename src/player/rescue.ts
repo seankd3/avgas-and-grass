@@ -27,6 +27,7 @@ const work = { dig: 1.3, push: 1.3 }
 /** An arm's length and a lean from the feet, m. */
 const reach = 2.4
 
+const none: readonly Board[] = []
 /** Where a board lies if it is flat enough on the ground to roll on. */
 const lying = new T.Vector3(), upright = new T.Vector3()
 export function boardAt(position: T.Vector3, quaternion: T.Quaternion): Board | undefined {
@@ -155,7 +156,7 @@ export function rescue(d: {
     },
     /** The push for one physics step of the airplane, toward (x, z). */
     lean: (x: number, z: number, strength: number, dt: number) => grip ? push.lean(p, grip, x, z, strength, dt) : undefined,
-    boards: (list: readonly Board[]) => d.ground?.planks(list),
+    boards: (list: readonly Board[] = none) => d.ground?.planks(list),
     /** The hands are wanted elsewhere: climbing in, flying. */
     release() {
       grip = task = null

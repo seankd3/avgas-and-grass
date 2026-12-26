@@ -28,6 +28,7 @@ import { oneShots } from './oneshots'
 import { moorings } from './moorings'
 import { fires, type Air, type FireView, type SavedFire } from './fires'
 import { flightSuit } from './pilot'
+import type { Board } from '../fx/tracks'
 import { drift } from './push'
 import { bed, boardAt, rescue, type Ground } from './rescue'
 import { spotter, type Sighting } from './spotter'
@@ -1126,10 +1127,13 @@ export async function onFoot(d: Deps) {
     }
     const cam = d.camera.position
     tarp.visible = cam.distanceToSquared(tarp.position) < 400 ** 2
+    let boards: Board[] | undefined
     for (const it of items.values()) {
       if (it.place === 'world') it.mesh.visible = cam.distanceToSquared(it.mesh.position) < 140 ** 2
+      const board = it.kind === 'planks' && it.place === 'world' && boardAt(it.mesh.position, it.mesh.quaternion)
+      if (board) (boards ??= []).push(board)
     }
-    dig.boards([...items.values()].flatMap((it) => it.kind === 'planks' && it.place === 'world' ? (boardAt(it.mesh.position, it.mesh.quaternion) ?? []) : []))
+    dig.boards(boards)
     if (!walking) {
       fx.setArmed(false)
       if (walkingBefore) {

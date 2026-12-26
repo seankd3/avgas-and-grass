@@ -6,6 +6,7 @@ import { plotCache } from '../../render/plots'
 import { temporalSurface } from '../../render/post/surface'
 import type { Season } from '../../wilderness/seasons'
 import { freshwaterKind } from '../../worldsim'
+import { trailGap } from '../../wildlife/trails'
 import { nearPier } from '../alpine/footprint'
 import { shadeSpan } from '../shade'
 import { exposedLitter } from './groundGroups'
@@ -156,6 +157,7 @@ function plot(i: number, j: number, { coarse, columns, rows, broad }: typeof clo
       if (Math.min(a,b,c,d) < 1.3 || Math.max(a,b,c,d) > 480 || Math.max(a,b,c,d) - Math.min(a,b,c,d) > 1.1) continue
       const site = ecology(cx, cz)
       const growth = (1 - (site?.scree ?? 0)) * (1 - .54 * (site?.canopy ?? 0))
+      const trodden = trailGap(cx, cz) < 2
       for (let k = 0; k < columns * rows; k++) {
         // Jitter a candidate in each slot, then thin the whole stand
         // with the same dappled light and litter gaps as the taller cover.
@@ -168,7 +170,9 @@ function plot(i: number, j: number, { coarse, columns, rows, broad }: typeof clo
         const patch = noise(px / 4, pz / 4), heath = noise(px / 8 - 13, pz / 6)
         const light = noise(px / 1.7, pz / 1.7 + 16)
         const density = growth * (.48 + .45 * smooth(.12, .64, .68 * light + .32 * patch))
-        if (rng() > density * (exposedLitter(patch, heath) ? .6 : 1)) continue
+        // None on a game trail, and little that is whole beside it.
+        const left = trodden ? smooth(0, .55, trailGap(px, pz)) : 1
+        if (rng() > density * left * (exposedLitter(patch, heath) ? .6 : 1)) continue
         const dx = u > v ? b - a : d - c, dz = d - a - dx
         const y = a + dx * u + dz * v
         // Low cover still has long, fine leaves in the gaps between

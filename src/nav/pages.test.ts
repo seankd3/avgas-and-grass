@@ -183,5 +183,6 @@ it('handles missing endpoints and an empty or single-strip database', () => {
   expect(next()).toContain('▶ SPRUCE CREEK')
   next()
   next()
-  expect(next().filter(value => value.endsWith('NM'))).toEqual(['0.1NM'])
+  // Settlements beyond home stay in the database.
+  expect(next().filter(value => value.endsWith('NM'))[0]).toBe('0.1NM')
 })

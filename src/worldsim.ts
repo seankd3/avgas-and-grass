@@ -321,7 +321,7 @@ if (requested && !onPage) self.addEventListener('message', ({ data }: MessageEve
 export function farHeight(x: number, z: number) {
   if (!chart) return 0
   const { far } = chart, cols = 2 * chart.cols, rows = 2 * chart.rows, { west, north } = survey.map, cell = survey.map.cell / 2
-  const u = fold((x - west) / cell - 0.5, cols), v = fold((z - north) / cell - 0.5, rows)
+  const u = fold((x - west) / cell - 0.5, cols), v = clip((z - north) / cell - 0.5, 0, rows - 1.001)
   const a = Math.floor(u), b = Math.floor(v)
   const across = (row: number) => {
     const at = clip(row, 0, rows - 1) * cols
@@ -334,7 +334,7 @@ export function farHeight(x: number, z: number) {
 function charted(plane: 'lake' | 'canopy' | 'ice', x: number, z: number) {
   if (!chart) return 0
   const { cols, rows } = chart, { cell, west, north } = survey.map
-  const u = fold((x - west) / cell - 0.5, cols), v = fold((z - north) / cell - 0.5, rows)
+  const u = fold((x - west) / cell - 0.5, cols), v = clip((z - north) / cell - 0.5, 0, rows - 1.001)
   const a = Math.floor(u), b = Math.floor(v), i = b * cols + a, tx = u - a, tz = v - b
   const p = chart[plane]
   return (1 - tz) * ((1 - tx) * p[i] + tx * p[i + 1]) + tz * ((1 - tx) * p[i + cols] + tx * p[i + cols + 1])
@@ -343,7 +343,7 @@ function charted(plane: 'lake' | 'canopy' | 'ice', x: number, z: number) {
 export const farCanopy = (x: number, z: number) => charted('canopy', x, z) / 255
 export const farIce = (x: number, z: number) => charted('ice', x, z) / 255
 
-/** Past the edge of the map the land is its own mirror image. */
+/** Past the east and west edges the land is its own mirror image. North and south there is only sea. */
 const fold = (n: number, size: number) => clip(size - 1 - Math.abs(size - 1 - Math.abs(n)), 0, size - 1.001)
 const clip = (n: number, lo: number, hi: number) => (n < lo ? lo : n > hi ? hi : n)
 const cubic = (p: number, q: number, r: number, s: number, t: number) =>

@@ -587,11 +587,10 @@ def tile(near, s, w, j, k):
     n = round(REACH/cell)
     top, left = round(s['zero'][1]/cell)-n+j*(SIDE-1), round(s['zero'][0]/cell)-n+k*(SIDE-1)
     r, c = np.arange(top-SPARE, top+SIDE+SPARE), np.arange(left-SPARE, left+SIDE+SPARE)
-    if r[-1] < 0 or c[-1] < 0 or r[0] >= rows or c[0] >= cols:
-        return None
-    # Past the edge of the map the land is its own mirror image.
+    # Past the east and west edges the land is its own mirror image. North and
+    # south there is only sea.
     fold = lambda i, size: size-1-np.abs(size-1-np.abs(i))
-    r_, c_ = fold(r, rows), fold(c, cols)
+    r_, c_ = np.clip(r, 0, rows-1), fold(c, cols)
     at = np.ix_(r_, c_)
     code = s['code'][at]
     if (code == 255).all():
@@ -604,7 +603,7 @@ def tile(near, s, w, j, k):
     # 20 m nodes sit on every second 10 m node, between the cells of `w`.
     r20, c20 = (r[SPARE:-SPARE:2]-.5)/2, (c[SPARE:-SPARE:2]-.5)/2
     cut = [np.arange(int(np.floor(x[0]))-8, int(np.floor(x[-1]))+10) for x in (r20, c20)]
-    half = np.ix_(*(fold(x, size) for x, size in zip(cut, m['ice'].shape)))
+    half = np.ix_(np.clip(cut[0], 0, m['ice'].shape[0]-1), fold(cut[1], m['ice'].shape[1]))
     where = np.meshgrid(r20-cut[0][0], c20-cut[1][0], indexing='ij')
     pick = lambda a, order=1: nd.map_coordinates(np.asarray(a, 'f'), where, order=order, mode='nearest')
     lift = lambda name: m[name][half]
@@ -618,7 +617,7 @@ def tile(near, s, w, j, k):
     rr, cc = np.indices(area.shape)
     rr, cc = np.clip(rr+pits//3-1, 0, len(r)-1), np.clip(cc+pits % 3-1, 0, len(c)-1)
     to = s['receiver'][at][rr, cc]
-    dz, dx = (to//cols-r_[rr])*np.where((r < 0) | (r >= rows), -1, 1)[rr], (to % cols-c_[cc])*np.where((c < 0) | (c >= cols), -1, 1)[cc]
+    dz, dx = to//cols-r_[rr], (to % cols-c_[cc])*np.where((c < 0) | (c >= cols), -1, 1)[cc]
     turn = np.rint(np.arctan2(dz, dx)/(np.pi/4)).astype(int) & 7
     flow = (np.minimum(31, np.floor(2*np.log2(np.maximum(1, area[rr, cc])))).astype('u1') << 3) | turn.astype('u1')
     glacier = np.rint(ramp(3, 22, pick(lift('ice')))*255).astype('u1')

@@ -340,6 +340,12 @@ def water(world, home, sheet, slow, sky, out):
         pickle.dump((s, made), f)
 
 
+def reachable(zero):
+    """Every square the game may hold: five by five of them about anyone on the map."""
+    rows, cols = ([round((edge-at)/8800) for edge in (0, size)] for at, size in ((zero[1], HEIGHT), (zero[0], WIDTH)))
+    return [(j, k) for j in range(rows[0], rows[1]+5) for k in range(cols[0], cols[1]+5)]
+
+
 def live(world, crust, home, sheet, out, public, to):
     """Everything on the finished ground, packed for the game."""
     zoom()
@@ -380,9 +386,7 @@ def live(world, crust, home, sheet, out, public, to):
     near, part, about_w = about(home, s, w)
     part.update(made)
     part['falls'] = field.waterfalls(near, part)
-    j0, k0 = (-int((z/cell-2200)//880)-1 for z in (s['zero'][1], s['zero'][0]))
-    names = [(j, k) for j in range(j0, j0+37) for k in range(k0, k0+26)]
-    wanted = field.tiles(whole, s, w, public, names)
+    wanted = field.tiles(whole, s, w, public, reachable(s['zero']))
     tall = s['under']+block(s['head'], ~s['sea'], n//2)*.1
     field.horizon(tall, public)
     still = np.where(s['code'] <= 220, s['code'], 0)

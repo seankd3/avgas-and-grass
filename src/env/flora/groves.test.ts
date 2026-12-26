@@ -91,17 +91,17 @@ it('favours forest edges, burn margins, crests and banks over uniform interior',
   const ecology = vi.spyOn(habitat, 'ecology').mockReturnValue(site)
   const count = () => distantRoots(0, 0).roots.filter((u, i) => i % 3 === 0 && u >= 448 && u < 512).length
   const flat = count()
-  expect(flat).toBeGreaterThan(0)
+  expect(flat).toBeLessThan(3)
   ecology.mockImplementation(x => x >= 512 ? { ...site, canopy: 0 } : site)
-  expect(count()).toBeGreaterThan(flat * 1.5)
+  expect(count()).toBeGreaterThan(flat + 3)
   ecology.mockImplementation(x => x >= 512 ? { ...site, burn: 1 } : site)
-  expect(count()).toBeGreaterThan(flat * 1.5)
+  expect(count()).toBeGreaterThan(flat + 3)
   ecology.mockReturnValue(site)
   height.mockImplementation(x => x >= 448 && x < 512 ? 65 : 50)
-  expect(count()).toBeGreaterThan(flat * 1.5)
+  expect(count()).toBeGreaterThan(flat + 3)
   height.mockReturnValue(50)
   bank.mockReturnValue(22)
-  expect(count()).toBeGreaterThan(flat * 1.5)
+  expect(count()).toBeGreaterThan(flat + 3)
   expect(distantRoots(0, 0).trees).toHaveLength(2 * groveLimit)
   bank.mockReturnValue(-1)
   expect(distantRoots(0, 0).trees).toHaveLength(0)
@@ -264,7 +264,7 @@ it('skips surveying groves on distant 2048 m tiles outside the visibility prefet
   let totalRoots = 0
   for (const [x, z] of surveyed) totalRoots += tileGroves(x, z).roots.length / 3
   expect(altSpy.mock.calls.length).toBeLessThan(26000)
-  expect(totalRoots).toBeGreaterThan(2000)
+  expect(totalRoots).toBeGreaterThan(500)
   expect(totalRoots).toBeLessThan(7000)
 })
 

@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { apron, stripDistance, strips } from '../land'
+import { apron, stripDistance, outposts, strips } from '../land'
 import { baseline, seasons } from '../wilderness/seasons'
 import { shoulders } from './shoulders'
 
@@ -8,8 +8,9 @@ it('keeps rooted grass clear of the gravel and leaves each third vertex free for
   const scene = new T.Scene()
   const update = shoulders(scene)
   const plots = scene.children as T.Mesh<T.BufferGeometry, T.MeshLambertMaterial>[]
-  const sites = strips.filter(s => !s.staked && (s.surface === 'grass' || s.surface === 'gravel'))
-  expect(plots).toHaveLength(sites.length)
+  const grown = (s: (typeof strips)[number]) => !s.staked && (s.surface === 'grass' || s.surface === 'gravel')
+  const sites = strips.filter(grown)
+  expect(plots).toHaveLength(sites.length + outposts.filter(grown).length)
   for (const [i, strip] of sites.entries()) {
     const eye = new T.Vector3(strip.x, strip.y, strip.z)
     for (let n = 0; n < 37; n++) update(eye)

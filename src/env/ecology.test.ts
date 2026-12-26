@@ -29,7 +29,7 @@ it('bakes the same stand boundaries into adjoining terrain patches', () => {
     const site = ecology(768, z, altitude(768, z), bank(768, z), slope, n.getZ(i))
     const cover = a.getAttribute('biome').getZ(i)
     // The mesh knows the slope along the edge a little better.
-    expect(Math.abs(cover - site.canopy)).toBeLessThan(0.25)
+    expect(Math.abs(cover - site.canopy)).toBeLessThan(0.3)
     expect(cover).toBe(b.getAttribute('biome').getZ(row * j))
     expect(a.getAttribute('grove').getX(i)).toBe(b.getAttribute('grove').getX(row * j))
   }

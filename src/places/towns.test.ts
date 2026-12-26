@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest'
 import { clearOf, townGap } from '../clearings'
 import { approach, barren, localPoint, strips, surveyAltitude, surveyLimit } from '../land'
 import { ecology } from '../env/ecology'
-import { inland, towns, wayGap } from '../worldsim'
+import { inland, towns as all, wayGap } from '../worldsim'
 import { corners, overlap, solid } from './solid'
 import { landOn, open, patchOf, raise, type Raised } from './village/raise'
 
+// Those near home. tests/whole.test.ts travels to the rest.
+const towns = all.filter(t => Math.max(Math.abs(t.x), Math.abs(t.z)) < surveyLimit)
 const streets = towns.flatMap(t => t.streets)
 const orderOf = (id: number) => {
   const patch = patchOf(streets[id])

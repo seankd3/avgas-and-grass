@@ -107,7 +107,8 @@ it('beds its roads into the hill, keeps them bare and bridges the streams they m
   expect(steep).toBeLessThan(0.12 * bed)
   expect(survey.bridges.length).toBeGreaterThan(2)
   for (const b of survey.bridges) {
-    expect(wayGap(b.x, b.z)).toBeLessThan(0)
+    // A deck is straight, so its middle strays a little from a bend in the road.
+    expect(wayGap(b.x, b.z)).toBeLessThan(0.6)
     let wet = false
     for (let k = -b.span / 2; k <= b.span / 2; k += 2)
       wet ||= signedInland(b.x + k * Math.sin(b.heading), b.z - k * Math.cos(b.heading)) > 0

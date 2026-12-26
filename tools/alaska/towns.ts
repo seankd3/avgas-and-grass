@@ -82,7 +82,7 @@ function grow(place: Omit<Town, 'streets'>, maps?: string): Town | undefined {
   while (streets.length < wanted) {
     const first = !streets.length, land: Land = { ...landFrom(surveyAltitude), taken: spoken(streets) }
     let best: { v: Village; score: number } | undefined
-    for (const at of seats(place, middle, first ? (place.kind === 'port' ? 6500 : 1200) : 900, first ? 160 : 110)) {
+    for (const at of seats(place, middle, first ? (place.kind === 'port' ? 6500 : 3200) : 900, first ? (place.kind === 'port' ? 160 : 130) : 110)) {
       const site: Site = { name: first ? place.name : `${place.name} ${streets.length + 1}`, kind: place.kind,
         people: Math.max(5, Math.min(185, place.people - housed)), homesOnly: !first, x: at.x, z: at.z }
       const v = planVillage(site, land)
@@ -91,7 +91,7 @@ function grow(place: Omit<Town, 'streets'>, maps?: string): Town | undefined {
       const score = (homesOf(v) + (first ? 3 * shared : 0)) / (1 + far(v.center, middle) / (first ? 9000 : 900))
       if (!best || score > best.score) best = { v, score }
     }
-    if (!best || homesOf(best.v) < (place.people > 60 ? 6 : 2)) break
+    if (!best || homesOf(best.v) < (place.people > 60 ? 6 : place.people > 12 ? 2 : 1)) break
     const { v } = best
     if (first) middle = v.center
     housed += homesOf(v) * 4.4

@@ -8,7 +8,7 @@ type Vec4 = { r: number; g: number; b: number; a: number; rg: Vec2 }
 const v4 = (r = 0.5, g = 0.5, b = 0.5, a = 0.5): Vec4 => ({ r, g, b, a, rg: [r, g] })
 
 const baseSite = {
-  p: [120, 6100] as Vec2,
+  p: [120, 6280] as Vec2,
   dist: 40,
   drainage: 0.78,
   hollowGround: 0.45,
@@ -42,12 +42,14 @@ function evalMuskeg(survey: boolean, overrides: Partial<typeof baseSite & typeof
       .replace(/\bvec2\s+(\w+)\s*=\s*([^;]+);/g, (_, name, expr) => {
         if (name === 'bogWarp') {
           return `let bogWarp = {
-            x: p[0] * .16 + 3.1 * (rough.r - .5) + 1.4 * (broad.r - .5),
-            y: p[1] * .16 - 2.7 * (rough.g - .5) + 1.9 * (broad.g - .5),
+            x: p[0] * .105 + 30. * (broad.b - .5) + 3.2 * (rough.b - .5),
+            y: p[1] * .105 + 30. * (.5 - broad.b) + 3.2 * (rough.b - .5),
           };`
         }
         return `let ${name} = ${expr};`
       })
+      .replace(/\bp\.x\b/g, 'p[0]')
+      .replace(/\bp\.y\b/g, 'p[1]')
       .replace(/\b(float|vec3)\s+/g, 'let ')
 
   const body = `
@@ -86,8 +88,8 @@ it('keeps the weather pool-light hook intact in terrain.ts', () => {
 })
 
 it('separates rust sedge strings, green moss margins and dark peat hollows across viewing distances', () => {
-  const samples = Array.from({ length: 48 }, (_, i) =>
-    evalMuskeg(true, { p: [100 + i * 1.1, 6100], dist: 15 }),
+  const samples = Array.from({ length: 72 }, (_, i) =>
+    evalMuskeg(true, { p: [100 + i * 1.1, 6280], dist: 15 }),
   )
   const raised = samples.filter((s) => s.hummock > 0.85)
   const hollow = samples.filter((s) => s.hummock < 0.15)
@@ -101,20 +103,24 @@ it('separates rust sedge strings, green moss margins and dark peat hollows acros
   expect(margin[0].soil[1]).toBeGreaterThan(margin[0].soil[0])
   expect(margin[0].soil[1]).toBeGreaterThan(2 * hollow[0].soil[1])
   // Hummock phase persists from cruise (240 m) to walking (15 m) at the same world point.
-  const cruise = evalMuskeg(true, { p: [100 + samples.findIndex((s) => s.hummock > 0.85) * 1.1, 6100], dist: 240 })
+  const cruise = evalMuskeg(true, { p: [100 + samples.findIndex((s) => s.hummock > 0.85) * 1.1, 6280], dist: 240 })
   expect(cruise.hummock).toBeGreaterThan(0.8)
 })
 
 it('confines pools to flat, saturated peat hollows and separates damp clearings from ponds', () => {
-  const hollowPt = Array.from({ length: 48 }, (_, i) => [100 + i * 1.1, 6100] as Vec2).find(
+  const hollowPt = Array.from({ length: 48 }, (_, i) => [100 + i * 1.1, 6280] as Vec2).find(
     (p) => evalMuskeg(true, { p }).hummock < 0.1,
   )!
-  const raisedPt = Array.from({ length: 48 }, (_, i) => [100 + i * 1.1, 6100] as Vec2).find(
+  const raisedPt = Array.from({ length: 48 }, (_, i) => [100 + i * 1.1, 6280] as Vec2).find(
     (p) => evalMuskeg(true, { p }).hummock > 0.9,
   )!
   // Water stands only where the peat has sunk.
-  const wetHollow = evalMuskeg(true, { p: hollowPt, broad: v4(0.5, 0.5, 0.66, 0.5) })
-  expect(evalMuskeg(true, { p: hollowPt, broad: v4(0.5, 0.5, 0.4, 0.5) }).pool).toBeLessThan(0.1)
+  // The peat's relief also moves the strings, so look along the line for a hollow.
+  const lowest = (relief: number) => Array.from({ length: 48 }, (_, i) =>
+    evalMuskeg(true, { p: [100 + i * 1.1, 6280], broad: v4(0.5, 0.5, relief, 0.5) })).sort((a, b) => a.hummock - b.hummock)[0]
+  const wetHollow = lowest(0.66), dryHollow = lowest(0.4)
+  expect(dryHollow.hummock).toBeLessThan(0.1)
+  expect(dryHollow.pool).toBeLessThan(0.1)
   const wetRaised = evalMuskeg(true, { p: raisedPt })
   expect(wetHollow.pool).toBeGreaterThan(0.5)
   expect(wetRaised.pool).toBe(0)
@@ -129,7 +135,7 @@ it('confines pools to flat, saturated peat hollows and separates damp clearings 
 })
 
 it('never climbs hillsides, masks landing strips, enters banks/channels or invades dry burn scars', () => {
-  const hollowPt = Array.from({ length: 48 }, (_, i) => [100 + i * 1.1, 6100] as Vec2).find(
+  const hollowPt = Array.from({ length: 48 }, (_, i) => [100 + i * 1.1, 6280] as Vec2).find(
     (p) => evalMuskeg(true, { p }).hummock < 0.1,
   )!
   // Hillside (> 6 deg) has zero pool; steep slope (> 15 deg) has zero bog.
@@ -146,4 +152,20 @@ it('never climbs hillsides, masks landing strips, enters banks/channels or invad
   // Dry burn scars get no muskeg or pool, while saturated wet draws still interrupt burns.
   expect(evalMuskeg(false, { p: hollowPt, drainage: 0.5, species: { x: 0, y: 0.95, z: 0, w: 0 } }).bog).toBe(0)
   expect(evalMuskeg(false, { p: hollowPt, drainage: 0.8, species: { x: 0, y: 0.95, z: 0, w: 0 } }).bog).toBeGreaterThan(0.5)
+})
+
+it('leaves the strings out of parts of a bog, so it never looks ploughed', () => {
+  // Swing of the hummocks along a 90 m line, wherever the bog is, with the noise held level.
+  const swing = (x: number, z: number) => {
+    const line = Array.from({ length: 30 }, (_, i) => evalMuskeg(true, { p: [x + 3 * i, z], grain: v4() }).hummock)
+    return Math.max(...line) - Math.min(...line)
+  }
+  let ribbed = 0, plain = 0
+  for (let x = -3000; x < 3000; x += 500) for (let z = -3000; z < 3000; z += 500) {
+    const s = swing(x, z)
+    if (s > 0.8) ribbed++
+    if (s < 0.2) plain++
+  }
+  expect(ribbed).toBeGreaterThan(20)
+  expect(plain).toBeGreaterThan(20)
 })

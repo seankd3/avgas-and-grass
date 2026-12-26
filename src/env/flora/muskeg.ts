@@ -27,12 +27,16 @@ export const muskegFloor = /* glsl */ `
     // World-space braided strings of rust sedge separating dark peat hollows.
     // Fade the periodic ribs far away to avoid aliasing while keeping hummocks
     // locked across cruise (800 ft), low pass (150 ft) and walking views.
-    vec2 bogWarp = p * .16 + vec2(3.1, -2.7) * (rough.rg - .5) + vec2(1.4, 1.9) * (broad.rg - .5);
+    // Strings lie along the contours of the peat, so they bend, fork and crowd
+    // together. Bogs that drain nowhere have none, only hummocks and hollows.
+    vec2 bogWarp = p * .105 + 30. * vec2(broad.b - .5, .5 - broad.b) + 3.2 * vec2(rough.b - .5, rough.b - .5);
     float ribFade = 1. - smoothstep(850., 1650., dist);
-    float ribA = sin(bogWarp.x * 1.08 + bogWarp.y * .58 + 2.8 * (rough.b - .5) + 1.5 * (broad.b - .5));
-    float ribB = sin(bogWarp.x * -.44 + bogWarp.y * 1.27 + 2.3 * (broad.r - .5));
-    float stringField = clamp(.5 + (.31 * ribA + .14 * ribB) * ribFade
-      + .38 * (grain.b - .5) + .22 * (grit.b - .5), 0., 1.);
+    float drift = .5 + .5 * sin(p.x * .0067 + p.y * .0031 + 7. * (broad.b - .5)) * sin(p.y * .0079 - p.x * .0023 + 1.7);
+    float ribs = smoothstep(.38, .72, drift);
+    float ribA = sin(bogWarp.x * 1.08 + bogWarp.y * .58);
+    float ribB = sin(bogWarp.x * -.44 + bogWarp.y * 1.27 + 4. * (rough.b - .5));
+    float stringField = clamp(.5 + (.31 * ribA + .14 * ribB) * ribs * ribFade
+      + mix(.5, .3, ribs) * (rough.b - .5) + mix(1.2, .2, ribs) * (.5 - broad.b) + .38 * (grain.b - .5) + .22 * (grit.b - .5), 0., 1.);
     // Beyond the ribs only their share of open water remains.
     hummock = mix(.38, smoothstep(.45, .73, stringField), ribFade);
     float mossRim = 4. * hummock * (1. - hummock);

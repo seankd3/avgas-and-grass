@@ -98,9 +98,9 @@ export function heap(m: Mound, x: number, z: number, out = { pile: 0, dug: 0 }) 
 /** The ploughed bank: its width, how far apart its shape is worked out along a strip, and its greatest height, m. */
 export const bankWide = 2.6, bankStep = 2.5, bankMost = 0.4
 /** The bank's height across it, 0 to 1, from the strip's edge outward: steep where the blade left it, then easing off. */
-export const bankShape = (out: number) => smooth(0, 1.1, out) * (1 - smooth(1.1, bankWide, out))
+export const bankShape = (out: number) => smooth(0, 0.8, out) * (1 - smooth(0.95, bankWide, out))
 /** A blade leaves lumps and slabs, never a smooth wall. */
-const lumpy = (x: number, z: number) => 0.62 + 0.38 * smooth(0.15, 0.7, 0.6 * noise(x / 2.7, z / 2.7) + 0.4 * noise(x / 1.1 + 5, z / 1.1))
+const lumpy = (x: number, z: number) => 0.66 + 0.34 * smooth(0.2, 0.7, 0.45 * noise(x / 2.7, z / 2.7) + 0.55 * noise(x / 0.95 + 5, z / 0.95))
 /** How high the banks stand for the snow that has been cleared, m. */
 export const bankHeight = (fresh: number) => Math.min(bankMost, 1.4 * Math.max(0, fresh - graded))
 export type Bank = { s: Strip; side: number; share: Float32Array }

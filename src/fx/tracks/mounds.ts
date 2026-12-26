@@ -11,9 +11,9 @@ const lee = [0, 0.05, 0.11, 0.18, 0.3, 0.45, 0.62, 0.8, 1], ahead = [0.5, 0.85, 
 const slots = 160, verts = (lee.length + ahead.length) * lines
 /** Heaps run out to nothing, then slip just under the ground, m. It has the same tone there, so no edge shows. */
 const tuck = 0.012
-const bankAcross = [0, 0.3, 0.65, 1, 1.35, 1.75, 2.2, bankWide]
+const bankAcross = [0, 0.2, 0.4, 0.6, 0.85, 1.15, 1.5, 2, bankWide]
 /** Rows of a bank for each step its shape is worked out in, fine enough for its lumps, and how many are shaped in a frame. */
-const finer = 3, laid = 24
+const finer = 5, laid = 16
 
 /** Triangles for a sheet of rows and lines, facing up when the lines run to the right of the rows. */
 function sheet(rows: number, across: number, first: number, out: number[], stride = across) {

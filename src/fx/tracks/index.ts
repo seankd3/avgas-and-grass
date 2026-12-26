@@ -77,7 +77,8 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
   function dug(x: number, z: number, snowy: boolean) {
     let depth = 0
     for (const m of store.within(x, z, x, z)) {
-      if (m.shape !== 'strip' || m.width < 0.9 * spade || snowy !== inSnow(m.ground)) continue
+      // A spadeful is square. A ski going sideways is as wide, but never as short.
+      if (m.shape !== 'strip' || m.width < 0.9 * spade || Math.abs(m.length - spade) > 0.03 || snowy !== inSnow(m.ground)) continue
       const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading), u = dx * sin + dz * cos
       if (u >= 0 && u <= m.length && Math.abs(dx * cos - dz * sin) <= m.width / 2) depth = Math.max(depth, store.remaining(m))
     }

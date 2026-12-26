@@ -41,7 +41,6 @@ export interface Season {
   jobs: Partial<Record<Kind, number>> // delivered
   results: Record<string, number>
   earned: number
-  insured: number // repairs the hull policy paid, also counted in `spent`
   spent: Record<string, number>
 }
 export const creditLine = 5000
@@ -64,7 +63,7 @@ export function season(places: Place[], altitude: (x: number, z: number) => numb
   const last = startDay + days
   let here = c.base, crashes = 0, flown = 0, lowest = Infinity, redDays = 0
   const spent: Record<string, number> = {}, jobs: Season['jobs'] = {}
-  let earned = 0, insured = 0
+  let earned = 0
   const tried = new Set<string>()
   const now = () => c.state.minutes
   // The ledger is folded as it grows, so read each entry as it is written.
@@ -72,11 +71,10 @@ export function season(places: Place[], altitude: (x: number, z: number) => numb
     for (const e of c.events) {
       if (e.type === 'job' && e.status === 'delivered') jobs[e.job.kind] = (jobs[e.job.kind] ?? 0) + 1
       if (e.type !== 'money' || !e.amount) continue
-      if (/^Hull insurance claim/.test(e.memo)) insured += e.amount
-      else if (e.amount > 0) earned += e.amount
+      if (e.amount > 0) earned += e.amount
       else {
-        const what = /^Avgas/.test(e.memo) ? 'fuel' : /^Hank/.test(e.memo) ? 'shop' : /^Salvage/.test(e.memo) ? 'salvage'
-          : /^Hangar/.test(e.memo) ? 'hangar and insurance' : /^Wages/.test(e.memo) ? 'wages' : /note/.test(e.memo) ? 'bank note' : 'other'
+        const what = /^Avgas/.test(e.memo) ? 'fuel' : /^Hank/.test(e.memo) ? 'shop' : /^Wreck/.test(e.memo) ? 'wrecks'
+          : /^Hangar/.test(e.memo) ? 'hangar' : /^Wages/.test(e.memo) ? 'wages' : /note/.test(e.memo) ? 'bank note' : 'other'
         spent[what] = (spent[what] ?? 0) - e.amount
       }
     }
@@ -173,7 +171,7 @@ export function season(places: Place[], altitude: (x: number, z: number) => numb
     c.observe(sample(here, {}), 0)
     for (const w of squawks(c.state.plane)) {
       // Nobody flies one this broken, whoever is paying.
-      const grounded = c.state.claim?.includes(w) || w === 'damage' || Math.min(c.state.plane.prop, c.state.plane.airframe, c.state.plane.gear) < 0.4
+      const grounded = c.state.plane.rebuild?.includes(w) || w === 'damage' || Math.min(c.state.plane.prop, c.state.plane.airframe, c.state.plane.gear) < 0.4
       if (grounded || (style.careful && (w !== 'overhaul' || c.money > 0))) c.repair(w)
     }
   }
@@ -209,10 +207,10 @@ export function season(places: Place[], altitude: (x: number, z: number) => numb
   }
   const results: Season['results'] = {}
   for (const h of c.state.history) results[h.result] = (results[h.result] ?? 0) + 1
-  const owed = squawks(c.state.plane).reduce((t, w) => t + (c.state.claim?.includes(w) ? 0 : workOrder(c.state.plane, w).cost), 0)
+  const owed = squawks(c.state.plane).reduce((t, w) => t + workOrder(c.state.plane, w).cost, 0)
   for (const k in spent) spent[k] = Math.round(spent[k])
   return {
     style: style.name, seed, days, end: Math.round(c.money), owed, worth: Math.round(c.money) - owed, lowest: Math.round(lowest), redDays, broke: lowest < -creditLine,
-    crashes, flown: Math.round(flown * 10) / 10, jobs, results, earned: Math.round(earned), insured: Math.round(insured), spent,
+    crashes, flown: Math.round(flown * 10) / 10, jobs, results, earned: Math.round(earned), spent,
   }
 }

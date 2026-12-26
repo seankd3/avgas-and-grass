@@ -19,7 +19,7 @@ function summary(list: Season[]) {
     netADay: mean(ends.map((e, i) => (e - 2400) / list[i].days)), lowest: Math.min(...list.map((s) => s.lowest)),
     redDays: mean(list.map((s) => s.redDays)), owed: mean(list.map((s) => s.owed)), broke: list.filter((s) => s.broke).length + ' of ' + list.length,
     crashes: mean(list.map((s) => s.crashes * 10)) / 10, flownHours: mean(list.map((s) => s.flown)),
-    earned: mean(list.map((s) => s.earned)), insured: mean(list.map((s) => s.insured)), spent: total((s) => s.spent), jobs: total((s) => s.jobs), results: total((s) => s.results),
+    earned: mean(list.map((s) => s.earned)), spent: total((s) => s.spent), jobs: total((s) => s.jobs), results: total((s) => s.results),
   }
 }
 export async function run(read: (name: string) => Promise<Uint8Array>, seeds: number, days: number) {

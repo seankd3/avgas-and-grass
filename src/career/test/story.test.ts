@@ -15,7 +15,7 @@ const sample = (o: Partial<Sample>): Sample => ({
 })
 const said = (c: Career) => c.events.filter((e) => e.type === 'say').map((e) => (e as { text: string }).text).join(' | ')
 // What it costs to keep the doors open for a week without flying: a bonus should cover that.
-const week = 7 * (rates.hangarPerDay + rates.insurancePerDay) + rates.notePerWeek + rates.wagesPerWeek
+const week = 7 * rates.hangarPerDay + rates.notePerWeek + rates.wagesPerWeek
 const paid = (c: Career, memo: RegExp) => c.state.ledger.find((e) => memo.test(e.memo))?.amount ?? 0
 const flags = (c: Career) => c.state.story.flags
 const until = (c: Career, minutes: number) => c.advance(Math.max(0, minutes - c.state.minutes))

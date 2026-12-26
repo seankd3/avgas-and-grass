@@ -406,7 +406,7 @@ export function squawkSheet(c: CanvasRenderingContext2D, career: Career) {
   const signatureY = 664
   for (const [i, w] of due.entries()) {
     const details =
-      w === 'damage'
+      w === 'damage' && !p.rebuild?.includes(w)
         ? estimate(p.damage)
             .lines.slice(0, 3)
             .map((line) => `  ${names[line.part]}  $${line.cost.toLocaleString()}`)
@@ -422,7 +422,7 @@ export function squawkSheet(c: CanvasRenderingContext2D, career: Career) {
     }
     const o = workOrder(p, w)
     const title = w === 'damage' ? 'ACCIDENT DAMAGE' : isService(w) ? service[w].title : w.toUpperCase()
-    scrawl(c, r, `${title}  $${o.cost.toLocaleString()}  ${hours(o.hours)} hrs`, 30, (y += 38), 24, w === due[0] ? red : pencil, 460)
+    scrawl(c, r, `${title}  ${p.rebuild?.includes(w) ? 'paid' : '$' + o.cost.toLocaleString()}  ${hours(o.hours)} hrs`, 30, (y += 38), 24, w === due[0] ? red : pencil, 460)
     // Hank lists the worst of the damage under its line, and what he found on the systems.
     for (const line of details) text(c, line, 44, (y += 26), `16px ${type}`, '#555', 440)
   }

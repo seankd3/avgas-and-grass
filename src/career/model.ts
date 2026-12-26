@@ -6,7 +6,7 @@ import { callsign, cast, customers, shortCall, type CustomerId, type SpeakerId }
 import { at, dark, day as dayOf, hour, spokenTime, startMinutes } from './clock'
 import {
   balance, compact, crashDamage, delivered as freshPlane, drumDose, equipment, isService, service, giveUpAfter, landingWear, openingBalance,
-  holdMinutes, hullClaim, minimumCeilingFt, returnPay, outcomeDelta, rates, reputation, repaired, salvage, settle, standing, trust, upgrades, workOrder,
+  holdMinutes, minimumCeilingFt, returnPay, outcomeDelta, rates, reputation, repaired, settle, standing, trust, upgrades, workOrder, wreckBill,
   type Condition, type Entry, type Outcome, type Upgrade, type Work,
 } from './economy'
 import { cub, loadSheet, moveStowed, stationFor, type Station, type Stowed } from './loadsheet'
@@ -107,7 +107,6 @@ export interface CareerState {
   log: LogEntry[]
   memory: Memory[]
   plane: Condition
-  claim?: Work[] // accident repairs the hull policy still covers
   upgrades: Upgrade[]
   fuelL: number // the career's own tank gauge, used only when the flight model has no fuel
   serial: number
@@ -342,14 +341,9 @@ export class Career {
       this.timers()
     }
   }
-  // Wrecks in the last ninety days, which is as long as an underwriter remembers.
-  private get accidents() {
-    const today = dayOf(this.state.minutes)
-    return this.state.log.filter((e) => e.remarks.startsWith('ACCIDENT') && today - dayOf(e.out) < 90).length
-  }
   private overnight() {
     const today = dayOf(this.state.minutes)
-    this.charge(-(rates.hangarPerDay + rates.insurancePerDay * (1 + rates.accidentSurcharge * this.accidents)), 'Hangar rent & hull insurance')
+    this.charge(-rates.hangarPerDay, 'Hangar rent')
     if (today % 7 === 1) {
       this.charge(-rates.notePerWeek, 'First National: hangar note')
       this.charge(-rates.wagesPerWeek, 'Wages: Marge')
@@ -1045,7 +1039,7 @@ export class Career {
   private crash(s: Sample) {
     const st = this.state
     st.plane = crashDamage(st.plane)
-    this.charge(-salvage, 'Salvage and ferry after accident')
+    this.charge(-wreckBill, 'Wreck hauled home and rebuilt')
     this.events.push({ type: 'flight', what: 'crash', place: placeAt(this.places, s.x, s.z)?.id ?? null })
     this.plot.cue('crash', { place: placeAt(this.places, s.x, s.z)?.id ?? null })
     if (st.flight) {
@@ -1053,7 +1047,6 @@ export class Career {
       st.flight.last = placeAt(this.places, s.x, s.z)?.id ?? null
       this.closeLog('ACCIDENT: ' + s.crash)
     }
-    st.claim = this.accidents <= rates.claimsCovered ? [...hullClaim] : []
     this.flying = false
     this.air = 0
     for (const c of Object.values(st.cargo)) {
@@ -1091,18 +1084,14 @@ export class Career {
   repair(work: Work) {
     if (!this.atShop) return false
     const order = workOrder(this.state.plane, work)
-    if (!order.cost) return false
+    if (!order.cost && !order.hours) return false
     const memo =
       work === 'battery' && this.state.plane.wear.battery < 0.05
         ? 'battery charged on the shop charger'
         : isService(work)
           ? service[work].memo
           : work + (work === 'overhaul' ? ' (O-320 major)' : '')
-    this.charge(-order.cost, 'Hank: ' + memo)
-    if (this.state.claim?.includes(work)) {
-      this.charge(order.cost, 'Hull insurance claim: ' + work)
-      this.state.claim = this.state.claim.filter((w) => w !== work)
-    }
+    if (order.cost) this.charge(-order.cost, 'Hank: ' + memo)
     this.state.plane = repaired(this.state.plane, work)
     this.advance(order.hours * 60)
     return true

@@ -56,9 +56,6 @@ export const rates = {
   perTrip: 20, // loading, tying down and signing for it
   perKg: 0.12, // lifting it twice
   hangarPerDay: 9,
-  insurancePerDay: 15,
-  accidentSurcharge: 0.5, // on the premium, for each accident in the last ninety days
-  claimsCovered: 2, // wrecks in ninety days before the insurer stops paying
   wagesPerWeek: 210, // Marge, thirty hours at $7
   notePerWeek: 115, // the hangar's note, every Monday: about $24,000 over five years at 9.5%
   overdraftPerDay: 0.0005,
@@ -118,6 +115,7 @@ export interface Condition {
   lineWater?: number // L of free water already past the gascolator (systems.fuel.water)
   charge?: number // Wh remaining in the battery (systems.electrics.charge); undefined = full capacity
   fuel?: [number, number] // L in the left and right wing tanks (systems.fuel.{left, right})
+  rebuild?: Work[] // work on a wreck that its one bill has already paid for
 }
 // A new career's airplane. Copy its damage and wear too: the flight model changes them in place.
 export const delivered: Condition = { airframe: 0.94, gear: 0.9, tires: 0.72, prop: 0.95, smoh: 1460, sinceInspection: 71, damage: intact(), wear: healthy() }
@@ -158,6 +156,10 @@ export type Work = 'damage' | 'airframe' | 'gear' | 'tires' | 'prop' | 'overhaul
 const shop = 48 // $/h
 // Parts and labor in 1997 dollars, and how many hours Hank needs.
 export function workOrder(c: Condition, w: Work) {
+  const order = priced(c, w)
+  return c.rebuild?.includes(w) ? { ...order, cost: 0 } : order
+}
+function priced(c: Condition, w: Work) {
   switch (w) {
     case 'damage': {
       const e = estimate(c.damage)
@@ -201,6 +203,10 @@ export function workOrder(c: Condition, w: Work) {
   }
 }
 export function repaired(c: Condition, w: Work): Condition {
+  const next = mended(c, w)
+  return c.rebuild ? { ...next, rebuild: c.rebuild.filter((r) => r !== w) } : next
+}
+function mended(c: Condition, w: Work): Condition {
   switch (w) {
     case 'overhaul':
       return { ...c, smoh: 0 }
@@ -295,10 +301,9 @@ export const crashDamage = (c: Condition): Condition => ({
   airframe: Math.min(c.airframe, 0.18),
   gear: Math.min(c.gear, 0.25),
   prop: 0,
+  rebuild: ['damage', 'airframe', 'gear', 'prop'],
 })
-export const salvage = 3800 // the ferry home and the policy's deductible
-// The rest of the wreck is the insurer's, until each job is done, for a pilot who doesn't make a habit of it.
-export const hullClaim: readonly Work[] = ['damage', 'airframe', 'gear', 'prop']
+export const wreckBill = 3800 // hauling it home and putting it right, all in one
 
 export const upgrades = {
   vgs: { name: 'Vortex generators', price: 1150, note: 'Slower stall, shorter takeoff roll' },

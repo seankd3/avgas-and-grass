@@ -122,10 +122,11 @@ export const trenchLib = /* glsl */ `
   uniform vec4 trackRing[${rings.length}];
   uniform float trackCut;
   ${trackHeight}
+  // The mesh stands every two texels. Read a little blurred, or the edge of a rut comes out as saw teeth.
   vec4 trackAt(vec2 p){
     vec4 ring = trackRing[0];
     vec2 uv = (p-ring.xy)*ring.z;
-    return ring.w==0. || any(lessThan(uv,vec2(0.))) || any(greaterThan(uv,vec2(1.))) ? vec4(0.) : textureLod(trackMask,vec3(uv,0.),0.);
+    return ring.w==0. || any(lessThan(uv,vec2(0.))) || any(greaterThan(uv,vec2(1.))) ? vec4(0.) : textureLod(trackMask,vec3(uv,0.),1.6);
   }
   float trenchLift(vec2 p, float range){
     float share = trackCut*(1.-smoothstep(${trenchFade.map(glsl).join(',')},range));

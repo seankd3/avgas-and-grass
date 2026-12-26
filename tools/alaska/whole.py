@@ -232,6 +232,23 @@ def about(home, s, w, slow):
     return look_, part, SimpleNamespace(maps=dict(cover=crop(w.maps['cover'], box)))
 
 
+def shoreline(h, cell, seed):
+    """Waves and thaw keep the low northern coast on the move, so it runs in
+    smooth bays and spits, not along the cells of the map it was planed on."""
+    def work(a, b):
+        look(a, b, cell)
+        _, north = axes(cell)
+        part = h[a:b]
+        level = nd.gaussian_filter(np.clip(part, -4, 4), 130/cell, truncate=3)
+        level += .8*noise(cell, .8, seed+96, 5)*ramp(3.5, 1.5, np.abs(level))
+        low = ramp(16, 8, nd.gaussian_filter(np.clip(part, 0, 40), 130/cell, truncate=3))
+        share = ramp(240, 250, north)*ramp(3.7, 2.4, np.abs(level))*low
+        return part+(level-part)*share
+    out = banded(work, h.shape, int(400/cell))
+    zoom()
+    return out
+
+
 def thaw(world, sky, h, cell, seed):
     """Sink the lakes that melting ground ice makes on cold flats.
 
@@ -285,7 +302,7 @@ def live(world, crust, home, sheet, out, public, to):
     with np.load(out/'slow.npz') as d:
         slow = {k: d[k] for k in d.files}
     sky = weather(world.h, world.cell)
-    h, plain, sea = field.lowlands(np.load(out/'ground.npy'), cell, seed)
+    h, plain, sea = field.lowlands(shoreline(np.load(out/'ground.npy'), cell, seed), cell, seed)
     say('lowlands done')
     def top(a, b):
         look(a, b, cell)

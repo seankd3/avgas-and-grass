@@ -1,5 +1,6 @@
 import { altitude, barren, clamp, noise, random, smooth } from '../../land'
-import { brokenStone } from './fracture'
+import { layered, metamorphic, rockKind } from './bedrock'
+import { brokenStone, looks } from './fracture'
 import { block, type Sink, type Stone } from './stone'
 export { block, type Sink, type Stone } from './stone'
 
@@ -119,8 +120,9 @@ export function talus(
     let kind: Stone, size: number, count: number, chance: number
     if (below < far - 1) {
       const fan = smooth(6, 68, below)
-      kind = fan < 0.35 ? (hollow > 0.3 ? 'boulder' : 'wedge') : 'chip'
-      size = (0.3 + (1 - fan) ** 2 * (0.2 + 0.4 * rng())) * (0.8 + 0.5 * hollow)
+      // Small pieces lodge close under the wall. Large ones roll to the bottom.
+      kind = fan < 0.65 ? 'chip' : hollow > 0.3 ? 'boulder' : 'wedge'
+      size = (0.3 + fan ** 2 * (0.2 + 0.4 * rng())) * (0.8 + 0.5 * hollow)
       count = 1 + Math.floor(rng() * (4.5 - 2.5 * fan))
       chance = (0.5 - 0.36 * fan) * (0.55 + 0.9 * hollow)
     } else if (shoulder > 0.2) {
@@ -136,14 +138,18 @@ export function talus(
     }
     if (rng() > chance || barren(x, z)) return high
     const south = clamp(0.5 - gz * up * 1.9)
-    const stone = tone(x, z, south, kind === 'chip' ? 0.5 : 0.15, rng)
+    const rock = rockKind(x, z), look = looks[rock].tone
+    const [r, g, b] = tone(x, z, south, kind === 'chip' ? 0.5 : 0.15, rng)
+    const stone = [r * look[0], g * look[1], b * look[2]] as const
+    // Only bedded and cleaved rock comes away in slabs.
+    const splits = rock === layered || rock === metamorphic
     const angle = strike(x, z) + (rng() - 0.5) * 0.5
     let px = x, pz = z
     for (let k = 0; k < count; k++) {
       const s = k ? size * (0.28 + 0.48 * rng()) / Math.sqrt(k) : size
       if (k > 0 && (barren(px, pz) || (allowed && !allowed(px, pz)))) break
       const fragment = k ? (s > 0.8 ? 'slab' : 'chip') : kind
-      if (fragment === 'slab'
+      if (splits && fragment === 'slab'
         ? block(out, rng, px, pz, altitude, fragment, s, angle + (rng() - 0.5) * 0.35, stone)
         : brokenStone(out, rng, px, pz, s / 2)) blocks++
       // Leave daylight between neighbours, downhill of the first.

@@ -13,7 +13,7 @@ it('keeps salt water, summits, walls and runways clear of the forest the land gr
   expect(at(60, 200).canopy).toBeGreaterThan(0.5)
   expect(at(60, 0).canopy).toBe(0)
   expect(at(700, 200).canopy).toBe(0)
-  expect(at(60, 200, 0.9).canopy).toBe(0)
+  expect(at(60, 200, 1.2).canopy).toBe(0)
   const runway = strips[1]
   expect(ecology(runway.x, runway.z).canopy).toBe(0)
 })

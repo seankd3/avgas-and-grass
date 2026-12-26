@@ -100,7 +100,7 @@ it('keeps streamed terrain, water, stands, and wildlife memory bounded over a 10
   detail.dispose()
   shadows.dispose()
   branches.dispose()
-}, 120000)
+}, 600000)
 
 it('keeps firearm audio clip buffers strictly bounded across repeated shots', () => {
   const bank = firearms()

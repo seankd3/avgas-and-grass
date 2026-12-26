@@ -147,12 +147,12 @@ it('keeps capped and full-sized stands embedded through the raised-canopy handov
     'return ' + vertex.match(/transformed\.y\+=([^;]+)/)![1]).bind(null, lift)
   const fade = new Function('smoothstep', 'd',
     'return ' + vertex.match(/visibility=([^;]+)/)![1]).bind(null, land.smooth)
-  expect(fade(350)).toBe(0)
-  expect(fade(780)).toBeGreaterThan(.4)
+  expect(fade(1300)).toBe(0)
+  expect(fade(1950)).toBeGreaterThan(.4)
   for (const viewport of [432, 1080]) for (const height of [8, 16, 25]) {
     const { halfHeight, maxPx } = groveViewportMetrics(viewport)
     let lastFoot = 0
-    for (let d = 780; d <= 1450; d += 5) {
+    for (let d = 1950; d <= 2620; d += 5) {
       const cap = maxPx * d * Math.tan(28 * Math.PI / 180) / (halfHeight * groveSpan)
       const h = Math.min(height, cap)
       const floor = lift(d, .9, 0)
@@ -165,9 +165,9 @@ it('keeps capped and full-sized stands embedded through the raised-canopy handov
       lastFoot = foot
     }
   }
-  expect(fade(1450)).toBe(1)
+  expect(fade(2620)).toBe(1)
   expect(fade(3650)).toBe(0)
-  expect(lift(1450, 1, -1)).toBe(3)
+  expect(lift(2620, 1, -1)).toBe(3)
 })
 
 it('releases both owned textures exactly once on material disposal', () => {

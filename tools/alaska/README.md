@@ -51,6 +51,11 @@ seat gets a full street plan, and the one that houses the most people wins.
 Bigger towns add streets until everyone has a roof or the good ground runs out.
 Bogs, roads, runways and wreck sites are left alone.
 
+A port then gets a runway on level, dry ground, with a road to the nearest street.
+Shorter and one-way fields are tried when a long one will not fit. A town with no
+such ground goes without. `towns.mjs` adds the road to `ways.bin`, so to run it
+again, first put back the `ways.bin` that `field.py` wrote.
+
 Plans, cleared ground and walls ship in `towns.bin`. The game raises the houses
 in a worker as someone comes within about 5 km. `field.py` empties the file, so
 always run `towns.mjs` after it. `--maps folder` draws each street.

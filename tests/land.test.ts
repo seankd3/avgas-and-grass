@@ -20,8 +20,11 @@ const n = surveyWidth
 const at = (x: number, z: number) => Math.round((z + surveyLimit) / surveyStep) * n + Math.round((x + surveyLimit) / surveyStep)
 
 it('gives every field the stories know a level bed on ground that suits it', () => {
-  expect(strips.map(s => s.name)).toEqual(['Spruce Creek', 'Otter Bar', 'Tamarack', 'Copper Jack', 'Loon Lake',
+  const ports = strips.slice(10)
+  expect(strips.slice(0, 10).map(s => s.name)).toEqual(['Spruce Creek', 'Otter Bar', 'Tamarack', 'Copper Jack', 'Loon Lake',
     'Split Tail', 'Blue Tongue', 'Needle Pass', 'Cape Seal', 'Last Light'])
+  // Towns bring fields of their own.
+  for (const s of ports) expect(data.towns.some(t => t.name === s.name), s.name).toBe(true)
   expect(strips[0]).toMatchObject({ x: 0, z: -190, heading: 0 })
   const places = placesFrom(strips)
   for (const [i, s] of strips.entries()) {

@@ -248,7 +248,7 @@ def thaw(world, sky, h, cell, seed):
     icy = np.clip(icy*(.75+.35*noise(pitch, 9, seed+70, 2)), 0, 1)*(low > .8)
     # Wide lakes need centuries of open ground, so they are grown on a coarser grid.
     m = 5
-    whole = ground.thaw_lakes(block(low, None, m).astype('f8'), block(icy, None, m).astype('f8'), pitch*m, 70, 9) > 0
+    whole = ground.thaw_lakes(block(low, None, m).astype('f8'), block(icy, None, m).astype('f8'), pitch*m, 40, 9) > 0
     wide = drape(whole.astype('f'), pitch, 1)+.2*noise(pitch, .9, seed+81, 4) > .5
     small = ground.thaw_lakes(low.astype('f8'), (icy*.8).astype('f8'), pitch, 26, 11) > 0
     wet = (wide & (icy > .04)) | (small & ~nd.binary_dilation(wide, iterations=3))

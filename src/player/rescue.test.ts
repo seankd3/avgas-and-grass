@@ -35,7 +35,7 @@ function land(fresh: number, soak = 0) {
   Object.assign(tracks.exposure, { fresh, soak, frozen: false, blowX: 0, blowZ: 0, crust: 0, damp: 0, glaze: 0 })
   return tracks
 }
-function parked(tracks: Tracks, baggage = 0, at = start, heading = field.heading) {
+function parked(tracks: Tracks, baggage = 0, at: { x: number; z: number } = start, heading = field.heading) {
   const p = new Plane(), root = new T.Group()
   p.setLoad({ baggage })
   p.place(at.x, at.z, heading)

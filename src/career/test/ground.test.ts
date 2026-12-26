@@ -64,7 +64,7 @@ it('reads the real strips after a storm, a thaw and a freeze, and rain', () => {
     const tracks = createTracks(undefined, () => baseline)
     tracks.exposure.advance(10000, () => still)
     for (const [hours, air] of spells) tracks.exposure.advance(tracks.exposure.minutes + hours * 60, () => ({ ...still, ...air }))
-    return (name: string) => describe(named(name), survey(named(name), tracks.at))
+    return (name: string) => describe(named(name), survey(named(name), (x, z, reach) => tracks.at(x, z, true, reach)))
   }
   const calm = after()
   expect(calm('Spruce Creek').state).toBe('firm')
@@ -90,7 +90,7 @@ it('finds ruts beside the middle of the strip once they have frozen', () => {
   tracks.store.add(side.x, side.z, Math.PI - p.heading, 4, { width: 0.28, depth: 0.06, ground: 'grass' }, 'strip')
   tracks.store.add(side.x, side.z, -p.heading, 4, { width: 0.28, depth: 0.06, ground: 'grass' }, 'strip')
   expect(tracks.at(p.x, p.z).rut).toBe(0)
-  expect(describe(p, survey(p, tracks.at)).state).toBe('ruts')
+  expect(describe(p, survey(p, (x, z, reach) => tracks.at(x, z, true, reach))).state).toBe('ruts')
 })
 
 const fair = { ...sampleFront(1997, at(3, 13), 0, 0, 0), windX: 0, windZ: 0, gusts: 0, visibilityM: 12000, ceilingM: 2500, temperatureC: 8, rain: 0, snow: 0, cover: 0.2, icingRisk: 0, trend: 'steady' as const }

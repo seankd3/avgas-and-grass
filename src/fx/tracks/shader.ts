@@ -105,7 +105,7 @@ export const fragmentShader = /* glsl */ `
     float rim = vLook.x, snow = vLook.y, tone = vLook.z;
     ${stamp}
     // The lugs of a tyre bite into soft soil, and the soil between them stands a little proud.
-    if(vLook.w>0. && texel<.05) pressed *= 1.-.14*smoothstep(-.35,.35,sin((u+.6*abs(v))*50.));
+    if(vLook.w>0. && depth>.012 && texel<.05) pressed *= 1.-.14*smoothstep(-.35,.35,sin((u+.6*abs(v))*50.));
     mark = vec4(pressed,raised,packed,darker);
   }
 `

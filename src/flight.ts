@@ -941,7 +941,7 @@ export class Plane {
       // `cap` is what this tyre gives now, `most` what the ground holds in that direction alone:
       // ploughing through soft ground is drag on top of grip, not part of it.
       // A wheel that turns freely hands what it ploughs through to its axle. Only the brakes hold it at the ground.
-      const met = plough ? add(at, scale(n, (s.radius * (plough + sinking * load)) / (drag + braking))) : at
+      const met = plough && !ski ? add(at, scale(n, (s.radius * (plough + sinking * load)) / (drag + braking))) : at
       const row = (at: V3, dir: V3, cap: number, most: number): Row => ({ at, dir, cap: cap * dt, most: most * dt, mass: effective(at, dir), sum: 0 })
       const building = Math.min(1, Math.abs(slip) / s.slip) || 1 // of the way to its peak
       tyres.push([row(met, along, drag + braking, drag + adhesion), row(at, across, side + frozen, side / building + frozen)])

@@ -1,5 +1,6 @@
 import survey from './survey.json'
 import type { Town } from './clearings'
+import { pave } from './ways'
 
 // The land comes from tools/alaska. All of it is stored at 10 m in squares of
 // 8.8 km, and once more at 200 m in a single chart. The game holds five by five
@@ -55,6 +56,8 @@ export class Region {
   shore = new Int16Array(covers)
   glacier = new Uint8Array(covers)
   habitat: Uint8Array
+  /** Side and distance of the nearest road or trail, then the width of its bed. */
+  ways?: Uint8Array
   /** River gravel, then snow. Only the ground's colour needs them. */
   surface?: Uint8Array
   constructor(readonly row = 0, readonly col = 0, need: Need = 'all') {
@@ -182,6 +185,20 @@ export class Region {
     this.indexWater()
     return this
   }
+
+  /** Lay the roads: those about home, and those that settlements further out have made. */
+  lay(home: Uint8Array) {
+    const ways = this.ways = new Uint8Array(2 * covers).fill(255, 0, covers)
+    const right = (this.left + limit) / broad, down = (this.top + limit) / broad
+    const from = Math.max(0, -right), to = Math.min(wide, wide - right)
+    for (let z = Math.max(0, -down); from < to && z < Math.min(wide, wide - down); z++)
+      for (const plane of [0, covers]) {
+        const i = plane + (z + down) * wide + right
+        ways.set(home.subarray(i + from, i + to), plane + z * wide + from)
+      }
+    pave(ways, wide, broad, this.left, this.top, survey.roads)
+    return this
+  }
 }
 
 /** The whole map at 200 m: ground, lakes, forest and ice. */
@@ -210,8 +227,7 @@ export class Chart {
 export let region: Region | undefined
 export let homeRegion: Region | undefined
 export let chart: Chart | undefined
-/** Side and distance of the nearest road or trail about home, then the width of its bed. */
-export let ways: Uint8Array | undefined
+let homeWays: Uint8Array
 /** Towns, with every lot, walk and wall in place. */
 export let towns: readonly Town[] = []
 
@@ -236,7 +252,7 @@ export async function loadRegion(read: Read, surface = false, chartOnly = false,
   const [map, roads, places, data] = await Promise.all([
     read('chart'), chartOnly ? undefined : read('ways'), chartOnly ? undefined : read('towns'),
     new Region(row, col, need).fill(read)])
-  ways = roads
+  if (roads) data.lay(homeWays = roads)
   if (places) towns = JSON.parse(new TextDecoder().decode(places))
   chart = new Chart(map)
   region = data
@@ -248,7 +264,7 @@ export async function loadRegion(read: Read, surface = false, chartOnly = false,
 export async function moveRegion(read: Read, row: number, col: number, rest = false) {
   const old = region!, need = old.surface ? 'surface' : 'all'
   if (old.row === row && old.col === col) return
-  region = homeRegion?.row === row && homeRegion.col === col ? homeRegion : await new Region(row, col, need).fill(read, old, rest)
+  region = homeRegion?.row === row && homeRegion.col === col ? homeRegion : (await new Region(row, col, need).fill(read, old, rest)).lay(homeWays)
 }
 
 /**
@@ -258,9 +274,9 @@ export async function moveRegion(read: Read, row: number, col: number, rest = fa
  * nothing and only the distance counts.
  */
 export function wayGap(x: number, z: number) {
-  const data = ways
-  if (!data || Math.abs(x) >= limit || Math.abs(z) >= limit) return Infinity
-  const u = (x + limit) / broad, v = (z + limit) / broad
+  const land = landAt(x, z), data = land?.ways
+  if (!data) return Infinity
+  const u = (x - land.left) / broad, v = (z - land.top) / broad
   const a = Math.min(wide - 2, Math.floor(u)), b = Math.min(wide - 2, Math.floor(v))
   const i = b * wide + a, f = u - a, g = v - b
   const near = [data[i], data[i + 1], data[i + wide], data[i + wide + 1]]

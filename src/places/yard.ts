@@ -26,7 +26,7 @@ export class Yard {
   /** Where someone stands to open each door. */
   readonly doors: { x: number; z: number }[] = []
   constructor(
-    readonly s: Pick<Strip, 'x' | 'y' | 'z' | 'cos' | 'sin' | 'type' | 'width' | 'length'>,
+    readonly s: Pick<Strip, 'x' | 'y' | 'z' | 'cos' | 'sin' | 'type' | 'width' | 'length'> & { outlying?: boolean },
     readonly obstacles: Obstacle[],
   ) {}
 

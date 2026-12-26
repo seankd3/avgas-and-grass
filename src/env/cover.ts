@@ -1,22 +1,17 @@
 import { townGap } from '../clearings'
-import { surveyLimit } from '../land'
-import { coverWidth as side, towns, ways, type Region } from '../worldsim'
+import { coverWidth as side, towns, type Region } from '../worldsim'
 
 // 20 m texels centred on nodes. Three layers of four bytes: water, ground
 // cover, and roads.
 const count = side * side, broad = 20
 
-/** Side of the nearest road, then half its width. Roads are only known about home. */
-function wayBytes({ left, top }: Region) {
+/** Side of the nearest road, then half its width. */
+function wayBytes(ways: Uint8Array) {
   const bytes = new Uint8Array(4 * count).fill(255)
-  if (!ways) return bytes
-  const across = (left + surveyLimit) / broad, down = (top + surveyLimit) / broad
-  for (let j = Math.max(0, -down); j < Math.min(side, side - down); j++)
-    for (let i = Math.max(0, -across); i < Math.min(side, side - across); i++) {
-      const o = 4 * (j * side + i), k = (j + down) * side + i + across
-      bytes[o] = ways[k]
-      bytes[o + 1] = ways[count + k]
-    }
+  for (let i = 0; i < count; i++) {
+    bytes[4 * i] = ways[i]
+    bytes[4 * i + 1] = ways[count + i]
+  }
   return bytes
 }
 
@@ -51,6 +46,6 @@ export function coverBytes(land: Region) {
   const all = new Uint8Array(12 * count)
   all.set(hydroBytes)
   all.set(surfaceBytes, 4 * count)
-  all.set(wayBytes(land), 8 * count)
+  all.set(wayBytes(land.ways!), 8 * count)
   return all
 }

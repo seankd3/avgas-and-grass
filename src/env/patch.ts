@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { ecology, hardwoods } from './ecology'
 import { cliffFace, cliffTile } from './alpine/cliff'
-import { altitude, apron, bank, ice, strips } from '../land'
+import { altitude, apron, bank, ice, stripsBy } from '../land'
 
 // A fixed sample lattice keeps the edges coincident at every other vertex.
 // The duplicated outer ring hangs below the next LOD to hide the T-junctions.
@@ -68,7 +68,7 @@ export function patch(x: number, z: number, size: number) {
   // coordinates so the fragment shader doesn't loop over the entire gazetteer.
   const s =
     size <= 1024 &&
-    strips.find((s) => {
+    stripsBy(x + size / 2, z + size / 2).find((s) => {
       if (s.staked) return false
       const halfX = Math.abs(s.cos) * (s.width / 2) + Math.abs(s.sin) * (s.length / 2) + 80
       const halfZ = Math.abs(s.sin) * (s.width / 2) + Math.abs(s.cos) * (s.length / 2) + 80

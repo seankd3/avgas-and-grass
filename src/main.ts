@@ -8,7 +8,7 @@ import { fsrUpscale } from './render/post/fsr'
 import type { PostQuality } from './render/post'
 import { createFrameClock, createGpuTimer, createPerfTelemetry } from './render/telemetry'
 import { Plane, heelBrakes, neutral, step, kt, ft, rad, type Controls, type Load } from './flight'
-import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, worldBounds, worldReady } from './land'
+import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, stripsBy, worldBounds, worldReady } from './land'
 import { createNavigation } from './nav'
 import { createEffects } from './fx'
 import { createTracks } from './fx/tracks'
@@ -1603,7 +1603,7 @@ function steerLock(dx: number, dy: number) {
 // For a runway, the lock takes its far end: looking down the centerline toward where you'll stop.
 function landmarks() {
   const spots: T.Vector3[] = []
-  for (const s of strips) {
+  for (const s of stripsBy(camera.position.x, camera.position.z)) {
     const half = s.length / 2
     const dx = Math.sin((s as { heading?: number }).heading ?? 0),
       dz = -Math.cos((s as { heading?: number }).heading ?? 0)

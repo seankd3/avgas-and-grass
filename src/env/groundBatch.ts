@@ -9,7 +9,7 @@ import {
   random,
   smooth,
   stripDistance,
-  strips,
+  stripsBy,
 } from '../land'
 import { trailGap } from '../wildlife/trails'
 import { clearFootprint } from './alpine/footprint'
@@ -72,7 +72,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     uv: number[] = [],
     indices: number[] = []
   const color = new T.Color()
-  const pads = strips.filter(
+  const pads = stripsBy(left, top).filter(
     (s) =>
       !s.staked &&
       Math.abs(s.x - left - size / 2) < size / 2 + 430 &&

@@ -1,5 +1,5 @@
 import survey from '../../survey.json'
-import { altitude, apron, bank, clamp, ice, smooth, strips } from '../../land'
+import { altitude, apron, bank, clamp, ice, smooth, stripsBy } from '../../land'
 import { townGap } from '../../clearings'
 import { ecology, hasFreshwater, runoff, signedInland, wayGap } from '../../worldsim'
 import type { Ground, Site } from './erode'
@@ -18,7 +18,7 @@ function free(x: number, z: number, grow: number) {
     for (let v = -grow; f && v <= grow; v += Math.min(grow, 8))
       for (let u = -grow; u <= grow; u += Math.min(grow, 8)) if (signedInland(x + u, z + v) > 0) return 0
   }
-  for (const s of strips) {
+  for (const s of stripsBy(x, z)) {
     const dx = x - s.x, dz = z - s.z
     if (Math.abs(dx) > 900 || Math.abs(dz) > 900) continue
     // Cabins, pads and fuel stand within 75 m of the centre line.

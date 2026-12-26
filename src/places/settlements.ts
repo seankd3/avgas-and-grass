@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { altitude, localPoint, random, strips } from '../land'
+import { altitude, localPoint, random, stripsBy, type Strip } from '../land'
 import { inland } from '../worldsim'
 import type { Obstacle } from '../world'
 import { cabin, drums, leanTo, sign, type Flue } from './buildings'
@@ -320,7 +320,7 @@ const supplyShelters: Record<string, [number, number, 'wood' | 'fuel'][]> = {
 
 export function supplies(shell: Yard, near: Yard) {
   const type = shell.s.type
-  for (const [x, z, load] of supplyShelters[type] ?? []) leanTo(shell, near, x, z, load)
+  for (const [x, z, load] of supplyShelters[shell.s.outlying ? 'port' : type] ?? []) leanTo(shell, near, x, z, load)
   if (type === 'glacier') fuelLoad(near, -66, 0, true, ground(shell, -66, 0))
   if (type === 'outpost' || type === 'beach' || type === 'sandbar')
     jetty(shell, near, type === 'sandbar' ? -1 : 1)
@@ -328,24 +328,24 @@ export function supplies(shell: Yard, near: Yard) {
 
 // Single authoritative footprint reserve for every outlying supply cache and dock,
 // derived directly from supplies() so terrain props and riverbank turf never drift.
-let supplyBoxes: Obstacle[] | undefined
-function cachedSupplyBoxes(): readonly Obstacle[] {
-  if (!supplyBoxes) {
+const supplyBoxes = new Map<Strip, readonly Obstacle[]>()
+function boxesOf(s: Strip) {
+  let boxes = supplyBoxes.get(s)
+  if (!boxes) {
     const out: Obstacle[] = []
-    for (const s of strips) {
-      const shell = new Yard(s, out)
-      const near = new Yard(s, out)
-      supplies(shell, near)
-    }
-    supplyBoxes = out
+    supplies(new Yard(s, out), new Yard(s, out))
+    supplyBoxes.set(s, boxes = out)
   }
-  return supplyBoxes
+  return boxes
 }
 
 export function nearSupply(x: number, z: number, radius = 0): boolean {
   const pad = radius + 0.5
-  for (const o of cachedSupplyBoxes()) {
-    if (Math.abs(x - o.x) < o.w / 2 + pad && Math.abs(z - o.z) < o.d / 2 + pad) return true
+  for (const s of stripsBy(x, z)) {
+    // The longest jetty ends 250 m from the middle of its strip.
+    if (Math.abs(x - s.x) > 400 + radius || Math.abs(z - s.z) > 400 + radius) continue
+    for (const o of boxesOf(s))
+      if (Math.abs(x - o.x) < o.w / 2 + pad && Math.abs(z - o.z) < o.d / 2 + pad) return true
   }
   return false
 }

@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { apron, bank, barren, ecology, noise, random, stripDistance, strips } from '../../land'
+import { apron, bank, barren, ecology, noise, random, stripDistance, stripsBy } from '../../land'
 import { nearSupply } from '../../places/settlements'
 import { hasFreshwater } from '../../worldsim'
 import { trailGap } from '../../wildlife/trails'
@@ -134,7 +134,7 @@ export function groundPlots(
       // Half a plot diagonal + half the longest log + the moss fringe.
       const nearby = inner && limbs.filter((l) => (l.x - u * 8 - 4) ** 2 + (l.z - v * 8 - 4) ** 2 < 11 ** 2)
       const rng = random(Math.imul(u, 23849) ^ Math.imul(v, 513943) ^ (inner ? 7483 : 0))
-      const pads = strips.filter((s) => stripDistance(s, u * 8 + 4, v * 8 + 4) < 66)
+      const pads = stripsBy(u * 8, v * 8).filter((s) => stripDistance(s, u * 8 + 4, v * 8 + 4) < 66)
       const freshwater = hasFreshwater(u * 8 - 4, v * 8 - 4, 16)
       function clear(x: number, z: number) {
         return apron(x, z) >= 3 && !barren(x, z) && trailGap(x, z) > 0.12 && (!freshwater || dryPlant(x, z)) &&

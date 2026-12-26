@@ -1,7 +1,7 @@
 import { townGap } from '../src/clearings'
 import { expect, it } from 'vitest'
 import { altitude, bank, barren, falls, ice, localPoint, strips, surveyLimit, worldBounds } from '../src/land'
-import { ecology, farHeight, freshwaterKind, inland, region, Region, runoff, signedInland, wayGap, coverWidth, surveyStep, surveyWidth, towns, ways } from '../src/worldsim'
+import { ecology, farHeight, freshwaterKind, inland, region, Region, runoff, signedInland, wayGap, coverWidth, surveyStep, surveyWidth, towns } from '../src/worldsim'
 import { placesFrom } from '../src/career/places'
 import { awayLayout, homeLayout } from '../src/career/office'
 import { createTerrainFields } from '../src/env/fields'
@@ -197,7 +197,7 @@ it('hands the terrain its plants, gravel, snow and ice without shifting them', (
   expect(Math.min(...peak.slice(0, 7))).toBeGreaterThan(60)
   // The roads lie in the third, as the game reads them from the survey.
   const w = bytes.subarray(2 * layer), n = coverWidth * coverWidth
-  for (let i = 0; i < n; i += 97) if (w[4 * i] !== ways![i] || w[4 * i + 1] !== ways![n + i]) throw Error(`Misplaced road at ${i}`)
+  for (let i = 0; i < n; i += 97) if (w[4 * i] !== data.ways![i] || w[4 * i + 1] !== data.ways![n + i]) throw Error(`Misplaced road at ${i}`)
   dispose()
   expect(disposed).toBe(2)
 })

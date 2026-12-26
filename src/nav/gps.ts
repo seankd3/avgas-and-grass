@@ -2,7 +2,7 @@ import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { canvas, texture } from '../cockpit/materials'
 import { kt } from '../flight'
-import { clamp, random, strips } from '../land'
+import { clamp, outposts, random, strips } from '../land'
 import { bake, box, group, mesh, rod, sphere } from '../shapes'
 import { chart, chartGrid } from './chart'
 import { angle, course, crossTrack, eteMinutes, formatEte, headingDeg, margin, nearestStrips, top, nm, type Field, type Point } from './course'
@@ -40,7 +40,7 @@ function movingMap(c: CanvasRenderingContext2D, p: Fix, target: Field, miles: nu
   c.lineTo((target.x - p.x) * zoom, (target.z - p.z) * zoom)
   c.stroke()
   c.setLineDash([])
-  for (const field of strips) {
+  for (const field of [...strips, ...outposts]) {
     const x = (field.x - p.x) * zoom, y = (field.z - p.z) * zoom
     c.save()
     c.translate(x, y)
@@ -105,7 +105,7 @@ const surfaces = { gravel: 'GRVL', grass: 'GRAS', rock: 'ROCK', sand: 'SAND', ic
 
 function nearest(c: CanvasRenderingContext2D, p: Point) {
   c.save()
-  for (const [i, { field, bearing, distance }] of nearestStrips(p, strips).entries()) {
+  for (const [i, { field, bearing, distance }] of nearestStrips(p, [...strips, ...outposts]).entries()) {
     const y = 54 + i * 66
     if (i) c.fillRect(8, y, w - 16, 2)
     c.textAlign = 'left'

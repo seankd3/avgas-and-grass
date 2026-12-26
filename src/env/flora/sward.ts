@@ -1,6 +1,6 @@
 import { seat } from '../close/seat'
 import * as T from 'three'
-import { surveyAltitude as altitude, apron, bank, barren, ecology, noise, random, smooth, stripDistance, strips } from '../../land'
+import { surveyAltitude as altitude, apron, bank, barren, ecology, noise, random, smooth, stripDistance, strips, stripsBy } from '../../land'
 import { nearSupply } from '../../places/settlements'
 import { plotCache } from '../../render/plots'
 import { temporalSurface } from '../../render/post/surface'
@@ -152,7 +152,7 @@ function plot(i: number, j: number, { coarse, columns, rows, broad }: typeof clo
       const cx = x + 1, cz = z + 1
       if (apron(cx, cz) < 3 || bank(cx, cz) < 6 || barren(cx, cz) || freshwaterKind(cx, cz) ||
           nearSupply(cx, cz, 2) || nearPier(cx, cz, 2) ||
-          strips.some(s => stripDistance(s, cx, cz) < (s.surface === 'sand' ? 55 : 2))) continue
+          stripsBy(cx, cz).some(s => stripDistance(s, cx, cz) < (s.surface === 'sand' ? 55 : 2))) continue
       const a = altitude(x, z), b = altitude(x + 2, z), c = altitude(x, z + 2), d = altitude(x + 2, z + 2)
       if (Math.min(a,b,c,d) < 1.3 || Math.max(a,b,c,d) > 480 || Math.max(a,b,c,d) - Math.min(a,b,c,d) > 1.1) continue
       const site = ecology(cx, cz)

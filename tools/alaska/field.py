@@ -683,7 +683,7 @@ def write(world, near, s, w, public, sheet, wanted, broad):
     sheet.write_text(json.dumps(dict(
         map=dict(cols=cols, rows=rows, cell=world.cell, west=round(-home_east), north=round(home_north-HEIGHT)),
         tiles=[f'{j}_{k}' for j, k in wanted],
-        strips=strips, falls=s['falls'], sites=sites(near, s, w), bridges=[place(b) for b in s['bridges']], places=settled), indent=1)+'\n')
+        strips=strips, outposts=[], roads=[], falls=s['falls'], sites=sites(near, s, w), bridges=[place(b) for b in s['bridges']], places=settled), indent=1)+'\n')
     (sheet.parent/'ways.json').write_text(json.dumps(trails, separators=(',', ':'))+'\n')
 
 

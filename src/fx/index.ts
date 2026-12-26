@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { anchors } from '../airframe/lights'
 import type { Plane } from '../flight'
-import { altitude, clamp, random, runway, smooth, stripDistance, strips } from '../land'
+import { altitude, clamp, random, runway, smooth, stripDistance, stripsBy } from '../land'
 import { sampleSurface } from '../surface'
 import { contact as waterContact } from '../wilderness/water'
 import type { Atmosphere } from '../weather/atmosphere'
@@ -183,7 +183,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     let nearby = strip
     if (wet <= 0.18 || air.temp <= 0) nearby = undefined
     else if (!nearby) {
-      for (const s of strips) {
+      for (const s of stripsBy(root.position.x, root.position.z)) {
         if (stripDistance(s, root.position.x, root.position.z) < 320) {
           nearby = s
           break

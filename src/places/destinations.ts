@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { strips, type Strip } from '../land'
+import { outposts, strips, type Strip } from '../land'
 import { group } from '../shapes'
 import { worthDrawing } from '../render/detail'
 import type { Obstacle } from '../world'
@@ -314,7 +314,7 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
       if (details.visible) smoke?.(t, dx, dz)
     }
   }
-  const sites = strips.map(site)
+  const sites = [...strips, ...outposts].map(site)
   function update(camera: T.Vector3) {
     updateLights()
     const t = performance.now() * 0.001

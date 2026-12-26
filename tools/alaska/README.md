@@ -15,7 +15,7 @@ warm, how wet, how strong the rock.
 | Life | `life.py` | Nine plant kinds compete, spread seed and burn for a thousand years. |
 | People | `people.py` | Camps settle where a living exists. Roads, trails and airstrips follow. |
 | Roads | `ways.py` | Roads, trails and bridges take the easiest ground between the fields near home. |
-| Towns | `towns.ts` | Each settlement near home finds its harbour or creek and grows streets, lots and boardwalks. |
+| Towns | `towns.ts` | Each settlement finds its harbour or creek and grows streets, lots, boardwalks and an airstrip. |
 | Names | `names.py` | Each place is named for something true about it. |
 
 The steps feed one another. Mountains steer the storms, storms feed the rivers
@@ -23,12 +23,23 @@ and glaciers, erosion unloads the crust and the crust rises in reply.
 
 ## Four scales
 
-| Scale | Where | What it adds |
+| Scale | File | What it adds |
 | --- | --- | --- |
-| 800 m to 200 m | `bake.py`, the whole map | Plates, ranges, big rivers, ice sheets, coasts, islands, forests |
-| 100 m to 10 m | `close.py`, 44 km around home | Ravines, cliffs, cirques, hanging valleys, tarns |
-| 10 m to the game | `field.py` | Runways, river beds, bars, waterfalls, plants |
+| 800 m to 200 m | `bake.py` | Plates, ranges, big rivers, ice sheets, coasts, islands, forests |
+| 100 m to 10 m | `whole.py` | Ravines, cliffs, cirques, hanging valleys, tarns, thaw lakes |
+| 10 m to the game | `whole.py`, with `field.py` | River beds, bars, plants, and about home the runways and waterfalls |
 | 25 cm | `src/env/close`, in the game | Joints, rubble, rills, tussocks, cobbles |
+
+`close.py` and `field.py` first settle the 54 km around home, where the fields
+the stories know are placed. `whole.py` then grows all 208 by 304 km to 10 m in
+one piece, 632 million cells, so no river or ridge meets a seam. Home keeps its
+shape and the land around settles against it. `bands.py` spreads the work over
+processes that share memory.
+
+Before that it mends two faults of the 200 m map. Rivers on a grid run in eight
+directions, so everything is drawn over by a few hundred metres to bend them.
+And the Arctic coast is planed flat, as higher seas have done, so that melting
+ground ice can make its lakes.
 
 The last scale cannot be stored. The square around home alone would be 31
 billion points. The game works it out as the player approaches, on the real
@@ -45,20 +56,21 @@ that would cost too much to reach stays fly-in only.
 
 ## Towns
 
-The whole map only knows a town to within 200 m, so `towns.ts` settles it again on
+The whole map only knows a town to within 200 m, so `towns.ts` settles each again on
 the fine ground. A port tries every stretch of level shore within 6.5 km. Each
 seat gets a full street plan, and the one that houses the most people wins.
 Bigger towns add streets until everyone has a roof or the good ground runs out.
 Bogs, roads, runways and wreck sites are left alone.
 
-A port then gets a runway on level, dry ground, with a road to the nearest street.
-Shorter and one-way fields are tried when a long one will not fit. A town with no
-such ground goes without. `towns.mjs` adds the road to `ways.bin`, so to run it
-again, first put back the `ways.bin` that `field.py` wrote.
+Every port, and every settlement beyond home, then gets a runway on level, dry
+ground, with a road to the nearest street. Shorter and one-way fields are tried
+when a long one will not fit. A place with no such ground goes without. Fields
+near home join `strips` in `survey.json`, which the career and the paper chart
+read. Those further out are `outposts`, and their roads are listed under `roads`.
 
 Plans, cleared ground and walls ship in `towns.bin`. The game raises the houses
-in a worker as someone comes within about 5 km. `field.py` empties the file, so
-always run `towns.mjs` after it. `--maps folder` draws each street.
+in a worker as someone comes within about 5 km. `field.py` and `whole.py` empty
+the file, so always run `towns.mjs` after them. `--maps folder` draws each street.
 
 ## Run it
 
@@ -67,13 +79,16 @@ pip install numpy scipy numba torch pillow
 python tools/alaska/bake.py --out artifacts/alaska/run --seed 7
 python tools/alaska/close.py artifacts/alaska/run/today.pkl artifacts/alaska/run/near.pkl --at EAST NORTH
 python tools/alaska/field.py artifacts/alaska/run/today.pkl artifacts/alaska/run/near.pkl
+python tools/alaska/whole.py artifacts/alaska/run/today.pkl artifacts/alaska/run/near.pkl src/survey.json artifacts/alaska/run/whole
 node tools/alaska/towns.mjs
+node tools/wildlife/trails.mjs
 ```
 
-On eight cores the whole map takes about ten minutes, the close-up about
-fifteen and the hand-over about five. None of it needs a graphics card. Each
-stage of the map is saved, so `--start ice1` or `--start today` picks up from
-there. EAST and NORTH are kilometres from the south-west corner.
+On eight cores the 200 m map takes about twenty minutes, the close-up about
+fifteen, the hand-over about five and the whole map some four hours. It needs 50
+GB of memory for that and no graphics card. Each stage is saved, so `--start ice1`
+or `--start today` picks up from there, and `whole.py` goes on from the last file
+in its folder. EAST and NORTH are kilometres from the south-west corner.
 
 `field.py` writes `public/worldsim` and `src/survey.json`. Keep the two
 together. Home always lies at the origin of the game. The other nine fields go
@@ -89,10 +104,9 @@ a cockpit).
 
 | File | Holds |
 | --- | --- |
-| `0-0.bin` to `4-4.bin` | 8.8 km squares. At 10 m: height of ground or water in decimetres, low and high byte, differenced along rows, then water. At 20 m: runoff, glacier, distance to the sea (two bytes) and nine planes of plants |
-| `surface.bin` | At 20 m, gravel and snow, for the ground's colour |
-| `ways.bin` | At 20 m, side and distance of the nearest road, and the width of its bed |
-| `towns.bin` | Towns near home: streets, lots, houses, walks, fences and what is solid, as JSON |
+| `ROW_COL.bin` | 8.8 km squares, `0_0` being the north-west corner of the square around home. At 10 m: height of ground or water in decimetres, then water. At 20 m: distance to the sea, runoff, glacier, nine planes of plants, gravel and snow. Heights and distances are stored as `field.py` `wrung` packs them. Open sea has no file |
+| `ways.bin` | At 20 m, around home, side and distance of the nearest road, and the width of its bed |
+| `towns.bin` | Every town: streets, lots, houses, walks, fences and what is solid, as JSON |
 | `chart.bin` | The whole map at 200 m: height, lakes, forest and ice |
 
 Water is 0 on dry ground, 1 to 220 for a lake's depth in decimetres, 221 to 254

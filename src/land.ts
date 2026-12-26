@@ -54,6 +54,7 @@ function strip(
   degrees: number,
   oneWay = false,
   staked = false,
+  outlying = false,
 ) {
   // Clockwise from -Z in radians, matching Plane.heading.
   const heading = (degrees * Math.PI) / 180
@@ -71,6 +72,8 @@ function strip(
     // Staked by the pilot in the field (src/build/strips.ts): flown to and landed on like any
     // other strip, but the surveyed terrain under it is never regraded.
     staked,
+    /** Beyond home. Its yard is graded with it, for nobody surveyed the ground before the yard was built. */
+    outlying,
     sin: Math.sin(heading),
     cos: Math.cos(heading),
   }
@@ -82,6 +85,23 @@ export type Strip = ReturnType<typeof strip>
 // The land decides where each field lies. tools/alaska/field.py finds the ground.
 export const strips = survey.strips.map(s =>
   strip(s.name, s.type, s.surface as Surface, s.x, s.z, s.length, s.width, s.y, s.degrees, s.oneWay))
+/** Fields of the settlements beyond home. The career, the chart and the flight plan know only `strips`. */
+export const outposts: readonly Strip[] = (survey.outposts as typeof survey.strips).map(s =>
+  strip(s.name, s.type, s.surface as Surface, s.x, s.z, s.length, s.width, s.y, s.degrees, s.oneWay, false, true))
+const block = 4096, blockOf = (x: number, z: number) => Math.floor(x / block) * 65536 + Math.floor(z / block)
+const outlying = new Map<number, Strip[]>()
+for (const s of outposts) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+  const id = blockOf(s.x + i * block, s.z + j * block)
+  outlying.set(id, [...outlying.get(id) ?? [], s])
+}
+const none: readonly Strip[] = []
+/** Every field that can matter to the ground at a place: any within 4 km, and perhaps some others. */
+export function stripsBy(x: number, z: number): readonly Strip[] {
+  const far = outlying.get(blockOf(x, z)) ?? none
+  if (Math.abs(x) < surveyLimit + block && Math.abs(z) < surveyLimit + block) return far.length ? [...strips, ...far] : strips
+  // Staked strips can lie anywhere, at the end of the list.
+  return strips[strips.length - 1].staked ? [...far, ...strips.filter(s => s.staked)] : far
+}
 export function localPoint(s: Pick<Strip, 'x' | 'z' | 'cos' | 'sin'>, across: number, along: number) {
   return { x: s.x + across * s.cos - along * s.sin, z: s.z + across * s.sin + along * s.cos }
 }
@@ -94,10 +114,10 @@ export function stripDistance(s: Strip, x: number, z: number) {
   )
 }
 export function runway(x: number, z: number) {
-  return strips.find((s) => stripDistance(s, x, z) < 0)
+  return stripsBy(x, z).find((s) => stripDistance(s, x, z) < 0)
 }
 export function approach(x: number, z: number, radius = 0) {
-  return strips.some((s) => {
+  return stripsBy(x, z).some((s) => {
     if (s.staked) return false
     const dx = x - s.x,
       dz = z - s.z
@@ -253,13 +273,14 @@ export function altitude(x: number, z: number) {
   return level(x, z, closeRelief && y > 0 ? Math.max(0.05, y + closeRelief(x, z)) : y)
 }
 function level(x: number, z: number, y: number) {
-  for (const s of strips) {
+  for (const s of stripsBy(x, z)) {
     if (s.staked || Math.abs(x - s.x) > 700 || Math.abs(z - s.z) > 700) continue
     // The cuts and fills around each field are in the survey. Only the
     // surface itself is made exactly level.
     let distance = stripDistance(s, x, z)
     if (s === strips[0]) distance = Math.min(apron(x, z), distance)
-    if (distance < 64) y = blend(s.y, y, smooth(8, 64, distance))
+    if (s.outlying) y = blend(s.y, y, smooth(60, 110, distance))
+    else if (distance < 64) y = blend(s.y, y, smooth(8, 64, distance))
   }
   return y
 }

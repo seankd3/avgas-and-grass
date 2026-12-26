@@ -72,7 +72,7 @@ export function treelineMaterial() {
         .replace('#include <begin_vertex>', `
           #include <begin_vertex>
           float d=distance(position,cameraPosition);
-          visibility=smoothstep(550.,980.,d)*(1.-smoothstep(2850.,${groveFar}.,d));
+          visibility=smoothstep(1650.,2150.,d)*(1.-smoothstep(2850.,${groveFar}.,d));
           if(visibility<.03) {
             gl_Position=vec4(2.,2.,2.,1.);
             return;

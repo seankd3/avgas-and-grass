@@ -6,7 +6,7 @@ import { hardwoods, type Ecology } from '../ecology'
 // stand must emerge from that same surface as individual trees fade.
 export const canopyLift = /* glsl */ `
   float canopyLift(float range, float cover, float speciesMix){
-    return smoothstep(350.,980.,range)*cover*(11.+8.*min(0.,speciesMix));
+    return smoothstep(1300.,2150.,range)*cover*(11.+8.*min(0.,speciesMix));
   }
 `
 

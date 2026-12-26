@@ -514,7 +514,7 @@ export function terrain(
               float cover = smoothstep(.04,.75,land.z+.22*(rough.b-.5));
               if(cover>0.){
                 float brush = max(0.,-species.x);
-                float forestLOD = smoothstep(85.,720.,dist);
+                float forestLOD = smoothstep(1100.,2100.,dist);
                 // Smooth height fields keep the crown pattern from stretching into bands.
                 // Rotate the large stands off the crown grid, then undo the rotation
                 // on their normals. Both projections stay fixed to the world.
@@ -526,16 +526,16 @@ export function terrain(
                 float rockRib = smoothstep(.62,.84,slope+.14*(clump.a-.43));
                 cover = smoothstep(.08,.68,land.z+.28*(clump.a-.43)+.18*(rough.b-.5))*rockRib;
                 moss *= 1.-cover*(.34+.42*clump.a);
-                // Let the actual tree crowns and their ground shadows carry
-                // the close view before lifting the distant canopy into it.
-                canopy = cover * smoothstep(130.,520.,dist) * (.58+.41*forestLOD);
+                // Real trees stand out to two kilometres. The painted ones take over
+                // as those leave, in step with the lift of the ground (distantMix.ts).
+                canopy = cover * smoothstep(1200.,2050.,dist) * (.58+.41*forestLOD);
                 if(canopy>0.){
                   // Bend the repeat gently over whole stands. Faster warps shear
                   // round crowns into fur.
                   vec2 crownUV = (p+vec2(17.,-11.)*(broad.b-.5))/215.;
                   vec2 crownDx = pDx/215., crownDy = pDy/215.;
                   vec4 tips = heathSurface && macroVis>0. ? lowHeath : textureGrad(patterns,vec3(crownUV,0.),crownDx,crownDy);
-                  float parallaxW = canopy*smoothstep(140.,380.,dist)*(1.-smoothstep(2100.,3600.,dist));
+                  float parallaxW = canopy*(1.-smoothstep(2600.,4200.,dist));
                   if(parallaxW>.01){
                     #ifdef WX_CLOUD_LIGHT
                       vec3 cView = -wxRay/max(dist,.001);
@@ -544,7 +544,10 @@ export function terrain(
                     #endif
                     // March the sightline down through a 14 m slab of crowns, so
                     // each spire stands up, overlaps the next and hides its foot.
-                    vec2 topShift = (cView.xz/max(abs(cView.y),.30))*(14./215.)*parallaxW;
+                    // The slab lies on the slope, so a hillside seen from across the
+                    // valley is looked into, not along. Else its crowns run in streaks.
+                    float climb = cView.y+dot(axis.xz,cView.xz)/max(axis.y,.3);
+                    vec2 topShift = (cView.xz/max(abs(climb),.30))*(14./215.)*parallaxW;
                     float layers = dist<1300. ? 9. : 5.;
                     vec4 above = vec4(.5,.5,0.,.43);
                     float aboveH = 1.;

@@ -95,7 +95,8 @@ export const highCountry = /* glsl */ `
     // Weathering follows aspect, elevation and water. Alluvial river cutbanks
     // expose stratified silt and cobble; high peaks expose dark fractured slate
     // and warm iron-oxide ribs modulated by real photogrammetry rock albedo.
-    float cutbank = (1.-upland)*(1.-smoothstep(.66,.92,slope));
+    // The sea has long washed the silt from its own cliffs.
+    float cutbank = (1.-upland)*(1.-smoothstep(.66,.92,slope))*smoothstep(50.,170.,land.x);
     float chute = smoothstep(.34,.66,seams+.28*blocks+.38*hollow+.34*(1.-macroPbr.a)+.20*(1.-midPbr.a));
     // Loose fans spread below the wall. Older, flatter shoulders hold
     // lichen on the tops of stable blocks, away from the active chutes.

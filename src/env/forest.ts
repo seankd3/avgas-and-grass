@@ -23,7 +23,7 @@ import { sunlight } from './weather'
 type Surface = (x: number, z: number) => number
 const cellSize = 600
 const farBase = 280,
-  metresPerHeight = 68
+  metresPerHeight = 88
 // The shader fades out before the edge of the candidate ring.
 const nearEnd = 42,
   nearRadius = nearEnd + 1
@@ -111,6 +111,8 @@ export function crownsMaterial(
       float id=floor(instanceColor.r);
       float w=instanceMatrix[0].x, h=instanceMatrix[1].y;
       float reach=min(${crownRange}.,${farBase}.+h*${metresPerHeight}.);
+      // Trees leave one by one, not as a front.
+      reach*=.84+.16*fract(instanceColor.g*17.31+instanceColor.b*29.7);
       bool spray=normal.y<.5;
       if(dist<=24. || dist>=reach || (spray && (dist>=168. || id>=14.))) {
         gl_Position=vec4(2.,2.,2.,1.);
@@ -132,7 +134,7 @@ export function crownsMaterial(
         habit=vec3(extent,bend);
       }
       float fade=${fade};
-      visibility=smoothstep(0.,.56,fade)*(1.-smoothstep(.52*reach,reach,dist));
+      visibility=smoothstep(0.,.56,fade)*(1.-smoothstep(.86*reach,reach,dist));
       if(visibility<.03) {
         gl_Position=vec4(2.,2.,2.,1.);
         return;

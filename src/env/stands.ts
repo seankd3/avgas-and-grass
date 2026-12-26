@@ -7,6 +7,7 @@ import { reflectLayer } from '../render/reflection'
 import type { Obstacle, Obstacles } from '../world'
 import type { Box } from './parts'
 import { behindRidges } from './ridges'
+import { plainCrown } from './crowns'
 import { plantPacked, size, STEM_STRIDE, crownRange } from './plant'
 export { flyway, crownRange, size as plotSize } from './plant'
 
@@ -15,6 +16,8 @@ const CELL_PLOTS = 3
 const CELL_SIZE = size * CELL_PLOTS
 const INITIAL_CAPACITY = 2048
 const MAX_FREE_MESHES = 24
+// The sprays of a crown fold away at 168 m (forest.ts).
+const sprayRange = 190
 
 type Plot = {
   id: number
@@ -58,6 +61,7 @@ export function streamStands(
   far: T.Material,
   near: T.InstancedMesh[],
 ) {
+  const plain = plainCrown(cards)
   const plots = new Map<number, Plot>()
   const cells = new Map<number, SuperCell>()
   const dirtyCells = new Set<SuperCell>()
@@ -317,6 +321,7 @@ export function streamStands(
     visDirty = true
   }
   cards.addEventListener('dispose', () => {
+    plain.dispose()
     discharge(worker)?.terminate()
     for (const cell of cells.values()) {
       cell.mesh?.removeFromParent()
@@ -372,8 +377,9 @@ export function streamStands(
     return false
   }
   const offsets: { a: number; b: number; d: number }[] = []
-  for (let a = -10; a <= 10; a++)
-    for (let b = -10; b <= 10; b++) if (a * a + b * b <= 100) offsets.push({ a, b, d: a * a + b * b })
+  const ring = Math.ceil(crownRange / size), keep = (ring + 1) ** 2
+  for (let a = -ring; a <= ring; a++)
+    for (let b = -ring; b <= ring; b++) if (a * a + b * b <= ring * ring) offsets.push({ a, b, d: a * a + b * b })
   offsets.sort((a, b) => a.d - b.d)
   let last = Infinity,
     next = 0,
@@ -394,7 +400,7 @@ export function streamStands(
         for (const [id, plot] of plots) {
           const dx = Math.round((id - last) / 1024),
             dz = id - last - dx * 1024
-          if (dx * dx + dz * dz <= 121) continue
+          if (dx * dx + dz * dz <= keep) continue
           plots.delete(id)
           if (plot.count) {
             const cell = cells.get(plot.cellId)
@@ -413,7 +419,7 @@ export function streamStands(
         ready.delete(id)
         const dx = Math.round((id - last) / 1024)
         const dz = id - last - dx * 1024
-        if (dx * dx + dz * dz <= 121 && !plots.has(id)) {
+        if (dx * dx + dz * dz <= keep && !plots.has(id)) {
           load(i + dx, j + dz, data)
         }
         if (performance.now() >= end) break
@@ -448,7 +454,9 @@ export function streamStands(
           if (!mesh) continue
           const { center, radius } = cell.sphere
           const limit = crownRange + radius + (mesh.visible ? 48 : 0)
-          mesh.visible = center.distanceToSquared(p) <= limit * limit
+          const d = center.distanceTo(p)
+          mesh.visible = d <= limit
+          mesh.geometry = d - radius > sprayRange ? plain : cards
         }
       }
     },

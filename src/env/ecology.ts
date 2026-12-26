@@ -26,6 +26,9 @@ const { ecology: simulated } = land as typeof land & {
   ecology?: (x: number, z: number) => Watershed | undefined
 }
 
+/** Rise over run past which no tree keeps its hold. Coastal forest climbs slopes of 45 degrees. */
+export const steepest = 1.12
+
 export function ecology(
   x: number,
   z: number,
@@ -39,7 +42,7 @@ export function ecology(
   const cleared = approach(x, z)
   const habitat = apron(x, z) < 12 || barren(x, z)
     ? 0
-    : smooth(5, 18, shore) * smooth(1.2, 4, y) * (1 - smooth(0.47, 0.76, slope))
+    : smooth(5, 12, shore) * smooth(1.2, 4, y) * (1 - smooth(0.7, steepest, slope))
   // Trees and brush are cut back a little from a road or a yard.
   const suitable = cleared ? 0 : habitat * smooth(1, 5, Math.min(wayGap(x, z), townGap(x, z)))
   const sim = simulated?.(x, z)

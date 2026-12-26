@@ -69,7 +69,7 @@ function screen() {
     /** Depth pressed at a world position, m. */
     depth(ring: number, x: number, z: number) {
       const o = trackUniforms.trackRing.value[ring], texel = rings[ring].texel
-      return (layers[ring].get(Math.floor((z - o.y) / texel) * size + Math.floor((x - o.x) / texel))?.[0] ?? 0) * full
+      return (layers[ring].get(Math.floor((z - o.y) / texel) * size + Math.floor((x - o.x) / texel))?.[0] ?? 0) ** 2 * full
     },
   }
 }
@@ -199,7 +199,7 @@ describe('the mask', () => {
     expect(gpu.depth(0, x[k], z[k])).toBeGreaterThan(0.03)
     expect(gpu.depth(0, x[k], z[k] + 3)).toBe(0)
     // Somewhere along it a foot went deeper than the tread.
-    const deepest = Math.max(...[...gpu.layers[0].values()].map(t => t[0])) * full
+    const deepest = Math.max(...[...gpu.layers[0].values()].map(t => t[0])) ** 2 * full
     expect(deepest).toBeGreaterThan(0.055)
     // High over it only the widest square is left, and the line still darkens it.
     mask.update({ x: x[k] + 40, z: z[k] }, 600)

@@ -3,7 +3,7 @@ import type { Plane } from '../flight'
 import { clamp, random, smooth } from '../land'
 import { compile } from '../sim/parts/compile'
 import type { Atmosphere } from '../weather/atmosphere'
-import { attributes, pool } from './particles'
+import { pool } from './particles'
 
 /** What mud is on, 0 clean to 1 caked. The weather keeps it with the ice and the film (Atmosphere.carry). */
 export type Muddied = Pick<Atmosphere, 'mudWheels' | 'mudBody' | 'mudGlass' | 'mudBoots'>
@@ -55,20 +55,22 @@ export function muddyBoots(on: Muddied, ground: { soak: number; fresh: number },
  * in the airplane's own axes, so the batches and moving parts need nothing of their own.
  */
 const { track, main, radius } = compile('Tundra').gear
+/** A number the shader can subtract, whatever its sign. */
+const metres = (n: number) => `(${n.toFixed(3)})`
 const axle = { out: track, up: main[1], aft: -main[0], radius }
 export const mudLib = /* glsl */ `
   uniform vec2 wxMud; // wheels and legs, belly and wings
   uniform mat4 wxMudFrame;
   // Cover, and how thick it lies. at and n are in the airplane's axes: right, up, aft.
   vec2 mudOn(vec3 at,vec3 n,vec2 tread){
-    vec2 hub=vec2(at.y-${axle.up.toFixed(3)},at.z-${axle.aft.toFixed(3)});
+    vec2 hub=vec2(at.y-${metres(axle.up)},at.z-${metres(axle.aft)});
     float out_=abs(at.x), r=length(hub);
-    float tyre=(1.-smoothstep(${axle.radius.toFixed(3)},${(axle.radius + 0.08).toFixed(3)},r))*smoothstep(${(axle.out - 0.4).toFixed(3)},${(axle.out - 0.22).toFixed(3)},out_)*(1.-smoothstep(${(axle.out + 0.3).toFixed(3)},${(axle.out + 0.4).toFixed(3)},out_));
+    float tyre=(1.-smoothstep(${metres(axle.radius)},${metres(axle.radius + 0.08)},r))*smoothstep(${metres(axle.out - 0.4)},${metres(axle.out - 0.22)},out_)*(1.-smoothstep(${metres(axle.out + 0.3)},${metres(axle.out + 0.4)},out_));
     // The legs, the lower struts and the belly between them, heaviest close to the wheels.
-    float leg=(1.-tyre)*(1.-smoothstep(.35,1.05,length(vec3(max(0.,out_-${axle.out.toFixed(3)}),hub))))*smoothstep(-.05,-.42,at.y);
+    float leg=(1.-tyre)*(1.-smoothstep(.35,1.05,length(vec3(max(0.,out_-${metres(axle.out)}),hub))))*smoothstep(-.05,-.42,at.y);
     // A fan behind each wheel: the underside first, thinning up the sides, back along the belly and out under the wing.
-    float behind=smoothstep(${(axle.aft - 0.9).toFixed(3)},${(axle.aft + 0.3).toFixed(3)},at.z);
-    float fan=behind*(1.-.75*smoothstep(1.2,4.6,at.z-${axle.aft.toFixed(3)}))*(1.-smoothstep(.55,2.3,abs(out_-${axle.out.toFixed(3)})));
+    float behind=smoothstep(${metres(axle.aft - 0.9)},${metres(axle.aft + 0.3)},at.z);
+    float fan=behind*(1.-.75*smoothstep(1.2,4.6,at.z-${metres(axle.aft)}))*(1.-smoothstep(.55,2.3,abs(out_-${metres(axle.out)})));
     float under=smoothstep(.35,-.7,n.y);
     float low=smoothstep(.12,-.42,at.y);
     float splash=wxMud.y*fan*max(low*(.35+.65*under),.62*under);
@@ -110,7 +112,12 @@ export function clods(scene: T.Scene) {
     transparent: true,
     depthWrite: false,
     uniforms: { now: { value: 0 } },
-    vertexShader: attributes + /* glsl */ `
+    vertexShader: /* glsl */ `
+      attribute vec4 birth, motion, tint, shape;
+      uniform float now;
+      varying vec4 mud;
+      varying vec2 lump;
+      flat varying float own;
       void main(){
         float t=max(0.,now-birth.w);
         gl_Position=vec4(2.,2.,2.,1.);
@@ -127,21 +134,21 @@ export function clods(scene: T.Scene) {
         vec4 flatly=viewMatrix*vec4(p+shape.y*vec3(q.x,0.,q.y),1.);
         mvPosition.xy+=q*shape.x;
         mvPosition=mix(mvPosition,flatly,down);
-        uvFx=position.xy;
-        kind=seed;
-        color=tint;
-        color.a*=(1.-smoothstep(.75,1.,t/motion.w))*smoothstep(.1,.3,-mvPosition.z);
+        lump=position.xy;
+        own=seed;
+        mud=tint;
+        mud.a*=(1.-smoothstep(.75,1.,t/motion.w))*smoothstep(.1,.3,-mvPosition.z);
         gl_Position=projectionMatrix*mvPosition;
       }`,
     fragmentShader: /* glsl */ `
-      varying vec4 color;
-      varying vec2 uvFx;
-      flat varying float kind;
+      varying vec4 mud;
+      varying vec2 lump;
+      flat varying float own;
       void main(){
-        float a=atan(uvFx.y,uvFx.x);
-        float rim=.72+.16*sin(3.*a+40.*kind)+.12*sin(7.*a+90.*kind);
-        float r=length(uvFx);
-        gl_FragColor=vec4(color.rgb*(1.15-.4*r),color.a*(1.-smoothstep(rim-.12,rim,r)));
+        float a=atan(lump.y,lump.x);
+        float rim=.72+.16*sin(3.*a+40.*own)+.12*sin(7.*a+90.*own);
+        float r=length(lump);
+        gl_FragColor=vec4(mud.rgb*(1.15-.4*r),mud.a*(1.-smoothstep(rim-.12,rim,r)));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,

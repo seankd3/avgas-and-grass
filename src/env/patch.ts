@@ -2,6 +2,7 @@ import * as T from 'three'
 import { ecology, hardwoods } from './ecology'
 import { cliffFace, cliffTile } from './alpine/cliff'
 import { altitude, apron, bank, ice, strips } from '../land'
+import { lieAt, lieOf, type Lie } from '../sim/lie'
 
 // A fixed sample lattice keeps the edges coincident at every other vertex.
 // The duplicated outer ring hangs below the next LOD to hide the T-junctions.
@@ -36,6 +37,8 @@ export function patch(x: number, z: number, size: number) {
   const biome = new Float32Array(4 * count),
     field = new Float32Array(4 * count)
   const trees = new Float32Array(4 * count)
+  // How the land here sorts snow and water, and whether the mesh is fine enough to follow a rut.
+  const lies = new Float32Array(4 * count), lie: Lie = [0, 0, 0]
   const pad = row + 2,
     heights = new Float32Array(pad * pad)
   for (let j = 0; j < pad; j++)
@@ -127,6 +130,8 @@ export function patch(x: number, z: number, size: number) {
       trees[index * 4 + 2] =
         (heights[k - 1] + heights[k + 1] + heights[k - pad] + heights[k + pad] - 4 * y) / spacing
       biome[4 * index + 3] = ice(u, v)
+      if (y > 0) lies.set(spacing > 16 ? lieOf(u, v, -nx / ny, -nz / ny, trees[index * 4 + 2]) : lieAt(u, v, lie), 4 * index)
+      lies[4 * index + 3] = spacing < 0.13 ? 1 : 0
       if (s && surface) {
         field[4 * index] = (u - s.x) * s.cos + (v - s.z) * s.sin
         field[4 * index + 1] = (v - s.z) * s.cos - (u - s.x) * s.sin
@@ -142,6 +147,7 @@ export function patch(x: number, z: number, size: number) {
       [biome, 4],
       [field, 4],
       [trees, 4],
+      [lies, 4],
     ] as const)
       a.copyWithin(width * k, width * index, width * (index + 1))
     position[k * 3 + 1] -= spacing * 2.5
@@ -151,6 +157,7 @@ export function patch(x: number, z: number, size: number) {
   g.setAttribute('normal', new T.BufferAttribute(normal, 3))
   g.setAttribute('biome', new T.BufferAttribute(biome, 4))
   g.setAttribute('grove', new T.BufferAttribute(trees, 4))
+  g.setAttribute('lie', new T.BufferAttribute(lies, 4))
   g.setAttribute('airfield', new T.BufferAttribute(field, 4))
   g.setIndex(new T.BufferAttribute(indices, 1))
   return g

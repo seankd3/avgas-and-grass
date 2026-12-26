@@ -2,6 +2,7 @@ import * as T from 'three'
 import type { Plane } from '../flight'
 import { clamp, random, smooth } from '../land'
 import type { Atmosphere } from '../weather/atmosphere'
+import { loosened } from '../weather/blowing'
 import { weatherBlend } from '../weather/glass'
 import { depthUniforms, sceneZ } from '../weather/soft'
 import { pool } from './particles'
@@ -87,7 +88,7 @@ export function powder(scene: T.Scene, weather: Atmosphere & { incident?: T.Colo
     if (thrust > 0.05 && weather.lying.x > 0.008 && (p.ground || p.agl < 4)) {
       const { fresh, packed } = p.ground ? p.going[0] : { fresh: weather.lying.x, packed: 0 }
       const temp = weather.conditions.temp - 0.0065 * Math.max(0, root.position.y)
-      force = powdery(fresh, packed, temp) * thrust ** 1.5 * (p.ground ? 1 : 1 - smooth(1.4, 4, p.agl))
+      force = powdery(fresh, packed, temp) * loosened(weather.lain) * thrust ** 1.5 * (p.ground ? 1 : 1 - smooth(1.4, 4, p.agl))
     }
     // It takes a few seconds of standing still for the blast to stir up everything around.
     const fed = force * (1 - smooth(1.5, 7, p.groundSpeed)) * smooth(0.35, 0.8, thrust)

@@ -11,8 +11,8 @@ export const rings = [
 ] as const
 /** Texels that a square moves at a time. */
 export const stride = 32
-/** Depth and rim height held by a full channel, m. */
-export const full = 0.1
+/** Depth and rim height held by a full channel, m. Kept as square roots, so a faint print still has steps to spare. */
+export const full = 0.4
 
 const blank = new T.DataArrayTexture(new Uint8Array(4 * rings.length), 1, 1, rings.length)
 blank.needsUpdate = true
@@ -21,11 +21,23 @@ export const trackUniforms = {
   trackMask: { value: blank as T.Texture },
   /** Corner x and z, one over the width, and 1 when it holds any marks. */
   trackRing: { value: rings.map(() => new T.Vector4(0, 0, 1, 0)) },
+  /** New snow lying, m, which buries short plants. */
+  trackSnow: { value: 0 },
 }
 export const release = () => {
   trackUniforms.trackMask.value = blank
+  trackUniforms.trackSnow.value = 0
   for (const ring of trackUniforms.trackRing.value) ring.w = 0
+  trenches.cells = []
+  trenches.version++
 }
+
+/** Marks deeper than this are cut into the mesh near the eye, m, and shallower ones are only shaded. */
+export const trenched = 0.02
+/** Full depth in the mesh within the first distance, m, and none beyond the second. */
+export const trenchFade = [4.5, 6.5] as const
+/** The metre squares near the eye with a mark that deep, for the terrain's mesh to follow (src/env/tiles.ts). */
+export const trenches = { cells: [] as readonly (readonly [x: number, z: number])[], version: 0 }
 
 const glsl = (n: number) => (Number.isInteger(n) ? n + '.' : String(n))
 
@@ -57,8 +69,8 @@ export const stamp = /* glsl */ `
   float spread = max(.5*reach,2.*texel);
   float lip = smoothstep(0.,.35*spread,outside)*(1.-smoothstep(.35*spread,spread,outside));
   float seen = press*cover*smoothstep(0.,.01,depth);
-  float pressed = press*cover*depth/${glsl(full)};
-  float raised = lip*cover*rim*depth/${glsl(full)};
+  float pressed = sqrt(press*cover*depth/${glsl(full)});
+  float raised = sqrt(lip*cover*rim*depth/${glsl(full)});
   float packed = seen*snow;
   float darker = seen*tone;
 `
@@ -94,6 +106,28 @@ export const fragmentShader = /* glsl */ `
   }
 `
 
+/** Metres above the untouched ground. A later rut cuts through an older rim. */
+const trackHeight = /* glsl */ `
+  float trackHeight(vec4 m){
+    return ${glsl(full)}*(m.g*m.g*(1.-smoothstep(0.,.32,m.r))-m.r*m.r);
+  }
+`
+/** For the vertex shader of whatever follows the marks near the eye. */
+export const trenchLib = /* glsl */ `
+  uniform highp sampler2DArray trackMask;
+  uniform vec4 trackRing[${rings.length}];
+  ${trackHeight}
+  vec4 trackAt(vec2 p){
+    vec4 ring = trackRing[0];
+    vec2 uv = (p-ring.xy)*ring.z;
+    return ring.w==0. || any(lessThan(uv,vec2(0.))) || any(greaterThan(uv,vec2(1.))) ? vec4(0.) : textureLod(trackMask,vec3(uv,0.),0.);
+  }
+  float trenchLift(vec2 p, float range){
+    float share = 1.-smoothstep(${trenchFade.map(glsl).join(',')},range);
+    return share>0. ? share*trackHeight(trackAt(p)) : 0.;
+  }
+`
+
 /** For the terrain's fragment shader, above main. */
 export const trackLib = /* glsl */ `
   uniform highp sampler2DArray trackMask;
@@ -106,10 +140,7 @@ export const trackLib = /* glsl */ `
   vec4 trackTap(float layer, vec4 ring, vec2 p, vec2 dx, vec2 dy){
     return textureGrad(trackMask,vec3((p-ring.xy)*ring.z,layer),dx*ring.z,dy*ring.z);
   }
-  // Metres above the untouched ground. A later rut cuts through an older rim.
-  float trackHeight(vec4 m){
-    return ${glsl(full)}*(m.g*(1.-smoothstep(0.,.04,m.r))-m.r);
-  }
+  ${trackHeight}
   // One read on clean ground, and two more for the slope of a mark.
   void trackRead(float layer, vec4 ring, float share, vec2 p, vec2 dx, vec2 dy, inout vec4 mark, inout vec3 shape){
     if(share<=0.) return;

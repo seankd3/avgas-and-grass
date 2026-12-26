@@ -16,7 +16,7 @@ export const creaky = (temp: number) => smooth(-7, -13, temp)
 
 /** What is heard of blowing snow and of the wheels in snow and mud, 0 to 1 each. `above` is the ear's height over the ground, m. */
 export function softSound(
-  weather: Pick<Atmosphere, 'conditions' | 'lying'>, p: Pick<Plane, 'y' | 'going' | 'sunk' | 'wheelContacts'>,
+  weather: Pick<Atmosphere, 'conditions' | 'lying' | 'lain'>, p: Pick<Plane, 'y' | 'going' | 'sunk' | 'wheelContacts'>,
   above: number, cover: Cover, inside: boolean, out = quiet(),
 ) {
   const temp = weather.conditions.temp - 0.0065 * Math.max(0, p.y)

@@ -8,7 +8,7 @@ import { Atmosphere } from './atmosphere'
 import { blowing, blowingSnow } from './blowing'
 import { softLayers } from './soft'
 
-const air = (wind: number, temp = -8, lying = 0.1) => ({ conditions: { wx: wind, wz: 0, temp }, lying: { x: lying } })
+const air = (wind: number, temp = -8, lying = 0.1, crust = 0, damp = 0) => ({ conditions: { wx: wind, wz: 0, temp }, lying: { x: lying }, lain: { x: crust, y: damp } })
 
 describe('blowing snow', () => {
   it('needs loose snow, frost and more than 6 m/s of wind', () => {
@@ -18,6 +18,9 @@ describe('blowing snow', () => {
     expect(blowing(air(8)).amount).toBeGreaterThan(0.2)
     expect(blowing(air(8)).amount).toBeLessThan(0.6)
     expect(blowing(air(15)).amount).toBe(1)
+    // A crust holds most of it down, and wet snow does not blow at all.
+    expect(blowing(air(15, -8, 0.1, 1)).amount).toBeLessThan(0.4)
+    expect(blowing(air(15, -8, 0.1, 0, 1)).amount).toBe(0)
     // High ground is colder than the valley.
     expect(blowing(air(12, 2), 900).amount).toBeGreaterThan(0.4)
   })

@@ -1,4 +1,4 @@
-import { Vector2, Vector3, Vector4, type IUniform } from 'three'
+import { Vector3, Vector4, type IUniform } from 'three'
 import { altitude, bank, blend, clamp, noise, smooth } from '../land'
 import { cloudExtinction, cloudRank, immersion, showerShare } from './cloudField'
 import { Lightning } from './lightning'
@@ -176,8 +176,10 @@ export class Atmosphere {
   icingRate = 0
   wetness = 0
   slush = 0
-  /** Snow lying on the ground, m, and how soaked the soil is, 0 to 1 (src/fx/tracks/exposure.ts). */
-  readonly lying = new Vector2()
+  /** Snow lying on the ground, m, how soaked the soil is, and which way the snow has blown (src/fx/tracks/exposure.ts). */
+  readonly lying = new Vector4()
+  /** How crusted, wet and glazed that snow is, each 0 to 1. */
+  readonly lain = new Vector3()
   film = 0
   condensation = 0
   /** Mud on the wheels and gear legs, on the belly and under the wings, on the windows and on the pilot's boots, 0 to 1 (src/fx/mud.ts). */

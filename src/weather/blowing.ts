@@ -6,15 +6,18 @@ import { weatherBlend } from './glass'
 import { roofed } from './shelter'
 import { depthUniforms, sceneZ, type SoftLayers } from './soft'
 
-type Air = { conditions: Pick<Atmosphere['conditions'], 'temp' | 'wx' | 'wz'>; lying: { x: number } }
+type Air = { conditions: Pick<Atmosphere['conditions'], 'temp' | 'wx' | 'wz'>; lying: { x: number }; lain: { x: number; y: number } }
+
+/** The share of the snow still free to move, given how crusted and wet it is. */
+export const loosened = ({ x: crust, y: damp }: { x: number; y: number }) => (1 - 0.7 * clamp(crust)) * (1 - clamp(damp))
 
 /**
  * How hard the wind drives loose snow over the ground at height `y`, 0 to 1, and how deep the
  * moving layer is, m. It starts with a few low streamers at 6 m/s. By 14 m/s the whole surface
  * runs, and past that the snow climbs off the ground.
  */
-export function blowing({ conditions: { temp, wx, wz }, lying }: Air, y = 0) {
-  const wind = Math.hypot(wx, wz), loose = smooth(0.004, 0.02, lying.x)
+export function blowing({ conditions: { temp, wx, wz }, lying, lain }: Air, y = 0) {
+  const wind = Math.hypot(wx, wz), loose = smooth(0.004, 0.02, lying.x) * loosened(lain)
   // Snow near freezing sticks to itself.
   const dry = 1 - smooth(-1.5, 0, temp - 0.0065 * Math.max(0, y))
   return {

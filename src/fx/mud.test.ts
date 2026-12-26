@@ -46,7 +46,7 @@ describe('mud on the airplane', () => {
     flying.wheelContacts = flying.wheelContacts.map((c) => ({ ...c, load: 0 }))
     const wet = caked()
     wet.set('rain', 0)
-    wet.lying.set(0, 0)
+    wet.lying.set(0, 0, 0, 0)
     wet.advance(1 / 60, { x: 0, y: 30, z: 0, speed: 40 })
     expect(wet.localRain).toBeGreaterThan(0.2)
     const [, body, glass] = drive(wet, flying, 40, 60)

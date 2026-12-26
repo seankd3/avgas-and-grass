@@ -8,7 +8,7 @@ import { dome } from '../sky/dome'
 import { shadowSampling } from './cloudShadow'
 import { cloudVolume } from './clouds'
 import { cloudCellTexture, sheetWeight } from './cloudField'
-import { groundDusting, groundRain } from './groundResponse'
+import { groundDusting, groundRipples, groundRain } from './groundResponse'
 import { air, airSurface } from './fog'
 import { scattering } from '../sky/dome'
 import { lightningSky, skyFlash } from './lightning'
@@ -178,6 +178,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
         .replace('pool*vec3(', 'pool*wxLight*vec3(')
         .replace('#include <normal_fragment_begin>', `
           ${groundDusting}
+          ${groundRipples}
           #include <normal_fragment_begin>`)
       // Reflections already carry the sky's radiance.
       const waterRefl = water && shader.fragmentShader.includes('wxReflW')

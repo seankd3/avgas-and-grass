@@ -1,4 +1,4 @@
-import type { Vector3, Quaternion, Scene, WebGLRenderer } from 'three'
+import type { Material, Vector3, Quaternion, Scene, WebGLRenderer } from 'three'
 import { altitude, clamp, smooth } from '../../land'
 import type { Plane } from '../../flight'
 import { gear } from '../../sim/gear'
@@ -42,8 +42,8 @@ export type Board = { x: number; z: number; heading: number; length: number; wid
  * draws them from a small texture that follows the eye (mask.ts, shader.ts).
  * The same snow and mud hold back the wheels and the walk (src/sim/soft.ts).
  */
-export function createTracks(renderer: WebGLRenderer | undefined, season: () => Season, trails?: Trails, drifts = new Drifts(), scene?: Scene) {
-  const exposure = new Exposure(), store = new Store(exposure), mounds = scene && createMounds(scene, drifts)
+export function createTracks(renderer: WebGLRenderer | undefined, season: () => Season, trails?: Trails, drifts = new Drifts(), view?: { scene: Scene; soil: Material }) {
+  const exposure = new Exposure(), store = new Store(exposure), mounds = view && createMounds(view.scene, view.soil, drifts)
 
   /** Snow lying at a height: what has just fallen, and the old snow of the high country. */
   function snow(x: number, z: number, height: number, { share } = lies(x, z), heaped = true, water?: Water) {

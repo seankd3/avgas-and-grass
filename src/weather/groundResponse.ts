@@ -38,6 +38,20 @@ export const groundDusting = /* glsl */ `
   }
 `
 
+/** The wind's marks on the snow. It follows groundDusting. */
+export const groundRipples = /* glsl */ `
+  if(wxDust>0. && dist<70.){
+    // Wind combs dry snow into low ripples that lie across its way, in patches.
+    float combed = length(wxLying.zw)*wxDust*(1.-crownWeight)*(1.-wxLain.y)*smoothstep(.04,.12,wxDeep)*(1.-smoothstep(25.,70.,dist))*(1.-.7*gravel);
+    if(combed>.02){
+      vec2 way = normalize(wxLying.zw);
+      float front = dot(p,way)*8.+7.*mudSwell(p*.43)+2.5*mudSwell(p*1.3+3.1);
+      float rise = .15*combed*smoothstep(.25,.7,mudSwell(p*.19+11.))*(cos(front)+.45*cos(2.*front+1.));
+      axis = normalize(axis-vec3(way.x,0.,way.y)*rise);
+    }
+  }
+`
+
 // Wetness already decays in Atmosphere. Raised gravel loses its film early,
 // while hollows remain dark through the tail of that same drying curve.
 export const groundRain = /* glsl */ `

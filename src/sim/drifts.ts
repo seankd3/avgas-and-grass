@@ -1,5 +1,5 @@
 import type { Vector3 } from 'three'
-import { altitude, apron, clamp, localPoint, runway, smooth, stripDistance, strips, type Strip } from '../land'
+import { altitude, apron, clamp, localPoint, noise, runway, smooth, stripDistance, strips, type Strip } from '../land'
 import { townGap } from '../clearings'
 import type { Solid } from '../places/solid'
 import type { Obstacles } from '../world'
@@ -66,6 +66,8 @@ export function mound(o: Solid, ground: number, snow: Blown, grown = 1, hull = f
   return deep < 0.04 ? undefined : { o, dx, dz, half, size, deep, hull }
 }
 
+/** The wind never draws a straight edge: how much narrower or shorter the drift is here, 1 or more. */
+const ragged = (x: number, z: number) => 1 + 0.45 * noise(x / 1.9, z / 1.9) + 0.35 * noise(x / 4.3 + 9, z / 4.3)
 const face: [number, number] = [0, 0]
 /** How high the snow is heaped by one mound at a point, and the share of the lying snow the wind has dug away there. */
 export function heap(m: Mound, x: number, z: number, out = { pile: 0, dug: 0 }) {
@@ -76,13 +78,14 @@ export function heap(m: Mound, x: number, z: number, out = { pile: 0, dug: 0 }) 
   faces(m, v, face)
   const back = u - face[1], front = face[0] - u
   if (back >= tail * m.size || front >= lip * m.size) return out
+  const rag = ragged(x, z)
   if (front > 0) {
-    const across = 1 - smooth(0.6, 1, Math.abs(v) / wide)
+    const across = 1 - smooth(0.3, 1, Math.abs(v) / wide * rag)
     out.pile = 0.3 * m.deep * across * smooth(0.5, 1.3, front / m.size) * (1 - smooth(1.4, lip, front / m.size))
     out.dug = 0.85 * across * (1 - smooth(0.15, 0.7, front / m.size))
   } else {
     // Deepest a little behind, where the wind has slowed the most.
-    const t = back / (tail * m.size), across = 1 - smooth(0.35, 1, Math.abs(v) / breadth(m, Math.max(0, t)))
+    const t = back / (tail * m.size) * (1 + 0.35 * (rag - 1)), across = 1 - smooth(0.25, 1, Math.abs(v) / breadth(m, Math.max(0, t)) * rag)
     out.pile = m.deep * across * (t < 0 ? 0.35 * smooth(-0.3, 0, back / m.size) : (0.35 + 0.65 * smooth(0, 0.18, t)) * (1 - smooth(0.18, 1, t)))
   }
   if (out.pile > 0 && ploughed(x, z)) {
@@ -96,6 +99,8 @@ export function heap(m: Mound, x: number, z: number, out = { pile: 0, dug: 0 }) 
 export const bankWide = 2.6, bankStep = 2.5, bankMost = 0.4
 /** The bank's height across it, 0 to 1, from the strip's edge outward: steep where the blade left it, then easing off. */
 export const bankShape = (out: number) => smooth(0, 1.1, out) * (1 - smooth(1.1, bankWide, out))
+/** A blade leaves lumps and slabs, never a smooth wall. */
+const lumpy = (x: number, z: number) => 0.62 + 0.38 * smooth(0.15, 0.7, 0.6 * noise(x / 2.7, z / 2.7) + 0.4 * noise(x / 1.1 + 5, z / 1.1))
 /** How high the banks stand for the snow that has been cleared, m. */
 export const bankHeight = (fresh: number) => Math.min(bankMost, 1.4 * Math.max(0, fresh - graded))
 export type Bank = { s: Strip; side: number; share: Float32Array }
@@ -251,7 +256,7 @@ export class Drifts {
       Math.abs(x - o.x) < o.w / 2 + 6 && Math.abs(z - o.z) < o.d / 2 + 6)
   }
   /** How high the plough has heaped the snow at a point, m. */
-  private banked(x: number, z: number) {
+  banked(x: number, z: number) {
     const height = bankHeight(this.snow.fresh)
     if (!height) return 0
     for (const s of strips) {
@@ -261,7 +266,7 @@ export class Drifts {
       if (!bank) continue
       const at = (dz * s.cos - dx * s.sin + s.length / 2) / bankStep - 0.5, i = Math.floor(at)
       const a = bank.share[i] ?? 0, b = bank.share[i + 1] ?? 0
-      return height * bankShape(out) * (a + (b - a) * (at - i))
+      return height * lumpy(x, z) * bankShape(out) * (a + (b - a) * (at - i))
     }
     return 0
   }

@@ -113,7 +113,7 @@ describe('ploughed banks', () => {
       for (const side of [-1, 1]) {
         const p = localPoint(s, side * (s.width / 2 + 1.1), along), { rise } = tracks.at(p.x, p.z)
         seen++
-        if (rise > 0.8 * height) stands++
+        if (rise > 0.55 * height) stands++
         if (Math.abs(along) > s.length / 2 - 12 || apron(p.x, p.z) < 3 || (side < 0 && Math.abs(along) < 10)) expect(rise).toBe(0)
         if (rise) expect(obstacles.some(o => Math.abs(o.x - p.x) < o.w / 2 && Math.abs(o.z - p.z) < o.d / 2 && o.y < s.y + 1 && o.h > 1)).toBe(false)
       }
@@ -135,7 +135,7 @@ describe('ploughed banks', () => {
       tracks.wheels(p, root)
       for (const g of p.going) rise = Math.max(rise, g.rise)
     }
-    return { left: Math.hypot(p.x - to.x, p.z - to.z), t, rise, crash: p.crash, broken: Object.values(p.damage.parts).some(v => v > 0) }
+    return { left: Math.hypot(p.x - to.x, p.z - to.z), t, rise, crash: p.crash, broken: Object.values(p.damage.parts).some(v => v > 0), parts: Object.entries(p.damage.parts).filter(e => e[1] > 0) }
   }
   it.each(lived.map(s => [s.name, s] as const))('let an airplane taxi between the yard and the runway at %s', (_, s) => {
     const tracks = storm(9, 6), home = s === strips[0]
@@ -160,7 +160,7 @@ describe('ploughed banks', () => {
 
 it('draws the same snow that the wheels feel, and nothing in summer', () => {
   const s = strips.find(s => s.name === 'Cape Seal')!, spot = localPoint(s, -36, -19), scene = new T.Scene()
-  const tracks = createTracks(undefined, () => baseline, undefined, new Drifts(obstacles), scene)
+  const tracks = createTracks(undefined, () => baseline, undefined, new Drifts(obstacles), { scene, soil: new T.MeshLambertMaterial() })
   const eye = new T.Vector3(spot.x + 9, altitude(spot.x, spot.z) + 2, spot.z), meshes = () => scene.children.filter(m => m.visible) as T.Mesh[]
   tracks.update(10000, () => ({ rain: 0, snow: 0, temp: 10, wx: 9, wz: 0 }), 0, eye)
   expect(meshes()).toHaveLength(0)
@@ -168,7 +168,7 @@ it('draws the same snow that the wheels feel, and nothing in summer', () => {
   const snowing = () => ({ rain: 0, snow: 0.6, temp: -8, wx: 12, wz: 0 })
   now += 1440
   for (let i = 0; i < 80; i++) tracks.update(now, snowing, 0, eye)
-  const [mesh] = meshes(), p = mesh.geometry.getAttribute('position'), n = mesh.geometry.getAttribute('normal')
+  const mesh = meshes().find(m => m.geometry.index!.count > 50000)!, p = mesh.geometry.getAttribute('position'), n = mesh.geometry.getAttribute('normal')
   let high = 0, checked = 0
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), z = p.getZ(i), up = p.getY(i) - altitude(x, z)
@@ -191,6 +191,17 @@ it('draws the same snow that the wheels feel, and nothing in summer', () => {
   const home = new T.Vector3(0, 60, -40)
   for (let i = 0; i < 80; i++) tracks.update(now, snowing, 0, home)
   expect(meshes()).toHaveLength(2)
+  // The banks show from above too, and run out to nothing at both edges.
+  const bank = meshes().find(m => m !== mesh)!, q = bank.geometry.getAttribute('position'), order = bank.geometry.index!
+  let crest = 0, drawnUp = 0
+  for (let i = 0; i < q.count; i++) crest = Math.max(crest, q.getY(i) - altitude(q.getX(i), q.getZ(i)))
+  expect(crest).toBeGreaterThan(0.3)
+  for (let i = 0; i < order.count; i += 3) {
+    a.fromBufferAttribute(q, order.getX(i)); b.fromBufferAttribute(q, order.getX(i + 1)).sub(a); c.fromBufferAttribute(q, order.getX(i + 2)).sub(a)
+    expect(b.cross(c).y).toBeGreaterThan(0)
+    drawnUp++
+  }
+  expect(drawnUp).toBeGreaterThan(1000)
   tracks.dispose()
   expect(scene.children).toHaveLength(0)
 })
